@@ -412,6 +412,12 @@ struct obj_state {
   uint64_t pool_prev, pool_next;
   uint64_t members;
   uint64_t layout;         // descriptor sets: the layout they were allocated with
+  uint64_t written_round;  // descriptor sets: invalidates older entries in the prune table
+  uint64_t origin_round;   // descriptor sets: invalidates older entries in the copy-origin table
+  uint8_t copied_from;     // descriptor sets: referenced as srcSet by a retained copy
+  uint8_t copy_unpreserved;
+  uint8_t origin_unknown;
+  uint8_t dying;
   uint32_t needed;         // set layouts: the live sets and pipeline layouts made with it
   int doomed;              // set layouts: destroyed by the application while still needed
   uint64_t import_ino;     // device memory: the dma-buf it was imported from
@@ -967,94 +973,795 @@ static int set_written_before(uint64_t set, const struct shim_rec *r) {
   return e && e->rec->seq < r->seq;
 }
 
-static int update_lives(const struct shim_rec *r) {
-  const struct rec_vkUpdateDescriptorSets *u = (const struct rec_vkUpdateDescriptorSets *)r;
-  for (uint32_t i = 0; i < u->descriptorWriteCount; i++)
-    if (set_written_before((uint64_t)(uintptr_t)u->pDescriptorWrites[i].dstSet, r)) return 1;
-  for (uint32_t i = 0; i < u->descriptorCopyCount; i++)
-    if (set_written_before((uint64_t)(uintptr_t)u->pDescriptorCopies[i].dstSet, r)) return 1;
-  return 0;
+static int copy_lives(const VkCopyDescriptorSet *c, const struct shim_rec *r) {
+  return c->descriptorCount > 0 &&
+         set_written_before((uint64_t)(uintptr_t)c->dstSet, r) &&
+         set_written_before((uint64_t)(uintptr_t)c->srcSet, r);
 }
 
 // The elements of live sets that newer updates write, while updates_prune goes from the newest to the oldest.
-// An entry of another round is empty.
+// Entries with round < written_base are empty; per-set invalidation raises a set's active round above written_base.
 struct written { uint64_t set, round; uint32_t binding, element; };
 static struct written *written;
 static size_t written_cap, written_count;
-static uint64_t written_round = 1;
+static uint64_t written_base = 1, written_next = 1;
+
+static uint64_t written_active_round(uint64_t set) {
+  struct obj_state *st = state_get(set, 0);
+  return st && st->written_round > written_base ? st->written_round : written_base;
+}
+
+static size_t written_home(uint64_t set, uint32_t binding, uint32_t element) {
+  uint64_t h = (set ^ ((uint64_t)binding << 32 | element)) * 0x9E3779B97F4A7C15ull;
+  return (h ^ h >> 32) & (written_cap - 1);
+}
 
 static struct written *written_slot(uint64_t set, uint32_t binding, uint32_t element) {
-  uint64_t h = (set ^ ((uint64_t)binding << 32 | element)) * 0x9E3779B97F4A7C15ull;
-  size_t i = (h ^ h >> 32) & (written_cap - 1);
-  while (written[i].round == written_round &&
+  size_t i = written_home(set, binding, element);
+  while (written[i].round >= written_base &&
          (written[i].set != set || written[i].binding != binding || written[i].element != element))
     i = (i + 1) & (written_cap - 1);
   return &written[i];
 }
 
+static void written_erase_at(size_t hole) {
+  size_t mask = written_cap - 1;
+  for (size_t cur = (hole + 1) & mask; written[cur].round >= written_base; cur = (cur + 1) & mask) {
+    size_t home = written_home(written[cur].set, written[cur].binding, written[cur].element);
+    if (((hole - home) & mask) < ((cur - home) & mask)) {
+      written[hole] = written[cur];
+      hole = cur;
+    }
+  }
+  written[hole].round = 0;
+  written_count--;
+}
+
+static void written_unmark(uint64_t set, uint32_t binding, uint32_t element) {
+  if (!written_cap || !written_count) return;
+  struct written *e = written_slot(set, binding, element);
+  if (e->round >= written_base) written_erase_at((size_t)(e - written));
+}
+
+static void written_mark(uint64_t set, uint32_t binding, uint32_t element, uint64_t sr) {
+  struct written *e = written_slot(set, binding, element);
+  if (e->round < written_base) written_count++;
+  *e = (struct written){set, sr, binding, element};
+}
+
 static int written_room(size_t more) {
   if ((written_count + more) * 2 <= written_cap) return 1;
+  size_t live = 0;
+  for (size_t i = 0; i < written_cap; i++)
+    if (written[i].round >= written_base && written[i].round == written_active_round(written[i].set)) live++;
   size_t cap = written_cap ? written_cap : 1024;
-  while ((written_count + more) * 2 > cap) cap *= 2;
+  while ((live + more) * 2 > cap) cap *= 2;
   struct written *old = written, *grown = calloc(cap, sizeof(*grown));
   if (!grown) return 0;
   size_t old_cap = written_cap;
   written = grown;
   written_cap = cap;
-  for (size_t i = 0; i < old_cap; i++)
-    if (old[i].round == written_round) *written_slot(old[i].set, old[i].binding, old[i].element) = old[i];
+  written_count = 0;
+  for (size_t i = 0; i < old_cap; i++) {
+    if (old[i].round >= written_base && old[i].round == written_active_round(old[i].set)) {
+      *written_slot(old[i].set, old[i].binding, old[i].element) = old[i];
+      written_count++;
+    }
+  }
   free(old);
   return 1;
 }
 
 static void written_forget(void) {
-  written_round++;
+  written_base = ++written_next;
   written_count = 0;
 }
 
-// Large arrays and types that keep their contents elsewhere (inline uniforms count bytes) are not compared.
-static int write_comparable(const VkWriteDescriptorSet *w) {
-  return w->descriptorType <= VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT && w->descriptorCount <= 256;
+static void written_forget_set(uint64_t set) {
+  struct obj_state *st = state_get(set, 1);
+  if (st && st != &state_sink) st->written_round = ++written_next;
+  else written_forget();
 }
 
-static int write_replaced(const VkWriteDescriptorSet *w) {
-  if (!write_comparable(w) || !written_cap) return 0;
-  for (uint32_t j = 0; j < w->descriptorCount; j++)
-    if (written_slot((uint64_t)(uintptr_t)w->dstSet, w->dstBinding, w->dstArrayElement + j)->round != written_round)
-      return 0;
+struct slot_coord { uint32_t binding, element; };
+
+static int binding_names_sampler(uint64_t set, uint32_t binding) {
+  struct obj_state *st = state_get(set, 0);
+  struct hent *e = st && st->layout ? hget(st->layout) : NULL;
+  if (!e || e->rec->cmd != SHIM_vkCreateDescriptorSetLayout) return 0;
+  const VkDescriptorSetLayoutCreateInfo *ci = ((struct rec_vkCreateDescriptorSetLayout *)e->rec)->pCreateInfo;
+  if (!ci || !ci->pBindings) return 0;
+  for (uint32_t i = 0; i < ci->bindingCount; i++)
+    if (ci->pBindings[i].binding == binding)
+      return (ci->pBindings[i].descriptorType == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER ||
+              ci->pBindings[i].descriptorType == VK_DESCRIPTOR_TYPE_MUTABLE_EXT) &&
+             !ci->pBindings[i].pImmutableSamplers;
+  return 0;
+}
+
+struct range_iter {
+  const VkDescriptorSetLayoutCreateInfo *ci;
+  const VkDescriptorSetLayoutBinding *cur;
+  uint32_t idx, binding, elem, left;
+  uint8_t sorted;
+};
+
+static const VkDescriptorSetLayoutBinding *layout_next_binding(const VkDescriptorSetLayoutCreateInfo *ci,
+                                                               uint32_t *idx, uint8_t sorted, uint32_t after) {
+  if (sorted) {
+    for (uint32_t i = *idx + 1; i < ci->bindingCount; i++) {
+      if (ci->pBindings[i].descriptorCount > 0) {
+        *idx = i;
+        return &ci->pBindings[i];
+      }
+    }
+    return NULL;
+  }
+  const VkDescriptorSetLayoutBinding *next = NULL;
+  uint32_t next_idx = 0;
+  for (uint32_t i = 0; i < ci->bindingCount; i++) {
+    const VkDescriptorSetLayoutBinding *cand = &ci->pBindings[i];
+    if (cand->binding > after && cand->descriptorCount > 0 && (!next || cand->binding < next->binding)) {
+      next = cand;
+      next_idx = i;
+    }
+  }
+  if (next) *idx = next_idx;
+  return next;
+}
+
+// Validates [start, start+count) across consecutive non-empty layout bindings per Vulkan rules.
+// 1: resolved from the recorded layout; 0: layout unknown (capped single-binding fallback);
+// -1: empty, overflow, inline uniform block, or out of bounds.
+static int range_begin(uint64_t set, uint32_t binding, uint32_t start, uint32_t count, struct range_iter *it) {
+  if (!count) return -1;
+  struct obj_state *st = state_get(set, 0);
+  struct hent *e = st && st->layout ? hget(st->layout) : NULL;
+  if (!e || e->rec->cmd != SHIM_vkCreateDescriptorSetLayout) {
+    if (count > 256 || start > UINT32_MAX - count) return -1;
+    *it = (struct range_iter){NULL, NULL, 0, binding, start, count, 0};
+    return 0;
+  }
+  const VkDescriptorSetLayoutCreateInfo *ci = ((struct rec_vkCreateDescriptorSetLayout *)e->rec)->pCreateInfo;
+  if (!ci || !ci->pBindings) {
+    if (count > 256 || start > UINT32_MAX - count) return -1;
+    *it = (struct range_iter){NULL, NULL, 0, binding, start, count, 0};
+    return 0;
+  }
+  const VkDescriptorSetLayoutBinding *first = NULL;
+  uint32_t first_idx = 0;
+  uint8_t sorted = 1;
+  for (uint32_t i = 0; i < ci->bindingCount; i++) {
+    if (i && ci->pBindings[i].binding <= ci->pBindings[i - 1].binding) sorted = 0;
+    if (ci->pBindings[i].binding == binding) {
+      first = &ci->pBindings[i];
+      first_idx = i;
+    }
+  }
+  if (!first) return -1;
+  const VkDescriptorSetLayoutBinding *cur = first;
+  uint32_t cur_idx = first_idx, elem = start, rem = count;
+  for (;;) {
+    if (cur->descriptorType == VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK) return -1;
+    if (cur->descriptorCount == 0) {
+      if (elem != 0) return -1;
+    } else if (elem >= cur->descriptorCount) {
+      return -1;
+    } else {
+      uint32_t avail = cur->descriptorCount - elem;
+      if (rem <= avail) break;
+      rem -= avail;
+    }
+    cur = layout_next_binding(ci, &cur_idx, sorted, cur->binding);
+    if (!cur) return -1;
+    elem = 0;
+  }
+  if (first->descriptorCount == 0) {
+    first = layout_next_binding(ci, &first_idx, sorted, first->binding);
+    start = 0;
+  }
+  *it = (struct range_iter){ci, first, first_idx, first->binding, start, count, sorted};
   return 1;
+}
+
+static int range_next(struct range_iter *it, struct slot_coord *out) {
+  if (!it->left) return 0;
+  *out = (struct slot_coord){it->binding, it->elem};
+  it->left--;
+  it->elem++;
+  if (it->left && it->ci && it->elem >= it->cur->descriptorCount) {
+    it->cur = layout_next_binding(it->ci, &it->idx, it->sorted, it->cur->binding);
+    it->binding = it->cur->binding;
+    it->elem = 0;
+  }
+  return 1;
+}
+
+static int set_has_known_layout(uint64_t set) {
+  struct obj_state *st = state_get(set, 0);
+  struct hent *e = st && st->layout ? hget(st->layout) : NULL;
+  if (!e || e->rec->cmd != SHIM_vkCreateDescriptorSetLayout) return 0;
+  const VkDescriptorSetLayoutCreateInfo *ci = ((struct rec_vkCreateDescriptorSetLayout *)e->rec)->pCreateInfo;
+  return ci && ci->pBindings != NULL;
+}
+
+static int binding_is_inline_uniform(uint64_t set, uint32_t binding) {
+  struct obj_state *st = state_get(set, 0);
+  struct hent *e = st && st->layout ? hget(st->layout) : NULL;
+  if (!e || e->rec->cmd != SHIM_vkCreateDescriptorSetLayout) return 0;
+  const VkDescriptorSetLayoutCreateInfo *ci = ((struct rec_vkCreateDescriptorSetLayout *)e->rec)->pCreateInfo;
+  if (!ci || !ci->pBindings) return 0;
+  for (uint32_t i = 0; i < ci->bindingCount; i++)
+    if (ci->pBindings[i].binding == binding)
+      return ci->pBindings[i].descriptorType == VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK;
+  return 0;
+}
+
+static int write_type_comparable(VkDescriptorType type) {
+  return type <= VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT || type == VK_DESCRIPTOR_TYPE_MUTABLE_EXT;
+}
+
+static int write_materializable(const VkWriteDescriptorSet *w) {
+  if (w->pNext) return 0;
+  switch (w->descriptorType) {
+    case VK_DESCRIPTOR_TYPE_SAMPLER:
+    case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:
+    case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
+    case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:
+    case VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT:
+      return w->pImageInfo != NULL;
+    case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER:
+    case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER:
+      return w->pTexelBufferView != NULL;
+    case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
+    case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
+    case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC:
+    case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC:
+      return w->pBufferInfo != NULL;
+    case VK_DESCRIPTOR_TYPE_MUTABLE_EXT:
+      return !w->pImageInfo && !w->pBufferInfo && !w->pTexelBufferView;
+    default:
+      return 0;
+  }
+}
+
+static int handle_reused(uint64_t h, const struct shim_rec *r) {
+  struct hent *e = h ? hget(h) : NULL;
+  return e && e->rec->seq >= r->seq;
+}
+
+static int write_handle_reused(const VkWriteDescriptorSet *w, uint32_t j, int names_sampler, const struct shim_rec *r) {
+  switch (w->descriptorType) {
+    case VK_DESCRIPTOR_TYPE_SAMPLER:
+      return w->pImageInfo && handle_reused((uint64_t)(uintptr_t)w->pImageInfo[j].sampler, r);
+    case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:
+      if (names_sampler && w->pImageInfo && handle_reused((uint64_t)(uintptr_t)w->pImageInfo[j].sampler, r)) return 1;
+      return w->pImageInfo && handle_reused((uint64_t)(uintptr_t)w->pImageInfo[j].imageView, r);
+    case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
+    case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:
+    case VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT:
+      return w->pImageInfo && handle_reused((uint64_t)(uintptr_t)w->pImageInfo[j].imageView, r);
+    case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER:
+    case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER:
+      return w->pTexelBufferView && handle_reused((uint64_t)(uintptr_t)w->pTexelBufferView[j], r);
+    case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
+    case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
+    case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC:
+    case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC:
+      return w->pBufferInfo && handle_reused((uint64_t)(uintptr_t)w->pBufferInfo[j].buffer, r);
+    default:
+      return 0;
+  }
+}
+
+// Forward pass tracks each live slot's canonical origin and value identity so cyclic copies
+// (including non-materializable ones) and copies whose source set is about to die collapse cleanly.
+struct origin_ent {
+  uint64_t set, round;
+  uint32_t binding, element;
+  uint64_t val_id;
+  const struct shim_rec *rec;
+  const VkWriteDescriptorSet *write;
+  uint32_t elem;
+  uint8_t from_copy;
+  uint8_t opaque;
+};
+static struct origin_ent *origin;
+static size_t origin_cap, origin_count;
+static uint64_t origin_base = 1, origin_next = 1, origin_val_seq = 1;
+
+static uint64_t origin_active_round(uint64_t set) {
+  struct obj_state *st = state_get(set, 0);
+  return st && st->origin_round > origin_base ? st->origin_round : origin_base;
+}
+
+static size_t origin_home(uint64_t set, uint32_t binding, uint32_t element) {
+  uint64_t h = (set ^ ((uint64_t)binding << 32 | element)) * 0x9E3779B97F4A7C15ull;
+  return (h ^ h >> 32) & (origin_cap - 1);
+}
+
+static struct origin_ent *origin_slot(uint64_t set, uint32_t binding, uint32_t element) {
+  size_t i = origin_home(set, binding, element);
+  while (origin[i].round >= origin_base &&
+         (origin[i].set != set || origin[i].binding != binding || origin[i].element != element))
+    i = (i + 1) & (origin_cap - 1);
+  return &origin[i];
+}
+
+static void origin_erase_at(size_t hole) {
+  size_t mask = origin_cap - 1;
+  for (size_t cur = (hole + 1) & mask; origin[cur].round >= origin_base; cur = (cur + 1) & mask) {
+    size_t home = origin_home(origin[cur].set, origin[cur].binding, origin[cur].element);
+    if (((hole - home) & mask) < ((cur - home) & mask)) {
+      origin[hole] = origin[cur];
+      hole = cur;
+    }
+  }
+  origin[hole].round = 0;
+  origin_count--;
+}
+
+static void origin_erase(uint64_t set, uint32_t binding, uint32_t element) {
+  if (!origin_cap || !origin_count) return;
+  struct origin_ent *e = origin_slot(set, binding, element);
+  if (e->round >= origin_base) origin_erase_at((size_t)(e - origin));
+}
+
+static const struct origin_ent *origin_get(uint64_t set, uint32_t binding, uint32_t element) {
+  if (!origin_cap || !origin_count) return NULL;
+  struct origin_ent *e = origin_slot(set, binding, element);
+  return e->round == origin_active_round(set) ? e : NULL;
+}
+
+static void origin_put(uint64_t set, uint32_t binding, uint32_t element, uint64_t sr, uint64_t val_id,
+                       const struct shim_rec *rec, const VkWriteDescriptorSet *w, uint32_t elem,
+                       uint8_t from_copy, uint8_t opaque) {
+  struct origin_ent *e = origin_slot(set, binding, element);
+  if (e->round < origin_base) origin_count++;
+  *e = (struct origin_ent){set, sr, binding, element, val_id, rec, w, elem, from_copy, opaque};
+}
+
+static int origin_room(size_t more) {
+  if ((origin_count + more) * 2 <= origin_cap) return 1;
+  size_t live = 0;
+  for (size_t i = 0; i < origin_cap; i++)
+    if (origin[i].round >= origin_base && origin[i].round == origin_active_round(origin[i].set)) live++;
+  size_t cap = origin_cap ? origin_cap : 1024;
+  while ((live + more) * 2 > cap) cap *= 2;
+  struct origin_ent *old = origin, *grown = calloc(cap, sizeof(*grown));
+  if (!grown) return 0;
+  size_t old_cap = origin_cap;
+  origin = grown;
+  origin_cap = cap;
+  origin_count = 0;
+  for (size_t i = 0; i < old_cap; i++) {
+    if (old[i].round >= origin_base && old[i].round == origin_active_round(old[i].set)) {
+      *origin_slot(old[i].set, old[i].binding, old[i].element) = old[i];
+      origin_count++;
+    }
+  }
+  free(old);
+  return 1;
+}
+
+static void origin_forget(void) {
+  origin_base = ++origin_next;
+  origin_count = 0;
+}
+
+static int origin_forget_set(uint64_t set) {
+  struct obj_state *st = state_get(set, 1);
+  if (st && st != &state_sink) {
+    st->origin_round = ++origin_next;
+    st->origin_unknown = 1;
+    return 1;
+  }
+  origin_forget();
+  return 0;
+}
+
+// Single-allocation synthesized write compatible with rec_free (no dc_alloc 1 KiB chunk per slot).
+struct rec_synth_write {
+  struct rec_vkUpdateDescriptorSets u;
+  VkWriteDescriptorSet write;
+  union {
+    VkDescriptorImageInfo image;
+    VkDescriptorBufferInfo buffer;
+    VkBufferView texel;
+  } info;
+};
+
+static struct shim_rec *materialize_copy_write(const struct origin_ent *oe, int *oom) {
+  const VkWriteDescriptorSet *w = oe->write;
+  int names_sampler = w->descriptorType == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER &&
+                      binding_names_sampler(oe->set, oe->binding);
+  if (write_handle_reused(w, oe->elem, names_sampler, oe->rec)) return NULL;
+  struct rec_synth_write *sw = calloc(1, sizeof(*sw));
+  if (!sw) {
+    *oom = 1;
+    return NULL;
+  }
+  sw->u.base.cmd = SHIM_vkUpdateDescriptorSets;
+  sw->u.base.owner = oe->rec->owner;
+  sw->u.base.seq = ++recs_seq;
+  sw->u.device = (VkDevice)(uintptr_t)oe->rec->owner;
+  sw->u.descriptorWriteCount = 1;
+  sw->u.pDescriptorWrites = &sw->write;
+  sw->write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+  sw->write.dstSet = (VkDescriptorSet)(uintptr_t)oe->set;
+  sw->write.dstBinding = oe->binding;
+  sw->write.dstArrayElement = oe->element;
+  sw->write.descriptorCount = 1;
+  sw->write.descriptorType = w->descriptorType;
+  switch (w->descriptorType) {
+    case VK_DESCRIPTOR_TYPE_SAMPLER:
+    case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:
+    case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
+    case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:
+    case VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT:
+      sw->info.image = w->pImageInfo[oe->elem];
+      sw->write.pImageInfo = &sw->info.image;
+      break;
+    case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER:
+    case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER:
+      sw->info.texel = w->pTexelBufferView[oe->elem];
+      sw->write.pTexelBufferView = &sw->info.texel;
+      break;
+    case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
+    case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
+    case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC:
+    case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC:
+      sw->info.buffer = w->pBufferInfo[oe->elem];
+      sw->write.pBufferInfo = &sw->info.buffer;
+      break;
+    case VK_DESCRIPTOR_TYPE_MUTABLE_EXT:
+      break;
+    default:
+      free(sw);
+      return NULL;
+  }
+  return &sw->u.base;
+}
+
+static struct shim_rec *materialize_before(struct origin_ent *oe, struct shim_rec **link, struct shim_rec *before, int *oom) {
+  struct shim_rec *m = materialize_copy_write(oe, oom);
+  if (!m) return NULL;
+  m->cb_next = before;
+  *link = m;
+  updates_count++;
+  oe->rec = m;
+  oe->write = ((const struct rec_vkUpdateDescriptorSets *)m)->pDescriptorWrites;
+  oe->elem = 0;
+  oe->from_copy = 0;
+  return m;
+}
+
+// Returns non-zero if allocation failed during materialization; marks copy_unpreserved per source set.
+static int updates_materialize_copies(void) {
+  struct origin_val {
+    uint64_t val_id;
+    const struct shim_rec *rec;
+    const VkWriteDescriptorSet *write;
+    uint32_t elem;
+    uint8_t opaque;
+  } vals_small[256];
+  int oom = 0;
+  struct shim_rec *prev = NULL, **link = &updates_head;
+  for (struct shim_rec *r = updates_head; r && !oom;) {
+    struct shim_rec *next = r->cb_next;
+    const struct rec_vkUpdateDescriptorSets *u = (const struct rec_vkUpdateDescriptorSets *)r;
+    for (uint32_t i = 0; i < u->descriptorWriteCount; i++) {
+      const VkWriteDescriptorSet *w = &u->pDescriptorWrites[i];
+      uint64_t dst = (uint64_t)(uintptr_t)w->dstSet;
+      if (!w->descriptorCount || !set_written_before(dst, r)) continue;
+      if (w->descriptorType == VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK) continue;
+      struct range_iter it;
+      if (range_begin(dst, w->dstBinding, w->dstArrayElement, w->descriptorCount, &it) != 1) {
+        if (!origin_forget_set(dst)) {
+          oom = 1;
+          break;
+        }
+        continue;
+      }
+      if (!origin_room(w->descriptorCount)) {
+        oom = 1;
+        break;
+      }
+      int mat = write_materializable(w);
+      uint64_t sr = origin_active_round(dst);
+      struct slot_coord coord;
+      for (uint32_t j = 0; range_next(&it, &coord); j++) {
+        uint64_t vid = ++origin_val_seq;
+        if (mat) origin_put(dst, coord.binding, coord.element, sr, vid, r, w, j, 0, 0);
+        else origin_put(dst, coord.binding, coord.element, sr, vid, NULL, NULL, 0, 0, 1);
+      }
+    }
+    int all_copies_noop = u->descriptorWriteCount == 0;
+    for (uint32_t i = 0; i < u->descriptorCopyCount && !oom; i++) {
+      const VkCopyDescriptorSet *c = &u->pDescriptorCopies[i];
+      if (!copy_lives(c, r)) continue;
+      uint64_t src = (uint64_t)(uintptr_t)c->srcSet;
+      uint64_t dst = (uint64_t)(uintptr_t)c->dstSet;
+      struct range_iter src_it, dst_it;
+      int dst_ok = range_begin(dst, c->dstBinding, c->dstArrayElement, c->descriptorCount, &dst_it) == 1;
+      int src_ok = range_begin(src, c->srcBinding, c->srcArrayElement, c->descriptorCount, &src_it) == 1;
+      if (!dst_ok || !src_ok) {
+        all_copies_noop = 0;
+        if (set_has_known_layout(src)) state_get(src, 1)->copy_unpreserved = 1;
+        int inline_src = !src_ok && binding_is_inline_uniform(src, c->srcBinding);
+        int inline_dst = !dst_ok && binding_is_inline_uniform(dst, c->dstBinding);
+        // Inline uniform copies cannot touch other bindings; flush/forget only for non-inline unresolvable ranges.
+        if (!inline_src) {
+          if (src_ok) {
+            uint64_t sr = origin_active_round(src);
+            struct slot_coord coord;
+            while (range_next(&src_it, &coord)) {
+              struct origin_ent *se = origin_cap && origin_count ? origin_slot(src, coord.binding, coord.element) : NULL;
+              if (se && se->round == sr && se->from_copy) {
+                struct shim_rec *m = materialize_before(se, link, r, &oom);
+                if (m) {
+                  prev = m;
+                  link = &m->cb_next;
+                }
+              }
+            }
+          } else if (origin_count) {
+            uint64_t sr = origin_active_round(src);
+            for (size_t k = 0; k < origin_cap; k++) {
+              struct origin_ent *se = &origin[k];
+              if (se->round == sr && se->set == src && se->from_copy) {
+                struct shim_rec *m = materialize_before(se, link, r, &oom);
+                if (m) {
+                  prev = m;
+                  link = &m->cb_next;
+                }
+              }
+            }
+          }
+        }
+        if (dst_ok) {
+          struct slot_coord coord;
+          while (range_next(&dst_it, &coord)) origin_erase(dst, coord.binding, coord.element);
+        } else if (!inline_dst && !origin_forget_set(dst)) {
+          oom = 1;
+          break;
+        }
+        continue;
+      }
+      struct origin_val *vals = vals_small;
+      if (c->descriptorCount > 256) {
+        vals = malloc((size_t)c->descriptorCount * sizeof(*vals));
+        if (!vals) {
+          oom = 1;
+          break;
+        }
+      }
+      if (!origin_room((size_t)c->descriptorCount)) {
+        if (vals != vals_small) free(vals);
+        oom = 1;
+        break;
+      }
+      struct obj_state *src_st = state_get(src, 0);
+      int src_unknown = src_st && src_st->origin_unknown;
+      struct slot_coord coord;
+      for (uint32_t j = 0; range_next(&src_it, &coord); j++) {
+        const struct origin_ent *se = origin_get(src, coord.binding, coord.element);
+        if (se) {
+          vals[j] = (struct origin_val){se->val_id, se->rec, se->write, se->elem, se->opaque};
+        } else if (src_unknown) {
+          // Forgotten set may hold unknown live values; never mistake them for unwritten val_id 0.
+          vals[j] = (struct origin_val){++origin_val_seq, NULL, NULL, 0, 1};
+        } else {
+          vals[j] = (struct origin_val){0, NULL, NULL, 0, 0};
+        }
+      }
+      struct obj_state *dst_st = state_get(dst, 0);
+      int dst_unknown = dst_st && dst_st->origin_unknown;
+      uint64_t dst_sr = origin_active_round(dst);
+      for (uint32_t j = 0; range_next(&dst_it, &coord); j++) {
+        const struct origin_ent *de = origin_get(dst, coord.binding, coord.element);
+        int same = de ? (de->val_id == vals[j].val_id) : (!dst_unknown && vals[j].val_id == 0);
+        if (same) continue;
+        all_copies_noop = 0;
+        if (vals[j].opaque) state_get(src, 1)->copy_unpreserved = 1;
+        if (vals[j].val_id)
+          origin_put(dst, coord.binding, coord.element, dst_sr, vals[j].val_id, vals[j].rec, vals[j].write, vals[j].elem,
+                     vals[j].rec ? 1 : 0, vals[j].opaque);
+        else
+          origin_erase(dst, coord.binding, coord.element);
+      }
+      if (vals != vals_small) free(vals);
+    }
+    if (!oom && all_copies_noop && u->descriptorCopyCount > 0) {
+      *link = next;
+      if (updates_tail == r) updates_tail = prev;
+      updates_count--;
+      rec_free(r);
+      r = next;
+      continue;
+    }
+    prev = r;
+    link = &r->cb_next;
+    r = next;
+  }
+  if (!oom) {
+    for (size_t i = 0; i < origin_cap; i++) {
+      const struct origin_ent *oe = &origin[i];
+      if (oe->round < origin_base || !oe->from_copy || oe->round != origin_active_round(oe->set)) continue;
+      struct shim_rec *m = materialize_copy_write(oe, &oom);
+      if (!m) continue;
+      m->cb_next = NULL;
+      if (updates_tail) updates_tail->cb_next = m;
+      else updates_head = m;
+      updates_tail = m;
+      updates_count++;
+    }
+  }
+  origin_forget();
+  return oom;
+}
+
+// Checks whether [start, start+count) on an inline uniform block binding is overwritten by later ops in cur
+// (after write_from / copy_from) and newer kept updates in updates_head before any copy reads that binding.
+static int inline_range_covered(const struct shim_rec *cur, uint32_t write_from, uint32_t copy_from,
+                                uint64_t dst, uint32_t binding, uint32_t start, uint32_t count) {
+  if (!count || start > UINT32_MAX - count) return 0;
+  uint32_t lo = start, hi = start + count;
+  for (int progress = 1; progress && lo < hi;) {
+    progress = 0;
+    for (const struct shim_rec *r = cur; r && lo < hi; r = (r == cur) ? updates_head : r->cb_next) {
+      const struct rec_vkUpdateDescriptorSets *u = (const struct rec_vkUpdateDescriptorSets *)r;
+      uint32_t w0 = (r == cur) ? write_from : 0;
+      uint32_t c0 = (r == cur) ? copy_from : 0;
+      for (uint32_t i = w0; i < u->descriptorWriteCount && lo < hi; i++) {
+        const VkWriteDescriptorSet *w = &u->pDescriptorWrites[i];
+        if (w->descriptorType != VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK ||
+            (uint64_t)(uintptr_t)w->dstSet != dst || w->dstBinding != binding ||
+            !w->descriptorCount || w->dstArrayElement > UINT32_MAX - w->descriptorCount ||
+            !set_written_before(dst, r))
+          continue;
+        uint32_t a = w->dstArrayElement, b = a + w->descriptorCount;
+        if (a <= lo && b > lo) {
+          lo = b;
+          progress = 1;
+        }
+        if (b >= hi && a < hi) {
+          hi = a;
+          progress = 1;
+        }
+      }
+      int stopped = 0;
+      for (uint32_t i = c0; i < u->descriptorCopyCount && lo < hi; i++) {
+        const VkCopyDescriptorSet *c = &u->pDescriptorCopies[i];
+        if (!copy_lives(c, r)) continue;
+        if ((uint64_t)(uintptr_t)c->srcSet == dst && c->srcBinding == binding) {
+          stopped = 1;
+          break;
+        }
+        if ((uint64_t)(uintptr_t)c->dstSet != dst || c->dstBinding != binding ||
+            c->dstArrayElement > UINT32_MAX - c->descriptorCount)
+          continue;
+        uint32_t a = c->dstArrayElement, b = a + c->descriptorCount;
+        if (a <= lo && b > lo) {
+          lo = b;
+          progress = 1;
+        }
+        if (b >= hi && a < hi) {
+          hi = a;
+          progress = 1;
+        }
+      }
+      if (stopped) break;
+    }
+  }
+  return lo >= hi;
+}
+
+static int range_replaced(uint64_t set, struct range_iter *it) {
+  if (!written_cap || !written_count) return 0;
+  uint64_t sr = written_active_round(set);
+  struct slot_coord coord;
+  while (range_next(it, &coord))
+    if (written_slot(set, coord.binding, coord.element)->round != sr) return 0;
+  return 1;
+}
+
+static int write_replaced(const struct shim_rec *r, uint32_t wi, const VkWriteDescriptorSet *w) {
+  uint64_t dst = (uint64_t)(uintptr_t)w->dstSet;
+  if (w->descriptorType == VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK)
+    return inline_range_covered(r, wi + 1, 0, dst, w->dstBinding, w->dstArrayElement, w->descriptorCount);
+  if (!write_type_comparable(w->descriptorType)) return 0;
+  struct range_iter it;
+  if (range_begin(dst, w->dstBinding, w->dstArrayElement, w->descriptorCount, &it) < 0) return 0;
+  return range_replaced(dst, &it);
+}
+
+static int copy_replaced(const struct shim_rec *r, uint32_t ci, const VkCopyDescriptorSet *c) {
+  const struct rec_vkUpdateDescriptorSets *u = (const struct rec_vkUpdateDescriptorSets *)r;
+  uint64_t dst = (uint64_t)(uintptr_t)c->dstSet;
+  if (binding_is_inline_uniform(dst, c->dstBinding))
+    return inline_range_covered(r, u->descriptorWriteCount, ci + 1, dst, c->dstBinding, c->dstArrayElement,
+                                c->descriptorCount);
+  struct range_iter it;
+  if (range_begin(dst, c->dstBinding, c->dstArrayElement, c->descriptorCount, &it) < 0) return 0;
+  return range_replaced(dst, &it);
 }
 
 static int update_needed(const struct shim_rec *r) {
   const struct rec_vkUpdateDescriptorSets *u = (const struct rec_vkUpdateDescriptorSets *)r;
-  if (!update_lives(r)) return 0;
-  if (u->descriptorCopyCount) {
-    // A copy reads what its source held then, whatever was written since.
-    written_forget();
-    return 1;
-  }
   for (uint32_t i = 0; i < u->descriptorWriteCount; i++) {
     const VkWriteDescriptorSet *w = &u->pDescriptorWrites[i];
-    if (set_written_before((uint64_t)(uintptr_t)w->dstSet, r) && !write_replaced(w)) return 1;
+    if (set_written_before((uint64_t)(uintptr_t)w->dstSet, r) && !write_replaced(r, i, w)) return 1;
+  }
+  for (uint32_t i = 0; i < u->descriptorCopyCount; i++) {
+    const VkCopyDescriptorSet *c = &u->pDescriptorCopies[i];
+    if (copy_lives(c, r) && !copy_replaced(r, i, c)) return 1;
   }
   return 0;
 }
 
-static void update_note_writes(const struct shim_rec *r) {
+static void update_note_writes(const struct shim_rec *r, int oom, int *lost) {
   const struct rec_vkUpdateDescriptorSets *u = (const struct rec_vkUpdateDescriptorSets *)r;
-  for (uint32_t i = 0; i < u->descriptorWriteCount; i++) {
-    const VkWriteDescriptorSet *w = &u->pDescriptorWrites[i];
-    uint64_t set = (uint64_t)(uintptr_t)w->dstSet;
-    if (!set_written_before(set, r) || !write_comparable(w) || !written_room(w->descriptorCount)) continue;
-    for (uint32_t j = 0; j < w->descriptorCount; j++) {
-      struct written *e = written_slot(set, w->dstBinding, w->dstArrayElement + j);
-      if (e->round != written_round) written_count++;
-      *e = (struct written){set, written_round, w->dstBinding, w->dstArrayElement + j};
+  // Replay executes writes then copies; walk backwards so copy reads unmark only what precedes them.
+  for (uint32_t i = u->descriptorCopyCount; i-- > 0;) {
+    const VkCopyDescriptorSet *c = &u->pDescriptorCopies[i];
+    if (!copy_lives(c, r) || copy_replaced(r, i, c)) continue;
+    uint64_t dst = (uint64_t)(uintptr_t)c->dstSet;
+    uint64_t src = (uint64_t)(uintptr_t)c->srcSet;
+    struct obj_state *ss = state_get(src, 1);
+    ss->copied_from = 1;
+    struct obj_state *ds = state_get(dst, 0);
+    if (ss->dying && (oom || ss->copy_unpreserved) && (!ds || !ds->dying)) *lost = 1;
+    struct range_iter it;
+    if (range_begin(dst, c->dstBinding, c->dstArrayElement, c->descriptorCount, &it) >= 0 &&
+        written_room(c->descriptorCount)) {
+      uint64_t sr = written_active_round(dst);
+      struct slot_coord coord;
+      while (range_next(&it, &coord)) written_mark(dst, coord.binding, coord.element, sr);
     }
+    if (range_begin(src, c->srcBinding, c->srcArrayElement, c->descriptorCount, &it) == 1) {
+      struct slot_coord coord;
+      while (range_next(&it, &coord)) written_unmark(src, coord.binding, coord.element);
+    } else {
+      written_forget_set(src);
+    }
+  }
+  for (uint32_t i = u->descriptorWriteCount; i-- > 0;) {
+    const VkWriteDescriptorSet *w = &u->pDescriptorWrites[i];
+    if (!write_type_comparable(w->descriptorType)) continue;
+    uint64_t set = (uint64_t)(uintptr_t)w->dstSet;
+    struct range_iter it;
+    if (!set_written_before(set, r) ||
+        range_begin(set, w->dstBinding, w->dstArrayElement, w->descriptorCount, &it) < 0 ||
+        !written_room(w->descriptorCount))
+      continue;
+    uint64_t sr = written_active_round(set);
+    struct slot_coord coord;
+    while (range_next(&it, &coord)) written_mark(set, coord.binding, coord.element, sr);
   }
 }
 
-static void updates_prune(void) {
+static int updates_prune_inner(void) {
+  int has_copies = 0;
+  for (struct shim_rec *r = updates_head; r; r = r->cb_next) {
+    const struct rec_vkUpdateDescriptorSets *u = (const struct rec_vkUpdateDescriptorSets *)r;
+    for (uint32_t i = 0; i < u->descriptorWriteCount; i++) {
+      uint64_t dst = (uint64_t)(uintptr_t)u->pDescriptorWrites[i].dstSet;
+      struct obj_state *ds = dst ? state_get(dst, 0) : NULL;
+      if (ds) ds->origin_unknown = 0;
+    }
+    if (!u->descriptorCopyCount) continue;
+    has_copies = 1;
+    for (uint32_t i = 0; i < u->descriptorCopyCount; i++) {
+      uint64_t src = (uint64_t)(uintptr_t)u->pDescriptorCopies[i].srcSet;
+      uint64_t dst = (uint64_t)(uintptr_t)u->pDescriptorCopies[i].dstSet;
+      struct obj_state *ss = src ? state_get(src, 0) : NULL;
+      struct obj_state *ds = dst ? state_get(dst, 0) : NULL;
+      if (ss) ss->copied_from = ss->copy_unpreserved = ss->origin_unknown = 0;
+      if (ds) ds->origin_unknown = 0;
+    }
+  }
+  int oom = has_copies ? updates_materialize_copies() : 0;
   struct shim_rec *newest = NULL;
   for (struct shim_rec *r = updates_head, *n; r; r = n) {
     n = r->cb_next;
@@ -1063,13 +1770,14 @@ static void updates_prune(void) {
   }
   updates_head = updates_tail = NULL;
   updates_count = 0;
+  int lost = 0;
   for (struct shim_rec *r = newest, *n; r; r = n) {
     n = r->cb_next;
     if (!update_needed(r)) {
       rec_free(r);
       continue;
     }
-    update_note_writes(r);
+    update_note_writes(r, oom, &lost);
     r->cb_next = updates_head;
     updates_head = r;
     if (!updates_tail) updates_tail = r;
@@ -1077,7 +1785,10 @@ static void updates_prune(void) {
   }
   written_forget();
   updates_prune_at = updates_count * 2 + 1024;
+  return lost;
 }
+
+static void updates_prune(void) { (void)updates_prune_inner(); }
 
 static void handle_died(uint64_t h);
 
@@ -1115,13 +1826,21 @@ static void children_died(struct shim_rec *r) {
 }
 
 // One handle of a record died. The record goes when none of its handles lives.
-static void handle_died(uint64_t h) {
+static void handle_died_inner(uint64_t h, int may_prune) {
   struct hent *e = hget(h);
   if (!e) return;
+  struct obj_state *st = state_get(h, 0);
+  if (may_prune && st && st->copied_from) {
+    // Materialize surviving destinations before the source set and its layout disappear.
+    st->dying = 1;
+    if (updates_prune_inner()) recs_incomplete = 1;
+    e = hget(h);
+    if (!e) return;
+    st = state_get(h, 0);
+  }
   struct shim_rec *r = e->rec;
   if (e->index < r->nmade) r->made[e->index].live = 0;
   hdel(h);
-  struct obj_state *st = state_get(h, 0);
   uint64_t set_layout = st ? st->layout : 0;
   if (st) state_drop(h, st);
   VkObjectType type = shim_cmd_objtype[r->cmd];
@@ -1139,30 +1858,85 @@ static void handle_died(uint64_t h) {
   rec_free(r);
 }
 
-static void pool_died(uint64_t pool) {
+static void handle_died(uint64_t h) { handle_died_inner(h, 1); }
+
+static int pool_has_copied_from(uint64_t pool) {
+  struct obj_state *ps = state_get(pool, 0);
+  for (uint64_t m = ps ? ps->members : 0; m;) {
+    struct obj_state *ms = state_get(m, 0);
+    if (!ms) break;
+    if (ms->copied_from) return 1;
+    m = ms->pool_next;
+  }
+  return 0;
+}
+
+static void pool_mark_dying(uint64_t pool) {
+  struct obj_state *ps = state_get(pool, 0);
+  for (uint64_t m = ps ? ps->members : 0; m;) {
+    struct obj_state *ms = state_get(m, 0);
+    if (!ms) break;
+    ms->dying = 1;
+    m = ms->pool_next;
+  }
+}
+
+static void pool_died_inner(uint64_t pool, int may_prune) {
   // command buffers and descriptor sets of a pool die with it or with its reset
+  if (may_prune && pool_has_copied_from(pool)) {
+    pool_mark_dying(pool);
+    if (updates_prune_inner()) recs_incomplete = 1;
+  }
   for (;;) {
     struct obj_state *ps = state_get(pool, 0);
     uint64_t h = ps ? ps->members : 0;
-    if (!h) return;
-    handle_died(h);
+    if (!h) break;
+    handle_died_inner(h, 0);
     pool_leave(h);
     ps = state_get(pool, 0);
     if (ps && ps->members == h) ps->members = 0;
   }
 }
 
+static void pool_died(uint64_t pool) { pool_died_inner(pool, 1); }
+
 void shim_destroyed(uint64_t owner, const uint64_t *handles, size_t hsize, size_t n) {
   (void)owner;
   (void)hsize;
   pthread_mutex_lock(&recs_lock);
+  int need_prune = 0;
+  for (size_t i = 0; handles && i < n; i++) {
+    uint64_t h = handles[i];
+    if (!h) continue;
+    struct hent *e = hget(h);
+    if (!e) continue;
+    VkObjectType t = shim_cmd_objtype[e->rec->cmd];
+    struct obj_state *st = state_get(h, 0);
+    if ((st && st->copied_from) || (t == VK_OBJECT_TYPE_DESCRIPTOR_POOL && pool_has_copied_from(h))) {
+      need_prune = 1;
+      break;
+    }
+  }
+  if (need_prune) {
+    for (size_t i = 0; handles && i < n; i++) {
+      uint64_t h = handles[i];
+      if (!h) continue;
+      struct hent *e = hget(h);
+      if (!e) continue;
+      VkObjectType t = shim_cmd_objtype[e->rec->cmd];
+      if (t == VK_OBJECT_TYPE_DESCRIPTOR_POOL) pool_mark_dying(h);
+      struct obj_state *st = state_get(h, 0);
+      if (st) st->dying = 1;
+    }
+    if (updates_prune_inner()) recs_incomplete = 1;
+  }
   for (size_t i = 0; handles && i < n; i++) {
     uint64_t h = handles[i];
     if (!h) continue;
     struct hent *e = hget(h);
     VkObjectType t = e ? shim_cmd_objtype[e->rec->cmd] : VK_OBJECT_TYPE_UNKNOWN;
-    if (t == VK_OBJECT_TYPE_COMMAND_POOL || t == VK_OBJECT_TYPE_DESCRIPTOR_POOL) pool_died(h);
-    handle_died(h);
+    if (t == VK_OBJECT_TYPE_COMMAND_POOL || t == VK_OBJECT_TYPE_DESCRIPTOR_POOL) pool_died_inner(h, 0);
+    handle_died_inner(h, 0);
   }
   pthread_mutex_unlock(&recs_lock);
 }
@@ -1337,6 +2111,12 @@ void shim_recorded(struct shim_rec *r, VkResult res) {
       state_get((uint64_t)(uintptr_t)((struct rec_vkUnmapMemory2 *)r)->pMemoryUnmapInfo->memory, 1)->mapped = NULL;
       break;
     case SHIM_vkUpdateDescriptorSets: {
+      struct rec_vkUpdateDescriptorSets *u = (struct rec_vkUpdateDescriptorSets *)r;
+      for (uint32_t i = 0; i < u->descriptorCopyCount; i++) {
+        uint64_t src = (uint64_t)(uintptr_t)u->pDescriptorCopies[i].srcSet;
+        if (src && u->pDescriptorCopies[i].descriptorCount > 0)
+          state_get(src, 1)->copied_from = 1;
+      }
       r->seq = ++recs_seq;
       r->cb_next = NULL;
       if (updates_tail) updates_tail->cb_next = r;
@@ -2204,20 +2984,6 @@ static void describe_surface(uint64_t surface) {
            iface ? *(const char *const *)iface : "-");
 }
 
-// Whether an image with a sampler written to this binding names the sampler to use: where the set's layout
-// fixes the samplers the field is ignored and may hold anything. Unknown counts as fixed.
-static int write_names_sampler(const VkWriteDescriptorSet *w) {
-  if (w->descriptorType != VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) return 0;
-  struct obj_state *st = state_get((uint64_t)(uintptr_t)w->dstSet, 0);
-  struct hent *e = st && st->layout ? hget(st->layout) : NULL;
-  if (!e || e->rec->cmd != SHIM_vkCreateDescriptorSetLayout) return 0;
-  const VkDescriptorSetLayoutCreateInfo *ci = ((struct rec_vkCreateDescriptorSetLayout *)e->rec)->pCreateInfo;
-  for (uint32_t i = 0; i < ci->bindingCount; i++)
-    if (ci->pBindings[i].binding == w->dstBinding)
-      return ci->pBindings[i].descriptorType == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER && !ci->pBindings[i].pImmutableSamplers;
-  return 0;
-}
-
 // What a write puts into one element of a set, when it still exists: the driver reads the object while it
 // writes.
 static int write_refers_to_live(const VkWriteDescriptorSet *w, uint32_t j, int names_sampler, const struct shim_rec *r) {
@@ -2273,15 +3039,25 @@ static int replay_update(struct shim_rec *r) {
       writes[nwrites++] = *w;
       continue;
     }
-    int names_sampler = write_names_sampler(w);
+    struct range_iter it;
+    int has_range = range_begin((uint64_t)(uintptr_t)w->dstSet, w->dstBinding, w->dstArrayElement, w->descriptorCount, &it) >= 0;
+    struct slot_coord run_start = {w->dstBinding, w->dstArrayElement};
     uint32_t start = 0;
     for (uint32_t j = 0; j <= w->descriptorCount; j++) {
-      if (j < w->descriptorCount && write_refers_to_live(w, j, names_sampler, r)) continue;
+      struct slot_coord cur = {w->dstBinding, w->dstArrayElement + j};
+      if (j < w->descriptorCount && has_range) range_next(&it, &cur);
+      int names_sampler = w->descriptorType == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER &&
+                          binding_names_sampler((uint64_t)(uintptr_t)w->dstSet, cur.binding);
+      if (j < w->descriptorCount && write_refers_to_live(w, j, names_sampler, r)) {
+        if (j == start) run_start = cur;
+        continue;
+      }
       if (j > start) {
         VkWriteDescriptorSet *part = &writes[nwrites++];
         *part = *w;
         if (j - start != w->descriptorCount) {
-          part->dstArrayElement += start;
+          part->dstBinding = run_start.binding;
+          part->dstArrayElement = run_start.element;
           part->descriptorCount = j - start;
           if (part->pImageInfo) part->pImageInfo += start;
           if (part->pBufferInfo) part->pBufferInfo += start;
