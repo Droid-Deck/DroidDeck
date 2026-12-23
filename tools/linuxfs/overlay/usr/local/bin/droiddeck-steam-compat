@@ -626,7 +626,7 @@ DOWNLOAD_PAUSE_UNDO_JS = r"""
     }
     if (window.__droiddeckDlPause === handler) delete window.__droiddeckDlPause;
     if (window.__droiddeckDlPauseRecovery === handler) delete window.__droiddeckDlPauseRecovery;
-    return flag ? "cleared" : "stopped";
+    return flag ? "cleared" : "";
   }
   if (!flag) return "";
   if (typeof SteamClient?.Downloads?.EnableAllDownloads !== "function") return "unavailable";
@@ -2160,13 +2160,22 @@ class Helper:
         if vr_games and (self.vr_launch is None or self.vr_launch.poll() is not None):
             say("preparing SteamVR for library app(s): " + ", ".join(sorted(vr_games)))
             self.vr_launch = launch_steamvr()
+        file_requests = set()
         for e in events:
             if called(e, BRIGHTNESS_BINDING):
                 brightness_request(e.get("params", {}).get("payload"))
             if called(e, HDR_BINDING):
                 hdr_request(e.get("params", {}).get("payload"))
             if called(e, FILE_BINDING) and isinstance(e.get("params", {}).get("payload"), str):
-                self.open_chooser(e["params"]["payload"])
+                payload = e["params"]["payload"]
+                try:
+                    ident = int(json.loads(payload)["id"])
+                except (ValueError, KeyError, TypeError):
+                    self.open_chooser(payload)
+                else:
+                    if ident not in file_requests:
+                        file_requests.add(ident)
+                        self.open_chooser(payload)
             if called(e, CLOUD_BINDING):
                 request = cloud_request(e.get("params", {}).get("payload"))
                 if request:
