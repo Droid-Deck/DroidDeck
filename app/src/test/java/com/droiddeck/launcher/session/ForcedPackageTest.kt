@@ -125,6 +125,24 @@ class ForcedPackageTest {
         assertTrue(carried.getValue("dxvk").optBoolean("auto"))
     }
 
+    @Test fun guardedQueuedTrialCarriesItsRealTargetAcrossProtonReplacement() {
+        val target = "DD-dxvk-3.2.1+11-nightly.wcp"
+        val state = JSONObject()
+            .put("active", JSONObject().put("old-proton", JSONObject().put("dxvk",
+                JSONObject().put("file", "baseline.wcp").put("label", "baseline"))))
+            .put("queued", JSONObject().put("old-proton", JSONObject().put("dxvk",
+                JSONObject().put("kind", "guardedTrial").put("file", ".droiddeck-guarded")
+                    .put("targetFile", target).put("label", "nightly").put("auto", true)
+                    .put("trialExpectedVersion", "old-version").put("trialExpectedFile", "baseline.wcp")
+                    .put("trialExpectedSelectionAt", 42L))))
+        val carried = ComponentsManager.carried(state, "old-proton") { true }.getValue("dxvk")
+
+        assertEquals(target, carried.getString("file"))
+        assertEquals("package", carried.getString("kind"))
+        assertTrue(carried.optBoolean("auto"))
+        assertTrue(carried.optBoolean("trial"))
+    }
+
     @Test fun pendingGuardedTrialKeepsItsTargetPackageInUseAfterQueueLoss() {
         val target = "DD-dxvk-3.2.1+11-nightly.wcp"
         val state = JSONObject().put("pendingGuardedTrials", JSONObject().put("proton-exp",
