@@ -229,6 +229,7 @@ class StartFolder(unittest.TestCase):
         self.root = Path(tempfile.mkdtemp(prefix='start folder ')).resolve()
         self.addCleanup(shutil.rmtree, self.root)
         self.game = self.root / 'root/Quantum Break'
+        self.extra = {}
         self.exe = self.game / 'dx11/QuantumBreak.exe'
         self.exe.parent.mkdir(parents=True)
         self.tool, self.started = self.root / 'tool', self.root / 'started'
@@ -254,7 +255,7 @@ class StartFolder(unittest.TestCase):
     def start(self, verb, program, android):
         self.started.unlink(missing_ok=True)
         env = {'PATH': '/usr/bin:/bin', 'HOME': str(self.root), 'DDNATV_ROOT': str(self.root), 'PROGRAM': android,
-               'DDNATV_BINDS': f'{self.root}:{self.root}', 'STEAM_COMPAT_DATA_PATH': '/compat'}
+               'DDNATV_BINDS': f'{self.root}:{self.root}', 'STEAM_COMPAT_DATA_PATH': '/compat', **self.extra}
         run = subprocess.run(['bash', str(self.tool / 'proton'), verb, program], cwd=self.game, env=env,
                              capture_output=True, text=True, timeout=60)
         log = self.root / 'compat/droiddeck-bionic.log'
@@ -267,6 +268,15 @@ class StartFolder(unittest.TestCase):
                                        ('waitforexitandrun', 'X:\\Game.exe', 'X:\\Game.exe')):
             with self.subTest(verb=verb, program=program):
                 self.assertEqual([str(self.game)], self.start(verb, program, android))
+
+    def test_the_idle_yield_sleep_is_on_unless_the_player_sets_it(self):
+        shown, linker = self.root / 'throttle', self.root / 'linker'
+        linker.write_text(linker.read_text().replace('exit 0', f'echo "$WINE_SLEEP0_THROTTLE" > {shlex.quote(str(shown))}; exit 0'))
+        for given, expected in (({}, '1500,50,10,500'), ({'WINE_SLEEP0_THROTTLE': '0'}, '0')):
+            with self.subTest(given=given):
+                self.extra = given
+                self.start('waitforexitandrun', '/root/Quantum Break/dx11/QuantumBreak.exe', str(self.exe))
+                self.assertEqual(expected, shown.read_text().strip())
 
 
 class DirectController(unittest.TestCase):
