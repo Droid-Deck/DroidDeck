@@ -375,12 +375,13 @@ object Glasses {
         }
         val choice = if (value == "auto") "" else value
         if (choice.isNotEmpty() && s.resolutions.none { it.key == choice }) return@post
-        if (GlassesDisplayModes.choice(_settings.value, profile) == choice) return@post
         val active = GlassesDisplayModes.profile(s.sbs, s.vrActive)
         val inheritedByVr = s.vrActive && _settings.value.resolutionVr.isEmpty() &&
             profile == GlassesDisplayModes.profile(s.sbs, false)
         val applyNow = (profile == active || inheritedByVr) && s.canControl && !s.switching3d &&
             model?.resolutions?.isNotEmpty() == true
+        if (GlassesDisplayModes.choice(_settings.value, profile) == choice &&
+            (!applyNow || s.viture?.supportsNative != true)) return@post
         setDisplayPreference(applyNow) { when (profile) {
             GlassesDisplayProfile.TWO_D -> it.copy(resolution2d = choice)
             GlassesDisplayProfile.THREE_D -> it.copy(resolution3d = choice)
@@ -438,7 +439,10 @@ object Glasses {
         handler.removeCallbacks(expireSteamVrStart)
         handler.removeCallbacks(resumeSteamVrSpatial)
         updateSpatialMode()
-        if (wasWaiting && !_state.value.vrActive) resumePendingRestore()
+        if (wasWaiting && !_state.value.vrActive) {
+            resumePendingRestore()
+            retryLostVrRestore()
+        }
     }
 
     // A deferred restore may already be ahead of RUNNING in the glasses handler queue.
@@ -1104,33 +1108,52 @@ object Glasses {
         return true
     }
 
-    internal fun retryLostVrRestore(open: (UsbDevice) -> VitureDeviceLink? = {
+    internal fun retryLostVrRestore(retry: Boolean = true, open: (UsbDevice) -> VitureDeviceLink? = {
         VitureSdkLink.open(usb, it, File(app.noBackupFilesDir, "viture"), listener = null)
     }) {
-        if (_state.value.vrActive) return
         val key = lostVrRestoreKey ?: return
-        lostVrRestoreKey = null
-        val failed = failedSdkDevice ?: return
+        fun deferred() = link != null || _state.value.vrActive || queuedVrStarts.get() != 0 || steamVrSpatialGate.waiting
+        if (deferred()) return
+        val failed = failedSdkDevice
         val saved = savedNativeRestore(key)
-        if (link != null || saved !in 1..2 || queuedVrStarts.get() != 0 || steamVrSpatialGate.waiting) return
+        if (failed == null || saved !in 1..2) {
+            lostVrRestoreKey = null
+            return
+        }
+        fun owner(): UsbDevice? {
+            val device = usb.deviceList[failed.deviceName]
+            if (device == null || device.vendorId != failed.vendorId || device.productId != failed.productId) {
+                lostVrRestoreKey = null
+                return null
+            }
+            if (!usb.hasPermission(device)) return null
+            val serialKey = nativeRestoreKey(device) ?: return null
+            if (serialKey == key) return device
+            lostVrRestoreKey = null
+            return null
+        }
         // A failed pose worker must stay stopped until the user retries tracking.
         runCatching {
-            val device = usb.deviceList[failed.deviceName] ?: return
-            if (!usb.hasPermission(device) || nativeRestoreKey(device) != key) return
-            val controls = open(device) ?: return
+            val controls = open(owner() ?: return) ?: return@runCatching
             try {
                 val mode = controls.deviceValue(VitureSdk.VALUE_NATIVE_MODE)
                 val dof = if (mode == 1f) controls.deviceValue(VitureSdk.VALUE_NATIVE_DOF) else null
-                if (queuedVrStarts.get() != 0 || steamVrSpatialGate.waiting || savedNativeRestore(key) != saved ||
-                    nativeRestoreKey(usb.deviceList[failed.deviceName]) != key) return
+                if (owner() == null || savedNativeRestore(key) != saved || deferred()) return
                 if (mode == 0f || dof == 1f || dof == 2f ||
                     (dof == 0f && controls.deviceControl(VitureSdk.CONTROL_NATIVE_DOF, saved.toFloat()) == 0)) {
-                    clearNativeRestore(key = key)
+                    if (clearNativeRestore(key = key)) lostVrRestoreKey = null
+                    return
                 }
             } finally {
                 controls.close()
             }
         }.onFailure { Log.w(TAG, "VITURE tracking restore after pose loss failed", it) }
+        if (retry) {
+            val generation = linkGeneration
+            handler.postDelayed({
+                if (generation == linkGeneration && lostVrRestoreKey == key) retryLostVrRestore(false, open)
+            }, 300)
+        }
     }
 
     private fun restoreNativeTracking(pending: NativeRestore, retries: Int = 2) {
@@ -1580,7 +1603,10 @@ object Glasses {
                 UsbManager.ACTION_USB_DEVICE_DETACHED -> if (intent.device()?.let { isGlassesVendor(it.vendorId) } == true) {
                     val detached = intent.device()
                     if (detached != null && detached.deviceName == pendingPermissionDevice?.deviceName) pendingPermissionDevice = null
-                    if (detached == failedSdkDevice) failedSdkDevice = null
+                    if (detached == failedSdkDevice) {
+                        failedSdkDevice = null
+                        lostVrRestoreKey = null
+                    }
                     if (detached == retriedSdkDevice) retriedSdkDevice = null
                     refresh()
                 }
@@ -1616,7 +1642,10 @@ object Glasses {
         }
         val selected = known.firstOrNull { canOpenModel(it.second) } ?: known.firstOrNull()
         val device = selected?.first
-        if (device != failedSdkDevice) failedSdkDevice = null
+        if (device != failedSdkDevice) {
+            failedSdkDevice = null
+            lostVrRestoreKey = null
+        }
         if (device != retriedSdkDevice) retriedSdkDevice = null
         val detected = selected?.second
         val controllable = detected?.let(::canOpenModel) == true
@@ -2398,6 +2427,8 @@ object Glasses {
             val requestedHz = if (sbs) g.sbsHz else g.refreshHz
             val selected = sized.filter { it.hz <= requestedHz }.maxByOrNull { it.hz } ?: sized.minByOrNull { it.hz }
             if (selected == null) return vitureError(-10)
+            // Unconfirmed writes can leave the saved resolution ahead of hardware readback.
+            if (!preserveDisplayShape && preference == _settings.value && selected == device.selectedDisplayMode) return
             val result = sdk.writeDisplay(selected.code, device.nativeMode == 1, ::allowed) ?: return
             if (result != 0 && result != VitureSdk.NATIVE_DISPLAY_UNCONFIRMED) return vitureError(result)
             if (preference != null) update { if (sbs) g.copy(gameOnGlasses = true) else g }

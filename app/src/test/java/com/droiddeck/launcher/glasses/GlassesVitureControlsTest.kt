@@ -460,6 +460,81 @@ class GlassesVitureControlsTest {
         Glasses.retryLostVrRestore { controls }
         assertTrue(controls.closed)
         assertTrue(controls.controls.isEmpty())
+        assertNotNull(field("lostVrRestoreKey").get(null))
+        reconnect("serial-a")
+        assertEquals(2f, device.nativeDof)
+    }
+
+    @Test fun queuedVrRestartDefersLostTrackingRecoveryUntilTheNextExit() {
+        losePoseAndControlLink()
+        Glasses.setVrActive(false)
+        Glasses.setVrActive(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(state.value.vrActive)
+        assertNotNull(field("lostVrRestoreKey").get(null))
+        state.value = state.value.copy(vrActive = false)
+        val controls = RecordingDevice(hasImu = false)
+        Glasses.retryLostVrRestore { controls }
+        assertEquals(listOf(VitureSdk.CONTROL_NATIVE_DOF to 2f), controls.controls)
+        assertNull(field("lostVrRestoreKey").get(null))
+    }
+
+    @Test fun vrStartDuringControlOpenPreventsTheWriteWithoutConsumingTheRestore() {
+        losePoseAndControlLink()
+        state.value = state.value.copy(vrActive = false)
+        val controls = RecordingDevice(hasImu = false)
+        Glasses.retryLostVrRestore {
+            Glasses.setVrActive(true)
+            controls
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(controls.closed)
+        assertTrue(controls.controls.isEmpty())
+        assertNotNull(field("lostVrRestoreKey").get(null))
+    }
+
+    @Test fun lostTrackingRecoveryRetriesATransientOpenFailureOnlyOnce() {
+        losePoseAndControlLink()
+        state.value = state.value.copy(vrActive = false)
+        var attempts = 0
+        Glasses.retryLostVrRestore { attempts++; null }
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
+        assertEquals(2, attempts)
+        assertNotNull(field("lostVrRestoreKey").get(null))
+        val controls = RecordingDevice(hasImu = false)
+        Glasses.retryLostVrRestore { controls }
+        assertEquals(2f, controls.nativeDof)
+        assertNull(field("lostVrRestoreKey").get(null))
+    }
+
+    @Test fun lostTrackingRecoveryUsesFreshControlsAfterAReadFailure() {
+        losePoseAndControlLink()
+        state.value = state.value.copy(vrActive = false)
+        val first = RecordingDevice(hasImu = false).apply { failDofRead = true }
+        val retry = RecordingDevice(hasImu = false)
+        Glasses.retryLostVrRestore { if (first.closed) retry else first }
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertTrue(first.closed)
+        assertTrue(first.controls.isEmpty())
+        assertTrue(retry.closed)
+        assertEquals(listOf(VitureSdk.CONTROL_NATIVE_DOF to 2f), retry.controls)
+        assertNull(field("lostVrRestoreKey").get(null))
+    }
+
+    @Test fun delayedLostTrackingRetryRejectsAReplacementAfterAFailedWrite() {
+        losePoseAndControlLink()
+        state.value = state.value.copy(vrActive = false)
+        val first = RecordingDevice(hasImu = false).apply { failRestore = true }
+        val replacement = RecordingDevice(hasImu = false)
+        Glasses.retryLostVrRestore { if (first.closed) replacement else first }
+        assertTrue(first.closed)
+        assertNotNull(field("lostVrRestoreKey").get(null))
+        val usb = field("usb").get(null) as android.hardware.usb.UsbManager
+        shadowOf(usb).addOrUpdateUsbDevice(glasses("serial-b"), true)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertFalse(replacement.closed)
+        assertTrue(replacement.controls.isEmpty())
+        assertNull(field("lostVrRestoreKey").get(null))
         reconnect("serial-a")
         assertEquals(2f, device.nativeDof)
     }
@@ -471,6 +546,7 @@ class GlassesVitureControlsTest {
         Glasses.retryLostVrRestore { controls }
         assertTrue(controls.closed)
         assertTrue(controls.controls.isEmpty())
+        assertNull(field("lostVrRestoreKey").get(null))
         reconnect("serial-a")
         assertTrue(device.controls.isEmpty())
     }
@@ -3875,7 +3951,46 @@ class GlassesVitureControlsTest {
         clock.idleFor(Duration.ofMillis(350))
         assertEquals(0x33, state.value.viture!!.displayMode)
         assertTrue(state.value.viture!!.displaySelected)
+        Glasses.setResolution(GlassesDisplayProfile.TWO_D, "1920x1080")
+        clock.idle()
         assertEquals(1, device.controls.size)
+    }
+
+    @Test fun reselectingTheSavedResolutionRetriesAMismatchedDelayedReadback() {
+        val clock = shadowOf(Looper.getMainLooper())
+        device.displayResult = VitureSdk.NATIVE_DISPLAY_UNCONFIRMED
+        device.nativeDisplay = -7
+        Glasses.setResolution(GlassesDisplayProfile.TWO_D, "1920x1080")
+        clock.idle()
+        device.nativeDisplay = 0x36
+        clock.idleFor(Duration.ofMillis(350))
+        assertEquals("1920x1080", settings.value.resolution2d)
+        assertEquals(0x36, state.value.viture!!.displayMode)
+        device.displayResult = 0
+        Glasses.setResolution(GlassesDisplayProfile.TWO_D, "1920x1080")
+        clock.idle()
+        assertEquals(listOf(0x33, 0x33), device.controls.map { it.second.toInt() })
+        assertEquals(0x33, state.value.viture!!.displayMode)
+        assertNull(state.value.viture!!.error)
+    }
+
+    @Test fun inheritedVrResolutionRetriesOnlyTheActiveProfileAndComparesTheEntireMode() {
+        state.value = state.value.copy(vrActive = true)
+        val clock = shadowOf(Looper.getMainLooper())
+        device.displayResult = VitureSdk.NATIVE_DISPLAY_UNCONFIRMED
+        device.nativeDisplay = 0x31
+        Glasses.setResolution(GlassesDisplayProfile.TWO_D, "1920x1080")
+        clock.idle()
+        assertEquals(0x31, state.value.viture!!.displayMode)
+        device.displayResult = 0
+        repeat(2) { Glasses.setResolution(GlassesDisplayProfile.THREE_D, "1920x1200") }
+        clock.idle()
+        assertEquals(1, device.controls.size)
+        repeat(2) { Glasses.setResolution(GlassesDisplayProfile.TWO_D, "1920x1080") }
+        clock.idle()
+        assertEquals(listOf(0x33, 0x33), device.controls.map { it.second.toInt() })
+        assertEquals(0x33, state.value.viture!!.displayMode)
+        assertTrue(settings.value.resolutionVr.isEmpty())
     }
 
     @Test fun resolutionCanBeRetriedOnceTheNativeDisplayModeIsKnown() {
