@@ -4707,23 +4707,23 @@ static char *host_path(const char *path) {
 // slots folder, in names without a leading dot. Entries end with a NUL, as a directory's name may hold a newline, and
 // start with one, which closes what an append that failed halfway left. 0 when the save may go ahead.
 static int note_outside_dump(const char *dir) {
-  char *slots = host_path("/var/lib/droiddeck-snapshots"), full[PATH_LEN], list[PATH_LEN + 16];
+  char *slots = host_path("/var/lib/droiddeck-snapshots"), *cwd = NULL, list[PATH_LEN + 16];
   size_t n = strlen(slots);
-  full[0] = 0;
   // a relative name is listed in full, as the session script resolves it from another folder
-  if (dir[0] != '/' && !getcwd(full, sizeof(full))) {
+  if (dir[0] != '/' && !(cwd = getcwd(NULL, 0))) {
     free(slots);
     return -1;
   }
+  const char *full = cwd ? cwd : "";
   int slot = !strncmp(dir, slots, n) && dir[n] == '/' && dir[n + 1] && dir[n + 1] != '.' && !strchr(dir + n + 1, '/');
   if (!slot) mkdir(slots, 0700);
   snprintf(list, sizeof(list), "%s/.outside", slots);
   free(slots);
-  if (slot) return 0;
-  FILE *f = fopen(list, "ae");
-  if (!f) return -1;
-  int written = fputc(0, f) == 0 && fprintf(f, "%s%s%s", full, full[0] ? "/" : "", dir) > 0 && fputc(0, f) == 0;
-  return fclose(f) == 0 && written ? 0 : -1;
+  FILE *f = slot ? NULL : fopen(list, "ae");
+  int written = f && fputc(0, f) == 0 && fprintf(f, "%s%s%s", full, full[0] ? "/" : "", dir) > 0 && fputc(0, f) == 0;
+  int closed = f && fclose(f) == 0;
+  free(cwd);
+  return slot || (written && closed) ? 0 : -1;
 }
 
 int main(int argc, char **argv) {

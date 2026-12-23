@@ -53,7 +53,7 @@ int main(int argc, char **argv) {
   chmod(full, 0400);
   printf("unwritable %d\n", access(full, W_OK) ? note_outside_dump(host_path("/root/later")) : -9);
   chmod(full, 0600);
-  // a relative save from a folder whose name getcwd() cannot give in full is refused
+  // a relative save from a folder whose name is longer than PATH_LEN is listed in full
   for (int i = 0; i < 6; i++) {
     char part[101];
     memset(part, 'd', 100);
@@ -105,11 +105,12 @@ class DdsnapPathsTest(unittest.TestCase):
         listed = Path(root, "var/lib/droiddeck-snapshots/.outside").read_bytes().decode()
         self.assertTrue(listed.endswith("\0"))
         self.assertEqual([f"{root}/var/lib/droiddeck-snapshots/manual/save", f"{root}/var/lib/droiddeck-snapshots/.manual",
-                          "/fragment", f"{root}/root/my save", f"{root}/root/two\nlines", f"{root}/relative"],
+                          "/fragment", f"{root}/root/my save", f"{root}/root/two\nlines", f"{root}/relative",
+                          "/".join([root] + ["d" * 100] * 6 + ["relative"])],
                          [entry for entry in listed.split("\0") if entry])
         # a list that cannot be written stops the save (root writes it anyway, so that case is not seen)
         self.assertIn(seen["unwritable"], ("-1", "-9"))
-        self.assertEqual("-1", seen["deep"])
+        self.assertEqual("0", seen["deep"])
 
 
 if __name__ == "__main__":
