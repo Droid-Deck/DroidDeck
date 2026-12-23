@@ -4,6 +4,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -69,7 +70,7 @@ class UpscaleComponentStatusTest {
         assertEquals(2, gameReads)
     }
 
-    @Test fun failedReadsAndRacyMtimeWindowsAreNotCached() {
+    @Test fun failedReadsAreNotCached() {
         val statusFile = status(100_000L)
         val gameFile = tmp.newFile("game-unreadable").apply {
             writeText("app=1086940\non=1\n")
@@ -77,29 +78,29 @@ class UpscaleComponentStatusTest {
         }
         var statusReads = 0
         var gameReads = 0
-        if (statusFile.setReadable(false) && !statusFile.canRead()) {
-            try {
-                assertNull(UpscaleComponent.freshStatus(statusFile, launchedMs = 99_000L, nowMs = 101_000L) { statusReads++ })
-                assertEquals(1, statusReads)
-            } finally {
-                statusFile.setReadable(true)
-            }
-            val recovered = UpscaleComponent.freshStatus(statusFile, launchedMs = 99_000L, nowMs = 102_000L) { statusReads++ }
-            assertEquals("FSR4.1-Lite-GPU", recovered?.backendTag)
-            assertEquals(2, statusReads)
+        assumeTrue(statusFile.setReadable(false) && !statusFile.canRead())
+        try {
+            assertNull(UpscaleComponent.freshStatus(statusFile, launchedMs = 99_000L, nowMs = 101_000L) { statusReads++ })
+            assertEquals(1, statusReads)
+        } finally {
+            statusFile.setReadable(true)
         }
-        if (gameFile.setReadable(false) && !gameFile.canRead()) {
-            try {
-                assertNull(UpscaleComponent.launchScanFile(gameFile, nowMs = 101_000L) { gameReads++ })
-                assertEquals(1, gameReads)
-            } finally {
-                gameFile.setReadable(true)
-            }
-            val recovered = UpscaleComponent.launchScanFile(gameFile, nowMs = 102_000L) { gameReads++ }
-            assertEquals("1086940", recovered?.appId)
-            assertEquals(2, gameReads)
+        val recovered = UpscaleComponent.freshStatus(statusFile, launchedMs = 99_000L, nowMs = 102_000L) { statusReads++ }
+        assertEquals("FSR4.1-Lite-GPU", recovered?.backendTag)
+        assertEquals(2, statusReads)
+        assumeTrue(gameFile.setReadable(false) && !gameFile.canRead())
+        try {
+            assertNull(UpscaleComponent.launchScanFile(gameFile, nowMs = 101_000L) { gameReads++ })
+            assertEquals(1, gameReads)
+        } finally {
+            gameFile.setReadable(true)
         }
+        val recoveredScan = UpscaleComponent.launchScanFile(gameFile, nowMs = 102_000L) { gameReads++ }
+        assertEquals("1086940", recoveredScan?.appId)
+        assertEquals(2, gameReads)
+    }
 
+    @Test fun racyMtimeWindowIsNotCached() {
         val racyFile = tmp.newFile("game-racy").apply {
             writeText("app=111\non=1\n")
             setLastModified(200_000L)
