@@ -139,6 +139,19 @@ class AppFilesProviderTest {
         }
     }
 
+    @Test fun completedNestedBenchmarkPreventsAncestorRelocation() {
+        val logs = SessionFiles.logDirectory(app)
+        val csv = File(logs, "2026-12-22-01-steam/nested/archive/${SessionPerformanceLog.FILE}").apply {
+            parentFile!!.mkdirs()
+            writeText("elapsed_ms")
+        }
+        val ancestor = csv.parentFile!!.parentFile!!.parentFile!!
+        assertThrows(FileNotFoundException::class.java) {
+            provider.renameDocument(ancestor.absolutePath, "moved-session")
+        }
+        assertTrue(csv.isFile)
+    }
+
     @Test fun ordinaryFileStillOpens() {
         val save = file("files/saves/slot1.sav", "progress")
         provider.openDocument(save.absolutePath, "r", null).use { pfd ->
