@@ -186,7 +186,7 @@ class SessionControlDesignTest {
             }
         }
         compose.onNodeWithText("ZeroPacer (global)", substring = true).assertIsNotEnabled()
-        compose.onNodeWithText("unavailable while editing another game's profile").assertExists()
+        compose.onNodeWithText("unavailable while editing another game's profile", substring = true).assertExists()
     }
 
     @Test
