@@ -13,9 +13,34 @@ void vkp_queue_settle(void) {
     if (fail_settle) completion_unknown = 1;
 }
 int vkp_completion_unknown(void) { return completion_unknown; }
+static char npu_steps[16];
+static int npu_ready, npu_submit = 0, npu_ok = 1, npu_asked, npu_releases;
+static void npu_step(char step) {
+    npu_steps[strlen(npu_steps)] = step;
+}
 #include "vk_loader.h"
 struct vk_api g_vk;
+int vkp_submit_recorded(VkCommandBuffer cmd) {
+    (void)cmd;
+    npu_step('S');
+    return npu_submit;
+}
 #include "effects_chain.c"
+
+int npu_sr_ready(VkDevice dev, const VkPhysicalDeviceMemoryProperties *mp, int w, int h, struct npu_sr_frame *frame) {
+    (void)dev; (void)mp;
+    npu_asked++;
+    *frame = (struct npu_sr_frame){(VkBuffer)(uintptr_t)90, 0, (VkDeviceSize)(w * h * 4), 4096 * 1024, (VkDeviceSize)(w * h * 16)};
+    return npu_ready;
+}
+int npu_sr_execute(void) {
+    npu_step('X');
+    return npu_ok;
+}
+void npu_sr_release(VkDevice dev) {
+    (void)dev;
+    npu_releases++;
+}
 
 static unsigned views, sets, freed_views, freed_sets;
 static VkImageView bound_view;
@@ -127,6 +152,92 @@ static void check_smaa_tables(void) {
         assert(vkp_effects_run(VK_NULL_HANDLE, (VkImage)(uintptr_t)10, 1280, 720, 1280, 720, &w, &h) == g_t[0].img);
         assert(weight_passes == frame && area_copies == frame && search_copies == frame);
     }
+}
+
+static void VKAPI_CALL npu_copy_in(VkCommandBuffer c, VkImage i, VkImageLayout l, VkBuffer b, uint32_t n,
+                                   const VkBufferImageCopy *r) {
+    (void)c;
+    assert(i == (VkImage)(uintptr_t)10 && l == VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL && b == (VkBuffer)(uintptr_t)90);
+    assert(n == 1 && r->bufferOffset == 0 && r->imageExtent.width == 960 && r->imageExtent.height == 540);
+    npu_step('I');
+}
+static void VKAPI_CALL npu_copy_out(VkCommandBuffer c, VkBuffer b, VkImage i, VkImageLayout l, uint32_t n,
+                                    const VkBufferImageCopy *r) {
+    (void)c;
+    assert(i == g_npu.img && l == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL && b == (VkBuffer)(uintptr_t)90);
+    assert(n == 1 && r->bufferOffset == 4096 * 1024 && r->imageExtent.width == 1920 && r->imageExtent.height == 1080);
+    npu_step('O');
+}
+static void VKAPI_CALL destroy_npu_image(VkDevice dev, VkImage image, const VkAllocationCallbacks *alloc) {
+    (void)dev; (void)alloc;
+    assert(image == (VkImage)(uintptr_t)45);
+}
+
+static VkImage npu_frame(int out_w, int out_h, int *w, int *h) {
+    memset(npu_steps, 0, sizeof(npu_steps));
+    npu_asked = 0;
+    last_bound_pipeline = VK_NULL_HANDLE;
+    return vkp_effects_run(VK_NULL_HANDLE, (VkImage)(uintptr_t)10, 960, 540, out_w, out_h, w, h);
+}
+
+static void check_npu(void) {
+    record_into_stubs();
+    g_vk.CmdCopyImageToBuffer = npu_copy_in;
+    g_vk.CmdCopyBufferToImage = npu_copy_out;
+    g_rp = (VkRenderPass)(uintptr_t)5;
+    g_pipe[P_EASU] = (VkPipeline)(uintptr_t)6;
+    g_pipe[P_RCAS] = (VkPipeline)(uintptr_t)7;
+    g_ready = 1;
+    const VkImage input = (VkImage)(uintptr_t)10, doubled = (VkImage)(uintptr_t)45;
+    g_npu = (struct fx_target){.img = doubled, .w = 1920, .h = 1080};
+    g_t[0] = (struct fx_target){.img = (VkImage)(uintptr_t)30, .w = 1920, .h = 1080};
+    g_mid = (struct fx_target){.img = (VkImage)(uintptr_t)32, .w = 1920, .h = 1080};
+    vkp_effects_set_scaling(9);
+    vkp_effects_begin_frame();
+    assert(g_npu.img == doubled && !npu_releases);
+    assert(vkp_effects_prepare_generated(960, 540, 1920, 1080) == 0);
+    int w, h;
+
+    /* The GPU's work goes out before the NPU reads it, and an output of twice the size needs no GPU filter. */
+    npu_ready = 1;
+    assert(npu_frame(1920, 1080, &w, &h) == doubled && w == 1920 && h == 1080);
+    assert(!strcmp(npu_steps, "ISXO") && last_bound_pipeline == VK_NULL_HANDLE);
+
+    /* FSR scales the doubled picture on to a larger output, without its sharpening pass. */
+    g_t[0].w = 2560; g_t[0].h = 1440;
+    assert(npu_frame(2560, 1440, &w, &h) == g_t[0].img && w == 2560 && h == 1440);
+    assert(!strcmp(npu_steps, "ISXO") && last_bound_pipeline == g_pipe[P_EASU] && g_scene.img == doubled);
+
+    /* No graph yet, or the NPU fails: FSR on the game's own picture. */
+    g_t[0].w = 1920; g_t[0].h = 1080;
+    npu_ready = 0;
+    assert(npu_frame(1920, 1080, &w, &h) == g_t[0].img && w == 1920 && h == 1080);
+    assert(!npu_steps[0] && npu_asked == 1 && last_bound_pipeline == g_pipe[P_RCAS] && g_scene.img == input);
+    npu_ready = 1;
+    npu_ok = 0;
+    assert(npu_frame(1920, 1080, &w, &h) == g_t[0].img);
+    assert(!strcmp(npu_steps, "ISX") && g_scene.img == input);
+    npu_ok = 1;
+
+    /* The frame cannot be finished once its first half is lost. */
+    npu_submit = -1;
+    assert(npu_frame(1920, 1080, &w, &h) == VK_NULL_HANDLE);
+    npu_submit = 0;
+
+    /* Nothing to enlarge, and HDR, leave the NPU alone. */
+    assert(npu_frame(960, 540, &w, &h) == input && w == 960 && !npu_asked);
+    g_scene_is_pq = 1;
+    npu_frame(1920, 1080, &w, &h);
+    assert(!npu_asked);
+    g_scene_is_pq = 0;
+
+    /* Another filter frees the picture and the shared memory at the next frame. */
+    g_vk.DestroyImage = destroy_npu_image;
+    target_image = doubled;
+    vkp_effects_set_scaling(4);
+    vkp_effects_begin_frame();
+    assert(!g_npu.img && npu_releases == 1);
+    target_events = target_forgot_at = 0;
 }
 
 static VkResult VKAPI_CALL fail_create_image(VkDevice dev, const VkImageCreateInfo *info,
@@ -368,6 +479,8 @@ int main(int argc, char **argv) {
         check_settle_quarantine();
     } else if (!strcmp(argv[1], "crt-fallback")) {
         check_crt_fallback();
+    } else if (!strcmp(argv[1], "npu")) {
+        check_npu();
     } else if (!strcmp(argv[1], "smaa-tables")) {
         check_smaa_tables();
     } else if (!strcmp(argv[1], "generated")) {

@@ -3,6 +3,9 @@ add_library(droiddeckwayland SHARED
         src/clock_domain.c
         src/vk_present.c
         src/effects_chain.c
+        src/npu_sr.c
+        src/npu_sr_graph.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../tools/upscale/layer/fsr4_qnn.c
         src/cardboard.c
         src/spatialpose.c
         src/vk_loader.c
@@ -57,6 +60,7 @@ target_include_directories(droiddeckwayland PRIVATE
         src
         ${CMAKE_CURRENT_SOURCE_DIR}/../shaders
         ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../tools/gpuload/src
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../tools/upscale/layer
 )
 
 set(DROIDDECK_FRAMEGEN_LSFG_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../framegen/lsfg)

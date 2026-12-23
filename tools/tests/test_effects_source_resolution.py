@@ -305,6 +305,7 @@ static int ensure_scene_image(int w, int h) {
 }
 static VkFilter vkp_effects_blit_filter(void) { return 0; }
 static void blendp_begin_frame(void) {}
+static void vkp_effects_begin_frame(void) {}
 static int record_bars_clear(int cmd, int target, const VkImageBlit *blit) { return 1; }
 static int compose_hdr(int cmd, const struct vkp_draw *draws, int n, const struct vkp_hdr_frame *hdr,
                        int w, int h, int target, int format, int output) {

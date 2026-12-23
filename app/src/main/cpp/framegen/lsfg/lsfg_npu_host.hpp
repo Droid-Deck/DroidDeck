@@ -59,6 +59,7 @@ public:
     void configure(bool on, const char* dspDir, const char* paramsDir);
     void setHudHold(bool on);
     bool hudHold() const { return hudHold_; }
+    void shareVtcm();   // between frames
     void configureBudget(uint32_t multiplier, uint32_t targetRate, float refreshHz);
     bool enabled() const;
 

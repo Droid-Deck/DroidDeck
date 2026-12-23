@@ -286,8 +286,9 @@ object UpscaleComponent {
     fun bridgesReady(context: Context): Boolean =
         BRIDGE_FILES.all { File(bridgesDir(context), it).let { f -> f.isFile && f.length() > 0 } }
 
-    /** Everything a game with [groups] needs: the data files and the bridge DLLs. */
-    fun ready(context: Context, groups: Set<Group>): Boolean = filesReady(context, groups) && bridgesReady(context)
+    /** Everything [groups] need: the data files and, for a game (CORE), the bridge DLLs. */
+    fun ready(context: Context, groups: Set<Group>): Boolean =
+        filesReady(context, groups) && (Group.CORE !in groups || bridgesReady(context))
 
     /**
      * Fetches what [groups] still lack (data files, then the bridge DLLs) in the background. Asked for while another
@@ -335,7 +336,7 @@ object UpscaleComponent {
     private fun fetch(app: Context, groups: Set<Group>): Boolean = try {
         val files = filesReady(app, groups) || download(app, groups)
         // Staged DLLs are refreshed when the pack or local copy changed; a download only when none are staged.
-        val bridges = files && (if (bridgesReady(app)) stageBridges(app) else fetchBridges(app))
+        val bridges = files && (Group.CORE !in groups || if (bridgesReady(app)) stageBridges(app) else fetchBridges(app))
         when {
             bridges -> mutableState.value = State.Ready
             files -> mutableState.value = State.Failed("upscaler DLLs not installed")

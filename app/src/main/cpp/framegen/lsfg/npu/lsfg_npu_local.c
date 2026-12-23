@@ -114,7 +114,7 @@ static void env_once(const char *dsp_dir) {
 typedef struct { size_t off, bytes; uint32_t h, w, ch, bpv; float scale; int32_t zero; char name[12]; } region_t;
 typedef struct {
     // the configuration (own copies)
-    char *dsp_dir, *params_dir, *dll_path; int corner, map_static, allow_sleep; const lsfg_npu_rpc *rpc;
+    char *dsp_dir, *params_dir, *dll_path; int corner, map_static, allow_sleep, vtcm_bytes; const lsfg_npu_rpc *rpc;
     lsfg_npu_rpc rpc_copy;                      // optional injected transport; survives worker timeout
     void (*log)(void *ctx, const char *line); void *log_ctx;
     char *report; size_t report_n, report_len;   // the self-test also gathers its lines here
@@ -268,7 +268,7 @@ static server *server_new(const lsfg_npu_local_config *c) {
     s->dsp_dir = dup_or_null(c->dsp_dir); s->params_dir = dup_or_null(c->params_dir ? c->params_dir : ".");
     s->dll_path = dup_or_null(c->dll_path);
     if ((c->dsp_dir && !s->dsp_dir) || !s->params_dir || (c->dll_path && !s->dll_path)) { free(s->dsp_dir); free(s->params_dir); free(s->dll_path); free(s); errno = ENOMEM; return NULL; }
-    s->corner = c->corner; s->map_static = c->map_static; s->allow_sleep = c->allow_sleep;
+    s->corner = c->corner; s->map_static = c->map_static; s->allow_sleep = c->allow_sleep; s->vtcm_bytes = c->vtcm_bytes;
     if (c->rpc) { s->rpc_copy = *c->rpc; s->rpc = &s->rpc_copy; }
     s->log = c->log; s->log_ctx = c->log_ctx;
     s->sock = -1; s->fd = -1; s->wake = -1; s->page = (size_t)pg;
@@ -545,7 +545,7 @@ static int net_make(server *s, uint32_t w, uint32_t h) {
     fo.out_f16 = 1;      // convert motion outputs to IEEE FP16 directly on HVX
     s->cur_corner = s->corner >= 0 ? s->corner : 2;   // auto starts at NOM_PLUS (2)
     s->corner_cool = 0; s->corner_t2_active = 0;
-    fo.corner = s->cur_corner; fo.allow_sleep = s->allow_sleep;
+    fo.corner = s->cur_corner; fo.allow_sleep = s->allow_sleep; fo.vtcm_bytes = s->vtcm_bytes;
     fo.sleep_latency = 0; fo.duty_active_ms = 0; fo.duty_period_ms = 0;
     char err[200] = {0};
     open_gate g = {s, 2, 0};
