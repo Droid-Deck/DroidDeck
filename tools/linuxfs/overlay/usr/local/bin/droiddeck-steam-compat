@@ -1718,7 +1718,7 @@ class Helper:
                     undo = self.page.evaluate(script)
                     if undo == "owned":
                         state = self.page.evaluate(
-                            "(() => { const handler = window.__droiddeckDlPauseRecovery || window.__droiddeckDlPause; "
+                            "(() => { const handler = window.__droiddeckDlPause || window.__droiddeckDlPauseRecovery; "
                             "const state = handler ? handler.tick() : 'missing'; "
                             "if (state !== 'paused' && handler) { handler.stopped = true; "
                             "if (window.__droiddeckDlPauseRecovery === handler) delete window.__droiddeckDlPauseRecovery; "
