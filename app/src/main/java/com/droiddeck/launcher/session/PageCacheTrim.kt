@@ -4,6 +4,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import com.droiddeck.launcher.core.KernelFile
+import com.droiddeck.launcher.core.ProcBytes
 import java.io.File
 import java.io.IOException
 import java.nio.file.FileVisitResult
@@ -53,11 +55,27 @@ internal object PageCacheTrim {
       }
     }
 
-    fun parse(meminfo: String): Mem? {
-        fun field(name: String) = Regex("""(?m)^$name:\s+(\d+) kB""").find(meminfo)?.groupValues?.get(1)?.toLongOrNull()
-        val free = field("MemFree") ?: return null
-        val file = (field("Active\\(file\\)") ?: return null) + (field("Inactive\\(file\\)") ?: return null)
-        return Mem(free, file)
+    private val MEM_FREE = "MemFree:".toByteArray()
+    private val ACTIVE_FILE = "Active(file):".toByteArray()
+    private val INACTIVE_FILE = "Inactive(file):".toByteArray()
+
+    fun parse(meminfo: String): Mem? = meminfo.toByteArray().let { parse(it, it.size) }
+
+    internal fun parse(meminfo: ByteArray, size: Int): Mem? {
+        var free = -1L
+        var active = -1L
+        var inactive = -1L
+        var line = 0
+        while (line < size && (free < 0 || active < 0 || inactive < 0)) {
+            val end = ProcBytes.lineEnd(meminfo, line, size)
+            fun value(key: ByteArray) =
+                if (ProcBytes.startsWith(meminfo, line, end, key)) ProcBytes.kbValue(meminfo, line + key.size, end) else -1L
+            if (free < 0) free = value(MEM_FREE)
+            if (active < 0) active = value(ACTIVE_FILE)
+            if (inactive < 0) inactive = value(INACTIVE_FILE)
+            line = end + 1
+        }
+        return if (free < 0 || active < 0 || inactive < 0) null else Mem(free, active + inactive)
     }
 
     // On some Qualcomm devices file pages live only in the Normal zone and lmkd judges free memory by
@@ -201,15 +219,22 @@ internal object PageCacheTrim {
             }
             var trims = 0
             var failureLogged = false
+            val meminfo = KernelFile("/proc/meminfo")
+            val text = ByteArray(8192)
+            fun readMem(): Mem? {
+                val size = meminfo.read(text)
+                check(size >= 0) { "/proc/meminfo is unreadable" }
+                return parse(text, size)
+            }
             while (active.asBoolean) {
                 runCatching {
                     val late = lists.takeLate()
                     if (late.isNotEmpty()) {
                         val advised = late.sumOf { advise(it) ?: return@Thread }
-                        parse(File("/proc/meminfo").readText())?.let { baseline = minOf(baseline, it.fileKb) }
+                        readMem()?.let { baseline = minOf(baseline, it.fileKb) }
                         Log.i(TAG, "advised $advised files listed after a trim needed them")
                     }
-                    val mem = parse(File("/proc/meminfo").readText())
+                    val mem = readMem()
                     if (mem != null && shouldTrim(mem, baseline)) {
                         val began = System.nanoTime()
                         var count = 0
@@ -220,7 +245,7 @@ internal object PageCacheTrim {
                             if (!shouldTrim(after ?: mem, baseline)) break
                             val batch = lists.forTrim(root, SystemClock.elapsedRealtime()) ?: continue
                             count += advise(batch) ?: return@Thread
-                            after = parse(File("/proc/meminfo").readText())
+                            after = readMem()
                         }
                         baseline = after?.fileKb ?: mem.fileKb
                         trims++

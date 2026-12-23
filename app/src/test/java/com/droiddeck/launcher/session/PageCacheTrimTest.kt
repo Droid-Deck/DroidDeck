@@ -16,6 +16,12 @@ class PageCacheTrimTest {
 
     @Test fun parsesFreeAndFileLru() = assertEquals(PageCacheTrim.Mem(1048576, 3145728), PageCacheTrim.parse(meminfo))
     @Test fun rejectsMissingFields() = assertNull(PageCacheTrim.parse("MemFree: 1 kB\n"))
+    @Test fun parsesOnlyTheBytesThatWereRead() {
+        val buffer = ByteArray(512)
+        val whole = "MemTotal: 9 kB\n$meminfo".toByteArray().also { it.copyInto(buffer) }
+        assertEquals(PageCacheTrim.Mem(1048576, 3145728), PageCacheTrim.parse(buffer, whole.size))
+        assertNull(PageCacheTrim.parse(buffer, whole.size - 20))
+    }
     @Test fun trimsWhenCacheBuiltUpAndFreeIsLow() = assertTrue(PageCacheTrim.shouldTrim(PageCacheTrim.Mem(2000 * 1024, 2000 * 1024), 1000 * 1024))
     @Test fun skipsSmallBuildUp() = assertFalse(PageCacheTrim.shouldTrim(PageCacheTrim.Mem(2000 * 1024, 1200 * 1024), 1000 * 1024))
     @Test fun aQuarterGigabyteReadSinceTheLastTrimCounts() = assertTrue(PageCacheTrim.shouldTrim(PageCacheTrim.Mem(2200 * 1024, 1300 * 1024), 1000 * 1024))
