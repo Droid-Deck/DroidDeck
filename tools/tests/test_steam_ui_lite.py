@@ -39,6 +39,17 @@ const update = async () => { report(); overviewCb(); await null; await null; };
 const [script, scenario, flag, prior] = process.argv.slice(1);
 if (flag) store.droiddeckDownloadsPaused = "1";
 (async () => {
+if (scenario === "live-resume-marker-failure") {
+  const first = eval(require("fs").readFileSync(prior, "utf8"));
+  press(); report(); await update();
+  now += 40000;
+  const resumed = tick();
+  const state = eval(require("fs").readFileSync(script, "utf8"));
+  const reinstalled = eval(require("fs").readFileSync(prior, "utf8"));
+  console.log(JSON.stringify({ first, resumed, state, reinstalled, calls,
+    unsafe: !!window.__droiddeckDlPauseMarkerUnsafe, flag: store.droiddeckDownloadsPaused ?? null }));
+  return;
+}
 if (scenario === "owned-state") {
   const handler = { ours: true, stopped: false, tick: () => "paused" };
   window.__droiddeckDlPause = handler;
@@ -247,6 +258,20 @@ class ScriptTest(unittest.TestCase):
         r = self.node(harness, LIVE["DOWNLOAD_PAUSE_UNDO_JS"], "resume-failure", "1")
         self.assertEqual(r["first"], "unavailable")
         self.assertEqual(r["calls"], [])
+        self.assertEqual(r["flag"], "1")
+
+    def test_live_resume_marker_failure_cannot_authorize_a_second_resume(self):
+        harness = DOWNLOAD_HARNESS.replace(
+            'removeItem: k => { delete store[k]; }',
+            'removeItem: k => { if (scenario === "live-resume-marker-failure" && calls.includes("resume:0")) throw Error("blocked"); delete store[k]; }')
+        r = self.node(harness, LIVE["DOWNLOAD_PAUSE_OWNED_STATE_JS"], "live-resume-marker-failure", "",
+                      LIVE["DOWNLOAD_PAUSE_JS"])
+        self.assertEqual(r["first"], "installed")
+        self.assertEqual(r["resumed"], "resumed")
+        self.assertEqual(r["state"], "resumed")
+        self.assertEqual(r["reinstalled"], "installed")
+        self.assertEqual(r["calls"], ["pause:0", "resume:0"])
+        self.assertTrue(r["unsafe"])
         self.assertEqual(r["flag"], "1")
 
     def test_auto_defers_a_stale_marker_until_ownership_is_known(self):
