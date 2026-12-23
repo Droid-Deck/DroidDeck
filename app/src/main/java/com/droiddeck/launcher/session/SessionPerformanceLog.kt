@@ -253,8 +253,14 @@ object SessionPerformanceLog {
         if (active != null && active == original &&
             (generation == token.generation || executor == null)) {
             if (executor != null) stopLocked()
-            if (active.isFile && active.delete() && active.extension == "csv") deletedCsvs++
-            if (!active.exists()) optOutMarker(active).delete()
+            if (active.isFile) {
+                if (active.delete()) {
+                    if (active.extension == "csv") deletedCsvs++
+                    optOutMarker(active).delete()
+                } else {
+                    discardOptedOut(active)
+                }
+            }
             if (output == active) output = null
         }
 
@@ -285,7 +291,12 @@ object SessionPerformanceLog {
         }
         candidates.filterNot { it.name.endsWith(".opted-out") }.forEach { file ->
             if (!file.exists()) return@forEach
-            if (file.delete() && file.extension == "csv") deletedCsvs++
+            if (file.delete()) {
+                if (file.extension == "csv") deletedCsvs++
+                optOutMarker(file).delete()
+            } else {
+                discardOptedOut(file)
+            }
         }
         // Keep a discard marker whenever its working file could not be removed.
         token.standaloneFiles.filter { it.name.endsWith(".opted-out") }.forEach { marker ->
