@@ -910,6 +910,7 @@ object SessionArtifacts {
     data class ClearResult(val sessionFolders: Int, val benchmarkCsvs: Int)
 
     fun clearAll(context: Context): ClearResult {
+        SessionLogShare.invalidatePendingPerformanceShares()
         val benchmarkClearToken = SessionPerformanceLog.clearToken(context)
         val (cleared, sessionBenchmarkFiles) = synchronized(SessionPaths) {
             val current = SessionPaths.current()
