@@ -284,7 +284,7 @@ object SessionPerformanceLog {
                 ?.removePrefix(".")?.removeSuffix(".pending")
         }.toSet()
         val detachedRetainedOutput = original?.takeIf { file ->
-            active == null && file.parentFile?.name != BENCHMARKS_DIR && file.isFile &&
+            active != original && file.parentFile?.name != BENCHMARKS_DIR && file.isFile &&
                 token.outputFileKey != null &&
                 runCatching {
                     java.nio.file.Files.readAttributes(file.toPath(), java.nio.file.attribute.BasicFileAttributes::class.java).fileKey()
