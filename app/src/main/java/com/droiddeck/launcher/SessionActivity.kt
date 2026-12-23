@@ -5978,16 +5978,28 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
     }
 
+    private var pictureHolds = 0
+
+    /** The hold reaches the process-wide compositor, so none may outlive this window. */
+    private fun releasePictureHolds() {
+        repeat(pictureHolds) { holdComposedOutput(false) }
+        pictureHolds = 0
+    }
+
     /** PixelCopy cannot see frames shown on the game's own display layer, so they are composed for the copy. */
     private fun withComposedPicture(copy: (done: () -> Unit) -> Unit) {
         val settled = composedHolds > 0
         holdComposedOutput(true)
+        pictureHolds++
         uiHandler.postDelayed({
             withPictureFrame { done ->
                 var released = false
                 copy {
                     done()
-                    if (!released) holdComposedOutput(false)
+                    if (!released && pictureHolds > 0) {
+                        pictureHolds--
+                        holdComposedOutput(false)
+                    }
                     released = true
                 }
             }
@@ -8786,6 +8798,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         com.droiddeck.launcher.agent.AgentDrawer.detach(agentDrawerHost)
         com.droiddeck.launcher.power.PowerManager.clearTargetListener(fpsTargetListener)
         if (SteamControllerBle.listener === steamControllerListener) SteamControllerBle.listener = null
+        releasePictureHolds()
         releaseFreezeHold()
         com.droiddeck.launcher.session.xr.XrPanels.clearMenuHost(this)
         if (drawerXr) com.droiddeck.launcher.session.xr.XrPanels.hideMenu()
