@@ -185,6 +185,7 @@ static VkSemaphore *g_rnds;
 static uint32_t g_rnd_count;
 static VkFence g_fence, g_split_fence;
 static const struct vkp_draw *g_split_draws;
+static struct vkp_draw *g_split_draws_copy;
 static int g_split_n, g_split_pending_layouts, g_split_submitted;
 static int g_swap_extra;
 #define SCENE_FMT VK_FORMAT_R8G8B8A8_UNORM
@@ -2545,6 +2546,8 @@ static int find_opaque_cover(const struct vkp_draw *draws, int n, int scene_w, i
 }
 
 static void split_clear(void) {
+    free(g_split_draws_copy);
+    g_split_draws_copy = NULL;
     g_split_draws = NULL;
     g_split_n = g_split_pending_layouts = g_split_submitted = 0;
 }
@@ -2594,6 +2597,12 @@ static void split_abort(VkCommandBuffer cmd) {
 }
 
 int vkp_submit_recorded(VkCommandBuffer cmd) {
+    if (g_split_n > 0 && g_split_draws && !g_split_draws_copy) {
+        g_split_draws_copy = malloc((size_t)g_split_n * sizeof(*g_split_draws_copy));
+        if (!g_split_draws_copy) return -1;
+        memcpy(g_split_draws_copy, g_split_draws, (size_t)g_split_n * sizeof(*g_split_draws_copy));
+        g_split_draws = g_split_draws_copy;
+    }
     const VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cmd};
     const VkCommandBufferBeginInfo bi = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
                                          .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
