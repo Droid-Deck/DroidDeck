@@ -1472,7 +1472,8 @@ static Qnn_Tensor_t make_param_tensor(const char *name, uint32_t dtype,
 #define WL_FSR4_VTCM_MB 8u
 
 static int compile_wpack_attempt_locked(const char *fsr4_dir, const uint8_t *wpk, size_t wpk_sz,
-                                        const char *cache_rel, const char *graph_name, uint32_t vtcm_mb) {
+                                        const char *cache_rel, const char *graph_name, uint32_t vtcm_mb,
+                                        int vtcm_fixed, int optimize) {
     if (!graph_name || !*graph_name) graph_name = "fsr4_v07_i8";
     if (!g_rt.Q || !g_rt.Q->contextCreate || !g_rt.Q->graphCreate ||
         !g_rt.Q->graphAddNode || !g_rt.Q->graphFinalize ||
@@ -1527,16 +1528,19 @@ static int compile_wpack_attempt_locked(const char *fsr4_dir, const uint8_t *wpk
     QnnGraph_Config_t gc0 = { QNN_GRAPH_CONFIG_OPTION_CUSTOM, { .customConfig = &htp_opt } };
     QnnGraph_Config_t gc1 = { QNN_GRAPH_CONFIG_OPTION_CUSTOM, { .customConfig = &htp_vtcm } };
     const QnnGraph_Config_t *gcfg[3] = { &gc0, &gc1, NULL };
+    const QnnGraph_Config_t *vtcm_only[2] = { &gc1, NULL };
 
     Qnn_GraphHandle_t graph = NULL;
-    if (vtcm_mb) {
+    const QnnGraph_Config_t **plain = vtcm_fixed ? vtcm_only : NULL;
+    if (optimize) {
         rc = g_rt.Q->graphCreate(ctx, graph_name, gcfg, &graph);
         if (rc != QNN_SUCCESS_CODE || !graph) {
-            F4_LOGW("QnnGraph_create(%s O=3,vtcm=%u) rc=0x%llx; retrying with default graph config", graph_name, vtcm_mb, (unsigned long long)rc);
-            rc = g_rt.Q->graphCreate(ctx, graph_name, NULL, &graph);
+            F4_LOGW("QnnGraph_create(%s O=3,vtcm=%u) rc=0x%llx; retrying with %s", graph_name, vtcm_mb,
+                    (unsigned long long)rc, vtcm_fixed ? "the VTCM limit only" : "default graph config");
+            rc = g_rt.Q->graphCreate(ctx, graph_name, plain, &graph);
         }
     } else {
-        rc = g_rt.Q->graphCreate(ctx, graph_name, NULL, &graph);
+        rc = g_rt.Q->graphCreate(ctx, graph_name, plain, &graph);
     }
     if (rc != QNN_SUCCESS_CODE || !graph) {
         set_qnn_err("qnn_gcreate_0x%llx", (unsigned long long)rc);
@@ -1785,13 +1789,10 @@ static int compile_wpack_attempt_locked(const char *fsr4_dir, const uint8_t *wpk
         }
     }
 
-    for (uint32_t i = 0; i < hdr.num_tensors; i++) free(qscales[i]);
-    free(qt); free(qdims); free(qnames); free(qscales);
-
     if (ok) {
         double t0 = mono_ms();
         F4_LOGI("Compiling %s INT8 (%u ops, custom_cfg=%d) for Hexagon HTP NPU...",
-                graph_name, hdr.num_ops, vtcm_mb != 0);
+                graph_name, hdr.num_ops, optimize);
         rc = g_rt.Q->graphFinalize(graph, NULL, NULL);
         if (rc != QNN_SUCCESS_CODE) {
             set_qnn_err("qnn_fin_0x%llx", (unsigned long long)rc);
@@ -1852,6 +1853,8 @@ static int compile_wpack_attempt_locked(const char *fsr4_dir, const uint8_t *wpk
     }
 
     g_rt.Q->contextFree(ctx, NULL);
+    for (uint32_t i = 0; i < hdr.num_tensors; i++) free(qscales[i]);
+    free(qt); free(qdims); free(qnames); free(qscales);
     return ok;
 }
 
@@ -1901,13 +1904,16 @@ static int wpack_valid(const uint8_t *wpk, size_t wpk_sz, const char *graph_name
     return 1;
 }
 
+// vtcm_fixed: a graph that may take more than vtcm_mb is no use to the caller, so no retry drops the limit.
 static int compile_wpack_to_cache_locked(const char *fsr4_dir, const uint8_t *wpk, size_t wpk_sz,
-                                         const char *cache_rel, const char *graph_name, uint32_t vtcm_mb) {
+                                         const char *cache_rel, const char *graph_name, uint32_t vtcm_mb,
+                                         int vtcm_fixed) {
     if (!wpack_valid(wpk, wpk_sz, graph_name)) return 0;
-    if (compile_wpack_attempt_locked(fsr4_dir, wpk, wpk_sz, cache_rel, graph_name, vtcm_mb)) return 1;
-    F4_LOGW("HTP compile(%s) with custom O=3/VTCM=%u config failed (%s); retrying with default graph config",
-            graph_name ? graph_name : "?", vtcm_mb, g_qnn_last_err);
-    return compile_wpack_attempt_locked(fsr4_dir, wpk, wpk_sz, cache_rel, graph_name, 0);
+    if (compile_wpack_attempt_locked(fsr4_dir, wpk, wpk_sz, cache_rel, graph_name, vtcm_mb, vtcm_fixed, 1)) return 1;
+    F4_LOGW("HTP compile(%s) with custom O=3/VTCM=%u config failed (%s); retrying with %s",
+            graph_name ? graph_name : "?", vtcm_mb, g_qnn_last_err,
+            vtcm_fixed ? "the VTCM limit only" : "default graph config");
+    return compile_wpack_attempt_locked(fsr4_dir, wpk, wpk_sz, cache_rel, graph_name, vtcm_mb, vtcm_fixed, 0);
 }
 
 // Same test as UpscaleNpuCache.cached: an empty file or a directory in this device's arch folder is not ready.
@@ -1957,7 +1963,7 @@ int wl_fsr4_qnn_precompile(const char *fsr4_dir, const char *wpack_rel, const ch
     pthread_mutex_lock(&g_rt_mu);
     int ok = 0;
     if (rt_acquire_locked(fsr4_dir, power_mode)) {
-        ok = compile_wpack_to_cache_locked(fsr4_dir, wpk, wpk_sz, arch_rel, graph_name, WL_FSR4_VTCM_MB);
+        ok = compile_wpack_to_cache_locked(fsr4_dir, wpk, wpk_sz, arch_rel, graph_name, WL_FSR4_VTCM_MB, 0);
         rt_release_locked();
     }
     pthread_mutex_unlock(&g_rt_mu);
@@ -2040,7 +2046,7 @@ static wl_fsr4_qnn *qnn_init_layout(const char *fsr4_dir, const char *wpack_rel,
     const int slots = in_offs[0] == in_offs[1] ? 1 : 2;
     int ok = graph_load_locked(&q->presets[0], q->dir, arch_rel, &q->buf, slots, in_offs, out_offs);
     if (!ok && wpk) {
-        if (compile_wpack_to_cache_locked(q->dir, wpk, wpk_sz, arch_rel, graph_name, vtcm_mb)) {
+        if (compile_wpack_to_cache_locked(q->dir, wpk, wpk_sz, arch_rel, graph_name, vtcm_mb, built != NULL)) {
             ok = graph_load_locked(&q->presets[0], q->dir, arch_rel, &q->buf, slots, in_offs, out_offs);
         }
     }
@@ -2227,7 +2233,7 @@ wl_fsr4_qnn *wl_fsr4_qnn_init_builtin(const char *fsr4_dir, const char *power_mo
     int ok = graph_load_locked(&q->presets[0], q->dir, cache_rel, &q->buf, 2, in_offs, out_offs);
     if (!ok) {
         // Compile on-device via libQnnHtpPrepare.so and cache to disk
-        if (compile_wpack_to_cache_locked(q->dir, wpk, wpk_sz, cache_rel, "fsr4_v07_i8", WL_FSR4_VTCM_MB)) {
+        if (compile_wpack_to_cache_locked(q->dir, wpk, wpk_sz, cache_rel, "fsr4_v07_i8", WL_FSR4_VTCM_MB, 0)) {
             ok = graph_load_locked(&q->presets[0], q->dir, cache_rel, &q->buf, 2, in_offs, out_offs);
         }
     }

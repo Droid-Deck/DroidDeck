@@ -135,11 +135,21 @@ int main(void) {
     wait_ready(960, 540);
     assert(npu_sr_execute() == 1 && builds == 1);
 
+    /* Hiccups far apart do not add up. */
+    for (int i = 0; i < 2 * LATE_RUNS_MAX; i++) {
+        for (int k = 0; k < LATE_FORGIVEN_RUNS; k++) assert(npu_sr_execute() == 1);
+        stuck = 1;
+        assert(npu_sr_execute() == 0);
+        stuck = 0;
+        wait_ready(960, 540);
+    }
+    for (int k = 0; k < LATE_FORGIVEN_RUNS; k++) assert(npu_sr_execute() == 1);
+
     /* One that keeps missing it is left out until the filter is picked again, and its VTCM is not held for it. */
     late_lines = 0;
     while (late_lines < LATE_RUNS_MAX) {
         stuck = 1;
-        assert(npu_sr_execute() == 0);
+        assert(npu_sr_execute() == 0 && npu_sr_in_use());
         stuck = 0;
         if (late_lines < LATE_RUNS_MAX) wait_ready(960, 540);
     }

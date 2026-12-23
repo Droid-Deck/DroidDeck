@@ -3288,7 +3288,12 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
             result = post_upscale
                          ? vkp_effects_run_before_generated(cmd, scene_img, input_w, input_h, &rw, &rh)
                          : vkp_effects_run(cmd, scene_img, input_w, input_h, mapped_w, mapped_h, &rw, &rh);
-            if (!result) return -1;
+            if (!result) {
+                /* Only a present or a new swapchain gives the acquired image back. */
+                if (fifo_copy) g_fifo_fault = 1;
+                else destroy_swapchain();
+                return -1;
+            }
             effects_overlay_draws(cmd, result, rw, rh, scene_w, scene_h,
                                   draws ? draws + overlay_start : NULL, n - overlay_start);
             release_external_client_draws(cmd, draws, n);

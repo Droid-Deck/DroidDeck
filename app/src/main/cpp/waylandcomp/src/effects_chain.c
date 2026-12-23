@@ -1036,10 +1036,12 @@ static void npu_barrier(VkCommandBuffer cmd, VkBuffer buf, VkDeviceSize at, VkDe
 
 /* Doubles the scene on the NPU. The NPU reads what the GPU has drawn, so the frame is sent and waited for halfway.
  * 1 = *scene is the doubled picture, 0 = it is the same picture, -1 = the frame cannot be finished. */
-static int npu_upscale(VkCommandBuffer cmd, VkImage *scene, int *w, int *h, int out_w, int out_h, VkImageLayout *layout) {
+static int npu_upscale(VkCommandBuffer cmd, const struct fx_settings *s, VkImage *scene, int *w, int *h, int out_w,
+                       int out_h, VkImageLayout *layout) {
     struct npu_sr_frame f;
     if ((out_w <= *w && out_h <= *h) || g_fx_fmt != FX_FORMAT || g_scene_fmt != FX_FORMAT || g_scene_is_pq ||
-        objects_ensure() != 0 || !npu_sr_ready(g_dev, &g_mp, *w, *h, &f))
+        objects_ensure() != 0 || pipelines_ensure(4, s) != 0 /* its failure frees g_npu */ ||
+        !npu_sr_ready(g_dev, &g_mp, *w, *h, &f))
         return vkp_completion_unknown() ? -1 : 0;
     const int nw = *w * 2, nh = *h * 2;
     if (g_npu.w != nw || g_npu.h != nh) npu_target_destroy();
@@ -1088,7 +1090,7 @@ static VkImage effects_run(VkCommandBuffer cmd, VkImage scene, int scene_w, int 
     s = &snapshot;
     const int source_w = scene_w, source_h = scene_h;
     if (s->scaling == SCALING_NPU) {
-        const int doubled = npu_upscale(cmd, &scene, &scene_w, &scene_h, out_w, out_h, &input_layout);
+        const int doubled = npu_upscale(cmd, s, &scene, &scene_w, &scene_h, out_w, out_h, &input_layout);
         if (doubled < 0) return VK_NULL_HANDLE;
         if (doubled) snapshot.sharp_pct = 0; /* FSR takes a larger output the rest of the way, without sharpening it */
     }

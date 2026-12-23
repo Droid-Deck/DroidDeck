@@ -92,6 +92,9 @@ class EffectsSourceResolutionTest(unittest.TestCase):
     def test_swapchain_path_uses_the_game_buffer_as_effects_input(self):
         self.check_case('render')
 
+    def test_a_frame_the_effects_lose_does_not_keep_its_screen_image(self):
+        self.check_case('lost-frame')
+
     def test_offscreen_pass_uses_the_game_buffer_as_effects_input(self):
         self.check_case('pass')
 
@@ -241,7 +244,8 @@ static int g_colorspace_ext, g_swap_hdr_unavailable, g_swap_is_hdr, g_swap_hdr_w
 static enum { PLAIN_NONE, PLAIN_BLACK, PLAIN_BACKDROP } g_plain_frame;
 static int g_first_frame_done, g_base_black, g_fifo_backdrop, g_fifo_fault;
 #define VKP_FIFO_DECLINED 1
-static int vkp_fifo_available(void) { return 0; }
+static int fifo_available;
+static int vkp_fifo_available(void) { return fifo_available; }
 static int64_t g_backdrop_retry_ns;
 static int64_t g_surface_checked_ns;
 static int g_qfam, g_queue, g_dev, g_fence, g_swap_fmt = SCENE_FMT;
@@ -272,9 +276,10 @@ static void sc_layer_hide_base(void) {}
 static void check_surface_changed(int defer) {}
 static int dev_init(void) { return 0; }
 static int vkp_framegen_extra_images(void) { return 0; }
-static void destroy_swapchain(void) {}
+static int swapchains_destroyed, lose_frame;
+static void destroy_swapchain(void) { swapchains_destroyed++; }
 static int acquire_image(int k, int wait, uint32_t *image, VkResult *result, int poll_only) {
-    assert(!poll_only);
+    assert(!poll_only || fifo_available);
     *image = 0; *result = VK_SUCCESS; return 0;
 }
 static void update_map(int w, int h) {
@@ -326,6 +331,7 @@ static int chain_runs(int scene_w, int scene_h, int out_w, int out_h);
 static VkImage vkp_effects_run(int cmd, int source, int w, int h, int ow, int oh, int *rw, int *rh) {
     effects_count++; effects_w = w; effects_h = h; output_w = ow; output_h = oh;
     if (!hdr_count) assert(g_scene.w == w && g_scene.h == h);
+    if (lose_frame) return VK_NULL_HANDLE;
     if (fail_effects || (chain_rule && !chain_runs(w, h, ow, oh))) { *rw = w; *rh = h; return source; }
     *rw = ow; *rh = oh; return 4;
 }
@@ -477,6 +483,18 @@ static void run_path(int offscreen, const struct vkp_draw *draw, int n, const st
     assert(memcmp(draw, before, n * sizeof(*draw)) == 0);
     if (offscreen) assert(rw == (fail_effects ? effects_w : (int)g_extent.width) &&
                           rh == (fail_effects ? effects_h : (int)g_extent.height));
+}
+static void check_lost_frame(void) {
+    struct vkp_draw draw = fullscreen();
+    lose_frame = 1;
+    swapchains_destroyed = 0;
+    assert(render_impl(1920, 1080, &draw, 1, NULL, NULL, 0) == -1);
+    assert(swapchains_destroyed == 1 && !g_fifo_fault && screen_count == 0);
+    fifo_available = 1;
+    assert(render_impl(1920, 1080, &draw, 1, NULL, NULL, 1) == -1);
+    assert(swapchains_destroyed == 1 && g_fifo_fault);
+    int rw, rh;
+    assert(pass_begin_impl(1920, 1080, &draw, 1, NULL, 0, &rw, &rh) == -1 && swapchains_destroyed == 1);
 }
 static void check_input(int w, int h) {
     assert(effects_count == 1 && effects_w == w && effects_h == h);
@@ -871,6 +889,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[1], "framegen-layer-upscale")) check_framegen_layer_upscale();
     else if (!strcmp(argv[1], "framegen-order")) check_framegen_order();
     else if (!strcmp(argv[1], "tier2-size")) check_tier2_size();
+    else if (!strcmp(argv[1], "lost-frame")) check_lost_frame();
     else assert(0);
     puts("PASS");
 }

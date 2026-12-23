@@ -25,12 +25,13 @@ scaled down linearly.
 ## When FSR 1 stands in
 
 - until the graph for the game's size is ready: it is built on its own thread once the size has held for 15 frames, and
-  kept in `fsr4/<arch>/quicksrnet_s_x2_<w>x<h>.bin`;
+  kept in `fsr4/<arch>/quicksrnet_s_x2_<w>x<h>_v4.bin`;
 - while the app downloads the QNN libraries (phones with QNN of their own need no download);
 - for HDR, and for pictures above 1920x1200 or below 64 pixels a side;
 - after the NPU failed;
 - while the NPU has not answered. A run gets 50 ms, on a thread of its own, so a stuck NPU delays one frame and never
-  holds up the compositor or the app. After three late runs FSR stays until the filter is picked again.
+  holds up the compositor or the app. After three late runs FSR stays until the filter is
+  picked again; a minute of runs in time clears the count.
 
 The session log says when a graph is being built, is ready or failed, and gives the average time every 3600 frames.
 

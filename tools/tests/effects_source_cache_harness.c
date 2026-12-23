@@ -47,7 +47,9 @@ static VkImageView bound_view;
 static VkImage target_image;
 static unsigned target_events, target_forgot_at, target_destroyed_at;
 
+static int chain_ends;
 void blendp_forget_image(VkImage image) {
+    if (chain_ends) return;
     assert(image == target_image && target_forgot_at == 0);
     target_forgot_at = ++target_events;
 }
@@ -180,6 +182,25 @@ static VkImage npu_frame(int out_w, int out_h, int *w, int *h) {
     return vkp_effects_run(VK_NULL_HANDLE, (VkImage)(uintptr_t)10, 960, 540, out_w, out_h, w, h);
 }
 
+static VkResult VKAPI_CALL refuse_shader(VkDevice dev, const VkShaderModuleCreateInfo *info,
+                                         const VkAllocationCallbacks *alloc, VkShaderModule *out) {
+    (void)dev; (void)info; (void)alloc;
+    *out = VK_NULL_HANDLE;
+    return VK_ERROR_OUT_OF_HOST_MEMORY;
+}
+static void VKAPI_CALL destroy_any_image(VkDevice dev, VkImage image, const VkAllocationCallbacks *alloc) {
+    (void)dev; (void)image; (void)alloc;
+}
+static void VKAPI_CALL destroy_any_pipeline(VkDevice dev, VkPipeline pipe, const VkAllocationCallbacks *alloc) {
+    (void)dev; (void)pipe; (void)alloc;
+}
+static void VKAPI_CALL destroy_any_pool(VkDevice dev, VkDescriptorPool pool, const VkAllocationCallbacks *alloc) {
+    (void)dev; (void)pool; (void)alloc;
+}
+static void VKAPI_CALL destroy_any_pass(VkDevice dev, VkRenderPass pass, const VkAllocationCallbacks *alloc) {
+    (void)dev; (void)pass; (void)alloc;
+}
+
 static void check_npu(void) {
     record_into_stubs();
     g_vk.CmdCopyImageToBuffer = npu_copy_in;
@@ -238,6 +259,22 @@ static void check_npu(void) {
     vkp_effects_begin_frame();
     assert(!g_npu.img && npu_releases == 1);
     target_events = target_forgot_at = 0;
+
+    /* A pass that cannot be built ends the chain, and with it the NPU's picture: nothing may be recorded to it before. */
+    vkp_effects_set_scaling(9);
+    vkp_effects_set_cas(1, 50);
+    g_npu = (struct fx_target){.img = doubled, .w = 1920, .h = 1080};
+    g_vk.CreateShaderModule = refuse_shader;
+    g_vk.DestroyImage = destroy_any_image;
+    g_vk.DestroyPipeline = destroy_any_pipeline;
+    g_vk.DestroyRenderPass = destroy_any_pass;
+    g_vk.DestroyDescriptorPool = destroy_any_pool;
+    g_dsl = VK_NULL_HANDLE;
+    g_sampler = VK_NULL_HANDLE;
+    chain_ends = 1;
+    assert(npu_frame(1920, 1080, &w, &h) == input && w == 960 && h == 540);
+    assert(!npu_steps[0] && !npu_asked && g_ready == -1);
+    chain_ends = 0;
 }
 
 static VkResult VKAPI_CALL fail_create_image(VkDevice dev, const VkImageCreateInfo *info,

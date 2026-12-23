@@ -26,6 +26,7 @@
 #define VTCM_MB 4
 #define RUN_LIMIT_MS 50
 #define LATE_RUNS_MAX 3
+#define LATE_FORGIVEN_RUNS 3600 /* a minute of runs in time: a hiccup now and then is no broken NPU */
 #define STATS_FRAMES 3600
 
 /* Guarded by g_mu. */
@@ -41,7 +42,7 @@ static int g_w, g_h;
 static unsigned g_generation; /* of g_graph */
 static struct timespec g_used;
 static enum { RUN_NONE, RUN_ASKED, RUN_ACTIVE } g_run; /* the worker's, with g_graph, until it is RUN_NONE again */
-static int g_run_ok, g_run_late, g_late_runs;
+static int g_run_ok, g_run_late, g_late_runs, g_runs_in_time;
 static double g_run_ms;
 
 /* The compositor thread's. */
@@ -174,7 +175,7 @@ void npu_sr_set_dir(const char *dir) {
 
 int npu_sr_in_use(void) {
     pthread_mutex_lock(&g_mu);
-    const int used = g_want_w || g_building || (g_graph && !(g_w == g_failed_w && g_h == g_failed_h));
+    const int used = g_want_w || g_building || g_run != RUN_NONE || (g_graph && !(g_w == g_failed_w && g_h == g_failed_h));
     pthread_mutex_unlock(&g_mu);
     return used;
 }
@@ -330,8 +331,10 @@ int npu_sr_execute(void) {
         if (g_run == RUN_NONE) {
             ok = g_run_ok;
             ms = g_run_ms;
+            if (++g_runs_in_time == LATE_FORGIVEN_RUNS) g_late_runs = 0;
         } else {
             g_run_late = 1;
+            g_runs_in_time = 0;
             const int again = ++g_late_runs < LATE_RUNS_MAX;
             if (!again) {
                 g_failed_w = g_w;
