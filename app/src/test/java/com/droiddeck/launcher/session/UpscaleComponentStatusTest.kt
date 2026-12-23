@@ -1,5 +1,7 @@
 package com.droiddeck.launcher.session
 
+import com.droiddeck.launcher.files.FileStamp
+import java.io.File
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -38,7 +40,7 @@ class UpscaleComponentStatusTest {
     }
 
     @Test fun freshStatusAndLaunchScanReuseCachedParsesAndInvalidateOnUpdate() {
-        val statusFile = status(100_000L)
+        val statusFile = status(100_001L)
         var statusReads = 0
         val first = UpscaleComponent.freshStatus(statusFile, launchedMs = 99_000L, nowMs = 101_000L) { statusReads++ }
         val second = UpscaleComponent.freshStatus(statusFile, launchedMs = 99_000L, nowMs = 102_000L) { statusReads++ }
@@ -54,7 +56,7 @@ class UpscaleComponentStatusTest {
 
         val gameFile = tmp.newFile("game").apply {
             writeText("app=1086940\non=1\n")
-            setLastModified(100_000L)
+            setLastModified(100_001L)
         }
         var gameReads = 0
         val scan1 = UpscaleComponent.launchScanFile(gameFile, nowMs = 101_000L) { gameReads++ }
@@ -111,5 +113,29 @@ class UpscaleComponentStatusTest {
         racyFile.setLastModified(200_000L)
         val racy2 = UpscaleComponent.launchScanFile(racyFile, nowMs = 200_060L)
         assertEquals("222", racy2?.appId)
+    }
+
+    private fun wholeSeconds(file: File): FileStamp? = FileStamp.read(file)?.let {
+        it.copy(modifiedNs = Math.floorDiv(it.modifiedNs, 1_000_000_000L) * 1_000_000_000L)
+    }
+
+    @Test fun sameSizeEditsAreSeenWhenFileTimesAreWholeSeconds() {
+        val gameFile = tmp.newFile("game-coarse").apply {
+            writeText("app=111\non=1\n")
+            setLastModified(200_100L)
+        }
+        assertEquals("111", UpscaleComponent.launchScanFile(gameFile, nowMs = 200_300L, stampOf = ::wholeSeconds)?.appId)
+        gameFile.writeText("app=222\non=1\n")
+        gameFile.setLastModified(200_600L)
+        assertEquals("222", UpscaleComponent.launchScanFile(gameFile, nowMs = 200_900L, stampOf = ::wholeSeconds)?.appId)
+        assertEquals("222", UpscaleComponent.launchScanFile(gameFile, nowMs = 205_000L, stampOf = ::wholeSeconds)?.appId)
+
+        val statusFile = status(200_100L)
+        fun tag(nowMs: Long) =
+            UpscaleComponent.freshStatus(statusFile, launchedMs = 199_000L, nowMs = nowMs, stampOf = ::wholeSeconds)?.backendTag
+        assertEquals("FSR4.1-Lite-GPU", tag(200_300L))
+        statusFile.writeText(statusFile.readText().replace("Lite-GPU", "Lite-NPU"))
+        statusFile.setLastModified(200_600L)
+        assertEquals("FSR4.1-Lite-NPU", tag(200_900L))
     }
 }

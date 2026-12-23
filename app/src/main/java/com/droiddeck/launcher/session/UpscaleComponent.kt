@@ -7,15 +7,12 @@ import com.droiddeck.launcher.core.AddonPack
 import com.droiddeck.launcher.core.Downloader
 import com.droiddeck.launcher.core.GameEnvironment
 import com.droiddeck.launcher.core.GameUpscaler
+import com.droiddeck.launcher.files.FileStamp
 import com.droiddeck.launcher.gpu.GpuInfo
 import com.droiddeck.launcher.gpu.SocNames
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import java.io.File
-import java.nio.file.Files
-import java.nio.file.attribute.BasicFileAttributes
-import java.nio.file.attribute.FileTime
 import java.security.MessageDigest
-import kotlin.math.abs
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -41,13 +38,10 @@ object UpscaleComponent {
     private const val LOCAL_COPY = "droiddeck-upscale"
     internal const val LAYER_LIBRARY = "libVkLayer_droiddeck_upscale.so"
     private const val BRIDGES_STAMP = ".pack"
-    private const val RACY_MTIME_MS = 50L
 
     private data class CachedFile<T>(
         val path: String,
-        val lastModified: FileTime,
-        val size: Long,
-        val fileKey: Any?,
+        val stamp: FileStamp,
         val value: T,
     )
 
@@ -541,30 +535,22 @@ object UpscaleComponent {
     internal fun launchScanFile(
         file: File,
         nowMs: Long = System.currentTimeMillis(),
+        stampOf: (File) -> FileStamp? = FileStamp::read,
         onRead: (() -> Unit)? = null,
     ): GameUpscaler.LaunchScan? {
-        val attrs = statRegularFile(file)
-        if (attrs == null) {
+        val stamp = stampOf(file)?.takeIf { it.isFile }
+        if (stamp == null) {
             synchronized(fileCacheLock) {
                 if (cachedLaunchScan?.path == file.path) cachedLaunchScan = null
             }
             return null
         }
-        val mtime = attrs.lastModifiedTime()
-        val modified = mtime.toMillis()
-        val size = attrs.size()
-        val key = attrs.fileKey()
-        val stable = abs(nowMs - modified) >= RACY_MTIME_MS
+        val modified = stamp.modifiedMs
+        val stable = stamp.settled(nowMs)
         if (stable) {
             synchronized(fileCacheLock) {
                 cachedLaunchScan?.let { cached ->
-                    if (cached.path == file.path
-                        && cached.lastModified == mtime
-                        && cached.size == size
-                        && cached.fileKey == key
-                    ) {
-                        return cached.value
-                    }
+                    if (cached.path == file.path && cached.stamp == stamp) return cached.value
                 }
             }
         }
@@ -577,14 +563,10 @@ object UpscaleComponent {
             return null
         }
         val parsed = runCatching { GameUpscaler.parseLaunchScan(text, modified) }.getOrNull()
-        val after = if (stable) statRegularFile(file) else null
+        val unchanged = stable && stampOf(file) == stamp
         synchronized(fileCacheLock) {
-            if (after != null
-                && after.lastModifiedTime() == mtime
-                && after.size() == size
-                && after.fileKey() == key
-            ) {
-                cachedLaunchScan = CachedFile(file.path, mtime, size, key, parsed)
+            if (unchanged) {
+                cachedLaunchScan = CachedFile(file.path, stamp, parsed)
             } else if (cachedLaunchScan?.path == file.path) {
                 cachedLaunchScan = null
             }
@@ -719,31 +701,23 @@ object UpscaleComponent {
         file: File,
         launchedMs: Long?,
         nowMs: Long,
+        stampOf: (File) -> FileStamp? = FileStamp::read,
         onRead: (() -> Unit)? = null,
     ): GameUpscaler.Status? {
-        val attrs = statRegularFile(file)
-        if (attrs == null) {
+        val stamp = stampOf(file)?.takeIf { it.isFile }
+        if (stamp == null) {
             synchronized(fileCacheLock) {
                 if (cachedStatus?.path == file.path) cachedStatus = null
             }
             return null
         }
-        val mtime = attrs.lastModifiedTime()
-        val modified = mtime.toMillis()
+        val modified = stamp.modifiedMs
         if (nowMs - modified > 5000 || (launchedMs != null && modified < launchedMs)) return null
-        val size = attrs.size()
-        val key = attrs.fileKey()
-        val stable = abs(nowMs - modified) >= RACY_MTIME_MS
+        val stable = stamp.settled(nowMs)
         if (stable) {
             synchronized(fileCacheLock) {
                 cachedStatus?.let { cached ->
-                    if (cached.path == file.path
-                        && cached.lastModified == mtime
-                        && cached.size == size
-                        && cached.fileKey == key
-                    ) {
-                        return cached.value
-                    }
+                    if (cached.path == file.path && cached.stamp == stamp) return cached.value
                 }
             }
         }
@@ -756,14 +730,10 @@ object UpscaleComponent {
             return null
         }
         val parsed = runCatching { GameUpscaler.parseStatus(text) }.getOrNull()
-        val after = if (stable) statRegularFile(file) else null
+        val unchanged = stable && stampOf(file) == stamp
         synchronized(fileCacheLock) {
-            if (after != null
-                && after.lastModifiedTime() == mtime
-                && after.size() == size
-                && after.fileKey() == key
-            ) {
-                cachedStatus = CachedFile(file.path, mtime, size, key, parsed)
+            if (unchanged) {
+                cachedStatus = CachedFile(file.path, stamp, parsed)
             } else if (cachedStatus?.path == file.path) {
                 cachedStatus = null
             }
@@ -776,12 +746,6 @@ object UpscaleComponent {
             cachedLaunchScan = null
             cachedStatus = null
         }
-    }
-
-    private fun statRegularFile(file: File): BasicFileAttributes? = try {
-        Files.readAttributes(file.toPath(), BasicFileAttributes::class.java).takeIf { it.isRegularFile }
-    } catch (_: Exception) {
-        null
     }
 
     fun anyGame(config: GameEnvironment.Config): Boolean = config.games.keys.any { GameUpscaler.choice(config, it) != null }
