@@ -713,6 +713,11 @@ static void publish_after(int ms) {
     __atomic_add_fetch(&ring->write_seq, 1, __ATOMIC_SEQ_CST);
     ring_wake(ring);
 }
+// Publishes 10 ms after a poll has started to wait on the wake descriptor; a timed check would come about 40 ms later.
+static void publish_to(FakeController *held) {
+    while (!__atomic_load_n(&held->wake_claimed_by, __ATOMIC_SEQ_CST)) usleep(500);
+    publish_after(10);
+}
 static long naps() {
     struct rusage use;
     assert(getrusage(RUSAGE_THREAD, &use) == 0);
@@ -732,10 +737,9 @@ int main() {
     assert(monotonic_us() - began >= 499000 && fake->wake_read >= 0);
     assert(naps() - before < 20);
 
-    // A timed check would hear of these events about 30 ms late.
     int prompt = 0;
     for (int i = 0; i < 20; i++) {
-        std::thread writer(publish_after, 20);
+        std::thread writer(publish_to, fake.get());
         assert(poll(fds, 2, -1) == 1 && fds[0].revents == POLLIN && !fds[1].revents);
         prompt += monotonic_us() - published < 10000;
         writer.join();
@@ -752,15 +756,17 @@ int main() {
 
     // Two threads on one pad both hear of an event.
     std::atomic<int> heard{0};
-    std::atomic<int> waiting{0};
+    std::atomic<int> inside{0};
     auto wait = [&] {
         pollfd p = {fd, POLLIN, 0};
-        waiting++;
-        const uint64_t from = monotonic_us();
-        if (poll(&p, 1, 2000) == 1 && p.revents == POLLIN && monotonic_us() - from > 20000) heard++;
+        // Waits that time out show the thread got as far as blocking.
+        assert(poll(&p, 1, 20) == 0);
+        inside++;
+        const long slept = naps();
+        if (poll(&p, 1, 2000) == 1 && p.revents == POLLIN && naps() > slept) heard++;
     };
     std::thread one(wait), two(wait);
-    while (waiting < 2) usleep(1000);
+    while (inside < 2) usleep(1000);
     std::thread writer(publish_after, 50);
     one.join();
     two.join();
@@ -784,14 +790,19 @@ int main() {
     }
 
     // The waiter thread does not follow a fork: the child lets go of the parent's and starts its own.
+    fake->wake_sent = true;
     pid_t child = fork();
     if (child == 0) {
         if (fake->wake_read >= 0 || fake->wake_owner || fake.use_count() != 2) _exit(2);
-        std::thread late(publish_after, 20);
-        pollfd p = {fd, POLLIN, 0};
-        int ready = poll(&p, 1, 1000);
-        late.join();
-        if (ready != 1 || fake->wake_owner != getpid()) _exit(1);
+        for (int i = 0, soon = 0; i < 9; i++) {
+            std::thread late(publish_to, fake.get());
+            pollfd p = {fd, POLLIN, 0};
+            int ready = poll(&p, 1, 1000);
+            soon += monotonic_us() - published < 10000;
+            late.join();
+            fake->read_seq = ring->write_seq;
+            if (ready != 1 || fake->wake_owner != getpid() || (i == 8 && soon < 5)) _exit(1);
+        }
         std::weak_ptr<FakeController> left = fake;
         fake.reset();
         close(fd);
@@ -804,13 +815,20 @@ int main() {
 
     // A pad that was withdrawn and came back is heard of again.
     uint64_t generation = fake->generation;
-    fake->generation = generation + 1;
-    assert(poll(fds, 1, 200) == 1 && fds[0].revents == POLLHUP);
-    usleep(120000);
+    std::thread withdraw([&] {
+        while (!__atomic_load_n(&fake->wake_claimed_by, __ATOMIC_SEQ_CST)) usleep(500);
+        std::lock_guard<std::recursive_mutex> guard(controller_mutex());
+        published = monotonic_us();
+        fake->generation = generation + 1;
+    });
+    // Only the worker can end this wait before its own check after 1000 ms.
+    assert(poll(fds, 1, 5000) == 1 && fds[0].revents == POLLHUP);
+    assert(monotonic_us() - published < 500000);
+    withdraw.join();
     fake->generation = generation;
     prompt = 0;
     for (int i = 0; i < 9; i++) {
-        std::thread writer(publish_after, 20);
+        std::thread writer(publish_to, fake.get());
         assert(poll(fds, 1, 2000) == 1 && fds[0].revents == POLLIN);
         prompt += monotonic_us() - published < 10000;
         writer.join();
@@ -838,9 +856,37 @@ int main() {
     int second;
     auto unplugged = plug(&second);
     pollfd gone = {second, POLLIN, 0};
-    std::thread leave([&] { usleep(60000); __atomic_add_fetch(&ring->generation, 1, __ATOMIC_SEQ_CST); });
+    std::thread leave([&] {
+        usleep(60000);
+        published = monotonic_us();
+        __atomic_add_fetch(&ring->generation, 1, __ATOMIC_SEQ_CST);
+    });
     assert(poll(&gone, 1, 2000) == 1 && gone.revents == POLLHUP);
+    assert(monotonic_us() - published < 250000);
     leave.join();
+
+    // No signal is lost between a drain and the next one.
+    int fourth;
+    auto busy = plug(&fourth);
+    std::atomic<bool> done{false};
+    std::thread flood([&] {
+        while (!done) {
+            __atomic_add_fetch(&ring->write_seq, 1, __ATOMIC_SEQ_CST);
+            ring_wake(ring);
+            for (volatile int spin = 0; spin < 2000; spin = spin + 1) {}
+        }
+    });
+    pollfd stream = {fourth, POLLIN, 0};
+    uint64_t slowest = 0;
+    for (int i = 0; i < 20000; i++) {
+        const uint64_t from = monotonic_us();
+        assert(poll(&stream, 1, 5000) == 1);
+        slowest = std::max(slowest, monotonic_us() - from);
+        busy->read_seq = ring_write_seq(ring);
+    }
+    done = true;
+    flood.join();
+    assert(slowest < 500000);
 
     int third;
     auto closing = plug(&third);

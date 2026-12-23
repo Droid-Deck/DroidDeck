@@ -1077,10 +1077,12 @@ static void signal_pad_wake(FakeController &fake) {
 }
 
 static bool drain_pad_wake(FakeController &fake) {
-  char bytes[16];
+  char bytes[64];
+  const bool heard = is_wake_fd(fake.wake_read, fake.wake_read_inode) &&
+                     syscall(SYS_recvfrom, fake.wake_read, bytes, sizeof(bytes), MSG_DONTWAIT, nullptr, nullptr) > 0;
+  // Cleared last: a signal left out until here is for news the caller looks for next.
   fake.wake_sent.store(false);
-  return is_wake_fd(fake.wake_read, fake.wake_read_inode) &&
-         syscall(SYS_recvfrom, fake.wake_read, bytes, sizeof(bytes), MSG_DONTWAIT, nullptr, nullptr) > 0;
+  return heard;
 }
 
 static constexpr long PAD_WAKE_CHECK_NS = 50 * 1000 * 1000;
@@ -1141,6 +1143,8 @@ struct PadWakes {
     // A thread that ends inside poll runs no destructor, so its claim ends with it.
     if (other && other != self && (syscall(SYS_tgkill, getpid(), other, 0) == 0 || errno != ESRCH)) return false;
     fake->wake_claimed_by = self;
+    // A thread that ended in the middle of its drain, or the parent before a fork, may have left it set.
+    fake->wake_sent.store(false);
     held.push_back(fake);
     return true;
   }
