@@ -61,11 +61,12 @@ Turning droiddeckctl off invalidates queued VITURE writes that require opt-in, i
 Turning it back on requires a fresh request. The native driver checks the grant
 under the device lock immediately before dispatch. An admitted SDK operation or
 removal can finish, and DroidDeck can still restore a tracking mode it suspended.
-An agent-selected RGB preview stops when its grant expires. The diagnostic worker
-checks with the app before loading an imported SDK, starting capture and saving
-the image. If the app exits or revokes the grant, the worker stops accepting
-frames, ends the capture and discards the pending image. Previously saved
-images remain on the device.
+An agent-selected RGB preview and diagnostic capture stop accepting frames
+when their grant expires. The diagnostic worker checks with the app before
+loading an imported SDK and starting capture. The app checks the grant and
+publishes the image under the same lock used to disable commands. If commands
+are disabled first, the worker discards the pending image. Images already
+published remain on the device.
 The bridge rejects `ui click` on the SDK installation confirmation button even with commands
 enabled. DroidDeck trusts Android input, including `ui tap` from an authorized ADB host.
 Such a host can confirm the installation of the selected SDK.

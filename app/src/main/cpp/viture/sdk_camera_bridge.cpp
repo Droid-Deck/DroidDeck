@@ -1,5 +1,6 @@
 #include "sdk_loader.h"
 #include "command_grant.h"
+#include "rgb_capture.h"
 #include "mjpeg_payload.h"
 #include <jni.h>
 #include <memory>
@@ -13,6 +14,18 @@ struct CameraStream {
     std::mutex mutex;
     std::vector<uint8_t> frame;
     bool accepting = true;
+    int grant_fd = -1;
+
+    bool authorized() const {
+        return grant_fd == -1 || droiddeck::viture::capture_allowed(grant_fd);
+    }
+
+    bool can_accept_frame() {
+        if (accepting && authorized()) return true;
+        accepting = false;
+        frame.clear();
+        return false;
+    }
 };
 
 std::mutex streams_mutex;
@@ -27,7 +40,8 @@ void receive_frame(const XRCameraFrame* frame, void* user) {
     if (!size) return;
     auto& camera = *static_cast<CameraStream*>(user);
     std::lock_guard<std::mutex> lock(camera.mutex);
-    if (camera.accepting) camera.frame.assign(frame->data, frame->data + size);
+    if (!camera.can_accept_frame()) return;
+    camera.frame.assign(frame->data, frame->data + size);
 }
 
 void close_stream(const std::shared_ptr<CameraStream>& camera) {
@@ -43,17 +57,19 @@ void close_stream(const std::shared_ptr<CameraStream>& camera) {
 
 #define CAMERA_JNI(name) Java_com_droiddeck_launcher_glasses_VitureCamera_##name
 
-extern "C" JNIEXPORT jlong JNICALL CAMERA_JNI(nativeOpen)(JNIEnv* env, jobject, jint vid, jint pid, jint fd, jobject allowed) {
+extern "C" JNIEXPORT jlong JNICALL CAMERA_JNI(nativeOpen)(JNIEnv* env, jobject, jint vid, jint pid, jint fd,
+        jobject allowed, jint grantFd) {
     const auto* api = viture_loaded_api();
     if (!api || fd < 0 || !api->xr_camera_provider_is_valid_camera(vid, pid)) return -1;
     std::lock_guard<std::mutex> lock(streams_mutex);
     if (stream) return -2;
     auto camera = std::make_shared<CameraStream>();
     camera->api = api;
-    if (!droiddeck::viture::command_allowed(env, allowed)) return -5;
+    camera->grant_fd = grantFd;
+    if (!droiddeck::viture::command_allowed(env, allowed) || !camera->authorized()) return -5;
     camera->handle = api->xr_camera_provider_create(vid, pid, fd);
     if (!camera->handle) return -3;
-    if (!droiddeck::viture::command_allowed(env, allowed)) {
+    if (!droiddeck::viture::command_allowed(env, allowed) || !camera->authorized()) {
         api->xr_camera_provider_destroy(camera->handle);
         return -5;
     }
@@ -77,6 +93,7 @@ extern "C" JNIEXPORT jbyteArray JNICALL CAMERA_JNI(nativeFrame)(JNIEnv* env, job
     std::vector<uint8_t> bytes;
     {
         std::lock_guard<std::mutex> lock(camera->mutex);
+        if (!camera->can_accept_frame()) return nullptr;
         bytes.swap(camera->frame);
     }
     if (bytes.empty()) return nullptr;

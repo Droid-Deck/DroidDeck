@@ -3,6 +3,7 @@ package com.droiddeck.launcher.agent
 import android.content.Context
 import android.os.Parcel
 import android.os.ParcelFileDescriptor
+import java.io.File
 
 object AgentAccess {
     const val MAX_REQUEST_CHARS = 256 * 1024
@@ -20,12 +21,25 @@ object AgentAccess {
             commandGrant === this && commandsAllowed(context)
         }
 
-        fun writeRevocationSignal(context: Context, reply: Parcel): Boolean = synchronized(commandLock) {
-            if (!isValid(context)) return false
+        private fun revocationReader(): ParcelFileDescriptor {
             // Only the app owns the writer. Revocation and app death both hang up every worker's reader.
             val pipe = revocationPipe ?: ParcelFileDescriptor.createPipe().also { revocationPipe = it }
-            reply.writeFileDescriptor(pipe[0].fileDescriptor)
+            return pipe[0]
+        }
+
+        fun openRevocationSignal(context: Context): ParcelFileDescriptor = synchronized(commandLock) {
+            check(isValid(context)) { "Camera authorization expired" }
+            ParcelFileDescriptor.dup(revocationReader().fileDescriptor)
+        }
+
+        fun writeRevocationSignal(context: Context, reply: Parcel): Boolean = synchronized(commandLock) {
+            if (!isValid(context)) return false
+            reply.writeFileDescriptor(revocationReader().fileDescriptor)
             true
+        }
+
+        fun publishIfValid(context: Context, pending: File, target: File): Boolean = synchronized(commandLock) {
+            isValid(context) && !target.exists() && pending.renameTo(target)
         }
     }
 

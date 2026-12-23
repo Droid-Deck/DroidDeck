@@ -21,18 +21,24 @@ import java.util.function.BooleanSupplier
 internal object LumaRgbDiagnostic {
     private const val CHECK_GRANT = IBinder.FIRST_CALL_TRANSACTION
     private const val WATCH_GRANT = CHECK_GRANT + 1
+    private const val PUBLISH_SNAPSHOT = CHECK_GRANT + 2
+
+    private fun captureFolder(context: Context, id: Long) = File(context.filesDir, "spatial/rgb-captures/$id")
 
     // The worker has its own process and cannot observe the app's in-memory grant or preference cache.
-    internal fun grantBinder(app: Context, grant: AgentAccess.CommandGrant): IBinder = object : Binder() {
+    internal fun grantBinder(app: Context, grant: AgentAccess.CommandGrant, folder: File): IBinder = object : Binder() {
         override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
-            if (code != CHECK_GRANT && code != WATCH_GRANT) return super.onTransact(code, data, reply, flags)
+            if (code !in CHECK_GRANT..PUBLISH_SNAPSHOT) return super.onTransact(code, data, reply, flags)
             if (reply == null || Binder.getCallingUid() != android.os.Process.myUid()) return false
             if (code == WATCH_GRANT) return try {
                 grant.writeRevocationSignal(app, reply)
             } catch (_: java.io.IOException) {
                 false
             }
-            reply.writeInt(if (grant.isValid(app)) 1 else 0)
+            val accepted = if (code == PUBLISH_SNAPSHOT) {
+                grant.publishIfValid(app, File(folder, "rgb.jpg.pending"), File(folder, "rgb.jpg"))
+            } else grant.isValid(app)
+            reply.writeInt(if (accepted) 1 else 0)
             return true
         }
     }
@@ -58,13 +64,14 @@ internal object LumaRgbDiagnostic {
 
     private fun requireGrant(allowed: BooleanSupplier) = check(allowed.asBoolean) { "RGB capture authorization expired" }
 
-    internal fun saveSnapshot(folder: File, jpeg: ByteArray, allowed: BooleanSupplier) {
-        requireGrant(allowed)
+    internal fun saveSnapshot(folder: File, jpeg: ByteArray, grant: IBinder?) {
         val pending = File(folder, "rgb.jpg.pending")
         try {
             pending.writeBytes(jpeg)
-            requireGrant(allowed)
-            check(pending.renameTo(File(folder, "rgb.jpg"))) { "Could not save RGB capture" }
+            // The app serializes the rename with revocation. The worker never sends a path over Binder.
+            check(queryGrant(grant, PUBLISH_SNAPSHOT) { it.readInt() } == 1) {
+                if (grantValid(grant)) "Could not save RGB capture" else "RGB capture authorization expired"
+            }
         } finally {
             pending.delete()
         }
@@ -136,8 +143,10 @@ internal object LumaRgbDiagnostic {
         val result = JSONObject().put("state", "capturing").put("startedMs", android.os.SystemClock.elapsedRealtime())
             .put("timeoutMs",durationMs+15000).put("transport",transport)
         save(app, result)
+        val captureId = System.nanoTime()
         try { app.startService(Intent(app, LumaRgbCaptureService::class.java).putExtra("device", device.deviceName)
-            .putExtras(Bundle().apply { putBinder("grant", grantBinder(app, grant)) })
+            .putExtra("captureId", captureId)
+            .putExtras(Bundle().apply { putBinder("grant", grantBinder(app, grant, captureFolder(app, captureId))) })
             .putExtra("transport",transport).putExtra("width",width).putExtra("height",height)
             .putExtra("fps",fps).putExtra("durationMs",durationMs)) }
         catch (e: Exception) { return state("failed", e.message ?: e.toString()) }
@@ -145,9 +154,9 @@ internal object LumaRgbDiagnostic {
     }
 
     internal fun perform(context: Context, deviceName: String, transport: String, width: Int, height: Int,
-                         fps: Int, durationMs: Int, grant: IBinder?) {
+                         fps: Int, durationMs: Int, grant: IBinder?, captureId: Long) {
         val allowed = BooleanSupplier { grantValid(grant) }
-        val folder=File(context.filesDir,"spatial/rgb-captures/${System.nanoTime()}").apply { mkdirs() }
+        val folder = captureFolder(context, captureId).apply { mkdirs() }
         val startedMs=android.os.SystemClock.elapsedRealtime()
         val workerPid=android.os.Process.myPid()
         save(context,JSONObject().put("state","capturing").put("path",folder.path)
@@ -184,7 +193,7 @@ internal object LumaRgbDiagnostic {
             } finally { connection.close() }
             requireGrant(allowed)
             check(jpeg != null) { "RGB camera returned no frame ($transport status ${metadata[4]}, callbacks ${metadata[5]})" }
-            saveSnapshot(folder, jpeg, allowed)
+            saveSnapshot(folder, jpeg, grant)
             val info=JSONObject().put("state","completed").put("path",folder.path)
                 .put("width",metadata[0]).put("height",metadata[1]).put("timestampNs",metadata[2])
                 .put("sequence",metadata[3]).put("callbacks",metadata[5]).put("source","Luma Ultra UVC RGB")
@@ -221,7 +230,8 @@ class LumaRgbCaptureService : Service() {
                 try { LumaRgbDiagnostic.perform(this,intent?.getStringExtra("device") ?: "",
                     intent?.getStringExtra("transport") ?: "sdk",intent?.getIntExtra("width",640) ?: 640,
                     intent?.getIntExtra("height",480) ?: 480,intent?.getIntExtra("fps",30) ?: 30,
-                    intent?.getIntExtra("durationMs",5000) ?: 5000, grant) }
+                    intent?.getIntExtra("durationMs",5000) ?: 5000, grant,
+                    intent?.getLongExtra("captureId", 0L) ?: 0L) }
                 finally {
                     stopSelf()
                     android.os.Process.killProcess(android.os.Process.myPid())

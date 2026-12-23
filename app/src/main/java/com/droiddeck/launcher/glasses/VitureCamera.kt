@@ -12,6 +12,7 @@ import android.graphics.BitmapFactory
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.os.Build
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.Log
 import com.droiddeck.launcher.agent.AgentAccess
@@ -183,6 +184,7 @@ internal class VitureCamera(context: Context, private val vendorId: Int, private
         if (!current(generationId)) return
         val allowed = BooleanSupplier { current(generationId) && grant?.isValid(app) != false }
         var token = 0L
+        var signal: ParcelFileDescriptor? = null
         var connection: android.hardware.usb.UsbDeviceConnection? = null
         var failure: Exception? = null
         try {
@@ -192,7 +194,8 @@ internal class VitureCamera(context: Context, private val vendorId: Int, private
             if (!allowed.asBoolean) return
             connection = checkNotNull(usb.openDevice(device)) { "Camera USB connection unavailable" }
             if (!allowed.asBoolean) return
-            token = nativeOpen(vendorId, productId, connection.fileDescriptor, allowed)
+            signal = grant?.openRevocationSignal(app)
+            token = nativeOpen(vendorId, productId, connection.fileDescriptor, allowed, signal?.fd ?: -1)
             check(token > 0) { "Camera stream could not start: $token" }
             var lastFrame = SystemClock.elapsedRealtime()
             var received = false
@@ -219,6 +222,7 @@ internal class VitureCamera(context: Context, private val vendorId: Int, private
             failure = error
         } finally {
             if (token > 0) nativeClose(token)
+            runCatching { signal?.close() }.onFailure { Log.w("VitureCamera", "Could not close preview grant", it) }
             connection?.close()
             synchronized(this) {
                 if (current(generationId)) {
@@ -236,7 +240,7 @@ internal class VitureCamera(context: Context, private val vendorId: Int, private
         }
     }
 
-    private external fun nativeOpen(vid: Int, pid: Int, fd: Int, allowed: BooleanSupplier): Long
+    private external fun nativeOpen(vid: Int, pid: Int, fd: Int, allowed: BooleanSupplier, grantFd: Int): Long
     private external fun nativeFrame(token: Long): ByteArray?
     private external fun nativeClose(token: Long)
 }

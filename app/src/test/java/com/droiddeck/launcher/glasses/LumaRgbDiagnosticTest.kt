@@ -27,7 +27,7 @@ class LumaRgbDiagnosticTest {
     @Test fun workerChecksTheOriginalGrantInTheAppProcess() {
         AgentAccess.setCommandsEnabled(context, true)
         try {
-            val binder = LumaRgbDiagnostic.grantBinder(context, AgentAccess.requireCommandGrant(context))
+            val binder = LumaRgbDiagnostic.grantBinder(context, AgentAccess.requireCommandGrant(context), context.cacheDir)
             val intent = android.content.Intent().putExtras(android.os.Bundle().apply { putBinder("grant", binder) })
             val remote = intent.extras!!.getBinder("grant")
             assertTrue(LumaRgbDiagnostic.grantValid(remote))
@@ -38,7 +38,7 @@ class LumaRgbDiagnosticTest {
             assertEquals(null, LumaRgbDiagnostic.watchGrant(remote))
             assertFalse(LumaRgbDiagnostic.grantValid(null))
             assertFalse(LumaRgbDiagnostic.grantValid(android.os.Binder()))
-            val renewed = LumaRgbDiagnostic.grantBinder(context, AgentAccess.requireCommandGrant(context))
+            val renewed = LumaRgbDiagnostic.grantBinder(context, AgentAccess.requireCommandGrant(context), context.cacheDir)
             assertTrue(LumaRgbDiagnostic.grantValid(renewed))
         } finally {
             AgentAccess.setCommandsEnabled(context, false)
@@ -49,7 +49,7 @@ class LumaRgbDiagnosticTest {
         val captures = File(context.filesDir, "spatial/rgb-captures")
         for (transport in listOf("sdk", "uvc")) {
             val previous = captures.listFiles().orEmpty().toSet()
-            LumaRgbDiagnostic.perform(context, "camera", transport, 640, 480, 30, 1000, null)
+            LumaRgbDiagnostic.perform(context, "camera", transport, 640, 480, 30, 1000, null, System.nanoTime())
             val folder = captures.listFiles()!!.single { it !in previous }
             val result = JSONObject(File(folder, "frame.json").readText())
             assertEquals(transport, result.getString("transport"))
@@ -60,16 +60,40 @@ class LumaRgbDiagnosticTest {
         }
     }
 
-    @Test fun revocationDuringSnapshotWriteLeavesNoImage() {
+    @Test fun revocationAfterTheWorkerCheckPreventsPublicationEvenIfCommandsReturn() {
         val folder = File(context.cacheDir, "snapshot").apply { mkdirs() }
         val bytes = byteArrayOf(1, 2, 3)
-        var checks = 0
-        assertThrows(IllegalStateException::class.java) {
-            LumaRgbDiagnostic.saveSnapshot(folder, bytes) { ++checks == 1 }
+        AgentAccess.setCommandsEnabled(context, true)
+        try {
+            val grant = LumaRgbDiagnostic.grantBinder(context, AgentAccess.requireCommandGrant(context), folder)
+            assertTrue(LumaRgbDiagnostic.grantValid(grant))
+            AgentAccess.setCommandsEnabled(context, false)
+            AgentAccess.setCommandsEnabled(context, true)
+            assertThrows(IllegalStateException::class.java) { LumaRgbDiagnostic.saveSnapshot(folder, bytes, grant) }
+            assertTrue(folder.listFiles()!!.isEmpty())
+            val renewed = LumaRgbDiagnostic.grantBinder(context, AgentAccess.requireCommandGrant(context), folder)
+            LumaRgbDiagnostic.saveSnapshot(folder, bytes, renewed)
+            AgentAccess.setCommandsEnabled(context, false)
+            assertTrue(File(folder, "rgb.jpg").readBytes().contentEquals(bytes))
+        } finally {
+            AgentAccess.setCommandsEnabled(context, false)
         }
-        assertTrue(folder.listFiles()!!.isEmpty())
-        LumaRgbDiagnostic.saveSnapshot(folder, bytes) { true }
-        assertTrue(File(folder, "rgb.jpg").readBytes().contentEquals(bytes))
+    }
+
+    @Test fun publicationIsBoundToTheAppSelectedCaptureDirectory() {
+        val selected = File(context.cacheDir, "selected").apply { mkdirs() }
+        val other = File(context.cacheDir, "other").apply { mkdirs() }
+        AgentAccess.setCommandsEnabled(context, true)
+        try {
+            val grant = LumaRgbDiagnostic.grantBinder(context, AgentAccess.requireCommandGrant(context), selected)
+            assertThrows(IllegalStateException::class.java) {
+                LumaRgbDiagnostic.saveSnapshot(other, byteArrayOf(1), grant)
+            }
+            assertTrue(other.listFiles()!!.isEmpty())
+            assertTrue(selected.listFiles()!!.isEmpty())
+        } finally {
+            AgentAccess.setCommandsEnabled(context, false)
+        }
     }
 
     @Test fun aDeadWorkerOrPreviousBootCannotLeaveCapturePermanentlyBusy() {
