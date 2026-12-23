@@ -197,7 +197,9 @@ class AppFilesProvider : DocumentsProvider() {
 
     private fun isPrivate(f: File): Boolean {
         if (f.name == SessionPerformanceLog.FILE || realName(f) == SessionPerformanceLog.FILE ||
-            f.name.endsWith(".opted-out") || realName(f)?.endsWith(".opted-out") == true) return true
+            f.name.endsWith(".opted-out") || realName(f)?.endsWith(".opted-out") == true ||
+            f.name.endsWith(".recording") || realName(f)?.endsWith(".recording") == true ||
+            f.name.endsWith(".csv.pending") || realName(f)?.endsWith(".csv.pending") == true) return true
         val real = runCatching { f.canonicalPath }.getOrNull() ?: return true
         val paths = listOf(f.absoluteFile.normalize().path, real)
         return privatePaths.any { p -> paths.any { it == p || it.startsWith("$p/") } }
@@ -216,7 +218,8 @@ class AppFilesProvider : DocumentsProvider() {
         Files.walkFileTree(directory.toPath(), object : SimpleFileVisitor<Path>() {
             override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
                 val name = file.fileName?.toString().orEmpty()
-                if (attrs.isRegularFile && (name == SessionPerformanceLog.FILE || name.endsWith(".opted-out"))) {
+                if (attrs.isRegularFile && (name == SessionPerformanceLog.FILE || name.endsWith(".opted-out") ||
+                    name.endsWith(".recording") || name.endsWith(".csv.pending"))) {
                     found = true
                     return FileVisitResult.TERMINATE
                 }
