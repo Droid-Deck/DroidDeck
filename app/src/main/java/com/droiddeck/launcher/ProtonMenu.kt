@@ -52,6 +52,7 @@ internal class ProtonMenu(
         // The older builds the last tidy could not remove (a step that carries their settings over failed): it is
         // not tried again for the same builds, and they do not hold back the updates.
         @VisibleForTesting @Volatile internal var tidyLeft: Set<String> = emptySet()
+    @VisibleForTesting @Volatile internal var tidyRestoreDeferred = false
     }
     @VisibleForTesting internal var latestCheck: (Boolean) -> Boolean = { force -> ProtonExtras.checkLatest(activity, force) }
     @VisibleForTesting internal var experimentalRefresh: () -> List<ExperimentalProtons.Release>? = { ExperimentalProtons.refresh(activity) }
@@ -239,8 +240,10 @@ internal class ProtonMenu(
             return
         }
         val untidy = ProtonExtras.untidy(activity)
-        if (untidy.isNotEmpty() && untidy == tidyLeft && !ComponentUpdater.hasPendingComponentRestore(activity)) {
+        if (tidyRestoreDeferred && untidy.isNotEmpty() && untidy == tidyLeft &&
+            !ComponentUpdater.hasPendingComponentRestore(activity)) {
             tidyLeft = emptySet()
+            tidyRestoreDeferred = false
         }
         val held = ProtonExtras.heldBySave(activity)
         if (held && untidy.isNotEmpty() && untidy != tidyLeft) retryAutoUpdatesLater()
@@ -252,7 +255,10 @@ internal class ProtonMenu(
                 val left = ProtonExtras.untidy(activity)
                 val restoreDeferred = ComponentUpdater.hasPendingComponentRestore(activity)
                 // Keep this installation set settled while a restore is pending; retry tidy once it clears.
-                if (!SessionState.running && !ProtonExtras.heldBySave(activity)) tidyLeft = left
+                if (!SessionState.running && !ProtonExtras.heldBySave(activity)) {
+                    tidyLeft = left
+                    tidyRestoreDeferred = restoreDeferred
+                }
                 ui.post {
                     protonBusyId = null
                     refreshProtons()
