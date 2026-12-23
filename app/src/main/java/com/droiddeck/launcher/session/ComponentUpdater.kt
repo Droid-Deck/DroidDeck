@@ -122,16 +122,16 @@ object ComponentUpdater {
 
     internal fun recordForcedDxvkTrial(
         context: Context, proton: ComponentsManager.Proton, previous: String, target: String, generation: Long,
-    ) = synchronized(lock) {
+    ): Boolean = synchronized(lock) {
         val active = ComponentsManager.activeChoices(context)[proton.id]?.get("dxvk")
         if (active == null || active.file != target || !active.auto || !target.startsWith("DD-dxvk-") ||
-            ComponentsManager.activeTrialGeneration(context, proton.id) != generation || generation < 0L) return@synchronized
+            ComponentsManager.activeTrialGeneration(context, proton.id) != generation || generation < 0L) return@synchronized false
         val state = load(context)
-        if (!ComponentsManager.supports(proton, "dxvk")) return@synchronized
+        if (!ComponentsManager.supports(proton, "dxvk")) return@synchronized false
         val line = ComponentUpdates.line("dxvk", target.startsWith("DD-dxvk-arm64ec-"))
         val ls = state.obj("lines").obj(line.key)
         val rejected = ls.strings("bad")
-        if (target in rejected) return@synchronized
+        if (target in rejected) return@synchronized false
         val predecessor = previous.takeIf { it.isNotEmpty() && it !in rejected } ?: ComponentUpdates.ORIGINAL
         val trialBoundary = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(generation))
         if (ls.optString("current") == target) {
@@ -144,10 +144,9 @@ object ComponentUpdater {
                 sinceByProton.put(proton.id, trialBoundary)
                 generationByProton.put(proton.id, generation)
             }
-            save(context, state)
-            return@synchronized
+            return@synchronized save(context, state)
         }
-        if (ls.optLong("generation", -1L) >= generation) return@synchronized
+        if (ls.optLong("generation", -1L) >= generation) return@synchronized true
         ls.put("generation", generation).put("previous", predecessor)
              .put("current", target).put("since", trialBoundary).put("failed", JSONObject())
             .put("previousByProton", JSONObject().put(proton.id, predecessor))
