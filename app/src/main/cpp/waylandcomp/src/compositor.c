@@ -3528,7 +3528,7 @@ static void render_scene(int64_t scene_clock_ns) {
             r = generated >= 0 ? 0 : -1;
         else if (generated >= 0 && !(fx_on && li >= 0) && ls && ls->dmabuf_buf && ahb_swapchain_has_ahb(ls->dmabuf_buf))
             r = ahb_swapchain_present(ls->dmabuf_buf, ls, w, h, ld);
-        if (fg_pass && generated < 0 && ls && ls->dmabuf_buf && ahb_swapchain_has_ahb(ls->dmabuf_buf))
+        if (fg_pass && generated < 0 && !fx_on && ls && ls->dmabuf_buf && ahb_swapchain_has_ahb(ls->dmabuf_buf))
             r = ahb_swapchain_present(ls->dmabuf_buf, ls, w, h, ld);
         const int copy_chosen = r == AHB_COPY_CHOSEN;
         if (!fg_pass && generated >= 0 && !fx_on && !framegen && r != 0 && !copy_chosen) {
@@ -3540,7 +3540,7 @@ static void render_scene(int64_t scene_clock_ns) {
                 note_zero_copy_fallback(ls, ls->dmabuf_buf, ZERO_COPY_AHB_PRESENT_FAILED, w, h, r);
         }
         /* A copy that was chosen waits for the game's fence on the GPU. */
-        if ((r == 0 || copy_chosen) && (!fg_pass || generated < 0)) g_zero_copy_shown = ls;
+        if (r == 0 && !copy_chosen && (!fg_pass || generated < 0)) g_zero_copy_shown = ls;
         else settle_unwaited();
         int ov = 0, ov_done = 0;
         /* At half refresh an independently latched copy can alternate between one
@@ -3560,7 +3560,10 @@ static void render_scene(int64_t scene_clock_ns) {
                 r = sc_layer_present(dl.d[li].img, copy_chosen ? dd_frame_acquire_fd(&ls->frame_acquire) : -1, w, h, ld,
                                      ls ? droiddeck_surface_color(ls) : NULL,
                                      over == 1 ? &dl.d[li + 1] : NULL, &ov);
-                if (copy_chosen && r == 0 && sc_layer_copy_ns() >= 0) ahb_swapchain_copied(sc_layer_copy_ns());
+                if (copy_chosen && r == 0) {
+                    if (sc_layer_copy_ns() >= 0) ahb_swapchain_copied(sc_layer_copy_ns());
+                    else r = -1;
+                }
                 ov_done = 1;
             }
         }
