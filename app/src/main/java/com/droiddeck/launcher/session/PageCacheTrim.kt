@@ -232,37 +232,41 @@ internal object PageCacheTrim {
                 check(size >= 0) { "/proc/meminfo is unreadable" }
                 return parse(text, size)
             }
-            while (active.asBoolean) {
-                runCatching {
-                    val late = lists.takeLate()
-                    if (late.isNotEmpty()) {
-                        val advised = late.sumOf { advise(it) ?: return@Thread }
-                        readMem()?.let { baseline = minOf(baseline, it.fileKb) }
-                        Log.i(TAG, "advised $advised files listed after a trim needed them")
-                    }
-                    val mem = readMem()
-                    if (mem != null && shouldTrim(mem, baseline)) {
-                        val began = System.nanoTime()
-                        var count = 0
-                        var after: Mem? = mem
-                        // Reclaim local files before those behind Android's SD card provider.
-                        for (root in roots()) {
-                            if (!active.asBoolean) return@Thread
-                            if (!shouldTrim(after ?: mem, baseline)) break
-                            val batch = lists.forTrim(root, SystemClock.elapsedRealtime()) ?: continue
-                            count += advise(batch) ?: return@Thread
-                            after = readMem()
+            try {
+                while (active.asBoolean) {
+                    runCatching {
+                        val late = lists.takeLate()
+                        if (late.isNotEmpty()) {
+                            val advised = late.sumOf { advise(it) ?: return@Thread }
+                            readMem()?.let { baseline = minOf(baseline, it.fileKb) }
+                            Log.i(TAG, "advised $advised files listed after a trim needed them")
                         }
-                        baseline = after?.fileKb ?: mem.fileKb
-                        trims++
-                        Log.i(TAG, "trim #$trims: free ${mem.freeKb / 1024} -> ${after?.freeKb?.div(1024)} MB, file cache ${mem.fileKb / 1024} -> ${after?.fileKb?.div(1024)} MB, $count files, ${(System.nanoTime() - began) / 1_000_000} ms")
-                        refresh.offer(Unit)
+                        val mem = readMem()
+                        if (mem != null && shouldTrim(mem, baseline)) {
+                            val began = System.nanoTime()
+                            var count = 0
+                            var after: Mem? = mem
+                            // Reclaim local files before those behind Android's SD card provider.
+                            for (root in roots()) {
+                                if (!active.asBoolean) return@Thread
+                                if (!shouldTrim(after ?: mem, baseline)) break
+                                val batch = lists.forTrim(root, SystemClock.elapsedRealtime()) ?: continue
+                                count += advise(batch) ?: return@Thread
+                                after = readMem()
+                            }
+                            baseline = after?.fileKb ?: mem.fileKb
+                            trims++
+                            Log.i(TAG, "trim #$trims: free ${mem.freeKb / 1024} -> ${after?.freeKb?.div(1024)} MB, file cache ${mem.fileKb / 1024} -> ${after?.fileKb?.div(1024)} MB, $count files, ${(System.nanoTime() - began) / 1_000_000} ms")
+                            refresh.offer(Unit)
+                        }
+                    }.onFailure {
+                        if (!failureLogged) Log.w(TAG, "trim failed: $it")
+                        failureLogged = true
                     }
-                }.onFailure {
-                    if (!failureLogged) Log.w(TAG, "trim failed: $it")
-                    failureLogged = true
+                    Thread.sleep(POLL_MS)
                 }
-                Thread.sleep(POLL_MS)
+            } finally {
+                meminfo.close()
             }
         }, "page-cache-trim").apply { isDaemon = true }.start()
     }
