@@ -155,7 +155,8 @@ int main(void) {
     }
     usleep(20000);
     for (int i = 0; i < 40; i++) assert(!ready(960, 540));
-    assert(!npu_sr_in_use());
+    for (int i = 0; i < 40; i++) assert(!ready(1280, 720));
+    assert(!npu_sr_in_use() && builds == 1);
     npu_sr_set_dir("/data");
     wait_ready(960, 540);
     assert(npu_sr_in_use() && npu_sr_execute() == 1);

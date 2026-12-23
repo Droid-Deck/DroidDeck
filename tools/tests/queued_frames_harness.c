@@ -53,6 +53,13 @@ struct vkp_draw *shm_frame(void) {
     return &shm_draw;
 }
 int shm_in_general(void) { return shm_draw.img->in_general; }
+int shm_pass(int abort);
+/* A pass recorded after an abandoned one. */
+int shm_queued_after_abort(void) {
+    int rw, rh;
+    if (shm_pass(1) != -1 || vkp_pass_begin_queued(0, &rw, &rh) < 0) return -1;
+    return vkp_pass_queue() != VK_NULL_HANDLE;
+}
 int shm_blit(void) {
     const struct vkp_blit blit = {.src = shm_draw.img, .dst = test_image(1100, 0), .wait_fd = -1, .src_fd = -1};
     return vkp_blit_images(&blit, 1);
@@ -1318,6 +1325,15 @@ struct vkp_draw *shm_frame(void);
 int shm_in_general(void);
 int shm_pass(int abort);
 int shm_blit(void);
+int shm_queued_after_abort(void);
+/* The images of an abandoned pass are not taken for those of the next one. */
+static void moved_images_abandoned(void) {
+    frame();
+    frame();
+    for (int i = 0; i < nflights; i++) fences[(uintptr_t)flights[i].inputs].signalled = 1;
+    shm_frame();
+    assert(shm_queued_after_abort() == 1 && !shm_in_general());
+}
 /* A pass that is not submitted leaves its shared-memory images in the layout they had. */
 static void moved_images(void) {
     shm_frame();
@@ -1611,6 +1627,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "scene-quarantine")) scene_quarantine();
     else if (!strcmp(name, "split-shm")) split_shm();
     else if (!strcmp(name, "moved-images")) moved_images();
+    else if (!strcmp(name, "moved-images-abandoned")) moved_images_abandoned();
     else if (!strncmp(name, "split-", 6)) split_frame(name[6] - '0');
     else if (!strcmp(name, "begin-frame-quarantine")) begin_frame_quarantine(0);
     else if (!strcmp(name, "queued-begin-frame-quarantine")) begin_frame_quarantine(1);

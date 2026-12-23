@@ -158,6 +158,7 @@ class QueuedFramesTest(unittest.TestCase):
 
     def test_an_unsent_pass_leaves_shared_memory_images_in_their_layout(self):
         self.check('moved-images')
+        self.check('moved-images-abandoned')
 
     def test_invalid_queued_recording_is_not_submitted(self):
         self.check('recording-refused')

@@ -4100,6 +4100,7 @@ int vkp_pass_begin_queued(int make_room, int *rw, int *rh) {
                                          .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
     g_vk.ResetCommandBuffer(cmd, 0);
     g_vk.BeginCommandBuffer(cmd, &bi);
+    g_moved = NULL;
     g_pass.direct_gens = 0;
     g_pass.ngen = vkp_framegen_queue_out(cmd, g_pass.gens, &g_pass.result, &g_pass.rw, &g_pass.rh);
     barrier_all(cmd);
@@ -4141,6 +4142,7 @@ int vkp_pass_begin_queued_direct(int make_room, struct vkp_image *const *dsts, i
                                          .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
     g_vk.ResetCommandBuffer(cmd, 0);
     g_vk.BeginCommandBuffer(cmd, &bi);
+    g_moved = NULL;
     const VkImageSubresourceRange range = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     VkImageMemoryBarrier acq[VKP_FG_MAX_GENERATIONS];
     for (int i = 0; i < dst_count; i++) {

@@ -173,9 +173,13 @@ void npu_sr_set_dir(const char *dir) {
     pthread_mutex_unlock(&g_mu);
 }
 
+/* g_mu held. Whatever the size: only picking the filter again gives a slow NPU another chance. */
+static int too_late(void) { return g_late_runs >= LATE_RUNS_MAX; }
+
 int npu_sr_in_use(void) {
     pthread_mutex_lock(&g_mu);
-    const int used = g_want_w || g_building || g_run != RUN_NONE || (g_graph && !(g_w == g_failed_w && g_h == g_failed_h));
+    const int used = g_want_w || g_building || g_run != RUN_NONE ||
+                     (g_graph && !too_late() && !(g_w == g_failed_w && g_h == g_failed_h));
     pthread_mutex_unlock(&g_mu);
     return used;
 }
@@ -298,7 +302,8 @@ int npu_sr_ready(VkDevice dev, const VkPhysicalDeviceMemoryProperties *mp, int w
     if (w < MIN_SIDE || h < MIN_SIDE || w > MAX_SIDE || h > MAX_SIDE || w * h > MAX_PIXELS) return 0;
     int ready = 0;
     pthread_mutex_lock(&g_mu);
-    if (g_dir[0] && !g_building && !g_want_w && g_run == RUN_NONE && !(w == g_failed_w && h == g_failed_h)) {
+    if (g_dir[0] && !g_building && !g_want_w && g_run == RUN_NONE && !too_late() &&
+        !(w == g_failed_w && h == g_failed_h)) {
         if (!g_graph || w != g_w || h != g_h) {
             ask(w, h);
         } else if (import_graph(dev, mp) == 0) {
@@ -335,13 +340,9 @@ int npu_sr_execute(void) {
         } else {
             g_run_late = 1;
             g_runs_in_time = 0;
-            const int again = ++g_late_runs < LATE_RUNS_MAX;
-            if (!again) {
-                g_failed_w = g_w;
-                g_failed_h = g_h;
-            }
+            g_late_runs++;
             droiddeck_log("error", "NPU upscaler: no answer from the NPU in %d ms; FSR %s", RUN_LIMIT_MS,
-                          again ? "until it answers" : "instead");
+                          too_late() ? "instead" : "until it answers");
         }
     }
     const int w = g_w, h = g_h;
