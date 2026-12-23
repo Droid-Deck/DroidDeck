@@ -122,17 +122,17 @@ internal object MemoryReadout {
         return Split(game, droiddeck, kgslGpuKb ?: mapped.kb { mappedGpuKb(owned) }, kgslGpuKb)
     }
 
-    /** Listing a game's memory map takes its map lock and prints every mapping, so the sum is kept for [reads] uses. */
-    internal class MappedGpu(private val reads: Int = 1) {
+    /** Listing a game's memory map takes its map lock and prints every mapping, so the sum is kept for [keepMs]. */
+    internal class MappedGpu(private val keepMs: Long = 0, private val nowMs: () -> Long = android.os.SystemClock::elapsedRealtime) {
         private var last: Long? = null
-        private var left = 0
+        private var readAt: Long? = null
 
         fun kb(read: () -> Long?): Long? {
-            if (left == 0) {
+            val now = nowMs()
+            if (readAt.let { it == null || now - it >= keepMs }) {
                 last = read()
-                left = reads
+                readAt = now
             }
-            left--
             return last
         }
     }
@@ -214,7 +214,7 @@ internal object MemoryReadout {
 object MemoryLog {
     private const val TAG = "Memory"
     private const val PERIOD_MS = 10_000L
-    private const val MAPPED_GPU_EVERY = 6
+    private const val MAPPED_GPU_KEEP_MS = 55_000L
     @Volatile private var thread: Thread? = null
 
     internal fun line(device: MemoryReadout.Device, split: MemoryReadout.Split): String =
@@ -224,7 +224,7 @@ object MemoryLog {
             "gpu ${split.gpuKb?.div(1024) ?: "?"} MB"
 
     fun start() {
-        val mapped = MemoryReadout.MappedGpu(MAPPED_GPU_EVERY)
+        val mapped = MemoryReadout.MappedGpu(MAPPED_GPU_KEEP_MS)
         start(
             sample = { MemoryReadout.device()?.let { android.util.Log.i(TAG, line(it, MemoryReadout.split(mapped))) } },
             awaitNextTick = { Thread.sleep(PERIOD_MS) },
