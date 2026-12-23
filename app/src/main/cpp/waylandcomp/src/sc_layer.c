@@ -404,18 +404,13 @@ static int64_t fence_signalled_ns(int fd) {
 }
 
 #define UNFINISHED_FRAMES 6
-static struct { int fd; int64_t handed_ns; } g_unfinished[UNFINISHED_FRAMES];
+static struct { int fd; int64_t handed_ns; } g_unfinished[UNFINISHED_FRAMES] = {[0 ... UNFINISHED_FRAMES - 1] = {.fd = -1}};
 static unsigned g_unfinished_next;
-static int g_unfinished_ready;
 static int64_t g_finish_mean_ns;
 
 /* When the GPU will probably be done with a frame handed over now: the display shows it at the refresh after that.
  * Learned from how long the frames before it took. fence stays the caller's. */
 static int64_t frame_ready_ns(int fence, int64_t now) {
-    if (!g_unfinished_ready) {
-        g_unfinished_ready = 1;
-        for (int i = 0; i < UNFINISHED_FRAMES; i++) g_unfinished[i].fd = -1;
-    }
     for (int i = 0; i < UNFINISHED_FRAMES; i++) {
         const int64_t done = g_unfinished[i].fd >= 0 ? fence_signalled_ns(g_unfinished[i].fd) : 0;
         if (!done) continue;
@@ -430,6 +425,13 @@ static int64_t frame_ready_ns(int fence, int64_t now) {
     g_unfinished[slot].fd = fcntl(fence, F_DUPFD_CLOEXEC, 0);
     g_unfinished[slot].handed_ns = now;
     return now + g_finish_mean_ns;
+}
+
+static void forget_unfinished(void) {
+    for (int i = 0; i < UNFINISHED_FRAMES; i++) {
+        if (g_unfinished[i].fd >= 0) close(g_unfinished[i].fd);
+        g_unfinished[i].fd = -1;
+    }
 }
 
 /* Two unfinished frames aimed too early finish before the same refresh, and only the newer one is shown. */
@@ -2534,6 +2536,7 @@ void sc_layer_hide_overlay(void) {
 
 void sc_layer_window_gone(void) {
     queue_drop(layer_of(SC_LAYER_GAME));
+    forget_unfinished();
     vkp_framegen_set_t2_callbacks(NULL);
     g_t2_callbacks_set = 0;
     base_hide(1);

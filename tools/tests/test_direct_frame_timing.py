@@ -76,7 +76,9 @@ int main(void) {
 
     /* Fences that never finish do not pile up. */
     for (int i = 0; i < 50; i++) { now += 10 * MS; hand_over(now, 100000 * MS); }
-    assert(still_open() <= UNFINISHED_FRAMES);
+    assert(still_open() == UNFINISHED_FRAMES);
+    forget_unfinished();
+    assert(still_open() == 0);
 
     /* A finished frame keeps its refresh; an unfinished one gets the first refresh after it is done. */
     assert(after_finish(now + 5 * MS, now, now, p) == now + 5 * MS);
@@ -95,7 +97,7 @@ class DirectFrameTimingTest(unittest.TestCase):
         text = LAYER.read_text(encoding='utf-8')
         state = re.search(r'#define UNFINISHED_FRAMES.*?static int64_t g_finish_mean_ns;\n', text, re.S)
         self.assertIsNotNone(state)
-        code = state.group(0) + function(text, 'frame_ready_ns') + '\n' + function(text, 'after_finish')
+        code = state.group(0) + function(text, 'frame_ready_ns') + function(text, 'forget_unfinished') + '\n' + function(text, 'after_finish')
         with tempfile.TemporaryDirectory() as tmp:
             source, binary = Path(tmp) / 'timing.c', Path(tmp) / 'timing'
             source.write_text(HARNESS.replace('@CODE@', code), encoding='utf-8')
