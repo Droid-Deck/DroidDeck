@@ -322,6 +322,11 @@ _dd_pids=(10 20) _dd_client=(10 20) _dd_game=1 _dd_focus=0 _dd_saving=500
             self.sample(available=800, zram=(6144, 3586)) + 'relieve 800\n' +
             self.sample(available=800, zram=(6144, 3710)) + 'relieve 800\nNOW=30; relieve 800\n'))
 
+    def test_a_forced_pass_keeps_the_reserve_however_low_memory_is(self):
+        self.assertEqual(['step:memory: available 200 MB and zRAM has no room left'], self.relieve(
+            self.sample(available=200, zram=(6144, 4200)) +
+            'dd_memory_read; _dd_psi=500; _dd_rate=0 _dd_target=$_dd_floor; dd_memory_need; dd_memory_relieve\n'))
+
     def test_small_trims_are_not_logged(self):
         self.assertEqual(['step:memory: available 1000 MB, falling 30 MB/s, compressed 20 MB of the client and 0 MB of the session'],
                          [line for line in self.relieve(
