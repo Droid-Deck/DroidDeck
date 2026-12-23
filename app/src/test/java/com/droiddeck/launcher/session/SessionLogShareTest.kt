@@ -44,6 +44,22 @@ class SessionLogShareTest {
             "rules $rules\n" + files.joinToString("") { val f = File(folder, it); "${f.length()}\t${f.lastModified()}\t$it\n" })
     }
 
+    @Test fun staleClearTokenDoesNotDeleteReplacementAtRetainedPath() {
+        val context = RuntimeEnvironment.getApplication()
+        val session = File(SessionFiles.logDirectory(context), "2026-12-23-01-same-label").apply { mkdirs() }
+        val replacement = File(session, SessionPerformanceLog.FILE).apply { writeText("replacement") }
+        try {
+            SessionPerformanceLog.clearStandalone(
+                context,
+                SessionPerformanceLog.ClearToken(-1L, replacement, emptySet()),
+            )
+            assertTrue(replacement.exists())
+            assertEquals("replacement", replacement.readText())
+        } finally {
+            session.deleteRecursively()
+        }
+    }
+
     @Test fun interruptedBenchmarkOnlyRecordingIsRecoveredForSharing() {
         val context = RuntimeEnvironment.getApplication()
         val originalConsent = SessionPrefs.performanceBenchmarkLogs(context)
