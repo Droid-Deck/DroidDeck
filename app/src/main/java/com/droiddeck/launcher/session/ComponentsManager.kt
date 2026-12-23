@@ -1814,7 +1814,7 @@ object ComponentsManager {
         val listed = published.takeIf { it.isFile }
             ?.useLines { rows -> rows.any { it.split('\t').getOrNull(1) == dirName } } == true
         val pendingTrials = state.optJSONObject("pendingGuardedTrials")
-        val clearedTrial = if (!listed) pendingTrials?.remove(id) != null else false
+        val clearedTrial = if (selected || !listed) pendingTrials?.remove(id) != null else false
         if (pendingTrials?.length() == 0) state.remove("pendingGuardedTrials")
         if ((selected || listed || clearedTrial) && runCatching { saveState(context, state) }.onFailure { Log.w(TAG, "forget $id", it) }.isFailure) return false
         val originals = File(originalsDir(context), id)
