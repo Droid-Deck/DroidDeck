@@ -734,7 +734,7 @@ internal object EnhancedSessionLogShare {
         sessionScan.files.forEach { file ->
             val relative = file.toPath().toAbsolutePath().normalize()
                 .let { folder.toPath().toAbsolutePath().normalize().relativize(it).joinToString("/") }
-            if (relative == EnhancedDiagnostics.MANIFEST_FILE || relative == SessionPerformanceLog.FILE || relative.endsWith(".opted-out")) return@forEach
+            if (relative == EnhancedDiagnostics.MANIFEST_FILE || file.name == SessionPerformanceLog.FILE || file.name.endsWith(".opted-out") || file.name.endsWith(".recording") || file.name.endsWith(".pending")) return@forEach
             add(file, folder, "${folder.name}/$relative", "session")
         }
         val antiCheat = prefixRoots(context, EAC_LOG_DIR)
