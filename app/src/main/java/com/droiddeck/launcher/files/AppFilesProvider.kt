@@ -92,24 +92,18 @@ class AppFilesProvider : DocumentsProvider() {
     }
 
     override fun deleteDocument(documentId: String) {
-        val candidate = fileFor(documentId)
-        if (candidate.canonicalPath == baseCanonical || holdsPrivate(candidate)) {
-            throw FileNotFoundException("$documentId holds the app's private files")
-        }
-        val (original, detached) = SessionPerformanceLog.withRecorderLock {
+        SessionPerformanceLog.withRecorderLock {
             val file = fileFor(documentId)
-            if (file.canonicalPath == baseCanonical || SessionPerformanceLog.hasActiveRecordingUnder(file)) {
+            if (file.canonicalPath == baseCanonical || holdsPrivate(file)) {
                 throw FileNotFoundException("$documentId holds the app's private files")
             }
-            val tombstone = File(file.parentFile, ".${file.name}.delete-${java.util.UUID.randomUUID()}")
-            if (!file.renameTo(tombstone)) throw FileNotFoundException("could not detach $documentId")
-            file to tombstone
-        }
-        try {
-            deleteTree(detached.toPath())
-        } catch (e: Exception) {
-            if (!original.exists() && detached.exists()) detached.renameTo(original)
-            throw FileNotFoundException("could not delete $documentId: ${e.message}")
+            // Keep the original path occupied until deletion finishes. Detaching it first
+            // would let a retry resolve and delete a replacement at the same document ID.
+            try {
+                deleteTree(file.toPath())
+            } catch (e: Exception) {
+                throw FileNotFoundException("could not delete $documentId: ${e.message}")
+            }
         }
     }
 
@@ -139,7 +133,7 @@ class AppFilesProvider : DocumentsProvider() {
         if (holdsPrivate(candidate)) throw FileNotFoundException("$documentId holds the app's private files")
         return SessionPerformanceLog.withRecorderLock {
             val file = fileFor(documentId)
-            if (SessionPerformanceLog.hasActiveRecordingUnder(file)) {
+            if (holdsPrivate(file)) {
                 throw FileNotFoundException("$documentId holds the app's private files")
             }
             val target = File(file.parentFile, displayName.substringAfterLast('/'))
@@ -153,7 +147,7 @@ class AppFilesProvider : DocumentsProvider() {
         if (holdsPrivate(candidate)) throw FileNotFoundException("$sourceDocumentId holds the app's private files")
         return SessionPerformanceLog.withRecorderLock {
             val source = fileFor(sourceDocumentId)
-            if (SessionPerformanceLog.hasActiveRecordingUnder(source)) {
+            if (holdsPrivate(source)) {
                 throw FileNotFoundException("$sourceDocumentId holds the app's private files")
             }
             val targetParent = fileFor(targetParentDocumentId)
