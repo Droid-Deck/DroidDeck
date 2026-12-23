@@ -143,14 +143,15 @@ static int g_run_pending;
 void vkp_framegen_set_pacer(int on) {
     if (atomic_exchange(&g_pacer_on, on ? 1 : 0) != (on ? 1 : 0)) {
         fge_pacer_reset();
-        FGLOG("ZeroFG pacer %s", on ? "on: frame generation times its frames itself" : "off: the display layer times them");
+        FGLOG("FrameGen pacer %s", on ? "on: frame generation times its frames itself" : "off: the display layer times them");
     }
 }
 
 static int pacer_wanted(void) { return atomic_load(&g_pacer_on); }
 
 int vkp_framegen_pacer_needs_pass(void) {
-    return (g_engine_kind == VKP_FG_ENGINE_ZEROFG || g_engine_kind == VKP_FG_ENGINE_DDFG) && pacer_wanted();
+    return pacer_wanted() && (g_engine_kind == VKP_FG_ENGINE_ZEROFG ||
+        (g_engine_kind == VKP_FG_ENGINE_DDFG && g_layer_path && g_paced_route));
 }
 
 void vkp_framegen_pacer_abort(void) {
