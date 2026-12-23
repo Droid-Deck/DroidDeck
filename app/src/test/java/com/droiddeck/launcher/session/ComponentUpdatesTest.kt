@@ -279,6 +279,38 @@ class ComponentUpdatesTest {
         assertFalse(ComponentUpdater.rollingBack(JSONObject().put("restore", JSONObject()).put("current", "DD-dxvk-2.4.wcp")))
     }
 
+    @Test fun choosingAutoAgainOffersARolledBackBuildAgainOnlyForThatComponent() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val updates = File(context.filesDir, "components/updates.json").apply { parentFile?.mkdirs() }
+        val vkd3d = "DD-vkd3d-proton-arm64ec-3.1+30-nightly.wcp"
+        val dxvk = "DD-dxvk-arm64ec-3.1.1+188-nightly.wcp"
+        fun rolledBack(file: String) = JSONObject().put("current", "").put("previous", "").put("note", "rolled back")
+            .put("bad", JSONArray().put(file)).put("booted", JSONObject().put("1", ""))
+        updates.writeText(JSONObject().put("lines", JSONObject()
+            .put("vkd3d-arm64ec", rolledBack(vkd3d)).put("dxvk-arm64ec", rolledBack(dxvk))).toString())
+        fun line(key: String) = JSONObject(updates.readText()).getJSONObject("lines").getJSONObject(key)
+        fun picked(comp: String) = line("$comp-arm64ec").optJSONArray("bad").let { bad ->
+            ComponentUpdates.pick(catalog, ComponentUpdates.line(comp, true), (0 until (bad?.length() ?: 0)).map { bad!!.getString(it) }.toSet())?.file
+        }
+        assertNull(picked("vkd3d"))
+        ComponentUpdater.retry(context, "vkd3d")
+        assertEquals(vkd3d, picked("vkd3d"))
+        assertFalse(line("vkd3d-arm64ec").has("note"))
+        assertTrue(line("vkd3d-arm64ec").getJSONObject("booted").has("1"))
+        assertNull(picked("dxvk"))
+        assertEquals("rolled back", line("dxvk-arm64ec").getString("note"))
+    }
+
+    @Test fun choosingAutoAgainLeavesAnUnfinishedRollbackAlone() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val updates = File(context.filesDir, "components/updates.json").apply { parentFile?.mkdirs() }
+        val bad = "DD-vkd3d-proton-arm64ec-3.1+30-nightly.wcp"
+        updates.writeText(JSONObject().put("lines", JSONObject().put("vkd3d-arm64ec", JSONObject()
+            .put("current", "").put("bad", JSONArray().put(bad)).put("restore", JSONObject().put("proton", bad)))).toString())
+        ComponentUpdater.retry(context, "vkd3d")
+        assertTrue(bad in ComponentUpdater.placed(JSONObject(updates.readText())))
+    }
+
     @Test fun aRemovedProtonNoLongerHoldsItsLineInARollback() {
         val line = JSONObject().put("restore", JSONObject().put("gone", "DD-dxvk-2.5.wcp"))
         val state = JSONObject().put("lines", JSONObject().put("dxvk", line))

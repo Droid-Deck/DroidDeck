@@ -440,6 +440,18 @@ object ComponentUpdater {
     internal fun rollingBack(ls: JSONObject): Boolean =
         (ls.optJSONObject("restore")?.length() ?: 0) > 0 || ls.optString("pendingNote").isNotEmpty()
 
+    fun retry(context: Context, comp: String) = synchronized(lock) {
+        val state = load(context)
+        val lines = state.optJSONObject("lines") ?: return@synchronized
+        for (line in ComponentUpdates.LINES.filter { it.comp == comp }) {
+            val ls = lines.optJSONObject(line.key) ?: continue
+            if (rollingBack(ls)) continue
+            ls.remove("bad")
+            ls.remove("note")
+        }
+        save(context, state)
+    }
+
     private fun judge(context: Context, state: JSONObject, protons: List<ComponentsManager.Proton>, notes: MutableList<String>) {
         val mark = state.optString("logMark")
         val runs = ComponentUpdates.launches(logLines(context), mark)

@@ -148,10 +148,15 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
     }
 
     fun chooseComponentMode(comp: String, mode: String) {
+        val returningToAuto = mode == ComponentUpdates.AUTO && SessionPrefs.componentMode(activity, comp) != ComponentUpdates.AUTO
         SessionPrefs.setComponentMode(activity, comp, mode)
         compModes = compModes + (comp to mode)
         if (mode != ComponentUpdates.AUTO) return
-        checkComponentUpdates(force = true)
+        if (!returningToAuto) return checkComponentUpdates(force = true)
+        Thread({
+            runCatching { ComponentUpdater.retry(activity, comp) }.onFailure { Log.w(TAG, "component retry", it) }
+            ui.post { checkComponentUpdates(force = true) }
+        }, "component-retry").start()
     }
 
     private var checkAgain: Boolean? = null
