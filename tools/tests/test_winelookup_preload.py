@@ -58,7 +58,8 @@ int fstatat(int dirfd, const char *path, struct stat *st, int flags) {
 int statfs(const char *path, struct statfs *out) {
   int (*next)(const char *, struct statfs *) = dlsym(RTLD_NEXT, "statfs");
   int r = next(path, out);
-  if (r == 0 && strstr(path, "/dosdevices/s:")) out->f_type = 0x65735546;
+  const char *tree = strstr(path, "/dosdevices/z:");
+  if (r == 0 && (strstr(path, "/dosdevices/s:") || (tree && strstr(tree, "/library")))) out->f_type = 0x65735546;
   return r;
 }
 """
@@ -327,6 +328,7 @@ class WineLookupTest(unittest.TestCase):
         self.devices.mkdir(parents=True)
         (self.devices / "s:").symlink_to(self.library)
         (self.devices / "c:").symlink_to(self.library)
+        (self.devices / "z:").symlink_to(os.path.relpath("/", self.devices))
         self.drive = f"{self.devices}/s:/steamapps/common/Game"
 
     def start(self, files=None, **env):
@@ -628,6 +630,28 @@ class WineLookupTest(unittest.TestCase):
         self.start(DD_NO_WINE_LOOKUP_CACHE="1")
         self.warm()
         self.assertEqual(self.ask(f"{self.drive}/hl2/other"), ("missing", "-", 1))
+
+
+class WholeTreeTest(WineLookupTest):
+    def setUp(self):
+        super().setUp()
+        self.drive = f"{self.devices}/z:{self.game}"
+
+    def test_internal_folders_of_the_same_drive_are_left_alone(self):
+        self.start()
+        self.warm()
+        inside = f"{self.devices}/z:{self.devices.parent}"
+        self.warm(inside)
+        self.assertEqual(self.ask(f"{inside}/other"), ("missing", "-", 1))
+        self.assertEqual(self.ask(f"{self.drive}/hl2/other"), ("missing", "-", 0))
+
+    def test_shared_storage_found_after_internal_folders(self):
+        self.start()
+        inside = f"{self.devices}/z:{self.devices.parent}"
+        self.warm(inside)
+        for _ in range(4):
+            self.assertEqual(self.ask(f"{self.drive}/hl2/other")[0], "missing")
+        self.assertEqual(self.ask(f"{self.drive}/hl2/other"), ("missing", "-", 0))
 
 
 if __name__ == "__main__":

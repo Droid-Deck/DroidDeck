@@ -22,7 +22,8 @@
  * checks every folder of the path with MediaProvider again, 2-3 ms, and games ask for thousands of files that do
  * not exist. For a file that does, wineserver opens the full path and then resolves it twice, 20-30 ms. Folders
  * and their names are remembered here while inotify reports no change. A file is never answered from memory, only
- * its absence; what has to be asked is asked from the open folder, 0.3 ms.
+ * its absence; what has to be asked is asked from the open folder, 0.3 ms. A drive that is the whole file tree
+ * (z:) starts on internal storage, so there the first folder that is not begins what is remembered.
  */
 
 #if __SIZEOF_POINTER__ == 8
@@ -42,10 +43,14 @@
 #define FOLDER_SIGNAL 63
 #define WATCH_SIGNAL 62
 #define MAX_OPEN 128
+#define MOUNT_DEPTH 4
+#define MAX_MOUNTS 16
+#define INTERNAL_FOLDERS 64
 
 struct dir {
   struct dir *next;
   char *path;
+  char *letter;
   size_t len;
   uint64_t hash;
   struct stat st;
@@ -73,7 +78,11 @@ static pid_t owner;
 static int off = -1;
 static int slow_lookups;
 static uint64_t fast_drives[32];
+static uint64_t whole_trees[32];
 static unsigned nfast;
+static uint64_t mounts[MAX_MOUNTS];
+static unsigned nmounts;
+static uint64_t internal_folders[INTERNAL_FOLDERS];
 
 static int (*next_stat)(const char *, struct stat *);
 static int (*next_lstat)(const char *, struct stat *);
@@ -181,6 +190,7 @@ static void reset(void) {
       forget_names(d);
       if (d->fd >= 0 && still_folder(d)) close(d->fd);
       free(d->path);
+      free(d->letter);
       free(d->real);
       free(d);
     }
@@ -244,7 +254,7 @@ static struct dir *find(const char *path, size_t len) {
 static int fresh(struct dir *d, long long now) {
   struct stat st;
   /* A drive can be pointed elsewhere at any time, and its watch follows the folder it named before. */
-  if (d->root && (next_lstat(d->path, &st) != 0 || st.st_ino != d->link.st_ino || st.st_dev != d->link.st_dev ||
+  if (d->root && (next_lstat(d->letter, &st) != 0 || st.st_ino != d->link.st_ino || st.st_dev != d->link.st_dev ||
                   st.st_ctim.tv_sec != d->link.st_ctim.tv_sec || st.st_ctim.tv_nsec != d->link.st_ctim.tv_nsec)) {
     reset();
     return 0;
@@ -266,8 +276,25 @@ static int watch(const char *path, uint32_t what) {
   return still(notify, WATCH_SIGNAL) ? inotify_add_watch(notify, path, what) : -1;
 }
 
-static struct dir *add(const char *path, size_t len, struct dir *parent, long long now) {
+static int on_shared_storage(const char *path, size_t len) {
   struct statfs fs;
+  char inside[PATH_MAX];
+  if (len + 3 > sizeof(inside)) return -1;
+  memcpy(inside, path, len);
+  /* The drive is a link, which that hook resolves only when more follows it. */
+  memcpy(inside + len, "/.", 3);
+  return statfs(inside, &fs) != 0 ? -1 : (unsigned long)fs.f_type == FUSE_MAGIC;
+}
+
+static int is_whole_tree(const char *path, size_t drive) {
+  struct stat top, st;
+  char inside[PATH_MAX];
+  memcpy(inside, path, drive);
+  memcpy(inside + drive, "/.", 3);
+  return next_stat("/", &top) == 0 && next_stat(inside, &st) == 0 && st.st_ino == top.st_ino && st.st_dev == top.st_dev;
+}
+
+static struct dir *add(const char *path, size_t len, struct dir *parent, long long now) {
   struct dir *d;
   if (ndirs >= MAX_DIRS || all_names > MAX_ALL_NAMES) {
     reset();
@@ -286,15 +313,21 @@ static struct dir *add(const char *path, size_t len, struct dir *parent, long lo
   d->fd = d->wd = -1;
   d->root = parent == NULL;
   if (d->root) {
-    /* The drive is a link, which that hook resolves only when more follows it. */
     char inside[PATH_MAX];
-    if (len + 3 > sizeof(inside) || next_lstat(d->path, &d->link) != 0) goto no;
-    memcpy(inside, path, len);
-    memcpy(inside + len, "/.", 3);
-    if (statfs(inside, &fs) != 0 || (unsigned long)fs.f_type != FUSE_MAGIC) {
-      fast_drives[nfast++ % 32] = hash_exact(path, len);
+    size_t drive = drive_length(path);
+    if ((d->letter = strndup(path, drive)) == NULL || next_lstat(d->letter, &d->link) != 0) goto no;
+    if (on_shared_storage(path, len) != 1) {
+      uint64_t h = hash_exact(path, len);
+      if (len == drive) {
+        whole_trees[nfast % 32] = drive + 3 <= PATH_MAX && is_whole_tree(path, drive) ? h : 0;
+        fast_drives[nfast++ % 32] = h;
+      }
+      for (int i = 0; i < MAX_MOUNTS; i++)
+        if (mounts[i] == h) mounts[i] = 0;
       goto no;
     }
+    memcpy(inside, path, len);
+    memcpy(inside + len, "/.", 3);
     d->wd = watch(inside, WATCHED);
   } else {
     d->wd = watch(d->path, WATCHED | IN_DONT_FOLLOW);
@@ -311,8 +344,38 @@ static struct dir *add(const char *path, size_t len, struct dir *parent, long lo
 no:
   if (d->wd >= 0 && watched_by(d->wd) == NULL && still(notify, WATCH_SIGNAL)) inotify_rm_watch(notify, d->wd);
   free(d->path);
+  free(d->letter);
   free(d);
   return NULL;
+}
+
+static int has(const uint64_t *hashes, int n, uint64_t h) {
+  for (int i = 0; i < n; i++)
+    if (hashes[i] == h) return 1;
+  return 0;
+}
+
+/* Where shared storage begins in path: its drive, a folder of a drive that is the whole tree, or 0. */
+static size_t beginning(const char *path, size_t drive, int look) {
+  uint64_t h = hash_exact(path, drive);
+  size_t end = drive;
+  if (!has(fast_drives, 32, h)) return drive;
+  if (!has(whole_trees, 32, h) || (!look && nmounts == 0)) return 0;
+  for (int depth = 0; depth < MOUNT_DEPTH; depth++) {
+    int shared;
+    end += 1 + strcspn(path + end + 1, "/");
+    if (path[end] == 0 || path[end + 1] == 0) return 0;
+    h = hash_exact(path, end);
+    if (has(mounts, MAX_MOUNTS, h)) return end;
+    if (!look || internal_folders[h % INTERNAL_FOLDERS] == h) continue;
+    if ((shared = on_shared_storage(path, end)) < 0) return 0;
+    if (shared) {
+      mounts[nmounts++ % MAX_MOUNTS] = h;
+      return end;
+    }
+    internal_folders[h % INTERNAL_FOLDERS] = h;
+  }
+  return 0;
 }
 
 static int by_value(const void *a, const void *b) {
@@ -388,9 +451,10 @@ enum { ASK, FOUND, ABSENT };
 static int answer(const char *path, size_t drive, struct dir **near) {
   long long now = now_ns();
   struct dir *d;
-  size_t at = drive;
+  size_t at = beginning(path, drive, 0);
+  if (at == 0) return ASK;
   pump();
-  d = find(path, drive);
+  d = find(path, at);
   if (d == NULL || !fresh(d, now)) return ASK;
   for (;;) {
     size_t n = strcspn(path + at + 1, "/"), end = at + 1 + n;
@@ -414,14 +478,9 @@ enum { MISSING, FOLDER, PARENTS };
 
 static void learn(const char *path, size_t drive, int what) {
   long long now = now_ns();
-  struct dir *d = find(path, drive);
-  size_t at = drive;
-  if (d == NULL) {
-    uint64_t h = hash_exact(path, drive);
-    for (int i = 0; i < 32; i++)
-      if (fast_drives[i] == h) return;
-    if ((d = add(path, drive, NULL, now)) == NULL) return;
-  }
+  size_t at = beginning(path, drive, 1);
+  struct dir *d;
+  if (at == 0 || ((d = find(path, at)) == NULL && (d = add(path, at, NULL, now)) == NULL)) return;
   while (path[at] && path[at + 1]) {
     size_t end = at + 1 + strcspn(path + at + 1, "/");
     struct dir *child;
@@ -544,24 +603,25 @@ __attribute__((visibility("hidden"))) int dd_winelookup_open(const char *path, i
 static char *resolve(const char *path, size_t drive, char *resolved, char *(*real)(const char *, char *)) {
   struct dir *near = NULL, *root;
   struct stat st;
-  size_t head, rest = strlen(path + drive);
-  int verdict = known(path, drive, path[drive + rest - 1] == '/', &near), fd;
+  size_t head, begin, rest;
+  int verdict = known(path, drive, path[strlen(path) - 1] == '/', &near), fd;
   char *out;
   if (verdict == ASK && (near == NULL || (fd = folder(near)) < 0 ||
                          next_fstatat(fd, path + near->len + 1, &st, AT_SYMLINK_NOFOLLOW) != 0 || S_ISLNK(st.st_mode)))
     return NULL;
-  if (verdict == ABSENT || (root = find(path, drive)) == NULL) return NULL;
+  if (verdict == ABSENT || (begin = beginning(path, drive, 0)) == 0 || (root = find(path, begin)) == NULL) return NULL;
   if (root->real == NULL) {
     char inside[PATH_MAX];
-    memcpy(inside, path, drive);
-    memcpy(inside + drive, "/.", 3);
+    memcpy(inside, path, begin);
+    memcpy(inside + begin, "/.", 3);
     if ((root->real = real(inside, NULL)) == NULL) return NULL;
   }
-  if (path[drive + rest - 1] == '/') rest--;
+  rest = strlen(path + begin);
+  if (path[begin + rest - 1] == '/') rest--;
   head = strlen(root->real);
   if (head + rest >= PATH_MAX || (out = resolved ? resolved : malloc(head + rest + 1)) == NULL) return NULL;
   memcpy(out, root->real, head);
-  memcpy(out + head, path + drive, rest);
+  memcpy(out + head, path + begin, rest);
   out[head + rest] = 0;
   return out;
 }
