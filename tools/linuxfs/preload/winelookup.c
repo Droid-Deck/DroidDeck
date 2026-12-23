@@ -362,12 +362,18 @@ static size_t beginning(const char *path, size_t drive, int look) {
   if (!has(fast_drives, 32, h)) return drive;
   if (!has(whole_trees, 32, h) || (!look && nmounts == 0)) return 0;
   for (int depth = 0; depth < MOUNT_DEPTH; depth++) {
+    char folder[PATH_MAX];
+    struct stat st;
     int shared;
     end += 1 + strcspn(path + end + 1, "/");
     if (path[end] == 0 || path[end + 1] == 0) return 0;
     h = hash_exact(path, end);
     if (has(mounts, MAX_MOUNTS, h)) return end;
     if (!look || internal_folders[h % INTERNAL_FOLDERS] == h) continue;
+    /* A link can be pointed elsewhere unnoticed; a mounted folder cannot be replaced. */
+    memcpy(folder, path, end);
+    folder[end] = 0;
+    if (next_lstat(folder, &st) != 0 || !S_ISDIR(st.st_mode)) return 0;
     if ((shared = on_shared_storage(path, end)) < 0) return 0;
     if (shared) {
       mounts[nmounts++ % MAX_MOUNTS] = h;

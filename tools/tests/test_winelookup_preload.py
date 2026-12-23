@@ -317,7 +317,7 @@ class WineLookupTest(unittest.TestCase):
         cls.build.cleanup()
 
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory()
+        self.temporary = tempfile.TemporaryDirectory(dir="/tmp")
         self.addCleanup(self.temporary.cleanup)
         root = Path(self.temporary.name).resolve()
         self.library = root / "library"
@@ -644,6 +644,21 @@ class WholeTreeTest(WineLookupTest):
         self.warm(inside)
         self.assertEqual(self.ask(f"{inside}/other"), ("missing", "-", 1))
         self.assertEqual(self.ask(f"{self.drive}/hl2/other"), ("missing", "-", 0))
+
+    def test_a_link_to_shared_storage_is_followed_at_once(self):
+        link = self.library.parent / "library-link"
+        link.symlink_to(self.library)
+        self.start()
+        game = f"{self.devices}/z:{link}/steamapps/common/Game"
+        self.warm(game)
+        self.assertEqual(self.ask(f"{game}/hl2/other")[0], "missing")
+        other = self.library.parent / "library-other"
+        (other / "steamapps/common/Game/hl2").mkdir(parents=True)
+        (other / "steamapps/common/Game/hl2/other").write_text("x")
+        link.unlink()
+        link.symlink_to(other)
+        self.assertEqual(self.ask(f"{game}/hl2/other")[0], "file")
+        self.assertEqual(self.ask(f"{game}/hl2/Pak.vpk")[0], "missing")
 
     def test_shared_storage_found_after_internal_folders(self):
         self.start()
