@@ -36,10 +36,20 @@ const tick = () => window.__droiddeckDlPause.tick();
 const report = () => { reported = paused; };
 // Steam's download update, then the microtask the script queues after it
 const update = async () => { report(); overviewCb(); await null; await null; };
-const [script, scenario, flag] = process.argv.slice(1);
+const [script, scenario, flag, prior] = process.argv.slice(1);
 if (flag) store.droiddeckDownloadsPaused = "1";
-const first = eval(require("fs").readFileSync(script, "utf8"));
 (async () => {
+if (scenario === "undo-existing") {
+  const first = eval(require("fs").readFileSync(prior, "utf8"));
+  press(); await update();
+  store.droiddeckDownloadsPaused = "1";
+  const undone = eval(require("fs").readFileSync(script, "utf8"));
+  paused = false; rate = 3000000; reported = false;
+  press(); await update();
+  console.log(JSON.stringify({ first, undone, calls, left: window.__droiddeckDlPause.left, stopped: window.__droiddeckDlPause.stopped, flag: store.droiddeckDownloadsPaused ?? null }));
+  return;
+}
+const first = eval(require("fs").readFileSync(script, "utf8"));
 if (scenario === "quick-resume") {
   press(); await update();
   paused = false; rate = 3000000; await update();
@@ -227,13 +237,19 @@ class HelperTest(unittest.TestCase):
         self.assertEqual(helper.page.evaluate.call_count, 2)
         self.assertTrue(helper.download_pause_undone)
 
-    def test_pause_undo_releases_the_existing_page_handler(self):
-        script = LIVE["DOWNLOAD_PAUSE_UNDO_JS"]
-        ours = script.index("window.__droiddeckDlPause.ours = false;")
-        saw_paused = script.index("window.__droiddeckDlPause.sawPaused = false;")
-        resume = script.index('SteamClient.Downloads.EnableAllDownloads(true, "0");')
-        self.assertLess(ours, resume)
-        self.assertLess(saw_paused, resume)
+    def test_pause_undo_stops_the_existing_handler_from_pausing_again(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            undo = Path(tmp, "undo.js")
+            pause = Path(tmp, "pause.js")
+            undo.write_text(LIVE["DOWNLOAD_PAUSE_UNDO_JS"])
+            pause.write_text(LIVE["DOWNLOAD_PAUSE_JS"])
+            r = self.node(DOWNLOAD_HARNESS, undo.read_text(), "undo-existing", "", str(pause))
+        self.assertEqual(r["first"], "installed")
+        self.assertEqual(r["undone"], "resumed")
+        self.assertEqual(r["calls"], ["pause:0", "resume:0"])
+        self.assertEqual(r["left"], 0, "the stale handler must not claim the resumed app")
+        self.assertTrue(r["stopped"])
+        self.assertIsNone(r["flag"])
 
     def test_auto_stays_off_on_the_gpu_and_until_the_web_helper_runs(self):
         self.assertEqual(self.assert_idle(self.helper(), software=False), [LIVE["DOWNLOAD_PAUSE_UNDO_JS"]])
