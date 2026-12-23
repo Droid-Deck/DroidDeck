@@ -233,6 +233,17 @@ class LsfgNpuSettingTest(unittest.TestCase):
             self.assertLess(configure, run.index('fge_configure_lsfg_npu(atomic_load(&g_lsfg_npu)'))
             self.assertLess(run.index('fge_configure_lsfg_npu('), run.index('fge_prepare('))
 
+    def test_quicksrnet_waits_for_the_unrestricted_vtcm_owner_to_close(self):
+        root = Path(__file__).resolve().parents[2] / 'app/src/main/cpp'
+        local = (root / 'framegen/lsfg/npu/lsfg_npu_local.c').read_text()
+        npu = (root / 'waylandcomp/src/npu_sr.c').read_text()
+        self.assertIn('full_vtcm_handles++;', local)
+        self.assertIn('full_vtcm_handles--;', local)
+        self.assertIn('pthread_cond_broadcast(&vtcm_cv);', local)
+        self.assertIn('int lsfg_npu_local_wait_full_vtcm_release(int timeout_ms)', local)
+        self.assertIn('lsfg_npu_local_wait_full_vtcm_release(2000)', npu)
+        self.assertIn('if (npu_sr_in_use()) return kBusy;', HOST.read_text())
+
     def test_tier2_is_on_unless_turned_off_and_off_asks_nothing(self):
         text = SOURCE.read_text()
         self.assertRegex(text, r'static _Atomic int\s+g_t2_on, g_t2_said;')

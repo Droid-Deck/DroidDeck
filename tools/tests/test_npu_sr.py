@@ -22,6 +22,23 @@ class NpuSrTest(unittest.TestCase):
         self.assertIn('pipelines_ensure(cw > nw || ch > nh ? 4 : 0, &after)', preflight)
         self.assertNotIn('pipelines_ensure(out_w > nw || out_h > nh', preflight)
 
+    def test_three_late_runs_disable_the_filter_until_its_directory_changes(self):
+        source = (SOURCES / 'npu_sr.c').read_text()
+        ready = source[source.index('int npu_sr_ready('):source.index('int npu_sr_execute(')]
+        run = source[source.index('int npu_sr_execute('):]
+        set_dir = source[source.index('void npu_sr_set_dir('):source.index('int npu_sr_in_use(')]
+        self.assertIn('if (!again) g_timeout_disabled = 1;', run)
+        self.assertIn('!g_timeout_disabled', ready)
+        self.assertIn('g_timeout_disabled = 0;', set_dir)
+        self.assertIn('g_failed_w = w;', source[source.index('static void run_graph('):source.index('static void *worker(')])
+
+    def test_split_prefix_commits_layout_and_abort_returns_client_images(self):
+        source = (REPO / 'app/src/main/cpp/waylandcomp/src/vk_present.c').read_text()
+        self.assertIn('g_split_submitted = 1;\\n    split_commit_layouts();', source)
+        self.assertIn('release_external_client_draws(cmd, g_split_draws, g_split_n);', source)
+        self.assertIn('if (k == 0 && qr != VK_ERROR_DEVICE_LOST) split_abort(cmd);', source)
+        self.assertIn('split_abort(g_cmds[0]);', source)
+
     def test_an_npu_that_does_not_answer_holds_nobody_up(self):
         compiler = shutil.which(os.environ.get('CC', 'cc'))
         if compiler is None:
