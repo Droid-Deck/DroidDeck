@@ -28,7 +28,7 @@ internal interface VitureDeviceLink : GlassesLink {
 internal class VitureSdkLink private constructor(
     private val connection: UsbDeviceConnection,
     private val token: Long,
-    private val listener: Listener,
+    private val listener: Listener?,
     family: VitureProtocol.Family?,
     productId: Int,
     private val spatial: Boolean,
@@ -60,9 +60,11 @@ internal class VitureSdkLink private constructor(
     private var carinaPollingRate = 3
     override val trackingEnabled: Boolean get() = tracking
     override val ready: Boolean get() = running
-    override val hasImu = true
+    override val hasImu = listener != null
     private val openGlAxes = VitureSdkPose.usesOpenGlAxes(isCarina, family, productId)
-    private val worker = Thread({ poll() }, "viture-sdk-pose").apply { isDaemon = true; start() }
+    private val worker = listener?.let { target ->
+        Thread({ poll(target) }, "viture-sdk-pose").apply { isDaemon = true; start() }
+    }
 
     override fun deviceCapabilities(): Int = synchronized(lock) {
         if (running) VitureSdk.nativeDeviceCapabilities(token) or (if (isCarina) VitureSdk.CAP_IMU_RATE else 0) else 0
@@ -133,10 +135,10 @@ internal class VitureSdkLink private constructor(
         val rc = VitureSdk.nativeCommand(token, operation, value)
         if (rc < 0) return result("command $operation", rc)
         if (operation == VitureSdk.GET_DISPLAY || operation == VitureSdk.GET_BRIGHTNESS || operation == VitureSdk.GET_VOLUME)
-            listener.onValue(msgId, rc)
+            listener?.onValue(msgId, rc)
         else if (operation == VitureSdk.SET_DISPLAY) {
             val actual = VitureSdk.nativeCommand(token, VitureSdk.GET_DISPLAY, 0)
-            if (actual >= 0) listener.onValue(VitureProtocol.MSG_GET_DISPLAY, actual)
+            if (actual >= 0) listener?.onValue(VitureProtocol.MSG_GET_DISPLAY, actual)
         }
         true
     }
@@ -146,7 +148,7 @@ internal class VitureSdkLink private constructor(
         return rc == 0
     }
 
-    private fun poll() {
+    private fun poll(listener: Listener) {
         val pose = FloatArray(4)
         val spatialPose = FloatArray(7)
         val spatialStatus = IntArray(1)
@@ -195,11 +197,11 @@ internal class VitureSdkLink private constructor(
             VitureSdk.nativeClose(token)
             connection.close()
         }
-        if (Thread.currentThread() !== worker) worker.join(1000)
+        if (Thread.currentThread() !== worker) worker?.join(1000)
     }
 
     companion object {
-        fun open(usb: UsbManager, device: UsbDevice, cacheDirectory: File, listener: Listener,
+        fun open(usb: UsbManager, device: UsbDevice, cacheDirectory: File, listener: Listener?,
             family: VitureProtocol.Family? = null, spatial: Boolean = false): VitureSdkLink? {
             if (!VitureSdk.available) return null
             val conn = usb.openDevice(device) ?: return null
