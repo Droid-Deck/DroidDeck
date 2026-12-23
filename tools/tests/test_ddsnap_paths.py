@@ -62,6 +62,15 @@ int main(int argc, char **argv) {
     if (chdir(part)) return 5;
   }
   printf("deep %d\n", note_outside_dump("relative"));
+  // one past PATH_MAX could not be opened by the session script, so it is refused
+  for (int i = 0; i < 40; i++) {
+    char part[101];
+    memset(part, 'e', 100);
+    part[100] = 0;
+    if (mkdir(part, 0700) && errno != EEXIST) return 6;
+    if (chdir(part)) return 7;
+  }
+  printf("too_deep %d\n", note_outside_dump("relative"));
   return 0;
 }
 """
@@ -111,6 +120,7 @@ class DdsnapPathsTest(unittest.TestCase):
         # a list that cannot be written stops the save (root writes it anyway, so that case is not seen)
         self.assertIn(seen["unwritable"], ("-1", "-9"))
         self.assertEqual("0", seen["deep"])
+        self.assertEqual("-1", seen["too_deep"])
 
 
 if __name__ == "__main__":

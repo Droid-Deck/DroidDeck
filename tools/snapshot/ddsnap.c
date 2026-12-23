@@ -4715,6 +4715,12 @@ static int note_outside_dump(const char *dir) {
     return -1;
   }
   const char *full = cwd ? cwd : "";
+  // the session script opens the listed name whole, which the kernel refuses past PATH_MAX
+  if (strlen(full) + 1 + strlen(dir) >= PATH_MAX) {
+    free(slots);
+    free(cwd);
+    return -1;
+  }
   int slot = !strncmp(dir, slots, n) && dir[n] == '/' && dir[n + 1] && dir[n + 1] != '.' && !strchr(dir + n + 1, '/');
   if (!slot) mkdir(slots, 0700);
   snprintf(list, sizeof(list), "%s/.outside", slots);
