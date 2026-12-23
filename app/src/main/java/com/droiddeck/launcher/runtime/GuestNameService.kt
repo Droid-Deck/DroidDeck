@@ -7,6 +7,7 @@ import android.os.Process
 import android.system.Os
 import android.system.OsConstants
 import android.util.Log
+import com.droiddeck.launcher.files.FileStamp
 import java.io.DataInputStream
 import java.io.File
 import java.io.IOException
@@ -16,6 +17,7 @@ import java.net.UnknownHostException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.channels.FileLock
+import java.util.Locale
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -30,6 +32,14 @@ internal object GuestNameService {
     internal const val DIR = "run/nscd"
     private const val TIMEOUT_MS = 1500
     private val servers = mutableMapOf<String, Listener>()
+    private val hostsLock = Any()
+    private var cachedHosts: CachedHosts? = null
+
+    private data class CachedHosts(
+        val path: String,
+        val stamp: FileStamp,
+        val entries: Map<String, List<ByteArray>>,
+    )
     private val workers = ThreadPoolExecutor(4, 4, 30, TimeUnit.SECONDS, ArrayBlockingQueue(16),
         { task -> Thread(task, "guest-name-lookup").apply { isDaemon = true } },
         ThreadPoolExecutor.AbortPolicy()).apply { allowCoreThreadTimeOut(true) }
@@ -164,23 +174,103 @@ internal object GuestNameService {
         return detail == "No address associated with hostname" || detail == "Name or service not known"
     }
 
-    internal fun localAddresses(file: File, name: String, addressSize: Int): List<ByteArray>? {
-        return try {
-            var foundLocal = false
-            val wanted = name.trimEnd('.')
-            val result = file.useLines { lines ->
-                GuestNameProtocol.addressesForReply(lines.mapNotNull { line ->
-                    val words = line.substringBefore('#').trim().split(Regex("\\s+"))
-                    if (words.size < 2 || words.drop(1).none { it.equals(wanted, ignoreCase = true) }) null
-                    else (Os.inet_pton(OsConstants.AF_INET, words[0]) ?: Os.inet_pton(OsConstants.AF_INET6, words[0]))
-                        ?.address?.also { foundLocal = true }
-                }, addressSize)
-            }
-            if (foundLocal) result else null
-        } catch (_: IOException) {
-            null
-        }
+    internal fun localAddresses(file: File, name: String, addressSize: Int): List<ByteArray>? =
+        localAddresses(file, name, addressSize, System.currentTimeMillis(), ::parseHostsAddress)
+
+    internal fun localAddresses(
+        file: File,
+        name: String,
+        addressSize: Int,
+        nowMs: Long,
+        parseAddress: (String) -> ByteArray?,
+        onRead: (() -> Unit)? = null,
+        stampOf: (File) -> FileStamp? = FileStamp::read,
+    ): List<ByteArray>? {
+        val entries = loadHosts(file, nowMs, parseAddress, onRead, stampOf) ?: return null
+        val addresses = entries[name.trimEnd('.').lowercase(Locale.ROOT)] ?: return null
+        return GuestNameProtocol.addressesForReply(addresses.asSequence(), addressSize)
     }
+
+    internal fun clearHostsCache() {
+        synchronized(hostsLock) { cachedHosts = null }
+    }
+
+    private fun loadHosts(
+        file: File,
+        nowMs: Long,
+        parseAddress: (String) -> ByteArray?,
+        onRead: (() -> Unit)?,
+        stampOf: (File) -> FileStamp?,
+    ): Map<String, List<ByteArray>>? {
+        val stamp = stampOf(file)?.takeIf { it.isFile }
+        if (stamp == null) {
+            synchronized(hostsLock) {
+                if (cachedHosts?.path == file.path) cachedHosts = null
+            }
+            return null
+        }
+        val settled = stamp.settled(nowMs)
+        if (settled) {
+            synchronized(hostsLock) {
+                cachedHosts?.let { cached ->
+                    if (cached.path == file.path && cached.stamp == stamp) return cached.entries
+                }
+            }
+        }
+        onRead?.invoke()
+        val parsed = try {
+            parseHostsFile(file, parseAddress)
+        } catch (_: IOException) {
+            return null
+        }
+        if (settled && stampOf(file) == stamp) {
+            synchronized(hostsLock) {
+                cachedHosts = CachedHosts(file.path, stamp, parsed)
+            }
+        }
+        return parsed
+    }
+
+    private fun parseHostsFile(
+        file: File,
+        parseAddress: (String) -> ByteArray?,
+    ): Map<String, List<ByteArray>> {
+        val entries = HashMap<String, MutableList<ByteArray>>()
+        val lineNames = HashSet<String>()
+        file.useLines { lines ->
+            for (rawLine in lines) {
+                val hash = rawLine.indexOf('#')
+                val end = if (hash >= 0) hash else rawLine.length
+                var pos = 0
+                while (pos < end && rawLine[pos].isWhitespace()) pos++
+                if (pos >= end) continue
+                val addrStart = pos
+                while (pos < end && !rawLine[pos].isWhitespace()) pos++
+                val addrToken = rawLine.substring(addrStart, pos)
+                var hasHost = false
+                var addr: ByteArray? = null
+                lineNames.clear()
+                while (pos < end) {
+                    while (pos < end && rawLine[pos].isWhitespace()) pos++
+                    if (pos >= end) break
+                    val hostStart = pos
+                    while (pos < end && !rawLine[pos].isWhitespace()) pos++
+                    if (!hasHost) {
+                        hasHost = true
+                        addr = parseAddress(addrToken) ?: break
+                    }
+                    val hostKey = rawLine.substring(hostStart, pos).lowercase(Locale.ROOT)
+                    if (lineNames.add(hostKey)) {
+                        entries.getOrPut(hostKey) { ArrayList(2) }.add(addr!!)
+                    }
+                }
+            }
+        }
+        return entries
+    }
+
+    private fun parseHostsAddress(literal: String): ByteArray? =
+        (Os.inet_pton(OsConstants.AF_INET, literal) ?: Os.inet_pton(OsConstants.AF_INET6, literal))?.address
 }
 
 /** glibc nscd protocol v2, as used by getaddrinfo/gethostbyname on all three guest ABIs. */

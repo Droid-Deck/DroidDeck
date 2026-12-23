@@ -263,6 +263,7 @@ dropped() { # name patterns
   for p in $2; do case "$1" in $p) set +f; return 0 ;; esac; done
   set +f; return 1
 }
+REDIST_DLLS="concrt1*.dll msvcp*.dll msvcr*.dll vcamp1*.dll vcomp*.dll vccorlib1*.dll vcruntime1*.dll atl1*.dll atl80.dll atl90.dll ucrtbase.dll"
 link_dir() { # src dst [names]: links every file of src into dst; replaces links and Wine builtin copies, keeps native
   # DLLs; names (wine.inf patterns) are not linked and a link left under one is removed
   [ -d "$1" ] || return 0
@@ -273,15 +274,49 @@ link_dir() { # src dst [names]: links every file of src into dst; replaces links
       [ -L "$t" ] && rm -f "$t"
       continue
     fi
+    copy=
+    dropped "${f##*/}" "$REDIST_DLLS" && copy=1
     if [ -L "$t" ]; then
-      [ "$(readlink "$t")" = "$f" ] && continue
-      rm -f "$t"
+      [ -z "$copy" ] && [ "$(readlink "$t")" = "$f" ] && continue
+      [ ! -d "$t" ] || rm -f "$t"
     elif [ -e "$t" ]; then
       is_builtin "$t" || continue
-      rm -f "$t"
+    elif [ -z "$copy" ]; then
+      ln -s "$f" "$t" || SETUP_FAILED=1
+      continue
     fi
-    ln -s "$f" "$t"
+    rm -f "$t.dd-new"
+    if [ -n "$copy" ]; then
+      cp "$f" "$t.dd-new" && chmod u+w "$t.dd-new"
+    else
+      ln -s "$f" "$t.dd-new"
+    fi && mv -f "$t.dd-new" "$t" || { rm -f "$t.dd-new"; SETUP_FAILED=1; }
   done
+}
+move_missing() {
+  local src dst e d
+  src=$1
+  dst=$2
+  for e in "$src"/* "$src"/.[!.]* "$src"/..?*; do
+    [ -e "$e" ] || [ -L "$e" ] || continue
+    d=$dst/${e##*/}
+    if [ -d "$e" ] && [ ! -L "$e" ] && [ -d "$d" ] && [ ! -L "$d" ]; then
+      move_missing "$e" "$d" || return 1
+    elif [ ! -e "$d" ] && [ ! -L "$d" ]; then
+      mv "$e" "$d" || return 1
+    fi
+  done
+}
+copy_template() {
+  rm -rf "$COMPAT/pfx.dd-new"
+  true > "$COMPAT/.droiddeck-bionic-template" &&
+    cp -a "$F/default_pfx" "$COMPAT/pfx.dd-new" &&
+    mkdir -p "$P" &&
+    move_missing "$COMPAT/pfx.dd-new" "$P" &&
+    rm -f "$COMPAT/.droiddeck-bionic-template"
+  set -- $?
+  rm -rf "$COMPAT/pfx.dd-new"
+  return $1
 }
 winpath() { echo "Z:$1" | sed 's#/#\\#g'; }
 
@@ -408,18 +443,28 @@ unify_user_profiles() {
   fi
 }
 
-prepare_prefix() {
+prepare_prefix() { setup_prefix 9> "$COMPAT/.droiddeck-bionic-lock"; }
+
+setup_prefix() {
+  flock 9 || echo "$(date +%H:%M:%S) prefix lock not available"
   P=$COMPAT/pfx
   drive_z "$P"
   unify_user_profiles "$P"
   if [ -f "$P/.droiddeck-bionic" ] && [ "$(cat "$P/.droiddeck-bionic")" = "$VERSION" ] && \
      [ "$(cat "$COMPAT/version" 2>/dev/null)" = "$VERSION" ]; then return 0; fi
-  if [ ! -f "$P/system.reg" ]; then
+  rm -f "$P/.droiddeck-bionic"
+  SETUP_FAILED=
+  if ! echo "$VERSION" > "$COMPAT/version"; then
+    echo "$(date +%H:%M:%S) prefix version not written; the next launch tries again"
+    return 0
+  fi
+  [ -e "$COMPAT/tracked_files" ] || true > "$COMPAT/tracked_files" || SETUP_FAILED=1
+  if [ ! -f "$P/system.reg" ] || [ -e "$COMPAT/.droiddeck-bionic-template" ]; then
     echo "$(date +%H:%M:%S) new prefix from the layer's template"
-    mkdir -p "$P" && cp -a "$F/default_pfx/." "$P/"
+    copy_template || SETUP_FAILED=1
   fi
   W=$P/drive_c/windows
-  mkdir -p "$W/system32" "$W/syswow64" "$P/dosdevices"
+  mkdir -p "$W/system32" "$W/syswow64" "$P/dosdevices" || SETUP_FAILED=1
   echo "$(date +%H:%M:%S) linking builtins"
   link_dir "$F/lib/wine/aarch64-windows" "$W/system32" "$(inf_drops FakeDlls)"
   link_dir "$F/lib/wine/i386-windows" "$W/syswow64" "$(inf_drops FakeDllsWow64)"
@@ -428,16 +473,15 @@ prepare_prefix() {
     link_dir "$F/lib/wine/$c/i386-windows" "$W/syswow64"
   done
   unify_user_profiles "$P"
-  [ -e "$P/dosdevices/c:" ] || ln -s ../drive_c "$P/dosdevices/c:"
-  [ -e "$P/dosdevices/z:" ] || ln -s / "$P/dosdevices/z:"
-  wine_ regedit /S "$(winpath "$TOOL/bionic/desktop.reg")"
-  wineserver_ -w
+  [ -e "$P/dosdevices/c:" ] || ln -s ../drive_c "$P/dosdevices/c:" || SETUP_FAILED=1
+  [ -e "$P/dosdevices/z:" ] || ln -s / "$P/dosdevices/z:" || SETUP_FAILED=1
+  wine_ regedit /S "$(winpath "$TOOL/bionic/desktop.reg")" 9>&- || SETUP_FAILED=1
+  wineserver_ -w 9>&-
+  if [ -n "$SETUP_FAILED" ]; then
+    echo "$(date +%H:%M:%S) prefix setup incomplete; the next launch tries again"
+    return 0
+  fi
   echo "$VERSION" > "$P/.droiddeck-bionic"
-  echo "$VERSION" > "$COMPAT/version"
-  # Proton (DroidDeck-Proton, GE, ...) reads tracked_files when it takes this prefix over; one this tool made has
-  # none. The version above is not a Proton prefix version, so Proton updates the prefix and never treats it as
-  # one from a newer Proton (which would delete its tracked files).
-  [ -e "$COMPAT/tracked_files" ] || : > "$COMPAT/tracked_files"
   echo "$(date +%H:%M:%S) prefix ready"
 }
 

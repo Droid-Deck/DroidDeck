@@ -4539,6 +4539,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 fexKernelLogOffset = 0L
                 fexKernelLogTail = ""
             }
+            if (log.length() == fexKernelLogOffset) return
             java.io.RandomAccessFile(log, "r").use { file ->
                 file.seek(fexKernelLogOffset)
                 val buffer = ByteArray(8192)
