@@ -334,6 +334,38 @@ class GlassesVitureControlsTest {
         assertTrue(settings.value.headTracking)
     }
 
+    @Test fun reconnectedSteamVrSuspensionNeedsAPoseBeforeAnExplicitHandoffCanCommit() {
+        suspendForSteamVr()
+        val oldPoll = checkNotNull(device.trackingPoll)
+        firstSdkPose()
+        reconnect("serial-a")
+        val poll = checkNotNull(device.trackingPoll)
+        assertTrue(poll !== oldPoll)
+        Glasses.setHeadTracking(true)
+        val clock = shadowOf(Looper.getMainLooper())
+        clock.idle()
+        sdkCallbacks().onPose(floatArrayOf(0f, 0f, 0f, 1f), 100L, oldPoll)
+        clock.idle()
+        assertNotNull(field("vrNativeDof").get(null))
+        clock.idleFor(Duration.ofSeconds(11))
+        assertEquals(listOf(2f), device.controls.map { it.second })
+        assertTrue(state.value.viture!!.nativeTracking)
+    }
+
+    @Test fun reconnectedSteamVrTrialCommitsOnTheNewPoll() {
+        suspendForSteamVr()
+        reconnect("serial-a")
+        Glasses.setHeadTracking(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        firstSdkPose()
+        Glasses.setVrActive(false)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(11))
+        assertTrue(device.controls.isEmpty())
+        assertNull(field("vrNativeDof").get(null))
+        reconnect("serial-a")
+        assertTrue(device.controls.isEmpty())
+    }
+
     @Test fun automaticPoseLossRestoresBeforeClosingTheControlLink() {
         suspendForSteamVr()
         firstSdkPose()
@@ -348,14 +380,46 @@ class GlassesVitureControlsTest {
         assertFalse(prefs.all.keys.any { it.startsWith("nativeRestore.") })
     }
 
+    @Test fun transientControlFailureAfterPoseLossGetsOneRetryBeforeClose() {
+        suspendForSteamVr()
+        firstSdkPose()
+        device.failRestore = true
+        sdkCallbacks().onLost()
+        val clock = shadowOf(Looper.getMainLooper())
+        clock.idle()
+        assertFalse(device.closed)
+        device.failRestore = false
+        device.failDofRead = true
+        clock.idleFor(Duration.ofSeconds(1))
+        assertEquals(listOf(0f, 2f, 2f), device.controls.map { it.second })
+        assertEquals(2f, device.nativeDof)
+        assertTrue(device.closed)
+        assertTrue(state.value.poseReadFailed)
+    }
+
+    @Test fun delayedControlRetryCannotCloseOrWriteToAReplacement() {
+        suspendForSteamVr()
+        firstSdkPose()
+        device.failRestore = true
+        sdkCallbacks().onLost()
+        val clock = shadowOf(Looper.getMainLooper())
+        clock.idle()
+        reconnect("serial-b")
+        clock.idleFor(Duration.ofSeconds(1))
+        assertFalse(device.closed)
+        assertTrue(device.controls.isEmpty())
+    }
+
     @Test fun rejectedRestoreAfterAutomaticPoseLossRemainsBoundToTheSameGlasses() {
         suspendForSteamVr()
         firstSdkPose()
         device.failRestore = true
         sdkCallbacks().onLost()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertTrue(device.closed)
         Glasses.setVrActive(false)
         shadowOf(Looper.getMainLooper()).idle()
-        assertEquals(listOf(0f, 2f), device.controls.map { it.second })
+        assertEquals(listOf(0f, 2f, 2f), device.controls.map { it.second })
         reconnect("serial-b")
         assertTrue(device.controls.isEmpty())
         reconnect("serial-a")
@@ -1466,6 +1530,19 @@ class GlassesVitureControlsTest {
         assertNull(field("vrNativeDof").get(null))
     }
 
+    @Test fun rejectedTrialRollbackRetriesEvenIfConfirmedOffBecomesUnreadable() {
+        startIdentifiedTrial()
+        device.failRestore = true
+        val clock = shadowOf(Looper.getMainLooper())
+        clock.idleFor(Duration.ofMillis(10_050))
+        assertEquals(listOf(0f, 2f), device.controls.map { it.second })
+        device.failRestore = false
+        device.failDofRead = true
+        clock.idleFor(Duration.ofSeconds(1))
+        assertEquals(2f, device.nativeDof)
+        assertNull(field("vrNativeDof").get(null))
+    }
+
     @Test fun identifiedTrialRollsBackWhenReadbackNeverLetsPollingStart() {
         startIdentifiedTrial(failRead = true)
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(11))
@@ -1700,6 +1777,27 @@ class GlassesVitureControlsTest {
         assertEquals(2f, device.nativeDof)
         assertFalse(settings.value.headTracking)
         assertTrue(prefs.getBoolean("headTracking", false))
+        assertFalse(prefs.all.keys.any { it.startsWith("nativeRestore.") })
+    }
+
+    @Test fun failedHostCommitRetainsRollbackWhenTheRetryCannotReadDof() {
+        field("sink").set(null, Glasses.PoseSink { _, _, _, _, _ -> })
+        field("linkDevice").set(null, glasses("serial-a"))
+        device.nativeDof = 2f
+        finishInitialization()
+        val context = RuntimeEnvironment.getApplication()
+        val prefs = context.getSharedPreferences("glasses", Context.MODE_PRIVATE)
+        device.failRestore = true
+        device.beforeHandoff = { failSettingsCommit(context, prefs) }
+        Glasses.setHeadTracking(true)
+        val clock = shadowOf(Looper.getMainLooper())
+        clock.idle()
+        field("app").set(null, context)
+        assertEquals(0f, device.nativeDof)
+        device.failRestore = false
+        device.failDofRead = true
+        clock.idleFor(Duration.ofSeconds(1))
+        assertEquals(2f, device.nativeDof)
         assertFalse(prefs.all.keys.any { it.startsWith("nativeRestore.") })
     }
 

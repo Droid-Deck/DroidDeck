@@ -899,11 +899,7 @@ object Glasses {
                 vrNativeDof?.let { disabled ->
                     disabled.acknowledgedOff = true
                     disabled.rollbackOnUnknown = true
-                    if (disabled.temporary) hostTrial = HostTrial(disabled, _settings.value, null)
-                    // Readback can stay unknown, or polling can start without ever producing a pose.
-                    handler.postDelayed({
-                        currentHostTrial()?.takeIf { it.restore === disabled }?.let(::failHostTrial)
-                    }, 10_000L)
+                    awaitHostPose(disabled)
                 }
             }
             if (explicitTracking) nativeChoiceWithoutSerial = vrNativeDof == null && nativeRestoreKey() == null
@@ -1099,6 +1095,8 @@ object Glasses {
         if (vrNativeDof !== pending || linkGeneration != pending.generation || (_state.value.vrActive && !nativeFallback)) return
         val choice = trackingChoice
         pending.retryOffered = false
+        // A failed rollback can read Off once and lose readback before its next attempt.
+        if (!pending.temporary || nativeFallback) pending.rollbackOnUnknown = pending.acknowledgedOff
         if (controlViture(VitureSdk.CONTROL_NATIVE_DOF, pending.dof.toFloat(), dofAction = DofAction.RESTORE)) {
             clearNativeRestore()
             return
@@ -1135,6 +1133,7 @@ object Glasses {
                         restoreNativeTracking(pending)
                         return
                     }
+                    awaitHostPose(pending)
                 } else clearNativeRestore()
             }
         }
@@ -1988,20 +1987,34 @@ object Glasses {
         override fun onLost() = post {
             if (generation != linkGeneration) return@post
             val failed = linkDevice
+            fun finishLoss() {
+                failedSdkDevice = failed
+                closeLink()
+                publish { it.copy(poseReadFailed = true, controlError = app.getString(R.string.tracking_recovery_read_error)) }
+                if (failed != null && failed == retriedSdkDevice && VitureProtocol.model(failed.productId, null)?.needsSdk == false)
+                    refresh(directRecovery = failed)
+            }
             val trial = currentHostTrial()
             if (trial != null) failHostTrial(trial)
             else vrNativeDof?.takeIf { it.temporary && it.generation == generation && it.key != null &&
-                it.key == nativeRestoreKey() && savedNativeRestore(it.key) == it.dof }?.let {
+                it.key == nativeRestoreKey() && savedNativeRestore(it.key) == it.dof }?.let { pending ->
                 // Pose reads can fail while the control channel still works.
                 nativeFallback = true
-                it.rollbackOnUnknown = it.acknowledgedOff
-                restoreNativeTracking(it, retries = 0)
+                restoreNativeTracking(pending, retries = 0)
+                if (vrNativeDof === pending) {
+                    val choice = trackingChoice
+                    handler.postDelayed({
+                        if (generation != linkGeneration) return@postDelayed
+                        if (nativeFallback && choice == trackingChoice && pending.key == nativeRestoreKey() &&
+                            pending.key != null && savedNativeRestore(pending.key) == pending.dof) {
+                            restoreNativeTracking(pending, retries = 0)
+                        }
+                        finishLoss()
+                    }, 300)
+                    return@post
+                }
             }
-            failedSdkDevice = failed
-            closeLink()
-            publish { it.copy(poseReadFailed = true, controlError = app.getString(R.string.tracking_recovery_read_error)) }
-            if (failed != null && failed == retriedSdkDevice && VitureProtocol.model(failed.productId, null)?.needsSdk == false)
-                refresh(directRecovery = failed)
+            finishLoss()
         }
     }
 
@@ -2393,6 +2406,13 @@ object Glasses {
             publish { it.copy(sunblock = on) }
     }
 
+    private fun awaitHostPose(pending: NativeRestore) {
+        if (pending.temporary) hostTrial = HostTrial(pending, _settings.value, null)
+        handler.postDelayed({
+            currentHostTrial()?.takeIf { it.restore === pending }?.let(::failHostTrial)
+        }, 10_000L)
+    }
+
     private fun currentHostTrial() =
         hostTrial?.takeIf { it.restore === vrNativeDof && it.restore.generation == linkGeneration }
 
@@ -2408,7 +2428,6 @@ object Glasses {
                 else it.copy(headTracking = previous.headTracking)
             }
         }
-        trial.restore.rollbackOnUnknown = trial.restore.acknowledgedOff
         restoreNativeTracking(trial.restore)
         vitureError(-10)
     }
@@ -2436,9 +2455,10 @@ object Glasses {
             return enableHostTracking(screen)
         }
         val want = needed && _state.value.viture?.nativeTracking != true
-        if (l !is VitureV2Link && want == _state.value.tracking) return
-        if (want && nativeFallback && vrNativeDof != null) return
         val trial = currentHostTrial()
+        val needsPoll = want && trial != null && trial.poll == null
+        if (l !is VitureV2Link && want == _state.value.tracking && !needsPoll) return
+        if (want && nativeFallback && vrNativeDof != null) return
         // Readback can request polling before the host preference commit has finished.
         if (want && vrNativeDof?.temporary == false && trial == null) return
         val poll = if (want && trial != null) Any() else null
