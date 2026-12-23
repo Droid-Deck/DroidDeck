@@ -32,7 +32,7 @@ globalThis.SteamClient = {
   Input: { RegisterForControllerInputMessages: cb => { inputCb = cb; } },
 };
 const press = () => inputCb(0, 21, true);
-const tick = () => window.__droiddeckDlPause.tick();
+const tick = () => (window.__droiddeckDlPauseRecovery || window.__droiddeckDlPause).tick();
 const report = () => { reported = paused; };
 // Steam's download update, then the microtask the script queues after it
 const update = async () => { report(); overviewCb(); await null; await null; };
@@ -51,12 +51,12 @@ if (scenario === "undo-existing") {
   const first = eval(require("fs").readFileSync(prior, "utf8"));
   press(); await update();
   const undone = eval(require("fs").readFileSync(script, "utf8"));
-  const handler = window.__droiddeckDlPause;
+  const handler = window.__droiddeckDlPauseRecovery;
   now += 40000;
   const recovered = tick();
-  if (recovered !== "paused" && window.__droiddeckDlPause === handler) delete window.__droiddeckDlPause;
+  if (recovered !== "paused" && window.__droiddeckDlPauseRecovery === handler) delete window.__droiddeckDlPauseRecovery;
   press(); await update();
-  console.log(JSON.stringify({ first, undone, recovered, calls, left: handler.left, stopped: handler.stopped, hasHandler: !!window.__droiddeckDlPause, flag: store.droiddeckDownloadsPaused ?? null }));
+  console.log(JSON.stringify({ first, undone, recovered, calls, left: handler.left, stopped: handler.stopped, hasHandler: !!window.__droiddeckDlPause, hasRecovery: !!window.__droiddeckDlPauseRecovery, flag: store.droiddeckDownloadsPaused ?? null }));
   return;
 }
 if (scenario === "undo-unowned") {
@@ -233,6 +233,7 @@ class ScriptTest(unittest.TestCase):
         self.assertEqual(r["left"], 0, "the stopped handler must not claim the resumed app")
         self.assertTrue(r["stopped"])
         self.assertFalse(r["hasHandler"], "an older helper must be able to install a fresh handler after rollback")
+        self.assertFalse(r["hasRecovery"])
         self.assertIsNone(r["flag"])
 
     def test_pause_undo_stops_an_unowned_handler_without_resuming(self):
