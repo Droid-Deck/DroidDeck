@@ -545,7 +545,6 @@ object UpscaleComponent {
             }
             return null
         }
-        val modified = stamp.modifiedMs
         val stable = stamp.settled(nowMs)
         if (stable) {
             synchronized(fileCacheLock) {
@@ -562,8 +561,9 @@ object UpscaleComponent {
             }
             return null
         }
-        val parsed = runCatching { GameUpscaler.parseLaunchScan(text, modified) }.getOrNull()
-        val unchanged = stable && stampOf(file) == stamp
+        val after = stampOf(file)
+        val parsed = runCatching { GameUpscaler.parseLaunchScan(text, (after ?: stamp).modifiedMs) }.getOrNull()
+        val unchanged = stable && after == stamp
         synchronized(fileCacheLock) {
             if (unchanged) {
                 cachedLaunchScan = CachedFile(file.path, stamp, parsed)

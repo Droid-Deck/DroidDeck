@@ -82,24 +82,45 @@ class UpscaleComponentStatusTest {
         var gameReads = 0
         assumeTrue(statusFile.setReadable(false) && !statusFile.canRead())
         try {
-            assertNull(UpscaleComponent.freshStatus(statusFile, launchedMs = 99_000L, nowMs = 101_000L) { statusReads++ })
+            assertNull(UpscaleComponent.freshStatus(statusFile, launchedMs = 99_000L, nowMs = 103_000L) { statusReads++ })
             assertEquals(1, statusReads)
         } finally {
             statusFile.setReadable(true)
         }
-        val recovered = UpscaleComponent.freshStatus(statusFile, launchedMs = 99_000L, nowMs = 102_000L) { statusReads++ }
+        val recovered = UpscaleComponent.freshStatus(statusFile, launchedMs = 99_000L, nowMs = 104_000L) { statusReads++ }
         assertEquals("FSR4.1-Lite-GPU", recovered?.backendTag)
         assertEquals(2, statusReads)
         assumeTrue(gameFile.setReadable(false) && !gameFile.canRead())
         try {
-            assertNull(UpscaleComponent.launchScanFile(gameFile, nowMs = 101_000L) { gameReads++ })
+            assertNull(UpscaleComponent.launchScanFile(gameFile, nowMs = 103_000L) { gameReads++ })
             assertEquals(1, gameReads)
         } finally {
             gameFile.setReadable(true)
         }
-        val recoveredScan = UpscaleComponent.launchScanFile(gameFile, nowMs = 102_000L) { gameReads++ }
+        val recoveredScan = UpscaleComponent.launchScanFile(gameFile, nowMs = 104_000L) { gameReads++ }
         assertEquals("1086940", recoveredScan?.appId)
         assertEquals(2, gameReads)
+    }
+
+    @Test fun aLaunchFileReplacedDuringTheReadGetsTheNewerTimeAndIsNotCached() {
+        val gameFile = tmp.newFile("game-replaced").apply {
+            writeText("app=570\non=1\n")
+            setLastModified(103_000L)
+        }
+        val newer = FileStamp.read(gameFile)!!
+        val older = newer.copy(modifiedNs = 100_000_000_000L)
+        var reads = 0
+        fun scan(vararg stamps: FileStamp) = stamps.iterator().let { next ->
+            UpscaleComponent.launchScanFile(gameFile, nowMs = 110_000L, stampOf = { next.next() }) { reads++ }
+        }
+        for (settled in listOf(newer, older)) {
+            reads = 0
+            val replaced = scan(older, newer)
+            assertEquals("570", replaced?.appId)
+            assertEquals(103_000L, replaced?.timestampMs)
+            assertEquals(settled.modifiedMs, scan(settled, settled)?.timestampMs)
+            assertEquals(2, reads)
+        }
     }
 
     @Test fun racyMtimeWindowIsNotCached() {
