@@ -4715,8 +4715,8 @@ static int note_outside_dump(const char *dir) {
     return -1;
   }
   const char *full = cwd ? cwd : "";
-  // the session script opens the listed name whole, which the kernel refuses past PATH_MAX
-  if (strlen(full) + 1 + strlen(dir) >= PATH_MAX) {
+  // The session script opens <listed name>/p<pid>.idx whole, which the kernel refuses past PATH_MAX.
+  if (strlen(full) + 1 + strlen(dir) + sizeof("/p2147483647.idx") > PATH_MAX) {
     free(slots);
     free(cwd);
     return -1;

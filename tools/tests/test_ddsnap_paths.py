@@ -62,6 +62,20 @@ int main(int argc, char **argv) {
     if (chdir(part)) return 5;
   }
   printf("deep %d\n", note_outside_dump("relative"));
+  // a folder that fits PATH_MAX but whose index names would not is refused as well
+  char here[PATH_MAX];
+  for (;;) {
+    if (!getcwd(here, sizeof(here))) return 8;
+    long left = PATH_MAX - 8 - (long)strlen(here) - (long)strlen("/relative");
+    if (left < 2) break;
+    char part[201];
+    size_t len = left - 1 > 200 ? 200 : (size_t)(left - 1);
+    memset(part, 'f', len);
+    part[len] = 0;
+    if (mkdir(part, 0700) && errno != EEXIST) return 9;
+    if (chdir(part)) return 10;
+  }
+  printf("edge %d\n", note_outside_dump("relative"));
   // one past PATH_MAX could not be opened by the session script, so it is refused
   for (int i = 0; i < 40; i++) {
     char part[101];
@@ -120,6 +134,7 @@ class DdsnapPathsTest(unittest.TestCase):
         # a list that cannot be written stops the save (root writes it anyway, so that case is not seen)
         self.assertIn(seen["unwritable"], ("-1", "-9"))
         self.assertEqual("0", seen["deep"])
+        self.assertEqual("-1", seen["edge"])
         self.assertEqual("-1", seen["too_deep"])
 
 
