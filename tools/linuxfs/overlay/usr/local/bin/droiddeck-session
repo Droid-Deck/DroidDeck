@@ -856,10 +856,9 @@ if [ -z "${DD_INSIDE:-}" ]; then
     case "${DD_CURSOR_SIZE_PERCENT:-100}" in
       100|150|200|300)
         cursor_size_percent="${DD_CURSOR_SIZE_PERCENT:-100}"
-        cursor_size_base=${XCURSOR_SIZE:-24}
-        case "$cursor_size_base" in ''|*[!0-9]*|0) cursor_size_base=24 ;; esac
-        export XCURSOR_SIZE=$(( (cursor_size_base * cursor_size_percent + 50) / 100 ))
-        echo "== gamescope: Xcursor size $XCURSOR_SIZE (${cursor_size_percent}%, base $cursor_size_base)"
+        cursor_scale_height=$((height * 100 / cursor_size_percent))
+        args+=(--cursor-scale-height "$cursor_scale_height")
+        echo "== gamescope: cursor scale ${cursor_size_percent}% (base height $cursor_scale_height)"
         ;;
       *) echo "== gamescope: ignoring invalid cursor size ${DD_CURSOR_SIZE_PERCENT:-unset}%" ;;
     esac
