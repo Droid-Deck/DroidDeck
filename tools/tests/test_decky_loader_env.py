@@ -173,6 +173,27 @@ class DeckyLoaderEnvironmentTest(unittest.TestCase):
         self.loader_environment()
         self.assertEqual([], sorted(p.name for p in self.tmp.iterdir()))
 
+    def test_a_special_file_named_like_an_index_is_not_read(self):
+        (self.tmp / "_MEIstale/decky_loader").mkdir(parents=True)
+        slot = self.slots / "slot-1"
+        slot.mkdir()
+        os.mkfifo(slot / "p41.idx")
+        self.loader_environment()
+        self.assertEqual([], sorted(p.name for p in self.tmp.iterdir()))
+
+    def test_nothing_is_removed_while_a_save_folder_cannot_be_listed(self):
+        if os.geteuid() == 0:
+            self.skipTest("root lists any folder")
+        (self.tmp / "_MEIfrozen/decky_loader").mkdir(parents=True)
+        save = self.root / "my saves"
+        save.mkdir()
+        (save / "p41.idx").write_bytes(b"\0" * 8 + b"/x/tmp/_MEIfrozen/libpython3.11.so.1.0" + b"\0" * 64)
+        (self.slots / ".outside").write_text("%s\0" % save)
+        save.chmod(0o100)
+        self.addCleanup(save.chmod, 0o700)
+        self.loader_environment()
+        self.assertTrue((self.tmp / "_MEIfrozen/decky_loader").is_dir())
+
     def test_only_the_decky_job_sets_live_reload(self):
         text = SESSION.read_text()
         job = decky_job()

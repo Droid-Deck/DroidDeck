@@ -2031,11 +2031,28 @@ case $mode in
               elif [ -e "$decky_proc" ]; then exit 0
               fi
             done
-            decky_indexes=(/var/lib/droiddeck-snapshots/*/p*.idx)
+            decky_outside=()
             if [ -e /var/lib/droiddeck-snapshots/.outside ]; then
               mapfile -d '' -t decky_outside < /var/lib/droiddeck-snapshots/.outside || exit 0
-              for decky_dir in "${decky_outside[@]}"; do [ -z "$decky_dir" ] || decky_indexes+=("$decky_dir"/p*.idx); done
             fi
+            # A save folder that cannot be listed hides its indexes, and a slot renamed while the folders are listed
+            # (a save moving into place) can be missed: either keeps everything this time, so the list is taken
+            # twice. Only regular files are read, so nothing found in a folder can hold the job up.
+            decky_scan() {
+              local dir index
+              decky_found=()
+              for dir in /var/lib/droiddeck-snapshots /var/lib/droiddeck-snapshots/*/ "${decky_outside[@]}"; do
+                [ -n "$dir" ] && [ -e "$dir" ] || continue
+                [ -r "$dir" ] && [ -x "$dir" ] || return 1
+                [ "$dir" = /var/lib/droiddeck-snapshots ] && continue
+                for index in "$dir"/p*.idx; do [ -f "$index" ] && decky_found+=("$index"); done
+              done
+              return 0
+            }
+            decky_scan || exit 0
+            decky_indexes=("${decky_found[@]}")
+            decky_scan || exit 0
+            [ "${decky_indexes[*]}" = "${decky_found[*]}" ] || exit 0
             for decky_old in "${TMPDIR:-/tmp}"/_MEI*/decky_loader; do
               [ -d "$decky_old" ] || continue
               decky_old=${decky_old%/decky_loader}

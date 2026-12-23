@@ -43,6 +43,7 @@ int main(int argc, char **argv) {
   note_outside_dump(host_path("/var/lib/droiddeck-snapshots/.manual"));
   snprintf(full, sizeof(full), "%s/var/lib/droiddeck-snapshots/.outside", root);
   FILE *cut = fopen(full, "ae");
+  if (!cut) return 3;
   fputs("/fragment", cut);
   fclose(cut);
   note_outside_dump(host_path("/root/my save"));
@@ -52,6 +53,15 @@ int main(int argc, char **argv) {
   chmod(full, 0400);
   printf("unwritable %d\n", access(full, W_OK) ? note_outside_dump(host_path("/root/later")) : -9);
   chmod(full, 0600);
+  // a relative save from a folder whose name getcwd() cannot give in full is refused
+  for (int i = 0; i < 6; i++) {
+    char part[101];
+    memset(part, 'd', 100);
+    part[100] = 0;
+    if (mkdir(part, 0700) && errno != EEXIST) return 4;
+    if (chdir(part)) return 5;
+  }
+  printf("deep %d\n", note_outside_dump("relative"));
   return 0;
 }
 """
@@ -99,6 +109,7 @@ class DdsnapPathsTest(unittest.TestCase):
                          [entry for entry in listed.split("\0") if entry])
         # a list that cannot be written stops the save (root writes it anyway, so that case is not seen)
         self.assertIn(seen["unwritable"], ("-1", "-9"))
+        self.assertEqual("-1", seen["deep"])
 
 
 if __name__ == "__main__":
