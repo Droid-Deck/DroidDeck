@@ -123,6 +123,7 @@ object ComponentUpdater {
         val rejected = ls.strings("bad")
         if (target in rejected) return@synchronized
         val predecessor = previous.takeIf { it.isNotEmpty() && it !in rejected } ?: ComponentUpdates.ORIGINAL
+        val trialBoundary = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(generation))
         if (ls.optString("current") == target) {
             ls.put("generation", maxOf(ls.optLong("generation", -1L), generation))
             val previousByProton = ls.obj("previousByProton")
@@ -130,7 +131,7 @@ object ComponentUpdater {
             val generationByProton = ls.obj("generationByProton")
             if (generationByProton.optLong(proton.id, -1L) != generation) {
                 previousByProton.put(proton.id, predecessor)
-                sinceByProton.put(proton.id, latestStamp(context))
+                sinceByProton.put(proton.id, trialBoundary)
                 generationByProton.put(proton.id, generation)
             }
             save(context, state)
@@ -138,7 +139,7 @@ object ComponentUpdater {
         }
         if (ls.optLong("generation", -1L) >= generation) return@synchronized
         ls.put("generation", generation).put("previous", predecessor)
-            .put("current", target).put("since", latestStamp(context)).put("failed", JSONObject())
+             .put("current", target).put("since", trialBoundary).put("failed", JSONObject())
             .put("previousByProton", JSONObject().put(proton.id, predecessor))
             .put("sinceByProton", JSONObject().put(proton.id, latestStamp(context)))
             .put("generationByProton", JSONObject().put(proton.id, generation))
@@ -930,7 +931,12 @@ object ComponentUpdater {
                     it.isNotEmpty() && it != ComponentUpdates.ORIGINAL
                 }
             } ?: emptySequence()
-            ComponentUpdates.keep(ls.optString("current"), ls.optString("previous"), selected).asSequence() + pending
+            val predecessors = ls.optJSONObject("previousByProton")?.let { values ->
+                values.keys().asSequence().mapNotNull { id ->
+                    values.optString(id).takeIf { it.isNotEmpty() && it != ComponentUpdates.ORIGINAL }
+                }
+            } ?: emptySequence()
+            ComponentUpdates.keep(ls.optString("current"), ls.optString("previous"), selected).asSequence() + pending + predecessors
         }.toSet()
         val stored = ComponentsManager.storedFiles(context)
         val followed = ComponentUpdates.LINES.filter { managed(context, it.comp) }
