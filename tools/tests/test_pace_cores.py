@@ -16,6 +16,7 @@ MODULE = runpy.run_path(str(BIN / 'droiddeck-pace-cores'))
 Frames = MODULE['Frames']
 Parker = MODULE['Parker']
 Governor = MODULE['Governor']
+uneven = MODULE['uneven']
 efficient_cores = MODULE['efficient_cores']
 paced_interval = MODULE['paced_interval']
 
@@ -80,6 +81,15 @@ class PacedIntervalTest(unittest.TestCase):
         self.assertIsNone(paced_interval([VBLANK] * 50 + [2 * VBLANK] * 10))
         self.assertIsNone(paced_interval([VBLANK * (0.8 + 0.4 * (i % 5) / 4) for i in range(60)]))
         self.assertIsNone(paced_interval([]))
+
+
+class UnevenTest(unittest.TestCase):
+    def test_uniform_intervals_are_even_at_any_speed(self):
+        self.assertFalse(uneven([VBLANK * 0.7] * 60, 2))
+        self.assertFalse(uneven([VBLANK] * 60, 2))
+
+    def test_alternating_intervals_are_uneven(self):
+        self.assertTrue(uneven([VBLANK * (0.7 if i % 2 else 1.3) for i in range(60)], 2))
 
 
 class EfficientCoresTest(unittest.TestCase):
@@ -166,6 +176,100 @@ class GovernorTest(unittest.TestCase):
         self.assertIsNone(self.governor.parker.pid)
         self.run_for(30, VBLANK)
         self.assertEqual(self.governor.parker.pid, self.PID)
+
+    def test_uneven_frames_release_even_when_none_is_late(self):
+        self.run_for(4, VBLANK)
+        for _ in range(2):
+            self.now += 0.5
+            self.feed.frames(*[VBLANK * v for _ in range(10) for v in (0.7, 1.0, 1.3)])
+            self.governor.tick()
+        self.assertIsNone(self.governor.parker.pid)
+        self.assertTrue(all(cpus == ALL for cpus in self.cores.state.values()))
+
+    def test_uneven_frames_after_a_speedup_release(self):
+        self.run_for(4, 2 * VBLANK)
+        self.assertEqual(self.governor.parker.pid, self.PID)
+        for _ in range(8):
+            self.now += 0.5
+            self.feed.frames(*[VBLANK * v for _ in range(10) for v in (0.6, 0.8, 0.4)])
+            self.governor.tick()
+        self.assertIsNone(self.governor.parker.pid)
+
+    def test_steady_speedup_keeps_the_game_parked(self):
+        self.run_for(4, 2 * VBLANK)
+        self.assertEqual(self.governor.parker.pid, self.PID)
+        self.run_for(3, VBLANK)
+        self.assertEqual(self.governor.parker.pid, self.PID)
+        self.assertTrue(all(cpus == EFFICIENT for cpus in self.cores.state.values()))
+
+    def test_mixed_speedup_poll_keeps_the_game_parked(self):
+        self.run_for(4, 2 * VBLANK)
+        self.assertEqual(self.governor.parker.pid, self.PID)
+        self.now += 0.5
+        self.feed.frames(*([VBLANK] * 16 + [2 * VBLANK] * 14))
+        self.governor.tick()
+        self.now += 0.5
+        self.feed.frames(*([VBLANK] * 30))
+        self.governor.tick()
+        self.run_for(3, VBLANK)
+        self.assertEqual(self.governor.parker.pid, self.PID)
+        self.assertTrue(all(cpus == EFFICIENT for cpus in self.cores.state.values()))
+
+    def test_slower_majority_speedup_poll_keeps_the_game_parked(self):
+        self.run_for(4, 2 * VBLANK)
+        self.now += 0.5
+        self.feed.frames(*([2 * VBLANK] * 11 + [VBLANK] * 8))
+        self.governor.tick()
+        self.now += 0.5
+        self.feed.frames(*([VBLANK] * 30))
+        self.governor.tick()
+        self.run_for(3, VBLANK)
+        self.assertEqual(self.governor.parker.pid, self.PID)
+
+    def test_late_frames_in_a_speedup_poll_release(self):
+        self.run_for(4, 2 * VBLANK)
+        self.assertEqual(self.governor.parker.pid, self.PID)
+        self.now += 0.5
+        self.feed.frames(*([0.6 * VBLANK] * 28 + [3.3 * VBLANK] * 4))
+        self.governor.tick()
+        self.assertIsNone(self.governor.parker.pid)
+
+    def test_late_burst_right_after_an_accepted_speedup_releases(self):
+        self.run_for(5, 2 * VBLANK)
+        self.assertEqual(self.governor.parker.pid, self.PID)
+        self.now += 0.5
+        self.feed.frames(*([VBLANK] * 30))
+        self.governor.tick()
+        self.assertEqual(self.governor.parker.pid, self.PID)
+        self.now += 0.5
+        self.feed.frames(*([VBLANK] * 20 + [3.3 * VBLANK] * 10))
+        self.governor.tick()
+        self.assertIsNone(self.governor.parker.pid)
+
+    def test_alternating_faster_batches_release(self):
+        self.run_for(4, 2 * VBLANK)
+        self.assertEqual(self.governor.parker.pid, self.PID)
+        for _ in range(8):
+            self.now += 0.5
+            self.feed.frames(*([VBLANK] * 30))
+            self.governor.tick()
+            self.now += 0.5
+            self.feed.frames(*([VBLANK * 1.5] * 20))
+            self.governor.tick()
+        self.assertIsNone(self.governor.parker.pid)
+        self.assertTrue(all(cpus == ALL for cpus in self.cores.state.values()))
+
+    def test_faster_poll_needs_a_wide_rolling_spread_to_release(self):
+        self.run_for(4, VBLANK)
+        self.assertEqual(self.governor.parker.pid, self.PID)
+        self.now += 0.5
+        self.feed.frames(*([0.8 * VBLANK] * 4 + [VBLANK] * 26))
+        self.governor.tick()
+        self.now += 0.5
+        self.feed.frames(*([0.7 * VBLANK] * 4 + [0.9 * VBLANK] * 29))
+        self.governor.tick()
+        self.assertEqual(self.governor.parker.pid, self.PID)
+        self.assertTrue(all(cpus == EFFICIENT for cpus in self.cores.state.values()))
 
     def test_struggling_game_stays_on_every_core(self):
         for step in range(20):
