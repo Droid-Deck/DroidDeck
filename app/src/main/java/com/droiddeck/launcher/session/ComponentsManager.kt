@@ -1069,9 +1069,7 @@ object ComponentsManager {
                             active != null && active.optString("file") == expectedFile &&
                                 active.optLong("at", -1L) == expectedAt
                         }
-                        if (p.version != q.optString("trialExpectedVersion") || !sameBaseline ||
-                            (active != null && active.optString("protonVersion").isNotEmpty() &&
-                                active.optString("protonVersion") != q.optString("trialExpectedVersion"))) {
+                        if (p.version != q.optString("trialExpectedVersion") || !sameBaseline) {
                             comps.remove(comp)
                             continue
                         }
@@ -1333,7 +1331,7 @@ object ComponentsManager {
                         com.droiddeck.launcher.core.DeviceSupport.vkBridge(context) &&
                         !SessionPrefs.bridgeProtonDxvk(context)
                     if (bridgeSession) {
-                        val detected = AppVulkan.detect(context) ?: return@forEach
+                        val detected = checkNotNull(AppVulkan.detect(context)) { "Deferring Proton handoff until Vulkan detection is available" }
                         if (bridgeDxvk(detected)?.file == carriedEntry.optString("file")) carriedEntry.put("bridge", true)
                     }
                     if (comp == "dxvk" && carriedEntry.optBoolean("auto") && carriedEntry.optString("file").startsWith("DD-dxvk-")) {

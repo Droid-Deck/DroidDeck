@@ -591,10 +591,13 @@ object ComponentUpdater {
                 val previousByInstallation = if (scopedDxvkHistory) protons.mapNotNull { p ->
                     val choice = choices.choiceOf(p, "dxvk")
                     val activeFallback = choice?.takeIf {
-                        it.auto && it.file in fallbackFiles && forcedDxvkLine(it, gpu)?.key == key
+                        it.file in fallbackFiles && forcedDxvkLine(it, gpu)?.key == key
                     }?.file
                     val recorded = previousByProton?.takeIf { it.has(p.id) }?.optString(p.id)
-                    (recorded ?: activeFallback)?.let { p.dir.name to it }
+                    val baseline = recorded ?: activeFallback ?: if (choice == null && ComponentsManager.supports(p, "dxvk")) {
+                        ComponentUpdates.ORIGINAL
+                    } else null
+                    baseline?.let { p.dir.name to it }
                 }.toMap() else emptyMap()
                 val sinceByInstallation = if (scopedDxvkHistory) protons.mapNotNull { p ->
                     if (sinceByProton?.has(p.id) == true) p.dir.name to sinceByProton.optString(p.id) else null
