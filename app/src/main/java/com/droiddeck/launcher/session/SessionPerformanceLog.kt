@@ -85,7 +85,7 @@ object SessionPerformanceLog {
 
     fun start(context: Context, directory: File) {
         synchronized(lock) {
-            if (disableRequested || !SessionPrefs.performanceBenchmarkLogs(context)) {
+            if (!SessionPrefs.performanceBenchmarkLogs(context)) {
                 output?.takeIf { it.isFile }?.let(::discardOptedOut)
                 stopLocked()
                 disableRequested = true
