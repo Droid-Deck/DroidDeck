@@ -86,7 +86,7 @@
     <string name="viture_sdk_installing">جارٍ استيراد SDK وإعادة توصيل النظارة…</string>
     <string name="viture_sdk_confirm_title">هل تريد استيراد VITURE SDK هذا؟</string>
     <string name="viture_sdk_confirm_details">Android SDK %1$s · %2$s\nاجتازت مكتبات Android المطلوبة فحوص التوافق.</string>
-    <string name="viture_sdk_confirm_trust">لا تستورد إلا SDK تثق به ونزّلته من VITURE. لا تتحقق هذه الفحوص من هوية الناشر. يسمح الاستيراد بتشغيل SDK داخل DroidDeck.</string>
+    <string name="viture_sdk_confirm_trust">لا تستورد إلا ملف ZIP موثوقًا من VITURE. لا يستطيع DroidDeck التحقق من هوية الناشر. يمكن لحزمة SDK الوصول إلى بيانات DroidDeck واستخدام أذوناته. قد تعمل الحزمة المحفوظة مجددًا عند إعادة توصيل النظارة.</string>
     <string name="viture_sdk_install">استيراد وتفعيل</string>
     <string name="viture_sdk_import_failed">تعذّر استيراد VITURE SDK</string>
     <string name="viture_sdk_unreadable">تعذّر فتح الملف المحدد. حدد ملف ZIP الخاص بـ SDK مجددًا.</string>

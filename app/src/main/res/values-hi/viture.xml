@@ -86,7 +86,7 @@
     <string name="viture_sdk_installing">SDK इंपोर्ट किया जा रहा है और चश्मा फिर से कनेक्ट हो रहा है…</string>
     <string name="viture_sdk_confirm_title">यह VITURE SDK इंपोर्ट करें?</string>
     <string name="viture_sdk_confirm_details">Android SDK %1$s · %2$s\nज़रूरी Android लाइब्रेरी ने संगतता जाँच पास कर ली है।</string>
-    <string name="viture_sdk_confirm_trust">केवल VITURE से डाउनलोड किया गया भरोसेमंद SDK इंपोर्ट करें। ये जाँचें प्रकाशक की पहचान सत्यापित नहीं करतीं। इंपोर्ट करने से SDK को DroidDeck में चलने की अनुमति मिलती है।</string>
+    <string name="viture_sdk_confirm_trust">केवल VITURE की भरोसेमंद ZIP फ़ाइल इंपोर्ट करें। DroidDeck प्रकाशक की पुष्टि नहीं कर सकता। SDK को DroidDeck के डेटा का ऐक्सेस मिल सकता है और वह उसकी अनुमतियों का इस्तेमाल कर सकता है। चश्मा दोबारा कनेक्ट करने पर सेव किया गया SDK फिर से चल सकता है।</string>
     <string name="viture_sdk_install">इंपोर्ट करके सक्षम करें</string>
     <string name="viture_sdk_import_failed">VITURE SDK इंपोर्ट नहीं हो सका</string>
     <string name="viture_sdk_unreadable">चुनी गई फ़ाइल नहीं खुल सकी। SDK ZIP फिर से चुनें।</string>

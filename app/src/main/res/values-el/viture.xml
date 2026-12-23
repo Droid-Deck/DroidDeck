@@ -86,7 +86,7 @@
     <string name="viture_sdk_installing">Εισαγωγή SDK και επανασύνδεση γυαλιών…</string>
     <string name="viture_sdk_confirm_title">Να εισαχθεί αυτό το VITURE SDK;</string>
     <string name="viture_sdk_confirm_details">Android SDK %1$s · %2$s\nΟι απαιτούμενες βιβλιοθήκες Android πέρασαν τους ελέγχους συμβατότητας.</string>
-    <string name="viture_sdk_confirm_trust">Εισαγάγετε μόνο ένα SDK που κατεβάσατε από τη VITURE και εμπιστεύεστε. Αυτοί οι έλεγχοι δεν επαληθεύουν τον εκδότη. Η εισαγωγή επιτρέπει την εκτέλεση του SDK στο DroidDeck.</string>
+    <string name="viture_sdk_confirm_trust">Εισαγάγετε μόνο αξιόπιστα αρχεία ZIP από τη VITURE. Το DroidDeck δεν μπορεί να επαληθεύσει τον εκδότη. Το SDK μπορεί να έχει πρόσβαση στα δεδομένα του DroidDeck και να χρησιμοποιεί τις άδειές του. Το αποθηκευμένο SDK μπορεί να εκτελεστεί ξανά όταν επανασυνδέσετε τα γυαλιά.</string>
     <string name="viture_sdk_install">Εισαγωγή και ενεργοποίηση</string>
     <string name="viture_sdk_import_failed">Δεν ήταν δυνατή η εισαγωγή του VITURE SDK</string>
     <string name="viture_sdk_unreadable">Δεν ήταν δυνατό το άνοιγμα του επιλεγμένου αρχείου. Επιλέξτε ξανά το ZIP του SDK.</string>

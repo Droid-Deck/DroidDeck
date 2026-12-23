@@ -86,7 +86,7 @@
     <string name="viture_sdk_installing">กำลังนำเข้า SDK และเชื่อมต่อแว่นใหม่…</string>
     <string name="viture_sdk_confirm_title">นำเข้า VITURE SDK นี้หรือไม่?</string>
     <string name="viture_sdk_confirm_details">Android SDK %1$s · %2$s\nไลบรารี Android ที่จำเป็นผ่านการตรวจสอบความเข้ากันได้แล้ว</string>
-    <string name="viture_sdk_confirm_trust">นำเข้าเฉพาะ SDK ที่คุณเชื่อถือและดาวน์โหลดจาก VITURE เท่านั้น การตรวจสอบเหล่านี้ไม่ได้ยืนยันผู้เผยแพร่ การนำเข้าจะอนุญาตให้ SDK ทำงานใน DroidDeck</string>
+    <string name="viture_sdk_confirm_trust">นำเข้าเฉพาะไฟล์ ZIP ที่เชื่อถือได้จาก VITURE เท่านั้น DroidDeck ไม่สามารถยืนยันผู้เผยแพร่ได้ SDK สามารถเข้าถึงข้อมูลและใช้สิทธิ์ของ DroidDeck ได้ เมื่อเชื่อมต่อแว่นตาอีกครั้ง SDK ที่บันทึกไว้อาจทำงานอีกครั้ง</string>
     <string name="viture_sdk_install">นำเข้าและเปิดใช้งาน</string>
     <string name="viture_sdk_import_failed">ไม่สามารถนำเข้า VITURE SDK ได้</string>
     <string name="viture_sdk_unreadable">ไม่สามารถเปิดไฟล์ที่เลือกได้ โปรดเลือก ZIP ของ SDK อีกครั้ง</string>

@@ -86,7 +86,7 @@
     <string name="viture_sdk_installing">Se importă SDK-ul și se reconectează ochelarii…</string>
     <string name="viture_sdk_confirm_title">Imporți acest SDK VITURE?</string>
     <string name="viture_sdk_confirm_details">Android SDK %1$s · %2$s\nBibliotecile Android necesare au trecut verificările de compatibilitate.</string>
-    <string name="viture_sdk_confirm_trust">Importă doar un SDK descărcat de la VITURE în care ai încredere. Aceste verificări nu confirmă editorul. Importul permite rularea SDK-ului în DroidDeck.</string>
+    <string name="viture_sdk_confirm_trust">Importă doar o arhivă ZIP de încredere de la VITURE. DroidDeck nu poate verifica editorul. SDK-ul poate accesa datele DroidDeck și poate folosi permisiunile aplicației. SDK-ul salvat poate rula din nou când reconectezi ochelarii.</string>
     <string name="viture_sdk_install">Importă și activează</string>
     <string name="viture_sdk_import_failed">SDK-ul VITURE nu a putut fi importat</string>
     <string name="viture_sdk_unreadable">Fișierul selectat nu a putut fi deschis. Selectează din nou arhiva ZIP a SDK-ului.</string>

@@ -86,7 +86,7 @@
     <string name="viture_sdk_installing">Importerer SDK og kobler til brillene på nytt…</string>
     <string name="viture_sdk_confirm_title">Importere dette VITURE SDK-et?</string>
     <string name="viture_sdk_confirm_details">Android SDK %1$s · %2$s\nDe nødvendige Android-bibliotekene bestod kompatibilitetskontrollene.</string>
-    <string name="viture_sdk_confirm_trust">Importer bare et SDK du stoler på, lastet ned fra VITURE. Disse kontrollene bekrefter ikke utgiveren. Importen lar SDK-et kjøre i DroidDeck.</string>
+    <string name="viture_sdk_confirm_trust">Importer bare en ZIP-fil fra VITURE som du stoler på. DroidDeck kan ikke bekrefte utgiveren. SDK-et kan få tilgang til dataene til DroidDeck og bruke appens tillatelser. Et lagret SDK kan kjøre igjen når du kobler til brillene på nytt.</string>
     <string name="viture_sdk_install">Importer og aktiver</string>
     <string name="viture_sdk_import_failed">Kunne ikke importere VITURE SDK</string>
     <string name="viture_sdk_unreadable">Kunne ikke åpne den valgte filen. Velg ZIP-filen med SDK-et på nytt.</string>

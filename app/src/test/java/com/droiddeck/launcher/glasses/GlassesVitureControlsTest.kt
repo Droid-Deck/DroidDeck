@@ -1275,6 +1275,112 @@ class GlassesVitureControlsTest {
         }
     }
 
+    private fun withAgentTracking(consumer: Boolean, test: (Context) -> Unit) {
+        val context = RuntimeEnvironment.getApplication()
+        field("linkDevice").set(null, glasses("serial-a"))
+        if (consumer) field("sink").set(null, Glasses.PoseSink { _, _, _, _, _ -> })
+        settings.value = settings.value.copy(headTracking = false, gameOnGlasses = false)
+        state.value = state.value.copy(supportsScreen3dof = true)
+        device.nativeDof = 2f
+        finishInitialization()
+        AgentAccess.setCommandsEnabled(context, true)
+        try {
+            test(context)
+        } finally {
+            AgentAccess.setCommandsEnabled(context, false)
+        }
+    }
+
+    private fun assertNativeTrackingPreserved(context: Context) {
+        assertTrue(device.controls.isEmpty())
+        assertEquals(2f, device.nativeDof)
+        assertTrue(device.trackingRequests.isEmpty())
+        assertNull(field("hostTrial").get(null))
+        assertNull(field("deferredHost").get(null))
+        val prefs = context.getSharedPreferences("glasses", Context.MODE_PRIVATE)
+        assertTrue(prefs.getBoolean("headTracking", false))
+        assertFalse(prefs.all.keys.any { it.startsWith("nativeRestore.") })
+    }
+
+    @Test fun revokingCommandsBeforeDispatchKeepsOnlyTheScreenPreference() = withAgentTracking(true) { context ->
+        AgentAccess.dispatchUiAction(context) {
+            Glasses.set3dof(true)
+            Glasses.setVitureControl(VitureSdk.CONTROL_NATIVE_DOF, 0f)
+        }
+        AgentAccess.setCommandsEnabled(context, false)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNativeTrackingPreserved(context)
+        assertEquals(GlassesSettings.PICTURE_SCREEN, settings.value.picture3d)
+        assertTrue(settings.value.gameOnGlasses)
+        assertFalse(settings.value.headTracking)
+    }
+
+    @Test fun disabledBridgeCannotPerformADeferredHandoffWhenAConsumerArrives() = withAgentTracking(false) { context ->
+        AgentAccess.dispatchUiAction(context) { Glasses.setAgentHeadTracking(true) }
+        val clock = shadowOf(Looper.getMainLooper())
+        clock.idle()
+        assertNotNull(field("deferredHost").get(null))
+        AgentAccess.setCommandsEnabled(context, false)
+        Glasses.setPoseSink(Glasses.PoseSink { _, _, _, _, _ -> })
+        clock.idleFor(Duration.ofSeconds(1))
+        assertNativeTrackingPreserved(context)
+        assertFalse(settings.value.headTracking)
+        Glasses.setHeadTracking(true)
+        clock.idle()
+        assertEquals(0f, device.nativeDof)
+        assertTrue(device.trackingEnabled)
+    }
+
+    @Test fun reEnablingCommandsDoesNotReviveADeferredScreenRequest() = withAgentTracking(false) { context ->
+        AgentAccess.dispatchUiAction(context) { Glasses.setAgent3dof(true) }
+        val clock = shadowOf(Looper.getMainLooper())
+        clock.idle()
+        assertNotNull(field("deferredHost").get(null))
+        AgentAccess.setCommandsEnabled(context, false)
+        AgentAccess.setCommandsEnabled(context, true)
+        Glasses.setPoseSink(Glasses.PoseSink { _, _, _, _, _ -> })
+        clock.idle()
+        assertNativeTrackingPreserved(context)
+        assertEquals(GlassesSettings.PICTURE_SCREEN, settings.value.picture3d)
+        AgentAccess.dispatchUiAction(context) { Glasses.setAgent3dof(true) }
+        clock.idle()
+        assertEquals(0f, device.nativeDof)
+    }
+
+    @Test fun delayedNativeReadbackCannotOutliveCommandConsent() = withAgentTracking(true) { context ->
+        prepareUnknownNativeMode()
+        AgentAccess.dispatchUiAction(context) { Glasses.setHeadTracking(true) }
+        val clock = shadowOf(Looper.getMainLooper())
+        clock.idle()
+        assertFalse(state.value.viture!!.nativeTrackingKnown)
+        AgentAccess.setCommandsEnabled(context, false)
+        device.nativeMode = 1f
+        clock.idleFor(Duration.ofSeconds(1))
+        assertNativeTrackingPreserved(context)
+    }
+
+    @Test fun revocationDuringTheModeReadPreventsTheNativeWrite() = withAgentTracking(true) { context ->
+        device.beforeDofRead = { AgentAccess.setCommandsEnabled(context, false) }
+        AgentAccess.dispatchUiAction(context) { Glasses.setAgentHeadTracking(true) }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(AgentAccess.commandsEnabled(context))
+        assertNativeTrackingPreserved(context)
+        assertFalse(state.value.viture!!.busy)
+    }
+
+    @Test fun revocationDoesNotCancelRollbackOfAnAuthorizedWrite() = withAgentTracking(false) { context ->
+        AgentAccess.dispatchUiAction(context) { Glasses.setHeadTracking(true) }
+        val clock = shadowOf(Looper.getMainLooper())
+        clock.idle()
+        Glasses.setPoseSink(Glasses.PoseSink { _, _, _, _, _ -> })
+        clock.idle()
+        assertEquals(0f, device.nativeDof)
+        AgentAccess.setCommandsEnabled(context, false)
+        clock.idleFor(Duration.ofSeconds(11))
+        assertEquals(listOf(0f, 2f), device.controls.map { it.second })
+        assertEquals(2f, device.nativeDof)
+    }
+
     @Test fun bridgeOffSurvivesAReplacementWithoutSendingItACommand() {
         val context = RuntimeEnvironment.getApplication()
         settings.value = settings.value.copy(headTracking = true)
@@ -4538,6 +4644,7 @@ class GlassesVitureControlsTest {
         var failNativeMode = false
         var failHandoff = false
         var beforeHandoff: (() -> Unit)? = null
+        var beforeDofRead: (() -> Unit)? = null
         var beforeDisplayLock: (() -> Unit)? = null
         var failDofRead = false
         var failAfterNextDof = false
@@ -4563,6 +4670,7 @@ class GlassesVitureControlsTest {
         override fun deviceValue(key: Int): Float = when (key) {
             VitureSdk.VALUE_NATIVE_MODE -> nativeMode
             VitureSdk.VALUE_NATIVE_DOF -> if (failDofRead) -1f else nativeDof.also {
+                beforeDofRead?.also { beforeDofRead = null }?.invoke()
                 if (failAfterNextDof) failDofRead = true
             }
             VitureSdk.VALUE_NATIVE_DISPLAY -> nativeDisplay.toFloat()

@@ -86,7 +86,7 @@
     <string name="viture_sdk_installing">Import SDK a opětovné připojování brýlí…</string>
     <string name="viture_sdk_confirm_title">Importovat toto VITURE SDK?</string>
     <string name="viture_sdk_confirm_details">Android SDK %1$s · %2$s\nPožadované knihovny Android prošly kontrolou kompatibility.</string>
-    <string name="viture_sdk_confirm_trust">Importujte pouze důvěryhodné SDK stažené od VITURE. Tyto kontroly neověřují vydavatele. Import umožňuje spouštění SDK v DroidDecku.</string>
+    <string name="viture_sdk_confirm_trust">Importujte pouze důvěryhodný ZIP od VITURE. DroidDeck nemůže ověřit vydavatele. SDK má přístup k datům a oprávněním aplikace DroidDeck. Uložené SDK se může při opětovném připojení brýlí znovu spustit.</string>
     <string name="viture_sdk_install">Importovat a povolit</string>
     <string name="viture_sdk_import_failed">VITURE SDK se nepodařilo importovat</string>
     <string name="viture_sdk_unreadable">Vybraný soubor se nepodařilo otevřít. Znovu vyberte ZIP soubor SDK.</string>

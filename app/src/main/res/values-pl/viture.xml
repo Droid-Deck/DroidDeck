@@ -86,7 +86,7 @@
     <string name="viture_sdk_installing">Importowanie SDK i ponowne łączenie okularów…</string>
     <string name="viture_sdk_confirm_title">Zaimportować ten VITURE SDK?</string>
     <string name="viture_sdk_confirm_details">Android SDK %1$s · %2$s\nWymagane biblioteki Androida przeszły kontrolę zgodności.</string>
-    <string name="viture_sdk_confirm_trust">Importuj tylko zaufany SDK pobrany od VITURE. Te kontrole nie weryfikują wydawcy. Import zezwala na uruchamianie SDK w DroidDeck.</string>
+    <string name="viture_sdk_confirm_trust">Importuj tylko zaufane pliki ZIP od VITURE. DroidDeck nie może zweryfikować wydawcy. SDK może uzyskać dostęp do danych aplikacji DroidDeck i korzystać z jej uprawnień. Zapisany SDK może uruchomić się ponownie po ponownym podłączeniu okularów.</string>
     <string name="viture_sdk_install">Importuj i włącz</string>
     <string name="viture_sdk_import_failed">Nie udało się zaimportować VITURE SDK</string>
     <string name="viture_sdk_unreadable">Nie udało się otworzyć wybranego pliku. Wybierz ponownie plik ZIP z SDK.</string>

@@ -86,7 +86,7 @@
     <string name="viture_sdk_installing">SDKをインポートしてグラスを再接続しています…</string>
     <string name="viture_sdk_confirm_title">このVITURE SDKをインポートしますか？</string>
     <string name="viture_sdk_confirm_details">Android SDK %1$s · %2$s\n必要なAndroidライブラリは互換性チェックに合格しました。</string>
-    <string name="viture_sdk_confirm_trust">VITUREからダウンロードした、信頼できるSDKのみをインポートしてください。これらのチェックでは提供元の正当性は確認されません。インポートすると、SDKがDroidDeck内で実行できるようになります。</string>
+    <string name="viture_sdk_confirm_trust">VITURE から入手した信頼できる ZIP のみをインポートしてください。DroidDeck は発行元を確認できません。SDK は DroidDeck のデータにアクセスし、アプリの権限を使用できます。保存した SDK はグラスの再接続時に再び実行されることがあります。</string>
     <string name="viture_sdk_install">インポートして有効にする</string>
     <string name="viture_sdk_import_failed">VITURE SDKをインポートできませんでした</string>
     <string name="viture_sdk_unreadable">選択したファイルを開けませんでした。SDKのZIPをもう一度選択してください。</string>

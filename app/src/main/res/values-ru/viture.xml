@@ -86,7 +86,7 @@
     <string name="viture_sdk_installing">Импорт SDK и переподключение очков…</string>
     <string name="viture_sdk_confirm_title">Импортировать этот VITURE SDK?</string>
     <string name="viture_sdk_confirm_details">Android SDK %1$s · %2$s\nНеобходимые библиотеки Android прошли проверку совместимости.</string>
-    <string name="viture_sdk_confirm_trust">Импортируйте только SDK, скачанный с сайта VITURE, которому вы доверяете. Эти проверки не подтверждают издателя. Импорт разрешает SDK выполняться в DroidDeck.</string>
+    <string name="viture_sdk_confirm_trust">Импортируйте только проверенный ZIP-архив от VITURE. DroidDeck не может подтвердить издателя. SDK может получать доступ к данным DroidDeck и использовать разрешения приложения. Сохранённый SDK может снова запуститься при повторном подключении очков.</string>
     <string name="viture_sdk_install">Импортировать и включить</string>
     <string name="viture_sdk_import_failed">Не удалось импортировать VITURE SDK</string>
     <string name="viture_sdk_unreadable">Не удалось открыть выбранный файл. Выберите ZIP-архив SDK ещё раз.</string>

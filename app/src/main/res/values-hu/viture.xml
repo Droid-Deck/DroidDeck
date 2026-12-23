@@ -86,7 +86,7 @@
     <string name="viture_sdk_installing">SDK importálása és a szemüveg újracsatlakoztatása…</string>
     <string name="viture_sdk_confirm_title">Importálod ezt a VITURE SDK-t?</string>
     <string name="viture_sdk_confirm_details">Android SDK %1$s · %2$s\nA szükséges Android-könyvtárak megfeleltek a kompatibilitási ellenőrzéseknek.</string>
-    <string name="viture_sdk_confirm_trust">Csak a VITURE-től letöltött, megbízható SDK-t importálj. Ezek az ellenőrzések nem igazolják a kiadót. Az importálás lehetővé teszi az SDK futtatását a DroidDeckben.</string>
+    <string name="viture_sdk_confirm_trust">Csak megbízható, a VITURE-től származó ZIP-fájlt importálj. A DroidDeck nem tudja ellenőrizni a kiadót. Az SDK hozzáférhet a DroidDeck adataihoz, és használhatja az engedélyeit. A mentett SDK a szemüveg újbóli csatlakoztatásakor ismét elindulhat.</string>
     <string name="viture_sdk_install">Importálás és engedélyezés</string>
     <string name="viture_sdk_import_failed">Nem sikerült importálni a VITURE SDK-t</string>
     <string name="viture_sdk_unreadable">A kiválasztott fájlt nem sikerült megnyitni. Válaszd ki újra az SDK ZIP-fájlját.</string>

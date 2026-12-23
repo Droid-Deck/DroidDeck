@@ -86,7 +86,7 @@
     <string name="viture_sdk_installing">正在匯入 SDK 並重新連接眼鏡…</string>
     <string name="viture_sdk_confirm_title">匯入此 VITURE SDK？</string>
     <string name="viture_sdk_confirm_details">Android SDK %1$s · %2$s\n所需的 Android 程式庫已通過兼容性檢查。</string>
-    <string name="viture_sdk_confirm_trust">只匯入從 VITURE 下載且你信任的 SDK。這些檢查不會驗證發佈者身分。匯入後，SDK 將獲准在 DroidDeck 中執行。</string>
+    <string name="viture_sdk_confirm_trust">請只匯入來自 VITURE 且你信任的 ZIP 檔案。DroidDeck 無法驗證發佈者身分。SDK 可以存取 DroidDeck 的資料並使用其權限。重新連接眼鏡時，已儲存的 SDK 可能會再次執行。</string>
     <string name="viture_sdk_install">匯入並啟用</string>
     <string name="viture_sdk_import_failed">無法匯入 VITURE SDK</string>
     <string name="viture_sdk_unreadable">無法開啟所選檔案。請重新選擇 SDK ZIP。</string>

@@ -86,7 +86,7 @@
     <string name="viture_sdk_installing">Importando el SDK y reconectando las gafas…</string>
     <string name="viture_sdk_confirm_title">¿Importar este SDK de VITURE?</string>
     <string name="viture_sdk_confirm_details">Android SDK %1$s · %2$s\nLas bibliotecas de Android necesarias han superado las comprobaciones de compatibilidad.</string>
-    <string name="viture_sdk_confirm_trust">Importa únicamente un SDK descargado de VITURE en el que confíes. Estas comprobaciones no verifican al editor. Al importarlo, permites que el SDK se ejecute en DroidDeck.</string>
+    <string name="viture_sdk_confirm_trust">Importa solo un ZIP de confianza de VITURE. DroidDeck no puede verificar quién lo publicó. El SDK puede acceder a los datos de DroidDeck y usar sus permisos. Si se guarda, puede volver a ejecutarse al conectar de nuevo las gafas.</string>
     <string name="viture_sdk_install">Importar y activar</string>
     <string name="viture_sdk_import_failed">No se ha podido importar el SDK de VITURE</string>
     <string name="viture_sdk_unreadable">No se ha podido abrir el archivo seleccionado. Vuelve a seleccionar el ZIP del SDK.</string>

@@ -185,7 +185,8 @@ object Glasses {
     private var autoModeSent = false
     private var nativeHostTracking: Boolean? = null
     private var nativeChoiceWithoutSerial = false
-    private data class DeferredHost(val generation: Long, val key: String?, val previous: GlassesSettings, val screen: Long?)
+    private data class DeferredHost(val generation: Long, val key: String?, val previous: GlassesSettings,
+        val screen: Long?, val grant: AgentAccess.CommandGrant?)
     private var deferredHost: DeferredHost? = null
     private data class NativeRestore(
         val dof: Int, val generation: Long, val key: String?, var temporary: Boolean = true,
@@ -822,7 +823,8 @@ object Glasses {
     private enum class DofAction { USER, HOST, SUSPEND, RESTORE }
 
     private fun controlViture(command: Int, value: Float, extra: Int = 0, dofAction: DofAction = DofAction.USER,
-        hostKey: String? = null): Boolean {
+        hostKey: String? = null, grant: AgentAccess.CommandGrant? = null): Boolean {
+        if (grant?.isValid(app) == false) return false
         val sdk = link as? VitureDeviceLink ?: return false
         val old = _state.value.viture ?: return false
         if (!value.isFinite()) return false
@@ -874,6 +876,10 @@ object Glasses {
                 old.nativeDof?.toFloat() else liveDof
             val active = dof == 1f || dof == 2f
             val suspendNative = dofAction != DofAction.RESTORE
+            if (grant?.isValid(app) == false) {
+                readAfterFailure()
+                return false
+            }
             if (mode == 0f || (suspendNative && dof == 0f) || (!suspendNative && active)) {
                 if (mode < 0f) {
                     readAfterFailure()
@@ -909,6 +915,11 @@ object Glasses {
         if (explicitTracking && !explicitOff && !stageNativeChoice()) {
             readAfterFailure()
             vitureError(-10)
+            return false
+        }
+        if (grant?.isValid(app) == false) {
+            if (hostKey != null) clearNativeRestore(key = hostKey)
+            readAfterFailure()
             return false
         }
         val rc = if (explicitOff) explicitNativeOff(sdk) else sdk.deviceControl(command, value, extra)
@@ -1233,7 +1244,8 @@ object Glasses {
         updateImu()
     }
 
-    private fun enableHostTracking(screen: Boolean = false, readsLeft: Int = 3) {
+    private fun enableHostTracking(screen: Boolean = false, readsLeft: Int = 3, grant: AgentAccess.CommandGrant? = null) {
+        if (grant?.isValid(app) == false) return saveHostPreference(screen)
         val request = ++hostRequest
         if (link !is VitureDeviceLink) {
             update { it.copy(headTracking = true, gameOnGlasses = screen || it.gameOnGlasses,
@@ -1249,7 +1261,7 @@ object Glasses {
                 if (readsLeft == 1) vitureError(-10)
                 else handler.postDelayed({
                     if (link === sdk && request == hostRequest && (!screen || screenChoice == screenRequest)) {
-                        enableHostTracking(screen, readsLeft - 1)
+                        enableHostTracking(screen, readsLeft - 1, grant)
                     }
                 }, 300)
                 return
@@ -1262,12 +1274,13 @@ object Glasses {
             picture3d = if (screen) GlassesSettings.PICTURE_SCREEN else previous.picture3d)
         val previousRestore = vrNativeDof
         val key = previousRestore?.key ?: nativeRestoreKey()
+        if (grant?.isValid(app) == false) return saveHostPreference(screen)
         if (device?.nativeTracking == true && !_state.value.vrActive && !hasPoseConsumer()) {
             // Setup can select host tracking before any view is ready to consume poses.
             val pending = deferredHost
             deferredHost = DeferredHost(linkGeneration, key,
                 pending?.previous ?: previous.copy(headTracking = savedHeadTracking),
-                if (screen) screenChoice else pending?.screen)
+                if (screen) screenChoice else pending?.screen, grant)
             nativeHostTracking = true
             update { next }
             return
@@ -1278,14 +1291,18 @@ object Glasses {
             val suspended = nativeHostTracking
             nativeHostTracking = null
             if (!settingsEditor(next).commit() ||
-                !controlViture(VitureSdk.CONTROL_NATIVE_DOF, 0f, dofAction = DofAction.HOST)) {
+                !controlViture(VitureSdk.CONTROL_NATIVE_DOF, 0f, dofAction = DofAction.HOST, grant = grant)) {
                 nativeHostTracking = suspended
+                if (grant?.isValid(app) == false) return saveHostPreference(screen)
                 settingsEditor(previous.copy(headTracking = suspended ?: previous.headTracking)).apply()
                 vitureError(-10)
                 return
             }
         } else if (device?.nativeTracking == true && key != null) {
-            if (!controlViture(VitureSdk.CONTROL_NATIVE_DOF, 0f, dofAction = DofAction.HOST, hostKey = key)) return
+            if (!controlViture(VitureSdk.CONTROL_NATIVE_DOF, 0f, dofAction = DofAction.HOST, hostKey = key, grant = grant)) {
+                if (grant?.isValid(app) == false) saveHostPreference(screen)
+                return
+            }
         }
         val saved = key?.let(::savedNativeRestore)
         val disabled = vrNativeDof?.takeIf { it !== previousRestore }
@@ -1347,17 +1364,24 @@ object Glasses {
             )
         }
     }
-    private fun postTrackingChoice(on: Boolean, generation: Long, block: (preferenceOnly: Boolean) -> Unit) {
+    private fun postTrackingChoice(on: Boolean, generation: Long, screen: Boolean, bridge: Boolean = false) {
         val target = link
         val preferenceOnly = on && agentPreferenceOnly(target)
-        post(requiresCommands = on && target is VitureDeviceLink && !preferenceOnly, generation = generation) {
-            if (link === target) block(preferenceOnly)
+        val grant = if (on && target is VitureDeviceLink && !preferenceOnly) AgentAccess.requireCommandsForUiAction() else null
+        post {
+            val sameLink = generation == linkGeneration && link === target
+            if (!bridge && !sameLink) return@post
+            val allowHandoff = sameLink && !preferenceOnly && (!bridge || target != null)
+            when {
+                screen -> applyScreenTracking(on, allowHandoff, grant)
+                !on -> disableHostTracking(updatePolling = sameLink)
+                allowHandoff -> enableHostTracking(grant = grant)
+                else -> saveHostPreference(screen = false)
+            }
         }
     }
 
-    fun set3dof(on: Boolean, generation: Long = linkGeneration) = postTrackingChoice(on, generation) { preferenceOnly ->
-        applyScreenTracking(on, allowHandoff = !preferenceOnly)
-    }
+    fun set3dof(on: Boolean, generation: Long = linkGeneration) = postTrackingChoice(on, generation, screen = true)
 
     private fun agentPreferenceOnly(target: GlassesLink?): Boolean {
         if (target !is VitureDeviceLink || AgentAccess.commandsAllowedForUiAction()) return false
@@ -1365,20 +1389,13 @@ object Glasses {
         return device.nativeTrackingKnown && !device.nativeTracking
     }
 
-    internal fun setAgent3dof(on: Boolean) {
-        val generation = linkGeneration
-        val target = link
-        val preferenceOnly = on && agentPreferenceOnly(target)
-        post(requiresCommands = on && target is VitureDeviceLink && !preferenceOnly) {
-            applyScreenTracking(on, !preferenceOnly && target != null && generation == linkGeneration && link === target)
-        }
-    }
+    internal fun setAgent3dof(on: Boolean) = postTrackingChoice(on, linkGeneration, screen = true, bridge = true)
 
-    private fun applyScreenTracking(on: Boolean, allowHandoff: Boolean) {
+    private fun applyScreenTracking(on: Boolean, allowHandoff: Boolean, grant: AgentAccess.CommandGrant?) {
         if (!_state.value.supportsScreen3dof) return
         screenChoice++
         if (on && !allowHandoff) saveHostPreference(screen = true)
-        else if (on) enableHostTracking(screen = true)
+        else if (on) enableHostTracking(screen = true, grant = grant)
         else update { it.copy(picture3d = if (it.picture3d == GlassesSettings.PICTURE_SCREEN)
             GlassesSettings.PICTURE_AUTO else it.picture3d) }
     }
@@ -1410,17 +1427,7 @@ object Glasses {
         if (_state.value.spatialConnected && _settings.value.positionalTracking) { closeLink(); refresh() }
     }
 
-    internal fun setAgentHeadTracking(on: Boolean) {
-        val generation = linkGeneration
-        val target = link
-        if (!on) return post { disableHostTracking(generation == linkGeneration && link === target) }
-        val preferenceOnly = agentPreferenceOnly(target)
-        post(requiresCommands = target is VitureDeviceLink && !preferenceOnly) {
-            if (!preferenceOnly && target != null && generation == linkGeneration && link === target)
-                return@post enableHostTracking()
-            saveHostPreference(screen = false)
-        }
-    }
+    internal fun setAgentHeadTracking(on: Boolean) = postTrackingChoice(on, linkGeneration, screen = false, bridge = true)
 
     private fun saveHostPreference(screen: Boolean) {
         // A connection made after this preference request cannot authorize a device write.
@@ -1430,10 +1437,7 @@ object Glasses {
             picture3d = if (screen) GlassesSettings.PICTURE_SCREEN else it.picture3d) }
     }
 
-    fun setHeadTracking(on: Boolean, generation: Long = linkGeneration) = postTrackingChoice(on, generation) { preferenceOnly ->
-        if (preferenceOnly) saveHostPreference(screen = false)
-        else if (on) enableHostTracking() else disableHostTracking(updatePolling = true)
-    }
+    fun setHeadTracking(on: Boolean, generation: Long = linkGeneration) = postTrackingChoice(on, generation, screen = false)
 
     private fun disableHostTracking(updatePolling: Boolean) {
         hostRequest++
@@ -1570,10 +1574,12 @@ object Glasses {
 
     private fun post(requiresCommands: Boolean = false, generation: Long? = null, block: () -> Unit) {
         // Compose invokes agent clicks synchronously. The glasses handler runs on a different thread.
-        if (requiresCommands) AgentAccess.requireCommandsForUiAction()
+        val grant = if (requiresCommands) AgentAccess.requireCommandsForUiAction() else null
         if (!::handler.isInitialized) return
-        if (generation == null) handler.post(block)
-        else handler.post { if (generation == linkGeneration) block() }
+        if (generation == null && grant == null) handler.post(block)
+        else handler.post {
+            if ((generation == null || generation == linkGeneration) && grant?.isValid(app) != false) block()
+        }
     }
 
     private fun publish(transform: (GlassesState) -> GlassesState) {
@@ -2577,7 +2583,7 @@ object Glasses {
                 else it.copy(headTracking = false)
             }
             if (pending.key != null && pending.key != nativeRestoreKey()) return vitureError(-10)
-            return enableHostTracking(screen)
+            return enableHostTracking(screen, grant = pending.grant)
         }
         val want = needed && _state.value.viture?.nativeTracking != true
         val trial = currentHostTrial()

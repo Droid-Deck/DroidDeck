@@ -25,6 +25,12 @@ segment matching the dynamic section used for those checks. Download directly
 from VITURE because these checks cannot verify the publisher. No SDK code runs
 during archive validation.
 
+Confirming the import allows native code from the selected ZIP to run inside
+DroidDeck with access to its private data and permissions. The saved file hashes
+detect changes since approval. They cannot establish who published the ZIP.
+Cancel if you cannot confirm the source. A saved SDK can run again without
+a fresh prompt when VITURE glasses are connected.
+
 Confirmed libraries and notices are stored in the app's private, non-backed-up
 storage. Failed validation or activation does not replace an existing install.
 The app loads a successful import immediately and reconnects VITURE USB control;
@@ -72,9 +78,10 @@ If the SDK cannot open a known One, Pro, or Luma model with direct USB support,
 DroidDeck retries its legacy transport. Pro 2 with USB product ID `0x1301` uses
 the direct V2 fallback for orientation. If the SDK opens the glasses but repeated
 pose reads fail, Try again retries the SDK once for One, Pro, and Luma to keep
-SDK controls available. If pose reads fail again, DroidDeck tries direct USB.
-If the SDK retry opens but delivers no pose for ten seconds, tap **Try again**
-to switch to direct USB on those models.
+SDK controls available. Another read failure triggers a direct USB attempt.
+When the SDK retry opens but delivers no pose for ten seconds, tap **Try again**
+to try direct USB on those models. DroidDeck can fall back to the SDK if direct
+USB fails to open, so tracking may still be unavailable.
 A command-only connection keeps display, brightness and volume controls available
 while the read error stays visible. Try again makes another SDK attempt.
 Pro 2 tries its direct transport on the first retry.
@@ -144,6 +151,12 @@ after suspension, DroidDeck tries to restore built-in tracking immediately.
 Reconnect the glasses or restart SteamVR to try the handoff again.
 Choosing **Off** for host tracking
 while native tracking is active also changes the saved preference.
+
+Disabling droiddeckctl cancels its pending requests to switch off built-in
+tracking, including requests waiting for a view to start reading poses.
+The app can still save the display or tracking preference. Re-enabling
+droiddeckctl requires a new request to change the glasses. Rollback of an
+already applied change can still finish.
 
 Older firmware rejecting a bypass mode can fall back to the native table,
 with rollback on failure.

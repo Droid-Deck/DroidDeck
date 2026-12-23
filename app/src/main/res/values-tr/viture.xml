@@ -86,7 +86,7 @@
     <string name="viture_sdk_installing">SDK içe aktarılıyor ve gözlük yeniden bağlanıyor…</string>
     <string name="viture_sdk_confirm_title">Bu VITURE SDK içe aktarılsın mı?</string>
     <string name="viture_sdk_confirm_details">Android SDK %1$s · %2$s\nGerekli Android kitaplıkları uyumluluk kontrollerini geçti.</string>
-    <string name="viture_sdk_confirm_trust">Yalnızca VITURE sitesinden indirdiğiniz ve güvendiğiniz bir SDK paketini içe aktarın. Bu kontroller yayıncıyı doğrulamaz. İçe aktarma, SDK paketinin DroidDeck içinde çalışmasına izin verir.</string>
+    <string name="viture_sdk_confirm_trust">Yalnızca VITURE’dan aldığınız güvenilir bir ZIP dosyasını içe aktarın. DroidDeck yayıncıyı doğrulayamaz. SDK, DroidDeck verilerine erişebilir ve uygulamanın izinlerini kullanabilir. Kaydedilen SDK, gözlüğü yeniden bağladığınızda tekrar çalışabilir.</string>
     <string name="viture_sdk_install">İçe aktar ve etkinleştir</string>
     <string name="viture_sdk_import_failed">VITURE SDK içe aktarılamadı</string>
     <string name="viture_sdk_unreadable">Seçilen dosya açılamadı. SDK ZIP dosyasını yeniden seçin.</string>

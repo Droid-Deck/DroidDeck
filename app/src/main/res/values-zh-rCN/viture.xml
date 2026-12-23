@@ -86,7 +86,7 @@
     <string name="viture_sdk_installing">正在导入 SDK 并重新连接眼镜…</string>
     <string name="viture_sdk_confirm_title">导入此 VITURE SDK？</string>
     <string name="viture_sdk_confirm_details">Android SDK %1$s · %2$s\n所需的 Android 库已通过兼容性检查。</string>
-    <string name="viture_sdk_confirm_trust">仅导入从 VITURE 下载且您信任的 SDK。这些检查不会验证发布者身份。导入后，SDK 将获准在 DroidDeck 中运行。</string>
+    <string name="viture_sdk_confirm_trust">请仅导入来自 VITURE 且您信任的 ZIP 文件。DroidDeck 无法验证发布者身份。SDK 可以访问 DroidDeck 的数据并使用其权限。重新连接眼镜时，已保存的 SDK 可能会再次运行。</string>
     <string name="viture_sdk_install">导入并启用</string>
     <string name="viture_sdk_import_failed">无法导入 VITURE SDK</string>
     <string name="viture_sdk_unreadable">无法打开所选文件。请重新选择 SDK ZIP。</string>

@@ -86,7 +86,7 @@
     <string name="viture_sdk_installing">Đang nhập SDK và kết nối lại kính…</string>
     <string name="viture_sdk_confirm_title">Nhập VITURE SDK này?</string>
     <string name="viture_sdk_confirm_details">Android SDK %1$s · %2$s\nCác thư viện Android cần thiết đã vượt qua kiểm tra tương thích.</string>
-    <string name="viture_sdk_confirm_trust">Chỉ nhập SDK đáng tin cậy được tải từ VITURE. Các bước kiểm tra này không xác minh nhà phát hành. Việc nhập cho phép SDK chạy trong DroidDeck.</string>
+    <string name="viture_sdk_confirm_trust">Chỉ nhập tệp ZIP đáng tin cậy từ VITURE. DroidDeck không thể xác minh nhà phát hành. SDK có thể truy cập dữ liệu và sử dụng các quyền của DroidDeck. SDK đã lưu có thể chạy lại khi bạn kết nối lại kính.</string>
     <string name="viture_sdk_install">Nhập và bật</string>
     <string name="viture_sdk_import_failed">Không thể nhập VITURE SDK</string>
     <string name="viture_sdk_unreadable">Không thể mở tệp đã chọn. Hãy chọn lại ZIP SDK.</string>

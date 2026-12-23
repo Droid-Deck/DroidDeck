@@ -86,7 +86,7 @@
     <string name="viture_sdk_installing">SDK wordt geïmporteerd en bril wordt opnieuw verbonden…</string>
     <string name="viture_sdk_confirm_title">Deze VITURE SDK importeren?</string>
     <string name="viture_sdk_confirm_details">Android SDK %1$s · %2$s\nDe vereiste Android-bibliotheken hebben de compatibiliteitscontroles doorstaan.</string>
-    <string name="viture_sdk_confirm_trust">Importeer alleen een vertrouwde SDK die je bij VITURE hebt gedownload. Deze controles verifiëren de uitgever niet. Door te importeren geef je de SDK toestemming om in DroidDeck te draaien.</string>
+    <string name="viture_sdk_confirm_trust">Importeer alleen een vertrouwd ZIP-bestand van VITURE. DroidDeck kan de uitgever niet verifiëren. De SDK heeft toegang tot de gegevens van DroidDeck en kan de machtigingen van de app gebruiken. Een opgeslagen SDK kan opnieuw starten als je de bril weer aansluit.</string>
     <string name="viture_sdk_install">Importeren en inschakelen</string>
     <string name="viture_sdk_import_failed">Kan de VITURE SDK niet importeren</string>
     <string name="viture_sdk_unreadable">Het geselecteerde bestand kan niet worden geopend. Selecteer het ZIP-bestand van de SDK opnieuw.</string>

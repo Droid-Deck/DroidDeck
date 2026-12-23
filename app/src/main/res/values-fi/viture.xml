@@ -86,7 +86,7 @@
     <string name="viture_sdk_installing">Tuodaan SDK ja yhdistetään lasit uudelleen…</string>
     <string name="viture_sdk_confirm_title">Tuodaanko tämä VITURE SDK?</string>
     <string name="viture_sdk_confirm_details">Android SDK %1$s · %2$s\nTarvittavat Android-kirjastot läpäisivät yhteensopivuustarkistukset.</string>
-    <string name="viture_sdk_confirm_trust">Tuo vain VITURElta ladattu SDK, johon luotat. Nämä tarkistukset eivät varmista julkaisijan henkilöllisyyttä. Tuonti sallii SDK:n suorittamisen DroidDeckissä.</string>
+    <string name="viture_sdk_confirm_trust">Tuo vain luotettava ZIP-tiedosto VITURElta. DroidDeck ei voi vahvistaa julkaisijaa. SDK voi käyttää DroidDeckin tietoja ja käyttöoikeuksia. Tallennettu SDK voi käynnistyä uudelleen, kun liität lasit uudelleen.</string>
     <string name="viture_sdk_install">Tuo ja ota käyttöön</string>
     <string name="viture_sdk_import_failed">VITURE SDK:ta ei voitu tuoda</string>
     <string name="viture_sdk_unreadable">Valittua tiedostoa ei voitu avata. Valitse SDK:n ZIP-tiedosto uudelleen.</string>

@@ -86,7 +86,7 @@
     <string name="viture_sdk_installing">Mengimpor SDK dan menghubungkan ulang kacamata…</string>
     <string name="viture_sdk_confirm_title">Impor VITURE SDK ini?</string>
     <string name="viture_sdk_confirm_details">Android SDK %1$s · %2$s\nPustaka Android yang diperlukan telah lulus pemeriksaan kompatibilitas.</string>
-    <string name="viture_sdk_confirm_trust">Hanya impor SDK tepercaya yang diunduh dari VITURE. Pemeriksaan ini tidak memverifikasi penerbit. Mengimpor memungkinkan SDK berjalan di DroidDeck.</string>
+    <string name="viture_sdk_confirm_trust">Hanya impor ZIP tepercaya dari VITURE. DroidDeck tidak dapat memverifikasi penerbitnya. SDK dapat mengakses data DroidDeck dan menggunakan izin aplikasi. SDK yang disimpan dapat berjalan lagi saat kacamata disambungkan kembali.</string>
     <string name="viture_sdk_install">Impor dan aktifkan</string>
     <string name="viture_sdk_import_failed">Tidak dapat mengimpor VITURE SDK</string>
     <string name="viture_sdk_unreadable">File yang dipilih tidak dapat dibuka. Pilih ZIP SDK lagi.</string>
