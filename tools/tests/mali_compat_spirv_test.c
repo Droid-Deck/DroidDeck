@@ -830,9 +830,22 @@ int main(int argc, char **argv)
     struct spirv_code comp_out = {0};
     check(!spirv_fix_component_inputs(newer, newer_count, &kept),
           "module without Component decoration is left alone");
-    check(!spirv_fix_component_inputs(component_input_fragment,
-                                      sizeof(component_input_fragment) / sizeof(uint32_t), &kept),
-          "Fragment-stage Component input is left alone to preserve interface matching");
+    struct spirv_code frag_comp_out = {0};
+    check(spirv_fix_component_inputs(component_input_fragment,
+                                     sizeof(component_input_fragment) / sizeof(uint32_t), &frag_comp_out),
+          "Fragment-stage Component-decorated Input variable is rewritten for Mali/Venus");
+    if (frag_comp_out.words) {
+        check(count_opcodes(frag_comp_out.words, frag_comp_out.count, SpvOpCompositeExtract) == 1,
+              "rewritten Fragment Component input extracts its component from vec4");
+        bool has_frag_comp_dec = false;
+        for (size_t i = 5; i < frag_comp_out.count; i += LENGTH(frag_comp_out.words[i])) {
+            if (OPCODE(frag_comp_out.words[i]) == SpvOpDecorate && LENGTH(frag_comp_out.words[i]) >= 4 &&
+                frag_comp_out.words[i + 2] == SpvDecorationComponent)
+                has_frag_comp_dec = true;
+        }
+        check(!has_frag_comp_dec, "Component decoration is removed from rewritten Fragment Input");
+        free(frag_comp_out.words);
+    }
     check(!spirv_fix_component_inputs(component_input_f64,
                                       sizeof(component_input_f64) / sizeof(uint32_t), &kept),
           "64-bit Component input is left alone");

@@ -1533,7 +1533,8 @@ bool spirv_fix_component_inputs(const uint32_t *words, size_t count, struct spir
             break;
         if (op == SpvOpEntryPoint) {
             has_entry = true;
-            if (wc < 4 || words[i + 1] != SpvExecutionModelVertex)
+            if (wc < 4 ||
+                (words[i + 1] != SpvExecutionModelVertex && words[i + 1] != SpvExecutionModelFragment))
                 all_vertex = false;
         } else if (op == SpvOpDecorate && wc >= 4 && words[i + 2] == SpvDecorationComponent && words[i + 3] != 0) {
             has_comp = true;
