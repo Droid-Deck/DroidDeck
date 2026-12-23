@@ -1019,6 +1019,22 @@ class InterruptedPrefixSetup(unittest.TestCase):
         self.assertEqual(0, self.prepare())
         self.assertEqual(0, self.prepare(wine='kill -9 $$', link='link_dir() { kill -9 $$; }'))
 
+    def test_redistributable_runtimes_are_writable_copies_and_native_ones_stay(self):
+        for name in ('msvcp140.dll', 'vcruntime140.dll'):
+            (self.builtins / name).write_text('Wine builtin DLL bionic')
+            (self.builtins / name).chmod(0o444)
+        (self.system32 / 'msvcp140.dll').symlink_to(self.builtins / 'msvcp140.dll')
+        (self.system32 / 'vcruntime140.dll').write_text('native')
+        self.assertEqual(0, self.prepare())
+        copied = self.system32 / 'msvcp140.dll'
+        self.assertFalse(copied.is_symlink())
+        self.assertTrue(copied.stat().st_mode & 0o200)
+        copied.write_text('installed')
+        self.assertEqual('Wine builtin DLL bionic', (self.builtins / 'msvcp140.dll').read_text())
+        self.assertEqual('native', (self.system32 / 'vcruntime140.dll').read_text())
+        self.assertEqual(['a.dll', 'b.dll'], self.linked())
+        self.assertEqual([], list(self.system32.glob('*.dd-new')))
+
     def test_shipped_windows_builtins_are_read_only_except_restored_fex(self):
         build = (TOOLS / 'bionic-runtime/build.sh').read_text()
         line = next(l for l in build.splitlines() if l.startswith('find ') and 'chmod a-w' in l)

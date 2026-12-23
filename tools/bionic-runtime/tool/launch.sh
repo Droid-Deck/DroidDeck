@@ -263,6 +263,7 @@ dropped() { # name patterns
   for p in $2; do case "$1" in $p) set +f; return 0 ;; esac; done
   set +f; return 1
 }
+REDIST_DLLS="concrt1*.dll msvcp*.dll msvcr*.dll vcamp1*.dll vcomp*.dll vccorlib1*.dll vcruntime1*.dll atl1*.dll atl80.dll atl90.dll ucrtbase.dll"
 link_dir() { # src dst [names]: links every file of src into dst; replaces links and Wine builtin copies, keeps native
   # DLLs; names (wine.inf patterns) are not linked and a link left under one is removed
   [ -d "$1" ] || return 0
@@ -273,14 +274,20 @@ link_dir() { # src dst [names]: links every file of src into dst; replaces links
       [ -L "$t" ] && rm -f "$t"
       continue
     fi
+    copy=
+    dropped "${f##*/}" "$REDIST_DLLS" && copy=1
     if [ -L "$t" ]; then
-      [ "$(readlink "$t")" = "$f" ] && continue
+      [ -z "$copy" ] && [ "$(readlink "$t")" = "$f" ] && continue
       rm -f "$t"
     elif [ -e "$t" ]; then
       is_builtin "$t" || continue
       rm -f "$t"
     fi
-    ln -s "$f" "$t"
+    if [ -n "$copy" ]; then
+      cp "$f" "$t.dd-new" && chmod u+w "$t.dd-new" && mv -f "$t.dd-new" "$t"
+    else
+      ln -s "$f" "$t"
+    fi
   done
 }
 winpath() { echo "Z:$1" | sed 's#/#\\#g'; }
