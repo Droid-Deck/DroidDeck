@@ -505,7 +505,6 @@ private class SessionTextDelivery(private val appContext: Context) {
             if (!active || generation != sessionGeneration) return
             fallbackRejectedId = failed
             fallbackPresent = false
-            fallbackCheckedAt = 0L
         }
     }
 

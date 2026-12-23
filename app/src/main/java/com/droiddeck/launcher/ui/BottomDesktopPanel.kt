@@ -51,7 +51,6 @@ class BottomDesktopPanel internal constructor(
         defaultFocusHighlightEnabled = false
         setContent { DroidDeckTheme { BottomDesktopStatus(state.value, ::startAgain) } }
     }
-    private var activeTargetEpoch: Int? = null
     private var lastTextState: BottomDesktop.TextInputState? = null
     private data class RawKeyHold(val pressKey: Long, val downTime: Long)
     private val rawKeyHolds = mutableMapOf<Int, RawKeyHold>()
@@ -67,7 +66,7 @@ class BottomDesktopPanel internal constructor(
 
     private fun deliverText(text: String, recipient: Int, hardware: Boolean, batch: Int,
                             epochOverride: Int) {
-        val capturedEpoch = if (epochOverride >= 0) epochOverride else activeTargetEpoch
+        val capturedEpoch = if (epochOverride >= 0) epochOverride else null
         val state = when {
             recipient < 0 -> null
             hardware && capturedEpoch != null -> BottomDesktop.TextInputState(recipient, capturedEpoch, true)
@@ -103,7 +102,7 @@ class BottomDesktopPanel internal constructor(
         sendTextAtEpoch = { text, recipient, hardware, batch, epoch ->
             deliverText(text, recipient, hardware, batch, epoch)
         },
-        targetEpoch = { activeTargetEpoch ?: BottomDesktop.textInputTargetEpoch(context) ?: -1 },
+        targetEpoch = { BottomDesktop.textInputTargetEpoch(context) ?: -1 },
         recipientGeneration = { cachedTextState()?.generation ?: -1 },
     )
     private var directTouch = SessionPrefs.bottomDesktopDirectTouch(context)
@@ -215,16 +214,6 @@ class BottomDesktopPanel internal constructor(
         var active: Boolean,
     )
 
-    private fun withTargetEpoch(epoch: Int, block: () -> Unit) {
-        val previous = activeTargetEpoch
-        activeTargetEpoch = epoch
-        try {
-            block()
-        } finally {
-            activeTargetEpoch = previous
-        }
-    }
-
     /** Records stay until their key-up arrives so a hidden keyboard still consumes the release. */
     private val textPresses = HashMap<Long, TextPress>()
     private val cancelledPresses = HashMap<Long, MutableSet<Long>>()
@@ -268,9 +257,7 @@ class BottomDesktopPanel internal constructor(
                         val state = if (BottomDesktop.textInputActive(context)) freshTextState() else null
                         val generation = state?.generation ?: BottomDesktop.textInputGeneration(context)
                         if (generation == current.recipient) {
-                            withTargetEpoch(current.targetEpoch) {
-                                keyboardHost.typeHardwareKey(event, current.recipient)
-                            }
+                            keyboardHost.typeHardwareKey(event, current.recipient, current.targetEpoch)
                         } else {
                             current.active = false
                         }
@@ -298,9 +285,7 @@ class BottomDesktopPanel internal constructor(
                             }
                         }
                         textPresses[id] = TextPress(state.generation, state.epoch, event.downTime, true)
-                        withTargetEpoch(state.epoch) {
-                            keyboardHost.typeHardwareKey(event, state.generation)
-                        }
+                        keyboardHost.typeHardwareKey(event, state.generation, state.epoch)
                         return true
                     }
                 }

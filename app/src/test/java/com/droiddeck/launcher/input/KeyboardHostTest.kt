@@ -959,6 +959,51 @@ class KeyboardHostTest {
     }
 
     @Config(sdk = [33])
+    @Test fun compositionFromPreviousRecipientIsDiscardedOnChange() {
+        var generation = 1
+        val bound = KeyboardHost(activity, { true }, { text, recipient, _, _ ->
+                texts += "$recipient:$text"
+            }, { text, recipient, _, _, _ -> texts += "$recipient:$text" }, { 0 }, { generation })
+        activity.setContentView(FrameLayout(activity).apply { addView(bound) })
+        bound.show()
+        idle()
+        val connection = bound.onCreateInputConnection(EditorInfo())!!
+
+        assertTrue(connection.setComposingText("旧", 1))
+        generation = 2
+        assertTrue(connection.setComposingText("旧新", 1))
+        connection.finishComposingText()
+        idle()
+        assertTrue("stale composition must not be committed to the successor", texts.isEmpty())
+
+        assertTrue(connection.setComposingText("新", 1))
+        connection.finishComposingText()
+        idle()
+        assertEquals(listOf("2:新"), texts)
+    }
+
+    @Config(sdk = [33])
+    @Test fun deadAccentFromStaleEpochIsNotCombinedWithReplacementText() {
+        var epoch = 3
+        val sentEpochs = mutableListOf<Int>()
+        val bound = KeyboardHost(activity, { true }, { text, _, _, _ -> texts += text },
+            { text, _, _, _, value -> texts += text; sentEpochs += value }, { epoch })
+        activity.setContentView(FrameLayout(activity).apply { addView(bound) })
+        bound.show()
+        idle()
+
+        assertTrue(bound.typeHardwareKey(deadKey(KeyCharacterMap.COMBINING_ACCENT or ACUTE),
+            recipient = 9, capturedEpoch = 3))
+        epoch = 4
+        assertTrue(bound.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_E),
+            recipient = 9, capturedEpoch = 4))
+        idle()
+
+        assertEquals(listOf("e"), texts)
+        assertEquals(listOf(4), sentEpochs)
+    }
+
+    @Config(sdk = [33])
     @Test fun newInputConnectionStartsWithoutOldComposition() {
         host.show()
         idle()
