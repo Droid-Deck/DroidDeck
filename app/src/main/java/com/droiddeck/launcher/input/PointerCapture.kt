@@ -2,6 +2,7 @@ package com.droiddeck.launcher.input
 
 import android.view.InputDevice
 import android.view.MotionEvent
+import android.view.Surface
 import kotlin.math.abs
 
 object PointerCapture {
@@ -44,5 +45,43 @@ object PointerCapture {
     fun touchpadScale(event: MotionEvent, pixelsPerMm: Float, screenWidth: Int): Float {
         val range = event.device?.getMotionRange(MotionEvent.AXIS_X, InputDevice.SOURCE_TOUCHPAD)
         return touchpadScale(range?.resolution ?: 0f, range?.range ?: 0f, pixelsPerMm, screenWidth)
+    }
+
+    data class Touchpad(val width: Float, val height: Float, val unitsPerMmX: Float, val unitsPerMmY: Float) {
+        val tall: Boolean
+            get() = when {
+                width <= 0f || height <= 0f -> false
+                unitsPerMmX > 0f && unitsPerMmY > 0f -> height / unitsPerMmY > width / unitsPerMmX
+                else -> height > width
+            }
+
+        fun turn(displayRotation: Int): Int = when {
+            !tall -> 0
+            displayRotation == Surface.ROTATION_90 -> -90
+            displayRotation == Surface.ROTATION_270 -> 90
+            else -> 0
+        }
+    }
+
+    fun touchpad(device: InputDevice?): Touchpad {
+        val x = device?.getMotionRange(MotionEvent.AXIS_X, InputDevice.SOURCE_TOUCHPAD)
+        val y = device?.getMotionRange(MotionEvent.AXIS_Y, InputDevice.SOURCE_TOUCHPAD)
+        return Touchpad(x?.range ?: 0f, y?.range ?: 0f, x?.resolution ?: 0f, y?.resolution ?: 0f)
+    }
+
+    fun turned(event: MotionEvent, turn: Int): MotionEvent {
+        val properties = Array(event.pointerCount) { MotionEvent.PointerProperties().also { p -> event.getPointerProperties(it, p) } }
+        val coords = Array(event.pointerCount) { finger ->
+            MotionEvent.PointerCoords().also {
+                event.getPointerCoords(finger, it)
+                val x = event.getX(finger)
+                val y = event.getY(finger)
+                it.x = if (turn < 0) y else -y
+                it.y = if (turn < 0) -x else x
+            }
+        }
+        return MotionEvent.obtain(event.downTime, event.eventTime, event.action, event.pointerCount, properties, coords,
+            event.metaState, event.buttonState, event.xPrecision, event.yPrecision, event.deviceId, event.edgeFlags,
+            event.source, event.flags)
     }
 }

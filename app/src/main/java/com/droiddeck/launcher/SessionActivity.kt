@@ -1247,10 +1247,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
         SteamControllerBle.listener = steamControllerListener
         steamController = SteamControllerBle(this, inputRouter).also { it.start() }
-        padMotion = com.droiddeck.launcher.input.PadMotion(this) {
-            @Suppress("DEPRECATION")
-            (if (Build.VERSION.SDK_INT >= 30) display else windowManager.defaultDisplay)?.rotation ?: android.view.Surface.ROTATION_0
-        }
+        padMotion = com.droiddeck.launcher.input.PadMotion(this, ::displayRotation)
         SessionState.deckPadListener = deckPadListener
         openDeckRing("activity created")
         bridge.setOnPlayerInput(::onPadInput)
@@ -5287,6 +5284,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
     }
     private val capturedPadMatrix = android.graphics.Matrix()
+    private var capturedPadTurn = 0
+    private val loggedTouchpads = HashSet<Pair<Int, Int>>()
 
     private val scrollListener = object : ScrollTouchGestures.Listener {
         override fun onMove(x: Float, y: Float) {
@@ -7145,15 +7144,31 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         return true
     }
 
+    private fun displayRotation(): Int =
+        @Suppress("DEPRECATION")
+        (if (Build.VERSION.SDK_INT >= 30) display else windowManager.defaultDisplay)?.rotation ?: android.view.Surface.ROTATION_0
+
+    private fun logTouchpad(device: InputDevice?, pad: com.droiddeck.launcher.input.PointerCapture.Touchpad, rotation: Int, turn: Int) {
+        if (device == null || !loggedTouchpads.add(device.id to turn)) return
+        Log.i(TAG, String.format(java.util.Locale.ROOT,
+            "touchpad %04x:%04x: %.0f x %.0f units, %.1f x %.1f per mm, display rotation %d, turned %d",
+            device.vendorId, device.productId, pad.width, pad.height, pad.unitsPerMmX, pad.unitsPerMmY, rotation * 90, turn))
+    }
+
     private fun onCapturedTouchpad(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             val metrics = resources.displayMetrics
+            val pad = com.droiddeck.launcher.input.PointerCapture.touchpad(event.device)
+            val rotation = displayRotation()
+            capturedPadTurn = pad.turn(rotation)
             val scale = com.droiddeck.launcher.input.PointerCapture.touchpadScale(event, metrics.xdpi / 25.4f, metrics.widthPixels)
             capturedPadMatrix.setScale(scale, scale)
+            logTouchpad(event.device, pad, rotation, capturedPadTurn)
             capturedTouchpad.desktop = SessionState.mode == SessionService.MODE_DESKTOP
             if (::touchpad.isInitialized) capturedTouchpad.sensitivity = touchpad.sensitivity
         }
-        val scaled = MotionEvent.obtain(event)
+        val scaled = if (capturedPadTurn == 0) MotionEvent.obtain(event)
+        else com.droiddeck.launcher.input.PointerCapture.turned(event, capturedPadTurn)
         scaled.transform(capturedPadMatrix)
         val handled = capturedTouchpad.onTouch(scaled)
         scaled.recycle()
@@ -8284,10 +8299,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             headTracker = null
         }
         if (want) {
-            val t = headTracker ?: HeadTracker(this, glasses = onGlasses, centerView = centerView) {
-                @Suppress("DEPRECATION")
-                (if (Build.VERSION.SDK_INT >= 30) display else windowManager.defaultDisplay)?.rotation ?: android.view.Surface.ROTATION_0
-            }.also { headTracker = it }
+            val t = headTracker ?: HeadTracker(this, glasses = onGlasses, centerView = centerView, ::displayRotation).also { headTracker = it }
             t.start()
         }
         headTracking = headTracker != null
