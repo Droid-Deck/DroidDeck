@@ -1,8 +1,37 @@
 package com.droiddeck.launcher.session
 
+import android.content.Context
+import android.util.Log
+import com.droiddeck.launcher.runtime.LinuxRuntime
+import com.droiddeck.launcher.runtime.ProotFastPath
 import java.io.File
 
 internal object SteamDeckIdentity {
+    fun addToSession(
+        context: Context,
+        sessionRoot: File,
+        runtimeDir: File,
+        sharedStorage: File?,
+        extraBinds: MutableList<String>,
+        fastPath: Boolean,
+    ) {
+        if (SessionState.mode != SessionService.MODE_STEAM) return
+        val enabled = SessionPrefs.steamDeckIdentity(context)
+        // Steam unregisters managed libraries omitted from the session inventory.
+        val room = if (enabled && fastPath) {
+            ProotFastPath.MAX_BINDS - LinuxRuntime.binds(context, sessionRoot, runtimeDir, sharedStorage, extraBinds).size
+        } else Int.MAX_VALUE
+        try {
+            val identity = binds(
+                File(sessionRoot, "steam-deck-identity"), SessionState.steamClientArch, enabled, room,
+            )
+            if (enabled && identity.isEmpty()) Log.w("SessionService", "Steam Deck identity unavailable this session")
+            extraBinds.addAll(identity)
+        } catch (e: java.io.IOException) {
+            Log.w("SessionService", "Could not prepare Steam Deck identity", e)
+        }
+    }
+
     fun binds(dir: File, arch: String?, enabled: Boolean, room: Int = Int.MAX_VALUE): List<String> {
         if (!enabled) return emptyList()
         // Steam reads NUL-terminated device tree properties on ARM and DMI text on x86.

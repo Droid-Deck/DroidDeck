@@ -46,12 +46,14 @@ class SessionGuestCommandTest(unittest.TestCase):
     def test_optional_deck_identity_uses_only_capacity_left_after_library_mounts(self):
         source = SERVICE.read_text()
         mounts = source.index("val binds = sessionBinds(")
-        identity = source.index("SteamDeckIdentity.binds(")
         key = source.index("ProotFastPath.key(", mounts)
-        capacity = " ".join(source[mounts:identity].split())
+        self.assertIn("activeNpu?.let { binds.add(it.layerBind) } "
+                      "SteamDeckIdentity.addToSession(this, sessionRoot, runtimeDir, sharedStorage, binds, fastPath)",
+                      " ".join(source[mounts:key].split()))
+        assembly = " ".join(SERVICE.with_name("SteamDeckIdentity.kt").read_text().split())
         self.assertIn("val room = if (enabled && fastPath) { ProotFastPath.MAX_BINDS - "
-                      "LinuxRuntime.binds(this, sessionRoot, runtimeDir, sharedStorage, binds).size", capacity)
-        self.assertRegex(source[identity:key], r"^SteamDeckIdentity\.binds\([^{}]*,\s*enabled,\s*room,?\s*\)")
+                      "LinuxRuntime.binds(context, sessionRoot, runtimeDir, sharedStorage, extraBinds).size", assembly)
+        self.assertRegex(assembly, r"val identity = binds\([^{}]*, enabled, room,?\s*\)")
 
     def test_env_is_the_executable_for_every_package(self):
         for package in PACKAGES:
