@@ -68,4 +68,47 @@ class UpscaleComponentStatusTest {
         assertEquals("570", scan3?.appId)
         assertEquals(2, gameReads)
     }
+
+    @Test fun failedReadsAndRacyMtimeWindowsAreNotCached() {
+        val statusFile = status(100_000L)
+        val gameFile = tmp.newFile("game-unreadable").apply {
+            writeText("app=1086940\non=1\n")
+            setLastModified(100_000L)
+        }
+        var statusReads = 0
+        var gameReads = 0
+        if (statusFile.setReadable(false) && !statusFile.canRead()) {
+            try {
+                assertNull(UpscaleComponent.freshStatus(statusFile, launchedMs = 99_000L, nowMs = 101_000L) { statusReads++ })
+                assertEquals(1, statusReads)
+            } finally {
+                statusFile.setReadable(true)
+            }
+            val recovered = UpscaleComponent.freshStatus(statusFile, launchedMs = 99_000L, nowMs = 102_000L) { statusReads++ }
+            assertEquals("FSR4.1-Lite-GPU", recovered?.backendTag)
+            assertEquals(2, statusReads)
+        }
+        if (gameFile.setReadable(false) && !gameFile.canRead()) {
+            try {
+                assertNull(UpscaleComponent.launchScanFile(gameFile, nowMs = 101_000L) { gameReads++ })
+                assertEquals(1, gameReads)
+            } finally {
+                gameFile.setReadable(true)
+            }
+            val recovered = UpscaleComponent.launchScanFile(gameFile, nowMs = 102_000L) { gameReads++ }
+            assertEquals("1086940", recovered?.appId)
+            assertEquals(2, gameReads)
+        }
+
+        val racyFile = tmp.newFile("game-racy").apply {
+            writeText("app=111\non=1\n")
+            setLastModified(200_000L)
+        }
+        val racy1 = UpscaleComponent.launchScanFile(racyFile, nowMs = 200_010L)
+        assertEquals("111", racy1?.appId)
+        racyFile.writeText("app=222\non=1\n")
+        racyFile.setLastModified(200_000L)
+        val racy2 = UpscaleComponent.launchScanFile(racyFile, nowMs = 200_060L)
+        assertEquals("222", racy2?.appId)
+    }
 }

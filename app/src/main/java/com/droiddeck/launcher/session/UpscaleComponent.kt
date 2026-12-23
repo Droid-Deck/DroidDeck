@@ -551,9 +551,11 @@ object UpscaleComponent {
             return null
         }
         val mtime = attrs.lastModifiedTime()
+        val modified = mtime.toMillis()
         val size = attrs.size()
         val key = attrs.fileKey()
-        if (abs(nowMs - mtime.toMillis()) >= RACY_MTIME_MS) {
+        val stable = abs(nowMs - modified) >= RACY_MTIME_MS
+        if (stable) {
             synchronized(fileCacheLock) {
                 cachedLaunchScan?.let { cached ->
                     if (cached.path == file.path
@@ -567,15 +569,24 @@ object UpscaleComponent {
             }
         }
         onRead?.invoke()
-        val parsed = runCatching { GameUpscaler.parseLaunchScan(file.readText(), mtime.toMillis()) }.getOrNull()
-        val after = statRegularFile(file)
-        if (after != null
-            && after.lastModifiedTime() == mtime
-            && after.size() == size
-            && after.fileKey() == key
-        ) {
+        val text = runCatching { file.readText() }.getOrNull()
+        if (text == null) {
             synchronized(fileCacheLock) {
+                if (cachedLaunchScan?.path == file.path) cachedLaunchScan = null
+            }
+            return null
+        }
+        val parsed = runCatching { GameUpscaler.parseLaunchScan(text, modified) }.getOrNull()
+        val after = if (stable) statRegularFile(file) else null
+        synchronized(fileCacheLock) {
+            if (after != null
+                && after.lastModifiedTime() == mtime
+                && after.size() == size
+                && after.fileKey() == key
+            ) {
                 cachedLaunchScan = CachedFile(file.path, mtime, size, key, parsed)
+            } else if (cachedLaunchScan?.path == file.path) {
+                cachedLaunchScan = null
             }
         }
         return parsed
@@ -722,7 +733,8 @@ object UpscaleComponent {
         if (nowMs - modified > 5000 || (launchedMs != null && modified < launchedMs)) return null
         val size = attrs.size()
         val key = attrs.fileKey()
-        if (abs(nowMs - modified) >= RACY_MTIME_MS) {
+        val stable = abs(nowMs - modified) >= RACY_MTIME_MS
+        if (stable) {
             synchronized(fileCacheLock) {
                 cachedStatus?.let { cached ->
                     if (cached.path == file.path
@@ -736,15 +748,24 @@ object UpscaleComponent {
             }
         }
         onRead?.invoke()
-        val parsed = runCatching { GameUpscaler.parseStatus(file.readText()) }.getOrNull()
-        val after = statRegularFile(file)
-        if (after != null
-            && after.lastModifiedTime() == mtime
-            && after.size() == size
-            && after.fileKey() == key
-        ) {
+        val text = runCatching { file.readText() }.getOrNull()
+        if (text == null) {
             synchronized(fileCacheLock) {
+                if (cachedStatus?.path == file.path) cachedStatus = null
+            }
+            return null
+        }
+        val parsed = runCatching { GameUpscaler.parseStatus(text) }.getOrNull()
+        val after = if (stable) statRegularFile(file) else null
+        synchronized(fileCacheLock) {
+            if (after != null
+                && after.lastModifiedTime() == mtime
+                && after.size() == size
+                && after.fileKey() == key
+            ) {
                 cachedStatus = CachedFile(file.path, mtime, size, key, parsed)
+            } else if (cachedStatus?.path == file.path) {
+                cachedStatus = null
             }
         }
         return parsed
