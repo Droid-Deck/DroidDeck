@@ -1,16 +1,10 @@
 diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
-index 0000000..0000000 100644
 --- a/src/steamcompmgr.cpp
 +++ b/src/steamcompmgr.cpp
-@@ -1630,6 +1630,7 @@ static std::atomic<bool> g_bForceRepaint{false};
- 
- 
+@@ -1614,1 +1614,2 @@
  extern int g_nCursorScaleHeight;
 +extern int g_nPreferredOutputHeight;
- 
- // poor man's semaphore
- class sem
-@@ -2407,9 +2408,16 @@ void MouseCursor::GetDesiredSize( int& nWidth, int &nHeight )
+@@ -2339,9 +2340,16 @@ void MouseCursor::GetDesiredSize( int& nWidth, int &nHeight )
  {
  	int nSize = g_nBaseCursorScale;
  	if ( g_nCursorScaleHeight > 0 )
