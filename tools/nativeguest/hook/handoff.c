@@ -1304,10 +1304,11 @@ static int ddh_waiter(pid_t pid) {
 static int ddh_pressure_keeps(const char *filename, char *const argv[]) {
     static const char *const kept[] = {"steam", "steam.sh", "steamwebhelper", "droiddeck-steam-x64", "reaper",
                                        "steam-launch-wrapper", "pw-audio-namespace", "gamescope", "gamescopereaper"};
-    static const char *const quick[] = {"awk", "basename", "cat", "cut", "date", "dirname", "egrep", "expr", "fgrep",
-                                        "gawk", "grep", "head", "id", "jq", "ls", "mawk", "mkdir", "mktemp", "pgrep",
-                                        "pidof", "printf", "ps", "readlink", "realpath", "rm", "sed", "seq", "sort",
-                                        "stat", "touch", "tr", "uname", "uniq", "wc", "xprop"};
+    static const char *const quick[] = {"awk", "basename", "cat", "chmod", "cmp", "cut", "date", "dirname", "egrep",
+                                        "expr", "false", "fgrep", "gawk", "grep", "head", "id", "jq", "ln", "ls",
+                                        "mawk", "mkdir", "mktemp", "nproc", "pgrep", "pidof", "printf", "ps",
+                                        "readlink", "realpath", "rm", "rmdir", "sed", "seq", "sort", "stat", "test",
+                                        "touch", "tr", "true", "uname", "uniq", "wc", "xprop"};
     if (ddh_windows_program_outside_wine(filename, argv)) return 1;
     if (filename) {
         for (size_t k = 0; k < sizeof(quick) / sizeof(quick[0]); k++) {
@@ -2216,13 +2217,14 @@ static pid_t ddh_reap_exited(ddh_wait4_f real, pid_t pid, int *status, int keep,
 // first, doubled every second pause up to 20 ms (*naps counts this wait's pauses). A shell that has one
 // handed-off child running waits for every other child here, and most of those end within a few
 // milliseconds: a fixed 20 ms made each command of the session's scripts last 20 ms or a multiple.
+// After about a second of 20 ms pauses, 100 ms: the shells and reapers above a game wait here for the
+// whole session, and at 20 ms each woke 50 times a second for nothing.
 // The read of a timerfd restarts, as a wait does, after a handler installed with SA_RESTART;
 // nanosleep() never does.
 static int ddh_nap(int *naps) {
     pthread_testcancel();  // as the wait it stands for would be: nothing is held here
     int step = *naps / 2;
-    long ns = step >= 5 ? 20L * 1000 * 1000 : (1L << step) * 1000 * 1000;
-    if (ns > 20L * 1000 * 1000) ns = 20L * 1000 * 1000;
+    long ns = *naps >= 60 ? 100L * 1000 * 1000 : step >= 5 ? 20L * 1000 * 1000 : (1L << step) * 1000 * 1000;
     if (*naps < 64) (*naps)++;
     int fd = (int)syscall(SYS_timerfd_create, CLOCK_MONOTONIC, O_CLOEXEC);
     if (fd < 0) {

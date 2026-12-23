@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "framegen_engine.h"
 #include "framegen_bridge.h"
+#include "framegen_hold.h"
 #include "effects_chain.h"
 #include "vk_loader.h"
 #include "vk_present.h"
@@ -16,11 +17,16 @@
 
 void droiddeck_log(const char *tag, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 uint64_t droiddeck_game_frames(void);
+uint32_t droiddeck_output_refresh_mhz(void);
 #define FGLOG(...) droiddeck_log("framegen", __VA_ARGS__)
 #define LOGD(...) __android_log_print(ANDROID_LOG_DEBUG, "DroidDeckWayland", __VA_ARGS__)
 
 static _Atomic int   g_kind = VKP_FG_ENGINE_LSFG;
 static _Atomic int   g_armed;
+static _Atomic int   g_held, g_hold_restart;
+static struct fg_hold g_hold;
+/* Render thread. The engine last saw a frame from before a hold, so the next one only refills its history. */
+static int g_history_stale, g_run_refilled;
 static _Atomic int   g_mult = 2;
 static _Atomic int   g_target;
 static _Atomic int   g_model = 3;
@@ -35,6 +41,7 @@ static _Atomic int   g_lsfg_npu_hud_hold;
 static _Atomic int   g_t2_on, g_t2_said;
 static _Atomic int   g_t2_rot;
 static char *g_npu_dsp_dir, *g_npu_params_dir;
+static unsigned g_lsfg_game, g_applied_lsfg_game;
 static float g_flow = 0.8f, g_refresh_hz;
 static _Atomic int   g_flow_gen;
 static char *g_cache_path;
@@ -162,9 +169,21 @@ void vkp_framegen_completed(void) {
     g_completion_issue = 0;
 }
 
+static uint32_t take_history_refill(uint32_t n_gen) {
+    g_run_refilled = g_history_stale;
+    g_history_stale = 0;
+    return g_run_refilled ? 0 : n_gen;
+}
+
+/* The frame that was to refill the history never reached the GPU. */
+static void restore_history_refill(void) {
+    if (g_run_refilled) g_history_stale = 1;
+    g_run_refilled = 0;
+}
+
 void vkp_framegen_timing_submitted(void) { fge_timing_submitted(); }
-void vkp_framegen_timing_completed(void) { g_run_pending = 0; fge_timing_completed(); }
-void vkp_framegen_timing_aborted(void) { g_run_pending = 0; fge_timing_aborted(); }
+void vkp_framegen_timing_completed(void) { g_run_pending = g_run_refilled = 0; fge_timing_completed(); }
+void vkp_framegen_timing_aborted(void) { restore_history_refill(); g_run_pending = 0; fge_timing_aborted(); }
 
 void vkp_framegen_real_shown(int64_t planned_ns, int64_t shown_ns) { fge_pacer_shown(planned_ns, shown_ns); }
 
@@ -185,6 +204,7 @@ void vkp_framegen_set_armed(int armed, int multiplier, int target_fps) {
     if (atomic_exchange(&g_mult, multiplier) != multiplier) atomic_store(&g_cfg_dirty, 1);
     if (atomic_exchange(&g_target, target_fps) != target_fps) atomic_store(&g_cfg_dirty, 1);
     if (armed && !atomic_load(&g_armed)) {
+        atomic_store(&g_hold_restart, 1);
         char v[PROP_VALUE_MAX] = "";
         atomic_store(&g_t2_on, !(__system_property_get("debug.droiddeck.lsfg.tier2", v) > 0 && strcmp(v, "0") == 0));
         atomic_store(&g_t2_said, 0);
@@ -241,6 +261,16 @@ void vkp_framegen_set_lsfg_npu_hud_hold(int on) {
     on = on ? 1 : 0;
     if (atomic_exchange(&g_lsfg_npu_hud_hold, on) != on) atomic_store(&g_cfg_dirty, 1);
 }
+
+void vkp_framegen_set_lsfg_game(unsigned generation) {
+    pthread_mutex_lock(&g_lock);
+    g_lsfg_game = generation;
+    atomic_store(&g_cfg_dirty, 1);
+    pthread_mutex_unlock(&g_lock);
+}
+
+/* Render thread only. A retry before sync_engine_config still belongs to the previous game. */
+unsigned vkp_framegen_applied_lsfg_game(void) { return g_applied_lsfg_game; }
 
 int vkp_framegen_lsfg_npu(void) {
     /* LSFG 4 has no NPU path; the engine keeps the request for 3.1. */
@@ -479,12 +509,17 @@ static void refuse_format(VkFormat fmt, int kind, int w, int h, const char *what
     g_built_flow_gen = -1;
 }
 
-int vkp_framegen_active(void) {
+int vkp_framegen_armed(void) {
     return atomic_load(&g_armed) && engine_usable();
 }
 
+int vkp_framegen_active(void) {
+    return vkp_framegen_armed() && !atomic_load(&g_held);
+}
+
+/* Armed, not active: the swapchain stays as it is while generation is held. */
 int vkp_framegen_extra_images(void) {
-    if (!vkp_framegen_active()) return 0;
+    if (!vkp_framegen_armed()) return 0;
     int m = atomic_load(&g_mult);
     return m - 1 > VKP_FG_MAX_GENERATIONS ? VKP_FG_MAX_GENERATIONS : m - 1;
 }
@@ -571,8 +606,10 @@ static void log_generating(int w, int h, VkFormat fmt) {
 static int sync_engine_config(int mult) {
     float flow, hz;
     int flow_gen;
+    unsigned game;
     char *dsp_dir, *params_dir;
     pthread_mutex_lock(&g_lock);
+    game = g_lsfg_game;
     flow = g_flow; hz = g_refresh_hz; flow_gen = atomic_load(&g_flow_gen);
     dsp_dir = g_npu_dsp_dir ? strdup(g_npu_dsp_dir) : NULL;
     params_dir = g_npu_params_dir ? strdup(g_npu_params_dir) : NULL;
@@ -584,6 +621,12 @@ static int sync_engine_config(int mult) {
     if (configured) atomic_store(&g_engine_flow_gen, flow_gen);
     fge_configure_lsfg_npu(atomic_load(&g_lsfg_npu), dsp_dir, params_dir);
     fge_lsfg_npu_set_hud_hold(atomic_load(&g_lsfg_npu) && atomic_load(&g_lsfg_npu_hud_hold));
+    if (g_engine_kind == VKP_FG_ENGINE_LSFG && game != g_applied_lsfg_game) {
+        if (configured && mult == atomic_load(&g_mult) && g_engine_cache_gen == atomic_load(&g_cache_gen))
+            g_applied_lsfg_game = game;
+        else
+            atomic_store(&g_cfg_dirty, 1);
+    }
     free(dsp_dir);
     free(params_dir);
     return configured;
@@ -592,6 +635,7 @@ static int sync_engine_config(int mult) {
 int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view, int w, int h,
                      VkFormat fmt, VkImage gens[VKP_FG_MAX_GENERATIONS]) {
     if (g_run_pending) {
+        restore_history_refill();
         fge_timing_aborted();
         g_run_pending = 0;
     }
@@ -655,6 +699,7 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
     const uint64_t planning_sequence = game_frames ? game_frames : g_source_frames;
     uint32_t n_gen = fge_plan(g_ring_n, planning_sequence, g_presented_rate);
     if (n_gen > g_ring_n) n_gen = g_ring_n;
+    n_gen = take_history_refill(n_gen);
     if (kind == VKP_FG_ENGINE_ZEROFG && n_gen > 0 && !scene_view) {
         scene_view = vkp_effects_framegen_image_view(scene, w, h, fmt);
         if (!scene_view) {
@@ -908,12 +953,15 @@ int vkp_framegen_t2_submit(const fge_t2_buf *in, VkFence gpu_fence, int w, int h
     if (cap > VKP_FG_MAX_GENERATIONS) cap = VKP_FG_MAX_GENERATIONS;
     uint32_t n_gen = fge_plan(cap, planning_sequence, g_presented_rate);
     if (n_gen > cap) n_gen = cap;
+    n_gen = take_history_refill(n_gen);
     g_planned = n_gen;
     if (n_gen) g_submitted_since_ready = 1;
     const int ok = fge_lsfg_npu_t2_submit(in, gpu_fence, (uint32_t)w, (uint32_t)h, n_gen, ++g_run_serial);
     if (ok) {
         g_t2_active = 1;
         if (n_gen) log_generating(w, h, VK_FORMAT_R8G8B8A8_UNORM);
+    } else {
+        restore_history_refill();
     }
     return ok;
 }
@@ -941,7 +989,39 @@ int vkp_framegen_answer_fd(void) { return fge_lsfg_npu_answer_fd(); }
 int vkp_framegen_late_real(void) { return g_engine_ok && fge_lsfg_npu_active(); }
 
 void vkp_framegen_idle(void) {
-    if (g_engine_ok) fge_idle();
+    /* A probe is over before releasing and reopening the engine would pay off. */
+    if (g_engine_ok && !fg_hold_probing(&g_hold, now_ns())) fge_idle();
+}
+
+/* Holding before the chain is built would move that build, seconds long, to the middle of the game. */
+static int engine_built(void) {
+    const int kind = atomic_load(&g_kind);
+    return g_engine_ok && g_engine_kind == kind && g_built_w && g_built_flow_gen == atomic_load(&g_flow_gen) &&
+           (kind != VKP_FG_ENGINE_LSFG || g_engine_cache_gen == atomic_load(&g_cache_gen));
+}
+
+void vkp_framegen_pace(void) {
+    const int fixed = vkp_framegen_armed() && !atomic_load(&g_target) && engine_built();
+    int held = 0;
+    enum fg_hold_event event = FG_HOLD_UNCHANGED;
+    if (atomic_exchange(&g_hold_restart, 0) || !fixed) fg_hold_reset(&g_hold);
+    if (fixed)
+        held = fg_hold_update(&g_hold, now_ns(), droiddeck_game_frames(), droiddeck_output_refresh_mhz(),
+                              (uint32_t)atomic_load(&g_mult), &event);
+    if (event == FG_HOLD_PROBE_FAILED)
+        FGLOG("frame generation stays on: the game delivered %.1f fps in a probe; next probe in %d s or later",
+              g_hold.rate_mhz / 1000.0, (int)((g_hold.probe_due_ns - now_ns()) / 1000000000LL));
+    else if (event != FG_HOLD_UNCHANGED)
+        FGLOG("frame generation %s: the game delivers %.1f fps on a %.1f Hz panel",
+              event == FG_HOLD_HELD ? "held" : "resumes", g_hold.rate_mhz / 1000.0, g_hold.refresh_mhz / 1000.0);
+    const int resumed = atomic_exchange(&g_held, held) && !held;
+    if (resumed) g_history_stale = 1;
+    /* A failed probe is too short to disturb the rates and the pacer. */
+    if (resumed && event != FG_HOLD_PROBE_FAILED) {
+        g_window_start_ns = 0;
+        g_presented_rate = g_source_rate = 0.0f;
+        fge_pacer_reset();
+    }
 }
 
 void vkp_framegen_presented(int generated) {
