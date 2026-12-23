@@ -206,12 +206,14 @@ object ShaderPrecompManager {
     internal fun mostlySkipped(shaderDir: File, stored: String, passes: List<List<File>>): Boolean {
         if (COUNTED in stored.lines()) return false
         val lists = File(shaderDir, CACHE_DIR).listFiles { file -> file.name.startsWith(REPLAYED_FILE) && Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS) }.orEmpty()
-        val key = (lists.sortedBy { it.name }.map { fileKey(it) } + stored).joinToString("\n")
+        val compared = passes.flatMap { pass -> listOf(replayedFile(pass)) + pass.map { fileKey(it) } }
+        val key = (lists.sortedBy { it.name }.map { fileKey(it) } + compared + stored).joinToString("\n")
         synchronized(skippedGames) { skippedGames[key]?.let { return it } }
         val found = passes.any { pass ->
             val own = lists.filter { it.name.startsWith("${replayedFile(pass)}.") || it.name.startsWith("$REPLAYED_FILE.") }
             val names = pipelineNames(pass)
-            own.isNotEmpty() && own.maxOf { list -> pipelineNames(listOf(list)).count { it in names } } * 2 < names.size
+            val devices = own.groupBy { REPLAYED_DEVICE.find(it.name)?.value ?: it.name }.values
+            own.isNotEmpty() && devices.maxOf { fragments -> pipelineNames(fragments).count { it in names } } * 2 < names.size
         }
         synchronized(skippedGames) { skippedGames[key] = found }
         return found
@@ -312,6 +314,7 @@ object ShaderPrecompManager {
     )
     private val PIPELINES = Regex("""Pipelines (\d+) / (\d+)""")
     private val COMPILED = Regex("""Compile (?:graphics|compute|raytracing) (\d+) / \d+, skipped (\d+), cached (\d+)""")
+    private val REPLAYED_DEVICE = Regex("""^.*\.[0-9a-f]{32}(?=(\.\d+)?\.foz$)""")
     private val LIBRARY_PATH = Regex(""""library_path"\s*:\s*"([^"]*)"""")
     private val LIBRARY_DIRS = listOf("usr/lib/aarch64-linux-gnu", "usr/lib64", "usr/lib")
     private val LIST_DB = Regex("""_(white|black)list\.foz$""")
@@ -477,10 +480,19 @@ object ShaderPrecompManager {
         (listOf(stamp, REPLAYER + replayer, "$SKIPPED${counts.skipped}/${counts.done + counts.skipped}") + attempted.lines().drop(1)).joinToString("\n")
 
     internal fun refused(stored: String, stamp: String, replayer: () -> String, shaderDir: File, archives: List<File>): Boolean =
-        stored.isNotEmpty() && replayInputs(pendingArchives(stored, stamp, shaderDir, archives) { stored }, archives).isEmpty() &&
+        stored.isNotEmpty() && pendingArchives(stored, stamp, shaderDir, archives) { stored }.all { archiveKind(it) == ArchiveKind.HASHES } &&
             REPLAYER + replayer() in stored.lines()
 
     internal fun toPrepare(games: List<Game>, auto: Boolean): List<Game> = games.filter { !it.prepared && !(auto && it.refused) }
+
+    internal fun preparedStamp(stamp: String, counted: Boolean): String =
+        if (counted) stamp else stamp.lines().filter { it != COUNTED }.joinToString("\n")
+
+    internal fun failedNames(current: List<String>, ready: List<Game>): String? =
+        (current + ready.filter { it.refused }.map { it.name }).distinct().joinToString(", ").ifEmpty { null }
+
+    private fun bundledReplayer(context: Context): String =
+        runCatching { context.assets.open("linuxfs/$REPLAY").use { Hashes.sha256(it) } }.getOrElse { replayer(context) }
 
     private fun replayer(context: Context): String =
         runCatching { Hashes.sha256(File(LinuxRuntime.rootDir(context), REPLAY)) }.getOrDefault("")
@@ -555,12 +567,12 @@ object ShaderPrecompManager {
             val stamp = stamp(driver, env, dir, archives)
             val cached = Files.isDirectory(File(dir, CACHE_DIR).toPath(), LinkOption.NOFOLLOW_LINKS)
             val pending = replayInputs(if (cached) pendingArchives(readStamp(dir), stamp, dir, archives) else archives, archives)
-            val refused = pending.isNotEmpty() && refused(readStamp(dir, REFUSED_FILE), stamp, { replayer(context) }, dir, archives)
+            val refused = pending.isNotEmpty() && refused(readStamp(dir, REFUSED_FILE), stamp, { bundledReplayer(context) }, dir, archives)
             Game(game.shaderKey, game.name, dir, archives, env, stamp, pending, refused)
         }
         return UiState(
             ready = ready, cacheBytes = ready.sumOf { dirBytes(File(it.shaderDir, CACHE_DIR)) }, supported = supported(context),
-            failed = ready.filter { it.refused }.joinToString(", ") { it.name }.ifEmpty { null },
+            failed = failedNames(emptyList(), ready),
         )
     }
 
@@ -766,13 +778,14 @@ object ShaderPrecompManager {
                 val expected = if (passes.size > 1) passes.map { pipelineTotal(it) } else listOf(0)
                 var finished = 0
                 var mostlySkipped = false
+                var counted = true
                 var allCounts = Compiled()
                 for ((number, pass) in passes.withIndex()) {
                     if (cancelled.get()) break
                     val archives = pass.map { "$shaderDir/${it.relativeTo(game.shaderDir).path}" }
                     val later = expected.drop(number + 1).sum()
                     var passTotal = expected[number]
-                    var counts = Compiled()
+                    var counts: Compiled? = null
                     results += try {
                         GuestCommand.run(
                             context = context,
@@ -783,7 +796,7 @@ object ShaderPrecompManager {
                             cancelled = cancelled,
                         ) { line ->
                             if (line.isNotBlank()) last = line.trim()
-                            compiled(line)?.let { counts += it }
+                            compiled(line)?.let { counts = (counts ?: Compiled()) + it }
                             pipelineCount(line)?.let { (done, total) ->
                                 passTotal = total
                                 val bytes = otherBytes + dirBytes(cache)
@@ -795,8 +808,9 @@ object ShaderPrecompManager {
                         -1
                     }
                     finished += passTotal
-                    mostlySkipped = mostlySkipped || counts.mostlySkipped
-                    allCounts += counts
+                    counted = counted && counts != null
+                    mostlySkipped = mostlySkipped || counts?.mostlySkipped == true
+                    allCounts += counts ?: Compiled()
                 }
                 knownBytes = otherBytes + dirBytes(cache)
                 if (cancelled.get()) break
@@ -804,7 +818,7 @@ object ShaderPrecompManager {
                 when (outcome(rc, readStamp(game.shaderDir, PARTIAL_FILE), game.stamp, mostlySkipped)) {
                     Outcome.PREPARED -> {
                         writeStamp(game.shaderDir, attempted, ATTEMPTED_FILE)
-                        writeStamp(game.shaderDir, game.stamp)
+                        writeStamp(game.shaderDir, preparedStamp(game.stamp, counted))
                     }
                     Outcome.REFUSED -> {
                         failures.add(game.name)
@@ -825,7 +839,7 @@ object ShaderPrecompManager {
             Log.w(TAG, "shader preparation stopped", e)
         } finally {
             val fresh = runCatching { scan(context, games) }.getOrDefault(uiState)
-            val failed = failures.takeIf { it.isNotEmpty() }?.joinToString(", ") ?: fresh.failed
+            val failed = failedNames(failures, fresh.ready)
             mainHandler.post {
                 generation.incrementAndGet()
                 uiState = fresh.copy(running = null, runningKey = null, clearing = false, failed = failed)
@@ -840,9 +854,9 @@ object ShaderPrecompManager {
         val started = launch("shader-precomp-clear") {
             try {
                 runCatching { scan(app, games) }.getOrNull()?.ready?.forEach {
-                    ExperimentalProtons.deleteTree(File(it.shaderDir, CACHE_DIR))
                     runCatching { listOf(STAMP_FILE, PARTIAL_FILE, ATTEMPTED_FILE, REFUSED_FILE).forEach { name -> Files.deleteIfExists(File(it.shaderDir, name).toPath()) } }
                         .onFailure { e -> Log.w(TAG, "${it.name}: preparation record not removed", e) }
+                    ExperimentalProtons.deleteTree(File(it.shaderDir, CACHE_DIR))
                 }
             } finally {
                 val fresh = runCatching { scan(app, games) }.getOrDefault(uiState)

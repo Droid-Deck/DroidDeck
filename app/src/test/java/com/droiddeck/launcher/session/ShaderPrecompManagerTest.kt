@@ -687,6 +687,55 @@ class ShaderPrecompManagerTest {
         assertEquals(archives, pending(old))
         list("bb", pipelines)
         assertEquals(emptyList<File>(), pending(old))
+
+        fun lists() = cache.listFiles().orEmpty()
+        val one = "ade9f79f98970c8a5b29306bd772266a"
+        val two = "bde9f79f98970c8a5b29306bd772266a"
+        lists().forEach { it.delete() }
+        listOf(0..2, 3..5, 6..7, 8..9).forEachIndexed { index, part -> list("$one.${index + 1}.foz", pipelines.slice(part)) }
+        assertEquals(emptyList<File>(), pending(old))
+        lists().forEach { it.delete() }
+        repeat(4) { list("$one.${it + 1}.foz", pipelines.take(4)) }
+        assertEquals(archives, pending(old))
+        lists().forEach { it.delete() }
+        list("$one.1.foz", pipelines.take(4))
+        list("$two.1.foz", pipelines.takeLast(4))
+        assertEquals(archives, pending(old))
+        list("$one.foz", pipelines.slice(4..4))
+        assertEquals(emptyList<File>(), pending(old))
+        lists().forEach { it.delete() }
+        list("aa", pipelines.take(4))
+        list("bb", pipelines.takeLast(4))
+        assertEquals(archives, pending(old))
+    }
+
+    @Test fun completenessIsJudgedAgainForOtherRecordings() {
+        val foz = recordings("910")
+        val shader = foz.parentFile!!
+        fun put(name: String, vararg entries: Pair<Int, Int>) = File(foz, name).also { foz("source-910-$name", *entries).copyTo(it) }
+        val gone = put("steamapprun_pipeline_cache.aaa.1.foz", *(1..10).map { 6 to 100 + it }.toTypedArray())
+        val kept = put("steamapprun_pipeline_cache.aaa.2.foz", 7 to 10, 7 to 10)
+        val both = listOf(gone, kept)
+        val old = "old\nreplay-passes-1"
+        val cache = File(shader, "mesa_shader_cache_sf").apply { mkdirs() }
+        kept.copyTo(File(cache, "${ShaderPrecompManager.replayedFile(both)}.ade9f79f98970c8a5b29306bd772266a.1.foz"))
+        assertTrue(ShaderPrecompManager.mostlySkipped(shader, old, listOf(both)))
+        assertFalse(ShaderPrecompManager.mostlySkipped(shader, old, listOf(listOf(kept))))
+    }
+
+    @Test fun aReplayWithoutFinalCountsIsCheckedAgainLater() {
+        val stamp = "id\nreplay-passes-1\nreplay-counts-1"
+        assertEquals(stamp, ShaderPrecompManager.preparedStamp(stamp, counted = true))
+        assertEquals("id\nreplay-passes-1", ShaderPrecompManager.preparedStamp(stamp, counted = false))
+    }
+
+    @Test fun currentFailuresAndRefusedGamesAreShownTogether() {
+        fun game(name: String, refused: Boolean) = ShaderPrecompManager.Game(name, name, temp.root, emptyList(), emptyMap(), refused = refused)
+        val ready = listOf(game("A", true), game("B", false), game("C", true))
+        assertEquals("B, A, C", ShaderPrecompManager.failedNames(listOf("B"), ready))
+        assertEquals("C, A", ShaderPrecompManager.failedNames(listOf("C"), ready))
+        assertEquals("A, C", ShaderPrecompManager.failedNames(emptyList(), ready))
+        assertEquals(null, ShaderPrecompManager.failedNames(emptyList(), listOf(game("B", false))))
     }
 
     @Test fun refusedRecordingsAreRetriedAutomaticallyOnlyWhenSomethingChanged() {
@@ -726,6 +775,8 @@ class ShaderPrecompManagerTest {
         assertTrue(manual(game(repeat)))
         val fresh = put("steamapprun_pipeline_cache.abc.4.foz", 5 to 24, 6 to 24, 7 to 10, 7 to 10)
         assertTrue(automatic(game(repeat, fresh)))
+        assertFalse(automatic(game(repeat)))
+        assertTrue(automatic(game(put("steamapprun_pipeline_cache.abc.5.foz", 3 to 24))))
         val download = put("steam_pipeline_cache.foz", 6 to 24)
         assertTrue(automatic(game(download)))
         assertTrue(File(shader, ShaderPrecompManager.REFUSED_FILE).delete())
