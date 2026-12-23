@@ -637,7 +637,7 @@
     <string name="perf_client_ui">Asiakasohjelman käyttöliittymä</string>
     <string name="perf_steam_ui">Steamin käyttöliittymä</string>
     <string name="perf_steam_ui_lite">Kevyempi Steam-käyttöliittymä</string>
-    <string name="perf_steam_ui_lite_hint">Poistaa Steamin sumennuksen ja pitkät koristeanimaatiot käytöstä, kun käyttöliittymä koostetaan ohjelmistolla, mikä vähentää Big Picturen kuormitusta. Automaattitilassa tämä asetus otetaan käyttöön vasta, kun ohjelmistokoostaminen on vahvistettu; se pysyy poissa käytöstä, kun käyttöliittymän koostaa GPU. Tulee voimaan, kun Steam käynnistyy.</string>
+    <string name="perf_steam_ui_lite_hint">Poistaa Steamin sumennuksen ja pitkät koristeanimaatiot käytöstä vähentääkseen Big Picturen kuormitusta.. Automaattitilassa tämä asetus otetaan käyttöön vasta, kun ohjelmistokoostaminen on vahvistettu; se pysyy poissa käytöstä, kun käyttöliittymän koostaa GPU. Tulee voimaan, kun Steam käynnistyy.</string>
     <string name="perf_steam_download_pause">Keskeytä lataukset, kun käytät ohjaimia</string>
     <string name="perf_steam_download_pause_hint">Steamin lataukset keskeytyvät, kun painat painiketta, ja jatkuvat 30 sekuntia viimeisen painalluksen jälkeen, jotta Big Picture pysyy sujuvana. Ei, kun Lataukset-sivu on auki. Automaattinen tekee näin, kun Steam piirtää ilman näytönohjainta. Tulee voimaan, kun Steam käynnistyy.</string>
     <string name="perf_glthread">Säikeistetty GL</string>

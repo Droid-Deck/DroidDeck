@@ -227,6 +227,14 @@ class HelperTest(unittest.TestCase):
         self.assertEqual(helper.page.evaluate.call_count, 2)
         self.assertTrue(helper.download_pause_undone)
 
+    def test_pause_undo_releases_the_existing_page_handler(self):
+        script = LIVE["DOWNLOAD_PAUSE_UNDO_JS"]
+        ours = script.index("window.__droiddeckDlPause.ours = false;")
+        saw_paused = script.index("window.__droiddeckDlPause.sawPaused = false;")
+        resume = script.index('SteamClient.Downloads.EnableAllDownloads(true, "0");')
+        self.assertLess(ours, resume)
+        self.assertLess(saw_paused, resume)
+
     def test_auto_stays_off_on_the_gpu_and_until_the_web_helper_runs(self):
         self.assertEqual(self.assert_idle(self.helper(), software=False), [LIVE["DOWNLOAD_PAUSE_UNDO_JS"]])
         self.assertEqual(self.assert_idle(self.helper(), software=None), [LIVE["DOWNLOAD_PAUSE_UNDO_JS"]], "leftover pause is cleaned up while Auto is undecided")

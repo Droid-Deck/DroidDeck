@@ -637,7 +637,7 @@
     <string name="perf_client_ui">İstemci arayüzü</string>
     <string name="perf_steam_ui">Steam arayüzü</string>
     <string name="perf_steam_ui_lite">Daha hafif Steam arayüzü</string>
-    <string name="perf_steam_ui_lite_hint">Steam arayüzü yazılım tarafından birleştirildiğinde Big Picture yükünü azaltmak için bulanıklığı ve uzun dekoratif animasyonları devre dışı bırakır. Otomatik modda bu ayar yalnızca yazılımsal birleştirme doğrulandıktan sonra etkinleştirilir; arayüz GPU tarafından birleştirildiğinde devre dışı kalır. Steam başlatıldığında uygulanır.</string>
+    <string name="perf_steam_ui_lite_hint">Bulanıklığı ve uzun dekoratif animasyonları devre dışı bırakarak Big Picture yükünü azaltır.. Otomatik modda bu ayar yalnızca yazılımsal birleştirme doğrulandıktan sonra etkinleştirilir; arayüz GPU tarafından birleştirildiğinde devre dışı kalır. Steam başlatıldığında uygulanır.</string>
     <string name="perf_steam_download_pause">Kontrolleri kullanırken indirmeleri duraklat</string>
     <string name="perf_steam_download_pause_hint">Bir düğmeye bastığınızda Steam indirmeleri duraklar ve son basıştan 30 saniye sonra devam eder, böylece Big Picture akıcı kalır. İndirilenler sayfası açıkken olmaz. Otomatik, Steam GPU olmadan çizerken bunu yapar. Steam başlatıldığında uygulanır.</string>
     <string name="perf_glthread">İş parçacıklı GL</string>

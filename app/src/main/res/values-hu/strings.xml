@@ -637,7 +637,7 @@
     <string name="perf_client_ui">Kliens felhasználói felület</string>
     <string name="perf_steam_ui">Steam felület</string>
     <string name="perf_steam_ui_lite">Könnyebb Steam felület</string>
-    <string name="perf_steam_ui_lite_hint">Kikapcsolja a Steam elmosását és hosszú díszítő animációit, amikor a felületet szoftveresen állítja össze, így csökkenti a Big Picture terhelését. Automatikus módban ez a beállítás csak a szoftveres kompozitálás megerősítése után kapcsol be; GPU-s kompozitáláskor kikapcsolva marad. A Steam indításakor lép életbe.</string>
+    <string name="perf_steam_ui_lite_hint">Kikapcsolja a Steam elmosását és hosszú díszítő animációit, így csökkenti a Big Picture terhelését.. Automatikus módban ez a beállítás csak a szoftveres kompozitálás megerősítése után kapcsol be; GPU-s kompozitáláskor kikapcsolva marad. A Steam indításakor lép életbe.</string>
     <string name="perf_steam_download_pause">Letöltések szüneteltetése a vezérlők használata közben</string>
     <string name="perf_steam_download_pause_hint">A Steam letöltései gombnyomásra szünetelnek, és 30 másodperccel az utolsó nyomás után folytatódnak, így a Big Picture gördülékeny marad. Nem, amíg a Letöltések oldal nyitva van. Az Automatikus ezt teszi, ha a Steam GPU nélkül rajzol. A Steam indításakor lép életbe.</string>
     <string name="perf_glthread">Szálalt GL</string>

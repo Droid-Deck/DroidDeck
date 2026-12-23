@@ -590,6 +590,10 @@ DOWNLOAD_PAUSE_UNDO_JS = r"""
   try { flag = localStorage.getItem("droiddeckDownloadsPaused"); } catch (e) {}
   if (!flag) return "";
   if (typeof SteamClient?.Downloads?.EnableAllDownloads !== "function") return "unavailable";
+  if (window.__droiddeckDlPause) {
+    window.__droiddeckDlPause.ours = false;
+    window.__droiddeckDlPause.sawPaused = false;
+  }
   SteamClient.Downloads.EnableAllDownloads(true, "0");
   try { localStorage.removeItem("droiddeckDownloadsPaused"); } catch (e) {}
   return "resumed";
