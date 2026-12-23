@@ -32,7 +32,7 @@ class EffectsSourceResolutionTest(unittest.TestCase):
             'static int scene_fully_replaced(', 'static int upscale_after_generation(', 'static int effects_source_draw(',
             'static void effects_source_note(',
             'static void effects_overlay_draws(', 'static VkImage run_effects(',
-            'static void shm_draws_in_general(',
+            'static void shm_draws_in_general(', 'static void moved_add(', 'static void moved_submitted(',
             'static int render_impl(', 'static int pass_begin_impl(', 'static int pass_finish(', 'int vkp_pass_copy_generated(',
             'int vkp_pass_t2_size('))
         # The lines of effects_run that decide whether a chain runs. One that runs hands back its target, made at the
@@ -283,6 +283,7 @@ static int vkp_framegen_extra_images(void) { return 0; }
 static int swapchains_destroyed, lose_frame;
 static const struct vkp_draw *g_effects_draws;
 static int g_effects_draw_count;
+static struct vkp_image *g_moved;
 static const struct vkp_draw *effects_got_draws;
 static int effects_got_count;
 static void destroy_swapchain(void) { swapchains_destroyed++; }

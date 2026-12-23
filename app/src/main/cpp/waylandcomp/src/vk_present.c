@@ -57,6 +57,7 @@ struct vkp_image {
     void *map;
     VkDeviceSize offset, row_pitch;
     int in_general;
+    struct vkp_image *next_moved;    /* in g_moved */
     VkFormat fmt;
     int sampled;
     AHardwareBuffer *android_buffer;
@@ -2425,8 +2426,24 @@ int vkp_image_width(const struct vkp_image *img) { return img ? img->w : 0; }
 int vkp_image_height(const struct vkp_image *img) { return img ? img->h : 0; }
 int vkp_image_mapped(const struct vkp_image *img) { return img && img->map != NULL; }
 
+/* The shared-memory images the pass being recorded moves to GENERAL. They are there once its submission is accepted. */
+static struct vkp_image *g_moved;
+static void moved_add(struct vkp_image *img) {
+    img->next_moved = g_moved;
+    g_moved = img;
+}
+
+static void moved_submitted(void) {
+    for (; g_moved; g_moved = g_moved->next_moved) g_moved->in_general = 1;
+}
+static void moved_forget(const struct vkp_image *img) {
+    for (struct vkp_image **p = &g_moved; *p; p = &(*p)->next_moved)
+        if (*p == img) { *p = img->next_moved; return; }
+}
+
 void vkp_image_destroy(struct vkp_image *img) {
     if (!img) return;
+    moved_forget(img);
     vkp_queue_settle();
     if (g_dev_state == -3) return;
     if (g_dev) {
@@ -3787,10 +3804,11 @@ int vkp_blit_images(const struct vkp_blit *blits, int n) {
              .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
              .image = src->image, .subresourceRange = range, .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT};
         if (!src_external) {
-            acq.oldLayout = src->in_general ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_PREINITIALIZED;
+            int in_general = src->in_general;
+            for (int j = 0; j < i; j++) if (blits[j].src == src) in_general = 1;
+            acq.oldLayout = in_general ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_PREINITIALIZED;
             acq.newLayout = VK_IMAGE_LAYOUT_GENERAL;
             acq.srcAccessMask = VK_ACCESS_HOST_WRITE_BIT;
-            src->in_general = 1;
         }
         g_vk.CmdPipelineBarrier(g_cmd, VK_PIPELINE_STAGE_HOST_BIT | VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
                                 VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &acq);
@@ -3816,6 +3834,8 @@ int vkp_blit_images(const struct vkp_blit *blits, int n) {
         else LOGE("layer: blit submit failed (%d)", (int)qr);
         return -1;
     }
+    for (int i = 0; i < n; i++)
+        if (!foreign_image(blits[i].src)) blits[i].src->in_general = 1;
     VkResult fr = timed_wait(g_fence, 1000000000ULL);
     if (fr == VK_ERROR_DEVICE_LOST) { device_lost("layer blit"); return -1; }
     if (fr != VK_SUCCESS) { LOGE("layer: blit fence wait -> %s", vk_result_name(fr)); return -1; }
@@ -4053,6 +4073,7 @@ VkFence vkp_pass_queue(void) {
         refuse_queue();
         return VK_NULL_HANDLE;
     }
+    moved_submitted();
     g_cmds[0] = g_flight[k].in;
     g_flight[k].in = cmd;
     g_flights_in++;
@@ -4250,6 +4271,7 @@ int vkp_pass_begin_generate_t2(int scene_w, int scene_h, const struct vkp_draw *
     VkImageMemoryBarrier *bars = calloc((size_t)n + 1, sizeof(*bars));
     if (!bars) { g_vk.EndCommandBuffer(cmd); return -1; }
     int nb = 0;
+    g_moved = NULL;
     VkImage compose_dst = direct_detile ? linear_dst->image : g_scene.img;
     bars[nb++] = (VkImageMemoryBarrier){
         .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
@@ -4280,7 +4302,7 @@ int vkp_pass_begin_generate_t2(int scene_w, int scene_h, const struct vkp_draw *
                 .subresourceRange = range,
                 .srcAccessMask = VK_ACCESS_HOST_WRITE_BIT,
                 .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT};
-            im->in_general = 1;
+            moved_add(im);
         }
     }
     g_vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_HOST_BIT | VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT |
@@ -4461,6 +4483,7 @@ static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draw
     VkImageMemoryBarrier *bars = calloc((size_t)n + 1, sizeof(*bars));
     if (!bars) { g_vk.EndCommandBuffer(cmd); return -1; }
     int nb = 0;
+    g_moved = NULL;
     VkImage scene_img = deep ? g_fgscene.img : direct_qimg ? direct_qimg : (narrow || !hf ? g_scene.img : g_hdrscene.img);
     bars[nb++] = (VkImageMemoryBarrier){
         .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
@@ -4483,7 +4506,7 @@ static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draw
                 .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
                 .image = im->image, .subresourceRange = range,
                 .srcAccessMask = VK_ACCESS_HOST_WRITE_BIT, .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT};
-            im->in_general = 1;
+            moved_add(im);
         }
     }
     g_vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_HOST_BIT | VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT |
@@ -4654,6 +4677,7 @@ static int pass_finish(const VkImage *srcs, VkImageLayout src_layout, struct vkp
         else LOGE("layer: effects pass submit failed (%d)", (int)qr);
         return -1;
     }
+    moved_submitted();
     vkp_framegen_timing_submitted();
     zfg_commit_history_update();
     VkResult fr = timed_wait(g_fence, 1000000000ULL);

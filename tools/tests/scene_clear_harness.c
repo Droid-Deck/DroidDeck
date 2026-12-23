@@ -32,6 +32,7 @@ static uint32_t g_qfam;
 static int g_dev_state = 1;
 static const struct vkp_draw *g_effects_draws;
 static int g_effects_draw_count;
+static struct vkp_image *g_moved;
 static struct vkp_image inputs[3];
 static uint64_t trace;
 static int clears, blits, blends, frame_seed, ensure_fail, encode_fail, map_fail, blend_fail, effects_on;

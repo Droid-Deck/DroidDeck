@@ -47,6 +47,23 @@ struct vkp_image *test_image(uintptr_t image, int dmabuf) {
 }
 
 static struct vkp_draw shm_draw;
+struct vkp_draw *shm_frame(void) {
+    shm_draw = (struct vkp_draw){test_image(7, 0), 0, 0, 64, 64, 0, 0, 64, 64, 0};
+    shm_draw.img->blit_dst = 0;
+    return &shm_draw;
+}
+int shm_in_general(void) { return shm_draw.img->in_general; }
+int shm_blit(void) {
+    const struct vkp_blit blit = {.src = shm_draw.img, .dst = test_image(1100, 0), .wait_fd = -1, .src_fd = -1};
+    return vkp_blit_images(&blit, 1);
+}
+int shm_pass(int abort) {
+    int rw, rh;
+    struct vkp_image *dst = test_image(1100, 0);
+    if (vkp_pass_begin(64, 64, &shm_draw, 1, &rw, &rh) != 0 || shm_draw.img->in_general) return -2;
+    if (abort) { vkp_pass_abort(); return -1; }
+    return vkp_pass_copy_to(dst, -1);
+}
 void shm_split_begin(void) {
     const VkCommandBufferBeginInfo bi = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     shm_draw = (struct vkp_draw){.img = test_image(7, 0)};
@@ -1297,6 +1314,34 @@ static void split_frame(int how) {
     }
 }
 
+struct vkp_draw *shm_frame(void);
+int shm_in_general(void);
+int shm_pass(int abort);
+int shm_blit(void);
+/* A pass that is not submitted leaves its shared-memory images in the layout they had. */
+static void moved_images(void) {
+    shm_frame();
+    assert(shm_pass(1) == -1 && !shm_in_general());
+    fail_submit = 1;
+    assert(shm_pass(0) == -1 && !shm_in_general());
+    fail_submit = 0;
+    assert(shm_pass(0) == 0 && shm_in_general());
+
+    shm_frame();
+    fail_submit = 1;
+    assert(shm_blit() == -1 && !shm_in_general());
+    fail_submit = 0;
+    assert(shm_blit() == 0 && shm_in_general());
+
+    const struct vkp_draw *d = shm_frame();
+    fail_submit = 1;
+    sc_layer_present_generated(d, 1, NULL, 64, 64, 1, NULL);
+    assert(!shm_in_general());
+    fail_submit = 0;
+    sc_layer_present_generated(d, 1, NULL, 64, 64, 1, NULL);
+    assert(shm_in_general());
+}
+
 void shm_split_begin(void);
 int shm_split_send(int *in_general);
 /* A shared-memory image has its new layout once the first half ran, whatever becomes of the second. */
@@ -1565,6 +1610,7 @@ int main(int argc, char **argv) {
     else if (!strncmp(name, "refused-", 8)) refused(name + 8);
     else if (!strcmp(name, "scene-quarantine")) scene_quarantine();
     else if (!strcmp(name, "split-shm")) split_shm();
+    else if (!strcmp(name, "moved-images")) moved_images();
     else if (!strncmp(name, "split-", 6)) split_frame(name[6] - '0');
     else if (!strcmp(name, "begin-frame-quarantine")) begin_frame_quarantine(0);
     else if (!strcmp(name, "queued-begin-frame-quarantine")) begin_frame_quarantine(1);

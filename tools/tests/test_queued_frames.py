@@ -156,6 +156,9 @@ class QueuedFramesTest(unittest.TestCase):
                 self.check(f'split-{how}')
         self.check('split-shm')
 
+    def test_an_unsent_pass_leaves_shared_memory_images_in_their_layout(self):
+        self.check('moved-images')
+
     def test_invalid_queued_recording_is_not_submitted(self):
         self.check('recording-refused')
 
