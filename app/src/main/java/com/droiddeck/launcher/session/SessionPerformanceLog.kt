@@ -254,6 +254,7 @@ object SessionPerformanceLog {
             (generation == token.generation || executor == null)) {
             if (executor != null) stopLocked()
             if (active.isFile && active.delete() && active.extension == "csv") deletedCsvs++
+            if (!active.exists()) optOutMarker(active).delete()
             if (output == active) output = null
         }
 
@@ -276,9 +277,7 @@ object SessionPerformanceLog {
             }
             capturedPendingCsvs.forEach { add(File(directory, it)) }
         }
-        val capturedWorkingFiles = token.standaloneFiles.filter {
-            it.name.endsWith(".recording") || it.name.endsWith(".pending")
-        }
+        val capturedWorkingFiles = token.standaloneFiles.filterNot { it.name.endsWith(".opted-out") }
         candidates.filter { it.name.endsWith(".opted-out") }.forEach { marker ->
             val working = File(marker.parentFile, marker.name.removeSuffix(".opted-out"))
             if (working in capturedWorkingFiles && working.exists()) return@forEach
