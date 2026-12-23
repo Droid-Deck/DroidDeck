@@ -539,7 +539,7 @@ DOWNLOAD_PAUSE_JS = r"""
   if (typeof SteamClient?.Downloads?.EnableAllDownloads !== "function" ||
       typeof SteamClient?.Input?.RegisterForControllerInputMessages !== "function" || !overview()) return "unavailable";
   const IDLE = 30000, KEY = "droiddeckDownloadsPaused";
-  const self = { last: 0, ours: false, sawPaused: false, appid: 0, left: 0, note: "" };
+  const self = { last: 0, ours: false, sawPaused: false, stopped: false, appid: 0, left: 0, note: "" };
   const downloadsPage = () => [...(window.g_PopupManager?.GetPopups?.() || [])]
     .some(p => (p?.window?.location?.pathname || "").includes("/downloads"));
   const enable = on => {
@@ -565,6 +565,7 @@ DOWNLOAD_PAUSE_JS = r"""
   // Steam's own handler updates the store for the same message; the check runs after it.
   SteamClient.Downloads.RegisterForDownloadOverview?.(() => Promise.resolve().then(watch));
   SteamClient.Input.RegisterForControllerInputMessages(() => {
+    if (self.stopped) return;
     self.last = Date.now();
     const o = overview();
     if (!o || !o.update_appid || self.ours || o.update_appid === self.left || o.paused ||
@@ -593,6 +594,7 @@ DOWNLOAD_PAUSE_UNDO_JS = r"""
   if (window.__droiddeckDlPause) {
     window.__droiddeckDlPause.ours = false;
     window.__droiddeckDlPause.sawPaused = false;
+    window.__droiddeckDlPause.stopped = true;
   }
   SteamClient.Downloads.EnableAllDownloads(true, "0");
   try { localStorage.removeItem("droiddeckDownloadsPaused"); } catch (e) {}
