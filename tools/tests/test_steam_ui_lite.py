@@ -354,11 +354,12 @@ class HelperTest(unittest.TestCase):
 
     def test_undecided_auto_retries_pause_recovery(self):
         helper = self.helper()
-        helper.page = mock.Mock(evaluate=mock.Mock(return_value=""))
+        helper.page = mock.Mock(evaluate=mock.Mock(return_value="owned"))
         helper.software_ui = None
         with mock.patch.dict(helper.sync_download_pause.__globals__, {"say": mock.Mock(), "software_ui": mock.Mock(return_value=None)}):
             helper.sync_download_pause()
         self.assertFalse(helper.download_pause_undone)
+        self.assertEqual(helper.page.evaluate.call_count, 1)
         self.assertIn("const deferOwned = true;", helper.page.evaluate.call_args.args[0])
 
     def test_owned_pause_state_script_preserves_the_active_handler(self):
@@ -371,7 +372,7 @@ class HelperTest(unittest.TestCase):
 
     def test_install_retires_a_superseded_recovery_owner(self):
         r = self.download("superseded-recovery")
-        self.assertEqual(r["first"], "present")
+        self.assertEqual(r["state"], "present")
         self.assertTrue(r["hasActive"])
         self.assertFalse(r["hasRecovery"])
 
