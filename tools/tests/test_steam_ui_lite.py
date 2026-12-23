@@ -216,7 +216,7 @@ class ScriptTest(unittest.TestCase):
   const first = eval(require("fs").readFileSync(script, "utf8"));
   const second = eval(require("fs").readFileSync(script, "utf8"));
   console.log(JSON.stringify({ first, second, calls, flag: store.droiddeckDownloadsPaused ?? null }));
-  return;
+  process.exit(0);
 }
 """
         harness = harness.replace('if (scenario === "reactivate-existing") {', retry + 'if (scenario === "reactivate-existing") {')
