@@ -1281,7 +1281,7 @@ object ComponentsManager {
                         if (!valid) {
                             if (kind == "guardedTrial" && comp == "dxvk" &&
                                 SessionPrefs.componentMode(context, comp) != ComponentUpdates.AUTO &&
-                                active?.optString("file") == q.optString("targetFile") &&
+                                active != null && active.optString("file") == q.optString("targetFile") &&
                                 active.optString("protonVersion") == p.version) {
                                 val expectedFile = q.optString("trialExpectedFile")
                                 val expectedPackage = File(packagesDir(context), expectedFile)
