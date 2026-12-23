@@ -914,6 +914,7 @@ class SessionService : Service() {
                 .getOrDefault("")
         }.orEmpty()
         val exe = launchTrainerGame?.takeIf { it.isNotEmpty() } ?: added?.let { com.droiddeck.launcher.frontend.Trainers.gameExe(this, it) }.orEmpty()
+        sessionRoot.listFiles { file -> file.name.startsWith(TRAINERS_LIST) }?.forEach { it.delete() }
         val trainerList = File(sessionRoot, "trainers.json")
         if (trainers.isNotEmpty() && exe.isNotEmpty() && runCatching { trainerList.writeText(trainers) }.isSuccess) {
             guest.add("DD_TRAINERS=" + trainerList.path)
@@ -1782,7 +1783,9 @@ class SessionService : Service() {
         if (sharedStorage != null) {
             binds.add(sharedStorage.path + ":/root/Storage")
         } else {
-            for (folder in addedExeFolders) {
+            val trainerFolders = com.droiddeck.launcher.frontend.Trainers.folders(this)
+                .filter { folder -> addedExeFolders.none { folder.startsWith(it) } }
+            for (folder in addedExeFolders + trainerFolders) {
                 val guest = com.droiddeck.launcher.frontend.AddedGames.guestPath(this, folder) ?: continue
                 if (!guest.startsWith("/root/Storage/") || !folder.isDirectory) continue
                 File(LinuxRuntime.rootDir(this), guest.removePrefix("/")).mkdirs()
@@ -2313,10 +2316,12 @@ class SessionService : Service() {
             val trainerRequest = File(directory, TRAINERS_REQUEST)
             val trainerStaged = File(directory, TRAINERS_REQUEST + ".tmp")
             if (trainers != null && trainerGame != null) {
-                File(directory, "trainers.json").writeText(trainers)
-                trainerStaged.writeText("$trainerGame\n")
+                // Its own list: the guest may still have to read the one of the launch before.
+                val list = "$TRAINERS_LIST$gameId.json"
+                File(directory, list).writeText(trainers)
+                trainerStaged.writeText("$trainerGame\n$list\n")
                 check(trainerStaged.renameTo(trainerRequest)) { "could not publish trainer request" }
-            }
+            } else trainerRequest.delete()
             staged.writeText("$gameId\n")
             check(staged.renameTo(request)) { "could not publish Steam game request" }
         }.onFailure { Log.w(TAG, "could not queue Steam game $gameId", it) }.isSuccess
@@ -3458,6 +3463,7 @@ class SessionService : Service() {
         private const val DOWNLOAD_POLL_MS = 2_000L
         private const val STEAM_GAME_REQUEST = "steam-game"
         private const val TRAINERS_REQUEST = "trainers-game"
+        private const val TRAINERS_LIST = "trainers-for-"
         private const val GAME_URL_PREFIX = "steam://rungameid/"
         private const val GAME_START_TIMEOUT_MS = 20 * 60_000L
         private const val GAME_EXIT_GRACE_MS = 10_000L

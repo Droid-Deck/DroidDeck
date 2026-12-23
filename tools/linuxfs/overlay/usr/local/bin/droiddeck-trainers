@@ -24,8 +24,9 @@ WAIT_SECONDS = 900
 POLL = 0.5
 # A game counts as gone after this long without any of its programs.
 GONE = 10
-# In the environment of every trainer and, with that, of whatever a trainer starts.
-MARK = "DD_TRAINER_RUN"
+# In the environment of every trainer and, with that, of whatever a trainer starts. DroidDeck-Bionic keeps the
+# STEAM_COMPAT_ names and drops ones it does not know.
+MARK = "STEAM_COMPAT_DD_TRAINER"
 
 
 def say(message):

@@ -48,12 +48,14 @@ internal fun TasksPage(track: (String) -> Modifier) {
     var game by remember { mutableStateOf<AddedGames.Game?>(null) }
     var trainers by remember { mutableStateOf<List<Trainers.Trainer>>(emptyList()) }
     var paths by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var focused by remember { mutableStateOf(0L) }
     var trainerStatus by remember { mutableStateOf("") }
     var runOpen by remember { mutableStateOf(false) }
     var runError by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         var known: List<Any?>? = null
+        var retryAt = 0L
         while (true) {
             val running = SessionState.running
             val pid = SessionState.guestPid
@@ -63,13 +65,15 @@ internal fun TasksPage(track: (String) -> Modifier) {
             processes = if (running && roots.isNotEmpty()) withContext(Dispatchers.IO) {
                 runCatching { GuestProcesses.snapshot(*roots.toIntArray()) }.getOrDefault(emptyList())
             } else emptyList()
-            windows = if (running) withContext(Dispatchers.IO) {
-                runCatching { shownWindows(AgentGuest.focus(app)) }.getOrDefault(emptyList())
-            } else emptyList()
-            val playing = listOf(SessionState.mode, SessionState.gameId, SessionState.programArgs)
-            if (playing != known) {
-                game = withContext(Dispatchers.IO) { runCatching { currentGame(app) }.getOrNull() }
+            val focus = if (running) withContext(Dispatchers.IO) { runCatching { AgentGuest.focus(app) }.getOrNull() } else null
+            windows = shownWindows(focus)
+            focused = focus?.optLong("focusedApp") ?: 0
+            val playing = listOf(SessionState.mode, SessionState.gameId, SessionState.programArgs, focused)
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (playing != known || (game == null && now >= retryAt)) {
+                game = withContext(Dispatchers.IO) { runCatching { currentGame(app, focused) }.getOrNull() }
                 known = playing
+                retryAt = now + 5_000
             }
             val added = game
             trainers = added?.let { withContext(Dispatchers.IO) {
@@ -178,7 +182,7 @@ internal fun TasksPage(track: (String) -> Modifier) {
             runError = withContext(Dispatchers.IO) {
                 runCatching {
                     val attach = NoSteamLaunch.attach(SessionState.program, SessionState.programArgs)
-                        ?: currentGame(app)?.let { NoSteamLaunch.Attach(NoSteamLaunch.settingsId(it), it.guestDir) }
+                        ?: currentGame(app, focused)?.let { NoSteamLaunch.Attach(NoSteamLaunch.settingsId(it), it.guestDir) }
                     launchError(AgentGuest.launch(app, command, attach?.appId, attach?.dir))
                 }.getOrElse { it.message }
             }
@@ -186,8 +190,8 @@ internal fun TasksPage(track: (String) -> Modifier) {
     }
 }
 
-private fun currentGame(context: android.content.Context): AddedGames.Game? =
-    NoSteamLaunch.currentGame(context, SessionState.mode, SessionState.gameId, SessionState.programArgs)
+private fun currentGame(context: android.content.Context, focused: Long): AddedGames.Game? =
+    NoSteamLaunch.currentGame(context, SessionState.mode, SessionState.gameId, SessionState.programArgs, focused)
 
 /** What the guest said when it could not start the program. */
 internal fun launchError(answer: JSONObject): String? = if (answer.optBoolean("ok", true)) null else

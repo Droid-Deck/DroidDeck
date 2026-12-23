@@ -2447,12 +2447,14 @@ case $mode in
             esac
           fi
           if [ -f "$DD_LAUNCH_DIR/trainers-game" ]; then
-            trainer_game=$(cat "$DD_LAUNCH_DIR/trainers-game" 2>/dev/null)
+            trainer_game='' trainer_list=''
+            { IFS= read -r trainer_game; IFS= read -r trainer_list; } < "$DD_LAUNCH_DIR/trainers-game" || true
+            trainer_list="$DD_LAUNCH_DIR/${trainer_list##*/}"
             rm -f "$DD_LAUNCH_DIR/trainers-game"
-            if [ -n "$trainer_game" ] && [ -f "$DD_LAUNCH_DIR/trainers.json" ]; then
+            if [ -n "$trainer_game" ] && [ -f "$trainer_list" ]; then
               echo "== trainer: requested for $trainer_game in the running client"
               local trainers_list="${DD_TRAINERS:-}" trainers_target="${DD_TRAINER_GAME:-}"
-              DD_TRAINERS="$DD_LAUNCH_DIR/trainers.json" DD_TRAINER_GAME="$trainer_game" start_trainers
+              DD_TRAINERS="$trainer_list" DD_TRAINER_GAME="$trainer_game" start_trainers
               DD_TRAINERS="$trainers_list" DD_TRAINER_GAME="$trainers_target"
             fi
           fi

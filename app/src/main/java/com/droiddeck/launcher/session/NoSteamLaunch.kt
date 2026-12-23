@@ -105,11 +105,14 @@ object NoSteamLaunch {
         return AddedGames.scan(context).firstOrNull { settingsId(it) == id }
     }
 
-    /** The added game the session is playing, with or without the Steam client. */
-    fun currentGame(context: Context, mode: String, gameId: String?, args: List<String>): AddedGames.Game? {
+    /** The added game the session is playing. With the Steam client, the one in front comes before the one the app
+     *  asked for: Steam's own library can start games too. */
+    fun currentGame(context: Context, mode: String, gameId: String?, args: List<String>, focused: Long = 0): AddedGames.Game? {
         if (mode != SessionService.MODE_STEAM) return addedGame(context, args)
-        val id = gameId?.takeIf { it.isNotEmpty() } ?: return null
-        return AddedGames.scan(context).firstOrNull { java.lang.Long.toUnsignedString(it.gameId) == id }
+        if (gameId.isNullOrEmpty() && focused <= 0) return null
+        val games = AddedGames.scan(context)
+        return games.firstOrNull { focused > 0 && settingsId(it) == focused }
+            ?: games.firstOrNull { java.lang.Long.toUnsignedString(it.gameId) == gameId }
     }
 
     class Attach(val appId: Long, val dir: String?)

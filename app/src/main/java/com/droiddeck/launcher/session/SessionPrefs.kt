@@ -1902,6 +1902,9 @@ object SessionPrefs {
     fun addedGameTrainers(context: Context, folderPath: String): String =
         prefs(context).getString("addedTrainers:$folderPath", "") ?: ""
 
+    fun allAddedGameTrainers(context: Context): List<String> =
+        prefs(context).all.mapNotNull { (key, value) -> (value as? String)?.takeIf { key.startsWith("addedTrainers:") } }
+
     fun setAddedGameTrainers(context: Context, folderPath: String, json: String) {
         prefs(context).edit().putString("addedTrainers:$folderPath", json).apply()
     }

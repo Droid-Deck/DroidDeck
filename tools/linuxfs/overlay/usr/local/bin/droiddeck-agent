@@ -1429,6 +1429,8 @@ def run_launch(req):
         runner = "/usr/local/bin/droiddeck-proton-run"
         if not os.access(runner, os.X_OK):
             raise AgentError("UNAVAILABLE", "this runtime cannot start Windows programs")
+        if not os.path.isfile(os.path.join(start or os.getcwd(), words[0])):
+            raise AgentError("NOT_FOUND", "%s was not found" % words[0])
         argv = [runner]
         if app:
             argv += ["--attach", app]

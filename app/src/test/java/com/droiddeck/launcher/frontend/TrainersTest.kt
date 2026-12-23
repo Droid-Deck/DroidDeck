@@ -115,5 +115,13 @@ class TrainersTest {
         val id = java.lang.Long.toUnsignedString(game.gameId)
         assertEquals(game.folder.path, com.droiddeck.launcher.session.NoSteamLaunch.currentGame(app, "steam", id, emptyList())?.folder?.path)
         assertEquals(null, com.droiddeck.launcher.session.NoSteamLaunch.currentGame(app, "steam", "620", emptyList()))
+        val shortcut = com.droiddeck.launcher.session.NoSteamLaunch.settingsId(game)
+        assertEquals(game.folder.path,
+            com.droiddeck.launcher.session.NoSteamLaunch.currentGame(app, "steam", null, emptyList(), shortcut)?.folder?.path)
+    }
+
+    @Test fun onlyTheFoldersOfEnabledTrainersAreNeeded() {
+        Trainers.save(app, "/a/Game", listOf(Trainers.Trainer("/t/One.exe"), Trainers.Trainer("/t/Two.exe"), Trainers.Trainer("/u/Off.exe", enabled = false)))
+        assertEquals(listOf("/t"), Trainers.folders(app).map { it.path })
     }
 }

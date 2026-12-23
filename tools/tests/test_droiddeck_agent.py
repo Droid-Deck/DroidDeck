@@ -1306,6 +1306,12 @@ class RunProgramTest(unittest.TestCase):
             self.assertEqual(agent.resolve_exe(["/full/path/x.exe"], None, "123"), ["/full/path/x.exe"])
             self.assertEqual(agent.resolve_exe(["taskmgr.exe"], None, None), ["taskmgr.exe"])
 
+    def test_a_windows_program_that_is_not_there_is_refused(self):
+        with patch.object(agent.os, "access", return_value=True), patch.object(agent.subprocess, "Popen") as started:
+            with self.assertRaises(agent.AgentError):
+                agent.run_launch({"command": "/does/not/exist.exe"})
+            started.assert_not_called()
+
     def test_the_library_the_game_is_installed_in_comes_first(self):
         with tempfile.TemporaryDirectory() as steam, tempfile.TemporaryDirectory() as library:
             for root in (steam, library):

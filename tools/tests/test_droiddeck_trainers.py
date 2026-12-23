@@ -69,6 +69,13 @@ class GameTest(unittest.TestCase):
             self.assertFalse(game.lasts(0.2))
 
 
+class MarkTest(unittest.TestCase):
+    def test_droiddeck_bionic_keeps_the_mark(self):
+        launch = (Path(__file__).resolve().parents[1] / "bionic-runtime/tool/launch.sh").read_text()
+        self.assertTrue(G["MARK"].startswith("STEAM_COMPAT_"))
+        self.assertIn("|STEAM_COMPAT_*)", launch)
+
+
 class StartTest(unittest.TestCase):
     def start(self, children, entry, *more):
         calls = []

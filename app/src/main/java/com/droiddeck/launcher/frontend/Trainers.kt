@@ -18,8 +18,13 @@ object Trainers {
 
     class Entry(val exe: String, val args: String, val delay: Int, val appId: Long, val dir: String)
 
-    fun load(context: Context, folder: String): List<Trainer> {
-        val raw = SessionPrefs.addedGameTrainers(context, folder)
+    fun load(context: Context, folder: String): List<Trainer> = parse(SessionPrefs.addedGameTrainers(context, folder))
+
+    /** The folders of every game's enabled trainers. */
+    fun folders(context: Context): List<File> = SessionPrefs.allAddedGameTrainers(context).flatMap(::parse)
+        .filter { it.enabled }.mapNotNull { File(it.exe).parentFile }.distinctBy { it.path }
+
+    private fun parse(raw: String): List<Trainer> {
         if (raw.isEmpty()) return emptyList()
         return runCatching {
             val array = JSONArray(raw)
