@@ -561,6 +561,26 @@ class ComponentUpdatesTest {
         assertEquals("original", on.installed())
     }
 
+    @Test fun launchesThatFailWhileAutoTakesOverStillRollTheBuildBack() {
+        val dir = "DroidDeck-Proton-11-12.8"
+        val on = Vkd3dProtons(dir)
+        val updates = File(on.context.filesDir, "components/updates.json")
+        updates.writeText(JSONObject(updates.readText()).apply {
+            getJSONObject("lines").getJSONObject("vkd3d").put("booted", JSONObject().put("440", ComponentUpdates.ORIGINAL)).put("since", "0")
+        }.toString())
+        on.manual()
+        ComponentUpdater.startAuto(on.context, "vkd3d")
+        val tool = "/root/.local/share/Steam/compatibilitytools.d/$dir/proton"
+        File(ComponentsManager.steamLogs(on.context).apply { mkdirs() }, "console_log.txt").writeText((1..2).joinToString("") { i ->
+            "[2026-12-01 09:0$i:00] Game process added : AppID 440 \"$tool\"\n[2026-12-01 09:0$i:04] Game process removed: AppID 440 \"$tool\"\n"
+        })
+        ComponentUpdater.ensure(on.context, false)
+        assertEquals(on.auto, on.installed())
+        assertTrue(ComponentUpdater.retry(on.context, "vkd3d"))
+        ComponentUpdater.ensure(on.context, false)
+        assertEquals("original", on.installed())
+    }
+
     @Test fun theOriginalChosenRightAfterChoosingManualWinsOverTheSavedPick() {
         val on = Vkd3dProtons("DroidDeck-Proton-11-12.8")
         for (inUse in listOf(false, true)) {

@@ -550,6 +550,7 @@ object ComponentUpdater {
     }
 
     private fun judge(context: Context, state: JSONObject, protons: List<ComponentsManager.Proton>, notes: MutableList<String>) {
+        if (synchronized(switching) { switching.isNotEmpty() }) return
         val mark = state.optString("logMark")
         val runs = ComponentUpdates.launches(logLines(context), mark)
         if (runs.isEmpty()) return
