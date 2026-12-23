@@ -54,20 +54,87 @@ internal object PortPartial {
         } else cleared
     }
 
-    // Expands relative paths written beneath [root] to each written path and its ancestor folders under [root].
-    fun repairedPaths(root: File, relPaths: Iterable<String>): Set<File> {
+    // Paths beneath [root] that this write completely repaired: every written regular file, plus any
+    // directory strictly below [root] whose entire on-disk subtree (no symlinks, no leftover untouched
+    // files or empty folders) is covered by [relPaths]. When [marks] is given, only marked directories
+    // are inspected on disk.
+    fun repairedPaths(root: File, relPaths: Iterable<String>, marks: Set<String>? = null): Set<File> {
         val base = root.absoluteFile
-        val out = HashSet<File>()
+        val written = HashSet<File>()
+        val candidates = HashSet<File>()
         for (raw in relPaths) {
             val parts = raw.replace('\\', '/').split('/').filter { it.isNotEmpty() && it != "." }
             if (parts.isEmpty() || parts.any { it == ".." }) continue
             var cur = base
-            for (part in parts) {
-                cur = File(cur, part)
-                out += cur
+            for (i in parts.indices) {
+                cur = File(cur, parts[i])
+                if (i == parts.lastIndex) written += cur
+                candidates += cur
             }
         }
+        val markedDirs = marks?.mapNotNullTo(HashSet()) { mark ->
+            val target = readyPath(mark) ?: File(mark)
+            target.takeIf { it != base && beneath(it, base) }
+        }
+        val out = HashSet<File>()
+        for (file in written) {
+            if (!java.nio.file.Files.isSymbolicLink(file.toPath()) && !file.isDirectory) out += file
+        }
+        for (dir in candidates) {
+            if (markedDirs != null && dir !in markedDirs) continue
+            if (isSubtreeCovered(dir, written)) out += dir
+        }
         return out
+    }
+
+    private fun isSubtreeCovered(dir: File, written: Set<File>): Boolean {
+        if (!dir.isDirectory || java.nio.file.Files.isSymbolicLink(dir.toPath())) return false
+        var covered = true
+        var sawCoveredEntry = dir in written
+        try {
+            java.nio.file.Files.walkFileTree(dir.toPath(), object : java.nio.file.SimpleFileVisitor<java.nio.file.Path>() {
+                override fun preVisitDirectory(p: java.nio.file.Path, attrs: java.nio.file.attribute.BasicFileAttributes): java.nio.file.FileVisitResult {
+                    if (attrs.isSymbolicLink) {
+                        covered = false
+                        return java.nio.file.FileVisitResult.TERMINATE
+                    }
+                    val f = p.toFile().absoluteFile
+                    if (f != dir) {
+                        val children = f.list()
+                        if (children == null) {
+                            covered = false
+                            return java.nio.file.FileVisitResult.TERMINATE
+                        }
+                        if (children.isEmpty()) {
+                            if (f !in written) {
+                                covered = false
+                                return java.nio.file.FileVisitResult.TERMINATE
+                            }
+                            sawCoveredEntry = true
+                        }
+                    }
+                    return java.nio.file.FileVisitResult.CONTINUE
+                }
+
+                override fun visitFile(p: java.nio.file.Path, attrs: java.nio.file.attribute.BasicFileAttributes): java.nio.file.FileVisitResult {
+                    val f = p.toFile().absoluteFile
+                    if (attrs.isSymbolicLink || !attrs.isRegularFile || f !in written) {
+                        covered = false
+                        return java.nio.file.FileVisitResult.TERMINATE
+                    }
+                    sawCoveredEntry = true
+                    return java.nio.file.FileVisitResult.CONTINUE
+                }
+
+                override fun visitFileFailed(p: java.nio.file.Path, exc: java.io.IOException): java.nio.file.FileVisitResult {
+                    covered = false
+                    return java.nio.file.FileVisitResult.TERMINATE
+                }
+            })
+        } catch (_: Exception) {
+            return false
+        }
+        return covered && sawCoveredEntry
     }
 
     fun prune(paths: Set<String>, keep: (File) -> Boolean): Set<String> {

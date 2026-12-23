@@ -93,6 +93,24 @@ object PortsState {
         main.post { if (version > partialShown) { partialShown = version; partial = next } }
     }
 
+    private fun currentPartial(app: Context): Set<String> = synchronized(partialLock) {
+        pendingEdits.applyTo(readPartial(app))
+    }
+
+    internal fun ensureCompleteSource(app: Context, plan: PortData.Plan, keepExistingZip: Boolean) {
+        val current = currentPartial(app)
+        if (keepExistingZip) {
+            if (PortPartial.isTreePartial(current, plan.source.path)) {
+                throw Refused(app.getString(R.string.ports_zip_source_incomplete))
+            }
+            return
+        }
+        val roots = plan.only.ifEmpty { listOf(plan.source) }
+        if (roots.any { PortPartial.isTreePartial(current, it.path) }) {
+            throw Refused(app.getString(R.string.ports_source_incomplete))
+        }
+    }
+
     internal fun markPartial(app: Context, path: String) = editPartial(app, required = true) { PortPartial.begin(it, path) }
 
     internal fun loadPartial(app: Context, prune: Boolean) =
@@ -475,16 +493,14 @@ object PortsState {
                             if (!DownloadQueue.stopForRemoval(app, o.key)) throw Refused(app.getString(R.string.ports_move_store_busy, o.title))
                             reserve(o.key)
                         }
-                        if (keepExistingZip && synchronized(partialLock) {
-                                PortPartial.isTreePartial(pendingEdits.applyTo(readPartial(app)), source.path)
-                            }) throw Refused(app.getString(R.string.ports_zip_source_incomplete))
                         val record = File(app.filesDir, "ports/copies/%08x.json".format(target.absolutePath.hashCode()))
                         val plan = PortData.plan(port, need, source, target, shape, named, record, move, origin?.keep.orEmpty())
+                        ensureCompleteSource(app, plan, keepExistingZip)
                         if (plan.shape == PortData.Shape.FOLDER && plan.only.isEmpty()) clearRecord = record
                         val copied = PortData.copy(plan, { stop.get() || handle.isCancelled },
                             starting = { if (plan.result == plan.target) markPartial(app, plan.target.path) },
                             keepExistingZip = keepExistingZip,
-                            onRepaired = { paths -> repaired = PortPartial.repairedPaths(target, paths) }) { p ->
+                            onRepaired = { paths -> repaired = PortPartial.repairedPaths(target, paths, currentPartial(app)) }) { p ->
                             handle.progress(p.done, p.total, p.file)
                         }
                         if (shape == PortData.Shape.FOLDER && copied.isDirectory) {
@@ -589,7 +605,7 @@ object PortsState {
                     finish(portId, e.message ?: e.toString(), app)
                     throw e
                 } ?: run { finish(portId, null, app); return null }
-                markDelivered(app, key, out, PortPartial.repairedPaths(target, written()))
+                markDelivered(app, key, out, PortPartial.repairedPaths(target, written(), currentPartial(app)))
                 finish(portId, null, app)
                 return out
             }

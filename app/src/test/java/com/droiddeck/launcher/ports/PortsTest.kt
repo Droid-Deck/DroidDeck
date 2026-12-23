@@ -198,6 +198,119 @@ class PortsTest {
         assertTrue(PortsState.deliveredAny("retried-move-empty", listOf(need), apk))
     }
 
+    @Test fun moveRepairJournalRejectsModifiedOutputsAndSurvivesMidBatchStop() {
+        val app = RuntimeEnvironment.getApplication()
+        val looper = shadowOf(android.os.Looper.getMainLooper())
+        val port = ports().first()
+        val need = PortCatalog.DataNeed("folder", "Steam", "", PortCatalog.Delivery.IN_APP_PICKER,
+            null, null, false, names = listOf("GameData"), wholeFolder = true)
+
+        // Overwriting a previously moved output between attempts invalidates its saved repair coverage.
+        val source = tmp.newFolder("mod-src")
+        source.resolve("A").mkdirs()
+        source.resolve("A/a.bin").writeText("orig-a")
+        source.resolve("B").mkdirs()
+        source.resolve("B/b.bin").writeText("orig-b")
+        val target = tmp.newFolder("mod-target")
+        val dirA = target.resolve("A").apply { mkdirs() }
+        val dirB = target.resolve("B").apply { mkdirs() }
+        PortsState.markPartial(app, dirA.path)
+        PortsState.markPartial(app, dirB.path)
+        val record = File(tmp.root, "mod-record.json")
+        var stop = false
+        assertThrows(InterruptedException::class.java) {
+            PortData.copy(PortData.plan(port, need, source, target, PortData.Shape.FOLDER, record = record, move = true),
+                { stop }) { stop = true }
+        }
+        assertFalse(source.resolve("A/a.bin").exists())
+        // Another interrupted write replaces target/A/a.bin before the retry runs.
+        target.resolve("A/a.bin").writeText("overwritten-incomplete")
+        PortsState.markPartial(app, dirA.path)
+        var repaired = emptySet<String>()
+        PortData.copy(
+            PortData.plan(port, need, source, target, PortData.Shape.FOLDER, record = record, move = true),
+            onRepaired = { repaired = it },
+        )
+        assertEquals(setOf("B/b.bin"), repaired)
+        PortsState.markDelivered(app, PortsState.deliveryKey("mod-move", need), target.path, PortPartial.repairedPaths(target, repaired))
+        PortData.clearRepaired(record)
+        looper.idle()
+        assertTrue(PortsState.isPartial(dirA.path))
+        assertFalse(PortsState.isPartial(dirB.path))
+
+        // Each renamed file is flushed to the journal before finally runs, surviving abrupt stops before 50 files.
+        val crashSource = tmp.newFolder("crash-src")
+        crashSource.resolve("X").mkdirs()
+        crashSource.resolve("X/x.bin").writeText("x")
+        crashSource.resolve("Y").mkdirs()
+        crashSource.resolve("Y/y.bin").writeText("y")
+        crashSource.resolve("Z").mkdirs()
+        crashSource.resolve("Z/z.bin").writeText("z")
+        val crashTarget = tmp.newFolder("crash-target")
+        val crashRecord = File(tmp.root, "crash-record.json")
+        val snapshotJournal = File(tmp.root, "crash-snapshot.json")
+        var moves = 0
+        assertThrows(InterruptedException::class.java) {
+            PortData.copy(
+                PortData.plan(port, need, crashSource, crashTarget, PortData.Shape.FOLDER, record = crashRecord, move = true),
+                { moves >= 2 },
+            ) {
+                moves++
+                if (moves == 2) {
+                    // Snapshot the live journal before finally runs (simulating process death after 2 renames).
+                    PortData.repairedFile(crashRecord)!!.copyTo(PortData.repairedFile(snapshotJournal)!!, overwrite = true)
+                }
+            }
+        }
+        var recovered = emptySet<String>()
+        PortData.copy(
+            PortData.plan(port, need, crashSource, crashTarget, PortData.Shape.FOLDER, record = snapshotJournal, move = true),
+            onRepaired = { recovered = it },
+        )
+        assertEquals(setOf("X/x.bin", "Y/y.bin", "Z/z.bin"), recovered)
+    }
+
+    @Test fun partialAncestorFolderStaysPartialWhenUncoveredFilesRemainAndPartialSourcesAreRefused() {
+        val app = RuntimeEnvironment.getApplication()
+        val looper = shadowOf(android.os.Looper.getMainLooper())
+        val port = ports().first()
+        val need = PortCatalog.DataNeed("folder", "Steam", "", PortCatalog.Delivery.IN_APP_PICKER,
+            null, null, false, names = listOf("GameData"), wholeFolder = true)
+        val target = tmp.newFolder("ancestor-target")
+        val gameData = target.resolve("GameData").apply { mkdirs() }
+        gameData.resolve("a.bin").writeText("a")
+        gameData.resolve("b.bin").writeText("leftover-incomplete")
+        PortsState.markPartial(app, gameData.path)
+        looper.idle()
+
+        // Writing only a.bin leaves leftover b.bin uncovered, so GameData must keep its partial mark.
+        val partialRepair = PortPartial.repairedPaths(target, listOf("GameData/a.bin"), PortsState.partial)
+        assertFalse(gameData.absoluteFile in partialRepair)
+        PortsState.markDelivered(app, PortsState.deliveryKey("ancestor-port", need), target.path, partialRepair)
+        looper.idle()
+        assertTrue(PortsState.isPartial(gameData.path))
+
+        // Writing every file inside GameData clears its partial mark.
+        val fullRepair = PortPartial.repairedPaths(target, listOf("GameData/a.bin", "GameData/b.bin"), PortsState.partial)
+        assertTrue(gameData.absoluteFile in fullRepair)
+        PortsState.markDelivered(app, PortsState.deliveryKey("ancestor-port", need), target.path, fullRepair)
+        looper.idle()
+        assertFalse(PortsState.isPartial(gameData.path))
+
+        // Any folder copy or move whose source (or a descendant) carries a partial mark is refused before copying.
+        val src = tmp.newFolder("incomplete-src")
+        val sub = src.resolve("GameData/sub").apply { mkdirs() }
+        sub.resolve("a.bin").writeText("partial")
+        val dst = tmp.newFolder("incomplete-dst")
+        val plan = PortData.plan(port, need, src, dst, PortData.Shape.FOLDER)
+        PortsState.markPartial(app, sub.path)
+        looper.idle()
+        assertThrows(Exception::class.java) { PortsState.ensureCompleteSource(app, plan, keepExistingZip = false) }
+        PortsState.markDelivered(app, PortsState.deliveryKey("src-done", null), sub.path)
+        looper.idle()
+        PortsState.ensureCompleteSource(app, plan, keepExistingZip = false)
+    }
+
     @Test fun storeExportClearsOnlyWrittenPathsAndPreservesUntouchedNestedDeliveries() {
         val app = RuntimeEnvironment.getApplication()
         val looper = shadowOf(android.os.Looper.getMainLooper())
