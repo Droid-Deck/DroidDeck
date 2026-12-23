@@ -239,7 +239,7 @@ object SessionPerformanceLog {
     fun clearStandalone(context: Context, token: ClearToken = clearToken()): Int = synchronized(lock) {
         val directory = File(SessionFiles.logDirectory(context), BENCHMARKS_DIR)
         val active = output
-        val sameRecording = active != null && active == token.output
+        val sameRecording = generation == token.generation && active != null && active == token.output
         var deletedActiveCsv = 0
         if (sameRecording && active != null) {
             stopLocked()

@@ -189,7 +189,8 @@ class AppFilesProvider : DocumentsProvider() {
     private fun realName(f: File): String? = runCatching { f.canonicalFile.name }.getOrNull()
 
     private fun isPrivate(f: File): Boolean {
-        if (f.name == SessionPerformanceLog.FILE || realName(f) == SessionPerformanceLog.FILE) return true
+        if (f.name == SessionPerformanceLog.FILE || realName(f) == SessionPerformanceLog.FILE ||
+            f.name.endsWith(".opted-out") || realName(f)?.endsWith(".opted-out") == true) return true
         val real = runCatching { f.canonicalPath }.getOrNull() ?: return true
         val paths = listOf(f.absoluteFile.normalize().path, real)
         return privatePaths.any { p -> paths.any { it == p || it.startsWith("$p/") } }
