@@ -50,11 +50,19 @@ if (scenario === "reactivate-existing") {
 if (scenario === "undo-existing") {
   const first = eval(require("fs").readFileSync(prior, "utf8"));
   press(); await update();
-  store.droiddeckDownloadsPaused = "1";
   const undone = eval(require("fs").readFileSync(script, "utf8"));
-  paused = false; rate = 3000000; reported = false;
+  now += 40000;
+  const recovered = tick();
   press(); await update();
-  console.log(JSON.stringify({ first, undone, calls, left: window.__droiddeckDlPause.left, stopped: window.__droiddeckDlPause.stopped, flag: store.droiddeckDownloadsPaused ?? null }));
+  console.log(JSON.stringify({ first, undone, recovered, calls, left: window.__droiddeckDlPause.left, stopped: window.__droiddeckDlPause.stopped, flag: store.droiddeckDownloadsPaused ?? null }));
+  return;
+}
+if (scenario === "undo-unowned") {
+  const first = eval(require("fs").readFileSync(prior, "utf8"));
+  press(); await update();
+  paused = false; rate = 3000000; await update();
+  const undone = eval(require("fs").readFileSync(script, "utf8"));
+  console.log(JSON.stringify({ first, undone, calls, stopped: window.__droiddeckDlPause.stopped, flag: store.droiddeckDownloadsPaused ?? null }));
   return;
 }
 const first = eval(require("fs").readFileSync(script, "utf8"));
@@ -207,9 +215,9 @@ class ScriptTest(unittest.TestCase):
         r = self.node(DOWNLOAD_HARNESS, script, "none", "1")
         self.assertEqual(r["first"], "deferred")
         self.assertEqual(r["calls"], [])
-        self.assertIsNone(r["flag"])
+        self.assertEqual(r["flag"], "1")
 
-    def test_pause_undo_stops_the_existing_handler_from_pausing_again(self):
+    def test_pause_undo_stops_and_recovers_the_existing_handler(self):
         with tempfile.TemporaryDirectory() as tmp:
             undo = Path(tmp, "undo.js")
             pause = Path(tmp, "pause.js")
@@ -217,9 +225,23 @@ class ScriptTest(unittest.TestCase):
             pause.write_text(LIVE["DOWNLOAD_PAUSE_JS"])
             r = self.node(DOWNLOAD_HARNESS, undo.read_text(), "undo-existing", "", str(pause))
         self.assertEqual(r["first"], "installed")
-        self.assertEqual(r["undone"], "resumed")
+        self.assertEqual(r["undone"], "owned")
+        self.assertEqual(r["recovered"], "resumed")
         self.assertEqual(r["calls"], ["pause:0", "resume:0"])
-        self.assertEqual(r["left"], 0, "the stale handler must not claim the resumed app")
+        self.assertEqual(r["left"], 0, "the stopped handler must not claim the resumed app")
+        self.assertTrue(r["stopped"])
+        self.assertIsNone(r["flag"])
+
+    def test_pause_undo_stops_an_unowned_handler_without_resuming(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            undo = Path(tmp, "undo.js")
+            pause = Path(tmp, "pause.js")
+            undo.write_text(LIVE["DOWNLOAD_PAUSE_UNDO_JS"])
+            pause.write_text(LIVE["DOWNLOAD_PAUSE_JS"])
+            r = self.node(DOWNLOAD_HARNESS, undo.read_text(), "undo-unowned", "", str(pause))
+        self.assertEqual(r["first"], "installed")
+        self.assertEqual(r["undone"], "")
+        self.assertEqual(r["calls"], ["pause:0"])
         self.assertTrue(r["stopped"])
         self.assertIsNone(r["flag"])
 
