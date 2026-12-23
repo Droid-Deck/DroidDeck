@@ -358,7 +358,12 @@ class ComponentUpdatesTest {
 
         fun pick(file: String, dir: String = dirs.first()) {
             store(file)
-            ComponentsManager.swap(context, id(dir), file)
+            ComponentsManager.chooseByHand(context, id(dir), "vkd3d") { ComponentsManager.swap(context, id(dir), file) }
+        }
+
+        fun pickOriginal(dir: String = dirs.first()) {
+            val proton = ComponentsManager.protons(context).first { it.dir.name == dir }
+            ComponentsManager.chooseByHand(context, proton.id, "vkd3d") { ComponentsManager.restore(context, proton.id, "vkd3d", ComponentsManager.safeName(proton.version)) }
         }
     }
 
@@ -383,7 +388,7 @@ class ComponentUpdatesTest {
         val dir = "DroidDeck-Proton-11-12.8"
         val on = Vkd3dProtons(dir)
         on.manual()
-        ComponentsManager.restore(on.context, on.id(dir), "vkd3d", ComponentsManager.safeName(ComponentsManager.protons(on.context).single().version))
+        on.pickOriginal()
         assertEquals("original", on.installed())
         on.auto()
         assertEquals(on.auto, on.installed())
@@ -475,7 +480,8 @@ class ComponentUpdatesTest {
         on.manual()
         whileInUse { on.pick(on.older) }
         SessionPrefs.setComponentMode(on.context, "vkd3d", ComponentUpdates.AUTO)
-        whilePicksCannotBeSaved(on.context) { ComponentUpdater.retry(on.context, "vkd3d") }
+        assertFalse(whilePicksCannotBeSaved(on.context) { ComponentUpdater.retry(on.context, "vkd3d") })
+        assertEquals(ComponentUpdates.MANUAL, SessionPrefs.componentMode(on.context, "vkd3d"))
         assertEquals(on.older, ComponentsManager.queuedChoices(on.context).values.single().getValue("vkd3d").file)
         whileInUse { on.auto() }
         ComponentsManager.applyQueued(on.context)
@@ -499,16 +505,57 @@ class ComponentUpdatesTest {
         assertEquals(newer, on.installed())
     }
 
+    @Test fun autosBuildChosenByHandRightAfterChoosingManualIsAPickToo() {
+        val on = Vkd3dProtons("DroidDeck-Proton-11-12.8")
+        on.manual()
+        on.pick(on.older)
+        on.auto()
+        SessionPrefs.setComponentMode(on.context, "vkd3d", ComponentUpdates.MANUAL)
+        on.pick(on.auto)
+        ComponentUpdater.returnPicks(on.context, "vkd3d")
+        assertEquals(on.auto, on.installed())
+        repeat(2) {
+            on.auto()
+            val picks = JSONObject(File(on.context.filesDir, "components/updates.json").readText()).getJSONObject("picks").getJSONObject("vkd3d")
+            assertEquals(on.auto, picks.getString(on.id("DroidDeck-Proton-11-12.8")))
+            on.manual()
+            assertEquals(on.auto, on.installed())
+        }
+    }
+
+    @Test fun aBuildPutInByAutoIsNoLongerAHandPick() {
+        val on = Vkd3dProtons("DroidDeck-Proton-11-12.8")
+        val id = on.id("DroidDeck-Proton-11-12.8")
+        on.manual()
+        on.pick(on.older)
+        assertTrue(ComponentsManager.chosenByHand(on.context, id, "vkd3d"))
+        ComponentsManager.swap(on.context, id, on.auto, auto = true)
+        assertFalse(ComponentsManager.chosenByHand(on.context, id, "vkd3d"))
+        on.pickOriginal()
+        assertTrue(ComponentsManager.chosenByHand(on.context, id, "vkd3d"))
+        ComponentsManager.undoAutoChoice(on.context, id, "vkd3d")
+        assertTrue(ComponentsManager.chosenByHand(on.context, id, "vkd3d"))
+    }
+
+    @Test fun theOriginalStaysWhenAutoCannotRememberIt() {
+        val on = Vkd3dProtons("DroidDeck-Proton-11-12.8")
+        on.manual()
+        on.pickOriginal()
+        SessionPrefs.setComponentMode(on.context, "vkd3d", ComponentUpdates.AUTO)
+        assertFalse(whilePicksCannotBeSaved(on.context) { ComponentUpdater.retry(on.context, "vkd3d") })
+        ComponentUpdater.ensure(on.context, false)
+        assertEquals("original", on.installed())
+    }
+
     @Test fun theOriginalChosenRightAfterChoosingManualWinsOverTheSavedPick() {
         val on = Vkd3dProtons("DroidDeck-Proton-11-12.8")
-        fun original() = ComponentsManager.protons(on.context).single().let { ComponentsManager.restore(on.context, it.id, "vkd3d", ComponentsManager.safeName(it.version)) }
         for (inUse in listOf(false, true)) {
             on.manual()
             on.pick(on.older)
             on.auto()
             assertEquals(on.auto, on.installed())
             SessionPrefs.setComponentMode(on.context, "vkd3d", ComponentUpdates.MANUAL)
-            val choose = { original(); ComponentUpdater.returnPicks(on.context, "vkd3d") }
+            val choose = { on.pickOriginal(); ComponentUpdater.returnPicks(on.context, "vkd3d") }
             if (inUse) whileInUse(choose) else choose()
             ComponentsManager.applyQueued(on.context)
             assertEquals("original", on.installed())
@@ -522,8 +569,8 @@ class ComponentUpdatesTest {
         on.manual()
         on.pick(on.older, old)
         val target = ComponentsManager.protons(on.context).first { it.dir.name == new }
-        ComponentsManager.restore(on.context, target.id, "vkd3d", ComponentsManager.safeName(target.version))
-        if (!chosen) {
+        if (chosen) on.pickOriginal(new) else {
+            ComponentsManager.restore(on.context, target.id, "vkd3d", ComponentsManager.safeName(target.version))
             val updates = File(on.context.filesDir, "components/updates.json")
             updates.writeText(JSONObject(updates.readText()).apply {
                 getJSONObject("lines").getJSONObject("vkd3d").getJSONObject("applied").remove(target.id)

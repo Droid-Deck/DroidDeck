@@ -452,16 +452,6 @@ object ComponentUpdater {
     private fun chosenFile(choice: ComponentsManager.Choice?, p: ComponentsManager.Proton): String =
         choice?.file?.takeIf { it != ORIGINAL_OF + ComponentsManager.safeName(p.version) } ?: ORIGINAL_OF
 
-    private fun changedSinceAuto(context: Context, p: ComponentsManager.Proton, comp: String, ls: JSONObject, auto: Set<String>): Boolean {
-        val entry = ComponentsManager.activeChoices(context)[p.id]?.get(comp)
-        val waiting = ComponentsManager.queuedChoices(context)[p.id]?.get(comp)
-        val applied = ls.optJSONObject("applied")?.optString(p.id).orEmpty()
-        val current = ls.optString("current")
-        val picked = listOf(entry?.takeIf { it.protonVersion == p.version }, waiting).any { ComponentUpdates.manual(it, applied, auto, current) }
-        val autosOwn = current.isNotEmpty() && applied == current && !rollingBack(ls)
-        return picked || (autosOwn && (waiting ?: entry).let { it == null || original(it.file) })
-    }
-
     private fun takeOver(context: Context, state: JSONObject, comp: String): Boolean {
         if (SessionPrefs.componentMode(context, comp) != ComponentUpdates.AUTO) return true
         val auto = placed(state)
@@ -477,14 +467,16 @@ object ComponentUpdater {
             val applied = ls.optJSONObject("applied")?.optString(p.id).orEmpty()
             val choice = queued[p.id]?.get(comp)?.takeUnless { it.auto } ?: active.choiceOf(p, comp)
             val file = chosenFile(choice, p)
-            if (if (original(file)) leavingManual else ComponentUpdates.manual(choice, applied, auto, ls.optString("current")))
-                picks.put(p.id, if (choice == null && applied.isEmpty()) UNPICKED else file)
+            val chosen = choice?.auto != true && ComponentsManager.chosenByHand(context, p.id, comp)
+            if (chosen || if (original(file)) leavingManual else ComponentUpdates.manual(choice, applied, auto, ls.optString("current")))
+                picks.put(p.id, if (choice == null && applied.isEmpty() && !chosen) UNPICKED else file)
         }
         if (!save(context, state)) return false
         for (p in protons) {
             val line = lineOf(context, state, p, comp) ?: continue
             val applied = state.obj("lines").obj(line.key).obj("applied")
             val installed = active.choiceOf(p, comp)
+            ComponentsManager.forgetChosen(context, p.id, comp)
             if (queued[p.id]?.get(comp)?.auto == false) ComponentsManager.cancelQueued(context, p.id, comp)
             if (installed != null && !installed.auto) applied.put(p.id, installed.file)
             if (pinned != null && ownChoice(installed, p.version, pinned, pinnedBase()))
@@ -497,24 +489,24 @@ object ComponentUpdater {
         if (SessionPrefs.componentMode(context, comp) != ComponentUpdates.MANUAL) return
         val state = load(context)
         val picks = state.optJSONObject(PICKS)?.optJSONObject(comp) ?: return
-        val auto = placed(state)
-        val active = ComponentsManager.activeChoices(context)
         for (p in runCatching { ComponentsManager.protons(context) }.getOrDefault(emptyList())) {
             val saved = picks.optString(p.id).ifEmpty { null } ?: continue
             val pick = if (saved == UNPICKED) ORIGINAL_OF else saved
             val line = lineOf(context, state, p, comp) ?: continue
             val ls = state.obj("lines").obj(line.key)
             val applied = ls.obj("applied")
-            val installed = active.choiceOf(p, comp)
-            val pickedSince = changedSinceAuto(context, p, comp, ls, auto)
-            if (applied.optString(p.id) == pick || (saved == UNPICKED && !pickedSince)) applied.remove(p.id)
+            if (applied.optString(p.id) == pick) applied.remove(p.id)
             runCatching {
-                when {
-                    pickedSince -> Unit
-                    chosenFile(installed, p) == pick -> ComponentsManager.cancelQueued(context, p.id, comp)
-                    original(pick) -> ComponentsManager.restore(context, p.id, comp, pick.removePrefix(ORIGINAL_OF).ifEmpty { ComponentsManager.safeName(p.version) })
-                    ComponentsManager.isStored(context, pick) -> ComponentsManager.swap(context, p.id, pick)
-                    else -> Log.w(TAG, "$pick is no longer stored; ${p.name} keeps its $comp")
+                ComponentsManager.unlessChosenByHand(context, p.id, comp) {
+                    if (saved == UNPICKED) applied.remove(p.id)
+                    val kept = original(pick) || ComponentsManager.isStored(context, pick)
+                    when {
+                        chosenFile(ComponentsManager.activeChoices(context).choiceOf(p, comp), p) == pick -> ComponentsManager.cancelQueued(context, p.id, comp)
+                        original(pick) -> ComponentsManager.restore(context, p.id, comp, pick.removePrefix(ORIGINAL_OF).ifEmpty { ComponentsManager.safeName(p.version) })
+                        kept -> ComponentsManager.swap(context, p.id, pick)
+                        else -> Log.w(TAG, "$pick is no longer stored; ${p.name} keeps its $comp")
+                    }
+                    kept && saved != UNPICKED
                 }
             }.onSuccess { picks.remove(p.id) }.onFailure { Log.w(TAG, "return $pick to ${p.name}", it) }
         }
@@ -532,9 +524,12 @@ object ComponentUpdater {
         save(context, state)
     }
 
-    fun retry(context: Context, comp: String): Unit = synchronized(lock) {
+    fun retry(context: Context, comp: String): Boolean = synchronized(lock) {
         val state = load(context)
-        if (comp != "fex" && !takeOver(context, state, comp)) return
+        if (comp != "fex" && !takeOver(context, state, comp)) {
+            SessionPrefs.setComponentMode(context, comp, ComponentUpdates.MANUAL)
+            return false
+        }
         val lines = state.optJSONObject("lines")
         val tracked = ComponentUpdates.LINES.filter { it.comp == comp }.mapNotNull { lines?.optJSONObject(it.key) } +
             listOfNotNull(if (comp == "fex") state.optJSONObject(FEX_LINUX) else null)
@@ -544,6 +539,7 @@ object ComponentUpdater {
             ls.remove("note")
         }
         save(context, state)
+        true
     }
 
     private fun judge(context: Context, state: JSONObject, protons: List<ComponentsManager.Proton>, notes: MutableList<String>) {

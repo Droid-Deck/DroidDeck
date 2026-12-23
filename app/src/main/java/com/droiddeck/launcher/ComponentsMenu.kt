@@ -163,7 +163,10 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
         if (!returningToAuto) return checkComponentUpdates(force = true)
         Thread({
             runCatching { ComponentUpdater.retry(activity, comp) }.onFailure { Log.w(TAG, "component retry", it) }
-            ui.post { checkComponentUpdates(force = true) }
+            ui.post {
+                compModes = compModes + (comp to SessionPrefs.componentMode(activity, comp))
+                checkComponentUpdates(force = true)
+            }
         }, "component-retry").start()
     }
 
