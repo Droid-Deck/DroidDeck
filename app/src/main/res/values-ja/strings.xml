@@ -4085,7 +4085,6 @@
     <string name="setup_bg_limit">セッション中のバックグラウンドアプリ</string>
     <string name="setup_bg_limit_hint">セッション中、Android がキャッシュに保持するアプリをこの数までに抑え、残りを閉じてゲームにメモリを回します。セッション終了時に元に戻します。ワイヤレスデバッグをオンにする必要があります。</string>
     <string name="setup_bg_limit_4">最大 4 個</string>
-    <string name="setup_bg_limit_2">最大 2 個</string>
     <string name="setup_adb_pair">ワイヤレスデバッグ</string>
     <string name="setup_adb_pair_hint">上のオプションのために DroidDeck を Android のワイヤレスデバッグとペア設定します。子プロセス制限はオフのままです。</string>
     <string name="setup_adb_pair_button">ペア設定</string>

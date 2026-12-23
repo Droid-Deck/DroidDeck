@@ -4082,7 +4082,6 @@
     <string name="setup_bg_limit">工作階段期間的背景應用程式</string>
     <string name="setup_bg_limit_hint">工作階段執行期間，Android 最多快取這麼多個應用程式並關閉其餘的，讓遊戲使用它們的記憶體。工作階段結束後還原。需要開啟無線偵錯。</string>
     <string name="setup_bg_limit_4">最多 4 個</string>
-    <string name="setup_bg_limit_2">最多 2 個</string>
     <string name="setup_adb_pair">無線偵錯</string>
     <string name="setup_adb_pair_hint">為上面的選項將 DroidDeck 與 Android 無線偵錯配對。子進程限制保持關閉。</string>
     <string name="setup_adb_pair_button">配對</string>

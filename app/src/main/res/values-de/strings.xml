@@ -4115,7 +4115,6 @@
     <string name="setup_bg_limit">Hintergrund-Apps während einer Sitzung</string>
     <string name="setup_bg_limit_hint">Während eine Sitzung läuft, hält Android höchstens so viele Apps im Cache und schließt die übrigen, damit das Spiel deren Speicher bekommt. DroidDeck stellt das vorherige Limit wieder her, wenn die Sitzung endet. „Debugging über WLAN“ muss aktiviert sein.</string>
     <string name="setup_bg_limit_4">Höchstens 4</string>
-    <string name="setup_bg_limit_2">Höchstens 2</string>
     <string name="setup_adb_pair">Debugging über WLAN</string>
     <string name="setup_adb_pair_hint">Koppelt DroidDeck mit „Debugging über WLAN“ von Android für die Optionen oben. Das Limit für untergeordnete Prozesse bleibt aus.</string>
     <string name="setup_adb_pair_button">Koppeln</string>

@@ -4089,7 +4089,6 @@
     <string name="setup_bg_limit">会话期间的后台应用</string>
     <string name="setup_bg_limit_hint">会话运行期间，Android 最多缓存这么多个应用并关闭其余应用，让游戏使用它们的内存。会话结束后恢复原状。需要开启无线调试。</string>
     <string name="setup_bg_limit_4">最多 4 个</string>
-    <string name="setup_bg_limit_2">最多 2 个</string>
     <string name="setup_adb_pair">无线调试</string>
     <string name="setup_adb_pair_hint">为上面的选项将 DroidDeck 与 Android 无线调试配对。子进程限制保持关闭。</string>
     <string name="setup_adb_pair_button">配对</string>

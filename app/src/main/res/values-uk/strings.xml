@@ -4194,7 +4194,6 @@
     <string name="setup_bg_limit">Фонові додатки під час сеансу</string>
     <string name="setup_bg_limit_hint">Під час сеансу Android тримає в кеші не більше ніж стільки додатків і закриває решту, щоб гра отримала їхню пам\'ять. Коли сеанс завершується, DroidDeck повертає попереднє обмеження. Бездротове налагодження має бути ввімкнене.</string>
     <string name="setup_bg_limit_4">Не більше 4</string>
-    <string name="setup_bg_limit_2">Не більше 2</string>
     <string name="setup_adb_pair">Бездротове налагодження</string>
     <string name="setup_adb_pair_hint">Поєднує DroidDeck з бездротовим налагодженням Android для параметрів вище. Обмеження дочірніх процесів залишається вимкненим.</string>
     <string name="setup_adb_pair_button">Поєднати</string>
