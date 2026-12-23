@@ -247,24 +247,51 @@ object SessionPerformanceLog {
     /** Clears only recordings that existed when Clear Logs began. */
     fun clearStandalone(context: Context, token: ClearToken = clearToken(context)): Int = synchronized(lock) {
         val directory = File(SessionFiles.logDirectory(context), BENCHMARKS_DIR)
+        val original = token.output
         val active = output
-        val sameRecording = generation == token.generation && active != null && active == token.output
         var deletedCsvs = 0
-        if (sameRecording && active != null) {
-            stopLocked()
+        if (active != null && active == original &&
+            (generation == token.generation || executor == null)) {
+            if (executor != null) stopLocked()
             if (active.isFile && active.delete() && active.extension == "csv") deletedCsvs++
+            if (output == active) output = null
         }
-        val current = output
-        token.standaloneFiles.forEach { file ->
-            if (file == current || !file.exists()) return@forEach
-            val isCsv = file.extension == "csv"
-            if (file.delete() && isCsv) deletedCsvs++
+
+        val capturedRecordings = token.standaloneFiles.filter {
+            it.name.startsWith(".") && it.name.endsWith(".recording")
         }
-        // Follow a benchmark-only recording when teardown publishes it under a timestamped name.
-        if (original?.parentFile == directory && original.name.startsWith(".") && original.name.endsWith(".recording")) {
-            val base = original.name.removePrefix(".").removeSuffix(".recording")
-            directory.listFiles { file -> file.isFile && file.extension == "csv" && file.name.startsWith("$base-") }
-                ?.forEach { file -> if (file != current && file.delete()) deletedCsvs++ }
+        val capturedPublishedNames = capturedRecordings.map { recording ->
+            recording.name.removePrefix(".").removeSuffix(".recording")
+        }.toSet()
+        val capturedPendingCsvs = token.standaloneFiles.mapNotNull { file ->
+            file.name.takeIf { file.name.startsWith(".") && file.name.endsWith(".csv.pending") }
+                ?.removePrefix(".")?.removeSuffix(".pending")
+        }.toSet()
+        val candidates = LinkedHashSet<File>().apply {
+            addAll(token.standaloneFiles)
+            capturedPublishedNames.forEach { base ->
+                directory.listFiles { file ->
+                    file.isFile && file.extension == "csv" && file.name.startsWith("$base-")
+                }?.let(::addAll)
+            }
+            capturedPendingCsvs.forEach { add(File(directory, it)) }
+        }
+        val capturedWorkingFiles = token.standaloneFiles.filter {
+            it.name.endsWith(".recording") || it.name.endsWith(".pending")
+        }
+        candidates.filter { it.name.endsWith(".opted-out") }.forEach { marker ->
+            val working = File(marker.parentFile, marker.name.removeSuffix(".opted-out"))
+            if (working in capturedWorkingFiles && working.exists()) return@forEach
+            if (marker.exists()) marker.delete()
+        }
+        candidates.filterNot { it.name.endsWith(".opted-out") }.forEach { file ->
+            if (!file.exists()) return@forEach
+            if (file.delete() && file.extension == "csv") deletedCsvs++
+        }
+        // Keep a discard marker whenever its working file could not be removed.
+        token.standaloneFiles.filter { it.name.endsWith(".opted-out") }.forEach { marker ->
+            val working = File(marker.parentFile, marker.name.removeSuffix(".opted-out"))
+            if (!working.exists()) marker.delete()
         }
         if (directory.listFiles().isNullOrEmpty()) directory.delete()
         deletedCsvs
