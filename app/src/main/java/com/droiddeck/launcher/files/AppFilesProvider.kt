@@ -224,8 +224,8 @@ class AppFilesProvider : DocumentsProvider() {
     }
 
     private fun holdsPrivate(f: File): Boolean {
-        if (f.isDirectory && (SessionPerformanceLog.hasActiveRecordingUnder(f) ||
-                SessionPerformanceLog.hasReservedMutationUnder(f))) return true
+        if (SessionPerformanceLog.hasReservedMutationUnder(f)) return true
+        if (f.isDirectory && SessionPerformanceLog.hasActiveRecordingUnder(f)) return true
         val paths = listOfNotNull(f.absoluteFile.normalize().path, runCatching { f.canonicalPath }.getOrNull())
         if (paths.any { path -> path.split('/').any { it == SessionPerformanceLog.FILE } }) return true
         if (f.isDirectory && containsBenchmarkArtifact(f)) return true
