@@ -579,7 +579,8 @@ DOWNLOAD_PAUSE_JS = r"""
       self.left = self.appid;
       window.__droiddeckDlPauseLeft = self.left;
       self.note = "left to the user";
-      try { localStorage.removeItem(KEY); } catch (e) {}
+      try { localStorage.removeItem(KEY); delete window.__droiddeckDlPauseMarkerUnsafe; }
+      catch (e) { window.__droiddeckDlPauseMarkerUnsafe = true; }
     }
   };
   let flag = null;
