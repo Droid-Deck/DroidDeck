@@ -48,7 +48,11 @@ def reported(run, argv):
         os.set_inheritable(status, False)
     except OSError:
         return run(argv)
-    code = run(argv)
+    try:
+        code = run(argv)
+    except OSError as error:
+        say("could not start: %s" % error)
+        code = 126
     if code:
         try:
             os.write(status, (_said or "status %d" % code).encode("utf-8", "replace")[:1024])

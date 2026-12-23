@@ -450,7 +450,8 @@ class WindowPin:
             if not any(w["window"] == window for w in shown.get(display, ())):
                 raise AgentError("NOT_FOUND", "the window is gone")
             self.window, self.display = window, display
-            self.known = self.viewable(shown)
+            self.known = self.viewable(shown) | {(display, window)}
+            self.seen = False
             order = snap.get("baselayerAppIds")
             self.front = order[0] if order else None
             self.taken = {}
@@ -471,11 +472,14 @@ class WindowPin:
                 finally:
                     x.close()
             except OSError:
+                self.over = True  # follow() tries again if this fails too
                 self.end()
                 raise
 
     def steer(self, window):
-        # The first display's decides what is shown, the window's own where its input goes.
+        # The first display's decides what is shown, the window's own where its input goes. None: not known, as after
+        # a display that did not answer.
+        self.written = None
         for display in dict.fromkeys((displays()[0], self.display)):
             x = X(display)
             try:
@@ -511,15 +515,17 @@ class WindowPin:
                 return
             shown = snap.get("displays", {})
             here = {w["window"]: w for w in shown.get(self.display, ())}
-            before, self.known = self.known, self.viewable(shown)
+            before, self.known = self.known, self.viewable(shown) | {(self.display, self.window)}
+            self.seen = self.seen or here.get(self.window, {}).get("map") == "viewable"
             opened = any((d, w["window"]) not in before and self.ordinary(w) for d, wins in shown.items() for w in wins)
-            self.over = self.over or opened or here.get(self.window, {}).get("map") != "viewable"
+            closed = self.window not in here or self.seen and here[self.window].get("map") != "viewable"
+            self.over = self.over or opened or closed
             if self.over:
                 self.end(here)
                 return
             if self.front is None:
                 return
-            if (snap.get("baselayerWindow") or 0) != self.written:
+            if self.written is not None and (snap.get("baselayerWindow") or 0) != self.written:
                 self.window = None  # Steam chose a window itself
                 return
             order = snap.get("baselayerAppIds")

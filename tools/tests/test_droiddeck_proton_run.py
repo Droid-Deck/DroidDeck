@@ -9,6 +9,34 @@ BIN = Path(__file__).resolve().parents[1] / "linuxfs/overlay/usr/local/bin"
 R = runpy.run_path(str(BIN / "droiddeck-proton-run"))
 
 
+class ReportedTest(unittest.TestCase):
+    def told(self, run):
+        status, told = os.pipe()
+        os.environ["DD_RUNNER_STATUS_FD"] = str(told)
+        try:
+            code = R["reported"](run, [])
+        finally:
+            os.close(told)
+        try:
+            return code, os.read(status, 1024).decode()
+        finally:
+            os.close(status)
+
+    def test_the_starter_learns_why_a_program_did_not_start(self):
+        def no_proton(argv):
+            R["say"]("no Proton")
+            return 69
+
+        def no_entry(argv):
+            os.execve("/does/not/exist", ["x"], {})
+        self.assertEqual(self.told(no_proton), (69, "no Proton"))
+        code, reason = self.told(no_entry)
+        self.assertEqual(code, 126)
+        self.assertIn("/does/not/exist", reason)
+        self.assertEqual(self.told(lambda argv: 0), (0, ""))
+        self.assertNotIn("DD_RUNNER_STATUS_FD", os.environ)
+
+
 class AttachPrefixTest(unittest.TestCase):
     def test_the_games_own_prefix_is_found_whatever_it_is_named(self):
         with tempfile.TemporaryDirectory() as root:

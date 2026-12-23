@@ -2316,8 +2316,8 @@ class SessionService : Service() {
             val trainerRequest = File(directory, TRAINERS_REQUEST)
             val trainerStaged = File(directory, TRAINERS_REQUEST + ".tmp")
             if (trainers != null && trainerGame != null) {
-                // Its own list: the guest may still have to read the one of the launch before.
-                val list = "$TRAINERS_LIST$gameId.json"
+                // Its own list: the guest may still have to read the one of the launch before, of the same game too.
+                val list = "$TRAINERS_LIST$gameId-${System.nanoTime()}.json"
                 File(directory, list).writeText(trainers)
                 trainerStaged.writeText("$trainerGame\n$list\n")
                 check(trainerStaged.renameTo(trainerRequest)) { "could not publish trainer request" }

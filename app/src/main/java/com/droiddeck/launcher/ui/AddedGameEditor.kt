@@ -487,6 +487,7 @@ internal fun AddedGameEditor(
     var game by remember { mutableStateOf<AddedGames.Game?>(null) }
     var arts by remember { mutableStateOf<List<AddedGameArt.SlotState>>(emptyList()) }
     var trainers by remember { mutableStateOf<List<Trainers.Trainer>>(emptyList()) }
+    var trainersRead by remember { mutableStateOf(false) }
     var trainerOpen by remember { mutableStateOf<String?>(null) }
     var trainerField by remember { mutableStateOf<String?>(null) }
     var trainerAdd by remember { mutableStateOf(false) }
@@ -503,12 +504,13 @@ internal fun AddedGameEditor(
     var unreachable by remember { mutableStateOf(false) }
     LaunchedEffect(version) {
         withContext(Dispatchers.IO) {
+            // Once: from then on this list is the newest, and every edit saves it.
+            if (!trainersRead) { trainers = Trainers.load(app, folder); trainersRead = true }
             val g = AddedGameEdits.game(app, folder)
             game = g
             if (g != null) {
                 ranked = g.candidates.let { list -> if (list.any { it.path == g.exe.path }) list else listOf(g.exe) + list }
                 arts = AddedGameArt.describe(app, g)
-                trainers = Trainers.load(app, folder)
             }
         }
     }

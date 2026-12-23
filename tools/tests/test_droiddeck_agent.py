@@ -1344,6 +1344,41 @@ class SwitchWindowTest(unittest.TestCase):
         self.pin.follow(self.snap)
         self.assertEqual((self.writes, self.pin.window), (self.steered(0), None))
 
+    def test_a_hidden_window_can_be_chosen(self):
+        self.snap["displays"][":1"][0]["map"] = "unmapped"
+        self.switch()
+        self.pin.follow(self.snap)
+        self.snap["displays"][":1"][0]["map"] = "viewable"
+        self.pin.follow(self.snap)
+        self.assertEqual((self.writes, self.pin.window), ([], 20))
+        self.snap["displays"][":1"][0]["map"] = "unmapped"
+        self.pin.follow(self.snap)
+        self.assertIsNone(self.pin.window)
+
+    def test_a_change_that_reached_one_display_is_finished(self):
+        self.switch()
+        self.snap["baselayerAppIds"] = [769]
+        self.broken.add(":1")
+        with self.assertRaises(OSError):
+            self.pin.follow(self.snap)
+        self.broken.clear()
+        self.writes.clear()
+        self.pin.follow(self.snap)
+        self.assertEqual((self.writes, self.pin.window), (self.steered(0), 20))
+
+    def test_apps_are_given_back_after_a_switch_that_failed(self):
+        self.snap = {"baselayerAppIds": [], "displays": {":0": [shown_window(20), shown_window(30)]}}
+
+        def fail(x, window):
+            self.broken.add(":0")
+            raise OSError("X connection closed")
+        with patch.object(agent.X, "bring_forward", fail), self.assertRaises(OSError):
+            self.switch()
+        self.broken.clear()
+        self.writes.clear()
+        self.pin.follow(self.snap)
+        self.assertEqual((self.writes, self.pin.window), ([(":0", 30, "STEAM_GAME", [7])], None))
+
     def test_steams_own_choice_of_a_window_is_left_alone(self):
         self.switch()
         self.snap["baselayerWindow"] = 30
