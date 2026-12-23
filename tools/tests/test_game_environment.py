@@ -2891,6 +2891,45 @@ class GameEnvironmentTest(unittest.TestCase):
             self.assertEqual((root / glibc_tool / unix).read_text(), "glibc so")
             self.assertFalse((root / glibc_tool / other).exists())
 
+    def test_component_swaps_keep_droiddeck_bionic_windows_files_read_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            component_dir = root / ".local/share/droiddeck-components"
+            component_dir.mkdir(parents=True)
+            files = {
+                "dxvk": "files/lib/wine/dxvk/i386-windows/d3d11.dll",
+                "vkd3d": "files/lib/wine/vkd3d-proton/aarch64-windows/d3d12.dll",
+                "fex": "files/lib/wine/aarch64-windows/libarm64ecfex.dll",
+            }
+            unix = "files/lib/wine/aarch64-unix/libarm64ecfex.so"
+            tools = ("DroidDeck-Bionic-12.8-r24", "DroidDeck-Proton-11-12.8")
+            rows = []
+            for tool in tools:
+                for comp, rel in list(files.items()) + [("fex", unix)]:
+                    target = root / tool / rel
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_text("bundled")
+                    target.chmod(0o444)
+                    for scope in ("*", "42"):
+                        source = root / ("%s-bionic-%s-%s" % (comp, Path(rel).suffix[1:], "own" if scope == "*" else "game"))
+                        source.write_text(source.name)
+                        rows.append("%s\t%s\tbuild-1\t%s\t%s\t%s\t%s\n" % (
+                            scope, tool, comp, rel, hashlib.sha256(source.read_bytes()).hexdigest(), source))
+                (root / tool / "version").write_text("1 build-1\n")
+            (component_dir / "desired.tsv").write_text("".join(rows))
+            script = COMPAT["DD_COMPONENTS_SETUP"] + '\nverb=waitforexitandrun; dd_components "$1"\n'
+            for app, name in (("42", "game"), ("43", "own"), ("42", "game")):
+                for tool in tools:
+                    subprocess.run(["bash", "-c", script, "test", str(root / tool)], check=True, capture_output=True,
+                                   env=dict(os.environ, HOME=str(root), STEAM_COMPAT_DATA_PATH="/steam/compatdata/" + app))
+                    modes = {}
+                    for comp, rel in files.items():
+                        self.assertEqual("%s-bionic-dll-%s" % (comp, name), (root / tool / rel).read_text())
+                        modes[comp] = (root / tool / rel).stat().st_mode & 0o777
+                    kept = 0o444 if tool.startswith("DroidDeck-Bionic") else 0o644
+                    self.assertEqual({"dxvk": kept, "vkd3d": kept, "fex": 0o644}, modes)
+                    self.assertEqual(0o755, (root / tool / unix).stat().st_mode & 0o777)
+
     def test_component_scope_matches_environment_scope_for_shortcut_ids(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

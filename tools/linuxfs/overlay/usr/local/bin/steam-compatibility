@@ -290,7 +290,12 @@ dd_components() {
     fi
     mkdir -p "$(dirname "$f")"
     cp -f "$src" "$f.dd-new" && mv -f "$f.dd-new" "$f" || continue
-    case "$rel" in *.so) chmod 755 "$f" ;; *) chmod 644 "$f" ;; esac
+    case "$cm_tool/$rel" in
+      *.so) chmod 755 "$f" ;;
+      */lib*fex.dll) chmod 644 "$f" ;;
+      DroidDeck-Bionic*-windows/*) chmod 444 "$f" ;;
+      *) chmod 644 "$f" ;;
+    esac
     cm_fixed=$((cm_fixed + 1))
   done
   [ "$cm_checked" -gt 0 ] && echo "droiddeck-proton: components: checked $cm_checked file(s) in $cm_tool for app $cm_app" >&2
