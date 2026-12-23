@@ -125,4 +125,29 @@ class SteamGameProcessTest {
         assertFalse(SteamGameProcess.playing(cmdline("proton", "waitforexitandrun", "setup.exe")))
         assertFalse(SteamGameProcess.playing(cmdline("pgrep", "-f", "SteamLaunch AppId=[0-9]")))
     }
+
+    @Test fun anyLauncherCommandLineCountsAsRunning() {
+        fun args(vararg values: String) = cmdline(*values)
+        assertTrue(SteamGameProcess.matches(args("proton", "waitforexitandrun", "game.exe")))
+        assertTrue(SteamGameProcess.matches(args("reaper", "SteamLaunch", "AppId=1")))
+        assertFalse(SteamGameProcess.matches(args("reaper", "SteamLaunch")))
+        assertFalse(SteamGameProcess.matches(args("reaper", "SteamLaunch", "Install=1", "AppId=1")))
+        assertFalse(SteamGameProcess.matches(args("sh", "-c", "proton waitforexitandrun")))
+        val buffer = args("x", "waitforexitandrun")
+        assertFalse(SteamGameProcess.matches(buffer, buffer.size - 3))
+    }
+
+    @Test fun theLastMatchIsRecheckedAndForgottenWhenItExits() {
+        val proc = tmp.newFolder("proc")
+        fun process(pid: Int, vararg values: String) =
+            File(proc, "$pid").apply { mkdirs(); File(this, "cmdline").writeBytes(cmdline(*values)) }
+        process(10, "steam")
+        val game = process(20, "reaper", "SteamLaunch", "AppId=5")
+        assertTrue(SteamGameProcess.running(proc))
+        assertTrue(SteamGameProcess.running(proc))
+        game.deleteRecursively()
+        assertFalse(SteamGameProcess.running(proc))
+        process(30, "proton", "waitforexitandrun")
+        assertTrue(SteamGameProcess.running(proc))
+    }
 }
