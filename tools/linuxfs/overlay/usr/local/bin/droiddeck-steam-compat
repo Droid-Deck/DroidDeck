@@ -1715,7 +1715,10 @@ class Helper:
                     script = DOWNLOAD_PAUSE_UNDO_JS.replace("const deferOwned = false;", "const deferOwned = %s;" % json.dumps(defer_owned))
                     undo = self.page.evaluate(script)
                     if undo == "owned":
-                        state = self.page.evaluate(DOWNLOAD_PAUSE_TICK_JS)
+                        state = self.page.evaluate(
+                            "(() => { const state = window.__droiddeckDlPause ? window.__droiddeckDlPause.tick() : 'missing'; "
+                            "if (state !== 'paused' && window.__droiddeckDlPause) { "
+                            "window.__droiddeckDlPause.stopped = true; delete window.__droiddeckDlPause; } return state; })()")
                         if state != self.download_pause_state and state not in ("", "paused"):
                             say("download pause: %s" % state)
                         self.download_pause_state = state
