@@ -60,6 +60,27 @@ class SessionLogShareTest {
         }
     }
 
+    @Test fun clearTokenRemovesRetainedOutputAfterRecorderStops() {
+        val context = RuntimeEnvironment.getApplication()
+        val session = File(SessionFiles.logDirectory(context), "2026-12-23-02-retained-benchmark").apply { mkdirs() }
+        val retained = File(session, SessionPerformanceLog.FILE).apply {
+            writeText("elapsed_ms,interval_seconds,fps_current\\n1000,1,60\\n")
+        }
+        val fileKey = java.nio.file.Files.readAttributes(
+            retained.toPath(), java.nio.file.attribute.BasicFileAttributes::class.java,
+        ).fileKey()
+        try {
+            assertTrue(fileKey != null)
+            SessionPerformanceLog.clearStandalone(
+                context,
+                SessionPerformanceLog.ClearToken(-1L, retained, emptySet(), fileKey),
+            )
+            assertFalse(retained.exists())
+        } finally {
+            session.deleteRecursively()
+        }
+    }
+
     @Test fun clearTokenRemovesPublicationFromCapturedInterruptedRecording() {
         val context = RuntimeEnvironment.getApplication()
         val originalConsent = SessionPrefs.performanceBenchmarkLogs(context)
