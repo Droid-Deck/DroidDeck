@@ -579,7 +579,7 @@ fexid=$(cat "$F/lib/wine/aarch64-windows/libarm64ecfex.dll" "$F/lib/wine/aarch64
 rm -f "$COMPAT/pfx/.droiddeck-fex-cache"
 if [ -z "${FEX_DISKCACHEPATH:-}" ]; then
   for u in "$COMPAT/pfx/drive_c/users"/*; do
-    [ -L "$u" ] && continue
+    [ "$verb" = runinprefix ] || [ -L "$u" ] && continue
     for c in "$u/AppData/Local/fex-emu/DiskCache-"*; do
       [ -d "$c" ] && [ "${c##*/}" != "DiskCache-$fexid" ] && rm -rf "$c" && echo "$(date +%H:%M:%S) FEX code cache ${c##*/} of ${u##*/} removed (another FEX build)"
     done
