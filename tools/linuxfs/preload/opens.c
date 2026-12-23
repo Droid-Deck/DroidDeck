@@ -18,6 +18,7 @@ const char *dd_oom_adj_redirect(const char *path, int writing) __attribute__((vi
 int dd_venc_open(const char *path, int flags) __attribute__((visibility("hidden")));
 int dd_vdec_open(const char *path, int flags) __attribute__((visibility("hidden")));
 int dd_net_open(const char *path, int flags, int fd) __attribute__((visibility("hidden")));
+int dd_winelookup_open(const char *path, int flags) __attribute__((weak, visibility("hidden")));
 int dd_dircache_create(int dirfd, const char *path, int flags, mode_t mode,
                        int (*real)(int, const char *, int, mode_t)) __attribute__((visibility("hidden")));
 
@@ -55,6 +56,7 @@ static int open_from(const char *path, int flags, mode_t mode, const void *calle
   if ((fd = dd_ntsync_open(path, flags)) != -2) return fd;
   if ((fd = dd_venc_open(path, flags)) != -2) return fd;
   if ((fd = dd_vdec_open(path, flags)) != -2) return fd;
+  if (dd_winelookup_open && (fd = dd_winelookup_open(path, flags)) != -2) return fd;
   if (real_open == NULL) real_open = dlsym(RTLD_NEXT, "open");
   if (real_open == NULL) {
     errno = ENOSYS;
@@ -78,6 +80,7 @@ static int openat_from(int dirfd, const char *path, int flags, mode_t mode, cons
   if ((fd = dd_ntsync_open(path, flags)) != -2) return fd;
   if ((fd = dd_venc_open(path, flags)) != -2) return fd;
   if ((fd = dd_vdec_open(path, flags)) != -2) return fd;
+  if (dd_winelookup_open && (fd = dd_winelookup_open(path, flags)) != -2) return fd;
   if (real_openat == NULL) real_openat = dlsym(RTLD_NEXT, "openat");
   if (real_openat == NULL) {
     errno = ENOSYS;

@@ -9,7 +9,9 @@
 #include <android/rect.h>
 #include <dlfcn.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
+#include <linux/sync_file.h>
 #include <math.h>
 #include <poll.h>
 #include <pthread.h>
@@ -1333,10 +1335,27 @@ unavailable:
     return -1;
 }
 
-int sc_layer_present(struct vkp_image *src, int scene_w, int scene_h, const struct vkp_draw *draw,
+static int64_t g_copy_ns;
+
+int64_t sc_layer_copy_ns(void) { return g_copy_ns; }
+
+/* When a fence signalled, 0 when that is not known. */
+static int64_t fence_signalled_ns(int fd) {
+    struct sync_fence_info fences[8] = {0};
+    struct sync_file_info info = {.num_fences = 8, .sync_fence_info = (uintptr_t)fences};
+    int64_t at = 0;
+    if (fd < 0 || ioctl(fd, SYNC_IOC_FILE_INFO, &info) != 0 || info.status != 1) return 0;
+    for (uint32_t i = 0; i < info.num_fences && i < 8; i++)
+        if ((int64_t)fences[i].timestamp_ns > at) at = (int64_t)fences[i].timestamp_ns;
+    return at;
+}
+
+/* The copy waits for src_fence, which stays the caller's, on the GPU. Its time counts from when the frame was finished. */
+int sc_layer_present(struct vkp_image *src, int src_fence, int scene_w, int scene_h, const struct vkp_draw *draw,
                      const struct droiddeck_color *color, const struct vkp_draw *over, int *over_shown) {
     struct layer *l = layer_of(SC_LAYER_GAME);
     *over_shown = 0;
+    g_copy_ns = -1;
     queue_drop(l);
     if (!src || ensure_sc(l) != 0) return -1;
     int sw = vkp_image_width(src), sh = vkp_image_height(src);
@@ -1351,7 +1370,8 @@ int sc_layer_present(struct vkp_image *src, int scene_w, int scene_h, const stru
         return 0;
     }
 
-    struct vkp_blit blits[2] = {{.src = src, .wait_fd = -1}, {.src = over ? over->img : NULL, .wait_fd = -1}};
+    struct vkp_blit blits[2] = {{.src = src, .wait_fd = -1, .src_fd = -1},
+                                {.src = over ? over->img : NULL, .wait_fd = -1, .src_fd = -1}};
     int idx = take_free_slot(l, sw, sh, AHB_RGBA8, &blits[0].wait_fd);
     if (idx < 0) {
         log_drop(l);
@@ -1360,6 +1380,11 @@ int sc_layer_present(struct vkp_image *src, int scene_w, int scene_h, const stru
         return 0;
     }
     blits[0].dst = l->slots[idx].img;
+    if (src_fence >= 0 && !fence_signalled(src_fence) && (blits[0].src_fd = fcntl(src_fence, F_DUPFD_CLOEXEC, 0)) < 0 &&
+        fence_wait(src_fence, 100) <= 0) {
+        slot_keep_fence(&l->slots[idx], blits[0].wait_fd);
+        return -1;
+    }
     struct layer *ol = layer_of(SC_LAYER_OVERLAY);
     int over_idx = -1;
     if (over) {
@@ -1368,7 +1393,10 @@ int sc_layer_present(struct vkp_image *src, int scene_w, int scene_h, const stru
         *over_shown = taken == 0 ? SC_OVERLAY_DROPPED : taken;
         if (taken > 0) blits[1].dst = ol->slots[over_idx].img;
     }
+    const int64_t t_copy = now_ns();
     if (vkp_blit_images(blits, over_idx >= 0 ? 2 : 1) != 0) return -1;
+    const int64_t t_ready = fence_signalled_ns(src_fence);
+    g_copy_ns = now_ns() - (t_ready > t_copy ? t_ready : t_copy);
     if (present_slot(l, idx, r, color, 0) != 0) return -1;
     if (color && color->dataspace) droiddeck_color_frame_shown(color, DROIDDECK_HDR_LAYER_COPY, AHB_RGBA8);
     if (!l->first_logged) {
@@ -2361,7 +2389,7 @@ int sc_layer_present_overlay(struct vkp_image *src, const int geo[8], int transl
     struct layer *l = layer_of(SC_LAYER_OVERLAY);
     if (!geo) return -1;
     int idx;
-    struct vkp_blit blit = {.src = src, .wait_fd = -1};
+    struct vkp_blit blit = {.src = src, .wait_fd = -1, .src_fd = -1};
     const int taken = overlay_slot(l, src, &idx, &blit.wait_fd);
     if (taken <= 0) return taken == 0 ? SC_OVERLAY_DROPPED : SC_OVERLAY_FAILED;
     blit.dst = l->slots[idx].img;
