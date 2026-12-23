@@ -91,11 +91,18 @@ class AppFilesProvider : DocumentsProvider() {
         return file.absolutePath
     }
 
-    override fun deleteDocument(documentId: String) = SessionPerformanceLog.withRecorderLock {
-        val file = fileFor(documentId)
-        if (file.canonicalPath == baseCanonical || holdsPrivate(file)) throw FileNotFoundException("$documentId holds the app's private files")
+    override fun deleteDocument(documentId: String) {
+        val detached = SessionPerformanceLog.withRecorderLock {
+            val file = fileFor(documentId)
+            if (file.canonicalPath == baseCanonical || holdsPrivate(file)) {
+                throw FileNotFoundException("$documentId holds the app's private files")
+            }
+            val tombstone = File(file.parentFile, ".${file.name}.delete-${java.util.UUID.randomUUID()}")
+            if (!file.renameTo(tombstone)) throw FileNotFoundException("could not detach $documentId")
+            tombstone
+        }
         try {
-            deleteTree(file.toPath())
+            deleteTree(detached.toPath())
         } catch (e: IOException) {
             throw FileNotFoundException("could not delete $documentId: ${e.message}")
         }
@@ -200,8 +207,30 @@ class AppFilesProvider : DocumentsProvider() {
         if (f.isDirectory && SessionPerformanceLog.hasActiveRecordingUnder(f)) return true
         val paths = listOfNotNull(f.absoluteFile.normalize().path, runCatching { f.canonicalPath }.getOrNull())
         if (paths.any { path -> path.split('/').any { it == SessionPerformanceLog.FILE } }) return true
-        if (f.isDirectory && File(f, SessionPerformanceLog.FILE).exists()) return true
+        if (f.isDirectory && containsBenchmarkArtifact(f)) return true
         return privatePaths.any { p -> File(p).exists() && paths.any { p.startsWith("$it/") } }
+    }
+
+    private fun containsBenchmarkArtifact(directory: File): Boolean = try {
+        var found = false
+        Files.walkFileTree(directory.toPath(), object : SimpleFileVisitor<Path>() {
+            override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                val name = file.fileName?.toString().orEmpty()
+                if (attrs.isRegularFile && (name == SessionPerformanceLog.FILE || name.endsWith(".opted-out"))) {
+                    found = true
+                    return FileVisitResult.TERMINATE
+                }
+                return FileVisitResult.CONTINUE
+            }
+
+            override fun visitFileFailed(file: Path, exc: IOException): FileVisitResult {
+                found = true
+                return FileVisitResult.TERMINATE
+            }
+        })
+        found
+    } catch (_: Exception) {
+        true
     }
 
     private fun addRow(result: MatrixCursor, file: File) {
