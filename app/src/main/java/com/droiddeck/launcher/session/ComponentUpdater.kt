@@ -681,7 +681,7 @@ object ComponentUpdater {
                 val current = lines.optJSONObject(line.key)?.optString("current").orEmpty()
                 if (comp == "dxvk" && adreno6xx &&
                     ((forcedLine != null && choice?.file != current && !isFallback) ||
-                        (current.startsWith("DD-dxvk-") && (choice?.auto != true || (choice.file != current && !isFallback))))) continue
+                        (current.startsWith("DD-dxvk-") && (choice?.auto != true || (choice.file != current && !isFallback)))))) continue
                 onLine.getOrPut(line.key) { ArrayList() } += run
             }
             for ((key, list) in onLine) {
