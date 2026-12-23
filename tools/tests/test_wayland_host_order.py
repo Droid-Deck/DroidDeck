@@ -415,11 +415,22 @@ int main(void)
         droiddeck_host_key(KEY_ENTER, 0);
         droiddeck_host_text_input_fallback_complete(g_fallback_token, DROIDDECK_TEXT_NOT_DELIVERED);
         CHECK(on_wake(g_wake[0], 0, NULL) == 0);
-        CHECK(g_n == (held ? 6 : 5));
+        CHECK(g_n == (held ? 8 : 9));
         CHECK(g_ev[0].a == KEY_LEFTCTRL && g_ev[0].b == 1);
-        if (held) CHECK(g_ev[1].a == KEY_ENTER && g_ev[1].b == 0);
+        if (held) {
+            CHECK(g_ev[1].a == KEY_ENTER && g_ev[1].b == 0);
+            CHECK(g_ev[2].a == KEY_KPENTER && g_ev[2].b == 1);
+            CHECK(g_ev[3].a == KEY_KPENTER && g_ev[3].b == 0);
+        } else {
+            CHECK(g_ev[1].a == KEY_ENTER && g_ev[1].b == 1);
+            CHECK(g_ev[2].a == KEY_ENTER && g_ev[2].b == 0);
+            CHECK(g_ev[3].a == KEY_KPENTER && g_ev[3].b == 1);
+            CHECK(g_ev[4].a == KEY_KPENTER && g_ev[4].b == 0);
+        }
         CHECK(g_ev[g_n - 4].a == KEY_LEFTCTRL && g_ev[g_n - 4].b == 0);
         CHECK(g_ev[g_n - 3].kind == 1 && strcmp(g_ev[g_n - 3].text, "later") == 0);
+        for (int i = 0; i < g_n - 3; i++)
+            CHECK(!(g_ev[i].kind == 1 && strcmp(g_ev[i].text, "\\r") == 0));
         CHECK(g_ev[g_n - 2].a == KEY_ENTER && g_ev[g_n - 2].b == 1);
         CHECK(g_ev[g_n - 1].a == KEY_ENTER && g_ev[g_n - 1].b == 0);
         CHECK(!droiddeck_key_is_down(KEY_ENTER) && !droiddeck_key_is_down(KEY_LEFTCTRL));

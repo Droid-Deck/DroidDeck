@@ -312,7 +312,8 @@ static void discard_queued_submit(uint32_t batch) {
         int tagged_accepted = m->kind == HOST_KEY && m->key_token != 0 && m->a >= 0 &&
                               m->a < DROIDDECK_EVDEV_KEY_MAX &&
                               g_tagged_key_owner[m->a] == m->key_token;
-        if (soft_submit || (m->kind == HOST_KEY && held && !tagged_accepted &&
+        /* Unbatched ordered keys are independent actions unless the caller tags them. */
+        if (soft_submit || (m->kind == HOST_KEY && m->batch != 0 && held && !tagged_accepted &&
                             (m->b != 0 || !*held))) {
             if (prev) prev->next = next; else g_head = next;
             if (g_tail == m) g_tail = prev;
@@ -395,7 +396,7 @@ static int on_wake(int fd, uint32_t mask, void *data) {
             restore_deferred_to_front();
             if (result == DROIDDECK_TEXT_PARTIAL)
                 droiddeck_log("text-input", "fallback may have applied part of the text");
-            if (result != DROIDDECK_TEXT_DELIVERED && g_pending_batch != 0)
+            if (result != DROIDDECK_TEXT_DELIVERED)
                 discard_queued_submit(g_pending_batch);
             if (result == DROIDDECK_TEXT_UNRESOLVED) {
                 g_fallback_failed = 1;

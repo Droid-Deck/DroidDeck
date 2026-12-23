@@ -393,7 +393,7 @@ int text_input_host_commit(const char *utf8, size_t len, uint32_t generation, ui
     if (hardware && (!text_input_target_is_live() ||
                      droiddeck_ime_target_epoch() != target_epoch)) {
         droiddeck_log("text-input", "dropped physical commit after the live key target changed");
-        return 1;
+        return 0;
     }
     if (len > 0 && all_controls(utf8, len)) {
         if (text_input_generation() != generation ||

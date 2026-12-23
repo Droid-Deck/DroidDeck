@@ -244,6 +244,10 @@ static void on_client_created(struct wl_listener *l, void *data) {
     if (en > 0) exe[en] = 0;
     ci->trusted_shell = buf &&
         droiddeck_shell_identity(exe, buf, n, ci->name, sizeof(ci->name));
+    const char *exe_base = strrchr(exe, '/');
+    exe_base = exe_base ? exe_base + 1 : exe;
+    ci->relay_peer = strcmp(exe_base, "ddwlrelay") == 0 ||
+        (buf && (strstr(buf, "/ddwlrelay") || strncmp(buf, "ddwlrelay", 9) == 0));
     free(buf);
     ci->destroy.notify = on_client_destroyed;
     wl_client_add_destroy_listener(client, &ci->destroy);
@@ -2688,7 +2692,11 @@ static int caller_owns_window(struct wl_client *c, const struct surface *s) {
 static void desktop_destroy_req(struct wl_client *c, struct wl_resource *r) { wl_resource_destroy(r); }
 static int caller_is_designated_shell(struct wl_client *c) {
     const struct client_info *ci = client_info_of(c);
-    return ci && ci->trusted_shell && strcmp(ci->name, "explorer.exe") == 0;
+    if (!ci) return 0;
+    /* ddwlrelay forwards each guest client on its own upstream connection, so its PID is
+     * the relay's rather than Wine's; snapshot sessions still need the desktop shell role. */
+    if (ci->relay_peer) return 1;
+    return ci->trusted_shell && strcmp(ci->name, "explorer.exe") == 0;
 }
 
 static void desktop_set_desktop(struct wl_client *c, struct wl_resource *r, struct wl_resource *surface) {
