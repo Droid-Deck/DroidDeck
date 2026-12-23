@@ -285,7 +285,11 @@ internal fun FileItemRow(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = file.name,
-                    color = if (scarletSnow) Color.White else MaterialTheme.colorScheme.onBackground,
+                    color = when {
+                        scarletSnow && !selected -> Color.White
+                        selected -> MaterialTheme.colorScheme.onSurface
+                        else -> MaterialTheme.colorScheme.onBackground
+                    },
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
@@ -622,7 +626,7 @@ internal fun FileGridTile(
                 Spacer(Modifier.height(4.dp))
                 Text(
                     file.name,
-                    color = if (scarletSnow) Color.White else MaterialTheme.colorScheme.onSurface,
+                    color = if (scarletSnow && !selected) Color.White else MaterialTheme.colorScheme.onSurface,
                     fontSize = 12.sp,
                     minLines = 2,
                     maxLines = 2,
