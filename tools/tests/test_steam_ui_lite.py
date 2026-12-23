@@ -174,6 +174,12 @@ class ScriptTest(unittest.TestCase):
         self.assertEqual(r["calls"], ["resume:0"])
         self.assertIsNone(r["flag"])
 
+    def test_auto_reactivates_a_stopped_handler_after_software_is_confirmed(self):
+        r = self.download("reactivate-existing")
+        self.assertEqual((r["first"], r["reactivated"]), ("installed", "present"))
+        self.assertEqual(r["calls"], ["pause:0"])
+        self.assertFalse(r["stopped"])
+
     def test_with_the_pause_off_only_a_leftover_pause_is_undone(self):
         left = self.node(DOWNLOAD_HARNESS, LIVE["DOWNLOAD_PAUSE_UNDO_JS"], "none", "1")
         self.assertEqual((left["first"], left["calls"], left["flag"]), ("resumed", ["resume:0"], None))
@@ -245,12 +251,6 @@ class HelperTest(unittest.TestCase):
         self.assertEqual(helper.page.evaluate.call_count, 2)
         self.assertTrue(helper.download_pause_undone)
 
-    def test_auto_reactivates_a_stopped_handler_after_software_is_confirmed(self):
-        r = self.download("reactivate-existing")
-        self.assertEqual((r["first"], r["reactivated"]), ("installed", "present"))
-        self.assertEqual(r["calls"], ["pause:0"])
-        self.assertFalse(r["stopped"])
-
     def test_pause_undo_stops_the_existing_handler_from_pausing_again(self):
         with tempfile.TemporaryDirectory() as tmp:
             undo = Path(tmp, "undo.js")
@@ -272,10 +272,13 @@ class HelperTest(unittest.TestCase):
         with mock.patch.dict(helper.sync_download_pause.__globals__, {"say": mock.Mock()}):
             helper.sync_download_pause()
         self.assertFalse(helper.download_pause_undone)
+        self.assertIn("const deferOwned = true;", helper.page.evaluate.call_args.args[0])
 
     def test_auto_stays_off_on_the_gpu_and_until_the_web_helper_runs(self):
         self.assertEqual(self.assert_idle(self.helper(), software=False), [LIVE["DOWNLOAD_PAUSE_UNDO_JS"]])
-        self.assertEqual(self.assert_idle(self.helper(), software=None), [LIVE["DOWNLOAD_PAUSE_UNDO_JS"]], "leftover pause is cleaned up while Auto is undecided")
+        self.assertEqual(self.assert_idle(self.helper(), software=None),
+                         [LIVE["DOWNLOAD_PAUSE_UNDO_JS"].replace("const deferOwned = false;", "const deferOwned = true;")] * 2,
+                         "recovery stays pending while Auto is undecided")
 
     def test_auto_turns_both_on_for_a_software_web_helper(self):
         helper = self.helper()
