@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.droiddeck.launcher.session.ComponentUpdater
 import com.droiddeck.launcher.session.ExperimentalProtons
 import com.droiddeck.launcher.session.Onboarding
 import com.droiddeck.launcher.session.ProtonExtras
