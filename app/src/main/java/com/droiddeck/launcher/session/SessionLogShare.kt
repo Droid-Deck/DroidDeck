@@ -53,12 +53,9 @@ object SessionLogShare {
     }
 
     private fun performanceCsvLocked(context: Context): File? {
+        pruneBenchmarkExports(context)
         if (!SessionPrefs.performanceBenchmarkLogs(context)) return null
-        val directory = benchmarkExportDir(context).apply {
-            mkdirs()
-            val cutoff = System.currentTimeMillis() - benchmarkExportLifetimeMs
-            listFiles()?.filter { it.isFile && it.lastModified() < cutoff }?.forEach { it.delete() }
-        }
+        val directory = benchmarkExportDir(context).apply { mkdirs() }
         SessionPerformanceLog.recoverInterrupted(context)
         fun validCandidate(csv: File): File? {
             if (!csv.isFile || !SessionPerformanceLog.isEligibleForSharing(csv)) return null
@@ -152,9 +149,16 @@ object SessionLogShare {
 
     internal fun benchmarkExportDir(context: Context): File = File(context.cacheDir, "benchmark-exports")
 
+    private fun pruneBenchmarkExports(context: Context) {
+        val directory = benchmarkExportDir(context)
+        val cutoff = System.currentTimeMillis() - benchmarkExportLifetimeMs
+        directory.listFiles()?.filter { it.isFile && it.lastModified() < cutoff }?.forEach { it.delete() }
+    }
+
     fun clear(context: Context) {
         shareDir(context).deleteRecursively()
         File(context.cacheDir, "shared-logs").deleteRecursively()
+        pruneBenchmarkExports(context)
     }
 
     fun shareIntent(context: Context, zip: File): Intent {
