@@ -382,20 +382,20 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                 val key = DriverPairs.recommendedKey(gpu, pairs)
                 val pair = pairs.firstOrNull { it.key == key }
                 val row = pairRows.firstOrNull { it.key == key }
-                if (pair == null || !pair.complete) noteAuto("$key unavailable: ${if (checkFailed) failureReason(problem, pair) else "not published"}")
+                val listIncomplete = checkFailed || TurnipReleases.cached(activity)?.failed?.contains(TurnipReleases.NON_ADRENO_LABEL) == true
+                if (pair == null || !pair.complete) noteAuto("$key unavailable: ${if (listIncomplete) failureReason(problem, pair) else "not published"}")
                 when {
                     row?.active == true -> {
-                        noteAuto("$key in use")
+                        noteAuto("$key installed")
                         if (MaliAutoRoute.shouldEnd(
                                 SessionPrefs.maliFallbackByAuto(activity), gpu.family.mali,
                                 pair?.key?.let { DriverPairs.isNonAdreno(it) } == true,
                             )) endMaliFallback()
-                        autoStatus = if (checkFailed || TurnipReleases.cached(activity)?.failed?.contains(TurnipReleases.NON_ADRENO_LABEL) == true)
+                        autoStatus = if (listIncomplete)
                             activity.getString(R.string.drivers_up_to_date_check_failed, failureReason(problem, pair))
                         else activity.getString(R.string.upd_current_status)
                     }
-                    gpu.family == GpuInfo.Family.POWERVR && (pair == null || !pair.complete) &&
-                        (checkFailed || TurnipReleases.cached(activity)?.failed?.contains(TurnipReleases.NON_ADRENO_LABEL) == true) -> {
+                    gpu.family == GpuInfo.Family.POWERVR && (pair == null || !pair.complete) && listIncomplete -> {
                         if (gpu.name.contains("Xclipse", ignoreCase = true) && DriverPairs.xclipseNeedsUpstream(gpu.name)) {
                             if (!SessionState.running) SessionPrefs.ensurePowerVrAutoDrivers(activity, powerVr = true, autoOwnedOnly = true)
                         } else {
@@ -414,8 +414,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                         autoStatus = activity.getString(R.string.drivers_powervr_builtin)
                         refreshDrivers()
                     }
-                    gpu.family.mali && (pair == null || !pair.complete) &&
-                        (checkFailed || TurnipReleases.cached(activity)?.failed?.contains(TurnipReleases.NON_ADRENO_LABEL) == true) -> {
+                    gpu.family.mali && (pair == null || !pair.complete) && listIncomplete -> {
                         // The list could not be read: nothing is known to be missing, so a working route stays.
                         // With no open driver, Venus or bridge the session would run the runtime's Turnip,
                         // which finds no GPU on a Mali, so the stand-in goes on anyway.
@@ -612,7 +611,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                         )) endMaliFallback()
                     val restart = displayChanged && CompositorHost.isStarted
                     if (auto) {
-                        noteAuto("${pair.key} in use")
+                        noteAuto("${pair.key} installed")
                         val trial = AutoDriverTrial.current(activity)
                         val lastGood = trial?.let { setOf(it.previousDisplay, it.previousLinux) } ?: setOf(previousDisplay, previousLinux)
                         val changed = previousDisplay != displayId || previousLinux != linuxId

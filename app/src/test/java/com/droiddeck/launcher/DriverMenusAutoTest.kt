@@ -383,6 +383,21 @@ class DriverMenusAutoTest {
         } finally { TurnipReleases.fetch = original }
     }
 
+    @Test fun aMissingPairIsOnlyNotedAsUnpublishedWhenItsListWasRead() {
+        for ((unread, reason) in listOf(true to TurnipReleases.NON_ADRENO_LABEL, false to "not published")) {
+            val (activity, menus) = prepareActiveMaliJmPair()
+            setCachedMaliJmPair(activity, bundled = false)
+            ReflectionHelpers.setStaticField(VulkanInfo::class.java, "cached", null)
+            val original = TurnipReleases.fetch
+            TurnipReleases.fetch = { _, _, url -> if (unread && "nonadreno" in url) throw java.io.IOException("offline") else "[]" }
+            try {
+                menus.ensureAuto(force = true)
+                settle(menus)
+                assertEquals("${DriverPairs.NAD_MALI_JM} unavailable: $reason", DriverMenus.autoNote)
+            } finally { TurnipReleases.fetch = original }
+        }
+    }
+
     @Test fun aPairHeldByASessionIsTriedAsSoonAsTheSessionEnds() {
         val (activity, menus) = prepareActiveMaliJmPair()
         setCachedMaliJmPair(activity, "PanVK-New-Pair.zip")
@@ -423,11 +438,11 @@ class DriverMenusAutoTest {
         assertNull(DriverMenus.autoNote)
     }
 
-    @Test fun deletingThePairInUseClearsTheNote() {
+    @Test fun deletingTheInstalledPairClearsTheNote() {
         val (activity, menus) = prepareActiveMaliJmPair()
         menus.ensureAuto(force = false)
         settle(menus)
-        assertEquals("${DriverPairs.NAD_MALI_JM} in use", DriverMenus.autoNote)
+        assertEquals("${DriverPairs.NAD_MALI_JM} installed", DriverMenus.autoNote)
         menus.deleteDriver(SessionPrefs.linuxDriver(activity), linux = true)
         assertNull(DriverMenus.autoNote)
     }
