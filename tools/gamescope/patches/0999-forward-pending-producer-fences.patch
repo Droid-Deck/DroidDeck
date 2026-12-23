@@ -1,0 +1,103 @@
+diff --git a/protocol/droiddeck-frame-acquire-v1.xml b/protocol/droiddeck-frame-acquire-v1.xml
+index f056b6e..298f3a6 100644
+--- a/protocol/droiddeck-frame-acquire-v1.xml
++++ b/protocol/droiddeck-frame-acquire-v1.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="UTF-8"?>
+ <protocol name="droiddeck_frame_acquire_v1">
+-  <interface name="droiddeck_frame_acquire_v1" version="1">
++  <interface name="droiddeck_frame_acquire_v1" version="2">
+     <description summary="DroidDeck producer write completion for a single Wayland attachment">
+       Optional explicit acquire sideband independent of DRM syncobj and buffer
+       allocation. Binding does not opt the client out of ordinary wl_buffer
+@@ -17,14 +17,15 @@
+       <description summary="set a one-shot kernel sync_file for the pending attachment">
+         After wl_surface.attach of a non-null buffer, and before its next
+         wl_surface.commit, send the producer's final writer fence for that
+-        exact attachment. This outer probe requires that fence to have already
+-        successfully signaled. The fence must be a real Linux sync_file, not a
++        exact attachment. In version 1 that fence must have signaled
++        successfully. From version 2 on it may still be pending: the receiver
++        gives it to the display, or orders its own copy behind it on the GPU. The fence must be a real Linux sync_file, not a
+         dma-buf, eventfd, or Vulkan OPAQUE_FD. The server consumes its received
+         descriptor once for that attachment; the caller closes its local FD
+         after marshalling.
+ 
+         The receiver validates the matching pending surface and buffer and
+-        validates the descriptor. A duplicate, invalid, pending or mismatched
++        validates the descriptor. A duplicate, invalid or mismatched
+         request is a protocol error; it is never downgraded to implicit sync. Another attach (even the same
+         wl_buffer), detach, surface/resource loss or supersession makes the
+         old proof inapplicable. Metadata-only commits may amend receiver-side
+diff --git a/src/Backends/WaylandBackend.cpp b/src/Backends/WaylandBackend.cpp
+index e10c01d..287928f 100644
+--- a/src/Backends/WaylandBackend.cpp
++++ b/src/Backends/WaylandBackend.cpp
+@@ -759,6 +759,10 @@ namespace gamescope
+         std::span<const uint32_t> GetHostRefreshRates() const;
+         droiddeck_frame_acquire_v1 *GetHostAcquire() const { return m_pHostAcquire; }
+         bool SupportsDroidDeckProducerAcquire() const override { return m_pHostAcquire != nullptr; }
++        bool SupportsDroidDeckPendingAcquire() const override
++        {
++            return m_pHostAcquire && droiddeck_frame_acquire_v1_get_version( m_pHostAcquire ) >= 2;
++        }
+         void SyncHostRefreshTarget();
+         virtual bool SupportsExplicitSync() const override;
+ 
+@@ -1779,7 +1783,7 @@ namespace gamescope
+             wl_surface_attach( m_pSurface, oState->pBuffer, 0, 0 );
+             if ( auto *manager = m_pBackend->GetHostAcquire(); manager && oState->pProducerFence )
+             {
+-                const int fd = oState->pProducerFence->SignaledFd();
++                const int fd = oState->pProducerFence->ForwardFd( m_pBackend->SupportsDroidDeckPendingAcquire() );
+                 if (fd >= 0)
+                     droiddeck_frame_acquire_v1_set_acquire_fence(manager, m_pSurface, oState->pBuffer, fd);
+             }
+@@ -2843,7 +2847,7 @@ namespace gamescope
+                   uVersion >= 1 && !strcmp( pInterface, droiddeck_frame_acquire_v1_interface.name ) && !m_pHostAcquire )
+         {
+             m_pHostAcquire = static_cast<droiddeck_frame_acquire_v1 *>(
+-                wl_registry_bind( pRegistry, uName, &droiddeck_frame_acquire_v1_interface, 1u ) );
++                wl_registry_bind( pRegistry, uName, &droiddeck_frame_acquire_v1_interface, std::min( uVersion, 2u ) ) );
+         }
+         else if ( !strcmp( pInterface, droiddeck_refresh_v1_interface.name ) )
+         {
+diff --git a/src/backend.h b/src/backend.h
+index 9fe0c15..7db15c0 100644
+--- a/src/backend.h
++++ b/src/backend.h
+@@ -378,6 +378,8 @@ namespace gamescope
+ 
+         virtual bool SupportsExplicitSync() const = 0;
+         virtual bool SupportsDroidDeckProducerAcquire() const { return false; }
++        // The host takes a frame whose producer is still writing, with its fence.
++        virtual bool SupportsDroidDeckPendingAcquire() const { return false; }
+ 
+         // Dumb helper we should remove to support multi display someday.
+         gamescope::GamescopeScreenType GetScreenType()
+diff --git a/src/droiddeck_producer_fence.hpp b/src/droiddeck_producer_fence.hpp
+index 5e7dd9d..015c9db 100644
+--- a/src/droiddeck_producer_fence.hpp
++++ b/src/droiddeck_producer_fence.hpp
+@@ -42,6 +42,7 @@ namespace droiddeck
+         int SyncStatus() const { return ProducerFenceStatus(m_fd); }
+         int Dup() const { return m_fd < 0 ? -1 : fcntl(m_fd, F_DUPFD_CLOEXEC, 0); }
+         int SignaledFd() const { return SyncStatus() == 1 ? m_fd : -1; }
++        int ForwardFd(bool bPending) const { return bPending && SyncStatus() == 0 ? m_fd : SignaledFd(); }
+         int Fd() const { return m_fd; }
+         int TakeFd() { return std::exchange(m_fd, -1); }
+ 
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index 67b8b3f..310ef4e 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -9241,7 +9241,8 @@ void update_wayland_res(const std::shared_ptr<CommitDoneList_t> &doneCommits, st
+ 		const int status = newCommit->pProducerFence->SyncStatus();
+ 		if ( status != 0 && status != 1 )
+ 			return; // A failed producer write may not be marked ready.
+-		bKnownReady = status == 1;
++		// Held here until the GPU is done, a frame just short of the refresh rate misses the next vblank every time.
++		bKnownReady = status == 1 || GetBackend()->SupportsDroidDeckPendingAcquire();
+ 		if ( !bKnownReady )
+ 		{
+ 			fence = newCommit->pProducerFence->Dup();
