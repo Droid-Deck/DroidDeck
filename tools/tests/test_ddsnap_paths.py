@@ -34,6 +34,13 @@ int main(int argc, char **argv) {
   show("other", "/usr/lib/libc.so.6");
   show("sibling", "/files/linuxfs-other/tmp/seen");
   show("bare", "/files/linuxfs");
+  snprintf(full, sizeof(full), "%s/var", root);
+  mkdir(full, 0700);
+  snprintf(full, sizeof(full), "%s/var/lib", root);
+  mkdir(full, 0700);
+  note_outside_dump(host_path("/var/lib/droiddeck-snapshots/slot-1.new"));
+  note_outside_dump(host_path("/root/my save"));
+  if (chdir(root) == 0) note_outside_dump("relative");
   return 0;
 }
 """
@@ -71,6 +78,10 @@ class DdsnapPathsTest(unittest.TestCase):
         self.assertEqual("/usr/lib/libc.so.6", seen["other"])
         self.assertEqual("/files/linuxfs-other/tmp/seen", seen["sibling"])
         self.assertEqual(f"{self.tmp.name}/app/files/linuxfs", seen["bare"])
+        # only the saves outside the app's slots are listed for the session script
+        root = f"{self.tmp.name}/app/files/linuxfs"
+        listed = Path(root, "var/lib/droiddeck-snapshots/.outside").read_text().splitlines()
+        self.assertEqual([f"{root}/root/my save", f"{root}/relative"], listed)
 
 
 if __name__ == "__main__":

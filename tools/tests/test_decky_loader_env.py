@@ -123,6 +123,16 @@ class DeckyLoaderEnvironmentTest(unittest.TestCase):
         self.loader_environment()
         self.assertEqual(["_MEIfrozen"], sorted(p.name for p in self.tmp.iterdir()))
 
+    def test_an_extraction_a_save_outside_the_slots_maps_is_kept(self):
+        for name in ("_MEIfrozen", "_MEIstale"):
+            (self.tmp / name / "decky_loader").mkdir(parents=True)
+        save = self.root / "my saves"
+        save.mkdir()
+        (save / "p41.idx").write_bytes(b"\0" * 8 + b"/x/tmp/_MEIfrozen/libpython3.11.so.1.0" + b"\0" * 64)
+        (self.slots / ".outside").write_text("%s\n%s\n" % (self.root / "deleted", save))
+        self.loader_environment()
+        self.assertEqual(["_MEIfrozen"], sorted(p.name for p in self.tmp.iterdir()))
+
     def test_an_unreadable_index_does_not_authorize_removal(self):
         (self.tmp / "_MEIfrozen/decky_loader").mkdir(parents=True)
         slot = self.slots / "slot-1"

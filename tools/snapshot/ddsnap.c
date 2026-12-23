@@ -4702,6 +4702,20 @@ static char *host_path(const char *path) {
   return strdup(out);
 }
 
+// A session saved outside the app's slots still needs the files its processes map. The session script reads this
+// list before it removes what a killed Decky loader left in /tmp.
+static void note_outside_dump(const char *dir) {
+  char *slots = host_path("/var/lib/droiddeck-snapshots"), full[PATH_LEN], list[PATH_LEN + 16];
+  size_t n = strlen(slots);
+  if (dir[0] == '/' || !getcwd(full, sizeof(full))) full[0] = 0;
+  if (!strncmp(dir, slots, n) && dir[n] == '/') return;
+  mkdir(slots, 0700);
+  snprintf(list, sizeof(list), "%s/.outside", slots);
+  FILE *f = fopen(list, "ae");
+  if (f && fprintf(f, "%s%s%s\n", full, full[0] ? "/" : "", dir) > 0 && fclose(f) == 0) return;
+  fprintf(stderr, "ddsnap: %s was not updated: the next session may remove files this save needs\n", list);
+}
+
 int main(int argc, char **argv) {
   self_argv = argv;
   // The session preload's pid translation would turn a real pid that happens to equal a saved one into
@@ -4767,6 +4781,7 @@ int main(int argc, char **argv) {
     load_seen_ids();
     if (session) n = session_processes(roots, MAX_PROCS);
     if (!n) die("no processes to dump");
+    if (session && kill_after) note_outside_dump(argv[2]);
     return cmd_dump(argv[2], kill_after, roots, n);
   }
   if (argc >= 4 && !strcmp(argv[1], "age")) {
