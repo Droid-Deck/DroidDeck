@@ -567,7 +567,7 @@ object ShaderPrecompManager {
             val stamp = stamp(driver, env, dir, archives)
             val cached = Files.isDirectory(File(dir, CACHE_DIR).toPath(), LinkOption.NOFOLLOW_LINKS)
             val pending = replayInputs(if (cached) pendingArchives(readStamp(dir), stamp, dir, archives) else archives, archives)
-            val refused = pending.isNotEmpty() && refused(readStamp(dir, REFUSED_FILE), stamp, { bundledReplayer(context) }, dir, archives)
+            val refused = cached && pending.isNotEmpty() && refused(readStamp(dir, REFUSED_FILE), stamp, { bundledReplayer(context) }, dir, archives)
             Game(game.shaderKey, game.name, dir, archives, env, stamp, pending, refused)
         }
         return UiState(
@@ -854,8 +854,10 @@ object ShaderPrecompManager {
         val started = launch("shader-precomp-clear") {
             try {
                 runCatching { scan(app, games) }.getOrNull()?.ready?.forEach {
-                    runCatching { listOf(STAMP_FILE, PARTIAL_FILE, ATTEMPTED_FILE, REFUSED_FILE).forEach { name -> Files.deleteIfExists(File(it.shaderDir, name).toPath()) } }
-                        .onFailure { e -> Log.w(TAG, "${it.name}: preparation record not removed", e) }
+                    listOf(STAMP_FILE, PARTIAL_FILE, ATTEMPTED_FILE, REFUSED_FILE).forEach { name ->
+                        runCatching { Files.deleteIfExists(File(it.shaderDir, name).toPath()) }
+                            .onFailure { e -> Log.w(TAG, "${it.name}: preparation record not removed", e) }
+                    }
                     ExperimentalProtons.deleteTree(File(it.shaderDir, CACHE_DIR))
                 }
             } finally {
