@@ -51,10 +51,12 @@ if (scenario === "undo-existing") {
   const first = eval(require("fs").readFileSync(prior, "utf8"));
   press(); await update();
   const undone = eval(require("fs").readFileSync(script, "utf8"));
+  const handler = window.__droiddeckDlPause;
   now += 40000;
   const recovered = tick();
+  if (recovered !== "paused" && window.__droiddeckDlPause === handler) delete window.__droiddeckDlPause;
   press(); await update();
-  console.log(JSON.stringify({ first, undone, recovered, calls, left: window.__droiddeckDlPause.left, stopped: window.__droiddeckDlPause.stopped, flag: store.droiddeckDownloadsPaused ?? null }));
+  console.log(JSON.stringify({ first, undone, recovered, calls, left: handler.left, stopped: handler.stopped, hasHandler: !!window.__droiddeckDlPause, flag: store.droiddeckDownloadsPaused ?? null }));
   return;
 }
 if (scenario === "undo-unowned") {
@@ -62,7 +64,7 @@ if (scenario === "undo-unowned") {
   press(); await update();
   paused = false; rate = 3000000; await update();
   const undone = eval(require("fs").readFileSync(script, "utf8"));
-  console.log(JSON.stringify({ first, undone, calls, stopped: window.__droiddeckDlPause.stopped, flag: store.droiddeckDownloadsPaused ?? null }));
+  console.log(JSON.stringify({ first, undone, calls, stopped: window.__droiddeckDlPause?.stopped ?? true, hasHandler: !!window.__droiddeckDlPause, flag: store.droiddeckDownloadsPaused ?? null }));
   return;
 }
 const first = eval(require("fs").readFileSync(script, "utf8"));
@@ -215,7 +217,7 @@ class ScriptTest(unittest.TestCase):
         r = self.node(DOWNLOAD_HARNESS, script, "none", "1")
         self.assertEqual(r["first"], "deferred")
         self.assertEqual(r["calls"], [])
-        self.assertEqual(r["flag"], "1")
+        self.assertIsNone(r["flag"], "Auto cleanup must discard a marker that could later resume a newer user pause")
 
     def test_pause_undo_stops_and_recovers_the_existing_handler(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -230,6 +232,7 @@ class ScriptTest(unittest.TestCase):
         self.assertEqual(r["calls"], ["pause:0", "resume:0"])
         self.assertEqual(r["left"], 0, "the stopped handler must not claim the resumed app")
         self.assertTrue(r["stopped"])
+        self.assertFalse(r["hasHandler"], "an older helper must be able to install a fresh handler after rollback")
         self.assertIsNone(r["flag"])
 
     def test_pause_undo_stops_an_unowned_handler_without_resuming(self):
@@ -243,6 +246,7 @@ class ScriptTest(unittest.TestCase):
         self.assertEqual(r["undone"], "")
         self.assertEqual(r["calls"], ["pause:0"])
         self.assertTrue(r["stopped"])
+        self.assertFalse(r["hasHandler"])
         self.assertIsNone(r["flag"])
 
     def test_the_lighter_ui_stops_long_animations_only(self):
