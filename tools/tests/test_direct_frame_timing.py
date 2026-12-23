@@ -28,9 +28,10 @@ static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER, g_timeline_lock = PTH
 static int64_t g_planned_next_ns, g_cadence_target_ns, g_cadence_gap_ns = 20000000, g_cut_next_ns;
 static const int64_t g_timeline_present_ns = 1016000000, g_timeline_deadline_ns = 1010000000, g_timeline_period_ns = 16000000;
 static int g_timeline_late, g_group_index, g_group_frames = 1, g_group_cut, g_showing_queued;
-static unsigned g_stat_aimed_later, g_stat_aimed_next;
+static unsigned g_stat_aimed_later, g_stat_aimed_next, g_stat_aimed_even;
 static int64_t now_ns(void) { return 1000000000; }
-static int64_t cadence_target(int64_t now, int64_t earliest, int64_t period) { (void)now; (void)period; return earliest; }
+static int held;
+static int64_t cadence_target(int64_t now, int64_t earliest, int64_t period) { (void)now; return earliest + held * period; }
 static int64_t separate_present_target(int64_t target, int64_t period, int64_t gap, int ordinary) {
     (void)period; (void)gap; (void)ordinary;
     return target;
@@ -49,6 +50,14 @@ int main(void) {
     assert(asks_for(1, 0) == 1 && asked == 1016000000 - 8000000);
     assert(asks_for(0, 0) == 1);
     /* An unfinished game frame goes into SurfaceFlinger's own queue. */
+    assert(asks_for(1, 1) == 0);
+    assert(g_stat_aimed_next + g_stat_aimed_later == 2);
+    /* A game that shows a frame every second refresh keeps its even step. One that shows every refresh does not wait. */
+    held = 1;
+    assert(asks_for(1, 1) == 0 && g_stat_aimed_even == 0);
+    g_cadence_gap_ns = 33000000;
+    assert(asks_for(1, 1) == 1 && asked == 1032000000 - 8000000 && g_stat_aimed_even == 1);
+    held = 0;
     assert(asks_for(1, 1) == 0);
     /* Generated and queued frames keep their planned times. */
     g_planned_next_ns = 1048000000;

@@ -340,7 +340,6 @@ static int64_t cadence_target(int64_t now, int64_t earliest, int64_t period) {
     if (steps >= 1 && llabs(g_cadence_gap_ns - steps * period) < period / 8 &&
         even > earliest + period / 2 && even < earliest + steps * period + period / 2) {
         target = even;
-        g_stat_aimed_even++;
     }
     g_cadence_target_ns = target;
     return target;
@@ -408,8 +407,9 @@ static void apply_present_time(ASurfaceTransaction *tx, int game, int unfinished
     int64_t ahead = now > deadline ? (now - deadline + period - 1) / period : -((deadline - now) / period);
     const int64_t slack = deadline + ahead * period - now;
     g_timeline_late = slack < (g_timeline_late ? period * 5 / 8 : period / 8);
-    if (g_timeline_late) { ahead++; g_stat_aimed_later++; } else g_stat_aimed_next++;
+    if (g_timeline_late) ahead++;
     int64_t target = present + ahead * period;
+    int even = 0;
     if (game && g_group_index > 0) {
         int64_t steps = (g_group_index * g_cadence_gap_ns / g_group_frames + period / 2) / period;
         if (steps < g_group_index || g_group_cut) steps = g_group_index;
@@ -417,6 +417,7 @@ static void apply_present_time(ASurfaceTransaction *tx, int game, int unfinished
     } else if (game) {
         const int64_t earliest = target;
         target = cadence_target(now, target, period);
+        even = target > earliest;
         if (g_cut_next_ns) {
             /* The group before this one left an image out and showed the rest back to back: this one starts one refresh
              * before its even step, whether that step or the picture before it would have set its start. Each such
@@ -448,11 +449,14 @@ static void apply_present_time(ASurfaceTransaction *tx, int game, int unfinished
     }
     if (planned > 0) {
         target = planned;
-    } else if (unfinished && !g_showing_queued && g_group_frames == 1) {
+    } else if (unfinished && !g_showing_queued && g_group_frames == 1 &&
+               !(even && g_cadence_gap_ns > period + period / 2)) {
         /* SurfaceFlinger's back pressure, one buffer a refresh and none dropped, ignores a transaction that asks for a
          * time. Two unfinished frames that finish before the same refresh would show as one. */
         return;
     }
+    if (g_timeline_late) g_stat_aimed_later++; else g_stat_aimed_next++;
+    if (even) g_stat_aimed_even++;
     api.setDesiredPresentTime(tx, target - period / 2);
 }
 
