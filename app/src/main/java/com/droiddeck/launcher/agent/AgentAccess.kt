@@ -9,10 +9,13 @@ object AgentAccess {
 
     const val PROTECTED_PREFS = PREFS
 
-    @Volatile private var commandGrant = CommandGrant()
+    private val commandLock = Any()
+    private var commandGrant = CommandGrant()
 
     internal class CommandGrant {
-        fun isValid(context: Context) = commandsAllowed(context) && commandGrant === this
+        fun isValid(context: Context) = synchronized(commandLock) {
+            commandGrant === this && commandsAllowed(context)
+        }
     }
 
     fun commandsAllowed(context: Context): Boolean =
@@ -21,10 +24,12 @@ object AgentAccess {
     fun commandsEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_COMMANDS, false)
 
     fun setCommandsEnabled(context: Context, enabled: Boolean) {
-        prefs(context).edit().putBoolean(KEY_COMMANDS, enabled).apply()
-        if (!enabled) {
+        synchronized(commandLock) {
             // Re-enabling commands must not revive work queued under the previous grant.
-            commandGrant = CommandGrant()
+            if (!enabled) commandGrant = CommandGrant()
+            prefs(context).edit().putBoolean(KEY_COMMANDS, enabled).apply()
+        }
+        if (!enabled) {
             runCatching { AgentEnv.revoke(context) }
                 .onFailure { android.util.Log.w("AgentAccess", "Could not finish clearing debugging experiments") }
         }
@@ -53,9 +58,10 @@ object AgentAccess {
 
     internal fun requireCommandsForUiAction(): CommandGrant? {
         val caller = uiCaller.get() ?: return null
-        val grant = commandGrant
-        requireCommands(caller)
-        return grant
+        return synchronized(commandLock) {
+            requireCommands(caller)
+            commandGrant
+        }
     }
 
     internal fun requireWearerApproval() {

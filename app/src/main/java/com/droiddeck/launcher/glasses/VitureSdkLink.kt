@@ -13,7 +13,7 @@ internal interface VitureDeviceLink : GlassesLink {
     fun deviceCapabilities(): Int
     fun deviceValue(key: Int): Float
     fun deviceDisplayMode(): Int
-    fun deviceControl(command: Int, value: Float = 0f, extra: Int = 0): Int
+    fun deviceControl(command: Int, value: Float = 0f, extra: Int = 0, allowed: () -> Boolean = { true }): Int?
 
     fun setImu(enabled: Boolean, poll: Any?): Boolean =
         send(VitureProtocol.MSG_IMU, byteArrayOf(if (enabled) 1 else 0))
@@ -87,8 +87,9 @@ internal class VitureSdkLink private constructor(
         super<VitureDeviceLink>.writeDisplay(code, nativeMode, allowed)
     }
 
-    override fun deviceControl(command: Int, value: Float, extra: Int): Int = synchronized(lock) {
+    override fun deviceControl(command: Int, value: Float, extra: Int, allowed: () -> Boolean): Int? = synchronized(lock) {
         if (!running) return -10
+        if (!allowed()) return null
         if (isCarina && command == VitureSdk.CONTROL_IMU_RATE) {
             if (value !in listOf(3f, 4f, 5f)) return -1
             carinaPollingRate = value.toInt()

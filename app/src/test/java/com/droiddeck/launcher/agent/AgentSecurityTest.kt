@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.agent
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.os.Bundle
 import android.os.Process
 import android.util.Base64
@@ -81,6 +82,34 @@ class AgentSecurityTest {
         AgentAccess.requireCommands(context)
         AgentAccess.setCommandsEnabled(context, false)
         assertFalse(AgentAccess.commandsAllowed(context))
+    }
+
+    @Test fun disablingInvalidatesOldGrantsBeforeAListenerCanEnableCommandsAgain() {
+        val prefs = context.getSharedPreferences(AgentAccess.PROTECTED_PREFS, Context.MODE_PRIVATE)
+        fun capture(): AgentAccess.CommandGrant {
+            lateinit var grant: AgentAccess.CommandGrant
+            AgentAccess.dispatchUiAction(context) { grant = checkNotNull(AgentAccess.requireCommandsForUiAction()) }
+            return grant
+        }
+        AgentAccess.setCommandsEnabled(context, true)
+        val original = capture()
+        var renewed: AgentAccess.CommandGrant? = null
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == "commands" && !AgentAccess.commandsEnabled(context)) {
+                AgentAccess.setCommandsEnabled(context, true)
+                renewed = capture()
+                assertFalse(original.isValid(context))
+            }
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        try {
+            AgentAccess.setCommandsEnabled(context, false)
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertFalse(original.isValid(context))
+            assertTrue(checkNotNull(renewed).isValid(context))
+        } finally {
+            prefs.unregisterOnSharedPreferenceChangeListener(listener)
+        }
     }
 
     @Test fun theRefusalNamesTheSetupTabThatHoldsTheToggle() {

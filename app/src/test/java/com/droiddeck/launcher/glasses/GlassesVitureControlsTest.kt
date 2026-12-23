@@ -10,7 +10,10 @@ import com.droiddeck.launcher.R
 import com.droiddeck.launcher.agent.AgentAccess
 import com.droiddeck.launcher.gpu.SteamVr
 import com.droiddeck.launcher.agent.AgentException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -1366,6 +1369,81 @@ class GlassesVitureControlsTest {
         assertFalse(AgentAccess.commandsEnabled(context))
         assertNativeTrackingPreserved(context)
         assertFalse(state.value.viture!!.busy)
+    }
+
+    @Test fun queuedSdkRemovalRequiresTheOriginalGrantAndLeavesWearerRemovalAvailable() = withAgentTracking(false) { context ->
+        val file = context.noBackupFilesDir.resolve("viture-sdk/current/NOTICE")
+        file.parentFile!!.mkdirs()
+        file.writeText("installed")
+        state.value = state.value.copy(vitureSdkSaved = true)
+        lateinit var grant: AgentAccess.CommandGrant
+        AgentAccess.dispatchUiAction(context) { grant = checkNotNull(AgentAccess.requireCommandsForUiAction()) }
+        runBlocking {
+            val removal = async(start = CoroutineStart.UNDISPATCHED) { runCatching { Glasses.removeVitureSdk(grant) } }
+            AgentAccess.setCommandsEnabled(context, false)
+            AgentAccess.setCommandsEnabled(context, true)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(removal.await().exceptionOrNull() is IllegalStateException)
+            assertEquals("installed", file.readText())
+            assertTrue(state.value.vitureSdkSaved)
+            AgentAccess.setCommandsEnabled(context, false)
+            val wearer = async(start = CoroutineStart.UNDISPATCHED) { Glasses.removeVitureSdk(null) }
+            shadowOf(Looper.getMainLooper()).idle()
+            wearer.await()
+            assertFalse(file.exists())
+            assertFalse(state.value.vitureSdkSaved)
+        }
+    }
+
+    @Test fun directOffRechecksConsentAfterWaitingForTheSdkLock() = withAgentTracking(true) { context ->
+        device.beforeControlLock = {
+            AgentAccess.setCommandsEnabled(context, false)
+            AgentAccess.setCommandsEnabled(context, true)
+        }
+        AgentAccess.dispatchUiAction(context) { Glasses.setVitureControl(VitureSdk.CONTROL_NATIVE_DOF, 0f) }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(2f, device.nativeDof)
+        assertTrue(device.controls.isEmpty())
+        assertFalse(state.value.viture!!.busy)
+        Glasses.setVitureControl(VitureSdk.CONTROL_NATIVE_DOF, 0f)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(0f, device.nativeDof)
+    }
+
+    @Test fun revokedOffCannotRetireTheSavedModeAfterReadingAnAlreadySuspendedPair() = withAgentTracking(false) { context ->
+        rejectTrackingRestore()
+        val pending = field("vrNativeDof").get(null)
+        assertNotNull(pending)
+        device.controls.clear()
+        device.beforeDofRead = { AgentAccess.setCommandsEnabled(context, false) }
+        AgentAccess.dispatchUiAction(context) { Glasses.setVitureControl(VitureSdk.CONTROL_NATIVE_DOF, 0f) }
+        val clock = shadowOf(Looper.getMainLooper())
+        clock.idle()
+        assertFalse(AgentAccess.commandsEnabled(context))
+        assertSame(pending, field("vrNativeDof").get(null))
+        assertTrue(device.controls.isEmpty())
+        clock.idleFor(Duration.ofSeconds(1))
+        assertEquals(2f, device.nativeDof)
+    }
+
+    @Test fun revokingOffAfterStagingPreservesTheEarlierRestore() = withAgentTracking(false) { context ->
+        rejectTrackingRestore()
+        device.controls.clear()
+        device.nativeDof = 1f
+        val prefs = context.getSharedPreferences("glasses", Context.MODE_PRIVATE)
+        var staged = false
+        device.beforeControlLock = {
+            staged = prefs.all.any { it.key.endsWith(".replacing") && it.value == -2 }
+            AgentAccess.setCommandsEnabled(context, false)
+        }
+        AgentAccess.dispatchUiAction(context) { Glasses.setVitureControl(VitureSdk.CONTROL_NATIVE_DOF, 0f) }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(staged)
+        assertTrue(device.controls.isEmpty())
+        assertEquals(1f, device.nativeDof)
+        assertEquals(listOf(2), prefs.all.filterKeys { it.startsWith("nativeRestore.") }.values.toList())
+        reconnect("serial-a")
+        assertEquals(2f, device.nativeDof)
     }
 
     @Test fun revocationDoesNotCancelRollbackOfAnAuthorizedWrite() = withAgentTracking(false) { context ->
@@ -4645,6 +4723,7 @@ class GlassesVitureControlsTest {
         var failHandoff = false
         var beforeHandoff: (() -> Unit)? = null
         var beforeDofRead: (() -> Unit)? = null
+        var beforeControlLock: (() -> Unit)? = null
         var beforeDisplayLock: (() -> Unit)? = null
         var failDofRead = false
         var failAfterNextDof = false
@@ -4684,7 +4763,9 @@ class GlassesVitureControlsTest {
             return super<VitureDeviceLink>.writeDisplay(code, nativeMode, allowed)
         }
 
-        override fun deviceControl(command: Int, value: Float, extra: Int): Int {
+        override fun deviceControl(command: Int, value: Float, extra: Int, allowed: () -> Boolean): Int? {
+            beforeControlLock?.also { beforeControlLock = null }?.invoke()
+            if (!allowed()) return null
             controls += command to value
             if (command == VitureSdk.CONTROL_NATIVE_DISPLAY) return displayResult
             if (command == VitureSdk.CONTROL_NATIVE_MODE && (failNativeMode || value == 0f && failBypass)) return -7

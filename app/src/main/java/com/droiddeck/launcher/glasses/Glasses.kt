@@ -265,8 +265,8 @@ object Glasses {
         refresh(ask = true)
     }
 
-    internal suspend fun removeVitureSdk() = sdkOperation {
-        VitureSdkImport.remove(app)
+    internal suspend fun removeVitureSdk(grant: AgentAccess.CommandGrant?) = sdkOperation {
+        VitureSdkImport.remove(app) { grant?.isValid(app) != false }
         restoreSdkOnAttach = false
         publish { it.copy(vitureSdkSaved = false, vitureSdkRestartRequired = it.vitureSdkAvailable) }
     }
@@ -657,53 +657,54 @@ object Glasses {
     }
 
     internal fun setVitureControl(command: Int, value: Float = 0f, extra: Int = 0, generation: Long = linkGeneration) =
-        post(generation = generation, requiresCommands = when (command) {
+        postControl(generation = generation, requiresCommands = when (command) {
             VitureSdk.CONTROL_NATIVE_DOF, VitureSdk.CONTROL_NATIVE_MODE, VitureSdk.CONTROL_NATIVE_RECENTER,
             VitureSdk.CONTROL_CARINA_RESET, VitureSdk.CONTROL_CARINA_RECENTER, VitureSdk.CONTROL_IMU_RATE,
             VitureSdk.CONTROL_CARINA_AUTO_EXPOSURE, VitureSdk.CONTROL_CARINA_MANUAL_EXPOSURE,
             VitureSdk.CONTROL_DEFAULT_DISPLAY, VitureSdk.CONTROL_DISPLAY_BUTTON -> true
             else -> false
-        }) {
-            controlViture(command, value, extra)
+        }) { grant ->
+            controlViture(command, value, extra, grant = grant)
         }
 
-    internal fun restoreInterruptedTracking(device: VitureDeviceState) = post(requiresCommands = true) {
+    internal fun restoreInterruptedTracking(device: VitureDeviceState) = postControl { grant ->
         val state = _state.value
-        if (state.viture !== device || device.busy) return@post
+        if (state.viture !== device || device.busy) return@postControl
         if (state.vrActive) {
-            val pending = vrNativeDof ?: return@post
+            val pending = vrNativeDof ?: return@postControl
             if (!state.vrTrackingRecovery || !pending.temporary || pending.generation != linkGeneration ||
-                queuedVrStarts.get() != 0 || device.nativeDof != 0) return@post
+                queuedVrStarts.get() != 0 || device.nativeDof != 0) return@postControl
             val key = pending.key
             if (key == null || nativeRestoreKey() != key || savedNativeRestore(key) != pending.dof) {
                 vitureError(-10)
-                return@post
+                return@postControl
             }
+            if (grant?.isValid(app) == false) return@postControl
             nativeFallback = true
-            restoreNativeTracking(pending)
-            return@post
+            restoreNativeTracking(pending, grant = grant)
+            return@postControl
         }
-        val saved = device.interruptedNativeDof ?: return@post
-        if (queuedVrStarts.get() != 0 || device.nativeMode != 1 || device.nativeDof != 0) return@post
-        val key = nativeRestoreKey() ?: return@post vitureError(-10)
+        val saved = device.interruptedNativeDof ?: return@postControl
+        if (queuedVrStarts.get() != 0 || device.nativeMode != 1 || device.nativeDof != 0) return@postControl
+        val key = nativeRestoreKey() ?: return@postControl vitureError(-10)
         val recorded = savedNativeRestore(key)
         val pending = vrNativeDof
         if (recorded == saved && pending?.retryOffered == true && pending.key == key &&
             pending.dof == saved && pending.generation == linkGeneration) {
-            restoreNativeTracking(pending)
-            return@post
+            restoreNativeTracking(pending, grant = grant)
+            return@postControl
         }
         if (recorded != -saved) {
             vitureError(-10)
-            return@post
+            return@postControl
         }
-        controlViture(VitureSdk.CONTROL_NATIVE_DOF, saved.toFloat())
+        controlViture(VitureSdk.CONTROL_NATIVE_DOF, saved.toFloat(), grant = grant)
     }
 
-    fun setVitureNativeMode(native: Boolean, generation: Long = linkGeneration) = post(requiresCommands = true, generation = generation) {
+    fun setVitureNativeMode(native: Boolean, generation: Long = linkGeneration) = postControl(generation) { grant ->
         val tall = _state.value.height == 1200
         controlViture(VitureSdk.CONTROL_NATIVE_MODE, if (native) 1f else 0f,
-            if (native) { if (tall) 0x34 else 0x31 } else { if (tall) 0x41 else 0x31 })
+            if (native) { if (tall) 0x34 else 0x31 } else { if (tall) 0x41 else 0x31 }, grant = grant)
     }
 
     private fun acceptManualDisplay(superseded: VrDisplayRequest? = vrDisplayRequest) {
@@ -728,9 +729,9 @@ object Glasses {
         }
     }
 
-    fun saveVitureDefaultDisplay(generation: Long) = post(generation = generation, requiresCommands = true) {
-        val mode = (link as? VitureSdkLink)?.deviceDisplayMode() ?: return@post
-        if (mode >= 0) controlViture(VitureSdk.CONTROL_DEFAULT_DISPLAY, mode.toFloat()) else vitureError(mode)
+    fun saveVitureDefaultDisplay(generation: Long) = postControl(generation) { grant ->
+        val mode = (link as? VitureSdkLink)?.deviceDisplayMode() ?: return@postControl
+        if (mode >= 0) controlViture(VitureSdk.CONTROL_DEFAULT_DISPLAY, mode.toFloat(), grant = grant) else vitureError(mode)
     }
 
     private fun vitureError(code: Int) = publish {
@@ -917,12 +918,13 @@ object Glasses {
             vitureError(-10)
             return false
         }
-        if (grant?.isValid(app) == false) {
+        val allowed = { grant?.isValid(app) != false }
+        val rc = if (explicitOff) explicitNativeOff(sdk, allowed) else sdk.deviceControl(command, value, extra, allowed)
+        if (rc == null) {
             if (hostKey != null) clearNativeRestore(key = hostKey)
             readAfterFailure()
             return false
         }
-        val rc = if (explicitOff) explicitNativeOff(sdk) else sdk.deviceControl(command, value, extra)
         val handoff = command == VitureSdk.CONTROL_NATIVE_MODE && value == 1f && !old.nativeTracking
         if (rc == 0) {
             if (dofAction == DofAction.HOST) {
@@ -1049,14 +1051,16 @@ object Glasses {
         return copy(interruptedNativeDof = mode)
     }
 
-    private fun explicitNativeOff(sdk: VitureDeviceLink): Int {
+    private fun explicitNativeOff(sdk: VitureDeviceLink, allowed: () -> Boolean): Int? {
         val queued = vrNativeDof
         val key = queued?.key ?: nativeRestoreKey()
         val saved = key?.let(::savedNativeRestore) ?: 0
-        if (queued == null && saved == 0) return sdk.deviceControl(VitureSdk.CONTROL_NATIVE_DOF, 0f, 0)
+        if (queued == null && saved == 0) return sdk.deviceControl(VitureSdk.CONTROL_NATIVE_DOF, 0f, allowed = allowed)
 
         if (sdk.deviceValue(VitureSdk.VALUE_NATIVE_MODE) != 1f) return -10
-        when (sdk.deviceValue(VitureSdk.VALUE_NATIVE_DOF)) {
+        val dof = sdk.deviceValue(VitureSdk.VALUE_NATIVE_DOF)
+        if (!allowed()) return null
+        when (dof) {
             0f -> return if (clearNativeRestore(key = key)) 0 else -10
             1f, 2f -> Unit
             else -> return -10
@@ -1064,7 +1068,7 @@ object Glasses {
         // An interrupted Off cannot be distinguished from an accepted Off. Keep the prior
         // mode as a negative value for manual recovery only, never an automatic write.
         if (key != null && saved in 1..2 && !stageNativeChoice(key, saved, -saved)) return -10
-        val rc = sdk.deviceControl(VitureSdk.CONTROL_NATIVE_DOF, 0f, 0)
+        val rc = sdk.deviceControl(VitureSdk.CONTROL_NATIVE_DOF, 0f, allowed = allowed)
         if (rc == 0) {
             if (!clearNativeRestore(accepted = true, key = key)) Log.w(TAG, "Could not clear interrupted Off")
         } else if (saved in 1..2 && !saveNativeRestore(NativeRestore(saved, linkGeneration, key))) {
@@ -1175,18 +1179,18 @@ object Glasses {
         }
     }
 
-    private fun restoreNativeTracking(pending: NativeRestore, retries: Int = 2) {
+    private fun restoreNativeTracking(pending: NativeRestore, retries: Int = 2, grant: AgentAccess.CommandGrant? = null) {
         if (vrNativeDof !== pending || linkGeneration != pending.generation || (_state.value.vrActive && !nativeFallback)) return
         if (pending.linkRetryPending) return
         val choice = trackingChoice
         pending.retryOffered = false
         // A failed rollback can read Off once and lose readback before its next attempt.
         if (!pending.temporary || nativeFallback) pending.rollbackOnUnknown = pending.acknowledgedOff
-        if (controlViture(VitureSdk.CONTROL_NATIVE_DOF, pending.dof.toFloat(), dofAction = DofAction.RESTORE)) {
+        if (controlViture(VitureSdk.CONTROL_NATIVE_DOF, pending.dof.toFloat(), dofAction = DofAction.RESTORE, grant = grant)) {
             clearNativeRestore()
             return
         }
-        if (retries == 0) {
+        if (retries == 0 || grant?.isValid(app) == false) {
             if (pending === vrNativeDof && pending.key != null && !_state.value.vrActive) {
                 pending.retryOffered = true
                 publish { it.copy(viture = it.viture?.withTrackingRecovery()) }
@@ -1200,7 +1204,7 @@ object Glasses {
             val device = _state.value.viture
             if (choice == trackingChoice || (pending.finishLoss == null && device?.nativeMode == 1 &&
                     device.nativeDof == 0 && !device.nativeModePending)) {
-                restoreNativeTracking(pending, retries - 1)
+                restoreNativeTracking(pending, retries - 1, grant)
             }
             if (!pending.linkRetryPending) pending.finishLoss?.invoke()
         }, 300)
@@ -1572,14 +1576,19 @@ object Glasses {
         return l.send(msgId, payload)
     }
 
-    private fun post(requiresCommands: Boolean = false, generation: Long? = null, block: () -> Unit) {
+    private fun postControl(generation: Long? = null, requiresCommands: Boolean = true,
+        block: (AgentAccess.CommandGrant?) -> Unit) {
         // Compose invokes agent clicks synchronously. The glasses handler runs on a different thread.
         val grant = if (requiresCommands) AgentAccess.requireCommandsForUiAction() else null
-        if (!::handler.isInitialized) return
-        if (generation == null && grant == null) handler.post(block)
-        else handler.post {
-            if ((generation == null || generation == linkGeneration) && grant?.isValid(app) != false) block()
+        post(generation) {
+            if (grant?.isValid(app) != false) block(grant)
         }
+    }
+
+    private fun post(generation: Long? = null, block: () -> Unit) {
+        if (!::handler.isInitialized) return
+        if (generation == null) handler.post(block)
+        else handler.post { if (generation == linkGeneration) block() }
     }
 
     private fun publish(transform: (GlassesState) -> GlassesState) {

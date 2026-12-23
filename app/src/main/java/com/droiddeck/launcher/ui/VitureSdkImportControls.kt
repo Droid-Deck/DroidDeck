@@ -100,11 +100,11 @@ internal fun VitureSdkImportControls(glasses: GlassesState, visible: Boolean) {
                 SettingsRow(stringResource(if (loaded) R.string.viture_sdk_ready else R.string.viture_sdk_title),
                     if (loaded) stringResource(R.string.viture_sdk_ready_hint) else null) {
                     SecondaryButton(stringResource(R.string.common_delete), modifier = Modifier.testTag("viture-sdk-remove")) {
-                        AgentAccess.requireCommandsForUiAction()
+                        val grant = AgentAccess.requireCommandsForUiAction()
                         busy = true
                         scope.launch {
                             try {
-                                Glasses.removeVitureSdk()
+                                Glasses.removeVitureSdk(grant)
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: Exception) {

@@ -169,9 +169,10 @@ internal object VitureSdkImport {
         File(root, "current").exists()
     }
 
-    fun remove(context: Context) = remove(root(context))
+    fun remove(context: Context, allowed: () -> Boolean) = remove(root(context), allowed)
 
-    internal fun remove(root: File) = withInstallLock(root) {
+    internal fun remove(root: File, allowed: () -> Boolean = { true }) = withInstallLock(root) {
+        check(allowed()) { "SDK removal authorization expired" }
         // Recovery must never promote a backup after the user removes the SDK.
         for (name in listOf("previous", "activation.pending", "current")) {
             val path = File(root, name)

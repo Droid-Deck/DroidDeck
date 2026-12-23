@@ -57,6 +57,9 @@ request still returns `pending` but saves nothing.
 A `pending` response acknowledges the request. Check `glasses status` for the applied settings
 and any device error. Agent UI clicks require the same opt-in for hardware tracking changes,
 locking the display button, starting a VITURE import, deleting the saved SDK or using the camera preview.
+Turning droiddeckctl off invalidates queued VITURE writes that require opt-in, including SDK deletion.
+Turning it back on requires a fresh request. A device write or removal already in
+progress can finish, and DroidDeck can still restore a tracking mode it suspended.
 The bridge rejects `ui click` on the SDK installation confirmation button even with commands
 enabled. DroidDeck trusts Android input, including `ui tap` from an authorized ADB host.
 Such a host can confirm the installation of the selected SDK.

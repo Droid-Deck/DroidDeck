@@ -68,6 +68,17 @@ class VitureSdkImportTest {
         assertFalse(VitureSdkImport.loadForDiagnostic(root) { error("removed SDK") })
     }
 
+    @Test fun deniedRemovalPreservesEveryFileNeededForRecovery() {
+        val installed = prepare().use { it.install { true } }
+        val previous = File(root, "previous")
+        installed.copyRecursively(previous)
+        val pending = File(root, "activation.pending").apply { writeBytes(byteArrayOf(1)) }
+        assertThrows(IllegalStateException::class.java) { VitureSdkImport.remove(root) { false } }
+        assertTrue(File(installed, "libglasses.so").isFile)
+        assertTrue(File(previous, "libglasses.so").isFile)
+        assertArrayEquals(byteArrayOf(1), pending.readBytes())
+    }
+
     @Test fun removalDiscardsBothTheSavedSdkAndItsRecoveryCopy() {
         val installed = prepare().use { it.install { true } }
         installed.copyRecursively(File(root, "previous"))
