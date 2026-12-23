@@ -949,7 +949,7 @@ object ComponentsManager {
                     guardedTrial -> "guardedTrial"
                     else -> "package"
                 })
-                .put("file", if (guarded) ".droiddeck-guarded" else wcp.name)
+                .put("file", if (guarded && !guardedTrial) ".droiddeck-guarded" else wcp.name)
                 .put("label", info.version).put("expectedProtonVersion", p.version)
                 .apply {
                     if (guarded) put("targetFile", wcp.name)
@@ -957,6 +957,7 @@ object ComponentsManager {
                     if (bridgeOwned) put("bridge", true)
                     if (guardedTrial) {
                         val active = state.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(info.comp)
+                        put("trial", true)
                         put("trialExpectedVersion", p.version)
                         put("trialExpectedFile", active?.optString("file").orEmpty())
                         put("trialExpectedSelectionAt", active?.optLong("at", -1L) ?: -1L)
@@ -1206,8 +1207,8 @@ object ComponentsManager {
                         continue
                     }
                     queued.sub(pid).put(comp, JSONObject()
-                        .put("kind", "guardedTrial").put("file", ".droiddeck-guarded").put("targetFile", target)
-                        .put("label", target.removeSuffix(".wcp")).put("auto", true)
+                        .put("kind", "guardedTrial").put("file", target).put("targetFile", target)
+                        .put("label", target.removeSuffix(".wcp")).put("auto", true).put("trial", true)
                         .put("expectedProtonVersion", p.version).put("trialExpectedVersion", p.version)
                         .put("trialExpectedFile", expectedFile).put("trialExpectedSelectionAt", expectedAt))
                     markerChanged = true
