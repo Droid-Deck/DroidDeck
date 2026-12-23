@@ -222,4 +222,70 @@ class StorageScanTest {
         assertEquals(without.buckets.getValue(Bucket.TOOLS) + vr.bytes, with.buckets.getValue(Bucket.TOOLS))
         assertEquals(without.buckets.getValue(Bucket.SYSTEM), with.buckets.getValue(Bucket.SYSTEM))
     }
+
+    @Test fun anInstalledDesktopPackMovesFromSystemIntoDesktopBucket() {
+        val blocks = StorageScan.diskBytes
+        StorageScan.diskBytes = { if (android.system.OsConstants.S_ISREG(it.st_mode)) it.st_size else 0 }
+        try { desktopPackAccounting() } finally { StorageScan.diskBytes = blocks }
+    }
+
+    @Test fun desktopSizeIsClampedToRemainingSystemBytes() {
+        val blocks = StorageScan.diskBytes
+        StorageScan.diskBytes = { if (android.system.OsConstants.S_ISREG(it.st_mode)) it.st_size else 0 }
+        try { desktopSizeClamped() } finally { StorageScan.diskBytes = blocks }
+    }
+
+    private fun writeDesktopPack(rootfs: File, reportedSize: Long) {
+        File(rootfs, com.droiddeck.launcher.runtime.DesktopPack.INFO).apply {
+            parentFile?.mkdirs()
+            writeText("""{"tag":"ubuntu-r1-desktop","url":"https://example.invalid/desktop.tar.zst","sha256":"00","size":1}""")
+        }
+        File(rootfs, ".droiddeck-pkg-${com.droiddeck.launcher.runtime.DesktopCatalog.DESKTOP_ID}").apply {
+            parentFile?.mkdirs()
+            writeText("ubuntu-r1-desktop\n")
+        }
+        val manifest = File(rootfs, "${com.droiddeck.launcher.runtime.DesktopPack.META}/files.tsv.gz").apply { parentFile?.mkdirs() }
+        java.util.zip.GZIPOutputStream(manifest.outputStream()).bufferedWriter().use {
+            it.write("N\tF\t$reportedSize\t00\tusr/bin/kwin_wayland\n")
+        }
+    }
+
+    private fun desktopPackAccounting() {
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+        val rootfs = com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(app)
+        File(rootfs, "usr/bin/base").apply { parentFile?.mkdirs(); writeBytes(ByteArray(32768)) }
+        File(rootfs, "root/.local/share/flatpak/app/org.example.App/bin").apply { parentFile?.mkdirs(); writeBytes(ByteArray(4096)) }
+
+        val without = StorageScan.scan(app)
+        assertFalse(without.desktopPresent)
+        assertEquals(0L, without.desktopBytes)
+        assertEquals(4096L, without.buckets.getValue(Bucket.DESKTOP))
+
+        File(rootfs, "usr/bin/kwin_wayland").apply { parentFile?.mkdirs(); writeBytes(ByteArray(65536)) }
+        writeDesktopPack(rootfs, 65536L)
+
+        val with = StorageScan.scan(app)
+        assertTrue(with.desktopPresent)
+        assertEquals(65536L, with.desktopBytes)
+        assertEquals(65536L + 4096L, with.buckets.getValue(Bucket.DESKTOP))
+        assertEquals(
+            with.buckets.getValue(Bucket.DESKTOP) + with.buckets.getValue(Bucket.SYSTEM),
+            with.flatpak + with.desktopBytes + with.buckets.getValue(Bucket.SYSTEM),
+        )
+        assertTrue(with.buckets.getValue(Bucket.SYSTEM) >= 32768L)
+    }
+
+    private fun desktopSizeClamped() {
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+        val rootfs = com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(app)
+        File(rootfs, "usr/bin/base").apply { parentFile?.mkdirs(); writeBytes(ByteArray(4096)) }
+        writeDesktopPack(rootfs, 10_000_000L)
+
+        val report = StorageScan.scan(app)
+        assertTrue(report.desktopPresent)
+        assertEquals(0L, report.buckets.getValue(Bucket.SYSTEM))
+        assertTrue(report.desktopBytes > 0L)
+        assertTrue(report.desktopBytes < 10_000_000L)
+        assertEquals(report.desktopBytes, report.buckets.getValue(Bucket.DESKTOP))
+    }
 }

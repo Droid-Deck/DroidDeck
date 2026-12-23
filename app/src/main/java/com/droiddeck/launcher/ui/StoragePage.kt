@@ -134,6 +134,13 @@ internal fun StoragePanel(s: FrontEndState, a: FrontEndActions) {
     val summary = report?.let { remember(it, StorageState.keepGameFiles) { StorageSummary.of(it) } } ?: StorageState.saved
     LaunchedEffect(Unit) { StorageState.refresh(ctx); AgentStorage.measure(ctx) }
     LaunchedEffect(s.sessionRunning) { if (!s.sessionRunning) StorageState.refresh(ctx, force = report != null) }
+    var wasBusy by remember { mutableStateOf(s.busy) }
+    var hadDesktop by remember { mutableStateOf(s.desktopPresent) }
+    LaunchedEffect(s.busy, s.desktopPresent) {
+        if ((wasBusy && !s.busy) || hadDesktop != s.desktopPresent) StorageState.refresh(ctx, force = true)
+        wasBusy = s.busy
+        hadDesktop = s.desktopPresent
+    }
     if (summary == null) {
         Measuring { StorageState.refresh(ctx, force = true) }
         return
@@ -156,7 +163,7 @@ internal fun StoragePanel(s: FrontEndState, a: FrontEndActions) {
         "games" -> GamesView(report, s.sessionRunning, a) { view = "overview" }
         "data" -> GameDataView(report, s.sessionRunning, onCleanUp = { cleanup = true }) { view = "overview" }
         "components" -> ComponentsView(report, s.sessionRunning) { view = "overview" }
-        "desktop" -> DesktopView(report, s.sessionRunning) { view = "overview" }
+        "desktop" -> DesktopView(report, s, a) { view = "overview" }
         "stores" -> StoreGamesView(report, s.sessionRunning) { view = "overview" }
         "tools" -> ToolsView(report, s.sessionRunning) { view = "overview" }
         "system" -> SystemView(report, s.sessionRunning) { view = "overview" }
@@ -166,7 +173,7 @@ internal fun StoragePanel(s: FrontEndState, a: FrontEndActions) {
 
 private val SECTIONS = mapOf(
     "games" to R.string.storage_games, "data" to R.string.storage_game_data, "components" to R.string.storage_components,
-    "desktop" to R.string.storage_desktop, "stores" to R.string.storage_stores, "tools" to R.string.storage_tools,
+    "desktop" to R.string.rail_desktop, "stores" to R.string.storage_stores, "tools" to R.string.storage_tools,
     "system" to R.string.storage_system,
 )
 
@@ -442,10 +449,15 @@ private fun OverviewContent(
                 report.buckets.getValue(Bucket.STORES), m, onClick = openTile("stores"))
         },
         { m ->
-            BucketCard(Bucket.DESKTOP, Icons.Outlined.Monitor, stringResource(R.string.storage_desktop),
+            val detail = if (report.desktop > 0) {
+                "${stringResource(R.string.content_linux_desktop)} ${gb(report.desktop)} · " +
+                    pluralStringResource(R.plurals.storage_desktop_apps, report.flatpakApps, report.flatpakApps)
+            } else {
                 pluralStringResource(R.plurals.storage_desktop_apps, report.flatpakApps, report.flatpakApps) +
-                    " · " + stringResource(R.string.storage_desktop_shared, gb(report.flatpakShared)),
-                report.buckets.getValue(Bucket.DESKTOP), m, onClick = openTile("desktop"))
+                    " · " + stringResource(R.string.storage_desktop_shared, gb(report.flatpakShared))
+            }
+            BucketCard(Bucket.DESKTOP, Icons.Outlined.Monitor, stringResource(R.string.rail_desktop),
+                detail, report.buckets.getValue(Bucket.DESKTOP), m, onClick = openTile("desktop"))
         },
         { m ->
             val clearable = report.systemClearable + agentBytes().sumOf { it.second }
@@ -476,7 +488,7 @@ private fun bucketLabel(bucket: Bucket) = stringResource(when (bucket) {
     Bucket.TOOLS -> R.string.storage_legend_tools
     Bucket.COMPONENTS -> R.string.storage_legend_components
     Bucket.STORES -> R.string.storage_legend_stores
-    Bucket.DESKTOP -> R.string.storage_legend_desktop
+    Bucket.DESKTOP -> R.string.rail_desktop
     Bucket.SYSTEM -> R.string.storage_legend_system
     Bucket.DROIDDECK -> R.string.storage_legend_app
 })
@@ -1473,16 +1485,47 @@ internal fun ComponentsView(report: StorageReport, sessionRunning: Boolean, onBa
 }
 
 @Composable
-private fun DesktopView(report: StorageReport, sessionRunning: Boolean, onBack: () -> Unit) {
+internal fun DesktopView(report: StorageReport, s: FrontEndState, a: FrontEndActions, onBack: () -> Unit) {
     val ctx = LocalContext.current
-    val busy = sessionRunning || StorageState.busy
+    val busy = s.sessionRunning || s.busy || StorageState.busy
+    val desktopPresent = report.desktopPresent && s.desktopPresent
+    var confirmDesktop by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<com.droiddeck.launcher.storage.FlatpakUsage?>(null) }
     var confirmPrune by remember { mutableStateOf(false) }
-    SubHeader(stringResource(R.string.storage_desktop), stringResource(R.string.storage_desktop_detail, gb(report.flatpak)), onBack) {
+    val detail = if (desktopPresent) gb(report.desktopBytes + report.flatpak)
+    else stringResource(R.string.storage_desktop_detail, gb(report.flatpak))
+    SubHeader(stringResource(R.string.rail_desktop), detail, onBack) {
         PrimaryButton(stringResource(R.string.storage_desktop_prune), compact = true, enabled = !busy && report.flatpakRuntimes + report.flatpakCache >= ONE_MB) { confirmPrune = true }
     }
     ActionStatus()
-    if (sessionRunning) { Note(stringResource(R.string.storage_session_running)); Spacer(Modifier.height(4.dp)) }
+    if (s.busy && s.stage.isNotEmpty()) {
+        val pal = LocalPalette.current
+        val colors = MaterialTheme.colorScheme
+        Row(
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(Shape14).background(colors.surface).border(1.dp, pal.line, Shape14).padding(12.dp),
+        ) {
+            CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp), color = pal.signal)
+            Text(
+                if (s.percent >= 0) stringResource(R.string.setup_runtime_progress, s.stage, s.percent) else s.stage,
+                fontSize = 13.sp, color = colors.onBackground,
+            )
+        }
+    }
+    if (s.sessionRunning) { Note(stringResource(R.string.storage_session_running)); Spacer(Modifier.height(4.dp)) }
+    if (desktopPresent) {
+        SectionTitle(stringResource(R.string.content_linux_desktop), gb(report.desktopBytes).takeIf { report.desktopBytes > 0 })
+        ListCard {
+            ItemRow(
+                stringResource(R.string.content_linux_desktop), stringResource(R.string.content_linux_desktop_hint), report.desktopBytes, true,
+                action = {
+                    SecondaryButton(stringResource(R.string.storage_uninstall), compact = true, enabled = !busy && !s.runtimeActionsBlocked) {
+                        confirmDesktop = true
+                    }
+                },
+            )
+        }
+    }
     SectionTitle(stringResource(R.string.storage_desktop_apps_title), null)
     ListCard {
         if (report.flatpakApps.isEmpty()) Text(stringResource(R.string.storage_desktop_none), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp))
@@ -1496,6 +1539,10 @@ private fun DesktopView(report: StorageReport, sessionRunning: Boolean, onBack: 
         ItemRow(stringResource(R.string.storage_desktop_runtimes), stringResource(R.string.storage_desktop_runtimes_detail), report.flatpakRuntimes, false)
         ItemRow(stringResource(R.string.storage_desktop_cache), stringResource(R.string.storage_desktop_cache_detail), report.flatpakCache, true)
     }
+    if (confirmDesktop) ConfirmDialog(
+        stringResource(R.string.desktop_uninstall_title), stringResource(R.string.desktop_remove_text),
+        stringResource(R.string.storage_uninstall), onConfirm = a.onRemoveDesktop, onDismiss = { confirmDesktop = false },
+    )
     confirm?.let { app ->
         ConfirmDialog(stringResource(R.string.storage_uninstall_title, app.name), stringResource(R.string.storage_flatpak_uninstall_body, gb(app.bytes)),
             stringResource(R.string.storage_uninstall), onConfirm = { StorageState.uninstallFlatpak(ctx, app.id) }, onDismiss = { confirm = null })
