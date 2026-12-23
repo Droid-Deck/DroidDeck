@@ -246,12 +246,13 @@ internal class ProtonMenu(
             Thread({
                 ProtonExtras.tidy(activity)
                 val left = ProtonExtras.untidy(activity)
-                // a tidy a session start or a save stopped is tried again
-                if (!SessionState.running && !ProtonExtras.heldBySave(activity)) tidyLeft = left
+                val restoreDeferred = ComponentUpdater.hasPendingDxvkRestore(activity)
+                // A deferred component restore means tidy has not completed; retry after its ledger settles.
+                if (!restoreDeferred && !SessionState.running && !ProtonExtras.heldBySave(activity)) tidyLeft = left
                 ui.post {
                     protonBusyId = null
                     refreshProtons()
-                    ensureAutoUpdates()
+                    if (restoreDeferred) retryAutoUpdatesLater() else ensureAutoUpdates()
                 }
             }, "proton-tidy").start()
             return
