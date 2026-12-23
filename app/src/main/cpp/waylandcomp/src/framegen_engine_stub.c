@@ -94,3 +94,6 @@ void fge_telemetry(float *accepted, float *source_rate, float *thermal) {
 }
 const char *fge_engine_name(int kind) { return kind == 2 ? "ZeroFG" : kind == 1 ? "DD-FG Native" : "LSFG Native"; }
 const char *fge_build_info(void) { return "stub"; }
+
+/* npu_sr.h */
+int lsfg_npu_leaves_room(void) { return 1; }

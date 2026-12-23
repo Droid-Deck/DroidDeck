@@ -23,5 +23,7 @@ int npu_sr_execute(void);
 void npu_sr_release(VkDevice dev);
 /* The filter has a graph or is preparing one, so another NPU user has to leave it half of the VTCM. */
 int npu_sr_in_use(void);
+/* 0 while frame generation has the NPU open without a limit on its VTCM (lsfg_npu_host.cpp). */
+int lsfg_npu_leaves_room(void);
 
 #endif

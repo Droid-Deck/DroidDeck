@@ -63,6 +63,7 @@ int main(void) {
 '''
 
 HOST_PREAMBLE = r'''
+#include <atomic>
 #include <cassert>
 #include <cstdint>
 #include <cstring>
@@ -94,6 +95,7 @@ static unsigned appliedGame;
 static unsigned vkp_framegen_applied_lsfg_game() { return appliedGame; }
 static unsigned g_connectGeneration;
 static int g_vtcmBytes, filterInUse;
+static std::atomic<bool> g_engaged{false};
 enum { LSFG_NPU_ENGINE_VTCM_NEED = 4 << 20 };
 static int npu_sr_in_use() { return filterInUse; }
 static lsfg_npu_connect_fn connector;
@@ -164,9 +166,12 @@ int main() {
     host.shareVtcm();
     assert(releases == 0);
     filterInUse = 1;
+    assert(lsfg_npu_leaves_room());
+    g_engaged = true;
+    assert(!lsfg_npu_leaves_room());
     host.shareVtcm();
     host.shareVtcm();
-    assert(releases == 1);
+    assert(releases == 1 && lsfg_npu_leaves_room());
     host.configure(true, "/files/dsp", "/files/params");
     expect("/files/dsp", "/files/params");
     assert(g_config.vtcm_bytes == LSFG_NPU_ENGINE_VTCM_NEED);
@@ -207,7 +212,7 @@ class LsfgNpuSettingTest(unittest.TestCase):
         if not compiler:
             self.skipTest('A host C++ compiler is required')
         source = HOST.read_text()
-        code = HOST_PREAMBLE + function(source, 'dllBeside') + '\n' + function(source, 'pipe') + '\n' + function(source, 'NpuHost::configure') + '\n' + function(source, 'NpuHost::shareVtcm') + HOST_CHECKS
+        code = HOST_PREAMBLE + function(source, 'dllBeside') + '\n' + function(source, 'pipe') + '\n' + function(source, 'NpuHost::configure') + '\n' + function(source, 'NpuHost::shareVtcm') + '\n' + function(source, 'lsfg_npu_leaves_room') + HOST_CHECKS
         with tempfile.TemporaryDirectory(prefix='droiddeck-lsfg-npu-folders-') as tmp:
             folder = Path(tmp)
             (folder / 'folders.cpp').write_text(code)

@@ -29,6 +29,7 @@ void vkp_framegen_set_lsfg_game(unsigned generation);
 unsigned vkp_framegen_applied_lsfg_game(void);
 int vkp_queue_supported(void);
 int npu_sr_in_use(void);   // npu_sr.h
+int lsfg_npu_leaves_room(void);
 int vkp_pass_can_queue(void);
 VkFence vkp_pass_queue(void);
 void vkp_queue_settle(void);
@@ -266,6 +267,8 @@ void NpuHost::shareVtcm() {
     g_vtcmBytes = most;
     release();
 }
+
+extern "C" int lsfg_npu_leaves_room(void) { return !g_engaged.load() || g_vtcmBytes != 0; }
 
 void NpuHost::configureBudget(uint32_t multiplier, uint32_t targetRate, float refreshHz) {
     budgetMult_ = multiplier;

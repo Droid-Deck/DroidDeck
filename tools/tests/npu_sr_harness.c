@@ -13,6 +13,8 @@ void droiddeck_log(const char *tag, const char *fmt, ...);
 void vkp_queue_settle(void) {}
 int vkp_completion_unknown(void) { return 0; }
 int vkp_ahb_memory(void) { return 1; }
+static int room = 1;
+int lsfg_npu_leaves_room(void) { return room; }
 
 #include "npu_sr.c"
 
@@ -20,7 +22,7 @@ struct vk_api g_vk;
 
 static _Atomic int builds, frees, runs, late_lines;
 static _Atomic uint32_t vtcm;
-static _Atomic int stuck, broken;
+static _Atomic int stuck, broken, build_stuck, build_fails;
 static int graph;
 
 void droiddeck_log(const char *tag, const char *fmt, ...) {
@@ -39,7 +41,9 @@ wl_fsr4_qnn *wl_fsr4_qnn_init_built_layout(const char *dir, const uint8_t *wpack
     (void)dir; (void)wpack; (void)bytes; (void)cache; (void)name; (void)power; (void)total; (void)in; (void)out;
     vtcm = vtcm_mb;
     builds++;
-    return (wl_fsr4_qnn *)&graph;
+    const int fails = build_fails;
+    while (build_stuck) usleep(1000);
+    return fails ? NULL : (wl_fsr4_qnn *)&graph;
 }
 void wl_fsr4_qnn_free(wl_fsr4_qnn *q) { (void)q; frees++; }
 const char *wl_fsr4_qnn_last_error(void) { return ""; }
@@ -99,6 +103,13 @@ static void wait_ready(int w, int h) {
     assert(!"no graph");
 }
 
+/* The last runs before earlier late ones are forgiven: all of them would take a busy machine past a deadline. */
+static void runs_until_forgiven(void) {
+    g_runs_in_time = LATE_FORGIVEN_RUNS - 3;
+    for (int i = 0; i < 2; i++) assert(npu_sr_execute() == 1);
+    assert(npu_sr_execute() == 1 && !g_late_runs);
+}
+
 int main(void) {
     g_vk.GetAndroidHardwareBufferPropertiesANDROID = ahb_props;
     g_vk.CreateBuffer = create_vk_buffer;
@@ -137,13 +148,14 @@ int main(void) {
 
     /* Hiccups far apart do not add up. */
     for (int i = 0; i < 2 * LATE_RUNS_MAX; i++) {
-        for (int k = 0; k < LATE_FORGIVEN_RUNS; k++) assert(npu_sr_execute() == 1);
+        runs_until_forgiven();
         stuck = 1;
         assert(npu_sr_execute() == 0);
         stuck = 0;
         wait_ready(960, 540);
+        assert(g_late_runs == 1 && g_runs_in_time == 0);
     }
-    for (int k = 0; k < LATE_FORGIVEN_RUNS; k++) assert(npu_sr_execute() == 1);
+    runs_until_forgiven();
 
     /* One that keeps missing it is left out until the filter is picked again, and its VTCM is not held for it. */
     late_lines = 0;
@@ -161,6 +173,26 @@ int main(void) {
     wait_ready(960, 540);
     assert(npu_sr_in_use() && npu_sr_execute() == 1);
 
+    /* Frame generation has the NPU to itself: it is asked for room and given some frames to make it. */
+    room = 0;
+    npu_sr_set_dir("/data");
+    for (int i = 0; i < 5; i++) assert(!ready(960, 540) && npu_sr_in_use());
+    room = 1;
+    assert(ready(960, 540));
+    room = 0;
+    for (int i = 0; i < ROOM_FRAMES; i++) assert(!ready(960, 540));
+    for (int i = 0; i < 2 * ROOM_FRAMES; i++) assert(ready(960, 540));
+    room = 1;
+
+    /* A run from before the filter was picked again does not count against it, however it ends. */
+    stuck = broken = 1;
+    assert(npu_sr_execute() == 0);
+    npu_sr_set_dir("/data");
+    stuck = 0;
+    for (int i = 0; i < 5000 && !ready(960, 540); i++) usleep(1000);
+    broken = 0;
+    assert(ready(960, 540) && npu_sr_execute() == 1);
+
     /* Another size takes the graph's place, and a failed run ends its use. */
     wait_ready(1280, 720);
     assert(builds == 2 && frees == 1);
@@ -168,6 +200,15 @@ int main(void) {
     assert(npu_sr_execute() == 0);
     for (int i = 0; i < 40; i++) assert(!ready(1280, 720));
     assert(!npu_sr_in_use() && builds == 2);
+    broken = 0;
+
+    /* Nor does a build from before it. */
+    build_stuck = build_fails = 1;
+    while (builds == 2) assert(!ready(640, 360));
+    npu_sr_set_dir("/data");
+    build_stuck = build_fails = 0;
+    wait_ready(640, 360);
+    assert(builds == 4);
     puts("PASS");
     return 0;
 }

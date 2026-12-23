@@ -28,6 +28,8 @@
 #define LATE_RUNS_MAX 3
 #define LATE_FORGIVEN_RUNS 3600 /* a minute of runs in time: a hiccup now and then is no broken NPU */
 #define STATS_FRAMES 3600
+/* Frame generation makes room when it plans its next frame, unless it is open without planning any. */
+#define ROOM_FRAMES 30
 
 /* Guarded by g_mu. */
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -37,6 +39,8 @@ static int g_worker;
 static int g_want_w, g_want_h; /* asked for, not taken by the worker yet */
 static int g_building;
 static int g_failed_w, g_failed_h;
+static unsigned g_pick; /* a run or a build from before the filter was picked again does not count against it */
+static int g_no_room;
 static wl_fsr4_qnn *g_graph;
 static int g_w, g_h;
 static unsigned g_generation; /* of g_graph */
@@ -77,6 +81,7 @@ static wl_fsr4_qnn *build(const char *dir, int w, int h) {
 static void run_graph(void) {
     wl_fsr4_qnn *q = g_graph;
     const int w = g_w, h = g_h;
+    const unsigned pick = g_pick;
     double ms = 0;
     g_run = RUN_ACTIVE;
     pthread_mutex_unlock(&g_mu);
@@ -91,8 +96,10 @@ static void run_graph(void) {
     g_run_ms = ms;
     g_used = t1;
     if (!ok) {
-        g_failed_w = w;
-        g_failed_h = h;
+        if (pick == g_pick) {
+            g_failed_w = w;
+            g_failed_h = h;
+        }
         droiddeck_log("error", "NPU upscaler: a run failed; FSR instead");
     } else if (g_run_late) {
         droiddeck_log("effects", "NPU upscaler: the NPU answered after %.0f ms", ms_between(&t0, &t1));
@@ -132,6 +139,7 @@ static void *worker(void *arg) {
         }
         char dir[sizeof(g_dir)];
         const int w = g_want_w, h = g_want_h;
+        const unsigned pick = g_pick;
         wl_fsr4_qnn *old = g_graph;
         snprintf(dir, sizeof(dir), "%s", g_dir);
         g_want_w = g_want_h = 0;
@@ -157,7 +165,7 @@ static void *worker(void *arg) {
             g_w = w;
             g_h = h;
             g_generation++;
-        } else {
+        } else if (pick == g_pick) {
             g_failed_w = w;
             g_failed_h = h;
         }
@@ -170,6 +178,8 @@ void npu_sr_set_dir(const char *dir) {
     snprintf(g_dir, sizeof(g_dir), "%s", dir ? dir : "");
     g_failed_w = g_failed_h = 0;
     g_late_runs = 0;
+    g_no_room = 0;
+    g_pick++;
     pthread_mutex_unlock(&g_mu);
 }
 
@@ -304,8 +314,12 @@ int npu_sr_ready(VkDevice dev, const VkPhysicalDeviceMemoryProperties *mp, int w
     pthread_mutex_lock(&g_mu);
     if (g_dir[0] && !g_building && !g_want_w && g_run == RUN_NONE && !too_late() &&
         !(w == g_failed_w && h == g_failed_h)) {
+        const int room = lsfg_npu_leaves_room();
+        if (room) g_no_room = 0;
         if (!g_graph || w != g_w || h != g_h) {
             ask(w, h);
+        } else if (!room && g_no_room < ROOM_FRAMES) {
+            g_no_room++;
         } else if (import_graph(dev, mp) == 0) {
             g_seen = 0;
             clock_gettime(CLOCK_MONOTONIC, &g_used);
