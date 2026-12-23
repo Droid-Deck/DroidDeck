@@ -301,6 +301,19 @@ class ComponentUpdatesTest {
         assertEquals("rolled back", line("dxvk-arm64ec").getString("note"))
     }
 
+    @Test fun choosingAutoAgainForFexCoversBothItsWindowsAndLinuxBuilds() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val updates = File(context.filesDir, "components/updates.json").apply { parentFile?.mkdirs() }
+        fun rolledBack(build: String) = JSONObject().put("current", "").put("note", "rolled back").put("bad", JSONArray().put(build))
+        updates.writeText(JSONObject().put("fexLinux", rolledBack("2611-r3"))
+            .put("lines", JSONObject().put("fex", rolledBack("DD-FEXCore-2611+3-nightly.wcp")).put("dxvk", rolledBack("DD-dxvk-3.1.1+190-nightly.wcp"))).toString())
+        ComponentUpdater.retry(context, "fex")
+        val state = JSONObject(updates.readText())
+        assertFalse(state.getJSONObject("fexLinux").has("bad"))
+        assertFalse(state.getJSONObject("lines").getJSONObject("fex").has("bad"))
+        assertTrue(state.getJSONObject("lines").getJSONObject("dxvk").has("bad"))
+    }
+
     @Test fun choosingAutoAgainLeavesAnUnfinishedRollbackAlone() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val updates = File(context.filesDir, "components/updates.json").apply { parentFile?.mkdirs() }

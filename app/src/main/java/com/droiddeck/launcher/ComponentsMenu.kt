@@ -96,9 +96,10 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
     fun chooseFexWindows(file: String) = chooseFex(SessionPrefs.fexChoice(activity).copy(mode = FexCatalog.MIX, windows = file))
 
     private fun chooseFex(choice: FexCatalog.Choice) {
+        val returningToAuto = choice.mode == FexCatalog.AUTO && SessionPrefs.fexChoice(activity).mode != FexCatalog.AUTO
         SessionPrefs.setFexChoice(activity, choice)
         fexBuilds = fexBuilds.copy(mode = choice.mode, pairs = fexBuilds.pairs.map { it.copy(active = choice.mode == FexCatalog.PAIR && it.key == choice.pair) })
-        checkComponentUpdates(force = true)
+        checkAfterChoice("fex", returningToAuto)
     }
 
     fun refreshFexBuilds() {
@@ -152,6 +153,10 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
         SessionPrefs.setComponentMode(activity, comp, mode)
         compModes = compModes + (comp to mode)
         if (mode != ComponentUpdates.AUTO) return
+        checkAfterChoice(comp, returningToAuto)
+    }
+
+    private fun checkAfterChoice(comp: String, returningToAuto: Boolean) {
         if (!returningToAuto) return checkComponentUpdates(force = true)
         Thread({
             runCatching { ComponentUpdater.retry(activity, comp) }.onFailure { Log.w(TAG, "component retry", it) }

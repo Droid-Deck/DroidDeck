@@ -442,9 +442,10 @@ object ComponentUpdater {
 
     fun retry(context: Context, comp: String) = synchronized(lock) {
         val state = load(context)
-        val lines = state.optJSONObject("lines") ?: return@synchronized
-        for (line in ComponentUpdates.LINES.filter { it.comp == comp }) {
-            val ls = lines.optJSONObject(line.key) ?: continue
+        val lines = state.optJSONObject("lines")
+        val tracked = ComponentUpdates.LINES.filter { it.comp == comp }.mapNotNull { lines?.optJSONObject(it.key) } +
+            listOfNotNull(if (comp == "fex") state.optJSONObject(FEX_LINUX) else null)
+        for (ls in tracked) {
             if (rollingBack(ls)) continue
             ls.remove("bad")
             ls.remove("note")
