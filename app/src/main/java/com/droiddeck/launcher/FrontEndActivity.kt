@@ -3039,11 +3039,11 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             onViewProton = { components.compProton = it },
             defaultProtonId = components.compDefault,
             onComp = { components.compComp = it },
-            onSwap = { file -> components.compProton?.let { pid -> components.componentAction(getString(R.string.comp_busy_swapping)) { ComponentsManager.chooseByHand(this, pid, components.compComp) { ComponentsManager.swap(this, pid, file) } } } },
-            onRestore = { version -> components.compProton?.let { pid -> components.componentAction(getString(R.string.comp_busy_restoring)) { ComponentsManager.chooseByHand(this, pid, components.compComp) { ComponentsManager.restore(this, pid, components.compComp, version) } } } },
-            onCancelQueued = { components.compProton?.let { pid -> components.componentAction(getString(R.string.comp_busy_cancelling)) { ComponentsManager.chooseByHand(this, pid, components.compComp) { ComponentsManager.cancelQueued(this, pid, components.compComp); getString(R.string.comp_swap_cancelled) } } } },
+            onSwap = { file -> components.compProton?.let { pid -> val comp = components.compComp; components.componentAction(getString(R.string.comp_busy_swapping)) { ComponentsManager.chooseByHand(this, pid, comp) { ComponentsManager.swap(this, pid, file) } } } },
+            onRestore = { version -> components.compProton?.let { pid -> val comp = components.compComp; components.componentAction(getString(R.string.comp_busy_restoring)) { ComponentsManager.chooseByHand(this, pid, comp) { ComponentsManager.restore(this, pid, comp, version) } } } },
+            onCancelQueued = { components.compProton?.let { pid -> val comp = components.compComp; components.componentAction(getString(R.string.comp_busy_cancelling)) { ComponentsManager.chooseByHand(this, pid, comp) { ComponentsManager.cancelQueued(this, pid, comp); getString(R.string.comp_swap_cancelled) } } } },
             onDeletePackage = { file -> components.componentAction(getString(R.string.comp_busy_deleting)) { ComponentsManager.deletePackage(this, file) } },
-            onDeleteOriginal = { version -> components.compProton?.let { pid -> components.componentAction(getString(R.string.comp_busy_deleting)) { ComponentsManager.deleteOriginal(this, pid, components.compComp, version) } } },
+            onDeleteOriginal = { version -> components.compProton?.let { pid -> val comp = components.compComp; components.componentAction(getString(R.string.comp_busy_deleting)) { ComponentsManager.deleteOriginal(this, pid, comp, version) } } },
             onDownload = { components.downloadComponent(it) },
             onRefresh = {
                 components.refreshComponentCatalog()

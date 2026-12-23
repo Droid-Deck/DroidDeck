@@ -28,6 +28,7 @@ object ComponentUpdater {
     private const val ORIGINAL_OF = "original "
     private const val UNPICKED = "$ORIGINAL_OF/"
     private val lock = Any()
+    private val switching = HashSet<String>()
     private val io = Any()
 
     data class Status(val line: String, val current: String, val previous: String, val protons: List<String>, val note: String)
@@ -86,7 +87,7 @@ object ComponentUpdater {
         comp == "fex" && SessionPrefs.fexChoice(context).mode != FexCatalog.AUTO
 
     private fun managed(context: Context, comp: String): Boolean =
-        comp == "fex" || SessionPrefs.componentMode(context, comp) == ComponentUpdates.AUTO && !(comp == "dxvk" && ComponentsManager.hardwareDxvk(context))
+        comp == "fex" || synchronized(switching) { comp !in switching && SessionPrefs.componentMode(context, comp) == ComponentUpdates.AUTO } && !(comp == "dxvk" && ComponentsManager.hardwareDxvk(context))
 
     private fun fexWindowsChoice(context: Context, ls: JSONObject): String? {
         val choice = SessionPrefs.fexChoice(context)
@@ -524,9 +525,15 @@ object ComponentUpdater {
         save(context, state)
     }
 
+    fun startAuto(context: Context, comp: String) = synchronized(switching) {
+        switching += comp
+        SessionPrefs.setComponentMode(context, comp, ComponentUpdates.AUTO)
+    }
+
     fun retry(context: Context, comp: String): Boolean = synchronized(lock) {
+        synchronized(switching) { switching -= comp }
         val state = load(context)
-        if (comp != "fex" && !takeOver(context, state, comp)) {
+        if (comp != "fex" && !ComponentsManager.exclusively { takeOver(context, state, comp) }) {
             SessionPrefs.setComponentMode(context, comp, ComponentUpdates.MANUAL)
             return false
         }

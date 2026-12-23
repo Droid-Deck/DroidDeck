@@ -547,6 +547,20 @@ class ComponentUpdatesTest {
         assertEquals("original", on.installed())
     }
 
+    @Test fun aCheckBeforeAutoTakesOverLeavesTheOriginalToBeRemembered() {
+        val on = Vkd3dProtons("DroidDeck-Proton-11-12.8")
+        on.manual()
+        on.pickOriginal()
+        ComponentUpdater.startAuto(on.context, "vkd3d")
+        ComponentUpdater.ensure(on.context, false)
+        assertEquals("original", on.installed())
+        assertTrue(ComponentUpdater.retry(on.context, "vkd3d"))
+        ComponentUpdater.ensure(on.context, false)
+        assertEquals(on.auto, on.installed())
+        on.manual()
+        assertEquals("original", on.installed())
+    }
+
     @Test fun theOriginalChosenRightAfterChoosingManualWinsOverTheSavedPick() {
         val on = Vkd3dProtons("DroidDeck-Proton-11-12.8")
         for (inUse in listOf(false, true)) {

@@ -990,6 +990,8 @@ object ComponentsManager {
         done
     }
 
+    internal fun <T> exclusively(block: () -> T): T = synchronized(lock, block)
+
     fun chooseByHand(context: Context, protonId: String, comp: String, change: () -> String): String = synchronized(lock) {
         change().also { markChosen(context, protonId, comp, true) }
     }
