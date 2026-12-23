@@ -529,7 +529,7 @@ object ComponentUpdater {
                 }
                 val attempted = runCatching {
                     if (work.optBoolean("guarded")) {
-                        ComponentsManager.rollbackAutoSelection(context, id, comp, from, to, work.optLong("generation", -1L))
+                        ComponentsManager.rollbackAutoSelection(context, id, comp, from, to, work.optLong("generation", -1L), p.version, expectedSelectionGeneration)
                     } else {
                         ComponentsManager.retryManagedRollback(context, id, comp, from, to, p.version, expectedSelectionGeneration)
                     }
