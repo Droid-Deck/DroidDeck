@@ -825,21 +825,77 @@ class GlassesVitureControlsTest {
         assertFalse(prefs.all.keys.any { it.startsWith("nativeRestore.") })
     }
 
-    private fun loseAnonymousTrial() {
+    private fun startFailingAnonymousTrial() {
         field("linkDevice").set(null, glasses(null))
         field("sink").set(null, Glasses.PoseSink { _, _, _, _, _ -> })
         device.nativeDof = 2f
         settings.value = settings.value.copy(headTracking = false)
         finishInitialization()
         Glasses.setHeadTracking(true)
-        val clock = shadowOf(Looper.getMainLooper())
-        clock.idle()
+        shadowOf(Looper.getMainLooper()).idle()
         assertNotNull(field("hostTrial").get(null))
         device.failRestore = true
+    }
+
+    private fun loseAnonymousTrial(timeoutFirst: Boolean = false) {
+        startFailingAnonymousTrial()
+        val clock = shadowOf(Looper.getMainLooper())
+        if (timeoutFirst) {
+            clock.idleFor(Duration.ofMillis(10_050))
+            assertNull(field("hostTrial").get(null))
+            assertFalse(settings.value.headTracking)
+            assertEquals(listOf(0f, 2f), device.controls.map { it.second })
+        }
         sdkCallbacks().onLost()
         clock.idle()
         assertFalse(device.closed)
         assertEquals(listOf(0f, 2f), device.controls.map { it.second })
+    }
+
+    @Test fun anonymousLossAfterTimeoutWaitsForTheScheduledRollback() {
+        loseAnonymousTrial(timeoutFirst = true)
+        device.failRestore = false
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
+        assertEquals(listOf(0f, 2f, 2f), device.controls.map { it.second })
+        assertEquals(2f, device.nativeDof)
+        assertTrue(device.closed)
+        assertTrue(state.value.poseReadFailed)
+        assertNull(field("link").get(null))
+    }
+
+    @Test fun anonymousLossBetweenRetriesDoesNotRestartTheTimeoutBudget() {
+        startFailingAnonymousTrial()
+        val clock = shadowOf(Looper.getMainLooper())
+        clock.idleFor(Duration.ofMillis(10_350))
+        assertEquals(listOf(0f, 2f, 2f), device.controls.map { it.second })
+        sdkCallbacks().onLost()
+        clock.idle()
+        assertFalse(device.closed)
+        clock.idleFor(Duration.ofMillis(300))
+        assertTrue(device.closed)
+        assertTrue(state.value.poseReadFailed)
+        clock.idleFor(Duration.ofSeconds(1))
+        assertEquals(listOf(0f, 2f, 2f, 2f), device.controls.map { it.second })
+    }
+
+    @Test fun anonymousLossAfterTimeoutDoesNotTouchAnUnidentifiedReplacement() {
+        loseAnonymousTrial(timeoutFirst = true)
+        reconnect(null)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertFalse(device.closed)
+        assertTrue(device.controls.isEmpty())
+        assertFalse(state.value.poseReadFailed)
+    }
+
+    @Test fun newerHostChoiceCancelsTheRollbackButStillClosesTheLostLink() {
+        loseAnonymousTrial(timeoutFirst = true)
+        device.failRestore = false
+        Glasses.setHeadTracking(true)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertTrue(settings.value.headTracking)
+        assertEquals(listOf(0f, 2f), device.controls.map { it.second })
+        assertTrue(device.closed)
+        assertTrue(state.value.poseReadFailed)
     }
 
     @Test fun anonymousLossRestoresOnTheOnlyIdentifiableLinkBeforeClose() {

@@ -193,6 +193,8 @@ object Glasses {
         var retryOffered = false
         var acknowledgedOff = false
         var rollbackOnUnknown = false
+        var linkRetryPending = false
+        var finishLoss: (() -> Unit)? = null
     }
     private var vrNativeDof: NativeRestore? = null
     private var vrServers = emptyMap<String, SteamVr.Server>()
@@ -1161,6 +1163,7 @@ object Glasses {
 
     private fun restoreNativeTracking(pending: NativeRestore, retries: Int = 2) {
         if (vrNativeDof !== pending || linkGeneration != pending.generation || (_state.value.vrActive && !nativeFallback)) return
+        if (pending.linkRetryPending) return
         val choice = trackingChoice
         pending.retryOffered = false
         // A failed rollback can read Off once and lose readback before its next attempt.
@@ -1176,11 +1179,16 @@ object Glasses {
             }
             return
         }
+        pending.linkRetryPending = pending.key == null
         handler.postDelayed({
+            if (pending.generation != linkGeneration) return@postDelayed
+            pending.linkRetryPending = false
             val device = _state.value.viture
-            if (choice == trackingChoice || (device?.nativeMode == 1 && device.nativeDof == 0 && !device.nativeModePending)) {
+            if (choice == trackingChoice || (pending.finishLoss == null && device?.nativeMode == 1 &&
+                    device.nativeDof == 0 && !device.nativeModePending)) {
                 restoreNativeTracking(pending, retries - 1)
             }
+            if (!pending.linkRetryPending) pending.finishLoss?.invoke()
         }, 300)
     }
 
@@ -2099,33 +2107,29 @@ object Glasses {
                 if (failed != null && failed == retriedSdkDevice && VitureProtocol.model(failed.productId, null)?.needsSdk == false)
                     refresh(directRecovery = failed)
             }
-            fun finishAfterRollback(pending: NativeRestore, retries: Int) {
-                if (vrNativeDof !== pending || retries == 0) return finishLoss()
-                val choice = trackingChoice
-                handler.postDelayed({
-                    if (generation != linkGeneration) return@postDelayed
-                    if (choice != trackingChoice || vrNativeDof !== pending ||
-                        (pending.key != null && (!nativeFallback || pending.key != nativeRestoreKey() ||
-                            savedNativeRestore(pending.key) != pending.dof))) {
-                        finishLoss()
-                        return@postDelayed
-                    }
-                    restoreNativeTracking(pending, retries = 0)
-                    finishAfterRollback(pending, retries - 1)
-                }, 300)
-            }
             val trial = currentHostTrial()
-            if (trial != null) {
-                // Without a serial the live link is the only safe place to retry rollback.
-                failHostTrial(trial, retries = 0)
-                finishAfterRollback(trial.restore, if (trial.restore.key == null) 2 else 0)
+            if (trial != null) failHostTrial(trial, retries = if (trial.restore.key == null) 2 else 0)
+            val pending = vrNativeDof
+            // A timeout may already be retrying rollback on the only identifiable link.
+            if (pending?.linkRetryPending == true && pending.generation == generation) {
+                pending.finishLoss = ::finishLoss
                 return@post
             }
-            val pending = vrNativeDof?.takeIf { it.temporary && it.generation == generation && it.key != null &&
-                it.key == nativeRestoreKey() && savedNativeRestore(it.key) == it.dof } ?: return@post finishLoss()
+            val key = pending?.key ?: return@post finishLoss()
+            if (trial != null || !pending.temporary || pending.generation != generation ||
+                key != nativeRestoreKey() || savedNativeRestore(key) != pending.dof) return@post finishLoss()
             nativeFallback = true
             restoreNativeTracking(pending, retries = 0)
-            finishAfterRollback(pending, 1)
+            if (vrNativeDof !== pending) return@post finishLoss()
+            val choice = trackingChoice
+            handler.postDelayed({
+                if (generation != linkGeneration) return@postDelayed
+                if (choice == trackingChoice && vrNativeDof === pending && nativeFallback &&
+                    key == nativeRestoreKey() && savedNativeRestore(key) == pending.dof) {
+                    restoreNativeTracking(pending, retries = 0)
+                }
+                finishLoss()
+            }, 300)
         }
     }
 
