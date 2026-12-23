@@ -6,6 +6,7 @@ import android.database.Cursor
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import com.droiddeck.launcher.session.SessionFiles
+import com.droiddeck.launcher.session.SessionPaths
 import com.droiddeck.launcher.session.SessionPerformanceLog
 import com.droiddeck.launcher.session.SessionPrefs
 import org.junit.Assert.assertEquals
@@ -114,6 +115,28 @@ class AppFilesProviderTest {
         }
         assertFalse(children(app.cacheDir).contains("share"))
         assertFalse(children(app.cacheDir).contains("diagnostic-exports"))
+    }
+
+    @Test fun logsRootCannotMoveWhileRetainedBenchmarkIsActive() {
+        val originalLogs = SessionPrefs.logsEnabled(app)
+        val originalBenchmark = SessionPrefs.performanceBenchmarkLogs(app)
+        SessionPrefs.setLogsEnabled(app, true)
+        SessionPrefs.setPerformanceBenchmarkLogs(app, true)
+        val session = SessionPaths.beginOrCurrent(app, "active-benchmark")
+        try {
+            SessionPerformanceLog.start(app, session)
+            assertTrue(File(session, SessionPerformanceLog.FILE).isFile)
+            val logs = SessionFiles.logDirectory(app)
+            assertThrows(FileNotFoundException::class.java) {
+                provider.renameDocument(logs.absolutePath, "logs-moved")
+            }
+            assertTrue(File(session, SessionPerformanceLog.FILE).isFile)
+        } finally {
+            SessionPerformanceLog.stop()
+            SessionPaths.take()
+            SessionPrefs.setPerformanceBenchmarkLogs(app, originalBenchmark)
+            SessionPrefs.setLogsEnabled(app, originalLogs)
+        }
     }
 
     @Test fun ordinaryFileStillOpens() {
