@@ -155,9 +155,11 @@ case "${vk_x11_strict_image_count:-}" in
 esac
 # FEX: DroidDeck-Proton's defaults (its share/fex-emu/Config.json: x87 in 64-bit precision, TSO without the vector
 # and memcpy parts); droiddeck-game-env's per-game choices (FEX_* in the environment, e.g. .NET, Unity) win.
+# Code a game writes at run time is not cached: it rarely matches at the next launch, and every process loads its index.
 export FEX_TSOENABLED=${FEX_TSOENABLED:-1} FEX_VECTORTSOENABLED=${FEX_VECTORTSOENABLED:-0} \
   FEX_MEMCPYSETTSOENABLED=${FEX_MEMCPYSETTSOENABLED:-0} FEX_HALFBARRIERTSOENABLED=${FEX_HALFBARRIERTSOENABLED:-1} \
-  FEX_X87REDUCEDPRECISION=${FEX_X87REDUCEDPRECISION:-1} FEX_MULTIBLOCK=${FEX_MULTIBLOCK:-1} FEX_MAXINST=${FEX_MAXINST:-500} FEX_DISKCACHE=${FEX_DISKCACHE:-1}
+  FEX_X87REDUCEDPRECISION=${FEX_X87REDUCEDPRECISION:-1} FEX_MULTIBLOCK=${FEX_MULTIBLOCK:-1} FEX_MAXINST=${FEX_MAXINST:-500} FEX_DISKCACHE=${FEX_DISKCACHE:-1} \
+  FEX_DISKCACHEANONCACHING=${FEX_DISKCACHEANONCACHING:-0}
 echo "fex $(env | grep '^FEX_' | sort | tr '\n' ' ')"
 echo "sync ntsync=$WINENTSYNC esync=$WINEESYNC ssbs=${WINE_FORCE_SSBS:-0} tu_debug=${TU_DEBUG:-} kept=$(echo $KEEP)"
 export WINESTEAMCLIENTPATH64=$ROOTFS/root/.local/share/Steam/androidarm64/libsteamclient.so
@@ -573,10 +575,11 @@ prepare_prefix
 # kills this script, so the stamp was never current and every launch threw the cache away.
 fexid=$(cat "$F/lib/wine/aarch64-windows/libarm64ecfex.dll" "$F/lib/wine/aarch64-windows/libwow64fex.dll" \
   "$F/lib/wine/aarch64-unix/libarm64ecfex.so" "$F/lib/wine/aarch64-unix/libwow64fex.so" 2>/dev/null | md5sum | cut -c1-16)
+[ "$FEX_DISKCACHEANONCACHING" = 0 ] && fexid=$fexid-files
 rm -f "$COMPAT/pfx/.droiddeck-fex-cache"
 if [ -z "${FEX_DISKCACHEPATH:-}" ]; then
   for u in "$COMPAT/pfx/drive_c/users"/*; do
-    [ -L "$u" ] && continue
+    [ "$verb" = runinprefix ] || [ -L "$u" ] && continue
     for c in "$u/AppData/Local/fex-emu/DiskCache-"*; do
       [ -d "$c" ] && [ "${c##*/}" != "DiskCache-$fexid" ] && rm -rf "$c" && echo "$(date +%H:%M:%S) FEX code cache ${c##*/} of ${u##*/} removed (another FEX build)"
     done
