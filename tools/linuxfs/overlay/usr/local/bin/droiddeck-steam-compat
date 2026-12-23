@@ -594,14 +594,19 @@ DOWNLOAD_PAUSE_UNDO_JS = r"""
   // While Auto is undecided, never infer that a persisted marker still owns Steam's current pause.
   if (deferOwned) return handler?.ours ? "owned" : "deferred";
   // A live owner can recover its own pause even if storage is unavailable or the marker was lost.
-  if (handler?.ours) { handler.stopped = true; return "owned"; }
-  if (!flag) return "";
+  if (!flag) {
+    if (handler?.ours) { handler.stopped = true; return "owned"; }
+    return "";
+  }
   if (typeof SteamClient?.Downloads?.EnableAllDownloads !== "function") return "unavailable";
   if (handler && !handler.ours) {
     try { localStorage.removeItem("droiddeckDownloadsPaused"); } catch (e) { return "unavailable"; }
     return "cleared";
   }
-  try { localStorage.removeItem("droiddeckDownloadsPaused"); } catch (e) { return "unavailable"; }
+  try { localStorage.removeItem("droiddeckDownloadsPaused"); } catch (e) {
+    if (handler?.ours) { handler.stopped = true; return "owned"; }
+    return "unavailable";
+  }
   try { SteamClient.Downloads.EnableAllDownloads(true, "0"); } catch (e) {
     try { localStorage.setItem("droiddeckDownloadsPaused", "1"); } catch (ignored) {}
     return "unavailable";
