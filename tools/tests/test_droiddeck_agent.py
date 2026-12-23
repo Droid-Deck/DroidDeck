@@ -1355,6 +1355,12 @@ class SwitchWindowTest(unittest.TestCase):
         self.pin.follow(self.snap)
         self.assertIsNone(self.pin.window)
 
+    def test_a_window_that_hides_before_the_first_look_ends_it(self):
+        self.switch()
+        self.snap["displays"][":1"][0]["map"] = "unmapped"
+        self.pin.follow(self.snap)
+        self.assertIsNone(self.pin.window)
+
     def test_a_change_that_reached_one_display_is_finished(self):
         self.switch()
         self.snap["baselayerAppIds"] = [769]
@@ -1464,6 +1470,9 @@ class RunProgramTest(unittest.TestCase):
             (Path(steam) / "steamapps" / "libraryfolders.vdf").write_text('"libraryfolders" { "1" { "path" "%s" } }' % library)
             with patch.dict(os.environ, {"STEAM_COMPAT_CLIENT_INSTALL_PATH": steam}):
                 self.assertEqual(agent.resolve_exe(["taskmgr.exe"], None, "123"), [str(found / "taskmgr.exe")])
+                # a copy only the other library has belongs to another prefix
+                (found / "taskmgr.exe").unlink()
+                self.assertEqual(agent.resolve_exe(["taskmgr.exe"], None, "123"), ["taskmgr.exe"])
 
     def test_a_bare_name_resolves_in_a_second_library_and_a_signed_prefix(self):
         with tempfile.TemporaryDirectory() as steam, tempfile.TemporaryDirectory() as library:
