@@ -984,22 +984,30 @@ object ComponentsManager {
             active.optLong("trialGeneration", -1L) != expectedGeneration ||
             SessionPrefs.componentMode(context, "dxvk") != ComponentUpdates.AUTO ||
             (queued != null && (!queued.optBoolean("auto") || queued.optBoolean("rollback")))) return@synchronized false
-        if (targetFile == ComponentUpdates.ORIGINAL) {
+        if (inUse(context, p)) {
+            val selectionGeneration = active.optLong("selectionGeneration", active.optLong("at", -1L) * 1000L)
+            state.sub("queued").sub(p.id).put(comp, JSONObject()
+                .put("kind", if (targetFile == ComponentUpdates.ORIGINAL) "guardedOriginal" else "guardedPackage")
+                .put("file", ".droiddeck-guarded")
+                .put("targetFile", targetFile)
+                .put("label", if (targetFile == ComponentUpdates.ORIGINAL) "Original ${p.version}" else targetFile.removeSuffix(".wcp"))
+                .put("auto", true).put("rollback", true)
+                .put("expectedProtonVersion", p.version)
+                .put("rollbackExpectedFile", expectedFile).put("rollbackExpectedVersion", p.version)
+                .put("rollbackExpectedSelectionGeneration", selectionGeneration)
+                .put("guardedExpectedGeneration", expectedGeneration))
+            saveState(context, state)
+        } else if (targetFile == ComponentUpdates.ORIGINAL) {
             val original = File(originalsDir(context), "${p.id}/${safeName(p.version)}/$comp.wcp")
             if (!original.isFile) return@synchronized false
-            if (inUse(context, p)) {
-                state.sub("queued").sub(p.id).put(comp, JSONObject()
-                    .put("kind", "original").put("protonVersion", p.version).put("label", "Original ${p.version}")
-                    .put("rollback", true).put("rollbackExpectedFile", expectedFile)
-                    .put("rollbackExpectedVersion", p.version).put("expectedProtonVersion", p.version))
-                saveState(context, state)
-            } else {
-                applyOriginal(context, p, comp, p.version, original, state)
-                state.sub("queued").optJSONObject(p.id)?.remove(comp)
-                saveState(context, state)
-            }
-        } else swap(context, p.id, targetFile, auto = true, rollbackOwned = true,
-            rollbackExpectedFile = expectedFile, rollbackExpectedVersion = p.version)
+            applyOriginal(context, p, comp, p.version, original, state)
+            state.sub("queued").optJSONObject(p.id)?.remove(comp)
+            saveState(context, state)
+        } else {
+            swap(context, p.id, targetFile, auto = true, rollbackOwned = true,
+                rollbackExpectedFile = expectedFile, rollbackExpectedVersion = p.version,
+                rollbackExpectedSelectionGeneration = selectionGeneration)
+        }
         true
     }
 
@@ -1133,6 +1141,34 @@ object ComponentsManager {
                         }
                     }
                     if (managed(comp)) continue
+                    if (q.optString("kind") == "guardedOriginal" || q.optString("kind") == "guardedPackage") {
+                        val active = state.optJSONObject("active")?.optJSONObject(pid)?.optJSONObject(comp)
+                        val expectedSelectionGeneration = q.optLong("rollbackExpectedSelectionGeneration", -1L)
+                        val valid = SessionPrefs.componentMode(context, comp) == ComponentUpdates.AUTO &&
+                            active?.optString("file") == q.optString("rollbackExpectedFile") &&
+                            active.optString("protonVersion") == p.version && active.optBoolean("auto") &&
+                            active.optLong("trialGeneration", -1L) == q.optLong("guardedExpectedGeneration", -2L) &&
+                            expectedSelectionGeneration >= 0L &&
+                            active.optLong("selectionGeneration", active.optLong("at", -1L) * 1000L) == expectedSelectionGeneration
+                        if (!valid) {
+                            comps.remove(comp)
+                            continue
+                        }
+                        runCatching {
+                            if (q.optString("kind") == "guardedOriginal") {
+                                val original = File(originalsDir(context), "${p.id}/${safeName(p.version)}/$comp.wcp")
+                                check(original.isFile) { context.getString(R.string.cmgr_original_missing) }
+                                applyOriginal(context, p, comp, p.version, original, state)
+                            } else {
+                                val target = q.optString("targetFile")
+                                val wcp = File(packagesDir(context), target)
+                                applyPackage(context, p, packageInfo(context, wcp), wcp, state, auto = true, rollbackOwned = true)
+                            }
+                            done += "${LABEL[comp]} ${q.optString("label")} → ${p.name}"
+                            comps.remove(comp)
+                        }.onFailure { Log.w(TAG, "guarded rollback ${p.name}", it) }
+                        continue
+                    }
                     if (q.optBoolean("rollback")) {
                         val manual = SessionPrefs.componentMode(context, comp) != ComponentUpdates.AUTO
                         val active = state.optJSONObject("active")?.optJSONObject(pid)?.optJSONObject(comp)
@@ -1335,7 +1371,10 @@ object ComponentsManager {
                 val comps = byProton.optJSONObject(pid) ?: continue
                 for (comp in comps.keys()) {
                     val entry = comps.optJSONObject(comp) ?: continue
-                    if (liveOnAny(key, entry, byId[pid])) entry.optString("file").takeIf { it.isNotEmpty() }?.let(names::add)
+                    if (liveOnAny(key, entry, byId[pid])) {
+                        val file = if (entry.optString("kind").startsWith("guarded")) entry.optString("targetFile") else entry.optString("file")
+                        file.takeIf { it.isNotEmpty() && it != ComponentUpdates.ORIGINAL }?.let(names::add)
+                    }
                 }
             }
         }
@@ -1397,7 +1436,8 @@ object ComponentsManager {
                 val comps = byProton.optJSONObject(pid) ?: continue
                 for (comp in comps.keys()) {
                     val entry = comps.optJSONObject(comp) ?: continue
-                    check(entry.optString("file") != name || !liveOnAny(key, entry, installed[pid])) {
+                    val file = if (entry.optString("kind").startsWith("guarded")) entry.optString("targetFile") else entry.optString("file")
+                    check(file != name || !liveOnAny(key, entry, installed[pid])) {
                         context.getString(R.string.cmgr_package_in_use, name, installed[pid]?.firstOrNull()?.name ?: pid)
                     }
                 }
@@ -1489,7 +1529,7 @@ object ComponentsManager {
             queued.keys().forEach { comp ->
                 val entry = queued.optJSONObject(comp) ?: return@forEach
                 if (comp in COMPONENTS && entry.optString("kind") == "package" &&
-                    present(entry.optString("file"))) put(comp, entry)
+                    !entry.optBoolean("replayFailed") && present(entry.optString("file"))) put(comp, entry)
             }
         }
     }
