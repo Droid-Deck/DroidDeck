@@ -8,7 +8,6 @@ use super::manifest::{ChunkInfo, Guid};
 
 pub const CHUNK_MAGIC: u32 = 0xB1FE_3AA2;
 const MIN_HEADER: usize = 41;
-const MAX_CHUNK_WINDOW: usize = 16 * 1024 * 1024;
 
 fn le_u32(b: &[u8], at: usize) -> u32 {
     u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]])
@@ -28,9 +27,6 @@ pub fn decode(body: &[u8], info: &ChunkInfo) -> Result<Vec<u8>, String> {
         return Err("chunk header runs past the body".into());
     }
     let limit = info.window as usize;
-    if limit > MAX_CHUNK_WINDOW {
-        return Err(format!("chunk window {limit} exceeds maximum {MAX_CHUNK_WINDOW}"));
-    }
     let data = if flags & 1 != 0 {
         let end = header.saturating_add(stored).min(body.len());
         inflate(&body[header..end], limit)?
@@ -61,21 +57,29 @@ pub fn decode(body: &[u8], info: &ChunkInfo) -> Result<Vec<u8>, String> {
 
 fn inflate(input: &[u8], limit: usize) -> Result<Vec<u8>, String> {
     let mut z = Decompress::new(true);
-    let mut out = Vec::with_capacity(limit + 1);
+    let ceiling = limit.saturating_add(1);
+    let mut out = Vec::new();
+    out.try_reserve_exact(ceiling.min(CHUNK_WINDOW + 1))
+        .map_err(|e| format!("chunk allocation failed: {e}"))?;
     loop {
         let (in_before, out_before) = (z.total_in(), out.len());
         let consumed = in_before as usize;
         let status = z
-            .decompress_vec(&input[consumed..], &mut out, FlushDecompress::Finish)
+            .decompress_vec(&input[consumed..], &mut out, FlushDecompress::None)
             .map_err(|e| format!("chunk does not inflate: {e}"))?;
-        if status == Status::StreamEnd {
-            return Ok(out);
-        }
         if out.len() > limit {
             return Err(format!("chunk inflates past {limit} bytes"));
         }
+        if status == Status::StreamEnd {
+            return Ok(out);
+        }
         if out.len() == out.capacity() {
-            out.reserve(64 * 1024);
+            let remaining = ceiling.saturating_sub(out.len());
+            if remaining == 0 {
+                return Err(format!("chunk inflates past {limit} bytes"));
+            }
+            out.try_reserve_exact(out.len().min(remaining))
+                .map_err(|e| format!("chunk allocation failed: {e}"))?;
             continue;
         }
         if z.total_in() == in_before && out.len() == out_before {
@@ -266,10 +270,43 @@ mod tests {
         assert!(decode(&good, &longer).is_err());
         let mut huge = info.clone();
         huge.window = u32::MAX;
-        assert!(decode(&good, &huge).is_err());
+        let huge_err = decode(&good, &huge).unwrap_err();
+        assert!(huge_err.contains("manifest says"), "unexpected error: {huge_err}");
+        let mut huge_inexact = huge;
+        huge_inexact.window_exact = false;
+        let decoded = decode(&good, &huge_inexact).unwrap();
+        assert_eq!(decoded, data);
+        assert!(decoded.capacity() <= CHUNK_WINDOW + 1);
         let stored = encode(&data, false);
         assert!(decode(&stored[..stored.len() - 1], &info).is_err());
         assert!(decode(&good[..40], &info).is_err());
+        let mut small_limit = info.clone();
+        small_limit.window = 4095;
+        let stored_err = decode(&stored, &small_limit).unwrap_err();
+        assert!(stored_err.contains("more than"), "unexpected error: {stored_err}");
+    }
+
+    #[test]
+    fn large_compressed_chunk_decodes_and_enforces_bounds() {
+        let size = 16 * 1024 * 1024 + 1;
+        let mut data = vec![0x5Au8; size];
+        data[0] = 0x33;
+        data[size - 1] = 0xA5;
+        let info = info_for(&data, true);
+        let encoded = encode(&data, true);
+
+        let decoded = decode(&encoded, &info).unwrap();
+        assert_eq!(decoded.len(), size);
+        assert_eq!(decoded[0], 0x33);
+        assert_eq!(decoded[size - 1], 0xA5);
+
+        let mut shorter = info.clone();
+        shorter.window = (size - 1) as u32;
+        assert!(decode(&encoded, &shorter).is_err());
+        shorter.window_exact = false;
+        assert!(decode(&encoded, &shorter).is_err());
+
+        assert!(decode(&encoded[..encoded.len() - 3], &info).is_err());
     }
 
     #[test]
