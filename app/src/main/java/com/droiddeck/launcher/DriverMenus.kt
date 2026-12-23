@@ -383,7 +383,10 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                 val pair = pairs.firstOrNull { it.key == key }
                 val row = pairRows.firstOrNull { it.key == key }
                 val listIncomplete = checkFailed || TurnipReleases.cached(activity)?.failed?.contains(TurnipReleases.NON_ADRENO_LABEL) == true
-                if (pair == null || !pair.complete) noteAuto("$key unavailable: ${if (listIncomplete) failureReason(problem, pair) else "not published"}")
+                if (pair == null || !pair.complete) noteAuto(
+                    "$key ${if (pair == null) "not" else "incomplete"} in the list; " +
+                        if (failure != null) "check failed: ${problem ?: failure.javaClass.simpleName}"
+                        else "failed sources: ${TurnipReleases.cached(activity)?.failed.orEmpty().ifEmpty { listOf("none") }.joinToString()}")
                 when {
                     row?.active == true -> {
                         noteAuto("$key installed")

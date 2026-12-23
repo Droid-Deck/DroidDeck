@@ -370,30 +370,32 @@ class DriverMenusAutoTest {
         }
     }
 
-    @Test fun anUnpublishedPairIsNoted() {
-        val (activity, menus) = prepareActiveMaliJmPair()
-        setCachedMaliJmPair(activity, bundled = false)
-        ReflectionHelpers.setStaticField(VulkanInfo::class.java, "cached", null)
-        val original = TurnipReleases.fetch
-        TurnipReleases.fetch = { _, _, _ -> throw java.io.IOException("offline") }
-        try {
-            menus.ensureAuto(force = false)
-            settle(menus)
-            assertTrue(DriverMenus.autoNote!!, DriverMenus.autoNote!!.startsWith("${DriverPairs.NAD_MALI_JM} unavailable: "))
-        } finally { TurnipReleases.fetch = original }
-    }
-
-    @Test fun aMissingPairIsOnlyNotedAsUnpublishedWhenItsListWasRead() {
-        for ((unread, reason) in listOf(true to TurnipReleases.NON_ADRENO_LABEL, false to "not published")) {
+    @Test fun anIncompletePairIsNoted() {
+        for ((force, state) in listOf(false to "failed sources: none", true to "check failed: offline")) {
             val (activity, menus) = prepareActiveMaliJmPair()
             setCachedMaliJmPair(activity, bundled = false)
             ReflectionHelpers.setStaticField(VulkanInfo::class.java, "cached", null)
             val original = TurnipReleases.fetch
-            TurnipReleases.fetch = { _, _, url -> if (unread && "nonadreno" in url) throw java.io.IOException("offline") else "[]" }
+            TurnipReleases.fetch = { _, _, _ -> throw java.io.IOException("offline") }
+            try {
+                menus.ensureAuto(force = force)
+                settle(menus)
+                assertEquals("${DriverPairs.NAD_MALI_JM} incomplete in the list; $state", DriverMenus.autoNote)
+            } finally { TurnipReleases.fetch = original }
+        }
+    }
+
+    @Test fun aMissingPairIsNotedWithTheSourcesThatFailed() {
+        for ((repo, failed) in listOf("nonadreno" to TurnipReleases.NON_ADRENO_LABEL, "Drivers-CI" to "DroidDeck", null to "none")) {
+            val (activity, menus) = prepareActiveMaliJmPair()
+            activity.getSharedPreferences("turnip_releases", Context.MODE_PRIVATE).edit().clear().commit()
+            ReflectionHelpers.setStaticField(VulkanInfo::class.java, "cached", null)
+            val original = TurnipReleases.fetch
+            TurnipReleases.fetch = { _, _, url -> if (repo != null && repo in url) throw java.io.IOException("offline") else "[]" }
             try {
                 menus.ensureAuto(force = true)
                 settle(menus)
-                assertEquals("${DriverPairs.NAD_MALI_JM} unavailable: $reason", DriverMenus.autoNote)
+                assertEquals("${DriverPairs.NAD_MALI_JM} not in the list; failed sources: $failed", DriverMenus.autoNote)
             } finally { TurnipReleases.fetch = original }
         }
     }
