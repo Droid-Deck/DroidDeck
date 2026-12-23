@@ -7,6 +7,7 @@ import android.os.Process
 import android.system.Os
 import android.system.OsConstants
 import android.util.Log
+import com.droiddeck.launcher.files.FileStamp
 import java.io.DataInputStream
 import java.io.File
 import java.io.IOException
@@ -16,14 +17,10 @@ import java.net.UnknownHostException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.channels.FileLock
-import java.nio.file.Files
-import java.nio.file.attribute.BasicFileAttributes
-import java.nio.file.attribute.FileTime
 import java.util.Locale
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
-import kotlin.math.abs
 
 /**
  * Answers glibc's local host lookup requests using Android's resolver, without a listener on
@@ -34,16 +31,13 @@ internal object GuestNameService {
     private const val TAG = "GuestNameService"
     internal const val DIR = "run/nscd"
     private const val TIMEOUT_MS = 1500
-    private const val RACY_MTIME_MS = 50L
     private val servers = mutableMapOf<String, Listener>()
     private val hostsLock = Any()
     private var cachedHosts: CachedHosts? = null
 
     private data class CachedHosts(
         val path: String,
-        val lastModified: FileTime,
-        val size: Long,
-        val fileKey: Any?,
+        val stamp: FileStamp,
         val entries: Map<String, List<ByteArray>>,
     )
     private val workers = ThreadPoolExecutor(4, 4, 30, TimeUnit.SECONDS, ArrayBlockingQueue(16),
@@ -190,8 +184,9 @@ internal object GuestNameService {
         nowMs: Long,
         parseAddress: (String) -> ByteArray?,
         onRead: (() -> Unit)? = null,
+        stampOf: (File) -> FileStamp? = FileStamp::read,
     ): List<ByteArray>? {
-        val entries = loadHosts(file, nowMs, parseAddress, onRead) ?: return null
+        val entries = loadHosts(file, nowMs, parseAddress, onRead, stampOf) ?: return null
         val addresses = entries[name.trimEnd('.').lowercase(Locale.ROOT)] ?: return null
         return GuestNameProtocol.addressesForReply(addresses.asSequence(), addressSize)
     }
@@ -205,27 +200,20 @@ internal object GuestNameService {
         nowMs: Long,
         parseAddress: (String) -> ByteArray?,
         onRead: (() -> Unit)?,
+        stampOf: (File) -> FileStamp?,
     ): Map<String, List<ByteArray>>? {
-        val attrs = statRegularFile(file)
-        if (attrs == null) {
+        val stamp = stampOf(file)?.takeIf { it.isFile }
+        if (stamp == null) {
             synchronized(hostsLock) {
                 if (cachedHosts?.path == file.path) cachedHosts = null
             }
             return null
         }
-        val mtime = attrs.lastModifiedTime()
-        val size = attrs.size()
-        val key = attrs.fileKey()
-        if (abs(nowMs - mtime.toMillis()) >= RACY_MTIME_MS) {
+        val settled = stamp.settled(nowMs)
+        if (settled) {
             synchronized(hostsLock) {
                 cachedHosts?.let { cached ->
-                    if (cached.path == file.path
-                        && cached.lastModified == mtime
-                        && cached.size == size
-                        && cached.fileKey == key
-                    ) {
-                        return cached.entries
-                    }
+                    if (cached.path == file.path && cached.stamp == stamp) return cached.entries
                 }
             }
         }
@@ -235,14 +223,9 @@ internal object GuestNameService {
         } catch (_: IOException) {
             return null
         }
-        val after = statRegularFile(file)
-        if (after != null
-            && after.lastModifiedTime() == mtime
-            && after.size() == size
-            && after.fileKey() == key
-        ) {
+        if (settled && stampOf(file) == stamp) {
             synchronized(hostsLock) {
-                cachedHosts = CachedHosts(file.path, mtime, size, key, parsed)
+                cachedHosts = CachedHosts(file.path, stamp, parsed)
             }
         }
         return parsed
@@ -288,12 +271,6 @@ internal object GuestNameService {
 
     private fun parseHostsAddress(literal: String): ByteArray? =
         (Os.inet_pton(OsConstants.AF_INET, literal) ?: Os.inet_pton(OsConstants.AF_INET6, literal))?.address
-
-    private fun statRegularFile(file: File): BasicFileAttributes? = try {
-        Files.readAttributes(file.toPath(), BasicFileAttributes::class.java).takeIf { it.isRegularFile }
-    } catch (_: Exception) {
-        null
-    }
 }
 
 /** glibc nscd protocol v2, as used by getaddrinfo/gethostbyname on all three guest ABIs. */

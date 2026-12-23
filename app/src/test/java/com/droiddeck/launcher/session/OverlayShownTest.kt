@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.session
 
+import com.droiddeck.launcher.files.FileStamp
 import java.io.File
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -103,17 +104,31 @@ class OverlayShownTest {
 
     @Test fun unstableWindowReadIsNotCachedAcrossLaterStableRead() {
         val tmpDir = File(tmp.root, "tmp").apply { mkdirs() }
-        val f = config("mangohud.abcdefgh", "no_display\n", 2_000_000L)
+        val f = config("mangohud.abcdefgh", "no_display\n", 2_000_001L)
         tmpDir.setLastModified(1_000_000L)
 
         assertFalse(OverlayShown.checkAt(tmp.root, nowMs = 2_000_010L))
 
         f.writeText("preset=300\n")
-        f.setLastModified(2_000_000L)
+        f.setLastModified(2_000_001L)
         assertTrue(OverlayShown.checkAt(tmp.root, nowMs = 2_000_060L))
 
         var fileReads = 0
         assertTrue(OverlayShown.checkAt(tmp.root, nowMs = 2_000_070L, onFileRead = { fileReads++ }))
         assertEquals(0, fileReads)
+    }
+
+    @Test fun sameSizeEditIsSeenWhenFileTimesAreWholeSeconds() {
+        val wholeSeconds: (File) -> FileStamp? = { file ->
+            FileStamp.read(file)?.let { it.copy(modifiedNs = Math.floorDiv(it.modifiedNs, 1_000_000_000L) * 1_000_000_000L) }
+        }
+        val f = config("mangohud.abcdefgh", "no_display\n", 2_000_100L)
+        File(tmp.root, "tmp").setLastModified(1_000_000L)
+        assertFalse(OverlayShown.checkAt(tmp.root, nowMs = 2_000_300L, stampOf = wholeSeconds))
+
+        f.writeText("preset=300\n")
+        f.setLastModified(2_000_600L)
+        assertTrue(OverlayShown.checkAt(tmp.root, nowMs = 2_000_900L, stampOf = wholeSeconds))
+        assertTrue(OverlayShown.checkAt(tmp.root, nowMs = 2_005_000L, stampOf = wholeSeconds))
     }
 }

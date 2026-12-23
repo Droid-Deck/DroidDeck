@@ -1,8 +1,10 @@
 package com.droiddeck.launcher.session
 
+import com.droiddeck.launcher.core.FileUtils
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermission
 import org.apache.commons.compress.archivers.sevenz.SevenZArchiveEntry
 import org.apache.commons.compress.archivers.sevenz.SevenZOutputFile
 import org.apache.commons.compress.archivers.zip.ZipArchiveEntry
@@ -389,6 +391,26 @@ class ExperimentalProtonsTest {
     private fun build(dir: File, marker: String): File = dir.apply {
         mkdirs()
         File(this, "marker").writeText(marker)
+    }
+
+    @Test
+    fun aBuildWithReadOnlyLibrariesIsReplacedAndDeleted() {
+        val tools = temp.newFolder("read-only-tools")
+        fun locked(dir: File, marker: String) = build(dir, marker).also {
+            val dll = File(it, "files/lib/wine/aarch64-windows/user32.dll").apply { parentFile!!.mkdirs() }
+            dll.writeText(marker)
+            assertTrue(dll.setReadOnly())
+        }
+        val installed = locked(File(tools, "Experimental-A"), "old")
+        assertTrue(ExperimentalProtons.placeTree(locked(File(tools, "staged"), "new"), tools, "Experimental-A") { true })
+        val dll = File(installed, "files/lib/wine/aarch64-windows/user32.dll")
+        assertEquals("new", dll.readText())
+        assertFalse(Files.getPosixFilePermissions(dll.toPath()).contains(PosixFilePermission.OWNER_WRITE))
+        assertTrue(ExperimentalProtons.deleteTree(installed))
+        assertFalse(installed.exists())
+        val other = locked(File(tools, "Experimental-B"), "old")
+        FileUtils.delete(other)
+        assertFalse(other.exists())
     }
 
     @Test

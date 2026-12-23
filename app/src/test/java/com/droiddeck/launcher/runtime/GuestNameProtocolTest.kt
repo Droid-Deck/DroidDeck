@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.runtime
 
+import com.droiddeck.launcher.files.FileStamp
 import java.io.ByteArrayInputStream
 import java.io.DataInputStream
 import java.io.File
@@ -161,4 +162,32 @@ class GuestNameProtocolTest {
         assertTrue(hosts.delete())
         assertNull(GuestNameService.localAddresses(hosts, "game.local", 4, 1_016_000L, literalParser, onRead))
     }
+
+    private fun wholeSeconds(file: File): FileStamp? = FileStamp.read(file)?.let {
+        it.copy(modifiedNs = Math.floorDiv(it.modifiedNs, 1_000_000_000L) * 1_000_000_000L)
+    }
+
+    private fun assertSameSizeEditInTheSameSecondIsSeen(stampOf: (File) -> FileStamp?) {
+        val hosts = File(tmp.root, "hosts").apply { writeText("192.0.2.1 game.local\n"); setLastModified(1_000_100L) }
+        val literalParser: (String) -> ByteArray? = { InetAddress.getByName(it).address }
+        var reads = 0
+        fun lookup(nowMs: Long) = GuestNameService
+            .localAddresses(hosts, "game.local", 4, nowMs, literalParser, { reads++ }, stampOf)!!.single().last()
+
+        assertEquals(1.toByte(), lookup(1_000_300L))
+        hosts.writeText("192.0.2.2 game.local\n")
+        hosts.setLastModified(1_000_600L)
+        assertEquals(2.toByte(), lookup(1_000_900L))
+        assertEquals(2.toByte(), lookup(1_005_000L))
+
+        reads = 0
+        assertEquals(2.toByte(), lookup(1_006_000L))
+        assertEquals(0, reads)
+    }
+
+    @Test fun sameSizeHostsEditInTheSameSecondIsSeen() =
+        assertSameSizeEditInTheSameSecondIsSeen(FileStamp::read)
+
+    @Test fun sameSizeHostsEditIsSeenWhenFileTimesAreWholeSeconds() =
+        assertSameSizeEditInTheSameSecondIsSeen(::wholeSeconds)
 }
