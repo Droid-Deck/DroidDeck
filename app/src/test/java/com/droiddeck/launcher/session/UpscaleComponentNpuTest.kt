@@ -73,7 +73,7 @@ class UpscaleComponentNpuTest {
         val data = UpscaleComponent.DataFile(UpscaleComponent.Group.NPU, file.name, "", expected, trusted.length.toLong())
         assertTrue(UpscaleComponent.dataFileReady(file, data))
         file.writeText("trusteD qnn library")
-        assertEquals(trusted.length, file.length())
+        assertEquals(trusted.length.toLong(), file.length())
         assertFalse(UpscaleComponent.dataFileReady(file, data))
     }
 
