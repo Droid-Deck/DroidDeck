@@ -55,6 +55,12 @@ class MemoryReadoutTest {
         SwapFree:       10358080 kB
     """.trimIndent()
 
+    @Test fun mappedGpuMemoryIsReadAgainAfterItsUses() {
+        val mapped = MemoryReadout.MappedGpu(3)
+        var value = 0L
+        assertEquals(listOf(1L, 1L, 1L, 2L, 2L, 2L, 3L), List(7) { mapped.kb { ++value } })
+    }
+
     @Test fun memoryAndSwapInUseComeFromMeminfo() {
         val device = MemoryReadout.parseMeminfo(meminfo)!!
         assertEquals(11379920L - 3235768L, device.usedKb)
