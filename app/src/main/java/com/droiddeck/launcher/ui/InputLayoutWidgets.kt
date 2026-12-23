@@ -74,11 +74,12 @@ internal fun InputColorRow(host: MenuHost, value: Int?, onPick: (Int?) -> Unit) 
     val tints = listOf<Pair<Int?, Int>>(null to R.string.ctrl_tint_gray) + ControllerPrefs.tints
     SettingsRow(stringResource(R.string.ctrl_color), null, highlighted = open) {
         Box {
+            val menuOwner = remember { Any() }
             ValueChip(tints.firstOrNull { it.first == value }?.second?.let { stringResource(it) }
-                ?: stringResource(R.string.ctrl_custom), open, modifier = Modifier.testTag("setting-layout-color")) {
+                ?: stringResource(R.string.ctrl_custom), open, modifier = Modifier.testTag("setting-layout-color").settingAnchor(menuOwner)) {
                 host.open = if (open) null else "layout-color"
             }
-            AnchoredMenu(open, onDismiss = { if (host.open == "layout-color") host.open = null }, title = stringResource(R.string.ctrl_color)) { firstItemFocus ->
+            AnchoredMenu(open, onDismiss = { if (host.open == "layout-color") host.open = null }, title = stringResource(R.string.ctrl_color), menuOwner = menuOwner) { firstItemFocus ->
                 tints.forEachIndexed { index, (color, name) ->
                     MenuItem(stringResource(name), checked = value == color, leading = {
                         Box(Modifier.size(14.dp).background(Color(color ?: GRAY_SWATCH), CircleShape).border(1.dp, Color.White.copy(alpha = .35f), CircleShape))

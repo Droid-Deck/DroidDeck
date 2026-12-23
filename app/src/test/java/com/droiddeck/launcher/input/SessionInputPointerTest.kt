@@ -1,15 +1,23 @@
 package com.droiddeck.launcher.input
 
+import android.hardware.input.InputManager
 import android.os.Looper
 import android.view.InputDevice
+import android.view.KeyCharacterMap
+import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.PointerIcon
 import android.view.SurfaceView
+import android.widget.FrameLayout
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.geometry.Offset
 import com.droiddeck.launcher.SessionActivity
+import com.droiddeck.launcher.glasses.TrackingRecovery
 import com.droiddeck.launcher.session.SessionService
 import com.droiddeck.launcher.session.SessionState
+import com.droiddeck.launcher.ui.TrackingRecoveryView
+import com.droiddeck.launcher.wayland.CompositorHost
 import com.droiddeck.launcher.wayland.WaylandCompositor
 import org.junit.After
 import org.junit.Assert.*
@@ -22,6 +30,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
+import org.robolectric.shadows.InputDeviceBuilder
 import org.robolectric.util.ReflectionHelpers
 import java.time.Duration
 import java.util.Collections
@@ -274,6 +283,196 @@ class SessionInputPointerTest {
         }
     }
 
+    @Test fun recoveryCancelsControllerScrollingAndDisablesTheCachedMouseRoute() {
+        val mouse = PadMouse(ReflectionHelpers.getField(activity, "padMouseListener"))
+        ReflectionHelpers.setField(activity, "padMouse", mouse)
+        ReflectionHelpers.setField(activity, "padMouseOn", true)
+        mouse.onTouchPad(PadState().apply { rightY = 1f })
+        assertTrue(ReflectionHelpers.getField<Boolean>(mouse, "running"))
+        val view = TrackingRecoveryView(activity, onSettings = {}, onRetry = {})
+        fun route(target: TrackingRecoveryView?) = ReflectionHelpers.callInstanceMethod<Unit>(activity,
+            "routeRecoveryInput", ReflectionHelpers.ClassParameter.from(TrackingRecoveryView::class.java, target))
+        route(view)
+        assertFalse(ReflectionHelpers.getField<Boolean>(mouse, "running"))
+        assertFalse(ReflectionHelpers.getField<Boolean>(activity, "padMouseOn"))
+        assertFalse(ReflectionHelpers.callInstanceMethod<Boolean>(activity, "padMouseMode"))
+        route(null)
+        assertFalse(ReflectionHelpers.callInstanceMethod<Boolean>(mouse, "moving"))
+    }
+
+    @Test fun passiveRecoveryCardsBlockMouseAndPadWithoutTakingKeyboardFocus() {
+        state<Boolean>("resumed").value = true
+        for (problem in listOf(TrackingRecovery.LOST, TrackingRecovery.STABILIZING)) {
+            state<TrackingRecovery?>("trackingRecovery").value = problem
+            assertNull(state<TrackingRecoveryView?>("recoveryInput").value)
+            assertFalse(ReflectionHelpers.callInstanceMethod<Boolean>(activity, "physicalInputAccepted"))
+            val event = MotionEvent.obtain(1, 2, MotionEvent.ACTION_BUTTON_PRESS, 120f, 100f, 0)
+            try {
+                event.source = InputDevice.SOURCE_MOUSE
+                ReflectionHelpers.callInstanceMethod<Unit>(event, "setActionButton",
+                    ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType, MotionEvent.BUTTON_PRIMARY))
+                assertTrue(ReflectionHelpers.callInstanceMethod<Boolean>(activity, "onMouse",
+                    ReflectionHelpers.ClassParameter.from(MotionEvent::class.java, event)))
+            } finally {
+                event.recycle()
+            }
+            assertTrue(CompositorShadow.events.isEmpty())
+        }
+    }
+
+    @Test fun trackingRecoveryTakesPointerInputUntilDismissed() {
+        state<Boolean>("resumed").value = true
+        val recovery = state<TrackingRecovery?>("trackingRecovery")
+        fun sessionOwnsInput() = ReflectionHelpers.callInstanceMethod<Boolean>(activity, "sessionOwnsInput")
+        val root = FrameLayout(activity)
+        ReflectionHelpers.setField(activity, "sessionRoot", root)
+        fun pointer(): PointerIcon? {
+            val shown = ReflectionHelpers.callInstanceMethod<Boolean>(activity, "phonePointerShown")
+            ReflectionHelpers.callInstanceMethod<Unit>(activity, "applyPlatformPointer",
+                ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, shown))
+            return root.pointerIcon
+        }
+
+        assertTrue(sessionOwnsInput())
+        assertSame(PointerIcon.getSystemIcon(activity, PointerIcon.TYPE_NULL), pointer())
+        recovery.value = TrackingRecovery.READ_ERROR
+        assertNull(pointer())
+        assertFalse(sessionOwnsInput())
+        assertFalse(captured(MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.BUTTON_PRIMARY))
+        assertTrue(CompositorShadow.events.isEmpty())
+        recovery.value = null
+        assertSame(PointerIcon.getSystemIcon(activity, PointerIcon.TYPE_NULL), pointer())
+        assertTrue(sessionOwnsInput())
+        assertTrue(captured(MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.BUTTON_PRIMARY))
+        assertTrue(captured(MotionEvent.ACTION_BUTTON_RELEASE, MotionEvent.BUTTON_PRIMARY))
+    }
+
+    @Test
+    @Config(sdk = [34], shadows = [PadBridgeRoutingTest.RegisteredKeyEvent::class, PadBridgeRoutingTest.RegisteredMotionEvent::class])
+    fun recoveryTakesKeyboardAndGamepadInputUntilDismissed() {
+        val pad = InputDeviceBuilder.newBuilder().setId(91).setName("Xbox").setDescriptor("recovery-pad")
+            .setExternal(true).setSources(InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK)
+            .setKeyCharacterMap(KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD)).build()
+        shadowOf(activity.getSystemService(InputManager::class.java)).addInputDevice(pad)
+        fun key(code: Int, controller: Boolean = false) {
+            for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+                assertTrue(activity.dispatchKeyEvent(KeyEvent(1, 2, action, code, 0, 0, if (controller) pad.id else -1,
+                    0, 0, if (controller) InputDevice.SOURCE_GAMEPAD else InputDevice.SOURCE_KEYBOARD)))
+            }
+        }
+        fun route(view: TrackingRecoveryView?) = ReflectionHelpers.callInstanceMethod<Unit>(activity,
+            "routeRecoveryInput", ReflectionHelpers.ClassParameter.from(TrackingRecoveryView::class.java, view))
+        val bridge = PadBridge(activity.cacheDir)
+        val router = InputRouter(output)
+        bridge.setInputRouter(router)
+        ReflectionHelpers.setField(activity, "inputRouter", router)
+        ReflectionHelpers.setField(activity, "padBridge", bridge)
+        WriterShadow.pads.clear()
+        val running = SessionState.running
+        val suspended = SessionState.suspended
+        val requested = SessionState.resumeRequested
+        val actions = mutableListOf<String>()
+        val view = TrackingRecoveryView(activity, onSettings = { actions += "settings" }, onRetry = { actions += "retry" })
+        view.update(TrackingRecovery.READ_ERROR, false)
+        val started = CompositorHost.isStarted
+        ReflectionHelpers.setStaticField(CompositorHost::class.java, "started", true)
+        try {
+            ReflectionHelpers.getField<HeldInput>(activity, "heldKeys").set(8, 17, true)
+            ReflectionHelpers.setField(activity, "scrollTouchGesture", true)
+            ReflectionHelpers.setField(activity, "gesturePointerReady", true)
+            route(view)
+            assertFalse(ReflectionHelpers.getField<Boolean>(activity, "scrollTouchGesture"))
+            assertFalse(ReflectionHelpers.getField<Boolean>(activity, "gesturePointerReady"))
+            val rightButtons = mutableListOf<Boolean>()
+            ReflectionHelpers.setField(activity, "mouseBackInput", MouseBackInput({ rightButtons += it }, { true }))
+            activity.dispatchKeyEvent(KeyEvent(1, 2, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK,
+                0, 0, 92, 0, 0, InputDevice.SOURCE_MOUSE))
+            assertTrue(rightButtons.isEmpty())
+            assertEquals(17 to 0, CompositorShadow.keys.last())
+            CompositorShadow.keys.clear()
+            val chat = com.droiddeck.launcher.ui.WowChat(activity, { _, _ -> }, {})
+            ReflectionHelpers.setField(activity, "wowChat\$delegate", lazyOf(chat))
+            chat.pick(com.droiddeck.launcher.session.SessionPrefs.WOW_CHAT_KEYBOARD, false)
+            for (code in listOf(KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_SPACE)) {
+                activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+                activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+            }
+            assertTrue(actions.isEmpty())
+            chat.chatClosed()
+            key(KeyEvent.KEYCODE_TAB)
+            key(KeyEvent.KEYCODE_ENTER)
+            key(KeyEvent.KEYCODE_DPAD_LEFT, true)
+            key(KeyEvent.KEYCODE_BUTTON_A, true)
+            val motion = MotionEvent.obtain(0, 1, MotionEvent.ACTION_MOVE, 1,
+                arrayOf(MotionEvent.PointerProperties().apply { id = 0 }),
+                arrayOf(MotionEvent.PointerCoords().apply { setAxisValue(MotionEvent.AXIS_HAT_X, 1f) }),
+                0, 0, 1f, 1f, pad.id, 0, InputDevice.SOURCE_JOYSTICK, 0)
+            try {
+                val achievements = state<Boolean>("achievementsOpen")
+                achievements.value = true
+                try {
+                    activity.dispatchGenericMotionEvent(motion)
+                    for (code in listOf(KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_B)) {
+                        for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+                            activity.dispatchKeyEvent(KeyEvent(1, 2, action, code, 0, 0, pad.id, 0, 0, InputDevice.SOURCE_GAMEPAD))
+                        }
+                    }
+                    assertEquals(listOf("settings", "retry"), actions)
+                    assertEquals(KeyEvent.KEYCODE_UNKNOWN, ReflectionHelpers.getField<Int>(activity, "drawerDirectionKey"))
+                } finally {
+                    achievements.value = false
+                }
+                assertTrue(activity.dispatchGenericMotionEvent(motion))
+            } finally { motion.recycle() }
+            key(KeyEvent.KEYCODE_BUTTON_A, true)
+            assertEquals(listOf("settings", "retry", "settings"), actions)
+            assertTrue(CompositorShadow.keys.isEmpty())
+            assertTrue(WriterShadow.pads.isNotEmpty())
+            assertFalse(WriterShadow.pads.any { it.isDown(PadState.A) || it.left || it.right })
+            val wheel = MotionEvent.obtain(0, 1, MotionEvent.ACTION_SCROLL, 1,
+                arrayOf(MotionEvent.PointerProperties().apply { id = 0 }),
+                arrayOf(MotionEvent.PointerCoords().apply { setAxisValue(MotionEvent.AXIS_VSCROLL, 1f) }),
+                0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0)
+            CompositorShadow.events.clear()
+            try { assertTrue(activity.dispatchGenericMotionEvent(wheel)) } finally { wheel.recycle() }
+            assertTrue(CompositorShadow.events.isEmpty())
+            SessionState.running = true
+            val manual = SessionState.manualPause
+            try {
+                SessionState.manualPause = true
+                SessionState.suspended = false
+                SessionState.resumeRequested = false
+                key(KeyEvent.KEYCODE_BUTTON_A, true)
+                key(KeyEvent.KEYCODE_BUTTON_START, true)
+                assertFalse(SessionState.resumeRequested)
+                assertTrue(SessionState.manualPause)
+            } finally {
+                SessionState.manualPause = manual
+            }
+            SessionState.suspended = true
+            for (code in listOf(KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_START)) {
+                SessionState.resumeRequested = false
+                key(code, true)
+                assertTrue(SessionState.resumeRequested)
+            }
+            assertEquals(listOf("settings", "retry", "settings"), actions)
+            SessionState.suspended = false
+            route(null)
+            bridge.setInputEnabled(true)
+            key(KeyEvent.KEYCODE_BUTTON_A, true)
+            assertTrue(WriterShadow.pads.any { it.isDown(PadState.A) })
+            key(KeyEvent.KEYCODE_ENTER)
+            assertEquals(listOf(28 to 1, 28 to 0), CompositorShadow.keys)
+        } finally {
+            route(null)
+            SessionState.running = running
+            SessionState.suspended = suspended
+            SessionState.resumeRequested = requested
+            bridge.stop()
+            ReflectionHelpers.setStaticField(CompositorHost::class.java, "started", started)
+        }
+    }
+
     @Test fun holdingTheMiddleButtonOfACapturedMouseOpensTheMenu() {
         assertTrue(captured(MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.BUTTON_TERTIARY))
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(MouseMenuHold.HOLD_MS))
@@ -492,6 +691,9 @@ class SessionInputPointerTest {
 
     @Implements(value = FakeInputWriter::class, isInAndroidSdk = false)
     class WriterShadow {
+        @Implementation fun open() = true
+        @Implementation fun close() = Unit
+        @Implementation fun writePad(state: PadState) { pads += PadState().apply { copyFrom(state) } }
         @Implementation fun writeMouseButton(code: Short, down: Boolean) { mouse += "button:$code:$down" }
         @Implementation fun writeMouseDelta(dx: Float, dy: Float) { mouse += "delta:$dx:$dy" }
         @Implementation fun writeMouseWheel(vertical: Int, horizontal: Int, value120: Int) {
@@ -501,6 +703,7 @@ class SessionInputPointerTest {
         @Implementation fun softRelease() { mouse += "release" }
         @Implementation fun destroy() { mouse += "destroy" }
         companion object {
+            val pads = mutableListOf<PadState>()
             val mouse: MutableList<String> = Collections.synchronizedList(mutableListOf())
             @Volatile var beforeWheel: (() -> Unit)? = null
             @JvmStatic @Implementation fun __staticInitializer__() {}

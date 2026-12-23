@@ -1,5 +1,6 @@
 #include "render_target.h"
 #include "../../../app/src/main/cpp/waylandcomp/src/headpose_shm.h"
+#include <cassert>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
@@ -14,7 +15,26 @@ static void check(float aspect, uint32_t selected, uint32_t panel, uint32_t w, u
     }
 }
 
+static void display_handoff() {
+    using namespace std::chrono_literals;
+    const auto now = std::chrono::steady_clock::time_point{};
+    droiddeck::EyeProjection glasses{1.f, 1.6f, 1080, 1200, true};
+    droiddeck::EyeProjection intermediate{0.577f, 1.6f, 1080, 1200, true};
+    droiddeck::EyeProjection phone{0.577f, 2520.f / 1080, 1080, 1080, true};
+    droiddeck::ProjectionChange change(glasses);
+    assert(!change.ready(intermediate, now));
+    assert(!change.ready(phone, now + 21ms));
+    assert(!change.ready(phone, now + 200ms));
+    assert(change.ready(phone, now + 221ms));
+    assert(!change.ready(phone, now + 600ms));
+    assert(!change.ready(glasses, now + 700ms));
+    assert(!change.ready(phone, now + 750ms));
+    assert(!change.ready(glasses, now + 950ms));
+    assert(change.ready(glasses, now + 1150ms));
+}
+
 int main() {
+    display_handoff();
     static_assert(sizeof(droiddeck_headpose) == 128);
     static_assert(offsetof(droiddeck_headpose, render_height) == 84);
     check(1920.0f / 1080, 720, 1080, 1280, 720);

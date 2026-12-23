@@ -15,6 +15,8 @@ import com.droiddeck.launcher.ui.DownloadsNav
 import com.droiddeck.launcher.ui.MoreTabs
 import com.droiddeck.launcher.ui.NavTabs
 import com.droiddeck.launcher.ui.RailRequest
+import com.droiddeck.launcher.ui.SettingMenuAnchor
+import com.droiddeck.launcher.ui.SettingMenuOptions
 import com.droiddeck.launcher.ui.SettingsEntry
 import com.droiddeck.launcher.ui.SettingsIndex
 import com.droiddeck.launcher.ui.SettingsJump
@@ -122,11 +124,9 @@ object AgentSettings {
         AgentUi.roots().forEachIndexed { index, (view, root) ->
             val origin = IntArray(2).also { view.getLocationOnScreen(it) }
             val id = System.identityHashCode(view)
-            fun visit(node: SemanticsNode) {
+            AgentUi.visitPublic(root.semanticsOwner.rootSemanticsNode) { node ->
                 out += Hit(node, origin, index, id)
-                node.children.forEach(::visit)
             }
-            visit(root.semanticsOwner.rootSemanticsNode)
         }
         return out
     }
@@ -199,7 +199,11 @@ object AgentSettings {
             "switch" -> {
                 val want = switchValue(value) ?: throw AgentException("INVALID_VALUE", "'$value' is not on or off")
                 if (want != before.optBoolean("value")) {
-                    AgentUi.onMain { click(locate(refind, label)) }
+                    AgentUi.onMain {
+                        val node = locate(refind, label).node
+                        if (!node.isSwitch()) throw AgentException("NO_SUCH_NODE", "The switch changed")
+                        click(context, node)
+                    }
                     true
                 } else false
             }
@@ -210,13 +214,18 @@ object AgentSettings {
                 }
                 if (number.toDouble() != before.optDouble("value")) {
                     AgentUi.onMain {
-                        val action = locate(refind, label).node.config.getOrNull(SemanticsActions.SetProgress)?.action
-                        if (action?.invoke(number) != true) throw AgentException("NOT_EDITABLE", "The slider did not take $value")
+                        val node = locate(refind, label).node
+                        AgentUi.requireUnprotected(node)
+                        AgentAccess.requireCommands(context)
+                        val action = node.config.getOrNull(SemanticsActions.SetProgress)?.action
+                        AgentAccess.dispatchUiAction(context) {
+                            if (action?.invoke(number) != true) throw AgentException("NOT_EDITABLE", "The slider did not take $value")
+                        }
                     }
                     true
                 } else false
             }
-            "choice" -> if (before.optString("value").equals(value.trim(), true)) false else { choose(refind, label, value); true }
+            "choice" -> if (before.optString("value").equals(value.trim(), true)) false else { choose(context, refind, label, value); true }
             "button" -> throw AgentException("NOT_EDITABLE", "Here that setting is a button ('${before.optString("value")}'), " +
                 "not a value; click it with ui click, or set it where it is a value")
             else -> throw AgentException("NOT_EDITABLE", "That control shows text only")
@@ -259,33 +268,38 @@ object AgentSettings {
     /** A choice chip's text without the menu arrow drawn after it. */
     internal fun chipText(text: String): String = text.trim().trimEnd('▾', '▼', '⌄').trim()
 
-    private fun click(hit: Hit) {
-        val action = hit.node.config.getOrNull(SemanticsActions.OnClick)?.action
-            ?: throw AgentException("NOT_CLICKABLE", "That control has no click action")
-        action()
+    private fun click(context: Context, node: SemanticsNode) {
+        AgentAccess.requireCommands(context)
+        AgentUi.click(context, node)
     }
 
-    private fun choose(tag: String?, label: String?, value: String) {
-        val shown = AgentUi.onMain {
-            val known = flatten().map { it.windowId to it.node.id }.toSet()
-            click(locate(tag, label))
-            known
+    internal fun optionFor(node: SemanticsNode, owner: Any): Boolean =
+        node.clickable() && !node.text().isNullOrBlank() &&
+            generateSequence(node.parent) { it.parent }.firstNotNullOfOrNull { it.config.getOrNull(SettingMenuOptions) } === owner
+
+    private fun choose(context: Context, tag: String?, label: String?, value: String) {
+        val (owner, window, id) = AgentUi.onMain {
+            val hit = locate(tag, label)
+            val token = hit.node.config.getOrNull(SettingMenuAnchor)
+                ?: throw AgentException("NOT_EDITABLE", "That control has no settings menu")
+            click(context, hit.node)
+            Triple(token, hit.windowId, hit.node.id)
         }
         Thread.sleep(MENU_SETTLE_MS)
-        val options = AgentUi.onMain {
-            flatten().filter { (it.windowId to it.node.id) !in shown && it.node.clickable() && !it.node.text().isNullOrBlank() }
-        }
-        val labels = options.map { it.node.text()!! }
-        val pick = optionIndex(labels, value)
         AgentUi.onMain {
+            val all = flatten()
+            val chip = all.firstOrNull { it.windowId == window && it.node.id == id &&
+                it.node.config.getOrNull(SettingMenuAnchor) === owner }
+                ?: throw AgentException("NO_SUCH_NODE", "The setting changed before the choice")
+            val options = all.filter { optionFor(it.node, owner) }
+            val labels = options.map { it.node.text()!! }
+            val pick = optionIndex(labels, value)
             if (pick == null) {
-                runCatching { click(locate(tag, label)) }
+                if (options.isNotEmpty()) click(context, chip.node)
                 throw AgentException("INVALID_VALUE", if (labels.isEmpty()) "No menu opened for that setting"
-                    else "'$value' is not one of: ${labels.joinToString(", ")}")
+                    else "'$value' is not one of: " + labels.joinToString(", "))
             }
-            val fresh = flatten().firstOrNull { it.windowId == options[pick].windowId && it.node.id == options[pick].node.id }
-                ?: throw AgentException("NO_SUCH_NODE", "The menu closed before the choice")
-            click(fresh)
+            click(context, options[pick].node)
         }
     }
 

@@ -50,6 +50,19 @@ class SessionTouchRoutingTest {
         SessionState.mode = SessionService.MODE_STEAM
     }
 
+    @Test fun recoveryNeutralizesSteamTouchWithoutChangingTheSavedLayout() {
+        val device = SteamTouchDevice.current!!
+        SessionPrefs.setOscMode(activity, SessionPrefs.OSC_STEAM_TOUCH)
+        device.plugged = true
+        device.setControls(1L, ShortArray(4) { 700 }, ShortArray(6) { 500 })
+        val report = ReflectionHelpers.getField<ByteArray>(device, "report")
+        assertEquals(true, report.take(28).any { it != 0.toByte() })
+        invoke("blockRecoveryPointers")
+        assertEquals(true, report.take(28).all { it == 0.toByte() })
+        assertEquals(true, device.plugged)
+        assertEquals(SessionPrefs.OSC_STEAM_TOUCH, SessionPrefs.oscMode(activity, true))
+    }
+
     @Test fun disablingSteamTouchRestoresEverySavedModeEvenWhenRegularControlsAreAlreadyHidden() {
         for (mode in listOf(SessionPrefs.TOUCH_PAD, SessionPrefs.TOUCH_DIRECT, SessionPrefs.TOUCH_AUTO, SessionPrefs.TOUCH_OFF)) {
             SessionPrefs.setTouchMode(activity, mode)

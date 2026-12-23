@@ -4,6 +4,8 @@ import android.view.Display
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -16,8 +18,14 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.droiddeck.launcher.R
+import com.droiddeck.launcher.agent.AgentAccess
+import com.droiddeck.launcher.agent.withSdkLink
+import com.droiddeck.launcher.agent.AgentException
+import com.droiddeck.launcher.agent.AgentUi
 import com.droiddeck.launcher.glasses.GlassesSettings
 import com.droiddeck.launcher.glasses.GlassesState
+import com.droiddeck.launcher.glasses.VitureDeviceState
+import com.droiddeck.launcher.glasses.VitureSdk
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -29,6 +37,43 @@ import org.robolectric.annotation.Config
 @Config(sdk = [28])
 class GlassesPanelTest {
     @get:Rule val compose = createRobolectricComposeRule()
+
+    @Test fun displayTabSwitchesFromSdkImportToNativeDisplayGuidance() {
+        val state = mutableStateOf(GlassesState(present = true, model = "VITURE Beast", vitureDetected = true))
+        show(inSession = false, observedState = state)
+        compose.onNodeWithTag("viture-sdk-import").assertExists()
+        compose.runOnIdle {
+            state.value = state.value.copy(connected = true, controllable = true, vitureSdkAvailable = true,
+                viture = VitureDeviceState(capabilities = VitureSdk.CAP_NATIVE, nativeMode = 1))
+        }
+        compose.onNodeWithTag("viture-sdk-import").assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.viture_device_display_hint)).assertExists()
+        compose.onNodeWithTag("setting-glasses-hz").assertDoesNotExist()
+        compose.onNodeWithTag("setting-glasses-resolution-two_d").assertDoesNotExist()
+        compose.onNodeWithTag("setting-glasses-resolution-three_d").assertDoesNotExist()
+    }
+
+    @Test fun drawerOffersVitureDisplayControlsWithoutReferringToTheAdvancedTab() {
+        val glasses = GlassesState(present = true, connected = true, controllable = true, model = "VITURE Beast",
+            vitureDetected = true, vitureSdkAvailable = true,
+            viture = VitureDeviceState(capabilities = VitureSdk.CAP_NATIVE, nativeMode = 1, displayMode = 0x31))
+        val sections = DrawerSections(RuntimeEnvironment.getApplication()) { Modifier }
+        compose.setContent {
+            DroidDeckTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    CompositionLocalProvider(LocalDrawerSections provides sections) {
+                        GlassesGroups(rememberMenuHost(), glasses, GlassesSettings())
+                    }
+                }
+            }
+        }
+        compose.onNodeWithTag("drawer-section-vr-glasses").assertExists()
+        compose.onNodeWithTag("drawer-section-vr-viture-sdk").assertExists()
+        compose.onNodeWithTag("drawer-section-vr-glasses-mode").assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.viture_device_display_hint)).assertDoesNotExist()
+        compose.openSection("vr-viture-display")
+        compose.onNodeWithTag("setting-viture-device-display").assertExists()
+    }
 
     @Test fun trackingOnlyDeviceHidesDisplayWritesButKeepsHeadTracking() {
         show(supportsDisplayModeControl = false)
@@ -331,6 +376,27 @@ class GlassesPanelTest {
             SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, text(R.string.widgets_off)))
         compose.onNodeWithText(text(R.string.glasses_head_tracking_spatial_hint)).assertExists()
         compose.onNodeWithText(text(R.string.cardboard_recenter_button)).assertDoesNotExist()
+    }
+
+    @Test fun hostTrackingClickRequiresOptInOnlyForAgentActions() = withSdkLink {
+        val context = RuntimeEnvironment.getApplication()
+        show(settings = GlassesSettings(headTracking = false), tab = GlassesTab.TRACKING)
+        val toggle = compose.onNodeWithTag("setting-glasses-tracking").performScrollTo()
+        val node = toggle.fetchSemanticsNode()
+        val previous = AgentAccess.commandsEnabled(context)
+        try {
+            AgentAccess.setCommandsEnabled(context, false)
+            compose.runOnIdle {
+                val failure = runCatching { AgentUi.click(context, node) }.exceptionOrNull()
+                org.junit.Assert.assertEquals("AGENT_COMMANDS_DISABLED", (failure as? AgentException)?.code)
+            }
+            toggle.performClick()
+            AgentAccess.setCommandsEnabled(context, true)
+            val current = toggle.fetchSemanticsNode()
+            compose.runOnIdle { AgentUi.click(context, current) }
+        } finally {
+            AgentAccess.setCommandsEnabled(context, previous)
+        }
     }
 
     @Test fun rotationOnlySteamVrKeepsTheHeadTrackingSwitchOptional() {

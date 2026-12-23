@@ -54,6 +54,24 @@ class SystemKeyCaptureHeldKeysTest {
         assertFalse(SystemKeyCapture.onKeyEvent(key(KeyEvent.ACTION_UP)))
     }
 
+    @Test fun releasingForRecoveryConsumesRepeatsWithoutDetachingTheOwner() {
+        val owner = attached()
+        try {
+            assertTrue(SystemKeyCapture.onKeyEvent(key(KeyEvent.ACTION_DOWN)))
+            SystemKeyCapture.releaseHeld(Any())
+            assertEquals(listOf(KeyEvent.ACTION_DOWN), sent)
+            SystemKeyCapture.releaseHeld(owner)
+            assertTrue(SystemKeyCapture.onKeyEvent(key(KeyEvent.ACTION_DOWN, repeat = 1)))
+            assertTrue(SystemKeyCapture.onKeyEvent(key(KeyEvent.ACTION_UP)))
+            assertEquals(listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP), sent)
+            assertTrue(SystemKeyCapture.onKeyEvent(key(KeyEvent.ACTION_DOWN)))
+            assertTrue(SystemKeyCapture.onKeyEvent(key(KeyEvent.ACTION_UP)))
+            assertEquals(listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP, KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP), sent)
+        } finally {
+            SystemKeyCapture.detach(owner)
+        }
+    }
+
     @Test fun aKeyAlreadyHeldWhenCaptureStartsStaysWithAndroid() {
         val owner = attached()
         assertFalse(SystemKeyCapture.onKeyEvent(key(KeyEvent.ACTION_DOWN, repeat = 1)))

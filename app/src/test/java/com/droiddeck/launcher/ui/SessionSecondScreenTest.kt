@@ -378,7 +378,41 @@ class SessionSecondScreenTest {
             assertTrue(activity.dispatchKeyEvent(event(KeyEvent.ACTION_UP)))
             val held: Set<Pair<Int, Int>> = ReflectionHelpers.getField(activity, "drawerShortcutKeysDown")
             assertTrue(held.isEmpty())
+
+            open.value = true
+            assertTrue(activity.dispatchKeyEvent(event(KeyEvent.ACTION_DOWN)))
+            assertTrue((device.id to button) in held)
+            val recovery: MutableState<TrackingRecoveryView?> = ReflectionHelpers.getField(activity, "recoveryInput\$delegate")
+            recovery.value = TrackingRecoveryView(activity, onSettings = {})
+            assertTrue(activity.dispatchKeyEvent(event(KeyEvent.ACTION_UP)))
+            recovery.value = null
+            assertTrue(held.isEmpty())
         }
+    }
+
+    @Test fun recoveryForwardsOnlyAnOwnedDesktopReleaseOnce() {
+        val activity = Robolectric.buildActivity(SessionActivity::class.java).get()
+        val delivered = mutableListOf<Int>()
+        val panel = TextView(activity).apply {
+            isFocusableInTouchMode = true
+            setOnKeyListener { _, _, event -> delivered += event.action; true }
+        }
+        activity.setContentView(panel)
+        activity.window.decorView.run {
+            val size = View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY)
+            measure(size, size)
+            layout(0, 0, 800, 800)
+        }
+        assertTrue(panel.requestFocus())
+        val release = KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A)
+        val held: MutableSet<Pair<Int, Int>> = ReflectionHelpers.getField(activity, "topDesktopKeys")
+        held += release.deviceId to release.keyCode
+        val recovery: MutableState<TrackingRecoveryView?> = ReflectionHelpers.getField(activity, "recoveryInput\$delegate")
+        recovery.value = TrackingRecoveryView(activity, onSettings = {})
+        assertTrue(activity.dispatchKeyEvent(release))
+        assertTrue(held.isEmpty())
+        assertTrue(activity.dispatchKeyEvent(KeyEvent(release)))
+        assertEquals(listOf(KeyEvent.ACTION_UP), delivered)
     }
 
     @Test fun sessionMicrophoneCanBeTurnedOff() {

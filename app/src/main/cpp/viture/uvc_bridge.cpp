@@ -2,6 +2,7 @@
 #include <libusb.h>
 #include <libuvc/libuvc.h>
 #include "mjpeg_payload.h"
+#include "rgb_capture.h"
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
@@ -40,6 +41,7 @@ struct Capture {
     std::condition_variable ready;
     std::vector<uint8_t> jpeg;
     jlong values[14]{};
+    int grant_fd = -1;
     bool accepting = true;
 };
 
@@ -61,7 +63,7 @@ void finish_observation(Capture& capture) {
 void frame_received(uvc_frame_t* frame, void* user) {
     auto& capture = *static_cast<Capture*>(user);
     std::lock_guard<std::mutex> lock(capture.mutex);
-    if (!capture.accepting) return;
+    if (!capture.accepting || !droiddeck::viture::capture_allowed(capture.grant_fd)) return;
     ++capture.values[5];
     const auto* bytes = frame ? static_cast<const uint8_t*>(frame->data) : nullptr;
     const size_t size = frame ? frame->data_bytes : 0;
@@ -84,11 +86,13 @@ void frame_received(uvc_frame_t* frame, void* user) {
 
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_com_droiddeck_launcher_glasses_UvcRgbDiagnostic_nativeSnapshot(JNIEnv* env, jobject,
-        jint fd, jint width, jint height, jint fps, jint durationMs, jlongArray metadata, jint logFd) {
+        jint fd, jint width, jint height, jint fps, jint durationMs, jlongArray metadata, jint logFd, jint grantFd) {
     if (fd<0 || logFd<0 || !metadata || env->GetArrayLength(metadata)!=14 || width<160 || width>1920 ||
             height<120 || height>1080 || fps<5 || fps>30 || durationMs<1000 || durationMs>30000) return nullptr;
+    if (!droiddeck::viture::capture_allowed(grantFd)) return nullptr;
     UsbLog log(logFd);
     Capture capture;
+    capture.grant_fd = grantFd;
     uvc_context_t* context=nullptr;
     uvc_device_handle_t* camera=nullptr;
     libusb_set_option(nullptr,LIBUSB_OPTION_NO_DEVICE_DISCOVERY);
@@ -105,13 +109,17 @@ Java_com_droiddeck_launcher_glasses_UvcRgbDiagnostic_nativeSnapshot(JNIEnv* env,
         fprintf(stderr,"UVC negotiate=%d requested=%dx%d@%d\n",result,width,height,fps);
         if (result==0) {
             uvc_print_stream_ctrl(&control,stderr);
-            result=uvc_start_streaming(camera,&control,frame_received,&capture,0);
+            result=droiddeck::viture::capture_allowed(grantFd) ?
+                uvc_start_streaming(camera,&control,frame_received,&capture,0) : UVC_ERROR_ACCESS;
             fprintf(stderr,"UVC start=%d\n",result);
             if (result==0) {
                 {
                     std::unique_lock<std::mutex> lock(capture.mutex);
-                    if (capture.ready.wait_for(lock,std::chrono::seconds(5),[&] { return !capture.jpeg.empty(); }))
-                        capture.ready.wait_for(lock,std::chrono::milliseconds(durationMs),[] { return false; });
+                    if (droiddeck::viture::wait_for_capture(grantFd, capture.ready, lock, std::chrono::seconds(5),
+                            [&] { return !capture.jpeg.empty(); }) && !capture.jpeg.empty()) {
+                        droiddeck::viture::wait_for_capture(grantFd, capture.ready, lock,
+                            std::chrono::milliseconds(durationMs), [] { return false; });
+                    }
                 }
                 finish_observation(capture);
                 uvc_stop_streaming(camera);
@@ -121,6 +129,7 @@ Java_com_droiddeck_launcher_glasses_UvcRgbDiagnostic_nativeSnapshot(JNIEnv* env,
     finish_observation(capture);
     if (camera) uvc_close(camera);
     if (context) uvc_exit(context);
+    if (!droiddeck::viture::capture_allowed(grantFd)) return nullptr;
     capture.values[4]=result;
     fprintf(stderr,"UVC result=%d callbacks=%lld complete=%lld invalid=%lld maxGapMs=%.3f tailMs=%.3f\n",result,
         static_cast<long long>(capture.values[5]),static_cast<long long>(capture.values[9]),

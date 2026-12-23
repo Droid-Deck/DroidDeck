@@ -41,13 +41,37 @@ these cannot be installed, the Agent tab shows which.
 Player controls and observations work over authorized ADB on any build: `state`, `start`, `stop`,
 `resume`, `wait`, `launch`, `quit`, `focus`, `input`, `android`, `app`, `ui`, `drawer`,
 `settings list|open|get`, `logs`, `screenshot`, `record`, `pacing`, `thermal`, `displays`, `devices`,
-`wake`, `glasses` (except `glasses raw`), and `access`.
+`wake`, ordinary `glasses` controls, and `access`.
 
 **Setup > Developer > droiddeckctl** is off by default in every build, including debug builds.
 It enables `run`, `guest`, `cdp`, all `env` operations, `override`, `prefs`, `settings set`, `steam`,
 `companion` ([companion packages](development/bottom-screen-companion-api.md#companion-packages)),
-and `glasses raw`. The
-toggle switches directly without a confirmation dialog. The bridge refuses to change it through `ui`
+and `glasses raw`. On a VITURE SDK link, `glasses set headTracking on` and
+`glasses set 3dof on` require opt-in if built-in tracking is active or its state is unknown.
+When built-in tracking is confirmed off and commands are disabled, these requests and the
+corresponding UI clicks only save app preferences. A queued UI click expires if the glasses
+change, while a structured command can still save the preference.
+`headTracking` can save a preference while disconnected. `3dof` requires a connected link
+that supports screen tracking. When disconnected or using a link without an IMU, a `3dof`
+request still returns `pending` but saves nothing.
+A `pending` response acknowledges the request. Check `glasses status` for the applied settings
+and any device error. Agent UI clicks require the same opt-in for hardware tracking changes,
+locking the display button, starting a VITURE import, deleting the saved SDK or using the camera preview.
+Turning droiddeckctl off invalidates queued VITURE writes that require opt-in, including SDK deletion.
+Turning it back on requires a fresh request. The native driver checks the grant
+under the device lock immediately before dispatch. An admitted SDK operation or
+removal can finish, and DroidDeck can still restore a tracking mode it suspended.
+An agent-selected RGB preview and diagnostic capture stop accepting frames
+when their grant expires. The diagnostic worker checks with the app before
+loading an imported SDK and starting capture. The app checks the grant and
+publishes the image under the same lock used to disable commands. If commands
+are disabled first, the worker discards the pending image. Images already
+published remain on the device.
+The bridge rejects `ui click` on the SDK installation confirmation button even with commands
+enabled. DroidDeck trusts Android input, including `ui tap` from an authorized ADB host.
+Such a host can confirm the installation of the selected SDK.
+
+The developer toggle switches directly without a confirmation dialog. The bridge refuses to change it through `ui`
 or preference writes. `prefs set` refuses to change the type a key is stored as; remove the key
 first. The existing preference key, `setting-agent-commands` test tag, JSON command names, and
 `AGENT_COMMANDS_DISABLED` error code are unchanged. Refusals exit 7; `droiddeckctl access` reports

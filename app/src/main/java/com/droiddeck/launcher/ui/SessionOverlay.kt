@@ -1572,10 +1572,11 @@ private fun AirTriggerActionRow(
     val rapidLabel = actions.last().second
     val frequency = stringResource(R.string.air_trigger_rapid_frequency)
     SettingsRow(label, null, highlighted = open) { Box {
-        ValueChip(actions.first { it.first == action }.second, open, enabled, modifier = chipModifier.testTag("setting-$key")) {
+        val menuOwner = remember(key) { Any() }
+        ValueChip(actions.first { it.first == action }.second, open, enabled, modifier = chipModifier.testTag("setting-$key").settingAnchor(menuOwner)) {
             host.open = if (open) null else key
         }
-        AnchoredMenu(open, onDismiss = { if (host.open == key) host.open = null }, title = if (rateOpen) null else label) { first ->
+        AnchoredMenu(open, onDismiss = { if (host.open == key) host.open = null }, title = if (rateOpen) null else label, menuOwner = menuOwner) { first ->
             val arrowFocus = remember { FocusRequester() }
             val keyboard = LocalInputModeManager.current.inputMode == InputMode.Keyboard
             var shown by remember { mutableStateOf(rateOpen) }

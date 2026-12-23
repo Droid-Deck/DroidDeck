@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.agent
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.os.Bundle
 import android.os.Process
 import android.util.Base64
@@ -8,6 +9,8 @@ import androidx.compose.ui.semantics.SemanticsConfiguration
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.AnnotatedString
 import com.droiddeck.launcher.R
+import com.droiddeck.launcher.glasses.Glasses
+import com.droiddeck.launcher.glasses.VitureSdk
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.runtime.ProotFastPath
 import com.droiddeck.launcher.session.SessionState
@@ -26,6 +29,16 @@ import org.robolectric.shadows.ShadowBinder
 import org.robolectric.shadows.ShadowLog
 import java.io.File
 import java.nio.file.Files
+
+internal fun withSdkLink(test: () -> Unit) {
+    val link = Glasses::class.java.getDeclaredField("link").apply { isAccessible = true }
+    val original = link.get(null)
+    val sdk = com.droiddeck.launcher.glasses.VitureDeviceLink::class.java
+    link.set(null, java.lang.reflect.Proxy.newProxyInstance(sdk.classLoader, arrayOf(sdk)) { _, _, _ ->
+        error("A refused request cannot touch the device")
+    })
+    try { test() } finally { link.set(null, original) }
+}
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE)
@@ -71,6 +84,34 @@ class AgentSecurityTest {
         assertFalse(AgentAccess.commandsAllowed(context))
     }
 
+    @Test fun disablingInvalidatesOldGrantsBeforeAListenerCanEnableCommandsAgain() {
+        val prefs = context.getSharedPreferences(AgentAccess.PROTECTED_PREFS, Context.MODE_PRIVATE)
+        fun capture(): AgentAccess.CommandGrant {
+            lateinit var grant: AgentAccess.CommandGrant
+            AgentAccess.dispatchUiAction(context) { grant = checkNotNull(AgentAccess.requireCommandsForUiAction()) }
+            return grant
+        }
+        AgentAccess.setCommandsEnabled(context, true)
+        val original = capture()
+        var renewed: AgentAccess.CommandGrant? = null
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == "commands" && !AgentAccess.commandsEnabled(context)) {
+                AgentAccess.setCommandsEnabled(context, true)
+                renewed = capture()
+                assertFalse(original.isValid(context))
+            }
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        try {
+            AgentAccess.setCommandsEnabled(context, false)
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertFalse(original.isValid(context))
+            assertTrue(checkNotNull(renewed).isValid(context))
+        } finally {
+            prefs.unregisterOnSharedPreferenceChangeListener(listener)
+        }
+    }
+
     @Test fun theRefusalNamesTheSetupTabThatHoldsTheToggle() {
         val refusal = refused("AGENT_COMMANDS_DISABLED") { AgentAccess.requireCommands(context) }
         val tab = context.getString(R.string.setup_tab_diagnostics)
@@ -93,6 +134,55 @@ class AgentSecurityTest {
         val allowed = Robolectric.buildActivity(AgentStartActivity::class.java).get()
         start.invoke(allowed, request)
         assertEquals("/usr/bin/sh", shadowOf(allowed).nextStartedActivity.getStringExtra("program"))
+    }
+
+    @Test fun disconnectedHeadTrackingIsAnAsynchronousPreferenceOnly() {
+        val provider = Robolectric.buildContentProvider(AgentBridgeProvider::class.java).create().get()
+        val request = JSONObject().put("op", "set").put("key", "headTracking").put("value", "on")
+        val reply = call(provider, "glasses", request)
+        assertTrue(reply.getBoolean("ok"))
+        assertTrue(reply.getBoolean("pending"))
+    }
+
+    @Test fun selectingHostTrackingThroughTheBridgeRequiresCommandAccess() = withSdkLink {
+        val provider = Robolectric.buildContentProvider(AgentBridgeProvider::class.java).create().get()
+        for (key in listOf("3dof", "headTracking")) {
+            for (value in listOf("1", "True", "ON")) {
+                val request = JSONObject().put("op", "set").put("key", key).put("value", value)
+                assertEquals("AGENT_COMMANDS_DISABLED", call(provider, "glasses", request).getJSONObject("error").getString("code"))
+            }
+        }
+    }
+
+    @Test fun abandonedUiRequestNeverClicksAfterTheMainThreadResumes() {
+        val clicked = java.util.concurrent.atomic.AtomicBoolean()
+        val task = java.util.concurrent.FutureTask {
+            runCatching { AgentUi.onMain(timeoutMs = 30) { clicked.set(true) } }.exceptionOrNull()
+        }
+        Thread(task).start()
+        val failure = task.get(3, java.util.concurrent.TimeUnit.SECONDS)
+        assertEquals("TIMEOUT", (failure as AgentException).code)
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertFalse(clicked.get())
+    }
+
+    @Test fun agentClicksCheckTrackingAuthorityBeforePostingAndLeaveWearerControlsAlone() = withSdkLink {
+        val actions = listOf<() -> Unit>(
+            { Glasses.setHeadTracking(true) },
+            { Glasses.set3dof(true) },
+            { Glasses.setVitureNativeMode(false) },
+            { Glasses.setVitureControl(VitureSdk.CONTROL_NATIVE_DOF, 0f) },
+        )
+        for (action in actions) {
+            refused("AGENT_COMMANDS_DISABLED") { AgentAccess.dispatchUiAction(context, action) }
+            action()
+        }
+        AgentAccess.dispatchUiAction(context) {
+            Glasses.set3dof(false)
+            Glasses.setHeadTracking(false)
+        }
+        AgentAccess.setCommandsEnabled(context, true)
+        for (action in actions) AgentAccess.dispatchUiAction(context, action)
     }
 
     @Test fun providerRefusesPrivilegedMethodsBeforePerformingThem() {

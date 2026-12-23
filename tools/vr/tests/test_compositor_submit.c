@@ -9,6 +9,9 @@ static VkDevice device;
 static VkResult submit_result = VK_SUCCESS, completion = VK_SUCCESS, marker_result = VK_SUCCESS;
 static unsigned submits_seen, waits_seen, markers_seen, freed;
 static int create_fails;
+static VkQueue signal_queue;
+static const VkSubmitInfo *during_wait;
+static const VkSubmitInfo2 *during_wait2;
 static VkFence caller_fence = (VkFence)(uintptr_t)99;
 
 static struct fake_fence *fake(VkFence f) { return (struct fake_fence *)(uintptr_t)f; }
@@ -22,7 +25,19 @@ static VkResult VKAPI_CALL create(VkDevice d, const VkFenceCreateInfo *ci, const
 }
 static VkResult VKAPI_CALL wait_fence(VkDevice d, uint32_t n, const VkFence *f, VkBool32 all, uint64_t timeout) {
     assert(d == device && n == 1 && all);
-    assert(timeout == 0);
+    if (timeout) {
+        assert(g_pace_compositor && timeout == 50000000ull);
+        assert(g_trk->state == TRACK_RESERVED && g_trk->fence == *f);
+        if (during_wait || during_wait2) {
+            assert(pthread_mutex_trylock(&g_submission_lock) == 0);
+            assert(g_producer_waits == 1);
+            pthread_mutex_unlock(&g_submission_lock);
+            assert(!producer_acquire(droiddeck_producer_now() + 1000000));
+            assert((during_wait ? QueueSubmit(signal_queue, 1, during_wait, VK_NULL_HANDLE)
+                                : QueueSubmit2(signal_queue, 1, during_wait2, VK_NULL_HANDLE)) == VK_SUCCESS);
+            assert(fake(*f)->result == VK_SUCCESS);
+        }
+    }
     waits_seen++;
     return fake(*f)->result;
 }
@@ -96,13 +111,21 @@ static void unavailable_tracking(int modern, int missing_sync, VkFence fence, Vk
 static void scenario(int modern, VkFence fence, VkResult submitStatus, VkResult markerStatus, VkResult completeStatus) {
     submit_result = submitStatus; marker_result = markerStatus; completion = completeStatus;
     submits_seen = waits_seen = markers_seen = 0;
-    VkSubmitInfo info = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO };
-    VkSubmitInfo2 info2 = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2 };
+    VkCommandBuffer cmd = (VkCommandBuffer)(uintptr_t)1;
+    VkCommandBufferSubmitInfo cb = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO, .commandBuffer = cmd };
+    VkSemaphore ready = (VkSemaphore)(uintptr_t)2;
+    VkSemaphoreSubmitInfo sem = { .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO, .semaphore = ready };
+    VkPipelineStageFlags stage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+    VkSubmitInfo info = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cmd,
+        .waitSemaphoreCount = 1, .pWaitSemaphores = &ready, .pWaitDstStageMask = &stage };
+    VkSubmitInfo2 info2 = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2, .commandBufferInfoCount = 1, .pCommandBufferInfos = &cb,
+        .waitSemaphoreInfoCount = 1, .pWaitSemaphoreInfos = &sem };
     VkResult r = modern ? submit2_tracked(submit2, (VkQueue)device, 1, &info2, fence)
                         : submit_tracked(submit1, (VkQueue)device, 1, &info, fence);
     VkResult tracking = submitStatus == VK_SUCCESS && fence ? markerStatus : submitStatus;
-    assert(r == tracking);
-    assert(waits_seen == 0);
+    int paced = g_pace_compositor && tracking == VK_SUCCESS;
+    assert(r == (paced && completeStatus == VK_ERROR_DEVICE_LOST ? VK_ERROR_DEVICE_LOST : tracking));
+    assert(waits_seen == (unsigned)paced);
     assert(markers_seen == (submitStatus == VK_SUCCESS && fence ? 1u : 0u));
     assert(submits_seen == 1 + markers_seen);
     if (tracking == VK_SUCCESS) {
@@ -146,11 +169,18 @@ static VkResult VKAPI_CALL dependent_submit2(VkQueue q, uint32_t n, const VkSubm
     return dependency_submit(q, fence, info->waitSemaphoreInfoCount ? info->pWaitSemaphoreInfos[0].value : 0,
         info->signalSemaphoreInfoCount ? info->pSignalSemaphoreInfos[0].value : 0);
 }
-static void wait_before_signal(int modern) {
+static PFN_vkVoidFunction VKAPI_CALL dependency_gdpa(VkDevice d, const char *name) {
+    if (!strcmp(name, "vkQueueSubmit")) return (PFN_vkVoidFunction)dependent_submit1;
+    if (!strcmp(name, "vkQueueSubmit2")) return (PFN_vkVoidFunction)dependent_submit2;
+    return gdpa(d, name);
+}
+
+static void wait_before_signal(int modern, int with_commands) {
     uintptr_t dispatch = *(uintptr_t *)device;
     VkQueue signalling = (VkQueue)&dispatch;
     dependency_queue = (VkQueue)device;
     dependency_fence = VK_NULL_HANDLE;
+    waits_seen = 0;
     VkSemaphore semaphore = (VkSemaphore)(uintptr_t)123;
     uint64_t value = 1;
     VkPipelineStageFlags stage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
@@ -168,13 +198,33 @@ static void wait_before_signal(int modern) {
         .waitSemaphoreInfoCount = 1, .pWaitSemaphoreInfos = &dependency };
     VkSubmitInfo2 signal2 = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2,
         .signalSemaphoreInfoCount = 1, .pSignalSemaphoreInfos = &dependency };
-    assert((modern ? submit2_tracked(dependent_submit2, dependency_queue, 1, &wait2, VK_NULL_HANDLE)
-                   : submit_tracked(dependent_submit1, dependency_queue, 1, &wait, VK_NULL_HANDLE)) == VK_SUCCESS);
+    VkCommandBuffer cmd = (VkCommandBuffer)(uintptr_t)1;
+    VkCommandBufferSubmitInfo cb = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO, .commandBuffer = cmd };
+    if (with_commands) {
+        wait.commandBufferCount = wait2.commandBufferInfoCount = 1;
+        wait.pCommandBuffers = &cmd;
+        wait2.pCommandBufferInfos = &cb;
+        signal_queue = signalling;
+        if (modern) during_wait2 = &signal2; else during_wait = &signal;
+    }
+    g_dev[0].gdpa = dependency_gdpa;
+    g_dev[0].producer = 1;
+    g_producer_retry_at = INT64_MAX;
+    assert((modern ? QueueSubmit2(dependency_queue, 1, &wait2, VK_NULL_HANDLE)
+                   : QueueSubmit(dependency_queue, 1, &wait, VK_NULL_HANDLE)) == VK_SUCCESS);
+    assert(waits_seen == (unsigned)with_commands && !g_producer_waits);
     uint32_t done;
-    assert(track_pool_reap(g_trk, g_sync->issued, &done));
-    assert(done == g_sync->issued - 1);
-    assert((modern ? submit2_tracked(dependent_submit2, signalling, 1, &signal2, VK_NULL_HANDLE)
-                   : submit_tracked(dependent_submit1, signalling, 1, &signal, VK_NULL_HANDLE)) == VK_SUCCESS);
+    if (!with_commands) {
+        assert(track_pool_reap(g_trk, g_sync->issued, &done));
+        assert(done == g_sync->issued - 1);
+        assert((modern ? QueueSubmit2(signalling, 1, &signal2, VK_NULL_HANDLE)
+                       : QueueSubmit(signalling, 1, &signal, VK_NULL_HANDLE)) == VK_SUCCESS);
+    }
+    during_wait = NULL;
+    during_wait2 = NULL;
+    g_dev[0].producer = 0;
+    g_dev[0].gdpa = gdpa;
+    memset(g_producer_queues, 0, sizeof(g_producer_queues));
     assert(!track_pool_reap(g_trk, g_sync->issued, &done));
     assert(done == g_sync->issued);
     track_pool_forget(&g_trk, device);
@@ -188,17 +238,22 @@ int main(void) {
     g_sync = &sync;
     pthread_once(&g_sync_once, no_init);
     program_invocation_short_name = "vrcompositor";
-    for (int modern = 0; modern < 2; modern++) {
-        scenario(modern, VK_NULL_HANDLE, VK_SUCCESS, VK_SUCCESS, VK_SUCCESS);
-        scenario(modern, caller_fence, VK_SUCCESS, VK_SUCCESS, VK_SUCCESS);
-        scenario(modern, VK_NULL_HANDLE, VK_SUCCESS, VK_SUCCESS, VK_TIMEOUT);
-        scenario(modern, caller_fence, VK_SUCCESS, VK_SUCCESS, VK_ERROR_DEVICE_LOST);
-        scenario(modern, caller_fence, VK_ERROR_DEVICE_LOST, VK_SUCCESS, VK_SUCCESS);
-        scenario(modern, caller_fence, VK_SUCCESS, VK_ERROR_DEVICE_LOST, VK_SUCCESS);
+    for (int pace = 0; pace < 2; pace++) {
+        g_pace_compositor = pace;
+        for (int modern = 0; modern < 2; modern++) {
+            scenario(modern, VK_NULL_HANDLE, VK_SUCCESS, VK_SUCCESS, VK_SUCCESS);
+            scenario(modern, caller_fence, VK_SUCCESS, VK_SUCCESS, VK_SUCCESS);
+            scenario(modern, VK_NULL_HANDLE, VK_SUCCESS, VK_SUCCESS, VK_TIMEOUT);
+            scenario(modern, caller_fence, VK_SUCCESS, VK_SUCCESS, VK_ERROR_DEVICE_LOST);
+            scenario(modern, caller_fence, VK_ERROR_DEVICE_LOST, VK_SUCCESS, VK_SUCCESS);
+            scenario(modern, caller_fence, VK_SUCCESS, VK_ERROR_DEVICE_LOST, VK_SUCCESS);
+        }
+        assert(freed == 12u * (pace + 1));
     }
-    assert(freed == 12);
-    wait_before_signal(0);
-    wait_before_signal(1);
+    for (int modern = 0; modern < 2; modern++) {
+        wait_before_signal(modern, 0);
+        wait_before_signal(modern, 1);
+    }
     for (int modern = 0; modern < 2; modern++) {
         for (int missing_sync = 0; missing_sync < 2; missing_sync++) {
             unavailable_tracking(modern, missing_sync, VK_NULL_HANDLE, VK_SUCCESS);
@@ -217,5 +272,5 @@ int main(void) {
     submit_result = VK_SUCCESS; waits_seen = 0;
     assert(submit_tracked(submit1, (VkQueue)device, 1, &info, caller_fence) == VK_SUCCESS);
     assert(submits_seen == 1 && waits_seen == 0 && !g_trk);
-    puts("PASS: compositor submissions stay asynchronous, preserve caller fences, and allow later cross-queue signals");
+    puts("PASS: compositor pacing preserves caller fences and allows later cross-queue signals");
 }

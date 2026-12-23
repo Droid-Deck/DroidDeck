@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.xr
 
+import com.droiddeck.launcher.gpu.SteamVr
 import org.json.JSONObject
 import java.io.File
 import java.nio.ByteBuffer
@@ -16,10 +17,7 @@ internal object SteamVrHandVisuals {
     }
 
     fun visible(state: File, proc: File = File("/proc")): Boolean = runCatching {
-        if (!state.isFile || state.length() > 4096) return@runCatching false
-        val focus = JSONObject(state.readText())
-        val server = focus.getInt("serverPid")
-        if (server <= 0 || File(proc, "$server/comm").readText().trim() != "vrserver") return@runCatching false
+        val focus = SteamVr.liveSceneFocus(state, proc) ?: return@runCatching false
         if (focus.getBoolean("dashboard")) return@runCatching true
         val scene = focus.getInt("scenePid")
         scene == 0 || (scene > 0 && File(proc, "$scene/comm").readText().trim() == "vrstartup")

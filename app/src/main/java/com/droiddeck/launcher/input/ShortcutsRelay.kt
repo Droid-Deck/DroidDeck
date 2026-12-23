@@ -62,11 +62,16 @@ object SystemKeyCapture {
         this.send = send
     }
 
-    fun detach(owner: Any) {
+    fun releaseHeld(owner: Any) {
         if (this.owner !== owner) return
         held.values.forEach { send(KeyEvent.changeAction(it, KeyEvent.ACTION_UP)) }
         releasing += held.keys
         held.clear()
+    }
+
+    fun detach(owner: Any) {
+        if (this.owner !== owner) return
+        releaseHeld(owner)
         this.owner = null
         active = { false }
         send = {}

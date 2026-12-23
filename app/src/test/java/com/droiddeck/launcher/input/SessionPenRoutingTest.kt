@@ -16,6 +16,7 @@ import com.droiddeck.launcher.input.PenStream.Companion.PEN_TIP
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.session.SessionService
 import com.droiddeck.launcher.session.SessionState
+import com.droiddeck.launcher.ui.TrackingRecoveryView
 import com.droiddeck.launcher.wayland.WaylandCompositor
 import java.time.Duration
 import org.junit.After
@@ -143,6 +144,47 @@ class SessionPenRoutingTest {
         assertEquals(InputSpace.fixedX(500f, 1000), CompositorShadow.pens.last().x)
         assertTrue(CompositorShadow.touches.isNotEmpty())
         assertTrue(CompositorShadow.touches.all { it.id == 0 && it.x < InputSpace.x(200f, 1000) })
+    }
+
+    @Test fun aLowerScreenStreamBlockedAtDownStaysBlockedWhenRecoveryClears() {
+        steamDirect(SessionPrefs.PEN_MOUSE)
+        val recovery = state<TrackingRecoveryView?>("recoveryInput")
+        fun send(action: Int, time: Long) {
+            val touch = event(action, time, finger to 500f, source = InputDevice.SOURCE_TOUCHSCREEN)
+            ReflectionHelpers.callInstanceMethod<Boolean>(activity, "onBottomGameTouch",
+                ReflectionHelpers.ClassParameter.from(MotionEvent::class.java, touch))
+        }
+        recovery.value = TrackingRecoveryView(activity, onSettings = {})
+        send(MotionEvent.ACTION_DOWN, 10)
+        recovery.value = null
+        send(MotionEvent.ACTION_MOVE, 20)
+        send(MotionEvent.ACTION_UP, 30)
+        assertTrue(CompositorShadow.touches.isEmpty())
+        send(MotionEvent.ACTION_DOWN, 40)
+        send(MotionEvent.ACTION_UP, 50)
+        assertTrue(CompositorShadow.touches.isNotEmpty())
+    }
+
+    @Test fun recoveryBlocksNewFingerAndPenTouchesOnTheLowerGameScreen() {
+        steamDirect(SessionPrefs.PEN_MOUSE)
+        val recovery = state<TrackingRecoveryView?>("recoveryInput")
+        fun tap(tool: Int, time: Long) {
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                val touch = event(action, time + action, tool to 500f, source = InputDevice.SOURCE_TOUCHSCREEN)
+                ReflectionHelpers.callInstanceMethod<Boolean>(activity, "onBottomGameTouch",
+                    ReflectionHelpers.ClassParameter.from(MotionEvent::class.java, touch))
+            }
+        }
+        recovery.value = TrackingRecoveryView(activity, onSettings = {})
+        tap(finger, 10)
+        tap(pen, 20)
+        assertTrue(CompositorShadow.touches.isEmpty())
+        assertTrue(CompositorShadow.pens.isEmpty())
+        recovery.value = null
+        tap(finger, 30)
+        tap(pen, 40)
+        assertTrue(CompositorShadow.touches.isNotEmpty())
+        assertTrue(CompositorShadow.pens.any { it.flags and PEN_TIP != 0 })
     }
 
     @Test fun theLowerScreenGameTakesPenHoverAndContact() {

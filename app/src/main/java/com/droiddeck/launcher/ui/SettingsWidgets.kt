@@ -27,6 +27,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
@@ -273,6 +274,12 @@ class MenuHost {
     var open by mutableStateOf<String?>(null)
 }
 
+internal val SettingMenuAnchor = SemanticsPropertyKey<Any>("SettingMenuAnchor")
+internal val SettingMenuOptions = SemanticsPropertyKey<Any>("SettingMenuOptions")
+
+internal fun Modifier.settingAnchor(owner: Any) = semantics { this[SettingMenuAnchor] = owner }
+internal fun Modifier.settingOptions(owner: Any) = semantics { this[SettingMenuOptions] = owner }
+
 @Composable
 fun rememberMenuHost(): MenuHost = remember { MenuHost() }
 
@@ -322,7 +329,7 @@ private fun PassTriggerMotion(host: android.view.View) {
 @Composable
 fun AnchoredMenu(
     open: Boolean, onDismiss: () -> Unit, title: String? = null, note: String? = null,
-    compact: Boolean = false, minWidth: androidx.compose.ui.unit.Dp = 120.dp,
+    compact: Boolean = false, minWidth: androidx.compose.ui.unit.Dp = 120.dp, menuOwner: Any? = null,
     content: @Composable ColumnScope.(FocusRequester) -> Unit,
 ) {
     val state = remember { MutableTransitionState(false) }
@@ -375,7 +382,7 @@ fun AnchoredMenu(
         ) {
             val maxHeight = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.86f).dp
             Column(
-                modifier = Modifier
+                modifier = (if (open && menuOwner != null) Modifier.settingOptions(menuOwner) else Modifier)
                     .then(if (compact) Modifier.widthIn(min = minWidth, max = 260.dp).width(androidx.compose.foundation.layout.IntrinsicSize.Max) else Modifier.widthIn(min = 220.dp, max = 340.dp))
                     .heightIn(max = maxHeight)
                     .shadow(24.dp, RowShape, ambientColor = Color.Black, spotColor = Color.Black)
@@ -592,9 +599,10 @@ internal fun <T> ChoiceChip(host: MenuHost, key: String, label: String, options:
     enabled: Boolean = true, note: String? = null, modifier: Modifier = Modifier, onPick: (T) -> Unit) {
     val open = host.open == key
     Box {
+        val menuOwner = remember(key) { Any() }
         ValueChip(options.firstOrNull { it.first == selected }?.second ?: "-", open, enabled,
-            modifier = modifier.testTag("setting-$key")) { host.open = if (open) null else key }
-        AnchoredMenu(open, onDismiss = { if (host.open == key) host.open = null }, title = label, note = note) { firstItemFocus ->
+            modifier = modifier.testTag("setting-$key").settingAnchor(menuOwner)) { host.open = if (open) null else key }
+        AnchoredMenu(open, onDismiss = { if (host.open == key) host.open = null }, title = label, note = note, menuOwner = menuOwner) { firstItemFocus ->
             options.forEachIndexed { index, (value, text) ->
                 MenuItem(text, checked = value == selected, enabled = enabled, focusRequester = if (index == 0) firstItemFocus else null) {
                     onPick(value)

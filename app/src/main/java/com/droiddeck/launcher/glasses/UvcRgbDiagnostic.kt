@@ -6,7 +6,7 @@ internal object UvcRgbDiagnostic {
             .onFailure { android.util.Log.w("UvcRgbDiagnostic", "Direct UVC transport unavailable", it) }.getOrDefault(false)
     }
     external fun nativeSnapshot(fd: Int, width: Int, height: Int, fps: Int, durationMs: Int,
-                                metadata: LongArray, logFd: Int): ByteArray?
+                                metadata: LongArray, logFd: Int, grantFd: Int): ByteArray?
 }
 
 internal data class UvcStreamHealth(val observationMs: Double, val observedFps: Double,

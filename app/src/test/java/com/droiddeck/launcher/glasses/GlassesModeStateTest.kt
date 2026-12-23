@@ -93,6 +93,28 @@ class GlassesModeStateTest {
         assertEquals(Confirmation.NONE, state.observe(false, 20_100))
     }
 
+    @Test fun acceptedManualDisplayCannotBeOverriddenByThePreviousStereoTimeoutOrVrStop() {
+        state.sent(true, 100)
+        state.startVr()
+        state.manualDisplayAccepted()
+        assertFalse(state.pendingStereo)
+        assertNull(state.nextCheckAt)
+        assertEquals(Confirmation.NONE, state.observe(false, 20_100))
+        assertFalse(state.stopVr())
+        assertFalse(state.restorePending)
+    }
+
+    @Test fun acceptedManualDisplaySupersedesAPendingRestore() {
+        state.sent(true, 100)
+        state.startVr()
+        assertTrue(state.stopVr())
+        state.manualDisplayAccepted()
+        assertFalse(state.pendingStereo)
+        assertFalse(state.restorePending)
+        assertFalse(state.stopVr())
+        assertEquals(Confirmation.NONE, state.observe(false, 20_100))
+    }
+
     @Test fun modeReenumerationPreservesDeadlineAndVrOwnership() {
         state.sent(true, 100)
         state.startVr()
@@ -145,6 +167,41 @@ class GlassesModeStateTest {
         state.sent(false, 20_101)
         assertFalse(state.updateDevice(null, 21_000))
         assertFalse(state.updateDevice(device, 22_000))
+    }
+
+    @Test fun vitureVrRestoreRequiresPositiveIdentityAcrossLinks() {
+        for ((original, next) in listOf(null to null, null to "a", "a" to null, "a" to "b", "a" to "a")) {
+            state.startVitureVr(original)
+            state.linkOpened(next, 0)
+            assertEquals(original != null && original == next, state.stopVr())
+            state.startVitureVr(original)
+            assertTrue(state.stopVr())
+            state.linkOpened(next, 0)
+            assertEquals(original != null && original == next, state.restorePending)
+        }
+    }
+
+    @Test fun manualIdentityWaitCannotAdoptAnUnidentifiedVrOwnerFromAPreviousLink() {
+        state.startVitureVr(null)
+        state.linkOpened(null, 0, manualOwner = "manual-a")
+        state.captureVrOwner("replacement")
+        state.linkOpened("replacement", 300)
+        assertNull(state.vrOwnerKey)
+        assertFalse(state.stopVr())
+    }
+
+    @Test fun missingIdentitySuspendsRestoreWithinTheOriginalReconnectWindow() {
+        state.startVitureVr("a")
+        state.updateDevice(null, 1000)
+        state.updateDevice(device.copy(serial = null), 19000)
+        state.linkOpened(null, 19000)
+        assertFalse(state.stopVr())
+        assertEquals(21000L, state.identityDeadline)
+        state.linkOpened(null, 20000)
+        assertEquals(21000L, state.identityDeadline)
+        state.linkOpened("a", 20500)
+        assertTrue(state.restorePending)
+        assertNull(state.identityDeadline)
     }
 
     @Test fun confirmedVrCannotRestoreAfterAProlongedUnplug() {

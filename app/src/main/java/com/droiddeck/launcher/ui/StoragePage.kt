@@ -263,10 +263,11 @@ private fun DefaultStorageGroup() {
     SettingsGroup(stringResource(R.string.storage_default_group)) {
         SettingsRow(label = title, hint = stringResource(R.string.storage_default_hint)) {
             Box {
-                ValueChip(chip, open, modifier = Modifier.testTag("setting-default-storage")) { open = !open }
+                val menuOwner = remember { Any() }
+                ValueChip(chip, open, modifier = Modifier.testTag("setting-default-storage").settingAnchor(menuOwner)) { open = !open }
                 AnchoredMenu(
                     open, onDismiss = { open = false }, title = title,
-                    note = stringResource(R.string.storage_default_note),
+                    note = stringResource(R.string.storage_default_note), menuOwner = menuOwner,
                 ) { firstItemFocus ->
                     MenuItem(
                         stringResource(R.string.storage_default_ask), value == SessionPrefs.DEFAULT_STORAGE_ASK,

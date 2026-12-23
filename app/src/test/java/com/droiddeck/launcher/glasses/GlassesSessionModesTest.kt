@@ -92,6 +92,14 @@ class GlassesSessionModesTest {
         }
     }
 
+    @Test fun poseReadFailureOffersRetryWithoutPositionalTracking() {
+        val activity = activity(launches.first(), saved.copy(positionalTracking = false), output = true)
+        state(activity, "glasses", glasses().copy(connected = false, poseReadFailed = true))
+        assertEquals(TrackingRecovery.READ_ERROR, recovery(activity))
+        state(activity, "glasses", glasses())
+        assertNull(recovery(activity))
+    }
+
     @Test fun positionalRecoverySurvivesUsbLossInEveryGuestSessionAndHonorsTrackingOff() {
         for (launch in launches) {
             val activity = activity(launch, saved.copy(positionalTracking = true), output = true)
@@ -99,7 +107,10 @@ class GlassesSessionModesTest {
             assertEquals(launch.name, TrackingRecovery.LOST, recovery(activity))
 
             SpatialTracking.disconnect()
-            state(activity, "glasses", glasses().copy(connected = false, supportsSpatial = false))
+            val unavailable = glasses().copy(connected = false, supportsSpatial = false)
+            state(activity, "glasses", unavailable.copy(poseReadFailed = true))
+            assertEquals(launch.name, TrackingRecovery.READ_ERROR, recovery(activity))
+            state(activity, "glasses", unavailable.copy(controllable = false))
             assertEquals(launch.name, TrackingRecovery.DISCONNECTED, recovery(activity))
 
             state(activity, "glassesSettings", saved.copy(positionalTracking = true, headTracking = false))

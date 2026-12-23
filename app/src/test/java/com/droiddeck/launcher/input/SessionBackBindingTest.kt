@@ -6,6 +6,8 @@ import android.view.InputDevice
 import android.view.KeyEvent
 import androidx.compose.runtime.MutableState
 import com.droiddeck.launcher.SessionActivity
+import com.droiddeck.launcher.glasses.TrackingRecovery
+import com.droiddeck.launcher.ui.TrackingRecoveryView
 import com.droiddeck.launcher.session.LoadingState
 import com.droiddeck.launcher.session.SessionService
 import com.droiddeck.launcher.session.SessionState
@@ -73,6 +75,92 @@ class SessionBackBindingTest {
         SessionState.firstFrameSeen = previousFrame
         SessionState.deckPad = previousDeck
         SessionState.suspended = previousSuspended
+    }
+
+    @Test fun recoveryBlocksHomeRelayUntilBothOverlaysClearAndCancelsHeldGuide() {
+        val problem = ReflectionHelpers.getField<MutableState<TrackingRecovery?>>(activity, "trackingRecovery\$delegate")
+        fun enabled() = ReflectionHelpers.callInstanceMethod<Boolean>(activity, "canRelayHome")
+        fun route(view: TrackingRecoveryView?) = ReflectionHelpers.callInstanceMethod<Unit>(activity,
+            "routeRecoveryInput", ReflectionHelpers.ClassParameter.from(TrackingRecoveryView::class.java, view))
+        val pressed = mutableListOf<Boolean>()
+        var cancelled = false
+        HomeButtonShortcuts.attach(activity, ::enabled, { pressed.add(it) }, { cancelled = true })
+        try {
+            assertTrue(enabled())
+            val input = ReflectionHelpers.getField<HomeGuideInput>(HomeButtonShortcuts, "input")
+            assertTrue(input.onKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_HOME), enabled()))
+            route(TrackingRecoveryView(activity, onSettings = {}))
+            assertEquals(listOf(true, false), pressed)
+            assertTrue(cancelled)
+            assertFalse(enabled())
+            problem.value = TrackingRecovery.READ_ERROR
+            route(null)
+            assertFalse(enabled())
+            problem.value = TrackingRecovery.RETRYING
+            assertFalse(enabled())
+            problem.value = null
+            assertTrue(enabled())
+        } finally {
+            HomeButtonShortcuts.detach(activity)
+        }
+    }
+
+    @Test fun passiveRecoveryBlocksBothSteamShortcutsButKeepsTheLocalDrawer() {
+        val recovery = ReflectionHelpers.getField<MutableState<TrackingRecovery?>>(activity, "trackingRecovery\$delegate")
+        val shortcuts = ReflectionHelpers.getField<PhysicalShortcutRouter>(activity, "physicalShortcuts")
+        fun key(code: Int, down: Boolean) = KeyEvent(0, 0, if (down) KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP,
+            code, 0, 0, 42, code, 0, InputDevice.SOURCE_GAMEPAD)
+        val bindings = mapOf(KeyEvent.KEYCODE_BUTTON_X to PhysicalShortcuts.Action.STEAM,
+            KeyEvent.KEYCODE_BUTTON_Y to PhysicalShortcuts.Action.QAM,
+            KeyEvent.KEYCODE_BUTTON_Z to PhysicalShortcuts.Action.DROIDDECK)
+        shortcuts.bindings = bindings.map { (code, action) ->
+            PhysicalShortcuts.Binding(PhysicalShortcuts.button(key(code, true))!!, action)
+        }
+        for ((code, button) in listOf(KeyEvent.KEYCODE_BUTTON_X to PadState.GUIDE, KeyEvent.KEYCODE_BUTTON_Y to PadState.QAM)) {
+            for (problem in listOf(TrackingRecovery.LOST, TrackingRecovery.STABILIZING)) {
+                recovery.value = problem
+                assertTrue(activity.dispatchKeyEvent(key(code, true)))
+                assertFalse(JoyConPadTest.RecordingWriter.pads[0]?.isDown(button) == true)
+                assertTrue(activity.dispatchKeyEvent(key(code, false)))
+            }
+            recovery.value = null
+            assertTrue(activity.dispatchKeyEvent(key(code, true)))
+            assertTrue(JoyConPadTest.RecordingWriter.pads[0]!!.isDown(button))
+            recovery.value = TrackingRecovery.LOST
+            assertTrue(activity.dispatchKeyEvent(key(code, false)))
+            advance(500)
+        }
+        assertTrue(activity.dispatchKeyEvent(key(KeyEvent.KEYCODE_BUTTON_Z, true)))
+        assertTrue(drawerOpen())
+        assertTrue(activity.dispatchKeyEvent(key(KeyEvent.KEYCODE_BUTTON_Z, false)))
+    }
+
+    @Test fun recoveryReleasesHeldMappingsAndShortcutsWithoutRunningThem() {
+        fun key(code: Int, down: Boolean) = KeyEvent(0, 0, if (down) KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP,
+            code, 0, 0, 42, code, 0, InputDevice.SOURCE_KEYBOARD)
+        fun route(view: TrackingRecoveryView?) = ReflectionHelpers.callInstanceMethod<Unit>(activity,
+            "routeRecoveryInput", ReflectionHelpers.ClassParameter.from(TrackingRecoveryView::class.java, view))
+        val mapped = key(KeyEvent.KEYCODE_F1, true)
+        val shortcut = key(KeyEvent.KEYCODE_F2, true)
+        bindings.configure(listOf(PhysicalInputBinding(PhysicalInputKey.capture(mapped)!!, InputAction.Keys(listOf(28)))))
+        val shortcuts = ReflectionHelpers.getField<PhysicalShortcutRouter>(activity, "physicalShortcuts")
+        shortcuts.bindings = listOf(PhysicalShortcuts.Binding(PhysicalShortcuts.button(shortcut)!!, PhysicalShortcuts.Action.DROIDDECK))
+        assertTrue(activity.dispatchKeyEvent(mapped))
+        assertTrue(shortcuts.onKey(shortcut, enabled = true, steam = true) {})
+        route(TrackingRecoveryView(activity, onSettings = {}))
+        for (code in listOf(mapped.keyCode, shortcut.keyCode)) {
+            assertTrue(activity.dispatchKeyEvent(key(code, false)))
+            assertTrue(activity.dispatchKeyEvent(key(code, true)))
+            assertTrue(activity.dispatchKeyEvent(key(code, false)))
+        }
+        assertFalse(drawerOpen())
+        assertEquals(listOf(28 to true, 28 to false), events)
+        route(null)
+        bridge.setInputEnabled(true)
+        assertTrue(activity.dispatchKeyEvent(mapped))
+        assertEquals(28 to true, events.last())
+        assertTrue(activity.dispatchKeyEvent(shortcut))
+        assertTrue(drawerOpen())
     }
 
     @Test fun capturedBackBindingTakesPrecedenceOverTheDefaultQamShortcut() {

@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.agent
 
+import android.content.Context
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -11,21 +12,22 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsConfiguration
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.AnnotatedString
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.concurrent.CountDownLatch
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.TimeoutException
 
 object AgentUi {
     private const val TIMEOUT_MS = 5_000L
     private const val GATE_TAG = "setting-agent-commands"
 
-    fun handle(request: JSONObject): JSONObject = when (val op = request.optString("op", "dump")) {
+    fun handle(context: Context, request: JSONObject): JSONObject = when (val op = request.optString("op", "dump")) {
         "dump" -> onMain { dump(request.optBoolean("all")) }
-        "click" -> onMain { act(request) { node -> perform(clickTarget(node), SemanticsActions.OnClick) } }
+        "click" -> onMain { act(request) { node -> click(context, node) } }
         "set-text" -> onMain {
             val text = request.optString("text")
             act(request) { node ->
@@ -47,17 +49,23 @@ object AgentUi {
         return found
     }
 
+    internal val LocalOnly = SemanticsPropertyKey<Unit>("AgentLocalOnly")
+
+    internal fun visitPublic(node: SemanticsNode, action: (SemanticsNode) -> Unit) {
+        if (node.config.contains(LocalOnly)) return
+        action(node)
+        node.children.forEach { visitPublic(it, action) }
+    }
+
     private fun dump(all: Boolean): JSONObject {
         val windows = JSONArray()
         for ((view, root) in roots()) {
             val nodes = JSONArray()
             val location = IntArray(2).also { view.getLocationOnScreen(it) }
-            fun visit(node: SemanticsNode) {
+            visitPublic(root.semanticsOwner.rootSemanticsNode) { node ->
                 val json = describe(node, location)
                 if (all || json.has("tag") || json.has("text") || json.has("description") || json.optBoolean("clickable")) nodes.put(json)
-                node.children.forEach(::visit)
             }
-            visit(root.semanticsOwner.rootSemanticsNode)
             windows.put(JSONObject()
                 .put("display", view.display?.displayId ?: JSONObject.NULL)
                 .put("window", view.rootView.javaClass.simpleName)
@@ -105,16 +113,14 @@ object AgentUi {
         val matches = mutableListOf<Pair<SemanticsNode, IntArray>>()
         for ((view, root) in roots()) {
             val origin = IntArray(2).also { view.getLocationOnScreen(it) }
-            fun visit(node: SemanticsNode) {
+            visitPublic(root.semanticsOwner.rootSemanticsNode) { node ->
                 val config = node.config
                 val hit = if (tag != null) config.getOrNull(SemanticsProperties.TestTag) == tag
                 else (config.getOrNull(SemanticsProperties.Text)?.joinToString(" ") { it.text }
                     ?: config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString(" ") ?: "")
                     .contains(text!!, ignoreCase = true)
                 if (hit) matches += node to origin
-                node.children.forEach(::visit)
             }
-            visit(root.semanticsOwner.rootSemanticsNode)
         }
         val index = request.optInt("index", 0)
         val (node, origin) = matches.getOrNull(index)
@@ -147,20 +153,26 @@ object AgentUi {
         }
     }
 
-    private fun perform(node: SemanticsNode, key: androidx.compose.ui.semantics.SemanticsPropertyKey<androidx.compose.ui.semantics.AccessibilityAction<() -> Boolean>>) {
-        val action = node.config.getOrNull(key)?.action ?: throw AgentException("NOT_CLICKABLE", "That node has no click action")
-        action()
+    internal fun click(context: Context, node: SemanticsNode) {
+        val target = clickTarget(node)
+        requireUnprotected(target)
+        val action = target.config.getOrNull(SemanticsActions.OnClick)?.action
+            ?: throw AgentException("NOT_CLICKABLE", "That node has no click action")
+        AgentAccess.dispatchUiAction(context) { action() }
     }
 
-    internal fun <T> onMain(block: () -> T): T {
+    internal fun <T> onMain(timeoutMs: Long = TIMEOUT_MS, block: () -> T): T {
         if (Looper.myLooper() == Looper.getMainLooper()) return block()
-        val result = AtomicReference<Result<T>>()
-        val done = CountDownLatch(1)
-        Handler(Looper.getMainLooper()).post {
-            result.set(runCatching(block))
-            done.countDown()
+        val main = Handler(Looper.getMainLooper())
+        val task = FutureTask { runCatching(block) }
+        if (!main.post(task)) throw AgentException("TIMEOUT", "The UI thread is unavailable")
+        val answer = try {
+            task.get(timeoutMs, TimeUnit.MILLISECONDS)
+        } catch (_: TimeoutException) {
+            throw AgentException("TIMEOUT", "The UI thread did not answer")
+        } finally {
+            if (task.cancel(false)) main.removeCallbacks(task)
         }
-        if (!done.await(TIMEOUT_MS, TimeUnit.MILLISECONDS)) throw AgentException("TIMEOUT", "The UI thread did not answer")
-        return result.get().getOrThrow()
+        return answer.getOrThrow()
     }
 }
