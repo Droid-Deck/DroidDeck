@@ -911,16 +911,19 @@ object SessionArtifacts {
 
     fun clearAll(context: Context): ClearResult {
         val benchmarkClearToken = SessionPerformanceLog.clearToken(context)
-        val current = SessionPaths.current()
-        val gone = SessionPaths.sessionFolders(context).filter { it != current }
-        val sessionBenchmarkFiles = gone.associateWith { folder ->
-            File(folder, SessionPerformanceLog.FILE).takeIf { it.isFile }
-        }
-        val tools = File(LinuxRuntime.logDir(context), SessionPaths.TOOLS_DIR)
-        var cleared = 0
-        deleteFolders(gone + listOf(tools)) { dir ->
-            com.droiddeck.launcher.core.FileUtils.delete(dir)
-            if (dir != tools && !dir.exists()) cleared++
+        val (cleared, sessionBenchmarkFiles) = synchronized(SessionPaths) {
+            val current = SessionPaths.current()
+            val gone = SessionPaths.sessionFolders(context).filter { it != current }
+            val sessionBenchmarkFiles = gone.associateWith { folder ->
+                File(folder, SessionPerformanceLog.FILE).takeIf { it.isFile }
+            }
+            val tools = File(LinuxRuntime.logDir(context), SessionPaths.TOOLS_DIR)
+            var cleared = 0
+            deleteFolders(gone + listOf(tools)) { dir ->
+                com.droiddeck.launcher.core.FileUtils.delete(dir)
+                if (dir != tools && !dir.exists()) cleared++
+            }
+            cleared to sessionBenchmarkFiles
         }
         val sessionBenchmarkCsvs = sessionBenchmarkFiles.count { (_, csv) -> csv != null && !csv.exists() }
         val standaloneBenchmarkCsvs = SessionPerformanceLog.clearStandalone(context, benchmarkClearToken)

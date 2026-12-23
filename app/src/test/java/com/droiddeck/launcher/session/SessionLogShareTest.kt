@@ -46,6 +46,8 @@ class SessionLogShareTest {
 
     @Test fun interruptedBenchmarkOnlyRecordingIsRecoveredForSharing() {
         val context = RuntimeEnvironment.getApplication()
+        val originalConsent = SessionPrefs.performanceBenchmarkLogs(context)
+        SessionPrefs.setPerformanceBenchmarkLogs(context, true)
         val directory = File(SessionFiles.logDirectory(context), SessionPerformanceLog.BENCHMARKS_DIR).apply { mkdirs() }
         val base = "interrupted-test-${java.util.UUID.randomUUID()}"
         val source = File(directory, ".$base.recording")
@@ -61,11 +63,14 @@ class SessionLogShareTest {
         } finally {
             source.delete()
             directory.listFiles { file -> file.name.startsWith("$base-") && file.extension == "csv" }?.forEach { it.delete() }
+            SessionPrefs.setPerformanceBenchmarkLogs(context, originalConsent)
         }
     }
 
     @Test fun malformedRetainedBenchmarkCsvIsRemovedBeforeSharing() {
         val context = RuntimeEnvironment.getApplication()
+        val originalConsent = SessionPrefs.performanceBenchmarkLogs(context)
+        SessionPrefs.setPerformanceBenchmarkLogs(context, true)
         val session = File(SessionFiles.logDirectory(context), "2026-12-21-99-malformed-benchmark").apply { mkdirs() }
         val csv = File(session, SessionPerformanceLog.FILE)
         csv.writeText("elapsed_ms,interval_seconds,fps_current\n1000,1\n")
@@ -75,6 +80,7 @@ class SessionLogShareTest {
             assertTrue(shared == null || shared != csv)
         } finally {
             session.deleteRecursively()
+            SessionPrefs.setPerformanceBenchmarkLogs(context, originalConsent)
         }
     }
 

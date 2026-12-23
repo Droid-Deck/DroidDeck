@@ -124,7 +124,7 @@ class AppFilesProvider : DocumentsProvider() {
 
     override fun renameDocument(documentId: String, displayName: String): String {
         val file = fileFor(documentId)
-        if (isPrivate(file)) throw FileNotFoundException("$documentId is private")
+        if (holdsPrivate(file)) throw FileNotFoundException("$documentId holds the app's private files")
         val target = File(file.parentFile, displayName.substringAfterLast('/'))
         if (target.exists() || isPrivate(target) || !file.renameTo(target)) throw FileNotFoundException("could not rename $documentId")
         return target.absolutePath
@@ -132,7 +132,7 @@ class AppFilesProvider : DocumentsProvider() {
 
     override fun moveDocument(sourceDocumentId: String, sourceParentDocumentId: String, targetParentDocumentId: String): String {
         val source = fileFor(sourceDocumentId)
-        if (isPrivate(source)) throw FileNotFoundException("$sourceDocumentId is private")
+        if (holdsPrivate(source)) throw FileNotFoundException("$sourceDocumentId holds the app's private files")
         val targetParent = fileFor(targetParentDocumentId)
         if (!targetParent.isDirectory) throw FileNotFoundException("$targetParentDocumentId is not a folder")
         val target = File(targetParent, source.name)
@@ -211,8 +211,8 @@ class AppFilesProvider : DocumentsProvider() {
             flags = flags or Document.FLAG_SUPPORTS_WRITE
         }
         if (file.absolutePath != base.absolutePath && file.parentFile?.canWrite() == true) {
-            if (!holdsPrivate(file)) flags = flags or Document.FLAG_SUPPORTS_DELETE or Document.FLAG_SUPPORTS_REMOVE
-            if (!isPrivate(file)) flags = flags or Document.FLAG_SUPPORTS_RENAME or Document.FLAG_SUPPORTS_MOVE
+            if (!holdsPrivate(file)) flags = flags or Document.FLAG_SUPPORTS_DELETE or Document.FLAG_SUPPORTS_REMOVE or
+                Document.FLAG_SUPPORTS_RENAME or Document.FLAG_SUPPORTS_MOVE
         }
         val mime = mimeOf(file)
         if (mime.startsWith("image/")) flags = flags or Document.FLAG_SUPPORTS_THUMBNAIL
