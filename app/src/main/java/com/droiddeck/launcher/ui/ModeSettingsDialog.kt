@@ -342,7 +342,7 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
                 )
             }
             ChoiceRow(
-                host, "upscaler", stringResource(R.string.display_filter), null,
+                host, "upscaler", stringResource(R.string.display_filter), scalingFilterHint(s.upscaler),
                 SessionPrefs.upscalerChoices(LocalContext.current), s.upscaler,
                 note = stringResource(R.string.display_filter_note), onPick = a.onUpscaler,
             )

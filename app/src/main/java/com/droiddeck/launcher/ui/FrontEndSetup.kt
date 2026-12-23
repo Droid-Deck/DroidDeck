@@ -1055,6 +1055,7 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
             hasGameOverride = gameUpscalerOverride,
             onPick = { mode ->
                 SessionPrefs.setGameUpscaler(context, key, mode)
+                com.droiddeck.launcher.session.NpuScalingFilter.fetch(context, mode)
                 gameUpscaler = SessionPrefs.screenEffectsUpscaler(context, "game:$key")
                 gameUpscalerOverride = SessionPrefs.hasGameUpscalerOverride(context, key)
             },

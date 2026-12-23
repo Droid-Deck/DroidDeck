@@ -183,7 +183,7 @@ static VkCommandBuffer g_cmds[MAX_PRESENTS];
 static VkSemaphore g_acqs[MAX_PRESENTS];
 static VkSemaphore *g_rnds;
 static uint32_t g_rnd_count;
-static VkFence g_fence;
+static VkFence g_fence, g_split_fence;
 static int g_swap_extra;
 #define SCENE_FMT VK_FORMAT_R8G8B8A8_UNORM
 static VkPhysicalDeviceMemoryProperties g_memprops;
@@ -1096,6 +1096,7 @@ static int dev_init_once(void) {
     g_vk.AllocateCommandBuffers(g_dev, &cai, g_cmds);
     VkFenceCreateInfo fci = {.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
     g_vk.CreateFence(g_dev, &fci, NULL, &g_fence);
+    g_vk.CreateFence(g_dev, &fci, NULL, &g_split_fence);
 
     vkp_effects_bind_device(g_dev, g_pd, &g_memprops);
     vkp_cardboard_bind_device(g_dev, &g_memprops);
@@ -1231,7 +1232,8 @@ static void release_lost_device(void) {
     memset(g_flight, 0, sizeof(g_flight));
     g_flights_state = g_unsettled = 0;
     if (g_fence) g_vk.DestroyFence(g_dev, g_fence, NULL);
-    g_fence = VK_NULL_HANDLE;
+    if (g_split_fence) g_vk.DestroyFence(g_dev, g_split_fence, NULL);
+    g_fence = g_split_fence = VK_NULL_HANDLE;
     if (g_pool) g_vk.DestroyCommandPool(g_dev, g_pool, NULL);
     g_pool = VK_NULL_HANDLE;
     memset(g_cmds, 0, sizeof(g_cmds));
@@ -2540,6 +2542,24 @@ static int find_opaque_cover(const struct vkp_draw *draws, int n, int scene_w, i
     return 1;
 }
 
+int vkp_submit_recorded(VkCommandBuffer cmd) {
+    const VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cmd};
+    const VkCommandBufferBeginInfo bi = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+                                         .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+    if (g_vk.EndCommandBuffer(cmd) != VK_SUCCESS || !g_split_fence) return -1;
+    g_vk.ResetFences(g_dev, 1, &g_split_fence);
+    VkResult r = g_vk.QueueSubmit(g_queue, 1, &si, g_split_fence);
+    if (r == VK_SUCCESS) r = timed_wait(g_split_fence, 1000000000ULL);
+    if (r != VK_SUCCESS) {
+        if (r == VK_ERROR_DEVICE_LOST) device_lost("split frame");
+        return -1;
+    }
+    g_vk.ResetCommandBuffer(cmd, 0);
+    return g_vk.BeginCommandBuffer(cmd, &bi) == VK_SUCCESS ? 0 : -1;
+}
+
+int vkp_ahb_memory(void) { return g_ahb_import && g_vk.GetAndroidHardwareBufferPropertiesANDROID; }
+
 static int scene_fully_replaced(const struct vkp_draw *draws, int n, int w, int h) {
     VkImageBlit blit;
     return find_opaque_cover(draws, n, w, h, 1, &blit) &&
@@ -3163,6 +3183,8 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
                                    .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
     g_vk.BeginCommandBuffer(cmd, &bi);
     blendp_begin_frame();
+    vkp_effects_begin_frame();
+    if (g_dev_state != 1) return -1; /* it may have waited for the GPU */
     stage_linear_dmabufs(cmd, draws, n);
     VkImageSubresourceRange range = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
 
@@ -3267,7 +3289,12 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
             result = post_upscale
                          ? vkp_effects_run_before_generated(cmd, scene_img, input_w, input_h, &rw, &rh)
                          : vkp_effects_run(cmd, scene_img, input_w, input_h, mapped_w, mapped_h, &rw, &rh);
-            if (!result) return -1;
+            if (!result) {
+                /* Only a present or a new swapchain gives the acquired image back. */
+                if (fifo_copy) g_fifo_fault = 1;
+                else destroy_swapchain();
+                return -1;
+            }
             effects_overlay_draws(cmd, result, rw, rh, scene_w, scene_h,
                                   draws ? draws + overlay_start : NULL, n - overlay_start);
             release_external_client_draws(cmd, draws, n);
@@ -4178,6 +4205,8 @@ int vkp_pass_begin_generate_t2(int scene_w, int scene_h, const struct vkp_draw *
                                          .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
     g_vk.BeginCommandBuffer(cmd, &bi);
     blendp_begin_frame();
+    vkp_effects_begin_frame();
+    if (g_dev_state != 1) return -1; /* it may have waited for the GPU */
     stage_linear_dmabufs(cmd, draws, n);
     const VkImageSubresourceRange range = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
 
@@ -4390,6 +4419,8 @@ static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draw
                                    .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
     g_vk.BeginCommandBuffer(cmd, &bi);
     blendp_begin_frame();
+    vkp_effects_begin_frame();
+    if (g_dev_state != 1) return -1; /* it may have waited for the GPU */
     stage_linear_dmabufs(cmd, draws, n);
     VkImageSubresourceRange range = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
 

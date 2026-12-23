@@ -66,6 +66,9 @@ class EffectsSourceCacheTest(unittest.TestCase):
     def test_generated_settings_snapshot_and_source_layout_restoration(self):
         self.check_cache('generated-layout')
 
+    def test_the_npu_doubles_the_picture_and_fsr_covers_the_rest(self):
+        self.check_cache('npu')
+
     def test_every_recorded_frame_fills_the_smaa_tables(self):
         self.check_cache('smaa-tables')
 

@@ -149,6 +149,7 @@ void blendp_destroy(void) {}
 void blendp_forget_image(VkImage i) {}
 void vkp_effects_forget_image(VkImage i) {}
 void blendp_begin_frame(void) {}
+void vkp_effects_begin_frame(void) {}
 int blendp_draw(VkCommandBuffer c, VkImage s, VkFormat sf, int sw, int sh, int sg,
                 VkImage d, VkFormat df, int dw, int dh, const VkImageBlit *b) { return -1; }
 int droiddeck_color_requested(void) { return 0; }

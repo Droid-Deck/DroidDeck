@@ -68,6 +68,12 @@ wl_fsr4_qnn *wl_fsr4_qnn_load_cache_layout(const char *fsr4_dir, const char *cac
                                            const char *power_mode,
                                            size_t total_ahb_bytes,
                                            const uint64_t in_offs[2], const uint64_t out_offs[2]);
+// As wl_fsr4_qnn_init_wpack_layout, with the pack in memory (it stays the caller's). With equal offsets for both slots,
+// only slot 0 is set up. Each run waits until vtcm_mb of the NPU's VTCM is free.
+wl_fsr4_qnn *wl_fsr4_qnn_init_built_layout(const char *fsr4_dir, const uint8_t *wpack, size_t wpack_bytes, uint32_t vtcm_mb,
+                                           const char *cache_rel, const char *graph_name, const char *power_mode,
+                                           size_t total_ahb_bytes,
+                                           const uint64_t in_offs[2], const uint64_t out_offs[2]);
 int          wl_fsr4_qnn_load_preset(wl_fsr4_qnn *q, int preset);
 void        *wl_fsr4_qnn_ahb(const wl_fsr4_qnn *q);
 void        *wl_fsr4_qnn_mapped(const wl_fsr4_qnn *q);

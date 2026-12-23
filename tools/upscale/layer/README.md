@@ -52,7 +52,8 @@ Work this code builds on, as credited upstream:
 | `fsr411_full_gpu.c/.h` | FSR 4.1.1 Full INT8 on the GPU |
 | `fsr3_gpu.c/.h` | FSR 3.1 on the GPU, also the fallback for every other backend |
 | `sgsr2_gpu.c/.h` | Snapdragon Game Super Resolution 2 on the GPU (passes from `shaders/sgsr2_spv.h`) |
-| `fsr4_qnn.c/.h` | QNN/FastRPC/AHardwareBuffer runtime; stubs only in glibc builds |
+| `fsr4_qnn.c/.h` | QNN/FastRPC/AHardwareBuffer runtime; stubs only in glibc builds. The app's compositor compiles it too, for the [NPU scaling filter](../../../docs/development/npu-scaling-filter.md) |
+| `fsr4_wpack.h` | The `.wpack` graph format: header, tensors, ops |
 | `fsr4_seam_proto.h` | Shared protocol with the Windows bridge DLLs; same file as `../bridges/fsr4_seam_proto.h`, changes stay compatible with version 3 bridges |
 | `fsr_gpu_timer.h` | GPU timestamp helper for the status file |
 | `dd_upscale_compat.h` | DroidDeck env lookup and logging (logcat, or stderr in glibc builds) |

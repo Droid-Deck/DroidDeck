@@ -1,0 +1,359 @@
+#define _GNU_SOURCE
+#include "npu_sr.h"
+
+#include "fsr4_qnn.h"
+#include "npu_sr_graph.h"
+#include "vk_loader.h"
+#include "vk_present.h"
+
+#include <android/hardware_buffer.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+#define PAGE_ALIGN(n) (((uint64_t)(n) + 4095u) & ~(uint64_t)4095u)
+#define MIN_SIDE 64
+#define MAX_SIDE 2048
+#define MAX_PIXELS (1920 * 1200)
+/* A graph takes up to a few seconds to prepare the first time, so passing sizes (a splash screen) get none. */
+#define SETTLE_FRAMES 15
+#define IDLE_FREE_S 60
+/* Half of what every supported Hexagon has. Frame generation on the NPU keeps its share from open to close, and a run
+ * waits without a limit for the VTCM its graph was made for. */
+#define VTCM_MB 4
+#define RUN_LIMIT_MS 50
+#define LATE_RUNS_MAX 3
+#define LATE_FORGIVEN_RUNS 3600 /* a minute of runs in time: a hiccup now and then is no broken NPU */
+#define STATS_FRAMES 3600
+
+/* Guarded by g_mu. */
+static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_cv, g_run_cv; /* set up with the worker */
+static char g_dir[512];
+static int g_worker;
+static int g_want_w, g_want_h; /* asked for, not taken by the worker yet */
+static int g_building;
+static int g_failed_w, g_failed_h;
+static wl_fsr4_qnn *g_graph;
+static int g_w, g_h;
+static unsigned g_generation; /* of g_graph */
+static struct timespec g_used;
+static enum { RUN_NONE, RUN_ASKED, RUN_ACTIVE } g_run; /* the worker's, with g_graph, until it is RUN_NONE again */
+static int g_run_ok, g_run_late, g_late_runs, g_runs_in_time;
+static double g_run_ms;
+
+/* The compositor thread's. */
+static VkBuffer g_buf;
+static VkDeviceMemory g_mem;
+static unsigned g_buf_generation;
+static int g_seen_w, g_seen_h, g_seen;
+static double g_ms_sum, g_ms_max;
+static int g_ms_count;
+
+static uint64_t in_size(int w, int h) { return PAGE_ALIGN((uint64_t)w * (uint64_t)h * 4u); }
+static uint64_t out_size(int w, int h) { return PAGE_ALIGN((uint64_t)w * (uint64_t)h * 16u); }
+
+static double ms_between(const struct timespec *a, const struct timespec *b) {
+    return (double)(b->tv_sec - a->tv_sec) * 1e3 + (double)(b->tv_nsec - a->tv_nsec) / 1e6;
+}
+
+static wl_fsr4_qnn *build(const char *dir, int w, int h) {
+    size_t bytes = 0;
+    uint8_t *pack = npu_sr_graph_build((uint32_t)w, (uint32_t)h, &bytes);
+    if (!pack) return NULL;
+    char cache[64];
+    snprintf(cache, sizeof(cache), "quicksrnet_s_x2_%dx%d_v%d.bin", w, h, VTCM_MB);
+    const uint64_t in[2] = {0, 0}, out[2] = {in_size(w, h), in_size(w, h)};
+    wl_fsr4_qnn *q = wl_fsr4_qnn_init_built_layout(dir, pack, bytes, VTCM_MB, cache, "quicksrnet_s_x2", "low",
+                                                   (size_t)(in_size(w, h) + out_size(w, h)), in, out);
+    free(pack);
+    return q;
+}
+
+/* g_mu held, but not while the NPU works: it may never answer. */
+static void run_graph(void) {
+    wl_fsr4_qnn *q = g_graph;
+    const int w = g_w, h = g_h;
+    double ms = 0;
+    g_run = RUN_ACTIVE;
+    pthread_mutex_unlock(&g_mu);
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    const int ok = wl_fsr4_qnn_exec_offsets_zc(q, 0, 0, (uint32_t)(w * h * 4), in_size(w, h), (uint32_t)(w * h * 16), 1,
+                                               &ms);
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    pthread_mutex_lock(&g_mu);
+    g_run = RUN_NONE;
+    g_run_ok = ok;
+    g_run_ms = ms;
+    g_used = t1;
+    if (!ok) {
+        g_failed_w = w;
+        g_failed_h = h;
+        droiddeck_log("error", "NPU upscaler: a run failed; FSR instead");
+    } else if (g_run_late) {
+        droiddeck_log("effects", "NPU upscaler: the NPU answered after %.0f ms", ms_between(&t0, &t1));
+    }
+    g_run_late = 0;
+    pthread_cond_signal(&g_run_cv);
+}
+
+static void *worker(void *arg) {
+    (void)arg;
+    pthread_setname_np(pthread_self(), "dd-npu-upscale");
+    pthread_mutex_lock(&g_mu);
+    for (;;) {
+        if (g_run == RUN_ASKED) {
+            run_graph();
+            continue;
+        }
+        if (!g_want_w) {
+            struct timespec now, until = g_used;
+            clock_gettime(CLOCK_MONOTONIC, &now);
+            until.tv_sec += IDLE_FREE_S;
+            if (!g_graph) {
+                pthread_cond_wait(&g_cv, &g_mu);
+            } else if (now.tv_sec < until.tv_sec) {
+                pthread_cond_timedwait(&g_cv, &g_mu, &until);
+            } else {
+                wl_fsr4_qnn *idle = g_graph;
+                g_graph = NULL;
+                g_building = 1;
+                pthread_mutex_unlock(&g_mu);
+                wl_fsr4_qnn_free(idle);
+                pthread_mutex_lock(&g_mu);
+                g_building = 0;
+                droiddeck_log("effects", "NPU upscaler: not used for %d s, its graph is unloaded", IDLE_FREE_S);
+            }
+            continue;
+        }
+        char dir[sizeof(g_dir)];
+        const int w = g_want_w, h = g_want_h;
+        wl_fsr4_qnn *old = g_graph;
+        snprintf(dir, sizeof(dir), "%s", g_dir);
+        g_want_w = g_want_h = 0;
+        g_graph = NULL;
+        g_building = 1;
+        pthread_mutex_unlock(&g_mu);
+        if (old) wl_fsr4_qnn_free(old);
+        struct timespec t0, t1;
+        clock_gettime(CLOCK_MONOTONIC, &t0);
+        wl_fsr4_qnn *q = build(dir, w, h);
+        clock_gettime(CLOCK_MONOTONIC, &t1);
+        if (q) {
+            droiddeck_log("effects", "NPU upscaler: %dx%d to %dx%d ready after %.0f ms", w, h, w * 2, h * 2,
+                          ms_between(&t0, &t1));
+        } else {
+            droiddeck_log("error", "NPU upscaler: no graph for %dx%d (%s); FSR instead", w, h, wl_fsr4_qnn_last_error());
+        }
+        pthread_mutex_lock(&g_mu);
+        g_building = 0;
+        g_graph = q;
+        g_used = t1;
+        if (q) {
+            g_w = w;
+            g_h = h;
+            g_generation++;
+        } else {
+            g_failed_w = w;
+            g_failed_h = h;
+        }
+    }
+    return NULL;
+}
+
+void npu_sr_set_dir(const char *dir) {
+    pthread_mutex_lock(&g_mu);
+    snprintf(g_dir, sizeof(g_dir), "%s", dir ? dir : "");
+    g_failed_w = g_failed_h = 0;
+    g_late_runs = 0;
+    pthread_mutex_unlock(&g_mu);
+}
+
+int npu_sr_in_use(void) {
+    pthread_mutex_lock(&g_mu);
+    const int used = g_want_w || g_building || g_run != RUN_NONE || (g_graph && !(g_w == g_failed_w && g_h == g_failed_h));
+    pthread_mutex_unlock(&g_mu);
+    return used;
+}
+
+void npu_sr_release(VkDevice dev) {
+    if (!g_buf && !g_mem) return;
+    vkp_queue_settle();
+    if (vkp_completion_unknown()) return;
+    if (g_buf) g_vk.DestroyBuffer(dev, g_buf, NULL);
+    if (g_mem) g_vk.FreeMemory(dev, g_mem, NULL);
+    g_buf = VK_NULL_HANDLE;
+    g_mem = VK_NULL_HANDLE;
+    g_buf_generation = 0;
+}
+
+/* An imported buffer has one memory type at best, and which one is up to the driver. */
+static int import_memory(VkDevice dev, const VkPhysicalDeviceMemoryProperties *mp, const void *import, VkDeviceSize size,
+                         uint32_t types) {
+    VkMemoryRequirements req;
+    g_vk.GetBufferMemoryRequirements(dev, g_buf, &req);
+    types &= req.memoryTypeBits;
+    for (uint32_t i = 0; i < mp->memoryTypeCount; i++) {
+        if (!(types & (1u << i))) continue;
+        const VkMemoryAllocateInfo mai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .pNext = import,
+                                          .allocationSize = size, .memoryTypeIndex = i};
+        if (g_vk.AllocateMemory(dev, &mai, NULL, &g_mem) != VK_SUCCESS) {
+            g_mem = VK_NULL_HANDLE;
+            continue;
+        }
+        return g_vk.BindBufferMemory(dev, g_buf, g_mem, 0) == VK_SUCCESS ? 0 : -1;
+    }
+    return -1;
+}
+
+static int create_buffer(VkDevice dev, VkDeviceSize size, VkExternalMemoryHandleTypeFlags handle) {
+    const VkExternalMemoryBufferCreateInfo ext = {.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO,
+                                                  .handleTypes = handle};
+    const VkBufferCreateInfo bci = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .pNext = &ext, .size = size,
+                                    .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                    .sharingMode = VK_SHARING_MODE_EXCLUSIVE};
+    if (g_vk.CreateBuffer(dev, &bci, NULL, &g_buf) == VK_SUCCESS) return 0;
+    g_buf = VK_NULL_HANDLE;
+    return -1;
+}
+
+static int import_ahb(VkDevice dev, const VkPhysicalDeviceMemoryProperties *mp, AHardwareBuffer *ahb, VkDeviceSize size) {
+    if (!ahb || !vkp_ahb_memory()) return -1;
+    VkAndroidHardwareBufferPropertiesANDROID props = {
+        .sType = VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_PROPERTIES_ANDROID};
+    if (g_vk.GetAndroidHardwareBufferPropertiesANDROID(dev, ahb, &props) != VK_SUCCESS || props.allocationSize < size ||
+        create_buffer(dev, size, VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID) != 0)
+        return -1;
+    const VkImportAndroidHardwareBufferInfoANDROID import = {
+        .sType = VK_STRUCTURE_TYPE_IMPORT_ANDROID_HARDWARE_BUFFER_INFO_ANDROID, .buffer = ahb};
+    return import_memory(dev, mp, &import, props.allocationSize, props.memoryTypeBits);
+}
+
+static int import_dmabuf(VkDevice dev, const VkPhysicalDeviceMemoryProperties *mp, int fd, VkDeviceSize size) {
+    if (fd < 0 || !g_vk.GetMemoryFdPropertiesKHR) return -1;
+    VkMemoryFdPropertiesKHR props = {.sType = VK_STRUCTURE_TYPE_MEMORY_FD_PROPERTIES_KHR};
+    if (g_vk.GetMemoryFdPropertiesKHR(dev, VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT, fd, &props) != VK_SUCCESS ||
+        create_buffer(dev, size, VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT) != 0)
+        return -1;
+    const VkImportMemoryFdInfoKHR import = {.sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR,
+                                            .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT, .fd = dup(fd)};
+    if (import.fd < 0) return -1;
+    if (import_memory(dev, mp, &import, size, props.memoryTypeBits) == 0) return 0;
+    if (!g_mem) close(import.fd); /* a successful import owns it */
+    return -1;
+}
+
+/* g_mu held. */
+static int import_graph(VkDevice dev, const VkPhysicalDeviceMemoryProperties *mp) {
+    if (g_buf_generation == g_generation) return 0;
+    npu_sr_release(dev);
+    if (g_buf || vkp_completion_unknown()) return -1;
+    const VkDeviceSize size = in_size(g_w, g_h) + out_size(g_w, g_h);
+    if (import_ahb(dev, mp, wl_fsr4_qnn_ahb(g_graph), size) != 0) {
+        npu_sr_release(dev);
+        if (import_dmabuf(dev, mp, wl_fsr4_qnn_dmabuf_fd(g_graph), size) != 0) {
+            npu_sr_release(dev);
+            g_failed_w = g_w;
+            g_failed_h = g_h;
+            droiddeck_log("error", "NPU upscaler: %s cannot import the NPU's memory; FSR instead", vkp_gpu_name());
+            return -1;
+        }
+    }
+    g_buf_generation = g_generation;
+    return 0;
+}
+
+/* g_mu held. */
+static void ask(int w, int h) {
+    if (w != g_seen_w || h != g_seen_h) {
+        g_seen_w = w;
+        g_seen_h = h;
+        g_seen = 0;
+    }
+    if (++g_seen < SETTLE_FRAMES) return;
+    g_seen = 0;
+    if (!g_worker) {
+        pthread_condattr_t monotonic;
+        pthread_condattr_init(&monotonic);
+        pthread_condattr_setclock(&monotonic, CLOCK_MONOTONIC);
+        pthread_cond_init(&g_cv, &monotonic);
+        pthread_cond_init(&g_run_cv, &monotonic);
+        pthread_condattr_destroy(&monotonic);
+        pthread_t t;
+        if (pthread_create(&t, NULL, worker, NULL) != 0) return;
+        pthread_detach(t);
+        g_worker = 1;
+    }
+    droiddeck_log("effects", "NPU upscaler: preparing %dx%d; FSR until then", w, h);
+    g_want_w = w;
+    g_want_h = h;
+    pthread_cond_signal(&g_cv);
+}
+
+int npu_sr_ready(VkDevice dev, const VkPhysicalDeviceMemoryProperties *mp, int w, int h, struct npu_sr_frame *frame) {
+    if (w < MIN_SIDE || h < MIN_SIDE || w > MAX_SIDE || h > MAX_SIDE || w * h > MAX_PIXELS) return 0;
+    int ready = 0;
+    pthread_mutex_lock(&g_mu);
+    if (g_dir[0] && !g_building && !g_want_w && g_run == RUN_NONE && !(w == g_failed_w && h == g_failed_h)) {
+        if (!g_graph || w != g_w || h != g_h) {
+            ask(w, h);
+        } else if (import_graph(dev, mp) == 0) {
+            g_seen = 0;
+            clock_gettime(CLOCK_MONOTONIC, &g_used);
+            *frame = (struct npu_sr_frame){.buf = g_buf, .in = 0, .in_bytes = (VkDeviceSize)w * (VkDeviceSize)h * 4u,
+                                           .out = in_size(w, h), .out_bytes = (VkDeviceSize)w * (VkDeviceSize)h * 16u};
+            ready = 1;
+        }
+    }
+    pthread_mutex_unlock(&g_mu);
+    return ready;
+}
+
+int npu_sr_execute(void) {
+    double ms = 0;
+    int ok = 0;
+    pthread_mutex_lock(&g_mu);
+    if (g_graph && g_run == RUN_NONE) {
+        struct timespec until;
+        clock_gettime(CLOCK_MONOTONIC, &until);
+        until.tv_nsec += RUN_LIMIT_MS * 1000000L;
+        if (until.tv_nsec >= 1000000000L) {
+            until.tv_nsec -= 1000000000L;
+            until.tv_sec++;
+        }
+        g_run = RUN_ASKED;
+        pthread_cond_signal(&g_cv);
+        while (g_run != RUN_NONE && pthread_cond_timedwait(&g_run_cv, &g_mu, &until) == 0) {}
+        if (g_run == RUN_NONE) {
+            ok = g_run_ok;
+            ms = g_run_ms;
+            if (++g_runs_in_time == LATE_FORGIVEN_RUNS) g_late_runs = 0;
+        } else {
+            g_run_late = 1;
+            g_runs_in_time = 0;
+            const int again = ++g_late_runs < LATE_RUNS_MAX;
+            if (!again) {
+                g_failed_w = g_w;
+                g_failed_h = g_h;
+            }
+            droiddeck_log("error", "NPU upscaler: no answer from the NPU in %d ms; FSR %s", RUN_LIMIT_MS,
+                          again ? "until it answers" : "instead");
+        }
+    }
+    const int w = g_w, h = g_h;
+    pthread_mutex_unlock(&g_mu);
+    if (!ok) return 0;
+    g_ms_sum += ms;
+    if (ms > g_ms_max) g_ms_max = ms;
+    if (++g_ms_count == STATS_FRAMES) {
+        droiddeck_log("effects", "NPU upscaler: %dx%d to %dx%d takes %.2f ms (longest %.2f ms)", w, h, w * 2, h * 2,
+                      g_ms_sum / STATS_FRAMES, g_ms_max);
+        g_ms_sum = g_ms_max = 0;
+        g_ms_count = 0;
+    }
+    return 1;
+}
