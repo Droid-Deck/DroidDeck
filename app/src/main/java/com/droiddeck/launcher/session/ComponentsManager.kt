@@ -1205,6 +1205,34 @@ object ComponentsManager {
                                 active.optLong("selectionGeneration", active.optLong("at", -1L) * 1000L) == expectedSelectionGeneration
                         }
                         if (!valid) {
+                            if (kind != "guardedTrial" && comp == "dxvk") {
+                                val activeFile = state.optJSONObject("active")?.optJSONObject(pid)?.optJSONObject(comp)?.optString("file").orEmpty()
+                                val selectedPackage = File(packagesDir(context), activeFile)
+                                val original = File(originalsDir(context), "${p.id}/${safeName(p.version)}/$comp.wcp")
+                                val reconciled = runCatching {
+                                    when {
+                                        active?.optString("protonVersion") == p.version && activeFile.endsWith(".wcp") && selectedPackage.isFile -> {
+                                            installFiles(context, p.dir, comp, selectedPackage)
+                                            active.put("files", JSONObject(fingerprint(p.dir, comp) as Map<*, *>))
+                                        }
+                                        original.isFile -> {
+                                            installFiles(context, p.dir, comp, original)
+                                            state.optJSONObject("active")?.optJSONObject(pid)?.remove(comp)
+                                        }
+                                        else -> error("No recorded DXVK package or original is available to reconcile guarded rollback")
+                                    }
+                                }.onFailure { Log.w(TAG, "reconcile guarded DXVK rollback for ${p.name}", it) }.isSuccess
+                                if (!reconciled) continue
+                            }
+                            comps.remove(comp)
+                            continue
+                        }
+                        if (kind == "guardedTrial" && comp == "dxvk" &&
+                            GpuInfo.detect().family == GpuInfo.Family.A6XX &&
+                            ComponentUpdates.needsArm64x(ComponentUpdates.line("dxvk", true), listOf(arm64x(context, p, "dxvk"))) &&
+                            (!q.optString("targetFile").startsWith("DD-dxvk-arm64ec-") ||
+                                !packageArm64x(context, q.optString("targetFile"), "dxvk"))) {
+                            Log.w(TAG, "${p.name}: refusing guarded nightly without required ARM64X DXVK DLLs")
                             comps.remove(comp)
                             continue
                         }
@@ -1516,17 +1544,25 @@ object ComponentsManager {
     }
 
     fun carryOver(context: Context, fromDir: String, toDir: String) {
+        if (!SessionState.running) {
+            runCatching { applyQueued(context) }.onFailure { Log.w(TAG, "settle queued components before Proton handoff", it) }
+            runCatching { ComponentUpdater.ensure(context, true) }.onFailure { Log.w(TAG, "settle component restores before Proton handoff", it) }
+        }
         synchronized(lock) {
             val target = protons(context).firstOrNull { it.id == safeName(toDir) } ?: return
             val state = loadState(context)
             val sourceId = safeName(fromDir)
             val sourceQueued = state.optJSONObject("queued")?.optJSONObject(sourceId)
             val pendingPackageRollback = sourceQueued?.keys()?.asSequence()?.any { comp ->
-                comp in setOf("dxvk", "vkd3d") && sourceQueued.optJSONObject(comp)?.let {
-                    it.optString("kind") == "package" && it.optBoolean("rollback")
+                comp in setOf("dxvk", "vkd3d") && sourceQueued.optJSONObject(comp)?.let { entry ->
+                    entry.optBoolean("rollback") || entry.optString("kind") in setOf("guardedOriginal", "guardedPackage") &&
+                        (entry.has("rollbackExpectedFile") || entry.optBoolean("guardedRequiresAuto"))
                 } == true
             } == true
             check(!pendingPackageRollback) { "Deferring Proton handoff until queued DXVK/VKD3D rollback completes" }
+            check(!ComponentUpdater.hasPendingRestoreForProton(context, sourceId)) {
+                "Deferring Proton handoff until the source Proton's DXVK/VKD3D restore completes"
+            }
             val wanted = carried(state, sourceId) { File(packagesDir(context), it).isFile }
             val active = state.sub("active").optJSONObject(target.id)
             val queued = state.sub("queued").sub(target.id)
@@ -1711,7 +1747,9 @@ object ComponentsManager {
                 val comps = byProton.optJSONObject(pid) ?: continue
                 for (comp in comps.keys().asSequence().toList()) {
                     val entry = comps.optJSONObject(comp) ?: continue
-                    if (entry.optString("file") != name) continue
+                    val effectiveFile = if (entry.optString("kind").startsWith("guarded")) entry.optString("targetFile") else entry.optString("file")
+                    if (effectiveFile != name) continue
+                    check(key != "queued") { context.getString(R.string.cmgr_package_in_use, name, installed[pid]?.firstOrNull()?.name ?: pid) }
                     check(!liveOnAny(key, entry, installed[pid])) { context.getString(R.string.cmgr_package_in_use, name, installed[pid]?.firstOrNull()?.name ?: pid) }
                     comps.remove(comp)
                     changed = true
