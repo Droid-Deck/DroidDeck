@@ -237,15 +237,23 @@ class AppFilesProvider : DocumentsProvider() {
     }
 
     private fun containsBenchmarkArtifact(directory: File): Boolean {
-        // Session CSVs live directly inside session log folders. Benchmark-only exports
-        // are already protected by their private directory prefix, so don't walk arbitrary
-        // user-visible directory trees.
+        // Only inspect a direct child of the session log root, but include nested files
+        // because moving that session folder would also move its private benchmark artifacts.
         if (directory.parentFile?.canonicalPath != sessionLogDirectoryPath) return false
-        val children = directory.listFiles() ?: return true
-        return children.any { child ->
-            child.isFile && (child.name == SessionPerformanceLog.FILE || child.name.endsWith(".opted-out") ||
-                child.name.startsWith(".") && (child.name.endsWith(".recording") || child.name.endsWith(".csv.pending")))
+        fun contains(dir: File): Boolean {
+            val children = dir.listFiles() ?: return true
+            return children.any { child ->
+                if (child.isFile) {
+                    child.name == SessionPerformanceLog.FILE || child.name.endsWith(".opted-out") ||
+                        child.name.startsWith(".") && (child.name.endsWith(".recording") || child.name.endsWith(".csv.pending"))
+                } else if (child.isDirectory) {
+                    contains(child)
+                } else {
+                    false
+                }
+            }
         }
+        return contains(directory)
     }
 
     private fun addRow(result: MatrixCursor, file: File) {
