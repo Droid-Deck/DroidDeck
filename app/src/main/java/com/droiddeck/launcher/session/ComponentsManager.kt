@@ -1279,6 +1279,26 @@ object ComponentsManager {
                                 active.optLong("selectionGeneration", active.optLong("at", -1L) * 1000L) == expectedSelectionGeneration
                         }
                         if (!valid) {
+                            if (kind == "guardedTrial" && comp == "dxvk" &&
+                                SessionPrefs.componentMode(context, comp) != ComponentUpdates.AUTO &&
+                                active?.optString("file") == q.optString("targetFile") &&
+                                active.optString("protonVersion") == p.version) {
+                                val expectedFile = q.optString("trialExpectedFile")
+                                val expectedPackage = File(packagesDir(context), expectedFile)
+                                val original = File(originalsDir(context), "${p.id}/${safeName(p.version)}/$comp.wcp")
+                                val reconciled = runCatching {
+                                    if (expectedFile.endsWith(".wcp") && expectedPackage.isFile) {
+                                        installFiles(context, p.dir, comp, expectedPackage)
+                                        active.put("file", expectedFile).put("protonVersion", p.version)
+                                            .put("files", JSONObject(fingerprint(p.dir, comp) as Map<*, *>))
+                                    } else {
+                                        check(original.isFile) { context.getString(R.string.cmgr_original_missing) }
+                                        installFiles(context, p.dir, comp, original)
+                                        state.optJSONObject("active")?.optJSONObject(pid)?.remove(comp)
+                                    }
+                                }.onFailure { Log.w(TAG, "reconcile guarded DXVK trial for ${p.name}", it) }.isSuccess
+                                if (!reconciled) continue
+                            }
                             if (kind != "guardedTrial" && comp == "dxvk") {
                                 val activeFile = state.optJSONObject("active")?.optJSONObject(pid)?.optJSONObject(comp)?.optString("file").orEmpty()
                                 val selectedPackage = File(packagesDir(context), activeFile)
@@ -1683,6 +1703,29 @@ object ComponentsManager {
             check(!ComponentUpdater.hasPendingRestoreForProton(context, sourceId)) {
                 "Deferring Proton handoff until the source Proton's DXVK/VKD3D restore completes"
             }
+            val source = protons(context).firstOrNull { it.id == sourceId }
+            val sourceTrials = state.optJSONObject("queued")?.optJSONObject(sourceId)
+            val sourceActive = state.optJSONObject("active")?.optJSONObject(sourceId)
+            var discardedTrial = false
+            sourceTrials?.keys()?.asSequence()?.toList()?.forEach { comp ->
+                val trial = sourceTrials.optJSONObject(comp) ?: return@forEach
+                if (trial.optString("kind") != "guardedTrial") return@forEach
+                val baseline = sourceActive?.optJSONObject(comp)
+                val expectedFile = trial.optString("trialExpectedFile")
+                val expectedAt = trial.optLong("trialExpectedSelectionAt", -1L)
+                val sameBaseline = if (expectedFile.isEmpty() && expectedAt == -1L) {
+                    baseline == null || (baseline.optString("file").isEmpty() && baseline.optLong("at", -1L) == -1L)
+                } else baseline != null && baseline.optString("file") == expectedFile && baseline.optLong("at", -1L) == expectedAt
+                val applicable = source != null && source.version == trial.optString("trialExpectedVersion") &&
+                    sameBaseline && SessionPrefs.componentMode(context, comp) == ComponentUpdates.AUTO &&
+                    trial.optString("targetFile") !in ComponentUpdater.rejectedDxvkNightlies(context)
+                if (!applicable) {
+                    sourceTrials.remove(comp)
+                    discardedTrial = true
+                }
+            }
+            if (sourceTrials?.length() == 0) state.optJSONObject("queued")?.remove(sourceId)
+            if (discardedTrial) saveState(context, state)
             val wanted = carried(state, sourceId) { File(packagesDir(context), it).isFile }
             val active = state.sub("active").optJSONObject(target.id)
             val queued = state.sub("queued").sub(target.id)
