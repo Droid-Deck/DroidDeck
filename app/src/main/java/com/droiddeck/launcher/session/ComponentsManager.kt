@@ -130,6 +130,14 @@ object ComponentsManager {
             for (comp in comps.keys()) {
                 val entry = comps.optJSONObject(comp) ?: continue
                 val kind = entry.optString("kind")
+                if (kind == "guardedTrial") {
+                    state.sub("pendingGuardedTrials").sub(pid).put(comp, JSONObject()
+                        .put("targetFile", entry.optString("targetFile"))
+                        .put("expectedProtonVersion", entry.optString("trialExpectedVersion", entry.optString("expectedProtonVersion")))
+                        .put("trialExpectedFile", entry.optString("trialExpectedFile"))
+                        .put("trialExpectedSelectionAt", entry.optLong("trialExpectedSelectionAt", -1L)))
+                    continue
+                }
                 if (kind.startsWith("guarded")) continue
                 val guardedTrial = kind == "package" && entry.optBoolean("trial")
                 val guardedRollback = entry.optBoolean("rollback") ||
