@@ -236,8 +236,8 @@ void vkp_framegen_set_paced_route(int composed) {
     g_paced_route = composed;
     if (atomic_load(&g_pacer_on)) {
         fge_pacer_reset();
-        FGLOG("ZeroPacer %s", composed ? "times the layer's frames again (composed route)"
-                                       : "waits: the direct route presents the real frame on its own timing");
+        FGLOG("FrameGen pacer %s", composed ? "times the layer's frames again (composed route)"
+                                            : "waits: the direct route presents the real frame on its own timing");
     }
 }
 
