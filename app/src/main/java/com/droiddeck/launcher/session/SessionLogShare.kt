@@ -20,6 +20,21 @@ object SessionLogShare {
 
     private val main = Handler(Looper.getMainLooper())
     private val benchmarkExportLifetimeMs = 24L * 60L * 60L * 1000L
+    private val performanceShareLock = Any()
+    private var performanceShareGeneration = 0L
+
+    /** Invalidates prepared CSVs that have not yet been handed to a recipient. */
+    internal fun invalidatePendingPerformanceShares() = synchronized(performanceShareLock) {
+        performanceShareGeneration++
+    }
+
+    private fun performanceShareToken(): Long = synchronized(performanceShareLock) {
+        performanceShareGeneration
+    }
+
+    private fun isPerformanceShareCurrent(token: Long): Boolean = synchronized(performanceShareLock) {
+        token == performanceShareGeneration
+    }
 
     var progress by mutableStateOf<Float?>(null)
         private set
@@ -39,12 +54,20 @@ object SessionLogShare {
 
     fun preparePerformanceCsv(context: Context, done: (File?) -> Unit) {
         if (progress != null) return
+        val token = performanceShareToken()
         progress = 0f
         Thread({
             val csv = runCatching { performanceCsv(context) }
                 .onFailure { Log.w("SessionLogShare", "could not prepare performance benchmark CSV", it) }
                 .getOrNull()
-            main.post { progress = null; done(csv) }
+            main.post {
+                progress = null
+                if (!isPerformanceShareCurrent(token)) {
+                    csv?.delete()
+                    return@post
+                }
+                done(csv)
+            }
         }, "share-performance-csv").start()
     }
 
