@@ -2336,6 +2336,14 @@ object ComponentsManager {
         return lines.filter { it.isNotEmpty() }.joinToString("; ").ifEmpty { null }
     }
 
+    private fun usablePackage(context: Context, wcp: File): Boolean = synchronized(lock) {
+      if (!wcp.isFile) return false
+      if (runCatching { packageInfo(context, wcp) }.isSuccess) return true
+      // Removing a selected archive here would bypass identity checks on the next download.
+      if (wcp.name !in selectedPackages(context)) check(wcp.delete()) { "Could not remove ${wcp.name}" }
+      false
+    }
+
     private fun missingPackage(
         context: Context,
         rule: ForcedPackage,
