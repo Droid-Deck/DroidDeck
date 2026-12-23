@@ -108,7 +108,7 @@ index fdc927f..307fd0e 100644
  	 * of filtered sysnums.  */
  	if (tracee->extensions != NULL) {
 diff --git a/src/syscall/socket.c b/src/syscall/socket.c
-index ec74950..16d4d67 100644
+index ec74950..31c11f6 100644
 --- a/src/syscall/socket.c
 +++ b/src/syscall/socket.c
 @@ -27,11 +27,14 @@
@@ -126,12 +126,12 @@ index ec74950..16d4d67 100644
  #include "path/binding.h"
  #include "path/temp.h"
  #include "path/path.h"
-@@ -214,3 +217,128 @@ int translate_socketcall_exit(Tracee *tracee, word_t sock_addr, word_t size_addr
+@@ -214,3 +217,131 @@ int translate_socketcall_exit(Tracee *tracee, word_t sock_addr, word_t size_addr
  
  	return 0;
  }
 +
-+static in_port_t redirected_dns_port;
++static struct guest_dns_socket redirected_sockets[GUEST_DNS_SOCKETS];
 +
 +bool guest_dns_enabled(void)
 +{
@@ -165,7 +165,8 @@ index ec74950..16d4d67 100644
 +	if (moved == 0 || write_data(tracee, moved, &copy, size) < 0)
 +		return 0;
 +
-+	redirected_dns_port = target;
++	guest_dns_remember(redirected_sockets, guest_dns_socket_inode(tracee->pid,
++				(int) peek_reg(tracee, CURRENT, SYSARG_1)), target);
 +	return moved;
 +}
 +
@@ -234,7 +235,7 @@ index ec74950..16d4d67 100644
 +	in_port_t *port;
 +	size_t size;
 +
-+	if (tracee->dns_reply_capacity == 0 || redirected_dns_port == 0)
++	if (tracee->dns_reply_capacity == 0)
 +		return;
 +
 +	bzero(&source, sizeof(source));
@@ -243,7 +244,9 @@ index ec74950..16d4d67 100644
 +		return;
 +
 +	port = guest_dns_loopback_port(&source, size);
-+	if (port == NULL || *port != redirected_dns_port)
++	if (port == NULL || *port == 0
++	    || !guest_dns_was_redirected(redirected_sockets, guest_dns_socket_inode(tracee->pid,
++				(int) peek_reg(tracee, ORIGINAL, SYSARG_1)), *port))
 +		return;
 +	(void) write_data(tracee, address + ((char *) port - (char *) &source), &standard, sizeof(standard));
 +}

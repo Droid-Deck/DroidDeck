@@ -200,8 +200,9 @@ Old kernel fixes:
 - `0030-guest-dns-port.patch` - a static program (one built with musl, for example) reads
   `/etc/resolv.conf`, finds `127.0.0.1` and sends its own DNS packets to port 53, where an app
   cannot listen. With `PROOT_DNS_PORT_FILE` naming the file the app's DNS server writes its port
-  to, PRoot sends loopback port 53 traffic (`connect`, `sendto`, `sendmsg`) to that port and
-  shows replies from it (`recvfrom`, `recvmsg`) as coming from port 53. Without the variable no
+  to, PRoot sends `127.0.0.1` and `::1` port 53 traffic (`connect`, `sendto`, `sendmsg`) to that port and
+  shows replies from it (`recvfrom`, `recvmsg`) as coming from port 53. Redirects are kept per
+  socket, so a program that asks the server's own port sees that port. Without the variable no
   extra syscall is traced. `guest_dns_port.h` is copied into the source tree by `build.sh`.
 
 Development diagnostics:

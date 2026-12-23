@@ -209,6 +209,28 @@ class GuestDnsServerTest {
         assertFalse(file.exists())
     }
 
+    @Test fun aReplacedTreeIsOwnedAgainBeforeItsPortIsPublished() {
+        val root = temporary.newFolder("repaired")
+        val file = root.resolve(GuestDnsServer.PORT_FILE)
+        val owner = file.resolveSibling(".droiddeck-dns-server")
+        GuestDnsServer.acquire(root)
+        try {
+            assertTrue(root.renameTo(temporary.root.resolve("replaced")))
+            assertTrue(root.mkdir())
+            GuestDnsServer.acquire(root)
+            try {
+                val port = file.readText().trim().toInt()
+                assertEquals(port, owner.readText().trim().toInt())
+                answersOn(port)
+            } finally {
+                GuestDnsServer.release(root)
+            }
+        } finally {
+            GuestDnsServer.release(root)
+        }
+        assertFalse(file.exists())
+    }
+
     private fun holder(owner: java.io.File, port: Int? = null): Process {
         val source = temporary.root.resolve("Holder.java")
         source.writeText("""

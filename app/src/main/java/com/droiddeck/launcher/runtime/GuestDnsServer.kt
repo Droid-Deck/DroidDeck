@@ -21,6 +21,7 @@ import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
@@ -191,6 +192,7 @@ internal class GuestDnsServer private constructor(
         private class Shared {
             var users = 0
             var channel: FileChannel? = null
+            var owner: Any? = null
             var server: GuestDnsServer? = null
         }
 
@@ -201,6 +203,7 @@ internal class GuestDnsServer private constructor(
             val entry = shared.getOrPut(root.absolutePath) { Shared() }
             entry.users++
             try {
+                if (entry.channel != null && ownerKey(root) != entry.owner) withdraw(root, entry)
                 if (entry.channel == null) claim(root, entry) else publish(root, entry)
             } catch (e: IOException) {
                 Log.w(TAG, UNAVAILABLE, e)
@@ -228,6 +231,7 @@ internal class GuestDnsServer private constructor(
                 StandardOpenOption.READ, StandardOpenOption.WRITE, StandardOpenOption.CREATE, LinkOption.NOFOLLOW_LINKS)
             entry.channel = channel
             try {
+                entry.owner = ownerKey(root)
                 if (channel.tryLock() != null) return serve(root, entry, 0)
             } catch (e: IOException) {
                 withdraw(root, entry)
@@ -279,6 +283,11 @@ internal class GuestDnsServer private constructor(
             channel.read(text, 0)
             return String(text.array(), 0, text.position()).trim().toIntOrNull()?.takeIf { it in 1..65535 } ?: 0
         }
+
+        private fun ownerKey(root: File) = runCatching {
+            Files.readAttributes(root.resolve(OWNER_FILE).toPath(), BasicFileAttributes::class.java,
+                LinkOption.NOFOLLOW_LINKS).fileKey()
+        }.getOrNull()
 
         private fun publishedPort(file: File) = runCatching {
             Files.newInputStream(file.toPath(), LinkOption.NOFOLLOW_LINKS).use { it.readBytes() }.decodeToString().trim().toInt()
