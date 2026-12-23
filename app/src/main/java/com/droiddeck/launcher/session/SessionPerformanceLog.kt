@@ -260,10 +260,6 @@ object SessionPerformanceLog {
             val isCsv = file.extension == "csv"
             if (file.delete() && isCsv) deletedCsvs++
         }
-        val original = token.output
-        if (original != null && original != current && original.isFile) {
-            if (original.delete() && original.extension == "csv") deletedCsvs++
-        }
         // Follow a benchmark-only recording when teardown publishes it under a timestamped name.
         if (original?.parentFile == directory && original.name.startsWith(".") && original.name.endsWith(".recording")) {
             val base = original.name.removePrefix(".").removeSuffix(".recording")
