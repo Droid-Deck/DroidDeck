@@ -1951,6 +1951,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                             }, "delete-session-logs").start()
                         },
                         onClearLogs = { done ->
+                            SessionLogShare.invalidatePendingPerformanceShares()
                             Thread({
                                 val cleared = runCatching { SessionArtifacts.clearAll(this) }
                                     .getOrDefault(SessionArtifacts.ClearResult(0, 0))
