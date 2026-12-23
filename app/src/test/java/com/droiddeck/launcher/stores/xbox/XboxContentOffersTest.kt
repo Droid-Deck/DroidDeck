@@ -92,6 +92,18 @@ class XboxContentOffersTest {
         assertEquals(listOf(listOf("id99"), listOf("id99", "id0"), listOf("id99", "id0", "id149"), listOf("id99", "id0", "id149", "id100")), published)
     }
 
+    @Test fun anAnswerAfterTheEndIsNotPublished() {
+        val published = mutableListOf<List<String>>()
+        var late: (List<JSONObject>) -> Unit = {}
+        XboxContent.collect(List(50) { "id$it" }, { true }, { published += ids(it) }) { ids, keep ->
+            keep(listOf(product(ids.first())))
+            late = keep
+            error("offline")
+        }
+        late(listOf(product("id49")))
+        assertEquals(listOf(listOf("id0")), published)
+    }
+
     @Test fun closingTheListStopsTheLookup() {
         val asked = XboxContent.begin()
         var groups = 0

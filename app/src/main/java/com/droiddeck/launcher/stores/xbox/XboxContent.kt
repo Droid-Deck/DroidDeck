@@ -51,14 +51,17 @@ internal object XboxContent {
     internal fun collect(ids: List<String>, wanted: () -> Boolean, answered: (List<JSONObject>) -> Unit,
                          lookUp: (List<String>, (List<JSONObject>) -> Unit) -> Unit): List<JSONObject> {
         val found = mutableListOf<JSONObject>()
+        var open = true
         for (group in ids.chunked(LOOKUP_IDS)) {
             if (!wanted()) break
-            try { lookUp(group) { batch -> if (batch.isNotEmpty()) synchronized(found) { found += batch; answered(found.toList()) } } } catch (e: Exception) {
+            try {
+                lookUp(group) { batch -> synchronized(found) { if (open && batch.isNotEmpty()) { found += batch; answered(found.toList()) } } }
+            } catch (e: Exception) {
                 StoresState.logLine("Xbox: add-ons could not all be looked up (${e.javaClass.simpleName})")
                 break
             }
         }
-        return synchronized(found) { found.toList() }
+        return synchronized(found) { open = false; found.toList() }
     }
 
     internal fun offers(base: InstalledStoreGame, manifest: XboxManifest.Info, products: List<JSONObject>,
