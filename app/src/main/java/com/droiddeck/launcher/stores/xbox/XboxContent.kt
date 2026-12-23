@@ -14,10 +14,14 @@ internal object XboxContent {
     data class Plan(val base: InstalledStoreGame, val offers: List<Offer>, val error: String? = null)
     var plan by mutableStateOf<Plan?>(null)
         private set
-    fun dismiss() { plan = null }
+    private val request = java.util.concurrent.atomic.AtomicInteger()
+    fun dismiss() { begin(); plan = null }
+    internal fun begin(): Int = request.incrementAndGet()
+    internal fun show(asked: Int, answer: Plan) { if (request.get() == asked) plan = answer }
 
     fun manage(context: Context, base: InstalledStoreGame) {
         val app = context.applicationContext
+        val asked = begin()
         Thread({
             try {
                 val manifest = XboxManifest.read(base.folder)
@@ -29,24 +33,26 @@ internal object XboxContent {
                 val games = XboxLibraryCache.read(app, account, market)?.games.orEmpty().map { it.id }.toSet()
                 val unlisted = licenses.keys - games - manifest.related.toSet() - manifest.storeId
                 val named = offers(base, manifest, listed, licenses, market).takeIf { it.isNotEmpty() }?.let { Plan(base, it) }
-                if (named != null) StoresState.post { plan = named }
-                val addOns = collect(unlisted.toList()) { ids ->
-                    XboxCatalog.productBatches(ids, market) { batch -> batch.filter { addOnOf(it, manifest.storeId) } }
+                if (named != null) StoresState.post { show(asked, named) }
+                val addOns = collect(unlisted.toList()) { ids, keep ->
+                    XboxCatalog.productBatches(ids, market) { batch -> batch.filter { addOnOf(it, manifest.storeId) }.also(keep) }
                 }
                 val offers = offers(base, manifest, listed + addOns, licenses, market)
                 StoresState.logLine("Xbox: content related=${manifest.related.size} checked=${unlisted.size} add-ons=${addOns.size} offered=${offers.size}")
-                StoresState.post { if (named == null || plan === named) plan = Plan(base, offers) }
-            } catch (e: Exception) { StoresState.post { plan = Plan(base, emptyList(), e.message ?: "Xbox content could not be loaded.") } }
+                StoresState.post { show(asked, Plan(base, offers)) }
+            } catch (e: Exception) { StoresState.post { show(asked, Plan(base, emptyList(), e.message ?: "Xbox content could not be loaded.")) } }
         }, "xbox-content").start()
     }
 
-    internal fun collect(ids: List<String>, lookUp: (List<String>) -> List<JSONObject>): List<JSONObject> = buildList {
+    internal fun collect(ids: List<String>, lookUp: (List<String>, (List<JSONObject>) -> Unit) -> Unit): List<JSONObject> {
+        val found = java.util.Collections.synchronizedList(mutableListOf<JSONObject>())
         for (group in ids.chunked(LOOKUP_IDS)) {
-            try { addAll(lookUp(group)) } catch (e: Exception) {
+            try { lookUp(group) { found.addAll(it) } } catch (e: Exception) {
                 StoresState.logLine("Xbox: add-ons could not all be looked up (${e.javaClass.simpleName})")
                 break
             }
         }
+        return synchronized(found) { found.toList() }.sortedBy { ids.indexOf(it.optString("ProductId")) }
     }
 
     internal fun offers(base: InstalledStoreGame, manifest: XboxManifest.Info, products: List<JSONObject>,
@@ -91,7 +97,7 @@ internal object XboxContent {
     fun busy(base: String): Boolean = StoresState.latestDownloads.any { it.isActive && parents[it.id] == base }
 
     fun install(context: Context, item: CatalogItem, xboxStarted: Boolean = false) {
-        plan = null
+        if (plan != null) dismiss()
         val base = runCatching { base(context, item) }.getOrElse { error ->
             StoresState.post { StoresState.problems[Store.XBOX] = error.message ?: "The base game is not available." }
             return

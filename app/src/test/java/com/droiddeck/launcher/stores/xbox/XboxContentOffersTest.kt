@@ -69,13 +69,26 @@ class XboxContentOffersTest {
 
     @Test fun aFailedLookupKeepsTheAddOnsFoundBefore() {
         val asked = mutableListOf<Int>()
-        val found = XboxContent.collect(List(250) { "id$it" }) { ids ->
+        val found = XboxContent.collect(List(250) { "id$it" }) { ids, keep ->
             asked += ids.size
+            keep(listOf(JSONObject().put("ProductId", "id${asked.size * 100 - 99}")))
+            if (asked.size == 1) keep(listOf(JSONObject().put("ProductId", "id0")))
             if (asked.size == 2) error("offline")
-            listOf(addOn())
         }
         assertEquals(listOf(100, 100), asked)
-        assertEquals(1, found.size)
+        assertEquals(listOf("id0", "id1", "id101"), found.map { it.getString("ProductId") })
+    }
+
+    @Test fun onlyTheLatestRequestIsShown() {
+        val other = XboxContent.Plan(InstalledStoreGame(base.sidecar, File("/nowhere/other")), emptyList())
+        val first = XboxContent.begin()
+        val second = XboxContent.begin()
+        XboxContent.show(second, other)
+        XboxContent.show(first, XboxContent.Plan(base, emptyList(), "offline"))
+        assertEquals(other, XboxContent.plan)
+        XboxContent.dismiss()
+        XboxContent.show(second, other)
+        assertEquals(null, XboxContent.plan)
     }
 
     @Test fun aManifestWithoutAStoreIdAcceptsNoAddOn() {
