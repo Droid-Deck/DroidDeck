@@ -1704,10 +1704,11 @@ class Helper:
                     script = DOWNLOAD_PAUSE_UNDO_JS.replace("const deferOwned = false;", "const deferOwned = %s;" % json.dumps(defer_owned))
                     undo = self.page.evaluate(script)
                     if undo == "owned":
-                        state = self.page.evaluate(DOWNLOAD_PAUSE_TICK_JS)
-                        if state != self.download_pause_state and state not in ("", "paused"):
-                            say("download pause: %s" % state)
-                        self.download_pause_state = state
+                        if not defer_owned:
+                            state = self.page.evaluate(DOWNLOAD_PAUSE_TICK_JS)
+                            if state != self.download_pause_state and state not in ("", "paused"):
+                                say("download pause: %s" % state)
+                            self.download_pause_state = state
                     else:
                         if undo == "resumed":
                             say("download pause: resumed a pause left by an earlier session")
