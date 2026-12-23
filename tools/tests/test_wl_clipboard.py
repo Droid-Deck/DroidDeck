@@ -195,6 +195,8 @@ struct wl_event_source {
 static struct wl_event_source g_sources[MAX_SOURCES];
 static int g_active_fd_sources;
 static int g_active_timer_sources;
+static int g_fail_next_timer;
+static int g_fail_next_timer_update;
 static struct wl_listener *g_destroy_listener;
 static int g_last_send_fd = -1;
 static int g_cb_count;
@@ -241,6 +243,10 @@ struct wl_event_source *wl_event_loop_add_fd(struct wl_event_loop *l, int fd, ui
 struct wl_event_source *wl_event_loop_add_timer(struct wl_event_loop *l,
                                                 wl_event_loop_timer_func_t cb, void *data) {
     (void)l;
+    if (g_fail_next_timer) {
+        g_fail_next_timer = 0;
+        return NULL;
+    }
     for (int i = 0; i < MAX_SOURCES; i++) {
         if (!g_sources[i].active) {
             g_sources[i] = (struct wl_event_source){ .kind = 2, .fd = -1, .timer_cb = cb, .data = data, .active = 1 };
@@ -251,7 +257,14 @@ struct wl_event_source *wl_event_loop_add_timer(struct wl_event_loop *l,
     return NULL;
 }
 
-int wl_event_source_timer_update(struct wl_event_source *s, int ms) { (void)s; (void)ms; return 0; }
+int wl_event_source_timer_update(struct wl_event_source *s, int ms) {
+    (void)s; (void)ms;
+    if (g_fail_next_timer_update) {
+        g_fail_next_timer_update = 0;
+        return -1;
+    }
+    return 0;
+}
 int wl_event_source_remove(struct wl_event_source *s) {
     if (s && s->active) {
         if (s->kind == 1) g_active_fd_sources--;
@@ -419,21 +432,78 @@ static int test_oversized_write_drains_without_epipe(void) {
     set_selection(c, src);
     int wfd = take_send_fd();
     CHECK(wfd >= 0);
+    CHECK(fcntl(wfd, F_SETFL, fcntl(wfd, F_GETFL) | O_NONBLOCK) == 0);
 
     char chunk[16384];
     memset(chunk, 'A', sizeof(chunk));
     size_t total = 0;
-    size_t target = CLIP_MAX_BYTES + 65536;
+    size_t target = CLIP_MAX_BYTES + CLIP_DRAIN_BUDGET * 2;
     while (total < target) {
         size_t n = target - total < sizeof(chunk) ? target - total : sizeof(chunk);
         ssize_t w = write(wfd, chunk, n);
-        CHECK(w > 0);
-        total += (size_t)w;
+        if (w > 0) {
+            total += (size_t)w;
+        } else {
+            CHECK(w < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR));
+        }
         pump_fd_sources();
     }
     close(wfd);
     while (pump_fd_sources() > 0) {}
     CHECK(g_cb_count == 0);
+    CHECK(g_active_fd_sources == 0);
+    CHECK(g_active_timer_sources == 0);
+    wl_resource_destroy(src);
+    return 0;
+}
+
+static int test_drain_yields_after_budget_and_timer_failure_aborts_reader(void) {
+    struct wl_client *c = (struct wl_client *)&g_client_stub;
+    struct wl_resource *src = make_text_source();
+    g_fail_next_timer = 1;
+    set_selection(c, src);
+    CHECK(take_send_fd() < 0);
+    CHECK(g_reader == NULL);
+    CHECK(g_active_fd_sources == 0);
+    CHECK(g_active_timer_sources == 0);
+    wl_resource_destroy(src);
+
+    src = make_text_source();
+    g_fail_next_timer_update = 1;
+    set_selection(c, src);
+    CHECK(take_send_fd() < 0);
+    CHECK(g_reader == NULL);
+    CHECK(g_active_fd_sources == 0);
+    CHECK(g_active_timer_sources == 0);
+    wl_resource_destroy(src);
+
+    src = make_text_source();
+    set_selection(c, src);
+    int wfd = take_send_fd();
+    CHECK(wfd >= 0);
+    CHECK(fcntl(wfd, F_SETFL, fcntl(wfd, F_GETFL) | O_NONBLOCK) == 0);
+    clipboard_host_text(strdup("budget"), 6);
+    CHECK(g_active_fd_sources == 1);
+
+    char chunk[16384];
+    memset(chunk, 'B', sizeof(chunk));
+    size_t buffered = 0;
+    for (;;) {
+        ssize_t w = write(wfd, chunk, sizeof(chunk));
+        if (w > 0) {
+            buffered += (size_t)w;
+            if (buffered >= CLIP_DRAIN_BUDGET) break;
+        } else {
+            CHECK(w < 0 && (errno == EAGAIN || errno == EWOULDBLOCK));
+            break;
+        }
+    }
+    close(wfd);
+    if (buffered >= CLIP_DRAIN_BUDGET) {
+        CHECK(pump_fd_sources() == 1);
+        CHECK(g_active_fd_sources == 1);
+    }
+    while (pump_fd_sources() > 0) {}
     CHECK(g_active_fd_sources == 0);
     CHECK(g_active_timer_sources == 0);
     wl_resource_destroy(src);
@@ -482,6 +552,8 @@ int main(void) {
     if (test_oversized_write_drains_without_epipe()) return 1;
     g_cb_count = 0;
     if (test_silent_discarded_reader_cleans_up_on_timeout_and_display_destroy()) return 1;
+    g_cb_count = 0;
+    if (test_drain_yields_after_budget_and_timer_failure_aborts_reader()) return 1;
     return 0;
 }
 """

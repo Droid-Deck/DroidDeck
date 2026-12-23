@@ -12,6 +12,7 @@
 #define CLIP_WRITE_TIMEOUT_MS 5000
 #define MAX_MIMES 64
 #define MAX_DRAINING_READERS 16
+#define CLIP_DRAIN_BUDGET (64 * 1024)
 
 static struct wl_display *g_disp;
 static struct wl_listener g_disp_destroy;
@@ -195,9 +196,10 @@ static void reader_finish(struct reader *r) {
 
 static void reader_drain(struct reader *r, int fd, uint32_t mask) {
     char sink[4096];
-    for (;;) {
+    size_t drained = 0;
+    while (drained < CLIP_DRAIN_BUDGET) {
         ssize_t n = read(fd, sink, sizeof(sink));
-        if (n > 0) continue;
+        if (n > 0) { drained += (size_t)n; continue; }
         if (n == 0) { reader_free(r); return; }
         if (errno == EAGAIN || errno == EWOULDBLOCK) {
             if (mask & WL_EVENT_HANGUP) reader_free(r);
@@ -266,7 +268,11 @@ static void read_client_text(void) {
     r->src = wl_event_loop_add_fd(loop, p[0], WL_EVENT_READABLE, on_reader_readable, r);
     if (!r->src) { close(p[0]); close(p[1]); free(r); return; }
     r->timer = wl_event_loop_add_timer(loop, on_reader_timeout, r);
-    if (r->timer) wl_event_source_timer_update(r->timer, CLIP_READ_TIMEOUT_MS);
+    if (!r->timer || wl_event_source_timer_update(r->timer, CLIP_READ_TIMEOUT_MS) != 0) {
+        close(p[1]);
+        reader_free(r);
+        return;
+    }
     wl_list_insert(&g_readers, &r->link);
     g_reader = r;
     source_send_send(g_src, mime, p[1]);
