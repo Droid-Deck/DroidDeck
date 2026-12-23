@@ -40,6 +40,11 @@ int main(int argc, char **argv) {
   mkdir(full, 0700);
   printf("slot %d\n", note_outside_dump(host_path("/var/lib/droiddeck-snapshots/slot-1.new")));
   note_outside_dump(host_path("/var/lib/droiddeck-snapshots/manual/save"));
+  note_outside_dump(host_path("/var/lib/droiddeck-snapshots/.manual"));
+  snprintf(full, sizeof(full), "%s/var/lib/droiddeck-snapshots/.outside", root);
+  FILE *cut = fopen(full, "ae");
+  fputs("/fragment", cut);
+  fclose(cut);
   note_outside_dump(host_path("/root/my save"));
   note_outside_dump(host_path("/root/two\nlines"));
   if (chdir(root) == 0) note_outside_dump("relative");
@@ -87,9 +92,11 @@ class DdsnapPathsTest(unittest.TestCase):
         # only the saves the session script would not find as slots are listed, each ended by a NUL
         root = f"{self.tmp.name}/app/files/linuxfs"
         self.assertEqual("0", seen["slot"])
-        listed = Path(root, "var/lib/droiddeck-snapshots/.outside").read_bytes().decode().split("\0")
-        self.assertEqual([f"{root}/var/lib/droiddeck-snapshots/manual/save", f"{root}/root/my save",
-                          f"{root}/root/two\nlines", f"{root}/relative", ""], listed)
+        listed = Path(root, "var/lib/droiddeck-snapshots/.outside").read_bytes().decode()
+        self.assertTrue(listed.endswith("\0"))
+        self.assertEqual([f"{root}/var/lib/droiddeck-snapshots/manual/save", f"{root}/var/lib/droiddeck-snapshots/.manual",
+                          "/fragment", f"{root}/root/my save", f"{root}/root/two\nlines", f"{root}/relative"],
+                         [entry for entry in listed.split("\0") if entry])
         # a list that cannot be written stops the save (root writes it anyway, so that case is not seen)
         self.assertIn(seen["unwritable"], ("-1", "-9"))
 

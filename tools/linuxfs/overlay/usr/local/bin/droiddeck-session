@@ -2034,7 +2034,7 @@ case $mode in
             decky_indexes=(/var/lib/droiddeck-snapshots/*/p*.idx)
             if [ -e /var/lib/droiddeck-snapshots/.outside ]; then
               mapfile -d '' -t decky_outside < /var/lib/droiddeck-snapshots/.outside || exit 0
-              for decky_dir in "${decky_outside[@]}"; do decky_indexes+=("$decky_dir"/p*.idx); done
+              for decky_dir in "${decky_outside[@]}"; do [ -z "$decky_dir" ] || decky_indexes+=("$decky_dir"/p*.idx); done
             fi
             for decky_old in "${TMPDIR:-/tmp}"/_MEI*/decky_loader; do
               [ -d "$decky_old" ] || continue

@@ -137,7 +137,7 @@ class DeckyLoaderEnvironmentTest(unittest.TestCase):
         save = self.root / "my saves"
         save.mkdir()
         (save / "p41.idx").write_bytes(b"\0" * 8 + b"/x/tmp/_MEIfrozen/libpython3.11.so.1.0" + b"\0" * 64)
-        (self.slots / ".outside").write_text("%s\0%s\0" % (self.root / "deleted", save))
+        (self.slots / ".outside").write_text("\0%s\0\0%s\0" % (self.root / "deleted", save))
         self.loader_environment()
         self.assertEqual(["_MEIfrozen"], sorted(p.name for p in self.tmp.iterdir()))
 
