@@ -162,7 +162,17 @@ PROGRAM = """
 #include <unistd.h>
 #include "droiddeck_ext.h"
 #include "wlr-data-control-unstable-v1-server-protocol.h"
+static size_t g_fixture_bytes;
+static ssize_t fixture_read(int fd, void *buf, size_t size) {
+    if (g_fixture_bytes == 0) return read(fd, buf, size);
+    size_t n = g_fixture_bytes < size ? g_fixture_bytes : size;
+    memset(buf, 'B', n);
+    g_fixture_bytes -= n;
+    return (ssize_t)n;
+}
+#define read fixture_read
 #include "wl_clipboard.c"
+#undef read
 
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d: %s\\n", __LINE__, #c); return 1; } } while (0)
 
@@ -478,28 +488,15 @@ static int test_drain_yields_after_budget_and_timer_failure_aborts_reader(void) 
     set_selection(c, src);
     int wfd = take_send_fd();
     CHECK(wfd >= 0);
-    CHECK(fcntl(wfd, F_SETPIPE_SZ, CLIP_DRAIN_BUDGET) >= CLIP_DRAIN_BUDGET);
-    CHECK(fcntl(wfd, F_SETFL, fcntl(wfd, F_GETFL) | O_NONBLOCK) == 0);
     clipboard_host_text(strdup("budget"), 6);
     CHECK(g_active_fd_sources == 1);
 
-    char chunk[16384];
-    memset(chunk, 'B', sizeof(chunk));
-    size_t buffered = 0;
-    for (;;) {
-        ssize_t w = write(wfd, chunk, sizeof(chunk));
-        if (w > 0) {
-            buffered += (size_t)w;
-            if (buffered >= CLIP_DRAIN_BUDGET) break;
-        } else {
-            CHECK(w < 0 && (errno == EAGAIN || errno == EWOULDBLOCK));
-            break;
-        }
-    }
-    close(wfd);
-    CHECK(buffered >= CLIP_DRAIN_BUDGET);
+    g_fixture_bytes = CLIP_DRAIN_BUDGET + 4096;
+    CHECK(write(wfd, "B", 1) == 1);
     CHECK(pump_fd_sources() == 1);
+    CHECK(g_fixture_bytes == 4096);
     CHECK(g_active_fd_sources == 1);
+    close(wfd);
     while (pump_fd_sources() > 0) {}
     CHECK(g_active_fd_sources == 0);
     CHECK(g_active_timer_sources == 0);
