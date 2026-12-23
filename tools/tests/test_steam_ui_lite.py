@@ -47,6 +47,16 @@ if (scenario === "owned-state") {
     hasHandler: window.__droiddeckDlPause === handler, hasRecovery: !!window.__droiddeckDlPauseRecovery }));
   return;
 }
+if (scenario === "superseded-recovery") {
+  const active = { ours: false, stopped: false };
+  const oldOwner = { ours: true, stopped: true };
+  window.__droiddeckDlPause = active;
+  window.__droiddeckDlPauseRecovery = oldOwner;
+  const state = eval(require("fs").readFileSync(script, "utf8"));
+  console.log(JSON.stringify({ state, hasActive: window.__droiddeckDlPause === active,
+    hasRecovery: !!window.__droiddeckDlPauseRecovery }));
+  return;
+}
 if (scenario === "reactivate-existing") {
   const first = eval(require("fs").readFileSync(script, "utf8"));
   window.__droiddeckDlPause.stopped = true;
@@ -357,6 +367,12 @@ class HelperTest(unittest.TestCase):
         self.assertTrue(r["ours"])
         self.assertFalse(r["stopped"])
         self.assertTrue(r["hasHandler"])
+        self.assertFalse(r["hasRecovery"])
+
+    def test_install_retires_a_superseded_recovery_owner(self):
+        r = self.download("superseded-recovery")
+        self.assertEqual(r["first"], "present")
+        self.assertTrue(r["hasActive"])
         self.assertFalse(r["hasRecovery"])
 
     def test_recovery_keeps_handler_when_a_different_app_is_still_owned(self):
