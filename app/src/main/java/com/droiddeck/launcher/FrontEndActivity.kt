@@ -1916,6 +1916,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                         },
                         onSharePerformanceBenchmarkCsv = {
                             SessionLogShare.preparePerformanceCsv(this) { csv ->
+                                if (!SessionPrefs.performanceBenchmarkLogs(this)) {
+                                    csv?.delete()
+                                    return@preparePerformanceCsv
+                                }
                                 if (csv == null) {
                                     android.widget.Toast.makeText(this, R.string.setup_performance_benchmark_csv_missing, android.widget.Toast.LENGTH_LONG).show()
                                 } else {
