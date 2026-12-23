@@ -48,13 +48,7 @@ object PortsState {
 
     fun deliveryKey(portId: String, need: PortCatalog.DataNeed?) = "$portId|${need?.id ?: ""}"
 
-    fun deliveredAny(portId: String, needs: List<PortCatalog.DataNeed> = emptyList(), apk: PortCatalog.Apk? = null) =
-        delivered.any { (key, path) ->
-            if (!key.startsWith("$portId|")) return@any false
-            val need = needs.firstOrNull { deliveryKey(portId, it) == key }
-            val incomplete = if (need?.wholeFolder == true) PortPartial.isTreePartial(partial, path) else isPartial(path)
-            !incomplete && PortData.acceptsDelivery(path, need, apk)
-        }
+    fun deliveredAny(portId: String) = delivered.any { (key, path) -> key.startsWith("$portId|") && !isPartial(path) }
 
     var partial by mutableStateOf<Set<String>>(emptySet())
         private set
@@ -93,24 +87,6 @@ object PortsState {
         main.post { if (version > partialShown) { partialShown = version; partial = next } }
     }
 
-    private fun currentPartial(app: Context): Set<String> = synchronized(partialLock) {
-        pendingEdits.applyTo(readPartial(app))
-    }
-
-    internal fun ensureCompleteSource(app: Context, plan: PortData.Plan, keepExistingZip: Boolean) {
-        val current = currentPartial(app)
-        if (keepExistingZip) {
-            if (PortPartial.isTreePartial(current, plan.source.path)) {
-                throw Refused(app.getString(R.string.ports_zip_source_incomplete))
-            }
-            return
-        }
-        val roots = plan.only.ifEmpty { listOf(plan.source) }
-        if (roots.any { PortPartial.isTreePartial(current, it.path) }) {
-            throw Refused(app.getString(R.string.ports_source_incomplete))
-        }
-    }
-
     internal fun markPartial(app: Context, path: String) = editPartial(app, required = true) { PortPartial.begin(it, path) }
 
     internal fun loadPartial(app: Context, prune: Boolean) =
@@ -144,8 +120,8 @@ object PortsState {
     private var marks = 0L
     private val markedAt = mutableMapOf<String, Long>()
 
-    internal fun markDelivered(app: Context, key: String, path: String, repaired: Set<File> = emptySet()) {
-        editPartial(app) { PortPartial.finish(it, path, folder = File(path).isDirectory, repaired = repaired) }
+    internal fun markDelivered(app: Context, key: String, path: String) {
+        editPartial(app) { PortPartial.finish(it, path, folder = File(path).isDirectory) }
         main.post {
             markedAt[key] = ++marks
             delivered = delivered + (key to path)
@@ -481,8 +457,6 @@ object PortsState {
                 private fun transfer(handle: DownloadQueue.JobHandle, reserve: (String) -> Unit): String? {
                     handle.stage(DownloadStage.MANIFEST)
                     var origin: Origin? = null
-                    var repaired: Set<File> = emptySet()
-                    var clearRecord: File? = null
                     val out = try {
                         origin = if (move) originOf(app, source) else null
                         origin?.let { o ->
@@ -493,14 +467,14 @@ object PortsState {
                             if (!DownloadQueue.stopForRemoval(app, o.key)) throw Refused(app.getString(R.string.ports_move_store_busy, o.title))
                             reserve(o.key)
                         }
+                        if (keepExistingZip && synchronized(partialLock) {
+                                PortPartial.isTreePartial(pendingEdits.applyTo(readPartial(app)), source.path)
+                            }) throw Refused(app.getString(R.string.ports_zip_source_incomplete))
                         val record = File(app.filesDir, "ports/copies/%08x.json".format(target.absolutePath.hashCode()))
                         val plan = PortData.plan(port, need, source, target, shape, named, record, move, origin?.keep.orEmpty())
-                        ensureCompleteSource(app, plan, keepExistingZip)
-                        if (plan.shape == PortData.Shape.FOLDER && plan.only.isEmpty()) clearRecord = record
                         val copied = PortData.copy(plan, { stop.get() || handle.isCancelled },
                             starting = { if (plan.result == plan.target) markPartial(app, plan.target.path) },
-                            keepExistingZip = keepExistingZip,
-                            onRepaired = { paths -> repaired = PortPartial.repairedPaths(target, paths, currentPartial(app)) }) { p ->
+                            keepExistingZip = keepExistingZip) { p ->
                             handle.progress(p.done, p.total, p.file)
                         }
                         if (shape == PortData.Shape.FOLDER && copied.isDirectory) {
@@ -523,8 +497,7 @@ object PortsState {
                         finish(port.id, message, app)
                         throw IllegalStateException(message)
                     }
-                    markDelivered(app, deliveryKey(port.id, need), out.absolutePath, repaired)
-                    PortData.clearRepaired(clearRecord)
+                    markDelivered(app, deliveryKey(port.id, need), out.absolutePath)
                     origin?.takeIf { it.exact }?.let { o ->
                         Log.i(TAG, "moved ${o.title} into ${out.path}; uninstalling what is left of it")
                         main.post { o.remove(app) }
@@ -588,32 +561,6 @@ object PortsState {
 
     internal fun resumeStore(context: Context, job: org.json.JSONObject) = storeDownload(context.applicationContext, job)
 
-    internal fun storeExportJob(
-        app: Context,
-        portId: String,
-        key: String,
-        target: File,
-        create: (starting: () -> Unit) -> Pair<DownloadQueue.DownloadJob, () -> List<String>>,
-    ): DownloadQueue.DownloadJob {
-        val starting = { markPartial(app, target.path) }
-        val (inner, written) = create(starting)
-        return object : DownloadQueue.DownloadJob {
-            override fun run(handle: DownloadQueue.JobHandle): String? {
-                val out = try {
-                    inner.run(handle)
-                } catch (e: Exception) {
-                    finish(portId, e.message ?: e.toString(), app)
-                    throw e
-                } ?: run { finish(portId, null, app); return null }
-                markDelivered(app, key, out, PortPartial.repairedPaths(target, written(), currentPartial(app)))
-                finish(portId, null, app)
-                return out
-            }
-
-            override fun cancel(deleteFiles: Boolean) = inner.cancel(deleteFiles)
-        }
-    }
-
     private fun storeDownload(app: Context, job: org.json.JSONObject) {
         val portId = job.getString("port")
         val key = job.getString("delivery")
@@ -622,16 +569,23 @@ object PortsState {
         val entryKey = "${Store.STEAM.id}:${jobId(portId, JobKind.STORE)}"
         enqueue(app, portId, job.optString("cover").ifEmpty { null }, JobKind.STORE, job.getString("label"), job.optLong("bytes"), listOf(target),
             { com.droiddeck.launcher.stores.download.SavedQueue.rememberJob(app, entryKey, job) }) {
-            storeExportJob(app, portId, key, target) { starting ->
-                val export = gog?.let { com.droiddeck.launcher.stores.gog.GogExportJob(app, it, target, starting) }
-                    ?: com.droiddeck.launcher.stores.steam.SteamExportJob(app, job.getInt("appId"), job.getString("os"), job.getString("branch"), target, starting)
-                export to {
-                    when (export) {
-                        is com.droiddeck.launcher.stores.gog.GogExportJob -> export.writtenPaths
-                        is com.droiddeck.launcher.stores.steam.SteamExportJob -> export.writtenPaths
-                        else -> emptyList()
-                    }
+            val starting = { markPartial(app, target.path) }
+            val inner = gog?.let { com.droiddeck.launcher.stores.gog.GogExportJob(app, it, target, starting) }
+                ?: com.droiddeck.launcher.stores.steam.SteamExportJob(app, job.getInt("appId"), job.getString("os"), job.getString("branch"), target, starting)
+            object : DownloadQueue.DownloadJob {
+                override fun run(handle: DownloadQueue.JobHandle): String? {
+                    val out = try {
+                        inner.run(handle)
+                    } catch (e: Exception) {
+                        finish(portId, e.message ?: e.toString(), app)
+                        throw e
+                    } ?: run { finish(portId, null, app); return null }
+                    markDelivered(app, key, out)
+                    finish(portId, null, app)
+                    return out
                 }
+
+                override fun cancel(deleteFiles: Boolean) = inner.cancel(deleteFiles)
             }
         }
     }

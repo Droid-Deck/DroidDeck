@@ -33,13 +33,6 @@ object PortData {
     internal fun openSa2UsesZip(apk: PortCatalog.Apk?): Boolean =
         apk?.pkg == "com.sa2recomp.app" && apk.repo.equals("kittycache9/OpenSA2", ignoreCase = true)
 
-    internal fun allowsZip(need: PortCatalog.DataNeed?, apk: PortCatalog.Apk?): Boolean =
-        need?.zipOk != false || (need.fileName == null && openSa2UsesZip(apk))
-
-    internal fun acceptsDelivery(path: String, need: PortCatalog.DataNeed?, apk: PortCatalog.Apk?): Boolean =
-        File(path).isDirectory || !path.endsWith(".zip", ignoreCase = true) || allowsZip(need, apk) ||
-            need?.fileName?.substringAfterLast('/')?.equals(File(path).name, ignoreCase = true) == true
-
     internal data class OpenSa2Input(val file: File, val isZip: Boolean)
 
     internal fun sameZipTransfer(staged: File, source: File?, target: File?, shape: Shape): Boolean =
@@ -142,9 +135,6 @@ object PortData {
 
     fun plan(port: PortCatalog.Port, need: PortCatalog.DataNeed?, source: File, target: File, shape: Shape, named: List<String> = emptyList(),
              record: File? = null, move: Boolean = false, keep: Set<String> = emptySet()): Plan {
-        if (need?.wholeFolder == true) {
-            require(shape == Shape.FOLDER && named.isEmpty()) { "This port requires the complete game folder." }
-        }
         // A stopped move already took what is gone from the source and sits in the target: it stays in the plan, as a
         // path that no longer exists, so the plan keeps its shape and the rest is still taken.
         fun find(name: String): File = PortMatch.locate(source, name)
@@ -220,143 +210,6 @@ object PortData {
         }
     }
 
-    private fun pathId(file: File): String = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
-
-    internal fun destKey(file: File): String {
-        val attrs = runCatching {
-            Files.readAttributes(file.toPath(), java.nio.file.attribute.BasicFileAttributes::class.java, java.nio.file.LinkOption.NOFOLLOW_LINKS)
-        }.getOrNull() ?: return ""
-        if (!attrs.isRegularFile) return ""
-        val id = attrs.fileKey()?.toString().orEmpty()
-        return "${attrs.size()}|${attrs.lastModifiedTime().toMillis()}|$id"
-    }
-
-    internal fun repairedFile(record: File?): File? = record?.let { File(it.parentFile, it.name + ".repaired") }
-
-    private fun readRepaired(record: File?, source: File, target: File): Pair<Boolean, MutableMap<String, String>> {
-        val file = repairedFile(record) ?: return false to HashMap()
-        if (!file.isFile) return false to HashMap()
-        return runCatching {
-            val lines = file.readLines()
-            val header = lines.firstOrNull { it.isNotBlank() }?.let { org.json.JSONObject(it) } ?: return false to HashMap()
-            if (header.optString("source") != pathId(source) || header.optString("target") != pathId(target)) return false to HashMap()
-            val raw = LinkedHashMap<String, String>()
-            for (line in lines.drop(1)) {
-                if (line.isBlank()) continue
-                val entry = runCatching { org.json.JSONObject(line) }.getOrNull() ?: continue
-                val rel = entry.optString("rel").replace('\\', '/')
-                val key = entry.optString("key")
-                val parts = rel.split('/').filter { it.isNotEmpty() && it != "." }
-                if (key.isEmpty() || parts.isEmpty() || parts.any { it == ".." }) continue
-                raw[parts.joinToString("/")] = key
-            }
-            val valid = HashMap<String, String>(raw.size)
-            for ((rel, savedKey) in raw) {
-                val dest = rel.split('/').fold(target.absoluteFile) { acc, part -> File(acc, part) }
-                if (inside(dest, target) && destKey(dest) == savedKey) valid[rel] = savedKey
-            }
-            true to valid
-        }.getOrDefault(false to HashMap())
-    }
-
-    // Append-only journal next to [plan.record] so every moved file is recorded before source removal
-    // and survives process death without rewriting the whole list per file.
-    private class RepairedJournal(
-        private val file: File?,
-        private val source: File,
-        private val target: File,
-        private val existingHeader: Boolean,
-        private val entries: MutableMap<String, String>,
-    ) {
-        private var out: java.io.FileOutputStream? = null
-        private var headerWritten = existingHeader
-        private var dirty = false
-
-        fun record(rel: String, key: String): Boolean {
-            if (key.isEmpty()) return false
-            entries[rel] = key
-            if (file == null) return true
-            if (!appendEntry(rel, key)) {
-                dirty = true
-                closeStream()
-                return false
-            }
-            return true
-        }
-
-        fun flushPending() {
-            if (!dirty || file == null) return
-            if (rewriteAll()) dirty = false
-        }
-
-        fun close() {
-            flushPending()
-            closeStream()
-        }
-
-        private fun appendEntry(rel: String, key: String): Boolean = runCatching {
-            val targetFile = file ?: return false
-            if (!headerWritten) {
-                if (!rewriteAll()) return false
-                headerWritten = true
-                dirty = false
-                return true
-            }
-            if (dirty) {
-                if (!rewriteAll()) return false
-                dirty = false
-                return true
-            }
-            val stream = out ?: openAppend(targetFile).also { out = it }
-            val line = org.json.JSONObject().put("rel", rel).put("key", key).toString() + "\n"
-            stream.write(line.toByteArray(Charsets.UTF_8))
-            stream.flush()
-            true
-        }.getOrDefault(false)
-
-        private fun openAppend(targetFile: File): java.io.FileOutputStream {
-            targetFile.parentFile?.mkdirs()
-            if (targetFile.isFile && targetFile.length() > 0) {
-                java.io.RandomAccessFile(targetFile, "rw").use { raf ->
-                    raf.seek(targetFile.length() - 1)
-                    if (raf.read() != '\n'.code) {
-                        raf.seek(targetFile.length())
-                        raf.write('\n'.code)
-                    }
-                }
-            }
-            return java.io.FileOutputStream(targetFile, true)
-        }
-
-        private fun rewriteAll(): Boolean = runCatching {
-            val targetFile = file ?: return false
-            closeStream()
-            targetFile.parentFile?.mkdirs()
-            val tmp = File(targetFile.parentFile, targetFile.name + ".tmp")
-            val sb = StringBuilder()
-            sb.append(org.json.JSONObject().put("source", pathId(source)).put("target", pathId(target)).toString()).append('\n')
-            for ((rel, key) in entries.toSortedMap()) {
-                sb.append(org.json.JSONObject().put("rel", rel).put("key", key).toString()).append('\n')
-            }
-            tmp.writeText(sb.toString())
-            Files.move(tmp.toPath(), targetFile.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
-            true
-        }.getOrDefault(false)
-
-        private fun closeStream() {
-            runCatching { out?.close() }
-            out = null
-        }
-    }
-
-    internal fun clearRepaired(record: File?) {
-        val file = repairedFile(record) ?: return
-        runCatching {
-            file.delete()
-            File(file.parentFile, file.name + ".tmp").delete()
-        }
-    }
-
     private fun reserveZipName(dest: File): File {
         for (index in 1..1000) {
             val candidate = if (index == 1) dest else File(dest.parentFile, "${dest.nameWithoutExtension} ($index).zip")
@@ -392,20 +245,15 @@ object PortData {
     }
 
     fun copy(plan: Plan, cancelled: () -> Boolean = { false }, starting: () -> Unit = {},
-             keepExistingZip: Boolean = false, onRepaired: (Set<String>) -> Unit = {}, progress: (Progress) -> Unit = {}): File {
+             keepExistingZip: Boolean = false, progress: (Progress) -> Unit = {}): File {
         // A move must be able to find the same published archive when cleanup resumes.
         require(!keepExistingZip || (plan.shape == Shape.ZIP && !plan.move))
         val out = if (plan.shape == Shape.ZIP) plan.zipFile else plan.target
         if (overlaps(plan.source, out)) throw Overlap()
-        val trackRepaired = plan.shape == Shape.FOLDER && plan.only.isEmpty()
-        val (matchedJournal, savedRepaired) = if (trackRepaired) readRepaired(plan.record, plan.source, plan.target) else (false to HashMap())
         val list = if (plan.move && plan.only.isEmpty() && !plan.source.exists()) emptyList() else files(plan)
         // A stopped move may already have taken every file; what it left in the target is the result.
         if (list.isEmpty()) {
-            if (plan.move && plan.result.exists()) {
-                if (trackRepaired) onRepaired(savedRepaired.keys)
-                return plan.result
-            }
+            if (plan.move && plan.result.exists()) return plan.result
             throw IOException("no files in ${plan.source}")
         }
         // OpenSA2's non-destructive ZIP path: validate the exact planned entries, including selected-only copies.
@@ -455,11 +303,6 @@ object PortData {
         starting()
         if (!plan.target.isDirectory && !plan.target.mkdirs()) throw IOException("could not create ${plan.target}")
         val record = readRecord(plan.record)
-        val repaired = if (trackRepaired) savedRepaired.keys.toMutableSet() else mutableSetOf()
-        if (trackRepaired && !matchedJournal) clearRepaired(plan.record)
-        val journal = if (trackRepaired && plan.move && plan.record != null) {
-            RepairedJournal(repairedFile(plan.record), plan.source, plan.target, matchedJournal, savedRepaired)
-        } else null
         var unsaved = 0
         try {
             for (item in list) {
@@ -473,33 +316,18 @@ object PortData {
                     throw IOException("${item.rel} would be written outside ${plan.target}")
                 }
                 val taken = plan.move && item.rel !in plan.keep
-                // Before a source is deleted or a whole-folder output is reported repaired, its output must hold the same bytes.
-                if (alreadyCopied(dest, item, record) && ((!taken && !trackRepaired) || sameBytes(item.file, dest, cancelled))) {
-                    if (taken && journal != null && !journal.record(item.rel, destKey(dest))) {
-                        throw IOException("could not record repaired move path for ${item.rel}")
-                    }
+                // Before a source is deleted, its output must hold the same bytes, not only the same size.
+                if (alreadyCopied(dest, item, record) && (!taken || sameBytes(item.file, dest))) {
                     if (taken) remove(item.file)
-                    if (trackRepaired) repaired += item.rel
                     done += item.size; progress(Progress(done, total, item.rel)); continue
                 }
                 // Forget the old output before replacing it, so a stop between the two can't vouch for the new bytes.
                 if (record.remove(item.rel) != null) writeRecord(plan.record, record)
                 // On one volume a move is a rename: instant, and the file is never in two places.
-                if (taken) {
-                    val beforeKey = if (journal != null) destKey(item.file) else ""
-                    if (journal != null && (beforeKey.isEmpty() || !journal.record(item.rel, beforeKey))) {
-                        throw IOException("could not record repaired move path for ${item.rel}")
-                    }
-                    if (rename(item.file, dest)) {
-                        if (trackRepaired) {
-                            repaired += item.rel
-                            val afterKey = destKey(dest)
-                            if (afterKey.isNotEmpty() && afterKey != beforeKey) journal?.record(item.rel, afterKey)
-                        }
-                        done += item.size; progress(Progress(done, total, item.rel))
-                        if (cancelled()) throw InterruptedException()
-                        continue
-                    }
+                if (taken && rename(item.file, dest)) {
+                    done += item.size; progress(Progress(done, total, item.rel))
+                    if (cancelled()) throw InterruptedException()
+                    continue
                 }
                 // The source's revision before reading. One that changed while it was read is never published, so the
                 // existing file stays as it was and the next copy tries again.
@@ -511,19 +339,13 @@ object PortData {
                 dest.setLastModified(item.file.lastModified())
                 record[item.rel] = before
                 if (++unsaved >= 50) { writeRecord(plan.record, record); unsaved = 0 }
-                if (taken && journal != null && !journal.record(item.rel, destKey(dest))) {
-                    throw IOException("could not record repaired move path for ${item.rel}")
-                }
                 // Taken from the source only once its copy is in place, so a stop never loses a file.
                 if (taken) remove(item.file)
-                if (trackRepaired) repaired += item.rel
             }
         } finally {
             writeRecord(plan.record, record)
-            journal?.close()
         }
         if (plan.move) pruneEmpty(plan)
-        if (trackRepaired) onRepaired(repaired)
         return plan.result
     }
 
@@ -544,30 +366,22 @@ object PortData {
         return c.value
     }
 
-    internal fun sameBytes(a: File, b: File, cancelled: () -> Boolean = { false }): Boolean {
-        if (cancelled()) throw InterruptedException()
-        if (a.length() != b.length()) return false
+    internal fun sameBytes(a: File, b: File): Boolean = runCatching {
+        if (a.length() != b.length()) return@runCatching false
         val x = ByteArray(1 shl 20)
         val y = ByteArray(1 shl 20)
-        return try {
-            a.inputStream().use { ia ->
-                b.inputStream().use { ib ->
-                    while (true) {
-                        if (cancelled()) throw InterruptedException()
-                        val n = fill(ia, x)
-                        if (fill(ib, y) != n) return false
-                        if (n == 0) return true
-                        for (i in 0 until n) if (x[i] != y[i]) return false
-                    }
-                    @Suppress("UNREACHABLE_CODE") false
+        a.inputStream().use { ia ->
+            b.inputStream().use { ib ->
+                while (true) {
+                    val n = fill(ia, x)
+                    if (fill(ib, y) != n) return@runCatching false
+                    if (n == 0) return@runCatching true
+                    for (i in 0 until n) if (x[i] != y[i]) return@runCatching false
                 }
+                @Suppress("UNREACHABLE_CODE") false
             }
-        } catch (e: InterruptedException) {
-            throw e
-        } catch (_: Exception) {
-            false
         }
-    }
+    }.getOrDefault(false)
 
     // Reads until [buf] is full or the stream ends; the count read.
     private fun fill(input: java.io.InputStream, buf: ByteArray): Int {

@@ -70,7 +70,6 @@ public final class GogDownloadManager {
         /** GOG's working directory for the exe: "" is the install root, null when no task declared it. */
         public String workDir;
         public List<String> args = new ArrayList<>();
-        public List<String> writtenPaths = new ArrayList<>();
         Result(String exeRelative, String buildId, long bytes) { this.exeRelative = exeRelative; this.buildId = buildId; this.bytes = bytes; }
     }
 
@@ -259,9 +258,6 @@ public final class GogDownloadManager {
             GameTask task = pickTask(installPath, game.gameId, null, game.title);
             out.result = new Result(task == null ? "" : task.path, "", planned);
             if (task != null) { out.result.workDir = task.workDir; out.result.args = task.args; }
-            List<String> written = new ArrayList<>(files.size());
-            for (Gen1File gf : files) written.add(gf.path);
-            out.result.writtenPaths = written;
             return out;
         } catch (Exception e) {
             out.error = "exception: " + e.getClass().getSimpleName();
@@ -305,13 +301,11 @@ public final class GogDownloadManager {
             }
             if (cancelled.get()) return null;
             cb.onLog("gog: installer downloaded (" + parts.size() + " file(s)); extracting natively");
-            Map<String, String> beforeExtract = snapshotTree(installPath);
             extractInstaller(ctx, installPath, parts.get(0).filename, cb, cancelled);
             if (cancelled.get()) return null;
             for (InstallerPart part : parts) new File(installPath, part.filename).delete();
             deleteDir(new File(installPath, "tmp"));
             deleteDir(new File(installPath, "commonappdata"));
-            List<String> written = changedPaths(installPath, beforeExtract);
             GameTask task = pickTask(installPath, game.gameId, null, game.title);
             String exe = task == null ? "" : task.path;
             if (exe.isEmpty()) throw new InstallException("The installer was extracted but no game executable was found");
@@ -320,7 +314,6 @@ public final class GogDownloadManager {
             Result result = new Result(exe, "", total);
             result.workDir = task.workDir;
             result.args = task.args;
-            result.writtenPaths = written;
             return result;
         } catch (InstallerException e) {
             throw e;
@@ -347,61 +340,6 @@ public final class GogDownloadManager {
         }
         if (cancelled.get()) return;
         if (rc != 0) throw new InstallException("The installer could not be extracted (innoextract exit " + rc + ")");
-    }
-
-    static Map<String, String> snapshotTree(File root) {
-        Map<String, String> state = new HashMap<>();
-        if (root == null || !root.isDirectory()) return state;
-        java.nio.file.Path base = root.toPath();
-        try {
-            Files.walkFileTree(base, new java.nio.file.SimpleFileVisitor<java.nio.file.Path>() {
-                @Override
-                public java.nio.file.FileVisitResult preVisitDirectory(java.nio.file.Path dir, java.nio.file.attribute.BasicFileAttributes attrs) {
-                    if (dir.equals(base)) return java.nio.file.FileVisitResult.CONTINUE;
-                    if (attrs.isSymbolicLink() || ".droiddeck-gog".equals(dir.getFileName().toString())) {
-                        return java.nio.file.FileVisitResult.SKIP_SUBTREE;
-                    }
-                    state.put(base.relativize(dir).toString().replace('\\', '/'), "dir");
-                    return java.nio.file.FileVisitResult.CONTINUE;
-                }
-
-                @Override
-                public java.nio.file.FileVisitResult visitFile(java.nio.file.Path file, java.nio.file.attribute.BasicFileAttributes attrs) {
-                    if (attrs.isRegularFile() && !attrs.isSymbolicLink()) {
-                        state.put(base.relativize(file).toString().replace('\\', '/'), fileStamp(file, attrs));
-                    }
-                    return java.nio.file.FileVisitResult.CONTINUE;
-                }
-
-                @Override
-                public java.nio.file.FileVisitResult visitFileFailed(java.nio.file.Path file, IOException exc) {
-                    return java.nio.file.FileVisitResult.CONTINUE;
-                }
-            });
-        } catch (IOException ignored) {
-        }
-        return state;
-    }
-
-    static List<String> changedPaths(File root, Map<String, String> before) {
-        Map<String, String> after = snapshotTree(root);
-        List<String> written = new ArrayList<>();
-        for (Map.Entry<String, String> entry : after.entrySet()) {
-            String prev = before.get(entry.getKey());
-            if (prev == null || !prev.equals(entry.getValue())) written.add(entry.getKey());
-        }
-        return written;
-    }
-
-    private static String fileStamp(java.nio.file.Path file, java.nio.file.attribute.BasicFileAttributes attrs) {
-        String ctime = "";
-        try {
-            Object raw = Files.getAttribute(file, "unix:ctime", java.nio.file.LinkOption.NOFOLLOW_LINKS);
-            if (raw != null) ctime = raw.toString();
-        } catch (Exception ignored) {
-        }
-        Object key = attrs.fileKey();
-        return attrs.size() + "|" + attrs.lastModifiedTime().toMillis() + "|" + ctime + "|" + (key == null ? "" : key.toString());
     }
 
     static long knownPartBytes(List<InstallerPart> parts) {

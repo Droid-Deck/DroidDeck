@@ -410,7 +410,6 @@ internal object GogMaintenance {
         result.language = target.language
         result.dependencies = target.manifest.optJSONArray("dependencies")?.strings().orEmpty()
         result.dependenciesRead = true
-        result.writtenPaths = target.files.objects().mapNotNull { it.optString("path").takeIf(String::isNotEmpty) }
         return result
     }
 

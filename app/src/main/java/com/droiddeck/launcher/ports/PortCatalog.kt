@@ -53,7 +53,8 @@ object PortCatalog {
     class DataNeed(
         val id: String, val label: String, val instructions: String, val delivery: Delivery, val path: String?,
         val fileName: String?, val zipOk: Boolean, val pathSource: PathSource = PathSource.CATALOG,
-        val wantsZip: Boolean = false, val names: List<String> = emptyList(), val os: String? = null, val hint: String = "", val wholeFolder: Boolean = false,
+        val wantsZip: Boolean = false, val names: List<String> = emptyList(), val os: String? = null, val hint: String = "",
+        val wholeFolder: Boolean = false,
     ) {
         // [hint]: another catalog's words for the same need ("macOS game folder (version 2.5)"), kept for the version and OS.
         // Another catalog's words can name the build when this one doesn't ("macOS version"); this one's own stays first.
@@ -277,12 +278,8 @@ object PortCatalog {
 
     // Recompa still describes the disc importer. Zandatsu added a separate Steam importer in v1.5.
     private fun supportsZandatsuPc(tag: String): Boolean {
-        val version = tag.removePrefix("v").substringBefore('+')
-        val parts = version.substringBefore('-').split('.').map { it.toUIntOrNull() ?: return false }
-        if (parts.size !in 2..3) return false
-        if (parts[0] != 1u) return parts[0] > 1u
-        if (parts[1] != 5u) return parts[1] > 5u
-        return (parts.getOrNull(2) ?: 0u) > 0u || '-' !in version
+        val (major, minor) = Regex("^v?(\\d{1,4})\\.(\\d{1,4})").find(tag)?.destructured ?: return false
+        return major.toInt() > 1 || major.toInt() == 1 && minor.toInt() >= 5
     }
 
     private fun zandatsuPc(port: Port): Port {

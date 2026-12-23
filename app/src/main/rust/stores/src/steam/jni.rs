@@ -255,17 +255,7 @@ pub extern "system" fn Java_com_droiddeck_launcher_stores_steam_SteamNative_nati
                 release_claim(request.app_id);
                 result
             };
-            let logged = match &result {
-                Value::Object(map) if map.contains_key("files") => {
-                    let mut summary = map.clone();
-                    if let Some(count) = summary.remove("files").and_then(|v| v.as_array().map(|a| a.len())) {
-                        summary.insert("fileCount".to_string(), json!(count));
-                    }
-                    Value::Object(summary)
-                }
-                _ => result.clone(),
-            };
-            crate::steam::log(&format!("export app={} result={logged}", request.app_id));
+            crate::steam::log(&format!("export app={} result={result}", request.app_id));
             events.complete(&result);
         });
     if spawned.is_err() {

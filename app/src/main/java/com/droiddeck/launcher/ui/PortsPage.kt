@@ -147,7 +147,7 @@ internal enum class PortStatus { UPDATE, READY, INSTALLED, FILES_FOUND, OWNED }
 
 internal fun PortRow.status(): PortStatus? = when {
     installed != null && PortsState.update(port) != null -> PortStatus.UPDATE
-    installed != null && PortsState.deliveredAny(port.id, port.needs, PortsState.preferredApk(port)) -> PortStatus.READY
+    installed != null && PortsState.deliveredAny(port.id) -> PortStatus.READY
     installed != null -> PortStatus.INSTALLED
     local != null -> PortStatus.FILES_FOUND
     found.isNotEmpty() -> PortStatus.OWNED
@@ -669,9 +669,9 @@ private fun rememberFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortC
     }
     val portTarget = portFolder?.let { PortData.defaultTarget(p, need) }
     val portWritable = portTarget != null && PortData.canWrite(portTarget, ownerInstalled = ownerInstalled)
-    val zipFits = PortData.allowsZip(need, apk)
+    val zipFits = need == null || need.zipOk || (need.delivery == PortCatalog.Delivery.IN_APP_PICKER && !need.wholeFolder)
     // Picked again when the folder or whether it can be written changes (another build picked, its app installed).
-    var dest by remember(key, portTarget?.path, portWritable, zipImport, zipFits) {
+    var dest by remember(key, portTarget?.path, portWritable, zipImport) {
         mutableStateOf(when {
             zipImport && remote == null -> Dest.ZIP
             portTarget != null && portWritable -> Dest.PORT_FOLDER
@@ -770,13 +770,12 @@ private fun rememberFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortC
     val destPath = when (dest) { Dest.ZIP -> zipPath; else -> target?.path }
     // Files copied before DroidDeck kept a note of it, or by hand, count when the port's folder or the Download one has them.
     val recorded = PortsState.delivered[PortsState.deliveryKey(p.id, need)]
-        ?.takeIf { PortData.acceptsDelivery(it, need, apk) }
         // A copy into another build's private folder doesn't serve this one.
         ?.takeUnless { appFolder.containsMatchIn(it) && (portTarget == null || (it != portTarget.path && !it.startsWith(portTarget.path.trimEnd('/') + "/"))) }
     val unfinished = PortsState.partial
     var onDisk by remember(key, portTarget?.path, zipImport, recorded, unfinished) { mutableStateOf<String?>(null) }
     var openSa2Input by remember(key, zipImport, recorded, unfinished) { mutableStateOf<PortData.OpenSa2Input?>(null) }
-    LaunchedEffect(key, portTarget?.path, PortsView.resumes, recorded, zipImport, zipFits, running.takeIf { zipImport }, unfinished) {
+    LaunchedEffect(key, portTarget?.path, PortsView.resumes, recorded, zipImport, running.takeIf { zipImport }, unfinished) {
         val zip = File(staging.path + ".zip")
         val partial = { path: String -> PortPartial.isPartial(unfinished, path) }
         if (zipImport) {
@@ -788,12 +787,11 @@ private fun rememberFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortC
         } else {
             onDisk = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 runCatching {
-                    val dirPartial = if (need?.wholeFolder == true) { path: String -> PortPartial.isTreePartial(unfinished, path) } else partial
                     val delivered = recorded?.let(::File)?.takeIf {
-                        if (it.isDirectory) PortMatch.holdsGame(it, need, dirPartial) else need?.wholeFolder != true && !partial(it.path)
+                        if (it.isDirectory) PortMatch.holdsGame(it, need, partial) else !partial(it.path)
                     }
                     delivered?.path
-                        ?: listOfNotNull(portTarget, staging).firstOrNull { PortMatch.holdsGame(it, need, dirPartial) }?.path
+                        ?: listOfNotNull(portTarget, staging).firstOrNull { PortMatch.holdsGame(it, need, partial) }?.path
                         ?: zip.takeIf { !partial(it.path) && zipFits && zipHoldsGame(it, need) }?.path
                 }.getOrNull()
             }
