@@ -616,7 +616,9 @@ DOWNLOAD_PAUSE_UNDO_JS = r"""
   try { flag = localStorage.getItem("droiddeckDownloadsPaused"); } catch (e) {}
   const handler = window.__droiddeckDlPause || window.__droiddeckDlPauseRecovery;
   if (deferOwned && handler?.ours && flag) {
-    handler.stopped = true;
+    // Keep observing controller input and the live pause while Auto is undecided.
+    handler.stopped = false;
+    handler.last = Date.now();
     return "owned";
   }
   if (deferOwned && flag) return "deferred";
@@ -1742,9 +1744,8 @@ class Helper:
                     script = DOWNLOAD_PAUSE_UNDO_JS.replace("const deferOwned = false;", "const deferOwned = %s;" % json.dumps(defer_owned))
                     undo = self.page.evaluate(script)
                     if undo == "owned":
-                        # Auto must not tick a live owner until the compositor probe decides whether it should run.
-                        state = ("owned:deferred" if defer_owned else
-                                 self.page.evaluate(DOWNLOAD_PAUSE_OWNED_STATE_JS))
+                        # Keep the live owner observing controller input and Steam's pause state during Auto detection.
+                        state = self.page.evaluate(DOWNLOAD_PAUSE_OWNED_STATE_JS)
                         owned = state.startswith("owned:")
                         if owned:
                             state = state[len("owned:"):]
