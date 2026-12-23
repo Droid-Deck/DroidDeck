@@ -594,7 +594,7 @@ DOWNLOAD_PAUSE_UNDO_JS = r"""
   // While Auto is undecided, never infer that a persisted marker still owns Steam's current pause.
   if (deferOwned) return handler?.ours ? "owned" : "deferred";
   // A live owner can recover its own pause even if storage is unavailable or the marker was lost.
-  if (handler?.ours) return "owned";
+  if (handler?.ours) { handler.stopped = true; return "owned"; }
   if (!flag) return "";
   if (typeof SteamClient?.Downloads?.EnableAllDownloads !== "function") return "unavailable";
   if (handler && !handler.ours) {
