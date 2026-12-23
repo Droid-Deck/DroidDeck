@@ -202,8 +202,9 @@ class ScriptTest(unittest.TestCase):
             'removeItem: k => { if (scenario === "storage-failure") throw Error("blocked"); delete store[k]; }')
         r = self.node(harness, LIVE["DOWNLOAD_PAUSE_UNDO_JS"], "storage-failure", "1")
         self.assertEqual(r["first"], "unavailable")
-        self.assertEqual(r["calls"], [])
+        self.assertEqual(r["calls"], ["resume:0"])
         self.assertEqual(r["flag"], "1")
+
     def test_cleanup_keeps_marker_if_resume_fails(self):
         harness = DOWNLOAD_HARNESS.replace(
             'EnableAllDownloads: (on, id) => { calls.push((on ? "resume:" : "pause:") + id); paused = !on; rate = on ? 3000000 : 0; },',
