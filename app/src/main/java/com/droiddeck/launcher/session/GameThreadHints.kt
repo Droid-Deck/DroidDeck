@@ -188,7 +188,7 @@ object GameThreadHints {
             return busy
         }
 
-        private fun cpuTicks(file: KernelFile): Long? = parseCpuTicks(stat, file.read(stat))
+        private fun cpuTicks(file: KernelFile): Long? = parseCpuTicks(stat, file.read(stat)).also { if (it == null) file.close() }
 
         override fun close() {
             processStats.values.forEach { it.close() }

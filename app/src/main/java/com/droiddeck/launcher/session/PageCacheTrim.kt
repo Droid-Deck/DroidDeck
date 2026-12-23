@@ -169,7 +169,7 @@ internal object PageCacheTrim {
       } while (active.asBoolean && refresh.poll(1, TimeUnit.SECONDS) == null)
     }
 
-    fun start(localRoot: File,libraryRoot: () -> File?, alive: () -> Boolean) {
+    fun start(localRoot: File, libraryRoot: () -> File?, alive: () -> Boolean) {
         fun roots() = listOfNotNull(localRoot, libraryRoot()).filter(File::isDirectory)
         // A new service instance can start while the previous instance is still scanning.
         val id = synchronized(library) {
