@@ -1040,11 +1040,13 @@ static int npu_upscale(VkCommandBuffer cmd, const struct fx_settings *s, VkImage
                        int out_h, VkImageLayout *layout) {
     struct npu_sr_frame f;
     const int nw = *w * 2, nh = *h * 2;
+    const int cw = out_w > FX_MAX_DIM ? FX_MAX_DIM : out_w < 1 ? 1 : out_w;
+    const int ch = out_h > FX_MAX_DIM ? FX_MAX_DIM : out_h < 1 ? 1 : out_h;
     struct fx_settings after = *s;
     after.sharp_pct = 0;
     /* The passes behind a doubled picture are built first: one that fails frees g_npu. */
-    if ((out_w <= *w && out_h <= *h) || g_fx_fmt != FX_FORMAT || g_scene_fmt != FX_FORMAT || g_scene_is_pq ||
-        objects_ensure() != 0 || pipelines_ensure(out_w > nw || out_h > nh ? 4 : 0, &after) != 0 ||
+    if ((cw <= *w && ch <= *h) || g_fx_fmt != FX_FORMAT || g_scene_fmt != FX_FORMAT || g_scene_is_pq ||
+        objects_ensure() != 0 || pipelines_ensure(cw > nw || ch > nh ? 4 : 0, &after) != 0 ||
         !npu_sr_ready(g_dev, &g_mp, *w, *h, &f))
         return vkp_completion_unknown() ? -1 : 0;
     if (g_npu.w != nw || g_npu.h != nh) npu_target_destroy();
