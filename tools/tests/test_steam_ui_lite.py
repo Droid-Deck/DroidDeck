@@ -209,10 +209,7 @@ class ScriptTest(unittest.TestCase):
         harness = DOWNLOAD_HARNESS.replace(
             'removeItem: k => { delete store[k]; }',
             'removeItem: k => { if (scenario === "retry-marker" && calls.filter(c => c === "resume:0").length && !store.retryDone) { store.retryDone = "1"; throw Error("blocked"); } delete store[k]; }')
-        with tempfile.TemporaryDirectory() as tmp:
-            script = Path(tmp, "undo.js")
-            script.write_text(LIVE["DOWNLOAD_PAUSE_UNDO_JS"])
-            retry = """if (scenario === "retry-marker") {
+        retry = """if (scenario === "retry-marker") {
   const first = eval(require("fs").readFileSync(script, "utf8"));
   const second = eval(require("fs").readFileSync(script, "utf8"));
   console.log(JSON.stringify({ first, second, calls, flag: store.droiddeckDownloadsPaused ?? null }));
