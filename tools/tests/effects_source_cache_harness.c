@@ -25,6 +25,8 @@ int vkp_submit_recorded(VkCommandBuffer cmd) {
     npu_step('S');
     return npu_submit;
 }
+static int can_split = 1;
+int vkp_can_split_frame(void) { return can_split; }
 #include "effects_chain.c"
 
 int npu_sr_ready(VkDevice dev, const VkPhysicalDeviceMemoryProperties *mp, int w, int h, struct npu_sr_frame *frame) {
@@ -256,6 +258,11 @@ static void check_npu(void) {
     assert(!strcmp(npu_steps, "ISX") && g_scene.img == input);
     npu_ok = 1;
 
+    /* A device that cannot send half a frame gets FSR, not a lost frame. */
+    can_split = 0;
+    assert(npu_frame(1920, 1080, &w, &h) == g_t[0].img && !npu_steps[0] && !npu_asked && g_scene.img == input);
+    can_split = 1;
+
     /* The frame cannot be finished once its first half is lost. */
     npu_submit = -1;
     assert(npu_frame(1920, 1080, &w, &h) == VK_NULL_HANDLE);
@@ -274,6 +281,9 @@ static void check_npu(void) {
     vkp_effects_set_scaling(4);
     vkp_effects_begin_frame();
     assert(!g_npu.img && npu_releases == 1);
+    /* The shared memory can be there without the picture, whose allocation may have failed. */
+    vkp_effects_begin_frame();
+    assert(npu_releases == 2);
     target_events = target_forgot_at = 0;
 
     /* A pass that cannot be built ends the chain, and with it the NPU's picture: nothing may be recorded to it before. */

@@ -46,6 +46,23 @@ struct vkp_image *test_image(uintptr_t image, int dmabuf) {
     return img;
 }
 
+static struct vkp_draw shm_draw;
+void shm_split_begin(void) {
+    const VkCommandBufferBeginInfo bi = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    shm_draw = (struct vkp_draw){.img = test_image(7, 0)};
+    shm_draw.img->blit_dst = 0;
+    g_vk.ResetCommandBuffer(g_cmds[0], 0);
+    g_vk.BeginCommandBuffer(g_cmds[0], &bi);
+    g_effects_draws = &shm_draw;
+    g_effects_draw_count = 1;
+}
+int shm_split_send(int *in_general) {
+    const int r = vkp_submit_recorded(g_cmds[0]);
+    *in_general = shm_draw.img->in_general;
+    g_effects_draw_count = 0;
+    return r;
+}
+
 void test_game_size(struct vkp_image *game, int size) { game->w = game->h = g_scene.w = g_scene.h = size; }
 void test_game_rect(struct vkp_image *game, int w, int h) { game->w = g_scene.w = w; game->h = g_scene.h = h; }
 void present_set_surface_rot(int deg) {
@@ -1280,6 +1297,23 @@ static void split_frame(int how) {
     }
 }
 
+void shm_split_begin(void);
+int shm_split_send(int *in_general);
+/* A shared-memory image has its new layout once the first half ran, whatever becomes of the second. */
+static void split_shm(void) {
+    int in_general;
+    shm_split_begin();
+    fail_submit = 1;
+    assert(shm_split_send(&in_general) == -1 && !in_general);
+    fail_submit = 0;
+    shm_split_begin();
+    fail_begin = 1;
+    assert(shm_split_send(&in_general) == -1 && in_general);
+    fail_begin = 0;
+    shm_split_begin();
+    assert(shm_split_send(&in_general) == 0 && in_general);
+}
+
 /* The effects' own wait at the start of a frame fails: nothing more is recorded or submitted. */
 static void begin_frame_quarantine(int queued) {
     frame();
@@ -1530,6 +1564,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "no-engine")) no_engine();
     else if (!strncmp(name, "refused-", 8)) refused(name + 8);
     else if (!strcmp(name, "scene-quarantine")) scene_quarantine();
+    else if (!strcmp(name, "split-shm")) split_shm();
     else if (!strncmp(name, "split-", 6)) split_frame(name[6] - '0');
     else if (!strcmp(name, "begin-frame-quarantine")) begin_frame_quarantine(0);
     else if (!strcmp(name, "queued-begin-frame-quarantine")) begin_frame_quarantine(1);

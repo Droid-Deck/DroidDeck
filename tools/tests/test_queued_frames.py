@@ -154,6 +154,7 @@ class QueuedFramesTest(unittest.TestCase):
         for how in (1, 2, 3, 4):
             with self.subTest(how=how):
                 self.check(f'split-{how}')
+        self.check('split-shm')
 
     def test_invalid_queued_recording_is_not_submitted(self):
         self.check('recording-refused')

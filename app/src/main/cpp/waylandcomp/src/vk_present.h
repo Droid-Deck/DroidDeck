@@ -86,6 +86,7 @@ int vkp_completion_unknown(void);
 /* Sends what cmd has recorded, waits for the GPU to finish it, and goes on recording into the same cmd, whose dynamic
  * state is gone. 0 = done; otherwise the frame cannot be finished. */
 int vkp_submit_recorded(VkCommandBuffer cmd);
+int vkp_can_split_frame(void);
 /* The driver can take AHardwareBuffer memory. */
 int vkp_ahb_memory(void);
 int vkp_device_unusable(void);

@@ -504,7 +504,7 @@ static void npu_target_destroy(void) {
 
 void vkp_effects_begin_frame(void) {
     vkp_effects_sync();
-    if (g_cur.scaling == SCALING_NPU || !g_npu.img) return;
+    if (g_cur.scaling == SCALING_NPU) return;
     npu_target_destroy();
     npu_sr_release(g_dev);
 }
@@ -1045,7 +1045,7 @@ static int npu_upscale(VkCommandBuffer cmd, const struct fx_settings *s, VkImage
     const int beyond = (out_w > nw && nw < FX_MAX_DIM) || (out_h > nh && nh < FX_MAX_DIM);
     /* The passes behind a doubled picture are built first: one that fails frees g_npu. */
     if ((out_w <= *w && out_h <= *h) || g_fx_fmt != FX_FORMAT || g_scene_fmt != FX_FORMAT || g_scene_is_pq ||
-        objects_ensure() != 0 || pipelines_ensure(beyond ? 4 : 0, &after) != 0 ||
+        !vkp_can_split_frame() || objects_ensure() != 0 || pipelines_ensure(beyond ? 4 : 0, &after) != 0 ||
         !npu_sr_ready(g_dev, &g_mp, *w, *h, &f))
         return vkp_completion_unknown() ? -1 : 0;
     if (g_npu.w != nw || g_npu.h != nh) npu_target_destroy();

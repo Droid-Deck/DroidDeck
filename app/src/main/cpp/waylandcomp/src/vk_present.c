@@ -1096,7 +1096,7 @@ static int dev_init_once(void) {
     g_vk.AllocateCommandBuffers(g_dev, &cai, g_cmds);
     VkFenceCreateInfo fci = {.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
     g_vk.CreateFence(g_dev, &fci, NULL, &g_fence);
-    g_vk.CreateFence(g_dev, &fci, NULL, &g_split_fence);
+    if (g_vk.CreateFence(g_dev, &fci, NULL, &g_split_fence) != VK_SUCCESS) g_split_fence = VK_NULL_HANDLE;
 
     vkp_effects_bind_device(g_dev, g_pd, &g_memprops);
     vkp_cardboard_bind_device(g_dev, &g_memprops);
@@ -2555,6 +2555,16 @@ static int find_opaque_cover(const struct vkp_draw *draws, int n, int scene_w, i
     return 1;
 }
 
+/* The transition of a frame's shared-memory images has run on the GPU. */
+static void shm_draws_in_general(const struct vkp_draw *draws, int count) {
+    for (int i = 0; i < count; i++) {
+        struct vkp_image *im = draws[i].img;
+        if (im && !im->blit_dst && !foreign_image(im)) im->in_general = 1;
+    }
+}
+
+int vkp_can_split_frame(void) { return g_split_fence != VK_NULL_HANDLE; }
+
 /* The client images of the frame whose effects are being recorded. */
 static const struct vkp_draw *g_effects_draws;
 static int g_effects_draw_count;
@@ -2573,6 +2583,7 @@ int vkp_submit_recorded(VkCommandBuffer cmd) {
         if (r == VK_ERROR_DEVICE_LOST) device_lost("split frame");
         return -1;
     }
+    shm_draws_in_general(g_effects_draws, g_effects_draw_count);
     g_vk.ResetCommandBuffer(cmd, 0);
     if (g_vk.BeginCommandBuffer(cmd, &bi) != VK_SUCCESS) return -1;
     acquire_external_client_draws(cmd, g_effects_draws, g_effects_draw_count);
@@ -3434,12 +3445,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
             else if (g_dev_state != -2) destroy_swapchain();
             return -1;
         }
-        if (k == 0 && pending_layouts) {
-            for (int i = 0; i < n; i++) {
-                struct vkp_image *im = draws[i].img;
-                if (im && !im->blit_dst && !foreign_image(im)) im->in_general = 1;
-            }
-        }
+        if (k == 0 && pending_layouts) shm_draws_in_general(draws, n);
         fence_submitted = last;
         if (k == 0 && history_staged) {
             vkp_framegen_timing_submitted();
