@@ -118,11 +118,37 @@ object ComponentsManager {
 
     private fun loadState(context: Context): JSONObject {
         recoverState(context)
-        return runCatching { JSONObject(stateFile(context).readText()) }.getOrElse { JSONObject() }.apply {
+        val state = runCatching { JSONObject(stateFile(context).readText()) }.getOrElse { JSONObject() }.apply {
             if (!has("active")) put("active", JSONObject())
             if (!has("queued")) put("queued", JSONObject())
             if (!has("profiles")) put("profiles", JSONObject())
         }
+        var migrated = false
+        val queued = state.optJSONObject("queued") ?: return state
+        for (pid in queued.keys()) {
+            val comps = queued.optJSONObject(pid) ?: continue
+            for (comp in comps.keys()) {
+                val entry = comps.optJSONObject(comp) ?: continue
+                val kind = entry.optString("kind")
+                val guardedTrial = kind == "package" && entry.optBoolean("trial")
+                val guardedRollback = entry.optBoolean("rollback") ||
+                    entry.has("rollbackExpectedFile") || entry.has("rollbackExpectedSelectionGeneration")
+                val guardedOriginal = kind == "original" && guardedRollback
+                if (!guardedTrial && !guardedRollback) continue
+                val target = if (kind == "original") ComponentUpdates.ORIGINAL else entry.optString("file")
+                entry.put("kind", when {
+                    guardedOriginal -> "guardedOriginal"
+                    guardedTrial -> "guardedTrial"
+                    else -> "guardedPackage"
+                }).put("file", ".droiddeck-guarded").put("targetFile", target)
+                if (guardedRollback) entry.put("guardedRequiresAuto", entry.optBoolean("auto"))
+                entry.remove("rollback")
+                entry.remove("trial")
+                migrated = true
+            }
+        }
+        if (migrated) writeStateFile(stateFile(context), state.toString(2))
+        return state
     }
 
     private fun writeStateFile(file: File, text: String) {
