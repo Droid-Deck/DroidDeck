@@ -1623,14 +1623,27 @@ object ComponentsManager {
     }
 
     fun carryOver(context: Context, fromDir: String, toDir: String) {
+        val sourceId = safeName(fromDir)
         if (!SessionState.running) {
-            runCatching { applyQueued(context) }.onFailure { Log.w(TAG, "settle queued components before Proton handoff", it) }
-            runCatching { ComponentUpdater.ensure(context, true) }.onFailure { Log.w(TAG, "settle component restores before Proton handoff", it) }
+            val queuedRollback = synchronized(lock) {
+                val sourceQueued = loadState(context).optJSONObject("queued")?.optJSONObject(sourceId)
+                sourceQueued?.keys()?.asSequence()?.any { comp ->
+                    comp in setOf("dxvk", "vkd3d") && sourceQueued.optJSONObject(comp)?.let { entry ->
+                        entry.optBoolean("rollback") || entry.optString("kind") in setOf("guardedOriginal", "guardedPackage") &&
+                            (entry.has("rollbackExpectedFile") || entry.optBoolean("guardedRequiresAuto"))
+                    } == true
+                } == true
+            }
+            if (queuedRollback) {
+                runCatching { applyQueued(context) }.onFailure { Log.w(TAG, "settle queued components before Proton handoff", it) }
+            }
+            if (ComponentUpdater.hasPendingRestoreForProton(context, sourceId)) {
+                runCatching { ComponentUpdater.ensure(context, true) }.onFailure { Log.w(TAG, "settle component restores before Proton handoff", it) }
+            }
         }
         synchronized(lock) {
             val target = protons(context).firstOrNull { it.id == safeName(toDir) } ?: return
             val state = loadState(context)
-            val sourceId = safeName(fromDir)
             val sourceQueued = state.optJSONObject("queued")?.optJSONObject(sourceId)
             val pendingPackageRollback = sourceQueued?.keys()?.asSequence()?.any { comp ->
                 comp in setOf("dxvk", "vkd3d") && sourceQueued.optJSONObject(comp)?.let { entry ->
