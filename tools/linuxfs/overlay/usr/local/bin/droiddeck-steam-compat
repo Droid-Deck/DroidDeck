@@ -563,7 +563,12 @@ DOWNLOAD_PAUSE_JS = r"""
     SteamClient.Downloads.EnableAllDownloads(on, "0");
     self.ours = !on;
     self.sawPaused = false;
-    try { on ? localStorage.removeItem(KEY) : localStorage.setItem(KEY, "1"); } catch (e) {}
+    if (on) {
+      try { localStorage.removeItem(KEY); delete window.__droiddeckDlPauseMarkerUnsafe; }
+      catch (e) { window.__droiddeckDlPauseMarkerUnsafe = true; }
+    } else {
+      try { localStorage.setItem(KEY, "1"); delete window.__droiddeckDlPauseMarkerUnsafe; } catch (e) {}
+    }
   };
   const watch = () => {
     const o = overview();
@@ -1736,7 +1741,9 @@ class Helper:
                     script = DOWNLOAD_PAUSE_UNDO_JS.replace("const deferOwned = false;", "const deferOwned = %s;" % json.dumps(defer_owned))
                     undo = self.page.evaluate(script)
                     if undo == "owned":
-                        state = self.page.evaluate(DOWNLOAD_PAUSE_OWNED_STATE_JS)
+                        # Auto must not tick a live owner until the compositor probe decides whether it should run.
+                        state = ("owned:deferred" if defer_owned else
+                                 self.page.evaluate(DOWNLOAD_PAUSE_OWNED_STATE_JS))
                         owned = state.startswith("owned:")
                         if owned:
                             state = state[len("owned:"):]
