@@ -12,7 +12,7 @@
 #include <unistd.h>
 
 #define GUEST_DNS_PORT 53
-#define GUEST_DNS_SOCKETS 64
+#define GUEST_DNS_SOCKETS 1024
 
 union guest_dns_address {
 	struct sockaddr any;
