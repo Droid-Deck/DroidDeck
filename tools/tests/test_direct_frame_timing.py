@@ -1,10 +1,12 @@
 """Which game frames ask SurfaceFlinger for a time: sc_layer.c's own apply_present_time."""
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_vk_pending_completion import function
 
 ROOT = Path(__file__).resolve().parents[2]
