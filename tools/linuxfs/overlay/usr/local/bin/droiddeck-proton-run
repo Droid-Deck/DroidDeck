@@ -28,8 +28,33 @@ STEAM_APP_LIMIT = 2 ** 31
 _compat = None
 
 
+_said = ""
+
+
 def say(message):
+    global _said
+    _said = message
     print("droiddeck-proton-run: %s" % message, file=sys.stderr, flush=True)
+
+
+def reported(run, argv):
+    """run(argv). Whoever starts this runner with a pipe in DD_RUNNER_STATUS_FD reads there why the program did not
+    start; the pipe closes empty when it did."""
+    status = os.environ.pop("DD_RUNNER_STATUS_FD", "")
+    if not status.isdigit():
+        return run(argv)
+    status = int(status)
+    try:
+        os.set_inheritable(status, False)
+    except OSError:
+        return run(argv)
+    code = run(argv)
+    if code:
+        try:
+            os.write(status, (_said or "status %d" % code).encode("utf-8", "replace")[:1024])
+        except OSError:
+            pass
+    return code
 
 
 def compat():
@@ -692,4 +717,4 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(reported(main, sys.argv[1:]))

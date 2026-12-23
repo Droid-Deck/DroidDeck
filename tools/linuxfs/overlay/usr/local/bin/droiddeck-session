@@ -2446,11 +2446,12 @@ case $mode in
                 ;;
             esac
           fi
-          if [ -f "$DD_LAUNCH_DIR/trainers-game" ]; then
+          # Taken before it is read: a newer request may replace the file at any time.
+          if [ -f "$DD_LAUNCH_DIR/trainers-game" ] && mv -f "$DD_LAUNCH_DIR/trainers-game" "$DD_LAUNCH_DIR/trainers-taken" 2>/dev/null; then
             trainer_game='' trainer_list=''
-            { IFS= read -r trainer_game; IFS= read -r trainer_list; } < "$DD_LAUNCH_DIR/trainers-game" || true
+            { IFS= read -r trainer_game; IFS= read -r trainer_list; } < "$DD_LAUNCH_DIR/trainers-taken" || true
             trainer_list="$DD_LAUNCH_DIR/${trainer_list##*/}"
-            rm -f "$DD_LAUNCH_DIR/trainers-game"
+            rm -f "$DD_LAUNCH_DIR/trainers-taken"
             if [ -n "$trainer_game" ] && [ -f "$trainer_list" ]; then
               echo "== trainer: requested for $trainer_game in the running client"
               local trainers_list="${DD_TRAINERS:-}" trainers_target="${DD_TRAINER_GAME:-}"

@@ -1225,7 +1225,7 @@ class SwitchWindowTest(unittest.TestCase):
 
     def setUp(self):
         test = self
-        self.writes = []
+        self.writes, self.broken = [], set()
         self.snap = {"baselayerAppIds": [7, 769], "baselayerWindow": None,
                      "displays": {":0": [shown_window(1, 769)], ":1": [shown_window(20), shown_window(30)]}}
 
@@ -1236,6 +1236,8 @@ class SwitchWindowTest(unittest.TestCase):
                 self.display = display
 
             def cardinals(self, window, name, values):
+                if self.display in test.broken:
+                    raise OSError("X connection closed")
                 test.writes.append((self.display, window, name, values))
                 if (self.display, window) == (":0", "root"):
                     test.snap["baselayerWindow"] = values[0]
@@ -1313,6 +1315,35 @@ class SwitchWindowTest(unittest.TestCase):
         self.pin.follow(self.snap)
         self.assertEqual((self.writes, self.pin.window), ([], 20))
 
+    def test_a_dialog_that_was_hidden_ends_it(self):
+        self.snap["displays"][":1"].append(shown_window(40, map="unmapped"))
+        self.switch()
+        self.pin.follow(self.snap)
+        self.assertEqual(self.pin.window, 20)
+        self.snap["displays"][":1"][-1]["map"] = "viewable"
+        self.pin.follow(self.snap)
+        self.assertEqual((self.writes, self.pin.window), (self.steered(0), None))
+
+    def test_a_display_that_does_not_answer_leaves_nothing_behind(self):
+        self.broken.add(":1")
+        with self.assertRaises(OSError):
+            self.switch()
+        self.assertEqual(self.writes[-1], self.steered(0)[0])
+        self.broken.clear()
+        self.snap["displays"][":1"].pop(0)
+        self.pin.follow(self.snap)
+        self.assertEqual((self.writes[-2:], self.pin.window), (self.steered(0), None))
+
+    def test_the_end_is_tried_again(self):
+        self.switch()
+        self.snap["displays"][":1"].append(shown_window(40))
+        self.broken.add(":0")
+        with self.assertRaises(OSError):
+            self.pin.follow(self.snap)
+        self.broken.clear()
+        self.pin.follow(self.snap)
+        self.assertEqual((self.writes, self.pin.window), (self.steered(0), None))
+
     def test_steams_own_choice_of_a_window_is_left_alone(self):
         self.switch()
         self.snap["baselayerWindow"] = 30
@@ -1370,6 +1401,23 @@ class RunProgramTest(unittest.TestCase):
             with self.assertRaises(agent.AgentError):
                 agent.run_launch({"command": "/does/not/exist.exe"})
             started.assert_not_called()
+
+    def test_the_runner_says_why_a_program_did_not_start(self):
+        with tempfile.TemporaryDirectory() as folder:
+            program, runner = Path(folder) / "a.exe", Path(folder) / "runner"
+            program.write_text("")
+            started = agent.subprocess.Popen
+            for script, reason in (('printf "no Proton" >&$DD_RUNNER_STATUS_FD; exit 69', "no Proton"),
+                                   ('eval "exec $DD_RUNNER_STATUS_FD>&-"; exit 3', None)):
+                runner.write_text("#!/bin/bash\n" + script)
+                runner.chmod(0o755)
+                with patch.object(agent.os, "access", return_value=True), patch.dict(os.environ, {"DD_LAUNCH_DIR": folder}), \
+                     patch.object(agent.subprocess, "Popen", side_effect=lambda argv, **more: started([str(runner)] + argv[1:], **more)):
+                    if reason:
+                        with self.assertRaisesRegex(agent.AgentError, reason):
+                            agent.run_launch({"command": str(program)})
+                    else:
+                        self.assertIn("pid", agent.run_launch({"command": str(program)}))
 
     def test_the_library_the_game_is_installed_in_comes_first(self):
         with tempfile.TemporaryDirectory() as steam, tempfile.TemporaryDirectory() as library:

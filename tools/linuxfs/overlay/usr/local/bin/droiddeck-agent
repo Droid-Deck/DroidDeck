@@ -437,6 +437,10 @@ class WindowPin:
         return win.get("map") == "viewable" and not win.get("overrideRedirect") and not win.get("inputOnly") \
             and not win.get("overlay") and not win.get("externalOverlay") and min(win["geometry"][2:]) >= 32
 
+    @staticmethod
+    def viewable(shown):
+        return {(d, w["window"]) for d, wins in shown.items() for w in wins if w.get("map") == "viewable"}
+
     def take(self, window, display):
         with self.lock:
             self.end()
@@ -446,24 +450,29 @@ class WindowPin:
             if not any(w["window"] == window for w in shown.get(display, ())):
                 raise AgentError("NOT_FOUND", "the window is gone")
             self.window, self.display = window, display
-            self.known = {(d, w["window"]) for d, wins in shown.items() for w in wins}
+            self.known = self.viewable(shown)
             order = snap.get("baselayerAppIds")
             self.front = order[0] if order else None
             self.taken = {}
             self.written = None
-            if self.front is not None:
-                self.steer(window)
-            else:
-                # Without Steam gamescope knows a window without an app by its own number.
-                self.taken = {w["window"]: w.get("appId") or w["window"] for w in shown[display]
-                              if w["window"] != window and self.ordinary(w)}
-                self.tag({other: 0 for other in self.taken})
-            x = X(display)
+            self.over = False
             try:
-                x.bring_forward(window)
-                x.attributes(window)
-            finally:
-                x.close()
+                if self.front is not None:
+                    self.steer(window)
+                else:
+                    # Without Steam gamescope knows a window without an app by its own number.
+                    self.taken = {w["window"]: w.get("appId") or w["window"] for w in shown[display]
+                                  if w["window"] != window and self.ordinary(w)}
+                    self.tag({other: 0 for other in self.taken})
+                x = X(display)
+                try:
+                    x.bring_forward(window)
+                    x.attributes(window)
+                finally:
+                    x.close()
+            except OSError:
+                self.end()
+                raise
 
     def steer(self, window):
         # The first display's decides what is shown, the window's own where its input goes.
@@ -490,10 +499,10 @@ class WindowPin:
     def end(self, present=None):
         if self.window is None:
             return
-        self.window = None
-        if self.written:
+        if self.front is not None:
             self.steer(0)
         self.tag({window: app for window, app in self.taken.items() if present is None or window in present})
+        self.window = None  # last: a display that did not answer is tried again with the next state
 
     def follow(self, snap):
         """Called with every new state of the session's windows."""
@@ -502,8 +511,10 @@ class WindowPin:
                 return
             shown = snap.get("displays", {})
             here = {w["window"]: w for w in shown.get(self.display, ())}
-            opened = any((d, w["window"]) not in self.known and self.ordinary(w) for d, wins in shown.items() for w in wins)
-            if opened or here.get(self.window, {}).get("map") != "viewable":
+            before, self.known = self.known, self.viewable(shown)
+            opened = any((d, w["window"]) not in before and self.ordinary(w) for d, wins in shown.items() for w in wins)
+            self.over = self.over or opened or here.get(self.window, {}).get("map") != "viewable"
+            if self.over:
                 self.end(here)
                 return
             if self.front is None:
@@ -1502,6 +1513,7 @@ def run_launch(req):
     if start is not None and (not isinstance(start, str) or not os.path.isabs(start)):
         raise AgentError("INVALID_REQUEST", "dir must be an absolute path")
     words = resolve_exe(words, start, app)
+    runner = None
     if words[0].lower().endswith((".exe", ".msi", ".bat", ".cmd")):
         runner = "/usr/local/bin/droiddeck-proton-run"
         if not os.access(runner, os.X_OK):
@@ -1517,13 +1529,26 @@ def run_launch(req):
     else:
         argv = words
     log_path = os.path.join(os.environ.get("DD_LAUNCH_DIR") or "/tmp", "launch.log")
+    # The runner says here why it could not start the program (droiddeck-proton-run, reported).
+    status, told = os.pipe()
     try:
         with open(log_path, "ab") as log_file:
             os.fchmod(log_file.fileno(), 0o600)
             proc = subprocess.Popen(argv, cwd=start or None, stdin=subprocess.DEVNULL,
-                                    stdout=log_file, stderr=subprocess.STDOUT, start_new_session=True)
+                                    stdout=log_file, stderr=subprocess.STDOUT, start_new_session=True,
+                                    pass_fds=(told,) if runner else (),
+                                    env={**os.environ, "DD_RUNNER_STATUS_FD": str(told)} if runner else None)
     except OSError as error:
+        os.close(status)
         raise AgentError("EXEC_FAILED", "%s: %s" % (argv[0], error))
+    finally:
+        os.close(told)
+    try:
+        reason = os.read(status, 1024) if select.select([status], [], [], 10)[0] else b""
+    finally:
+        os.close(status)
+    if reason:
+        raise AgentError("EXEC_FAILED", reason.decode("utf-8", "replace"))
     log("launch %s (pid %d)" % (argv[0], proc.pid))
     return {"pid": proc.pid, "program": argv[0]}
 
