@@ -115,8 +115,8 @@ Other flavours such as gplasync and packages selected on an installed Proton or 
 profile are never removed. Steam's process log tells it how long each game ran. A game that ran
 for at least a minute on the previous build and then exits within 30 seconds twice
 on the new one rolls back every component line that changed since that boot, and
-each failed build is skipped until a newer one is published. Games with their own component override are
-not counted. DXVK stays on Manual while the Vulkan bridge or the PowerVR runtime chooses DXVK.
+each failed build is skipped until a newer one is published or the user leaves Auto and chooses it again.
+Games with their own component override are not counted. DXVK stays on Manual while the Vulkan bridge or the PowerVR runtime chooses DXVK.
 On an Adreno 6xx, DXVK Auto keeps every DroidDeck-Proton build on DXVK-gplasync 2.7.1 instead of
 following the nightlies (see below). Manual keeps the existing download, import and restore lists.
 
