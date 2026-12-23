@@ -19,6 +19,7 @@ object SessionLogShare {
     data class Details(val sizeBytes: Long, val modifiedAt: Long)
 
     private val main = Handler(Looper.getMainLooper())
+    private val benchmarkExportLifetimeMs = 24L * 60L * 60L * 1000L
 
     var progress by mutableStateOf<Float?>(null)
         private set
@@ -52,9 +53,10 @@ object SessionLogShare {
     }
 
     private fun performanceCsvLocked(context: Context): File? {
+        if (!SessionPrefs.performanceBenchmarkLogs(context)) return null
         SessionPerformanceLog.recoverInterrupted(context)
         fun validCandidate(csv: File): File? {
-            if (!csv.isFile) return null
+            if (!csv.isFile || !SessionPerformanceLog.isEligibleForSharing(csv)) return null
             return try {
                 when (SessionPerformanceLog.validateForSharing(csv)) {
                     true -> csv
@@ -73,7 +75,11 @@ object SessionLogShare {
         val standaloneCsvs = standaloneDir.listFiles { file -> file.isFile && file.extension == "csv" }
             ?.mapNotNull(::validCandidate).orEmpty()
         val source = (sessionCsvs + standaloneCsvs).maxByOrNull { it.lastModified() } ?: return null
-        val directory = exportDir(context).apply { mkdirs() }
+        val directory = benchmarkExportDir(context).apply {
+            mkdirs()
+            val cutoff = System.currentTimeMillis() - benchmarkExportLifetimeMs
+            listFiles()?.filter { it.isFile && it.lastModified() < cutoff }?.forEach { it.delete() }
+        }
         val snapshot = File(directory, "performance-benchmark-${System.currentTimeMillis()}-${UUID.randomUUID()}.csv")
         source.copyTo(snapshot, overwrite = false)
         snapshot
@@ -143,6 +149,8 @@ object SessionLogShare {
     internal fun shareDir(context: Context): File = File(context.cacheDir, "share")
 
     internal fun exportDir(context: Context): File = File(context.cacheDir, "diagnostic-exports")
+
+    internal fun benchmarkExportDir(context: Context): File = File(context.cacheDir, "benchmark-exports")
 
     fun clear(context: Context) {
         shareDir(context).deleteRecursively()

@@ -58,12 +58,34 @@ object SessionPerformanceLog {
     private var hudMetrics: com.droiddeck.launcher.hud.HudMetrics? = null
     private var frameFeed: GameFrameFeed? = null
     private var suppressPreserveOnStop = false
+    @Volatile private var disableRequested = false
+
+    internal data class ClearToken(val generation: Long, val output: File?)
+
+    internal fun requestDisable() { disableRequested = true }
+    internal fun cancelDisableRequest() { disableRequested = false }
+    internal fun clearToken(): ClearToken = synchronized(lock) { ClearToken(generation, output) }
+
+    private fun optOutMarker(file: File) = File(file.parentFile, file.name + ".opted-out")
+
+    private fun discardOptedOut(file: File) {
+        if (file.delete() || !file.exists()) optOutMarker(file).delete()
+        else runCatching { optOutMarker(file).writeText("") }
+            .onFailure { Log.w(TAG, "could not mark opted-out benchmark ineligible", it) }
+    }
+
+    internal fun isEligibleForSharing(file: File): Boolean = !optOutMarker(file).exists()
 
     fun start(context: Context, directory: File) {
         synchronized(lock) {
             stopLocked()
+            if (!SessionPrefs.performanceBenchmarkLogs(context)) {
+                disableRequested = true
+                suppressPreserveOnStop = true
+                return
+            }
+            disableRequested = false
             suppressPreserveOnStop = false
-            if (!SessionPrefs.performanceBenchmarkLogs(context)) return
             recoverInterruptedLocked(context)
             val runGeneration = generation
             val file = if (SessionPaths.currentSessionLogsRetained(context)) {
@@ -73,6 +95,7 @@ object SessionPerformanceLog {
                     ".${directory.name}-${java.util.UUID.randomUUID()}.recording")
             }
             runCatching {
+                optOutMarker(file).delete()
                 intervalMs = SessionPrefs.performanceBenchmarkIntervalSeconds(context) * 1_000L
                 file.writeText(
                     "elapsed_ms,interval_seconds,fps_current,fps_average,frametime_ms,frametime_min_ms,frametime_max_ms,frametime_stddev_ms,frametime_p50_ms,frametime_p95_ms,frametime_p99_ms,frame_samples_graph,frames_presented_interval,frames_over_33ms_graph,frames_over_50ms_graph,fps_1_percent_low,fps_0_1_percent_low,slow_frames_last_1s,host_cpu_percent,game_process_cpu_percent,cpu_per_core_percent,cpu_governors,cpu_freq_min_mhz,cpu_freq_max_mhz,cpu_throttle_events_interval,gpu_load_percent,gpu_busy_percent,cpu_clock_mhz,gpu_clock_mhz,cpu_temperature_c,gpu_temperature_c,launcher_cpu_ms_total,game_process_rss_mb,game_process_pss_mb,zram_used_mb,memory_pressure_some_avg10,available_memory_mb,total_memory_mb,used_ram_mb,used_vram_mb,swap_used_mb,battery_percent,battery_temperature_c,battery_power_mw,power_source,thermal_status,display_width,display_height,display_refresh_hz,game_engine,game_output_width,game_output_height,game_refresh_hz,steam_focused,framegen_active,framegen_engine,framegen_mode,framegen_source_fps,framegen_output_fps,framegen_generated_log_delta,framegen_generated_total,framegen_output_source_ratio\n"
@@ -118,7 +141,8 @@ object SessionPerformanceLog {
     fun stop(context: Context? = null, preserveCsvOnly: Boolean = false) {
         synchronized(lock) {
             val file = output
-            if (preserveCsvOnly && !suppressPreserveOnStop && context != null && file?.isFile == true) {
+            val optedOut = disableRequested || (context != null && !SessionPrefs.performanceBenchmarkLogs(context))
+            if (preserveCsvOnly && !optedOut && !suppressPreserveOnStop && context != null && file?.isFile == true) {
                 runCatching {
                     val directory = File(SessionFiles.logDirectory(context), BENCHMARKS_DIR).apply { mkdirs() }
                     val base = if (file.parentFile?.name == BENCHMARKS_DIR) {
@@ -151,6 +175,8 @@ object SessionPerformanceLog {
                         Log.e(TAG, "could not retain session after benchmark publication failure")
                     }
                 }
+            } else if (optedOut && file?.isFile == true) {
+                discardOptedOut(file)
             }
             stopLocked()
         }
@@ -160,10 +186,11 @@ object SessionPerformanceLog {
     fun recoverInterrupted(context: Context) = synchronized(lock) { recoverInterruptedLocked(context) }
 
     private fun recoverInterruptedLocked(context: Context) {
+        if (!SessionPrefs.performanceBenchmarkLogs(context)) return
         val directory = File(SessionFiles.logDirectory(context), BENCHMARKS_DIR)
         val recordings = directory.listFiles { file -> file.isFile && file.name.startsWith(".") && file.name.endsWith(".recording") }.orEmpty()
         recordings.forEach { source ->
-            if (source == output) return@forEach
+            if (source == output || !isEligibleForSharing(source)) return@forEach
             runCatching {
                 val recordingModified = source.lastModified()
                 if (!validateAndRepairCsv(source)) {
@@ -198,26 +225,35 @@ object SessionPerformanceLog {
             ?.sortedByDescending { it.lastModified() }?.drop(SessionPaths.KEEP_SESSIONS)?.forEach { it.delete() }
     }
     /** Immediately stops an active recording and discards its unshared session CSV. */
-    fun disable(context: Context) = synchronized(lock) {
-        suppressPreserveOnStop = true
-        val file = output
-        stopLocked()
-        runCatching { file?.delete() }.onFailure { Log.w(TAG, "could not discard opted-out benchmark CSV", it) }
+    fun disable(context: Context) {
+        requestDisable()
+        synchronized(lock) {
+            suppressPreserveOnStop = true
+            val file = output
+            if (file?.isFile == true) discardOptedOut(file)
+            stopLocked()
+        }
     }
-    /** Clears standalone recordings under the same lock used by stop-time publication. */
-    fun clearStandalone(context: Context): Int = synchronized(lock) {
+
+    /** Clears only recordings that existed when Clear Logs began. */
+    fun clearStandalone(context: Context, token: ClearToken = clearToken()): Int = synchronized(lock) {
         val directory = File(SessionFiles.logDirectory(context), BENCHMARKS_DIR)
         val active = output
-        if (active != null) {
+        val sameRecording = generation == token.generation && active == token.output
+        var deletedActiveCsv = 0
+        if (sameRecording && active != null) {
             stopLocked()
-            if (active.parentFile?.name == BENCHMARKS_DIR) {
-                runCatching { active.delete() }
-                    .onFailure { Log.w(TAG, "could not discard active benchmark CSV", it) }
-            }
+            if (active.isFile && active.delete() && active.extension == "csv") deletedActiveCsv = 1
         }
-        val csvs = directory.listFiles { candidate -> candidate.isFile && candidate.extension == "csv" }?.toList().orEmpty()
-        directory.deleteRecursively()
-        csvs.count { !it.exists() }
+        val current = output
+        val entries = directory.listFiles().orEmpty()
+        val csvs = entries.filter { it.isFile && it.extension == "csv" && it != current }
+        csvs.forEach { it.delete() }
+        entries.filter { it.isFile && (it.name.endsWith(".recording") || it.name.endsWith(".pending")) && it != current }
+            .forEach { it.delete() }
+        entries.filter { it.isFile && it.name.endsWith(".opted-out") }.forEach { it.delete() }
+        if (directory.listFiles().isNullOrEmpty()) directory.delete()
+        deletedActiveCsv + csvs.count { !it.exists() }
     }
 
     private fun stopLocked(preserveOutputOnStop: Boolean = false) {
@@ -307,8 +343,8 @@ object SessionPerformanceLog {
             val batteryPower = readBatteryPowerMw()
             val fgActive = runCatching { WaylandCompositor.nativeFrameGenActive() }.getOrNull()
             val fgStats = runCatching { WaylandCompositor.nativeFrameGenStats() }.getOrNull()
-            val fgSourceFps = fgStats?.getOrNull(2)?.takeIf { it > 0f }
-            val fgOutputFps = fgStats?.getOrNull(3)?.takeIf { it > 0f }
+            val fgSourceFps = fgStats?.getOrNull(2)?.takeIf { fgActive == true && it > 0f }
+            val fgOutputFps = fgStats?.getOrNull(3)?.takeIf { fgActive == true && it > 0f }
             val fgGenerated = synchronized(lock) {
                 val interval = generatedFramesInterval
                 generatedFramesInterval = 0L

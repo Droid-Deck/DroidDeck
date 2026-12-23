@@ -2,4 +2,5 @@
 <paths>
     <cache-path name="shared_logs" path="share/" />
     <cache-path name="diagnostic_exports" path="diagnostic-exports/" />
+    <cache-path name="benchmark_exports" path="benchmark-exports/" />
 </paths>
