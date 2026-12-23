@@ -131,11 +131,14 @@ object ComponentsManager {
                 val entry = comps.optJSONObject(comp) ?: continue
                 val kind = entry.optString("kind")
                 if (kind == "guardedTrial") {
-                    state.sub("pendingGuardedTrials").sub(pid).put(comp, JSONObject()
-                        .put("targetFile", entry.optString("targetFile"))
-                        .put("expectedProtonVersion", entry.optString("trialExpectedVersion", entry.optString("expectedProtonVersion")))
-                        .put("trialExpectedFile", entry.optString("trialExpectedFile"))
-                        .put("trialExpectedSelectionAt", entry.optLong("trialExpectedSelectionAt", -1L)))
+                    if (state.optJSONObject("pendingGuardedTrials")?.optJSONObject(pid)?.has(comp) != true) {
+                        state.sub("pendingGuardedTrials").sub(pid).put(comp, JSONObject()
+                            .put("targetFile", entry.optString("targetFile"))
+                            .put("expectedProtonVersion", entry.optString("trialExpectedVersion", entry.optString("expectedProtonVersion")))
+                            .put("trialExpectedFile", entry.optString("trialExpectedFile"))
+                            .put("trialExpectedSelectionAt", entry.optLong("trialExpectedSelectionAt", -1L)))
+                        migrated = true
+                    }
                     continue
                 }
                 if (kind.startsWith("guarded")) continue
