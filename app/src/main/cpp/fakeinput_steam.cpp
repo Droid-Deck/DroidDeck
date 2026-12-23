@@ -1071,7 +1071,8 @@ void FakeController::close_wake() {
 }
 
 static void signal_pad_wake(FakeController &fake) {
-  if (fake.wake_write < 0 || fake.wake_sent.exchange(true)) return;
+  if (fake.wake_sent.exchange(true)) return;
+  std::lock_guard<std::recursive_mutex> guard(controller_mutex());
   if (is_wake_fd(fake.wake_write, fake.wake_write_inode))
     syscall(SYS_sendto, fake.wake_write, "", 1, MSG_NOSIGNAL | MSG_DONTWAIT, nullptr, 0);
 }
@@ -1138,10 +1139,15 @@ struct PadWakes {
   bool claim(const std::shared_ptr<FakeController> &fake) {
     std::lock_guard<std::recursive_mutex> guard(controller_mutex());
     if (fake->closed || !(fake->wake_owner ? fake->wake_owner == getpid() : start(fake))) return false;
-    if (!is_wake_fd(fake->wake_read, fake->wake_read_inode)) return false;
+    if (!fake->wake_worker) return false;
     const pid_t self = syscall(SYS_gettid), other = fake->wake_claimed_by;
     // A thread that ends inside poll runs no destructor, so its claim ends with it.
     if (other && other != self && (syscall(SYS_tgkill, getpid(), other, 0) == 0 || errno != ESRCH)) return false;
+    // A session loaded from a save has new sockets behind the old numbers.
+    if (!(is_wake_fd(fake->wake_read, fake->wake_read_inode) && is_wake_fd(fake->wake_write, fake->wake_write_inode))) {
+      fake->close_wake();
+      if (!open_wake(*fake)) return false;
+    }
     fake->wake_claimed_by = self;
     // A thread that ended in the middle of its drain, or the parent before a fork, may have left it set.
     fake->wake_sent.store(false);
@@ -1163,20 +1169,25 @@ struct PadWakes {
   }
 
 private:
-  static bool start(const std::shared_ptr<FakeController> &fake) {
+  static bool open_wake(FakeController &fake) {
     int pair[2];
     struct stat ends[2];
-    fake->wake_owner = getpid();
     if (syscall(SYS_socketpair, AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0, pair) != 0) return false;
     if (real_fstat(pair[0], &ends[0]) != 0 || real_fstat(pair[1], &ends[1]) != 0) {
       syscall(SYS_close, pair[0]);
       syscall(SYS_close, pair[1]);
       return false;
     }
-    fake->wake_read = pair[0];
-    fake->wake_read_inode = ends[0].st_ino;
-    fake->wake_write = pair[1];
-    fake->wake_write_inode = ends[1].st_ino;
+    fake.wake_read = pair[0];
+    fake.wake_read_inode = ends[0].st_ino;
+    fake.wake_write = pair[1];
+    fake.wake_write_inode = ends[1].st_ino;
+    return true;
+  }
+
+  static bool start(const std::shared_ptr<FakeController> &fake) {
+    fake->wake_owner = getpid();
+    if (!open_wake(*fake)) return false;
     fake->wake_worker = new std::shared_ptr<FakeController>(fake);
     pthread_attr_t attr;
     pthread_attr_init(&attr);
@@ -4864,7 +4875,7 @@ static int poll_fake(struct pollfd *fds, nfds_t nfds, int timeout,
           if (fds[i].revents)
             ready++;
         } else if (real_fds[i].revents) {
-          // A program that closes descriptors it does not know leaves the pad to timed checks.
+          // A program that closes descriptors it does not know leaves the rest of this wait to timed checks.
           if (!drain_pad_wake(*fake_fds[i])) woken = false;
         }
       }

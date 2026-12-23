@@ -844,7 +844,20 @@ int main() {
     std::thread again(publish_after, 20);
     assert(poll(fds, 1, 2000) == 1 && fds[0].revents == POLLIN);
     again.join();
-    usleep(100000);
+    fake->read_seq = ring->write_seq;
+
+    // Its next wait gets new ones, as it does in a session loaded from a save.
+    assert(poll(fds, 1, 100) == 0);
+    for (int number : taken) assert(fake->wake_read != number && fake->wake_write != number);
+    prompt = 0;
+    for (int i = 0; i < 9; i++) {
+        std::thread writer(publish_to, fake.get());
+        assert(poll(fds, 1, 2000) == 1 && fds[0].revents == POLLIN);
+        prompt += monotonic_us() - published < 10000;
+        writer.join();
+        fake->read_seq = ring->write_seq;
+    }
+    assert(prompt > 4);
     std::weak_ptr<FakeController> reused = fake;
     fake.reset();
     close(fd);
