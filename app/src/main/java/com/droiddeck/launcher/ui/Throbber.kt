@@ -1,6 +1,6 @@
 package com.droiddeck.launcher.ui
 
-import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -10,13 +10,19 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -27,35 +33,38 @@ internal fun LogoThrobber(modifier: Modifier = Modifier, running: Boolean = true
     val loop = rememberInfiniteTransition(label = "throbber")
         .animateFloat(0f, 1f, infiniteRepeatable(tween(LOOP_MS, easing = LinearEasing)), label = "loop")
     val still = !running || Motion.scale == 0f
+    val frames = rememberLogoFrames(turning = !still)
+    val picture by remember(still) { derivedStateOf { if (still) 0 else LogoFrames.pictureAt(loop.value) } }
+    val tint = remember(ball) { LogoFrames.tint(ball) }
+    val flat = remember { Animatable(1f) }
+    val started = frames.ready > 0
+    LaunchedEffect(started) { if (started) flat.animateTo(0f, tween(FLAT_FADE_MS, easing = LinearEasing)) }
     val left = remember { Path() }
     val right = remember { Path() }
-    Canvas(modifier.aspectRatio(LogoShape.WIDTH / LogoShape.HEIGHT)) {
-        val p = if (still) 0f else loop.value
-        val bend = when {
-            p < 0.10f -> 0f
-            p < 0.24f -> Settle.transform((p - 0.10f) / 0.14f)
-            p < 0.76f -> 1f
-            p < 0.90f -> 1f - Settle.transform((p - 0.76f) / 0.14f)
-            else -> 0f
-        }
-        val turn = if (p < 0.16f || p > 0.84f) 0f else Turn.transform((p - 0.16f) / 0.68f) * 360f
-        val ballScale = when {
-            p < 0.12f -> 1f
-            p < 0.30f -> 1f - 0.2f * Settle.transform((p - 0.12f) / 0.18f)
-            p < 0.70f -> 0.8f
-            p < 0.88f -> 0.8f + 0.2f * Settle.transform((p - 0.70f) / 0.18f)
-            else -> 1f
-        }
+    Canvas(
+        modifier.aspectRatio(LogoShape.WIDTH / LogoShape.HEIGHT)
+            .onSizeChanged { frames.width = (it.width * LogoFrames.UNITS_WIDE / LogoShape.WIDTH).roundToInt() },
+    ) {
         val s = size.width / LogoShape.WIDTH
         fun px(x: Float, y: Float) = Offset((x - LogoShape.LEFT) * s, y * s)
         val centre = px(LogoShape.CX, LogoShape.CY)
-        LogoShape.left(left, bend, ::px)
-        LogoShape.right(right, ::px)
-        rotate(turn, centre) {
-            drawPath(left, ink)
-            drawPath(right, ink)
+        frames[minOf(picture, frames.ready - 1).coerceAtLeast(0)]?.let { image ->
+            val high = (frames.width * LogoFrames.UNITS_HIGH / LogoFrames.UNITS_WIDE).toInt()
+            drawImage(
+                image,
+                dstOffset = IntOffset((centre.x - frames.width / 2f).roundToInt(), (centre.y - high / 2f).roundToInt()),
+                dstSize = IntSize(frames.width, high),
+                colorFilter = tint,
+            )
         }
-        drawCircle(ball, radius = LogoShape.BALL * s * ballScale, center = centre)
+        // The flood lands as a flat ball, so the mark starts flat and turns solid while the loop is still at rest.
+        if (flat.value > 0f) {
+            LogoShape.left(left, 0f, ::px)
+            LogoShape.right(right, ::px)
+            drawPath(left, ink, alpha = flat.value)
+            drawPath(right, ink, alpha = flat.value)
+            drawCircle(ball, radius = LogoShape.BALL * s, center = centre, alpha = flat.value)
+        }
     }
 }
 
@@ -65,8 +74,7 @@ internal fun throbberBall(bounds: androidx.compose.ui.geometry.Rect): Pair<Offse
 }
 
 private const val LOOP_MS = 1900
-private val Settle = CubicBezierEasing(0.5f, 0f, 0.3f, 1f)
-private val Turn = CubicBezierEasing(0.65f, 0f, 0.35f, 1f)
+private const val FLAT_FADE_MS = 180
 
 internal object LogoShape {
     const val LEFT = -55.98f

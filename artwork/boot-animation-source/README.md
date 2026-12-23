@@ -1,19 +1,16 @@
 # DroidDeck boot animation
 
-This source accompanies the Steam startup movies bundled by the app:
-`app/src/main/assets/steam-startup/droiddeck-startup.webm` (1280×720 at 30 fps) and
-`droiddeck-startup-60.webm` (1280×720 at 60 fps), both with a pitch black background, VP8 video
-and Opus audio. `droiddeck-boot.html` is the editable animation; the scripts and WAV below
-render the animation at the bundled playback profiles. No alternate MP4 exports are kept in the repository.
+This is the drawn original of the Steam startup movie and still the source of its motion and sound. The bundled
+movies (`app/src/main/assets/steam-startup/droiddeck-startup.webm` at 30 fps and `droiddeck-startup-60.webm` at
+60 fps, 1920x1080, VP8 video and Opus audio) are rendered in 3D from it by `../logo-3d-source`.
 
-From the repository root, render the movies with:
+To render this drawn version instead, from the repository root:
 
-    python3 artwork/boot-animation-source/render.py 1280 720 30 app/src/main/assets/steam-startup/droiddeck-startup.webm dark
-    python3 artwork/boot-animation-source/render.py 1280 720 60 app/src/main/assets/steam-startup/droiddeck-startup-60.webm dark
+    python3 artwork/boot-animation-source/render.py 1280 720 30 droiddeck-startup.webm dark
+    python3 artwork/boot-animation-source/render.py 1280 720 60 droiddeck-startup-60.webm dark
 
-The 30 fps profile reduces decoded pixels per second by 78% compared with 1080p/60, and VP8
-lowers software decode cost while Steam is starting, so 30 fps stays the default. Keep the bundled
-movies at 720p; higher-resolution exports are intended for sharing.
+VP8 lowers software decode cost while Steam is starting, and 30 fps stays the default. Keep bundled movies at
+1920x1080 or below: larger ones have made Steam crash while it starts.
 
 Steam settings > Boot movie picks which movie DroidDeck stages into Steam's
 `config/uioverrides/movies` folder before each session: DroidDeck at 30 or 60 fps, or a movie the
