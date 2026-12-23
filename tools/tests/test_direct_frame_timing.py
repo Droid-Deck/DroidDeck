@@ -1,5 +1,4 @@
-"""When a frame that is still being drawn is asked for: sc_layer.c's own code, with fences that finish when told."""
-import re
+"""Which game frames ask SurfaceFlinger for a time: sc_layer.c's own apply_present_time."""
 import shutil
 import subprocess
 import tempfile
@@ -13,79 +12,50 @@ LAYER = ROOT / 'app/src/main/cpp/waylandcomp/src/sc_layer.c'
 
 HARNESS = r'''
 #include <assert.h>
+#include <pthread.h>
 #include <stdint.h>
-#include <string.h>
-#include <fcntl.h>
-#define MS 1000000LL
-#define FDS 64
+#include <stdlib.h>
 
-static int64_t g_done[FDS];
-static int g_open[FDS];
-static int64_t g_clock;
+typedef struct ASurfaceTransaction ASurfaceTransaction;
+static int64_t asked;
+static int asks;
+static void ask(ASurfaceTransaction *tx, int64_t at) { (void)tx; asked = at; asks++; }
+static struct { void (*setDesiredPresentTime)(ASurfaceTransaction *, int64_t); } api = {ask};
 
-static int64_t fence_signalled_ns(int fd) {
-    assert(g_open[fd]);
-    return g_done[fd] <= g_clock ? g_done[fd] : 0;
+static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER, g_timeline_lock = PTHREAD_MUTEX_INITIALIZER;
+static int64_t g_planned_next_ns, g_cadence_target_ns, g_cadence_gap_ns = 20000000, g_cut_next_ns;
+static const int64_t g_timeline_present_ns = 1016000000, g_timeline_deadline_ns = 1010000000, g_timeline_period_ns = 16000000;
+static int g_timeline_late, g_group_index, g_group_frames = 1, g_group_cut, g_showing_queued;
+static unsigned g_stat_aimed_later, g_stat_aimed_next;
+static int64_t now_ns(void) { return 1000000000; }
+static int64_t cadence_target(int64_t now, int64_t earliest, int64_t period) { (void)now; (void)period; return earliest; }
+static int64_t separate_present_target(int64_t target, int64_t period, int64_t gap, int ordinary) {
+    (void)period; (void)gap; (void)ordinary;
+    return target;
 }
-static int fence_signalled(int fd) { return fence_signalled_ns(fd) > 0; }
-static int test_dup(int fd) {
-    for (int i = 1; i < FDS; i++)
-        if (!g_open[i]) { g_open[i] = 1; g_done[i] = g_done[fd]; return i; }
-    assert(!"descriptors leak");
-    return -1;
-}
-static int test_close(int fd) { assert(g_open[fd]); g_open[fd] = 0; return 0; }
-#define fcntl(fd, cmd, arg) test_dup(fd)
-#define close test_close
 
 @CODE@
 
-/* Hands a frame over at now that the GPU finishes took later; returns when it is expected. */
-static int64_t hand_over(int64_t now, int64_t took) {
-    const int fd = 0;
-    g_clock = now;
-    g_open[fd] = 1;
-    g_done[fd] = now + took;
-    return frame_ready_ns(fd, now);
-}
-
-static int still_open(void) {
-    int n = 0;
-    for (int i = 1; i < FDS; i++) n += g_open[i];
-    return n;
+static int asks_for(int game, int unfinished) {
+    asks = 0;
+    apply_present_time(NULL, game, unfinished);
+    return asks;
 }
 
 int main(void) {
-    const int64_t p = 16666667;
-    int64_t now = 1000 * MS;
-
-    /* Without a fence, or with one that is done, the frame counts as finished. */
-    assert(frame_ready_ns(-1, now) == now);
-    g_clock = now; g_open[0] = 1; g_done[0] = now - MS;
-    assert(frame_ready_ns(0, now) == now);
-    assert(still_open() == 0);
-
-    /* The expected time follows how long frames take, and no descriptor is left behind. */
-    for (int i = 0; i < 200; i++, now += 20 * MS) hand_over(now, 12 * MS);
-    int64_t ready = hand_over(now, 12 * MS);
-    assert(ready > now + 11 * MS && ready <= now + 12 * MS);
-    for (int i = 0; i < 200; i++, now += 40 * MS) hand_over(now, 30 * MS);
-    ready = hand_over(now, 30 * MS);
-    assert(ready > now + 29 * MS && ready <= now + 30 * MS);
-    assert(still_open() <= UNFINISHED_FRAMES);
-
-    /* Fences that never finish do not pile up. */
-    for (int i = 0; i < 50; i++) { now += 10 * MS; hand_over(now, 100000 * MS); }
-    assert(still_open() == UNFINISHED_FRAMES);
-    forget_unfinished();
-    assert(still_open() == 0);
-
-    /* A finished frame keeps its refresh; an unfinished one gets the first refresh after it is done. */
-    assert(after_finish(now + 5 * MS, now, now, p) == now + 5 * MS);
-    assert(after_finish(now + 5 * MS, now + 4 * MS, now, p) == now + 5 * MS);
-    assert(after_finish(now + 5 * MS, now + 6 * MS, now, p) == now + 5 * MS + p);
-    assert(after_finish(now + 5 * MS, now + 25 * MS, now, p) == now + 5 * MS + 2 * p);
-    assert(after_finish(now, now + 100000 * MS, now, p) == now + 4 * p);
+    /* Finished frames and the other layers are aimed at a refresh. */
+    assert(asks_for(1, 0) == 1 && asked == 1016000000 - 8000000);
+    assert(asks_for(0, 0) == 1);
+    /* An unfinished game frame goes into SurfaceFlinger's own queue. */
+    assert(asks_for(1, 1) == 0);
+    /* Generated and queued frames keep their planned times. */
+    g_planned_next_ns = 1048000000;
+    assert(asks_for(1, 1) == 1 && asked == 1048000000 - 8000000);
+    g_showing_queued = 1;
+    assert(asks_for(1, 1) == 1);
+    g_showing_queued = 0;
+    g_group_frames = 2;
+    assert(asks_for(1, 1) == 1);
     return 0;
 }
 '''
@@ -93,16 +63,13 @@ int main(void) {
 
 @unittest.skipUnless(shutil.which('cc'), 'C compiler required')
 class DirectFrameTimingTest(unittest.TestCase):
-    def test_an_unfinished_frame_is_aimed_at_the_refresh_after_its_expected_finish(self):
-        text = LAYER.read_text(encoding='utf-8')
-        state = re.search(r'#define UNFINISHED_FRAMES.*?static int64_t g_finish_mean_ns;\n', text, re.S)
-        self.assertIsNotNone(state)
-        code = state.group(0) + function(text, 'frame_ready_ns') + function(text, 'forget_unfinished') + '\n' + function(text, 'after_finish')
+    def test_only_an_unfinished_game_frame_is_left_to_the_display_queue(self):
+        code = function(LAYER.read_text(encoding='utf-8'), 'apply_present_time')
         with tempfile.TemporaryDirectory() as tmp:
             source, binary = Path(tmp) / 'timing.c', Path(tmp) / 'timing'
             source.write_text(HARNESS.replace('@CODE@', code), encoding='utf-8')
-            subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-UNDEBUG', str(source), '-o', str(binary)],
-                           check=True)
+            subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-UNDEBUG', str(source), '-o', str(binary),
+                            '-lpthread'], check=True)
             subprocess.run([str(binary)], check=True, timeout=10)
 
 

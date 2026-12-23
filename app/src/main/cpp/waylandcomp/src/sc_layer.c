@@ -392,56 +392,7 @@ static int fence_signalled(int fd) {
     return fence_wait(fd, 0) > 0;
 }
 
-/* When a fence signalled, 0 when that is not known. */
-static int64_t fence_signalled_ns(int fd) {
-    struct sync_fence_info fences[8] = {0};
-    struct sync_file_info info = {.num_fences = 8, .sync_fence_info = (uintptr_t)fences};
-    int64_t at = 0;
-    if (fd < 0 || ioctl(fd, SYNC_IOC_FILE_INFO, &info) != 0 || info.status != 1) return 0;
-    for (uint32_t i = 0; i < info.num_fences && i < 8; i++)
-        if ((int64_t)fences[i].timestamp_ns > at) at = (int64_t)fences[i].timestamp_ns;
-    return at;
-}
-
-#define UNFINISHED_FRAMES 6
-static struct { int fd; int64_t handed_ns; } g_unfinished[UNFINISHED_FRAMES] = {[0 ... UNFINISHED_FRAMES - 1] = {.fd = -1}};
-static unsigned g_unfinished_next;
-static int64_t g_finish_mean_ns;
-
-/* When the GPU will probably be done with a frame handed over now: the display shows it at the refresh after that.
- * Learned from how long the frames before it took. fence stays the caller's. */
-static int64_t frame_ready_ns(int fence, int64_t now) {
-    for (int i = 0; i < UNFINISHED_FRAMES; i++) {
-        const int64_t done = g_unfinished[i].fd >= 0 ? fence_signalled_ns(g_unfinished[i].fd) : 0;
-        if (!done) continue;
-        close(g_unfinished[i].fd);
-        g_unfinished[i].fd = -1;
-        const int64_t took = done > g_unfinished[i].handed_ns ? done - g_unfinished[i].handed_ns : 0;
-        g_finish_mean_ns = g_finish_mean_ns ? g_finish_mean_ns + (took - g_finish_mean_ns) / 8 : took;
-    }
-    if (fence < 0 || fence_signalled(fence)) return now;
-    const int slot = (int)(g_unfinished_next++ % UNFINISHED_FRAMES);
-    if (g_unfinished[slot].fd >= 0) close(g_unfinished[slot].fd);
-    g_unfinished[slot].fd = fcntl(fence, F_DUPFD_CLOEXEC, 0);
-    g_unfinished[slot].handed_ns = now;
-    return now + g_finish_mean_ns;
-}
-
-static void forget_unfinished(void) {
-    for (int i = 0; i < UNFINISHED_FRAMES; i++) {
-        if (g_unfinished[i].fd >= 0) close(g_unfinished[i].fd);
-        g_unfinished[i].fd = -1;
-    }
-}
-
-/* Two unfinished frames aimed too early finish before the same refresh, and only the newer one is shown. */
-static int64_t after_finish(int64_t target, int64_t ready_ns, int64_t now, int64_t period) {
-    for (int i = 0; ready_ns > now && i < 4 && target < ready_ns; i++) target += period;
-    return target;
-}
-
-/* ready_ns: when the frame will be finished, 0 for one that is. */
-static void apply_present_time(ASurfaceTransaction *tx, int game, int64_t ready_ns) {
+static void apply_present_time(ASurfaceTransaction *tx, int game, int unfinished) {
     pthread_mutex_lock(&g_lock);
     const int64_t planned = game ? g_planned_next_ns : 0;
     if (game) {
@@ -459,7 +410,6 @@ static void apply_present_time(ASurfaceTransaction *tx, int game, int64_t ready_
     g_timeline_late = slack < (g_timeline_late ? period * 5 / 8 : period / 8);
     if (g_timeline_late) { ahead++; g_stat_aimed_later++; } else g_stat_aimed_next++;
     int64_t target = present + ahead * period;
-    target = after_finish(target, ready_ns, now, period);
     if (game && g_group_index > 0) {
         int64_t steps = (g_group_index * g_cadence_gap_ns / g_group_frames + period / 2) / period;
         if (steps < g_group_index || g_group_cut) steps = g_group_index;
@@ -498,6 +448,10 @@ static void apply_present_time(ASurfaceTransaction *tx, int game, int64_t ready_
     }
     if (planned > 0) {
         target = planned;
+    } else if (unfinished && !g_showing_queued && g_group_frames == 1) {
+        /* SurfaceFlinger's back pressure, one buffer a refresh and none dropped, ignores a transaction that asks for a
+         * time. Two unfinished frames that finish before the same refresh would show as one. */
+        return;
     }
     api.setDesiredPresentTime(tx, target - period / 2);
 }
@@ -1354,7 +1308,7 @@ int sc_layer_present_ahb(AHardwareBuffer *ahb, int w, int h, int acquire_fd, voi
     ASurfaceControl *old = swap_sc_begin(l);
     if (old) api.setZOrder(tx, l->sc, l->z);
     /* The transaction owns the fence from here on. */
-    const int64_t ready_ns = frame_ready_ns(acquire_fd, now_ns());
+    const int unfinished = acquire_fd >= 0 && !fence_signalled(acquire_fd);
     api.setBuffer(tx, l->sc, ahb, acquire_fd);
     if (api.setEnableBackPressure) api.setEnableBackPressure(tx, l->sc, true);
     api.setBufferTransparency(tx, l->sc, ASC_TRANSPARENCY_OPAQUE);
@@ -1370,7 +1324,7 @@ int sc_layer_present_ahb(AHardwareBuffer *ahb, int w, int h, int acquire_fd, voi
     apply_geometry(tx, l, r);
     apply_frame_rate(tx, l);
     apply_colour(tx, l, color);
-    apply_present_time(tx, 1, ready_ns);
+    apply_present_time(tx, 1, unfinished);
     apply_covered(tx, cover);
     pthread_mutex_lock(&g_lock);
     l->cur_slot = -1;
@@ -1390,6 +1344,17 @@ unavailable:
 static int64_t g_copy_ns;
 
 int64_t sc_layer_copy_ns(void) { return g_copy_ns; }
+
+/* When a fence signalled, 0 when that is not known. */
+static int64_t fence_signalled_ns(int fd) {
+    struct sync_fence_info fences[8] = {0};
+    struct sync_file_info info = {.num_fences = 8, .sync_fence_info = (uintptr_t)fences};
+    int64_t at = 0;
+    if (fd < 0 || ioctl(fd, SYNC_IOC_FILE_INFO, &info) != 0 || info.status != 1) return 0;
+    for (uint32_t i = 0; i < info.num_fences && i < 8; i++)
+        if ((int64_t)fences[i].timestamp_ns > at) at = (int64_t)fences[i].timestamp_ns;
+    return at;
+}
 
 /* The copy waits for src_fence, which stays the caller's, on the GPU. Its time counts from when the frame was finished. */
 int sc_layer_present(struct vkp_image *src, int src_fence, int scene_w, int scene_h, const struct vkp_draw *draw,
@@ -2536,7 +2501,6 @@ void sc_layer_hide_overlay(void) {
 
 void sc_layer_window_gone(void) {
     queue_drop(layer_of(SC_LAYER_GAME));
-    forget_unfinished();
     vkp_framegen_set_t2_callbacks(NULL);
     g_t2_callbacks_set = 0;
     base_hide(1);
