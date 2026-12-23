@@ -98,6 +98,13 @@ object ComponentUpdater {
         }
     }
 
+    internal fun hasPendingComponentRestore(context: Context): Boolean {
+        val lines = load(context).optJSONObject("lines") ?: return false
+        return lines.keys().asSequence().filter { it.startsWith("dxvk") || it.startsWith("vkd3d") }.any { key ->
+            (lines.optJSONObject(key)?.optJSONObject("restoreTargets")?.length() ?: 0) > 0
+        }
+    }
+
     internal fun hasPendingDxvkRestore(context: Context): Boolean = hasPendingDxvkRestore(load(context))
 
     private fun hasPendingDxvkRestore(state: JSONObject): Boolean {
