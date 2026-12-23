@@ -173,7 +173,7 @@ class SessionControlDesignTest {
     }
 
     @Test
-    fun adaptiveSwitchSwapsMultipliersForTargetsAndZeroPacerOnlyShowsForZeroFg() {
+    fun adaptiveSwitchSwapsTargetsAndShowsThePacerForSupportedEngines() {
         val mode = mutableStateOf(FrameGen.Mode(FrameGen.ENGINE_LSFG, 3))
         compose.setContent {
             DroidDeckTheme {
@@ -197,6 +197,10 @@ class SessionControlDesignTest {
         mode.value = FrameGen.Mode(FrameGen.ENGINE_ZEROFG, 2)
         compose.onNodeWithText("ZeroPacer", substring = true).assertExists()
         compose.onNodeWithTag("framegen-adaptive").assertDoesNotExist()
+
+        mode.value = FrameGen.Mode(FrameGen.ENGINE_DDFG, 2)
+        compose.onNodeWithText("DD-FG Pacer", substring = true).assertExists()
+        compose.onNodeWithText("ZeroPacer", substring = true).assertDoesNotExist()
     }
 
     @Test
