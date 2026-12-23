@@ -49,11 +49,11 @@ object Trainers {
         SessionPrefs.setAddedGameTrainers(context, folder, if (array.length() == 0) "" else array.toString())
     }
 
-    fun add(context: Context, folder: String, trainers: List<Trainer>, exe: File): List<Trainer> {
-        if (!exe.isFile || AddedGames.guestPath(context, exe) == null) return trainers
-        if (trainers.any { it.exe == exe.path }) return trainers
-        return trainers + Trainer(exe.path)
-    }
+    /** Whether [exe] is there and the session can see it. */
+    fun usable(context: Context, exe: File): Boolean = exe.isFile && AddedGames.guestPath(context, exe) != null
+
+    fun add(trainers: List<Trainer>, exe: File): List<Trainer> =
+        if (trainers.any { it.exe == exe.path }) trainers else trainers + Trainer(exe.path)
 
     fun move(trainers: List<Trainer>, from: Int, to: Int): List<Trainer> {
         if (from !in trainers.indices || to !in trainers.indices || from == to) return trainers

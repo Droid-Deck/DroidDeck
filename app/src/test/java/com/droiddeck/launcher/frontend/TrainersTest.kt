@@ -39,8 +39,8 @@ class TrainersTest {
         val one = exe("Games/Game/trainer/One.exe")
         val two = exe("Games/Game/trainer/Two.exe")
 
-        var trainers = Trainers.add(app, folder, emptyList(), one)
-        trainers = Trainers.add(app, folder, trainers, two)
+        var trainers = Trainers.add(emptyList(), one)
+        trainers = Trainers.add(Trainers.add(trainers, two), one)
         assertEquals(listOf(one.path, two.path), trainers.map { it.exe })
         trainers = trainers.map { if (it.exe == two.path) it.with(args = "-hotkeys", delay = 25, enabled = false) else it }
         Trainers.save(app, folder, trainers)
@@ -57,9 +57,10 @@ class TrainersTest {
     }
 
     @Test fun aTrainerTheGameFolderCannotReachIsNotAdded() {
-        val game = added(exe("Games/Game/Game.exe"))
+        added(exe("Games/Game/Game.exe"))
         val outside = File(tmp.newFolder("outside"), "Trainer.exe").apply { writeBytes(ByteArray(16)) }
-        assertEquals(emptyList<Trainers.Trainer>(), Trainers.add(app, game.folder.path, emptyList(), outside))
+        assertFalse(Trainers.usable(app, outside))
+        assertTrue(Trainers.usable(app, exe("Games/Game/Trainer.exe")))
     }
 
     @Test fun onlyEnabledTrainersJoinTheGamesPrefixInOrder() {
@@ -68,7 +69,7 @@ class TrainersTest {
         val trainer = exe("Games/Game/Trainer.exe")
         Trainers.save(
             app, folder,
-            Trainers.add(app, folder, emptyList(), trainer).map { it.with(args = "/silent", delay = 5) },
+            Trainers.add(emptyList(), trainer).map { it.with(args = "/silent", delay = 5) },
         )
 
         val entries = Trainers.entries(app, game)

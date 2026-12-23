@@ -666,12 +666,13 @@ internal fun AddedGameEditor(
             val target = replaceTarget
             trainerAdd = false
             replaceTarget = null
-            change {
-                val next = if (target == null) Trainers.add(app, folder, trainers, exe)
-                else if (!exe.isFile || AddedGames.guestPath(app, exe) == null ||
-                    trainers.any { it.exe == exe.path && it.exe != target }) trainers
-                else trainers.map { if (it.exe == target) it.with(exe = exe.path) else it }
-                AddedGameEdits.setTrainers(app, folder, next)
+            scope.launch {
+                val usable = withContext(Dispatchers.IO) { Trainers.usable(app, exe) }
+                if (!usable || trainers.any { it.exe == exe.path }) return@launch
+                updateTrainers(
+                    if (target == null) Trainers.add(trainers, exe)
+                    else trainers.map { if (it.exe == target) it.with(exe = exe.path) else it },
+                )
             }
         },
     )
