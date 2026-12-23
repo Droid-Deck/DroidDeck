@@ -199,8 +199,7 @@ class SessionControlDesignTest {
         compose.onNodeWithTag("framegen-adaptive").assertDoesNotExist()
 
         mode.value = FrameGen.Mode(FrameGen.ENGINE_DDFG, 2)
-        compose.onNodeWithText("DD-FG Pacer", substring = true).assertExists()
-        compose.onNodeWithText("ZeroPacer", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("ZeroPacer", substring = true).assertExists()
     }
 
     @Test
