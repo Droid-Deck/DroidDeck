@@ -92,9 +92,13 @@ class AppFilesProvider : DocumentsProvider() {
     }
 
     override fun deleteDocument(documentId: String) {
+        val candidate = fileFor(documentId)
+        if (candidate.canonicalPath == baseCanonical || holdsPrivate(candidate)) {
+            throw FileNotFoundException("$documentId holds the app's private files")
+        }
         val (original, detached) = SessionPerformanceLog.withRecorderLock {
             val file = fileFor(documentId)
-            if (file.canonicalPath == baseCanonical || holdsPrivate(file)) {
+            if (file.canonicalPath == baseCanonical || SessionPerformanceLog.hasActiveRecordingUnder(file)) {
                 throw FileNotFoundException("$documentId holds the app's private files")
             }
             val tombstone = File(file.parentFile, ".${file.name}.delete-${java.util.UUID.randomUUID()}")
@@ -130,22 +134,34 @@ class AppFilesProvider : DocumentsProvider() {
 
     override fun removeDocument(documentId: String, parentDocumentId: String) = deleteDocument(documentId)
 
-    override fun renameDocument(documentId: String, displayName: String): String = SessionPerformanceLog.withRecorderLock {
-        val file = fileFor(documentId)
-        if (holdsPrivate(file)) throw FileNotFoundException("$documentId holds the app's private files")
-        val target = File(file.parentFile, displayName.substringAfterLast('/'))
-        if (target.exists() || isPrivate(target) || !file.renameTo(target)) throw FileNotFoundException("could not rename $documentId")
-        target.absolutePath
+    override fun renameDocument(documentId: String, displayName: String): String {
+        val candidate = fileFor(documentId)
+        if (holdsPrivate(candidate)) throw FileNotFoundException("$documentId holds the app's private files")
+        return SessionPerformanceLog.withRecorderLock {
+            val file = fileFor(documentId)
+            if (SessionPerformanceLog.hasActiveRecordingUnder(file)) {
+                throw FileNotFoundException("$documentId holds the app's private files")
+            }
+            val target = File(file.parentFile, displayName.substringAfterLast('/'))
+            if (target.exists() || isPrivate(target) || !file.renameTo(target)) throw FileNotFoundException("could not rename $documentId")
+            target.absolutePath
+        }
     }
 
-    override fun moveDocument(sourceDocumentId: String, sourceParentDocumentId: String, targetParentDocumentId: String): String = SessionPerformanceLog.withRecorderLock {
-        val source = fileFor(sourceDocumentId)
-        if (holdsPrivate(source)) throw FileNotFoundException("$sourceDocumentId holds the app's private files")
-        val targetParent = fileFor(targetParentDocumentId)
-        if (!targetParent.isDirectory) throw FileNotFoundException("$targetParentDocumentId is not a folder")
-        val target = File(targetParent, source.name)
-        if (target.exists() || isPrivate(target) || !source.renameTo(target)) throw FileNotFoundException("could not move $sourceDocumentId")
-        target.absolutePath
+    override fun moveDocument(sourceDocumentId: String, sourceParentDocumentId: String, targetParentDocumentId: String): String {
+        val candidate = fileFor(sourceDocumentId)
+        if (holdsPrivate(candidate)) throw FileNotFoundException("$sourceDocumentId holds the app's private files")
+        return SessionPerformanceLog.withRecorderLock {
+            val source = fileFor(sourceDocumentId)
+            if (SessionPerformanceLog.hasActiveRecordingUnder(source)) {
+                throw FileNotFoundException("$sourceDocumentId holds the app's private files")
+            }
+            val targetParent = fileFor(targetParentDocumentId)
+            if (!targetParent.isDirectory) throw FileNotFoundException("$targetParentDocumentId is not a folder")
+            val target = File(targetParent, source.name)
+            if (target.exists() || isPrivate(target) || !source.renameTo(target)) throw FileNotFoundException("could not move $sourceDocumentId")
+            target.absolutePath
+        }
     }
 
     override fun getDocumentType(documentId: String): String = mimeOf(fileFor(documentId))
