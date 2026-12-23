@@ -1130,9 +1130,13 @@ object ComponentsManager {
 
     internal fun applyQueued(context: Context, managed: (String) -> Boolean): List<String> {
         val uncoordinated = synchronized(lock) {
-            val queued = loadState(context).optJSONObject("queued")
-            if (queued == null || queued.length() == 0) return@synchronized emptyList<String>()
-            val needsRejectedNightlies = queued.keys().asSequence().any { pid ->
+            val state = loadState(context)
+            val queued = state.optJSONObject("queued")
+            val pendingTrials = state.optJSONObject("pendingGuardedTrials")
+            if ((queued == null || queued.length() == 0) && (pendingTrials == null || pendingTrials.length() == 0)) {
+                return@synchronized emptyList<String>()
+            }
+            val needsRejectedNightlies = (queued?.keys()?.asSequence()?.any { pid ->
                 val comps = queued.optJSONObject(pid) ?: return@any false
                 comps.keys().asSequence().any { comp ->
                     val entry = comps.optJSONObject(comp) ?: return@any false
@@ -1140,7 +1144,9 @@ object ComponentsManager {
                         ((entry.optString("kind") == "package" && entry.optString("file").startsWith("DD-dxvk-")) ||
                             (entry.optString("kind") == "guardedTrial" && entry.optString("targetFile").startsWith("DD-dxvk-")))
                 }
-            }
+            } == true) || (pendingTrials?.keys()?.asSequence()?.any { pid ->
+                pendingTrials.optJSONObject(pid)?.optJSONObject("dxvk")?.optString("targetFile")?.startsWith("DD-dxvk-") == true
+            } == true)
             if (needsRejectedNightlies) null else applyQueuedLocked(context, managed, emptySet())
         }
         if (uncoordinated != null) return uncoordinated
