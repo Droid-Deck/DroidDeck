@@ -326,6 +326,20 @@ class ScriptTest(unittest.TestCase):
         ]))
 
 
+    def test_owned_pause_state_script_preserves_the_active_handler(self):
+        r = self.node(DOWNLOAD_HARNESS, LIVE["DOWNLOAD_PAUSE_OWNED_STATE_JS"], "owned-state")
+        self.assertEqual(r["state"], "paused")
+        self.assertTrue(r["ours"])
+        self.assertFalse(r["stopped"])
+        self.assertTrue(r["hasHandler"])
+        self.assertFalse(r["hasRecovery"])
+
+    def test_install_retires_a_superseded_recovery_owner(self):
+        r = self.download("superseded-recovery")
+        self.assertEqual(r["state"], "present")
+        self.assertTrue(r["hasActive"])
+        self.assertFalse(r["hasRecovery"])
+
 class Target:
     def __init__(self, ident, url, kind="page"):
         self.data = {"id": ident, "type": kind, "url": url, "title": ident,
@@ -386,20 +400,6 @@ class HelperTest(unittest.TestCase):
         self.assertFalse(helper.download_pause_undone)
         self.assertEqual(helper.page.evaluate.call_count, 1)
         self.assertIn("const deferOwned = true;", helper.page.evaluate.call_args.args[0])
-
-    def test_owned_pause_state_script_preserves_the_active_handler(self):
-        r = self.node(DOWNLOAD_HARNESS, LIVE["DOWNLOAD_PAUSE_OWNED_STATE_JS"], "owned-state")
-        self.assertEqual(r["state"], "paused")
-        self.assertTrue(r["ours"])
-        self.assertFalse(r["stopped"])
-        self.assertTrue(r["hasHandler"])
-        self.assertFalse(r["hasRecovery"])
-
-    def test_install_retires_a_superseded_recovery_owner(self):
-        r = self.download("superseded-recovery")
-        self.assertEqual(r["state"], "present")
-        self.assertTrue(r["hasActive"])
-        self.assertFalse(r["hasRecovery"])
 
     def test_recovery_keeps_handler_when_a_different_app_is_still_owned(self):
         helper = self.helper(DD_STEAM_DOWNLOAD_PAUSE="0")
