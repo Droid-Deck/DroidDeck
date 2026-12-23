@@ -62,6 +62,13 @@ static int g_completed_token, g_completed_result;
 static unsigned char g_ordered_key_down[DROIDDECK_EVDEV_KEY_MAX];
 static uint32_t g_tagged_key_owner[DROIDDECK_EVDEV_KEY_MAX];
 
+void droiddeck_host_forget_key_owner(uint32_t evdev) {
+    if (evdev < DROIDDECK_EVDEV_KEY_MAX) {
+        g_tagged_key_owner[evdev] = 0;
+        g_ordered_key_down[evdev] = 0;
+    }
+}
+
 void droiddeck_host_text_input_fallback_complete(int token, int result) {
     pthread_mutex_lock(&g_mu);
     g_completed_token = token;
@@ -455,7 +462,7 @@ static int on_wake(int fd, uint32_t mask, void *data) {
             break;
         case HOST_TEXT_COMMIT: {
             if (stale_recipient(m)) {
-                if (m->hardware) {
+                if (m->hardware && m->batch != 0) {
                     pthread_mutex_lock(&g_mu);
                     discard_queued_submit(m->batch);
                     pthread_mutex_unlock(&g_mu);
@@ -467,14 +474,31 @@ static int on_wake(int fd, uint32_t mask, void *data) {
                 droiddeck_log("text-input", "dropped checked text after the key target changed");
                 break;
             }
+            if (m->a) {
+                if (m->generation != text_input_generation() ||
+                    m->target_epoch != droiddeck_ime_target_epoch() ||
+                    m->target_serial != current_target_serial()) {
+                    droiddeck_log("text-input", "dropped combined commit after the target changed");
+                    break;
+                }
+                droiddeck_dispatch_pending_input();
+                if (m->generation != text_input_generation() ||
+                    m->target_epoch != droiddeck_ime_target_epoch() ||
+                    m->target_serial != current_target_serial()) {
+                    droiddeck_log("text-input", "dropped combined commit after draining input");
+                    break;
+                }
+            }
             uint32_t generation = text_input_generation();
             if (!text_input_host_commit(m->text ? m->text : "", m->len,
                                         m->generation, m->target_epoch, m->hardware)) {
                 if (m->hardware) {
                     droiddeck_log("text-input", "dropped physical commit without a live Wayland receiver");
-                    pthread_mutex_lock(&g_mu);
-                    discard_queued_submit(m->batch);
-                    pthread_mutex_unlock(&g_mu);
+                    if (m->batch != 0) {
+                        pthread_mutex_lock(&g_mu);
+                        discard_queued_submit(m->batch);
+                        pthread_mutex_unlock(&g_mu);
+                    }
                     break;
                 }
                 if (m->control_fallback) {
@@ -507,9 +531,11 @@ static int on_wake(int fd, uint32_t mask, void *data) {
                     g_pending_batch = m->batch;
                 } else {
                     droiddeck_log("text-input", "fallback had no accepting Android listener");
-                    pthread_mutex_lock(&g_mu);
-                    discard_queued_submit(m->batch);
-                    pthread_mutex_unlock(&g_mu);
+                    if (m->batch != 0) {
+                        pthread_mutex_lock(&g_mu);
+                        discard_queued_submit(m->batch);
+                        pthread_mutex_unlock(&g_mu);
+                    }
                 }
             } else if (m->a) {
                 tap_unheld_key_from(KEY_ENTER, generation, m->target_epoch);

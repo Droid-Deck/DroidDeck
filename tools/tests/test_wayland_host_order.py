@@ -639,7 +639,7 @@ int main(void)
     droiddeck_host_text_commit_and_submit("wayland", 7);
     g_target_epoch = 11;
     CHECK(on_wake(g_wake[0], 0, NULL) == 0);
-    CHECK(g_n == 1 && g_ev[0].kind == 1 && strcmp(g_ev[0].text, "wayland") == 0);
+    CHECK(g_n == 0);
 
     /* A fallback commit-and-submit skips Enter when the live target changed while pending. */
     g_n = 0;

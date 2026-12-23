@@ -704,6 +704,7 @@ static uint32_t g_mods_depressed, g_mods_locked;
 static uint32_t g_mod_keys_held;
 static uint8_t g_keys_down[0x300 / 8];
 static uint8_t g_keys_orphaned[0x300 / 8];
+static int g_host_key_injecting;
 
 #define MAX_KEY_CLIENT_HOLDS 32
 struct key_client_hold {
@@ -5260,7 +5261,10 @@ static void key_event_on(struct wl_resource *forced_surface, uint32_t evdev, int
     int orphaned = 0;
     if (evdev < 0x300) {
         uint8_t bit = (uint8_t)(1u << (evdev & 7));
-        if (pressed && (g_keys_down[evdev >> 3] & bit)) return;
+        int was_down = (g_keys_down[evdev >> 3] & bit) != 0;
+        if (pressed && was_down) return;
+        if (!pressed && !g_host_key_injecting && was_down)
+            droiddeck_host_forget_key_owner(evdev);
         if (!pressed && (g_keys_orphaned[evdev >> 3] & bit)) {
             orphaned = 1;
             g_keys_orphaned[evdev >> 3] &= (uint8_t)~bit;
@@ -5284,6 +5288,7 @@ static void key_event_on(struct wl_resource *forced_surface, uint32_t evdev, int
             return;
         }
         for_each_keyboard_of(held_owner, owner_kb) {
+            if (!owner_kb->focus) continue;
             wl_keyboard_send_key(owner_kb->kb, wl_display_next_serial(g_display), now_ms(), evdev,
                                  WL_KEYBOARD_KEY_STATE_RELEASED);
         }
@@ -5584,7 +5589,11 @@ void droiddeck_surface_scene_origin(struct wl_resource *surface, int *x, int *y)
 }
 
 static void key_event(uint32_t evdev, int pressed) { key_event_on(NULL, evdev, pressed, 1); }
-void droiddeck_inject_key(uint32_t evdev, int pressed) { key_event_on(NULL, evdev, pressed, 1); }
+void droiddeck_inject_key(uint32_t evdev, int pressed) {
+    g_host_key_injecting++;
+    key_event_on(NULL, evdev, pressed, 1);
+    g_host_key_injecting--;
+}
 /* Delivers a tap to a specific text receiver without transferring clipboard focus or leaving it focused. */
 void droiddeck_inject_key_tap_on(struct wl_resource *surface, uint32_t evdev) {
     if (!surface) return;
@@ -5592,8 +5601,10 @@ void droiddeck_inject_key_tap_on(struct wl_resource *surface, uint32_t evdev) {
     for (int i = 0; i < g_nkbs; i++) {
         if (g_kbs[i].focus) { previous = g_kbs[i].focus; break; }
     }
+    g_host_key_injecting++;
     key_event_on(surface, evdev, 1, 0);
     key_event_on(surface, evdev, 0, 0);
+    g_host_key_injecting--;
     if (previous) {
         keyboard_focus_impl(previous, 0, 1);
     } else {
