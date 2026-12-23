@@ -34,6 +34,13 @@ class DirectionFlagTest(unittest.TestCase):
         removed = [line[1:].strip() for line in self.hunk.splitlines() if line.startswith("-") and not line.startswith("---")]
         self.assertEqual(removed, ["Mask &= (GPRMask | FPRMask);"])
 
+    def test_later_string_instructions_reuse_the_flushed_value(self):
+        lines = patch("0066").read_text().splitlines()
+        added = [line[1:].strip() for line in lines if line.startswith("+") and not line.startswith("+++")]
+        removed = [line[1:].strip() for line in lines if line.startswith("-") and line.endswith(";")]
+        self.assertIn("RegCache.Cached &= ~(SRAOnly ? Mask & ~(1ull << DFIndex) : Mask);", added)
+        self.assertEqual(removed, ["RegCache.Cached &= ~Mask;"])
+
     def test_authorship_is_kept(self):
         self.assertTrue(self.author.startswith("Utkarsh Dalal <"))
 
