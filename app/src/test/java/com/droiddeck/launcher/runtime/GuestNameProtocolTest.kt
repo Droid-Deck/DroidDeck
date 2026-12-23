@@ -137,33 +137,27 @@ class GuestNameProtocolTest {
         assertEquals(1, first?.size)
         assertArrayEquals(v4, first!!.single())
 
-        // Repeated lookups reuse the cached table without rereading /etc/hosts.
         val alias = GuestNameService.localAddresses(hosts, "alias.local", 4, 1_006_000L, literalParser, onRead)
         assertEquals(1, reads)
         assertArrayEquals(v4, alias!!.single())
 
-        // Known host with no matching family returns empty list (definitive local hit, not null).
         val noV6 = GuestNameService.localAddresses(hosts, "localhost", 16, 1_007_000L, literalParser, onRead)
         assertEquals(1, reads)
         assertEquals(emptyList<ByteArray>(), noV6)
 
-        // Duplicate host on the same line contributes its address once.
         val dupLine = GuestNameService.localAddresses(hosts, "localhost", 4, 1_007_000L, literalParser, onRead)
         assertEquals(1, dupLine!!.size)
 
-        // Unknown host or line with unparseable IP returns null (falls through to Android DNS).
         assertNull(GuestNameService.localAddresses(hosts, "unknown.local", 0, 1_008_000L, literalParser, onRead))
         assertNull(GuestNameService.localAddresses(hosts, "broken.local", 0, 1_008_000L, literalParser, onRead))
         assertEquals(1, reads)
 
-        // Editing /etc/hosts invalidates the cache.
         hosts.writeText("192.0.2.2 game.local\n")
         hosts.setLastModified(1_009_000L)
         val updated = GuestNameService.localAddresses(hosts, "game.local", 4, 1_015_000L, literalParser, onRead)
         assertEquals(2, reads)
         assertArrayEquals(byteArrayOf(192.toByte(), 0, 2, 2), updated!!.single())
 
-        // Removing /etc/hosts clears the cache and returns null.
         assertTrue(hosts.delete())
         assertNull(GuestNameService.localAddresses(hosts, "game.local", 4, 1_016_000L, literalParser, onRead))
     }
