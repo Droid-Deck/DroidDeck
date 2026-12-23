@@ -594,7 +594,7 @@ DOWNLOAD_PAUSE_UNDO_JS = r"""
   const deferOwned = false;
   let flag = null;
   try { flag = localStorage.getItem("droiddeckDownloadsPaused"); } catch (e) {}
-  const handler = window.__droiddeckDlPause;
+  const handler = window.__droiddeckDlPauseRecovery || window.__droiddeckDlPause;
   if (deferOwned) {
     if (handler) {
       handler.stopped = true;
@@ -602,6 +602,7 @@ DOWNLOAD_PAUSE_UNDO_JS = r"""
       handler.sawPaused = false;
       try { localStorage.removeItem("droiddeckDownloadsPaused"); } catch (e) { return "unavailable"; }
       if (window.__droiddeckDlPause === handler) delete window.__droiddeckDlPause;
+      if (window.__droiddeckDlPauseRecovery === handler) delete window.__droiddeckDlPauseRecovery;
       return "deferred";
     }
     if (flag) {
