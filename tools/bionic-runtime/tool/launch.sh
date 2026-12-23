@@ -443,7 +443,10 @@ unify_user_profiles() {
   fi
 }
 
-prepare_prefix() {
+prepare_prefix() { setup_prefix 9> "$COMPAT/.droiddeck-bionic-lock"; }
+
+setup_prefix() {
+  flock 9 || echo "$(date +%H:%M:%S) prefix lock not available"
   P=$COMPAT/pfx
   drive_z "$P"
   unify_user_profiles "$P"
@@ -451,7 +454,10 @@ prepare_prefix() {
      [ "$(cat "$COMPAT/version" 2>/dev/null)" = "$VERSION" ]; then return 0; fi
   rm -f "$P/.droiddeck-bionic"
   SETUP_FAILED=
-  echo "$VERSION" > "$COMPAT/version" || SETUP_FAILED=1
+  if ! echo "$VERSION" > "$COMPAT/version"; then
+    echo "$(date +%H:%M:%S) prefix version not written; the next launch tries again"
+    return 0
+  fi
   [ -e "$COMPAT/tracked_files" ] || true > "$COMPAT/tracked_files" || SETUP_FAILED=1
   if [ ! -f "$P/system.reg" ] || [ -e "$COMPAT/.droiddeck-bionic-template" ]; then
     echo "$(date +%H:%M:%S) new prefix from the layer's template"
@@ -469,8 +475,8 @@ prepare_prefix() {
   unify_user_profiles "$P"
   [ -e "$P/dosdevices/c:" ] || ln -s ../drive_c "$P/dosdevices/c:" || SETUP_FAILED=1
   [ -e "$P/dosdevices/z:" ] || ln -s / "$P/dosdevices/z:" || SETUP_FAILED=1
-  wine_ regedit /S "$(winpath "$TOOL/bionic/desktop.reg")" || SETUP_FAILED=1
-  wineserver_ -w
+  wine_ regedit /S "$(winpath "$TOOL/bionic/desktop.reg")" 9>&- || SETUP_FAILED=1
+  wineserver_ -w 9>&-
   if [ -n "$SETUP_FAILED" ]; then
     echo "$(date +%H:%M:%S) prefix setup incomplete; the next launch tries again"
     return 0

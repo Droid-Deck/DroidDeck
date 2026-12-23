@@ -8,6 +8,7 @@ import shlex
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -975,14 +976,16 @@ class InterruptedPrefixSetup(unittest.TestCase):
             (self.builtins / name).write_text('bionic')
             (self.system32 / name).write_text('Wine builtin DLL proton')
 
-    def prepare(self, wine='true', link=''):
+    def script(self, wine='true', link=''):
         text = LAUNCH.read_text()
         block = text[text.index('is_builtin() {'):text.index('programs_left() {')]
-        return subprocess.run(
-            ['sh', '-c', f'wine_() {{ {wine}; }}\nwineserver_() {{ true; }}\n{block}\n{link}\nprepare_prefix\n'],
+        return dict(
+            args=['sh', '-c', f'wine_() {{ {wine}; }}\nwineserver_() {{ true; }}\n{block}\n{link}\nprepare_prefix\n'],
             env=dict(os.environ, COMPAT=str(self.compat), VERSION='bionic-2', F=str(self.root / 'tool/files'),
-                     TOOL=str(self.root / 'tool')),
-            capture_output=True, text=True, check=False).returncode
+                     TOOL=str(self.root / 'tool')), text=True)
+
+    def prepare(self, wine='true', link=''):
+        return subprocess.run(**self.script(wine, link), capture_output=True, check=False).returncode
 
     def version(self):
         return (self.compat / 'version').read_text().strip()
@@ -1180,6 +1183,46 @@ class InterruptedPrefixSetup(unittest.TestCase):
                     self.assertEqual('template user', (self.pfx / 'user.reg').read_text())
                     self.assertEqual('template', (self.pfx / 'drive_c/windows/win.ini').read_text())
                     self.assert_no_template_left()
+
+    def test_overlapping_launches_take_turns_with_the_template(self):
+        self.template()
+        shutil.rmtree(self.compat)
+        self.compat.mkdir()
+        moving = self.root / 'moving'
+        slow = f'mv() {{ touch "{moving}"; sleep 0.5; command mv "$@"; }}'
+        first = subprocess.Popen(**self.script(link=slow), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.addCleanup(first.communicate)
+        deadline = time.monotonic() + 10
+        while not moving.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertTrue(moving.exists())
+        second = subprocess.run(**self.script(), capture_output=True, check=False)
+        self.assertEqual(0, second.returncode)
+        self.assertNotIn('new prefix', second.stdout)
+        self.assertEqual(0, first.wait(20))
+        self.assertEqual('template registry', (self.pfx / 'system.reg').read_text())
+        self.assertEqual('template user', (self.pfx / 'user.reg').read_text())
+        self.assertEqual('template', (self.pfx / 'drive_c/windows/win.ini').read_text())
+        self.assert_finished()
+        self.assert_no_template_left()
+
+    def test_a_wine_process_left_running_does_not_keep_the_next_launch_waiting(self):
+        self.assertEqual(0, self.prepare(wine='{ sleep 5 >/dev/null 2>&1 & }'))
+        self.stamp().unlink()
+        started = time.monotonic()
+        self.assertEqual(0, self.prepare())
+        self.assertLess(time.monotonic() - started, 4)
+        self.assert_finished()
+
+    def test_nothing_is_linked_while_the_version_file_cannot_be_written(self):
+        version = self.compat / 'version'
+        version.unlink()
+        version.mkdir()
+        self.assertEqual(0, self.prepare())
+        self.assertEqual([], self.linked())
+        self.assertFalse(self.stamp().exists())
+        version.rmdir()
+        self.assert_finished()
 
     def test_template_move_that_dies_midway_is_completed_by_the_next_launch(self):
         self.template()
