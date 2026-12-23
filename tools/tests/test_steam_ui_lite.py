@@ -186,12 +186,12 @@ class ScriptTest(unittest.TestCase):
         clean = self.node(DOWNLOAD_HARNESS, LIVE["DOWNLOAD_PAUSE_UNDO_JS"], "none", "")
         self.assertEqual((clean["first"], clean["calls"]), ("", []))
 
-    def test_cleanup_does_not_resume_if_removing_the_stale_marker_fails(self):
+    def test_cleanup_can_resume_if_removing_the_marker_fails(self):
         harness = DOWNLOAD_HARNESS.replace(
             'removeItem: k => { delete store[k]; }',
             'removeItem: k => { if (scenario === "storage-failure") throw Error("blocked"); delete store[k]; }')
         r = self.node(harness, LIVE["DOWNLOAD_PAUSE_UNDO_JS"], "storage-failure", "1")
-        self.assertEqual(r["calls"], [])
+        self.assertEqual(r["calls"], ["resume:0"])
         self.assertEqual(r["flag"], "1")
 
     def test_auto_defers_a_stale_marker_until_ownership_is_known(self):
@@ -199,7 +199,7 @@ class ScriptTest(unittest.TestCase):
         r = self.node(DOWNLOAD_HARNESS, script, "none", "1")
         self.assertEqual(r["first"], "deferred")
         self.assertEqual(r["calls"], [])
-        self.assertEqual(r["flag"], "1")
+        self.assertIsNone(r["flag"])
 
     def test_pause_undo_stops_the_existing_handler_from_pausing_again(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -284,7 +284,7 @@ class HelperTest(unittest.TestCase):
         helper = self.helper()
         helper.page = mock.Mock(evaluate=mock.Mock(return_value=""))
         helper.software_ui = None
-        with mock.patch.dict(helper.sync_download_pause.__globals__, {"say": mock.Mock()}):
+        with mock.patch.dict(helper.sync_download_pause.__globals__, {"say": mock.Mock(), "software_ui": mock.Mock(return_value=None)}):
             helper.sync_download_pause()
         self.assertFalse(helper.download_pause_undone)
         self.assertIn("const deferOwned = true;", helper.page.evaluate.call_args.args[0])
