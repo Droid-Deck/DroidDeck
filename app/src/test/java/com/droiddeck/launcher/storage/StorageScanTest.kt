@@ -229,13 +229,13 @@ class StorageScanTest {
         try { desktopPackAccounting() } finally { StorageScan.diskBytes = blocks }
     }
 
-    @Test fun desktopSizeIsClampedToRemainingSystemBytes() {
+    @Test fun partiallyRemovedDesktopMeasuresOnlyRemainingOnDiskFiles() {
         val blocks = StorageScan.diskBytes
         StorageScan.diskBytes = { if (android.system.OsConstants.S_ISREG(it.st_mode)) it.st_size else 0 }
-        try { desktopSizeClamped() } finally { StorageScan.diskBytes = blocks }
+        try { partialDesktopRemovalAccounting() } finally { StorageScan.diskBytes = blocks }
     }
 
-    private fun writeDesktopPack(rootfs: File, reportedSize: Long) {
+    private fun writeDesktopPack(rootfs: File, entries: List<Pair<String, Long>>) {
         File(rootfs, com.droiddeck.launcher.runtime.DesktopPack.INFO).apply {
             parentFile?.mkdirs()
             writeText("""{"tag":"ubuntu-r1-desktop","url":"https://example.invalid/desktop.tar.zst","sha256":"00","size":1}""")
@@ -246,7 +246,7 @@ class StorageScanTest {
         }
         val manifest = File(rootfs, "${com.droiddeck.launcher.runtime.DesktopPack.META}/files.tsv.gz").apply { parentFile?.mkdirs() }
         java.util.zip.GZIPOutputStream(manifest.outputStream()).bufferedWriter().use {
-            it.write("N\tF\t$reportedSize\t00\tusr/bin/kwin_wayland\n")
+            for ((path, size) in entries) it.write("N\tF\t$size\t00\t$path\n")
         }
     }
 
@@ -262,7 +262,7 @@ class StorageScanTest {
         assertEquals(4096L, without.buckets.getValue(Bucket.DESKTOP))
 
         File(rootfs, "usr/bin/kwin_wayland").apply { parentFile?.mkdirs(); writeBytes(ByteArray(65536)) }
-        writeDesktopPack(rootfs, 65536L)
+        writeDesktopPack(rootfs, listOf("usr/bin/kwin_wayland" to 65536L))
 
         val with = StorageScan.scan(app)
         assertTrue(with.desktopPresent)
@@ -275,17 +275,18 @@ class StorageScanTest {
         assertTrue(with.buckets.getValue(Bucket.SYSTEM) >= 32768L)
     }
 
-    private fun desktopSizeClamped() {
+    private fun partialDesktopRemovalAccounting() {
         SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
         val rootfs = com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(app)
-        File(rootfs, "usr/bin/base").apply { parentFile?.mkdirs(); writeBytes(ByteArray(4096)) }
-        writeDesktopPack(rootfs, 10_000_000L)
+        File(rootfs, "usr/bin/base").apply { parentFile?.mkdirs(); writeBytes(ByteArray(32768)) }
+        File(rootfs, "usr/bin/kwin_wayland").apply { parentFile?.mkdirs(); writeBytes(ByteArray(65536)) }
+        writeDesktopPack(rootfs, listOf("usr/bin/kwin_wayland" to 65536L, "usr/bin/plasmashell" to 10_000_000L))
+        File(rootfs, com.droiddeck.launcher.runtime.DesktopRemoval.PENDING).writeText("ubuntu-r1-desktop\n")
 
         val report = StorageScan.scan(app)
         assertTrue(report.desktopPresent)
-        assertEquals(0L, report.buckets.getValue(Bucket.SYSTEM))
-        assertTrue(report.desktopBytes > 0L)
-        assertTrue(report.desktopBytes < 10_000_000L)
-        assertEquals(report.desktopBytes, report.buckets.getValue(Bucket.DESKTOP))
+        assertEquals(65536L, report.desktopBytes)
+        assertEquals(65536L, report.buckets.getValue(Bucket.DESKTOP))
+        assertTrue(report.buckets.getValue(Bucket.SYSTEM) >= 32768L)
     }
 }

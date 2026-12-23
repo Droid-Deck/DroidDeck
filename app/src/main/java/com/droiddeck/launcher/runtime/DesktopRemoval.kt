@@ -26,6 +26,23 @@ internal object DesktopRemoval {
         return lines(context, "kde-remove.tsv.gzip").sumOf { line -> line.split('\t').getOrNull(1)?.toLongOrNull() ?: 0L }
     }
 
+    fun installedPaths(context: Context): List<File> {
+        val root = LinuxRuntime.rootDir(context)
+        if (DesktopPack.info(root) != null) {
+            if (!DesktopPack.installed(root)) return emptyList()
+            return DesktopPack.entries(root)
+                .filter { it.kind == 'N' && it.type == 'F' }
+                .mapNotNull { DesktopPack.inside(root, it.path) }
+                .distinctBy { it.path }
+        }
+        val keep = protected(context, root)
+        return lines(context, "kde-remove.tsv.gzip")
+            .map(DesktopFileRemoval.Entry::parse)
+            .filter { it.kind == "F" && it.path !in keep }
+            .mapNotNull { DesktopFileRemoval.safeFile(root, it.path) }
+            .distinctBy { it.path }
+    }
+
     fun cleanLegacy(context: Context, listener: LinuxRuntimeInstaller.ProgressListener? = null) {
         val root = LinuxRuntime.rootDir(context)
         if (FileUtils.readString(File(root, CLEANED))?.trim() == "1") return
