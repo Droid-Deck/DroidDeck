@@ -359,7 +359,7 @@ static VkResult end_cmd(VkCommandBuffer c) {
     if (fail_end) { fail_end = 0; return VK_ERROR_OUT_OF_HOST_MEMORY; }
     return VK_SUCCESS;
 }
-static void record(VkCommandBuffer c) { assert(cmds[(uintptr_t)c].recording && !cmds[(uintptr_t)c].pending); }
+static void record(VkCommandBuffer c) { assert(cmds[(uintptr_t)c].recording && !cmds[(uintptr_t)c].pending && !frozen); }
 static void barrier(VkCommandBuffer c, VkPipelineStageFlags s, VkPipelineStageFlags d, VkDependencyFlags f, uint32_t nm,
                     const VkMemoryBarrier *m, uint32_t nb, const VkBufferMemoryBarrier *b, uint32_t ni, const VkImageMemoryBarrier *i) { record(c); }
 static void clear(VkCommandBuffer c, VkImage i, VkImageLayout l, const VkClearColorValue *v, uint32_t n, const VkImageSubresourceRange *r) { record(c); }
@@ -743,7 +743,14 @@ void blendp_bind_device(VkDevice d) {}
 void blendp_destroy(void) {}
 void blendp_forget_image(VkImage i) {}
 void blendp_begin_frame(void) {}
-void vkp_effects_begin_frame(void) {}
+static int begin_frame_waits, begun;
+/* The effects chain settles the queued frames before it frees the NPU's buffers. */
+void vkp_effects_begin_frame(void) {
+    begun++;
+    if (!begin_frame_waits) return;
+    vkp_queue_settle();
+    frozen = present_quarantined();
+}
 int blendp_draw(VkCommandBuffer c, VkImage s, VkFormat sf, int sw, int sh, int sg, VkImage d, VkFormat df, int dw, int dh, const VkImageBlit *b) { return -1; }
 struct droiddeck_color;
 int droiddeck_color_requested(void) { return 0; }
@@ -1229,6 +1236,16 @@ static void scene_quarantine(void) {
     assert(present_render(32, 32, &draw) == -1 && submitted == before);
 }
 
+/* The effects' own wait at the start of a frame fails: nothing more is recorded or submitted. */
+static void begin_frame_quarantine(int queued) {
+    frame();
+    fail_idle = begin_frame_waits = 1;
+    const int before = submitted, begun_before = begun;
+    if (queued) sc_layer_present_generated(&draw, 1, NULL, 64, 64, 1, NULL);
+    else assert(present_render(64, 64, &draw) == -1);
+    assert(begun == begun_before + 1 && frozen && present_quarantined() && submitted == before);
+}
+
 static void framegen_resize_quarantine(void) {
     frame();
     fail_idle = frozen = 1;
@@ -1469,6 +1486,8 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "no-engine")) no_engine();
     else if (!strncmp(name, "refused-", 8)) refused(name + 8);
     else if (!strcmp(name, "scene-quarantine")) scene_quarantine();
+    else if (!strcmp(name, "begin-frame-quarantine")) begin_frame_quarantine(0);
+    else if (!strcmp(name, "queued-begin-frame-quarantine")) begin_frame_quarantine(1);
     else if (!strcmp(name, "framegen-resize-quarantine")) framegen_resize_quarantine();
     else if (!strcmp(name, "recording-refused")) recording_refused();
     else if (!strcmp(name, "undrawable")) undrawable();

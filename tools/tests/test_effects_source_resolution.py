@@ -95,6 +95,9 @@ class EffectsSourceResolutionTest(unittest.TestCase):
     def test_a_frame_the_effects_lose_does_not_keep_its_screen_image(self):
         self.check_case('lost-frame')
 
+    def test_nothing_is_recorded_once_the_effects_wait_for_the_gpu_failed(self):
+        self.check_case('begin-frame-quarantine')
+
     def test_offscreen_pass_uses_the_game_buffer_as_effects_input(self):
         self.check_case('pass')
 
@@ -310,7 +313,8 @@ static int ensure_scene_image(int w, int h) {
 }
 static VkFilter vkp_effects_blit_filter(void) { return 0; }
 static void blendp_begin_frame(void) {}
-static void vkp_effects_begin_frame(void) {}
+static int begin_frame_quarantines;
+static void vkp_effects_begin_frame(void) { if (begin_frame_quarantines) g_dev_state = -3; }
 static int record_bars_clear(int cmd, int target, const VkImageBlit *blit) { return 1; }
 static int compose_hdr(int cmd, const struct vkp_draw *draws, int n, const struct vkp_hdr_frame *hdr,
                        int w, int h, int target, int format, int output) {
@@ -495,6 +499,16 @@ static void check_lost_frame(void) {
     assert(swapchains_destroyed == 1 && g_fifo_fault);
     int rw, rh;
     assert(pass_begin_impl(1920, 1080, &draw, 1, NULL, 0, &rw, &rh) == -1 && swapchains_destroyed == 1);
+}
+static void check_begin_frame_quarantine(void) {
+    struct vkp_draw draw = fullscreen();
+    int rw, rh;
+    begin_frame_quarantines = 1;
+    assert(render_impl(1920, 1080, &draw, 1, NULL, NULL, 0) == -1);
+    assert(g_dev_state == -3 && !effects_count && !copy_count && !screen_count);
+    g_dev_state = 1;
+    assert(pass_begin_impl(1920, 1080, &draw, 1, NULL, 0, &rw, &rh) == -1);
+    assert(g_dev_state == -3 && !effects_count && !copy_count);
 }
 static void check_input(int w, int h) {
     assert(effects_count == 1 && effects_w == w && effects_h == h);
@@ -890,6 +904,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[1], "framegen-order")) check_framegen_order();
     else if (!strcmp(argv[1], "tier2-size")) check_tier2_size();
     else if (!strcmp(argv[1], "lost-frame")) check_lost_frame();
+    else if (!strcmp(argv[1], "begin-frame-quarantine")) check_begin_frame_quarantine();
     else assert(0);
     puts("PASS");
 }

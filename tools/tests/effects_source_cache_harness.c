@@ -229,6 +229,16 @@ static void check_npu(void) {
     assert(npu_frame(2560, 1440, &w, &h) == g_t[0].img && w == 2560 && h == 1440);
     assert(!strcmp(npu_steps, "ISXO") && last_bound_pipeline == g_pipe[P_EASU] && g_scene.img == doubled);
 
+    /* The filters neither output needs are not built: one that cannot be would end the whole chain. */
+    const VkPipeline easu = g_pipe[P_EASU], rcas = g_pipe[P_RCAS];
+    g_vk.CreateShaderModule = refuse_shader;
+    g_pipe[P_RCAS] = VK_NULL_HANDLE;
+    assert(npu_frame(2560, 1440, &w, &h) == g_t[0].img && !strcmp(npu_steps, "ISXO"));
+    g_pipe[P_EASU] = VK_NULL_HANDLE;
+    assert(npu_frame(1920, 1080, &w, &h) == doubled && !strcmp(npu_steps, "ISXO") && g_ready == 1);
+    g_pipe[P_EASU] = easu;
+    g_pipe[P_RCAS] = rcas;
+
     /* No graph yet, or the NPU fails: FSR on the game's own picture. */
     g_t[0].w = 1920; g_t[0].h = 1080;
     npu_ready = 0;
