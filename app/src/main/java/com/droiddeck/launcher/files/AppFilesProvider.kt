@@ -32,12 +32,14 @@ class AppFilesProvider : DocumentsProvider() {
     private lateinit var base: File
     private lateinit var baseCanonical: String
     private lateinit var privatePaths: List<String>
+    private lateinit var sessionLogDirectoryPath: String
 
     override fun attachInfo(context: Context, info: ProviderInfo) {
         super.attachInfo(context, info)
         base = context.dataDir
         baseCanonical = base.canonicalPath
         privatePaths = privatePaths(context)
+        sessionLogDirectoryPath = SessionFiles.logDirectory(context).canonicalPath
     }
 
     override fun onCreate() = true
@@ -92,18 +94,23 @@ class AppFilesProvider : DocumentsProvider() {
     }
 
     override fun deleteDocument(documentId: String) {
-        SessionPerformanceLog.withRecorderLock {
-            val file = fileFor(documentId)
-            if (file.canonicalPath == baseCanonical || holdsPrivate(file)) {
+        val (file, reservation) = SessionPerformanceLog.withRecorderLock {
+            val candidate = fileFor(documentId)
+            if (candidate.canonicalPath == baseCanonical || holdsPrivate(candidate)) {
                 throw FileNotFoundException("$documentId holds the app's private files")
             }
-            // Keep the original path occupied until deletion finishes. Detaching it first
-            // would let a retry resolve and delete a replacement at the same document ID.
-            try {
-                deleteTree(file.toPath())
-            } catch (e: Exception) {
-                throw FileNotFoundException("could not delete $documentId: ${e.message}")
-            }
+            val reserved = SessionPerformanceLog.reserveMutation(candidate)
+                ?: throw FileNotFoundException("$documentId is being used by a protected operation")
+            candidate to reserved
+        }
+        try {
+            // Keep the original path occupied while deleting, but do not hold the recorder
+            // monitor during recursive filesystem work.
+            deleteTree(file.toPath())
+        } catch (e: Exception) {
+            throw FileNotFoundException("could not delete $documentId: ${e.message}")
+        } finally {
+            SessionPerformanceLog.releaseMutation(reservation)
         }
     }
 
@@ -217,34 +224,24 @@ class AppFilesProvider : DocumentsProvider() {
     }
 
     private fun holdsPrivate(f: File): Boolean {
-        if (f.isDirectory && SessionPerformanceLog.hasActiveRecordingUnder(f)) return true
+        if (f.isDirectory && (SessionPerformanceLog.hasActiveRecordingUnder(f) ||
+                SessionPerformanceLog.hasReservedMutationUnder(f))) return true
         val paths = listOfNotNull(f.absoluteFile.normalize().path, runCatching { f.canonicalPath }.getOrNull())
         if (paths.any { path -> path.split('/').any { it == SessionPerformanceLog.FILE } }) return true
         if (f.isDirectory && containsBenchmarkArtifact(f)) return true
-        return privatePaths.any { p -> File(p).exists() && paths.any { p.startsWith("$it/") } }
+        return privatePaths.any { p -> paths.any { path -> p.startsWith("$path/") } }
     }
 
-    private fun containsBenchmarkArtifact(directory: File): Boolean = try {
-        var found = false
-        Files.walkFileTree(directory.toPath(), object : SimpleFileVisitor<Path>() {
-            override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
-                val name = file.fileName?.toString().orEmpty()
-                if (attrs.isRegularFile && (name == SessionPerformanceLog.FILE || name.endsWith(".opted-out") ||
-                    name.startsWith(".") && (name.endsWith(".recording") || name.endsWith(".csv.pending")))) {
-                    found = true
-                    return FileVisitResult.TERMINATE
-                }
-                return FileVisitResult.CONTINUE
-            }
-
-            override fun visitFileFailed(file: Path, exc: IOException): FileVisitResult {
-                found = true
-                return FileVisitResult.TERMINATE
-            }
-        })
-        found
-    } catch (_: Exception) {
-        true
+    private fun containsBenchmarkArtifact(directory: File): Boolean {
+        // Session CSVs live directly inside session log folders. Benchmark-only exports
+        // are already protected by their private directory prefix, so don't walk arbitrary
+        // user-visible directory trees.
+        if (directory.parentFile?.canonicalPath != sessionLogDirectoryPath) return false
+        val children = directory.listFiles() ?: return true
+        return children.any { child ->
+            child.isFile && (child.name == SessionPerformanceLog.FILE || child.name.endsWith(".opted-out") ||
+                child.name.startsWith(".") && (child.name.endsWith(".recording") || child.name.endsWith(".csv.pending")))
+        }
     }
 
     private fun addRow(result: MatrixCursor, file: File) {
