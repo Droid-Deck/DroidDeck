@@ -21,7 +21,7 @@ internal interface VitureDeviceLink : GlassesLink {
 
     fun writeDisplay(code: Int, nativeMode: Boolean, allowed: () -> Boolean): Int? {
         if (!allowed()) return null
-        if (nativeMode) return deviceControl(VitureSdk.CONTROL_NATIVE_DISPLAY, code.toFloat())
+        if (nativeMode) return deviceControl(VitureSdk.CONTROL_NATIVE_DISPLAY, code.toFloat(), allowed = allowed)
         return if (send(VitureProtocol.MSG_DISPLAY, byteArrayOf(code.toByte()))) 0 else -1
     }
 }
@@ -85,7 +85,15 @@ internal class VitureSdkLink private constructor(
     }
 
     override fun writeDisplay(code: Int, nativeMode: Boolean, allowed: () -> Boolean): Int? = synchronized(lock) {
-        super<VitureDeviceLink>.writeDisplay(code, nativeMode, allowed)
+        if (nativeMode) return super<VitureDeviceLink>.writeDisplay(code, true, allowed)
+        if (!running) return -10
+        if (!allowed()) return null
+        val rc = VitureSdk.nativeCommand(token, VitureSdk.SET_DISPLAY, code, BooleanSupplier(allowed))
+        if (rc == VitureSdk.CONTROL_REVOKED) return null
+        if (rc < 0) return rc
+        val actual = VitureSdk.nativeCommand(token, VitureSdk.GET_DISPLAY, 0)
+        if (actual >= 0) listener?.onValue(VitureProtocol.MSG_GET_DISPLAY, actual)
+        0
     }
 
     override fun deviceControl(command: Int, value: Float, extra: Int, allowed: () -> Boolean): Int? = synchronized(lock) {
@@ -129,7 +137,7 @@ internal class VitureSdkLink private constructor(
         }
         val operation = when (msgId) {
             VitureProtocol.MSG_GET_DISPLAY -> VitureSdk.GET_DISPLAY
-            VitureProtocol.MSG_DISPLAY -> VitureSdk.SET_DISPLAY
+            VitureProtocol.MSG_DISPLAY -> return writeDisplay(value, false) { true } == 0
             VitureProtocol.MSG_GET_BRIGHTNESS -> VitureSdk.GET_BRIGHTNESS
             VitureProtocol.MSG_BRIGHTNESS -> VitureSdk.SET_BRIGHTNESS
             VitureProtocol.MSG_GET_VOLUME -> VitureSdk.GET_VOLUME
@@ -141,10 +149,6 @@ internal class VitureSdkLink private constructor(
         if (rc < 0) return result("command $operation", rc)
         if (operation == VitureSdk.GET_DISPLAY || operation == VitureSdk.GET_BRIGHTNESS || operation == VitureSdk.GET_VOLUME)
             listener?.onValue(msgId, rc)
-        else if (operation == VitureSdk.SET_DISPLAY) {
-            val actual = VitureSdk.nativeCommand(token, VitureSdk.GET_DISPLAY, 0)
-            if (actual >= 0) listener?.onValue(VitureProtocol.MSG_GET_DISPLAY, actual)
-        }
         true
     }
 

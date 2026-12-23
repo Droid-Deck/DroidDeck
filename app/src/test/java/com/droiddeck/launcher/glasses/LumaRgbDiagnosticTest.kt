@@ -31,9 +31,11 @@ class LumaRgbDiagnosticTest {
             val intent = android.content.Intent().putExtras(android.os.Bundle().apply { putBinder("grant", binder) })
             val remote = intent.extras!!.getBinder("grant")
             assertTrue(LumaRgbDiagnostic.grantValid(remote))
+            checkNotNull(LumaRgbDiagnostic.watchGrant(remote)).close()
             AgentAccess.setCommandsEnabled(context, false)
             AgentAccess.setCommandsEnabled(context, true)
             assertFalse(LumaRgbDiagnostic.grantValid(remote))
+            assertEquals(null, LumaRgbDiagnostic.watchGrant(remote))
             assertFalse(LumaRgbDiagnostic.grantValid(null))
             assertFalse(LumaRgbDiagnostic.grantValid(android.os.Binder()))
             val renewed = LumaRgbDiagnostic.grantBinder(context, AgentAccess.requireCommandGrant(context))
@@ -47,7 +49,7 @@ class LumaRgbDiagnosticTest {
         val captures = File(context.filesDir, "spatial/rgb-captures")
         for (transport in listOf("sdk", "uvc")) {
             val previous = captures.listFiles().orEmpty().toSet()
-            LumaRgbDiagnostic.perform(context, "camera", transport, 640, 480, 30, 1000) { false }
+            LumaRgbDiagnostic.perform(context, "camera", transport, 640, 480, 30, 1000, null)
             val folder = captures.listFiles()!!.single { it !in previous }
             val result = JSONObject(File(folder, "frame.json").readText())
             assertEquals(transport, result.getString("transport"))

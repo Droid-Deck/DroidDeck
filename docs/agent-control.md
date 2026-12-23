@@ -58,12 +58,14 @@ A `pending` response acknowledges the request. Check `glasses status` for the ap
 and any device error. Agent UI clicks require the same opt-in for hardware tracking changes,
 locking the display button, starting a VITURE import, deleting the saved SDK or using the camera preview.
 Turning droiddeckctl off invalidates queued VITURE writes that require opt-in, including SDK deletion.
-Turning it back on requires a fresh request. A device write or removal already in
-progress can finish, and DroidDeck can still restore a tracking mode it suspended.
+Turning it back on requires a fresh request. The native driver checks the grant
+under the device lock immediately before dispatch. An admitted SDK operation or
+removal can finish, and DroidDeck can still restore a tracking mode it suspended.
 An agent-selected RGB preview stops when its grant expires. The diagnostic worker
 checks with the app before loading an imported SDK, starting capture and saving
-the image. If the app exits or revokes the grant, the worker discards the pending
-image. Previously saved images remain on the device.
+the image. If the app exits or revokes the grant, the worker stops accepting
+frames, ends the capture and discards the pending image. Previously saved
+images remain on the device.
 The bridge rejects `ui click` on the SDK installation confirmation button even with commands
 enabled. DroidDeck trusts Android input, including `ui tap` from an authorized ADB host.
 Such a host can confirm the installation of the selected SDK.

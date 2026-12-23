@@ -80,6 +80,10 @@ private fun VitureCameraPreview(vendorId: Int, productId: Int, glassesName: Stri
         permissionDenied = !granted
         if (granted && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) camera.start()
     }
+    val settings = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        session?.vitureCameraPermissionOpen = false
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) camera.start()
+    }
     DisposableEffect(camera, lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -134,14 +138,14 @@ private fun VitureCameraPreview(vendorId: Int, productId: Int, glassesName: Stri
                         stringResource(if (permissionDenied) R.string.viture_camera_settings else R.string.viture_camera_allow),
                         onClick = {
                             AgentAccess.requireCommandsForUiAction()
-                            if (permissionDenied) context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                Uri.parse("package:${context.packageName}")))
-                            else {
-                                session?.vitureCameraPermissionOpen = true
-                                runCatching { permission.launch(Manifest.permission.CAMERA) }.onFailure {
-                                    session?.vitureCameraPermissionOpen = false
-                                    permissionDenied = true
-                                }
+                            session?.vitureCameraPermissionOpen = true
+                            runCatching {
+                                if (permissionDenied) settings.launch(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    Uri.parse("package:${context.packageName}")))
+                                else permission.launch(Manifest.permission.CAMERA)
+                            }.onFailure {
+                                session?.vitureCameraPermissionOpen = false
+                                permissionDenied = true
                             }
                         })
                     VitureCamera.Status.USB_DENIED, VitureCamera.Status.DISCONNECTED, VitureCamera.Status.FAILED ->

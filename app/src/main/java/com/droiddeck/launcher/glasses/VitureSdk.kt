@@ -52,13 +52,13 @@ internal object VitureSdk {
     external fun nativeCapture(token: Long, enabled: Boolean, ratePermille: Int)
     external fun nativeStereo(token: Long, left: java.nio.ByteBuffer, right: java.nio.ByteBuffer, metadata: DoubleArray, head: FloatArray, waitForPose: Boolean): Long
     external fun nativeCameraSynchronized(token: Long, sourceSeconds: Double): Boolean
-    external fun nativeRgbSnapshot(vid: Int, pid: Int, fd: Int, metadata: LongArray, logFd: Int, allowed: BooleanSupplier): ByteArray?
+    external fun nativeRgbSnapshot(vid: Int, pid: Int, fd: Int, metadata: LongArray, logFd: Int, grantFd: Int): ByteArray?
     external fun nativeType(token: Long): Int
     external fun nativeFirmware(token: Long): String?
     external fun nativeSerialHash(token: Long): ByteArray?
     external fun nativeSpatialDiagnostics(token: Long): DoubleArray?
     external fun nativeTracking(token: Long, enabled: Boolean): Int
-    external fun nativeCommand(token: Long, command: Int, value: Int): Int
+    external fun nativeCommand(token: Long, command: Int, value: Int, allowed: BooleanSupplier = BooleanSupplier { true }): Int
     external fun nativeDeviceCapabilities(token: Long): Int
     external fun nativeDeviceValue(token: Long, key: Int): Float
     const val CONTROL_REVOKED = -10002

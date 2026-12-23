@@ -1209,6 +1209,36 @@ class GlassesVitureControlsTest {
         assertFalse(settings.value.headTracking)
     }
 
+    @Test fun revokedCarinaResetKeepsTheOriginButAPartialFailureInvalidatesIt() {
+        val context = RuntimeEnvironment.getApplication()
+        val session = SpatialTracking.session
+        session.reset(42, 1.6f)
+        val before = session.originGeneration
+        field("sink").set(null, Glasses.PoseSink { _, _, _, _, _ -> })
+        device.trackingEnabled = true
+        state.value = state.value.copy(tracking = true)
+        try {
+            AgentAccess.setCommandsEnabled(context, true)
+            device.beforeControlLock = { AgentAccess.setCommandsEnabled(context, false) }
+            AgentAccess.dispatchUiAction(context) { Glasses.setVitureControl(VitureSdk.CONTROL_CARINA_RESET) }
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(device.controls.isEmpty())
+            assertEquals(before, session.originGeneration)
+            assertEquals(before, device.originAtRestart)
+            assertFalse(session.needsRecenter)
+            device.failReset = true
+            Glasses.setVitureControl(VitureSdk.CONTROL_CARINA_RESET)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertNotNull(state.value.viture!!.error)
+            assertEquals(before + 1, session.originGeneration)
+            assertEquals(before + 1, device.originAtRestart)
+        } finally {
+            AgentAccess.setCommandsEnabled(context, false)
+            session.reset(43, 1.6f)
+            SpatialTracking.refreshStatus()
+        }
+    }
+
     @Test fun carinaRecenterInvalidatesTheOriginOnlyWhenAccepted() {
         val session = SpatialTracking.session
         session.reset(42, 1.6f)
@@ -2333,6 +2363,34 @@ class GlassesVitureControlsTest {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(11))
         assertEquals(0f, device.nativeDof)
         assertTrue(settings.value.headTracking)
+    }
+
+    @Test fun firstPoseCannotCommitHostTrackingIfTheRestoreRecordSurvives() {
+        startIdentifiedTrial()
+        val context = RuntimeEnvironment.getApplication()
+        val prefs = context.getSharedPreferences("glasses", Context.MODE_PRIVATE)
+        failSettingsCommit(context, prefs)
+        try {
+            firstSdkPose()
+            assertFalse(settings.value.headTracking)
+            assertFalse(prefs.getBoolean("headTracking", true))
+            assertEquals(2f, device.nativeDof)
+            assertNotNull(state.value.viture!!.error)
+            assertNull(field("hostTrial").get(null))
+            assertTrue(prefs.all.keys.any { it.startsWith("nativeRestore.") })
+        } finally {
+            field("app").set(null, context)
+        }
+        reconnect("serial-a")
+        assertEquals(2f, device.nativeDof)
+        assertFalse(prefs.all.keys.any { it.startsWith("nativeRestore.") })
+        Glasses.setHeadTracking(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        firstSdkPose()
+        assertTrue(settings.value.headTracking)
+        assertEquals(0f, device.nativeDof)
+        assertNull(field("vrNativeDof").get(null))
+        assertFalse(prefs.all.keys.any { it.startsWith("nativeRestore.") })
     }
 
     @Test fun silentPoseStreamRollsBackAnAcceptedStart() {
@@ -3475,13 +3533,18 @@ class GlassesVitureControlsTest {
         assertFalse(state.value.sbs)
     }
 
-    @Test fun runningWhileTheRestoreWaitsForThePoseLockCancelsTheWrite() {
+    @Test fun runningWhileTheRestoreWaitsForThePoseLockCancelsTheWrite() = cancelPendingRestore(false)
+
+    @Test fun runningAfterTheDisplayCheckStillCancelsTheNativeWrite() = cancelPendingRestore(true)
+
+    private fun cancelPendingRestore(atControl: Boolean) {
         stopWithUnconfirmedManualChoice()
         val main = shadowOf(Looper.getMainLooper())
         main.idleFor(Duration.ofSeconds(8))
         device.displayResult = 0
         device.nativeDisplay = 0x37
-        device.beforeDisplayLock = {
+        if (atControl) device.beforeControlLock = { Glasses.setVrActive(true) }
+        else device.beforeDisplayLock = {
             device.beforeDisplayLock = null
             Glasses.setVrActive(true)
         }
@@ -4798,6 +4861,7 @@ class GlassesVitureControlsTest {
         var failDofRead = false
         var failAfterNextDof = false
         var failRecenter = false
+        var failReset = false
         override var displayIdentity: String? = null
         var nativeDisplay = 0x34
         var rejectDisplay = false
@@ -4840,6 +4904,7 @@ class GlassesVitureControlsTest {
             if (command == VitureSdk.CONTROL_NATIVE_DISPLAY) return displayResult
             if (command == VitureSdk.CONTROL_NATIVE_MODE && (failNativeMode || value == 0f && failBypass)) return -7
             if (command == VitureSdk.CONTROL_CARINA_RECENTER && failRecenter) return -10
+            if (command == VitureSdk.CONTROL_CARINA_RESET && failReset) return -10
             if (command == VitureSdk.CONTROL_NATIVE_DOF) {
                 if (failRestore && value > 0f) return -7
                 if (value == 0f) beforeHandoff?.invoke()

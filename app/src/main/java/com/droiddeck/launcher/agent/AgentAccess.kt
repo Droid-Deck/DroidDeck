@@ -1,6 +1,8 @@
 package com.droiddeck.launcher.agent
 
 import android.content.Context
+import android.os.Parcel
+import android.os.ParcelFileDescriptor
 
 object AgentAccess {
     const val MAX_REQUEST_CHARS = 256 * 1024
@@ -11,10 +13,19 @@ object AgentAccess {
 
     private val commandLock = Any()
     private var commandGrant = CommandGrant()
+    private var revocationPipe: Array<ParcelFileDescriptor>? = null
 
     internal class CommandGrant {
         fun isValid(context: Context) = synchronized(commandLock) {
             commandGrant === this && commandsAllowed(context)
+        }
+
+        fun writeRevocationSignal(context: Context, reply: Parcel): Boolean = synchronized(commandLock) {
+            if (!isValid(context)) return false
+            // Only the app owns the writer. Revocation and app death both hang up every worker's reader.
+            val pipe = revocationPipe ?: ParcelFileDescriptor.createPipe().also { revocationPipe = it }
+            reply.writeFileDescriptor(pipe[0].fileDescriptor)
+            true
         }
     }
 
@@ -26,7 +37,11 @@ object AgentAccess {
     fun setCommandsEnabled(context: Context, enabled: Boolean) {
         synchronized(commandLock) {
             // Re-enabling commands must not revive work queued under the previous grant.
-            if (!enabled) commandGrant = CommandGrant()
+            if (!enabled) {
+                revocationPipe?.forEach { runCatching { it.close() } }
+                revocationPipe = null
+                commandGrant = CommandGrant()
+            }
             prefs(context).edit().putBoolean(KEY_COMMANDS, enabled).apply()
         }
         if (!enabled) {

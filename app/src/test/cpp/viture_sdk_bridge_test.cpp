@@ -61,12 +61,39 @@ void reset() {
     applied_dof = -1;
 }
 
+void test_capture_revocation() {
+    using namespace droiddeck::viture;
+    int fds[2];
+    assert(pipe(fds) == 0);
+    std::mutex mutex;
+    std::unique_lock<std::mutex> lock(mutex);
+    std::condition_variable ready;
+    assert(!capture_allowed(-1));
+    assert(capture_allowed(fds[0]));
+    assert(wait_for_capture(fds[0], ready, lock, std::chrono::seconds(1), [] { return true; }));
+    assert(!wait_for_capture(fds[0], ready, lock, std::chrono::seconds(1), [&] {
+        assert(close(fds[1]) == 0);
+        return false;
+    }));
+    assert(!capture_allowed(fds[0]));
+    close(fds[0]);
+}
+
 int change_display() {
     return device_control(1, 6, 0x3d, 0, [] { return true; });
 }
 }
 
 int main() {
+    test_capture_revocation();
+    reset();
+    int checks = 0;
+    assert(device_control(1, 6, 0x3d, 0, [&] { return ++checks == 1; }) == kControlRevoked);
+    assert(display_calls == 0 && set_dof_calls == 0);
+    mode_result = 0;
+    assert(set_display(*session, 0x41, [] { return mode_calls == 0; }) == kControlRevoked);
+    assert(mode_calls == 1 && display_calls == 0 && mode_changes == 0);
+
     reset();
     session->tracking = false;
     assert(device_control(1, 4, 0, 0, [] { return false; }) == kControlRevoked);

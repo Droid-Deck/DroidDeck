@@ -911,7 +911,6 @@ object Glasses {
                 return false
             }
         }
-        if (command == VitureSdk.CONTROL_CARINA_RESET) SpatialTracking.invalidateOrigin(_settings.value.eyeHeightCm / 100f)
         val explicitOff = explicitTracking && command == VitureSdk.CONTROL_NATIVE_DOF && value == 0f
         if (explicitTracking && !explicitOff && !stageNativeChoice()) {
             readAfterFailure()
@@ -925,6 +924,7 @@ object Glasses {
             readAfterFailure()
             return false
         }
+        if (command == VitureSdk.CONTROL_CARINA_RESET) SpatialTracking.invalidateOrigin(_settings.value.eyeHeightCm / 100f)
         val handoff = command == VitureSdk.CONTROL_NATIVE_MODE && value == 1f && !old.nativeTracking
         if (rc == 0) {
             if (dofAction == DofAction.HOST) {
@@ -2111,7 +2111,7 @@ object Glasses {
                     val trial = currentHostTrial() ?: return@post
                     if (trial.poll !== poll || (link as? VitureDeviceLink)?.trackingEnabled != true) return@post
                     if (trial.restore.temporary) hostTrial = null
-                    else if (!clearNativeRestore(accepted = true)) vitureError(-10)
+                    else if (!clearNativeRestore(key = trial.restore.key)) failHostTrial(trial)
                 }
             }
             imuPackets++

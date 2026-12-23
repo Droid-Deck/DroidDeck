@@ -89,6 +89,15 @@ class VitureSdkImportControlsTest {
             session.activityResultRegistry.dispatchResult(request.requestCode, false)
             assertFalse(session.vitureCameraPermissionOpen)
         }
+        compose.renderPendingChanges()
+        compose.onNodeWithText(text(R.string.viture_camera_settings)).performClick()
+        compose.runOnIdle {
+            assertTrue(session.vitureCameraPermissionOpen)
+            val settings = shadowOf(session).nextStartedActivityForResult
+            assertEquals(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, settings.intent.action)
+            session.activityResultRegistry.dispatchResult(settings.requestCode, Activity.RESULT_CANCELED, null)
+            assertFalse(session.vitureCameraPermissionOpen)
+        }
     }
 
     @Test fun importOpensAndroidDocumentPickerAndRemainsAvailableAcrossTabs() {

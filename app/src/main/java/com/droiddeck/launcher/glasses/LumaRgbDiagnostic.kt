@@ -11,6 +11,7 @@ import android.os.Binder
 import android.os.Bundle
 import android.os.IBinder
 import android.os.Parcel
+import android.os.ParcelFileDescriptor
 import android.util.AtomicFile
 import com.droiddeck.launcher.agent.AgentAccess
 import org.json.JSONObject
@@ -18,29 +19,42 @@ import java.io.File
 import java.util.function.BooleanSupplier
 
 internal object LumaRgbDiagnostic {
+    private const val CHECK_GRANT = IBinder.FIRST_CALL_TRANSACTION
+    private const val WATCH_GRANT = CHECK_GRANT + 1
+
     // The worker has its own process and cannot observe the app's in-memory grant or preference cache.
     internal fun grantBinder(app: Context, grant: AgentAccess.CommandGrant): IBinder = object : Binder() {
         override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
-            if (code != IBinder.FIRST_CALL_TRANSACTION) return super.onTransact(code, data, reply, flags)
+            if (code != CHECK_GRANT && code != WATCH_GRANT) return super.onTransact(code, data, reply, flags)
             if (reply == null || Binder.getCallingUid() != android.os.Process.myUid()) return false
+            if (code == WATCH_GRANT) return try {
+                grant.writeRevocationSignal(app, reply)
+            } catch (_: java.io.IOException) {
+                false
+            }
             reply.writeInt(if (grant.isValid(app)) 1 else 0)
             return true
         }
     }
 
-    internal fun grantValid(binder: IBinder?): Boolean {
-        if (binder == null) return false
+    private fun <T> queryGrant(binder: IBinder?, code: Int, read: (Parcel) -> T): T? {
+        if (binder == null) return null
         val data = Parcel.obtain()
         val reply = Parcel.obtain()
         return try {
-            binder.transact(IBinder.FIRST_CALL_TRANSACTION, data, reply, 0) && reply.readInt() == 1
+            if (binder.transact(code, data, reply, 0)) read(reply) else null
         } catch (_: android.os.RemoteException) {
-            false
+            null
         } finally {
             reply.recycle()
             data.recycle()
         }
     }
+
+    internal fun grantValid(binder: IBinder?) = queryGrant(binder, CHECK_GRANT) { it.readInt() } == 1
+
+    internal fun watchGrant(binder: IBinder?): ParcelFileDescriptor? =
+        queryGrant(binder, WATCH_GRANT) { it.readFileDescriptor() }
 
     private fun requireGrant(allowed: BooleanSupplier) = check(allowed.asBoolean) { "RGB capture authorization expired" }
 
@@ -131,7 +145,8 @@ internal object LumaRgbDiagnostic {
     }
 
     internal fun perform(context: Context, deviceName: String, transport: String, width: Int, height: Int,
-                         fps: Int, durationMs: Int, allowed: BooleanSupplier) {
+                         fps: Int, durationMs: Int, grant: IBinder?) {
+        val allowed = BooleanSupplier { grantValid(grant) }
         val folder=File(context.filesDir,"spatial/rgb-captures/${System.nanoTime()}").apply { mkdirs() }
         val startedMs=android.os.SystemClock.elapsedRealtime()
         val workerPid=android.os.Process.myPid()
@@ -159,11 +174,15 @@ internal object LumaRgbDiagnostic {
                 android.os.ParcelFileDescriptor.open(File(folder,"usb.log"),
                     android.os.ParcelFileDescriptor.MODE_CREATE or android.os.ParcelFileDescriptor.MODE_TRUNCATE or
                         android.os.ParcelFileDescriptor.MODE_WRITE_ONLY).use { log ->
-                    requireGrant(allowed)
-                    if(direct) UvcRgbDiagnostic.nativeSnapshot(connection.fileDescriptor,width,height,fps,durationMs,metadata,log.fd,allowed)
-                    else VitureSdk.nativeRgbSnapshot(device.vendorId,device.productId,connection.fileDescriptor,metadata,log.fd,allowed)
+                    checkNotNull(watchGrant(grant)) { "RGB capture authorization expired" }.use { signal ->
+                        if (direct) UvcRgbDiagnostic.nativeSnapshot(connection.fileDescriptor, width, height, fps,
+                            durationMs, metadata, log.fd, signal.fd)
+                        else VitureSdk.nativeRgbSnapshot(device.vendorId, device.productId,
+                            connection.fileDescriptor, metadata, log.fd, signal.fd)
+                    }
                 }
             } finally { connection.close() }
+            requireGrant(allowed)
             check(jpeg != null) { "RGB camera returned no frame ($transport status ${metadata[4]}, callbacks ${metadata[5]})" }
             saveSnapshot(folder, jpeg, allowed)
             val info=JSONObject().put("state","completed").put("path",folder.path)
@@ -202,7 +221,7 @@ class LumaRgbCaptureService : Service() {
                 try { LumaRgbDiagnostic.perform(this,intent?.getStringExtra("device") ?: "",
                     intent?.getStringExtra("transport") ?: "sdk",intent?.getIntExtra("width",640) ?: 640,
                     intent?.getIntExtra("height",480) ?: 480,intent?.getIntExtra("fps",30) ?: 30,
-                    intent?.getIntExtra("durationMs",5000) ?: 5000) { LumaRgbDiagnostic.grantValid(grant) } }
+                    intent?.getIntExtra("durationMs",5000) ?: 5000, grant) }
                 finally {
                     stopSelf()
                     android.os.Process.killProcess(android.os.Process.myPid())
