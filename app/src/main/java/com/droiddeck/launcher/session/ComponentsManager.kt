@@ -1255,6 +1255,7 @@ object ComponentsManager {
                         }
                     }
                     val kind = q.optString("kind")
+                    if (managed(comp)) continue
                     if (kind == "guardedOriginal" || kind == "guardedPackage" || kind == "guardedTrial") {
                         val active = state.optJSONObject("active")?.optJSONObject(pid)?.optJSONObject(comp)
                         val valid = if (kind == "guardedTrial") {
@@ -1264,6 +1265,7 @@ object ComponentsManager {
                                 active == null || (active.optString("file").isEmpty() && active.optLong("at", -1L) == -1L)
                             } else active != null && active.optString("file") == expectedFile && active.optLong("at", -1L) == expectedAt
                             p.version == q.optString("trialExpectedVersion") && sameBaseline &&
+                                SessionPrefs.componentMode(context, comp) == ComponentUpdates.AUTO &&
                                 q.optString("targetFile") !in rejectedNightlies
                         } else {
                             val expectedSelectionGeneration = q.optLong("rollbackExpectedSelectionGeneration", -1L)
@@ -1305,6 +1307,11 @@ object ComponentsManager {
                             (!q.optString("targetFile").startsWith("DD-dxvk-arm64ec-") ||
                                 !packageArm64x(context, q.optString("targetFile"), "dxvk"))) {
                             Log.w(TAG, "${p.name}: refusing guarded nightly without required ARM64X DXVK DLLs")
+                            val pending = state.optJSONObject("pendingGuardedTrials")?.optJSONObject(pid)
+                            if (pending?.optJSONObject(comp)?.optString("targetFile") == q.optString("targetFile")) {
+                                pending.remove(comp)
+                                if (pending.length() == 0) state.optJSONObject("pendingGuardedTrials")?.remove(pid)
+                            }
                             comps.remove(comp)
                             continue
                         }
@@ -1329,7 +1336,6 @@ object ComponentsManager {
                         }.onFailure { Log.w(TAG, "guarded queued action ${p.name}", it) }
                         continue
                     }
-                    if (managed(comp)) continue
                     if (q.optBoolean("rollback")) {
                         val manual = SessionPrefs.componentMode(context, comp) != ComponentUpdates.AUTO
                         val active = state.optJSONObject("active")?.optJSONObject(pid)?.optJSONObject(comp)
@@ -1491,6 +1497,9 @@ object ComponentsManager {
     fun cancelQueued(context: Context, protonId: String, comp: String) = synchronized(lock) {
         val state = loadState(context)
         state.sub("queued").optJSONObject(protonId)?.remove(comp)
+        val pending = state.optJSONObject("pendingGuardedTrials")?.optJSONObject(protonId)
+        pending?.remove(comp)
+        if (pending?.length() == 0) state.optJSONObject("pendingGuardedTrials")?.remove(protonId)
         saveState(context, state)
     }
 
@@ -1735,8 +1744,13 @@ object ComponentsManager {
         state.optJSONObject("queued")?.optJSONObject(from)?.let { queued ->
             queued.keys().forEach { comp ->
                 val entry = queued.optJSONObject(comp) ?: return@forEach
-                if (comp in COMPONENTS && entry.optString("kind") == "package" &&
-                    !entry.optBoolean("replayFailed") && present(entry.optString("file"))) put(comp, entry)
+                val kind = entry.optString("kind")
+                val file = if (kind == "guardedTrial") entry.optString("targetFile") else entry.optString("file")
+                if (comp in COMPONENTS && !entry.optBoolean("replayFailed") &&
+                    (kind == "package" || kind == "guardedTrial") && present(file)) {
+                    put(comp, if (kind == "guardedTrial") JSONObject(entry.toString())
+                        .put("kind", "package").put("file", file).put("trial", true) else entry)
+                }
             }
         }
     }
@@ -1749,7 +1763,10 @@ object ComponentsManager {
         val published = File(launchDir(context), "desired.tsv")
         val listed = published.takeIf { it.isFile }
             ?.useLines { rows -> rows.any { it.split('\t').getOrNull(1) == dirName } } == true
-        if ((selected || listed) && runCatching { saveState(context, state) }.onFailure { Log.w(TAG, "forget $id", it) }.isFailure) return false
+        val pendingTrials = state.optJSONObject("pendingGuardedTrials")
+        val clearedTrial = if (!listed) pendingTrials?.remove(id) != null else false
+        if (pendingTrials?.length() == 0) state.remove("pendingGuardedTrials")
+        if ((selected || listed || clearedTrial) && runCatching { saveState(context, state) }.onFailure { Log.w(TAG, "forget $id", it) }.isFailure) return false
         val originals = File(originalsDir(context), id)
         val store = File(launchDir(context), "store")
         val used = published.takeIf { it.isFile }?.useLines { rows ->
