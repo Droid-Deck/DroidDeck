@@ -1,3 +1,4 @@
+import contextlib
 import importlib.machinery
 import importlib.util
 import os
@@ -1053,57 +1054,174 @@ class InterruptedPrefixSetup(unittest.TestCase):
         self.assertNotEqual(first, copied.stat().st_ino)
         self.assertTrue(copied.stat().st_mode & 0o200)
 
-    def fail_command(self, name, partly):
-        real = shutil.which(name)
-        tools = self.root / 'bin'
-        tools.mkdir(exist_ok=True)
-        shim = tools / name
-        shim.write_text(f'#!/bin/sh\ncase "$*" in *"$BROKEN"*) {partly}; exit 1 ;; esac\nexec {real} "$@"\n')
-        shim.chmod(0o755)
-        return f'PATH={tools}:$PATH'
+    @contextlib.contextmanager
+    def broken_command(self, name, target, partly=':', end='exit 1'):
+        with tempfile.TemporaryDirectory(dir=self.root) as tools:
+            shim, calls = Path(tools) / name, Path(tools) / 'calls'
+            shim.write_text(f'#!/bin/sh\ncase "$*" in *"{target}") echo hit >> "{calls}"; {partly}; {end} ;; esac\n'
+                            f'exec {shutil.which(name)} "$@"\n')
+            shim.chmod(0o755)
+            yield f'PATH={tools}:$PATH'
+            self.assertTrue(calls.exists(), f'{name} was never called for {target}')
+
+    def assert_unfinished(self, broken):
+        self.assertEqual(0, self.prepare(link=broken))
+        self.assertFalse(self.stamp().exists())
+        self.assertEqual([], list(self.system32.glob('*.dd-new')))
+
+    def assert_finished(self):
+        self.assertEqual(0, self.prepare())
+        self.assertEqual('bionic-2', self.stamp().read_text().strip())
+        self.assertEqual(['a.dll', 'b.dll'], self.linked())
+        self.assertEqual([], list(self.system32.glob('*.dd-new')))
 
     def test_failed_runtime_copy_keeps_the_old_file_and_is_finished_by_the_next_launch(self):
-        for name in ('msvcp140.dll', 'vcruntime140.dll', 'ucrtbase.dll'):
+        names = ('msvcp140.dll', 'vcruntime140.dll', 'ucrtbase.dll')
+        for name in names:
             (self.builtins / name).write_text('Wine builtin DLL bionic')
-        steps = {'cp': 'printf half > "$2"', 'chmod': ':', 'mv': ':'}
-        for step, partly in steps.items():
-            with self.subTest(step=step):
-                self.stamp().unlink(missing_ok=True)
-                for name in ('msvcp140.dll', 'vcruntime140.dll', 'ucrtbase.dll'):
-                    (self.system32 / name).unlink(missing_ok=True)
-                linked = self.system32 / 'msvcp140.dll'
-                linked.symlink_to(self.builtins / 'msvcp140.dll')
-                (self.system32 / 'vcruntime140.dll').write_text('Wine builtin DLL proton')
-                (self.system32 / 'ucrtbase.dll').write_text('native')
-                broken = 'BROKEN=.dll.dd-new; export BROKEN; ' + self.fail_command(step, partly)
-                self.assertEqual(0, self.prepare(link=broken))
-                self.assertFalse(self.stamp().exists())
-                self.assertEqual([], list(self.system32.glob('*.dd-new')))
-                self.assertEqual(str(self.builtins / 'msvcp140.dll'), os.readlink(linked))
-                self.assertEqual('Wine builtin DLL proton', (self.system32 / 'vcruntime140.dll').read_text())
-                self.assertEqual('native', (self.system32 / 'ucrtbase.dll').read_text())
-                self.assertEqual(['a.dll', 'b.dll'], self.linked())
-                self.assertEqual(0, self.prepare())
-                self.assertEqual('bionic-2', self.stamp().read_text().strip())
-                self.assertFalse(linked.is_symlink())
-                self.assertEqual('Wine builtin DLL bionic', (self.system32 / 'vcruntime140.dll').read_text())
-                self.assertEqual('native', (self.system32 / 'ucrtbase.dll').read_text())
+        linked, copied, native = (self.system32 / name for name in names)
+        steps = [('cp', 'printf half > "$2"', '.dd-new'), ('chmod', ':', '.dd-new'), ('mv', ':', '')]
+        for step, partly, suffix in steps:
+            for name in ('msvcp140.dll', 'vcruntime140.dll'):
+                with self.subTest(step=step, name=name):
+                    self.stamp().unlink(missing_ok=True)
+                    for path in (linked, copied, native):
+                        path.unlink(missing_ok=True)
+                    linked.symlink_to(self.builtins / 'msvcp140.dll')
+                    copied.write_text('Wine builtin DLL proton')
+                    native.write_text('native')
+                    with self.broken_command(step, f'/system32/{name}{suffix}', partly) as broken:
+                        self.assert_unfinished(broken)
+                    if name == 'msvcp140.dll':
+                        self.assertEqual(str(self.builtins / name), os.readlink(linked))
+                    else:
+                        self.assertEqual('Wine builtin DLL proton', copied.read_text())
+                    self.assertEqual('native', native.read_text())
+                    self.assertEqual(['a.dll', 'b.dll'], self.linked())
+                    self.assert_finished()
+                    self.assertFalse(linked.is_symlink())
+                    self.assertEqual('Wine builtin DLL bionic', copied.read_text())
+                    self.assertEqual('native', native.read_text())
 
-    def test_failed_link_is_finished_by_the_next_launch(self):
-        for broken in ('a.dll', 'dosdevices/c:', 'dosdevices/z:'):
-            with self.subTest(link=broken):
-                self.stamp().unlink(missing_ok=True)
-                for path in (self.system32 / 'a.dll', self.pfx / 'dosdevices/c:', self.pfx / 'dosdevices/z:'):
+    def test_failed_link_keeps_the_old_entry_and_is_finished_by_the_next_launch(self):
+        old = self.root / 'old.dll'
+        old.write_text('old tool')
+        path = self.system32 / 'a.dll'
+        for step, suffix in (('ln', '.dd-new'), ('mv', '')):
+            for kind in ('builtin', 'link'):
+                with self.subTest(step=step, kind=kind):
+                    self.stamp().unlink(missing_ok=True)
                     path.unlink(missing_ok=True)
-                path_with_shim = f'BROKEN={broken}; export BROKEN; ' + self.fail_command('ln', ':')
-                self.assertEqual(0, self.prepare(link=path_with_shim))
+                    path.symlink_to(old) if kind == 'link' else path.write_text('Wine builtin DLL proton')
+                    with self.broken_command(step, f'/system32/a.dll{suffix}') as broken:
+                        self.assert_unfinished(broken)
+                    self.assertEqual('old tool' if kind == 'link' else 'Wine builtin DLL proton', path.read_text())
+                    self.assertTrue((self.system32 / 'b.dll').is_symlink())
+                    self.assert_finished()
+                    self.assertEqual('bionic', path.read_text())
+        self.assertEqual('old tool', old.read_text())
+
+    def test_failed_new_link_is_finished_by_the_next_launch(self):
+        for path in (self.system32 / 'a.dll', self.pfx / 'dosdevices/c:', self.pfx / 'dosdevices/z:'):
+            with self.subTest(link=path.name):
+                self.stamp().unlink(missing_ok=True)
+                path.unlink(missing_ok=True)
+                with self.broken_command('ln', str(path)) as broken:
+                    self.assert_unfinished(broken)
+                self.assertFalse(path.is_symlink())
+                self.assert_finished()
+                self.assertTrue(path.is_symlink())
+
+    def test_link_to_a_folder_is_replaced_and_the_folder_left_alone(self):
+        folder = self.root / 'folder'
+        folder.mkdir()
+        (self.system32 / 'a.dll').unlink()
+        (self.system32 / 'a.dll').symlink_to(folder)
+        self.assert_finished()
+        self.assertEqual([], list(folder.iterdir()))
+
+    def test_failed_settings_import_is_finished_by_the_next_launch(self):
+        self.assertEqual(0, self.prepare(wine='false'))
+        self.assertFalse(self.stamp().exists())
+        self.assert_finished()
+
+    def template(self):
+        template = self.root / 'tool/files/default_pfx'
+        (template / 'drive_c/windows/system32').mkdir(parents=True)
+        (template / 'drive_c/windows/win.ini').write_text('template')
+        (template / 'drive_c/windows/system32/b.dll').write_text('Wine builtin DLL template')
+        (template / 'system.reg').write_text('template registry')
+        (template / 'user.reg').write_text('template user')
+        return template
+
+    def marker(self):
+        return self.compat / '.droiddeck-bionic-template'
+
+    def assert_no_template_left(self):
+        self.assertFalse(self.marker().exists())
+        self.assertFalse((self.compat / 'pfx.dd-new').exists())
+
+    def test_template_copy_that_dies_after_the_registry_is_completed_by_the_next_launch(self):
+        self.template()
+        partly = 'mkdir -p "$3"; printf half > "$3/system.reg"'
+        for end in ('exit 1', 'kill -9 $PPID'):
+            for wine in ('true', 'mkdir -p "$P"; printf own > "$P/system.reg"'):
+                with self.subTest(end=end, wine=wine):
+                    shutil.rmtree(self.compat)
+                    self.compat.mkdir()
+                    with self.broken_command('cp', 'pfx.dd-new', partly, end) as broken:
+                        self.assertEqual(end == 'exit 1', self.prepare(link=broken, wine=wine) == 0)
+                    self.assertFalse(self.stamp().exists())
+                    self.assertTrue(self.marker().exists())
+                    kept = end == 'exit 1' and wine != 'true'
+                    self.assertEqual(kept, (self.pfx / 'system.reg').exists())
+                    self.assert_finished()
+                    self.assertEqual('own' if kept else 'template registry', (self.pfx / 'system.reg').read_text())
+                    self.assertEqual('template user', (self.pfx / 'user.reg').read_text())
+                    self.assertEqual('template', (self.pfx / 'drive_c/windows/win.ini').read_text())
+                    self.assert_no_template_left()
+
+    def test_template_move_that_dies_midway_is_completed_by_the_next_launch(self):
+        self.template()
+        for end in ('exit 1', 'kill -9 $PPID'):
+            with self.subTest(end=end):
+                shutil.rmtree(self.compat)
+                self.compat.mkdir()
+                with self.broken_command('mv', 'pfx/user.reg', end=end) as broken:
+                    self.assertEqual(end == 'exit 1', self.prepare(link=broken) == 0)
+                self.assertTrue((self.pfx / 'system.reg').exists())
                 self.assertFalse(self.stamp().exists())
-                self.assertTrue((self.system32 / 'b.dll').is_symlink())
-                self.assertEqual(0, self.prepare())
-                self.assertEqual('bionic-2', self.stamp().read_text().strip())
-                self.assertEqual(['a.dll', 'b.dll'], self.linked())
-                self.assertTrue((self.pfx / 'dosdevices/c:').is_symlink())
-                self.assertTrue((self.pfx / 'dosdevices/z:').is_symlink())
+                self.assert_finished()
+                self.assertEqual('template user', (self.pfx / 'user.reg').read_text())
+                self.assert_no_template_left()
+
+    def test_template_only_adds_missing_files_to_a_folder_that_has_saves(self):
+        template = self.template()
+        for name in ('kept.sav', 'elsewhere/new.ini'):
+            path = template / 'drive_c/users/xuser' / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('template')
+        outside = self.root / 'outside'
+        outside.mkdir()
+        user = self.pfx / 'drive_c/users/xuser'
+        user.mkdir(parents=True)
+        (user / 'kept.sav').write_text('mine')
+        (user / 'elsewhere').symlink_to(outside)
+        (self.pfx / 'system.reg').unlink()
+        self.assert_finished()
+        self.assertEqual('mine', (user / 'kept.sav').read_text())
+        self.assertEqual([], list(outside.iterdir()))
+        self.assertEqual('template registry', (self.pfx / 'system.reg').read_text())
+        self.assert_no_template_left()
+
+    def test_existing_prefix_is_not_taken_for_a_partial_template_copy(self):
+        self.template()
+        (self.pfx / 'system.reg').write_text('user registry')
+        self.assert_finished()
+        self.assertEqual('user registry', (self.pfx / 'system.reg').read_text())
+        self.assertFalse((self.pfx / 'user.reg').exists())
+        self.assertFalse((self.pfx / 'drive_c/windows/win.ini').exists())
+        self.assert_no_template_left()
 
     def test_shipped_windows_builtins_are_read_only_except_restored_fex(self):
         build = (TOOLS / 'bionic-runtime/build.sh').read_text()
