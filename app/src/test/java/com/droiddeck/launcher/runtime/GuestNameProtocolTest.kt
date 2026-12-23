@@ -2,17 +2,27 @@ package com.droiddeck.launcher.runtime
 
 import java.io.ByteArrayInputStream
 import java.io.DataInputStream
+import java.io.File
+import java.net.InetAddress
 import java.net.UnknownHostException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 class GuestNameProtocolTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    @After fun clearHostsCache() {
+        GuestNameService.clearHostsCache()
+    }
     private fun packet(type: Int, key: String, version: Int = 2): DataInputStream {
         val name = key.encodeToByteArray()
         val request = ByteBuffer.allocate(12 + name.size).order(ByteOrder.LITTLE_ENDIAN)
@@ -97,5 +107,58 @@ class GuestNameProtocolTest {
             UnknownHostException("Unable to resolve host \"none.invalid\": No address associated with hostname"),
         ))
         assertFalse(GuestNameService.isDefinitiveAndroidMiss(UnknownHostException("vendor error")))
+    }
+
+    @Test fun localHostsCacheSkipsRereadsAndInvalidatesOnChange() {
+        val hosts = File(tmp.root, "hosts").apply {
+            writeText(
+                """
+                # comment line
+                127.0.0.1   localhost LOCALHOST
+                ::1         ip6-localhost
+                192.0.2.1   game.local alias.local # inline comment
+                not-an-ip   broken.local
+                """.trimIndent() + "\n"
+            )
+            setLastModified(1_000_000L)
+        }
+        val literalParser: (String) -> ByteArray? = { token ->
+            if (token == "127.0.0.1" || token == "::1" || token == "192.0.2.1" || token == "192.0.2.2") {
+                InetAddress.getByName(token).address
+            } else {
+                null
+            }
+        }
+        var reads = 0
+        val onRead: () -> Unit = { reads++ }
+
+        val first = GuestNameService.localAddresses(hosts, "GAME.local.", 0, 1_005_000L, literalParser, onRead)
+        assertEquals(1, reads)
+        assertEquals(1, first?.size)
+        assertArrayEquals(v4, first!!.single())
+
+        val alias = GuestNameService.localAddresses(hosts, "alias.local", 4, 1_006_000L, literalParser, onRead)
+        assertEquals(1, reads)
+        assertArrayEquals(v4, alias!!.single())
+
+        val noV6 = GuestNameService.localAddresses(hosts, "localhost", 16, 1_007_000L, literalParser, onRead)
+        assertEquals(1, reads)
+        assertEquals(emptyList<ByteArray>(), noV6)
+
+        val dupLine = GuestNameService.localAddresses(hosts, "localhost", 4, 1_007_000L, literalParser, onRead)
+        assertEquals(1, dupLine!!.size)
+
+        assertNull(GuestNameService.localAddresses(hosts, "unknown.local", 0, 1_008_000L, literalParser, onRead))
+        assertNull(GuestNameService.localAddresses(hosts, "broken.local", 0, 1_008_000L, literalParser, onRead))
+        assertEquals(1, reads)
+
+        hosts.writeText("192.0.2.2 game.local\n")
+        hosts.setLastModified(1_009_000L)
+        val updated = GuestNameService.localAddresses(hosts, "game.local", 4, 1_015_000L, literalParser, onRead)
+        assertEquals(2, reads)
+        assertArrayEquals(byteArrayOf(192.toByte(), 0, 2, 2), updated!!.single())
+
+        assertTrue(hosts.delete())
+        assertNull(GuestNameService.localAddresses(hosts, "game.local", 4, 1_016_000L, literalParser, onRead))
     }
 }
