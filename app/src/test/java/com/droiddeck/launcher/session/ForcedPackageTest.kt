@@ -125,6 +125,14 @@ class ForcedPackageTest {
         assertTrue(carried.getValue("dxvk").optBoolean("auto"))
     }
 
+    @Test fun pendingGuardedTrialKeepsItsTargetPackageInUseAfterQueueLoss() {
+        val target = "DD-dxvk-3.2.1+11-nightly.wcp"
+        val state = JSONObject().put("pendingGuardedTrials", JSONObject().put("proton-exp",
+            JSONObject().put("dxvk", JSONObject().put("targetFile", target))))
+
+        assertTrue(target in ComponentsManager.packagesInUse(state, emptyList()))
+    }
+
     @Test fun aStoredUserSelectedPlainNightlyIsNotReplaced() {
         proton("proton-exp")
         val selected = "DD-dxvk-3.2.1+9-nightly.wcp"
