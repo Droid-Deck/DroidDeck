@@ -501,6 +501,13 @@ object SessionPerformanceLog {
 
     internal fun <T> withRecorderLock(block: () -> T): T = synchronized(lock) { block() }
 
+    internal fun hasActiveRecordingUnder(directory: File): Boolean = synchronized(lock) {
+        val active = output?.takeIf { it.isFile } ?: return@synchronized false
+        val root = runCatching { directory.canonicalFile.toPath().normalize() }.getOrNull() ?: return@synchronized false
+        val recording = runCatching { active.canonicalFile.toPath().normalize() }.getOrNull() ?: return@synchronized false
+        recording != root && recording.startsWith(root)
+    }
+
     /** Validates a retained candidate without ever mutating the active recording. */
     internal fun validateForSharing(file: File): Boolean? = synchronized(lock) {
         if (output?.absoluteFile?.toPath()?.normalize() == file.absoluteFile.toPath().normalize()) return@synchronized null
