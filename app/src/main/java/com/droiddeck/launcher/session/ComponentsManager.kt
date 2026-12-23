@@ -1092,6 +1092,7 @@ object ComponentsManager {
                                     installFiles(context, p.dir, comp, original)
                                     state.optJSONObject("active")?.optJSONObject(pid)?.remove(comp)
                                 }
+                                active == null && !original.isFile -> Unit
                                 else -> error("No recorded DXVK package or original is available to reconcile")
                             }
                         }.onFailure { Log.w(TAG, "reconcile cancelled DXVK apply for ${p.name}", it) }.isSuccess
@@ -1127,6 +1128,7 @@ object ComponentsManager {
                                         val current = fingerprint(p.dir, comp)
                                         current.size == recorded.length() && current.all { (path, hash) -> recorded.optString(path) == hash }
                                     } == true -> Unit
+                                active == null && !original.isFile -> Unit
                                 else -> error("No recorded DXVK package or original is available to reconcile rejected nightly")
                             }
                         }.onFailure { Log.w(TAG, "reconcile rejected DXVK nightly for ${p.name}", it) }.isSuccess
@@ -1317,19 +1319,22 @@ object ComponentsManager {
                     val carriedEntry = JSONObject(entry.toString()).put("expectedProtonVersion", target.version)
                     carriedEntry.remove("replayFailed")
                     carriedEntry.remove("rollbackExpectedVersion")
-                    val legacyQueuedBridge = state.optJSONObject("queued")?.optJSONObject(safeName(fromDir))?.optJSONObject(comp)?.let {
+                    val legacyQueuedBridge = state.optJSONObject("queued")?.optJSONObject(sourceId)?.optJSONObject(comp)?.let {
                         it.optString("kind") == "package" && !it.has("expectedProtonVersion") &&
                             it.optBoolean("auto") && !it.optBoolean("bridge") &&
                             it.optString("file") == carriedEntry.optString("file")
                     } == true
+                    val legacyActiveBridge = state.optJSONObject("active")?.optJSONObject(sourceId)?.optJSONObject(comp)?.let {
+                        it.optBoolean("auto") && !it.optBoolean("bridge") &&
+                            it.optString("file") == carriedEntry.optString("file")
+                    } == true
                     val bridgeSession = comp == "dxvk" && carriedEntry.optString("kind") == "package" &&
-                        legacyQueuedBridge && !carriedEntry.optBoolean("bridge") &&
+                        (legacyQueuedBridge || legacyActiveBridge) && !carriedEntry.optBoolean("bridge") &&
                         com.droiddeck.launcher.core.DeviceSupport.vkBridge(context) &&
                         !SessionPrefs.bridgeProtonDxvk(context)
                     if (bridgeSession) {
-                        AppVulkan.detect(context)?.let { detected ->
-                            if (bridgeDxvk(detected)?.file == carriedEntry.optString("file")) carriedEntry.put("bridge", true)
-                        }
+                        val detected = AppVulkan.detect(context) ?: return@forEach
+                        if (bridgeDxvk(detected)?.file == carriedEntry.optString("file")) carriedEntry.put("bridge", true)
                     }
                     if (comp == "dxvk" && carriedEntry.optBoolean("auto") && carriedEntry.optString("file").startsWith("DD-dxvk-")) {
                         val baseline = active?.optJSONObject(comp)

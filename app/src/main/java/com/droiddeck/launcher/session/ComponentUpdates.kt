@@ -138,17 +138,18 @@ object ComponentUpdates {
         val failed: Map<String, Int>,
         val previousByInstallation: Map<String, String> = emptyMap(),
         val sinceByInstallation: Map<String, String> = emptyMap(),
+        val scopeByInstallation: Boolean = false,
     )
 
     data class Verdict(val booted: Map<String, String>, val failed: Map<String, Int>, val rollBack: Boolean)
 
-    fun judge(trial: Trial, runs: List<Launch>, buildOf: ((Launch) -> String)? = null): Verdict {
+    fun judge(trial: Trial, runs: List<Launch>, buildOf: ((Launch) -> String?)? = null): Verdict {
         val booted = trial.booted.toMutableMap()
         val failed = trial.failed.toMutableMap()
         var rollBack = false
         for (run in runs) {
             val installation = run.tool
-            val scoped = trial.previousByInstallation.isNotEmpty()
+            val scoped = trial.scopeByInstallation || trial.previousByInstallation.isNotEmpty()
             val previous = trial.previousByInstallation[installation] ?: if (scoped) null else trial.previous
             val since = trial.sinceByInstallation[installation] ?: trial.since
             val build = buildOf?.invoke(run) ?: if (since.isNotEmpty() && run.start > since) trial.current else previous

@@ -162,6 +162,23 @@ class ComponentUpdatesTest {
         assertEquals(2, verdict.failed["DroidDeck-Proton B|100"])
     }
 
+    @Test fun anActiveFallbackBuildSeedsTheProtonScopedTrialBaseline() {
+        val trial = ComponentUpdates.Trial(
+            "new.wcp", "stable.wcp", "2026-11-05 12:00:00", emptyMap(), emptyMap(),
+            previousByInstallation = mapOf("DroidDeck-Proton 11-12.1" to "stable.wcp"),
+            sinceByInstallation = mapOf("DroidDeck-Proton 11-12.1" to "2026-11-05 12:00:00"),
+            scopeByInstallation = true,
+        )
+        val verdict = ComponentUpdates.judge(trial, listOf(
+            run("100", "2026-11-05 10:00:00", 120),
+            run("100", "2026-11-05 13:00:00", 4),
+            run("100", "2026-11-05 13:05:00", 6),
+        )) { launch -> if (launch.seconds >= ComponentUpdates.BOOTED_SECONDS) "stable.wcp" else null }
+        assertTrue(verdict.rollBack)
+        assertEquals("stable.wcp", verdict.booted["DroidDeck-Proton 11-12.1|100"])
+        assertEquals(2, verdict.failed["DroidDeck-Proton 11-12.1|100"])
+    }
+
     @Test fun oneProtonsSuccessfulBaselineCannotQualifyAnotherProtonsShortRuns() {
         val trial = ComponentUpdates.Trial(
             "new.wcp", "shared-old.wcp", "2026-11-05 12:00:00", emptyMap(), emptyMap(),
