@@ -205,6 +205,19 @@ class ScriptTest(unittest.TestCase):
         self.assertEqual(r["calls"], ["resume:0"])
         self.assertEqual(r["flag"], "1")
 
+    def test_cleanup_retries_marker_removal_without_resuming_twice(self):
+        harness = DOWNLOAD_HARNESS.replace(
+            'removeItem: k => { delete store[k]; }',
+            'removeItem: k => { if (scenario === "retry-marker" && calls.filter(c => c === "resume:0").length && !store.retryDone) { store.retryDone = "1"; throw Error("blocked"); } delete store[k]; }')
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp, "undo.js")
+            script.write_text(LIVE["DOWNLOAD_PAUSE_UNDO_JS"])
+            retry = 'const first = eval(require("fs").readFileSync(script, "utf8")); const second = eval(require("fs").readFileSync(script, "utf8")); console.log(JSON.stringify({ first, second, calls, flag: store.droiddeckDownloadsPaused ?? null }));'
+            custom = harness.replace('const first = eval(require("fs").readFileSync(script, "utf8"));', retry.split(' const second')[0])
+            # Exercise the second cleanup attempt in the same shared context.
+            r = self.node(custom, LIVE["DOWNLOAD_PAUSE_UNDO_JS"], "retry-marker", "1")
+        self.assertEqual(r["calls"], ["resume:0"])
+
     def test_cleanup_keeps_marker_if_resume_fails(self):
         harness = DOWNLOAD_HARNESS.replace(
             'EnableAllDownloads: (on, id) => { calls.push((on ? "resume:" : "pause:") + id); paused = !on; rate = on ? 3000000 : 0; },',
@@ -325,6 +338,15 @@ class HelperTest(unittest.TestCase):
             helper.sync_download_pause()
         self.assertFalse(helper.download_pause_undone)
         self.assertIn("const deferOwned = true;", helper.page.evaluate.call_args.args[0])
+
+    def test_recovery_keeps_handler_when_a_different_app_is_still_owned(self):
+        helper = self.helper(DD_STEAM_DOWNLOAD_PAUSE="0")
+        helper.page = mock.Mock(evaluate=mock.Mock(side_effect=["owned:left to the user"]))
+        helper.software_ui = True
+        with mock.patch.dict(helper.sync_download_pause.__globals__, {"say": mock.Mock(), "software_ui": mock.Mock(return_value=True)}):
+            helper.sync_download_pause()
+        self.assertFalse(helper.download_pause_undone)
+        self.assertEqual(helper.download_pause_state, "left to the user")
 
     def test_auto_stays_off_on_the_gpu_and_until_the_web_helper_runs(self):
         self.assertEqual(self.assert_idle(self.helper(), software=False), [LIVE["DOWNLOAD_PAUSE_UNDO_JS"]])
