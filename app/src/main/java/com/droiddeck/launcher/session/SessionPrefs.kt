@@ -1651,9 +1651,9 @@ object SessionPrefs {
     fun clearCachedApps(context: Context): Boolean = prefs(context).getBoolean("clearCachedApps", false)
     fun setClearCachedApps(context: Context, on: Boolean) { prefs(context).edit().putBoolean("clearCachedApps", on).apply() }
 
-    fun backgroundAppLimit(context: Context): Int =
-        prefs(context).getInt("backgroundAppLimit", com.droiddeck.launcher.core.BackgroundAppLimit.OFF)
-            .takeIf { it in com.droiddeck.launcher.core.BackgroundAppLimit.CHOICES } ?: com.droiddeck.launcher.core.BackgroundAppLimit.OFF
+    fun backgroundAppLimit(context: Context): Int = com.droiddeck.launcher.core.BackgroundAppLimit.choice(
+        prefs(context).getInt("backgroundAppLimit", com.droiddeck.launcher.core.BackgroundAppLimit.OFF),
+    )
     fun setBackgroundAppLimit(context: Context, limit: Int) {
         require(limit in com.droiddeck.launcher.core.BackgroundAppLimit.CHOICES)
         prefs(context).edit().putInt("backgroundAppLimit", limit).apply()

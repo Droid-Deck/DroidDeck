@@ -500,6 +500,7 @@ object ComponentsManager {
                 src.copyTo(tmp, overwrite = true)
                 if (rel.endsWith(".so")) tmp.setExecutable(true, false)
                 tmp.setReadable(true, false)
+                if (bionicTool(dir.name) && rel !in FEX_FILES && PE_ARCHES.any { "/$it/" in rel }) tmp.setWritable(false, false)
                 if (!tmp.renameTo(dst)) { dst.delete(); check(tmp.renameTo(dst)) { "could not place $rel" } }
                 hashes[rel] = Hashes.sha256(dst)
             }

@@ -811,6 +811,15 @@
     <string name="drawer_fxaa">FXAA (ลบขอบหยัก)</string>
     <string name="drawer_toon">เส้นขอบแบบการ์ตูน</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">คลาสสิก</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">LCD พกพา</string>
+    <string name="drawer_crt_curvature">ความโค้ง CRT</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">การกรองพื้นผิว</string>
     <string name="drawer_texture_hint">เกม DirectX 9–11 มีผลตั้งแต่ครั้งถัดไปที่เปิดเกม</string>
@@ -4093,8 +4102,6 @@
     <string name="setup_bg_limit">แอปพื้นหลังระหว่างเซสชัน</string>
     <string name="setup_bg_limit_hint">ระหว่างที่เซสชันทำงาน Android จะเก็บแอปไว้ในแคชไม่เกินจำนวนนี้และปิดแอปที่เหลือ เพื่อให้เกมได้หน่วยความจำของแอปเหล่านั้น DroidDeck จะคืนค่าขีดจำกัดเดิมเมื่อเซสชันสิ้นสุด ต้องเปิด Wireless debugging ไว้</string>
     <string name="setup_bg_limit_4">ไม่เกิน 4</string>
-    <string name="setup_bg_limit_1">ไม่เกิน 1</string>
-    <string name="setup_bg_limit_0">ไม่มี</string>
     <string name="setup_adb_pair">การแก้ไขข้อบกพร่องแบบไร้สาย</string>
     <string name="setup_adb_pair_hint">จับคู่ DroidDeck กับ Wireless debugging ของ Android สำหรับตัวเลือกด้านบน ขีดจำกัดโพรเซสลูกยังคงปิดอยู่</string>
     <string name="setup_adb_pair_button">จับคู่</string>

@@ -1301,7 +1301,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         desktopKeyboardButton = com.droiddeck.launcher.input.DesktopKeyboardButton(this) { openDesktopKeyboardFromButton() }
             .also { root.addView(it) }
         touchpad = TouchpadGestures(PointerGestures.slop(this), pointerListener)
-        directTouchHold = DirectTouchHold(PointerGestures.slop(this), pointerListener, directTouchSink)
+        // Steam's keyboard has its own long press (accents, repeating Backspace) and types nothing on a right click.
+        directTouchHold = DirectTouchHold(PointerGestures.slop(this), pointerListener, directTouchSink, ::keyboardCoversPad)
         touchSlop = PointerGestures.slop(this)
         threeFingerTap = com.droiddeck.launcher.input.ThreeFingerTap(PointerGestures.slop(this) * 2)
         twoFingerGestures = com.droiddeck.launcher.input.TwoFingerGestures(PointerGestures.slop(this) * 2,
@@ -4723,6 +4724,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 fexKernelLogOffset = 0L
                 fexKernelLogTail = ""
             }
+            if (log.length() == fexKernelLogOffset) return
             java.io.RandomAccessFile(log, "r").use { file ->
                 file.seek(fexKernelLogOffset)
                 val buffer = ByteArray(8192)
@@ -6113,7 +6115,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onFrame(null)
             return
         }
-        withPictureFrame { done ->
+        withComposedPicture { done ->
             try {
                 android.view.PixelCopy.request(source, bitmap, { result ->
                     done()
@@ -6168,6 +6170,34 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 onFrame(null)
             }
         }
+    }
+
+    private var pictureHolds = 0
+
+    /** The hold reaches the process-wide compositor, so none may outlive this window. */
+    private fun releasePictureHolds() {
+        repeat(pictureHolds) { holdComposedOutput(false) }
+        pictureHolds = 0
+    }
+
+    /** PixelCopy cannot see frames shown on the game's own display layer, so they are composed for the copy. */
+    private fun withComposedPicture(copy: (done: () -> Unit) -> Unit) {
+        val settled = composedHolds > 0
+        holdComposedOutput(true)
+        pictureHolds++
+        uiHandler.postDelayed({
+            withPictureFrame { done ->
+                var released = false
+                copy {
+                    done()
+                    if (!released && pictureHolds > 0) {
+                        pictureHolds--
+                        holdComposedOutput(false)
+                    }
+                    released = true
+                }
+            }
+        }, if (settled) 0L else FREEZE_COMPOSE_MS)
     }
 
     /** PixelCopy reads the last queued buffer, which black frame insertion makes black every other refresh. */
@@ -9073,6 +9103,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         com.droiddeck.launcher.agent.AgentDrawer.detach(agentDrawerHost)
         com.droiddeck.launcher.power.PowerManager.clearTargetListener(fpsTargetListener)
         if (SteamControllerBle.listener === steamControllerListener) SteamControllerBle.listener = null
+        releasePictureHolds()
         releaseFreezeHold()
         auraMenuPresentation?.close()
         if (auraMenuHost?.get() === this) auraMenuHost = null

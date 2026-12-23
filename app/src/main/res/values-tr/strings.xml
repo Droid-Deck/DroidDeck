@@ -813,6 +813,15 @@
     <string name="drawer_fxaa">FXAA (kenar yumuşatma)</string>
     <string name="drawer_toon">Çizgi film konturları</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">Klasik</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">El konsolu LCD</string>
+    <string name="drawer_crt_curvature">CRT eğriliği</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">Doku filtreleme</string>
     <string name="drawer_texture_hint">DirectX 9–11 oyunları, bir sonraki başlatmadan itibaren.</string>
@@ -4121,8 +4130,6 @@
     <string name="setup_bg_limit">Oturum sırasında arka plan uygulamaları</string>
     <string name="setup_bg_limit_hint">Oturum sürerken Android önbellekte en fazla bu kadar uygulama tutar ve gerisini kapatır; böylece onların belleği oyuna kalır. Oturum bittiğinde DroidDeck sınırı eski haline getirir. Kablosuz hata ayıklama açık olmalıdır.</string>
     <string name="setup_bg_limit_4">En fazla 4</string>
-    <string name="setup_bg_limit_1">En fazla 1</string>
-    <string name="setup_bg_limit_0">Yok</string>
     <string name="setup_adb_pair">Kablosuz hata ayıklama</string>
     <string name="setup_adb_pair_hint">Yukarıdaki seçenekler için DroidDeck\'i Android\'in Kablosuz hata ayıklama özelliğiyle eşler. Alt süreç sınırı kapalı kalır.</string>
     <string name="setup_adb_pair_button">Eşle</string>

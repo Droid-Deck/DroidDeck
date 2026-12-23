@@ -16,6 +16,12 @@ class PageCacheTrimTest {
 
     @Test fun parsesFreeAndFileLru() = assertEquals(PageCacheTrim.Mem(1048576, 3145728), PageCacheTrim.parse(meminfo))
     @Test fun rejectsMissingFields() = assertNull(PageCacheTrim.parse("MemFree: 1 kB\n"))
+    @Test fun parsesOnlyTheBytesThatWereRead() {
+        val buffer = ByteArray(512)
+        val whole = "MemTotal: 9 kB\n$meminfo".toByteArray().also { it.copyInto(buffer) }
+        assertEquals(PageCacheTrim.Mem(1048576, 3145728), PageCacheTrim.parse(buffer, whole.size))
+        assertNull(PageCacheTrim.parse(buffer, whole.size - 20))
+    }
     @Test fun trimsWhenCacheBuiltUpAndFreeIsLow() = assertTrue(PageCacheTrim.shouldTrim(PageCacheTrim.Mem(2000 * 1024, 2000 * 1024), 1000 * 1024))
     @Test fun skipsSmallBuildUp() = assertFalse(PageCacheTrim.shouldTrim(PageCacheTrim.Mem(2000 * 1024, 1200 * 1024), 1000 * 1024))
     @Test fun aQuarterGigabyteReadSinceTheLastTrimCounts() = assertTrue(PageCacheTrim.shouldTrim(PageCacheTrim.Mem(2200 * 1024, 1300 * 1024), 1000 * 1024))
@@ -198,6 +204,40 @@ class PageCacheTrimTest {
       assertSame(current, session().forTrim(card, PageCacheTrim.RESCAN_MS)?.files)
       recent.expire(PageCacheTrim.RESCAN_MS + 1000)
       assertNull(session().forTrim(card, PageCacheTrim.RESCAN_MS + 1000))
+    }
+
+    @Test fun nothingIsRescannedUntilATrimAsks() {
+      val refresh = java.util.concurrent.LinkedBlockingQueue<Unit>(1)
+      val waiter = Thread { PageCacheTrim.awaitTrim(refresh, { true }) {} }.apply { isDaemon = true; start() }
+      waiter.join(2500)
+      assertTrue(waiter.isAlive)
+      refresh.offer(Unit)
+      waiter.join(5000)
+      assertFalse(waiter.isAlive)
+    }
+
+    @Test fun aTrimLongAfterTheScanUsesTheOldListAndIsOwedTheNewFiles() {
+      val lists = session()
+      lists.publish(Scan(local, 0, paths("/old"))) { true }
+      val late = 10 * PageCacheTrim.RESCAN_MS
+      val batch = requireNotNull(lists.forTrim(local, late))
+      assertEquals(listOf("/old"), batch.files.names())
+      lists.finish(batch, emptyList())
+      assertTrue(lists.needsScan(local, late))
+      lists.publish(Scan(local, late, paths("/old", "/new"))) { true }
+      assertEquals(listOf("/new"), lists.takeLate().single().files.names())
+      assertFalse(lists.needsScan(local, late + 1))
+    }
+
+    @Test fun anOldLocalListReplacedDuringATrimStillRetriesTheFailedFile() {
+      val lists = session()
+      lists.publish(Scan(local, 0, paths("/kept", "/gone"))) { true }
+      val late = 10 * PageCacheTrim.RESCAN_MS
+      val batch = requireNotNull(lists.forTrim(local, late))
+      lists.publish(Scan(local, late, paths("/kept", "/new"))) { true }
+      assertEquals(listOf("/new"), lists.takeLate().single().files.names())
+      lists.finish(batch, batch.files)
+      assertEquals(listOf("/kept"), lists.takeLate().single().files.names())
     }
 
     @Test fun bigFilesSkipLinksButEnterALinkedRoot() {

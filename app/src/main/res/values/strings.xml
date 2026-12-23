@@ -988,6 +988,15 @@
     <string name="drawer_smaa">SMAA</string>
     <string name="drawer_toon">Toon outlines</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">Classic</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">Handheld LCD</string>
+    <string name="drawer_crt_curvature">CRT curvature</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">Texture filtering</string>
     <string name="drawer_texture_hint">DirectX 9–11 games, from their next launch.</string>
@@ -4652,8 +4661,6 @@
     <string name="setup_bg_limit">Background apps during a session</string>
     <string name="setup_bg_limit_hint">While a session runs, Android keeps at most this many apps cached and closes the rest, so the game has their memory. DroidDeck puts the limit back as it was when the session ends. Wireless debugging must be on.</string>
     <string name="setup_bg_limit_4">At most 4</string>
-    <string name="setup_bg_limit_1">At most 1</string>
-    <string name="setup_bg_limit_0">None</string>
     <string name="setup_adb_pair">Wireless debugging</string>
     <string name="setup_adb_pair_hint">Pairs DroidDeck with Android\'s Wireless debugging for the options above. The child-process limit stays off.</string>
     <string name="setup_adb_pair_button">Pair</string>

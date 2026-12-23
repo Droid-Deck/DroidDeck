@@ -815,6 +815,15 @@
     <string name="drawer_fxaa">FXAA (lissage des contours)</string>
     <string name="drawer_toon">Contours cartoon</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">Classique</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">LCD portable</string>
+    <string name="drawer_crt_curvature">Courbure CRT</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">Filtrage des textures</string>
     <string name="drawer_texture_hint">Jeux DirectX 9–11, à partir de leur prochain lancement.</string>
@@ -4162,8 +4171,6 @@
     <string name="setup_bg_limit">Applis en arrière-plan pendant une session</string>
     <string name="setup_bg_limit_hint">Pendant une session, Android garde au plus ce nombre d\'applis en cache et ferme les autres, pour laisser leur mémoire au jeu. Rétabli à la fin de la session. Le débogage sans fil doit être activé.</string>
     <string name="setup_bg_limit_4">4 au maximum</string>
-    <string name="setup_bg_limit_1">1 au maximum</string>
-    <string name="setup_bg_limit_0">Aucune</string>
     <string name="setup_adb_pair">Débogage sans fil</string>
     <string name="setup_adb_pair_hint">Associe DroidDeck au débogage sans fil d\'Android pour les options ci-dessus. La limite des processus enfants reste désactivée.</string>
     <string name="setup_adb_pair_button">Associer</string>

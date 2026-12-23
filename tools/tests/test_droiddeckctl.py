@@ -554,8 +554,8 @@ class DroiddeckctlTest(FakeAdbTest):
                 return ctl.subprocess.CompletedProcess(args, 127, b"", b"/system/bin/sh: content: inaccessible or not found")
             if args[:2] == ("shell", "am"):
                 return ctl.subprocess.CompletedProcess(args, 0, b"Broadcast completed: result=0", b"")
-            if args[:2] == ("shell", "pidof " + ctl.PACKAGE):
-                return ctl.subprocess.CompletedProcess(args, 0, b"4940\n", b"")
+            if args[:2] == ("shell", "pidof " + ctl.PACKAGE + "; echo checked"):
+                return ctl.subprocess.CompletedProcess(args, 0, b"4940\nchecked\n", b"")
             return ctl.subprocess.CompletedProcess(args, 0, next(answers), b"")
 
         with unittest.mock.patch.object(ctl, "run_adb", adb), unittest.mock.patch.object(ctl.time, "sleep"):
@@ -569,6 +569,34 @@ class DroiddeckctlTest(FakeAdbTest):
         self.assertEqual(ctl.encode_request({"x": 1}), broadcast[broadcast.index("request") + 1])
         call_id = broadcast[broadcast.index("id") + 1]
         self.assertIn("agent-calls/%s.json" % call_id, calls[-1][1])
+
+    def opened_the_app(self, *replies):
+        """Whether a broadcast call opened the app, given adb's replies to the check for its process."""
+        calls = []
+        checks = iter(replies)
+
+        def adb(_adb, _serial, *args, timeout=30):
+            calls.append(args)
+            if args[:2] == ("shell", "pidof " + ctl.PACKAGE + "; echo checked"):
+                return ctl.subprocess.CompletedProcess(args, 0, next(checks), b"")
+            if args[:2] == ("shell", "pidof " + ctl.PACKAGE):
+                return ctl.subprocess.CompletedProcess(args, 0, b"4940\n", b"")
+            if args[:2] == ("shell", "am"):
+                return ctl.subprocess.CompletedProcess(args, 0, b"", b"")
+            return ctl.subprocess.CompletedProcess(args, 0, b'{"ok": true}', b"")
+
+        with unittest.mock.patch.object(ctl, "run_adb", adb), unittest.mock.patch.object(ctl.time, "sleep"):
+            self.assertEqual({"ok": True}, ctl.receiver_call("adb", "fake-1", "state", None, None, 30))
+        self.assertIsNone(next(checks, None))
+        return any(call[:3] == ("shell", "am", "start") for call in calls)
+
+    def test_a_broadcast_call_opens_the_app_only_when_its_process_is_gone(self):
+        self.assertTrue(self.opened_the_app(b"checked\n"))
+        self.assertFalse(self.opened_the_app(b"4940\nchecked\n"))
+
+    def test_an_empty_adb_reply_does_not_open_the_app_over_a_running_game(self):
+        self.assertFalse(self.opened_the_app(b"", b"4940\nchecked\n"))
+        self.assertFalse(self.opened_the_app(b"", b"", b""))
 
     def test_pacing_turns_timestats_off_when_the_dump_fails(self):
         calls = []
@@ -988,7 +1016,7 @@ class ProviderFallbackTest(unittest.TestCase):
     def test_a_shell_without_content_uses_the_broadcast(self):
         calls, patch = self.adb([
             (["shell", "content"], (127, "", self.MISSING)),
-            (["shell", "pidof"], (0, "4940\n", "")),
+            (["shell", "pidof"], (0, "4940\nchecked\n", "")),
             (["shell", "am", "broadcast"], (0, "Broadcast completed", "")),
             (["shell"], (0, '{"ok": true}', "")),
         ])
@@ -999,6 +1027,7 @@ class ProviderFallbackTest(unittest.TestCase):
     def test_the_broadcast_needs_the_app_running(self):
         calls, patch = self.adb([
             (["shell", "content"], (127, "", self.MISSING)),
+            (["shell", "pidof " + ctl.PACKAGE + ";"], (0, "checked\n", "")),
             (["shell", "pidof"], (1, "", "")),
             (["shell", "am", "start"], (0, "Status: ok", "")),
         ])
@@ -1010,7 +1039,7 @@ class ProviderFallbackTest(unittest.TestCase):
         self.assertFalse(any(c[:3] == ("shell", "am", "broadcast") for c in calls))
 
     def test_the_broadcast_opens_the_app_first(self):
-        pids = iter(["", "4940\n"])
+        pids = iter(["checked\n", "4940\n"])
         calls = []
 
         def run(adb, serial, *args, timeout=None):
