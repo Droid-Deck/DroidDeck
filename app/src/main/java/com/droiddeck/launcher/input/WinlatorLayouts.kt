@@ -12,6 +12,7 @@ object WinlatorLayouts {
     const val INDEX_URL = BASE + "index.txt"
     /** The smallest control side, as [InputSurfaceElement.bounded] allows. */
     private const val MIN_SIZE = .03f
+    private const val MIN_FRACTION = .03f
 
     fun fileUrl(name: String) = BASE + URLEncoder.encode(name, "UTF-8").replace("+", "%20")
 
@@ -120,15 +121,21 @@ object WinlatorLayouts {
             elements += element
             actions[element.id] = action.takeIf { it.validFor(element) } ?: InputAction.Disabled
         }
-        fun place(kind: InputElementKind, name: String, cx: Float, cy: Float, halfW: Float, halfH: Float, action: InputAction,
+        fun place(kind: InputElementKind, name: String, cx: Float, cy: Float, baseW: Double, baseH: Double, scale: Double, action: InputAction,
             shape: InputButtonShape = InputButtonShape.ROUNDED, toggle: Boolean = false) {
-            val w = halfW * .01f; val h = halfH * .01f * aspect
-            placeRect(kind, name, cx - w, cy - h, 2 * w, 2 * h, action, shape, toggle)
+            val baseHeight = baseH * aspect
+            val fit = minOf(1.0, 1.0 / (2 * baseW * scale * .01), 1.0 / (2 * baseHeight * scale * .01))
+            val baseLargest = maxOf(baseW, baseHeight)
+            val ratio = minOf(baseW, baseHeight) / baseLargest
+            val target = minOf(.5, maxOf(baseLargest * scale * .01 * fit, MIN_FRACTION / 2 / ratio))
+            val w = (baseW / baseLargest * target).toFloat().coerceAtLeast(MIN_FRACTION / 2)
+            val h = (baseHeight / baseLargest * target).toFloat().coerceAtLeast(MIN_FRACTION / 2)
+            placeRect(kind, name, (cx - w).coerceIn(0f, (1f - 2 * w).coerceAtLeast(0f)), (cy - h).coerceIn(0f, (1f - 2 * h).coerceAtLeast(0f)), 2 * w, 2 * h, action, shape, toggle)
         }
         for (i in 0 until source.length()) {
             val e = source.optJSONObject(i) ?: continue
             val bindings = e.optJSONArray("bindings")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
-            val scale = e.optDouble("scale", 1.0).toFloat().coerceIn(.2f, 5f)
+            val scale = e.optDouble("scale", 1.0).takeIf { !it.isNaN() && it > 0.0 }?.coerceAtMost(100.0) ?: 1.0
             val cx = e.optDouble("x", .5).toFloat(); val cy = e.optDouble("y", .5).toFloat()
             val text = e.optString("text").trim()
             val shape = when (e.optString("shape")) { "CIRCLE" -> InputButtonShape.CIRCLE; "RECT", "SQUARE" -> InputButtonShape.RECTANGLE; else -> InputButtonShape.ROUNDED }
@@ -141,14 +148,15 @@ object WinlatorLayouts {
                     val action = if (bound.size > 1 && chord.size == bound.size) InputAction.Keys(chord)
                         else buttonAction(binding) ?: InputAction.Disabled
                     val trigger = action is InputAction.Native && (action.target == InputControl.LT || action.target == InputControl.RT)
-                    val (hw, hh) = when (e.optString("shape")) { "RECT", "ROUND_RECT" -> 4f to 2f; "SQUARE" -> 2.5f to 2.5f; else -> 3f to 3f }
-                    place(if (trigger) InputElementKind.TRIGGER else InputElementKind.BUTTON, text.ifEmpty { if (chord.size > 1 && chord.size == bound.size) bound.joinToString("+") { label(it) }.take(80) else label(binding) }, cx, cy, hw * scale, hh * scale,
+                    val ratio = e.optDouble("aspect", 2.0).takeIf { !it.isNaN() && it > 0.0 }?.coerceAtMost(1e6)?.toFloat() ?: 2f
+                    val (hw, hh) = when (e.optString("shape")) { "", "RECT", "ROUND_RECT" -> 2f * ratio to 2f; "SQUARE" -> 2.5f to 2.5f; else -> 3f to 3f }
+                    place(if (trigger) InputElementKind.TRIGGER else InputElementKind.BUTTON, text.ifEmpty { if (chord.size > 1 && chord.size == bound.size) bound.joinToString("+") { label(it) }.take(80) else label(binding) }, cx, cy, hw.toDouble(), hh.toDouble(), scale,
                         action, shape, e.optBoolean("toggleSwitch"))
                 }
-                "D_PAD" -> place(InputElementKind.DPAD, text.ifEmpty { "D-pad" }, cx, cy, 7 * scale, 7 * scale, directionAction(bindings, InputElementKind.DPAD))
-                "STICK" -> place(InputElementKind.STICK, text.ifEmpty { "Stick" }, cx, cy, 6 * scale, 6 * scale, directionAction(bindings, InputElementKind.STICK))
+                "D_PAD" -> place(InputElementKind.DPAD, text.ifEmpty { "D-pad" }, cx, cy, 7.0, 7.0, scale, directionAction(bindings, InputElementKind.DPAD))
+                "STICK" -> place(InputElementKind.STICK, text.ifEmpty { "Stick" }, cx, cy, 6.0, 6.0, scale, directionAction(bindings, InputElementKind.STICK))
                 // Key directions stay keys; a trackpad sending gamepad sticks has no trackpad equivalent here, so it moves the pointer.
-                "TRACKPAD" -> place(InputElementKind.TRACKPAD, text.ifEmpty { "Trackpad" }, cx, cy, 6 * scale, 6 * scale,
+                "TRACKPAD" -> place(InputElementKind.TRACKPAD, text.ifEmpty { "Trackpad" }, cx, cy, 6.0, 6.0, scale,
                     directionAction(bindings, InputElementKind.TRACKPAD).takeIf { it is InputAction.Directions || it is InputAction.Pointer } ?: InputAction.Pointer())
                 "RANGE_BUTTON" -> {
                     // Winlator scrolls a window of [bindings.size] keys through the range; every key gets its own button here,
@@ -161,8 +169,8 @@ object WinlatorLayouts {
                     val lines = (range.size + across - 1) / across
                     val cols = if (vertical) lines else across
                     val rows = if (vertical) across else lines
-                    val cellW = maxOf(4 * scale * .01f, MIN_SIZE).coerceAtMost(1f / cols)
-                    val cellH = maxOf(4 * scale * .01f * aspect, MIN_SIZE).coerceAtMost(1f / rows)
+                    val cellW = maxOf((4 * scale * .01).toFloat(), MIN_SIZE).coerceAtMost(1f / cols)
+                    val cellH = maxOf((4 * scale * .01 * aspect).toFloat(), MIN_SIZE).coerceAtMost(1f / rows)
                     val blockW = cols * cellW; val blockH = rows * cellH
                     val left = (if (vertical) cx - cellW / 2 else cx - blockW / 2).coerceIn(0f, (1f - blockW).coerceAtLeast(0f))
                     val top = (if (vertical) cy - blockH / 2 else cy - cellH / 2).coerceIn(0f, (1f - blockH).coerceAtLeast(0f))

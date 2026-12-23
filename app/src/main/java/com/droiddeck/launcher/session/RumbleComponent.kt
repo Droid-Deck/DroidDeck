@@ -18,6 +18,7 @@ import com.droiddeck.launcher.core.SessionPart
 import com.droiddeck.launcher.input.ControllerPrefs
 import com.droiddeck.launcher.input.JoyCon
 import com.droiddeck.launcher.input.PadBridge
+import com.droiddeck.launcher.input.VirtualHaptics
 import java.io.DataInputStream
 import java.io.File
 import kotlin.math.max
@@ -32,13 +33,18 @@ class RumbleComponent : SessionPart() {
     private var preferences: SharedPreferences? = null
     private var enabled = false
     private var quiet = false
+    private var leftMin = 0
+    private var leftMax = 255
+    private var rightMin = 0
+    private var rightMax = 255
     private var motorThread: HandlerThread? = null
     private var handler: Handler? = null
     private val preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == null || key == "rumble") refreshEnabled()
+        if (key == null || key == "rumble" || key.startsWith("rumbleLeft") || key.startsWith("rumbleRight")) refreshEnabled()
     }
 
     internal var controllerMotors: (Int) -> Motors? = ::lookupController
+    internal var deviceConnected: (Int) -> Boolean = { InputDevice.getDevice(it) != null }
     internal var motorLooper: Looper? = null
     internal var processStart: (Int) -> String? = ::readProcessStart
     internal var gameRunning: () -> Boolean = { SteamGameProcess.running() }
@@ -46,8 +52,20 @@ class RumbleComponent : SessionPart() {
     private var gameLastSeen = false
 
     @Synchronized private fun refreshEnabled() {
-        enabled = app()?.let { ControllerPrefs.rumbleEnabled(it) } == true
+        val ctx = app()
+        enabled = ctx?.let { ControllerPrefs.rumbleEnabled(it) } == true
+        var limitsChanged = false
+        if (ctx != null) {
+            val limits = listOf(ControllerPrefs.rumbleLeftMin(ctx), ControllerPrefs.rumbleLeftMax(ctx),
+                ControllerPrefs.rumbleRightMin(ctx), ControllerPrefs.rumbleRightMax(ctx))
+            limitsChanged = limits != listOf(leftMin, leftMax, rightMin, rightMax)
+            leftMin = limits[0]
+            leftMax = limits[1]
+            rightMin = limits[2]
+            rightMax = limits[3]
+        }
         if (!enabled) cancelAll()
+        else if (limitsChanged) playing.values.toSet().forEach { restoreSurvivors(NO_SLOT, it) }
     }
 
     @Synchronized fun quiet(on: Boolean) {
@@ -105,28 +123,29 @@ class RumbleComponent : SessionPart() {
 
     @Synchronized private fun buzz(strong: Int, weak: Int, ms: Int, slot: Int, sender: Int, ownUser: Boolean) {
         if (!enabled || quiet) return
+        val stopping = (strong == 0 && weak == 0) || ms == 0
+        val held = effects[slot]?.from ?: 0
+        if (stopping && sender > 0 && held > 0 && held != sender) return
         val target = target(slot)
         val previous = playing[slot]
         if (target !== previous) {
-            previous?.cancel()
+            if (previous != null) cancelUnshared(slot, previous)
             forget(slot)
             if (target == null) playing.remove(slot) else playing[slot] = target
             target?.let { Log.i(TAG, "rumble: slot $slot playing on ${it.name}") }
         }
         if (target == null) return
-        if ((strong == 0 && weak == 0) || ms == 0) {
-            val from = effects[slot]?.from ?: 0
-            if (sender > 0 && from > 0 && from != sender) return
-            target.cancel()
+        if (stopping) {
+            cancelUnshared(slot, target)
             forget(slot)
             return
         }
         val handler = handler ?: return
         val effect = effects.getOrPut(slot) { Effect(slot) }
-        val held = effect.hold
+        val wasHeld = effect.hold
         effect.want(strong, weak, ms)
         effect.from = sender
-        if (effect.hold && (!held || effect.owner != sender)) effect.claim(sender, ownUser)
+        if (effect.hold && (!wasHeld || effect.owner != sender)) effect.claim(sender, ownUser)
         val now = SystemClock.uptimeMillis()
         if (effect.playing(now)) return
         handler.removeCallbacks(effect)
@@ -139,7 +158,7 @@ class RumbleComponent : SessionPart() {
         if (target == null || effects[effect.slot] !== effect) return
         if (keepalive && effect.hold && effect.armed) effect.orphaned()?.let { why ->
             Log.i(TAG, "rumble: slot ${effect.slot} stopped, $why")
-            target.cancel()
+            cancelUnshared(effect.slot, target)
             forget(effect.slot)
             return
         }
@@ -147,13 +166,24 @@ class RumbleComponent : SessionPart() {
         try {
             target.play(effect.strong, effect.weak, duration)
             effect.played(SystemClock.uptimeMillis(), duration)
+            if (!effect.hold) handler?.postDelayed({ restoreAfter(effect, target) }, duration + 1)
             if (effect.hold) {
                 effect.armed = true
                 handler?.postDelayed(effect, KEEPALIVE_MS)
             }
         } catch (e: Exception) {
             Log.w(TAG, "rumble: ${target.name}: $e")
+            if (keepalive && effect.hold) {
+                val left = effect.remaining(SystemClock.uptimeMillis())
+                effect.lapse()
+                handler?.postDelayed({ restoreAfter(effect, target) }, left.coerceAtLeast(0L) + 1)
+            }
         }
+    }
+
+    @Synchronized private fun restoreAfter(effect: Effect, target: Motors) {
+        if (effects[effect.slot] !== effect || playing[effect.slot] !== target || effect.live(SystemClock.uptimeMillis())) return
+        restoreSurvivors(effect.slot, target)
     }
 
     private fun gameRecently(): Boolean {
@@ -178,11 +208,87 @@ class RumbleComponent : SessionPart() {
             joyConPairs[key]?.let { return it }
             val l = motors(left)
             val r = motors(right)
-            if (l != null && r != null) return JoyConPairMotors(l, r).also { joyConPairs[key] = it }
+            if (l != null && r != null) return JoyConPairMotors(l, r) { part, owner -> partOwnedByOther(part, owner) }.also { joyConPairs[key] = it }
         }
         val id = PadBridge.controllerForSlot(slot)
-        if (id == PadBridge.NO_CONTROLLER) return phone
-        return motors(id) ?: phone
+        if (id != PadBridge.NO_CONTROLLER && deviceConnected(id)) motors(id)?.let { return it }
+        return activeMotors(id) ?: phone
+    }
+
+    private fun activeMotors(except: Int): Motors? {
+        val active = PadBridge.activeControllerId()
+        if (active == PadBridge.NO_CONTROLLER || active == except || !deviceConnected(active)) return null
+        return motors(active)
+    }
+
+    private fun cancelUnshared(slot: Int, target: Motors) {
+        val owned = ownedParts(slot)
+        target.parts.forEach { part -> if (part !in owned) part.cancel() }
+        restoreSurvivors(slot, target)
+    }
+
+    private fun restoreSurvivors(exceptSlot: Int, target: Motors) {
+        val now = SystemClock.uptimeMillis()
+        val touched = HashSet<Motors>(target.parts)
+        val live = playing.entries
+            .filter { it.key != exceptSlot }
+            .mapNotNull { (other, motors) ->
+                val effect = effects[other] ?: return@mapNotNull null
+                if (!effect.live(now)) return@mapNotNull null
+                val left = if (effect.playedHold) Long.MAX_VALUE else effect.remaining(now)
+                if (left <= 0L) null else Triple(motors, effect, left)
+            }
+        val replay = HashSet<Triple<Motors, Effect, Long>>()
+        do {
+            val grew = live.any { entry ->
+                entry !in replay && entry.first.parts.any { part -> touched.any { it === part } } &&
+                    replay.add(entry) && touched.addAll(entry.first.parts)
+            }
+        } while (grew)
+        replay
+            .sortedBy { it.third }
+            .forEach { (motors, effect, left) ->
+                val duration = if (effect.playedHold) HOLD_EFFECT_MS else left
+                try { motors.play(effect.playedStrong, effect.playedWeak, duration) } catch (e: Exception) { Log.w(TAG, "rumble: ${motors.name}: $e") }
+            }
+    }
+
+    private fun ownedParts(exceptSlot: Int): Set<Motors> {
+        val now = SystemClock.uptimeMillis()
+        val owned = HashSet<Motors>()
+        playing.forEach { (other, motors) ->
+            if (other == exceptSlot) return@forEach
+            val effect = effects[other] ?: return@forEach
+            if (!effect.live(now)) return@forEach
+            motors.parts.forEach { part -> if (motors.drives(part, effect.playedStrong, effect.playedWeak)) owned.add(part) }
+        }
+        return owned
+    }
+
+    private fun partOwnedByOther(part: Motors, owner: Motors): Boolean {
+        val now = SystemClock.uptimeMillis()
+        return playing.any { (other, motors) ->
+            if (motors === owner) return@any false
+            val effect = effects[other] ?: return@any false
+            effect.live(now) && motors.parts.any { it === part } && motors.drives(part, effect.playedStrong, effect.playedWeak)
+        }
+    }
+
+    private fun lookupController(id: Int): Motors? {
+        val device = InputDevice.getDevice(id) ?: return null
+        val name = "\"${device.name}\""
+        if (Build.VERSION.SDK_INT >= 31) {
+            val manager = device.vibratorManager
+            val ids = manager.vibratorIds.sortedArray()
+            if (ids.isNotEmpty()) {
+                return if (JoyCon.side(device) >= 0) JoyConMotors(name, manager) else PadMotors(name, manager, ids)
+            }
+            val vibrator = manager.defaultVibrator
+            return if (vibrator.hasVibrator()) LegacyPadMotors(name, vibrator) else null
+        }
+        @Suppress("DEPRECATION")
+        val vibrator = device.vibrator
+        return if (vibrator.hasVibrator()) LegacyPadMotors(name, vibrator) else null
     }
 
     private fun motors(id: Int): Motors? {
@@ -202,8 +308,8 @@ class RumbleComponent : SessionPart() {
         var weak = 0
         var ms = 0
         var at = -MIN_GAP_MS
-        private var playedStrong = 0
-        private var playedWeak = 0
+        var playedStrong = 0
+        var playedWeak = 0
         private var playedMs = 0
         private var until = 0L
         var owner = 0
@@ -213,6 +319,7 @@ class RumbleComponent : SessionPart() {
         private var duringGame = false
         var armed = false
         val hold get() = ms == HOLD_MS
+        val playedHold get() = playedMs == HOLD_MS
 
         fun claim(sender: Int, ownUser: Boolean) {
             owner = sender
@@ -237,6 +344,15 @@ class RumbleComponent : SessionPart() {
         fun playing(now: Long) = playedMs != 0 && playedStrong == strong && playedWeak == weak && playedMs == ms &&
             (hold || now < until)
 
+        fun remaining(now: Long) = until - now
+
+        fun lapse() {
+            playedMs = 0
+            armed = false
+        }
+
+        fun live(now: Long) = playedMs != 0 && (playedHold || now < until)
+
         fun played(now: Long, duration: Long) {
             playedStrong = strong
             playedWeak = weak
@@ -250,27 +366,37 @@ class RumbleComponent : SessionPart() {
 
     internal interface Motors {
         val name: String
+        val parts: List<Motors> get() = listOf(this)
+        fun drives(part: Motors, strong: Int, weak: Int): Boolean = part === this && (strong != 0 || weak != 0)
         fun play(strong: Int, weak: Int, ms: Long)
         fun cancel()
     }
 
-    private class PhoneMotors(private val vibrator: Vibrator) : Motors {
+    private fun amplitude(strong: Int, weak: Int): Int = max(leftAmplitude(strong), rightAmplitude(weak))
+    private fun leftAmplitude(strong: Int) = VirtualHaptics.mapRumble(strong, leftMin, leftMax)
+    private fun rightAmplitude(weak: Int) = VirtualHaptics.mapRumble(weak, rightMin, rightMax)
+
+    private inner class PhoneMotors(private val vibrator: Vibrator) : Motors {
         override val name = "the device's vibrator"
-        override fun play(strong: Int, weak: Int, ms: Long) = vibrator.vibrate(oneShot(vibrator, max(strong, weak), ms))
+        override fun play(strong: Int, weak: Int, ms: Long) {
+            val amp = amplitude(strong, weak)
+            if (amp == 0) cancel() else vibrator.vibrate(oneShot(vibrator, amp, ms))
+        }
         override fun cancel() = vibrator.cancel()
     }
 
     @RequiresApi(31)
-    private class PadMotors(override val name: String, private val manager: VibratorManager, private val ids: IntArray) : Motors {
+    private inner class PadMotors(override val name: String, private val manager: VibratorManager, private val ids: IntArray) : Motors {
         override fun play(strong: Int, weak: Int, ms: Long) {
             val combined = CombinedVibration.startParallel()
             var any = false
-            fun add(id: Int, strength: Int) {
-                if (strength == 0) return
-                combined.addVibrator(id, oneShot(manager.getVibrator(id), strength, ms))
+            fun add(id: Int, amp: Int) {
+                if (amp == 0) return
+                combined.addVibrator(id, oneShot(manager.getVibrator(id), amp, ms))
                 any = true
             }
-            if (ids.size >= 2) { add(ids[0], strong); add(ids[1], weak) } else add(ids[0], max(strong, weak))
+            if (ids.size >= 2) { add(ids[0], leftAmplitude(strong)); add(ids[1], rightAmplitude(weak)) }
+            else add(ids[0], amplitude(strong, weak))
             if (any) manager.vibrate(combined.combine()) else cancel()
         }
 
@@ -283,17 +409,27 @@ class RumbleComponent : SessionPart() {
     }
 
     @RequiresApi(31)
-    private class JoyConMotors(override val name: String, private val manager: VibratorManager) : Motors {
-        override fun play(strong: Int, weak: Int, ms: Long) =
-            manager.vibrate(CombinedVibration.createParallel(oneShot(manager.defaultVibrator, max(strong, weak), ms)))
+    private inner class JoyConMotors(override val name: String, private val manager: VibratorManager) : Motors {
+        override fun play(strong: Int, weak: Int, ms: Long) {
+            val amp = amplitude(strong, weak)
+            if (amp == 0) cancel()
+            else manager.vibrate(CombinedVibration.createParallel(oneShot(manager.defaultVibrator, amp, ms)))
+        }
         override fun cancel() = manager.cancel()
     }
 
-    private class JoyConPairMotors(private val left: Motors, private val right: Motors) : Motors {
+    private class JoyConPairMotors(
+        private val left: Motors,
+        private val right: Motors,
+        private val partOwnedByOther: (Motors, Motors) -> Boolean = { _, _ -> false }
+    ) : Motors {
         override val name = "${left.name} and ${right.name}"
+        override val parts get() = left.parts + right.parts
+        override fun drives(part: Motors, strong: Int, weak: Int): Boolean =
+            (strong != 0 && left.parts.any { it === part }) || (weak != 0 && right.parts.any { it === part })
         override fun play(strong: Int, weak: Int, ms: Long) {
-            if (strong == 0) left.cancel() else left.play(strong, 0, ms)
-            if (weak == 0) right.cancel() else right.play(0, weak, ms)
+            if (strong == 0) { if (!partOwnedByOther(left, this)) left.cancel() } else left.play(strong, 0, ms)
+            if (weak == 0) { if (!partOwnedByOther(right, this)) right.cancel() } else right.play(0, weak, ms)
         }
         override fun cancel() {
             left.cancel()
@@ -301,8 +437,11 @@ class RumbleComponent : SessionPart() {
         }
     }
 
-    private class LegacyPadMotors(override val name: String, private val vibrator: Vibrator) : Motors {
-        override fun play(strong: Int, weak: Int, ms: Long) = vibrator.vibrate(oneShot(vibrator, max(strong, weak), ms))
+    private inner class LegacyPadMotors(override val name: String, private val vibrator: Vibrator) : Motors {
+        override fun play(strong: Int, weak: Int, ms: Long) {
+            val amp = amplitude(strong, weak)
+            if (amp == 0) cancel() else vibrator.vibrate(oneShot(vibrator, amp, ms))
+        }
         override fun cancel() {
             vibrator.vibrate(VibrationEffect.createOneShot(1L, 1))
             vibrator.cancel()
@@ -317,9 +456,10 @@ class RumbleComponent : SessionPart() {
         const val HOLD_EFFECT_MS = 2000L
         const val KEEPALIVE_MS = 1500L
         const val GAME_CHECK_MS = 1000L
+        private const val NO_SLOT = -1
 
-        private fun oneShot(vibrator: Vibrator, strength: Int, ms: Long): VibrationEffect {
-            val amplitude = if (vibrator.hasAmplitudeControl()) (strength * 255L / 65535L).toInt().coerceIn(1, 255)
+        private fun oneShot(vibrator: Vibrator, amp: Int, ms: Long): VibrationEffect {
+            val amplitude = if (vibrator.hasAmplitudeControl()) amp.coerceIn(1, 255)
                 else VibrationEffect.DEFAULT_AMPLITUDE
             return VibrationEffect.createOneShot(ms, amplitude)
         }
@@ -330,19 +470,5 @@ class RumbleComponent : SessionPart() {
             val stat = File("/proc/$pid/stat").readText()
             stat.substring(stat.lastIndexOf(')') + 2).split(' ')[19]
         }.getOrElse { if (File("/proc/$pid").exists()) UNKNOWN_START else null }
-
-        private fun lookupController(id: Int): Motors? {
-            val device = InputDevice.getDevice(id) ?: return null
-            val name = "\"${device.name}\""
-            if (Build.VERSION.SDK_INT >= 31) {
-                val manager = device.vibratorManager
-                val ids = manager.vibratorIds.sortedArray()
-                if (ids.isEmpty()) return null
-                return if (JoyCon.side(device) >= 0) JoyConMotors(name, manager) else PadMotors(name, manager, ids)
-            }
-            @Suppress("DEPRECATION")
-            val vibrator = device.vibrator
-            return if (vibrator.hasVibrator()) LegacyPadMotors(name, vibrator) else null
-        }
     }
 }

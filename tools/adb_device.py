@@ -36,13 +36,32 @@ def _device_lines(adb: str) -> list[tuple[str, dict[str, str]]]:
     return devices
 
 
+def unavailable(adb: str) -> list[str]:
+    """Transports ADB still lists but cannot use. They may be stale entries of a device it reaches another way.
+
+    Only used for a warning, so a failed lookup lists nothing.
+    """
+    try:
+        result = _run(adb, "devices")
+    except DeviceResolutionError:
+        return []
+    found = []
+    for words in map(str.split, result.stdout.splitlines()[1:]):
+        if len(words) > 1 and words[-1] in ("offline", "unauthorized", "authorizing", "connecting"):
+            found.append(" ".join(words[:-1]))
+    return found
+
+
 def _device_list(adb: str) -> list[str]:
     return [serial for serial, _ in _device_lines(adb)]
 
 
 def _identity(adb: str, serial: str) -> str | None:
     for prop in ("ro.serialno", "ro.boot.serialno"):
-        result = _run(adb, "-s", serial, "shell", "getprop", prop)
+        try:
+            result = _run(adb, "-s", serial, "shell", "getprop", prop)
+        except DeviceResolutionError:
+            return None
         value = result.stdout.strip()
         if result.returncode == 0 and value and value.lower() not in {"unknown", "null", "0"}:
             return value

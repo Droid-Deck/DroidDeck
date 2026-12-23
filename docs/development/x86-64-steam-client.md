@@ -532,7 +532,10 @@ alone would then read as an installed client.
   priority 75.
 - `steam-compatibility --x64` repoints entries the client aimed at a Proton it cannot start (Valve's
   `proton_*` names, and `droiddeck-proton-arm64` left by an arm64 compat pass) to the default wrapper.
-  Tools in its own `compatibilitytools.d` are kept: the wrappers include `proton-cachyos-*-a64`, which
+  So do `droiddeck-proton-a64` and `droiddeck-proton-11-a64` while the arm64 client has no Valve ARM64
+  Proton depot for them: the x86 client cannot download that depot, and the wrapper exits with "no
+  ARM64 Proton depot yet" (Megabonk on an Odin 3, shared from the arm64 client, exited in a second on
+  every launch). Tools in its own `compatibilitytools.d` are kept: the wrappers include `proton-cachyos-*-a64`, which
   starts with "proton" like Valve's.
 - **Added games** are written by the client the session runs and pointed at its default wrapper. The
   shortcuts pass keeps the x86 client's own default and state (`droiddeck-compat` beside its Steam

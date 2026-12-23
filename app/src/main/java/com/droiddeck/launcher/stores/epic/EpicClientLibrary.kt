@@ -360,10 +360,14 @@ internal object EpicClientLibrary {
                 runCatching { egstore(install, guid) { token } }.onFailure { Log.w(TAG, "${install.appName}: .egstore not written (${it.javaClass.simpleName})") }
                 after.put(install.appName, JSONObject().put("guid", guid).put("signature", install.signature).apply { if (ownership != null) put("ownership", ownership) })
                 StoreGameSidecar.read(install.folder)?.let { sidecar ->
-                    val next = runCatching { manifestArgs(install, guid) }.getOrNull()?.let { withLaunchArgs(sidecar, it) } ?: sidecar
-                    if (next !== sidecar) next.write(install.folder)
-                    StoreLaunch.refreshLauncher(install.folder, next)
+                    runCatching { manifestArgs(install.folder, install.version, guid) }.getOrNull()?.let { args ->
+                        StoreGameSidecar.update(install.folder) { current ->
+                            current.takeIf { it.store == Store.EPIC && it.id == install.appName && it.installVersion == install.version }
+                                ?.let { withLaunchArgsOf(sidecar, it, args) }?.takeIf { it !== current }
+                        }
+                    }
                 }
+                StoreGameSidecar.read(install.folder)?.let { StoreLaunch.refreshSaved(install.folder, it) }
             }
             for (name in before.keys().asSequence().toList()) {
                 if (after.has(name)) continue
@@ -383,34 +387,56 @@ internal object EpicClientLibrary {
 
     private const val LAUNCH_ARGS = "launchArgs"
 
-    private fun manifestArgs(install: Install, guid: String): List<String>? {
-        val manifest = File(install.folder, ".egstore/$guid.manifest").takeIf { it.isFile } ?: return null
-        val launch = EpicNative.inspect(manifest.readBytes(), JSONObject().put("op", "launch")) ?: return null
+    internal fun launchArgsKnown(sidecar: StoreGameSidecar): Boolean = sidecar.extra.containsKey(LAUNCH_ARGS)
+
+    internal fun savedLaunchArgs(sidecar: StoreGameSidecar): List<String> =
+        sidecar.extra[LAUNCH_ARGS]?.split('\n')?.filter { it.isNotEmpty() }.orEmpty()
+
+    internal fun launchArgs(folder: File, sidecar: StoreGameSidecar, token: () -> String?): List<String>? {
+        runCatching { manifestArgs(folder, sidecar.installVersion, guid(sidecar.id)) }.getOrNull()?.let { return it }
+        val namespace = sidecar.extra["namespace"].orEmpty()
+        val item = sidecar.extra["catalogItemId"].orEmpty()
+        if (namespace.isEmpty() || item.isEmpty()) return null
+        return manifestArgs(manifestBytes(token() ?: return null, namespace, item, sidecar.id, "") ?: return null, "")
+    }
+
+    private fun manifestArgs(folder: File, version: String, guid: String): List<String>? {
+        val manifest = File(folder, ".egstore/$guid.manifest").takeIf { it.isFile } ?: return null
+        return manifestArgs(manifest.readBytes(), version)
+    }
+
+    private fun manifestArgs(manifest: ByteArray, version: String): List<String>? {
+        val launch = EpicNative.inspect(manifest, JSONObject().put("op", "launch")) ?: return null
         val build = launch.optString("buildVersion")
-        if (install.version.isNotEmpty() && build != install.version) return null
-        val args = launch.optJSONArray("args") ?: return null
+        if (version.isNotEmpty() && build != version) return null
+        return argList(launch)
+    }
+
+    internal fun argList(answer: JSONObject): List<String>? {
+        val args = answer.optJSONArray("args") ?: return null
         return List(args.length()) { args.optString(it) }.filter { it.isNotEmpty() }
     }
 
     private fun commandArgs(command: String): List<String> {
         if (command.isBlank()) return emptyList()
-        val args = EpicNative.call("launch.split", JSONObject().put("command", command))?.optJSONArray("args") ?: return emptyList()
-        return List(args.length()) { args.optString(it) }.filter { it.isNotEmpty() }
+        return EpicNative.call("launch.split", JSONObject().put("command", command))?.let(::argList).orEmpty()
     }
 
     internal fun withLaunchArgs(sidecar: StoreGameSidecar, args: List<String>): StoreGameSidecar {
-        val previous = sidecar.extra[LAUNCH_ARGS]?.split('\n')?.filter { it.isNotEmpty() }.orEmpty()
+        val previous = savedLaunchArgs(sidecar)
         val kept = sidecar.args.filterNot { it in previous }
         val added = args.filterNot { it in kept }
         val next = kept + added
-        val extra = LinkedHashMap(sidecar.extra).apply { if (added.isEmpty()) remove(LAUNCH_ARGS) else put(LAUNCH_ARGS, added.joinToString("\n")) }
+        val extra = LinkedHashMap(sidecar.extra).apply { put(LAUNCH_ARGS, added.joinToString("\n")) }
         if (next == sidecar.args && extra == sidecar.extra) return sidecar
         return sidecar.copy(args = next, extra = extra)
     }
 
+    internal fun withLaunchArgsOf(read: StoreGameSidecar, current: StoreGameSidecar, args: List<String>): StoreGameSidecar =
+        if (current.installVersion == read.installVersion && current.installedAt == read.installedAt) withLaunchArgs(current, args) else current
+
     private fun ownershipToken(token: String, install: Install): Boolean? =
-        runCatching { EpicApiClient.getCustomAttribute(token, install.namespace, install.catalogItemId, "OwnershipToken") }
-            .getOrNull()?.trim()?.lowercase()?.let { it == "true" }
+        runCatching { EpicApiClient.requiresOwnershipToken(token, install.namespace, install.catalogItemId) }.getOrNull()
 
     private fun egstore(install: Install, guid: String, token: () -> String?) {
         val dir = File(install.folder, ".egstore")
@@ -423,13 +449,17 @@ internal object EpicClientLibrary {
         val manifest = File(dir, "$guid.manifest")
         if (manifest.isFile && manifest.length() > 0) return
         val access = token() ?: return
-        val info = EpicApiClient.getManifestApiJson(access, install.namespace, install.catalogItemId, install.appName) ?: return
-        val build = runCatching { JSONObject(info).optString("buildVersion") }.getOrDefault("")
-        if (install.version.isNotEmpty() && build != install.version) return
-        val bytes = EpicDownloadManager.downloadManifest(info, EpicDownloadManager.parseCdnUrls(info)) ?: return
+        val bytes = manifestBytes(access, install.namespace, install.catalogItemId, install.appName, install.version) ?: return
         val tmp = File(dir, "$guid.manifest.tmp")
         tmp.writeBytes(bytes)
         if (!tmp.renameTo(manifest)) tmp.delete()
+    }
+
+    private fun manifestBytes(access: String, namespace: String, catalogItemId: String, appName: String, version: String): ByteArray? {
+        val info = EpicApiClient.getManifestApiJson(access, namespace, catalogItemId, appName) ?: return null
+        val build = runCatching { JSONObject(info).optString("buildVersion") }.getOrDefault("")
+        if (version.isNotEmpty() && build != version) return null
+        return EpicDownloadManager.downloadManifest(info, EpicDownloadManager.parseCdnUrls(info))
     }
 
     private fun write(file: File, text: String) {

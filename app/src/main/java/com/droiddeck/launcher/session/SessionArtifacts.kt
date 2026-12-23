@@ -7,6 +7,8 @@ import com.droiddeck.launcher.core.SessionLogCapture
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.wayland.WaylandCompositor
 import java.io.File
+import java.io.FilterInputStream
+import java.io.RandomAccessFile
 import java.io.Writer
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -27,23 +29,87 @@ object SessionArtifacts {
 
     const val SCRUBBED_TREE_MARKER = ".scrubbed-tree"
 
+    private const val DELETE_WAIT_MS = 10_000L
+
     private val collectingLock = java.util.concurrent.locks.ReentrantLock()
     private val collectingDone = collectingLock.newCondition()
-    private val collecting = HashSet<File>()
+    private val collecting = HashMap<String, Int>()
+    private val scrubbing = HashMap<String, Int>()
+    private val cancelWaiters = HashMap<String, Int>()
+    private val cancelledInFlight = HashSet<String>()
+    private val cancelledKeys = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
 
-    fun collectionStarted(dir: File) {
-        collectingLock.lock()
-        try { collecting.add(dir) } finally { collectingLock.unlock() }
+    private fun folderKey(dir: File): String =
+        runCatching { dir.canonicalPath }.getOrElse { dir.absoluteFile.toPath().normalize().toString() }
+
+    private fun isActiveLocked(key: String): Boolean = (collecting[key] ?: 0) > 0 || (scrubbing[key] ?: 0) > 0
+
+    private fun isCancelledKey(key: String): Boolean = cancelledKeys.containsKey(key)
+
+    internal fun cancellationCheck(dir: File): () -> Boolean {
+        val key = folderKey(dir)
+        return { isCancelledKey(key) }
     }
 
-    private fun collectionDone(dir: File) {
+    fun isCancelled(dir: File): Boolean = isCancelledKey(folderKey(dir))
+
+    fun collectionStarted(dir: File) {
+        val key = folderKey(dir)
         collectingLock.lock()
-        try { collecting.remove(dir); collectingDone.signalAll() } finally { collectingLock.unlock() }
+        try {
+            collecting[key] = (collecting[key] ?: 0) + 1
+            if (isCancelledKey(key)) cancelledInFlight.add(key)
+        } finally {
+            collectingLock.unlock()
+        }
+    }
+
+    internal fun collectionDone(dir: File) {
+        val key = folderKey(dir)
+        collectingLock.lock()
+        try {
+            val remaining = (collecting[key] ?: 0) - 1
+            if (remaining > 0) collecting[key] = remaining else collecting.remove(key)
+            finishActiveLocked(key)
+        } finally {
+            collectingLock.unlock()
+        }
+    }
+
+    private fun enterScrub(key: String): Boolean {
+        collectingLock.lock()
+        try {
+            if (isCancelledKey(key)) return false
+            scrubbing[key] = (scrubbing[key] ?: 0) + 1
+            return true
+        } finally {
+            collectingLock.unlock()
+        }
+    }
+
+    private fun leaveScrub(key: String) {
+        collectingLock.lock()
+        try {
+            val remaining = (scrubbing[key] ?: 0) - 1
+            if (remaining > 0) scrubbing[key] = remaining else scrubbing.remove(key)
+            finishActiveLocked(key)
+        } finally {
+            collectingLock.unlock()
+        }
+    }
+
+    private fun finishActiveLocked(key: String) {
+        if (!isActiveLocked(key)) {
+            cancelledInFlight.remove(key)
+            if ((cancelWaiters[key] ?: 0) == 0) cancelledKeys.remove(key)
+            collectingDone.signalAll()
+        }
     }
 
     private fun inFlight(dir: File): Boolean {
+        val key = folderKey(dir)
         collectingLock.lock()
-        try { return dir in collecting } finally { collectingLock.unlock() }
+        try { return isActiveLocked(key) } finally { collectingLock.unlock() }
     }
 
     fun awaitCollections(timeoutMs: Long = 30_000) {
@@ -56,7 +122,66 @@ object SessionArtifacts {
         }
     }
 
-    fun collect(context: Context, dir: File, reason: String, steamArch: String? = null) {
+    fun deleteFolder(dir: File, timeoutMs: Long = DELETE_WAIT_MS, delete: (File) -> Boolean): Boolean {
+        var deleted = false
+        deleteFolders(listOf(dir), timeoutMs) { deleted = delete(it) }
+        return deleted
+    }
+
+    // Cancel and await in-flight collection/scrubbing before unlinking so open FDs do not pin disk blocks.
+    fun deleteFolders(dirs: Collection<File>, timeoutMs: Long = DELETE_WAIT_MS, delete: (File) -> Unit) {
+        if (dirs.isEmpty()) return
+        val dirKeys = dirs.map { it to folderKey(it) }
+        val keys = dirKeys.map { it.second }.distinct()
+        val idleKeys: Set<String>
+        collectingLock.lock()
+        try {
+            for (key in keys) {
+                cancelWaiters[key] = (cancelWaiters[key] ?: 0) + 1
+                if (isActiveLocked(key)) cancelledInFlight.add(key)
+                cancelledKeys[key] = true
+            }
+            var left = java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+            while (keys.any(::isActiveLocked) && left > 0) {
+                try {
+                    left = collectingDone.awaitNanos(left)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    break
+                }
+            }
+            idleKeys = keys.filterNot(::isActiveLocked).toSet()
+        } finally {
+            collectingLock.unlock()
+        }
+        try {
+            for ((dir, key) in dirKeys) {
+                if (key in idleKeys) delete(dir)
+            }
+        } finally {
+            collectingLock.lock()
+            try {
+                for (key in keys) {
+                    val remaining = (cancelWaiters[key] ?: 0) - 1
+                    if (remaining > 0) cancelWaiters[key] = remaining else cancelWaiters.remove(key)
+                    if ((cancelWaiters[key] ?: 0) == 0 && key !in cancelledInFlight) {
+                        cancelledKeys.remove(key)
+                    }
+                }
+            } finally {
+                collectingLock.unlock()
+            }
+        }
+    }
+
+    fun collect(
+        context: Context,
+        dir: File,
+        reason: String,
+        steamArch: String? = null,
+        alreadyStarted: Boolean = false,
+    ) {
+        if (!alreadyStarted) collectionStarted(dir)
         try {
             collectNow(context, dir, reason, steamArch)
         } finally {
@@ -65,25 +190,40 @@ object SessionArtifacts {
     }
 
     private fun collectNow(context: Context, dir: File, reason: String, steamArch: String?) {
+        val dirKey = folderKey(dir)
+        val cancelled = { isCancelledKey(dirKey) }
         try {
+            if (cancelled() || !dir.isDirectory) return
             val wayland = File(dir, "wayland.log")
             if (!wayland.exists()) {
                 WaylandCompositor.currentLogFile()?.takeIf { it.isFile }?.let { src ->
                     src.copyTo(wayland, overwrite = true)
                 }
             }
+            if (cancelled() || !dir.isDirectory) return
             LogRedactor.learnFromRuntime(LinuxRuntime.rootDir(context))
+            if (cancelled() || !dir.isDirectory) return
             val record = Record(dir)
-            copySteamLogs(context, dir, record, steamArch)
-            copyRpcs3Log(context, dir, record)
+            copySteamLogs(context, dir, record, steamArch, shouldStop = cancelled)
+            if (cancelled() || !dir.isDirectory) return
+            copyRpcs3Log(context, dir, record, shouldStop = cancelled)
+            if (cancelled() || !dir.isDirectory) return
             VacDiagnostics.collect(context, dir)
+            if (cancelled() || !dir.isDirectory) return
             SessionLogCapture.dumpCrashBuffer(File(dir, "crash.log"))
+            if (cancelled() || !dir.isDirectory) return
             SessionLogCapture.dumpMemoryPressure(File(dir, "memory-pressure.log"))
-            val scrubbed = markScrubbed(scrubTree(record))
+            if (cancelled() || !dir.isDirectory) return
+            val scrubbedTree = scrubTree(record, shouldStop = cancelled)
+            if (cancelled() || !dir.isDirectory) return
+            val scrubbed = markScrubbed(scrubbedTree)
+            if (cancelled() || !dir.isDirectory) return
             SessionEvents.record("session.artifacts_collected", mapOf("reason" to reason), dir)
-            if (scrubbed) File(dir, COMPLETE_MARKER).writeText("collected: $reason at ${now()}\n")
+            if (scrubbed && !cancelled() && dir.isDirectory) {
+                File(dir, COMPLETE_MARKER).writeText("collected: $reason at ${now()}\n")
+            }
         } catch (e: Exception) {
-            Log.w(TAG, "collecting session artifacts", e)
+            if (!cancelled()) Log.w(TAG, "collecting session artifacts", e)
         }
     }
 
@@ -158,6 +298,7 @@ object SessionArtifacts {
         shouldStop: () -> Boolean,
         beforeReplace: (File) -> Unit,
     ): ScrubResult {
+        if (shouldStop()) return ScrubResult.Deferred
         val tmp = File(dir, ".${f.name}.scrub")
         return try {
             val before = Scrubbed(f.length(), f.lastModified())
@@ -183,6 +324,10 @@ object SessionArtifacts {
                         return ScrubResult.Deferred
                     }
                     beforeReplace(f)
+                    if (shouldStop()) {
+                        tmp.delete()
+                        return ScrubResult.Deferred
+                    }
                     if (f.length() != before.length || f.lastModified() != before.modified) {
                         tmp.delete()
                         return ScrubResult.Failed
@@ -278,18 +423,26 @@ object SessionArtifacts {
         listFiles: (File) -> Array<File>? = { it.listFiles() },
         sessionStarted: () -> Boolean = { SessionState.running },
     ): Boolean {
-        val shouldStop = { stopWhenSessionStarts && sessionStarted() }
-        val record = scrubTree(
-            Record(dir),
-            listFiles = listFiles,
-            beforeReplace = beforeReplace,
-            shouldStop = shouldStop,
-        )
-        if (shouldStop()) {
-            record.failed = true
-            record.deferred = true
+        val dirKey = folderKey(dir)
+        if (!enterScrub(dirKey)) return false
+        try {
+            val cancelled = { isCancelledKey(dirKey) }
+            val shouldStop = { cancelled() || (stopWhenSessionStarts && sessionStarted()) }
+            val record = scrubTree(
+                Record(dir),
+                listFiles = listFiles,
+                beforeReplace = beforeReplace,
+                shouldStop = shouldStop,
+            )
+            if (cancelled() || !dir.isDirectory) return false
+            if (shouldStop()) {
+                record.failed = true
+                record.deferred = true
+            }
+            return markScrubbed(record)
+        } finally {
+            leaveScrub(dirKey)
         }
-        return markScrubbed(record)
     }
 
     private fun scrubTree(
@@ -378,19 +531,21 @@ object SessionArtifacts {
         dir: File,
         record: Record,
         steamArch: String? = null,
-        stopWhenSessionStarts: Boolean = false,
+        shouldStop: () -> Boolean = { false },
     ) {
+        if (shouldStop()) return
         val logs = File(steamArch?.let { SessionPrefs.steamRoot(context, it) } ?: SessionPrefs.activeSteamRoot(context), "logs")
         if (!logs.isDirectory) return
         val out = File(dir, "steam").apply { mkdirs() }
-        addCopied(record, copySessionLogsResult(logs, dir, out) { stopWhenSessionStarts && SessionState.running })
+        addCopied(record, copySessionLogsResult(logs, dir, out, shouldStop = shouldStop))
         Log.i(TAG, "collected ${out.listFiles()?.size ?: 0} Steam log(s), scrubbed, into $out")
     }
 
-    private fun copyRpcs3Log(context: Context, dir: File, record: Record, stopWhenSessionStarts: Boolean = false) {
+    private fun copyRpcs3Log(context: Context, dir: File, record: Record, shouldStop: () -> Boolean = { false }) {
+        if (shouldStop()) return
         val out = File(dir, "rpcs3")
         val logs = File(LinuxRuntime.rootDir(context), RPCS3_LOGS)
-        val copied = copyRpcs3LogResult(logs, dir, out) { stopWhenSessionStarts && SessionState.running } ?: return
+        val copied = copyRpcs3LogResult(logs, dir, out, shouldStop) ?: return
         addCopied(record, copied)
         if (copied.files.isNotEmpty()) Log.i(TAG, "collected RPCS3's log, scrubbed, into $out")
     }
@@ -398,7 +553,7 @@ object SessionArtifacts {
     internal fun copyRpcs3Log(logs: File, dir: File, out: File): List<File> = copyRpcs3LogResult(logs, dir, out) { false }?.files.orEmpty()
 
     private fun copyRpcs3LogResult(logs: File, dir: File, out: File, shouldStop: () -> Boolean): CopyResult? {
-        if (!File(dir, RPCS3_LOG_MARKS).isFile || !File(logs, RPCS3_LOG).isFile) return null
+        if (shouldStop() || !File(dir, RPCS3_LOG_MARKS).isFile || !File(logs, RPCS3_LOG).isFile) return null
         out.mkdirs()
         val result = copySessionLogsResult(logs, dir, out, marksName = RPCS3_LOG_MARKS, accept = { it.name == RPCS3_LOG }, shouldStop = shouldStop)
         if (result.files.isEmpty()) out.delete()
@@ -415,8 +570,9 @@ object SessionArtifacts {
         logs: File,
         dir: File,
         out: File,
+        shouldStop: () -> Boolean = { false },
         openWriter: (File) -> Writer = { it.bufferedWriter() },
-    ): List<File> = copySessionLogsResult(logs, dir, out, openWriter = openWriter) { false }.files
+    ): List<File> = copySessionLogsResult(logs, dir, out, openWriter = openWriter, shouldStop = shouldStop).files
 
     private fun copySessionLogsResult(
         logs: File,
@@ -440,29 +596,15 @@ object SessionArtifacts {
             }
             val size = src.length()
             val from = marks?.let { startOf(src, size, it) } ?: 0L
-            if (marks != null && from == size || size - from >= MAX_STEAM_LOG) continue
+            if (marks != null && from == size || marks == null && size >= MAX_STEAM_LOG) continue
             val dst = File(out, src.name)
             val staging = File(out, ".${src.name}.copy")
             try {
-                src.inputStream().buffered().use { input ->
-                    var left = if (from > 0) from - 1 else 0L
-                    while (left > 0) {
-                        val skipped = input.skip(left)
-                        if (skipped <= 0) break
-                        left -= skipped
-                    }
-                    if (from > 0 && input.read() != '\n'.code) {
-                        while (true) {
-                            val c = input.read()
-                            if (c < 0 || c == '\n'.code) break
-                        }
-                    }
-                    val complete = openWriter(staging).use { w -> scrubSteamLog(input, w, shouldStop) }
-                    if (!complete) {
-                        staging.delete()
-                        failed = true
-                        deferred = true
-                    }
+                val complete = openWriter(staging).use { scrubToLimit(src, from, size, staging, it, shouldStop) }
+                if (!complete) {
+                    staging.delete()
+                    failed = true
+                    deferred = true
                 }
                 if (deferred) break
                 Files.move(
@@ -481,8 +623,99 @@ object SessionArtifacts {
         return CopyResult(copied, failed, deferred)
     }
 
+    private fun scrubToLimit(
+        src: File,
+        from: Long,
+        size: Long,
+        staging: File,
+        out: Writer,
+        shouldStop: () -> Boolean,
+    ): Boolean {
+        val marker = EnhancedSessionLogShare.TRUNCATION_MARKER.toByteArray()
+        val content = MAX_STEAM_LOG - marker.size
+        var cut: Long? = null
+        if (size - from <= MAX_STEAM_LOG) {
+            if (!scrubSteamLog(src, from, size, out, shouldStop)) return false
+        } else {
+            val (headEnd, tailStart) = RandomAccessFile(src, "r").use { GraphicsReport.headAndTail(it, from, size, content) }
+            if (!scrubSteamLog(src, from, headEnd, out, shouldStop)) return false
+            out.flush()
+            cut = staging.length()
+            out.write(EnhancedSessionLogShare.TRUNCATION_MARKER)
+            if (!scrubSteamLog(src, tailStart, size, out, shouldStop)) return false
+        }
+        out.flush()
+        if (size - from < MAX_STEAM_LOG) return true
+        RandomAccessFile(staging, "rw").use {
+            if (it.length() <= MAX_STEAM_LOG) return true
+            val (head, tail) = GraphicsReport.headAndTail(it, 0, it.length(), content)
+            GraphicsReport.cutMiddle(it, minOf(head, cut ?: head), maxOf(tail, cut?.plus(marker.size) ?: tail), marker)
+        }
+        return true
+    }
+
     private fun scrubSteamLog(
-        input: java.io.InputStream,
+        src: File,
+        from: Long,
+        until: Long,
+        out: Writer,
+        shouldStop: () -> Boolean,
+    ): Boolean = src.inputStream().buffered().use { input ->
+        var left = if (from > 0) from - 1 else 0L
+        while (left > 0) {
+            val skipped = input.skip(left)
+            if (skipped <= 0) break
+            left -= skipped
+        }
+        var at = if (from > 0) from - 1 else 0L
+        var aligned = from == 0L
+        while (!aligned && at < until) {
+            if (shouldStop()) return@use false
+            val c = input.read()
+            if (c < 0) break
+            at++
+            aligned = c == '\n'.code
+            if (c == '\r'.code) {
+                input.mark(1)
+                aligned = input.read() != '\n'.code
+                input.reset()
+            }
+        }
+        scrubSteamLog(WholeLines(input, at, until), out, shouldStop)
+    }
+
+    private class WholeLines(input: java.io.InputStream, private var at: Long, private val until: Long) : FilterInputStream(input) {
+        private var last = '\n'.code
+        var unfinished = false
+            private set
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (len == 0) return 0
+            if (at < until) {
+                val count = super.read(b, off, minOf(len.toLong(), until - at).toInt())
+                if (count > 0) {
+                    at += count
+                    last = b[off + count - 1].toInt()
+                } else {
+                    unfinished = true
+                }
+                return count
+            }
+            if (last == '\n'.code || last == '\r'.code) return -1
+            val next = if (at - until < LogRedactor.MAX_LINE_LENGTH) super.read() else -1
+            if (next < 0) {
+                unfinished = at > until
+                return -1
+            }
+            b[off] = next.toByte()
+            last = next
+            at++
+            return 1
+        }
+    }
+
+    private fun scrubSteamLog(
+        input: WholeLines,
         out: java.io.Writer,
         shouldStop: () -> Boolean,
     ): Boolean {
@@ -530,7 +763,7 @@ object SessionArtifacts {
                     }
                 }
             }
-            if (pendingCarriageReturn || pendingContent) {
+            if (pendingCarriageReturn || pendingContent && !input.unfinished) {
                 if (shouldStop()) return false
                 emit()
             }
@@ -560,7 +793,12 @@ object SessionArtifacts {
             if (dir == current) continue
             if (beforeGuestStart && dir != latestPreviousSession) continue
             val newest = dir == latestPreviousSession
+            val dirKey = folderKey(dir)
+            if (!enterScrub(dirKey)) continue
+            val cancelled = { isCancelledKey(dirKey) }
+            val shouldStop = { cancelled() || (stopWhenSessionStarts && SessionState.running) }
             try {
+                if (cancelled() || !dir.isDirectory) continue
                 val recoveryNote = File(dir, "ended-without-teardown.txt")
                 val runtimeCaptured = File(dir, RECOVERY_RUNTIME_CAPTURED_MARKER)
                 val runtimeExpired = File(dir, RECOVERY_RUNTIME_EXPIRED_MARKER)
@@ -582,6 +820,7 @@ object SessionArtifacts {
                     restartNote(File(dir, "device.txt").lastModified(), bootedAt())?.let { recoveryNote.appendText(it) }
                     if (newest && lastExitForMemory(context)) killedForMemory = true
                 }
+                if (cancelled() || !dir.isDirectory) continue
                 if (recoveryPreviouslyAttempted && !runtimeCaptured.exists() &&
                     (runtimeExpired.exists() || !beforeGuestStart) &&
                     !recoveryNote.readText().contains("runtime capture did not finish")) {
@@ -593,6 +832,7 @@ object SessionArtifacts {
                 if (recoveryPreviouslyAttempted && !runtimeCaptured.exists() && !beforeGuestStart) {
                     runtimeExpired.writeText("runtime evidence no longer belongs to this session, at ${now()}\n")
                 }
+                if (cancelled() || !dir.isDirectory) continue
                 val record = Record(dir)
                 if (newest && !recoveryAttempted) {
                     copySteamLogs(
@@ -600,9 +840,10 @@ object SessionArtifacts {
                         dir,
                         record,
                         steamArch = recordedClient(dir),
-                        stopWhenSessionStarts = stopWhenSessionStarts,
+                        shouldStop = shouldStop,
                     )
-                    copyRpcs3Log(context, dir, record, stopWhenSessionStarts)
+                    copyRpcs3Log(context, dir, record, shouldStop = shouldStop)
+                    if (cancelled() || !dir.isDirectory) continue
                     if (!record.deferred && (!stopWhenSessionStarts || !SessionState.running)) {
                         if (!record.failed && VacDiagnostics.collect(context, dir)) {
                             try {
@@ -622,6 +863,7 @@ object SessionArtifacts {
                         }
                     }
                 }
+                if (cancelled() || !dir.isDirectory) continue
                 if (record.deferred || stopWhenSessionStarts && SessionState.running) {
                     record.failed = true
                     record.deferred = true
@@ -632,10 +874,12 @@ object SessionArtifacts {
                 if (!crashLog.exists()) {
                     SessionLogCapture.dumpCrashBuffer(crashLog)
                 }
+                if (cancelled() || !dir.isDirectory) continue
                 val memoryLog = File(dir, "memory-pressure.log")
                 if (newest && !memoryLog.exists()) {
                     SessionLogCapture.dumpMemoryPressure(memoryLog, context)
                 }
+                if (cancelled() || !dir.isDirectory) continue
                 if (stopWhenSessionStarts && SessionState.running) {
                     record.failed = true
                     record.deferred = true
@@ -644,14 +888,17 @@ object SessionArtifacts {
                 }
                 SessionEvents.record("session.artifacts_recovered", mapOf("newest" to newest), dir)
                 if (beforeGuestStart) break
-                val scrubbed = scrubTree(record) { stopWhenSessionStarts && SessionState.running }
+                val scrubbed = scrubTree(record, shouldStop = shouldStop)
+                if (cancelled() || !dir.isDirectory) continue
                 val marked = markScrubbed(scrubbed)
                 if (scrubbed.deferred) break
-                if (!marked) continue
+                if (!marked || cancelled() || !dir.isDirectory) continue
                 File(dir, COMPLETE_MARKER).writeText("collected: late, at next app start, ${now()}\n")
                 Log.i(TAG, "finished the abandoned session folder $dir")
             } catch (e: Exception) {
-                Log.w(TAG, "could not finish $dir", e)
+                if (!cancelled()) Log.w(TAG, "could not finish $dir", e)
+            } finally {
+                leaveScrub(dirKey)
             }
         }
         // Whoever finishes the folder first (the agent provider starts before the activity) leaves
@@ -713,23 +960,44 @@ object SessionArtifacts {
         else -> reason.toString()
     }
 
-    @Synchronized
-    fun prune(context: Context) {
-        val current = SessionPaths.current()
-        val finished = SessionPaths.sessionFolders(context).filter { it != current && File(it, COMPLETE_MARKER).exists() }
-        val old = finished.dropLast(SessionPaths.KEEP_SESSIONS)
-        old.forEach { com.droiddeck.launcher.core.FileUtils.delete(it) }
-        if (old.isNotEmpty()) Log.i(TAG, "deleted ${old.size} session folder(s) past the newest ${SessionPaths.KEEP_SESSIONS}")
+    private val packaging = HashMap<String, Int>()
+
+    private fun packagingKey(folder: File) = folder.absoluteFile.normalize().path
+
+    /** Runs [block] with [folder] kept out of [prune] until it returns. */
+    fun <T> keeping(folder: File, block: () -> T): T {
+        val key = packagingKey(folder)
+        synchronized(packaging) { packaging[key] = (packaging[key] ?: 0) + 1 }
+        try {
+            return block()
+        } finally {
+            synchronized(packaging) {
+                val left = (packaging[key] ?: 1) - 1
+                if (left > 0) packaging[key] = left else packaging.remove(key)
+            }
+        }
     }
 
     @Synchronized
+    fun prune(context: Context): Unit = synchronized(packaging) {
+        val current = SessionPaths.current()
+        val finished = SessionPaths.sessionFolders(context).filter { it != current && File(it, COMPLETE_MARKER).exists() }
+        val old = finished.dropLast(SessionPaths.KEEP_SESSIONS).filter { packagingKey(it) !in packaging }
+        deleteFolders(old) { com.droiddeck.launcher.core.FileUtils.delete(it) }
+        if (old.isNotEmpty()) Log.i(TAG, "deleted ${old.size} session folder(s) past the newest ${SessionPaths.KEEP_SESSIONS}")
+    }
+
     fun clearAll(context: Context): Int {
         val current = SessionPaths.current()
         val gone = SessionPaths.sessionFolders(context).filter { it != current }
-        gone.forEach { com.droiddeck.launcher.core.FileUtils.delete(it) }
-        com.droiddeck.launcher.core.FileUtils.delete(File(LinuxRuntime.logDir(context), SessionPaths.TOOLS_DIR))
-        Log.i(TAG, "cleared ${gone.size} session folder(s)")
-        return gone.size
+        val tools = File(LinuxRuntime.logDir(context), SessionPaths.TOOLS_DIR)
+        var cleared = 0
+        deleteFolders(gone + listOf(tools)) { dir ->
+            com.droiddeck.launcher.core.FileUtils.delete(dir)
+            if (dir != tools) cleared++
+        }
+        Log.i(TAG, "cleared $cleared session folder(s)")
+        return cleared
     }
 
     private fun bootedAt(): Long = System.currentTimeMillis() - android.os.SystemClock.elapsedRealtime()

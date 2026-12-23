@@ -13,10 +13,13 @@ internal class FrameStats {
     private var framesSinceUpdate = 0
 
     private val lowsRing = LongArray(LOWS_FRAMES)
+    private val topHeap = LongArray(LOWS_TOP_K)
     private var lowsHead = 0
     private var lowsSize = 0
+    private var lowsVersion = 0L
     private var cachedLows = Lows.EMPTY
     private var cachedLowsNs = 0L
+    private var cachedLowsVersion = -1L
 
     private var sessionStartNs = 0L
     private var sessionFrames = 0L
@@ -56,6 +59,7 @@ internal class FrameStats {
             lowsRing[lowsHead] = frametimeNs
             lowsHead = (lowsHead + 1) % LOWS_FRAMES
             if (lowsSize < LOWS_FRAMES) lowsSize++
+            lowsVersion++
             if (sessionStartNs == 0L) sessionStartNs = timeNs - frametimeNs
             sessionFrames++
             if (frametimeNs > SLOW_NS) {
@@ -77,8 +81,10 @@ internal class FrameStats {
         framesSinceUpdate = 0
         lowsHead = 0
         lowsSize = 0
+        lowsVersion++
         cachedLows = Lows.EMPTY
         cachedLowsNs = 0L
+        cachedLowsVersion = -1L
         sessionStartNs = 0L
         sessionFrames = 0L
         slowHead = 0
@@ -127,24 +133,58 @@ internal class FrameStats {
         }
     }
 
+    @Synchronized
     fun lows(nowNs: Long): Lows {
-        val copy: LongArray
-        synchronized(this) {
-            if (cachedLows !== Lows.EMPTY && nowNs - cachedLowsNs < LOWS_RECOMPUTE_NS) return cachedLows
-            if (lowsSize < 2) return Lows.EMPTY
-            copy = lowsRing.copyOf(lowsSize)
+        if (cachedLows !== Lows.EMPTY && (cachedLowsVersion == lowsVersion || nowNs - cachedLowsNs < LOWS_RECOMPUTE_NS)) {
+            return cachedLows
         }
-        copy.sort()
-        fun at(p: Double): Float {
-            val ft = copy[(p * (copy.size - 1)).roundToInt().coerceIn(0, copy.size - 1)]
+        val size = lowsSize
+        if (size < 2) return Lows.EMPTY
+        val i1 = (0.99 * (size - 1)).roundToInt().coerceIn(0, size - 1)
+        val i01 = (0.999 * (size - 1)).roundToInt().coerceIn(0, size - 1)
+        val i001 = (0.9999 * (size - 1)).roundToInt().coerceIn(0, size - 1)
+        val k = size - i1
+        val heap = topHeap
+        lowsRing.copyInto(heap, destinationOffset = 0, startIndex = 0, endIndex = k)
+        for (i in (k ushr 1) - 1 downTo 0) siftDown(heap, i, k)
+        var min = heap[0]
+        for (i in k until size) {
+            val v = lowsRing[i]
+            if (v > min) {
+                heap[0] = v
+                siftDown(heap, 0, k)
+                min = heap[0]
+            }
+        }
+        java.util.Arrays.sort(heap, 0, k)
+        fun fpsAt(sortedIndex: Int): Float {
+            val ft = heap[sortedIndex - i1]
             return if (ft > 0) (1e9 / ft).toFloat() else 0f
         }
-        val result = Lows(at(0.99), at(0.999), at(0.9999))
-        synchronized(this) {
-            cachedLows = result
-            cachedLowsNs = nowNs
-        }
+        val result = Lows(fpsAt(i1), fpsAt(i01), fpsAt(i001))
+        cachedLows = result
+        cachedLowsNs = nowNs
+        cachedLowsVersion = lowsVersion
         return result
+    }
+
+    private fun siftDown(heap: LongArray, start: Int, size: Int) {
+        var idx = start
+        val value = heap[idx]
+        val half = size ushr 1
+        while (idx < half) {
+            var child = (idx shl 1) + 1
+            var c = heap[child]
+            val right = child + 1
+            if (right < size && heap[right] < c) {
+                child = right
+                c = heap[right]
+            }
+            if (value <= c) break
+            heap[idx] = c
+            idx = child
+        }
+        heap[idx] = value
     }
 
     companion object {
@@ -152,6 +192,7 @@ internal class FrameStats {
         const val GRAPH_MAX_MS = 50f
         const val FPS_PERIOD_NS = 500_000_000L
         const val LOWS_FRAMES = 8192
+        private const val LOWS_TOP_K = 83
         private const val PAUSE_NS = 1_000_000_000L
         const val SLOW_NS = 33_333_334L
         private const val SLOW_FRAMES = 2048
@@ -295,6 +336,7 @@ internal class GameFrameFeed(
             "mesa zink" -> "ZINK"
             "Damavand" -> "DAMAVAND"
             "Feral3D" -> "Feral3D"
+            "Machlator" -> "METAL"
             "gamescope", "" -> "GAMESCOPE"
             else -> "VULKAN"
         }

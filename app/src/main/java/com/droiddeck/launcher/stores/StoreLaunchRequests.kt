@@ -58,7 +58,20 @@ object StoreLaunchRequests {
             return
         }
         val claim = { taken.renameTo(writing) }
-        val reply = when (request.optString("op")) {
+        val reply = handle(app, request, claim)
+        try {
+            val tmp = File(resp, file.name + ".tmp")
+            tmp.writeText(reply.toString())
+            tmp.renameTo(File(resp, file.name))
+        } catch (e: Exception) {
+            Log.w(TAG, "could not answer ${file.name}: ${e.message}")
+        } finally {
+            taken.delete()
+            writing.delete()
+        }
+    }
+
+    internal fun handle(app: Context, request: JSONObject, claim: () -> Boolean = { true }): JSONObject = when (request.optString("op")) {
             "xbox-released" -> {
                 com.droiddeck.launcher.stores.xbox.XboxRuntime.released(request.optString("lease"))
                 JSONObject().put("ok", true)
@@ -71,6 +84,7 @@ object StoreLaunchRequests {
                 }
             "ea-prepare" -> runCatching { lastLaunched = Store.EA to request.optString("id"); com.droiddeck.launcher.stores.ea.EaLaunch.prepare(app, request) }
                 .getOrElse { JSONObject().put("ok", false).put("reason", "error-" + it.javaClass.simpleName) }
+            "ea-signed-in" -> JSONObject().put("ok", true).put("signedIn", com.droiddeck.launcher.stores.ea.EaAuth.signedIn(app))
             "ea-exited" -> {
                 com.droiddeck.launcher.stores.ea.EaLsx.stop(request.optString("id"))
                 JSONObject().put("ok", true)
@@ -82,7 +96,7 @@ object StoreLaunchRequests {
                 if (id.isEmpty()) JSONObject().put("ok", false).put("reason", "no-id")
                 else {
                     lastLaunched = Store.EPIC to id
-                    val code = StoreLaunch.epicCode(app, id)
+                    val code = StoreLaunch.epicCode(app, id, claim = claim)
                     JSONObject().put("ok", true).put("code", code.written).put("reason", code.reason)
                 }
             }
@@ -105,6 +119,15 @@ object StoreLaunchRequests {
                 else {
                     lastLaunched = Store.UBISOFT to id
                     runCatching { com.droiddeck.launcher.stores.ubisoft.UbisoftLaunch.prepare(app, id) }
+                        .getOrElse { JSONObject().put("ok", false).put("reason", it.javaClass.simpleName) }
+                }
+            }
+            "battlenet-launch" -> {
+                val id = request.optString("id")
+                if (id.isEmpty()) JSONObject().put("ok", false).put("reason", "no-id")
+                else {
+                    lastLaunched = Store.BATTLENET to id
+                    runCatching { com.droiddeck.launcher.stores.battlenet.BattleNetLaunch.prepare(app, request) }
                         .getOrElse { JSONObject().put("ok", false).put("reason", it.javaClass.simpleName) }
                 }
             }
@@ -178,17 +201,6 @@ object StoreLaunchRequests {
             }
             else -> JSONObject().put("ok", false).put("reason", "unknown-op")
         }
-        try {
-            val tmp = File(resp, file.name + ".tmp")
-            tmp.writeText(reply.toString())
-            tmp.renameTo(File(resp, file.name))
-        } catch (e: Exception) {
-            Log.w(TAG, "could not answer ${file.name}: ${e.message}")
-        } finally {
-            taken.delete()
-            writing.delete()
-        }
-    }
 
     /// What the guest prints when a launch is refused.
     ///

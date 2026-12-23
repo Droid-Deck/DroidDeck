@@ -114,7 +114,7 @@ def build_content(repo, number, title, sha, apk, release, description=None, comm
             + (f"Latest commit: {subject}\n" if subject else "")
             + (f"\n{excerpt}\n\n" if excerpt else "") +
             "_Not merged — for testing._\n"
-            f"In the app: **Updates → Test builds → #{number}**\n"
+            f"**[Install in DroidDeck](<https://droid-deck.dev/install/?build=pr-{number}>)** · in the app: Updates → Test builds → #{number}\n"
             f"Download: [standard APK](<{apk}>) · [all variants](<{release}>)")
 
 

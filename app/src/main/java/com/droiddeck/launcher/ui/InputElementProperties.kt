@@ -23,6 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun InputElementProperties(element: InputSurfaceElement, action: InputAction? = null, onChange: (InputSurfaceElement) -> Unit) {
     val current by rememberUpdatedState(element)
@@ -68,18 +69,37 @@ internal fun InputElementProperties(element: InputSurfaceElement, action: InputA
     }
     if (element.kind == InputElementKind.STICK) {
         val host = rememberMenuHost()
-        val adaptive = element.adaptiveCapture ?: element.adaptiveStick
-        ToggleRow(host, "element-floating", stringResource(R.string.input_floating_stick), null, element.floating) {
-            onChange(element.copy(floating = it, hideWhenIdle = element.hideStickAtRest, adaptiveCapture = adaptive))
-        }
-        if (element.floating) {
-            ToggleRow(host, "element-adaptive-capture", stringResource(R.string.input_adaptive_capture), null, element.adaptiveStick) {
-                onChange(element.copy(hideWhenIdle = element.hideStickAtRest, adaptiveCapture = it))
+        ChoiceRow(host, "element-stick-shape", stringResource(R.string.input_stick_shape), null,
+            InputStickShape.entries.map { it to stringResource(when (it) { InputStickShape.STICK -> R.string.input_stick_shape_stick; InputStickShape.DPAD -> R.string.input_stick_shape_dpad }) },
+            element.stickShape) { onChange(element.copy(stickShape = it)) }
+        if (element.stickShape == InputStickShape.STICK) {
+            val adaptive = element.adaptiveCapture ?: element.adaptiveStick
+            ToggleRow(host, "element-floating", stringResource(R.string.input_floating_stick), null, element.floating) {
+                onChange(element.copy(floating = it, hideWhenIdle = element.hideStickAtRest, adaptiveCapture = adaptive))
+            }
+            if (element.floating) {
+                ToggleRow(host, "element-adaptive-capture", stringResource(R.string.input_adaptive_capture), null, element.adaptiveStick) {
+                    onChange(element.copy(hideWhenIdle = element.hideStickAtRest, adaptiveCapture = it))
+                }
+            }
+            ToggleRow(host, "element-hide-idle", stringResource(R.string.input_hide_idle), null, element.hideStickAtRest) {
+                onChange(element.copy(hideWhenIdle = it, adaptiveCapture = adaptive))
             }
         }
-        ToggleRow(host, "element-hide-idle", stringResource(R.string.input_hide_idle), null, element.hideStickAtRest) {
-            onChange(element.copy(hideWhenIdle = it, adaptiveCapture = adaptive))
-        }
+    }
+    if (element.kind == InputElementKind.BUTTON || element.kind == InputElementKind.TRIGGER) {
+        ChoiceRow(rememberMenuHost(), "element-button-style", stringResource(R.string.input_button_style), null,
+            listOf(InputButtonStyle.SOLID to stringResource(R.string.input_button_style_solid), InputButtonStyle.OUTLINE to stringResource(R.string.input_button_style_outline)),
+            element.buttonStyle) { onChange(element.copy(buttonStyle = it)) }
+    }
+    if (element.kind == InputElementKind.DPAD || element.kind == InputElementKind.STICK && element.stickShape == InputStickShape.DPAD) {
+        val host = rememberMenuHost()
+        ChoiceRow(host, "element-dpad-style", stringResource(R.string.input_dpad_style), null,
+            listOf(InputDpadStyle.CROSS to stringResource(R.string.input_dpad_style_cross), InputDpadStyle.BUTTONS to stringResource(R.string.input_dpad_style_buttons)),
+            element.dpadStyle) { onChange(element.copy(dpadStyle = it)) }
+        ChoiceRow(host, "element-dpad-ways", stringResource(R.string.input_dpad_ways), null,
+            listOf(InputDpadWays.FOUR to stringResource(R.string.input_dpad_4way), InputDpadWays.EIGHT to stringResource(R.string.input_dpad_8way)),
+            element.dpadWays) { onChange(element.copy(dpadWays = it)) }
     }
     val host = rememberMenuHost()
     if ((element.kind == InputElementKind.BUTTON || element.kind == InputElementKind.TRIGGER) && element.icon == 0 && element.image.isEmpty() ||
@@ -89,4 +109,43 @@ internal fun InputElementProperties(element: InputSurfaceElement, action: InputA
         ToggleRow(host, "element-label", stringResource(R.string.input_show_label), null, element.showLabel) { onChange(element.copy(showLabel = it)) }
     SliderRow(stringResource(R.string.ctrl_opacity), null, (element.opacity * 100).roundToInt().coerceIn(20, 100), 20..100, step = 5,
         format = { "$it%" }, modifier = Modifier.testTag("setting-element-opacity")) { onChange(element.copy(opacity = it / 100f)) }
+
+    val hapticContext = LocalContext.current
+    val editClick = element.hasClick
+    val effectiveHaptic = VirtualHaptics.effectiveSpec(element, click = editClick)
+    val defaultHaptic = VirtualHaptics.defaultFor(element, click = editClick)
+    fun applyHaptic(amp: Int, ms: Int, preferPrimitive: Boolean = false) {
+        val clampedAmp = amp.coerceIn(0, 255)
+        val clampedMs = ms.coerceIn(2, 40)
+        onChange(element.copy(hapticAmplitude = clampedAmp, hapticDurationMs = clampedMs))
+        if (clampedAmp > 0) VirtualHaptics.play(hapticContext, null, clampedAmp, clampedMs, preferPrimitive = preferPrimitive)
+    }
+    Spacer(Modifier.height(8.dp))
+    Text(stringResource(R.string.input_haptics_title, defaultHaptic.amp, defaultHaptic.ms),
+        style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+    val offLabel = stringResource(R.string.input_haptics_off)
+    SliderRow(stringResource(R.string.input_haptics_strength),
+        stringResource(R.string.input_haptics_strength_hint),
+        effectiveHaptic.amp, 0..255, step = VirtualHaptics.AMP_STEP,
+        format = { if (it == 0) offLabel else "$it" },
+        modifier = Modifier.testTag("setting-element-haptic-amp")) { amp ->
+        applyHaptic(amp, effectiveHaptic.ms)
+    }
+    SliderRow(stringResource(R.string.input_haptics_duration), null,
+        effectiveHaptic.ms, 2..40, step = VirtualHaptics.MS_STEP,
+        format = { "${it}ms" },
+        modifier = Modifier.testTag("setting-element-haptic-ms")) { ms ->
+        applyHaptic(effectiveHaptic.amp, ms)
+    }
+    FlowRow(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SecondaryButton(offLabel) { applyHaptic(VirtualHaptics.PRESET_OFF.amp, VirtualHaptics.PRESET_OFF.ms) }
+        SecondaryButton(stringResource(R.string.input_haptics_light)) { applyHaptic(VirtualHaptics.PRESET_LIGHT.amp, VirtualHaptics.PRESET_LIGHT.ms) }
+        SecondaryButton(stringResource(R.string.input_haptics_crisp)) { applyHaptic(VirtualHaptics.PRESET_CRISP.amp, VirtualHaptics.PRESET_CRISP.ms) }
+        SecondaryButton(stringResource(R.string.input_haptics_heavy)) { applyHaptic(VirtualHaptics.PRESET_HEAVY.amp, VirtualHaptics.PRESET_HEAVY.ms) }
+        SecondaryButton(stringResource(R.string.input_haptics_reset)) {
+            onChange(element.copy(hapticAmplitude = null, hapticDurationMs = null))
+            if (defaultHaptic.amp > 0) VirtualHaptics.play(hapticContext, null, defaultHaptic.amp, defaultHaptic.ms)
+        }
+    }
 }

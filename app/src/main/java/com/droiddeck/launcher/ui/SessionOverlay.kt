@@ -179,6 +179,7 @@ import com.droiddeck.launcher.gpu.ScreenEffectLooks
 import com.droiddeck.launcher.gpu.Cardboard
 import com.droiddeck.launcher.gpu.SteamVr
 import com.droiddeck.launcher.gpu.ScreenEffects
+import com.droiddeck.launcher.session.DesktopKeyboard
 import com.droiddeck.launcher.session.FullscreenMode
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.session.ComponentsManager
@@ -264,14 +265,17 @@ class DrawerActions(
     val hudConfig: Map<String, String> = emptyMap(),
     val gpuClockPin: Boolean = false,
     val frameGen: FrameGen.Mode,
-    val liveFrameGen: FrameGen.Mode? = null,
+    val liveFrameGen: FrameGen.Profile? = null,
     val frameGenTargetGameId: String? = null,
     val frameGenTargetGameName: String? = null,
     val hasGameOverride: Boolean = false,
     val lossless: Lossless.State,
+    /** Opening frame generation installs Lossless Scaling when it is missing; previews leave it off. */
+    val installLossless: Boolean = true,
     val oscMode: String,
     val suspendPolicy: String,
     val steamDownloadsInBackground: Boolean = false,
+    val diskSpill: Boolean = false,
     val micAvailable: Boolean = false,
     val micEnabled: Boolean = false,
     val onMicEnabled: (Boolean) -> Unit = {},
@@ -284,10 +288,12 @@ class DrawerActions(
     val onBackDoubleTapMs: (Int) -> Unit = {},
     val padType: String? = null,
     val onPadType: (String) -> Unit = {},
+    val onSwitchProInput: () -> Unit = {},
     val touchMode: String,
     val touchAuto: String,
     val pen: SessionPrefs.Pen? = null,
     val onPen: (key: String, value: String) -> Unit = { _, _ -> },
+    val onPenPalm: (Boolean) -> Unit = {},
     val fexPreset: String,
     val upscaler: Int = 0,
     val upscaleSharpness: Int = 75,
@@ -307,6 +313,7 @@ class DrawerActions(
     val cardboard: Cardboard = Cardboard.OFF,
     val cardboardSensor: Boolean = false,
     val steamVr: SteamVr.Status? = null,
+    val steamVrPercent: Int? = null,
     val glassesPresent: Boolean = false,
     val glassesOutput: Boolean = false,
     val immersiveSteamVr: Boolean = false,
@@ -328,6 +335,8 @@ class DrawerActions(
     val onHudOnlyDuringGame: (Boolean) -> Unit = {},
     val onHudSetting: (String, String) -> Unit = { _, _ -> },
     val onGpuClockPin: (Boolean) -> Unit = {},
+    /** A REDMAGIC performance mode picked for [game], or for the default when it is null. */
+    val onRedmagicMode: (mode: Int?, game: String?) -> Unit = { _, _ -> },
     val onHudOrder: (Map<String, Boolean>, List<String>) -> Unit = { _, _ -> },
     val onHudOrderReset: () -> Unit = {},
     val onHudReset: () -> Unit = {},
@@ -347,6 +356,7 @@ class DrawerActions(
     val onHdr: (Boolean) -> Unit = {},
     val onKeyboard: () -> Unit,
     val onHardwareKeyboard: () -> Unit,
+    val onDesktopKeyboard: (String) -> Unit = {},
     val wowChatShown: Boolean = false,
     val wowChat: String? = null,
     val onWowChat: (String?) -> Unit = {},
@@ -371,6 +381,7 @@ class DrawerActions(
     val onAirTriggerLed: (AirTriggerLed) -> Unit = {},
     val onSuspendPolicy: (String) -> Unit,
     val onSteamDownloadsInBackground: (Boolean) -> Unit = {},
+    val onDiskSpill: (Boolean) -> Unit = {},
     val onBackActionsInverted: (Boolean) -> Unit,
     val lowLatency: Boolean = SessionPrefs.LOW_LATENCY_DEFAULT,
     val onLowLatency: (Boolean) -> Unit = {},
@@ -477,6 +488,8 @@ class DrawerActions(
     val onGameFexPreset: (Long, String?) -> Unit = { _, _ -> },
     val gameNoSteamSaving: Boolean = false,
     val onGameNoSteam: (Long, Boolean) -> Unit = { _, _ -> },
+    val gameLocaleSaving: Boolean = false,
+    val onGameLocale: (Long, String?) -> Unit = { _, _ -> },
     val onComponentSwap: (protonId: String, comp: String, value: String) -> Unit = { _, _, _ -> },
     val onGameComponent: (appId: Long, comp: String, file: String?) -> Unit = { _, _, _ -> },
     val defaultProtonId: String? = null,
@@ -558,7 +571,7 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
         }
     }
     LaunchedEffect(a.selectedGameProfileId) {
-        if (host.open == "fex") host.open = null
+        if (host.open == "fex" || host.open == "locale") host.open = null
     }
     LaunchedEffect(open, page, a.componentDownloadRevision) {
         if (open && page == SessionDrawerPage.GAMES) {
@@ -749,7 +762,11 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
                         SessionDrawerPage.VR -> DrawerVrPage(host, a, glasses, glassesSettings, track)
                         SessionDrawerPage.SESSION -> DrawerSessionPage(host, a, track) { app ->
                             host.open = null
-                            if (a.secondScreenDisplays.isEmpty()) a.onLaunchAndroidApp(app, null) else appToChooseDisplay = app
+                            launchAndroidAppOnDisplay(
+                                drawerContext, a.secondScreenDisplays.firstOrNull { it.id == a.selectedSecondScreenDisplay }
+                                    ?: a.secondScreenDisplays.firstOrNull(),
+                                onLaunch = { a.onLaunchAndroidApp(app, it) }, onAsk = { appToChooseDisplay = app },
+                            )
                         }
                         SessionDrawerPage.MORE -> DrawerMorePage(host, pages.inMore(), a, { host.open = null; onPageChange(it) }, { host.open = null; managing = true }, track)
                         SessionDrawerPage.ACHIEVEMENTS -> a.achievementsGame?.let { DrawerAchievementsPage(it, a.achievementsTitle, track) }
@@ -811,6 +828,7 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
         SessionPrefs.CONTROLLER_STEAM to stringResource(R.string.mode_controller_steam),
         SessionPrefs.CONTROLLER_DS4 to stringResource(R.string.mode_controller_ds4),
         SessionPrefs.CONTROLLER_DUALSENSE to stringResource(R.string.mode_controller_dualsense),
+        SessionPrefs.CONTROLLER_SWITCH_PRO to stringResource(R.string.mode_controller_switch_pro),
         SessionPrefs.CONTROLLER_XBOX360 to stringResource(R.string.mode_controller_x360))
     val rumbleLabel = stringResource(R.string.ctrl_rumble)
     val airTriggers = a.airTriggers
@@ -825,6 +843,7 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
         a.padType?.let { type ->
             ChoiceRow(host, "pad-type", stringResource(R.string.input_virtual_controller), stringResource(R.string.input_virtual_controller_hint),
                 padTypes, type, chipModifier = track("pad-type"), onPick = a.onPadType)
+            if (type == SessionPrefs.CONTROLLER_SWITCH_PRO) SwitchProInputRow(host, track("switch-pro-input"), a.onSwitchProInput)
         }
         c?.let {
             ToggleRow(host, "rumble", rumbleLabel, null, it.rumble, chipModifier = track("rumble"), onChange = a.onRumble)
@@ -916,7 +935,7 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
             chipModifier = track("evdev-mouse"), onChange = a.onEvdevMouse)
         if (a.touchActive != SessionPrefs.TOUCH_PAD) RelativeMouseRow(host, a, track("relative-mouse"))
     }
-    a.pen?.let { PenSettingsGroup(host, it, track = track, onPick = a.onPen) }
+    a.pen?.let { PenSettingsGroup(host, it, track = track, onPick = a.onPen, onPalm = a.onPenPalm) }
     val backOrders = listOf(false to stringResource(SessionPrefs.BACK_MENU_THEN_QAM), true to stringResource(SessionPrefs.BACK_QAM_THEN_MENU))
     SettingsGroup(stringResource(R.string.shortcuts_title), key = "controller-shortcuts",
         detail = if (a.steam) summary(backOrders.labelOf(a.backActionsInverted), stringResource(R.string.back_tap_ms, a.backDoubleTapMs)) else null) {
@@ -940,12 +959,24 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
     remember { PcKeyboardPrefs.load(keyboardContext) }
     SettingsGroup(stringResource(R.string.drawer_section_keyboard_layout), key = "controller-keyboard",
         detail = summary("${PcKeyboardPrefs.size}%", "${PcKeyboardPrefs.opacity}%")) {
+        var desktopKeyboardDefault by remember { mutableStateOf(SessionPrefs.desktopKeyboard(keyboardContext)) }
+        ChoiceRow(host, "desktop-keyboard", stringResource(R.string.drawer_desktop_keyboard), null,
+            listOf(
+                DesktopKeyboard.PC to stringResource(R.string.drawer_pc_keyboard),
+                DesktopKeyboard.ANDROID to stringResource(R.string.drawer_android_keyboard),
+                DesktopKeyboard.NONE to stringResource(R.string.drawer_desktop_keyboard_none),
+            ),
+            desktopKeyboardDefault, chipModifier = track("desktop-keyboard")) {
+            desktopKeyboardDefault = it
+            a.onDesktopKeyboard(it)
+        }
         if (a.wowChatShown) ChoiceRow(
             host, "wow-chat", stringResource(R.string.wow_chat_title), null,
             listOf(
                 null to stringResource(R.string.wow_chat_ask),
                 SessionPrefs.WOW_CHAT_VOICE to stringResource(R.string.wow_chat_voice),
                 SessionPrefs.WOW_CHAT_KEYBOARD to stringResource(R.string.pckb_android),
+                SessionPrefs.WOW_CHAT_GAME to stringResource(R.string.wow_chat_game),
             ),
             a.wowChat, chipModifier = track("wow-chat"), onPick = a.onWowChat,
         )
@@ -1023,12 +1054,14 @@ private fun DrawerFrameGenSettings(host: MenuHost, a: DrawerActions, track: (Str
         FrameGenMenu(
             mode = a.frameGen,
             lossless = a.lossless,
+            installLossless = a.installLossless,
             onPick = a.onFrameGenPick,
 
             gameProfileId = a.frameGenTargetGameId,
             hasGameOverride = a.hasGameOverride,
             onResetGame = a.onFrameGenReset,
             onLsfgFlowScale = a.onLsfgFlowScale,
+            liveProfile = a.liveFrameGen,
             focusModifier = track("frame-generation"),
             sessionHost = host,
         )
@@ -1072,13 +1105,14 @@ private fun DrawerDisplayPage(host: MenuHost, a: DrawerActions, track: (String) 
             val autoAfter = SessionPrefs.autoUpscaleOrderHint(
                 a.upscaler,
                 // What the compositor runs: a profile picked in the menu, or the game selected in Steam, need not be it.
-                a.liveFrameGen,
+                a.liveFrameGen?.mode,
                 // SteamVR runs the Cardboard pass too, and so does every glasses picture but a flat one in 2D mode.
                 // Which of them is on is not read here, so "after" is not named while glasses are plugged in.
                 // "Before" still is where Auto picks it: that line is true with or without the pass.
                 afterMayBeUnavailable = a.effects.any || a.cardboard.enabled || a.glassesPresent ||
                     a.steamVr == SteamVr.Status.RUNNING,
                 appliesToLiveOutput = a.screenEffectsAppliesToLiveOutput,
+                lsfg4 = FrameGen.lsfgModel(LocalContext.current) == FrameGen.LSFG_MODEL_4,
             )
             val orderHint = if (a.upscaleFrameGenOrder == SessionPrefs.UPSCALE_ORDER_AUTO) autoAfter?.let {
                 stringResource(if (it) R.string.display_upscale_order_auto_after else R.string.display_upscale_order_auto_before)
@@ -1164,6 +1198,7 @@ private fun DrawerGamePage(host: MenuHost, a: DrawerActions, track: (String) -> 
     if (a.steam || a.direct) SettingsGroup(stringResource(R.string.drawer_section_compat), key = "game-compat") {
         DrawerFexPresetRow(host, a, track("fex"))
         DrawerNoSteamRow(host, a, track("no-steam"))
+        DrawerLocaleRow(host, a, track("locale"))
         GameEnvironmentRow(
             modifier = track("game-env"),
             showHint = false,
@@ -1234,15 +1269,20 @@ private fun DrawerSessionPage(host: MenuHost, a: DrawerActions, track: (String) 
         if (a.micAvailable) ToggleRow(host, "microphone", stringResource(R.string.mode_mic),
             stringResource(R.string.drawer_mic_hint), a.micEnabled,
             chipModifier = track("microphone"), onChange = a.onMicEnabled)
-        ChoiceRow(
-            host, "suspend", stringResource(R.string.mode_suspend), null, suspendChoices, a.suspendPolicy,
+        SuspendPolicyRow(
+            host, stringResource(R.string.mode_suspend), null, suspendChoices, a.suspendPolicy,
             note = stringResource(if (a.steam) R.string.mode_suspend_steam_note else R.string.mode_suspend_note),
-            chipModifier = track("suspend"), onPick = a.onSuspendPolicy,
+            steam = a.steam, chipModifier = track("suspend"), onPick = a.onSuspendPolicy,
         )
         if (a.steam && a.suspendPolicy != SessionPrefs.SUSPEND_NEVER) ToggleRow(
             host, "background-downloads", stringResource(R.string.mode_background_downloads),
             stringResource(R.string.mode_background_downloads_hint), a.steamDownloadsInBackground,
             chipModifier = track("background-downloads"), onChange = a.onSteamDownloadsInBackground,
+        )
+        if (SessionPrefs.DISK_SPILL_AVAILABLE && (a.suspendPolicy != SessionPrefs.SUSPEND_NEVER || a.diskSpill)) ToggleRow(
+            host, "disk-spill", stringResource(R.string.mode_disk_spill),
+            stringResource(R.string.mode_disk_spill_hint), a.diskSpill,
+            chipModifier = track("disk-spill"), onChange = a.onDiskSpill,
         )
         if (a.pipSupported) ToggleRow(host, "pip-auto", stringResource(R.string.pip_auto), null,
             a.pipAutoEnter, chipModifier = track("pip-auto"), onChange = a.onPipAutoEnter)
@@ -1680,7 +1720,47 @@ private fun ScreenEffectsGroup(host: MenuHost, a: DrawerActions, track: (String)
             a.onEffects(e.copy(aaMode = aaMode))
         }
         ToggleRow(host, "toon", stringResource(R.string.drawer_toon), null, e.toon, chipModifier = track("toon")) { a.onEffects(e.copy(toon = it)) }
-        ToggleRow(host, "crt", stringResource(R.string.drawer_crt), null, e.crt, chipModifier = track("crt")) { a.onEffects(e.copy(crt = it)) }
+        ChoiceRow(host, "crt", stringResource(R.string.drawer_crt), null,
+            listOf(
+                "off" to stringResource(R.string.frame_gen_off),
+                "classic" to stringResource(R.string.drawer_crt_classic),
+                "new_pixie" to stringResource(R.string.drawer_crt_new_pixie),
+                "guest" to stringResource(R.string.drawer_crt_guest),
+                "lottes" to stringResource(R.string.drawer_crt_lottes),
+                "pvm" to stringResource(R.string.drawer_crt_pvm),
+                "hyllian" to stringResource(R.string.drawer_crt_hyllian),
+                "geom" to stringResource(R.string.drawer_crt_geom),
+                "lcd" to stringResource(R.string.drawer_crt_lcd),
+            ),
+            when (e.crtMode) {
+                ScreenEffects.CRT_CLASSIC -> "classic"
+                ScreenEffects.CRT_NEW_PIXIE -> "new_pixie"
+                ScreenEffects.CRT_GUEST -> "guest"
+                ScreenEffects.CRT_LOTTES -> "lottes"
+                ScreenEffects.CRT_PVM -> "pvm"
+                ScreenEffects.CRT_HYLLIAN -> "hyllian"
+                ScreenEffects.CRT_GEOM -> "geom"
+                ScreenEffects.CRT_LCD -> "lcd"
+                else -> "off"
+            }, chipModifier = track("crt")) { mode ->
+            val crtMode = when (mode) {
+                "classic" -> ScreenEffects.CRT_CLASSIC
+                "new_pixie" -> ScreenEffects.CRT_NEW_PIXIE
+                "guest" -> ScreenEffects.CRT_GUEST
+                "lottes" -> ScreenEffects.CRT_LOTTES
+                "pvm" -> ScreenEffects.CRT_PVM
+                "hyllian" -> ScreenEffects.CRT_HYLLIAN
+                "geom" -> ScreenEffects.CRT_GEOM
+                "lcd" -> ScreenEffects.CRT_LCD
+                else -> ScreenEffects.CRT_OFF
+            }
+            a.onEffects(e.copy(crtMode = crtMode))
+        }
+        if (e.crtMode != ScreenEffects.CRT_OFF) {
+            ToggleRow(host, "crt-curvature", stringResource(R.string.drawer_crt_curvature), null, e.crtCurvature, chipModifier = track("crt-curvature")) {
+                a.onEffects(e.copy(crtCurvature = it))
+            }
+        }
         ToggleRow(host, "ntsc", stringResource(R.string.drawer_ntsc), null, e.ntsc, chipModifier = track("ntsc")) { a.onEffects(e.copy(ntsc = it)) }
         if (a.hdrAvailable) ToggleRow(host, "hdr", stringResource(R.string.mode_hdr), null, a.hdr,
             chipModifier = track("hdr"), onChange = a.onHdr)
@@ -1758,7 +1838,7 @@ private fun SteamVrGroup(a: DrawerActions, track: (String) -> Modifier) {
         }
         when (a.steamVr) {
             SteamVr.Status.NOT_INSTALLED -> button(vrLabel, stringResource(R.string.cardboard_steamvr_install), "install")
-            SteamVr.Status.INSTALLING -> SettingsRow(vrLabel, stringResource(R.string.cardboard_steamvr_installing)) {}
+            SteamVr.Status.INSTALLING -> SteamVrInstalling(vrLabel, a.steamVrPercent)
             SteamVr.Status.READY -> button(vrLabel, enterLabel, "start")
             SteamVr.Status.RUNNING -> {
                 if (a.immersiveSteamVr) button(vrLabel, enterLabel, "start")
@@ -1774,11 +1854,18 @@ private fun SteamVrGroup(a: DrawerActions, track: (String) -> Modifier) {
 }
 
 @Composable
+private fun SteamVrInstalling(label: String, percent: Int?) {
+    SettingsRow(label, stringResource(R.string.cardboard_steamvr_installing)) {
+        if (percent != null) Text(stringResource(R.string.ctrl_percent, percent), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
 private fun SteamVrRow(a: DrawerActions) {
     val vrLabel = stringResource(R.string.cardboard_steamvr)
     when (a.steamVr) {
         SteamVr.Status.NOT_INSTALLED -> ActionRow(vrLabel, null, stringResource(R.string.cardboard_steamvr_install), { a.onSteamVr("install") })
-        SteamVr.Status.INSTALLING -> SettingsRow(vrLabel, stringResource(R.string.cardboard_steamvr_installing)) {}
+        SteamVr.Status.INSTALLING -> SteamVrInstalling(vrLabel, a.steamVrPercent)
         SteamVr.Status.READY -> ActionRow(vrLabel, null, stringResource(R.string.cardboard_steamvr_start), { a.onSteamVr("start") })
         SteamVr.Status.RUNNING -> ActionRow(vrLabel, null, stringResource(R.string.cardboard_steamvr_stop), { a.onSteamVr("stop") })
         SteamVr.Status.UNAVAILABLE -> SettingsRow(vrLabel, stringResource(R.string.cardboard_steamvr_unavailable)) {}
@@ -1993,6 +2080,19 @@ private fun DrawerNoSteamRow(host: MenuHost, a: DrawerActions, modifier: Modifie
 }
 
 @Composable
+private fun DrawerLocaleRow(host: MenuHost, a: DrawerActions, modifier: Modifier) {
+    val appId = a.selectedGameProfileId ?: return
+    val profile = a.selectedGameProfile?.takeIf { it.appId == appId } ?: return
+    val options: List<Pair<String?, String>> = listOf(null to stringResource(R.string.comp_game_use_general)) +
+        GameEnvironment.locales.map { it to localeLabel(it) } +
+        listOfNotNull(profile.locale?.takeIf { it !in GameEnvironment.locales }?.let { it to it })
+    ChoiceRow(
+        host, "locale", stringResource(R.string.game_locale_title), null, options, profile.locale,
+        enabled = !a.gameLocaleSaving, chipModifier = modifier,
+    ) { locale -> if (locale != profile.locale) a.onGameLocale(appId, locale) }
+}
+
+@Composable
 private fun TextureFilteringGroup(host: MenuHost, a: DrawerActions, track: (String) -> Modifier) {
     val inherited = a.selectedGameProfileId != null
     val anisotropyChoices: List<Pair<Int?, String>> =
@@ -2026,10 +2126,17 @@ private fun DrawerUpscalerGroup(host: MenuHost, a: DrawerActions, track: (String
     var choice by remember(scope) { mutableStateOf(com.droiddeck.launcher.core.GameUpscaler.choice(stored, scope)) }
     var saveFailed by remember(scope) { mutableStateOf<String?>(null) }
     val saveRequests = remember(scope) { java.util.concurrent.atomic.AtomicInteger() }
-    val npuHere = remember { com.droiddeck.launcher.session.UpscaleComponent.npuArch() != null }
+    // Checked every second with the status: the NPU can be switched on (or off) while the session runs (Odin 3 Portal).
+    var npuHere by remember { mutableStateOf(com.droiddeck.launcher.session.UpscaleComponent.npuArch() != null) }
+    var npuOff by remember { mutableStateOf(!npuHere && com.droiddeck.launcher.session.UpscaleComponent.npuSwitchedOff()) }
     var status by remember { mutableStateOf<com.droiddeck.launcher.core.GameUpscaler.Status?>(null) }
     var waiting by remember { mutableStateOf(false) }
     var hasFiles by remember(scope) { mutableStateOf(false) }
+    // Render size labels: the running game's live output only when it is the selected profile's game, else what was
+    // recorded for this game (refreshed every second), else the game resolution DroidDeck sets.
+    var liveOutput by remember(scope) { mutableStateOf<Pair<Int, Int>?>(null) }
+    var savedOutput by remember(scope) { mutableStateOf<Pair<Int, Int>?>(null) }
+    val outputGuess = remember(scope) { com.droiddeck.launcher.session.UpscaleComponent.gameOutputGuess(context, stored, scope) }
     LaunchedEffect(scope) {
         while (true) {
             val now = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -2040,8 +2147,22 @@ private fun DrawerUpscalerGroup(host: MenuHost, a: DrawerActions, track: (String
                 )
             }
             status = now.first
+            val outputs = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.droiddeck.launcher.session.UpscaleComponent.noteOutput(context, now.first)
+                val running = com.droiddeck.launcher.session.UpscaleComponent.launchScan(context)?.appId == scope
+                val live = now.first?.takeIf { running && it.active }?.let { com.droiddeck.launcher.session.UpscaleComponent.parseSize(it.output) }
+                live to com.droiddeck.launcher.session.UpscaleComponent.lastOutput(context, scope)
+            }
+            liveOutput = outputs.first
+            savedOutput = outputs.second
             waiting = now.second
             hasFiles = now.third
+            val npu = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val usable = com.droiddeck.launcher.session.UpscaleComponent.npuArch() != null
+                usable to (!usable && com.droiddeck.launcher.session.UpscaleComponent.npuSwitchedOff())
+            }
+            npuHere = npu.first
+            npuOff = npu.second
             delay(1000)
         }
     }
@@ -2058,7 +2179,8 @@ private fun DrawerUpscalerGroup(host: MenuHost, a: DrawerActions, track: (String
         com.droiddeck.launcher.core.GameUpscaler.Mode.DLSS to stringResource(R.string.game_upscaler_mode_dlss),
         com.droiddeck.launcher.core.GameUpscaler.Mode.NATIVE_FSR4 to stringResource(R.string.game_upscaler_mode_native),
     )
-    val engines = com.droiddeck.launcher.core.GameUpscaler.Engine.entries.filter { !it.npu || npuHere }.map { engine ->
+    val npuOffLabel = stringResource(R.string.game_upscaler_npu_off)
+    val engines = com.droiddeck.launcher.core.GameUpscaler.Engine.entries.filter { !it.npu || npuHere || npuOff }.map { engine ->
         engine to stringResource(when (engine) {
             com.droiddeck.launcher.core.GameUpscaler.Engine.FSR4_LITE_GPU -> R.string.game_upscaler_engine_fsr4_lite
             com.droiddeck.launcher.core.GameUpscaler.Engine.FSR4_FULL_GPU -> R.string.game_upscaler_engine_fsr4_full
@@ -2067,12 +2189,28 @@ private fun DrawerUpscalerGroup(host: MenuHost, a: DrawerActions, track: (String
             com.droiddeck.launcher.core.GameUpscaler.Engine.SGSR2 -> R.string.game_upscaler_engine_sgsr2
             com.droiddeck.launcher.core.GameUpscaler.Engine.FSR4_NPU -> R.string.game_upscaler_engine_fsr4_npu
             com.droiddeck.launcher.core.GameUpscaler.Engine.FSR4_LITE_NPU -> R.string.game_upscaler_engine_fsr4_lite_npu
-        })
+        }).let { label -> if (engine.npu && npuOff) "$label · $npuOffLabel" else label }
     }
     val sharpness = com.droiddeck.launcher.core.GameUpscaler.sharpnessSteps.map { it to stringResource(R.string.game_upscaler_sharpness_value, it) }
+    // Render sizes labelled with the size the running game is upscaled to (else the one it last ran at); the choice
+    // reaches the game at its next launch, when it asks the upscaler how small to draw.
+    val renderOutput = liveOutput ?: savedOutput ?: outputGuess
+    val renderSizes: List<Pair<com.droiddeck.launcher.core.GameUpscaler.RenderSize?, String>> =
+        listOf<Pair<com.droiddeck.launcher.core.GameUpscaler.RenderSize?, String>>(null to stringResource(R.string.game_upscaler_render_game)) +
+            com.droiddeck.launcher.core.GameUpscaler.RenderSize.entries.map { render ->
+                val name = stringResource(when (render) {
+                    com.droiddeck.launcher.core.GameUpscaler.RenderSize.QUALITY -> R.string.game_upscaler_render_quality
+                    com.droiddeck.launcher.core.GameUpscaler.RenderSize.BALANCED -> R.string.game_upscaler_render_balanced
+                    com.droiddeck.launcher.core.GameUpscaler.RenderSize.PERFORMANCE -> R.string.game_upscaler_render_performance
+                    com.droiddeck.launcher.core.GameUpscaler.RenderSize.ULTRA -> R.string.game_upscaler_render_ultra
+                })
+                render to render.size(renderOutput).let { (w, h) -> "$w×$h · $name" }
+            }
     val waitingText = stringResource(R.string.game_upscaler_waiting)
     /** Saved for the game; when it is the game running, its layer follows engine and sharpness at once, and stays on in Auto. */
     fun applyChoice(next: com.droiddeck.launcher.core.GameUpscaler.Choice?) {
+        // An NPU engine switched on moves the game to DroidDeck-Bionic from its next start (the only Proton it runs in).
+        if (next != null && next.engine.npu && (npuHere || npuOff) && current?.engine?.npu != true) moveToBionicForNpu(context, scope)
         choice = next
         saveFailed = null
         val request = saveRequests.incrementAndGet()
@@ -2113,7 +2251,13 @@ private fun DrawerUpscalerGroup(host: MenuHost, a: DrawerActions, track: (String
         ChoiceRow(host, "upscale-mode", stringResource(R.string.game_upscaler_mode),
             saveFailed?.let { stringResource(R.string.comp_game_save_failed, it) },
             modes, current?.mode, chipModifier = track("upscale-mode")) { mode ->
-            applyChoice(mode?.let { (current ?: com.droiddeck.launcher.core.GameUpscaler.Choice(it)).copy(mode = it) })
+            // A first choice takes the NPU engine where it can run (NPU there or switched off, DroidDeck-Bionic offered).
+            val first = (npuHere || npuOff) && com.droiddeck.launcher.runtime.NativeGuest.enabled(context)
+            applyChoice(mode?.let {
+                (current ?: com.droiddeck.launcher.core.GameUpscaler.Choice(it,
+                    engine = if (first) com.droiddeck.launcher.core.GameUpscaler.Engine.FSR4_LITE_NPU
+                    else com.droiddeck.launcher.core.GameUpscaler.DEFAULT_ENGINE)).copy(mode = it)
+            })
         }
         if (current == null) return@SettingsGroup
         ChoiceRow(host, "upscale-engine", stringResource(R.string.game_upscaler_engine),
@@ -2122,6 +2266,8 @@ private fun DrawerUpscalerGroup(host: MenuHost, a: DrawerActions, track: (String
             engines, current.engine, chipModifier = track("upscale-engine")) { engine -> applyChoice(current.copy(engine = engine)) }
         ChoiceRow(host, "upscale-sharpness", stringResource(R.string.game_upscaler_sharpness), null,
             sharpness, current.sharpness, chipModifier = track("upscale-sharpness")) { value -> applyChoice(current.copy(sharpness = value)) }
+        ChoiceRow(host, "upscale-render", stringResource(R.string.game_upscaler_render), null,
+            renderSizes, current.render, chipModifier = track("upscale-render")) { render -> applyChoice(current.copy(render = render)) }
         if (current.engine.npu && npuHere) {
             val prep = rememberNpuPrep()
             ActionRow(npuPrepLabel(prep), null, npuPrepButton(prep), onClick = { com.droiddeck.launcher.session.UpscaleNpuCache.prepare(context) },
@@ -2212,6 +2358,7 @@ private fun SelectedGameProfileGroup(host: MenuHost, a: DrawerActions, track: (S
             if (profile.startWithoutSteam) {
                 ProfileSummaryRow(stringResource(R.string.game_no_steam_title), stringResource(R.string.game_no_steam_on))
             }
+            profile.locale?.let { ProfileSummaryRow(stringResource(R.string.game_locale_title), localeLabel(it)) }
             if (profile.environmentOverrides > 0) {
                 ProfileSummaryRow(
                     stringResource(R.string.game_env_title),

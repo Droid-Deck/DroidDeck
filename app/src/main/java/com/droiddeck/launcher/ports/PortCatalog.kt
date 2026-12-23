@@ -166,7 +166,7 @@ object PortCatalog {
     }
 
     private val PC_ORIGINS = setOf("pc", "dos", "mac")
-    private val STEAM_APP = Regex("(?i)store\\.steampowered\\.com/app/(\\d{2,8})|\\bsteam\\b[^.\\n]{0,40}?\\bapp(?:id)?[ :#]*(\\d{2,8})")
+    private val STEAM_APP = Regex("(?i)store\\.steampowered\\.com/app/(\\d{2,8})|\\bsteam\\b[^.\\n]{0,40}?\\bapp(?:\\s*id)?[ :#]*(\\d{2,8})")
 
     internal fun steamIdsIn(text: String): Set<String> =
         STEAM_APP.findAll(text).mapNotNull { m -> m.groupValues.drop(1).firstOrNull { it.isNotEmpty() } }.toSet()
@@ -195,6 +195,7 @@ object PortCatalog {
     private val PATH_IN_TEXT = Regex("(?i)((?:/sdcard|/storage/emulated/0)/[^`\\s,;)*]+|\\bAndroid/(?:data|media|obb)/[a-z]\\w*(?:\\.\\w+)+(?:/[^`\\s,;)*]*)?)")
     private val WANTS_ZIP = Regex("(?i)make a `?\\.?zip|compress (?:it |them |the [\\w ]+ )?(?:in)?to an? [`\\s]*\\.?zip|zipped|as an? [`\\s]*\\.?zip|a `?\\.?zip`? with|zip (?:it|the folder)")
     private val NAMED = Regex("`([^`/\\\\]{2,48})`")
+    private val CODE_SPAN = Regex("`([^`]+)`")
     private val FILE_LIKE = Regex("[\\w .'&+-]+")
 
     // A catalog folder as a plain relative path under the storage root: no "..", "." or empty parts, nothing absolute.
@@ -262,8 +263,17 @@ object PortCatalog {
     }
 
     // The files and folders the instructions name in code spans; the page keeps only the ones a copy really has.
-    internal fun namesIn(text: String): List<String> = NAMED.findAll(text).map { it.groupValues[1].trim() }
-        .filter { FILE_LIKE.matches(it) && !it.contains("  ") && it.split(' ').size <= 3 && !it.startsWith(".") }.distinct().toList()
+    // [NAMED] loses its pairing after a span with a path in it. Game folders are recognised by exactly what it finds.
+    internal fun namesIn(text: String): List<String> = fileNames(NAMED.findAll(text).map { it.groupValues[1] })
+
+    // Every code span, paired as written: for the DLLs a port asks for, never for recognising folders.
+    internal fun spanNamesIn(text: String): List<String> = fileNames(
+        CODE_SPAN.findAll(text).map { it.groupValues[1] }.filter { it.length in 2..48 && '/' !in it && '\\' !in it },
+    )
+
+    private fun fileNames(spans: Sequence<String>): List<String> = spans.map { it.trim() }
+        .filter { FILE_LIKE.matches(it) && !it.contains("  ") && it.split(' ').size <= 3 && !it.startsWith(".") }
+        .distinct().toList()
 
     internal fun fromRecompa(root: JSONObject, device: List<String> = android.os.Build.SUPPORTED_ABIS.toList()): List<Port> =
         root.optJSONArray("ports").objects().mapNotNull { p ->
@@ -310,11 +320,13 @@ object PortCatalog {
         val req = p.optJSONObject("requirements") ?: JSONObject()
         val art = p.optJSONObject("art")
         val text = needs.joinToString("\n") { it.label + "\n" + it.instructions }
+        val steamAppId = p.optJSONObject("steam")?.str("appid")?.toUIntOrNull()?.takeIf { it != 0u }
         Port(
             id = p.optString("id"), name = p.optString("name"), game = p.optString("game"), aliases = p.optJSONArray("aliases").strings(),
             origin = origin, type = p.optString("type"), description = p.optString("description"), cover = art?.str("cover"),
             screenshots = art?.optJSONArray("screenshots").strings(), apks = apks, needs = needs, abis = req.optJSONArray("abi").strings(),
-            minSdk = req.optInt("min_sdk"), vulkan = req.optBoolean("vulkan"), steamAppIds = steamIdsIn(text), sources = listOf(RECOMPA.id),
+            minSdk = req.optInt("min_sdk"), vulkan = req.optBoolean("vulkan"),
+            steamAppIds = steamAppId?.let { setOf(it.toString()) } ?: steamIdsIn(text), sources = listOf(RECOMPA.id),
             downloads = p.optLong("downloads"), added = p.optString("added_at"),
             homepage = p.str("upstream") ?: "https://github.com/${apks.first().repo}",
         )

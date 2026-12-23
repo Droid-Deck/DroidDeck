@@ -7,6 +7,7 @@ import com.droiddeck.launcher.core.AddonPack
 import com.droiddeck.launcher.core.Downloader
 import com.droiddeck.launcher.core.GameEnvironment
 import com.droiddeck.launcher.core.GameUpscaler
+import com.droiddeck.launcher.files.FileStamp
 import com.droiddeck.launcher.gpu.GpuInfo
 import com.droiddeck.launcher.gpu.SocNames
 import com.droiddeck.launcher.runtime.LinuxRuntime
@@ -30,20 +31,39 @@ object UpscaleComponent {
     const val UPSTREAM = "michaelisomer-cyber/Winlator-NeuralScale"
     const val UPSTREAM_COMMIT = "71c140d9e5586f659251c3ebc602f2d21923655c"
     const val XESS_COMMIT = "a0ab6b0f770e1a6786b4e68def46b4edb8baafd0"
+    /** Qualcomm QAIRT 2.48.40.260702 runtime files (NeuralScale's version) with the v73/v75 ones NeuralScale lacks. */
+    const val NPU_RELEASE = "https://github.com/Droid-Deck/DroidDeck-Components/releases/download/npu-qairt-2.48.40.260702"
     const val GUEST_ROOT = "/usr/local/lib/droiddeck-upscale"
     const val GUEST_RUN = "/run/droiddeck-hud/upscale"
     private const val LOCAL_COPY = "droiddeck-upscale"
     internal const val LAYER_LIBRARY = "libVkLayer_droiddeck_upscale.so"
     private const val BRIDGES_STAMP = ".pack"
 
+    private data class CachedFile<T>(
+        val path: String,
+        val stamp: FileStamp,
+        val value: T,
+    )
+
+    private val fileCacheLock = Any()
+    private var cachedLaunchScan: CachedFile<GameUpscaler.LaunchScan?>? = null
+    private var cachedStatus: CachedFile<GameUpscaler.Status?>? = null
+
     enum class Group { CORE, XESS, NPU }
 
     data class DataFile(
         val group: Group, val relative: String, val upstreamPath: String, val sha256: String, val size: Long,
         val commit: String = UPSTREAM_COMMIT,
+        /** Fetched from here instead of the upstream tree. */
+        val directUrl: String? = null,
+        /** The HTP generation this file serves; null = every one. */
+        val arch: String? = null,
     ) {
-        val url get() = "https://raw.githubusercontent.com/$UPSTREAM/$commit/$upstreamPath"
+        val url get() = directUrl ?: "https://raw.githubusercontent.com/$UPSTREAM/$commit/$upstreamPath"
     }
+
+    private fun npuFile(relative: String, sha256: String, size: Long, arch: String? = null) =
+        DataFile(Group.NPU, relative, "", sha256, size, directUrl = "$NPU_RELEASE/${relative.substringAfterLast('/')}", arch = arch)
 
     val FILES = listOf(
         DataFile(Group.CORE, "fsr4/fsr3_accumulate.spv", "app/src/main/assets/fsr4/fsr3_accumulate.spv", "98054410f4d3b6fad3020b174982a5e68d2fc5a4d546a90f9e13ea646b32c180", 23840L),
@@ -129,14 +149,18 @@ object UpscaleComponent {
         DataFile(Group.CORE, "fsr4/sgsr2_upscale.spv", "app/src/main/assets/fsr4/sgsr2_upscale.spv", "bf7fe1247894919349fef91f8fa41ee256cb58dd7cf87f682db43108f9dcd1ec", 29748L),
         // Upstream dropped Intel's XeSS runtime in cb3ae04e (v5.0-r2); DroidDeck keeps fetching it from a0ab6b0f.
         DataFile(Group.XESS, "xess/wl_xess_official.dll", "app/src/main/assets/fsr4_bridge/wl_xess_official.dll", "251659dd84a3e84de67c886a4186e01f3eca49b00641906fe38bb6b807e5d5b7", 77795704L, XESS_COMMIT),
-        DataFile(Group.NPU, "fsr4/adsp/libQnnHtpV79Skel.so", "app/src/main/assets/fsr4/adsp/libQnnHtpV79Skel.so", "974583f0cdc3d42de7a0633c9b987b160ad033a4cd53be30f9b5480b7e5a3213", 11702104L),
-        DataFile(Group.NPU, "fsr4/adsp/libQnnHtpV81Skel.so", "app/src/main/assets/fsr4/adsp/libQnnHtpV81Skel.so", "a0b9750d900a0afbba240e3506ba63ba91ec0e7f1b3a44de9afbb6818a665a32", 12606648L),
-        DataFile(Group.NPU, "jni/libQnnHtp.so", "app/src/main/jniLibs/arm64-v8a/libQnnHtp.so", "6e6da5284060ca4369bb6fd3c6f2b661a9cebabb2cf4cf695cd77f558082265f", 3760136L),
-        DataFile(Group.NPU, "jni/libQnnHtpNetRunExtensions.so", "app/src/main/jniLibs/arm64-v8a/libQnnHtpNetRunExtensions.so", "9776e906cff859504e9e5fd5f9cbb0ec592d9ae6be312ef0650cb95eb8e3aef6", 1383928L),
-        DataFile(Group.NPU, "jni/libQnnHtpPrepare.so", "app/src/main/jniLibs/arm64-v8a/libQnnHtpPrepare.so", "cd31f94ae79ad402312e75262297d1e1073f85927d95f7905357a10b1d32a263", 87913152L),
-        DataFile(Group.NPU, "jni/libQnnHtpV79Stub.so", "app/src/main/jniLibs/arm64-v8a/libQnnHtpV79Stub.so", "b3b4cca02e1f2cb5778ef9f18850814358d62a0b90123b25bb2806731a6af8b3", 754480L),
-        DataFile(Group.NPU, "jni/libQnnHtpV81Stub.so", "app/src/main/jniLibs/arm64-v8a/libQnnHtpV81Stub.so", "16188365d86ef09a9067e8e04b7fa1c604729d1870219b1bbf04ee904e6c3ffa", 777848L),
-        DataFile(Group.NPU, "jni/libQnnSystem.so", "app/src/main/jniLibs/arm64-v8a/libQnnSystem.so", "4cd077547a939b131c4733391545d64bdc4f9d0c86de78793335ddd18348789e", 4052904L),
+        npuFile("fsr4/adsp/libQnnHtpV73Skel.so", "44f49cafe1926d414103390ebf7ebeb783daa0b9f89416085fea626745e34289", 11531512L, "v73"),
+        npuFile("fsr4/adsp/libQnnHtpV75Skel.so", "94f1084222a63fe05e8e68421bedd727e71a882b82f3299d4081cf2c9dfed846", 11535612L, "v75"),
+        npuFile("fsr4/adsp/libQnnHtpV79Skel.so", "974583f0cdc3d42de7a0633c9b987b160ad033a4cd53be30f9b5480b7e5a3213", 11702104L, "v79"),
+        npuFile("fsr4/adsp/libQnnHtpV81Skel.so", "a0b9750d900a0afbba240e3506ba63ba91ec0e7f1b3a44de9afbb6818a665a32", 12606648L, "v81"),
+        npuFile("jni/libQnnHtp.so", "6e6da5284060ca4369bb6fd3c6f2b661a9cebabb2cf4cf695cd77f558082265f", 3760136L),
+        npuFile("jni/libQnnHtpNetRunExtensions.so", "9776e906cff859504e9e5fd5f9cbb0ec592d9ae6be312ef0650cb95eb8e3aef6", 1383928L),
+        npuFile("jni/libQnnHtpPrepare.so", "cd31f94ae79ad402312e75262297d1e1073f85927d95f7905357a10b1d32a263", 87913152L),
+        npuFile("jni/libQnnHtpV73Stub.so", "24c406e40bc0537a9ad8da220cdedc3ea81f64a9f04e54c7ae1d006e39a03b17", 754480L, "v73"),
+        npuFile("jni/libQnnHtpV75Stub.so", "06a2af5d5145899c7f687669cb7c120710db8935aa9ac93b821ecff1a8142891", 754480L, "v75"),
+        npuFile("jni/libQnnHtpV79Stub.so", "b3b4cca02e1f2cb5778ef9f18850814358d62a0b90123b25bb2806731a6af8b3", 754480L, "v79"),
+        npuFile("jni/libQnnHtpV81Stub.so", "16188365d86ef09a9067e8e04b7fa1c604729d1870219b1bbf04ee904e6c3ffa", 777848L, "v81"),
+        npuFile("jni/libQnnSystem.so", "4cd077547a939b131c4733391545d64bdc4f9d0c86de78793335ddd18348789e", 4052904L),
     )
 
     sealed interface State {
@@ -181,19 +205,31 @@ object UpscaleComponent {
     private val systemNpu: String? by lazy { runCatching { systemNpuArch() }.getOrNull() }
 
     /**
-     * The HTP generation the bundled QNN files serve on this chip: v79 on the Snapdragon 8 Elite and on the
-     * Dragonwing Q-8750 (CQ8725S, AYN Odin 3 / Odin 3 Portal, platform "sun"), v81 on the 8 Elite Gen 5 / 8 Gen 5.
+     * The HTP generation the bundled QNN files serve on this chip: v73 on the Snapdragon 8 Gen 2 (also QCS8550, AYN
+     * Odin 2 / Odin 2 Portal) and 8s Gen 3, v75 on the 8 Gen 3, 8s Gen 4 and G3 Gen 3 (SG8350P, AYANEO Pocket FIT), v79
+     * on the 8 Elite and the Dragonwing Q-8750 (CQ8725S, AYN Odin 3 / Odin 3 Portal), v81 on the 8 Elite Gen 5 / 8 Gen 5.
+     * The platform names the chip only when the model is empty (other chips share "sun").
      */
     internal fun packArch(model: String, platform: String): String? {
         val soc = SocNames.normalizedModel(model)
-        return when {
-            soc.startsWith("SM8750") || soc.startsWith("CQ8725") -> "v79"
-            soc.startsWith("SM8850") || soc.startsWith("SM8845") -> "v81"
-            soc.isEmpty() && platform.equals("sun", ignoreCase = true) -> "v79"
-            soc.isEmpty() && platform.equals("canoe", ignoreCase = true) -> "v81"
-            else -> null
-        }
+        if (soc.isEmpty()) return PLATFORM_ARCH[platform.lowercase()]
+        return MODEL_ARCH.firstOrNull { (prefix, _) -> soc.startsWith(prefix) }?.second
     }
+
+    private val MODEL_ARCH = listOf(
+        "SM8550" to "v73", "QCS8550" to "v73", "SM8635" to "v73",
+        "SM8650" to "v75", "SM8735" to "v75", "SG8350" to "v75",
+        "SM8750" to "v79", "CQ8725" to "v79",
+        "SM8850" to "v81", "SM8845" to "v81",
+    )
+    private val PLATFORM_ARCH = mapOf("kalama" to "v73", "cliffs" to "v73", "pineapple" to "v75", "sun" to "v79", "canoe" to "v81")
+
+    /** The NPU files [groups] need here: the shared runtime plus the stub and skel of [arch]; all of them when it is unknown. */
+    internal fun wantedFiles(groups: Set<Group>, arch: String?): List<DataFile> =
+        FILES.filter { it.group in groups && (it.arch == null || arch == null || it.arch == arch) }
+
+    /** The HTP generation whose files to fetch: the working NPU's, or the one a switched-off NPU would use. */
+    private fun fileArch(): String? = runCatching { npuArch() ?: npuOffArch() }.getOrNull()
 
     private val FASTRPC_NODES = listOf("/dev/fastrpc-cdsp", "/dev/fastrpc-cdsp-secure", "/dev/adsprpc-smd")
     private val CDSPRPC_LIBS = listOf("/vendor/lib64/libcdsprpc.so", "/system/vendor/lib64/libcdsprpc.so")
@@ -219,6 +255,10 @@ object UpscaleComponent {
 
     fun npuArch(model: String = SocNames.model()): String? = npu(model)?.arch
 
+    /** The chip has an NPU these files serve but it is switched off now (the Odin 3 Portal at stock). */
+    fun npuSwitchedOff(model: String = SocNames.model(), fastRpc: Boolean = fastRpcNow()): Boolean =
+        npu(model, fastRpc) == null && npuOffArch(model, fastRpc) != null
+
     /**
      * The chip has an NPU these files serve but FastRPC is missing: the NPU is switched off (the Odin 3 Portal at
      * stock). Null when the NPU works or the chip has none.
@@ -241,7 +281,7 @@ object UpscaleComponent {
     internal val BRIDGE_FILES = listOf("x86_64-windows", "aarch64-windows").flatMap { arch -> BRIDGE_NAMES.map { "$arch/$it" } }
 
     fun filesReady(context: Context, groups: Set<Group>): Boolean =
-        FILES.filter { it.group in groups }.all { f -> File(dataDir(context), f.relative).let { it.isFile && it.length() == f.size } }
+        wantedFiles(groups, fileArch()).all { f -> File(dataDir(context), f.relative).let { it.isFile && it.length() == f.size } }
 
     fun bridgesReady(context: Context): Boolean =
         BRIDGE_FILES.all { File(bridgesDir(context), it).let { f -> f.isFile && f.length() > 0 } }
@@ -308,7 +348,7 @@ object UpscaleComponent {
     }
 
     private fun download(context: Context, groups: Set<Group>): Boolean {
-        val wanted = FILES.filter { it.group in groups }
+        val wanted = wantedFiles(groups, fileArch())
         val missing = wanted.filter { f -> File(dataDir(context), f.relative).let { !it.isFile || it.length() != f.size } }
         val total = missing.sumOf { it.size }.coerceAtLeast(1L)
         var done = 0L
@@ -489,10 +529,49 @@ object UpscaleComponent {
     }
 
     /** What droiddeck-game-env found at the last launch (UPSCALE_RUN/game), or null. */
-    fun launchScan(context: Context): GameUpscaler.LaunchScan? {
-        val file = File(runDir(context), "game")
-        if (!file.isFile) return null
-        return runCatching { GameUpscaler.parseLaunchScan(file.readText(), file.lastModified()) }.getOrNull()
+    fun launchScan(context: Context): GameUpscaler.LaunchScan? =
+        launchScanFile(File(runDir(context), "game"))
+
+    internal fun launchScanFile(
+        file: File,
+        nowMs: Long = System.currentTimeMillis(),
+        stampOf: (File) -> FileStamp? = FileStamp::read,
+        onRead: (() -> Unit)? = null,
+    ): GameUpscaler.LaunchScan? {
+        val stamp = stampOf(file)?.takeIf { it.isFile }
+        if (stamp == null) {
+            synchronized(fileCacheLock) {
+                if (cachedLaunchScan?.path == file.path) cachedLaunchScan = null
+            }
+            return null
+        }
+        val stable = stamp.settled(nowMs)
+        if (stable) {
+            synchronized(fileCacheLock) {
+                cachedLaunchScan?.let { cached ->
+                    if (cached.path == file.path && cached.stamp == stamp) return cached.value
+                }
+            }
+        }
+        onRead?.invoke()
+        val text = runCatching { file.readText() }.getOrNull()
+        if (text == null) {
+            synchronized(fileCacheLock) {
+                if (cachedLaunchScan?.path == file.path) cachedLaunchScan = null
+            }
+            return null
+        }
+        val after = stampOf(file)
+        val parsed = runCatching { GameUpscaler.parseLaunchScan(text, (after ?: stamp).modifiedMs) }.getOrNull()
+        val unchanged = stable && after == stamp
+        synchronized(fileCacheLock) {
+            if (unchanged) {
+                cachedLaunchScan = CachedFile(file.path, stamp, parsed)
+            } else if (cachedLaunchScan?.path == file.path) {
+                cachedLaunchScan = null
+            }
+        }
+        return parsed
     }
 
     /**
@@ -543,15 +622,130 @@ object UpscaleComponent {
      */
     fun xessPlaced(context: Context): Boolean = launchScan(context)?.xess == true
 
+    private const val OUTPUT_PREFS = "upscaler-output"
+
+    /** "1280x720" as 1280 to 720; null for anything else. */
+    internal fun parseSize(text: String?): Pair<Int, Int>? {
+        val parts = text?.trim()?.split('x', 'X', '×') ?: return null
+        if (parts.size != 2) return null
+        val w = parts[0].trim().toIntOrNull() ?: return null
+        val h = parts[1].trim().toIntOrNull() ?: return null
+        return if (w > 0 && h > 0) w to h else null
+    }
+
+    /**
+     * Remembers the size the layer upscales the last launched game to, so that game's Render size choices can be
+     * labelled with real sizes (the game's own resolution, which DroidDeck does not know before it runs).
+     */
+    fun noteOutput(context: Context, status: GameUpscaler.Status?) {
+        if (status == null || !status.active) return
+        val size = parseSize(status.output) ?: return
+        val app = launchScan(context)?.appId?.takeIf { it.isNotEmpty() } ?: return
+        val text = "${size.first}x${size.second}"
+        val prefs = context.getSharedPreferences(OUTPUT_PREFS, Context.MODE_PRIVATE)
+        if (prefs.getString(app, null) != text) prefs.edit().putString(app, text).apply()
+    }
+
+    /**
+     * The output size the layer last upscaled [scope] to, if known. For the game launched last it is read from the
+     * layer's status file, which keeps its last values after the game ends: so it is known even when neither the HUD
+     * row nor the drawer was open while the game ran ([noteOutput] only runs from those).
+     */
+    fun lastOutput(context: Context, scope: String): Pair<Int, Int>? {
+        val prefs = context.getSharedPreferences(OUTPUT_PREFS, Context.MODE_PRIVATE)
+        val scan = launchScan(context)
+        if (scan != null && scan.appId == scope) {
+            val file = File(runDir(context), "status")
+            val fromLayer = runCatching {
+                if (file.isFile && file.lastModified() >= scan.timestampMs) GameUpscaler.parseStatus(file.readText()) else null
+            }.getOrNull()?.let { parseSize(it.output) }
+            if (fromLayer != null) {
+                val text = "${fromLayer.first}x${fromLayer.second}"
+                if (prefs.getString(scope, null) != text) prefs.edit().putString(scope, text).apply()
+                return fromLayer
+            }
+        }
+        return parseSize(prefs.getString(scope, null))
+    }
+
+    /**
+     * The size Render size labels use before the game has run with the upscaler: the session's output (the running one,
+     * else the one the launch would pick from the display settings), or the game resolution DroidDeck sets on it.
+     */
+    fun gameOutputGuess(context: Context, config: GameEnvironment.Config?, scope: String): Pair<Int, Int> {
+        val noSteam = config?.let { GameEnvironment.gameNoSteam(it, scope) } == true
+        return gameOutputGuess(config, scope, if (SessionState.running) SessionState.output else launchOutput(context, noSteam))
+    }
+
+    internal fun gameOutputGuess(config: GameEnvironment.Config?, scope: String, output: SessionDisplay.Output): Pair<Int, Int> {
+        val noSteam = config?.let { GameEnvironment.gameNoSteam(it, scope) } == true
+        val resolution = config?.let { runCatching { GameEnvironment.gameResolution(it, scope) }.getOrNull() }
+        return if (noSteam && resolution != null) com.droiddeck.launcher.core.GameResolution.resolve(resolution, output.unscaled)
+            else output.size
+    }
+
+    /** The output a new session gets from the display settings (SessionActivity.outputSize, landscape). */
+    private fun launchOutput(context: Context, noSteam: Boolean): SessionDisplay.Output = runCatching {
+        val panel = SessionDisplay.panelSize(context)
+        val mode = SessionPrefs.displayMode(context, if (noSteam) SessionService.MODE_RUN else SessionService.MODE_STEAM,
+            if (noSteam) NoSteamLaunch.PROTON_RUN else null)
+        SessionDisplay.resolveOutput(panel, SessionPrefs.resolutionChoice(context, mode, panel, nativeSteamDefault = !noSteam))
+    }.getOrElse { SessionDisplay.Output(SessionDisplay.screenSize(SessionDisplay.panelSize(context))) }
+
     /** What the layer reports, if it wrote in the last few seconds and since the last launch scan. */
     fun status(context: Context, nowMs: Long = System.currentTimeMillis()): GameUpscaler.Status? =
         freshStatus(File(runDir(context), "status"), launchScan(context)?.timestampMs, nowMs)
 
     /** A status written before [launchedMs] is the previous game's: droiddeck-game-env leaves it at the next launch. */
-    internal fun freshStatus(file: File, launchedMs: Long?, nowMs: Long): GameUpscaler.Status? {
-        val modified = file.lastModified()
-        if (!file.isFile || nowMs - modified > 5000 || (launchedMs != null && modified < launchedMs)) return null
-        return runCatching { GameUpscaler.parseStatus(file.readText()) }.getOrNull()
+    internal fun freshStatus(
+        file: File,
+        launchedMs: Long?,
+        nowMs: Long,
+        stampOf: (File) -> FileStamp? = FileStamp::read,
+        onRead: (() -> Unit)? = null,
+    ): GameUpscaler.Status? {
+        val stamp = stampOf(file)?.takeIf { it.isFile }
+        if (stamp == null) {
+            synchronized(fileCacheLock) {
+                if (cachedStatus?.path == file.path) cachedStatus = null
+            }
+            return null
+        }
+        val modified = stamp.modifiedMs
+        if (nowMs - modified > 5000 || (launchedMs != null && modified < launchedMs)) return null
+        val stable = stamp.settled(nowMs)
+        if (stable) {
+            synchronized(fileCacheLock) {
+                cachedStatus?.let { cached ->
+                    if (cached.path == file.path && cached.stamp == stamp) return cached.value
+                }
+            }
+        }
+        onRead?.invoke()
+        val text = runCatching { file.readText() }.getOrNull()
+        if (text == null) {
+            synchronized(fileCacheLock) {
+                if (cachedStatus?.path == file.path) cachedStatus = null
+            }
+            return null
+        }
+        val parsed = runCatching { GameUpscaler.parseStatus(text) }.getOrNull()
+        val unchanged = stable && stampOf(file) == stamp
+        synchronized(fileCacheLock) {
+            if (unchanged) {
+                cachedStatus = CachedFile(file.path, stamp, parsed)
+            } else if (cachedStatus?.path == file.path) {
+                cachedStatus = null
+            }
+        }
+        return parsed
+    }
+
+    internal fun clearFileCaches() {
+        synchronized(fileCacheLock) {
+            cachedLaunchScan = null
+            cachedStatus = null
+        }
     }
 
     fun anyGame(config: GameEnvironment.Config): Boolean = config.games.keys.any { GameUpscaler.choice(config, it) != null }

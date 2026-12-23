@@ -22,16 +22,16 @@ real() {
     h="${b%%:*}"; g="${b#*:}"
     case "$p" in "$g"|"$g"/*) [ ${#g} -gt ${#best} ] && { best="$g"; host="$h"; } ;; esac
   done
-  if [ -n "$best" ]; then echo "$host${p#"$best"}"; return; fi
-  case "$p" in /data/*|/storage/*|/sdcard/*|/system/*|/apex/*|/vendor/*) echo "$p" ;; *) echo "$DDNATV_ROOT$p" ;; esac
+  if [ -n "$best" ]; then printf '%s\n' "$host${p#"$best"}"; return; fi
+  case "$p" in /data/*|/storage/*|/sdcard/*|/system/*|/apex/*|/vendor/*) printf '%s\n' "$p" ;; *) printf '%s\n' "$DDNATV_ROOT$p" ;; esac
 }
 
 # A guest Z: path (also as NAME=Z:..., e.g. an installer's /DIR=) -> the Z: path of its Android file; anything else unchanged
 zpath() {
   local p k
   case "$1" in
-    [Zz]:[\\/]*) p=${1:2}; p=$(real "${p//\\//}"); printf 'Z:%s\n' "${p//\//\\}" ;;
-    *=[Zz]:[\\/]*) k=${1%%=[Zz]:[\\/]*}; printf '%s=%s\n' "$k" "$(zpath "${1#"$k="}")" ;;
+    [Zz]:[\\/]*) p=${1:2}; p=$(real "${p//\\//}"; printf x); p=${p%$'\n'x}; printf 'Z:%s\n' "${p//\//\\}" ;;
+    *=[Zz]:[\\/]*) k=${1%%=[Zz]:[\\/]*}; p=$(zpath "${1#"$k="}"; printf x); printf '%s=%s\n' "$k" "${p%$'\n'x}" ;;
     *) printf '%s\n' "$1" ;;
   esac
 }
@@ -90,16 +90,28 @@ case "$verb" in
     r=$(real /); r=${r%/}; DROIDDECK_GUEST_ROOT="Z:${r//\//\\}"; export DROIDDECK_GUEST_ROOT
     # The Xbox runtime's DLC and mount folders come as ;-separated Z: paths of the guest.
     zreal() {
-      local out="" part
-      local -a parts
-      IFS=';' read -r -a parts <<< "$1"
-      for part in "${parts[@]}"; do
-        out="${out:+$out;}$(zpath "$part")"
+      local rest="$1" out="" part converted sep=""
+      while :; do
+        if [[ "$rest" == *";"* ]]; then
+          part="${rest%%;*}"
+          rest="${rest#*;}"
+          converted=$(zpath "$part"; printf x)
+          out+="${sep}${converted%$'\n'x}"
+          sep=";"
+        else
+          converted=$(zpath "$rest"; printf x)
+          out+="${sep}${converted%$'\n'x}"
+          break
+        fi
       done
-      echo "$out"
+      printf '%s\n' "$out"
     }
-    for v in XODUS_MOUNT_ROOT XODUS_CONTENT_ROOTS; do
-      [ -n "${!v:-}" ] && { printf -v "$v" '%s' "$(zreal "${!v}")"; export "${v?}"; }
+    for v in XODUS_MOUNT_ROOT XODUS_CONTENT_ROOTS WINEPATH; do
+      if [ -n "${!v:-}" ]; then
+        converted=$(zreal "${!v}"; printf x)
+        printf -v "$v" '%s' "${converted%$'\n'x}"
+        export "${v?}"
+      fi
     done
     # The HUD's GPU-load folder is a guest path; the bionic game writes to it by its Android path.
     [ -n "${DROIDDECK_GPU_LOAD_DIR:-}" ] && { DROIDDECK_GPU_LOAD_DIR=$(real "$DROIDDECK_GPU_LOAD_DIR"); export DROIDDECK_GPU_LOAD_DIR; }

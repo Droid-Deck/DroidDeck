@@ -29,6 +29,7 @@ public final class WaylandCompositor {
 
     public interface GameListener {
         void onGameSurface(String window, String gpuName);
+        default void onCurrentGameSurface(String window, String gpuName) { onGameSurface(window, gpuName); }
         void onGameFrame();
         default void onCompositorFrame() {}
         default void onGameProgram(int pid, String program) {}
@@ -36,14 +37,23 @@ public final class WaylandCompositor {
 
     private static volatile GameListener gameListener;
 
-    public static void setGameListener(GameListener l) { gameListener = l; }
+    private static String gameWindow;
+    private static String gameGpuName;
+
+    // The compositor reports a surface only when it changes, so a late listener gets the current one.
+    public static synchronized void setGameListener(GameListener l) {
+        gameListener = l;
+        if (l != null) l.onCurrentGameSurface(gameWindow, gameGpuName);
+    }
 
     public static synchronized void clearGameListener(GameListener l) {
         if (gameListener == l) gameListener = null;
     }
 
     @SuppressWarnings("unused")
-    static void onGameSurface(String window, String gpuName) {
+    static synchronized void onGameSurface(String window, String gpuName) {
+        gameWindow = window;
+        gameGpuName = gpuName;
         GameListener l = gameListener;
         if (l != null) l.onGameSurface(window, gpuName);
     }
@@ -139,6 +149,10 @@ public final class WaylandCompositor {
         refreshTargetListener = l;
         long target = refreshTarget;
         if (l != null) l.onRefreshTarget((int) (target >> 32), (int) target);
+    }
+
+    public static int refreshTargetFrameRate() {
+        return (int) refreshTarget;
     }
 
     public static void clearRefreshTargetListener(RefreshTargetListener l) {
@@ -297,6 +311,9 @@ public final class WaylandCompositor {
 
     public static native void nativeVsync(long frameTimeNanos);
 
+    static native boolean nativeStartVsync();
+    static native void nativeStopVsync();
+
     public static native void nativeFrameTimeline(long presentNanos, long deadlineNanos, long periodNanos);
 
     public static native void nativeSetClockControl(String path);
@@ -306,6 +323,16 @@ public final class WaylandCompositor {
     private static native String nativeCompositorFault();
 
     private static native String nativeDisplayDriver();
+
+    private static native boolean nativeDisplayDeviceUnusable();
+
+    public static boolean displayDeviceUnusable() {
+        try {
+            return nativeDisplayDeviceUnusable();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
 
     /** Why the compositor cannot present, or "" while it can (or before the library is loaded). */
     public static String compositorFault() {
@@ -351,7 +378,10 @@ public final class WaylandCompositor {
 
     public static void setSessionLogFile(java.io.File file) {
         sessionLogFile = file;
+        nativeSetLogFile(file.getPath());
     }
+
+    private static native void nativeSetLogFile(String path);
 
     public static java.io.File currentLogFile() {
         return sessionLogFile;
@@ -432,7 +462,7 @@ public final class WaylandCompositor {
     public static native void nativeSetDeband(boolean enabled, int strength);
 
     public static native void nativeSetScreenEffects(float brightness, float contrast, float gamma, float saturation,
-                                                     int aaMode, boolean toon, boolean crt, boolean ntsc);
+                                                     int aaMode, boolean toon, int crtMode, boolean crtCurvature, boolean ntsc);
 
     public static native void nativeSetLookName(String name);
 
@@ -461,7 +491,8 @@ public final class WaylandCompositor {
 
     public static native void nativeSendSceneInput(int type, int a, int b);
 
-    public static final int SCENE_BUTTON = 3, SCENE_WHEEL = 4, SCENE_POINTER_DELTA = 6, SCENE_AXIS = 11, SCENE_AXIS_FINGER = 12;
+    public static final int SCENE_BUTTON = 3, SCENE_WHEEL = 4, SCENE_POINTER_DELTA = 6, SCENE_AXIS = 11, SCENE_AXIS_FINGER = 12,
+        SCENE_POINTER_SCALED = 18;
     public static final int WHEEL_STEP_UNITS = 120, POINTER_DELTA_SCALE = 256;
 
     public static final int FG_ENGINE_LSFG = 0, FG_ENGINE_DDFG = 1, FG_ENGINE_ZEROFG = 2;
@@ -476,9 +507,12 @@ public final class WaylandCompositor {
 
     public static native void nativeSetLsfgNpu(boolean on, String dspDir, String paramsDir);
 
+    public static native void nativeSetLsfgNpuHudHold(boolean on);
+
     public static native void nativeSetFrameGenTuning(float flowScale, float refreshHz);
 
     public static native void nativeSetDdFgTuning(int model, int perfPreset);
+    public static native void nativeSetLsfgModel(int model);
 
     public static native int nativeFrameGenProblem();
     public static native String nativeFrameGenCapsReason();

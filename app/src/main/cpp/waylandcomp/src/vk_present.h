@@ -60,6 +60,7 @@ void vkp_image_upload_shm(struct vkp_image *img, const void *data, int stride);
 
 int vkp_image_width(const struct vkp_image *img);
 int vkp_image_height(const struct vkp_image *img);
+int vkp_image_mapped(const struct vkp_image *img);
 VkImageView vkp_image_storage_view(struct vkp_image *img);
 void vkp_image_forget_storage_view(struct vkp_image *img);
 VkImage vkp_image_vk_handle(const struct vkp_image *img);
@@ -82,10 +83,19 @@ int vkp_device_lost(void);
  * buffer references and withhold DMA-BUF releases until the app process exits.
  * This terminal state is distinct from genuine device loss. */
 int vkp_completion_unknown(void);
+int vkp_device_unusable(void);
 /* Only release or replace frame generation resources after confirmed completion. */
 int vkp_framegen_wait_idle(void);
 
 int vkp_render(int scene_w, int scene_h, const struct vkp_draw *draws, int n);
+/* Safe to copy via the child because no work was submitted or a rejected present completed. */
+#define VKP_FIFO_DECLINED 1
+int vkp_try_fifo_copy(int scene_w, int scene_h, const struct vkp_draw *draws, int n);
+int vkp_child_backdrop(int scene_w, int scene_h);
+void vkp_retry_backdrop(int64_t now);
+int vkp_backdrop_pending(void);
+int vkp_fifo_backdrop_size(int *width, int *height);
+int vkp_fifo_available(void);
 int vkp_render_plain(int scene_w, int scene_h);
 int vkp_base_black(int scene_w, int scene_h);
 
@@ -116,7 +126,8 @@ int vkp_pass_begin_hdr(int scene_w, int scene_h, const struct vkp_draw *draws, i
 
 struct vkp_blit {
     struct vkp_image *src, *dst;
-    int wait_fd;
+    int wait_fd;  /* the destination's last use */
+    int src_fd;   /* the source's last write */
 };
 int vkp_blit_images(const struct vkp_blit *blits, int n);
 int vkp_image_readback(struct vkp_image *src, uint32_t *out, int max_px);

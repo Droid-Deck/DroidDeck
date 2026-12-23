@@ -40,6 +40,7 @@
 #include "pointer-constraints-unstable-v1-server-protocol.h"
 #include "relative-pointer-unstable-v1-server-protocol.h"
 #include "vk_present.h"
+#include "vsync_idle.h"
 #include "framegen_bridge.h"
 #include <pthread.h>
 #include "effects_chain.h"
@@ -57,10 +58,13 @@
 
 static FILE *g_log;
 
-#define PRELOG_MAX 32
+#define OPENING_MAX 64
 static pthread_mutex_t g_log_lock = PTHREAD_MUTEX_INITIALIZER;
-static char *g_prelog[PRELOG_MAX];
-static int g_prelog_n;
+static char *g_opening[OPENING_MAX];
+static int g_opening_n;
+static int g_opening_done;
+static int g_log_started;
+static char g_log_path[256];
 
 void droiddeck_log(const char *tag, const char *fmt, ...) {
     char msg[512];
@@ -78,31 +82,28 @@ void droiddeck_log(const char *tag, const char *fmt, ...) {
              ts.tv_nsec / 1000000, tag, msg);
     pthread_mutex_lock(&g_log_lock);
     if (g_log) fputs(line, g_log);
-    else if (g_prelog_n < PRELOG_MAX) g_prelog[g_prelog_n++] = strdup(line);
+    if ((!g_opening_done || strcmp(tag, "dmabuf") == 0) &&
+        g_opening_n < OPENING_MAX && (g_opening[g_opening_n] = strdup(line))) g_opening_n++;
     pthread_mutex_unlock(&g_log_lock);
 }
 
-static void open_session_log(void) {
-    char path[256], stamp[32];
+static void end_opening_lines(void) {
+    pthread_mutex_lock(&g_log_lock);
+    g_opening_done = 1;
+    pthread_mutex_unlock(&g_log_lock);
+}
+
+static int open_log_file(const char *path) {
+    char stamp[32];
     time_t now = time(NULL);
     struct tm tm;
-    FILE *f;
+    FILE *f, *old;
 
-    localtime_r(&now, &tm);
-    strftime(stamp, sizeof(stamp), "%Y-%m-%d_%H-%M-%S", &tm);
-    const char *given = getenv("DD_WAYLAND_LOG");
-    if (given && *given) {
-        snprintf(path, sizeof(path), "%s", given);
-    } else {
-        mkdir("/storage/emulated/0/Download", 0775);
-        if (mkdir(SESSION_LOG_DIR, 0775) != 0 && errno != EEXIST)
-            WLOGE("can't create %s: %s", SESSION_LOG_DIR, strerror(errno));
-        snprintf(path, sizeof(path), "%s/wayland-%s.log", SESSION_LOG_DIR, stamp);
-    }
-    if (!(f = fopen(path, "w"))) {
+    if (!(f = fopen(path, "we"))) {
         WLOGE("can't open session log %s: %s", path, strerror(errno));
-        return;
+        return 0;
     }
+    localtime_r(&now, &tm);
     setvbuf(f, NULL, _IOLBF, 0);
     strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", &tm);
     fprintf(f,
@@ -116,11 +117,51 @@ static void open_session_log(void) {
             "------------  --------  -----------------------------------------------------\n",
             stamp, path);
     pthread_mutex_lock(&g_log_lock);
-    for (int i = 0; i < g_prelog_n; i++) { fputs(g_prelog[i], f); free(g_prelog[i]); g_prelog[i] = NULL; }
-    g_prelog_n = 0;
+    old = g_log;
+    for (int i = 0; i < g_opening_n; i++)
+        if (!old || !strstr(g_opening[i], "DD_PRESENT_FAULT")) fputs(g_opening[i], f);
+    if (fflush(f) != 0 || ferror(f)) {
+        pthread_mutex_unlock(&g_log_lock);
+        fclose(f);
+        WLOGE("can't write session log %s", path);
+        return 0;
+    }
     g_log = f;
+    snprintf(g_log_path, sizeof(g_log_path), "%s", path);
     pthread_mutex_unlock(&g_log_lock);
+    if (old) fclose(old);
     WLOGI("session log: %s", path);
+    return 1;
+}
+
+static void open_session_log(void) {
+    char path[256], stamp[32];
+    time_t now = time(NULL);
+    struct tm tm;
+
+    localtime_r(&now, &tm);
+    strftime(stamp, sizeof(stamp), "%Y-%m-%d_%H-%M-%S", &tm);
+    const char *given = getenv("DD_WAYLAND_LOG");
+    if (given && *given) {
+        snprintf(path, sizeof(path), "%s", given);
+    } else {
+        mkdir("/storage/emulated/0/Download", 0775);
+        if (mkdir(SESSION_LOG_DIR, 0775) != 0 && errno != EEXIST)
+            WLOGE("can't create %s: %s", SESSION_LOG_DIR, strerror(errno));
+        snprintf(path, sizeof(path), "%s/wayland-%s.log", SESSION_LOG_DIR, stamp);
+    }
+    open_log_file(path);
+    pthread_mutex_lock(&g_log_lock);
+    g_log_started = 1;
+    pthread_mutex_unlock(&g_log_lock);
+}
+
+void droiddeck_log_switch(const char *path) {
+    pthread_mutex_lock(&g_log_lock);
+    int wanted = g_log_started && (!g_log || strcmp(g_log_path, path) != 0 || access(path, F_OK) != 0);
+    pthread_mutex_unlock(&g_log_lock);
+    if (wanted && open_log_file(path))
+        droiddeck_log("display", "new session: the compositor kept running, the lines above are from its start");
 }
 
 static int log_budget(void) {
@@ -179,6 +220,18 @@ static void wl_log_to_session(const char *fmt, va_list ap) {
     droiddeck_log("program", "libwayland: %s", line);
 }
 
+static void log_protocol_error(void *data, enum wl_protocol_logger_type type,
+                               const struct wl_protocol_logger_message *m) {
+    if (type != WL_PROTOCOL_LOGGER_EVENT || m->message != &wl_display_interface.events[WL_DISPLAY_ERROR] ||
+        m->arguments_count < 3) return;
+    struct wl_resource *object = (struct wl_resource *)m->arguments[0].o;
+    const char *message = m->arguments[2].s;
+    droiddeck_log("program", "protocol error sent to %s: %s@%u error %u: %s",
+                  client_name(wl_resource_get_client(m->resource)),
+                  object ? wl_resource_get_class(object) : "?", object ? wl_resource_get_id(object) : 0,
+                  m->arguments[1].u, message ? message : "");
+}
+
 static void on_client_created(struct wl_listener *l, void *data) {
     struct wl_client *client = data;
     struct client_info *ci = calloc(1, sizeof(*ci));
@@ -214,7 +267,14 @@ enum surface_role { ROLE_NONE, ROLE_TOPLEVEL, ROLE_SUBSURFACE, ROLE_DESKTOP, ROL
 #define DAMAGE_RECTS 8
 struct damage_list { int32_t r[DAMAGE_RECTS][4]; int n; };
 
+struct copy_cadence {
+    int64_t start, last, period;
+    unsigned samples, misses;
+    int steady;
+};
+
 struct surface {
+    struct copy_cadence copy_cadence;
     struct wl_resource *resource;
     struct wl_list link;
 
@@ -347,10 +407,24 @@ static int g_mirror_capture;
 extern volatile int g_display_buffer_driver;
 extern void droiddeck_on_overlay_planes(int planes);
 static int g_overlay_planes_told = -1;
+static int g_overlay_retry_pending;
 
-static void tell_overlay_planes(void) {
+static void tell_overlay_planes(int64_t now) {
+    static int64_t affordable_since, retry_delay;
     const int planes = (g_zero_copy && g_display_buffer_driver) ? (sc_layer_overlay_affordable() ? 1 : 0) : -1;
+    if (planes != 1) affordable_since = 0;
     if (planes == g_overlay_planes_told) return;
+    if (planes < 0) {
+        g_overlay_retry_pending = 0;
+    } else if (planes == 0) {
+        retry_delay = g_overlay_retry_pending ? 60000000000LL : 2000000000LL;
+    } else if (g_overlay_planes_told == 0) {
+        /* Gamescope's combined image is output-sized even while the game is scaled.
+         * Retrying immediately makes the two compositors alternate on every update. */
+        if (!affordable_since || now < affordable_since) affordable_since = now;
+        if (now - affordable_since < retry_delay) return;
+        g_overlay_retry_pending = 1;
+    }
     g_overlay_planes_told = planes;
     droiddeck_on_overlay_planes(planes);
 }
@@ -776,8 +850,16 @@ static void describe(const struct surface *s, char *out, size_t size) {
     const struct surface *w = s;
     while (w->parent) w = w->parent;
     const char *prog = client_name(wl_resource_get_client(w->resource));
-    if (w->title && *w->title) snprintf(out, size, "\"%s\" (%s)", w->title, prog);
-    else if (w->role == ROLE_DESKTOP) snprintf(out, size, "the desktop (%s)", prog);
+    if (w->title && *w->title) {
+        /* The HUD reads the client from the suffix, so a long title gives way to it. */
+        const size_t fixed = strlen(prog) + sizeof "\"\" ()";
+        size_t n = strlen(w->title);
+        if (n + fixed > size) {
+            n = size > fixed ? size - fixed : 0;
+            while (n > 0 && (w->title[n] & 0xC0) == 0x80) n--;
+        }
+        snprintf(out, size, "\"%.*s\" (%s)", (int)n, w->title, prog);
+    } else if (w->role == ROLE_DESKTOP) snprintf(out, size, "the desktop (%s)", prog);
     else snprintf(out, size, "window %#x (%s)", w->hwnd, prog);
 }
 
@@ -1008,15 +1090,25 @@ static int g_framegen_layer_said;
 static int g_framegen_layer;
 extern void droiddeck_on_game_program(int pid, const char *program);
 
+static struct vkp_image *shm_image_for(struct vkp_image *old, int w, int h) {
+    if (old && vkp_image_width(old) == w && vkp_image_height(old) == h && vkp_image_mapped(old)) return old;
+    if (old && (vkp_image_width(old) != w || vkp_image_height(old) != h)) {
+        vkp_image_destroy(old);
+        old = NULL;
+    }
+    struct vkp_image *fresh = vkp_image_create_shm(w, h);
+    if (fresh) {
+        if (old) vkp_image_destroy(old);
+        return fresh;
+    }
+    return old;
+}
+
 static void take_shm(struct surface *s, struct wl_shm_buffer *shm, struct wl_resource *buffer) {
     int32_t w = wl_shm_buffer_get_width(shm), h = wl_shm_buffer_get_height(shm);
     int32_t stride = wl_shm_buffer_get_stride(shm);
 
-    if (s->shm_img && (vkp_image_width(s->shm_img) != w || vkp_image_height(s->shm_img) != h)) {
-        vkp_image_destroy(s->shm_img);
-        s->shm_img = NULL;
-    }
-    if (!s->shm_img) s->shm_img = vkp_image_create_shm(w, h);
+    s->shm_img = shm_image_for(s->shm_img, w, h);
     if (s->shm_img) {
         wl_shm_buffer_begin_access(shm);
         vkp_image_upload_shm(s->shm_img, wl_shm_buffer_get_data(shm), stride);
@@ -1062,11 +1154,7 @@ static void take_shm(struct surface *s, struct wl_shm_buffer *shm, struct wl_res
 }
 
 static void take_pixel(struct surface *s, const uint8_t bgra[4], struct wl_resource *buffer) {
-    if (s->shm_img && (vkp_image_width(s->shm_img) != 1 || vkp_image_height(s->shm_img) != 1)) {
-        vkp_image_destroy(s->shm_img);
-        s->shm_img = NULL;
-    }
-    if (!s->shm_img) s->shm_img = vkp_image_create_shm(1, 1);
+    s->shm_img = shm_image_for(s->shm_img, 1, 1);
     if (s->shm_img) vkp_image_upload_shm(s->shm_img, bgra, 4);
     send_buffer_release(buffer);
     s->buf_w = 1;
@@ -1167,8 +1255,30 @@ static void take_dmabuf(struct surface *s, struct dmabuf_buffer *b, struct wl_re
     }
 }
 
+static uint32_t nominal_refresh_ns(void);
+
+static void track_copy_cadence(struct copy_cadence *c, int64_t now, int64_t period) {
+    const int64_t gap = now - c->last;
+    if (!c->last || period != c->period || gap <= 0 || gap >= 250000000LL) {
+        *c = (struct copy_cadence){.start = now, .last = now, .period = period};
+        return;
+    }
+    c->last = now;
+    /* Once locked, count a miss only if the interval rounds to a different tick count. */
+    const int64_t tolerance = c->steady ? period / 2 : period / 4;
+    if (llabs(gap - 2 * period) > tolerance) c->misses++;
+    if (c->misses >= 8) c->steady = 0;
+    if (++c->samples < 32) return;
+    const int64_t drift = llabs(now - c->start - 2 * period * c->samples);
+    if (c->misses <= 2 && drift <= period) c->steady = 1;
+    if (drift > 2 * period) c->steady = 0;
+    c->start = now;
+    c->samples = c->misses = 0;
+}
+
 static void note_game_frame_gap(void) {
     const int64_t now = now_ns();
+    track_copy_cadence(&g_hud_surface->copy_cadence, now, nominal_refresh_ns());
     if (g_game_frame_ns && g_refresh_ns > 0) {
         const int64_t gap = (now - g_game_frame_ns + g_refresh_ns / 2) / g_refresh_ns;
         g_pace.gaps[gap < 1 ? 0 : gap > 4 ? 3 : gap - 1]++;
@@ -1186,6 +1296,7 @@ static void note_game_frame_gap(void) {
 }
 
 uint64_t droiddeck_game_frames(void) { return g_game_frames; }
+uint32_t droiddeck_output_refresh_mhz(void) { return (uint32_t)atomic_load(&g_output_refresh_mhz); }
 
 struct dmabuf_buffer *droiddeck_dmabuf_from_resource(struct wl_resource *buffer) { return get_dmabuf(buffer); }
 int droiddeck_dmabuf_fd(const struct dmabuf_buffer *b) { return b && b->n_planes > 0 ? b->fd[0] : -1; }
@@ -1545,6 +1656,7 @@ static int state_unfinished_fd(const struct surface *s, const struct surface_sta
         do { r = poll(&p, 1, 0); } while (r < 0 && errno == EINTR);
         if (r == 0) fd = db->fd[i];
     }
+    if (db && fd < 0 && dd_frame_acquire_pending(&st->frame_acquire)) fd = dd_frame_acquire_fd(&st->frame_acquire);
     if (fd >= 0 && s == g_zero_copy_shown && ahb_swapchain_has_ahb(db)) {
         *unwaited = 1;
         return -1;
@@ -1558,9 +1670,10 @@ static void settle_unwaited(void) {
     g_unwaited = NULL;
     struct dmabuf_buffer *db = s->dmabuf_buf;
     const int64_t deadline = now_ns() + 100000000LL;
-    for (int i = 0; db && i < db->n_planes; i++) {
-        if (db->fd[i] < 0) continue;
-        struct pollfd p = {.fd = db->fd[i], .events = POLLIN};
+    for (int i = -1; db && i < db->n_planes; i++) {
+        const int fd = i < 0 ? dd_frame_acquire_fd(&s->frame_acquire) : db->fd[i];
+        if (fd < 0) continue;
+        struct pollfd p = {.fd = fd, .events = POLLIN};
         for (;;) {
             const int64_t left = deadline - now_ns();
             const int r = poll(&p, 1, left > 0 ? (int)((left + 999999) / 1000000) : 0);
@@ -1909,13 +2022,14 @@ static void frame_acquire_set(struct wl_client *client, struct wl_resource *reso
                                "fence does not match pending DMA-BUF attachment");
         return;
     }
-    enum dd_frame_acquire_result result = dd_frame_acquire_set(&s->pending_frame_acquire, fd);
+    enum dd_frame_acquire_result result = dd_frame_acquire_set(&s->pending_frame_acquire, fd,
+                                                                wl_resource_get_version(resource) >= 2);
     if (result == DD_ACQUIRE_DUPLICATE)
         wl_resource_post_error(resource, DROIDDECK_FRAME_ACQUIRE_V1_ERROR_DUPLICATE_FENCE,
                                "pending attachment already has a fence");
     else if (result == DD_ACQUIRE_INVALID)
         wl_resource_post_error(resource, DROIDDECK_FRAME_ACQUIRE_V1_ERROR_INVALID_FENCE,
-                               "expected an already signaled Linux sync_file");
+                               "expected a Linux sync_file that did not fail");
 }
 
 static const struct droiddeck_frame_acquire_v1_interface frame_acquire_impl = {
@@ -1929,7 +2043,7 @@ static void bind_frame_acquire(struct wl_client *client, void *data, uint32_t ve
         return;
     }
     struct wl_resource *resource =
-        wl_resource_create(client, &droiddeck_frame_acquire_v1_interface, 1, id);
+        wl_resource_create(client, &droiddeck_frame_acquire_v1_interface, (int)version, id);
     if (!resource) {
         wl_client_post_no_memory(client);
         return;
@@ -2564,7 +2678,7 @@ static void note_zero_copy_fallback(struct surface *s, const struct dmabuf_buffe
                       name);
     } else {
         droiddeck_log("layer", "zero-copy: %s buffer %c%c%c%c %dx%d stride %u offset %u modifier 0x%llx %s; "
-                      "scene %dx%d will use the layer-copy path (direct-present result %d)",
+                      "scene %dx%d requires a copy (direct-present result %d)",
                       name, b->format & 0xff, (b->format >> 8) & 0xff, (b->format >> 16) & 0xff,
                       (b->format >> 24) & 0xff, b->width, b->height,
                       b->n_planes ? b->stride[0] : 0, b->n_planes ? b->offset[0] : 0,
@@ -2817,6 +2931,15 @@ static struct surface *surface_for_image(const struct vkp_image *img) {
     wl_list_for_each(s, &g_surfaces, link)
         if (s->dmabuf_buf && s->dmabuf_buf->img == img) return s;
     return NULL;
+}
+
+static void note_overlay_result(int ov, struct surface *game, const struct vkp_image *image) {
+    if (ov <= 0) sc_layer_hide_overlay();
+    if (ov != SC_OVERLAY_SHOWN || !g_overlay_retry_pending || !game || !image) return;
+    /* A different Wayland client can draw over Gamescope's still-combined frame. */
+    struct surface *overlay = surface_for_image(image);
+    if (overlay && overlay != game && wl_resource_get_client(overlay->resource) == wl_resource_get_client(game->resource))
+        g_overlay_retry_pending = 0;
 }
 
 static struct surface *ahb_layer_only_candidate(int scene_w, int scene_h) {
@@ -3103,6 +3226,15 @@ static void stream_take(void) {
     schedule_render();
 }
 
+static int render_without_layers(int w, int h, const struct vkp_draw *draws, int n,
+                                 const struct vkp_hdr_frame *hf, int *how) {
+    const int headset = vkp_quest_layer_presentation();
+    if (headset) sc_layer_hide();
+    const int r = hf ? vkp_render_hdr(w, h, draws, n, hf, how) : vkp_render(w, h, draws, n);
+    if (r == 0 && !headset) sc_layer_hide();
+    return r;
+}
+
 static void render_stream(void) {
     g_dirty = 0;
     struct vkp_image *img = g_stream_img;
@@ -3115,8 +3247,7 @@ static void render_stream(void) {
     }
     struct vkp_draw d = {.img = img, .sx = 0, .sy = 0, .sw = (float)w, .sh = (float)h, .dx = 0, .dy = 0, .dw = w, .dh = h, .blend = 0};
     vkp_apply_window_request();
-    sc_layer_hide();
-    int r = vkp_render(w, h, &d, 1);
+    int r = render_without_layers(w, h, &d, 1, NULL, NULL);
     if (r == 0) {
         g_stat_frames++;
         static int first;
@@ -3195,8 +3326,10 @@ static int on_pictures_finished(int fd, uint32_t mask, void *data) {
     return 0;
 }
 
-static void render_scene(void) {
-    g_scene_due_ns = scene_next_due(now_ns(), g_scene_due_ns, g_fps_limit);
+static void render_scene(int64_t scene_clock_ns) {
+    sc_layer_begin_scene();
+    vkp_framegen_pace();
+    g_scene_due_ns = scene_next_due(scene_clock_ns, g_scene_due_ns, g_fps_limit);
     if (atomic_load(&g_stream_on)) {
         g_dirty_since_ns = 0;
         g_zero_copy_shown = NULL;
@@ -3299,7 +3432,7 @@ static void render_scene(void) {
             droiddeck_log("framegen", "generated frames and the composed HDR picture go on the game's display layer");
         }
         if (framegen ? generated >= 0 : sc_layer_present_hdr_scene(dl.d, dl.n, &hs.hf, w, h, hs.color) == 0) {
-            rendered = vkp_base_black(w, h) == 0;
+            rendered = vkp_child_backdrop(w, h) == 0;
             if (fell_back) { fell_back = 0; droiddeck_log("color", "the composed picture is on the game's display layer again"); }
         } else {
             hdr_route = 2;
@@ -3312,8 +3445,7 @@ static void render_scene(void) {
     }
     if (hdr_route == 2) {
         int how = 0;
-        sc_layer_hide();
-        rendered = vkp_render_hdr(w, h, dl.d, dl.n, &hs.hf, &how) == 0;
+        rendered = render_without_layers(w, h, dl.d, dl.n, &hs.hf, &how) == 0;
         copy = 1;
         if (rendered && how == 1) droiddeck_color_frame_shown(hs.color, DROIDDECK_HDR_SWAPCHAIN, 0);
         else if (rendered && how == 2) droiddeck_color_frame_shown(hs.color, DROIDDECK_HDR_TONEMAPPED, 0);
@@ -3325,7 +3457,7 @@ static void render_scene(void) {
         rendered = vkp_render(w, h, dl.d, dl.n) == 0;
     } else if (hdr_route == 0 || hdr_route == 3) {
     const int pass_on = fx_on || framegen;
-    tell_overlay_planes();
+    tell_overlay_planes(scene_clock_ns);
     const int fg_layer = framegen && !g_mirror_capture && hdr_route == 0 &&
                          (vkp_framegen_queues() || framegen_fits_layer());
     g_framegen_layer = fg_layer;
@@ -3396,7 +3528,8 @@ static void render_scene(void) {
             r = generated >= 0 ? 0 : -1;
         else if (generated >= 0 && !(fx_on && li >= 0) && ls && ls->dmabuf_buf && ahb_swapchain_has_ahb(ls->dmabuf_buf))
             r = ahb_swapchain_present(ls->dmabuf_buf, ls, w, h, ld);
-        if (!fg_pass && generated >= 0 && !fx_on && !framegen && r != 0) {
+        const int copy_chosen = r == AHB_COPY_CHOSEN;
+        if (!fg_pass && generated >= 0 && !fx_on && !framegen && r != 0 && !copy_chosen) {
             if (!ls || !ls->dmabuf_buf)
                 note_zero_copy_fallback(ls, NULL, ZERO_COPY_NO_SURFACE_BUFFER, w, h, r);
             else if (!ahb_swapchain_has_ahb(ls->dmabuf_buf))
@@ -3404,15 +3537,27 @@ static void render_scene(void) {
             else
                 note_zero_copy_fallback(ls, ls->dmabuf_buf, ZERO_COPY_AHB_PRESENT_FAILED, w, h, r);
         }
-        if (r == 0 && !fg_pass) g_zero_copy_shown = ls;
+        /* A copy that was chosen waits for the game's fence on the GPU. */
+        if ((r == 0 || copy_chosen) && !fg_pass) g_zero_copy_shown = ls;
         else settle_unwaited();
         int ov = 0, ov_done = 0;
-        if (!fg_pass && generated >= 0 && r != 0 && li >= 0) {
+        /* At half refresh an independently latched copy can alternate between one
+         * and three ticks. Keep direct buffers first, then use the FIFO swapchain. */
+        const int fifo_copy = r != 0 && li >= 0 && !pass_on && !hs.n_hdr && !vkp_quest_layer_presentation() &&
+                              vkp_fifo_available() && ls && ls == g_hud_surface &&
+                              ls->copy_cadence.steady && ls->copy_cadence.period == nominal_refresh_ns() &&
+                              t_scene - ls->copy_cadence.last < 250000000LL && sc_layer_prepare_fifo();
+        if (fifo_copy) settle_unwaited();
+        const int fifo_result = fifo_copy ? vkp_try_fifo_copy(w, h, dl.d, dl.n) : VKP_FIFO_DECLINED;
+        if (fifo_copy && fifo_result != 0) ls->copy_cadence = (struct copy_cadence){0};
+        if (!fg_pass && generated >= 0 && r != 0 && li >= 0 && fifo_result == VKP_FIFO_DECLINED) {
             if (fx_on) {
                 r = sc_layer_present_pass(&dl.d[li], 1, w, h);
             } else {
-                r = sc_layer_present(dl.d[li].img, w, h, ld, ls ? droiddeck_surface_color(ls) : NULL,
+                r = sc_layer_present(dl.d[li].img, copy_chosen ? dd_frame_acquire_fd(&ls->frame_acquire) : -1, w, h, ld,
+                                     ls ? droiddeck_surface_color(ls) : NULL,
                                      over == 1 ? &dl.d[li + 1] : NULL, &ov);
+                if (copy_chosen && r == 0 && sc_layer_copy_ns() >= 0) ahb_swapchain_copied(sc_layer_copy_ns());
                 ov_done = 1;
             }
         }
@@ -3420,29 +3565,28 @@ static void render_scene(void) {
             if (ls) ls->drawn = 1;
             int go[8];
             if (!ov_done && over == 1 && li >= 0 && vkp_map_draw(&dl.d[li + 1], go))
-                ov = sc_layer_present_overlay(dl.d[li + 1].img, go, dl.d[li + 1].blend) == 0 ? 1 : -1;
-            if (ov <= 0) sc_layer_hide_overlay();
+                ov = sc_layer_present_overlay(dl.d[li + 1].img, go, dl.d[li + 1].blend);
+            note_overlay_result(ov, ls, over == 1 && li >= 0 ? dl.d[li + 1].img : NULL);
             if (ov < 0) {
                 settle_unwaited();
-                sc_layer_hide();
-                rendered = vkp_render(w, h, dl.d, dl.n) == 0;
+                rendered = render_without_layers(w, h, dl.d, dl.n, NULL, NULL) == 0;
                 copy = 1;
                 hdr_copy = "the overlay layer refused the window above it";
             } else {
-                rendered = vkp_base_black(w, h) == 0;
+                rendered = vkp_child_backdrop(w, h) == 0;
                 g_scene_queues = sc_layer_queues();
             }
         } else {
             settle_unwaited();
-            sc_layer_hide();
-            rendered = vkp_render(w, h, dl.d, dl.n) == 0;
+            rendered = (fifo_result == VKP_FIFO_DECLINED
+                            ? render_without_layers(w, h, dl.d, dl.n, NULL, NULL) : fifo_result) == 0;
             copy = 1;
-            hdr_copy = "its display layer was unavailable this frame";
+            if (fifo_result == 0) sc_layer_hide();
+            if (!fifo_copy) hdr_copy = "its display layer was unavailable this frame";
         }
     } else {
         settle_unwaited();
-        sc_layer_hide();
-        rendered = vkp_render(w, h, dl.d, dl.n) == 0;
+        rendered = render_without_layers(w, h, dl.d, dl.n, NULL, NULL) == 0;
         copy = 1;
         hdr_copy = ov_blocks ? "a window is above it and this display cannot compose a second layer in hardware"
                  : fx_blocks ? "a window is above it and screen effects need the whole scene"
@@ -3487,7 +3631,7 @@ static int on_fallback_timer(void *data) {
     g_fallback_armed = 0;
     if (!g_dirty) return 0;
     if (scene_held_for_limit(now_ns(), g_scene_due_ns, g_fps_limit, g_release_unpaced)) schedule_render();
-    else render_scene();
+    else render_scene(now_ns());
     return 0;
 }
 
@@ -3508,7 +3652,8 @@ static void schedule_render(void) {
     if (!g_dirty && !g_dirty_since_ns) g_dirty_since_ns = now_ns();
     g_dirty = 1;
     if (!g_display) return;
-    if (g_last_vsync_ns && now_ns() - g_last_vsync_ns < 100000000LL) {
+    const int resumed = droiddeck_vsync_wake();
+    if ((resumed && render_on_commit()) || (g_last_vsync_ns && now_ns() - g_last_vsync_ns < 100000000LL)) {
         if (render_on_commit())
             g_render_idle = wl_event_loop_add_idle(wl_display_get_event_loop(g_display), on_commit_idle, NULL);
         return;
@@ -3530,7 +3675,7 @@ static void on_commit_idle(void *data) {
     g_render_idle = NULL;
     if (!g_dirty || !commit_renders_on() || !tick_takes_scene() || scene_waits_for_game(now_ns())) return;
     g_pace.commit_renders++;
-    render_scene();
+    render_scene(now_ns());
 }
 
 /* Black frame insertion strobes on the display's refresh tick and paces the game to the lit refresh,
@@ -3543,7 +3688,7 @@ static void on_commit_idle(void *data) {
 
 static const char *bfi_blocked(void) {
     if (atomic_load(&g_stream_on)) return "the picture is being streamed";
-    if (vkp_framegen_active()) return "frame generation is on";
+    if (vkp_framegen_armed()) return "frame generation is on";
     if (vkp_cardboard_active()) return "Cardboard VR is on";
     if (vkp_quest_layer_presentation()) return "this headset composes its own layers";
     if (g_scene_layer_only) return "the game's frames cannot be imported, so it is shown on its own display layer";
@@ -3577,10 +3722,10 @@ static void bfi_tick(void) {
     if (g_bfi_picture_hold) {
         g_bfi_phase = 0;
         g_bfi_stats.lit++;
-        render_scene();
+        render_scene(now_ns());
     } else if ((g_bfi_phase++ & 1) == 0) {
         g_bfi_stats.lit++;
-        render_scene();
+        render_scene(now_ns());
     } else if (vkp_render_plain(g_scene_w, g_scene_h) == 0) {
         g_bfi_stats.dark++;
     } else {
@@ -3623,8 +3768,19 @@ static void on_vsync(int64_t frame_time_ns) {
         g_tick_held = 1;
         return;
     }
-    if (g_dirty && scene_held_for_limit(now, g_scene_due_ns, g_fps_limit, g_release_unpaced)) return;
-    if (g_dirty && !scene_waits_for_game(now)) render_scene();
+    if (!g_dirty) {
+        vkp_retry_backdrop(now);
+        if (!g_bfi && !vkp_cardboard_active() && !vkp_backdrop_pending()) droiddeck_vsync_idle_tick();
+        return;
+    }
+    int64_t clock_ns = now;
+    /* A late callback must not move a capped composition deadline off its display tick. */
+    if (g_fps_limit > 0 && !g_release_unpaced && !g_zero_copy && !atomic_load(&g_stream_on) &&
+        !vkp_framegen_active() && frame_time_ns > 0 && frame_time_ns <= now &&
+        now - frame_time_ns < nominal_refresh_ns())
+        clock_ns = frame_time_ns;
+    if (scene_held_for_limit(clock_ns, g_scene_due_ns, g_fps_limit, g_release_unpaced)) return;
+    if (!scene_waits_for_game(now)) render_scene(clock_ns);
 }
 
 
@@ -4749,6 +4905,12 @@ static void deliver_pen(const struct input_msg *m) {
 
 static void key_event(uint32_t evdev, int pressed);
 struct wl_resource *droiddeck_ime_target(void);
+static void deliver_scene_pointer(int x, int y) {
+    int w, h;
+    scene_size(&w, &h);
+    pointer_event((double)x * w / INPUT_SPACE_W, (double)y * h / INPUT_SPACE_H, 0, 0);
+}
+
 static void deliver_key(const struct input_msg *m) {
     key_event((uint32_t)m->p1, m->p2);
 }
@@ -4906,6 +5068,7 @@ static void dispatch_input(int fd, int remaining) {
         case 14:
             atomic_store(&g_zoom_request_pending, 1);
             break;
+        case 18: deliver_scene_pointer(m.p1, m.p2); break;
         case 20: stream_take(); break;
         case 21: if (!m.p1) stream_forget_all(); schedule_render(); break;
         case 22: schedule_render(); break;
@@ -5294,6 +5457,7 @@ int droiddeck_wayland_run(void) {
     }
     droiddeck_log("display", "Wayland compositor listening on %s/wayland-0", rt ? rt : "?");
     wl_log_set_handler_server(wl_log_to_session);
+    wl_display_add_protocol_logger(display, log_protocol_error, NULL);
     /* A client that falls behind reading (gamescope at a few fps) must not be dropped for a full
      * event buffer: libwayland's default is 4 KB per direction. */
     wl_display_set_default_max_buffer_size(display, 1u << 20);
@@ -5319,7 +5483,7 @@ int droiddeck_wayland_run(void) {
 #ifdef DROIDDECK_FRAME_ACQUIRE_PROBE
     if (ahb_swapchain_advertised()) {
         wl_display_set_global_filter(display, frame_acquire_global_filter, NULL);
-        wl_global_create(display, &droiddeck_frame_acquire_v1_interface, 1, NULL, bind_frame_acquire);
+        wl_global_create(display, &droiddeck_frame_acquire_v1_interface, 2, NULL, bind_frame_acquire);
     }
 #endif
     display_buffers_init(display);
@@ -5347,6 +5511,7 @@ int droiddeck_wayland_run(void) {
         wl_event_source_timer_update(g_stats_timer, 10000);
 
     g_output_announced_refresh_mhz = atomic_load(&g_output_refresh_mhz);
+    end_opening_lines();
     wl_display_run(display);
 
     wl_display_destroy(display);
