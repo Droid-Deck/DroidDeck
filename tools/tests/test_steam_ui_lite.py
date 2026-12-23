@@ -194,6 +194,13 @@ class ScriptTest(unittest.TestCase):
         self.assertEqual(r["calls"], [])
         self.assertEqual(r["flag"], "1")
 
+    def test_auto_defers_a_stale_marker_until_ownership_is_known(self):
+        script = LIVE["DOWNLOAD_PAUSE_UNDO_JS"].replace("const deferOwned = false;", "const deferOwned = true;")
+        r = self.node(DOWNLOAD_HARNESS, script, "none", "1")
+        self.assertEqual(r["first"], "deferred")
+        self.assertEqual(r["calls"], [])
+        self.assertEqual(r["flag"], "1")
+
     def test_pause_undo_stops_the_existing_handler_from_pausing_again(self):
         with tempfile.TemporaryDirectory() as tmp:
             undo = Path(tmp, "undo.js")
