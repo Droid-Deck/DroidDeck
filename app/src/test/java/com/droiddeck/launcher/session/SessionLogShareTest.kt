@@ -60,6 +60,42 @@ class SessionLogShareTest {
         }
     }
 
+    @Test fun clearTokenRemovesPublicationFromCapturedInterruptedRecording() {
+        val context = RuntimeEnvironment.getApplication()
+        val originalConsent = SessionPrefs.performanceBenchmarkLogs(context)
+        SessionPrefs.setPerformanceBenchmarkLogs(context, true)
+        val directory = File(SessionFiles.logDirectory(context), SessionPerformanceLog.BENCHMARKS_DIR).apply { mkdirs() }
+        val base = "clear-captured-${java.util.UUID.randomUUID()}"
+        val source = File(directory, ".${base}.recording")
+        source.writeText("elapsed_ms,interval_seconds,fps_current\n1000,1,60\n")
+        try {
+            val token = SessionPerformanceLog.clearToken(context)
+            SessionPerformanceLog.recoverInterrupted(context)
+            assertFalse(source.exists())
+            assertTrue(directory.listFiles { file -> file.name.startsWith("${base}-") && file.extension == "csv" }?.isNotEmpty() == true)
+
+            SessionPerformanceLog.clearStandalone(context, token)
+
+            assertTrue(directory.listFiles { file -> file.name.startsWith("${base}-") && file.extension == "csv" }?.isEmpty() != false)
+        } finally {
+            source.delete()
+            directory.listFiles { file -> file.name.startsWith("${base}-") }?.forEach { it.delete() }
+            SessionPrefs.setPerformanceBenchmarkLogs(context, originalConsent)
+        }
+    }
+
+    @Test fun nestedBenchmarkCsvIsExcludedFromOrdinaryDiagnostics() {
+        val folder = tmp.newFolder("2026-10-18-01-nested-benchmark")
+        File(folder, "nested/archive").mkdirs()
+        File(folder, "nested/archive/${SessionPerformanceLog.FILE}").writeText("private benchmark data")
+        File(folder, "session.log").writeText("ordinary session log\n")
+
+        val output = zip(folder)
+
+        assertTrue(output.containsKey("session.log"))
+        assertTrue(output.keys.none { it.endsWith(SessionPerformanceLog.FILE) })
+    }
+
     @Test fun interruptedBenchmarkOnlyRecordingIsRecoveredForSharing() {
         val context = RuntimeEnvironment.getApplication()
         val originalConsent = SessionPrefs.performanceBenchmarkLogs(context)
