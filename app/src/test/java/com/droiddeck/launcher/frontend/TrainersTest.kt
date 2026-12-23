@@ -56,6 +56,20 @@ class TrainersTest {
         assertEquals(listOf(two.path, one.path), Trainers.move(moved, 0, -1).map { it.exe })
     }
 
+    @Test fun quickEditsBuildOnEachOther() {
+        var trainers = listOf(Trainers.Trainer("/g/One.exe"), Trainers.Trainer("/g/Two.exe"))
+        fun edit(change: (List<Trainers.Trainer>) -> List<Trainers.Trainer>) {
+            trainers = change(trainers)
+            AddedGameEdits.setTrainers(app, "/g", trainers)
+        }
+        edit { list -> list.map { if (it.exe == "/g/One.exe") it.with(enabled = false) else it } }
+        edit { Trainers.move(it, 0, 1) }
+        edit { Trainers.add(it, File("/g/Three.exe")) }
+        val reopened = Trainers.load(app, "/g")
+        assertEquals(listOf("/g/Two.exe", "/g/One.exe", "/g/Three.exe"), reopened.map { it.exe })
+        assertEquals(listOf(true, false, true), reopened.map { it.enabled })
+    }
+
     @Test fun aTrainerTheGameFolderCannotReachIsNotAdded() {
         added(exe("Games/Game/Game.exe"))
         val outside = File(tmp.newFolder("outside"), "Trainer.exe").apply { writeBytes(ByteArray(16)) }

@@ -1466,7 +1466,8 @@ class RunProgramTest(unittest.TestCase):
                 found = Path(root) / "steamapps" / "compatdata" / "123" / "pfx" / "drive_c" / "windows" / "system32"
                 found.mkdir(parents=True)
                 (found / "taskmgr.exe").write_bytes(b"")
-            (Path(library) / "steamapps" / "appmanifest_123.acf").write_text("")
+            (Path(library) / "steamapps" / "appmanifest_123.acf").write_text('"AppState" { "installdir" "Game" }')
+            (Path(steam) / "steamapps" / "appmanifest_123.acf").write_text("")  # not an installed game
             (Path(steam) / "steamapps" / "libraryfolders.vdf").write_text('"libraryfolders" { "1" { "path" "%s" } }' % library)
             with patch.dict(os.environ, {"STEAM_COMPAT_CLIENT_INSTALL_PATH": steam}):
                 self.assertEqual(agent.resolve_exe(["taskmgr.exe"], None, "123"), [str(found / "taskmgr.exe")])

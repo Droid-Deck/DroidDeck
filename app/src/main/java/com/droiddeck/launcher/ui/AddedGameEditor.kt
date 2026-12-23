@@ -728,17 +728,7 @@ private fun TrainerDialog(
                 SecondaryButton(stringResource(R.string.trainer_move_up), enabled = canMoveUp, compact = true, modifier = Modifier.weight(1f)) { onMove(-1) }
                 SecondaryButton(stringResource(R.string.trainer_move_down), enabled = canMoveDown, compact = true, modifier = Modifier.weight(1f)) { onMove(1) }
             }
-            Box(
-                Modifier.fillMaxWidth().padding(top = 8.dp).clip(Shape12)
-                    .background(if (armed) colors.error.copy(alpha = 0.18f) else androidx.compose.ui.graphics.Color.Transparent)
-                    .clickable(role = Role.Button) { if (!armed) armed = true else onRemove() }
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-            ) {
-                Text(
-                    stringResource(if (armed) R.string.trainer_remove_confirm else R.string.trainer_remove),
-                    fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.error,
-                )
-            }
+            RemoveRow(armed, R.string.trainer_remove, R.string.trainer_remove_confirm) { if (!armed) armed = true else onRemove() }
         }
     }
 }
@@ -761,7 +751,9 @@ private fun ValueText(text: String, muted: Boolean = false) {
 }
 
 @Composable
-private fun RemoveRow(armed: Boolean, onClick: () -> Unit) {
+private fun RemoveRow(
+    armed: Boolean, label: Int = R.string.edit_remove, confirm: Int = R.string.mode_added_remove_confirm, onClick: () -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     val src = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val hot = rememberHot(src)
@@ -775,7 +767,7 @@ private fun RemoveRow(armed: Boolean, onClick: () -> Unit) {
             .padding(horizontal = 12.dp, vertical = 10.dp),
     ) {
         Text(
-            stringResource(if (armed) R.string.mode_added_remove_confirm else R.string.edit_remove),
+            stringResource(if (armed) confirm else label),
             fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.error,
         )
     }

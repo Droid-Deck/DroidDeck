@@ -1457,10 +1457,18 @@ def prefix_roots(app):
     if str(signed) != names[0]:
         names.append(str(signed))
     # The one prefix the runner attaches to: of the library the game is installed in, then one that is set up.
-    found = [(not os.path.isfile(os.path.join(library, "steamapps", "appmanifest_%d.acf" % number)),
-              not os.path.isdir(os.path.join(library, "steamapps", "compatdata", name, "pfx")), at,
+    def installed(library):
+        try:
+            manifest = Path(library, "steamapps", "appmanifest_%d.acf" % number).read_text(errors="replace")
+        except OSError:
+            return False
+        return re.search(r'"installdir"\s+"[^"]+"', manifest) is not None
+
+    libraries = steam_libraries(steam)
+    home = next((library for library in libraries if installed(library)), None)
+    found = [(library != home, not os.path.isdir(os.path.join(library, "steamapps", "compatdata", name, "pfx")), at,
               os.path.join(library, "steamapps", "compatdata", name))
-             for library in steam_libraries(steam) for at, name in enumerate(names)
+             for library in libraries for at, name in enumerate(names)
              if os.path.isdir(os.path.join(library, "steamapps", "compatdata", name))]
     if not found:
         return []
