@@ -194,6 +194,20 @@ class ScriptTest(unittest.TestCase):
         self.assertEqual(r["calls"], [])
         self.assertEqual(r["flag"], "1")
 
+    def test_pause_undo_stops_the_existing_handler_from_pausing_again(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            undo = Path(tmp, "undo.js")
+            pause = Path(tmp, "pause.js")
+            undo.write_text(LIVE["DOWNLOAD_PAUSE_UNDO_JS"])
+            pause.write_text(LIVE["DOWNLOAD_PAUSE_JS"])
+            r = self.node(DOWNLOAD_HARNESS, undo.read_text(), "undo-existing", "", str(pause))
+        self.assertEqual(r["first"], "installed")
+        self.assertEqual(r["undone"], "resumed")
+        self.assertEqual(r["calls"], ["pause:0", "resume:0"])
+        self.assertEqual(r["left"], 0, "the stale handler must not claim the resumed app")
+        self.assertTrue(r["stopped"])
+        self.assertIsNone(r["flag"])
+
     def test_the_lighter_ui_stops_long_animations_only(self):
         r = self.node(LITE_HARNESS, LIVE["UI_LITE_JS"])
         self.assertEqual((r["first"], r["second"]), ("installed", "present"))
@@ -258,20 +272,6 @@ class HelperTest(unittest.TestCase):
                 helper.download_pause_next = 0
         self.assertEqual(helper.page.evaluate.call_count, 2)
         self.assertTrue(helper.download_pause_undone)
-
-    def test_pause_undo_stops_the_existing_handler_from_pausing_again(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            undo = Path(tmp, "undo.js")
-            pause = Path(tmp, "pause.js")
-            undo.write_text(LIVE["DOWNLOAD_PAUSE_UNDO_JS"])
-            pause.write_text(LIVE["DOWNLOAD_PAUSE_JS"])
-            r = self.node(DOWNLOAD_HARNESS, undo.read_text(), "undo-existing", "", str(pause))
-        self.assertEqual(r["first"], "installed")
-        self.assertEqual(r["undone"], "resumed")
-        self.assertEqual(r["calls"], ["pause:0", "resume:0"])
-        self.assertEqual(r["left"], 0, "the stale handler must not claim the resumed app")
-        self.assertTrue(r["stopped"])
-        self.assertIsNone(r["flag"])
 
     def test_undecided_auto_retries_pause_recovery(self):
         helper = self.helper()
