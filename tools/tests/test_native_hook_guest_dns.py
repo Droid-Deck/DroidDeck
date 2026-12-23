@@ -114,6 +114,7 @@ int main(int argc, char **argv) {
 PACKET_PROBE = r"""
 #define _GNU_SOURCE
 #include <arpa/inet.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <netdb.h>
 #include <netinet/in.h>
@@ -121,6 +122,7 @@ PACKET_PROBE = r"""
 #include <poll.h>
 #include <pthread.h>
 #include <resolv.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -177,6 +179,14 @@ static void *keep_asking(void *stop) {
     return NULL;
 }
 
+static void ask_from_threads(void) {
+    static int never;
+    pthread_t workers[4];
+    for (int i = 0; i < 4; i++) pthread_create(&workers[i], NULL, keep_asking, &never);
+    struct timespec started = {0, 20000000};
+    nanosleep(&started, NULL);
+}
+
 static int descriptors(const char *mode, char **args) {
     int first = open_socket(), second = open_socket();
     if (!strcmp(mode, "collide")) {
@@ -198,6 +208,23 @@ static int descriptors(const char *mode, char **args) {
         dup2(second, first);
         ask(first, "127.0.0.1", atoi(args[0]));
         show_reply(first);
+    } else if (!strcmp(mode, "first-fork")) {
+        pthread_atfork(ask_from_threads, NULL, NULL);
+        pid_t child = fork();
+        if (!child) {
+            alarm(5);
+            ask(first, "127.0.0.53", 53);
+            _exit(0);
+        }
+        int status = 0;
+        pid_t waited;
+        do waited = waitpid(child, &status, 0);
+        while (waited < 0 && errno == EINTR);
+        if (child < 0 || waited != child) puts("failed");
+        else if (WIFSIGNALED(status) && WTERMSIG(status) == SIGALRM) puts("stuck");
+        else puts(WIFEXITED(status) && !WEXITSTATUS(status) ? "done" : "failed");
+        fflush(stdout);
+        _exit(0);
     } else if (!strcmp(mode, "fork")) {
         int stop = 0;
         pthread_t worker;
@@ -621,6 +648,12 @@ class NativeGuestDnsTest(unittest.TestCase):
 
     def test_forked_children_can_use_dns_sockets(self):
         self.assertEqual(["done"], self.packets("fds", "fork")[0])
+
+    def test_fork_during_the_first_dns_packet_leaves_the_child_usable(self):
+        runs, emulator_hangs = 60, 3
+        results = [self.packets("fds", "first-fork")[0] for _ in range(runs)]
+        self.assertLessEqual(results.count(["stuck"]), emulator_hangs)
+        self.assertEqual(runs, results.count(["stuck"]) + results.count(["done"]))
 
     def test_resolver_library_queries_reach_the_android_resolver(self):
         self.require_loopback_only_libc()
