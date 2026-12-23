@@ -92,18 +92,19 @@ class AppFilesProvider : DocumentsProvider() {
     }
 
     override fun deleteDocument(documentId: String) {
-        val detached = SessionPerformanceLog.withRecorderLock {
+        val (original, detached) = SessionPerformanceLog.withRecorderLock {
             val file = fileFor(documentId)
             if (file.canonicalPath == baseCanonical || holdsPrivate(file)) {
                 throw FileNotFoundException("$documentId holds the app's private files")
             }
             val tombstone = File(file.parentFile, ".${file.name}.delete-${java.util.UUID.randomUUID()}")
             if (!file.renameTo(tombstone)) throw FileNotFoundException("could not detach $documentId")
-            tombstone
+            file to tombstone
         }
         try {
             deleteTree(detached.toPath())
-        } catch (e: IOException) {
+        } catch (e: Exception) {
+            if (!original.exists() && detached.exists()) detached.renameTo(original)
             throw FileNotFoundException("could not delete $documentId: ${e.message}")
         }
     }
