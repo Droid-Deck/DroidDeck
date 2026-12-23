@@ -279,7 +279,7 @@ object SessionPerformanceLog {
             capturedPublishedNames.forEach { base ->
                 directory.listFiles { file ->
                     file.isFile && file.extension == "csv" && file.name.startsWith("$base-")
-                }?.let(::addAll)
+                }?.forEach(::add)
             }
             capturedPendingCsvs.forEach { add(File(directory, it)) }
         }
