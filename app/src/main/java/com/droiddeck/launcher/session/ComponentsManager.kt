@@ -944,17 +944,14 @@ object ComponentsManager {
             val guardedTrial = auto && !rollbackOwned && info.comp == "dxvk" && wcp.name.startsWith("DD-dxvk-")
             val guarded = rollbackOwned || guardedTrial
             state.sub("queued").sub(p.id).put(info.comp, JSONObject()
-                .put("kind", when {
-                    rollbackOwned -> "guardedPackage"
-                    guardedTrial -> "guardedTrial"
-                    else -> "package"
-                })
-                .put("file", if (guarded && !guardedTrial) ".droiddeck-guarded" else wcp.name)
+                .put("kind", if (guardedTrial) "guardedTrial" else "package")
+                .put("file", wcp.name)
                 .put("label", info.version).put("expectedProtonVersion", p.version)
                 .apply {
                     if (guarded) put("targetFile", wcp.name)
                     if (auto) put("auto", true)
                     if (bridgeOwned) put("bridge", true)
+                    if (rollbackOwned) put("rollback", true)
                     if (guardedTrial) {
                         val active = state.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(info.comp)
                         put("trial", true)
@@ -1042,8 +1039,10 @@ object ComponentsManager {
         val selectionGeneration = active.optLong("selectionGeneration", active.optLong("at", -1L) * 1000L)
         if (inUse(context, p)) {
             state.sub("queued").sub(p.id).put(comp, JSONObject()
-                .put("kind", if (targetFile == ComponentUpdates.ORIGINAL) "guardedOriginal" else "guardedPackage")
-                .put("file", ".droiddeck-guarded")
+                .put("kind", if (targetFile == ComponentUpdates.ORIGINAL) "original" else "package")
+                .put("file", targetFile)
+                .put("rollback", true)
+                .put("protonVersion", p.version)
                 .put("targetFile", targetFile)
                 .put("label", if (targetFile == ComponentUpdates.ORIGINAL) "Original ${p.version}" else targetFile.removeSuffix(".wcp"))
                 .put("auto", true)
