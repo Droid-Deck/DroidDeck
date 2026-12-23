@@ -35,6 +35,7 @@ object SessionPerformanceLog {
     private const val MAX_BYTES = 10L * 1024 * 1024
 
     private val lock = Any()
+    private val reservedMutations = mutableSetOf<String>()
     private var generation = 0L
     @Volatile private var executor: ScheduledExecutorService? = null
     @Volatile private var output: File? = null
@@ -94,6 +95,11 @@ object SessionPerformanceLog {
 
     fun start(context: Context, directory: File) {
         synchronized(lock) {
+            val sessionPath = canonicalPath(directory) ?: return
+            if (reservedMutations.any { overlaps(it, sessionPath) }) {
+                Log.w(TAG, "skipping performance log start while its session path is being mutated")
+                return
+            }
             if (!SessionPrefs.performanceBenchmarkLogs(context)) {
                 output?.takeIf { it.isFile }?.let(::discardOptedOut)
                 stopLocked()
@@ -551,12 +557,36 @@ object SessionPerformanceLog {
 
     internal fun <T> withRecorderLock(block: () -> T): T = synchronized(lock) { block() }
 
+    internal fun reserveMutation(directory: File): String? = synchronized(lock) {
+        val root = canonicalPath(directory) ?: return@synchronized null
+        val active = output?.takeIf { it.isFile }?.let(::canonicalPath)
+        if (active != null && active != root && active.startsWith("$root/")) return@synchronized null
+        if (reservedMutations.any { overlaps(it, root) }) return@synchronized null
+        reservedMutations.add(root)
+        root
+    }
+
+    internal fun releaseMutation(path: String) = synchronized(lock) {
+        reservedMutations.remove(path)
+    }
+
     internal fun hasActiveRecordingUnder(directory: File): Boolean = synchronized(lock) {
         val active = output?.takeIf { it.isFile } ?: return@synchronized false
-        val root = runCatching { directory.canonicalFile.toPath().normalize() }.getOrNull() ?: return@synchronized false
-        val recording = runCatching { active.canonicalFile.toPath().normalize() }.getOrNull() ?: return@synchronized false
-        recording != root && recording.startsWith(root)
+        val root = canonicalPath(directory) ?: return@synchronized false
+        val recording = canonicalPath(active) ?: return@synchronized false
+        recording != root && recording.startsWith("$root/")
     }
+
+    internal fun hasReservedMutationUnder(directory: File): Boolean = synchronized(lock) {
+        val path = canonicalPath(directory) ?: return@synchronized true
+        reservedMutations.any { overlaps(it, path) }
+    }
+
+    private fun canonicalPath(file: File): String? =
+        runCatching { file.canonicalFile.toPath().normalize().toString() }.getOrNull()
+
+    private fun overlaps(first: String, second: String): Boolean =
+        first == second || first.startsWith("$second/") || second.startsWith("$first/")
 
     /** Validates a retained candidate without ever mutating the active recording. */
     internal fun validateForSharing(file: File): Boolean? = synchronized(lock) {
