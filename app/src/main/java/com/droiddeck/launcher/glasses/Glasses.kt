@@ -165,6 +165,7 @@ object Glasses {
     @Volatile private var linkGeneration = 0L
     private var linkDevice: UsbDevice? = null
     private var failedSdkDevice: UsbDevice? = null
+    private var sdkLossPending = false
     private var recoveryPoll: Any? = null
     private var lostVrRestoreKey: String? = null
     private var retriedSdkDevice: UsbDevice? = null
@@ -255,8 +256,10 @@ object Glasses {
     fun rescan() = post { refresh() }
 
     fun retryPoseReads() = post {
-        if (!_state.value.poseReadFailed || _state.value.poseRetryPending || currentHostTrial() != null) return@post
-        retriedSdkDevice = null
+        if (!_state.value.poseReadFailed || _state.value.poseRetryPending || sdkLossPending || currentHostTrial() != null) return@post
+        // An open SDK reader that timed out without a pose has spent its retry.
+        val current = link
+        retriedSdkDevice = if (current is VitureDeviceLink && current.hasImu) linkDevice else null
         closeLink()
         refresh(ask = true)
     }
@@ -851,7 +854,7 @@ object Glasses {
         val pausePoll = pause && sdk.trackingEnabled
         if (pausePoll) {
             val paused = sdk.send(VitureProtocol.MSG_IMU, byteArrayOf(0))
-            publish { it.copy(tracking = sdk.trackingEnabled) }
+            publish { it.copy(tracking = sdk.trackingEnabled && !sdkLossPending) }
             if (!paused) {
                 readAfterFailure()
                 vitureError(-10)
@@ -2061,7 +2064,7 @@ object Glasses {
                 else {
                     if (sdk.trackingEnabled) {
                         sdk.send(VitureProtocol.MSG_IMU, byteArrayOf(0))
-                        publish { it.copy(tracking = sdk.trackingEnabled) }
+                        publish { it.copy(tracking = sdk.trackingEnabled && !sdkLossPending) }
                     }
                     retryHostTrackingReadback(sdk, 2, allowHandoff = true)
                 }
@@ -2096,7 +2099,10 @@ object Glasses {
             if (simulating.get() == null) deliver(q, timeNs)
         }
         override fun onLost() = post {
-            if (generation != linkGeneration) return@post
+            if (generation != linkGeneration || sdkLossPending) return@post
+            sdkLossPending = true
+            recoveryPoll = null
+            publish { it.copy(tracking = false, supportsScreen3dof = false) }
             val failed = linkDevice
             fun finishLoss() {
                 lostVrRestoreKey = vrNativeDof?.takeIf { it.temporary && it.generation == generation }?.key
@@ -2354,6 +2360,7 @@ object Glasses {
     }
 
     private fun closeLink() {
+        sdkLossPending = false
         val l = link ?: return
         recoveryPoll = null
         vrDisplayRequest?.takeIf { it.generation == linkGeneration && it.owner == null }?.owner = displayOwnerKey()
@@ -2555,7 +2562,7 @@ object Glasses {
 
     private fun updateImu() {
         val l = link ?: return
-        if (!l.ready) return
+        if (!l.ready || sdkLossPending) return
         if (_state.value.viture?.nativeTrackingKnown == false) return
         val needed = hasPoseConsumer() && l.hasImu
         val pending = deferredHost

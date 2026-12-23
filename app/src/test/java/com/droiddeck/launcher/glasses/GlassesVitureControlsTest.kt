@@ -49,6 +49,8 @@ class GlassesVitureControlsTest {
         field("lostVrRestoreKey").set(null, null)
         fieldsBefore["recoveryPoll"] = field("recoveryPoll").get(null)
         field("recoveryPoll").set(null, null)
+        fieldsBefore["sdkLossPending"] = field("sdkLossPending").get(null)
+        field("sdkLossPending").set(null, false)
         field("usb").set(null, context.getSystemService(android.hardware.usb.UsbManager::class.java))
         field("app").set(null, context)
         field("handler").set(null, handler)
@@ -890,12 +892,40 @@ class GlassesVitureControlsTest {
     @Test fun newerHostChoiceCancelsTheRollbackButStillClosesTheLostLink() {
         loseAnonymousTrial(timeoutFirst = true)
         device.failRestore = false
+        val requests = device.trackingRequests.toList()
         Glasses.setHeadTracking(true)
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        val clock = shadowOf(Looper.getMainLooper())
+        clock.idle()
+        assertFalse(device.closed)
+        assertFalse(state.value.tracking)
+        assertFalse(device.trackingEnabled)
+        assertEquals(requests, device.trackingRequests)
+        clock.idleFor(Duration.ofSeconds(1))
         assertTrue(settings.value.headTracking)
         assertEquals(listOf(0f, 2f), device.controls.map { it.second })
         assertTrue(device.closed)
         assertTrue(state.value.poseReadFailed)
+    }
+
+    @Test fun retryDuringPoseLossCannotInterruptNativeRollbackOrRestartPolling() {
+        loseAnonymousTrial()
+        val clock = shadowOf(Looper.getMainLooper())
+        val requests = device.trackingRequests.toList()
+        state.value = state.value.copy(poseReadFailed = true)
+        Glasses.retryPoseReads()
+        Glasses.setPoseSink(Glasses.PoseSink { _, _, _, _, _ -> })
+        sdkCallbacks().onLost()
+        clock.idle()
+        assertFalse(device.closed)
+        assertFalse(state.value.tracking)
+        assertEquals(requests, device.trackingRequests)
+        device.failRestore = false
+        clock.idleFor(Duration.ofMillis(350))
+        assertEquals(2f, device.nativeDof)
+        assertTrue(device.closed)
+        reconnect(null)
+        assertTrue(device.trackingEnabled)
+        assertTrue(state.value.tracking)
     }
 
     @Test fun anonymousLossRestoresOnTheOnlyIdentifiableLinkBeforeClose() {
@@ -1487,24 +1517,43 @@ class GlassesVitureControlsTest {
         assertNull(state.value.controlError)
     }
 
-    @Test fun aSilentSdkRetryAllowsReplacingTheImuLinkAgainAfterTheDeadline() {
-        reopenForPoseRetry()
-        val clock = shadowOf(Looper.getMainLooper())
-        clock.idleFor(Duration.ofSeconds(11))
-        assertFalse(state.value.poseRetryPending)
-        assertTrue(state.value.poseReadFailed)
+    private fun retryWithUsbPermissionPending() {
         val usb = field("usb").get(null) as android.hardware.usb.UsbManager
         shadowOf(usb).addOrUpdateUsbDevice(glasses("serial-a"), false)
         field("displays").set(null, RuntimeEnvironment.getApplication()
             .getSystemService(android.hardware.display.DisplayManager::class.java))
         state.value = state.value.copy(permission = Glasses.Permission.ASKING)
-        val listener = sdkCallbacks()
         Glasses.retryPoseReads()
-        clock.idle()
-        assertTrue(device.closed)
+        shadowOf(Looper.getMainLooper()).idle()
         assertNull(field("link").get(null))
+    }
+
+    @Test fun aSilentSdkRetryPrefersDirectUsbForTheSamePairAfterTheDeadline() {
+        reopenForPoseRetry()
+        val listener = sdkCallbacks()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(11))
+        assertFalse(state.value.poseRetryPending)
+        assertTrue(state.value.poseReadFailed)
+        retryWithUsbPermissionPending()
+        assertTrue(device.closed)
         firstSdkPose(listener)
         assertTrue(state.value.poseReadFailed)
+        val unexpected = { _: Long -> error("unexpected transport") }
+        val other = vitureUsb(0x1131, "/dev/bus/usb/001/003")
+        val sdk = RecordingDevice()
+        val direct = RecordingDevice()
+        assertSame(sdk, Glasses.openVitureLink(other, true, { sdk }, unexpected, unexpected))
+        assertSame(direct, Glasses.openVitureLink(glasses("serial-a"), true, unexpected, unexpected, { direct }))
+    }
+
+    @Test fun commandOnlyUsbRetryAfterSdkTimeoutOffersTheSdkAgain() {
+        val controls = RecordingDevice(hasImu = false)
+        publishRetry(controls)
+        field("retriedSdkDevice").set(null, glasses("serial-a"))
+        retryWithUsbPermissionPending()
+        assertTrue(controls.closed)
+        val unexpected = { _: Long -> error("unexpected direct transport") }
+        assertSame(device, Glasses.openVitureLink(glasses("serial-a"), true, { device }, unexpected, unexpected))
     }
 
     @Test fun aLatePoseCanStillRecoverTheSameLinkAfterTheRetryDeadline() {

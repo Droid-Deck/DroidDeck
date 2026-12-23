@@ -60,7 +60,8 @@ internal class VitureSdkLink private constructor(
     private var carinaPollingRate = 3
     override val trackingEnabled: Boolean get() = tracking
     override val ready: Boolean get() = running
-    override val hasImu = listener != null
+    @Volatile override var hasImu = listener != null
+        private set
     private val openGlAxes = VitureSdkPose.usesOpenGlAxes(isCarina, family, productId)
     private val worker = listener?.let { target ->
         Thread({ poll(target) }, "viture-sdk-pose").apply { isDaemon = true; start() }
@@ -113,6 +114,7 @@ internal class VitureSdkLink private constructor(
         when (msgId) {
             VitureProtocol.MSG_IMU -> {
                 val wanted = value != 0
+                if (wanted && !hasImu) return false
                 if (wanted == tracking) return true
                 val rc = VitureSdk.nativeTracking(token, wanted)
                 if (rc == 0 || !wanted) tracking = wanted
@@ -179,6 +181,11 @@ internal class VitureSdkLink private constructor(
                 } else VitureSdk.nativePose(token, pose)
             }
             if (errors.shouldClose(timestamp)) {
+                // Keep the control channel alive so the previous native mode can still be restored.
+                synchronized(lock) {
+                    hasImu = false
+                    trackingPoll = null
+                }
                 Log.w("VitureSdkLink", "closing after consecutive pose USB errors; last SDK result: $timestamp")
                 listener.onLost()
                 break

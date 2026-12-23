@@ -73,6 +73,8 @@ DroidDeck retries its legacy transport. Pro 2 with USB product ID `0x1301` uses
 the direct V2 fallback for orientation. If the SDK opens the glasses but repeated
 pose reads fail, Try again retries the SDK once for One, Pro, and Luma to keep
 SDK controls available. If pose reads fail again, DroidDeck tries direct USB.
+If the SDK retry opens but delivers no pose for ten seconds, tap **Try again**
+to switch to direct USB on those models.
 A command-only connection keeps display, brightness and volume controls available
 while the read error stays visible. Try again makes another SDK attempt.
 Pro 2 tries its direct transport on the first retry.
