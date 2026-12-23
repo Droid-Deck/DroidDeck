@@ -452,9 +452,6 @@ prepare_prefix() {
   rm -f "$P/.droiddeck-bionic"
   SETUP_FAILED=
   echo "$VERSION" > "$COMPAT/version" || SETUP_FAILED=1
-  # Proton (DroidDeck-Proton, GE, ...) reads tracked_files when it takes this prefix over; one this tool made has
-  # none. The version above is not a Proton prefix version, so Proton updates the prefix and never treats it as
-  # one from a newer Proton (which would delete its tracked files).
   [ -e "$COMPAT/tracked_files" ] || true > "$COMPAT/tracked_files" || SETUP_FAILED=1
   if [ ! -f "$P/system.reg" ] || [ -e "$COMPAT/.droiddeck-bionic-template" ]; then
     echo "$(date +%H:%M:%S) new prefix from the layer's template"
