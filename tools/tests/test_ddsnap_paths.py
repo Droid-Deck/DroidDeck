@@ -38,9 +38,15 @@ int main(int argc, char **argv) {
   mkdir(full, 0700);
   snprintf(full, sizeof(full), "%s/var/lib", root);
   mkdir(full, 0700);
-  note_outside_dump(host_path("/var/lib/droiddeck-snapshots/slot-1.new"));
+  printf("slot %d\n", note_outside_dump(host_path("/var/lib/droiddeck-snapshots/slot-1.new")));
+  note_outside_dump(host_path("/var/lib/droiddeck-snapshots/manual/save"));
   note_outside_dump(host_path("/root/my save"));
+  note_outside_dump(host_path("/root/two\nlines"));
   if (chdir(root) == 0) note_outside_dump("relative");
+  snprintf(full, sizeof(full), "%s/var/lib/droiddeck-snapshots/.outside", root);
+  chmod(full, 0400);
+  printf("unwritable %d\n", access(full, W_OK) ? note_outside_dump(host_path("/root/later")) : -9);
+  chmod(full, 0600);
   return 0;
 }
 """
@@ -78,10 +84,14 @@ class DdsnapPathsTest(unittest.TestCase):
         self.assertEqual("/usr/lib/libc.so.6", seen["other"])
         self.assertEqual("/files/linuxfs-other/tmp/seen", seen["sibling"])
         self.assertEqual(f"{self.tmp.name}/app/files/linuxfs", seen["bare"])
-        # only the saves outside the app's slots are listed for the session script
+        # only the saves the session script would not find as slots are listed, each ended by a NUL
         root = f"{self.tmp.name}/app/files/linuxfs"
-        listed = Path(root, "var/lib/droiddeck-snapshots/.outside").read_text().splitlines()
-        self.assertEqual([f"{root}/root/my save", f"{root}/relative"], listed)
+        self.assertEqual("0", seen["slot"])
+        listed = Path(root, "var/lib/droiddeck-snapshots/.outside").read_bytes().decode().split("\0")
+        self.assertEqual([f"{root}/var/lib/droiddeck-snapshots/manual/save", f"{root}/root/my save",
+                          f"{root}/root/two\nlines", f"{root}/relative", ""], listed)
+        # a list that cannot be written stops the save (root writes it anyway, so that case is not seen)
+        self.assertIn(seen["unwritable"], ("-1", "-9"))
 
 
 if __name__ == "__main__":

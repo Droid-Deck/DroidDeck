@@ -28,12 +28,15 @@ class DeckyLoaderEnvironmentTest(unittest.TestCase):
         self.proc = self.root / "proc"
         self.proc.mkdir()
 
-    def add_process(self, pid, maps, uid=None):
+    # On a device the hook shows the app's user to the shell as root, while /proc/<pid>/status gives its real id.
+    APP_UID = 10123
+
+    def add_process(self, pid, maps, uid=APP_UID, argv=("x",)):
         """A stand-in /proc entry; maps=None gives one whose map cannot be read, even by root."""
         entry = self.proc / str(pid)
         entry.mkdir()
-        uid = os.getuid() if uid is None else uid
         (entry / "status").write_text("Name:\tx\nUid:\t%d\t%d\t%d\t%d\n" % (uid, uid, uid, uid))
+        (entry / "cmdline").write_bytes(b"".join(a.encode() + b"\0" for a in argv))
         if maps is None:
             # As in /proc, the open itself fails.
             (entry / "maps").symlink_to(entry / "gone")
@@ -48,6 +51,10 @@ class DeckyLoaderEnvironmentTest(unittest.TestCase):
         job = job.replace("/var/lib/droiddeck-snapshots", shlex.quote(str(self.slots)))
         self.assertIn("/proc/[0-9]*", job)
         job = job.replace("/proc/[0-9]*", shlex.quote(str(self.proc)) + "/[0-9]*")
+        self.assertIn("/proc/self/status", job)
+        me = self.root / "self-status"
+        me.write_text("Name:\tbash\nUid:\t%d\t%d\t%d\t%d\n" % ((self.APP_UID,) * 4))
+        job = job.replace("/proc/self/status", shlex.quote(str(me)))
         seen = self.root / "seen.env"
         loader = self.root / "PluginLoader"
         loader.write_text("#!/bin/sh\nenv > %s\nexit 1\n" % shlex.quote(str(seen)))
@@ -111,14 +118,15 @@ class DeckyLoaderEnvironmentTest(unittest.TestCase):
         self.loader_environment()
         self.assertEqual([], sorted(p.name for p in self.tmp.iterdir()))
 
-    def test_cleanup_resumes_after_a_save_moves_its_indexes_into_place(self):
+    def test_a_staged_save_finished_or_abandoned_counts_as_a_slot(self):
         (self.tmp / "_MEIfrozen" / "decky_loader").mkdir(parents=True)
         (self.tmp / "_MEIstale" / "decky_loader").mkdir(parents=True)
         staged = self.slots / "slot-1.new"
         staged.mkdir()
         (staged / "p41.idx").write_bytes(b"\0" * 8 + b"/x/tmp/_MEIfrozen/libpython3.11.so.1.0" + b"\0" * 64)
         self.loader_environment()
-        self.assertEqual(["_MEIfrozen", "_MEIstale"], sorted(p.name for p in self.tmp.iterdir()))
+        self.assertEqual(["_MEIfrozen"], sorted(p.name for p in self.tmp.iterdir()))
+        (self.tmp / "_MEIstale" / "decky_loader").mkdir(parents=True)
         staged.rename(self.slots / "slot-1")
         self.loader_environment()
         self.assertEqual(["_MEIfrozen"], sorted(p.name for p in self.tmp.iterdir()))
@@ -129,7 +137,7 @@ class DeckyLoaderEnvironmentTest(unittest.TestCase):
         save = self.root / "my saves"
         save.mkdir()
         (save / "p41.idx").write_bytes(b"\0" * 8 + b"/x/tmp/_MEIfrozen/libpython3.11.so.1.0" + b"\0" * 64)
-        (self.slots / ".outside").write_text("%s\n%s\n" % (self.root / "deleted", save))
+        (self.slots / ".outside").write_text("%s\0%s\0" % (self.root / "deleted", save))
         self.loader_environment()
         self.assertEqual(["_MEIfrozen"], sorted(p.name for p in self.tmp.iterdir()))
 
@@ -145,13 +153,25 @@ class DeckyLoaderEnvironmentTest(unittest.TestCase):
         self.loader_environment({"PATH": str(bin_dir) + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin")})
         self.assertTrue((self.tmp / "_MEIfrozen/decky_loader").is_dir())
 
-    def test_cleanup_waits_for_the_loader_index_in_an_unfinished_save(self):
+    def test_nothing_is_removed_while_a_dump_runs(self):
         (self.tmp / "_MEIsaving/decky_loader").mkdir(parents=True)
         staged = self.slots / "slot-1.new"
         staged.mkdir()
         (staged / "p40.idx").write_bytes(b"/tmp/other")
+        # as the guest runs it, through its loader
+        dump = self.add_process(41, "", argv=("/lib/ld-linux-aarch64.so.1", "/usr/local/bin/ddsnap", "dump",
+                                              "/var/lib/droiddeck-snapshots/slot-1.new", "--kill", "--session"))
         self.loader_environment()
         self.assertTrue((self.tmp / "_MEIsaving/decky_loader").is_dir())
+        shutil.rmtree(dump)
+        self.loader_environment()
+        self.assertEqual([], sorted(p.name for p in self.tmp.iterdir()))
+
+    def test_a_dump_of_another_user_does_not_stop_the_cleanup(self):
+        (self.tmp / "_MEIstale/decky_loader").mkdir(parents=True)
+        self.add_process(41, "", uid=self.APP_UID + 1, argv=("/usr/local/bin/ddsnap", "dump", "/x"))
+        self.loader_environment()
+        self.assertEqual([], sorted(p.name for p in self.tmp.iterdir()))
 
     def test_only_the_decky_job_sets_live_reload(self):
         text = SESSION.read_text()
