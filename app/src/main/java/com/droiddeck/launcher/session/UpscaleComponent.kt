@@ -15,6 +15,7 @@ import java.io.File
 import java.security.MessageDigest
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 
 /**
  * The in-game upscaler's files on the device (see [GameUpscaler]):
@@ -178,6 +179,11 @@ object UpscaleComponent {
     internal fun stateOf(groups: Set<Group>): MutableStateFlow<State> =
         if (Group.CORE in groups) mutableState else mutableFilterState
 
+    /** The files of [groups] are there. A game's include the filter's, so an earlier failure of the filter's is over. */
+    internal fun filesArrived(groups: Set<Group>) {
+        if (Group.NPU in groups) mutableFilterState.update { if (it is State.Failed) State.Ready else it }
+    }
+
     fun root(context: Context) = File(LinuxRuntime.rootDir(context), GUEST_ROOT.removePrefix("/"))
     fun dataDir(context: Context) = File(root(context), "data")
     fun bridgesDir(context: Context) = File(root(context), "bridges")
@@ -299,6 +305,7 @@ object UpscaleComponent {
     fun ensure(context: Context, groups: Set<Group>, onDone: (Boolean) -> Unit = {}) {
         val app = context.applicationContext
         if (ready(app, groups)) {
+            filesArrived(groups)
             stateOf(groups).value = State.Ready
             onDone(true)
             return
@@ -308,6 +315,7 @@ object UpscaleComponent {
 
     private fun fetch(app: Context, groups: Set<Group>): Boolean = try {
         val files = filesReady(app, groups) || download(app, groups)
+        if (files) filesArrived(groups)
         // Staged DLLs are refreshed when the pack or local copy changed; a download only when none are staged.
         val bridges = files && (Group.CORE !in groups || if (bridgesReady(app)) stageBridges(app) else fetchBridges(app))
         when {

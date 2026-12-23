@@ -54,4 +54,23 @@ class FetchQueueTest {
             assertSame(UpscaleComponent.state, UpscaleComponent.stateOf(UpscaleComponent.groups(engine, npu = true)))
         }
     }
+
+    @Test fun aGamesDownloadEndsTheFiltersEarlierFailure() {
+        val filter = UpscaleComponent.stateOf(setOf(UpscaleComponent.Group.NPU))
+        val before = filter.value
+        try {
+            val failed = UpscaleComponent.State.Failed("no network")
+            filter.value = failed
+            UpscaleComponent.filesArrived(setOf(UpscaleComponent.Group.CORE))
+            assertEquals(failed, filter.value)
+            UpscaleComponent.filesArrived(setOf(UpscaleComponent.Group.CORE, UpscaleComponent.Group.NPU))
+            assertEquals(UpscaleComponent.State.Ready, filter.value)
+            val downloading = UpscaleComponent.State.Downloading(0.5f)
+            filter.value = downloading
+            UpscaleComponent.filesArrived(setOf(UpscaleComponent.Group.CORE, UpscaleComponent.Group.NPU))
+            assertEquals(downloading, filter.value)
+        } finally {
+            filter.value = before
+        }
+    }
 }
