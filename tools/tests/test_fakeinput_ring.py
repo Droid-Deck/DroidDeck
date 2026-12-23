@@ -719,27 +719,29 @@ static long naps() {
     return use.ru_nvcsw;
 }
 int main() {
+    config();
     int fd, extra[2];
     assert(pipe(extra) == 0);
     auto fake = plug(&fd);
     pollfd fds[] = {{fd, POLLIN, 0}, {extra[0], POLLIN, 0}};
 
-    assert(poll(fds, 2, 0) == 0 && fake->wake_fd < 0);
+    assert(poll(fds, 2, 0) == 0 && fake->wake_read < 0);
     long before = naps();
     uint64_t began = monotonic_us();
     assert(poll(fds, 2, 500) == 0);
-    assert(monotonic_us() - began >= 499000 && fake->wake_fd >= 0);
+    assert(monotonic_us() - began >= 499000 && fake->wake_read >= 0);
     assert(naps() - before < 20);
 
-    uint64_t worst = 0;
+    // A timed check would hear of these events about 30 ms late.
+    int prompt = 0;
     for (int i = 0; i < 20; i++) {
         std::thread writer(publish_after, 20);
         assert(poll(fds, 2, -1) == 1 && fds[0].revents == POLLIN && !fds[1].revents);
-        worst = std::max(worst, monotonic_us() - published);
+        prompt += monotonic_us() - published < 10000;
         writer.join();
         fake->read_seq = ring->write_seq;
     }
-    assert(worst < 40000);
+    assert(prompt > 10);
     assert(poll(fds, 2, 60) == 0);
 
     std::thread other([&] { usleep(20000); assert(write(extra[1], "x", 1) == 1); });
@@ -750,33 +752,88 @@ int main() {
 
     // Two threads on one pad both hear of an event.
     std::atomic<int> heard{0};
-    auto wait = [&] { pollfd p = {fd, POLLIN, 0}; if (poll(&p, 1, 2000) == 1 && p.revents == POLLIN) heard++; };
-    std::thread one(wait), two(wait), writer(publish_after, 50);
+    std::atomic<int> waiting{0};
+    auto wait = [&] {
+        pollfd p = {fd, POLLIN, 0};
+        waiting++;
+        const uint64_t from = monotonic_us();
+        if (poll(&p, 1, 2000) == 1 && p.revents == POLLIN && monotonic_us() - from > 20000) heard++;
+    };
+    std::thread one(wait), two(wait);
+    while (waiting < 2) usleep(1000);
+    std::thread writer(publish_after, 50);
     one.join();
     two.join();
     writer.join();
     assert(heard == 2);
     fake->read_seq = ring->write_seq;
 
-    // The waiter thread does not follow a fork.
+    // A thread that ends inside its poll gives the pad back.
+    pthread_t ending;
+    assert(pthread_create(&ending, nullptr, [](void *arg) -> void * {
+        PadWakes wakes;
+        assert(wakes.claim(*static_cast<std::shared_ptr<FakeController> *>(arg)));
+        wakes.held.clear();
+        syscall(SYS_exit, 0);
+        return nullptr;
+    }, &fake) == 0);
+    while (!fake->wake_claimed_by || syscall(SYS_tgkill, getpid(), fake->wake_claimed_by, 0) == 0) usleep(1000);
+    {
+        PadWakes wakes;
+        assert(wakes.claim(fake));
+    }
+
+    // The waiter thread does not follow a fork: the child lets go of the parent's and starts its own.
     pid_t child = fork();
     if (child == 0) {
+        if (fake->wake_read >= 0 || fake->wake_owner || fake.use_count() != 2) _exit(2);
         std::thread late(publish_after, 20);
         pollfd p = {fd, POLLIN, 0};
         int ready = poll(&p, 1, 1000);
         late.join();
-        _exit(ready == 1 ? 0 : 1);
+        if (ready != 1 || fake->wake_owner != getpid()) _exit(1);
+        std::weak_ptr<FakeController> left = fake;
+        fake.reset();
+        close(fd);
+        for (int i = 0; i < 100 && !left.expired(); i++) usleep(10000);
+        _exit(left.expired() ? 0 : 3);
     }
     int status;
     assert(waitpid(child, &status, 0) == child && status == 0);
     fake->read_seq = ring->write_seq;
 
-    // A program that closed the descriptor still gets its events.
+    // A pad that was withdrawn and came back is heard of again.
+    uint64_t generation = fake->generation;
+    fake->generation = generation + 1;
+    assert(poll(fds, 1, 200) == 1 && fds[0].revents == POLLHUP);
+    usleep(120000);
+    fake->generation = generation;
+    prompt = 0;
+    for (int i = 0; i < 9; i++) {
+        std::thread writer(publish_after, 20);
+        assert(poll(fds, 1, 2000) == 1 && fds[0].revents == POLLIN);
+        prompt += monotonic_us() - published < 10000;
+        writer.join();
+        fake->read_seq = ring->write_seq;
+    }
+    assert(prompt > 4);
+
+    // A program that closed the descriptors and reused their numbers keeps its files, and still gets its events.
     assert(poll(fds, 1, 100) == 0);
-    syscall(SYS_close, fake->wake_fd);
+    int file = memfd_create("reused", 0);
+    const int taken[] = {fake->wake_read, fake->wake_write};
+    for (int number : taken) assert(syscall(SYS_dup3, file, number, 0) == number);
     std::thread again(publish_after, 20);
     assert(poll(fds, 1, 2000) == 1 && fds[0].revents == POLLIN);
     again.join();
+    usleep(100000);
+    std::weak_ptr<FakeController> reused = fake;
+    fake.reset();
+    close(fd);
+    for (int i = 0; i < 100 && !reused.expired(); i++) usleep(10000);
+    assert(reused.expired());
+    struct stat st;
+    for (int number : taken) assert(fstat(number, &st) == 0 && S_ISREG(st.st_mode) && st.st_size == 0);
 
     int second;
     auto unplugged = plug(&second);
@@ -789,7 +846,7 @@ int main() {
     auto closing = plug(&third);
     std::weak_ptr<FakeController> left = closing;
     pollfd last = {third, POLLIN, 0};
-    assert(poll(&last, 1, 30) == 0 && closing->wake_fd >= 0);
+    assert(poll(&last, 1, 30) == 0 && closing->wake_read >= 0);
     closing.reset();
     close(third);
     for (int i = 0; i < 100 && !left.expired(); i++) usleep(10000);
