@@ -75,6 +75,49 @@ class NativeCompatibilityTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "No approved"):
             INSTALL(self.steam, "358360", self.pkg, apk_core=True)
 
+    def test_catalog_accepts_unavailable_ports_and_rejects_malformed_ones(self):
+        load = INSTALLER["load_catalog"]
+        catalog = json.loads((SOURCE / "droiddeck-native.json").read_text(encoding="utf8"))
+        gone = [p for g in catalog["listings"] for p in g["ports"] if p["sha256"] is None]
+        self.assertEqual(len(gone), 2)
+        port = dict(repo="a/b", route="APK", sha256="0" * 64, bytes=1)
+        path = self.home / "catalog.json"
+        for bad in ({}, dict(port, sha256=None), dict(port, bytes=None), dict(port, bytes=-1), dict(port, repo=None)):
+            catalog["listings"] = [dict(id="x", game="X", steam=[], ports=[bad])]
+            path.write_text(json.dumps(catalog))
+            with self.assertRaisesRegex(ValueError, "Invalid catalog port"):
+                load(path)
+        catalog["listings"] = [{}]
+        path.write_text(json.dumps(catalog))
+        with self.assertRaisesRegex(ValueError, "Invalid catalog listing"):
+            load(path)
+
+    def test_dispatch_checks_the_profile_it_would_install(self):
+        self.register()
+        (self.game / "SonicMania.exe").write_bytes(b"windows")
+        (self.game / "Data.rsdk").write_bytes(b"fixture")
+        (self.game.parents[1] / "appmanifest_584400.acf").write_text('"buildid" "3617885"')
+        snap = self.tool / "droiddeck-native.json"
+        catalog = json.loads(snap.read_text(encoding="utf8"))
+        for spec in catalog["games"]["584400"].values():
+            if isinstance(spec, dict):
+                spec["sha256"] = {"Data.rsdk": hashlib.sha256(b"fixture").hexdigest()}
+        args = ["waitforexitandrun", str(self.game / "SonicMania.exe")]
+        for target, expected in (("SonicMania.exe", "Local host required"), ("Other.exe", "No native runtime")):
+            catalog["games"]["584400"]["android"]["target"] = target
+            snap.write_text(json.dumps(catalog))
+            with mock.patch.dict(os.environ, DDNATV_ROOT="/guest"):
+                self.assertIn(expected, self.route("584400", *args).stderr)
+            self.assertFalse((self.tool / "apps/584400/current").exists())
+
+    def test_system_graphics_leaves_the_native_engine_alone(self):
+        game_env = runpy.run_path(str(SOURCE / "droiddeck-game-env"))["system_graphics_launch"]
+        env = {"DROIDDECK_POWERVR_RUNTIME": "/missing", "STEAM_COMPAT_DATA_PATH": "/compatdata/10150"}
+        command = [str(self.tool / "native-run"), "waitforexitandrun", str(self.exe)]
+        self.assertEqual(game_env(command, env), (command, env))
+        with self.assertRaisesRegex(ValueError, "missing system Vulkan component"):
+            game_env(["/proton", *command[1:]], env)
+
     def test_nested_apk_checks_dependencies_and_cache(self):
         spec = dict(INSTALLER["GAMES"]["fheroes2"]["android"])
         def pack(files):
@@ -295,9 +338,12 @@ class NativeCompatibilityTest(unittest.TestCase):
         self.profile["sha256"]["prototypeenginef.dll"] = hashlib.sha256(b"sample").hexdigest()
         (release / "profile.json").write_text(json.dumps(self.profile))
         import time
-        state = self.home / ".local/share/droiddeck-native"
+        guest = self.home / "guest"
+        # A per-game HOME moves the game's own state, never the lock the app checks.
+        own = self.home / "own"
+        state = own / ".local/share/droiddeck-native"
         with subprocess.Popen([self.tool / "native-run", "run", self.exe], stdin=subprocess.PIPE,
-                              env=dict(os.environ, HOME=str(self.home), SteamAppId="10150")) as proc:
+                              env=dict(os.environ, HOME=str(own), DDNATV_ROOT=str(guest), SteamAppId="10150")) as proc:
             try:
                 for _ in range(100):
                     if any("ready" in f.read_text() for f in state.glob("10150/*/console.log")):
@@ -305,7 +351,7 @@ class NativeCompatibilityTest(unittest.TestCase):
                     time.sleep(.02)
                 else:
                     self.fail("game did not start")
-                with (state / "snapshot.lock").open("r+") as guard:
+                with (guest / "root/.local/share/droiddeck-native/snapshot.lock").open("r+") as guard:
                     with self.assertRaises(BlockingIOError):
                         fcntl.lockf(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     proc.communicate(b"quit\n", timeout=3)
@@ -365,11 +411,11 @@ class NativeCompatibilityTest(unittest.TestCase):
         runner = runpy.run_path(str(SOURCE / "droiddeck-native-run"))
         wrapper = self.tool.parent / "DroidDeck-Proton-11/droiddeck-proton-wrap"
         args = ["waitforexitandrun", str(self.exe), "--keep", "two words"]
-        runner["resolve_launch"] = lambda original: ("10150", self.pkg, {"direct_vulkan": True}, {})
-        runner["direct_vulkan"] = lambda env, check=False: (_ for _ in ()).throw(
-            ValueError("invalid per-game driver"))
-        runner["proton"] = lambda tools: wrapper
-        with mock.patch("os.execv") as execute:
+        fakes = {"resolve_launch": lambda original: ("10150", self.pkg, {"direct_vulkan": True}, {}),
+                 "direct_vulkan": mock.Mock(side_effect=ValueError("invalid per-game driver")),
+                 "proton": lambda tools: wrapper}
+        with mock.patch.dict(runner["main"].__globals__, fakes), mock.patch("os.execv") as execute, \
+                mock.patch.dict(os.environ, HOME=str(self.home)):
             runner["main"](args)
         execute.assert_called_once_with(wrapper, [str(wrapper), *args])
         self.assertFalse((self.home / ".local/share/droiddeck-native").exists())
@@ -388,6 +434,25 @@ class NativeCompatibilityTest(unittest.TestCase):
         self.assertEqual(staged.read_bytes(), b"native game save")
         prepare(state, {"movie.rcf": source})
         self.assertEqual(staged.read_bytes(), b"native game save")
+
+    def test_prepare_copies_directories_and_keeps_private_changes(self):
+        prepare = runpy.run_path(str(SOURCE / "droiddeck-native-run"))["prepare"]
+        art = self.game / "art"
+        (art / "sub").mkdir()
+        (art / "sub/a.bin").write_bytes(b"steam")
+        state = self.home / "private"
+        (state / "game").mkdir(parents=True)
+        (state / "game/art").symlink_to(art)
+        private = prepare(state, {"art": art})
+        copy = private / "art/sub/a.bin"
+        self.assertFalse((private / "art").is_symlink())
+        copy.write_bytes(b"native")
+        prepare(state, {"art": art})
+        self.assertEqual(copy.read_bytes(), b"native")
+        self.assertEqual((art / "sub/a.bin").read_bytes(), b"steam")
+        (art / "link").symlink_to(self.exe)
+        with self.assertRaisesRegex(ValueError, "linked asset"):
+            prepare(state, {"art": art})
 
     def test_direct_driver_is_scoped_to_selected_icd(self):
         driver = self.home / "driver.so"
@@ -410,7 +475,7 @@ class NativeCompatibilityTest(unittest.TestCase):
     def launch(self, app="10150", exe=None):
         return subprocess.run(
             [self.tool / "native-run", "waitforexitandrun", exe or self.exe],
-            env=dict(os.environ, HOME=str(self.home), SteamAppId=app,
+            env=dict(os.environ, HOME=str(self.home), SteamAppId=app, DDNATV_ROOT=str(self.home / "guest"),
                      STEAM_COMPAT_INSTALL_PATH=str(self.game), SteamAppUser="tester"),
             capture_output=True, text=True, timeout=5)
 

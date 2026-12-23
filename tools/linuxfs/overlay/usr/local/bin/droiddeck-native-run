@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import runpy
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -38,6 +39,35 @@ def game_files(src, profile, app):
     return files
 
 
+def private_copy(item, target):
+    if target.is_symlink():
+        target.unlink()
+    if item.is_dir():
+        if target.exists() and not target.is_dir():
+            raise ValueError(f"Unexpected private game asset: {target.name}")
+        target.mkdir(exist_ok=True)
+        for child in item.iterdir():
+            if child.is_symlink():
+                raise ValueError(f"Incomplete or linked asset: {child.name}")
+            private_copy(child, target / child.name)
+        return
+    if target.exists():
+        if not target.is_file():
+            raise ValueError(f"Unexpected private game asset: {target.name}")
+        return
+    with tempfile.NamedTemporaryFile(dir=target.parent, prefix=target.name + ".", delete=False) as tmp:
+        staged = Path(tmp.name)
+        try:
+            with item.open("rb") as source:
+                shutil.copyfileobj(source, tmp, 1024 * 1024)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+            os.chmod(staged, item.stat().st_mode & 0o777)
+            os.replace(staged, target)
+        finally:
+            staged.unlink(missing_ok=True)
+
+
 def prepare(state, files, folder="game"):
     # Never expose Steam-owned files to a native engine through writable symlinks.
     # The private copy also keeps game saves/settings separate from the Windows install.
@@ -47,25 +77,7 @@ def prepare(state, files, folder="game"):
         if old.is_symlink() and old.name not in files:
             old.unlink()
     for name, item in files.items():
-        target = game / name
-        if target.is_symlink():
-            target.unlink()
-        if target.exists():
-            if not target.is_file():
-                raise ValueError(f"Unexpected private game asset: {target.name}")
-            continue
-        with tempfile.NamedTemporaryFile(dir=game, prefix=target.name + ".", delete=False) as tmp:
-            staged = Path(tmp.name)
-            try:
-                with item.open("rb") as source:
-                    while chunk := source.read(1024 * 1024):
-                        tmp.write(chunk)
-                tmp.flush()
-                os.fsync(tmp.fileno())
-                os.chmod(staged, item.stat().st_mode & 0o777)
-                os.replace(staged, target)
-            finally:
-                staged.unlink(missing_ok=True)
+        private_copy(item, game / name)
     return game
 
 
@@ -343,7 +355,9 @@ def dispatch(args):
         installer = tool / "native-install"
         if app.isdecimal() and args and args[0] in ("run", "waitforexitandrun") and installer.is_file():
             runtime = runpy.run_path(str(installer))
-            spec = runtime["PROFILES"].get(app)
+            # The profile ensure() installs, so a mismatch is found before it is published.
+            android = runtime["APK_CORE"].get(app) if os.getenv("DDNATV_ROOT") else None
+            spec = android or runtime["PROFILES"].get(app)
             if not spec:
                 raise ValueError(f"No native runtime for {app}")
             if (not (tool / "apps" / app / "current").is_symlink() and
@@ -387,7 +401,7 @@ def main(args):
             return
     account = os.environ.get("SteamAppUser") or os.environ.get("SteamUser") or "local"
     key = hashlib.sha256(account.encode()).hexdigest()[:16]
-    state = steam_client_root().parent / "droiddeck-native" / app / key
+    state = Path.home() / ".local/share/droiddeck-native" / app / key
     state.mkdir(parents=True, exist_ok=True)
     lock = os.open(state / "running.lock", os.O_CREAT | os.O_RDWR, 0o600)
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -406,7 +420,10 @@ def main(args):
         os.dup2(out.fileno(), 2)
     print(f"AppID={app} build={profile['build']} runtime={release.name} pid={os.getpid()}", flush=True)
     if profile.get("direct_vulkan"):
-        guard = os.open(Path(os.environ.get("DDNATV_ROOT", "/")) / "root/.local/share/droiddeck-native/snapshot.lock", os.O_CREAT | os.O_RDWR, 0o600)
+        # SessionSnapshots locks this same file, so it cannot follow a per-game HOME.
+        marker = Path(os.environ.get("DDNATV_ROOT") or "/") / "root/.local/share/droiddeck-native/snapshot.lock"
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        guard = os.open(marker, os.O_CREAT | os.O_RDWR, 0o600)
         fcntl.lockf(guard, fcntl.LOCK_SH)
         os.set_inheritable(guard, True)
         direct_vulkan(os.environ)

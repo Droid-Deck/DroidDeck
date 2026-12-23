@@ -38,9 +38,12 @@ def load_catalog(path):
             raise ValueError("Invalid catalog listing")
         for port in listing["ports"]:
             if (not isinstance(port, dict) or not isinstance(port.get("repo"), str)
-                    or not isinstance(port.get("route"), str)
-                    or not isinstance(port.get("sha256"), str)
-                    or not isinstance(port.get("bytes"), int) or port["bytes"] < 0):
+                    or not isinstance(port.get("route"), str)):
+                raise ValueError("Invalid catalog port")
+            # A release that is gone stays listed, with nothing to download.
+            unavailable = port.get("sha256") is None and port.get("bytes") is None
+            if not unavailable and (not isinstance(port.get("sha256"), str)
+                                    or not isinstance(port.get("bytes"), int) or port["bytes"] < 0):
                 raise ValueError("Invalid catalog port")
     for app, game in data["games"].items():
         if (not isinstance(game, dict) or not isinstance(game.get("status"), str)
