@@ -343,6 +343,10 @@ object ComponentUpdater {
             handBack(context, state, found)
             dropRemoved(state, protons)
         }
+        // Reconcile already-installed forced trials before judge advances the shared log cursor.
+        ComponentsManager.pendingForcedDxvkTrials(context).forEach { trial ->
+            recordForcedDxvkTrial(context, trial.proton, trial.previous, trial.target, trial.generation)
+        }
         judge(context, state, protons, notes)
         trialFexLinux(context, state, notes)
         pinFexWindows(context, state)
@@ -835,7 +839,8 @@ object ComponentUpdater {
             val attempt = runCatching {
                 if (onlyAutoOwned) {
                     ComponentsManager.rollbackAutoSelection(context, p.id, comp, bad, targetBack,
-                        ComponentsManager.activeTrialGeneration(context, p.id))
+                        pending.optJSONObject(p.id)?.optLong("generation", -1L) ?: -1L,
+                        p.version, pending.optJSONObject(p.id)?.optLong("selectionGeneration", -1L) ?: -1L)
                 } else {
                     if (targetBack == ComponentUpdates.ORIGINAL) ComponentsManager.restore(context, p.id, comp, ComponentsManager.safeName(p.version))
                     else ComponentsManager.swap(context, p.id, targetBack)
