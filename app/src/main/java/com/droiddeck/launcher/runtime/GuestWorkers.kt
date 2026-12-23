@@ -41,6 +41,10 @@ open class GuestWorker : Service() {
                 Process.killProcess(Process.myPid())
                 return true
             }
+            if (code == PLACED && Binder.getCallingUid() == Process.myUid()) {
+                reply?.writeInt(if (awaitPlacement()) 1 else 0)
+                return true
+            }
             if (code != RUN) return super.onTransact(code, data, reply, flags)
             val argv = data.createStringArray() ?: return false
             val env = data.createStringArray() ?: return false
@@ -196,6 +200,11 @@ open class GuestWorker : Service() {
         const val RUN = IBinder.FIRST_CALL_TRANSACTION
         /** Ends a worker that was given no program: only unbound, Android keeps it as a cached process. */
         const val QUIT = IBinder.FIRST_CALL_TRANSACTION + 1
+        /** Answers 1 when a program run here gets the top app's share of the CPU ([misplaced]). */
+        const val PLACED = IBinder.FIRST_CALL_TRANSACTION + 2
+        // A new worker is usually moved within 90 ms
+        private const val PLACEMENT_MS = 150L
+        private const val PLACEMENT_STEP_MS = 5L
         /** An argument, or a variable's whole value, in an app launch: replaced by the number of its kept binder fd. */
         const val BINDER_FD_TOKEN = "@DDH_WORKER_BINDER_FD@"
         /** "target:fd ...": fds a guest's spawn shell moves into place after the exec. */
@@ -216,6 +225,30 @@ open class GuestWorker : Service() {
         fun isWorkerProcess(context: Context, process: String?): Boolean =
             process != null && process.startsWith(context.packageName + ":g") &&
                 process.substring(context.packageName.length + 2).all { it.isDigit() }
+
+        /**
+         * Whether a thread with this /proc cgroup file is the top app's by its cores but not by its CPU group.
+         * Android moves a new process to the top app's groups while the process, still starting, puts itself in the
+         * foreground CPU group. When its own move comes last it stays there, with all it starts, and the scheduler
+         * keeps the fastest core from it.
+         */
+        internal fun misplaced(cgroup: String): Boolean {
+            val groups = cgroup.lines().map { it.split(':', limit = 3) }.filter { it.size == 3 }
+            fun group(controller: String) = groups.firstOrNull { controller in it[1].split(',') }?.get(2)
+            return group("cpuset") == "/top-app" && (group("cpu") == "/foreground" || group("schedtune") == "/foreground")
+        }
+
+        /** False when this process's main thread, which becomes the program, is still [misplaced] after a moment. */
+        private fun awaitPlacement(): Boolean {
+            val pid = Process.myPid()
+            val end = android.os.SystemClock.elapsedRealtime() + PLACEMENT_MS
+            while (true) {
+                val cgroup = runCatching { File("/proc/self/task/$pid/cgroup").readText() }.getOrNull() ?: return true
+                if (!misplaced(cgroup)) return true
+                if (android.os.SystemClock.elapsedRealtime() >= end) return false
+                Thread.sleep(PLACEMENT_STEP_MS)
+            }
+        }
 
         internal fun writeRunScheduling(data: Parcel, nice: Int, affinity: ByteArray?) {
             data.writeInt(nice)
@@ -532,6 +565,9 @@ object GuestWorkers {
     // Android sets a worker's main thread to THREAD_PRIORITY_TOP_APP_BOOST again each time the app returns to the top
     private const val TOP_APP_BOOST = -10
     private const val PRIORITY_CHECK_MS = 2000L
+    private const val MAX_REPLACED = 3
+    private const val CONNECT_MS = 10_000L
+    private const val REPLACEMENT_CONNECT_MS = 1_000L
     @Volatile private var keeper: Thread? = null
 
     /** The app, once [attach] or [serve] ran in its main process; null before. */
@@ -592,9 +628,7 @@ object GuestWorkers {
                 ": not starting ${argv.firstOrNull()}")
             return -1
         }
-        val slot = takeWarm() ?: bind(app)?.takeIf { fresh ->
-            fresh.connected.await(10, TimeUnit.SECONDS).also { if (!it) release(app, fresh) }
-        } ?: run {
+        val slot = placedWorker(app) ?: run {
             Log.w(TAG, "no worker started for ${argv.firstOrNull()}")
             return -1
         }
@@ -740,6 +774,37 @@ object GuestWorkers {
             return null
         }
         return slot
+    }
+
+    private fun freeWorker(app: Context, waitMs: Long): Slot? = takeWarm() ?: bind(app)?.takeIf { fresh ->
+        fresh.connected.await(waitMs, TimeUnit.MILLISECONDS).also { if (!it) release(app, fresh) }
+    }
+
+    /** A free worker in the top app's CPU group; after [MAX_REPLACED] others, or with none left, as it comes. */
+    private fun placedWorker(app: Context): Slot? {
+        var slot = freeWorker(app, CONNECT_MS) ?: return null
+        repeat(MAX_REPLACED) {
+            if (placed(slot.service)) return slot
+            val other = freeWorker(app, REPLACEMENT_CONNECT_MS) ?: return slot
+            Log.i(TAG, "worker ${slot.index} is not in the top app's CPU group: worker ${other.index} instead")
+            dismiss(app, slot)
+            slot = other
+        }
+        return slot
+    }
+
+    /** Whether [worker] is where a program should start; true when it cannot say. */
+    internal fun placed(worker: IBinder?): Boolean {
+        val data = Parcel.obtain()
+        val reply = Parcel.obtain()
+        return try {
+            worker?.transact(GuestWorker.PLACED, data, reply, 0) != true || reply.dataAvail() < Int.SIZE_BYTES || reply.readInt() != 0
+        } catch (e: android.os.RemoteException) {
+            true
+        } finally {
+            data.recycle()
+            reply.recycle()
+        }
     }
 
     private fun takeWarm(): Slot? = synchronized(slots) {
