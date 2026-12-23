@@ -46,7 +46,7 @@ for v in $(env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p'); do
     DD_SYNC|DD_FSYNC_FIRST|DD_SYNC_FALLBACK|PROTON_NO_ESYNC|PROTON_NO_FSYNC|PROTON_NO_NTSYNC|WINEESYNC|DD_SEMPOOL) ;;
     PROTON_USE_D7VK) ;;
     XODUS_*|RUST_LOG) ;;
-    WINE_OFFSCREEN_CHECK_MS|WINE_CPU_TOPOLOGY|WINE_LARGE_ADDRESS_AWARE|WINESTEAMNOEXEC|TZ|WINE_HOST_TZ) ;;
+    WINE_SLEEP0_THROTTLE|WINE_SLEEP0_THROTTLE_SKIP|WINE_OFFSCREEN_CHECK_MS|WINE_CPU_TOPOLOGY|WINE_LARGE_ADDRESS_AWARE|WINESTEAMNOEXEC|TZ|WINE_HOST_TZ) ;;
     DXVK_LOG_LEVEL|DXVK_HDR|VKD3D_DEBUG|VKD3D_SHADER_DEBUG) ;;
     DXVK_LOG_PATH|VKD3D_LOG_FILE|MESA_LOG_FILE|WINEDEBUG) ;;
     DROIDDECK_GPU_LOAD|DROIDDECK_GPU_LOAD_DIR|DROIDDECK_VRAM_CAP|DROIDDECK_VRAM_CAP_MB|DROIDDECK_DISPLAY_DRIVER) ;;
@@ -142,6 +142,9 @@ export HODLL=libwow64fex.dll WINEDEBUG=${WINEDEBUG:-err+all,fixme-all}
 # The network adapter list (GetAdaptersAddresses) from the layer's getifaddrs code: its default if_nameindex code never
 # answered here, and the Paradox Launcher (Europa Universalis IV) waited on it forever.
 export WINE_NEW_NDIS=${WINE_NEW_NDIS:-1}
+# A game that waits for its next frame by calling Sleep(0) in a loop keeps a core busy. This Wine sleeps 250 us per
+# call only after 50000 such calls in a row, which a 60 fps wait never reaches; here 50 us after 400. 0 turns it off.
+export WINE_SLEEP0_THROTTLE=${WINE_SLEEP0_THROTTLE:-400,50,50,500}
 export XENVIRONMENT=$TOOL/bionic/Xdefaults
 # The adapter's Wayland swapchain gets its buffers back from gamescope later than DroidDeck-Proton's Turnip does;
 # with gamescope's default three images the game waits for one about a fifth of the time at high frame rates.
