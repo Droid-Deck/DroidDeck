@@ -1035,6 +1035,24 @@ class InterruptedPrefixSetup(unittest.TestCase):
         self.assertEqual(['a.dll', 'b.dll'], self.linked())
         self.assertEqual([], list(self.system32.glob('*.dd-new')))
 
+    def test_runtime_copies_survive_an_interrupted_copy_and_are_made_once_per_tool(self):
+        (self.builtins / 'msvcp140.dll').write_text('Wine builtin DLL bionic')
+        (self.builtins / 'msvcp140.dll').chmod(0o444)
+        copied = self.system32 / 'msvcp140.dll'
+        partial = self.system32 / 'msvcp140.dll.dd-new'
+        partial.write_text('Wine')
+        partial.chmod(0o444)
+        self.assertEqual(0, self.prepare())
+        self.assertFalse(partial.exists())
+        self.assertEqual('Wine builtin DLL bionic', copied.read_text())
+        first = copied.stat().st_ino
+        self.assertEqual(0, self.prepare())
+        self.assertEqual(first, copied.stat().st_ino)
+        self.stamp().write_text('older')
+        self.assertEqual(0, self.prepare())
+        self.assertNotEqual(first, copied.stat().st_ino)
+        self.assertTrue(copied.stat().st_mode & 0o200)
+
     def test_shipped_windows_builtins_are_read_only_except_restored_fex(self):
         build = (TOOLS / 'bionic-runtime/build.sh').read_text()
         line = next(l for l in build.splitlines() if l.startswith('find ') and 'chmod a-w' in l)

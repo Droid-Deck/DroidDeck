@@ -278,12 +278,13 @@ link_dir() { # src dst [names]: links every file of src into dst; replaces links
     dropped "${f##*/}" "$REDIST_DLLS" && copy=1
     if [ -L "$t" ]; then
       [ -z "$copy" ] && [ "$(readlink "$t")" = "$f" ] && continue
-      rm -f "$t"
+      [ -n "$copy" ] || rm -f "$t"
     elif [ -e "$t" ]; then
       is_builtin "$t" || continue
-      rm -f "$t"
+      [ -n "$copy" ] || rm -f "$t"
     fi
     if [ -n "$copy" ]; then
+      rm -f "$t.dd-new"
       cp "$f" "$t.dd-new" && chmod u+w "$t.dd-new" && mv -f "$t.dd-new" "$t"
     else
       ln -s "$f" "$t"
