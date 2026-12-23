@@ -761,6 +761,15 @@ static void note_key_owner(struct wl_client *client, uint32_t evdev, int pressed
     free_slot->down[evdev >> 3] |= bit;
 }
 
+static struct wl_client *key_hold_owner(uint32_t evdev) {
+    if (evdev >= sizeof(g_keys_down) * 8) return NULL;
+    uint8_t bit = (uint8_t)(1u << (evdev & 7));
+    for (int i = 0; i < MAX_KEY_CLIENT_HOLDS; i++)
+        if (g_key_client_holds[i].client && (g_key_client_holds[i].down[evdev >> 3] & bit))
+            return g_key_client_holds[i].client;
+    return NULL;
+}
+
 static struct seat_touch g_touches[MAX_PTRS];
 static int g_ntouches;
 
@@ -2735,8 +2744,9 @@ static void desktop_set_zorder(struct wl_client *c, struct wl_resource *r, struc
     uint32_t *copy = count ? malloc(count * sizeof(uint32_t)) : NULL;
     if (count && !copy) return;
     if (count) memcpy(copy, hwnds->data, count * sizeof(uint32_t));
+    int owns_desktop = caller_owns_desktop(c);
     uint32_t *input_copy = NULL;
-    if (count) {
+    if (owns_desktop && count) {
         input_copy = malloc(count * sizeof(uint32_t));
         if (!input_copy) { free(copy); return; }
         memcpy(input_copy, copy, count * sizeof(uint32_t));
@@ -2744,18 +2754,25 @@ static void desktop_set_zorder(struct wl_client *c, struct wl_resource *r, struc
     free(g_zorder);
     g_zorder = copy;
     g_zorder_count = count;
-    free(g_owner_zorder);
-    g_owner_zorder = input_copy;
-    g_owner_zorder_count = count;
-    text_input_begin_state_transition();
+    if (owns_desktop) {
+        free(g_owner_zorder);
+        g_owner_zorder = input_copy;
+        g_owner_zorder_count = count;
+        text_input_begin_state_transition();
+    }
     apply_zorder();
-    /* Wine raises and lowers windows from whichever process owns them; input must follow
-     * the same reported stack as the visual result, not a stale desktop-owner snapshot. */
-    rebuild_input_order();
-    note_key_target();
-    droiddeck_text_input_refocus();
-    note_ime_target();
-    text_input_end_state_transition();
+    /* Only the desktop owner may redirect the text recipient through a global stack report. */
+    if (owns_desktop) {
+        rebuild_input_order();
+        note_key_target();
+        droiddeck_text_input_refocus();
+        note_ime_target();
+        text_input_end_state_transition();
+    } else {
+        note_ime_target();
+        text_input_refresh_live_target();
+        text_input_publish_state();
+    }
     schedule_render();
 }
 static const struct droiddeck_desktop_v1_interface desktop_impl = {
@@ -5234,19 +5251,28 @@ static void key_event_on(struct wl_resource *forced_surface, uint32_t evdev, int
         if (pressed && (g_keys_down[evdev >> 3] & bit)) return;
         if (pressed) g_keys_down[evdev >> 3] |= bit; else g_keys_down[evdev >> 3] &= (uint8_t)~bit;
     }
+    struct wl_client *held_owner = !pressed ? key_hold_owner(evdev) : NULL;
     if (!pressed) note_key_owner(NULL, evdev, 0);
     int mods_changed = update_modifiers(evdev, pressed);
     struct surface *target = NULL;
-    if (forced_surface) target = wl_resource_get_user_data(forced_surface);
-    if (!target) {
-        struct wl_resource *ime = droiddeck_ime_target();
-        if (ime) target = wl_resource_get_user_data(ime);
-    }
-    if (!target && g_key_target && g_key_target->mapped && g_key_target != g_desktop) target = g_key_target;
-    if (!target) target = g_desktop;
-    if (!target) {
-        struct surface *s;
-        wl_list_for_each_reverse(s, &g_input_toplevels, input_link) { target = s; break; }
+    if (!pressed && held_owner && !forced_surface) {
+        /* A release belongs to the client that received the matching press, never the new target. */
+        struct seat_keyboard *owner_kb = keyboard_for(held_owner);
+        if (!owner_kb || !owner_kb->focus) return;
+        target = wl_resource_get_user_data(owner_kb->focus);
+        if (!target) return;
+    } else {
+        if (forced_surface) target = wl_resource_get_user_data(forced_surface);
+        if (!target) {
+            struct wl_resource *ime = droiddeck_ime_target();
+            if (ime) target = wl_resource_get_user_data(ime);
+        }
+        if (!target && g_key_target && g_key_target->mapped && g_key_target != g_desktop) target = g_key_target;
+        if (!target) target = g_desktop;
+        if (!target) {
+            struct surface *s;
+            wl_list_for_each_reverse(s, &g_input_toplevels, input_link) { target = s; break; }
+        }
     }
     if (!target) return;
     struct wl_client *client = wl_resource_get_client(target->resource);
