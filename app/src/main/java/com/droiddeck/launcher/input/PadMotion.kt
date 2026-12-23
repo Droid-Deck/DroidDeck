@@ -177,15 +177,6 @@ class PadMotion(private val context: Context, private val rotation: () -> Int) {
                 turn = rotation()
                 turnAt = event.timestamp
             }
-            val x: Float
-            val y: Float
-            when (turn) {
-                Surface.ROTATION_90 -> { x = -values[1]; y = values[0] }
-                Surface.ROTATION_180 -> { x = -values[0]; y = -values[1] }
-                Surface.ROTATION_270 -> { x = values[1]; y = -values[0] }
-                else -> { x = values[0]; y = values[1] }
-            }
-            val z = values[2]
             val target: ShortArray
             val scale: Float
             when (event.sensor.type) {
@@ -193,16 +184,12 @@ class PadMotion(private val context: Context, private val rotation: () -> Int) {
                 Sensor.TYPE_ACCELEROMETER -> { target = accel; scale = ACCEL_COUNTS_PER_M_S2 }
                 else -> return
             }
-            target[0] = counts(x * scale)
-            target[1] = counts(-z * scale)
-            target[2] = counts(y * scale)
+            deckAxes(values, turn, scale, target)
             publish(sampling = true)
         }
 
         override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
     }
-
-    private fun counts(value: Float): Short = value.roundToInt().coerceIn(-32768, 32767).toShort()
 
     companion object {
         private const val TAG = "PadMotion"
@@ -216,6 +203,22 @@ class PadMotion(private val context: Context, private val rotation: () -> Int) {
         private const val ACCEL_COUNTS_PER_M_S2 = 16384f / SensorManager.GRAVITY_EARTH
         private const val GYRO_COUNTS_PER_RAD_S = (32768f / 2000f) * (180f / Math.PI.toFloat())
         private const val KNOWN_SENSOR_BITS = ImuModes.ACCEL_BIT or ImuModes.GYRO_BIT
+
+        internal fun deckAxes(values: FloatArray, turn: Int, scale: Float, into: ShortArray) {
+            val x: Float
+            val y: Float
+            when (turn) {
+                Surface.ROTATION_90 -> { x = -values[1]; y = values[0] }
+                Surface.ROTATION_180 -> { x = -values[0]; y = -values[1] }
+                Surface.ROTATION_270 -> { x = values[1]; y = -values[0] }
+                else -> { x = values[0]; y = values[1] }
+            }
+            into[0] = counts(x * scale)
+            into[1] = counts(y * scale)
+            into[2] = counts(values[2] * scale)
+        }
+
+        private fun counts(value: Float): Short = value.roundToInt().coerceIn(-32768, 32767).toShort()
 
         // gamescope reports no focused app in Steam's desktop interface, not even while a game runs.
         internal fun isNonGameSteamUi(sessionMode: String, focusedApp: Long?, steamUi: String? = null): Boolean =
