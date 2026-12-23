@@ -1640,7 +1640,14 @@ object SessionPrefs {
         prefs(context).getBoolean("performanceBenchmarkLogs", false)
 
     fun setPerformanceBenchmarkLogs(context: Context, on: Boolean) {
-        prefs(context).edit().putBoolean("performanceBenchmarkLogs", on).apply()
+        if (!on) SessionPerformanceLog.requestDisable()
+        val saved = prefs(context)
+        val old = saved.getBoolean("performanceBenchmarkLogs", false)
+        if (!saved.edit().putBoolean("performanceBenchmarkLogs", on).commit()) {
+            saved.edit().putBoolean("performanceBenchmarkLogs", old).commit()
+            if (old) SessionPerformanceLog.cancelDisableRequest()
+            return
+        }
         if (!on) SessionPerformanceLog.disable(context)
     }
 
