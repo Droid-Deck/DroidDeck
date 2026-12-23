@@ -1031,7 +1031,7 @@ object ComponentsManager {
         val state = loadState(context)
         val active = state.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(comp)
         val queued = state.optJSONObject("queued")?.optJSONObject(p.id)?.optJSONObject(comp)
-        val selectionGeneration = active?.optLong("selectionGeneration", active.optLong("at", -1L) * 1000L) ?: -1L
+        val selectionGeneration = active?.let { it.optLong("selectionGeneration", it.optLong("at", -1L) * 1000L) } ?: -1L
         if (active == null || active.optString("file") != expectedFile || !active.optBoolean("auto") ||
             expectedVersion.isEmpty() || p.version != expectedVersion || active.optString("protonVersion") != expectedVersion ||
             expectedGeneration < 0L || active.optLong("trialGeneration", -1L) != expectedGeneration ||
