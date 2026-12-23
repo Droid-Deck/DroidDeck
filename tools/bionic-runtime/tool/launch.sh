@@ -285,9 +285,9 @@ link_dir() { # src dst [names]: links every file of src into dst; replaces links
     fi
     if [ -n "$copy" ]; then
       rm -f "$t.dd-new"
-      cp "$f" "$t.dd-new" && chmod u+w "$t.dd-new" && mv -f "$t.dd-new" "$t"
+      cp "$f" "$t.dd-new" && chmod u+w "$t.dd-new" && mv -f "$t.dd-new" "$t" || { rm -f "$t.dd-new"; SETUP_FAILED=1; }
     else
-      ln -s "$f" "$t"
+      ln -s "$f" "$t" || SETUP_FAILED=1
     fi
   done
 }
@@ -434,6 +434,7 @@ prepare_prefix() {
   fi
   W=$P/drive_c/windows
   mkdir -p "$W/system32" "$W/syswow64" "$P/dosdevices"
+  SETUP_FAILED=
   echo "$(date +%H:%M:%S) linking builtins"
   link_dir "$F/lib/wine/aarch64-windows" "$W/system32" "$(inf_drops FakeDlls)"
   link_dir "$F/lib/wine/i386-windows" "$W/syswow64" "$(inf_drops FakeDllsWow64)"
@@ -442,10 +443,14 @@ prepare_prefix() {
     link_dir "$F/lib/wine/$c/i386-windows" "$W/syswow64"
   done
   unify_user_profiles "$P"
-  [ -e "$P/dosdevices/c:" ] || ln -s ../drive_c "$P/dosdevices/c:"
-  [ -e "$P/dosdevices/z:" ] || ln -s / "$P/dosdevices/z:"
+  [ -e "$P/dosdevices/c:" ] || ln -s ../drive_c "$P/dosdevices/c:" || SETUP_FAILED=1
+  [ -e "$P/dosdevices/z:" ] || ln -s / "$P/dosdevices/z:" || SETUP_FAILED=1
   wine_ regedit /S "$(winpath "$TOOL/bionic/desktop.reg")"
   wineserver_ -w
+  if [ -n "$SETUP_FAILED" ]; then
+    echo "$(date +%H:%M:%S) prefix setup incomplete; the next launch tries again"
+    return 0
+  fi
   echo "$VERSION" > "$P/.droiddeck-bionic"
   echo "$(date +%H:%M:%S) prefix ready"
 }

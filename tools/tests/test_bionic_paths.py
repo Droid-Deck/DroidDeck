@@ -1053,6 +1053,58 @@ class InterruptedPrefixSetup(unittest.TestCase):
         self.assertNotEqual(first, copied.stat().st_ino)
         self.assertTrue(copied.stat().st_mode & 0o200)
 
+    def fail_command(self, name, partly):
+        real = shutil.which(name)
+        tools = self.root / 'bin'
+        tools.mkdir(exist_ok=True)
+        shim = tools / name
+        shim.write_text(f'#!/bin/sh\ncase "$*" in *"$BROKEN"*) {partly}; exit 1 ;; esac\nexec {real} "$@"\n')
+        shim.chmod(0o755)
+        return f'PATH={tools}:$PATH'
+
+    def test_failed_runtime_copy_keeps_the_old_file_and_is_finished_by_the_next_launch(self):
+        for name in ('msvcp140.dll', 'vcruntime140.dll', 'ucrtbase.dll'):
+            (self.builtins / name).write_text('Wine builtin DLL bionic')
+        steps = {'cp': 'printf half > "$2"', 'chmod': ':', 'mv': ':'}
+        for step, partly in steps.items():
+            with self.subTest(step=step):
+                self.stamp().unlink(missing_ok=True)
+                for name in ('msvcp140.dll', 'vcruntime140.dll', 'ucrtbase.dll'):
+                    (self.system32 / name).unlink(missing_ok=True)
+                linked = self.system32 / 'msvcp140.dll'
+                linked.symlink_to(self.builtins / 'msvcp140.dll')
+                (self.system32 / 'vcruntime140.dll').write_text('Wine builtin DLL proton')
+                (self.system32 / 'ucrtbase.dll').write_text('native')
+                broken = 'BROKEN=.dll.dd-new; export BROKEN; ' + self.fail_command(step, partly)
+                self.assertEqual(0, self.prepare(link=broken))
+                self.assertFalse(self.stamp().exists())
+                self.assertEqual([], list(self.system32.glob('*.dd-new')))
+                self.assertEqual(str(self.builtins / 'msvcp140.dll'), os.readlink(linked))
+                self.assertEqual('Wine builtin DLL proton', (self.system32 / 'vcruntime140.dll').read_text())
+                self.assertEqual('native', (self.system32 / 'ucrtbase.dll').read_text())
+                self.assertEqual(['a.dll', 'b.dll'], self.linked())
+                self.assertEqual(0, self.prepare())
+                self.assertEqual('bionic-2', self.stamp().read_text().strip())
+                self.assertFalse(linked.is_symlink())
+                self.assertEqual('Wine builtin DLL bionic', (self.system32 / 'vcruntime140.dll').read_text())
+                self.assertEqual('native', (self.system32 / 'ucrtbase.dll').read_text())
+
+    def test_failed_link_is_finished_by_the_next_launch(self):
+        for broken in ('a.dll', 'dosdevices/c:', 'dosdevices/z:'):
+            with self.subTest(link=broken):
+                self.stamp().unlink(missing_ok=True)
+                for path in (self.system32 / 'a.dll', self.pfx / 'dosdevices/c:', self.pfx / 'dosdevices/z:'):
+                    path.unlink(missing_ok=True)
+                path_with_shim = f'BROKEN={broken}; export BROKEN; ' + self.fail_command('ln', ':')
+                self.assertEqual(0, self.prepare(link=path_with_shim))
+                self.assertFalse(self.stamp().exists())
+                self.assertTrue((self.system32 / 'b.dll').is_symlink())
+                self.assertEqual(0, self.prepare())
+                self.assertEqual('bionic-2', self.stamp().read_text().strip())
+                self.assertEqual(['a.dll', 'b.dll'], self.linked())
+                self.assertTrue((self.pfx / 'dosdevices/c:').is_symlink())
+                self.assertTrue((self.pfx / 'dosdevices/z:').is_symlink())
+
     def test_shipped_windows_builtins_are_read_only_except_restored_fex(self):
         build = (TOOLS / 'bionic-runtime/build.sh').read_text()
         line = next(l for l in build.splitlines() if l.startswith('find ') and 'chmod a-w' in l)
