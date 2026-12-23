@@ -102,8 +102,9 @@ user picked, which keeps it on Manual. In Auto, DroidDeck checks the
 DroidDeck-Components nightly release when DroidDeck is opened, at most hourly and
 never during a running session, and installs the newest build into DroidDeck-Proton.
 Valve's Proton, GE-Proton, proton-cachyos and any other tool keep their own components;
-builds an earlier Auto had placed in them go back to the original once. A build the user
-picks on a DroidDeck-Proton by hand stays until they restore the original. DXVK and
+builds an earlier Auto had placed in them go back to the original once. Choosing
+Auto replaces a build the user picked on a DroidDeck-Proton by hand with Auto's own, and choosing
+Manual again brings the picked build back. DXVK and
 VKD3D-Proton follow the flavour of each Proton's own files: ARM64EC/ARM64X builds get the
 `arm64ec` package, plain x64 builds the plain one. Where the Proton's own build is ARM64X, an
 `arm64ec` package is used only when every Direct3D and DXGI DLL in it is ARM64X, because native

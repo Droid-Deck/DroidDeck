@@ -152,8 +152,11 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
         val returningToAuto = mode == ComponentUpdates.AUTO && SessionPrefs.componentMode(activity, comp) != ComponentUpdates.AUTO
         SessionPrefs.setComponentMode(activity, comp, mode)
         compModes = compModes + (comp to mode)
-        if (mode != ComponentUpdates.AUTO) return
-        checkAfterChoice(comp, returningToAuto)
+        if (mode == ComponentUpdates.AUTO) return checkAfterChoice(comp, returningToAuto)
+        Thread({
+            runCatching { ComponentUpdater.returnPicks(activity, comp) }.onFailure { Log.w(TAG, "component picks", it) }
+            ui.post { refreshComponents() }
+        }, "component-picks").start()
     }
 
     private fun checkAfterChoice(comp: String, returningToAuto: Boolean) {

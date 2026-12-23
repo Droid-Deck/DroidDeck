@@ -24,6 +24,8 @@ object ComponentUpdater {
     private const val IMPORTED = "imported"
     private const val FEX_LINUX = "fexLinux"
     private const val FEX_WINDOWS = "fex"
+    private const val PICKS = "picks"
+    private const val ORIGINAL_OF = "original "
     private val lock = Any()
     private val io = Any()
 
@@ -430,6 +432,7 @@ object ComponentUpdater {
 
     internal fun dropRemoved(state: JSONObject, protons: List<ComponentsManager.Proton>) {
         val installed = protons.mapTo(HashSet()) { it.id }
+        for (picks in pickLists(state)) for (id in picks.keys().asSequence().toList()) if (id !in installed) picks.remove(id)
         val lines = state.optJSONObject("lines") ?: return
         for (key in lines.keys().asSequence().toList()) {
             val restore = lines.optJSONObject(key)?.optJSONObject("restore") ?: continue
@@ -440,8 +443,79 @@ object ComponentUpdater {
     internal fun rollingBack(ls: JSONObject): Boolean =
         (ls.optJSONObject("restore")?.length() ?: 0) > 0 || ls.optString("pendingNote").isNotEmpty()
 
+    private fun pickLists(state: JSONObject): List<JSONObject> =
+        state.optJSONObject(PICKS)?.let { all -> all.keys().asSequence().mapNotNull(all::optJSONObject).toList() } ?: emptyList()
+
+    private fun original(file: String): Boolean = file.startsWith(ORIGINAL_OF)
+
+    private fun chosenFile(choice: ComponentsManager.Choice?, p: ComponentsManager.Proton): String =
+        choice?.file?.takeIf { it != ORIGINAL_OF + ComponentsManager.safeName(p.version) } ?: ORIGINAL_OF
+
+    private fun takeOver(context: Context, state: JSONObject, comp: String) {
+        if (SessionPrefs.componentMode(context, comp) != ComponentUpdates.AUTO) return
+        val auto = placed(state)
+        val leavingManual = state.optJSONObject(PICKS)?.has(comp) != true
+        val picks = state.obj(PICKS).obj(comp)
+        val active = ComponentsManager.activeChoices(context)
+        val queued = ComponentsManager.queuedChoices(context)
+        val pinned = if (comp == "dxvk") ComponentsManager.pinnedAutoDxvk(context) else null
+        for (p in runCatching { ComponentsManager.protons(context) }.getOrDefault(emptyList())) {
+            val line = lineOf(context, state, p, comp) ?: continue
+            val ls = state.obj("lines").obj(line.key)
+            val applied = ls.obj("applied")
+            val waiting = queued[p.id]?.get(comp)?.takeUnless { it.auto }
+            val installed = active.choiceOf(p, comp)
+            val choice = waiting ?: installed
+            val file = chosenFile(choice, p)
+            if (if (original(file)) leavingManual else ComponentUpdates.manual(choice, applied.optString(p.id), auto, ls.optString("current"))) picks.put(p.id, file)
+            if (waiting != null) ComponentsManager.cancelQueued(context, p.id, comp)
+            if (installed != null && !installed.auto) applied.put(p.id, installed.file)
+            if (pinned != null && ownChoice(installed, p.version, pinned, pinnedBase()))
+                runCatching { ComponentsManager.undoAutoChoice(context, p.id, comp) }.onFailure { Log.w(TAG, "take over ${p.name} $comp", it) }
+        }
+    }
+
+    fun returnPicks(context: Context, comp: String) = synchronized(lock) {
+        if (SessionPrefs.componentMode(context, comp) != ComponentUpdates.MANUAL) return
+        val state = load(context)
+        val picks = state.optJSONObject(PICKS)?.optJSONObject(comp) ?: return
+        val auto = placed(state)
+        val active = ComponentsManager.activeChoices(context)
+        for (p in runCatching { ComponentsManager.protons(context) }.getOrDefault(emptyList())) {
+            val pick = picks.optString(p.id).ifEmpty { null } ?: continue
+            val line = lineOf(context, state, p, comp) ?: continue
+            val ls = state.obj("lines").obj(line.key)
+            val applied = ls.obj("applied")
+            val installed = active.choiceOf(p, comp)
+            val pickedSince = ComponentUpdates.manual(installed, applied.optString(p.id), auto, ls.optString("current"))
+            if (applied.optString(p.id) == pick) applied.remove(p.id)
+            runCatching {
+                when {
+                    pickedSince -> Unit
+                    chosenFile(installed, p) == pick -> ComponentsManager.cancelQueued(context, p.id, comp)
+                    original(pick) -> ComponentsManager.restore(context, p.id, comp, pick.removePrefix(ORIGINAL_OF).ifEmpty { ComponentsManager.safeName(p.version) })
+                    ComponentsManager.isStored(context, pick) -> ComponentsManager.swap(context, p.id, pick)
+                    else -> Log.w(TAG, "$pick is no longer stored; ${p.name} keeps its $comp")
+                }
+            }.onSuccess { picks.remove(p.id) }.onFailure { Log.w(TAG, "return $pick to ${p.name}", it) }
+        }
+        if (picks.length() == 0) state.obj(PICKS).remove(comp)
+        save(context, state)
+    }
+
+    fun carryPicks(context: Context, fromDir: String, toDir: String) = synchronized(lock) {
+        val state = load(context)
+        val from = ComponentsManager.safeName(fromDir)
+        val to = ComponentsManager.safeName(toDir)
+        val moved = pickLists(state).filter { it.has(from) && !it.has(to) }
+        if (moved.isEmpty()) return
+        for (picks in moved) picks.put(to, picks.getString(from).let { if (original(it)) ORIGINAL_OF else it })
+        save(context, state)
+    }
+
     fun retry(context: Context, comp: String) = synchronized(lock) {
         val state = load(context)
+        if (comp != "fex") takeOver(context, state, comp)
         val lines = state.optJSONObject("lines")
         val tracked = ComponentUpdates.LINES.filter { it.comp == comp }.mapNotNull { lines?.optJSONObject(it.key) } +
             listOfNotNull(if (comp == "fex") state.optJSONObject(FEX_LINUX) else null)
@@ -603,7 +677,7 @@ object ComponentUpdater {
 
     private fun prune(context: Context, state: JSONObject) {
         val lines = state.obj("lines")
-        val selected = ComponentsManager.selectedPackages(context)
+        val selected = ComponentsManager.selectedPackages(context) + pickLists(state).flatMap { it.texts().values }
         val keep = lines.keys().asSequence().flatMap { k ->
             val ls = lines.optJSONObject(k) ?: return@flatMap emptySequence()
             ComponentUpdates.keep(ls.optString("current"), ls.optString("previous"), selected).asSequence()

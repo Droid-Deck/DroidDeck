@@ -1512,12 +1512,16 @@ object ComponentsManager {
 
     data class Choice(val file: String, val auto: Boolean, val protonVersion: String)
 
-    fun activeChoices(context: Context): Map<String, Map<String, Choice>> = synchronized(lock) {
-        val active = loadState(context).optJSONObject("active") ?: return emptyMap()
+    fun activeChoices(context: Context): Map<String, Map<String, Choice>> = choices(context, "active")
+
+    fun queuedChoices(context: Context): Map<String, Map<String, Choice>> = choices(context, "queued")
+
+    private fun choices(context: Context, key: String): Map<String, Map<String, Choice>> = synchronized(lock) {
+        val active = loadState(context).optJSONObject(key) ?: return emptyMap()
         active.keys().asSequence().toList().associateWith { pid ->
             val comps = active.optJSONObject(pid) ?: JSONObject()
             comps.keys().asSequence().toList().mapNotNull { c ->
-                comps.optJSONObject(c)?.let { c to Choice(it.optString("file"), it.optBoolean("auto"), it.optString("protonVersion")) }
+                comps.optJSONObject(c)?.let { c to Choice(it.optString("file").ifEmpty { "original ${it.optString("protonVersion")}" }, it.optBoolean("auto"), it.optString("protonVersion")) }
             }.toMap()
         }
     }

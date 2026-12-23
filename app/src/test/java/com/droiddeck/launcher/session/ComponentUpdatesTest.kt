@@ -314,6 +314,152 @@ class ComponentUpdatesTest {
         assertTrue(state.getJSONObject("lines").getJSONObject("dxvk").has("bad"))
     }
 
+    private inner class Vkd3dProtons(vararg val dirs: String) {
+        val context: Context = ApplicationProvider.getApplicationContext()
+        val auto = "DD-vkd3d-proton-3.1+30-nightly.wcp"
+        val older = "DD-vkd3d-proton-3.1+25-nightly.wcp"
+        private val dll = "files/lib/wine/vkd3d-proton/aarch64-windows/d3d12.dll"
+        private val updates = File(context.filesDir, "components/updates.json").apply { parentFile?.mkdirs() }
+
+        init {
+            for (dir in dirs) {
+                fexProton(context, dir, "shipped")
+                File(fexTool(context, dir), dll).apply { parentFile?.mkdirs() }.writeText("original")
+            }
+            store(auto)
+            val flavors = JSONObject()
+            for (p in ComponentsManager.protons(context)) flavors.put("${p.id}|${p.version}", JSONObject().put("vkd3d", false))
+            updates.writeText(JSONObject().put("flavors", flavors).put("lines", JSONObject().put("vkd3d", JSONObject()
+                .put("current", auto).put("previous", ComponentUpdates.ORIGINAL).put("owned", JSONArray().put(auto)))).toString())
+            SessionPrefs.setComponentMode(context, "vkd3d", ComponentUpdates.AUTO)
+            ComponentUpdater.ensure(context, false)
+            for (dir in dirs) assertEquals(auto, installed(dir))
+        }
+
+        private fun store(name: String) = wcp(context, name, mapOf(
+            "profile.json" to JSONObject().put("type", "VKD3D-Linux").put("versionName", name.removeSuffix(".wcp")).toString().toByteArray(),
+            dll to name.toByteArray()))
+
+        fun id(dir: String) = ComponentsManager.protons(context).first { it.dir.name == dir }.id
+
+        fun installed(dir: String = dirs.first()): String = File(fexTool(context, dir), dll).readText()
+
+        fun auto() {
+            SessionPrefs.setComponentMode(context, "vkd3d", ComponentUpdates.AUTO)
+            ComponentUpdater.retry(context, "vkd3d")
+            ComponentUpdater.ensure(context, false)
+        }
+
+        fun manual() {
+            SessionPrefs.setComponentMode(context, "vkd3d", ComponentUpdates.MANUAL)
+            ComponentUpdater.returnPicks(context, "vkd3d")
+            ComponentUpdater.ensure(context, false)
+        }
+
+        fun pick(file: String, dir: String = dirs.first()) {
+            store(file)
+            ComponentsManager.swap(context, id(dir), file)
+        }
+    }
+
+    @Test fun autoUsesItsOwnBuildAndManualBringsThePickedOneBackOnEachProton() {
+        val first = "DroidDeck-Proton-11-12.8"
+        val second = "DroidDeck-Proton-11-12.7"
+        val on = Vkd3dProtons(first, second)
+        on.manual()
+        on.pick(on.older)
+        repeat(2) {
+            on.auto()
+            assertEquals(on.auto, on.installed(first))
+            assertEquals(on.auto, on.installed(second))
+            assertTrue(ComponentsManager.isStored(on.context, on.older))
+            on.manual()
+            assertEquals(on.older, on.installed(first))
+            assertEquals(on.auto, on.installed(second))
+        }
+    }
+
+    @Test fun theOriginalChosenInManualComesBackToo() {
+        val dir = "DroidDeck-Proton-11-12.8"
+        val on = Vkd3dProtons(dir)
+        on.manual()
+        ComponentsManager.restore(on.context, on.id(dir), "vkd3d", ComponentsManager.safeName(ComponentsManager.protons(on.context).single().version))
+        assertEquals("original", on.installed())
+        on.auto()
+        assertEquals(on.auto, on.installed())
+        on.manual()
+        assertEquals("original", on.installed())
+    }
+
+    @Test fun manualKeepsAutosBuildWhenNothingWasPickedOrThePickIsGone() {
+        val on = Vkd3dProtons("DroidDeck-Proton-11-12.8")
+        on.manual()
+        assertEquals(on.auto, on.installed())
+        on.pick(on.older)
+        on.auto()
+        ComponentsManager.deletePackage(on.context, on.older)
+        on.manual()
+        assertEquals(on.auto, on.installed())
+    }
+
+    @Test fun repeatedAndOutOfOrderSwitchesNeverLoseThePick() {
+        val on = Vkd3dProtons("DroidDeck-Proton-11-12.8")
+        on.manual()
+        on.pick(on.older)
+        ComponentUpdater.retry(on.context, "vkd3d")
+        assertEquals(on.older, on.installed())
+        on.auto()
+        ComponentUpdater.retry(on.context, "vkd3d")
+        ComponentUpdater.returnPicks(on.context, "vkd3d")
+        assertEquals(on.auto, on.installed())
+        on.manual()
+        assertEquals(on.older, on.installed())
+    }
+
+    @Test fun switchesWhileTheProtonIsInUseEndUpOnTheLastChoice() {
+        val on = Vkd3dProtons("DroidDeck-Proton-11-12.8")
+        on.manual()
+        on.pick(on.older)
+        SessionState.savingSnapshot = true
+        try {
+            on.auto()
+            assertEquals(on.older, on.installed())
+            on.manual()
+            assertTrue(ComponentsManager.queuedChoices(on.context).values.all { it.isEmpty() })
+            on.auto()
+        } finally {
+            SessionState.savingSnapshot = false
+        }
+        ComponentsManager.applyQueued(on.context)
+        assertEquals(on.auto, on.installed())
+        SessionState.savingSnapshot = true
+        try {
+            on.manual()
+            on.auto()
+        } finally {
+            SessionState.savingSnapshot = false
+        }
+        ComponentsManager.applyQueued(on.context)
+        assertEquals(on.auto, on.installed())
+        on.manual()
+        assertEquals(on.older, on.installed())
+    }
+
+    @Test fun aPickFollowsTheBuildThatReplacesItsProton() {
+        val old = "DroidDeck-Proton-11-12.7"
+        val new = "DroidDeck-Proton-11-12.8"
+        val on = Vkd3dProtons(old, new)
+        on.manual()
+        on.pick(on.older, old)
+        on.pick(on.older, new)
+        on.auto()
+        val updates = File(on.context.filesDir, "components/updates.json")
+        updates.writeText(JSONObject(updates.readText()).apply { getJSONObject("picks").getJSONObject("vkd3d").remove(on.id(new)) }.toString())
+        ComponentUpdater.carryPicks(on.context, old, new)
+        on.manual()
+        assertEquals(on.older, on.installed(new))
+    }
+
     @Test fun choosingAutoAgainLeavesAnUnfinishedRollbackAlone() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val updates = File(context.filesDir, "components/updates.json").apply { parentFile?.mkdirs() }
