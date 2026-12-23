@@ -634,6 +634,15 @@ of the driver's list and adds them only as the HDR entries it already offered. I
 wrote: before, a program that passed a larger array than needed got its own array size back and read entries nobody had
 filled. `tools/gamescope/tests/surface-format-list.cpp` covers both. The Bionic layer build applies this patch as well.
 
+
+## 0157 Cursor scale follows the current output height
+
+`--cursor-scale-height` is derived from the launch output height. When the host output changes
+size during a follow-screen session, Gamescope now scales that threshold by the current output
+height relative to the requested launch height before calculating the cursor size. This preserves
+the configured cursor-scale ratio across output resizes; without a usable reference height, the
+original threshold is retained.
+
 ## 0998 Wayland backend: verified producer acquire fences for forwarded frames
 
 When the app opts in and the parent Wayland registry actually advertises
