@@ -156,18 +156,19 @@ static void check_smaa_tables(void) {
     }
 }
 
+static uint32_t npu_w = 960, npu_h = 540;
 static void VKAPI_CALL npu_copy_in(VkCommandBuffer c, VkImage i, VkImageLayout l, VkBuffer b, uint32_t n,
                                    const VkBufferImageCopy *r) {
     (void)c;
     assert(i == (VkImage)(uintptr_t)10 && l == VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL && b == (VkBuffer)(uintptr_t)90);
-    assert(n == 1 && r->bufferOffset == 0 && r->imageExtent.width == 960 && r->imageExtent.height == 540);
+    assert(n == 1 && r->bufferOffset == 0 && r->imageExtent.width == npu_w && r->imageExtent.height == npu_h);
     npu_step('I');
 }
 static void VKAPI_CALL npu_copy_out(VkCommandBuffer c, VkBuffer b, VkImage i, VkImageLayout l, uint32_t n,
                                     const VkBufferImageCopy *r) {
     (void)c;
     assert(i == g_npu.img && l == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL && b == (VkBuffer)(uintptr_t)90);
-    assert(n == 1 && r->bufferOffset == 4096 * 1024 && r->imageExtent.width == 1920 && r->imageExtent.height == 1080);
+    assert(n == 1 && r->bufferOffset == 4096 * 1024 && r->imageExtent.width == npu_w * 2 && r->imageExtent.height == npu_h * 2);
     npu_step('O');
 }
 static void VKAPI_CALL destroy_npu_image(VkDevice dev, VkImage image, const VkAllocationCallbacks *alloc) {
@@ -179,7 +180,7 @@ static VkImage npu_frame(int out_w, int out_h, int *w, int *h) {
     memset(npu_steps, 0, sizeof(npu_steps));
     npu_asked = 0;
     last_bound_pipeline = VK_NULL_HANDLE;
-    return vkp_effects_run(VK_NULL_HANDLE, (VkImage)(uintptr_t)10, 960, 540, out_w, out_h, w, h);
+    return vkp_effects_run(VK_NULL_HANDLE, (VkImage)(uintptr_t)10, (int)npu_w, (int)npu_h, out_w, out_h, w, h);
 }
 
 static VkResult VKAPI_CALL refuse_shader(VkDevice dev, const VkShaderModuleCreateInfo *info,
@@ -236,6 +237,11 @@ static void check_npu(void) {
     assert(npu_frame(2560, 1440, &w, &h) == g_t[0].img && !strcmp(npu_steps, "ISXO"));
     g_pipe[P_EASU] = VK_NULL_HANDLE;
     assert(npu_frame(1920, 1080, &w, &h) == doubled && !strcmp(npu_steps, "ISXO") && g_ready == 1);
+    npu_w = 2048; npu_h = 1024;
+    g_npu.w = 4096; g_npu.h = 2048;
+    assert(npu_frame(8192, 2048, &w, &h) == doubled && w == 4096 && h == 2048 && g_ready == 1);
+    npu_w = 960; npu_h = 540;
+    g_npu.w = 1920; g_npu.h = 1080;
     g_pipe[P_EASU] = easu;
     g_pipe[P_RCAS] = rcas;
 
