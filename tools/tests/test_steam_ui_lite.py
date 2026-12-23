@@ -186,6 +186,14 @@ class ScriptTest(unittest.TestCase):
         clean = self.node(DOWNLOAD_HARNESS, LIVE["DOWNLOAD_PAUSE_UNDO_JS"], "none", "")
         self.assertEqual((clean["first"], clean["calls"]), ("", []))
 
+    def test_cleanup_does_not_resume_if_removing_the_stale_marker_fails(self):
+        harness = DOWNLOAD_HARNESS.replace(
+            'removeItem: k => { delete store[k]; }',
+            'removeItem: k => { if (scenario === "storage-failure") throw Error("blocked"); delete store[k]; }')
+        r = self.node(harness, LIVE["DOWNLOAD_PAUSE_UNDO_JS"], "storage-failure", "1")
+        self.assertEqual(r["calls"], [])
+        self.assertEqual(r["flag"], "1")
+
     def test_the_lighter_ui_stops_long_animations_only(self):
         r = self.node(LITE_HARNESS, LIVE["UI_LITE_JS"])
         self.assertEqual((r["first"], r["second"]), ("installed", "present"))
