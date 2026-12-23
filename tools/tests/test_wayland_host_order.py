@@ -512,7 +512,7 @@ int main(void)
     g_dispatch_bumps_generation = 1;
     droiddeck_host_text_commit_and_submit("wayland", 7);
     CHECK(on_wake(g_wake[0], 0, NULL) == 0);
-    CHECK(g_n == 1 && g_ev[0].kind == 1 && strcmp(g_ev[0].text, "wayland") == 0);
+    CHECK(g_n == 0);
     CHECK(g_head == NULL && g_tail == NULL);
     g_dispatch_bumps_generation = 0;
 

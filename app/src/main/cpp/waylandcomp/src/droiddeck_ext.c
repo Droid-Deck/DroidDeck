@@ -395,7 +395,8 @@ static int on_wake(int fd, uint32_t mask, void *data) {
             restore_deferred_to_front();
             if (result == DROIDDECK_TEXT_PARTIAL)
                 droiddeck_log("text-input", "fallback may have applied part of the text");
-            if (result != DROIDDECK_TEXT_DELIVERED) discard_queued_submit(g_pending_batch);
+            if (result != DROIDDECK_TEXT_DELIVERED && g_pending_batch != 0)
+                discard_queued_submit(g_pending_batch);
             if (result == DROIDDECK_TEXT_UNRESOLVED) {
                 g_fallback_failed = 1;
             } else {
@@ -537,8 +538,8 @@ static int on_wake(int fd, uint32_t mask, void *data) {
                         pthread_mutex_unlock(&g_mu);
                     }
                 }
-            } else if (m->a) {
-                tap_unheld_key_from(KEY_ENTER, generation, m->target_epoch);
+            } else if (m->a && !tap_unheld_key_from(KEY_ENTER, generation, m->target_epoch)) {
+                droiddeck_log("text-input", "committed text but dropped Enter after the key target changed");
             }
             break;
         }
