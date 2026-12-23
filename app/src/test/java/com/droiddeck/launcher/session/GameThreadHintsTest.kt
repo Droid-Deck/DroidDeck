@@ -31,13 +31,14 @@ class GameThreadHintsTest {
         }
     }
 
-    @Test fun `hints run on the Snapdragon 8 Elite and 8 Gen 2`() {
+    @Test fun `hints run on the Snapdragon 8 Elite, 8 Gen 2 and G3x Gen 2`() {
         assertTrue(GameThreadHints.supported("CQ8725S"))
         assertTrue(GameThreadHints.supported("SM8750"))
         assertTrue(GameThreadHints.supported("QTI SM8750"))
         assertTrue(GameThreadHints.supported("QTI SM8750P"))
         assertTrue(GameThreadHints.supported("SM8550"))
         assertTrue(GameThreadHints.supported("QCS8550"))
+        assertTrue(GameThreadHints.supported("SG8275"))
         assertFalse(GameThreadHints.supported("SM8650"))
         assertFalse(GameThreadHints.supported("SM8850"))
         assertFalse(GameThreadHints.supported(""))
