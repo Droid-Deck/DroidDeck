@@ -495,7 +495,7 @@ class ShaderPrecompManagerTest {
         assertEquals(listOf(listOf(download, recording)), ShaderPrecompManager.replayPasses(listOf(download, recording, desktop)))
     }
 
-    private fun released(stamp: String) = stamp.lines().filter { it != "replay-passes-1" }.joinToString("\n")
+    private fun released(stamp: String) = stamp.lines().filter { it !in setOf("replay-passes-1", "replay-counts-1") }.joinToString("\n")
 
     @Test fun onlyGamesReplayedOnTheWrongDeviceArePreparedAgain() {
         val foz = recordings("906")
@@ -627,5 +627,120 @@ class ShaderPrecompManagerTest {
         assertEquals(0, ShaderPrecompManager.passesResult(listOf(0, 0)))
         assertEquals(partial, ShaderPrecompManager.passesResult(listOf(0, partial)))
         assertEquals(1, ShaderPrecompManager.passesResult(listOf(partial, 1, 0)))
+    }
+
+    @Test fun finalReplayCountsDecideWhetherMostPipelinesWereSkipped() {
+        fun counts(vararg lines: String) = lines.mapNotNull { ShaderPrecompManager.compiled(it) }.fold(ShaderPrecompManager.Compiled()) { sum, next -> sum + next }
+        val refused = counts(
+            "Fossilize INFO:  Progress report:",
+            "Fossilize INFO:    Parsed graphics 4324 / 4324, failed 0, cached 0",
+            "Fossilize INFO:    Compile graphics 3 / 4324, skipped 4321, cached 0",
+            "Fossilize INFO:    Compile compute 17 / 934, skipped 917, cached 0",
+            "Fossilize INFO:    Compile raytracing 0 / 0, skipped 0, cached 0",
+            "Fossilize INFO: Pipelines 5258 / 5258",
+        )
+        assertEquals(ShaderPrecompManager.Compiled(20, 5238), refused)
+        assertTrue(refused.mostlySkipped)
+        assertFalse(counts("Compile graphics 8 / 14, skipped 6, cached 0").mostlySkipped)
+        assertFalse(counts("Compile graphics 0 / 10, skipped 1, cached 9").mostlySkipped)
+        assertFalse(counts("Compile graphics 6665 / 9793, skipped 0, cached 0").mostlySkipped)
+        assertFalse(counts("Pipelines 5 / 10").mostlySkipped)
+    }
+
+    @Test fun gamesWithMostPipelinesSkippedArePreparedAgain() {
+        val foz = recordings("908")
+        val shader = foz.parentFile!!
+        val driver = ShaderPrecompManager.Driver(emptyMap(), "driver")
+        val recording = foz.put("steamapprun_pipeline_cache.aaa.1.foz", listOf(Profile(10, vulkan13)), *(1..10).map { 6 to 100 + it }.toTypedArray())
+        val archives = listOf(recording)
+        val stamp = ShaderPrecompManager.stamp(driver, emptyMap(), shader, archives)
+        val old = stamp.lines().filter { it != "replay-counts-1" }.joinToString("\n")
+        val pipelines = ArrayList<String>()
+        java.io.RandomAccessFile(recording, "r").use { file ->
+            val name = ByteArray(40)
+            val header = ByteArray(16)
+            file.seek(16)
+            while (file.filePointer < file.length()) {
+                file.readFully(name)
+                file.readFully(header)
+                file.seek(file.filePointer + java.nio.ByteBuffer.wrap(header).order(java.nio.ByteOrder.LITTLE_ENDIAN).int)
+                if (String(name, 16, 8) == "00000006") pipelines += String(name)
+            }
+        }
+        assertEquals(10, pipelines.size)
+        val cache = File(shader, "mesa_shader_cache_sf").apply { mkdirs() }
+        fun list(driverId: String, names: List<String>) {
+            val out = java.io.ByteArrayOutputStream()
+            out.write(recording.readBytes().copyOf(16))
+            names.forEach { out.write(it.toByteArray()); out.write(ByteArray(16)) }
+            File(cache, "${ShaderPrecompManager.replayedFile(archives)}.$driverId").writeBytes(out.toByteArray())
+        }
+        fun pending(stored: String) = ShaderPrecompManager.pendingArchives(stored, stamp, shader, archives)
+
+        assertEquals(emptyList<File>(), pending(old))
+        list("aa", pipelines.take(4))
+        assertEquals(archives, pending(old))
+        assertEquals(emptyList<File>(), pending(stamp))
+        list("aa", pipelines.take(5))
+        assertEquals(emptyList<File>(), pending(old))
+        list("aa", pipelines.take(1) + pipelines.map { it.dropLast(4) + "ffff" })
+        assertEquals(archives, pending(old))
+        list("bb", pipelines)
+        assertEquals(emptyList<File>(), pending(old))
+    }
+
+    @Test fun refusedRecordingsAreRetriedAutomaticallyOnlyWhenSomethingChanged() {
+        val foz = recordings("909")
+        val shader = foz.parentFile!!
+        val env = mapOf("MESA_DISK_CACHE_SINGLE_FILE" to "1")
+        val driver = ShaderPrecompManager.Driver(emptyMap(), "driver")
+        fun put(name: String, vararg entries: Pair<Int, Int>) = File(foz, name).also { foz("source-909-$name", *entries).copyTo(it) }
+        val tried = listOf(
+            put("steamapprun_pipeline_cache.abc.1.foz", 5 to 24, 6 to 24, 7 to 10),
+            put("steamapprun_pipeline_cache.abc.2.foz", 5 to 24, 6 to 24),
+        )
+        fun stamp(files: List<File>, on: ShaderPrecompManager.Driver = driver, with: Map<String, String> = env) =
+            ShaderPrecompManager.stamp(on, with, shader, files)
+        val done = stamp(tried)
+        val record = ShaderPrecompManager.refusal(done, ShaderPrecompManager.attempted(done, tried), "replayer", ShaderPrecompManager.Compiled(20, 5238))
+        ShaderPrecompManager.writeStamp(shader, record, ShaderPrecompManager.REFUSED_FILE)
+        assertTrue("skipped=5238/5258" in record.lines())
+        fun game(vararg added: File, on: ShaderPrecompManager.Driver = driver, with: Map<String, String> = env, replayer: String = "replayer"): ShaderPrecompManager.Game {
+            val files = tried + added
+            val now = stamp(files, on, with)
+            val stored = ShaderPrecompManager.readStamp(shader, ShaderPrecompManager.REFUSED_FILE)
+            val pending = ShaderPrecompManager.pendingArchives(ShaderPrecompManager.readStamp(shader), now, shader, files)
+            return ShaderPrecompManager.Game("909", "game", shader, files, with, now, pending, ShaderPrecompManager.refused(stored, now, { replayer }, shader, files))
+        }
+        fun automatic(game: ShaderPrecompManager.Game) = ShaderPrecompManager.toPrepare(listOf(game), auto = true).isNotEmpty()
+        fun manual(game: ShaderPrecompManager.Game) = ShaderPrecompManager.toPrepare(listOf(game), auto = false).isNotEmpty()
+
+        assertFalse(game().prepared)
+        assertFalse(automatic(game()))
+        assertTrue(manual(game()))
+        assertTrue(automatic(game(on = ShaderPrecompManager.Driver(emptyMap(), "other"))))
+        assertTrue(automatic(game(replayer = "newer")))
+        assertTrue(automatic(game(with = env + ("TU_DEBUG" to "sysmem"))))
+        val repeat = put("steamapprun_pipeline_cache.abc.3.foz", 5 to 24, 6 to 24, 7 to 10)
+        assertFalse(automatic(game(repeat)))
+        assertTrue(manual(game(repeat)))
+        val fresh = put("steamapprun_pipeline_cache.abc.4.foz", 5 to 24, 6 to 24, 7 to 10, 7 to 10)
+        assertTrue(automatic(game(repeat, fresh)))
+        val download = put("steam_pipeline_cache.foz", 6 to 24)
+        assertTrue(automatic(game(download)))
+        assertTrue(File(shader, ShaderPrecompManager.REFUSED_FILE).delete())
+        assertTrue(automatic(game()))
+    }
+
+    @Test fun aKilledReplayIsNeverStoredAsARefusal() {
+        val killed = 137
+        val partial = ShaderPrecompManager.PARTIAL_EXIT
+        for (skipped in listOf(false, true)) {
+            assertEquals(ShaderPrecompManager.Outcome.FAILED, ShaderPrecompManager.outcome(killed, "s", "s", skipped))
+            assertEquals(ShaderPrecompManager.Outcome.PARTIAL, ShaderPrecompManager.outcome(partial, "", "s", skipped))
+        }
+        assertEquals(ShaderPrecompManager.Outcome.REFUSED, ShaderPrecompManager.outcome(partial, "s", "s", true))
+        assertEquals(ShaderPrecompManager.Outcome.REFUSED, ShaderPrecompManager.outcome(0, "", "s", true))
+        assertEquals(ShaderPrecompManager.Outcome.PREPARED, ShaderPrecompManager.outcome(0, "", "s", false))
     }
 }
