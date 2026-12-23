@@ -12,19 +12,18 @@ again and constant directions were no longer folded.
 Only clear the written bit. What is left of the cost is one byte store per
 instruction that changes DF.
 ---
- FEXCore/Source/Interface/Core/OpcodeDispatcher.h | 3 ++-
- 1 file changed, 2 insertions(+), 1 deletion(-)
+ FEXCore/Source/Interface/Core/OpcodeDispatcher.h | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
 
 diff --git a/FEXCore/Source/Interface/Core/OpcodeDispatcher.h b/FEXCore/Source/Interface/Core/OpcodeDispatcher.h
 index 6f314a9..ba3ee39 100644
 --- a/FEXCore/Source/Interface/Core/OpcodeDispatcher.h
 +++ b/FEXCore/Source/Interface/Core/OpcodeDispatcher.h
-@@ -1368,7 +1368,8 @@ public:
+@@ -1368,7 +1368,7 @@ public:
      }
  
      RegCache.Written &= ~Mask;
 -    RegCache.Cached &= ~Mask;
-+    // DF only needs the context up to date at instruction boundaries. Its value stays usable until the block ends.
 +    RegCache.Cached &= ~(SRAOnly ? Mask & ~(1ull << DFIndex) : Mask);
      RegCache.Partial &= ~Mask;
    }
