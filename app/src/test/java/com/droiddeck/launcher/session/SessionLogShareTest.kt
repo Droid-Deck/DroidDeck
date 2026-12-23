@@ -60,7 +60,7 @@ class SessionLogShareTest {
         }
     }
 
-    @Test fun clearTokenRemovesRetainedOutputAfterRecorderStops() {
+    @Test fun clearStandaloneRemovesDetachedRetainedOutputWithMatchingFileIdentity() {
         val context = RuntimeEnvironment.getApplication()
         val session = File(SessionFiles.logDirectory(context), "2026-12-23-02-retained-benchmark").apply { mkdirs() }
         val retained = File(session, SessionPerformanceLog.FILE).apply {
