@@ -4,11 +4,29 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from test_quest_xr import collect_device_metrics, summarize_samples, validate_samples
+from test_quest_xr import check_quest_helper, collect_device_metrics, summarize_samples, validate_samples
 import subprocess
 
 
 class QuestXrValidationTest(unittest.TestCase):
+    def test_preflight_requires_the_live_quest_helper_before_launch(self):
+        def result(output):
+            def adb(*command):
+                self.assertEqual(('shell', 'content', 'call', '--uri', 'content://com.droiddeck.launcher.agent',
+                                  '--method', 'quest-preflight'), command)
+                return output
+            return check_quest_helper(adb, 'com.droiddeck.launcher')
+
+        self.assertIsNone(result('Result: Bundle[{json={"ok":true,"questHelper":"READY"}}]'))
+        refusal = result('Result: Bundle[{json={"ok":true,"questHelper":"INCOMPATIBLE_OVERRIDE"}}]')
+        self.assertIn('DROIDDECK_VR_HELPER', refusal)
+        self.assertIn('ordered-v3', refusal)
+        self.assertTrue(result('Result: Bundle[{json={"ok":false,"questHelper":"READY"}}]'))
+        self.assertTrue(result('Result: Bundle[{json={"ok":true,"questHelper":"UNAVAILABLE"}}]'))
+        disabled = result('Result: Bundle[{json={"ok":false,"error":{"code":"AGENT_COMMANDS_DISABLED"}}}]')
+        self.assertIn('Setup > Developer > droiddeckctl', disabled)
+        self.assertTrue(result('Permission denied'))
+
     def samples(self, source='frames'):
         return [{'rendered': count, 'sessionState': 5, 'headFlags': 15, 'source': source,
                  'controllersActive': [False, False], 'guestFrames': count,

@@ -3535,6 +3535,13 @@
     <string name="cardboard_steamvr_start">Запустити</string>
     <string name="cardboard_steamvr_stop">Зупинити</string>
     <string name="cardboard_steamvr_unavailable">Недоступно в цій сесії.</string>
+    <string name="steamvr_restart_and_retry">Перезапустіть Steam і знову запустіть SteamVR.</string>
+    <string name="steamvr_launch_not_ready">SteamVR ще не готовий. Якщо повторна спроба не допоможе, перезапустіть Steam.</string>
+    <string name="steamvr_start_interrupted">Запуск SteamVR перервано. Знову виберіть «Запустити».</string>
+    <string name="steamvr_quest_helper_override">Видаліть DROIDDECK_VR_HELPER або скористайтеся допоміжною програмою з підтримкою ordered-v3, а потім перезапустіть Steam.</string>
+    <string name="steamvr_retry_stop">Можливо, SteamVR досі працює. Спробуйте зупинити його ще раз.</string>
+    <string name="steamvr_cleanup_unconfirmed">Не вдалося підтвердити завершення очищення SteamVR. Перевірте журнал сеансу.</string>
+    <string name="steamvr_stop_after_start">Можливо, SteamVR ще запускається. Якщо він запуститься, виберіть «Зупинити».</string>
     <string name="cardboard_steamvr_failed">SteamVR не відповідає; перевірте журнал сесії.</string>
     <string name="drawer_component_downloads">Завантажити компоненти</string>
     <string name="drawer_component_downloads_hint">Завантаження спільні зі сторінкою «Компоненти». Виберіть вище завантажену версію, щоб використати її під час наступного запуску гри.</string>
@@ -3876,6 +3883,17 @@
     <string name="setup_tab_glasses">Розумні окуляри</string>
     <string name="setup_glasses_scope">Налаштування дисплея та відстеження голови спільні для меню DroidDeck, ігор та сеансів робочого столу.</string>
     <string name="setup_glasses_connect">Підключіть розумні окуляри, щоб змінити їх налаштування дисплея та відстеження. Ваші збережені налаштування зберігаються після відключення.</string>
+    <string name="aura_settings_scope">Налаштування зображення SteamVR і відстеження Joy-Con для цієї гарнітури AURA. Зміни застосовуються й під час роботи SteamVR.</string>
+    <string name="aura_view_zoom">Масштаб зображення SteamVR</string>
+    <string name="aura_view_zoom_hint" formatted="false">Збільшує зображення SteamVR. За масштабу 100 % зберігається звичайне поле зору.</string>
+    <string name="aura_joycon_group">Контролери Joy-Con для AURA</string>
+    <string name="aura_joycon_6dof">Експериментальний режим 6DoF для Joy-Con</string>
+    <string name="aura_joycon_6dof_hint">Положення контролера визначається за рукою, а обертання — за рухом Joy-Con. Коли режим вимкнено, обертання відстежується в 3DoF, а положення оцінюється без камери.</string>
+    <string name="aura_camera_calibration">Калібрування за допомогою камери</string>
+    <string name="aura_camera_calibration_hint">Зразок положення руки допомагає виправити дрейф напрямку Joy-Con. Утримуйте Capture (ліворуч) або Home (праворуч) протягом 0,8 секунди. Тримайте руку нерухомо в полі зору камери ще 0,5 секунди.</string>
+    <string name="aura_camera_calibration_requires_6dof">Потрібен експериментальний режим 6DoF для Joy-Con. Коли 6DoF вимкнено, калібрування за допомогою камери неактивне.</string>
+    <string name="aura_joycon_recenter">Повторно центрувати Joy-Con</string>
+    <string name="aura_joycon_recenter_hint">Будь-коли спрямуйте Joy-Con уперед і утримуйте Capture (ліворуч) або Home (праворуч) протягом 0,8 секунди. Якщо ввімкнено калібрування за допомогою камери, тримайте руку нерухомо в полі зору камери ще 0,5 секунди.</string>
     <string name="glasses_vr">VR</string>
     <string name="glasses_display_mode">Режим відображення</string>
     <string name="glasses_output_2d">Вихід 2D</string>

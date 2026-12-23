@@ -7,28 +7,53 @@ import android.util.Log
 import android.view.Surface
 import android.widget.Toast
 import com.droiddeck.launcher.gpu.SteamVr
+import com.droiddeck.launcher.session.QuestSteamVrLaunch as QuestMailbox
+import com.droiddeck.launcher.session.SessionFiles
 import com.droiddeck.launcher.session.SessionService
 import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.session.xr.XrLayerSource
 import com.droiddeck.launcher.session.xr.XrPanels
 import com.droiddeck.launcher.wayland.CompositorHost
 import com.droiddeck.launcher.wayland.WaylandCompositor
+import java.util.UUID
 
 class QuestXrActivity : NativeActivity(), XrLayerSource {
     private var steamVrStarted = false
+    private val handoffLock = Any()
+    @Volatile private var launchRequestedAtNs = 0L
     @Volatile private var closing = false
     @Volatile private var steamVrStatus = SteamVr.Status.UNAVAILABLE
     private var sessionId: String? = null
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        val requestedAtNs = SteamVr.xrRequestTime(intent)
+        if (closing) {
+            QuestMailbox.receiverChecked(requestedAtNs, ready = false)
+            return
+        }
+        if (requestedAtNs > launchRequestedAtNs) {
+            setIntent(intent)
+            launchRequestedAtNs = requestedAtNs
+        } else if (requestedAtNs < launchRequestedAtNs && QuestMailbox.receiverChecked(requestedAtNs, ready = false)) {
+            Toast.makeText(this, R.string.steamvr_start_interrupted, Toast.LENGTH_LONG).show()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        launchRequestedAtNs = SteamVr.xrRequestTime(intent)
         // NativeActivity opens the library itself, but the layer host's JNI methods resolve only
         // through a System.loadLibrary.
         System.loadLibrary("droiddeckxr")
         sessionId = SessionState.sessionId
-        SessionService.setXrActivityVisible(this, true)
+        closing = !SteamVr.xrAgentReady(this)
+        if (closing) QuestMailbox.receiverChecked(launchRequestedAtNs, ready = false)
+        if (!closing) SessionService.setXrActivityVisible(this, true)
         super.onCreate(savedInstanceState)
+        if (closing) finish()
     }
 
     fun onXrActive(active: Boolean) {
+        if (active && closing) return
         XrPanels.setDrawing(active)
         if (active) {
             check(CompositorHost.isStarted) { "DroidDeck compositor is not running" }
@@ -44,31 +69,59 @@ class QuestXrActivity : NativeActivity(), XrLayerSource {
         if (active) startSteamVr()
     }
 
-    private fun startSteamVr() {
-        if (!steamVrStarted) {
+    private fun startSteamVr(retry: Boolean = false) {
+        if (!steamVrStarted || retry) {
             steamVrStarted = true
+            val owner = UUID.randomUUID().toString()
             Thread({
+                val launch = QuestSteamVrLaunch()
                 try {
-                    val started = synchronized(steamVrLock) {
-                        if (closing || !sessionAlive()) false else {
-                            steamVrOwner = this
-                            SteamVr.run(this, "start")
-                        }
-                    }
-                    if (!started) {
-                        if (!closing) leaveXr("SteamVR start failed", sessionAlive())
+                    val staged = runCatching { SessionFiles.xrGuestReady(this, requireClockReaders = false) }.getOrDefault(false)
+                    if (!staged) {
+                        val offered = QuestMailbox.receiverChecked(launchRequestedAtNs, ready = false, restartable = true)
+                        if (!closing) leaveXr("SteamVR guest scripts were not updated", !offered && sessionAlive())
                         return@Thread
                     }
-                    val watch = QuestSteamVrWatch(SystemClock.elapsedRealtime())
+                    var watch = XrSteamVrWatch(SystemClock.elapsedRealtime())
                     while (!closing) {
                         if (!sessionAlive()) {
                             leaveXr("Steam session ended", false)
                             break
                         }
+                        if (launchRequestedAtNs > launch.attemptedNs) {
+                            val result = launch.publish({ launchRequestedAtNs }) { requestedAtNs ->
+                                synchronized(steamVrLock) {
+                                    val ready = synchronized(handoffLock) {
+                                        !closing && sessionAlive() && QuestMailbox.prepareGuest(requestedAtNs)
+                                    }
+                                    QuestMailbox.dispatchGuest(requestedAtNs, ready) {
+                                        SteamVr.startQuest(this, owner, requestedAtNs)
+                                    }
+                                }
+                            }
+                            if (result == SteamVr.XrStart.LOCK_TIMEOUT) {
+                                QuestMailbox.guestResult(launch.attemptedNs, SteamVr.XrStart.REJECTED)
+                            }
+                            if (!launch.shouldWatch(result)) {
+                                runOnUiThread {
+                                    if (closing || isFinishing || isDestroyed) return@runOnUiThread
+                                    if (sessionAlive() && result.canRetryNewerStart(launch.attemptedNs, launchRequestedAtNs))
+                                        startSteamVr(retry = true)
+                                    else leaveXr("SteamVR start failed", sessionAlive())
+                                }
+                                break
+                            }
+                            if (result != SteamVr.XrStart.STARTED)
+                                Log.w("DroidDeckXR", "Quest repeat Start returned $result; checking the existing runtime")
+                            watch = XrSteamVrWatch(SystemClock.elapsedRealtime())
+                            continue
+                        }
                         val pausedBefore = guestPaused()
                         val status = SteamVr.status(this)
                         val paused = pausedBefore || guestPaused()
-                        if (!paused) steamVrStatus = status
+                        if (!paused && status != SteamVr.Status.UNAVAILABLE) steamVrStatus = status
+                        launch.runningRequest(status, paused)?.let(QuestMailbox::runtimeRunning)
+                        if (launchRequestedAtNs > launch.attemptedNs) continue
                         if (watch.stopped(SystemClock.elapsedRealtime(), status, paused)) {
                             leaveXr("SteamVR stopped or did not finish starting", true)
                             break
@@ -76,11 +129,9 @@ class QuestXrActivity : NativeActivity(), XrLayerSource {
                         Thread.sleep(1000)
                     }
                 } finally {
-                    synchronized(steamVrLock) {
-                        if (steamVrOwner === this) {
-                            if (sessionAlive()) SteamVr.run(this, "stop")
-                            steamVrOwner = null
-                        }
+                    launch.takeUnconfirmed()?.let { QuestMailbox.guestResult(it, SteamVr.XrStart.FAILED) }
+                    if (launch.needsCleanup) synchronized(steamVrLock) {
+                        SteamVr.stopQuest(applicationContext, owner, sessionId)
                     }
                 }
             }, "quest-steamvr-start").start()
@@ -129,7 +180,11 @@ class QuestXrActivity : NativeActivity(), XrLayerSource {
     private external fun nativeSetOrbImage(image: android.graphics.Bitmap)
 
     override fun onDestroy() {
-        closing = true
+        // Do not wait for the guest RPC on the UI thread.
+        synchronized(handoffLock) {
+            closing = true
+            if (!isChangingConfigurations) QuestMailbox.receiverChecked(launchRequestedAtNs, ready = false)
+        }
         XrPanels.detach()
         SessionService.setXrActivityVisible(this, false)
         super.onDestroy()
@@ -142,6 +197,5 @@ class QuestXrActivity : NativeActivity(), XrLayerSource {
 
     companion object {
         private val steamVrLock = Any()
-        private var steamVrOwner: QuestXrActivity? = null
     }
 }

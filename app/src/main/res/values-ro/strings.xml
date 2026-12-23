@@ -3504,6 +3504,13 @@
     <string name="cardboard_steamvr_start">Pornește</string>
     <string name="cardboard_steamvr_stop">Oprește</string>
     <string name="cardboard_steamvr_unavailable">Indisponibil în această sesiune.</string>
+    <string name="steamvr_restart_and_retry">Repornește Steam, apoi lansează din nou SteamVR.</string>
+    <string name="steamvr_launch_not_ready">SteamVR nu este pregătit. Dacă noua încercare eșuează, repornește Steam.</string>
+    <string name="steamvr_start_interrupted">Pornirea SteamVR a fost întreruptă. Selectează din nou „Pornește”.</string>
+    <string name="steamvr_quest_helper_override">Elimină DROIDDECK_VR_HELPER sau folosește un program auxiliar compatibil cu ordered-v3, apoi repornește Steam.</string>
+    <string name="steamvr_retry_stop">Este posibil ca SteamVR să ruleze încă. Încearcă să-l oprești din nou.</string>
+    <string name="steamvr_cleanup_unconfirmed">Nu s-a putut confirma finalizarea curățării după închiderea SteamVR. Verifică jurnalul sesiunii.</string>
+    <string name="steamvr_stop_after_start">Este posibil ca SteamVR să fie încă în curs de pornire. Dacă pornește, selectează Oprește.</string>
     <string name="cardboard_steamvr_failed">SteamVR nu a răspuns; verifică jurnalul sesiunii.</string>
     <string name="drawer_component_downloads">Descarcă componente</string>
     <string name="drawer_component_downloads_hint">Descărcările sunt comune cu pagina Componente. Alege mai sus o versiune descărcată pentru a o folosi la următoarea lansare a jocului.</string>
@@ -3836,6 +3843,17 @@
     <string name="setup_tab_glasses">Ochelari inteligenți</string>
     <string name="setup_glasses_scope">Setările de afișare și urmărire a capului sunt partajate între meniurile, jocurile și sesiunile desktop DroidDeck.</string>
     <string name="setup_glasses_connect">Conectează ochelarii inteligenți pentru a modifica setările de afișare și urmărire. Setările salvate sunt păstrate atunci când te deconectezi.</string>
+    <string name="aura_settings_scope">Setări pentru vizualizarea SteamVR și urmărirea Joy-Con pe această cască AURA. Modificările se aplică și în timp ce rulează SteamVR.</string>
+    <string name="aura_view_zoom">Zoom în SteamVR</string>
+    <string name="aura_view_zoom_hint" formatted="false">Mărește imaginea din SteamVR. La 100% se păstrează câmpul vizual normal.</string>
+    <string name="aura_joycon_group">Controlere Joy-Con pe AURA</string>
+    <string name="aura_joycon_6dof">6DoF experimental pentru Joy-Con</string>
+    <string name="aura_joycon_6dof_hint">Urmărirea mâinii determină poziția controlerului, iar mișcarea Joy-Con controlează rotația. Dacă dezactivezi opțiunea, rotația este urmărită în 3DoF, iar poziția este estimată fără cameră.</string>
+    <string name="aura_camera_calibration">Calibrare cu camera</string>
+    <string name="aura_camera_calibration_hint">Folosește un reper din urmărirea mâinii pentru a corecta deriva direcției Joy-Con. Ține apăsat Capture (stânga) sau Home (dreapta) timp de 0,8 secunde. Ține mâna vizibilă și nemișcată încă 0,5 secunde.</string>
+    <string name="aura_camera_calibration_requires_6dof">Necesită 6DoF experimental pentru Joy-Con. Calibrarea cu camera este inactivă când 6DoF este dezactivat.</string>
+    <string name="aura_joycon_recenter">Recentrează controlerele Joy-Con</string>
+    <string name="aura_joycon_recenter_hint">Poți oricând să îndrepți Joy-Con înainte și să ții apăsat Capture (stânga) sau Home (dreapta) timp de 0,8 secunde. Dacă este activă calibrarea cu camera, ține mâna vizibilă și nemișcată încă 0,5 secunde.</string>
     <string name="glasses_vr">VR</string>
     <string name="glasses_display_mode">Mod de afișare</string>
     <string name="glasses_output_2d">Ieșire 2D</string>

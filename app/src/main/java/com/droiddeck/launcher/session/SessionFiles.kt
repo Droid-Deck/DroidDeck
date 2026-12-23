@@ -146,6 +146,22 @@ object SessionFiles {
     }
 
     private val STAGE_LOCK = Any()
+    private const val XR_DRIVER = "droiddeck/bin/linuxarm64/driver_droiddeck.so"
+    private const val XR_LAYER = "layer/libVkLayer_droiddeck_vr.so"
+
+    internal fun xrGuestReady(context: Context, root: File = LinuxRuntime.rootDir(context),
+        requireClockReaders: Boolean = true): Boolean = synchronized(STAGE_LOCK) {
+            val ledger = StageLedger(File(root, STAGED_LEDGER), apkIdentity(context))
+            for (name in listOf("droiddeck-agent", "droiddeck-steamvr", "droiddeck-steamvr-settings")) {
+                val path = "usr/local/bin/$name"
+                if (!ledger.current(path, File(root, path))) return@synchronized false
+            }
+            // Both readers must use the runtime's suspend-adjusted tracking clock.
+            !requireClockReaders || listOf(XR_DRIVER, XR_LAYER).all {
+                val path = "usr/local/lib/droiddeck-vr/$it"
+                ledger.current(path, File(root, path))
+            }
+        }
     @Volatile private var activeSessionLseEmu: String? = null
 
     fun bundled(context: Context, asset: String): Boolean = runCatching {
@@ -317,11 +333,11 @@ object SessionFiles {
                 "droiddeck/resources/rendermodels/${name}_xr/${name}_xr.json"
         }
         val vr = (listOf(
-            "droiddeck/bin/linuxarm64/driver_droiddeck.so",
+            XR_DRIVER,
             "droiddeck/bin/linuxarm64/xr-display-mode",
             "droiddeck/driver.vrdrivermanifest",
             "droiddeck/resources/settings/default.vrsettings",
-            "layer/libVkLayer_droiddeck_vr.so",
+            XR_LAYER,
             "layer/libdroiddeck_vr_scheduling.so",
             "layer/VK_LAYER_DROIDDECK_vr.json",
         ) + handModels).map { "usr/local/lib/droiddeck-vr/$it" to "usr/local/lib/droiddeck-vr/$it" } +

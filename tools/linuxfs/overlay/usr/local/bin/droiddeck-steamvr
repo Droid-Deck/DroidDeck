@@ -6,6 +6,7 @@ vrdir=${DROIDDECK_VR_DIR:-/usr/local/lib/droiddeck-vr}
 driver=$vrdir/droiddeck
 layer=$vrdir/layer
 logs=$HOME/.local/share/Steam/logs
+backup=$HOME/.local/share/droiddeck/steamvr-quest-settings.json
 state=${XDG_RUNTIME_DIR:-/tmp}/droiddeck-steamvr
 umask 077
 mkdir -p "$state"
@@ -33,12 +34,17 @@ alive() {
     return 1
 }
 running() { alive vrserver; }
+runtime_processes='vrserver|vrcompositor|vrstartup'
+steamvr_processes="$runtime_processes|vrdashboard|vrwebhelper|vrmonitor"
 installed() { [ -x "$steamvr/bin/linuxarm64/vrstartup" ]; }
 quest_settings() {
-    backup=$HOME/.local/share/droiddeck/steamvr-quest-settings.json
     [ "$1" != restore ] || [ -f "$backup" ] || return 0
     python3 "${DROIDDECK_VR_SETTINGS_HELPER:-/usr/local/bin/droiddeck-steamvr-settings}" "$1" \
         "$HOME/.local/share/Steam/config/steamvr.vrsettings" "$backup"
+}
+
+restore_settings() {
+    quest_settings restore && rm -f "$state/restore-owner"
 }
 
 configure_graphics() {
@@ -80,40 +86,141 @@ unregister() {
     esac
 }
 
-idle() {
-    [ ! -f "$state/active" ] && ! running && ! alive vrstartup &&
-        ( flock -n 9 ) 9>"$state/start.lock"
+record_time() {
+    printf '%s\n' "$2" > "$state/$1.tmp" && mv -f "$state/$1.tmp" "$state/$1"
+}
+
+restore_time() {
+    if [ -n "$2" ]; then record_time "$1" "$2"; else rm -f "$state/$1"; fi
+}
+
+record_latest() {
+    if [ -f "$state/$1" ]; then
+        previous=$(cat "$state/$1") || return 1
+        if [ "$previous" -ge "$2" ]; then return 0; fi
+    fi
+    record_time "$1" "$2"
+}
+
+claim_display() {
+    printf '%s' "$1" > "$state/active.tmp" && mv -f "$state/active.tmp" "$state/active"
+}
+
+claim_quest_display() {
+    # FileChannel.tryLock on Android uses POSIX record locks, not flock.
+    python3 -I - "$state" "$started" "$owner" <<'CLAIM'
+import fcntl
+import os
+from pathlib import Path
+import sys
+
+state = Path(sys.argv[1])
+with (state / "xr-claim.lock").open("a") as lock:
+    fcntl.lockf(lock, fcntl.LOCK_EX)
+    try:
+        latest = int((state / "xr-request-ns").read_text())
+    except FileNotFoundError:
+        latest = 0
+    if int(sys.argv[2]) < latest:
+        sys.exit(75)
+    staged = state / "active.tmp"
+    staged.write_text(sys.argv[3])
+    os.replace(staged, state / "active")
+CLAIM
+}
+
+retire_display() {
+    # Only active enables the Vulkan display stand-in. A restore retry needs the owner alone.
+    rm -f "$state/preparing" || return 1
+    if [ -s "$state/active" ]; then
+        mv -f "$state/active" "$state/restore-owner"
+    else
+        rm -f "$state/active"
+    fi
+}
+
+restore_idle_settings() {
+    if alive "$steamvr_processes"; then return 75; fi
+    retire_display && restore_settings
+}
+
+recent_display() {
+    [ -f "$state/active" ] && [ -z "$(find "$state/active" -mmin +2 2>/dev/null)" ]
+}
+
+unregister_if_idle() (
+    flock -n 9 || exit 0
+    if alive 'vrserver|vrstartup'; then exit 0; fi
+    if [ -f "$state/active" ]; then
+        if recent_display; then exit 0; fi
+        if ! alive "$runtime_processes"; then retire_display || exit 1; fi
+    fi
+    unregister
+) 9>"$state/start.lock"
+
+clear_idle_ipc() {
+    # A SteamVR process killed while holding the IPC mutex in this file leaves it locked, and the next vrserver
+    # gives up on it ("failed to acquire SysMgrMutex"), so the headset shows an empty void.
+    alive "$steamvr_processes" || rm -f /dev/shm/u*-ValveIPCSharedObj-SteamVR
 }
 
 stop() {
-    rm -f "$state/active"
     for n in vrcompositor vrserver vrmonitor vrdashboard vrstartup vrwebhelper; do
         for p in $(pgrep -x "$n"); do kill "$p" 2>/dev/null; done
     done
     for p in $(pgrep -f "$steamvr/bin/linuxarm64/vrcompositor-launcher"); do kill "$p" 2>/dev/null; done
     attempts=0
-    while alive 'vrserver|vrcompositor'; do
+    while alive "$steamvr_processes"; do
         attempts=$((attempts + 1))
         if [ "$attempts" = 10 ]; then
-            for p in $(pgrep -x 'vrserver|vrcompositor'); do kill -KILL "$p" 2>/dev/null; done
+            for p in $(pgrep -x "$steamvr_processes"); do kill -KILL "$p" 2>/dev/null; done
         fi
-        [ "$attempts" -lt 20 ] || { echo 'SteamVR did not stop; preferences remain backed up' >&2; return 1; }
+        if [ "$attempts" -ge 20 ]; then
+            echo 'SteamVR did not stop completely' >&2
+            if { [ "$1" = stop-android-xr ] || [ "$1" = stop-quest ]; } && alive "$runtime_processes"; then
+                # vrstartup can hand off to vrserver during shutdown. Keep the owner for either process.
+                if ! alive 'vrserver|vrcompositor'; then
+                    steam_ui_priority 0 || :
+                    quest_settings restore
+                fi
+                return 1
+            fi
+            if alive 'vrserver|vrcompositor'; then return 1; fi
+            break
+        fi
         sleep 0.1
     done
-    # A SteamVR process killed while holding the IPC mutex in this file leaves it locked, and the next vrserver
-    # gives up on it ("failed to acquire SysMgrMutex"), so the headset shows an empty void.
-    alive 'vrserver|vrcompositor|vrstartup|vrdashboard|vrwebhelper' || rm -f /dev/shm/u*-ValveIPCSharedObj-SteamVR
+    clear_idle_ipc
     unregister
-    quest_settings restore
     steam_ui_priority 0 || :
+    retire_display || return 1
+    if [ "$attempts" -ge 20 ] && { [ "$1" != start ] || alive "$runtime_processes"; }; then
+        quest_settings restore
+        return 1
+    fi
+    restore_settings || [ "$1" = start ]
+}
+
+boot_time() {
+    python3 -I -c 'import time; print(time.clock_gettime_ns(time.CLOCK_BOOTTIME))'
 }
 
 case "${1:-status}" in
+lifecycle)
+    echo ordered-v3
+    ;;
 launch)
+    requested=$(boot_time) || exit 1
     exec 8>"$state/launch.lock"
-    flock -n 8 || exit 0
+    flock -w 20 8 || exit 75
     if [ -f "$state/quest-immersive" ]; then
-        : > "$state/xr-request"
+        # Android atomically moves a pending request to xr-request-ns when claiming it.
+        for path in "$state/xr-request" "$state/xr-request-ns"; do
+            [ -f "$path" ] || continue
+            previous=$(cat "$path" 2>/dev/null) || { [ ! -e "$path" ] && continue; exit 1; }
+            [ "$requested" -gt "$previous" ] || exit 0
+        done
+        record_time xr-request "$requested" || exit 1
         echo "asked DroidDeck to install SteamVR if needed and open the Quest's immersive view"
         exit 0
     fi
@@ -121,13 +228,12 @@ launch)
         "$0" install || exit $?
         while [ -f "$state/installing" ]; do sleep 1; done
     fi
-    "$0" start
+    "$0" start --wait "$requested"
     ;;
 status)
     i=0; installed && i=1
     r=0; running && r=1
-    if [ "$r" = 0 ] && [ -n "$(find "$state/active" -mmin +2 2>/dev/null)" ]; then rm -f "$state/active"; fi
-    if idle; then unregister; fi
+    if [ "$r" = 0 ]; then unregister_if_idle; fi
     n=0; [ -f "$state/installing" ] && n=1
     d=0; [ -f "$driver/bin/linuxarm64/driver_droiddeck.so" ] && [ -f "$layer/libVkLayer_droiddeck_vr.so" ] && d=1
     echo "installed=$i running=$r installing=$n driver=$d downloaded=$(bytes "$pkg") size=$PKG_SIZE"
@@ -163,27 +269,223 @@ install)
     rm -rf "$steamvr" && mv "$tmp/opt/steamvr" "$steamvr" && rm -rf "$tmp" "$pkg" || { note "could not move SteamVR into $steamvr"; exit 1; }
     note "SteamVR installed in $steamvr"
     ;;
-stop)
-    stop || exit 1
+restore-settings)
+    exec 9>"$state/start.lock"
+    flock -n 9 || exit 75
+    restore_idle_settings || exit $?
+    ;;
+stop|stop-quest|stop-android-xr|stop-before|stop-if-started)
+    exec 9>"$state/start.lock"
+    if [ "$1" = stop-before ]; then
+        flock -w 20 -E 76 9 || exit $?
+    else
+        flock -w 20 9 || exit 1
+    fi
+    if [ "$1" = stop-before ] || [ "$1" = stop-if-started ]; then
+        case "${2:-}" in ''|*[!0-9]*) exit 2 ;; esac
+        started=0
+        if [ -f "$state/started-ns" ]; then started=$(cat "$state/started-ns") || exit 1; fi
+        if [ "$1" = stop-if-started ]; then
+            [ "$started" = "$2" ] && [ ! -s "$state/active" ] || exit 0
+        else
+            record_latest stopped-ns "$2" || exit 1
+            if [ "$started" -gt "$2" ]; then
+                # A newer launch can die after applying Quest preferences but before starting vrstartup.
+                [ -f "$backup" ] || exit 0
+                if alive "$runtime_processes"; then exit 0; fi
+                # vrstartup can disappear before vrserver is visible. Preserve a recent handoff.
+                if [ ! -f "$state/preparing" ] && recent_display; then exit 1; fi
+                restore_idle_settings || exit 1
+                exit 0
+            fi
+        fi
+    fi
+    if [ "$1" = stop-android-xr ] || [ "$1" = stop-quest ]; then
+        [ -n "${2:-}" ] || exit 0
+        if [ "$1" = stop-android-xr ]; then
+            # Independent guest workers can reach Stop before an already accepted Start.
+            printf '\n%s\n' "$2" >> "$state/android-xr-cancelled" || exit 1
+        fi
+        if [ "$(cat "$state/active" 2>/dev/null)" != "$2" ]; then
+            [ "$(cat "$state/restore-owner" 2>/dev/null)" = "$2" ] || exit 0
+            if [ -f "$state/active" ] || alive "$runtime_processes"; then exit 75; fi
+            if ! alive "$steamvr_processes"; then restore_settings; exit $?; fi
+        fi
+    fi
+    stop "$1" || exit 1
     ;;
 unregister)
-    if idle; then unregister; fi
+    unregister_if_idle
     ;;
-start)
+start|start-quest|start-android-xr)
+    # Preserve the request time across installation, the immersive handoff and lock contention.
+    owner=
+    if [ "$1" != start ]; then
+        owner=${2:-}
+        [ -n "$owner" ] || exit 2
+        started=${3:-}
+    elif [ "${2:-}" = --wait ]; then
+        started=${3:-}
+    else
+        started=${2:-}
+    fi
+    case "$started" in
+        '') started=$(boot_time) || exit 1 ;;
+        *[!0-9]*) exit 2 ;;
+    esac
+    # Legacy Stop holds menu.lock through delegation because the override may need start.lock itself.
+    exec 6>"$state/menu.lock"
+    if [ "$1" = start ]; then
+        flock -s -w 5 6 || exit 75
+    else
+        flock -s -w 5 -E 76 6 || exit $?
+    fi
     exec 9>"$state/start.lock"
-    flock -n 9 || { echo "SteamVR start already in progress"; exit 0; }
+    if [ "$1" = start-android-xr ] || [ "$1" = start-quest ]; then
+        flock -w 20 -E 76 9 || exit $?
+        if [ "$1" = start-android-xr ] && [ -e "$state/android-xr-cancelled" ]; then
+            grep -Fxq -- "$owner" "$state/android-xr-cancelled" && exit 75
+            [ "$?" -eq 1 ] || exit 1
+        fi
+        # An existing server can still have the previous APK's clock readers mapped.
+        if [ "$1" = start-android-xr ] && alive "$steamvr_processes"; then exit 75; fi
+    elif [ "${2:-}" = --wait ]; then
+        flock -w 20 9 || { echo "SteamVR remained busy" >&2; exit 75; }
+    else
+        flock -n 9 || { echo "SteamVR is busy; retry the launch" >&2; exit 75; }
+    fi
     installed || { echo "SteamVR is not installed (droiddeck-steamvr install)"; exit 1; }
     [ -f "$driver/bin/linuxarm64/driver_droiddeck.so" ] || { echo "the Cardboard driver is missing from $driver"; exit 1; }
-    if [ -f "$state/active" ] && { running || alive vrstartup; }; then
-        echo "DroidDeck SteamVR is already running"
-        exit 0
-    fi
-    stop || exit 1
-    sleep 1
-    mkdir -p "$HOME/.config/openvr" "$HOME/.config/openxr/1" "$logs" "$HOME/.local/share/Steam/config"
     if [ -S "/run/droiddeck/droiddeck-xr-frames" ] && [ -z "${DROIDDECK_VR_PRESENT:-}" ]; then
         export DROIDDECK_VR_PRESENT=questwsi
     fi
+    if [ -f "$state/stopped-ns" ]; then
+        stopped=$(cat "$state/stopped-ns") || exit 1
+        [ "$started" -gt "$stopped" ] || exit 75
+    fi
+    if [ "$1" = start-android-xr ] && [ -f "$state/started-ns" ]; then
+        previous=$(cat "$state/started-ns") || exit 1
+        [ "$started" -ge "$previous" ] || exit 75
+    fi
+    if [ "$1" = start-quest ]; then
+        claimed=${4:-}
+        case "$claimed" in ''|*[!0-9]*) exit 2 ;; esac
+        [ "$claimed" -ge "$started" ] || exit 2
+        # Android can claim another Library request while this process waits for start.lock.
+        if [ -f "$state/xr-request-ns" ]; then
+            latest_claim=$(cat "$state/xr-request-ns") || exit 1
+            [ "$started" -ge "$latest_claim" ] || exit 75
+        fi
+        prior_quest=
+        if [ -f "$state/quest-request-ns" ]; then
+            prior_quest=$(cat "$state/quest-request-ns") || exit 1
+            case "$prior_quest" in ''|*[!0-9]*) exit 75 ;; esac
+            if [ "$started" -lt "$prior_quest" ]; then
+                [ ! -f "$state/xr-request" ] || exit 75
+                [ "$(cat "$state/xr-fallback-ns" 2>/dev/null)" = "$started" ] || exit 75
+                [ "$(cat "$state/xr-request-ns" 2>/dev/null)" = "$started" ] || exit 75
+                if [ -f "$state/started-ns" ]; then
+                    [ "$(cat "$state/started-ns")" -le "$prior_quest" ] || exit 75
+                fi
+                if running || alive vrstartup; then exit 75; fi
+            fi
+        fi
+        # Recreating the same Quest request is valid after a menu Start reused its running server.
+        if [ "$started" != "$prior_quest" ] && [ -f "$state/non-quest-started-ns" ]; then
+            other=$(cat "$state/non-quest-started-ns") || exit 1
+            [ "$started" -ge "$other" ] || exit 75
+        fi
+        if [ -f "$state/quest-claimed-ns" ]; then
+            latest=$(cat "$state/quest-claimed-ns") || exit 1
+            [ "$claimed" -gt "$latest" ] || exit 75
+        fi
+    fi
+    settings_applied=0
+    if [ "$1" = start-android-xr ]; then
+        retire_display || exit 1
+        if ! restore_settings; then
+            # Other presenters do not write Quest overrides. Leave the backup intact for shutdown.
+            if [ "${DROIDDECK_VR_PRESENT:-}" = questwsi ]; then
+                [ -f "$backup" ] && quest_settings apply || exit 1
+                settings_applied=1
+            fi
+            echo "SteamVR preference restoration deferred until XR shutdown" >&2
+        fi
+        clear_idle_ipc
+    else
+        if [ -f "$state/active" ] && { running || alive vrstartup; }; then
+            if [ "$1" = start-quest ]; then
+                # A duplicate ordinary Start advances menu ordering without changing the Quest owner.
+                if [ ! -f "$state/quest-request-ns" ]; then
+                    previous=$(cat "$state/started-ns") || exit 1
+                    [ "$started" -ge "$previous" ] || exit 75
+                fi
+                record_time quest-claimed-ns "$claimed" || exit 1
+                record_latest quest-request-ns "$started" || exit 1
+                claim_quest_display || {
+                    status=$?
+                    restore_time quest-request-ns "$prior_quest"
+                    exit "$status"
+                }
+            else
+                record_latest non-quest-started-ns "$started" || exit 1
+            fi
+            record_latest started-ns "$started" || exit 1
+            echo "DroidDeck SteamVR is already running"
+            exit 0
+        fi
+        if [ "$1" = start ] && [ -f "$state/started-ns" ]; then
+            previous=$(cat "$state/started-ns") || exit 1
+            [ "$started" -ge "$previous" ] || exit 75
+        fi
+        if [ "$1" = start-quest ]; then record_time quest-claimed-ns "$claimed" || exit 1; fi
+        stop start || exit 1
+        sleep 1
+    fi
+    if [ "$1" = start-quest ]; then
+        prior_started=
+        if [ -f "$state/started-ns" ]; then prior_started=$(cat "$state/started-ns") || exit 1; fi
+    else
+        rm -f "$state/quest-request-ns" || exit 1
+    fi
+    if [ "$1" = start-quest ]; then
+        claim_quest_display || exit $?
+    elif [ -n "$owner" ]; then
+        claim_display "$owner" || exit 1
+    fi
+    rollback_start() {
+        if [ "$1" = start-quest ]; then
+            # Keep the higher Quest clock until both files agree, even if rollback itself is interrupted.
+            if [ "$started" -lt "${prior_quest:-0}" ]; then
+                restore_time quest-request-ns "$prior_quest" && restore_time started-ns "$prior_started" ||
+                    echo "Could not restore Quest start times" >&2
+            else
+                restore_time started-ns "$prior_started" && restore_time quest-request-ns "$prior_quest" ||
+                    echo "Could not restore Quest start times" >&2
+            fi
+        fi
+        retire_display || return 1
+        unregister
+        if [ "${DROIDDECK_VR_PRESENT:-}" = questwsi ]; then
+            steam_ui_priority 0 || :
+            restore_settings || return 1
+        fi
+    }
+    trap 'rollback_start "$1"' EXIT
+    if [ "$1" = start-quest ]; then record_latest quest-request-ns "$started" || exit 1; fi
+    if [ "$settings_applied" = 1 ]; then rm -f "$state/restore-owner" || exit 1; fi
+    : > "$state/preparing" || exit 1
+    if [ "$1" != start-quest ]; then
+        record_latest non-quest-started-ns "$started" || exit 1
+        record_time started-ns "$started" || exit 1
+    elif [ "$started" -lt "${prior_quest:-0}" ]; then
+        # Only a confirmed fallback may move the two clocks back.
+        record_time started-ns "$started" || exit 1
+        record_time quest-request-ns "$started" || exit 1
+    else
+        record_latest started-ns "$started" || exit 1
+    fi
+    mkdir -p "$HOME/.config/openvr" "$HOME/.config/openxr/1" "$logs" "$HOME/.local/share/Steam/config"
     python3 - "$HOME/.local/share/Steam/config/steamvr.vrsettings" <<'PY'
 import json
 import os
@@ -267,10 +569,8 @@ JSON
     configure_graphics
     export LD_PRELOAD="$layer/libdroiddeck_vr_scheduling.so${LD_PRELOAD:+:$LD_PRELOAD}"
     if [ "${DROIDDECK_VR_PRESENT:-}" = questwsi ]; then
-        quest_settings apply || exit 1
+        [ "$settings_applied" = 1 ] || quest_settings apply || exit 1
         steam_ui_priority 10 || :
-        startup_handed_off=0
-        trap '[ "$startup_handed_off" = 1 ] || { quest_settings restore; steam_ui_priority 0 || :; }' EXIT
         cvp=$steamvr/drivers/cv/bin/linuxarm64/libArcturusPerception.so
         if [ -f "$cvp" ]; then
             disabled=$cvp.droiddeck-disabled
@@ -295,16 +595,19 @@ JSON
         export PATH="$shims:$PATH"
     fi
 
-    : > "$state/active"
+    if [ -z "$owner" ]; then claim_display "" || exit 1; fi
     cd "$steamvr/bin/linuxarm64" || exit 1
     startup_log=$logs/droiddeck-vrstartup.log
     ln -sf "$startup_log" "$state/vrstartup.log"
-    setsid ./vrstartup 8>&- 9>&- > "$startup_log" 2>&1 < /dev/null &
-    startup_handed_off=1
+    rm -f "$state/preparing" || exit 1
+    # Keep the start lock until exec makes vrstartup visible to stop.
+    python3 -I -c 'import subprocess
+subprocess.Popen(["./vrstartup"], start_new_session=True)' 6>&- 8>&- > "$startup_log" 2>&1 < /dev/null || exit 1
+    trap - EXIT
     echo "SteamVR starting; logs in $logs and $state/vrstartup.log"
     ;;
 *)
-    echo "usage: droiddeck-steamvr status|install|start|stop|launch|unregister" >&2
+    echo "usage: droiddeck-steamvr status|install|start|stop|launch|unregister|restore-settings" >&2
     exit 2
     ;;
 esac

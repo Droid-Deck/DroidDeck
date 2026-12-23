@@ -1,6 +1,8 @@
 package com.droiddeck.launcher.ui
 
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.material3.*
@@ -43,26 +45,33 @@ internal fun InputCaptureDialog(onDismiss: () -> Unit, onPick: (PhysicalInputKey
     var captured by remember { mutableStateOf<PhysicalInputKey?>(null) }
     var capturedDevice by remember { mutableIntStateOf(-1) }
     var ready by remember { mutableStateOf(false) }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(stringResource(R.string.input_capture)) },
-        properties = DialogProperties(dismissOnBackPress = ready),
-        text = {
-            CaptureShortcutKeys { event ->
-                if (ready) {
-                    if (event.keyCode == android.view.KeyEvent.KEYCODE_BACK || event.keyCode == android.view.KeyEvent.KEYCODE_BUTTON_B) {
-                        if (event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) onDismiss()
-                        true
-                    } else false
-                } else {
-                    val key = PhysicalInputKey.capture(event)
-                    if (key == null) false else {
-                        if (captured == null && event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-                            captured = key
-                            capturedDevice = event.deviceId
-                        } else if (captured == key && capturedDevice == event.deviceId && event.action == android.view.KeyEvent.ACTION_UP) ready = true
-                        true
-                    }
-                }
+    val presentation = LocalPresentationWindow.current
+    val captureFocus = remember { FocusRequester() }
+    val capture: (android.view.KeyEvent) -> Boolean = { event ->
+        if (ready) {
+            if (event.keyCode == android.view.KeyEvent.KEYCODE_BACK || event.keyCode == android.view.KeyEvent.KEYCODE_BUTTON_B) {
+                if (event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) onDismiss()
+                true
+            } else false
+        } else {
+            val key = PhysicalInputKey.capture(event)
+            if (key == null) false else {
+                if (captured == null && event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                    captured = key
+                    capturedDevice = event.deviceId
+                } else if (captured == key && capturedDevice == event.deviceId && event.action == android.view.KeyEvent.ACTION_UP) ready = true
+                true
             }
+        }
+    }
+    GlideAlertDialog(onDismissRequest = onDismiss, title = { Text(stringResource(R.string.input_capture)) },
+        properties = DialogProperties(dismissOnBackPress = ready),
+        modifier = if (presentation) Modifier.onPreviewKeyEvent { capture(it.nativeKeyEvent) }
+            .focusRequester(captureFocus).focusable() else Modifier,
+        text = {
+            if (presentation) {
+                LaunchedEffect(ready) { if (!ready) captureFocus.requestFocus() }
+            } else CaptureShortcutKeys(capture)
             Column {
                 Text(captured?.label ?: stringResource(R.string.input_capture_hint))
                 if (captured != null) Text(stringResource(R.string.input_capture_confirm))

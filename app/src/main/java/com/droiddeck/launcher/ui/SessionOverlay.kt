@@ -354,7 +354,7 @@ class DrawerActions(
     val hdr: Boolean = false,
     val hdrAvailable: Boolean = false,
     val onHdr: (Boolean) -> Unit = {},
-    val onKeyboard: () -> Unit,
+    val onKeyboard: (() -> Unit)?,
     val onHardwareKeyboard: () -> Unit,
     val onDesktopKeyboard: (String) -> Unit = {},
     val wowChatShown: Boolean = false,
@@ -1005,8 +1005,11 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
         DrawerOutlineButton(stringResource(R.string.drawer_pc_keyboard), modifier = Modifier.weight(1f).height(48.dp).then(track("hardware"))) {
             host.open = null; a.onHardwareKeyboard()
         }
-        DrawerOutlineButton(stringResource(R.string.drawer_android_keyboard), modifier = Modifier.weight(1f).height(48.dp).then(track("android"))) {
-            host.open = null; a.onKeyboard()
+        a.onKeyboard?.let { showAndroidKeyboard ->
+            DrawerOutlineButton(stringResource(R.string.drawer_android_keyboard), modifier = Modifier.weight(1f).height(48.dp).then(track("android"))) {
+                host.open = null
+                showAndroidKeyboard()
+            }
         }
     }
 }
@@ -1227,7 +1230,7 @@ private fun DrawerGamePage(host: MenuHost, a: DrawerActions, track: (String) -> 
 private fun DrawerVrPage(host: MenuHost, a: DrawerActions, glasses: com.droiddeck.launcher.glasses.GlassesState,
     glassesSettings: com.droiddeck.launcher.glasses.GlassesSettings, track: (String) -> Modifier) {
     val running = a.steamVr == SteamVr.Status.RUNNING
-    if (a.glassesPresent) {
+    if (a.glassesPresent || com.droiddeck.launcher.xr.XrPlatform.isAuraPuck()) {
         GlassesGroups(host, glasses, glassesSettings, track, onRecenter = a.onGlassesRecenter,
             outputActive = a.glassesOutput, steamVrRunning = running)
         VrControllerGroups(host, track)

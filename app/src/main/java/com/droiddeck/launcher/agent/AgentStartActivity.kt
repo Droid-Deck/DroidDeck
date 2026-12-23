@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.util.Base64
 import android.util.Log
+import com.droiddeck.launcher.QuestXrActivity
 import com.droiddeck.launcher.SessionActivity
 import com.droiddeck.launcher.session.SessionService
 import org.json.JSONArray
@@ -67,6 +68,11 @@ class AgentStartActivity : Activity() {
             return
         }
         val requestedMode = request.optString("mode")
+        if (requestedMode == "quest-validation") {
+            startActivity(Intent(this, QuestXrActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            finish()
+            return
+        }
         val sessionMode = when (requestedMode) {
             "steam" -> SessionService.MODE_STEAM
             "desktop" -> SessionService.MODE_DESKTOP

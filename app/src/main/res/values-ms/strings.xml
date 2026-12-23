@@ -3443,6 +3443,13 @@
     <string name="cardboard_steamvr_start">Mula</string>
     <string name="cardboard_steamvr_stop">Henti</string>
     <string name="cardboard_steamvr_unavailable">Tidak tersedia dalam sesi ini.</string>
+    <string name="steamvr_restart_and_retry">Mulakan semula Steam, kemudian lancarkan SteamVR sekali lagi.</string>
+    <string name="steamvr_launch_not_ready">SteamVR belum bersedia. Jika percubaan seterusnya gagal, mulakan semula Steam.</string>
+    <string name="steamvr_start_interrupted">Pelancaran SteamVR terganggu. Pilih Mula sekali lagi.</string>
+    <string name="steamvr_quest_helper_override">Alih keluar DROIDDECK_VR_HELPER atau gunakan program pembantu yang menyokong ordered-v3, kemudian mulakan semula Steam.</string>
+    <string name="steamvr_retry_stop">SteamVR mungkin masih berjalan. Cuba hentikannya sekali lagi.</string>
+    <string name="steamvr_cleanup_unconfirmed">Tidak dapat mengesahkan bahawa pembersihan SteamVR telah selesai. Semak log sesi.</string>
+    <string name="steamvr_stop_after_start">SteamVR mungkin masih dalam proses permulaan. Jika SteamVR bermula, pilih Henti.</string>
     <string name="cardboard_steamvr_failed">SteamVR tidak memberi respons; semak log sesi.</string>
     <string name="drawer_component_downloads">Muat turun komponen</string>
     <string name="drawer_component_downloads_hint">Muat turun dikongsi dengan halaman Komponen. Pilih versi yang telah dimuat turun di atas untuk menggunakannya pada pelancaran permainan seterusnya.</string>
@@ -3766,6 +3773,17 @@
     <string name="setup_tab_glasses">Cermin mata pintar</string>
     <string name="setup_glasses_scope">Tetapan penjejakan paparan dan kepala dikongsi merentasi menu, permainan dan sesi desktop DroidDeck.</string>
     <string name="setup_glasses_connect">Sambungkan cermin mata pintar untuk menukar tetapan paparan dan penjejakannya. Tetapan anda yang disimpan disimpan apabila anda memutuskan sambungan.</string>
+    <string name="aura_settings_scope">Tetapan paparan SteamVR dan penjejakan Joy-Con untuk set kepala AURA ini. Perubahan berkuat kuasa semasa SteamVR berjalan.</string>
+    <string name="aura_view_zoom">Zum paparan SteamVR</string>
+    <string name="aura_view_zoom_hint" formatted="false">Besarkan paparan SteamVR. Medan pandangan biasa ialah 100%.</string>
+    <string name="aura_joycon_group">Joy-Con AURA</string>
+    <string name="aura_joycon_6dof">6DoF Joy-Con percubaan</string>
+    <string name="aura_joycon_6dof_hint">Penjejakan tangan menentukan kedudukan pengawal dan gerakan Joy-Con menentukan putaran. Jika dimatikan, putaran dijejak dengan 3DoF dan kedudukan dianggarkan tanpa kamera.</string>
+    <string name="aura_camera_calibration">Penentukuran berpandukan kamera</string>
+    <string name="aura_camera_calibration_hint">Gunakan rujukan penjejakan tangan untuk membetulkan hanyutan arah Joy-Con. Tekan dan tahan Capture (kiri) atau Home (kanan) selama 0.8 saat. Pastikan tangan pegun dan kelihatan selama 0.5 saat lagi.</string>
+    <string name="aura_camera_calibration_requires_6dof">Memerlukan 6DoF Joy-Con percubaan. Penentukuran berpandukan kamera tidak aktif apabila 6DoF dimatikan.</string>
+    <string name="aura_joycon_recenter">Pusatkan semula Joy-Con</string>
+    <string name="aura_joycon_recenter_hint">Pada bila-bila masa, halakan Joy-Con ke hadapan dan tahan Capture (kiri) atau Home (kanan) selama 0.8 saat. Jika penentukuran kamera aktif, pastikan tangan pegun dan kelihatan selama 0.5 saat lagi.</string>
     <string name="glasses_vr">VR</string>
     <string name="glasses_display_mode">Mod paparan</string>
     <string name="glasses_output_2d">Output 2D</string>

@@ -37,7 +37,7 @@ internal fun InputQuickSettings(host: MenuHost, desktop: Boolean, onChanged: (In
     SharedInputRoleMix(host, desktop, library, track, ::update)
     ActionRow(stringResource(R.string.flow_all_settings), null, stringResource(R.string.ctrl_edit), onEdit,
         modifier = track("input-settings").testTag("input-profile-edit"))
-    failure?.let { message -> AlertDialog(onDismissRequest = { failure = null }, title = { Text(stringResource(R.string.input_save_failed)) },
+    failure?.let { message -> GlideAlertDialog(onDismissRequest = { failure = null }, title = { Text(stringResource(R.string.input_save_failed)) },
         text = { Text(message) }, confirmButton = { PadTextButton(onClick = { failure = null }) { Text(stringResource(R.string.common_ok)) } }) }
 }
 
@@ -101,7 +101,7 @@ internal fun SharedInputRoleMix(
     }
     if (naming && !inWindow) {
         var name by rememberSaveable { mutableStateOf("") }
-        AlertDialog(
+        GlideAlertDialog(
             onDismissRequest = { naming = false },
             title = { Text(stringResource(R.string.input_save_combination)) },
             text = { OutlinedTextField(name, { name = it.take(80) }, singleLine = true,

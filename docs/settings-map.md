@@ -49,6 +49,9 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | DroidDeck menu | Settings › Controller (`droiddeck://settings/controller`) | physical button shortcuts, shortcut |
 | Record input dispatch time | Settings › Controller (`droiddeck://settings/controller`) | input lag, latency, diagnostics |
 | Smart glasses | Settings › Smart glasses (`droiddeck://settings/glasses`) | xreal, viture, vr, ar |
+| SteamVR view zoom | Settings › Smart glasses (`droiddeck://settings/glasses`) | aura, steamvr, zoom, fov, field of view, magnification |
+| Experimental Joy-Con 6DoF | Settings › Smart glasses (`droiddeck://settings/glasses`) | aura, joy-con, 6dof, tracking, experimental |
+| Camera-guided calibration | Settings › Smart glasses (`droiddeck://settings/glasses`) | aura, joy-con, camera, calibration, recenter |
 | Theme | Settings › Launcher (`droiddeck://settings/launcher`) | color, dark |
 | Tab layout | Settings › Launcher (`droiddeck://settings/launcher`) | dropdown, tabs, portrait, landscape |
 | Frosted | Settings › Launcher (`droiddeck://settings/launcher`) | blur, wallpaper, background, cards, transparent, transparency, opacity, glass |

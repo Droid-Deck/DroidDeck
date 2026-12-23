@@ -3443,6 +3443,13 @@
     <string name="cardboard_steamvr_start">เริ่ม</string>
     <string name="cardboard_steamvr_stop">หยุด</string>
     <string name="cardboard_steamvr_unavailable">ใช้ไม่ได้ในเซสชันนี้</string>
+    <string name="steamvr_restart_and_retry">รีสตาร์ท Steam แล้วเปิด SteamVR อีกครั้ง</string>
+    <string name="steamvr_launch_not_ready">SteamVR ยังไม่พร้อม หากลองอีกครั้งแล้วยังไม่ได้ ให้รีสตาร์ท Steam</string>
+    <string name="steamvr_start_interrupted">การเริ่ม SteamVR ถูกขัดจังหวะ เลือกเริ่มอีกครั้ง</string>
+    <string name="steamvr_quest_helper_override">นำ DROIDDECK_VR_HELPER ออกหรือใช้โปรแกรมช่วยที่รองรับ ordered-v3 จากนั้นเริ่ม Steam ใหม่</string>
+    <string name="steamvr_retry_stop">SteamVR อาจยังทำงานอยู่ ลองหยุดอีกครั้ง</string>
+    <string name="steamvr_cleanup_unconfirmed">ไม่สามารถยืนยันได้ว่า SteamVR ล้างข้อมูลชั่วคราวเสร็จแล้ว โปรดตรวจสอบบันทึกเซสชัน</string>
+    <string name="steamvr_stop_after_start">SteamVR อาจยังอยู่ระหว่างเริ่มทำงาน หากเริ่มทำงานแล้ว ให้เลือกหยุด</string>
     <string name="cardboard_steamvr_failed">SteamVR ไม่ตอบสนอง ตรวจสอบบันทึกเซสชัน</string>
     <string name="drawer_component_downloads">ดาวน์โหลดคอมโพเนนต์</string>
     <string name="drawer_component_downloads_hint">ไฟล์ที่ดาวน์โหลดใช้ร่วมกับหน้า Components เลือกเวอร์ชันที่ดาวน์โหลดแล้วด้านบนเพื่อใช้ในการเปิดเกมครั้งถัดไป</string>
@@ -3766,6 +3773,17 @@
     <string name="setup_tab_glasses">แว่นตาอัจฉริยะ</string>
     <string name="setup_glasses_scope">การตั้งค่าการแสดงผลและการติดตามศีรษะจะใช้ร่วมกันในเมนู DroidDeck เกม และเซสชันเดสก์ท็อป</string>
     <string name="setup_glasses_connect">เชื่อมต่อแว่นตาอัจฉริยะเพื่อเปลี่ยนการตั้งค่าการแสดงผลและการติดตาม การตั้งค่าที่บันทึกไว้ของคุณจะยังคงอยู่เมื่อคุณตัดการเชื่อมต่อ</string>
+    <string name="aura_settings_scope">การตั้งค่ามุมมอง SteamVR และการติดตาม Joy-Con สำหรับแว่น AURA นี้ การเปลี่ยนแปลงมีผลขณะใช้งาน SteamVR</string>
+    <string name="aura_view_zoom">ซูมมุมมอง SteamVR</string>
+    <string name="aura_view_zoom_hint" formatted="false">ขยายมุมมอง SteamVR ที่ 100% จะคงขอบเขตการมองเห็นปกติไว้</string>
+    <string name="aura_joycon_group">Joy-Con สำหรับ AURA</string>
+    <string name="aura_joycon_6dof">6DoF สำหรับ Joy-Con (ทดลอง)</string>
+    <string name="aura_joycon_6dof_hint">ใช้การติดตามมือเพื่อระบุตำแหน่งคอนโทรลเลอร์และใช้การเคลื่อนไหวของ Joy-Con เพื่อควบคุมการหมุน เมื่อปิด จะติดตามการหมุนแบบ 3DoF และประมาณตำแหน่งโดยไม่ใช้กล้อง</string>
+    <string name="aura_camera_calibration">ปรับเทียบด้วยกล้อง</string>
+    <string name="aura_camera_calibration_hint">ใช้ท่าอ้างอิงจากการติดตามมือเพื่อแก้ทิศทางที่คลาดเคลื่อนของ Joy-Con กด Capture (ซ้าย) หรือ Home (ขวา) ค้างไว้ 0.8 วินาที ให้กล้องเห็นมือนั้นอยู่นิ่ง ๆ ต่ออีก 0.5 วินาที</string>
+    <string name="aura_camera_calibration_requires_6dof">ต้องเปิด 6DoF สำหรับ Joy-Con (ทดลอง) การปรับเทียบด้วยกล้องจะไม่ทำงานเมื่อปิด 6DoF</string>
+    <string name="aura_joycon_recenter">ตั้งศูนย์ Joy-Con ใหม่</string>
+    <string name="aura_joycon_recenter_hint">ชี้ Joy-Con ไปข้างหน้าแล้วกด Capture (ซ้าย) หรือ Home (ขวา) ค้างไว้ 0.8 วินาทีได้ทุกเมื่อ หากเปิดการปรับเทียบด้วยกล้อง ให้กล้องเห็นมือนั้นอยู่นิ่ง ๆ ต่ออีก 0.5 วินาที</string>
     <string name="glasses_vr">VR</string>
     <string name="glasses_display_mode">โหมดการแสดงผล</string>
     <string name="glasses_output_2d">เอาต์พุต 2 มิติ</string>

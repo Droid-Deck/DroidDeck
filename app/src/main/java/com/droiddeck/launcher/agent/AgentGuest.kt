@@ -184,8 +184,9 @@ object AgentGuest {
         if (snapshot.has("focusedApp")) snapshot.optLong("focusedApp").takeIf { it > 0 }?.let { onGameFocus?.invoke(it) }
     }
 
-    fun hello(context: Context): JSONObject? {
-        if (!SessionState.running) return null
+    fun hello(context: Context): JSONObject? = if (SessionState.running) liveAgent(context) else null
+
+    private fun liveAgent(context: Context): JSONObject? {
         val hello = readJson(File(dir(context), "hello.json")) ?: return null
         val pid = hello.optInt("pid", -1)
         return hello.takeIf { pid > 1 && File("/proc/$pid").exists() }
@@ -270,7 +271,17 @@ object AgentGuest {
     fun call(context: Context, request: JSONObject, timeoutMs: Long, trusted: Boolean = false): JSONObject {
         if (!trusted && request.optString("kind") in setOf("exec", "cdp")) AgentAccess.requireCommands(context)
         if (!SessionState.running) throw AgentException("NO_ACTIVE_SESSION", "There is no running session")
-        hello(context) ?: throw AgentException("AGENT_UNAVAILABLE", "The guest agent is not running in this session (yet)")
+        return exchange(context, request, timeoutMs)
+    }
+
+    internal fun stopOwnedXr(context: Context, action: String, owner: String, timeoutMs: Long): JSONObject {
+        require(action == "stop-quest" || action == "stop-android-xr")
+        require(UUID.fromString(owner).toString() == owner)
+        return exchange(context, JSONObject().put("kind", "vr").put("action", action).put("owner", owner), timeoutMs)
+    }
+
+    private fun exchange(context: Context, request: JSONObject, timeoutMs: Long): JSONObject {
+        liveAgent(context) ?: throw AgentException("AGENT_UNAVAILABLE", "The guest agent is not running in this session (yet)")
         val dir = dir(context)
         val requests = File(dir, "req").apply { mkdirs() }
         val answers = File(dir, "resp").apply { mkdirs() }

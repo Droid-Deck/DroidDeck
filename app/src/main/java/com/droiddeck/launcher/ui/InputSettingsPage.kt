@@ -4,7 +4,10 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.DisplayMetrics
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.OnBackPressedDispatcherOwner
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.focusGroup
@@ -22,7 +25,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.input.*
@@ -36,15 +38,35 @@ fun InputSettingsDialog(onBack: () -> Unit, onChanged: () -> Unit) {
     val context = LocalContext.current
     val activity = context.findActivity() as? com.droiddeck.launcher.SessionActivity
     val target = activity?.inputEditorDisplay(InputRole.SECONDARY)
-    if (activity != null && target != null && target.displayId != activity.window.decorView.display?.displayId) {
+    if (!LocalPresentationWindow.current && activity != null && target != null && target.displayId != activity.window.decorView.display?.displayId) {
         InputDisplayContent(activity, target, onBack) { InputSettingsPane(onBack, onChanged) }
     } else InputSettingsWindow(onBack, onChanged)
 }
 
 @Composable
 private fun InputSettingsWindow(onBack: () -> Unit, onChanged: () -> Unit) {
-    Dialog(onDismissRequest = onBack, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    InputEditorDialog(onDismissRequest = onBack, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         InputSettingsPane(onBack, onChanged)
+    }
+}
+
+@Composable
+internal fun InputEditorDialog(onDismissRequest: () -> Unit, properties: DialogProperties, content: @Composable () -> Unit) {
+    if (!LocalPresentationWindow.current) {
+        WindowDialog(onDismissRequest, properties, content)
+        return
+    }
+    // A presentation popup has no dialog dispatcher for nested editor Back handlers.
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    val dismiss by rememberUpdatedState(onDismissRequest)
+    val owner = remember(lifecycleOwner) {
+        object : OnBackPressedDispatcherOwner {
+            override val lifecycle = lifecycleOwner.lifecycle
+            override val onBackPressedDispatcher = OnBackPressedDispatcher { dismiss() }
+        }
+    }
+    GlideDialog(owner.onBackPressedDispatcher::onBackPressed, properties) {
+        CompositionLocalProvider(LocalOnBackPressedDispatcherOwner provides owner, content = content)
     }
 }
 
@@ -307,7 +329,7 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
                         var reading by remember { mutableStateOf(false) }
                         ActionRow(stringResource(R.string.input_measurements), stringResource(R.string.input_measure_instructions),
                             stringResource(R.string.input_read_timing), { timing = InputTiming.report(); reading = true })
-                        if (reading) AlertDialog(onDismissRequest = { reading = false }, title = { Text(stringResource(R.string.input_measurements)) },
+                        if (reading) GlideAlertDialog(onDismissRequest = { reading = false }, title = { Text(stringResource(R.string.input_measurements)) },
                             text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Text(timing)
                                 Text(stringResource(R.string.input_measure_instructions), style = MaterialTheme.typography.bodySmall)
@@ -473,7 +495,7 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
         }
     }
     }
-    managingLayout?.let { saved -> AlertDialog(onDismissRequest = { managingLayout = null }, title = { Text(saved.name) },
+    managingLayout?.let { saved -> GlideAlertDialog(onDismissRequest = { managingLayout = null }, title = { Text(saved.name) },
         text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(stringResource(R.string.input_layout_count, saved.elements.size))
             SecondaryButton(stringResource(R.string.input_rename)) {
@@ -498,10 +520,10 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
     }, role = role, layoutId = layout?.id, bindingsId = preset.id, scope = library.profiles.firstOrNull { it.id == profileId }?.let { profileLabel(context, it) })
     naming?.let { request -> key(request) { InputNameDialog(request) { naming = null } } }
     reuse?.let { request -> key(request) { InputReuseDialog(request) { reuse = null } } }
-    confirmation?.let { request -> AlertDialog(onDismissRequest = { confirmation = null }, title = { Text(request.title) },
+    confirmation?.let { request -> GlideAlertDialog(onDismissRequest = { confirmation = null }, title = { Text(request.title) },
         text = { Text(request.detail) }, confirmButton = { PadTextButton(onClick = { confirmation = null; request.action() }) { Text(stringResource(R.string.common_ok)) } },
         dismissButton = { PadTextButton(onClick = { confirmation = null }) { Text(stringResource(R.string.common_cancel)) } }) }
-    error?.let { message -> AlertDialog(onDismissRequest = { error = null }, title = { Text(stringResource(R.string.input_save_failed)) },
+    error?.let { message -> GlideAlertDialog(onDismissRequest = { error = null }, title = { Text(stringResource(R.string.input_save_failed)) },
         text = { Text(message) }, confirmButton = { PadTextButton(onClick = { error = null }) { Text(stringResource(R.string.common_ok)) } }) }
 }
 
@@ -511,7 +533,7 @@ private fun InputNameDialog(request: InputNameRequest, onDismiss: () -> Unit) {
     var source by remember { mutableStateOf(request.source) }
     var shared by remember { mutableStateOf(false) }
     val host = rememberMenuHost()
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(stringResource(request.title)) }, text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+    GlideAlertDialog(onDismissRequest = onDismiss, title = { Text(stringResource(request.title)) }, text = { Column(Modifier.verticalScroll(rememberScrollState())) {
         OutlinedTextField(name, { name = it.take(80) }, label = { Text(stringResource(R.string.input_name)) }, singleLine = true, modifier = Modifier.testTag("input-name"))
         if (request.sources.isNotEmpty()) ChoiceRow(host, "input-copy-source", stringResource(R.string.input_start_from), null, request.sources, source) { source = it }
         if (request.offerSharing) {
@@ -528,7 +550,7 @@ private fun InputNameDialog(request: InputNameRequest, onDismiss: () -> Unit) {
 @Composable
 private fun InputReuseDialog(request: InputReuseRequest, onDismiss: () -> Unit) {
     var shared by remember { mutableStateOf(false) }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(request.name) }, text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+    GlideAlertDialog(onDismissRequest = onDismiss, title = { Text(request.name) }, text = { Column(Modifier.verticalScroll(rememberScrollState())) {
         Text(stringResource(if (request.layoutOnly) R.string.input_reuse_layout_detail else R.string.input_reuse_part_detail))
         for (link in listOf(false, true)) Row(Modifier.fillMaxWidth().focusRow(role = Role.RadioButton, checked = shared == link) { shared = link }, verticalAlignment = Alignment.CenterVertically) {
             RadioButton(shared == link, null)

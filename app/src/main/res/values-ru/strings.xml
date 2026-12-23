@@ -3541,6 +3541,13 @@
     <string name="cardboard_steamvr_start">Запустить</string>
     <string name="cardboard_steamvr_stop">Остановить</string>
     <string name="cardboard_steamvr_unavailable">Недоступно в этой сессии.</string>
+    <string name="steamvr_restart_and_retry">Перезапустите Steam и снова запустите SteamVR.</string>
+    <string name="steamvr_launch_not_ready">SteamVR ещё не готов. Если повторная попытка не поможет, перезапустите Steam.</string>
+    <string name="steamvr_start_interrupted">Запуск SteamVR прерван. Снова выберите «Запустить».</string>
+    <string name="steamvr_quest_helper_override">Удалите DROIDDECK_VR_HELPER или используйте вспомогательную программу с поддержкой ordered-v3, затем перезапустите Steam.</string>
+    <string name="steamvr_retry_stop">Возможно, SteamVR всё ещё работает. Попробуйте остановить его ещё раз.</string>
+    <string name="steamvr_cleanup_unconfirmed">Не удалось подтвердить завершение очистки SteamVR. Проверьте журнал сеанса.</string>
+    <string name="steamvr_stop_after_start">Возможно, SteamVR ещё запускается. Если он запустится, выберите «Остановить».</string>
     <string name="cardboard_steamvr_failed">SteamVR не отвечает; проверьте журнал сессии.</string>
     <string name="drawer_component_downloads">Скачать компоненты</string>
     <string name="drawer_component_downloads_hint">Загрузки общие со страницей «Компоненты». Выберите выше скачанную версию, чтобы использовать её при следующем запуске игры.</string>
@@ -3877,6 +3884,17 @@
     <string name="setup_tab_glasses">Умные очки</string>
     <string name="setup_glasses_scope">Настройки отображения и отслеживания положения головы используются совместно в меню DroidDeck, играх и сеансах рабочего стола.</string>
     <string name="setup_glasses_connect">Подключите умные очки, чтобы изменить их настройки отображения и отслеживания. Сохраненные настройки сохраняются при отключении.</string>
+    <string name="aura_settings_scope">Настройки изображения SteamVR и отслеживания Joy-Con для этой гарнитуры AURA. Изменения применяются и во время работы SteamVR.</string>
+    <string name="aura_view_zoom">Масштаб изображения SteamVR</string>
+    <string name="aura_view_zoom_hint" formatted="false">Увеличивает изображение SteamVR. При 100 % сохраняется обычное поле зрения.</string>
+    <string name="aura_joycon_group">Контроллеры Joy-Con для AURA</string>
+    <string name="aura_joycon_6dof">Экспериментальный режим 6DoF для Joy-Con</string>
+    <string name="aura_joycon_6dof_hint">Положение контроллера определяется по руке, а поворот — по движению Joy-Con. Если режим выключен, поворот отслеживается в 3DoF, а положение оценивается без камеры.</string>
+    <string name="aura_camera_calibration">Калибровка с помощью камеры</string>
+    <string name="aura_camera_calibration_hint">Образец положения руки помогает устранить дрейф направления Joy-Con. Удерживайте Capture (слева) или Home (справа) 0,8 секунды. Держите руку неподвижно в поле зрения камеры ещё 0,5 секунды.</string>
+    <string name="aura_camera_calibration_requires_6dof">Требуется экспериментальный режим 6DoF для Joy-Con. При выключенном 6DoF калибровка с помощью камеры неактивна.</string>
+    <string name="aura_joycon_recenter">Повторно центрировать Joy-Con</string>
+    <string name="aura_joycon_recenter_hint">В любой момент направьте Joy-Con вперёд и удерживайте Capture (слева) или Home (справа) 0,8 секунды. Если включена калибровка с помощью камеры, держите руку неподвижно в поле зрения камеры ещё 0,5 секунды.</string>
     <string name="glasses_vr">VR</string>
     <string name="glasses_display_mode">Режим отображения</string>
     <string name="glasses_output_2d">Вывод 2D</string>

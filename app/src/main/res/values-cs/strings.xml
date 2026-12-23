@@ -3535,6 +3535,13 @@
     <string name="cardboard_steamvr_start">Spustit</string>
     <string name="cardboard_steamvr_stop">Zastavit</string>
     <string name="cardboard_steamvr_unavailable">V této relaci není k dispozici.</string>
+    <string name="steamvr_restart_and_retry">Restartujte Steam a znovu spusťte SteamVR.</string>
+    <string name="steamvr_launch_not_ready">SteamVR není připraven. Pokud se nezdaří ani další pokus, restartujte Steam.</string>
+    <string name="steamvr_start_interrupted">Spouštění SteamVR bylo přerušeno. Znovu vyberte Spustit.</string>
+    <string name="steamvr_quest_helper_override">Odeberte DROIDDECK_VR_HELPER nebo použijte pomocný program s podporou ordered-v3 a restartujte Steam.</string>
+    <string name="steamvr_retry_stop">SteamVR možná stále běží. Zkuste ho znovu zastavit.</string>
+    <string name="steamvr_cleanup_unconfirmed">Dokončení úklidu po ukončení SteamVR se nepodařilo ověřit. Zkontrolujte protokol relace.</string>
+    <string name="steamvr_stop_after_start">SteamVR se možná ještě spouští. Pokud se spustí, vyberte Zastavit.</string>
     <string name="cardboard_steamvr_failed">SteamVR neodpovídá; zkontrolujte protokol relace.</string>
     <string name="drawer_component_downloads">Stáhnout komponenty</string>
     <string name="drawer_component_downloads_hint">Stažené soubory se sdílejí se stránkou Komponenty. Výběrem stažené verze výše ji použijete při dalším spuštění hry.</string>
@@ -3876,6 +3883,17 @@
     <string name="setup_tab_glasses">Chytré brýle</string>
     <string name="setup_glasses_scope">Nastavení zobrazení a sledování hlavy jsou sdílena mezi nabídkami, hrami a relacemi na počítači DroidDeck.</string>
     <string name="setup_glasses_connect">Připojte chytré brýle a změňte jejich nastavení zobrazení a sledování. Uložená nastavení zůstanou zachována i po odpojení.</string>
+    <string name="aura_settings_scope">Nastavení zobrazení SteamVR a sledování ovladačů Joy-Con pro tuto soupravu AURA. Změny se projeví i za běhu SteamVR.</string>
+    <string name="aura_view_zoom">Přiblížení ve SteamVR</string>
+    <string name="aura_view_zoom_hint" formatted="false">Zvětší zobrazení SteamVR. Běžné zorné pole odpovídá 100 %.</string>
+    <string name="aura_joycon_group">Ovladače Joy-Con pro AURA</string>
+    <string name="aura_joycon_6dof">Experimentální 6DoF pro Joy-Con</string>
+    <string name="aura_joycon_6dof_hint">Polohu ovladače určuje sledování ruky, natočení pohyb ovladače Joy-Con. Po vypnutí se sleduje natočení ve 3DoF a poloha se odhaduje bez kamery.</string>
+    <string name="aura_camera_calibration">Kalibrace pomocí kamery</string>
+    <string name="aura_camera_calibration_hint">Referenční poloha ruky pomáhá korigovat odchylku směru ovladače Joy-Con. Podržte Capture (vlevo) nebo Home (vpravo) po dobu 0,8 s. Držte ruku nehybně v záběru ještě 0,5 s.</string>
+    <string name="aura_camera_calibration_requires_6dof">Vyžaduje experimentální 6DoF pro Joy-Con. Při vypnutém 6DoF je kalibrace pomocí kamery neaktivní.</string>
+    <string name="aura_joycon_recenter">Vycentrovat ovladače Joy-Con</string>
+    <string name="aura_joycon_recenter_hint">Kdykoli namiřte Joy-Con dopředu a podržte Capture (vlevo) nebo Home (vpravo) po dobu 0,8 s. Při kalibraci kamerou držte ruku nehybně v záběru ještě 0,5 s.</string>
     <string name="glasses_vr">VR</string>
     <string name="glasses_display_mode">Režim zobrazení</string>
     <string name="glasses_output_2d">2D výstup</string>

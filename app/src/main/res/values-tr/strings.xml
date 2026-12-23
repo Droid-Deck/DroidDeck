@@ -3462,6 +3462,13 @@
     <string name="cardboard_steamvr_start">Başlat</string>
     <string name="cardboard_steamvr_stop">Durdur</string>
     <string name="cardboard_steamvr_unavailable">Bu oturumda kullanılamaz.</string>
+    <string name="steamvr_restart_and_retry">Steam’i yeniden başlatın ve SteamVR’ı tekrar açın.</string>
+    <string name="steamvr_launch_not_ready">SteamVR hazır değil. Tekrar denediğinizde de çalışmazsa Steam’i yeniden başlatın.</string>
+    <string name="steamvr_start_interrupted">SteamVR başlatma işlemi kesintiye uğradı. Başlat’ı yeniden seçin.</string>
+    <string name="steamvr_quest_helper_override">DROIDDECK_VR_HELPER değişkenini kaldırın veya ordered-v3 destekli bir yardımcı program kullanın ve Steam’i yeniden başlatın.</string>
+    <string name="steamvr_retry_stop">SteamVR hâlâ çalışıyor olabilir. Tekrar durdurmayı deneyin.</string>
+    <string name="steamvr_cleanup_unconfirmed">SteamVR temizliğinin tamamlandığı doğrulanamadı. Oturum günlüğünü kontrol edin.</string>
+    <string name="steamvr_stop_after_start">SteamVR hâlâ başlatılıyor olabilir. Başlarsa Durdur seçeneğini seçin.</string>
     <string name="cardboard_steamvr_failed">SteamVR yanıt vermedi; oturum günlüğünü kontrol et.</string>
     <string name="drawer_component_downloads">Bileşenleri indir</string>
     <string name="drawer_component_downloads_hint">İndirmeler Bileşenler sayfasıyla paylaşılır. Bir sonraki oyun başlatmada kullanmak için yukarıdan indirilmiş bir sürüm seç.</string>
@@ -3796,6 +3803,17 @@
     <string name="setup_tab_glasses">Akıllı gözlükler</string>
     <string name="setup_glasses_scope">Ekran ve baş izleme ayarları DroidDeck menüleri, oyunlar ve masaüstü oturumları arasında paylaşılır.</string>
     <string name="setup_glasses_connect">Ekran ve izleme ayarlarını değiştirmek için akıllı gözlükleri bağlayın. Bağlantıyı kestiğinizde kaydedilmiş ayarlarınız korunur.</string>
+    <string name="aura_settings_scope">Bu AURA başlığının SteamVR görünümü ve Joy-Con izleme ayarları. Değişiklikler SteamVR çalışırken uygulanır.</string>
+    <string name="aura_view_zoom">SteamVR görünümünü yakınlaştırma</string>
+    <string name="aura_view_zoom_hint" formatted="false">SteamVR görünümünü büyütür. %100 normal görüş alanını korur.</string>
+    <string name="aura_joycon_group">AURA Joy-Con kumandaları</string>
+    <string name="aura_joycon_6dof">Deneysel Joy-Con 6DoF</string>
+    <string name="aura_joycon_6dof_hint">Kumandanın konumunu el takibi, dönüşünü Joy-Con hareketleri belirler. Kapalıyken dönüş 3DoF ile izlenir ve konum kamera olmadan tahmin edilir.</string>
+    <string name="aura_camera_calibration">Kamera destekli kalibrasyon</string>
+    <string name="aura_camera_calibration_hint">Joy-Con yönündeki kaymayı düzeltmek için el takibinden bir referans alın. Capture (sol) veya Home (sağ) düğmesini 0,8 saniye basılı tutun. Elinizi 0,5 saniye daha kameranın görüş alanında sabit tutun.</string>
+    <string name="aura_camera_calibration_requires_6dof">Deneysel Joy-Con 6DoF gerekir. 6DoF kapalıyken kamera destekli kalibrasyon devre dışıdır.</string>
+    <string name="aura_joycon_recenter">Joy-Con kumandalarını yeniden ortala</string>
+    <string name="aura_joycon_recenter_hint">İstediğiniz zaman Joy-Con’u ileri doğrultup Capture (sol) veya Home (sağ) düğmesini 0,8 saniye basılı tutun. Kamera destekli kalibrasyon açıksa elinizi 0,5 saniye daha kameranın görüş alanında sabit tutun.</string>
     <string name="glasses_vr">VR</string>
     <string name="glasses_display_mode">Görüntüleme modu</string>
     <string name="glasses_output_2d">2B çıktı</string>

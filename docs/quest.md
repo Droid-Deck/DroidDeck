@@ -131,6 +131,16 @@ The panel compositor detaches before OpenXR starts displaying guest frames.
 Session suspension accounts for the immersive activity while the panel is hidden.
 Closing the immersive activity stops SteamVR. The panel remains available for
 returning to the normal Steam session.
+If the Steam Library cannot launch SteamVR because the guest helper needs
+updating, restart Steam within five minutes of the click and choose Try again.
+All retry prompts expire five minutes after the original click, including
+prompts kept only in the current session. Cancel, Stop, a newer launch and a
+headset reboot discard the offer. A menu launch replaces the offer only when
+SteamVR reports that it is running. If the initial Library launch times out
+or a retry fails, you can try again in the same Steam session. Each retry
+needs your confirmation.
+An unclaimed Library click also expires after five minutes in standby.
+
 The immersive activity belongs to the Steam session that opened it. Ending that
 session closes XR; a failed startup or stopped SteamVR also returns to the panel
 with an error instead of leaving a black scene. Enter SteamVR can then start a
@@ -142,8 +152,14 @@ Steam app ID and promotes its focusable window. Opening the dashboard or ending
 the scene restores the previous order if no other client has replaced it. This
 keeps keyboard/gamepad input with the VR scene without game-specific IDs.
 
+The ADB validator requires **Setup > Developer > droiddeckctl** because preflight
+can run the selected guest helper. Turn it off again after testing if you only
+enabled it for validation. Normal Quest launches do not require this setting.
+
 With Steam already running, `python3 tools/test_quest_xr.py --serial SERIAL`
-launches the immersive activity and verifies advancing owned images, tracked
+checks the selected SteamVR helper before launching the immersive activity. If
+`DROIDDECK_VR_HELPER` selects an incompatible helper, remove the override or use
+an `ordered-v3` helper and restart Steam. The validator checks advancing owned images, tracked
 6DoF, focus and SteamVR status. Add `--require-controllers` while holding both
 controllers. Results include telemetry and logcat in `build/questxr-validation`.
 Host tests and APK installation alone do not establish headset operation.

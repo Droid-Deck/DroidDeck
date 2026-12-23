@@ -492,7 +492,7 @@ class SessionService : Service() {
         )
         com.droiddeck.launcher.stores.battlenet.BattleNetClient.clearRequests(LinuxRuntime.sessionRoot(this))
         File(LinuxRuntime.sessionRoot(this), MACHLATOR_SYNC).delete()
-        QuestSteamVrLaunch.clearRequest(this)
+        QuestSteamVrLaunch.beginSession(this)
         val gen = synchronized(SessionState.startLock) {
             synchronized(stopLock) {
                 SessionState.steamClientArch = null

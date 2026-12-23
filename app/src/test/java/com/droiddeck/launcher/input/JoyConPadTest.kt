@@ -369,6 +369,21 @@ class JoyConPadTest {
         assertFalse(bridge.resumeDiscovery())
     }
 
+    @Test fun xrJoyConsDoNotReserveTheLastSlotDuringControllerDiscovery() {
+        val owner = Any()
+        bridge.claimXrJoyCons(owner)
+        repeat(3) { tap(controller(0x045e, 0x0b13), KeyEvent.KEYCODE_BUTTON_A, BTN_SOUTH) }
+        val next = controller(0x045e, 0x0b13)
+        bridge.controllerAdded()
+        assertFalse(press(right, KeyEvent.KEYCODE_BUTTON_A, BTN_SOUTH))
+        assertFalse(bridge.onMotionEvent(motion(left, MotionEvent.AXIS_HAT_X to 1f)))
+        assertTrue(press(next, KeyEvent.KEYCODE_BUTTON_A, BTN_SOUTH))
+        settle()
+        assertEquals(next.id, PadBridge.controllerForSlot(3))
+        assertTrue(pad(3).isDown(PadState.A))
+        bridge.releaseXrJoyCons(owner)
+    }
+
     @Test fun aSettlingJoyConPairSharesTheLastPlayerSlot() {
         repeat(3) { tap(controller(0x045e, 0x0b13), KeyEvent.KEYCODE_BUTTON_A, BTN_SOUTH) }
         bridge.controllerAdded()

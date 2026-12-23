@@ -1,4 +1,5 @@
 import argparse
+import base64
 import json
 import os
 import shlex
@@ -65,6 +66,23 @@ def collect_device_metrics(adb, package):
     return result
 
 
+def check_quest_helper(adb, package):
+    output = adb('shell', 'content', 'call', '--uri', f'content://{package}.agent', '--method', 'quest-preflight')
+    try:
+        result, _ = json.JSONDecoder().raw_decode(output.partition('json=')[2].lstrip())
+    except json.JSONDecodeError:
+        return 'Could not read Quest preflight. Check the installed DroidDeck build and shell access.'
+    error = result.get('error') if isinstance(result, dict) else None
+    if isinstance(error, dict) and error.get('code') == 'AGENT_COMMANDS_DISABLED':
+        return 'Quest preflight requires Setup > Developer > droiddeckctl on the headset.'
+    if isinstance(result, dict) and result.get('ok') is True:
+        if result.get('questHelper') == 'READY':
+            return None
+        if result.get('questHelper') == 'INCOMPATIBLE_OVERRIDE':
+            return 'Remove DROIDDECK_VR_HELPER or select an ordered-v3 helper, then restart Steam.'
+    return 'Quest preflight failed. Restart Steam with the updated guest agent and SteamVR helper.'
+
+
 def main():
     parser = argparse.ArgumentParser(description='Validate immersive DroidDeck XR on a connected Quest')
     parser.add_argument('--adb', default=os.environ.get('ADB', 'adb'))
@@ -88,15 +106,18 @@ def main():
     health_path = f'/sdcard/Android/data/{package}/files/xr-health.json'
     adb('shell', 'rm', '-f', health_path)
     adb('shell', 'input', 'keyevent', 'KEYCODE_WAKEUP')
-    launch = ['shell', 'am', 'start', '-n', f'{package}/.QuestXrActivity']
+    request = base64.b64encode(b'{"mode":"quest-validation"}').decode('ascii')
+    launch = ['shell', 'am', 'start', '-n', f'{package}/.agent.AgentStartActivity', '--es', 'request', request]
     samples = []
     failure = None
     metrics = {'before': collect_device_metrics(adb, package)} if args.metrics else None
     try:
         adb('shell', 'am', 'broadcast', '-a', 'com.oculus.vrpowermanager.prox_close')
-        adb(*launch)
+        failure = check_quest_helper(adb, package)
+        if not failure:
+            adb(*launch)
         deadline = time.monotonic() + args.seconds
-        while time.monotonic() < deadline:
+        while not failure and time.monotonic() < deadline:
             time.sleep(1)
             adb('shell', 'am', 'broadcast', '-a', 'com.oculus.vrpowermanager.prox_close')
             try:

@@ -381,6 +381,24 @@ class SessionSecondScreenTest {
         }
     }
 
+    @Test fun controllerMenuOnlyOffersTheKeyboardsAvailableOnItsDisplay() {
+        val androidAvailable = androidx.compose.runtime.mutableStateOf(false)
+        val opened = mutableListOf<String>()
+        compose.setContent {
+            DroidDeckTheme {
+                SessionDrawer(true, SessionDrawerPage.CONTROLLER, false, {}, actions(true, emptyList(),
+                    onKeyboard = if (androidAvailable.value) ({ opened += "android" }) else null,
+                    onHardwareKeyboard = { opened += "pc" }))
+            }
+        }
+        val android = context.getString(R.string.drawer_android_keyboard)
+        compose.onNodeWithText(android).assertDoesNotExist()
+        compose.onNodeWithText(context.getString(R.string.drawer_pc_keyboard)).performScrollTo().performClick()
+        compose.runOnIdle { androidAvailable.value = true }
+        compose.onNodeWithText(android).performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(listOf("pc", "android"), opened) }
+    }
+
     @Test fun sessionMicrophoneCanBeTurnedOff() {
         val changes = mutableListOf<Boolean>()
         compose.setContent {
@@ -488,6 +506,7 @@ class SessionSecondScreenTest {
         onClose: () -> Unit = {}, mode: SecondScreenMode = SecondScreenMode.NONE, gameSwap: Boolean = false,
         picturePosition: String = "center", onPicturePosition: (String) -> Unit = {},
         controller: ControllerPrefs.Settings? = null, onOpacity: (Int) -> Unit = {},
+        onKeyboard: (() -> Unit)? = {}, onHardwareKeyboard: () -> Unit = {},
         select: (SecondScreenMode) -> Unit = {}) =
         DrawerActions(steam = steam, desktop = desktop, direct = direct, onInputSelection = onInputSelection,
             picturePosition = picturePosition, onPicturePosition = onPicturePosition,
@@ -498,7 +517,7 @@ class SessionSecondScreenTest {
             suspendPolicy = "auto", backActionsInverted = false,
             touchMode = "auto", touchAuto = "trackpad", fexPreset = "default",
             secondScreenMode = mode, secondScreenDisplays = displays, selectedSecondScreenDisplay = 1, gameSwapAvailable = gameSwap,
-            onHud = {}, onFrameGenPick = {}, onKeyboard = {}, onHardwareKeyboard = {},
+            onHud = {}, onFrameGenPick = {}, onKeyboard = onKeyboard, onHardwareKeyboard = onHardwareKeyboard,
             onSteamMenu = null, onQam = null, onOsc = {}, onSuspendPolicy = {}, onBackActionsInverted = {},
             onTouch = {}, onFexPreset = {}, onSecondScreenMode = select, onSecondScreenDisplay = {},
             onLaunchAndroidApp = { _, _ -> }, onBackground = {}, onShareLogs = {}, onStop = {}, onClose = onClose)

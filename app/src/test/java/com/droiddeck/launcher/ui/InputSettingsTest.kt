@@ -39,6 +39,112 @@ class InputSettingsTest {
         context.getSharedPreferences("controller", Context.MODE_PRIVATE).edit().clear().commit()
     }
 
+    @Test @Config(sdk = [28, 34]) fun inputSettingsUseThePresentationPopup() {
+        var closed = false
+        compose.setContent { DroidDeckTheme {
+            androidx.compose.runtime.CompositionLocalProvider(LocalPresentationWindow provides true) {
+                InputSettingsDialog(onBack = { closed = true }, onChanged = {})
+            }
+        } }
+        compose.onNode(isPopup()).assertExists()
+        compose.onNode(isDialog()).assertDoesNotExist()
+        compose.onNodeWithTag("input-profile-game").performScrollTo().performClick()
+        fun back() = compose.runOnIdle {
+            val popup = checkNotNull(KeyWindows.topOn(Display.DEFAULT_DISPLAY)).rootView
+            for (action in listOf(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.ACTION_UP))
+                popup.dispatchKeyEvent(android.view.KeyEvent(action, android.view.KeyEvent.KEYCODE_BACK))
+        }
+        back()
+        compose.onNodeWithTag("input-profile-game").assertExists()
+        assertFalse(closed)
+        back()
+        assertTrue(closed)
+    }
+
+    @Test @Config(sdk = [28, 34]) fun presentationWithoutAnActivityContextOpensSettingsAndEditsOnItsOwnDisplay() {
+        val editing = mutableStateOf(false)
+        compose.setContent { DroidDeckTheme {
+            val registry = checkNotNull(androidx.activity.compose.LocalActivityResultRegistryOwner.current)
+            androidx.compose.runtime.CompositionLocalProvider(
+                LocalPresentationWindow provides true,
+                androidx.compose.ui.platform.LocalContext provides context,
+                androidx.activity.compose.LocalActivityResultRegistryOwner provides registry,
+            ) {
+                if (editing.value) InputSurfaceDialog(InputProfile.GAME, {}, {}, role = InputRole.PRIMARY)
+                else InputSettingsDialog(onBack = {}, onChanged = {})
+            }
+        } }
+        compose.onNodeWithTag("input-profile-game").assertExists()
+        compose.runOnIdle { editing.value = true }
+        compose.onNodeWithText(context.getString(R.string.input_display_unavailable)).assertDoesNotExist()
+        compose.onNodeWithTag("input-layout-canvas").assertExists()
+    }
+
+    @Test @Config(sdk = [28, 34]) fun nativePresentationBackReachesTheInnermostEditorFirst() {
+        val calls = mutableListOf<String>()
+        val menu = com.droiddeck.launcher.xr.MenuOwner { calls += "menu" }.apply { resume() }
+        val settings = mutableStateOf(true)
+        val editing = mutableStateOf(true)
+        val properties = androidx.compose.ui.window.DialogProperties()
+        compose.setContent { DroidDeckTheme {
+            androidx.compose.runtime.CompositionLocalProvider(
+                LocalPresentationWindow provides true,
+                androidx.activity.compose.LocalOnBackPressedDispatcherOwner provides menu,
+            ) {
+                if (settings.value) InputEditorDialog({ calls += "dismiss" }, properties) {
+                    androidx.activity.compose.BackHandler { calls += "settings"; settings.value = false }
+                    if (editing.value) InputEditorDialog({ calls += "discard" }, properties) {
+                        androidx.activity.compose.BackHandler { calls += "confirm"; editing.value = false }
+                    }
+                }
+            }
+        } }
+        repeat(3) { compose.runOnIdle { menu.onBackPressedDispatcher.onBackPressed() } }
+        assertEquals(listOf("confirm", "settings", "menu"), calls)
+        menu.destroy()
+    }
+
+    @Test @Config(sdk = [28, 34]) fun nativePresentationBackHonorsTheAlertBeforeTheEditor() {
+        val calls = mutableListOf<String>()
+        val menu = com.droiddeck.launcher.xr.MenuOwner { calls += "menu" }.apply { resume() }
+        val alert = mutableStateOf(true)
+        val dismissible = mutableStateOf(false)
+        compose.setContent { DroidDeckTheme {
+            androidx.compose.runtime.CompositionLocalProvider(
+                LocalPresentationWindow provides true,
+                androidx.activity.compose.LocalOnBackPressedDispatcherOwner provides menu,
+            ) {
+                InputEditorDialog({ calls += "dismiss" }, androidx.compose.ui.window.DialogProperties()) {
+                    androidx.activity.compose.BackHandler { calls += "editor" }
+                    if (alert.value) GlideAlertDialog(
+                        onDismissRequest = { calls += "alert"; alert.value = false },
+                        confirmButton = {},
+                        properties = androidx.compose.ui.window.DialogProperties(dismissOnBackPress = dismissible.value),
+                    )
+                }
+            }
+        } }
+        fun back() = compose.runOnIdle { menu.onBackPressedDispatcher.onBackPressed() }
+        back()
+        assertTrue(calls.isEmpty())
+        dismissible.value = true
+        back()
+        assertEquals(listOf("alert"), calls)
+        back()
+        assertEquals(listOf("alert", "editor"), calls)
+        menu.destroy()
+    }
+
+    @Test fun inputCaptureCanOpenWithoutADialogWindow() {
+        compose.setContent { DroidDeckTheme {
+            androidx.compose.runtime.CompositionLocalProvider(LocalPresentationWindow provides true) {
+                InputCaptureDialog(onDismiss = {}, onPick = {})
+            }
+        } }
+        compose.onNode(isPopup()).assertExists()
+        compose.onNodeWithText(context.getString(R.string.input_capture_hint)).assertExists()
+    }
+
     @Test fun cornerTapSharesTheInGamePreferenceWhileSettingsAreOpen() {
         SessionPrefs.setDrawerCornerTap(context, false)
         var changes = 0

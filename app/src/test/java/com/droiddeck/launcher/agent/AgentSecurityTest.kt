@@ -95,9 +95,28 @@ class AgentSecurityTest {
         assertEquals("/usr/bin/sh", shadowOf(allowed).nextStartedActivity.getStringExtra("program"))
     }
 
+    @Test fun providerAndActivityRequireConsentBeforeQuestValidationOrAutomaticSteamVr() {
+        val request = JSONObject().put("mode", "quest-validation").put("program", "unused")
+        val start = AgentStartActivity::class.java.getDeclaredMethod("startSession", JSONObject::class.java)
+            .apply { isAccessible = true }
+        val blocked = Robolectric.buildActivity(AgentStartActivity::class.java).get()
+        start.invoke(blocked, request)
+        assertTrue(blocked.isFinishing)
+        assertNull(shadowOf(blocked).nextStartedActivity)
+        val auto = JSONObject().put("mode", "steam").put("steamVr", true)
+        refused("AGENT_COMMANDS_DISABLED") { AgentAccess.requireStart(context, auto) }
+        AgentAccess.setCommandsEnabled(context, true)
+        AgentAccess.requireStart(context, auto)
+        val allowed = Robolectric.buildActivity(AgentStartActivity::class.java).get()
+        start.invoke(allowed, request)
+        val launched = shadowOf(allowed).nextStartedActivity
+        assertEquals(com.droiddeck.launcher.QuestXrActivity::class.java.name, launched.component?.className)
+        assertNull(launched.extras)
+    }
+
     @Test fun providerRefusesPrivilegedMethodsBeforePerformingThem() {
         val provider = Robolectric.buildContentProvider(AgentBridgeProvider::class.java).create().get()
-        for (method in listOf("guest", "cdp", "override", "prefs", "env")) {
+        for (method in listOf("guest", "cdp", "override", "prefs", "env", "quest-preflight")) {
             assertEquals(method, "AGENT_COMMANDS_DISABLED", call(provider, method).getJSONObject("error").getString("code"))
         }
         assertFalse(call(provider, "access").getBoolean("commands"))

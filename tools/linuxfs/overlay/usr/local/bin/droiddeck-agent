@@ -1165,7 +1165,409 @@ def quit_game(agent_dir, app_id, timeout):
 
 
 VR_HELPER = "/usr/local/bin/droiddeck-steamvr"
-VR_ACTIONS = ("status", "install", "start", "stop")
+VR_ACTIONS = ("status", "check-quest", "install", "start", "start-quest", "start-android-xr", "stop", "stop-quest", "stop-android-xr", "stop-before", "stop-if-started")
+
+
+def legacy_start_process(helper, custom, env, requested):
+    # A daemonized override may clear its environment and leave the launch session.
+    marker = None
+    if custom:
+        try:
+            marker = os.memfd_create(f"droiddeck-vr-{requested}")
+        except (AttributeError, OSError):
+            pass
+    try:
+        return subprocess.Popen(["sh", helper, "start"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, env=env, start_new_session=custom,
+                                pass_fds=() if marker is None else (marker,))
+    finally:
+        if marker is not None:
+            os.close(marker)
+
+
+def legacy_launch_fd(entry, launches):
+    expected = {f"/memfd:droiddeck-vr-{stamp} (deleted)" for stamp, _ in launches}
+    try:
+        for fd in (entry / "fd").iterdir():
+            try:
+                if os.readlink(fd) in expected:
+                    return True
+            except OSError:
+                continue
+    except OSError:
+        pass
+    return False
+
+
+def legacy_worker_alive(attempts, proc=Path("/proc")):
+    markers = {str(stamp).encode() for stamp, _ in attempts}
+    sessions = {session for _, session in attempts}
+    earliest = min(stamp for stamp, _ in attempts)
+    ticks = os.sysconf("SC_CLK_TCK")
+    for entry in proc.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            fields = (entry / "stat").read_bytes().rpartition(b")")[2].split()
+            if fields[0] == b"Z" or (int(fields[19]) + 1) * 1_000_000_000 <= earliest * ticks:
+                continue
+            if int(fields[3]) in sessions:
+                return True
+        except (OSError, IndexError, ValueError):
+            continue
+        if process_env(entry.name, proc).get(b"DROIDDECK_VR_MENU_START_NS") in markers or legacy_launch_fd(entry, attempts):
+            return True
+    return False
+
+
+def legacy_start_shell(entry, helper):
+    argv = (entry / "cmdline").read_bytes().split(b"\0")
+    return os.path.basename(argv[0]) in (b"sh", b"bash", b"dash") and argv[1:3] == [os.fsencode(helper), b"start"]
+
+
+def legacy_launch_child(proc, fields, requested, ticks, helper, launches):
+    if not helper:
+        return False
+    session = int(fields[3])
+    if any(session == pid for _, pid in launches):
+        leader = proc / str(session) / "stat"
+        try:
+            began = int(leader.read_bytes().rpartition(b")")[2].split()[19])
+        except FileNotFoundError:
+            # A session can outlive the shell that created it.
+            return True
+        except (OSError, IndexError, ValueError):
+            return False
+        if (began + 1) * 1_000_000_000 <= requested * ticks:
+            return True
+    # Older agents did not record the launch session. Require a live helper ancestor.
+    for _ in range(32):
+        parent = int(fields[1])
+        if parent <= 1:
+            return False
+        entry = proc / str(parent)
+        try:
+            fields = (entry / "stat").read_bytes().rpartition(b")")[2].split()
+            if (int(fields[19]) + 1) * 1_000_000_000 > requested * ticks:
+                continue
+            if legacy_start_shell(entry, helper):
+                return True
+        except (OSError, IndexError, ValueError):
+            return False
+    return False
+
+
+def legacy_runtime_processes(proc=Path("/proc")):
+    for entry in proc.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            stat = (entry / "stat").read_bytes()
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        name, _, tail = stat.partition(b"(")[2].rpartition(b")")
+        if name not in (b"vrstartup", b"vrserver", b"vrcompositor"):
+            continue
+        fields = tail.split()
+        if fields[0] == b"Z":
+            continue
+        yield entry, name, fields
+
+
+def legacy_runtime_predates(requested, proc=Path("/proc"), require_server=False, started=0, helper=None, launches=()):
+    stamps = {stamp for stamp, _ in launches}
+    if 0 < started <= requested:
+        stamps.add(started)
+    allowed = {f"DROIDDECK_VR_MENU_START_NS={stamp}".encode() for stamp in stamps}
+    ticks = os.sysconf("SC_CLK_TCK")
+    older_server = False
+    later_compositor = False
+    for entry, name, fields in legacy_runtime_processes(proc):
+        # /proc stat field 22 is boot time in ticks. An overlapping tick is ambiguous.
+        if (int(fields[19]) + 1) * 1_000_000_000 > requested * ticks:
+            if name != b"vrcompositor":
+                # A menu launch can spawn its first process after Stop was requested.
+                try:
+                    env = (entry / "environ").read_bytes().split(b"\0")
+                except (FileNotFoundError, ProcessLookupError):
+                    return None
+                except OSError:
+                    return False
+                markers = [item for item in env if item.startswith(b"DROIDDECK_VR_MENU_START_NS=")]
+                if markers:
+                    if len(markers) != 1 or markers[0] not in allowed:
+                        return False
+                elif not legacy_launch_child(proc, fields, requested, ticks, helper, launches):
+                    if not (launches and legacy_launch_fd(entry, launches)):
+                        return None if env == [b""] and 0 < started <= requested else False
+                older_server = True
+            else:
+                later_compositor = True
+        elif name == b"vrserver":
+            older_server = True
+    # vrstartup can exit before vrserver becomes visible. Retry with the original Stop time.
+    if not older_server and (require_server or later_compositor) and 0 < started <= requested:
+        return None
+    return older_server or (not require_server and not later_compositor)
+
+
+def legacy_helper_holds_lock(pid, lock):
+    # flock(1) can exit while its shell still owns the locked file description.
+    entry = Path("/proc") / str(pid)
+    try:
+        for fd in (entry / "fd").iterdir():
+            try:
+                if not fd.samefile(lock.name):
+                    continue
+                info = (entry / "fdinfo" / fd.name).read_text()
+            except OSError:
+                continue
+            if any(line.startswith("lock:") and line.split()[2:5] == ["FLOCK", "ADVISORY", "WRITE"]
+                   for line in info.splitlines()):
+                return True
+    except OSError:
+        pass
+    return False
+
+
+def legacy_launch_holds_lock(leader, lock, helper, requested, launches=()):
+    sessions = {pid for _, pid in launches}
+    allowed = {f"DROIDDECK_VR_MENU_START_NS={stamp}".encode() for stamp, _ in launches}
+    if leader and legacy_helper_holds_lock(leader, lock):
+        return True
+    # Workers may create their own session or outlive the original shell.
+    children = {}
+    pending = [leader] if leader else []
+    ticks = os.sysconf("SC_CLK_TCK")
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            fields = (entry / "stat").read_bytes().rpartition(b")")[2].split()
+            parent, session = int(fields[1]), int(fields[3])
+            if not leader and (int(fields[19]) + 1) * 1_000_000_000 <= requested * ticks and legacy_start_shell(entry, helper):
+                pending.append(int(entry.name))
+        except (OSError, IndexError, ValueError):
+            continue
+        pid = int(entry.name)
+        if session == leader or (session in sessions and not (entry.parent / str(session)).exists()):
+            pending.append(pid)
+        elif launches and legacy_helper_holds_lock(pid, lock):
+            try:
+                env = (entry / "environ").read_bytes().split(b"\0")
+                markers = [item for item in env if item.startswith(b"DROIDDECK_VR_MENU_START_NS=")]
+                if (len(markers) == 1 and markers[0] in allowed) or (
+                        not markers and legacy_launch_fd(entry, launches)):
+                    return True
+            except OSError:
+                pass
+        children.setdefault(parent, []).append(pid)
+    seen = set()
+    while pending:
+        pid = pending.pop()
+        if pid in seen:
+            continue
+        seen.add(pid)
+        if pid != leader and legacy_helper_holds_lock(pid, lock):
+            return True
+        pending.extend(children.get(pid, ()))
+    return False
+
+
+def legacy_menu_action(helper, action, requested, timeout):
+    import fcntl
+
+    def acquire(handle, until):
+        while True:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return True
+            except BlockingIOError:
+                remaining = until - time.monotonic()
+                if remaining <= 0:
+                    return False
+                time.sleep(min(0.05, remaining))
+
+    deadline = time.monotonic() + timeout
+    state = Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp") / "droiddeck-steamvr"
+    state.mkdir(parents=True, exist_ok=True)
+    with (state / "menu.lock").open("a") as menu, (state / "start.lock").open("a") as lock, \
+            (state / "menu-start.lock").open("a") as start_lock:
+        lock_deadline = min(deadline, time.monotonic() + min(2, timeout / 2))
+        custom = helper != VR_HELPER
+        # A legacy override can reuse or cancel a launch while its worker owns start.lock.
+        handles = (menu,) if custom else (menu, lock)
+        for handle in handles:
+            if not acquire(handle, lock_deadline):
+                return None, ""
+        pending = state / "menu-starting"
+        starting = None
+        try:
+            fcntl.flock(start_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if not custom or action == "start":
+                return None, ""
+            starting = json.loads(pending.read_text())
+            if starting[0] != helper:
+                return None, ""
+        started = state / "started-ns"
+        stopped = state / "stopped-ns"
+        launch = state / "menu-launch-ns"
+        override = state / "menu-override"
+        latest_start = int(started.read_text()) if started.exists() else 0
+        launched_at = int(launch.read_text()) if launch.exists() else latest_start
+        latest_stop = int(stopped.read_text()) if stopped.exists() else 0
+        accepted = state / "menu-accepted"
+        workers = state / "menu-workers"
+        failed = state / "menu-failed"
+        failures = set()
+        launches = []
+        if custom and workers.exists():
+            owner, attempts = json.loads(workers.read_text())
+            if owner == helper:
+                launches = attempts
+                if failed.exists():
+                    source, records = json.loads(failed.read_text())
+                    if source == helper:
+                        failures = set(map(tuple, records)).intersection(map(tuple, launches))
+
+        if starting and requested < starting[1]:
+            if requested > latest_stop:
+                write_json(stopped, requested)
+            # An earlier agent may have left a running server without a launch record.
+            if 0 < latest_start <= requested or any(stamp <= requested for stamp, _ in launches) or any(
+                    legacy_runtime_processes()):
+                return None, ""
+            return 0, ""
+
+        def record_start(stamp, origin, session):
+            if session:
+                write_json(override, session)
+            write_json(launch, origin)
+            write_json(state / "non-quest-started-ns", stamp)
+            write_json(started, stamp)
+
+        # A completed override may have timed out waiting for a concurrent Stop's result.
+        if starting is None and accepted.exists():
+            stamp, origin, session = json.loads(accepted.read_text())
+            if stamp > latest_stop and stamp >= latest_start:
+                record_start(stamp, origin, session)
+                latest_start, launched_at = stamp, origin
+            accepted.unlink()
+        if custom and not launches and latest_stop < launched_at <= latest_start and override.exists():
+            record = json.loads(override.read_text())
+            if isinstance(record, list) and len(record) == 3 and record[:2] == [helper, launched_at]:
+                launches.append(record[1:])
+        if action == "start":
+            if requested <= latest_stop or requested < latest_start:
+                return 75, ""
+            if not custom:
+                fcntl.flock(lock, fcntl.LOCK_UN)
+            env = dict(os.environ, DROIDDECK_VR_MENU_START_NS=str(requested))
+
+            def record_failure(pid):
+                if custom:
+                    # menu-start.lock serializes results even if another request holds menu.lock.
+                    failures.add((requested, pid))
+                    write_json(failed, [helper, sorted(failures)])
+
+            with legacy_start_process(helper, custom, env, requested) as child:
+                try:
+                    if custom:
+                        # Stop must be able to cancel a blocking Start. Keep other Starts serialized.
+                        write_json(pending, [helper, requested, child.pid])
+                        # A timed-out helper can leave workers, and a later Start can silently reuse any of them.
+                        launches.append([requested, child.pid])
+                        write_json(workers, [helper, launches])
+                        fcntl.flock(menu, fcntl.LOCK_UN)
+                    stdout, stderr = child.communicate(timeout=max(0, deadline - time.monotonic()))
+                except (OSError, subprocess.TimeoutExpired):
+                    child.kill()
+                    record_failure(child.pid)
+                    raise
+                done = subprocess.CompletedProcess(child.args, child.returncode, stdout, stderr)
+            # The original helper reports a lost start.lock race as success.
+            ignored = done.returncode == 0 and done.stdout.strip() == b"SteamVR start already in progress"
+            if done.returncode != 0 or ignored:
+                record_failure(child.pid)
+                if ignored:
+                    return 75, ""
+            else:
+                # Reusing vrstartup advances click order but its children inherit the original launch marker.
+                reused = done.stdout.strip() == b"DroidDeck SteamVR is already running"
+                origin = launched_at if reused else requested
+                session = [helper, requested, child.pid] if custom and not reused else None
+                if custom:
+                    if not acquire(menu, deadline):
+                        write_json(accepted, [requested, origin, session])
+                        return None, ""
+                    if (stopped.exists() and requested <= int(stopped.read_text())) or (
+                            started.exists() and requested < int(started.read_text())):
+                        return 75, ""
+                record_start(requested, origin, session)
+            return done.returncode, done.stdout.decode("utf-8", "replace").strip()[-2000:]
+        if not custom and requested > latest_stop:
+            write_json(stopped, requested)
+        if requested < latest_start:
+            return 0, ""
+        # The legacy launcher touches active before forking, even when vrstartup is not yet visible.
+        require_server = False
+        try:
+            marked = (state / "active").stat().st_mtime_ns
+        except FileNotFoundError:
+            pass
+        else:
+            offset = time.time_ns() - time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+            # A clock rollback can put an existing marker in the future. Require boot-clock evidence.
+            require_server = marked >= requested + offset
+        if starting and latest_stop < starting[1]:
+            launched_at = starting[1]
+            if starting[1:] not in launches:
+                launches.append(starting[1:])
+        # A failed shell may leave a worker. Check at Stop, retaining the identity until then.
+        newer = {(stamp, pid) for stamp, pid in launches if stamp > requested}
+        if newer:
+            if not newer.issubset(failures) or legacy_worker_alive(newer):
+                return None, ""
+            launches = [entry for entry in launches if entry[0] <= requested]
+        if custom:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                if not legacy_launch_holds_lock(starting[2] if starting else None, lock, helper, requested, launches):
+                    return None, ""
+                require_server = False
+        predates = legacy_runtime_predates(requested, require_server=require_server, started=launched_at,
+                                           helper=helper if custom else None, launches=launches)
+        if predates is None:
+            return None, ""
+        if not predates:
+            return 75, ""
+        if custom:
+            # Direct starts take menu.lock shared. Keep it exclusive while the override takes start.lock.
+            fcntl.flock(lock, fcntl.LOCK_UN)
+        done = subprocess.run(["sh", helper, "stop"], stdin=subprocess.DEVNULL, capture_output=True,
+                              timeout=max(0, deadline - time.monotonic()), pass_fds=() if custom else (lock.fileno(),))
+        if custom and done.returncode == 0:
+            if requested > latest_stop:
+                write_json(stopped, requested)
+            if launches or newer:
+                workers.unlink(missing_ok=True)
+                if starting is None:
+                    failed.unlink(missing_ok=True)
+        return done.returncode, ""
+
+
+def report_pending_steamvr_restore():
+    backup = os.path.expanduser("~/.local/share/droiddeck/steamvr-quest-settings.json")
+    if os.path.isfile(backup):
+        log(f"SteamVR preference restore pending at {backup}. When SteamVR is idle, run "
+            "droiddeck-steamvr restore-settings. If the backup is invalid, preserve it and recover "
+            "a known-good copy from this installation before retrying.")
+
+
+def vr_lifecycle(helper):
+    return subprocess.run(["sh", helper, "lifecycle"], stdin=subprocess.DEVNULL, capture_output=True, timeout=3)
 
 
 def steamvr(req):
@@ -1173,8 +1575,65 @@ def steamvr(req):
     if action not in VR_ACTIONS:
         raise AgentError("INVALID_REQUEST", "vr action must be one of " + ", ".join(VR_ACTIONS))
     helper = os.environ.get("DROIDDECK_VR_HELPER", VR_HELPER)
+    if action == "check-quest":
+        try:
+            probe = vr_lifecycle(helper) if os.path.isfile(helper) else None
+            compatible = probe is not None and probe.returncode == 0 and probe.stdout.strip() == b"ordered-v3"
+        except (OSError, subprocess.TimeoutExpired):
+            compatible = False
+        return {"action": action, "compatible": compatible, "override": helper != VR_HELPER,
+                "lifecycle": "ordered-v3" if compatible else None}
+    args = ["sh", helper, action]
+    if action in ("start-android-xr", "stop-android-xr"):
+        if helper != VR_HELPER or os.environ.get("DROIDDECK_VR_DIR") not in (None, "", "/usr/local/lib/droiddeck-vr"):
+            raise AgentError("UNAVAILABLE", "Android XR requires the packaged SteamVR helper and driver directory")
+    if action in ("start-android-xr", "stop-android-xr", "start-quest", "stop-quest"):
+        owner = req.get("owner")
+        if not isinstance(owner, str) or not re.fullmatch(r"[a-f0-9-]{36}", owner):
+            raise AgentError("INVALID_REQUEST", "XR requires a launch ID")
+        args.append(owner)
+    if action in ("stop-before", "stop-if-started", "start-quest") or (
+            action in ("start", "start-android-xr") and "requestedAtNs" in req):
+        requested = req.get("requestedAtNs")
+        if type(requested) is not int or not 0 < requested < 2**63:
+            raise AgentError("INVALID_REQUEST", "Expected a positive boot-time timestamp")
+        args.append(str(requested))
+    if action == "start-quest":
+        claimed = req.get("claimedAtNs")
+        if type(claimed) is not int or not requested <= claimed < 2**63:
+            raise AgentError("INVALID_REQUEST", "Expected a Quest launch time at or after the request")
+        args.append(str(claimed))
     if not os.path.isfile(helper):
         raise AgentError("UNAVAILABLE", "this runtime has no " + helper)
+    xr = action in ("start-quest", "stop-quest", "start-android-xr", "stop-android-xr")
+    if action == "start" and "requestedAtNs" not in req and helper != VR_HELPER:
+        requested = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+    if xr or action in ("stop-before", "stop-if-started") or (
+            action == "start" and ("requestedAtNs" in req or helper != VR_HELPER)):
+        supported = (b"ordered-v2", b"ordered-v3") if xr else (b"ordered-v1", b"ordered-v2", b"ordered-v3")
+        if action == "start-quest":
+            supported = (b"ordered-v3",)
+        try:
+            probe = vr_lifecycle(helper)
+        except subprocess.TimeoutExpired:
+            probe = None
+        ordered = probe is not None and probe.returncode == 0 and probe.stdout.strip() in supported
+        legacy = helper != VR_HELPER or (probe is not None and probe.returncode == 2)
+        if not ordered and action in ("start", "stop-before") and legacy:
+            try:
+                code, output = legacy_menu_action(helper, action, requested, request_timeout(req, 30))
+            except subprocess.TimeoutExpired:
+                if action != "start":
+                    raise
+                code, output = 124, "SteamVR start timed out"
+            if code is None:
+                if action == "stop-before" and helper != VR_HELPER:
+                    # A retry after the lock handoff needs a fresh click time.
+                    return {"action": action, "exitCode": 75, "output": "Retry Stop after the current launch settles"}
+                return {"action": action, "exitCode": 76, "lockTimedOut": True, "output": ""}
+            return {"action": action, "exitCode": code, "output": output}
+        if not ordered:
+            raise AgentError("UNAVAILABLE", "SteamVR helper does not support ordered start and stop")
     if action == "install":
         state = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "droiddeck-steamvr"
         state.mkdir(parents=True, exist_ok=True)
@@ -1182,10 +1641,18 @@ def steamvr(req):
             subprocess.Popen(["sh", helper, "install"], stdin=subprocess.DEVNULL, stdout=log_file,
                              stderr=subprocess.STDOUT, start_new_session=True)
         return {"action": action, "started": True}
-    done = subprocess.run(["sh", helper, action], stdin=subprocess.DEVNULL, capture_output=True,
-                          timeout=request_timeout(req, 30))
+    try:
+        done = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, timeout=request_timeout(req, 30))
+    except subprocess.TimeoutExpired:
+        if action not in ("start", "start-android-xr", "start-quest"):
+            raise
+        return {"action": action, "exitCode": 124, "output": "SteamVR start timed out"}
+    if done.returncode not in (0, 75, 76) and action.startswith(("start", "stop")):
+        report_pending_steamvr_restore()
     out = done.stdout.decode("utf-8", "replace").strip()
     result = {"action": action, "exitCode": done.returncode, "output": out[-2000:]}
+    if action == "stop-before" and done.returncode == 76:
+        result["lockTimedOut"] = True
     if action == "status":
         for part in out.split():
             key, _, value = part.partition("=")
@@ -1389,7 +1856,7 @@ def announce(agent_dir, can_focus):
     (agent_dir / "req").mkdir(parents=True, exist_ok=True)
     (agent_dir / "resp").mkdir(parents=True, exist_ok=True)
     write_json(agent_dir / "hello.json", {"pid": real_pid(), "version": VERSION, "started": int(time.time() * 1000),
-                                          "displays": displays(), "focus": can_focus})
+                                          "displays": displays(), "focus": can_focus, "orderedVrMenu": True, "ownedXr": True})
 
 
 IN_DELETE_SELF, IN_MOVE_SELF, IN_Q_OVERFLOW, IN_IGNORED = 0x400, 0x800, 0x4000, 0x8000
@@ -1512,6 +1979,16 @@ def ignore_profiler_signal():
 
 def main(argv):
     ignore_profiler_signal()
+    if argv and argv[0] in ("--steamvr-start", "--steamvr-stop-before"):
+        if len(argv) != 2 or not re.fullmatch(r"[1-9][0-9]{0,18}", argv[1]):
+            return 2
+        try:
+            result = steamvr({"action": argv[0].removeprefix("--steamvr-"), "requestedAtNs": int(argv[1])})
+            if result.get("lockTimedOut"):
+                return 76
+            return result["exitCode"] if result["exitCode"] in (0, 75) else 1
+        except (AgentError, OSError, subprocess.TimeoutExpired):
+            return 1
     if argv and argv[0] == "--cdp-inspector":
         if len(argv) != 4:
             print("usage: droiddeck-agent --cdp-inspector <inspector url> <seconds> <expression>", file=sys.stderr)
@@ -1627,6 +2104,7 @@ def main(argv):
             return 0 if steam_clear_pending_interstitial(Path(base) / "agent", argv[1]) else 1
         except (AgentError, OSError, ValueError):
             return 1
+    report_pending_steamvr_restore()
     serve(Path(base) / "agent", focus="--no-focus" not in argv)
     return 0
 

@@ -19,19 +19,17 @@ class SteamVrGraphicsTest(unittest.TestCase):
             bindir.mkdir()
             runtime = root / 'steamvr/bin/linuxarm64'
             runtime.mkdir(parents=True)
-            (runtime / 'vrstartup').touch(mode=0o755)
             driver = root / 'driver/droiddeck/bin/linuxarm64'
             driver.mkdir(parents=True)
             (driver / 'driver_droiddeck.so').touch()
             result = root / 'launch-env'
             preloads = root / 'launch-preload'
             scripts = {
-                'cat': 'if [ "$1" = /sys/class/kgsl/kgsl-3d0/gpu_model ]; then printf "%s" "$TEST_GPU_MODEL"; else exec /bin/cat "$@"; fi',
-                'pgrep': 'exit 1',
-                'setsid': 'printf "%s" "$LD_PRELOAD" > "$TEST_LAUNCH_PRELOAD"; printf "%s" "${TU_DEBUG-unset}" > "$TEST_LAUNCH_ENV"',
+                bindir / 'cat': 'if [ "$1" = /sys/class/kgsl/kgsl-3d0/gpu_model ]; then printf "%s" "$TEST_GPU_MODEL"; else exec /bin/cat "$@"; fi',
+                bindir / 'pgrep': 'exit 1',
+                runtime / 'vrstartup': 'printf "%s" "$LD_PRELOAD" > "$TEST_LAUNCH_PRELOAD"; printf "%s" "${TU_DEBUG-unset}" > "$TEST_LAUNCH_ENV"',
             }
-            for name, script in scripts.items():
-                path = bindir / name
+            for path, script in scripts.items():
                 path.write_text('#!/bin/sh\n' + script + '\n')
                 path.chmod(0o755)
             env = dict(os.environ, HOME=str(root), XDG_RUNTIME_DIR=str(root / 'run'),

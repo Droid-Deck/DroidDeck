@@ -107,8 +107,11 @@ static void skeletonsAreFiniteMirroredAndNormalised() {
         check(near(left[1].position.v[0], -right[1].position.v[0]), "the wrist is mirrored between hands");
         check(near(left[7].position.v[0], -right[7].position.v[0]), "finger bones are mirrored between hands");
     }
-    FingerCurls open, fist;
-    fist.index = 1.0;
+    const auto grip = JoyConFingerCurls(0, 1);
+    check(grip.thumb == 0 && grip.index == 0 && grip.middle == 1 && grip.ring == 1 && grip.pinky == 1,
+          "Joy-Con grip closes only the last three fingers");
+    const auto fist = JoyConFingerCurls(1, 0);
+    FingerCurls open;
     HandSkeleton(false, open, left);
     HandSkeleton(false, fist, right);
     const auto reach = [](const vr::VRBoneTransform_t *bones) {

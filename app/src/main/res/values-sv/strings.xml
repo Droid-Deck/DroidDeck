@@ -3473,6 +3473,13 @@
     <string name="cardboard_steamvr_start">Starta</string>
     <string name="cardboard_steamvr_stop">Stoppa</string>
     <string name="cardboard_steamvr_unavailable">Inte tillgängligt i den här sessionen.</string>
+    <string name="steamvr_restart_and_retry">Starta om Steam och öppna SteamVR igen.</string>
+    <string name="steamvr_launch_not_ready">SteamVR är inte redo. Starta om Steam om nästa försök också misslyckas.</string>
+    <string name="steamvr_start_interrupted">Starten av SteamVR avbröts. Välj Starta igen.</string>
+    <string name="steamvr_quest_helper_override">Ta bort DROIDDECK_VR_HELPER eller använd ett hjälpprogram som stöder ordered-v3 och starta sedan om Steam.</string>
+    <string name="steamvr_retry_stop">SteamVR kanske fortfarande körs. Försök att stoppa det igen.</string>
+    <string name="steamvr_cleanup_unconfirmed">Det gick inte att bekräfta att rensningen efter SteamVR är klar. Kontrollera sessionsloggen.</string>
+    <string name="steamvr_stop_after_start">SteamVR kanske fortfarande startar. Välj Stoppa om det startar.</string>
     <string name="cardboard_steamvr_failed">SteamVR svarade inte; kontrollera sessionsloggen.</string>
     <string name="drawer_component_downloads">Ladda ned komponenter</string>
     <string name="drawer_component_downloads_hint">Nedladdningar delas med sidan Komponenter. Välj en nedladdad version ovan för att använda den nästa gång ett spel startas.</string>
@@ -3796,6 +3803,17 @@
     <string name="setup_tab_glasses">Smarta glasögon</string>
     <string name="setup_glasses_scope">Skärm- och huvudspårningsinställningar delas mellan DroidDeck-menyer, spel och skrivbordssessioner.</string>
     <string name="setup_glasses_connect">Anslut smartglasögon för att ändra deras skärm- och spårningsinställningar. Dina sparade inställningar sparas när du kopplar från.</string>
+    <string name="aura_settings_scope">Inställningar för SteamVR-vyn och Joy-Con-spårning på det här AURA-headsetet. Ändringar tillämpas medan SteamVR körs.</string>
+    <string name="aura_view_zoom">Zoom i SteamVR</string>
+    <string name="aura_view_zoom_hint" formatted="false">Förstora SteamVR-vyn. 100 % ger normalt synfält.</string>
+    <string name="aura_joycon_group">Joy-Con för AURA</string>
+    <string name="aura_joycon_6dof">Experimentell 6DoF för Joy-Con</string>
+    <string name="aura_joycon_6dof_hint">Handspårning avgör handkontrollens position och Joy-Con-rörelser styr rotationen. När funktionen är avstängd spåras rotationen med 3DoF och positionen uppskattas utan kamera.</string>
+    <string name="aura_camera_calibration">Kamerastyrd kalibrering</string>
+    <string name="aura_camera_calibration_hint">Använd en referens från handspårningen för att korrigera riktningsdrift hos Joy-Con. Håll Capture (vänster) eller Home (höger) intryckt i 0,8 sekunder. Håll handen stilla och synlig i ytterligare 0,5 sekunder.</string>
+    <string name="aura_camera_calibration_requires_6dof">Kräver experimentell 6DoF för Joy-Con. Kamerastyrd kalibrering är inaktiv när 6DoF är avstängt.</string>
+    <string name="aura_joycon_recenter">Centrera Joy-Con igen</string>
+    <string name="aura_joycon_recenter_hint">Du kan alltid rikta Joy-Con framåt och hålla Capture (vänster) eller Home (höger) intryckt i 0,8 sekunder. Vid kamerastyrd kalibrering ska du hålla handen stilla och synlig i ytterligare 0,5 sekunder.</string>
     <string name="glasses_vr">VR</string>
     <string name="glasses_display_mode">Visningsläge</string>
     <string name="glasses_output_2d">2D-utgång</string>

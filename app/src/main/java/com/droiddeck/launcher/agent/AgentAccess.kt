@@ -28,7 +28,10 @@ object AgentAccess {
     }
 
     fun requireStart(context: Context, request: org.json.JSONObject) {
-        if (request.optString("mode") == "run") requireCommands(context)
+        val mode = request.optString("mode")
+        if (mode == "run" || mode == "quest-validation" || (mode == "steam" && request.optBoolean("steamVr"))) {
+            requireCommands(context)
+        }
     }
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

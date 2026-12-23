@@ -134,9 +134,7 @@ class GlassesSteamVrTest {
         state.value = GlassesState(present = true, displayId = 2, width = 1920, height = 1080)
         withLaunch(auto3d = false) { activity ->
             SessionState.steamVr = false
-            fun action(name: String) = SessionActivity::class.java.getDeclaredMethod("steamVrAction", String::class.java)
-                .apply { isAccessible = true }.invoke(activity, name)
-            action("start")
+            action(activity, "start")
             assertTrue("A manual start must keep status polling alive", SessionState.steamVr)
             shadowOf(Looper.getMainLooper()).idle()
             val worker = SessionActivity::class.java.getDeclaredField("steamVrWorker")
@@ -147,7 +145,7 @@ class GlassesSteamVrTest {
             status(activity, SteamVr.Status.RUNNING)
             status(activity, SteamVr.Status.UNAVAILABLE)
             assertTrue(SessionState.steamVr)
-            action("stop")
+            action(activity, "stop")
             assertFalse(SessionState.steamVr)
         }
     }
@@ -177,11 +175,9 @@ class GlassesSteamVrTest {
 
     @Test fun rapidRestartDoesNotLaunchTheCancelledPreparedRequest() = withLaunch(auto3d = false) { activity ->
         SessionState.steamVr = false
-        val action = SessionActivity::class.java.getDeclaredMethod("steamVrAction", String::class.java)
-            .apply { isAccessible = true }
-        action.invoke(activity, "start")
-        action.invoke(activity, "stop")
-        action.invoke(activity, "start")
+        action(activity, "start")
+        action(activity, "stop")
+        action(activity, "start")
         shadowOf(Looper.getMainLooper()).idle()
         val worker = SessionActivity::class.java.getDeclaredField("steamVrWorker")
             .apply { isAccessible = true }.get(null) as ThreadPoolExecutor
@@ -234,6 +230,11 @@ class GlassesSteamVrTest {
         assertNull(spatialGate.deadline)
         assertTrue(spatialGate.spatialEnabled(true, SystemClock.uptimeMillis()))
         assertTrue(commands.isEmpty())
+    }
+
+    private fun action(activity: SessionActivity, name: String) {
+        SessionActivity::class.java.getDeclaredMethod("steamVrAction", String::class.java, Long::class.javaPrimitiveType)
+            .apply { isAccessible = true }.invoke(activity, name, SystemClock.elapsedRealtimeNanos())
     }
 
     private fun status(activity: SessionActivity, status: SteamVr.Status) {

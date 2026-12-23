@@ -1,5 +1,8 @@
 package com.droiddeck.launcher.gpu
 
+import com.droiddeck.launcher.agent.AgentException
+import com.droiddeck.launcher.agent.AgentGuest
+import com.droiddeck.launcher.session.SessionState
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -17,6 +20,27 @@ import kotlin.math.sqrt
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE)
 class CardboardTest {
+    @Test fun immersiveStartRequiresLiveAgentOwnershipSupport() {
+        assertFalse(SteamVr.supportsOwnedXr(null))
+        assertFalse(SteamVr.supportsOwnedXr(JSONObject().put("pid", 42)))
+        assertTrue(SteamVr.supportsOwnedXr(JSONObject().put("ownedXr", true)))
+        val previous = JSONObject().put("orderedVrMenu", true)
+        assertTrue(SteamVr.supportsOwnedXr(previous))
+        assertFalse(SteamVr.supportsOwnedXr(previous.put("ownedXr", false)))
+    }
+
+    @Test fun questPreflightRequiresTheSelectedHelperToConfirmOwnedLaunches() {
+        val reply = JSONObject().put("ok", true).put("compatible", true)
+        assertEquals(SteamVr.QuestHelper.UNAVAILABLE, SteamVr.questHelperResult(reply))
+        reply.put("action", "check-quest").put("override", true)
+        assertEquals(SteamVr.QuestHelper.INCOMPATIBLE_OVERRIDE, SteamVr.questHelperResult(reply))
+        assertEquals(SteamVr.QuestHelper.INCOMPATIBLE_OVERRIDE, SteamVr.questHelperResult(reply.put("lifecycle", "ordered-v2")))
+        assertEquals(SteamVr.QuestHelper.READY, SteamVr.questHelperResult(reply.put("lifecycle", "ordered-v3")))
+        assertEquals(SteamVr.QuestHelper.INCOMPATIBLE_OVERRIDE, SteamVr.questHelperResult(reply.put("compatible", false)))
+        assertEquals(SteamVr.QuestHelper.UNAVAILABLE, SteamVr.questHelperResult(reply.put("override", false)))
+        assertEquals(SteamVr.QuestHelper.UNAVAILABLE, SteamVr.questHelperResult(reply.put("ok", false).put("compatible", true)))
+    }
+
     private val eps = 1e-4f
 
     private fun assertVec(expected: FloatArray, actual: FloatArray) = assertArrayEquals(expected, actual, eps)
@@ -64,6 +88,192 @@ class CardboardTest {
             SteamVr.parse(answer("ok" to true, "installed" to true, "driver" to true).put("exitCode", 1)))
     }
 
+    @Test fun onlyDefinitiveRefusalAllowsANewerXrLaunchToRetry() {
+        for (result in SteamVr.XrStart.entries) {
+            assertFalse(result.canRetryNewerStart(100, 100))
+            assertFalse(result.canRetryNewerStart(100, 50))
+            assertEquals(!result.needsCleanup, result.canRetryNewerStart(100, 200))
+        }
+    }
+
+    @Test fun xrCleanupRemainsScopedToStartedOrPossiblyStartedLaunches() {
+        assertFalse(SteamVr.XrStart.BUSY.needsCleanup)
+        assertFalse(SteamVr.XrStart.REJECTED.needsCleanup)
+        assertTrue(SteamVr.XrStart.STARTED.needsCleanup)
+        assertTrue(SteamVr.XrStart.FAILED.needsCleanup)
+    }
+
+    @Test fun onlyOwnerScopedStopsCanReachTheGuestAfterSessionEnd() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val owner = java.util.UUID.randomUUID().toString()
+        val running = SessionState.running
+        try {
+            SessionState.running = false
+            val normal = runCatching { AgentGuest.call(context, JSONObject().put("kind", "vr"), 0) }.exceptionOrNull()
+            assertEquals("NO_ACTIVE_SESSION", (normal as AgentException).code)
+            for (action in listOf("stop-quest", "stop-android-xr")) {
+                val stopped = runCatching { AgentGuest.stopOwnedXr(context, action, owner, 0) }.exceptionOrNull()
+                assertEquals("AGENT_UNAVAILABLE", (stopped as AgentException).code)
+            }
+            assertTrue(runCatching { AgentGuest.stopOwnedXr(context, "stop", owner, 0) }.exceptionOrNull() is IllegalArgumentException)
+            assertTrue(runCatching { AgentGuest.stopOwnedXr(context, "stop-quest", "", 0) }.exceptionOrNull() is IllegalArgumentException)
+        } finally {
+            SessionState.running = running
+        }
+    }
+
+    @Test fun androidXrPersistsOwnershipBeforeDispatchAndRecoversOnlyAbandonedLaunches() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val prefs = context.getSharedPreferences("android_xr_cleanup", android.content.Context.MODE_PRIVATE)
+        for (result in SteamVr.XrStart.values()) {
+            val owner = java.util.UUID.randomUUID().toString()
+            var recorded = false
+            assertEquals(result, SteamVr.launchAndroidXr(context, owner) {
+                recorded = !prefs.getString(owner, null).isNullOrBlank()
+                result
+            })
+            assertTrue(recorded)
+            assertEquals(result.needsCleanup, prefs.contains(owner))
+            SteamVr.recoverAndroidXrStops(context) { error("live or unclaimed launch") }
+            if (result.needsCleanup) {
+                prefs.edit().putString(owner, "previous-process").commit()
+                val stopped = mutableListOf<String>()
+                SteamVr.recoverAndroidXrStops(context) { stopped.add(it) }
+                assertEquals(listOf(owner), stopped)
+                assertFalse(prefs.contains(owner))
+            }
+        }
+    }
+
+    @Test fun androidXrReentryRetriesOnlyPendingOwnersAndKeepsUnconfirmedStops() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val original = java.util.UUID.randomUUID().toString()
+        val next = java.util.UUID.randomUUID().toString()
+        SteamVr.recoverAndroidXrStops(context) { error("no shutdown requested") }
+        SteamVr.rememberAndroidXrStop(context, original)
+        val attempts = mutableListOf<String>()
+        SteamVr.recoverAndroidXrStops(context) {
+            attempts.add(it)
+            false
+        }
+        SteamVr.recoverAndroidXrStops(context) {
+            attempts.add(it)
+            SteamVr.rememberAndroidXrStop(context, next)
+            true
+        }
+        SteamVr.recoverAndroidXrStops(context) { attempts.add(it) }
+        SteamVr.recoverAndroidXrStops(context) { error("already confirmed") }
+        assertEquals(listOf(original, original, next), attempts)
+    }
+
+    @Test fun xrCleanupRetriesOnlyForTheOriginalSessionAndStopsAtTheLimit() {
+        var calls = 0
+        assertTrue(SteamVr.retryXrCleanup({ true }, {}) { ++calls == 2 })
+        assertEquals(2, calls)
+        assertFalse(SteamVr.retryXrCleanup({ false }, {}) { error("session changed") })
+        var current = true
+        assertFalse(SteamVr.retryXrCleanup({ current }, {}) {
+            check(current)
+            current = false
+            false
+        })
+        assertFalse(SteamVr.retryXrCleanup({ true }, {}) { calls++; false })
+        assertEquals(4, calls)
+    }
+
+    private fun inSession(check: () -> Unit) {
+        val previous = SessionState.sessionId
+        SessionState.sessionId = "original"
+        try {
+            check()
+        } finally {
+            SessionState.sessionId = previous
+        }
+    }
+
+    @Test fun bothMenuActionsKeepTheirTimestampEvenWithAnOlderAgent() {
+        for ((action, command) in listOf("start" to "start", "stop" to "stop-before")) {
+            val current = SteamVr.menuRequest(action, 123L, JSONObject().put("orderedVrMenu", true)) {
+                error("unexpected fallback")
+            }
+            assertEquals("vr", current.getString("kind"))
+            assertEquals(command, current.getString("action"))
+            assertEquals(123L, current.getLong("requestedAtNs"))
+            val fallback = SteamVr.menuRequest(action, 123L, JSONObject()) { "bundled agent" }
+            assertEquals("exec", fallback.getString("kind"))
+            val argv = fallback.getJSONArray("argv")
+            assertEquals("bundled agent", fallback.getString("stdin"))
+            assertEquals(listOf("python3", "-I", "-", "--steamvr-$command", "123"),
+                (0 until argv.length()).map { argv.getString(it) })
+        }
+        assertEquals("install", SteamVr.menuRequest("install", 0L, null) { error("fallback") }.getString("action"))
+    }
+
+    @Test fun onlyRetryExplicitStopContention() {
+        val answer = JSONObject().put("ok", true).put("exitCode", 76)
+        assertEquals(SteamVr.MenuResult.FAILED, SteamVr.menuResult("stop", false, answer))
+        assertEquals(SteamVr.MenuResult.LOCK_TIMEOUT, SteamVr.menuResult("stop", true, answer))
+        answer.put("lockTimedOut", true)
+        assertEquals(SteamVr.MenuResult.LOCK_TIMEOUT, SteamVr.menuResult("stop", false, answer))
+        assertEquals(SteamVr.MenuResult.FAILED, SteamVr.menuResult("start", true, answer))
+        answer.put("exitCode", 75)
+        assertEquals(SteamVr.MenuResult.STOP_REFUSED, SteamVr.menuResult("stop", true, answer))
+    }
+
+    @Test fun refusedStopOffersRetryOnlyWhenTheMenuStillShowsStop() {
+        val answer = JSONObject().put("ok", true).put("exitCode", 75)
+        for (bundled in listOf(false, true)) {
+            assertEquals(SteamVr.MenuResult.STOP_REFUSED, SteamVr.menuResult("stop", bundled, answer))
+            assertEquals(SteamVr.MenuResult.FAILED, SteamVr.menuResult("start", bundled, answer))
+        }
+        for (status in SteamVr.Status.entries) {
+            val message = if (status == SteamVr.Status.RUNNING) com.droiddeck.launcher.R.string.steamvr_retry_stop
+                else com.droiddeck.launcher.R.string.steamvr_cleanup_unconfirmed
+            assertEquals(message, SteamVr.menuFailureMessage("stop", status, SteamVr.MenuResult.FAILED))
+            val refused = if (status == SteamVr.Status.RUNNING) message else com.droiddeck.launcher.R.string.steamvr_stop_after_start
+            assertEquals(refused, SteamVr.menuFailureMessage("stop", status, SteamVr.MenuResult.STOP_REFUSED))
+            assertEquals(com.droiddeck.launcher.R.string.cardboard_steamvr_failed, SteamVr.menuFailureMessage("start", status, SteamVr.MenuResult.FAILED))
+            assertEquals(com.droiddeck.launcher.R.string.cardboard_steamvr_failed, SteamVr.menuFailureMessage("install", status, SteamVr.MenuResult.FAILED))
+        }
+    }
+
+    @Test fun menuStopYieldsTheWorkerAndAnnouncesContentionOnlyOnce() = inSession {
+        val queue = ArrayDeque<Runnable>()
+        val events = mutableListOf<String>()
+        var calls = 0
+        SteamVr.runMenu("original", { 0L }, {
+            if (++calls <= 2) SteamVr.MenuResult.LOCK_TIMEOUT else SteamVr.MenuResult.DONE
+        }, { events += "pending" }, { queue.addLast(it) }) { events += "done $it" }
+        assertEquals(1, calls)
+        events += "new action"
+        queue.removeFirst().run()
+        queue.removeFirst().run()
+        assertTrue(queue.isEmpty())
+        assertEquals(listOf("pending", "new action", "done DONE"), events)
+    }
+
+    @Test fun menuStopHasADeadlineAndCannotEscapeItsSession() = inSession {
+        var now = 0L
+        var calls = 0
+        val queue = ArrayDeque<Runnable>()
+        val finished = mutableListOf<SteamVr.MenuResult>()
+        fun stop() = SteamVr.runMenu("original", { now }, {
+            calls++
+            SteamVr.MenuResult.LOCK_TIMEOUT
+        }, {}, { queue.addLast(it) }) { finished += it }
+        stop()
+        now += 60_000L
+        queue.removeFirst().run()
+        assertEquals(listOf(SteamVr.MenuResult.FAILED), finished)
+        stop()
+        SessionState.sessionId = "replacement"
+        queue.removeFirst().run()
+        stop()
+        assertEquals(2, calls)
+        assertEquals(listOf(SteamVr.MenuResult.FAILED), finished)
+        assertTrue(queue.isEmpty())
+    }
+
     @Test fun steamVrReportsDownloadPercentOnlyWhileInstalling() {
         fun answer(installing: Boolean, downloaded: Long?, size: Long?) = JSONObject().apply {
             put("ok", true)
@@ -86,6 +296,11 @@ class CardboardTest {
             exitCode?.let { put("exitCode", it) }
             started?.let { put("started", it) }
         }
+        assertEquals(SteamVr.XrStart.REJECTED, SteamVr.xrStartResult(answer(false)))
+        assertEquals(SteamVr.XrStart.BUSY, SteamVr.xrStartResult(answer(true, exitCode = 75)))
+        assertEquals(SteamVr.XrStart.LOCK_TIMEOUT, SteamVr.xrStartResult(answer(true, exitCode = 76)))
+        assertEquals(SteamVr.XrStart.FAILED, SteamVr.xrStartResult(answer(true, exitCode = 1)))
+        assertEquals(SteamVr.XrStart.STARTED, SteamVr.xrStartResult(answer(true, exitCode = 0)))
         assertTrue(SteamVr.succeeded("start", answer(true, exitCode = 0)))
         assertTrue(SteamVr.succeeded("stop", answer(true, exitCode = 0)))
         assertFalse(SteamVr.succeeded("start", answer(true, exitCode = 1)))
