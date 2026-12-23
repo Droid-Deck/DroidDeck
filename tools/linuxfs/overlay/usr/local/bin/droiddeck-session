@@ -2040,9 +2040,13 @@ case $mode in
             # twice. Only regular files are read, so nothing found in a folder can hold the job up.
             decky_scan() {
               local dir index
+              local -A decky_seen=()
               decky_found=()
+              # a folder saved to again is listed again, and is read once
               for dir in /var/lib/droiddeck-snapshots /var/lib/droiddeck-snapshots/*/ "${decky_outside[@]}"; do
-                [ -n "$dir" ] && [ -e "$dir" ] || continue
+                dir=${dir%/}
+                [ -n "$dir" ] && [ -z "${decky_seen[$dir]:-}" ] && [ -e "$dir" ] || continue
+                decky_seen[$dir]=1
                 [ -r "$dir" ] && [ -x "$dir" ] || return 1
                 for index in "$dir"/p*.idx; do [ -f "$index" ] && decky_found+=("$index"); done
               done
