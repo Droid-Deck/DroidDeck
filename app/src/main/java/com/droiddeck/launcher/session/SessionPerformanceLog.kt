@@ -582,6 +582,11 @@ object SessionPerformanceLog {
         reservedMutations.any { overlaps(it, path) }
     }
 
+    internal fun isReservedMutationOrDescendant(file: File): Boolean = synchronized(lock) {
+        val path = canonicalPath(file) ?: return@synchronized true
+        reservedMutations.any { path == it || path.startsWith("$it/") }
+    }
+
     private fun canonicalPath(file: File): String? =
         runCatching { file.canonicalFile.toPath().normalize().toString() }.getOrNull()
 
