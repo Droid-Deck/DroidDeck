@@ -43,6 +43,7 @@ AUTH_FILE = os.path.join(DATA, "auth", "auth.json")
 AUTH_ENV = "prod"
 AUTO_SIGN_IN = os.path.join(STATE, "auto-sign-in")
 SIGNED_OUT = os.path.join(STATE, "signed-out")
+SIGN_IN_FAILED = os.path.join(STATE, "sign-in-failed.json")
 WEB_COOKIES = os.path.join(DATA, "cookies")
 A11Y_OFF = ("NO_AT_BRIDGE", "GTK_A11Y")
 A11Y_WEB_ROOT = "/org/a11y/webkit/accessible"
@@ -124,6 +125,7 @@ STEAM_WAIT = 20.0
 STEAM_CLAIM_WAIT = 90.0
 CLAIM_PEEK = 0.5
 SIGN_IN_WAIT = 90.0
+SIGN_IN_RETRY = 24 * 60 * 60.0
 REGISTER_WAIT = 30.0
 AUTO_SIGN_IN_FRESH = 120.0
 FIRST_RUN_PRESSES = 3
@@ -538,6 +540,18 @@ def signed_in():
     auth = read_json(AUTH_FILE)
     entry = auth.get(AUTH_ENV) if isinstance(auth, dict) else None
     return isinstance(entry, dict) and isinstance(entry.get("refresh_token"), str) and bool(entry["refresh_token"])
+
+
+def note_failed_sign_in(version):
+    with contextlib.suppress(OSError):
+        write_json(SIGN_IN_FAILED, {"at": time.time(), "version": version})
+
+
+def sign_in_failed(version):
+    noted = read_json(SIGN_IN_FAILED)
+    if not isinstance(noted, dict) or noted.get("version") != version or not isinstance(noted.get("at"), (int, float)):
+        return False
+    return 0 <= time.time() - noted["at"] < SIGN_IN_RETRY
 
 
 def forget_sign_in():
@@ -1355,6 +1369,7 @@ class Session:
             self.carried = False
             self.was_signed_in = True
             remove(AUTO_SIGN_IN)
+            remove(SIGN_IN_FAILED)
             say("the launcher is signed in")
             return
         if now < self.press_at or self.sign_in_pressed:
@@ -1482,6 +1497,7 @@ def retire_hidden():
 
 def serve(mode):
     if mode == "visible":
+        remove(SIGN_IN_FAILED)
         retire_hidden()
     with instance_guard() as free:
         if not free:
@@ -1592,10 +1608,15 @@ def launch(options):
         return answer(False, reason="not-installed")
     if not report["fex"]:
         return answer(False, reason="no-fex")
-    if not report["signedIn"] and not handoff_ready():
+    info = live_instance()
+    if report["signedIn"]:
+        remove(SIGN_IN_FAILED)
+    elif info is None and sign_in_failed(report["app"]):
+        say("the launcher could not sign in before; starting %s without it" % app)
+        return answer(False, reason="signed-out")
+    elif not handoff_ready():
         return answer(False, reason="signed-out")
     remove(os.path.join(folder, ARGS_FILE))
-    info = live_instance()
     spawned = None
     if info is None:
         log = os.path.join(LOGS, "hidden.log")
@@ -1615,6 +1636,9 @@ def launch(options):
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         reply = {"ok": False, "reason": "error-" + type(error).__name__}
     if not reply.get("ok"):
+        if spawned is not None and reply.get("reason") == "signed-out":
+            say("the launcher did not sign in")
+            note_failed_sign_in(report["app"])
         stop_spawned(spawned, info)
         return answer(False, reason=reply.get("reason") or "no-launch")
     write_args(folder, sidecar, reply.get("args") or [])

@@ -77,6 +77,7 @@ class EpicTestCase(unittest.TestCase):
             "V1_MANIFESTS": str(self.home / ".local/share/Epic/EpicGamesLauncher/Data/Manifests"),
             "AUTO_SIGN_IN": str(state / "auto-sign-in"),
             "SIGNED_OUT": str(state / "signed-out"),
+            "SIGN_IN_FAILED": str(state / "sign-in-failed.json"),
             "WEB_COOKIES": str(data / "cookies"),
         }
         for name, value in patches.items():
@@ -1243,6 +1244,71 @@ class LaunchTest(EpicTestCase):
                 mock.patch.dict(G, {"fex_tool": lambda request=False: None}):
             self.assertEqual(1, G["launch"](dict(options)))
         self.assertEqual("not-installed", json.loads(out.getvalue())["reason"])
+
+    def launching(self, signed_in=False, reply=None, live=None):
+        folder = self.tmp / "Fig"
+        folder.mkdir(exist_ok=True)
+        (folder / ".droiddeck-store.json").write_text(json.dumps({"store": "epic", "id": "Fig"}))
+        (folder / ".droiddeck-launch.bat").write_text("goto client .droiddeck-epic-args")
+        started = []
+        proc = mock.Mock(pid=4321, poll=mock.Mock(return_value=None))
+
+        def spawn(*args, **kwargs):
+            started.append(args[0])
+            return proc
+
+        report = {"app": self.version, "installed": True, "fex": True, "signedIn": signed_in}
+        info = {"pid": 4321, "broker": "/run/x.sock", "mode": "hidden"}
+        with mock.patch("sys.stdout", new_callable=io.StringIO) as out, \
+                mock.patch.object(subprocess, "Popen", spawn), \
+                mock.patch.dict(G, {"status": lambda: report, "handoff_ready": lambda: True,
+                                    "live_instance": lambda: live or (info if started else None),
+                                    "stop_spawned": lambda *a: None, "write_args": lambda *a: None,
+                                    "hand_off": lambda *a: reply or {"ok": False, "reason": "signed-out"}}):
+            G["launch"]({"app": "Fig", "namespace": "ns", "item": "it", "folder": str(folder)})
+        return len(started), json.loads(out.getvalue()).get("reason")
+
+    version = "1.0"
+
+    def test_a_failed_sign_in_is_not_waited_for_again(self):
+        self.assertEqual((1, "signed-out"), self.launching())
+        self.assertEqual((0, "signed-out"), self.launching())
+
+    def test_a_failed_sign_in_is_tried_again_later_or_after_a_launcher_update(self):
+        self.launching()
+        noted = json.loads(Path(G["SIGN_IN_FAILED"]).read_text())
+        for at in (time.time() - G["SIGN_IN_RETRY"] - 5, time.time() + 3600):
+            Path(G["SIGN_IN_FAILED"]).write_text(json.dumps(dict(noted, at=at)))
+            self.assertEqual(1, self.launching()[0])
+        self.version = "1.1"
+        self.assertEqual(1, self.launching()[0])
+
+    def test_other_failures_do_not_skip_the_launcher(self):
+        self.launching(reply={"ok": False, "reason": "client-not-ready"})
+        self.assertEqual(1, self.launching(reply={"ok": True})[0])
+        self.assertFalse(Path(G["SIGN_IN_FAILED"]).exists())
+
+    def test_a_signed_in_or_open_launcher_is_used_after_a_failed_sign_in(self):
+        self.launching()
+        self.assertEqual((0, None), self.launching(live={"pid": 1, "broker": "/run/x.sock", "mode": "visible"}, reply={"ok": True}))
+        self.assertEqual((1, None), self.launching(signed_in=True, reply={"ok": True}))
+        self.assertFalse(Path(G["SIGN_IN_FAILED"]).exists())
+
+    def test_opening_the_launcher_forgets_a_failed_sign_in(self):
+        self.launching()
+        with mock.patch.object(G["Session"], "run", return_value=0), mock.patch.object(G["Session"], "stop", lambda session: None), \
+                mock.patch.object(signal, "signal"), mock.patch.dict(G, {"retire_hidden": lambda: None}):
+            G["serve"]("hidden")
+            self.assertTrue(Path(G["SIGN_IN_FAILED"]).exists())
+            G["serve"]("visible")
+        self.assertFalse(Path(G["SIGN_IN_FAILED"]).exists())
+
+    def test_an_unreadable_failed_sign_in_note_is_ignored(self):
+        path = Path(G["SIGN_IN_FAILED"])
+        path.parent.mkdir(parents=True)
+        for text in ("", "[]", '{"version": "1.0"}', '{"version": "1.0", "at": "x"}'):
+            path.write_text(text)
+            self.assertFalse(G["sign_in_failed"]("1.0"), text)
 
     def test_a_start_error_is_reported_and_cleaned_up(self):
         stopped = []

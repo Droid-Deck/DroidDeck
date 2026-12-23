@@ -57,7 +57,8 @@ object EpicClient {
     private const val AUTH = "auth/auth.json"
     private const val SIGNED_OUT = "signed-out"
     private const val AUTO_SIGN_IN = "auto-sign-in"
-    private val UNINSTALL_PATHS = listOf("current.json", "app", "runtime", "downloads", "bin", "fex", "run", "logs", "status.json", "instance.json")
+    private const val SIGN_IN_FAILED = "sign-in-failed.json"
+    private val UNINSTALL_PATHS = listOf("current.json", "app", "runtime", "downloads", "bin", "fex", "run", "logs", "status.json", "instance.json", SIGN_IN_FAILED)
     private const val COOKIE_DOMAIN = ".epicgames.com"
     private val COOKIE_PATHS = listOf("/", "/id")
     private val COOKIE_URLS = listOf(
@@ -99,6 +100,7 @@ object EpicClient {
         if (signedIn) runCatching { File(stateDir(app), SIGNED_OUT).writeText("${System.currentTimeMillis() / 1000}\n") }
         auth.delete()
         File(stateDir(app), AUTO_SIGN_IN).delete()
+        File(stateDir(app), SIGN_IN_FAILED).delete()
         Log.i(TAG, if (signedIn) "signed the Epic Games Launcher out too" else "the Epic Games Launcher was already signed out")
         return signedIn
     }
