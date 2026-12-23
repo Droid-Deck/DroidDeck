@@ -5921,7 +5921,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onFrame(null)
             return
         }
-        withPictureFrame { done ->
+        withComposedPicture { done ->
             try {
                 android.view.PixelCopy.request(source, bitmap, { result ->
                     done()
@@ -5976,6 +5976,22 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 onFrame(null)
             }
         }
+    }
+
+    /** PixelCopy cannot see frames shown on the game's own display layer, so they are composed for the copy. */
+    private fun withComposedPicture(copy: (done: () -> Unit) -> Unit) {
+        val settled = composedHolds > 0
+        holdComposedOutput(true)
+        uiHandler.postDelayed({
+            withPictureFrame { done ->
+                var released = false
+                copy {
+                    done()
+                    if (!released) holdComposedOutput(false)
+                    released = true
+                }
+            }
+        }, if (settled) 0L else FREEZE_COMPOSE_MS)
     }
 
     /** PixelCopy reads the last queued buffer, which black frame insertion makes black every other refresh. */
