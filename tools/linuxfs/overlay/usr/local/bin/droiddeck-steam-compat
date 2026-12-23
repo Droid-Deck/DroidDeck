@@ -534,6 +534,8 @@ DOWNLOAD_PAUSE_JS = r"""
   if (window.__droiddeckDlPauseRecovery && !window.__droiddeckDlPause) {
     window.__droiddeckDlPause = window.__droiddeckDlPauseRecovery;
     delete window.__droiddeckDlPauseRecovery;
+  } else if (window.__droiddeckDlPause && window.__droiddeckDlPauseRecovery !== window.__droiddeckDlPause) {
+    delete window.__droiddeckDlPauseRecovery;
   }
   if (window.__droiddeckDlPause) { window.__droiddeckDlPause.stopped = false; return "present"; }
   const overview = () => {
@@ -565,7 +567,7 @@ DOWNLOAD_PAUSE_JS = r"""
   };
   let flag = null;
   try { flag = localStorage.getItem(KEY); } catch (e) {}
-  if (flag) enable(true);
+  if (flag && !window.__droiddeckDlPauseMarkerUnsafe) enable(true);
   // Steam's own handler updates the store for the same message; the check runs after it.
   SteamClient.Downloads.RegisterForDownloadOverview?.(() => Promise.resolve().then(watch));
   SteamClient.Input.RegisterForControllerInputMessages(() => {
@@ -594,23 +596,8 @@ DOWNLOAD_PAUSE_UNDO_JS = r"""
   const deferOwned = false;
   let flag = null;
   try { flag = localStorage.getItem("droiddeckDownloadsPaused"); } catch (e) {}
-  const handler = window.__droiddeckDlPauseRecovery || window.__droiddeckDlPause;
-  if (deferOwned) {
-    if (handler) {
-      handler.stopped = true;
-      handler.ours = false;
-      handler.sawPaused = false;
-      try { localStorage.removeItem("droiddeckDownloadsPaused"); } catch (e) { return "unavailable"; }
-      if (window.__droiddeckDlPause === handler) delete window.__droiddeckDlPause;
-      if (window.__droiddeckDlPauseRecovery === handler) delete window.__droiddeckDlPauseRecovery;
-      return "deferred";
-    }
-    if (flag) {
-      try { localStorage.removeItem("droiddeckDownloadsPaused"); } catch (e) { return "unavailable"; }
-      return "deferred";
-    }
-    return "";
-  }
+  const handler = window.__droiddeckDlPause || window.__droiddeckDlPauseRecovery;
+  if (deferOwned) return "deferred";
   if (handler?.ours && flag) {
     handler.stopped = true;
     window.__droiddeckDlPauseRecovery = handler;
@@ -622,7 +609,8 @@ DOWNLOAD_PAUSE_UNDO_JS = r"""
     handler.ours = false;
     handler.sawPaused = false;
     if (flag) {
-      try { localStorage.removeItem("droiddeckDownloadsPaused"); } catch (e) { return "unavailable"; }
+      try { localStorage.removeItem("droiddeckDownloadsPaused"); }
+      catch (e) { window.__droiddeckDlPauseMarkerUnsafe = true; return "unavailable"; }
     }
     if (window.__droiddeckDlPause === handler) delete window.__droiddeckDlPause;
     if (window.__droiddeckDlPauseRecovery === handler) delete window.__droiddeckDlPauseRecovery;
@@ -630,8 +618,12 @@ DOWNLOAD_PAUSE_UNDO_JS = r"""
   }
   if (!flag) return "";
   if (typeof SteamClient?.Downloads?.EnableAllDownloads !== "function") return "unavailable";
+  if (window.__droiddeckDlPauseMarkerUnsafe) return "";
   try { SteamClient.Downloads.EnableAllDownloads(true, "0"); } catch (e) { return "unavailable"; }
-  try { localStorage.removeItem("droiddeckDownloadsPaused"); } catch (e) {}
+  try { localStorage.removeItem("droiddeckDownloadsPaused"); } catch (e) {
+    window.__droiddeckDlPauseMarkerUnsafe = true;
+    return "unavailable";
+  }
   return "resumed";
 })()
 """
