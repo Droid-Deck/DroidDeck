@@ -1318,6 +1318,13 @@ object ComponentsManager {
                                 }.onFailure { Log.w(TAG, "reconcile guarded DXVK rollback for ${p.name}", it) }.isSuccess
                                 if (!reconciled) continue
                             }
+                            if (kind == "guardedTrial") {
+                                val pending = state.optJSONObject("pendingGuardedTrials")?.optJSONObject(pid)
+                                if (pending?.optJSONObject(comp)?.optString("targetFile") == q.optString("targetFile")) {
+                                    pending.remove(comp)
+                                    if (pending.length() == 0) state.optJSONObject("pendingGuardedTrials")?.remove(pid)
+                                }
+                            }
                             comps.remove(comp)
                             continue
                         }
