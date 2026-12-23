@@ -88,6 +88,16 @@ object ComponentUpdater {
 
     internal fun rejectedDxvkNightlies(context: Context): Set<String> = rejectedDxvkNightlies(load(context))
 
+    internal fun hasPendingRestoreForProton(context: Context, protonId: String): Boolean {
+        val lines = load(context).optJSONObject("lines") ?: return false
+        return lines.keys().asSequence().filter { it.startsWith("dxvk") || it.startsWith("vkd3d") }.any { key ->
+            val line = lines.optJSONObject(key) ?: return@any false
+            if (line.optJSONObject("restore")?.has(protonId) == true) return@any true
+            val target = line.optJSONObject("restoreTargets")?.optJSONObject(protonId) ?: return@any false
+            target.optString("comp", "dxvk") in setOf("dxvk", "vkd3d")
+        }
+    }
+
     internal fun hasPendingDxvkRestore(context: Context): Boolean = hasPendingDxvkRestore(load(context))
 
     private fun hasPendingDxvkRestore(state: JSONObject): Boolean {
