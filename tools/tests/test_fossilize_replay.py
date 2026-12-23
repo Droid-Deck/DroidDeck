@@ -7,9 +7,11 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import struct
 import subprocess
 import tempfile
+import time
 import unittest
 import zlib
 
@@ -28,6 +30,39 @@ def set_profile(archive, minor, key, application=None):
     # The first 24 hex digits select the resource tag. The next 16 determine replay order.
     entry = b"0" * 24 + f"{key:016x}".encode() + struct.pack("<4I", len(record), 1, zlib.crc32(record), len(record))
     archive.write_bytes(data[:16] + entry + record + data[72 + length:])
+
+
+def add_sets(archive, used=0, empty=0, dynamic=0, flags=0):
+    empty_set, dynamic_set = f"{0xe:016x}", f"{0xd:016x}"
+    data = archive.read_bytes()
+    output = data[:16]
+
+    def write(key, record):
+        nonlocal output
+        record = json.dumps(record).encode()
+        output += key + struct.pack("<4I", len(record), 1, zlib.crc32(record), len(record)) + record
+
+    offset = 16
+    while offset < len(data):
+        length, encoding, _, _ = struct.unpack_from("<4I", data, offset + 40)
+        end = offset + 56 + length
+        key, record = data[offset:offset + 40], data[offset + 56:end]
+        tag = int(key[:24], 16)
+        if tag in (2, 3):
+            state = json.loads(zlib.decompress(record) if encoding == 2 else record)
+        if tag == 2:
+            info = next(iter(state["setLayouts"].values()))
+            for name, bindings in ((empty_set, []), (dynamic_set, [{**info["bindings"][0], "descriptorType": 8}])):
+                write(key[:24] + name.encode(), {**state, "setLayouts": {name: {**info, "bindings": bindings}}})
+        if tag == 3:
+            for layout in state["pipelineLayouts"].values():
+                layout["setLayouts"] += layout["setLayouts"][:1] * used + [empty_set] * empty + [dynamic_set] * dynamic
+                layout["flags"] = flags
+            write(key, state)
+        else:
+            output += data[offset:end]
+        offset = end
+    archive.write_bytes(output)
 
 
 @unittest.skipUnless(os.environ.get("FOSSILIZE_CLI"), "requires a host Fossilize build")
@@ -61,9 +96,9 @@ void main() {{ result = uint({value}); }}
         subprocess.run([synth, "--comp", shader, "--spec", "0", "u32", "8",
                         "--multi-spec", "0", str(count - 1), "--output", path], check=True)
 
-    def run_replay(self, *files, **environment):
+    def run_replay(self, *files, timeout=8, **environment):
         tool = Path(os.environ["FOSSILIZE_CLI"]) / "fossilize-replay"
-        args = [tool, "--progress", "--num-threads", "2", "--timeout-seconds", "8",
+        args = [tool, "--progress", "--num-threads", "2", "--timeout-seconds", str(timeout),
                 "--replayer-cache", self.root / "replayed", *files]
         return subprocess.run(args, env=dict(os.environ, MESA_SHADER_CACHE_DIR=str(self.root),
                                              **{**self.environment, **environment}),
@@ -179,6 +214,64 @@ class OlderDriverTest(RecordedApplicationTest):
         manifest.write_text(json.dumps({"file_format_version": "1.0.1",
                                         "ICD": {"library_path": str(library), "api_version": "1.4.0"}}))
         self.environment = {"VK_DRIVER_FILES": str(manifest), "CAP_MINOR": "3"}
+
+    def large_layouts(self):
+        calls = self.root / "calls"
+        lines = calls.read_text().splitlines() if calls.exists() else []
+        return [int(line.split()[1], 16) for line in lines if line.startswith("large_layout")]
+
+    def assert_layouts(self, mode, compiled, probes, *files):
+        run = self.run_replay(*(files or (self.local,)), CAP_LAYOUTS=mode, CAP_CALLS=str(self.root / "calls"))
+        self.assertEqual(run.returncode, 0, run.stdout)
+        self.assertRegex(run.stdout, r"Clean crashes 0")
+        self.assertRegex(run.stdout, r"Compile compute\s+%d / 8, skipped %d," % (compiled, 8 - compiled))
+        self.assertEqual(self.large_layouts()[:len(probes)], probes)
+        return self.large_layouts()[len(probes):]
+
+    def test_mapping_driver_replays_recorded_layouts(self):
+        add_sets(self.local, empty=30, dynamic=1)
+        self.assertEqual(set(self.assert_layouts("map", 8, [9, 32])), {32})
+
+    def test_mapping_driver_never_sees_an_oversized_layout(self):
+        for extra in ({"used": 8}, {"empty": 32}, {"empty": 8, "flags": 2}):
+            with self.subTest(**extra):
+                (self.root / "calls").unlink(missing_ok=True)
+                self.synthesize(self.local, "1.3", 8)
+                add_sets(self.local, **extra)
+                self.assertEqual(self.assert_layouts("map", 0, [9, 32]), [])
+
+    def test_other_drivers_keep_the_limit(self):
+        add_sets(self.local, empty=30)
+        for mode, probes in (("refuse", [9, 32]), ("accept", [9]), ("crash_mapped", [9, 32]), ("exit", [9]),
+                             (str(int(signal.SIGSEGV)), [9]), (str(int(signal.SIGKILL)), [9]), ("hang", [9])):
+            with self.subTest(mode=mode):
+                (self.root / "calls").unlink(missing_ok=True)
+                started = time.monotonic()
+                self.assertEqual(self.assert_layouts(mode, 0, probes), [])
+                self.assertLess(time.monotonic() - started, 15)
+
+    def test_normal_layouts_compile_when_the_probe_dies(self):
+        self.assert_layouts(str(int(signal.SIGSEGV)), 8, [9])
+
+    def test_download_keeps_the_limit(self):
+        shutil.copy(self.local, self.download)
+        add_sets(self.download, empty=30)
+        self.assertEqual(self.assert_layouts("map", 0, [], self.download), [])
+
+    def test_probe_writes_no_cache(self):
+        self.replay(self.local)
+        entries = self.cache_entries()
+        for path in [self.root / entry for entry in entries] + list(self.root.glob("**/replayed*")):
+            path.unlink()
+        self.assert_layouts("map", 8, [9, 32])
+        self.assertEqual(self.cache_entries(), entries)
+
+    def test_hung_pipeline_is_stopped(self):
+        self.synthesize(self.local, "1.3", 3000)
+        started = time.monotonic()
+        run = self.run_replay(self.local, timeout=2, CAP_HANG_AT="40")
+        self.assertRegex(run.stdout, r"crashed or hung")
+        self.assertLess(time.monotonic() - started, 25)
 
     def test_download_newer_than_the_driver(self):
         set_profile(self.download, 3, 1)
