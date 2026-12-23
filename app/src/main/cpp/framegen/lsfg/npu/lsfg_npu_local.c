@@ -176,14 +176,30 @@ static void sleep_us(long us) { struct timespec t = {us / 1000000, (us % 1000000
 #define LSFG_NPU_LOCAL_REOPEN_WAIT_MS 2000
 #define LSFG_NPU_LOCAL_WATCH_MS 200
 static pthread_mutex_t kill_mu = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t vtcm_cv = PTHREAD_COND_INITIALIZER;
+static pthread_cond_t vtcm_cv;
+static pthread_once_t vtcm_cv_once = PTHREAD_ONCE_INIT;
+static int vtcm_cv_ready;
+static int vtcm_cv_monotonic;
 static int full_vtcm_handles;
+
+static void vtcm_cv_init(void) {
+    pthread_condattr_t attr;
+    if (pthread_condattr_init(&attr) == 0) {
+        const int monotonic = pthread_condattr_setclock(&attr, CLOCK_MONOTONIC) == 0;
+        vtcm_cv_ready = pthread_cond_init(&vtcm_cv, monotonic ? &attr : NULL) == 0;
+        vtcm_cv_monotonic = vtcm_cv_ready && monotonic;
+        pthread_condattr_destroy(&attr);
+    } else {
+        vtcm_cv_ready = pthread_cond_init(&vtcm_cv, NULL) == 0;
+    }
+}
 static unsigned kills;          // sessions killed in this process
 static int handles;             // compute-DSP handles counted open (from before their open to after their close)
 static int stale;               // of those, the ones open at the last kill and not closed yet
 static long long open_ms;       // when the open under way began (now_ms; 0: none)
 // Counts a handle about to be opened, or 0 when handles from before a kill are still open after the wait
 static int handle_begin(unsigned *gen, int full_vtcm, int *full_counted) {
+    pthread_once(&vtcm_cv_once, vtcm_cv_init);
     *full_counted = 0;
     for (int waited = 0;; waited += 50) {
         pthread_mutex_lock(&kill_mu);
@@ -243,14 +259,22 @@ static void handle_end(unsigned gen, int *opening, int *full_counted) {
     if (*full_counted) {
         full_vtcm_handles--;
         *full_counted = 0;
-        pthread_cond_broadcast(&vtcm_cv);
+        if (vtcm_cv_ready) pthread_cond_broadcast(&vtcm_cv);
     }
     pthread_mutex_unlock(&kill_mu);
 }
 
 int lsfg_npu_local_wait_full_vtcm_release(int timeout_ms) {
+    pthread_once(&vtcm_cv_once, vtcm_cv_init);
+    pthread_mutex_lock(&kill_mu);
+    if (!vtcm_cv_ready || (!vtcm_cv_monotonic && full_vtcm_handles > 0)) {
+        const int released = full_vtcm_handles == 0;
+        pthread_mutex_unlock(&kill_mu);
+        return released;
+    }
+    pthread_mutex_unlock(&kill_mu);
     struct timespec until;
-    clock_gettime(CLOCK_REALTIME, &until);
+    clock_gettime(CLOCK_MONOTONIC, &until);
     until.tv_sec += timeout_ms / 1000;
     until.tv_nsec += (long)(timeout_ms % 1000) * 1000000L;
     if (until.tv_nsec >= 1000000000L) { until.tv_sec++; until.tv_nsec -= 1000000000L; }

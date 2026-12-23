@@ -122,6 +122,7 @@ if (TARGET dxbc AND EXISTS ${DROIDDECK_FRAMEGEN_LSFG_DIR}/lsfg_engine.cpp
             PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
     target_link_libraries(droiddeckwayland dxbc atomic zerofg::zerofg m)
 else()
+    target_compile_definitions(droiddeckwayland PRIVATE DROIDDECK_NO_LSFG_NPU=1)
     message(STATUS "droiddeckwayland: frame-generation engines NOT built in (standalone build): stub")
     target_sources(droiddeckwayland PRIVATE src/framegen_engine_stub.c)
 endif()

@@ -2044,7 +2044,8 @@ static wl_fsr4_qnn *qnn_init_layout(const char *fsr4_dir, const char *wpack_rel,
     char arch_rel[96];
     cache_rel_path(q->dir, cache_file, arch_rel, sizeof arch_rel);
     const int slots = in_offs[0] == in_offs[1] ? 1 : 2;
-    int ok = graph_load_locked(&q->presets[0], q->dir, arch_rel, &q->buf, slots, in_offs, out_offs);
+    /* A built-in model is authoritative: never accept a pre-existing, writable cache as its graph. */
+    int ok = built ? 0 : graph_load_locked(&q->presets[0], q->dir, arch_rel, &q->buf, slots, in_offs, out_offs);
     if (!ok && wpk) {
         if (compile_wpack_to_cache_locked(q->dir, wpk, wpk_sz, arch_rel, graph_name, vtcm_mb, built != NULL)) {
             ok = graph_load_locked(&q->presets[0], q->dir, arch_rel, &q->buf, slots, in_offs, out_offs);

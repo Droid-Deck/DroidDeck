@@ -15,6 +15,13 @@
 #include <time.h>
 #include <unistd.h>
 
+#if defined(DROIDDECK_NO_LSFG_NPU)
+int lsfg_npu_local_wait_full_vtcm_release(int timeout_ms) {
+    (void)timeout_ms;
+    return 1;
+}
+#endif
+
 #define PAGE_ALIGN(n) (((uint64_t)(n) + 4095u) & ~(uint64_t)4095u)
 #define MIN_SIDE 64
 #define MAX_SIDE 2048

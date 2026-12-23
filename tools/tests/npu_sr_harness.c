@@ -7,6 +7,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+int lsfg_npu_local_wait_full_vtcm_release(int timeout_ms) {
+    (void)timeout_ms;
+    return 1;
+}
+
 #define VK_PRESENT_H
 const char *vkp_gpu_name(void) { return "test"; }
 void droiddeck_log(const char *tag, const char *fmt, ...);

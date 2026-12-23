@@ -40,6 +40,17 @@ class NpuSrTest(unittest.TestCase):
         self.assertIn('if (k == 0 && qr != VK_ERROR_DEVICE_LOST) split_abort(cmd);', source)
         self.assertIn('split_abort(g_cmds[0]);', source)
 
+    def test_lsfg_vtcm_wait_uses_one_monotonic_clock(self):
+        source = (REPO / 'app/src/main/cpp/framegen/lsfg/npu/lsfg_npu_local.c').read_text()
+        wait = source[source.index('int lsfg_npu_local_wait_full_vtcm_release('):source.index('static int handle_dead(')]
+        self.assertIn('pthread_condattr_setclock(&attr, CLOCK_MONOTONIC)', source)
+        self.assertIn('clock_gettime(CLOCK_MONOTONIC, &until)', wait)
+        self.assertNotIn('CLOCK_REALTIME', wait)
+
+    def test_builtin_quicksrnet_does_not_trust_an_existing_graph_cache(self):
+        source = (REPO / 'tools/upscale/layer/fsr4_qnn.c').read_text()
+        self.assertIn('int ok = built ? 0 : graph_load_locked(', source)
+
     def test_an_npu_that_does_not_answer_holds_nobody_up(self):
         compiler = shutil.which(os.environ.get('CC', 'cc'))
         if compiler is None:
