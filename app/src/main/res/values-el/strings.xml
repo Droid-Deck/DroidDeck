@@ -4115,8 +4115,6 @@
     <string name="setup_bg_limit">Εφαρμογές παρασκηνίου κατά τη συνεδρία</string>
     <string name="setup_bg_limit_hint">Όσο εκτελείται μια συνεδρία, το Android κρατά στην προσωρινή μνήμη το πολύ τόσες εφαρμογές και κλείνει τις υπόλοιπες, ώστε το παιχνίδι να πάρει τη μνήμη τους. Το DroidDeck επαναφέρει το όριο όπως ήταν όταν τελειώσει η συνεδρία. Ο Ασύρματος εντοπισμός σφαλμάτων πρέπει να είναι ενεργός.</string>
     <string name="setup_bg_limit_4">Το πολύ 4</string>
-    <string name="setup_bg_limit_1">Το πολύ 1</string>
-    <string name="setup_bg_limit_0">Καμία</string>
     <string name="setup_adb_pair">Ασύρματος εντοπισμός σφαλμάτων</string>
     <string name="setup_adb_pair_hint">Συζευγνύει το DroidDeck με τον Ασύρματο εντοπισμό σφαλμάτων του Android για τις παραπάνω επιλογές. Το όριο θυγατρικών διαδικασιών παραμένει απενεργοποιημένο.</string>
     <string name="setup_adb_pair_button">Σύζευξη</string>
