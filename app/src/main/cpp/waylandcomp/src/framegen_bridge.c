@@ -150,7 +150,7 @@ void vkp_framegen_set_pacer(int on) {
 static int pacer_wanted(void) { return atomic_load(&g_pacer_on); }
 
 int vkp_framegen_pacer_needs_pass(void) {
-    return g_engine_kind == VKP_FG_ENGINE_ZEROFG && pacer_wanted();
+    return (g_engine_kind == VKP_FG_ENGINE_ZEROFG || g_engine_kind == VKP_FG_ENGINE_DDFG) && pacer_wanted();
 }
 
 void vkp_framegen_pacer_abort(void) {
@@ -710,7 +710,7 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
         }
     }
     fge_set_phases(NULL, 0);
-    if (kind == VKP_FG_ENGINE_ZEROFG && pacer_wanted() && g_layer_path && g_paced_route) {
+    if ((kind == VKP_FG_ENGINE_ZEROFG || kind == VKP_FG_ENGINE_DDFG) && pacer_wanted() && g_layer_path && g_paced_route) {
         int64_t vsync = 0, period = 0;
         sc_layer_timeline(&vsync, &period);
         int64_t planned[VKP_FG_MAX_GENERATIONS + 1];

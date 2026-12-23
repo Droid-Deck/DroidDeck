@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <cstdint>
 #include <vulkan/vulkan.h>
 #include "framegen.hpp"
@@ -27,6 +28,7 @@ public:
     bool prepare(uint32_t width, uint32_t height, VkFormat format);
 
     uint32_t plan(uint32_t capacity) const;
+    void setPhases(const float* phases, uint32_t count);
 
     void process(VkCommandBuffer cmd, VkImage source, uint32_t width, uint32_t height,
                  uint32_t generations);
@@ -63,6 +65,8 @@ private:
     VkPhysicalDeviceMemoryProperties memProps_{};
 
     FrameGen fg_;
+    std::array<float, kMaxGenerations> phases_{};
+    uint32_t phaseCount_ = 0;
     Config   cfg_;
     bool     unavailable_ = false;
     bool     buildTerminalFailure_ = false;

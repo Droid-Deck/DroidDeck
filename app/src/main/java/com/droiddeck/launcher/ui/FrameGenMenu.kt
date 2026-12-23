@@ -308,7 +308,7 @@ internal fun FrameGenMenu(
             }
         }
 
-        if (selectedEngine == FrameGen.ENGINE_ZEROFG) {
+        if (selectedEngine == FrameGen.ENGINE_ZEROFG || selectedEngine == FrameGen.ENGINE_DDFG) {
             val togglePacer = {
                 val enabled = !pacerEnabled
                 FrameGen.setPacer(context, enabled)
@@ -324,7 +324,7 @@ internal fun FrameGenMenu(
                     contentColor = if (pacerEnabled) colors.primary else colors.onSurface,
                 ),
             ) {
-                Text("ZeroPacer" + if (pacerEnabled) " ✓" else "")
+                Text((if (selectedEngine == FrameGen.ENGINE_DDFG) "DD-FG Pacer" else "ZeroPacer") + if (pacerEnabled) " ✓" else "")
             }
         }
 
