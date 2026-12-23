@@ -679,9 +679,10 @@ object ComponentUpdater {
                     ComponentUpdates.line("dxvk", choice?.file?.startsWith("dxvk-gplasync-arm64ec-") == true) else null
                 val line = forcedLine ?: fallbackLine ?: lineOf(context, state, p, comp) ?: continue
                 val current = lines.optJSONObject(line.key)?.optString("current").orEmpty()
-                if (comp == "dxvk" && adreno6xx &&
-                    ((forcedLine != null && choice?.file != current && !isFallback) ||
-                        (current.startsWith("DD-dxvk-") && (choice?.auto != true || (choice.file != current && !isFallback)))))) continue
+                val forcedChoiceChanged = forcedLine != null && choice?.file != current && !isFallback
+                val automaticChoiceChanged = current.startsWith("DD-dxvk-") &&
+                    (choice?.auto != true || (choice.file != current && !isFallback))
+                if (comp == "dxvk" && adreno6xx && (forcedChoiceChanged || automaticChoiceChanged)) continue
                 onLine.getOrPut(line.key) { ArrayList() } += run
             }
             for ((key, list) in onLine) {
