@@ -547,7 +547,7 @@ object ComponentUpdater {
     }
 
     fun retry(context: Context, comp: String): Boolean = synchronized(lock) {
-        finishTakeOver(context, load(context), comp).also { if (!it) SessionPrefs.setComponentMode(context, comp, ComponentUpdates.MANUAL) }
+        finishTakeOver(context, load(context), comp).also { if (!it && comp != "fex") SessionPrefs.setComponentMode(context, comp, ComponentUpdates.MANUAL) }
     }
 
     private fun judge(context: Context, state: JSONObject, protons: List<ComponentsManager.Proton>, notes: MutableList<String>) {

@@ -1004,9 +1004,12 @@ object SessionPrefs {
     fun setFexChoice(context: Context, choice: FexCatalog.Choice) {
         require(choice.mode in FexCatalog.MODES)
         val edit = prefs(context).edit()
-        if (choice != fexChoice(context)) {
+        val before = fexChoice(context)
+        if (choice != before) {
             edit.putLong("fexChoiceAt", System.currentTimeMillis())
         }
+        if (choice.mode != FexCatalog.AUTO) edit.remove("componentTakeOver.fex")
+        else if (before.mode != FexCatalog.AUTO) edit.putBoolean("componentTakeOver.fex", true)
         edit.putString("fexMode", choice.mode).putString("fexPair", choice.pair)
             .putString("fexMixLinux", choice.linux).putString("fexMixWindows", choice.windows).commit()
     }
