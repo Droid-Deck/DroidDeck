@@ -48,7 +48,8 @@ long __wrap_ptrace(int request, pid_t tid, void *addr, void *data) {
     if (request == PTRACE_SEIZE && !ret && tid == seized_thread) {
       if (to_process) kill(target, signal_after_seize);
       else syscall(SYS_tgkill, target, tid, signal_after_seize);
-      usleep(20000);
+      siginfo_t at = {0};
+      for (int i = 0; i < 2000 && !waitid(P_PID, tid, &at, WSTOPPED | WNOHANG | WNOWAIT | __WALL) && !at.si_pid; i++) usleep(1000);
     }
     return ret;
   }
@@ -447,8 +448,13 @@ static void start(void) {
     sigaction(SIGRTMIN, &act, NULL);
     sigaction(SIGUSR1, &act, NULL);
     sigaction(SIGSEGV, &act, NULL);
+    // The first thread gets every SIGRTMIN, also one that comes while it handles another.
+    sigset_t rt;
+    sigemptyset(&rt), sigaddset(&rt, SIGRTMIN);
     pthread_t t;
+    pthread_sigmask(SIG_BLOCK, &rt, NULL);
     pthread_create(&t, NULL, wait_there, NULL);
+    pthread_sigmask(SIG_UNBLOCK, &rt, NULL);
     wait_there(NULL);
     pthread_join(t, NULL);
     _exit(0);
