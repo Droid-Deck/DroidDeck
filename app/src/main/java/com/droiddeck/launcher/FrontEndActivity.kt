@@ -1516,6 +1516,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         restoreSavePickerOwner(savedInstanceState)
         setTheme(R.style.AppTheme)
         super.onCreate(savedInstanceState)
+        if (isFinishing) return
         SessionPrefs.sessionPrefs(this).registerOnSharedPreferenceChangeListener(suspendPrefListener)
         drivers.restartBlocked = ::runtimeChangesBlocked
         drivers.onRouteChanged = { ui.post { refreshSteamGpuDrawing() } }
@@ -2382,6 +2383,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
     @Suppress("OVERRIDE_DEPRECATION")
     override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) {
+        com.droiddeck.launcher.session.PipGuard.stayInTask(this, intent)
         val outside = com.droiddeck.launcher.ui.DualScreenPanel.shownOn >= 0 &&
             com.droiddeck.launcher.ui.DualScreenPanel.opensOutside(packageName, intent.component?.packageName ?: intent.`package` ?: intent.resolveActivity(packageManager)?.packageName)
         if (outside) {

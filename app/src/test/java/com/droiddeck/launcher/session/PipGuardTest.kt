@@ -1,0 +1,122 @@
+package com.droiddeck.launcher.session
+
+import android.app.Activity
+import android.app.ActivityManager
+import android.app.Application
+import android.content.ComponentName
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import com.droiddeck.launcher.FrontEndActivity
+import com.droiddeck.launcher.HomeApp
+import com.droiddeck.launcher.stores.StoreLoginActivity
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.After
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowAppTask
+import org.robolectric.util.ReflectionHelpers
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
+class PipGuardTest {
+    private val app: Application get() = RuntimeEnvironment.getApplication()
+    private val link = Intent(Intent.ACTION_VIEW, Uri.parse("https://droid-deck.dev/install/?build=stable"))
+        .putExtra("kept", 7).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+
+    @Before fun setUp() = HomeApp.trackActivities(app)
+    @After fun tearDown() { SessionState.pipActive = false }
+
+    @Test fun theFloatingScreensAreTheOnesTheManifestAllows() {
+        val activities = app.packageManager.getPackageInfo(app.packageName, PackageManager.GET_ACTIVITIES or PackageManager.MATCH_DISABLED_COMPONENTS).activities!!
+        for (info in activities.filter { it.targetActivity == null && it.name.startsWith("com.droiddeck.launcher.") }) {
+            assertEquals(info.name, ReflectionHelpers.callInstanceMethod<Boolean>(info, "supportsPictureInPicture"), PipPolicy.mayFloat(info.name))
+        }
+    }
+
+    @Test fun aFrontEndInTheFloatingTaskReopensOutsideItWithItsIntent() {
+        val activity = pinned(FrontEndActivity::class.java, link)
+
+        assertTrue(activity.isFinishing)
+        val next = shadowOf(activity).nextStartedActivity
+        assertEquals(Intent.ACTION_VIEW, next.action)
+        assertEquals(link.data, next.data)
+        assertEquals(7, next.getIntExtra("kept", 0))
+        val outside = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK
+        assertEquals(outside, next.flags and outside)
+        assertEquals(0, next.flags and Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+        assertNull(shadowOf(activity).nextStartedActivity)
+    }
+
+    @Test fun aScreenThatStillLandsInTheFloatingTaskIsNotMovedAgain() {
+        val first = pinned(FrontEndActivity::class.java, link)
+        val second = pinned(StoreLoginActivity::class.java, Intent(shadowOf(first).nextStartedActivity))
+
+        assertNull(shadowOf(second).nextStartedActivity)
+    }
+
+    @Test fun anotherScreenInTheFloatingTaskMovesToo() {
+        val activity = pinned(StoreLoginActivity::class.java, Intent().putExtra(StoreLoginActivity.EXTRA_STORE, "gog"))
+
+        assertTrue(activity.isFinishing)
+        assertEquals("gog", shadowOf(activity).nextStartedActivity.getStringExtra(StoreLoginActivity.EXTRA_STORE))
+    }
+
+    @Test fun aScreenOutsideTheFloatingTaskStays() {
+        val activity = Robolectric.buildActivity(Plain::class.java).create().get()
+
+        assertFalse(activity.isFinishing)
+        assertNull(shadowOf(activity).nextStartedActivity)
+    }
+
+    @Test fun theFrontEndTaskIsNeverTheCallersOwn() {
+        val caller = Robolectric.buildActivity(Plain::class.java).create().get()
+        val manager = shadowOf(app.getSystemService(ActivityManager::class.java))
+
+        manager.setAppTasks(listOf(frontEndTask(caller.taskId)))
+        assertNull(HomeApp.frontEndTask(caller, onTop = true))
+
+        manager.setAppTasks(listOf(frontEndTask(caller.taskId), frontEndTask(caller.taskId + 1)))
+        assertEquals(caller.taskId + 1, HomeApp.frontEndTask(caller, onTop = true)!!.taskInfo.taskId)
+    }
+
+    @Test fun theFrontEndOpensItsScreensInItsOwnTaskWhileTheSessionFloats() {
+        val activity = Robolectric.buildActivity(Plain::class.java).create().get()
+        fun flags(target: String): Int {
+            val intent = Intent().setClassName(app, target).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            PipGuard.stayInTask(activity, intent)
+            return intent.flags
+        }
+        assertEquals(Intent.FLAG_ACTIVITY_NEW_TASK, flags("com.droiddeck.launcher.stores.StoreLoginActivity"))
+        SessionState.pipActive = true
+        assertEquals(0, flags("com.droiddeck.launcher.stores.StoreLoginActivity"))
+        assertEquals(Intent.FLAG_ACTIVITY_NEW_TASK, flags("com.droiddeck.launcher.SessionActivity"))
+        assertEquals(Intent.FLAG_ACTIVITY_NEW_TASK, flags("com.droiddeck.launcher.agent.AgentStartActivity"))
+    }
+
+    private fun <T : Activity> pinned(type: Class<T>, intent: Intent): T {
+        val controller = Robolectric.buildActivity(type, intent)
+        controller.get().enterPictureInPictureMode()
+        SessionState.pipActive = true
+        return controller.create().get()
+    }
+
+    private fun frontEndTask(id: Int) = ShadowAppTask.newInstance().also { task ->
+        shadowOf(task).setTaskInfo(ActivityManager.RecentTaskInfo().apply {
+            taskId = id
+            baseIntent = Intent().setClassName(app, "com.droiddeck.launcher.MainActivity")
+            topActivity = ComponentName(app, FrontEndActivity::class.java)
+        })
+    }
+
+    class Plain : androidx.activity.ComponentActivity()
+}
