@@ -10,6 +10,8 @@ import com.droiddeck.launcher.wayland.WaylandCompositor
  */
 internal object NpuScalingFilter {
     private val NPU_FILES = setOf(UpscaleComponent.Group.NPU)
+    private var configuredActivation: String? = null
+    private var preparationGeneration = 0
 
     /** Hands the compositor its scaling filter, and the NPU's files with the NPU filter. */
     fun setUpscaler(context: Context, mode: Int) {
@@ -24,20 +26,36 @@ internal object NpuScalingFilter {
         }
     }
 
+    @Synchronized
     private fun prepare(context: Context) {
-        // Do not let a previous activation's directory authorize graph use while this activation is checked.
-        WaylandCompositor.nativeSetNpuUpscalerDir(null)
         val npu = UpscaleComponent.npu()
         if (npu == null) {
+            preparationGeneration++
+            configuredActivation = null
             WaylandCompositor.nativeSetNpuUpscalerDir(null)
             return
         }
         val dir = UpscaleNpuCache.fsr4Dir(context)
+        val activation = "${npu.arch}:${npu.systemLibs}:${dir.absolutePath}"
+        if (configuredActivation == activation) return
+        val generation = ++preparationGeneration
+        configuredActivation = null
+        WaylandCompositor.nativeSetNpuUpscalerDir(null)
         if (npu.systemLibs) {
             dir.mkdirs()
+            configuredActivation = activation
             WaylandCompositor.nativeSetNpuUpscalerDir(dir.absolutePath)
         } else UpscaleComponent.ensure(context, NPU_FILES) { ok ->
-            if (ok) WaylandCompositor.nativeSetNpuUpscalerDir(dir.absolutePath)
+            synchronized(this) {
+                if (generation != preparationGeneration) return@synchronized
+                if (ok) {
+                    configuredActivation = activation
+                    WaylandCompositor.nativeSetNpuUpscalerDir(dir.absolutePath)
+                } else {
+                    configuredActivation = null
+                    WaylandCompositor.nativeSetNpuUpscalerDir(null)
+                }
+            }
         }
     }
 }
