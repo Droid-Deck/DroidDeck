@@ -25,6 +25,7 @@ object ComponentUpdater {
     private const val FEX_LINUX = "fexLinux"
     private const val FEX_WINDOWS = "fex"
     private const val PICKS = "picks"
+    private const val PICKED_UNTIL = "pickedUntil"
     private const val ORIGINAL_OF = "original "
     private const val UNPICKED = "$ORIGINAL_OF/"
     private val lock = Any()
@@ -208,9 +209,10 @@ object ComponentUpdater {
         val found = runCatching { ComponentsManager.protons(context) }.getOrNull()
         val protons = found ?: emptyList()
         if (found != null) handBack(context, state, found)
-        judge(context, state, protons, notes)
+        val takingOver = synchronized(switching) { switching.isNotEmpty() }
+        if (!takingOver) judge(context, state, protons, notes)
         trialFexLinux(context, state, notes)
-        pinFexWindows(context, state)
+        if (!takingOver) pinFexWindows(context, state)
         ComponentsManager.pinnedAutoDxvk(context)?.let { pinned ->
             runCatching { ComponentsManager.ensureForcedPackages(context) }
                 .onSuccess { if (it != null) Log.i(TAG, it) }.onFailure { Log.w(TAG, "pinned DXVK", it) }
@@ -218,7 +220,7 @@ object ComponentUpdater {
             if (pinnedHeld(pinned, followers, ComponentsManager.activeChoices(context), pinnedBase())) state.remove(PINNED_NOTE)
             else state.put(PINNED_NOTE, context.getString(R.string.comp_auto_install_failed, pinned.removeSuffix(".wcp")))
         }
-        val due = force || System.currentTimeMillis() - state.optLong("checkedAt") >= CHECK_EVERY_MS
+        val due = !takingOver && (force || System.currentTimeMillis() - state.optLong("checkedAt") >= CHECK_EVERY_MS)
         val wanted = ComponentsManager.COMPONENTS.filter { managed(context, it) }
         if (wanted.isEmpty() || protons.isEmpty()) {
             save(context, state)
@@ -458,6 +460,7 @@ object ComponentUpdater {
         val auto = placed(state)
         val leavingManual = state.optJSONObject(PICKS)?.has(comp) != true
         val picks = state.obj(PICKS).obj(comp)
+        val now = latestStamp(context)
         val active = ComponentsManager.activeChoices(context)
         val queued = ComponentsManager.queuedChoices(context)
         val pinned = if (comp == "dxvk") ComponentsManager.pinnedAutoDxvk(context) else null
@@ -468,6 +471,7 @@ object ComponentUpdater {
             val applied = ls.optJSONObject("applied")?.optString(p.id).orEmpty()
             val choice = queued[p.id]?.get(comp)?.takeUnless { it.auto } ?: active.choiceOf(p, comp)
             val file = chosenFile(choice, p)
+            if (chosenFile(active.choiceOf(p, comp), p) != ls.optString("current")) state.obj(PICKED_UNTIL).obj(comp).put(p.dir.name, now)
             val chosen = choice?.auto != true && ComponentsManager.chosenByHand(context, p.id, comp)
             if (chosen || if (original(file)) leavingManual else ComponentUpdates.manual(choice, applied, auto, ls.optString("current")))
                 picks.put(p.id, if (choice == null && applied.isEmpty() && !chosen) UNPICKED else file)
@@ -550,7 +554,6 @@ object ComponentUpdater {
     }
 
     private fun judge(context: Context, state: JSONObject, protons: List<ComponentsManager.Proton>, notes: MutableList<String>) {
-        if (synchronized(switching) { switching.isNotEmpty() }) return
         val mark = state.optString("logMark")
         val runs = ComponentUpdates.launches(logLines(context), mark)
         if (runs.isEmpty()) return
@@ -559,9 +562,11 @@ object ComponentUpdater {
         val fallbacks = ComponentsManager.trialFallbacks(context)
         val lines = state.obj("lines")
         for (comp in ComponentsManager.COMPONENTS) {
+            val pickedUntil = state.optJSONObject(PICKED_UNTIL)?.optJSONObject(comp).texts()
             val onLine = HashMap<String, MutableList<ComponentUpdates.Launch>>()
             for (run in runs) {
                 val p = byTool[run.tool] ?: continue
+                if (run.start <= pickedUntil[run.tool].orEmpty()) continue
                 if (usedFallback(context, fallbacks, comp, run)) continue
                 if (ComponentsManager.gameComponents(context, run.app).containsKey(comp)) continue
                 val line = lineOf(context, state, p, comp) ?: continue

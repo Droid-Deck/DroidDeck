@@ -561,19 +561,52 @@ class ComponentUpdatesTest {
         assertEquals("original", on.installed())
     }
 
-    @Test fun launchesThatFailWhileAutoTakesOverStillRollTheBuildBack() {
-        val dir = "DroidDeck-Proton-11-12.8"
-        val on = Vkd3dProtons(dir)
-        val updates = File(on.context.filesDir, "components/updates.json")
+    private fun Vkd3dProtons.failTwice(dir: String) {
+        val updates = File(context.filesDir, "components/updates.json")
         updates.writeText(JSONObject(updates.readText()).apply {
             getJSONObject("lines").getJSONObject("vkd3d").put("booted", JSONObject().put("440", ComponentUpdates.ORIGINAL)).put("since", "0")
         }.toString())
-        on.manual()
-        ComponentUpdater.startAuto(on.context, "vkd3d")
         val tool = "/root/.local/share/Steam/compatibilitytools.d/$dir/proton"
-        File(ComponentsManager.steamLogs(on.context).apply { mkdirs() }, "console_log.txt").writeText((1..2).joinToString("") { i ->
+        File(ComponentsManager.steamLogs(context).apply { mkdirs() }, "console_log.txt").writeText((1..2).joinToString("") { i ->
             "[2026-12-01 09:0$i:00] Game process added : AppID 440 \"$tool\"\n[2026-12-01 09:0$i:04] Game process removed: AppID 440 \"$tool\"\n"
         })
+    }
+
+    @Test fun launchesOfAPickedBuildAreNotHeldAgainstAuto() {
+        val picked = "DroidDeck-Proton-11-12.8"
+        val auto = "DroidDeck-Proton-11-12.7"
+        val on = Vkd3dProtons(picked, auto)
+        on.manual()
+        on.pickOriginal(picked)
+        ComponentUpdater.startAuto(on.context, "vkd3d")
+        on.failTwice(picked)
+        assertTrue(ComponentUpdater.retry(on.context, "vkd3d"))
+        ComponentUpdater.ensure(on.context, false)
+        assertEquals(on.auto, on.installed(picked))
+        assertEquals(on.auto, on.installed(auto))
+    }
+
+    @Test fun noNewBuildReplacesTheOneWaitingToBeJudged() {
+        val on = Vkd3dProtons("DroidDeck-Proton-11-12.8")
+        val updates = File(on.context.filesDir, "components/updates.json")
+        fun checked() = JSONObject(updates.readText()).has("note")
+        on.manual()
+        SessionPrefs.setComponentMode(on.context, "dxvk", ComponentUpdates.AUTO)
+        updates.writeText(JSONObject(updates.readText()).apply { remove("note") }.toString())
+        ComponentUpdater.startAuto(on.context, "vkd3d")
+        ComponentUpdater.ensure(on.context, true)
+        assertFalse(checked())
+        assertTrue(ComponentUpdater.retry(on.context, "vkd3d"))
+        ComponentUpdater.ensure(on.context, true)
+        assertTrue(checked())
+    }
+
+    @Test fun launchesThatFailWhileAutoTakesOverStillRollTheBuildBack() {
+        val dir = "DroidDeck-Proton-11-12.8"
+        val on = Vkd3dProtons(dir)
+        on.manual()
+        ComponentUpdater.startAuto(on.context, "vkd3d")
+        on.failTwice(dir)
         ComponentUpdater.ensure(on.context, false)
         assertEquals(on.auto, on.installed())
         assertTrue(ComponentUpdater.retry(on.context, "vkd3d"))
