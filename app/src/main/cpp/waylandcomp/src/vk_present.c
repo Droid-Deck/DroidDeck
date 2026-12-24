@@ -198,6 +198,7 @@ static int g_first_frame_done;
 static int g_base_black;
 static int g_fifo_backdrop;
 static int g_fifo_fault;
+static int g_swap_released, g_released_w, g_released_h;
 static int64_t g_backdrop_retry_ns, g_backdrop_wait_ns;
 static int g_backdrop_wait_w, g_backdrop_wait_h;
 
@@ -410,6 +411,7 @@ static int create_present_semaphores(void) {
 
 static void destroy_swapchain(void) {
     g_base_black = 0;
+    g_swap_released = 0;
     if (g_dev_state != 1) return;
     VkResult idle = g_vk.DeviceWaitIdle(g_dev);
     if (idle != VK_SUCCESS) {
@@ -1261,6 +1263,7 @@ static void release_lost_device(void) {
     g_swap_retry_at_ns = 0;
     g_swap_fail_logged = 0;
     g_base_black = 0;
+    g_swap_released = 0;
     g_fifo_backdrop = 0;
     g_fifo_fault = 0;
     g_queued_upscale = (struct queued_upscale){0};
@@ -1304,6 +1307,7 @@ static int swap_init(void) {
     struct timespec ts;
     int64_t now;
     if (!g_window || g_dev_state != 1) return -1;
+    g_swap_released = 0;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     now = (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
     if (now < g_swap_retry_at_ns) return -1;
@@ -2793,6 +2797,7 @@ static void device_lost(const char *where) {
     for (struct vkp_image *img = g_client_images; img; img = img->next)
         img->map = NULL;
     g_base_black = 0;
+    g_swap_released = 0;
     vkp_framegen_device_lost();
     vkp_gpu_busy_device_lost();
     droiddeck_log("error", "GPU device lost (VK_ERROR_DEVICE_LOST in %s): the compositor will try one in-process recovery",
@@ -2958,6 +2963,34 @@ static void check_surface_changed(int defer) {
     } else destroy_swapchain();
 }
 
+static int swapchain_still_released(void) {
+    if (!g_swap_released) return 0;
+    const int64_t now = perf_now();
+    if (now - g_surface_checked_ns < 100000000LL) return 1;
+    g_surface_checked_ns = now;
+    if (ANativeWindow_getWidth(g_window) == g_released_w && ANativeWindow_getHeight(g_window) == g_released_h) return 1;
+    g_swap_released = 0;
+    return 0;
+}
+
+int vkp_release_idle_swapchain(void) {
+    if (g_dev_state != 1 || !g_swapchain || !g_window || g_fifo_fault || vkp_quest_layer_presentation() ||
+        vkp_framegen_active() || vkp_cardboard_active()) return 0;
+    if (sc_layer_base_black((int)g_extent.width, (int)g_extent.height) != 0) return 0;
+    const uint32_t images = g_nimg;
+    destroy_swapchain();
+    if (g_dev_state != 1) return 0;
+    g_fifo_backdrop = 0;
+    g_swap_is_hdr = 0;
+    g_released_w = ANativeWindow_getWidth(g_window);
+    g_released_h = ANativeWindow_getHeight(g_window);
+    g_surface_checked_ns = perf_now();
+    g_swap_released = 1;
+    droiddeck_log("gpu", "the game's display layer covers the screen: %u idle %ux%u buffers of the screen swapchain given back",
+               images, g_extent.width, g_extent.height);
+    return 1;
+}
+
 static int current_base_black(int scene_w, int scene_h) {
     if (vkp_quest_layer_presentation()) {
         if (vkp_update_map(scene_w, scene_h) != 0) return -1;
@@ -2967,6 +3000,10 @@ static int current_base_black(int scene_w, int scene_h) {
     if (g_base_black && g_swapchain && g_window && g_dev_state == 1) {
         g_perf.base_kept++;
         return 0;
+    }
+    if (g_window && g_dev_state == 1 && swapchain_still_released()) {
+        g_perf.base_kept++;
+        return sc_layer_base_black((int)g_extent.width, (int)g_extent.height);
     }
     int r = render_black(scene_w, scene_h, 1);
     if (r == 0) g_perf.base_presents++;
@@ -3489,7 +3526,7 @@ int vkp_try_fifo_copy(int scene_w, int scene_h, const struct vkp_draw *draws, in
 }
 
 int vkp_fifo_available(void) {
-    return g_dev_state == 1 && g_swapchain && !g_swap_is_hdr && !g_fifo_fault;
+    return g_dev_state == 1 && (g_swapchain || g_swap_released) && !g_swap_is_hdr && !g_fifo_fault;
 }
 
 int vkp_fifo_backdrop_size(int *width, int *height) {
@@ -3581,7 +3618,7 @@ int vkp_update_map(int scene_w, int scene_h) {
     }
     check_surface_changed(0);
     if (g_dev_state != 1) return -1;
-    if (!g_swapchain && swap_init() != 0) return -1;
+    if (!g_swapchain && !swapchain_still_released() && swap_init() != 0) return -1;
     update_map(scene_w, scene_h);
     return g_map.valid ? 0 : -1;
 }

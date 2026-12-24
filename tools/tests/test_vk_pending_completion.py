@@ -152,7 +152,7 @@ typedef int VkResult;
 #define VK_ERROR_DEVICE_LOST -4
 #define VK_ERROR_OUT_OF_HOST_MEMORY -1
 #define VK_NULL_HANDLE 0
-static int g_dev_state, g_base_black, g_swap_md_identity;
+static int g_dev_state, g_base_black, g_swap_md_identity, g_swap_released;
 static uintptr_t g_dev=1, g_inst=1, g_swapchain, g_surface, *g_images;
 static uint32_t g_nimg;
 static unsigned resets, forgotten, destroyed, errors, lost;
