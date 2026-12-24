@@ -66,11 +66,12 @@ if (scenario === "unowned-marker-failure") {
   window.__droiddeckDlPause = handler;
   failRemove = true;
   const state = eval(require("fs").readFileSync(script, "utf8"));
+  const unsafeAfterCleanup = !!window.__droiddeckDlPauseMarkerUnsafe;
   delete window.__droiddeckDlPauseMarkerUnsafe;
   const reinstalled = eval(require("fs").readFileSync(prior, "utf8"));
-  console.log(JSON.stringify({ state, reinstalled, stopped: handler.stopped,
+  console.log(JSON.stringify({ state, unsafeAfterCleanup, reinstalled, stopped: handler.stopped,
     hasHandler: window.__droiddeckDlPause === handler, calls,
-    unsafe: !!window.__droiddeckDlPauseMarkerUnsafe, flag: store.droiddeckDownloadsPaused ?? null }));
+    unsafeAfterRollback: !!window.__droiddeckDlPauseMarkerUnsafe, flag: store.droiddeckDownloadsPaused ?? null }));
   return;
 }
 if (scenario === "owned-state") {
@@ -328,7 +329,8 @@ class ScriptTest(unittest.TestCase):
         self.assertFalse(r["stopped"])
         self.assertTrue(r["hasHandler"])
         self.assertEqual(r["calls"], [])
-        self.assertTrue(r["unsafe"])
+        self.assertTrue(r["unsafeAfterCleanup"])
+        self.assertFalse(r["unsafeAfterRollback"])
         self.assertEqual(r["flag"], "1")
 
     def test_pause_undo_stops_and_recovers_the_existing_handler(self):
