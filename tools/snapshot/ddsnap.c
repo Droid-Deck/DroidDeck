@@ -3986,6 +3986,32 @@ static void mark_own_memory(struct stack_room room) {
   syscall(SYS_prctl, 0x53564d41 /* PR_SET_VMA */, 0 /* PR_SET_VMA_ANON_NAME */, at, size, OWN_NAME "-table");
 }
 
+static void place_deferred(void) {
+  if (!left_stack) return;
+  rsys(SYS_munmap, (long)kernel_stack, (long)(kernel_stack_end - kernel_stack), 0, 0, 0, 0);
+  for (int d = 0; d < ndeferred; d++) {
+    struct snap_vma *v = &vmas[deferred[d].vma];
+    long len = (long)(v->end - v->start);
+    long got = rsys(SYS_mremap, (long)deferred[d].at, len, len, MREMAP_MAYMOVE | MREMAP_FIXED, (long)v->start, 0);
+    if (got != (long)v->start) die("move %llx-%llx into place: %ld", (unsigned long long)v->start, (unsigned long long)v->end, got);
+  }
+}
+
+static void wake_program(const struct snap_proc *p, struct stack_room extra) {
+  place_deferred();
+  for (int a = 0; a < 4 && p->arm_addr[a]; a++) {
+    int (*arm)(int) = (int (*)(int))p->arm_addr[a];
+    if (arm(PIDMAP_FD) != 0) say("pid translation not armed in %d", p->vpid);
+  }
+  if (p->rewatch_addr) ((void (*)(void))p->rewatch_addr)();
+  if (p->shift_addr) ((int (*)(int64_t, int64_t))p->shift_addr)(clock_shift[0], clock_shift[1]);
+  mark_own_memory(extra);
+  // glibc's own idea of the break, made the kernel's (raised above the saved heap at the start, see
+  // raise_break()): its heap then grows from there as from a foreign sbrk, and shrinks only what it grew.
+  if (kernel_break)
+    for (int a = 0; a < 4 && p->curbrk_addr[a]; a++) *(uint64_t *)(uintptr_t)p->curbrk_addr[a] = kernel_break;
+}
+
 static void restore_zombie(const struct snap_zombie *z) {
   long pid = syscall(SYS_clone, SIGCHLD, 0, 0, 0, 0);
   if (pid < 0) die("ended process %d (%s) is not restored: %ld", z->vpid, z->comm, pid);
@@ -4293,26 +4319,7 @@ static void restore_in_place(int index) {
     move_special(vvar, vvar_end, t_vvar, t_vvar_end);
     move_special(vdso, vdso_end, t_vdso, t_vdso_end);
   }
-  for (int a = 0; a < 4 && p->arm_addr[a]; a++) {
-    int (*arm)(int) = (int (*)(int))p->arm_addr[a];
-    if (arm(PIDMAP_FD) != 0) say("pid translation not armed in %d", p->vpid);
-  }
-  if (p->rewatch_addr) ((void (*)(void))p->rewatch_addr)();
-  if (p->shift_addr) ((int (*)(int64_t, int64_t))p->shift_addr)(clock_shift[0], clock_shift[1]);
-  mark_own_memory(extra);
-  // glibc's own idea of the break, made the kernel's (raised above the saved heap at the start, see
-  // raise_break()): its heap then grows from there as from a foreign sbrk, and shrinks only what it grew.
-  if (kernel_break)
-    for (int a = 0; a < 4 && p->curbrk_addr[a]; a++) *(uint64_t *)(uintptr_t)p->curbrk_addr[a] = kernel_break;
-  if (left_stack) {
-    rsys(SYS_munmap, (long)kernel_stack, (long)(kernel_stack_end - kernel_stack), 0, 0, 0, 0);
-    for (int d = 0; d < ndeferred; d++) {
-      struct snap_vma *v = &vmas[deferred[d].vma];
-      long len = (long)(v->end - v->start);
-      long got = rsys(SYS_mremap, (long)deferred[d].at, len, len, MREMAP_MAYMOVE | MREMAP_FIXED, (long)v->start, 0);
-      if (got != (long)v->start) die("move %llx-%llx into place: %ld", (unsigned long long)v->start, (unsigned long long)v->end, got);
-    }
-  }
+  wake_program(p, extra);
   for (int i = 0; i < nthreads; i++) {
     int kind = -1;
     const struct user_pt_regs *r = &threads[i].regs;
