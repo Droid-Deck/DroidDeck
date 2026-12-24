@@ -101,7 +101,7 @@ object LabOverlay {
             Log.w(TAG, "Lab build not loaded", e)
             skipped = e.message ?: e.javaClass.simpleName
         } finally {
-            if (!File(root, "active/overlay.apk").isFile && !File(root, "next").exists()) allowRuntimeImage(app)
+            if (mainProcess && !File(root, "active/overlay.apk").isFile && !File(root, "next").exists()) allowRuntimeImage(app)
         }
     }
 
