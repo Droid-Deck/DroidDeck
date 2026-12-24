@@ -38,6 +38,7 @@ int g_type_check_instance_is_a(struct widget *widget, unsigned long type) { retu
 int gdk_event_get_event_type(const struct event *event) { return event->type; }
 int gdk_event_get_coords(const struct event *event, double *x, double *y) { *x = event->x; *y = 5; return 1; }
 int gdk_event_get_pointer_emulated(struct event *event) { return event->emulated; }
+void *gdk_event_get_event_sequence(const struct event *event) { return (void *)event->finger; }
 void *gdk_event_get_window(const struct event *event) { return event->widget; }
 int gdk_window_get_width(void *window) { (void)window; return 80; }
 int gdk_window_get_height(void *window) { (void)window; return 30; }
@@ -66,7 +67,7 @@ void settle(void) {
 HEADER = """
 struct choices { int active, rows; };
 struct widget { int button, sensitive; struct choices *choices; };
-struct event { int type; double x; int emulated; struct widget *widget; };
+struct event { int type; double x; int emulated; struct widget *widget; long finger; };
 """
 
 MAIN = r"""
@@ -78,8 +79,9 @@ void gtk_module_init(int *, char ***);
 static void (*send)(struct widget *, struct event *);
 static void (*settle)(void);
 static struct widget window = {0, 1, NULL};
+static long finger = 1;
 static void deliver(int type, struct widget *widget, double x, int emulated) {
-  struct event event = {type, x, emulated, widget};
+  struct event event = {type, x, emulated, widget, finger};
   send(widget, &event);
   send(&window, &event);
 }
@@ -112,7 +114,24 @@ int main(int argc, char **argv) {
   touch(END, &empty, &empty, 5, 0);
   deliver(PRESS, &button, 5, 0);
   settle();
-  struct event behind = {BEGIN, 5, 0, &button};
+  finger = 1;
+  deliver(BEGIN, &button, 5, 1);
+  finger = 2;
+  deliver(BEGIN, &button, 5, 0);
+  finger = 1;
+  deliver(END, &button, 5, 1);
+  settle();
+  finger = 2;
+  deliver(CANCEL, &button, 5, 0);
+  settle();
+  deliver(BEGIN, &button, 5, 0);
+  finger = 1;
+  deliver(BEGIN, &row, 5, 1);
+  deliver(END, &row, 5, 1);
+  finger = 2;
+  deliver(END, &button, 5, 0);
+  settle();
+  struct event behind = {BEGIN, 5, 0, &button, 3};
   send(&window, &behind);
   behind.type = END;
   send(&window, &behind);
@@ -143,7 +162,7 @@ class GtkTouchPreloadTest(unittest.TestCase):
 
     def test_a_tap_on_a_button_presses_it_once(self):
         lines = [line.strip() for line in self.run_main(self.dir / "libgtk-3.so.0").splitlines()]
-        self.assertEqual(["clicked", "", "", "", "", "", "", "choice 1", "choice 0", "", "", ""], lines)
+        self.assertEqual(["clicked", "", "", "", "", "", "", "choice 1", "choice 0", "", "", "", "", "clicked", ""], lines)
 
     def test_a_program_without_gtk_or_with_another_gtk_is_left_alone(self):
         self.assertEqual("", self.run_main())

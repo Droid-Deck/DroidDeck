@@ -15,6 +15,7 @@ static struct {
   int (*event_type)(const void *);
   int (*coords)(const void *, double *, double *);
   int (*emulated)(void *);
+  void *(*sequence)(const void *);
   void *(*event_window)(const void *);
   int (*width)(void *);
   int (*height)(void *);
@@ -39,7 +40,8 @@ static struct {
 
 static const struct { void *slot; const char *name; } symbols[] = {
   {&gtk.event_type, "gdk_event_get_event_type"}, {&gtk.coords, "gdk_event_get_coords"},
-  {&gtk.emulated, "gdk_event_get_pointer_emulated"}, {&gtk.event_window, "gdk_event_get_window"},
+  {&gtk.emulated, "gdk_event_get_pointer_emulated"}, {&gtk.sequence, "gdk_event_get_event_sequence"},
+  {&gtk.event_window, "gdk_event_get_window"},
   {&gtk.width, "gdk_window_get_width"}, {&gtk.height, "gdk_window_get_height"},
   {&gtk.event_widget, "gtk_get_event_widget"}, {&gtk.sensitive, "gtk_widget_is_sensitive"},
   {&gtk.ancestor, "gtk_widget_get_ancestor"}, {&gtk.widget_type, "gtk_widget_get_type"},
@@ -66,7 +68,7 @@ static int tap(void *button) {
 }
 
 static int on_event(void *hint, unsigned count, const value *values, void *data) {
-  static void *pressed;
+  static void *pressed, *finger;
   (void)hint;
   (void)data;
   if (count < 2) return 1;
@@ -75,9 +77,13 @@ static int on_event(void *hint, unsigned count, const value *values, void *data)
   int type = event ? gtk.event_type(event) : 0;
   if ((type != TOUCH_BEGIN && type != TOUCH_END && type != TOUCH_CANCEL) || widget != gtk.event_widget(event)) return 1;
   if (type == TOUCH_BEGIN) {
-    pressed = gtk.is_a(widget, gtk.button_type()) && !gtk.emulated(event) ? widget : NULL;
+    if (gtk.is_a(widget, gtk.button_type()) && !gtk.emulated(event)) {
+      pressed = widget;
+      finger = gtk.sequence(event);
+    }
     return 1;
   }
+  if (!pressed || gtk.sequence(event) != finger) return 1;
   double x, y;
   void *window = gtk.event_window(event);
   if (type == TOUCH_END && pressed == widget && window && gtk.coords(event, &x, &y) &&
