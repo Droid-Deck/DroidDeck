@@ -712,11 +712,16 @@ class ForcedPackageTest {
         val state = JSONObject(stateFile.readText())
         state.getJSONObject("active").getJSONObject("rollback").getJSONObject("dxvk")
             .put("auto", true).put("trialPrevious", "older.wcp").put("trialGeneration", 100L)
+            .put("selectionGeneration", 123L)
         stateFile.writeText(state.toString())
         val rollbackTarget = "DD-dxvk-3.2.0+10-nightly.wcp"
         writeComponentPackage(rollbackTarget)
 
-        assertTrue(ComponentsManager.rollbackAutoSelection(context, "rollback", "dxvk", rejected, rollbackTarget))
+        assertTrue(ComponentsManager.rollbackAutoSelection(
+            context, "rollback", "dxvk", rejected, rollbackTarget,
+            expectedGeneration = 100L, expectedVersion = "experimental-11",
+            expectedSelectionGeneration = 123L,
+        ))
 
         val active = JSONObject(stateFile.readText()).getJSONObject("active").getJSONObject("rollback").getJSONObject("dxvk")
         assertEquals(rollbackTarget, active.getString("file"))
