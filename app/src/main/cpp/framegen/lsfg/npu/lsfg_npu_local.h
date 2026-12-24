@@ -47,6 +47,11 @@ void lsfg_npu_local_config_init(lsfg_npu_local_config *c);
 int lsfg_npu_local_connect(const lsfg_npu_local_config *cfg);
 // How many serving threads have an engine that may take all of the VTCM (vtcm_bytes 0), until it is closed.
 int lsfg_npu_local_unlimited(void);
+/* Current generation of this process's compute-DSP session. A process kill invalidates all existing handles. */
+unsigned lsfg_npu_local_dsp_generation(void);
+/* End a stuck DSP session, reusing the LSFG watchdog's handle/open bookkeeping. 1: killed or already killed,
+ * 0: a DSP open is still in its protected window, -1: the transport refused or is unavailable. */
+int lsfg_npu_local_kill_stuck_session(unsigned expected_generation);
 
 // The client side of a descriptor the caller connected (defined in lsfg_npu_client.c): sends HELLO, takes the
 // descriptor over (closed by lsfg_npu_close, or here when NULL is returned).
