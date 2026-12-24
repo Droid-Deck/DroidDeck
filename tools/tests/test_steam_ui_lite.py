@@ -23,7 +23,7 @@ let paused = false, reported = false, rate = 3000000, appid = 7, inputCb = null,
 const entry = { get paused() { return reported; }, get update_appid() { return appid; },
   get update_network_bytes_per_second() { return rate; } };
 globalThis.window = globalThis;
-globalThis.localStorage = { getItem: k => { if (failRead) throw Error("blocked"); return store[k] ?? null; }, setItem: (k, v) => { store[k] = v; }, removeItem: k => { if (failRemove) throw Error("blocked"); delete store[k]; } };
+globalThis.localStorage = { getItem: k => { if (failRead) throw Error("blocked"); return store[k] ?? null; }, setItem: (k, v) => { store[k] = v; }, removeItem: k => { if (scenario === "storage-failure") throw Error("blocked"); if (scenario === "retry-marker" && calls.includes("resume:0") && !store.retryDone) { store.retryDone = "1"; throw Error("blocked"); } if (scenario === "live-resume-marker-failure" && calls.includes("resume:0")) throw Error("blocked"); if (failRemove) throw Error("blocked"); delete store[k]; } };
 globalThis.downloadsStore = { m_DownloadOverview: { get: k => (k === "0" ? entry : null) } };
 globalThis.g_PopupManager = { GetPopups: () => [{ window: { location: { get pathname() { return page; } } } }] };
 globalThis.SteamClient = {
@@ -237,18 +237,14 @@ class ScriptTest(unittest.TestCase):
         self.assertEqual((clean["first"], clean["calls"]), ("", []))
 
     def test_cleanup_can_resume_if_removing_the_marker_fails(self):
-        harness = DOWNLOAD_HARNESS.replace(
-            'removeItem: k => { if (failRemove) throw Error("blocked"); delete store[k]; }',
-            'removeItem: k => { if (scenario === "storage-failure") throw Error("blocked"); delete store[k]; }')
+        harness = DOWNLOAD_HARNESS
         r = self.node(harness, LIVE["DOWNLOAD_PAUSE_UNDO_JS"], "storage-failure", "1")
         self.assertEqual(r["first"], "unavailable")
         self.assertEqual(r["calls"], ["resume:0"])
         self.assertEqual(r["flag"], "1")
 
     def test_cleanup_retries_marker_removal_without_resuming_twice(self):
-        harness = DOWNLOAD_HARNESS.replace(
-            'removeItem: k => { if (failRemove) throw Error("blocked"); delete store[k]; }',
-            'removeItem: k => { if (scenario === "retry-marker" && calls.filter(c => c === "resume:0").length && !store.retryDone) { store.retryDone = "1"; throw Error("blocked"); } delete store[k]; }')
+        harness = DOWNLOAD_HARNESS
         retry = """if (scenario === "retry-marker") {
   const first = eval(require("fs").readFileSync(script, "utf8"));
   const second = eval(require("fs").readFileSync(script, "utf8"));
