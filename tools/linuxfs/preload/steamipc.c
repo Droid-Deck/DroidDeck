@@ -214,6 +214,13 @@ static int si_receive_token(int s) {
   return token;
 }
 
+static int si_listening(void) {
+  int domain = 0, listening = 0;
+  socklen_t a = sizeof(domain), b = sizeof(listening);
+  return si_listener >= 0 && getsockopt(si_listener, SOL_SOCKET, SO_DOMAIN, &domain, &a) == 0 && domain == AF_UNIX &&
+         getsockopt(si_listener, SOL_SOCKET, SO_ACCEPTCONN, &listening, &b) == 0 && listening;
+}
+
 SI_HIDDEN void dd_steamipc_listen(int fd, const char *dir) {
   static int (*bind_to)(int, const struct sockaddr *, socklen_t), (*listen_on)(int, int);
   struct sockaddr_un address;
@@ -230,7 +237,7 @@ SI_HIDDEN void dd_steamipc_listen(int fd, const char *dir) {
     goto done;
   }
   pthread_mutex_lock(&si_lock);
-  if (si_listener >= 0) close(si_listener);
+  if (si_listening()) close(si_listener);
   while (si_waiting) close(si_waits[--si_waiting].fd);
   __atomic_store_n(&si_listener, s, __ATOMIC_RELEASE);
   pthread_mutex_unlock(&si_lock);
@@ -317,13 +324,6 @@ SI_HIDDEN int dd_steamipc_connected(int fd, const int announced[2], int ret) {
   close(announced[1]);
   errno = saved;
   return ret;
-}
-
-static int si_listening(void) {
-  int domain = 0, listening = 0;
-  socklen_t a = sizeof(domain), b = sizeof(listening);
-  return si_listener >= 0 && getsockopt(si_listener, SOL_SOCKET, SO_DOMAIN, &domain, &a) == 0 && domain == AF_UNIX &&
-         getsockopt(si_listener, SOL_SOCKET, SO_ACCEPTCONN, &listening, &b) == 0 && listening;
 }
 
 static int si_take(uint32_t port) {
