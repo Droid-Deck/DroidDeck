@@ -156,7 +156,7 @@ static void *run_watchdog(void *arg) {
             pthread_cond_broadcast(&g_cv);
             pthread_cond_broadcast(&g_run_cv);
             pthread_mutex_unlock(&g_mu);
-            droiddeck_log("effects", "NPU upscaler: ended a stuck DSP session; rebuilding its graph");
+            droiddeck_log("effects", "NPU upscaler: ended a stuck DSP session; waiting for QNN to return before releasing its graph");
             return NULL;
         }
         struct timespec now;
