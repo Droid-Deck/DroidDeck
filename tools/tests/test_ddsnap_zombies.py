@@ -114,6 +114,32 @@ int main(int argc, char **argv) {
   kill(leader, SIGKILL);
   assert(waitpid(leader, &status, 0) == leader && waitpid(-1, &status, WNOHANG) == -1);
 
+  char program[512];
+  snprintf(program, sizeof(program), "%s/restored", argv[1]);
+  FILE *script = fopen(program, "w");
+  assert(script && fputs("#!/bin/sh\nexec sleep 20\n", script) >= 0 && fchmod(fileno(script), 0700) == 0 && fclose(script) == 0);
+  snprintf(self_path, sizeof(self_path), "%s", program);
+  bar = mmap(NULL, sizeof(struct barrier), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+  assert(bar != MAP_FAILED);
+  set.nprocs = 5;
+  procs = calloc(5, sizeof(*procs));
+  procs[0] = (struct snap_proc){.vpid = 100, .vpgid = 100, .vsid = 100, .parent = -1};
+  procs[1] = (struct snap_proc){.vpid = 101, .vpgid = 101, .vsid = 100, .parent = 0};
+  procs[2] = (struct snap_proc){.vpid = 102, .vpgid = 50, .vsid = 50, .parent = 0};
+  procs[3] = (struct snap_proc){.vpid = 103, .vpgid = 103, .vsid = 103, .parent = 0};
+  procs[4] = (struct snap_proc){.vpid = 104, .vpgid = 101, .vsid = 100, .parent = 1};
+  pid_t before = getsid(0), session = fork();
+  if (!session) {
+    restore_session_and_children(0);
+    assert(getsid(0) == getpid() && !bar->children[4]);
+    assert(getsid(bar->children[1]) == getpid() && getsid(bar->children[2]) == before && getsid(bar->children[3]) == getpid());
+    pid_t late = ended("late", 0, 0);
+    assert(setpgid(late, 0) == 0 && getsid(late) == getpid());
+    for (int c = 1; c < 4; c++) kill(bar->children[c], SIGKILL);
+    _exit(0);
+  }
+  assert(waitpid(session, &status, 0) == session && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+
   struct pm_table ids = {0};
   keep_fresh_clear(&ids, 4000);
   assert(ids.fresh == 0);

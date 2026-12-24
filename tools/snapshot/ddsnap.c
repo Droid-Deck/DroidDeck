@@ -4000,6 +4000,20 @@ static void restore_zombies(int index) {
     if (zombies[z].parent == index && zombies[z].vpgid != zombies[z].vpid) join_saved_group(&zombies[z]);
 }
 
+static void spawn_children(int index, int in_new_session) {
+  const struct snap_proc *p = &procs[index];
+  for (int c = 0; c < set.nprocs; c++)
+    if (procs[c].parent == index &&
+        (p->vsid == p->vpid && (procs[c].vsid == p->vpid || procs[c].vsid == procs[c].vpid)) == in_new_session)
+      spawn_process(c);
+}
+
+static void restore_session_and_children(int index) {
+  spawn_children(index, 0);
+  if (procs[index].vsid == procs[index].vpid) syscall(SYS_setsid);
+  spawn_children(index, 1);
+}
+
 static void restore_in_place(int index) {
   struct snap_proc *p = &procs[index];
   // while this process still has its own environment and libc: the shift is handed over after they are gone
@@ -4037,14 +4051,12 @@ static void restore_in_place(int index) {
   restore_failed_word = &bar->failed;
   restore_ready_word = &bar->ready;
   // Children are forked here, so the kernel sees the same parents.
-  for (int c = 0; c < set.nprocs; c++)
-    if (procs[c].parent == index) spawn_process(c);
+  restore_session_and_children(index);
   int32_t real_pid = (int32_t)syscall(SYS_getpid);
   pm_register(p->vpid, real_pid);
   uint64_t saved_start = (uint64_t)p->start_hi << 32 | p->start_lo;
   if (saved_start) pm_table->starts[index] = (struct pm_start){p->vpid, real_pid, saved_start, live_start()};
-  if (p->vsid == p->vpid) syscall(SYS_setsid);
-  else if (p->vpgid == p->vpid) syscall(SYS_setpgid, 0, 0);
+  if (p->vsid != p->vpid && p->vpgid == p->vpid) syscall(SYS_setpgid, 0, 0);
   restore_zombies(index);
 
   struct frame *frames = aligned_alloc(16, sizeof(struct frame) * (size_t)nthreads);
