@@ -559,6 +559,7 @@ static int absolute(const char *path) {
   return path != NULL && path[0] == '/';
 }
 
+/* Length of the drive when path is one to answer here, else 0. */
 static size_t ours(const char *path, size_t *out_len) {
   size_t len, drive;
   if (!absolute(path) || (len = strnlen(path, PATH_MAX)) == PATH_MAX ||
@@ -638,6 +639,7 @@ static int known(const char *path, size_t drive, int is_folder, struct dir **nea
   return answer(path, drive, near);
 }
 
+/* Opens what exists already from its known folder, or gives -2 to open it by its path. */
 __attribute__((visibility("hidden"))) int dd_winelookup_open(const char *path, int flags) {
   size_t drive, path_len = 0;
   int fd = -2, saved = errno;
@@ -659,6 +661,7 @@ __attribute__((visibility("hidden"))) int dd_winelookup_open(const char *path, i
   return fd;
 }
 
+/* The real path of something known not to be a link, or NULL to resolve it. */
 static char *resolve(const char *path, size_t path_len, size_t drive, char *resolved, char *(*real)(const char *, char *)) {
   struct dir *near = NULL, *root;
   struct stat st;
