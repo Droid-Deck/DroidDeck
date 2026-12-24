@@ -262,6 +262,13 @@ unsigned lsfg_npu_local_dsp_generation(void) {
 int lsfg_npu_local_dsp_kill_pending(void) {
     return atomic_load_explicit(&kill_pending, memory_order_acquire);
 }
+
+int lsfg_npu_local_dsp_can_open(void) {
+    pthread_mutex_lock(&kill_mu);
+    const int can = !stale && !atomic_load_explicit(&kill_pending, memory_order_acquire);
+    pthread_mutex_unlock(&kill_mu);
+    return can;
+}
 void lsfg_npu_local_dsp_cleanup_begin(void) {
     /* If FastRPC is currently killing the process session, wait for the outcome before touching QNN contexts. */
     pthread_mutex_lock(&kill_mu);
