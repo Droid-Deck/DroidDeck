@@ -47,6 +47,8 @@ Date of modification: 2026-11-07.
 - New `safe_fs`: the depot writer, adoption of a client's staged files and shared-depot removal
   open every path below their folder relative to its descriptor without following symlinks.
   Installs hold the shared depots they rely on, so an uninstall in the meantime keeps them.
+- New `host_access`: access tokens for content hosts that answer HTTP 403, and leaving out the ones
+  that keep refusing; the fetch core asks it through `HostAccess`.
 - Not ported: QR and password sign-in, auth sessions, friends, chat and chat images, persona,
   lobbies, cloud, user stats, achievements, inventory, published files and workshop, app and
   ownership tickets, playing-session control, the Wine bridge, the other stores' downloaders,

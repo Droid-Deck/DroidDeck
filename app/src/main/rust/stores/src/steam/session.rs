@@ -6,8 +6,10 @@ use crate::steam::cm_client::{
     CMClientCore, ClientState, OutboundProtoMessage, OutboundServiceCall,
 };
 use crate::steam::cm_runtime::CMClientRuntime;
+use crate::steam::host_access::{TokenAnswer, TokenSource};
 use crate::steam::library::Library;
 use crate::steam::pb::ccontentserverdirectory::{
+    CContentServerDirectoryGetCDNAuthTokenResponse,
     CContentServerDirectoryGetManifestRequestCodeResponse,
     CContentServerDirectoryGetServersForSteamPipeResponse, CContentServerDirectoryServerInfo,
 };
@@ -23,9 +25,11 @@ use crate::steam::ws_connection::WsConnection;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+const CDN_TOKEN_TIMEOUT: Duration = Duration::from_secs(10);
+const STOP_POLL: Duration = Duration::from_millis(100);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const LOGON_TIMEOUT: Duration = Duration::from_secs(20);
 const LICENSE_LIST_TIMEOUT: Duration = Duration::from_secs(10);
@@ -266,6 +270,19 @@ impl Session {
     where
         F: FnOnce(&CMClientCore, u64) -> Option<OutboundServiceCall>,
     {
+        self.service_response_until(timeout, &|| false, build)
+    }
+
+    /// [`Self::service_response`], given up as soon as `stop` says so.
+    fn service_response_until<F>(
+        &self,
+        timeout: Duration,
+        stop: &dyn Fn() -> bool,
+        build: F,
+    ) -> Option<(i32, Vec<u8>)>
+    where
+        F: FnOnce(&CMClientCore, u64) -> Option<OutboundServiceCall>,
+    {
         if !self.is_logged_on() {
             return None;
         }
@@ -283,9 +300,14 @@ impl Session {
             return None;
         }
         self.runtime.flush_outbound();
-        rx.recv_timeout(timeout + Duration::from_secs(1))
-            .ok()
-            .flatten()
+        let deadline = Instant::now() + timeout + Duration::from_secs(1);
+        loop {
+            match rx.recv_timeout(STOP_POLL) {
+                Ok(answer) => return answer,
+                Err(mpsc::RecvTimeoutError::Timeout) if !stop() && Instant::now() < deadline => {}
+                Err(_) => return None,
+            }
+        }
     }
 
     pub fn pics_access_tokens(
@@ -564,5 +586,26 @@ impl Session {
             return CodeResolution::AccessDenied;
         }
         CodeResolution::Unavailable
+    }
+}
+
+impl TokenSource for Session {
+    fn cdn_token(&self, app_id: u32, depot_id: u32, host: &str, stop: &dyn Fn() -> bool) -> TokenAnswer {
+        let Some((eresult, body)) = self.service_response_until(CDN_TOKEN_TIMEOUT, stop, |core, job| {
+            core.build_cdn_auth_token_call(app_id, depot_id, host, job)
+        }) else {
+            return TokenAnswer::NoAnswer;
+        };
+        if eresult != ERESULT_OK {
+            return TokenAnswer::Refused(format!("eresult={eresult} {}", eresult_name(eresult)).trim_end().to_string());
+        }
+        let Some(answer) = CContentServerDirectoryGetCDNAuthTokenResponse::deserialize(&body) else {
+            return TokenAnswer::NoAnswer;
+        };
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+        TokenAnswer::Granted {
+            token: answer.token,
+            valid_for: Duration::from_secs(answer.expiration_time.into()).checked_sub(now).filter(|d| !d.is_zero()),
+        }
     }
 }
