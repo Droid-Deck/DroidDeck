@@ -644,7 +644,14 @@ DOWNLOAD_PAUSE_UNDO_JS = r"""
     handler.sawPaused = false;
     if (flag) {
       try { localStorage.removeItem("droiddeckDownloadsPaused"); }
-      catch (e) { window.__droiddeckDlPauseMarkerUnsafe = true; return "unavailable"; }
+      catch (e) {
+        window.__droiddeckDlPauseMarkerUnsafe = true;
+        // Do not leave a stopped handler occupying the shared slot: an older enabled helper
+        // treats its presence as an active handler and cannot re-arm its input callback.
+        if (window.__droiddeckDlPause === handler) delete window.__droiddeckDlPause;
+        if (window.__droiddeckDlPauseRecovery === handler) delete window.__droiddeckDlPauseRecovery;
+        return "unavailable";
+      }
     }
     if (window.__droiddeckDlPause === handler) delete window.__droiddeckDlPause;
     if (window.__droiddeckDlPauseRecovery === handler) delete window.__droiddeckDlPauseRecovery;
