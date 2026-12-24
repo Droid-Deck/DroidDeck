@@ -912,8 +912,6 @@ private fun MemoryGroup(s: FrontEndState, a: FrontEndActions, host: MenuHost, on
             listOf(
                 com.droiddeck.launcher.core.BackgroundAppLimit.OFF to stringResource(R.string.game_env_off),
                 4 to stringResource(R.string.setup_bg_limit_4),
-                1 to stringResource(R.string.setup_bg_limit_1),
-                0 to stringResource(R.string.setup_bg_limit_0),
             ),
             s.backgroundAppLimit, enabled = s.adbPaired || s.backgroundAppLimit != com.droiddeck.launcher.core.BackgroundAppLimit.OFF,
             onPick = a.onBackgroundAppLimit, sideBySide = true,

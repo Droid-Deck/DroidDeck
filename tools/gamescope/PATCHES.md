@@ -634,6 +634,18 @@ of the driver's list and adds them only as the HDR entries it already offered. I
 wrote: before, a program that passed a larger array than needed got its own array size back and read entries nobody had
 filled. `tools/gamescope/tests/surface-format-list.cpp` covers both. The Bionic layer build applies this patch as well.
 
+## 0157 Wayland backend: forward a game whose images outlast scanout
+
+0148 composites every frame, for every client, once the host releases buffers before scanout. On a GPU-bound game that
+costs far more than its own 2 ms: Adreno finishes a running job before it starts the next, so the composite waited
+behind the game's following frame. On an Adreno 722 every frame of a 21 fps game reached the host 30 to 49 ms late, and
+about one in eight arrived together with the one after it. A forwarded image stays away from its client for about 50 ms,
+so the client's images have to last longer than that. With three images a GPU-bound game also lost 10% of its frames,
+because it could not start its next frame while one image was on the display. The game's own buffer is now forwarded
+again when it is the only layer, has four or more images, and that count times its average frame time reaches
+80 ms, and composited again below 70 ms. Four images reach that at 50 fps. Faster games, the Steam UI, clients that
+report no swapchain and frames with an overlay are composited as before.
+
 ## 0998 Wayland backend: verified producer acquire fences for forwarded frames
 
 When the app opts in and the parent Wayland registry actually advertises

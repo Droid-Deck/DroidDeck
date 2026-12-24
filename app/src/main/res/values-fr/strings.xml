@@ -4153,8 +4153,6 @@
     <string name="setup_bg_limit">Applis en arrière-plan pendant une session</string>
     <string name="setup_bg_limit_hint">Pendant une session, Android garde au plus ce nombre d\'applis en cache et ferme les autres, pour laisser leur mémoire au jeu. Rétabli à la fin de la session. Le débogage sans fil doit être activé.</string>
     <string name="setup_bg_limit_4">4 au maximum</string>
-    <string name="setup_bg_limit_1">1 au maximum</string>
-    <string name="setup_bg_limit_0">Aucune</string>
     <string name="setup_adb_pair">Débogage sans fil</string>
     <string name="setup_adb_pair_hint">Associe DroidDeck au débogage sans fil d\'Android pour les options ci-dessus. La limite des processus enfants reste désactivée.</string>
     <string name="setup_adb_pair_button">Associer</string>

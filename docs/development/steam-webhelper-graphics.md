@@ -31,3 +31,9 @@ helper started with `--use-angle=vulkan`. Games keep the layer.
 
 A save leaves Chromium's GPU process out, and the browser starts a new one after the restore. Steam's
 UI memory on the GPU is therefore no longer part of a save.
+
+Steam's web helper counts every GPU process it starts and takes the later ones for crashes: at the fourth
+it ends its browser. The count is part of a save, so the third save and load in one run of the client
+closed Steam's menus. `webpump.c` hides the first GPU process after a restore from that count:
+`dd_pidmap_arm()` marks the restore, and the web helper's next comparison of a child's type with
+`gpu-process` finds them different, once. A GPU process that crashes is still counted.

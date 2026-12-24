@@ -2128,20 +2128,18 @@ static ddh_wait4_f ddh_libc_wait4;
 // libc's wait4, with the pids of a session restored from a snapshot translated around it (procpids.c):
 // the preload's translated call is a raw one, and a blocking wait must stay a cancellation point.
 static pid_t ddh_translated_wait4(pid_t pid, int *status, int options, struct rusage *ru) {
-    if (!proc_pids_on()) return ddh_libc_wait4(pid, status, options, ru);
-    pid_t real = pid > 0 ? g_pid_real(pid) : pid < -1 && pid != INT_MIN ? -g_pid_real(-pid) : pid;
+    pid_t real = !proc_pids_on() ? pid : pid > 0 ? g_pid_real(pid) : pid < -1 && pid != INT_MIN ? -g_pid_real(-pid) : pid;
     pid_t r = ddh_libc_wait4(real, status, options, ru);
-    return r > 0 ? g_pid_virtual(r) : r;
+    return r > 0 && proc_pids_on() ? g_pid_virtual(r) : r;
 }
 
 typedef int (*ddh_waitid_f)(idtype_t, id_t, siginfo_t *, int);
 
 // A libc waitid, translated as ddh_translated_wait4 is
 static int ddh_waitid_ids(ddh_waitid_f libc, idtype_t idtype, id_t id, siginfo_t *info, int options) {
-    if (!proc_pids_on()) return libc(idtype, id, info, options);
-    id_t real = (idtype == P_PID || idtype == P_PGID) && (int)id > 0 ? (id_t)g_pid_real((int)id) : id;
+    id_t real = proc_pids_on() && (idtype == P_PID || idtype == P_PGID) && (int)id > 0 ? (id_t)g_pid_real((int)id) : id;
     int r = libc(idtype, real, info, options);
-    if (r == 0 && info && info->si_pid > 0) info->si_pid = g_pid_virtual(info->si_pid);
+    if (r == 0 && info && info->si_pid > 0 && proc_pids_on()) info->si_pid = g_pid_virtual(info->si_pid);
     return r;
 }
 

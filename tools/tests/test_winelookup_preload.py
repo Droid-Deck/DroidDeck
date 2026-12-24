@@ -22,6 +22,7 @@ FAKE = r"""
 #include <sys/statfs.h>
 
 int asked;
+int asked_absolute_fstatat;
 
 /* As the native userland hook does: a folder watch creates a missing folder, a drive link is not resolved. */
 int inotify_add_watch(int fd, const char *path, uint32_t mask) {
@@ -52,13 +53,15 @@ int lstat(const char *path, struct stat *st) {
 int fstatat(int dirfd, const char *path, struct stat *st, int flags) {
   int (*next)(int, const char *, struct stat *, int) = dlsym(RTLD_NEXT, "fstatat");
   if (path[0] != '/' || strstr(path, "/dosdevices/")) asked++;
+  if (path[0] == '/' && strstr(path, "/dosdevices/")) asked_absolute_fstatat++;
   return next(dirfd, path, st, flags);
 }
 
 int statfs(const char *path, struct statfs *out) {
   int (*next)(const char *, struct statfs *) = dlsym(RTLD_NEXT, "statfs");
   int r = next(path, out);
-  if (r == 0 && strstr(path, "/dosdevices/s:")) out->f_type = 0x65735546;
+  const char *tree = strstr(path, "/dosdevices/z:");
+  if (r == 0 && (strstr(path, "/dosdevices/s:") || (tree && strstr(tree, "/library")))) out->f_type = 0x65735546;
   return r;
 }
 """
@@ -119,6 +122,7 @@ static void *asker(void *arg) {
 
 int main(void) {
   int *asked = dlsym(RTLD_DEFAULT, "asked");
+  int *asked_absolute = dlsym(RTLD_DEFAULT, "asked_absolute_fstatat");
   char line[8192];
   struct stat st;
   setvbuf(stdout, NULL, _IOLBF, 0);
@@ -126,11 +130,13 @@ int main(void) {
     char *path = line + 2;
     line[strcspn(line, "\n")] = 0;
     int before = *asked;
-    if (line[0] == 'a' || line[0] == 's') {
+    if (line[0] == 'a' || line[0] == 's' || line[0] == 'i') {
+      int *count = line[0] == 'i' ? asked_absolute : asked;
+      before = *count;
       errno = 0;
-      int r = line[0] == 'a' ? ask(path, &st) : stat64(path, (struct stat64 *)&st);
-      if (r == 0) printf("%s %lu %d\n", S_ISDIR(st.st_mode) ? "dir" : "file", (unsigned long)st.st_ino, *asked - before);
-      else printf("%s - %d\n", errno == ENOENT ? "missing" : "error", *asked - before);
+      int r = line[0] == 's' ? stat64(path, (struct stat64 *)&st) : ask(path, &st);
+      if (r == 0) printf("%s %lu %d\n", S_ISDIR(st.st_mode) ? "dir" : "file", (unsigned long)st.st_ino, *count - before);
+      else printf("%s - %d\n", errno == ENOENT ? "missing" : "error", *count - before);
     } else if (line[0] == 'o') {
       int (*folder)(const char *, int) = dlsym(RTLD_DEFAULT, "try_open");
       int fd = folder(path, O_RDONLY | O_NONBLOCK), again = folder(path, O_RDONLY);
@@ -316,7 +322,7 @@ class WineLookupTest(unittest.TestCase):
         cls.build.cleanup()
 
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory()
+        self.temporary = tempfile.TemporaryDirectory(dir="/tmp")
         self.addCleanup(self.temporary.cleanup)
         root = Path(self.temporary.name).resolve()
         self.library = root / "library"
@@ -327,6 +333,7 @@ class WineLookupTest(unittest.TestCase):
         self.devices.mkdir(parents=True)
         (self.devices / "s:").symlink_to(self.library)
         (self.devices / "c:").symlink_to(self.library)
+        (self.devices / "z:").symlink_to(os.path.relpath("/", self.devices))
         self.drive = f"{self.devices}/s:/steamapps/common/Game"
 
     def start(self, files=None, **env):
@@ -628,6 +635,219 @@ class WineLookupTest(unittest.TestCase):
         self.start(DD_NO_WINE_LOOKUP_CACHE="1")
         self.warm()
         self.assertEqual(self.ask(f"{self.drive}/hl2/other"), ("missing", "-", 1))
+
+
+class WholeTreeTest(WineLookupTest):
+    def setUp(self):
+        super().setUp()
+        self.drive = f"{self.devices}/z:{self.game}"
+
+    def test_internal_folders_of_the_same_drive_are_left_alone(self):
+        self.start()
+        self.warm()
+        inside = f"{self.devices}/z:{self.devices.parent}"
+        self.warm(inside)
+        # The randomly named prefix can collide in the mount-discovery cache,
+        # causing extra ancestor lstats. Require one real full-path lookup anyway.
+        self.assertEqual(self.ask(f"{inside}/other", "i"), ("missing", "-", 1))
+        self.assertEqual(self.ask(f"{self.drive}/hl2/other"), ("missing", "-", 0))
+
+    def test_a_link_to_shared_storage_is_followed_at_once(self):
+        link = self.library.parent / "library-link"
+        link.symlink_to(self.library)
+        self.start()
+        game = f"{self.devices}/z:{link}/steamapps/common/Game"
+        self.warm(game)
+        self.assertEqual(self.ask(f"{game}/hl2/other")[0], "missing")
+        other = self.library.parent / "library-other"
+        (other / "steamapps/common/Game/hl2").mkdir(parents=True)
+        (other / "steamapps/common/Game/hl2/other").write_text("x")
+        link.unlink()
+        link.symlink_to(other)
+        self.assertEqual(self.ask(f"{game}/hl2/other")[0], "file")
+        self.assertEqual(self.ask(f"{game}/hl2/Pak.vpk")[0], "missing")
+
+    def test_shared_storage_found_after_internal_folders(self):
+        self.start()
+        inside = f"{self.devices}/z:{self.devices.parent}"
+        self.warm(inside)
+        for _ in range(4):
+            self.assertEqual(self.ask(f"{self.drive}/hl2/other")[0], "missing")
+        self.assertEqual(self.ask(f"{self.drive}/hl2/other"), ("missing", "-", 0))
+
+
+INDEX_HARNESS_C = r"""
+#define _GNU_SOURCE
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "winelookup.c"
+
+static void make_file(const char *dir, const char *name) {
+  char path[PATH_MAX];
+  snprintf(path, sizeof(path), "%s/%s", dir, name);
+  int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+  assert(fd >= 0);
+  close(fd);
+}
+
+int main(int argc, char **argv) {
+  assert(argc == 2);
+  const char *root = argv[1];
+  uint64_t h1 = 0, h2 = 0;
+
+  assert(hash_folded_entry("Shader_ABC.bin", &h1) == 1);
+  assert(h1 == hash_folded("shader_abc.bin", 14));
+  assert(hash_folded_entry("file\xE2\x84\xAA.txt", &h2) == 0);
+  assert(hash_folded_entry("file\xC5\xBF.txt", &h2) == 0);
+  assert(hash_folded_entry("caf\xC3\xA9.dat", &h2) == 1);
+  assert(hash_folded_entry("trail\xE2", &h2) == 1);
+  assert(hash_folded_entry("trail\xE2\x84", &h2) == 1);
+  assert(hash_folded_entry("trail\xC5", &h2) == 1);
+  assert(nonzero_hash(0) == 1);
+
+  char large_dir[PATH_MAX];
+  snprintf(large_dir, sizeof(large_dir), "%s/large", root);
+  assert(mkdir(large_dir, 0755) == 0);
+  for (int i = 0; i < 300; i++) {
+    char name[48];
+    snprintf(name, sizeof(name), "Asset_%04d.pak", i);
+    make_file(large_dir, name);
+  }
+  make_file(large_dir, "CaseTwin");
+  make_file(large_dir, "casetwin");
+
+  struct dir *d = calloc(1, sizeof(*d));
+  assert(d != NULL);
+  d->path = strdup(large_dir);
+  d->len = strlen(large_dir);
+  d->wd = 17;
+  d->fd = -1;
+  list(d);
+  assert(d->listed == 1 && d->unlistable == 0 && d->n >= 302 && d->names != NULL);
+  assert(lacks(d, "asset_0150.pak", 14) == 0);
+  assert(lacks(d, "ASSET_0299.PAK", 14) == 0);
+  assert(lacks(d, "CASETWIN", 8) == 0);
+  assert(lacks(d, "missing_999.pak", 15) == 1);
+  assert(lacks(d, "bad~1.pak", 9) == 0);
+
+  char special_dir[PATH_MAX];
+  snprintf(special_dir, sizeof(special_dir), "%s/special", root);
+  assert(mkdir(special_dir, 0755) == 0);
+  make_file(special_dir, "kelvin_\xE2\x84\xAA.dat");
+  struct dir *ds = calloc(1, sizeof(*ds));
+  assert(ds != NULL);
+  ds->path = strdup(special_dir);
+  ds->len = strlen(special_dir);
+  ds->wd = 18;
+  ds->fd = -1;
+  list(ds);
+  assert(ds->listed == 0 && ds->unlistable == 1 && ds->names == NULL);
+
+  notify = out_of_the_way(inotify_init1(IN_NONBLOCK | IN_CLOEXEC), WATCH_SIGNAL);
+  assert(notify >= 0);
+  int wd_large = watch(large_dir, WATCHED);
+  int wd_special = watch(special_dir, WATCHED);
+  assert(wd_large >= 0 && wd_special >= 0 && wd_large != wd_special);
+
+  d->wd = wd_large;
+  d->checked = 12345;
+  ds->wd = wd_special;
+  ds->checked = 12345;
+
+  struct dir *alias = calloc(1, sizeof(*alias));
+  assert(alias != NULL);
+  alias->path = strdup(large_dir);
+  alias->len = strlen(large_dir);
+  alias->wd = wd_large;
+  alias->fd = -1;
+  alias->checked = 12345;
+  list(alias);
+  assert(alias->listed == 1 && alias->names != NULL);
+
+  d->hash = hash_exact(d->path, d->len);
+  alias->hash = hash_exact("alias", 5);
+  d->next = buckets[d->hash % BUCKETS];
+  buckets[d->hash % BUCKETS] = d;
+  alias->next = buckets[alias->hash % BUCKETS];
+  buckets[alias->hash % BUCKETS] = alias;
+  ds->hash = hash_exact(ds->path, ds->len);
+  ds->next = buckets[ds->hash % BUCKETS];
+  buckets[ds->hash % BUCKETS] = ds;
+
+  d->wd_next = wd_buckets[wd_slot(d->wd)];
+  wd_buckets[wd_slot(d->wd)] = d;
+  alias->wd_next = wd_buckets[wd_slot(alias->wd)];
+  wd_buckets[wd_slot(alias->wd)] = alias;
+  ds->wd_next = wd_buckets[wd_slot(ds->wd)];
+  wd_buckets[wd_slot(ds->wd)] = ds;
+  ndirs = 3;
+
+  assert(watched_by(-1) == NULL);
+  assert(watched_by(99999) == NULL);
+  int seen_large = 0;
+  for (struct dir *cur = watched_by(wd_large); cur; cur = cur->wd_next)
+    if (cur->wd == wd_large) seen_large++;
+  assert(seen_large == 2);
+  assert(watched_by(wd_special) == ds);
+
+  make_file(large_dir, "late_trigger.pak");
+  pump();
+  assert(d->checked == 0 && d->listed == 0 && d->names == NULL && d->changes == 1);
+  assert(alias->checked == 0 && alias->listed == 0 && alias->names == NULL && alias->changes == 1);
+  assert(ds->checked == 12345 && ds->changes == 0);
+
+  reset();
+  assert(watched_by(wd_large) == NULL);
+  assert(watched_by(wd_special) == NULL);
+  assert(all_names == 0 && ndirs == 0);
+  return 0;
+}
+"""
+
+
+@unittest.skipUnless(sys.platform == "linux" and shutil.which("cc") and sys.maxsize > 2**32,
+                     "needs Linux and a 64-bit C compiler")
+class WineLookupIndexTest(unittest.TestCase):
+    def compile_and_run(self, extra_flags=(), probe_flags=()):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            probe = root / "ptr8.c"
+            probe.write_text("#if __SIZEOF_POINTER__ != 8\n#error not 64-bit\n#endif\n")
+            if subprocess.run(["cc", "-E", str(probe)], capture_output=True).returncode != 0:
+                self.skipTest("winelookup index requires a 64-bit C compiler target")
+            if probe_flags:
+                san_src = root / "san_probe.c"
+                san_bin = root / "san_probe"
+                san_src.write_text("int main(void) { return 0; }\n")
+                san_probe = subprocess.run(["cc", *probe_flags, str(san_src), "-o", str(san_bin)],
+                                           capture_output=True, text=True)
+                if san_probe.returncode != 0:
+                    self.skipTest(f"sanitizer toolchain unavailable: {san_probe.stderr.strip()}")
+            harness = root / "harness.c"
+            binary = root / "harness"
+            work = root / "work"
+            work.mkdir()
+            harness.write_text(INDEX_HARNESS_C)
+            flags = ["-O2", "-Wall", "-Wextra", "-Werror", *extra_flags, "-I", str(PRELOAD),
+                     str(harness), "-o", str(binary), "-pthread", "-ldl"]
+            build = subprocess.run(["cc", *flags], capture_output=True, text=True)
+            if build.returncode != 0:
+                self.fail(build.stderr)
+            run = subprocess.run([str(binary), str(work)], capture_output=True, text=True, timeout=30)
+            self.assertEqual(run.returncode, 0, run.stderr)
+
+    def test_wd_index_and_name_hash_set(self):
+        self.compile_and_run()
+
+    def test_wd_index_and_name_hash_set_sanitizers(self):
+        san_flags = ("-fsanitize=address,undefined", "-fno-sanitize-recover=undefined")
+        self.compile_and_run(extra_flags=san_flags, probe_flags=san_flags)
 
 
 if __name__ == "__main__":
