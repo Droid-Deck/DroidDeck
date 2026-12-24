@@ -13,6 +13,7 @@ PROGRAM = r"""
 #include <stdlib.h>
 static int no_memory;
 #define main ddsnap_main
+#define nanosleep(time, rest) 0
 #define realloc(at, size) (no_memory ? NULL : realloc(at, size))
 #include "ddsnap.c"
 #undef realloc
@@ -200,7 +201,7 @@ int main(int argc, char **argv) {
     _exit(0);
   }
   assert(waitpid(scan, &ended, 0) == scan && WIFEXITED(ended) && WEXITSTATUS(ended) == EXIT_UNTOUCHED);
-  for (int32_t left = -3; left <= 3; left++) {
+  for (int32_t left = -3; left <= 5; left++) {
     scan = fork();
     if (!scan) {
       control.word[1] = left;
@@ -214,7 +215,7 @@ int main(int argc, char **argv) {
       fputs("not tested: this system does not let a program read its own memory with process_vm_readv\n", stderr);
       break;
     }
-    assert(WEXITSTATUS(ended) == (left == -1 || left == -2));
+    assert(WEXITSTATUS(ended) == (left == -1 || left == -2 || left == 5));
   }
   setrlimit(RLIMIT_NOFILE, &(struct rlimit){40000, 40000});
   int kept_partly = (int)syscall(SYS_memfd_create, "partly", 0);

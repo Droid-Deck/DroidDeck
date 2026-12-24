@@ -2427,11 +2427,11 @@ static int32_t vk_settled(pid_t pid, uint64_t control) {
   for (int waited = 0; waited < 60000; waited += 20) {
     struct iovec l = {now, sizeof(now)}, r = {(void *)(uintptr_t)control, sizeof(now)};
     if (rsys(SYS_process_vm_readv, pid, (long)&l, 1, (long)&r, 1, 0) != sizeof(now)) return 0;
-    if (now[0] != 2 && now[1] != 5) break;
+    if (now[0] != 2 && now[1] != 5) return now[1];
     struct timespec t = {0, 20000000};
     nanosleep(&t, NULL);
   }
-  return now[1];
+  return -2;
 }
 
 static void end_without_gpu_state(const pid_t *list, const uint64_t *vk, int count) {
