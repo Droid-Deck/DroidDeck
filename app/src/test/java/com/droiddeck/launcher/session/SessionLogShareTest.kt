@@ -217,22 +217,40 @@ class SessionLogShareTest {
         val base = "recover-unmarked-${java.util.UUID.randomUUID()}"
         val source = File(directory, ".$base.recording")
         val unmarkedFinal = File(directory, "$base-old.csv")
+        val oldestValid = File(directory, "retention-oldest-${java.util.UUID.randomUUID()}.csv")
+        val newerValidOne = File(directory, "retention-newer-one-${java.util.UUID.randomUUID()}.csv")
+        val newerValidTwo = File(directory, "retention-newer-two-${java.util.UUID.randomUUID()}.csv")
         source.writeText("elapsed_ms,interval_seconds,fps_current\n1000,1,60\n")
         SessionPerformanceLog.writeRecorderMarker(context, source)
+        source.setLastModified(1_600_000_000_000L)
         unmarkedFinal.writeText("elapsed_ms,interval_seconds,fps_current\n2000,1,30\n")
+        unmarkedFinal.setLastModified(1_900_000_000_000L)
+        listOf(oldestValid, newerValidOne, newerValidTwo).forEachIndexed { index, file ->
+            file.writeText("elapsed_ms,interval_seconds,fps_current\n1000,1,60\n")
+            SessionPerformanceLog.writeRecorderMarker(context, file)
+            file.setLastModified(1_500_000_000_000L + index * 100_000_000_000L)
+        }
         try {
             SessionPerformanceLog.recoverInterrupted(context)
             assertFalse(source.exists())
             assertTrue(unmarkedFinal.exists())
+            assertFalse("the oldest authenticated CSV should be evicted", oldestValid.exists())
+            assertTrue(newerValidOne.exists())
+            assertTrue(newerValidTwo.exists())
             val recovered = directory.listFiles { file ->
                 file.isFile && file.extension == "csv" && file.name.startsWith("$base-") &&
                     file != unmarkedFinal && SessionPerformanceLog.hasRecorderProvenance(context, file)
             }?.singleOrNull()
             assertTrue("recovery should publish the authenticated source", recovered != null)
+            assertTrue("retention must preserve the recovered recording", recovered!!.exists())
         } finally {
             source.delete()
             File(directory, source.name + ".recorder").delete()
             directory.listFiles { file -> file.name.startsWith("$base-") }?.forEach {
+                it.delete()
+                File(it.parentFile, it.name + ".recorder").delete()
+            }
+            listOf(oldestValid, newerValidOne, newerValidTwo).forEach {
                 it.delete()
                 File(it.parentFile, it.name + ".recorder").delete()
             }
