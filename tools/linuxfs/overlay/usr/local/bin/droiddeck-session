@@ -1588,6 +1588,48 @@ case $mode in
           _dd_freed=$((_dd_freed - _dd_swap * _dd_saving / 1000))
           _dd_client_out=0 _dd_back_at=$SECONDS
         }
+        # While a game is in front, what Steam's web helpers do not use goes to a file: first they give their memory to
+        # zram, and what they have not read back two minutes later is moved there. Runs beside this loop.
+        dd_client_store() {
+          [ -x /usr/local/bin/ddspill ] && [ "${DD_CLIENT_STORE:-1}" != 0 ] || return 0
+          if [ "$_dd_game" != 1 ] || [ "$_dd_focus" != 0 ] || [ "$_dd_store_apps" != "$_dd_apps" ]; then
+            _dd_store_apps=$_dd_apps _dd_store_from=$SECONDS _dd_store_step=0
+            return 0
+          fi
+          [ ! -e /tmp/.dd-zram.hold ] || return 0
+          [ -z "$_dd_store_pid" ] || ! kill -0 "$_dd_store_pid" 2>/dev/null || return 0
+          local _wait=60 _p _i _name _helpers=()
+          case $_dd_store_step in 1) _wait=120 ;; 2) _wait=600 ;; esac
+          [ $((SECONDS - _dd_store_from)) -ge "$_wait" ] || return 0
+          for _p in "${_dd_client[@]}"; do
+            { IFS= read -r _name < "/proc/$_p/comm"; } 2>/dev/null && [ "$_name" = steamwebhelper ] && _helpers+=("$_p")
+          done
+          [ "${#_helpers[@]}" -gt 0 ] || return 0
+          _dd_store_from=$SECONDS
+          if [ "$_dd_store_step" = 0 ]; then
+            _dd_store_step=1
+            for _p in "${_helpers[@]}"; do rm -f "/tmp/.dd-zram.ack.$_p"; done
+            printf 1 > /tmp/.dd-zram || return 0
+            kill -URG "${_helpers[@]}" 2>/dev/null || :
+            for ((_i = 0; _i < 25; _i++)); do
+              for _p in "${_helpers[@]}"; do [ -e "/tmp/.dd-zram.ack.$_p" ] || { nap 0.02; continue 2; }; done
+              break
+            done
+            [ -e /tmp/.dd-zram.hold ] || printf '2 0\n' > /tmp/.dd-zram
+          else
+            dd_zram_usage "${_helpers[@]}" > /dev/null
+            [ "$_dd_store_step" = 1 ] || [ "$_dd_swap" -ge $((64 * 1024)) ] || return 0
+            _dd_store_step=2
+            for _p in "${_helpers[@]}"; do rm -f "/tmp/.dd-zram.ack.$_p"; done
+            (
+              for _p in "${_helpers[@]}"; do
+                _name=$(/usr/local/bin/ddspill "$_p" /var/tmp 512 2>&1 | tail -n 1)
+                step "memory: web helper $_p to storage: ${_name:-ended}"
+              done
+            ) &
+            _dd_store_pid=$!
+          fi
+        }
         dd_game_focused() {
           if [ "${DD_DESKTOP:-}" = 1 ] || [ -z "${DD_LAUNCH_DIR:-}" ]; then
             return 0
@@ -1661,6 +1703,7 @@ case $mode in
           dd_memory_relieve
           dd_memory_note
           [ "$_dd_need" -gt 0 ] || dd_client_readback
+          dd_client_store
         }
         declare -A _dd_deaf=() _dd_preloaded=() _dd_added=()
         _dd_blind=0
@@ -1670,6 +1713,7 @@ case $mode in
         _dd_trim_at=-30 _dd_back_at=-30 _dd_forced_at=-10 _dd_full_at=-60 _dd_noted_at=-5
         _dd_rest=0 _dd_rest_until=0 _dd_rest_available=0
         _dd_game=0 _dd_launch_poll_until=0
+        _dd_store_apps= _dd_store_from=0 _dd_store_step=0 _dd_store_pid=
         while kill -0 "$dd_session_pid" 2>/dev/null; do
           dd_memory_tick
           dd_memory_poll_interval

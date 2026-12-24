@@ -69,6 +69,7 @@ dd_game_focused() { :; }
 dd_memory_relieve() { _dd_need=0; }
 dd_memory_note() { :; }
 dd_client_readback() { :; }
+dd_client_store() { :; }
 sample() { dd_memory_tick; dd_memory_poll_interval; echo "$NOW:$_dd_poll_seconds"; }
 game=0; sample
 NOW=5 game=1; sample
@@ -138,6 +139,7 @@ dd_zram_scan() { NOW=6; _dd_game=0; }
 dd_memory_relieve() { echo "$_dd_sample_at $_dd_rate $_dd_need $_dd_psi $_dd_returned"; }
 dd_memory_note() { :; }
 dd_client_readback() { :; }
+dd_client_store() { :; }
 NOW=5; dd_memory_tick
 ''')
         self.assertEqual([f'6 {24 * MB} {36 * MB} 100 {33 * MB}'],
