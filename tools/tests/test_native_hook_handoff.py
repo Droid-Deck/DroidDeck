@@ -361,10 +361,9 @@ static void *nap_interrupter(void *unused) {
       pthread_kill(nap_waiter, SIGALRM);
       while (!nap_handled) {
         usleep(1000);
-        if (nap_inner == 1) {
-          nap_inner = 2;
+        if (nap_inner && !nap_inner_ended) {
           usleep(300000);
-          pthread_kill(nap_waiter, SIGUSR1);
+          if (!nap_inner_ended) pthread_kill(nap_waiter, SIGUSR1);
         }
       }
       sent = 1;
