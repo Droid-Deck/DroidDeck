@@ -177,7 +177,7 @@ static void sleep_us(long us) { struct timespec t = {us / 1000000, (us % 1000000
 #define LSFG_NPU_LOCAL_REOPEN_WAIT_MS 2000
 #define LSFG_NPU_LOCAL_WATCH_MS 200
 static pthread_mutex_t kill_mu = PTHREAD_MUTEX_INITIALIZER;
-static unsigned kills;          // sessions killed in this process
+static _Atomic unsigned kills; // sessions killed in this process; lock-free reads keep the compositor off the RPC lock
 static int handles;             // compute-DSP handles counted open (from before their open to after their close)
 static int stale;               // of those, the ones open at the last kill and not closed yet
 static long long open_ms;       // when the open under way began (now_ms; 0: none)
@@ -253,10 +253,8 @@ static int handle_dead(unsigned gen) {
 }
 
 unsigned lsfg_npu_local_dsp_generation(void) {
-    pthread_mutex_lock(&kill_mu);
-    const unsigned generation = kills;
-    pthread_mutex_unlock(&kill_mu);
-    return generation;
+    /* This is also queried from the compositor thread, which must never wait for a process-kill RPC in kill_mu. */
+    return atomic_load_explicit(&kills, memory_order_acquire);
 }
 
 /* Used by the compositor's QNN worker when graphExecute does not return. This shares the generation, open guard, and
