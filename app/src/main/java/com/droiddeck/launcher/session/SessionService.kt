@@ -2086,7 +2086,7 @@ class SessionService : Service() {
                     runCatching {
                         SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress, frame, keyboardLayout)?.let { first ->
                             if (first.final || gen != sessionGen || !SessionState.running) first
-                            else SessionSnapshots.retried(first, SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress, frame, keyboardLayout))
+                            else SessionSnapshots.retried(first, SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress, frame, keyboardLayout, again = true))
                         }
                     }.getOrElse { e ->
                         Log.w(TAG, "saving the session failed", e)

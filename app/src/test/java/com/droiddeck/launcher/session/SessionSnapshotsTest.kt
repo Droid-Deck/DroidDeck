@@ -106,6 +106,19 @@ class SessionSnapshotsTest {
         assertEquals("held", File(kept, "held").readText())
     }
 
+    @Test fun aSecondAttemptStillClearsWhatTheFirstOneLeft() {
+        val kept = File(base, "gA/vk").apply { mkdirs() }
+        File(kept, "held").writeText("held")
+        java.nio.file.Files.createSymbolicLink(File(base, "vk").toPath(), kept.toPath())
+        SessionSnapshots.beginSave(base, "gA")
+        File(base, "vk/buffer").writeText("gpu")
+        SessionSnapshots.endSave(base, "gA")
+        SessionSnapshots.beginSave(base, "gA", again = true)
+        SessionSnapshots.endSave(base, "gA")
+        SessionSnapshots.clearFailedStage(app)
+        assertEquals(listOf("held"), kept.list()?.toList())
+    }
+
     @Test fun aFailedSaveLeavesTheStageOfANewerSession() {
         File(base, "vk").apply { mkdirs(); File(this, "buffer").writeText("gpu") }
         SessionSnapshots.beginSave(base, "fA")

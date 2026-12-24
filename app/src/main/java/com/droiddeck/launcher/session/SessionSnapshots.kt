@@ -381,9 +381,10 @@ object SessionSnapshots {
     fun save(
         context: Context, id: String, root: Int, spawnSession: Int, gameId: String?, gameTitle: String?,
         inputDir: File?, onProgress: (Float) -> Unit = {}, frame: ByteArray? = null, keyboardLayout: String? = null,
+        again: Boolean = false,
     ): Failure? {
         val base = hostDir(context).apply { mkdirs() }
-        val staged = beginSave(base, id)
+        val staged = beginSave(base, id, again)
         return try {
             dump(context, base, staged, id, root, spawnSession, gameId, gameTitle, inputDir, onProgress, frame, keyboardLayout)
         } catch (e: Exception) {
@@ -399,13 +400,13 @@ object SessionSnapshots {
      * Marks slot [id] as being saved; returns where the session's programs stage, as it is now: a session
      * started while this save finishes puts its own stage under the name.
      */
-    internal fun beginSave(base: File, id: String): File = synchronized(lock) {
+    internal fun beginSave(base: File, id: String, again: Boolean = false): File = synchronized(lock) {
         saving = id
         stageLost = false
         stageReplaced = false
         val stage = File(base, STAGE)
         val staged = runCatching { stage.canonicalFile }.getOrDefault(stage)
-        stagedBefore = staged.listFiles().orEmpty().associate { it.name to it.lastModified() }
+        if (!again) stagedBefore = staged.listFiles().orEmpty().associate { it.name to it.lastModified() }
         staged
     }
 
