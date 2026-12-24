@@ -29,7 +29,6 @@ object ComponentUpdater {
     private const val ORIGINAL_OF = "original "
     private const val UNPICKED = "$ORIGINAL_OF/"
     private val lock = Any()
-    private val switching = HashSet<String>()
     private val io = Any()
 
     data class Status(val line: String, val current: String, val previous: String, val protons: List<String>, val note: String)
@@ -88,7 +87,7 @@ object ComponentUpdater {
         comp == "fex" && SessionPrefs.fexChoice(context).mode != FexCatalog.AUTO
 
     private fun managed(context: Context, comp: String): Boolean =
-        comp == "fex" || synchronized(switching) { comp !in switching && SessionPrefs.componentMode(context, comp) == ComponentUpdates.AUTO } && !(comp == "dxvk" && ComponentsManager.hardwareDxvk(context))
+        comp == "fex" || SessionPrefs.autoTakenOver(context, comp) && !(comp == "dxvk" && ComponentsManager.hardwareDxvk(context))
 
     private fun fexWindowsChoice(context: Context, ls: JSONObject): String? {
         val choice = SessionPrefs.fexChoice(context)
@@ -209,11 +208,12 @@ object ComponentUpdater {
         val found = runCatching { ComponentsManager.protons(context) }.getOrNull()
         val protons = found ?: emptyList()
         if (found != null) handBack(context, state, found)
-        val takingOver = synchronized(switching) { switching.isNotEmpty() }
+        ComponentsManager.COMPONENTS.filter { SessionPrefs.takeOverPending(context, it) }.forEach { finishTakeOver(context, state, it) }
+        val takingOver = ComponentsManager.COMPONENTS.any { SessionPrefs.takeOverPending(context, it) }
         if (!takingOver) judge(context, state, protons, notes)
         trialFexLinux(context, state, notes)
         if (!takingOver) pinFexWindows(context, state)
-        ComponentsManager.pinnedAutoDxvk(context)?.let { pinned ->
+        ComponentsManager.pinnedAutoDxvk(context)?.takeIf { SessionPrefs.autoTakenOver(context, "dxvk") }?.let { pinned ->
             runCatching { ComponentsManager.ensureForcedPackages(context) }
                 .onSuccess { if (it != null) Log.i(TAG, it) }.onFailure { Log.w(TAG, "pinned DXVK", it) }
             val followers = protons.filter { ComponentUpdates.follows(it) && ComponentsManager.supports(it, "dxvk") }.map { it.id to it.version }
@@ -471,7 +471,8 @@ object ComponentUpdater {
             val applied = ls.optJSONObject("applied")?.optString(p.id).orEmpty()
             val choice = queued[p.id]?.get(comp)?.takeUnless { it.auto } ?: active.choiceOf(p, comp)
             val file = chosenFile(choice, p)
-            if (chosenFile(active.choiceOf(p, comp), p) != ls.optString("current")) state.obj(PICKED_UNTIL).obj(comp).put(p.dir.name, now)
+            val installed = chosenFile(active.choiceOf(p, comp), p).let { if (it == ORIGINAL_OF) ComponentUpdates.ORIGINAL else it }
+            if (installed != ls.optString("current")) state.obj(PICKED_UNTIL).obj(comp).put(p.dir.name, now)
             val chosen = choice?.auto != true && ComponentsManager.chosenByHand(context, p.id, comp)
             if (chosen || if (original(file)) leavingManual else ComponentUpdates.manual(choice, applied, auto, ls.optString("current")))
                 picks.put(p.id, if (choice == null && applied.isEmpty() && !chosen) UNPICKED else file)
@@ -529,18 +530,9 @@ object ComponentUpdater {
         save(context, state)
     }
 
-    fun startAuto(context: Context, comp: String) = synchronized(switching) {
-        switching += comp
-        SessionPrefs.setComponentMode(context, comp, ComponentUpdates.AUTO)
-    }
-
-    fun retry(context: Context, comp: String): Boolean = synchronized(lock) {
-        synchronized(switching) { switching -= comp }
-        val state = load(context)
-        if (comp != "fex" && !ComponentsManager.exclusively { takeOver(context, state, comp) }) {
-            SessionPrefs.setComponentMode(context, comp, ComponentUpdates.MANUAL)
-            return false
-        }
+    private fun finishTakeOver(context: Context, state: JSONObject, comp: String): Boolean {
+        if (!SessionPrefs.takeOverPending(context, comp)) return true
+        if (comp != "fex" && !ComponentsManager.exclusively { takeOver(context, state, comp) }) return false
         val lines = state.optJSONObject("lines")
         val tracked = ComponentUpdates.LINES.filter { it.comp == comp }.mapNotNull { lines?.optJSONObject(it.key) } +
             listOfNotNull(if (comp == "fex") state.optJSONObject(FEX_LINUX) else null)
@@ -549,8 +541,13 @@ object ComponentUpdater {
             ls.remove("bad")
             ls.remove("note")
         }
-        save(context, state)
-        true
+        if (!save(context, state)) return false
+        SessionPrefs.endTakeOver(context, comp)
+        return true
+    }
+
+    fun retry(context: Context, comp: String): Boolean = synchronized(lock) {
+        finishTakeOver(context, load(context), comp).also { if (!it) SessionPrefs.setComponentMode(context, comp, ComponentUpdates.MANUAL) }
     }
 
     private fun judge(context: Context, state: JSONObject, protons: List<ComponentsManager.Proton>, notes: MutableList<String>) {

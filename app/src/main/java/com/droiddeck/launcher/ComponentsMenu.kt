@@ -150,7 +150,7 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
 
     fun chooseComponentMode(comp: String, mode: String) {
         val returningToAuto = mode == ComponentUpdates.AUTO && SessionPrefs.componentMode(activity, comp) != ComponentUpdates.AUTO
-        if (returningToAuto) ComponentUpdater.startAuto(activity, comp) else SessionPrefs.setComponentMode(activity, comp, mode)
+        if (returningToAuto) SessionPrefs.startAutoTakeOver(activity, comp) else SessionPrefs.setComponentMode(activity, comp, mode)
         compModes = compModes + (comp to mode)
         if (mode == ComponentUpdates.AUTO) return checkAfterChoice(comp, returningToAuto)
         Thread({

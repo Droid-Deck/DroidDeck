@@ -976,8 +976,21 @@ object SessionPrefs {
 
     fun setComponentMode(context: Context, comp: String, mode: String) {
         require(mode == ComponentUpdates.AUTO || mode == ComponentUpdates.MANUAL)
-        prefs(context).edit().putString("componentMode.$comp", mode).commit()
+        prefs(context).edit().putString("componentMode.$comp", mode).remove("componentTakeOver.$comp").commit()
     }
+
+    fun startAutoTakeOver(context: Context, comp: String) {
+        prefs(context).edit().putString("componentMode.$comp", ComponentUpdates.AUTO).putBoolean("componentTakeOver.$comp", true).commit()
+    }
+
+    fun takeOverPending(context: Context, comp: String): Boolean = prefs(context).getBoolean("componentTakeOver.$comp", false)
+
+    fun endTakeOver(context: Context, comp: String) {
+        prefs(context).edit().remove("componentTakeOver.$comp").commit()
+    }
+
+    fun autoTakenOver(context: Context, comp: String): Boolean =
+        componentMode(context, comp) == ComponentUpdates.AUTO && !takeOverPending(context, comp)
 
     fun fexChoice(context: Context): FexCatalog.Choice = prefs(context).let { p ->
         FexCatalog.Choice(

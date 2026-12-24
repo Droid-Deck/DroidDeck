@@ -293,6 +293,7 @@ class ComponentUpdatesTest {
             ComponentUpdates.pick(catalog, ComponentUpdates.line(comp, true), (0 until (bad?.length() ?: 0)).map { bad!!.getString(it) }.toSet())?.file
         }
         assertNull(picked("vkd3d"))
+        SessionPrefs.startAutoTakeOver(context, "vkd3d")
         ComponentUpdater.retry(context, "vkd3d")
         assertEquals(vkd3d, picked("vkd3d"))
         assertFalse(line("vkd3d-arm64ec").has("note"))
@@ -307,6 +308,7 @@ class ComponentUpdatesTest {
         fun rolledBack(build: String) = JSONObject().put("current", "").put("note", "rolled back").put("bad", JSONArray().put(build))
         updates.writeText(JSONObject().put("fexLinux", rolledBack("2611-r3"))
             .put("lines", JSONObject().put("fex", rolledBack("DD-FEXCore-2611+3-nightly.wcp")).put("dxvk", rolledBack("DD-dxvk-3.1.1+190-nightly.wcp"))).toString())
+        SessionPrefs.startAutoTakeOver(context, "fex")
         ComponentUpdater.retry(context, "fex")
         val state = JSONObject(updates.readText())
         assertFalse(state.getJSONObject("fexLinux").has("bad"))
@@ -345,7 +347,7 @@ class ComponentUpdatesTest {
         fun installed(dir: String = dirs.first()): String = File(fexTool(context, dir), dll).readText()
 
         fun auto() {
-            SessionPrefs.setComponentMode(context, "vkd3d", ComponentUpdates.AUTO)
+            SessionPrefs.startAutoTakeOver(context, "vkd3d")
             ComponentUpdater.retry(context, "vkd3d")
             ComponentUpdater.ensure(context, false)
         }
@@ -479,7 +481,7 @@ class ComponentUpdatesTest {
         val on = Vkd3dProtons("DroidDeck-Proton-11-12.8")
         on.manual()
         whileInUse { on.pick(on.older) }
-        SessionPrefs.setComponentMode(on.context, "vkd3d", ComponentUpdates.AUTO)
+        SessionPrefs.startAutoTakeOver(on.context, "vkd3d")
         assertFalse(whilePicksCannotBeSaved(on.context) { ComponentUpdater.retry(on.context, "vkd3d") })
         assertEquals(ComponentUpdates.MANUAL, SessionPrefs.componentMode(on.context, "vkd3d"))
         assertEquals(on.older, ComponentsManager.queuedChoices(on.context).values.single().getValue("vkd3d").file)
@@ -541,22 +543,24 @@ class ComponentUpdatesTest {
         val on = Vkd3dProtons("DroidDeck-Proton-11-12.8")
         on.manual()
         on.pickOriginal()
-        SessionPrefs.setComponentMode(on.context, "vkd3d", ComponentUpdates.AUTO)
+        SessionPrefs.startAutoTakeOver(on.context, "vkd3d")
         assertFalse(whilePicksCannotBeSaved(on.context) { ComponentUpdater.retry(on.context, "vkd3d") })
         ComponentUpdater.ensure(on.context, false)
         assertEquals("original", on.installed())
     }
 
-    @Test fun aCheckBeforeAutoTakesOverLeavesTheOriginalToBeRemembered() {
+    @Test fun aCheckBeforeAutoTakesOverRemembersTheOriginalFirst() {
         val on = Vkd3dProtons("DroidDeck-Proton-11-12.8")
         on.manual()
         on.pickOriginal()
-        ComponentUpdater.startAuto(on.context, "vkd3d")
-        ComponentUpdater.ensure(on.context, false)
+        SessionPrefs.startAutoTakeOver(on.context, "vkd3d")
+        assertFalse(SessionPrefs.autoTakenOver(on.context, "vkd3d"))
+        whilePicksCannotBeSaved(on.context) { ComponentUpdater.ensure(on.context, false) }
         assertEquals("original", on.installed())
-        assertTrue(ComponentUpdater.retry(on.context, "vkd3d"))
+        assertFalse(SessionPrefs.autoTakenOver(on.context, "vkd3d"))
         ComponentUpdater.ensure(on.context, false)
         assertEquals(on.auto, on.installed())
+        assertTrue(SessionPrefs.autoTakenOver(on.context, "vkd3d"))
         on.manual()
         assertEquals("original", on.installed())
     }
@@ -578,7 +582,7 @@ class ComponentUpdatesTest {
         val on = Vkd3dProtons(picked, auto)
         on.manual()
         on.pickOriginal(picked)
-        ComponentUpdater.startAuto(on.context, "vkd3d")
+        SessionPrefs.startAutoTakeOver(on.context, "vkd3d")
         on.failTwice(picked)
         assertTrue(ComponentUpdater.retry(on.context, "vkd3d"))
         ComponentUpdater.ensure(on.context, false)
@@ -593,8 +597,8 @@ class ComponentUpdatesTest {
         on.manual()
         SessionPrefs.setComponentMode(on.context, "dxvk", ComponentUpdates.AUTO)
         updates.writeText(JSONObject(updates.readText()).apply { remove("note") }.toString())
-        ComponentUpdater.startAuto(on.context, "vkd3d")
-        ComponentUpdater.ensure(on.context, true)
+        SessionPrefs.startAutoTakeOver(on.context, "vkd3d")
+        whilePicksCannotBeSaved(on.context) { ComponentUpdater.ensure(on.context, true) }
         assertFalse(checked())
         assertTrue(ComponentUpdater.retry(on.context, "vkd3d"))
         ComponentUpdater.ensure(on.context, true)
@@ -605,11 +609,37 @@ class ComponentUpdatesTest {
         val dir = "DroidDeck-Proton-11-12.8"
         val on = Vkd3dProtons(dir)
         on.manual()
-        ComponentUpdater.startAuto(on.context, "vkd3d")
+        SessionPrefs.startAutoTakeOver(on.context, "vkd3d")
         on.failTwice(dir)
+        whilePicksCannotBeSaved(on.context) { ComponentUpdater.ensure(on.context, false) }
+        assertEquals(on.auto, on.installed())
+        ComponentUpdater.ensure(on.context, false)
+        assertEquals("original", on.installed())
+        assertTrue(ComponentUpdater.retry(on.context, "vkd3d"))
+        ComponentUpdater.ensure(on.context, false)
+        assertEquals("original", on.installed())
+    }
+
+    @Test fun aWorkingLaunchOnTheOriginalCountsWhenAutosFirstBuildFails() {
+        val dir = "DroidDeck-Proton-11-12.8"
+        val on = Vkd3dProtons(dir)
+        val updates = File(on.context.filesDir, "components/updates.json")
+        fun line(change: JSONObject.() -> Unit) = updates.writeText(JSONObject(updates.readText()).apply { getJSONObject("lines").getJSONObject("vkd3d").change() }.toString())
+        val tool = "/root/.local/share/Steam/compatibilitytools.d/$dir/proton"
+        val console = File(ComponentsManager.steamLogs(on.context).apply { mkdirs() }, "console_log.txt")
+        fun run(from: String, to: String) =
+            console.appendText("[2026-12-01 $from] Game process added : AppID 440 \"$tool\"\n[2026-12-01 $to] Game process removed: AppID 440 \"$tool\"\n")
+        on.manual()
+        on.pickOriginal()
+        line { listOf("current", "previous", "applied", "booted", "owned").forEach(::remove) }
+        run("08:00:00", "08:10:00")
+        SessionPrefs.startAutoTakeOver(on.context, "vkd3d")
+        ComponentUpdater.ensure(on.context, false)
+        line { put("current", on.auto).put("previous", ComponentUpdates.ORIGINAL).put("since", "2026-12-01 08:10:00") }
         ComponentUpdater.ensure(on.context, false)
         assertEquals(on.auto, on.installed())
-        assertTrue(ComponentUpdater.retry(on.context, "vkd3d"))
+        run("09:01:00", "09:01:04")
+        run("09:02:00", "09:02:04")
         ComponentUpdater.ensure(on.context, false)
         assertEquals("original", on.installed())
     }
@@ -673,6 +703,7 @@ class ComponentUpdatesTest {
         val bad = "DD-vkd3d-proton-arm64ec-3.1+30-nightly.wcp"
         updates.writeText(JSONObject().put("lines", JSONObject().put("vkd3d-arm64ec", JSONObject()
             .put("current", "").put("bad", JSONArray().put(bad)).put("restore", JSONObject().put("proton", bad)))).toString())
+        SessionPrefs.startAutoTakeOver(context, "vkd3d")
         ComponentUpdater.retry(context, "vkd3d")
         assertTrue(bad in ComponentUpdater.placed(JSONObject(updates.readText())))
     }
