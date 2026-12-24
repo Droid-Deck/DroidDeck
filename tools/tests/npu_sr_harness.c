@@ -362,6 +362,22 @@ int main(void) {
     npu_sr_picked();
     wait_ready(640, 360);
     assert(npu_sr_execute() == 1);
+
+    /* A refused recovery must not free the graph or release its VTCM while graphExecute still owns it. */
+    const int frees_before_refusal = frees;
+    allow_kill = 0;
+    stuck = 1;
+    assert(npu_sr_execute() == 0);
+    for (int i = 0; i < 800 && g_run_recovery != -1; i++) usleep(10000);
+    assert(g_run_recovery == -1 && npu_sr_in_use() && frees == frees_before_refusal);
+    npu_sr_set_dir(NULL);
+    stuck = 0;
+    wait_let_go();
+    assert(frees == frees_before_refusal + 1);
+    npu_sr_set_dir("/data");
+    npu_sr_picked();
+    wait_ready(640, 360);
+    assert(npu_sr_execute() == 1);
     puts("PASS");
     return 0;
 }
