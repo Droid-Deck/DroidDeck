@@ -1605,6 +1605,11 @@ static void t2_in_clear_npu_refs(void) {
     g_t2_live = 0;
 }
 
+/* A frame whose input slot is taken gets its references after this. */
+void sc_layer_share_npu(void) {
+    if (vkp_framegen_share_npu()) t2_in_clear_npu_refs();
+}
+
 static void t2_in_release(struct layer *l, int force_all) {
     t2_in_clear_npu_refs();
     if (force_all) g_t2_rot_cur = -1;

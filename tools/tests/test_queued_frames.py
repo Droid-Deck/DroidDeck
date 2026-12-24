@@ -109,6 +109,9 @@ class QueuedFramesTest(unittest.TestCase):
     def test_tier2_presents_directly_with_zero_second_gpu_pass(self):
         self.check('tier2')
 
+    def test_tier2_frees_its_input_slots_when_the_npu_changes_hands(self):
+        self.check('tier2-npu-shared')
+
     def test_tier2_portrait_prerotation_preserves_zoom_crop(self):
         self.check('tier2-rot-crop')
 

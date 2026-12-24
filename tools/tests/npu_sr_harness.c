@@ -22,7 +22,7 @@ struct vk_api g_vk;
 
 static _Atomic int builds, frees, runs, late_lines;
 static _Atomic uint32_t vtcm;
-static _Atomic int stuck, broken, build_stuck, build_fails;
+static _Atomic int stuck, broken, build_stuck, build_fails, build_entered;
 static int graph;
 
 void droiddeck_log(const char *tag, const char *fmt, ...) {
@@ -42,6 +42,7 @@ wl_fsr4_qnn *wl_fsr4_qnn_init_built_layout(const char *dir, const uint8_t *wpack
     vtcm = vtcm_mb;
     builds++;
     const int fails = build_fails;
+    build_entered++;
     while (build_stuck) usleep(1000);
     return fails ? NULL : (wl_fsr4_qnn *)&graph;
 }
@@ -110,6 +111,30 @@ static void runs_until_forgiven(void) {
     assert(npu_sr_execute() == 1 && !g_late_runs);
 }
 
+static void *pick_during_a_run(void *arg) {
+    pthread_mutex_lock(&g_mu);
+    while (g_run == RUN_NONE) {
+        pthread_mutex_unlock(&g_mu);
+        usleep(100);
+        pthread_mutex_lock(&g_mu);
+    }
+    pthread_mutex_unlock(&g_mu);
+    npu_sr_picked();
+    return arg;
+}
+
+/* The filter is picked again before the worker has taken a run that then fails. */
+static void picked_before_the_run_began(void) {
+    pthread_mutex_lock(&g_mu);
+    g_run_pick = g_pick++;
+    g_run_setup = g_setup++;
+    broken = 1;
+    run_graph();
+    broken = 0;
+    assert(!g_failed_w && !g_failed_h);
+    pthread_mutex_unlock(&g_mu);
+}
+
 int main(void) {
     g_vk.GetAndroidHardwareBufferPropertiesANDROID = ahb_props;
     g_vk.CreateBuffer = create_vk_buffer;
@@ -169,29 +194,32 @@ int main(void) {
     for (int i = 0; i < 40; i++) assert(!ready(960, 540));
     for (int i = 0; i < 40; i++) assert(!ready(1280, 720));
     assert(!npu_sr_in_use() && builds == 1);
+    /* Setting the same filter up again, as any change to the screen effects does, is not picking it. */
     npu_sr_set_dir("/data");
+    for (int i = 0; i < 40; i++) assert(!ready(960, 540));
+    assert(!npu_sr_in_use());
+    npu_sr_picked();
     wait_ready(960, 540);
     assert(npu_sr_in_use() && npu_sr_execute() == 1);
 
-    /* Frame generation has the NPU to itself: it is asked for room and given some frames to make it. */
+    /* Nothing runs before frame generation has made room, which it does because the filter is in use. */
     room = 0;
-    npu_sr_set_dir("/data");
-    for (int i = 0; i < 5; i++) assert(!ready(960, 540) && npu_sr_in_use());
+    for (int i = 0; i < 500; i++) assert(!ready(960, 540) && npu_sr_in_use());
     room = 1;
     assert(ready(960, 540));
-    room = 0;
-    for (int i = 0; i < ROOM_FRAMES; i++) assert(!ready(960, 540));
-    for (int i = 0; i < 2 * ROOM_FRAMES; i++) assert(ready(960, 540));
-    room = 1;
 
     /* A run from before the filter was picked again does not count against it, however it ends. */
     stuck = broken = 1;
-    assert(npu_sr_execute() == 0);
-    npu_sr_set_dir("/data");
+    pthread_t picker;
+    assert(pthread_create(&picker, NULL, pick_during_a_run, NULL) == 0);
+    assert(npu_sr_execute() == 0 && pthread_join(picker, NULL) == 0);
+    assert(g_run_late && !g_late_runs);
     stuck = 0;
     for (int i = 0; i < 5000 && !ready(960, 540); i++) usleep(1000);
     broken = 0;
     assert(ready(960, 540) && npu_sr_execute() == 1);
+
+    picked_before_the_run_began();
 
     /* Another size takes the graph's place, and a failed run ends its use. */
     wait_ready(1280, 720);
@@ -204,7 +232,8 @@ int main(void) {
 
     /* Nor does a build from before it. */
     build_stuck = build_fails = 1;
-    while (builds == 2) assert(!ready(640, 360));
+    const int entered = build_entered;
+    while (build_entered == entered) assert(!ready(640, 360));
     npu_sr_set_dir("/data");
     build_stuck = build_fails = 0;
     wait_ready(640, 360);

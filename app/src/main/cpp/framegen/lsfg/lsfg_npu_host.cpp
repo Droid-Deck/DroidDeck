@@ -261,14 +261,18 @@ void NpuHost::configure(bool on, const char* dspDir, const char* paramsDir) {
 }
 
 // The engine keeps its VTCM as long as it is open, and the NPU scaling filter cannot run without half of it.
-void NpuHost::shareVtcm() {
+bool NpuHost::shareVtcm() {
     const int most = npu_sr_in_use() ? LSFG_NPU_ENGINE_VTCM_NEED : 0;
-    if (most == g_vtcmBytes) return;
+    if (most == g_vtcmBytes) return false;
     g_vtcmBytes = most;
     release();
+    return true;
 }
 
-extern "C" int lsfg_npu_leaves_room(void) { return !g_engaged.load() || g_vtcmBytes != 0; }
+// An engine that was let go holds its VTCM until its own thread has closed it.
+extern "C" int lsfg_npu_leaves_room(void) {
+    return !lsfg_npu_local_unlimited() && (!g_engaged.load() || g_vtcmBytes != 0);
+}
 
 void NpuHost::configureBudget(uint32_t multiplier, uint32_t targetRate, float refreshHz) {
     budgetMult_ = multiplier;

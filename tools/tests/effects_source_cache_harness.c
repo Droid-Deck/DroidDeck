@@ -29,6 +29,8 @@ static int can_split = 1;
 int vkp_can_split_frame(void) { return can_split; }
 #include "effects_chain.c"
 
+static int npu_picks;
+void npu_sr_picked(void) { npu_picks++; }
 int npu_sr_ready(VkDevice dev, const VkPhysicalDeviceMemoryProperties *mp, int w, int h, struct npu_sr_frame *frame) {
     (void)dev; (void)mp;
     npu_asked++;
@@ -274,6 +276,13 @@ static void check_npu(void) {
     npu_frame(1920, 1080, &w, &h);
     assert(!npu_asked);
     g_scene_is_pq = 0;
+
+    /* Only choosing the filter in place of another one is picking it. */
+    vkp_effects_set_scaling(4);
+    npu_picks = 0;
+    vkp_effects_set_scaling(SCALING_NPU);
+    vkp_effects_set_scaling(SCALING_NPU);
+    assert(npu_picks == 1);
 
     /* Another filter frees the picture and the shared memory at the next frame. */
     g_vk.DestroyImage = destroy_npu_image;

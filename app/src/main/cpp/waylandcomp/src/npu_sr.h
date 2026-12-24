@@ -4,10 +4,12 @@
 #include <vulkan/vulkan.h>
 
 /* The NPU upscaler (scaling mode 9): QuickSRNet doubles an 8-bit RGBA picture on the Hexagon NPU, in memory the GPU
- * shares. Compositor thread only, but for npu_sr_set_dir and npu_sr_in_use. */
+ * shares. Compositor thread only, but for npu_sr_set_dir, npu_sr_picked and npu_sr_in_use. */
 
 /* The folder with the QNN files (adsp/) and the prepared graphs, as fsr4_qnn.h takes it. NULL or empty: no NPU here. */
 void npu_sr_set_dir(const char *dir);
+/* The filter was chosen in place of another one: an NPU that was too slow before gets another chance. */
+void npu_sr_picked(void);
 
 struct npu_sr_frame {
     VkBuffer buf;
@@ -23,7 +25,7 @@ int npu_sr_execute(void);
 void npu_sr_release(VkDevice dev);
 /* The filter has a graph or is preparing one, so another NPU user has to leave it half of the VTCM. */
 int npu_sr_in_use(void);
-/* 0 while frame generation has the NPU open without a limit on its VTCM (lsfg_npu_host.cpp). */
+/* 0 while frame generation has, or is still closing, an engine without a limit on its VTCM (lsfg_npu_host.cpp). */
 int lsfg_npu_leaves_room(void);
 
 #endif

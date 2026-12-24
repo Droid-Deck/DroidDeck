@@ -719,6 +719,13 @@ int vkp_framegen_t2_take(int make_room, fge_t2_done *out) {
 }
 void vkp_framegen_t2_forget_fd(int fd) { if (fd >= 0) t2_forgets++; }
 void vkp_framegen_queue_drop(void) { nflights = 0; t2_qn = 0; }
+static int npu_handed_over;
+int vkp_framegen_share_npu(void) {
+    const int dropped = npu_handed_over;
+    npu_handed_over = 0;
+    if (dropped) nflights = t2_qn = 0;
+    return dropped;
+}
 void vkp_framegen_queue_shown(int n) {}
 void vkp_framegen_presented(int n) {}
 
@@ -971,6 +978,25 @@ static void tier2(void) {
     assert(t2_forgets > 0 && layer_t2_live_ahbs() == 0);
     for (int i = 0; i < 8; i++) assert(layer_t2_in_refs(i) == 0 && layer_t2_in_sf_busy(i) == 0);
     assert(layer_t2_out_busy_count() == 0);
+}
+
+/* The NPU changes hands with Tier 2 frames on their way: their input slots are free again, the new frame keeps its own. */
+static void tier2_npu_shared(void) {
+    layer_enable_t2_alloc(1);
+    t2_on = 1;
+    for (int i = 0; i < 40; i++) {
+        frame();
+        frame();
+        assert(t2_qn >= 1);
+        npu_handed_over = 1;
+        frame();
+        assert(!npu_handed_over && t2_qn == 1);
+        int ref_sum = 0;
+        for (int s = 0; s < 8; s++) ref_sum += layer_t2_in_refs(s);
+        assert(ref_sum == 2);
+        for (int e = 0; e < 6; e++) { finish(1); sc_layer_queue_pump(0); refresh(); }
+    }
+    assert(t2_submits == 120 && outs == 0);   /* never short of a slot */
 }
 
 /* Tier 2 portrait pre-rotation preserves mapped source crops (zoom=1, zoom=2, and asymmetric crops for 90/270 deg). */
@@ -1620,6 +1646,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "upscale")) upscale();
     else if (!strcmp(name, "direct-tier1")) direct_tier1();
     else if (!strcmp(name, "tier2")) tier2();
+    else if (!strcmp(name, "tier2-npu-shared")) tier2_npu_shared();
     else if (!strcmp(name, "tier2-rot-crop")) tier2_rot_crop();
     else if (!strcmp(name, "tier2-fallback")) tier2_fallback();
     else if (!strcmp(name, "no-engine")) no_engine();

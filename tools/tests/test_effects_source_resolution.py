@@ -277,6 +277,7 @@ static VkImage recorded_targets[16];
 static int recorded_after_effects[16], recorded_barrier_marks[16];
 static void vkp_apply_window_request(void) {}
 static void sc_layer_hide_base(void) {}
+static void sc_layer_share_npu(void) {}
 static void check_surface_changed(int defer) {}
 static int dev_init(void) { return 0; }
 static int vkp_framegen_extra_images(void) { return 0; }

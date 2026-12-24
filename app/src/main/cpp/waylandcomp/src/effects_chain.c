@@ -96,7 +96,11 @@ static void set_end(void) {
 
 void vkp_effects_set_scaling(int mode) {
     if (mode < 0 || mode > SCALING_NPU) mode = 0;
-    set_begin(); g_set.scaling = mode; set_end();
+    set_begin();
+    const int picked = mode == SCALING_NPU && g_set.scaling != SCALING_NPU;
+    g_set.scaling = mode;
+    set_end();
+    if (picked) npu_sr_picked();
 }
 void vkp_effects_set_upscale_sharpness(int pct) {
     if (pct < 0) pct = 0;

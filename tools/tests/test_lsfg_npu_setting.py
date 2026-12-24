@@ -96,6 +96,8 @@ static unsigned vkp_framegen_applied_lsfg_game() { return appliedGame; }
 static unsigned g_connectGeneration;
 static int g_vtcmBytes, filterInUse;
 static std::atomic<bool> g_engaged{false};
+static int unlimited;
+static int lsfg_npu_local_unlimited() { return unlimited; }
 enum { LSFG_NPU_ENGINE_VTCM_NEED = 4 << 20 };
 static int npu_sr_in_use() { return filterInUse; }
 static lsfg_npu_connect_fn connector;
@@ -117,7 +119,7 @@ struct NpuHost {
     bool on_{};
     void release() { releases++; }
     void configure(bool on, const char *dspDir, const char *paramsDir);
-    void shareVtcm();
+    bool shareVtcm();
 };
 '''
 
@@ -169,9 +171,11 @@ int main() {
     assert(lsfg_npu_leaves_room());
     g_engaged = true;
     assert(!lsfg_npu_leaves_room());
-    host.shareVtcm();
-    host.shareVtcm();
-    assert(releases == 1 && lsfg_npu_leaves_room());
+    unlimited = 1;
+    assert(host.shareVtcm() && !host.shareVtcm());
+    assert(releases == 1 && !lsfg_npu_leaves_room());   /* it is still closing */
+    unlimited = 0;
+    assert(lsfg_npu_leaves_room());
     host.configure(true, "/files/dsp", "/files/params");
     expect("/files/dsp", "/files/params");
     assert(g_config.vtcm_bytes == LSFG_NPU_ENGINE_VTCM_NEED);

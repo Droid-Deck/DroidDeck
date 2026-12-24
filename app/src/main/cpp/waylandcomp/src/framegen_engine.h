@@ -61,6 +61,7 @@ int fge_lsfg_npu_queue_peek(int make_room, uint32_t *w, uint32_t *h, uint32_t *n
 uint32_t fge_lsfg_npu_queue_out(VkCommandBuffer cmd, const VkImage *images, const VkImageView *views, uint32_t capacity,
                                 VkImage *real, uint32_t *w, uint32_t *h);
 void fge_lsfg_npu_queue_drop(void);
+int fge_share_npu(void);
 int fge_lsfg_npu_answer_fd(void);
 
 #ifndef FGE_T2_TYPES_DEFINED

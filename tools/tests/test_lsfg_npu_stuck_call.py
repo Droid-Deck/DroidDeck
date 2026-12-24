@@ -522,6 +522,8 @@ static void two_opens_during_kill(void) {
     assert(wait_for(settled, 2000) && count(&opened_over_dead) == 0 && count(&kills_asked) == 1);
 }
 
+static int none_unlimited(void) { return lsfg_npu_local_unlimited() == 0; }
+
 int main(int argc, char **argv) {
     assert(argc == 2);
     lsfg_npu_local_config_init(&config);
@@ -554,8 +556,17 @@ int main(int argc, char **argv) {
     /* an ordinary client: the engine opened at HELLO, closed when the client leaves */
     int a = connect_hello();
     assert(a >= 0 && run(a, 0, 1000) == LSFG_NPU_DONE && run(a, 1, 1000) == LSFG_NPU_DONE);
+    assert(lsfg_npu_local_unlimited() == 1);
     close(a);
     assert(wait_for(settled, 2000) && count(&kills_asked) == 0);
+    assert(wait_for(none_unlimited, 2000));
+    /* one with a limit on its VTCM leaves room for others */
+    config.vtcm_bytes = LSFG_NPU_ENGINE_VTCM_NEED;
+    a = connect_hello();
+    assert(a >= 0 && lsfg_npu_local_unlimited() == 0);
+    close(a);
+    assert(wait_for(settled, 2000));
+    config.vtcm_bytes = 0;
     /* a HELLO that fails before the engine's open leaves no open under way behind it */
     a = connect_slot();
     assert(a >= 0);

@@ -963,7 +963,8 @@ static void *watch(void *arg) {
 
 // Serving threads. A DSP call that does not return keeps its thread, its block and the DSP's memory until the watchdog's
 // kill, or until the process ends when the kill is refused. So only two are let in, one of which may still be closing
-static _Atomic int serving;
+static _Atomic int serving, unlimited;
+int lsfg_npu_local_unlimited(void) { return atomic_load(&unlimited); }
 
 static ssize_t recv_msg(int fd, lsfg_npu_msg *m, int *got_fd) {
     union { char buf[CMSG_SPACE(sizeof(int))]; struct cmsghdr align; } cbuf;
@@ -1168,6 +1169,7 @@ static void *serve(void *arg) {
     }
     close(s->sock); s->sock = -1;
     if (had_engine) say(s, "no client: the engine is closed and its power vote dropped until the next one");
+    if (!s->vtcm_bytes) atomic_fetch_sub(&unlimited, 1);
     server_free(s);
     atomic_fetch_sub(&serving, 1);
     return NULL;
@@ -1188,6 +1190,8 @@ int lsfg_npu_local_connect(const lsfg_npu_local_config *cfg) {
     if (fl < 0 || fcntl(sv[0], F_SETFL, fl | O_NONBLOCK)) { const int e = errno; close(sv[0]); close(sv[1]); server_free(s); errno = e; return -1; }
     s->sock = sv[1];
     if (atomic_fetch_add(&serving, 1) >= 2) { atomic_fetch_sub(&serving, 1); close(sv[0]); server_free(s); errno = EBUSY; return -1; }
+    const int all = !s->vtcm_bytes;   // (s is the thread's once it runs)
+    if (all) atomic_fetch_add(&unlimited, 1);
     pthread_attr_t at;
     pthread_t t;
     int e = pthread_attr_init(&at);
@@ -1196,7 +1200,7 @@ int lsfg_npu_local_connect(const lsfg_npu_local_config *cfg) {
         if (!e) e = pthread_create(&t, &at, serve, s);
         pthread_attr_destroy(&at);
     }
-    if (e) { atomic_fetch_sub(&serving, 1); close(sv[0]); server_free(s); errno = e; return -1; }
+    if (e) { if (all) atomic_fetch_sub(&unlimited, 1); atomic_fetch_sub(&serving, 1); close(sv[0]); server_free(s); errno = e; return -1; }
     return sv[0];
 }
 

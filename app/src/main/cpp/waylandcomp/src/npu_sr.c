@@ -28,8 +28,6 @@
 #define LATE_RUNS_MAX 3
 #define LATE_FORGIVEN_RUNS 3600 /* a minute of runs in time: a hiccup now and then is no broken NPU */
 #define STATS_FRAMES 3600
-/* Frame generation makes room when it plans its next frame, unless it is open without planning any. */
-#define ROOM_FRAMES 30
 
 /* Guarded by g_mu. */
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -39,8 +37,9 @@ static int g_worker;
 static int g_want_w, g_want_h; /* asked for, not taken by the worker yet */
 static int g_building;
 static int g_failed_w, g_failed_h;
-static unsigned g_pick; /* a run or a build from before the filter was picked again does not count against it */
-static int g_no_room;
+/* What was started before the filter was picked again, or its files set, does not count against it. */
+static unsigned g_pick, g_setup;
+static unsigned g_run_pick, g_run_setup; /* the ones g_run was asked for under */
 static wl_fsr4_qnn *g_graph;
 static int g_w, g_h;
 static unsigned g_generation; /* of g_graph */
@@ -81,7 +80,6 @@ static wl_fsr4_qnn *build(const char *dir, int w, int h) {
 static void run_graph(void) {
     wl_fsr4_qnn *q = g_graph;
     const int w = g_w, h = g_h;
-    const unsigned pick = g_pick;
     double ms = 0;
     g_run = RUN_ACTIVE;
     pthread_mutex_unlock(&g_mu);
@@ -96,7 +94,7 @@ static void run_graph(void) {
     g_run_ms = ms;
     g_used = t1;
     if (!ok) {
-        if (pick == g_pick) {
+        if (g_run_setup == g_setup) {
             g_failed_w = w;
             g_failed_h = h;
         }
@@ -139,7 +137,7 @@ static void *worker(void *arg) {
         }
         char dir[sizeof(g_dir)];
         const int w = g_want_w, h = g_want_h;
-        const unsigned pick = g_pick;
+        const unsigned setup = g_setup;
         wl_fsr4_qnn *old = g_graph;
         snprintf(dir, sizeof(dir), "%s", g_dir);
         g_want_w = g_want_h = 0;
@@ -165,7 +163,7 @@ static void *worker(void *arg) {
             g_w = w;
             g_h = h;
             g_generation++;
-        } else if (pick == g_pick) {
+        } else if (setup == g_setup) {
             g_failed_w = w;
             g_failed_h = h;
         }
@@ -177,8 +175,15 @@ void npu_sr_set_dir(const char *dir) {
     pthread_mutex_lock(&g_mu);
     snprintf(g_dir, sizeof(g_dir), "%s", dir ? dir : "");
     g_failed_w = g_failed_h = 0;
+    g_setup++;
+    pthread_mutex_unlock(&g_mu);
+}
+
+void npu_sr_picked(void) {
+    pthread_mutex_lock(&g_mu);
+    g_failed_w = g_failed_h = 0;
     g_late_runs = 0;
-    g_no_room = 0;
+    g_setup++;
     g_pick++;
     pthread_mutex_unlock(&g_mu);
 }
@@ -314,13 +319,9 @@ int npu_sr_ready(VkDevice dev, const VkPhysicalDeviceMemoryProperties *mp, int w
     pthread_mutex_lock(&g_mu);
     if (g_dir[0] && !g_building && !g_want_w && g_run == RUN_NONE && !too_late() &&
         !(w == g_failed_w && h == g_failed_h)) {
-        const int room = lsfg_npu_leaves_room();
-        if (room) g_no_room = 0;
         if (!g_graph || w != g_w || h != g_h) {
             ask(w, h);
-        } else if (!room && g_no_room < ROOM_FRAMES) {
-            g_no_room++;
-        } else if (import_graph(dev, mp) == 0) {
+        } else if (lsfg_npu_leaves_room() && import_graph(dev, mp) == 0) {
             g_seen = 0;
             clock_gettime(CLOCK_MONOTONIC, &g_used);
             *frame = (struct npu_sr_frame){.buf = g_buf, .in = 0, .in_bytes = (VkDeviceSize)w * (VkDeviceSize)h * 4u,
@@ -344,6 +345,8 @@ int npu_sr_execute(void) {
             until.tv_nsec -= 1000000000L;
             until.tv_sec++;
         }
+        g_run_pick = g_pick;
+        g_run_setup = g_setup;
         g_run = RUN_ASKED;
         pthread_cond_signal(&g_cv);
         while (g_run != RUN_NONE && pthread_cond_timedwait(&g_run_cv, &g_mu, &until) == 0) {}
@@ -353,8 +356,10 @@ int npu_sr_execute(void) {
             if (++g_runs_in_time == LATE_FORGIVEN_RUNS) g_late_runs = 0;
         } else {
             g_run_late = 1;
-            g_runs_in_time = 0;
-            g_late_runs++;
+            if (g_run_pick == g_pick) {
+                g_runs_in_time = 0;
+                g_late_runs++;
+            }
             droiddeck_log("error", "NPU upscaler: no answer from the NPU in %d ms; FSR %s", RUN_LIMIT_MS,
                           too_late() ? "instead" : "until it answers");
         }

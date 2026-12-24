@@ -3243,6 +3243,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
     g_vk.BeginCommandBuffer(cmd, &bi);
     blendp_begin_frame();
     vkp_effects_begin_frame();
+    sc_layer_share_npu();
     if (g_dev_state != 1) return -1; /* it may have waited for the GPU */
     stage_linear_dmabufs(cmd, draws, n);
     VkImageSubresourceRange range = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
@@ -4266,6 +4267,7 @@ int vkp_pass_begin_generate_t2(int scene_w, int scene_h, const struct vkp_draw *
     g_vk.BeginCommandBuffer(cmd, &bi);
     blendp_begin_frame();
     vkp_effects_begin_frame();
+    sc_layer_share_npu();
     if (g_dev_state != 1) return -1; /* it may have waited for the GPU */
     stage_linear_dmabufs(cmd, draws, n);
     const VkImageSubresourceRange range = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
@@ -4478,6 +4480,7 @@ static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draw
     g_vk.BeginCommandBuffer(cmd, &bi);
     blendp_begin_frame();
     vkp_effects_begin_frame();
+    sc_layer_share_npu();
     if (g_dev_state != 1) return -1; /* it may have waited for the GPU */
     stage_linear_dmabufs(cmd, draws, n);
     VkImageSubresourceRange range = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};

@@ -169,6 +169,7 @@ static std::vector<uint32_t> numbers;   // the frames' numbers as the service wa
 static uint32_t history;
 extern "C" {
 void lsfg_npu_local_config_init(lsfg_npu_local_config* c) { std::memset(c, 0, sizeof *c); }
+int lsfg_npu_local_unlimited(void) { return 0; }
 int lsfg_npu_local_probe(const lsfg_npu_local_config*, lsfg_npu_local_status* s) {
     std::memset(s, 0, sizeof *s);
     return s->state = LSFG_NPU_LOCAL_OK;

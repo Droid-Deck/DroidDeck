@@ -982,6 +982,8 @@ void vkp_framegen_queue_drop(void) {
     if (g_engine_ok) fge_lsfg_npu_queue_drop();
 }
 
+int vkp_framegen_share_npu(void) { return g_engine_ok && fge_share_npu(); }
+
 int vkp_framegen_answer_fd(void) { return fge_lsfg_npu_answer_fd(); }
 
 /* On the compute DSP path vkp_framegen_run queues the frame or leaves the previous one in the scene image. The picture to

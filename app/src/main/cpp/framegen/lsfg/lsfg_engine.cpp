@@ -271,7 +271,6 @@ bool Engine::prepare(uint32_t width, uint32_t height, VkFormat format) {
 uint32_t Engine::plan(uint32_t capacity, uint64_t sourceFrames) {
     if (unavailable_ || !built()) return 0;
     if (npuOn_) {
-        npu_.shareVtcm();
         capacity = std::min<uint32_t>(capacity, npu_.genCap());
     }
 

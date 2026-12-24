@@ -190,6 +190,7 @@ static int ensure_img(struct vkp_img_slot *s, int w, int h, VkFormat fmt, VkImag
 }
 void blendp_begin_frame(void) { record(8); }
 void vkp_effects_begin_frame(void) {}
+void sc_layer_share_npu(void) {}
 int blendp_draw(VkCommandBuffer cmd, VkImage src, VkFormat sf, int sw, int sh, int general,
                 VkImage dst, VkFormat df, int dw, int dh, const VkImageBlit *b) {
     record(9); record(image_id(src)); record(sf); record(sw); record(sh); record(general);
