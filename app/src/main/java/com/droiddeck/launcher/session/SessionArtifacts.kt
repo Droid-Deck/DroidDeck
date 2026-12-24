@@ -928,7 +928,6 @@ object SessionArtifacts {
                 val captured = capturedByPath[runCatching { csv.canonicalPath }.getOrDefault(csv.absolutePath)]
                 if (captured != null && SessionPerformanceLog.isSameCapturedFile(captured)) {
                     SessionPerformanceLog.markIneligibleForSharing(csv)
-                    true
                 } else {
                     false
                 }
