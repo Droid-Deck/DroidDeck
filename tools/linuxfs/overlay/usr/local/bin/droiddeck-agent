@@ -1656,8 +1656,10 @@ class HostedHelper(threading.Thread):
             current = cls.running.get(program)
             if current is not None and current.is_alive():
                 raise AgentError("ALREADY_RUNNING", "%s is running" % program)
-            cls.running[program] = helper = cls(program, argv)
+            helper = cls(program, argv)
             helper.start()
+            # After start(): stop_all() runs in a signal handler and can only join a started thread.
+            cls.running[program] = helper
         trim_memory_later()
 
     @classmethod
@@ -1756,11 +1758,13 @@ def answer(agent_dir, path):
     except (OSError, ValueError) as e:
         req = None
         result = {"ok": False, "error": {"code": "INVALID_REQUEST", "message": str(e)}}
-    finally:
-        try:
-            path.unlink()
-        except OSError:
-            pass
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        # Whoever asked took it back, and may do it another way by now.
+        return
+    except OSError:
+        pass
     if req is not None:
         result = reply(agent_dir, req)
     write_json(agent_dir / "resp" / (rid + ".json"), result)

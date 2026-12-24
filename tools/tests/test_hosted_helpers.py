@@ -1,4 +1,6 @@
 """Session helpers that run as threads of droiddeck-agent."""
+import importlib.machinery
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -127,6 +129,37 @@ class HostedHelperTest(unittest.TestCase):
         time.sleep(0.1)
         self.assertTrue(self.ask(kind='host', program='droiddeck-login1', argv=[])['ok'])
 
+    def test_a_request_taken_back_before_the_agent_claims_it_is_not_run(self):
+        loader = importlib.machinery.SourceFileLoader('agent_under_test', str(BIN / 'droiddeck-agent'))
+        agent = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(agent)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'droiddeck-login1.json'
+            path.write_text(json.dumps({'kind': 'ping'}))
+            taken = []
+            agent.reply = lambda *_: taken.append(1) or {}
+            agent.write_json = lambda *_: None
+            real = agent.json.loads
+
+            class Racing:
+                @staticmethod
+                def loads(data):
+                    path.unlink()
+                    return real(data)
+            agent.json = Racing
+            agent.answer(Path(tmp), path)
+            self.assertEqual(taken, [])
+
+    def test_stopping_skips_a_helper_that_has_not_started(self):
+        loader = importlib.machinery.SourceFileLoader('agent_under_test', str(BIN / 'droiddeck-agent'))
+        agent = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(agent)
+        started = []
+        agent.HostedHelper.start = lambda helper: (agent.HostedHelper.stop_all(), started.append(helper))
+        agent.trim_memory_later = lambda: None
+        agent.HostedHelper.launch('droiddeck-pace-cores', [])
+        self.assertEqual(len(started), 1)
+
     def test_only_the_known_helpers_can_be_asked_for(self):
         self.start()
         for request in ({'program': 'droiddeck-session', 'argv': []}, {'program': '../droiddeck-login1', 'argv': []},
@@ -214,6 +247,14 @@ class SessionHostTest(unittest.TestCase):
                 self.assertEqual(lines, ['== sleep: the agent did not run login1; starting it on its own',
                                          'spawn droiddeck-login1 --with-netmanager', 'ready'])
                 self.assertEqual(self.requests(), [])
+
+    def test_core_pacing_runs_on_its_own_only_when_the_agent_did_not_take_it(self):
+        pace = 'exec() { echo "own $*"; }\nstart_pace_cores /hud "b c" &\n'
+        own = ['own /usr/local/bin/droiddeck-pace-cores /hud b c']
+        self.assertEqual(self.run_shell(pace + 'wait $!'), own)
+        self.assertEqual(self.run_shell('sleep 30 & agent_pid=$!\n' + pace + 'wait $!'), own)
+        self.assertEqual(self.requests(), [])
+        self.assertEqual(self.run_shell('sleep 30 & agent_pid=$!\n' + pace + 'p=$!\nwhile ! rm "$DD_LAUNCH_DIR"/agent/req/*.json 2>/dev/null; do :; done\nwait $p'), [])
 
     def test_a_login1_that_failed_is_reported(self):
         took = 'sleep 30 & agent_pid=$!\nstart_login1\nrm "$DD_LAUNCH_DIR"/agent/req/*.json\nlogin1_ready || echo failed'

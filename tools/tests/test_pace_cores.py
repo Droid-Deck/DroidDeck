@@ -443,6 +443,8 @@ class SessionStartTest(unittest.TestCase):
         session = (BIN / 'droiddeck-session').read_text()
         first = session.index('_dd_launcher_focus=\n')
         block = session[first:session.index('if [ "$steam_x64" = 0 ]; then', first)]
+        starter = session.index('start_pace_cores() {\n')
+        block = 'agent_host() { false; }\n' + session[starter:session.index('\n}\n', starter) + 3] + block
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             for name in ('droiddeck-pace-cores', 'droiddeck-launcher-cores'):
