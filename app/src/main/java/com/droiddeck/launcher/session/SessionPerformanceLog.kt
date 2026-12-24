@@ -76,6 +76,7 @@ object SessionPerformanceLog {
         val capturedAt: Long = System.currentTimeMillis(),
         val sessionFolders: Set<File> = emptySet(),
         val retainedBenchmarkFiles: List<CapturedFile> = emptyList(),
+        val capturedRecorderMarkers: Map<File, String> = emptyMap(),
     )
 
     internal fun requestDisable() { disableRequested = true }
@@ -95,7 +96,14 @@ object SessionPerformanceLog {
                 CapturedFile(file, fileKey(file), file.length(), file.lastModified())
             }
         }
-        ClearToken(generation, currentOutput, files, outputFileKey, capturedAt, sessionFolders, retainedBenchmarkFiles)
+        val capturedRecorderMarkers = (
+            directory.listFiles()?.filter { it.isFile && it.name.endsWith(".recorder") }.orEmpty() +
+                sessionFolders.map { File(it, FILE + ".recorder") }.filter { it.isFile }
+            ).distinct().associateWith { marker -> marker.readText() }
+        ClearToken(
+            generation, currentOutput, files, outputFileKey, capturedAt, sessionFolders,
+            retainedBenchmarkFiles, capturedRecorderMarkers,
+        )
     }
 
     private fun fileKey(file: File): Any? = runCatching {
@@ -132,19 +140,46 @@ object SessionPerformanceLog {
         }
     }
 
-    private fun provenanceValue(context: Context, file: File): String {
-        val input = provenanceSecret(context) + "\n" + canonicalPath(file)
+    private fun provenanceValue(context: Context, file: File, nonce: String): String {
+        val input = provenanceSecret(context) + "\n" + canonicalPath(file) + "\n" + nonce
         return java.security.MessageDigest.getInstance("SHA-256")
             .digest(input.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
     }
 
-    private fun writeRecorderMarker(context: Context, file: File) {
-        recorderMarker(file).writeText(provenanceValue(context, file) + "\n")
+    internal fun writeRecorderMarker(context: Context, file: File) {
+        val nonce = java.util.UUID.randomUUID().toString()
+        recorderMarker(file).writeText("$nonce\n${provenanceValue(context, file, nonce)}\n")
     }
 
-    internal fun hasRecorderProvenance(context: Context, file: File): Boolean =
-        runCatching { recorderMarker(file).readText().trim() == provenanceValue(context, file) }.getOrDefault(false)
+    internal fun hasRecorderProvenance(context: Context, file: File): Boolean = runCatching {
+        val parts = recorderMarker(file).readLines()
+        parts.size == 2 && parts[0].isNotBlank() &&
+            parts[1] == provenanceValue(context, file, parts[0])
+    }.getOrDefault(false)
+
+    private fun deleteRecorderMarkerIfUnchanged(file: File, capturedContent: String? = null) {
+        val marker = recorderMarker(file)
+        if (capturedContent == null || runCatching { marker.readText() == capturedContent }.getOrDefault(false)) {
+            marker.delete()
+        }
+    }
+
+    internal fun removeCapturedRecorderMarkerAfterCsvDeleted(csv: File, token: ClearToken) {
+        if (csv.exists()) return
+        val marker = recorderMarker(csv)
+        val captured = token.capturedRecorderMarkers[marker] ?: return
+        deleteRecorderMarkerIfUnchanged(csv, captured)
+    }
+
+    private fun deleteCsvAndMarkers(file: File): Boolean {
+        val deleted = file.delete() || !file.exists()
+        if (deleted && !file.exists()) {
+            optOutMarker(file).delete()
+            recorderMarker(file).delete()
+        }
+        return deleted
+    }
 
     private fun discardOptedOut(file: File) {
         if (file.delete() || !file.exists()) {
@@ -243,22 +278,31 @@ object SessionPerformanceLog {
                         throw java.io.IOException("refusing to publish malformed benchmark CSV")
                     }
                     val pending = File(directory, ".$name.pending")
-                    if (!file.renameTo(published)) {
-                        try {
-                            file.copyTo(pending, overwrite = false)
-                            if (!pending.renameTo(published)) throw java.io.IOException("could not publish benchmark CSV")
-                            file.delete()
-                        } finally {
-                            pending.delete()
-                        }
-                    }
-                    recorderMarker(file).delete()
                     writeRecorderMarker(context, published)
+                    try {
+                        if (!file.renameTo(published)) {
+                            try {
+                                file.copyTo(pending, overwrite = false)
+                                if (!pending.renameTo(published)) throw java.io.IOException("could not publish benchmark CSV")
+                                if (file.delete() || !file.exists()) recorderMarker(file).delete()
+                            } finally {
+                                pending.delete()
+                            }
+                        } else {
+                            recorderMarker(file).delete()
+                        }
+                        if (!hasRecorderProvenance(context, published)) {
+                            throw java.io.IOException("published benchmark provenance did not validate")
+                        }
+                    } catch (failure: Exception) {
+                        if (!published.exists()) deleteRecorderMarkerIfUnchanged(published)
+                        throw failure
+                    }
                     published.setLastModified(System.currentTimeMillis())
                     directory.listFiles { candidate -> candidate.isFile && candidate.extension == "csv" }
                         ?.sortedByDescending { it.lastModified() }
                         ?.drop(SessionPaths.KEEP_SESSIONS)
-                        ?.forEach { it.delete() }
+                        ?.forEach { deleteCsvAndMarkers(it) }
                 }.onFailure {
                     Log.w(TAG, "could not preserve benchmark CSV", it)
                     if (file.parentFile?.name != BENCHMARKS_DIR && !SessionPaths.retainCurrentForBenchmark(context)) {
@@ -284,29 +328,43 @@ object SessionPerformanceLog {
             runCatching {
                 val recordingModified = source.lastModified()
                 if (!validateAndRepairCsv(source)) {
-                    source.delete()
+                    deleteCsvAndMarkers(source)
                     return@runCatching
                 }
                 val base = source.name.removePrefix(".").removeSuffix(".recording").ifBlank { "recovered-session" }
-                if (directory.listFiles { file -> file.isFile && file.extension == "csv" && file.name.startsWith("$base-") }?.isNotEmpty() == true) {
-                    source.delete()
+                val existingShareable = directory.listFiles { file ->
+                    file.isFile && file.extension == "csv" && file.name.startsWith("$base-")
+                }.orEmpty().any { candidate ->
+                    hasRecorderProvenance(context, candidate) && validateAndRepairCsv(candidate)
+                }
+                if (existingShareable) {
+                    deleteCsvAndMarkers(source)
                     return@runCatching
                 }
                 val name = "$base-${System.currentTimeMillis()}-${java.util.UUID.randomUUID()}.csv"
                 val published = File(directory, name)
                 val pending = File(directory, ".$name.pending")
-                if (!source.renameTo(published)) {
-                    try {
-                        source.copyTo(pending, overwrite = false)
-                        if (!pending.renameTo(published)) throw java.io.IOException("could not recover benchmark CSV")
-                        source.delete()
-                    } finally {
-                        pending.delete()
-                    }
-                }
-                recorderMarker(source).delete()
                 writeRecorderMarker(context, published)
-                published.setLastModified(recordingModified)
+                try {
+                    if (!source.renameTo(published)) {
+                        try {
+                            source.copyTo(pending, overwrite = false)
+                            if (!pending.renameTo(published)) throw java.io.IOException("could not recover benchmark CSV")
+                            if (source.delete() || !source.exists()) recorderMarker(source).delete()
+                        } finally {
+                            pending.delete()
+                        }
+                    } else {
+                        recorderMarker(source).delete()
+                    }
+                    if (!hasRecorderProvenance(context, published)) {
+                        throw java.io.IOException("recovered benchmark provenance did not validate")
+                    }
+                    published.setLastModified(recordingModified)
+                } catch (failure: Exception) {
+                    if (!published.exists()) deleteRecorderMarkerIfUnchanged(published)
+                    throw failure
+                }
             }.onFailure {
                 // Keep a validated source if publication failed for an I/O reason; a later
                 // start or share can retry. Invalid CSVs are deleted by validation above.
@@ -314,7 +372,8 @@ object SessionPerformanceLog {
             }
         }
         directory.listFiles { file -> file.isFile && file.extension == "csv" }
-            ?.sortedByDescending { it.lastModified() }?.drop(SessionPaths.KEEP_SESSIONS)?.forEach { it.delete() }
+            ?.sortedByDescending { it.lastModified() }?.drop(SessionPaths.KEEP_SESSIONS)
+            ?.forEach { deleteCsvAndMarkers(it) }
     }
     /** Immediately stops an active recording and discards its unshared session CSV. */
     fun disable(context: Context) {
@@ -337,10 +396,8 @@ object SessionPerformanceLog {
             (generation == token.generation || executor == null)) {
             if (executor != null) stopLocked()
             if (active.isFile) {
-                if (active.delete()) {
+                if (deleteCsvAndMarkers(active)) {
                     if (active.extension == "csv") deletedCsvs++
-                    optOutMarker(active).delete()
-                    recorderMarker(active).delete()
                 } else {
                     discardOptedOut(active)
                 }
@@ -383,12 +440,17 @@ object SessionPerformanceLog {
         }
         candidates.filterNot { it.name.endsWith(".opted-out") }.forEach { file ->
             if (!file.exists()) return@forEach
-            if (file.delete()) {
+            if (deleteCsvAndMarkers(file)) {
                 if (file.extension == "csv") deletedCsvs++
-                optOutMarker(file).delete()
-                recorderMarker(file).delete()
             } else {
                 discardOptedOut(file)
+            }
+        }
+        token.capturedRecorderMarkers.forEach { (marker, capturedContent) ->
+            val csv = File(marker.parentFile, marker.name.removeSuffix(".recorder"))
+            if (!csv.exists() && marker.isFile &&
+                runCatching { marker.readText() == capturedContent }.getOrDefault(false)) {
+                marker.delete()
             }
         }
         // Keep a discard marker whenever its working file could not be removed.
@@ -667,7 +729,7 @@ object SessionPerformanceLog {
     internal fun validateForSharing(file: File): Boolean? = synchronized(lock) {
         if (output?.absoluteFile?.toPath()?.normalize() == file.absoluteFile.toPath().normalize()) return@synchronized null
         val valid = validateAndRepairCsv(file)
-        if (!valid && !file.delete()) Log.w(TAG, "could not remove invalid benchmark CSV $file")
+        if (!valid && !deleteCsvAndMarkers(file)) Log.w(TAG, "could not remove invalid benchmark CSV $file")
         valid
     }
 

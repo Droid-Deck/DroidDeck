@@ -992,11 +992,14 @@ object SessionArtifacts {
                 val csv = File(folder, SessionPerformanceLog.FILE)
                 if (!csv.isFile) return@filter true
                 val captured = capturedByPath[runCatching { csv.canonicalPath }.getOrDefault(csv.absolutePath)]
-                if (captured != null && SessionPerformanceLog.isSameCapturedFile(captured)) {
-                    SessionPerformanceLog.markIneligibleForSharing(csv)
-                } else {
-                    false
+                if (captured == null || !SessionPerformanceLog.isSameCapturedFile(captured) ||
+                    !SessionPerformanceLog.markIneligibleForSharing(csv)) {
+                    return@filter false
                 }
+                // Retire the CSV before recursive folder deletion can remove its opt-out marker.
+                if (!csv.delete() && csv.exists()) return@filter false
+                SessionPerformanceLog.removeCapturedRecorderMarkerAfterCsvDeleted(csv, benchmarkClearToken)
+                true
             }
             val sessionBenchmarkFiles = benchmarkClearToken.retainedBenchmarkFiles.associate { captured ->
                 captured.file to captured.file

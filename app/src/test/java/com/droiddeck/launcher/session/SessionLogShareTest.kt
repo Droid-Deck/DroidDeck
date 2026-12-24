@@ -212,11 +212,15 @@ class SessionLogShareTest {
         SessionPrefs.setPerformanceBenchmarkLogs(context, true)
         val session = File(SessionFiles.logDirectory(context), "2026-12-21-99-malformed-benchmark").apply { mkdirs() }
         val csv = File(session, SessionPerformanceLog.FILE)
-        csv.writeText("elapsed_ms,interval_seconds,fps_current\n1000,1\n")
+        csv.writeText("elapsed_ms,interval_seconds,fps_current\n1000,1,60\n")
         try {
+            SessionPerformanceLog.writeRecorderMarker(context, csv)
+            assertTrue(SessionPerformanceLog.hasRecorderProvenance(context, csv))
+            csv.writeText("elapsed_ms,interval_seconds,fps_current\n1000,1\n")
+            assertTrue(SessionPerformanceLog.hasRecorderProvenance(context, csv))
             val shared = SessionLogShare.performanceCsv(context)
             assertNull(shared)
-            assertTrue(csv.exists())
+            assertFalse(csv.exists())
         } finally {
             session.deleteRecursively()
             SessionPrefs.setPerformanceBenchmarkLogs(context, originalConsent)
