@@ -314,7 +314,7 @@ class CommitWaitsForClientWritesTest(unittest.TestCase):
                               (r'^#define COMMIT_WAIT_LIMIT_MS .*$', r'^static struct surface \*g_zero_copy_shown, \*g_unwaited, \*g_unwaited_omitted;$',
                                r'^static int64_t g_unwaited_since_ns;$',
                                r'^static int64_t g_scene_hold_since_ns;$',
-                               r'^#define UNWAITED_BUFFER_LIMIT_NS .*$', r'^static struct wl_event_source \*g_fallback_timer, \*g_unwaited_timer; '\n' + '\n'.join(
+                               r'^#define UNWAITED_BUFFER_LIMIT_NS .*$', r'^static struct wl_event_source \*g_fallback_timer, \*g_unwaited_timer;$')) + '\n' + '\n'.join(
             function(source, name) for name in
             ('note_damage', 'on_state_buffer_destroyed', 'surface_state_take', 'state_unfinished_fd',
              'surface_state_discard', 'surface_state_merge', 'surface_wait_stop', 'surface_wait_end', 'on_commit_ready',
