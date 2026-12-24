@@ -22,6 +22,8 @@ MAX_INTERVAL = 1e9 / 30
 SPREAD = 0.08
 BACKOFF = 30.0
 BACKOFF_MAX = 600.0
+QUICK = 60.0
+QUICK_BACKOFF = (120.0, 600.0, float("inf"))
 
 
 def log(message):
@@ -191,7 +193,9 @@ class Governor:
         self.window = []
         self.since = None
         self.held = None
+        self.parked = None
         self.blocked = {}
+        self.quick = {}
 
     def tick(self):
         read = self.frames.read()
@@ -228,7 +232,7 @@ class Governor:
         self.parker.park(self.pid)
         if self.parker.before:
             self.window = []
-            self.since = now
+            self.since = self.parked = now
             log(f"pid {self.pid} holds {1e9 / held:.0f} fps, {len(self.parker.before)} thread(s) off the fastest cores")
         else:
             self.parker.release()
@@ -252,10 +256,17 @@ class Governor:
         pid = self.parker.pid
         self.parker.release()
         if backoff:
-            _, wait = self.blocked.get(pid, (0, BACKOFF / 2))
-            wait = min(wait * 2, BACKOFF_MAX)
-            self.blocked[pid] = (now + wait, wait)
-            log(f"pid {pid} back on every core: {why}; not again for {wait:.0f} s")
+            _, last = self.blocked.get(pid, (0, BACKOFF / 2))
+            if now - self.parked < QUICK:
+                # The slower cores cannot hold this game: each further try costs it frames.
+                failures = self.quick[pid] = self.quick.get(pid, 0) + 1
+                wait = QUICK_BACKOFF[min(failures, len(QUICK_BACKOFF)) - 1]
+            else:
+                self.quick[pid] = 0
+                last = wait = min(last * 2, BACKOFF_MAX)
+            self.blocked[pid] = (now + wait, last)
+            again = f"not again for {wait:.0f} s" if wait < float("inf") else "not again in this run of the game"
+            log(f"pid {pid} back on every core: {why}; {again}")
         else:
             log(f"pid {pid} back on every core: {why}")
         self.window, self.since = [], now

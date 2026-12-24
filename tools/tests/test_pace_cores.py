@@ -162,9 +162,36 @@ class GovernorTest(unittest.TestCase):
         self.run_for(2, 2 * VBLANK)
         self.assertIsNone(self.governor.parker.pid)
         self.assertTrue(all(cpus == ALL for cpus in self.cores.state.values()))
-        self.run_for(10, VBLANK)
+        self.run_for(110, VBLANK)
         self.assertIsNone(self.governor.parker.pid)
-        self.run_for(30, VBLANK)
+        self.run_for(20, VBLANK)
+        self.assertEqual(self.governor.parker.pid, self.PID)
+
+    def fail(self):
+        self.assertEqual(self.governor.parker.pid, self.PID)
+        self.run_for(0.5, 2 * VBLANK)
+        self.assertIsNone(self.governor.parker.pid)
+
+    def test_a_game_that_keeps_failing_at_once_is_left_alone(self):
+        self.run_for(4, VBLANK)
+        self.fail()
+        self.run_for(125, VBLANK)
+        self.fail()
+        self.run_for(590, VBLANK)
+        self.assertIsNone(self.governor.parker.pid)
+        self.run_for(15, VBLANK)
+        self.fail()
+        self.run_for(7200, VBLANK)
+        self.assertIsNone(self.governor.parker.pid)
+
+    def test_a_long_hold_clears_the_quick_failures(self):
+        self.run_for(4, VBLANK)
+        self.fail()
+        self.run_for(200, VBLANK)
+        self.fail()
+        self.run_for(35, VBLANK)
+        self.fail()
+        self.run_for(125, VBLANK)
         self.assertEqual(self.governor.parker.pid, self.PID)
 
     def test_struggling_game_stays_on_every_core(self):
