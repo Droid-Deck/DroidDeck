@@ -444,7 +444,10 @@ int main(void) {
     build_stuck = 1;
     const int entered_stuck_build = build_entered;
     while (build_entered == entered_stuck_build) assert(!ready(640, 360));
-    const double stuck_since = now_ms();
+    pthread_mutex_lock(&g_mu);
+    const struct timespec build_started = g_build_started;
+    pthread_mutex_unlock(&g_mu);
+    const double stuck_since = (double)build_started.tv_sec * 1e3 + (double)build_started.tv_nsec / 1e6;
     npu_sr_set_dir(NULL);
     for (int i = 0; i < 800 && !kill_calls; i++) usleep(10000);
     assert(kill_calls == 1 && now_ms() - stuck_since > BUILD_RECOVERY_MS - 200);
