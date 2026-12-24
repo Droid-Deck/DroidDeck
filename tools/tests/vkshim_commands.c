@@ -98,6 +98,125 @@ static void queue_replay(int version2) {
   }
 }
 
+static uint64_t next_module = 3000, next_pipeline = 4000, seen_modules[2];
+static VkPipelineCache seen_cache;
+static uint32_t live_modules, module_code[8000];
+static int fail_module;
+
+static VkResult create_module(VkDevice dev, const VkShaderModuleCreateInfo *info, const VkAllocationCallbacks *alloc,
+                              VkShaderModule *out) {
+  if (fail_module) return VK_ERROR_OUT_OF_HOST_MEMORY;
+  *out = (VkShaderModule)++next_module;
+  module_code[next_module] = info->pCode[0];
+  live_modules++;
+  return VK_SUCCESS;
+}
+
+static void destroy_module(VkDevice dev, VkShaderModule module, const VkAllocationCallbacks *alloc) {
+  assert(module_code[(uintptr_t)module]);
+  module_code[(uintptr_t)module] = 0;
+  live_modules--;
+}
+
+static VkResult create_cache(VkDevice dev, const VkPipelineCacheCreateInfo *info, const VkAllocationCallbacks *alloc,
+                             VkPipelineCache *out) {
+  *out = (VkPipelineCache)3900;
+  return VK_SUCCESS;
+}
+
+static void destroy_cache(VkDevice dev, VkPipelineCache cache, const VkAllocationCallbacks *alloc) {}
+static void destroy_pipeline(VkDevice dev, VkPipeline pipeline, const VkAllocationCallbacks *alloc) {}
+
+static VkResult create_compute(VkDevice dev, VkPipelineCache cache, uint32_t n, const VkComputePipelineCreateInfo *info,
+                               const VkAllocationCallbacks *alloc, VkPipeline *out) {
+  seen_cache = cache;
+  for (uint32_t i = 0; i < n; i++) {
+    seen_modules[i] = module_code[(uintptr_t)info[i].stage.module];
+    out[i] = (VkPipeline)(next_pipeline + i);
+  }
+  return VK_SUCCESS;
+}
+
+static VkResult create_graphics(VkDevice dev, VkPipelineCache cache, uint32_t n, const VkGraphicsPipelineCreateInfo *info,
+                                const VkAllocationCallbacks *alloc, VkPipeline *out) {
+  seen_cache = cache;
+  for (uint32_t i = 0; i < info->stageCount; i++) seen_modules[i] = module_code[(uintptr_t)info->pStages[i].module];
+  out[0] = (VkPipeline)next_pipeline;
+  return VK_SUCCESS;
+}
+
+static VkShaderModule make_module(VkDevice dev, uint32_t code) {
+  VkShaderModuleCreateInfo info = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0, sizeof(code), &code};
+  VkShaderModule module;
+  assert(CALL(vkCreateShaderModule)(dev, &info, NULL, &module) == VK_SUCCESS);
+  return module;
+}
+
+static size_t records(void) {
+  size_t n = 0;
+  for (struct shim_rec *r = recs_head; r; r = r->next) n++;
+  return n;
+}
+
+static void pipelines_outlive_modules(void) {
+  VkDevice dev = (VkDevice)4;
+  size_t before = records();
+  down.vkCreateShaderModule = create_module;
+  down.vkDestroyShaderModule = destroy_module;
+  down.vkCreatePipelineCache = create_cache;
+  down.vkDestroyPipelineCache = destroy_cache;
+  down.vkCreateComputePipelines = create_compute;
+  down.vkCreateGraphicsPipelines = create_graphics;
+  down.vkDestroyPipeline = destroy_pipeline;
+  VkPipelineCacheCreateInfo cache_info = {.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+  VkPipelineCache cache;
+  assert(CALL(vkCreatePipelineCache)(dev, &cache_info, NULL, &cache) == VK_SUCCESS);
+  VkShaderModule first = make_module(dev, 11), second = make_module(dev, 22);
+  VkComputePipelineCreateInfo info[2] = {
+      {.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+       .stage = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .module = first, .pName = "main"}},
+      {.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+       .stage = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .module = second, .pName = "main"}}};
+  VkPipeline compute[2], graphics;
+  assert(CALL(vkCreateComputePipelines)(dev, cache, 2, info, NULL, compute) == VK_SUCCESS);
+  next_pipeline += 10;
+  VkPipelineShaderStageCreateInfo stages[2] = {info[0].stage, info[1].stage};
+  VkGraphicsPipelineCreateInfo draw_info = {
+      .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .stageCount = 2, .pStages = stages};
+  assert(CALL(vkCreateGraphicsPipelines)(dev, cache, 1, &draw_info, NULL, &graphics) == VK_SUCCESS);
+  struct shim_rec *cr = hget((uintptr_t)compute[0])->rec, *gr = hget((uintptr_t)graphics)->rec;
+  next_pipeline -= 10;
+  assert(!replay_create(cr) && seen_modules[0] == 11 && seen_modules[1] == 22 && seen_cache == cache && live_modules == 2);
+
+  CALL(vkDestroyShaderModule)(dev, first, NULL);
+  assert(live_modules == 1 && !hget((uintptr_t)first));
+  assert(!replay_create(cr) && seen_modules[0] == 11 && seen_modules[1] == 22 && live_modules == 1);
+  CALL(vkDestroyShaderModule)(dev, second, NULL);
+  CALL(vkDestroyPipelineCache)(dev, cache, NULL);
+  next_module = (uintptr_t)first - 1;
+  VkShaderModule reused = make_module(dev, 33);
+  assert(reused == first);
+  for (int again = 0; again < 2; again++) {
+    assert(!replay_create(cr) && seen_modules[0] == 11 && seen_modules[1] == 22 && !seen_cache && live_modules == 1);
+    next_pipeline += 10;
+    assert(!replay_create(gr) && seen_modules[0] == 11 && seen_modules[1] == 22 && !seen_cache && live_modules == 1);
+    next_pipeline -= 10;
+  }
+  fail_module = 1;
+  assert(replay_create(cr) == -1 && live_modules == 1);
+  fail_module = 0;
+
+  struct shim_rec *held = cr->modules[0];
+  assert(held->gone && held->needed == 2);
+  CALL(vkDestroyPipeline)(dev, compute[0], NULL);
+  assert(held->needed == 2);
+  CALL(vkDestroyPipeline)(dev, compute[1], NULL);
+  assert(held->needed == 1);
+  CALL(vkDestroyPipeline)(dev, graphics, NULL);
+  CALL(vkDestroyShaderModule)(dev, reused, NULL);
+  assert(!live_modules && records() == before && !recs_incomplete);
+}
+
 static VkSwapchainKHR expected_old, created;
 
 static VkResult create_swapchain(VkDevice dev, const VkSwapchainCreateInfoKHR *info, const VkAllocationCallbacks *alloc,
@@ -1322,6 +1441,7 @@ int main(void) {
   shared_memory();
   swapchain_replay(0);
   swapchain_replay(1);
+  pipelines_outlive_modules();
   descriptor_updates();
   descriptor_copy_and_mutable_updates();
   copies_from_immutable_samplers();

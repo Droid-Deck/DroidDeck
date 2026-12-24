@@ -45,6 +45,10 @@ struct shim_rec {
   uint64_t import_ino;               // memory imported from a dma-buf: that buffer's inode
   struct shim_steer *steer;          // a call that made objects it did not return (the physical devices of
   size_t nsteer;                     // a count query): its allocations, which its replay is steered to
+  struct shim_rec **modules;
+  size_t nmodules;
+  size_t needed;
+  int gone;
 };
 
 struct shim_command {

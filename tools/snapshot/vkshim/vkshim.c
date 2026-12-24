@@ -627,6 +627,12 @@ void *shim_rec_new(int cmd, size_t size, uint64_t owner) {
 
 static void rec_free(struct shim_rec *r) {
   if (!r) return;
+  if (r->needed) {
+    r->gone = 1;
+    return;
+  }
+  for (size_t i = 0; i < r->nmodules; i++)
+    if (r->modules[i] && !--r->modules[i]->needed && r->modules[i]->gone) rec_free(r->modules[i]);
   dc_free(&r->dc);
   free(r->made);
   free(r->steer);
@@ -693,6 +699,48 @@ static void add_child_handle(uint64_t parent, uint64_t child) {
       p->children++;
       return;
     }
+  }
+}
+
+static VkPipelineShaderStageCreateInfo *pipeline_stage(struct shim_rec *r, size_t index) {
+  if (r->cmd == SHIM_vkCreateComputePipelines) {
+    struct rec_vkCreateComputePipelines *c = (struct rec_vkCreateComputePipelines *)r;
+    if (!c->pCreateInfos || index >= c->createInfoCount) return NULL;
+    return (VkPipelineShaderStageCreateInfo *)&c->pCreateInfos[index].stage;
+  }
+  if (r->cmd == SHIM_vkCreateGraphicsPipelines) {
+    struct rec_vkCreateGraphicsPipelines *g = (struct rec_vkCreateGraphicsPipelines *)r;
+    for (uint32_t i = 0; g->pCreateInfos && i < g->createInfoCount; i++) {
+      size_t count = g->pCreateInfos[i].pStages ? g->pCreateInfos[i].stageCount : 0;
+      if (index < count) return (VkPipelineShaderStageCreateInfo *)&g->pCreateInfos[i].pStages[index];
+      index -= count;
+    }
+  }
+  if (r->cmd == SHIM_vkCreateRayTracingPipelinesKHR) {
+    struct rec_vkCreateRayTracingPipelinesKHR *t = (struct rec_vkCreateRayTracingPipelinesKHR *)r;
+    for (uint32_t i = 0; t->pCreateInfos && i < t->createInfoCount; i++) {
+      size_t count = t->pCreateInfos[i].pStages ? t->pCreateInfos[i].stageCount : 0;
+      if (index < count) return (VkPipelineShaderStageCreateInfo *)&t->pCreateInfos[i].pStages[index];
+      index -= count;
+    }
+  }
+  return NULL;
+}
+
+static void modules_hold(struct shim_rec *r) {
+  size_t n = 0;
+  while (pipeline_stage(r, n)) n++;
+  if (!n) return;
+  r->modules = dc_alloc(&r->dc, n * sizeof(*r->modules));
+  if (!r->modules) {
+    recs_incomplete = 1;
+    return;
+  }
+  r->nmodules = n;
+  for (size_t i = 0; i < n; i++) {
+    struct hent *e = hget((uint64_t)(uintptr_t)pipeline_stage(r, i)->module);
+    r->modules[i] = e && e->rec->cmd == SHIM_vkCreateShaderModule ? e->rec : NULL;
+    if (r->modules[i]) r->modules[i]->needed++;
   }
 }
 
@@ -856,6 +904,8 @@ void shim_created(struct shim_rec *r, VkResult res, const uint64_t *handles, siz
       struct obj_state *ls = ci->pSetLayouts[i] ? state_get((uint64_t)(uintptr_t)ci->pSetLayouts[i], 0) : NULL;
       if (ls) ls->needed++;
     }
+  } else if (type == VK_OBJECT_TYPE_PIPELINE) {
+    modules_hold(r);
   }
   pthread_mutex_unlock(&recs_lock);
 }
@@ -3165,6 +3215,68 @@ static VkResult replay_bind(struct shim_rec *r) {
   return r->replay_result;
 }
 
+static void *VKAPI_PTR heap_alloc(void *user, size_t size, size_t align, VkSystemAllocationScope scope) {
+  void *p = NULL;
+  (void)user;
+  (void)scope;
+  return posix_memalign(&p, align < sizeof(void *) ? sizeof(void *) : align, size) ? NULL : p;
+}
+
+static void *VKAPI_PTR heap_realloc(void *user, void *old, size_t size, size_t align, VkSystemAllocationScope scope) {
+  (void)user;
+  (void)align;
+  (void)scope;
+  return realloc(old, size);
+}
+
+static void VKAPI_PTR heap_free(void *user, void *p) {
+  (void)user;
+  free(p);
+}
+
+static const VkAllocationCallbacks heap_callbacks = {NULL, heap_alloc, heap_realloc, heap_free, NULL, NULL};
+
+static void modules_drop(struct shim_rec *r, VkShaderModule *made) {
+  for (size_t i = 0; made && i < r->nmodules; i++) {
+    if (!made[i]) continue;
+    down.vkDestroyShaderModule((VkDevice)(uintptr_t)r->owner, made[i], &heap_callbacks);
+    pipeline_stage(r, i)->module = VK_NULL_HANDLE;
+  }
+  free(made);
+}
+
+static int modules_make(struct shim_rec *r, VkShaderModule **made) {
+  *made = NULL;
+  size_t gone = 0;
+  for (size_t i = 0; i < r->nmodules; i++) gone += r->modules[i] && r->modules[i]->gone;
+  if (!gone) return 0;
+  *made = calloc(r->nmodules, sizeof(**made));
+  if (!*made) return -1;
+  for (size_t i = 0; i < r->nmodules; i++) {
+    if (!r->modules[i] || !r->modules[i]->gone) continue;
+    struct rec_vkCreateShaderModule *m = (struct rec_vkCreateShaderModule *)r->modules[i];
+    VkResult res = down.vkCreateShaderModule((VkDevice)(uintptr_t)r->owner, m->pCreateInfo, &heap_callbacks, &(*made)[i]);
+    if (res < 0) {
+      shim_log("restore: a destroyed shader module was not made again: %d", res);
+      (*made)[i] = VK_NULL_HANDLE;
+      modules_drop(r, *made);
+      *made = NULL;
+      return -1;
+    }
+    pipeline_stage(r, i)->module = (*made)[i];
+  }
+  return 0;
+}
+
+static void cache_check(struct shim_rec *r) {
+  VkPipelineCache *cache = r->cmd == SHIM_vkCreateComputePipelines    ? &((struct rec_vkCreateComputePipelines *)r)->pipelineCache
+                           : r->cmd == SHIM_vkCreateGraphicsPipelines ? &((struct rec_vkCreateGraphicsPipelines *)r)->pipelineCache
+                           : r->cmd == SHIM_vkCreateRayTracingPipelinesKHR
+                               ? &((struct rec_vkCreateRayTracingPipelinesKHR *)r)->pipelineCache
+                               : NULL;
+  if (cache && !made_before((uint64_t)(uintptr_t)*cache, r)) *cache = VK_NULL_HANDLE;
+}
+
 static int replay_create(struct shim_rec *r) {
   VkObjectType t = shim_cmd_objtype[r->cmd];
   if (t == VK_OBJECT_TYPE_QUEUE) {
@@ -3185,6 +3297,11 @@ static int replay_create(struct shim_rec *r) {
     VkSwapchainCreateInfoKHR *info = (VkSwapchainCreateInfoKHR *)sc->pCreateInfo;
     if (!made_before((uint64_t)(uintptr_t)info->oldSwapchain, r)) info->oldSwapchain = VK_NULL_HANDLE;
   }
+  VkShaderModule *modules = NULL;
+  if (t == VK_OBJECT_TYPE_PIPELINE) {
+    cache_check(r);
+    if (modules_make(r, &modules) != 0) return -1;
+  }
   // the loader's dispatch pointers, which a fresh object would not have
   size_t n = dispatchable(t) ? r->nmade : 0;
   uint64_t first_small[64], *first = n <= 64 ? first_small : malloc(n * sizeof(*first));
@@ -3200,6 +3317,7 @@ static int replay_create(struct shim_rec *r) {
   shim_replay(r);
   steer_plan = NULL;
   steer_count = 0;
+  modules_drop(r, modules);
   if (r->replay_result < 0) {
     shim_log("replay of %s failed: %d", shim_cmd_names[r->cmd], r->replay_result);
     if (r->cmd == SHIM_vkCreateSwapchainKHR) describe_surface((uint64_t)((struct rec_vkCreateSwapchainKHR *)r)->pCreateInfo->surface);
