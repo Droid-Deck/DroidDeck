@@ -9,6 +9,7 @@
 //     status is DD_SPILL_IDLE or DD_SPILL_ARMED.
 //  2. IDLE: runs dd_spill_arm() on one thread and reads status again. DD_SPILL_WRITE: the kernel lets only a tracer
 //     change code, so writes the code_len bytes of code[i] at site[i] for both i, and stores DD_SPILL_ARMED in status.
+//     On x86-64, where the jump covers more than one instruction, no thread may stand inside entry[i] meanwhile.
 //     Then lets the process go on and comes back later: a thread stopped inside the old madvise() could still
 //     discard memory unseen.
 //  3. ARMED: gives up for now if busy is not 0, or a thread's pc is in entry[i] < pc < entry[i] + entry_len[i].

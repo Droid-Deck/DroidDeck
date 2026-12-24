@@ -33,6 +33,9 @@
 
 #include "../linuxfs/preload/memspill.h"
 
+#ifndef PTRACE_GET_RSEQ_CONFIGURATION
+#define PTRACE_GET_RSEQ_CONFIGURATION 0x420f
+#endif
 #define PG 4096UL
 #define MAX_RUNS 200000
 
@@ -417,14 +420,14 @@ static int run_tool(pid_t pid, double seconds, int unsafe) {
     int ok = 1;
     if (!unsafe) {
       if (s.magic != DD_SPILL_MAGIC || s.status < 0 || s.status == DD_SPILL_OFF) die("state");
-      if (s.status == DD_SPILL_IDLE) {
-        arm_target();
-        ok = 0;
-      }
       for (int i = 0; ok && i < target.count; i++) {
         regs r;
         get_regs(target.tids[i], &r);
         for (int k = 0; k < 2; k++) ok &= !(REG_PC(r) > s.entry[k] && REG_PC(r) < s.entry[k] + s.entry_len[k]);
+      }
+      if (ok && s.status == DD_SPILL_IDLE) {
+        arm_target();
+        ok = 0;
       }
       ok &= !s.busy;
       busy += s.busy != 0;
@@ -929,6 +932,15 @@ static int basic(int unsafe) {
   self_spill(at, SIZE, PROT_READ | PROT_WRITE, unsafe);
   int ret = madvise(at, SIZE * PG, MADV_FREE);
   wrong += report("MADV_FREE", ret == 0 && all_are(at, SIZE * PG, 0));
+
+  // As for a thread that called syscall() right before the tool armed the process.
+  at = pattern();
+  self_spill(at, SIZE, PROT_READ | PROT_WRITE, unsafe);
+  int32_t status = state->status;
+  state->status = DD_SPILL_IDLE;
+  ret = (int)syscall(SYS_madvise, at, SIZE * PG, MADV_DONTNEED);
+  state->status = status;
+  wrong += report("syscall before arming", ret == 0 && all_are(at, SIZE * PG, 0));
 
   at = pattern();
   self_spill(at, SIZE, PROT_READ | PROT_WRITE, unsafe);

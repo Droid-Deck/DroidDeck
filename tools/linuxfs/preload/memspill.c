@@ -284,9 +284,10 @@ static void *libc_mremap(void *old, size_t old_len, size_t new_len, int flags, v
   return (void *)result(spill_mremap((uintptr_t)old, old_len, new_len, flags, (uintptr_t)to));
 }
 
-// Programs also reach the two calls through libc's syscall(), which has no entry of its own to change.
+// Programs also reach the two calls through libc's syscall(), which has no entry of its own to change. They are counted in
+// busy before anything is spilled too: the tool may come between a look at status and the system call.
 __attribute__((visibility("hidden"))) int dd_spill_syscall(long number, const long *args, long *ret) {
-  if (__atomic_load_n(&dd_spill.status, __ATOMIC_ACQUIRE) != DD_SPILL_ARMED) return 0;
+  if (__atomic_load_n(&dd_spill.status, __ATOMIC_ACQUIRE) == DD_SPILL_OFF) return 0;
   if (number == SYS_madvise) *ret = result(spill_madvise((uintptr_t)args[0], (size_t)args[1], (int)args[2]));
   else if (number == SYS_mremap) *ret = result(spill_mremap((uintptr_t)args[0], (size_t)args[1], (size_t)args[2], (int)args[3], (uintptr_t)args[4]));
   else return 0;
