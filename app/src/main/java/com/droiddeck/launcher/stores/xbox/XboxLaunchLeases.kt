@@ -91,9 +91,15 @@ internal class XboxLaunchLeases(private val now: () -> Long) {
         }
         when (account) {
             is StoreAccounts.AccountState.SignedIn -> {
-                leases.values.filter { it.account == account.name && it.session == session && !outageExpired(it) }.forEach {
+                leases.values.filter {
+                    it.account == account.name &&
+                        it.session == session &&
+                        !outageExpired(it) &&
+                        (suspended || it.expires > current)
+                }.forEach {
+                    val recovering = it.outageDeadline != null
                     it.outageDeadline = null
-                    if (suspended) it.expires = maxOf(it.expires, current + 60_000)
+                    if (suspended || recovering) it.expires = maxOf(it.expires, current + 60_000)
                 }
             }
             StoreAccounts.AccountState.Unavailable -> {

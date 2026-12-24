@@ -170,10 +170,23 @@ class XboxLaunchLeasesTest {
         assertFalse(leases.active("game"))
         assertFalse(leases.valid(expiredThenSignedIn, "game", "account", "session", suspended = true))
 
+        val recoveredUnsuspended = launch()
+        time = 600_000
+        assertTrue(leases.renew(recoveredUnsuspended, "game", StoreAccounts.AccountState.SignedIn("account"), "session"))
+        time = 620_000
+        assertTrue(leases.renew(recoveredUnsuspended, "game", StoreAccounts.AccountState.Unavailable, "session"))
+        time = 655_000
+        leases.stale(StoreAccounts.AccountState.SignedIn("account"), "session", suspended = false).forEach { it.close() }
+        assertEquals(4, closed)
+        time = 665_000
+        assertTrue(leases.renew(recoveredUnsuspended, "game", StoreAccounts.AccountState.SignedIn("account"), "session"))
+        leases.release(recoveredUnsuspended)?.close()
+        assertEquals(5, closed)
+
         val next = launch()
         assertFalse(leases.renew(next, "game", StoreAccounts.AccountState.SignedOut, "session"))
         leases.stale(StoreAccounts.AccountState.SignedOut, "session", suspended = false).forEach { it.close() }
-        assertEquals(5, closed)
+        assertEquals(6, closed)
     }
     @Test fun initialAdmissionRequiresVerifiedMatchingAccount() {
         val token = launch()
