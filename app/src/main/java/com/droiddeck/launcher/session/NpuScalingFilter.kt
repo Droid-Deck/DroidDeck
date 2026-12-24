@@ -37,10 +37,12 @@ internal object NpuScalingFilter {
         }
         val dir = UpscaleNpuCache.fsr4Dir(context)
         val activation = "${npu.arch}:${npu.systemLibs}:${dir.absolutePath}"
-        if (configuredActivation == activation) return
+        val sameActivation = configuredActivation == activation
         val generation = ++preparationGeneration
-        configuredActivation = null
-        WaylandCompositor.nativeSetNpuUpscalerDir(null)
+        if (!sameActivation) {
+            configuredActivation = null
+            WaylandCompositor.nativeSetNpuUpscalerDir(null)
+        }
         if (npu.systemLibs) {
             dir.mkdirs()
             configuredActivation = activation
