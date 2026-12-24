@@ -170,6 +170,14 @@ static void *worker(void *arg) {
             droiddeck_log("error", "NPU upscaler: no graph for %dx%d (%s); FSR instead", w, h, wl_fsr4_qnn_last_error());
         }
         pthread_mutex_lock(&g_mu);
+        if (q && (setup != g_setup || !g_dir[0] || g_unused)) {
+            /* The activation changed while QNN was building: never publish its stale graph. */
+            pthread_mutex_unlock(&g_mu);
+            wl_fsr4_qnn_free(q);
+            pthread_mutex_lock(&g_mu);
+            g_building = 0;
+            continue;
+        }
         g_building = 0;
         g_graph = q;
         g_used = t1;
