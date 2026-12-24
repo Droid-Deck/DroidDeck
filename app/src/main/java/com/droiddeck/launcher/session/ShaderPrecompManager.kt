@@ -668,10 +668,14 @@ object ShaderPrecompManager {
         return thermalBusy(context, auto)
     }
 
+    @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
     fun request(context: Context, manual: Boolean = false) {
         val app = context.applicationContext
         synchronized(admission) {
-            if (manual) markManual(true) else if (SessionPrefs.shaderPrepManual(app)) return
+            if (manual) {
+                markManual(true)
+                (admission as Object).notifyAll()
+            } else if (SessionPrefs.shaderPrepManual(app)) return
             requests++
             if (waiting) return
             waiting = true
@@ -681,7 +685,7 @@ object ShaderPrecompManager {
             try {
                 while (true) {
                     val seen = synchronized(admission) { requests }
-                    while (!halted(app) && !prepareInBackground(app)) Thread.sleep(if (manualRun) GUARD_MS else RETRY_MS)
+                    while (!halted(app) && !prepareInBackground(app)) awaitRetry()
                     synchronized(admission) {
                         if (seen == requests) {
                             markManual(false)
@@ -697,6 +701,11 @@ object ShaderPrecompManager {
                 }
             }
         }, "shader-precomp-wait").apply { isDaemon = true; start() }
+    }
+
+    @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
+    private fun awaitRetry() = synchronized(admission) {
+        (admission as Object).wait(if (manualRun) GUARD_MS else RETRY_MS)
     }
 
     private fun markManual(on: Boolean) {

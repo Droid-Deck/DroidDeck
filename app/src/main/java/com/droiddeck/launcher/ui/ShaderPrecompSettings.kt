@@ -132,7 +132,7 @@ internal fun ShaderPrecompRows(host: MenuHost, games: List<Library.SteamGame>) {
         Formatter.formatShortFileSize(context, state.cacheBytes),
         sideBySide = true,
     ) {
-        SecondaryButton(stringResource(R.string.second_key_clear), enabled = running == null && !state.clearing && state.cacheBytes > 0L) {
+        SecondaryButton(stringResource(R.string.second_key_clear), enabled = running == null && !state.clearing && (state.cacheBytes > 0L || state.ready.any { it.refused })) {
             ShaderPrecompManager.clear(context, games)
         }
     }
