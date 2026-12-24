@@ -652,7 +652,7 @@ class SessionSuspendControllerTest {
         assertFalse(hold.exists())
         fixture.controller.resume { assertTrue(it) }
         assertFalse(hold.exists())
-        assertEquals(listOf<String?>("1", "0"), fixture.held)
+        assertEquals(listOf<String?>("1", "0 ${fixture.totalKb / 8}"), fixture.held)
     }
 
     @Test fun noReadBackAfterAFreezeWithoutPageOut() {
@@ -670,7 +670,7 @@ class SessionSuspendControllerTest {
         fixture.afterSleep = { fixture.control.writeText("2 4096\n") }
         fixture.controller.freeze(pageOut = true) { assertTrue(it) }
         fixture.controller.resume { assertTrue(it) }
-        assertEquals(listOf<String?>("1", "0"), fixture.held)
+        assertEquals(listOf<String?>("1", "0 ${fixture.totalKb / 8}"), fixture.held)
         assertEquals("2 0", fixture.control.readText())
         assertEquals(listOf(Triple(1, 1_000_000L, 3_000_000L)), fixture.pagedOut)
         assertEquals(listOf(Triple(1, 0L, 3_000_000L)), fixture.pagedIn)
@@ -817,7 +817,7 @@ class SessionSuspendControllerTest {
         fixture.controller.freeze(pageOut = true) { assertFalse(it) }
         assertFalse(fixture.signals.any { it.signal == STOP })
         assertEquals(2, fixture.signals.count { it.signal == URG })
-        assertEquals(listOf<String?>("1", "0"), fixture.held)
+        assertEquals(listOf<String?>("1", "0 ${fixture.totalKb / 8}"), fixture.held)
         assertEquals(1, fixture.pagedIn.single().first)
         assertEquals(0L, fixture.pagedIn.single().second)
         assertTrue(fixture.pagedIn.single().third > 0L)
@@ -830,7 +830,7 @@ class SessionSuspendControllerTest {
         fixture.afterSleep = { if (fixture.now >= 500) fixture.controller.cancelFreeze() }
         fixture.controller.freeze(pageOut = true) { assertFalse(it) }
         assertEquals(2, fixture.signals.count { it.signal == URG })
-        assertEquals(listOf<String?>("1", "0"), fixture.held)
+        assertEquals(listOf<String?>("1", "0 ${fixture.totalKb / 8}"), fixture.held)
         assertEquals(Triple(1, 0L, 0L), fixture.pagedIn.single())
     }
 
