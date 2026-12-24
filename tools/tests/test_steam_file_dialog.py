@@ -84,7 +84,8 @@ class FileDialogBridgeTest(unittest.TestCase):
         reaper.chmod(0o755)
         proc = mock.Mock(stdin=io.BytesIO())
         proc.stdin.close = lambda: None
-        with mock.patch.object(self.globals["subprocess"], "Popen", return_value=proc) as popen:
+        with mock.patch.dict(os.environ, {"DD_HANDOFF": "droiddeck-steam-compat", "DISPLAY": ":0"}), \
+                mock.patch.object(self.globals["subprocess"], "Popen", return_value=proc) as popen:
             self.helper.page.drain.return_value = [bound(json.dumps({"id": 3, "options": {"strTitle": "Pick"}}))]
             self.helper.drain()
         command = popen.call_args.args[0]
@@ -92,6 +93,9 @@ class FileDialogBridgeTest(unittest.TestCase):
         self.assertEqual(command[-1], "--choose-file")
         self.assertEqual(json.loads(proc.stdin.getvalue()), {"strTitle": "Pick"})
         self.assertEqual(self.helper.chooser, (3, proc))
+        env = popen.call_args.kwargs["env"]
+        self.assertNotIn("DD_HANDOFF", env)
+        self.assertEqual(env["DISPLAY"], ":0")
 
     def test_a_second_request_while_one_is_open_is_cancelled(self):
         first = mock.Mock()
