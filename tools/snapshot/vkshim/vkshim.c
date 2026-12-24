@@ -90,7 +90,8 @@ const char *const *dc_strs(struct dc *a, const char *const *s, size_t n) {
 static __thread unsigned chain_unknown;
 
 void dc_unknown(VkStructureType type) {
-  chain_unknown++;
+  if (type != VK_STRUCTURE_TYPE_LOADER_INSTANCE_CREATE_INFO && type != VK_STRUCTURE_TYPE_LOADER_DEVICE_CREATE_INFO)
+    chain_unknown++;
   static int seen[64], nseen;
   for (int i = 0; i < nseen; i++)
     if (seen[i] == (int)type) return;
@@ -2420,6 +2421,7 @@ static void address_device(VkPhysicalDevice pd, VkDevice device, int places_mapp
   st->replays_addresses = 1;
   st->address_types = types;
   pthread_mutex_unlock(&recs_lock);
+  shim_log("device %p keeps its memory's addresses (memory types %x)", (void *)device, types);
 }
 
 static int address_wanted(VkDevice device, const VkMemoryAllocateInfo *info) {

@@ -1507,8 +1507,9 @@ static uint64_t buffer_address(VkDevice dev, const VkDeviceMemoryOpaqueCaptureAd
 }
 
 static VkDevice make_device(int wants_addresses, int places) {
+  VkBaseInStructure loader = {.sType = VK_STRUCTURE_TYPE_LOADER_DEVICE_CREATE_INFO};
   VkPhysicalDeviceVulkan12Features features = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
-                                               .bufferDeviceAddress = wants_addresses};
+                                               .pNext = &loader, .bufferDeviceAddress = wants_addresses};
   const char *ext = "VK_EXT_map_memory_placed";
   VkDeviceCreateInfo info = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = &features,
                              .enabledExtensionCount = places ? 1 : 0, .ppEnabledExtensionNames = &ext};
