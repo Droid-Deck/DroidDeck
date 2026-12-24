@@ -134,6 +134,7 @@ static int hash_folded_entry(const char *s, uint64_t *out) {
   while (*p) {
     unsigned char c = *p++;
     if (__builtin_expect(c >= 0x80, 0)) {
+      /* The Kelvin sign and the long s fold to ASCII letters. */
       if ((c == 0xE2 && p[0] == 0x84 && p[1] == 0xAA) || (c == 0xC5 && p[0] == 0xBF)) return 0;
     } else if (c >= 'A' && c <= 'Z') {
       c |= 0x20;
