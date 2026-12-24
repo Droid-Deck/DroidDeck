@@ -65,12 +65,17 @@ class LinuxNetworkLinkComponent(
         }
     }
 
-    fun publish() = synchronized(lock) {
+    /** [details]: also the state only a session's NetworkManager reads, which can name nearby Wi-Fi networks. */
+    fun publish(details: Boolean = true) = synchronized(lock) {
         GuestNameService.ensureStarted(rootDir)
         currentNetwork = connectivity.activeNetwork
         currentProperties = currentNetwork?.let(connectivity::getLinkProperties)
         currentCapabilities = currentNetwork?.let(connectivity::getNetworkCapabilities)
-        write(currentProperties, currentCapabilities)
+        if (details) write(currentProperties, currentCapabilities)
+        else {
+            writeLink(currentProperties, currentCapabilities)
+            writeResolver()
+        }
     }
 
     override fun start() {
@@ -165,16 +170,20 @@ class LinuxNetworkLinkComponent(
     }
 
     private fun write(properties: LinkProperties?, capabilities: NetworkCapabilities?) {
-        val file = File(rootDir, LINK_FILE)
         synchronized(lock) {
-            try {
-                file.parentFile?.mkdirs()
-                replace(file, describe(properties, capabilities))
-            } catch (e: IOException) {
-                Log.w(TAG, "Could not publish the network link", e)
-            }
+            writeLink(properties, capabilities)
             writeNetworkState(properties, capabilities)
             writeResolver()
+        }
+    }
+
+    private fun writeLink(properties: LinkProperties?, capabilities: NetworkCapabilities?) {
+        val file = File(rootDir, LINK_FILE)
+        try {
+            file.parentFile?.mkdirs()
+            replace(file, describe(properties, capabilities))
+        } catch (e: IOException) {
+            Log.w(TAG, "Could not publish the network link", e)
         }
     }
 

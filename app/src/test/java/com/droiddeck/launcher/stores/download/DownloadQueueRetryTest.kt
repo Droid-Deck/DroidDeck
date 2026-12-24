@@ -335,4 +335,21 @@ class DownloadQueueRetryTest {
             base.deleteRecursively()
         }
     }
+
+    @Test fun aJobCancelledBeforeItExistsKnowsItsFilesAreDiscarded() {
+        fun discarded(id: String, stop: (String) -> Unit): Boolean? {
+            val entry = DownloadEntry(Store.GOG, id, id)
+            val seen = java.util.concurrent.LinkedBlockingQueue<Boolean>()
+            DownloadQueue.enqueue(app, entry) {
+                stop(entry.key)
+                object : DownloadQueue.DownloadJob {
+                    override fun run(handle: DownloadQueue.JobHandle): String? { seen += DownloadQueue.isDiscarded(handle.key); return null }
+                    override fun cancel(deleteFiles: Boolean) {}
+                }
+            }
+            return seen.poll(5, TimeUnit.SECONDS)
+        }
+        assertEquals(true, discarded("cancelled-before-job") { DownloadQueue.cancel(app, it) })
+        assertEquals(false, discarded("paused-before-job") { assertTrue(DownloadQueue.pause(it)) })
+    }
 }
