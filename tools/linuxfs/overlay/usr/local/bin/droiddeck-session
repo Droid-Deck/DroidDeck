@@ -1649,10 +1649,15 @@ case $mode in
             return 0
           fi
           [ ! -e /tmp/.dd-zram.hold ] || return 0
-          [ -z "$_dd_store_pid" ] || ! kill -0 "$_dd_store_pid" 2>/dev/null || return 0
+          # A move reads and writes, so it keeps out of the way while programs wait for memory.
+          if [ -n "$_dd_store_pid" ] && kill -0 "$_dd_store_pid" 2>/dev/null; then
+            { [ "$_dd_force" != 1 ] && [ "$_dd_psi" -lt 2000 ]; } || : > /tmp/.dd-zram.store.end
+            return 0
+          fi
           local _wait=60 _p _i _name _helpers=()
           case $_dd_store_step in 1) _wait=120 ;; 2) _wait=600 ;; esac
           [ $((SECONDS - _dd_store_from)) -ge "$_wait" ] || return 0
+          [ "$_dd_force" != 1 ] && [ "$_dd_psi" -lt 500 ] || return 0
           for _p in "${_dd_client[@]}"; do
             { IFS= read -r _name < "/proc/$_p/comm"; } 2>/dev/null && [ "$_name" = steamwebhelper ] && _helpers+=("$_p")
           done

@@ -124,7 +124,7 @@ dd_game_focused() { return $focus; }
 dd_memory_read() {
     [ -z "${trace_sample:-}" ] || echo "sample:$NOW"
     _dd_available=$((available * 1024)) _dd_mem_total=$((7168 * 1024)) _dd_floor=$((896 * 1024))
-    _dd_target=$((target * 1024)) _dd_swap_room=$((4096 * 1024)) _dd_saving=500 _dd_rate=0 _dd_psi=0
+    _dd_target=$((target * 1024)) _dd_swap_room=$((4096 * 1024)) _dd_saving=500 _dd_rate=0 _dd_psi=${psi:-0}
 }
 dd_zram_trim() { echo "trim:$NOW"; _dd_trimmed=$((64 * 1024)); }
 dd_zram_usage() { _dd_swap=$((64 * 1024)) _dd_anon=0; }
@@ -317,6 +317,20 @@ available=4000 apps=" 413150" swap=64
         slow = self.MOVE + 'for _ in $(seq 500); do [ ! -e "$ROOT/ctl.store.end" ] || { echo ended >> "$ROOT/log"; exit 0; }; sleep 0.01; done\n'
         self.assertEqual([self.ASKED, 'move:180 10 /var/tmp 512', 'ended'],
                          self.store('beside=1 swap=15; run 0 181; focus=1; run 182 190; wait\n', tool=slow))
+
+    def test_nothing_goes_to_storage_while_programs_wait_for_memory(self):
+        self.assertEqual(['ask:91 10 12 control 1', 'move:221 10 /var/tmp 512', 'move:221 12 /var/tmp 512'], self.store(
+            'psi=500; run 0 90; psi=499; run 91 200; psi=500; run 201 220; psi=0; run 221 400\n'))
+
+    def test_nothing_goes_to_storage_while_very_little_memory_is_left(self):
+        self.assertEqual([], self.store('available=400; run 0 400\n'))
+
+    def test_a_move_ends_when_programs_wait_for_memory(self):
+        slow = self.MOVE + 'for _ in $(seq 500); do [ ! -e "$ROOT/ctl.store.end" ] || { echo ended >> "$ROOT/log"; exit 0; }; sleep 0.01; done\n'
+        for short in ('psi=2000', 'available=400'):
+            self.assertEqual([self.ASKED, 'move:180 10 /var/tmp 512', 'ended'], self.store(
+                'beside=1; run 0 181; psi=1999; run 182 185; [ ! -e /tmp/.dd-zram.store.end ] || echo early >> "$ROOT/log"; '
+                f'{short}; run 186 187; wait\n', tool=slow))
 
     def test_a_short_look_before_the_move_reads_nothing_back(self):
         self.assertEqual([self.ASKED], self.store('run 0 61; focus=1; run 62 66; focus=0; run 67 120\n'))
