@@ -1187,6 +1187,8 @@ object ComponentsManager {
                         if (generation >= 0L) {
                             active.put("trialGeneration", generation).put("trialPrevious", marker.optString("trialExpectedFile"))
                             trials.add(ForcedDxvkTrial(p, marker.optString("trialExpectedFile"), target, generation))
+                            entries.remove(comp)
+                            if (entries.length() == 0) pendingTrials?.remove(pid)
                             markerChanged = true
                         }
                         continue
