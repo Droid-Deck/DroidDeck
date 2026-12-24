@@ -37,7 +37,7 @@ static void print_sockets(void) {
   guest_dns_remember(&sockets, other, 40123);
   printf("%d%d", guest_dns_was_redirected(sockets, inode, 40124), guest_dns_was_redirected(sockets, other, 40123));
   guest_dns_forget(&sockets, other);
-  printf("%d\\n", guest_dns_was_redirected(sockets, other, 40123));
+  printf("%d\n", guest_dns_was_redirected(sockets, other, 40123));
 }
 
 int main(int argc, char **argv) {
@@ -71,7 +71,7 @@ class ProotGuestDnsPortTest(unittest.TestCase):
             (root / "link").symlink_to(root / "port")
             files = [str(root / name) for name in ("port", "empty", "large", "link", "missing")]
             out = subprocess.run([str(program), *files], check=True, capture_output=True, text=True, timeout=10)
-            self.assertEqual("111\\n000\\n00000\\n1000011110\\n40123\\n0\\n0\\n0\\n0\\n", out.stdout)
+            self.assertEqual("111\n000\n00000\n1000011110\n40123\n0\n0\n0\n0\n", out.stdout)
 
 
 if __name__ == "__main__":
