@@ -112,6 +112,14 @@ int main(void) {
     vkp_image_destroy(image());
     assert(destroyed==1 && unmapped==1 && freed_memory==1 && forgotten==1);
 
+    g_dev_state=1; answer=VK_SUCCESS; timeouts=1; wait_calls=0;
+    assert(timed_wait_bounded(1, 1000)==VK_TIMEOUT);
+    assert(g_dev_state==-3 && wait_calls==1); /* a stuck split-frame copy cannot block the NPU timeout forever */
+    struct vkp_image *split_pending=image();
+    vkp_image_destroy(split_pending);
+    assert(destroyed==1 && unmapped==1 && freed_memory==1 && forgotten==1);
+    free(split_pending); /* fake GPU exists only in this test */
+
     for (unsigned delays=1; delays<=3; ++delays) {
         g_dev_state=1; g_base_black=1; answer=VK_SUCCESS;
         timeouts=delays; wait_calls=0;
@@ -119,7 +127,7 @@ int main(void) {
         assert(g_dev_state==1 && g_base_black==1 && wait_calls==delays+1);
     }
 
-    g_dev_state=1; g_base_black=1; answer=VK_ERROR_UNKNOWN; wait_calls=0;
+    g_dev_state=1; g_base_black=1; answer=VK_ERROR_UNKNOWN; wait_calls=0; timeouts=0;
     assert(timed_wait(1, 1000)==VK_ERROR_UNKNOWN);
     assert(g_dev_state!=1 && g_dev_state!=-2); /* pending work is not DEVICE_LOST */
     struct vkp_image *pending=image();
@@ -218,7 +226,7 @@ class VkPendingCompletionTest(unittest.TestCase):
             self.assertEqual(ran.returncode,0,ran.stdout+ran.stderr)
 
     def test_unknown_completion_retains_gpu_resources(self):
-        self.compile_and_run(HARNESS, ['quarantine_pending_work', 'timed_wait', 'destroy_image_objects', 'moved_forget', 'vkp_image_destroy'])
+        self.compile_and_run(HARNESS, ['quarantine_pending_work', 'timed_wait_bounded', 'timed_wait', 'destroy_image_objects', 'moved_forget', 'vkp_image_destroy'])
 
     def test_failed_device_idle_does_not_destroy_swapchain(self):
         # LOGE's arguments must be evaluated as real production logging does.
