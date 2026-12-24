@@ -31,6 +31,7 @@ int main(int argc, char **argv) {
   int data = open("data", O_RDWR | O_CREAT, 0600);
   assert(write(data, "old", 3) == 3);
   send_pending(ends[1], &pending, data);
+  send_pending(ends[1], &pending, data);
   int other = open(path, O_WRONLY | O_NONBLOCK);
   assert(other >= 0);
   assert(write(other, "new", 3) == 3);

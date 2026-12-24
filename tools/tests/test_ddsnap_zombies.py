@@ -87,6 +87,39 @@ int main(int argc, char **argv) {
   }
   kill(running, SIGKILL);
   assert(waitpid(running, &status, 0) == running);
+
+  pid_t leader = fork();
+  if (!leader) {
+    usleep(200000);
+    setpgid(0, 0);
+    for (;;) pause();
+  }
+  procs[0].vpid = 5000;
+  pm_register(5000, leader);
+  struct snap_zombie group[] = {
+      {.vpid = 6001, .vpgid = 6002, .vsid = 1, .status = 3 << 8},
+      {.vpid = 6002, .vpgid = 6002, .vsid = 1, .status = 4 << 8},
+      {.vpid = 6003, .vpgid = 5000, .vsid = 1, .status = 5 << 8},
+      {.vpid = 6004, .vpgid = 7000, .vsid = 1, .status = 6 << 8},
+      {.vpid = 6005, .vpgid = 6005, .vsid = 1, .parent = 1, .status = 7 << 8},
+  };
+  nzombies = 5;
+  memcpy(zombies, group, sizeof(group));
+  restore_zombies(0);
+  pid_t first = restored_pid(6001), second = restored_pid(6002);
+  assert(getpgid(first) == second && getpgid(second) == second);
+  assert(waitpid(-second, &status, WNOHANG) > 0 && waitpid(-second, &status, WNOHANG) > 0);
+  assert(waitpid(-leader, &status, WNOHANG) == restored_pid(6003) && WEXITSTATUS(status) == 5);
+  assert(waitpid(-getpgrp(), &status, WNOHANG) == restored_pid(6004) && WEXITSTATUS(status) == 6);
+  kill(leader, SIGKILL);
+  assert(waitpid(leader, &status, 0) == leader && waitpid(-1, &status, WNOHANG) == -1);
+
+  struct pm_table ids = {0};
+  keep_fresh_clear(&ids, 4000);
+  assert(ids.fresh == 0);
+  keep_fresh_clear(&ids, PM_FRESH_BASE + 7);
+  keep_fresh_clear(&ids, PM_FRESH_BASE);
+  assert(ids.fresh > 7);
   return 0;
 }
 """

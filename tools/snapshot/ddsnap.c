@@ -33,6 +33,7 @@
 #include <stddef.h>
 #include <sys/file.h>
 #include <sys/inotify.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/personality.h>
 #include <sys/prctl.h>
@@ -3102,7 +3103,8 @@ static int open_named_pipe(const char *path, int ends[2]) {
 }
 
 static void send_pending(int fd, struct snap_obj *o, int data) {
-  if (!o->data_len) return;
+  int unread = 0;
+  if (!o->data_len || (o->kind == OBJ_PIPE && ioctl(fd, FIONREAD, &unread) == 0 && unread)) return;
   char *buf = malloc(o->data_len);
   read_all(data, buf, o->data_len, (off_t)o->data_off);
   if (o->kind == OBJ_PIPE) {
@@ -3687,6 +3689,10 @@ static void pm_register(int32_t virt, int32_t real) {
   }
 }
 
+static void keep_fresh_clear(struct pm_table *pm, int32_t vpid) {
+  if (vpid >= PM_FRESH_BASE && vpid - PM_FRESH_BASE + 65536 > pm->fresh) pm->fresh = vpid - PM_FRESH_BASE + 65536;
+}
+
 static int32_t restored_pid(int32_t vpid) {
   for (int waited = 0; waited < 20000; waited += 5) {
     int32_t n = __atomic_load_n(&pm_table->count, __ATOMIC_ACQUIRE);
@@ -3719,6 +3725,14 @@ static long reopen_pidfd(int32_t vpid) {
 
 static int pc_in_code(uint64_t pc);
 
+static int saved_id(int32_t vpid) {
+  for (int i = 0; i < set.nprocs; i++)
+    if (procs[i].vpid == vpid) return 1;
+  for (int i = 0; i < nzombies; i++)
+    if (zombies[i].vpid == vpid) return 1;
+  return 0;
+}
+
 static void retarget_waits(void) {
   for (int t = 0; t < nthreads; t++) {
     struct user_pt_regs *r = &threads[t].regs;
@@ -3726,10 +3740,7 @@ static void retarget_waits(void) {
     int at = pc_in_code(r->pc) ? waited_id(r, *(const uint32_t *)(uintptr_t)r->pc, &id) : -1;
     if (at < 0) continue;
     int32_t vpid = id > 0 ? id : -id;
-    int in_set = 0;
-    for (int i = 0; i < set.nprocs && !in_set; i++) in_set = procs[i].vpid == vpid;
-    for (int i = 0; i < nzombies && !in_set; i++) in_set = zombies[i].vpid == vpid;
-    int32_t real = in_set ? restored_pid(vpid) : -1;
+    int32_t real = saved_id(vpid) ? restored_pid(vpid) : -1;
     if (real > 0) r->regs[at] = (uint64_t)(int64_t)(id > 0 ? real : -real);
   }
 }
@@ -3951,10 +3962,7 @@ static void mark_own_memory(struct stack_room room) {
 
 static void restore_zombie(const struct snap_zombie *z) {
   long pid = syscall(SYS_clone, SIGCHLD, 0, 0, 0, 0);
-  if (pid < 0) {
-    say("ended process %d (%s) is not restored: %ld", z->vpid, z->comm, pid);
-    return;
-  }
+  if (pid < 0) die("ended process %d (%s) is not restored: %ld", z->vpid, z->comm, pid);
   if (pid == 0) {
     if (z->vsid == z->vpid) syscall(SYS_setsid);
     else if (z->vpgid == z->vpid) syscall(SYS_setpgid, 0, 0);
@@ -3974,6 +3982,22 @@ static void restore_zombie(const struct snap_zombie *z) {
   siginfo_t ended;
   while (syscall(SYS_waitid, P_PID, pid, &ended, WEXITED | WNOWAIT, 0) == -EINTR) {}
   pm_register(z->vpid, (int32_t)pid);
+}
+
+static void join_saved_group(const struct snap_zombie *z) {
+  int32_t pid = restored_pid(z->vpid), leader = saved_id(z->vpgid) ? restored_pid(z->vpgid) : -1;
+  if (leader < 0 || syscall(SYS_getpgid, pid) == leader) return;
+  for (int waited = 0; waited < 20000 && syscall(SYS_getpgid, leader) != leader; waited += 5)
+    nanosleep(&(struct timespec){0, 5000000}, NULL);
+  long moved = syscall(SYS_setpgid, pid, leader);
+  if (moved < 0) say("ended process %d (%s) is not in group %d: %ld", z->vpid, z->comm, z->vpgid, moved);
+}
+
+static void restore_zombies(int index) {
+  for (int z = 0; z < nzombies; z++)
+    if (zombies[z].parent == index) restore_zombie(&zombies[z]);
+  for (int z = 0; z < nzombies; z++)
+    if (zombies[z].parent == index && zombies[z].vpgid != zombies[z].vpid) join_saved_group(&zombies[z]);
 }
 
 static void restore_in_place(int index) {
@@ -4021,8 +4045,7 @@ static void restore_in_place(int index) {
   if (saved_start) pm_table->starts[index] = (struct pm_start){p->vpid, real_pid, saved_start, live_start()};
   if (p->vsid == p->vpid) syscall(SYS_setsid);
   else if (p->vpgid == p->vpid) syscall(SYS_setpgid, 0, 0);
-  for (int z = 0; z < nzombies; z++)
-    if (zombies[z].parent == index) restore_zombie(&zombies[z]);
+  restore_zombies(index);
 
   struct frame *frames = aligned_alloc(16, sizeof(struct frame) * (size_t)nthreads);
   char *stacks = aligned_alloc(16, (size_t)(nthreads + 1) * 16384);
@@ -4864,8 +4887,8 @@ static int cmd_restore(void) {
   struct pm_table *pm = calloc(1, sizeof(*pm));
   pm->magic = PM_MAGIC;
   // fresh ids handed out from here on stay clear of the ones the saved processes already have
-  for (int i = 0; i < set.nprocs; i++)
-    if (procs[i].vpid >= PM_FRESH_BASE && procs[i].vpid - PM_FRESH_BASE + 65536 > pm->fresh) pm->fresh = procs[i].vpid - PM_FRESH_BASE + 65536;
+  for (int i = 0; i < set.nprocs; i++) keep_fresh_clear(pm, procs[i].vpid);
+  for (int i = 0; i < nzombies; i++) keep_fresh_clear(pm, zombies[i].vpid);
   write_all(pmfd, pm, sizeof(*pm));
   free(pm);
   if (syscall(SYS_renameat, AT_FDCWD, pmnew, AT_FDCWD, pmpath) != 0) die("put %s in place", pmpath);

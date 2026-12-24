@@ -44,6 +44,7 @@ int main(int argc, char **argv) {
 RESTORED_WAIT = r"""
 #define _GNU_SOURCE
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/wait.h>
@@ -51,23 +52,29 @@ RESTORED_WAIT = r"""
 
 #define SHIFT 100000000
 
-static volatile int translating;
+static atomic_int translating, waiting, started;
+static int may_end[2];
 
-__attribute__((visibility("default"))) int dd_pid_translating(void) { return translating; }
+__attribute__((visibility("default"))) int dd_pid_translating(void) {
+  int now = translating;
+  if (waiting) started = 1;
+  return now;
+}
 __attribute__((visibility("default"))) int dd_pid_virtual(int real) { return real > 0 && real < SHIFT ? real + SHIFT : real; }
 __attribute__((visibility("default"))) int dd_pid_real(int virt) { return virt > SHIFT ? virt - SHIFT : virt; }
 
 static void *restored(void *arg) {
-  usleep(300000);
+  while (!started) usleep(1000);
   translating = 1;
-  return arg;
+  return write(may_end[1], "", 1) == 1 ? arg : NULL;
 }
 
 int main(int argc, char **argv) {
+  if (pipe(may_end) != 0) return 1;
   pid_t child = fork();
   if (child == 0) {
-    usleep(900000);
-    _exit(5);
+    char end;
+    _exit(read(may_end[0], &end, 1) == 1 ? 5 : 6);
   }
   pthread_t thread;
   pthread_create(&thread, NULL, restored, NULL);
@@ -75,6 +82,7 @@ int main(int argc, char **argv) {
   siginfo_t info;
   memset(&info, 0, sizeof(info));
   pid_t got;
+  waiting = 1;
   if (argc > 1 && !strcmp(argv[1], "waitid")) {
     got = waitid(P_ALL, 0, &info, WEXITED) == 0 ? info.si_pid : -1;
     status = info.si_status;
