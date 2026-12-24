@@ -517,6 +517,10 @@ class SessionService : Service() {
         PageCacheTrim.start(
             localRoot = File(filesDir, "linuxfs"),
             libraryRoot = { GameStorage.effective(applicationContext)?.let { File(it.path) } },
+            gameCores = {
+                val single = GameEnvironmentStore.read(applicationContext).run { games.values + shared }
+                CpuCores.gameCores(SessionPrefs.gameCpus(applicationContext), single.mapNotNull { it["DROIDDECK_GAME_CORES"] })
+            },
             alive = { SessionState.running && sessionGen == trimGen },
         )
         if (SessionState.stopRequested) {

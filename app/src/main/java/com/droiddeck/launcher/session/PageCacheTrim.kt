@@ -4,6 +4,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import com.droiddeck.launcher.core.CpuCores
 import com.droiddeck.launcher.core.KernelFile
 import com.droiddeck.launcher.core.ProcBytes
 import java.io.File
@@ -116,6 +117,9 @@ internal object PageCacheTrim {
 
         @Synchronized fun needsScan(root: File, now: Long) = current(root, now).let { it == null || stale(it.at, now) }
 
+        // The first list of the card is needed soon: until it is there, no trim can reach the card's files.
+        @Synchronized fun canWait(root: File, now: Long) = root != localRoot && current(root, now)?.files?.isNotEmpty() == true
+
         @Synchronized fun publish(scan: Scan, active: BooleanSupplier): Boolean {
             val root = scan.root
             if (root == localRoot || scan.coverage == Coverage.PARTIAL) {
@@ -162,6 +166,40 @@ internal object PageCacheTrim {
       }
     }
 
+    // Android's storage service does most of a card walk's work, at its own priority but on the walking thread's cores.
+    internal class WalkCores(
+      private val gameCores: () -> CpuCores.GameCores,
+      private val capacities: () -> Map<Int, Int> = { CpuCores.capacities() },
+      private val affinity: () -> ByteArray? = { ThreadSignals.getAffinity(0) },
+      private val bind: (ByteArray) -> Int = ThreadSignals::setAffinity,
+    ) {
+      fun <T> besideGames(walk: () -> T): T {
+        val mask = runCatching { mask() }.onFailure { Log.w(TAG, "no cores beside the games: $it") }.getOrNull()
+        if (mask == null) return walk()
+        val error = bind(mask)
+        if (error != 0) {
+          Log.w(TAG, "the walk cannot be bound: errno $error")
+          return walk()
+        }
+        try {
+          return walk()
+        } finally {
+          // Every core, not the old mask: Android can have moved the app to another cpuset, and the kernel keeps to that.
+          bind(ByteArray(mask.size) { -1 })
+        }
+      }
+
+      // As the kernel has it, so that a log shows whether a walk was bound.
+      fun current(): String =
+        runCatching { affinity()?.let { CpuCores.format(CpuCores.ofMask(it)) } }.getOrNull() ?: "unknown"
+
+      private fun mask(): ByteArray? {
+        val allowed = affinity() ?: return null
+        val cores = CpuCores.besideGames(CpuCores.ofMask(allowed), gameCores(), capacities())
+        return if (cores.isEmpty()) null else CpuCores.toMask(cores, allowed.size)
+      }
+    }
+
     // Nothing is listed again until a trim asks, because only a trim reads the lists.
     internal fun awaitTrim(refresh: BlockingQueue<Unit>, active: BooleanSupplier, idle: () -> Unit) {
       do {
@@ -169,7 +207,7 @@ internal object PageCacheTrim {
       } while (active.asBoolean && refresh.poll(1, TimeUnit.SECONDS) == null)
     }
 
-    fun start(localRoot: File, libraryRoot: () -> File?, alive: () -> Boolean) {
+    fun start(localRoot: File, libraryRoot: () -> File?, gameCores: () -> CpuCores.GameCores, alive: () -> Boolean) {
         fun roots() = listOfNotNull(localRoot, libraryRoot()).filter(File::isDirectory)
         // A new service instance can start while the previous instance is still scanning.
         val id = synchronized(library) {
@@ -179,6 +217,7 @@ internal object PageCacheTrim {
         val active = BooleanSupplier { generation.get() == id && alive() }
         val lists = Lists(localRoot, library)
         val refresh = LinkedBlockingQueue<Unit>(1)
+        val cores = WalkCores(gameCores)
         // Walking the guest tree takes 15 s and more on some devices, longer than a game's load takes to bring
         // on a low-memory kill, so the lists are made on their own thread from the start and a trim never waits.
         Thread({
@@ -193,7 +232,12 @@ internal object PageCacheTrim {
                             val card = root != localRoot
                             if (card && watch.unchanged(root, began)) continue
                             val collecting = untilCancelled { active.asBoolean }
-                            val found = scan(root, collecting, if (card) watch.reset() else null)
+                            val again = lists.canWait(root, began)
+                            val walk = {
+                                if (card) Log.i(TAG, "${if (again) "" else "first "}listing the card on cores ${cores.current()}")
+                                scan(root, collecting, if (card) watch.reset() else null)
+                            }
+                            val found = if (again) cores.besideGames(walk) else walk()
                             if (!lists.publish(found, collecting)) return@Thread
                             if (card) watch.finish(found)
                             if (card && found.coverage == Coverage.COMPLETE) {
