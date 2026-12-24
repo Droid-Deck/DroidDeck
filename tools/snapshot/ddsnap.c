@@ -3545,6 +3545,62 @@ static int ip_rebind(const struct snap_obj *o) {
   return -1;
 }
 
+// Shared memory whose file was removed while in use (Chromium's) comes back as such a file, not as a memfd:
+// Android's policy does not let an app open a memfd again, so no read-only descriptor of one can be made, and
+// Chromium's new processes exit when a descriptor promised read-only is writable.
+static int removed_shm_file(const char *path, int id) {
+  const char *name = strrchr(path, '/');
+  char fresh[PATH_LEN + 48];
+  if (path[0] != '/' || !strstr(path, "/shm/")) return -1;
+  snprintf(fresh, sizeof(fresh), "%.*s/.ddsnap-%d-%d", (int)(name - path), path, (int)getpid(), id);
+  // the next save reads it back with " (deleted)" behind it
+  if (strlen(fresh) + sizeof(" (deleted)") > PATH_LEN) return -1;
+  int fd = (int)syscall(SYS_openat, AT_FDCWD, fresh, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+  if (fd >= 0) syscall(SYS_unlinkat, AT_FDCWD, fresh, 0);
+  return fd;
+}
+
+static int write_at(int fd, const char *buf, size_t len, uint64_t off) {
+  while (len > 0) {
+    long n = syscall(SYS_pwrite64, fd, buf, len, (long)off);
+    if (n == -EINTR) continue;
+    if (n <= 0) return -1;
+    buf += n;
+    len -= (size_t)n;
+    off += (uint64_t)n;
+  }
+  return 0;
+}
+
+static int fill_memfile(int fd, int data, const struct snap_obj *o) {
+  if (syscall(SYS_ftruncate, fd, (long)o->size) != 0) return -1;
+  int failed = 0;
+  char *buf = malloc(CHUNK);
+  if (o->flags & MEMFILE_SPARSE) {
+    // pieces: the holes between them stay holes
+    for (uint64_t at = 0; !failed && at + 16 <= o->data_len;) {
+      uint64_t head[2];
+      read_all(data, head, sizeof(head), (off_t)(o->data_off + at));
+      at += sizeof(head);
+      for (uint64_t done = 0; !failed && done < head[1]; done += CHUNK) {
+        size_t step = head[1] - done > CHUNK ? CHUNK : head[1] - done;
+        read_all(data, buf, step, (off_t)(o->data_off + at + done));
+        failed = write_at(fd, buf, step, head[0] + done) != 0;
+      }
+      at += head[1];
+    }
+  } else {
+    for (uint64_t at = 0; !failed && at < o->data_len; at += CHUNK) {
+      size_t step = o->data_len - at > CHUNK ? CHUNK : o->data_len - at;
+      read_all(data, buf, step, (off_t)(o->data_off + at));
+      failed = write_at(fd, buf, step, at) != 0;
+    }
+  }
+  free(buf);
+  if (failed) return -1;
+  return syscall(SYS_ftruncate, fd, (long)o->size) == 0 ? 0 : -1;
+}
+
 // Both ends of a TCP connection inside the set, as a new loopback connection: sv[0] for o, sv[1] for its peer.
 static int tcp_pair(const struct snap_obj *o, int sv[2]) {
   struct sockaddr_storage a;
@@ -3699,35 +3755,20 @@ static void create_objects(void) {
         char *path = o->path, clean[PATH_LEN];
         snprintf(clean, sizeof(clean), "%s", path);
         char *del = strstr(clean, " (deleted)");
-        if (del) *del = 0;
+        if (del) {
+          *del = 0;
+          fd = removed_shm_file(clean, i);
+          if (fd >= 0 && fill_memfile(fd, data, o) == 0) break;
+          if (fd >= 0) {
+            // the storage is full, say: a memfd needs none
+            say("shared memory %d (%s): its file could not be written, a memfd takes its place", i, clean);
+            syscall(SYS_close, fd);
+          }
+          fd = -1;
+        }
         if (!o->deleted && clean[0] == '/') fd = (int)syscall(SYS_openat, AT_FDCWD, clean, O_RDWR | O_CREAT | O_TRUNC, 0600);
         if (fd < 0) fd = (int)syscall(SYS_memfd_create, memfile_name(data, o), MFD_ALLOW_SEALING);
-        if (fd >= 0) {
-          char *buf = malloc(CHUNK);
-          syscall(SYS_ftruncate, fd, (long)o->size);
-          if (o->flags & MEMFILE_SPARSE) {
-            // pieces: the holes between them stay holes
-            for (uint64_t at = 0; at + 16 <= o->data_len;) {
-              uint64_t head[2];
-              read_all(data, head, sizeof(head), (off_t)(o->data_off + at));
-              at += sizeof(head);
-              for (uint64_t done = 0; done < head[1]; done += CHUNK) {
-                size_t step = head[1] - done > CHUNK ? CHUNK : head[1] - done;
-                read_all(data, buf, step, (off_t)(o->data_off + at + done));
-                syscall(SYS_pwrite64, fd, buf, step, head[0] + done);
-              }
-              at += head[1];
-            }
-          } else {
-            for (uint64_t at = 0; at < o->data_len; at += CHUNK) {
-              size_t step = o->data_len - at > CHUNK ? CHUNK : o->data_len - at;
-              read_all(data, buf, step, (off_t)(o->data_off + at));
-              syscall(SYS_pwrite64, fd, buf, step, at);
-            }
-          }
-          free(buf);
-          syscall(SYS_ftruncate, fd, (long)o->size);
-        }
+        if (fd >= 0 && fill_memfile(fd, data, o) != 0) die("shared memory %d (%s) could not be written", i, o->path);
         break;
       }
       case OBJ_DEV: {
