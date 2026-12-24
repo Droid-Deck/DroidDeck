@@ -729,6 +729,7 @@ UBISOFT_LAUNCH = ".droiddeck-ubisoft.json"
 UBISOFT_SERVICE = Path("/usr/local/lib/droiddeck-ubisoft/droiddeck-upc.exe")
 UBISOFT_ASK_WAIT = 45.0
 UBISOFT_EXTRACT_WAIT = 300
+UBISOFT_SETUP_WAIT = 300.0
 # Ubisoft's own game-side runtime from the Connect installer, unmodified: the API and aux DLLs the
 # game's loader opens from InstallDir, the starter it re-executes into and its imports, and the overlay
 # DLLs uplay_r1.dll loads even with the overlay off (its startup fails without them).
@@ -912,11 +913,12 @@ def ubisoft_launch(folder, sidecar, product, compat_data, answer):
     }
 
 
-def ubisoft_setup_scripts(folder, sidecar, runs, compat_data, proton, language):
+def ubisoft_setup_scripts(folder, sidecar, runs, compat_data, proton, language, wait=UBISOFT_SETUP_WAIT):
     """Runs the batch files a manifest lists as install steps, once per install, from the game folder."""
     if not proton or not Path(proton).is_file():
         return []
     results = []
+    deadline = time.monotonic() + wait
     for number, item in enumerate(runs or []):
         if not isinstance(item, dict):
             continue
@@ -930,7 +932,8 @@ def ubisoft_setup_scripts(folder, sidecar, runs, compat_data, proton, language):
         args = touchup_args(str(item.get("arguments") or "").replace("$INSTALL_DIR", windows_path(str(folder)).rstrip("\\")), language, "")
         command = [proton, "run", "cmd.exe", "/d", "/c", str(script.relative_to(folder)).replace("/", "\\")] + args
         marker = setup_marker(Path(compat_data) / "pfx", "ubisoft-setup-%d" % number, sidecar)
-        results.append(run_setup_once(marker, setup_stamp(sidecar) + " " + language, command, folder, "setup", 300, True))
+        left = max(0.0, deadline - time.monotonic())
+        results.append(run_setup_once(marker, setup_stamp(sidecar) + " " + language, command, folder, "setup", left, True))
     return results
 
 

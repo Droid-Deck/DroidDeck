@@ -1401,6 +1401,28 @@ class Ubisoft(unittest.TestCase):
         self.assertEqual(('exit-1', 1), (result[0], len(ran)))
         self.assertEqual('done', self.setup_scripts()[0][0])
 
+    def test_the_setup_scripts_share_one_time_limit(self):
+        proton = self.root / 'proton'
+        proton.write_text('')
+        for name in ('one.bat', 'two.bat', 'three.bat'):
+            (self.folder / name).write_text('')
+        runs = [{'exe': name} for name in ('one.bat', 'two.bat', 'three.bat')]
+        clock, given = [100.0], []
+
+        def run(command, timeout, **_options):
+            given.append(timeout)
+            clock[0] += min(timeout, 200.0)
+            if timeout < 200.0:
+                raise subprocess.TimeoutExpired(command, timeout)
+            return subprocess.CompletedProcess(command, 0)
+
+        def launch():
+            with patch.object(store.subprocess, 'run', run), patch.object(store.time, 'monotonic', lambda: clock[0]):
+                return store.ubisoft_setup_scripts(self.folder, self.sidecar, runs, str(self.compat_data), str(proton), 'en-US')
+        self.assertEqual((['ok', 'timeout', 'timeout'], [300.0, 100.0, 0.0]), (launch(), given))
+        self.assertEqual(['done', 'ok', 'timeout'], launch())
+        self.assertEqual(['done', 'done', 'ok'], launch())
+
     def test_a_launch_runs_the_setup_scripts_after_the_registry_is_written(self):
         self.runtime()
         script = self.folder / 'setup.bat'
