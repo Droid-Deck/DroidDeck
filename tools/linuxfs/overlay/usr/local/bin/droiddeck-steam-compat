@@ -1743,9 +1743,10 @@ class Helper:
             if os.access(reaper, os.X_OK):
                 command = [reaper, "SteamLaunch", "AppId=769", "--"] + command
                 break
+        env = {name: value for name, value in os.environ.items() if name != "DD_HANDOFF"}
         try:
             proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                    stderr=subprocess.DEVNULL, start_new_session=True)
+                                    stderr=subprocess.DEVNULL, start_new_session=True, env=env)
             proc.stdin.write(json.dumps(options).encode("utf-8"))
             proc.stdin.close()
         except OSError as e:
