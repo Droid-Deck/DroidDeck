@@ -1,6 +1,6 @@
 // Runs ddspill's own code for test_ddspill.py. Built as steamwebhelper, with libddsession.so (memspill.c) preloaded.
 //   find, guards, table        the search for swapped memory, and the table
-//   storage, no-room, status, busy, busy-ends, inside, move, again, closed, budget, end, x86, rseq, signal, branch
+//   storage, no-room, status, busy, busy-ends, inside, move, again, closed, budget, end, changes, library, aio, unwritten, x86, rseq, signal, branch
 //                              all of main() on this process itself: ptrace() is played here, the rest is real
 //   signals, thread-signal, killed
 //                              stop() and go() on a real process
@@ -16,6 +16,7 @@ static char end_file[4096];
 #include <pthread.h>
 #include <stdarg.h>
 #include <sys/prctl.h>
+#include <sys/syscall.h>
 #include <sys/vfs.h>
 
 #define CHECK(what) \
@@ -133,8 +134,10 @@ int __wrap_fallocate(int fd, int mode, off_t at, off_t len) {
 }
 
 static int fails_at, syncs;
+static uint8_t *changes;  // a page the process writes to after it was copied
 int __real_sync_file_range(int fd, off_t at, off_t len, unsigned flags);
 int __wrap_sync_file_range(int fd, off_t at, off_t len, unsigned flags) {
+  if (changes && syncs == 0) memset(changes, 0xee, PAGE);
   if (++syncs != fails_at) return __real_sync_file_range(fd, at, len, flags);
   errno = EIO;
   return -1;
@@ -205,6 +208,18 @@ static int run(void) {
   sigemptyset(&none);
   sigprocmask(SIG_SETMASK, &none, NULL);
   return ret;
+}
+
+// Pages from..to as the data of a library which the loader wrote to.
+static void as_library(const char *name, size_t from, size_t to) {
+  char path[4096];
+  snprintf(path, sizeof path, "%s/%s", directory, name);
+  int fd = open(path, O_CREAT | O_RDWR, 0600);
+  CHECK(fd >= 0 && !ftruncate(fd, (off_t)((to - from) * PAGE)));
+  CHECK(mmap(region + from * PAGE, (to - from) * PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_FIXED, fd, 0) != MAP_FAILED);
+  for (size_t i = from; i < to; i++) memset(region + i * PAGE, value(i), PAGE);
+  CHECK(!mprotect(region + from * PAGE, (to - from) * PAGE, PROT_READ));
+  close(fd), unlink(path);
 }
 
 static void untouched(void) {
@@ -295,12 +310,34 @@ static int on_itself(const char *mode) {
     for (size_t i = 0; i < sizeof in; i++) kept += in[i] & 1;
     CHECK(kept == 0);
     all_moved();
+  } else if (!strcmp(mode, "changes")) {
+    changes = region + 300 * PAGE;
+    CHECK(run() == 0 && moved_pages(300, 301) == 0 && holds(300, 0xee));
+    CHECK(moved_pages(4, 20) == 16 && moved_pages(200, 1400) >= 1200 - 256);
+    for (size_t i = 0; i < PAGES; i++) CHECK(i == 300 || holds(i, value(i)));
+  } else if (!strcmp(mode, "library")) {
+    as_library("libcef.so", 2000, 2100);
+    as_library("libz.so.1", 2200, 2300);
+    as_library("libddsession.so", 2400, 2500);
+    as_library("resources.pak", 2600, 2700);
+    swap(1, 2000, 2700);
+    CHECK(run() == 0);
+    CHECK(moved_pages(2000, 2100) == 100 && moved_pages(2200, 2300) == 100);
+    CHECK(moved_pages(2400, 2500) == 0 && moved_pages(2600, 2700) == 0);
+    for (size_t i = 0; i < PAGES; i++) CHECK(holds(i, value(i)));
+  } else if (!strcmp(mode, "aio")) {
+    unsigned long context = 0;
+    if (syscall(SYS_io_setup, 8, &context)) return 77;
+    CHECK(run() == 4);
+    untouched();
+    CHECK(!syscall(SYS_io_destroy, context) && run() == 0);
+    all_moved();
   } else if (!strcmp(mode, "unwritten")) {
     swap(1, 2000, 3000);
     fails_at = 2;
     CHECK(run() == 1 && syncs == 2);
     size_t moved = moved_pages(0, PAGES);
-    CHECK(moved >= 1024 && moved < 2216);
+    CHECK(moved >= 768 && moved <= 1024);
     for (size_t i = 0; i < PAGES; i++) CHECK(holds(i, value(i)));
   } else if (!strcmp(mode, "end")) {
     swap(1, 2000, 3000);
@@ -369,12 +406,12 @@ static int find(void) {
   entry(20, 3, SWAP);          // too short
   entry(30, 4, SWAP);
   entry(4100, 40, SWAP);       // the page map is read in parts, from 16 and from 4112
-  entry(5000, 1500, SWAP);     // more than one piece
+  entry(5000, 400, SWAP);      // more than one run holds
   entry(9050, 20, SWAP);       // memory with rules of its own
   entry(9190, 20, SWAP);       // two mappings
   entry(9250, 10, 0);          // never touched
   find_runs();
-  const struct run want[] = {{30, 4}, {4100, 12}, {4112, 28}, {5000, 1024}, {6024, 476}, {9190, 10}, {9200, 10}};
+  const struct run want[] = {{30, 4}, {4100, 12}, {4112, 28}, {5000, 256}, {5256, 144}, {9190, 10}, {9200, 10}};
   CHECK(nruns == sizeof want / sizeof *want);
   for (size_t i = 0; i < nruns; i++) CHECK(runs[i].addr == want[i].addr * PAGE && runs[i].len == want[i].len * PAGE);
   return 0;

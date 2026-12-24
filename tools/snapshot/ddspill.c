@@ -1,4 +1,4 @@
-// ddspill <pid> <directory> [max MB]: moves memory of a Steam web helper that sits in swap to a file without a name, and
+// ddspill <pid> <directory> [max MB]: moves memory of a process that sits in swap to a file without a name, and
 //   maps the file in its place. The process stops for one small piece at a time.
 // ddspill state <pid>: how much of the moved memory the process has given back.
 // Exit status: 0 done, 1 failed, 2 usage, 3 not enough storage, 4 not a process this works on, 5 try again later.
@@ -43,8 +43,9 @@
 
 #define PAGE 4096ULL
 #define PIECE (4ULL << 20)
-#define LONGEST_STOP 25  // ms, after which a stop begins no other run
+#define LONGEST_STOP 10  // ms, after which a stop begins no other run
 #define SHORTEST_RUN (4 * PAGE)
+#define LONGEST_RUN (1ULL << 20)
 #define KEEP_FREE (1ULL << 30)
 #define SWAPPED(e) (((e) >> 62 & 1) && !((e) >> 58 & 1))  // bit 58: a guard page, which cannot be read
 
@@ -56,12 +57,13 @@ static pid_t target;
 static int mem = -1, pagemap = -1;
 static int tids[4096], sigs[4096], ntids, held[64][2], nheld, masked;
 static uint64_t old_mask;
+static double stopped_at;
 static uint64_t svc_at;
 static struct run *runs;
 static size_t nruns, room;
 static struct vma *vmas;
 static size_t nvmas, vroom;
-static char buf[1 << 20];
+static char copy[PIECE], buf[1 << 18];
 static uint64_t state_at, arm_at, table_at, table_len, old_table, old_table_len;
 static struct dd_spill_table *table;
 
@@ -124,28 +126,32 @@ static int stop(void) {
   char p[64];
   snprintf(p, sizeof p, "/proc/%d/task", target);
   ntids = 0;
-  for (int added = 1; added;) {
-    added = 0;
+  stopped_at = 0;
+  for (int held_before = -1, bad = 0; held_before != ntids;) {
+    held_before = ntids;
     DIR *d = opendir(p);
     if (!d) return -1;
-    for (struct dirent *e; (e = readdir(d));) {
-      int t = atoi(e->d_name), have = t == 0, st;
+    // Attaching lets a thread run on. Stopped together, they are held for the time of one, not of all in turn.
+    for (struct dirent *e; !bad && (e = readdir(d));) {
+      int t = atoi(e->d_name), have = t == 0;
       for (int i = 0; i < ntids && !have; i++) have = tids[i] == t;
       if (have) continue;
-      if (ntids == (int)(sizeof tids / sizeof *tids) || ptrace(PTRACE_SEIZE, t, 0, 0)) {
-        if (errno == ESRCH) continue;
-        closedir(d);
-        return -1;
-      }
-      ptrace(PTRACE_INTERRUPT, t, 0, 0);
-      if (!stopped(t, &st)) continue;
-      sigs[ntids] = st >> 16 ? 0 : WSTOPSIG(st);
-      tids[ntids++] = t;
-      added = 1;
+      if (ntids == (int)(sizeof tids / sizeof *tids) || ptrace(PTRACE_SEIZE, t, 0, 0)) bad = errno != ESRCH;
+      else tids[ntids++] = t;
     }
     closedir(d);
+    if (!stopped_at) stopped_at = ms();
+    int kept = held_before;
+    for (int i = held_before; i < ntids; i++) ptrace(PTRACE_INTERRUPT, tids[i], 0, 0);
+    for (int i = held_before, st; i < ntids; i++) {
+      if (!stopped(tids[i], &st)) continue;
+      sigs[kept] = st >> 16 ? 0 : WSTOPSIG(st);
+      tids[kept++] = tids[i];
+    }
+    ntids = kept;
+    if (bad) return -1;
   }
-  return tids[0] == target ? 0 : -1;
+  return ntids && tids[0] == target ? 0 : -1;
 }
 
 static void go(void) {
@@ -345,6 +351,12 @@ static int mark(const struct run *r) {
   return 0;
 }
 
+// Data of a library that the loader has written to: each process has its own copy. Not the library this tool works with.
+static int library(const char *name) {
+  const char *so = strstr(name, ".so");
+  return name[0] == '/' && so && (!so[3] || so[3] == '.') && !strstr(name, "/libddsession.so");
+}
+
 // Private memory without a file behind it, as mapped now, and all that is mapped to a file of this tool: a discard has to
 // find that also when it could not be read at this moment.
 static int read_maps(int flags) {
@@ -371,7 +383,7 @@ static int read_maps(int flags) {
         if (pread64(mem, &i, 4, (off64_t)q) == 4 && i == 0xd4000001) svc_at = q;
       }
     int moved = strstr(name, "/" DD_SPILL_NAME) != NULL, usable = perm[0] == 'r' && perm[2] != 'x' && perm[3] == 'p';
-    if (!moved && (!usable || (name[0] && strcmp(name, "[heap]") && strncmp(name, "[anon:", 6)))) continue;
+    if (!moved && (!usable || (name[0] && strcmp(name, "[heap]") && strncmp(name, "[anon:", 6) && !library(name)))) continue;
     ours = 1;
     if (nvmas == vroom) vmas = realloc(vmas, (vroom = vroom ? vroom * 2 : 4096) * sizeof *vmas);
     vmas[nvmas++] = (struct vma){a, b, usable ? PROT_READ | (perm[1] == 'w' ? PROT_WRITE : 0) : -1,
@@ -391,7 +403,7 @@ static void find_runs(void) {
       ssize_t got = pread64(pagemap, e, n * 8, (off64_t)(pg * 8)) / 8;
       if (got <= 0) break;
       for (ssize_t i = 0; i <= got; i++) {
-        int in = i < got && SWAPPED(e[i]) && (!start || (pg + (uint64_t)i) * PAGE - start < PIECE);
+        int in = i < got && SWAPPED(e[i]) && (!start || (pg + (uint64_t)i) * PAGE - start < LONGEST_RUN);
         uint64_t at = (pg + (uint64_t)i) * PAGE;
         if (in && !start) start = at;
         if (!in && start) {
@@ -423,6 +435,53 @@ static int still_swapped(const struct run *r) {
   if (pread64(pagemap, e, n * 8, (off64_t)(r->addr / PAGE * 8)) != (ssize_t)(n * 8)) return 0;
   for (size_t i = 0; i < n; i++)
     if (!SWAPPED(e[i])) return 0;
+  return 1;
+}
+
+// Whether the kernel may write to memory of the process while all its threads are stopped.
+static int async_io(void) {
+  char p[64], name[512];
+  snprintf(p, sizeof p, "/proc/%d/fd", target);
+  DIR *d = opendir(p);
+  int found = 0;
+  for (struct dirent *e; d && !found && (e = readdir(d));) {
+    ssize_t n = readlinkat(dirfd(d), e->d_name, name, sizeof name - 1);
+    if (n > 0) name[n] = 0, found = !strcmp(name, "anon_inode:[io_uring]");
+  }
+  if (d) closedir(d);
+  snprintf(p, sizeof p, "/proc/%d/maps", target);
+  FILE *f = fopen(p, "r");
+  while (f && !found && fgets(name, sizeof name, f)) found = strstr(name, "/[aio]") != NULL;
+  if (f) fclose(f);
+  return found;
+}
+
+struct part { struct run r; uint64_t at; };
+
+// Copies the next runs that are still in swap to the file while the process runs. Reading brings them back from swap.
+static size_t take(struct part *parts, size_t *next, size_t *gone, int out, uint64_t off) {
+  size_t n = 0;
+  uint64_t have = 0;
+  for (; *next < nruns && have + runs[*next].len <= PIECE; ++*next) {
+    struct run r = runs[*next];
+    if (!still_swapped(&r) || pread64(mem, copy + have, r.len, (off64_t)r.addr) != (ssize_t)r.len) { ++*gone; continue; }
+    parts[n++] = (struct part){r, have};
+    have += r.len;
+  }
+  if (!have) return 0;
+  // On storage before anything depends on it, and out of the page cache, where it would push out files that are in use.
+  if (pwrite64(out, copy, have, (off64_t)off) != (ssize_t)have ||
+      sync_file_range(out, (off_t)off, (off_t)have, SYNC_FILE_RANGE_WAIT_BEFORE | SYNC_FILE_RANGE_WRITE | SYNC_FILE_RANGE_WAIT_AFTER)) return SIZE_MAX;
+  posix_fadvise(out, (off_t)off, (off_t)have, POSIX_FADV_DONTNEED);
+  return n;
+}
+
+// With every thread stopped: whether the run still reads as it was copied.
+static int same(const struct part *p) {
+  for (uint64_t k = 0; k < p->r.len; k += sizeof buf) {
+    size_t n = p->r.len - k < sizeof buf ? (size_t)(p->r.len - k) : sizeof buf;
+    if (peek(p->r.addr + k, buf, n) || memcmp(buf, copy + p->at + k, n)) return 0;
+  }
   return 1;
 }
 
@@ -484,6 +543,7 @@ int main(int argc, char **argv) {
   old_table = s.table;
   if (old_table && !peek(old_table, &count, 8) && count && !peek(old_table + 8 + (count - 1) * sizeof last, &last, sizeof last))
     old_table_len = (8 + count * sizeof last + (last.first + (last.end - last.start) / PAGE + 63) / 64 * 8 + PAGE - 1) & ~(PAGE - 1);
+  if (async_io()) { puts("the kernel writes to its memory on its own"); return 4; }
   if (read_maps(1)) return 1;
   find_runs();
 
@@ -503,13 +563,19 @@ int main(int argc, char **argv) {
   // With its room set aside the file cannot fail for want of storage once the process depends on it.
   if (fallocate(out, 0, 0, (off_t)total)) { puts("not enough storage"); return 3; }
 
+  static struct part parts[PIECE / SHORTEST_RUN];
   double longest = 0, together = 0;
-  size_t stops = 0, gone = 0, i = 0;
-  uint64_t moved = 0;
+  size_t stops = 0, gone = 0, i = 0, n = 0, k = 0;
+  uint64_t moved = 0, base = 0;
   int bad = 0, waits = 0, unwritten = 0;
-  while (i < nruns && !bad && !asked_to_end()) {
-    double t = ms();
-    uint64_t from = off;
+  while (!bad && !asked_to_end()) {
+    if (k == n) {
+      base = off, k = 0;
+      n = take(parts, &i, &gone, out, base);
+      if (n == SIZE_MAX) { bad = unwritten = 1; break; }
+      if (!n) break;
+      off = base + parts[n - 1].at + parts[n - 1].r.len;
+    }
     if (stop()) { go(); bad = 1; break; }
     why = ready(&s);
     if (why == 5 && ++waits < 100) { go(); usleep(20000); continue; }
@@ -528,39 +594,27 @@ int main(int argc, char **argv) {
     long fd = open_there(out);
     if (fd < 0) { printf("open in the process: %ld\n", fd); go(); bad = 1; break; }
     uint64_t rseq = rseq_page();
-    for (uint64_t piece = 0; i < nruns && piece < PIECE && !bad && (!piece || (piece + runs[i].len <= PIECE && ms() - t < LONGEST_STOP)); i++) {
-      struct run *r = &runs[i];
-      if (rseq >= r->addr && rseq < r->addr + r->len) continue;
-      int prot = prot_of(r);
-      if (prot < 0 || !still_swapped(r)) { gone++; continue; }
-      uint64_t k = 0;
-      while (k < r->len) {
-        ssize_t g = pread64(mem, buf, r->len - k < sizeof buf ? r->len - k : sizeof buf, (off64_t)(r->addr + k));
-        if (g <= 0 || pwrite64(out, buf, (size_t)g, (off64_t)(off + k)) != g) break;
-        k += (uint64_t)g;
-      }
-      if (k < r->len || mark(r)) { bad = 1; break; }
-      long at = call(SYS_mmap, r->addr, r->len, (uint64_t)prot, MAP_PRIVATE | MAP_FIXED | MAP_NORESERVE, (uint64_t)fd, off);
-      if (at != (long)r->addr) { printf("mmap: %ld\n", at); bad = 1; break; }
-      off += r->len, moved += r->len, piece += r->len;
+    for (int first = 1; k < n && !bad && (first || ms() - stopped_at < LONGEST_STOP); k++, first = 0) {
+      struct part *p = &parts[k];
+      if (rseq >= p->r.addr && rseq < p->r.addr + p->r.len) continue;
+      int prot = prot_of(&p->r);
+      if (prot < 0 || !same(p)) { gone++; continue; }
+      if (mark(&p->r)) { bad = 1; break; }
+      long at = call(SYS_mmap, p->r.addr, p->r.len, (uint64_t)prot, MAP_PRIVATE | MAP_FIXED | MAP_NORESERVE, (uint64_t)fd, base + p->at);
+      if (at != (long)p->r.addr) { printf("mmap: %ld\n", at); bad = 1; break; }
+      moved += p->r.len;
     }
     if (call(SYS_close, (uint64_t)fd, 0, 0, 0, 0, 0)) bad = 1;
     go();
-    t = ms() - t;
+    double t = ms() - stopped_at;
     together += t, stops++;
     if (t > longest) longest = t;
-    // Left in the page cache, the copy would push out files that are in use.
-    if (off > from) {
-      // What did not reach storage is only in the page cache now, so it stays there and nothing more is moved.
-      if (sync_file_range(out, (off_t)from, (off_t)(off - from), SYNC_FILE_RANGE_WAIT_BEFORE | SYNC_FILE_RANGE_WRITE | SYNC_FILE_RANGE_WAIT_AFTER)) bad = unwritten = 1;
-      else posix_fadvise(out, (off_t)from, (off_t)(off - from), POSIX_FADV_DONTNEED);
-    }
     usleep(50000);
   }
   if (off < total && ftruncate(out, (off_t)off)) perror("ddspill");
   if (fdatasync(out)) bad = unwritten = 1;
   printf("moved %llu MB in %zu stops, longest %.0f ms, together %.0f ms; %zu runs, %zu used again meanwhile%s%s\n",
-         (unsigned long long)moved >> 20, stops, longest, together, nruns, gone, i < nruns ? "; stopped early" : "",
+         (unsigned long long)moved >> 20, stops, longest, together, nruns, gone, i < nruns || k < n ? "; stopped early" : "",
          unwritten ? "; storage did not take all of it" : "");
   return bad;
 }

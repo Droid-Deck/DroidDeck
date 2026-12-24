@@ -69,6 +69,18 @@ class DdspillTest(unittest.TestCase):
             self.skipTest("the temporary directory is in memory")
         self.assertEqual(0, code, text)
 
+    def test_what_changes_after_it_was_copied_stays(self):
+        self.assertIn("1 used again meanwhile", self.check("changes"))
+
+    def test_data_the_loader_wrote_to_is_moved_too(self):
+        self.check("library")
+
+    def test_a_process_the_kernel_writes_to_on_its_own_is_left_alone(self):
+        code, text = self.run_mode("aio")
+        if code == 77:
+            self.skipTest("no asynchronous I/O here")
+        self.assertEqual(0, code, text)
+
     def test_the_move_ends_when_storage_does_not_take_the_copy(self):
         self.assertIn("storage did not take all of it", self.check("unwritten"))
 
