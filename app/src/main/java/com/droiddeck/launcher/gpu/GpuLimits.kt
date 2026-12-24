@@ -24,8 +24,32 @@ object GpuLimits {
         sources.firstNotNullOfOrNull { path -> read(path).takeIf { it.isNotEmpty() }?.let { Found(path, it) } }
 
     fun read(path: String): List<Long> = runCatching {
-        Regex("\\d+").findAll(File(path).readText()).map { mhz(it.value.toLong()) }.filter { it > 0 }.distinct().sorted().toList()
+        parseMHzSteps(File(path).readText())
     }.getOrDefault(emptyList())
+
+    internal fun parseMHzSteps(text: String): List<Long> {
+        val len = text.length
+        var i = 0
+        var seen: ArrayList<Long>? = null
+        while (i < len) {
+            while (i < len && text[i] !in '0'..'9') i++
+            if (i >= len) break
+            var value = 0L
+            while (i < len && text[i] in '0'..'9') {
+                val digit = (text[i++] - '0').toLong()
+                if (value > (Long.MAX_VALUE - digit) / 10L) return emptyList()
+                value = value * 10L + digit
+            }
+            val step = mhz(value)
+            if (step > 0L) {
+                val list = seen ?: ArrayList<Long>(16).also { seen = it }
+                if (step !in list) list.add(step)
+            }
+        }
+        val out = seen ?: return emptyList()
+        out.sort()
+        return out
+    }
 
     fun mhz(raw: Long): Long = when {
         raw > 10_000_000 -> raw / 1_000_000

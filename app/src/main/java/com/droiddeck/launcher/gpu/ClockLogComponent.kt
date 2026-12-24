@@ -46,13 +46,25 @@ class ClockLogComponent(
         val maxSources = GpuLimits.maxSources()
         val minSources = GpuLimits.minSources()
         val steps = GpuLimits.first(stepSources)
-        var ceiling = ceilingSource(maxSources)
         val power = app().getSystemService(Context.POWER_SERVICE) as? PowerManager
         val time = SimpleDateFormat("HH:mm:ss", Locale.US)
+        val stamp = Date()
+        val line = StringBuilder(160)
         val nodes = KernelFiles()
         val policyNodes = policies.map { PolicyNodes(it) }
         var samples = 0
         try {
+            val zeroCeilings = ArrayList<String>()
+            fun probeCeilings(sources: List<String>, refreshZeros: Boolean): String? {
+                if (refreshZeros) zeroCeilings.clear()
+                for (path in sources) {
+                    val value = nodes.firstNumber(path) ?: continue
+                    if (value > 0L) return path
+                    if (refreshZeros && value == 0L) zeroCeilings.add(path)
+                }
+                return null
+            }
+            var ceiling = probeCeilings(maxSources, refreshZeros = true)
             FileWriter(logFile, true).use { w ->
                 w.write("== clocks: ${Build.MANUFACTURER} ${Build.MODEL} (${Build.HARDWARE}), every ${PERIOD_MS / 1000}s\n")
                 w.write("cpu policies: ${policies.joinToString { p -> p.name + " " + (File(p, "related_cpus").readTextOrNull()?.trim() ?: "?") }}\n")
@@ -64,7 +76,9 @@ class ClockLogComponent(
                 w.flush()
                 while (running && logFile.length() < MAX_BYTES) {
                     if (!paused()) {
-                        val line = StringBuilder(time.format(Date()))
+                        stamp.time = System.currentTimeMillis()
+                        line.setLength(0)
+                        line.append(time.format(stamp))
                         for (p in policyNodes) {
                             val cur = nodes.firstNumber(p.current)
                             val max = nodes.firstNumber(p.limit)
@@ -73,7 +87,13 @@ class ClockLogComponent(
                             line.append(' ').append(p.label).append(' ').append(mhz(cur)).append('/').append(mhz(max))
                             if (hw != null && max != null && max < hw) line.append("(of ${mhz(hw)})")
                         }
-                        if (ceiling == null) ceiling = ceilingSource(maxSources)?.also { w.write("gpu ceiling from: $it\n") }
+                        if (ceiling == null) {
+                            val fullProbe = samples > 0 && samples % HARDWARE_LIMIT_EVERY == 0
+                            if (fullProbe || zeroCeilings.isNotEmpty()) {
+                                ceiling = probeCeilings(if (fullProbe) maxSources else zeroCeilings, fullProbe)
+                                    ?.also { w.write("gpu ceiling from: $it\n") }
+                            }
+                        }
                         line.append(gpuField(gpu, ceiling, steps?.mhz?.last(), nodes::firstNumber))
                         if (power != null && Build.VERSION.SDK_INT >= 29) {
                             line.append(" | thermal ${power.currentThermalStatus}")
@@ -106,7 +126,7 @@ class ClockLogComponent(
     }
 
     private fun batteryTenths(): Int? =
-        app().registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        app().registerReceiver(null, BATTERY_CHANGED_FILTER)
             ?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)?.takeIf { it != Int.MIN_VALUE }
 
     companion object {
@@ -115,6 +135,7 @@ class ClockLogComponent(
         // Some Qualcomm kernels walk the caller's memory map to answer cpuinfo_max_freq.
         private const val HARDWARE_LIMIT_EVERY = 30
         private const val MAX_BYTES = 4L shl 20
+        private val BATTERY_CHANGED_FILTER = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
 
         private fun gpuSources(): List<String> {
             val list = mutableListOf(
@@ -161,13 +182,28 @@ class ClockLogComponent(
         private fun File.readTextOrNull(): String? = runCatching { readText() }.getOrNull()
 
         private fun firstNumber(path: String): Long? =
-            runCatching { Regex("\\d+").find(File(path).readText())?.value?.toLong() }.getOrNull()
+            runCatching { parseFirstUnsignedLong(File(path).readText()) }.getOrNull()
+
+        internal fun parseFirstUnsignedLong(text: String): Long? {
+            val len = text.length
+            var i = 0
+            while (i < len && text[i] !in '0'..'9') i++
+            if (i >= len) return null
+            var value = 0L
+            while (i < len && text[i] in '0'..'9') {
+                val digit = (text[i++] - '0').toLong()
+                if (value > (Long.MAX_VALUE - digit) / 10L) return null
+                value = value * 10L + digit
+            }
+            return value
+        }
 
         internal fun limit(path: String): Long? = firstNumber(path)?.takeIf { it > 0 }
 
         internal fun firstStep(path: String): Long? = GpuLimits.read(path).firstOrNull()
 
-        internal fun ceilingSource(sources: List<String>): String? = sources.firstOrNull { limit(it) != null }
+        internal fun ceilingSource(sources: List<String>, read: (String) -> Long? = ::firstNumber): String? =
+            sources.firstOrNull { read(it)?.let { value -> value > 0L } == true }
 
         private fun mhz(raw: Long?): String = raw?.let { GpuLimits.mhz(it).toString() } ?: "?"
     }

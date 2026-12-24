@@ -125,4 +125,18 @@ class ClockLogComponentTest {
         assertEquals(" | gpu 443/443 MHz", first)
         assertEquals(" | gpu 285/285(of 443) MHz", second)
     }
+
+    @Test fun parseFirstUnsignedLongAndGpuLimitStepsMatchEdgeCases() {
+        assertNull(ClockLogComponent.parseFirstUnsignedLong(""))
+        assertNull(ClockLogComponent.parseFirstUnsignedLong("   abc  \n"))
+        assertEquals(0L, ClockLogComponent.parseFirstUnsignedLong("0\n"))
+        assertEquals(586_000_000L, ClockLogComponent.parseFirstUnsignedLong("freq: 586000000 Hz\n"))
+        assertEquals(Long.MAX_VALUE, ClockLogComponent.parseFirstUnsignedLong(Long.MAX_VALUE.toString()))
+        assertNull(ClockLogComponent.parseFirstUnsignedLong("9223372036854775808"))
+
+        assertEquals(emptyList<Long>(), GpuLimits.parseMHzSteps(""))
+        assertEquals(emptyList<Long>(), GpuLimits.parseMHzSteps("0 0"))
+        assertEquals(listOf(160L, 285L, 443L), GpuLimits.parseMHzSteps("443000000 160000000 285000 160 0\n"))
+        assertEquals(emptyList<Long>(), GpuLimits.parseMHzSteps("443000000 9223372036854775808"))
+    }
 }
