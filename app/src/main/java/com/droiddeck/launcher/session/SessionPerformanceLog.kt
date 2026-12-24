@@ -128,8 +128,10 @@ object SessionPerformanceLog {
     internal fun hasRecorderProvenance(file: File): Boolean = recorderMarker(file).isFile
 
     private fun discardOptedOut(file: File) {
-        if (file.delete() || !file.exists()) optOutMarker(file).delete()
-        else runCatching { optOutMarker(file).writeText("") }
+        if (file.delete() || !file.exists()) {
+            optOutMarker(file).delete()
+            recorderMarker(file).delete()
+        } else runCatching { optOutMarker(file).writeText("") }
             .onFailure { Log.w(TAG, "could not mark opted-out benchmark ineligible", it) }
     }
 
@@ -319,6 +321,7 @@ object SessionPerformanceLog {
                 if (active.delete()) {
                     if (active.extension == "csv") deletedCsvs++
                     optOutMarker(active).delete()
+                    recorderMarker(active).delete()
                 } else {
                     discardOptedOut(active)
                 }
@@ -364,6 +367,7 @@ object SessionPerformanceLog {
             if (file.delete()) {
                 if (file.extension == "csv") deletedCsvs++
                 optOutMarker(file).delete()
+                recorderMarker(file).delete()
             } else {
                 discardOptedOut(file)
             }
