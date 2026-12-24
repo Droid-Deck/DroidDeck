@@ -1022,7 +1022,11 @@ object SessionArtifacts {
                     return@filter false
                 }
                 if (!SessionPerformanceLog.markIneligibleForSharing(csv)) {
-                    if (clearOrdinaryLogsPreservingBenchmark(folder, csv)) partiallyCleared++
+                    SessionPerformanceLog.markRetirementPending(csv)
+                    // Cancel and wait for any collector before unlinking ordinary files.
+                    deleteFolders(listOf(folder)) {
+                        if (clearOrdinaryLogsPreservingBenchmark(folder, csv)) partiallyCleared++
+                    }
                     return@filter false
                 }
                 // Retire the CSV before recursive folder deletion can remove its opt-out marker.

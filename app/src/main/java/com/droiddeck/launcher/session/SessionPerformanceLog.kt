@@ -211,7 +211,16 @@ object SessionPerformanceLog {
             .onFailure { Log.w(TAG, "could not mark opted-out benchmark ineligible", it) }
     }
 
-    internal fun isEligibleForSharing(file: File): Boolean = !optOutMarker(file).exists()
+    private val retirementPending = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    internal fun markRetirementPending(file: File) {
+        retirementPending.add(canonicalPath(file) ?: file.absoluteFile.toPath().normalize().toString())
+    }
+
+    internal fun isEligibleForSharing(file: File): Boolean {
+        val path = canonicalPath(file) ?: file.absoluteFile.toPath().normalize().toString()
+        return path !in retirementPending && !optOutMarker(file).exists()
+    }
 
     fun start(context: Context, directory: File) {
         synchronized(lock) {
