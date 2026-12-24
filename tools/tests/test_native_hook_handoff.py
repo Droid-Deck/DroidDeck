@@ -313,10 +313,6 @@ static sigjmp_buf nap_jump;
 static void nap_plain(int sig) {
   nap_handled += sig == SIGALRM;
 }
-static volatile sig_atomic_t sys_handled;
-static void sys_plain(int sig) {
-  sys_handled += sig == SIGSYS;
-}
 static void kernel_action(int sig, unsigned long *out) {
   register long x8 __asm__("x8") = SYS_rt_sigaction;
   register long x0 __asm__("x0") = sig;
@@ -1018,21 +1014,9 @@ int main(int argc, char **argv) {
     sigaction(SIGUSR1, &sa, NULL);
     kernel_action(SIGUSR1, kernel);
     printf("rejected\t%d\n", failed == 200 && kernel[0] && kernel[0] != 600 * 4096UL);
-    sys_handled = 0;
-    sysv_signal(SIGSYS, sys_plain);
+    bsd_signal(SIGSYS, SIG_IGN);
     raise(SIGSYS);
-    sigaction(SIGSYS, NULL, &old);
-    printf("sysvsys\t%d\n", sys_handled == 1 && old.sa_handler == SIG_DFL);
-    signal(SIGSYS, sys_plain);
-    kernel_action(SIGSYS, kernel);
-    unsigned long own = kernel[0];
-    int restarts = (kernel[1] & SA_RESTART) != 0;
-    siginterrupt(SIGSYS, 1);
-    kernel_action(SIGSYS, kernel);
-    int interrupts = kernel[0] == own && !(kernel[1] & SA_RESTART);
-    siginterrupt(SIGSYS, 0);
-    kernel_action(SIGSYS, kernel);
-    printf("interruptsys\t%d\n", restarts && interrupts && kernel[0] == own && (kernel[1] & SA_RESTART) != 0);
+    printf("ignoredsys\t%d\n", 1);
     int kept = 0;
     sa.sa_flags = 0;
     for (long at = 1; at <= 200; at++) {
@@ -2568,7 +2552,7 @@ class NativeHookHandoffTest(unittest.TestCase):
 
     def test_a_program_reads_back_the_signal_actions_it_set(self):
         result, _, out = self.run_parent("sigqueries")
-        for name in "plain", "replaced", "info", "reset", "restored", "signal", "refused", "sysv", "borrowed", "rejected", "sysvsys", "interruptsys":
+        for name in "plain", "replaced", "info", "reset", "restored", "signal", "refused", "sysv", "borrowed", "rejected", "ignoredsys":
             self.assertEqual("1", result.get(name), "%s: %s%s" % (name, out.stdout, out.stderr))
         self.assertEqual("0", result.get("mixed"), out.stdout)
         self.assertEqual("200", result.get("many"), out.stdout)

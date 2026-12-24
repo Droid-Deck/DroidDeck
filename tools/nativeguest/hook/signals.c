@@ -142,17 +142,12 @@ static void call_app_sigsys(int sig, siginfo_t *info, void *ctx) {
     }
 #endif
     uint64_t sigsys = 1ULL << (SIGSYS - 1);
-    struct sigaction app = g_app_sigsys;
-    if (app.sa_flags & SA_RESETHAND) {
-        g_app_sigsys.sa_handler = SIG_DFL;
-        g_app_sigsys_set = 0;
-    }
-    int nodefer = (app.sa_flags & SA_NODEFER) != 0 && !sigismember(&app.sa_mask, SIGSYS);
+    int nodefer = (g_app_sigsys.sa_flags & SA_NODEFER) != 0 && !sigismember(&g_app_sigsys.sa_mask, SIGSYS);
     int kept_errno = errno;
     if (nodefer) call_orig_syscall(SYS_rt_sigprocmask, SIG_UNBLOCK, (unsigned long)&sigsys, 0, sizeof(sigsys), 0, 0);
     errno = kept_errno;
-    if (app.sa_flags & SA_SIGINFO) app.sa_sigaction(sig, info, ctx);
-    else app.sa_handler(sig);
+    if (g_app_sigsys.sa_flags & SA_SIGINFO) g_app_sigsys.sa_sigaction(sig, info, ctx);
+    else g_app_sigsys.sa_handler(sig);
     kept_errno = errno;
     if (nodefer) call_orig_syscall(SYS_rt_sigprocmask, SIG_BLOCK, (unsigned long)&sigsys, 0, sizeof(sigsys), 0, 0);
     errno = kept_errno;
@@ -536,9 +531,19 @@ sighandler_t signal(int signum, sighandler_t handler) {
     return sigaction(signum, &act, &old) == 0 ? old.sa_handler : SIG_ERR;
 }
 
-sighandler_t bsd_signal(int signum, sighandler_t handler) __THROW __attribute__((alias("signal")));
+static sighandler_t libc_signal(const char *name, int signum, sighandler_t handler) {
+    sighandler_t (*real)(int, sighandler_t) = (sighandler_t (*)(int, sighandler_t))dlsym(RTLD_NEXT, name);
+    if (real) return real(signum, handler);
+    errno = ENOSYS;
+    return SIG_ERR;
+}
+
+sighandler_t bsd_signal(int signum, sighandler_t handler) {
+    return signum == SIGSYS ? libc_signal("signal", signum, handler) : signal(signum, handler);
+}
 
 sighandler_t __sysv_signal(int signum, sighandler_t handler) {
+    if (signum == SIGSYS) return libc_signal("__sysv_signal", signum, handler);
     struct sigaction act, old;
     memset(&act, 0, sizeof(act));
     act.sa_handler = handler;
@@ -553,6 +558,10 @@ sighandler_t __sysv_signal(int signum, sighandler_t handler) {
 sighandler_t sysv_signal(int signum, sighandler_t handler) __attribute__((alias("__sysv_signal")));
 
 int siginterrupt(int signum, int interrupt) {
+    if (signum == SIGSYS) {
+        int (*real)(int, int) = (int (*)(int, int))dlsym(RTLD_NEXT, "siginterrupt");
+        if (real) return real(signum, interrupt);
+    }
     struct sigaction act;
     if (sigaction(signum, NULL, &act) != 0) return -1;
     if (interrupt) {
@@ -561,13 +570,6 @@ int siginterrupt(int signum, int interrupt) {
     } else {
         sigdelset(&g_siginterrupted, signum);
         act.sa_flags |= SA_RESTART;
-    }
-    if (signum == SIGSYS) {
-        int (*real_sig)(int, const struct sigaction *, struct sigaction *) = get_real_sigaction();
-        struct sigaction k;
-        if (!real_sig || real_sig(SIGSYS, NULL, &k) != 0) return -1;
-        k.sa_flags = (k.sa_flags & ~SA_RESTART) | (act.sa_flags & SA_RESTART);
-        if (real_sig(SIGSYS, &k, NULL) != 0) return -1;
     }
     return sigaction(signum, &act, NULL);
 }

@@ -32,7 +32,6 @@ PREAMBLE = r"""
 #define DDNATV_HOST_AUDIT_ARCH 0xC00000B7U
 
 static struct sigaction g_app_sigsys;
-static int g_app_sigsys_set = 1;
 static int g_mask_calls[4];
 static int g_mask_count;
 
