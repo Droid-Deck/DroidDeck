@@ -98,6 +98,18 @@ class BridgeDxvkTest {
         assertNull(run(full))
     }
 
+    @Test fun theMirroredBuildOfTheSameVersionIsReplaced() {
+        proton("proton-exp")
+        val mirrored = JSONObject().put("file", "dxvk-1.10.3-linux.wcp").put("protonVersion", "experimental-11")
+        writeState("proton-exp", JSONObject(mirrored.toString()).put("auto", true))
+        val applied = mutableListOf<String>()
+        run(g710, applyAuto = { id, file -> applied += "$id $file"; "swapped" })
+        assertEquals(listOf("proton-exp dxvk-1.10.3-1-linux.wcp"), applied)
+
+        writeState("proton-exp", mirrored)
+        assertNull(run(g710))
+    }
+
     @Test fun anAutomaticChoiceFollowsTheDevice() {
         proton("proton-exp")
         writeState("proton-exp", JSONObject().put("file", mid).put("protonVersion", "experimental-11").put("auto", true))
