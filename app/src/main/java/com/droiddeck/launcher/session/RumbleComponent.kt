@@ -114,7 +114,7 @@ class RumbleComponent : SessionPart() {
         joyConPairs.clear()
         val s = server
         server = null
-        try { s?.close() } catch (e: Exception) {   }
+        s?.stopListening()
     }
 
     private fun u16(b: ByteArray, at: Int): Int = (b[at].toInt() and 0xFF) or ((b[at + 1].toInt() and 0xFF) shl 8)
