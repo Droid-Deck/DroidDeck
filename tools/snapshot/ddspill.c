@@ -32,6 +32,7 @@
 
 #define PAGE 4096ULL
 #define PIECE (4ULL << 20)
+#define LONGEST_STOP 25  // ms, after which a stop begins no other run
 #define SHORTEST_RUN (4 * PAGE)
 #define KEEP_FREE (1ULL << 30)
 #define SWAPPED(e) (((e) >> 62 & 1) && !((e) >> 58 & 1))  // bit 58: a guard page, which cannot be read
@@ -482,7 +483,7 @@ int main(int argc, char **argv) {
       if (fd < 0) { printf("open in the process: %ld\n", fd); go(); bad = 1; break; }
     }
     uint64_t rseq = rseq_page();
-    for (uint64_t piece = 0; i < nruns && piece < PIECE && !bad; i++) {
+    for (uint64_t piece = 0; i < nruns && piece < PIECE && !bad && (!piece || ms() - t < LONGEST_STOP); i++) {
       struct run *r = &runs[i];
       if (rseq >= r->addr && rseq < r->addr + r->len) continue;
       int prot = prot_of(r);
