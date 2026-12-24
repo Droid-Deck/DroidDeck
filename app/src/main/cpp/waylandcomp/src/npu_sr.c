@@ -122,7 +122,7 @@ static void *run_watchdog(void *arg) {
     for (;;) {
         const int rc = lsfg_npu_local_kill_stuck_session
                            ? lsfg_npu_local_kill_stuck_session(generation)
-                           : -1;
+                           : wl_fsr4_qnn_kill_stuck_dsp_session();
         pthread_mutex_lock(&g_mu);
         if (g_run_id != id || g_run == RUN_NONE) {
             pthread_mutex_unlock(&g_mu);
