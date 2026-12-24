@@ -1,4 +1,5 @@
-#!/usr/bin/python3
+#!/usr/bin/python3 /usr/local/bin/droiddeck-helper
+import importlib
 import importlib.machinery
 import importlib.util
 import os

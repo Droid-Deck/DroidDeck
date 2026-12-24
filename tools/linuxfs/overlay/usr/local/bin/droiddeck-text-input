@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/python3 /usr/local/bin/droiddeck-helper
 """Deliver committed Android IME text to the focused X11 client."""
 import ctypes
 import errno
@@ -667,6 +667,14 @@ def _adopt_parent_death():
     return os.getppid() == parent and parent > 1
 
 
+def _trim_memory():
+    # Compiling this script leaves a megabyte of freed blocks that glibc keeps.
+    try:
+        ctypes.CDLL(None).malloc_trim(0)
+    except (OSError, AttributeError):
+        pass
+
+
 def main(argv):
     if len(argv) not in (2, 3) or not argv[1]:
         return 2
@@ -682,6 +690,7 @@ def main(argv):
     alarm.setblocking(False)
     signal.set_wakeup_fd(alarm.fileno(), warn_on_full_buffer=False)
     bridge = XBridge()
+    _trim_memory()
     try:
         return serve(argv[1], bridge, input_method, wake)
     finally:
