@@ -103,7 +103,7 @@ static int find_symbols(uint64_t base) {
 }
 
 static int find_state(void) {
-  char p[64], line[1024];
+  char p[64], line[8192];
   snprintf(p, sizeof p, "/proc/%d/maps", target);
   FILE *f = fopen(p, "r");
   uint64_t base = 0;
@@ -204,7 +204,7 @@ static int build_table(void) {
 // Private memory without a file behind it, as mapped now, and all that is mapped to a file of this tool: a discard has to
 // find that also when it could not be read at this moment.
 static int read_maps(int flags) {
-  char p[64], line[1024];
+  char p[64], line[8192];
   snprintf(p, sizeof p, "/proc/%d/%s", target, flags ? "smaps" : "maps");
   FILE *f = fopen(p, "r");
   if (!f) return -1;
@@ -219,10 +219,10 @@ static int read_maps(int flags) {
         vmas[nvmas - 1].keep = 1;
       continue;
     }
-    if (sscanf(line, "%lx-%lx %7s %*s %*s %*s %511s", &a, &b, perm, name) < 3) continue;
+    if (sscanf(line, "%lx-%lx %7s %*s %*s %*s %511[^\n]", &a, &b, perm, name) < 3) continue;
     ours = 0;
     mappings++;
-    int moved = strstr(name, "/" DD_SPILL_NAME) != NULL, usable = perm[0] == 'r' && perm[2] != 'x' && perm[3] == 'p';
+    int moved = strstr(line, "/" DD_SPILL_NAME) != NULL, usable = perm[0] == 'r' && perm[2] != 'x' && perm[3] == 'p';
     if (!moved && (!usable || (name[0] && strcmp(name, "[heap]") && strncmp(name, "[anon:", 6)))) continue;
     ours = 1;
     if (nvmas == vroom) vmas = realloc(vmas, (vroom = vroom ? vroom * 2 : 4096) * sizeof *vmas);

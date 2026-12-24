@@ -30,7 +30,7 @@ class DdspillTest(unittest.TestCase):
                         str(TOOLS / "snapshot/ddspill.c")], check=True)
 
     def run_mode(self, mode, *args):
-        files = Path(tempfile.mkdtemp(dir=self.dir))
+        files = Path(tempfile.mkdtemp(prefix="with space ", dir=self.dir))
         # The library takes requests only where the session has its control file.
         root = Path(tempfile.mkdtemp(dir=self.dir))
         (root / "tmp").mkdir()
