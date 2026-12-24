@@ -238,7 +238,7 @@ class ScriptTest(unittest.TestCase):
 
     def test_cleanup_can_resume_if_removing_the_marker_fails(self):
         harness = DOWNLOAD_HARNESS.replace(
-            'removeItem: k => { if (scenario === "storage-failure") throw Error("blocked"); delete store[k]; }',
+            'removeItem: k => { if (failRemove) throw Error("blocked"); delete store[k]; }',
             'removeItem: k => { if (scenario === "storage-failure") throw Error("blocked"); delete store[k]; }')
         r = self.node(harness, LIVE["DOWNLOAD_PAUSE_UNDO_JS"], "storage-failure", "1")
         self.assertEqual(r["first"], "unavailable")
@@ -247,7 +247,7 @@ class ScriptTest(unittest.TestCase):
 
     def test_cleanup_retries_marker_removal_without_resuming_twice(self):
         harness = DOWNLOAD_HARNESS.replace(
-            'removeItem: k => { if (scenario === "retry-marker" && calls.filter(c => c === "resume:0").length && !store.retryDone) { store.retryDone = "1"; throw Error("blocked"); } delete store[k]; }',
+            'removeItem: k => { if (failRemove) throw Error("blocked"); delete store[k]; }',
             'removeItem: k => { if (scenario === "retry-marker" && calls.filter(c => c === "resume:0").length && !store.retryDone) { store.retryDone = "1"; throw Error("blocked"); } delete store[k]; }')
         retry = """if (scenario === "retry-marker") {
   const first = eval(require("fs").readFileSync(script, "utf8"));
@@ -287,7 +287,7 @@ class ScriptTest(unittest.TestCase):
 
     def test_live_resume_marker_failure_cannot_authorize_a_second_resume(self):
         harness = DOWNLOAD_HARNESS.replace(
-            'removeItem: k => { if (scenario === "live-resume-marker-failure" && calls.includes("resume:0")) throw Error("blocked"); delete store[k]; }',
+            'removeItem: k => { if (failRemove) throw Error("blocked"); delete store[k]; }',
             'removeItem: k => { if (scenario === "live-resume-marker-failure" && calls.includes("resume:0")) throw Error("blocked"); delete store[k]; }')
         with tempfile.TemporaryDirectory() as tmp:
             prior = Path(tmp, "pause.js")
