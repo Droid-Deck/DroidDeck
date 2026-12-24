@@ -310,6 +310,8 @@ class CommitWaitsForClientWritesTest(unittest.TestCase):
         if not compiler:
             self.skipTest('A host C compiler is required')
         source = SOURCE.read_text()
+        hit_test = function(source, 'toplevel_at')
+        self.assertIn('if (s == g_unwaited_omitted) continue;', hit_test)
         functions = '\n'.join(re.search(pattern, source, re.M).group(0) for pattern in
                               (r'^#define COMMIT_WAIT_LIMIT_MS .*$', r'^static struct surface \*g_zero_copy_shown, \*g_unwaited, \*g_unwaited_omitted;$',
                                r'^static int64_t g_unwaited_since_ns;$',
