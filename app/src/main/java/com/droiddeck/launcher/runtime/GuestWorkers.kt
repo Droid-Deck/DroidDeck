@@ -41,6 +41,10 @@ open class GuestWorker : Service() {
                 Process.killProcess(Process.myPid())
                 return true
             }
+            if (code == PLACED && Binder.getCallingUid() == Process.myUid()) {
+                reply?.writeInt(if (awaitPlacement()) 1 else 0)
+                return true
+            }
             if (code != RUN) return super.onTransact(code, data, reply, flags)
             val argv = data.createStringArray() ?: return false
             val env = data.createStringArray() ?: return false
@@ -196,6 +200,11 @@ open class GuestWorker : Service() {
         const val RUN = IBinder.FIRST_CALL_TRANSACTION
         /** Ends a worker that was given no program: only unbound, Android keeps it as a cached process. */
         const val QUIT = IBinder.FIRST_CALL_TRANSACTION + 1
+        /** Answers 1 when a program run here gets the top app's share of the CPU ([misplaced]). */
+        const val PLACED = IBinder.FIRST_CALL_TRANSACTION + 2
+        // A new worker is usually moved within 90 ms
+        private const val PLACEMENT_MS = 150L
+        private const val PLACEMENT_STEP_MS = 5L
         /** An argument, or a variable's whole value, in an app launch: replaced by the number of its kept binder fd. */
         const val BINDER_FD_TOKEN = "@DDH_WORKER_BINDER_FD@"
         /** "target:fd ...": fds a guest's spawn shell moves into place after the exec. */
@@ -216,6 +225,30 @@ open class GuestWorker : Service() {
         fun isWorkerProcess(context: Context, process: String?): Boolean =
             process != null && process.startsWith(context.packageName + ":g") &&
                 process.substring(context.packageName.length + 2).all { it.isDigit() }
+
+        /**
+         * Whether a thread with this /proc cgroup file is the top app's by its cores but not by its CPU group.
+         * Android moves a new process to the top app's groups while the process, still starting, puts itself in the
+         * foreground CPU group. When its own move comes last it stays there, with all it starts, and the scheduler
+         * keeps the fastest core from it.
+         */
+        internal fun misplaced(cgroup: String): Boolean {
+            val groups = cgroup.lines().map { it.split(':', limit = 3) }.filter { it.size == 3 }
+            fun group(controller: String) = groups.firstOrNull { controller in it[1].split(',') }?.get(2)
+            return group("cpuset") == "/top-app" && (group("cpu") == "/foreground" || group("schedtune") == "/foreground")
+        }
+
+        /** False when this process's main thread, which becomes the program, is still [misplaced] after a moment. */
+        private fun awaitPlacement(): Boolean {
+            val pid = Process.myPid()
+            val end = android.os.SystemClock.elapsedRealtime() + PLACEMENT_MS
+            while (true) {
+                val cgroup = runCatching { File("/proc/self/task/$pid/cgroup").readText() }.getOrNull() ?: return true
+                if (!misplaced(cgroup)) return true
+                if (android.os.SystemClock.elapsedRealtime() >= end) return false
+                Thread.sleep(PLACEMENT_STEP_MS)
+            }
+        }
 
         internal fun writeRunScheduling(data: Parcel, nice: Int, affinity: ByteArray?) {
             data.writeInt(nice)
@@ -471,11 +504,15 @@ object GuestWorkers {
         issued += session
         session
     }
+    internal data class MemoryHeadroom(val availBytes: Long, val thresholdBytes: Long, val lowMemory: Boolean)
+
     private val warming = java.util.concurrent.atomic.AtomicBoolean(false)
     private const val WARM_WORKERS = 2
     // A game's start hands off a burst of programs (Wine's services, the agent's checks) within a few
     // seconds: bound ahead while the client starts it, not forked while the game draws its first frames.
     private const val LAUNCH_WORKERS = 16
+    internal const val WORKER_HEADROOM_FLOOR_BYTES = 1L shl 30
+    internal const val WORKER_HEADROOM_STEP_BYTES = 384L shl 20
     private const val LAUNCH_MS = 20_000L
     @Volatile private var launchUntil = 0L
     private val launches = java.util.concurrent.atomic.AtomicInteger()
@@ -528,6 +565,9 @@ object GuestWorkers {
     // Android sets a worker's main thread to THREAD_PRIORITY_TOP_APP_BOOST again each time the app returns to the top
     private const val TOP_APP_BOOST = -10
     private const val PRIORITY_CHECK_MS = 2000L
+    private const val MAX_REPLACED = 3
+    private const val CONNECT_MS = 10_000L
+    private const val REPLACEMENT_CONNECT_MS = 1_000L
     @Volatile private var keeper: Thread? = null
 
     /** The app, once [attach] or [serve] ran in its main process; null before. */
@@ -588,9 +628,7 @@ object GuestWorkers {
                 ": not starting ${argv.firstOrNull()}")
             return -1
         }
-        val slot = takeWarm() ?: bind(app)?.takeIf { fresh ->
-            fresh.connected.await(10, TimeUnit.SECONDS).also { if (!it) release(app, fresh) }
-        } ?: run {
+        val slot = placedWorker(app) ?: run {
             Log.w(TAG, "no worker started for ${argv.firstOrNull()}")
             return -1
         }
@@ -738,6 +776,37 @@ object GuestWorkers {
         return slot
     }
 
+    private fun freeWorker(app: Context, waitMs: Long): Slot? = takeWarm() ?: bind(app)?.takeIf { fresh ->
+        fresh.connected.await(waitMs, TimeUnit.MILLISECONDS).also { if (!it) release(app, fresh) }
+    }
+
+    /** A free worker in the top app's CPU group; after [MAX_REPLACED] others, or with none left, as it comes. */
+    private fun placedWorker(app: Context): Slot? {
+        var slot = freeWorker(app, CONNECT_MS) ?: return null
+        repeat(MAX_REPLACED) {
+            if (placed(slot.service)) return slot
+            val other = freeWorker(app, REPLACEMENT_CONNECT_MS) ?: return slot
+            Log.i(TAG, "worker ${slot.index} is not in the top app's CPU group: worker ${other.index} instead")
+            dismiss(app, slot)
+            slot = other
+        }
+        return slot
+    }
+
+    /** Whether [worker] is where a program should start; true when it cannot say. */
+    internal fun placed(worker: IBinder?): Boolean {
+        val data = Parcel.obtain()
+        val reply = Parcel.obtain()
+        return try {
+            worker?.transact(GuestWorker.PLACED, data, reply, 0) != true || reply.dataAvail() < Int.SIZE_BYTES || reply.readInt() != 0
+        } catch (e: android.os.RemoteException) {
+            true
+        } finally {
+            data.recycle()
+            reply.recycle()
+        }
+    }
+
     private fun takeWarm(): Slot? = synchronized(slots) {
         while (warm.isNotEmpty()) {
             val slot = warm.removeFirst()
@@ -746,28 +815,46 @@ object GuestWorkers {
         null
     }
 
-    /** Brings the warm workers back up to [warmTarget], one at a time, off the caller's thread. */
+    /** Brings the warm workers back up to [warmTarget], capped by live available memory, off the caller's thread. */
     private fun refill(app: Context) {
         if (warmTarget == 0 || !warming.compareAndSet(false, true)) return
         Thread({
             try {
                 while (true) {
-                    val missing = warmTarget - synchronized(slots) { warm.size }
+                    val headroom = memoryHeadroom(app)
+                    var excess = emptyList<Slot>()
+                    val missing = synchronized(slots) {
+                        val effective = warmCapForHeadroom(headroom, warmTarget)
+                        if (warm.size > effective) {
+                            excess = List(warm.size - effective) { warm.removeLast() }
+                            0
+                        } else {
+                            effective - warm.size
+                        }
+                    }
+                    if (excess.isNotEmpty()) {
+                        excess.forEach { dismiss(app, it) }
+                        break
+                    }
                     if (missing <= 0) break
                     // all at once: the zygote forks them in parallel
                     val fresh = (1..missing).mapNotNull { bind(app) }
                     if (fresh.isEmpty()) break
+                    var keptAny = false
                     for (slot in fresh) {
                         if (!slot.connected.await(10, TimeUnit.SECONDS)) {
                             release(app, slot)
                             continue
                         }
+                        val liveHeadroom = memoryHeadroom(app)
                         // decided once, under the lock: kept warm, or released
                         val kept = synchronized(slots) {
-                            (slots[slot.index] === slot && warmTarget > 0).also { if (it) warm.addLast(slot) }
+                            val cap = warmCapForHeadroom(liveHeadroom, warmTarget)
+                            (slots[slot.index] === slot && warmTarget > 0 && warm.size < cap).also { if (it) warm.addLast(slot) }
                         }
-                        if (!kept) dismiss(app, slot)
+                        if (kept) keptAny = true else dismiss(app, slot)
                     }
+                    if (!keptAny) break
                 }
             } finally {
                 warming.set(false)
@@ -775,10 +862,33 @@ object GuestWorkers {
         }, "guest-worker-warm").apply { isDaemon = true; start() }
     }
 
-    /** A game is about to start: [LAUNCH_WORKERS] bound ahead, back to [WARM_WORKERS] once it is up. */
+    internal fun launchWorkersForHeadroom(headroom: MemoryHeadroom?): Int {
+        if (headroom == null) return LAUNCH_WORKERS
+        if (headroom.lowMemory) return WARM_WORKERS
+        val floor = maxOf(headroom.thresholdBytes, WORKER_HEADROOM_FLOOR_BYTES)
+        val spare = (headroom.availBytes - floor).coerceAtLeast(0L)
+        return (WARM_WORKERS + (spare / WORKER_HEADROOM_STEP_BYTES).toInt()).coerceIn(WARM_WORKERS, LAUNCH_WORKERS)
+    }
+
+    internal fun warmCapForHeadroom(headroom: MemoryHeadroom?, desired: Int): Int {
+        if (desired <= 0 || headroom == null) return desired
+        if (headroom.lowMemory) return 0
+        return minOf(desired, launchWorkersForHeadroom(headroom))
+    }
+
+    private fun memoryHeadroom(context: Context): MemoryHeadroom? = runCatching {
+        val info = ActivityManager.MemoryInfo()
+        val am = context.getSystemService(ActivityManager::class.java) ?: return null
+        am.getMemoryInfo(info)
+        if (info.availMem <= 0L && info.totalMem <= 0L) null
+        else MemoryHeadroom(info.availMem, info.threshold, info.lowMemory)
+    }.getOrNull()
+
+    /** A game is about to start: workers bound ahead, back to [WARM_WORKERS] once it is up. */
     fun expectLaunch(context: Context) {
         val app = context.applicationContext
-        val raised = synchronized(slots) { (warmTarget > 0).also { if (it) warmTarget = LAUNCH_WORKERS } }
+        val target = launchWorkersForHeadroom(memoryHeadroom(app))
+        val raised = synchronized(slots) { (warmTarget > 0).also { if (it) warmTarget = target } }
         if (!raised) return
         launchUntil = android.os.SystemClock.elapsedRealtime() + LAUNCH_MS
         val launch = launches.incrementAndGet()
@@ -791,7 +901,7 @@ object GuestWorkers {
             }
             if (launches.get() != launch) return@Thread
             val extra = synchronized(slots) {
-                if (warmTarget != LAUNCH_WORKERS) emptyList()
+                if (warmTarget <= WARM_WORKERS) emptyList()
                 else {
                     warmTarget = WARM_WORKERS
                     List((warm.size - WARM_WORKERS).coerceAtLeast(0)) { warm.removeLast() }
@@ -1111,7 +1221,6 @@ object GuestWorkers {
             val args = spawnArgs(cwd, file, argv)
             val command = NativeGuest.command(root, shell, args)
             env["DDNATV_REAL_EXE"] = File(root, shell.removePrefix("/")).path
-            env["LD_PRELOAD"] = NativeGuest.preloadWithHook(root, env["LD_PRELOAD"])
             // The hook restores these in the program (tools/nativeguest/hook/handoff.c).
             if (request.has("sigign")) env["DDH_SIGIGN"] = request.getLong("sigign").toString()
             if (request.has("nofile")) {

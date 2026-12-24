@@ -12,6 +12,9 @@ internal data class AppSections(val favorites: Int, val total: Int) {
         else -> 2
     }
 
+    /** The entries of the section [entry] is in. */
+    fun sectionOf(entry: Int): IntRange = if (entry < favorites) 0 until favorites else favorites until total
+
     /** The entry the A–Z scroller marks when grid item [item] is first in view, or null over the favorites. */
     fun entryAt(item: Int): Int? = when {
         total == 0 -> null
@@ -40,4 +43,11 @@ internal data class AppSections(val favorites: Int, val total: Int) {
             else -> minOf((start - 1) / columns * columns + (from - start), start - 1)
         }
     }
+}
+
+/** [all] with the keys of [section] put in that order, in the places those keys already had; every other key stays put. */
+internal fun arrangeSection(all: List<String>, section: List<String>): List<String> {
+    val members = section.toSet()
+    val next = section.iterator()
+    return all.map { if (it in members) next.next() else it }
 }

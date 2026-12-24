@@ -813,6 +813,15 @@
     <string name="drawer_fxaa">FXAA (vloeiende randen)</string>
     <string name="drawer_toon">Toon-contouren</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">Klassiek</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">Handheld-LCD</string>
+    <string name="drawer_crt_curvature">CRT-kromming</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">Textuurfiltering</string>
     <string name="drawer_texture_hint">DirectX 9–11-games, vanaf hun volgende start.</string>
@@ -1393,6 +1402,20 @@
     <string name="air_trigger_rate_low">Laag</string>
     <string name="air_trigger_rate_normal">Normaal</string>
     <string name="air_trigger_rate_high">Hoog</string>
+    <string name="redmagic_perf_title">Prestatiemodus</string>
+    <string name="redmagic_perf_leave">Aan RedMagic overlaten</string>
+    <string name="redmagic_perf_default">Standaard gebruiken (%1$s)</string>
+    <string name="redmagic_perf_hint">De prestatiemodus van RedMagic terwijl een game draait. Wordt teruggezet wanneer de sessie eindigt. Diablo blijft in de RedMagic-overlay.</string>
+    <string name="redmagic_perf_unpaired">Hiervoor moet draadloze foutopsporing gekoppeld zijn. Tot die tijd wordt de modus aan RedMagic overgelaten.</string>
+    <string name="redmagic_perf_needs_pairing">Koppeling vereist</string>
+    <string name="redmagic_app_reading">Modus van RedMagic lezen…</string>
+    <string name="redmagic_app_held">RedMagic heeft: %1$s</string>
+    <string name="redmagic_app_other">Eigen waarde van RedMagic (%1$s)</string>
+    <string name="redmagic_app_failed">Kan de modus van RedMagic niet lezen of instellen: %1$s</string>
+    <string name="redmagic_live_hint_game">Opgeslagen voor deze game, dus de startinstelling verandert ook. Geldt nu en wordt teruggezet wanneer de sessie eindigt.</string>
+    <string name="redmagic_live_hint_default">Er draait geen game, dus dit wijzigt de standaard voor alle games. Geldt nu.</string>
+    <string name="redmagic_live_diablo">Diablo staat aan voor DroidDeck, dus de modus wordt ingesteld in de RedMagic-overlay.</string>
+    <string name="redmagic_live_not_listed">RedMagic heeft geen modus vermeld voor DroidDeck, dus er valt niets te wijzigen.</string>
     <string name="ctrl_dead_zone">Dode zone van stick</string>
     <string name="ctrl_steam_button">Steam-knop</string>
     <string name="ctrl_qam_button">QAM-knop</string>
@@ -4090,8 +4113,6 @@
     <string name="setup_bg_limit">Achtergrond-apps tijdens een sessie</string>
     <string name="setup_bg_limit_hint">Tijdens een sessie houdt Android maximaal dit aantal apps in de cache en sluit de rest, zodat de game hun geheugen krijgt. DroidDeck zet de limiet terug zoals hij was als de sessie eindigt. Draadloos debuggen moet aanstaan.</string>
     <string name="setup_bg_limit_4">Maximaal 4</string>
-    <string name="setup_bg_limit_1">Maximaal 1</string>
-    <string name="setup_bg_limit_0">Geen</string>
     <string name="setup_adb_pair">Draadloos debuggen</string>
     <string name="setup_adb_pair_hint">Koppelt DroidDeck aan Draadloos debuggen van Android voor de opties hierboven. De limiet voor subprocessen blijft uit.</string>
     <string name="setup_adb_pair_button">Koppelen</string>
@@ -5242,4 +5263,21 @@
         <item quantity="one">Deze installatie kan %d opgeslagen status wissen. Annuleer om je voortgang te behouden, laad de status en sla in het spel op. Gewone opgeslagen spellen worden niet beïnvloed.</item>
         <item quantity="other">Deze installatie kan %d opgeslagen statussen wissen. Annuleer om je voortgang te behouden, laad elke status en sla in het spel op. Gewone opgeslagen spellen worden niet beïnvloed.</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">Trillen van virtuele controller</string>
+    <string name="ctrl_virtual_haptics_hint">Trilt ook bij schermknoppen boven het spel, met de sterkte per knop uit de indelingseditor. Knoppen op het tweede scherm trillen altijd.</string>
+    <string name="ctrl_rumble_left_min">Linkermotor minimum</string>
+    <string name="ctrl_rumble_left_max">Linkermotor maximum</string>
+    <string name="ctrl_rumble_right_min">Rechtermotor minimum</string>
+    <string name="ctrl_rumble_right_max">Rechtermotor maximum</string>
+    <string name="ctrl_rumble_min_hint">Versterkt zwakke trillingen zodat je ze voelt. Bereik %1$d tot %2$d.</string>
+    <string name="ctrl_rumble_max_hint">Begrenst de sterkste trilling. 0 zet deze motor uit.</string>
+    <string name="input_haptics_title">Knoptrilling (standaard %1$d, %2$d ms)</string>
+    <string name="input_haptics_strength">Trilsterkte</string>
+    <string name="input_haptics_strength_hint">0 zet trillen voor deze knop uit</string>
+    <string name="input_haptics_duration">Trilduur</string>
+    <string name="input_haptics_off">Uit</string>
+    <string name="input_haptics_light">Licht</string>
+    <string name="input_haptics_crisp">Scherp</string>
+    <string name="input_haptics_heavy">Sterk</string>
+    <string name="input_haptics_reset">Standaard</string>
 </resources>

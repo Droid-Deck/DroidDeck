@@ -912,8 +912,6 @@ private fun MemoryGroup(s: FrontEndState, a: FrontEndActions, host: MenuHost, on
             listOf(
                 com.droiddeck.launcher.core.BackgroundAppLimit.OFF to stringResource(R.string.game_env_off),
                 4 to stringResource(R.string.setup_bg_limit_4),
-                1 to stringResource(R.string.setup_bg_limit_1),
-                0 to stringResource(R.string.setup_bg_limit_0),
             ),
             s.backgroundAppLimit, enabled = s.adbPaired || s.backgroundAppLimit != com.droiddeck.launcher.core.BackgroundAppLimit.OFF,
             onPick = a.onBackgroundAppLimit, sideBySide = true,
@@ -1101,6 +1099,11 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
                 ) {
                     host.open = if (host.open == "scaling-filter") null else "scaling-filter"
                 }
+            }
+        }
+        if (com.droiddeck.launcher.core.RedmagicPerformance.supported(context)) add { m ->
+            RedmagicPerformanceCard(host, frameGenProfileKey, s.adbPaired, m) { value, onClick ->
+                SettingCard(stringResource(R.string.redmagic_perf_title), value, "card:redmagic-perf", Modifier.fillMaxSize(), onClick)
             }
         }
         if (controller != null) add { m -> SettingCard(stringResource(R.string.setup_card_controls), stringResource(R.string.setup_card_controls_hint), "card:controls", m, controller.onMapping) }

@@ -6,6 +6,7 @@ import androidx.annotation.StringRes
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.core.GameEnvironment
 import com.droiddeck.launcher.core.TextureFiltering
+import com.droiddeck.launcher.core.ZramSupport
 import com.droiddeck.launcher.gpu.Cardboard
 import com.droiddeck.launcher.gpu.FrameGen
 import com.droiddeck.launcher.gpu.ScreenEffects
@@ -1650,9 +1651,9 @@ object SessionPrefs {
     fun clearCachedApps(context: Context): Boolean = prefs(context).getBoolean("clearCachedApps", false)
     fun setClearCachedApps(context: Context, on: Boolean) { prefs(context).edit().putBoolean("clearCachedApps", on).apply() }
 
-    fun backgroundAppLimit(context: Context): Int =
-        prefs(context).getInt("backgroundAppLimit", com.droiddeck.launcher.core.BackgroundAppLimit.OFF)
-            .takeIf { it in com.droiddeck.launcher.core.BackgroundAppLimit.CHOICES } ?: com.droiddeck.launcher.core.BackgroundAppLimit.OFF
+    fun backgroundAppLimit(context: Context): Int = com.droiddeck.launcher.core.BackgroundAppLimit.choice(
+        prefs(context).getInt("backgroundAppLimit", com.droiddeck.launcher.core.BackgroundAppLimit.OFF),
+    )
     fun setBackgroundAppLimit(context: Context, limit: Int) {
         require(limit in com.droiddeck.launcher.core.BackgroundAppLimit.CHOICES)
         prefs(context).edit().putInt("backgroundAppLimit", limit).apply()
@@ -1898,6 +1899,16 @@ object SessionPrefs {
         prefs(context).edit().putString("addedLaunch:$folderPath", options.trim()).apply()
     }
 
+    fun addedGameTrainers(context: Context, folderPath: String): String =
+        prefs(context).getString("addedTrainers:$folderPath", "") ?: ""
+
+    fun allAddedGameTrainers(context: Context): List<String> =
+        prefs(context).all.mapNotNull { (key, value) -> (value as? String)?.takeIf { key.startsWith("addedTrainers:") } }
+
+    fun setAddedGameTrainers(context: Context, folderPath: String, json: String) {
+        prefs(context).edit().putString("addedTrainers:$folderPath", json).apply()
+    }
+
     fun addedGameAdopted(context: Context, folderPath: String, field: String): String? =
         prefs(context).getString("addedAdopted:$field:$folderPath", null)
 
@@ -1984,7 +1995,8 @@ object SessionPrefs {
 
     internal fun movedAddedGame(all: Map<String, *>, from: String, to: String): Map<String, Pair<String, Any?>> =
         all.filterKeys { it.startsWith("added") && it.endsWith(":$from") }.mapValues { (name, value) ->
-            val moved = if (value is String && (value == from || value.startsWith("$from/"))) to + value.removePrefix(from) else value
+            val moved = if (value is String && name.startsWith("addedTrainers:")) com.droiddeck.launcher.frontend.Trainers.moved(value, from, to)
+                else if (value is String && (value == from || value.startsWith("$from/"))) to + value.removePrefix(from) else value
             name.removeSuffix(from) + to to moved
         }
 
@@ -2102,8 +2114,13 @@ object SessionPrefs {
         prefs(context).edit().putBoolean(hdrKey(mode), on).apply()
     }
 
-    /** Restart-scoped opt-in; not inferred from Zero-copy (which defaults on). */
-    fun producerAcquireFences(context: Context): Boolean = prefs(context).getBoolean("producerAcquireFences", false)
+    /**
+     * Applied at the next session. Linux before 6.0 cannot export a dma-buf's fence, so without this every
+     * game frame there is copied before it is shown.
+     */
+    fun producerAcquireFences(
+        context: Context, kernel: String = System.getProperty("os.version").orEmpty(),
+    ): Boolean = prefs(context).getBoolean("producerAcquireFences", !ZramSupport.kernelAtLeast(kernel, 6, 0))
 
     fun setProducerAcquireFences(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("producerAcquireFences", on).apply()

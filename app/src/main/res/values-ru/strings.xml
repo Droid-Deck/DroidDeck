@@ -817,6 +817,15 @@
     <string name="drawer_fxaa">FXAA (сглаживание краев)</string>
     <string name="drawer_toon">Контуры (toon)</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">Классический</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">Портативный LCD</string>
+    <string name="drawer_crt_curvature">Искривление CRT</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">Фильтрация текстур</string>
     <string name="drawer_texture_hint">Игры DirectX 9–11, со следующего их запуска.</string>
@@ -1409,6 +1418,20 @@
     <string name="air_trigger_rate_low">Низкая</string>
     <string name="air_trigger_rate_normal">Обычная</string>
     <string name="air_trigger_rate_high">Высокая</string>
+    <string name="redmagic_perf_title">Режим производительности</string>
+    <string name="redmagic_perf_leave">Оставить RedMagic</string>
+    <string name="redmagic_perf_default">Использовать по умолчанию (%1$s)</string>
+    <string name="redmagic_perf_hint">Режим производительности RedMagic, пока запущена игра. Возвращается по окончании сеанса. Diablo остаётся в оверлее RedMagic.</string>
+    <string name="redmagic_perf_unpaired">Требуется сопряжение отладки по Wi-Fi. До тех пор режим остаётся за RedMagic.</string>
+    <string name="redmagic_perf_needs_pairing">Требуется сопряжение</string>
+    <string name="redmagic_app_reading">Чтение режима RedMagic…</string>
+    <string name="redmagic_app_held">В RedMagic: %1$s</string>
+    <string name="redmagic_app_other">Собственное значение RedMagic (%1$s)</string>
+    <string name="redmagic_app_failed">Не удалось прочитать или задать режим RedMagic: %1$s</string>
+    <string name="redmagic_live_hint_game">Сохраняется для этой игры, поэтому меняется и её настройка запуска. Применяется сразу и возвращается по окончании сеанса.</string>
+    <string name="redmagic_live_hint_default">Игра не запущена, поэтому меняется значение по умолчанию для всех игр. Применяется сразу.</string>
+    <string name="redmagic_live_diablo">Для DroidDeck включён Diablo, поэтому режим задаётся в оверлее RedMagic.</string>
+    <string name="redmagic_live_not_listed">В RedMagic нет режима для DroidDeck, поэтому менять нечего.</string>
     <string name="ctrl_dead_zone">Мёртвая зона стика</string>
     <string name="ctrl_steam_button">Кнопка Steam</string>
     <string name="ctrl_qam_button">Кнопка QAM</string>
@@ -4173,8 +4196,6 @@
     <string name="setup_bg_limit">Фоновые приложения во время сеанса</string>
     <string name="setup_bg_limit_hint">Пока идёт сеанс, Android хранит в кэше не больше этого числа приложений и закрывает остальные, чтобы их память досталась игре. После сеанса всё возвращается как было. Отладка по Wi-Fi должна быть включена.</string>
     <string name="setup_bg_limit_4">Не больше 4</string>
-    <string name="setup_bg_limit_1">Не больше 1</string>
-    <string name="setup_bg_limit_0">Нет</string>
     <string name="setup_adb_pair">Отладка по Wi-Fi</string>
     <string name="setup_adb_pair_hint">Сопрягает DroidDeck с отладкой Android по Wi-Fi для параметров выше. Ограничение дочерних процессов остаётся отключённым.</string>
     <string name="setup_adb_pair_button">Сопрячь</string>
@@ -5328,4 +5349,21 @@
         <item quantity="few">Эта установка может удалить %d сохранённых состояния. Чтобы сохранить прогресс, отмените установку, загрузите каждое состояние и сохранитесь в игре. Обычные внутриигровые сохранения не пострадают.</item>
         <item quantity="many">Эта установка может удалить %d сохранённых состояний. Чтобы сохранить прогресс, отмените установку, загрузите каждое состояние и сохранитесь в игре. Обычные внутриигровые сохранения не пострадают.</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">Вибрация виртуального контроллера</string>
+    <string name="ctrl_virtual_haptics_hint">Вибрировать и при нажатии экранных кнопок поверх игры с силой, заданной для каждой кнопки в редакторе раскладки. Кнопки на втором экране вибрируют всегда.</string>
+    <string name="ctrl_rumble_left_min">Минимум левого мотора</string>
+    <string name="ctrl_rumble_left_max">Максимум левого мотора</string>
+    <string name="ctrl_rumble_right_min">Минимум правого мотора</string>
+    <string name="ctrl_rumble_right_max">Максимум правого мотора</string>
+    <string name="ctrl_rumble_min_hint">Усиливает слабую вибрацию, чтобы она ощущалась. Диапазон от %1$d до %2$d.</string>
+    <string name="ctrl_rumble_max_hint">Ограничивает самую сильную вибрацию. 0 отключает этот мотор.</string>
+    <string name="input_haptics_title">Вибрация кнопки (по умолчанию %1$d, %2$d мс)</string>
+    <string name="input_haptics_strength">Сила вибрации</string>
+    <string name="input_haptics_strength_hint">0 отключает вибрацию этой кнопки</string>
+    <string name="input_haptics_duration">Длительность вибрации</string>
+    <string name="input_haptics_off">Выкл.</string>
+    <string name="input_haptics_light">Лёгкая</string>
+    <string name="input_haptics_crisp">Чёткая</string>
+    <string name="input_haptics_heavy">Сильная</string>
+    <string name="input_haptics_reset">По умолчанию</string>
 </resources>

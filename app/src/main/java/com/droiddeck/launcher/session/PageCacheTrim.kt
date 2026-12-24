@@ -4,6 +4,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import com.droiddeck.launcher.core.KernelFile
+import com.droiddeck.launcher.core.ProcBytes
 import java.io.File
 import java.io.IOException
 import java.nio.file.FileVisitResult
@@ -11,6 +13,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
+import java.util.concurrent.BlockingQueue
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
@@ -53,11 +56,27 @@ internal object PageCacheTrim {
       }
     }
 
-    fun parse(meminfo: String): Mem? {
-        fun field(name: String) = Regex("""(?m)^$name:\s+(\d+) kB""").find(meminfo)?.groupValues?.get(1)?.toLongOrNull()
-        val free = field("MemFree") ?: return null
-        val file = (field("Active\\(file\\)") ?: return null) + (field("Inactive\\(file\\)") ?: return null)
-        return Mem(free, file)
+    private val MEM_FREE = "MemFree:".toByteArray()
+    private val ACTIVE_FILE = "Active(file):".toByteArray()
+    private val INACTIVE_FILE = "Inactive(file):".toByteArray()
+
+    fun parse(meminfo: String): Mem? = meminfo.toByteArray().let { parse(it, it.size) }
+
+    internal fun parse(meminfo: ByteArray, size: Int): Mem? {
+        var free = -1L
+        var active = -1L
+        var inactive = -1L
+        var line = 0
+        while (line < size && (free < 0 || active < 0 || inactive < 0)) {
+            val end = ProcBytes.lineEnd(meminfo, line, size)
+            fun value(key: ByteArray) =
+                if (ProcBytes.startsWith(meminfo, line, end, key)) ProcBytes.kbValue(meminfo, line + key.size, end) else -1L
+            if (free < 0) free = value(MEM_FREE)
+            if (active < 0) active = value(ACTIVE_FILE)
+            if (inactive < 0) inactive = value(INACTIVE_FILE)
+            line = end + 1
+        }
+        return if (free < 0 || active < 0 || inactive < 0) null else Mem(free, active + inactive)
     }
 
     // On some Qualcomm devices file pages live only in the Normal zone and lmkd judges free memory by
@@ -143,6 +162,13 @@ internal object PageCacheTrim {
       }
     }
 
+    // Nothing is listed again until a trim asks, because only a trim reads the lists.
+    internal fun awaitTrim(refresh: BlockingQueue<Unit>, active: BooleanSupplier, idle: () -> Unit) {
+      do {
+        idle()
+      } while (active.asBoolean && refresh.poll(1, TimeUnit.SECONDS) == null)
+    }
+
     fun start(localRoot: File, libraryRoot: () -> File?, alive: () -> Boolean) {
         fun roots() = listOfNotNull(localRoot, libraryRoot()).filter(File::isDirectory)
         // A new service instance can start while the previous instance is still scanning.
@@ -181,9 +207,7 @@ internal object PageCacheTrim {
                         watch.close()
                         Log.w(TAG, "scan failed: $it")
                     }
-                    do {
-                        watch.expire(SystemClock.elapsedRealtime())
-                    } while (active.asBoolean && refresh.poll(1, TimeUnit.SECONDS) == null)
+                    awaitTrim(refresh, active) { watch.expire(SystemClock.elapsedRealtime()) }
                 }
             }
         }, "page-cache-list").apply { isDaemon = true }.start()
@@ -201,37 +225,48 @@ internal object PageCacheTrim {
             }
             var trims = 0
             var failureLogged = false
-            while (active.asBoolean) {
-                runCatching {
-                    val late = lists.takeLate()
-                    if (late.isNotEmpty()) {
-                        val advised = late.sumOf { advise(it) ?: return@Thread }
-                        parse(File("/proc/meminfo").readText())?.let { baseline = minOf(baseline, it.fileKb) }
-                        Log.i(TAG, "advised $advised files listed after a trim needed them")
-                    }
-                    val mem = parse(File("/proc/meminfo").readText())
-                    if (mem != null && shouldTrim(mem, baseline)) {
-                        val began = System.nanoTime()
-                        var count = 0
-                        var after: Mem? = mem
-                        // Reclaim local files before those behind Android's SD card provider.
-                        for (root in roots()) {
-                            if (!active.asBoolean) return@Thread
-                            if (!shouldTrim(after ?: mem, baseline)) break
-                            val batch = lists.forTrim(root, SystemClock.elapsedRealtime()) ?: continue
-                            count += advise(batch) ?: return@Thread
-                            after = parse(File("/proc/meminfo").readText())
+            val meminfo = KernelFile("/proc/meminfo")
+            val text = ByteArray(8192)
+            fun readMem(): Mem? {
+                val size = meminfo.read(text)
+                check(size >= 0) { "/proc/meminfo is unreadable" }
+                return parse(text, size)
+            }
+            try {
+                while (active.asBoolean) {
+                    runCatching {
+                        val late = lists.takeLate()
+                        if (late.isNotEmpty()) {
+                            val advised = late.sumOf { advise(it) ?: return@Thread }
+                            readMem()?.let { baseline = minOf(baseline, it.fileKb) }
+                            Log.i(TAG, "advised $advised files listed after a trim needed them")
                         }
-                        baseline = after?.fileKb ?: mem.fileKb
-                        trims++
-                        Log.i(TAG, "trim #$trims: free ${mem.freeKb / 1024} -> ${after?.freeKb?.div(1024)} MB, file cache ${mem.fileKb / 1024} -> ${after?.fileKb?.div(1024)} MB, $count files, ${(System.nanoTime() - began) / 1_000_000} ms")
-                        refresh.offer(Unit)
+                        val mem = readMem()
+                        if (mem != null && shouldTrim(mem, baseline)) {
+                            val began = System.nanoTime()
+                            var count = 0
+                            var after: Mem? = mem
+                            // Reclaim local files before those behind Android's SD card provider.
+                            for (root in roots()) {
+                                if (!active.asBoolean) return@Thread
+                                if (!shouldTrim(after ?: mem, baseline)) break
+                                val batch = lists.forTrim(root, SystemClock.elapsedRealtime()) ?: continue
+                                count += advise(batch) ?: return@Thread
+                                after = readMem()
+                            }
+                            baseline = after?.fileKb ?: mem.fileKb
+                            trims++
+                            Log.i(TAG, "trim #$trims: free ${mem.freeKb / 1024} -> ${after?.freeKb?.div(1024)} MB, file cache ${mem.fileKb / 1024} -> ${after?.fileKb?.div(1024)} MB, $count files, ${(System.nanoTime() - began) / 1_000_000} ms")
+                            refresh.offer(Unit)
+                        }
+                    }.onFailure {
+                        if (!failureLogged) Log.w(TAG, "trim failed: $it")
+                        failureLogged = true
                     }
-                }.onFailure {
-                    if (!failureLogged) Log.w(TAG, "trim failed: $it")
-                    failureLogged = true
+                    Thread.sleep(POLL_MS)
                 }
-                Thread.sleep(POLL_MS)
+            } finally {
+                meminfo.close()
             }
         }, "page-cache-trim").apply { isDaemon = true }.start()
     }

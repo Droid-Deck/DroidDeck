@@ -811,6 +811,15 @@
     <string name="drawer_fxaa">FXAA (penghalusan tepi)</string>
     <string name="drawer_toon">Garis tepi toon</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">Klasik</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">LCD genggam</string>
+    <string name="drawer_crt_curvature">Kelengkungan CRT</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">Pemfilteran tekstur</string>
     <string name="drawer_texture_hint">Gim DirectX 9–11, mulai dari peluncuran berikutnya.</string>
@@ -1387,6 +1396,20 @@
     <string name="air_trigger_rate_low">Rendah</string>
     <string name="air_trigger_rate_normal">Normal</string>
     <string name="air_trigger_rate_high">Tinggi</string>
+    <string name="redmagic_perf_title">Mode performa</string>
+    <string name="redmagic_perf_leave">Serahkan ke RedMagic</string>
+    <string name="redmagic_perf_default">Gunakan default (%1$s)</string>
+    <string name="redmagic_perf_hint">Mode performa RedMagic selama game berjalan. Dikembalikan saat sesi berakhir. Diablo tetap di overlay RedMagic.</string>
+    <string name="redmagic_perf_unpaired">Memerlukan Debugging nirkabel yang sudah disandingkan. Sampai saat itu, mode diserahkan ke RedMagic.</string>
+    <string name="redmagic_perf_needs_pairing">Perlu disandingkan</string>
+    <string name="redmagic_app_reading">Membaca mode RedMagic…</string>
+    <string name="redmagic_app_held">RedMagic memiliki: %1$s</string>
+    <string name="redmagic_app_other">Nilai milik RedMagic sendiri (%1$s)</string>
+    <string name="redmagic_app_failed">Tidak dapat membaca atau mengatur mode RedMagic: %1$s</string>
+    <string name="redmagic_live_hint_game">Disimpan untuk game ini, sehingga setelan peluncurannya ikut berubah. Berlaku sekarang dan dikembalikan saat sesi berakhir.</string>
+    <string name="redmagic_live_hint_default">Tidak ada game yang berjalan, jadi ini mengubah default untuk semua game. Berlaku sekarang.</string>
+    <string name="redmagic_live_diablo">Diablo aktif untuk DroidDeck, jadi mode diatur di overlay RedMagic.</string>
+    <string name="redmagic_live_not_listed">RedMagic tidak mencantumkan mode untuk DroidDeck, jadi tidak ada yang bisa diubah.</string>
     <string name="ctrl_dead_zone">Zona mati stik</string>
     <string name="ctrl_steam_button">Tombol Steam</string>
     <string name="ctrl_qam_button">Tombol QAM</string>
@@ -4063,8 +4086,6 @@
     <string name="setup_bg_limit">Aplikasi latar belakang selama sesi</string>
     <string name="setup_bg_limit_hint">Selama sesi berjalan, Android menyimpan paling banyak sejumlah ini aplikasi di cache dan menutup sisanya agar gim mendapat memorinya. DroidDeck mengembalikan batas seperti semula saat sesi berakhir. Debugging nirkabel harus aktif.</string>
     <string name="setup_bg_limit_4">Paling banyak 4</string>
-    <string name="setup_bg_limit_1">Paling banyak 1</string>
-    <string name="setup_bg_limit_0">Tidak ada</string>
     <string name="setup_adb_pair">Debugging nirkabel</string>
     <string name="setup_adb_pair_hint">Menyandingkan DroidDeck dengan Debugging nirkabel Android untuk opsi di atas. Batas proses turunan tetap nonaktif.</string>
     <string name="setup_adb_pair_button">Pasangkan</string>
@@ -5212,4 +5233,21 @@
         <item quantity="one">Instalasi ini dapat membuang %d status tersimpan. Untuk mempertahankan progres, batalkan, muat status, lalu simpan di dalam game. Simpanan dalam game biasa tidak terpengaruh.</item>
         <item quantity="other">Instalasi ini dapat membuang %d status tersimpan. Untuk mempertahankan progres, batalkan, muat setiap status, lalu simpan di dalam game. Simpanan dalam game biasa tidak terpengaruh.</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">Getaran pengontrol virtual</string>
+    <string name="ctrl_virtual_haptics_hint">Getarkan juga untuk kontrol layar di atas gim, dengan kekuatan tiap tombol dari editor tata letak. Kontrol di layar kedua selalu bergetar.</string>
+    <string name="ctrl_rumble_left_min">Minimum motor kiri</string>
+    <string name="ctrl_rumble_left_max">Maksimum motor kiri</string>
+    <string name="ctrl_rumble_right_min">Minimum motor kanan</string>
+    <string name="ctrl_rumble_right_max">Maksimum motor kanan</string>
+    <string name="ctrl_rumble_min_hint">Menaikkan getaran lemah agar terasa. Rentang %1$d sampai %2$d.</string>
+    <string name="ctrl_rumble_max_hint">Membatasi getaran terkuat. 0 mematikan motor ini.</string>
+    <string name="input_haptics_title">Getaran tombol (bawaan %1$d, %2$d md)</string>
+    <string name="input_haptics_strength">Kekuatan getaran</string>
+    <string name="input_haptics_strength_hint">0 mematikan getaran untuk tombol ini</string>
+    <string name="input_haptics_duration">Durasi getaran</string>
+    <string name="input_haptics_off">Mati</string>
+    <string name="input_haptics_light">Ringan</string>
+    <string name="input_haptics_crisp">Tajam</string>
+    <string name="input_haptics_heavy">Kuat</string>
+    <string name="input_haptics_reset">Bawaan</string>
 </resources>

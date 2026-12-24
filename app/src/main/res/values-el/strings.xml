@@ -813,6 +813,15 @@
     <string name="drawer_fxaa">FXAA (εξομάλυνση ακμών)</string>
     <string name="drawer_toon">Περιγράμματα Toon</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">Κλασικό</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">Φορητή LCD</string>
+    <string name="drawer_crt_curvature">Καμπυλότητα CRT</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">Φιλτράρισμα υφών</string>
     <string name="drawer_texture_hint">Παιχνίδια DirectX 9–11, από την επόμενη εκκίνησή τους.</string>
@@ -1393,6 +1402,20 @@
     <string name="air_trigger_rate_low">Χαμηλή</string>
     <string name="air_trigger_rate_normal">Κανονική</string>
     <string name="air_trigger_rate_high">Υψηλή</string>
+    <string name="redmagic_perf_title">Λειτουργία απόδοσης</string>
+    <string name="redmagic_perf_leave">Να το ορίζει το RedMagic</string>
+    <string name="redmagic_perf_default">Χρήση της προεπιλογής (%1$s)</string>
+    <string name="redmagic_perf_hint">Η λειτουργία απόδοσης του RedMagic όσο εκτελείται ένα παιχνίδι. Επαναφέρεται όταν τελειώσει η συνεδρία. Το Diablo παραμένει στην επικάλυψη του RedMagic.</string>
+    <string name="redmagic_perf_unpaired">Απαιτεί σύζευξη του ασύρματου εντοπισμού σφαλμάτων. Μέχρι τότε, η λειτουργία αφήνεται στο RedMagic.</string>
+    <string name="redmagic_perf_needs_pairing">Απαιτεί σύζευξη</string>
+    <string name="redmagic_app_reading">Ανάγνωση της λειτουργίας του RedMagic…</string>
+    <string name="redmagic_app_held">Το RedMagic έχει: %1$s</string>
+    <string name="redmagic_app_other">Τιμή του ίδιου του RedMagic (%1$s)</string>
+    <string name="redmagic_app_failed">Δεν ήταν δυνατή η ανάγνωση ή η ρύθμιση της λειτουργίας του RedMagic: %1$s</string>
+    <string name="redmagic_live_hint_game">Αποθηκεύεται για αυτό το παιχνίδι, οπότε αλλάζει και η ρύθμιση εκκίνησής του. Εφαρμόζεται τώρα και επαναφέρεται όταν τελειώσει η συνεδρία.</string>
+    <string name="redmagic_live_hint_default">Δεν εκτελείται κανένα παιχνίδι, οπότε αυτό αλλάζει την προεπιλογή για όλα τα παιχνίδια. Εφαρμόζεται τώρα.</string>
+    <string name="redmagic_live_diablo">Το Diablo είναι ενεργό για το DroidDeck, οπότε η λειτουργία ορίζεται στην επικάλυψη του RedMagic.</string>
+    <string name="redmagic_live_not_listed">Το RedMagic δεν έχει καταχωρισμένη λειτουργία για το DroidDeck, οπότε δεν υπάρχει τίποτα για αλλαγή.</string>
     <string name="ctrl_dead_zone">Νεκρή ζώνη μοχλού</string>
     <string name="ctrl_steam_button">Κουμπί Steam</string>
     <string name="ctrl_qam_button">Κουμπί QAM</string>
@@ -4092,8 +4115,6 @@
     <string name="setup_bg_limit">Εφαρμογές παρασκηνίου κατά τη συνεδρία</string>
     <string name="setup_bg_limit_hint">Όσο εκτελείται μια συνεδρία, το Android κρατά στην προσωρινή μνήμη το πολύ τόσες εφαρμογές και κλείνει τις υπόλοιπες, ώστε το παιχνίδι να πάρει τη μνήμη τους. Το DroidDeck επαναφέρει το όριο όπως ήταν όταν τελειώσει η συνεδρία. Ο Ασύρματος εντοπισμός σφαλμάτων πρέπει να είναι ενεργός.</string>
     <string name="setup_bg_limit_4">Το πολύ 4</string>
-    <string name="setup_bg_limit_1">Το πολύ 1</string>
-    <string name="setup_bg_limit_0">Καμία</string>
     <string name="setup_adb_pair">Ασύρματος εντοπισμός σφαλμάτων</string>
     <string name="setup_adb_pair_hint">Συζευγνύει το DroidDeck με τον Ασύρματο εντοπισμό σφαλμάτων του Android για τις παραπάνω επιλογές. Το όριο θυγατρικών διαδικασιών παραμένει απενεργοποιημένο.</string>
     <string name="setup_adb_pair_button">Σύζευξη</string>
@@ -5242,4 +5263,21 @@
         <item quantity="one">Η εγκατάσταση αυτή μπορεί να διαγράψει %d αποθηκευμένη κατάσταση. Για να διατηρήσετε την πρόοδό σας, ακυρώστε, φορτώστε την κατάσταση και αποθηκεύστε στο παιχνίδι. Οι κανονικές αποθηκεύσεις στο παιχνίδι δεν επηρεάζονται.</item>
         <item quantity="other">Η εγκατάσταση αυτή μπορεί να διαγράψει %d αποθηκευμένες καταστάσεις. Για να διατηρήσετε την πρόοδό σας, ακυρώστε, φορτώστε κάθε κατάσταση και αποθηκεύστε στο παιχνίδι. Οι κανονικές αποθηκεύσεις στο παιχνίδι δεν επηρεάζονται.</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">Δόνηση εικονικού χειριστηρίου</string>
+    <string name="ctrl_virtual_haptics_hint">Δόνηση και στα πλήκτρα οθόνης πάνω από το παιχνίδι, με την ένταση κάθε πλήκτρου από τον επεξεργαστή διάταξης. Τα πλήκτρα της δεύτερης οθόνης δονούνται πάντα.</string>
+    <string name="ctrl_rumble_left_min">Ελάχιστο αριστερού μοτέρ</string>
+    <string name="ctrl_rumble_left_max">Μέγιστο αριστερού μοτέρ</string>
+    <string name="ctrl_rumble_right_min">Ελάχιστο δεξιού μοτέρ</string>
+    <string name="ctrl_rumble_right_max">Μέγιστο δεξιού μοτέρ</string>
+    <string name="ctrl_rumble_min_hint">Ενισχύει την ασθενή δόνηση ώστε να γίνεται αισθητή. Εύρος %1$d έως %2$d.</string>
+    <string name="ctrl_rumble_max_hint">Περιορίζει την ισχυρότερη δόνηση. Το 0 απενεργοποιεί αυτό το μοτέρ.</string>
+    <string name="input_haptics_title">Δόνηση πλήκτρου (προεπιλογή %1$d, %2$d ms)</string>
+    <string name="input_haptics_strength">Ένταση δόνησης</string>
+    <string name="input_haptics_strength_hint">Το 0 απενεργοποιεί τη δόνηση για αυτό το πλήκτρο</string>
+    <string name="input_haptics_duration">Διάρκεια δόνησης</string>
+    <string name="input_haptics_off">Ανενεργή</string>
+    <string name="input_haptics_light">Ελαφριά</string>
+    <string name="input_haptics_crisp">Κοφτή</string>
+    <string name="input_haptics_heavy">Δυνατή</string>
+    <string name="input_haptics_reset">Προεπιλογή</string>
 </resources>

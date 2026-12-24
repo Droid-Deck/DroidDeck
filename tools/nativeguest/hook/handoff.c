@@ -1304,10 +1304,11 @@ static int ddh_waiter(pid_t pid) {
 static int ddh_pressure_keeps(const char *filename, char *const argv[]) {
     static const char *const kept[] = {"steam", "steam.sh", "steamwebhelper", "droiddeck-steam-x64", "reaper",
                                        "steam-launch-wrapper", "pw-audio-namespace", "gamescope", "gamescopereaper"};
-    static const char *const quick[] = {"awk", "basename", "cat", "cut", "date", "dirname", "egrep", "expr", "fgrep",
-                                        "gawk", "grep", "head", "id", "jq", "ls", "mawk", "mkdir", "mktemp", "pgrep",
-                                        "pidof", "printf", "ps", "readlink", "realpath", "rm", "sed", "seq", "sort",
-                                        "stat", "touch", "tr", "uname", "uniq", "wc", "xprop"};
+    static const char *const quick[] = {"awk", "basename", "cat", "chmod", "cmp", "cut", "date", "dirname", "egrep",
+                                        "expr", "false", "fgrep", "gawk", "grep", "head", "id", "jq", "ln", "ls",
+                                        "mawk", "mkdir", "mktemp", "nproc", "pgrep", "pidof", "printf", "ps",
+                                        "readlink", "realpath", "rm", "rmdir", "sed", "seq", "sort", "stat", "test",
+                                        "touch", "tr", "true", "uname", "uniq", "wc", "xprop"};
     if (ddh_windows_program_outside_wine(filename, argv)) return 1;
     if (filename) {
         for (size_t k = 0; k < sizeof(quick) / sizeof(quick[0]); k++) {

@@ -822,6 +822,15 @@
     <string name="drawer_fxaa">FXAA (suavização de bordas)</string>
     <string name="drawer_toon">Contornos cartoon</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">Clássico</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">LCD portátil</string>
+    <string name="drawer_crt_curvature">Curvatura CRT</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">Filtragem de texturas</string>
     <string name="drawer_texture_hint">Jogos DirectX 9–11, a partir da próxima vez que forem iniciados.</string>
@@ -1400,6 +1409,20 @@
     <string name="air_trigger_rate_low">Baixa</string>
     <string name="air_trigger_rate_normal">Normal</string>
     <string name="air_trigger_rate_high">Alta</string>
+    <string name="redmagic_perf_title">Modo de desempenho</string>
+    <string name="redmagic_perf_leave">Deixar com o RedMagic</string>
+    <string name="redmagic_perf_default">Usar o padrão (%1$s)</string>
+    <string name="redmagic_perf_hint">O modo de desempenho do RedMagic enquanto um jogo está em execução. É restaurado quando a sessão termina. O Diablo continua na sobreposição do RedMagic.</string>
+    <string name="redmagic_perf_unpaired">Requer que a depuração por Wi-Fi esteja pareada. Até lá, o modo fica por conta do RedMagic.</string>
+    <string name="redmagic_perf_needs_pairing">Requer pareamento</string>
+    <string name="redmagic_app_reading">Lendo o modo do RedMagic…</string>
+    <string name="redmagic_app_held">O RedMagic tem: %1$s</string>
+    <string name="redmagic_app_other">Valor próprio do RedMagic (%1$s)</string>
+    <string name="redmagic_app_failed">Não foi possível ler nem definir o modo do RedMagic: %1$s</string>
+    <string name="redmagic_live_hint_game">Salvo para este jogo, então a configuração de inicialização dele também muda. Vale agora e é restaurado quando a sessão termina.</string>
+    <string name="redmagic_live_hint_default">Nenhum jogo está em execução, então isto muda o padrão de todos os jogos. Vale agora.</string>
+    <string name="redmagic_live_diablo">O Diablo está ativado para o DroidDeck, então o modo é definido na sobreposição do RedMagic.</string>
+    <string name="redmagic_live_not_listed">O RedMagic não tem nenhum modo listado para o DroidDeck, então não há nada para mudar.</string>
     <string name="ctrl_dead_zone">Zona morta do analógico</string>
     <string name="ctrl_steam_button">Botão Steam</string>
     <string name="ctrl_qam_button">Botão QAM</string>
@@ -4155,8 +4178,6 @@
     <string name="setup_bg_limit">Apps em segundo plano durante uma sessão</string>
     <string name="setup_bg_limit_hint">Enquanto uma sessão está em andamento, o Android mantém no máximo esse número de apps em cache e fecha o restante, para que o jogo fique com a memória deles. O DroidDeck restaura o limite anterior quando a sessão termina. A Depuração por Wi-Fi precisa estar ativada.</string>
     <string name="setup_bg_limit_4">No máximo 4</string>
-    <string name="setup_bg_limit_1">No máximo 1</string>
-    <string name="setup_bg_limit_0">Nenhum</string>
     <string name="setup_adb_pair">Depuração por Wi-Fi</string>
     <string name="setup_adb_pair_hint">Pareia o DroidDeck com a Depuração por Wi-Fi do Android para as opções acima. O limite de processos filhos continua desativado.</string>
     <string name="setup_adb_pair_button">Parear</string>
@@ -5283,4 +5304,21 @@
         <item quantity="one">Esta instalação pode descartar %d estado salvo. Para manter seu progresso, cancele, carregue o estado e salve no jogo. Os salvamentos normais no jogo não são afetados.</item>
         <item quantity="other">Esta instalação pode descartar %d estados salvos. Para manter seu progresso, cancele, carregue cada estado e salve no jogo. Os salvamentos normais no jogo não são afetados.</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">Vibração do controle virtual</string>
+    <string name="ctrl_virtual_haptics_hint">Vibra também nos controles na tela sobre o jogo, com a intensidade de cada botão definida no editor de layout. Os controles da segunda tela sempre vibram.</string>
+    <string name="ctrl_rumble_left_min">Mínimo do motor esquerdo</string>
+    <string name="ctrl_rumble_left_max">Máximo do motor esquerdo</string>
+    <string name="ctrl_rumble_right_min">Mínimo do motor direito</string>
+    <string name="ctrl_rumble_right_max">Máximo do motor direito</string>
+    <string name="ctrl_rumble_min_hint">Reforça vibrações fracas para que sejam sentidas. Faixa de %1$d a %2$d.</string>
+    <string name="ctrl_rumble_max_hint">Limita a vibração mais forte. 0 desliga este motor.</string>
+    <string name="input_haptics_title">Vibração do botão (padrão %1$d, %2$d ms)</string>
+    <string name="input_haptics_strength">Intensidade da vibração</string>
+    <string name="input_haptics_strength_hint">0 desativa a vibração deste botão</string>
+    <string name="input_haptics_duration">Duração da vibração</string>
+    <string name="input_haptics_off">Desligada</string>
+    <string name="input_haptics_light">Leve</string>
+    <string name="input_haptics_crisp">Nítida</string>
+    <string name="input_haptics_heavy">Forte</string>
+    <string name="input_haptics_reset">Padrão</string>
 </resources>

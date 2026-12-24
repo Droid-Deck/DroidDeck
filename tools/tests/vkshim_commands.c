@@ -134,6 +134,1132 @@ static void swapchain_replay(int reuse) {
   if (reuse) handle_died((uintptr_t)old);
 }
 
+static uint64_t next_set = 1000;
+
+static VkResult allocate_sets(VkDevice dev, const VkDescriptorSetAllocateInfo *info, VkDescriptorSet *out) {
+  for (uint32_t i = 0; i < info->descriptorSetCount; i++) out[i] = (VkDescriptorSet)next_set++;
+  return VK_SUCCESS;
+}
+
+static void write_sets(VkDevice dev, uint32_t writes, const VkWriteDescriptorSet *w, uint32_t copies,
+                       const VkCopyDescriptorSet *c) {}
+
+static void write_buffers(VkDescriptorSet set, uint32_t binding, uint32_t element, uint32_t count, uint64_t buffer) {
+  VkDescriptorBufferInfo info[4];
+  for (uint32_t i = 0; i < count; i++) info[i] = (VkDescriptorBufferInfo){(VkBuffer)(buffer + i), 0, VK_WHOLE_SIZE};
+  VkWriteDescriptorSet w = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set, .dstBinding = binding,
+                            .dstArrayElement = element, .descriptorCount = count,
+                            .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = info};
+  CALL(vkUpdateDescriptorSets)((VkDevice)4, 1, &w, 0, NULL);
+}
+
+// The first buffer of each update that is kept, oldest first; 0 for a copy.
+static void kept(uint32_t count, const uint64_t *buffers) {
+  updates_prune();
+  assert(updates_count == count);
+  uint32_t i = 0;
+  for (struct shim_rec *r = updates_head; r; r = r->cb_next, i++) {
+    const struct rec_vkUpdateDescriptorSets *u = (const struct rec_vkUpdateDescriptorSets *)r;
+    assert(i < count);
+    assert(buffers[i] == (u->descriptorCopyCount ? 0 : (uint64_t)(uintptr_t)u->pDescriptorWrites[0].pBufferInfo[0].buffer));
+    if (!r->cb_next) assert(r == updates_tail);
+  }
+  assert(i == count);
+}
+
+static uint64_t next_layout = 500;
+static uint64_t next_buffer = 8000;
+static uint64_t next_view = 9000;
+static uint64_t next_pool = 700;
+static uint64_t forced_set = 0;
+static uint64_t forced_buffer = 0;
+
+static VkResult create_set_layout(VkDevice dev, const VkDescriptorSetLayoutCreateInfo *info,
+                                  const VkAllocationCallbacks *alloc, VkDescriptorSetLayout *out) {
+  *out = (VkDescriptorSetLayout)next_layout++;
+  return VK_SUCCESS;
+}
+
+static VkResult create_buffer(VkDevice dev, const VkBufferCreateInfo *info, const VkAllocationCallbacks *alloc,
+                              VkBuffer *out) {
+  *out = (VkBuffer)(forced_buffer ? forced_buffer : next_buffer++);
+  forced_buffer = 0;
+  return VK_SUCCESS;
+}
+
+static void destroy_buffer(VkDevice dev, VkBuffer buf, const VkAllocationCallbacks *alloc) {}
+
+static VkResult create_image_view(VkDevice dev, const VkImageViewCreateInfo *info, const VkAllocationCallbacks *alloc,
+                                  VkImageView *out) {
+  *out = (VkImageView)next_view++;
+  return VK_SUCCESS;
+}
+
+static VkResult create_descriptor_pool(VkDevice dev, const VkDescriptorPoolCreateInfo *info,
+                                       const VkAllocationCallbacks *alloc, VkDescriptorPool *out) {
+  *out = (VkDescriptorPool)next_pool++;
+  return VK_SUCCESS;
+}
+
+static VkResult reset_descriptor_pool(VkDevice dev, VkDescriptorPool pool, VkDescriptorPoolResetFlags flags) {
+  return VK_SUCCESS;
+}
+
+static VkResult free_descriptor_sets(VkDevice dev, VkDescriptorPool pool, uint32_t count, const VkDescriptorSet *sets) {
+  return VK_SUCCESS;
+}
+
+static VkResult allocate_sets_forced(VkDevice dev, const VkDescriptorSetAllocateInfo *info, VkDescriptorSet *out) {
+  for (uint32_t i = 0; i < info->descriptorSetCount; i++) {
+    out[i] = (VkDescriptorSet)(forced_set ? forced_set : next_set++);
+    forced_set = 0;
+  }
+  return VK_SUCCESS;
+}
+
+// Simulated descriptor table driven by down.vkUpdateDescriptorSets during replay_update() checks.
+#define SIM_SETS 8
+#define SIM_BINDINGS 4
+#define SIM_ELEMS 16
+static VkDescriptorSet sim_sets[SIM_SETS];
+static uint32_t sim_set_count;
+static uint32_t sim_binding_counts[SIM_BINDINGS];
+static uint64_t sim_val[SIM_SETS][SIM_BINDINGS][SIM_ELEMS];
+static VkDescriptorType sim_type[SIM_SETS][SIM_BINDINGS][SIM_ELEMS];
+static uint32_t sim_replayed_writes, sim_replayed_copies;
+
+static void sim_reset(const VkDescriptorSet *sets, uint32_t nsets, const uint32_t *bcounts, uint32_t nbindings) {
+  sim_set_count = nsets;
+  for (uint32_t i = 0; i < nsets; i++) sim_sets[i] = sets[i];
+  for (uint32_t b = 0; b < SIM_BINDINGS; b++) sim_binding_counts[b] = b < nbindings ? bcounts[b] : 0;
+  memset(sim_val, 0, sizeof(sim_val));
+  memset(sim_type, 0, sizeof(sim_type));
+  sim_replayed_writes = sim_replayed_copies = 0;
+}
+
+static int sim_find_set(VkDescriptorSet s) {
+  for (uint32_t i = 0; i < sim_set_count; i++)
+    if (sim_sets[i] == s) return (int)i;
+  return -1;
+}
+
+static void sim_step_slot(uint32_t *b, uint32_t *e) {
+  (*e)++;
+  while (*b < SIM_BINDINGS && *e >= sim_binding_counts[*b]) {
+    (*b)++;
+    *e = 0;
+  }
+}
+
+static void sim_apply_updates(VkDevice dev, uint32_t nw, const VkWriteDescriptorSet *ws, uint32_t nc,
+                              const VkCopyDescriptorSet *cs) {
+  sim_replayed_writes += nw;
+  sim_replayed_copies += nc;
+  for (uint32_t i = 0; i < nw; i++) {
+    int s = sim_find_set(ws[i].dstSet);
+    if (s < 0) continue;
+    uint32_t b = ws[i].dstBinding, e = ws[i].dstArrayElement;
+    while (b < SIM_BINDINGS && sim_binding_counts[b] == 0) {
+      b++;
+      e = 0;
+    }
+    for (uint32_t j = 0; j < ws[i].descriptorCount; j++) {
+      assert(b < SIM_BINDINGS && e < sim_binding_counts[b]);
+      uint64_t v = 0;
+      if (ws[i].pBufferInfo) v = (uint64_t)(uintptr_t)ws[i].pBufferInfo[j].buffer;
+      else if (ws[i].pImageInfo) v = (uint64_t)(uintptr_t)ws[i].pImageInfo[j].imageView;
+      else if (ws[i].pTexelBufferView) v = (uint64_t)(uintptr_t)ws[i].pTexelBufferView[j];
+      sim_val[s][b][e] = v;
+      sim_type[s][b][e] = ws[i].descriptorType;
+      if (j + 1 < ws[i].descriptorCount) sim_step_slot(&b, &e);
+    }
+  }
+  for (uint32_t i = 0; i < nc; i++) {
+    int ss = sim_find_set(cs[i].srcSet), ds = sim_find_set(cs[i].dstSet);
+    if (ss < 0 || ds < 0) continue;
+    uint64_t tmp_v[64];
+    VkDescriptorType tmp_t[64];
+    uint32_t sb = cs[i].srcBinding, se = cs[i].srcArrayElement;
+    while (sb < SIM_BINDINGS && sim_binding_counts[sb] == 0) {
+      sb++;
+      se = 0;
+    }
+    for (uint32_t j = 0; j < cs[i].descriptorCount; j++) {
+      assert(sb < SIM_BINDINGS && se < sim_binding_counts[sb]);
+      tmp_v[j] = sim_val[ss][sb][se];
+      tmp_t[j] = sim_type[ss][sb][se];
+      if (j + 1 < cs[i].descriptorCount) sim_step_slot(&sb, &se);
+    }
+    uint32_t db = cs[i].dstBinding, de = cs[i].dstArrayElement;
+    while (db < SIM_BINDINGS && sim_binding_counts[db] == 0) {
+      db++;
+      de = 0;
+    }
+    for (uint32_t j = 0; j < cs[i].descriptorCount; j++) {
+      assert(db < SIM_BINDINGS && de < sim_binding_counts[db]);
+      sim_val[ds][db][de] = tmp_v[j];
+      sim_type[ds][db][de] = tmp_t[j];
+      if (j + 1 < cs[i].descriptorCount) sim_step_slot(&db, &de);
+    }
+  }
+}
+
+static void replay_all_updates_into_sim(void) {
+  PFN_vkUpdateDescriptorSets prev = down.vkUpdateDescriptorSets;
+  down.vkUpdateDescriptorSets = sim_apply_updates;
+  for (struct shim_rec *r = updates_head; r; r = r->cb_next) assert(replay_update(r) == 0);
+  down.vkUpdateDescriptorSets = prev;
+}
+
+static VkBuffer make_live_buffer(VkDevice dev) {
+  VkBufferCreateInfo bci = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = 256,
+                            .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT};
+  VkBuffer b = VK_NULL_HANDLE;
+  assert(CALL(vkCreateBuffer)(dev, &bci, NULL, &b) == VK_SUCCESS);
+  return b;
+}
+
+static VkImageView make_live_image_view(VkDevice dev) {
+  VkImageViewCreateInfo ici = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+  VkImageView v = VK_NULL_HANDLE;
+  assert(CALL(vkCreateImageView)(dev, &ici, NULL, &v) == VK_SUCCESS);
+  return v;
+}
+
+static void descriptor_copy_and_mutable_updates(void) {
+  VkDevice dev = (VkDevice)4;
+  down.vkCreateDescriptorSetLayout = create_set_layout;
+  down.vkAllocateDescriptorSets = allocate_sets_forced;
+  down.vkUpdateDescriptorSets = write_sets;
+  down.vkCreateBuffer = create_buffer;
+  down.vkDestroyBuffer = destroy_buffer;
+  down.vkCreateImageView = create_image_view;
+  down.vkCreateDescriptorPool = create_descriptor_pool;
+  down.vkResetDescriptorPool = reset_descriptor_pool;
+  down.vkFreeDescriptorSets = free_descriptor_sets;
+
+  VkDescriptorPoolSize pool_sizes[4] = {
+      {.type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 4096},
+      {.type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .descriptorCount = 1024},
+      {.type = VK_DESCRIPTOR_TYPE_MUTABLE_EXT, .descriptorCount = 1024},
+      {.type = VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK, .descriptorCount = 256},
+  };
+  VkDescriptorPoolCreateInfo pci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+                                    .flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT, .maxSets = 64,
+                                    .poolSizeCount = 4, .pPoolSizes = pool_sizes};
+  VkDescriptorPool pool_a, pool_b;
+  assert(CALL(vkCreateDescriptorPool)(dev, &pci, NULL, &pool_a) == VK_SUCCESS);
+  assert(CALL(vkCreateDescriptorPool)(dev, &pci, NULL, &pool_b) == VK_SUCCESS);
+
+  VkDescriptorType mutable_allowed[2] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE};
+  VkMutableDescriptorTypeListEXT mutable_lists[2] = {
+      {.descriptorTypeCount = 2, .pDescriptorTypes = mutable_allowed},
+      {.descriptorTypeCount = 0, .pDescriptorTypes = NULL},
+  };
+  VkMutableDescriptorTypeCreateInfoEXT mutable_info = {
+      .sType = VK_STRUCTURE_TYPE_MUTABLE_DESCRIPTOR_TYPE_CREATE_INFO_EXT,
+      .mutableDescriptorTypeListCount = 2,
+      .pMutableDescriptorTypeLists = mutable_lists,
+  };
+  VkDescriptorSetLayoutBinding heap_bindings[2] = {
+      {.binding = 0, .descriptorType = VK_DESCRIPTOR_TYPE_MUTABLE_EXT, .descriptorCount = 16},
+      {.binding = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 16},
+  };
+  VkDescriptorSetLayoutCreateInfo heap_ci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+                                             .pNext = &mutable_info, .bindingCount = 2, .pBindings = heap_bindings};
+  VkDescriptorSetLayout heap_layout;
+  assert(CALL(vkCreateDescriptorSetLayout)(dev, &heap_ci, NULL, &heap_layout) == VK_SUCCESS);
+
+  VkDescriptorSetLayout layouts[3] = {heap_layout, heap_layout, heap_layout};
+  VkDescriptorSet set[3];
+  VkDescriptorSetAllocateInfo alloc = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+                                       .descriptorPool = pool_a, .descriptorSetCount = 3, .pSetLayouts = layouts};
+  assert(CALL(vkAllocateDescriptorSets)(dev, &alloc, set) == VK_SUCCESS);
+
+  VkBuffer live_buf[4];
+  for (int i = 0; i < 4; i++) live_buf[i] = make_live_buffer(dev);
+  VkImageView live_img[2] = {make_live_image_view(dev), make_live_image_view(dev)};
+
+  for (uint64_t frame = 0; frame < 20000; frame++) {
+    if ((frame & 1) == 0) {
+      VkDescriptorBufferInfo bi[2] = {{live_buf[frame & 3], 0, VK_WHOLE_SIZE},
+                                      {live_buf[(frame + 1) & 3], 0, VK_WHOLE_SIZE}};
+      VkWriteDescriptorSet w = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set[0], .dstBinding = 0,
+                                .dstArrayElement = 0, .descriptorCount = 2,
+                                .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = bi};
+      CALL(vkUpdateDescriptorSets)(dev, 1, &w, 0, NULL);
+    } else {
+      VkDescriptorImageInfo ii[2] = {{VK_NULL_HANDLE, live_img[0], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+                                     {VK_NULL_HANDLE, live_img[1], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
+      VkWriteDescriptorSet w = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set[0], .dstBinding = 0,
+                                .dstArrayElement = 0, .descriptorCount = 2,
+                                .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .pImageInfo = ii};
+      CALL(vkUpdateDescriptorSets)(dev, 1, &w, 0, NULL);
+    }
+    VkCopyDescriptorSet copy = {.sType = VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET, .srcSet = set[0], .srcBinding = 0,
+                                .dstSet = set[1], .dstBinding = 0, .descriptorCount = 2};
+    CALL(vkUpdateDescriptorSets)(dev, 0, NULL, 1, &copy);
+    assert(updates_count <= 1032);
+  }
+  updates_prune();
+  assert(updates_count == 3);
+  sim_reset(set, 3, (uint32_t[]){16, 16}, 2);
+  replay_all_updates_into_sim();
+  assert(sim_replayed_copies == 0);
+  assert(sim_val[0][0][0] == (uintptr_t)live_img[0] && sim_type[0][0][0] == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE);
+  assert(sim_val[0][0][1] == (uintptr_t)live_img[1] && sim_type[0][0][1] == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE);
+  assert(sim_val[1][0][0] == (uintptr_t)live_img[0] && sim_type[1][0][0] == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE);
+  assert(sim_val[1][0][1] == (uintptr_t)live_img[1] && sim_type[1][0][1] == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE);
+
+  VkDescriptorBufferInfo cyc_bi = {live_buf[0], 0, VK_WHOLE_SIZE};
+  VkWriteDescriptorSet cyc_init = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set[0], .dstBinding = 1,
+                                   .dstArrayElement = 0, .descriptorCount = 1,
+                                   .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &cyc_bi};
+  CALL(vkUpdateDescriptorSets)(dev, 1, &cyc_init, 0, NULL);
+  VkCopyDescriptorSet ab = {.sType = VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET, .srcSet = set[0], .srcBinding = 1,
+                            .dstSet = set[1], .dstBinding = 1, .descriptorCount = 1};
+  VkCopyDescriptorSet ba = {.sType = VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET, .srcSet = set[1], .srcBinding = 1,
+                            .dstSet = set[0], .dstBinding = 1, .descriptorCount = 1};
+  for (uint32_t i = 0; i < 100000; i++) {
+    CALL(vkUpdateDescriptorSets)(dev, 0, NULL, 1, (i & 1) ? &ba : &ab);
+    assert(updates_count <= 1040);
+  }
+  updates_prune();
+  assert(updates_count <= 6);
+  sim_reset(set, 3, (uint32_t[]){16, 16}, 2);
+  replay_all_updates_into_sim();
+  assert(sim_val[0][1][0] == (uintptr_t)live_buf[0] && sim_val[1][1][0] == (uintptr_t)live_buf[0]);
+
+  VkDescriptorBufferInfo sw_a = {live_buf[1], 0, VK_WHOLE_SIZE};
+  VkDescriptorBufferInfo sw_b = {live_buf[2], 0, VK_WHOLE_SIZE};
+  VkWriteDescriptorSet sw_init[2] = {
+      {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set[0], .dstBinding = 1, .dstArrayElement = 1,
+       .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &sw_a},
+      {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set[1], .dstBinding = 1, .dstArrayElement = 1,
+       .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &sw_b},
+  };
+  CALL(vkUpdateDescriptorSets)(dev, 2, sw_init, 0, NULL);
+  VkCopyDescriptorSet c_ac = {.sType = VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET, .srcSet = set[0], .srcBinding = 1,
+                              .srcArrayElement = 1, .dstSet = set[2], .dstBinding = 1, .dstArrayElement = 1,
+                              .descriptorCount = 1};
+  VkCopyDescriptorSet c_ba = {.sType = VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET, .srcSet = set[1], .srcBinding = 1,
+                              .srcArrayElement = 1, .dstSet = set[0], .dstBinding = 1, .dstArrayElement = 1,
+                              .descriptorCount = 1};
+  VkCopyDescriptorSet c_cb = {.sType = VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET, .srcSet = set[2], .srcBinding = 1,
+                              .srcArrayElement = 1, .dstSet = set[1], .dstBinding = 1, .dstArrayElement = 1,
+                              .descriptorCount = 1};
+  for (uint32_t i = 0; i < 3001; i++) {
+    CALL(vkUpdateDescriptorSets)(dev, 0, NULL, 1, &c_ac);
+    CALL(vkUpdateDescriptorSets)(dev, 0, NULL, 1, &c_ba);
+    CALL(vkUpdateDescriptorSets)(dev, 0, NULL, 1, &c_cb);
+    assert(updates_count <= 1050);
+  }
+  updates_prune();
+  assert(updates_count <= 10);
+  sim_reset(set, 3, (uint32_t[]){16, 16}, 2);
+  replay_all_updates_into_sim();
+  assert(sim_val[0][1][1] == (uintptr_t)live_buf[2]);
+  assert(sim_val[1][1][1] == (uintptr_t)live_buf[1]);
+  assert(sim_val[2][1][1] == (uintptr_t)live_buf[1]);
+
+  VkDescriptorBufferInfo m0 = {live_buf[0], 0, VK_WHOLE_SIZE};
+  VkDescriptorBufferInfo m1 = {live_buf[1], 0, VK_WHOLE_SIZE};
+  VkDescriptorBufferInfo m2 = {live_buf[2], 0, VK_WHOLE_SIZE};
+  VkWriteDescriptorSet mw0 = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set[0], .dstBinding = 1,
+                              .dstArrayElement = 3, .descriptorCount = 1,
+                              .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &m0};
+  CALL(vkUpdateDescriptorSets)(dev, 1, &mw0, 0, NULL);
+  VkWriteDescriptorSet mixed_w = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set[0], .dstBinding = 1,
+                                  .dstArrayElement = 3, .descriptorCount = 1,
+                                  .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &m1};
+  VkCopyDescriptorSet mixed_c = {.sType = VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET, .srcSet = set[0], .srcBinding = 1,
+                                 .srcArrayElement = 3, .dstSet = set[1], .dstBinding = 1, .dstArrayElement = 3,
+                                 .descriptorCount = 1};
+  CALL(vkUpdateDescriptorSets)(dev, 1, &mixed_w, 1, &mixed_c);
+  VkWriteDescriptorSet mw2 = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set[0], .dstBinding = 1,
+                              .dstArrayElement = 3, .descriptorCount = 1,
+                              .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &m2};
+  CALL(vkUpdateDescriptorSets)(dev, 1, &mw2, 0, NULL);
+  updates_prune();
+  sim_reset(set, 3, (uint32_t[]){16, 16}, 2);
+  replay_all_updates_into_sim();
+  assert(sim_val[0][1][3] == (uintptr_t)live_buf[2] && sim_val[1][1][3] == (uintptr_t)live_buf[1]);
+
+  // Compatibility case: null VK_DESCRIPTOR_TYPE_MUTABLE_EXT reset writes.
+  for (uint64_t i = 0; i < 5000; i++) {
+    VkWriteDescriptorSet mw = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set[0], .dstBinding = 0,
+                               .dstArrayElement = 4, .descriptorCount = 2,
+                               .descriptorType = VK_DESCRIPTOR_TYPE_MUTABLE_EXT};
+    CALL(vkUpdateDescriptorSets)(dev, 1, &mw, 0, NULL);
+    assert(updates_count <= 1060);
+  }
+  updates_prune();
+  uint32_t mutable_kept = 0;
+  for (struct shim_rec *r = updates_head; r; r = r->cb_next) {
+    const struct rec_vkUpdateDescriptorSets *u = (const struct rec_vkUpdateDescriptorSets *)r;
+    if (u->descriptorWriteCount && u->pDescriptorWrites[0].descriptorType == VK_DESCRIPTOR_TYPE_MUTABLE_EXT)
+      mutable_kept++;
+  }
+  assert(mutable_kept == 1);
+
+  assert(CALL(vkFreeDescriptorSets)(dev, pool_a, 3, set) == VK_SUCCESS);
+  kept(0, NULL);
+
+  VkDescriptorSet src_a, dst_b;
+  VkDescriptorSetAllocateInfo alloc_a = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+                                         .descriptorPool = pool_a, .descriptorSetCount = 1, .pSetLayouts = &heap_layout};
+  VkDescriptorSetAllocateInfo alloc_b = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+                                         .descriptorPool = pool_b, .descriptorSetCount = 1, .pSetLayouts = &heap_layout};
+  assert(CALL(vkAllocateDescriptorSets)(dev, &alloc_a, &src_a) == VK_SUCCESS);
+  assert(CALL(vkAllocateDescriptorSets)(dev, &alloc_b, &dst_b) == VK_SUCCESS);
+
+  VkDescriptorBufferInfo lb0 = {live_buf[0], 0, VK_WHOLE_SIZE};
+  VkWriteDescriptorSet w_a = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = src_a, .dstBinding = 1,
+                              .dstArrayElement = 0, .descriptorCount = 1,
+                              .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &lb0};
+  VkCopyDescriptorSet c_ab = {.sType = VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET, .srcSet = src_a, .srcBinding = 1,
+                              .dstSet = dst_b, .dstBinding = 1, .descriptorCount = 1};
+  CALL(vkUpdateDescriptorSets)(dev, 1, &w_a, 0, NULL);
+  CALL(vkUpdateDescriptorSets)(dev, 0, NULL, 1, &c_ab);
+  uint64_t saved_src_handle = (uint64_t)(uintptr_t)src_a;
+  assert(CALL(vkFreeDescriptorSets)(dev, pool_a, 1, &src_a) == VK_SUCCESS);
+  sim_reset(&dst_b, 1, (uint32_t[]){16, 16}, 2);
+  replay_all_updates_into_sim();
+  assert(sim_val[0][1][0] == (uintptr_t)live_buf[0]);
+
+  forced_set = saved_src_handle;
+  VkDescriptorSet src_reused;
+  assert(CALL(vkAllocateDescriptorSets)(dev, &alloc_a, &src_reused) == VK_SUCCESS);
+  assert((uint64_t)(uintptr_t)src_reused == saved_src_handle);
+  VkDescriptorBufferInfo lb1 = {live_buf[1], 0, VK_WHOLE_SIZE};
+  VkWriteDescriptorSet w_reused = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = src_reused,
+                                   .dstBinding = 1, .dstArrayElement = 0, .descriptorCount = 1,
+                                   .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &lb1};
+  CALL(vkUpdateDescriptorSets)(dev, 1, &w_reused, 0, NULL);
+  VkDescriptorSet pair_sets[2] = {src_reused, dst_b};
+  sim_reset(pair_sets, 2, (uint32_t[]){16, 16}, 2);
+  replay_all_updates_into_sim();
+  assert(sim_val[0][1][0] == (uintptr_t)live_buf[1]);
+  assert(sim_val[1][1][0] == (uintptr_t)live_buf[0]);
+
+  VkDescriptorBufferInfo lb2 = {live_buf[2], 0, VK_WHOLE_SIZE};
+  VkWriteDescriptorSet w_a2 = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = src_reused, .dstBinding = 1,
+                               .dstArrayElement = 1, .descriptorCount = 1,
+                               .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &lb2};
+  VkCopyDescriptorSet c_ab2 = {.sType = VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET, .srcSet = src_reused, .srcBinding = 1,
+                               .srcArrayElement = 1, .dstSet = dst_b, .dstBinding = 1, .dstArrayElement = 1,
+                               .descriptorCount = 1};
+  CALL(vkUpdateDescriptorSets)(dev, 1, &w_a2, 0, NULL);
+  CALL(vkUpdateDescriptorSets)(dev, 0, NULL, 1, &c_ab2);
+  assert(CALL(vkResetDescriptorPool)(dev, pool_a, 0) == VK_SUCCESS);
+  sim_reset(&dst_b, 1, (uint32_t[]){16, 16}, 2);
+  replay_all_updates_into_sim();
+  assert(sim_val[0][1][0] == (uintptr_t)live_buf[0]);
+  assert(sim_val[0][1][1] == (uintptr_t)live_buf[2]);
+
+  VkDescriptorSet src_r;
+  assert(CALL(vkAllocateDescriptorSets)(dev, &alloc_a, &src_r) == VK_SUCCESS);
+  VkBuffer doomed_buf = make_live_buffer(dev);
+  uint64_t doomed_handle = (uint64_t)(uintptr_t)doomed_buf;
+  VkDescriptorBufferInfo lb_doomed = {doomed_buf, 0, VK_WHOLE_SIZE};
+  VkWriteDescriptorSet w_doomed = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = src_r, .dstBinding = 1,
+                                   .dstArrayElement = 2, .descriptorCount = 1,
+                                   .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &lb_doomed};
+  VkCopyDescriptorSet c_doomed = {.sType = VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET, .srcSet = src_r, .srcBinding = 1,
+                                  .srcArrayElement = 2, .dstSet = dst_b, .dstBinding = 1, .dstArrayElement = 2,
+                                  .descriptorCount = 1};
+  CALL(vkUpdateDescriptorSets)(dev, 1, &w_doomed, 0, NULL);
+  CALL(vkUpdateDescriptorSets)(dev, 0, NULL, 1, &c_doomed);
+  CALL(vkDestroyBuffer)(dev, doomed_buf, NULL);
+  forced_buffer = doomed_handle;
+  VkBuffer reused_buf = make_live_buffer(dev);
+  assert((uint64_t)(uintptr_t)reused_buf == doomed_handle);
+  updates_prune();
+  sim_reset(&dst_b, 1, (uint32_t[]){16, 16}, 2);
+  replay_all_updates_into_sim();
+  assert(sim_val[0][1][2] == 0);
+  CALL(vkDestroyBuffer)(dev, reused_buf, NULL);
+
+  assert(CALL(vkResetDescriptorPool)(dev, pool_a, 0) == VK_SUCCESS);
+  assert(CALL(vkResetDescriptorPool)(dev, pool_b, 0) == VK_SUCCESS);
+  kept(0, NULL);
+
+  VkDescriptorSetLayoutBinding x_bindings[3] = {
+      {.binding = 2, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 2},
+      {.binding = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 0},
+      {.binding = 0, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 1},
+  };
+  VkDescriptorSetLayoutCreateInfo x_ci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+                                          .bindingCount = 3, .pBindings = x_bindings};
+  VkDescriptorSetLayout x_layout;
+  assert(CALL(vkCreateDescriptorSetLayout)(dev, &x_ci, NULL, &x_layout) == VK_SUCCESS);
+  VkDescriptorSetLayout x_layouts[3] = {x_layout, x_layout, x_layout};
+  VkDescriptorSet xset[3];
+  VkDescriptorSetAllocateInfo xalloc = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+                                        .descriptorPool = pool_a, .descriptorSetCount = 3, .pSetLayouts = x_layouts};
+  assert(CALL(vkAllocateDescriptorSets)(dev, &xalloc, xset) == VK_SUCCESS);
+
+  for (uint32_t i = 0; i < 5000; i++) {
+    VkDescriptorBufferInfo xbi[3] = {{live_buf[0], 0, VK_WHOLE_SIZE},
+                                     {live_buf[1], 0, VK_WHOLE_SIZE},
+                                     {live_buf[2], 0, VK_WHOLE_SIZE}};
+    VkWriteDescriptorSet xw = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = xset[0], .dstBinding = 0,
+                               .dstArrayElement = 0, .descriptorCount = 3,
+                               .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = xbi};
+    CALL(vkUpdateDescriptorSets)(dev, 1, &xw, 0, NULL);
+    assert(updates_count <= 1028);
+  }
+  updates_prune();
+  assert(updates_count == 1);
+
+  VkCopyDescriptorSet xcopy = {.sType = VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET, .srcSet = xset[0], .srcBinding = 0,
+                               .dstSet = xset[1], .dstBinding = 0, .descriptorCount = 3};
+  CALL(vkUpdateDescriptorSets)(dev, 0, NULL, 1, &xcopy);
+  VkDescriptorBufferInfo xover = {live_buf[3], 0, VK_WHOLE_SIZE};
+  VkWriteDescriptorSet xw0 = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = xset[0], .dstBinding = 0,
+                              .dstArrayElement = 0, .descriptorCount = 1,
+                              .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &xover};
+  VkWriteDescriptorSet xw2 = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = xset[0], .dstBinding = 2,
+                              .dstArrayElement = 0, .descriptorCount = 1,
+                              .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &xover};
+  VkWriteDescriptorSet xw3 = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = xset[0], .dstBinding = 2,
+                              .dstArrayElement = 1, .descriptorCount = 1,
+                              .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &xover};
+  CALL(vkUpdateDescriptorSets)(dev, 1, &xw0, 0, NULL);
+  CALL(vkUpdateDescriptorSets)(dev, 1, &xw2, 0, NULL);
+  CALL(vkUpdateDescriptorSets)(dev, 1, &xw3, 0, NULL);
+  assert(CALL(vkFreeDescriptorSets)(dev, pool_a, 1, &xset[0]) == VK_SUCCESS);
+  updates_prune();
+  assert(updates_count == 3);
+  sim_reset(&xset[1], 1, (uint32_t[]){1, 0, 2}, 3);
+  replay_all_updates_into_sim();
+  assert(sim_val[0][0][0] == (uintptr_t)live_buf[0]);
+  assert(sim_val[0][2][0] == (uintptr_t)live_buf[1]);
+  assert(sim_val[0][2][1] == (uintptr_t)live_buf[2]);
+
+  VkBuffer xdead = make_live_buffer(dev);
+  VkDescriptorBufferInfo xbi_partial[3] = {{xdead, 0, VK_WHOLE_SIZE},
+                                           {live_buf[1], 0, VK_WHOLE_SIZE},
+                                           {live_buf[2], 0, VK_WHOLE_SIZE}};
+  VkWriteDescriptorSet xw_partial = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = xset[2], .dstBinding = 0,
+                                     .dstArrayElement = 0, .descriptorCount = 3,
+                                     .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = xbi_partial};
+  CALL(vkUpdateDescriptorSets)(dev, 1, &xw_partial, 0, NULL);
+  CALL(vkDestroyBuffer)(dev, xdead, NULL);
+  sim_reset(&xset[2], 1, (uint32_t[]){1, 0, 2}, 3);
+  replay_all_updates_into_sim();
+  assert(sim_val[0][0][0] == 0);
+  assert(sim_val[0][2][0] == (uintptr_t)live_buf[1]);
+  assert(sim_val[0][2][1] == (uintptr_t)live_buf[2]);
+
+  assert(CALL(vkResetDescriptorPool)(dev, pool_a, 0) == VK_SUCCESS);
+  kept(0, NULL);
+
+  VkDescriptorSetLayoutBinding wide_bindings[2] = {
+      {.binding = 0, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 320},
+      {.binding = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 320},
+  };
+  VkDescriptorSetLayoutCreateInfo wide_ci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+                                             .bindingCount = 2, .pBindings = wide_bindings};
+  VkDescriptorSetLayout wide_layout;
+  assert(CALL(vkCreateDescriptorSetLayout)(dev, &wide_ci, NULL, &wide_layout) == VK_SUCCESS);
+  VkDescriptorSet wide_a, wide_b;
+  VkDescriptorSetAllocateInfo walloc_a = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+                                          .descriptorPool = pool_a, .descriptorSetCount = 1, .pSetLayouts = &wide_layout};
+  VkDescriptorSetAllocateInfo walloc_b = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+                                          .descriptorPool = pool_b, .descriptorSetCount = 1, .pSetLayouts = &wide_layout};
+  assert(CALL(vkAllocateDescriptorSets)(dev, &walloc_a, &wide_a) == VK_SUCCESS);
+  assert(CALL(vkAllocateDescriptorSets)(dev, &walloc_b, &wide_b) == VK_SUCCESS);
+
+  VkDescriptorBufferInfo wide_bi[300];
+  for (uint32_t j = 0; j < 300; j++) wide_bi[j] = (VkDescriptorBufferInfo){live_buf[j & 3], 0, VK_WHOLE_SIZE};
+  VkWriteDescriptorSet wide_w = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = wide_a, .dstBinding = 0,
+                                 .dstArrayElement = 0, .descriptorCount = 300,
+                                 .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = wide_bi};
+  CALL(vkUpdateDescriptorSets)(dev, 1, &wide_w, 0, NULL);
+  VkCopyDescriptorSet wab = {.sType = VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET, .srcSet = wide_a, .srcBinding = 0,
+                             .dstSet = wide_b, .dstBinding = 0, .descriptorCount = 1};
+  VkCopyDescriptorSet wba = {.sType = VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET, .srcSet = wide_b, .srcBinding = 0,
+                             .dstSet = wide_a, .dstBinding = 0, .descriptorCount = 1};
+  for (uint32_t i = 0; i < 20000; i++) {
+    CALL(vkUpdateDescriptorSets)(dev, 0, NULL, 1, (i & 1) ? &wba : &wab);
+    assert(updates_count <= 1040);
+  }
+  updates_prune();
+  assert(updates_count <= 4);
+  int saw_a0 = 0, saw_b0_cyc = 0;
+  for (struct shim_rec *r = updates_head; r; r = r->cb_next) {
+    const struct rec_vkUpdateDescriptorSets *u = (const struct rec_vkUpdateDescriptorSets *)r;
+    assert(u->descriptorCopyCount == 0);
+    for (uint32_t i = 0; i < u->descriptorWriteCount; i++) {
+      const VkWriteDescriptorSet *w = &u->pDescriptorWrites[i];
+      if (w->dstSet == wide_a && w->dstBinding == 0 && w->dstArrayElement == 0 && w->pBufferInfo[0].buffer == live_buf[0])
+        saw_a0 = 1;
+      if (w->dstSet == wide_b && w->dstBinding == 0 && w->dstArrayElement == 0 && w->pBufferInfo[0].buffer == live_buf[0])
+        saw_b0_cyc = 1;
+    }
+  }
+  assert(saw_a0 && saw_b0_cyc);
+
+  VkCopyDescriptorSet uab = {.sType = VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET, .srcSet = wide_a, .srcBinding = 1,
+                             .srcArrayElement = 5, .dstSet = wide_b, .dstBinding = 1, .dstArrayElement = 5,
+                             .descriptorCount = 1};
+  VkCopyDescriptorSet uba = {.sType = VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET, .srcSet = wide_b, .srcBinding = 1,
+                             .srcArrayElement = 5, .dstSet = wide_a, .dstBinding = 1, .dstArrayElement = 5,
+                             .descriptorCount = 1};
+  for (uint32_t i = 0; i < 10000; i++) {
+    CALL(vkUpdateDescriptorSets)(dev, 0, NULL, 1, (i & 1) ? &uba : &uab);
+    assert(updates_count <= 1040);
+  }
+  updates_prune();
+  assert(updates_count <= 4);
+
+  assert(CALL(vkResetDescriptorPool)(dev, pool_b, 0) == VK_SUCCESS);
+  assert(CALL(vkResetDescriptorPool)(dev, pool_a, 0) == VK_SUCCESS);
+  kept(0, NULL);
+
+  VkDescriptorSet u_set[3];
+  VkDescriptorSetAllocateInfo u_alloc = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+                                         .descriptorPool = pool_a, .descriptorSetCount = 3, .pSetLayouts = layouts};
+  assert(CALL(vkAllocateDescriptorSets)(dev, &u_alloc, u_set) == VK_SUCCESS);
+  VkCopyDescriptorSet u_ac = {.sType = VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET, .srcSet = u_set[0], .srcBinding = 1,
+                              .dstSet = u_set[2], .dstBinding = 1, .descriptorCount = 1};
+  VkCopyDescriptorSet u_ba = {.sType = VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET, .srcSet = u_set[1], .srcBinding = 1,
+                              .dstSet = u_set[0], .dstBinding = 1, .descriptorCount = 1};
+  VkCopyDescriptorSet u_cb = {.sType = VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET, .srcSet = u_set[2], .srcBinding = 1,
+                              .dstSet = u_set[1], .dstBinding = 1, .descriptorCount = 1};
+  for (uint32_t i = 0; i < 3001; i++) {
+    CALL(vkUpdateDescriptorSets)(dev, 0, NULL, 1, &u_ac);
+    CALL(vkUpdateDescriptorSets)(dev, 0, NULL, 1, &u_ba);
+    CALL(vkUpdateDescriptorSets)(dev, 0, NULL, 1, &u_cb);
+    assert(updates_count <= 1040);
+  }
+  kept(0, NULL);
+  assert(CALL(vkFreeDescriptorSets)(dev, pool_a, 3, u_set) == VK_SUCCESS);
+
+  VkDescriptorSetLayoutBinding iub_side_b[1] = {
+      {.binding = 0, .descriptorType = VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK, .descriptorCount = 64},
+  };
+  VkDescriptorSetLayoutCreateInfo iub_side_ci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+                                                 .bindingCount = 1, .pBindings = iub_side_b};
+  VkDescriptorSetLayout iub_side_layout;
+  assert(CALL(vkCreateDescriptorSetLayout)(dev, &iub_side_ci, NULL, &iub_side_layout) == VK_SUCCESS);
+  VkDescriptorSetLayout iub_side_ls[2] = {iub_side_layout, iub_side_layout};
+  VkDescriptorSet iub_side[2];
+  VkDescriptorSetAllocateInfo iub_side_alloc = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+                                                .descriptorPool = pool_b, .descriptorSetCount = 2,
+                                                .pSetLayouts = iub_side_ls};
+  assert(CALL(vkAllocateDescriptorSets)(dev, &iub_side_alloc, iub_side) == VK_SUCCESS);
+  VkCopyDescriptorSet iub_side_copy = {.sType = VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET, .srcSet = iub_side[0],
+                                       .srcBinding = 0, .dstSet = iub_side[1], .dstBinding = 0, .descriptorCount = 16};
+  CALL(vkUpdateDescriptorSets)(dev, 0, NULL, 1, &iub_side_copy);
+
+  assert(CALL(vkAllocateDescriptorSets)(dev, &walloc_a, &wide_a) == VK_SUCCESS);
+  assert(CALL(vkAllocateDescriptorSets)(dev, &walloc_b, &wide_b) == VK_SUCCESS);
+  VkDescriptorBufferInfo one_bi = {live_buf[2], 0, VK_WHOLE_SIZE};
+  VkWriteDescriptorSet wa0 = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = wide_a, .dstBinding = 0,
+                              .dstArrayElement = 0, .descriptorCount = 1,
+                              .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &one_bi};
+  VkCopyDescriptorSet cab0 = {.sType = VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET, .srcSet = wide_a, .srcBinding = 0,
+                              .dstSet = wide_b, .dstBinding = 0, .descriptorCount = 1};
+  VkWriteDescriptorSet wb1 = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = wide_b, .dstBinding = 1,
+                              .dstArrayElement = 0, .descriptorCount = 300,
+                              .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = wide_bi};
+  CALL(vkUpdateDescriptorSets)(dev, 1, &wa0, 0, NULL);
+  CALL(vkUpdateDescriptorSets)(dev, 0, NULL, 1, &cab0);
+  CALL(vkUpdateDescriptorSets)(dev, 1, &wb1, 0, NULL);
+  assert(CALL(vkFreeDescriptorSets)(dev, pool_a, 1, &wide_a) == VK_SUCCESS);
+  assert(!recs_incomplete);
+  uint32_t saw_b0 = 0, saw_b1 = 0;
+  for (struct shim_rec *r = updates_head; r; r = r->cb_next) {
+    const struct rec_vkUpdateDescriptorSets *u = (const struct rec_vkUpdateDescriptorSets *)r;
+    for (uint32_t i = 0; i < u->descriptorWriteCount; i++) {
+      const VkWriteDescriptorSet *w = &u->pDescriptorWrites[i];
+      if (w->dstSet != wide_b) continue;
+      if (w->dstBinding == 0 && w->descriptorCount == 1 && w->pBufferInfo[0].buffer == live_buf[2]) saw_b0 = 1;
+      if (w->dstBinding == 1 && w->descriptorCount == 300) saw_b1 = 1;
+    }
+  }
+  assert(saw_b0 && saw_b1);
+
+  assert(CALL(vkAllocateDescriptorSets)(dev, &walloc_a, &wide_a) == VK_SUCCESS);
+  wide_w.dstSet = wide_a;
+  CALL(vkUpdateDescriptorSets)(dev, 1, &wide_w, 0, NULL);
+  VkCopyDescriptorSet wide_copy = {.sType = VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET, .srcSet = wide_a, .srcBinding = 0,
+                                   .dstSet = wide_b, .dstBinding = 0, .descriptorCount = 300};
+  CALL(vkUpdateDescriptorSets)(dev, 0, NULL, 1, &wide_copy);
+  fail_chunk = 1;
+  assert(CALL(vkFreeDescriptorSets)(dev, pool_a, 1, &wide_a) == VK_SUCCESS);
+  assert(!fail_chunk && recs_incomplete);
+  recs_incomplete = 0;
+
+  assert(CALL(vkFreeDescriptorSets)(dev, pool_b, 2, iub_side) == VK_SUCCESS);
+  assert(CALL(vkResetDescriptorPool)(dev, pool_a, 0) == VK_SUCCESS);
+  assert(CALL(vkResetDescriptorPool)(dev, pool_b, 0) == VK_SUCCESS);
+  kept(0, NULL);
+
+  // Unknown dst layout keeps copies so Pass 2 exercises backward-shift deletion.
+  VkDescriptorSetLayoutBinding big_bindings[1] = {
+      {.binding = 0, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 256},
+  };
+  VkDescriptorSetLayoutCreateInfo big_ci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+                                            .bindingCount = 1, .pBindings = big_bindings};
+  VkDescriptorSetLayout big_layout;
+  assert(CALL(vkCreateDescriptorSetLayout)(dev, &big_ci, NULL, &big_layout) == VK_SUCCESS);
+  VkDescriptorSetLayout b_layouts[2] = {big_layout, (VkDescriptorSetLayout)7};
+  VkDescriptorSet bset[2];
+  VkDescriptorSetAllocateInfo balloc = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+                                        .descriptorPool = pool_a, .descriptorSetCount = 2, .pSetLayouts = b_layouts};
+  assert(CALL(vkAllocateDescriptorSets)(dev, &balloc, bset) == VK_SUCCESS);
+  for (uint32_t e = 0; e < 200; e++) write_buffers(bset[0], 0, e, 1, 40000 + e);
+  for (uint32_t e = 0; e < 200; e += 2) {
+    VkCopyDescriptorSet c = {.sType = VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET, .srcSet = bset[0], .srcBinding = 0,
+                             .srcArrayElement = e, .dstSet = bset[1], .dstBinding = 0, .dstArrayElement = e,
+                             .descriptorCount = 1};
+    CALL(vkUpdateDescriptorSets)(dev, 0, NULL, 1, &c);
+  }
+  for (uint32_t e = 0; e < 200; e++) write_buffers(bset[0], 0, e, 1, 50000 + e);
+  updates_prune();
+  uint32_t old_kept = 0, new_kept = 0, copies_kept = 0;
+  for (struct shim_rec *r = updates_head; r; r = r->cb_next) {
+    const struct rec_vkUpdateDescriptorSets *u = (const struct rec_vkUpdateDescriptorSets *)r;
+    if (u->descriptorCopyCount) {
+      copies_kept++;
+    } else {
+      uint64_t b = (uint64_t)(uintptr_t)u->pDescriptorWrites[0].pBufferInfo[0].buffer;
+      if (b >= 40000 && b < 40200) {
+        assert(((b - 40000) & 1) == 0);
+        old_kept++;
+      } else if (b >= 50000 && b < 50200) {
+        new_kept++;
+      }
+    }
+  }
+  assert(old_kept == 100 && new_kept == 200 && copies_kept == 100);
+
+  assert(CALL(vkResetDescriptorPool)(dev, pool_a, 0) == VK_SUCCESS);
+  kept(0, NULL);
+
+  // Inline uniform block byte-range overwrite pruning and mixed-layout origin preservation.
+  VkDescriptorSetLayoutBinding mix_bindings[2] = {
+      {.binding = 0, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 4},
+      {.binding = 1, .descriptorType = VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK, .descriptorCount = 64},
+  };
+  VkDescriptorSetLayoutCreateInfo mix_ci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+                                            .bindingCount = 2, .pBindings = mix_bindings};
+  VkDescriptorSetLayout mix_layout;
+  assert(CALL(vkCreateDescriptorSetLayout)(dev, &mix_ci, NULL, &mix_layout) == VK_SUCCESS);
+  VkDescriptorSetLayout m_layouts[3] = {mix_layout, mix_layout, mix_layout};
+  VkDescriptorSet mset[3];
+  VkDescriptorSetAllocateInfo malloc_sets = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+                                             .descriptorPool = pool_a, .descriptorSetCount = 3, .pSetLayouts = m_layouts};
+  assert(CALL(vkAllocateDescriptorSets)(dev, &malloc_sets, mset) == VK_SUCCESS);
+  VkDescriptorBufferInfo mix_bi = {live_buf[0], 0, VK_WHOLE_SIZE};
+  VkWriteDescriptorSet mix_w = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = mset[1], .dstBinding = 0,
+                                .dstArrayElement = 0, .descriptorCount = 1,
+                                .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &mix_bi};
+  VkCopyDescriptorSet mix_iub = {.sType = VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET, .srcSet = mset[0], .srcBinding = 1,
+                                 .dstSet = mset[1], .dstBinding = 1, .descriptorCount = 16};
+  VkCopyDescriptorSet mix_sb = {.sType = VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET, .srcSet = mset[1], .srcBinding = 0,
+                                .dstSet = mset[2], .dstBinding = 0, .descriptorCount = 1};
+  CALL(vkUpdateDescriptorSets)(dev, 1, &mix_w, 0, NULL);
+  CALL(vkUpdateDescriptorSets)(dev, 0, NULL, 1, &mix_iub);
+  CALL(vkUpdateDescriptorSets)(dev, 0, NULL, 1, &mix_sb);
+  updates_prune();
+  sim_reset(mset, 3, (uint32_t[]){4, 16}, 2);
+  replay_all_updates_into_sim();
+  assert(sim_val[1][0][0] == (uintptr_t)live_buf[0]);
+  assert(sim_val[2][0][0] == (uintptr_t)live_buf[0]);
+
+  uint32_t iub_bytes[4] = {1, 2, 3, 4};
+  VkWriteDescriptorSetInlineUniformBlock iub_p0 = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_INLINE_UNIFORM_BLOCK,
+                                                   .dataSize = 8, .pData = iub_bytes};
+  VkWriteDescriptorSetInlineUniformBlock iub_p1 = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_INLINE_UNIFORM_BLOCK,
+                                                   .dataSize = 8, .pData = iub_bytes + 2};
+  VkWriteDescriptorSet iub_w0 = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .pNext = &iub_p0, .dstSet = mset[1],
+                                 .dstBinding = 1, .dstArrayElement = 0, .descriptorCount = 8,
+                                 .descriptorType = VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK};
+  VkWriteDescriptorSet iub_w1 = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .pNext = &iub_p1, .dstSet = mset[1],
+                                 .dstBinding = 1, .dstArrayElement = 8, .descriptorCount = 8,
+                                 .descriptorType = VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK};
+  // Partial overwrite keeps mix_iub; completing the overwrite drops it so freeing mset[0] does not set recs_incomplete.
+  CALL(vkUpdateDescriptorSets)(dev, 1, &iub_w0, 0, NULL);
+  updates_prune();
+  uint32_t iub_copies = 0;
+  for (struct shim_rec *r = updates_head; r; r = r->cb_next)
+    if (((const struct rec_vkUpdateDescriptorSets *)r)->descriptorCopyCount) iub_copies++;
+  assert(iub_copies == 1);
+  CALL(vkUpdateDescriptorSets)(dev, 1, &iub_w1, 0, NULL);
+  assert(CALL(vkFreeDescriptorSets)(dev, pool_a, 1, &mset[0]) == VK_SUCCESS);
+  assert(!recs_incomplete);
+  for (struct shim_rec *r = updates_head; r; r = r->cb_next)
+    assert(((const struct rec_vkUpdateDescriptorSets *)r)->descriptorCopyCount == 0);
+  assert(CALL(vkResetDescriptorPool)(dev, pool_a, 0) == VK_SUCCESS);
+  kept(0, NULL);
+
+  // Same-call inline copy chain A -> B, B -> C followed by overwriting B still depends on A.
+  assert(CALL(vkAllocateDescriptorSets)(dev, &malloc_sets, mset) == VK_SUCCESS);
+  VkWriteDescriptorSetInlineUniformBlock iub_full_p = {
+      .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_INLINE_UNIFORM_BLOCK, .dataSize = 16, .pData = iub_bytes};
+  VkWriteDescriptorSet iub_wa = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .pNext = &iub_full_p,
+                                 .dstSet = mset[0], .dstBinding = 1, .dstArrayElement = 0, .descriptorCount = 16,
+                                 .descriptorType = VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK};
+  VkWriteDescriptorSet iub_wb = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .pNext = &iub_full_p,
+                                 .dstSet = mset[1], .dstBinding = 1, .dstArrayElement = 0, .descriptorCount = 16,
+                                 .descriptorType = VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK};
+  VkCopyDescriptorSet iub_chain[2] = {
+      {.sType = VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET, .srcSet = mset[0], .srcBinding = 1,
+       .dstSet = mset[1], .dstBinding = 1, .descriptorCount = 16},
+      {.sType = VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET, .srcSet = mset[1], .srcBinding = 1,
+       .dstSet = mset[2], .dstBinding = 1, .descriptorCount = 16},
+  };
+  CALL(vkUpdateDescriptorSets)(dev, 1, &iub_wa, 0, NULL);
+  CALL(vkUpdateDescriptorSets)(dev, 0, NULL, 2, iub_chain);
+  CALL(vkUpdateDescriptorSets)(dev, 1, &iub_wb, 0, NULL);
+  assert(CALL(vkFreeDescriptorSets)(dev, pool_a, 1, &mset[0]) == VK_SUCCESS);
+  assert(recs_incomplete);
+  recs_incomplete = 0;
+  assert(CALL(vkResetDescriptorPool)(dev, pool_a, 0) == VK_SUCCESS);
+  kept(0, NULL);
+
+  VkDescriptorSetLayoutBinding fuzz_bindings[2] = {
+      {.binding = 0, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 4},
+      {.binding = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 4},
+  };
+  VkDescriptorSetLayoutCreateInfo fuzz_ci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+                                             .bindingCount = 2, .pBindings = fuzz_bindings};
+  VkDescriptorSetLayout fuzz_layout;
+  assert(CALL(vkCreateDescriptorSetLayout)(dev, &fuzz_ci, NULL, &fuzz_layout) == VK_SUCCESS);
+  VkDescriptorSetLayout f_layouts[4] = {fuzz_layout, fuzz_layout, fuzz_layout, fuzz_layout};
+  VkDescriptorSet fset[4];
+  VkDescriptorSetAllocateInfo falloc = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+                                        .descriptorPool = pool_a, .descriptorSetCount = 4, .pSetLayouts = f_layouts};
+  assert(CALL(vkAllocateDescriptorSets)(dev, &falloc, fset) == VK_SUCCESS);
+
+  VkBuffer fuzz_bufs[16];
+  for (uint32_t i = 0; i < 16; i++) fuzz_bufs[i] = make_live_buffer(dev);
+
+  uint64_t truth[4][8] = {{0}};
+  uint64_t rng = 0x123456789ABCDEF0ull;
+  for (uint32_t step = 0; step < 3000; step++) {
+    rng = rng * 6364136223846793005ull + 1442695040888963407ull;
+    uint32_t kind = (uint32_t)((rng >> 56) % 6);
+    if (kind < 2) {
+      uint32_t s = (uint32_t)((rng >> 8) & 3);
+      uint32_t flat = (uint32_t)((rng >> 12) & 7);
+      uint32_t cnt = 1 + (uint32_t)((rng >> 16) % (8 - flat));
+      if (cnt > 4) cnt = 4;
+      VkDescriptorBufferInfo bi[4];
+      for (uint32_t j = 0; j < cnt; j++) {
+        VkBuffer b = fuzz_bufs[(step + j) & 15];
+        bi[j] = (VkDescriptorBufferInfo){b, 0, VK_WHOLE_SIZE};
+        truth[s][flat + j] = (uint64_t)(uintptr_t)b;
+      }
+      VkWriteDescriptorSet fw = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = fset[s],
+                                 .dstBinding = flat / 4, .dstArrayElement = flat % 4, .descriptorCount = cnt,
+                                 .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = bi};
+      CALL(vkUpdateDescriptorSets)(dev, 1, &fw, 0, NULL);
+    } else if (kind < 4) {
+      uint32_t ss = (uint32_t)((rng >> 8) & 3), ds = (uint32_t)((rng >> 10) & 3);
+      uint32_t sf = (uint32_t)((rng >> 12) & 7), df = (uint32_t)((rng >> 16) & 7);
+      uint32_t maxc = (8 - sf < 8 - df) ? (8 - sf) : (8 - df);
+      uint32_t cnt = 1 + (uint32_t)((rng >> 20) % maxc);
+      if (cnt > 4) cnt = 4;
+      if (ss == ds && sf < df + cnt && df < sf + cnt) continue;
+      VkCopyDescriptorSet c = {.sType = VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET, .srcSet = fset[ss],
+                               .srcBinding = sf / 4, .srcArrayElement = sf % 4, .dstSet = fset[ds],
+                               .dstBinding = df / 4, .dstArrayElement = df % 4, .descriptorCount = cnt};
+      CALL(vkUpdateDescriptorSets)(dev, 0, NULL, 1, &c);
+      uint64_t tmp[4];
+      for (uint32_t j = 0; j < cnt; j++) tmp[j] = truth[ss][sf + j];
+      for (uint32_t j = 0; j < cnt; j++) truth[ds][df + j] = tmp[j];
+    } else if (kind == 4) {
+      uint32_t ws = (uint32_t)((rng >> 8) & 3), wf = (uint32_t)((rng >> 12) & 7);
+      uint32_t ds = (uint32_t)((rng >> 16) & 3), df = (uint32_t)((rng >> 20) & 7);
+      VkBuffer b = fuzz_bufs[step & 15];
+      VkDescriptorBufferInfo fbi = {b, 0, VK_WHOLE_SIZE};
+      VkWriteDescriptorSet fw = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = fset[ws],
+                                 .dstBinding = wf / 4, .dstArrayElement = wf % 4, .descriptorCount = 1,
+                                 .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &fbi};
+      VkCopyDescriptorSet fc = {.sType = VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET, .srcSet = fset[ws],
+                                .srcBinding = wf / 4, .srcArrayElement = wf % 4, .dstSet = fset[ds],
+                                .dstBinding = df / 4, .dstArrayElement = df % 4, .descriptorCount = 1};
+      CALL(vkUpdateDescriptorSets)(dev, 1, &fw, 1, &fc);
+      truth[ws][wf] = (uint64_t)(uintptr_t)b;
+      truth[ds][df] = truth[ws][wf];
+    } else if ((step % 40) == 0) {
+      uint32_t s = (uint32_t)((rng >> 8) & 3);
+      uint64_t old_h = (uint64_t)(uintptr_t)fset[s];
+      assert(CALL(vkFreeDescriptorSets)(dev, pool_a, 1, &fset[s]) == VK_SUCCESS);
+      if ((rng >> 24) & 1) forced_set = old_h;
+      VkDescriptorSetAllocateInfo re = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+                                        .descriptorPool = pool_a, .descriptorSetCount = 1, .pSetLayouts = &fuzz_layout};
+      assert(CALL(vkAllocateDescriptorSets)(dev, &re, &fset[s]) == VK_SUCCESS);
+      memset(truth[s], 0, sizeof(truth[s]));
+    }
+    if ((step % 137) == 0) updates_prune();
+  }
+  updates_prune();
+  assert(updates_count <= 4 * 8);
+
+  sim_reset(fset, 4, (uint32_t[]){4, 4}, 2);
+  replay_all_updates_into_sim();
+  for (uint32_t s = 0; s < 4; s++)
+    for (uint32_t flat = 0; flat < 8; flat++)
+      assert(sim_val[s][flat / 4][flat % 4] == truth[s][flat]);
+
+  assert(CALL(vkResetDescriptorPool)(dev, pool_a, 0) == VK_SUCCESS);
+  kept(0, NULL);
+  for (uint32_t i = 0; i < 16; i++) CALL(vkDestroyBuffer)(dev, fuzz_bufs[i], NULL);
+  for (int i = 0; i < 4; i++) CALL(vkDestroyBuffer)(dev, live_buf[i], NULL);
+}
+
+#define KEPT_SETS 4
+#define KEPT_BLOCK 8
+struct kept_slot {
+  VkSampler sampler;
+  VkImageView view;
+  uint8_t bytes[KEPT_BLOCK];
+};
+static VkDescriptorSet kept_sets[KEPT_SETS];
+static VkSampler kept_immutable[KEPT_SETS];
+static struct kept_slot kept_table[KEPT_SETS][2];
+
+static int kept_index(VkDescriptorSet set) {
+  for (int i = 0; i < KEPT_SETS; i++)
+    if (kept_sets[i] == set) return i;
+  assert(0);
+  return -1;
+}
+
+static void kept_apply(VkDevice dev, uint32_t nw, const VkWriteDescriptorSet *ws, uint32_t nc,
+                       const VkCopyDescriptorSet *cs) {
+  for (uint32_t i = 0; i < nw; i++) {
+    int s = kept_index(ws[i].dstSet);
+    struct kept_slot *slot = &kept_table[s][ws[i].dstBinding];
+    if (ws[i].descriptorType == VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK) {
+      const VkWriteDescriptorSetInlineUniformBlock *block = ws[i].pNext;
+      for (uint32_t j = 0; j < ws[i].descriptorCount; j++) {
+        uint32_t at = ws[i].dstArrayElement + j;
+        slot[at / KEPT_BLOCK].bytes[at % KEPT_BLOCK] = ((const uint8_t *)block->pData)[j];
+      }
+    } else {
+      slot->view = ws[i].pImageInfo->imageView;
+      slot->sampler = kept_immutable[s] ? kept_immutable[s] : ws[i].pImageInfo->sampler;
+    }
+  }
+  for (uint32_t i = 0; i < nc; i++) {
+    int from = kept_index(cs[i].srcSet), to = kept_index(cs[i].dstSet);
+    if (cs[i].descriptorCount == 1) {
+      kept_table[to][cs[i].dstBinding] = kept_table[from][cs[i].srcBinding];
+      if (kept_immutable[to]) kept_table[to][cs[i].dstBinding].sampler = kept_immutable[to];
+      continue;
+    }
+    for (uint32_t j = 0; j < cs[i].descriptorCount; j++) {
+      uint32_t src = cs[i].srcArrayElement + j, dst = cs[i].dstArrayElement + j;
+      kept_table[to][cs[i].dstBinding + dst / KEPT_BLOCK].bytes[dst % KEPT_BLOCK] =
+          kept_table[from][cs[i].srcBinding + src / KEPT_BLOCK].bytes[src % KEPT_BLOCK];
+    }
+  }
+}
+
+static void kept_replay(void) {
+  updates_prune();
+  memset(kept_table, 0, sizeof(kept_table));
+  for (int i = 0; i < KEPT_SETS; i++) kept_table[i][0].sampler = kept_table[i][1].sampler = kept_immutable[i];
+  down.vkUpdateDescriptorSets = kept_apply;
+  for (struct shim_rec *r = updates_head; r; r = r->cb_next) assert(replay_update(r) == 0);
+  down.vkUpdateDescriptorSets = write_sets;
+}
+
+static VkDescriptorPool kept_begin(VkDevice dev, VkDescriptorType type, uint32_t count, const VkSampler *immutable) {
+  VkDescriptorPoolSize size = {type, 1024};
+  VkDescriptorPoolCreateInfo pci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+                                    .flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT,
+                                    .maxSets = KEPT_SETS, .poolSizeCount = 1, .pPoolSizes = &size};
+  VkDescriptorPool pool;
+  assert(CALL(vkCreateDescriptorPool)(dev, &pci, NULL, &pool) == VK_SUCCESS);
+  for (int i = 0; i < KEPT_SETS; i++) {
+    int fixed = immutable && i == 1;
+    VkDescriptorSetLayoutBinding bindings[2] = {
+        {.binding = 0, .descriptorType = type, .descriptorCount = count, .pImmutableSamplers = fixed ? immutable : NULL},
+        {.binding = 1, .descriptorType = type, .descriptorCount = count, .pImmutableSamplers = fixed ? immutable : NULL},
+    };
+    VkDescriptorSetLayoutCreateInfo lci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+                                           .bindingCount = 2, .pBindings = bindings};
+    VkDescriptorSetLayout layout;
+    assert(CALL(vkCreateDescriptorSetLayout)(dev, &lci, NULL, &layout) == VK_SUCCESS);
+    VkDescriptorSetAllocateInfo info = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+                                        .descriptorPool = pool, .descriptorSetCount = 1, .pSetLayouts = &layout};
+    assert(CALL(vkAllocateDescriptorSets)(dev, &info, &kept_sets[i]) == VK_SUCCESS);
+    kept_immutable[i] = fixed ? *immutable : VK_NULL_HANDLE;
+  }
+  recs_incomplete = 0;
+  return pool;
+}
+
+static void kept_end(VkDevice dev, VkDescriptorPool pool) {
+  CALL(vkResetDescriptorPool)(dev, pool, 0);
+  updates_prune();
+  assert(updates_count == 0);
+  recs_incomplete = 0;
+}
+
+static VkCopyDescriptorSet kept_copy(int from, uint32_t src, int to, uint32_t dst, uint32_t count) {
+  return (VkCopyDescriptorSet){.sType = VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET, .srcSet = kept_sets[from],
+                               .srcBinding = src, .dstSet = kept_sets[to], .dstBinding = dst,
+                               .descriptorCount = count};
+}
+
+static void kept_image(VkDevice dev, int set, VkSampler sampler, VkImageView view) {
+  VkDescriptorImageInfo info = {sampler, view, VK_IMAGE_LAYOUT_GENERAL};
+  VkWriteDescriptorSet w = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = kept_sets[set],
+                            .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                            .pImageInfo = &info};
+  CALL(vkUpdateDescriptorSets)(dev, 1, &w, 0, NULL);
+}
+
+static void kept_block(VkDevice dev, uint32_t binding, uint8_t value, uint32_t count) {
+  uint8_t data[2 * KEPT_BLOCK];
+  memset(data, value, sizeof(data));
+  VkWriteDescriptorSetInlineUniformBlock block = {
+      .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_INLINE_UNIFORM_BLOCK, .dataSize = count, .pData = data};
+  VkWriteDescriptorSet w = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .pNext = &block, .dstSet = kept_sets[0],
+                            .dstBinding = binding, .descriptorCount = count,
+                            .descriptorType = VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK};
+  CALL(vkUpdateDescriptorSets)(dev, 1, &w, 0, NULL);
+}
+
+static VkResult create_sampler(VkDevice dev, const VkSamplerCreateInfo *info, const VkAllocationCallbacks *alloc,
+                               VkSampler *out) {
+  static uintptr_t next_sampler = 0x5a00;
+  *out = (VkSampler)next_sampler++;
+  return VK_SUCCESS;
+}
+
+static void copies_from_immutable_samplers(void) {
+  VkDevice dev = (VkDevice)4;
+  VkSamplerCreateInfo sci = {.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+  VkSampler fixed, plain;
+  down.vkCreateSampler = create_sampler;
+  assert(CALL(vkCreateSampler)(dev, &sci, NULL, &fixed) == VK_SUCCESS);
+  assert(CALL(vkCreateSampler)(dev, &sci, NULL, &plain) == VK_SUCCESS);
+  VkImageView view[3];
+  for (int i = 0; i < 3; i++) view[i] = make_live_image_view(dev);
+
+  VkDescriptorPool pool = kept_begin(dev, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, &fixed);
+  VkCopyDescriptorSet out = kept_copy(1, 0, 2, 0, 1);
+  kept_image(dev, 1, VK_NULL_HANDLE, view[0]);
+  CALL(vkUpdateDescriptorSets)(dev, 0, NULL, 1, &out);
+  kept_image(dev, 1, VK_NULL_HANDLE, view[1]);
+  kept_replay();
+  assert(kept_table[2][0].sampler == fixed && kept_table[2][0].view == view[0]);
+  assert(kept_table[1][0].sampler == fixed && kept_table[1][0].view == view[1]);
+
+  VkCopyDescriptorSet in = kept_copy(0, 0, 1, 0, 1);
+  kept_image(dev, 0, plain, view[2]);
+  CALL(vkUpdateDescriptorSets)(dev, 0, NULL, 1, &in);
+  CALL(vkUpdateDescriptorSets)(dev, 0, NULL, 1, &out);
+  CALL(vkFreeDescriptorSets)(dev, pool, 1, &kept_sets[0]);
+  kept_replay();
+  assert(kept_table[1][0].sampler == fixed && kept_table[1][0].view == view[2]);
+  assert(kept_table[2][0].sampler == fixed && kept_table[2][0].view == view[2]);
+  assert(!recs_incomplete);
+  CALL(vkFreeDescriptorSets)(dev, pool, 1, &kept_sets[1]);
+  assert(recs_incomplete);
+  kept_end(dev, pool);
+
+  pool = kept_begin(dev, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, &fixed);
+  VkCopyDescriptorSet first = kept_copy(3, 0, 1, 0, 1);
+  VkCopyDescriptorSet chain[3] = {kept_copy(1, 0, 2, 0, 1), kept_copy(0, 0, 1, 0, 1), kept_copy(1, 0, 2, 1, 1)};
+  kept_image(dev, 0, plain, view[0]);
+  kept_image(dev, 3, plain, view[1]);
+  CALL(vkUpdateDescriptorSets)(dev, 0, NULL, 1, &first);
+  CALL(vkUpdateDescriptorSets)(dev, 0, NULL, 3, chain);
+  kept_replay();
+  assert(kept_table[2][0].sampler == fixed && kept_table[2][0].view == view[1]);
+  assert(kept_table[2][1].sampler == fixed && kept_table[2][1].view == view[0]);
+  CALL(vkFreeDescriptorSets)(dev, pool, 1, &kept_sets[3]);
+  kept_replay();
+  assert(kept_table[2][0].view == view[1] && kept_table[2][1].view == view[0] && !recs_incomplete);
+  CALL(vkFreeDescriptorSets)(dev, pool, 1, &kept_sets[0]);
+  assert(recs_incomplete);
+  kept_end(dev, pool);
+
+  pool = kept_begin(dev, VK_DESCRIPTOR_TYPE_SAMPLER, 1, &fixed);
+  for (int i = 0; i < 5000; i++) {
+    CALL(vkUpdateDescriptorSets)(dev, 0, NULL, 1, &(VkCopyDescriptorSet){
+        .sType = VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET, .srcSet = kept_sets[1], .dstSet = kept_sets[2],
+        .descriptorCount = 1});
+    assert(updates_count <= 1032);
+  }
+  kept_replay();
+  assert(updates_count == 1 && kept_table[2][0].sampler == fixed);
+  kept_end(dev, pool);
+}
+
+static void inline_copies_across_bindings(void) {
+  VkDevice dev = (VkDevice)4;
+  VkDescriptorPool pool = kept_begin(dev, VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK, KEPT_BLOCK, NULL);
+  VkCopyDescriptorSet both = kept_copy(0, 0, 1, 0, 2 * KEPT_BLOCK), second = kept_copy(0, 1, 2, 1, KEPT_BLOCK);
+  kept_block(dev, 0, 0x11, KEPT_BLOCK);
+  kept_block(dev, 1, 0x22, KEPT_BLOCK);
+  CALL(vkUpdateDescriptorSets)(dev, 0, NULL, 1, &both);
+  kept_block(dev, 1, 0x33, KEPT_BLOCK);
+  kept_replay();
+  assert(kept_table[1][0].bytes[0] == 0x11 && kept_table[1][1].bytes[0] == 0x22 && kept_table[0][1].bytes[0] == 0x33);
+
+  kept_block(dev, 0, 0x44, 2 * KEPT_BLOCK);
+  CALL(vkUpdateDescriptorSets)(dev, 0, NULL, 1, &second);
+  kept_block(dev, 0, 0x55, 2 * KEPT_BLOCK);
+  kept_replay();
+  assert(kept_table[2][1].bytes[KEPT_BLOCK - 1] == 0x44 && kept_table[0][1].bytes[0] == 0x55);
+  assert(kept_table[1][0].bytes[0] == 0x11 && kept_table[1][1].bytes[0] == 0x22);
+  kept_end(dev, pool);
+
+  pool = kept_begin(dev, VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK, KEPT_BLOCK, NULL);
+  for (int i = 0; i < 5000; i++) kept_block(dev, 0, (uint8_t)i, KEPT_BLOCK);
+  kept_replay();
+  assert(updates_count == 1 && kept_table[0][0].bytes[0] == (uint8_t)4999);
+  kept_end(dev, pool);
+}
+
+static void descriptor_updates(void) {
+  VkDevice dev = (VkDevice)4;
+  VkDescriptorSet set[2];
+  VkDescriptorSetLayout layouts[2] = {(VkDescriptorSetLayout)7, (VkDescriptorSetLayout)7};
+  VkDescriptorSetAllocateInfo info = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+                                      .descriptorPool = (VkDescriptorPool)6, .descriptorSetCount = 2, .pSetLayouts = layouts};
+  down.vkAllocateDescriptorSets = allocate_sets;
+  down.vkUpdateDescriptorSets = write_sets;
+  assert(CALL(vkAllocateDescriptorSets)(dev, &info, set) == VK_SUCCESS);
+
+  // The same sets written every frame.
+  for (uint64_t frame = 0; frame < 20000; frame++) {
+    write_buffers(set[frame & 1], 0, 0, 2, 100000 + frame);
+    assert(updates_count <= 1028);
+  }
+  kept(2, (uint64_t[]){119998, 119999});
+
+  // Written in part: the rest of the older update still counts.
+  write_buffers(set[0], 0, 1, 1, 200);
+  kept(3, (uint64_t[]){119998, 119999, 200});
+  write_buffers(set[0], 0, 0, 1, 300);
+  kept(3, (uint64_t[]){119999, 200, 300});
+
+  // A copy reads what its source held before the newer write.
+  VkCopyDescriptorSet copy = {.sType = VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET, .srcSet = set[0], .dstSet = set[1],
+                              .dstBinding = 1, .descriptorCount = 2};
+  CALL(vkUpdateDescriptorSets)(dev, 0, NULL, 1, &copy);
+  write_buffers(set[0], 0, 0, 2, 400);
+  kept(5, (uint64_t[]){119999, 200, 300, 0, 400});
+
+  // Sets that die take their updates with them.
+  handle_died((uintptr_t)set[0]);
+  handle_died((uintptr_t)set[1]);
+  kept(0, NULL);
+}
+
 static int pair[2], replacement;
 
 int __wrap_connect(int fd, const struct sockaddr *addr, socklen_t size) {
@@ -196,6 +1322,10 @@ int main(void) {
   shared_memory();
   swapchain_replay(0);
   swapchain_replay(1);
+  descriptor_updates();
+  descriptor_copy_and_mutable_updates();
+  copies_from_immutable_samplers();
+  inline_copies_across_bindings();
   VkCommandBuffer a = (VkCommandBuffer)1, b = (VkCommandBuffer)2;
   VkCommandBufferBeginInfo start = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
   down.vkBeginCommandBuffer = begin;

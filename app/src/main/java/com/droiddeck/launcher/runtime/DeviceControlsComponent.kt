@@ -15,6 +15,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.util.Log
+import com.droiddeck.launcher.core.ReadBuffer
 import com.droiddeck.launcher.core.SessionPart
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.session.SessionHdr
@@ -190,9 +191,11 @@ class DeviceControlsComponent(context: Context, root: File, private val activity
         }
     }
 
+    private val current = ReadBuffer(256)
+
     private fun write(name: String, text: String) {
         val file = File(directory, name)
-        if (file.isFile && file.readText() == text) return
+        if (current.holds(file, text.toByteArray())) return
         val staged = File(directory, "$name.tmp")
         staged.writeText(text)
         Files.move(staged.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)

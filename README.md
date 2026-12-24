@@ -90,6 +90,7 @@ DroidDeck is [GPL-3.0](LICENSE). Steam and Proton belong to Valve Corporation. V
 - Games and AppImage, Flatpak and Snap programs such as emulators use `TU_DEBUG=sysmem` by default, as does the Steam client. Turnip sysmem rendering can be turned off in Performance settings, except with the Adreno 710/720 driver, which always uses it.
 - Compile shaders compiles the game's recorded pipelines and Steam's downloaded shader cache with a build of [Fossilize](https://github.com/ValveSoftware/Fossilize) by Valve (MIT), patched in `tools/fossilize/patches`, shipped with its licence and those of the volk, RapidJSON and miniz code it includes, building on [@Oldair13](https://github.com/Oldair13)'s pre-compile work in [#3043](https://github.com/Droid-Deck/DroidDeck/pull/3043).
 - Black Ops III and Dark Souls Remastered start without [umu-protonfixes](https://github.com/Open-Wine-Components/umu-protonfixes) (BSD-2-Clause), whose `311210.py` and `570940.py` fail under ARM64 Proton.
+- macOS arm64 games run through [Machlator](https://github.com/K1rAQu/Machlator) by K1rAQu (MIT), built with its patches in [DroidDeck-Machlator](https://github.com/Droid-Deck/DroidDeck-Machlator), among them [Kevin Hester](https://github.com/geeksville)'s sRGB layer fix ([#128](https://github.com/K1rAQu/Machlator/pull/128)).
 - [ReSkate](https://github.com/Dingo-Shenanigans/ReSkate) (GPL-3.0) by Dingo Shenanigans uses the launch option from its README and D3D12 feature level 12_1.
 - The arm64 client's sign in was checked by reading Steam's saved token with the `ConnectCache` format from [deadlock-api-ingest](https://github.com/deadlock-api/deadlock-api-ingest).
 
@@ -140,6 +141,7 @@ DroidDeck is [GPL-3.0](LICENSE). Steam and Proton belong to Valve Corporation. V
 - The Steam Keyboard window rule follows Valve's `steamdeck-kde-presets` with [Bazzite](https://github.com/ublue-os/bazzite)'s `0001-steam-virtual-keyboard.patch`.
 - Steam's Browse buttons open a GTK 3 file chooser via PyGObject (LGPL-2.1-or-later), shown over Steam by [gamescope](https://github.com/ValveSoftware/gamescope) (BSD-2-Clause) through `GetAppIdFromReaper`.
 - The AYN Odin 2 phantom second display was confirmed by [@SapphireRhodonite](https://github.com/SapphireRhodonite)'s [WatermelonDS 0.0.5](https://github.com/SapphireRhodonite/WatermelonDS/releases/tag/0.0.5) notes and [iiSU #363](https://github.com/iisu-network/iiSU/issues/363), without taking their code.
+- Turning the movement of a touchpad that reports the tablet's own axes follows research from [Termux:X11 #617](https://github.com/termux/termux-x11/pull/617) by [@knyipab](https://github.com/knyipab). No code was copied.
 
 </details>
 

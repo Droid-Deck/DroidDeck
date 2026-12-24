@@ -128,6 +128,9 @@ class GpuAndHwmonWritesTest {
         val kgslRoot = tmp.newFolder("kgsl")
         val procRoot = tmp.newFolder("proc")
 
+        File(procRoot, "123").mkdirs()
+        File(kgslRoot, "proc/999").mkdirs()
+        File(kgslRoot, "proc/999/gpumem_mapped").writeText("65536")
         File(kgslRoot, "proc/123").mkdirs()
         File(kgslRoot, "proc/123/gpumem_mapped").writeText("4096\n")
         File(kgslRoot, "proc/123/gpumem_unmapped").writeText("1024\n")

@@ -36,6 +36,16 @@ class SecondScreenModeTest {
         assertEquals(3, saved)
     }
 
+    @Test fun aMonitorPluggedBackInUnderANewIdIsSelectedAgain() {
+        val tv = "TV 3840x2160"
+        val back = listOf(SecondScreenDisplay(3, "Bottom"), SecondScreenDisplay(7, tv))
+        assertEquals(7, SecondScreenDisplays.replugged(5, tv, back, true))
+        assertEquals(5, SecondScreenDisplays.replugged(5, tv, back, false))
+        assertEquals(5, SecondScreenDisplays.replugged(5, tv, back.take(1), true))
+        assertEquals(5, SecondScreenDisplays.replugged(5, null, back, true))
+        assertEquals(3, SecondScreenDisplays.replugged(3, tv, back, true))
+    }
+
     @Test fun keyboardFallsBackOnlyForADisconnectedRequestedDisplay() {
         val taken: (Int) -> Boolean = { it == 2 }
         val free: (Int) -> Boolean = { false }
