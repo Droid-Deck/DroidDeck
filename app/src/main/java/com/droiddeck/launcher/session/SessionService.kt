@@ -3045,11 +3045,10 @@ class SessionService : Service() {
             gameFocusListener = null
             SessionSnapshots.held = null
         }
-        restoreFrom?.takeIf { !snapshotSaved && !thawCancelled && SessionState.firstFrameSeen }?.let { thawed ->
-            restoreFrom = null
-            val app = applicationContext
-            Thread({ SessionSnapshots.purge(app, thawed.id) }, "snapshot-purge").start()
-        }
+        val ranFrom = restoreFrom?.takeIf { !snapshotSaved && !thawCancelled && SessionState.firstFrameSeen }
+        if (ranFrom != null) restoreFrom = null
+        val app = applicationContext
+        Thread({ SessionSnapshots.sessionEnded(app, ranFrom) }, "snapshot-settle").start()
         var workers = 0
         val (ended, endedArch) = synchronized(stopLock) {
             if (gen != null && gen != sessionGen) return

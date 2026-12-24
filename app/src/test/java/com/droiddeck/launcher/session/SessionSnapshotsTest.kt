@@ -158,6 +158,51 @@ class SessionSnapshotsTest {
         assertFalse(File(base, "fA.new").exists())
     }
 
+    @Test fun aFinishedSaveOfAFreshSessionIsInPlaceOnceTheSessionEnds() {
+        SessionSnapshots.rename = { from, to -> from.name != "fA.new" && from.renameTo(to) }
+        assertFalse(place("fA")!!.untouched)
+        assertNull(SessionSnapshots.saved(app, "fA"))
+        SessionSnapshots.rename = { from, to -> from.renameTo(to) }
+        SessionSnapshots.sessionEnded(app, null)
+        assertNotNull(SessionSnapshots.saved(app, "fA"))
+        assertFalse(File(base, "fA.new").exists())
+    }
+
+    @Test fun aFinishedSaveOfAThawedSessionOutlivesTheSessionsEnd() {
+        for (renamesAgain in listOf(true, false)) {
+            File(slot("fA", 1L), "vk").apply { mkdirs(); File(this, "buffer").writeText("gpu") }
+            val thawed = SessionSnapshots.reserve(app, "fA")
+            java.nio.file.Files.createSymbolicLink(File(base, "vk").toPath(), File(base, "fA/vk").toPath())
+            SessionSnapshots.markUsed(app)
+            SessionSnapshots.rename = { from, to -> from.name != "fA.new" && from.renameTo(to) }
+            assertFalse(place("fA")!!.untouched)
+            if (renamesAgain) SessionSnapshots.rename = { from, to -> from.renameTo(to) }
+            SessionSnapshots.held = null
+            SessionSnapshots.sessionEnded(app, thawed)
+            assertEquals(!renamesAgain, File(base, "fA.new/set").exists())
+            SessionSnapshots.rename = { from, to -> from.renameTo(to) }
+            SessionSnapshots.sweep(app)
+            assertEquals("new", File(base, "fA/set").readText())
+            assertEquals("gpu", File(base, "fA/vk/buffer").readText())
+            assertTrue(SessionSnapshots.saved(app, "fA")!!.savedAt > 1L)
+            SessionSnapshots.sessionEnded(app, thawed)
+            assertNotNull(SessionSnapshots.saved(app, "fA"))
+            assertTrue(SessionSnapshots.purge(app, "fA"))
+        }
+    }
+
+    @Test fun aThawedSessionThatEndsWithoutASaveTakesItsSlotAndNoOther() {
+        slot("fA", 1L)
+        slot("fB", 2L)
+        val thawed = SessionSnapshots.reserve(app, "fA")
+        SessionSnapshots.sessionEnded(app, thawed)
+        assertTrue(File(base, "fA/set").exists())
+        SessionSnapshots.held = null
+        SessionSnapshots.sessionEnded(app, thawed)
+        assertFalse(File(base, "fA").exists())
+        assertEquals(listOf("fB"), SessionSnapshots.all(app).map { it.id })
+    }
+
     @Test fun aFinishedSaveDoesNotReplaceASlotThatIsStillGood() {
         slot("fA", 1L)
         slot("fA.new", 2L, "new")

@@ -232,15 +232,7 @@ object SessionSnapshots {
 
     /** Deletes what this build of the app cannot thaw: slots of other builds and saves that never finished. */
     fun sweep(context: Context) = synchronized(lock) {
-        val waiting = mutableSetOf<String>()
-        hostDir(context).listFiles().orEmpty().filter { it.isDirectory && !isSlot(it.name) && it.name != STAGE }.map { slotId(it.name) }.distinct()
-            .filter { it != saving && it != held }.forEach { id ->
-                val slot = File(hostDir(context), id)
-                val finished = read(File(slot.path + FRESH))
-                if (finished != null && read(slot) == null && !putInPlace(hostDir(context), id)) waiting += finished.id
-                val backup = File(slot.path + REPLACED)
-                if (!slot.exists() && backup.isDirectory) rename(backup, slot)
-            }
+        val waiting = settle(context)
         val kept = all(context).map { it.id }.toSet()
         val busy = saving
         val aside = stageAside?.name
@@ -258,6 +250,26 @@ object SessionSnapshots {
                 !File(it.parentFile, id).exists() && !File(it.parentFile, "$id$REPLACED").exists()
             }
         }.forEach { it.delete() }
+    }
+
+    private fun settle(context: Context): Set<String> {
+        val waiting = mutableSetOf<String>()
+        hostDir(context).listFiles().orEmpty().filter { it.isDirectory && !isSlot(it.name) && it.name != STAGE }.map { slotId(it.name) }.distinct()
+            .filter { it != saving && it != held }.forEach { id ->
+                val slot = File(hostDir(context), id)
+                val finished = read(File(slot.path + FRESH))
+                if (finished != null && read(slot) == null && !putInPlace(hostDir(context), id)) waiting += finished.id
+                val backup = File(slot.path + REPLACED)
+                if (!slot.exists() && backup.isDirectory) rename(backup, slot)
+            }
+        return waiting
+    }
+
+    fun sessionEnded(context: Context, ranFrom: Saved?) = synchronized(lock) {
+        val waiting = settle(context)
+        if (ranFrom == null || ranFrom.id == held || ranFrom.id == saving || "${ranFrom.id}$FRESH" in waiting) return@synchronized
+        val now = read(File(hostDir(context), ranFrom.id))
+        if (now == null || now.savedAt == ranFrom.savedAt) purge(context, ranFrom.id)
     }
 
     private fun isLink(file: File): Boolean = java.nio.file.Files.isSymbolicLink(file.toPath())
