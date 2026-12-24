@@ -2100,7 +2100,7 @@ class SessionService : Service() {
                     runCatching {
                         SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress, frame, keyboardLayout)?.let { first ->
                             if (first.final || gen != sessionGen || !SessionState.running) first
-                            else SessionSnapshots.retried(first, SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress, frame, keyboardLayout))
+                            else SessionSnapshots.retried(first, SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress, frame, keyboardLayout, again = true))
                         }
                     }.getOrElse { e ->
                         Log.w(TAG, "saving the session failed", e)
@@ -2110,6 +2110,7 @@ class SessionService : Service() {
             }
             // tells the activity and the launcher this session left as a frozen card, for their hand-off
             if (failure == null) com.droiddeck.launcher.ui.FrozenHandoff.frozen(slot) else com.droiddeck.launcher.ui.FrozenHandoff.failed()
+            if (failure?.untouched == false) SessionSnapshots.clearFailedStage(this)
             SessionState.snapshotFailure = failure?.why
             SessionState.snapshotSaves++
             mainHandler.post {
@@ -3044,11 +3045,10 @@ class SessionService : Service() {
             gameFocusListener = null
             SessionSnapshots.held = null
         }
-        restoreFrom?.takeIf { !snapshotSaved && !thawCancelled && SessionState.firstFrameSeen }?.let { thawed ->
-            restoreFrom = null
-            val app = applicationContext
-            Thread({ SessionSnapshots.purge(app, thawed.id) }, "snapshot-purge").start()
-        }
+        val ranFrom = restoreFrom?.takeIf { !snapshotSaved && !thawCancelled && SessionState.firstFrameSeen }
+        if (ranFrom != null) restoreFrom = null
+        val app = applicationContext
+        Thread({ SessionSnapshots.sessionEnded(app, ranFrom) }, "snapshot-settle").start()
         var workers = 0
         val (ended, endedArch) = synchronized(stopLock) {
             if (gen != null && gen != sessionGen) return
