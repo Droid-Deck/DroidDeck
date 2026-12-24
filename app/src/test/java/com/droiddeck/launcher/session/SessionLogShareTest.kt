@@ -121,6 +121,7 @@ class SessionLogShareTest {
         val csv = File(session, SessionPerformanceLog.FILE).apply {
             writeText("elapsed_ms,interval_seconds,fps_current\n1000,1,60\n")
         }
+        File(session, SessionPerformanceLog.FILE + ".recorder").writeText("forged marker")
         try {
             assertNull(SessionLogShare.performanceCsv(context))
             assertTrue(csv.isFile)
