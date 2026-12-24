@@ -119,7 +119,7 @@ static void swap(int slot, size_t from, size_t to) {
 static int unmapped(uint64_t at) { return msync((void *)at, PAGE, MS_ASYNC) == -1 && errno == ENOMEM; }
 
 #define TABLES 20000
-static struct { uint32_t step, wrong, before, stop; uint64_t old, unused, first; } *seen;
+static struct { uint32_t step, wrong, before, stop; uint64_t old, first; } *seen;
 
 // A process that shares the memory and is not held, as the program is not once a mover died. While the table is the old
 // one, the list of memory that mremap() took elsewhere has to be there.
@@ -135,6 +135,14 @@ static int look_on(void *arg) {
     else seen->wrong++;
   }
   return 0;
+}
+
+static size_t mapped_now(void) {
+  size_t pages = 0;
+  FILE *f = fopen("/proc/self/statm", "r");
+  CHECK(f && fscanf(f, "%zu", &pages) == 1);
+  fclose(f);
+  return pages;
 }
 
 static int stop_all;
@@ -471,15 +479,14 @@ static int on_itself(const char *mode) {
       CHECK(!result);
       const uint32_t one = 1;
       for (int i = 0; i < TABLES; i++) {
-        int64_t room = order(DD_MOVE_ROOM, PAGE, NULL, 0).result;
-        CHECK(room > 0 && !peek(state_at + offsetof(struct dd_spill_state, table), &seen->old, 8));
+        static const uint8_t none[PAGE];
+        CHECK(!peek(state_at + offsetof(struct dd_spill_state, table), &seen->old, 8));
         if (i == 1) seen->first = seen->old;
         CHECK(!poke(state_at + offsetof(struct dd_spill_state, moves), &one, sizeof one));
         __atomic_fetch_add(&seen->step, 1, __ATOMIC_SEQ_CST);
-        CHECK(!order(DD_MOVE_TABLE, (uint64_t)room, NULL, 0).result);
+        CHECK(!use_table(none, sizeof none));
         __atomic_fetch_add(&seen->step, 1, __ATOMIC_SEQ_CST);
       }
-      seen->unused = (uint64_t)order(DD_MOVE_ROOM, PAGE, NULL, 0).result;
       order(DD_MOVE_GO, 0, NULL, 0);
       end_mover();
       exit(0);
@@ -489,7 +496,26 @@ static int on_itself(const char *mode) {
     CHECK(waitpid(watcher, NULL, 0) == watcher);
     printf("%u times without a table or a list, %u times with the old ones\n", seen->wrong, seen->before);
     CHECK(code == 0 && !seen->wrong && seen->before && !net->moves && !unmapped(net->table));
-    CHECK(seen->first && unmapped(seen->first) && unmapped(seen->old) && seen->unused && unmapped(seen->unused));
+    CHECK(seen->first && unmapped(seen->first) && unmapped(seen->old));
+    // A tool that sends half a table and falls silent, or ends.
+    uint64_t table = net->table;
+    size_t size = 0;
+    for (int i = 0; i < 4; i++) {
+      if (!(child = fork())) {
+        signal(SIGPIPE, SIG_IGN);
+        CHECK(!open_target(pid) && !find_state() && !connect_mover(open(directory, O_RDONLY | O_DIRECTORY)));
+        while (order(DD_MOVE_HOLD, 1000, NULL, 0).result == DD_MOVE_LATER) usleep(1000);
+        static const uint8_t half[64 * PAGE];
+        const struct dd_move_order head = {DD_MOVE_TABLE, 0, 2 * sizeof half};
+        CHECK(!send_all(&head, sizeof head) && !send_all(half, sizeof half));
+        if (i % 2) sleep(1 + DD_MOVE_HOLD_MS / 1000);
+        exit(0);
+      }
+      int st;
+      CHECK(worst_nap(child, &st) < DD_MOVE_HOLD_MS + 1200 && WIFEXITED(st) && !WEXITSTATUS(st) && all_quiet());
+      CHECK(net->table == table && (!size || mapped_now() == size));
+      size = mapped_now();
+    }
   } else if (!strcmp(mode, "writers")) {
     counters = (uint64_t *)region;
     memset(region, 0, PAGES * PAGE);

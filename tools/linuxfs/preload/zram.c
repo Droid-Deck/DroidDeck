@@ -791,7 +791,6 @@ static void zr_mover(void) {
   int answers = zr_open_of(zr_tool, dd_spill.answers, O_WRONLY);
   int file = zr_open_of(zr_tool, dd_spill.file, O_RDONLY);
   if (orders < 0 || answers < 0 || file < 0 || !zr_answer(answers, DD_MOVE_DONE, zr_sys(SYS_getpid))) return;
-  uint64_t room = 0, room_size = 0;
   for (int held = 0;;) {
     struct dd_move_order order;
     int got = zr_receive(orders, &order, sizeof(order), held ? DD_MOVE_HOLD_MS : 1000);
@@ -802,16 +801,18 @@ static void zr_mover(void) {
       result = zr_hold_all((long)order.value);
       held = result == DD_MOVE_DONE;
       value = zr_held_at;
-    } else if (order.what == DD_MOVE_ROOM && room == 0) {
-      result = zr_sys(SYS_mmap, 0, order.value, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-      if (result > 0) room = result, room_size = order.value;
-    } else if (order.what == DD_MOVE_TABLE && held && room != 0 && order.value == room) {
+    } else if (order.what == DD_MOVE_TABLE && held) {
+      long room = zr_sys(SYS_mmap, 0, order.value, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+      if (room <= 0) break;
+      if (zr_receive(orders, (void *)room, order.value, DD_MOVE_HOLD_MS) != 1) {
+        zr_sys(SYS_munmap, room, order.value);
+        break;
+      }
       // The program goes on from wherever this process dies, so what it knows of moved memory is dropped last.
       uint64_t old = dd_spill.table;
-      __atomic_store_n(&dd_spill.table, room, __ATOMIC_RELEASE);
+      __atomic_store_n(&dd_spill.table, (uint64_t)room, __ATOMIC_RELEASE);
       __atomic_store_n(&dd_spill.moves, 0, __ATOMIC_RELEASE);
       __atomic_store_n(&dd_spill.every, 0, __ATOMIC_RELEASE);
-      room = 0;
       zr_drop_table(old);
       result = 0;
     } else if (order.what == DD_MOVE_MAP && held && order.count <= DD_MOVE_RUNS) {
@@ -826,7 +827,6 @@ static void zr_mover(void) {
     // Threads that did not stop in time are still seized, and only the end of the tracer lets them go.
     if (!zr_answer(answers, result, value) || result == DD_MOVE_STUCK) break;
   }
-  if (room != 0) zr_sys(SYS_munmap, room, room_size);
   zr_detach_all();
 }
 

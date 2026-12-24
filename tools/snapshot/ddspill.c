@@ -63,7 +63,7 @@ static size_t nruns, room;
 static struct vma *vmas;
 static size_t nvmas, vroom, mappings;
 static char copy[PIECE], buf[1 << 18];
-static uint64_t state_at, table_at, table_len, old_table;
+static uint64_t state_at, table_len, old_table;
 static struct dd_spill_table *table;
 
 static double ms(void) {
@@ -130,13 +130,27 @@ static int receive(void *to, size_t n, int wait) {
   return 0;
 }
 
+static int send_all(const void *from, size_t n) {
+  for (size_t sent = 0; sent < n;) {
+    ssize_t got = write(orders, (const char *)from + sent, n - sent);
+    if (got < 0 && errno == EINTR) continue;
+    if (got <= 0) return -1;
+    sent += (size_t)got;
+  }
+  return 0;
+}
+
 static struct dd_move_answer order(uint32_t what, uint64_t value, const struct dd_move_run *list, uint32_t count) {
-  struct { struct dd_move_order head; struct dd_move_run list[DD_MOVE_RUNS]; } o = {.head = {what, count, value}};
+  const struct dd_move_order head = {what, count, value};
   struct dd_move_answer a = {-EPIPE, 0};
-  if (count) memcpy(o.list, list, count * sizeof *list);
-  ssize_t n = (ssize_t)(sizeof o.head + count * sizeof *list);
-  if (write(orders, &o, (size_t)n) != n || receive(&a, sizeof a, 5000)) a.result = -EPIPE;
+  if (send_all(&head, sizeof head) || send_all(list, count * sizeof *list) || receive(&a, sizeof a, 5000)) a.result = -EPIPE;
   return a;
+}
+
+static int use_table(const void *from, size_t n) {
+  const struct dd_move_order head = {DD_MOVE_TABLE, 0, n};
+  struct dd_move_answer a = {-EPIPE, 0};
+  return send_all(&head, sizeof head) || send_all(from, n) || receive(&a, sizeof a, 5000) || a.result ? -1 : 0;
 }
 
 // Starts the mover in the process. 0, 4: never, 5: come back later.
@@ -429,12 +443,9 @@ static int move_memory(const char *directory, uint64_t max) {
     double since = (double)a.value / 1e3;
     uint32_t count = 0;
     bad = read_maps(0);
-    if (!bad && !table_at) {
+    if (!bad && !table) {
       build_table();
-      a = order(DD_MOVE_ROOM, (table_len + PAGE - 1) & ~(PAGE - 1), NULL, 0);
-      if (a.result > 0 && !poke((uint64_t)a.result, table, table_len) && !order(DD_MOVE_TABLE, (uint64_t)a.result, NULL, 0).result)
-        table_at = (uint64_t)a.result;
-      else bad = 1;
+      bad = use_table(table, table_len) != 0;
     }
     for (; k < n && !bad && !crowded && (!count || ms() - since < LONGEST_STOP); k++) {
       struct part *q = &parts[k];

@@ -16,10 +16,11 @@
 //     with the threads running again: one stopped inside the old madvise() could still discard memory unseen. It answers
 //     that too while busy is not 0 or a thread's pc is in entry[i] < pc < entry[i] + entry_len[i].
 //     Held longer than DD_MOVE_HOLD_MS without another order, the threads go on and the mover ends.
-//  3. DD_MOVE_ROOM maps value bytes, which are unmapped again if they do not become the table. The tool writes a table there, for every page such a file is mapped at now, by
-//     /proc/pid/maps, and every page about to be mapped.
-//  4. Held: DD_MOVE_TABLE makes the table at value the one in use and unmaps the old one. DD_MOVE_MAP sets the bits of count runs, which follow
-//     the order, and maps the file there. DD_MOVE_GO lets the threads go on.
+//  3. Held: DD_MOVE_TABLE is followed by value bytes, a table for every page such a file is mapped at now, by
+//     /proc/pid/maps, and every page about to be mapped. The mover puts it in new memory, makes it the one in use and
+//     unmaps the old one. The tool does not write there itself: when it is late, the program may have that memory.
+//  4. Held: DD_MOVE_MAP sets the bits of count runs, which follow the order, and maps the file there. DD_MOVE_GO lets the
+//     threads go on.
 // The tool never moves the table, nor what is in own[]: the mover writes there while the threads are held.
 #define DD_SPILL_MAGIC 0x324c4c4950534444ULL  // "DDSPILL2"
 #define DD_SPILL_NAME ".dd-spill-"
@@ -68,7 +69,7 @@ struct dd_spill_state {
   uint64_t own[DD_MOVE_OWN][2];
 };
 
-enum { DD_MOVE_HOLD = 1, DD_MOVE_ROOM, DD_MOVE_TABLE, DD_MOVE_MAP, DD_MOVE_GO };
+enum { DD_MOVE_HOLD = 1, DD_MOVE_TABLE, DD_MOVE_MAP, DD_MOVE_GO };
 enum { DD_MOVE_DONE = 0, DD_MOVE_NEVER = 4, DD_MOVE_LATER = 5, DD_MOVE_STUCK = 6 };
 
 struct dd_move_order {
