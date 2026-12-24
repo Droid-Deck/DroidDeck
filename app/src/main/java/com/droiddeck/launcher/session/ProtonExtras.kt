@@ -182,7 +182,7 @@ object ProtonExtras {
         forgetDeleted(context)
         keepBionicCurrent(context)
         val file = latestFile(context)
-        val seen: Map<String, String>
+        val seen: Map<String, String?>
         val due: List<Tool>
         synchronized(checkLock) {
             val cache = readJson(file)
@@ -192,7 +192,7 @@ object ProtonExtras {
             }
             if (due.isEmpty() || !force && (now - lastAttempt) in 0 until RETRY_MS) return false
             lastAttempt = now
-            seen = due.associate { it.id to cache.optJSONObject(it.id).toString() }
+            seen = due.associate { it.id to cache.optJSONObject(it.id)?.optString("tag")?.ifEmpty { null } }
         }
         val fetched = due.map { it to releases(it) }
         synchronized(checkLock) {
@@ -200,7 +200,8 @@ object ProtonExtras {
             for ((tool, array) in fetched) {
                 if (array == null) continue
                 val picked = pickAsset(tool, array)
-                if (cache.optJSONObject(tool.id).toString() == seen[tool.id]) {
+                val currentTag = cache.optJSONObject(tool.id)?.optString("tag")?.ifEmpty { null }
+                if (currentTag == seen[tool.id]) {
                     updateLatest(cache, tool, array, now)
                     remember(context, tool, picked)
                 } else if (picked != null && recordLatest(cache, tool, picked.tag, now)) {
@@ -586,7 +587,9 @@ object ProtonExtras {
         archiveRejected = false
         if (SessionState.running) return context.getString(R.string.pextra_stop_session)
         if (!LinuxRuntime.isInstalled(context)) return context.getString(R.string.user_apps_runtime_required)
-        cleanRemoved(toolsDir(context), cancelled)
+        val tools = toolsDir(context)
+        restoreBackups(tools)
+        cleanRemoved(tools, cancelled)
         if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
 
         val downloads = File(context.filesDir, "proton-downloads").apply { mkdirs() }
@@ -656,8 +659,7 @@ object ProtonExtras {
             val root = LinuxRuntime.rootDir(context)
             LinuxRuntime.writeAccounts(context)
             com.droiddeck.launcher.session.SessionFiles.stage(context, root)
-            val tools = toolsDir(context).apply { mkdirs() }
-            restoreBackups(tools)
+            tools.mkdirs()
             val nativePlaced: PlacedProton? = runCatching {
                 extractProtonArchive(archive, tools, cancelled) { pct -> onProgress(installing, pct) }
             }.onFailure {
@@ -732,7 +734,9 @@ object ProtonExtras {
         val path = file.toPath()
         if (!java.nio.file.Files.exists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return
         if (java.nio.file.Files.isDirectory(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            file.setReadable(true, true)
             file.setWritable(true, true)
+            file.setExecutable(true, true)
             file.listFiles()?.forEach(::deleteTreeWritable)
         }
         java.nio.file.Files.deleteIfExists(path)
@@ -742,9 +746,8 @@ object ProtonExtras {
         val backupsDir = File(File(toolsDir, ".droiddeck-download"), "replaced")
         backupsDir.listFiles()?.forEach { backup ->
             val target = File(toolsDir, backup.name)
-            if (target.exists() || java.nio.file.Files.isSymbolicLink(target.toPath())) {
-                deleteTreeWritable(backup)
-            } else {
+            deleteTreeWritable(target)
+            if (!target.exists() && !java.nio.file.Files.isSymbolicLink(target.toPath())) {
                 backup.renameTo(target)
             }
         }

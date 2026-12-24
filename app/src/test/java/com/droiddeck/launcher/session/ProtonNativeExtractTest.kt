@@ -445,8 +445,19 @@ class ProtonNativeExtractTest {
         assertFalse(placed.backup?.exists() == true)
         assertTrue(otherBackup.isDirectory)
 
+        val unfinalizedBackup = File(toolsDir, ".droiddeck-download/replaced/Unfinalized-Proton").apply {
+            mkdirs()
+            File(this, "proton").writeText("good-previous")
+        }
+        File(toolsDir, "Unfinalized-Proton").apply {
+            mkdirs()
+            File(this, "proton").writeText("unfinalized-new")
+        }
+
         ProtonExtras.restoreBackups(toolsDir)
         assertEquals("other-previous", File(toolsDir, "Other-Proton/proton").readText())
+        assertEquals("good-previous", File(toolsDir, "Unfinalized-Proton/proton").readText())
+        assertFalse(unfinalizedBackup.exists())
         assertFalse(File(toolsDir, ".droiddeck-download/replaced").exists())
     }
 }
