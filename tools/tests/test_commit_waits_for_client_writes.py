@@ -308,6 +308,7 @@ class CommitWaitsForClientWritesTest(unittest.TestCase):
         scene = function(source, 'render_scene')
         self.assertIn('if (!settle_unwaited()) return;', scene)
         self.assertIn('if (framegen && li >= 0) settle_unwaited();', scene)
+        self.assertIn('settle_unwaited();\n            rendered = (fifo_result', scene)
 
         compiler = shutil.which(os.environ.get('CC', 'cc'))
         if not compiler:
