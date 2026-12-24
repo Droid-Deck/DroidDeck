@@ -511,7 +511,10 @@ class SessionService : Service() {
                 SessionState.running = true
                 // where the generation is taken: an older generation's startup thread can no longer clear a newer session's record
                 com.droiddeck.launcher.gpu.VkBridgeComponent.newSession()
-                ++sessionGen
+                synchronized(saveStateLock) {
+                    snapshotSaved = false
+                    ++sessionGen
+                }
             }
         }
         val trimGen = gen
@@ -2038,6 +2041,7 @@ class SessionService : Service() {
         if (!SessionState.running || !SessionState.snapshotsOn || snapshotSaving) return
         if (SessionState.closing) {
             SessionSnapshots.pendingFrame = null
+            SessionState.snapshotFailure = "the session is closing"
             SessionState.snapshotSaves++
             return
         }
@@ -2088,7 +2092,7 @@ class SessionService : Service() {
                 // ddsnap takes the guest's preloaded processes, not only this session's
                 gen != sessionGen || !SessionState.running -> SessionSnapshots.Failure("the session ended", untouched = true)
                 else -> {
-                    snapshotSaved = true
+                    synchronized(saveStateLock) { if (gen == sessionGen) snapshotSaved = true }
                     runCatching {
                         SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress, frame, keyboardLayout)?.let { first ->
                             if (first.final || gen != sessionGen || !SessionState.running) first
@@ -2107,7 +2111,7 @@ class SessionService : Service() {
             mainHandler.post {
                 synchronized(saveStateLock) {
                     snapshotSaving = false
-                    if (failure != null) snapshotSaved = false
+                    if (failure != null && gen == sessionGen) snapshotSaved = false
                 }
                 SessionState.savingSnapshot = false
                 val exited = exitDuringSave

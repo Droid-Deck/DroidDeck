@@ -1381,17 +1381,22 @@ static char *fdinfo_field(char *text, const char *key) {
 // Holds a dup of every socket so their queues can be drained and their peers found after all are known.
 static int sock_dups[MAX_OBJS];
 
+static int take_eventfd(int fd, uint64_t *got) {
+  struct pollfd ready = {.fd = fd, .events = POLLIN};
+  return poll(&ready, 1, 0) == 1 && syscall(SYS_read, fd, got, sizeof(*got)) == (long)sizeof(*got);
+}
+
 static int eventfd_semaphore(int fd, const char *reported, uint64_t count) {
   if (reported) return atoi(reported) == 1;
   if (count > UINT32_MAX) return 0;
   uint64_t add = 2, got = 0;
   if (syscall(SYS_write, fd, &add, sizeof(add)) != (long)sizeof(add)) return 0;
-  if (syscall(SYS_read, fd, &got, sizeof(got)) != (long)sizeof(got)) return 0;
+  if (!take_eventfd(fd, &got)) return 0;
   if (got == 1) {
-    syscall(SYS_read, fd, &got, sizeof(got));
+    take_eventfd(fd, &got);
     return 1;
   }
-  got -= add;
+  got = got > add ? got - add : 0;
   if (got) syscall(SYS_write, fd, &got, sizeof(got));
   return 0;
 }

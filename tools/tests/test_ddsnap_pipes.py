@@ -92,7 +92,9 @@ int main(int argc, char **argv) {
   close(ends[0]);
   close(ends[1]);
   private_pipe.data_len = 64 << 20;
-  assert(ftruncate(bytes, 64 << 20) == 0 && pipe(ends) == 0 && !send_pending(ends[1], &private_pipe, bytes));
+  assert(ftruncate(bytes, 64 << 20) == 0 && pipe(ends) == 0);
+  int grown = fcntl(ends[1], F_SETPIPE_SZ, 64 << 20) >= 0;
+  assert(send_pending(ends[1], &private_pipe, bytes) == grown);
   close(ends[0]);
   close(ends[1]);
   close(bytes);

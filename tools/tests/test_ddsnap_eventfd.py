@@ -57,6 +57,9 @@ int main(int argc, char **argv) {
   int fd = eventfd(2, EFD_NONBLOCK);
   assert(eventfd_semaphore(fd, " 1", 2) == 1 && eventfd_semaphore(fd, " 0", 2) == 0);
   assert(eventfd_semaphore(fd, NULL, UINT64_MAX - 1) == 0);
+  int drained = eventfd(0, 0);
+  uint64_t none = 0;
+  assert(drained >= 0 && !take_eventfd(drained, &none));
   assert(take(fd) == 2);
   close(fd);
   struct rlimit files = {40000, 40000};

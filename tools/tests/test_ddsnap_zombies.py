@@ -74,12 +74,21 @@ int main(int argc, char **argv) {
     int32_t *count = bad & 1 ? &set.nepoll : &set.nobjs;
     *count = bad & 2 ? -1 : (bad & 1 ? MAX_EPOLL : MAX_OBJS) + 1;
     store(argv[1], 0);
+    int told[2];
+    char why[256] = "";
+    assert(pipe(told) == 0);
     pid_t loader = fork();
     if (!loader) {
+      dup2(told[1], 2);
       load_set();
       _exit(0);
     }
-    assert(waitpid(loader, &status, 0) == loader && !(WIFEXITED(status) && WEXITSTATUS(status) == 0));
+    close(told[1]);
+    size_t len = 0;
+    for (ssize_t n; (n = read(told[0], why + len, sizeof(why) - 1 - len)) > 0;) len += n;
+    close(told[0]);
+    assert(waitpid(loader, &status, 0) == loader && WIFEXITED(status) && WEXITSTATUS(status) != 0);
+    assert(strstr(why, bad & 1 ? "invalid snapshot epoll" : "invalid snapshot object"));
     *count = 0;
   }
 

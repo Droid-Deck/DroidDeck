@@ -143,6 +143,8 @@ class SessionClosingLaunchTest {
         ReflectionHelpers.callInstanceMethod<Void>(service, "saveSnapshot")
         assertEquals(answered + 1, SessionState.snapshotSaves)
         assertNull(SessionSnapshots.pendingFrame)
+        assertNotNull(SessionState.snapshotFailure)
+        SessionState.snapshotFailure = null
         assertFalse(SessionState.savingSnapshot)
         assertFalse(ReflectionHelpers.getField(service, "snapshotSaving"))
     }
