@@ -59,6 +59,26 @@ int __wrap_fallocate(int fd, int mode, off_t at, off_t len) {
   return -1;
 }
 
+// Where the tool passes its table on it falls behind for longer than the threads are held.
+static int late;
+static void fall_behind(const void *from) {
+  if (!late || !table || from != table) return;
+  late = 0;
+  usleep(DD_MOVE_HOLD_MS * 1000 + 1500000);
+}
+
+ssize_t __real_write(int fd, const void *from, size_t n);
+ssize_t __wrap_write(int fd, const void *from, size_t n) {
+  fall_behind(from);
+  return __real_write(fd, from, n);
+}
+
+ssize_t __real_pwrite64(int fd, const void *from, size_t n, off64_t at);
+ssize_t __wrap_pwrite64(int fd, const void *from, size_t n, off64_t at) {
+  fall_behind(from);
+  return __real_pwrite64(fd, from, n, at);
+}
+
 int __real_sync_file_range(int fd, off_t at, off_t len, unsigned flags);
 int __wrap_sync_file_range(int fd, off_t at, off_t len, unsigned flags) {
   static const uint8_t other[PAGE] = {1, 2, 3};
@@ -463,6 +483,25 @@ static int on_itself(const char *mode) {
     CHECK(end(child) == 0);
     stop_all = 1;
     usleep(100000);
+  } else if (!strcmp(mode, "late")) {
+    // The program takes new memory all the time, so what the mover gave back is in use again when the tool goes on.
+    enum { BLOCKS = 20000 };
+    static uint8_t *block[BLOCKS];
+    late = 1;
+    pid_t child = begin();
+    int st, wrong = 0, blocks = 0;
+    while (!waitpid(child, &st, WNOHANG)) {
+      if (blocks < BLOCKS) {
+        block[blocks] = mmap(NULL, PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        memset(block[blocks++], 0xaa, PAGE);
+      }
+      usleep(100);
+    }
+    for (int i = 0; i < blocks; i++)
+      for (size_t k = 0; k < PAGE; k++) wrong += block[i][k] != 0xaa;
+    printf("%d bytes of the program were written over\n", wrong);
+    CHECK(!wrong && WIFEXITED(st) && WEXITSTATUS(st) == 1 && all_quiet());
+    untouched();
   } else if (!strcmp(mode, "publish")) {
     static char pid[16], stack[65536] __attribute__((aligned(16)));
     snprintf(pid, sizeof pid, "%d", getpid());

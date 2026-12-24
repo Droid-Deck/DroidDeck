@@ -8,7 +8,7 @@ import unittest
 
 TOOLS = Path(__file__).resolve().parents[1]
 PRELOAD = TOOLS / "linuxfs/preload"
-WRAPPED = "pread64 statvfs fallocate sync_file_range fopen"
+WRAPPED = "pread64 statvfs fallocate sync_file_range fopen write pwrite64"
 
 
 @unittest.skipUnless(platform.system() == "Linux" and platform.machine() in ("x86_64", "aarch64") and shutil.which("gcc"),
@@ -62,6 +62,9 @@ class DdspillTest(unittest.TestCase):
 
     def test_a_second_run_keeps_what_the_first_moved(self):
         self.check("again")
+
+    def test_a_tool_that_falls_behind_writes_over_nothing(self):
+        self.check("late")
 
     def test_a_new_table_is_in_use_before_the_old_one_and_its_list_go(self):
         self.check("publish")
