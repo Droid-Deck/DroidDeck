@@ -54,6 +54,7 @@ int lsfg_npu_local_kill_stuck_session(unsigned expected_generation) {
     kill_calls++;
     dsp_session++;
     stuck = 0; /* the fake FastRPC session kill makes the outstanding graphExecute return */
+    build_stuck = 0; /* and releases a graph initialization blocked in DSP setup */
     return 1;
 }
 
@@ -428,6 +429,22 @@ int main(void) {
     npu_sr_picked();
     wait_ready(640, 360);
     assert(npu_sr_execute() == 1);
+
+    /* A graph initialization stuck in QNN setup also gets a DSP recovery attempt; after the user leaves,
+     * a successful kill lets initialization return and the abandoned graph is discarded before LSFG resumes. */
+    const int frees_before_build_stuck = frees;
+    kill_calls = 0;
+    build_fails = 0;
+    build_stuck = 1;
+    const int entered_stuck_build = build_entered;
+    npu_sr_set_dir("/data");
+    npu_sr_picked();
+    while (build_entered == entered_stuck_build) assert(!ready(640, 360));
+    npu_sr_set_dir(NULL);
+    for (int i = 0; i < 800 && !kill_calls; i++) usleep(10000);
+    assert(kill_calls == 1);
+    wait_let_go();
+    assert(frees > frees_before_build_stuck && !npu_sr_in_use());
     puts("PASS");
     return 0;
 }
