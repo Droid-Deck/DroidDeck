@@ -479,7 +479,9 @@ fn shared_depot_files(
         }
     }
     let live = session::current()?;
-    let servers = live.cdn_servers()?;
+    // The caller holds the process-wide install locks and cannot be cancelled, so only a few hosts are asked.
+    let mut servers = crate::steam::cdn::usable_servers(&live.cdn_servers()?);
+    servers.truncate(crate::steam::cdn::MAX_MANIFEST_FETCH_ATTEMPTS);
     let ca = live.ca_bundle_path.clone();
     let access = crate::steam::host_access::CdnAccess::new(&*live, &crate::steam::log);
     let prepared = crate::steam::depot_downloader::prepare_depot(
