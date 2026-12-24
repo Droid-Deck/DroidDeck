@@ -20,6 +20,13 @@ const MIN_TOKEN_AGE: Duration = if cfg!(test) {
     Duration::from_secs(60)
 };
 
+/// A token with less than this left is used until it is refused: renewing it first would never end.
+const MIN_TOKEN_LIFE: Duration = if cfg!(test) {
+    Duration::from_millis(100)
+} else {
+    Duration::from_secs(5)
+};
+
 pub enum TokenAnswer {
     Granted {
         token: String,
@@ -246,7 +253,10 @@ impl HostAccess for DepotAccess<'_> {
                 Some(Slot::Wanted) => return,
                 // Sent before the token in use was issued.
                 Some(Slot::Held(t)) if t.grant != grant => return,
-                Some(Slot::Held(t)) => Some(t.accepted && t.issued.elapsed() >= MIN_TOKEN_AGE),
+                Some(Slot::Held(t)) => {
+                    let due = t.renew_at.is_some_and(|at| at <= Instant::now());
+                    Some(t.accepted && (due || t.issued.elapsed() >= MIN_TOKEN_AGE))
+                }
             };
             match ran_out {
                 None => {
@@ -284,6 +294,7 @@ impl HostAccess for DepotAccess<'_> {
                         break;
                     };
                     let now = Instant::now();
+                    let valid_for = valid_for.filter(|life| *life >= MIN_TOKEN_LIFE);
                     let renew_at = valid_for.and_then(|life| now.checked_add(life - RENEW_MARGIN.min(life / 4)));
                     {
                         let mut state = self.access.state.lock().expect("cdn access poisoned");
@@ -516,6 +527,31 @@ mod tests {
         assert_eq!(depot.state(0), HostState::Renew);
         depot.renew(0, GO);
         assert_eq!(depot.grant(0).0, 2);
+    }
+
+    #[test]
+    fn a_short_lived_token_is_renewed_when_it_ran_out_and_used_when_it_is_nearly_over() {
+        let mut steam = FakeSteam::new(|_| true);
+        steam.life = Some(Duration::from_millis(120));
+        let access = CdnAccess::new(&steam, &|_| {});
+        let servers = [server("a")];
+        let depot = access.for_depot(10, 11, &servers);
+        depot.refused(0, 0);
+        depot.renew(0, GO);
+        depot.accepted(0, 1);
+        std::thread::sleep(Duration::from_millis(100));
+        // Sent while the token was good, answered after it ran out.
+        depot.refused(0, 1);
+        assert_eq!(depot.state(0), HostState::Renew);
+
+        let mut steam = FakeSteam::new(|_| true);
+        steam.life = Some(Duration::from_millis(1));
+        let access = CdnAccess::new(&steam, &|_| {});
+        let depot = access.for_depot(10, 11, &servers);
+        depot.refused(0, 0);
+        depot.renew(0, GO);
+        std::thread::sleep(Duration::from_millis(5));
+        assert_eq!(depot.state(0), HostState::Ready);
     }
 
     #[test]
