@@ -1661,6 +1661,8 @@ case $mode in
             for _p in "${_helpers[@]}"; do rm -f "/tmp/.dd-zram.ack.$_p"; done
             printf 1 > /tmp/.dd-zram || return 0
             kill -URG "${_helpers[@]}" 2>/dev/null || :
+            # dd_client_readback() measures the amount. An ack only says that the helper has begun.
+            _dd_client_out=$((_dd_client_out + 1))
             for ((_i = 0; _i < 25; _i++)); do
               for _p in "${_helpers[@]}"; do [ -e "/tmp/.dd-zram.ack.$_p" ] || { nap 0.02; continue 2; }; done
               break

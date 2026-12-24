@@ -301,8 +301,21 @@ available=4000 apps=" 413150" swap=64
 
     def test_a_look_at_the_client_starts_the_wait_again(self):
         # The focus is read every 5 seconds: away from 105, back at 115.
-        self.assertEqual([self.ASKED, 'ask:174 10 12 control 1', 'move:294 10 /var/tmp 512', 'move:294 12 /var/tmp 512'],
+        self.assertEqual([self.ASKED, self.READ_BACK % 110, 'ask:174 10 12 control 1', 'move:294 10 /var/tmp 512', 'move:294 12 /var/tmp 512'],
                          self.store('run 0 100; focus=1; run 101 110; focus=0; run 111 300\n'))
+
+    READ_BACK = 'ask:%d 10 11 12 control 0'
+
+    def test_the_client_is_read_back_when_the_player_returns_before_the_move(self):
+        self.assertEqual([self.ASKED, self.READ_BACK % 70], self.store('run 0 61; focus=1; run 62 400\n'))
+        self.assertEqual([self.ASKED, self.READ_BACK % 65], self.store('run 0 61; game=0; run 62 400\n'))
+
+    def test_a_short_look_before_the_move_reads_nothing_back(self):
+        self.assertEqual([self.ASKED], self.store('run 0 61; focus=1; run 62 66; focus=0; run 67 120\n'))
+
+    def test_what_the_move_left_in_zram_is_read_back(self):
+        self.assertEqual([self.ASKED] + self.MOVED + [self.READ_BACK % 210], self.store('run 0 200; focus=1; run 201 400\n'))
+        self.assertEqual([self.ASKED] + self.MOVED, self.store('run 0 180; swap=15; run 181 200; focus=1; run 201 400\n'))
 
     def test_another_game_starts_the_wait_again(self):
         self.assertEqual([self.ASKED, 'ask:165 10 12 control 1', 'move:285 10 /var/tmp 512', 'move:285 12 /var/tmp 512'],
