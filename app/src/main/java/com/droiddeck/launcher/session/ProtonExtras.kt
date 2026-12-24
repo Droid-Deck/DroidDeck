@@ -210,7 +210,7 @@ object ProtonExtras {
         if (!tool.assetPattern.containsMatchIn(currentName)) return
         val currentTag = currentName.substringBefore("-aarch64").substringBefore("-arm64").substringBefore("-x86_64")
         downloads.listFiles().orEmpty().forEach { file ->
-            val name = file.name.removeSuffix(".resume.properties").removeSuffix(".tmp")
+            val name = file.name.removeSuffix(".tmp").removeSuffix(".resume.properties")
             if (!name.startsWith("${tool.id}-")) return@forEach
             val assetName = name.removePrefix("${tool.id}-")
             if (!tool.assetPattern.containsMatchIn(assetName) || assetName == currentName) return@forEach
