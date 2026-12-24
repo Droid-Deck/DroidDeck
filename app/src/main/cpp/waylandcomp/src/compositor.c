@@ -1681,8 +1681,10 @@ static int settle_unwaited(void) {
         if (r <= 0 || !(p.revents & POLLIN))
             return g_unwaited_since_ns > 0 && now_ns() - g_unwaited_since_ns >= UNWAITED_BUFFER_LIMIT_NS;
     }
+    const int omitted = g_unwaited_omitted == s;
     g_unwaited = NULL;
     g_unwaited_since_ns = 0;
+    if (omitted) schedule_render();
     return 1;
 }
 
@@ -3649,7 +3651,7 @@ static void render_scene(int64_t scene_clock_ns) {
         }
         wl_list_for_each(s, &g_surfaces, link) {
             if (s->drawn) feedback_present_all(&s->feedback, t);
-            else if (s != g_unwaited_omitted) g_pace.undrawn += feedback_discard_all(&s->feedback);
+            else g_pace.undrawn += feedback_discard_all(&s->feedback);
         }
         fire_all_frames();
     } else {
