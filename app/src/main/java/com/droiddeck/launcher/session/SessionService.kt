@@ -422,6 +422,7 @@ class SessionService : Service() {
         // chosen and held in one step, so a Discard cannot take it in between
         restoreFrom = if (thaw) SessionSnapshots.reserve(this, thawSlot) else null
         restoreMissing = thaw && restoreFrom == null
+        if (restoreFrom != null) File(LinuxRuntime.sessionRoot(this), "steam-stop").delete()
         if (restoreFrom == null) SessionSnapshots.held = null
         // A game started afresh rewrites caches in its Wine prefix that the frozen sessions of that game have
         // mapped, so those cannot be thawed any more: in a fresh session a game coming to the front takes them.
@@ -510,7 +511,10 @@ class SessionService : Service() {
                 SessionState.running = true
                 // where the generation is taken: an older generation's startup thread can no longer clear a newer session's record
                 com.droiddeck.launcher.gpu.VkBridgeComponent.newSession()
-                ++sessionGen
+                synchronized(saveStateLock) {
+                    snapshotSaved = false
+                    ++sessionGen
+                }
             }
         }
         val trimGen = gen
@@ -2064,6 +2068,12 @@ class SessionService : Service() {
 
     private fun saveSnapshot() {
         if (!SessionState.running || !SessionState.snapshotsOn || snapshotSaving) return
+        if (SessionState.closing) {
+            SessionSnapshots.pendingFrame = null
+            SessionState.snapshotFailure = "the session is closing"
+            SessionState.snapshotSaves++
+            return
+        }
         val gen = sessionGen
         val root = SessionState.guestPid
         // A thawed session's programs still name the session they were first started in.
@@ -2111,7 +2121,7 @@ class SessionService : Service() {
                 // ddsnap takes the guest's preloaded processes, not only this session's
                 gen != sessionGen || !SessionState.running -> SessionSnapshots.Failure("the session ended", untouched = true)
                 else -> {
-                    snapshotSaved = true
+                    synchronized(saveStateLock) { if (gen == sessionGen) snapshotSaved = true }
                     runCatching {
                         SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress, frame, keyboardLayout)?.let { first ->
                             if (first.final || gen != sessionGen || !SessionState.running) first
@@ -2130,7 +2140,7 @@ class SessionService : Service() {
             mainHandler.post {
                 synchronized(saveStateLock) {
                     snapshotSaving = false
-                    if (failure != null) snapshotSaved = false
+                    if (failure != null && gen == sessionGen) snapshotSaved = false
                 }
                 SessionState.savingSnapshot = false
                 val exited = exitDuringSave
@@ -2479,6 +2489,11 @@ class SessionService : Service() {
             if (token != gameExitWatchToken || gen != sessionGen || !SessionState.running ||
                 SessionState.stopRequested || SessionState.mode != MODE_STEAM ||
                 SessionState.gameId != gameId || pendingSteamGameId != null) {
+                return@postDelayed
+            }
+
+            if (snapshotSaving && savingGen == gen || snapshotSaved) {
+                returnAfterGame(gameId, gen, token, syncDeadline)
                 return@postDelayed
             }
 
