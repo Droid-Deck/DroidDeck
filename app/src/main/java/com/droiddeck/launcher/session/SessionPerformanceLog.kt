@@ -276,7 +276,7 @@ object SessionPerformanceLog {
                     val name = "$base-${System.currentTimeMillis()}-${java.util.UUID.randomUUID()}.csv"
                     val published = File(directory, name)
                     if (!validateAndRepairCsv(file)) {
-                        file.delete()
+                        deleteCsvAndMarkers(file)
                         throw java.io.IOException("refusing to publish malformed benchmark CSV")
                     }
                     val pending = File(directory, ".$name.pending")
