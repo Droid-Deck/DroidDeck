@@ -60,9 +60,9 @@ int main(int argc, char **argv) {
   snprintf(recorded, sizeof(recorded), "%s/smaps", argv[1]);
   FILE *f = fopen(recorded, "w");
   assert(f);
-  fputs("1000-9000 r--p 00002000 00:01 77 /memfd:kept (deleted)\nRss: 24 kB\nSwap: 4 kB\nSwapPss: 4 kB\n"
-        "9000-a000 r--p 00000000 00:01 77 /memfd:kept (deleted)\nRss: 4 kB\nSwap: 0 kB\n"
-        "a000-c000 rw-s 00000000 00:01 78 /memfd:seen (deleted)\nRss: 8 kB\n"
+  fputs("ffff000000001000-ffff000000009000 r--p 00002000 00:01 77 /memfd:kept (deleted)\nRss: 24 kB\nSwap: 4 kB\nSwapPss: 4 kB\n"
+        "ffff000000009000-ffff00000000a000 r--p 00000000 00:01 77 /memfd:kept (deleted)\nRss: 4 kB\nSwap: 0 kB\n"
+        "ffff00000000a000-ffff00000000c000 rw-s 00000000 00:01 78 /memfd:seen (deleted)\nRss: 8 kB\n"
         "d000-e000 r--p 00000000 08:01 79 /usr/lib/libc.so\nRss: 4 kB\n"
         "10000-14000 r--p 00000000 08:01 80 /usr/lib/old.so (deleted)\n"
         "100000-500000 rw-s 00000000 08:01 81 /var/state\n"
@@ -78,7 +78,15 @@ int main(int argc, char **argv) {
   add_mapped_files(&views, self, table, &copies);
   assert(copies == (8 << 20) + (16 << 10));
   assert(views.count == 2 && views.at[0].size == 32 << 10 && views.at[0].end == 40 << 10 && views.at[1].size == 8 << 10);
-  free(views.at);
+  free_shared_files(&views);
+  const uint64_t page = 1ull << 63 | 1ull << 61, private_copy = 1ull << 63, swapped = 1ull << 62;
+  const uint64_t first[] = {page, page, 0, private_copy, swapped}, second[] = {page, page, page};
+  struct shared_file overlap = {.end = 1 << 20, .size = 4096};
+  assert(hold_pages(&overlap, 10, first, 5) && hold_pages(&overlap, 11, second, 3) && hold_pages(&overlap, 200, second, 1));
+  assert(object_size(&overlap, 0) == 6 * 4096);
+  overlap.end = 3 * 4096;
+  assert(object_size(&overlap, 0) == 3 * 4096 && object_size(&overlap, 1) == 4096);
+  free(overlap.held);
   refuse_without_room(argv[1], strtoull(argv[2], NULL, 10));
   return 0;
 }

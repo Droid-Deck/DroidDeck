@@ -2049,7 +2049,8 @@ static uint64_t vk_control_of(pid_t pid) {
 #define STORAGE_MARGIN (256ull << 20)
 
 struct shared_file {
-  uint64_t dev, ino, size, end;
+  uint64_t dev, ino, size, end, words;
+  uint64_t *held;
 };
 
 struct shared_files {
@@ -2067,7 +2068,7 @@ static struct shared_file *shared_file_of(struct shared_files *files, uint64_t d
     files->at = grown;
     files->room = room;
   }
-  files->at[files->count] = (struct shared_file){dev, ino, 0, 0};
+  files->at[files->count] = (struct shared_file){.dev = dev, .ino = ino};
   return &files->at[files->count++];
 }
 
@@ -2103,12 +2104,55 @@ static int copied_from_deleted(const char *link, const char *perms) {
   return perms[0] == 'r' && perms[3] == 'p' && strstr(link, "(deleted)") && strncmp(link, "/dev/", 5);
 }
 
+static int hold_pages(struct shared_file *file, uint64_t first, const uint64_t *entries, uint64_t count) {
+  uint64_t words = (first + count + 63) / 64;
+  if (words > file->words) {
+    uint64_t *grown = realloc(file->held, words * sizeof(*grown));
+    if (!grown) return 0;
+    memset(grown + file->words, 0, (words - file->words) * sizeof(*grown));
+    file->held = grown;
+    file->words = words;
+  }
+  for (uint64_t i = 0; i < count; i++)
+    if ((entries[i] >> 63 & 1) && (entries[i] >> 61 & 1)) file->held[(first + i) / 64] |= 1ull << (first + i) % 64;
+  return 1;
+}
+
+static int hold_view(struct shared_file *file, pid_t pid, uint64_t start, uint64_t length, uint64_t offset) {
+  char path[64];
+  uint64_t entries[512];
+  snprintf(path, sizeof(path), "/proc/%d/pagemap", pid);
+  int pagemap = open(path, O_RDONLY | O_CLOEXEC);
+  if (pagemap < 0) return 0;
+  int known = 1;
+  for (uint64_t done = 0, pages = length / 4096; known && done < pages; done += 512) {
+    uint64_t count = pages - done < 512 ? pages - done : 512;
+    known = pread(pagemap, entries, count * 8, (off_t)((start / 4096 + done) * 8)) == (ssize_t)(count * 8) &&
+            hold_pages(file, offset / 4096 + done, entries, count);
+  }
+  close(pagemap);
+  return known;
+}
+
+static uint64_t object_size(const struct shared_file *file, int open) {
+  uint64_t size = file->size;
+  if (open) return size;
+  for (uint64_t i = 0; i < file->words; i++) size += (uint64_t)__builtin_popcountll(file->held[i]) * 4096;
+  return size > file->end ? file->end : size;
+}
+
+static void free_shared_files(struct shared_files *files) {
+  for (int i = 0; i < files->count; i++) free(files->at[i].held);
+  free(files->at);
+}
+
 static void add_mapped_files(struct shared_files *files, pid_t pid, const char *table, uint64_t *copies) {
   char path[320], line[1024 + PATH_LEN];
   snprintf(path, sizeof(path), "/proc/%d/%s", pid, table);
   FILE *f = fopen(path, "re");
   if (!f) return;
   struct shared_file *file = NULL;
+  int counted = 0;
   unsigned long long kb;
   while (fgets(line, sizeof(line), f)) {
     char perms[8];
@@ -2116,7 +2160,7 @@ static void add_mapped_files(struct shared_files *files, pid_t pid, const char *
     unsigned long long start, end, offset, ino;
     int name = 0;
     if (sscanf(line, "%llx-%llx %7s %llx %x:%x %llu %n", &start, &end, perms, &offset, &major, &minor, &ino, &name) < 7) {
-      if (file && (sscanf(line, "Rss: %llu", &kb) == 1 || sscanf(line, "Swap: %llu", &kb) == 1)) file->size += kb << 10;
+      if (file && ((!counted && sscanf(line, "Rss: %llu", &kb) == 1) || sscanf(line, "Swap: %llu", &kb) == 1)) file->size += kb << 10;
       continue;
     }
     file = NULL;
@@ -2137,11 +2181,13 @@ static void add_mapped_files(struct shared_files *files, pid_t pid, const char *
     struct shared_file *seen = shared_file_of(files, makedev(major, minor), ino);
     if (!seen || seen - files->at < files->open) continue;
     if (held != UINT64_MAX) {
-      seen->size = seen->end = held;
+      free(seen->held);
+      *seen = (struct shared_file){.dev = seen->dev, .ino = seen->ino, .size = held, .end = held};
       continue;
     }
     if (seen->end < offset + length) seen->end = offset + length;
     file = seen;
+    counted = hold_view(seen, pid, start, length, offset);
   }
   fclose(f);
 }
@@ -2153,11 +2199,8 @@ static uint64_t shared_size(const pid_t *list, int count) {
   for (int i = 0; i < count; i++) add_open_files(&files, list[i]);
   files.open = files.count;
   for (int i = 0; i < count; i++) add_mapped_files(&files, list[i], "smaps", &total);
-  for (int i = 0; i < files.count; i++) {
-    const struct shared_file *file = &files.at[i];
-    total += i >= files.open && file->size > file->end ? file->end : file->size;
-  }
-  free(files.at);
+  for (int i = 0; i < files.count; i++) total += object_size(&files.at[i], i < files.open);
+  free_shared_files(&files);
   return total;
 }
 
