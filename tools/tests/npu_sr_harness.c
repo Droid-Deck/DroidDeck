@@ -24,6 +24,7 @@ static int counted_create(pthread_t *t, const pthread_attr_t *a, void *(*f)(void
 }
 #define pthread_create counted_create
 #define RUN_RECOVERY_MS 400
+#define BUILD_RECOVERY_MS 1200
 #include "npu_sr.c"
 
 struct vk_api g_vk;
@@ -33,7 +34,7 @@ static _Atomic uint32_t vtcm;
 static _Atomic int stuck, broken, build_stuck, build_fails, build_entered, withdrawn_in_run;
 static _Atomic unsigned dsp_session = 1;
 static _Atomic int kill_calls, kills_put_off;
-static _Atomic int kill_answer = -1; /* refused, put off (0) or done (1) */
+static _Atomic int kill_answer = -1; /* refused, put off (0), done (1) or done with no session count (2) */
 static int graph;
 
 void droiddeck_log(const char *tag, const char *fmt, ...) {
@@ -52,7 +53,7 @@ int lsfg_npu_local_kill_stuck_session(unsigned expected_generation) {
     if (kill_answer <= 0) return kill_answer;
     if (dsp_session != expected_generation) return 1;
     kill_calls++;
-    dsp_session++;
+    if (kill_answer == 1) dsp_session++;
     stuck = 0; /* the fake FastRPC session kill makes the outstanding graphExecute return */
     build_stuck = 0; /* and releases a graph initialization blocked in DSP setup */
     return 1;
@@ -432,21 +433,44 @@ int main(void) {
 
     /* A graph initialization stuck in QNN setup also gets a DSP recovery attempt; after the user leaves,
      * a successful kill lets initialization return and the abandoned graph is discarded before LSFG resumes. */
-    const int frees_before_build_stuck = frees;
     kill_calls = 0;
+    kill_answer = 1;
     build_fails = 0;
     npu_sr_set_dir(NULL);
     wait_let_go();
+    const int frees_before_build_stuck = frees;
     npu_sr_set_dir("/data");
     npu_sr_picked();
     build_stuck = 1;
     const int entered_stuck_build = build_entered;
     while (build_entered == entered_stuck_build) assert(!ready(640, 360));
+    const double stuck_since = now_ms();
     npu_sr_set_dir(NULL);
     for (int i = 0; i < 800 && !kill_calls; i++) usleep(10000);
-    assert(kill_calls == 1);
+    assert(kill_calls == 1 && now_ms() - stuck_since > BUILD_RECOVERY_MS - 200);
     wait_let_go();
-    assert(frees > frees_before_build_stuck && !npu_sr_in_use());
+    assert(frees == frees_before_build_stuck + 1 && !npu_sr_in_use());
+
+    /* The graph of an ended session is not used where nothing counts the sessions either, and its size is not tried
+     * again until the filter is picked. */
+    kill_answer = 2;
+    npu_sr_set_dir("/data");
+    npu_sr_picked();
+    build_stuck = 1;
+    const int entered_uncounted = build_entered;
+    while (build_entered == entered_uncounted) assert(!ready(640, 360));
+    for (int i = 0; i < 800 && kill_calls < 2; i++) usleep(10000);
+    assert(kill_calls == 2);
+    wait_let_go();
+    assert(frees == frees_before_build_stuck + 2);
+    for (int i = 0; i < 100; i++) {
+        assert(!ready(640, 360));
+        usleep(1000);
+    }
+    assert(build_entered == entered_uncounted + 1);
+    npu_sr_picked();
+    wait_ready(640, 360);
+    assert(npu_sr_execute() == 1);
     puts("PASS");
     return 0;
 }

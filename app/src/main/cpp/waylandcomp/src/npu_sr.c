@@ -38,6 +38,9 @@ extern int lsfg_npu_local_kill_stuck_session(unsigned expected_generation) __att
 #ifndef RUN_RECOVERY_MS
 #define RUN_RECOVERY_MS 5000 /* Match LSFG's stuck-call watchdog; do not kill a merely slow inference. */
 #endif
+#ifndef BUILD_RECOVERY_MS
+#define BUILD_RECOVERY_MS 30000 /* a healthy one can take several seconds */
+#endif
 #define RUN_WATCH_MS 100
 #define LATE_RUNS_MAX 3
 #define LATE_FORGIVEN_RUNS 3600 /* a minute of runs in time: a hiccup now and then is no broken NPU */
@@ -181,7 +184,7 @@ static void *build_watchdog(void *arg) {
             pthread_mutex_unlock(&g_mu);
             return NULL;
         }
-        if (ms_between(&g_build_started, &now) < RUN_RECOVERY_MS || g_build_recovery == 1) {
+        if (ms_between(&g_build_started, &now) < BUILD_RECOVERY_MS) {
             pthread_mutex_unlock(&g_mu);
             continue;
         }
@@ -413,9 +416,10 @@ static void *worker(void *arg) {
             usleep(1000);
             pthread_mutex_lock(&g_mu);
         }
+        const int ended = g_build_recovery == 2;
         pthread_mutex_unlock(&g_mu);
         const unsigned completed_generation = dsp_generation();
-        const int session_changed = completed_generation != build_generation;
+        const int session_changed = ended || completed_generation != build_generation;
         if (session_changed) {
             free_graph(q);
             q = NULL;
@@ -438,7 +442,7 @@ static void *worker(void *arg) {
             g_w = w;
             g_h = h;
             g_generation++;
-        } else if (setup == g_setup && !session_changed) {
+        } else if (setup == g_setup && (ended || !session_changed)) { /* one that got stuck would do so again */
             g_failed_w = w;
             g_failed_h = h;
         }
