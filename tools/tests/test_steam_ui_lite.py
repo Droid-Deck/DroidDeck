@@ -463,6 +463,16 @@ class HelperTest(unittest.TestCase):
         self.assertFalse(helper.download_pause_undone)
         self.assertEqual(helper.download_pause_state, "left to the user")
 
+    def test_inline_cleanup_keeps_retrying_when_its_tick_still_owns_a_pause(self):
+        helper = self.helper(DD_STEAM_DOWNLOAD_PAUSE="0")
+        helper.page = mock.Mock(evaluate=mock.Mock(return_value="owned:paused"))
+        helper.software_ui = True
+        with mock.patch.dict(helper.sync_download_pause.__globals__, {"say": mock.Mock(), "software_ui": mock.Mock(return_value=True)}):
+            helper.sync_download_pause()
+        self.assertFalse(helper.download_pause_undone)
+        self.assertEqual(helper.download_pause_state, "paused")
+        self.assertEqual(helper.page.evaluate.call_count, 1)
+
     def test_auto_stays_off_on_the_gpu_and_until_the_web_helper_runs(self):
         self.assertEqual(self.assert_idle(self.helper(), software=False), [LIVE["DOWNLOAD_PAUSE_UNDO_JS"]])
         self.assertEqual(self.assert_idle(self.helper(), software=None),
