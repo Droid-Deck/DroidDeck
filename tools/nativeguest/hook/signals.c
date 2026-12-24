@@ -508,7 +508,7 @@ int __libc_sigaction(int signum, const struct sigaction *act, struct sigaction *
 }
 
 typedef void (*sighandler_t)(int);
-static sigset_t g_siginterrupted;
+static unsigned char g_siginterrupted[_NSIG];
 
 sighandler_t signal(int signum, sighandler_t handler) {
     if (signum == SIGSYS) {
@@ -527,7 +527,7 @@ sighandler_t signal(int signum, sighandler_t handler) {
         errno = EINVAL;
         return SIG_ERR;
     }
-    act.sa_flags = sigismember(&g_siginterrupted, signum) == 1 ? 0 : SA_RESTART;
+    act.sa_flags = __atomic_load_n(&g_siginterrupted[signum], __ATOMIC_ACQUIRE) ? 0 : SA_RESTART;
     return sigaction(signum, &act, &old) == 0 ? old.sa_handler : SIG_ERR;
 }
 
@@ -564,14 +564,11 @@ int siginterrupt(int signum, int interrupt) {
     }
     struct sigaction act;
     if (sigaction(signum, NULL, &act) != 0) return -1;
-    if (interrupt) {
-        sigaddset(&g_siginterrupted, signum);
-        act.sa_flags &= ~SA_RESTART;
-    } else {
-        sigdelset(&g_siginterrupted, signum);
-        act.sa_flags |= SA_RESTART;
-    }
-    return sigaction(signum, &act, NULL);
+    if (interrupt) act.sa_flags &= ~SA_RESTART;
+    else act.sa_flags |= SA_RESTART;
+    if (sigaction(signum, &act, NULL) != 0) return -1;
+    __atomic_store_n(&g_siginterrupted[signum], interrupt != 0, __ATOMIC_RELEASE);
+    return 0;
 }
 
 int sigprocmask(int how, const sigset_t *set, sigset_t *oldset) {
