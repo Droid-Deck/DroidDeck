@@ -531,7 +531,7 @@ static int net_make(server *s, uint32_t w, uint32_t h) {
     /* A limited successor must not allocate VTCM until a previous unlimited engine has finished closing. */
     if (s->vtcm_bytes) {
         for (int waited = 0; lsfg_npu_local_unlimited() > 0; waited += 50) {
-            if (waited >= LSFG_NPU_LOCAL_REOPEN_WAIT_MS) {
+            if (waited >= LSFG_NPU_LOCAL_STUCK_MS + LSFG_NPU_LOCAL_REOPEN_WAIT_MS) {
                 say(s, "an unlimited-VTCM engine is still closing: %ux%u not prepared", w, h);
                 return 0;
             }
