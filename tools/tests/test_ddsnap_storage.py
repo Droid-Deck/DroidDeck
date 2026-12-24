@@ -81,6 +81,36 @@ int main(int argc, char **argv) {
   assert(views.count == 2 && views.at[0].end == 40 << 10 && object_size(&views.at[0], 0) == 40 << 10);
   assert(views.at[1].size == (8 << 10) / system_page * SAVED_RECORD);
   free_shared_files(&views);
+  f = fopen(recorded, "w");
+  assert(f);
+  fputs("ffff000000001000-ffff000000101000 r--p 00000000 00:01 77 /memfd:kept (deleted)\nRss: 4 kB\nSwap: 0 kB\n"
+        "ffff000000101000-ffff000000201000 r--p 00000000 00:01 77 /memfd:kept (deleted)\nRss: 4 kB\nSwap: 0 kB\n"
+        "ffff000000201000-ffff000000301000 rw-s 00000000 00:01 77 /memfd:kept (deleted)\nRss: 4 kB\nSwap: 0 kB\n"
+        "ffff000000301000-ffff000000401000 rw-s 00000000 00:01 78 /memfd:seen (deleted)\nRss: 4 kB\nSwap: 0 kB\n"
+        "ffff000000401000-ffff000000501000 r--p 00000000 00:01 78 /memfd:seen (deleted)\nRss: 4 kB\nSwap: 0 kB\n", f);
+  fclose(f);
+  views = (struct shared_files){0};
+  copies = 0;
+  add_mapped_files(&views, self, table, &copies);
+  assert(views.count == 2 && copies == (4 << 10) / system_page * SAVED_RECORD);
+  free_shared_files(&views);
+  int whole = (int)syscall(SYS_memfd_create, "whole", 0);
+  assert(whole >= 0 && ftruncate(whole, 8 << 20) == 0 && pwrite(whole, block, 1 << 20, 6 << 20) == 1 << 20);
+  struct stat of;
+  assert(fstat(whole, &of) == 0);
+  note_shared_files(&self, 1);
+  int again = held_descriptor(of.st_dev, of.st_ino);
+  if (again >= 0) {
+    struct snap_vma part = {.start = 0x1000, .end = 0x2000, .prot = PROT_READ, .path = "/memfd:whole (deleted)"};
+    struct snap_obj kept_whole = {.dev = of.st_dev, .ino = of.st_ino};
+    target = self;
+    objdata = (int)syscall(SYS_memfd_create, "objects", 0);
+    memfile_fill(&kept_whole, &part, block, 0);
+    assert(kept_whole.flags == MEMFILE_SPARSE && kept_whole.size == 8 << 20 && objdata_off == kept_whole.data_len);
+    assert(kept_whole.data_len >= 1 << 20 && kept_whole.data_len < (1 << 20) + 4096);
+    memset(block, 1, 1 << 20);
+  }
+  assert(close(whole) == 0 && held_descriptor(of.st_dev, of.st_ino) == -1);
   const uint64_t page = 1ull << 63 | 1ull << 61, private_copy = 1ull << 63, swapped = 1ull << 62, per_block = SAVED_BLOCK / system_page;
   const uint64_t first[] = {page, page, 0, private_copy, swapped}, second[] = {page, page, page}, own[] = {private_copy, 0, swapped};
   struct shared_file overlap = {.end = 1 << 20, .size = 4096};

@@ -1575,10 +1575,13 @@ static int gpu_mapping(const char *path) { return strstr(path, "kgsl-3d0") != NU
 // to empty memory: that session is refused.
 static int dmabuf_mapping(const char *path) { return !strncmp(path, "/dmabuf:", 8); }
 
+static int held_descriptor(uint64_t dev, uint64_t ino);
+
 static void memfile_fill(struct snap_obj *o, const struct snap_vma *v, char *buf, int shared) {
   char mp[96];
   snprintf(mp, sizeof(mp), "/proc/%d/map_files/%" PRIx64 "-%" PRIx64, target, v->start, v->end);
   int mf = (int)syscall(SYS_openat, AT_FDCWD, mp, O_RDONLY | O_CLOEXEC, 0);
+  if (mf < 0 && !shared) mf = held_descriptor(o->dev, o->ino);
   o->data_len = 0;
   if (mf >= 0) {
     save_contents(o, mf);
@@ -1669,6 +1672,8 @@ static void memfile_fill(struct snap_obj *o, const struct snap_vma *v, char *buf
 #define MAX_SHARED_FILES 4096
 static struct {
   uint64_t dev, ino;
+  pid_t pid;
+  int fd;
 } shared_files[MAX_SHARED_FILES];
 static int nshared_files;
 
@@ -1678,10 +1683,31 @@ static int shared_file(uint64_t dev, uint64_t ino) {
   return 0;
 }
 
-static void note_shared_file(uint64_t dev, uint64_t ino) {
-  if (shared_file(dev, ino) || nshared_files == MAX_SHARED_FILES) return;
-  shared_files[nshared_files].dev = dev;
-  shared_files[nshared_files++].ino = ino;
+static void note_shared_file(uint64_t dev, uint64_t ino, pid_t pid, int fd) {
+  int i = 0;
+  while (i < nshared_files && (shared_files[i].dev != dev || shared_files[i].ino != ino)) i++;
+  if (i == MAX_SHARED_FILES || (i < nshared_files && (shared_files[i].fd >= 0 || fd < 0))) return;
+  shared_files[i].dev = dev;
+  shared_files[i].ino = ino;
+  shared_files[i].pid = pid;
+  shared_files[i].fd = fd;
+  if (i == nshared_files) nshared_files++;
+}
+
+static int held_descriptor(uint64_t dev, uint64_t ino) {
+  for (int i = 0; i < nshared_files; i++) {
+    if (shared_files[i].dev != dev || shared_files[i].ino != ino) continue;
+    if (shared_files[i].fd < 0) return -1;
+    int pidfd = (int)syscall(SYS_pidfd_open, shared_files[i].pid, 0);
+    if (pidfd < 0) return -1;
+    int fd = (int)syscall(SYS_pidfd_getfd, pidfd, shared_files[i].fd, 0);
+    syscall(SYS_close, pidfd);
+    struct stat st;
+    if (fd >= 0 && fstat(fd, &st) == 0 && (uint64_t)st.st_dev == dev && (uint64_t)st.st_ino == ino) return fd;
+    if (fd >= 0) syscall(SYS_close, fd);
+    return -1;
+  }
+  return -1;
 }
 
 static void note_shared_files(const pid_t *pids, int count) {
@@ -1699,7 +1725,7 @@ static void note_shared_files(const pid_t *pids, int count) {
       if (n <= 0) continue;
       link[n] = 0;
       if (strstr(link, "(deleted)") && stat(path, &st) == 0 && S_ISREG(st.st_mode))
-        note_shared_file((uint64_t)st.st_dev, (uint64_t)st.st_ino);
+        note_shared_file((uint64_t)st.st_dev, (uint64_t)st.st_ino, pids[i], atoi(e->d_name));
     }
     if (d) closedir(d);
     snprintf(path, sizeof(path), "/proc/%d/maps", pids[i]);
@@ -1713,7 +1739,7 @@ static void note_shared_files(const pid_t *pids, int count) {
           sscanf(line, "%" SCNx64 "-%" SCNx64 " %7s %" SCNx64 " %15s %llu", &start, &end, perms, &offset, dev, &ino) < 6 ||
           perms[3] != 's' || sscanf(dev, "%x:%x", &maj, &min) != 2)
         continue;
-      note_shared_file(makedev(maj, min), ino);
+      note_shared_file(makedev(maj, min), ino, pids[i], -1);
     }
     if (f) fclose(f);
   }
@@ -2051,8 +2077,9 @@ static uint64_t vk_control_of(pid_t pid) {
 #define STORAGE_MARGIN (256ull << 20)
 
 struct shared_file {
-  uint64_t dev, ino, size, end, words;
+  uint64_t dev, ino, size, end, words, first;
   uint64_t *held;
+  int partial;
 };
 
 struct shared_files {
@@ -2198,6 +2225,12 @@ static void add_mapped_files(struct shared_files *files, pid_t pid, const char *
       free(seen->held);
       *seen = (struct shared_file){.dev = seen->dev, .ino = seen->ino, .size = held, .end = held};
       continue;
+    }
+    if (!seen->end) seen->partial = perms[3] == 'p';
+    else if (seen->partial && !seen->first) seen->first = object_size(seen, 0);
+    if (seen->partial && perms[3] == 's') {
+      *copies += seen->first;
+      seen->partial = 0;
     }
     if (seen->end < offset + length) seen->end = offset + length;
     file = seen;
