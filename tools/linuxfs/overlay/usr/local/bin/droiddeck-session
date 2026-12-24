@@ -1661,6 +1661,25 @@ case $mode in
             [ "$_dd_rate" -ge $((32 * 1024)) ]
           fi
         }
+        # Which processes of the session have memory that a game leaves unused, by the first 15 letters of their names. Not
+        # the game, gamescope or sound. Steam comes last: it reads the controllers.
+        dd_store_list() {
+          local _p _name _steam=() _rest=()
+          _helpers=() _dd_store_names=()
+          for _p in "${_dd_client[@]}" "${_dd_others[@]}"; do
+            { IFS= read -r _name < "/proc/$_p/comm"; } 2>/dev/null || continue
+            case $_name in
+              steamwebhelper) _helpers+=("$_p") ;;
+              steam) _steam+=("$_p") ;;
+              Xwayland|wineserver|steam.exe|explorer.exe|services.exe|winedevice.exe|plugplay.exe|svchost.exe|rpcss.exe|\
+              UnityCrashHandl|crashpad_handle|python3) _rest+=("$_p") ;;
+              *) continue ;;
+            esac
+            _dd_store_names[$_p]=$_name
+          done
+          # Once per game is enough for all but the web pages.
+          [ "${#_helpers[@]}" = 0 ] || [ "$_dd_store_step" = 2 ] || _helpers+=("${_rest[@]}" "${_steam[@]}")
+        }
         # While a game is in front, what Steam's web helpers do not use goes to a file: first they give their memory to
         # zram, and what they have not read back two minutes later is moved there. Runs beside this loop.
         dd_client_store() {
@@ -1679,9 +1698,7 @@ case $mode in
           case $_dd_store_step in 1) _wait=120 ;; 2) _wait=600 ;; esac
           [ $((SECONDS - _dd_store_from)) -ge "$_wait" ] || return 0
           ! dd_store_strained 500 20 || return 0
-          for _p in "${_dd_client[@]}"; do
-            { IFS= read -r _name < "/proc/$_p/comm"; } 2>/dev/null && [ "$_name" = steamwebhelper ] && _helpers+=("$_p")
-          done
+          dd_store_list
           [ "${#_helpers[@]}" -gt 0 ] || return 0
           _dd_store_from=$SECONDS
           if [ "$_dd_store_step" = 0 ]; then
@@ -1706,7 +1723,7 @@ case $mode in
               for _p in "${_helpers[@]}"; do
                 [ ! -e /tmp/.dd-zram.store.end ] || break
                 _name=$(/usr/local/bin/ddspill "$_p" /var/tmp 512 2>&1 | tail -n 1)
-                step "memory: web helper $_p to storage: ${_name:-ended}"
+                step "memory: ${_dd_store_names[$_p]} $_p to storage: ${_name:-ended}"
               done
             ) &
             _dd_store_pid=$!
@@ -1787,6 +1804,7 @@ case $mode in
           [ "$_dd_need" -gt 0 ] || dd_client_readback
           dd_client_store
         }
+        declare -A _dd_store_names=()
         declare -A _dd_deaf=() _dd_preloaded=() _dd_added=()
         _dd_blind=0
         _dd_scan_at=-5 _dd_playing_at=-5 _dd_session_at=-1 _dd_session=() _dd_focus=1 _dd_away=

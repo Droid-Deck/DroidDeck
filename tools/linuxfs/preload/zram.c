@@ -321,12 +321,14 @@ static int zr_eligible(const char *line, int compress, unsigned long *start, uns
   *end = zr_hex(&p);
   if (*p++ != ' ' || p[0] != 'r' || p[3] != 'p') return 0;
   if (!compress) return 1;
-  if (p[1] != 'w') return 0;
+  int writable = p[1] == 'w';
+  if (p[2] == 'x' && !writable) return 0;
   for (int field = 0; field < 4; field++) {
     while (*p && *p != ' ') p++;
     while (*p == ' ') p++;
   }
-  return *p == 0 || zr_prefix(p, "[heap]") || zr_prefix(p, "[anon:");
+  if (*p == '/') return compress == 1 ? 2 : 0;
+  return (writable || compress == 1) && (*p == 0 || zr_prefix(p, "[heap]") || zr_prefix(p, "[anon:"));
 }
 
 static long zr_field(const char *text, const char *key);
@@ -458,10 +460,27 @@ static unsigned long zr_trim(int pagemap, unsigned long start, unsigned long end
   return done;
 }
 
+// Only the pages this process wrote or relocated: a clean page of the file belongs to every process that reads it.
+static void zr_out_private(int pagemap, unsigned long start, unsigned long end) {
+  for (unsigned long addr = start, next; addr < end; addr = next) {
+    next = end - addr > ZR_BATCH * zr_page ? addr + ZR_BATCH * zr_page : end;
+    if (zr_count(pagemap, addr, next, ZR_PRESENT) == ZR_FAILED) return;
+    unsigned long n = (next - addr) / zr_page, from = n;
+    for (unsigned long i = 0; i <= n; i++) {
+      int own = i < n && (zr_entries[i] & ZR_PRESENT) && !(zr_entries[i] & (1ULL << 61));
+      if (own && from == n) from = i;
+      if (!own && from < n) {
+        zr_sys(SYS_madvise, addr + from * zr_page, (i - from) * zr_page, MADV_PAGEOUT);
+        from = n;
+      }
+    }
+  }
+}
+
 static unsigned long zr_walk(int mode, unsigned long want, unsigned long lo, unsigned long hi) {
   int maps = zr_open("/proc/self/maps");
   if (maps < 0) return 0;
-  int pagemap = mode == 1 ? -1 : zr_open("/proc/self/pagemap");
+  int pagemap = zr_open("/proc/self/pagemap"), how;
   if (mode != 1 && pagemap < 0) {
     zr_sys(SYS_close, maps);
     return 0;
@@ -479,8 +498,9 @@ static unsigned long zr_walk(int mode, unsigned long want, unsigned long lo, uns
     while (done < want && zr_visits > 0 && (nl = zr_find(line, '\n', have - (size_t)(line - zr_maps))) != NULL) {
       *nl = 0;
       unsigned long s, e;
-      if (zr_eligible(line, mode != 0, &s, &e) && e > s) {
+      if ((how = zr_eligible(line, mode, &s, &e)) && e > s) {
         if (mode == 0) zr_read_back(pagemap, s, e);
+        else if (how == 2) { if (pagemap >= 0) zr_out_private(pagemap, s, e); }
         else if (mode == 1) zr_sys(SYS_madvise, s, e - s, MADV_PAGEOUT);
         else done += zr_trim(pagemap, s, e, want - done, mode == 3, lo, hi);
       }

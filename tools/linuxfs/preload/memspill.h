@@ -2,7 +2,7 @@
 
 #include <stdint.h>
 
-// Shared by memspill.c, inside steamwebhelper, and the tool that moves its cold memory to a file.
+// Shared by memspill.c, inside the programs it lists, and the tool that moves its cold memory to a file.
 //
 // The tool, with every thread stopped:
 //  1. Reads dd_spill (dynamic symbol of libddsession.so) and leaves the process alone unless magic matches and
@@ -26,7 +26,7 @@
 #define DD_SPILL_MOVES 64
 
 enum {
-  DD_SPILL_OFF = 0,        // not steamwebhelper
+  DD_SPILL_OFF = 0,        // not a program it lists
   DD_SPILL_IDLE = 1,       // dd_spill_arm() can be called
   DD_SPILL_ARMED = 2,      // memory may be spilled
   DD_SPILL_WRITE = 3,      // the tool has to write the code

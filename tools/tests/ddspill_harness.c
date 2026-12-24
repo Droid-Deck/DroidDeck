@@ -215,8 +215,8 @@ static void as_library(const char *name, size_t from, size_t to) {
   char path[4096];
   snprintf(path, sizeof path, "%s/%s", directory, name);
   int fd = open(path, O_CREAT | O_RDWR, 0600);
-  CHECK(fd >= 0 && !ftruncate(fd, (off_t)((to - from) * PAGE)));
-  CHECK(mmap(region + from * PAGE, (to - from) * PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_FIXED, fd, 0) != MAP_FAILED);
+  CHECK(fd >= 0 && !ftruncate(fd, (off_t)((to - from + 1) * PAGE)));
+  CHECK(mmap(region + from * PAGE, (to - from) * PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_FIXED, fd, PAGE) != MAP_FAILED);
   for (size_t i = from; i < to; i++) memset(region + i * PAGE, value(i), PAGE);
   CHECK(!mprotect(region + from * PAGE, (to - from) * PAGE, PROT_READ));
   close(fd), unlink(path);

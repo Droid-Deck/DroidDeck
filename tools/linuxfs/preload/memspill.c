@@ -435,8 +435,17 @@ static uint64_t function(void *libc, const char *name, uint64_t *size) {
   return (uint64_t)(uintptr_t)at;
 }
 
+// Programs that stay for the whole session and whose unused memory the session moves during a game. Every Windows program is
+// "wine" at this point. Which of them is moved is up to the session.
+static int may_spill(void) {
+  static const char *const names[] = {"steamwebhelper", "steam", "Xwayland", "wine", "wine-preloader", "wineserver", "python3", "crashpad_handler"};
+  for (size_t i = 0; i < sizeof names / sizeof *names; i++)
+    if (!strcmp(program_invocation_short_name, names[i])) return 1;
+  return 0;
+}
+
 __attribute__((constructor)) static void spill_init(void) {
-  if (strcmp(program_invocation_short_name, "steamwebhelper")) return;
+  if (!may_spill()) return;
   void *libc = dlopen("libc.so.6", RTLD_LAZY | RTLD_NOLOAD);
   if (!libc) return;
   dd_spill.entry[0] = function(libc, "madvise", &dd_spill.entry_len[0]);
