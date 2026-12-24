@@ -230,9 +230,27 @@ int main()
     int fds[2];
     assert(pipe(fds) == 0);
     assert(!gamescope::DmabufScanoutPending(fds[1]));
-    assert(!gamescope::SwapchainOutlastsScanout(0));
-    assert(!gamescope::SwapchainOutlastsScanout(3));
-    assert(gamescope::SwapchainOutlastsScanout(4));
+    gamescope::ForwardPace pace;
+    uint64_t now = 1;
+    int frames[2];
+    const auto play = [&](uint32_t images, int ms, int count) {
+        bool forward = false;
+        for (int i = 0; i < count; i++) {
+            now += ms * 1'000'000ull;
+            forward = pace.Update(&frames[i % 2], images, now);
+        }
+        return forward;
+    };
+    assert(!play(4, 48, 2));
+    assert(play(4, 48, 60));
+    assert(pace.Update(&frames[1], 4, now + 5'000'000));
+    assert(play(4, 18, 200));
+    assert(!play(4, 17, 200));
+    assert(!play(4, 18, 200));
+    assert(play(4, 21, 200));
+    assert(!play(0, 21, 1));
+    assert(!play(4, 21, 2));
+    assert(!play(3, 37, 200));
     assert(!gamescope::DmabufScanoutPending(-1));
     fcntl(fds[1], F_SETFL, O_NONBLOCK);
     char block[4096] = {};
