@@ -66,6 +66,7 @@
 #define PATH_LEN 512
 #define CHUNK (8UL << 20)
 #define SPARSE_WINDOW (1UL << 20)
+#define SAVED_BLOCK 65536UL
 #define PM_PRESENT (1ULL << 63)
 #define PM_SWAPPED (1ULL << 62)
 #define PM_FILE (1ULL << 61)
@@ -1651,8 +1652,8 @@ static void memfile_fill(struct snap_obj *o, const struct snap_vma *v, char *buf
     } else if (peek_mem(a, buf, step) != (long)step) {
       memset(buf, 0, step);
     }
-    for (size_t b = 0; b < step; b += 65536) {
-      size_t len = step - b > 65536 ? 65536 : step - b;
+    for (size_t b = 0; b < step; b += SAVED_BLOCK) {
+      size_t len = step - b > SAVED_BLOCK ? SAVED_BLOCK : step - b;
       if (all_zero(buf + b, len)) continue;
       uint64_t head[2] = {v->offset + (a - v->start) + b, len};
       obj_append(o, head, sizeof(head));
@@ -2120,15 +2121,15 @@ static int hold_pages(struct shared_file *file, uint64_t first, const uint64_t *
 
 static int hold_view(struct shared_file *file, pid_t pid, uint64_t start, uint64_t length, uint64_t offset) {
   char path[64];
-  uint64_t entries[512];
+  uint64_t entries[512], page = (uint64_t)sysconf(_SC_PAGESIZE);
   snprintf(path, sizeof(path), "/proc/%d/pagemap", pid);
   int pagemap = open(path, O_RDONLY | O_CLOEXEC);
   if (pagemap < 0) return 0;
   int known = 1;
-  for (uint64_t done = 0, pages = length / 4096; known && done < pages; done += 512) {
+  for (uint64_t done = 0, pages = length / page; known && done < pages; done += 512) {
     uint64_t count = pages - done < 512 ? pages - done : 512;
-    known = pread(pagemap, entries, count * 8, (off_t)((start / 4096 + done) * 8)) == (ssize_t)(count * 8) &&
-            hold_pages(file, offset / 4096 + done, entries, count);
+    known = pread(pagemap, entries, count * 8, (off_t)((start / page + done) * 8)) == (ssize_t)(count * 8) &&
+            hold_pages(file, offset / page + done, entries, count);
   }
   close(pagemap);
   return known;
@@ -2137,7 +2138,10 @@ static int hold_view(struct shared_file *file, pid_t pid, uint64_t start, uint64
 static uint64_t object_size(const struct shared_file *file, int open) {
   uint64_t size = file->size;
   if (open) return size;
-  for (uint64_t i = 0; i < file->words; i++) size += (uint64_t)__builtin_popcountll(file->held[i]) * 4096;
+  const uint64_t pages = SAVED_BLOCK / (uint64_t)sysconf(_SC_PAGESIZE);
+  for (uint64_t i = 0; i < file->words; i++)
+    for (uint64_t at = 0; at < 64; at += pages)
+      if (file->held[i] >> at & ((1ull << pages) - 1)) size += SAVED_BLOCK + 2 * sizeof(uint64_t);
   return size > file->end ? file->end : size;
 }
 

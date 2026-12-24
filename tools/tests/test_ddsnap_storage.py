@@ -83,10 +83,17 @@ int main(int argc, char **argv) {
   const uint64_t first[] = {page, page, 0, private_copy, swapped}, second[] = {page, page, page};
   struct shared_file overlap = {.end = 1 << 20, .size = 4096};
   assert(hold_pages(&overlap, 10, first, 5) && hold_pages(&overlap, 11, second, 3) && hold_pages(&overlap, 200, second, 1));
-  assert(object_size(&overlap, 0) == 6 * 4096);
+  assert(object_size(&overlap, 0) == 4096 + 2 * (SAVED_BLOCK + 16));
   overlap.end = 3 * 4096;
   assert(object_size(&overlap, 0) == 3 * 4096 && object_size(&overlap, 1) == 4096);
   free(overlap.held);
+  struct shared_file scattered = {.end = 1 << 30};
+  const uint64_t per_block = SAVED_BLOCK / (uint64_t)sysconf(_SC_PAGESIZE);
+  for (uint64_t i = 0; i < 4400; i++) assert(hold_pages(&scattered, i * per_block + i % per_block, first, 1));
+  assert(object_size(&scattered, 0) == 4400 * (SAVED_BLOCK + 16));
+  assert(hold_pages(&scattered, 0, first, 2));
+  assert(object_size(&scattered, 0) == 4400 * (SAVED_BLOCK + 16));
+  free(scattered.held);
   refuse_without_room(argv[1], strtoull(argv[2], NULL, 10));
   return 0;
 }
