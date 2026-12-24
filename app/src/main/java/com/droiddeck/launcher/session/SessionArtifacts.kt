@@ -273,7 +273,7 @@ object SessionArtifacts {
         beforeReplace: (File) -> Unit,
         listFiles: (File) -> Array<File>?,
     ): Boolean {
-        val files = listFiles(dir)?.filter { f -> f.isFile && !f.name.startsWith(".") && f !in record.files }
+        val files = listFiles(dir)?.filter { f -> f.isFile && !f.name.startsWith(".") && f.name != SessionPerformanceLog.FILE && f.name != "${SessionPerformanceLog.FILE}.recorder" && f !in record.files }
         if (files == null) {
             record.failed = true
             return true
@@ -973,19 +973,86 @@ object SessionArtifacts {
         if (old.isNotEmpty()) Log.i(TAG, "deleted ${old.size} session folder(s) past the newest ${SessionPaths.KEEP_SESSIONS}")
     }
 
-    fun clearAll(context: Context): Int {
-        val current = SessionPaths.current()
-        val gone = SessionPaths.sessionFolders(context).filter { it != current }
-        val tools = File(LinuxRuntime.logDir(context), SessionPaths.TOOLS_DIR)
-        var cleared = 0
-        deleteFolders(gone + listOf(tools)) { dir ->
-            com.droiddeck.launcher.core.FileUtils.delete(dir)
-            if (dir != tools) cleared++
+    /** Removes ordinary session artifacts while retaining a benchmark and all its sidecars. */
+    internal fun clearOrdinaryLogsPreservingBenchmark(folder: File, csv: File): Boolean {
+        val protectedPaths = setOf(
+            csv.absoluteFile.toPath().normalize(),
+            File(csv.parentFile, csv.name + ".recorder").absoluteFile.toPath().normalize(),
+            File(csv.parentFile, csv.name + ".opted-out").absoluteFile.toPath().normalize(),
+        )
+        var removed = false
+        fun clear(dir: File) {
+            val children = dir.listFiles() ?: return
+            for (child in children) {
+                val path = child.absoluteFile.toPath().normalize()
+                if (path in protectedPaths) continue
+                if (child.isDirectory && !java.nio.file.Files.isSymbolicLink(child.toPath())) {
+                    clear(child)
+                    if (child.listFiles()?.isEmpty() == true) child.delete()
+                } else if (child.delete() || !child.exists()) {
+                    removed = true
+                }
+            }
         }
-        Log.i(TAG, "cleared $cleared session folder(s)")
-        return cleared
+        clear(folder)
+        return removed
     }
 
+    data class ClearResult(val sessionFolders: Int, val benchmarkCsvs: Int)
+
+    fun clearAll(context: Context): ClearResult {
+        SessionLogShare.invalidatePendingPerformanceShares()
+        val benchmarkClearToken = SessionPerformanceLog.clearToken(context)
+        val (cleared, sessionBenchmarkFiles) = synchronized(SessionPaths) {
+            val current = SessionPaths.current()?.let { runCatching { it.canonicalFile }.getOrNull() }
+            val gone = benchmarkClearToken.sessionFolders.filter { folder ->
+                runCatching { folder.canonicalFile }.getOrNull() != current
+            }
+            val capturedByPath = benchmarkClearToken.retainedBenchmarkFiles.associateBy {
+                runCatching { it.file.canonicalPath }.getOrDefault(it.file.absolutePath)
+            }
+            // Retire only benchmark files captured at the same Clear Logs cutoff. A new CSV
+            // appearing after that snapshot must not be swept with an older session folder.
+            var partiallyCleared = 0
+            val safeToDelete = gone.filter { folder ->
+                val csv = File(folder, SessionPerformanceLog.FILE)
+                if (!csv.isFile) return@filter true
+                val captured = capturedByPath[runCatching { csv.canonicalPath }.getOrDefault(csv.absolutePath)]
+                if (captured == null || !SessionPerformanceLog.isSameCapturedFile(captured)) {
+                    return@filter false
+                }
+                if (!SessionPerformanceLog.markIneligibleForSharing(csv)) {
+                    SessionPerformanceLog.markRetirementPending(csv)
+                    // Cancel and wait for any collector before unlinking ordinary files.
+                    deleteFolders(listOf(folder)) {
+                        if (clearOrdinaryLogsPreservingBenchmark(folder, csv)) partiallyCleared++
+                    }
+                    return@filter false
+                }
+                // Retire the CSV before recursive folder deletion can remove its opt-out marker.
+                if (csv.exists() && !csv.delete()) return@filter false
+                if (csv.exists()) return@filter false
+                SessionPerformanceLog.removeCapturedRecorderMarkerAfterCsvDeleted(csv, benchmarkClearToken)
+                true
+            }
+            val sessionBenchmarkFiles = benchmarkClearToken.retainedBenchmarkFiles.associate { captured ->
+                captured.file to captured.file
+            }
+            val tools = File(LinuxRuntime.logDir(context), SessionPaths.TOOLS_DIR)
+            var cleared = partiallyCleared
+            deleteFolders(safeToDelete + listOf(tools)) { dir ->
+                com.droiddeck.launcher.core.FileUtils.delete(dir)
+                if (dir != tools && !dir.exists()) cleared++
+            }
+            cleared to sessionBenchmarkFiles
+        }
+        val sessionBenchmarkCsvs = sessionBenchmarkFiles.count { (_, csv) -> !csv.exists() }
+        val standaloneBenchmarkCsvs = SessionPerformanceLog.clearStandalone(context, benchmarkClearToken)
+        SessionLogShare.clear(context)
+        val benchmarkCsvs = sessionBenchmarkCsvs + standaloneBenchmarkCsvs
+        Log.i(TAG, "cleared $cleared session folder(s) and $benchmarkCsvs benchmark CSV(s)")
+        return ClearResult(cleared, benchmarkCsvs)
+    }
     private fun bootedAt(): Long = System.currentTimeMillis() - android.os.SystemClock.elapsedRealtime()
 
     internal fun restartNote(sessionStartedAt: Long, bootedAt: Long): String? {

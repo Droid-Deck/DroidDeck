@@ -24,6 +24,9 @@ object SessionPaths {
     private var ended: File? = null
 
     @Volatile
+    private var retainedForBenchmark: File? = null
+
+    @Volatile
     private var startedAt = 0L
 
     @Volatile
@@ -64,9 +67,42 @@ object SessionPaths {
 
     fun lastEnded(): File? = ended?.takeIf { it.isDirectory }
 
+    /** Keeps a failed benchmark publication recoverable when session logs were otherwise temporary. */
+    @Synchronized
+    fun retainCurrentForBenchmark(context: Context): Boolean {
+        val source = dir?.takeIf { it.isDirectory } ?: return false
+        val retainedRoot = SessionFiles.logDirectory(context)
+        if (source.parentFile?.canonicalFile == retainedRoot.canonicalFile) return true
+        if (!retainedRoot.isDirectory && !retainedRoot.mkdirs()) return false
+        var destination = File(retainedRoot, source.name)
+        var suffix = 1
+        while (destination.exists()) destination = File(retainedRoot, "${source.name}-recovery-${suffix++}")
+        if (source.renameTo(destination)) {
+            retainedForBenchmark = destination
+            return true
+        }
+        return runCatching {
+            source.copyRecursively(destination, overwrite = false)
+            val sourceCsv = File(source, SessionPerformanceLog.FILE)
+            val copiedCsv = File(destination, SessionPerformanceLog.FILE)
+            if (!sourceCsv.isFile || !copiedCsv.isFile || sourceCsv.length() != copiedCsv.length()) {
+                destination.deleteRecursively()
+                false
+            } else {
+                retainedForBenchmark = destination
+                source.deleteRecursively()
+                true
+            }
+        }.getOrElse {
+            destination.deleteRecursively()
+            false
+        }
+    }
+
     @Synchronized
     fun take(): File? {
-        val taken = dir
+        val taken = retainedForBenchmark ?: dir
+        retainedForBenchmark = null
         dir = null
         if (taken != null) ended = taken
         val expiring = debugLogsContext

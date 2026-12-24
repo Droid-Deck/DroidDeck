@@ -153,7 +153,7 @@ class SessionArtifactsCancelTest {
 
         SessionArtifacts.collectionStarted(dir)
 
-        val cleared = AtomicReference<Int>()
+        val cleared = AtomicReference<SessionArtifacts.ClearResult>()
         val cleaner = Thread({ cleared.set(SessionArtifacts.clearAll(app)) }, "test-clear-all")
         cleaner.start()
 
@@ -168,9 +168,22 @@ class SessionArtifactsCancelTest {
         cleaner.join(5_000)
 
         assertFalse(cleaner.isAlive)
-        assertEquals(1, cleared.get())
+        assertEquals(1, cleared.get().sessionFolders)
         assertFalse(dir.exists())
         assertFalse(SessionArtifacts.isCancelled(dir))
+    }
+
+    @Test fun benchmarkCsvDoesNotBlockScrubMarker() {
+        val dir = tmp.newFolder("2026-12-22-06-steam")
+        File(dir, "session.log").writeText("ordinary diagnostic\n")
+        val csv = File(dir, SessionPerformanceLog.FILE)
+        val contents = "sessionid=abcdef123456\n"
+        csv.writeText(contents)
+
+        assertTrue(SessionArtifacts.scrubAndMark(dir))
+        assertEquals(contents, csv.readText())
+        assertFalse(SessionArtifacts.scrubbedFiles(dir).contains(SessionPerformanceLog.FILE))
+        assertTrue(File(dir, SessionArtifacts.SCRUBBED_TREE_MARKER).isFile)
     }
 
     @Test fun bridgeFallbackStateUpdatesEvenWithoutFinishingTheReport() {

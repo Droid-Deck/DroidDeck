@@ -731,7 +731,10 @@ class SessionService : Service() {
         com.droiddeck.launcher.discord.DiscordPresence.start(this)
 
         com.droiddeck.launcher.runtime.HostWatchdog.acquire(this, gen)
-        val sessionDir = openSessionFolder()
+        val sessionDir = openSessionFolder(gen) ?: run {
+            com.droiddeck.launcher.runtime.HostWatchdog.release(gen)
+            return
+        }
         try {
             SessionEvents.step("game-environment") {
                 com.droiddeck.launcher.runtime.BattleNet.ensureDefaults(this, SessionState.program)
@@ -1310,6 +1313,7 @@ class SessionService : Service() {
                 runCatching { com.droiddeck.launcher.power.PowerManager.onSessionStop(this) }
                 com.droiddeck.launcher.stores.StoreLaunchRequests.stop()
                 MemoryLog.stop()
+                SessionPerformanceLog.stop(this, preserveCsvOnly = !SessionPaths.currentSessionLogsRetained(this))
                 val ended = synchronized(SessionPaths) {
                     if (SessionPaths.current() == sessionDir) SessionPaths.take() else null
                 }
@@ -1345,21 +1349,25 @@ class SessionService : Service() {
         return DeviceReport.ActiveSuspend(policy, keep)
     }
 
-    private fun openSessionFolder(): File {
-        val sessionDir = SessionPaths.beginOrCurrent(this)
-        val sessionLog = File(sessionDir, "session.log")
-        SessionState.logFile = sessionLog
-        SessionState.logDirectory = sessionDir
-        SessionState.sessionId = sessionDir.name
-        SessionState.eventsFile = File(sessionDir, "events.jsonl")
-        SessionEvents.record("session.logs_ready", mapOf("logDir" to sessionDir.path))
-        if (EnhancedDiagnostics.isActive(this, sessionDir)) SessionEvents.record("diagnostics.enhanced", mapOf("schema" to 1))
-        val active = synchronized(stopLock) { DeviceReport.ActiveSuspend(suspendPolicy, steamDownloadsInBackground) }
-        DeviceReport.write(this, File(sessionDir, "device.txt"), SessionState.mode, active)
-        NetworkReport.write(this, File(sessionDir, "network.txt"))
-        SessionLogCapture.start(File(sessionDir, "app.log"), SessionPaths.startedAt(sessionDir))
-        MemoryLog.start()
-        return sessionDir
+    private fun openSessionFolder(gen: Int): File? {
+        return synchronized(stopLock) {
+            if (gen != sessionGen || !SessionState.running) return@synchronized null
+            val sessionDir = SessionPaths.beginOrCurrent(this)
+            val sessionLog = File(sessionDir, "session.log")
+            SessionState.logFile = sessionLog
+            SessionState.logDirectory = sessionDir
+            SessionState.sessionId = sessionDir.name
+            SessionState.eventsFile = File(sessionDir, "events.jsonl")
+            SessionEvents.record("session.logs_ready", mapOf("logDir" to sessionDir.path))
+            if (EnhancedDiagnostics.isActive(this, sessionDir)) SessionEvents.record("diagnostics.enhanced", mapOf("schema" to 1))
+            val active = synchronized(stopLock) { DeviceReport.ActiveSuspend(suspendPolicy, steamDownloadsInBackground) }
+            DeviceReport.write(this, File(sessionDir, "device.txt"), SessionState.mode, active)
+            NetworkReport.write(this, File(sessionDir, "network.txt"))
+            SessionLogCapture.start(File(sessionDir, "app.log"), SessionPaths.startedAt(sessionDir))
+            MemoryLog.start()
+            SessionPerformanceLog.start(this, sessionDir)
+            sessionDir
+        }
     }
 
     private fun relativeMouseForSession(): Int {
@@ -3078,6 +3086,7 @@ class SessionService : Service() {
             SessionEvents.record("guest.exited", mapOf("status" to status))
             SessionEvents.transition(SessionPhase.STOPPING, "session.stopping", mapOf("status" to status))
             SessionState.running = false
+            SessionPerformanceLog.stop(this, preserveCsvOnly = !SessionPaths.currentSessionLogsRetained(this))
             val ended = SessionPaths.take()
             if (ended != null) SessionArtifacts.collectionStarted(ended)
             ended to SessionState.steamClientArch

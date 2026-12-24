@@ -731,6 +731,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private var vacDiagnostics by mutableStateOf(false)
     private var agentCommands by mutableStateOf(false)
     private var graphicsLogs by mutableStateOf(false)
+    private var performanceBenchmarkLogs by mutableStateOf(false)
+    private var performanceBenchmarkIntervalSeconds by mutableIntStateOf(10)
     private var buildWatermark by mutableStateOf(true)
     private var steamGpuDrawing by mutableStateOf(false)
     private var bridgeFellBack by mutableStateOf(false)
@@ -1636,7 +1638,9 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                         enhancedDiagnosticsArmed = enhancedDiagnosticsArmed,
                         gameDebugLogsEnabled = gameDebugLogsEnabled, gameDebugLogsNeedsRestart = gameDebugLogsNeedsRestart,
                         vacDiagnostics = vacDiagnostics, agentCommands = agentCommands,
-                        graphicsLogs = graphicsLogs, steamGpuDrawing = steamGpuDrawing, bridgeFellBack = bridgeFellBack, bridgeFellBackMemory = bridgeFellBackMemory,
+                        graphicsLogs = graphicsLogs, performanceBenchmarkLogs = performanceBenchmarkLogs,
+                        performanceBenchmarkIntervalSeconds = performanceBenchmarkIntervalSeconds,
+                        steamGpuDrawing = steamGpuDrawing, bridgeFellBack = bridgeFellBack, bridgeFellBackMemory = bridgeFellBackMemory,
                         buildWatermark = buildWatermark,
                         clearCachedApps = clearCachedApps, adbPaired = adbPaired, backgroundAppLimit = backgroundAppLimit,
                         tpUbwcMode = drivers.tpUbwcModeForDevice(), tpUbwcRestartRequired = drivers.tpUbwcRestartRequired(), canRestartApp = !runtimeChangesBlocked(),
@@ -1905,6 +1909,14 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                             SessionPrefs.setDetailedGraphicsLogs(this, !SessionPrefs.detailedGraphicsLogs(this))
                             graphicsLogs = SessionPrefs.detailedGraphicsLogs(this)
                         },
+                        onPerformanceBenchmarkLogs = {
+                            SessionPrefs.setPerformanceBenchmarkLogs(this, !SessionPrefs.performanceBenchmarkLogs(this))
+                            performanceBenchmarkLogs = SessionPrefs.performanceBenchmarkLogs(this)
+                        },
+                        onPerformanceBenchmarkIntervalSeconds = { seconds ->
+                            SessionPrefs.setPerformanceBenchmarkIntervalSeconds(this, seconds)
+                            performanceBenchmarkIntervalSeconds = SessionPrefs.performanceBenchmarkIntervalSeconds(this)
+                        },
                         onBuildWatermark = {
                             SessionPrefs.setBuildWatermarkEnabled(this, !SessionPrefs.buildWatermarkEnabled(this))
                             buildWatermark = SessionPrefs.buildWatermarkEnabled(this)
@@ -1941,6 +1953,23 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                                 }
                             }
                         },
+                        onSharePerformanceBenchmarkCsv = {
+                            SessionLogShare.preparePerformanceCsv(this) { csv ->
+                                if (!SessionPrefs.performanceBenchmarkLogs(this)) {
+                                    csv?.delete()
+                                    return@preparePerformanceCsv
+                                }
+                                if (csv == null) {
+                                    android.widget.Toast.makeText(this, R.string.setup_performance_benchmark_csv_missing, android.widget.Toast.LENGTH_LONG).show()
+                                } else {
+                                    runCatching { startActivity(SessionLogShare.shareCsvIntent(this, csv)) }
+                                        .onFailure {
+                                            Log.w("SessionLogShare", "could not share performance benchmark CSV", it)
+                                            android.widget.Toast.makeText(this, R.string.setup_log_export_failed, android.widget.Toast.LENGTH_LONG).show()
+                                        }
+                                }
+                            }
+                        },
                         onShareSessionLog = { folder ->
                             SessionLogShare.prepare(this, { folder }) { zip ->
                                 if (zip == null) android.widget.Toast.makeText(this, R.string.main_no_logs_yet, android.widget.Toast.LENGTH_LONG).show()
@@ -1961,11 +1990,14 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                             }, "delete-session-logs").start()
                         },
                         onClearLogs = { done ->
+                            SessionLogShare.invalidatePendingPerformanceShares()
                             Thread({
-                                val cleared = runCatching { SessionArtifacts.clearAll(this) }.getOrDefault(0)
+                                val cleared = runCatching { SessionArtifacts.clearAll(this) }
+                                    .getOrDefault(SessionArtifacts.ClearResult(0, 0))
                                 ui.post {
                                     android.widget.Toast.makeText(this,
-                                        if (cleared == 0) getString(R.string.main_no_logs_to_clear) else resources.getQuantityString(R.plurals.main_logs_cleared, cleared, cleared),
+                                        if (cleared.sessionFolders == 0 && cleared.benchmarkCsvs == 0) getString(R.string.main_no_logs_to_clear)
+                                        else getString(R.string.main_logs_cleared_details, cleared.sessionFolders, cleared.benchmarkCsvs),
                                         android.widget.Toast.LENGTH_SHORT).show()
                                     done()
                                 }
@@ -3972,6 +4004,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         vacDiagnostics = SessionPrefs.vacDiagnostics(this)
         agentCommands = com.droiddeck.launcher.agent.AgentAccess.commandsEnabled(this)
         graphicsLogs = SessionPrefs.detailedGraphicsLogs(this)
+        performanceBenchmarkLogs = SessionPrefs.performanceBenchmarkLogs(this)
+        performanceBenchmarkIntervalSeconds = SessionPrefs.performanceBenchmarkIntervalSeconds(this)
         buildWatermark = SessionPrefs.buildWatermarkEnabled(this)
         refreshSteamGpuDrawing()
         bridgeFellBack = SessionPrefs.bridgeFellBack(this)

@@ -44,6 +44,302 @@ class SessionLogShareTest {
             "rules $rules\n" + files.joinToString("") { val f = File(folder, it); "${f.length()}\t${f.lastModified()}\t$it\n" })
     }
 
+    @Test fun staleClearTokenDoesNotDeleteReplacementAtRetainedPath() {
+        val context = RuntimeEnvironment.getApplication()
+        val session = File(SessionFiles.logDirectory(context), "2026-12-23-01-same-label").apply { mkdirs() }
+        val replacement = File(session, SessionPerformanceLog.FILE).apply { writeText("replacement") }
+        try {
+            SessionPerformanceLog.clearStandalone(
+                context,
+                SessionPerformanceLog.ClearToken(-1L, replacement, emptySet()),
+            )
+            assertTrue(replacement.exists())
+            assertEquals("replacement", replacement.readText())
+        } finally {
+            session.deleteRecursively()
+        }
+    }
+
+    @Test fun clearStandaloneRemovesDetachedRetainedOutputWithMatchingFileIdentity() {
+        val context = RuntimeEnvironment.getApplication()
+        val session = File(SessionFiles.logDirectory(context), "2026-12-23-02-retained-benchmark").apply { mkdirs() }
+        val retained = File(session, SessionPerformanceLog.FILE).apply {
+            writeText("elapsed_ms,interval_seconds,fps_current\n1000,1,60\n")
+        }
+        val fileKey = java.nio.file.Files.readAttributes(
+            retained.toPath(), java.nio.file.attribute.BasicFileAttributes::class.java,
+        ).fileKey()
+        try {
+            assertTrue(fileKey != null)
+            SessionPerformanceLog.clearStandalone(
+                context,
+                SessionPerformanceLog.ClearToken(-1L, retained, emptySet(), fileKey),
+            )
+            assertFalse(retained.exists())
+        } finally {
+            session.deleteRecursively()
+        }
+    }
+
+    @Test fun clearTokenCapturesRetainedSessionsAndTheirBenchmarkIdentityAtOneCutoff() {
+        val context = RuntimeEnvironment.getApplication()
+        val session = File(SessionFiles.logDirectory(context), "2026-12-23-03-clear-cutoff").apply { mkdirs() }
+        val csv = File(session, SessionPerformanceLog.FILE).apply {
+            writeText("elapsed_ms,interval_seconds,fps_current\n1000,1,60\n")
+        }
+        try {
+            val token = SessionPerformanceLog.clearToken(context)
+            assertTrue(session in token.sessionFolders)
+            assertTrue(token.retainedBenchmarkFiles.any { it.file == csv && SessionPerformanceLog.isSameCapturedFile(it) })
+            assertTrue(token.capturedAt > 0L)
+        } finally {
+            session.deleteRecursively()
+        }
+    }
+
+    @Test fun capturedIdentitySurvivesShareRepairMutatingTheSameCsv() {
+        val context = RuntimeEnvironment.getApplication()
+        val session = File(SessionFiles.logDirectory(context), "2026-12-23-05-share-repair").apply { mkdirs() }
+        val csv = File(session, SessionPerformanceLog.FILE).apply {
+            writeText("elapsed_ms,interval_seconds,fps_current\n1000,1,60\n")
+        }
+        try {
+            val token = SessionPerformanceLog.clearToken(context)
+            val captured = token.retainedBenchmarkFiles.single { it.file == csv }
+            csv.appendText("2000,1,60\n")
+            assertTrue(SessionPerformanceLog.isSameCapturedFile(captured))
+        } finally {
+            session.deleteRecursively()
+        }
+    }
+
+    @Test fun unprovenancedCsvIsNotExportedAsRecorderOutput() {
+        val context = RuntimeEnvironment.getApplication()
+        val originalConsent = SessionPrefs.performanceBenchmarkLogs(context)
+        SessionPrefs.setPerformanceBenchmarkLogs(context, true)
+        val session = File(SessionFiles.logDirectory(context), "2026-12-23-06-untrusted-benchmark").apply { mkdirs() }
+        val csv = File(session, SessionPerformanceLog.FILE).apply {
+            writeText("elapsed_ms,interval_seconds,fps_current\n1000,1,60\n")
+        }
+        File(session, SessionPerformanceLog.FILE + ".recorder").writeText("forged marker")
+        try {
+            assertNull(SessionLogShare.performanceCsv(context))
+            assertTrue(csv.isFile)
+        } finally {
+            session.deleteRecursively()
+            SessionPrefs.setPerformanceBenchmarkLogs(context, originalConsent)
+        }
+    }
+
+    @Test fun capturedRetainedBenchmarkCanBeMarkedIneligibleWhenFolderDeletionIsDeferred() {
+        val session = tmp.newFolder("2026-12-23-04-deferred-clear")
+        val csv = File(session, SessionPerformanceLog.FILE).apply {
+            writeText("elapsed_ms,interval_seconds,fps_current\n1000,1,60\n")
+        }
+        try {
+            assertTrue(SessionPerformanceLog.markIneligibleForSharing(csv))
+            assertFalse(SessionPerformanceLog.isEligibleForSharing(csv))
+        } finally {
+            session.deleteRecursively()
+        }
+    }
+
+    @Test fun clearTokenRemovesPublicationFromCapturedInterruptedRecording() {
+        val context = RuntimeEnvironment.getApplication()
+        val originalConsent = SessionPrefs.performanceBenchmarkLogs(context)
+        SessionPrefs.setPerformanceBenchmarkLogs(context, true)
+        val directory = File(SessionFiles.logDirectory(context), SessionPerformanceLog.BENCHMARKS_DIR).apply { mkdirs() }
+        val base = "clear-captured-${java.util.UUID.randomUUID()}"
+        val source = File(directory, ".${base}.recording")
+        source.writeText("elapsed_ms,interval_seconds,fps_current\n1000,1,60\n")
+        SessionPerformanceLog.writeRecorderMarker(context, source)
+        try {
+            val token = SessionPerformanceLog.clearToken(context)
+            SessionPerformanceLog.recoverInterrupted(context)
+            assertFalse(source.exists())
+            assertTrue(directory.listFiles { file -> file.name.startsWith("${base}-") && file.extension == "csv" }?.isNotEmpty() == true)
+
+            SessionPerformanceLog.clearStandalone(context, token)
+
+            assertTrue(directory.listFiles { file -> file.name.startsWith("${base}-") && file.extension == "csv" }?.isEmpty() != false)
+            assertTrue(directory.listFiles { file -> file.name.startsWith("${base}-") && file.name.endsWith(".recorder") }?.isEmpty() != false)
+        } finally {
+            source.delete()
+            directory.listFiles { file -> file.name.startsWith("${base}-") }?.forEach { it.delete() }
+            SessionPrefs.setPerformanceBenchmarkLogs(context, originalConsent)
+        }
+    }
+
+    @Test fun clearLogsRemovesOrdinaryFilesWhenBenchmarkRetirementFails() {
+        val context = RuntimeEnvironment.getApplication()
+        val session = File(SessionFiles.logDirectory(context), "2099-12-31-99-clear-benchmark-fallback").apply { mkdirs() }
+        val csv = File(session, SessionPerformanceLog.FILE).apply {
+            writeText("elapsed_ms,interval_seconds,fps_current\n1000,1,60\n")
+        }
+        val ordinaryLog = File(session, "app.log").apply { writeText("ordinary session log") }
+        val nestedLog = File(session, "nested/wayland.log").apply {
+            parentFile?.mkdirs()
+            writeText("ordinary nested log")
+        }
+        val recorder = File(session, csv.name + ".recorder")
+        val optOut = File(session, csv.name + ".opted-out").apply { mkdir() }
+        try {
+            SessionPerformanceLog.writeRecorderMarker(context, csv)
+            val result = SessionArtifacts.clearAll(context)
+            assertEquals(1, result.sessionFolders)
+            assertTrue(csv.isFile)
+            assertTrue(recorder.isFile)
+            assertTrue(optOut.isDirectory)
+            assertFalse(ordinaryLog.exists())
+            assertFalse(nestedLog.exists())
+        } finally {
+            session.deleteRecursively()
+        }
+    }
+
+    @Test fun nestedBenchmarkCsvIsExcludedFromOrdinaryDiagnostics() {
+        val folder = tmp.newFolder("2026-10-18-01-nested-benchmark")
+        File(folder, "nested/archive").mkdirs()
+        File(folder, "nested/archive/${SessionPerformanceLog.FILE}").writeText("private benchmark data")
+        File(folder, "session.log").writeText("ordinary session log\n")
+
+        val output = zip(folder)
+
+        assertTrue(output.containsKey("session.log"))
+        assertTrue(
+            output.keys.none { it.endsWith(".csv") } ||
+                output.values.none { it.contains("private benchmark data") },
+        )
+    }
+
+    @Test fun interruptedBenchmarkOnlyRecordingIsRecoveredForSharing() {
+        val context = RuntimeEnvironment.getApplication()
+        val originalConsent = SessionPrefs.performanceBenchmarkLogs(context)
+        SessionPrefs.setPerformanceBenchmarkLogs(context, true)
+        val directory = File(SessionFiles.logDirectory(context), SessionPerformanceLog.BENCHMARKS_DIR).apply { mkdirs() }
+        val base = "interrupted-test-${java.util.UUID.randomUUID()}"
+        val source = File(directory, ".$base.recording")
+        source.writeText("elapsed_ms,interval_seconds,fps_current\n1000,1,60\n")
+        SessionPerformanceLog.writeRecorderMarker(context, source)
+        val recordingModified = 1_600_000_000_000L
+        source.setLastModified(recordingModified)
+        try {
+            SessionPerformanceLog.recoverInterrupted(context)
+            assertFalse(source.exists())
+            val recovered = directory.listFiles { file -> file.name.startsWith("$base-") && file.extension == "csv" }?.singleOrNull()
+            assertTrue(recovered != null)
+            assertEquals(recordingModified, recovered!!.lastModified())
+        } finally {
+            source.delete()
+            directory.listFiles { file -> file.name.startsWith("$base-") && file.extension == "csv" }?.forEach { it.delete() }
+            SessionPrefs.setPerformanceBenchmarkLogs(context, originalConsent)
+        }
+    }
+
+    @Test fun recoveryDoesNotDiscardSourceForAnUnprovenancedFinalCsv() {
+        val context = RuntimeEnvironment.getApplication()
+        val originalConsent = SessionPrefs.performanceBenchmarkLogs(context)
+        SessionPrefs.setPerformanceBenchmarkLogs(context, true)
+        val directory = File(SessionFiles.logDirectory(context), SessionPerformanceLog.BENCHMARKS_DIR).apply { mkdirs() }
+        val base = "recover-unmarked-${java.util.UUID.randomUUID()}"
+        val source = File(directory, ".$base.recording")
+        val unmarkedFinal = File(directory, "$base-old.csv")
+        val oldestValid = File(directory, "retention-oldest-${java.util.UUID.randomUUID()}.csv")
+        val newerValidOne = File(directory, "retention-newer-one-${java.util.UUID.randomUUID()}.csv")
+        val newerValidTwo = File(directory, "retention-newer-two-${java.util.UUID.randomUUID()}.csv")
+        source.writeText("elapsed_ms,interval_seconds,fps_current\n1000,1,60\n")
+        SessionPerformanceLog.writeRecorderMarker(context, source)
+        source.setLastModified(1_600_000_000_000L)
+        unmarkedFinal.writeText("elapsed_ms,interval_seconds,fps_current\n2000,1,30\n")
+        unmarkedFinal.setLastModified(1_900_000_000_000L)
+        listOf(oldestValid, newerValidOne, newerValidTwo).forEachIndexed { index, file ->
+            file.writeText("elapsed_ms,interval_seconds,fps_current\n1000,1,60\n")
+            SessionPerformanceLog.writeRecorderMarker(context, file)
+            file.setLastModified(
+                when (index) {
+                    0 -> 1_500_000_000_000L
+                    1 -> 1_650_000_000_000L
+                    else -> 1_700_000_000_000L
+                },
+            )
+        }
+        try {
+            SessionPerformanceLog.recoverInterrupted(context)
+            assertFalse(source.exists())
+            assertTrue(unmarkedFinal.exists())
+            assertFalse("the oldest authenticated CSV should be evicted", oldestValid.exists())
+            assertTrue(newerValidOne.exists())
+            assertTrue(newerValidTwo.exists())
+            val recovered = directory.listFiles { file ->
+                file.isFile && file.extension == "csv" && file.name.startsWith("$base-") &&
+                    file != unmarkedFinal && SessionPerformanceLog.hasRecorderProvenance(context, file)
+            }?.singleOrNull()
+            assertTrue("recovery should publish the authenticated source", recovered != null)
+            assertTrue("retention must preserve the recovered recording", recovered!!.exists())
+        } finally {
+            source.delete()
+            File(directory, source.name + ".recorder").delete()
+            directory.listFiles { file -> file.name.startsWith("$base-") }?.forEach {
+                it.delete()
+                File(it.parentFile, it.name + ".recorder").delete()
+            }
+            listOf(oldestValid, newerValidOne, newerValidTwo).forEach {
+                it.delete()
+                File(it.parentFile, it.name + ".recorder").delete()
+            }
+            SessionPrefs.setPerformanceBenchmarkLogs(context, originalConsent)
+        }
+    }
+
+    @Test fun clearRemovesCapturedOrphanMarkerButKeepsReplacementRecorderMarker() {
+        val context = RuntimeEnvironment.getApplication()
+        val originalConsent = SessionPrefs.performanceBenchmarkLogs(context)
+        SessionPrefs.setPerformanceBenchmarkLogs(context, true)
+        val directory = File(SessionFiles.logDirectory(context), SessionPerformanceLog.BENCHMARKS_DIR).apply { mkdirs() }
+        val orphanCsv = File(directory, "orphan.csv")
+        val orphanMarker = File(directory, orphanCsv.name + ".recorder").apply { writeText("orphan marker") }
+        val replacementCsv = File(directory, "replacement.csv")
+        val replacementMarker = File(directory, replacementCsv.name + ".recorder").apply { writeText("captured old marker") }
+        try {
+            val token = SessionPerformanceLog.clearToken(context)
+            replacementCsv.writeText("elapsed_ms,interval_seconds,fps_current\n1000,1,60\n")
+            SessionPerformanceLog.writeRecorderMarker(context, replacementCsv)
+
+            SessionPerformanceLog.clearStandalone(context, token)
+
+            assertFalse(orphanMarker.exists())
+            assertTrue(replacementMarker.exists())
+            assertTrue(SessionPerformanceLog.hasRecorderProvenance(context, replacementCsv))
+        } finally {
+            orphanCsv.delete()
+            orphanMarker.delete()
+            replacementCsv.delete()
+            replacementMarker.delete()
+            SessionPrefs.setPerformanceBenchmarkLogs(context, originalConsent)
+        }
+    }
+
+    @Test fun malformedRetainedBenchmarkCsvIsRemovedBeforeSharing() {
+        val context = RuntimeEnvironment.getApplication()
+        val originalConsent = SessionPrefs.performanceBenchmarkLogs(context)
+        SessionPrefs.setPerformanceBenchmarkLogs(context, true)
+        val session = File(SessionFiles.logDirectory(context), "2026-12-21-99-malformed-benchmark").apply { mkdirs() }
+        val csv = File(session, SessionPerformanceLog.FILE)
+        csv.writeText("elapsed_ms,interval_seconds,fps_current\n1000,1,60\n")
+        try {
+            SessionPerformanceLog.writeRecorderMarker(context, csv)
+            assertTrue(SessionPerformanceLog.hasRecorderProvenance(context, csv))
+            csv.writeText("elapsed_ms,interval_seconds,fps_current\n1000,1\n")
+            assertTrue(SessionPerformanceLog.hasRecorderProvenance(context, csv))
+            val shared = SessionLogShare.performanceCsv(context)
+            assertNull(shared)
+            assertFalse(csv.exists())
+        } finally {
+            session.deleteRecursively()
+            SessionPrefs.setPerformanceBenchmarkLogs(context, originalConsent)
+        }
+    }
+
     @Test fun aLogPastTheInMemoryCapIsStillScrubbedIntoTheZip() {
         val folder = tmp.newFolder("2026-10-18-01-steam")
         val line = ("x".repeat(1023) + "\n").toByteArray()

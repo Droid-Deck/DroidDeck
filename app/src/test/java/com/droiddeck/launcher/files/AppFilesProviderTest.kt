@@ -5,6 +5,9 @@ import android.content.pm.ProviderInfo
 import android.database.Cursor
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
+import com.droiddeck.launcher.session.SessionFiles
+import com.droiddeck.launcher.session.SessionPaths
+import com.droiddeck.launcher.session.SessionPerformanceLog
 import com.droiddeck.launcher.session.SessionPrefs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -85,6 +88,68 @@ class AppFilesProviderTest {
             assertThrows(FileNotFoundException::class.java) { provider.deleteDocument(f.absolutePath) }
         }
         assertTrue(key.exists())
+    }
+
+    @Test fun benchmarkTelemetryCannotBeOpenedThroughDocumentsProvider() {
+        val logs = SessionFiles.logDirectory(app)
+        val sessionCsv = File(logs, "2026-12-22-01-steam/${SessionPerformanceLog.FILE}").apply {
+            parentFile!!.mkdirs()
+            writeText("elapsed_ms")
+        }
+        val standalone = File(logs, "${SessionPerformanceLog.BENCHMARKS_DIR}/run.recording").apply {
+            parentFile!!.mkdirs()
+            writeText("elapsed_ms")
+        }
+        val shareCopy = File(app.cacheDir, "share/performance-benchmark-copy.csv").apply {
+            parentFile!!.mkdirs()
+            writeText("elapsed_ms")
+        }
+        val exports = File(app.cacheDir, "diagnostic-exports/session.zip").apply {
+            parentFile!!.mkdirs()
+            writeText("zip")
+        }
+
+        listOf(sessionCsv, standalone, shareCopy, exports).forEach { f ->
+            assertThrows(FileNotFoundException::class.java) { provider.openDocument(f.absolutePath, "r", null) }
+            assertThrows(FileNotFoundException::class.java) { provider.queryDocument(f.absolutePath, null) }
+        }
+        assertFalse(children(app.cacheDir).contains("share"))
+        assertFalse(children(app.cacheDir).contains("diagnostic-exports"))
+    }
+
+    @Test fun logsRootCannotMoveWhileRetainedBenchmarkIsActive() {
+        val originalLogs = SessionPrefs.logsEnabled(app)
+        val originalBenchmark = SessionPrefs.performanceBenchmarkLogs(app)
+        SessionPrefs.setLogsEnabled(app, true)
+        SessionPrefs.setPerformanceBenchmarkLogs(app, true)
+        val session = SessionPaths.beginOrCurrent(app, "active-benchmark")
+        try {
+            SessionPerformanceLog.start(app, session)
+            assertTrue(File(session, SessionPerformanceLog.FILE).isFile)
+            val logs = SessionFiles.logDirectory(app)
+            assertThrows(FileNotFoundException::class.java) {
+                provider.renameDocument(logs.absolutePath, "logs-moved")
+            }
+            assertTrue(File(session, SessionPerformanceLog.FILE).isFile)
+        } finally {
+            SessionPerformanceLog.stop()
+            SessionPaths.take()
+            SessionPrefs.setPerformanceBenchmarkLogs(app, originalBenchmark)
+            SessionPrefs.setLogsEnabled(app, originalLogs)
+        }
+    }
+
+    @Test fun completedNestedBenchmarkPreventsAncestorRelocation() {
+        val logs = SessionFiles.logDirectory(app)
+        val csv = File(logs, "2026-12-22-01-steam/nested/archive/${SessionPerformanceLog.FILE}").apply {
+            parentFile!!.mkdirs()
+            writeText("elapsed_ms")
+        }
+        val ancestor = csv.parentFile!!.parentFile!!.parentFile!!
+        assertThrows(FileNotFoundException::class.java) {
+            provider.renameDocument(ancestor.absolutePath, "moved-session")
+        }
+        assertTrue(csv.isFile)
     }
 
     @Test fun ordinaryFileStillOpens() {

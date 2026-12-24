@@ -29,7 +29,10 @@ class SessionLogShareZipTest {
 
     @Before fun installSecureSourceOpener() = installJvmSecureSourceOpener()
 
-    @After fun resetSourceOpener() = resetSecureSourceOpener()
+    @After fun resetSourceOpener() {
+        resetSecureSourceOpener()
+        SessionLogShare.exportDir(app).deleteRecursively()
+    }
 
     @Test fun startupRemovesAbandonedDiagnosticStagesAndPreservesActiveSnapshots() {
         val abandoned = File(app.cacheDir, "share-${UUID.randomUUID()}.diagnostic-stage").apply { mkdirs() }
@@ -66,6 +69,27 @@ class SessionLogShareZipTest {
             assertEquals("cleanup released the active stage lock", 0, probe.exitValue())
         } finally {
             active.close()
+        }
+    }
+
+    @Test fun ordinaryArchivesExcludeBenchmarkCsvsAndUseUniquePaths() {
+        SessionLogShare.clear(app)
+        val session = File(LinuxRuntime.logDir(app), "2026-11-04-01-steam").apply { mkdirs() }
+        try {
+            File(session, "session.log").writeText("booted")
+            File(session, SessionPerformanceLog.FILE).writeText("benchmark")
+            val first = SessionLogShare.zipFolder(app, session)!!
+            val second = SessionLogShare.zipFolder(app, session)!!
+            assertTrue(first.parentFile != second.parentFile)
+            listOf(first, second).forEach { zip ->
+                ZipFile(zip).use { archive ->
+                    assertNotNull(archive.getEntry("${session.name}/session.log"))
+                    assertFalse(archive.entries().toList().any { it.name.substringAfterLast("/").endsWith(".csv", ignoreCase = true) })
+                }
+            }
+        } finally {
+            SessionLogShare.clear(app)
+            session.deleteRecursively()
         }
     }
 
@@ -361,7 +385,7 @@ class SessionLogShareZipTest {
         File(logs, SessionPaths.TOOLS_DIR).apply { mkdirs() }.resolve("flatpak-install.log").writeText("== install\nCookie: steamLoginSecure=76561198000000000%7C%7Ceyabc\n")
 
         val zip = SessionLogShare.zipFolder(app, session)!!
-        assertTrue(zip.path.startsWith(File(app.cacheDir, "share").path))
+        assertTrue(zip.path.startsWith(SessionLogShare.exportDir(app).path))
         val text = ZipFile(zip).use { z -> z.entries().toList().associate { e -> e.name to z.getInputStream(e).bufferedReader().readText() } }
         assertTrue(text.keys.containsAll(listOf("2026-10-08-01-steam/session.log", "stores/$storesLog", "tools/flatpak-install.log")))
         val all = text.values.joinToString("\n")
@@ -371,8 +395,14 @@ class SessionLogShareZipTest {
         assertTrue(all.contains("kept: EResult 5, app 1086940, steamapps/common/Game"))
         assertTrue(all.contains("https://gog-cdn-fastly.gog.com/"))
 
+        val csvCopy = File(SessionLogShare.shareDir(app), "performance-benchmark.csv").apply {
+            parentFile!!.mkdirs()
+            writeText("elapsed_ms")
+        }
         SessionLogShare.clear(app)
-        assertFalse(zip.exists())
+        assertFalse("clearing logs should remove CSV share copies", csvCopy.exists())
+        assertTrue("clearing logs must not invalidate a prepared export", zip.exists())
+        assertTrue(zip.deleteRecursively())
     }
 
     @Test fun battleNetAndBlizzardLogsComeAlongScrubbedAndNewestFirst() {

@@ -15,6 +15,8 @@ import android.provider.DocumentsContract.Root
 import android.provider.DocumentsProvider
 import android.webkit.MimeTypeMap
 import com.droiddeck.launcher.R
+import com.droiddeck.launcher.session.SessionFiles
+import com.droiddeck.launcher.session.SessionPerformanceLog
 import com.droiddeck.launcher.session.SessionPrefs
 import java.io.File
 import java.io.FileNotFoundException
@@ -30,12 +32,14 @@ class AppFilesProvider : DocumentsProvider() {
     private lateinit var base: File
     private lateinit var baseCanonical: String
     private lateinit var privatePaths: List<String>
+    private lateinit var sessionLogDirectoryPath: String
 
     override fun attachInfo(context: Context, info: ProviderInfo) {
         super.attachInfo(context, info)
         base = context.dataDir
         baseCanonical = base.canonicalPath
         privatePaths = privatePaths(context)
+        sessionLogDirectoryPath = SessionFiles.logDirectory(context).canonicalPath
     }
 
     override fun onCreate() = true
@@ -90,12 +94,23 @@ class AppFilesProvider : DocumentsProvider() {
     }
 
     override fun deleteDocument(documentId: String) {
-        val file = fileFor(documentId)
-        if (file.canonicalPath == baseCanonical || holdsPrivate(file)) throw FileNotFoundException("$documentId holds the app's private files")
+        val (file, reservation) = SessionPerformanceLog.withRecorderLock {
+            val candidate = fileFor(documentId)
+            if (candidate.canonicalPath == baseCanonical || holdsPrivate(candidate)) {
+                throw FileNotFoundException("$documentId holds the app's private files")
+            }
+            val reserved = SessionPerformanceLog.reserveMutation(candidate)
+                ?: throw FileNotFoundException("$documentId is being used by a protected operation")
+            candidate to reserved
+        }
         try {
+            // Keep the original path occupied while deleting, but do not hold the recorder
+            // monitor during recursive filesystem work.
             deleteTree(file.toPath())
-        } catch (e: IOException) {
-            throw FileNotFoundException("could not delete $documentId: ${e.message}")
+        } catch (e: Exception) {
+            throw FileNotFoundException("could not delete $documentId: ${e.message}").apply { initCause(e) }
+        } finally {
+            SessionPerformanceLog.releaseMutation(reservation)
         }
     }
 
@@ -121,21 +136,33 @@ class AppFilesProvider : DocumentsProvider() {
     override fun removeDocument(documentId: String, parentDocumentId: String) = deleteDocument(documentId)
 
     override fun renameDocument(documentId: String, displayName: String): String {
-        val file = fileFor(documentId)
-        if (holdsPrivate(file)) throw FileNotFoundException("$documentId holds the app's private files")
-        val target = File(file.parentFile, displayName.substringAfterLast('/'))
-        if (target.exists() || isPrivate(target) || !file.renameTo(target)) throw FileNotFoundException("could not rename $documentId")
-        return target.absolutePath
+        val candidate = fileFor(documentId)
+        if (holdsPrivate(candidate)) throw FileNotFoundException("$documentId holds the app's private files")
+        return SessionPerformanceLog.withRecorderLock {
+            val file = fileFor(documentId)
+            if (holdsPrivate(file)) {
+                throw FileNotFoundException("$documentId holds the app's private files")
+            }
+            val target = File(file.parentFile, displayName.substringAfterLast('/'))
+            if (target.exists() || isPrivate(target) || !file.renameTo(target)) throw FileNotFoundException("could not rename $documentId")
+            target.absolutePath
+        }
     }
 
     override fun moveDocument(sourceDocumentId: String, sourceParentDocumentId: String, targetParentDocumentId: String): String {
-        val source = fileFor(sourceDocumentId)
-        if (holdsPrivate(source)) throw FileNotFoundException("$sourceDocumentId holds the app's private files")
-        val targetParent = fileFor(targetParentDocumentId)
-        if (!targetParent.isDirectory) throw FileNotFoundException("$targetParentDocumentId is not a folder")
-        val target = File(targetParent, source.name)
-        if (target.exists() || isPrivate(target) || !source.renameTo(target)) throw FileNotFoundException("could not move $sourceDocumentId")
-        return target.absolutePath
+        val candidate = fileFor(sourceDocumentId)
+        if (holdsPrivate(candidate)) throw FileNotFoundException("$sourceDocumentId holds the app's private files")
+        return SessionPerformanceLog.withRecorderLock {
+            val source = fileFor(sourceDocumentId)
+            if (holdsPrivate(source)) {
+                throw FileNotFoundException("$sourceDocumentId holds the app's private files")
+            }
+            val targetParent = fileFor(targetParentDocumentId)
+            if (!targetParent.isDirectory) throw FileNotFoundException("$targetParentDocumentId is not a folder")
+            val target = File(targetParent, source.name)
+            if (target.exists() || isPrivate(target) || !source.renameTo(target)) throw FileNotFoundException("could not move $sourceDocumentId")
+            target.absolutePath
+        }
     }
 
     override fun getDocumentType(documentId: String): String = mimeOf(fileFor(documentId))
@@ -181,18 +208,53 @@ class AppFilesProvider : DocumentsProvider() {
         if (abs != base.absolutePath && !abs.startsWith(base.absolutePath + "/")) return false
         val real = runCatching { f.canonicalPath }.getOrNull() ?: return false
         if (real != baseCanonical && !real.startsWith("$baseCanonical/")) return false
-        return !isPrivate(f)
+        return !isPrivate(f) && !SessionPerformanceLog.isReservedMutationOrDescendant(f)
     }
+
+    private fun realName(f: File): String? = runCatching { f.canonicalFile.name }.getOrNull()
 
     private fun isPrivate(f: File): Boolean {
         val real = runCatching { f.canonicalPath }.getOrNull() ?: return true
         val paths = listOf(f.absoluteFile.normalize().path, real)
+        val inSessionLogs = paths.any { it == sessionLogDirectoryPath || it.startsWith("$sessionLogDirectoryPath/") }
+        if (inSessionLogs && (
+                f.name == SessionPerformanceLog.FILE || realName(f) == SessionPerformanceLog.FILE ||
+                f.name.endsWith(".opted-out") || realName(f)?.endsWith(".opted-out") == true ||
+                f.name.endsWith(".recorder") || realName(f)?.endsWith(".recorder") == true ||
+                f.name.startsWith(".") && (f.name.endsWith(".recording") || f.name.endsWith(".csv.pending")) ||
+                realName(f)?.let { it.startsWith(".") && (it.endsWith(".recording") || it.endsWith(".csv.pending")) } == true
+            )) return true
         return privatePaths.any { p -> paths.any { it == p || it.startsWith("$p/") } }
     }
 
     private fun holdsPrivate(f: File): Boolean {
+        if (SessionPerformanceLog.hasReservedMutationUnder(f)) return true
+        if (f.isDirectory && SessionPerformanceLog.hasActiveRecordingUnder(f)) return true
         val paths = listOfNotNull(f.absoluteFile.normalize().path, runCatching { f.canonicalPath }.getOrNull())
-        return privatePaths.any { p -> paths.any { p.startsWith("$it/") } }
+        if (paths.any { path -> path == sessionLogDirectoryPath || path.startsWith("$sessionLogDirectoryPath/") } &&
+            paths.any { path -> path.split('/').any { it == SessionPerformanceLog.FILE } }) return true
+        if (f.isDirectory && containsBenchmarkArtifact(f)) return true
+        return privatePaths.any { p -> paths.any { path -> p.startsWith("$path/") } }
+    }
+
+    private fun containsBenchmarkArtifact(directory: File): Boolean {
+        // Only inspect a direct child of the session log root, but include nested files
+        // because moving that session folder would also move its private benchmark artifacts.
+        if (directory.parentFile?.canonicalPath != sessionLogDirectoryPath) return false
+        fun contains(dir: File): Boolean {
+            val children = dir.listFiles() ?: return true
+            return children.any { child ->
+                if (child.isFile) {
+                    child.name == SessionPerformanceLog.FILE || child.name.endsWith(".opted-out") || child.name.endsWith(".recorder") ||
+                        child.name.startsWith(".") && (child.name.endsWith(".recording") || child.name.endsWith(".csv.pending"))
+                } else if (child.isDirectory) {
+                    contains(child)
+                } else {
+                    false
+                }
+            }
+        }
+        return contains(directory)
     }
 
     private fun addRow(result: MatrixCursor, file: File) {
@@ -202,9 +264,9 @@ class AppFilesProvider : DocumentsProvider() {
         } else if (file.canWrite()) {
             flags = flags or Document.FLAG_SUPPORTS_WRITE
         }
-        if (file.absolutePath != base.absolutePath && file.parentFile?.canWrite() == true && !holdsPrivate(file)) {
-            flags = flags or Document.FLAG_SUPPORTS_DELETE or Document.FLAG_SUPPORTS_RENAME or
-                Document.FLAG_SUPPORTS_MOVE or Document.FLAG_SUPPORTS_REMOVE
+        if (file.absolutePath != base.absolutePath && file.parentFile?.canWrite() == true) {
+            if (!holdsPrivate(file)) flags = flags or Document.FLAG_SUPPORTS_DELETE or Document.FLAG_SUPPORTS_REMOVE or
+                Document.FLAG_SUPPORTS_RENAME or Document.FLAG_SUPPORTS_MOVE
         }
         val mime = mimeOf(file)
         if (mime.startsWith("image/")) flags = flags or Document.FLAG_SUPPORTS_THUMBNAIL
@@ -243,6 +305,10 @@ class AppFilesProvider : DocumentsProvider() {
                 File(context.dataDir, "shared_prefs"),
                 context.getDatabasePath("x").parentFile!!,
                 File(context.filesDir, "stores"),
+                File(context.cacheDir, "share"),
+                File(context.cacheDir, "diagnostic-exports"),
+                File(context.cacheDir, "benchmark-exports"),
+                File(SessionFiles.logDirectory(context), SessionPerformanceLog.BENCHMARKS_DIR),
                 File(SessionPrefs.steamRoot(context, "arm64"), "config"),
                 File(SessionPrefs.steamRoot(context, "x86_64"), "config"),
             ).flatMap { listOf(it.absoluteFile.normalize().path, runCatching { it.canonicalPath }.getOrDefault(it.path)) }.distinct()
