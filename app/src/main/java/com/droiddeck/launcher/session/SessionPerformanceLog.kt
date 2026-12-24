@@ -84,16 +84,14 @@ object SessionPerformanceLog {
         val capturedAt = System.currentTimeMillis()
         val directory = File(SessionFiles.logDirectory(context), BENCHMARKS_DIR)
         val files = directory.listFiles()?.filter { file ->
-            file.isFile && (file == output || file.lastModified() <= capturedAt) &&
-                (file.extension == "csv" || file.name.endsWith(".recording") ||
-                    file.name.endsWith(".pending") || file.name.endsWith(".opted-out"))
+            file.isFile && (file.extension == "csv" || file.name.endsWith(".recording") ||
+                file.name.endsWith(".pending") || file.name.endsWith(".opted-out"))
         }?.toSet().orEmpty()
         val currentOutput = output
         val outputFileKey = currentOutput?.takeIf { it.exists() }?.let(::fileKey)
-        val sessionFolders = SessionPaths.sessionFolders(context)
-            .filter { it.lastModified() <= capturedAt }.toSet()
+        val sessionFolders = SessionPaths.sessionFolders(context).toSet()
         val retainedBenchmarkFiles = sessionFolders.mapNotNull { folder ->
-            File(folder, FILE).takeIf { it.isFile && it.lastModified() <= capturedAt }?.let { file ->
+            File(folder, FILE).takeIf { it.isFile }?.let { file ->
                 CapturedFile(file, fileKey(file), file.length(), file.lastModified())
             }
         }
@@ -108,9 +106,13 @@ object SessionPerformanceLog {
 
     internal fun isSameCapturedFile(captured: CapturedFile): Boolean {
         val file = captured.file
-        if (!file.isFile || file.length() != captured.length || file.lastModified() != captured.modifiedAt) return false
+        if (!file.isFile) return false
         val currentKey = fileKey(file)
-        return if (captured.fileKey != null) currentKey == captured.fileKey else currentKey == null
+        return if (captured.fileKey != null) {
+            currentKey == captured.fileKey
+        } else {
+            currentKey == null && file.length() == captured.length && file.lastModified() == captured.modifiedAt
+        }
     }
 
     /** Makes a benchmark unavailable to sharing if Clear Logs cannot remove its session folder. */
