@@ -162,6 +162,7 @@ class SessionLogShareTest {
             SessionPerformanceLog.clearStandalone(context, token)
 
             assertTrue(directory.listFiles { file -> file.name.startsWith("${base}-") && file.extension == "csv" }?.isEmpty() != false)
+            assertTrue(directory.listFiles { file -> file.name.startsWith("${base}-") && file.name.endsWith(".recorder") }?.isEmpty() != false)
         } finally {
             source.delete()
             directory.listFiles { file -> file.name.startsWith("${base}-") }?.forEach { it.delete() }
