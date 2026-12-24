@@ -63,10 +63,13 @@ class MemoryPressureTest(unittest.TestCase):
                          self.run_policy(sample + '_dd_page_kb=4\n' + show + missing + show))
 
     def test_the_file_cache_is_read_and_a_missing_stall_is_known(self):
-        show = 'dd_memory_read; echo "$_dd_file $_dd_sample_stall $_dd_psi"\n'
+        show = 'dd_memory_read; echo "$_dd_file $_dd_psi"\n'
         files = f"printf '%s\\n' 'Active(anon): 7 kB' 'Active(file): 1000 kB' 'Inactive(file):   234 kB' >> {self.root}/meminfo\n"
-        self.assertEqual(['-1 5 0', '1234 5 0', '1234 -1 0'], self.run_policy(
-            self.sample(stall=5) + show + files + show + f'rm {self.root}/pressure\nNOW=5\n' + show))
+        # A share needs two readings.
+        self.assertEqual(['-1 -1', '1234 50', '1234 -1', '1234 -1', '1234 0'], self.run_policy(
+            self.sample(stall=5) + show + files + 'NOW=5\n' + f"echo 'some total=25005' > {self.root}/pressure\n" + show +
+            f'rm {self.root}/pressure\nNOW=10\n' + show + f"echo 'some total=25005' > {self.root}/pressure\nNOW=15\n" + show +
+            'NOW=20\n' + show))
 
     def test_game_start_samples_faster_without_scanning_processes_more_often(self):
         body = """
@@ -155,7 +158,7 @@ NOW=5; dd_memory_tick
         body = (self.sample(stall=1000) + 'dd_memory_read; echo $_dd_psi\n' +
                 self.sample(stall=41000) + 'NOW=2; dd_memory_read; echo $_dd_psi\n' +
                 'NOW=3; dd_memory_read; echo $_dd_psi\n')
-        self.assertEqual(['0', '200', '0'], self.run_policy(body))
+        self.assertEqual(['-1', '200', '0'], self.run_policy(body))
 
     def test_room_counts_zram_only_and_keeps_a_reserve(self):
         body = (self.sample(zram=(6144, 1024)) + 'dd_memory_read; echo $((_dd_swap_room / 1024))\n' +

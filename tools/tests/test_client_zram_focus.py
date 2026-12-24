@@ -125,7 +125,7 @@ dd_memory_read() {
     [ -z "${trace_sample:-}" ] || echo "sample:$NOW"
     _dd_available=$((available * 1024)) _dd_mem_total=$((7168 * 1024)) _dd_floor=$((896 * 1024))
     _dd_target=$((target * 1024)) _dd_swap_room=$((4096 * 1024)) _dd_saving=500 _dd_rate=$((${rate:-0} * 1024)) _dd_psi=${psi:-0}
-    _dd_sample_stall=${stall:-0} _dd_file=$((${file:-1000} * 1024))
+    _dd_file=$((${file:-1000} * 1024))
 }
 dd_zram_trim() { echo "trim:$NOW"; _dd_trimmed=$((64 * 1024)); }
 dd_zram_usage() { _dd_swap=$((64 * 1024)) _dd_anon=0; }
@@ -333,18 +333,18 @@ available=4000 apps=" 413150" swap=64
     def test_without_stall_numbers_falling_memory_puts_a_move_off(self):
         # Nothing measured is not the same as nothing stalled.
         self.assertEqual(['ask:91 10 12 control 1'], self.store(
-            'stall=-1 available=6000; rate=32; run 0 90; rate=31; run 91 200; rate=32; run 201 400\n'))
+            'psi=-1 available=6000; rate=32; run 0 90; rate=31; run 91 200; rate=32; run 201 400\n'))
 
     def test_the_log_says_once_what_a_move_goes_by(self):
         log = 'step() { echo "$1" >> "$ROOT/log"; }; swap=0; '
         said = 'memory: moves to storage go by '
         lines = lambda body: [line for line in self.store(log + body) if line.startswith(said)]
         self.assertEqual([said + 'stalls and the file cache'], lines('run 0 1000\n'))
-        self.assertEqual([said + 'how fast memory falls and the file cache (stalls cannot be read)'], lines('stall=-1; run 0 1000\n'))
+        self.assertEqual([said + 'how fast memory falls and the file cache (stalls cannot be read)'], lines('psi=-1; run 0 1000\n'))
 
     def test_a_move_ends_when_programs_wait_for_memory(self):
         slow = self.MOVE + 'for _ in $(seq 500); do [ ! -e "$ROOT/ctl.store.end" ] || { echo ended >> "$ROOT/log"; exit 0; }; sleep 0.01; done\n'
-        for short in ('psi=2000', 'available=400', 'file=238', 'stall=-1 available=6000 rate=32'):
+        for short in ('psi=2000', 'available=400', 'file=238', 'psi=-1 available=6000 rate=32'):
             self.assertEqual([self.ASKED, 'move:180 10 /var/tmp 512', 'ended'], self.store(
                 'beside=1; run 0 181; psi=1999 file=239; run 182 185; [ ! -e /tmp/.dd-zram.store.end ] || echo early >> "$ROOT/log"; '
                 f'{short}; run 186 187; wait\n', tool=slow))

@@ -1428,12 +1428,12 @@ case $mode in
           fi
           _dt=$((SECONDS - ${_dd_sample_at:-$SECONDS}))
           if [ -z "${_dd_sample_at:-}" ]; then
-            _dd_rate=0 _dd_psi=0 _dd_returned=0
+            _dd_rate=0 _dd_psi=-1 _dd_returned=0
           elif [ "$_dt" -gt 0 ] && [ "$_dd_available" -ge 0 ]; then
             _fall=$(((_dd_sample_available - _dd_available + _dd_freed) / _dt))
             _dd_rate=$((_dd_rate * 3 / 4))
             [ "$_fall" -le "$_dd_rate" ] || _dd_rate=$_fall
-            _dd_psi=0
+            _dd_psi=-1  # not known from one reading
             [ "$_stall" -lt 0 ] || [ "$_dd_sample_stall" -lt 0 ] || _dd_psi=$(((_stall - _dd_sample_stall) / (_dt * 100)))
             _dd_returned=$((_dt < 30 ? _dd_returned * (30 - _dt) / 30 : 0))
             [ "$_in" -lt "$_dd_sample_in" ] || [ "$_dd_sample_in" -lt 0 ] || _dd_returned=$((_dd_returned + _in - _dd_sample_in))
@@ -1648,14 +1648,14 @@ case $mode in
         # and not every device lets the app read the stall.
         dd_store_strained() {
           local _ram=$((_dd_mem_total < 10485760 ? _dd_mem_total : 10485760)) _by="stalls and the file cache"
-          [ "${_dd_sample_stall:--1}" -ge 0 ] || _by="how fast memory falls and the file cache (stalls cannot be read)"
+          [ "$_dd_psi" -ge 0 ] || _by="how fast memory falls and the file cache (stalls cannot be read)"
           if [ "$_dd_store_by" != "$_by" ]; then
             _dd_store_by=$_by
             step "memory: moves to storage go by $_by"
           fi
           [ "$_dd_force" != 1 ] || return 0
           [ "$_dd_file" -lt 0 ] || [ "$_dd_file" -ge $((_ram / $2)) ] || return 0
-          if [ "${_dd_sample_stall:--1}" -ge 0 ]; then
+          if [ "$_dd_psi" -ge 0 ]; then
             [ "$_dd_psi" -ge "$1" ]
           else
             [ "$_dd_rate" -ge $((32 * 1024)) ]
