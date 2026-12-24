@@ -349,8 +349,9 @@ struct pollfd { int fd; short events, revents; };
 struct dmabuf_buffer { int fd[2]; int n_planes; };
 struct dd_frame_acquire { int fd; };
 struct surface { struct dmabuf_buffer *dmabuf_buf; struct dd_frame_acquire frame_acquire; };
-static struct surface *g_unwaited;
+static struct surface *g_unwaited, *g_unwaited_omitted;
 static int64_t g_unwaited_since_ns = 1;
+static void schedule_render(void) {}
 #define UNWAITED_BUFFER_LIMIT_NS 100000000LL
 static int ready[16];
 static int64_t elapsed_ms;
