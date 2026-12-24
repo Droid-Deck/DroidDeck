@@ -34,7 +34,7 @@ extern int lsfg_npu_local_kill_stuck_session(unsigned expected_generation) __att
  * waits without a limit for the VTCM its graph was made for. */
 #define VTCM_MB 4
 #define RUN_LIMIT_MS 50
-#define RUN_RECOVERY_MS (RUN_LIMIT_MS * 3)
+#define RUN_RECOVERY_MS 5000 /* Match LSFG's stuck-call watchdog; do not kill a merely slow inference. */
 #define RUN_KILL_RETRY_MS 100
 #define RUN_KILL_RETRY_LIMIT_MS 15000
 #define LATE_RUNS_MAX 3
