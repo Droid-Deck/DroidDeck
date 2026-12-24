@@ -62,6 +62,12 @@ class MemoryPressureTest(unittest.TestCase):
         self.assertEqual(['7340032 1234 32 -200000', '0 -1 32 -131072'],
                          self.run_policy(sample + '_dd_page_kb=4\n' + show + missing + show))
 
+    def test_the_file_cache_is_read_and_a_missing_stall_is_known(self):
+        show = 'dd_memory_read; echo "$_dd_file $_dd_sample_stall $_dd_psi"\n'
+        files = f"printf '%s\\n' 'Active(anon): 7 kB' 'Active(file): 1000 kB' 'Inactive(file):   234 kB' >> {self.root}/meminfo\n"
+        self.assertEqual(['-1 5 0', '1234 5 0', '1234 -1 0'], self.run_policy(
+            self.sample(stall=5) + show + files + show + f'rm {self.root}/pressure\nNOW=5\n' + show))
+
     def test_game_start_samples_faster_without_scanning_processes_more_often(self):
         body = """
 dd_zram_scan() { _dd_game=$game; echo scan:$NOW; }

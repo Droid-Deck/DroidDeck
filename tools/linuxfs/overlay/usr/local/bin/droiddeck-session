@@ -1380,16 +1380,17 @@ case $mode in
         dd_memory_read() {
           local _k _v _u _kind _fields _name _type _size _used _orig _comp _mem _dt _fall _data
           local _stall=-1 _swap_total=0 _swap_free=0 _total=0 _room=0 _listed=0 _in=-1
-          _dd_mem_total=0 _dd_available=-1
+          _dd_mem_total=0 _dd_available=-1 _dd_file=-1
           { _data=$(< /proc/meminfo); } 2>/dev/null || _data=
-          for _k in MemTotal: MemAvailable: SwapTotal: SwapFree:; do
-            [[ $_data =~ (^|$'\n')[[:blank:]]*$_k[[:blank:]]+([0-9]+)($|[[:space:]]) ]] || continue
+          for _k in MemTotal: MemAvailable: SwapTotal: SwapFree: 'Active(file):' 'Inactive(file):'; do
+            [[ $_data =~ (^|$'\n')[[:blank:]]*"$_k"[[:blank:]]+([0-9]+)($|[[:space:]]) ]] || continue
             _v=${BASH_REMATCH[2]}
             case $_k in
               MemTotal:) _dd_mem_total=$_v ;;
               MemAvailable:) _dd_available=$_v ;;
               SwapTotal:) _swap_total=$_v ;;
               SwapFree:) _swap_free=$_v ;;
+              *) _dd_file=$(((_dd_file > 0 ? _dd_file : 0) + _v)) ;;
             esac
           done
           while read -r _name _type _size _used _u; do
@@ -1639,6 +1640,24 @@ case $mode in
           _dd_freed=$((_dd_freed - _dd_swap * _dd_saving / 1000))
           _dd_client_out=0 _dd_back_at=$SECONDS
         }
+        # A move reads and writes, so it keeps out of the way while memory is short: at a stall of $1 hundredths of a
+        # percent, or with less than 1/$2 of RAM left as file cache. Some versions of lmkd kill by the file cache alone,
+        # and not every device lets the app read the stall.
+        dd_store_strained() {
+          local _ram=$((_dd_mem_total < 10485760 ? _dd_mem_total : 10485760)) _by="stalls and the file cache"
+          [ "${_dd_sample_stall:--1}" -ge 0 ] || _by="how fast memory falls and the file cache (stalls cannot be read)"
+          if [ "$_dd_store_by" != "$_by" ]; then
+            _dd_store_by=$_by
+            step "memory: moves to storage go by $_by"
+          fi
+          [ "$_dd_force" != 1 ] || return 0
+          [ "$_dd_file" -lt 0 ] || [ "$_dd_file" -ge $((_ram / $2)) ] || return 0
+          if [ "${_dd_sample_stall:--1}" -ge 0 ]; then
+            [ "$_dd_psi" -ge "$1" ]
+          else
+            [ "$_dd_rate" -ge $((32 * 1024)) ]
+          fi
+        }
         # While a game is in front, what Steam's web helpers do not use goes to a file: first they give their memory to
         # zram, and what they have not read back two minutes later is moved there. Runs beside this loop.
         dd_client_store() {
@@ -1649,15 +1668,14 @@ case $mode in
             return 0
           fi
           [ ! -e /tmp/.dd-zram.hold ] || return 0
-          # A move reads and writes, so it keeps out of the way while programs wait for memory.
           if [ -n "$_dd_store_pid" ] && kill -0 "$_dd_store_pid" 2>/dev/null; then
-            { [ "$_dd_force" != 1 ] && [ "$_dd_psi" -lt 2000 ]; } || : > /tmp/.dd-zram.store.end
+            ! dd_store_strained 2000 30 || : > /tmp/.dd-zram.store.end
             return 0
           fi
           local _wait=60 _p _i _name _helpers=()
           case $_dd_store_step in 1) _wait=120 ;; 2) _wait=600 ;; esac
           [ $((SECONDS - _dd_store_from)) -ge "$_wait" ] || return 0
-          [ "$_dd_force" != 1 ] && [ "$_dd_psi" -lt 500 ] || return 0
+          ! dd_store_strained 500 20 || return 0
           for _p in "${_dd_client[@]}"; do
             { IFS= read -r _name < "/proc/$_p/comm"; } 2>/dev/null && [ "$_name" = steamwebhelper ] && _helpers+=("$_p")
           done
@@ -1774,7 +1792,7 @@ case $mode in
         _dd_trim_at=-30 _dd_back_at=-30 _dd_forced_at=-10 _dd_full_at=-60 _dd_noted_at=-5
         _dd_rest=0 _dd_rest_until=0 _dd_rest_available=0
         _dd_game=0 _dd_launch_poll_until=0
-        _dd_store_apps= _dd_store_from=0 _dd_store_step=0 _dd_store_pid= _dd_store_asked=-30
+        _dd_store_apps= _dd_store_from=0 _dd_store_step=0 _dd_store_pid= _dd_store_asked=-30 _dd_store_by= _dd_file=-1
         while kill -0 "$dd_session_pid" 2>/dev/null; do
           dd_memory_tick
           dd_memory_poll_interval
