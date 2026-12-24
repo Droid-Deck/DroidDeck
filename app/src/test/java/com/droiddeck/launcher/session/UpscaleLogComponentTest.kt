@@ -139,6 +139,7 @@ class UpscaleLogComponentTest {
         var replaceScanMidRead = false
         var logOpen = false
         var clearedCount = 0
+        var statusReads = 0
         val scans = ArrayList<String?>()
         val statuses = ArrayList<Pair<String, String?>>()
 
@@ -159,6 +160,7 @@ class UpscaleLogComponentTest {
                         text
                     }
                 } else {
+                    statusReads++
                     file.readText()
                 }
             },
@@ -168,30 +170,38 @@ class UpscaleLogComponentTest {
         statusFile.writeText(status)
         currentStatusStamp = FileStamp("status-1", statusFile.length(), 15_000_000_000L, isFile = true, isDirectory = false)
         state.poll(scanFile, statusFile, 25_000L, { clearedCount++ }, scans::add) { s, k -> statuses.add(s to k) }
+        assertEquals(1, statusReads)
         assertEquals(1, statuses.size)
         assertEquals(UpscaleLogComponent.statusKey(status), statuses[0].second)
 
         logOpen = true
         state.poll(scanFile, statusFile, 26_000L, { clearedCount++ }, scans::add) { s, k -> statuses.add(s to k) }
+        assertEquals(1, statusReads)
         assertEquals(2, statuses.size)
         assertEquals(UpscaleLogComponent.statusKey(status), statuses[1].second)
 
         state.poll(scanFile, statusFile, 27_000L, { clearedCount++ }, scans::add) { s, k -> statuses.add(s to k) }
+        assertEquals(1, statusReads)
         assertEquals(2, statuses.size)
 
         scanFile.writeText("app=111\nupscaler=1\n")
-        currentScanStamp = FileStamp("scan-2", scanFile.length(), 18_000_000_000L, isFile = true, isDirectory = false)
+        currentScanStamp = FileStamp("scan-2", scanFile.length(), 30_000_000_000L, isFile = true, isDirectory = false)
         failScanRead = true
-        state.poll(scanFile, statusFile, 28_000L, { clearedCount++ }, scans::add) { s, k -> statuses.add(s to k) }
+        state.poll(scanFile, statusFile, 35_000L, { clearedCount++ }, scans::add) { s, k -> statuses.add(s to k) }
         assertEquals(1, clearedCount)
         assertEquals(0, scans.size)
 
         failScanRead = false
         replaceScanMidRead = true
-        state.poll(scanFile, statusFile, 29_000L, { clearedCount++ }, scans::add) { s, k -> statuses.add(s to k) }
+        state.poll(scanFile, statusFile, 36_000L, { clearedCount++ }, scans::add) { s, k -> statuses.add(s to k) }
         assertEquals(0, scans.size)
 
-        state.poll(scanFile, statusFile, 30_000L, { clearedCount++ }, scans::add) { s, k -> statuses.add(s to k) }
+        state.poll(scanFile, statusFile, 37_000L, { clearedCount++ }, scans::add) { s, k -> statuses.add(s to k) }
         assertEquals(listOf("app=999\nupscaler=1\n"), scans)
+
+        currentStatusStamp = FileStamp("status-2", statusFile.length(), 20_000_000_000L, isFile = true, isDirectory = false)
+        state.poll(scanFile, statusFile, 38_000L, { clearedCount++ }, scans::add) { s, k -> statuses.add(s to k) }
+        assertEquals(2, statusReads)
+        assertEquals(3, statuses.size)
     }
 }

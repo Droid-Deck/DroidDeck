@@ -11,6 +11,7 @@ import java.io.FileWriter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
 /**
  * upscaler.log in the session folder, so Share logs carries it: the NPU check, each game start the in-game upscaler
@@ -38,7 +39,9 @@ class UpscaleLogComponent(private val logFile: File, private val since: Long = S
         private var lastObservedScanStamp: FileStamp? = null
         private var lastReadScanStamp: FileStamp? = null
         private var lastStatusStamp: FileStamp? = null
+        private var lastStatusText: String? = null
         private var lastKey: String? = null
+        private var lastStatusLogged = false
 
         fun poll(
             scanFile: File,
@@ -52,15 +55,17 @@ class UpscaleLogComponent(private val logFile: File, private val since: Long = S
             if (scanStamp != null && scanStamp.modifiedMs >= since && (scanStamp != lastReadScanStamp || !isOpen())) {
                 if (scanStamp != lastObservedScanStamp) {
                     lastObservedScanStamp = scanStamp
-                    lastScan = maxOf(lastScan, scanStamp.modifiedMs)
+                    lastScan = scanStamp.modifiedMs
                     lastStatusStamp = null
+                    lastStatusText = null
                     lastKey = null
+                    lastStatusLogged = false
                     onNewScanObserved()
                 }
                 val text = readFile(scanFile)
                 val after = stampOf(scanFile)?.takeIf { it.isFile }
                 if (text != null && after == scanStamp) {
-                    lastScan = maxOf(lastScan, scanStamp.modifiedMs)
+                    lastScan = scanStamp.modifiedMs
                     onScan(text)
                     if (isOpen()) lastReadScanStamp = scanStamp
                 }
@@ -68,25 +73,42 @@ class UpscaleLogComponent(private val logFile: File, private val since: Long = S
             val statusStamp = stampOf(statusFile)?.takeIf { it.isFile }
             val minMod = maxOf(since, lastScan)
             if (statusStamp == null || statusStamp.modifiedMs < minMod) {
-                if (statusStamp == null) lastStatusStamp = null
+                if (statusStamp == null) {
+                    lastStatusStamp = null
+                    lastStatusText = null
+                    lastStatusLogged = false
+                }
                 return
             }
             val stable = statusStamp.settled(nowMs)
-            if (isOpen() && stable && statusStamp == lastStatusStamp) return
+            if (stable && statusStamp == lastStatusStamp) {
+                if (isOpen() && lastStatusLogged) return
+                val cachedStatus = lastStatusText
+                if (cachedStatus != null) {
+                    onStatus(cachedStatus, if (!lastStatusLogged) lastKey else null)
+                    if (isOpen()) lastStatusLogged = true
+                    return
+                }
+            }
             val status = readFile(statusFile)
             if (status == null) {
                 lastStatusStamp = null
+                lastStatusText = null
                 return
             }
             val after = stampOf(statusFile)?.takeIf { it.isFile }
             val key = statusKey(status)
-            val changedKey = if (key != lastKey || !isOpen()) key else null
+            val changedKey = if (key != lastKey || !lastStatusLogged) key else null
             onStatus(status, changedKey)
-            if (isOpen()) {
-                lastKey = key
-                lastStatusStamp = if (stable && after == statusStamp) statusStamp else null
+            val opened = isOpen()
+            lastKey = key
+            lastStatusLogged = opened
+            if (stable && after == statusStamp) {
+                lastStatusStamp = statusStamp
+                lastStatusText = status
             } else {
                 lastStatusStamp = null
+                lastStatusText = null
             }
         }
     }
@@ -167,6 +189,7 @@ class UpscaleLogComponent(private val logFile: File, private val since: Long = S
             if (logFile.length() >= MAX_BYTES) return
             runCatching {
                 if (stamp) {
+                    timeFormat.timeZone = TimeZone.getDefault()
                     timeDate.time = System.currentTimeMillis()
                     w.write(timeFormat.format(timeDate))
                     w.write(' '.code)
