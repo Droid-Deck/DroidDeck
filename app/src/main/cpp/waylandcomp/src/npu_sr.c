@@ -189,6 +189,33 @@ static wl_fsr4_qnn *build(const char *dir, int w, int h) {
 
 /* g_mu held, but not while the NPU works: it may never answer. */
 static void run_graph(void) {
+    /* A process-wide DSP kill can begin after the compositor queued this run but before the worker starts it. Never
+     * start QNN on a graph whose session was killed, and never free QNN contexts during the kill control call. */
+    while (dsp_kill_pending()) {
+        struct timespec until;
+        clock_gettime(CLOCK_MONOTONIC, &until);
+        until.tv_nsec += 10 * 1000000L;
+        if (until.tv_nsec >= 1000000000L) { until.tv_nsec -= 1000000000L; until.tv_sec++; }
+        pthread_cond_timedwait(&g_cv, &g_mu, &until);
+    }
+    if (g_graph && g_graph_dsp_generation != dsp_generation()) {
+        wl_fsr4_qnn *stale = g_graph;
+        g_graph = NULL;
+        g_generation++;
+        g_building = 1;
+        pthread_mutex_unlock(&g_mu);
+        wl_fsr4_qnn_free(stale);
+        pthread_mutex_lock(&g_mu);
+        g_building = 0;
+        g_failed_w = g_failed_h = 0;
+        g_late_runs = g_runs_in_time = 0;
+        g_run_ok = g_run_late = g_run_recovery = 0;
+        g_run = RUN_NONE;
+        pthread_cond_broadcast(&g_cv);
+        pthread_cond_signal(&g_run_cv);
+        droiddeck_log("effects", "NPU upscaler: discarded the queued graph from an ended DSP session");
+        return;
+    }
     wl_fsr4_qnn *q = g_graph;
     const int w = g_w, h = g_h;
     const unsigned id = g_run_id, graph_generation = g_graph_dsp_generation;
