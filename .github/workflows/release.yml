@@ -93,6 +93,7 @@ jobs:
       environment: release
       variants: ${{ needs.find.outputs.variants }}
       run_id: ${{ needs.find.outputs.run_id }}
+      commit: ${{ needs.find.outputs.commit }}
       label: ${{ inputs.version }}
       artifact: droiddeck-release
     secrets: inherit

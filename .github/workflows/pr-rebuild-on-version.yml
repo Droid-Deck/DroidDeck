@@ -36,7 +36,7 @@ jobs:
           now=$(code < app/build.gradle)
           [[ "$now" =~ ^[0-9]+$ ]] || { echo "::error::No numeric versionCode on main"; exit 1; }
           # A PR build that started before the bump reached main may have pinned the old main.
-          bumped=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ -G'^[[:space:]]*versionCode[[:space:]]' -- app/build.gradle)
+          bumped=$(TZ=UTC git log -1 --first-parent --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ -G'^[[:space:]]*versionCode[[:space:]]' -- app/build.gradle)
           [[ "$bumped" == 2*Z ]] || { echo "::error::No commit that set versionCode"; exit 1; }
           note() {
             local number=$1
