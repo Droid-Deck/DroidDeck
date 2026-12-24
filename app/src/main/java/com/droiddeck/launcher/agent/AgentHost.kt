@@ -397,7 +397,7 @@ object AgentHost {
             runCatching { current.prepare(LinuxRuntime.rootDir(app)) }
             runCatching { AgentSetup.installHelpers(app) }
             val child = try {
-                guest(app, command, workdir).start()
+                guest(app, command, workdir, requirePatchedProot = true, stillRunning = { generation == gen && state == State.WORKING }).start()
             } catch (e: Exception) {
                 Log.w(TAG, "could not start ${current.name}", e)
                 main.post { if (generation == gen) finish(app, e.message ?: "could not start") }
@@ -405,6 +405,11 @@ object AgentHost {
             }
             val started = Turn(child, AgentProcesses.pidOf(child), protocol, child.outputStream).apply {
                 if (current === ClaudeCode) costs = AgentCostTracker()
+            }
+            if (generation != gen || state != State.WORKING) {
+                AgentProcesses.killTree(started.pid)
+                child.destroy()
+                return@Thread
             }
             OrphanReaper.keep(started.pid)
             main.post {
@@ -414,7 +419,13 @@ object AgentHost {
                     sessionKey = key
                 } else AgentProcesses.killTree(started.pid)
             }
-            runCatching { started.write(protocol.input(prompt, resumed, options, started = true)) }.onFailure { lost(app, started, current, it) }
+            if (generation == gen && state == State.WORKING) {
+                runCatching { started.write(protocol.input(prompt, resumed, options, started = true)) }
+                    .onFailure { lost(app, started, current, it) }
+            } else {
+                AgentProcesses.killTree(started.pid)
+                child.destroy()
+            }
             val raw = runCatching {
                 val log = File(app.filesDir, TURN_LOG).apply { parentFile?.mkdirs() }
                 log.renameTo(File(app.filesDir, "$TURN_LOG.1"))
@@ -553,9 +564,12 @@ object AgentHost {
      * proot over the installed rootfs, without a session. Loopback adb is connected first so
      * droiddeckctl reaches the app.
      */
-    fun guest(app: Context, command: List<String>, workdir: String = "/root", connectAdb: Boolean = true, fakeRoot: Boolean = false): ProcessBuilder {
-        if (!AddonPack.PROOT.await(app)) throw IOException(
-            "Couldn't install the patched PRoot runtime. Check your connection and try again. ${AddonPack.PROOT.failure.orEmpty()}")
+    fun guest(
+        app: Context, command: List<String>, workdir: String = "/root", connectAdb: Boolean = true,
+        fakeRoot: Boolean = false, requirePatchedProot: Boolean = false, stillRunning: () -> Boolean = { true },
+    ): ProcessBuilder {
+        if (requirePatchedProot && (!AddonPack.PROOT.await(app, stillRunning) || !LinuxRuntime.patchedProot(app))) throw IOException(
+            "Couldn't install the pinned PRoot runtime with DNS redirection. Check your connection and try again. ${AddonPack.PROOT.failure.orEmpty()}")
         val adb = AgentAdb.prepare(app)
         val root = LinuxRuntime.rootDir(app)
         runCatching { com.droiddeck.launcher.runtime.LinuxNetworkLinkComponent(app, root).publish() }
