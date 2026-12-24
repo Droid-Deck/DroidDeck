@@ -3310,6 +3310,9 @@ def system_graphics_launch(command, env):
     runtime = env.get("DROIDDECK_POWERVR_RUNTIME")
     if not runtime or not game_id(env) or len(command) < 3 or command[1] != "waitforexitandrun":
         return command, env
+    # DroidDeck Native starts an ARM64 engine: there is no Proton script to rewrite.
+    if Path(command[0]).name == "native-run":
+        return command, env
     directory = Path(runtime)
     if not directory.is_absolute():
         raise SystemGraphicsError("system Vulkan runtime path is not absolute")
