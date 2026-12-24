@@ -4078,6 +4078,17 @@ static void restore_session_and_children(int index) {
   spawn_children(index, 1);
 }
 
+static long make_again(const char *path) {
+  char folder[PATH_LEN];
+  snprintf(folder, sizeof(folder), "%s", path);
+  for (char *end = strchr(folder + 1, '/'); end; end = strchr(end + 1, '/')) {
+    *end = 0;
+    syscall(SYS_mkdirat, AT_FDCWD, folder, 0700);
+    *end = '/';
+  }
+  return syscall(SYS_openat, AT_FDCWD, path, O_RDWR | O_CREAT | O_EXCL, 0600);
+}
+
 static void restore_in_place(int index) {
   struct snap_proc *p = &procs[index];
   // while this process still has its own environment and libc: the shift is handed over after they are gone
@@ -4163,7 +4174,7 @@ static void restore_in_place(int index) {
       if (fd == -ENOENT && shared) {
         // A file shared with the app that a new session cleared (a virtual input device's ring): the
         // mapping comes back over a new one of its size, which the app finds again.
-        fd = syscall(SYS_openat, AT_FDCWD, v->path, O_RDWR | O_CREAT | O_EXCL, 0600);
+        fd = make_again(v->path);
         if (fd >= 0) {
           syscall(SYS_ftruncate, fd, (long)(v->offset + v->end - v->start));
           // what it held when saved; another process that maps it finds it in place
