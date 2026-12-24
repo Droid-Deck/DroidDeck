@@ -300,15 +300,14 @@ class CommitWaitsForClientWritesTest(unittest.TestCase):
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             self.assertEqual(run.stdout.strip(), 'PASS')
 
-    def test_unwaited_buffer_waits_past_100ms_before_scene_or_composed_reads(self):
+    def test_unwaited_buffer_never_blocks_or_reads_before_fence_signal(self):
         source = SOURCE.read_text()
         settle = function(source, 'settle_unwaited')
-        self.assertIn('poll(&p, 1, -1)', settle)
-        self.assertNotIn('deadline', settle)
-        self.assertIn('g_unwaited = NULL;', settle)
+        self.assertIn('poll(&p, 1, 0)', settle)
+        self.assertNotIn('poll(&p, 1, -1)', settle)
         scene = function(source, 'render_scene')
+        self.assertIn('if (!settle_unwaited()) return;', scene)
         self.assertIn('if (framegen && li >= 0) settle_unwaited();', scene)
-        self.assertIn('settle_unwaited();\\n            rendered = (fifo_result', scene)
 
         compiler = shutil.which(os.environ.get('CC', 'cc'))
         if not compiler:
@@ -318,30 +317,30 @@ class CommitWaitsForClientWritesTest(unittest.TestCase):
 #include <stdint.h>
 #include <stdio.h>
 #define POLLIN 1
-#define POLLERR 8
-#define POLLHUP 16
-#define POLLNVAL 32
 struct pollfd { int fd; short events, revents; };
 struct dmabuf_buffer { int fd[2]; int n_planes; };
 struct dd_frame_acquire { int fd; };
 struct surface { struct dmabuf_buffer *dmabuf_buf; struct dd_frame_acquire frame_acquire; };
 static struct surface *g_unwaited;
+static int ready[16];
 static int64_t elapsed_ms;
-static int now_ns(void) { return (int)(elapsed_ms * 1000000); }
+static int64_t now_ns(void) { return elapsed_ms * 1000000; }
 static int dd_frame_acquire_fd(const struct dd_frame_acquire *f) { return f->fd; }
 static int poll(struct pollfd *p, unsigned long n, int timeout) {
-    if (n != 1 || timeout != -1) return -1;
+    if (n != 1 || timeout != 0) return -1;
+    if (ready[p->fd]) { p->revents = POLLIN; return 1; }
     elapsed_ms += 101;
-    p->revents = POLLIN;
-    return 1;
+    p->revents = 0;
+    return 0;
 }
 SETTLE
 int main(void) {
     struct dmabuf_buffer db = {{10, 11}, 2};
     struct surface s = {&db, {12}};
     g_unwaited = &s;
-    settle_unwaited();
-    if (elapsed_ms < 202 || g_unwaited != NULL) return 1;
+    if (settle_unwaited() || g_unwaited != &s || elapsed_ms < 101) return 1;
+    ready[12] = ready[10] = ready[11] = 1;
+    if (!settle_unwaited() || g_unwaited != NULL) return 2;
     puts("PASS");
     return 0;
 }
