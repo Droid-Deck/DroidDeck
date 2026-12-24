@@ -497,6 +497,14 @@ static void stage_open(void) {
   if (!stage_buf && posix_memalign(&stage_buf, 4096, STAGE_BLOCK) != 0) stage_buf = NULL;
 }
 
+static void stage_release(void) {
+  if (stage_fd < 0) return;
+  if (ftruncate(stage_fd, 0) != 0) shim_log("the staged memory was not released: %s", strerror(errno));
+  close(stage_fd);
+  stage_fd = -1;
+  stage_end = 0;
+}
+
 // Returns where the bytes went plus one, 0 when they were not written.
 static uint64_t stage_write(const void *src, uint64_t len) {
   if (stage_fd < 0 || !stage_buf) return 0;
@@ -2333,6 +2341,7 @@ static void *control_thread(void *arg) {
       int r = restore(req == 3);
       released = 0;
       rebuild_failed = r != 0;
+      if (r == 0 && req == 3) stage_release();
       ddsnap_vk_control.generation++;
       __atomic_store_n(&ddsnap_vk_control.state, r == 0 ? 3 : -2, __ATOMIC_RELEASE);
       // After a failed rebuild the program's calls stay held: they would reach objects the driver does not have.
