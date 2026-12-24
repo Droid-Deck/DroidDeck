@@ -1769,6 +1769,14 @@ object ComponentsManager {
                             .put("trialExpectedSelectionAt", baseline?.optLong("at", -1L) ?: -1L)
                     }
                     queued.put(comp, carriedEntry)
+                    if (comp == "dxvk" && carriedEntry.optBoolean("auto") &&
+                        carriedEntry.optBoolean("trial") && carriedEntry.optString("file").startsWith("DD-dxvk-")) {
+                        state.sub("pendingGuardedTrials").sub(target.id).put(comp, JSONObject()
+                            .put("targetFile", carriedEntry.optString("file"))
+                            .put("expectedProtonVersion", target.version)
+                            .put("trialExpectedFile", carriedEntry.optString("trialExpectedFile"))
+                            .put("trialExpectedSelectionAt", carriedEntry.optLong("trialExpectedSelectionAt", -1L)))
+                    }
                     changed = true
                 }
             }
