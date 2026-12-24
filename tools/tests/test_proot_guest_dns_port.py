@@ -30,9 +30,9 @@ static void print_sockets(void) {
   guest_dns_remember(&sockets, inode, 40123);
   printf("%d%d%d%d", guest_dns_was_redirected(sockets, inode, 40123), guest_dns_was_redirected(sockets, other, 40123),
          guest_dns_was_redirected(sockets, inode, 40124), guest_dns_was_redirected(sockets, 0, 0));
-  guest_dns_remember(sockets, inode, 40124);
+  guest_dns_remember(&sockets, inode, 40124);
   printf("%d%d", guest_dns_was_redirected(sockets, inode, 40123), guest_dns_was_redirected(sockets, inode, 40124));
-  for (ino_t i = 1; i < GUEST_DNS_SOCKETS; i++) guest_dns_remember(sockets, inode + other + i, 40123);
+  for (ino_t i = 1; i < 2048; i++) guest_dns_remember(sockets, inode + other + i, 40123);
   printf("%d", guest_dns_was_redirected(sockets, inode, 40124));
   guest_dns_remember(sockets, other, 40123);
   printf("%d%d\n", guest_dns_was_redirected(sockets, inode, 40124), guest_dns_was_redirected(sockets, other, 40123));
