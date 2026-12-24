@@ -266,6 +266,23 @@ static void quarantine_pending_work(VkResult result, const char *where) {
          "restart DroidDeck", (int)result, where);
 }
 
+/* A split-frame NPU copy cannot wait forever before the NPU's own timeout can begin.
+ * If completion stays unknown, quarantine the submitted resources and stop presentation. */
+static VkResult timed_wait_bounded(VkFence fence, uint64_t timeout) {
+    if (g_dev_state != 1)
+        return g_dev_state == -2 ? VK_ERROR_DEVICE_LOST : VK_ERROR_UNKNOWN;
+    int64_t t0 = perf_now();
+    VkResult r = g_vk.WaitForFences(g_dev, 1, &fence, VK_TRUE, timeout);
+    perf_add(&g_perf.wait_ns, &g_perf.wait_max_ns, &g_perf.waits, perf_now() - t0);
+    if (r == VK_TIMEOUT) {
+        droiddeck_log("gpu", "split-frame GPU copy did not complete before the deadline");
+        quarantine_pending_work(r, "split-frame fence timeout");
+    } else if (r != VK_SUCCESS && r != VK_ERROR_DEVICE_LOST) {
+        quarantine_pending_work(r, "split-frame fence wait");
+    }
+    return r;
+}
+
 static VkResult timed_wait(VkFence fence, uint64_t timeout) {
     if (g_dev_state != 1)
         return g_dev_state == -2 ? VK_ERROR_DEVICE_LOST : VK_ERROR_UNKNOWN;
@@ -2595,7 +2612,7 @@ int vkp_submit_recorded(VkCommandBuffer cmd) {
     if (g_vk.EndCommandBuffer(cmd) != VK_SUCCESS || !g_split_fence) return -1;
     g_vk.ResetFences(g_dev, 1, &g_split_fence);
     VkResult r = g_vk.QueueSubmit(g_queue, 1, &si, g_split_fence);
-    if (r == VK_SUCCESS) r = timed_wait(g_split_fence, 1000000000ULL);
+    if (r == VK_SUCCESS) r = timed_wait_bounded(g_split_fence, 1000000000ULL);
     if (r != VK_SUCCESS) {
         if (r == VK_ERROR_DEVICE_LOST) device_lost("split frame");
         return -1;
