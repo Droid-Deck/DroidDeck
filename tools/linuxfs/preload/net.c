@@ -120,8 +120,9 @@ __attribute__((visibility("hidden"))) int dd_nl_connect(int fd, const struct soc
                                                         socklen_t len, int *rc);
 
 __attribute__((visibility("hidden"))) void dd_steamipc_listen(int fd, const char *dir);
-__attribute__((visibility("hidden"))) int dd_steamipc_announce(int fd, unsigned port, const char *dir);
-__attribute__((visibility("hidden"))) int dd_steamipc_connected(int fd, int announced, const struct sockaddr *to, int ret);
+__attribute__((visibility("hidden"))) int dd_steamipc_announce(int fd, unsigned port, const char *dir, int announced[2]);
+__attribute__((visibility("hidden"))) int dd_steamipc_connected(int fd, const int announced[2], int ret);
+__attribute__((visibility("hidden"))) int dd_steamipc_carried(int fd);
 __attribute__((visibility("hidden"))) void dd_steamipc_accepted(int fd);
 
 int bind(int fd, const struct sockaddr *addr, socklen_t len) {
@@ -247,14 +248,15 @@ int connect(int fd, const struct sockaddr *addr, socklen_t len) {
   bind_before_loopback_connect(fd, addr, len);
   unsigned peer = loopback_family(addr, len) ? addr_port(addr, len) : 0;
   if (peer) record_port(fd, peer);
-  int announced = peer && addr->sa_family == AF_INET ? dd_steamipc_announce(fd, peer, net_dir()) : -1;
+  int announced[2], carry = peer && addr->sa_family == AF_INET && dd_steamipc_announce(fd, peer, net_dir(), announced);
   int ret = real(fd, addr, len);
   if (ret == 0 || errno == EINPROGRESS) {
     int saved = errno;
     record_port(fd, peer);
     errno = saved;
   }
-  if (announced >= 0) ret = dd_steamipc_connected(fd, announced, addr, ret);
+  if (carry) ret = dd_steamipc_connected(fd, announced, ret);
+  else if (ret != 0 && errno == EINVAL && peer && dd_steamipc_carried(fd)) errno = EISCONN;
   return ret;
 }
 

@@ -1,6 +1,7 @@
 import os
 from pathlib import Path
 import shutil
+import signal
 import socket
 import subprocess
 import tempfile
@@ -18,7 +19,10 @@ PROGRAM = r"""
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/epoll.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 static const char *kind(int fd) {
@@ -48,35 +52,89 @@ static int whole(int fd, char *buffer, int size) {
   return 1;
 }
 
+static int options(int fd) {
+  int one = 1, room[4] = {0}, big[64];
+  socklen_t size = sizeof(room), info = sizeof(big);
+  if (setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one))) return 0;
+  if (getsockopt(fd, IPPROTO_TCP, TCP_NODELAY, room, &size) || !room[0] || size != sizeof(int)) return 0;
+  if (setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, 1) != -1 || errno != EINVAL) return 0;
+  return strcmp(kind(fd), "unix") || (getsockopt(fd, IPPROTO_TCP, TCP_INFO, big, &info) == -1 && errno == ENOPROTOOPT);
+}
+
+// Every other holder of the connection gives the same addresses: a copy, a forked child, another program.
+static int holders(int fd, const char *program) {
+  int copy = dup(fd), local = port(fd, 0), status;
+  char number[16], expected[16];
+  if (port(copy, 0) != local || port(copy, 1) != port(fd, 1)) return 0;
+  snprintf(number, sizeof(number), "%d", copy);
+  snprintf(expected, sizeof(expected), "%d", local);
+  pid_t child = fork();
+  if (child == 0) {
+    if (port(fd, 0) != local) _exit(1);
+    execl(program, program, "names", number, expected, (char *)NULL);
+    _exit(2);
+  }
+  close(copy);
+  return waitpid(child, &status, 0) == child && status == 0;
+}
+
 int main(int argc, char **argv) {
-  int number = atoi(argv[2]), one = 1, fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  if (argc < 3) return 2;
+  int number = atoi(argv[2]), one = 1;
+  if (!strcmp(argv[1], "names")) return port(number, 0) != atoi(argv[3]);
+  int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
   struct sockaddr_in address = {.sin_family = AF_INET, .sin_port = htons((unsigned short)number)};
   address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
   char text[6] = {0};
-  if (argc < 3) return 2;
   if (!strcmp(argv[1], "serve")) {
+    int hold = argc > 4 ? atoi(argv[4]) : 0;
     setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
-    if (bind(fd, (struct sockaddr *)&address, sizeof(address)) || listen(fd, 8)) return 3;
+    if (bind(fd, (struct sockaddr *)&address, sizeof(address)) || listen(fd, 64)) return 3;
+    if (hold < 0) close(fd);
     puts("ready");
     fflush(stdout);
-    for (int left = atoi(argv[3]); left > 0; left--) {
+    if (hold < 0) pause();
+    for (int left = atoi(argv[3]), i = 0; left > 0; left--, i++) {
+      if (hold) {
+        struct pollfd wait = {fd, POLLIN, 0};
+        poll(&wait, 1, -1);
+        usleep((useconds_t)(argc > 5 ? (i * 137) % hold : hold));
+      }
       int c = accept(fd, NULL, NULL);
       if (c < 0 || !whole(c, text, 5) || send(c, "world", 5, MSG_NOSIGNAL) != 5) return 4;
-      printf("%s %s %d %d %d\n", kind(c), text, port(c, 0), port(c, 1), setsockopt(c, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one)));
+      printf("%s %s %d %d %d\n", kind(c), text, port(c, 0), port(c, 1), options(c));
       fflush(stdout);
       close(c);
     }
     return 0;
   }
-  int nonblocking = !strcmp(argv[1], "poll");
+  int nonblocking = strcmp(argv[1], "call") != 0, set = -1;
   if (nonblocking) fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
-  if (connect(fd, (struct sockaddr *)&address, sizeof(address)) && errno != EINPROGRESS) return 5;
+  if (!strcmp(argv[1], "epoll")) {
+    set = epoll_create1(EPOLL_CLOEXEC);
+    epoll_ctl(set, EPOLL_CTL_ADD, fd, &(struct epoll_event){.events = EPOLLIN});
+  }
+  int copy = strcmp(argv[1], "copy") ? -1 : dup(fd);
+  struct timespec before, after;
+  clock_gettime(CLOCK_MONOTONIC, &before);
+  if (connect(fd, (struct sockaddr *)&address, sizeof(address)) && errno != EINPROGRESS) return errno == ECONNREFUSED ? 20 : 5;
+  clock_gettime(CLOCK_MONOTONIC, &after);
+  if ((after.tv_sec - before.tv_sec) * 1000 + (after.tv_nsec - before.tv_nsec) / 1000000 > 800) return 8;
   struct pollfd wait = {fd, POLLOUT, 0};
-  if (poll(&wait, 1, 5000) != 1 || send(fd, "hello", 5, MSG_NOSIGNAL) != 5 || !whole(fd, text, 5)) return 6;
+  int error = 0;
+  socklen_t size = sizeof(error);
+  if (poll(&wait, 1, 5000) != 1 || getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &size)) return 6;
+  if (error) return error == ECONNREFUSED ? 20 : 6;
+  if (connect(fd, (struct sockaddr *)&address, sizeof(address)) == 0 ? !nonblocking : errno != EISCONN) return 9;
+  if (send(copy < 0 ? fd : copy, "hello", 5, MSG_NOSIGNAL) != 5) return 6;
+  if (set >= 0 && epoll_wait(set, &(struct epoll_event){0}, 1, 5000) != 1) return 10;
+  if (!whole(copy < 0 ? fd : copy, text, 5)) return 6;
   int kept = !!(fcntl(fd, F_GETFL) & O_NONBLOCK) == nonblocking && (fcntl(fd, F_GETFD) & FD_CLOEXEC);
+  if (!options(fd)) return 11;
+  if (!strcmp(argv[1], "poll") && !holders(fd, argv[0])) return 12;
   printf("%s %s %d %d %d\n", kind(fd), text, port(fd, 1), port(fd, 0), kept);
-  int end = (int)recv(fd, text, 1, nonblocking && poll(&(struct pollfd){fd, POLLIN, 0}, 1, 5000) != 1 ? MSG_DONTWAIT : 0);
-  return end == 0 ? 0 : 7;
+  if (nonblocking && poll(&(struct pollfd){fd, POLLIN, 0}, 1, 5000) != 1) return 7;
+  return recv(fd, text, 1, 0) == 0 ? 0 : 7;
 }
 """
 
@@ -91,11 +149,16 @@ class SteamIpcPreloadTest(unittest.TestCase):
             probe.bind(("127.0.0.1", 0))
             cls.port = probe.getsockname()[1]
         (cls.dir / "program.c").write_text(PROGRAM)
-        cls.program = cls.dir / "program"
-        subprocess.run(["cc", "-O2", "-o", str(cls.program), str(cls.dir / "program.c")], check=True)
-        cls.preload = cls.dir / "libddsession.so"
-        subprocess.run(["cc", "-shared", "-fPIC", "-O2", "-pthread", f"-DSI_PORT={cls.port}", "-o", str(cls.preload),
+        cls.program, cls.preload = cls.build("native")
+
+    @classmethod
+    def build(cls, name, *flags):
+        program, preload = cls.dir / f"program-{name}", cls.dir / f"libddsession-{name}.so"
+        subprocess.run(["cc", "-O2", *flags, "-o", str(program), str(cls.dir / "program.c")], check=True,
+                       stderr=subprocess.DEVNULL)
+        subprocess.run(["cc", "-shared", "-fPIC", "-O2", "-pthread", *flags, f"-DSI_PORT={cls.port}", "-o", str(preload),
                         *map(str, sorted(PRELOAD.glob("*.c"))), "-ldl"], check=True, stderr=subprocess.DEVNULL)
+        return program, preload
 
     @classmethod
     def tearDownClass(cls):
@@ -104,26 +167,35 @@ class SteamIpcPreloadTest(unittest.TestCase):
     def environment(self, preload=True, **extra):
         env = dict(os.environ, DD_SYSV_DIR=str(self.dir / "sysv"), **extra)
         if preload:
-            env["LD_PRELOAD"] = str(self.preload)
+            env["LD_PRELOAD"] = str(self.preload if preload is True else preload)
         return env
 
-    def talk(self, clients, server=None):
-        serving = subprocess.Popen([str(self.program), "serve", str(self.port), str(len(clients))], text=True,
-                                   stdout=subprocess.PIPE, env=server or self.environment())
-        try:
-            self.assertEqual(serving.stdout.readline(), "ready\n")
-            pairs = []
-            for mode, env in clients:
-                client = subprocess.run([str(self.program), mode, str(self.port)], env=env, text=True,
-                                        capture_output=True, timeout=30)
-                self.assertEqual(client.returncode, 0, client.stderr)
-                pairs.append((client.stdout.split(), serving.stdout.readline().split()))
-            self.assertEqual(serving.wait(timeout=10), 0)
-            return pairs
-        finally:
+    def serve(self, count, *extra, env=None):
+        serving = subprocess.Popen([str(self.program), "serve", str(self.port), str(count), *map(str, extra)], text=True,
+                                   stdout=subprocess.PIPE, env=env or self.environment())
+
+        def stop():
             serving.kill()
             serving.wait()
             serving.stdout.close()
+        self.addCleanup(stop)
+        self.assertEqual(serving.stdout.readline(), "ready\n")
+        return serving
+
+    def client(self, mode, env=None, program=None):
+        return subprocess.Popen([str(program or self.program), mode, str(self.port)], env=env or self.environment(), text=True,
+                                stdout=subprocess.PIPE)
+
+    def finish(self, client, code=0):
+        out, _ = client.communicate(timeout=30)
+        self.assertEqual(client.returncode, code)
+        return out.split()
+
+    def talk(self, clients, server=None):
+        serving = self.serve(len(clients), env=server)
+        pairs = [(self.finish(self.client(mode, env)), serving.stdout.readline().split()) for mode, env in clients]
+        self.assertEqual(serving.wait(timeout=10), 0)
+        return pairs
 
     def check(self, pair, kind):
         client, server = pair
@@ -131,26 +203,94 @@ class SteamIpcPreloadTest(unittest.TestCase):
         self.assertEqual(server[:3], [kind, "hello", str(self.port)])
         self.assertGreater(int(client[3]), 0)
         self.assertEqual(client[3], server[3])
-        self.assertEqual((client[4], server[4]), ("1", "0"))
+        self.assertEqual((client[4], server[4]), ("1", "1"))
+
+    def check_all(self, clients, serving):
+        """Both ends of every connection agree on what carries it. Returns the kinds."""
+        ours = {out[3]: out for out in map(self.finish, clients)}
+        theirs = {line.split()[3]: line.split() for line in serving.stdout}
+        self.assertEqual(len(ours), len(clients))
+        self.assertEqual(ours.keys(), theirs.keys())
+        for name, pair in ours.items():
+            self.check((pair, theirs[name]), pair[0])
+        return [pair[0] for pair in ours.values()]
 
     def test_both_ends_use_a_unix_socket_and_keep_their_tcp_names(self):
-        for pair in self.talk([("call", self.environment())] * 3 + [("poll", self.environment())]):
+        for pair in self.talk([("call", None)] * 3 + [("poll", None)]):
             self.check(pair, "unix")
 
     def test_a_client_without_the_library_stays_on_tcp(self):
         plain = self.environment(preload=False)
-        first, second, third = self.talk([("call", plain), ("call", self.environment()), ("poll", plain)])
+        first, second, third = self.talk([("call", plain), ("call", None), ("poll", plain)])
         self.check(first, "tcp")
         self.check(second, "unix")
         self.check(third, "tcp")
 
     def test_a_server_without_the_library_stays_on_tcp(self):
-        self.check(self.talk([("call", self.environment())], server=self.environment(preload=False))[0], "tcp")
+        self.check(self.talk([("call", None)], server=self.environment(preload=False))[0], "tcp")
 
     def test_it_can_be_turned_off_on_either_side(self):
         off = self.environment(DD_STEAM_IPC_UNIX="0")
         self.check(self.talk([("call", off)])[0], "tcp")
-        self.check(self.talk([("call", self.environment())], server=off)[0], "tcp")
+        self.check(self.talk([("call", None)], server=off)[0], "tcp")
+
+    def test_a_socket_that_is_watched_or_copied_before_it_connects_stays_on_tcp(self):
+        for pair in self.talk([("epoll", None), ("copy", None)]):
+            self.check(pair, "tcp")
+
+    def test_a_server_that_is_slow_to_accept_gets_the_tcp_connection(self):
+        serving = self.serve(2, 1000000)
+        for mode in ("call", "poll"):
+            self.check((self.finish(self.client(mode)), serving.stdout.readline().split()), "tcp")
+
+    def test_a_refused_connection_stays_refused_while_the_announcements_are_still_taken(self):
+        self.serve(1, -1)
+        for mode in ("call", "poll"):
+            self.finish(self.client(mode), 20)
+
+    def test_a_restarted_server_is_found_again(self):
+        first = self.serve(9)
+        self.check((self.finish(self.client("call")), first.stdout.readline().split()), "unix")
+        first.send_signal(signal.SIGKILL)
+        first.wait()
+        self.assertTrue((self.dir / f"sysv/net/ipc{self.port}").exists())
+        self.finish(self.client("call"), 20)
+        self.check(self.talk([("call", None)])[0], "unix")
+
+    def test_silent_visitors_do_not_hold_up_a_game(self):
+        serving = self.serve(2)
+        visitors = []
+        for _ in range(5):
+            visitors.append(socket.socket(socket.AF_UNIX))
+            self.addCleanup(visitors[-1].close)
+            visitors[-1].connect(str(self.dir / f"sysv/net/ipc{self.port}"))
+        for _ in range(2):
+            self.check((self.finish(self.client("call")), serving.stdout.readline().split()), "unix")
+
+    def test_many_clients_at_once_each_get_their_own_connection(self):
+        serving = self.serve(40)
+        self.assertIn("unix", self.check_all([self.client("call") for _ in range(40)], serving))
+
+    def test_both_ends_agree_when_steam_answers_as_the_client_gives_up(self):
+        type(self).hasty = getattr(self, "hasty", None) or self.build("hasty", "-DSI_WAIT_MS=2")[1]
+        env = self.environment(self.hasty)
+        kinds = []
+        for _ in range(5):
+            serving = self.serve(40, 4000, "vary")
+            for _ in range(8):
+                kinds += [self.finish(client)[0] for client in [self.client("call", env) for _ in range(5)]]
+            self.assertEqual(sorted(line.split()[0] for line in serving.stdout), sorted(kinds[-40:]))
+        self.assertEqual(set(kinds), {"tcp", "unix"})
+
+    def test_a_32_bit_game_reaches_a_64_bit_steam(self):
+        try:
+            program, preload = self.build("32", "-m32")
+        except subprocess.CalledProcessError:
+            self.skipTest("no 32-bit C library")
+        serving = self.serve(2)
+        for mode in ("call", "poll"):
+            client = self.client(mode, self.environment(preload), program)
+            self.check((self.finish(client), serving.stdout.readline().split()), "unix")
 
 
 if __name__ == "__main__":
