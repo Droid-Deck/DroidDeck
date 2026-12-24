@@ -53,8 +53,8 @@ object UbisoftLaunch {
                     r.optJSONArray("chunks")
                 }?.also { c ->
                     runCatching {
-                        StoreGameSidecar.read(folder)?.takeIf { sameInstall(it, sidecar) }?.let { sc ->
-                            sc.copy(extra = sc.extra + (CHUNKS to c.toString()) + listOfNotNull(setup?.let { SETUP to it.toString() }, kept?.let { LANGUAGE to it })).write(folder)
+                        StoreGameSidecar.update(folder) { sc ->
+                            sc.copy(extra = sc.extra + (CHUNKS to c.toString()) + listOfNotNull(setup?.let { SETUP to it.toString() }, kept?.let { LANGUAGE to it })).takeIf { sameInstall(sc, sidecar) }
                         }
                         com.droiddeck.launcher.stores.StoreLaunch.installedGame(app, Store.UBISOFT, id)
                             ?.let { com.droiddeck.launcher.frontend.AutoComponents.refreshLater(app, it) }
