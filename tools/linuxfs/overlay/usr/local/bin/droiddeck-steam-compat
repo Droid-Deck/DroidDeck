@@ -634,6 +634,14 @@ DOWNLOAD_PAUSE_UNDO_JS = r"""
     if (window.__droiddeckDlPauseRecovery === handler) delete window.__droiddeckDlPauseRecovery;
     return state || "unavailable";
   }
+  if (markerReadFailed && handler && !handler.ours) {
+    // A failed read cannot distinguish an absent marker from a stale one; never let it authorize a later resume.
+    window.__droiddeckDlPauseMarkerUnsafe = true;
+    handler.stopped = true;
+    if (window.__droiddeckDlPause === handler) delete window.__droiddeckDlPause;
+    if (window.__droiddeckDlPauseRecovery === handler) delete window.__droiddeckDlPauseRecovery;
+    return "unavailable";
+  }
   if (deferOwned && flag) return "deferred";
   if (handler?.ours && flag) {
     handler.stopped = true;
