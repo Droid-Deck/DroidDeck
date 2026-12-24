@@ -379,6 +379,8 @@ static void vk_rebuild_asked(void) {
   }
 }
 
+static const char *unfinished_file;
+
 static void die(const char *fmt, ...) {
   char line[512];
   va_list ap;
@@ -391,6 +393,7 @@ static void die(const char *fmt, ...) {
   syscall(SYS_write, 2, "ddsnap: ", 8);
   syscall(SYS_write, 2, line, n);
   syscall(SYS_write, TRACE_FD, line, n);
+  if (unfinished_file) syscall(SYS_unlinkat, AT_FDCWD, unfinished_file, 0);
   if (vk_nasked && !dump_committed) vk_rebuild_asked();
   if (!dump_committed) release_seized();
   if (restore_failed_word) {
@@ -4104,6 +4107,86 @@ static void restore_session_and_children(int index) {
   spawn_children(index, 1);
 }
 
+static long make_again(const char *path, char *unfinished, size_t room) {
+  char folder[PATH_LEN];
+  snprintf(folder, sizeof(folder), "%s", path);
+  for (char *end = strchr(folder + 1, '/'); end; end = strchr(end + 1, '/')) {
+    *end = 0;
+    syscall(SYS_mkdirat, AT_FDCWD, folder, 0700);
+    *end = '/';
+  }
+  int folder_len = (int)(strrchr(path, '/') - path);
+  long fd = -EEXIST;
+  for (int i = 0; fd == -EEXIST && i < 1000; i++) {
+    snprintf(unfinished, room, "%.*s/.ddsnap.%d.%d", folder_len, path, (int)getpid(), i);
+    fd = syscall(SYS_openat, AT_FDCWD, unfinished, O_RDWR | O_CREAT | O_EXCL, 0600);
+  }
+  if (fd >= 0) unfinished_file = unfinished;
+  return fd;
+}
+
+static void fill_file(int fd, const char *buf, size_t len, uint64_t off, const char *path) {
+  while (len > 0) {
+    long n = syscall(SYS_pwrite64, fd, buf, len, (long)off);
+    if (n == -EINTR) continue;
+    if (n <= 0) die("write %s: %ld", path, n);
+    buf += n;
+    off += (uint64_t)n;
+    len -= (size_t)n;
+  }
+}
+
+static void fill_saved(int fd, int data, const char *path, const char *unfinished) {
+  uint64_t size = 0;
+  for (int i = 0; i < nvmas; i++) {
+    const struct snap_vma *v = &vmas[i];
+    if (v->kind == VMA_FILE_SHARED && !strcmp(v->path, path) && v->offset + v->end - v->start > size)
+      size = v->offset + v->end - v->start;
+  }
+  long sized = syscall(SYS_ftruncate, fd, (long)size);
+  if (sized != 0) die("size %s: %ld", path, sized);
+  char *buf = malloc(1 << 20);
+  if (!buf) die("out of memory");
+  for (int i = 0; i < nvmas; i++) {
+    const struct snap_vma *v = &vmas[i];
+    if (v->kind != VMA_FILE_SHARED || strcmp(v->path, path)) continue;
+    for (uint64_t r = v->run_first; r < v->run_first + v->run_count; r++)
+      for (uint64_t done = 0; done < runs[r].len;) {
+        size_t step = runs[r].len - done > (1u << 20) ? (1u << 20) : runs[r].len - done;
+        read_all(data, buf, step, (off_t)((runs[r].data_off & ~RUN_SWAPPED) + done));
+        fill_file(fd, buf, step, v->offset + runs[r].addr - v->start + done, unfinished);
+        done += step;
+      }
+  }
+  free(buf);
+}
+
+static long rename_alone(const char *unfinished, const char *path) {
+  char folder[PATH_LEN];
+  int folder_len = (int)(strrchr(path, '/') - path);
+  snprintf(folder, sizeof(folder), "%.*s", folder_len ? folder_len : 1, path);
+  long dir = syscall(SYS_openat, AT_FDCWD, folder, O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
+  if (dir < 0) return dir;
+  long placed;
+  while ((placed = syscall(SYS_flock, dir, LOCK_EX)) == -EINTR) continue;
+  struct stat there;
+  if (placed == 0) placed = syscall(SYS_newfstatat, AT_FDCWD, path, &there, AT_SYMLINK_NOFOLLOW);
+  if (placed == 0) placed = -EEXIST;
+  if (placed == -ENOENT) placed = syscall(SYS_renameat, AT_FDCWD, unfinished, AT_FDCWD, path);
+  syscall(SYS_close, dir);
+  return placed;
+}
+
+static long put_in_place(int fd, const char *unfinished, const char *path) {
+  long placed = syscall(SYS_renameat2, AT_FDCWD, unfinished, AT_FDCWD, path, RENAME_NOREPLACE);
+  if (placed == -ENOSYS || placed == -EINVAL) placed = rename_alone(unfinished, path);
+  unfinished_file = NULL;
+  if (placed == 0) return fd;
+  syscall(SYS_unlinkat, AT_FDCWD, unfinished, 0);
+  syscall(SYS_close, fd);
+  return placed == -EEXIST ? syscall(SYS_openat, AT_FDCWD, path, O_RDWR, 0) : placed;
+}
+
 static void restore_in_place(int index) {
   struct snap_proc *p = &procs[index];
   // while this process still has its own environment and libc: the shift is handed over after they are gone
@@ -4189,22 +4272,13 @@ static void restore_in_place(int index) {
       if (fd == -ENOENT && shared) {
         // A file shared with the app that a new session cleared (a virtual input device's ring): the
         // mapping comes back over a new one of its size, which the app finds again.
-        fd = syscall(SYS_openat, AT_FDCWD, v->path, O_RDWR | O_CREAT | O_EXCL, 0600);
+        char unfinished[PATH_LEN + 32];
+        fd = make_again(v->path, unfinished, sizeof(unfinished));
         if (fd >= 0) {
-          syscall(SYS_ftruncate, fd, (long)(v->offset + v->end - v->start));
           // what it held when saved; another process that maps it finds it in place
-          char *buf = malloc(1 << 20);
-          for (uint64_t r = v->run_first; buf && r < v->run_first + v->run_count; r++)
-            for (uint64_t done = 0; done < runs[r].len;) {
-              size_t step = runs[r].len - done > (1u << 20) ? (1u << 20) : runs[r].len - done;
-              read_all(data, buf, step, (off_t)((runs[r].data_off & ~RUN_SWAPPED) + done));
-              syscall(SYS_pwrite64, fd, buf, step, (long)(v->offset + runs[r].addr - v->start + done));
-              done += step;
-            }
-          free(buf);
-          say("%s was gone; made again as it was", v->path);
-        } else if (fd == -EEXIST) {
-          fd = syscall(SYS_openat, AT_FDCWD, v->path, O_RDWR, 0);
+          fill_saved((int)fd, data, v->path, unfinished);
+          fd = put_in_place((int)fd, unfinished, v->path);
+          if (fd >= 0) say("%s was gone; made again as it was", v->path);
         }
       }
       if (fd < 0) die("open %s: %ld", v->path, fd);
