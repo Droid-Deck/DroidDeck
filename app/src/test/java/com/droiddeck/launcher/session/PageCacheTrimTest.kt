@@ -240,6 +240,99 @@ class PageCacheTrimTest {
       assertEquals(listOf("/kept"), lists.takeLate().single().files.names())
     }
 
+    private class Bench(var now: Long = 0, var rested: Long = 0)
+
+    @Test fun aPacedWalkWorksATenthOfTheTime() {
+      val bench = Bench()
+      val rests = ArrayList<Long>()
+      val pace = PageCacheTrim.Paced({ true }, { bench.now }) { rests += it; bench.now += it }
+      repeat(10_000) {
+        bench.now += 300_000
+        assertTrue(pace.asBoolean)
+      }
+      assertEquals(3_000_000_000.0 / bench.now, 0.1, 0.001)
+      assertTrue(rests.all { it < 10 * 2_300_000L })
+    }
+
+    @Test fun aSlowEntryRestsForALimitedTime() {
+      val bench = Bench()
+      val pace = PageCacheTrim.Paced({ true }, { bench.now }) { bench.rested += it }
+      bench.now += 60_000_000_000
+      assertTrue(pace.asBoolean)
+      assertEquals(PageCacheTrim.MAX_REST_NS, bench.rested)
+    }
+
+    @Test fun aPacedWalkStopsBeforeOrDuringARest() {
+      val bench = Bench()
+      var running = false
+      val pace = PageCacheTrim.Paced({ running }, { bench.now }) { bench.rested += it; running = false }
+      bench.now += PageCacheTrim.WORK_NS
+      assertFalse(pace.asBoolean)
+      assertEquals(0L, bench.rested)
+      running = true
+      assertFalse(pace.asBoolean)
+      assertTrue(bench.rested > 0)
+    }
+
+    @Test fun onlyACardWithAListIsPaced() {
+      val first = session()
+      assertFalse(first.canPace(card, 0))
+      first.publish(Scan(card, 0, emptyList())) { true }
+      assertFalse(first.canPace(card, 1))
+      first.publish(Scan(card, 1, paths("/game"))) { true }
+      assertTrue(first.canPace(card, 2 * PageCacheTrim.RESCAN_MS))
+      first.publish(Scan(local, 1, paths("/private"))) { true }
+      assertFalse(first.canPace(local, 2 * PageCacheTrim.RESCAN_MS))
+
+      val next = session()
+      assertFalse(next.needsScan(card, 2))
+      assertTrue(next.canPace(card, 2 * PageCacheTrim.RESCAN_MS))
+      assertFalse(session().canPace(card, 2 * PageCacheTrim.RESCAN_MS))
+    }
+
+    @Test fun aPacedListStaysWithItsSession() {
+      val first = session()
+      first.publish(Scan(card, 0, paths("/old"))) { true }
+      val at = 5 * PageCacheTrim.RESCAN_MS
+      first.publish(Scan(card, at, paths("/old", "/new"), paced = true)) { true }
+      assertFalse(first.needsScan(card, at + 1))
+      assertEquals(listOf("/new"), first.takeLate().single().files.names())
+      assertTrue(session().needsScan(card, at + 1))
+      assertFalse(session().canPace(card, at + 1))
+    }
+
+    @Test(timeout = 20_000) fun aTrimDuringAPacedWalkIsServedAndRefreshesTheGuestList() {
+      val lists = session()
+      val refresh = java.util.concurrent.LinkedBlockingQueue<Unit>(1)
+      val clock = java.util.concurrent.atomic.AtomicLong()
+      val walks = ArrayList<Pair<File, Boolean>>()
+      val resting = java.util.concurrent.CountDownLatch(1)
+      PageCacheTrim.CardWatch().use { watch ->
+        val lister = PageCacheTrim.Lister(local, lists, watch, refresh, { true }, clock::get) { root, active, _, paced ->
+          walks += root to paced
+          if (paced) {
+            clock.addAndGet(PageCacheTrim.RESCAN_MS)
+            Thread.sleep(3)
+            resting.countDown()
+            while (walks.size < 5) assertTrue(active.asBoolean)
+            refresh.offer(Unit)
+            Thread.sleep(3)
+          }
+          Scan(root, clock.get(), paths("$root/${walks.size}"), paced = paced)
+        }
+        assertTrue(lister.list(local) && lister.list(card))
+        clock.addAndGet(PageCacheTrim.RESCAN_MS)
+        lister.list(local)
+        val relisting = Thread { lister.list(card) }.apply { isDaemon = true; start() }
+        resting.await()
+        assertEquals(listOf("$card/2"), lists.forTrim(card, clock.get())?.files?.names())
+        refresh.offer(Unit)
+        relisting.join()
+      }
+      assertTrue("publishing must not rest", refresh.poll() != null)
+      assertEquals(listOf(local to false, card to false, local to false, card to true, local to false), walks)
+    }
+
     @Test fun bigFilesSkipLinksButEnterALinkedRoot() {
         fun big(dir: Path, name: String): Path = Files.createFile(dir.resolve(name)).also {
             java.io.RandomAccessFile(it.toFile(), "rw").use { it.setLength(PageCacheTrim.MIN_FILE_BYTES + 1) }
