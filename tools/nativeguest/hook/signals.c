@@ -142,12 +142,17 @@ static void call_app_sigsys(int sig, siginfo_t *info, void *ctx) {
     }
 #endif
     uint64_t sigsys = 1ULL << (SIGSYS - 1);
-    int nodefer = (g_app_sigsys.sa_flags & SA_NODEFER) != 0 && !sigismember(&g_app_sigsys.sa_mask, SIGSYS);
+    struct sigaction app = g_app_sigsys;
+    if (app.sa_flags & SA_RESETHAND) {
+        g_app_sigsys.sa_handler = SIG_DFL;
+        g_app_sigsys_set = 0;
+    }
+    int nodefer = (app.sa_flags & SA_NODEFER) != 0 && !sigismember(&app.sa_mask, SIGSYS);
     int kept_errno = errno;
     if (nodefer) call_orig_syscall(SYS_rt_sigprocmask, SIG_UNBLOCK, (unsigned long)&sigsys, 0, sizeof(sigsys), 0, 0);
     errno = kept_errno;
-    if (g_app_sigsys.sa_flags & SA_SIGINFO) g_app_sigsys.sa_sigaction(sig, info, ctx);
-    else g_app_sigsys.sa_handler(sig);
+    if (app.sa_flags & SA_SIGINFO) app.sa_sigaction(sig, info, ctx);
+    else app.sa_handler(sig);
     kept_errno = errno;
     if (nodefer) call_orig_syscall(SYS_rt_sigprocmask, SIG_BLOCK, (unsigned long)&sigsys, 0, sizeof(sigsys), 0, 0);
     errno = kept_errno;
@@ -386,6 +391,10 @@ static void ddnatv_own_handler(struct sigaction *act) {
     }
 }
 
+static int ddnatv_can_handle(int sig) {
+    return sig > 0 && sig < _NSIG && sig != SIGKILL && sig != SIGSTOP && (sig < __SIGRTMIN || sig >= SIGRTMIN);
+}
+
 static int ddnatv_action(int (*real_sig)(int, const struct sigaction *, struct sigaction *), int sig,
                          const struct sigaction *act, struct sigaction *oldact) {
     struct sigaction set;
@@ -393,7 +402,7 @@ static int ddnatv_action(int (*real_sig)(int, const struct sigaction *, struct s
         set = *act;
         ddnatv_own_handler(&set);
         if (set.sa_handler != SIG_DFL && set.sa_handler != SIG_IGN && !(set.sa_flags & SA_RESTART) &&
-            ddnatv_memory_owner() == (pid_t)syscall(SYS_getpid))
+            ddnatv_can_handle(sig) && ddnatv_memory_owner() == (pid_t)syscall(SYS_getpid))
             set.sa_sigaction = ddnatv_via_for(set.sa_sigaction);
     }
     int r = real_sig(sig, act ? &set : NULL, oldact);
@@ -552,6 +561,13 @@ int siginterrupt(int signum, int interrupt) {
     } else {
         sigdelset(&g_siginterrupted, signum);
         act.sa_flags |= SA_RESTART;
+    }
+    if (signum == SIGSYS) {
+        int (*real_sig)(int, const struct sigaction *, struct sigaction *) = get_real_sigaction();
+        struct sigaction k;
+        if (!real_sig || real_sig(SIGSYS, NULL, &k) != 0) return -1;
+        k.sa_flags = (k.sa_flags & ~SA_RESTART) | (act.sa_flags & SA_RESTART);
+        if (real_sig(SIGSYS, &k, NULL) != 0) return -1;
     }
     return sigaction(signum, &act, NULL);
 }
