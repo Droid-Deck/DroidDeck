@@ -10,12 +10,11 @@ import com.droiddeck.launcher.wayland.WaylandCompositor
  */
 internal object NpuScalingFilter {
     private val NPU_FILES = setOf(UpscaleComponent.Group.NPU)
-    private var configuredActivation: String? = null
-    private var preparationGeneration = 0
+    private val folder = NpuFilterFolder(WaylandCompositor::nativeSetNpuUpscalerDir)
 
     /** Hands the compositor its scaling filter, and the NPU's files with the NPU filter. */
     fun setUpscaler(context: Context, mode: Int) {
-        if (mode == SessionPrefs.UPSCALER_NPU) prepare(context.applicationContext)
+        if (mode == SessionPrefs.UPSCALER_NPU) prepare(context.applicationContext) else folder.withdraw()
         WaylandCompositor.nativeSetUpscaler(mode)
     }
 
@@ -26,38 +25,48 @@ internal object NpuScalingFilter {
         }
     }
 
-    @Synchronized
     private fun prepare(context: Context) {
-        val npu = UpscaleComponent.npu()
-        if (npu == null) {
-            preparationGeneration++
-            configuredActivation = null
-            WaylandCompositor.nativeSetNpuUpscalerDir(null)
-            return
-        }
+        val npu = UpscaleComponent.npu() ?: return folder.withdraw()
         val dir = UpscaleNpuCache.fsr4Dir(context)
-        val activation = "${npu.arch}:${npu.systemLibs}:${dir.absolutePath}"
-        val sameActivation = configuredActivation == activation
-        val generation = ++preparationGeneration
-        if (!sameActivation) {
-            configuredActivation = null
-            WaylandCompositor.nativeSetNpuUpscalerDir(null)
-        }
+        val checked = folder.request(dir.absolutePath, npu)
         if (npu.systemLibs) {
             dir.mkdirs()
-            configuredActivation = activation
-            WaylandCompositor.nativeSetNpuUpscalerDir(dir.absolutePath)
-        } else UpscaleComponent.ensure(context, NPU_FILES) { ok ->
-            synchronized(this) {
-                if (generation != preparationGeneration) return@synchronized
-                if (ok) {
-                    configuredActivation = activation
-                    WaylandCompositor.nativeSetNpuUpscalerDir(dir.absolutePath)
-                } else {
-                    configuredActivation = null
-                    WaylandCompositor.nativeSetNpuUpscalerDir(null)
-                }
-            }
-        }
+            checked(true)
+        } else UpscaleComponent.ensure(context, NPU_FILES, checked)
+    }
+}
+
+/**
+ * The folder with the NPU's files, which the compositor may only [set] while they are right for the filter as it is
+ * chosen now. Only the latest request decides; the same one made again (any change to the effects) keeps the folder
+ * in place while it is checked.
+ */
+internal class NpuFilterFolder(private val set: (String?) -> Unit) {
+    private var latest = 0
+    private var given: Pair<String, UpscaleComponent.Npu>? = null
+
+    /** The answer to give once the files are checked. */
+    @Synchronized fun request(path: String, npu: UpscaleComponent.Npu): (Boolean) -> Unit {
+        val wanted = path to npu
+        if (given != wanted) clear()
+        val request = ++latest
+        return { ok -> answer(request, wanted, ok) }
+    }
+
+    @Synchronized fun withdraw() {
+        latest++
+        clear()
+    }
+
+    @Synchronized private fun answer(request: Int, wanted: Pair<String, UpscaleComponent.Npu>, ok: Boolean) {
+        if (request != latest) return
+        if (!ok) return clear()
+        given = wanted
+        set(wanted.first)
+    }
+
+    private fun clear() {
+        if (given != null) set(null)
+        given = null
     }
 }

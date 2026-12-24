@@ -541,6 +541,7 @@ static int none_unlimited(void) { return lsfg_npu_local_unlimited() == 0; }
 
 static int waits_for_vtcm(void) { return count(&vtcm_waits); }
 static int left_the_wait(void) { return count(&vtcm_left); }
+enum { STAYS, LEAVES_FIRST, LEAVES_AS_IT_CLOSES };
 /* An engine is only opened once the one before it, with the other VTCM limit, has closed; and not at all for a client
    that has left by then */
 static void other_limit(int before, int after, int leaves) {
@@ -561,9 +562,9 @@ static void other_limit(int before, int after, int leaves) {
     assert(!answer(b, &r, 50) && count(&open_calls) == opened);
     if (leaves) {
         close(b);
-        assert(wait_for(left_the_wait, 2000));
+        if (leaves == LEAVES_FIRST) assert(wait_for(left_the_wait, 2000));
         close_proceed();
-        assert(wait_for(settled, 2000) && wait_for(none_unlimited, 2000) && count(&open_calls) == opened);
+        assert(wait_for(left_the_wait, 2000) && wait_for(settled, 2000) && wait_for(none_unlimited, 2000) && count(&open_calls) == opened);
     } else {
         close_proceed();
         assert(answer(b, &r, 3000) && r.type == LSFG_NPU_READY && count(&open_calls) > opened);
@@ -605,15 +606,17 @@ int main(int argc, char **argv) {
     pthread_mutex_lock(&mu); unsigned_rc = pipeline_rc = 0; pthread_mutex_unlock(&mu);
 
     /* an ordinary client: the engine opened at HELLO, closed when the client leaves */
+    assert(wait_for(none_unlimited, 2000));
     int a = connect_hello();
     assert(a >= 0 && run(a, 0, 1000) == LSFG_NPU_DONE && run(a, 1, 1000) == LSFG_NPU_DONE);
     assert(lsfg_npu_local_unlimited() == 1);
     close(a);
     assert(wait_for(settled, 2000) && count(&kills_asked) == 0);
     assert(wait_for(none_unlimited, 2000));
-    other_limit(0, LSFG_NPU_ENGINE_VTCM_NEED, 0);
-    other_limit(LSFG_NPU_ENGINE_VTCM_NEED, 0, 0);
-    other_limit(0, LSFG_NPU_ENGINE_VTCM_NEED, 1);
+    other_limit(0, LSFG_NPU_ENGINE_VTCM_NEED, STAYS);
+    other_limit(LSFG_NPU_ENGINE_VTCM_NEED, 0, STAYS);
+    other_limit(0, LSFG_NPU_ENGINE_VTCM_NEED, LEAVES_FIRST);
+    for (int i = 0; i < 5; i++) other_limit(0, LSFG_NPU_ENGINE_VTCM_NEED, LEAVES_AS_IT_CLOSES);
     /* a HELLO that fails before the engine's open leaves no open under way behind it */
     a = connect_slot();
     assert(a >= 0);

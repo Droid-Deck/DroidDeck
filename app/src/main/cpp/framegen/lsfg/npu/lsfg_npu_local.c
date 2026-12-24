@@ -297,13 +297,13 @@ static int vtcm_held[2];
 static int vtcm_take(server *s) {
     const int kind = s->vtcm_bytes != 0;
     for (int waited = 0;; waited += 10) {
+        char b;
+        if (waited && s->sock >= 0 && recv(s->sock, &b, 1, MSG_PEEK | MSG_DONTWAIT) == 0) { say(s, "the client left while the engine before its own was closing"); return 0; }
         pthread_mutex_lock(&vtcm_mu);
         const int ok = !vtcm_held[!kind];
         if (ok) { vtcm_held[kind]++; s->holds_vtcm = 1; }
         pthread_mutex_unlock(&vtcm_mu);
         if (ok) return 1;
-        char b;
-        if (s->sock >= 0 && recv(s->sock, &b, 1, MSG_PEEK | MSG_DONTWAIT) == 0) { say(s, "the client left while the engine before its own was closing"); return 0; }
         if (waited >= LSFG_NPU_LOCAL_STUCK_MS + LSFG_NPU_LOCAL_REOPEN_WAIT_MS) { say(s, "the engine before this one is still closing: not opened"); return 0; }
         if (!waited) say(s, "waiting for the engine before this one to close");
         sleep_us(10000);

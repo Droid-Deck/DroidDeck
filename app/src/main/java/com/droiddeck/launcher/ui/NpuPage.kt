@@ -351,7 +351,8 @@ private fun FilesRows(engine: GameUpscaler.Engine, npu: NpuState) {
     val npuHere = npu == NpuState.READY
     val groups = remember(engine, npuHere) { UpscaleComponent.groups(engine, npuHere) }
     val files by UpscaleComponent.state.collectAsState()
-    val ready by produceState(false, files, groups) {
+    val filterFiles by UpscaleComponent.filterState.collectAsState()
+    val ready by produceState(false, files, groups, filterFiles::class) {
         value = withContext(Dispatchers.IO) { runCatching { UpscaleComponent.ready(appContext, groups) }.getOrDefault(false) }
     }
     val fetch = {
