@@ -605,6 +605,93 @@ DOWNLOAD_PAUSE_UNDO_JS = r"""
   return "resumed";
 })()
 """
+# The home screen's slow picture zoom, drawn by the compositor and stopped while its picture is faded out.
+MOTION_JS = r"""
+(() => {
+  if (window.__droiddeckMotion) return "present";
+  const popups = window.g_PopupManager;
+  if (!popups?.GetPopups || !popups.AddPopupCreatedCallback) return "unavailable";
+  const LONG = 10000, STEPS = 100;
+  const EASINGS = { linear: [0, 0, 1, 1], ease: [.25, .1, .25, 1], "ease-in": [.42, 0, 1, 1], "ease-out": [0, 0, .58, 1], "ease-in-out": [.42, 0, .58, 1] };
+  const easing = text => {
+    const m = /^cubic-bezier\(([^)]+)\)$/.exec(text), c = EASINGS[text] || (m && m[1].split(",").map(Number));
+    if (!c || c.length !== 4 || c.some(isNaN)) return null;
+    const at = (a, b, t) => 3 * (1 - t) * (1 - t) * t * a + 3 * (1 - t) * t * t * b + t * t * t;
+    return x => {
+      let low = 0, high = 1;
+      for (let i = 0; i < 40; i++) {
+        const t = (low + high) / 2;
+        if (at(c[0], c[2], t) < x) low = t; else high = t;
+      }
+      return at(c[1], c[3], low);
+    };
+  };
+  const total = a => {
+    const t = a.effect?.getComputedTiming?.().activeDuration;
+    return Number.isFinite(t) ? t : 0;
+  };
+  // Zoom whose origin moves: Chromium runs it on the main thread. The same path as plain transforms runs on the compositor.
+  const zoom = (w, el, a) => {
+    const k = a.effect.getKeyframes();
+    if (k.length !== 2 || k[0].computedOffset !== 0 || k[1].computedOffset !== 1) return false;
+    if (k.some(f => Object.keys(f).some(p => !["offset", "computedOffset", "easing", "composite", "transform", "transformOrigin"].includes(p)))) return false;
+    const width = el.offsetWidth, height = el.offsetHeight, ease = easing(k[0].easing);
+    const scale = k.map(f => Number(/^scale\(([\d.]+)\)$/.exec(f.transform)?.[1]));
+    const origin = text => {
+      const v = (text || "").split(" ").slice(0, 2).map((x, i) => x.endsWith("%") ? parseFloat(x) : x.endsWith("px") ? parseFloat(x) * 100 / [width, height][i] : NaN);
+      return v.length === 2 && v.every(Number.isFinite) ? v : null;
+    };
+    const from = origin(k[0].transformOrigin), to = origin(k[1].transformOrigin);
+    if (!width || !height || !ease || !from || !to || scale.some(s => !(s > 0))) return false;
+    a.effect.setKeyframes([]);
+    const base = origin(w.getComputedStyle(el).transformOrigin);
+    if (!base) {
+      a.effect.setKeyframes(k);
+      return false;
+    }
+    a.effect.setKeyframes(Array.from({ length: STEPS + 1 }, (_, i) => {
+      const p = ease(i / STEPS), s = scale[0] + (scale[1] - scale[0]) * p;
+      const [x, y] = [0, 1].map(n => (from[n] + (to[n] - from[n]) * p - base[n]) * (1 - s));
+      return { offset: i / STEPS, easing: "linear", transform: `translate(${x.toFixed(6)}%, ${y.toFixed(6)}%) scale(${s.toFixed(8)})` };
+    }));
+    return true;
+  };
+  const patch = w => {
+    const d = w?.document;
+    if (!d || d.__droiddeckMotion) return;
+    d.__droiddeckMotion = true;
+    const zooms = new WeakMap();
+    d.addEventListener("animationstart", e => {
+      if (e.pseudoElement) return;
+      const a = e.target.getAnimations().find(x => x.animationName === e.animationName);
+      if (a && total(a) >= LONG && zoom(w, e.target, a)) zooms.set(e.target, a);
+    }, true);
+    // A picture that faded out stays in the page and its zoom goes on unseen.
+    d.addEventListener("animationend", e => {
+      const picture = e.target, frame = picture.parentElement, a = frame && zooms.get(frame);
+      if (!a || a.playState !== "running" || w.getComputedStyle(picture).opacity !== "0") return;
+      if ([...frame.children].some(x => x !== picture && x.getClientRects().length)) return;
+      const since = performance.now();
+      a.pause();
+      const seen = new w.MutationObserver(() => {
+        seen.disconnect();
+        if (a.playState !== "paused") return;
+        const at = a.currentTime + performance.now() - since;
+        if (at >= a.effect.getComputedTiming().endTime) a.finish();
+        else {
+          a.currentTime = at;
+          a.play();
+        }
+      });
+      seen.observe(frame, { attributes: true, subtree: true });
+    }, true);
+  };
+  for (const popup of popups.GetPopups()) patch(popup.window);
+  popups.AddPopupCreatedCallback(popup => patch(popup.window));
+  window.__droiddeckMotion = true;
+  return "installed";
+})()
+"""
 # Big Picture, Quick Access and the other UI windows are popups of the shared context, opened as about:blank.
 STEAM_UI_PAGES = ("https://steamloopback.host/", "about:blank?")
 
@@ -1423,6 +1510,8 @@ class Helper:
         self.ui_lite = os.environ.get("DD_STEAM_UI_LITE", "auto")
         self.lite_pages = {}
         self.lite_retry = 0
+        self.motion_installed = False
+        self.motion_retry = 0
         self.download_pause = os.environ.get("DD_STEAM_DOWNLOAD_PAUSE", "auto")
         self.software_ui = None
         self.compositing_probe = None
@@ -1654,6 +1743,16 @@ class Helper:
             page.ws.close()
         self.lite_pages = {}
 
+    def sync_motion(self):
+        if self.motion_installed or time.monotonic() < self.motion_retry:
+            return
+        self.motion_retry = time.monotonic() + 2
+        try:
+            self.motion_installed = self.page.evaluate(MOTION_JS) != "unavailable"
+        except RuntimeError as e:
+            self.motion_installed = True
+            say("home screen motion: %s" % e)
+
     def sync_ui_lite(self):
         if time.monotonic() < self.lite_retry:
             return
@@ -1826,6 +1925,8 @@ class Helper:
                 self.note_browser()
                 self.controls_state = None
                 self.controls_installed = False
+                self.motion_installed = False
+                self.motion_retry = 0
                 self.sync_controls()
                 return True
             page.call("Runtime.addBinding", {"name": BINDING})
@@ -1855,6 +1956,8 @@ class Helper:
         self.hdr_state = None
         self.hdr_installed = False
         self.hdr_retry = 0
+        self.motion_installed = False
+        self.motion_retry = 0
         self.sync_controls()
         return True
 
@@ -2139,6 +2242,7 @@ class Helper:
         while True:
             self.sync_controls()
             self.sync_windows()
+            self.sync_motion()
             self.sync_ui_lite()
             self.sync_download_pause()
             self.sync_cloud()
@@ -2166,6 +2270,7 @@ class Helper:
             self.sync_frame_limit()
             self.sync_hdr()
             self.sync_windows()
+            self.sync_motion()
             self.sync_ui_lite()
             self.sync_download_pause()
             self.sync_cloud()
