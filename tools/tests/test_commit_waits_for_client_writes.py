@@ -310,7 +310,7 @@ class CommitWaitsForClientWritesTest(unittest.TestCase):
         text = '\n'.join(body)
         self.assertIn('if (hdr_route == 1 || hdr_route == 2) settle_unwaited();', text)
         self.assertIn('settle_unwaited();\n        render_stream();', text)
-        self.assertIn('if ((r == 0 || copy_chosen) && !fg_pass) g_zero_copy_shown = ls;\n        else settle_unwaited();', text)
+        self.assertIn('if (r == 0 && !copy_chosen && (!fg_pass || generated < 0)) g_zero_copy_shown = ls;\n        else settle_unwaited();', text)
 
 if __name__ == '__main__':
     unittest.main()
