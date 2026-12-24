@@ -389,11 +389,11 @@ static pthread_mutex_t g_dns_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 static void dns_fork_hold(void) { pthread_mutex_lock(&g_dns_mutex); }
 static void dns_unlock(void) { pthread_mutex_unlock(&g_dns_mutex); }
-static void dns_register_fork(void) { pthread_atfork(dns_fork_hold, dns_unlock, dns_unlock); }
+__attribute__((constructor(101))) static void dns_register_fork(void) {
+    pthread_atfork(dns_fork_hold, dns_unlock, dns_unlock);
+}
 
 static void dns_lock(void) {
-    static pthread_once_t once = PTHREAD_ONCE_INIT;
-    pthread_once(&once, dns_register_fork);
     pthread_mutex_lock(&g_dns_mutex);
 }
 
