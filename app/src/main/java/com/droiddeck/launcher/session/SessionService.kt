@@ -2454,7 +2454,7 @@ class SessionService : Service() {
                 return@postDelayed
             }
 
-            if (snapshotSaving) {
+            if (snapshotSaving || snapshotSaved) {
                 returnAfterGame(gameId, gen, token, syncDeadline)
                 return@postDelayed
             }
