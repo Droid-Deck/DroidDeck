@@ -1952,7 +1952,7 @@
     <string name="second_key_clear">Pulisci</string>
     <string name="game_sync_err_runtime">Installa prima il runtime</string>
     <string name="game_sync_err_steam_library">La libreria di Steam non è disponibile</string>
-    <string name="game_sync_err_previous_sd">La libreria SD precedente non è disponibile</string>
+    <string name="game_sync_skipped">Saltati, archiviazione non trovata: %1$s. I loro file di gioco vengono conservati.</string>
     <string name="game_sync_err_game_storage">L\'archivio dei giochi non è disponibile</string>
     <string name="game_sync_err_manifests">I manifest di Steam non sono disponibili</string>
     <string name="content_system_many">Molti sistemi</string>

@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import signal
 import subprocess
@@ -108,6 +109,22 @@ class HostedHelperTest(unittest.TestCase):
         self.assertTrue(self.ask(kind='ping')['ok'])
         self.assertIsNone(self.agent.poll())
 
+    @unittest.skipUnless(sys.maxsize > 2**32 and os.confstr('CS_GNU_LIBC_VERSION'), 'requires 64-bit glibc')
+    def test_the_threads_share_one_heap(self):
+        self.start()
+        self.ask(kind='host', program='droiddeck-pace-cores', argv=[])
+        wait_for(self, lambda: self.ticks() > 3, 'the helper did not run')
+        self.assertTrue(self.ask(kind='ping')['ok'])
+        heaps = []  # a thread's heap starts at a multiple of 64 MB, which it reserves
+        previous = None
+        for line in Path('/proc/%d/maps' % self.agent.pid).read_text().splitlines():
+            span, mode = line.split()[:2]
+            start, end = (int(value, 16) for value in span.split('-'))
+            if previous and previous[2] == 'rw-p' and mode == '---p' and previous[1] == start and end - previous[0] == 64 << 20:
+                heaps.append(span)
+            previous = start, end, mode
+        self.assertEqual(heaps, [])
+
     def test_a_helper_that_exits_leaves_the_agent_running(self):
         self.start(login1=EXITING)
         self.ask(kind='host', program='droiddeck-login1', argv=[])
@@ -211,10 +228,11 @@ class SessionHostTest(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
-        program = self.root / 'pace-cores'
-        program.write_text('#!/bin/sh\nprintf own; printf " [%s]" "$@"; echo\n')
-        program.chmod(0o755)
-        functions = functions.replace('/usr/local/bin/droiddeck-pace-cores', str(program))
+        for name in ('droiddeck-pace-cores', 'droiddeck-text-input'):
+            program = self.root / name
+            program.write_text('#!/bin/sh\nprintf %s; printf " [%%s]" "$@"; echo\n' % name)
+            program.chmod(0o755)
+        functions = functions.replace('"/usr/local/bin/$1"', shlex.quote(str(self.root)) + '/"$1"')
         prelude = ('nap() { sleep 0.01; }\n'
                    'dd_spawn() { echo "spawn $*"; sleep 30 & dd_spawned=$!; [ -n "${broken:-}" ] || : > "$DD_LAUNCH_DIR/steam-sleep-ready"; }\n')
         done = subprocess.run(['bash', '-uc', prelude + functions + script + '\nkill $(jobs -p) 2>/dev/null\n'],
@@ -252,13 +270,31 @@ class SessionHostTest(unittest.TestCase):
                                          'spawn droiddeck-login1 --with-netmanager', 'ready'])
                 self.assertEqual(self.requests(), [])
 
-    def test_core_pacing_runs_on_its_own_only_when_the_agent_did_not_take_it(self):
-        pace = 'start_pace_cores /hud "b c"; p=$!\n'
-        own = ['own [/hud] [b c]']
-        self.assertEqual(self.run_shell(pace + 'wait $p'), own)
-        self.assertEqual(self.run_shell('sleep 30 & agent_pid=$!\n' + pace + 'wait $p'), own)
-        self.assertEqual(self.requests(), [])
-        self.assertEqual(self.run_shell('sleep 30 & agent_pid=$!\n' + pace + 'rm "$DD_LAUNCH_DIR"/agent/req/*.json\nwait $p'), [])
+    def test_a_helper_runs_on_its_own_only_when_the_agent_did_not_take_it(self):
+        for name in ('droiddeck-pace-cores', 'droiddeck-text-input'):
+            with self.subTest(name):
+                start = 'start_helper %s /first "b c"; p=$!\n' % name
+                own = [name + ' [/first] [b c]']
+                self.assertEqual(self.run_shell(start + 'wait $p'), own)
+                self.assertEqual(self.run_shell('sleep 30 & agent_pid=$!\n' + start + 'wait $p'), own)
+                self.assertEqual(self.requests(), [])
+                self.assertEqual(self.run_shell('sleep 30 & agent_pid=$!\n' + start + 'rm "$DD_LAUNCH_DIR"/agent/req/*.json\nwait $p'), [])
+
+    def test_two_helpers_the_agent_does_not_take_both_start(self):
+        lines = self.run_shell('sleep 30 & agent_pid=$!\nstart_helper droiddeck-text-input /sock; a=$!\n'
+                               'start_helper droiddeck-pace-cores /hud; b=$!\nwait $a $b')
+        self.assertEqual(sorted(lines), ['droiddeck-pace-cores [/hud]', 'droiddeck-text-input [/sock]'])
+
+    def test_the_session_ends_text_input_only_while_it_is_its_own_job(self):
+        session = (BIN / 'droiddeck-session').read_text()
+        first = session.index('    if [ -n "${ime_text_pid:-}" ]')
+        stop = session[first:session.index('    ime_text_pid=\n', first)]
+        other = subprocess.Popen(['sleep', '30'])
+        self.addCleanup(other.wait)
+        self.addCleanup(other.kill)
+        state = 'kill -0 $p 2>/dev/null && echo runs || echo ended'
+        self.assertEqual(self.run_shell('p=%d; ime_text_pid=$p\n%s\n%s' % (other.pid, stop, state)), ['runs'])
+        self.assertEqual(self.run_shell('sleep 30 & sleep 30 & p=$!; ime_text_pid=$p\n%s\n%s' % (stop, state)), ['ended'])
 
     def test_a_login1_that_failed_is_reported(self):
         took = 'sleep 30 & agent_pid=$!\nstart_login1\nrm "$DD_LAUNCH_DIR"/agent/req/*.json\nlogin1_ready || echo failed'

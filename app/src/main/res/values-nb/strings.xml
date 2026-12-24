@@ -1941,7 +1941,7 @@
     <string name="second_key_clear">Tøm</string>
     <string name="game_sync_err_runtime">Installer kjøretiden først</string>
     <string name="game_sync_err_steam_library">Steam-biblioteket er ikke tilgjengelig</string>
-    <string name="game_sync_err_previous_sd">Det forrige SD-biblioteket er ikke tilgjengelig</string>
+    <string name="game_sync_skipped">Hoppet over, fant ikke lagringen: %1$s. Spillfilene beholdes.</string>
     <string name="game_sync_err_game_storage">Spillagringen er ikke tilgjengelig</string>
     <string name="game_sync_err_manifests">Steam-manifestene er ikke tilgjengelige</string>
     <string name="content_system_many">Mange systemer</string>
