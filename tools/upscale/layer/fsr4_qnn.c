@@ -475,6 +475,20 @@ static void request_unsigned_pd(qnn_rt *rt) {
     if (rc != 0) F4_LOGW("remote_handle_control unsigned PD returned %d (continuing)", rc);
 }
 
+int wl_fsr4_qnn_kill_stuck_dsp_session(void) {
+    void *lib = dlopen_cdsprpc();
+    if (!lib) return -1;
+    pfn_remote_handle_control ctl = (pfn_remote_handle_control)dlsym(lib, "remote_handle_control");
+    if (!ctl) { dlclose(lib); return -1; }
+    /* FastRPC's public SESSION_PROCESS_KILL request: every handle for this process on the CDSP becomes stale. */
+    struct { int domain; } request = {3};
+    const int rc = ctl(6u, &request, (uint32_t)sizeof request);
+    dlclose(lib);
+    if (rc != 0) F4_LOGW("FastRPC DSP session recovery returned %d", rc);
+    return rc == 0 ? 1 : -1;
+}
+
+
 static int extract_ahb_dmabuf(qnn_ahb *b, uint64_t min_bytes) {
     pfn_ahb_get_native_handle get_nh = (pfn_ahb_get_native_handle)dlsym(RTLD_DEFAULT, "AHardwareBuffer_getNativeHandle");
     if (!get_nh) {
@@ -2391,6 +2405,7 @@ int wl_fsr4_qnn_copy_zc(wl_fsr4_qnn *q, uint64_t dst_off, uint64_t src_off, uint
 }
 
 int wl_fsr4_qnn_set_power_mode(const char *power_mode) { (void)power_mode; return 0; }
+int wl_fsr4_qnn_kill_stuck_dsp_session(void) { return -1; }
 void wl_fsr4_pin_worker_non_prime(const char *worker_name) { (void)worker_name; }
 const char *wl_fsr4_qnn_get_power_mode(void) { return "n/a"; }
 
