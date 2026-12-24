@@ -366,5 +366,6 @@ files a later walk finds are advised as soon as it ends. Android's storage servi
 card walk's work, at normal priority and on the cores of the thread that walks: about 0.85 of a core
 for 48 s on the Thor. When the card is listed again, that thread is therefore bound to cores that
 neither "Game cores" nor a game's own `DROIDDECK_GAME_CORES` gives to a game, or to such little
-cores if games may use every core. With the list ready a trim takes 0.1 to 0.4 s. Trimming makes the
-critical event rarer; it cannot stop every one in a 1 GB/s read.
+cores if games may use every core. Only the saved settings count: `DROIDDECK_GAME_CORES` in a game's
+Steam launch options reaches the game, but not the app. With the list ready a trim takes 0.1 to
+0.4 s. Trimming makes the critical event rarer; it cannot stop every one in a 1 GB/s read.
