@@ -2170,6 +2170,32 @@ class GameEnvironmentTest(unittest.TestCase):
                                                   '"registry" { "HKEY_LOCAL_MACHINE\\\\Software\\\\Game" { "string" { "Path" "x" } } } "run process" {'))
             self.assertFalse(done([str(script)], env))
 
+    def test_installers_steam_still_runs_are_named(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "evaluatorscript_1.vdf"
+            script.write_text(self.SCRIPT.replace(
+                '"Setup" { "process 1" "%INSTALLDIR%\\\\setup.exe"',
+                '"Setup" { "MinimumHasRunValue" "2" "process 1" "%INSTALLDIR%\\\\redist\\\\setup.exe" "command 1" "/quiet"'))
+            prefix = Path(tmp) / "compat/pfx"
+            prefix.mkdir(parents=True)
+            env = {"STEAM_COMPAT_DATA_PATH": str(prefix.parent)}
+            proton = Path(tmp) / "tool/proton"
+            template = proton.parent / "files/share/default_pfx/system.reg"
+            template.parent.mkdir(parents=True)
+
+            def pending(scripts, env):
+                return MODULE["pending_installers"](scripts, env, str(proton))
+
+            self.assertEqual(pending([str(script)], env), ["x64 14.28.29334.0 (x64.cmd)", "Setup (setup.exe /quiet)"])
+            template.write_text(self.REDIST + self.SETUP)
+            self.assertEqual(pending([str(script)], env), ["Setup (setup.exe /quiet)"])
+            (prefix / "system.reg").write_text(self.SETUP)
+            self.assertEqual(pending([str(script)], env), ["x64 14.28.29334.0 (x64.cmd)", "Setup (setup.exe /quiet)"])
+            (prefix / "system.reg").write_text(self.REDIST + self.SETUP.replace("dword:00000001", "dword:00000002"))
+            self.assertEqual(pending([str(script)], env), [])
+            script.write_text('"a" { "b" }')
+            self.assertEqual(pending([str(script), str(script) + ".gone"], env), [])
+
     def test_install_scripts_need_their_dword_guards_satisfied(self):
         with tempfile.TemporaryDirectory() as tmp:
             script = Path(tmp) / "evaluatorscript_1.vdf"
