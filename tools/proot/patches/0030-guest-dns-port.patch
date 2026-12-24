@@ -146,7 +146,9 @@ index ec74950..31c11f6 100644
 +	in_port_t target;
 +	word_t moved;
 +
-+	if (address == 0 || size > sizeof(copy)) {
++	if (address == 0)
++		return 0;
++	if (size > sizeof(copy)) {
 +		guest_dns_forget(&redirected_sockets, inode);
 +		return 0;
 +	}
@@ -174,7 +176,8 @@ index ec74950..31c11f6 100644
 +	if (moved == 0 || write_data(tracee, moved, &copy, size) < 0)
 +		return 0;
 +
-+	guest_dns_remember(&redirected_sockets, inode, target);
++	if (!guest_dns_remember(&redirected_sockets, inode, target))
++		return 0;
 +	return moved;
 +}
 +
