@@ -67,7 +67,7 @@ class GameFileSyncTest {
         assertEquals(folder.path, GameFileSync.folder(context))
         assertFalse(library.exists())
         library.writeText("")
-        assertThrows(IllegalStateException::class.java) { GameFileSync.syncConfigured(context) }
+        GameFileSync.syncConfigured(context)
         assertTrue(library.delete())
         GameFileSync.disable(context)
     }
@@ -286,7 +286,7 @@ class GameFileSyncTest {
         assertFalse(GameFileSync.libraryReadable(File(base, "file").apply { writeText("") }))
     }
 
-    @Test fun previousAutomaticLibraryNotCreatedYetKeepsSyncingButRemovedDriveStops() {
+    private fun installedRuntime(): android.app.Application {
         val context = RuntimeEnvironment.getApplication()
         val root = LinuxRuntime.rootDir(context)
         listOf("usr/bin/gamescope", LinuxRuntime.SESSION_SCRIPT.removePrefix("/")).forEach { path ->
@@ -294,15 +294,96 @@ class GameFileSyncTest {
         }
         AddonPack.PROOT.file(context, AddonPack.COMPLETE).apply { parentFile!!.mkdirs(); writeText("") }
         SessionPrefs.setAddedGamesDirs(context, emptyList())
-        SessionPrefs.setGameStorage(context, "", "")
-        File(root, "root/.local/share/Steam/steamapps").mkdirs()
-        val folder = File(context.filesDir, "exports-auto").apply { mkdirs() }
-        val prefs = context.getSharedPreferences("game_files", android.content.Context.MODE_PRIVATE)
-        val volume = File(context.filesDir, "auto-card").apply { mkdirs() }
-        prefs.edit().putString("storageSetting", "").putString("storagePath", File(volume, "steam").path).apply()
+        File(SessionPrefs.activeSteamRoot(context), "steamapps").mkdirs()
+        return context
+    }
+
+    private fun install(library: File, appId: Int, name: String) = File(library, "steamapps/appmanifest_$appId.acf").apply {
+        parentFile!!.mkdirs()
+        writeText("\"AppState\"\n{\n\"name\" \"$name\"\n\"StateFlags\" \"4\"\n}")
+    }
+
+    @Test fun cardOutForAMomentKeepsItsFilesWhileTheRestKeepsSyncing() {
+        val context = installedRuntime()
+        val internal = SessionPrefs.activeSteamRoot(context)
+        val card = File(context.filesDir, "momentary-card/steam")
+        val onCard = install(card, 620, "Portal 2")
+        install(internal, 8400, "Geometry Wars")
+        SessionPrefs.setGameStorage(context, card.path, "Card")
+        val folder = File(context.filesDir, "exports-momentary").apply { mkdirs() }
+        assertTrue(GameFileSync.enable(context, folder).isEmpty())
+        val exported = File(folder, "Portal 2.steam")
+        assertEquals("620", exported.readText())
+
+        val out = File(context.filesDir, "momentary-card-out")
+        assertTrue(card.parentFile!!.renameTo(out))
+        install(internal, 400, "Portal")
+        for (setting in listOf("", card.path)) {
+            SessionPrefs.setGameStorage(context, setting, "Card")
+            GameFileSync.syncConfigured(context)
+            assertEquals("620", exported.readText())
+            assertEquals("400", File(folder, "Portal.steam").readText())
+            assertEquals(listOf("Portal 2"), GameFileSync.skipped(context))
+        }
+
+        assertTrue(out.renameTo(card.parentFile!!))
+        GameFileSync.syncConfigured(context)
+        assertEquals("620", exported.readText())
+        assertTrue(GameFileSync.skipped(context).isEmpty())
+        assertTrue(onCard.delete())
+        GameFileSync.syncConfigured(context)
+        assertFalse(exported.exists())
+        GameFileSync.disable(context)
+    }
+
+    @Test fun swappedCardSyncsItsGamesAndKeepsTheOldCardsFiles() {
+        val context = installedRuntime()
+        val old = File(context.filesDir, "first-card/steam")
+        install(old, 620, "Portal 2")
+        SessionPrefs.setGameStorage(context, old.path, "Card")
+        val folder = File(context.filesDir, "exports-swapped").apply { mkdirs() }
         GameFileSync.enable(context, folder)
-        prefs.edit().putString("storageSetting", "").putString("storagePath", File(context.filesDir, "removed-card/steam").path).apply()
-        assertThrows(IllegalStateException::class.java) { GameFileSync.syncConfigured(context) }
+
+        assertTrue(old.parentFile!!.deleteRecursively())
+        val new = File(context.filesDir, "second-card/steam")
+        install(new, 400, "Portal")
+        SessionPrefs.setGameStorage(context, new.path, "Card")
+        GameFileSync.syncConfigured(context)
+        assertEquals("620", File(folder, "Portal 2.steam").readText())
+        assertEquals("400", File(folder, "Portal.steam").readText())
+        assertEquals(listOf("Portal 2"), GameFileSync.skipped(context))
+        GameFileSync.disable(context)
+    }
+
+    @Test fun inventoryWithoutLibrariesKeepsFilesOfTheMissingCard() {
+        val context = installedRuntime()
+        val card = File(context.filesDir, "upgraded-card/steam")
+        install(card, 620, "Portal 2")
+        SessionPrefs.setGameStorage(context, card.path, "Card")
+        val folder = File(context.filesDir, "exports-upgraded").apply { mkdirs() }
+        GameFileSync.enable(context, folder)
+        val inventory = File(folder, ".droiddeck-sync.json")
+        inventory.writeText(org.json.JSONObject(inventory.readText()).apply { remove("libraries") }.toString())
+
+        assertTrue(card.parentFile!!.deleteRecursively())
+        SessionPrefs.setGameStorage(context, "", "")
+        repeat(2) {
+            GameFileSync.syncConfigured(context)
+            assertEquals("620", File(folder, "Portal 2.steam").readText())
+            assertEquals(listOf("Portal 2"), GameFileSync.skipped(context))
+        }
+        GameFileSync.disable(context)
+    }
+
+    @Test fun missingCardWithoutGamesNeverBlocks() {
+        val context = installedRuntime()
+        SessionPrefs.setGameStorage(context, "", "")
+        context.getSharedPreferences("game_files", android.content.Context.MODE_PRIVATE).edit()
+            .putString("storageSetting", "").putString("storagePath", File(context.filesDir, "removed-card/steam").path).apply()
+        install(SessionPrefs.activeSteamRoot(context), 8400, "Geometry Wars")
+        val folder = File(context.filesDir, "exports-empty-card").apply { mkdirs() }
+        assertTrue(GameFileSync.enable(context, folder).isEmpty())
+        assertEquals("8400", File(folder, "Geometry Wars.steam").readText())
         GameFileSync.disable(context)
     }
 }

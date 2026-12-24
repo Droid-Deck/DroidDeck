@@ -1941,7 +1941,7 @@
     <string name="second_key_clear">Изчисти</string>
     <string name="game_sync_err_runtime">Инсталирай средата първо</string>
     <string name="game_sync_err_steam_library">Библиотеката на Steam не е достъпна</string>
-    <string name="game_sync_err_previous_sd">Предишната SD библиотека не е достъпна</string>
+    <string name="game_sync_skipped">Пропуснати, хранилището не е намерено: %1$s. Файловете на тези игри са запазени.</string>
     <string name="game_sync_err_game_storage">Хранилището за игри не е достъпно</string>
     <string name="game_sync_err_manifests">Манифестите на Steam не са достъпни</string>
     <string name="content_system_many">Много системи</string>

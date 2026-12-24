@@ -1923,7 +1923,7 @@
     <string name="second_key_clear">Bersihkan</string>
     <string name="game_sync_err_runtime">Instal runtime terlebih dahulu</string>
     <string name="game_sync_err_steam_library">Pustaka Steam tidak tersedia</string>
-    <string name="game_sync_err_previous_sd">Pustaka SD sebelumnya tidak tersedia</string>
+    <string name="game_sync_skipped">Dilewati, penyimpanan tidak ditemukan: %1$s. File game-nya tetap disimpan.</string>
     <string name="game_sync_err_game_storage">Penyimpanan gim tidak tersedia</string>
     <string name="game_sync_err_manifests">Manifes Steam tidak tersedia</string>
     <string name="content_system_many">Banyak sistem</string>

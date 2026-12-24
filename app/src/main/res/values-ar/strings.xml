@@ -2021,7 +2021,7 @@
     <string name="second_key_clear">مسح</string>
     <string name="game_sync_err_runtime">ثبِّت بيئة التشغيل أولاً</string>
     <string name="game_sync_err_steam_library">مكتبة Steam غير متاحة</string>
-    <string name="game_sync_err_previous_sd">مكتبة SD السابقة غير متاحة</string>
+    <string name="game_sync_skipped">تم التخطي، وحدة التخزين غير موجودة: %1$s. تم الاحتفاظ بملفات ألعابها.</string>
     <string name="game_sync_err_game_storage">مساحة تخزين الألعاب غير متاحة</string>
     <string name="game_sync_err_manifests">ملفات البيان في Steam غير متاحة</string>
     <string name="content_system_many">أنظمة متعددة</string>

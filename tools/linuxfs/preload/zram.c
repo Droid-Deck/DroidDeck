@@ -43,6 +43,9 @@
 #define ZR_INLINE_KB (32UL << 10)
 #define ZR_INLINE_CHUNKS 512UL
 #define ZR_FAILED (~0UL)
+#ifndef ZR_MEMINFO
+#define ZR_MEMINFO "/proc/meminfo"
+#endif
 #define ZR_CANCELLED (-2L)
 #define ZR_FUTEX_WAIT 0
 #define ZR_PTRACE_DETACH 17
@@ -326,6 +329,21 @@ static int zr_eligible(const char *line, int compress, unsigned long *start, uns
   return *p == 0 || zr_prefix(p, "[heap]") || zr_prefix(p, "[anon:");
 }
 
+static long zr_field(const char *text, const char *key);
+
+// "0 <kB>" keeps that much memory free. Without room, each page read back makes Android reclaim another one,
+// and its low memory killer ends programs over that, this session's included.
+static int zr_may_read(void) {
+  unsigned long keep = zr_request_arg, want;
+  char text[160];
+  if (keep == 0) return 1;
+  if (zr_mode(&want) != 0) return 0;
+  long n = zr_read_text(ZR_MEMINFO, text, sizeof(text) - 1);
+  if (n < 1) return 1;
+  text[n] = 0;
+  return zr_field(text, "MemFree:") >= (long)keep;
+}
+
 static void zr_read_back(int pagemap, unsigned long start, unsigned long end) {
   pid_t self = (pid_t)zr_sys(SYS_getpid);
   struct iovec local = {zr_sink, 0};
@@ -340,6 +358,10 @@ static void zr_read_back(int pagemap, unsigned long start, unsigned long end) {
       if (!(zr_entries[i] & ZR_SWAPPED)) continue;
       zr_iov[n].iov_base = (void *)(addr + i * zr_page);
       zr_iov[n++].iov_len = 1;
+    }
+    if (n > 0 && !zr_may_read()) {
+      zr_visits = 0;
+      return;
     }
     for (unsigned long done = 0; done < n;) {
       local.iov_len = n - done;
