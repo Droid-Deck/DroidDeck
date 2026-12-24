@@ -125,6 +125,32 @@ class ForcedPackageTest {
         assertTrue(carried.getValue("dxvk").optBoolean("auto"))
     }
 
+    @Test fun protonHandoffPersistsNightlyTrialRecoveryBeforeTheBaseCanApplyIt() {
+        proton("old-proton")
+        proton("new-proton")
+        val target = "DD-dxvk-3.2.1+11-nightly.wcp"
+        writeState("old-proton", target, "experimental-11")
+        val stateFile = File(context.filesDir, "components/state.json")
+        val state = JSONObject(stateFile.readText())
+        state.getJSONObject("active").getJSONObject("old-proton").getJSONObject("dxvk")
+            .put("auto", true).put("trialGeneration", 42L)
+        stateFile.writeText(state.toString())
+        writeComponentPackage(target)
+
+        ComponentsManager.carryOver(context, "old-proton", "new-proton")
+
+        val after = JSONObject(stateFile.readText())
+        val queued = after.getJSONObject("queued").getJSONObject("new-proton").getJSONObject("dxvk")
+        val marker = after.getJSONObject("pendingGuardedTrials").getJSONObject("new-proton").getJSONObject("dxvk")
+        assertEquals("package", queued.getString("kind"))
+        assertEquals(target, queued.getString("file"))
+        assertTrue(queued.optBoolean("trial"))
+        assertEquals(target, marker.getString("targetFile"))
+        assertEquals("experimental-11", marker.getString("expectedProtonVersion"))
+        assertEquals("", marker.getString("trialExpectedFile"))
+        assertEquals(-1L, marker.getLong("trialExpectedSelectionAt"))
+    }
+
     @Test fun guardedQueuedTrialCarriesItsRealTargetAcrossProtonReplacement() {
         val target = "DD-dxvk-3.2.1+11-nightly.wcp"
         val state = JSONObject()
