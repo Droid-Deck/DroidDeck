@@ -26,23 +26,27 @@ internal object DesktopRemoval {
         return lines(context, "kde-remove.tsv.gzip").sumOf { line -> line.split('\t').getOrNull(1)?.toLongOrNull() ?: 0L }
     }
 
+    fun installedMetaDir(context: Context): File? {
+        val root = LinuxRuntime.rootDir(context)
+        if (DesktopPack.info(root) == null) return null
+        return DesktopPack.inside(root, DesktopPack.META)?.takeIf {
+            java.nio.file.Files.isDirectory(it.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)
+        }
+    }
+
     fun installedPaths(context: Context): List<File> {
         val root = LinuxRuntime.rootDir(context)
         if (DesktopPack.info(root) != null) {
-            val out = ArrayList<File>()
-            val meta = File(root, DesktopPack.META)
-            if (java.nio.file.Files.isDirectory(meta.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-                out.add(meta)
-            }
-            if (DesktopPack.installed(root)) {
-                val metaPrefix = "${DesktopPack.META}/"
-                for (entry in DesktopPack.entries(root)) {
-                    if (entry.kind == 'N' && entry.type == 'F' && !entry.path.startsWith(metaPrefix)) {
-                        DesktopPack.inside(root, entry.path)?.let(out::add)
-                    }
+            if (!DesktopPack.installed(root)) return emptyList()
+            val metaPrefix = "${DesktopPack.META}/"
+            return DesktopPack.entries(root)
+                .filter { it.kind == 'N' && it.type == 'F' }
+                .mapNotNull { DesktopPack.inside(root, it.path) }
+                .filter { file ->
+                    val rel = file.toRelativeString(root)
+                    rel != DesktopPack.META && !rel.startsWith(metaPrefix)
                 }
-            }
-            return out.distinctBy { it.path }
+                .distinctBy { it.path }
         }
         val keep = protected(context, root)
         return lines(context, "kde-remove.tsv.gzip")

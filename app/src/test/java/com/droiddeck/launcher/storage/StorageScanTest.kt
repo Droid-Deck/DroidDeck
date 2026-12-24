@@ -5,6 +5,7 @@ import com.droiddeck.launcher.session.SessionPrefs
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -235,6 +236,12 @@ class StorageScanTest {
         try { partialDesktopRemovalAccounting() } finally { StorageScan.diskBytes = blocks }
     }
 
+    @Test fun desktopScanIgnoresDirectoryReplacingFileAndEscapingMetaDir() {
+        val blocks = StorageScan.diskBytes
+        StorageScan.diskBytes = { if (android.system.OsConstants.S_ISREG(it.st_mode)) it.st_size else 0 }
+        try { desktopScanBoundaryAccounting() } finally { StorageScan.diskBytes = blocks }
+    }
+
     private fun writeDesktopPack(rootfs: File, entries: List<Triple<Char, String, Long>>): File {
         File(rootfs, com.droiddeck.launcher.runtime.DesktopPack.INFO).apply {
             parentFile?.mkdirs()
@@ -302,5 +309,35 @@ class StorageScanTest {
         assertEquals(expectedDesktop, report.desktopBytes)
         assertEquals(expectedDesktop, report.buckets.getValue(Bucket.DESKTOP))
         assertTrue(report.buckets.getValue(Bucket.SYSTEM) >= 32768L)
+    }
+
+    private fun desktopScanBoundaryAccounting() {
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+        val rootfs = com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(app)
+        File(rootfs, "usr/bin/base").apply { parentFile?.mkdirs(); writeBytes(ByteArray(32768)) }
+        File(rootfs, "usr/bin/kwin_wayland").apply { parentFile?.mkdirs(); writeBytes(ByteArray(65536)) }
+        File(rootfs, "usr/bin/replaced/user.dat").apply { parentFile?.mkdirs(); writeBytes(ByteArray(40960)) }
+        val manifest = writeDesktopPack(
+            rootfs,
+            listOf(Triple('N', "usr/bin/kwin_wayland", 65536L), Triple('N', "usr/bin/replaced", 1024L)),
+        )
+
+        val expectedDesktop = 65536L + manifest.length()
+        val withReplacedDir = StorageScan.scan(app)
+        assertEquals(expectedDesktop, withReplacedDir.desktopBytes)
+        assertTrue(withReplacedDir.buckets.getValue(Bucket.SYSTEM) >= 32768L + 40960L)
+
+        val outside = File(app.cacheDir, "outside-desktop-meta").apply { mkdirs() }
+        File(outside, "desktop/originals/big.bin").apply { parentFile?.mkdirs(); writeBytes(ByteArray(131072)) }
+        File(outside, "desktop-pack.json").writeText(
+            """{"tag":"ubuntu-r1-desktop","url":"https://example.invalid/desktop.tar.zst","sha256":"00","size":1}""",
+        )
+        val droiddeckShare = File(rootfs, "usr/share/droiddeck")
+        droiddeckShare.deleteRecursively()
+        java.nio.file.Files.createSymbolicLink(droiddeckShare.toPath(), outside.toPath())
+
+        assertNull(com.droiddeck.launcher.runtime.DesktopCatalog.desktopMetaDir(app))
+        val escaped = StorageScan.scan(app)
+        assertEquals(0L, escaped.desktopBytes)
     }
 }

@@ -502,14 +502,13 @@ object StorageScan {
         val desktopPresent = DesktopCatalog.desktopPresent(context)
         val desktopMeasured = if (desktopPresent) {
             runCatching {
-                DesktopCatalog.desktopFiles(context).sumOf { file ->
-                    val path = file.toPath()
-                    if (java.nio.file.Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS) ||
-                        java.nio.file.Files.isDirectory(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)
-                    ) {
+                val metaBytes = DesktopCatalog.desktopMetaDir(context)?.let { walker.measure(it) } ?: 0L
+                val fileBytes = DesktopCatalog.desktopFiles(context).sumOf { file ->
+                    if (java.nio.file.Files.isRegularFile(file.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
                         walker.measure(file)
                     } else 0L
                 }
+                metaBytes + fileBytes
             }.getOrDefault(0L).coerceAtLeast(0L)
         } else 0L
         val rootfsBytes = m(rootfs)
