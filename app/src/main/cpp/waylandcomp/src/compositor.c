@@ -1645,6 +1645,8 @@ static void surface_state_apply(struct surface *s, struct surface_state *st) {
 #define COMMIT_WAIT_LIMIT_MS 1000
 
 static struct surface *g_zero_copy_shown, *g_unwaited;
+static int64_t g_unwaited_since_ns;
+#define UNWAITED_BUFFER_LIMIT_NS 100000000LL
 
 static int state_unfinished_fd(const struct surface *s, const struct surface_state *st, int *unwaited) {
     struct dmabuf_buffer *db = st->attach ? get_dmabuf(st->buffer) : NULL;
@@ -1675,9 +1677,11 @@ static int settle_unwaited(void) {
         struct pollfd p = {.fd = fd, .events = POLLIN};
         int r;
         do { r = poll(&p, 1, 0); } while (r < 0 && errno == EINTR);
-        if (r <= 0 || !(p.revents & POLLIN)) return 0;
+        if (r <= 0 || !(p.revents & POLLIN))
+            return g_unwaited_since_ns > 0 && now_ns() - g_unwaited_since_ns >= UNWAITED_BUFFER_LIMIT_NS;
     }
     g_unwaited = NULL;
+    g_unwaited_since_ns = 0;
     return 1;
 }
 
@@ -1749,7 +1753,7 @@ static void surface_wait_end(struct surface *s, int over_limit) {
     g_perf.commit_wait_ns += waited;
     if (waited > g_perf.commit_wait_max_ns) g_perf.commit_wait_max_ns = waited;
     if (over_limit) g_perf.commit_wait_limits++;
-    if (st->attach && g_unwaited == s) g_unwaited = NULL;
+    if (st->attach && g_unwaited == s) { g_unwaited = NULL; g_unwaited_since_ns = 0; }
     surface_state_apply(s, st);
     free(st);
 }
@@ -1821,8 +1825,8 @@ static void surface_commit(struct wl_client *c, struct wl_resource *r) {
         surface_state_apply(s, st);
         free(st);
     }
-    if (unwaited) g_unwaited = s;
-    else if (attaches && g_unwaited == s) g_unwaited = NULL;
+    if (unwaited) { g_unwaited = s; g_unwaited_since_ns = now_ns(); }
+    else if (attaches && g_unwaited == s) { g_unwaited = NULL; g_unwaited_since_ns = 0; }
 }
 static void surface_set_buffer_transform(struct wl_client *c, struct wl_resource *r, int32_t t) {}
 static void surface_set_buffer_scale(struct wl_client *c, struct wl_resource *r, int32_t s) {}
@@ -2097,7 +2101,7 @@ static void surface_resource_destroy(struct wl_resource *r) {
         s->waiting = NULL;
     }
     if (g_zero_copy_shown == s) g_zero_copy_shown = NULL;
-    if (g_unwaited == s) g_unwaited = NULL;
+    if (g_unwaited == s) { g_unwaited = NULL; g_unwaited_since_ns = 0; }
     pending_releases_forget_surface(s);
     drop_dmabuf(s, 0);
     ahb_swapchain_surface_gone(s);
@@ -2724,6 +2728,8 @@ static int surface_translucent(const struct surface *s, int w, int h) {
 }
 
 static void add_surface(struct draw_list *dl, struct surface *s, int ox, int oy) {
+    if (s == g_unwaited && g_unwaited_since_ns > 0 &&
+        now_ns() - g_unwaited_since_ns >= UNWAITED_BUFFER_LIMIT_NS) return;
     struct vkp_image *img = surface_image(s);
     float sx = 0, sy = 0, sw = (float)s->buf_w, sh = (float)s->buf_h;
     int dw, dh;
