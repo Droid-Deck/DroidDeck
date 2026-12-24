@@ -54,6 +54,9 @@ static void wl_list_insert_list(struct wl_list *list, struct wl_list *other) {
     other->next->prev = list; other->prev->next = list->next; list->next->prev = other->prev; list->next = other->next;
 }
 static int wl_list_length(const struct wl_list *l) { int n = 0; for (struct wl_list *e = l->next; e != l; e = e->next) n++; return n; }
+#define wl_list_for_each(pos, head, member) \
+    for (pos = wl_container_of((head)->next, pos, member); &pos->member != (head); \
+         pos = wl_container_of(pos->member.next, pos, member))
 #define wl_container_of(ptr, sample, member) (__typeof__(sample))((char *)(ptr) - offsetof(__typeof__(*sample), member))
 
 struct dmabuf_buffer { int fd[4]; int n_planes; int ahb; };
@@ -141,11 +144,29 @@ struct surface {
     int64_t waiting_since_ns;
     struct dmabuf_buffer *dmabuf_buf;
     struct dd_frame_acquire frame_acquire;
+    int acquire_unwaited;
+    int64_t acquire_unwaited_since_ns;
+    struct wl_list link;
 };
 static void send_toplevel_configure(struct surface *s) { (void)s; }
 struct wl_client;
 static struct surface surf;
+static struct wl_list g_surfaces;
 static void schedule_render(void) {}
+static int surface_acquire_ready(struct surface *s) {
+    if (!s || !s->acquire_unwaited) return 1;
+    struct dmabuf_buffer *db = s->dmabuf_buf;
+    for (int i = -1; db && i < db->n_planes; i++) {
+        int fd = i < 0 ? dd_frame_acquire_fd(&s->frame_acquire) : db->fd[i];
+        if (fd < 0) continue;
+        struct pollfd p = {.fd = fd, .events = POLLIN};
+        if (poll(&p, 1, 0) <= 0 || !(p.revents & POLLIN)) return 0;
+    }
+    s->acquire_unwaited = 0;
+    s->acquire_unwaited_since_ns = 0;
+    schedule_render();
+    return 1;
+}
 static int on_unwaited_timer(void *data);
 
 STATE_STRUCT
@@ -185,6 +206,9 @@ static void commit(void) { surface_commit(NULL, NULL); }
 #define CHECK(c, what) do { if (!(c)) { printf("FAIL %s (line %d)\n", what, __LINE__); return 1; } } while (0)
 
 int main(void) {
+    wl_list_init(&g_surfaces);
+    wl_list_init(&surf.link);
+    wl_list_insert(&g_surfaces, &surf.link);
     wl_list_init(&surf.pending_frames); wl_list_init(&surf.pending_feedback);
     wl_list_init(&surf.pending_buffer_destroy.link);
     surf.waiting_fd = -1;
@@ -312,30 +336,28 @@ class CommitWaitsForClientWritesTest(unittest.TestCase):
         self.assertIn('poll(&p, 1, 0)', settle)
         self.assertNotIn('poll(&p, 1, -1)', settle)
         scene = function(source, 'render_scene')
-        self.assertIn('if (!settle_unwaited()) {', scene)
+        self.assertIn('if (!settle_unwaited() && g_unwaited_since_ns > 0 &&', scene)
+        self.assertIn('now_ns() - g_unwaited_since_ns < UNWAITED_BUFFER_LIMIT_NS)', scene)
         self.assertIn('g_dirty = 1;', scene)
         self.assertIn('g_fallback_armed = 1;', scene)
         self.assertIn('wl_event_source_timer_update(g_fallback_timer, 8);', scene)
         self.assertIn('if (framegen && li >= 0) settle_unwaited();', scene)
         settle = function(source, 'settle_unwaited')
-        self.assertIn('UNWAITED_BUFFER_LIMIT_NS', settle)
+        self.assertIn('poll(&p, 1, 0)', settle)
+        self.assertNotIn('poll(&p, 1, -1)', settle)
         add_surface = function(source, 'add_surface')
-        self.assertIn('s == g_unwaited && g_unwaited_since_ns > 0 &&', add_surface)
-        self.assertIn('now_ns() - g_unwaited_since_ns >= UNWAITED_BUFFER_LIMIT_NS) {', add_surface)
+        self.assertIn('s->acquire_unwaited && !surface_acquire_ready(s)', add_surface)
         self.assertIn('g_unwaited_omitted = s;', add_surface)
         self.assertIn('return;', add_surface)
-        self.assertIn('static int on_unwaited_timer(void *data) {', source)
         retry = function(source, 'on_unwaited_timer')
-        self.assertIn('settle_unwaited();', retry)
-        self.assertIn('if (!g_unwaited) schedule_render();', retry)
-        self.assertIn('wl_event_source_timer_update(g_unwaited_timer, 8);', retry)
+        self.assertIn('surface_acquire_ready(s);', retry)
+        self.assertIn('wl_event_source_timer_update(g_unwaited_timer, 100);', retry)
         self.assertIn('on_unwaited_timer, NULL);', source)
         commit = function(source, 'surface_commit')
         self.assertIn('if (g_unwaited != s || g_unwaited_since_ns <= 0)', commit)
-        self.assertIn('g_unwaited_omitted = s;', add_surface)
         self.assertIn('else g_pace.undrawn += feedback_discard_all(&s->feedback);', source)
         self.assertIn('if (omitted) schedule_render();', settle)
-        self.assertIn('settle_unwaited();\n            rendered = (fifo_result', scene)
+        self.assertIn('settle_unwaited();\\n            rendered = (fifo_result', scene)
 
         compiler = shutil.which(os.environ.get('CC', 'cc'))
         if not compiler:
