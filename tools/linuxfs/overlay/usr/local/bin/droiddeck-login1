@@ -411,6 +411,8 @@ def main(argv):
     acquired_names = set()
 
     def connected(bus, name):
+        # Losing the bus calls lost(). GDBus would end the process, which may be the agent.
+        bus.set_exit_on_close(False)
         if not manager:
             manager.append(LoginManager(bus, directory))
 

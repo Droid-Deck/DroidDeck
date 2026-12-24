@@ -1619,8 +1619,8 @@ def switch_window(agent_dir, req):
     return {"window": window, "switched": False}
 
 
-# Whether the helper has to clean up (give threads their cores back) before the agent exits.
-HOSTED = {"droiddeck-login1": False, "droiddeck-pace-cores": True}
+# Whether the helper has to clean up (give threads their cores back, or keys their meaning) before the agent exits.
+HOSTED = {"droiddeck-login1": False, "droiddeck-documents": False, "droiddeck-pace-cores": True, "droiddeck-text-input": True}
 HOST_STOP_SECONDS = 2
 TRIM_SECONDS = 20
 
