@@ -1,0 +1,35 @@
+From: Kurt Himebauch <136133082+xXJSONDeruloXx@users.noreply.github.com>
+Subject: [PATCH] dxvk: grow memory chunks with the memory in use on unified memory.
+
+DXVK 1.10.3 takes graphics memory in chunks of 128 MiB, or 64 MiB for memory
+the CPU can reach, for each memory type. On a phone the unused part of a chunk
+is system memory that nothing else can use. Start with 8 and 16 MiB and let a
+chunk be at most an eighth of what is already allocated, so the number of
+chunks stays small and large games still get large ones.
+---
+ src/dxvk/dxvk_memory.cpp | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/src/dxvk/dxvk_memory.cpp b/src/dxvk/dxvk_memory.cpp
+index a33772c7..545a71dc 100644
+--- a/src/dxvk/dxvk_memory.cpp
++++ b/src/dxvk/dxvk_memory.cpp
+@@ -514,6 +514,18 @@ namespace dxvk {
+     while (chunkSize * 15 > heap.size)
+       chunkSize >>= 1;
+ 
++    // On unified memory, the unused part of a chunk is memory that the rest
++    // of the system does without. Keep chunks in proportion to what has been
++    // allocated already, so that small apps do not reserve several times as
++    // much as they use while large ones still get large chunks.
++    if (m_device->isUnifiedMemoryArchitecture()) {
++      VkDeviceSize minSize = (type.propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) ? 16 << 20 : 8 << 20;
++      VkDeviceSize maxSize = std::max(m_memHeaps[type.heapIndex].stats.memoryAllocated / 8, minSize);
++
++      while (chunkSize > maxSize)
++        chunkSize >>= 1;
++    }
++
+     return chunkSize;
+   }
+ 
