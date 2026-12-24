@@ -196,7 +196,7 @@ static void remember_kill_rpc(const lsfg_npu_rpc *rpc) {
 static int handle_begin(unsigned *gen) {
     for (int waited = 0;; waited += 50) {
         pthread_mutex_lock(&kill_mu);
-        const int ok = !stale;
+        const int ok = !stale && !qnn_cleanups;
         if (ok) { handles++; *gen = kills; }
         pthread_mutex_unlock(&kill_mu);
         if (ok) return 1;
@@ -214,7 +214,7 @@ void LSFG_NPU_LOCAL_OPEN_WAIT_HOOK(void);
 static int open_begin(unsigned gen, int *opening) {
     for (int waited = 0;; waited += 50) {
         pthread_mutex_lock(&kill_mu);
-        const int r = gen != kills ? 0 : open_ms ? -1 : 1;
+        const int r = gen != kills ? 0 : (open_ms || qnn_cleanups) ? -1 : 1;
         if (r == 1) { open_ms = now_ms(); *opening = 1; }
         pthread_mutex_unlock(&kill_mu);
         if (r != -1 || waited >= LSFG_NPU_LOCAL_REOPEN_WAIT_MS) return r;
@@ -265,7 +265,7 @@ int lsfg_npu_local_dsp_kill_pending(void) {
 
 int lsfg_npu_local_dsp_can_open(void) {
     pthread_mutex_lock(&kill_mu);
-    const int can = !stale && !atomic_load_explicit(&kill_pending, memory_order_acquire);
+    const int can = !stale && !qnn_cleanups && !atomic_load_explicit(&kill_pending, memory_order_acquire);
     pthread_mutex_unlock(&kill_mu);
     return can;
 }
