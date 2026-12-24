@@ -154,10 +154,21 @@ object SessionPerformanceLog {
         recorderMarker(file).writeText("$nonce\n${provenanceValue(context, file, nonce)}\n")
     }
 
+    private fun legacyProvenanceValue(context: Context, file: File): String {
+        val input = provenanceSecret(context) + "\n" + canonicalPath(file)
+        return java.security.MessageDigest.getInstance("SHA-256")
+            .digest(input.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+    }
+
     internal fun hasRecorderProvenance(context: Context, file: File): Boolean = runCatching {
         val parts = recorderMarker(file).readLines()
-        parts.size == 2 && parts[0].isNotBlank() &&
-            parts[1] == provenanceValue(context, file, parts[0])
+        when {
+            parts.size == 2 && parts[0].isNotBlank() ->
+                parts[1] == provenanceValue(context, file, parts[0])
+            parts.size == 1 -> parts[0] == legacyProvenanceValue(context, file)
+            else -> false
+        }
     }.getOrDefault(false)
 
     private fun deleteRecorderMarkerIfUnchanged(file: File, capturedContent: String? = null) {
