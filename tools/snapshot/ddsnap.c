@@ -4595,29 +4595,16 @@ struct gpu_free_id {
 #define GPU_ALIGN_1M (20u << 16)
 #define GPU_RESERVE_BLOCK (64ULL << 20)
 #define GPU_RESERVE_MAX 256
-#define VK_STAGE_DIR "/var/lib/droiddeck-snapshots/vk/"
 
 static uint64_t staged_gpu_bytes(void) {
   uint64_t bytes = 0;
-  struct snap_fd *list = xcalloc(MAX_FDS, sizeof(*list));
   for (int i = 0; i < set.nprocs; i++) {
-    const struct snap_proc *p = &procs[i];
-    if (!p->vk_control || p->nfds < 1 || p->nfds > MAX_FDS) continue;
-    char name[64];
-    snprintf(name, sizeof(name), "p%d.idx", p->vpid);
-    int in = open_in(snapdir, name);
-    read_all(in, list, sizeof(*list) * (size_t)p->nfds,
-             (off_t)(sizeof(threads[0]) * (size_t)p->nthreads + sizeof(vmas[0]) * (size_t)p->nvmas +
-                     sizeof(runs[0]) * (size_t)p->nruns));
-    syscall(SYS_close, in);
+    if (!procs[i].vk_control) continue;
+    char path[PATH_LEN + 32];
     struct stat st;
-    for (int f = 0; f < p->nfds; f++)
-      if (list[f].kind == FD_FILE && strstr(list[f].path, VK_STAGE_DIR) && stat(list[f].path, &st) == 0) {
-        bytes += (uint64_t)st.st_size;
-        break;
-      }
+    snprintf(path, sizeof(path), "%s/vk/%d.bin", snapdir, procs[i].vpid);
+    if (syscall(SYS_newfstatat, AT_FDCWD, path, &st, 0) == 0) bytes += (uint64_t)st.st_size;
   }
-  free(list);
   return bytes;
 }
 
@@ -4626,7 +4613,7 @@ static int gpu_reserved_count, gpu_reserve_fd = -1;
 
 static void gpu_reserve(uint64_t bytes) {
   if (!bytes) return;
-  gpu_reserve_fd = open("/dev/kgsl-3d0", O_RDWR | O_CLOEXEC);
+  gpu_reserve_fd = (int)syscall(SYS_openat, AT_FDCWD, "/dev/kgsl-3d0", O_RDWR | O_CLOEXEC, 0);
   if (gpu_reserve_fd < 0) return;
   uint64_t held = 0;
   while (held < bytes && gpu_reserved_count < GPU_RESERVE_MAX) {
