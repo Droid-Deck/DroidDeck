@@ -3326,7 +3326,19 @@ static int on_pictures_finished(int fd, uint32_t mask, void *data) {
 
 static void render_scene(int64_t scene_clock_ns) {
     /* Never stall the Wayland event loop or read a producer buffer whose fence is pending. */
-    if (!settle_unwaited()) return;
+    if (!settle_unwaited()) {
+        g_dirty = 1;
+        if (g_display && !g_fallback_armed) {
+            if (!g_fallback_timer)
+                g_fallback_timer = wl_event_loop_add_timer(wl_display_get_event_loop(g_display),
+                                                           on_fallback_timer, NULL);
+            if (g_fallback_timer) {
+                g_fallback_armed = 1;
+                wl_event_source_timer_update(g_fallback_timer, 8);
+            }
+        }
+        return;
+    }
     sc_layer_begin_scene();
     vkp_framegen_pace();
     g_scene_due_ns = scene_next_due(scene_clock_ns, g_scene_due_ns, g_fps_limit);
