@@ -49,22 +49,35 @@ int main(int argc, char **argv) {
   uint64_t copied = shared_size(&self, 1);
   assert(copied >= files + (4ull << 20) && copied <= files + (8ull << 20));
   assert(munmap(view, 4 << 20) == 0);
+  snprintf(kept, sizeof(kept), "%s/state", argv[1]);
+  int state = open(kept, O_RDWR | O_CREAT, 0600);
+  assert(state >= 0 && ftruncate(state, 4 << 20) == 0);
+  uint64_t before = shared_size(&self, 1);
+  assert(mmap(NULL, 4 << 20, PROT_READ | PROT_WRITE, MAP_SHARED, state, 0) != MAP_FAILED);
+  assert(mmap(NULL, 4 << 20, PROT_READ, MAP_SHARED, state, 0) != MAP_FAILED);
+  assert(shared_size(&self, 1) == before + (8ull << 20));
   char table[256], recorded[512];
   snprintf(recorded, sizeof(recorded), "%s/smaps", argv[1]);
   FILE *f = fopen(recorded, "w");
   assert(f);
-  fputs("1000-9000 r--p 00000000 00:01 77 /memfd:kept (deleted)\nRss: 32 kB\nAnonymous: 8 kB\n"
-        "a000-c000 rw-s 00000000 00:01 78 /memfd:seen (deleted)\nRss: 8 kB\nAnonymous: 0 kB\n"
-        "d000-e000 r--p 00000000 08:01 79 /usr/lib/libc.so\nRss: 4 kB\nAnonymous: 0 kB\n"
-        "10000-14000 r--p 00000000 08:01 80 /usr/lib/old.so (deleted)\nRss: 4 kB\nAnonymous: 0 kB\n", f);
+  fputs("1000-9000 r--p 00002000 00:01 77 /memfd:kept (deleted)\nRss: 24 kB\nSwap: 4 kB\nSwapPss: 4 kB\n"
+        "9000-a000 r--p 00000000 00:01 77 /memfd:kept (deleted)\nRss: 4 kB\nSwap: 0 kB\n"
+        "a000-c000 rw-s 00000000 00:01 78 /memfd:seen (deleted)\nRss: 8 kB\n"
+        "d000-e000 r--p 00000000 08:01 79 /usr/lib/libc.so\nRss: 4 kB\n"
+        "10000-14000 r--p 00000000 08:01 80 /usr/lib/old.so (deleted)\n"
+        "100000-500000 rw-s 00000000 08:01 81 /var/state\n"
+        "500000-900000 r--s 00000000 08:01 81 /var/state\n"
+        "a00000-a01000 -w-s 00000000 08:01 82 /var/unread\n"
+        "b00000-f01000 r--s 00000000 08:01 83 /var/large\n"
+        "1000000-1001000 rw-s 00000000 00:05 84 /dev/kgsl-3d0\n"
+        "1001000-1002000 rw-s 00000000 00:05 85 /dmabuf:frame\n", f);
   fclose(f);
   snprintf(table, sizeof(table), "../..%s", recorded);
   struct shared_files views = {0};
   uint64_t copies = 0;
-  assert(add_mapped_files(&views, self, table, &copies) == 1);
-  assert(add_mapped_files(&views, self, table, NULL) == 1);
-  assert(copies == 16 << 10);
-  assert(views.count == 2 && views.at[0].size == 32 << 10 && views.at[1].size == 8 << 10);
+  add_mapped_files(&views, self, table, &copies);
+  assert(copies == (8 << 20) + (16 << 10));
+  assert(views.count == 2 && views.at[0].size == 32 << 10 && views.at[0].end == 40 << 10 && views.at[1].size == 8 << 10);
   free(views.at);
   refuse_without_room(argv[1], strtoull(argv[2], NULL, 10));
   return 0;

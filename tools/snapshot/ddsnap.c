@@ -2049,7 +2049,7 @@ static uint64_t vk_control_of(pid_t pid) {
 #define STORAGE_MARGIN (256ull << 20)
 
 struct shared_file {
-  uint64_t dev, ino, size;
+  uint64_t dev, ino, size, end;
 };
 
 struct shared_files {
@@ -2067,7 +2067,7 @@ static struct shared_file *shared_file_of(struct shared_files *files, uint64_t d
     files->at = grown;
     files->room = room;
   }
-  files->at[files->count] = (struct shared_file){dev, ino, 0};
+  files->at[files->count] = (struct shared_file){dev, ino, 0, 0};
   return &files->at[files->count++];
 }
 
@@ -2095,47 +2095,55 @@ static int saved_whole(const char *link, int private_view, uint64_t dev, uint64_
   return strstr(link, "(deleted)") && (strstr(link, "/shm/") || shared_file(dev, ino));
 }
 
-static int add_mapped_files(struct shared_files *files, pid_t pid, const char *table, uint64_t *copies) {
+static int copied_from_shared(const char *link, const char *perms, uint64_t length) {
+  return perms[0] == 'r' && perms[3] == 's' && length <= (4u << 20) && strncmp(link, "/dev/", 5) && !gpu_mapping(link) && !dmabuf_mapping(link);
+}
+
+static int copied_from_deleted(const char *link, const char *perms) {
+  return perms[0] == 'r' && perms[3] == 'p' && strstr(link, "(deleted)") && strncmp(link, "/dev/", 5);
+}
+
+static void add_mapped_files(struct shared_files *files, pid_t pid, const char *table, uint64_t *copies) {
   char path[320], line[1024 + PATH_LEN];
   snprintf(path, sizeof(path), "/proc/%d/%s", pid, table);
   FILE *f = fopen(path, "re");
-  if (!f) return 0;
+  if (!f) return;
   struct shared_file *file = NULL;
-  int found = 0;
   unsigned long long kb;
   while (fgets(line, sizeof(line), f)) {
     char perms[8];
     unsigned major, minor;
-    unsigned long long start, end, ino;
+    unsigned long long start, end, offset, ino;
     int name = 0;
-    if (sscanf(line, "%llx-%llx %7s %*x %x:%x %llu %n", &start, &end, perms, &major, &minor, &ino, &name) >= 6) {
-      file = NULL;
-      if (!name || !ino || !memfile_link(line + name)) continue;
-      struct stat st;
-      snprintf(path, sizeof(path), "/proc/%d/map_files/%llx-%llx", pid, start, end);
-      if (!saved_whole(line + name, perms[3] == 'p', makedev(major, minor), ino)) {
-        if (!copies || perms[0] != 'r' || !strstr(line + name, "(deleted)") || !strncmp(line + name, "/dev/", 5)) continue;
-        uint64_t copy = end - start;
-        if (syscall(SYS_newfstatat, AT_FDCWD, path, &st, 0) == 0 && (uint64_t)st.st_blocks * 512 < copy)
-          copy = (uint64_t)st.st_blocks * 512;
-        *copies += copy;
-        continue;
-      }
-      file = shared_file_of(files, makedev(major, minor), ino);
-      if (file && file - files->at < files->open) file = NULL;
-      if (!file) continue;
-      if (syscall(SYS_newfstatat, AT_FDCWD, path, &st, 0) == 0) {
-        file->size = (uint64_t)st.st_blocks * 512;
-        file = NULL;
-        continue;
-      }
-      found = 1;
-    } else if (file && sscanf(line, "Rss: %llu", &kb) == 1 && file->size < kb << 10) {
-      file->size = kb << 10;
+    if (sscanf(line, "%llx-%llx %7s %llx %x:%x %llu %n", &start, &end, perms, &offset, &major, &minor, &ino, &name) < 7) {
+      if (file && (sscanf(line, "Rss: %llu", &kb) == 1 || sscanf(line, "Swap: %llu", &kb) == 1)) file->size += kb << 10;
+      continue;
     }
+    file = NULL;
+    if (!name || !ino) continue;
+    const char *link = line + name;
+    uint64_t length = end - start, held = UINT64_MAX;
+    if (!memfile_link(link)) {
+      if (copied_from_shared(link, perms, length)) *copies += length;
+      continue;
+    }
+    struct stat st;
+    snprintf(path, sizeof(path), "/proc/%d/map_files/%llx-%llx", pid, start, end);
+    if (syscall(SYS_newfstatat, AT_FDCWD, path, &st, 0) == 0) held = (uint64_t)st.st_blocks * 512;
+    if (!saved_whole(link, perms[3] == 'p', makedev(major, minor), ino)) {
+      if (copied_from_deleted(link, perms)) *copies += held < length ? held : length;
+      continue;
+    }
+    struct shared_file *seen = shared_file_of(files, makedev(major, minor), ino);
+    if (!seen || seen - files->at < files->open) continue;
+    if (held != UINT64_MAX) {
+      seen->size = seen->end = held;
+      continue;
+    }
+    if (seen->end < offset + length) seen->end = offset + length;
+    file = seen;
   }
   fclose(f);
-  return found;
 }
 
 static uint64_t shared_size(const pid_t *list, int count) {
@@ -2144,9 +2152,11 @@ static uint64_t shared_size(const pid_t *list, int count) {
   note_shared_files(list, count);
   for (int i = 0; i < count; i++) add_open_files(&files, list[i]);
   files.open = files.count;
-  for (int i = 0; i < count; i++)
-    if (add_mapped_files(&files, list[i], "maps", &total)) add_mapped_files(&files, list[i], "smaps", NULL);
-  for (int i = 0; i < files.count; i++) total += files.at[i].size;
+  for (int i = 0; i < count; i++) add_mapped_files(&files, list[i], "smaps", &total);
+  for (int i = 0; i < files.count; i++) {
+    const struct shared_file *file = &files.at[i];
+    total += i >= files.open && file->size > file->end ? file->end : file->size;
+  }
   free(files.at);
   return total;
 }
