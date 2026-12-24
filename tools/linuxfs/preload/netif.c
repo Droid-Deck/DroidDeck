@@ -70,6 +70,32 @@ static int parse_addr(const char *text, struct link_addr *out) {
 
 typedef FILE *(*fopen_fn)(const char *, const char *);
 
+// glibc asks on an AF_UNIX socket, where Android can refuse these requests; an AF_INET socket is allowed.
+static int ask_kernel(unsigned long request, struct ifreq *ifr) {
+    int fd = (int) syscall(SYS_socket, AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) return 0;
+    int rc = (int) syscall(SYS_ioctl, fd, request, ifr);
+    syscall(SYS_close, fd);
+    return rc == 0;
+}
+
+static unsigned kernel_index(const char *name) {
+    struct ifreq ifr = { 0 };
+    size_t length = strlen(name);
+    if (length == 0 || length >= IFNAMSIZ) return 0;
+    memcpy(ifr.ifr_name, name, length);
+    return ask_kernel(SIOCGIFINDEX, &ifr) && ifr.ifr_ifindex > 0 ? (unsigned) ifr.ifr_ifindex : 0;
+}
+
+static int kernel_name(unsigned index, char name[IF_NAMESIZE]) {
+    struct ifreq ifr = { 0 };
+    ifr.ifr_ifindex = (int) index;
+    if (!ask_kernel(SIOCGIFNAME, &ifr)) return 0;
+    memcpy(name, ifr.ifr_name, IF_NAMESIZE);
+    name[IF_NAMESIZE - 1] = 0;
+    return 1;
+}
+
 static int read_link(struct link *link) {
     static fopen_fn real_fopen;
     if (real_fopen == NULL) real_fopen = (fopen_fn) dlsym(RTLD_NEXT, "fopen");
@@ -98,6 +124,8 @@ static int read_link(struct link *link) {
         }
     }
     fclose(f);
+    unsigned index = kernel_index(link->name);
+    if (index != 0) link->index = index;
     return link->name[0] != '\0' && link->index > LO_INDEX && link->addr_count > 0;
 }
 
@@ -328,8 +356,9 @@ unsigned int if_nametoindex(const char *name) {
     struct link link;
     if (strcmp(name, LO_NAME) == 0) return LO_INDEX;
     if (load_link(&link) && strcmp(name, link.name) == 0) return link.index;
+    index = kernel_index(name);
     errno = saved;
-    return 0;
+    return index;
 }
 
 char *if_indextoname(unsigned int index, char name[IF_NAMESIZE]) {
@@ -340,6 +369,7 @@ char *if_indextoname(unsigned int index, char name[IF_NAMESIZE]) {
     struct link link;
     if (index == LO_INDEX) return strcpy(name, LO_NAME);
     if (load_link(&link) && index == link.index) return strcpy(name, link.name);
+    if (kernel_name(index, name)) return name;
     errno = saved;
     return NULL;
 }

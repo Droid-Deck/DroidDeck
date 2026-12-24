@@ -14,11 +14,14 @@ SHIM = r"""
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <ifaddrs.h>
+#include <net/if.h>
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -151,6 +154,62 @@ int close_range(unsigned int first, unsigned int last, int flags) {
 void closefrom(int first) {
     syscall(SYS_close_range, (long)first, (long)~0u, 0L, 0L, 0L, 0L);
 }
+
+static int kernel_answer(unsigned long request, struct ifreq *ifr) {
+    const char *links = getenv("NETLINK_TEST_KERNEL_LINKS");
+    char name[IFNAMSIZ];
+    int index, length;
+    while (links && sscanf(links, "%15[^=]=%d%n", name, &index, &length) == 2) {
+        if (request == SIOCGIFINDEX && !strcmp(name, ifr->ifr_name)) {
+            ifr->ifr_ifindex = index;
+            return 0;
+        }
+        if (request == SIOCGIFNAME && index == ifr->ifr_ifindex) {
+            strcpy(ifr->ifr_name, name);
+            return 0;
+        }
+        links += length + (links[length] == ',');
+    }
+    errno = links ? ENODEV : EACCES;
+    return -1;
+}
+
+long syscall(long number, ...) {
+    static long (*real)(long, ...);
+    if (!real) real = dlsym(RTLD_NEXT, "syscall");
+    long values[6];
+    va_list ap;
+    va_start(ap, number);
+    for (int i = 0; i < 6; i++) values[i] = va_arg(ap, long);
+    va_end(ap);
+    if (number == SYS_ioctl && (values[1] == SIOCGIFINDEX || values[1] == SIOCGIFNAME))
+        return kernel_answer(values[1], (struct ifreq *)values[2]);
+    return real(number, values[0], values[1], values[2], values[3], values[4], values[5]);
+}
+
+int getifaddrs(struct ifaddrs **list) {
+    (void)list;
+    errno = EACCES;
+    return -1;
+}
+
+struct if_nameindex *if_nameindex(void) {
+    errno = EACCES;
+    return NULL;
+}
+
+unsigned int if_nametoindex(const char *name) {
+    (void)name;
+    errno = EACCES;
+    return 0;
+}
+
+char *if_indextoname(unsigned int index, char name[IF_NAMESIZE]) {
+    (void)index;
+    (void)name;
+    errno = EACCES;
+    return NULL;
+}
 """
 
 PROGRAM = r"""
@@ -159,14 +218,17 @@ PROGRAM = r"""
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <ifaddrs.h>
 #include <linux/netlink.h>
 #include <linux/rtnetlink.h>
 #include <net/if.h>
+#include <netpacket/packet.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
@@ -1203,6 +1265,42 @@ static void route_test(const char *destination) {
     close(descriptor);
 }
 
+static void interface_test(const char *name) {
+    struct ifaddrs *addresses;
+    unsigned packet = 0, scope = 0, listed = 0, table = 0;
+    require(getifaddrs(&addresses) == 0, "getifaddrs");
+    for (struct ifaddrs *entry = addresses; entry; entry = entry->ifa_next) {
+        if (strcmp(entry->ifa_name, name)) continue;
+        if (entry->ifa_addr->sa_family == AF_PACKET) packet = ((struct sockaddr_ll *)entry->ifa_addr)->sll_ifindex;
+        if (entry->ifa_addr->sa_family == AF_INET6 && ((struct sockaddr_in6 *)entry->ifa_addr)->sin6_scope_id)
+            scope = ((struct sockaddr_in6 *)entry->ifa_addr)->sin6_scope_id;
+    }
+    freeifaddrs(addresses);
+    struct if_nameindex *names = if_nameindex();
+    require(names != NULL, "if_nameindex");
+    for (struct if_nameindex *entry = names; entry->if_index; entry++)
+        if (!strcmp(entry->if_name, name)) listed = entry->if_index;
+    if_freenameindex(names);
+    unsigned index = if_nametoindex(name);
+    char back[IF_NAMESIZE] = "-", line[256], device[64];
+    require(if_indextoname(index, back) == back, "if_indextoname");
+    struct ifreq request = {0};
+    strcpy(request.ifr_name, name);
+    int descriptor = socket(AF_INET, SOCK_DGRAM, 0);
+    require(ioctl(descriptor, SIOCGIFINDEX, &request) == 0, "SIOCGIFINDEX");
+    close(descriptor);
+    FILE *stream = fdopen(open("/proc/net/if_inet6", O_RDONLY | O_CLOEXEC), "r");
+    require(stream != NULL, "if_inet6");
+    while (fgets(line, sizeof(line), stream)) {
+        unsigned value;
+        if (sscanf(line, "%*s %x %*s %*s %*s %63s", &value, device) == 2 && !strcmp(device, name)) table = value;
+    }
+    fclose(stream);
+    printf("%s %u %u %u %u %u %d ", back, index, packet, scope, listed, table, request.ifr_ifindex);
+    named_link_test(name, "terminated");
+    route_test("8.8.8.8");
+}
+
 int main(int argc, char **argv) {
     require(argc >= 2, "mode");
     if (!strcmp(argv[1], "ack") || !strcmp(argv[1], "error") || !strcmp(argv[1], "capped"))
@@ -1256,6 +1354,18 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[1], "route")) {
         require(argc >= 3, "route destination");
         route_test(argv[2]);
+    } else if (!strcmp(argv[1], "interface")) {
+        for (int i = 2; i < argc; i += 2) {
+            if (i > 2) {
+                require(rename(argv[i], getenv("NETLINK_TEST_SNAPSHOT")) == 0, "next link");
+                usleep(1100000);
+            }
+            interface_test(argv[i + 1]);
+        }
+    } else if (!strcmp(argv[1], "other_interface")) {
+        char name[IF_NAMESIZE] = "-";
+        unsigned index = if_nametoindex(argv[2]);
+        printf("%u %s\n", index, if_indextoname(index, name) ? name : strerrorname_np(errno));
     } else duplicate_test(argv[1]);
     return 0;
 }
@@ -1320,7 +1430,7 @@ class NetlinkPreloadTest(unittest.TestCase):
     def tearDownClass(cls):
         cls.temp.cleanup()
 
-    def run_program(self, mode, *arguments, snapshot=None, denied=None, tables=None):
+    def run_program(self, mode, *arguments, snapshot=None, denied=None, tables=None, kernel_links=None):
         env = dict(os.environ, LD_PRELOAD=f"{self.preload}:{self.shim}",
                    NETLINK_TEST_SNAPSHOT=str(snapshot or self.snapshot),
                    DD_SYSV_DIR=str(self.directory / "sysv"))
@@ -1328,6 +1438,8 @@ class NetlinkPreloadTest(unittest.TestCase):
             env["NETLINK_TEST_DENIED"] = denied
         if tables:
             env["NETLINK_TEST_TABLES"] = str(tables)
+        if kernel_links:
+            env["NETLINK_TEST_KERNEL_LINKS"] = kernel_links
         result = subprocess.run([str(self.program), mode, *arguments], env=env,
                                 capture_output=True, text=True, timeout=5)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
@@ -1478,6 +1590,43 @@ class NetlinkPreloadTest(unittest.TestCase):
     def test_route_tables_stay_real_when_the_link_has_no_gateway(self):
         tables = self.route_tables("android-routes", ANDROID_ROUTE_TABLES)
         self.assertEqual(["real"] * 4, self.run_program("route_tables", tables=tables, snapshot=self.direct))
+
+    def assert_one_index(self, name, index, words):
+        self.assertEqual([name, *[str(index)] * 6, "link", str(index), name,
+                          "route", "1", "0", "254", str(index), "192.168.1.1", "192.168.1.10"], words)
+
+    def interface_files(self):
+        tables = self.directory / "no_inet6"
+        tables.mkdir(exist_ok=True)
+        current = self.directory / "current"
+        current.write_text(SNAPSHOT)
+        return {"snapshot": current, "denied": "/proc/net/if_inet6"}
+
+    def test_every_answer_gives_the_kernels_interface_index(self):
+        files = self.interface_files()
+        self.assert_one_index("wlan0", 44, self.run_program("interface", "-", "wlan0", **files,
+                                                            kernel_links="dummy0=2,wlan0=44"))
+
+    def test_a_refused_index_request_falls_back_to_the_published_one(self):
+        self.assert_one_index("wlan0", 2, self.run_program("interface", "-", "wlan0", **self.interface_files()))
+
+    def test_the_index_follows_the_network_of_a_running_session(self):
+        files = self.interface_files()
+        mobile = self.directory / "mobile"
+        mobile.write_text(SNAPSHOT.replace("wlan0", "rmnet_data1"))
+        offline = self.directory / "dropped"
+        offline.write_text(SNAPSHOT.replace("wlan0", "eth0"))
+        words = self.run_program("interface", "-", "wlan0", str(mobile), "rmnet_data1", str(offline), "eth0", **files,
+                                 kernel_links="dummy0=2,rmnet_data1=19,wlan0=44")
+        self.assertEqual(51, len(words))
+        self.assert_one_index("wlan0", 44, words[:17])
+        self.assert_one_index("rmnet_data1", 19, words[17:34])
+        self.assert_one_index("eth0", 2, words[34:])
+
+    def test_an_interface_that_is_not_the_link_resolves_both_ways(self):
+        links = "rmnet_data1=19,wlan0=44"
+        self.assertEqual(["19", "rmnet_data1"], self.run_program("other_interface", "rmnet_data1", kernel_links=links))
+        self.assertEqual(["0", "EACCES"], self.run_program("other_interface", "tun0", kernel_links=links))
 
     def test_loopback_and_own_addresses_are_local_routes(self):
         for destination, source in (("127.0.0.2", "127.0.0.1"), ("::1", "::1"),
