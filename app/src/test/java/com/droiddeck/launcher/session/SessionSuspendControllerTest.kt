@@ -783,6 +783,7 @@ class SessionSuspendControllerTest {
         fixture.controller.resume { assertTrue(it) }
         assertEquals(listOf(GAME, SERVICE), fixture.signals.drop(before).filter { it.signal == URG }.map { it.pid })
         assertEquals(1_000_000L, otherAtGameSwap)
+        assertEquals("0 ${fixture.totalKb / 8}", fixture.readBackRequest)
         assertEquals(listOf(Triple(2, 0L, 4_000_000L)), fixture.pagedIn)
     }
 
@@ -1164,6 +1165,7 @@ class SessionSuspendControllerTest {
         val pagedOut = mutableListOf<Triple<Int, Long, Long>>()
         val pagedIn = mutableListOf<Triple<Int, Long, Long>>()
         var availableKb = 8_000_000L
+        var readBackRequest: String? = null
         var totalKb = 16_000_000L
         private var gameResidentKb = 4_000_000L
         private var gameSwapKb = 0L
@@ -1237,7 +1239,7 @@ class SessionSuspendControllerTest {
                 }
             } else if (signal == URG && pid == SERVICE) {
                 if (request == "1") service.out = true
-                if (request == "0") service.into = true
+                if (request?.substringBefore(' ') == "0") service.into = true
             } else if (signal == URG) {
                 if (request?.startsWith("4") == true) {
                     if (!handlerReplaced) {
@@ -1246,7 +1248,7 @@ class SessionSuspendControllerTest {
                     }
                     spilledBase = request.substringAfter(' ', "0").trim()
                 }
-                else if (request == "0") { pagingOut = false; pagingIn = true } else pagingOut = true
+                else if (request?.substringBefore(' ') == "0") { readBackRequest = request; pagingOut = false; pagingIn = true } else pagingOut = true
             } else if (signal == CONT) {
                 if (pid == GAME) resumeAtContinue += resume.takeIf { it.isFile }?.readText()
                 if (clockAtContinue == null && clock.isFile) {
