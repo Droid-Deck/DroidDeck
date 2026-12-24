@@ -18,6 +18,7 @@
  * optional in standalone builds which do not link the in-process LSFG engine. */
 extern unsigned lsfg_npu_local_dsp_generation(void) __attribute__((weak));
 extern int lsfg_npu_local_dsp_kill_pending(void) __attribute__((weak));
+extern int lsfg_npu_local_dsp_can_open(void) __attribute__((weak));
 extern void lsfg_npu_local_dsp_cleanup_begin(void) __attribute__((weak));
 extern void lsfg_npu_local_dsp_cleanup_end(void) __attribute__((weak));
 extern int lsfg_npu_local_kill_stuck_session(unsigned expected_generation) __attribute__((weak));
@@ -87,6 +88,10 @@ static unsigned dsp_generation(void) {
 
 static int dsp_kill_pending(void) {
     return lsfg_npu_local_dsp_kill_pending && lsfg_npu_local_dsp_kill_pending();
+}
+
+static int dsp_can_open(void) {
+    return !lsfg_npu_local_dsp_can_open || lsfg_npu_local_dsp_can_open();
 }
 
 static void free_graph(wl_fsr4_qnn *q) {
@@ -317,6 +322,18 @@ static void *worker(void *arg) {
                 g_building = 0;
                 droiddeck_log("effects", "NPU upscaler: no longer used, its graph is unloaded");
             }
+            continue;
+        }
+        /* After a session kill, LSFG retires each stale handle on its serving thread before any new DSP graph opens. */
+        if (!dsp_can_open()) {
+            struct timespec until;
+            clock_gettime(CLOCK_MONOTONIC, &until);
+            until.tv_nsec += ROOM_POLL_MS * 1000000L;
+            if (until.tv_nsec >= 1000000000L) {
+                until.tv_nsec -= 1000000000L;
+                until.tv_sec++;
+            }
+            pthread_cond_timedwait(&g_cv, &g_mu, &until);
             continue;
         }
         /* Frame generation makes room at its next frame, because the filter is in use by now. */
