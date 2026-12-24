@@ -1922,7 +1922,7 @@
     <string name="second_key_clear">Xóa</string>
     <string name="game_sync_err_runtime">Cài runtime trước</string>
     <string name="game_sync_err_steam_library">Thư viện Steam không khả dụng</string>
-    <string name="game_sync_err_previous_sd">Thư viện SD trước đó không khả dụng</string>
+    <string name="game_sync_skipped">Đã bỏ qua vì không tìm thấy bộ nhớ: %1$s. Tệp game của chúng được giữ lại.</string>
     <string name="game_sync_err_game_storage">Lưu trữ game không khả dụng</string>
     <string name="game_sync_err_manifests">Manifest của Steam không khả dụng</string>
     <string name="content_system_many">Nhiều hệ máy</string>

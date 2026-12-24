@@ -1922,7 +1922,7 @@
     <string name="second_key_clear">クリア</string>
     <string name="game_sync_err_runtime">先に実行環境をインストールしてください</string>
     <string name="game_sync_err_steam_library">Steamライブラリを利用できません</string>
-    <string name="game_sync_err_previous_sd">以前のSDライブラリを利用できません</string>
+    <string name="game_sync_skipped">ストレージが見つからないためスキップしました: %1$s。ゲームファイルは保持されます。</string>
     <string name="game_sync_err_game_storage">ゲームストレージを利用できません</string>
     <string name="game_sync_err_manifests">Steamのマニフェストを利用できません</string>
     <string name="content_system_many">多数のシステム</string>

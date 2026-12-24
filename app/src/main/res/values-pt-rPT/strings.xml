@@ -1966,7 +1966,7 @@
     <string name="second_key_clear">Limpar</string>
     <string name="game_sync_err_runtime">Instale primeiro o runtime</string>
     <string name="game_sync_err_steam_library">A biblioteca do Steam não está disponível</string>
-    <string name="game_sync_err_previous_sd">A biblioteca anterior do cartão SD não está disponível</string>
+    <string name="game_sync_skipped">Ignorados, armazenamento não encontrado: %1$s. Os ficheiros destes jogos são mantidos.</string>
     <string name="game_sync_err_game_storage">O armazenamento de jogos não está disponível</string>
     <string name="game_sync_err_manifests">Os manifestos do Steam não estão disponíveis</string>
     <string name="content_system_many">Vários sistemas</string>

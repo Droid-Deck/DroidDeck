@@ -1981,7 +1981,7 @@
     <string name="second_key_clear">Vymazat</string>
     <string name="game_sync_err_runtime">Nejprve nainstalujte runtime</string>
     <string name="game_sync_err_steam_library">Knihovna Steamu není dostupná</string>
-    <string name="game_sync_err_previous_sd">Předchozí knihovna na SD kartě není dostupná</string>
+    <string name="game_sync_skipped">Přeskočeno, úložiště nenalezeno: %1$s. Jejich herní soubory zůstávají.</string>
     <string name="game_sync_err_game_storage">Úložiště her není dostupné</string>
     <string name="game_sync_err_manifests">Manifesty Steamu nejsou dostupné</string>
     <string name="content_system_many">Mnoho systémů</string>

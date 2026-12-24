@@ -1961,7 +1961,7 @@
     <string name="second_key_clear">Golește</string>
     <string name="game_sync_err_runtime">Instalează mai întâi mediul de execuție</string>
     <string name="game_sync_err_steam_library">Biblioteca Steam nu este disponibilă</string>
-    <string name="game_sync_err_previous_sd">Biblioteca SD anterioară nu este disponibilă</string>
+    <string name="game_sync_skipped">Omise, spațiul de stocare nu a fost găsit: %1$s. Fișierele lor de joc sunt păstrate.</string>
     <string name="game_sync_err_game_storage">Stocarea jocurilor nu este disponibilă</string>
     <string name="game_sync_err_manifests">Manifestele Steam nu sunt disponibile</string>
     <string name="content_system_many">Multe sisteme</string>

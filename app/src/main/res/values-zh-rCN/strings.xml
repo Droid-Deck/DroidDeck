@@ -2012,7 +2012,7 @@
     <string name="second_key_clear">清屏</string>
     <string name="game_sync_err_runtime">请先安装运行时</string>
     <string name="game_sync_err_steam_library">Steam 库不可用</string>
-    <string name="game_sync_err_previous_sd">之前的 SD 卡库不可用</string>
+    <string name="game_sync_skipped">已跳过，找不到存储设备：%1$s。这些游戏的文件已保留。</string>
     <string name="game_sync_err_game_storage">游戏存储不可用</string>
     <string name="game_sync_err_manifests">Steam 清单文件不可用</string>
     <string name="content_system_many">多种平台</string>
