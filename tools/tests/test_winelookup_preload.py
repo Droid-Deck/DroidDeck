@@ -652,6 +652,16 @@ class WholeTreeTest(WineLookupTest):
         self.assertEqual(self.ask(f"{inside}/other", "i"), ("missing", "-", 1))
         self.assertEqual(self.ask(f"{self.drive}/hl2/other"), ("missing", "-", 0))
 
+    def test_internal_folders_do_not_push_each_other_out(self):
+        self.start()
+        self.warm()
+        folders = [self.devices.parent / f"internal{i}" for i in range(40)]
+        for folder in folders:
+            folder.mkdir()
+            self.ask(f"{self.devices}/z:{folder}/other")
+        for folder in folders:
+            self.assertEqual(self.ask(f"{self.devices}/z:{folder}/other"), ("missing", "-", 1))
+
     def test_a_link_to_shared_storage_is_followed_at_once(self):
         link = self.library.parent / "library-link"
         link.symlink_to(self.library)
@@ -666,6 +676,23 @@ class WholeTreeTest(WineLookupTest):
         link.symlink_to(other)
         self.assertEqual(self.ask(f"{game}/hl2/other")[0], "file")
         self.assertEqual(self.ask(f"{game}/hl2/Pak.vpk")[0], "missing")
+
+    def test_an_internal_folder_that_became_a_link_is_followed_at_once(self):
+        swapped = self.library.parent / "swapped"
+        (swapped / "inside").mkdir(parents=True)
+        self.start()
+        self.warm(f"{self.devices}/z:{swapped}/inside")
+        shutil.rmtree(swapped)
+        swapped.symlink_to(self.library.parent)
+        game = f"{self.devices}/z:{swapped}/{self.library.name}/steamapps/common/Game"
+        self.warm(game)
+        self.assertEqual(self.ask(f"{game}/hl2/other")[0], "missing")
+        other = self.library.parent / "other"
+        (other / self.library.name / "steamapps/common/Game/hl2").mkdir(parents=True)
+        (other / self.library.name / "steamapps/common/Game/hl2/other").write_text("x")
+        swapped.unlink()
+        swapped.symlink_to(other)
+        self.assertEqual(self.ask(f"{game}/hl2/other")[0], "file")
 
     def test_shared_storage_found_after_internal_folders(self):
         self.start()
