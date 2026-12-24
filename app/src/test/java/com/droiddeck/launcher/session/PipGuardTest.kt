@@ -71,9 +71,13 @@ class PipGuardTest {
     }
 
     @Test fun aRestoredFrontEndHandsItsStateToTheOneThatReplacesIt() {
-        pinned(FrontEndActivity::class.java, Intent(link), Bundle().apply { putString("queued", "launch") })
+        val activity = pinned(FrontEndActivity::class.java, Intent(link), Bundle().apply { putString("queued", "launch") })
+        val claim = shadowOf(activity).nextStartedActivity.getStringExtra(FrontEndActivity.EXTRA_HANDOFF)
 
-        assertEquals("launch", LauncherHandoff.take()?.getString("queued"))
+        assertNull(LauncherHandoff.take(null))
+        assertNull(LauncherHandoff.take("another"))
+        assertEquals("launch", LauncherHandoff.take(claim)?.getString("queued"))
+        assertNull(LauncherHandoff.take(claim))
     }
 
     @Test fun aScreenThatStillLandsInTheFloatingTaskIsNotMovedAgain() {

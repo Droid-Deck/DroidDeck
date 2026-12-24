@@ -5,7 +5,6 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.os.Bundle
 import android.util.Log
-import androidx.activity.ComponentActivity
 import com.droiddeck.launcher.FrontEndActivity
 import com.droiddeck.launcher.HomeApp
 import java.util.UUID
@@ -30,14 +29,9 @@ object PipGuard {
         if (PipPolicy.mayFloat(activity.javaClass.name)) return
         val moved = move != null && activity.intent.getStringExtra(EXTRA_MOVE) == move
         if (moved) move = null
-        if (activity.isInPictureInPictureMode) {
-            if (moved) return
-            val restored = savedInstanceState != null || activity.intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
-            leave(activity, if (activity is FrontEndActivity && restored) activity.successor(savedInstanceState ?: Bundle()) else Intent(activity.intent))
-        } else (activity as? ComponentActivity)?.addOnPictureInPictureModeChangedListener {
-            if (it.isInPictureInPictureMode && !activity.isFinishing)
-                leave(activity, if (activity is FrontEndActivity) activity.successor(null) else Intent(activity.intent))
-        }
+        if (moved || !activity.isInPictureInPictureMode) return
+        val restored = savedInstanceState != null || activity.intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        leave(activity, if (activity is FrontEndActivity && restored) activity.successor(savedInstanceState ?: Bundle()) else Intent(activity.intent))
     }
 
     fun destroyed(activity: Activity) {
