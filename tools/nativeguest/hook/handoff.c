@@ -409,6 +409,8 @@ static void ddh_find_parent_table(void) {
     int report = -1;
     const char *spec = getenv("DDH_TABLE");
     if (spec && getenv("DDH_WORKER_PID") && atoi(getenv("DDH_WORKER_PID")) == getpid()) report = atoi(spec);
+    // A snapshot's restorer (DDSNAP_COORD) carries the tables of the processes it restores across its execs.
+    int restorer = getenv("DDSNAP_COORD") != NULL;
     static int open_fds[DDH_LISTED_FDS];
     int count = ddh_list_fds(open_fds, DDH_LISTED_FDS);
     for (int i = 0; i < count; i++) {
@@ -417,6 +419,7 @@ static void ddh_find_parent_table(void) {
             ddh_keep(fd);
             continue;
         }
+        if (restorer) continue;
         int n = snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
         if (n <= 0) continue;
         long len = syscall(SYS_readlinkat, AT_FDCWD, path, target, sizeof(target) - 1);
