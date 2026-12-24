@@ -4037,11 +4037,18 @@ static int saved_id(int32_t vpid) {
   return 0;
 }
 
+static int in_saved_vdso(uint64_t pc) {
+  for (int i = 0; i < nvmas; i++)
+    if (vmas[i].kind == VMA_VDSO && pc >= vmas[i].start && pc < vmas[i].end) return 1;
+  return 0;
+}
+
 static void retarget_waits(void) {
   for (int t = 0; t < nthreads; t++) {
     struct user_pt_regs *r = &threads[t].regs;
     int32_t id = 0;
-    int at = pc_in_code(r->pc) ? waited_id(r, *(const uint32_t *)(uintptr_t)r->pc, &id) : -1;
+    // A thread stopped in the vdso was reading a clock, and the vdso is not back in its place yet.
+    int at = pc_in_code(r->pc) && !in_saved_vdso(r->pc) ?waited_id(r, *(const uint32_t *)(uintptr_t)r->pc, &id) : -1;
     if (at < 0) continue;
     int32_t vpid = id > 0 ? id : -id;
     int32_t real = saved_id(vpid) ? restored_pid(vpid) : -1;
