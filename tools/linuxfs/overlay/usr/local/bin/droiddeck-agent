@@ -1625,6 +1625,15 @@ HOST_STOP_SECONDS = 2
 TRIM_SECONDS = 20
 
 
+def share_one_heap():
+    # glibc gives every thread a heap of its own, and a kernel with huge pages always on fills each with a 2 MB page.
+    m_arena_max = -8
+    try:
+        ctypes.CDLL(None).mallopt(m_arena_max, 1)
+    except (OSError, AttributeError):
+        pass
+
+
 def trim_memory():
     # Compiling the scripts leaves megabytes of freed blocks that glibc keeps.
     try:
@@ -2051,6 +2060,7 @@ def main(argv):
             return 0 if steam_clear_pending_interstitial(Path(base) / "agent", argv[1]) else 1
         except (AgentError, OSError, ValueError):
             return 1
+    share_one_heap()
     clean_up_on_signals()
     trim_memory_later()
     serve(Path(base) / "agent", focus="--no-focus" not in argv)

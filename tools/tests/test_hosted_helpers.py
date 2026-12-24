@@ -109,6 +109,22 @@ class HostedHelperTest(unittest.TestCase):
         self.assertTrue(self.ask(kind='ping')['ok'])
         self.assertIsNone(self.agent.poll())
 
+    @unittest.skipUnless(sys.maxsize > 2**32 and os.confstr('CS_GNU_LIBC_VERSION'), 'requires 64-bit glibc')
+    def test_the_threads_share_one_heap(self):
+        self.start()
+        self.ask(kind='host', program='droiddeck-pace-cores', argv=[])
+        wait_for(self, lambda: self.ticks() > 3, 'the helper did not run')
+        self.assertTrue(self.ask(kind='ping')['ok'])
+        heaps = []  # a thread's heap starts at a multiple of 64 MB, which it reserves
+        previous = None
+        for line in Path('/proc/%d/maps' % self.agent.pid).read_text().splitlines():
+            span, mode = line.split()[:2]
+            start, end = (int(value, 16) for value in span.split('-'))
+            if previous and previous[2] == 'rw-p' and mode == '---p' and previous[1] == start and end - previous[0] == 64 << 20:
+                heaps.append(span)
+            previous = start, end, mode
+        self.assertEqual(heaps, [])
+
     def test_a_helper_that_exits_leaves_the_agent_running(self):
         self.start(login1=EXITING)
         self.ask(kind='host', program='droiddeck-login1', argv=[])
