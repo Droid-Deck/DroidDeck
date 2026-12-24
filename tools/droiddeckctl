@@ -1356,6 +1356,10 @@ def settings_request(adb: str, serial: str, request: dict) -> dict:
     return provider_call(adb, serial, "settings", request=request, timeout=40)
 
 
+def driver_request(adb: str, serial: str, request: dict) -> dict:
+    return provider_call(adb, serial, "driver", request=request, timeout=40)
+
+
 def setting_control(adb: str, serial: str, label: str | None, tag: str | None, value: str | None,
                     navigate: bool = True) -> dict:
     """Read or set a setting by its label or tag, opening the settings page or drawer page that holds it."""
@@ -2065,6 +2069,12 @@ def execute(args: argparse.Namespace, adb: str, serial: str) -> dict:
     if command == "displays":
         return add_serial({"ok": True, "command": "displays", "displays": displays(adb, serial)}, serial)
 
+    if command == "driver":
+        if args.driver_op == "show":
+            return add_serial(checked(driver_request(adb, serial, {"op": "show"}), "DRIVER_FAILED"), serial)
+        return add_serial(checked(driver_request(adb, serial, {"op": "select", "id": args.id, "side": args.side}),
+                                  "DRIVER_FAILED"), serial)
+
     raise ControlError(f"Unknown command: {command}", "UNKNOWN_COMMAND")
 
 
@@ -2072,6 +2082,7 @@ EPILOG = """\
 hands-off recipes:
   droiddeckctl devices                                  which devices are connected (pick one with --serial Retroid)
   droiddeckctl settings set "Frame limit" 30            change a setting through its own control
+  droiddeckctl driver show                              which Vulkan drivers are set (Linux guest and Android host)
   droiddeckctl settings list offline                    find a setting and where it lives
   droiddeckctl drawer open hud                          open the in-game drawer on a page
   droiddeckctl steam status                             signed in? cloud sync running? offline mode?
@@ -2383,6 +2394,12 @@ def build_parser() -> argparse.ArgumentParser:
     companion_remove.add_argument("id")
 
     prefs = commands.add_parser("prefs", help="the app's preferences (debugging tools)")
+    driver = commands.add_parser("driver", help="the Vulkan driver selection for Linux games and the Android host (debugging tools)")
+    driver_ops = driver.add_subparsers(dest="driver_op", required=True)
+    driver_ops.add_parser("show", help="configured drivers and what the running session actually uses")
+    driver_select = driver_ops.add_parser("select", help="persist the selection; a running session keeps its own driver until the next start")
+    driver_select.add_argument("id", help="a driver id from `driver show`")
+    driver_select.add_argument("--side", choices=["linux", "android"], default="linux")
     prefs_ops = prefs.add_subparsers(dest="prefs_op", required=True)
     prefs_get = prefs_ops.add_parser("get")
     prefs_get.add_argument("file", help="preferences file, e.g. session")

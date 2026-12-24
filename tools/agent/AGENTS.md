@@ -28,6 +28,10 @@ from what tripped agents up on real devices.
   a number); it opens the page or drawer page that holds it. `settings list <words>` finds labels.
   `drawer open|close|page <page>` drives the in-game menu; `steam status` says whether Steam is
   signed in, offline, or skipping cloud sync, and `steam online` turns offline mode off.
+- Vulkan drivers: `droiddeckctl driver show` lists the configured Android and Linux drivers, what
+  the running session actually loads, and the selection for the next start; `droiddeckctl driver
+  select <id> [--side android]` persists a row. A running game keeps its own driver until the
+  next game or session start.
 - `input` drives a game session that has drawn a frame; only the guest sees it. For the launcher's
   own screens use `droiddeckctl ui click <tag>` (`ui dump --compact` lists tags), or
   `droiddeckctl android key BACK` / `android tap X Y --display bottom`.

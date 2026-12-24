@@ -94,6 +94,7 @@ class AgentBridgeProvider : ContentProvider() {
         "ui" -> AgentUi.handle(request)
         "drawer" -> AgentDrawer.handle(request)
         "settings" -> AgentSettings.handle(context, request)
+        "driver" -> AgentDrivers.handle(context, request)
         "steam" -> AgentSteam.handle(context, request)
         "guest" -> {
             AgentAccess.requireCommands(context)

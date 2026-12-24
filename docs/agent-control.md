@@ -209,6 +209,8 @@ tools/droiddeckctl prefs set session some_key 30 --type int
 tools/droiddeckctl prefs set session some_key --type remove
 tools/droiddeckctl companion push ./packages/isaac-duo --app 250900
 tools/droiddeckctl companion list|enable <id> <appid>|disable <appid>|remove <id>
+tools/droiddeckctl driver show
+tools/droiddeckctl driver select <id> [--side linux|android]
 
 tools/droiddeckctl logs latest ./session-artifacts
 tools/droiddeckctl screenshot

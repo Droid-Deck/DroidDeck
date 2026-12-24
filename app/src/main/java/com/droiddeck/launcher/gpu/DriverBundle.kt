@@ -168,6 +168,24 @@ object DriverBundle {
         SessionPrefs.setLinuxDriver(context, bundle.linuxId)
     }
 
+    /** Persist a single driver-menu row the same way the in-app menus do; returns the bundle applied, if any. */
+    fun selectRow(context: Context, id: String, linux: Boolean): Bundle? {
+        if (!linux && id == TurnipDriver.AUTO) {
+            selectDisplay(context, id)
+            if (SessionPrefs.gpuDriverMode(context) != SessionPrefs.GPU_DRIVERS_AUTO) {
+                SessionPrefs.setGpuDriverMode(context, SessionPrefs.GPU_DRIVERS_AUTO)
+                AutoDriverTrial.reset(context)
+            }
+            return null
+        }
+        val bundle = containing(context, id, linux)
+        if (bundle != null) select(context, bundle, explicitAndroidPick = !linux)
+        else if (linux) SessionPrefs.setLinuxDriver(context, id)
+        else selectDisplay(context, id)
+        SessionPrefs.setGpuDriverMode(context, SessionPrefs.GPU_DRIVERS_MIX)
+        return bundle
+    }
+
     fun selectDisplay(context: Context, id: String) {
         val left = active(context)
         val previousDisplay = SessionPrefs.androidDriver(context)
