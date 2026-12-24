@@ -33,7 +33,6 @@
 #include <stddef.h>
 #include <sys/file.h>
 #include <sys/inotify.h>
-#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/personality.h>
 #include <sys/prctl.h>
@@ -4580,62 +4579,6 @@ static void open_trace(void) {
   }
 }
 
-struct gpu_alloc_id {
-  unsigned int id, flags;
-  size_t size, mmapsize;
-  unsigned long gpuaddr, pad[2];
-};
-
-struct gpu_free_id {
-  unsigned int id, pad;
-};
-
-#define GPU_ALLOC_ID _IOWR(0x09, 0x34, struct gpu_alloc_id)
-#define GPU_FREE_ID _IOWR(0x09, 0x35, struct gpu_free_id)
-#define GPU_ALIGN_1M (20u << 16)
-#define GPU_RESERVE_BLOCK (64ULL << 20)
-#define GPU_RESERVE_MAX 256
-
-static uint64_t staged_gpu_bytes(void) {
-  uint64_t bytes = 0;
-  for (int i = 0; i < set.nprocs; i++) {
-    if (!procs[i].vk_control) continue;
-    char path[PATH_LEN + 32];
-    struct stat st;
-    snprintf(path, sizeof(path), "%s/vk/%d.bin", snapdir, procs[i].vpid);
-    if (syscall(SYS_newfstatat, AT_FDCWD, path, &st, 0) == 0) bytes += (uint64_t)st.st_size;
-  }
-  return bytes;
-}
-
-static unsigned int gpu_reserved[GPU_RESERVE_MAX];
-static int gpu_reserved_count, gpu_reserve_fd = -1;
-
-static void gpu_reserve(uint64_t bytes) {
-  if (!bytes) return;
-  gpu_reserve_fd = (int)syscall(SYS_openat, AT_FDCWD, "/dev/kgsl-3d0", O_RDWR | O_CLOEXEC, 0);
-  if (gpu_reserve_fd < 0) return;
-  uint64_t held = 0;
-  while (held < bytes && gpu_reserved_count < GPU_RESERVE_MAX) {
-    struct gpu_alloc_id a = {.flags = GPU_ALIGN_1M, .size = GPU_RESERVE_BLOCK};
-    if (ioctl(gpu_reserve_fd, GPU_ALLOC_ID, &a) != 0) break;
-    gpu_reserved[gpu_reserved_count++] = a.id;
-    held += GPU_RESERVE_BLOCK;
-  }
-  say("restore: %llu MB held for %llu MB of GPU memory", (unsigned long long)(held >> 20), (unsigned long long)(bytes >> 20));
-}
-
-static void gpu_unreserve(void) {
-  if (gpu_reserve_fd < 0) return;
-  for (int i = 0; i < gpu_reserved_count; i++) {
-    struct gpu_free_id f = {.id = gpu_reserved[i]};
-    ioctl(gpu_reserve_fd, GPU_FREE_ID, &f);
-  }
-  gpu_reserved_count = 0;
-  close(gpu_reserve_fd);
-  gpu_reserve_fd = -1;
-}
-
 static int cmd_restore(void) {
   load_set();
   plan_clock_shift(set.mono_ns, set.boot_ns);
@@ -4675,7 +4618,6 @@ static int cmd_restore(void) {
   for (int i = 0; i < set.nobjs; i++)
     say("object %d kind %d at %d: %ld (%s)", i, objs[i].kind, obj_fd(i), syscall(SYS_fcntl, obj_fd(i), F_GETFD), objs[i].path);
   say("restore: %d processes, %d objects", set.nprocs, set.nobjs);
-  gpu_reserve(staged_gpu_bytes());
   char coord[64];
   int service = coord_listen(coord, sizeof(coord));
   setenv("DDSNAP_COORD", coord, 1);
@@ -4713,7 +4655,6 @@ static int cmd_restore(void) {
   }
   close(service);
   int orphans = keep_orphan_pipes();
-  gpu_unreserve();
   say("restore: all processes ready, starting them");
   __atomic_store_n(&bar->go, 1, __ATOMIC_RELEASE);
   syscall(SYS_futex, &bar->go, FUTEX_WAKE, 0x7fffffff);
