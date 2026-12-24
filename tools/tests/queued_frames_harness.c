@@ -17,7 +17,7 @@ void test_storage_ok(struct vkp_image *img, int yes);
 void present_setup(void);
 void layer_setup(void);
 void ordinary_targets(void);
-int layer_time_asked(void);
+int layer_time_asked(int last_of_group);
 int layer_pool(void);
 void layer_blittable(int yes);
 void layer_storage_ok(int yes);
@@ -114,10 +114,11 @@ void ordinary_targets(void) {
 
 static int g_time_asked;
 static void note_time(ASurfaceTransaction *t, int64_t ns) { g_time_asked = 1; }
-int layer_time_asked(void) {
+int layer_time_asked(int last_of_group) {
     void (*kept)(ASurfaceTransaction *, int64_t) = api.setDesiredPresentTime;
     api.setDesiredPresentTime = note_time;
     g_time_asked = 0;
+    if (last_of_group) { g_group_frames = 2; g_group_index = 1; }
     apply_present_time(NULL, 1, 0);
     api.setDesiredPresentTime = kept;
     return g_time_asked;
@@ -470,11 +471,12 @@ int test_clock(clockid_t id, struct timespec *t) {
 static struct { void *ctx; void (*fn)(void *, void *); int64_t due; } completions[64];
 static int ncompletions;
 void sc_layer_frame_timeline(int64_t present_ns, int64_t deadline_ns, int64_t period_ns);
+static int last_of_group;
 static int time_asked_after(int quarters) {
     now += (int64_t)PERIOD * quarters / 4;
     const int64_t next = (now / PERIOD + 1) * PERIOD;
     sc_layer_frame_timeline(next + PERIOD, next, PERIOD);
-    return layer_time_asked();
+    return layer_time_asked(last_of_group);
 }
 static void close_frames(void) {
     for (int i = 0; i < 40; i++) time_asked_after(12);
@@ -483,6 +485,10 @@ static void close_frames(void) {
         assert(time_asked_after(20));
         assert(!time_asked_after(4));
     }
+    assert(time_asked_after(20));
+    last_of_group = 1;
+    assert(time_asked_after(4));
+    last_of_group = 0;
     for (int i = 0; i < 80; i++) time_asked_after(4);
     for (int i = 0; i < 20; i++) assert(time_asked_after(4));
 }
