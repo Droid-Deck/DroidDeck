@@ -676,5 +676,179 @@ class WholeTreeTest(WineLookupTest):
         self.assertEqual(self.ask(f"{self.drive}/hl2/other"), ("missing", "-", 0))
 
 
+INDEX_HARNESS_C = r"""
+#define _GNU_SOURCE
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "winelookup.c"
+
+static void make_file(const char *dir, const char *name) {
+  char path[PATH_MAX];
+  snprintf(path, sizeof(path), "%s/%s", dir, name);
+  int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+  assert(fd >= 0);
+  close(fd);
+}
+
+int main(int argc, char **argv) {
+  assert(argc == 2);
+  const char *root = argv[1];
+  uint64_t h1 = 0, h2 = 0;
+
+  assert(hash_folded_entry("Shader_ABC.bin", &h1) == 1);
+  assert(h1 == hash_folded("shader_abc.bin", 14));
+  assert(hash_folded_entry("file\xE2\x84\xAA.txt", &h2) == 0);
+  assert(hash_folded_entry("file\xC5\xBF.txt", &h2) == 0);
+  assert(hash_folded_entry("caf\xC3\xA9.dat", &h2) == 1);
+  assert(hash_folded_entry("trail\xE2", &h2) == 1);
+  assert(hash_folded_entry("trail\xE2\x84", &h2) == 1);
+  assert(hash_folded_entry("trail\xC5", &h2) == 1);
+  assert(nonzero_hash(0) == 1);
+
+  char large_dir[PATH_MAX];
+  snprintf(large_dir, sizeof(large_dir), "%s/large", root);
+  assert(mkdir(large_dir, 0755) == 0);
+  for (int i = 0; i < 300; i++) {
+    char name[48];
+    snprintf(name, sizeof(name), "Asset_%04d.pak", i);
+    make_file(large_dir, name);
+  }
+  make_file(large_dir, "CaseTwin");
+  make_file(large_dir, "casetwin");
+
+  struct dir *d = calloc(1, sizeof(*d));
+  assert(d != NULL);
+  d->path = strdup(large_dir);
+  d->len = strlen(large_dir);
+  d->wd = 17;
+  d->fd = -1;
+  list(d);
+  assert(d->listed == 1 && d->unlistable == 0 && d->n >= 302 && d->names != NULL);
+  assert(lacks(d, "asset_0150.pak", 14) == 0);
+  assert(lacks(d, "ASSET_0299.PAK", 14) == 0);
+  assert(lacks(d, "CASETWIN", 8) == 0);
+  assert(lacks(d, "missing_999.pak", 15) == 1);
+  assert(lacks(d, "bad~1.pak", 9) == 0);
+
+  char special_dir[PATH_MAX];
+  snprintf(special_dir, sizeof(special_dir), "%s/special", root);
+  assert(mkdir(special_dir, 0755) == 0);
+  make_file(special_dir, "kelvin_\xE2\x84\xAA.dat");
+  struct dir *ds = calloc(1, sizeof(*ds));
+  assert(ds != NULL);
+  ds->path = strdup(special_dir);
+  ds->len = strlen(special_dir);
+  ds->wd = 18;
+  ds->fd = -1;
+  list(ds);
+  assert(ds->listed == 0 && ds->unlistable == 1 && ds->names == NULL);
+
+  notify = out_of_the_way(inotify_init1(IN_NONBLOCK | IN_CLOEXEC), WATCH_SIGNAL);
+  assert(notify >= 0);
+  int wd_large = watch(large_dir, WATCHED);
+  int wd_special = watch(special_dir, WATCHED);
+  assert(wd_large >= 0 && wd_special >= 0 && wd_large != wd_special);
+
+  d->wd = wd_large;
+  d->checked = 12345;
+  ds->wd = wd_special;
+  ds->checked = 12345;
+
+  struct dir *alias = calloc(1, sizeof(*alias));
+  assert(alias != NULL);
+  alias->path = strdup(large_dir);
+  alias->len = strlen(large_dir);
+  alias->wd = wd_large;
+  alias->fd = -1;
+  alias->checked = 12345;
+  list(alias);
+  assert(alias->listed == 1 && alias->names != NULL);
+
+  d->hash = hash_exact(d->path, d->len);
+  alias->hash = hash_exact("alias", 5);
+  d->next = buckets[d->hash % BUCKETS];
+  buckets[d->hash % BUCKETS] = d;
+  alias->next = buckets[alias->hash % BUCKETS];
+  buckets[alias->hash % BUCKETS] = alias;
+  ds->hash = hash_exact(ds->path, ds->len);
+  ds->next = buckets[ds->hash % BUCKETS];
+  buckets[ds->hash % BUCKETS] = ds;
+
+  d->wd_next = wd_buckets[wd_slot(d->wd)];
+  wd_buckets[wd_slot(d->wd)] = d;
+  alias->wd_next = wd_buckets[wd_slot(alias->wd)];
+  wd_buckets[wd_slot(alias->wd)] = alias;
+  ds->wd_next = wd_buckets[wd_slot(ds->wd)];
+  wd_buckets[wd_slot(ds->wd)] = ds;
+  ndirs = 3;
+
+  assert(watched_by(-1) == NULL);
+  assert(watched_by(99999) == NULL);
+  int seen_large = 0;
+  for (struct dir *cur = watched_by(wd_large); cur; cur = cur->wd_next)
+    if (cur->wd == wd_large) seen_large++;
+  assert(seen_large == 2);
+  assert(watched_by(wd_special) == ds);
+
+  make_file(large_dir, "late_trigger.pak");
+  pump();
+  assert(d->checked == 0 && d->listed == 0 && d->names == NULL && d->changes == 1);
+  assert(alias->checked == 0 && alias->listed == 0 && alias->names == NULL && alias->changes == 1);
+  assert(ds->checked == 12345 && ds->changes == 0);
+
+  reset();
+  assert(watched_by(wd_large) == NULL);
+  assert(watched_by(wd_special) == NULL);
+  assert(all_names == 0 && ndirs == 0);
+  return 0;
+}
+"""
+
+
+@unittest.skipUnless(sys.platform == "linux" and shutil.which("cc") and sys.maxsize > 2**32,
+                     "needs Linux and a 64-bit C compiler")
+class WineLookupIndexTest(unittest.TestCase):
+    def compile_and_run(self, extra_flags=(), probe_flags=()):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            probe = root / "ptr8.c"
+            probe.write_text("#if __SIZEOF_POINTER__ != 8\n#error not 64-bit\n#endif\n")
+            if subprocess.run(["cc", "-E", str(probe)], capture_output=True).returncode != 0:
+                self.skipTest("winelookup index requires a 64-bit C compiler target")
+            if probe_flags:
+                san_src = root / "san_probe.c"
+                san_bin = root / "san_probe"
+                san_src.write_text("int main(void) { return 0; }\n")
+                san_probe = subprocess.run(["cc", *probe_flags, str(san_src), "-o", str(san_bin)],
+                                           capture_output=True, text=True)
+                if san_probe.returncode != 0:
+                    self.skipTest(f"sanitizer toolchain unavailable: {san_probe.stderr.strip()}")
+            harness = root / "harness.c"
+            binary = root / "harness"
+            work = root / "work"
+            work.mkdir()
+            harness.write_text(INDEX_HARNESS_C)
+            flags = ["-O2", "-Wall", "-Wextra", "-Werror", *extra_flags, "-I", str(PRELOAD),
+                     str(harness), "-o", str(binary), "-pthread", "-ldl"]
+            build = subprocess.run(["cc", *flags], capture_output=True, text=True)
+            if build.returncode != 0:
+                self.fail(build.stderr)
+            run = subprocess.run([str(binary), str(work)], capture_output=True, text=True, timeout=30)
+            self.assertEqual(run.returncode, 0, run.stderr)
+
+    def test_wd_index_and_name_hash_set(self):
+        self.compile_and_run()
+
+    def test_wd_index_and_name_hash_set_sanitizers(self):
+        san_flags = ("-fsanitize=address,undefined", "-fno-sanitize-recover=undefined")
+        self.compile_and_run(extra_flags=san_flags, probe_flags=san_flags)
+
+
 if __name__ == "__main__":
     unittest.main()
