@@ -501,15 +501,13 @@ object StorageScan {
         val flatpak = m(File(rootfs, "root/.local/share/flatpak"))
         val desktopPresent = DesktopCatalog.desktopPresent(context)
         val desktopMeasured = if (desktopPresent) {
-            runCatching {
-                val metaBytes = DesktopCatalog.desktopMetaDir(context)?.let { walker.measure(it) } ?: 0L
-                val fileBytes = DesktopCatalog.desktopFiles(context).sumOf { file ->
-                    if (java.nio.file.Files.isRegularFile(file.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-                        walker.measure(file)
-                    } else 0L
-                }
-                metaBytes + fileBytes
-            }.getOrDefault(0L).coerceAtLeast(0L)
+            val metaBytes = runCatching { DesktopCatalog.desktopMetaDir(context)?.let { walker.measure(it) } ?: 0L }.getOrDefault(0L)
+            val fileBytes = runCatching { DesktopCatalog.desktopFiles(context) }.getOrDefault(emptyList()).sumOf { file ->
+                if (java.nio.file.Files.isRegularFile(file.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                    walker.measure(file)
+                } else 0L
+            }
+            (metaBytes + fileBytes).coerceAtLeast(0L)
         } else 0L
         val rootfsBytes = m(rootfs)
         val systemCaches = SystemCaches.find(rootfs, clientRoots, System.currentTimeMillis())

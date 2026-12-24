@@ -242,6 +242,12 @@ class StorageScanTest {
         try { desktopScanBoundaryAccounting() } finally { StorageScan.diskBytes = blocks }
     }
 
+    @Test fun desktopScanKeepsMetadataBytesWhenManifestIsUnreadable() {
+        val blocks = StorageScan.diskBytes
+        StorageScan.diskBytes = { if (android.system.OsConstants.S_ISREG(it.st_mode)) it.st_size else 0 }
+        try { desktopScanCorruptManifestAccounting() } finally { StorageScan.diskBytes = blocks }
+    }
+
     private fun writeDesktopPack(rootfs: File, entries: List<Triple<Char, String, Long>>): File {
         File(rootfs, com.droiddeck.launcher.runtime.DesktopPack.INFO).apply {
             parentFile?.mkdirs()
@@ -339,5 +345,31 @@ class StorageScanTest {
         assertNull(com.droiddeck.launcher.runtime.DesktopCatalog.desktopMetaDir(app))
         val escaped = StorageScan.scan(app)
         assertEquals(0L, escaped.desktopBytes)
+    }
+
+    private fun desktopScanCorruptManifestAccounting() {
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+        val rootfs = com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(app)
+        File(rootfs, "usr/bin/base").apply { parentFile?.mkdirs(); writeBytes(ByteArray(32768)) }
+        File(rootfs, com.droiddeck.launcher.runtime.DesktopPack.INFO).apply {
+            parentFile?.mkdirs()
+            writeText("""{"tag":"ubuntu-r1-desktop","url":"https://example.invalid/desktop.tar.zst","sha256":"00","size":1}""")
+        }
+        File(rootfs, ".droiddeck-pkg-${com.droiddeck.launcher.runtime.DesktopCatalog.DESKTOP_ID}").apply {
+            parentFile?.mkdirs()
+            writeText("ubuntu-r1-desktop\n")
+        }
+        val manifest = File(rootfs, "${com.droiddeck.launcher.runtime.DesktopPack.META}/files.tsv.gz").apply {
+            parentFile?.mkdirs()
+            writeBytes(byteArrayOf(1, 2, 3, 4))
+        }
+        val original = File(rootfs, "${com.droiddeck.launcher.runtime.DesktopPack.META}/originals/usr/lib/saved.so").apply {
+            parentFile?.mkdirs()
+            writeBytes(ByteArray(12288))
+        }
+
+        val report = StorageScan.scan(app)
+        assertTrue(report.desktopPresent)
+        assertEquals(manifest.length() + original.length(), report.desktopBytes)
     }
 }
