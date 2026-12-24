@@ -4269,6 +4269,14 @@
     <string name="gog_repair_action">Perbaiki file</string>
     <string name="gog_refresh_action">Segarkan instalasi</string>
     <string name="gog_select_patch">Pilih</string>
+    <string name="stores_install_build">Versi</string>
+    <string name="gog_mac_hint">Berjalan lewat Machlator, tanpa Proton.</string>
+    <string name="gog_mac_unusable">Versi macOS gim ini memerlukan Mac Intel dan tidak dapat berjalan di sini.</string>
+    <string name="gog_switch">Beralih ke versi %1$s</string>
+    <string name="gog_switch_saves">Kedua versi memiliki simpanan terpisah di perangkat ini.</string>
+    <string name="gog_switch_later">Versi %1$s dihapus setelah unduhan selesai.</string>
+    <string name="gog_switch_first">Kedua versi tidak muat bersamaan. Versi %1$s dihapus sebelum unduhan dimulai.</string>
+    <string name="cloud_mac_local">GOG tidak punya simpanan cloud untuk versi macOS. Simpanan tetap di perangkat ini.</string>
     <string name="stores_gamejolt_not_owned">Tidak ada di pustaka Game Jolt Anda</string>
     <string name="stores_gamejolt_no_build">Tidak ada unduhan Windows untuk game ini</string>
     <string name="stores_gamejolt_no_exe">Tidak ada game Windows di unduhan</string>

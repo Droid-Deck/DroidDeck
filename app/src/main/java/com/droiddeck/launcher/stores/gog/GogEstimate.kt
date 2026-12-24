@@ -82,12 +82,17 @@ internal object GogEstimate {
             val targetPath = patch.optString("path_target").replace('\\', '/')
             if (targetPath.isNotEmpty()) patchByTarget.putIfAbsent(targetPath, patch)
         }
-        var download = 0L; var required = 0L
+        var download = 0L; var required = 0L; var scratch = 0L
+        // The engine copies a chunk from a file it finished earlier in the same run.
+        val finished = HashSet<Pair<String, Long>>()
+        fun finish(file: JSONObject) {
+            if (reuseChunks) for (chunk in file.optJSONArray("chunks")?.objects().orEmpty()) finished.add(chunk.optString("md5").lowercase() to chunk.optLong("size"))
+        }
         for (file in target.files.objects()) {
             if (cancelled?.get() == true) return Size(download, required)
             if (file.optBoolean("directory")) continue
             val path = file.getString("path")
-            if (pathExists(path) && GogFiles.matches(folder, file, cancelled)) continue
+            if (pathExists(path) && GogFiles.matches(folder, file, cancelled)) { finish(file); continue }
             if (cancelled?.get() == true) return Size(download, required)
             val chunks = file.optJSONArray("chunks")?.objects().orEmpty()
             var stage: File? = null
@@ -113,6 +118,8 @@ internal object GogEstimate {
                             exists = true
                         } else if (cancelled?.get() == true) {
                             return Size(download, required)
+                        } else if (hash.lowercase() to size in finished) {
+                            exists = true
                         } else if (reusable.isNotEmpty()) {
                             for (candidate in reusable[hash.lowercase() to size].orEmpty()) {
                                 if (cancelled?.get() == true) return Size(download, required)
@@ -144,10 +151,13 @@ internal object GogEstimate {
                     }
                 }
             }
+            finish(file)
             download = Math.addExact(download, cost)
             val stageLength = stage?.length() ?: 0L
-            required = Math.addExact(required, maxOf(0, file.getLong("size") - stageLength) + cost)
+            required = Math.addExact(required, maxOf(0, file.getLong("size") - stageLength))
+            // One download at a time lies beside the file it goes into: a chunk, a patch, or a whole file without chunks.
+            scratch = maxOf(scratch, if (chunks.isEmpty() || patch != null) cost else chunks.maxOf { it.optLong("compressedSize") })
         }
-        return Size(download, required)
+        return Size(download, Math.addExact(required, scratch))
     }
 }

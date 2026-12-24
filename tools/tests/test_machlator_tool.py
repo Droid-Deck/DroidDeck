@@ -144,6 +144,36 @@ class MachlatorToolTest(unittest.TestCase):
         self.assertIn("DISABLE_VK_LAYER_VALVE_steam_fossilize_1=1", environment)
         self.assertTrue((compat / "machlator" / "logs").is_dir())
 
+    def store_launch(self, code, verb="waitforexitandrun"):
+        """A shortcut of another store's game, whose store launcher answers with [code] before the game."""
+        if shutil.which("bash") is None or os.name == "nt":
+            self.skipTest("needs bash")
+        steps = self.tmp / "steps"
+        steps.unlink(missing_ok=True)
+        self.make_runtime('#!/bin/sh\necho "game $3" >> %s\nexit 3\n' % steps)
+        store = self.tmp / "store"
+        store.write_text('#!/bin/sh\necho "$@" >> %s\n[ "$1" = --exited ] || exit %d\n' % (steps, code))
+        store.chmod(0o755)
+        launcher = self.tmp / "machlator-tool"
+        launcher.write_text(COMPAT["MAC_LAUNCHER_SH"].replace(COMPAT["MAC_RUNTIME"], str(self.runtime)))
+        launcher.chmod(0o755)
+        env = dict(os.environ, STEAM_COMPAT_DATA_PATH=str(self.tmp / "compatdata/2968465441"), SteamAppId="0", HOME=str(self.tmp),
+                   DD_MACHLATOR_APPS=str(self.tmp / "apps"), DD_MACHLATOR_CLOUD="/nonexistent", DD_STORE_LAUNCH=str(store))
+        done = subprocess.run([str(launcher), verb, "Game.app"], env=env)
+        return done.returncode, steps.read_text().splitlines() if steps.exists() else []
+
+    def test_a_store_games_saves_are_synced_around_it(self):
+        self.assertEqual(self.store_launch(10), (3, ["Game.app", "game Game.app", "--exited --code 3 Game.app"]))
+        # gamescope reports a shortcut by its compatdata folder's name, since Steam passes no app id.
+        self.assertTrue((self.tmp / "apps").read_text().startswith("2968465441 "))
+
+    def test_a_game_without_saves_to_sync_just_runs(self):
+        self.assertEqual(self.store_launch(0), (3, ["Game.app", "game Game.app"]))
+        self.assertEqual(self.store_launch(10, verb="run"), (3, ["game Game.app"]))
+
+    def test_a_store_game_that_must_not_start_does_not(self):
+        self.assertEqual(self.store_launch(12), (1, ["Game.app"]))
+
     def launch(self, **extra):
         self.make_runtime('#!/bin/sh\nprintf "%%s\\n" "$2" >> %s\n' % (self.tmp / "data-dirs"))
         launcher = self.tmp / "machlator-tool"

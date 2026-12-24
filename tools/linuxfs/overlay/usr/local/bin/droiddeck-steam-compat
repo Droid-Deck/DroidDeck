@@ -1892,7 +1892,11 @@ class Helper:
             listed_linux = COMPAT["linux_shortcuts"]()
             linux = listed_linux or {}
             recorded = state.get("linux") if isinstance(state.get("linux"), list) else []
-            apps = sorted(set(apps) | set(asked) | set(linux) | set(recorded) | set(self.unconfirmed), key=COMPAT["app_order"])
+            listed_mac = COMPAT["mac_shortcuts"]()
+            mac = listed_mac or {}
+            recorded_mac = state.get("mac") if isinstance(state.get("mac"), list) else []
+            apps = sorted(set(apps) | set(asked) | set(linux) | set(recorded) | set(mac) | set(recorded_mac) | set(self.unconfirmed),
+                          key=COMPAT["app_order"])
             # A single Runtime.evaluate deadline for the whole library can expire
             # while Steam is still replying, restarting reconciliation from scratch.
             def selections(ids):
@@ -1968,6 +1972,10 @@ class Helper:
             overrides = dict(requested)
             if listed_linux is not None:
                 overrides.update(COMPAT["released_linux"](state, linux, current))
+            if listed_mac is not None:
+                forced = COMPAT["mac_overrides"](state, mac, current)
+                # Machlator staged after this client started is unknown to it until the next start.
+                overrides.update({app: tool for app, tool in forced.items() if tool is None or tool in self.known})
             overrides = {app: tool for app, tool in overrides.items() if app not in refused}
             following = COMPAT["followers"](state, current)
             if recovered:
@@ -2071,6 +2079,8 @@ class Helper:
                 games_applied=COMPAT["applied_game_requests"](game_requests if retry else requests, satisfied, state))
             if listed_linux is not None:
                 state["linux"] = sorted({app for app in linux if app not in refused} | (set(recorded) & refused), key=COMPAT["app_order"])
+            if listed_mac is not None:
+                state["mac"] = sorted({app for app in mac if app not in refused} | (set(recorded_mac) & refused), key=COMPAT["app_order"])
             state.pop("native", None)
             if waiting:
                 state["pending"] = wanted

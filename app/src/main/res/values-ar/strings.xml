@@ -4463,6 +4463,14 @@
     <string name="gog_repair_action">إصلاح الملفات</string>
     <string name="gog_refresh_action">تحديث التثبيت</string>
     <string name="gog_select_patch">اختيار</string>
+    <string name="stores_install_build">الإصدار</string>
+    <string name="gog_mac_hint">يعمل عبر Machlator دون Proton.</string>
+    <string name="gog_mac_unusable">يتطلب إصدار macOS من هذه اللعبة جهاز Mac بمعالج Intel ولا يمكن تشغيله هنا.</string>
+    <string name="gog_switch">التبديل إلى إصدار %1$s</string>
+    <string name="gog_switch_saves">يحتفظ كل إصدار بحفظاته المنفصلة على هذا الجهاز.</string>
+    <string name="gog_switch_later">يُزال إصدار %1$s عند اكتمال التنزيل.</string>
+    <string name="gog_switch_first">لا تتسع المساحة للإصدارين معًا. يُزال إصدار %1$s قبل بدء التنزيل.</string>
+    <string name="cloud_mac_local">لا توفر GOG حفظًا سحابيًا لإصدار macOS. تبقى الحفظات على هذا الجهاز.</string>
     <string name="stores_gamejolt_not_owned">ليس في مكتبة Game Jolt الخاصة بك</string>
     <string name="stores_gamejolt_no_build">لا يوجد تنزيل لنظام Windows لهذه اللعبة</string>
     <string name="stores_gamejolt_no_exe">لم يتم العثور على لعبة Windows في التنزيل</string>

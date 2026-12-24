@@ -63,6 +63,14 @@ object CloudSaves {
         else -> EpicPrefs.get(context)
     }
 
+    /** The macOS build saves elsewhere and may have other files, so its sync state is its own. */
+    private fun stateId(id: String, sidecar: StoreGameSidecar?): String = if (sidecar?.isMac == true) "$id@mac" else id
+
+    private fun macHome(context: Context, folder: File): File? {
+        val game = AddedGames.scan(context).firstOrNull { it.folder.absolutePath == folder.absolutePath } ?: return null
+        return Library.compatdata(context, game.appId and 0xFFFFFFFFL)?.let { File(it, "machlator/home") }
+    }
+
     fun lastSync(context: Context, store: Store, id: String): Long = prefs(context, store).getLong("cloud_sync_$id", 0L)
 
     private fun markSynced(context: Context, store: Store, id: String) = prefs(context, store).edit().putLong("cloud_sync_$id", System.currentTimeMillis()).apply()
@@ -80,8 +88,9 @@ object CloudSaves {
             .putLong("cloud_template_at_$id", System.currentTimeMillis()).apply()
     }
 
-    fun template(context: Context, store: Store, id: String, folder: File, sidecar: StoreGameSidecar): String? {
+    fun template(context: Context, store: Store, gameId: String, folder: File, sidecar: StoreGameSidecar): String? {
         val p = prefs(context, store)
+        val id = stateId(gameId, sidecar)
         if (store == Store.EA) eaRules(context, id)?.let { fresh ->
             if (fresh.isEmpty()) rememberNoCloud(p, id) else p.edit().putString("cloud_template_$id", fresh).remove("cloud_template_at_$id").apply()
             return fresh
@@ -97,7 +106,7 @@ object CloudSaves {
         var gogLocation = ""
         val fetched = when (store) {
             Store.GOG -> {
-                val config = gogConfig(context, id, folder)
+                val config = gogConfig(context, gameId, folder, sidecar.isMac)
                 if (config == null) {
                     if (retryNone) { rememberNoCloud(p, id); return "" }
                     return null
@@ -129,18 +138,19 @@ object CloudSaves {
 
     private fun gogClientId(context: Context, id: String, folder: File): String? =
         GogPrefs.get(context).getString("client_id_$id", null)?.ifEmpty { null }
-            ?: runCatching { JSONObject(File(folder, "goggame-$id.info").readText()).optString("clientId").ifEmpty { null } }.getOrNull()
+            ?: runCatching { JSONObject((File(folder, "goggame-$id.info").takeIf { it.isFile }
+                ?: File(com.droiddeck.launcher.stores.gog.GogMac.installRoot(folder, id), "Contents/Resources/goggame-$id.info")).readText()).optString("clientId").ifEmpty { null } }.getOrNull()
 
     private class GogConfig(val name: String, val location: String)
 
-    private fun gogConfig(context: Context, id: String, folder: File): GogConfig? {
+    private fun gogConfig(context: Context, id: String, folder: File, mac: Boolean): GogConfig? {
         val clientId = gogClientId(context, id, folder) ?: return GogConfig("", "")
         return try {
             val c = URL("https://remote-config.gog.com/components/galaxy_client/clients/$clientId?component_version=2.0.45").openConnection() as HttpURLConnection
             c.connectTimeout = 15_000; c.readTimeout = 15_000
             c.setRequestProperty("User-Agent", "GOG Galaxy")
             if (c.responseCode !in 200..299) { c.disconnect(); return null }
-            val cloud = JSONObject(c.inputStream.bufferedReader().readText()).optJSONObject("content")?.optJSONObject("Windows")?.optJSONObject("cloudStorage")
+            val cloud = JSONObject(c.inputStream.bufferedReader().readText()).optJSONObject("content")?.optJSONObject(if (mac) "MacOS" else "Windows")?.optJSONObject("cloudStorage")
             c.disconnect()
             val locations = cloud?.optJSONArray("locations")
             val picked = CloudSavePaths.gogSaveFromRemote(
@@ -148,7 +158,7 @@ object CloudSaves {
                 locations = (0 until (locations?.length() ?: 0)).mapNotNull { i ->
                     locations!!.optJSONObject(i)?.let { it.optString("name") to it.optString("location") }
                 },
-                clientId = clientId,
+                clientId = if (mac) "" else clientId,
             )
             if (picked == null) GogConfig("", "") else GogConfig(picked.name, picked.template)
         } catch (e: Exception) {
@@ -157,11 +167,13 @@ object CloudSaves {
         }
     }
 
-    private fun gogLocationName(context: Context, id: String, folder: File): String? {
+    private fun gogLocationName(context: Context, gameId: String, folder: File): String? {
         val p = GogPrefs.get(context)
+        val sidecar = StoreGameSidecar.read(folder)
+        val id = stateId(gameId, sidecar)
         p.getString("cloud_location_$id", null)?.ifEmpty { null }?.let { return it }
         if (p.getString("cloud_template_$id", null)?.let { it.isEmpty() || it == TEMPLATE_NONE } == true) return null
-        val config = gogConfig(context, id, folder) ?: return null
+        val config = gogConfig(context, gameId, folder, sidecar?.isMac == true) ?: return null
         if (config.name.isNotEmpty()) p.edit().putString("cloud_location_$id", config.name).apply()
         return config.name.ifEmpty { null }
     }
@@ -174,6 +186,11 @@ object CloudSaves {
             val user = UbisoftAuth.load(context)?.userId?.takeIf { it.isNotEmpty() } ?: return null to "not-signed-in"
             val product = sidecar.extra["productId"]?.toLongOrNull() ?: return null to "unresolved"
             return File(UbisoftConnect.prefix(context), "pfx/drive_c/users/steamuser/Saved Games/Ubisoft/$user/$product") to "ok"
+        }
+        if (store == Store.GOG && sidecar.isMac) {
+            val home = macHome(context, folder) ?: return null to "no-prefix"
+            val dir = CloudSavePaths.gogMac(template, home, com.droiddeck.launcher.stores.gog.GogMac.installRoot(folder, id))
+            return dir to (if (dir == null) "unresolved" else "ok")
         }
         val pfx = prefix(context, folder) ?: return null to "no-prefix"
         val dir = when (store) {
@@ -188,7 +205,8 @@ object CloudSaves {
 
     fun status(context: Context, store: Store, id: String): Status {
         val (dir, reason) = saveFolder(context, store, id)
-        return Status(reason != "no-cloud-saves" && reason != "not-installed", dir, lastSync(context, store, id), reason, conflicts(context, store, id, dir), signedIn(context, store))
+        val state = stateId(id, game(context, store, id)?.second)
+        return Status(reason != "no-cloud-saves" && reason != "not-installed", dir, lastSync(context, store, state), reason, conflicts(context, store, state, dir), signedIn(context, store))
     }
 
 
@@ -342,10 +360,14 @@ object CloudSaves {
         if (alike.isEmpty()) plan else CloudPlan.Plan(plan.transfer, plan.conflicts - alike.toSet(), plan.same + alike, plan.refused)
 
     fun download(context: Context, store: Store, id: String, force: Boolean = false, claim: () -> Boolean = { true }): Result =
-        sync(context, store, id, "down") { dir, cloud -> downWith(context, store, id, dir, cloud, force, claim) }
+        sync(context, store, id, "down") { state, dir, cloud ->
+            // The first sync may meet saves made on this device: an empty baseline makes one that differs from the cloud a conflict.
+            if (state != id && baseline(context, store, scope(store, state, dir)) == null) saveBaseline(context, store, scope(store, state, dir), emptyMap())
+            downWith(context, store, state, dir, cloud, force, claim)
+        }
 
     fun upload(context: Context, store: Store, id: String, force: Boolean = false): Result =
-        sync(context, store, id, "up") { dir, cloud -> upWith(context, store, id, dir, cloud, force) }
+        sync(context, store, id, "up") { state, dir, cloud -> upWith(context, store, state, dir, cloud, force) }
 
     fun downloadOrDefer(context: Context, store: Store, id: String, claim: () -> Boolean): Result =
         downloadOrDefer(context, store, id, Executor { Thread(it, "cloud-deferred").start() }, claim)
@@ -354,7 +376,7 @@ object CloudSaves {
         val app = context.applicationContext
         val g = game(app, store, id) ?: return done(store, id, "down", Result("skipped", 0, 0, "not-installed"))
         if (!g.second.cloud) return done(store, id, "down", Result("skipped", 0, 0, "off"))
-        val ready = { (if (store == Store.UBISOFT) File(UbisoftConnect.prefix(app), "pfx") else prefix(app, g.first))?.let { CloudSavePaths.profile(it).isDirectory } == true }
+        val ready = { g.second.isMac || (if (store == Store.UBISOFT) File(UbisoftConnect.prefix(app), "pfx") else prefix(app, g.first))?.let { CloudSavePaths.profile(it).isDirectory } == true }
         if (ready()) return download(app, store, id, claim = claim)
         executor.execute {
             val end = System.currentTimeMillis() + PREFIX_WAIT_MS
@@ -449,15 +471,16 @@ object CloudSaves {
         return done(Store.EA, id, "$way steam", result)
     }
 
-    private fun sync(context: Context, store: Store, id: String, way: String, body: (File, CloudTransport) -> Result): Result {
+    private fun sync(context: Context, store: Store, id: String, way: String, body: (String, File, CloudTransport) -> Result): Result {
+        val g = game(context, store, id)
+        val state = stateId(id, g?.second)
         val result = try {
-            val g = game(context, store, id)
             when {
                 g == null -> Result("skipped", 0, 0, "not-installed")
                 !g.second.cloud -> Result("skipped", 0, 0, "off")
                 else -> {
                     val (dir, reason) = saveFolder(context, store, id)
-                    if (dir != null && store == Store.GOG) migrateGogNested(context, id, g.first, dir)
+                    if (dir != null && store == Store.GOG && !g.second.isMac) migrateGogNested(context, id, g.first, dir)
                     val cloud = if (dir != null) transport(context, store, id, g.first) else null
                     when {
                         cloud is UbisoftCloudTransport && dir?.parentFile?.name != cloud.user -> Result("skipped", 0, 0, "account-changed")
@@ -466,12 +489,12 @@ object CloudSaves {
                         cloud == null -> Result("skipped", 0, 0, "not-signed-in")
                         cloud is EaCloud && cloud.localDir?.canonicalPath != dir.canonicalPath -> Result("skipped", 0, 0, "rules-changed")
                         cloud is EaCloud && caseCollision(localFiles(dir).keys, cloud::wants) -> Result("failed", 0, 0, "case-collision")
-                        else -> body(dir, cloud).also { if (it.result == "ok") markSynced(context, store, id) }
+                        else -> body(state, dir, cloud).also { if (it.result == "ok") markSynced(context, store, state) }
                     }
                 }
             }
         } catch (e: NoCloudSaves) {
-            rememberNoCloud(prefs(context, store), id)
+            rememberNoCloud(prefs(context, store), state)
             Result("skipped", 0, 0, "no-cloud-saves")
         } catch (e: Exception) {
             Result("failed", 0, 0, e.javaClass.simpleName, detail = cloudFailureDetail(e))
@@ -669,7 +692,7 @@ object CloudSaves {
     fun uploadDirty(context: Context, store: Store, id: String, trigger: String): Result? = synchronized(markLock) {
         val key = "dirty:${store.id}:$id"
         if (!marks(context).contains(key)) return null
-        val r = sync(context, store, id, "up trigger=$trigger") { dir, cloud -> upWith(context, store, id, dir, cloud, force = false) }
+        val r = sync(context, store, id, "up trigger=$trigger") { state, dir, cloud -> upWith(context, store, state, dir, cloud, force = false) }
         if (r.result == "ok" || (r.result == "skipped" && r.reason in FINAL_SKIPS)) marks(context).edit().remove(key).apply()
         r
     }

@@ -4340,6 +4340,14 @@
     <string name="gog_repair_action">Repară fișierele</string>
     <string name="gog_refresh_action">Reîmprospătează instalarea</string>
     <string name="gog_select_patch">Selectează</string>
+    <string name="stores_install_build">Versiune</string>
+    <string name="gog_mac_hint">Rulează prin Machlator, fără Proton.</string>
+    <string name="gog_mac_unusable">Versiunea macOS a acestui joc are nevoie de un Mac cu Intel și nu poate rula aici.</string>
+    <string name="gog_switch">Treci la versiunea %1$s</string>
+    <string name="gog_switch_saves">Cele două versiuni au salvări separate pe acest dispozitiv.</string>
+    <string name="gog_switch_later">Versiunea %1$s este eliminată când descărcarea se termină.</string>
+    <string name="gog_switch_first">Cele două versiuni nu încap împreună. Versiunea %1$s este eliminată înainte de descărcare.</string>
+    <string name="cloud_mac_local">GOG nu are salvări în cloud pentru versiunea macOS. Salvările rămân pe acest dispozitiv.</string>
     <string name="stores_gamejolt_not_owned">Nu este în biblioteca ta Game Jolt</string>
     <string name="stores_gamejolt_no_build">Nu există descărcare pentru Windows la acest joc</string>
     <string name="stores_gamejolt_no_exe">Nu s-a găsit niciun joc Windows în descărcare</string>

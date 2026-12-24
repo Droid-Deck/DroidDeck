@@ -208,6 +208,9 @@ internal fun GameDetail(
         .takeUnless { it.trim().equals(title.trim(), ignoreCase = true) }.orEmpty()
     val scored = scores != null && (scores.metacritic != Lookup.None || scores.hltb != Lookup.None)
     val prefix = game?.protonPrefix?.takeIf { it.isDirectory }
+    val mac = installed?.sidecar?.isMac == true
+    // The install dialog and the maintenance menu show the macOS build from this answer.
+    if (store == Store.GOG && (item?.accessible == true || installed != null)) rememberMacBuild(id)
     val addonTargets = remember(game?.gameId, game?.gameFiles) { game?.let(WowAddons::targets).orEmpty() }
     val resolvedStoreUrl = rememberResolvedStoreUrl(game, store, id, item, listed, installed)
     val storeLink = storePageLink(game, store, id, item, listed, installed, resolvedStoreUrl)
@@ -216,7 +219,7 @@ internal fun GameDetail(
         if (achievementState != null) add(GameTab.ACHIEVEMENTS)
         val cloud = game?.library == Library.XBOX_CLOUD
         if (game != null && !cloud) add(GameTab.LAUNCH)
-        if (game != null && game.library == Library.ADDED && prefix != null) add(GameTab.SAVES)
+        if (game != null && game.library == Library.ADDED && (prefix != null || mac)) add(GameTab.SAVES)
         if (addonTargets.isNotEmpty()) add(GameTab.ADDONS)
         if ((game != null && !cloud) || installed != null) add(GameTab.INSTALL)
     }
@@ -342,7 +345,8 @@ internal fun GameDetail(
                                 }
                                 GameTab.ACHIEVEMENTS -> achievementState?.let { st -> AchievementsTab(StoreAchievements.forSource(store?.id)?.label.orEmpty(), st) }
                                 GameTab.LAUNCH -> if (game != null) LaunchTab(game, s, a, hopRail)
-                                GameTab.SAVES -> if (game != null && prefix != null) SavesTab(game, prefix, a)
+                                GameTab.SAVES -> if (game != null && mac) Column(Modifier.fillMaxWidth().tabPanel(), verticalArrangement = Arrangement.spacedBy(2.dp)) { CloudRows(game, mac = true) }
+                                    else if (game != null && prefix != null) SavesTab(game, prefix, a)
                                 GameTab.ADDONS -> if (game != null) AddonsTab(game, addonTargets, s.sessionRunning, a)
                                 GameTab.INSTALL -> InstallTab(game, installed, item, store)
                             }
@@ -1327,7 +1331,7 @@ private suspend fun updateAddon(
 }
 
 @Composable
-private fun CloudRows(g: Library.SteamGame, onSynced: () -> Unit = {}) {
+private fun CloudRows(g: Library.SteamGame, mac: Boolean = false, onSynced: () -> Unit = {}) {
     val store = Store.byId(g.source)?.takeIf { it != Store.AMAZON } ?: return
     val id = g.storeId ?: return
     val context = LocalContext.current.applicationContext
@@ -1343,6 +1347,7 @@ private fun CloudRows(g: Library.SteamGame, onSynced: () -> Unit = {}) {
     val st = status
     val supported = st?.supported ?: true
     val conflict = st != null && st.conflicts.isNotEmpty()
+    val none = stringResource(if (mac) R.string.cloud_mac_local else R.string.cloud_none)
     fun sync(up: Boolean, force: Boolean = false) {
         if (busy != null) return
         busy = if (up) "up" else "down"
@@ -1352,7 +1357,7 @@ private fun CloudRows(g: Library.SteamGame, onSynced: () -> Unit = {}) {
         }, "cloud-manual").start()
     }
     MenuItem(stringResource(R.string.store_cloud_saves), checked = enabled && supported, enabled = supported,
-        detail = if (!supported) stringResource(R.string.cloud_none) else null) {
+        detail = if (!supported) none else null) {
         val f = folder ?: return@MenuItem
         val next = !enabled
         Thread({
@@ -1364,7 +1369,7 @@ private fun CloudRows(g: Library.SteamGame, onSynced: () -> Unit = {}) {
     val pending = stringResource(R.string.cloud_pending)
     val summary = when {
         st == null || busy != null -> pending
-        !supported -> stringResource(R.string.cloud_none)
+        !supported -> if (mac) null else none
         !st.signedIn || st.reason == "not-signed-in" -> stringResource(R.string.cloud_signed_out)
         st.folder == null -> stringResource(R.string.cloud_not_synced)
         conflict -> stringResource(R.string.cloud_conflict_files, st.conflicts.size)
@@ -1391,6 +1396,7 @@ private fun InstallTab(game: Library.SteamGame?, installed: InstalledStoreGame?,
             add(stringResource(R.string.game_install_folder) to folder.path)
             add(stringResource(R.string.game_install_size) to (size?.let { formatBytes(it) } ?: stringResource(R.string.cloud_pending)))
         }
+        if (sidecar?.isMac == true) add(stringResource(R.string.stores_install_build) to gogBuildName(true))
         sidecar?.extra?.get(StoreLanguage.EXTRA)?.takeIf { it.isNotBlank() }?.let { add(stringResource(R.string.stores_install_language) to StoreLanguage.displayName(it)) }
         sidecar?.installVersion?.takeIf { it.isNotBlank() }?.let { add(stringResource(R.string.game_install_version) to it) }
         sidecar?.installedAt?.takeIf { it > 0 }?.let {

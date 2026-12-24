@@ -4364,6 +4364,14 @@
     <string name="gog_repair_action">Reparar arquivos</string>
     <string name="gog_refresh_action">Renovar instalação</string>
     <string name="gog_select_patch">Selecionar</string>
+    <string name="stores_install_build">Versão</string>
+    <string name="gog_mac_hint">Roda pelo Machlator, sem o Proton.</string>
+    <string name="gog_mac_unusable">A versão para macOS deste jogo precisa de um Mac com Intel e não roda aqui.</string>
+    <string name="gog_switch">Mudar para a versão %1$s</string>
+    <string name="gog_switch_saves">As duas versões têm jogos salvos separados neste dispositivo.</string>
+    <string name="gog_switch_later">A versão %1$s é removida quando o download termina.</string>
+    <string name="gog_switch_first">As duas versões não cabem juntas. A versão %1$s é removida antes do início do download.</string>
+    <string name="cloud_mac_local">A GOG não oferece saves na nuvem para a versão macOS. Eles ficam neste dispositivo.</string>
     <string name="stores_gamejolt_not_owned">Não está na sua biblioteca do Game Jolt</string>
     <string name="stores_gamejolt_no_build">Sem download para Windows deste jogo</string>
     <string name="stores_gamejolt_no_exe">Nenhum jogo para Windows encontrado no download</string>

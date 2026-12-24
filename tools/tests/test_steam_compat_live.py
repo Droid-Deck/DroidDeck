@@ -477,6 +477,30 @@ class ReconcileTest(unittest.TestCase):
         self.assertEqual(page.mapping["3723230429"], "droiddeck-fex")
         self.assertEqual(state["linux"], ["3723230429"])
 
+    def mac_reconcile(self, listed, mapping, known=("machlator",), **state):
+        listing = Path(self.tmp.name) / "added.json"
+        listing.write_text(json.dumps([dict({"appid": 3723230429, "exe": "/x/Game"}, **listed)]))
+        page = FakePage(dict({"0": TOOL, "10": TOOL, "11": TOOL}, **mapping), [TOOL, TOOL_11, *known])
+        (self.state / "state.json").write_text(json.dumps(dict({"default": TOOL, "auto": {"10": TOOL, "11": TOOL}}, **state)))
+        with mock.patch.dict(os.environ, {"DD_ADDED_GAMES": str(listing)}):
+            return page, self.reconcile(page)
+
+    def test_a_macos_build_runs_under_machlator_whatever_was_picked_before(self):
+        for before in (TOOL, TOOL_11, "machlator"):
+            page, state = self.mac_reconcile({"mac": True}, {"3723230429": before})
+            self.assertEqual(page.mapping["3723230429"], "machlator")
+            self.assertEqual(state["mac"], ["3723230429"])
+
+    def test_a_shortcut_switched_from_its_macos_build_goes_back_to_proton(self):
+        page, state = self.mac_reconcile({}, {"3723230429": "machlator", "4000": "machlator"}, mac=["3723230429"])
+        self.assertEqual(page.mapping["3723230429"], TOOL)
+        self.assertEqual(page.mapping["4000"], "machlator")
+        self.assertEqual(state["mac"], [])
+
+    def test_a_client_that_does_not_know_machlator_yet_is_not_told_to_use_it(self):
+        page, _ = self.mac_reconcile({"mac": True}, {"3723230429": TOOL}, known=())
+        self.assertEqual(page.mapping["3723230429"], TOOL)
+
     def test_an_app_the_client_refuses_is_dropped_instead_of_failing_the_sync(self):
         page = FakePage({"0": TOOL, "10": TOOL, "11": "proton_experimental"}, [TOOL, TOOL_11], refused={"1628350"})
         (self.state / "state.json").write_text(json.dumps({"default": TOOL, "auto": {"10": TOOL, "1628350": TOOL}}))

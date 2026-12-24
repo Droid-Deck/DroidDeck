@@ -4381,6 +4381,14 @@
     <string name="gog_repair_action">Opravit soubory</string>
     <string name="gog_refresh_action">Obnovit instalaci</string>
     <string name="gog_select_patch">Vybrat</string>
+    <string name="stores_install_build">Verze</string>
+    <string name="gog_mac_hint">Běží přes Machlator, bez Protonu.</string>
+    <string name="gog_mac_unusable">Verze této hry pro macOS vyžaduje Mac s procesorem Intel a zde ji nelze spustit.</string>
+    <string name="gog_switch">Přepnout na verzi pro %1$s</string>
+    <string name="gog_switch_saves">Obě verze mají na tomto zařízení oddělené uložené pozice.</string>
+    <string name="gog_switch_later">Verze pro %1$s se odstraní po dokončení stahování.</string>
+    <string name="gog_switch_first">Obě verze se vedle sebe nevejdou. Verze pro %1$s se odstraní před začátkem stahování.</string>
+    <string name="cloud_mac_local">GOG nemá pro verzi pro macOS cloudové ukládání. Pozice zůstanou v tomto zařízení.</string>
     <string name="stores_gamejolt_not_owned">Není ve vaší knihovně Game Jolt</string>
     <string name="stores_gamejolt_no_build">Pro tuto hru není ke stažení verze pro Windows</string>
     <string name="stores_gamejolt_no_exe">Ve stahování nebyla nalezena hra pro Windows</string>

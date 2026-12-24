@@ -13,6 +13,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.RandomAccessFile
+import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -22,7 +23,11 @@ internal object GogMaintenance {
     enum class State { UNKNOWN, CHECKING, CURRENT, AVAILABLE, FAILED }
     data class Check(val state: State, val version: String = "", val reason: String = "")
     data class Proposal(val folder: File, val before: GogInstallRecord, val target: GogInstallRecord,
-        val operation: GogOperation, val downloadBytes: Long, val diskBytes: Long, val patch: GogOfflineDownload? = null, val deltas: JSONArray = JSONArray(), val fullFiles: Boolean = false)
+        val operation: GogOperation, val downloadBytes: Long, val diskBytes: Long, val patch: GogOfflineDownload? = null, val deltas: JSONArray = JSONArray(), val fullFiles: Boolean = false,
+        /** The old build has to go before the download: both do not fit, or their paths differ only by case. */
+        val removeFirst: Boolean = false, val credentials: Pair<String, String>? = null) {
+        override fun toString() = "Proposal($operation, ${folder.name}, ${before.build} -> ${target.build})"
+    }
 
     val checks = mutableStateMapOf<String, Check>()
     private val workers = Executors.newFixedThreadPool(2)
@@ -60,9 +65,9 @@ internal object GogMaintenance {
                 else {
                     val token = GogContent.token(context)
                     if (old.source == "depot") {
-                        val builds = GogContent.builds(old.id, token)
-                        if (old.files.length() == 0 && old.build.isNotBlank()) GogBuild.select(builds, pinned = old.build)?.let { old = old.copy(branch = it.branch, generation = it.generation) }
-                        val latest = GogBuild.select(builds, branch = old.branch)
+                        val builds = GogContent.builds(old.id, token, old.os)
+                        if (old.files.length() == 0 && old.build.isNotBlank()) GogBuild.select(builds, pinned = old.build, os = old.os)?.let { old = old.copy(branch = it.branch, generation = it.generation) }
+                        val latest = GogBuild.select(builds, branch = old.branch, os = old.os)
                         when { latest == null -> Check(State.UNKNOWN, reason = "No build is available on the installed branch")
                             old.build.isBlank() -> Check(State.UNKNOWN, latest.version, "The installed build is unknown")
                             latest.id == old.build -> Check(State.CURRENT, old.version)
@@ -97,12 +102,14 @@ internal object GogMaintenance {
         var old = GogInstallRecord.migrate(folder, game.sidecar)
         val journal = GogFiles.read(GogFiles.journal(folder))
         require(journal == null || journal.optString("folder") == folder.path) { "GOG recovery folder does not match" }
+        require(journal?.optString("operation") != GogOperation.SWITCH.name) { "Resume the existing GOG operation first" }
+        require(!old.isMac || operation == GogOperation.UPDATE || operation == GogOperation.REPAIR) { "GOG has no offline installers for the macOS build" }
         if (journal != null && journal.optString("phase") in setOf("patch-starting", "patch-applying", "patch-uncertain") && operation != GogOperation.REFRESH) error("The patch was interrupted. Inspect the installer result or use a full offline refresh; it will not be rerun automatically.")
         require(journal == null || operation == GogOperation.REFRESH || journal.optString("operation") == operation.name) { "Resume the existing GOG operation or select a full offline refresh" }
         val token = GogContent.token(context)
         if (operation == GogOperation.PATCH) {
             if (old.source == "depot" && old.manifest.length() == 0 && old.build.isNotBlank()) {
-                val exact = GogBuild.select(GogContent.builds(old.id, token), pinned = old.build)
+                val exact = GogBuild.select(GogContent.builds(old.id, token, old.os), pinned = old.build)
                     ?: error("The installed GOG setup manifest is unavailable; use a full offline refresh")
                 old = GogContent.snapshot(old, exact, token)
             }
@@ -118,7 +125,7 @@ internal object GogMaintenance {
             if (resume) require(journal?.optString("downloadId") == download.id && journal.optString("downloadVersion") == download.version) { "The previous offline installer is no longer available; select a new full offline refresh" }
             if (old.products.any { it != old.id }) {
                 val pinned = journal?.optJSONObject("target")?.optString("build").orEmpty()
-                val build = GogBuild.select(GogContent.builds(old.id, token), pinned = pinned, branch = old.branch)
+                val build = GogBuild.select(GogContent.builds(old.id, token, old.os), pinned = pinned, branch = old.branch)
                     ?: error("No depot build is available to preserve installed DLC during this refresh. Use Update instead.")
                 val target = GogContent.snapshot(old, build, token)
                 GogFiles.validate(target.files, folder)
@@ -132,16 +139,16 @@ internal object GogMaintenance {
         }
         require(old.verified || operation != GogOperation.REPAIR) { "The patched installation must be reconciled before repair" }
         val pinned = journal?.optJSONObject("target")?.let(GogInstallRecord::parse)
-        val builds = GogContent.builds(old.id, token)
-        if (old.files.length() == 0 && old.build.isNotBlank()) GogBuild.select(builds, pinned = old.build)?.let { old = old.copy(branch = it.branch, generation = it.generation) }
+        val builds = GogContent.builds(old.id, token, old.os)
+        if (old.files.length() == 0 && old.build.isNotBlank()) GogBuild.select(builds, pinned = old.build, os = old.os)?.let { old = old.copy(branch = it.branch, generation = it.generation) }
         val build = GogBuild.select(builds,
             pinned = pinned?.build ?: if (operation == GogOperation.REPAIR) old.build.ifBlank { error("The installed GOG build is unknown; update it first") } else "",
-            branch = pinned?.branch ?: old.branch) ?: error("The requested GOG build is no longer available")
+            branch = pinned?.branch ?: old.branch, os = old.os) ?: error("The requested GOG build is no longer available")
         val target = GogContent.snapshot(old, build, token)
         GogFiles.validate(target.files, folder)
         var before = journal?.optJSONObject("before")?.let(GogInstallRecord::parse) ?: old
         if (before.files.length() == 0 && before.build.isNotBlank()) {
-            val historical = GogBuild.select(builds, pinned = before.build)
+            val historical = GogBuild.select(builds, pinned = before.build, os = before.os)
             if (historical != null) before = runCatching { GogContent.snapshot(before, historical, token) }.getOrDefault(before)
         }
         val deltas = GogContent.patches(before, target, token)
@@ -150,9 +157,94 @@ internal object GogMaintenance {
         return Proposal(folder, before, target, operation, size.download, size.required, deltas = deltas, fullFiles = !native)
     }
 
+    /** The platform an unfinished change of build is heading for, or null when none is under way. */
+    fun switchingTo(folder: File): String? = runCatching { GogFiles.read(GogFiles.journal(folder)) }.getOrNull()
+        ?.takeIf { it.optString("operation") == GogOperation.SWITCH.name }?.optJSONObject("target")?.let { it.optString("os").ifEmpty { GogInstallRecord.WINDOWS } }
+
+    /** Puts GOG's build for [os] in place of the installed one. Both stay until the new one is complete, unless they cannot. */
+    fun prepareSwitch(context: Context, game: InstalledStoreGame, os: String): Proposal {
+        val folder = game.folder.canonicalFile
+        val journal = GogFiles.read(GogFiles.journal(folder))
+        require(journal == null || journal.optString("folder") == folder.path && journal.optString("operation") == GogOperation.SWITCH.name) { "Resume the existing GOG operation first" }
+        val old = journal?.optJSONObject("before")?.let(GogInstallRecord::parse) ?: GogInstallRecord.migrate(folder, game.sidecar)
+        val interrupted = journal?.optJSONObject("target")?.let(GogInstallRecord::parse)
+        require(old.verified && old.source == "depot") { "This installation came from an offline installer. Uninstall the game to choose another build." }
+        require(journal != null || old.os != os) { "This build is already installed" }
+        val token = GogContent.token(context)
+        if (os == GogMac.OS) checkNotNull(GogMac.find(context, old.id)) { context.getString(com.droiddeck.launcher.R.string.gog_mac_unusable) }
+        val builds = GogContent.builds(old.id, token, os)
+        val pinned = listOfNotNull(interrupted, old).firstOrNull { it.os == os }?.build.orEmpty()
+        val build = pinned.takeIf { it.isNotBlank() }?.let { GogBuild.select(builds, pinned = it, os = os) } ?: GogBuild.select(builds, os = os)
+            ?: error("The requested GOG build is no longer available")
+        var credentials: Pair<String, String>? = null
+        val target = GogContent.snapshot(GogInstallRecord(old.id, "depot", language = old.language, os = os), build, token,
+            onManifest = { credentials = GogContent.clientCredentials(it) })
+        var before = old
+        if (before.files.length() == 0 && before.build.isNotBlank()) {
+            GogBuild.select(GogContent.builds(before.id, token, before.os), pinned = before.build, os = before.os)
+                ?.let { before = GogContent.snapshot(before, it, token) }
+        }
+        check(before.files.length() > 0) { "The installed GOG build is unknown; update it first" }
+        if (interrupted != null) before = before.copy(files = withFilesOf(before.files, interrupted.files))
+        val native = GogNative.isAvailable()
+        val size = GogEstimate.calculate(folder, before, target, JSONArray(), reuseChunks = native)
+        val free = StoreInstallRoot.availableBytes(folder)
+        val collides = differOnlyByCase(before.files, target.files)
+        val removeFirst = collides || StoreInstallRoot.insufficientSpace(size.required, free)
+        var required = size.required
+        if (removeFirst) {
+            val freed = removable(before.files, target.files).sumOf { file -> GogFiles.inside(folder, file.getString("path")).takeIf { it.isFile }?.length() ?: 0L }
+            required = (required - freed).coerceAtLeast(0L)
+        } else GogFiles.validate(target.files, folder)
+        return Proposal(folder, before, target, GogOperation.SWITCH, size.download, required, fullFiles = !native, removeFirst = removeFirst, credentials = credentials)
+    }
+
+    internal fun withFilesOf(files: JSONArray, more: JSONArray): JSONArray {
+        val out = JSONArray(files.objects())
+        val listed = files.objects().mapTo(HashSet()) { it.getString("path").lowercase(Locale.ROOT) }
+        for (file in more.objects()) if (listed.add(file.getString("path").lowercase(Locale.ROOT))) out.put(file)
+        return out
+    }
+
+    /** Every folder and file name of [files], by its lower-case spelling. */
+    private fun spellings(files: JSONArray): Map<String, String> = HashMap<String, String>().apply {
+        for (file in files.objects()) {
+            var path = file.getString("path")
+            while (path.isNotEmpty() && putIfAbsent(path.lowercase(Locale.ROOT), path) == null) path = path.substringBeforeLast('/', "")
+        }
+    }
+
+    internal fun differOnlyByCase(old: JSONArray, new: JSONArray): Boolean {
+        val spelled = spellings(new)
+        return spellings(old).any { (key, path) -> spelled[key].let { it != null && it != path } }
+    }
+
+    /** The old build's files that the new one neither keeps nor copies pieces of. */
+    internal fun removable(old: JSONArray, new: JSONArray): List<JSONObject> {
+        val spelled = spellings(new)
+        val wanted = new.objects().flatMapTo(HashSet()) { file -> file.optJSONArray("chunks")?.objects().orEmpty().map { it.optString("md5").lowercase(Locale.ROOT) } }
+        fun collides(path: String): Boolean = path.isNotEmpty() && (spelled[path.lowercase(Locale.ROOT)].let { it != null && it != path } || collides(path.substringBeforeLast('/', "")))
+        return old.objects().filter { file ->
+            val path = file.getString("path")
+            !file.optBoolean("directory") && (collides(path) || spelled[path.lowercase(Locale.ROOT)] == null &&
+                file.optJSONArray("chunks")?.objects().orEmpty().none { it.optString("md5").lowercase(Locale.ROOT) in wanted })
+        }
+    }
+
+    /** Folders of the old build that hold nothing any more. */
+    internal fun pruneFolders(folder: File, files: JSONArray) {
+        val folders = HashSet<String>()
+        for (file in files.objects()) {
+            var path = file.getString("path").let { if (file.optBoolean("directory")) it else it.substringBeforeLast('/', "") }
+            while (path.isNotEmpty() && folders.add(path)) path = path.substringBeforeLast('/', "")
+        }
+        for (path in folders.sortedByDescending { it.length }) GogFiles.inside(folder, path).let { if (it.isDirectory) it.delete() }
+    }
+
     fun resume(context: Context, game: InstalledStoreGame): Proposal {
         val journal = GogFiles.read(GogFiles.journal(game.folder)) ?: error("GOG operation journal is missing")
         val operation = GogOperation.valueOf(journal.getString("operation"))
+        if (operation == GogOperation.SWITCH) return prepareSwitch(context, game, GogInstallRecord.parse(journal.getJSONObject("target")).os)
         val patch = if (operation == GogOperation.PATCH) offlinePatches(context, game)
             .firstOrNull { it.id == journal.optString("downloadId") } ?: error("The selected GOG patch is no longer available") else null
         return prepare(context, game, operation, patch, resume = true)
@@ -172,7 +264,7 @@ internal object GogMaintenance {
                 val buildId = GogInstallRecord.authenticBuild(folder, before.id).ifBlank { before.build }
                 check(buildId.isNotBlank()) { "The resulting build is unknown. Use a full offline refresh." }
                 val token = GogContent.token(context)
-                val build = GogBuild.select(GogContent.builds(before.id, token), pinned = buildId)
+                val build = GogBuild.select(GogContent.builds(before.id, token, before.os), pinned = buildId)
                     ?: error("The resulting build manifest is unavailable. Use a full offline refresh.")
                 val target = GogContent.snapshot(before, build, token)
                 GogFiles.validate(target.files, folder)
@@ -257,10 +349,22 @@ internal object GogMaintenance {
             }
         }
 
+        private fun removeOld(proposal: Proposal, cancelled: AtomicBoolean) {
+            for (file in removable(proposal.before.files, proposal.target.files)) {
+                if (cancelled.get()) return
+                val old = GogFiles.inside(proposal.folder, file.getString("path"))
+                if (old.isFile && old.length() == file.optLong("size")) check(old.delete()) { "Could not remove the old GOG build" }
+            }
+            pruneFolders(proposal.folder, proposal.before.files)
+        }
+
         private fun perform(handle: DownloadQueue.JobHandle): String? {
             val folder = proposal.folder
             val journal = GogFiles.read(GogFiles.journal(folder)) ?: error("GOG operation journal is missing")
             val sidecar = StoreGameSidecar.parse(journal.getJSONObject("sidecar").toString()) ?: error("GOG previous installation is missing")
+            if (proposal.operation == GogOperation.SWITCH) {
+                runCatching { CloudSaves.uploadDirty(app, Store.GOG, sidecar.id, "build-switch") }.onFailure { handle.log("gog: saves of the old build not uploaded: ${it.javaClass.simpleName}") }
+            }
             if (proposal.operation == GogOperation.PATCH) {
                 val result = GogOffline.apply(app, proposal, handle, cancelled, onApplying = { applyingPatch = true; handle.interruptible(false) })
                 applyingPatch = false; handle.interruptible(true)
@@ -275,16 +379,34 @@ internal object GogMaintenance {
                         if (proposal.operation == GogOperation.REFRESH) {
                             GogOffline.refresh(app, proposal, handle, cancelled)
                             if (!cancelled.get() && proposal.target.source == "depot") transfer(app, proposal, handle, cancelled)
-                        } else transfer(app, proposal, handle, cancelled)
+                        } else {
+                            if (proposal.removeFirst) removeOld(proposal, cancelled)
+                            transfer(app, proposal, handle, cancelled)
+                        }
                         if (cancelled.get()) return null
+                        if (proposal.operation == GogOperation.SWITCH) pruneFolders(folder, proposal.before.files)
                     }
                 }
             }
             if (cancelled.get()) return null
             val target = GogInstallRecord.read(folder)?.takeIf { proposal.operation == GogOperation.PATCH || proposal.operation == GogOperation.REFRESH && proposal.target.source != "depot" } ?: proposal.target
             check(target.verified) { "The patch completed, but its resulting version could not be verified. Inspect the game or use a full offline refresh." }
-            target.write(folder)
-            StoreInstalls.complete(app, folder, GogBackend.withPlayTask(folder, sidecar.copy(installVersion = target.build.ifBlank { target.version }, state = StoreGameSidecar.STATE_INSTALLED), replaceExe = true))
+            if (proposal.operation == GogOperation.SWITCH) {
+                val result = result(folder, target, sidecar.title)
+                check(result.exeRelative.isNotEmpty()) { "The new build has no program to start" }
+                target.write(folder)
+                saveCredentials(app, target.id, proposal.credentials)
+                SessionPrefs.setAddedGameExe(app, folder.path, "")
+                val previous = AddedGames.guestPath(app, sidecar.launcherFile(folder) ?: sidecar.exeFile(folder))
+                StoreInstalls.complete(app, folder, sidecar.copy(exe = result.exeRelative, launcher = null, workdir = result.workDir, args = result.args,
+                    installVersion = target.build, state = StoreGameSidecar.STATE_INSTALLED,
+                    extra = sidecar.extra - StoreGameSidecar.PLATFORM + GogBackend.extraOf(folder, result, target.language, target.isMac)))
+                val game = AddedGames.single(app, folder.path)
+                if (game != null && previous != null) SteamLiveShortcuts.switchBuild(app, game, previous)
+            } else {
+                target.write(folder)
+                StoreInstalls.complete(app, folder, GogBackend.withPlayTask(folder, sidecar.copy(installVersion = target.build.ifBlank { target.version }, state = StoreGameSidecar.STATE_INSTALLED), replaceExe = true))
+            }
             check(GogFiles.journal(folder).delete()) { "Could not finish the GOG recovery record" }
             runCatching { cleanCaches() }.onFailure { handle.log("gog: completed; could not remove expendable cache: ${it.message}") }
             checkedAt.remove(folder.path)
@@ -376,13 +498,31 @@ internal object GogMaintenance {
         }
     }
 
+    /** What the finished files of [target] start with, and what they need. */
+    private fun result(folder: File, target: GogInstallRecord, title: String): GogDownloadManager.Result {
+        val task = if (target.isMac) GogMac.launch(folder, target.id, title)
+            else GogDownloadManager.pickTask(folder, target.id, GogContent.tempExecutable(target.manifest), title)
+        val result = GogDownloadManager.Result(task?.path ?: "", target.build, target.files.objects().sumOf { it.optLong("size") })
+        result.workDir = task?.workDir
+        result.args = task?.args.orEmpty()
+        result.language = target.language
+        result.dependencies = target.manifest.optJSONArray("dependencies")?.strings().orEmpty()
+        result.dependenciesRead = true
+        return result
+    }
+
+    private fun saveCredentials(context: Context, id: String, credentials: Pair<String, String>?) {
+        val (clientId, clientSecret) = credentials ?: return
+        GogPrefs.get(context).edit().putString("client_id_$id", clientId).putString("client_secret_$id", clientSecret).apply()
+    }
+
     @JvmStatic
     fun installContent(context: Context, game: GogGame, folder: File, builds: JSONObject, language: String,
-        callback: GogDownloadManager.Callback, cancelled: AtomicBoolean): GogDownloadManager.Result? {
+        callback: GogDownloadManager.Callback, cancelled: AtomicBoolean, os: String): GogDownloadManager.Result? {
         if (cancelled.get()) return null
-        val build = GogBuild.select(builds) ?: return null
+        val build = GogBuild.select(builds, os = os) ?: return null
         folder.mkdirs()
-        val old = GogInstallRecord(game.gameId, "depot", language = language)
+        val old = GogInstallRecord(game.gameId, "depot", language = language, os = os)
         var credentials: Pair<String, String>? = null
         val target = GogContent.snapshot(old, build, GogContent.token(context), onManifest = { manifest ->
             credentials = GogContent.clientCredentials(manifest)
@@ -399,18 +539,8 @@ internal object GogMaintenance {
         transfer(context, Proposal(folder, old, target, GogOperation.UPDATE, bytes, disk), null, cancelled, callback, precheckedRequired = remaining)
         if (cancelled.get()) return null
         target.write(folder)
-        credentials?.let { (clientId, clientSecret) ->
-            GogPrefs.get(context).edit().putString("client_id_${game.gameId}", clientId)
-                .putString("client_secret_${game.gameId}", clientSecret).apply()
-        }
-        val task = GogDownloadManager.pickTask(folder, game.gameId, GogContent.tempExecutable(target.manifest), game.title)
-        val result = GogDownloadManager.Result(task?.path ?: "", build.id, disk)
-        result.workDir = task?.workDir
-        result.args = task?.args.orEmpty()
-        result.language = target.language
-        result.dependencies = target.manifest.optJSONArray("dependencies")?.strings().orEmpty()
-        result.dependenciesRead = true
-        return result
+        saveCredentials(context, game.gameId, credentials)
+        return result(folder, target, game.title)
     }
 
     @JvmStatic

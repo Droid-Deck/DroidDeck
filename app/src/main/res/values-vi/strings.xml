@@ -4268,6 +4268,14 @@
     <string name="gog_repair_action">Sửa tệp</string>
     <string name="gog_refresh_action">Làm mới bản cài</string>
     <string name="gog_select_patch">Chọn</string>
+    <string name="stores_install_build">Phiên bản</string>
+    <string name="gog_mac_hint">Chạy qua Machlator, không dùng Proton.</string>
+    <string name="gog_mac_unusable">Bản macOS của trò chơi này cần máy Mac Intel và không chạy được ở đây.</string>
+    <string name="gog_switch">Chuyển sang bản %1$s</string>
+    <string name="gog_switch_saves">Hai bản giữ các bản lưu riêng trên thiết bị này.</string>
+    <string name="gog_switch_later">Bản %1$s bị xóa khi tải xuống xong.</string>
+    <string name="gog_switch_first">Không đủ chỗ cho cả hai bản. Bản %1$s bị xóa trước khi bắt đầu tải xuống.</string>
+    <string name="cloud_mac_local">GOG không có bản lưu đám mây cho bản macOS. Bản lưu ở lại trên thiết bị này.</string>
     <string name="stores_gamejolt_not_owned">Không có trong thư viện Game Jolt của bạn</string>
     <string name="stores_gamejolt_no_build">Không có bản tải Windows cho game này</string>
     <string name="stores_gamejolt_no_exe">Không tìm thấy trò chơi Windows trong bản tải xuống</string>

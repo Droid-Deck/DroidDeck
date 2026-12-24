@@ -4299,6 +4299,14 @@
     <string name="gog_repair_action">Поправка на файловете</string>
     <string name="gog_refresh_action">Обновяване на инсталацията</string>
     <string name="gog_select_patch">Избор</string>
+    <string name="stores_install_build">Версия</string>
+    <string name="gog_mac_hint">Работи чрез Machlator, без Proton.</string>
+    <string name="gog_mac_unusable">Версията за macOS на тази игра изисква Mac с Intel и не може да работи тук.</string>
+    <string name="gog_switch">Превключване към версията за %1$s</string>
+    <string name="gog_switch_saves">Двете версии пазят отделни записи на това устройство.</string>
+    <string name="gog_switch_later">Версията за %1$s се премахва, когато изтеглянето завърши.</string>
+    <string name="gog_switch_first">Двете версии не се побират заедно. Версията за %1$s се премахва преди началото на изтеглянето.</string>
+    <string name="cloud_mac_local">GOG няма облачни записи за версията за macOS. Записите остават на това устройство.</string>
     <string name="stores_gamejolt_not_owned">Не е в библиотеката ви в Game Jolt</string>
     <string name="stores_gamejolt_no_build">Няма изтегляне за Windows за тази игра</string>
     <string name="stores_gamejolt_no_exe">В изтеглянето не е намерена игра за Windows</string>

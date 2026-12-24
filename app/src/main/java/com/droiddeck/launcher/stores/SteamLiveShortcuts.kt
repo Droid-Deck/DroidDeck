@@ -18,6 +18,7 @@ object SteamLiveShortcuts {
     private const val COMPAT_TOOL = "droiddeck-proton-arm64"
     private const val LINUX_TOOL = "droiddeck-fex"
     private const val LINUX_TOOL_X64 = "droiddeck-direct"
+    private const val MAC_TOOL = "machlator"
     private const val EVAL_TIMEOUT_MS = 20_000L
     private const val THAW_WAIT_MS = 15_000L
 
@@ -26,7 +27,7 @@ object SteamLiveShortcuts {
         if (wanted.isEmpty()) return true
         if (!clientRunning()) return false
         val list = JSONArray()
-        for (g in wanted) list.put(JSONObject().put("name", g.name).put("exe", g.guestExe).put("dir", g.guestDir).put("appid", g.appId and 0xFFFFFFFFL).put("launch", g.launchOptions).put("tool", if (g.linux) linuxTool() else ""))
+        for (g in wanted) list.put(JSONObject().put("name", g.name).put("exe", g.guestExe).put("dir", g.guestDir).put("appid", g.appId and 0xFFFFFFFFL).put("launch", g.launchOptions).put("tool", if (g.linux) linuxTool() else if (g.mac) MAC_TOOL else ""))
         val js = """
             (async () => {
               const want = ${list};
@@ -100,6 +101,23 @@ object SteamLiveShortcuts {
             })()
         """.trimIndent()
         if (evaluate(context, js) != null) Log.i(TAG, "live shortcuts: updated $id")
+    }
+
+    /** The game's build changed: its shortcut, still named by [previousExe] in the client, gets the new program and its tool. */
+    fun switchBuild(context: Context, game: AddedGames.Game, previousExe: String) {
+        if (!clientRunning()) return
+        val js = """
+            (async () => {
+              const id = await ${KNOWN}(${game.appId and 0xFFFFFFFFL}, ${JSONObject.quote(game.name)}, ${JSONObject.quote(previousExe)});
+              if (!id) return 0;
+              SteamClient.Apps.SetShortcutExe(id, ${JSONObject.quote("\"" + game.guestExe + "\"")});
+              SteamClient.Apps.SetShortcutStartDir(id, ${JSONObject.quote("\"" + game.guestDir + "\"")});
+              SteamClient.Apps.SetShortcutLaunchOptions(id, ${JSONObject.quote(game.launchOptions)});
+              SteamClient.Apps.SpecifyCompatTool(id, ${JSONObject.quote(if (game.mac) MAC_TOOL else compatTool(context))});
+              return id;
+            })()
+        """.trimIndent()
+        evaluate(context, js)?.let { Log.i(TAG, "live shortcuts: build changed for $it") }
     }
 
     fun launchOptions(context: Context, appId: Long): String? {

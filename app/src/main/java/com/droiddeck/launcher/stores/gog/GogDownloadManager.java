@@ -84,10 +84,23 @@ public final class GogDownloadManager {
     private GogDownloadManager() {}
 
     public static Result install(Context ctx, GogGame game, File installPath, Callback cb, AtomicBoolean cancelled) throws InstallException {
-        return install(ctx, game, installPath, cb, cancelled, null);
+        return install(ctx, game, installPath, cb, cancelled, null, GogInstallRecord.WINDOWS);
     }
 
-    public static Result install(Context ctx, GogGame game, File installPath, Callback cb, AtomicBoolean cancelled, String language) throws InstallException {
+    private static Result installMac(Context ctx, GogGame game, String token, File installPath, Callback cb, AtomicBoolean cancelled, String language) throws InstallException {
+        try {
+            if (GogMac.INSTANCE.find(ctx, game.gameId) == null) throw new InstallerException(ctx.getString(com.droiddeck.launcher.R.string.gog_mac_unusable));
+            Result result = GogMaintenance.installContent(ctx, game, installPath, GogContent.builds(game.gameId, token, GogMac.OS), language, cb, cancelled, GogMac.OS);
+            if (result == null && !cancelled.get()) throw new InstallException("GOG has no public macOS build");
+            return result;
+        } catch (InstallException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new InstallException("Download failed: " + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()));
+        }
+    }
+
+    public static Result install(Context ctx, GogGame game, File installPath, Callback cb, AtomicBoolean cancelled, String language, String os) throws InstallException {
         cb.onProgress("Checking sign-in…", 0);
         String token = GogAuth.validToken(ctx);
         if (token == null) throw new InstallException("Not signed in to GOG");
@@ -95,6 +108,7 @@ public final class GogDownloadManager {
         String lang = (language == null || language.isEmpty()) ? StoreLanguage.preferredCode(ctx) : language;
         cb.onLog("gog: installing language " + lang);
         cb.onProgress("Fetching builds…", 2);
+        if (GogMac.OS.equals(os)) return installMac(ctx, game, token, installPath, cb, cancelled, lang);
 
         String buildsUrl = "https://content-system.gog.com/products/" + game.gameId + "/os/windows/builds?generation=2";
         String buildsJson = httpGet(buildsUrl, null);
@@ -130,7 +144,7 @@ public final class GogDownloadManager {
     private static Gen2Outcome runGen2(Context ctx, GogGame game, String token, String buildsJson, File installPath, Callback cb, AtomicBoolean cancelled, String language) {
         Gen2Outcome out = new Gen2Outcome();
         try {
-            out.result = GogMaintenance.installContent(ctx, game, installPath, new JSONObject(buildsJson), language, cb, cancelled);
+            out.result = GogMaintenance.installContent(ctx, game, installPath, new JSONObject(buildsJson), language, cb, cancelled, GogInstallRecord.WINDOWS);
             if (out.result == null && !cancelled.get()) out.error = "no usable public Windows build";
         } catch (Exception e) {
             out.error = "exception: " + e.getClass().getSimpleName() + (e.getMessage() != null ? ": " + e.getMessage() : "");
@@ -142,8 +156,8 @@ public final class GogDownloadManager {
     public static List<String> listLanguages(Context ctx, String gameId) {
         try {
             String token = GogAuth.validToken(ctx);
-            JSONObject builds = GogContent.builds(gameId, token);
-            GogBuild build = GogBuild.Companion.select(builds, "", "");
+            JSONObject builds = GogContent.builds(gameId, token, GogInstallRecord.WINDOWS);
+            GogBuild build = GogBuild.Companion.select(builds, "", "", GogInstallRecord.WINDOWS);
             if (build == null || build.getGeneration() != 2) return Collections.emptyList();
             return StoreLanguage.codesFromDepots(GogContent.json(build.getLink(), token).optJSONArray("depots"));
         } catch (Exception e) {
@@ -175,7 +189,7 @@ public final class GogDownloadManager {
             JSONObject manifest = new JSONObject(manifestStr);
             if (manifest.has("product")) {
                 try {
-                    out.result = GogMaintenance.installContent(ctx, game, installPath, builds, language, cb, cancelled);
+                    out.result = GogMaintenance.installContent(ctx, game, installPath, builds, language, cb, cancelled, GogInstallRecord.WINDOWS);
                     if (out.result == null && !cancelled.get()) out.error = "no usable public Windows build";
                 } catch (Exception e) {
                     out.error = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
@@ -802,7 +816,7 @@ public final class GogDownloadManager {
         return true;
     }
 
-    static final class GameTask {
+    public static final class GameTask {
         final String path;
         /** GOG's working directory for the task: "" is the install root, null when no task declared it. */
         final String workDir;
