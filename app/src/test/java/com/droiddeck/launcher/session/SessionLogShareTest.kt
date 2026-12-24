@@ -85,7 +85,7 @@ class SessionLogShareTest {
         val context = RuntimeEnvironment.getApplication()
         val session = File(SessionFiles.logDirectory(context), "2026-12-23-03-clear-cutoff").apply { mkdirs() }
         val csv = File(session, SessionPerformanceLog.FILE).apply {
-            writeText("elapsed_ms,interval_seconds,fps_current\\n1000,1,60\\n")
+            writeText("elapsed_ms,interval_seconds,fps_current\n1000,1,60\n")
         }
         try {
             val token = SessionPerformanceLog.clearToken(context)
@@ -100,7 +100,7 @@ class SessionLogShareTest {
     @Test fun capturedRetainedBenchmarkCanBeMarkedIneligibleWhenFolderDeletionIsDeferred() {
         val session = tmp.newFolder("2026-12-23-04-deferred-clear")
         val csv = File(session, SessionPerformanceLog.FILE).apply {
-            writeText("elapsed_ms,interval_seconds,fps_current\\n1000,1,60\\n")
+            writeText("elapsed_ms,interval_seconds,fps_current\n1000,1,60\n")
         }
         try {
             assertTrue(SessionPerformanceLog.markIneligibleForSharing(csv))
