@@ -1343,6 +1343,10 @@ static char *fdinfo_field(char *text, const char *key) {
 // Holds a dup of every socket so their queues can be drained and their peers found after all are known.
 static int sock_dups[MAX_OBJS];
 
+static int memfile_link(const char *link) {
+  return strstr(link, "(deleted)") || !strncmp(link, "/memfd:", 7) || strstr(link, "/shm/");
+}
+
 // Returns the object a descriptor refers to, creating it on first sight; -1 for ordinary files.
 static int classify(int ofd, const char *link, const char *info, int owner_index, int fdnum) {
   (void)fdnum;
@@ -1370,7 +1374,7 @@ static int classify(int ofd, const char *link, const char *info, int owner_index
   else if (!strcmp(link, "anon_inode:inotify")) kind = OBJ_INOTIFY;
   else if (!strcmp(link, "anon_inode:[pidfd]")) kind = OBJ_PIDFD;
   else if (S_ISCHR(st.st_mode)) kind = OBJ_DEV;
-  else if (S_ISREG(st.st_mode) && (strstr(link, "(deleted)") || !strncmp(link, "/memfd:", 7) || strstr(link, "/shm/")))
+  else if (S_ISREG(st.st_mode) && memfile_link(link))
     kind = OBJ_MEMFILE;
   else return -1;  // ordinary files are reopened by path per descriptor
   int id = obj_new(kind, anon ? 0 : (uint64_t)st.st_dev, anon ? 0 : (uint64_t)st.st_ino);
@@ -2044,8 +2048,88 @@ static uint64_t vk_control_of(pid_t pid) {
 
 #define STORAGE_MARGIN (256ull << 20)
 
-static uint64_t save_size(const pid_t *list, const uint64_t *vk, int count) {
+struct shared_file {
+  uint64_t dev, ino, size;
+};
+
+struct shared_files {
+  struct shared_file *at;
+  int count, room, open;
+};
+
+static struct shared_file *shared_file_of(struct shared_files *files, uint64_t dev, uint64_t ino) {
+  for (int i = 0; i < files->count; i++)
+    if (files->at[i].dev == dev && files->at[i].ino == ino) return &files->at[i];
+  if (files->count == files->room) {
+    int room = files->room ? files->room * 2 : 256;
+    void *grown = realloc(files->at, (size_t)room * sizeof(*files->at));
+    if (!grown) return NULL;
+    files->at = grown;
+    files->room = room;
+  }
+  files->at[files->count] = (struct shared_file){dev, ino, 0};
+  return &files->at[files->count++];
+}
+
+static void add_open_files(struct shared_files *files, pid_t pid) {
+  char path[320], link[PATH_LEN];
+  snprintf(path, sizeof(path), "/proc/%d/fd", pid);
+  DIR *d = opendir(path);
+  if (!d) return;
+  struct dirent *e;
+  while ((e = readdir(d))) {
+    struct stat st;
+    snprintf(path, sizeof(path), "/proc/%d/fd/%s", pid, e->d_name);
+    long n = syscall(SYS_readlinkat, AT_FDCWD, path, link, sizeof(link) - 1);
+    if (n <= 0) continue;
+    link[n] = 0;
+    if (!memfile_link(link) || syscall(SYS_newfstatat, AT_FDCWD, path, &st, 0) != 0 || !S_ISREG(st.st_mode)) continue;
+    struct shared_file *file = shared_file_of(files, st.st_dev, st.st_ino);
+    if (file) file->size = (uint64_t)st.st_blocks * 512;
+  }
+  closedir(d);
+}
+
+static int add_mapped_files(struct shared_files *files, pid_t pid, const char *table) {
+  char path[64], line[1024 + PATH_LEN];
+  snprintf(path, sizeof(path), "/proc/%d/%s", pid, table);
+  FILE *f = fopen(path, "re");
+  if (!f) return 0;
+  struct shared_file *file = NULL;
+  int found = 0;
+  while (fgets(line, sizeof(line), f)) {
+    char perms[8];
+    unsigned major, minor;
+    unsigned long long ino, kb;
+    int name = 0;
+    if (sscanf(line, "%*x-%*x %7s %*x %x:%x %llu %n", perms, &major, &minor, &ino, &name) >= 4) {
+      file = NULL;
+      if (!name || !ino || perms[3] != 's' || !memfile_link(line + name)) continue;
+      file = shared_file_of(files, makedev(major, minor), ino);
+      if (file && file - files->at < files->open) file = NULL;
+      if (file) found = 1;
+    } else if (file && sscanf(line, "Rss: %llu", &kb) == 1 && file->size < kb << 10) {
+      file->size = kb << 10;
+    }
+  }
+  fclose(f);
+  return found;
+}
+
+static uint64_t shared_size(const pid_t *list, int count) {
+  struct shared_files files = {0};
   uint64_t total = 0;
+  for (int i = 0; i < count; i++) add_open_files(&files, list[i]);
+  files.open = files.count;
+  for (int i = 0; i < count; i++)
+    if (add_mapped_files(&files, list[i], "maps")) add_mapped_files(&files, list[i], "smaps");
+  for (int i = 0; i < files.count; i++) total += files.at[i].size;
+  free(files.at);
+  return total;
+}
+
+static uint64_t save_size(const pid_t *list, const uint64_t *vk, int count) {
+  uint64_t total = shared_size(list, count);
   for (int i = 0; i < count; i++) {
     char path[64], text[2048];
     snprintf(path, sizeof(path), "/proc/%d/smaps_rollup", list[i]);

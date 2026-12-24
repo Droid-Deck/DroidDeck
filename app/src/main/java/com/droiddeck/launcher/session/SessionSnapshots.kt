@@ -64,6 +64,7 @@ object SessionSnapshots {
     private var stageAside: File? = null
     // Set when that move failed and the stage was deleted before the save could take it (under lock).
     private var stageLost = false
+    private var stageReplaced = false
     internal var renameStage: (File, File) -> Boolean = { from, to -> from.renameTo(to) }
 
     data class Saved(
@@ -237,6 +238,7 @@ object SessionSnapshots {
     /** A new session starts with no GPU memory staged: a frozen session's copy stays in its slot. */
     fun clearStage(context: Context) {
         synchronized(lock) {
+            stageReplaced = true
             val stage = File(hostDir(context), STAGE)
             val busy = saving
             if (isLink(stage)) {
@@ -255,6 +257,10 @@ object SessionSnapshots {
                 stage.deleteRecursively()
             }
         }
+    }
+
+    fun clearFailedStage(context: Context) {
+        synchronized(lock) { if (!stageReplaced) clearStage(context) }
     }
 
     /** Puts slot [id]'s staged GPU memory where its programs look for it. */
@@ -386,6 +392,7 @@ object SessionSnapshots {
     internal fun beginSave(base: File, id: String): File = synchronized(lock) {
         saving = id
         stageLost = false
+        stageReplaced = false
         val stage = File(base, STAGE)
         runCatching { stage.canonicalFile }.getOrDefault(stage)
     }

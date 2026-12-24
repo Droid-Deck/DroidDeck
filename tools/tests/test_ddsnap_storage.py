@@ -26,6 +26,16 @@ int main(int argc, char **argv) {
     uint64_t gpu = save_size(&self, &with, 1) - base;
     assert(gpu >= (690ull << 20) && gpu <= (710ull << 20));
   }
+  int shared = (int)syscall(SYS_memfd_create, "shared", 0);
+  assert(shared >= 0 && ftruncate(shared, 1ll << 30) == 0);
+  char *block = calloc(1, 1 << 20);
+  memset(block, 1, 1 << 20);
+  for (int i = 0; i < 64; i++) assert(pwrite(shared, block, 1 << 20, (off_t)i << 21) == 1 << 20);
+  assert(dup(shared) >= 0);
+  pid_t twice[2] = {self, self};
+  uint64_t files = shared_size(twice, 2);
+  assert(files >= (64ull << 20) && files <= (72ull << 20));
+  assert(save_size(&self, &without, 1) >= files);
   refuse_without_room(argv[1], strtoull(argv[2], NULL, 10));
   return 0;
 }

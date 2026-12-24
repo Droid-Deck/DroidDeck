@@ -2096,6 +2096,7 @@ class SessionService : Service() {
             }
             // tells the activity and the launcher this session left as a frozen card, for their hand-off
             if (failure == null) com.droiddeck.launcher.ui.FrozenHandoff.frozen(slot) else com.droiddeck.launcher.ui.FrozenHandoff.failed()
+            if (failure?.untouched == false) SessionSnapshots.clearFailedStage(this)
             SessionState.snapshotFailure = failure?.why
             SessionState.snapshotSaves++
             mainHandler.post {
@@ -2110,10 +2111,8 @@ class SessionService : Service() {
                     Toast.makeText(this, getString(R.string.snapshot_save_failed, failure.why), Toast.LENGTH_LONG).show()
                     // the dump ends what it stopped even when it fails: the session cannot go on. One that
                     // failed before the dump began left the session as it was.
-                    if (!failure.untouched && gen == sessionGen && SessionState.running) {
-                        SessionSnapshots.clearStage(this)
-                        stopSession(0, gen)
-                    } else if (exited != null) stopSession(exited, gen)
+                    if (!failure.untouched && gen == sessionGen && SessionState.running) stopSession(0, gen)
+                    else if (exited != null) stopSession(exited, gen)
                 } else if (gen == sessionGen && SessionState.running) {
                     // the frozen picture stays up for its closing flourish before the session's screen goes
                     SessionState.snapshotSealed = true

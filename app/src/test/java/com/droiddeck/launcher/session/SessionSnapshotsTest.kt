@@ -72,6 +72,24 @@ class SessionSnapshotsTest {
         assertEquals("gpu", File(base, "fA/vk/buffer").readText())
     }
 
+    @Test fun aFailedSaveTakesItsOwnStageAway() {
+        File(base, "vk").apply { mkdirs(); File(this, "buffer").writeText("gpu") }
+        SessionSnapshots.beginSave(base, "fA")
+        SessionSnapshots.endSave(base, "fA")
+        SessionSnapshots.clearFailedStage(app)
+        assertFalse(File(base, "vk").exists())
+    }
+
+    @Test fun aFailedSaveLeavesTheStageOfANewerSession() {
+        File(base, "vk").apply { mkdirs(); File(this, "buffer").writeText("gpu") }
+        SessionSnapshots.beginSave(base, "fA")
+        SessionSnapshots.clearStage(app)
+        File(base, "vk").apply { mkdirs(); File(this, "buffer").writeText("newer") }
+        SessionSnapshots.endSave(base, "fA")
+        SessionSnapshots.clearFailedStage(app)
+        assertEquals("newer", File(base, "vk/buffer").readText())
+    }
+
     @Test fun theSlotASaveIsReplacingIsNotTheNewestToThaw() {
         slot("fA", 2L)
         slot("fB", 1L)
