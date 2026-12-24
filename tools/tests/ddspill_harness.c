@@ -600,10 +600,10 @@ static int on_itself(const char *mode) {
     printf("%u times without a table or a list, %u times with the old ones\n", seen->wrong, seen->before);
     CHECK(code == 0 && !seen->wrong && seen->before && !net->moves && !unmapped(net->table));
     CHECK(seen->first && unmapped(seen->first) && unmapped(seen->old));
-    // A tool that sends half a table and falls silent, or ends.
+    // A tool that sends half a table and falls silent, ends, or goes on a byte at a time.
     uint64_t table = net->table;
     size_t size = 0;
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 6; i++) {
       if (!(child = fork())) {
         signal(SIGPIPE, SIG_IGN);
         CHECK(!open_target(pid) && !find_state() && !connect_mover(open(directory, O_RDONLY | O_DIRECTORY)));
@@ -612,6 +612,7 @@ static int on_itself(const char *mode) {
         const struct dd_move_order head = {DD_MOVE_TABLE, 0, 2 * sizeof half};
         CHECK(!send_all(&head, sizeof head) && !send_all(half, sizeof half));
         if (i % 2) sleep(1 + DD_MOVE_HOLD_MS / 1000);
+        for (int k = 0; i >= 4 && k < DD_MOVE_HOLD_MS / 100 + 30 && !send_all(half, 1); k++) usleep(100000);
         exit(0);
       }
       int st;
