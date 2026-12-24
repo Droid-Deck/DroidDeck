@@ -3,6 +3,7 @@ from pathlib import Path
 import shutil
 import signal
 import socket
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -38,6 +39,16 @@ static int port(int fd, int peer) {
   int rc = peer ? getpeername(fd, (struct sockaddr *)&name, &size) : getsockname(fd, (struct sockaddr *)&name, &size);
   if (rc || name.sin_family != AF_INET || size != sizeof(name) || name.sin_addr.s_addr != htonl(INADDR_LOOPBACK)) return -1;
   return ntohs(name.sin_port);
+}
+
+static int short_names(int fd) {
+  for (socklen_t room = 0; room < 3; room++) {
+    char bytes[4] = {9, 9, 9, 9};
+    socklen_t size = room;
+    if (getsockname(fd, (struct sockaddr *)bytes, &size) || size != sizeof(struct sockaddr_in) || bytes[room] != 9) return 0;
+    if (room && bytes[0] != AF_INET) return 0;
+  }
+  return 1;
 }
 
 static int whole(int fd, char *buffer, int size) {
@@ -115,6 +126,10 @@ int main(int argc, char **argv) {
     epoll_ctl(set, EPOLL_CTL_ADD, fd, &(struct epoll_event){.events = EPOLLIN});
   }
   int copy = strcmp(argv[1], "copy") ? -1 : dup(fd);
+  if (!strcmp(argv[1], "other")) {
+    struct sockaddr_in own = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK + 1)};
+    if (bind(fd, (struct sockaddr *)&own, sizeof(own))) return 13;
+  }
   struct timespec before, after;
   clock_gettime(CLOCK_MONOTONIC, &before);
   if (connect(fd, (struct sockaddr *)&address, sizeof(address)) && errno != EINPROGRESS) return errno == ECONNREFUSED ? 20 : 5;
@@ -130,7 +145,7 @@ int main(int argc, char **argv) {
   if (set >= 0 && epoll_wait(set, &(struct epoll_event){0}, 1, 5000) != 1) return 10;
   if (!whole(copy < 0 ? fd : copy, text, 5)) return 6;
   int kept = !!(fcntl(fd, F_GETFL) & O_NONBLOCK) == nonblocking && (fcntl(fd, F_GETFD) & FD_CLOEXEC);
-  if (!options(fd)) return 11;
+  if (!options(fd) || !short_names(fd)) return 11;
   if (!strcmp(argv[1], "poll") && !holders(fd, argv[0])) return 12;
   printf("%s %s %d %d %d\n", kind(fd), text, port(fd, 1), port(fd, 0), kept);
   if (nonblocking && poll(&(struct pollfd){fd, POLLIN, 0}, 1, 5000) != 1) return 7;
@@ -238,6 +253,28 @@ class SteamIpcPreloadTest(unittest.TestCase):
         for pair in self.talk([("epoll", None), ("copy", None)]):
             self.check(pair, "tcp")
 
+    def test_a_socket_on_another_loopback_address_stays_on_tcp(self):
+        client, server = self.talk([("other", None)])[0]
+        self.assertEqual((client[:2], server[:2]), (["tcp", "world"], ["tcp", "hello"]))
+
+    def test_an_announcement_with_wrong_descriptors_does_not_stop_the_server(self):
+        serving = self.serve(3)
+        kept = os.pipe()
+        for descriptors in ([], kept[:1], list(kept)):
+            with socket.socket() as tcp, socket.socket(socket.AF_UNIX) as announcing:
+                tcp.bind(("127.0.0.1", 0))
+                own = tcp.getsockname()[1]
+                announcing.bind(b"\0ddsteam\0" + struct.pack("=IIQ", own, os.getpid(), own))
+                announcing.connect(str(self.dir / f"sysv/net/ipc{self.port}"))
+                socket.send_fds(announcing, [b"1"], descriptors)
+                tcp.settimeout(5)
+                tcp.connect(("127.0.0.1", self.port))
+                tcp.sendall(b"hello")
+                self.assertEqual(tcp.recv(5), b"world")
+                self.assertEqual(serving.stdout.readline().split()[0], "tcp")
+        for descriptor in kept:
+            os.close(descriptor)
+
     def test_a_server_that_is_slow_to_accept_gets_the_tcp_connection(self):
         serving = self.serve(2, 1000000)
         for mode in ("call", "poll"):
@@ -283,10 +320,11 @@ class SteamIpcPreloadTest(unittest.TestCase):
         self.assertEqual(set(kinds), {"tcp", "unix"})
 
     def test_a_32_bit_game_reaches_a_64_bit_steam(self):
-        try:
-            program, preload = self.build("32", "-m32")
-        except subprocess.CalledProcessError:
+        probe = subprocess.run(["cc", "-m32", "-x", "c", "-", "-o", str(self.dir / "probe")], text=True, capture_output=True,
+                               input="#include <stdio.h>\nint main(void) { return puts(\"32\") < 0; }")
+        if probe.returncode or subprocess.run([str(self.dir / "probe")], capture_output=True).returncode:
             self.skipTest("no 32-bit C library")
+        program, preload = self.build("32", "-m32")
         serving = self.serve(2)
         for mode in ("call", "poll"):
             client = self.client(mode, self.environment(preload), program)

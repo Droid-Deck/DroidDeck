@@ -85,12 +85,13 @@ static int si_real_name(int fd, int peer, void *address, socklen_t *len) {
   return name ? name(fd, address, len) : -1;
 }
 
-// The port of an IPv4 TCP socket's own or peer address, 0 for any other socket.
-static unsigned si_tcp_port(int fd, int peer) {
+// The port of a TCP socket's own or peer address on 127.0.0.1 (or on every address), 0 for any other socket.
+static unsigned si_tcp_port(int fd, int peer, int any) {
   struct sockaddr_in name;
   socklen_t len = sizeof(name);
   memset(&name, 0, sizeof(name));
-  return si_real_name(fd, peer, &name, &len) == 0 && name.sin_family == AF_INET ? ntohs(name.sin_port) : 0;
+  if (si_real_name(fd, peer, &name, &len) != 0 || name.sin_family != AF_INET) return 0;
+  return any || name.sin_addr.s_addr == htonl(INADDR_LOOPBACK) ? ntohs(name.sin_port) : 0;
 }
 
 // 1 when the address is an announcing socket's, 0 when it is another unix socket's, -1 for the rest.
@@ -205,13 +206,17 @@ static int si_receive_token(int s) {
   char byte;
   int token = -1;
   struct iovec data = {&byte, 1};
-  struct msghdr message = {.msg_iov = &data, .msg_iovlen = 1, .msg_control = &control, .msg_controllen = sizeof(control)};
+  // Room for one descriptor: the kernel drops any others.
+  struct msghdr message = {.msg_iov = &data, .msg_iovlen = 1, .msg_control = &control, .msg_controllen = CMSG_LEN(sizeof(int))};
   memset(&control, 0, sizeof(control));
   if (recvmsg(s, &message, MSG_DONTWAIT | MSG_CMSG_CLOEXEC) != 1) return -1;
   struct cmsghdr *c = CMSG_FIRSTHDR(&message);
   if (c && c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS && c->cmsg_len == CMSG_LEN(sizeof(int)))
     memcpy(&token, CMSG_DATA(c), sizeof(int));
-  return token;
+  int status = token >= 0 ? fcntl(token, F_GETFL) : -1;
+  if (status >= 0 && (status & O_NONBLOCK)) return token;
+  if (token >= 0) close(token);
+  return -1;
 }
 
 static int si_listening(void) {
@@ -225,7 +230,7 @@ SI_HIDDEN void dd_steamipc_listen(int fd, const char *dir) {
   static int (*bind_to)(int, const struct sockaddr *, socklen_t), (*listen_on)(int, int);
   struct sockaddr_un address;
   int saved = errno;
-  if (!si_on() || si_tcp_port(fd, 0) != SI_PORT || !si_address(&address, dir)) goto done;
+  if (!si_on() || si_tcp_port(fd, 0, 1) != SI_PORT || !si_address(&address, dir)) goto done;
   if (!bind_to) bind_to = dlsym(RTLD_NEXT, "bind");
   if (!listen_on) listen_on = dlsym(RTLD_NEXT, "listen");
   if (!bind_to || !listen_on) goto done;
@@ -254,8 +259,8 @@ SI_HIDDEN int dd_steamipc_announce(int fd, unsigned port, const char *dir, int a
   unsigned local;
   socklen_t size = sizeof(type);
   if (port != SI_PORT || !si_on() || !si_address(&address, dir) ||
-      getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &size) != 0 || type != SOCK_STREAM || !(local = si_tcp_port(fd, 0)) ||
-      si_tcp_port(fd, 1)) goto done;
+      getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &size) != 0 || type != SOCK_STREAM || !(local = si_tcp_port(fd, 0, 0)) ||
+      si_tcp_port(fd, 1, 1)) goto done;
   // The wineserver connects sockets whose descriptors the game's process already holds.
   if (dd_is_wineserver() || si_shared(fd)) goto done;
   if (!bind_to) bind_to = dlsym(RTLD_NEXT, "bind");
@@ -306,13 +311,10 @@ static int si_wait_for_steam(int s, int fd, int pending, int limit) {
 // Finishes what dd_steamipc_announce() began, with the outcome of the TCP connect.
 SI_HIDDEN int dd_steamipc_connected(int fd, const int announced[2], int ret) {
   int saved = errno, pending = ret != 0 && saved == EINPROGRESS;
-  int taken = (ret == 0 || pending) && si_wait_for_steam(announced[0], fd, pending, SI_WAIT_MS);
-  if (!taken && !si_claim(announced[1])) {
-    si_wait_for_steam(announced[0], fd, 0, 5000);
-    taken = 1;
-  }
-  if (taken) {
-    if (si_prepare(fd, announced[0]) && si_replace(fd, announced[0])) {
+  int answered = (ret == 0 || pending) && si_wait_for_steam(announced[0], fd, pending, SI_WAIT_MS);
+  if (answered || !si_claim(announced[1])) {
+    if (!answered) answered = si_wait_for_steam(announced[0], fd, 0, 5000);
+    if (answered && si_prepare(fd, announced[0]) && si_replace(fd, announced[0])) {
       ret = 0;
     } else {
       shutdown(fd, SHUT_RDWR);
@@ -362,8 +364,8 @@ done:
 SI_HIDDEN void dd_steamipc_accepted(int fd) {
   int saved = errno, s, token;
   unsigned port;
-  if (__atomic_load_n(&si_listener, __ATOMIC_ACQUIRE) < 0 || si_tcp_port(fd, 0) != SI_PORT ||
-      !(port = si_tcp_port(fd, 1)) || (s = si_take(port)) < 0) goto done;
+  if (__atomic_load_n(&si_listener, __ATOMIC_ACQUIRE) < 0 || si_tcp_port(fd, 0, 0) != SI_PORT ||
+      !(port = si_tcp_port(fd, 1, 0)) || (s = si_take(port)) < 0) goto done;
   token = si_receive_token(s);
   if (token >= 0 && si_prepare(fd, s) && si_claim(token)) {
     char byte = 1;
@@ -390,12 +392,12 @@ SI_HIDDEN int dd_steamipc_carried(int fd) {
 SI_HIDDEN void dd_steamipc_name(int fd, int peer, struct sockaddr *address, socklen_t *len, socklen_t room) {
   uint32_t port;
   int saved = errno;
-  int end = address && room >= sizeof(address->sa_family) && address->sa_family == AF_UNIX ? si_end(fd, &port) : 0;
+  int end = room < sizeof(address->sa_family) || address->sa_family == AF_UNIX ? si_end(fd, &port) : 0;
   errno = saved;
   if (!end) return;
   struct sockaddr_in name = {.sin_family = AF_INET, .sin_port = htons((end == 1) == !peer ? (uint16_t)port : SI_PORT)};
   name.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-  memcpy(address, &name, room < sizeof(name) ? room : sizeof(name));
+  if (room) memcpy(address, &name, room < sizeof(name) ? room : sizeof(name));
   *len = sizeof(name);
 }
 
