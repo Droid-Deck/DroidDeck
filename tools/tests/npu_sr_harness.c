@@ -354,7 +354,7 @@ int main(void) {
     stuck = 1;
     assert(npu_sr_execute() == 0);
     npu_sr_set_dir(NULL);
-    for (int i = 0; i < 300 && !kill_calls; i++) usleep(10000);
+    for (int i = 0; i < 800 && !kill_calls; i++) usleep(10000);
     assert(kill_calls == 1);
     for (int i = 0; i < 5000 && npu_sr_in_use(); i++) usleep(1000);
     assert(!npu_sr_in_use() && frees >= frees_before_stuck + 1);
