@@ -126,7 +126,7 @@ index ec74950..31c11f6 100644
  #include "path/binding.h"
  #include "path/temp.h"
  #include "path/path.h"
-@@ -214,3 +217,142 @@ int translate_socketcall_exit(Tracee *tracee, word_t sock_addr, word_t size_addr
+@@ -214,3 +217,132 @@ int translate_socketcall_exit(Tracee *tracee, word_t sock_addr, word_t size_addr
  
  	return 0;
  }
