@@ -4137,12 +4137,16 @@ static void fill_saved(int fd, int data, const char *path, const char *unfinishe
 
 static long rename_alone(const char *unfinished, const char *path) {
   char folder[PATH_LEN];
-  snprintf(folder, sizeof(folder), "%.*s", (int)(strrchr(path, '/') - path), path);
+  int folder_len = (int)(strrchr(path, '/') - path);
+  snprintf(folder, sizeof(folder), "%.*s", folder_len ? folder_len : 1, path);
   long dir = syscall(SYS_openat, AT_FDCWD, folder, O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
   if (dir < 0) return dir;
   long placed;
   while ((placed = syscall(SYS_flock, dir, LOCK_EX)) == -EINTR) continue;
-  if (placed == 0) placed = syscall(SYS_faccessat, AT_FDCWD, path, F_OK) == -ENOENT ? syscall(SYS_renameat, AT_FDCWD, unfinished, AT_FDCWD, path) : -EEXIST;
+  struct stat there;
+  if (placed == 0) placed = syscall(SYS_newfstatat, AT_FDCWD, path, &there, AT_SYMLINK_NOFOLLOW);
+  if (placed == 0) placed = -EEXIST;
+  if (placed == -ENOENT) placed = syscall(SYS_renameat, AT_FDCWD, unfinished, AT_FDCWD, path);
   syscall(SYS_close, dir);
   return placed;
 }

@@ -63,6 +63,11 @@ int main(int argc, char **argv) {
     assert(strcmp(next, unfinished) && !close((int)fd) && !unlink(next) && !unlink(unfinished));
     holds(other, "mine", 4);
 
+    snprintf(path, sizeof(path), "%s/%u/dangling", argv[1], rename_how);
+    fd = remake(path, next, "late", 0);
+    assert(!symlink("nowhere", path) && put_in_place((int)fd, next, path) == -ENOENT);
+    assert(lstat(path, &now) == 0 && S_ISLNK(now.st_mode) && lstat(next, &now) != 0);
+
     pid_t child = fork();
     if (!child) {
       remake(path, next, "half", 0);
@@ -106,7 +111,7 @@ int main(int argc, char **argv) {
     child = fork();
     if (!child) {
       close(2);
-      fill_saved(open("/dev/null", O_RDONLY), data, path, unfinished);
+      fill_saved(open("/dev/null", O_RDWR), data, path, unfinished);
       _exit(0);
     }
     assert(child > 0 && waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 1);
