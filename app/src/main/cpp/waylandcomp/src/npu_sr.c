@@ -191,7 +191,7 @@ static void *build_watchdog(void *arg) {
                            ? lsfg_npu_local_kill_stuck_session(generation)
                            : wl_fsr4_qnn_kill_stuck_dsp_session();
         pthread_mutex_lock(&g_mu);
-        if (g_build_id == id && !g_build_returned)
+        if (g_build_id == id)
             g_build_recovery = rc > 0 ? 2 : rc < 0 ? -1 : 0;
         pthread_cond_broadcast(&g_cv);
         pthread_mutex_unlock(&g_mu);
