@@ -1,5 +1,7 @@
 package com.droiddeck.launcher.session
 
+import com.droiddeck.launcher.core.ProcBytes
+import com.droiddeck.launcher.core.ReadBuffer
 import java.io.File
 
 internal object MemoryReadout {
@@ -57,12 +59,11 @@ internal object MemoryReadout {
         return anon.coerceAtLeast(0) + shmem.coerceAtLeast(0)
     }
 
-    fun inWinePrefix(environ: ByteArray): Boolean {
+    fun inWinePrefix(environ: ByteArray, size: Int = environ.size): Boolean {
         var start = 0
-        val key = winePrefix
-        for (i in 0..environ.size) {
-            if (i == environ.size || environ[i] == 0.toByte()) {
-                if (i - start >= key.size && (key.indices).all { environ[start + it] == key[it] }) return true
+        for (i in 0..size) {
+            if (i == size || environ[i] == 0.toByte()) {
+                if (ProcBytes.startsWith(environ, start, i, winePrefix)) return true
                 start = i + 1
             }
         }
@@ -76,41 +77,64 @@ internal object MemoryReadout {
 
     fun device(): Device? = runCatching { parseMeminfo(File("/proc/meminfo").readText()) }.getOrNull()
 
-    private fun readOwnedResidentKb(statusFile: File, uid: Int): Long? {
+    private val uidKey = "Uid:".toByteArray()
+    private val anonKey = "RssAnon:".toByteArray()
+    private val shmemKey = "RssShmem:".toByteArray()
+
+    private fun readOwnedResidentKb(status: ByteArray, size: Int, uid: Int): Long? {
         var matchedUid = false
         var anon = -1L
         var shmem = -1L
-        statusFile.bufferedReader().use { reader ->
-            while (true) {
-                val line = reader.readLine() ?: break
-                if (!matchedUid && line.startsWith("Uid:")) {
-                    if (parseFirstLong(line, 4, line.length) != uid.toLong()) return null
-                    matchedUid = true
-                } else if (anon < 0 && line.startsWith("RssAnon:")) {
-                    anon = parseKbField(line, 8, line.length) ?: -1L
-                } else if (shmem < 0 && line.startsWith("RssShmem:")) {
-                    shmem = parseKbField(line, 9, line.length) ?: -1L
-                }
-                if (matchedUid && anon >= 0 && shmem >= 0) break
+        var line = 0
+        while (line < size) {
+            val end = ProcBytes.lineEnd(status, line, size)
+            if (!matchedUid && ProcBytes.startsWith(status, line, end, uidKey)) {
+                if (ProcBytes.firstNumber(status, line + uidKey.size, end) != uid.toLong()) return null
+                matchedUid = true
+            } else if (anon < 0 && ProcBytes.startsWith(status, line, end, anonKey)) {
+                anon = ProcBytes.kbValue(status, line + anonKey.size, end)
+            } else if (shmem < 0 && ProcBytes.startsWith(status, line, end, shmemKey)) {
+                shmem = ProcBytes.kbValue(status, line + shmemKey.size, end)
             }
+            if (matchedUid && anon >= 0 && shmem >= 0) break
+            line = end + 1
         }
         return if (matchedUid) anon.coerceAtLeast(0) + shmem.coerceAtLeast(0) else null
     }
 
-    fun split(): Split = split(File("/proc"), android.os.Process.myPid(), android.os.Process.myUid(), gpuKb())
+    internal fun split(mapped: MappedGpu = MappedGpu()): Split =
+        split(File("/proc"), android.os.Process.myPid(), android.os.Process.myUid(), gpuKb(), mapped)
 
-    internal fun split(proc: File, self: Int, uid: Int, kgslGpuKb: Long?): Split {
+    internal fun split(proc: File, self: Int, uid: Int, kgslGpuKb: Long?, mapped: MappedGpu = MappedGpu()): Split {
         var game = 0L
         var droiddeck = 0L
         val owned = ArrayList<File>()
-        proc.listFiles()?.forEach { dir ->
-            val pid = dir.name.toIntOrNull() ?: return@forEach
-            val kb = runCatching { readOwnedResidentKb(File(dir, "status"), uid) }.getOrNull() ?: return@forEach
+        val buffer = ReadBuffer()
+        proc.list()?.forEach { name ->
+            val pid = name.toIntOrNull() ?: return@forEach
+            val dir = File(proc, name)
+            val statusSize = buffer.read(File(dir, "status"))
+            val kb = (if (statusSize < 0) null else readOwnedResidentKb(buffer.bytes, statusSize, uid)) ?: return@forEach
             owned.add(dir)
-            val windows = pid != self && runCatching { inWinePrefix(File(dir, "environ").readBytes()) }.getOrDefault(false)
-            if (windows) game += kb else droiddeck += kb
+            val environSize = if (pid == self) -1 else buffer.read(File(dir, "environ"))
+            if (environSize >= 0 && inWinePrefix(buffer.bytes, environSize)) game += kb else droiddeck += kb
         }
-        return Split(game, droiddeck, kgslGpuKb ?: mappedGpuKb(owned), kgslGpuKb)
+        return Split(game, droiddeck, kgslGpuKb ?: mapped.kb { mappedGpuKb(owned) }, kgslGpuKb)
+    }
+
+    /** Listing a game's memory map takes its map lock and prints every mapping, so the sum is kept for [keepMs]. */
+    internal class MappedGpu(private val keepMs: Long = 0, private val nowMs: () -> Long = android.os.SystemClock::elapsedRealtime) {
+        private var last: Long? = null
+        private var readAt: Long? = null
+
+        fun kb(read: () -> Long?): Long? {
+            val now = nowMs()
+            if (readAt.let { it == null || now - it >= keepMs }) {
+                last = read()
+                readAt = now
+            }
+            return last
+        }
     }
 
     fun gpuMappedKb(maps: Sequence<String>): Long {
@@ -190,6 +214,7 @@ internal object MemoryReadout {
 object MemoryLog {
     private const val TAG = "Memory"
     private const val PERIOD_MS = 10_000L
+    private const val MAPPED_GPU_KEEP_MS = 55_000L
     @Volatile private var thread: Thread? = null
 
     internal fun line(device: MemoryReadout.Device, split: MemoryReadout.Split): String =
@@ -198,10 +223,13 @@ object MemoryLog {
             "droiddeck ${split.droiddeckKb / 1024}, android ${MemoryReadout.androidKb(device, split) / 1024}, " +
             "gpu ${split.gpuKb?.div(1024) ?: "?"} MB"
 
-    fun start() = start(
-        sample = { MemoryReadout.device()?.let { android.util.Log.i(TAG, line(it, MemoryReadout.split())) } },
-        awaitNextTick = { Thread.sleep(PERIOD_MS) },
-    )
+    fun start() {
+        val mapped = MemoryReadout.MappedGpu(MAPPED_GPU_KEEP_MS)
+        start(
+            sample = { MemoryReadout.device()?.let { android.util.Log.i(TAG, line(it, MemoryReadout.split(mapped))) } },
+            awaitNextTick = { Thread.sleep(PERIOD_MS) },
+        )
+    }
 
     @Synchronized
     internal fun start(sample: () -> Unit, awaitNextTick: () -> Unit) {

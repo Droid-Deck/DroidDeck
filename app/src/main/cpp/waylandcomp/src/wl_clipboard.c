@@ -11,8 +11,11 @@
 #define CLIP_READ_TIMEOUT_MS 3000
 #define CLIP_WRITE_TIMEOUT_MS 5000
 #define MAX_MIMES 64
+#define MAX_DRAINING_READERS 16
+#define CLIP_DRAIN_BUDGET (64 * 1024)
 
 static struct wl_display *g_disp;
+static struct wl_listener g_disp_destroy;
 
 enum owner { OWNER_NONE, OWNER_CLIENT, OWNER_HOST };
 static enum owner g_owner;
@@ -133,17 +136,44 @@ struct reader {
     char *buf;
     size_t len;
     const char *mime;
+    int discard;
     struct wl_event_source *src, *timer;
+    struct wl_list link;
 };
 static struct reader *g_reader;
+static struct wl_list g_readers;
 
 static void reader_free(struct reader *r) {
     if (r->src) wl_event_source_remove(r->src);
     if (r->timer) wl_event_source_remove(r->timer);
     close(r->fd);
     free(r->buf);
-    free(r);
+    if (r->link.prev && r->link.next) wl_list_remove(&r->link);
     if (g_reader == r) g_reader = NULL;
+    free(r);
+}
+
+static void reader_discard(struct reader *r) {
+    if (!r) return;
+    if (g_reader == r) g_reader = NULL;
+    r->discard = 1;
+    r->mime = NULL;
+    free(r->buf);
+    r->buf = NULL;
+    r->len = 0;
+    if (!r->src) {
+        reader_free(r);
+        return;
+    }
+    int draining = 0;
+    struct reader *it, *oldest = NULL;
+    wl_list_for_each(it, &g_readers, link) {
+        if (it->discard) {
+            draining++;
+            oldest = it;
+        }
+    }
+    if (draining > MAX_DRAINING_READERS && oldest && oldest != r) reader_free(oldest);
 }
 
 static void reader_finish(struct reader *r) {
@@ -164,17 +194,43 @@ static void reader_finish(struct reader *r) {
     reader_free(r);
 }
 
+static void reader_drain(struct reader *r, int fd, uint32_t mask) {
+    char sink[4096];
+    size_t drained = 0;
+    while (drained < CLIP_DRAIN_BUDGET) {
+        ssize_t n = read(fd, sink, sizeof(sink));
+        if (n > 0) { drained += (size_t)n; continue; }
+        if (n == 0) { reader_free(r); return; }
+        if (errno == EAGAIN || errno == EWOULDBLOCK) {
+            if (mask & WL_EVENT_HANGUP) reader_free(r);
+            return;
+        }
+        if (errno == EINTR) continue;
+        reader_free(r);
+        return;
+    }
+}
+
 static int on_reader_readable(int fd, uint32_t mask, void *data) {
     struct reader *r = data;
+    if (r->discard) {
+        reader_drain(r, fd, mask);
+        return 0;
+    }
     for (;;) {
         if (r->len >= CLIP_MAX_BYTES) {
             droiddeck_log("clipboard", "guest text exceeds %d bytes; dropped", CLIP_MAX_BYTES);
-            reader_free(r);
+            reader_discard(r);
+            reader_drain(r, fd, mask);
             return 0;
         }
         size_t room = CLIP_MAX_BYTES - r->len, chunk = room < 65536 ? room : 65536;
         char *nb = realloc(r->buf, r->len + chunk);
-        if (!nb) { reader_free(r); return 0; }
+        if (!nb) {
+            reader_discard(r);
+            reader_drain(r, fd, mask);
+            return 0;
+        }
         r->buf = nb;
         ssize_t n = read(fd, r->buf + r->len, chunk);
         if (n > 0) { r->len += (size_t)n; continue; }
@@ -191,7 +247,8 @@ static int on_reader_readable(int fd, uint32_t mask, void *data) {
 
 static int on_reader_timeout(void *data) {
     struct reader *r = data;
-    droiddeck_log("clipboard", "timed out reading the guest's clipboard text (%zu bytes so far)", r->len);
+    if (!r->discard)
+        droiddeck_log("clipboard", "timed out reading the guest's clipboard text (%zu bytes so far)", r->len);
     reader_free(r);
     return 0;
 }
@@ -199,7 +256,7 @@ static int on_reader_timeout(void *data) {
 static void read_client_text(void) {
     const char *mime;
     int p[2];
-    if (g_reader) reader_free(g_reader);
+    if (g_reader) reader_discard(g_reader);
     if (!g_src || !(mime = source_text_mime(g_src))) return;
     if (pipe2(p, O_CLOEXEC) != 0) return;
     fcntl(p[0], F_SETFL, fcntl(p[0], F_GETFL) | O_NONBLOCK);
@@ -209,8 +266,14 @@ static void read_client_text(void) {
     r->mime = mime;
     struct wl_event_loop *loop = wl_display_get_event_loop(g_disp);
     r->src = wl_event_loop_add_fd(loop, p[0], WL_EVENT_READABLE, on_reader_readable, r);
+    if (!r->src) { close(p[0]); close(p[1]); free(r); return; }
     r->timer = wl_event_loop_add_timer(loop, on_reader_timeout, r);
-    if (r->timer) wl_event_source_timer_update(r->timer, CLIP_READ_TIMEOUT_MS);
+    if (!r->timer || wl_event_source_timer_update(r->timer, CLIP_READ_TIMEOUT_MS) != 0) {
+        close(p[1]);
+        reader_free(r);
+        return;
+    }
+    wl_list_insert(&g_readers, &r->link);
     g_reader = r;
     source_send_send(g_src, mime, p[1]);
     close(p[1]);
@@ -314,7 +377,7 @@ static void source_res_destroy(struct wl_resource *r) {
     if (g_src == s) {
         g_src = NULL;
         g_owner = OWNER_NONE;
-        if (g_reader) reader_free(g_reader);
+        if (g_reader) reader_discard(g_reader);
         droiddeck_log("clipboard", "%s withdrew its clipboard contents", droiddeck_client_name(wl_resource_get_client(r)));
         broadcast_selection();
     }
@@ -354,7 +417,7 @@ static void set_selection(struct wl_client *c, struct wl_resource *source_res) {
     struct source *s = source_res ? wl_resource_get_user_data(source_res) : NULL;
     if (s && s == g_src) return;
     if (g_src && g_src != s) source_send_cancelled(g_src);
-    if (g_reader) reader_free(g_reader);
+    if (g_reader) reader_discard(g_reader);
     free(g_host_text); g_host_text = NULL; g_host_len = 0;
     g_src = s;
     g_owner = s ? OWNER_CLIENT : OWNER_NONE;
@@ -469,7 +532,7 @@ void clipboard_host_text(char *utf8, size_t len) {
         return;
     }
     if (g_src) { source_send_cancelled(g_src); g_src = NULL; }
-    if (g_reader) reader_free(g_reader);
+    if (g_reader) reader_discard(g_reader);
     free(g_host_text);
     g_host_text = len ? utf8 : NULL;
     if (!len) free(utf8);
@@ -479,9 +542,24 @@ void clipboard_host_text(char *utf8, size_t len) {
     broadcast_selection();
 }
 
+static void on_display_destroy(struct wl_listener *listener, void *data) {
+    (void)listener;
+    (void)data;
+    struct reader *r, *tmp;
+    wl_list_for_each_safe(r, tmp, &g_readers, link) reader_free(r);
+    g_reader = NULL;
+    g_src = NULL;
+    g_kb_client = NULL;
+    g_owner = OWNER_NONE;
+    g_disp = NULL;
+}
+
 void clipboard_init(struct wl_display *display) {
     g_disp = display;
     wl_list_init(&g_devices);
+    wl_list_init(&g_readers);
+    g_disp_destroy.notify = on_display_destroy;
+    wl_display_add_destroy_listener(display, &g_disp_destroy);
     wl_global_create(display, &wl_data_device_manager_interface, 3, NULL, bind_data_device_manager);
     wl_global_create(display, &zwlr_data_control_manager_v1_interface, 1, NULL, bind_data_control_manager);
 }

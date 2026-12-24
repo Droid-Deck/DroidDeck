@@ -14,17 +14,31 @@ object SecretScrub {
     private val HEADER = Regex("""(?i)\b(authorization|cookie|set-cookie)(\s*[:=]\s*).+""")
 
     fun scrub(text: String, urls: Urls, mark: String): String {
-        var out = URL.replace(text) { m -> if (urls == Urls.SHORT) short(m.value) else keepPath(m.value, mark) }
-        out = TOKEN.replace(out) { m -> m.groupValues[1] + m.groupValues[2] + mark }
-        out = GRANT_CODE.replace(out) { m -> m.groupValues[1] + m.groupValues[2] + mark }
-        val oauth = OAUTH_CONTEXT.containsMatchIn(text)
-        val src = out
-        out = CODE.replace(src) { m ->
-            val inQuery = m.range.first > 0 && src[m.range.first - 1] in "?&"
-            val grant = !STATUS_CODE.matches(m.groupValues[3]) && (oauth || inQuery)
-            if (grant) m.groupValues[1] + m.groupValues[2] + mark else m.value
+        if (text.isEmpty()) return text
+        var out = if (text.contains("://")) {
+            URL.replace(text) { m -> if (urls == Urls.SHORT) short(m.value) else keepPath(m.value, mark) }
+        } else {
+            text
         }
-        out = HEADER.replace(out) { m -> m.groupValues[1] + m.groupValues[2] + mark }
+        val hasEq = out.indexOf('=') >= 0
+        val hasColon = out.indexOf(':') >= 0
+        if (!hasEq && !hasColon) return out
+        if (out.contains("token", ignoreCase = true) || out.contains("hdnts", ignoreCase = true)) {
+            out = TOKEN.replace(out) { m -> m.groupValues[1] + m.groupValues[2] + mark }
+        }
+        if (hasEq && out.contains("code", ignoreCase = true)) {
+            out = GRANT_CODE.replace(out) { m -> m.groupValues[1] + m.groupValues[2] + mark }
+            val oauth = OAUTH_CONTEXT.containsMatchIn(text)
+            val src = out
+            out = CODE.replace(src) { m ->
+                val inQuery = m.range.first > 0 && src[m.range.first - 1] in "?&"
+                val grant = !STATUS_CODE.matches(m.groupValues[3]) && (oauth || inQuery)
+                if (grant) m.groupValues[1] + m.groupValues[2] + mark else m.value
+            }
+        }
+        if (out.contains("authorization", ignoreCase = true) || out.contains("cookie", ignoreCase = true)) {
+            out = HEADER.replace(out) { m -> m.groupValues[1] + m.groupValues[2] + mark }
+        }
         return out
     }
 

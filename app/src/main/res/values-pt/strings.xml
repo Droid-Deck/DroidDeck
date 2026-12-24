@@ -822,6 +822,15 @@
     <string name="drawer_fxaa">FXAA (suavização de bordas)</string>
     <string name="drawer_toon">Contornos cartoon</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">Clássico</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">LCD portátil</string>
+    <string name="drawer_crt_curvature">Curvatura CRT</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">Filtragem de texturas</string>
     <string name="drawer_texture_hint">Jogos DirectX 9–11, a partir da próxima vez que forem iniciados.</string>
@@ -4169,8 +4178,6 @@
     <string name="setup_bg_limit">Apps em segundo plano durante uma sessão</string>
     <string name="setup_bg_limit_hint">Enquanto uma sessão está em andamento, o Android mantém no máximo esse número de apps em cache e fecha o restante, para que o jogo fique com a memória deles. O DroidDeck restaura o limite anterior quando a sessão termina. A Depuração por Wi-Fi precisa estar ativada.</string>
     <string name="setup_bg_limit_4">No máximo 4</string>
-    <string name="setup_bg_limit_1">No máximo 1</string>
-    <string name="setup_bg_limit_0">Nenhum</string>
     <string name="setup_adb_pair">Depuração por Wi-Fi</string>
     <string name="setup_adb_pair_hint">Pareia o DroidDeck com a Depuração por Wi-Fi do Android para as opções acima. O limite de processos filhos continua desativado.</string>
     <string name="setup_adb_pair_button">Parear</string>

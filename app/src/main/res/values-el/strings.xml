@@ -813,6 +813,15 @@
     <string name="drawer_fxaa">FXAA (εξομάλυνση ακμών)</string>
     <string name="drawer_toon">Περιγράμματα Toon</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">Κλασικό</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">Φορητή LCD</string>
+    <string name="drawer_crt_curvature">Καμπυλότητα CRT</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">Φιλτράρισμα υφών</string>
     <string name="drawer_texture_hint">Παιχνίδια DirectX 9–11, από την επόμενη εκκίνησή τους.</string>
@@ -4106,8 +4115,6 @@
     <string name="setup_bg_limit">Εφαρμογές παρασκηνίου κατά τη συνεδρία</string>
     <string name="setup_bg_limit_hint">Όσο εκτελείται μια συνεδρία, το Android κρατά στην προσωρινή μνήμη το πολύ τόσες εφαρμογές και κλείνει τις υπόλοιπες, ώστε το παιχνίδι να πάρει τη μνήμη τους. Το DroidDeck επαναφέρει το όριο όπως ήταν όταν τελειώσει η συνεδρία. Ο Ασύρματος εντοπισμός σφαλμάτων πρέπει να είναι ενεργός.</string>
     <string name="setup_bg_limit_4">Το πολύ 4</string>
-    <string name="setup_bg_limit_1">Το πολύ 1</string>
-    <string name="setup_bg_limit_0">Καμία</string>
     <string name="setup_adb_pair">Ασύρματος εντοπισμός σφαλμάτων</string>
     <string name="setup_adb_pair_hint">Συζευγνύει το DroidDeck με τον Ασύρματο εντοπισμό σφαλμάτων του Android για τις παραπάνω επιλογές. Το όριο θυγατρικών διαδικασιών παραμένει απενεργοποιημένο.</string>
     <string name="setup_adb_pair_button">Σύζευξη</string>

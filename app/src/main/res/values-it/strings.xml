@@ -815,6 +815,15 @@
     <string name="drawer_fxaa">FXAA (smussatura dei bordi)</string>
     <string name="drawer_toon">Contorni cartoon</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">Classico</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">LCD portatile</string>
+    <string name="drawer_crt_curvature">Curvatura CRT</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">Filtro delle texture</string>
     <string name="drawer_texture_hint">Giochi DirectX 9–11, dal prossimo avvio.</string>
@@ -4143,8 +4152,6 @@
     <string name="setup_bg_limit">App in background durante una sessione</string>
     <string name="setup_bg_limit_hint">Durante una sessione, Android tiene in cache al massimo questo numero di app e chiude le altre, così il gioco ha la loro memoria. Al termine della sessione DroidDeck ripristina il limite precedente. Il Debug wireless deve essere attivo.</string>
     <string name="setup_bg_limit_4">Al massimo 4</string>
-    <string name="setup_bg_limit_1">Al massimo 1</string>
-    <string name="setup_bg_limit_0">Nessuna</string>
     <string name="setup_adb_pair">Debug wireless</string>
     <string name="setup_adb_pair_hint">Accoppia DroidDeck al Debug wireless di Android per le opzioni qui sopra. Il limite dei processi figlio resta disattivato.</string>
     <string name="setup_adb_pair_button">Accoppia</string>

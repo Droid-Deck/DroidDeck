@@ -1857,6 +1857,11 @@ static void destroy_image_objects(struct vkp_image *img) {
     img->staged = 0; img->in_general = 0;
 }
 
+static void close_refused_import_fd(int dupfd, int fd) {
+    if (vkp_fds_name_same_file(dupfd, fd)) close(dupfd);
+    else droiddeck_log("error", "dmabuf: the driver closed the descriptor of an import it refused");
+}
+
 static int import_linear_dmabuf(struct vkp_image *img, int fd, const VkBufferImageCopy *copy, VkDeviceSize need) {
     int dupfd = dup(fd);
     if (dupfd < 0) return -1;
@@ -1930,7 +1935,7 @@ static int import_linear_dmabuf(struct vkp_image *img, int fd, const VkBufferIma
 fail:
     LOGE("dmabuf: %s the linear %dx%d buffer at its row pitch failed (%s)",
          img->blit_dst ? "writing" : "reading", img->w, img->h, vk_result_name(r));
-    if (dupfd >= 0) close(dupfd);
+    if (dupfd >= 0) close_refused_import_fd(dupfd, fd);
     destroy_image_objects(img);
     return -1;
 }
@@ -2048,6 +2053,7 @@ struct vkp_image *vkp_image_import_dmabuf(int fd, uint32_t drm_format, uint64_t 
     }
 
     int dupfd = dup(fd);
+    if (dupfd < 0) { g_vk.DestroyImage(g_dev, img->image, NULL); free(img); return NULL; }
     uint32_t allowed = 0xffffffff;
     if (g_vk.GetMemoryFdPropertiesKHR) {
         VkMemoryFdPropertiesKHR fp = {.sType = VK_STRUCTURE_TYPE_MEMORY_FD_PROPERTIES_KHR};
@@ -2078,7 +2084,7 @@ struct vkp_image *vkp_image_import_dmabuf(int fd, uint32_t drm_format, uint64_t 
         LOGE("%s: importing the %s dma-buf (%dx%d, pitch %u, offset %u, %llu bytes, memory type %d of image types "
              "%#x & fd types %#x) -> %s", as_blit_dst ? "layer" : "dmabuf", vkp_modifier_name(modifier), w, h,
              stride, offset, (unsigned long long)req.size, idx, req.memoryTypeBits, allowed, vk_result_name(mr));
-        g_vk.DestroyImage(g_dev, img->image, NULL); close(dupfd); free(img); return NULL;
+        g_vk.DestroyImage(g_dev, img->image, NULL); close_refused_import_fd(dupfd, fd); free(img); return NULL;
     }
     VkResult br = g_vk.BindImageMemory(g_dev, img->image, img->mem, 0);
     if (br != VK_SUCCESS) {
@@ -3668,12 +3674,30 @@ static int merge_wait_fds(int a, int b) {
     return -2;
 }
 
+/* A fence that cannot be merged is waited for here: a game's frame is finished soon, and the display's fence stays. */
+static int add_source_fd(int wait_fd, int src_fd) {
+    if (src_fd < 0 || wait_fd == -1) return src_fd < 0 ? wait_fd : src_fd;
+    struct sync_merge_data m = {.name = "droiddeck-layer-copy", .fd2 = src_fd};
+    struct pollfd p = {.fd = src_fd, .events = POLLIN};
+    int r = wait_fd == -2;
+    if (!r && ioctl(wait_fd, SYNC_IOC_MERGE, &m) == 0) {
+        close(wait_fd);
+        wait_fd = m.fence;
+    } else if (!r) {
+        do { r = poll(&p, 1, 1000); } while (r < 0 && errno == EINTR);
+        if (r <= 0) { close(wait_fd); wait_fd = -2; }
+    }
+    close(src_fd);
+    return wait_fd;
+}
+
 int vkp_blit_images(const struct vkp_blit *blits, int n) {
     int wait_fd = -1;
     for (int i = 0; i < n; i++) {
         if (wait_fd == -2) { if (blits[i].wait_fd >= 0) close(blits[i].wait_fd); continue; }
         wait_fd = merge_wait_fds(wait_fd, blits[i].wait_fd);
     }
+    for (int i = 0; i < n; i++) wait_fd = add_source_fd(wait_fd, blits[i].src_fd);
     int valid = n > 0 && wait_fd != -2;
     for (int i = 0; valid && i < n; i++) {
         const struct vkp_image *src = blits[i].src, *dst = blits[i].dst;
