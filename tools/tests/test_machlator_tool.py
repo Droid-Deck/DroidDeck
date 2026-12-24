@@ -307,9 +307,31 @@ class MachlatorToolTest(unittest.TestCase):
                           "620 999999999 1\n"  # gone
                           "730 %d %d\n"        # its pid now belongs to another process (another start time)
                           "840 %d\n" % (me, began, me, int(began) + 1, me))  # no start time
+        shims = self.tmp / "shims"
+        shims.mkdir()
+        for tool in ("sed", "cut"):
+            shim = shims / tool
+            shim.write_text(f"#!/bin/sh\necho {tool}-forked >&2\nexit 99\n")
+            shim.chmod(0o755)
+        env = dict(os.environ, DD_MACHLATOR_APPS=str(listed), PATH=f"{shims}:/usr/bin:/bin")
         result = subprocess.run(["bash", "-c", "\n".join(session[start:end + 1]) + "\nmachlator_apps"],
-                                env=dict(os.environ, DD_MACHLATOR_APPS=str(listed)), capture_output=True, text=True)
+                                env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
         self.assertEqual(result.stdout.split(), ["1562430"])
+
+        # Fake /proc stat covering parenthesized/space/newline comm names without external forks
+        fake_proc = self.tmp / "proc"
+        (fake_proc / "4242").mkdir(parents=True)
+        tail = " ".join(["S"] + ["0"] * 18 + ["777888", "999"])
+        (fake_proc / "4242/stat").write_text(f"4242 (game (mac)\nname) {tail}\n")
+        listed.write_text("1562430 4242 777888\n999 ../bad 777888\n")
+        fn = "\n".join(session[start:end + 1]).replace("/proc/$pid/stat", f"{fake_proc}/$pid/stat")
+        result2 = subprocess.run(["bash", "-c", fn + "\nmachlator_apps"],
+                                 env=env, capture_output=True, text=True)
+        self.assertEqual(result2.returncode, 0, result2.stderr)
+        self.assertEqual(result2.stderr, "")
+        self.assertEqual(result2.stdout.split(), ["1562430"])
 
 
 if __name__ == "__main__":
