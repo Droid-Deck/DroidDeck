@@ -503,14 +503,14 @@ pub fn write_depot(
                 error: None,
             };
         }
-        let mut servers = request.access.open(&servers);
-        servers.truncate(cdn::MAX_CDN_HOSTS);
+        let open = request.access.open(request.app_id, depot_id, &servers);
+        let servers: Vec<_> = open.into_iter().take(cdn::MAX_CDN_HOSTS).map(|i| servers[i].clone()).collect();
         if servers.is_empty() {
             return DepotWriteOutcome {
                 bytes_done: done_before.load(Ordering::Relaxed),
                 bytes_verified,
                 cancelled: false,
-                error: Some(request.access.refusal()),
+                error: Some(request.access.refusal(request.app_id, depot_id)),
             };
         }
         let hosts: Vec<String> = servers.iter().map(cdn::host_key).collect();
@@ -1229,7 +1229,7 @@ mod tests {
         let ran = run("all", &manifest, &steam, &[&hosts[0], &hosts[1]], &AtomicBool::new(false));
         assert_eq!(
             ran.outcome.error.as_deref(),
-            Some("Steam's download servers refused these files (HTTP 403). Servers tried: 2 (2 refused it even with access from Steam)")
+            Some("Steam's download servers refused these files (HTTP 403). Servers tried: 2 (refused even with access from Steam: 2)")
         );
         assert!(!ran.outcome.cancelled);
     }

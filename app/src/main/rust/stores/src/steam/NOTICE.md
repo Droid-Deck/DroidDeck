@@ -29,8 +29,8 @@ Date of modification: 2026-11-07.
 - `cm_runtime`: no persona or friends traffic after logon, the C-ABI bridge (`cm_bridge`) is
   removed, and outbound messages are cleared from memory once sent.
 - Blocking HTTP replaced by a one-shot request helper (`http`); `cdn_client` reduced to `cdn`
-  (URLs, manifest and HTTP-delivered appinfo fetches); CDN servers are de-duplicated by host,
-  capped at 10 and filtered by `allowed_app_ids`.
+  (URLs, manifest and HTTP-delivered appinfo fetches); CDN servers are de-duplicated by host
+  and filtered by `allowed_app_ids`; a depot uses 10 at a time, the others when those refuse.
 - `depot_writer` rewritten on DroidDeck's shared fetch core: files are written in place without
   `fallocate` or zero-fill and trimmed with `set_len`; the number of decode/write workers is a
   parameter; a chunk used in several places is fetched once; on resume, chunks on disk are read

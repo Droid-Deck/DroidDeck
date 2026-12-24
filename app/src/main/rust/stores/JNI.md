@@ -443,7 +443,8 @@ What a run does, in order:
    partial files). A content host that answers HTTP 403 gets an access token for the app, depot and
    host (`ContentServerDirectory.GetCDNAuthToken`), which its URLs then carry as the query until
    shortly before it expires. A host that still refuses, or that Steam gives no token for, is left
-   out for the rest of the run; the run fails once every server of the directory is left out.
+   out for the rest of the run, unless a depot it did not refuse has no other host; the run fails once
+   a depot was refused by every server of the directory.
 4. Shared depots go into the library that holds `appmanifest_<fromAppId>.acf` (else the Steam
    root's own library), folder `steamapps/common/<that app's installdir>`; a shared depot already
    installed at the planned manifest is skipped.

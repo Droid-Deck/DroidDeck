@@ -1,6 +1,7 @@
 //! What one download may ask of each content host. A host that answers HTTP 403 gets an access token
 //! (`ContentServerDirectory.GetCDNAuthToken`, one per app, depot and host) and is asked again; a host
-//! that still refuses, or that Steam gives no token for, is left out for the rest of the download.
+//! that still refuses, or that Steam gives no token for, is left out for the rest of the download,
+//! unless a depot it did not refuse has no other host left.
 //! Tokens stay in memory and never reach a log line or an error.
 
 use crate::fetch_core::{HostAccess, HostState};
@@ -41,6 +42,16 @@ struct Key {
     host: String,
 }
 
+impl Key {
+    fn new(app_id: u32, depot_id: u32, server: &CContentServerDirectoryServerInfo) -> Self {
+        Self {
+            app_id,
+            depot_id,
+            host: crate::steam::cdn::host_key(server),
+        }
+    }
+}
+
 struct Token {
     grant: u64,
     query: String,
@@ -54,9 +65,16 @@ enum Slot {
     Held(Token),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Why {
+    RefusedToken,
+    NoAccess,
+    NoAnswer,
+}
+
 struct Dropped {
-    host: String,
-    had_token: bool,
+    key: Key,
+    why: Why,
 }
 
 #[derive(Default)]
@@ -92,31 +110,42 @@ impl<'a> CdnAccess<'a> {
         }
     }
 
-    /// The servers still in use, in their given order.
-    pub fn open(&self, servers: &[CContentServerDirectoryServerInfo]) -> Vec<CContentServerDirectoryServerInfo> {
+    /// The indexes of the servers to use for a depot, in their given order: those no depot of this download
+    /// left out, or, when there are none, those this depot did not.
+    pub fn open(&self, app_id: u32, depot_id: u32, servers: &[CContentServerDirectoryServerInfo]) -> Vec<usize> {
         let state = self.state.lock().expect("cdn access poisoned");
-        servers
-            .iter()
-            .filter(|s| !state.is_dropped(&crate::steam::cdn::host_key(s)))
-            .cloned()
-            .collect()
+        let keys: Vec<Key> = servers.iter().map(|s| Key::new(app_id, depot_id, s)).collect();
+        let pick = |out: &dyn Fn(&Key) -> bool| (0..keys.len()).filter(|&i| !out(&keys[i])).collect::<Vec<_>>();
+        let unused = pick(&|key| state.dropped.iter().any(|d| d.key.host == key.host));
+        if unused.is_empty() {
+            pick(&|key| state.is_dropped(key))
+        } else {
+            unused
+        }
     }
 
-    /// Why no server is left, for the player.
-    pub fn refusal(&self) -> String {
+    /// Why no server is left for a depot, for the player.
+    pub fn refusal(&self, app_id: u32, depot_id: u32) -> String {
         let state = self.state.lock().expect("cdn access poisoned");
-        let with_token = state.dropped.iter().filter(|d| d.had_token).count();
-        let without = state.dropped.len() - with_token;
-        let mut why = Vec::new();
-        if with_token > 0 {
-            why.push(format!("{with_token} refused it even with access from Steam"));
-        }
-        if without > 0 {
-            why.push(format!("Steam gave no access to {without}"));
-        }
+        let dropped: Vec<Why> = state
+            .dropped
+            .iter()
+            .filter(|d| (d.key.app_id, d.key.depot_id) == (app_id, depot_id))
+            .map(|d| d.why)
+            .collect();
+        let why: Vec<String> = [
+            (Why::RefusedToken, "refused even with access from Steam"),
+            (Why::NoAccess, "Steam gave no access"),
+            (Why::NoAnswer, "Steam did not answer"),
+        ]
+        .into_iter()
+        .map(|(why, text)| (dropped.iter().filter(|d| **d == why).count(), text))
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, text)| format!("{text}: {count}"))
+        .collect();
         format!(
             "Steam's download servers refused these files (HTTP 403). Servers tried: {} ({})",
-            state.dropped.len(),
+            dropped.len(),
             why.join(", ")
         )
     }
@@ -142,19 +171,16 @@ impl<'a> CdnAccess<'a> {
 }
 
 impl State {
-    fn is_dropped(&self, host: &str) -> bool {
-        self.dropped.iter().any(|d| d.host == host)
+    fn is_dropped(&self, key: &Key) -> bool {
+        self.dropped.iter().any(|d| d.key == *key)
     }
 
     /// False when the host was already left out.
-    fn drop_host(&mut self, host: &str, had_token: bool) -> bool {
-        if self.is_dropped(host) {
+    fn drop_host(&mut self, key: &Key, why: Why) -> bool {
+        if self.is_dropped(key) {
             return false;
         }
-        self.dropped.push(Dropped {
-            host: host.to_string(),
-            had_token,
-        });
+        self.dropped.push(Dropped { key: key.clone(), why });
         true
     }
 }
@@ -168,11 +194,7 @@ pub struct DepotAccess<'a> {
 
 impl DepotAccess<'_> {
     fn key(&self, host: usize) -> Key {
-        Key {
-            app_id: self.app_id,
-            depot_id: self.depot_id,
-            host: crate::steam::cdn::host_key(&self.servers[host]),
-        }
+        Key::new(self.app_id, self.depot_id, &self.servers[host])
     }
 }
 
@@ -180,7 +202,7 @@ impl HostAccess for DepotAccess<'_> {
     fn state(&self, host: usize) -> HostState {
         let key = self.key(host);
         let state = self.access.state.lock().expect("cdn access poisoned");
-        if state.is_dropped(&key.host) {
+        if state.is_dropped(&key) {
             return HostState::Dropped;
         }
         match state.slots.get(&key) {
@@ -216,7 +238,7 @@ impl HostAccess for DepotAccess<'_> {
         let depot = self.depot_id;
         let line = {
             let mut state = self.access.state.lock().expect("cdn access poisoned");
-            if state.is_dropped(&key.host) {
+            if state.is_dropped(&key) {
                 return;
             }
             let ran_out = match state.slots.get(&key) {
@@ -236,7 +258,7 @@ impl HostAccess for DepotAccess<'_> {
                     format!("cdn-refused {server} depot={depot} status=403 signed=yes next=renew")
                 }
                 Some(false) => {
-                    state.drop_host(&key.host, true);
+                    state.drop_host(&key, Why::RefusedToken);
                     format!("cdn-dropped {server} depot={depot} reason=refused-while-signed status=403")
                 }
             }
@@ -250,7 +272,7 @@ impl HostAccess for DepotAccess<'_> {
         let depot = self.depot_id;
         // Steam issues the token for the directory's `host`; requests go to `vhost` when there is one.
         let asked_host = &self.servers[host].host;
-        let mut reason = "steam-did-not-answer".to_string();
+        let (mut why, mut reason) = (Why::NoAnswer, "steam-did-not-answer".to_string());
         for _ in 0..TOKEN_ATTEMPTS {
             if stop() {
                 return;
@@ -258,7 +280,7 @@ impl HostAccess for DepotAccess<'_> {
             match self.access.tokens.cdn_token(self.app_id, depot, asked_host, stop) {
                 TokenAnswer::Granted { token, valid_for } => {
                     let Some(query) = as_query(&token) else {
-                        reason = "steam-has-no-access-for-it".to_string();
+                        (why, reason) = (Why::NoAccess, "steam-has-no-access-for-it".to_string());
                         break;
                     };
                     let now = Instant::now();
@@ -282,8 +304,8 @@ impl HostAccess for DepotAccess<'_> {
                     self.access.say(format!("cdn-signed {server} depot={depot} valid_for={valid}"));
                     return;
                 }
-                TokenAnswer::Refused(why) => {
-                    reason = format!("steam-refused-access {why}");
+                TokenAnswer::Refused(answer) => {
+                    (why, reason) = (Why::NoAccess, format!("steam-refused-access {answer}"));
                     break;
                 }
                 TokenAnswer::NoAnswer => {}
@@ -297,7 +319,7 @@ impl HostAccess for DepotAccess<'_> {
             .state
             .lock()
             .expect("cdn access poisoned")
-            .drop_host(&key.host, false);
+            .drop_host(&key, why);
         if dropped {
             self.access.say(format!("cdn-dropped {server} depot={depot} reason={reason}"));
         }
@@ -450,7 +472,7 @@ mod tests {
     }
 
     #[test]
-    fn a_host_that_refuses_its_token_is_left_out_of_the_whole_download() {
+    fn a_host_that_refuses_its_token_is_left_out_while_another_is_there() {
         let steam = FakeSteam::new(|_| true);
         let access = CdnAccess::new(&steam, &|_| {});
         let servers = [server("a"), server("b")];
@@ -460,8 +482,12 @@ mod tests {
         depot.accepted(0, 1);
         depot.refused(0, 1);
         assert_eq!(depot.state(0), HostState::Dropped);
-        assert_eq!(access.for_depot(10, 12, &servers).state(0), HostState::Dropped);
-        assert_eq!(access.open(&servers), [server("b")]);
+        assert_eq!(access.open(10, 11, &servers), [1]);
+        assert_eq!(access.open(10, 12, &servers), [1]);
+        // Its token was for depot 11 only, so another depot may still ask when nothing else is left.
+        assert_eq!(access.for_depot(10, 12, &servers).state(0), HostState::Ready);
+        assert_eq!(access.open(10, 12, &servers[..1]), [0]);
+        assert!(access.open(10, 11, &servers[..1]).is_empty());
     }
 
     #[test]
@@ -503,11 +529,11 @@ mod tests {
             depot.renew(host, GO);
         }
         depot.refused(0, 1);
-        assert!(access.open(&servers).is_empty());
+        assert!(access.open(10, 11, &servers).is_empty());
         assert_eq!(
-            access.refusal(),
+            access.refusal(10, 11),
             "Steam's download servers refused these files (HTTP 403). Servers tried: 2 \
-             (1 refused it even with access from Steam, Steam gave no access to 1)"
+             (refused even with access from Steam: 1, Steam gave no access: 1)"
         );
     }
 

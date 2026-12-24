@@ -166,13 +166,11 @@ pub fn fetch_manifest_with_retry(
         if stopped() {
             return failed("cancelled".to_string());
         }
-        let open: Vec<usize> = (0..servers.len())
-            .filter(|&s| depot.state(s) != HostState::Dropped)
-            .collect();
+        let open = access.open(app_id, depot_id, servers);
         if open.is_empty() {
             return CdnManifestResult {
                 http_status: 403,
-                ..failed(access.refusal())
+                ..failed(access.refusal(app_id, depot_id))
             };
         }
         let at = open[attempt % open.len()];
