@@ -446,8 +446,10 @@ static VkResult submit(VkQueue q, uint32_t n, const VkSubmitInfo *s, VkFence f) 
     nuses = 0;
     return VK_SUCCESS;
 }
+static int late_waits;   /* this many waits run out before the GPU is done */
 static VkResult wait_fences(VkDevice d, uint32_t n, const VkFence *f, VkBool32 all, uint64_t t) {
     const uintptr_t i = (uintptr_t)*f;
+    if (late_waits) { late_waits--; return VK_TIMEOUT; }
     if (fences[i].signalled) return VK_SUCCESS;
     if (!t) return VK_TIMEOUT;
     assert(fences[i].pending);
@@ -771,7 +773,7 @@ VkImage vkp_effects_run_generated(VkCommandBuffer c, VkImage i, int w, int h, in
 }
 VkFilter vkp_effects_blit_filter(void) { return VK_FILTER_NEAREST; }
 void vkp_effects_set_formats(VkFormat a, VkFormat b, int pq) {}
-enum { SPLIT = 1, SPLIT_FIRST_FAILS, SPLIT_BEGIN_FAILS, SPLIT_SECOND_FAILS };
+enum { SPLIT = 1, SPLIT_FIRST_FAILS, SPLIT_BEGIN_FAILS, SPLIT_SECOND_FAILS, SPLIT_LATE };
 static int split, splits;
 VkImage vkp_effects_run(VkCommandBuffer c, VkImage i, int w, int h, int ow, int oh, int *rw, int *rh) {
     if (split) {
@@ -780,8 +782,9 @@ VkImage vkp_effects_run(VkCommandBuffer c, VkImage i, int w, int h, int ow, int 
         splits++;
         fail_submit = split == SPLIT_FIRST_FAILS;
         fail_begin = split == SPLIT_BEGIN_FAILS;
+        late_waits = split == SPLIT_LATE ? 3 : 0;
         const int failed = vkp_submit_recorded(c);
-        assert(!failed == (split == SPLIT || split == SPLIT_SECOND_FAILS));
+        assert(!failed == (split == SPLIT || split == SPLIT_SECOND_FAILS || split == SPLIT_LATE));
         if (failed) return VK_NULL_HANDLE;
         assert(cmds[(uintptr_t)c].client_images == client);
         fail_submit = split == SPLIT_SECOND_FAILS;
@@ -1330,7 +1333,7 @@ static void scene_quarantine(void) {
 }
 
 /* An effect sends the frame's first half early. Whatever then fails, the game has its image back and the next frame is
-   drawn. */
+   drawn. A GPU that is late with that half is waited for: giving up on it would leave the screen black for good. */
 static void split_frame(int how) {
     frame();
     drain();
@@ -1339,7 +1342,8 @@ static void split_frame(int how) {
         split = how;
         sc_layer_present_generated(&draw, 1, NULL, 64, 64, 1, NULL);
         assert(splits == splits_before + 1);
-        assert(submitted - before >= (how == SPLIT ? 2 : how != SPLIT_FIRST_FAILS));
+        assert(submitted - before >= (how == SPLIT || how == SPLIT_LATE ? 2 : how != SPLIT_FIRST_FAILS));
+        assert(!present_quarantined());
         split = fail_submit = fail_begin = 0;
         const int good = submitted;
         sc_layer_present_generated(&draw, 1, NULL, 64, 64, 1, NULL);
