@@ -119,7 +119,7 @@ int main(int argc, char **argv) {
     }
     return 0;
   }
-  int nonblocking = strcmp(argv[1], "call") != 0, set = -1;
+  int nonblocking = !strcmp(argv[1], "poll"), set = -1;
   if (nonblocking) fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
   if (!strcmp(argv[1], "epoll")) {
     set = epoll_create1(EPOLL_CLOEXEC);
@@ -130,11 +130,13 @@ int main(int argc, char **argv) {
     struct sockaddr_in own = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK + 1)};
     if (bind(fd, (struct sockaddr *)&own, sizeof(own))) return 13;
   }
+  if (!strcmp(argv[1], "linger")) setsockopt(fd, SOL_SOCKET, SO_LINGER, &(struct linger){1, 5}, sizeof(struct linger));
+  setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &one, sizeof(one));
   struct timespec before, after;
   clock_gettime(CLOCK_MONOTONIC, &before);
   if (connect(fd, (struct sockaddr *)&address, sizeof(address)) && errno != EINPROGRESS) return errno == ECONNREFUSED ? 20 : 5;
   clock_gettime(CLOCK_MONOTONIC, &after);
-  if ((after.tv_sec - before.tv_sec) * 1000 + (after.tv_nsec - before.tv_nsec) / 1000000 > 800) return 8;
+  if ((after.tv_sec - before.tv_sec) * 1000 + (after.tv_nsec - before.tv_nsec) / 1000000 > (nonblocking ? 200 : 800)) return 8;
   struct pollfd wait = {fd, POLLOUT, 0};
   int error = 0;
   socklen_t size = sizeof(error);
@@ -146,7 +148,10 @@ int main(int argc, char **argv) {
   if (!whole(copy < 0 ? fd : copy, text, 5)) return 6;
   int kept = !!(fcntl(fd, F_GETFL) & O_NONBLOCK) == nonblocking && (fcntl(fd, F_GETFD) & FD_CLOEXEC);
   if (!options(fd) || !short_names(fd)) return 11;
-  if (!strcmp(argv[1], "poll") && !holders(fd, argv[0])) return 12;
+  int alive = 0;
+  socklen_t length = sizeof(alive);
+  if (getsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &alive, &length) || !alive) return 14;
+  if (!strcmp(argv[1], "hold") && !holders(fd, argv[0])) return 12;
   printf("%s %s %d %d %d\n", kind(fd), text, port(fd, 1), port(fd, 0), kept);
   if (nonblocking && poll(&(struct pollfd){fd, POLLIN, 0}, 1, 5000) != 1) return 7;
   return recv(fd, text, 1, 0) == 0 ? 0 : 7;
@@ -231,7 +236,7 @@ class SteamIpcPreloadTest(unittest.TestCase):
         return [pair[0] for pair in ours.values()]
 
     def test_both_ends_use_a_unix_socket_and_keep_their_tcp_names(self):
-        for pair in self.talk([("call", None)] * 3 + [("poll", None)]):
+        for pair in self.talk([("call", None)] * 3 + [("hold", None)]):
             self.check(pair, "unix")
 
     def test_a_client_without_the_library_stays_on_tcp(self):
@@ -249,8 +254,8 @@ class SteamIpcPreloadTest(unittest.TestCase):
         self.check(self.talk([("call", off)])[0], "tcp")
         self.check(self.talk([("call", None)], server=off)[0], "tcp")
 
-    def test_a_socket_that_is_watched_or_copied_before_it_connects_stays_on_tcp(self):
-        for pair in self.talk([("epoll", None), ("copy", None)]):
+    def test_a_socket_that_cannot_be_replaced_or_must_not_wait_stays_on_tcp(self):
+        for pair in self.talk([(mode, None) for mode in ("epoll", "copy", "linger", "poll")]):
             self.check(pair, "tcp")
 
     def test_a_socket_on_another_loopback_address_stays_on_tcp(self):
@@ -258,9 +263,9 @@ class SteamIpcPreloadTest(unittest.TestCase):
         self.assertEqual((client[:2], server[:2]), (["tcp", "world"], ["tcp", "hello"]))
 
     def test_an_announcement_with_wrong_descriptors_does_not_stop_the_server(self):
-        serving = self.serve(3)
-        kept = os.pipe()
-        for descriptors in ([], kept[:1], list(kept)):
+        serving = self.serve(4)
+        kept, counts = os.pipe(), [os.eventfd(1, os.EFD_NONBLOCK) for _ in range(2)]
+        for descriptors in ([], kept[:1], list(kept), counts):
             with socket.socket() as tcp, socket.socket(socket.AF_UNIX) as announcing:
                 tcp.bind(("127.0.0.1", 0))
                 own = tcp.getsockname()[1]
@@ -272,7 +277,7 @@ class SteamIpcPreloadTest(unittest.TestCase):
                 tcp.sendall(b"hello")
                 self.assertEqual(tcp.recv(5), b"world")
                 self.assertEqual(serving.stdout.readline().split()[0], "tcp")
-        for descriptor in kept:
+        for descriptor in [*kept, *counts]:
             os.close(descriptor)
 
     def test_a_server_that_is_slow_to_accept_gets_the_tcp_connection(self):
@@ -326,7 +331,7 @@ class SteamIpcPreloadTest(unittest.TestCase):
             self.skipTest("no 32-bit C library")
         program, preload = self.build("32", "-m32")
         serving = self.serve(2)
-        for mode in ("call", "poll"):
+        for mode in ("call", "hold"):
             client = self.client(mode, self.environment(preload), program)
             self.check((self.finish(client), serving.stdout.readline().split()), "unix")
 

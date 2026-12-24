@@ -157,10 +157,22 @@ static int si_shared(int fd) {
   return shared;
 }
 
+// A non-blocking connect must not wait for Steam, and a unix socket has no reset for SO_LINGER to send.
+static int si_patient(int fd) {
+  struct linger linger = {0};
+  socklen_t size = sizeof(linger);
+  int status = fcntl(fd, F_GETFL);
+  return status >= 0 && !(status & O_NONBLOCK) && getsockopt(fd, SOL_SOCKET, SO_LINGER, &linger, &size) == 0 && !linger.l_onoff;
+}
+
 // Gives the unix socket the state the program gave the TCP one.
 static int si_prepare(int fd, int with) {
   int status = fcntl(fd, F_GETFL);
   if (status < 0) return 0;
+  int alive = 0;
+  socklen_t length = sizeof(alive);
+  if (getsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &alive, &length) == 0 && alive)
+    setsockopt(with, SOL_SOCKET, SO_KEEPALIVE, &alive, length);
   for (int i = 0; i < 2; i++) {
     struct timeval limit;
     socklen_t size = sizeof(limit);
@@ -214,7 +226,7 @@ static int si_receive_token(int s) {
   if (c && c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS && c->cmsg_len == CMSG_LEN(sizeof(int)))
     memcpy(&token, CMSG_DATA(c), sizeof(int));
   int status = token >= 0 ? fcntl(token, F_GETFL) : -1;
-  if (status >= 0 && (status & O_NONBLOCK)) return token;
+  if (status >= 0 && (status & O_NONBLOCK) && !(message.msg_flags & MSG_CTRUNC)) return token;
   if (token >= 0) close(token);
   return -1;
 }
@@ -262,7 +274,7 @@ SI_HIDDEN int dd_steamipc_announce(int fd, unsigned port, const char *dir, int a
       getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &size) != 0 || type != SOCK_STREAM || !(local = si_tcp_port(fd, 0, 0)) ||
       si_tcp_port(fd, 1, 1)) goto done;
   // The wineserver connects sockets whose descriptors the game's process already holds.
-  if (dd_is_wineserver() || si_shared(fd)) goto done;
+  if (dd_is_wineserver() || !si_patient(fd) || si_shared(fd)) goto done;
   if (!bind_to) bind_to = dlsym(RTLD_NEXT, "bind");
   if (!connect_to) connect_to = dlsym(RTLD_NEXT, "connect");
   s = bind_to && connect_to ? socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0) : -1;
@@ -292,28 +304,23 @@ static int64_t si_now(void) {
   return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
 }
 
-// Waits for Steam's byte. A TCP connection still being made may fail, and its error stays for the program to read.
-static int si_wait_for_steam(int s, int fd, int pending, int limit) {
-  struct pollfd wait[2] = {{s, POLLIN, 0}, {pending ? fd : -1, POLLOUT, 0}};
+static int si_wait_for_steam(int s, int limit) {
+  struct pollfd wait = {s, POLLIN, 0};
   int64_t end = si_now() + limit;
   for (;;) {
     int64_t left = end - si_now();
-    int n = poll(wait, 2, left > 0 ? (int)left : 0);
+    int n = poll(&wait, 1, left > 0 ? (int)left : 0);
     if (n < 0 && errno == EINTR && left > 0) continue;
-    if (n <= 0) return 0;
     char byte;
-    if (wait[0].revents) return recv(s, &byte, 1, MSG_DONTWAIT) == 1;
-    if (wait[1].revents & (POLLERR | POLLHUP | POLLNVAL)) return 0;
-    wait[1].fd = -1;
+    return n > 0 && recv(s, &byte, 1, MSG_DONTWAIT) == 1;
   }
 }
 
 // Finishes what dd_steamipc_announce() began, with the outcome of the TCP connect.
 SI_HIDDEN int dd_steamipc_connected(int fd, const int announced[2], int ret) {
-  int saved = errno, pending = ret != 0 && saved == EINPROGRESS;
-  int answered = (ret == 0 || pending) && si_wait_for_steam(announced[0], fd, pending, SI_WAIT_MS);
+  int saved = errno, answered = ret == 0 && si_wait_for_steam(announced[0], SI_WAIT_MS);
   if (answered || !si_claim(announced[1])) {
-    if (!answered) answered = si_wait_for_steam(announced[0], fd, 0, 5000);
+    if (!answered) answered = si_wait_for_steam(announced[0], 5000);
     if (answered && si_prepare(fd, announced[0]) && si_replace(fd, announced[0])) {
       ret = 0;
     } else {
