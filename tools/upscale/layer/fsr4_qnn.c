@@ -47,6 +47,7 @@ typedef struct {
 } fsr4_native_handle;
 
 typedef int (*pfn_remote_handle_control)(uint32_t req, void *data, uint32_t len);
+typedef int (*pfn_remote_session_control)(uint32_t req, void *data, uint32_t len);
 typedef void *(*pfn_rpcmem_alloc)(int heapid, uint32_t flags, int size);
 typedef void (*pfn_rpcmem_free)(void *po);
 typedef int (*pfn_rpcmem_to_fd)(void *po);
@@ -478,7 +479,7 @@ static void request_unsigned_pd(qnn_rt *rt) {
 int wl_fsr4_qnn_kill_stuck_dsp_session(void) {
     void *lib = dlopen_cdsprpc();
     if (!lib) return -1;
-    pfn_remote_handle_control ctl = (pfn_remote_handle_control)dlsym(lib, "remote_handle_control");
+    pfn_remote_session_control ctl = (pfn_remote_session_control)dlsym(lib, "remote_session_control");
     if (!ctl) { dlclose(lib); return -1; }
     /* FastRPC's public SESSION_PROCESS_KILL request: every handle for this process on the CDSP becomes stale. */
     struct { int domain; } request = {3};
