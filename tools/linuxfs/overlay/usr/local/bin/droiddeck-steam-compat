@@ -621,9 +621,9 @@ DOWNLOAD_PAUSE_UNDO_JS = r"""
     handler.last = Date.now();
     return "owned";
   }
-  if (markerReadFailed && handler?.ours) {
-    // Decided cleanup must not abandon a live owner just because its marker cannot be read.
-    handler.stopped = false;
+  if ((markerReadFailed || !flag) && handler?.ours) {
+    // Stop new controller-triggered pauses before recovering or detaching this live owner.
+    handler.stopped = true;
     handler.last = 0;
     const state = handler.tick();
     if (handler.ours) return "owned:" + state;
