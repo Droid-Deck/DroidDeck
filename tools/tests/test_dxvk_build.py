@@ -135,12 +135,15 @@ class DxvkBuildTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.patches_applied(), len(list((ROOT / 'tools/dxvk/patches').glob('*.patch'))))
 
-    def test_the_vulkan_1_1_series_is_built_without_the_checks_of_the_newer_dxvk(self):
-        self.env['TEST_REVISION'] = 'not-the-release'
-        result = self.build('vulkan11')
+    def test_the_vulkan_1_1_series_has_its_own_script(self):
+        def build():
+            return subprocess.run(['bash', str(ROOT / 'tools/dxvk/build-vulkan11.sh'), str(self.output)],
+                                  env=self.env, capture_output=True, text=True, timeout=10)
+        result = build()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.patches_applied(), len(list((ROOT / 'tools/dxvk/patches/vulkan11').glob('*.patch'))))
-        self.assertNotIn('python3', self.calls.read_text().splitlines())
+        self.assertIn('x64/current.dll', (self.output / 'SHA256SUMS').read_text())
+        self.assertNotEqual(build().returncode, 0, 'a used output directory')
 
 
 if __name__ == '__main__':

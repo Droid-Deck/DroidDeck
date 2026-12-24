@@ -3,11 +3,7 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 series=$root/tools/dxvk/patches
-if [ "${2:-}" = vulkan11 ]; then
-  series=$series/vulkan11
-  DXVK_REVISION=$(cat "$series/release")
-  DXVK_PATCHES=
-elif [ -n "${2:-}" ]; then
+if [ -n "${2:-}" ]; then
   . "$2"
 else
   DXVK_REVISION=$(cat "$series/release")
@@ -34,14 +30,10 @@ case $DXVK_REVISION in
   *) test "$(git -C "$work/source" rev-parse HEAD)" = "$DXVK_REVISION" ;;
 esac
 git -C "$work/source" submodule update --init --recursive --depth=1
-SOURCE_DATE_EPOCH=$(git -C "$work/source" log -1 --format=%ct)
-export SOURCE_DATE_EPOCH
 bash "$root/tools/components/apply-series.sh" "$series" "$work/source" $DXVK_PATCHES
-if [ "${2:-}" != vulkan11 ]; then
-  python3 "$root/tools/dxvk/check_present_sync.py" "$work/source/src/dxvk/dxvk_presenter.cpp"
-  python3 "$root/tools/dxvk/check_hud_storage_format.py" "$work/source/src/dxvk/hud/shaders/hud_frame_time_eval.comp"
-  python3 "$root/tools/dxvk/check_d3d9_single_sample.py" "$work/source"
-fi
+python3 "$root/tools/dxvk/check_present_sync.py" "$work/source/src/dxvk/dxvk_presenter.cpp"
+python3 "$root/tools/dxvk/check_hud_storage_format.py" "$work/source/src/dxvk/hud/shaders/hud_frame_time_eval.comp"
+python3 "$root/tools/dxvk/check_d3d9_single_sample.py" "$work/source"
 for arch in 32 64; do
   meson setup "$work/build$arch" "$work/source" --cross-file "$work/source/build-win$arch.txt" \
     --buildtype release --prefix "$out" --bindir "x$arch" --libdir "x$arch" -Db_ndebug=if-release --strip

@@ -77,7 +77,7 @@ tag they are made for. `apply-series.sh <series> <source>` applies a whole serie
 patches named after the source directory. `tools/dxvk/patches/gplasync` is the gplasync series,
 applied on top of the DXVK series for the gplasync packages. `tools/dxvk/patches/vulkan11` is a series
 of its own for DXVK 1.10.3, the last DXVK that starts on a Vulkan 1.1 or 1.2 driver; build it with
-`tools/dxvk/build.sh <out> vulkan11`. The `DXVK and VKD3D-Proton patch series` workflow applies
+`tools/dxvk/build-vulkan11.sh <out>`. The `DXVK and VKD3D-Proton patch series` workflow applies
 both at their release and runs the DXVK checks. `tools/powervr/dxvk.env` records the upstream commit
 and patches the shipped PowerVR pack DLLs were built from.
 
