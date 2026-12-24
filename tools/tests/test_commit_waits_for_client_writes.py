@@ -73,6 +73,7 @@ static void client_destroys(struct wl_resource *r) {
 static int ready[64], dup_of[64], next_dup = 40, closed[64];
 static int poll(struct pollfd *p, unsigned n, int timeout) {
     if (n != 1 || timeout != 0 || p->events != POLLIN) { puts("FAIL poll args"); exit(1); }
+    p->revents = ready[p->fd] ? POLLIN : 0;
     return ready[p->fd] ? 1 : 0;
 }
 static int fcntl(int fd, int cmd, int arg) { (void)cmd; (void)arg; dup_of[next_dup] = fd; return next_dup++; }
