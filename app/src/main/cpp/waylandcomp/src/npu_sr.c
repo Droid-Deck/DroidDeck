@@ -14,6 +14,11 @@
 #include <time.h>
 #include <unistd.h>
 
+/* LSFG owns the process-wide FastRPC session generation and serializes DSP kills against opens. These symbols are
+ * optional in standalone builds which do not link the in-process LSFG engine. */
+extern unsigned lsfg_npu_local_dsp_generation(void) __attribute__((weak));
+extern int lsfg_npu_local_kill_stuck_session(unsigned expected_generation) __attribute__((weak));
+
 #define PAGE_ALIGN(n) (((uint64_t)(n) + 4095u) & ~(uint64_t)4095u)
 #define MIN_SIDE 64
 #define MAX_SIDE 2048
@@ -26,6 +31,9 @@
  * waits without a limit for the VTCM its graph was made for. */
 #define VTCM_MB 4
 #define RUN_LIMIT_MS 50
+#define RUN_RECOVERY_MS (RUN_LIMIT_MS * 3)
+#define RUN_KILL_RETRY_MS 100
+#define RUN_KILL_RETRY_LIMIT_MS 15000
 #define LATE_RUNS_MAX 3
 #define LATE_FORGIVEN_RUNS 3600 /* a minute of runs in time: a hiccup now and then is no broken NPU */
 #define STATS_FRAMES 3600
@@ -44,6 +52,7 @@ static unsigned g_run_pick, g_run_setup; /* the ones g_run was asked for under *
 static wl_fsr4_qnn *g_graph;
 static int g_w, g_h;
 static unsigned g_generation; /* of g_graph */
+static unsigned g_graph_dsp_generation; /* the LSFG FastRPC session generation at which QNN built this graph */
 /* A graph keeps the QNN libraries it was built with loaded, so it goes when the files it came from are withdrawn. */
 static unsigned g_files, g_graph_files;
 static int g_unused;          /* another filter is chosen: the graph goes at once */
@@ -51,6 +60,8 @@ static struct timespec g_used;
 static enum { RUN_NONE, RUN_ASKED, RUN_ACTIVE } g_run; /* the worker's, with g_graph, until it is RUN_NONE again */
 static int g_run_ok, g_run_late, g_late_runs, g_runs_in_time;
 static double g_run_ms;
+static unsigned g_run_id, g_run_dsp_generation;
+static int g_run_recovery; /* 0: none, 1: kill being attempted, 2: DSP session invalidated, -1: recovery refused */
 
 /* The compositor thread's. */
 static VkBuffer g_buf;
@@ -65,6 +76,97 @@ static uint64_t out_size(int w, int h) { return PAGE_ALIGN((uint64_t)w * (uint64
 
 static double ms_between(const struct timespec *a, const struct timespec *b) {
     return (double)(b->tv_sec - a->tv_sec) * 1e3 + (double)(b->tv_nsec - a->tv_nsec) / 1e6;
+}
+
+static unsigned dsp_generation(void) {
+    return lsfg_npu_local_dsp_generation ? lsfg_npu_local_dsp_generation() : 0u;
+}
+
+struct run_watchdog_args {
+    unsigned run_id, dsp_generation;
+    struct timespec started;
+};
+
+static void *run_watchdog(void *arg) {
+    struct run_watchdog_args *watch = arg;
+    const unsigned id = watch->run_id, generation = watch->dsp_generation;
+    const struct timespec started = watch->started;
+    free(watch);
+
+    for (;;) {
+        usleep(10000);
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        pthread_mutex_lock(&g_mu);
+        if (g_run_id != id || g_run == RUN_NONE) {
+            pthread_mutex_unlock(&g_mu);
+            return NULL;
+        }
+        const int active = g_run == RUN_ACTIVE;
+        const double elapsed = ms_between(&started, &now);
+        if (!active || elapsed < RUN_RECOVERY_MS) {
+            pthread_mutex_unlock(&g_mu);
+            continue;
+        }
+        if (g_run_recovery != 0) {
+            pthread_mutex_unlock(&g_mu);
+            return NULL;
+        }
+        g_run_recovery = 1;
+        pthread_mutex_unlock(&g_mu);
+        break;
+    }
+
+    struct timespec kill_started;
+    clock_gettime(CLOCK_MONOTONIC, &kill_started);
+    for (;;) {
+        const int rc = lsfg_npu_local_kill_stuck_session
+                           ? lsfg_npu_local_kill_stuck_session(generation)
+                           : -1;
+        pthread_mutex_lock(&g_mu);
+        if (g_run_id != id || g_run == RUN_NONE) {
+            pthread_mutex_unlock(&g_mu);
+            return NULL;
+        }
+        if (rc > 0) {
+            g_run_recovery = 2;
+            pthread_cond_broadcast(&g_cv);
+            pthread_cond_broadcast(&g_run_cv);
+            pthread_mutex_unlock(&g_mu);
+            droiddeck_log("effects", "NPU upscaler: ended a stuck DSP session; rebuilding its graph");
+            return NULL;
+        }
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        if (rc < 0 || ms_between(&kill_started, &now) >= RUN_KILL_RETRY_LIMIT_MS) {
+            g_run_recovery = -1;
+            pthread_cond_broadcast(&g_cv);
+            pthread_cond_broadcast(&g_run_cv);
+            pthread_mutex_unlock(&g_mu);
+            droiddeck_log("error", "NPU upscaler: DSP session recovery was refused; keeping its resources reserved");
+            return NULL;
+        }
+        pthread_mutex_unlock(&g_mu);
+        usleep(RUN_KILL_RETRY_MS * 1000);
+    }
+}
+
+static void watch_run(unsigned run_id, unsigned generation, const struct timespec *started) {
+    struct run_watchdog_args *args = malloc(sizeof *args);
+    if (!args) {
+        droiddeck_log("error", "NPU upscaler: cannot start DSP recovery monitor");
+        return;
+    }
+    args->run_id = run_id;
+    args->dsp_generation = generation;
+    args->started = *started;
+    pthread_t thread;
+    if (pthread_create(&thread, NULL, run_watchdog, args) != 0) {
+        free(args);
+        droiddeck_log("error", "NPU upscaler: cannot start DSP recovery monitor");
+        return;
+    }
+    pthread_detach(thread);
 }
 
 static wl_fsr4_qnn *build(const char *dir, int w, int h) {
@@ -84,6 +186,7 @@ static wl_fsr4_qnn *build(const char *dir, int w, int h) {
 static void run_graph(void) {
     wl_fsr4_qnn *q = g_graph;
     const int w = g_w, h = g_h;
+    const unsigned id = g_run_id, graph_generation = g_graph_dsp_generation;
     double ms = 0;
     g_run = RUN_ACTIVE;
     pthread_mutex_unlock(&g_mu);
@@ -92,21 +195,45 @@ static void run_graph(void) {
     const int ok = wl_fsr4_qnn_exec_offsets_zc(q, 0, 0, (uint32_t)(w * h * 4), in_size(w, h), (uint32_t)(w * h * 16), 1,
                                                &ms);
     clock_gettime(CLOCK_MONOTONIC, &t1);
+    const unsigned after_generation = dsp_generation();
     pthread_mutex_lock(&g_mu);
-    g_run = RUN_NONE;
-    g_run_ok = ok;
-    g_run_ms = ms;
-    g_used = t1;
-    if (!ok) {
-        if (g_run_setup == g_setup) {
-            g_failed_w = w;
-            g_failed_h = h;
+    /* If the execute returns while the kill request is in flight, do not tear down QNN or publish its result before the
+     * session decision completes. On a refused kill the call remains authoritative and retains its graph. */
+    while (g_run_id == id && g_run_recovery == 1) pthread_cond_wait(&g_cv, &g_mu);
+    const int invalidated = g_run_id == id &&
+                            (g_run_recovery == 2 || after_generation != graph_generation ||
+                             dsp_generation() != graph_generation);
+    if (invalidated) {
+        if (g_graph == q) g_graph = NULL;
+        g_generation++;
+        g_building = 1;
+        g_run_ok = 0;
+        g_run_ms = ms;
+        g_used = t1;
+        pthread_mutex_unlock(&g_mu);
+        wl_fsr4_qnn_free(q);
+        pthread_mutex_lock(&g_mu);
+        g_building = 0;
+        g_failed_w = g_failed_h = 0;
+        droiddeck_log("effects", "NPU upscaler: discarded the graph from an ended DSP session");
+    } else {
+        g_run_ok = ok;
+        g_run_ms = ms;
+        g_used = t1;
+        if (!ok) {
+            if (g_run_setup == g_setup) {
+                g_failed_w = w;
+                g_failed_h = h;
+            }
+            droiddeck_log("error", "NPU upscaler: a run failed; FSR instead");
+        } else if (g_run_late) {
+            droiddeck_log("effects", "NPU upscaler: the NPU answered after %.0f ms", ms_between(&t0, &t1));
         }
-        droiddeck_log("error", "NPU upscaler: a run failed; FSR instead");
-    } else if (g_run_late) {
-        droiddeck_log("effects", "NPU upscaler: the NPU answered after %.0f ms", ms_between(&t0, &t1));
     }
     g_run_late = 0;
+    g_run_recovery = 0;
+    g_run = RUN_NONE;
+    pthread_cond_broadcast(&g_cv);
     pthread_cond_signal(&g_run_cv);
 }
 
@@ -162,9 +289,15 @@ static void *worker(void *arg) {
         pthread_mutex_unlock(&g_mu);
         if (old) wl_fsr4_qnn_free(old);
         struct timespec t0, t1;
+        const unsigned build_generation = dsp_generation();
         clock_gettime(CLOCK_MONOTONIC, &t0);
         wl_fsr4_qnn *q = build(dir, w, h);
         clock_gettime(CLOCK_MONOTONIC, &t1);
+        const unsigned completed_generation = dsp_generation();
+        if (q && completed_generation != build_generation) {
+            wl_fsr4_qnn_free(q);
+            q = NULL;
+        }
         if (q) {
             droiddeck_log("effects", "NPU upscaler: %dx%d to %dx%d ready after %.0f ms", w, h, w * 2, h * 2,
                           ms_between(&t0, &t1));
@@ -175,6 +308,7 @@ static void *worker(void *arg) {
         g_building = 0;
         g_graph = q;
         g_graph_files = files;
+        g_graph_dsp_generation = q ? completed_generation : 0;
         g_used = t1;
         if (q) {
             g_w = w;
@@ -348,12 +482,14 @@ static void ask(int w, int h) {
 
 int npu_sr_ready(VkDevice dev, const VkPhysicalDeviceMemoryProperties *mp, int w, int h, struct npu_sr_frame *frame) {
     if (w < MIN_SIDE || h < MIN_SIDE || w > MAX_SIDE || h > MAX_SIDE || w * h > MAX_PIXELS) return 0;
+    const unsigned current_generation = dsp_generation();
     int ready = 0;
     pthread_mutex_lock(&g_mu);
     g_unused = 0;
     if (g_dir[0] && !g_building && !g_want_w && g_run == RUN_NONE && !too_late() &&
         !(w == g_failed_w && h == g_failed_h)) {
-        if (!g_graph || g_graph_files != g_files || w != g_w || h != g_h) {
+        if (!g_graph || g_graph_files != g_files || w != g_w || h != g_h ||
+            g_graph_dsp_generation != current_generation) {
             ask(w, h);
         } else if (lsfg_npu_leaves_room() && import_graph(dev, mp) == 0) {
             g_seen = 0;
@@ -371,9 +507,11 @@ int npu_sr_execute(void) {
     double ms = 0;
     int ok = 0;
     pthread_mutex_lock(&g_mu);
-    if (g_graph && g_graph_files == g_files && g_run == RUN_NONE) {
-        struct timespec until;
-        clock_gettime(CLOCK_MONOTONIC, &until);
+    if (g_graph && g_graph_files == g_files && g_run == RUN_NONE &&
+        g_graph_dsp_generation == dsp_generation()) {
+        struct timespec until, started;
+        clock_gettime(CLOCK_MONOTONIC, &started);
+        until = started;
         until.tv_nsec += RUN_LIMIT_MS * 1000000L;
         if (until.tv_nsec >= 1000000000L) {
             until.tv_nsec -= 1000000000L;
@@ -381,7 +519,12 @@ int npu_sr_execute(void) {
         }
         g_run_pick = g_pick;
         g_run_setup = g_setup;
+        g_run_dsp_generation = g_graph_dsp_generation;
+        g_run_id++;
+        if (!g_run_id) g_run_id++;
+        g_run_recovery = 0;
         g_run = RUN_ASKED;
+        watch_run(g_run_id, g_run_dsp_generation, &started);
         pthread_cond_signal(&g_cv);
         while (g_run != RUN_NONE && pthread_cond_timedwait(&g_run_cv, &g_mu, &until) == 0) {}
         if (g_run == RUN_NONE) {
