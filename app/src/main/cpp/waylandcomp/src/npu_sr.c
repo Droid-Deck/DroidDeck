@@ -89,14 +89,14 @@ static int dsp_kill_pending(void) {
 
 struct run_watchdog_args {
     unsigned run_id, dsp_generation;
-    struct timespec started;
 };
 
 static void *run_watchdog(void *arg) {
     struct run_watchdog_args *watch = arg;
     const unsigned id = watch->run_id, generation = watch->dsp_generation;
-    const struct timespec started = watch->started;
     free(watch);
+    struct timespec started = {0};
+    int started_set = 0;
 
     for (;;) {
         usleep(10000);
@@ -107,9 +107,13 @@ static void *run_watchdog(void *arg) {
             pthread_mutex_unlock(&g_mu);
             return NULL;
         }
-        const int active = g_run == RUN_ACTIVE;
+        if (g_run != RUN_ACTIVE) {
+            pthread_mutex_unlock(&g_mu);
+            continue;
+        }
+        if (!started_set) { started = now; started_set = 1; }
         const double elapsed = ms_between(&started, &now);
-        if (!active || elapsed < RUN_RECOVERY_MS) {
+        if (elapsed < RUN_RECOVERY_MS) {
             pthread_mutex_unlock(&g_mu);
             continue;
         }
@@ -156,7 +160,7 @@ static void *run_watchdog(void *arg) {
     }
 }
 
-static void watch_run(unsigned run_id, unsigned generation, const struct timespec *started) {
+static void watch_run(unsigned run_id, unsigned generation) {
     struct run_watchdog_args *args = malloc(sizeof *args);
     if (!args) {
         droiddeck_log("error", "NPU upscaler: cannot start DSP recovery monitor");
@@ -164,7 +168,6 @@ static void watch_run(unsigned run_id, unsigned generation, const struct timespe
     }
     args->run_id = run_id;
     args->dsp_generation = generation;
-    args->started = *started;
     pthread_t thread;
     if (pthread_create(&thread, NULL, run_watchdog, args) != 0) {
         free(args);
@@ -567,7 +570,7 @@ int npu_sr_execute(void) {
         if (!g_run_id) g_run_id++;
         g_run_recovery = 0;
         g_run = RUN_ASKED;
-        watch_run(g_run_id, g_run_dsp_generation, &started);
+        watch_run(g_run_id, g_run_dsp_generation);
         pthread_cond_signal(&g_cv);
         while (g_run != RUN_NONE && pthread_cond_timedwait(&g_run_cv, &g_mu, &until) == 0) {}
         if (g_run == RUN_NONE) {
