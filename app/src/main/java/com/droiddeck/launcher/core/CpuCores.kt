@@ -36,17 +36,28 @@ object CpuCores {
     fun gameCores(session: String, single: Collection<String>) =
         GameCores(parse(restrictionOrEmpty(session)), single.flatMapTo(HashSet()) { ranges(it) })
 
-    // droiddeck-game-env takes ranges too, such as 0-4, and ignores a list with a part it cannot read.
+    // As droiddeck-game-env reads it: ranges such as 0-4, any decimal digits, and nothing if a part is wrong.
     private fun ranges(list: String): Set<Int> {
+        val text = StringBuilder()
+        var at = 0
+        while (at < list.length) {
+            val char = list.codePointAt(at)
+            val digit = Character.digit(char, 10)
+            if (digit >= 0) text.append(digit) else text.appendCodePoint(char)
+            at += Character.charCount(char)
+        }
         val cores = HashSet<Int>()
-        for (part in list.trim().replace(" ", "").split(',')) {
+        // Python's strip() takes U+0085 for whitespace too.
+        for (part in text.trim { it.isWhitespace() || it == '\u0085' }.toString().replace(" ", "").split(',')) {
             val (first, last) = RANGE.matchEntire(part)?.destructured ?: return emptySet()
-            cores += first.toInt()..last.ifEmpty { first }.toInt()
+            val range = first.toInt()..last.ifEmpty { first }.toInt()
+            if (range.isEmpty()) return emptySet()
+            cores += range
         }
         return cores
     }
 
-    private val RANGE = Regex("(\\p{Nd}{1,3})(?:-(\\p{Nd}{1,3}))?")
+    private val RANGE = Regex("([0-9]{1,3})(?:-([0-9]{1,3}))?")
 
     /** How fast each core is compared with the others. Empty if the kernel does not say it for all of them. */
     fun capacities(cpuDir: File = File("/sys/devices/system/cpu"), cores: List<Int> = all): Map<Int, Int> {
