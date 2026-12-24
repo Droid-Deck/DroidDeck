@@ -159,7 +159,7 @@ static void run(int fifo, int outcome, int child_result) {
 """ + block + """
     assert(copy && attempted == 1 + child);
     assert(rendered == (result == 0 || (fifo_copy && result == VKP_FIFO_DECLINED)));
-    assert(hidden == (result == 0 || child));
+    assert(hidden == (result == 0 || (child && child_result == 0 && !dropped)));
     assert(s.copy_cadence.steady == (!fifo_copy || result == 0));
     assert(!!hdr_copy == !fifo_copy);
 }
