@@ -176,6 +176,25 @@ class CiChecksTest(unittest.TestCase):
         run = next(step['run'] for step in tests['jobs']['unit-tests']['steps'] if step.get('id') == 'unit-tests')
         self.assertIn('-PunitTestsOnly=true', run)
 
+    def test_the_release_looks_for_jobs_that_exist(self):
+        find = (ROOT / '.github/workflows/release.yml').read_text()
+        for filename, job in (('build.yml', 'checks'), ('unit-tests.yml', 'unit-tests')):
+            with self.subTest(workflow=filename):
+                name = yaml.safe_load((ROOT / '.github/workflows' / filename).read_text())['jobs'][job]['name']
+                self.assertIn(f"find_run {filename} '{name}'", find)
+
+    def test_a_later_push_does_not_cancel_a_version_bump(self):
+        for filename in ('build.yml', 'unit-tests.yml'):
+            with self.subTest(workflow=filename):
+                group = yaml.safe_load((ROOT / '.github/workflows' / filename).read_text())['concurrency']['group']
+                self.assertIn("!startsWith(github.event.head_commit.message, 'chore: bump version') && 'main'", group)
+
+    def test_only_the_release_starts_the_rebuild_of_all_prs(self):
+        rebuild = yaml.safe_load((ROOT / '.github/workflows/pr-rebuild-on-version.yml').read_text())
+        self.assertEqual(list(rebuild[True]), ['workflow_dispatch'])
+        jobs = yaml.safe_load((ROOT / '.github/workflows/release.yml').read_text())['jobs']
+        self.assertEqual(jobs['rebuild-prs']['needs'], 'publish')
+
     def test_apk_and_unit_tests_pin_the_same_pr_event_base(self):
         for filename, job, name in (
             ("build.yml", "source", "Pin and merge the APK source"),
