@@ -4014,6 +4014,8 @@ static struct surface *toplevel_at(double x, double y) {
     wl_list_for_each_reverse(s, &g_toplevels, toplevel_link) {
         int w, h, sx = s->placed ? s->x : 0, sy = s->placed ? s->y : 0;
         surface_size(s, &w, &h);
+        /* Hit-test the last presented scene, not a top-level omitted for an unfinished acquire fence. */
+        if (s == g_unwaited_omitted) continue;
         if (x >= sx && y >= sy && x < sx + w && y < sy + h) return s;
     }
     return NULL;
