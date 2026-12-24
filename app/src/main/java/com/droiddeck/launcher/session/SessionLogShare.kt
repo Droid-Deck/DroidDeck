@@ -82,7 +82,7 @@ object SessionLogShare {
         SessionPerformanceLog.recoverInterrupted(context)
         fun validCandidate(csv: File): File? {
             if (!csv.isFile || !SessionPerformanceLog.isEligibleForSharing(csv) ||
-                !SessionPerformanceLog.hasRecorderProvenance(csv)) return null
+                !SessionPerformanceLog.hasRecorderProvenance(context, csv)) return null
             return try {
                 when (SessionPerformanceLog.validateForSharing(csv)) {
                     true -> csv
