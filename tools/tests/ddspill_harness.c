@@ -1,23 +1,22 @@
-// Runs ddspill's own code for test_ddspill.py. Built as steamwebhelper, with libddsession.so (memspill.c) preloaded.
+// Runs ddspill's own code for test_ddspill.py. Built as steamwebhelper, with libddsession.so preloaded.
 //   find, guards, table        the search for swapped memory, and the table
-//   storage, no-room, status, busy, busy-ends, inside, move, again, closed, budget, end, changes, library, aio, unwritten, x86, rseq, signal, branch
-//                              all of main() on this process itself: ptrace() is played here, the rest is real
-//   signals, thread-signal, killed
-//                              stop() and go() on a real process
-//   real-signal, real-overflow, real-branch
-//                              call() on a real process, which needs arm64
-//   whole <ddspill> <dir>      the built tool on this process, which needs arm64 and swap
+//   whole <ddspill> <dir>      the built tool on this process, which needs swap
+//   all others                 the tool, in a child, on this process. Which pages are in swap is made up, the rest is real.
 static char end_file[4096];
 #define STORE_END end_file
+#define PIECE (1ULL << 20)
+#define BETWEEN_STOPS between_stops
+static int between_stops = 1000;
 #define main ddspill_main
 #include "ddspill.c"
 #undef main
 #include <dlfcn.h>
 #include <pthread.h>
-#include <stdarg.h>
+#include <sched.h>
 #include <sys/prctl.h>
-#include <sys/syscall.h>
+#include <sys/ptrace.h>
 #include <sys/vfs.h>
+#include <sys/wait.h>
 
 #define CHECK(what) \
   do { \
@@ -28,93 +27,20 @@ static char end_file[4096];
   } while (0)
 #define SWAP (1ULL << 62)
 
-// ---- a ptrace() for a process that traces itself ----
-static int played, stops, detached, next_status, signal_at_stop, end_at_stop, branch, faults;
-static struct regs now_regs;
-static uint64_t rseq_at, swapped[8][2];
-static uint8_t stack[1 << 16];
+static uint64_t swapped[8][2];
 static uint64_t free_space = 1ULL << 40;
-static int no_room, busy_stops;
+static int no_room, fails_at, ends_at, syncs, few_mappings, striped;
+static uint64_t changes;  // a page the process writes to after it was copied
 static struct dd_spill_state *net;
-static uint64_t mapped_now, mapped_most;  // in one stop
 
-long __real_ptrace(int request, pid_t tid, void *addr, void *data);
-pid_t __real_waitpid(pid_t pid, int *status, int options);
 ssize_t __real_pread64(int fd, void *to, size_t n, off64_t at);
-static int signal_after_seize, seized_thread, to_process;
-
-long __wrap_ptrace(int request, pid_t tid, void *addr, void *data) {
-  if (!played) {
-    long ret = __real_ptrace(request, tid, addr, data);
-    if (request == PTRACE_SEIZE && !ret && tid == seized_thread) {
-      if (to_process) kill(target, signal_after_seize);
-      else syscall(SYS_tgkill, target, tid, signal_after_seize);
-      siginfo_t at = {0};
-      for (int i = 0; i < 2000 && !waitid(P_PID, tid, &at, WSTOPPED | WNOHANG | WNOWAIT | __WALL) && !at.si_pid; i++) usleep(1000);
-    }
-    return ret;
-  }
-  struct iovec *v = data;
-  switch (request) {
-    case PTRACE_SEIZE: return 0;
-    case PTRACE_INTERRUPT:
-      stops++;
-      mapped_now = 0;
-      if (busy_stops && stops > busy_stops) net->busy = 0;
-      next_status = PTRACE_EVENT_STOP << 16 | SIGTRAP << 8 | 0x7f;
-      if (stops == signal_at_stop) next_status = SIGUSR1 << 8 | 0x7f;
-      if (stops == end_at_stop) close(open(end_file, O_CREAT | O_WRONLY, 0600));
-      return 0;
-    case PTRACE_DETACH:
-      detached++;
-      if (data) raise((int)(uintptr_t)data);
-      return 0;
-    case PTRACE_GETSIGMASK: memset(data, 0, 8); return 0;
-    case PTRACE_SETSIGMASK: return 0;
-    case PTRACE_GETSIGINFO: ((siginfo_t *)data)->si_code = SI_USER, ((siginfo_t *)data)->si_pid = 0; return 0;
-    case PTRACE_GETREGSET: memcpy(v->iov_base, &now_regs, sizeof now_regs); return 0;
-    case PTRACE_SETREGSET: memcpy(&now_regs, v->iov_base, sizeof now_regs); return 0;
-    case PTRACE_GET_RSEQ_CONFIGURATION:
-      if (!rseq_at) return -1;
-      memcpy(data, &rseq_at, sizeof rseq_at);
-      return 24;
-    case PTRACE_SINGLESTEP:
-      if (now_regs.pstate & 3ULL << 10) {  // svc is no place for an indirect branch to land
-        next_status = SIGILL << 8 | 0x7f;
-        if (++faults == 1000) puts("the call never ends"), _exit(1);
-        return 0;
-      }
-      CHECK(now_regs.pc == svc_at);
-      if (now_regs.x[8] == SYS_mmap && now_regs.x[3] & MAP_FIXED) mapped_now += now_regs.x[1];
-      if (mapped_now > mapped_most) mapped_most = mapped_now;
-      now_regs.x[0] = (uint64_t)syscall((long)now_regs.x[8], now_regs.x[0], now_regs.x[1], now_regs.x[2], now_regs.x[3], now_regs.x[4], now_regs.x[5]);
-      if (now_regs.x[0] == (uint64_t)-1) now_regs.x[0] = (uint64_t)-errno;
-      next_status = SIGTRAP << 8 | 0x7f;
-      return 0;
-    case PTRACE_CONT:
-      CHECK(now_regs.pc == arm_at && now_regs.x[30] == 0);
-      now_regs.x[0] = (uint64_t)((int (*)(void))now_regs.pc)();
-      now_regs.pc = 0;
-      next_status = SIGSEGV << 8 | 0x7f;
-      return 0;
-  }
-  CHECK(!"another ptrace request");
-  return -1;
-}
-
-pid_t __wrap_waitpid(pid_t pid, int *status, int options) {
-  if (!played) return __real_waitpid(pid, status, options);
-  *status = next_status;
-  return pid;
-}
-
 ssize_t __wrap_pread64(int fd, void *to, size_t n, off64_t at) {
-  if (!played || fd != pagemap) return __real_pread64(fd, to, n, at);
+  if (!swapped[0][1] || fd != pagemap) return __real_pread64(fd, to, n, at);
   for (size_t i = 0; i < n / 8; i++) {
     uint64_t address = ((uint64_t)at / 8 + i) * PAGE;
     ((uint64_t *)to)[i] = 1ULL << 63;
     for (int k = 0; k < 8; k++)
-      if (address >= swapped[k][0] && address < swapped[k][1]) ((uint64_t *)to)[i] = SWAP;
+      if (address >= swapped[k][0] && address < swapped[k][1] && !(striped && address / PAGE % 8 > 3)) ((uint64_t *)to)[i] = SWAP;
   }
   return (ssize_t)n;
 }
@@ -133,14 +59,24 @@ int __wrap_fallocate(int fd, int mode, off_t at, off_t len) {
   return -1;
 }
 
-static int fails_at, syncs;
-static uint8_t *changes;  // a page the process writes to after it was copied
 int __real_sync_file_range(int fd, off_t at, off_t len, unsigned flags);
 int __wrap_sync_file_range(int fd, off_t at, off_t len, unsigned flags) {
-  if (changes && syncs == 0) memset(changes, 0xee, PAGE);
-  if (++syncs != fails_at) return __real_sync_file_range(fd, at, len, flags);
+  static const uint8_t other[PAGE] = {1, 2, 3};
+  if (changes && syncs == 1) poke(changes, other, PAGE);
+  if (++syncs == ends_at) close(open(end_file, O_CREAT | O_WRONLY, 0600));
+  if (syncs != fails_at) return __real_sync_file_range(fd, at, len, flags);
   errno = EIO;
   return -1;
+}
+
+FILE *__real_fopen(const char *path, const char *how);
+FILE *__wrap_fopen(const char *path, const char *how) {
+  if (few_mappings && !strcmp(path, "/proc/sys/vm/max_map_count")) {
+    static char text[16];
+    snprintf(text, sizeof text, "%d\n", few_mappings);
+    return fmemopen(text, strlen(text), "r");
+  }
+  return __real_fopen(path, how);
 }
 
 // ---- main() on this process ----
@@ -180,34 +116,96 @@ static void swap(int slot, size_t from, size_t to) {
   swapped[slot][0] = (uint64_t)region + from * PAGE, swapped[slot][1] = (uint64_t)region + to * PAGE;
 }
 
+static int unmapped(uint64_t at) { return msync((void *)at, PAGE, MS_ASYNC) == -1 && errno == ENOMEM; }
+
+#define TABLES 20000
+static struct { uint32_t step, wrong, before, stop; uint64_t old, unused, first; } *seen;
+
+// A process that shares the memory and is not held, as the program is not once a mover died. While the table is the old
+// one, the list of memory that mremap() took elsewhere has to be there.
+static int look_on(void *arg) {
+  prctl(PR_SET_PDEATHSIG, SIGKILL);
+  while (!__atomic_load_n(&seen->stop, __ATOMIC_ACQUIRE)) {
+    uint32_t step = __atomic_load_n(&seen->step, __ATOMIC_SEQ_CST);
+    if (step % 2) continue;
+    uint32_t moves = __atomic_load_n(&net->moves, __ATOMIC_SEQ_CST);
+    uint64_t table = __atomic_load_n(&net->table, __ATOMIC_SEQ_CST), old = __atomic_load_n(&seen->old, __ATOMIC_SEQ_CST);
+    if (table != old || __atomic_load_n(&seen->step, __ATOMIC_SEQ_CST) != step) continue;
+    if (moves) seen->before++;
+    else seen->wrong++;
+  }
+  return 0;
+}
+
+static int stop_all, lone;
+
+static void *idle(void *arg) {
+  while (!__atomic_load_n(&stop_all, __ATOMIC_SEQ_CST)) usleep(1000);
+  return arg;
+}
+
 static void prepare(void) {
   region = mmap(NULL, PAGES * PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
   for (size_t i = 0; i < PAGES; i++) memset(region + i * PAGE, value(i), PAGE);
   net = dlsym(RTLD_DEFAULT, "dd_spill");
   CHECK(net && net->status == DD_SPILL_IDLE);
-  if (!svc_at) svc_at = 4;
-  now_regs.sp = (uint64_t)(stack + sizeof stack - 256);
-  now_regs.pc = 0x1000;
   signal(SIGUSR1, count);
+  prctl(PR_SET_PTRACER, PR_SET_PTRACER_ANY);
+  pthread_t t;
+  lone = getenv("LONE") != NULL;
+  CHECK(lone || !pthread_create(&t, NULL, idle, NULL));
   swap(0, 4, 20);
   swap(1, 100, 103);
   swap(2, 200, 1400);
 }
 
-static int run(void) {
-  char pid[16];
+static pid_t begin(void) {
+  static char pid[16];
   char *argv[] = {"ddspill", pid, directory, NULL};
   snprintf(pid, sizeof pid, "%d", getpid());
-  stops = detached = 0;
-  table_at = old_table = old_table_len = state_at = arm_at = 0;
-  nruns = 0;
-  played = 1;
-  int ret = ddspill_main(3, argv);
-  played = 0;
-  sigset_t none;
-  sigemptyset(&none);
-  sigprocmask(SIG_SETMASK, &none, NULL);
-  return ret;
+  pid_t child = fork();
+  if (child) return child;
+  prctl(PR_SET_NAME, "ddspill");
+  exit(ddspill_main(3, argv));
+}
+
+static int end(pid_t child) {
+  int st;
+  while (waitpid(child, &st, 0) != child) CHECK(errno == EINTR);
+  return WIFEXITED(st) ? WEXITSTATUS(st) : -WTERMSIG(st);
+}
+
+static int run(void) { return end(begin()); }
+
+// The mover, a child of this process that a plain wait does not see.
+static pid_t mover_now(void) {
+  char path[64], text[256];
+  pid_t found = 0;
+  DIR *d = opendir("/proc");
+  for (struct dirent *e; !found && (e = readdir(d));) {
+    pid_t pid = atoi(e->d_name);
+    int parent;
+    if (!pid) continue;
+    snprintf(path, sizeof path, "/proc/%d/stat", pid);
+    FILE *f = __real_fopen(path, "r");
+    if (f && fgets(text, sizeof text, f) && strstr(text, "(zr-move) ") && sscanf(strstr(text, ") ") + 2, "%*c %d", &parent) == 1 && parent == getpid()) found = pid;
+    if (f) fclose(f);
+  }
+  closedir(d);
+  return found;
+}
+
+// Whether the request of a tool that is gone has come to its end too.
+static int all_quiet(void) {
+  for (int k = 0; k < 10000; k++) {
+    int threads = 0;
+    DIR *d = opendir("/proc/self/task");
+    for (struct dirent *e; (e = readdir(d));) threads += atoi(e->d_name) > 0;
+    closedir(d);
+    if (!net->tool && threads == 2 - lone && !mover_now()) return 1;
+    usleep(1000);
+  }
+  return 0;
 }
 
 // Pages from..to as the data of a library which the loader wrote to.
@@ -227,9 +225,72 @@ static void untouched(void) {
   for (size_t i = 0; i < PAGES; i++) CHECK(holds(i, value(i)));
 }
 
+static void same_as_before(void) {
+  for (size_t i = 0; i < PAGES; i++) CHECK(holds(i, value(i)));
+}
+
 static void all_moved(void) {
   CHECK(moved_pages(4, 20) == 16 && moved_pages(200, 1400) == 1200 && moved_pages(0, PAGES) == 1216);
-  for (size_t i = 0; i < PAGES; i++) CHECK(holds(i, value(i)));
+  same_as_before();
+}
+
+static void *not_busy(void *arg) {
+  usleep(400000);
+  __atomic_store_n(&net->busy, 0, __ATOMIC_SEQ_CST);
+  return arg;
+}
+
+static void *chain(void *arg) {
+  pthread_t t;
+  pthread_attr_t small;
+  pthread_attr_init(&small);
+  pthread_attr_setdetachstate(&small, PTHREAD_CREATE_DETACHED);
+  pthread_attr_setstacksize(&small, 1 << 17);
+  while (!__atomic_load_n(&stop_all, __ATOMIC_SEQ_CST) && pthread_create(&t, &small, chain, NULL)) usleep(100);
+  return arg;
+}
+
+// Every thread of the process is held, but for the one that waits for the mover.
+static void all_stopped(void) {
+  char path[64], text[256];
+  snprintf(path, sizeof path, "/proc/%d/task", target);
+  DIR *d = opendir(path);
+  for (struct dirent *e; (e = readdir(d));) {
+    if (!atoi(e->d_name)) continue;
+    snprintf(path, sizeof path, "/proc/%d/task/%s/stat", target, e->d_name);
+    FILE *f = __real_fopen(path, "r");
+    if (f && fgets(text, sizeof text, f) && !strstr(text, "(zr-worker)") && strrchr(text, ')') && !strchr("tZX", strrchr(text, ')')[2]))
+      printf("not stopped: %s\n", text), _exit(1);
+    if (f) fclose(f);
+  }
+  closedir(d);
+}
+
+static double worst_nap(pid_t child, int *st) {
+  double worst = 0;
+  while (!waitpid(child, st, WNOHANG)) {
+    double from = ms();
+    struct timespec nap = {0, 200000000};
+    nanosleep(&nap, NULL);
+    if (ms() - from > worst) worst = ms() - from;
+  }
+  return worst;
+}
+
+// Every byte of the region counts up, in a thread of its own.
+static uint64_t *counters;
+static void *writer(void *arg) {
+  uint64_t round = 0;
+  size_t n = PAGES * PAGE / 8;
+  while (!__atomic_load_n(&stop_all, __ATOMIC_SEQ_CST)) {
+    round++;
+    for (size_t i = 0; i < n; i += 64) {
+      if (counters[i] != round - 1) printf("word %zu is %llu in round %llu\n", i, (unsigned long long)counters[i], (unsigned long long)round), _exit(1);
+      counters[i] = round;
+    }
+    usleep(3000);
+  }
+  return arg;
 }
 
 static int on_itself(const char *mode) {
@@ -247,9 +308,9 @@ static int on_itself(const char *mode) {
     untouched();
   } else if (!strcmp(mode, "status")) {
     for (int status = DD_SPILL_NO_EXEC; status <= DD_SPILL_WRITE + 1; status++) {
-      if (status == DD_SPILL_IDLE || status == DD_SPILL_ARMED) continue;
+      if (status == DD_SPILL_IDLE || status == DD_SPILL_ARMED || status == DD_SPILL_WRITE) continue;
       net->status = status;
-      CHECK(run() == 4 && stops == 1 && detached == 1);
+      CHECK(run() == 4);
       untouched();
     }
     net->status = DD_SPILL_IDLE;
@@ -258,20 +319,31 @@ static int on_itself(const char *mode) {
     untouched();
   } else if (!strcmp(mode, "busy")) {
     net->busy = 1;
-    CHECK(run() == 5 && stops == 20 && detached == 20);
+    CHECK(run() == 5);
     untouched();
   } else if (!strcmp(mode, "busy-ends")) {
     net->busy = 1;
-    busy_stops = 5;
-    CHECK(run() == 0 && stops == detached);
+    pthread_t t;
+    pthread_create(&t, NULL, not_busy, NULL);
+    CHECK(run() == 0);
     all_moved();
   } else if (!strcmp(mode, "inside")) {
-    now_regs.pc = net->entry[1] + 4;
-    CHECK(run() == 5 && stops == 20 && detached == 20);
-    untouched();
+    swap(2, 0, 0);
+    CHECK(run() == 0 && moved_pages(0, PAGES) == 16);
+    // The first thread of this process waits in here.
+    net->entry[1] = (uint64_t)dlsym(RTLD_DEFAULT, "wait4"), net->entry_len[1] = 256;
+    swap(2, 200, 1400);
+    int st;
+    pid_t child = begin();
+    while (wait4(child, &st, 0, NULL) != child) {}
+    CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 5 && moved_pages(0, PAGES) == 16);
   } else if (!strcmp(mode, "move")) {
-    CHECK(run() == 0 && stops == detached);
+    char left[4096];
+    snprintf(left, sizeof left, "%s/" DD_SPILL_NAME "1", directory);
+    CHECK(!close(open(left, O_CREAT | O_WRONLY, 0600)));
+    CHECK(run() == 0);
     all_moved();
+    CHECK(access(left, F_OK) == -1);
     CHECK(net->status == DD_SPILL_ARMED && !madvise(region + 6 * PAGE, 3 * PAGE, MADV_DONTNEED));
     CHECK(holds(5, value(5)) && holds(6, 0) && holds(8, 0) && holds(9, value(9)));
   } else if (!strcmp(mode, "again")) {
@@ -279,7 +351,7 @@ static int on_itself(const char *mode) {
     uint64_t first = net->table;
     swap(0, 20, 40);
     swap(2, 2000, 2100);
-    CHECK(run() == 0 && net->table != first);
+    CHECK(run() == 0 && net->table != first && unmapped(first));
     CHECK(moved_pages(4, 40) == 36 && moved_pages(200, 1400) == 1200 && moved_pages(2000, 2100) == 100);
     CHECK(!madvise(region, PAGES * PAGE, MADV_DONTNEED) && moved_pages(0, PAGES) == 0);
     for (size_t i = 0; i < PAGES; i++) CHECK(holds(i, 0));
@@ -290,16 +362,13 @@ static int on_itself(const char *mode) {
     CHECK(!mprotect(closed, 600 * PAGE, PROT_NONE) && !mprotect(closed + 600 * PAGE, 600 * PAGE, PROT_READ | PROT_EXEC));
     swap(3, 2000, 2100);
     CHECK(run() == 0 && net->table != first && moved_pages(2000, 2100) == 100);
+    target = getpid();
     CHECK(read_maps(0) == 0 && prot_of(&(struct run){(uint64_t)closed, PAGE}) == -1);
     CHECK(prot_of(&(struct run){(uint64_t)region + 2000 * PAGE, PAGE}) == (PROT_READ | PROT_WRITE));
     CHECK(!mprotect(closed, 1200 * PAGE, PROT_READ | PROT_WRITE));
-    for (size_t i = 0; i < PAGES; i++) CHECK(holds(i, value(i)));
+    same_as_before();
     CHECK(!madvise(closed, 1200 * PAGE, MADV_DONTNEED));
     for (size_t i = 0; i < PAGES; i++) CHECK(holds(i, i >= 200 && i < 1400 ? 0 : value(i)));
-  } else if (!strcmp(mode, "budget")) {
-    swap(0, 0, 0), swap(1, 100, 868), swap(2, 900, 1668);
-    CHECK(run() == 0 && moved_pages(0, PAGES) == 2 * 768);
-    if (mapped_most > PIECE) printf("%llu KB in one stop\n", (unsigned long long)mapped_most >> 10), _exit(1);
   } else if (!strcmp(mode, "cache")) {
     struct statfs fs;
     CHECK(!statfs(directory, &fs));
@@ -310,11 +379,95 @@ static int on_itself(const char *mode) {
     for (size_t i = 0; i < sizeof in; i++) kept += in[i] & 1;
     CHECK(kept == 0);
     all_moved();
+  } else if (!strcmp(mode, "unwritten")) {
+    fails_at = 3;
+    CHECK(run() == 1);
+    size_t moved = moved_pages(0, PAGES);
+    CHECK(moved > 0 && moved <= 512);
+    same_as_before();
+  } else if (!strcmp(mode, "end")) {
+    ends_at = 3;
+    CHECK(run() == 0);
+    unlink(end_file);
+    size_t moved = moved_pages(0, PAGES);
+    CHECK(moved > 0 && moved <= 768);
+    same_as_before();
   } else if (!strcmp(mode, "changes")) {
-    changes = region + 300 * PAGE;
-    CHECK(run() == 0 && moved_pages(300, 301) == 0 && holds(300, 0xee));
-    CHECK(moved_pages(4, 20) == 16 && moved_pages(200, 1400) >= 1200 - 256);
-    for (size_t i = 0; i < PAGES; i++) CHECK(i == 300 || holds(i, value(i)));
+    changes = (uint64_t)region + 205 * PAGE;
+    CHECK(run() == 0);
+    CHECK(region[205 * PAGE + 2] == 3 && holds(204, value(204)) && moved_pages(205, 206) == 0 && moved_pages(4, 20) == 16);
+    CHECK(moved_pages(200, 1400) >= 1200 - 256);
+  } else if (!strcmp(mode, "aio")) {
+    unsigned long context = 0;
+    if (syscall(SYS_io_setup, 8, &context)) return 77;
+    CHECK(run() == 4);
+    untouched();
+    CHECK(!syscall(SYS_io_destroy, context) && run() == 0);
+    all_moved();
+  } else if (!strcmp(mode, "crowded")) {
+    target = getpid();
+    CHECK(!read_maps(0));
+    striped = 1;
+    swap(0, 0, PAGES);
+    few_mappings = (int)(2 * (mappings + 100));
+    CHECK(run() == 0 && !read_maps(0) && mappings <= (size_t)few_mappings / 2 + 4 && moved_pages(0, PAGES) > 0);
+  } else if (!strcmp(mode, "sleep")) {
+    swap(2, 200, 3000);
+    between_stops = 50000;
+    int st;
+    double worst = worst_nap(begin(), &st);
+    CHECK(WIFEXITED(st) && !WEXITSTATUS(st) && moved_pages(200, 3000) == 2800);
+    printf("the longest sleep of 200 ms took %.0f ms\n", worst);
+    CHECK(worst < 350);
+  } else if (!strcmp(mode, "signals")) {
+    swap(0, 0, PAGES);
+    between_stops = 20000;
+    pid_t child = begin();
+    int st, sent = 0;
+    while (!waitpid(child, &st, WNOHANG)) {
+      kill(getpid(), SIGUSR1);
+      for (sent++; signals < sent;) usleep(100);
+      usleep(200);
+    }
+    CHECK(WIFEXITED(st) && !WEXITSTATUS(st) && signals == sent && sent > 100);
+    same_as_before();
+  } else if (!strcmp(mode, "threads")) {
+    pthread_t t;
+    pthread_create(&t, NULL, chain, NULL);
+    for (int i = 0; i < 10; i++) {
+      int ret = run();
+      CHECK(ret == 0 || ret == 5 || ret == 1);
+      same_as_before();
+    }
+    static char pid[16];
+    snprintf(pid, sizeof pid, "%d", getpid());
+    pid_t child = fork();
+    if (!child) {
+      signal(SIGPIPE, SIG_IGN);
+      CHECK(!open_target(pid) && !find_state() && !connect_mover(open(directory, O_RDONLY | O_DIRECTORY)));
+      int held = 0, gave_up = 0;
+      for (int i = 0; i < 1500; i++) {
+        int result = (int)order(DD_MOVE_HOLD, 1000, NULL, 0).result;
+        if (result == DD_MOVE_LATER) continue;
+        if (result == DD_MOVE_STUCK) {  // on a busy machine; the mover has let go of the process and ended
+          gave_up++;
+          end_mover();
+          CHECK(!connect_mover(open(directory, O_RDONLY | O_DIRECTORY)));
+          continue;
+        }
+        if (result) printf("hold: %d\n", result), _exit(1);
+        held++;
+        all_stopped();
+        order(DD_MOVE_GO, 0, NULL, 0);
+        usleep(200);
+      }
+      printf("held %d times, gave up %d times\n", held, gave_up);
+      end_mover();
+      exit(held > 100 && gave_up < 50 ? 0 : 1);
+    }
+    CHECK(end(child) == 0);
+    stop_all = 1;
+    usleep(100000);
   } else if (!strcmp(mode, "library")) {
     as_library("libcef.so", 2000, 2100);
     as_library("libz.so.1", 2200, 2300);
@@ -325,28 +478,109 @@ static int on_itself(const char *mode) {
     CHECK(moved_pages(2000, 2100) == 100 && moved_pages(2200, 2300) == 100);
     CHECK(moved_pages(2400, 2500) == 0 && moved_pages(2600, 2700) == 0);
     for (size_t i = 0; i < PAGES; i++) CHECK(holds(i, value(i)));
-  } else if (!strcmp(mode, "aio")) {
-    unsigned long context = 0;
-    if (syscall(SYS_io_setup, 8, &context)) return 77;
-    CHECK(run() == 4);
+  } else if (!strcmp(mode, "publish")) {
+    static char pid[16], stack[65536] __attribute__((aligned(16)));
+    snprintf(pid, sizeof pid, "%d", getpid());
+    seen = mmap(NULL, PAGE, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    seen->step = 1;
+    pid_t watcher = clone(look_on, stack + sizeof stack, CLONE_VM | SIGCHLD, NULL);
+    CHECK(watcher > 0);
+    pid_t child = fork();
+    if (!child) {
+      signal(SIGPIPE, SIG_IGN);
+      CHECK(!open_target(pid) && !find_state() && !connect_mover(open(directory, O_RDONLY | O_DIRECTORY)));
+      int64_t result;
+      while ((result = order(DD_MOVE_HOLD, 1000, NULL, 0).result) == DD_MOVE_LATER) usleep(1000);
+      CHECK(!result);
+      const uint32_t one = 1;
+      for (int i = 0; i < TABLES; i++) {
+        int64_t room = order(DD_MOVE_ROOM, PAGE, NULL, 0).result;
+        CHECK(room > 0 && !peek(state_at + offsetof(struct dd_spill_state, table), &seen->old, 8));
+        if (i == 1) seen->first = seen->old;
+        CHECK(!poke(state_at + offsetof(struct dd_spill_state, moves), &one, sizeof one));
+        __atomic_fetch_add(&seen->step, 1, __ATOMIC_SEQ_CST);
+        CHECK(!order(DD_MOVE_TABLE, (uint64_t)room, NULL, 0).result);
+        __atomic_fetch_add(&seen->step, 1, __ATOMIC_SEQ_CST);
+      }
+      seen->unused = (uint64_t)order(DD_MOVE_ROOM, PAGE, NULL, 0).result;
+      order(DD_MOVE_GO, 0, NULL, 0);
+      end_mover();
+      exit(0);
+    }
+    int code = end(child);
+    seen->stop = 1;
+    CHECK(waitpid(watcher, NULL, 0) == watcher);
+    printf("%u times without a table or a list, %u times with the old ones\n", seen->wrong, seen->before);
+    CHECK(code == 0 && !seen->wrong && seen->before && !net->moves && !unmapped(net->table));
+    CHECK(seen->first && unmapped(seen->first) && unmapped(seen->old) && seen->unused && unmapped(seen->unused));
+  } else if (!strcmp(mode, "writers")) {
+    counters = (uint64_t *)region;
+    memset(region, 0, PAGES * PAGE);
+    swap(0, 0, PAGES);
+    pthread_t t;
+    pthread_create(&t, NULL, writer, NULL);
+    for (int i = 0; i < 5; i++) CHECK(run() == 0);
+    stop_all = 1;
+    pthread_join(t, NULL);
+  } else if (!strcmp(mode, "tool-killed") || !strcmp(mode, "mover-killed")) {
+    int by_tool = mode[0] == 't', died = 0;
+    CHECK(run() == 0);  // the first time takes longer
+    size_t most = 0;
+    srand(1);
+    for (int i = 0; i < 60; i++) {
+      swap(0, 0, PAGES);
+      pid_t child = begin(), victim = child;
+      if (!by_tool)
+        for (int k = 0; k < 1000 && !(victim = mover_now()); k++) {}
+      usleep((useconds_t)(rand() % 40000));
+      if (victim && !kill(victim, SIGKILL)) died++;
+      int st;
+      while (waitpid(child, &st, 0) != child) {}
+      CHECK(by_tool || WIFEXITED(st));
+      CHECK(all_quiet());
+      same_as_before();
+      size_t moved = moved_pages(0, PAGES);
+      if (moved > most) most = moved;
+      CHECK(!madvise(region, PAGES * PAGE, MADV_DONTNEED) && moved_pages(0, PAGES) == 0);
+      for (size_t k = 0; k < PAGES; k++) CHECK(holds(k, 0));
+      for (size_t k = 0; k < PAGES; k++) memset(region + k * PAGE, value(k), PAGE);
+    }
+    printf("killed %d times, moved %zu pages at most\n", died, most);
+    CHECK(died > 30 && most > 0);
+    CHECK(run() == 0 && moved_pages(0, PAGES) == PAGES);
+  } else if (!strcmp(mode, "stuck")) {
+    // A thread that has called vfork() cannot be stopped before its child is done.
+    net->busy = 1;
+    pid_t child = begin();
+    while (!mover_now()) {}
+    if (!vfork()) {
+      struct timespec nap = {4, 0};
+      syscall(SYS_nanosleep, &nap, NULL);
+      _exit(0);
+    }
+    CHECK(end(child) == 5 && !mover_now());
     untouched();
-    CHECK(!syscall(SYS_io_destroy, context) && run() == 0);
+    net->busy = 0;
+    CHECK(run() == 0);
     all_moved();
-  } else if (!strcmp(mode, "unwritten")) {
-    swap(1, 2000, 3000);
-    fails_at = 2;
-    CHECK(run() == 1 && syncs == 2);
-    size_t moved = moved_pages(0, PAGES);
-    CHECK(moved >= 768 && moved <= 1024);
-    for (size_t i = 0; i < PAGES; i++) CHECK(holds(i, value(i)));
-  } else if (!strcmp(mode, "end")) {
-    swap(1, 2000, 3000);
-    end_at_stop = 4;  // the second one that moves memory
-    CHECK(run() == 0 && stops == 4);
-    unlink(end_file);
-    size_t moved = moved_pages(0, PAGES);
-    CHECK(moved >= 1024 && moved < 2216);
-    for (size_t i = 0; i < PAGES; i++) CHECK(holds(i, value(i)));
+  } else if (!strcmp(mode, "silent")) {
+    // A tool that holds the threads and does not go on.
+    static char pid[16];
+    snprintf(pid, sizeof pid, "%d", getpid());
+    CHECK(run() == 0);
+    int st;
+    pid_t child = fork();
+    if (!child) {
+      signal(SIGPIPE, SIG_IGN);
+      int out = open(directory, O_RDONLY | O_DIRECTORY);
+      CHECK(!open_target(pid) && !find_state() && !connect_mover(out));
+      CHECK(!order(DD_MOVE_HOLD, LONGEST_WAIT, NULL, 0).result);
+      sleep(2 + DD_MOVE_HOLD_MS / 1000);
+      CHECK(order(DD_MOVE_GO, 0, NULL, 0).result == -EPIPE);
+      exit(0);
+    }
+    double worst = worst_nap(child, &st);
+    CHECK(worst < DD_MOVE_HOLD_MS + 1200 && WIFEXITED(st) && !WEXITSTATUS(st));
   } else if (!strcmp(mode, "x86")) {
     // The library of a program for another machine, as FEX maps it.
     Elf64_Ehdr *header = mmap(NULL, PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -359,24 +593,10 @@ static int on_itself(const char *mode) {
     CHECK(header->e_machine == MACHINE);
     header->e_machine = MACHINE == EM_X86_64 ? EM_AARCH64 : EM_X86_64;
     header->e_phnum = 0;
-    state_at = arm_at = 1;
+    state_at = 1;
     CHECK(find_symbols((uint64_t)header) == -1);
     header->e_machine = MACHINE;
     CHECK(find_symbols((uint64_t)header) == 0);
-  } else if (!strcmp(mode, "rseq")) {
-    rseq_at = (uint64_t)region + 7 * PAGE + 128;
-    CHECK(run() == 0);
-    CHECK(moved_pages(7, 8) == 0 && moved_pages(200, 1400) == 1200 && holds(7, value(7)));
-  } else if (!strcmp(mode, "signal")) {
-    signal_at_stop = 3;
-    CHECK(run() == 0);
-    all_moved();
-    CHECK(signals == 1);
-  } else if (!strcmp(mode, "branch")) {
-    now_regs.pstate = 1ULL << 10;
-    CHECK(run() == 0);
-    all_moved();
-    CHECK(now_regs.pstate == 1ULL << 10);
   } else {
     return 2;
   }
@@ -456,165 +676,6 @@ static int table_test(void) {
     int old = (p >= 100 && p < 172) || (p >= 300 && p < 310);
     CHECK(bit(p) == (in ? old : -1));
   }
-  // The process has the table now, and has discarded page 101 since.
-  mem = scratch();
-  table_at = 3 * PAGE;
-  uint64_t *bits = (uint64_t *)&table->runs[3], at = 101 - 90;
-  bits[at / 64] &= ~(1ULL << at % 64);
-  CHECK(poke(table_at, table, table_len) == 0);
-  for (int i = 0; i < 4; i++) {
-    CHECK(mark(&fresh[i]) == 0 && peek(table_at, table, table_len) == 0);
-    for (uint64_t p = 0; p < 900; p++) {
-      int on = (p >= 100 && p < 172 && p != 101) || (p >= 300 && p < 310);
-      for (int k = 0; k <= i; k++) on |= p >= fresh[k].addr / PAGE && p < (fresh[k].addr + fresh[k].len) / PAGE;
-      CHECK(bit(p) == on || (bit(p) == -1 && !on));
-    }
-  }
-  return 0;
-}
-
-// ---- a real process ----
-static struct { int ready, stop, tid, got, elsewhere, changed; } *seen;
-
-static void note(int sig, siginfo_t *info, void *context) {
-  (void)context;
-  __atomic_fetch_add(&seen->got, 1, __ATOMIC_SEQ_CST);
-  // zram.c takes a request only from kill().
-  if (sig == SIGSEGV ? info->si_code > 0 : info->si_code != (sig == SIGUSR1 ? SI_TKILL : SI_USER)) __atomic_fetch_add(&seen->changed, 1, __ATOMIC_SEQ_CST);
-  if (syscall(SYS_gettid) != seen->tid) __atomic_fetch_add(&seen->elsewhere, 1, __ATOMIC_SEQ_CST);
-}
-
-static void *wait_there(void *arg) {
-  seen->tid = (int)syscall(SYS_gettid);
-  __atomic_store_n(&seen->ready, 1, __ATOMIC_SEQ_CST);
-  while (!__atomic_load_n(&seen->stop, __ATOMIC_SEQ_CST)) usleep(1000);
-  return arg;
-}
-
-static void start(void) {
-  seen = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
-  target = fork();
-  if (!target) {
-    prctl(PR_SET_PDEATHSIG, SIGKILL);
-    struct sigaction act = {.sa_sigaction = note, .sa_flags = SA_SIGINFO | SA_RESTART};
-    sigaction(SIGRTMIN, &act, NULL);
-    sigaction(SIGUSR1, &act, NULL);
-    sigaction(SIGSEGV, &act, NULL);
-    // The first thread gets every SIGRTMIN, also one that comes while it handles another.
-    sigset_t rt;
-    sigemptyset(&rt), sigaddset(&rt, SIGRTMIN);
-    pthread_t t;
-    pthread_sigmask(SIG_BLOCK, &rt, NULL);
-    pthread_create(&t, NULL, wait_there, NULL);
-    pthread_sigmask(SIG_UNBLOCK, &rt, NULL);
-    wait_there(NULL);
-    pthread_join(t, NULL);
-    _exit(0);
-  }
-  while (!__atomic_load_n(&seen->ready, __ATOMIC_SEQ_CST)) usleep(1000);
-  usleep(20000);
-}
-
-static void finish(int want) {
-  int st;
-  for (int i = 0; i < 500 && __atomic_load_n(&seen->got, __ATOMIC_SEQ_CST) < want; i++) usleep(10000);
-  usleep(50000);
-  seen->stop = 1;
-  CHECK(__real_waitpid(target, &st, 0) == target && WIFEXITED(st) && !WEXITSTATUS(st));
-  if (seen->got != want) printf("%d signals arrived instead of %d\n", seen->got, want), _exit(1);
-  if (seen->changed) printf("%d signals arrived as if sent in another way\n", seen->changed), _exit(1);
-}
-
-static int real_signals(void) {
-  start();
-  pid_t sender = fork();
-  if (!sender) {
-    for (int i = 0; i < 1000; i++) {
-      kill(target, i % 10 ? SIGRTMIN : SIGSEGV);
-      usleep(500);
-      // Two of these at once would arrive as one.
-      while (i % 10 == 0 && __atomic_load_n(&seen->got, __ATOMIC_SEQ_CST) <= i) usleep(500);
-    }
-    _exit(0);
-  }
-  int st;
-  while (!__real_waitpid(sender, &st, WNOHANG)) {
-    CHECK(stop() == 0 && ntids == 2);
-    go();
-    usleep(300);
-  }
-  // One that is sure to meet a stop.
-  seized_thread = target, signal_after_seize = SIGRTMIN, to_process = 1;
-  CHECK(stop() == 0 && sigs[0] == SIGRTMIN);
-  go();
-  finish(1001);
-  return 0;
-}
-
-static int thread_signal(void) {
-  start();
-  char p[64];
-  snprintf(p, sizeof p, "/proc/%d/task", target);
-  DIR *d = opendir(p);
-  for (struct dirent *e; (e = readdir(d));)
-    if (atoi(e->d_name) && atoi(e->d_name) != target) seized_thread = atoi(e->d_name);
-  closedir(d);
-  seen->tid = seized_thread;
-  signal_after_seize = SIGUSR1;
-  // The kernel gives a signal for the process to any thread, so by chance also to the right one.
-  for (int i = 1; i <= 30; i++) {
-    CHECK(stop() == 0 && sigs[1] == SIGUSR1);
-    go();
-    for (int k = 0; k < 500 && __atomic_load_n(&seen->got, __ATOMIC_SEQ_CST) < i; k++) usleep(1000);
-  }
-  finish(30);
-  CHECK(!seen->elsewhere);
-  return 0;
-}
-
-// What a low memory killer does while the first thread makes a call and the others stand.
-static int killed(void) {
-  start();
-  CHECK(stop() == 0 && ntids == 2);
-  CHECK(!ptrace(PTRACE_CONT, tids[0], 0, 0) && !kill(target, SIGKILL));
-  alarm(5);
-  CHECK(wait_sigtrap_or(tids[0], SIGSEGV) == -1);
-  return 0;
-}
-
-// A call on the first thread of a real process, with signals on their way, or right after an indirect branch.
-static int real_call(int after_branch, int overflow) {
-  uint32_t *guarded = NULL;
-  if (after_branch) {  // stands for the vdso of a kernel built with branch protection
-    guarded = mmap(NULL, PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    guarded[0] = 0xd4000001;  // svc #0
-    __builtin___clear_cache((char *)guarded, (char *)(guarded + 1));
-    if (mprotect(guarded, PAGE, PROT_READ | PROT_EXEC | 0x10 /* PROT_BTI */)) return 77;
-  }
-  start();
-  char pid[16];
-  snprintf(pid, sizeof pid, "%d", target);
-  CHECK(!open_target(pid) && stop() == 0 && read_maps(0) == 0);
-  struct regs r;
-  CHECK(regs_get(target, &r) == 0);
-  if (after_branch) r.pstate |= 1ULL << 10, svc_at = (uint64_t)guarded;
-  CHECK(regs_set(target, &r) == 0);
-  alarm(10);
-  CHECK(call(SYS_getpid, 1234567, 0, 0, 0, 0, 0) == target);
-  if (!after_branch) {
-    struct regs now;
-    // One that waits, and one that cannot because a fault may raise it too.
-    CHECK(!kill(target, SIGRTMIN) && !syscall(SYS_tgkill, target, target, SIGSEGV));
-    if (overflow) nheld = 64;
-    CHECK(call(SYS_getpid, 1234567, 0, 0, 0, 0, 0) == (overflow ? -EINTR : target));
-    CHECK(regs_get(target, &now) == 0 && !memcmp(&now, &r, offsetof(struct regs, pstate)));
-    if (overflow) nheld = 0;
-    else CHECK(nheld == 1 && held[0][1] == SIGSEGV);
-  }
-  if (after_branch) r.pstate &= ~(1ULL << 10);
-  CHECK(regs_set(target, &r) == 0);
-  go();
-  finish(after_branch ? 0 : overflow ? 1 : 2);
   return 0;
 }
 
@@ -628,9 +689,7 @@ static int spill_me(const char *tool) {
     execl(tool, "ddspill", pid, directory, (char *)NULL);
     _exit(127);
   }
-  int st;
-  while (__real_waitpid(child, &st, 0) != child) {}
-  return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+  return end(child);
 }
 
 static size_t in_swap(size_t from, size_t to) {
@@ -645,7 +704,7 @@ static size_t in_swap(size_t from, size_t to) {
 
 static void *churn(void *arg) {
   uint64_t rounds = 0;
-  while (!__atomic_load_n(&seen->stop, __ATOMIC_SEQ_CST)) {
+  while (!__atomic_load_n(&stop_all, __ATOMIC_SEQ_CST)) {
     uint8_t *at = mmap(NULL, 16 * PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     memset(at, 7, 16 * PAGE);
     CHECK(!madvise(at, 16 * PAGE, MADV_DONTNEED) && at[5 * PAGE] == 0);
@@ -658,9 +717,8 @@ static void *churn(void *arg) {
 }
 
 static int whole(const char *tool) {
-  prctl(PR_SET_PTRACER, PR_SET_PTRACER_ANY);
   prepare();
-  seen = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+  memset(swapped, 0, sizeof swapped);
   pthread_t t[3];
   for (int i = 0; i < 3; i++) pthread_create(&t[i], NULL, churn, NULL);
   for (int round = 0; round < 2; round++) {
@@ -674,10 +732,10 @@ static int whole(const char *tool) {
     CHECK(spill_me(tool) == 0);
     CHECK(moved_pages(from, to) > (to - from) / 4);
   }
-  for (size_t i = 0; i < PAGES; i++) CHECK(holds(i, value(i)));
+  same_as_before();
   CHECK(moved_pages(0, 1500) && !madvise(region + 100 * PAGE, 3000 * PAGE, MADV_DONTNEED));
   for (size_t i = 0; i < PAGES; i++) CHECK(holds(i, i >= 100 && i < 3100 ? 0 : value(i)));
-  seen->stop = 1;
+  stop_all = 1;
   for (int i = 0; i < 3; i++) pthread_join(t[i], NULL);
   CHECK(!net->busy && net->discarded);
   return 0;
@@ -692,10 +750,6 @@ int main(int argc, char **argv) {
   if (!strcmp(mode, "find")) return find();
   if (!strcmp(mode, "guards")) return guards();
   if (!strcmp(mode, "table")) return table_test();
-  if (!strcmp(mode, "signals")) return real_signals();
-  if (!strcmp(mode, "thread-signal")) return thread_signal();
-  if (!strcmp(mode, "killed")) return killed();
-  if (!strncmp(mode, "real-", 5)) return real_call(!strcmp(mode, "real-branch"), !strcmp(mode, "real-overflow"));
   if (!strcmp(mode, "whole")) return argc == 4 ? whole(argv[2]) : 2;
   return on_itself(mode);
 }

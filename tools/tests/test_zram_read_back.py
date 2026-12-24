@@ -53,7 +53,7 @@ class ZramReadBackTest(unittest.TestCase):
             binary = Path(tmp) / "read-back"
             subprocess.run(["cc", "-O2", "-w", "-pthread", "-I", str(PRELOAD),
                             '-DZR_CTL="%s/ctl"' % tmp, '-DZR_MEMINFO="%s/meminfo"' % tmp,
-                            "-x", "c", "-", "-o", str(binary)], input=PROGRAM, text=True, check=True)
+                            "-x", "c", "-", str(PRELOAD / "memspill.c"), "-o", str(binary), "-ldl"], input=PROGRAM, text=True, check=True)
             done = subprocess.run([str(binary)], check=True, timeout=10, stdout=subprocess.PIPE, text=True)
         self.assertEqual({"room": "1", "full": "0", "no-limit": "1", "withdrawn": "0", "unreadable": "1"},
                          dict(line.split() for line in done.stdout.splitlines()))

@@ -124,7 +124,7 @@ dd_game_focused() { return $focus; }
 dd_memory_read() {
     [ -z "${trace_sample:-}" ] || echo "sample:$NOW"
     _dd_available=$((available * 1024)) _dd_mem_total=$((7168 * 1024)) _dd_floor=$((896 * 1024))
-    _dd_target=$((target * 1024)) _dd_swap_room=$((4096 * 1024)) _dd_saving=500 _dd_rate=$((${rate:-0} * 1024)) _dd_psi=${psi:-0}
+    _dd_target=$((target * 1024)) _dd_swap_room=$((${room:-4096} * 1024)) _dd_saving=500 _dd_rate=$((${rate:-0} * 1024)) _dd_psi=${psi:-0}
     _dd_file=$((${file:-1000} * 1024))
 }
 dd_zram_trim() { echo "trim:$NOW"; _dd_trimmed=$((64 * 1024)); }
@@ -257,7 +257,7 @@ available=4000
     # Web helpers 10 and 12, the client 11, Wine's services 20, the game 21 and gamescope 22. The tool and the requests write to one log.
     STORE = '''
 dd_zram_scan() { _dd_game=$game _dd_pids=(10 11 12) _dd_client=(10 11 12) _dd_others=(20 21 22) _dd_apps=$apps; }
-dd_zram_usage() { _dd_swap=$((swap * 1024)); }
+dd_zram_usage() { _dd_swap=$((swap * 1024)) _dd_anon=$((300 * 1024)); }
 nap() { :; }
 kill() {
     [ "$1" != -0 ] || { builtin kill "$@"; return; }
@@ -265,6 +265,7 @@ kill() {
     for _k in "${@:2}"; do : > "/tmp/.dd-zram.ack.$_k"; done
 }
 run() { for NOW in $(seq "$1" "$2"); do dd_memory_tick; [ -n "${beside:-}" ] || wait; done; }
+begun() { for _k in $(seq 1000); do ! grep -q '^move:' "$ROOT/log" || return 0; sleep 0.01; done; }
 export NOW ROOT
 available=4000 apps=" 413150" swap=64
 '''
@@ -317,7 +318,7 @@ available=4000 apps=" 413150" swap=64
     def test_a_player_back_in_steam_ends_the_move(self):
         slow = self.MOVE + 'for _ in $(seq 500); do [ ! -e "$ROOT/ctl.store.end" ] || { echo ended >> "$ROOT/log"; exit 0; }; sleep 0.01; done\n'
         self.assertEqual([self.ASKED, 'move:180 10 /var/tmp 512', 'ended'],
-                         self.store('beside=1 swap=15; run 0 181; focus=1; run 182 190; wait\n', tool=slow))
+                         self.store('beside=1 swap=15; run 0 181; begun; focus=1; run 182 190; wait\n', tool=slow))
 
     def test_nothing_goes_to_storage_while_programs_wait_for_memory(self):
         self.assertEqual(['ask:91 10 12 20 11 control 1', 'move:221 10 /var/tmp 512', 'move:221 12 /var/tmp 512', 'move:221 20 /var/tmp 512', 'move:221 11 /var/tmp 512'], self.store(
@@ -329,6 +330,11 @@ available=4000 apps=" 413150" swap=64
     def test_nothing_goes_to_storage_while_the_file_cache_is_small(self):
         # 1/20 of 7168 MB is 358.
         self.assertEqual(['ask:91 10 12 20 11 control 1'], self.store('file=358; run 0 90; file=359; run 91 200; file=358; run 201 400\n'))
+
+    def test_web_helpers_are_not_paged_out_where_zram_has_no_room_for_them(self):
+        # Each has 300 MB. Those that fit are asked in turn, the web helpers first.
+        for room, asked in ((299, []), (300, ['ask:60 10 control 1']), (899, ['ask:60 10 12 control 1']), (1200, [self.ASKED])):
+            self.assertEqual(asked + self.MOVED, self.store(f'room={room}; run 0 400\n'))
 
     def test_without_stall_numbers_falling_memory_puts_a_move_off(self):
         # Nothing measured is not the same as nothing stalled.
@@ -346,7 +352,7 @@ available=4000 apps=" 413150" swap=64
         slow = self.MOVE + 'for _ in $(seq 500); do [ ! -e "$ROOT/ctl.store.end" ] || { echo ended >> "$ROOT/log"; exit 0; }; sleep 0.01; done\n'
         for short in ('psi=2000', 'available=400', 'file=238', 'psi=-1 available=6000 rate=32'):
             self.assertEqual([self.ASKED, 'move:180 10 /var/tmp 512', 'ended'], self.store(
-                'beside=1; run 0 181; psi=1999 file=239; run 182 185; [ ! -e /tmp/.dd-zram.store.end ] || echo early >> "$ROOT/log"; '
+                'beside=1; run 0 181; begun; psi=1999 file=239; run 182 185; [ ! -e /tmp/.dd-zram.store.end ] || echo early >> "$ROOT/log"; '
                 f'{short}; run 186 187; wait\n', tool=slow))
 
     def test_a_short_look_before_the_move_reads_nothing_back(self):
@@ -399,6 +405,17 @@ cat /tmp/.dd-zram >> "$ROOT/log"
         result = run_bash('FAKE=%s\n%s\ndd_zram_scan\necho "game=$_dd_game"\necho "apps=${_dd_apps# }"\necho "pids=${_dd_pids[*]}"\necho "others=${_dd_others[*]}"' % (root, scan))
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual(['game=1', 'apps=1245620', 'pids=30 50', 'others=40'], result.stdout.splitlines())
+
+    def test_scan_leaves_out_the_process_that_moves_memory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for pid, comm in ((50, 'steamwebhelper'), (51, 'zr-move')):
+                self.write_cmd(root, pid, ['/usr/bin/steamwebhelper'])
+                (root / str(pid) / 'comm').write_text(comm + '\n')
+            scan = scan_source().replace('for _d in /proc/[0-9]*', 'for _d in "$FAKE"/[0-9]*')
+            for store, want in (('1', '50'), ('', '50 51')):
+                result = run_bash('FAKE=%s _dd_store_pid=%s\n%s\ndd_zram_scan\necho "${_dd_pids[*]}"' % (tmp, store, scan))
+                self.assertEqual((0, want + '\n'), (result.returncode, result.stdout), result.stderr)
 
     def test_focus_check_needs_no_external_helpers(self):
         with tempfile.TemporaryDirectory() as tmp:
