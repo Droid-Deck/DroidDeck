@@ -8,7 +8,7 @@ import unittest
 
 TOOLS = Path(__file__).resolve().parents[1]
 PRELOAD = TOOLS / "linuxfs/preload"
-WRAPPED = "ptrace waitpid pread64 statvfs fallocate sync_file_range"
+WRAPPED = "pread64 statvfs fallocate sync_file_range fopen"
 
 
 @unittest.skipUnless(platform.system() == "Linux" and platform.machine() in ("x86_64", "aarch64") and shutil.which("gcc"),
@@ -21,8 +21,8 @@ class DdspillTest(unittest.TestCase):
         cls.dir = Path(tmp.name)
         include = ["-I", str(TOOLS / "snapshot"), "-I", str(PRELOAD)]
         subprocess.run(["gcc", "-shared", "-fPIC", "-O2", "-Wall", "-o", str(cls.dir / "libddsession.so"),
-                        str(PRELOAD / "memspill.c"), "-ldl"], check=True)
-        # The program also runs its own copy of the tool, whose calls below it plays or watches.
+                        "-pthread", str(PRELOAD / "memspill.c"), str(PRELOAD / "zram.c"), "-ldl"], check=True)
+        # The program also runs its own copy of the tool, whose calls below it changes.
         subprocess.run(["gcc", "-O1", "-w", "-U_FORTIFY_SOURCE", "-pthread", *include,
                         *(f"-Wl,--wrap={name}" for name in WRAPPED.split()),
                         "-o", str(cls.dir / "steamwebhelper"), str(TOOLS / "tests/ddspill_harness.c"), "-ldl"], check=True)
@@ -31,7 +31,11 @@ class DdspillTest(unittest.TestCase):
 
     def run_mode(self, mode, *args):
         files = Path(tempfile.mkdtemp(dir=self.dir))
-        env = {**os.environ, "LD_PRELOAD": str(self.dir / "libddsession.so")}
+        # The library takes requests only where the session has its control file.
+        root = Path(tempfile.mkdtemp(dir=self.dir))
+        (root / "tmp").mkdir()
+        (root / "tmp/.dd-zram").write_text("2 0\n")
+        env = {**os.environ, "LD_PRELOAD": str(self.dir / "libddsession.so"), "DDNATV_ROOT": str(root)}
         out = subprocess.run([str(self.dir / "steamwebhelper"), mode, *args, str(files)], env=env, capture_output=True, text=True,
                              timeout=120)
         self.assertEqual([], list(files.iterdir()), "a file was left behind")
@@ -59,9 +63,6 @@ class DdspillTest(unittest.TestCase):
 
     def test_moved_memory_that_cannot_be_read_during_a_second_run_stays_in_the_table(self):
         self.check("closed")
-
-    def test_two_runs_that_do_not_fit_one_stop_get_two(self):
-        self.check("budget")
 
     def test_what_was_moved_does_not_fill_the_page_cache(self):
         code, text = self.run_mode("cache")
@@ -92,32 +93,42 @@ class DdspillTest(unittest.TestCase):
     def test_a_thread_inside_the_old_function_puts_the_move_off(self):
         self.check("inside")
 
-    def test_the_page_the_kernel_writes_to_stays(self):
-        self.check("rseq")
+    def test_what_changes_after_it_was_copied_stays(self):
+        self.assertIn("1 used again meanwhile", self.check("changes"))
 
-    def test_a_signal_for_the_first_thread_does_not_stop_the_move(self):
-        self.check("signal")
+    def test_nothing_the_program_writes_during_a_move_is_lost(self):
+        self.check("writers")
 
-    def test_a_thread_stopped_at_the_target_of_an_indirect_branch(self):
-        self.check("branch")
+    def test_a_process_the_kernel_writes_to_on_its_own_is_left_alone(self):
+        code, text = self.run_mode("aio")
+        if code == 77:
+            self.skipTest("no asynchronous I/O here")
+        self.assertEqual(0, code, text)
 
-    def test_signals_that_arrive_meanwhile_are_sent_again_once(self):
+    def test_the_move_ends_before_the_process_runs_out_of_mappings(self):
+        self.assertIn("too many mappings", self.check("crowded"))
+
+    def test_a_sleep_does_not_start_again_at_each_stop(self):
+        self.check("sleep")
+
+    def test_signals_that_arrive_meanwhile_are_not_lost(self):
         self.check("signals")
 
-    def test_a_signal_for_one_thread_reaches_that_thread(self):
-        self.check("thread-signal")
+    def test_threads_that_start_and_end_all_the_time(self):
+        self.check("threads")
 
-    def test_the_tool_ends_when_the_process_is_killed_during_a_call(self):
-        self.check("killed")
+    def test_the_process_goes_on_when_the_tool_is_killed(self):
+        self.check("tool-killed")
 
-    @unittest.skipUnless(platform.machine() == "aarch64", "the tool changes arm64 registers")
-    def test_calls_on_a_real_thread(self):
-        for mode in ("real-signal", "real-overflow", "real-branch"):
-            with self.subTest(mode):
-                code, text = self.run_mode(mode)
-                self.assertIn(code, (0, 77), text)
+    def test_the_process_goes_on_when_the_mover_is_killed(self):
+        self.check("mover-killed")
 
-    @unittest.skipUnless(platform.machine() == "aarch64", "the tool changes arm64 registers")
+    def test_a_thread_that_does_not_stop_lets_the_others_go_on(self):
+        self.check("stuck")
+
+    def test_the_process_goes_on_when_the_tool_falls_silent(self):
+        self.check("silent")
+
     def test_the_tool_moves_the_memory_of_a_running_process(self):
         code, text = self.run_mode("whole", str(self.dir / "ddspill"))
         if code == 77:

@@ -1,6 +1,6 @@
 #define _GNU_SOURCE
 #if defined(__aarch64__)
-#pragma GCC target("general-regs-only")  // a tool that calls dd_spill_arm() need not save the vector registers
+#pragma GCC target("general-regs-only")
 #endif
 #include "memspill.h"
 
@@ -399,7 +399,7 @@ static uint32_t *map_near(uintptr_t at) {
   return found;
 }
 
-// Only raw system calls: it runs on a thread stopped anywhere, malloc and the loader included.
+// Only raw system calls: the other threads are stopped anywhere, inside malloc and the loader included.
 int dd_spill_arm(void) {
   static const long numbers[2] = {SYS_madvise, SYS_mremap};
   const uintptr_t targets[2] = {(uintptr_t)libc_madvise, (uintptr_t)libc_mremap};
