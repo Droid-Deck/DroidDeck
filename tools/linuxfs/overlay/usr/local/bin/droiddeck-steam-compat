@@ -626,7 +626,10 @@ DOWNLOAD_PAUSE_UNDO_JS = r"""
     handler.stopped = true;
     handler.last = 0;
     const state = handler.tick();
-    if (handler.ours) return "owned:" + state;
+    if (handler.ours) {
+      handler.stopped = false;
+      return "owned:" + state;
+    }
     if (window.__droiddeckDlPause === handler) delete window.__droiddeckDlPause;
     if (window.__droiddeckDlPauseRecovery === handler) delete window.__droiddeckDlPauseRecovery;
     return state || "unavailable";
@@ -1759,12 +1762,15 @@ class Helper:
                     defer_owned = self.download_pause == "auto" and self.software_ui is None
                     script = DOWNLOAD_PAUSE_UNDO_JS.replace("const deferOwned = false;", "const deferOwned = %s;" % json.dumps(defer_owned))
                     undo = self.page.evaluate(script)
-                    if undo == "owned":
-                        # Keep the live owner observing controller input and Steam's pause state during Auto detection.
-                        state = self.page.evaluate(DOWNLOAD_PAUSE_OWNED_STATE_JS)
-                        owned = state.startswith("owned:")
-                        if owned:
-                            state = state[len("owned:"):]
+                    if undo == "owned" or (isinstance(undo, str) and undo.startswith("owned:")):
+                        # A cleanup tick can report ownership directly; do not mark recovery complete while it remains owned.
+                        if undo == "owned":
+                            state = self.page.evaluate(DOWNLOAD_PAUSE_OWNED_STATE_JS)
+                            owned = state.startswith("owned:")
+                            if owned:
+                                state = state[len("owned:"):]
+                        else:
+                            state, owned = undo[len("owned:"):], True
                         if state != self.download_pause_state and state not in ("", "paused"):
                             say("download pause: %s" % state)
                         self.download_pause_state = state
