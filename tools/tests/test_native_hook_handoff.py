@@ -315,6 +315,40 @@ static int nap_set(const char *how) {
   return sigaction(SIGALRM, &sa, NULL) == 0;
 }
 
+static pthread_barrier_t mixed;
+
+static void *nap_sets_nested(void *unused) {
+  struct sigaction sa;
+  memset(&sa, 0, sizeof(sa));
+  sa.sa_handler = nap_nested;
+  sa.sa_flags = SA_NODEFER;
+  for (int i = 0; i < 3000; i++) {
+    pthread_barrier_wait(&mixed);
+    sigaction(SIGALRM, &sa, NULL);
+    pthread_barrier_wait(&mixed);
+  }
+  return unused;
+}
+
+static int nap_mixed(void) {
+  pthread_t other;
+  struct sigaction sa, old;
+  int wrong = 0;
+  memset(&sa, 0, sizeof(sa));
+  sa.sa_handler = nap_plain;
+  pthread_barrier_init(&mixed, NULL, 2);
+  pthread_create(&other, NULL, nap_sets_nested, NULL);
+  for (int i = 0; i < 3000; i++) {
+    pthread_barrier_wait(&mixed);
+    sigaction(SIGALRM, &sa, NULL);
+    pthread_barrier_wait(&mixed);
+    sigaction(SIGALRM, NULL, &old);
+    wrong += (old.sa_handler == nap_nested) != (old.sa_flags == SA_NODEFER);
+  }
+  pthread_join(other, NULL);
+  return wrong;
+}
+
 static int nap_wait(int by_id) {
   int status = 0;
   siginfo_t info;
@@ -862,6 +896,9 @@ int main(int argc, char **argv) {
     printf("signal\t%d\n", signal(SIGALRM, nap_nested) == nap_plain && signal(SIGALRM, SIG_DFL) == nap_nested);
     errno = 0;
     printf("refused\t%d\n", signal(SIGKILL, nap_plain) == SIG_ERR && errno == EINVAL && signal(0, nap_plain) == SIG_ERR);
+    errno = 0;
+    printf("sysv\t%d\n", sysv_signal(SIGALRM, SIG_ERR) == SIG_ERR && errno == EINVAL);
+    printf("mixed\t%d\n", nap_mixed());
     nap_set("plain");
     pid_t borrower = vfork();
     if (borrower == 0) {
@@ -2378,8 +2415,9 @@ class NativeHookHandoffTest(unittest.TestCase):
 
     def test_a_program_reads_back_the_signal_actions_it_set(self):
         result, _, out = self.run_parent("sigqueries")
-        for name in "plain", "replaced", "info", "reset", "restored", "signal", "refused", "borrowed":
+        for name in "plain", "replaced", "info", "reset", "restored", "signal", "refused", "sysv", "borrowed":
             self.assertEqual("1", result.get(name), "%s: %s%s" % (name, out.stdout, out.stderr))
+        self.assertEqual("0", result.get("mixed"), out.stdout)
 
     def test_a_wait_with_options_wait4_refuses_or_clone_only_leaves_the_exit(self):
         result, requests, out = self.run_parent("badopts", "5")

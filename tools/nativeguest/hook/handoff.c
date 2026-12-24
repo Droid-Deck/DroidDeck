@@ -2212,6 +2212,7 @@ static __thread volatile unsigned t_interrupts;
 static __thread volatile int t_nap_fd = -1;
 
 __attribute__((unused)) static void ddnatv_interrupt_wait(void) {
+    if (ddnatv_memory_owner() != (pid_t)syscall(SYS_getpid)) return;
     int saved = errno, fd = t_nap_fd;
     t_interrupts++;
     struct itimerspec at_once = {DDNATV_NAP_INTERVAL, {0, 1}}, now;

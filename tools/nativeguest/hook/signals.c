@@ -305,6 +305,8 @@ static void ddh_reap_unclaimed(void);
 static void ddnatv_interrupt_wait(void);
 static int ddh_listed(const char *list, const char *name, char *const argv[]);
 static int ddnatv_apply_sigchld(int (*real_sig)(int, const struct sigaction *, struct sigaction *));
+static int ddnatv_action(int (*real_sig)(int, const struct sigaction *, struct sigaction *), int sig,
+                         const struct sigaction *act, struct sigaction *oldact);
 
 static void ddnatv_sigchld_handler(int sig, siginfo_t *info, void *ctx) {
     struct sigaction app = g_app_sigchld;
@@ -331,7 +333,7 @@ static int ddnatv_apply_sigchld(int (*real_sig)(int, const struct sigaction *, s
     const struct sigaction *app = &g_app_sigchld;
     int handler = app->sa_handler != SIG_DFL && app->sa_handler != SIG_IGN;
     if (app->sa_handler == SIG_IGN || (app->sa_flags & SA_NOCLDWAIT) || (!handler && !g_sigchld_on_default))
-        return real_sig(SIGCHLD, app, NULL);
+        return ddnatv_action(real_sig, SIGCHLD, app, NULL);
     struct sigaction k;
     memset(&k, 0, sizeof(k));
     k.sa_sigaction = ddnatv_sigchld_handler;
@@ -360,6 +362,40 @@ static void ddnatv_own_handler(struct sigaction *act, ddnatv_plain_f plain, ddna
     else if (act->sa_sigaction == ddnatv_interrupting_info) act->sa_sigaction = info;
 }
 
+static pid_t g_wrap_owner;
+
+static int ddnatv_wrapped_action(int (*real_sig)(int, const struct sigaction *, struct sigaction *), int sig,
+                                 struct sigaction *set, struct sigaction *old, pid_t self) {
+    uint64_t all = ~(1ull << (SIGSYS - 1)), before;
+    syscall(SYS_rt_sigprocmask, SIG_SETMASK, &all, &before, sizeof(all));
+    for (pid_t seen = 0; !__atomic_compare_exchange_n(&g_wrap_owner, &seen, self, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);) {
+        if (seen == self) {
+            seen = 0;
+            sched_yield();
+        }
+    }
+    ddnatv_plain_f plain = g_plain_handlers[sig];
+    ddnatv_info_f info = g_info_handlers[sig];
+    if (set->sa_flags & SA_SIGINFO) {
+        __atomic_store_n(&g_info_handlers[sig], set->sa_sigaction, __ATOMIC_RELEASE);
+        set->sa_sigaction = ddnatv_interrupting_info;
+    } else {
+        __atomic_store_n(&g_plain_handlers[sig], set->sa_handler, __ATOMIC_RELEASE);
+        set->sa_handler = ddnatv_interrupting_plain;
+    }
+    int r = real_sig(sig, set, old), err = errno;
+    if (r != 0) {
+        __atomic_store_n(&g_plain_handlers[sig], plain, __ATOMIC_RELEASE);
+        __atomic_store_n(&g_info_handlers[sig], info, __ATOMIC_RELEASE);
+    } else {
+        ddnatv_own_handler(old, plain, info);
+    }
+    __atomic_store_n(&g_wrap_owner, 0, __ATOMIC_RELEASE);
+    syscall(SYS_rt_sigprocmask, SIG_SETMASK, &before, NULL, sizeof(before));
+    errno = err;
+    return r;
+}
+
 static int ddnatv_action(int (*real_sig)(int, const struct sigaction *, struct sigaction *), int sig,
                          const struct sigaction *act, struct sigaction *oldact) {
     if (sig < 1 || sig >= _NSIG) return real_sig(sig, act, oldact);
@@ -369,14 +405,11 @@ static int ddnatv_action(int (*real_sig)(int, const struct sigaction *, struct s
     if (act) {
         set = *act;
         ddnatv_own_handler(&set, plain, info);
-        if (set.sa_handler != SIG_DFL && set.sa_handler != SIG_IGN && !(set.sa_flags & SA_RESTART) && ddnatv_memory_owner() == (pid_t)syscall(SYS_getpid)) {
-            if (set.sa_flags & SA_SIGINFO) {
-                __atomic_store_n(&g_info_handlers[sig], set.sa_sigaction, __ATOMIC_RELEASE);
-                set.sa_sigaction = ddnatv_interrupting_info;
-            } else {
-                __atomic_store_n(&g_plain_handlers[sig], set.sa_handler, __ATOMIC_RELEASE);
-                set.sa_handler = ddnatv_interrupting_plain;
-            }
+        pid_t self = (pid_t)syscall(SYS_getpid);
+        if (set.sa_handler != SIG_DFL && set.sa_handler != SIG_IGN && !(set.sa_flags & SA_RESTART) && ddnatv_memory_owner() == self) {
+            int r = ddnatv_wrapped_action(real_sig, sig, &set, &old, self);
+            if (r == 0 && oldact) *oldact = old;
+            return r;
         }
     }
     int r = real_sig(sig, act ? &set : NULL, &old);
@@ -410,7 +443,7 @@ static int ddnatv_keeps_sigchld(void) {
 static void ddnatv_adopt_sigchld(int alone) {
     int (*real_sig)(int, const struct sigaction *, struct sigaction *) = get_real_sigaction();
     struct sigaction k;
-    if (!g_sigchld_managed || !real_sig || real_sig(SIGCHLD, NULL, &k) != 0 || k.sa_sigaction == ddnatv_sigchld_handler) return;
+    if (!g_sigchld_managed || !real_sig || ddnatv_action(real_sig, SIGCHLD, NULL, &k) != 0 || k.sa_sigaction == ddnatv_sigchld_handler) return;
     if (!alone && (k.sa_handler == SIG_DFL || k.sa_handler == SIG_IGN || (k.sa_flags & SA_NOCLDWAIT))) return;
     g_app_sigchld = k;
     ddnatv_apply_sigchld(real_sig);
@@ -520,7 +553,11 @@ sighandler_t __sysv_signal(int signum, sighandler_t handler) {
     memset(&act, 0, sizeof(act));
     act.sa_handler = handler;
     act.sa_flags = SA_RESETHAND | SA_NODEFER;
-    return handler != SIG_ERR && sigaction(signum, &act, &old) == 0 ? old.sa_handler : SIG_ERR;
+    if (handler == SIG_ERR) {
+        errno = EINVAL;
+        return SIG_ERR;
+    }
+    return sigaction(signum, &act, &old) == 0 ? old.sa_handler : SIG_ERR;
 }
 
 sighandler_t sysv_signal(int signum, sighandler_t handler) __attribute__((alias("__sysv_signal")));
