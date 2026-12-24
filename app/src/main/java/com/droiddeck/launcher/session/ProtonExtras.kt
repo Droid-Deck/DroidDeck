@@ -213,7 +213,7 @@ object ProtonExtras {
             val name = file.name.removeSuffix(".tmp").removeSuffix(".resume.properties")
             if (!name.startsWith("${tool.id}-")) return@forEach
             val assetName = name.removePrefix("${tool.id}-")
-            if (!tool.assetPattern.containsMatchIn(assetName) || assetName == currentName) return@forEach
+            if (!tool.assetPattern.containsMatchIn(assetName) || assetName == currentName || "-exp-" in assetName) return@forEach
             val tag = assetName.substringBefore("-aarch64").substringBefore("-arm64").substringBefore("-x86_64")
             if (compareVersions(tag, currentTag) < 0) file.delete()
         }
