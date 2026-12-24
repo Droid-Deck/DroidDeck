@@ -1554,21 +1554,24 @@ static void addresses_survive(void) {
   memset(at[0], 1, 8192);
   memset(at[1], 2, 3 * 65536);
   memset(at[2], 3, 65536 + 100);
-  for (int round = 0; round < 2; round++) {
+  for (int alone = 1; alone >= 0; alone--) {
     assert(!checkpoint());
     assert(((char *)at[0])[8191] == 1 && ((char *)at[1])[0] == 2);
-    ((char *)at[0])[100 + round] = 9;
+    ((char *)at[0])[100] = 9;
+    if (!alone)
+      for (int i = 0; i < 2; i++)
+        assert(mmap(at[i], buffers[i].size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) == at[i]);
     for (int i = 0; i < 8; i++) {
       char *other = mmap(at[i % 3], 4096, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
       for (int k = 0; k < 3; k++) assert(other + 4096 <= (char *)at[k] || other >= (char *)at[k] + buffers[k].size);
     }
     buffers_made = 0;
     rebuilding = 1;
-    assert(!restore(1));
+    assert(!restore(alone));
     rebuilding = 0;
     gate_open();
     assert(buffer_at(whole) == at[0] && buffer_at(part) == at[1] && buffer_at(unmapped) == at[2]);
-    assert(((char *)at[0])[100 + round] == 9 && ((char *)at[0])[8191] == 1);
+    assert(((char *)at[0])[100] == 9 && ((char *)at[0])[8191] == 1);
     assert(((char *)at[1])[0] == 2 && ((char *)at[1])[3 * 65536 - 1] == 2);
     assert(((char *)at[2])[0] == 3 && ((char *)at[2])[65536 + 99] == 3);
   }

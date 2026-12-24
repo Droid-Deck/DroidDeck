@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -406,7 +407,6 @@ struct obj_state {
   uint64_t address;
   void *moved;
   int in_place;
-  int kept_in_place;
   int replays_addresses;
   uint32_t address_types;
   uint32_t type_index;
@@ -2740,26 +2740,22 @@ static uint64_t place_size(const struct obj_state *st) {
   return (st->alloc_size + page - 1) & ~(page - 1);
 }
 
-static int keep_in_place(struct obj_state *st, VkDevice dev, VkDeviceMemory mem) {
-  void *place = (void *)(uintptr_t)st->address;
-  uint64_t len = place_size(st);
-  void *copy = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
-  if (copy == MAP_FAILED) return 0;
-  memcpy(copy, place, st->alloc_size);
-  down.vkFreeMemory(dev, mem, shim_allocator());
-  if (mremap(copy, len, len, MREMAP_MAYMOVE | MREMAP_FIXED, place) != place) {
-    shim_log("memory at %p: its place was not kept: %s", place, strerror(errno));
-    munmap(copy, len);
-    return -1;
-  }
-  st->in_place = st->kept_in_place = 1;
-  return 1;
+static void address_release(uint64_t address) {
+  struct {
+    unsigned long gpuaddr;
+  } which = {address};
+  int fd = open("/dev/kgsl-3d0", O_RDWR | O_CLOEXEC);
+  if (fd < 0) return;
+  if (ioctl(fd, _IOW(0x09, 0x21, which), &which) != 0)
+    shim_log("memory at %llx was not released: %s", (unsigned long long)address, strerror(errno));
+  close(fd);
 }
 
-static int place_clear(struct obj_state *st) {
+static int place_clear(struct obj_state *st, int alone) {
   void *place = (void *)(uintptr_t)st->address;
   uint64_t len = place_size(st);
-  if (st->kept_in_place) {
+  int live = alone && st->mapped;
+  if (live) {
     st->moved = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
     if (st->moved == MAP_FAILED) {
       st->moved = NULL;
@@ -2767,7 +2763,9 @@ static int place_clear(struct obj_state *st) {
     }
     memcpy(st->moved, place, st->alloc_size);
   }
-  return munmap(place, len);
+  int r = munmap(place, len);
+  if (live) address_release(st->address);
+  return r;
 }
 
 static int checkpoint(void) {
@@ -2810,15 +2808,11 @@ static int checkpoint(void) {
       struct obj_state *st = state_get(r->made[0].handle, 1);
       saved_drop(st);
       st->in_place = st->address && st->mapped && (uint64_t)(uintptr_t)st->mapped == st->address + st->map_offset;
-      st->kept_in_place = 0;
-      int kept = !st->in_place ? 0
-                               : keep_in_place(st, (VkDevice)(uintptr_t)r->owner, (VkDeviceMemory)(uintptr_t)r->made[0].handle);
-      if (kept) {
-        if (kept < 0) lost++;
-      } else if (st->mapped && st->map_offset == 0 && (st->map_size == VK_WHOLE_SIZE || st->map_size >= st->alloc_size)) {
+      if (st->in_place ||
+          (st->mapped && st->map_offset == 0 && (st->map_size == VK_WHOLE_SIZE || st->map_size >= st->alloc_size))) {
         // Mapped memory stays mapped and alive: threads outside Vulkan calls may still write to it until the
         // process is stopped.
-        if (saved_keep(st, st->mapped) != 0) lost++;
+        if (saved_keep(st, (char *)st->mapped - st->map_offset) != 0) lost++;
       } else {
         // The GPU's memory is the CPU's here: a mapping reads it without queueing behind other work.
         void *p = NULL;
@@ -3527,7 +3521,6 @@ static int restore_in_place(VkDevice dev, VkDeviceMemory mem, struct obj_state *
   if (p && !st->mapped) down.vkUnmapMemory(dev, mem);
   if (st->moved) munmap(st->moved, place_size(st));
   st->moved = NULL;
-  st->kept_in_place = 0;
   saved_drop(st);
   return ok;
 }
@@ -3713,7 +3706,7 @@ static int restore(int alone) {
       // What comes after an object that could not be made again may depend on it: the rebuild stops there.
       int imported = is_type(r, VK_OBJECT_TYPE_DEVICE_MEMORY) ? reimport(r) : 0;
       struct obj_state *placed = is_type(r, VK_OBJECT_TYPE_DEVICE_MEMORY) && r->made[0].live ? state_get(r->made[0].handle, 0) : NULL;
-      if (placed && placed->in_place && place_clear(placed) != 0) {
+      if (placed && placed->in_place && place_clear(placed, alone) != 0) {
         shim_log("restore: the place of memory %llx was not cleared", (unsigned long long)r->made[0].handle);
         failures++;
         break;
