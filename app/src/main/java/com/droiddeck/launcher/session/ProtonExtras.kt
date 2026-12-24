@@ -194,8 +194,8 @@ object ProtonExtras {
         val saved = readJson(assetCacheFile(context)).optJSONObject(tool.id) ?: return null
         val tag = saved.optString("tag")
         if (tag.isEmpty() || latest != null && compareVersions(tag, latest) < 0) return null
-        return Asset(tag, saved.optString("name"), saved.optString("url"), saved.optString("sha512").ifEmpty { null },
-            saved.optLong("size"), saved.optString("sha256").ifEmpty { null }, saved.optString("releaseName", tag))
+        return Asset(tag, saved.optString("name"), saved.optString("url"), saved.optString("sha512").takeIf { it.isNotEmpty() },
+            saved.optLong("size"), saved.optString("sha256").takeIf { it.isNotEmpty() }, saved.optString("releaseName", tag))
     }
 
     internal fun partlyDownloaded(context: Context, tool: Tool, tag: String): Boolean {
