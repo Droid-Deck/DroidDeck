@@ -41,7 +41,8 @@ object GameFileSync {
     }
 
     @Synchronized fun enable(context: Context, folder: File): List<String> {
-        val skipped = sync(context, folder)
+        // Someone is looking: say that a library cannot be read rather than leave its games out unmentioned.
+        val skipped = sync(context, folder, everyLibrary = true)
         prefs(context).edit().putString("folder", folder.absolutePath).apply()
         return skipped
     }
@@ -50,21 +51,21 @@ object GameFileSync {
         prefs(context).edit().remove("folder").remove("skipped").apply()
     }
 
-    @Synchronized private fun sync(context: Context, folder: File): List<String> {
+    @Synchronized private fun sync(context: Context, folder: File, everyLibrary: Boolean = false): List<String> {
         check(LinuxRuntime.isInstalled(context)) { context.getString(R.string.game_sync_err_runtime) }
         check(File(SessionPrefs.activeSteamRoot(context), "steamapps").isDirectory) { context.getString(R.string.game_sync_err_steam_library) }
         val storage = GameStorage.effective(context)
+        val unreadable = HashSet<String>()
+        val games = Library.launchableGames(context, strictRead = true, unreadable = unreadable.takeUnless { everyLibrary })
+        fun unavailable(library: String) = missing(library) || SteamLibraries.canonical(File(library)) in unreadable
         // Inventories written before libraries were recorded only have the last synced card to go by.
         val unrecorded = (listOfNotNull(prefs(context).getString("storagePath", null)) +
-            SteamLibraries.list(context).map { it.path }).firstOrNull(::missing)
-        val unreadable = HashSet<String>()
-        val games = Library.launchableGames(context, strictRead = true, unreadable = unreadable)
+            SteamLibraries.list(context).map { it.path }).firstOrNull(::unavailable)
         val roots = listOfNotNull(storage?.let { File(it.path) }) + SteamLibraries.list(context).map { it.host } +
             AddedGames.roots(context).map { it.host } + StoreInstallRoot.roots(context)
         val skipped = GameFiles.sync(
             context, folder, games, unmounted = AddedGames.unmountedShortcuts(context, games),
-            library = { libraryOf(it, roots) }, unrecorded = unrecorded,
-            missing = { missing(it) || SteamLibraries.canonical(File(it)) in unreadable },
+            library = { libraryOf(it, roots) }, unrecorded = unrecorded, missing = ::unavailable,
         )
         prefs(context).edit().putString("storagePath", storage?.path).putString("skipped", skipped.joinToString("/").ifEmpty { null }).apply()
         return skipped

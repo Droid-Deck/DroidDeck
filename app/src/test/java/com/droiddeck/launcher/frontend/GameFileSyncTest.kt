@@ -460,11 +460,12 @@ class GameFileSyncTest {
     /** Linux takes the read permission away; Windows has none, but refuses to read a locked file. */
     private fun <T> whileUnreadable(file: File, block: () -> T): T {
         if (file.setReadable(false) && !file.canRead()) return try { block() } finally { file.setReadable(true) }
-        org.junit.Assume.assumeTrue(file.isFile)
+        // Root on Linux reads everything.
+        org.junit.Assume.assumeTrue(file.isFile && System.getProperty("os.name").orEmpty().startsWith("Windows"))
         return java.io.RandomAccessFile(file, "rw").use { open -> open.channel.lock().use { block() } }
     }
 
-    private fun damagedCard(name: String, damaged: (File) -> File) {
+    private fun damagedCard(name: String, legacy: Boolean = false, damaged: (File) -> File) {
         val context = installedRuntime()
         val internal = SessionPrefs.activeSteamRoot(context)
         val card = File(context.filesDir, "$name-card/steam")
@@ -473,6 +474,9 @@ class GameFileSyncTest {
         val folder = File(context.filesDir, "exports-$name").apply { mkdirs() }
         val exported = File(folder, "Portal 2.steam")
         GameFileSync.enable(context, folder)
+        if (legacy) File(folder, ".droiddeck-sync.json").let { inventory ->
+            inventory.writeText(org.json.JSONObject(inventory.readText()).apply { remove("libraries") }.toString())
+        }
         install(internal, 400, "Portal")
         whileUnreadable(damaged(card)) {
             GameFileSync.syncConfigured(context)
@@ -491,6 +495,22 @@ class GameFileSyncTest {
 
     @Test fun aCardWithAnUnreadableLibraryKeepsItsFilesWhileTheRestSyncs() =
         damagedCard("library") { File(it, "steamapps") }
+
+    @Test fun anInventoryWithoutLibrariesKeepsTheFilesOfAnUnreadableCard() =
+        damagedCard("legacy", legacy = true) { File(it, "steamapps/appmanifest_620.acf") }
+
+    @Test fun turningTheSyncOnSaysThatACardCannotBeRead() {
+        val context = installedRuntime()
+        val card = File(context.filesDir, "enable-card/steam")
+        val manifest = install(card, 620, "Portal 2")
+        SessionPrefs.setGameStorage(context, card.path, "Card")
+        val folder = File(context.filesDir, "exports-enable").apply { mkdirs() }
+        whileUnreadable(manifest) {
+            assertThrows(Exception::class.java) { GameFileSync.enable(context, folder) }
+        }
+        assertNull(GameFileSync.folder(context))
+        assertTrue(folder.listFiles().orEmpty().isEmpty())
+    }
 
     @Test fun anUnreadableInternalLibraryStillStopsTheSync() {
         val context = installedRuntime()
