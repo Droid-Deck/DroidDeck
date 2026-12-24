@@ -74,7 +74,10 @@ object LabOverlay {
             val dir = File(root, "active")
             val apk = File(dir, "overlay.apk")
             val meta = File(dir, "overlay.json")
-            if (!apk.isFile || !meta.isFile) return
+            if (!apk.isFile || !meta.isFile) {
+                if (mainProcess) allowRuntimeImage(app)
+                return
+            }
             val info = parse(meta.readText()) ?: return refuse(root, mainProcess, Reason.UNREADABLE)
             if (!madeFor(app, info)) return refuse(root, mainProcess, Reason.OTHER_INSTALL)
             if (Build.VERSION.SDK_INT < 30) return skip("needs Android 11")
@@ -82,6 +85,7 @@ object LabOverlay {
             // dd-lab-build recompiles the app without one (cmd package compile -m verify).
             if (appImage(app)) return skip(SKIPPED_APP_IMAGE)
             if (mainProcess) {
+                preventRuntimeImage(app)
                 val starts = failedStarts(root) + 1
                 if (starts > MAX_FAILED_STARTS) return refuse(root, true, Reason.DID_NOT_START)
                 File(root, "starts").writeText(starts.toString())
@@ -151,11 +155,12 @@ object LabOverlay {
      * Android's background optimization can give the APK an app image again, which keeps a Lab
      * build from loading. Recompiling without one needs a shell, which the caller provides.
      */
-    fun needsRecompile(context: Context) = appImage(context)
+    fun needsRecompile(context: Context) = installedImage(context).isFile
 
     fun recompileCommand(context: Context) = "cmd package compile -m verify -f ${context.packageName}"
 
     fun restart(context: Context) {
+        if (current(context) != null || pending(context) != null) preventRuntimeImage(context) else allowRuntimeImage(context)
         val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)
             ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         if (launch != null) context.startActivity(launch)
@@ -212,10 +217,33 @@ object LabOverlay {
         Log.w(TAG, "Lab build not loaded: $reason")
     }
 
-    private fun hasAppImage(context: Context): Boolean {
+    private fun hasAppImage(context: Context): Boolean = installedImage(context).isFile || runtimeImage(context).isFile
+
+    private fun instructionSet(context: Context) = File(context.applicationInfo.nativeLibraryDir.orEmpty()).name
+
+    private fun installedImage(context: Context): File {
         val apk = File(context.applicationInfo.sourceDir)
-        val oat = File(apk.parentFile, "oat")
-        return oat.listFiles().orEmpty().any { File(it, "${apk.nameWithoutExtension}.art").isFile }
+        return File(apk.parentFile, "oat/${instructionSet(context)}/${apk.nameWithoutExtension}.art")
+    }
+
+    private fun runtimeImages(context: Context) = File(context.cacheDir, "oat_primary")
+
+    private fun runtimeImage(context: Context): File =
+        File(runtimeImages(context), "${instructionSet(context)}/${File(context.applicationInfo.sourceDir).nameWithoutExtension}.art")
+
+    @VisibleForTesting
+    internal fun preventRuntimeImage(context: Context) {
+        val images = runtimeImages(context)
+        val image = runtimeImage(context)
+        image.delete()
+        image.parentFile?.delete()
+        images.delete()
+        runCatching { images.createNewFile() }.onFailure { Log.w(TAG, "Android may write an app image again", it) }
+    }
+
+    @VisibleForTesting
+    internal fun allowRuntimeImage(context: Context) {
+        runtimeImages(context).takeIf { it.isFile }?.delete()
     }
 
     @RequiresApi(30)

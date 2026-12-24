@@ -288,6 +288,9 @@ echo "Lab build ready: $name ($(du -h "$lab/next/overlay.apk" | cut -f1)) in $((
 
 # Classes in an app image load before the Lab build can, so the app is recompiled without one.
 device cmd package compile -m verify -f $pkg >/dev/null
+images=/data/user/0/$pkg/cache/oat_primary
+[ ! -d "$images" ] || rm -rf "$images"
+: > "$images" || true
 progress restarting 1000 "$name"
 echo "Restarting DroidDeck on the Lab build; it shows a notification when it is back"
 # The app's own agent ends with the app, so it is told to carry on once the app is back.

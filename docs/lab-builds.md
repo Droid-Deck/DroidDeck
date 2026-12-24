@@ -50,7 +50,9 @@ changes; they need a new APK.
 - It needs Android 11 or later (`ResourcesLoader`) and no app image (classes in one load before the
   Lab build). `dd-lab-build` runs `cmd package compile -m verify` before restarting. Android's
   background optimization can bring an app image back; the build is then paused, a notification
-  says so, and Restart in Updates recompiles through the app's wireless debugging pairing.
+  says so, and Restart in Updates recompiles through the app's wireless debugging pairing. Android
+  can also write one while the app runs (`cache/oat_primary`); a plain file takes that folder's
+  place while a Lab build is in use, and Restart is enough to clear one that was already there.
 
 ## Setting up a device
 
