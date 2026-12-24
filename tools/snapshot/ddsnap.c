@@ -3524,6 +3524,20 @@ static int tcp_pair(const struct snap_obj *o, int sv[2]) {
   return -1;
 }
 
+// The app and the native hook know the table of handed-off programs (struct ddh_table, hook/handoff.c) by its
+// name. Told by its contents: a session saved after an older version loaded it holds the table under another name.
+static const char *memfile_name(int data, const struct snap_obj *o) {
+  struct {
+    uint64_t at, len;
+    int32_t magic;
+  } head = {0};
+  size_t skip = o->flags & MEMFILE_SPARSE ? 0 : offsetof(__typeof__(head), magic);
+  size_t want = offsetof(__typeof__(head), magic) + sizeof(head.magic) - skip;
+  if (o->size != 64 + 1024 * 64 || o->data_len < want) return "ddsnap";
+  read_all(data, (char *)&head + skip, want, (off_t)o->data_off);
+  return !head.at && head.magic == 0x6464686f ? "ddnatv-handoff" : "ddsnap";
+}
+
 static void create_objects(void) {
   int data = open_in(snapdir, "objects.data");
   for (int i = 0; i < set.nobjs; i++) {
@@ -3638,8 +3652,7 @@ static void create_objects(void) {
         char *del = strstr(clean, " (deleted)");
         if (del) *del = 0;
         if (!o->deleted && clean[0] == '/') fd = (int)syscall(SYS_openat, AT_FDCWD, clean, O_RDWR | O_CREAT | O_TRUNC, 0600);
-        // A neutral name: the native hook closes memfds it takes for its own handoff table at every exec.
-        if (fd < 0) fd = (int)syscall(SYS_memfd_create, "ddsnap", MFD_ALLOW_SEALING);
+        if (fd < 0) fd = (int)syscall(SYS_memfd_create, memfile_name(data, o), MFD_ALLOW_SEALING);
         if (fd >= 0) {
           char *buf = malloc(CHUNK);
           syscall(SYS_ftruncate, fd, (long)o->size);
