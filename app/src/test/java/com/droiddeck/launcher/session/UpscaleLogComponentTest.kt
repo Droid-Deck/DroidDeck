@@ -94,14 +94,14 @@ class UpscaleLogComponentTest {
         statusFile.writeText(status)
         currentStatusStamp = FileStamp("status-1", statusFile.length(), 16_000_000_000L, isFile = true, isDirectory = false)
 
-        state.poll(scanFile, statusFile, now, scans::add) { s, k -> statuses.add(s to k) }
+        state.poll(scanFile, statusFile, now, onScan = scans::add) { s, k -> statuses.add(s to k) }
         assertEquals(1, scanReads)
         assertEquals(1, statusReads)
         assertEquals(1, scans.size)
         assertEquals(1, statuses.size)
         assertEquals(UpscaleLogComponent.statusKey(status), statuses.single().second)
 
-        state.poll(scanFile, statusFile, now + 1_000L, scans::add) { s, k -> statuses.add(s to k) }
+        state.poll(scanFile, statusFile, now + 1_000L, onScan = scans::add) { s, k -> statuses.add(s to k) }
         assertEquals(1, scanReads)
         assertEquals(1, statusReads)
 
@@ -109,12 +109,12 @@ class UpscaleLogComponentTest {
         statusFile.writeText(updated)
         currentStatusStamp = FileStamp("status-1", statusFile.length(), 17_000_000_000L, isFile = true, isDirectory = false)
         failStatusRead = true
-        state.poll(scanFile, statusFile, now + 2_000L, scans::add) { s, k -> statuses.add(s to k) }
+        state.poll(scanFile, statusFile, now + 2_000L, onScan = scans::add) { s, k -> statuses.add(s to k) }
         assertEquals(2, statusReads)
         assertEquals(1, statuses.size)
 
         failStatusRead = false
-        state.poll(scanFile, statusFile, now + 3_000L, scans::add) { s, k -> statuses.add(s to k) }
+        state.poll(scanFile, statusFile, now + 3_000L, onScan = scans::add) { s, k -> statuses.add(s to k) }
         assertEquals(3, statusReads)
         assertEquals(2, statuses.size)
         assertEquals(null, statuses[1].second)
@@ -123,9 +123,75 @@ class UpscaleLogComponentTest {
         val racy = status.replace("reason=ok_fsr412_lite_npu_async", "reason=fallback")
         statusFile.writeText(racy)
         currentStatusStamp = FileStamp("status-1", statusFile.length(), 17_000_000_001L, isFile = true, isDirectory = false)
-        state.poll(scanFile, statusFile, now, scans::add) { s, k -> statuses.add(s to k) }
-        state.poll(scanFile, statusFile, now + 5L, scans::add) { s, k -> statuses.add(s to k) }
+        state.poll(scanFile, statusFile, now, onScan = scans::add) { s, k -> statuses.add(s to k) }
+        state.poll(scanFile, statusFile, now + 5L, onScan = scans::add) { s, k -> statuses.add(s to k) }
         assertEquals(5, statusReads)
         assertEquals("layer=1 npu_state=ready backend_tag=FSR4.1-Lite-NPU render=852x479 output=1280x720 reason=fallback", statuses[2].second)
+    }
+
+    @Test fun pollerInvalidatesOldStatusOnFailedScanRetriesReplacedScanAndRetriesClosedLog() {
+        val dir = tmp.newFolder("upscale-edge")
+        val scanFile = File(dir, "game")
+        val statusFile = File(dir, "status")
+        var currentScanStamp: FileStamp? = null
+        var currentStatusStamp: FileStamp? = null
+        var failScanRead = false
+        var replaceScanMidRead = false
+        var logOpen = false
+        var clearedCount = 0
+        val scans = ArrayList<String?>()
+        val statuses = ArrayList<Pair<String, String?>>()
+
+        val state = UpscaleLogComponent.State(
+            since = 10_000L,
+            stampOf = { file -> if (file == scanFile) currentScanStamp else currentStatusStamp },
+            readFile = { file ->
+                if (file == scanFile) {
+                    if (failScanRead) {
+                        null
+                    } else {
+                        val text = file.readText()
+                        if (replaceScanMidRead) {
+                            replaceScanMidRead = false
+                            file.writeText("app=999\nupscaler=1\n")
+                            currentScanStamp = FileStamp("scan-3", file.length(), 19_000_000_000L, isFile = true, isDirectory = false)
+                        }
+                        text
+                    }
+                } else {
+                    file.readText()
+                }
+            },
+            isOpen = { logOpen },
+        )
+
+        statusFile.writeText(status)
+        currentStatusStamp = FileStamp("status-1", statusFile.length(), 15_000_000_000L, isFile = true, isDirectory = false)
+        state.poll(scanFile, statusFile, 25_000L, { clearedCount++ }, scans::add) { s, k -> statuses.add(s to k) }
+        assertEquals(1, statuses.size)
+        assertEquals(UpscaleLogComponent.statusKey(status), statuses[0].second)
+
+        logOpen = true
+        state.poll(scanFile, statusFile, 26_000L, { clearedCount++ }, scans::add) { s, k -> statuses.add(s to k) }
+        assertEquals(2, statuses.size)
+        assertEquals(UpscaleLogComponent.statusKey(status), statuses[1].second)
+
+        state.poll(scanFile, statusFile, 27_000L, { clearedCount++ }, scans::add) { s, k -> statuses.add(s to k) }
+        assertEquals(2, statuses.size)
+
+        scanFile.writeText("app=111\nupscaler=1\n")
+        currentScanStamp = FileStamp("scan-2", scanFile.length(), 18_000_000_000L, isFile = true, isDirectory = false)
+        failScanRead = true
+        state.poll(scanFile, statusFile, 28_000L, { clearedCount++ }, scans::add) { s, k -> statuses.add(s to k) }
+        assertEquals(1, clearedCount)
+        assertEquals(0, scans.size)
+
+        failScanRead = false
+        replaceScanMidRead = true
+        state.poll(scanFile, statusFile, 29_000L, { clearedCount++ }, scans::add) { s, k -> statuses.add(s to k) }
+        assertEquals(0, scans.size)
+
+        state.poll(scanFile, statusFile, 30_000L, { clearedCount++ }, scans::add) { s, k -> statuses.add(s to k) }
+        assertEquals(listOf("app=999\nupscaler=1\n"), scans)
     }
 }

@@ -32,9 +32,11 @@ class UpscaleLogComponent(private val logFile: File, private val since: Long = S
         private val since: Long,
         private val stampOf: (File) -> FileStamp? = FileStamp::read,
         private val readFile: (File) -> String? = { it.readTextOrNull() },
+        private val isOpen: () -> Boolean = { true },
     ) {
         private var lastScan = 0L
-        private var lastScanStamp: FileStamp? = null
+        private var lastObservedScanStamp: FileStamp? = null
+        private var lastReadScanStamp: FileStamp? = null
         private var lastStatusStamp: FileStamp? = null
         private var lastKey: String? = null
 
@@ -42,19 +44,25 @@ class UpscaleLogComponent(private val logFile: File, private val since: Long = S
             scanFile: File,
             statusFile: File,
             nowMs: Long = System.currentTimeMillis(),
+            onNewScanObserved: () -> Unit = {},
             onScan: (String?) -> Unit,
             onStatus: (status: String, key: String?) -> Unit,
         ) {
             val scanStamp = stampOf(scanFile)?.takeIf { it.isFile }
-            if (scanStamp != null && scanStamp.modifiedMs >= since && scanStamp != lastScanStamp) {
-                val text = readFile(scanFile)
-                if (text != null) {
-                    val after = stampOf(scanFile)?.takeIf { it.isFile }
-                    lastScan = (after ?: scanStamp).modifiedMs
-                    lastScanStamp = after ?: scanStamp
+            if (scanStamp != null && scanStamp.modifiedMs >= since && (scanStamp != lastReadScanStamp || !isOpen())) {
+                if (scanStamp != lastObservedScanStamp) {
+                    lastObservedScanStamp = scanStamp
+                    lastScan = maxOf(lastScan, scanStamp.modifiedMs)
                     lastStatusStamp = null
                     lastKey = null
+                    onNewScanObserved()
+                }
+                val text = readFile(scanFile)
+                val after = stampOf(scanFile)?.takeIf { it.isFile }
+                if (text != null && after == scanStamp) {
+                    lastScan = maxOf(lastScan, scanStamp.modifiedMs)
                     onScan(text)
+                    if (isOpen()) lastReadScanStamp = scanStamp
                 }
             }
             val statusStamp = stampOf(statusFile)?.takeIf { it.isFile }
@@ -64,22 +72,22 @@ class UpscaleLogComponent(private val logFile: File, private val since: Long = S
                 return
             }
             val stable = statusStamp.settled(nowMs)
-            if (stable && statusStamp == lastStatusStamp) return
+            if (isOpen() && stable && statusStamp == lastStatusStamp) return
             val status = readFile(statusFile)
             if (status == null) {
                 lastStatusStamp = null
                 return
             }
             val after = stampOf(statusFile)?.takeIf { it.isFile }
-            lastStatusStamp = if (stable && after == statusStamp) statusStamp else null
             val key = statusKey(status)
-            val changedKey = if (key != lastKey) {
-                lastKey = key
-                key
-            } else {
-                null
-            }
+            val changedKey = if (key != lastKey || !isOpen()) key else null
             onStatus(status, changedKey)
+            if (isOpen()) {
+                lastKey = key
+                lastStatusStamp = if (stable && after == statusStamp) statusStamp else null
+            } else {
+                lastStatusStamp = null
+            }
         }
     }
 
@@ -110,15 +118,15 @@ class UpscaleLogComponent(private val logFile: File, private val since: Long = S
         val run = UpscaleComponent.runDir(context)
         val scanFile = File(run, "game")
         val statusFile = File(run, "status")
-        val state = State(since)
+        val state = State(since, isOpen = { synchronized(lock) { writer != null } })
         try {
             while (running && logFile.length() < MAX_BYTES) {
                 state.poll(
                     scanFile = scanFile,
                     statusFile = statusFile,
+                    onNewScanObserved = { synchronized(lock) { lastStatus = null } },
                     onScan = { text ->
                         open()
-                        synchronized(lock) { lastStatus = null }
                         write("game start: " + oneLine(text))
                     },
                     onStatus = { status, changedKey ->
