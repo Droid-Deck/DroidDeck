@@ -63,6 +63,17 @@ int main(int argc, char **argv) {
     assert(strcmp(next, unfinished) && !close((int)fd) && !unlink(next) && !unlink(unfinished));
     holds(other, "mine", 4);
 
+    pid_t child = fork();
+    if (!child) {
+      remake(path, next, "half", 0);
+      close(2);
+      die("given up");
+    }
+    int status = 0;
+    snprintf(next, sizeof(next), "%.*s/.ddsnap.%d.0", (int)(strrchr(path, '/') - path), path, (int)child);
+    assert(child > 0 && waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 1);
+    assert(lstat(next, &now) != 0);
+
     strcat(path, "/below");
     assert(make_again(path, unfinished, sizeof(unfinished)) == -ENOTDIR);
   }

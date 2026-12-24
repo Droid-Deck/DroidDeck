@@ -379,6 +379,8 @@ static void vk_rebuild_asked(void) {
   }
 }
 
+static const char *unfinished_file;
+
 static void die(const char *fmt, ...) {
   char line[512];
   va_list ap;
@@ -391,6 +393,7 @@ static void die(const char *fmt, ...) {
   syscall(SYS_write, 2, "ddsnap: ", 8);
   syscall(SYS_write, 2, line, n);
   syscall(SYS_write, TRACE_FD, line, n);
+  if (unfinished_file) syscall(SYS_unlinkat, AT_FDCWD, unfinished_file, 0);
   if (vk_nasked && !dump_committed) vk_rebuild_asked();
   if (!dump_committed) release_seized();
   if (restore_failed_word) {
@@ -4092,6 +4095,7 @@ static long make_again(const char *path, char *unfinished, size_t room) {
     snprintf(unfinished, room, "%.*s/.ddsnap.%d.%d", folder_len, path, (int)getpid(), i);
     fd = syscall(SYS_openat, AT_FDCWD, unfinished, O_RDWR | O_CREAT | O_EXCL, 0600);
   }
+  if (fd >= 0) unfinished_file = unfinished;
   return fd;
 }
 
@@ -4099,10 +4103,7 @@ static void fill_file(int fd, const char *buf, size_t len, uint64_t off, const c
   while (len > 0) {
     long n = syscall(SYS_pwrite64, fd, buf, len, (long)off);
     if (n == -EINTR) continue;
-    if (n <= 0) {
-      syscall(SYS_unlinkat, AT_FDCWD, path, 0);
-      die("write %s: %ld", path, n);
-    }
+    if (n <= 0) die("write %s: %ld", path, n);
     buf += n;
     off += (uint64_t)n;
     len -= (size_t)n;
@@ -4121,18 +4122,21 @@ static void copy_whole(int from, int to, const char *path) {
     else if (n > 0) fill_file(to, buf, (size_t)n, (uint64_t)done, path);
   }
   free(buf);
-  if (n >= 0) return;
-  syscall(SYS_unlinkat, AT_FDCWD, path, 0);
-  die("copy %s: %ld", path, n);
+  if (n < 0) die("copy %s: %ld", path, n);
 }
 
 static long put_in_place(int fd, const char *unfinished, const char *path) {
   long placed = syscall(SYS_renameat2, AT_FDCWD, unfinished, AT_FDCWD, path, RENAME_NOREPLACE);
+  unfinished_file = NULL;
   if (placed == 0) return fd;
   syscall(SYS_unlinkat, AT_FDCWD, unfinished, 0);
   if (placed == -ENOSYS || placed == -EINVAL) {
     placed = syscall(SYS_openat, AT_FDCWD, path, O_RDWR | O_CREAT | O_EXCL, 0600);
-    if (placed >= 0) copy_whole(fd, (int)placed, path);
+    if (placed >= 0) {
+      unfinished_file = path;
+      copy_whole(fd, (int)placed, path);
+      unfinished_file = NULL;
+    }
   }
   syscall(SYS_close, fd);
   return placed == -EEXIST ? syscall(SYS_openat, AT_FDCWD, path, O_RDWR, 0) : placed;
