@@ -332,7 +332,7 @@ static void nap_nested(int sig) {
   waitpid(4194303, &status, WNOHANG);
 }
 
-static volatile sig_atomic_t nap_inner, nap_inner_ended;
+static volatile sig_atomic_t nap_inner, nap_inner_left, nap_inner_ended, nap_quiet;
 
 static void nap_inner_signal(int sig) { (void)sig; }
 
@@ -343,7 +343,16 @@ static void nap_waits(int sig) {
   unsetenv("DDH_TEST_NAP_GATE");
   nap_inner = 1;
   nap_inner_ended = waitpid(nap_child, &status, 0) == -1 && errno == EINTR;
+  nap_inner_left = 1;
+  while (!nap_quiet) usleep(1000);
+  usleep(1000);
   setenv("DDH_TEST_NAP_GATE", gate, 1);
+  nap_plain(sig);
+}
+
+static void nap_busy(int sig) {
+  raise(SIGUSR1);
+  usleep(1000);
   nap_plain(sig);
 }
 
@@ -361,10 +370,11 @@ static void *nap_interrupter(void *unused) {
       pthread_kill(nap_waiter, SIGALRM);
       while (!nap_handled) {
         usleep(1000);
-        if (nap_inner && !nap_inner_ended) {
+        if (nap_inner && !nap_inner_left) {
           usleep(300000);
-          if (!nap_inner_ended) pthread_kill(nap_waiter, SIGUSR1);
+          if (!nap_inner_left) pthread_kill(nap_waiter, SIGUSR1);
         }
+        nap_quiet = nap_inner_left;
       }
       sent = 1;
     } else if (sent && ++sent == 8) {
@@ -385,10 +395,10 @@ static int nap_set(const char *how) {
   struct sigaction sa;
   memset(&sa, 0, sizeof(sa));
   sa.sa_handler = strcmp(how, "nested") == 0 ? nap_nested : strcmp(how, "leaves") == 0 ? nap_leaves : nap_plain;
-  if (strcmp(how, "inner") == 0) {
+  if (strcmp(how, "inner") == 0 || strcmp(how, "busy") == 0) {
     sa.sa_handler = nap_inner_signal;
     sigaction(SIGUSR1, &sa, NULL);
-    sa.sa_handler = nap_waits;
+    sa.sa_handler = strcmp(how, "busy") == 0 ? nap_busy : nap_waits;
     sa.sa_flags = SA_RESTART;
   }
   if (strcmp(how, "restart") == 0) sa.sa_flags = SA_RESTART;
@@ -432,7 +442,7 @@ static int nap_mixed(void) {
     sigaction(SIGALRM, &sa, NULL);
     pthread_barrier_wait(&mixed);
     sigaction(SIGALRM, NULL, &old);
-    wrong += (old.sa_handler == nap_nested) != (old.sa_flags == SA_NODEFER);
+    wrong += !((old.sa_handler == nap_nested && old.sa_flags == SA_NODEFER) || (old.sa_handler == nap_plain && old.sa_flags == 0));
   }
   pthread_join(other, NULL);
   return wrong;
@@ -2539,6 +2549,15 @@ class NativeHookHandoffTest(unittest.TestCase):
                 with self.subTest(stage=stage, call=call):
                     result, _, out = self.run_parent("napsignal", stage, "inner", call)
                     self.assertEqual("1", result.get("inner"), out.stdout + out.stderr)
+                    self.assertEqual("0", result.get("eintr"), out.stdout)
+                    self.assertEqual("1", result.get("waited"), out.stdout)
+
+    def test_a_wait_outlives_a_signal_that_only_interrupted_its_handler(self):
+        for stage in "1", "2":
+            for call in "waitpid", "waitid":
+                with self.subTest(stage=stage, call=call):
+                    result, _, out = self.run_parent("napsignal", stage, "busy", call)
+                    self.assertEqual("1", result.get("handled"), out.stdout + out.stderr)
                     self.assertEqual("0", result.get("eintr"), out.stdout)
                     self.assertEqual("1", result.get("waited"), out.stdout)
 

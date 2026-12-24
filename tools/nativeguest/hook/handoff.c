@@ -2207,9 +2207,24 @@ static pid_t ddh_reap_exited(ddh_wait4_f real, pid_t pid, int *status, int keep,
 #define DDNATV_NAP_INTERVAL {1L << 30, 271828182}
 
 static __thread volatile unsigned t_interrupts;
+static __thread volatile int t_waiting;
 static __thread volatile int t_nap_fd = -1;
 
-static void ddh_end_wait(const unsigned *interrupts) { t_interrupts = *interrupts; }
+struct ddh_waiting {
+    unsigned interrupts;
+    int outer;
+};
+
+static struct ddh_waiting ddh_begin_wait(void) {
+    struct ddh_waiting wait = {t_interrupts, t_waiting};
+    t_waiting = 1;
+    return wait;
+}
+
+static void ddh_end_wait(const struct ddh_waiting *wait) {
+    t_waiting = wait->outer;
+    t_interrupts = wait->interrupts;
+}
 
 __attribute__((unused)) static void ddnatv_interrupt_wait(void) {
     int saved = errno, fd = t_nap_fd;
@@ -2278,7 +2293,7 @@ static pid_t ddh_wait(pid_t pid, int *status, int options, struct rusage *ru) {
     // After a nap a signal interrupted, one more look before EINTR: the signal may be the SIGCHLD
     // that reports an exit.
     int interrupted = 0, naps = 0;
-    __attribute__((cleanup(ddh_end_wait))) const unsigned interrupts = t_interrupts;
+    __attribute__((cleanup(ddh_end_wait))) const struct ddh_waiting wait = ddh_begin_wait();
     for (;;) {
         ddh_check_gone();
         // with __WNOTHREAD, another thread's child is not one this wait may take (ddh_selects())
@@ -2304,7 +2319,7 @@ static pid_t ddh_wait(pid_t pid, int *status, int options, struct rusage *ru) {
                 errno = EINTR;
                 return -1;
             }
-            interrupted = ddh_nap(&naps, interrupts) != 0;
+            interrupted = ddh_nap(&naps, wait.interrupts) != 0;
             continue;
         }
         pid_t done = pid <= 0 ? ddh_reap_exited(real, pid, status, 0, options & (__WALL | __WNOTHREAD)) : 0;
@@ -2383,7 +2398,7 @@ static pid_t ddh_wait(pid_t pid, int *status, int options, struct rusage *ru) {
             errno = EINTR;
             return -1;
         }
-        interrupted = ddh_nap(&naps, interrupts) != 0;
+        interrupted = ddh_nap(&naps, wait.interrupts) != 0;
     }
 }
 
@@ -2439,7 +2454,7 @@ static int ddh_waitid(idtype_t idtype, id_t id, siginfo_t *info, int options) {
     // exits once the program has started, and that exit is reaped here and never reported. Any other
     // event is then taken from that child alone, so the caller gets the kernel's siginfo for it.
     int interrupted = 0, naps = 0;
-    __attribute__((cleanup(ddh_end_wait))) const unsigned interrupts = t_interrupts;
+    __attribute__((cleanup(ddh_end_wait))) const struct ddh_waiting wait = ddh_begin_wait();
     for (;;) {
         ddh_check_gone();
         int status = 0;
@@ -2516,7 +2531,7 @@ static int ddh_waitid(idtype_t idtype, id_t id, siginfo_t *info, int options) {
             errno = EINTR;
             return -1;
         }
-        interrupted = ddh_nap(&naps, interrupts) != 0;
+        interrupted = ddh_nap(&naps, wait.interrupts) != 0;
     }
 }
 

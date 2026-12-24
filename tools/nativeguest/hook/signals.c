@@ -308,14 +308,21 @@ static int ddnatv_apply_sigchld(int (*real_sig)(int, const struct sigaction *, s
 static int ddnatv_action(int (*real_sig)(int, const struct sigaction *, struct sigaction *), int sig,
                          const struct sigaction *act, struct sigaction *oldact);
 
-static void ddnatv_interrupt_own_wait(void) {
-    if (ddnatv_memory_owner() == (pid_t)syscall(SYS_getpid)) ddnatv_interrupt_wait();
+static __thread volatile unsigned t_interrupts;
+static __thread volatile int t_waiting;
+
+static int ddnatv_handler_starts(int restarts, unsigned *after) {
+    if (!t_waiting || ddnatv_memory_owner() != (pid_t)syscall(SYS_getpid)) return 0;
+    *after = t_interrupts + !restarts;
+    if (!restarts) ddnatv_interrupt_wait();
+    return 1;
 }
 
 static void ddnatv_sigchld_handler(int sig, siginfo_t *info, void *ctx) {
     struct sigaction app = g_app_sigchld;
     if (app.sa_handler != SIG_DFL && app.sa_handler != SIG_IGN) {
-        if (!(app.sa_flags & SA_RESTART)) ddnatv_interrupt_own_wait();
+        unsigned after = 0;
+        int in_wait = ddnatv_handler_starts((app.sa_flags & SA_RESTART) != 0, &after);
         if (app.sa_flags & SA_RESETHAND) {
             // as the kernel would: the default from now on, with the handler only for a named program
             g_app_sigchld.sa_handler = SIG_DFL;
@@ -327,6 +334,7 @@ static void ddnatv_sigchld_handler(int sig, siginfo_t *info, void *ctx) {
         }
         if (app.sa_flags & SA_SIGINFO) app.sa_sigaction(sig, info, ctx);
         else app.sa_handler(sig);
+        if (in_wait) t_interrupts = after;
     }
     ddh_reap_unclaimed();
 }
@@ -348,11 +356,13 @@ static int ddnatv_apply_sigchld(int (*real_sig)(int, const struct sigaction *, s
 
 #define DDNATV_VIAS 64
 typedef void (*ddnatv_handler_f)(int, siginfo_t *, void *);
-static ddnatv_handler_f g_via_handlers[DDNATV_VIAS];
+static ddnatv_handler_f g_via_handlers[2][DDNATV_VIAS];
 
-static void ddnatv_via(int i, int sig, siginfo_t *info, void *ctx) {
-    ddnatv_interrupt_own_wait();
-    __atomic_load_n(&g_via_handlers[i], __ATOMIC_ACQUIRE)(sig, info, ctx);
+static void ddnatv_via(int restarts, int i, int sig, siginfo_t *info, void *ctx) {
+    unsigned after = 0;
+    int in_wait = ddnatv_handler_starts(restarts, &after);
+    __atomic_load_n(&g_via_handlers[restarts][i], __ATOMIC_ACQUIRE)(sig, info, ctx);
+    if (in_wait) t_interrupts = after;
 }
 
 #define DDNATV_EIGHT(X, r) X(r, 0) X(r, 1) X(r, 2) X(r, 3) X(r, 4) X(r, 5) X(r, 6) X(r, 7)
@@ -360,28 +370,33 @@ static void ddnatv_via(int i, int sig, siginfo_t *info, void *ctx) {
     DDNATV_EIGHT(X, 0) DDNATV_EIGHT(X, 1) DDNATV_EIGHT(X, 2) DDNATV_EIGHT(X, 3) \
     DDNATV_EIGHT(X, 4) DDNATV_EIGHT(X, 5) DDNATV_EIGHT(X, 6) DDNATV_EIGHT(X, 7)
 #define DDNATV_VIA(r, c) \
-    static void ddnatv_via_##r##c(int sig, siginfo_t *info, void *ctx) { ddnatv_via(r * 8 + c, sig, info, ctx); }
+    static void ddnatv_via_##r##c(int sig, siginfo_t *info, void *ctx) { ddnatv_via(0, r * 8 + c, sig, info, ctx); } \
+    static void ddnatv_restart_##r##c(int sig, siginfo_t *info, void *ctx) { ddnatv_via(1, r * 8 + c, sig, info, ctx); }
 #define DDNATV_VIA_NAME(r, c) ddnatv_via_##r##c,
+#define DDNATV_RESTART_NAME(r, c) ddnatv_restart_##r##c,
 DDNATV_EACH_VIA(DDNATV_VIA)
-static const ddnatv_handler_f g_vias[DDNATV_VIAS] = {DDNATV_EACH_VIA(DDNATV_VIA_NAME)};
+static const ddnatv_handler_f g_vias[2][DDNATV_VIAS] = {{DDNATV_EACH_VIA(DDNATV_VIA_NAME)},
+                                                       {DDNATV_EACH_VIA(DDNATV_RESTART_NAME)}};
 
-static ddnatv_handler_f ddnatv_via_for(ddnatv_handler_f handler) {
+static ddnatv_handler_f ddnatv_via_for(ddnatv_handler_f handler, int restarts) {
     for (int i = 0; i < DDNATV_VIAS; i++) {
-        ddnatv_handler_f bound = __atomic_load_n(&g_via_handlers[i], __ATOMIC_ACQUIRE);
-        if (!bound && __atomic_compare_exchange_n(&g_via_handlers[i], &bound, handler, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
-            return g_vias[i];
-        if (bound == handler) return g_vias[i];
+        ddnatv_handler_f bound = __atomic_load_n(&g_via_handlers[restarts][i], __ATOMIC_ACQUIRE);
+        if (!bound && __atomic_compare_exchange_n(&g_via_handlers[restarts][i], &bound, handler, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+            return g_vias[restarts][i];
+        if (bound == handler) return g_vias[restarts][i];
     }
     return handler;
 }
 
 static void ddnatv_own_handler(struct sigaction *act) {
-    for (int i = 0; i < DDNATV_VIAS; i++) {
-        ddnatv_handler_f bound = __atomic_load_n(&g_via_handlers[i], __ATOMIC_ACQUIRE);
-        if (!bound) return;
-        if (act->sa_sigaction == g_vias[i]) {
-            act->sa_sigaction = bound;
-            return;
+    for (int restarts = 0; restarts < 2; restarts++) {
+        for (int i = 0; i < DDNATV_VIAS; i++) {
+            ddnatv_handler_f bound = __atomic_load_n(&g_via_handlers[restarts][i], __ATOMIC_ACQUIRE);
+            if (!bound) break;
+            if (act->sa_sigaction == g_vias[restarts][i]) {
+                act->sa_sigaction = bound;
+                return;
+            }
         }
     }
 }
@@ -396,9 +411,9 @@ static int ddnatv_action(int (*real_sig)(int, const struct sigaction *, struct s
     if (act) {
         set = *act;
         ddnatv_own_handler(&set);
-        if (set.sa_handler != SIG_DFL && set.sa_handler != SIG_IGN && !(set.sa_flags & SA_RESTART) &&
-            ddnatv_can_handle(sig) && ddnatv_memory_owner() == (pid_t)syscall(SYS_getpid))
-            set.sa_sigaction = ddnatv_via_for(set.sa_sigaction);
+        if (set.sa_handler != SIG_DFL && set.sa_handler != SIG_IGN && ddnatv_can_handle(sig) &&
+            ddnatv_memory_owner() == (pid_t)syscall(SYS_getpid))
+            set.sa_sigaction = ddnatv_via_for(set.sa_sigaction, (set.sa_flags & SA_RESTART) != 0);
     }
     int r = real_sig(sig, act ? &set : NULL, oldact);
     if (r == 0 && oldact) ddnatv_own_handler(oldact);
