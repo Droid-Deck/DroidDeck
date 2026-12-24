@@ -46,7 +46,7 @@ object CpuCores {
         return cores
     }
 
-    private val RANGE = Regex("([0-9]{1,3})(?:-([0-9]{1,3}))?")
+    private val RANGE = Regex("(\\p{Nd}{1,3})(?:-(\\p{Nd}{1,3}))?")
 
     /** How fast each core is compared with the others. Empty if the kernel does not say it for all of them. */
     fun capacities(cpuDir: File = File("/sys/devices/system/cpu"), cores: List<Int> = all): Map<Int, Int> {
