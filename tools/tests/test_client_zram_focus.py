@@ -265,6 +265,7 @@ kill() {
     for _k in "${@:2}"; do : > "/tmp/.dd-zram.ack.$_k"; done
 }
 run() { for NOW in $(seq "$1" "$2"); do dd_memory_tick; [ -n "${beside:-}" ] || wait; done; }
+begun() { for _k in $(seq 1000); do ! grep -q '^move:' "$ROOT/log" || return 0; sleep 0.01; done; }
 export NOW ROOT
 available=4000 apps=" 413150" swap=64
 '''
@@ -317,7 +318,7 @@ available=4000 apps=" 413150" swap=64
     def test_a_player_back_in_steam_ends_the_move(self):
         slow = self.MOVE + 'for _ in $(seq 500); do [ ! -e "$ROOT/ctl.store.end" ] || { echo ended >> "$ROOT/log"; exit 0; }; sleep 0.01; done\n'
         self.assertEqual([self.ASKED, 'move:180 10 /var/tmp 512', 'ended'],
-                         self.store('beside=1 swap=15; run 0 181; focus=1; run 182 190; wait\n', tool=slow))
+                         self.store('beside=1 swap=15; run 0 181; begun; focus=1; run 182 190; wait\n', tool=slow))
 
     def test_nothing_goes_to_storage_while_programs_wait_for_memory(self):
         self.assertEqual(['ask:91 10 12 control 1', 'move:221 10 /var/tmp 512', 'move:221 12 /var/tmp 512'], self.store(
@@ -350,7 +351,7 @@ available=4000 apps=" 413150" swap=64
         slow = self.MOVE + 'for _ in $(seq 500); do [ ! -e "$ROOT/ctl.store.end" ] || { echo ended >> "$ROOT/log"; exit 0; }; sleep 0.01; done\n'
         for short in ('psi=2000', 'available=400', 'file=238', 'psi=-1 available=6000 rate=32'):
             self.assertEqual([self.ASKED, 'move:180 10 /var/tmp 512', 'ended'], self.store(
-                'beside=1; run 0 181; psi=1999 file=239; run 182 185; [ ! -e /tmp/.dd-zram.store.end ] || echo early >> "$ROOT/log"; '
+                'beside=1; run 0 181; begun; psi=1999 file=239; run 182 185; [ ! -e /tmp/.dd-zram.store.end ] || echo early >> "$ROOT/log"; '
                 f'{short}; run 186 187; wait\n', tool=slow))
 
     def test_a_short_look_before_the_move_reads_nothing_back(self):
