@@ -348,7 +348,7 @@ class CommitWaitsForClientWritesTest(unittest.TestCase):
 struct pollfd { int fd; short events, revents; };
 struct dmabuf_buffer { int fd[2]; int n_planes; };
 struct dd_frame_acquire { int fd; };
-struct surface { struct dmabuf_buffer *dmabuf_buf; struct dd_frame_acquire frame_acquire; };
+struct surface { struct dmabuf_buffer *dmabuf_buf; struct dd_frame_acquire frame_acquire; int acquire_unwaited; int64_t acquire_unwaited_since_ns; };
 static struct surface *g_unwaited, *g_unwaited_omitted;
 static int64_t g_unwaited_since_ns = 1;
 static void schedule_render(void) {}
@@ -369,7 +369,7 @@ int main(void) {
     struct dmabuf_buffer db = {{10, 11}, 2};
     struct surface s = {&db, {12}};
     g_unwaited = &s;
-    if (!settle_unwaited() || g_unwaited != &s || elapsed_ms < 101) return 1;
+    if (settle_unwaited() || g_unwaited != &s || elapsed_ms < 101) return 1;
     ready[12] = ready[10] = ready[11] = 1;
     if (!settle_unwaited() || g_unwaited != NULL) return 2;
     puts("PASS");
