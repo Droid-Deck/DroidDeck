@@ -67,6 +67,7 @@
 #define CHUNK (8UL << 20)
 #define SPARSE_WINDOW (1UL << 20)
 #define SAVED_BLOCK 65536UL
+#define SAVED_RECORD (SAVED_BLOCK + 2 * sizeof(uint64_t))
 #define PM_PRESENT (1ULL << 63)
 #define PM_SWAPPED (1ULL << 62)
 #define PM_FILE (1ULL << 61)
@@ -2115,7 +2116,7 @@ static int hold_pages(struct shared_file *file, uint64_t first, const uint64_t *
     file->words = words;
   }
   for (uint64_t i = 0; i < count; i++)
-    if ((entries[i] >> 63 & 1) && (entries[i] >> 61 & 1)) file->held[(first + i) / 64] |= 1ull << (first + i) % 64;
+    if (entries[i] & (PM_PRESENT | PM_SWAPPED)) file->held[(first + i) / 64] |= 1ull << (first + i) % 64;
   return 1;
 }
 
@@ -2136,12 +2137,20 @@ static int hold_view(struct shared_file *file, pid_t pid, uint64_t start, uint64
 }
 
 static uint64_t object_size(const struct shared_file *file, int open) {
-  uint64_t size = file->size;
-  if (open) return size;
+  if (open) return file->size;
   const uint64_t pages = SAVED_BLOCK / (uint64_t)sysconf(_SC_PAGESIZE);
-  for (uint64_t i = 0; i < file->words; i++)
-    for (uint64_t at = 0; at < 64; at += pages)
-      if (file->held[i] >> at & ((1ull << pages) - 1)) size += SAVED_BLOCK + 2 * sizeof(uint64_t);
+  uint64_t blocks = 0;
+  for (uint64_t shift = 0; shift < pages; shift++) {
+    uint64_t found = 0, last = UINT64_MAX;
+    for (uint64_t i = 0; i < file->words; i++)
+      for (uint64_t left = file->held[i]; left; left &= left - 1) {
+        uint64_t block = (i * 64 + (uint64_t)__builtin_ctzll(left) + shift) / pages;
+        found += block != last;
+        last = block;
+      }
+    if (found > blocks) blocks = found;
+  }
+  uint64_t size = file->size + blocks * SAVED_RECORD;
   return size > file->end ? file->end : size;
 }
 
@@ -2164,7 +2173,8 @@ static void add_mapped_files(struct shared_files *files, pid_t pid, const char *
     unsigned long long start, end, offset, ino;
     int name = 0;
     if (sscanf(line, "%llx-%llx %7s %llx %x:%x %llu %n", &start, &end, perms, &offset, &major, &minor, &ino, &name) < 7) {
-      if (file && ((!counted && sscanf(line, "Rss: %llu", &kb) == 1) || sscanf(line, "Swap: %llu", &kb) == 1)) file->size += kb << 10;
+      if (file && !counted && sscanf(line, "Rss: %llu", &kb) == 1) file->size += (kb << 10) / (uint64_t)sysconf(_SC_PAGESIZE) * SAVED_RECORD;
+      if (file && sscanf(line, "Swap: %llu", &kb) == 1) file->size += kb << 10;
       continue;
     }
     file = NULL;
