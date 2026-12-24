@@ -276,12 +276,14 @@ int main(void) {
     broken = 0;
 
     /* Nor does a build from before it. */
-    build_stuck = build_fails = 1;
+    build_stuck = 1;
+    build_fails = 0;
     const int entered = build_entered;
     while (build_entered == entered) assert(!ready(640, 360));
     npu_sr_set_dir("/data");
-    build_stuck = build_fails = 0;
+    build_stuck = 0;
     wait_ready(640, 360);
+    /* The successful build from the revoked setup is freed, then a fresh one is built. */
     assert(builds == had + 3);
     puts("PASS");
     return 0;
