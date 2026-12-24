@@ -66,9 +66,11 @@ if (scenario === "unowned-marker-failure") {
   window.__droiddeckDlPause = handler;
   failRemove = true;
   const state = eval(require("fs").readFileSync(script, "utf8"));
-  console.log(JSON.stringify({ state, stopped: handler.stopped,
-    hasHandler: window.__droiddeckDlPause === handler, unsafe: !!window.__droiddeckDlPauseMarkerUnsafe,
-    flag: store.droiddeckDownloadsPaused ?? null }));
+  delete window.__droiddeckDlPauseMarkerUnsafe;
+  const reinstalled = eval(require("fs").readFileSync(prior, "utf8"));
+  console.log(JSON.stringify({ state, reinstalled, stopped: handler.stopped,
+    hasHandler: window.__droiddeckDlPause === handler, calls,
+    unsafe: !!window.__droiddeckDlPauseMarkerUnsafe, flag: store.droiddeckDownloadsPaused ?? null }));
   return;
 }
 if (scenario === "owned-state") {
@@ -315,12 +317,17 @@ class ScriptTest(unittest.TestCase):
         self.assertEqual(r["calls"], [])
         self.assertEqual(r["flag"], "1", "Auto must preserve the live owner's marker until the compositor decision")
 
-    def test_failed_stale_marker_cleanup_releases_stopped_handler(self):
-        r = self.node(DOWNLOAD_HARNESS, LIVE["DOWNLOAD_PAUSE_UNDO_JS"],
-                      "unowned-marker-failure", "1")
+    def test_failed_stale_marker_cleanup_preserves_pause_and_enabled_handler(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            enabled = Path(tmp, "enabled.js")
+            enabled.write_text(LIVE["DOWNLOAD_PAUSE_JS"])
+            r = self.node(DOWNLOAD_HARNESS, LIVE["DOWNLOAD_PAUSE_UNDO_JS"],
+                          "unowned-marker-failure", "1", str(enabled))
         self.assertEqual(r["state"], "unavailable")
+        self.assertEqual(r["reinstalled"], "present")
         self.assertFalse(r["stopped"])
         self.assertTrue(r["hasHandler"])
+        self.assertEqual(r["calls"], [])
         self.assertTrue(r["unsafe"])
         self.assertEqual(r["flag"], "1")
 
