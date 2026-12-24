@@ -243,7 +243,7 @@ class Governor:
     def watch(self, now, latest):
         self.parker.park(self.pid)
         if len(latest) >= 8 and median(latest) > SLOWER * self.held:
-            self.release(now, "frames fell behind")
+            self.release(now, "frames fell behind", slow=True)
             return
         self.window = [entry for entry in self.window if entry[0] >= now - WINDOW]
         intervals = [value for _, value in self.window]
@@ -253,9 +253,9 @@ class Governor:
             self.release(now, "frames stalled")
             return
         if late_share(intervals, self.held) > RELEASE_LATE_SHARE or median(intervals) > SLOWER * self.held:
-            self.release(now, "frames fell behind")
+            self.release(now, "frames fell behind", slow=True)
 
-    def release(self, now, why, backoff=True):
+    def release(self, now, why, backoff=True, slow=False):
         pid = self.parker.pid
         self.parker.release()
         quick = now - self.parked < QUICK
@@ -263,7 +263,7 @@ class Governor:
             self.quick[pid] = 0
         if backoff:
             _, last = self.blocked.get(pid, (0, BACKOFF / 2))
-            if quick:
+            if slow and quick:
                 # The slower cores cannot hold this game: each further try costs it frames.
                 failures = self.quick[pid] = self.quick.get(pid, 0) + 1
                 wait = QUICK_BACKOFF[min(failures, len(QUICK_BACKOFF)) - 1]

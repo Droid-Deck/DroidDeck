@@ -209,6 +209,17 @@ class GovernorTest(unittest.TestCase):
         self.run_for(125, VBLANK)
         self.assertEqual(self.governor.parker.pid, self.PID)
 
+    def test_a_game_that_stops_presenting_has_not_failed(self):
+        for wait in (30, 60, 120, 240):
+            self.run_for(wait + 4, VBLANK)
+            self.assertEqual(self.governor.parker.pid, self.PID)
+            for _ in range(4):
+                self.now += 0.5
+                self.governor.tick()
+            self.assertIsNone(self.governor.parker.pid)
+        self.run_for(490, VBLANK)
+        self.assertEqual(self.governor.parker.pid, self.PID)
+
     def test_a_new_game_with_the_same_pid_starts_afresh(self):
         self.run_for(4, VBLANK)
         self.fail()
