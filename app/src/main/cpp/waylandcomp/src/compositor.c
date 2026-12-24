@@ -469,6 +469,7 @@ static struct {
 
 static void schedule_render(void);
 static void on_commit_idle(void *data);
+static int on_fallback_timer(void *data);
 
 static int64_t now_ns(void) {
     struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
