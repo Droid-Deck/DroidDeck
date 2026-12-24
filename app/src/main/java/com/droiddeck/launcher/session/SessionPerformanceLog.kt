@@ -88,14 +88,14 @@ object SessionPerformanceLog {
                 file.name.endsWith(".pending") || file.name.endsWith(".opted-out"))
         }?.toSet().orEmpty()
         val currentOutput = output
-        val fileKey = currentOutput?.takeIf { it.exists() }?.let(::fileKey)
+        val outputFileKey = currentOutput?.takeIf { it.exists() }?.let(::fileKey)
         val sessionFolders = SessionPaths.sessionFolders(context).toSet()
         val retainedBenchmarkFiles = sessionFolders.mapNotNull { folder ->
             File(folder, FILE).takeIf { it.isFile }?.let { file ->
                 CapturedFile(file, fileKey(file), file.length(), file.lastModified())
             }
         }
-        ClearToken(generation, currentOutput, files, fileKey, capturedAt, sessionFolders, retainedBenchmarkFiles)
+        ClearToken(generation, currentOutput, files, outputFileKey, capturedAt, sessionFolders, retainedBenchmarkFiles)
     }
 
     private fun fileKey(file: File): Any? = runCatching {
