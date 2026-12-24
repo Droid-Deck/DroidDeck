@@ -354,7 +354,7 @@ class CommitWaitsForClientWritesTest(unittest.TestCase):
         self.assertIn('if (g_unwaited != s || g_unwaited_since_ns <= 0)', commit)
         self.assertIn('else g_pace.undrawn += feedback_discard_all(&s->feedback);', source)
         self.assertIn('if (omitted) schedule_render();', settle)
-        self.assertIn('settle_unwaited();\\n            rendered = (fifo_result', scene)
+        self.assertIn('settle_unwaited();\n            rendered = (fifo_result', scene)
 
         compiler = shutil.which(os.environ.get('CC', 'cc'))
         if not compiler:
