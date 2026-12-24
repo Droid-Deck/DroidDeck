@@ -1,0 +1,28 @@
+diff --git a/src/Backends/WaylandBackend.cpp b/src/Backends/WaylandBackend.cpp
+--- a/src/Backends/WaylandBackend.cpp
++++ b/src/Backends/WaylandBackend.cpp
+@@ -1235,7 +1235,9 @@
+             bNeedsFullComposite |= cv_composite_force;
+             // A forwarded buffer would stay out of its client's hands until scanout ends, which caps a
+             // three-image client at two thirds of the refresh rate. Our own output images are reused at latch.
+-            bNeedsFullComposite |= m_pBackend->HostReleasesBeforeScanout();
++            const wlserver_vk_swapchain_feedback *pSwapchain = steamcompmgr_get_base_layer_swapchain_feedback();
++            bNeedsFullComposite |= m_pBackend->HostReleasesBeforeScanout() &&
++                !( pFrameInfo->layers.count() == 1 && pSwapchain && gamescope::SwapchainOutlastsScanout( pSwapchain->image_count ) );
+             bNeedsFullComposite |= cv_wayland_overlay_planes >= 0 && pFrameInfo->layers.count() > 1 + cv_wayland_overlay_planes;
+             bNeedsFullComposite |= pFrameInfo->useFSRLayer0;
+             bNeedsFullComposite |= pFrameInfo->useNISLayer0;
+diff --git a/src/output_image_pick.hpp b/src/output_image_pick.hpp
+--- a/src/output_image_pick.hpp
++++ b/src/output_image_pick.hpp
+@@ -47,4 +47,10 @@
+     pollfd p = { .fd = fd, .events = POLLOUT, .revents = 0 };
+     poll( &p, 1, timeoutMs );
+ }
++
++// One image on the display, one leaving it, one waiting for the next refresh, one being drawn.
++inline bool SwapchainOutlastsScanout( uint32_t images )
++{
++    return images >= 4;
++}
+ }

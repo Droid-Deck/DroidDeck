@@ -230,6 +230,9 @@ int main()
     int fds[2];
     assert(pipe(fds) == 0);
     assert(!gamescope::DmabufScanoutPending(fds[1]));
+    assert(!gamescope::SwapchainOutlastsScanout(0));
+    assert(!gamescope::SwapchainOutlastsScanout(3));
+    assert(gamescope::SwapchainOutlastsScanout(4));
     assert(!gamescope::DmabufScanoutPending(-1));
     fcntl(fds[1], F_SETFL, O_NONBLOCK);
     char block[4096] = {};
