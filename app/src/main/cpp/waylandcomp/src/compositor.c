@@ -1667,19 +1667,19 @@ static int state_unfinished_fd(const struct surface *s, const struct surface_sta
 static void settle_unwaited(void) {
     struct surface *s = g_unwaited;
     if (!s) return;
-    g_unwaited = NULL;
     struct dmabuf_buffer *db = s->dmabuf_buf;
-    const int64_t deadline = now_ns() + 100000000LL;
     for (int i = -1; db && i < db->n_planes; i++) {
         const int fd = i < 0 ? dd_frame_acquire_fd(&s->frame_acquire) : db->fd[i];
         if (fd < 0) continue;
         struct pollfd p = {.fd = fd, .events = POLLIN};
         for (;;) {
-            const int64_t left = deadline - now_ns();
-            const int r = poll(&p, 1, left > 0 ? (int)((left + 999999) / 1000000) : 0);
-            if (r >= 0 || errno != EINTR || left <= 0) break;
+            const int r = poll(&p, 1, -1);
+            if (r > 0 && (p.revents & POLLIN)) break;
+            if (r < 0 && errno == EINTR) continue;
+            if (r > 0 && (p.revents & (POLLERR | POLLHUP | POLLNVAL))) break;
         }
     }
+    g_unwaited = NULL;
 }
 
 static void surface_state_discard(struct surface_state *st) {
