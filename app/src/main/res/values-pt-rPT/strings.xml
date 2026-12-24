@@ -639,7 +639,7 @@
     <string name="perf_client_ui">Interface do cliente</string>
     <string name="perf_steam_ui">Interface do Steam</string>
     <string name="perf_steam_ui_lite">Interface do Steam mais leve</string>
-    <string name="perf_steam_ui_lite_hint">Desativa o desfoque e as animações decorativas longas do Steam para reduzir a carga do Big Picture.. No modo Automático, esta definição só é ativada depois de confirmada a composição por software; permanece desativada quando a GPU compõe a interface. Aplica-se ao iniciar o Steam.</string>
+    <string name="perf_steam_ui_lite_hint">Desativa o desfoque e as animações decorativas longas do Steam para reduzir a carga do Big Picture. No modo Automático, esta definição só é ativada depois de confirmada a composição por software; permanece desativada quando a GPU compõe a interface. Aplica-se ao iniciar o Steam.</string>
     <string name="perf_steam_download_pause">Pausar transferências enquanto usa os comandos</string>
     <string name="perf_steam_download_pause_hint">As transferências do Steam fazem pausa quando prime um botão e continuam 30 segundos após a última pressão de um botão, para o Big Picture responder com fluidez. Não com a página Transferências aberta. Automático fá-lo quando o Steam desenha sem a GPU. Aplica-se ao iniciar o Steam.</string>
     <string name="perf_glthread">GL multithread</string>
