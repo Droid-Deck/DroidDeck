@@ -139,7 +139,8 @@ class LauncherTest(unittest.TestCase):
                 self.assertEqual((BIN / name).read_text(encoding='utf-8').splitlines()[0], SHEBANG)
 
     def test_the_helpers_that_stay_use_it(self):
-        for name in ('droiddeck-agent', 'droiddeck-login1', 'droiddeck-pace-cores', 'droiddeck-steam-compat', 'droiddeck-text-input'):
+        for name in ('droiddeck-agent', 'droiddeck-login1', 'droiddeck-pace-cores', 'droiddeck-steam-compat', 'droiddeck-text-input',
+                     'droiddeck-documents'):
             with self.subTest(name):
                 self.assertEqual((BIN / name).read_text(encoding='utf-8').splitlines()[0], SHEBANG)
 

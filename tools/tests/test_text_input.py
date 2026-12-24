@@ -1,6 +1,7 @@
 """Exercise the text bridge through a real X11 client and Xutf8LookupString."""
 import ctypes
 import ctypes.util
+import json
 import locale
 import os
 import runpy
@@ -381,8 +382,8 @@ class TextInputTest(unittest.TestCase):
         except OSError as error:
             self.fail("libX11 is missing, so no X11 client can check the bridge: %s" % error)
 
-    def start_display(self):
-        for number in range(90, 140):
+    def start_display(self, numbers=range(90, 140)):
+        for number in numbers:
             path = Path("/tmp/.X11-unix/X%d" % number)
             if path.exists():
                 continue
@@ -390,6 +391,7 @@ class TextInputTest(unittest.TestCase):
                 [XVFB, ":%d" % number, "-screen", "0", "320x240x24", "-nolisten", "tcp"],
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             self.addCleanup(self.stop_display, process)
+            self.server = process
             deadline = time.monotonic() + 10
             while time.monotonic() < deadline:
                 if path.exists():
@@ -431,11 +433,14 @@ class TextInputTest(unittest.TestCase):
             env["STEAM_GAME_DISPLAY_0"] = game_display
         stream = open(self.log, "wb")
         self.addCleanup(stream.close)
-        process = subprocess.Popen([sys.executable, str(HELPER), str(socket_path)], env=env,
-                                   stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT)
+        process = self.launch(socket_path, env, stream)
         self.addCleanup(self.stop_helper, process)
         self.wait_for_socket(process, socket_path)
         return process
+
+    def launch(self, socket_path, env, stream):
+        return subprocess.Popen([sys.executable, str(HELPER), str(socket_path)], env=env,
+                                stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT)
 
     @staticmethod
     def stop_helper(process):
@@ -938,6 +943,33 @@ class TextInputTest(unittest.TestCase):
         self.assertTrue(consumer.wait_for(2), "text after a SIGKILL restart was never typed")
         self.assertEqual("重启", consumer.text())
 
+    def test_an_x_server_that_dies_fails_the_text_and_a_new_one_is_used(self):
+        display = self.start_display()
+        server = self.server
+        socket_path = self.dir / "text-input.sock"
+        process = self.start_helper(socket_path, display)
+        self.assertEqual(ACK_OK, self.commit(socket_path, "ab"))
+        server.kill()
+        server.wait(timeout=10)
+        for _ in range(2):
+            self.assertEqual(ACK_FAILED, self.commit(socket_path, "ab"), self.output())
+        self.assertIsNone(process.poll(), self.output())
+        Path("/tmp/.X11-unix/X" + display[1:]).unlink(missing_ok=True)
+        self.assertEqual(display, self.start_display([int(display[1:])]))
+        consumer = self.consume(display)
+        self.assertEqual(ACK_OK, self.commit(socket_path, "back"))
+        self.assertTrue(consumer.wait_for(4), "nothing was typed on the new X server")
+        self.assertEqual("back", consumer.text())
+
+    def test_an_x_error_does_not_end_the_process(self):
+        script = ("import runpy, sys\nbridge = runpy.run_path(sys.argv[1])['XBridge']()\nhandle = bridge.display(sys.argv[2])\n"
+                  "bridge.lib.XMapWindow.argtypes = bridge.lib.XGetModifierMapping.argtypes + [bridge.lib.XInternAtom.restype]\n"
+                  "bridge.lib.XMapWindow(handle, 1)\nbridge.lib.XSync(handle, 0)\nprint(bridge.alive(handle))\n")
+        done = subprocess.run([sys.executable, "-c", script, str(HELPER), self.start_display()], timeout=20, text=True,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.assertEqual((0, "True\n"), (done.returncode, done.stdout), done.stderr)
+        self.assertIn("X error 3 (request 8.0)", done.stderr)
+
     def test_a_second_helper_leaves_the_live_listener_alone(self):
         display = self.start_display()
         consumer = self.consume(display)
@@ -1014,6 +1046,64 @@ class TextInputTest(unittest.TestCase):
         except (OSError, IndexError):
             return False
         return state != "Z"
+
+
+class HostedByTheAgentTest(TextInputTest):
+
+    def request(self, name, **request):
+        requests = self.dir / "agent/req"
+        requests.mkdir(parents=True, exist_ok=True)
+        (requests / "new.tmp").write_text(json.dumps(request))
+        (requests / "new.tmp").replace(requests / (name + ".json"))
+
+    def launch(self, socket_path, env, stream):
+        self.request("droiddeck-text-input", kind="host", program="droiddeck-text-input", argv=[str(socket_path)])
+        return subprocess.Popen([sys.executable, str(HELPER.with_name("droiddeck-agent")), "--no-focus"],
+                                env=dict(env, DD_LAUNCH_DIR=str(self.dir)), stdin=subprocess.DEVNULL, stdout=stream,
+                                stderr=subprocess.STDOUT)
+
+    def test_a_hung_x_server_does_not_hold_up_the_agent(self):
+        display = self.start_display()
+        socket_path = self.dir / "text-input.sock"
+        self.start_helper(socket_path, display)
+        self.assertEqual(ACK_OK, self.commit(socket_path, "a"))
+        os.kill(self.server.pid, signal.SIGSTOP)
+        try:
+            client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            self.addCleanup(client.close)
+            client.connect(str(socket_path))
+            client.sendall(struct.pack(">I", 1) + b"a")
+            client.settimeout(0.5)
+            with self.assertRaises(socket.timeout):
+                client.recv(1)
+            answer = self.dir / "agent/resp/ping.json"
+            started = time.monotonic()
+            self.request("ping", kind="ping")
+            while not answer.exists():
+                self.assertLess(time.monotonic() - started, 2, "the agent waits for the X server")
+                time.sleep(0.01)
+        finally:
+            os.kill(self.server.pid, signal.SIGCONT)
+        client.settimeout(10)
+        self.assertEqual(ACK_OK, client.recv(1))
+
+    def test_stopping_the_agent_gives_the_keys_back(self):
+        display = self.start_display()
+        socket_path = self.dir / "text-input.sock"
+
+        def keymap():
+            script = "import runpy, sys\nb = runpy.run_path(sys.argv[1])['XBridge']()\nprint(b.keymap(b.display(sys.argv[2])))\n"
+            return subprocess.run([sys.executable, "-c", script, str(HELPER), display], stdout=subprocess.PIPE, check=True).stdout
+        keep = self.consume(display)
+        before = keymap()
+        process = self.start_helper(socket_path, display)
+        self.assertEqual(ACK_OK, self.commit(socket_path, "ab"))
+        self.assertTrue(keep.wait_for(2))
+        self.assertNotEqual(before, keymap())
+        process.terminate()
+        self.assertEqual(128 + signal.SIGTERM, process.wait(timeout=10))
+        self.assertEqual(before, keymap())
+        self.assertFalse(socket_path.exists())
 
 
 if __name__ == "__main__":
