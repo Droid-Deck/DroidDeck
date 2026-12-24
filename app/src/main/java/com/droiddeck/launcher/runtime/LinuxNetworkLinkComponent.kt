@@ -267,7 +267,7 @@ class LinuxNetworkLinkComponent(
         }
     }
 
-    private fun writeResolver(properties: LinkProperties?) {
+    internal fun writeResolver(properties: LinkProperties?) {
         try {
             val etc = File(rootDir, "etc")
             // glibc's host lookup uses the Android-backed UNIX socket. Raw DNS clients must not

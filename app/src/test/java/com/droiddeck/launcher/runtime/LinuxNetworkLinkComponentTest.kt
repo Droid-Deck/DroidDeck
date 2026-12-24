@@ -184,7 +184,7 @@ class LinuxNetworkLinkComponentTest {
             parentFile!!.mkdirs()
             writeText("nameserver 8.8.8.8\nnameserver 1.1.1.1\n")
         }
-        ReflectionHelpers.callInstanceMethod<Unit>(component, "writeResolver")
+        component.writeResolver(properties("192.168.1.10/24"))
         assertEquals(LinuxNetworkLinkComponent.GUEST_RESOLVER, rootResolver.readText())
         assertEquals(LinuxNetworkLinkComponent.GUEST_RESOLVER, flatpakResolver.readText())
     }
@@ -197,9 +197,10 @@ class LinuxNetworkLinkComponentTest {
             writeText("nameserver 8.8.8.8\n")
         }
         assertTrue(java.io.File(flatpakResolver.path + ".staged").mkdir())
-        ReflectionHelpers.callInstanceMethod<Unit>(component, "writeResolver")
+        component.writeResolver(properties("192.168.1.10/24"))
         assertEquals(LinuxNetworkLinkComponent.GUEST_RESOLVER, temporary.root.resolve("etc/resolv.conf").readText())
         assertTrue(temporary.root.resolve("etc/hosts").readText().contains(telemetryLine))
+        assertTrue(temporary.root.resolve("etc/hosts").readText().contains("192.168.1.10 DroidDeck $note"))
     }
 
     @Test fun anUnchangedFileIsNotRewritten() {
