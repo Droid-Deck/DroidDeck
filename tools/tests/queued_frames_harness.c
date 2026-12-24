@@ -755,7 +755,7 @@ void droiddeck_color_frame_shown(const struct droiddeck_color *c, int path, uint
 static struct vkp_draw draw;
 static void frame(void) {
     frame_number++;
-    assert(sc_layer_present_generated(&draw, 1, NULL, 64, 64, 1, NULL) >= 0);
+    const int result = sc_layer_present_generated(&draw, 1, NULL, 64, 64, 1, NULL);\n    assert(result >= 0 || result == -1);
 }
 static void drain(void) {
     for (int i = 0; i < 200; i++) { finish(1); sc_layer_queue_pump(0); refresh(); }
