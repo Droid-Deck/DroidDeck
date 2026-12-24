@@ -545,6 +545,8 @@ class ComponentUpdatesTest {
         SessionPrefs.setComponentMode(on.context, "vkd3d", ComponentUpdates.MANUAL)
         SessionPrefs.startAutoTakeOver(on.context, "vkd3d")
         SessionPrefs.endTakeOver(on.context, "vkd3d", first)
+        assertFalse(SessionPrefs.abandonTakeOver(on.context, "vkd3d", first))
+        assertEquals(ComponentUpdates.AUTO, SessionPrefs.componentMode(on.context, "vkd3d"))
         assertTrue(SessionPrefs.takeOverPending(on.context, "vkd3d"))
         assertTrue(ComponentUpdater.retry(on.context, "vkd3d"))
         assertFalse(SessionPrefs.takeOverPending(on.context, "vkd3d"))

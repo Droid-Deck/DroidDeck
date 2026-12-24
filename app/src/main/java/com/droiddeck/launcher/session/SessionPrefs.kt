@@ -995,6 +995,12 @@ object SessionPrefs {
         if (takeOverRequest(context, comp) == request) prefs(context).edit().remove("componentTakeOver.$comp").commit()
     }
 
+    @Synchronized fun abandonTakeOver(context: Context, comp: String, request: String): Boolean {
+        if (takeOverRequest(context, comp) != request) return false
+        setComponentMode(context, comp, ComponentUpdates.MANUAL)
+        return true
+    }
+
     fun autoTakenOver(context: Context, comp: String): Boolean =
         componentMode(context, comp) == ComponentUpdates.AUTO && !takeOverPending(context, comp)
 

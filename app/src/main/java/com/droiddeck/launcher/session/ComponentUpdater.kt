@@ -548,11 +548,9 @@ object ComponentUpdater {
     }
 
     fun retry(context: Context, comp: String): Boolean = synchronized(lock) {
+        val request = SessionPrefs.takeOverRequest(context, comp)
         finishTakeOver(context, load(context), comp).also {
-            if (!it && comp != "fex") {
-                SessionPrefs.setComponentMode(context, comp, ComponentUpdates.MANUAL)
-                returnPicks(context, comp)
-            }
+            if (!it && comp != "fex" && request != null && SessionPrefs.abandonTakeOver(context, comp, request)) returnPicks(context, comp)
         }
     }
 
