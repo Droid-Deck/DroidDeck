@@ -1,4 +1,5 @@
 from contextlib import contextmanager
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -48,9 +49,11 @@ class SleepHandshakeTest(unittest.TestCase):
             agent = bin_dir / "droiddeck-agent"
             agent.write_text("#!/bin/sh\necho \"$@\" >> \"%s\"\nexit %d\n" % (self.dir / "agent-calls", self.AGENT_EXIT))
             agent.chmod(0o755)
-        self.process = subprocess.Popen(["/usr/bin/python3", str(script), *self.ARGS], env=env,
-                                        stdout=subprocess.DEVNULL)
+        self.process = self.launch(script, env)
         self.wait_for(lambda: (self.dir / "steam-sleep-ready").exists())
+
+    def launch(self, script, env):
+        return subprocess.Popen(["/usr/bin/python3", str(script), *self.ARGS], env=env, stdout=subprocess.DEVNULL)
 
     def tearDown(self):
         os.kill(self.process.pid, signal.SIGCONT)
@@ -235,6 +238,7 @@ class SleepHandshakeTest(unittest.TestCase):
 class FakeAgentCase(unittest.TestCase):
     ARGS = []
     setUp = SleepHandshakeTest.setUp
+    launch = SleepHandshakeTest.launch
     tearDown = SleepHandshakeTest.tearDown
     wait_for = SleepHandshakeTest.wait_for
     call = SleepHandshakeTest.call
@@ -468,6 +472,26 @@ class WithNetworkManagerTest(SleepHandshakeTest):
             Gio.DBusCallFlags.NONE, 2000, None).unpack()[0])
         self.assertEqual(self.owner("org.freedesktop.NetworkManager"), self.process.pid)
         self.assertEqual(self.owner(NAME), self.process.pid)
+
+
+@unittest.skipUnless(Gio, "requires PyGObject")
+class DeferredAsyncioTest(unittest.TestCase):
+
+    def run_with_login1(self, code):
+        load = ("import runpy, sys\nlogin1 = runpy.run_path(%r)\nGLib = login1['GLib']\n" % str(SCRIPT))
+        done = subprocess.run(["/usr/bin/python3", "-c", load + code], stdout=subprocess.PIPE, text=True, timeout=20)
+        self.assertEqual(done.returncode, 0)
+        return done.stdout.split()
+
+    def test_the_loop_runs_without_asyncio_or_openssl(self):
+        self.assertEqual(self.run_with_login1(
+            "loop = GLib.MainLoop()\nGLib.idle_add(loop.quit)\ngetattr(super(GLib.MainLoop, loop), 'run', loop.run)()\n"
+            "print('asyncio.events' in sys.modules, 'ssl' in sys.modules)\n"), ["False", "False"])
+
+    def test_a_program_that_wants_asyncio_gets_the_real_one(self):
+        self.assertEqual(self.run_with_login1(
+            "import asyncio\nasync def answer():\n    await asyncio.sleep(0)\n    return 42\n"
+            "print(asyncio.run(answer()), 'asyncio.events' in sys.modules)\n"), ["42", "True"])
 
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")

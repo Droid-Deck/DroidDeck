@@ -16,7 +16,6 @@ import subprocess
 import sys
 import threading
 import time
-import urllib.request
 import urllib.parse
 from pathlib import Path
 
@@ -727,16 +726,37 @@ def cdp_port(agent_dir):
     return int(port)
 
 
-def cdp_targets(agent_dir, timeout=5):
-    url = "http://127.0.0.1:%d/json" % cdp_port(agent_dir)
-    try:
-        with urllib.request.urlopen(url, timeout=timeout) as r:
-            data = r.read(RESPONSE_CAP + 1)
+def http_get(port, path, timeout):
+    """The body of a DevTools answer. urllib would keep 4 MB (http, email, ssl) loaded for it."""
+    with socket.create_connection(("127.0.0.1", port), timeout=timeout) as s:
+        s.sendall(("GET %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nConnection: close\r\n\r\n" % (path, port)).encode())
+        data, length = b"", None
+        while length is None or len(data) < length:
+            chunk = s.recv(65536)
+            if not chunk:
+                break
+            data += chunk
+            if length is None and b"\r\n\r\n" in data:
+                head, data = data.split(b"\r\n\r\n", 1)
+                status, *headers = head.split(b"\r\n")
+                if status.split(b" ")[1:2] != [b"200"]:
+                    raise OSError("DevTools answered " + status.decode(errors="replace"))
+                sizes = [value for name, _, value in (line.partition(b":") for line in headers)
+                         if name.strip().lower() == b"content-length"]
+                length = int(sizes[0]) if sizes else math.inf
             if len(data) > RESPONSE_CAP:
                 raise AgentError("RESPONSE_TOO_LARGE", "The DevTools response exceeds 1 MiB")
-            return json.loads(data.decode())
+    if length is None or len(data) < length < math.inf:
+        raise OSError("DevTools closed the connection")
+    return data
+
+
+def cdp_targets(agent_dir, timeout=5):
+    port = cdp_port(agent_dir)
+    try:
+        return json.loads(http_get(port, "/json", timeout).decode())
     except OSError as e:
-        raise AgentError("DEVTOOLS_UNREACHABLE", "Could not reach the client's DevTools at %s: %s" % (url, e))
+        raise AgentError("DEVTOOLS_UNREACHABLE", "Could not reach the client's DevTools at http://127.0.0.1:%d/json: %s" % (port, e))
 
 
 INSPECTOR_URL = re.compile(r"ws://127\.0\.0\.1:([0-9]{4,5})/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")

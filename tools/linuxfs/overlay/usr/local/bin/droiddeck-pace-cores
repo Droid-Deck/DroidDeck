@@ -6,7 +6,6 @@ import signal
 import struct
 import sys
 import time
-import traceback
 from pathlib import Path
 
 MAGIC = 0x46484444
@@ -28,6 +27,12 @@ QUICK_BACKOFF = (120.0, 600.0, float("inf"))
 
 def log(message):
     print("droiddeck-pace-cores: " + message, flush=True)
+
+
+def print_exception():
+    # traceback takes 3 MB for as long as the process lives.
+    import traceback
+    traceback.print_exc()
 
 
 def parse_cores(text):
@@ -309,7 +314,7 @@ def close(governor):
     try:
         governor.close()
     except Exception:
-        traceback.print_exc()
+        print_exception()
 
 
 def run(governors, clock=time.monotonic, sleep=time.sleep):
@@ -332,7 +337,7 @@ def run(governors, clock=time.monotonic, sleep=time.sleep):
                 governor.tick()
                 entry[0] = clock() + poll
             except Exception:
-                traceback.print_exc()
+                print_exception()
                 close(governor)
                 active.remove(entry)
         if active:
@@ -350,7 +355,7 @@ def main(argv):
         try:
             governor = make(argument)
         except Exception:
-            traceback.print_exc()
+            print_exception()
             status = 1
             continue
         if governor:
