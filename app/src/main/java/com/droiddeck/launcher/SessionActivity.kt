@@ -1661,8 +1661,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 }
                 LaunchedEffect(drawerOpen, menuOwnsController, pcKeyboardOpen, achievementsOpen, gestureSettingsOpen, inputSettingsOpen, pipUi, SessionState.suspended, resumed, appTextFocus) {
                     updateOnScreenControls()
-                    refreshAirTriggers()
-                    padBridge?.setInputEnabled(resumed && !menuOwnsController && !pcKeyboardOpen && !achievementsOpen && !gestureSettingsOpen && !inputSettingsOpen && !pipUi && !appTextFocus && !SessionState.suspended)
+                    refreshControllerInput()
                     if (!drawerOpen && backTapOpenedDrawer) {
                         backTaps.cancel()
                         backQamInput.cancelTap()
@@ -6096,6 +6095,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         secondScreenPresentation?.refreshControls()
     }
 
+    private fun refreshControllerInput() {
+        refreshAirTriggers()
+        padBridge?.setInputEnabled(resumed && !menuOwnsController && !pcKeyboardOpen && !achievementsOpen && !gestureSettingsOpen && !inputSettingsOpen && !pipUi && !appTextFocus && !SessionState.suspended)
+    }
+
     private fun refreshAirTriggers() {
         val input = airTriggerInput ?: return
         val layout = primaryInputLayout
@@ -7921,6 +7925,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         controllerSettings = ControllerPrefs.read(this)
         applyOnScreenOpacity()
         resumed = true
+        // Compose does not recompose for a pause and resume that both land while it is stopped, so its effect may not run.
+        refreshControllerInput()
         boostGpuClock(panelOverGame)
         updateKeyboardRoute()
         retryFieldKeyboard(hasWindowFocus())
