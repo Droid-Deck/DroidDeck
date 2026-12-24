@@ -81,7 +81,8 @@ object SessionLogShare {
         val directory = benchmarkExportDir(context).apply { mkdirs() }
         SessionPerformanceLog.recoverInterrupted(context)
         fun validCandidate(csv: File): File? {
-            if (!csv.isFile || !SessionPerformanceLog.isEligibleForSharing(csv)) return null
+            if (!csv.isFile || !SessionPerformanceLog.isEligibleForSharing(csv) ||
+                !SessionPerformanceLog.hasRecorderProvenance(csv)) return null
             return try {
                 when (SessionPerformanceLog.validateForSharing(csv)) {
                     true -> csv
