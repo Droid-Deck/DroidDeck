@@ -615,6 +615,12 @@ DOWNLOAD_PAUSE_UNDO_JS = r"""
   let flag = null, markerReadFailed = false;
   try { flag = localStorage.getItem("droiddeckDownloadsPaused"); } catch (e) { markerReadFailed = true; }
   const handler = window.__droiddeckDlPause || window.__droiddeckDlPauseRecovery;
+  if (deferOwned && handler?.ours) {
+    // Keep observing controller input and the live pause while Auto is undecided, even if storage is unreadable.
+    handler.stopped = false;
+    handler.last = Date.now();
+    return "owned";
+  }
   if (markerReadFailed && handler?.ours) {
     // Decided cleanup must not abandon a live owner just because its marker cannot be read.
     handler.stopped = false;
@@ -624,12 +630,6 @@ DOWNLOAD_PAUSE_UNDO_JS = r"""
     if (window.__droiddeckDlPause === handler) delete window.__droiddeckDlPause;
     if (window.__droiddeckDlPauseRecovery === handler) delete window.__droiddeckDlPauseRecovery;
     return state || "unavailable";
-  }
-  if (deferOwned && handler?.ours) {
-    // Keep observing controller input and the live pause while Auto is undecided, even if storage is unreadable.
-    handler.stopped = false;
-    handler.last = Date.now();
-    return "owned";
   }
   if (deferOwned && flag) return "deferred";
   if (handler?.ours && flag) {
