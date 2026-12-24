@@ -123,6 +123,11 @@ object SessionSnapshots {
 
     private const val ASIDE = "meta.json.aside"
     private const val REPLACED = ".old"
+    private const val FRESH = ".new"
+
+    private fun slotId(name: String) = name.removeSuffix(REPLACED).removeSuffix(FRESH)
+
+    private fun isSlot(name: String) = name != STAGE && name == slotId(name)
 
     /** Makes the mark file; replaced where a test needs the write to fail. */
     internal var createMark: (File) -> Boolean = { it.createNewFile() }
@@ -140,7 +145,7 @@ object SessionSnapshots {
     }
 
     private fun usedUp(dir: File, savedAt: Long): Boolean {
-        val mark = File(dir.parentFile, "${dir.name}$USED")
+        val mark = File(dir.parentFile, "${slotId(dir.name)}$USED")
         return mark.exists() && mark.readText().toLongOrNull().let { it == null || it == savedAt }
     }
 
@@ -165,12 +170,12 @@ object SessionSnapshots {
 
     /** The frozen sessions that can be thawed, newest first. */
     fun all(context: Context): List<Saved> =
-        (hostDir(context).listFiles() ?: emptyArray()).filter { it.isDirectory && it.name != STAGE && !it.name.endsWith(".new") && !it.name.endsWith(REPLACED) }
+        (hostDir(context).listFiles() ?: emptyArray()).filter { it.isDirectory && isSlot(it.name) }
             .mapNotNull { read(it) }.sortedByDescending { it.savedAt }
 
     /** The frozen session in slot [id], or the newest one. A slot a save is replacing is not there to thaw. */
     fun saved(context: Context, id: String? = null): Saved? =
-        if (id == null) all(context).firstOrNull { it.id != saving } else if (id == saving) null else read(File(hostDir(context), id))
+        if (id == null) all(context).firstOrNull { it.id != saving } else if (id == saving || !isSlot(id)) null else read(File(hostDir(context), id))
 
     /**
      * [saved], and the slot held in the same step: a Discard that runs between choosing a slot and holding it
@@ -198,9 +203,9 @@ object SessionSnapshots {
             if (runCatching { stage.canonicalFile == File(base, "$id/$STAGE").canonicalFile }.getOrDefault(false)) stage.delete()
             val gone = File(base, id).deleteRecursively()
             File(base, "$id.new").deleteRecursively()
-            File(base, "$id$REPLACED").deleteRecursively()
+            val backupGone = File(base, "$id$REPLACED").deleteRecursively()
             // the marker is what keeps a half-deleted slot from being offered again
-            if (!gone) {
+            if (!gone || !backupGone) {
                 Log.w(TAG, "frozen session $id could not be deleted completely and stays hidden")
                 return false
             }
@@ -228,10 +233,12 @@ object SessionSnapshots {
 
     /** Deletes what this build of the app cannot thaw: slots of other builds and saves that never finished. */
     fun sweep(context: Context) = synchronized(lock) {
-        hostDir(context).listFiles().orEmpty().filter { it.isDirectory && it.name.endsWith(REPLACED) }.forEach {
-            val slot = File(it.parentFile, it.name.removeSuffix(REPLACED))
-            if (!slot.exists()) rename(it, slot)
-        }
+        hostDir(context).listFiles().orEmpty().filter { it.isDirectory && !isSlot(it.name) && it.name != STAGE }.map { slotId(it.name) }.distinct()
+            .filter { it != saving }.forEach { id ->
+                val slot = File(hostDir(context), id)
+                val finished = File(slot.path + FRESH).takeIf { read(it) != null }
+                if (!slot.exists() && (finished == null || !rename(finished, slot))) File(slot.path + REPLACED).takeIf { it.isDirectory }?.let { rename(it, slot) }
+            }
         val kept = all(context).map { it.id }.toSet()
         val busy = saving
         val aside = stageAside?.name
@@ -508,6 +515,9 @@ object SessionSnapshots {
             val stage = File(base, STAGE)
             val from = stageAside ?: staged
             val linked = isLink(stage) && runCatching { stage.canonicalFile == staged }.getOrDefault(false)
+            staged.parentFile?.takeIf { it.canonicalFile != base.canonicalFile }?.let { origin ->
+                read(origin)?.let { File(base, "${origin.name}$USED").writeText(it.savedAt.toString()) }
+            }
             from.listFiles()?.filter { it.lastModified() < startedAt - 60_000 }?.forEach { it.delete() }
             if (from.isDirectory && !from.renameTo(File(fresh, STAGE))) {
                 // Without it the slot would thaw with no GPU memory.
