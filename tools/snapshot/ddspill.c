@@ -460,10 +460,11 @@ static int move_memory(const char *directory, uint64_t max) {
       for (int64_t m = 0; m < a.value; m++) moved += list[m].bytes;
     }
     a = order(DD_MOVE_GO, 0, NULL, 0);
-    if (a.result) { ended = "; the mover had let go"; bad = 1; break; }
-    double t = (double)a.value / 1e3;
+    // Without an answer the time is not known: no longer than until now.
+    double t = a.result ? ms() - since : (double)a.value / 1e3;
     together += t, stops++;
     if (t > longest) longest = t;
+    if (a.result) { ended = "; the mover had let go"; bad = 1; break; }
     usleep(BETWEEN_STOPS);
   }
   if (off < total && ftruncate(out, (off_t)off)) perror("ddspill");
