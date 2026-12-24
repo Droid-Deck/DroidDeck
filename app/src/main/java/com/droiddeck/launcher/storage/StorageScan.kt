@@ -503,7 +503,10 @@ object StorageScan {
         val desktopMeasured = if (desktopPresent) {
             runCatching {
                 DesktopCatalog.desktopFiles(context).sumOf { file ->
-                    if (java.nio.file.Files.isRegularFile(file.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                    val path = file.toPath()
+                    if (java.nio.file.Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS) ||
+                        java.nio.file.Files.isDirectory(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                    ) {
                         walker.measure(file)
                     } else 0L
                 }

@@ -144,12 +144,25 @@ class StorageDesktopViewTest {
         compose.setContent {
             DroidDeckTheme {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    DesktopView(report(), state(busy = true, stage = stage, percent = 45, runtimeActionsBlocked = true), actions()) {}
+                    DesktopView(report(), state(busy = true, stage = stage, percent = 45, runtimeActionsBlocked = false), actions()) {}
                 }
             }
         }
 
         compose.onNodeWithText(ctx.getString(R.string.setup_runtime_progress, stage, 45)).assertExists()
+        compose.onNodeWithText(ctx.getString(R.string.storage_uninstall)).assertIsNotEnabled()
+    }
+
+    @Test fun desktopRowDisablesUninstallWhileRuntimeActionsBlocked() {
+        val ctx = RuntimeEnvironment.getApplication()
+        compose.setContent {
+            DroidDeckTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    DesktopView(report(), state(busy = false, runtimeActionsBlocked = true), actions()) {}
+                }
+            }
+        }
+
         compose.onNodeWithText(ctx.getString(R.string.storage_uninstall)).assertIsNotEnabled()
     }
 
@@ -172,19 +185,26 @@ class StorageDesktopViewTest {
             }
         }
 
+        fun await(condition: () -> Boolean) {
+            val deadline = System.currentTimeMillis() + 5_000
+            while (System.currentTimeMillis() < deadline && !condition()) {
+                shadowOf(Looper.getMainLooper()).idle()
+                compose.waitForIdle()
+                Thread.sleep(10)
+            }
+            shadowOf(Looper.getMainLooper()).idle()
+            compose.waitForIdle()
+        }
+
+        await { scans.get() >= 1 && !StorageState.scanning }
         compose.onAllNodesWithText(ctx.getString(R.string.rail_desktop)).onLast().performScrollTo().assertExists()
         compose.onAllNodesWithText(ctx.getString(R.string.content_linux_desktop), substring = true).onFirst().assertExists()
 
         val scansBefore = scans.get()
         currentState = state(desktopPresent = false, busy = false)
-        val deadline = System.currentTimeMillis() + 5_000
-        while (System.currentTimeMillis() < deadline && scans.get() <= scansBefore) {
-            shadowOf(Looper.getMainLooper()).idle()
-            compose.waitForIdle()
-            Thread.sleep(10)
-        }
-        shadowOf(Looper.getMainLooper()).idle()
-        compose.waitForIdle()
+        await { scans.get() > scansBefore && StorageState.report === after && !StorageState.scanning }
         assertTrue(scans.get() > scansBefore)
+        assertEquals(after, StorageState.report)
+        assertTrue(compose.onAllNodesWithText(ctx.getString(R.string.content_linux_desktop), substring = true).fetchSemanticsNodes().isEmpty())
     }
 }

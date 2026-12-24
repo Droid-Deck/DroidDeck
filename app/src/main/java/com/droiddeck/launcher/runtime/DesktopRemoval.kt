@@ -29,11 +29,20 @@ internal object DesktopRemoval {
     fun installedPaths(context: Context): List<File> {
         val root = LinuxRuntime.rootDir(context)
         if (DesktopPack.info(root) != null) {
-            if (!DesktopPack.installed(root)) return emptyList()
-            return DesktopPack.entries(root)
-                .filter { it.kind == 'N' && it.type == 'F' }
-                .mapNotNull { DesktopPack.inside(root, it.path) }
-                .distinctBy { it.path }
+            val out = ArrayList<File>()
+            val meta = File(root, DesktopPack.META)
+            if (java.nio.file.Files.isDirectory(meta.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                out.add(meta)
+            }
+            if (DesktopPack.installed(root)) {
+                val metaPrefix = "${DesktopPack.META}/"
+                for (entry in DesktopPack.entries(root)) {
+                    if (entry.kind == 'N' && entry.type == 'F' && !entry.path.startsWith(metaPrefix)) {
+                        DesktopPack.inside(root, entry.path)?.let(out::add)
+                    }
+                }
+            }
+            return out.distinctBy { it.path }
         }
         val keep = protected(context, root)
         return lines(context, "kde-remove.tsv.gzip")

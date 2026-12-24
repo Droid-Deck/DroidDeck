@@ -235,7 +235,7 @@ class StorageScanTest {
         try { partialDesktopRemovalAccounting() } finally { StorageScan.diskBytes = blocks }
     }
 
-    private fun writeDesktopPack(rootfs: File, entries: List<Pair<String, Long>>) {
+    private fun writeDesktopPack(rootfs: File, entries: List<Triple<Char, String, Long>>): File {
         File(rootfs, com.droiddeck.launcher.runtime.DesktopPack.INFO).apply {
             parentFile?.mkdirs()
             writeText("""{"tag":"ubuntu-r1-desktop","url":"https://example.invalid/desktop.tar.zst","sha256":"00","size":1}""")
@@ -246,14 +246,16 @@ class StorageScanTest {
         }
         val manifest = File(rootfs, "${com.droiddeck.launcher.runtime.DesktopPack.META}/files.tsv.gz").apply { parentFile?.mkdirs() }
         java.util.zip.GZIPOutputStream(manifest.outputStream()).bufferedWriter().use {
-            for ((path, size) in entries) it.write("N\tF\t$size\t00\t$path\n")
+            for ((kind, path, size) in entries) it.write("$kind\tF\t$size\t00\t$path\n")
         }
+        return manifest
     }
 
     private fun desktopPackAccounting() {
         SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
         val rootfs = com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(app)
         File(rootfs, "usr/bin/base").apply { parentFile?.mkdirs(); writeBytes(ByteArray(32768)) }
+        File(rootfs, "usr/lib/changed.so").apply { parentFile?.mkdirs(); writeBytes(ByteArray(16384)) }
         File(rootfs, "root/.local/share/flatpak/app/org.example.App/bin").apply { parentFile?.mkdirs(); writeBytes(ByteArray(4096)) }
 
         val without = StorageScan.scan(app)
@@ -262,17 +264,25 @@ class StorageScanTest {
         assertEquals(4096L, without.buckets.getValue(Bucket.DESKTOP))
 
         File(rootfs, "usr/bin/kwin_wayland").apply { parentFile?.mkdirs(); writeBytes(ByteArray(65536)) }
-        writeDesktopPack(rootfs, listOf("usr/bin/kwin_wayland" to 65536L))
+        File(rootfs, "${com.droiddeck.launcher.runtime.DesktopPack.META}/originals/usr/lib/changed.so").apply {
+            parentFile?.mkdirs()
+            writeBytes(ByteArray(8192))
+        }
+        val manifest = writeDesktopPack(
+            rootfs,
+            listOf(Triple('N', "usr/bin/kwin_wayland", 65536L), Triple('C', "usr/lib/changed.so", 16384L)),
+        )
+        val expectedDesktop = 65536L + 8192L + manifest.length()
 
         val with = StorageScan.scan(app)
         assertTrue(with.desktopPresent)
-        assertEquals(65536L, with.desktopBytes)
-        assertEquals(65536L + 4096L, with.buckets.getValue(Bucket.DESKTOP))
+        assertEquals(expectedDesktop, with.desktopBytes)
+        assertEquals(expectedDesktop + 4096L, with.buckets.getValue(Bucket.DESKTOP))
         assertEquals(
             with.buckets.getValue(Bucket.DESKTOP) + with.buckets.getValue(Bucket.SYSTEM),
             with.flatpak + with.desktopBytes + with.buckets.getValue(Bucket.SYSTEM),
         )
-        assertTrue(with.buckets.getValue(Bucket.SYSTEM) >= 32768L)
+        assertTrue(with.buckets.getValue(Bucket.SYSTEM) >= 32768L + 16384L)
     }
 
     private fun partialDesktopRemovalAccounting() {
@@ -280,13 +290,17 @@ class StorageScanTest {
         val rootfs = com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(app)
         File(rootfs, "usr/bin/base").apply { parentFile?.mkdirs(); writeBytes(ByteArray(32768)) }
         File(rootfs, "usr/bin/kwin_wayland").apply { parentFile?.mkdirs(); writeBytes(ByteArray(65536)) }
-        writeDesktopPack(rootfs, listOf("usr/bin/kwin_wayland" to 65536L, "usr/bin/plasmashell" to 10_000_000L))
+        val manifest = writeDesktopPack(
+            rootfs,
+            listOf(Triple('N', "usr/bin/kwin_wayland", 65536L), Triple('N', "usr/bin/plasmashell", 10_000_000L)),
+        )
         File(rootfs, com.droiddeck.launcher.runtime.DesktopRemoval.PENDING).writeText("ubuntu-r1-desktop\n")
 
+        val expectedDesktop = 65536L + manifest.length()
         val report = StorageScan.scan(app)
         assertTrue(report.desktopPresent)
-        assertEquals(65536L, report.desktopBytes)
-        assertEquals(65536L, report.buckets.getValue(Bucket.DESKTOP))
+        assertEquals(expectedDesktop, report.desktopBytes)
+        assertEquals(expectedDesktop, report.buckets.getValue(Bucket.DESKTOP))
         assertTrue(report.buckets.getValue(Bucket.SYSTEM) >= 32768L)
     }
 }
