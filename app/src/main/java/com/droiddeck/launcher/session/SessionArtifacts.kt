@@ -997,7 +997,8 @@ object SessionArtifacts {
                     return@filter false
                 }
                 // Retire the CSV before recursive folder deletion can remove its opt-out marker.
-                if (!csv.delete() && csv.exists()) return@filter false
+                if (csv.exists() && !csv.delete()) return@filter false
+                if (csv.exists()) return@filter false
                 SessionPerformanceLog.removeCapturedRecorderMarkerAfterCsvDeleted(csv, benchmarkClearToken)
                 true
             }
