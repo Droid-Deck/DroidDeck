@@ -84,14 +84,16 @@ object SessionPerformanceLog {
         val capturedAt = System.currentTimeMillis()
         val directory = File(SessionFiles.logDirectory(context), BENCHMARKS_DIR)
         val files = directory.listFiles()?.filter { file ->
-            file.isFile && (file.extension == "csv" || file.name.endsWith(".recording") ||
-                file.name.endsWith(".pending") || file.name.endsWith(".opted-out"))
+            file.isFile && file.lastModified() <= capturedAt &&
+                (file.extension == "csv" || file.name.endsWith(".recording") ||
+                    file.name.endsWith(".pending") || file.name.endsWith(".opted-out"))
         }?.toSet().orEmpty()
         val currentOutput = output
         val outputFileKey = currentOutput?.takeIf { it.exists() }?.let(::fileKey)
-        val sessionFolders = SessionPaths.sessionFolders(context).toSet()
+        val sessionFolders = SessionPaths.sessionFolders(context)
+            .filter { it.lastModified() <= capturedAt }.toSet()
         val retainedBenchmarkFiles = sessionFolders.mapNotNull { folder ->
-            File(folder, FILE).takeIf { it.isFile }?.let { file ->
+            File(folder, FILE).takeIf { it.isFile && it.lastModified() <= capturedAt }?.let { file ->
                 CapturedFile(file, fileKey(file), file.length(), file.lastModified())
             }
         }
