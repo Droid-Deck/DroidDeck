@@ -312,7 +312,15 @@ static void cache_rel_path(const char *fsr4_dir, const char *name, char *out, si
 static void add_dsp_path(const char *var, const char *adsp, const char *cur) {
     if (cur && strstr(cur, adsp)) return;
     char next[1536];
-    if (cur && *cur) snprintf(next, sizeof next, "%s;%s", adsp, cur);
+    // Another engine's own folder stays ahead: its DSP library is found by name, and must not be taken from this one.
+    size_t own = 0;
+    while (cur && !strncmp(cur + own, "/data/", 6)) {
+        const size_t n = strcspn(cur + own, ";");
+        own += n + (cur[own + n] == ';');
+    }
+    const char *rest = cur ? cur + own : "";
+    if (own) snprintf(next, sizeof next, "%.*s%s%s%s%s", (int)own, cur, cur[own - 1] == ';' ? "" : ";", adsp, *rest ? ";" : "", rest);
+    else if (*rest) snprintf(next, sizeof next, "%s;%s", adsp, rest);
     else snprintf(next, sizeof next, "%s;/vendor/dsp/cdsp;/vendor/lib/rfsa/adsp;/system/lib/rfsa/adsp", adsp);
     setenv(var, next, 1);
 }

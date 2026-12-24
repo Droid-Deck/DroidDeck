@@ -29,7 +29,8 @@ static int can_split = 1;
 int vkp_can_split_frame(void) { return can_split; }
 #include "effects_chain.c"
 
-static int npu_picks;
+static int npu_picks, npu_unused;
+void npu_sr_unused(void) { npu_unused++; }
 void npu_sr_picked(void) { npu_picks++; }
 int npu_sr_ready(VkDevice dev, const VkPhysicalDeviceMemoryProperties *mp, int w, int h, struct npu_sr_frame *frame) {
     (void)dev; (void)mp;
@@ -220,7 +221,7 @@ static void check_npu(void) {
     g_mid = (struct fx_target){.img = (VkImage)(uintptr_t)32, .w = 1920, .h = 1080};
     vkp_effects_set_scaling(9);
     vkp_effects_begin_frame();
-    assert(g_npu.img == doubled && !npu_releases);
+    assert(g_npu.img == doubled && !npu_releases && !npu_unused);
     assert(vkp_effects_prepare_generated(960, 540, 1920, 1080) == 0);
     int w, h;
 
@@ -289,7 +290,7 @@ static void check_npu(void) {
     target_image = doubled;
     vkp_effects_set_scaling(4);
     vkp_effects_begin_frame();
-    assert(!g_npu.img && npu_releases == 1);
+    assert(!g_npu.img && npu_releases == 1 && npu_unused == 1);
     /* The shared memory can be there without the picture, whose allocation may have failed. */
     vkp_effects_begin_frame();
     assert(npu_releases == 2);

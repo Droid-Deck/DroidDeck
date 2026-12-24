@@ -21,6 +21,7 @@
 /* A graph takes up to a few seconds to prepare the first time, so passing sizes (a splash screen) get none. */
 #define SETTLE_FRAMES 15
 #define IDLE_FREE_S 60
+#define ROOM_POLL_MS 10
 /* Half of what every supported Hexagon has. Frame generation on the NPU keeps its share from open to close, and a run
  * waits without a limit for the VTCM its graph was made for. */
 #define VTCM_MB 4
@@ -43,6 +44,7 @@ static unsigned g_run_pick, g_run_setup; /* the ones g_run was asked for under *
 static wl_fsr4_qnn *g_graph;
 static int g_w, g_h;
 static unsigned g_generation; /* of g_graph */
+static int g_unused;          /* another filter is chosen: the graph goes at once */
 static struct timespec g_used;
 static enum { RUN_NONE, RUN_ASKED, RUN_ACTIVE } g_run; /* the worker's, with g_graph, until it is RUN_NONE again */
 static int g_run_ok, g_run_late, g_late_runs, g_runs_in_time;
@@ -121,7 +123,7 @@ static void *worker(void *arg) {
             until.tv_sec += IDLE_FREE_S;
             if (!g_graph) {
                 pthread_cond_wait(&g_cv, &g_mu);
-            } else if (now.tv_sec < until.tv_sec) {
+            } else if (!g_unused && now.tv_sec < until.tv_sec) {
                 pthread_cond_timedwait(&g_cv, &g_mu, &until);
             } else {
                 wl_fsr4_qnn *idle = g_graph;
@@ -131,8 +133,20 @@ static void *worker(void *arg) {
                 wl_fsr4_qnn_free(idle);
                 pthread_mutex_lock(&g_mu);
                 g_building = 0;
-                droiddeck_log("effects", "NPU upscaler: not used for %d s, its graph is unloaded", IDLE_FREE_S);
+                droiddeck_log("effects", "NPU upscaler: no longer used, its graph is unloaded");
             }
+            continue;
+        }
+        /* Frame generation makes room at its next frame, because the filter is in use by now. */
+        if (!lsfg_npu_leaves_room()) {
+            struct timespec until;
+            clock_gettime(CLOCK_MONOTONIC, &until);
+            until.tv_nsec += ROOM_POLL_MS * 1000000L;
+            if (until.tv_nsec >= 1000000000L) {
+                until.tv_nsec -= 1000000000L;
+                until.tv_sec++;
+            }
+            pthread_cond_timedwait(&g_cv, &g_mu, &until);
             continue;
         }
         char dir[sizeof(g_dir)];
@@ -185,6 +199,16 @@ void npu_sr_picked(void) {
     g_late_runs = 0;
     g_setup++;
     g_pick++;
+    pthread_mutex_unlock(&g_mu);
+}
+
+void npu_sr_unused(void) {
+    pthread_mutex_lock(&g_mu);
+    g_want_w = g_want_h = 0;
+    if (!g_unused) {
+        g_unused = 1;
+        if (g_worker) pthread_cond_signal(&g_cv);
+    }
     pthread_mutex_unlock(&g_mu);
 }
 
@@ -317,6 +341,7 @@ int npu_sr_ready(VkDevice dev, const VkPhysicalDeviceMemoryProperties *mp, int w
     if (w < MIN_SIDE || h < MIN_SIDE || w > MAX_SIDE || h > MAX_SIDE || w * h > MAX_PIXELS) return 0;
     int ready = 0;
     pthread_mutex_lock(&g_mu);
+    g_unused = 0;
     if (g_dir[0] && !g_building && !g_want_w && g_run == RUN_NONE && !too_late() &&
         !(w == g_failed_w && h == g_failed_h)) {
         if (!g_graph || w != g_w || h != g_h) {

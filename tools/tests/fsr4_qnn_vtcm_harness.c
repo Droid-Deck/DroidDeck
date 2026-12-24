@@ -98,9 +98,29 @@ static int compile(const uint8_t *pack, size_t bytes, uint32_t vtcm, int fixed) 
     return compile_wpack_to_cache_locked(dir, pack, bytes, "graph.bin", "graph", vtcm, fixed);
 }
 
+static const char *dsp_path(const char *before) {
+    if (before) setenv("ADSP_LIBRARY_PATH", before, 1);
+    else unsetenv("ADSP_LIBRARY_PATH");
+    ensure_adsp_path("/data/guest/fsr4");
+    return getenv("ADSP_LIBRARY_PATH");
+}
+
+/* QNN's folder goes ahead of the device's own, and behind the one frame generation takes its DSP library from. */
+static void dsp_folders(void) {
+    static const char lsfg[] = "/data/app/lsfg;/vendor/dsp/cdsp;/dsp";
+    static const char both[] = "/data/app/lsfg;/data/guest/fsr4/adsp;/vendor/dsp/cdsp;/dsp";
+    setenv("DSP_LIBRARY_PATH", lsfg, 1);
+    assert(!strcmp(dsp_path(lsfg), both) && !strcmp(getenv("DSP_LIBRARY_PATH"), both));
+    assert(!strcmp(dsp_path(both), both) && !strcmp(getenv("DSP_LIBRARY_PATH"), both));
+    assert(!strcmp(dsp_path("/data/app/lsfg"), "/data/app/lsfg;/data/guest/fsr4/adsp"));
+    assert(!strcmp(dsp_path("/vendor/dsp/cdsp;/dsp"), "/data/guest/fsr4/adsp;/vendor/dsp/cdsp;/dsp"));
+    assert(!strncmp(dsp_path(NULL), "/data/guest/fsr4/adsp;/vendor/", 30));
+}
+
 int main(int argc, char **argv) {
     assert(argc == 2);
     dir = argv[1];
+    dsp_folders();
     QnnInterface_ImplV2_36_t q = {0};
     q.contextCreate = context_create;
     q.contextFree = context_free;

@@ -511,6 +511,7 @@ void vkp_effects_begin_frame(void) {
     if (g_cur.scaling == SCALING_NPU) return;
     npu_target_destroy();
     npu_sr_release(g_dev);
+    npu_sr_unused();
 }
 
 VkImageView vkp_effects_framegen_image_view(VkImage img, int w, int h, VkFormat fmt) {

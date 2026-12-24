@@ -21,8 +21,10 @@ struct npu_sr_frame {
 int npu_sr_ready(VkDevice dev, const VkPhysicalDeviceMemoryProperties *mp, int w, int h, struct npu_sr_frame *frame);
 /* Runs the graph on the input the GPU has finished writing. 0: it failed, or has not answered in time. */
 int npu_sr_execute(void);
-/* Frees the Vulkan side. The graph itself goes a while after its last use. */
+/* Frees the Vulkan side. The graph itself goes a while after its last use, or after npu_sr_unused. */
 void npu_sr_release(VkDevice dev);
+/* Another filter is chosen: the graph goes as soon as the NPU is done with it, and what it held of the NPU is free. */
+void npu_sr_unused(void);
 /* The filter has a graph or is preparing one, so another NPU user has to leave it half of the VTCM. */
 int npu_sr_in_use(void);
 /* 0 while frame generation has, or is still closing, an engine without a limit on its VTCM (lsfg_npu_host.cpp). */

@@ -69,7 +69,7 @@ std::atomic<Refusal> g_refusal{Refusal{}};
 // A HELLO reply can arrive after focus moves to another game with the same flow preset.
 std::atomic<unsigned> g_gameGeneration{0};
 unsigned g_connectGeneration = 0;
-int g_vtcmBytes = 0;   // the most VTCM the next engine may take (0: no limit)
+std::atomic<int> g_vtcmBytes{0};   // the most VTCM the next engine may take (0: no limit)
 // Since when an engaged engine has not been open (nowMs()), 0 while it is. The time it may take to open: the DSP
 // process's start, the first decoding of Lossless.dll and a retry.
 std::atomic<double> g_closedSince{0};

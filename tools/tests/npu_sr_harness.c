@@ -13,7 +13,7 @@ void droiddeck_log(const char *tag, const char *fmt, ...);
 void vkp_queue_settle(void) {}
 int vkp_completion_unknown(void) { return 0; }
 int vkp_ahb_memory(void) { return 1; }
-static int room = 1;
+static _Atomic int room = 1;
 int lsfg_npu_leaves_room(void) { return room; }
 
 #include "npu_sr.c"
@@ -123,6 +123,47 @@ static void *pick_during_a_run(void *arg) {
     return arg;
 }
 
+static void wait_let_go(void) {
+    for (int i = 0; i < 5000 && npu_sr_in_use(); i++) usleep(1000);
+    assert(!npu_sr_in_use());
+}
+
+/* Another filter is chosen: the graph goes at once, but never under a run, nor when the filter is back in time. */
+static void another_filter(void) {
+    int had = builds, freed = frees;
+    npu_sr_unused();
+    wait_let_go();
+    assert(frees == freed + 1);
+    wait_ready(960, 540);
+    assert(builds == ++had);
+
+    stuck = 1;
+    freed = frees;
+    assert(npu_sr_execute() == 0);
+    npu_sr_unused();
+    usleep(20000);
+    assert(npu_sr_in_use() && frees == freed);
+    stuck = 0;
+    wait_let_go();
+    assert(frees == freed + 1);
+
+    /* A graph is only built once there is room, and not at all when the filter is gone by then. */
+    room = 0;
+    for (int i = 0; i < 40; i++) assert(!ready(960, 540));
+    usleep(5 * ROOM_POLL_MS * 1000);
+    assert(npu_sr_in_use() && builds == had);
+    npu_sr_unused();
+    assert(!npu_sr_in_use());
+    room = 1;
+    usleep(5 * ROOM_POLL_MS * 1000);
+    assert(builds == had);
+    room = 0;
+    for (int i = 0; i < 40; i++) assert(!ready(960, 540));
+    room = 1;
+    wait_ready(960, 540);
+    assert(builds == had + 1 && npu_sr_execute() == 1);
+}
+
 /* The filter is picked again before the worker has taken a run that then fails. */
 static void picked_before_the_run_began(void) {
     pthread_mutex_lock(&g_mu);
@@ -221,13 +262,17 @@ int main(void) {
 
     picked_before_the_run_began();
 
+    wait_ready(960, 540);
+    another_filter();
+
     /* Another size takes the graph's place, and a failed run ends its use. */
+    const int had = builds, freed = frees;
     wait_ready(1280, 720);
-    assert(builds == 2 && frees == 1);
+    assert(builds == had + 1 && frees == freed + 1);
     broken = 1;
     assert(npu_sr_execute() == 0);
     for (int i = 0; i < 40; i++) assert(!ready(1280, 720));
-    assert(!npu_sr_in_use() && builds == 2);
+    assert(!npu_sr_in_use() && builds == had + 1);
     broken = 0;
 
     /* Nor does a build from before it. */
@@ -237,7 +282,7 @@ int main(void) {
     npu_sr_set_dir("/data");
     build_stuck = build_fails = 0;
     wait_ready(640, 360);
-    assert(builds == 4);
+    assert(builds == had + 3);
     puts("PASS");
     return 0;
 }
