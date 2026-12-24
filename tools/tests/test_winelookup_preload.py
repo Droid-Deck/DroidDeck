@@ -742,12 +742,27 @@ int main(int argc, char **argv) {
   list(ds);
   assert(ds->listed == 0 && ds->unlistable == 1 && ds->names == NULL);
 
+  notify = out_of_the_way(inotify_init1(IN_NONBLOCK | IN_CLOEXEC), WATCH_SIGNAL);
+  assert(notify >= 0);
+  int wd_large = watch(large_dir, WATCHED);
+  int wd_special = watch(special_dir, WATCHED);
+  assert(wd_large >= 0 && wd_special >= 0 && wd_large != wd_special);
+
+  d->wd = wd_large;
+  d->checked = 12345;
+  ds->wd = wd_special;
+  ds->checked = 12345;
+
   struct dir *alias = calloc(1, sizeof(*alias));
   assert(alias != NULL);
   alias->path = strdup(large_dir);
   alias->len = strlen(large_dir);
-  alias->wd = 17;
+  alias->wd = wd_large;
   alias->fd = -1;
+  alias->checked = 12345;
+  list(alias);
+  assert(alias->listed == 1 && alias->names != NULL);
+
   d->hash = hash_exact(d->path, d->len);
   alias->hash = hash_exact("alias", 5);
   d->next = buckets[d->hash % BUCKETS];
@@ -764,25 +779,33 @@ int main(int argc, char **argv) {
   wd_buckets[wd_slot(alias->wd)] = alias;
   ds->wd_next = wd_buckets[wd_slot(ds->wd)];
   wd_buckets[wd_slot(ds->wd)] = ds;
+  ndirs = 3;
 
   assert(watched_by(-1) == NULL);
-  assert(watched_by(999) == NULL);
-  int seen_17 = 0;
-  for (struct dir *cur = watched_by(17); cur; cur = cur->wd_next)
-    if (cur->wd == 17) seen_17++;
-  assert(seen_17 == 2);
-  assert(watched_by(18) == ds);
+  assert(watched_by(99999) == NULL);
+  int seen_large = 0;
+  for (struct dir *cur = watched_by(wd_large); cur; cur = cur->wd_next)
+    if (cur->wd == wd_large) seen_large++;
+  assert(seen_large == 2);
+  assert(watched_by(wd_special) == ds);
+
+  make_file(large_dir, "late_trigger.pak");
+  pump();
+  assert(d->checked == 0 && d->listed == 0 && d->names == NULL && d->changes == 1);
+  assert(alias->checked == 0 && alias->listed == 0 && alias->names == NULL && alias->changes == 1);
+  assert(ds->checked == 12345 && ds->changes == 0);
 
   reset();
-  assert(watched_by(17) == NULL);
-  assert(watched_by(18) == NULL);
+  assert(watched_by(wd_large) == NULL);
+  assert(watched_by(wd_special) == NULL);
   assert(all_names == 0 && ndirs == 0);
   return 0;
 }
 """
 
 
-@unittest.skipUnless(shutil.which("cc") and sys.maxsize > 2**32, "needs a 64-bit C compiler")
+@unittest.skipUnless(sys.platform == "linux" and shutil.which("cc") and sys.maxsize > 2**32,
+                     "needs Linux and a 64-bit C compiler")
 class WineLookupIndexTest(unittest.TestCase):
     def compile_and_run(self, extra_flags=(), probe_flags=()):
         with tempfile.TemporaryDirectory() as tmp:
