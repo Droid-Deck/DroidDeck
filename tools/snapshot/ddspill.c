@@ -30,6 +30,17 @@
 #define PTRACE_GET_RSEQ_CONFIGURATION 0x420f
 #endif
 
+#if defined(__x86_64__)
+#define MACHINE EM_X86_64  // for the tests
+#else
+#define MACHINE EM_AARCH64
+#endif
+
+// The session asks for an end here when the player goes back to Steam.
+#ifndef STORE_END
+#define STORE_END "/tmp/.dd-zram.store.end"
+#endif
+
 #define PAGE 4096ULL
 #define PIECE (4ULL << 20)
 #define LONGEST_STOP 25  // ms, after which a stop begins no other run
@@ -43,7 +54,8 @@ struct vma { uint64_t start, end; int prot, keep, ours; };
 
 static pid_t target;
 static int mem = -1, pagemap = -1;
-static int tids[4096], ntids, held[64][2], nheld;
+static int tids[4096], sigs[4096], ntids, held[64][2], nheld, masked;
+static uint64_t old_mask;
 static uint64_t svc_at;
 static struct run *runs;
 static size_t nruns, room;
@@ -69,10 +81,28 @@ static int regs_set(int tid, struct regs *r) {
   return (int)ptrace(PTRACE_SETREGSET, tid, (void *)NT_PRSTATUS, &v);
 }
 
-// Keeps a signal that arrived while the process was stopped. One the thread raised itself comes again by itself.
+// Whether the thread raised the signal it is stopped at by what it ran, and did not get it from a program. The kernel
+// reports a step over a system call as sent by process 0.
+static int own_fault(int tid) {
+  siginfo_t info = {0};
+  return !ptrace(PTRACE_GETSIGINFO, tid, 0, &info) && (info.si_code > 0 || (info.si_code == SI_USER && !info.si_pid));
+}
+
+// Lets signals wait while the first thread makes calls, so that they arrive later as they were sent. Those of a fault
+// cannot wait: the kernel would take away the handler the process has for them.
+static int mask(void) {
+  static const int faults[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGTRAP};
+  uint64_t all = ~0ULL;
+  for (size_t i = 0; i < sizeof faults / sizeof *faults; i++) all &= ~(1ULL << (faults[i] - 1));
+  if (masked) return 0;
+  if (ptrace(PTRACE_GETSIGMASK, tids[0], sizeof old_mask, &old_mask) || ptrace(PTRACE_SETSIGMASK, tids[0], sizeof all, &all)) return -1;
+  masked = 1;
+  return 0;
+}
+
+// Keeps a signal that stopped the first thread during a call all the same.
 static int hold(int tid, int sig) {
-  if (sig == SIGSEGV || sig == SIGBUS || sig == SIGILL || sig == SIGFPE || sig == SIGTRAP) return 0;
-  if (nheld == 64) return -1;
+  if (own_fault(tid) || nheld == 64) return -1;
   held[nheld][0] = tid, held[nheld++][1] = sig;
   return 0;
 }
@@ -109,7 +139,7 @@ static int stop(void) {
       }
       ptrace(PTRACE_INTERRUPT, t, 0, 0);
       if (!stopped(t, &st)) continue;
-      if (st >> 16 == 0) hold(t, WSTOPSIG(st));
+      sigs[ntids] = st >> 16 ? 0 : WSTOPSIG(st);
       tids[ntids++] = t;
       added = 1;
     }
@@ -119,7 +149,10 @@ static int stop(void) {
 }
 
 static void go(void) {
-  for (int i = 0; i < ntids; i++) ptrace(PTRACE_DETACH, tids[i], 0, 0);
+  if (masked) ptrace(PTRACE_SETSIGMASK, tids[0], sizeof old_mask, &old_mask);
+  masked = 0;
+  // A thread that was stopped at a signal goes on with it.
+  for (int i = 0; i < ntids; i++) ptrace(PTRACE_DETACH, tids[i], 0, (long)sigs[i]);
   for (int i = 0; i < nheld; i++) syscall(SYS_tgkill, target, held[i][0], held[i][1]);
   ntids = nheld = 0;
 }
@@ -127,7 +160,8 @@ static void go(void) {
 static long call(long nr, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f) {
   struct regs old, r;
   int tid = tids[0], st;
-  if (regs_get(tid, &old)) return -EPERM;
+  long ret;
+  if (mask() || regs_get(tid, &old)) return -EPERM;
   r = old;
   r.x[8] = (uint64_t)nr;
   r.x[0] = a, r.x[1] = b, r.x[2] = c, r.x[3] = d, r.x[4] = e, r.x[5] = f;
@@ -137,11 +171,13 @@ static long call(long nr, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64
   for (;;) {
     if (ptrace(PTRACE_SINGLESTEP, tid, 0, 0) || !stopped(tid, &st)) return -ESRCH;
     if (st >> 16) continue;  // the interrupt of stop(), if a signal had stopped the thread first
-    if (WSTOPSIG(st) == SIGTRAP) break;
-    if (hold(tid, WSTOPSIG(st))) return -EINTR;
+    if (WSTOPSIG(st) == SIGTRAP && own_fault(tid)) {
+      ret = regs_get(tid, &r) ? -EPERM : (long)r.x[0];
+      break;
+    }
+    if (hold(tid, WSTOPSIG(st))) { ret = -EINTR; break; }
   }
-  if (regs_get(tid, &r) || regs_set(tid, &old)) return -EPERM;
-  return (long)r.x[0];
+  return regs_set(tid, &old) ? -EPERM : ret;
 }
 
 static int wait_sigtrap_or(int tid, int also) {
@@ -158,13 +194,12 @@ static int wait_sigtrap_or(int tid, int also) {
 static int call_function(uint64_t at, long *ret) {
   struct regs old, r;
   int tid = tids[0];
-  if (regs_get(tid, &old)) return -1;
+  if (mask() || regs_get(tid, &old)) return -1;
   r = old;
   r.x[30] = 0, r.sp = (old.sp - 512) & ~15ULL, r.pc = at;
   // No branch target check or condition flags left over from where it stopped.
   r.pstate &= ~(3ULL << 10);
-  if (regs_set(tid, &r) || ptrace(PTRACE_CONT, tid, 0, 0) || wait_sigtrap_or(tid, SIGSEGV)) return -1;
-  int ok = !regs_get(tid, &r) && r.pc == 0;
+  int ok = !regs_set(tid, &r) && !ptrace(PTRACE_CONT, tid, 0, 0) && !wait_sigtrap_or(tid, SIGSEGV) && !regs_get(tid, &r) && r.pc == 0;
   *ret = (long)(int)r.x[0];
   return regs_set(tid, &old) || !ok ? -1 : 0;
 }
@@ -181,7 +216,8 @@ static int poke(uint64_t at, const void *from, size_t n) { return pwrite64(mem, 
 // Finds dd_spill and dd_spill_arm in the session library loaded at base.
 static int find_symbols(uint64_t base) {
   Elf64_Ehdr eh;
-  if (peek(base, &eh, sizeof eh) || memcmp(eh.e_ident, ELFMAG, SELFMAG)) return -1;
+  // The x86 client has the library too, whose code this cannot run in it.
+  if (peek(base, &eh, sizeof eh) || memcmp(eh.e_ident, ELFMAG, SELFMAG) || eh.e_machine != MACHINE) return -1;
   uint64_t dynamic = 0, symtab = 0, strtab = 0;
   for (int i = 0; i < eh.e_phnum; i++) {
     Elf64_Phdr ph;
@@ -234,6 +270,7 @@ static int in_discard(const struct dd_spill_state *s) {
 
 // 0: armed, 5: come back later, 4: never.
 static int ready(struct dd_spill_state *s) {
+  if (sigs[0]) return 5;  // it cannot make calls before it has had the signal
   if (peek(state_at, s, sizeof *s) || s->magic != DD_SPILL_MAGIC) return 4;
   if (s->status == DD_SPILL_IDLE) {
     long ret = 0;
@@ -397,10 +434,24 @@ static int open_target(const char *pid) {
   return target > 1 && mem >= 0 && pagemap >= 0 ? 0 : -1;
 }
 
-// The app pauses the session, or a save is about to stop the process itself (end_spills() in ddsnap.c).
+// Opens the file in the process.
+static long open_there(int file) {
+  struct regs r;
+  char path[64], keep[64];
+  snprintf(path, sizeof path, "/proc/%d/fd/%d", getpid(), file);
+  if (regs_get(tids[0], &r)) return -EPERM;
+  uint64_t sp = (r.sp - 4096) & ~15ULL;
+  if (peek(sp, keep, sizeof keep) || poke(sp, path, sizeof path)) return -EFAULT;
+  long fd = call(SYS_openat, (uint64_t)AT_FDCWD, sp, O_RDONLY | O_CLOEXEC, 0, 0, 0);
+  poke(sp, keep, sizeof keep);
+  return fd;
+}
+
+// The app pauses the session, the player is back in Steam, or a save is about to stop the process itself (end_spills() in
+// ddsnap.c).
 static int asked_to_end(void) {
   sigset_t s;
-  return !access("/tmp/.dd-zram.hold", F_OK) || (!sigpending(&s) && sigismember(&s, SIGTERM));
+  return !access("/tmp/.dd-zram.hold", F_OK) || !access(STORE_END, F_OK) || (!sigpending(&s) && sigismember(&s, SIGTERM));
 }
 
 int main(int argc, char **argv) {
@@ -453,7 +504,6 @@ int main(int argc, char **argv) {
   if (fallocate(out, 0, 0, (off_t)total)) { puts("not enough storage"); return 3; }
 
   double longest = 0, together = 0;
-  long fd = -1;
   size_t stops = 0, gone = 0, i = 0;
   uint64_t moved = 0;
   int bad = 0, waits = 0;
@@ -473,17 +523,9 @@ int main(int argc, char **argv) {
       table_at = (uint64_t)at;
       if (old_table && old_table_len) call(SYS_munmap, old_table, old_table_len, 0, 0, 0, 0);
     }
-    if (fd < 0) {
-      struct regs r;
-      char path[64], keep[64];
-      snprintf(path, sizeof path, "/proc/%d/fd/%d", getpid(), out);
-      regs_get(tids[0], &r);
-      uint64_t sp = (r.sp - 4096) & ~15ULL;
-      if (peek(sp, keep, sizeof keep) || poke(sp, path, sizeof path)) { go(); bad = 1; break; }
-      fd = call(SYS_openat, (uint64_t)AT_FDCWD, sp, O_RDONLY | O_CLOEXEC, 0, 0, 0);
-      poke(sp, keep, sizeof keep);
-      if (fd < 0) { printf("open in the process: %ld\n", fd); go(); bad = 1; break; }
-    }
+    // Closed again before the process goes on: another tool may hold the process when this one wants to end.
+    long fd = open_there(out);
+    if (fd < 0) { printf("open in the process: %ld\n", fd); go(); bad = 1; break; }
     uint64_t rseq = rseq_page();
     for (uint64_t piece = 0; i < nruns && piece < PIECE && !bad && (!piece || (piece + runs[i].len <= PIECE && ms() - t < LONGEST_STOP)); i++) {
       struct run *r = &runs[i];
@@ -501,7 +543,7 @@ int main(int argc, char **argv) {
       if (at != (long)r->addr) { printf("mmap: %ld\n", at); bad = 1; break; }
       off += r->len, moved += r->len, piece += r->len;
     }
-    if (bad || i >= nruns) call(SYS_close, (uint64_t)fd, 0, 0, 0, 0, 0), fd = -1;
+    call(SYS_close, (uint64_t)fd, 0, 0, 0, 0, 0);
     go();
     t = ms() - t;
     together += t, stops++;
@@ -509,8 +551,7 @@ int main(int argc, char **argv) {
     sync_file_range(out, 0, 0, SYNC_FILE_RANGE_WRITE);
     usleep(50000);
   }
-  if (fd >= 0 && !stop()) call(SYS_close, (uint64_t)fd, 0, 0, 0, 0, 0);
-  go();
+  if (off < total && ftruncate(out, (off_t)off)) perror("ddspill");
   fdatasync(out);
   printf("moved %llu MB in %zu stops, longest %.0f ms, together %.0f ms; %zu runs, %zu used again meanwhile%s\n",
          (unsigned long long)moved >> 20, stops, longest, together, nruns, gone, i < nruns ? "; stopped early" : "");

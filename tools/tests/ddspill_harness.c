@@ -1,11 +1,14 @@
 // Runs ddspill's own code for test_ddspill.py. Built as steamwebhelper, with libddsession.so (memspill.c) preloaded.
 //   find, guards, table        the search for swapped memory, and the table
-//   storage, no-room, status, busy, busy-ends, inside, move, again, closed, budget, rseq, signal, branch
+//   storage, no-room, status, busy, busy-ends, inside, move, again, closed, budget, end, x86, rseq, signal, branch
 //                              all of main() on this process itself: ptrace() is played here, the rest is real
 //   signals, thread-signal, killed
 //                              stop() and go() on a real process
-//   real-signal, real-branch   call() on a real process, which needs arm64
+//   real-signal, real-overflow, real-branch
+//                              call() on a real process, which needs arm64
 //   whole <ddspill> <dir>      the built tool on this process, which needs arm64 and swap
+static char end_file[4096];
+#define STORE_END end_file
 #define main ddspill_main
 #include "ddspill.c"
 #undef main
@@ -24,7 +27,7 @@
 #define SWAP (1ULL << 62)
 
 // ---- a ptrace() for a process that traces itself ----
-static int played, stops, detached, next_status, interrupted, signal_at_stop, branch, faults;
+static int played, stops, detached, next_status, signal_at_stop, end_at_stop, branch, faults;
 static struct regs now_regs;
 static uint64_t rseq_at, swapped[8][2];
 static uint8_t stack[1 << 16];
@@ -37,16 +40,6 @@ long __real_ptrace(int request, pid_t tid, void *addr, void *data);
 pid_t __real_waitpid(pid_t pid, int *status, int options);
 ssize_t __real_pread64(int fd, void *to, size_t n, off64_t at);
 static int signal_after_seize, seized_thread;
-
-static long resume(void) {
-  // An interrupt asked for while the thread stood at a signal stops it again before it runs anything.
-  if (interrupted) {
-    interrupted = 0;
-    next_status = PTRACE_EVENT_STOP << 16 | SIGTRAP << 8 | 0x7f;
-    return 1;
-  }
-  return 0;
-}
 
 long __wrap_ptrace(int request, pid_t tid, void *addr, void *data) {
   if (!played) {
@@ -65,9 +58,16 @@ long __wrap_ptrace(int request, pid_t tid, void *addr, void *data) {
       mapped_now = 0;
       if (busy_stops && stops > busy_stops) net->busy = 0;
       next_status = PTRACE_EVENT_STOP << 16 | SIGTRAP << 8 | 0x7f;
-      if (stops == signal_at_stop) interrupted = 1, next_status = SIGUSR1 << 8 | 0x7f;
+      if (stops == signal_at_stop) next_status = SIGUSR1 << 8 | 0x7f;
+      if (stops == end_at_stop) close(open(end_file, O_CREAT | O_WRONLY, 0600));
       return 0;
-    case PTRACE_DETACH: detached++; return 0;
+    case PTRACE_DETACH:
+      detached++;
+      if (data) raise((int)(uintptr_t)data);
+      return 0;
+    case PTRACE_GETSIGMASK: memset(data, 0, 8); return 0;
+    case PTRACE_SETSIGMASK: return 0;
+    case PTRACE_GETSIGINFO: ((siginfo_t *)data)->si_code = SI_USER, ((siginfo_t *)data)->si_pid = 0; return 0;
     case PTRACE_GETREGSET: memcpy(v->iov_base, &now_regs, sizeof now_regs); return 0;
     case PTRACE_SETREGSET: memcpy(&now_regs, v->iov_base, sizeof now_regs); return 0;
     case PTRACE_GET_RSEQ_CONFIGURATION:
@@ -75,7 +75,6 @@ long __wrap_ptrace(int request, pid_t tid, void *addr, void *data) {
       memcpy(data, &rseq_at, sizeof rseq_at);
       return 24;
     case PTRACE_SINGLESTEP:
-      if (resume()) return 0;
       if (now_regs.pstate & 3ULL << 10) {  // svc is no place for an indirect branch to land
         next_status = SIGILL << 8 | 0x7f;
         if (++faults == 1000) puts("the call never ends"), _exit(1);
@@ -89,7 +88,6 @@ long __wrap_ptrace(int request, pid_t tid, void *addr, void *data) {
       next_status = SIGTRAP << 8 | 0x7f;
       return 0;
     case PTRACE_CONT:
-      if (resume()) return 0;
       CHECK(now_regs.pc == arm_at && now_regs.x[30] == 0);
       now_regs.x[0] = (uint64_t)((int (*)(void))now_regs.pc)();
       now_regs.pc = 0;
@@ -276,6 +274,30 @@ static int on_itself(const char *mode) {
     swap(0, 0, 0), swap(1, 100, 868), swap(2, 900, 1668);
     CHECK(run() == 0 && moved_pages(0, PAGES) == 2 * 768);
     if (mapped_most > PIECE) printf("%llu KB in one stop\n", (unsigned long long)mapped_most >> 10), _exit(1);
+  } else if (!strcmp(mode, "end")) {
+    swap(1, 2000, 3000);
+    end_at_stop = 4;  // the second one that moves memory
+    CHECK(run() == 0 && stops == 4);
+    unlink(end_file);
+    size_t moved = moved_pages(0, PAGES);
+    CHECK(moved >= 1024 && moved < 2216);
+    for (size_t i = 0; i < PAGES; i++) CHECK(holds(i, value(i)));
+  } else if (!strcmp(mode, "x86")) {
+    // The library of a program for another machine, as FEX maps it.
+    Elf64_Ehdr *header = mmap(NULL, PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    char pid[16];
+    snprintf(pid, sizeof pid, "%d", getpid());
+    CHECK(!open_target(pid) && !find_state());
+    Dl_info info;
+    CHECK(dladdr(net, &info));
+    memcpy(header, info.dli_fbase, sizeof *header);
+    CHECK(header->e_machine == MACHINE);
+    header->e_machine = MACHINE == EM_X86_64 ? EM_AARCH64 : EM_X86_64;
+    header->e_phnum = 0;
+    state_at = arm_at = 1;
+    CHECK(find_symbols((uint64_t)header) == -1);
+    header->e_machine = MACHINE;
+    CHECK(find_symbols((uint64_t)header) == 0);
   } else if (!strcmp(mode, "rseq")) {
     rseq_at = (uint64_t)region + 7 * PAGE + 128;
     CHECK(run() == 0);
@@ -387,11 +409,13 @@ static int table_test(void) {
 }
 
 // ---- a real process ----
-static struct { int ready, stop, tid, got, elsewhere; } *seen;
+static struct { int ready, stop, tid, got, elsewhere, changed; } *seen;
 
-static void note(int sig) {
-  (void)sig;
+static void note(int sig, siginfo_t *info, void *context) {
+  (void)context;
   __atomic_fetch_add(&seen->got, 1, __ATOMIC_SEQ_CST);
+  // zram.c takes a request only from kill().
+  if (sig == SIGSEGV ? info->si_code > 0 : info->si_code != (sig == SIGUSR1 ? SI_TKILL : SI_USER)) __atomic_fetch_add(&seen->changed, 1, __ATOMIC_SEQ_CST);
   if (syscall(SYS_gettid) != seen->tid) __atomic_fetch_add(&seen->elsewhere, 1, __ATOMIC_SEQ_CST);
 }
 
@@ -407,8 +431,10 @@ static void start(void) {
   target = fork();
   if (!target) {
     prctl(PR_SET_PDEATHSIG, SIGKILL);
-    signal(SIGRTMIN, note);
-    signal(SIGUSR1, note);
+    struct sigaction act = {.sa_sigaction = note, .sa_flags = SA_SIGINFO | SA_RESTART};
+    sigaction(SIGRTMIN, &act, NULL);
+    sigaction(SIGUSR1, &act, NULL);
+    sigaction(SIGSEGV, &act, NULL);
     pthread_t t;
     pthread_create(&t, NULL, wait_there, NULL);
     wait_there(NULL);
@@ -426,23 +452,24 @@ static void finish(int want) {
   seen->stop = 1;
   CHECK(__real_waitpid(target, &st, 0) == target && WIFEXITED(st) && !WEXITSTATUS(st));
   if (seen->got != want) printf("%d signals arrived instead of %d\n", seen->got, want), _exit(1);
+  if (seen->changed) printf("%d signals arrived as if sent in another way\n", seen->changed), _exit(1);
 }
 
 static int real_signals(void) {
   start();
   pid_t sender = fork();
   if (!sender) {
-    for (int i = 0; i < 1000; i++) kill(target, SIGRTMIN), usleep(500);
+    for (int i = 0; i < 1000; i++) kill(target, i % 10 ? SIGRTMIN : SIGSEGV), usleep(500);
     _exit(0);
   }
-  int st, held_any = 0;
+  int st, any = 0;
   while (!__real_waitpid(sender, &st, WNOHANG)) {
     CHECK(stop() == 0 && ntids == 2);
-    held_any |= nheld;
+    any |= sigs[0] | sigs[1];
     go();
     usleep(300);
   }
-  CHECK(held_any);
+  CHECK(any);
   finish(1000);
   return 0;
 }
@@ -459,7 +486,7 @@ static int thread_signal(void) {
   signal_after_seize = SIGUSR1;
   // The kernel gives a signal for the process to any thread, so by chance also to the right one.
   for (int i = 1; i <= 30; i++) {
-    CHECK(stop() == 0 && nheld == 1);
+    CHECK(stop() == 0 && sigs[1] == SIGUSR1);
     go();
     for (int k = 0; k < 500 && __atomic_load_n(&seen->got, __ATOMIC_SEQ_CST) < i; k++) usleep(1000);
   }
@@ -478,8 +505,8 @@ static int killed(void) {
   return 0;
 }
 
-// A call on the first thread of a real process, which was stopped by a signal, or right after an indirect branch.
-static int real_call(int after_branch) {
+// A call on the first thread of a real process, with signals on their way, or right after an indirect branch.
+static int real_call(int after_branch, int overflow) {
   uint32_t *guarded = NULL;
   if (after_branch) {  // stands for the vdso of a kernel built with branch protection
     guarded = mmap(NULL, PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -488,7 +515,6 @@ static int real_call(int after_branch) {
     if (mprotect(guarded, PAGE, PROT_READ | PROT_EXEC | 0x10 /* PROT_BTI */)) return 77;
   }
   start();
-  if (!after_branch) seized_thread = target, signal_after_seize = SIGUSR1;
   char pid[16];
   snprintf(pid, sizeof pid, "%d", target);
   CHECK(!open_target(pid) && stop() == 0 && read_maps(0) == 0);
@@ -498,10 +524,20 @@ static int real_call(int after_branch) {
   CHECK(regs_set(target, &r) == 0);
   alarm(10);
   CHECK(call(SYS_getpid, 1234567, 0, 0, 0, 0, 0) == target);
+  if (!after_branch) {
+    struct regs now;
+    // One that waits, and one that cannot because a fault may raise it too.
+    CHECK(!kill(target, SIGRTMIN) && !syscall(SYS_tgkill, target, target, SIGSEGV));
+    if (overflow) nheld = 64;
+    CHECK(call(SYS_getpid, 1234567, 0, 0, 0, 0, 0) == (overflow ? -EINTR : target));
+    CHECK(regs_get(target, &now) == 0 && !memcmp(&now, &r, offsetof(struct regs, pstate)));
+    if (overflow) nheld = 0;
+    else CHECK(nheld == 1 && held[0][1] == SIGSEGV);
+  }
   if (after_branch) r.pstate &= ~(1ULL << 10);
   CHECK(regs_set(target, &r) == 0);
   go();
-  finish(!after_branch);
+  finish(after_branch ? 0 : overflow ? 1 : 2);
   return 0;
 }
 
@@ -575,13 +611,14 @@ int main(int argc, char **argv) {
   if (argc < 3) return 2;
   const char *mode = argv[1];
   directory = argv[argc - 1];
+  snprintf(end_file, sizeof end_file, "%s/end", directory);
   if (!strcmp(mode, "find")) return find();
   if (!strcmp(mode, "guards")) return guards();
   if (!strcmp(mode, "table")) return table_test();
   if (!strcmp(mode, "signals")) return real_signals();
   if (!strcmp(mode, "thread-signal")) return thread_signal();
   if (!strcmp(mode, "killed")) return killed();
-  if (!strcmp(mode, "real-signal") || !strcmp(mode, "real-branch")) return real_call(!strcmp(mode, "real-branch"));
+  if (!strncmp(mode, "real-", 5)) return real_call(!strcmp(mode, "real-branch"), !strcmp(mode, "real-overflow"));
   if (!strcmp(mode, "whole")) return argc == 4 ? whole(argv[2]) : 2;
   return on_itself(mode);
 }

@@ -63,6 +63,12 @@ class DdspillTest(unittest.TestCase):
     def test_two_runs_that_do_not_fit_one_stop_get_two(self):
         self.check("budget")
 
+    def test_the_move_ends_when_the_session_asks(self):
+        self.assertIn("stopped early", self.check("end"))
+
+    def test_an_x86_client_is_left_alone(self):
+        self.check("x86")
+
     def test_too_little_storage_changes_nothing(self):
         self.assertIn("not enough storage", self.check("storage"))
         self.assertIn("not enough storage", self.check("no-room"))
@@ -97,7 +103,7 @@ class DdspillTest(unittest.TestCase):
 
     @unittest.skipUnless(platform.machine() == "aarch64", "the tool changes arm64 registers")
     def test_calls_on_a_real_thread(self):
-        for mode in ("real-signal", "real-branch"):
+        for mode in ("real-signal", "real-overflow", "real-branch"):
             with self.subTest(mode):
                 code, text = self.run_mode(mode)
                 self.assertIn(code, (0, 77), text)
