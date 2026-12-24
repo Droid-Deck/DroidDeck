@@ -385,7 +385,7 @@ static void pace_note_buffer(const void *buffer) {
 static int64_t g_last_vsync_ns;
 static int64_t g_tick_vsync_ns;
 static int64_t g_refresh_ns = 16666667;
-static struct wl_event_source *g_fallback_timer;
+static struct wl_event_source *g_fallback_timer, *g_unwaited_timer;
 static int g_fallback_armed;
 
 volatile int g_fps_limit;
@@ -470,6 +470,7 @@ static struct {
 static void schedule_render(void);
 static void on_commit_idle(void *data);
 static int on_fallback_timer(void *data);
+static int on_unwaited_timer(void *data);
 
 static int64_t now_ns(void) {
     struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -1825,8 +1826,17 @@ static void surface_commit(struct wl_client *c, struct wl_resource *r) {
         surface_state_apply(s, st);
         free(st);
     }
-    if (unwaited) { g_unwaited = s; g_unwaited_since_ns = now_ns(); }
-    else if (attaches && g_unwaited == s) { g_unwaited = NULL; g_unwaited_since_ns = 0; }
+    if (unwaited) {
+        g_unwaited = s;
+        g_unwaited_since_ns = now_ns();
+        if (!g_unwaited_timer)
+            g_unwaited_timer = wl_event_loop_add_timer(wl_display_get_event_loop(g_display),
+                                                       on_unwaited_timer, NULL);
+        if (g_unwaited_timer) wl_event_source_timer_update(g_unwaited_timer, 8);
+    } else if (attaches && g_unwaited == s) {
+        g_unwaited = NULL;
+        g_unwaited_since_ns = 0;
+    }
 }
 static void surface_set_buffer_transform(struct wl_client *c, struct wl_resource *r, int32_t t) {}
 static void surface_set_buffer_scale(struct wl_client *c, struct wl_resource *r, int32_t s) {}
@@ -3651,6 +3661,14 @@ static void render_scene(int64_t scene_clock_ns) {
     const int64_t scene_ns = now_ns() - t_scene;
     g_perf.scene_ns += scene_ns;
     if (scene_ns > g_perf.scene_max_ns) g_perf.scene_max_ns = scene_ns;
+}
+
+static int on_unwaited_timer(void *data) {
+    if (!g_unwaited) return 0;
+    settle_unwaited();
+    if (!g_unwaited) schedule_render();
+    else if (g_unwaited_timer) wl_event_source_timer_update(g_unwaited_timer, 8);
+    return 0;
 }
 
 static int on_fallback_timer(void *data) {
