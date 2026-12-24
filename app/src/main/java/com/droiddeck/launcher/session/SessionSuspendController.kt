@@ -653,12 +653,13 @@ internal class SessionSuspendController(
         }
         val start = nowMillis()
         try {
-            // The largest one, the game, gets the free memory first.
-            for (group in listOf(chosen.take(1), chosen.drop(1))) {
+            // The largest one, the game, gets the free memory first, for at most half of the time.
+            for ((index, group) in listOf(chosen.take(1), chosen.drop(1)).withIndex()) {
+                val end = start + READ_BACK_TIMEOUT_MS * (index + 1) / 2
                 for (record in group) send(record, SIGURG)
                 var swap = memoryKb(group).second
                 var unchanged = 0
-                while (group.isNotEmpty() && !closing && nowMillis() - start < READ_BACK_TIMEOUT_MS) {
+                while (group.isNotEmpty() && !closing && nowMillis() < end) {
                     sleep(READ_BACK_POLL_MS)
                     val current = memoryKb(group).second
                     unchanged = if (current == swap) unchanged + 1 else 0

@@ -769,20 +769,28 @@ class SessionSuspendControllerTest {
         assertEquals(listOf(Triple(2, 0L, 4_000_000L)), fixture.pagedIn)
     }
 
+    @Test fun aSlowLargestProcessLeavesTimeForTheOthers() {
+        val fixture = fixture(17)
+        fixture.addService(2_000_000L)
+        fixture.control.writeText("0")
+        fixture.controller.freeze(pageOut = true) { assertTrue(it) }
+        fixture.readBackStepKb = 1_000L
+        val before = fixture.now
+        fixture.controller.resume { assertTrue(it) }
+        assertTrue(fixture.gameSwapAtServiceRequest!! > 0L)
+        assertTrue(fixture.serviceReadBackAt!! - before < 4_000L)
+        assertEquals(0L, fixture.service.swap)
+    }
+
     @Test fun readBackFinishesTheLargestProcessBeforeTheOthers() {
         val fixture = fixture(17)
         fixture.addService(2_000_000L)
         fixture.control.writeText("0")
         fixture.controller.freeze(pageOut = true) { assertTrue(it) }
         val before = fixture.signals.size
-        var otherAtGameSwap: Long? = null
-        fixture.afterSleep = {
-            val asked = fixture.signals.drop(before).filter { it.signal == URG }.map { it.pid }
-            if (asked == listOf(GAME)) otherAtGameSwap = fixture.service.swap
-        }
         fixture.controller.resume { assertTrue(it) }
         assertEquals(listOf(GAME, SERVICE), fixture.signals.drop(before).filter { it.signal == URG }.map { it.pid })
-        assertEquals(1_000_000L, otherAtGameSwap)
+        assertEquals(0L, fixture.gameSwapAtServiceRequest)
         assertEquals("0 ${fixture.totalKb / 8}", fixture.readBackRequest)
         assertEquals(listOf(Triple(2, 0L, 4_000_000L)), fixture.pagedIn)
     }
@@ -1166,6 +1174,9 @@ class SessionSuspendControllerTest {
         val pagedIn = mutableListOf<Triple<Int, Long, Long>>()
         var availableKb = 8_000_000L
         var readBackRequest: String? = null
+        var readBackStepKb = 1_000_000L
+        var gameSwapAtServiceRequest: Long? = null
+        var serviceReadBackAt: Long? = null
         var totalKb = 16_000_000L
         private var gameResidentKb = 4_000_000L
         private var gameSwapKb = 0L
@@ -1239,7 +1250,10 @@ class SessionSuspendControllerTest {
                 }
             } else if (signal == URG && pid == SERVICE) {
                 if (request == "1") service.out = true
-                if (request?.substringBefore(' ') == "0") service.into = true
+                if (request?.substringBefore(' ') == "0") {
+                    service.into = true
+                    gameSwapAtServiceRequest = gameSwapKb
+                }
             } else if (signal == URG) {
                 if (request?.startsWith("4") == true) {
                     if (!handlerReplaced) {
@@ -1369,12 +1383,13 @@ class SessionSuspendControllerTest {
                 if (!service.out) File(control.parentFile, "${control.name}.ack.$SERVICE").writeText("1")
             }
             if (service.into) {
+                serviceReadBackAt = now
                 service.resident += service.swap
                 service.swap = 0L
                 service.into = false
             }
             if (pagingIn) {
-                val moved = minOf(gameSwapKb, 1_000_000L)
+                val moved = minOf(gameSwapKb, readBackStepKb)
                 gameSwapKb -= moved
                 gameResidentKb += moved
                 if (gameSwapKb == 0L) pagingIn = false
