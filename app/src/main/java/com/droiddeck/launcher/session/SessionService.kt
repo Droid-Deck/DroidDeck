@@ -1663,6 +1663,7 @@ class SessionService : Service() {
             if (file.name.startsWith(".uinput-") || (node != null && node >= FIRST_VIRTUAL_PAD) ||
                 (hiddenPad && node == 0)) file.delete()
         }
+        if (restoreFrom != null) File(LinuxRuntime.sessionRoot(this), "steam-stop").delete()
         val padsBack = restoreFrom?.let { SessionSnapshots.putBackInput(this, it.id, fakeInputDir) } ?: true
         guest.add("FAKE_EVDEV_DIR=" + fakeInputDir.path)
         val rings = FakeInputWriter.getRingEnv(fakeInputDir)
@@ -2450,6 +2451,11 @@ class SessionService : Service() {
             if (token != gameExitWatchToken || gen != sessionGen || !SessionState.running ||
                 SessionState.stopRequested || SessionState.mode != MODE_STEAM ||
                 SessionState.gameId != gameId || pendingSteamGameId != null) {
+                return@postDelayed
+            }
+
+            if (snapshotSaving) {
+                returnAfterGame(gameId, gen, token, syncDeadline)
                 return@postDelayed
             }
 
