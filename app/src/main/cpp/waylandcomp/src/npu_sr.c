@@ -215,6 +215,7 @@ static void run_graph(void) {
         pthread_mutex_lock(&g_mu);
         g_building = 0;
         g_failed_w = g_failed_h = 0;
+        g_late_runs = g_runs_in_time = 0;
         droiddeck_log("effects", "NPU upscaler: discarded the graph from an ended DSP session");
     } else {
         g_run_ok = ok;
