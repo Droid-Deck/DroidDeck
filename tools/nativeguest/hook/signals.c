@@ -308,10 +308,14 @@ static int ddnatv_apply_sigchld(int (*real_sig)(int, const struct sigaction *, s
 static int ddnatv_action(int (*real_sig)(int, const struct sigaction *, struct sigaction *), int sig,
                          const struct sigaction *act, struct sigaction *oldact);
 
+static void ddnatv_interrupt_own_wait(void) {
+    if (ddnatv_memory_owner() == (pid_t)syscall(SYS_getpid)) ddnatv_interrupt_wait();
+}
+
 static void ddnatv_sigchld_handler(int sig, siginfo_t *info, void *ctx) {
     struct sigaction app = g_app_sigchld;
     if (app.sa_handler != SIG_DFL && app.sa_handler != SIG_IGN) {
-        if (!(app.sa_flags & SA_RESTART)) ddnatv_interrupt_wait();
+        if (!(app.sa_flags & SA_RESTART)) ddnatv_interrupt_own_wait();
         if (app.sa_flags & SA_RESETHAND) {
             // as the kernel would: the default from now on, with the handler only for a named program
             g_app_sigchld.sa_handler = SIG_DFL;
@@ -348,12 +352,12 @@ static ddnatv_plain_f g_plain_handlers[_NSIG];
 static ddnatv_info_f g_info_handlers[_NSIG];
 
 static void ddnatv_interrupting_plain(int sig) {
-    ddnatv_interrupt_wait();
+    ddnatv_interrupt_own_wait();
     __atomic_load_n(&g_plain_handlers[sig], __ATOMIC_ACQUIRE)(sig);
 }
 
 static void ddnatv_interrupting_info(int sig, siginfo_t *info, void *ctx) {
-    ddnatv_interrupt_wait();
+    ddnatv_interrupt_own_wait();
     __atomic_load_n(&g_info_handlers[sig], __ATOMIC_ACQUIRE)(sig, info, ctx);
 }
 
