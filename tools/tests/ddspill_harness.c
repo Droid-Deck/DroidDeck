@@ -1,6 +1,6 @@
 // Runs ddspill's own code for test_ddspill.py. Built as steamwebhelper, with libddsession.so (memspill.c) preloaded.
 //   find, guards, table        the search for swapped memory, and the table
-//   storage, no-room, status, busy, busy-ends, inside, move, again, rseq, signal, branch
+//   storage, no-room, status, busy, busy-ends, inside, move, again, closed, budget, rseq, signal, branch
 //                              all of main() on this process itself: ptrace() is played here, the rest is real
 //   signals, thread-signal, killed
 //                              stop() and go() on a real process
@@ -31,6 +31,7 @@ static uint8_t stack[1 << 16];
 static uint64_t free_space = 1ULL << 40;
 static int no_room, busy_stops;
 static struct dd_spill_state *net;
+static uint64_t mapped_now, mapped_most;  // in one stop
 
 long __real_ptrace(int request, pid_t tid, void *addr, void *data);
 pid_t __real_waitpid(pid_t pid, int *status, int options);
@@ -61,6 +62,7 @@ long __wrap_ptrace(int request, pid_t tid, void *addr, void *data) {
     case PTRACE_SEIZE: return 0;
     case PTRACE_INTERRUPT:
       stops++;
+      mapped_now = 0;
       if (busy_stops && stops > busy_stops) net->busy = 0;
       next_status = PTRACE_EVENT_STOP << 16 | SIGTRAP << 8 | 0x7f;
       if (stops == signal_at_stop) interrupted = 1, next_status = SIGUSR1 << 8 | 0x7f;
@@ -80,6 +82,8 @@ long __wrap_ptrace(int request, pid_t tid, void *addr, void *data) {
         return 0;
       }
       CHECK(now_regs.pc == svc_at);
+      if (now_regs.x[8] == SYS_mmap && now_regs.x[3] & MAP_FIXED) mapped_now += now_regs.x[1];
+      if (mapped_now > mapped_most) mapped_most = mapped_now;
       now_regs.x[0] = (uint64_t)syscall((long)now_regs.x[8], now_regs.x[0], now_regs.x[1], now_regs.x[2], now_regs.x[3], now_regs.x[4], now_regs.x[5]);
       if (now_regs.x[0] == (uint64_t)-1) now_regs.x[0] = (uint64_t)-errno;
       next_status = SIGTRAP << 8 | 0x7f;
@@ -255,6 +259,23 @@ static int on_itself(const char *mode) {
     CHECK(moved_pages(4, 40) == 36 && moved_pages(200, 1400) == 1200 && moved_pages(2000, 2100) == 100);
     CHECK(!madvise(region, PAGES * PAGE, MADV_DONTNEED) && moved_pages(0, PAGES) == 0);
     for (size_t i = 0; i < PAGES; i++) CHECK(holds(i, 0));
+  } else if (!strcmp(mode, "closed")) {
+    CHECK(run() == 0);
+    uint64_t first = net->table;
+    uint8_t *closed = region + 200 * PAGE;
+    CHECK(!mprotect(closed, 600 * PAGE, PROT_NONE) && !mprotect(closed + 600 * PAGE, 600 * PAGE, PROT_READ | PROT_EXEC));
+    swap(3, 2000, 2100);
+    CHECK(run() == 0 && net->table != first && moved_pages(2000, 2100) == 100);
+    CHECK(read_maps(0) == 0 && prot_of(&(struct run){(uint64_t)closed, PAGE}) == -1);
+    CHECK(prot_of(&(struct run){(uint64_t)region + 2000 * PAGE, PAGE}) == (PROT_READ | PROT_WRITE));
+    CHECK(!mprotect(closed, 1200 * PAGE, PROT_READ | PROT_WRITE));
+    for (size_t i = 0; i < PAGES; i++) CHECK(holds(i, value(i)));
+    CHECK(!madvise(closed, 1200 * PAGE, MADV_DONTNEED));
+    for (size_t i = 0; i < PAGES; i++) CHECK(holds(i, i >= 200 && i < 1400 ? 0 : value(i)));
+  } else if (!strcmp(mode, "budget")) {
+    swap(0, 0, 0), swap(1, 100, 868), swap(2, 900, 1668);
+    CHECK(run() == 0 && moved_pages(0, PAGES) == 2 * 768);
+    if (mapped_most > PIECE) printf("%llu KB in one stop\n", (unsigned long long)mapped_most >> 10), _exit(1);
   } else if (!strcmp(mode, "rseq")) {
     rseq_at = (uint64_t)region + 7 * PAGE + 128;
     CHECK(run() == 0);

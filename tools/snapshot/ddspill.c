@@ -308,7 +308,8 @@ static int mark(const struct run *r) {
   return 0;
 }
 
-// Private memory without a file behind it, as mapped now.
+// Private memory without a file behind it, as mapped now, and all that is mapped to a file of this tool: a discard has to
+// find that also when it could not be read at this moment.
 static int read_maps(int flags) {
   char p[64], line[1024];
   snprintf(p, sizeof p, "/proc/%d/%s", target, flags ? "smaps" : "maps");
@@ -332,11 +333,12 @@ static int read_maps(int flags) {
         uint32_t i;
         if (pread64(mem, &i, 4, (off64_t)q) == 4 && i == 0xd4000001) svc_at = q;
       }
-    if (perm[0] != 'r' || perm[2] == 'x' || perm[3] != 'p') continue;
-    if (name[0] && strcmp(name, "[heap]") && strncmp(name, "[anon:", 6) && !strstr(name, "/" DD_SPILL_NAME)) continue;
+    int moved = strstr(name, "/" DD_SPILL_NAME) != NULL, usable = perm[0] == 'r' && perm[2] != 'x' && perm[3] == 'p';
+    if (!moved && (!usable || (name[0] && strcmp(name, "[heap]") && strncmp(name, "[anon:", 6)))) continue;
     ours = 1;
     if (nvmas == vroom) vmas = realloc(vmas, (vroom = vroom ? vroom * 2 : 4096) * sizeof *vmas);
-    vmas[nvmas++] = (struct vma){a, b, PROT_READ | (perm[1] == 'w' ? PROT_WRITE : 0), a <= old_table && old_table < b, strstr(name, "/" DD_SPILL_NAME) != NULL};
+    vmas[nvmas++] = (struct vma){a, b, usable ? PROT_READ | (perm[1] == 'w' ? PROT_WRITE : 0) : -1,
+                                 !usable || (a <= old_table && old_table < b), moved};
   }
   fclose(f);
   return svc_at ? 0 : -1;
@@ -483,7 +485,7 @@ int main(int argc, char **argv) {
       if (fd < 0) { printf("open in the process: %ld\n", fd); go(); bad = 1; break; }
     }
     uint64_t rseq = rseq_page();
-    for (uint64_t piece = 0; i < nruns && piece < PIECE && !bad && (!piece || ms() - t < LONGEST_STOP); i++) {
+    for (uint64_t piece = 0; i < nruns && piece < PIECE && !bad && (!piece || (piece + runs[i].len <= PIECE && ms() - t < LONGEST_STOP)); i++) {
       struct run *r = &runs[i];
       if (rseq >= r->addr && rseq < r->addr + r->len) continue;
       int prot = prot_of(r);

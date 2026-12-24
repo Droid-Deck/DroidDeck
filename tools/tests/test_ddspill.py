@@ -57,6 +57,12 @@ class DdspillTest(unittest.TestCase):
     def test_a_second_run_keeps_what_the_first_moved(self):
         self.check("again")
 
+    def test_moved_memory_that_cannot_be_read_during_a_second_run_stays_in_the_table(self):
+        self.check("closed")
+
+    def test_two_runs_that_do_not_fit_one_stop_get_two(self):
+        self.check("budget")
+
     def test_too_little_storage_changes_nothing(self):
         self.assertIn("not enough storage", self.check("storage"))
         self.assertIn("not enough storage", self.check("no-room"))
