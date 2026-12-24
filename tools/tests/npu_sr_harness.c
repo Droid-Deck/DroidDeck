@@ -62,6 +62,7 @@ wl_fsr4_qnn *wl_fsr4_qnn_init_built_layout(const char *dir, const uint8_t *wpack
     return fails ? NULL : (wl_fsr4_qnn *)&graph;
 }
 void wl_fsr4_qnn_free(wl_fsr4_qnn *q) { (void)q; frees++; }
+int wl_fsr4_qnn_kill_stuck_dsp_session(void) { return -1; }
 const char *wl_fsr4_qnn_last_error(void) { return ""; }
 void *wl_fsr4_qnn_ahb(const wl_fsr4_qnn *q) { return (void *)q; }
 int wl_fsr4_qnn_dmabuf_fd(const wl_fsr4_qnn *q) { (void)q; return -1; }
