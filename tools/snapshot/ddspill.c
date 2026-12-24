@@ -543,7 +543,7 @@ int main(int argc, char **argv) {
       if (at != (long)r->addr) { printf("mmap: %ld\n", at); bad = 1; break; }
       off += r->len, moved += r->len, piece += r->len;
     }
-    call(SYS_close, (uint64_t)fd, 0, 0, 0, 0, 0);
+    if (call(SYS_close, (uint64_t)fd, 0, 0, 0, 0, 0)) bad = 1;
     go();
     t = ms() - t;
     together += t, stops++;

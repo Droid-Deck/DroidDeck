@@ -459,7 +459,12 @@ static int real_signals(void) {
   start();
   pid_t sender = fork();
   if (!sender) {
-    for (int i = 0; i < 1000; i++) kill(target, i % 10 ? SIGRTMIN : SIGSEGV), usleep(500);
+    for (int i = 0; i < 1000; i++) {
+      kill(target, i % 10 ? SIGRTMIN : SIGSEGV);
+      usleep(500);
+      // Two of these at once would arrive as one.
+      while (i % 10 == 0 && __atomic_load_n(&seen->got, __ATOMIC_SEQ_CST) <= i) usleep(500);
+    }
     _exit(0);
   }
   int st, any = 0;
