@@ -39,6 +39,23 @@ const update = async () => { report(); overviewCb(); await null; await null; };
 const [script, scenario, flag, prior] = process.argv.slice(1);
 if (flag) store.droiddeckDownloadsPaused = "1";
 (async () => {
+if (scenario === "legacy-tick-read-failure") {
+  const handler = { ours: true, stopped: false, tick() {
+    this.ours = false;
+    try { localStorage.removeItem("droiddeckDownloadsPaused"); } catch (e) {}
+    return "left to the user";
+  } };
+  window.__droiddeckDlPause = handler;
+  failRead = true; failRemove = true;
+  const first = eval(require("fs").readFileSync(script, "utf8"));
+  const fenced = !!window.__droiddeckDlPauseMarkerUnsafe;
+  const detached = !window.__droiddeckDlPause;
+  failRead = false; failRemove = false;
+  const second = eval(require("fs").readFileSync(script, "utf8"));
+  console.log(JSON.stringify({ first, second, fenced, detached, calls,
+    flag: store.droiddeckDownloadsPaused ?? null }));
+  return;
+}
 if (scenario === "owned-read-failure") {
   const first = eval(require("fs").readFileSync(prior, "utf8"));
   press(); report(); await update();
@@ -279,6 +296,15 @@ class ScriptTest(unittest.TestCase):
         self.assertEqual(r["first"], "unavailable")
         self.assertEqual(r["calls"], [])
         self.assertEqual(r["flag"], "1")
+
+    def test_legacy_tick_read_failure_fences_leftover_marker(self):
+        r = self.download("legacy-tick-read-failure", flag="1")
+        self.assertEqual(r["first"], "left to the user")
+        self.assertTrue(r["fenced"])
+        self.assertTrue(r["detached"])
+        self.assertEqual(r["second"], "resumed")
+        self.assertEqual(r["calls"], [])
+        self.assertIsNone(r["flag"])
 
     def test_decided_cleanup_resumes_owned_pause_when_marker_read_fails(self):
         with tempfile.TemporaryDirectory() as tmp:
