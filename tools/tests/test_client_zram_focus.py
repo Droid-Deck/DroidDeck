@@ -429,11 +429,35 @@ check "" "" " 413150"
 
     def test_the_client_is_trimmed_largest_first(self):
         source = function_source('dd_largest_first')
-        result = run_bash('declare -A anon=([10]=300 [20]=900 [30]=300 [40]=0)\n'
-                          'dd_zram_usage() { _dd_anon=${anon[$1]}; }\n%s\n'
-                          'dd_largest_first 10 20 30 40; echo "${_dd_sorted[*]}"\ndd_largest_first; echo "[${_dd_sorted[*]}]"' % source)
+        with tempfile.TemporaryDirectory() as tmp:
+            shims = Path(tmp) / 'shims'
+            shims.mkdir()
+            sort_shim = shims / 'sort'
+            sort_shim.write_text('#!/bin/sh\necho sort-forked >&2\nexit 99\n')
+            sort_shim.chmod(0o755)
+            result = run_bash(
+                'declare -A anon=([10]=300 [20]=900 [30]=300 [40]=0 [50]=900)\n'
+                'dd_zram_usage() { _dd_anon=${anon[$1]}; }\n%s\n'
+                'dd_largest_first 10 20 30 40 50; echo "${_dd_sorted[*]}"\n'
+                'dd_largest_first 99; echo "${_dd_sorted[*]}"\n'
+                'dd_largest_first; echo "[${_dd_sorted[*]}]"' % source,
+                env={'PATH': f'{shims}:/usr/bin:/bin'},
+            )
+            proc = Path(tmp) / 'proc'
+            (proc / '101').mkdir(parents=True)
+            (proc / '102').mkdir(parents=True)
+            (proc / '102/status').write_text('RssAnon: 512 kB\nVmSwap: 0 kB\n')
+            usage_src = function_source('dd_zram_usage').replace('/proc/$_p/status', str(proc) + '/$_p/status')
+            real_result = run_bash(
+                f'{usage_src}\n{source}\n_dd_anon=999\ndd_largest_first 101 102; echo "${{_dd_sorted[*]}}|$_dd_anon"',
+                env={'PATH': f'{shims}:/usr/bin:/bin'},
+            )
         self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual(['20 10 30 40', '[]'], result.stdout.splitlines())
+        self.assertEqual('', result.stderr)
+        self.assertEqual(['20 50 10 30 40', '99', '[]'], result.stdout.splitlines())
+        self.assertEqual(0, real_result.returncode, real_result.stderr)
+        self.assertEqual('', real_result.stderr)
+        self.assertEqual('102 101|512', real_result.stdout.strip())
 
     def test_dd_zram_scan_checks_epic_hidden_environ_without_forking_grep(self):
         with tempfile.TemporaryDirectory() as tmp:

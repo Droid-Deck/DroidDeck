@@ -1,15 +1,29 @@
-#!/usr/bin/python3
+#!/usr/bin/python3 /usr/local/bin/droiddeck-helper
+import importlib
 import importlib.machinery
 import importlib.util
 import os
 from pathlib import Path
 import re
-import subprocess
 import sys
 import threading
 import time
-import uuid
+import types
 
+
+class DeferredAsyncio(types.ModuleType):
+    """PyGObject imports asyncio, and OpenSSL with it (6 MB), for coroutines that nothing here uses. These are the two
+    names its C module takes at its start; any other name loads the real module."""
+    InvalidStateError = type("InvalidStateError", (Exception,), {})
+    _get_running_loop = staticmethod(lambda: None)
+
+    def __getattr__(self, name):
+        if sys.modules.get("asyncio") is self:
+            del sys.modules["asyncio"]
+        return getattr(importlib.import_module("asyncio"), name)
+
+
+sys.modules.setdefault("asyncio", DeferredAsyncio("asyncio"))
 import gi
 
 gi.require_version("Gio", "2.0")
@@ -100,7 +114,7 @@ class LoginManager:
                 reply.return_dbus_error(NAME + ".OperationInProgress", "The session is already pausing")
                 return
             self.cancel_native_wake()
-            self.pending = uuid.uuid4().hex
+            self.pending = os.urandom(16).hex()
             self.pending_idle = False
             self.notify(True)
             reply.return_value(None)
@@ -355,6 +369,7 @@ class LoginManager:
 
 
 def agent(*args, timeout=ASLEEP_WAIT):
+    import subprocess
     try:
         done = subprocess.run([str(AGENT), *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL, text=True, timeout=timeout)
@@ -385,7 +400,7 @@ def load_netmanager():
     return module
 
 
-def main():
+def main(argv):
     directory = os.environ.get("DD_LAUNCH_DIR")
     if not directory or not Path(directory).is_dir():
         sys.exit("droiddeck-login1: no DroidDeck session directory")
@@ -410,10 +425,11 @@ def main():
 
     owners = [Gio.bus_own_name(Gio.BusType.SYSTEM, name, Gio.BusNameOwnerFlags.NONE, connected, acquired, lost)
               for name in (NAME, UPOWER)]
-    if "--with-netmanager" in sys.argv[1:]:
+    if "--with-netmanager" in argv:
         owners.append(load_netmanager().own(loop))
     try:
-        loop.run()
+        # PyGObject's own MainLoop.run() looks for an asyncio loop to join.
+        getattr(super(GLib.MainLoop, loop), "run", loop.run)()
     finally:
         ready.unlink(missing_ok=True)
         for owner in owners:
@@ -421,4 +437,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1:])

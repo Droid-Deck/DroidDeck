@@ -1167,6 +1167,53 @@ class FocusSnapshotTest(unittest.TestCase):
             self.assertEqual(json.loads(path.read_text()), {'focusedApp': 769, 't': 1, 'seq': 1})
 
 
+class DevToolsHttpTest(unittest.TestCase):
+
+    def targets(self, *parts):
+        server = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(server.close)
+
+        def serve():
+            conn, _ = server.accept()
+            with conn:
+                conn.recv(4096)
+                try:
+                    for part in parts:
+                        conn.sendall(part)
+                        time.sleep(0.02)
+                except OSError:
+                    pass
+
+        threading.Thread(target=serve, daemon=True).start()
+        with patch.object(agent, "cdp_port", return_value=server.getsockname()[1]):
+            return agent.cdp_targets(None, timeout=2)
+
+    def failure(self, *parts):
+        with self.assertRaises(agent.AgentError) as caught:
+            self.targets(*parts)
+        return caught.exception.code
+
+    def test_an_answer_split_anywhere_is_read_to_its_length(self):
+        body = json.dumps([{"title": "SharedJSContext"}] * 40).encode()
+        answer = b"HTTP/1.1 200 OK\r\nContent-Length:%d\r\nContent-Type: application/json\r\n\r\n" % len(body) + body
+        for cut in (5, 19, answer.index(b"\r\n\r\n") + 2, len(answer) - 3):
+            with self.subTest(cut):
+                self.assertEqual(len(self.targets(answer[:cut], answer[cut:])), 40)
+
+    def test_without_a_length_the_answer_ends_with_the_connection(self):
+        self.assertEqual(self.targets(b"HTTP/1.1 200 OK\r\n\r\n[1,", b"2]"), [1, 2])
+
+    def test_failed_answers_are_unreachable(self):
+        self.assertEqual(self.failure(b"HTTP/1.1 500 No\r\nContent-Length: 2\r\n\r\n[]"), "DEVTOOLS_UNREACHABLE")
+        self.assertEqual(self.failure(b"HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\n[]"), "DEVTOOLS_UNREACHABLE")
+        self.assertEqual(self.failure(b"HTTP/1.1 200"), "DEVTOOLS_UNREACHABLE")
+        self.assertEqual(self.failure(), "DEVTOOLS_UNREACHABLE")
+
+    def test_an_answer_over_the_cap_is_refused(self):
+        part = b"x" * (agent.RESPONSE_CAP // 2 + 1)
+        self.assertEqual(self.failure(b"HTTP/1.1 200 OK\r\n\r\n", part, part), "RESPONSE_TOO_LARGE")
+
+
 class VrFocusTest(unittest.TestCase):
     def test_scene_dashboard_and_external_focus_changes(self):
         focus = agent.VrSceneFocus()

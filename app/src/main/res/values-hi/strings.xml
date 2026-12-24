@@ -1941,7 +1941,7 @@
     <string name="second_key_clear">साफ़ करें</string>
     <string name="game_sync_err_runtime">पहले रनटाइम इंस्टॉल करें</string>
     <string name="game_sync_err_steam_library">Steam लाइब्रेरी उपलब्ध नहीं है</string>
-    <string name="game_sync_err_previous_sd">पिछली SD लाइब्रेरी उपलब्ध नहीं है</string>
+    <string name="game_sync_skipped">छोड़े गए, स्टोरेज नहीं मिला: %1$s. इनकी गेम फ़ाइलें रखी गई हैं।</string>
     <string name="game_sync_err_game_storage">गेम स्टोरेज उपलब्ध नहीं है</string>
     <string name="game_sync_err_manifests">Steam मेनिफ़ेस्ट उपलब्ध नहीं हैं</string>
     <string name="content_system_many">कई सिस्टम</string>
