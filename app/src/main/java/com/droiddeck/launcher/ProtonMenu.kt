@@ -200,6 +200,22 @@ internal class ProtonMenu(
         }, "proton-updates").start()
     }
 
+    /** Retry the first-run Proton step without waiting for the next automatic update interval. */
+    fun retryOwn() {
+        val tool = ProtonExtras.tools.first { it.id == ProtonExtras.OWN }
+        if (!LinuxRuntime.isInstalled(activity)) {
+            prefetchOwn()
+            return
+        }
+        activity.getSharedPreferences("proton-auto-updates", android.content.Context.MODE_PRIVATE).edit()
+            .remove("${tool.id}.tag").remove("${tool.id}.at").apply()
+        if (ProtonExtras.ownProtonInstalled(activity)) {
+            Onboarding.recheck(activity)
+            return
+        }
+        ensureAutoUpdates()
+    }
+
     /** Downloads the DroidDeck Proton archive while the runtime installs; the install step later finds it whole. */
     fun prefetchOwn() {
         val tool = ProtonExtras.tools.first { it.id == ProtonExtras.OWN }
