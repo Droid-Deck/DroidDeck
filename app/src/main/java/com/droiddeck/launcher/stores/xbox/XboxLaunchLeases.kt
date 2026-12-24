@@ -10,6 +10,7 @@ internal class XboxLaunchLeases(private val now: () -> Long) {
         val account: String,
         val session: String,
         var expires: Long,
+        var outageDeadline: Long? = null,
         val resources: MutableList<Closeable> = mutableListOf(),
     )
     private val leases = HashMap<String, Lease>()
@@ -43,7 +44,10 @@ internal class XboxLaunchLeases(private val now: () -> Long) {
     }
     @Synchronized fun valid(token: String, id: String, account: String?, session: String?, suspended: Boolean = false): Boolean {
         val lease = leases[token] ?: return false
-        return lease.id == id && lease.account == account && lease.session == session && (suspended || lease.expires > now())
+        val current = now()
+        val outageExpired = lease.outageDeadline?.let { it <= current } ?: false
+        return lease.id == id && lease.account == account && lease.session == session &&
+            !outageExpired && (suspended || lease.expires > current)
     }
     @Synchronized fun admit(token: String, id: String, account: StoreAccounts.AccountState, session: String?): Boolean =
         when (account) {
@@ -52,17 +56,23 @@ internal class XboxLaunchLeases(private val now: () -> Long) {
         }
     @Synchronized fun renew(token: String, id: String, account: StoreAccounts.AccountState, session: String?): Boolean {
         val lease = leases[token] ?: return false
-        if (lease.id != id || lease.session != session || lease.expires <= now()) return false
+        val current = now()
+        if (lease.id != id || lease.session != session || lease.expires <= current) return false
+        if (lease.outageDeadline?.let { it <= current } == true) return false
         return when (account) {
             is StoreAccounts.AccountState.SignedIn -> {
                 if (lease.account != account.name) false
                 else {
-                    lease.expires = now() + 60_000
+                    lease.expires = current + 60_000
+                    lease.outageDeadline = null
                     true
                 }
             }
             StoreAccounts.AccountState.Unavailable -> {
-                lease.expires = minOf(lease.expires, now() + 60_000)
+                val deadline = lease.outageDeadline ?: minOf(lease.expires, current + 60_000).also {
+                    lease.outageDeadline = it
+                }
+                lease.expires = minOf(lease.expires, deadline)
                 true
             }
             StoreAccounts.AccountState.SignedOut -> false
@@ -72,14 +82,36 @@ internal class XboxLaunchLeases(private val now: () -> Long) {
         renew(token, id, account?.let { StoreAccounts.AccountState.SignedIn(it) } ?: StoreAccounts.AccountState.SignedOut, session)
     @Synchronized fun release(token: String): Closeable? = leases.remove(token)?.let { combine(it.resources) }
     @Synchronized fun stale(account: StoreAccounts.AccountState, session: String?, suspended: Boolean): List<Closeable> {
+        val current = now()
         fun accountAllowed(lease: Lease): Boolean = when (account) {
             is StoreAccounts.AccountState.SignedIn -> lease.account == account.name
             StoreAccounts.AccountState.Unavailable -> true
             StoreAccounts.AccountState.SignedOut -> false
         }
-        if (suspended) leases.values.filter { accountAllowed(it) && it.session == session }
-            .forEach { it.expires = maxOf(it.expires, now() + 60_000) }
-        val expired = leases.filterValues { !accountAllowed(it) || it.session != session || (!suspended && it.expires <= now()) }.keys
+        when (account) {
+            is StoreAccounts.AccountState.SignedIn -> {
+                leases.values.filter { it.account == account.name && it.session == session }.forEach {
+                    it.outageDeadline = null
+                    if (suspended) it.expires = maxOf(it.expires, current + 60_000)
+                }
+            }
+            StoreAccounts.AccountState.Unavailable -> {
+                leases.values.filter { it.session == session }.forEach {
+                    if (it.outageDeadline == null) {
+                        val deadline = if (suspended) current + 60_000 else minOf(it.expires, current + 60_000)
+                        it.outageDeadline = deadline
+                        if (suspended) it.expires = maxOf(it.expires, deadline)
+                    }
+                }
+            }
+            StoreAccounts.AccountState.SignedOut -> Unit
+        }
+        val expired = leases.filterValues { lease ->
+            !accountAllowed(lease) ||
+                lease.session != session ||
+                (lease.outageDeadline?.let { it <= current } == true) ||
+                (!suspended && lease.expires <= current)
+        }.keys
         return expired.mapNotNull { leases.remove(it)?.let { lease -> combine(lease.resources) } }
     }
     @Synchronized fun stale(account: String?, session: String?, suspended: Boolean): List<Closeable> =

@@ -70,15 +70,12 @@ internal object XboxRuntime {
             val titleId = runCatching { XboxManifest.read(game.first).titleId }.getOrDefault("")
             val presenceBridge = if (titleId.isNotEmpty()) {
                 val lifecycle = {
+                    val signedIn = StoreAccounts.accountState(app, Store.XBOX)
                     val live = synchronized(state) { generation == current } &&
                         launches.valid(token, id, account, session, SessionState.suspended) &&
                         SessionState.running &&
                         SessionState.sessionId == session
-                    if (!live) {
-                        XboxTitlePresence.Lifecycle.REVOKED
-                    } else {
-                        presenceLifecycle(true, account, StoreAccounts.accountState(app, Store.XBOX))
-                    }
+                    presenceLifecycle(live, account, signedIn)
                 }
                 val report: (String) -> Unit = { line -> StoresState.logLine("Xbox: $line") }
                 runCatching {

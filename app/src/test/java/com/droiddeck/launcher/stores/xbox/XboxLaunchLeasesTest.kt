@@ -122,20 +122,48 @@ class XboxLaunchLeasesTest {
 
         time = 90_000
         assertTrue(leases.renew(token, "game", StoreAccounts.AccountState.Unavailable, "session"))
-        time = 119_999
+        time = 100_000
+        leases.stale(StoreAccounts.AccountState.Unavailable, "session", suspended = true).forEach { it.close() }
+        assertEquals(0, closed)
+        time = 119_998
         leases.stale(StoreAccounts.AccountState.Unavailable, "session", suspended = true).forEach { it.close() }
         assertEquals(0, closed)
 
-        time = 180_000
+        time = 119_999
+        assertFalse(leases.valid(token, "game", "account", "session", suspended = true))
         assertFalse(leases.renew(token, "game", StoreAccounts.AccountState.Unavailable, "session"))
-        leases.stale(StoreAccounts.AccountState.Unavailable, "session", suspended = false).forEach { it.close() }
+        leases.stale(StoreAccounts.AccountState.Unavailable, "session", suspended = true).forEach { it.close() }
         assertEquals(1, closed)
         assertFalse(leases.active("game"))
+
+        val suspendedToken = launch()
+        time = 200_000
+        leases.stale(StoreAccounts.AccountState.Unavailable, "session", suspended = true).forEach { it.close() }
+        assertEquals(1, closed)
+        time = 250_000
+        leases.stale(StoreAccounts.AccountState.Unavailable, "session", suspended = true).forEach { it.close() }
+        assertEquals(1, closed)
+        time = 260_000
+        assertFalse(leases.valid(suspendedToken, "game", "account", "session", suspended = true))
+        leases.stale(StoreAccounts.AccountState.Unavailable, "session", suspended = true).forEach { it.close() }
+        assertEquals(2, closed)
+        assertFalse(leases.active("game"))
+
+        val recovered = launch()
+        time = 300_000
+        leases.stale(StoreAccounts.AccountState.Unavailable, "session", suspended = true).forEach { it.close() }
+        time = 350_000
+        leases.stale(StoreAccounts.AccountState.SignedIn("account"), "session", suspended = true).forEach { it.close() }
+        time = 450_000
+        leases.stale(StoreAccounts.AccountState.SignedIn("account"), "session", suspended = true).forEach { it.close() }
+        assertTrue(leases.valid(recovered, "game", "account", "session", suspended = true))
+        leases.release(recovered)?.close()
+        assertEquals(3, closed)
 
         val next = launch()
         assertFalse(leases.renew(next, "game", StoreAccounts.AccountState.SignedOut, "session"))
         leases.stale(StoreAccounts.AccountState.SignedOut, "session", suspended = false).forEach { it.close() }
-        assertEquals(2, closed)
+        assertEquals(4, closed)
     }
     @Test fun initialAdmissionRequiresVerifiedMatchingAccount() {
         val token = launch()
