@@ -463,10 +463,11 @@ void npu_sr_set_dir(const char *dir) {
     if (strcmp(to, g_dir)) {
         memcpy(g_dir, to, sizeof(g_dir));
         g_files++;
-        g_failed_w = g_failed_h = 0;
-        g_setup++;
         if (g_worker) pthread_cond_signal(&g_cv);
     }
+    g_failed_w = g_failed_h = 0;
+    g_setup++;
+    /* Do not clear g_ended_build_w/h here; only an explicit filter pick retries an ended build. */
     pthread_mutex_unlock(&g_mu);
 }
 
