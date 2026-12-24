@@ -343,4 +343,72 @@ class SteamClientPrefetchTest {
             serverThread.join(2000)
         }
     }
+
+    @Test fun completePartReadErrorKeepsFileWhileChecksumMismatchDeletesIt() {
+        val payload = zipOf("bin/a.bin", ByteArray(4096) { 9 })
+        val block = SteamClientPreapply.Block(
+            name = "pkg0_all",
+            file = "pkg0.zip",
+            sha2 = sha256(payload),
+            size = payload.size.toLong(),
+            zipvz = null,
+            sha2vz = null,
+        )
+        val cache = folder.newFolder("part-check")
+        val part = File(cache, "pkg0.zip.part").apply { writeBytes(payload) }
+
+        val readErr = SteamClientPrefetch.fetchPackageOnce(
+            url = "http://127.0.0.1:1/pkg0.zip",
+            part = part,
+            block = block,
+            enforceCrawl = false,
+            reportDelta = {},
+            openHashStream = { throw java.io.IOException("transient EIO") },
+        )
+        assertEquals(SteamClientPrefetch.PkgState.RETRY_SAME, readErr.state)
+        assertTrue(part.isFile)
+        assertEquals(payload.size.toLong(), part.length())
+
+        val recovered = SteamClientPrefetch.fetchPackageOnce(
+            url = "http://127.0.0.1:1/pkg0.zip",
+            part = part,
+            block = block,
+            enforceCrawl = false,
+            reportDelta = {},
+        )
+        assertEquals(SteamClientPrefetch.PkgState.DONE, recovered.state)
+        assertTrue(part.isFile)
+
+        val corrupt = ByteArray(payload.size) { 0x55 }
+        part.writeBytes(corrupt)
+        val server = ServerSocket(0)
+        val serverThread = Thread {
+            runCatching {
+                server.accept().use { s ->
+                    val reader = s.getInputStream().bufferedReader()
+                    while (true) {
+                        val h = reader.readLine() ?: break
+                        if (h.isEmpty()) break
+                    }
+                    val out = s.getOutputStream()
+                    out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                    out.flush()
+                }
+            }
+        }.apply { isDaemon = true; start() }
+        try {
+            val mismatch = SteamClientPrefetch.fetchPackageOnce(
+                url = "http://127.0.0.1:${server.localPort}/pkg0.zip",
+                part = part,
+                block = block,
+                enforceCrawl = false,
+                reportDelta = {},
+            )
+            assertEquals(SteamClientPrefetch.PkgState.NEXT_CDN, mismatch.state)
+            assertFalse(part.exists())
+        } finally {
+            server.close()
+            serverThread.join(2000)
+        }
+    }
 }

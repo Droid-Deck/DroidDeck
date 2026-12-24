@@ -522,7 +522,7 @@ object SteamClientPrefetch {
         if (!src.isFile || src.length() <= 0L) return
         if (expectedSize > 0L && src.length() != expectedSize) return
         if (fileName !in verifiedInSession) {
-            if (!allowHashing || !verifySha256(src, expectedSha256)) return
+            if (!allowHashing || checkSha256(src, expectedSha256) != HashCheck.Match) return
         }
         val dest = File(destDir, fileName)
         runCatching {
@@ -735,14 +735,27 @@ object SteamClientPrefetch {
             if (isCancelled() || SessionState.running) return CANCELLED
             val target = File(cache, block.preferredFile)
             val guestTarget = guestPackageDir?.let { File(it, block.preferredFile) }
-            val readyFile = when {
-                target.isFile && target.length() > 0 &&
-                    (block.preferredSize <= 0L || target.length() == block.preferredSize) &&
-                    verifySha256(target, block.preferredSha256) -> target
-                guestTarget != null && guestTarget.isFile && guestTarget.length() > 0 &&
-                    (block.preferredSize <= 0L || guestTarget.length() == block.preferredSize) &&
-                    verifySha256(guestTarget, block.preferredSha256) -> guestTarget
-                else -> null
+            var readyFile: File? = null
+            if (target.isFile && target.length() > 0 &&
+                (block.preferredSize <= 0L || target.length() == block.preferredSize)
+            ) {
+                when (val check = checkSha256(target, block.preferredSha256)) {
+                    HashCheck.Match -> readyFile = target
+                    HashCheck.Cancelled -> return CANCELLED
+                    is HashCheck.ReadError -> return "checksum read failed for ${block.name}: ${check.detail}"
+                    HashCheck.Mismatch -> target.delete()
+                }
+            } else if (target.exists()) {
+                target.delete()
+            }
+            if (readyFile == null && guestTarget != null && guestTarget.isFile && guestTarget.length() > 0 &&
+                (block.preferredSize <= 0L || guestTarget.length() == block.preferredSize)
+            ) {
+                when (checkSha256(guestTarget, block.preferredSha256)) {
+                    HashCheck.Match -> readyFile = guestTarget
+                    HashCheck.Cancelled -> return CANCELLED
+                    is HashCheck.ReadError, HashCheck.Mismatch -> Unit
+                }
             }
             if (readyFile != null) {
                 if (readyFile == target) verifiedInSession.add(block.preferredFile)
@@ -756,7 +769,6 @@ object SteamClientPrefetch {
                 }
             } else {
                 if (isCancelled() || SessionState.running || Thread.currentThread().isInterrupted) return CANCELLED
-                if (target.exists()) target.delete()
                 todo.add(idx to block)
             }
         }
@@ -892,16 +904,24 @@ object SteamClientPrefetch {
         return lastError
     }
 
-    private enum class PkgState { DONE, RETRY_SAME, NEXT_CDN, CRAWLING, CANCELLED }
-    private data class PkgOutcome(val state: PkgState, val error: String? = null)
+    internal enum class PkgState { DONE, RETRY_SAME, NEXT_CDN, CRAWLING, CANCELLED }
+    internal data class PkgOutcome(val state: PkgState, val error: String? = null)
 
-    private fun fetchPackageOnce(
+    internal sealed class HashCheck {
+        data object Match : HashCheck()
+        data object Mismatch : HashCheck()
+        data object Cancelled : HashCheck()
+        data class ReadError(val detail: String) : HashCheck()
+    }
+
+    internal fun fetchPackageOnce(
         url: String,
         part: File,
         block: SteamClientPreapply.Block,
         enforceCrawl: Boolean,
         reportDelta: (Long) -> Unit,
         abort: () -> Boolean = { false },
+        openHashStream: (File) -> InputStream = { it.inputStream() },
     ): PkgOutcome {
         var conn: HttpURLConnection? = null
         var have = if (part.isFile) part.length() else 0L
@@ -912,15 +932,18 @@ object SteamClientPrefetch {
         var reportedInAttempt = 0L
         try {
             if (have > 0L && block.preferredSize > 0L && have == block.preferredSize) {
-                if (verifySha256(part, block.preferredSha256, abort)) {
-                    reportDelta(have)
-                    return PkgOutcome(PkgState.DONE)
+                when (val check = checkSha256(part, block.preferredSha256, abort, openHashStream)) {
+                    HashCheck.Match -> {
+                        reportDelta(have)
+                        return PkgOutcome(PkgState.DONE)
+                    }
+                    HashCheck.Cancelled -> return PkgOutcome(PkgState.CANCELLED)
+                    is HashCheck.ReadError -> return PkgOutcome(PkgState.RETRY_SAME, "checksum read failed for ${block.name}: ${check.detail}")
+                    HashCheck.Mismatch -> {
+                        part.delete()
+                        have = 0L
+                    }
                 }
-                if (isCancelled() || SessionState.running || Thread.currentThread().isInterrupted || abort()) {
-                    return PkgOutcome(PkgState.CANCELLED)
-                }
-                part.delete()
-                have = 0L
             }
             conn = openHttp(url, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS, abort)
             if (have > 0L) conn.setRequestProperty("Range", "bytes=$have-")
@@ -1016,22 +1039,32 @@ object SteamClientPrefetch {
                 reportDelta(-reportedInAttempt)
                 return PkgOutcome(PkgState.RETRY_SAME, "truncated $readTotal/$expectedLen")
             }
-            val actualSha = digest?.digest()?.joinToString("") { "%02x".format(it.toInt() and 0xFF) }
-                ?: sha256Cancellable(part, abort)
-            if (actualSha == null) {
-                reportDelta(-reportedInAttempt)
-                return if (isCancelled() || SessionState.running || Thread.currentThread().isInterrupted || abort()) {
-                    PkgOutcome(PkgState.CANCELLED)
+            val hashCheck = if (digest != null) {
+                val actual = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+                if (block.preferredSha256.isNotEmpty() && actual.equals(block.preferredSha256, ignoreCase = true)) {
+                    HashCheck.Match
                 } else {
-                    PkgOutcome(PkgState.RETRY_SAME, "checksum read failed for ${block.name}")
+                    HashCheck.Mismatch
+                }
+            } else {
+                checkSha256(part, block.preferredSha256, abort, openHashStream)
+            }
+            return when (hashCheck) {
+                HashCheck.Match -> PkgOutcome(PkgState.DONE)
+                HashCheck.Cancelled -> {
+                    reportDelta(-reportedInAttempt)
+                    PkgOutcome(PkgState.CANCELLED)
+                }
+                is HashCheck.ReadError -> {
+                    reportDelta(-reportedInAttempt)
+                    PkgOutcome(PkgState.RETRY_SAME, "checksum read failed for ${block.name}: ${hashCheck.detail}")
+                }
+                HashCheck.Mismatch -> {
+                    part.delete()
+                    reportDelta(-reportedInAttempt)
+                    PkgOutcome(PkgState.NEXT_CDN, "checksum mismatch for ${block.name}")
                 }
             }
-            if (block.preferredSha256.isEmpty() || !actualSha.equals(block.preferredSha256, ignoreCase = true)) {
-                part.delete()
-                reportDelta(-reportedInAttempt)
-                return PkgOutcome(PkgState.NEXT_CDN, "checksum mismatch for ${block.name}")
-            }
-            return PkgOutcome(PkgState.DONE)
         } catch (e: Exception) {
             reportDelta(-reportedInAttempt)
             if (isCancelled() || SessionState.running || abort()) return PkgOutcome(PkgState.CANCELLED)
@@ -1044,27 +1077,34 @@ object SteamClientPrefetch {
         }
     }
 
-    private fun verifySha256(file: File, expected: String, abort: () -> Boolean = { false }): Boolean {
-        if (expected.isEmpty()) return false
-        val actual = sha256Cancellable(file, abort) ?: return false
-        return actual.equals(expected, ignoreCase = true)
-    }
-
-    private fun sha256Cancellable(file: File, abort: () -> Boolean = { false }): String? {
+    internal fun checkSha256(
+        file: File,
+        expected: String,
+        abort: () -> Boolean = { false },
+        openStream: (File) -> InputStream = { it.inputStream() },
+    ): HashCheck {
+        if (expected.isEmpty()) return HashCheck.Mismatch
         val digest = MessageDigest.getInstance("SHA-256")
         val buf = ByteArray(BUFFER_SIZE)
         return try {
-            file.inputStream().use { input ->
+            openStream(file).use { input ->
                 while (true) {
-                    if (isCancelled() || SessionState.running || Thread.currentThread().isInterrupted || abort()) return null
+                    if (isCancelled() || SessionState.running || Thread.currentThread().isInterrupted || abort()) {
+                        return HashCheck.Cancelled
+                    }
                     val n = input.read(buf)
                     if (n <= 0) break
                     digest.update(buf, 0, n)
                 }
             }
-            digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xFF) }
-        } catch (_: IOException) {
-            null
+            val actual = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+            if (actual.equals(expected, ignoreCase = true)) HashCheck.Match else HashCheck.Mismatch
+        } catch (e: IOException) {
+            if (isCancelled() || SessionState.running || Thread.currentThread().isInterrupted || abort()) {
+                HashCheck.Cancelled
+            } else {
+                HashCheck.ReadError(e.message ?: e.javaClass.simpleName)
+            }
         }
     }
 
