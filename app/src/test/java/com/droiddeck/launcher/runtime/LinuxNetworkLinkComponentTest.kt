@@ -263,4 +263,44 @@ class LinuxNetworkLinkComponentTest {
         assertTrue(LinuxNetworkLinkComponent.hostsText("10.0.0.5 nas.lan\n").startsWith("127.0.0.1 localhost\n::1 localhost\n10.0.0.5 nas.lan\n"))
         assertEquals(1, LinuxNetworkLinkComponent.hostsText("127.0.0.1 localhost\n").lines().count { "localhost" in it })
     }
+
+    private val note = "# DroidDeck: this device"
+
+    @Test
+    fun hostsGivesTheSessionsNameTheDevicesAddresses() {
+        val own = LinuxNetworkLinkComponent.ownAddresses(
+            properties("fe80::1/64", "2001:db8::5/64", "192.168.1.10/24"))
+        assertEquals(listOf("192.168.1.10", "2001:db8::5").map(InetAddress::getByName), own.map(InetAddress::getByName))
+        val text = LinuxNetworkLinkComponent.hostsText("127.0.0.1 localhost\n10.0.0.5 nas.lan\n", "DroidDeck", own)
+        assertTrue(text.startsWith("127.0.0.1 localhost\n10.0.0.5 nas.lan\n192.168.1.10 DroidDeck $note\n"))
+        assertEquals(text, LinuxNetworkLinkComponent.hostsText(text, "DroidDeck", own))
+    }
+
+    @Test
+    fun hostsFollowsTheNetworkAndANewName() {
+        val wifi = LinuxNetworkLinkComponent.hostsText(null, "DroidDeck", listOf("192.168.1.10"))
+        val mobile = LinuxNetworkLinkComponent.hostsText(wifi, "Deck", listOf("10.20.30.40"))
+        assertEquals(listOf("10.20.30.40 Deck $note"), mobile.lines().filter { it.endsWith(note) })
+        val offline = LinuxNetworkLinkComponent.hostsText(mobile, "Deck", LinuxNetworkLinkComponent.ownAddresses(null))
+        assertEquals(listOf("127.0.0.1 Deck $note"), offline.lines().filter { it.endsWith(note) })
+    }
+
+    @Test
+    fun hostsLeavesANameAloneThatTheUserSet() {
+        for (line in listOf("10.0.0.7 droiddeck", "10.0.0.7\tnas DroidDeck # mine")) {
+            val text = LinuxNetworkLinkComponent.hostsText("127.0.0.1 localhost\n$line\n", "DroidDeck", listOf("192.168.1.10"))
+            assertTrue(text.contains("$line\n"))
+            assertFalse(text.contains(note))
+        }
+        assertFalse(LinuxNetworkLinkComponent.hostsText(null, "localhost", listOf("192.168.1.10")).contains(note))
+    }
+
+    @Test
+    fun theNameServiceAnswersTheSessionsNameFromHosts() {
+        val hosts = temporary.newFile("hosts")
+        hosts.writeText(LinuxNetworkLinkComponent.hostsText(null, "DroidDeck", listOf("192.168.1.10")))
+        val found = GuestNameService.localAddresses(hosts, "DroidDeck", 0, System.currentTimeMillis(),
+            { InetAddress.getByName(it).address })
+        assertEquals(listOf("192.168.1.10"), found?.map { InetAddress.getByAddress(it).hostAddress })
+    }
 }
