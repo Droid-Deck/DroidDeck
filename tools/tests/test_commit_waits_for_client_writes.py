@@ -311,6 +311,11 @@ class CommitWaitsForClientWritesTest(unittest.TestCase):
         self.assertIn('g_fallback_armed = 1;', scene)
         self.assertIn('wl_event_source_timer_update(g_fallback_timer, 8);', scene)
         self.assertIn('if (framegen && li >= 0) settle_unwaited();', scene)
+        settle = function(source, 'settle_unwaited')
+        self.assertIn('UNWAITED_BUFFER_LIMIT_NS', settle)
+        add_surface = function(source, 'add_surface')
+        self.assertIn('s == g_unwaited', add_surface)
+        self.assertIn('UNWAITED_BUFFER_LIMIT_NS) return;', add_surface)
         self.assertIn('settle_unwaited();\n            rendered = (fifo_result', scene)
 
         compiler = shutil.which(os.environ.get('CC', 'cc'))
@@ -326,6 +331,8 @@ struct dmabuf_buffer { int fd[2]; int n_planes; };
 struct dd_frame_acquire { int fd; };
 struct surface { struct dmabuf_buffer *dmabuf_buf; struct dd_frame_acquire frame_acquire; };
 static struct surface *g_unwaited;
+static int64_t g_unwaited_since_ns = 1;
+#define UNWAITED_BUFFER_LIMIT_NS 100000000LL
 static int ready[16];
 static int64_t elapsed_ms;
 static int64_t now_ns(void) { return elapsed_ms * 1000000; }
@@ -342,7 +349,7 @@ int main(void) {
     struct dmabuf_buffer db = {{10, 11}, 2};
     struct surface s = {&db, {12}};
     g_unwaited = &s;
-    if (settle_unwaited() || g_unwaited != &s || elapsed_ms < 101) return 1;
+    if (!settle_unwaited() || g_unwaited != &s || elapsed_ms < 101) return 1;
     ready[12] = ready[10] = ready[11] = 1;
     if (!settle_unwaited() || g_unwaited != NULL) return 2;
     puts("PASS");
