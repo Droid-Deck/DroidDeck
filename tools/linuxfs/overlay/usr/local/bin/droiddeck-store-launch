@@ -961,10 +961,11 @@ def prepare_ubisoft(folder, sidecar, compat_data, launch_dir, proton="", ask_app
     if not isinstance(answer, dict) or not answer.get("ok") or not answer.get("ticket"):
         reason = "timeout" if answer is None else str(answer.get("reason") or "refused")
         return "runtime %s, %s, session %s" % (runtime, registry, reason)
-    written = 0
-    if answer.get("registry") and wait_for_server(Path(compat_data) / "pfx"):
-        written = apply_manifest_registry(compat_data, answer.get("registry"), folder, str(answer.get("language") or "en-US"))
-    scripts = ubisoft_setup_scripts(folder, sidecar, answer.get("installRuns"), compat_data, proton, str(answer.get("language") or "en-US"))
+    written, scripts = 0, []
+    if (answer.get("registry") or answer.get("installRuns")) and wait_for_server(Path(compat_data) / "pfx"):
+        language = str(answer.get("language") or "en-US")
+        written = apply_manifest_registry(compat_data, answer.get("registry"), folder, language)
+        scripts = ubisoft_setup_scripts(folder, sidecar, answer.get("installRuns"), compat_data, proton, language)
     tmp = launch.with_name(launch.name + ".tmp")
     tmp.write_text(json.dumps(ubisoft_launch(folder, sidecar, product, compat_data, answer)))
     os.replace(tmp, launch)

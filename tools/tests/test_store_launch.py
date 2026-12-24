@@ -1415,11 +1415,13 @@ class Ubisoft(unittest.TestCase):
 
         answer = dict(self.answer(), language='en-US', installRuns=[{'exe': '$INSTALL_DIR/setup.bat', 'arguments': ''}], registry=[
             {'key': 'HKEY_LOCAL_MACHINE\\SOFTWARE\\Ubisoft\\Game\\Language', 'values': [{'name': 'FR', 'value': 'fr-FR'}, {'name': 'EN', 'value': 'en-US'}]}])
-        with patch.object(store.subprocess, 'run', run):
-            result = store.prepare_ubisoft(self.folder, self.sidecar, str(self.compat_data), str(self.root / 'launch'), str(proton),
-                                           ask_app=lambda *_a, **_k: answer)
+        def prepare(idle):
+            with patch.object(store.subprocess, 'run', run), patch.object(store, 'wait_for_server', return_value=idle):
+                return store.prepare_ubisoft(self.folder, self.sidecar, str(self.compat_data), str(self.root / 'launch'), str(proton),
+                                             ask_app=lambda *_a, **_k: answer)
+        self.assertEqual(('runtime present, server-running, 0 manifest value(s), session ready', []), (prepare(False), seen))
+        self.assertEqual('runtime present, registered 109, 2 manifest value(s), setup ok, session ready', prepare(True))
         self.assertEqual([True], seen)
-        self.assertEqual('runtime present, registered 109, 2 manifest value(s), setup ok, session ready', result)
 
     def test_an_extracted_runtime_is_not_extracted_again(self):
         self.runtime()
