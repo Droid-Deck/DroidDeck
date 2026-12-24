@@ -383,6 +383,14 @@ static int has(const uint64_t *hashes, int n, uint64_t h) {
   return 0;
 }
 
+static uint64_t *internal_folder(uint64_t h) {
+  for (int i = 0; i < INTERNAL_FOLDERS; i++) {
+    uint64_t *slot = &internal_folders[(h + i) % INTERNAL_FOLDERS];
+    if (*slot == h || *slot == 0) return slot;
+  }
+  return &internal_folders[h % INTERNAL_FOLDERS];
+}
+
 /* Where shared storage begins in path: its drive, a folder of a drive that is the whole tree, or 0. */
 static size_t beginning(const char *path, size_t drive, int look) {
   uint64_t h = hash_exact(path, drive);
@@ -397,7 +405,7 @@ static size_t beginning(const char *path, size_t drive, int look) {
     if (path[end] == 0 || path[end + 1] == 0) return 0;
     h = hash_exact(path, end);
     if (has(mounts, MAX_MOUNTS, h)) return end;
-    if (!look || internal_folders[h % INTERNAL_FOLDERS] == h) continue;
+    if (!look || *internal_folder(h) == h) continue;
     /* A link can be pointed elsewhere unnoticed; a mounted folder cannot be replaced. */
     memcpy(folder, path, end);
     folder[end] = 0;
@@ -407,7 +415,7 @@ static size_t beginning(const char *path, size_t drive, int look) {
       mounts[nmounts++ % MAX_MOUNTS] = h;
       return end;
     }
-    internal_folders[h % INTERNAL_FOLDERS] = h;
+    *internal_folder(h) = h;
   }
   return 0;
 }

@@ -652,6 +652,16 @@ class WholeTreeTest(WineLookupTest):
         self.assertEqual(self.ask(f"{inside}/other", "i"), ("missing", "-", 1))
         self.assertEqual(self.ask(f"{self.drive}/hl2/other"), ("missing", "-", 0))
 
+    def test_internal_folders_do_not_push_each_other_out(self):
+        self.start()
+        self.warm()
+        folders = [self.devices.parent / f"internal{i}" for i in range(40)]
+        for folder in folders:
+            folder.mkdir()
+            self.ask(f"{self.devices}/z:{folder}/other")
+        for folder in folders:
+            self.assertEqual(self.ask(f"{self.devices}/z:{folder}/other"), ("missing", "-", 1))
+
     def test_a_link_to_shared_storage_is_followed_at_once(self):
         link = self.library.parent / "library-link"
         link.symlink_to(self.library)
