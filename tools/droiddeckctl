@@ -1652,8 +1652,15 @@ def execute(args: argparse.Namespace, adb: str, serial: str) -> dict:
     if command == "save":
         saves = (get_state(adb, serial)["session"].get("snapshot") or {}).get("saves", 0)
         checked(provider_call(adb, serial, "save"), "SAVE_FAILED")
-        state = wait_for_phase(adb, serial, "IDLE", args.timeout)
-        # the session ends whether the save worked or not: the app says which (builds that report it)
+
+        # a save refused before it began (too little storage, say) leaves the session running
+        def over(state: dict) -> bool:
+            told = state.get("session", {}).get("snapshot") or {}
+            return state.get("session", {}).get("phase") == "IDLE" or (
+                told.get("saves", 0) > saves and bool(told.get("lastFailure")))
+
+        state = wait_until(adb, serial, "IDLE", over, args.timeout)
+        # the app says whether the save worked (builds that report it)
         snapshot = get_state(adb, serial)["session"].get("snapshot")
         if snapshot is None:
             return add_serial(wait_for_artifacts(adb, serial, state, args.artifact_timeout), serial)
