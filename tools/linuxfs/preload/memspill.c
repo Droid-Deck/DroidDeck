@@ -26,6 +26,9 @@
 #define MADV_DONTNEED_LOCKED 24
 #endif
 #define DD_MADV_GUARD_INSTALL 102
+#ifndef MLOCK_ONFAULT
+#define MLOCK_ONFAULT 1
+#endif
 #ifndef MREMAP_DONTUNMAP
 #define MREMAP_DONTUNMAP 4
 #endif
@@ -106,6 +109,22 @@ static int proc_open(const char *path, int flags) {
   }
 }
 
+// Whether part of lo..hi is locked. Beside this call only smaps tells, which is slow in a large process.
+static int locked(uintptr_t lo, uintptr_t hi) {
+  return raw(SYS_msync, (long)lo, (long)(hi - lo), MS_INVALIDATE, 0, 0, 0) == -EBUSY;
+}
+
+// Where the kernel ends a discard of lo..hi: it refuses locked memory, and does not get to what follows.
+static uintptr_t before_lock(uintptr_t lo, uintptr_t hi) {
+  if (!locked(lo, hi)) return hi;
+  while (hi - lo > page) {
+    uintptr_t mid = lo + (hi - lo) / page / 2 * page;
+    if (locked(lo, mid)) hi = mid;
+    else lo = mid;
+  }
+  return lo;
+}
+
 static int write_zeroes(uintptr_t lo, uintptr_t hi) {
   static const char zeroes[4096];
   int fd = proc_open("/proc/self/mem", O_RDWR);
@@ -117,7 +136,7 @@ static int write_zeroes(uintptr_t lo, uintptr_t hi) {
   return 1;
 }
 
-// Puts fresh anonymous memory, with the protection it has now, wherever the file is mapped in lo..hi. Where the
+// Puts fresh anonymous memory, with the protection and lock it has now, wherever the file is mapped in lo..hi. Where the
 // kernel has no room for another mapping the file stays, and is overwritten when zero is set. Returns whether any stayed.
 static int replace(uintptr_t lo, uintptr_t hi, int zero) {
   static const char name[] = DD_SPILL_NAME;
@@ -144,11 +163,15 @@ static int replace(uintptr_t lo, uintptr_t hi, int zero) {
                 __builtin_trap();
               raw(SYS_mprotect, (long)start, (long)(end - start), prot, 0, 0, 0);
             }
-          } else if (raw(SYS_mmap, (long)from, (long)(to - from), prot, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED | MAP_NORESERVE,
-                         -1, 0) == (long)from) {
-            __atomic_fetch_add(&dd_spill.discarded, to - from, __ATOMIC_RELAXED);
           } else {
-            stayed = 1;
+            int lock = locked(from, to);
+            if (raw(SYS_mmap, (long)from, (long)(to - from), prot, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED | MAP_NORESERVE,
+                    -1, 0) == (long)from) {
+              if (lock) raw(SYS_mlock2, (long)from, (long)(to - from), MLOCK_ONFAULT, 0, 0, 0);
+              __atomic_fetch_add(&dd_spill.discarded, to - from, __ATOMIC_RELAXED);
+            } else {
+              stayed = 1;
+            }
           }
         }
         number = 0;
@@ -176,16 +199,18 @@ done:
   return stayed;
 }
 
-// Kernels before 6.13 know no guard pages, and leave the memory as it is.
-static int guards_work(void) {
-  static int known;
-  int now = __atomic_load_n(&known, __ATOMIC_RELAXED);
+// Kernels before 6.13 know no guard pages, those before 5.18 no MADV_DONTNEED_LOCKED. They leave the memory as it is.
+static int works(int advice) {
+  static int tried[2];
+  int *known = &tried[advice == DD_MADV_GUARD_INSTALL];
+  if (advice != DD_MADV_GUARD_INSTALL && advice != MADV_DONTNEED_LOCKED) return 1;
+  int now = __atomic_load_n(known, __ATOMIC_RELAXED);
   if (now) return now > 0;
   long at = raw(SYS_mmap, 0, (long)page, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
   if ((unsigned long)at >= -4095UL) return 0;
-  now = raw(SYS_madvise, at, (long)page, DD_MADV_GUARD_INSTALL, 0, 0, 0) ? -1 : 1;
+  now = raw(SYS_madvise, at, (long)page, advice, 0, 0, 0) ? -1 : 1;
   raw(SYS_munmap, at, (long)page, 0, 0, 0, 0);
-  __atomic_store_n(&known, now, __ATOMIC_RELAXED);
+  __atomic_store_n(known, now, __ATOMIC_RELAXED);
   return now > 0;
 }
 
@@ -196,21 +221,20 @@ static long spill_madvise(uintptr_t addr, size_t len, int advice) {
 #else
   uintptr_t lo = addr;
 #endif
-  uintptr_t hi = lo + page_up(len);
+  uintptr_t hi = lo + page_up(len), end;
   long ret;
   __atomic_fetch_add(&dd_spill.busy, 1, __ATOMIC_SEQ_CST);
   const struct dd_spill_table *t = (const struct dd_spill_table *)__atomic_load_n(&dd_spill.table, __ATOMIC_ACQUIRE);
-  if (!t || (lo & (page - 1)) || page_up(len) < len || hi <= lo || !spilled(t, lo, hi, 0) ||
-      (advice == DD_MADV_GUARD_INSTALL && !guards_work())) {
+  if (!t || (lo & (page - 1)) || page_up(len) < len || hi <= lo || !spilled(t, lo, hi, 0) || !works(advice)) {
     ret = raw(SYS_madvise, (long)addr, (long)len, advice, 0, 0, 0);
-  } else if (!replace(lo, hi, 0)) {
+  } else if (end = advice == MADV_DONTNEED_LOCKED ? hi : before_lock(lo, hi), !replace(lo, end, 0)) {
     ret = raw(SYS_madvise, (long)addr, (long)len, advice, 0, 0, 0);
-    spilled(t, lo, hi, 1);
+    spilled(t, lo, end, 1);
   } else if (advice == DD_MADV_GUARD_INSTALL) {
     ret = -ENOMEM;
   } else {
     ret = raw(SYS_madvise, (long)addr, (long)len, advice == MADV_FREE ? MADV_DONTNEED : advice, 0, 0, 0);
-    replace(lo, hi, 1);
+    replace(lo, end, 1);
   }
   __atomic_fetch_sub(&dd_spill.busy, 1, __ATOMIC_SEQ_CST);
   return ret;

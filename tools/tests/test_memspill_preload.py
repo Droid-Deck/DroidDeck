@@ -13,7 +13,8 @@ TOOLS = Path(__file__).resolve().parents[1]
 PRELOAD = TOOLS / "linuxfs/preload"
 HARNESS = TOOLS / "tests/memspill_harness.c"
 # qemu-user answers these itself, without doing what the kernel does.
-NOT_EMULATED = {"DONTNEED_LOCKED", "over a hole", "guard pages", "moved and kept"}
+NOT_EMULATED = {"DONTNEED_LOCKED", "over a hole", "guard pages", "moved and kept", "guard pages and a lock",
+                "DONTNEED_LOCKED keeps the lock", "locked and grown"}
 
 
 def build(cc, directory):

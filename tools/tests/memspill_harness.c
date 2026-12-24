@@ -843,6 +843,40 @@ static long s_reused(uint8_t *at) {
   return madvise(at, 4 * PG, MADV_DONTNEED);
 }
 
+static int is_locked(uint8_t *at, size_t pages) {
+  int n = 0;
+  for (size_t i = 0; i < pages; i++) n += msync(at + i * PG, PG, MS_INVALIDATE) && errno == EBUSY;
+  errno = 0;
+  return n;
+}
+
+// Locks pages 4..8 and gives the result, errno and the number of pages locked after the discard.
+static long with_lock(uint8_t *at, size_t from, size_t pages, int advice) {
+  if (mlock(at + 4 * PG, 4 * PG) || is_locked(at, SIZE) != 4) fail("mlock: %d", errno);
+  errno = 0;
+  long ret = madvise(at + from * PG, pages * PG, advice), code = errno;
+  ret = ret * 10000 - code * 100 - is_locked(at, SIZE);
+  munlock(at + 4 * PG, 4 * PG);
+  return ret;
+}
+static long s_lock(uint8_t *at) { return with_lock(at, 4, 4, MADV_DONTNEED); }
+static long s_lock_inside(uint8_t *at) { return with_lock(at, 1, 12, MADV_DONTNEED); }
+static long s_lock_beside(uint8_t *at) { return with_lock(at, 8, 4, MADV_DONTNEED); }
+static long s_lock_guard(uint8_t *at) { return with_lock(at, 1, 12, 102); }
+static long s_lock_kept(uint8_t *at) { return with_lock(at, 2, 4, 24); }
+static long s_lock_first(uint8_t *at) {
+  mmap(at + 4 * PG, 4 * PG, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+  return with_lock(at, 4, 8, MADV_DONTNEED);
+}
+static long s_lock_grown(uint8_t *at) {
+  mlock(at, 4 * PG);
+  uint8_t *to = mremap(at, 4 * PG, 8 * PG, MREMAP_MAYMOVE);
+  if (to == MAP_FAILED) return -1;
+  long ret = all_are(to + 3 * PG, PG, 0x83) && all_are(to + 4 * PG, 4 * PG, 0) ? is_locked(to, 8) : -2;
+  munmap(to, 8 * PG);
+  return ret;
+}
+
 static uint8_t *pattern(void) {
   uint8_t *at = mmap(NULL, (SIZE + 2) * PG, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
   at += PG;
@@ -884,7 +918,9 @@ static int basic(int unsafe) {
                {"empty", s_none}, {"overflow", s_huge}, {"through syscall", s_syscall}, {"DONTNEED_LOCKED", s_locked},
                {"unknown advice", s_unknown}, {"other advice", s_needed}, {"over a hole", s_hole}, {"only a hole", s_only_hole},
                {"mixed protections", s_protections}, {"PROT_NONE and back", s_recommit}, {"written since", s_written},
-               {"twice", s_twice}, {"guard pages", s_guard}, {"shrink", s_shrink}, {"moved and kept", s_kept}, {"another file at the address", s_reused}};
+               {"twice", s_twice}, {"guard pages", s_guard}, {"shrink", s_shrink}, {"moved and kept", s_kept}, {"another file at the address", s_reused},
+               {"locked", s_lock}, {"locked inside", s_lock_inside}, {"locked beside", s_lock_beside}, {"guard pages and a lock", s_lock_guard},
+               {"DONTNEED_LOCKED keeps the lock", s_lock_kept}, {"locked memory before it", s_lock_first}, {"locked and grown", s_lock_grown}};
   int wrong = 0;
   target.mem = open("/proc/self/mem", O_RDWR | O_CLOEXEC);
   for (size_t i = 0; i < sizeof steps / sizeof *steps; i++) wrong += same(steps[i].name, steps[i].run, unsafe);
