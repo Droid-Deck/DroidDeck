@@ -866,6 +866,41 @@ class ProtonExtrasTest {
     }
 
     @Test
+    fun withdrawnPrefetchedBuildIsRejectedAfterLowerOrEmptyDiscovery() {
+        val context = RuntimeEnvironment.getApplication()
+        val own = tool("droiddeck")
+        val downloads = File(context.filesDir, "proton-downloads").apply { mkdirs() }
+        val sha8 = "a".repeat(64)
+        val sha7 = "b".repeat(64)
+        val name8 = "DroidDeck-Proton-11-8-aarch64.tar.gz"
+        val name7 = "DroidDeck-Proton-11-7-aarch64.tar.gz"
+        val archive8 = File(downloads, "${own.id}-$name8").apply { writeText("tar-8") }
+        fun rel(tag: String, name: String, sha: String) =
+            JSONArray().put(release(tag, asset(name, "sha256:$sha").put("size", archive8.length())))
+        try {
+            val picked8 = ProtonExtras.newestAsset(context, own) { rel("DroidDeck-Proton-11-8", name8, sha8) }!!
+            File(context.filesDir, "proton-latest.json").writeText("""{"droiddeck":{"tag":"DroidDeck-Proton-11-8","at":1}}""")
+            ProtonExtras.rememberPrefetch(own.id, picked8, archive8)
+            assertEquals(picked8, ProtonExtras.usablePrefetch(context, own, downloads))
+
+            ProtonExtras.newestAsset(context, own) { rel("DroidDeck-Proton-11-7", name7, sha7) }
+            assertNull(ProtonExtras.usablePrefetch(context, own, downloads))
+
+            ProtonExtras.newestAsset(context, own) { rel("DroidDeck-Proton-11-8", name8, sha8) }
+            ProtonExtras.rememberPrefetch(own.id, picked8, archive8)
+            assertEquals(picked8, ProtonExtras.usablePrefetch(context, own, downloads))
+
+            ProtonExtras.newestAsset(context, own) { JSONArray() }
+            assertNull(ProtonExtras.usablePrefetch(context, own, downloads))
+        } finally {
+            ProtonExtras.clearPrefetch()
+            archive8.delete()
+            File(context.filesDir, "proton-assets.json").delete()
+            File(context.filesDir, "proton-latest.json").delete()
+        }
+    }
+
+    @Test
     fun theLastKnownBuildIsUsedWhileGitHubRefusesToAnswer() {
         val context = RuntimeEnvironment.getApplication()
         val digest = "sha256:" + "a".repeat(64)

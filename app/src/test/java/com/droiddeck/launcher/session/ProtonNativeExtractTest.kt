@@ -16,6 +16,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.OutputStream
 import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.GZIPOutputStream
 
@@ -30,9 +31,10 @@ class ProtonNativeExtractTest {
             }
         }.toByteArray()
 
-    private fun TarArchiveOutputStream.addDir(name: String, mtimeMs: Long = 1_700_000_000_000L) {
+    private fun TarArchiveOutputStream.addDir(name: String, mtimeMs: Long = 1_700_000_000_000L, mode: Int = 0x1ED) {
         val dirName = if (name.endsWith("/")) name else "$name/"
         val entry = TarArchiveEntry(dirName)
+        entry.mode = mode
         entry.setModTime(mtimeMs)
         putArchiveEntry(entry)
         closeArchiveEntry()
@@ -107,8 +109,8 @@ class ProtonNativeExtractTest {
         for (archive in archives) {
             val toolsDir = tmp.newFolder("tools-${archive.name}")
             val placed = ProtonExtras.extractProtonArchive(archive, toolsDir)
-            assertEquals("DroidDeck-Proton-11-99", placed)
-            val dir = File(toolsDir, placed)
+            assertEquals("DroidDeck-Proton-11-99", placed.dirName)
+            val dir = File(toolsDir, placed.dirName)
             assertTrue(File(dir, "toolmanifest.vdf").isFile)
             assertTrue(File(dir, "proton").canExecute())
             assertTrue(Files.isSymbolicLink(File(dir, "proton-link").toPath()))
@@ -138,7 +140,7 @@ class ProtonNativeExtractTest {
         val toolsDir = tmp.newFolder("tools-mtimes")
 
         val placed = ProtonExtras.extractProtonArchive(archive, toolsDir)
-        val dir = File(toolsDir, placed)
+        val dir = File(toolsDir, placed.dirName)
         assertEquals(wineInfTime, File(dir, "files/share/wine/wine.inf").lastModified())
         assertEquals(timestampTime, File(dir, "files/default_pfx/.update-timestamp").lastModified())
         assertEquals(wineDirTime, File(dir, "files/share/wine").lastModified())
@@ -162,7 +164,7 @@ class ProtonNativeExtractTest {
         val toolsDir = tmp.newFolder("tools-links")
 
         val placed = ProtonExtras.extractProtonArchive(archive, toolsDir)
-        val dir = File(toolsDir, placed)
+        val dir = File(toolsDir, placed.dirName)
         assertEquals("original", File(dir, "files/bin/orig").readText())
         assertEquals("original", File(dir, "files/bin/kept-link").readText())
         assertEquals("replaced", File(dir, "files/bin/overwritten-link").readText())
@@ -175,7 +177,6 @@ class ProtonNativeExtractTest {
         val outside = tmp.newFolder("outside")
         val victim = File(outside, "victim.xml").apply { writeText("keep") }
         val toolsDir = tmp.newFolder("tools-escape")
-        // Staging unpacks into toolsDir/.droiddeck-download/unpacked/DroidDeck-Proton-11-99/a
         val relToOutside = "../../../../outside"
 
         val tarBytes = buildTarBytes {
@@ -188,7 +189,7 @@ class ProtonNativeExtractTest {
         val archive = File(tmp.root, "escape.tar.gz").also { writeCompressed(it, tarBytes) { os -> GZIPOutputStream(os) } }
 
         val placed = ProtonExtras.extractProtonArchive(archive, toolsDir)
-        assertEquals("DroidDeck-Proton-11-99", placed)
+        assertEquals("DroidDeck-Proton-11-99", placed.dirName)
         assertFalse(Files.exists(File(outside, "evil").toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS))
         assertTrue(victim.isFile)
         assertFalse(Files.isSymbolicLink(victim.toPath()))
@@ -207,8 +208,8 @@ class ProtonNativeExtractTest {
         val toolsDir = tmp.newFolder("tools-leading")
 
         val placed = ProtonExtras.extractProtonArchive(archive, toolsDir)
-        assertEquals("DroidDeck-Proton-11-99", placed)
-        val dir = File(toolsDir, placed)
+        assertEquals("DroidDeck-Proton-11-99", placed.dirName)
+        val dir = File(toolsDir, placed.dirName)
         assertEquals("bin", File(dir, "files/bin/tool").readText())
         assertEquals("bin", File(dir, "files/bin/tool-alias").readText())
         assertFalse(File(toolsDir, ".droiddeck-download/outside-leading.txt").exists())
@@ -228,10 +229,12 @@ class ProtonNativeExtractTest {
         }
 
         val placed = ProtonExtras.extractProtonArchive(archive, toolsDir)
-        assertEquals("DroidDeck-Proton-11-99", placed)
+        assertEquals("DroidDeck-Proton-11-99", placed.dirName)
         assertFalse(File(existing, "stale.txt").exists())
         assertEquals("#!/usr/bin/env python3\n", File(existing, "proton").readText())
         assertFalse(File(toolsDir, ".droiddeck-download/unpacked").exists())
+        assertTrue(placed.backup?.isDirectory == true)
+        ProtonExtras.discardPlacedBackup(placed)
         assertFalse(File(toolsDir, ".droiddeck-download/replaced").exists())
     }
 
@@ -267,7 +270,7 @@ class ProtonNativeExtractTest {
         val toolsDir = tmp.newFolder("tools-self-hardlink")
 
         val placed = ProtonExtras.extractProtonArchive(archive, toolsDir)
-        val self = File(toolsDir, "$placed/files/bin/self")
+        val self = File(toolsDir, "${placed.dirName}/files/bin/self")
         assertTrue(self.isFile)
         assertEquals("intact", self.readText())
     }
@@ -310,7 +313,7 @@ class ProtonNativeExtractTest {
         }
 
         val placed = ProtonExtras.extractProtonArchive(archive, toolsDir)
-        val dir = File(toolsDir, placed)
+        val dir = File(toolsDir, placed.dirName)
         assertEquals("from-later-entry", File(dir, "files/bin/before").readText())
         assertEquals("through-dir-symlink", File(dir, "files/via-symlink.txt").readText())
         assertFalse(File(dir, "stolen.txt").exists())
@@ -349,9 +352,101 @@ class ProtonNativeExtractTest {
         val toolsDir = tmp.newFolder("tools-dir-override")
 
         val placed = ProtonExtras.extractProtonArchive(archive, toolsDir)
-        val dir = File(toolsDir, placed)
+        val dir = File(toolsDir, placed.dirName)
         assertTrue(dir.isDirectory)
         assertFalse(Files.isSymbolicLink(dir.toPath()))
         assertTrue(File(dir, "toolmanifest.vdf").isFile)
+    }
+
+    @Test fun preservesPosixPermissionsForFoldersProgramsAndFiles() {
+        val tarBytes = buildTarBytes {
+            addDir("DroidDeck-Proton-11-99", mode = 0x1ED)
+            addDir("DroidDeck-Proton-11-99/files/bin", mode = 0x1ED)
+            addDir("DroidDeck-Proton-11-99/files/readonly-dir", mode = 0x16D)
+            addFile("DroidDeck-Proton-11-99/toolmanifest.vdf", "\"manifest\" {}", mode = 0x1A4)
+            addFile("DroidDeck-Proton-11-99/files/bin/prog755", "#!/bin/sh\n", mode = 0x1ED)
+            addFile("DroidDeck-Proton-11-99/files/bin/prog555", "#!/bin/sh\n", mode = 0x16D)
+            addFile("DroidDeck-Proton-11-99/files/readonly-dir/ro444", "readonly", mode = 0x124)
+            addFile("DroidDeck-Proton-11-99/files/implicit/data666", "shared", mode = 0x1B6)
+        }
+        val archive = File(tmp.root, "modes.tar.gz").also {
+            writeCompressed(it, tarBytes) { os -> GZIPOutputStream(os) }
+        }
+        val toolsDir = tmp.newFolder("tools-modes")
+        val placed = ProtonExtras.extractProtonArchive(archive, toolsDir)
+        val dir = File(toolsDir, placed.dirName)
+        fun modeOf(file: File) = PosixFilePermissions.toString(Files.getPosixFilePermissions(file.toPath()))
+
+        try {
+            assertEquals("rwxr-xr-x", modeOf(dir))
+            assertEquals("rwxr-xr-x", modeOf(File(dir, "files/bin")))
+            assertEquals("r-xr-xr-x", modeOf(File(dir, "files/readonly-dir")))
+            assertEquals("rwxr-xr-x", modeOf(File(dir, "files/implicit")))
+            assertEquals("rw-r--r--", modeOf(File(dir, "toolmanifest.vdf")))
+            assertEquals("rwxr-xr-x", modeOf(File(dir, "files/bin/prog755")))
+            assertEquals("r-xr-xr-x", modeOf(File(dir, "files/bin/prog555")))
+            assertEquals("r--r--r--", modeOf(File(dir, "files/readonly-dir/ro444")))
+            assertEquals("rw-rw-rw-", modeOf(File(dir, "files/implicit/data666")))
+        } finally {
+            File(dir, "files/readonly-dir").setWritable(true, true)
+        }
+    }
+
+    @Test fun backupSurvivesUntilSteamCompatibilitySucceedsAndRestoresOnFailure() {
+        val toolsDir = tmp.newFolder("tools-backup-lifecycle")
+        val existing = File(toolsDir, "DroidDeck-Proton-11-99").apply {
+            mkdirs()
+            File(this, "proton").writeText("previous-build")
+        }
+        val archive = File(tmp.root, "backup-lifecycle.tar.gz").also {
+            writeCompressed(it, standardProtonTarBytes()) { os -> GZIPOutputStream(os) }
+        }
+
+        val firstPlaced = ProtonExtras.extractProtonArchive(archive, toolsDir)
+        assertTrue(firstPlaced.backup?.isDirectory == true)
+        assertThrows(java.io.IOException::class.java) {
+            ProtonExtras.finalizeNativeInstall(toolsDir, firstPlaced) {
+                throw java.io.IOException("guest could not start")
+            }
+        }
+        assertEquals("previous-build", File(existing, "proton").readText())
+        assertFalse(File(toolsDir, ".droiddeck-download/replaced").exists())
+
+        val secondPlaced = ProtonExtras.extractProtonArchive(archive, toolsDir)
+        assertEquals(127, ProtonExtras.finalizeNativeInstall(toolsDir, secondPlaced) { 127 })
+        assertEquals("previous-build", File(existing, "proton").readText())
+        assertFalse(File(toolsDir, ".droiddeck-download/replaced").exists())
+
+        val thirdPlaced = ProtonExtras.extractProtonArchive(archive, toolsDir)
+        assertEquals(0, ProtonExtras.finalizeNativeInstall(toolsDir, thirdPlaced) { 0 })
+        assertEquals("#!/usr/bin/env python3\n", File(existing, "proton").readText())
+        assertFalse(File(toolsDir, ".droiddeck-download/replaced").exists())
+    }
+
+    @Test fun perBuildBackupIsPreservedAcrossOtherBuildsAndRestoredOrCleaned() {
+        val toolsDir = tmp.newFolder("tools-per-build-backup")
+        val otherBackup = File(toolsDir, ".droiddeck-download/replaced/Other-Proton").apply {
+            mkdirs()
+            File(this, "proton").writeText("other-previous")
+        }
+        File(toolsDir, "DroidDeck-Proton-11-99").apply {
+            mkdirs()
+            File(this, "proton").writeText("old-99")
+        }
+        val archive = File(tmp.root, "per-build.tar.gz").also {
+            writeCompressed(it, standardProtonTarBytes()) { os -> GZIPOutputStream(os) }
+        }
+
+        val placed = ProtonExtras.extractProtonArchive(archive, toolsDir)
+        assertTrue(otherBackup.isDirectory)
+        assertTrue(placed.backup?.isDirectory == true)
+
+        ProtonExtras.discardBackupFor(toolsDir, placed.dirName)
+        assertFalse(placed.backup?.exists() == true)
+        assertTrue(otherBackup.isDirectory)
+
+        ProtonExtras.restoreBackups(toolsDir)
+        assertEquals("other-previous", File(toolsDir, "Other-Proton/proton").readText())
+        assertFalse(File(toolsDir, ".droiddeck-download/replaced").exists())
     }
 }

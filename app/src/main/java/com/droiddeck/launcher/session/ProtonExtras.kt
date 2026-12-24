@@ -490,6 +490,10 @@ object ProtonExtras {
 
     private fun remember(context: Context, tool: Tool, asset: Asset?) {
         synchronized(checkLock) {
+            val current = prefetchedAsset
+            if (current != null && current.first == tool.id && (asset == null || current.second != asset)) {
+                clearPrefetch()
+            }
             val cache = readJson(assetsFile(context))
             if (asset == null) cache.remove(tool.id)
             else cache.put(tool.id, JSONObject()
@@ -557,8 +561,16 @@ object ProtonExtras {
     ): Asset? {
         val asset = prefetchedAsset?.takeIf { it.first == tool.id }?.second ?: return null
         val known = cachedLatest(context, tool)
-        if (known != null && compareVersions(asset.tag, known) < 0) {
-            if (prefetchedAsset?.first == tool.id) prefetchedAsset = null
+        if (known != null && known != asset.tag) {
+            clearPrefetch()
+            return null
+        }
+        val rememberedAsset = synchronized(checkLock) {
+            val file = assetsFile(context)
+            if (file.isFile) remembered(readJson(file), tool) else asset
+        }
+        if (rememberedAsset != asset) {
+            clearPrefetch()
             return null
         }
         val f = File(downloads, "${tool.id}-${asset.name}")
@@ -645,25 +657,28 @@ object ProtonExtras {
             LinuxRuntime.writeAccounts(context)
             com.droiddeck.launcher.session.SessionFiles.stage(context, root)
             val tools = toolsDir(context).apply { mkdirs() }
-            var placed: String? = runCatching {
+            restoreBackups(tools)
+            val nativePlaced: PlacedProton? = runCatching {
                 extractProtonArchive(archive, tools, cancelled) { pct -> onProgress(installing, pct) }
             }.onFailure {
                 if (cancelled?.asBoolean != true) {
                     Log.w(TAG, "native Proton extraction failed for ${tool.id}; falling back to guest tar", it)
                 }
             }.getOrNull()
-            if (placed == null && cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
+            if (nativePlaced == null && cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
+            var placed: String? = nativePlaced?.dirName
             var status = 0
-            if (placed != null) {
+            if (nativePlaced != null) {
                 val compatGuest = listOf(
                     "/usr/bin/env", "-i", "HOME=/root", "USER=root", "PATH=/usr/local/bin:/usr/bin:/bin",
                     "LANG=C.UTF-8", "XDG_DATA_HOME=/root/.local/share",
                     "/usr/local/bin/steam-compatibility", "/root/.local/share/Steam",
                 )
-                val child = guestProcess(context, compatGuest).start()
-                child.inputStream.bufferedReader().useLines { lines -> lines.forEach { Log.i(TAG, it) } }
-                val compatStatus = child.waitFor()
-                if (compatStatus == 126 || compatStatus == 127) status = compatStatus
+                status = finalizeNativeInstall(tools, nativePlaced) {
+                    val child = guestProcess(context, compatGuest).start()
+                    child.inputStream.bufferedReader().useLines { lines -> lines.forEach { Log.i(TAG, it) } }
+                    child.waitFor()
+                }
             } else {
                 val guest = listOf(
                     "/usr/bin/env", "-i", "HOME=/root", "USER=root", "PATH=/usr/local/bin:/usr/bin:/bin",
@@ -682,6 +697,7 @@ object ProtonExtras {
                     }
                 }
                 status = child.waitFor()
+                if (status == 0) placed?.let { discardBackupFor(tools, it) }
             }
             if (status != 0) context.getString(R.string.pextra_install_failed, tool.name, status)
             else {
@@ -710,6 +726,74 @@ object ProtonExtras {
         return if (resolved.startsWith(basePath) && resolved != basePath) resolved else null
     }
 
+    internal data class PlacedProton(val dirName: String, val backup: File?)
+
+    private fun deleteTreeWritable(file: File) {
+        val path = file.toPath()
+        if (!java.nio.file.Files.exists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return
+        if (java.nio.file.Files.isDirectory(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            file.setWritable(true, true)
+            file.listFiles()?.forEach(::deleteTreeWritable)
+        }
+        java.nio.file.Files.deleteIfExists(path)
+    }
+
+    internal fun restoreBackups(toolsDir: File) {
+        val backupsDir = File(File(toolsDir, ".droiddeck-download"), "replaced")
+        backupsDir.listFiles()?.forEach { backup ->
+            val target = File(toolsDir, backup.name)
+            if (target.exists() || java.nio.file.Files.isSymbolicLink(target.toPath())) {
+                deleteTreeWritable(backup)
+            } else {
+                backup.renameTo(target)
+            }
+        }
+        if (backupsDir.listFiles()?.isEmpty() == true) backupsDir.delete()
+    }
+
+    internal fun discardBackupFor(toolsDir: File, dirName: String) {
+        val backupsDir = File(File(toolsDir, ".droiddeck-download"), "replaced")
+        deleteTreeWritable(File(backupsDir, dirName))
+        if (backupsDir.listFiles()?.isEmpty() == true) backupsDir.delete()
+    }
+
+    internal fun discardPlacedBackup(placed: PlacedProton) {
+        placed.backup?.let { backup ->
+            deleteTreeWritable(backup)
+            if (backup.parentFile?.listFiles()?.isEmpty() == true) backup.parentFile?.delete()
+        }
+    }
+
+    internal fun restorePlacedBackup(toolsDir: File, placed: PlacedProton) {
+        val finalDir = File(toolsDir, placed.dirName)
+        val backup = placed.backup ?: return
+        if (!backup.exists() && !java.nio.file.Files.isSymbolicLink(backup.toPath())) return
+        deleteTreeWritable(finalDir)
+        if (!finalDir.exists() && !java.nio.file.Files.isSymbolicLink(finalDir.toPath())) {
+            if (!backup.renameTo(finalDir)) {
+                Log.w(TAG, "could not restore previous Proton backup at ${backup.path} to ${finalDir.path}")
+            } else if (backup.parentFile?.listFiles()?.isEmpty() == true) {
+                backup.parentFile?.delete()
+            }
+        }
+    }
+
+    internal fun finalizeNativeInstall(toolsDir: File, placed: PlacedProton, runCompat: () -> Int): Int {
+        val compatStatus = try {
+            runCompat()
+        } catch (e: Exception) {
+            restorePlacedBackup(toolsDir, placed)
+            throw e
+        }
+        val status = if (compatStatus == 126 || compatStatus == 127) compatStatus else 0
+        if (status != 0) {
+            restorePlacedBackup(toolsDir, placed)
+        } else {
+            discardPlacedBackup(placed)
+        }
+        return status
+    }
+
     private fun linkOrCopy(link: java.nio.file.Path, target: java.nio.file.Path) {
         if (link == target) {
             if (java.nio.file.Files.exists(target, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return
@@ -726,27 +810,29 @@ object ProtonExtras {
                     java.nio.file.Files.copy(target, link, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
                     val src = target.toFile()
                     val dst = link.toFile()
-                    if (src.canExecute()) dst.setExecutable(true, false)
                     val mtime = src.lastModified()
                     if (mtime >= 0L) dst.setLastModified(mtime)
+                    runCatching {
+                        java.nio.file.Files.setPosixFilePermissions(link, java.nio.file.Files.getPosixFilePermissions(target))
+                    }.onFailure {
+                        if (src.canExecute()) dst.setExecutable(true, false)
+                    }
                 }
                 else -> throw e
             }
         }
     }
 
-    /** Extracts a Proton .tar.gz / .tar.xz / .tar.zst natively on Android without proot ptrace overhead. */
     internal fun extractProtonArchive(
         archive: File,
         toolsDir: File,
         cancelled: java.util.function.BooleanSupplier? = null,
         onProgress: (Int) -> Unit = {},
-    ): String {
+    ): PlacedProton {
         val staging = File(toolsDir, ".droiddeck-download")
         val unpacked = File(staging, "unpacked")
-        val backup = File(staging, "replaced")
-        FileUtils.delete(unpacked)
-        var placedSuccessfully = false
+        val backupsDir = File(staging, "replaced")
+        deleteTreeWritable(unpacked)
         if (!unpacked.mkdirs() && !unpacked.isDirectory) throw java.io.IOException("could not create $unpacked")
         val basePath = unpacked.canonicalFile.toPath()
         val archiveLen = archive.length().coerceAtLeast(1L)
@@ -754,6 +840,23 @@ object ProtonExtras {
         val links = LinkedHashMap<File, String>()
         val deferredHardLinks = LinkedHashMap<File, java.nio.file.Path>()
         val dirMtimes = LinkedHashMap<File, Long>()
+        val dirModes = LinkedHashMap<File, Int>()
+        fun ensureParents(dir: File?) {
+            if (dir == null) return
+            val chain = ArrayList<File>()
+            var cur: File? = dir
+            while (cur != null && !cur.exists()) {
+                chain += cur
+                cur = cur.parentFile
+            }
+            dir.mkdirs()
+            for (created in chain) {
+                val p = created.toPath().toAbsolutePath().normalize()
+                if (p.startsWith(basePath) && p != basePath && created !in dirModes) {
+                    dirModes[created] = 0x1ED
+                }
+            }
+        }
         try {
             val counting = object : java.io.FilterInputStream(java.io.BufferedInputStream(java.io.FileInputStream(archive), 1 shl 18)) {
                 var readBytes = 0L
@@ -788,11 +891,12 @@ object ProtonExtras {
                         if (entry.isDirectory) {
                             links.remove(file)
                             deferredHardLinks.remove(file)
-                            file.mkdirs()
+                            ensureParents(file)
                             dirMtimes[file] = entry.modTime.time
+                            dirModes[file] = if ((entry.mode and 0x1FF) != 0) entry.mode else 0x1ED
                             continue
                         }
-                        file.parentFile?.let { if (!it.isDirectory) it.mkdirs() }
+                        ensureParents(file.parentFile)
                         when {
                             entry.isSymbolicLink -> {
                                 links.remove(file)
@@ -826,9 +930,9 @@ object ProtonExtras {
                                         out.write(buf, 0, n)
                                     }
                                 }
-                                if ((entry.mode and 0x49) != 0) file.setExecutable(true, false)
                                 val mtime = entry.modTime.time
                                 if (mtime >= 0L) file.setLastModified(mtime)
+                                ExperimentalProtons.applyMode(file, entry.mode)
                             }
                         }
                     }
@@ -889,11 +993,15 @@ object ProtonExtras {
                 }
                 pendingHardLinks = next
             }
-            for ((dir, mtime) in dirMtimes.entries.sortedByDescending { it.key.path.length }) {
-                if (mtime >= 0L && !java.nio.file.Files.isSymbolicLink(dir.toPath()) && dir.isDirectory) {
+            val dirs = (dirMtimes.keys + dirModes.keys).sortedByDescending { it.path.length }
+            for (dir in dirs) {
+                if (!java.nio.file.Files.isSymbolicLink(dir.toPath()) && dir.isDirectory) {
                     val canonical = runCatching { dir.canonicalFile.toPath() }.getOrNull()
                     if (canonical != null && canonical.startsWith(basePath)) {
-                        dir.setLastModified(mtime)
+                        val mtime = dirMtimes[dir]
+                        if (mtime != null && mtime >= 0L) dir.setLastModified(mtime)
+                        val mode = dirModes[dir]
+                        if (mode != null) ExperimentalProtons.applyMode(dir, mode)
                     }
                 }
             }
@@ -903,9 +1011,11 @@ object ProtonExtras {
                 ?: entries.singleOrNull()?.takeIf { !java.nio.file.Files.isSymbolicLink(it.toPath()) && it.isDirectory }
                 ?: throw java.io.IOException("no Proton tree in ${archive.name}")
             val finalDir = File(toolsDir, tree.name)
+            val backup = File(backupsDir, finalDir.name)
             var backedUp = false
             if (finalDir.exists() || java.nio.file.Files.isSymbolicLink(finalDir.toPath())) {
-                FileUtils.delete(backup)
+                backupsDir.mkdirs()
+                deleteTreeWritable(backup)
                 backedUp = finalDir.renameTo(backup)
                 if (!backedUp) throw java.io.IOException("could not back up ${finalDir.name}")
             }
@@ -919,12 +1029,10 @@ object ProtonExtras {
                 }
                 throw e
             }
-            placedSuccessfully = true
             onProgress(100)
-            return finalDir.name
+            return PlacedProton(finalDir.name, backup.takeIf { backedUp })
         } finally {
-            FileUtils.delete(unpacked)
-            if (placedSuccessfully) FileUtils.delete(backup)
+            deleteTreeWritable(unpacked)
         }
     }
 
