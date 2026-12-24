@@ -2,6 +2,8 @@
 
 import base64
 import ctypes
+import importlib.machinery
+import importlib.util
 import json
 import math
 import re
@@ -1617,8 +1619,91 @@ def switch_window(agent_dir, req):
     return {"window": window, "switched": False}
 
 
+# Whether the helper has to clean up (give threads their cores back) before the agent exits.
+HOSTED = {"droiddeck-login1": False, "droiddeck-pace-cores": True}
+HOST_STOP_SECONDS = 2
+TRIM_SECONDS = 20
+
+
+def trim_memory():
+    # Compiling the scripts leaves megabytes of freed blocks that glibc keeps.
+    try:
+        ctypes.CDLL(None).malloc_trim(0)
+    except (OSError, AttributeError):
+        pass
+
+
+def trim_memory_later():
+    timer = threading.Timer(TRIM_SECONDS, trim_memory)
+    timer.daemon = True
+    timer.start()
+
+
+class HostedHelper(threading.Thread):
+    """A session helper that runs as a thread here, without a Python of its own (6 to 10 MB). Its failure ends only it."""
+    running = {}
+    lock = threading.Lock()
+
+    def __init__(self, program, argv):
+        super().__init__(daemon=True, name=program[len("droiddeck-"):])
+        self.program = program
+        self.argv = argv
+        self.stopping = threading.Event()
+
+    @classmethod
+    def launch(cls, program, argv):
+        with cls.lock:
+            current = cls.running.get(program)
+            if current is not None and current.is_alive():
+                raise AgentError("ALREADY_RUNNING", "%s is running" % program)
+            cls.running[program] = helper = cls(program, argv)
+            helper.start()
+        trim_memory_later()
+
+    @classmethod
+    def stop_all(cls):
+        helpers = [helper for program, helper in cls.running.items() if HOSTED[program]]
+        for helper in helpers:
+            helper.stopping.set()
+        deadline = time.monotonic() + HOST_STOP_SECONDS
+        for helper in helpers:
+            helper.join(max(0, deadline - time.monotonic()))
+
+    def run(self):
+        try:
+            path = Path(__file__).resolve().with_name(self.program)
+            loader = importlib.machinery.SourceFileLoader(self.program.replace("-", "_"), str(path))
+            module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+            loader.exec_module(module)
+            status = module.main(self.argv, self.stopping) if HOSTED[self.program] else module.main(self.argv)
+        except SystemExit as e:
+            status = e.code
+        except BaseException:
+            import traceback
+            traceback.print_exc()
+            status = "an error"
+        log("%s ended (%s)" % (self.program, status))
+
+
+def host_helper(req):
+    program, argv = req.get("program"), req.get("argv")
+    if program not in HOSTED:
+        raise AgentError("INVALID_REQUEST", "host needs one of: " + ", ".join(HOSTED))
+    if not isinstance(argv, list) or not all(isinstance(a, str) for a in argv):
+        raise AgentError("INVALID_REQUEST", "host needs argv, a list of strings")
+    HostedHelper.launch(program, argv)
+    return {"pid": real_pid()}
+
+
+def stop_hosted(signum, _frame):
+    HostedHelper.stop_all()
+    os._exit(128 + signum)
+
+
 def handle(agent_dir, req):
     kind = req.get("kind")
+    if kind == "host":
+        return host_helper(req)
     if kind == "ping":
         return {"pid": os.getpid(), "version": VERSION, "displays": displays()}
     if kind == "exec":
@@ -1832,6 +1917,12 @@ def serve(agent_dir, focus=True, poll=0.1):
                              daemon=True, name="req").start()
 
 
+def clean_up_on_signals():
+    for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        if signal.getsignal(signum) != signal.SIG_IGN:
+            signal.signal(signum, stop_hosted)
+
+
 def ignore_profiler_signal():
     try:
         signal.signal(36, signal.SIG_IGN)
@@ -1956,6 +2047,8 @@ def main(argv):
             return 0 if steam_clear_pending_interstitial(Path(base) / "agent", argv[1]) else 1
         except (AgentError, OSError, ValueError):
             return 1
+    clean_up_on_signals()
+    trim_memory_later()
     serve(Path(base) / "agent", focus="--no-focus" not in argv)
     return 0
 

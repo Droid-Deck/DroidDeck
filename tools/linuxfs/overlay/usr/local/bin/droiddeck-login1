@@ -400,7 +400,7 @@ def load_netmanager():
     return module
 
 
-def main():
+def main(argv):
     directory = os.environ.get("DD_LAUNCH_DIR")
     if not directory or not Path(directory).is_dir():
         sys.exit("droiddeck-login1: no DroidDeck session directory")
@@ -425,7 +425,7 @@ def main():
 
     owners = [Gio.bus_own_name(Gio.BusType.SYSTEM, name, Gio.BusNameOwnerFlags.NONE, connected, acquired, lost)
               for name in (NAME, UPOWER)]
-    if "--with-netmanager" in sys.argv[1:]:
+    if "--with-netmanager" in argv:
         owners.append(load_netmanager().own(loop))
     try:
         # PyGObject's own MainLoop.run() looks for an asyncio loop to join.
@@ -437,4 +437,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1:])

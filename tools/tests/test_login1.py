@@ -474,6 +474,18 @@ class WithNetworkManagerTest(SleepHandshakeTest):
         self.assertEqual(self.owner(NAME), self.process.pid)
 
 
+class HostedByTheAgentTest(WithNetworkManagerTest):
+
+    def launch(self, script, env):
+        requests = self.dir / "agent/req"
+        requests.mkdir(parents=True)
+        (requests / "droiddeck-login1.json").write_text(
+            json.dumps({"kind": "host", "program": "droiddeck-login1", "argv": self.ARGS}))
+        env.pop("DISPLAY", None)
+        return subprocess.Popen(["/usr/bin/python3", str(script.with_name("droiddeck-agent")), "--no-focus"], env=env,
+                                stdout=subprocess.DEVNULL)
+
+
 @unittest.skipUnless(Gio, "requires PyGObject")
 class DeferredAsyncioTest(unittest.TestCase):
 
