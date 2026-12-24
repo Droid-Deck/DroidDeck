@@ -569,6 +569,9 @@ int main(int argc, char **argv) {
     assert(wait_for(settled, 2000) && count(&kills_asked) == 0);
     assert(wait_for(none_unlimited, 2000));
     /* A limited successor waits until an unlimited predecessor has actually closed its DSP handle. */
+    a = connect_hello();
+    assert(a >= 0 && run(a, 0, 1000) == LSFG_NPU_DONE);
+    assert(lsfg_npu_local_unlimited() == 1);
     pthread_mutex_lock(&mu); pause_close = 1; pthread_mutex_unlock(&mu);
     close(a);
     assert(wait_for(is_close_paused, 2000));
