@@ -306,7 +306,10 @@ class CommitWaitsForClientWritesTest(unittest.TestCase):
         self.assertIn('poll(&p, 1, 0)', settle)
         self.assertNotIn('poll(&p, 1, -1)', settle)
         scene = function(source, 'render_scene')
-        self.assertIn('if (!settle_unwaited()) return;', scene)
+        self.assertIn('if (!settle_unwaited()) {', scene)
+        self.assertIn('g_dirty = 1;', scene)
+        self.assertIn('g_fallback_armed = 1;', scene)
+        self.assertIn('wl_event_source_timer_update(g_fallback_timer, 8);', scene)
         self.assertIn('if (framegen && li >= 0) settle_unwaited();', scene)
         self.assertIn('settle_unwaited();\n            rendered = (fifo_result', scene)
 
