@@ -32,7 +32,7 @@ internal object NpuScalingFilter {
         if (npu.systemLibs) {
             dir.mkdirs()
             checked(true)
-        } else UpscaleComponent.ensure(context, NPU_FILES, checked)
+        } else UpscaleComponent.ensure(context, NPU_FILES, onMissing = { checked(false) }, onDone = checked)
     }
 }
 

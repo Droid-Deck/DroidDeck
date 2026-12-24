@@ -44,6 +44,8 @@ static unsigned g_run_pick, g_run_setup; /* the ones g_run was asked for under *
 static wl_fsr4_qnn *g_graph;
 static int g_w, g_h;
 static unsigned g_generation; /* of g_graph */
+/* A graph keeps the QNN libraries it was built with loaded, so it goes when the files it came from are withdrawn. */
+static unsigned g_files, g_graph_files;
 static int g_unused;          /* another filter is chosen: the graph goes at once */
 static struct timespec g_used;
 static enum { RUN_NONE, RUN_ASKED, RUN_ACTIVE } g_run; /* the worker's, with g_graph, until it is RUN_NONE again */
@@ -123,7 +125,7 @@ static void *worker(void *arg) {
             until.tv_sec += IDLE_FREE_S;
             if (!g_graph) {
                 pthread_cond_wait(&g_cv, &g_mu);
-            } else if (!g_unused && now.tv_sec < until.tv_sec) {
+            } else if (!g_unused && g_graph_files == g_files && now.tv_sec < until.tv_sec) {
                 pthread_cond_timedwait(&g_cv, &g_mu, &until);
             } else {
                 wl_fsr4_qnn *idle = g_graph;
@@ -151,7 +153,7 @@ static void *worker(void *arg) {
         }
         char dir[sizeof(g_dir)];
         const int w = g_want_w, h = g_want_h;
-        const unsigned setup = g_setup;
+        const unsigned setup = g_setup, files = g_files;
         wl_fsr4_qnn *old = g_graph;
         snprintf(dir, sizeof(dir), "%s", g_dir);
         g_want_w = g_want_h = 0;
@@ -170,16 +172,9 @@ static void *worker(void *arg) {
             droiddeck_log("error", "NPU upscaler: no graph for %dx%d (%s); FSR instead", w, h, wl_fsr4_qnn_last_error());
         }
         pthread_mutex_lock(&g_mu);
-        if (q && (setup != g_setup || !g_dir[0] || g_unused)) {
-            /* The activation changed while QNN was building: never publish its stale graph. */
-            pthread_mutex_unlock(&g_mu);
-            wl_fsr4_qnn_free(q);
-            pthread_mutex_lock(&g_mu);
-            g_building = 0;
-            continue;
-        }
         g_building = 0;
         g_graph = q;
+        g_graph_files = files;
         g_used = t1;
         if (q) {
             g_w = w;
@@ -194,8 +189,14 @@ static void *worker(void *arg) {
 }
 
 void npu_sr_set_dir(const char *dir) {
+    char to[sizeof(g_dir)];
+    snprintf(to, sizeof(to), "%s", dir ? dir : "");
     pthread_mutex_lock(&g_mu);
-    snprintf(g_dir, sizeof(g_dir), "%s", dir ? dir : "");
+    if (strcmp(to, g_dir)) {
+        memcpy(g_dir, to, sizeof(g_dir));
+        g_files++;
+        if (g_worker) pthread_cond_signal(&g_cv);
+    }
     g_failed_w = g_failed_h = 0;
     g_setup++;
     pthread_mutex_unlock(&g_mu);
@@ -352,7 +353,7 @@ int npu_sr_ready(VkDevice dev, const VkPhysicalDeviceMemoryProperties *mp, int w
     g_unused = 0;
     if (g_dir[0] && !g_building && !g_want_w && g_run == RUN_NONE && !too_late() &&
         !(w == g_failed_w && h == g_failed_h)) {
-        if (!g_graph || w != g_w || h != g_h) {
+        if (!g_graph || g_graph_files != g_files || w != g_w || h != g_h) {
             ask(w, h);
         } else if (lsfg_npu_leaves_room() && import_graph(dev, mp) == 0) {
             g_seen = 0;
@@ -370,7 +371,7 @@ int npu_sr_execute(void) {
     double ms = 0;
     int ok = 0;
     pthread_mutex_lock(&g_mu);
-    if (g_graph && g_run == RUN_NONE) {
+    if (g_graph && g_graph_files == g_files && g_run == RUN_NONE) {
         struct timespec until;
         clock_gettime(CLOCK_MONOTONIC, &until);
         until.tv_nsec += RUN_LIMIT_MS * 1000000L;

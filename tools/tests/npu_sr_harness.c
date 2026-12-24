@@ -176,6 +176,38 @@ static void picked_before_the_run_began(void) {
     pthread_mutex_unlock(&g_mu);
 }
 
+/* The files are withdrawn and given again: no graph from before that is used, not even one still being built. */
+static void files_withdrawn(void) {
+    int had = builds, freed = frees;
+    assert(ready(960, 540));
+    npu_sr_set_dir(NULL);
+    assert(npu_sr_execute() == 0);
+    wait_let_go();
+    assert(frees == freed + 1);
+    npu_sr_set_dir("/data");
+    wait_ready(960, 540);
+    assert(builds == ++had);
+
+    build_stuck = 1;
+    freed = frees;
+    const int entered = build_entered;
+    while (build_entered == entered) assert(!ready(640, 360));
+    npu_sr_set_dir(NULL);
+    npu_sr_set_dir("/data");
+    build_stuck = 0;
+    wait_ready(640, 360);
+    assert(builds == had + 2 && frees == freed + 2);
+
+    /* The same files given again, as any change to the screen effects does, start no build over. */
+    build_stuck = 1;
+    const int begun = build_entered;
+    while (build_entered == begun) assert(!ready(960, 540));
+    npu_sr_set_dir("/data");
+    build_stuck = 0;
+    wait_ready(960, 540);
+    assert(builds == had + 3);
+}
+
 int main(void) {
     g_vk.GetAndroidHardwareBufferPropertiesANDROID = ahb_props;
     g_vk.CreateBuffer = create_vk_buffer;
@@ -264,6 +296,7 @@ int main(void) {
 
     wait_ready(960, 540);
     another_filter();
+    files_withdrawn();
 
     /* Another size takes the graph's place, and a failed run ends its use. */
     const int had = builds, freed = frees;
@@ -276,14 +309,12 @@ int main(void) {
     broken = 0;
 
     /* Nor does a build from before it. */
-    build_stuck = 1;
-    build_fails = 0;
+    build_stuck = build_fails = 1;
     const int entered = build_entered;
     while (build_entered == entered) assert(!ready(640, 360));
     npu_sr_set_dir("/data");
-    build_stuck = 0;
+    build_stuck = build_fails = 0;
     wait_ready(640, 360);
-    /* The successful build from the revoked setup is freed, then a fresh one is built. */
     assert(builds == had + 3);
     puts("PASS");
     return 0;

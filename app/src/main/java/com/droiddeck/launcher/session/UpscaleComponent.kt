@@ -325,22 +325,26 @@ object UpscaleComponent {
 
     /**
      * Fetches what [groups] still lack (data files, then the bridge DLLs) in the background. Asked for while another
-     * fetch runs, [groups] are fetched after it; files that are there do not wait for it. [onDone] runs on another thread.
+     * fetch runs, [groups] are fetched after it; files that are there do not wait for it. [onDone] runs on another thread,
+     * and so does [onMissing], before anything is replaced.
      */
-    fun ensure(context: Context, groups: Set<Group>, onDone: (Boolean) -> Unit = {}) {
+    fun ensure(context: Context, groups: Set<Group>, onMissing: () -> Unit = {}, onDone: (Boolean) -> Unit = {}) {
         val app = context.applicationContext
-        ensure(groups, checks, fetches, onDone, check = { ready(app, groups) }, fetch = { fetch(app, groups) })
+        ensure(groups, checks, fetches, onDone, onMissing, check = { ready(app, groups) }, fetch = { fetch(app, groups) })
     }
 
     internal fun ensure(
         groups: Set<Group>, checks: FetchQueue<Set<Group>>, fetches: FetchQueue<Set<Group>>,
-        onDone: (Boolean) -> Unit, check: () -> Boolean, fetch: () -> Boolean,
+        onDone: (Boolean) -> Unit, onMissing: () -> Unit = {}, check: () -> Boolean, fetch: () -> Boolean,
     ) = checks.add(groups, onDone = { there ->
         if (there) {
             filesArrived(groups)
             stateOf(groups).value = State.Ready
             onDone(true)
-        } else fetches.add(groups, onWait = { stateOf(groups).value = State.Downloading(0f) }, onDone = onDone, fetch = fetch)
+        } else {
+            onMissing()
+            fetches.add(groups, onWait = { stateOf(groups).value = State.Downloading(0f) }, onDone = onDone, fetch = fetch)
+        }
     }, fetch = check)
 
     private fun fetch(app: Context, groups: Set<Group>): Boolean = try {

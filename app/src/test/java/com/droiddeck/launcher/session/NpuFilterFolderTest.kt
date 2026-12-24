@@ -1,5 +1,7 @@
 package com.droiddeck.launcher.session
 
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -14,6 +16,22 @@ class NpuFilterFolderTest {
         assertEquals(listOf<String?>("/npu"), given)
         again(false)
         assertEquals(listOf("/npu", null), given)
+    }
+
+    @Test fun filesFoundMissingAreWithdrawnUntilTheyAreReplaced() {
+        folder.request("/npu", npu)(true)
+        val again = folder.request("/npu", npu)
+        val events = LinkedBlockingQueue<String>()
+        UpscaleComponent.ensure(
+            setOf(UpscaleComponent.Group.NPU), FetchQueue("check-test"), FetchQueue("fetch-test"),
+            onDone = { again(it); events += "done" }, onMissing = { again(false) }, check = { false },
+        ) {
+            events += "replaced after $given"
+            true
+        }
+        assertEquals("replaced after [/npu, null]", events.poll(5, TimeUnit.SECONDS))
+        assertEquals("done", events.poll(5, TimeUnit.SECONDS))
+        assertEquals(listOf("/npu", null, "/npu"), given)
     }
 
     @Test fun aFilterPickedAnewWaitsForItsOwnCheck() {
