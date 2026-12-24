@@ -159,6 +159,16 @@ class NavTabsUiTest : NavTabsFixture() {
         compose.onNode(hasTestTag("rail-downloads") and androidx.compose.ui.test.isSelected()).assertExists()
     }
 
+    @Test fun aRestartedLauncherReturnsToItsSettingsSection() {
+        var s by mutableStateOf(state(navigate = "setup:launcher"))
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            DroidDeckTheme { FrontEndScreen(s, actions { s = state() }, page = null) }
+        }
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.onNode(hasText(ctx.getString(R.string.setup_launcher_orientation))).assertExists()
+    }
+
     @Test fun pageRequestsStartOnTheTabThatHoldsThePage() {
         assertEquals("downloads", tabForRequest("stores:downloads"))
         assertEquals("setup", tabForRequest("setup:launcher"))
