@@ -2179,10 +2179,18 @@ class GameEnvironmentTest(unittest.TestCase):
             prefix = Path(tmp) / "compat/pfx"
             prefix.mkdir(parents=True)
             env = {"STEAM_COMPAT_DATA_PATH": str(prefix.parent)}
-            pending = MODULE["pending_installers"]
+            proton = Path(tmp) / "tool/proton"
+            template = proton.parent / "files/share/default_pfx/system.reg"
+            template.parent.mkdir(parents=True)
+
+            def pending(scripts, env):
+                return MODULE["pending_installers"](scripts, env, str(proton))
+
             self.assertEqual(pending([str(script)], env), ["x64 14.28.29334.0 (x64.cmd)", "Setup (setup.exe /quiet)"])
-            (prefix / "system.reg").write_text(self.REDIST + self.SETUP)
+            template.write_text(self.REDIST + self.SETUP)
             self.assertEqual(pending([str(script)], env), ["Setup (setup.exe /quiet)"])
+            (prefix / "system.reg").write_text(self.SETUP)
+            self.assertEqual(pending([str(script)], env), ["x64 14.28.29334.0 (x64.cmd)", "Setup (setup.exe /quiet)"])
             (prefix / "system.reg").write_text(self.REDIST + self.SETUP.replace("dword:00000001", "dword:00000002"))
             self.assertEqual(pending([str(script)], env), [])
             script.write_text('"a" { "b" }')

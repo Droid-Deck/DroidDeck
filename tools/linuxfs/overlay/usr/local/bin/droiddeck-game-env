@@ -1671,6 +1671,11 @@ def drop_ea_install_guards(prefix, env=None):
         return False
 
 
+def template_registry(tool, env):
+    arm64 = env.get("PROTON_USE_ARM64", "1") == "1" and platform.machine() == "aarch64" and os.path.isdir(os.path.join(tool, "files/bin-arm64"))
+    return os.path.join(tool, "files/share", "default_pfx_arm64" if arm64 else "default_pfx", "system.reg")
+
+
 def mark_install_scripts(command, env):
     if not any(arg.lower().replace("\\", "/").endswith("iscriptevaluator.exe") for arg in command):
         return []
@@ -1697,10 +1702,7 @@ def mark_install_scripts(command, env):
         print("droiddeck-game-env: EA app install script offered again", file=sys.stderr)
     tool = os.path.dirname(command[0])
     new_prefix = data and not os.path.isfile(os.path.join(data, "pfx", "system.reg"))
-    template = "default_pfx"
-    if env.get("PROTON_USE_ARM64", "1") == "1" and platform.machine() == "aarch64" and os.path.isdir(os.path.join(tool, "files/bin-arm64")):
-        template = "default_pfx_arm64"
-    if new_prefix and (need_ea or not os.path.isfile(os.path.join(tool, "files/share", template, "system.reg"))):
+    if new_prefix and (need_ea or not os.path.isfile(template_registry(tool, env))):
         try:
             subprocess.run([command[0], "run", "cmd.exe", "/c", "exit", "0"], env=env,
                            stdout=sys.stderr, stderr=sys.stderr, timeout=120, check=False)
@@ -1902,9 +1904,12 @@ def install_scripts_done(scripts, env):
     return all(only_guarded_runs(items) for items in parsed)
 
 
-def pending_installers(scripts, env):
+def pending_installers(scripts, env, proton):
+    registry = os.path.join(env.get("STEAM_COMPAT_DATA_PATH", "/nonexistent"), "pfx/system.reg")
+    if not os.path.isfile(registry):
+        registry = template_registry(os.path.dirname(proton), env)
     try:
-        values = registry_values(Path(env.get("STEAM_COMPAT_DATA_PATH", "/nonexistent")) / "pfx/system.reg")
+        values = registry_values(registry)
     except OSError:
         values = {}
     pending = []
@@ -3498,7 +3503,7 @@ def main():
     if scripts and install_scripts_done(scripts, env):
         print("droiddeck-game-env: install scripts already run in this prefix; evaluator skipped", file=sys.stderr)
         return 0
-    for installer in pending_installers(scripts, env):
+    for installer in pending_installers(scripts, effective_env, command[0]) if scripts else ():
         print("droiddeck-game-env: installer not marked as run: %s" % installer, file=sys.stderr)
     if scripts and not env.get("DBUS_SESSION_BUS_ADDRESS"):
         # libdbus would autolaunch a session bus under the evaluator's reaper, which then waits for it
