@@ -85,11 +85,59 @@ class SessionSnapshotsTest {
         assertFalse(place("fA")!!.untouched)
         assertEquals("old", File(base, "fA/set").readText())
         assertEquals(1L, SessionSnapshots.saved(app, "fA")?.savedAt)
-        assertEquals(listOf("fA"), base.list()!!.toList())
+        assertEquals(listOf("fA", "fA.new"), base.list()!!.sorted())
         SessionSnapshots.rename = { from, to -> from.name != "fA" && from.renameTo(to) }
-        assertFalse(place("fA")!!.untouched)
+        assertTrue(place("fA")!!.final)
+        assertEquals("old", File(base, "fA/set").readText())
+        assertEquals(listOf("fA", "fA.new"), base.list()!!.sorted())
+    }
+
+    @Test fun aFinishedSaveThatCouldNotBePutInPlaceIsKeptUntilItCan() {
+        slot("fA", 1L)
+        File(base, "fA.used").writeText("")
+        SessionSnapshots.rename = { from, to -> from.name != "fA.new" && from.renameTo(to) }
+        assertNotNull(place("fA"))
+        assertNull(SessionSnapshots.saved(app, "fA"))
+        assertEquals(setOf("fA"), SessionSnapshots.kept(app))
+        SessionSnapshots.sessionEnded(app, "fA")
+        SessionSnapshots.sweep(app)
+        assertEquals("new", File(base, "fA.new/set").readText())
+        SessionSnapshots.rename = { from, to -> from.renameTo(to) }
+        SessionSnapshots.sweep(app)
+        assertEquals("new", File(base, "fA/set").readText())
+        assertNotNull(SessionSnapshots.saved(app, "fA"))
+        assertEquals(listOf("fA"), base.list()!!.toList())
+        SessionSnapshots.sessionEnded(app, "fA")
+        assertEquals(emptyList<String>(), base.list()!!.toList())
+    }
+
+    @Test fun aSaveThatNeverFinishedIsNotPutInPlace() {
+        slot("fA", 1L)
+        dumped("fA")
+        SessionSnapshots.sweep(app)
         assertEquals("old", File(base, "fA/set").readText())
         assertEquals(listOf("fA"), base.list()!!.toList())
+    }
+
+    @Test fun aSlotThatCannotBePutBackYetIsTriedAgain() {
+        slot("fA.old", 1L)
+        SessionSnapshots.rename = { _, _ -> false }
+        SessionSnapshots.sweep(app)
+        assertEquals("old", File(base, "fA.old/set").readText())
+        assertEquals(setOf("fA"), SessionSnapshots.kept(app))
+        assertTrue(SessionSnapshots.any(app))
+        assertNull(SessionSnapshots.reserve(app, "fA.old"))
+        SessionSnapshots.rename = { from, to -> from.renameTo(to) }
+        assertEquals("fA", SessionSnapshots.reserve(app, "fA")?.id)
+        SessionSnapshots.held = null
+    }
+
+    @Test fun aSlotSetAsideAfterItsGameRanIsNotKept() {
+        slot("fA.old", 1L)
+        File(base, "fA.used").writeText("")
+        assertFalse(SessionSnapshots.any(app))
+        SessionSnapshots.sweep(app)
+        assertEquals(emptyList<String>(), base.list()!!.toList())
     }
 
     @Test fun aSavePutInPlaceLeavesNothingOfTheOneItReplaced() {
@@ -162,6 +210,8 @@ class SessionSnapshotsTest {
         SessionSnapshots.beginSave(base, "fA")
         SessionSnapshots.clearStage(app)
         File(base, "vk").apply { mkdirs(); File(this, "buffer").writeText("newer") }
+        SessionSnapshots.endSave(base, "fA")
+        SessionSnapshots.beginSave(base, "fA", again = true)
         SessionSnapshots.endSave(base, "fA")
         SessionSnapshots.clearFailedStage(app)
         assertEquals("newer", File(base, "vk/buffer").readText())

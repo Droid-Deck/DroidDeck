@@ -223,7 +223,7 @@ internal class UpdatesMenu(
     private fun installDownloaded(file: File, commit: String, confirmedSlots: Set<String> = emptySet()) {
         if (activity.isFinishing || activity.isDestroyed || sessionBlocksInstall()) return
         val slots = AppUpdates.saveStatesNeedingConfirmation(commit, confirmedSlots) {
-            SessionSnapshots.all(activity).map { it.id }.toSet()
+            SessionSnapshots.kept(activity)
         }
         if (slots.isNotEmpty()) {
             stage = null

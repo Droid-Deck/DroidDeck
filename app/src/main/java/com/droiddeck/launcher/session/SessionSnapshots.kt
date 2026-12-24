@@ -121,6 +121,7 @@ object SessionSnapshots {
 
     private const val ASIDE = "meta.json.aside"
     private const val REPLACED = ".old"
+    private const val FRESH = ".new"
 
     /** Makes the mark file; replaced where a test needs the write to fail. */
     internal var createMark: (File) -> Boolean = { it.createNewFile() }
@@ -157,12 +158,12 @@ object SessionSnapshots {
 
     /** The frozen sessions that can be thawed, newest first. */
     fun all(context: Context): List<Saved> =
-        (hostDir(context).listFiles() ?: emptyArray()).filter { it.isDirectory && it.name != STAGE && !it.name.endsWith(".new") && !it.name.endsWith(REPLACED) }
+        (hostDir(context).listFiles() ?: emptyArray()).filter { it.isDirectory && it.name != STAGE && !it.name.endsWith(FRESH) && !it.name.endsWith(REPLACED) }
             .mapNotNull { read(it) }.sortedByDescending { it.savedAt }
 
     /** The frozen session in slot [id], or the newest one. A slot a save is replacing is not there to thaw. */
     fun saved(context: Context, id: String? = null): Saved? =
-        if (id == null) all(context).firstOrNull { it.id != saving } else if (id == saving) null else read(File(hostDir(context), id))
+        all(context).firstOrNull { it.id != saving && (id == null || it.id == id) }
 
     /**
      * [saved], and the slot held in the same step: a Discard that runs between choosing a slot and holding it
@@ -170,10 +171,46 @@ object SessionSnapshots {
      * discard that comes after is refused.
      */
     fun reserve(context: Context, id: String? = null): Saved? = synchronized(lock) {
+        recover(context)
         saved(context, id).also { held = it?.id }
     }
 
-    fun any(context: Context): Boolean = all(context).isNotEmpty()
+    fun any(context: Context): Boolean = kept(context).isNotEmpty()
+
+    fun kept(context: Context): Set<String> {
+        val base = hostDir(context)
+        return base.listFiles().orEmpty().filter { it.isDirectory && it.name != STAGE && read(it) != null }
+            .filterNot { it.name.endsWith(REPLACED) && File(base, it.name.removeSuffix(REPLACED) + USED).exists() }
+            .map { it.name.removeSuffix(FRESH).removeSuffix(REPLACED) }.toSet()
+    }
+
+    private fun recover(context: Context) {
+        val base = hostDir(context)
+        fun waiting(suffix: String) = base.listFiles().orEmpty().filter { it.isDirectory && it.name.endsWith(suffix) }
+            .map { it.name.removeSuffix(suffix) }.filter { it != saving && it != held }
+        waiting(FRESH).filter { read(File(base, "$it$FRESH")) != null }.forEach { putInPlace(base, it) }
+        waiting(REPLACED).filterNot { File(base, it).exists() }.forEach { rename(File(base, "$it$REPLACED"), File(base, it)) }
+    }
+
+    private fun putInPlace(base: File, id: String): Boolean {
+        val current = File(base, id)
+        val replaced = File(base, "$id$REPLACED")
+        if (current.exists()) {
+            replaced.deleteRecursively()
+            if (!rename(current, replaced)) return false
+        }
+        if (!rename(File(base, "$id$FRESH"), current)) {
+            if (replaced.exists()) rename(replaced, current)
+            return false
+        }
+        replaced.deleteRecursively()
+        File(base, "$id$USED").delete()
+        return true
+    }
+
+    fun sessionEnded(context: Context, id: String) = synchronized(lock) {
+        if (read(File(hostDir(context), "$id$FRESH")) != null) recover(context) else purge(context, id)
+    }
 
     /**
      * Deletes the frozen session in slot [id] (discarded, moved on from, or thawed and not frozen again).
@@ -211,6 +248,7 @@ object SessionSnapshots {
         // under the lock that ending the session (held = null) takes: a deletion for a session that has ended
         // since, or for an earlier one, is refused whole
         if (generation != thawGen) return emptyList()
+        recover(context)
         val gone = all(context).filter { it.gameId == gameId && it.id != held && it.id != saving }
             .map { it.id }.filter { purge(context, it) }
         if (gone.isNotEmpty()) Log.i(TAG, "game $gameId started again: frozen sessions $gone deleted")
@@ -219,16 +257,15 @@ object SessionSnapshots {
 
     /** Deletes what this build of the app cannot thaw: slots of other builds and saves that never finished. */
     fun sweep(context: Context) = synchronized(lock) {
-        hostDir(context).listFiles().orEmpty().filter { it.isDirectory && it.name.endsWith(REPLACED) }.forEach {
-            val slot = File(it.parentFile, it.name.removeSuffix(REPLACED))
-            if (!slot.exists()) it.renameTo(slot)
-        }
+        recover(context)
         val kept = all(context).map { it.id }.toSet()
         val busy = saving
         val aside = stageAside?.name
         (hostDir(context).listFiles() ?: emptyArray()).filter {
             it.isDirectory && it.name != STAGE && it.name !in kept && it.name != held && it.name != aside &&
-                (busy == null || (it.name != busy && it.name != "$busy.new" && it.name != "$busy$INPUT_SUFFIX"))
+                (busy == null || (it.name != busy && it.name != "$busy.new" && it.name != "$busy$INPUT_SUFFIX")) &&
+                !(it.name.endsWith(FRESH) && read(it) != null) &&
+                !(it.name.endsWith(REPLACED) && !File(it.parentFile, it.name.removeSuffix(REPLACED)).exists())
         }.forEach {
             it.deleteRecursively()
             Log.i(TAG, "leftover ${it.name} deleted")
@@ -409,7 +446,7 @@ object SessionSnapshots {
     internal fun beginSave(base: File, id: String, again: Boolean = false): File = synchronized(lock) {
         saving = id
         stageLost = false
-        stageReplaced = false
+        if (!again) stageReplaced = false
         val stage = File(base, STAGE)
         val staged = runCatching { stage.canonicalFile }.getOrDefault(stage)
         if (!again) stagedBefore = staged.listFiles().orEmpty().associate { it.name to it.lastModified() }
@@ -522,16 +559,7 @@ object SessionSnapshots {
         )
         frame?.let { runCatching { File(fresh, FRAME).writeBytes(it) } }
         synchronized(lock) {
-            val current = File(base, id)
-            val replaced = File(base, "$id$REPLACED").apply { deleteRecursively() }
-            val kept = current.exists()
-            if ((kept && !rename(current, replaced)) || !rename(fresh, current)) {
-                if (kept && !current.exists()) rename(replaced, current)
-                fresh.deleteRecursively()
-                return Failure("the snapshot could not be put in place", untouched = false)
-            }
-            replaced.deleteRecursively()
-            File(base, "$id$USED").delete()
+            if (!putInPlace(base, id)) return Failure("the snapshot could not be put in place", untouched = false, final = true)
             thawGen++
             if (held == id) replacedWhileHeld = id
         }

@@ -252,6 +252,8 @@ class DdsnapStorageTest(unittest.TestCase):
             full = subprocess.run([*prefix, exe, tmp, str(1 << 60)], capture_output=True, text=True, timeout=30)
             self.assertEqual(76, full.returncode, full.stderr)
             self.assertIn("not enough storage to freeze", full.stderr)
+            if "not tested:" in fits.stderr:
+                self.skipTest(fits.stderr.strip())
 
 
 if __name__ == "__main__":
