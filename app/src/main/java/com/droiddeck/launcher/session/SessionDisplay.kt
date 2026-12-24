@@ -123,6 +123,13 @@ object SessionDisplay {
         !pip && width > 0 && height > 0 &&
         (height > width || (foldable && smallestWidthDp >= UNFOLDED_MIN_DP))
 
+    const val HALF_FOLD_MIN_SIDE = 240
+
+    data class HalfFold(val gameHeight: Int, val controlsHeight: Int)
+
+    fun halfFold(height: Int, hingeTop: Int, hingeBottom: Int): HalfFold? =
+        HalfFold(hingeTop and 1.inv(), height - hingeBottom)
+            .takeIf { it.gameHeight >= HALF_FOLD_MIN_SIDE && it.controlsHeight >= HALF_FOLD_MIN_SIDE }
 
     fun panelSize(context: Context): Pair<Int, Int> {
         val manager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager

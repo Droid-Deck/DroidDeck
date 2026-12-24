@@ -1713,6 +1713,8 @@
     <string name="game_env_eyebrow">Juegos de Proton</string>
     <string name="pip_title">Imagen en imagen</string>
     <string name="pip_auto">Entrar en PiP automáticamente</string>
+    <string name="menu_controls">Controles en los menús</string>
+    <string name="deck_controls_when_half_folded">A medio plegar</string>
     <string name="unfolded_controls">Controles con la pantalla desplegada</string>
     <string name="unfolded_controls_hint">Desplegado, el juego queda encima de los trackpads y los agarres traseros de Steam Deck. Plegado, el juego ocupa toda la pantalla.</string>
     <string name="unfolded_controls_with_controller">Mantenerlos con un control</string>

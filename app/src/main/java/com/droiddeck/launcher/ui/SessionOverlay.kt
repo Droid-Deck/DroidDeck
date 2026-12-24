@@ -460,6 +460,9 @@ class DrawerActions(
     val quickButtons: Map<com.droiddeck.launcher.input.InputCommand, Boolean> = emptyMap(),
     val onQuickButton: (com.droiddeck.launcher.input.InputCommand, Boolean) -> Unit = { _, _ -> },
     val onUnfoldedControls: (Boolean) -> Unit = {},
+    /** Null when the device has no hinge. */
+    val controlsBelow: SessionPrefs.ControlsBelow? = null,
+    val onControlsBelow: (SessionPrefs.ControlsBelow) -> Unit = {},
     val deckPanel: com.droiddeck.launcher.input.DeckPanel? = null,
     val onDeckPanel: (com.droiddeck.launcher.input.DeckPanel) -> Unit = {},
     val unfoldedControlsWithController: Boolean = false,
@@ -903,7 +906,10 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
             ToggleRow(host, key, stringResource(quickButtonLabel(button)), null, shown,
                 chipModifier = track(key)) { a.onQuickButton(button, it) }
         }
-        if (a.steam && a.unfoldedControls != null) ToggleRow(host, "unfolded-controls", stringResource(R.string.unfolded_controls),
+        if (a.steam && a.controlsBelow != null) ChoiceRow(host, "unfolded-controls", stringResource(R.string.unfolded_controls), null,
+            SessionPrefs.ControlsBelow.entries.map { it to stringResource(it.label) }, a.controlsBelow,
+            chipModifier = track("unfolded-controls"), onPick = a.onControlsBelow)
+        else if (a.steam && a.unfoldedControls != null) ToggleRow(host, "unfolded-controls", stringResource(R.string.unfolded_controls),
             stringResource(R.string.unfolded_controls_hint), a.unfoldedControls,
             chipModifier = track("unfolded-controls"), onChange = a.onUnfoldedControls)
         a.deckPanel?.let { panel ->
@@ -911,7 +917,7 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
                 com.droiddeck.launcher.input.DeckPanel.entries.map { it to stringResource(it.label) }, panel,
                 chipModifier = track("deck-panel"), onPick = a.onDeckPanel)
         }
-        if (a.steam && a.unfoldedControls == true) ToggleRow(host, "unfolded-controls-with-controller",
+        if (a.steam && (a.unfoldedControls == true || (a.controlsBelow ?: SessionPrefs.ControlsBelow.OFF) != SessionPrefs.ControlsBelow.OFF)) ToggleRow(host, "unfolded-controls-with-controller",
             stringResource(R.string.unfolded_controls_with_controller),
             stringResource(R.string.unfolded_controls_with_controller_hint), a.unfoldedControlsWithController,
             chipModifier = track("unfolded-controls-with-controller"),

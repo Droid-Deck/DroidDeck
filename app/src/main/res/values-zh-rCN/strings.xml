@@ -1723,6 +1723,8 @@
     <string name="game_env_eyebrow">Proton 游戏</string>
     <string name="pip_title">画中画</string>
     <string name="pip_auto">自动进入画中画</string>
+    <string name="menu_controls">菜单中的控制</string>
+    <string name="deck_controls_when_half_folded">半折叠时</string>
     <string name="unfolded_controls">展开屏幕上的控制</string>
     <string name="unfolded_controls_hint">展开时，游戏画面位于 Steam Deck 触控板和背键上方。折叠时，游戏全屏显示。</string>
     <string name="unfolded_controls_with_controller">连接手柄时也保留</string>

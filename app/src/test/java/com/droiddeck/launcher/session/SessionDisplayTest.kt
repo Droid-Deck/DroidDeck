@@ -78,6 +78,14 @@ class SessionDisplayTest {
         assertEquals(864, SessionDisplay.unfoldedGameHeight(1920, 1080))
     }
 
+    @Test fun aHalfFoldedPhoneSplitsAtTheHinge() {
+        assertEquals(SessionDisplay.HalfFold(984, 984), SessionDisplay.halfFold(1968, 984, 984))
+        assertEquals(SessionDisplay.HalfFold(900, 1000), SessionDisplay.halfFold(1968, 901, 968))
+        assertEquals(null, SessionDisplay.halfFold(1968, 200, 200))
+        assertEquals(null, SessionDisplay.halfFold(1968, 1800, 1800))
+        assertEquals(null, SessionDisplay.halfFold(1968, -40, -40))
+    }
+
     @Test fun aTabRowUnderTheBarComesOutOfTheGameNotTheControls() {
         assertEquals(1376, SessionDisplay.unfoldedGameHeight(2448, 1848, 0))
         assertEquals(1240, SessionDisplay.unfoldedGameHeight(2448, 1848, 136))

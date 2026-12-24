@@ -1644,6 +1644,8 @@
     <string name="game_env_eyebrow">Jocuri Proton</string>
     <string name="pip_title">Imagine în imagine</string>
     <string name="pip_auto">Intră automat în PiP</string>
+    <string name="menu_controls">Comenzi în meniuri</string>
+    <string name="deck_controls_when_half_folded">Pe jumătate pliat</string>
     <string name="unfolded_controls">Comenzi pe ecranul desfăcut</string>
     <string name="unfolded_controls_hint">Desfăcut, jocul se află peste trackpadurile și mânerele din spate ale Steam Deck. Împăturit, jocul este pe tot ecranul.</string>
     <string name="unfolded_controls_with_controller">Păstrează-le cu un controller</string>

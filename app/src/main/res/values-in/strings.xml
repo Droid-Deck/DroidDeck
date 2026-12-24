@@ -1628,6 +1628,8 @@
     <string name="game_env_eyebrow">Game Proton</string>
     <string name="pip_title">Gambar dalam gambar</string>
     <string name="pip_auto">Otomatis masuk ke mode PiP</string>
+    <string name="menu_controls">Kontrol di menu</string>
+    <string name="deck_controls_when_half_folded">Saat setengah dilipat</string>
     <string name="unfolded_controls">Kontrol di layar saat dibuka</string>
     <string name="unfolded_controls_hint">Saat dibuka, game berada di atas trackpad dan grip belakang Steam Deck. Saat dilipat, game tampil layar penuh.</string>
     <string name="unfolded_controls_with_controller">Tetap tampil dengan pengontrol</string>
