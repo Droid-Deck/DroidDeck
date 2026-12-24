@@ -286,4 +286,61 @@ class SteamClientPrefetchTest {
             serverThread.join(2000)
         }
     }
+
+    @Test fun guestCachedPackagesAreReusedWithoutRedownloadingOrOverestimatingSpace() {
+        val context = isolatedContext()
+        val root = LinuxRuntime.rootDir(context)
+        val steamRoot = File(root, "root/.local/share/Steam")
+        val pkg1 = zipOf("bin/a.bin", ByteArray(1024 * 1024) { 7 })
+        File(steamRoot, "package/cached.zip").apply { parentFile?.mkdirs(); writeBytes(pkg1) }
+        val manifest = manifestBytes("103", listOf("cached.zip" to pkg1))
+
+        val pkgRequests = AtomicInteger(0)
+        val server = ServerSocket(0)
+        val serverThread = Thread {
+            runCatching {
+                while (!server.isClosed) {
+                    server.accept().use { s ->
+                        val reader = s.getInputStream().bufferedReader()
+                        val reqLine = reader.readLine() ?: return@use
+                        while (true) {
+                            val h = reader.readLine() ?: break
+                            if (h.isEmpty()) break
+                        }
+                        val path = reqLine.split(" ").getOrNull(1).orEmpty()
+                        val out = s.getOutputStream()
+                        if (path.contains("steam_client_")) {
+                            out.write("HTTP/1.1 200 OK\r\nContent-Length: ${manifest.size}\r\nConnection: close\r\n\r\n".toByteArray())
+                            out.write(manifest)
+                        } else {
+                            pkgRequests.incrementAndGet()
+                            out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                        }
+                        out.flush()
+                    }
+                }
+            }
+        }.apply { isDaemon = true; start() }
+
+        val needWithReuse = pkg1.size.toLong() * 2L + 64L * 1024 * 1024
+        try {
+            val result = SteamClientPrefetch.runNative(
+                context = context,
+                label = { "steam" },
+                cdns = listOf("http://127.0.0.1:${server.localPort}"),
+                reserveLease = { AutoCloseable {} },
+                isRuntimeInstalled = { true },
+                isRuntimeBusy = { false },
+                usableSpace = { _, _ -> needWithReuse },
+            )
+            assertNull(result)
+            assertEquals(0, pkgRequests.get())
+            assertTrue(File(steamRoot, "bin/a.bin").isFile)
+            assertTrue(File(steamRoot, "package/droiddeck-installed").isFile)
+            assertTrue(File(steamRoot, "package/droiddeck-cached").isFile)
+        } finally {
+            server.close()
+            serverThread.join(2000)
+        }
+    }
 }

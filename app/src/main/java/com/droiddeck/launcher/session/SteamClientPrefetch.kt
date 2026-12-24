@@ -242,13 +242,17 @@ object SteamClientPrefetch {
         var installGrowth = 0L
         var maxBlock = 0L
         val stamped = hasInstalledStamp(steamRoot)
+        val guestPackageDir = File(steamRoot, "package")
         for (block in blocks) {
             val needDownload = block.estimatedBytes
             val full = File(cache, block.preferredFile)
+            val guestFull = File(guestPackageDir, block.preferredFile)
             val part = File(cache, "${block.preferredFile}.part")
             val have = when {
                 full.isFile && (block.preferredSize <= 0L || full.length() == block.preferredSize) ->
                     full.length().coerceAtMost(needDownload)
+                guestFull.isFile && (block.preferredSize <= 0L || guestFull.length() == block.preferredSize) ->
+                    guestFull.length().coerceAtMost(needDownload)
                 part.isFile && (block.preferredSize <= 0L || part.length() <= block.preferredSize) ->
                     part.length().coerceAtMost(needDownload)
                 else -> 0L
@@ -389,6 +393,7 @@ object SteamClientPrefetch {
                 cdns = rankedCdns,
                 totalBytes = totalBytes,
                 verifiedInSession = verifiedInSession,
+                guestPackageDir = File(steamRoot, "package"),
                 onBlockReady = ::maybeStartPipeline,
                 onProgress = { pct ->
                     if (!isCancelled()) {
@@ -419,6 +424,14 @@ object SteamClientPrefetch {
             }
 
             val activeSession = session ?: return "runtime busy"
+            for ((readyIdx, readyFile) in readyForApply.entries.sortedByDescending { fetched.manifest.blocks[it.key].estimatedBytes }) {
+                if (isCancelled() || SessionState.running) return CANCELLED
+                activeSession.submit(readyIdx, readyFile) { finished, total ->
+                    if (!isCancelled()) {
+                        Onboarding.report(Onboarding.Step.STEAM, label(totalMb), 85 + (finished * 15 / total).coerceIn(0, 15))
+                    }
+                }
+            }
             activeSession.finish { pct ->
                 if (!isCancelled()) {
                     Onboarding.report(Onboarding.Step.STEAM, label(totalMb), 85 + (pct * 15 / 100).coerceIn(0, 15))
@@ -698,6 +711,7 @@ object SteamClientPrefetch {
         totalBytes: Long,
         workers: Int = DOWNLOAD_WORKERS,
         verifiedInSession: MutableSet<String> = ConcurrentHashMap.newKeySet(),
+        guestPackageDir: File? = null,
         onBlockReady: (Int, File) -> Unit = { _, _ -> },
         onProgress: (Int) -> Unit = {},
     ): String? {
@@ -720,15 +734,22 @@ object SteamClientPrefetch {
         for ((idx, block) in ordered) {
             if (isCancelled() || SessionState.running) return CANCELLED
             val target = File(cache, block.preferredFile)
-            if (target.isFile && target.length() > 0 &&
-                (block.preferredSize <= 0L || target.length() == block.preferredSize) &&
-                verifySha256(target, block.preferredSha256)
-            ) {
-                verifiedInSession.add(block.preferredFile)
-                report(block.estimatedBytes.coerceAtLeast(target.length()))
+            val guestTarget = guestPackageDir?.let { File(it, block.preferredFile) }
+            val readyFile = when {
+                target.isFile && target.length() > 0 &&
+                    (block.preferredSize <= 0L || target.length() == block.preferredSize) &&
+                    verifySha256(target, block.preferredSha256) -> target
+                guestTarget != null && guestTarget.isFile && guestTarget.length() > 0 &&
+                    (block.preferredSize <= 0L || guestTarget.length() == block.preferredSize) &&
+                    verifySha256(guestTarget, block.preferredSha256) -> guestTarget
+                else -> null
+            }
+            if (readyFile != null) {
+                if (readyFile == target) verifiedInSession.add(block.preferredFile)
+                report(block.estimatedBytes.coerceAtLeast(readyFile.length()))
                 if (isCancelled() || SessionState.running) return CANCELLED
                 try {
-                    onBlockReady(idx, target)
+                    onBlockReady(idx, readyFile)
                 } catch (t: Throwable) {
                     if (t is InterruptedException || isCancelled() || SessionState.running) return CANCELLED
                     return t.message ?: t.javaClass.simpleName
