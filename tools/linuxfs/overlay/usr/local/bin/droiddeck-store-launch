@@ -968,7 +968,8 @@ def prepare_ubisoft(folder, sidecar, compat_data, launch_dir, proton="", ask_app
     if (answer.get("registry") or answer.get("installRuns")) and wait_for_server(Path(compat_data) / "pfx"):
         language = str(answer.get("language") or "en-US")
         written = apply_manifest_registry(compat_data, answer.get("registry"), folder, language)
-        scripts = ubisoft_setup_scripts(folder, sidecar, answer.get("installRuns"), compat_data, proton, language)
+        if (Path(compat_data) / "pfx/system.reg").is_file():
+            scripts = ubisoft_setup_scripts(folder, sidecar, answer.get("installRuns"), compat_data, proton, language)
     tmp = launch.with_name(launch.name + ".tmp")
     tmp.write_text(json.dumps(ubisoft_launch(folder, sidecar, product, compat_data, answer)))
     os.replace(tmp, launch)

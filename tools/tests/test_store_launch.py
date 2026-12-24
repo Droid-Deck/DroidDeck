@@ -1442,6 +1442,11 @@ class Ubisoft(unittest.TestCase):
                 return store.prepare_ubisoft(self.folder, self.sidecar, str(self.compat_data), str(self.root / 'launch'), str(proton),
                                              ask_app=lambda *_a, **_k: answer)
         self.assertEqual(('runtime present, server-running, 0 manifest value(s), session ready', []), (prepare(False), seen))
+        machine = self.compat_data / 'pfx/system.reg'
+        machine.rename(self.root / 'system.reg')
+        self.assertNotIn('setup', prepare(True))
+        self.assertEqual([], seen)
+        (self.root / 'system.reg').rename(machine)
         self.assertEqual('runtime present, registered 109, 2 manifest value(s), setup ok, session ready', prepare(True))
         self.assertEqual([True], seen)
 
