@@ -23,11 +23,25 @@ struct vk_api g_vk;
 static _Atomic int builds, frees, runs, late_lines;
 static _Atomic uint32_t vtcm;
 static _Atomic int stuck, broken, build_stuck, build_fails, build_entered, withdrawn_in_run;
+static _Atomic unsigned dsp_generation = 1;
+static _Atomic int kill_calls;
 static int graph;
 
 void droiddeck_log(const char *tag, const char *fmt, ...) {
     (void)tag;
     if (strstr(fmt, "no answer")) late_lines++;
+}
+
+unsigned lsfg_npu_local_dsp_generation(void) {
+    return atomic_load(&dsp_generation);
+}
+
+int lsfg_npu_local_kill_stuck_session(unsigned expected_generation) {
+    if (atomic_load(&dsp_generation) != expected_generation) return 1;
+    kill_calls++;
+    atomic_fetch_add(&dsp_generation, 1);
+    stuck = 0; /* the fake FastRPC session kill makes the outstanding graphExecute return */
+    return 1;
 }
 
 uint8_t *npu_sr_graph_build(uint32_t w, uint32_t h, size_t *bytes) {
@@ -326,6 +340,22 @@ int main(void) {
     build_stuck = build_fails = 0;
     wait_ready(640, 360);
     assert(builds == had + 3);
+
+    /* A request that stays blocked past the recovery deadline kills the shared DSP session. The worker frees the graph
+     * only after graphExecute returns, and picking the filter again builds and runs a graph in the new session. */
+    assert(npu_sr_execute() == 1);
+    const int frees_before_stuck = frees;
+    stuck = 1;
+    assert(npu_sr_execute() == 0);
+    npu_sr_set_dir(NULL);
+    for (int i = 0; i < 300 && !kill_calls; i++) usleep(10000);
+    assert(kill_calls == 1);
+    for (int i = 0; i < 5000 && npu_sr_in_use(); i++) usleep(1000);
+    assert(!npu_sr_in_use() && frees >= frees_before_stuck + 1);
+    npu_sr_set_dir("/data");
+    npu_sr_picked();
+    wait_ready(640, 360);
+    assert(npu_sr_execute() == 1);
     puts("PASS");
     return 0;
 }
