@@ -247,6 +247,7 @@ static pthread_mutex_t g_timeline_lock = PTHREAD_MUTEX_INITIALIZER;
 static int64_t g_timeline_present_ns, g_timeline_deadline_ns, g_timeline_period_ns;
 static int g_timeline_late;
 static int64_t g_cadence_seen_ns, g_cadence_gap_ns, g_cadence_target_ns;
+static int64_t g_game_applied_ns;
 static int g_group_frames = 1, g_group_index;
 static int g_showing_queued;
 static int g_group_cut;        /* the group being shown left a generated image out */
@@ -403,9 +404,8 @@ static void apply_present_time(ASurfaceTransaction *tx, int game, int unfinished
     const int64_t present = g_timeline_present_ns, deadline = g_timeline_deadline_ns, period = g_timeline_period_ns;
     pthread_mutex_unlock(&g_timeline_lock);
     const int64_t now = now_ns();
-    static int64_t previous_ns;
-    const int64_t since_previous = now - previous_ns;
-    if (game) previous_ns = now;
+    const int64_t since_previous = now - g_game_applied_ns;
+    if (game) g_game_applied_ns = now;
     if (period <= 0 || now - deadline > 4 * period) return;
     int64_t ahead = now > deadline ? (now - deadline + period - 1) / period : -((deadline - now) / period);
     const int64_t slack = deadline + ahead * period - now;
