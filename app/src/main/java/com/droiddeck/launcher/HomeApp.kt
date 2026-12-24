@@ -187,13 +187,13 @@ object HomeApp {
     fun trackActivities(app: android.app.Application) {
         app.registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {
             override fun onActivityCreated(activity: android.app.Activity, savedInstanceState: android.os.Bundle?) =
-                com.droiddeck.launcher.session.PipGuard.watch(activity)
+                com.droiddeck.launcher.session.PipGuard.watch(activity, savedInstanceState)
             override fun onActivityStarted(activity: android.app.Activity) = Unit
             override fun onActivityResumed(activity: android.app.Activity) = syncRecents(activity)
             override fun onActivityPaused(activity: android.app.Activity) { if (activity is FrontEndActivity) syncRecents(activity) }
             override fun onActivityStopped(activity: android.app.Activity) = Unit
             override fun onActivitySaveInstanceState(activity: android.app.Activity, outState: android.os.Bundle) = Unit
-            override fun onActivityDestroyed(activity: android.app.Activity) = Unit
+            override fun onActivityDestroyed(activity: android.app.Activity) = com.droiddeck.launcher.session.PipGuard.destroyed(activity)
         })
     }
 

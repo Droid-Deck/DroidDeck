@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Bundle
 import com.droiddeck.launcher.FrontEndActivity
 import com.droiddeck.launcher.HomeApp
 import com.droiddeck.launcher.stores.StoreLoginActivity
@@ -57,18 +58,33 @@ class PipGuardTest {
         assertNull(shadowOf(activity).nextStartedActivity)
     }
 
-    @Test fun aScreenThatStillLandsInTheFloatingTaskIsNotMovedAgain() {
-        val first = pinned(FrontEndActivity::class.java, link)
-        val second = pinned(StoreLoginActivity::class.java, Intent(shadowOf(first).nextStartedActivity))
+    @Test fun aRestoredFrontEndMovesWithoutRunningItsLinkAgain() {
+        for ((intent, saved) in listOf(Intent(link).addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) to null, Intent(link) to Bundle())) {
+            val activity = pinned(FrontEndActivity::class.java, intent, saved)
 
-        assertNull(shadowOf(second).nextStartedActivity)
+            assertTrue(activity.isFinishing)
+            val next = shadowOf(activity).nextStartedActivity
+            assertNull(next.data)
+            assertNull(next.action)
+        }
     }
 
-    @Test fun anotherScreenInTheFloatingTaskMovesToo() {
-        val activity = pinned(StoreLoginActivity::class.java, Intent().putExtra(StoreLoginActivity.EXTRA_STORE, "gog"))
+    @Test fun aScreenThatStillLandsInTheFloatingTaskIsNotMovedAgain() {
+        val moved = Intent(shadowOf(pinned(FrontEndActivity::class.java, link)).nextStartedActivity)
 
-        assertTrue(activity.isFinishing)
-        assertEquals("gog", shadowOf(activity).nextStartedActivity.getStringExtra(StoreLoginActivity.EXTRA_STORE))
+        assertFalse(pinned(Plain::class.java, moved).isFinishing)
+        assertTrue("the mark counts once, so nobody else can use it to stay", pinned(Plain::class.java, moved).isFinishing)
+    }
+
+    @Test fun anotherScreenInTheFloatingTaskReopensOnceItIsGone() {
+        val controller = Robolectric.buildActivity(StoreLoginActivity::class.java, Intent().putExtra(StoreLoginActivity.EXTRA_STORE, "gog"))
+        controller.get().enterPictureInPictureMode()
+        controller.create()
+
+        assertTrue(controller.get().isFinishing)
+        assertNull(shadowOf(app).nextStartedActivity)
+        controller.destroy()
+        assertEquals("gog", shadowOf(app).nextStartedActivity.getStringExtra(StoreLoginActivity.EXTRA_STORE))
     }
 
     @Test fun aScreenOutsideTheFloatingTaskStays() {
@@ -103,11 +119,11 @@ class PipGuardTest {
         assertEquals(Intent.FLAG_ACTIVITY_NEW_TASK, flags("com.droiddeck.launcher.agent.AgentStartActivity"))
     }
 
-    private fun <T : Activity> pinned(type: Class<T>, intent: Intent): T {
+    private fun <T : Activity> pinned(type: Class<T>, intent: Intent, saved: Bundle? = null): T {
         val controller = Robolectric.buildActivity(type, intent)
         controller.get().enterPictureInPictureMode()
         SessionState.pipActive = true
-        return controller.create().get()
+        return controller.create(saved).get()
     }
 
     private fun frontEndTask(id: Int) = ShadowAppTask.newInstance().also { task ->
