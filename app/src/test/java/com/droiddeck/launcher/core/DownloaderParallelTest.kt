@@ -923,6 +923,70 @@ class DownloaderParallelTest {
         }
     }
 
+    @Test fun crawlWindowResetsOnFirstExclusiveReadAfterConcurrentDownloadFinishes() {
+        Downloader.parallelMinBytes = 100L shl 20
+        Downloader.crawlWarmupMs = 50L
+        Downloader.crawlWindowMs = 150L
+        Downloader.crawlMinBytesPerSec = 512L * 1024L
+        val data = ByteArray(128 * 1024) { (it * 7 + 1).toByte() }
+        val sha = sha256(data)
+        val bothActive = CountDownLatch(2)
+        val mainSentFirstChunk = CountDownLatch(1)
+        val otherFinished = CountDownLatch(1)
+        val fallbackRanges = CopyOnWriteArrayList<String?>()
+        val (primary, stopPrimary) = startServer(data) { socket, _ ->
+            bothActive.countDown()
+            bothActive.await(5, TimeUnit.SECONDS)
+            val out = socket.getOutputStream()
+            out.write("HTTP/1.1 200 OK\r\nETag: \"v1\"\r\nContent-Length: ${data.size}\r\nConnection: close\r\n\r\n".toByteArray())
+            out.write(data, 0, 16 * 1024)
+            out.flush()
+            mainSentFirstChunk.countDown()
+            otherFinished.await(5, TimeUnit.SECONDS)
+            Thread.sleep(220)
+            out.write(data, 16 * 1024, 16 * 1024)
+            out.flush()
+            out.write(data, 32 * 1024, data.size - 32 * 1024)
+            out.flush()
+            true
+        }
+        val (other, stopOther) = startServer(data) { socket, _ ->
+            bothActive.countDown()
+            bothActive.await(5, TimeUnit.SECONDS)
+            mainSentFirstChunk.await(5, TimeUnit.SECONDS)
+            Thread.sleep(220)
+            val out = socket.getOutputStream()
+            out.write("HTTP/1.1 200 OK\r\nETag: \"v1\"\r\nContent-Length: ${data.size}\r\nConnection: close\r\n\r\n".toByteArray())
+            out.write(data)
+            out.flush()
+            true
+        }
+        val (fallback, stopFallback) = startServer(data, rangesLog = fallbackRanges)
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            val fOther = pool.submit<Boolean> {
+                val u = "http://127.0.0.1:${other.localPort}/pack"
+                Downloader.downloadCandidates(u, listOf(u), File(dir, "pack-reset.bin"), true, sha, null).also {
+                    otherFinished.countDown()
+                }
+            }
+            val fMain = pool.submit<Boolean> {
+                val u1 = "http://127.0.0.1:${primary.localPort}/main"
+                val u2 = "http://127.0.0.1:${fallback.localPort}/main"
+                Downloader.downloadCandidates(u1, listOf(u1, u2), File(dir, "main-reset.bin"), true, sha, null)
+            }
+            assertTrue(fOther.get(5, TimeUnit.SECONDS))
+            assertTrue(fMain.get(10, TimeUnit.SECONDS))
+            assertEquals("shared stall before exclusive window must not drop healthy primary", emptyList<String?>(), fallbackRanges.toList())
+            assertArrayEquals(data, File(dir, "main-reset.bin").readBytes())
+        } finally {
+            pool.shutdownNow()
+            stopPrimary()
+            stopOther()
+            stopFallback()
+        }
+    }
+
     @Test fun crawlDetectionDisabledOnLastSourceInPassZero() {
         Downloader.parallelMinBytes = 100L shl 20
         Downloader.crawlWarmupMs = 80L

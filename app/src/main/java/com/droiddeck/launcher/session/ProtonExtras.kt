@@ -833,6 +833,12 @@ object ProtonExtras {
     internal fun restoreBackups(toolsDir: File) {
         val staging = File(toolsDir, ".droiddeck-download")
         deleteTreeWritable(File(staging, "discard"))
+        val pendingDir = File(staging, "pending")
+        pendingDir.listFiles()?.forEach { marker ->
+            detachAndDelete(toolsDir, File(toolsDir, marker.name))
+            marker.delete()
+        }
+        if (pendingDir.listFiles()?.isEmpty() == true) pendingDir.delete()
         val backupsDir = File(staging, "replaced")
         backupsDir.listFiles()?.forEach { backup ->
             val target = File(toolsDir, backup.name)
@@ -844,9 +850,21 @@ object ProtonExtras {
         if (backupsDir.listFiles()?.isEmpty() == true) backupsDir.delete()
     }
 
+    private fun clearPendingMarker(toolsDir: File, dirName: String) {
+        val pendingDir = File(File(toolsDir, ".droiddeck-download"), "pending")
+        File(pendingDir, dirName).delete()
+        if (pendingDir.listFiles()?.isEmpty() == true) pendingDir.delete()
+    }
+
     internal fun discardBackupFor(toolsDir: File, dirName: String) {
+        clearPendingMarker(toolsDir, dirName)
         val backupsDir = File(File(toolsDir, ".droiddeck-download"), "replaced")
         discardBackup(File(backupsDir, dirName))
+    }
+
+    internal fun discardPlacedBackup(toolsDir: File, placed: PlacedProton) {
+        clearPendingMarker(toolsDir, placed.dirName)
+        placed.backup?.let(::discardBackup)
     }
 
     internal fun discardPlacedBackup(placed: PlacedProton) {
@@ -868,6 +886,7 @@ object ProtonExtras {
         val backup = placed.backup
         if (backup == null) {
             detachAndDelete(toolsDir, finalDir)
+            clearPendingMarker(toolsDir, placed.dirName)
             return
         }
         if (!backup.exists() && !java.nio.file.Files.isSymbolicLink(backup.toPath())) return
@@ -892,7 +911,7 @@ object ProtonExtras {
         if (status != 0) {
             restorePlacedBackup(toolsDir, placed)
         } else {
-            discardPlacedBackup(placed)
+            discardPlacedBackup(toolsDir, placed)
         }
         return status
     }
@@ -1116,17 +1135,22 @@ object ProtonExtras {
             val finalDir = File(toolsDir, tree.name)
             val backup = File(backupsDir, finalDir.name)
             var backedUp = false
+            var pendingMarker: File? = null
             if (finalDir.exists() || java.nio.file.Files.isSymbolicLink(finalDir.toPath())) {
                 backupsDir.mkdirs()
                 deleteTreeWritable(backup)
                 backedUp = finalDir.renameTo(backup)
                 if (!backedUp) throw java.io.IOException("could not back up ${finalDir.name}")
+            } else {
+                val pendingDir = File(staging, "pending").apply { mkdirs() }
+                pendingMarker = File(pendingDir, finalDir.name).apply { writeText("1") }
             }
             try {
                 if (!tree.renameTo(finalDir)) {
                     java.nio.file.Files.move(tree.toPath(), finalDir.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
                 }
             } catch (e: Exception) {
+                pendingMarker?.delete()
                 if (backedUp && !finalDir.exists() && !backup.renameTo(finalDir)) {
                     Log.w(TAG, "could not restore previous Proton backup at ${backup.path} to ${finalDir.path}")
                 }

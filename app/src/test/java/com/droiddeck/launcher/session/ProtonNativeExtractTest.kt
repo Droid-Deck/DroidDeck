@@ -445,6 +445,21 @@ class ProtonNativeExtractTest {
         assertEquals(127, ProtonExtras.finalizeNativeInstall(toolsDir, secondPlaced) { 127 })
         assertFalse(File(toolsDir, secondPlaced.dirName).exists())
         assertFalse(File(toolsDir, ".droiddeck-download/discard").exists())
+        assertFalse(File(toolsDir, ".droiddeck-download/pending").exists())
+
+        val crashedPlaced = ProtonExtras.extractProtonArchive(archive, toolsDir)
+        assertTrue(File(toolsDir, crashedPlaced.dirName).isDirectory)
+        assertTrue(File(toolsDir, ".droiddeck-download/pending/${crashedPlaced.dirName}").isFile)
+        ProtonExtras.restoreBackups(toolsDir)
+        assertFalse(File(toolsDir, crashedPlaced.dirName).exists())
+        assertFalse(File(toolsDir, ".droiddeck-download/pending").exists())
+
+        val succeededPlaced = ProtonExtras.extractProtonArchive(archive, toolsDir)
+        assertEquals(0, ProtonExtras.finalizeNativeInstall(toolsDir, succeededPlaced) { 0 })
+        assertTrue(File(toolsDir, succeededPlaced.dirName).isDirectory)
+        assertFalse(File(toolsDir, ".droiddeck-download/pending").exists())
+        ProtonExtras.restoreBackups(toolsDir)
+        assertTrue(File(toolsDir, succeededPlaced.dirName).isDirectory)
     }
 
     @Test fun perBuildBackupIsPreservedAcrossOtherBuildsAndRestoredOrCleaned() {

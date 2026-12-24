@@ -683,6 +683,7 @@ public final class Downloader {
         private long windowStartNs;
         private long windowStartBytes;
         private boolean warmed;
+        private boolean suspended;
         private boolean passed;
 
         private final boolean shared;
@@ -698,7 +699,14 @@ public final class Downloader {
             if (!enabled || passed) return false;
             long now = System.nanoTime();
             if (ACTIVE_DOWNLOADS.get() > 1 && !shared) {
+                suspended = true;
                 warmed = true;
+                windowStartNs = now;
+                windowStartBytes = totalBytes;
+                return false;
+            }
+            if (suspended) {
+                suspended = false;
                 windowStartNs = now;
                 windowStartBytes = totalBytes;
                 return false;
