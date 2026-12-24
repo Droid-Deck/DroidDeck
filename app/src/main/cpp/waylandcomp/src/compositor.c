@@ -1694,7 +1694,24 @@ static int surface_acquire_ready(struct surface *s) {
 }
 
 static int settle_unwaited(void) {
-    return surface_acquire_ready(g_unwaited);
+    struct surface *s = g_unwaited;
+    if (!s) return 1;
+    struct dmabuf_buffer *db = s->dmabuf_buf;
+    for (int i = -1; db && i < db->n_planes; i++) {
+        const int fd = i < 0 ? dd_frame_acquire_fd(&s->frame_acquire) : db->fd[i];
+        if (fd < 0) continue;
+        struct pollfd p = {.fd = fd, .events = POLLIN};
+        int r;
+        do { r = poll(&p, 1, 0); } while (r < 0 && errno == EINTR);
+        if (r <= 0 || !(p.revents & POLLIN)) return 0;
+    }
+    s->acquire_unwaited = 0;
+    s->acquire_unwaited_since_ns = 0;
+    const int omitted = g_unwaited_omitted == s;
+    g_unwaited = NULL;
+    g_unwaited_since_ns = 0;
+    if (omitted) schedule_render();
+    return 1;
 }
 
 static void surface_state_discard(struct surface_state *st) {
