@@ -70,16 +70,13 @@ object LabOverlay {
         active = null
         skipped = null
         promoted = false
+        val root = root(app)
         try {
-            val root = root(app)
             if (mainProcess) promoted = promote(root)
             val dir = File(root, "active")
             val apk = File(dir, "overlay.apk")
             val meta = File(dir, "overlay.json")
-            if (!apk.isFile || !meta.isFile) {
-                if (!File(root, "next").exists()) allowRuntimeImage(app)
-                return
-            }
+            if (!apk.isFile || !meta.isFile) return
             val info = parse(meta.readText()) ?: return refuse(root, mainProcess, Reason.UNREADABLE)
             if (!madeFor(app, info)) return refuse(root, mainProcess, Reason.OTHER_INSTALL)
             if (Build.VERSION.SDK_INT < 30) return skip("needs Android 11")
@@ -103,6 +100,8 @@ object LabOverlay {
         } catch (e: Throwable) {
             Log.w(TAG, "Lab build not loaded", e)
             skipped = e.message ?: e.javaClass.simpleName
+        } finally {
+            if (!File(root, "active/overlay.apk").isFile && !File(root, "next").exists()) allowRuntimeImage(app)
         }
     }
 
@@ -237,7 +236,7 @@ object LabOverlay {
     }
 
     private fun mapsImage(folder: String): Boolean = runCatching {
-        memoryMaps.useLines { lines -> lines.any { "$folder/" in it && it.removeSuffix("]").endsWith(".art") } }
+        memoryMaps.useLines { lines -> lines.any { "$folder/" in it && it.removeSuffix(" (deleted)").removeSuffix("]").endsWith(".art") } }
     }.getOrDefault(false)
 
     /** Removes ART's own image. A plain file in the folder's place keeps ART from writing another. */

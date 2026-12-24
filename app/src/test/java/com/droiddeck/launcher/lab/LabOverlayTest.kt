@@ -112,6 +112,7 @@ class LabOverlayTest {
         val oat = install()
         stage("active")
         for (mapped in listOf("$oat/arm64/base.art", "[anon:dalvik-$oat/arm64/base.art]",
+            "/data/user/0/com.droiddeck.launcher/cache/oat_primary/arm64/base.art (deleted)",
             "[anon:dalvik-/data/user/0/com.droiddeck.launcher/cache/oat_primary/arm64/base.art]")) {
             maps(mapped)
             LabOverlay.load(app, mainProcess = true)
@@ -140,6 +141,18 @@ class LabOverlayTest {
         LabOverlay.load(app, mainProcess = true)
         assertFalse(runtimeImages.exists())
         assertTrue(image.isFile)
+    }
+
+    @Test fun artMayWriteItsImageAgainOnceTheLastBuildIsTurnedOff() {
+        for (stageRefused in listOf({ stage("active", commit = "other"); Unit },
+            { stage("active"); File(root, "starts").writeText("2") })) {
+            stageRefused()
+            runtimeImages.parentFile!!.mkdirs()
+            runtimeImages.writeText("")
+            LabOverlay.load(app, mainProcess = true)
+            assertNull(LabOverlay.active)
+            assertFalse(runtimeImages.exists())
+        }
     }
 
     @Test fun anAppImageStaysWithoutALabBuild() {
