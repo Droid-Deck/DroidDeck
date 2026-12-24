@@ -1372,15 +1372,15 @@ class Ubisoft(unittest.TestCase):
         proton.write_text('')
         ran = []
 
-        def run(command, **options):
-            ran.append((command, options['cwd']))
-            return subprocess.CompletedProcess(command, code)
+        def run(command, cwd, *_args):
+            ran.append((command, str(cwd)))
+            return code
 
         runs = [{'exe': '$INSTALL_DIR/support/inst/vcredist_x86.exe', 'arguments': '/q'},
                 {'exe': '$INSTALL_DIR/Support/inst/copy language.bat', 'arguments': '/to "$INSTALL_DIR\\Sound"'},
                 {'exe': '$INSTALL_DIR/../outside.bat', 'arguments': ''},
                 {'exe': '$INSTALL_DIR/support/inst/gone.cmd', 'arguments': ''}]
-        with patch.object(store.subprocess, 'run', run):
+        with patch.object(store, 'run_in_group', run):
             result = store.ubisoft_setup_scripts(self.folder, self.sidecar, runs, str(self.compat_data), str(proton), language)
         return result, ran
 
@@ -1401,6 +1401,25 @@ class Ubisoft(unittest.TestCase):
         self.assertEqual(('exit-1', 1), (result[0], len(ran)))
         self.assertEqual('done', self.setup_scripts()[0][0])
 
+    def test_a_setup_ended_by_a_signal_runs_again(self):
+        (self.folder / 'support/Inst').mkdir(parents=True)
+        (self.folder / 'support/Inst/Copy Language.bat').write_text('')
+        self.assertEqual('signal-15', self.setup_scripts(code=-15)[0][0])
+        self.assertEqual('ok', self.setup_scripts()[0][0])
+
+    def test_a_setup_that_runs_out_of_time_ends_with_everything_it_started(self):
+        marker, pid = self.root / 'marker', self.root / 'pid'
+        script = 'sleep 60 & echo $! > "%s"; wait' % pid
+        self.assertEqual('timeout', store.run_setup_once(marker, 'stamp', ['bash', '-c', script], self.root, 'setup', 1))
+        self.assertFalse(marker.exists())
+        child = Path('/proc') / pid.read_text().strip() / 'stat'
+        for _ in range(50):
+            if not child.exists() or child.read_text().rpartition(')')[2].split()[0] == 'Z':
+                break
+            time.sleep(0.05)
+        else:
+            self.fail('the program the setup started is still running')
+
     def test_the_setup_scripts_share_one_time_limit(self):
         proton = self.root / 'proton'
         proton.write_text('')
@@ -1409,15 +1428,15 @@ class Ubisoft(unittest.TestCase):
         runs = [{'exe': name} for name in ('one.bat', 'two.bat', 'three.bat')]
         clock, given = [100.0], []
 
-        def run(command, timeout, **_options):
+        def run(command, _cwd, _output, timeout):
             given.append(timeout)
             clock[0] += min(timeout, 200.0)
             if timeout < 200.0:
                 raise subprocess.TimeoutExpired(command, timeout)
-            return subprocess.CompletedProcess(command, 0)
+            return 0
 
         def launch():
-            with patch.object(store.subprocess, 'run', run), patch.object(store.time, 'monotonic', lambda: clock[0]):
+            with patch.object(store, 'run_in_group', run), patch.object(store.time, 'monotonic', lambda: clock[0]):
                 return store.ubisoft_setup_scripts(self.folder, self.sidecar, runs, str(self.compat_data), str(proton), 'en-US')
         self.assertEqual((['ok', 'timeout', 'timeout'], [300.0, 100.0]), (launch(), given))
         self.assertEqual(['done', 'ok', 'timeout'], launch())
@@ -1431,14 +1450,14 @@ class Ubisoft(unittest.TestCase):
         proton.write_text('')
         seen = []
 
-        def run(command, **_options):
+        def run(*_args):
             seen.append('"Language"="EN"' in (self.compat_data / 'pfx/system.reg').read_text())
-            return subprocess.CompletedProcess(command, 0)
+            return 0
 
         answer = dict(self.answer(), language='en-US', installRuns=[{'exe': '$INSTALL_DIR/setup.bat', 'arguments': ''}], registry=[
             {'key': 'HKEY_LOCAL_MACHINE\\SOFTWARE\\Ubisoft\\Game\\Language', 'values': [{'name': 'FR', 'value': 'fr-FR'}, {'name': 'EN', 'value': 'en-US'}]}])
         def prepare(idle):
-            with patch.object(store.subprocess, 'run', run), patch.object(store, 'wait_for_server', return_value=idle):
+            with patch.object(store, 'run_in_group', run), patch.object(store, 'wait_for_server', return_value=idle):
                 return store.prepare_ubisoft(self.folder, self.sidecar, str(self.compat_data), str(self.root / 'launch'), str(proton),
                                              ask_app=lambda *_a, **_k: answer)
         self.assertEqual(('runtime present, server-running, 0 manifest value(s), session ready', []), (prepare(False), seen))
