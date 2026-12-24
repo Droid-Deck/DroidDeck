@@ -166,6 +166,16 @@ static void wait_let_go(void) {
     assert(!npu_sr_in_use());
 }
 
+static void not_tried_again(int entered) {
+    for (int i = 0; i < 100; i++) {
+        assert(!ready(640, 360));
+        usleep(1000);
+    }
+    pthread_mutex_lock(&g_mu);
+    assert(build_entered == entered && !g_want_w && !g_building && !g_graph);
+    pthread_mutex_unlock(&g_mu);
+}
+
 /* Another filter is chosen: the graph goes at once, but never under a run, nor when the filter is back in time. */
 static void another_filter(void) {
     int had = builds, freed = frees;
@@ -468,11 +478,9 @@ int main(void) {
     assert(kill_calls == 2);
     wait_let_go();
     assert(frees == frees_before_build_stuck + 2);
-    for (int i = 0; i < 100; i++) {
-        assert(!ready(640, 360));
-        usleep(1000);
-    }
-    assert(build_entered == entered_uncounted + 1);
+    not_tried_again(entered_uncounted + 1);
+    npu_sr_set_dir("/data");
+    not_tried_again(entered_uncounted + 1);
     npu_sr_picked();
     wait_ready(640, 360);
     assert(npu_sr_execute() == 1);
