@@ -36,6 +36,9 @@
 #include <time.h>
 #include <unistd.h>
 
+/* QNN can load FastRPC through the vendor "sphal" namespace when the app namespace cannot. */
+extern int wl_fsr4_qnn_kill_stuck_dsp_session(void) __attribute__((weak));
+
 enum { LSFG_NPU_LOCAL_FLOW_MIN = 256 };
 enum { LSFG_NPU_LOCAL_FLOW_MAX = 4096 };      // the largest flow size served (a size, not a page)
 #define LSFG_NPU_LOCAL_MEM_MAX ((size_t)64 << 20)   // the client refuses a larger block
@@ -316,14 +319,21 @@ int lsfg_npu_local_kill_stuck_session(unsigned expected_generation) {
         pthread_mutex_unlock(&kill_mu);
         return 0; /* Respect the existing in-flight open window and retry later. */
     }
-    if (!g_kill_rpc_ready || !g_kill_rpc.session_control) {
+    const int shared_control = g_kill_rpc_ready && g_kill_rpc.session_control;
+    if (!shared_control && !wl_fsr4_qnn_kill_stuck_dsp_session) {
         pthread_mutex_unlock(&kill_mu);
         return -1;
     }
-    const lsfg_npu_rpc_process_kill request = {LSFG_NPU_RPC_CDSP};
     atomic_store_explicit(&kill_pending, 1, memory_order_release);
-    const int rc = g_kill_rpc.session_control(LSFG_NPU_RPC_SESSION_PROCESS_KILL,
-                                               (void *)&request, (uint32_t)sizeof request);
+    int rc;
+    if (shared_control) {
+        const lsfg_npu_rpc_process_kill request = {LSFG_NPU_RPC_CDSP};
+        rc = g_kill_rpc.session_control(LSFG_NPU_RPC_SESSION_PROCESS_KILL,
+                                        (void *)&request, (uint32_t)sizeof request);
+    } else {
+        /* Same process-wide kill through QNN's sphal-aware loader, but keep LSFG's generation and stale handles in sync. */
+        rc = wl_fsr4_qnn_kill_stuck_dsp_session() > 0 ? 0 : -1;
+    }
     if (!rc) {
         stale = handles;
         kills++;
