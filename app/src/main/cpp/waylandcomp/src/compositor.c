@@ -3381,7 +3381,8 @@ static int on_pictures_finished(int fd, uint32_t mask, void *data) {
 
 static void render_scene(int64_t scene_clock_ns) {
     /* Never stall the Wayland event loop or read a producer buffer whose fence is pending. */
-    if (!settle_unwaited()) {
+    if (!settle_unwaited() && g_unwaited_since_ns > 0 &&
+            now_ns() - g_unwaited_since_ns < UNWAITED_BUFFER_LIMIT_NS) {
         g_dirty = 1;
         if (g_display && !g_fallback_armed) {
             if (!g_fallback_timer)
