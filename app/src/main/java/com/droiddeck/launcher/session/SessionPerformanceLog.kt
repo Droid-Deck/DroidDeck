@@ -61,27 +61,61 @@ object SessionPerformanceLog {
     private var suppressPreserveOnStop = false
     @Volatile private var disableRequested = false
 
+    internal data class CapturedFile(
+        val file: File,
+        val fileKey: Any?,
+        val length: Long,
+        val modifiedAt: Long,
+    )
+
     internal data class ClearToken(
         val generation: Long,
         val output: File?,
         val standaloneFiles: Set<File>,
         val outputFileKey: Any? = null,
+        val capturedAt: Long = System.currentTimeMillis(),
+        val sessionFolders: Set<File> = emptySet(),
+        val retainedBenchmarkFiles: List<CapturedFile> = emptyList(),
     )
 
     internal fun requestDisable() { disableRequested = true }
     internal fun cancelDisableRequest() { disableRequested = false }
     internal fun clearToken(context: Context): ClearToken = synchronized(lock) {
+        val capturedAt = System.currentTimeMillis()
         val directory = File(SessionFiles.logDirectory(context), BENCHMARKS_DIR)
         val files = directory.listFiles()?.filter { file ->
             file.isFile && (file.extension == "csv" || file.name.endsWith(".recording") ||
                 file.name.endsWith(".pending") || file.name.endsWith(".opted-out"))
         }?.toSet().orEmpty()
         val currentOutput = output
-        val fileKey = currentOutput?.takeIf { it.exists() }?.let { file ->
-            runCatching { java.nio.file.Files.readAttributes(file.toPath(), java.nio.file.attribute.BasicFileAttributes::class.java).fileKey() }.getOrNull()
+        val fileKey = currentOutput?.takeIf { it.exists() }?.let(::fileKey)
+        val sessionFolders = SessionPaths.sessionFolders(context).toSet()
+        val retainedBenchmarkFiles = sessionFolders.mapNotNull { folder ->
+            File(folder, FILE).takeIf { it.isFile }?.let { file ->
+                CapturedFile(file, fileKey(file), file.length(), file.lastModified())
+            }
         }
-        ClearToken(generation, currentOutput, files, fileKey)
+        ClearToken(generation, currentOutput, files, fileKey, capturedAt, sessionFolders, retainedBenchmarkFiles)
     }
+
+    private fun fileKey(file: File): Any? = runCatching {
+        java.nio.file.Files.readAttributes(
+            file.toPath(), java.nio.file.attribute.BasicFileAttributes::class.java,
+        ).fileKey()
+    }.getOrNull()
+
+    internal fun isSameCapturedFile(captured: CapturedFile): Boolean {
+        val file = captured.file
+        if (!file.isFile || file.length() != captured.length || file.lastModified() != captured.modifiedAt) return false
+        val currentKey = fileKey(file)
+        return if (captured.fileKey != null) currentKey == captured.fileKey else currentKey == null
+    }
+
+    /** Makes a benchmark unavailable to sharing if Clear Logs cannot remove its session folder. */
+    internal fun markIneligibleForSharing(file: File): Boolean = runCatching {
+        optOutMarker(file).writeText("")
+        true
+    }.onFailure { Log.w(TAG, "could not mark benchmark ineligible for sharing: $file", it) }.getOrDefault(false)
 
     private fun optOutMarker(file: File) = File(file.parentFile, file.name + ".opted-out")
 
