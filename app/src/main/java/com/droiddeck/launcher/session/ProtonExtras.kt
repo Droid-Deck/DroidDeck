@@ -523,6 +523,16 @@ object ProtonExtras {
         }
     }
 
+    internal fun removeSuperseded(downloads: File, tool: Tool, current: File) {
+        downloads.listFiles().orEmpty().forEach { file ->
+            val archive = file.name.removeSuffix(".tmp").removeSuffix(".resume.properties")
+            val asset = archive.removePrefix("${tool.id}-")
+            if (file.isFile && archive != current.name && asset != archive && tool.assetPattern.containsMatchIn(asset) &&
+                asset.startsWith(tool.prefix) && asset.lastIndexOf(tool.prefix) == 0 &&
+                compareVersions(archive, current.name) < 0) file.delete()
+        }
+    }
+
     private fun prefetchNow(context: Context, tool: Tool, onProgress: (String, Int) -> Unit): String? {
         archiveRejected = false
         val asset = newestAsset(context, tool) ?: return context.getString(R.string.pextra_no_release, tool.name, tool.arch)
@@ -534,6 +544,7 @@ object ProtonExtras {
         }
         val downloads = File(context.filesDir, "proton-downloads").apply { mkdirs() }
         val archive = File(downloads, "${tool.id}-${asset.name}")
+        removeSuperseded(downloads, tool, archive)
         if (asset.size > 0 && archive.length() > asset.size) archive.delete()
         val missing = (asset.size - Downloader.completedBytes(archive, asset.sha256)).coerceAtLeast(0L)
         if (StatFs(context.filesDir.path).availableBytes < NEED_BYTES + missing) return context.getString(R.string.pextra_no_space, tool.name)
@@ -597,6 +608,8 @@ object ProtonExtras {
         val asset = cachedPrefetch ?: newestAsset(context, tool) { releases(tool, cancelled) }
         if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
         if (asset == null) return context.getString(R.string.pextra_no_release, tool.name, tool.arch)
+        val archive = File(downloads, "${tool.id}-${asset.name}")
+        removeSuperseded(downloads, tool, archive)
         if (installedAlready(context, tool, asset.tag)) {
             if (prefetchedAsset?.first == tool.id) {
                 prefetchedAsset?.second?.let { prefetched ->
@@ -612,7 +625,6 @@ object ProtonExtras {
             settleLatest(context, tool, asset.tag)
             return null
         }
-        val archive = File(downloads, "${tool.id}-${asset.name}")
         if (asset.size > 0 && archive.length() > asset.size) archive.delete()
         val missing = (asset.size - Downloader.completedBytes(archive, asset.sha256)).coerceAtLeast(0L)
         if (StatFs(LinuxRuntime.rootDir(context).path).availableBytes < NEED_BYTES + missing) {

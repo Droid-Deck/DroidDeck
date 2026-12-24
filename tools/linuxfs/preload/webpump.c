@@ -341,8 +341,26 @@ __attribute__((visibility("hidden"))) void dd_webpump_read(int fd) {
   kick();
 }
 
-enum { SLOT_POST_DELAYED, SLOT_PUSH, SLOTS };
-static const char *const slot_names[SLOTS] = {"cef_post_delayed_task", "TSQueueBase_Push"};
+typedef struct {
+  char *str;
+  size_t length;
+  void (*dtor)(char *);
+} dd_cef_string;
+typedef int (*dd_compare_fn)(const dd_cef_string *, const dd_cef_string *);
+
+extern int dd_restores __attribute__((visibility("hidden")));
+static dd_compare_fn real_compare;
+static int restores_seen;
+
+static int compare(const dd_cef_string *a, const dd_cef_string *b) {
+  static const char gpu[] = "gpu-process";
+  int differs = real_compare(a, b), restores = dd_restores;
+  if (differs || !b || !b->str || b->length != sizeof gpu - 1 || memcmp(b->str, gpu, sizeof gpu - 1)) return differs;
+  return __atomic_exchange_n(&restores_seen, restores, __ATOMIC_SEQ_CST) != restores;
+}
+
+enum { SLOT_POST_DELAYED, SLOT_PUSH, SLOT_COMPARE, SLOTS };
+static const char *const slot_names[SLOTS] = {"cef_post_delayed_task", "TSQueueBase_Push", "cef_string_utf8_cmp"};
 
 typedef struct {
   void **slot[SLOTS];
@@ -405,11 +423,12 @@ static int redirect(const dd_imports *imports, void **slot, void *hook) {
 
 __attribute__((constructor)) static void webpump_init(void) {
   const char *off = getenv("DD_WEBPUMP");
-  if ((off && !strcmp(off, "0")) || !browser_process()) return;
-  dd_imports imports = {{NULL, NULL}, 0, 0};
+  if (!browser_process()) return;
+  dd_imports imports = {{NULL}, 0, 0};
   dl_iterate_phdr(find_imports, &imports);
-  for (int s = 0; s < SLOTS; s++)
-    if (!imports.slot[s]) return;
+  real_compare = (dd_compare_fn)dlsym(RTLD_DEFAULT, slot_names[SLOT_COMPARE]);
+  if (imports.slot[SLOT_COMPARE] && real_compare) redirect(&imports, imports.slot[SLOT_COMPARE], (void *)compare);
+  if ((off && !strcmp(off, "0")) || !imports.slot[SLOT_POST_DELAYED] || !imports.slot[SLOT_PUSH]) return;
   /* A slot that lazy binding has not resolved yet holds a PLT stub, so the targets come from dlsym. */
   real_post = (dd_post_fn)dlsym(RTLD_DEFAULT, "cef_post_task");
   real_post_delayed = (dd_post_delayed_fn)dlsym(RTLD_DEFAULT, slot_names[SLOT_POST_DELAYED]);

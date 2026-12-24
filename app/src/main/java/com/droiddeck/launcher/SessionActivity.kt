@@ -7678,7 +7678,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     uiHandler.post {
                         // only for the session the freeze was asked in, and only while it can still be saved
                         if (SessionState.running && SessionState.sessionId == session && SessionState.snapshotsOn &&
-                            !SessionState.savingSnapshot) SessionService.saveNow(this)
+                            !SessionState.savingSnapshot && !SessionState.closing) SessionService.saveNow(this)
                         else {
                             com.droiddeck.launcher.session.SessionSnapshots.pendingFrame = null
                             freezing = false
