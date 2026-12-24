@@ -3083,10 +3083,15 @@ static void place(int fd, int id) {
   }
 }
 
-static int open_named_pipe(const char *path, int ends[2]) {
+static int open_named_pipe(const char *path, int ends[2], int32_t *read_outside) {
   if (path[0] != '/') return -1;
+  long reader = syscall(SYS_openat, AT_FDCWD, path, O_WRONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC, 0);
   long both = syscall(SYS_openat, AT_FDCWD, path, O_RDWR | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC, 0);
-  if (both < 0) return -1;
+  *read_outside = reader >= 0;
+  if (both < 0) {
+    if (reader >= 0) syscall(SYS_close, reader);
+    return -1;
+  }
   struct stat st;
   ends[0] = ends[1] = -1;
   if (fstat((int)both, &st) == 0 && S_ISFIFO(st.st_mode)) {
@@ -3096,7 +3101,9 @@ static int open_named_pipe(const char *path, int ends[2]) {
     ends[1] = (int)syscall(SYS_openat, AT_FDCWD, self_fd, O_WRONLY, 0);
   }
   syscall(SYS_close, both);
+  if (reader >= 0) syscall(SYS_close, reader);
   if (ends[0] >= 0 && ends[1] >= 0) return 0;
+  *read_outside = 0;
   for (int i = 0; i < 2; i++)
     if (ends[i] >= 0) syscall(SYS_close, ends[i]);
   return -1;
@@ -3231,8 +3238,9 @@ static void create_objects(void) {
     switch (o->kind) {
       case OBJ_PIPE: {
         int p[2];
-        if (open_named_pipe(o->path, p) == 0 || syscall(SYS_pipe2, p, 0) == 0) {
-          send_pending(p[1], o, data);
+        o->external = 0;
+        if (open_named_pipe(o->path, p, &o->external) == 0 || syscall(SYS_pipe2, p, 0) == 0) {
+          if (!o->external) send_pending(p[1], o, data);
           // The read end and the write end share the object id; descriptors pick their end by access mode.
           syscall(SYS_dup3, p[1], OBJ_FD_BASE + MAX_OBJS + i, 0);
           syscall(SYS_close, p[1]);
@@ -4430,7 +4438,7 @@ static int keep_orphan_pipes(void) {
     free(runs);
   }
   for (int i = 0; i < set.nobjs && norphans < MAX_ORPHANS; i++) {
-    if (objs[i].kind != OBJ_PIPE || read_by[i]) continue;
+    if (objs[i].kind != OBJ_PIPE || read_by[i] || objs[i].external) continue;
     int fd = (int)syscall(SYS_fcntl, obj_fd(i), F_DUPFD_CLOEXEC, 3);
     if (fd < 0) continue;
     syscall(SYS_fcntl, fd, F_SETFL, O_NONBLOCK);

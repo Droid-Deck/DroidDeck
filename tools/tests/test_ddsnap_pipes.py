@@ -19,9 +19,11 @@ int main(int argc, char **argv) {
   assert(chdir(argv[1]) == 0);
   char path[PATH_LEN], buf[8];
   int ends[2];
+  int32_t outside = 1;
   snprintf(path, sizeof(path), "%s/command", argv[1]);
   assert(mkfifo(path, 0600) == 0);
-  assert(open_named_pipe(path, ends) == 0);
+  assert(open_named_pipe(path, ends, &outside) == 0);
+  assert(!outside);
   assert(!(fcntl(ends[0], F_GETFL) & O_NONBLOCK));
   assert(!(fcntl(ends[1], F_GETFL) & O_NONBLOCK));
   assert((fcntl(ends[0], F_GETFL) & O_ACCMODE) == O_RDONLY);
@@ -41,15 +43,35 @@ int main(int argc, char **argv) {
   assert(read(ends[0], buf, sizeof(buf)) == 0);
   close(ends[0]);
 
-  assert(open_named_pipe("pipe:[1234]", ends) != 0);
+  setrlimit(RLIMIT_NOFILE, &(struct rlimit){40000, 40000});
+  objs = calloc(2, sizeof(*objs));
+  set.nobjs = 2;
+  snapdir = ".";
+  assert(rename("data", "objects.data") == 0);
+  assert(mkfifo("unread", 0600) == 0);
+  objs[0] = (struct snap_obj){.kind = OBJ_PIPE, .data_len = 3};
+  objs[1] = objs[0];
+  snprintf(objs[0].path, sizeof(objs[0].path), "%s/command", argv[1]);
+  snprintf(objs[1].path, sizeof(objs[1].path), "%s/unread", argv[1]);
+  int reader = open(path, O_RDONLY | O_NONBLOCK);
+  assert(reader >= 0);
+  create_objects();
+  assert(objs[0].external && !objs[1].external);
+  assert(read(reader, buf, sizeof(buf)) < 0 && errno == EAGAIN);
+  assert(read(obj_fd(1), buf, sizeof(buf)) == 3 && !memcmp(buf, "old", 3));
+  assert(keep_orphan_pipes() == 1);
+  close(reader);
+  assert(rename("objects.data", "data") == 0);
+
+  assert(open_named_pipe("pipe:[1234]", ends, &outside) != 0);
   snprintf(path, sizeof(path), "%s/command (deleted)", argv[1]);
-  assert(open_named_pipe(path, ends) != 0);
+  assert(open_named_pipe(path, ends, &outside) != 0);
   assert(access(path, F_OK) != 0);
   snprintf(path, sizeof(path), "%s/data", argv[1]);
-  assert(open_named_pipe(path, ends) != 0);
+  assert(open_named_pipe(path, ends, &outside) != 0);
   assert(symlink("command", "link") == 0);
   snprintf(path, sizeof(path), "%s/link", argv[1]);
-  assert(open_named_pipe(path, ends) != 0);
+  assert(open_named_pipe(path, ends, &outside) != 0);
   return 0;
 }
 """
