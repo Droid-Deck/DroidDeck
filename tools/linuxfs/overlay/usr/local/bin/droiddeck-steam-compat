@@ -630,6 +630,7 @@ DOWNLOAD_PAUSE_UNDO_JS = r"""
       handler.stopped = false;
       return "owned:" + state;
     }
+    if (markerReadFailed) window.__droiddeckDlPauseMarkerUnsafe = true;
     if (window.__droiddeckDlPause === handler) delete window.__droiddeckDlPause;
     if (window.__droiddeckDlPauseRecovery === handler) delete window.__droiddeckDlPauseRecovery;
     return state || "unavailable";
