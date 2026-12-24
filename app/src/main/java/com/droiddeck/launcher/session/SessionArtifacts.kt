@@ -913,20 +913,38 @@ object SessionArtifacts {
         SessionLogShare.invalidatePendingPerformanceShares()
         val benchmarkClearToken = SessionPerformanceLog.clearToken(context)
         val (cleared, sessionBenchmarkFiles) = synchronized(SessionPaths) {
-            val current = SessionPaths.current()
-            val gone = SessionPaths.sessionFolders(context).filter { it != current }
-            val sessionBenchmarkFiles = gone.associateWith { folder ->
-                File(folder, SessionPerformanceLog.FILE).takeIf { it.isFile }
+            val current = SessionPaths.current()?.let { runCatching { it.canonicalFile }.getOrNull() }
+            val gone = benchmarkClearToken.sessionFolders.filter { folder ->
+                runCatching { folder.canonicalFile }.getOrNull() != current
+            }
+            val capturedByPath = benchmarkClearToken.retainedBenchmarkFiles.associateBy {
+                runCatching { it.file.canonicalPath }.getOrDefault(it.file.absolutePath)
+            }
+            // Retire only benchmark files captured at the same Clear Logs cutoff. A new CSV
+            // appearing after that snapshot must not be swept with an older session folder.
+            val safeToDelete = gone.filter { folder ->
+                val csv = File(folder, SessionPerformanceLog.FILE)
+                if (!csv.isFile) return@filter true
+                val captured = capturedByPath[runCatching { csv.canonicalPath }.getOrDefault(csv.absolutePath)]
+                if (captured != null && SessionPerformanceLog.isSameCapturedFile(captured)) {
+                    SessionPerformanceLog.markIneligibleForSharing(csv)
+                    true
+                } else {
+                    false
+                }
+            }
+            val sessionBenchmarkFiles = benchmarkClearToken.retainedBenchmarkFiles.associate { captured ->
+                captured.file to captured.file
             }
             val tools = File(LinuxRuntime.logDir(context), SessionPaths.TOOLS_DIR)
             var cleared = 0
-            deleteFolders(gone + listOf(tools)) { dir ->
+            deleteFolders(safeToDelete + listOf(tools)) { dir ->
                 com.droiddeck.launcher.core.FileUtils.delete(dir)
                 if (dir != tools && !dir.exists()) cleared++
             }
             cleared to sessionBenchmarkFiles
         }
-        val sessionBenchmarkCsvs = sessionBenchmarkFiles.count { (_, csv) -> csv != null && !csv.exists() }
+        val sessionBenchmarkCsvs = sessionBenchmarkFiles.count { (_, csv) -> !csv.exists() }
         val standaloneBenchmarkCsvs = SessionPerformanceLog.clearStandalone(context, benchmarkClearToken)
         SessionLogShare.clear(context)
         val benchmarkCsvs = sessionBenchmarkCsvs + standaloneBenchmarkCsvs
