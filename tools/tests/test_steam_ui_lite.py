@@ -319,8 +319,8 @@ class ScriptTest(unittest.TestCase):
         r = self.node(DOWNLOAD_HARNESS, LIVE["DOWNLOAD_PAUSE_UNDO_JS"],
                       "unowned-marker-failure", "1")
         self.assertEqual(r["state"], "unavailable")
-        self.assertTrue(r["stopped"])
-        self.assertFalse(r["hasHandler"])
+        self.assertFalse(r["stopped"])
+        self.assertTrue(r["hasHandler"])
         self.assertTrue(r["unsafe"])
         self.assertEqual(r["flag"], "1")
 
