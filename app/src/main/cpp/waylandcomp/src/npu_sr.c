@@ -385,7 +385,7 @@ int npu_sr_execute(void) {
         pthread_cond_signal(&g_cv);
         while (g_run != RUN_NONE && pthread_cond_timedwait(&g_run_cv, &g_mu, &until) == 0) {}
         if (g_run == RUN_NONE) {
-            ok = g_run_ok;
+            ok = g_run_ok && g_graph_files == g_files;
             ms = g_run_ms;
             if (++g_runs_in_time == LATE_FORGIVEN_RUNS) g_late_runs = 0;
         } else {

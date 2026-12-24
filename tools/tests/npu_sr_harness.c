@@ -22,7 +22,7 @@ struct vk_api g_vk;
 
 static _Atomic int builds, frees, runs, late_lines;
 static _Atomic uint32_t vtcm;
-static _Atomic int stuck, broken, build_stuck, build_fails, build_entered;
+static _Atomic int stuck, broken, build_stuck, build_fails, build_entered, withdrawn_in_run;
 static int graph;
 
 void droiddeck_log(const char *tag, const char *fmt, ...) {
@@ -55,6 +55,7 @@ int wl_fsr4_qnn_exec_offsets_zc(wl_fsr4_qnn *q, int slot, uint64_t in, uint32_t 
     (void)q; (void)slot; (void)in; (void)in_bytes; (void)out; (void)out_bytes; (void)zero_copy;
     runs++;
     while (stuck) usleep(1000);
+    if (withdrawn_in_run) npu_sr_set_dir(NULL);
     *ms = 1;
     return !broken;
 }
@@ -206,6 +207,15 @@ static void files_withdrawn(void) {
     build_stuck = 0;
     wait_ready(960, 540);
     assert(builds == had + 3);
+
+    /* Nor is the picture of a run that was under way when they were withdrawn. */
+    withdrawn_in_run = 1;
+    assert(npu_sr_execute() == 0 && g_run_ok);
+    withdrawn_in_run = 0;
+    wait_let_go();
+    npu_sr_set_dir("/data");
+    wait_ready(960, 540);
+    assert(npu_sr_execute() == 1);
 }
 
 int main(void) {
