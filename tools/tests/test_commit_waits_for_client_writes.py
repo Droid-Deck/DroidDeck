@@ -143,6 +143,8 @@ struct surface {
 static void send_toplevel_configure(struct surface *s) { (void)s; }
 struct wl_client;
 static struct surface surf;
+static void schedule_render(void) {}
+static int on_unwaited_timer(void *data);
 
 STATE_STRUCT
 
@@ -282,11 +284,13 @@ class CommitWaitsForClientWritesTest(unittest.TestCase):
             self.skipTest('A host C compiler is required')
         source = SOURCE.read_text()
         functions = '\n'.join(re.search(pattern, source, re.M).group(0) for pattern in
-                              (r'^#define COMMIT_WAIT_LIMIT_MS .*$', r'^static struct surface \*g_zero_copy_shown, \*g_unwaited;$')) + '\n' + '\n'.join(
+                              (r'^#define COMMIT_WAIT_LIMIT_MS .*$', r'^static struct surface \*g_zero_copy_shown, \*g_unwaited;$',
+                               r'^static int64_t g_unwaited_since_ns;$', r'^#define UNWAITED_BUFFER_LIMIT_NS .*$', 
+                               r'^static struct wl_event_source \*g_fallback_timer, \*g_unwaited_timer;$')) + '\n' + '\n'.join(
             function(source, name) for name in
             ('note_damage', 'on_state_buffer_destroyed', 'surface_state_take', 'state_unfinished_fd',
              'surface_state_discard', 'surface_state_merge', 'surface_wait_stop', 'surface_wait_end', 'on_commit_ready',
-             'on_commit_wait_limit', 'surface_wait_start', 'surface_commit'))
+             'on_commit_wait_limit', 'surface_wait_start', 'surface_commit', 'settle_unwaited', 'on_unwaited_timer'))
         probe = HARNESS.replace('STATE_STRUCT', block(source, 'struct surface_state {')).replace('FUNCTIONS', functions)
         probe = probe.replace('struct surface *s = wl_resource_get_user_data(r);', 'struct surface *s = &surf; (void)r;')
         with tempfile.TemporaryDirectory(prefix='droiddeck-commit-wait-') as temp:
@@ -322,6 +326,10 @@ class CommitWaitsForClientWritesTest(unittest.TestCase):
         self.assertIn('if (!g_unwaited) schedule_render();', retry)
         self.assertIn('wl_event_source_timer_update(g_unwaited_timer, 8);', retry)
         self.assertIn('on_unwaited_timer, NULL);', source)
+        commit = function(source, 'surface_commit')
+        self.assertIn('if (g_unwaited != s || g_unwaited_since_ns <= 0)', commit)
+        self.assertIn('else if (s != g_unwaited) g_pace.undrawn += feedback_discard_all(&s->feedback);',
+                      source)
         self.assertIn('settle_unwaited();\n            rendered = (fifo_result', scene)
 
         compiler = shutil.which(os.environ.get('CC', 'cc'))
