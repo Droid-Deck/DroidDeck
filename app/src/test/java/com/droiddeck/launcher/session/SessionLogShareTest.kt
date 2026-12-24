@@ -228,7 +228,13 @@ class SessionLogShareTest {
         listOf(oldestValid, newerValidOne, newerValidTwo).forEachIndexed { index, file ->
             file.writeText("elapsed_ms,interval_seconds,fps_current\n1000,1,60\n")
             SessionPerformanceLog.writeRecorderMarker(context, file)
-            file.setLastModified(1_500_000_000_000L + index * 100_000_000_000L)
+            file.setLastModified(
+                when (index) {
+                    0 -> 1_500_000_000_000L
+                    1 -> 1_650_000_000_000L
+                    else -> 1_700_000_000_000L
+                },
+            )
         }
         try {
             SessionPerformanceLog.recoverInterrupted(context)
