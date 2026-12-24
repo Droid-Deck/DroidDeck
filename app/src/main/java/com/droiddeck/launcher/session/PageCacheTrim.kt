@@ -203,12 +203,18 @@ internal object PageCacheTrim {
         val card = root != localRoot
         if (card && watch.unchanged(root, began)) return true
         val collecting = untilCancelled { active.asBoolean }
+        var asked = false
         val paced = if (!lists.canPace(root, began)) null else Paced(collecting) { ns ->
-          if (refresh.poll(ns, TimeUnit.NANOSECONDS) != null) list(localRoot)
+          if (refresh.poll(ns, TimeUnit.NANOSECONDS) != null) {
+            asked = true
+            list(localRoot)
+          }
         }
         val found = walk(root, paced ?: collecting, if (card) watch.reset() else null, paced != null)
         // Publishing asks with the lists locked, so it must not be given the check that rests.
         if (!lists.publish(found, collecting)) return false
+        // The guest list can be old again by now, or the library's folder another one.
+        if (asked) refresh.offer(Unit)
         if (card) watch.finish(found)
         if (card && found.coverage == Coverage.COMPLETE) {
           Handler(Looper.getMainLooper()).postDelayed({
@@ -331,13 +337,16 @@ internal object PageCacheTrim {
                 return out
             }
         } else start
+        fun next() = if (active.asBoolean) FileVisitResult.CONTINUE else FileVisitResult.TERMINATE
         Files.walkFileTree(real, object : SimpleFileVisitor<Path>() {
+            override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult = next()
+
             override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
                 if (attrs.isRegularFile && attrs.size() >= MIN_FILE_BYTES) out.add(file.toFile())
-                return if (active.asBoolean) FileVisitResult.CONTINUE else FileVisitResult.TERMINATE
+                return next()
             }
 
-            override fun visitFileFailed(file: Path, error: IOException): FileVisitResult = FileVisitResult.CONTINUE
+            override fun visitFileFailed(file: Path, error: IOException): FileVisitResult = next()
 
             override fun postVisitDirectory(dir: Path, error: IOException?): FileVisitResult = FileVisitResult.CONTINUE
         })

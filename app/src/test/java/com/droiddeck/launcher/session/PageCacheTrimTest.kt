@@ -330,6 +330,7 @@ class PageCacheTrimTest {
             Thread.sleep(3)
             resting.countDown()
             while (walks.size < 5) assertTrue(active.asBoolean)
+            clock.addAndGet(PageCacheTrim.RESCAN_MS)
             refresh.offer(Unit)
             Thread.sleep(3)
           }
@@ -344,8 +345,44 @@ class PageCacheTrimTest {
         refresh.offer(Unit)
         relisting.join()
       }
-      assertTrue("publishing must not rest", refresh.poll() != null)
+      // Another walk of the guest tree here would mean that publishing rested.
       assertEquals(listOf(local to false, card to false, local to false, card to true, local to false), walks)
+    }
+
+    @Test fun aTrimServedDuringAPacedWalkStillGetsEveryRootCheckedAfterIt() {
+      for (trims in listOf(false, true)) {
+        val lists = session()
+        lists.publish(Scan(card, 0, paths("/game"))) { true }
+        val refresh = java.util.concurrent.LinkedBlockingQueue<Unit>(1)
+        PageCacheTrim.CardWatch().use { watch ->
+          val lister = PageCacheTrim.Lister(local, lists, watch, refresh, { true }, { PageCacheTrim.RESCAN_MS }) { root, active, _, paced ->
+            if (paced) {
+              if (trims) refresh.offer(Unit)
+              Thread.sleep(3)
+              assertTrue(active.asBoolean)
+              assertTrue("the rest takes the request", refresh.isEmpty())
+            }
+            Scan(root, PageCacheTrim.RESCAN_MS, paths("/game"), paced = paced)
+          }
+          assertTrue(lister.list(card))
+        }
+        assertEquals(trims, refresh.poll() != null)
+      }
+    }
+
+    @Test fun theFallbackWalkAsksInFoldersWithoutFiles() {
+      val root = Files.createTempDirectory("dd-trim")
+      try {
+        repeat(20) { Files.createDirectories(root.resolve("folder$it")) }
+        var asked = 0
+        PageCacheTrim.bigFiles(root.toFile()) { asked++; true }
+        assertEquals(21, asked)
+        asked = 0
+        PageCacheTrim.bigFiles(root.toFile()) { ++asked < 5 }
+        assertEquals(5, asked)
+      } finally {
+        root.toFile().deleteRecursively()
+      }
     }
 
     @Test fun bigFilesSkipLinksButEnterALinkedRoot() {
