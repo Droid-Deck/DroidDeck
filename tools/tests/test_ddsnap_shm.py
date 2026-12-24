@@ -18,12 +18,13 @@ PROGRAM = r"""
 #include <assert.h>
 
 // ddsnap's raw system calls: a write takes 3 bytes at most, and a file below full/ has room for no more
+static int no_memfd;
 long kernel_rsys(long n, long a, long b, long c, long d, long e, long f) __asm__("rsys");
 long limited_rsys(long n, long a, long b, long c, long d, long e, long f) {
   char path[64], target[PATH_LEN] = "";
   if (n == SYS_pwrite64) {
     snprintf(path, sizeof(path), "/proc/self/fd/%d", (int)a);
-    if (readlink(path, target, sizeof(target) - 1) > 0 && strstr(target, "/full/") && d > 0) return -ENOSPC;
+    if (readlink(path, target, sizeof(target) - 1) > 0 && (strstr(target, "/full/") || (no_memfd && !strncmp(target, "/memfd:", 7))) && d > 0) return -ENOSPC;
     if (c > 3) c = 3;
   }
   return kernel_rsys(n, a, b, c, d, e, f);
@@ -40,6 +41,7 @@ static void link_of(int fd, char *target, size_t size) {
 int main(int argc, char **argv) {
   char target[PATH_LEN], buf[8];
   assert(chdir(argv[1]) == 0);
+  no_memfd = argc > 2;
   setrlimit(RLIMIT_NOFILE, &(struct rlimit){40000, 40000});
   int data = open("objects.data", O_RDWR | O_CREAT, 0600);
   assert(write(data, "content", 7) == 7);
@@ -94,6 +96,10 @@ class DdsnapShmTest(unittest.TestCase):
             os.makedirs(work / "shm")
             os.makedirs(work / "full/shm")
             subprocess.run([*prefix, exe, work], check=True, timeout=30)
+            # nowhere to put it: the load ends instead of going on with a part
+            ended = subprocess.run([*prefix, exe, work, "no-memfd"], capture_output=True, text=True, timeout=30)
+            self.assertEqual(1, ended.returncode, ended.stderr)
+            self.assertIn("could not be written", ended.stdout + ended.stderr)
             self.assertEqual([], os.listdir(work / "shm"))
             self.assertEqual([], os.listdir(work / "full/shm"))
 

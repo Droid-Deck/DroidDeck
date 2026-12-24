@@ -3706,9 +3706,7 @@ static void create_objects(void) {
         if (!o->deleted && clean[0] == '/') fd = (int)syscall(SYS_openat, AT_FDCWD, clean, O_RDWR | O_CREAT | O_TRUNC, 0600);
         // A neutral name: the native hook closes memfds it takes for its own handoff table at every exec.
         if (fd < 0) fd = (int)syscall(SYS_memfd_create, "ddsnap", MFD_ALLOW_SEALING);
-        if (fd >= 0) {
-          if (fill_memfile(fd, data, o) != 0) say("shared memory %d (%s) is incomplete", i, o->path);
-        }
+        if (fd >= 0 && fill_memfile(fd, data, o) != 0) die("shared memory %d (%s) could not be written", i, o->path);
         break;
       }
       case OBJ_DEV: {
