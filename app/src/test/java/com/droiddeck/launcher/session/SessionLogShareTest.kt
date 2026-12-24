@@ -239,6 +239,34 @@ class SessionLogShareTest {
         }
     }
 
+    @Test fun clearRemovesCapturedOrphanMarkerButKeepsReplacementRecorderMarker() {
+        val context = RuntimeEnvironment.getApplication()
+        val originalConsent = SessionPrefs.performanceBenchmarkLogs(context)
+        SessionPrefs.setPerformanceBenchmarkLogs(context, true)
+        val directory = File(SessionFiles.logDirectory(context), SessionPerformanceLog.BENCHMARKS_DIR).apply { mkdirs() }
+        val orphanCsv = File(directory, "orphan.csv")
+        val orphanMarker = File(directory, orphanCsv.name + ".recorder").apply { writeText("orphan marker") }
+        val replacementCsv = File(directory, "replacement.csv")
+        val replacementMarker = File(directory, replacementCsv.name + ".recorder").apply { writeText("captured old marker") }
+        try {
+            val token = SessionPerformanceLog.clearToken(context)
+            replacementCsv.writeText("elapsed_ms,interval_seconds,fps_current\n1000,1,60\n")
+            SessionPerformanceLog.writeRecorderMarker(context, replacementCsv)
+
+            SessionPerformanceLog.clearStandalone(context, token)
+
+            assertFalse(orphanMarker.exists())
+            assertTrue(replacementMarker.exists())
+            assertTrue(SessionPerformanceLog.hasRecorderProvenance(context, replacementCsv))
+        } finally {
+            orphanCsv.delete()
+            orphanMarker.delete()
+            replacementCsv.delete()
+            replacementMarker.delete()
+            SessionPrefs.setPerformanceBenchmarkLogs(context, originalConsent)
+        }
+    }
+
     @Test fun malformedRetainedBenchmarkCsvIsRemovedBeforeSharing() {
         val context = RuntimeEnvironment.getApplication()
         val originalConsent = SessionPrefs.performanceBenchmarkLogs(context)
