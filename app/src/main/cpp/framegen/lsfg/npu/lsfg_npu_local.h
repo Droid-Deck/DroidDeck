@@ -49,6 +49,8 @@ int lsfg_npu_local_connect(const lsfg_npu_local_config *cfg);
 int lsfg_npu_local_unlimited(void);
 /* Current generation of this process's compute-DSP session. A process kill invalidates all existing handles. */
 unsigned lsfg_npu_local_dsp_generation(void);
+/* Nonblocking: true while a session-kill control call is in flight. */
+int lsfg_npu_local_dsp_kill_pending(void);
 /* End a stuck DSP session, reusing the LSFG watchdog's handle/open bookkeeping. 1: killed or already killed,
  * 0: a DSP open is still in its protected window, -1: the transport refused or is unavailable. */
 int lsfg_npu_local_kill_stuck_session(unsigned expected_generation);
