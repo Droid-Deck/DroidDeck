@@ -4078,7 +4078,7 @@ static void restore_session_and_children(int index) {
   spawn_children(index, 1);
 }
 
-static long make_again(const char *path) {
+static long make_again(const char *path, char *unfinished, size_t room) {
   char folder[PATH_LEN];
   snprintf(folder, sizeof(folder), "%s", path);
   for (char *end = strchr(folder + 1, '/'); end; end = strchr(end + 1, '/')) {
@@ -4086,7 +4086,31 @@ static long make_again(const char *path) {
     syscall(SYS_mkdirat, AT_FDCWD, folder, 0700);
     *end = '/';
   }
-  return syscall(SYS_openat, AT_FDCWD, path, O_RDWR | O_CREAT | O_EXCL, 0600);
+  snprintf(unfinished, room, "%s.%d.unfinished", path, (int)getpid());
+  return syscall(SYS_openat, AT_FDCWD, unfinished, O_RDWR | O_CREAT | O_TRUNC, 0600);
+}
+
+static long put_in_place(const char *unfinished, const char *path) {
+  long placed = syscall(SYS_renameat2, AT_FDCWD, unfinished, AT_FDCWD, path, RENAME_NOREPLACE);
+  if (placed == -ENOSYS || placed == -EINVAL) {
+    placed = syscall(SYS_faccessat, AT_FDCWD, path, F_OK) == 0 ? -EEXIST : syscall(SYS_renameat, AT_FDCWD, unfinished, AT_FDCWD, path);
+  }
+  if (placed < 0) syscall(SYS_unlinkat, AT_FDCWD, unfinished, 0);
+  return placed;
+}
+
+static void fill_file(int fd, const char *buf, size_t len, uint64_t off, const char *path) {
+  while (len > 0) {
+    long n = syscall(SYS_pwrite64, fd, buf, len, (long)off);
+    if (n == -EINTR) continue;
+    if (n <= 0) {
+      syscall(SYS_unlinkat, AT_FDCWD, path, 0);
+      die("write %s: %ld", path, n);
+    }
+    buf += n;
+    off += (uint64_t)n;
+    len -= (size_t)n;
+  }
 }
 
 static void restore_in_place(int index) {
@@ -4174,22 +4198,28 @@ static void restore_in_place(int index) {
       if (fd == -ENOENT && shared) {
         // A file shared with the app that a new session cleared (a virtual input device's ring): the
         // mapping comes back over a new one of its size, which the app finds again.
-        fd = make_again(v->path);
+        char unfinished[PATH_LEN + 32];
+        fd = make_again(v->path, unfinished, sizeof(unfinished));
         if (fd >= 0) {
           syscall(SYS_ftruncate, fd, (long)(v->offset + v->end - v->start));
           // what it held when saved; another process that maps it finds it in place
           char *buf = malloc(1 << 20);
-          for (uint64_t r = v->run_first; buf && r < v->run_first + v->run_count; r++)
+          if (!buf) die("out of memory");
+          for (uint64_t r = v->run_first; r < v->run_first + v->run_count; r++)
             for (uint64_t done = 0; done < runs[r].len;) {
               size_t step = runs[r].len - done > (1u << 20) ? (1u << 20) : runs[r].len - done;
               read_all(data, buf, step, (off_t)((runs[r].data_off & ~RUN_SWAPPED) + done));
-              syscall(SYS_pwrite64, fd, buf, step, (long)(v->offset + runs[r].addr - v->start + done));
+              fill_file((int)fd, buf, step, v->offset + runs[r].addr - v->start + done, unfinished);
               done += step;
             }
           free(buf);
-          say("%s was gone; made again as it was", v->path);
-        } else if (fd == -EEXIST) {
-          fd = syscall(SYS_openat, AT_FDCWD, v->path, O_RDWR, 0);
+          long placed = put_in_place(unfinished, v->path);
+          if (placed == 0) {
+            say("%s was gone; made again as it was", v->path);
+          } else {
+            syscall(SYS_close, fd);
+            fd = placed == -EEXIST ? syscall(SYS_openat, AT_FDCWD, v->path, O_RDWR, 0) : placed;
+          }
         }
       }
       if (fd < 0) die("open %s: %ld", v->path, fd);
