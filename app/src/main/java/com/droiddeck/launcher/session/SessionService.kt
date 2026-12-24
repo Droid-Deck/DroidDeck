@@ -3048,7 +3048,7 @@ class SessionService : Service() {
         restoreFrom?.takeIf { !snapshotSaved && !thawCancelled && SessionState.firstFrameSeen }?.let { thawed ->
             restoreFrom = null
             val app = applicationContext
-            Thread({ SessionSnapshots.sessionEnded(app, thawed.id) }, "snapshot-purge").start()
+            Thread({ SessionSnapshots.purge(app, thawed.id) }, "snapshot-purge").start()
         }
         var workers = 0
         val (ended, endedArch) = synchronized(stopLock) {
