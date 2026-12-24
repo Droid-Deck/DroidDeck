@@ -273,7 +273,7 @@ object SessionArtifacts {
         beforeReplace: (File) -> Unit,
         listFiles: (File) -> Array<File>?,
     ): Boolean {
-        val files = listFiles(dir)?.filter { f -> f.isFile && !f.name.startsWith(".") && f.name != SessionPerformanceLog.FILE && f !in record.files }
+        val files = listFiles(dir)?.filter { f -> f.isFile && !f.name.startsWith(".") && f.name != SessionPerformanceLog.FILE && f.name != "${SessionPerformanceLog.FILE}.recorder" && f !in record.files }
         if (files == null) {
             record.failed = true
             return true
