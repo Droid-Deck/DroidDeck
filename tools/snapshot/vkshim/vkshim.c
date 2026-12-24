@@ -409,6 +409,7 @@ struct obj_state {
   uint64_t address;
   void *moved;
   int in_place;
+  int taken;
   int replays_addresses;
   uint32_t address_types;
   uint32_t type_index;
@@ -2764,6 +2765,7 @@ static void address_release(uint64_t address) {
 }
 
 static int place_clear(struct obj_state *st, int alone) {
+  if (st->taken) return -1;
   void *place = (void *)(uintptr_t)st->address;
   uint64_t len = place_size(st);
   int live = alone && st->mapped;
@@ -2819,6 +2821,7 @@ static int checkpoint(void) {
     if (is_type(r, VK_OBJECT_TYPE_DEVICE_MEMORY) && r->made[0].live && !state_get(r->made[0].handle, 1)->host_import) {
       struct obj_state *st = state_get(r->made[0].handle, 1);
       saved_drop(st);
+      st->taken = 0;
       st->in_place = st->address && st->mapped && (uint64_t)(uintptr_t)st->mapped == st->address + st->map_offset;
       if (st->in_place ||
           (st->mapped && st->map_offset == 0 && (st->map_size == VK_WHOLE_SIZE || st->map_size >= st->alloc_size))) {
@@ -2857,8 +2860,11 @@ static int checkpoint(void) {
         if (!st->mapped && !pending) {
           down.vkFreeMemory(dev, mem, shim_allocator());
           if (st->in_place && mmap((void *)(uintptr_t)st->address, place_size(st), PROT_NONE,
-                                   MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE, -1, 0) == MAP_FAILED)
+                                   MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE, -1, 0) == MAP_FAILED) {
             shim_log("memory at %llx: its place was not kept: %s", (unsigned long long)st->address, strerror(errno));
+            st->taken = 1;
+            lost++;
+          }
         }
       }
       saved_bytes += st->alloc_size;

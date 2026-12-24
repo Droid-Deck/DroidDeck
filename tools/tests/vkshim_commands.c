@@ -1495,6 +1495,15 @@ static void free_buffer(VkDevice dev, VkDeviceMemory mem, const VkAllocationCall
   assert(!munmap(buffer_at(mem), buffers[(uintptr_t)mem - 0x500].size));
 }
 
+static char *taken_place;
+
+static void free_buffer_to_another(VkDevice dev, VkDeviceMemory mem, const VkAllocationCallbacks *a) {
+  free_buffer(dev, mem, a);
+  taken_place = mmap(buffer_at(mem), 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+  assert(taken_place == buffer_at(mem));
+  *taken_place = 5;
+}
+
 static VkResult map_buffer(VkDevice dev, VkDeviceMemory mem, VkDeviceSize offset, VkDeviceSize size, VkMemoryMapFlags flags, void **out) {
   *out = (char *)buffer_at(mem) + offset;
   return VK_SUCCESS;
@@ -1558,7 +1567,8 @@ static void addresses_survive(void) {
   for (int alone = 1; alone >= 0; alone--) {
     assert(!checkpoint());
     assert(((char *)at[0])[8191] == 1 && ((char *)at[1])[0] == 2);
-    ((char *)at[0])[100] = 9;
+    char before = ((char *)at[0])[100], after = before ^ 0x55;
+    ((char *)at[0])[100] = after;
     if (!alone)
       for (int i = 0; i < 2; i++)
         assert(mmap(at[i], buffers[i].size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) == at[i]);
@@ -1572,7 +1582,7 @@ static void addresses_survive(void) {
     rebuilding = 0;
     gate_open();
     assert(buffer_at(whole) == at[0] && buffer_at(part) == at[1] && buffer_at(unmapped) == at[2]);
-    assert(((char *)at[0])[100] == 9 && ((char *)at[0])[8191] == 1);
+    assert(((char *)at[0])[100] == (alone ? after : before) && ((char *)at[0])[8191] == 1);
     assert(((char *)at[1])[0] == 2 && ((char *)at[1])[3 * 65536 - 1] == 2);
     assert(((char *)at[2])[0] == 3 && ((char *)at[2])[65536 + 99] == 3);
   }
@@ -1592,6 +1602,19 @@ static void addresses_left_alone(int wants, int supported, int refused, int plac
   VkDevice dev = make_device(wants, places);
   make_buffer(dev, 0, 4096, NULL);
   assert(plain_buffers == 1);
+}
+
+static void a_taken_place_is_left_alone(void) {
+  replay_supported = 1;
+  address_driver();
+  down.vkFreeMemory = free_buffer_to_another;
+  VkDevice dev = make_device(1, 0);
+  make_buffer(dev, 0, 4096, NULL);
+  assert(checkpoint() != 0 && taken_place);
+  buffers_made = 0;
+  rebuilding = 1;
+  assert(restore(1) != 0);
+  assert(*taken_place == 5);
 }
 
 static void apart(void (*run)(void)) {
@@ -1625,6 +1648,7 @@ static void aligned_heap(void) {
 int main(void) {
   aligned_heap();
   apart(addresses_survive);
+  apart(a_taken_place_is_left_alone);
   apart(without_the_feature);
   apart(without_support);
   apart(with_a_refused_device);
