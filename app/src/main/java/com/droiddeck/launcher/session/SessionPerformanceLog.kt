@@ -183,8 +183,21 @@ object SessionPerformanceLog {
         return deleted
     }
 
+    private fun deleteCapturedCsvAndMarkers(file: File, token: ClearToken): Boolean {
+        val deleted = file.delete() || !file.exists()
+        if (!deleted || file.exists()) return false
+        optOutMarker(file).delete()
+        val marker = recorderMarker(file)
+        val captured = token.capturedRecorderMarkers[marker]
+        if (captured != null && marker.isFile &&
+            runCatching { marker.readText() == captured }.getOrDefault(false)) {
+            marker.delete()
+        }
+        return true
+    }
+
     private fun discardOptedOut(file: File) {
-        if (file.delete() || !file.exists()) {
+        if ((file.delete() || !file.exists()) && !file.exists()) {
             optOutMarker(file).delete()
             recorderMarker(file).delete()
         } else runCatching { optOutMarker(file).writeText("") }
@@ -399,7 +412,7 @@ object SessionPerformanceLog {
             (generation == token.generation || executor == null)) {
             if (executor != null) stopLocked()
             if (active.isFile) {
-                if (deleteCsvAndMarkers(active)) {
+                if (deleteCapturedCsvAndMarkers(active, token)) {
                     if (active.extension == "csv") deletedCsvs++
                 } else {
                     discardOptedOut(active)
@@ -443,7 +456,7 @@ object SessionPerformanceLog {
         }
         candidates.filterNot { it.name.endsWith(".opted-out") }.forEach { file ->
             if (!file.exists()) return@forEach
-            if (deleteCsvAndMarkers(file)) {
+            if (deleteCapturedCsvAndMarkers(file, token)) {
                 if (file.extension == "csv") deletedCsvs++
             } else {
                 discardOptedOut(file)
