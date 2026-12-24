@@ -804,7 +804,7 @@ object SessionArtifacts {
                             (if (newest) exitReasons(context) else "")
                     )
                     restartNote(File(dir, "device.txt").lastModified(), bootedAt())?.let { recoveryNote.appendText(it) }
-                    if (newest && lastExitForMemory(context)) killedForMemory = true
+                    if (newest && lastExitForMemory(context, dir)) killedForMemory = true
                 }
                 if (cancelled() || !dir.isDirectory) continue
                 if (recoveryPreviouslyAttempted && !runtimeCaptured.exists() &&
@@ -893,14 +893,20 @@ object SessionArtifacts {
         return killedForMemory
     }
 
-    /** Android's newest record for this app's main process says it was killed for memory. */
-    private fun lastExitForMemory(context: Context): Boolean {
+    /** Whether Android killed this app's main process for memory while it ran the session in [dir]. */
+    private fun lastExitForMemory(context: Context, dir: File): Boolean {
         if (android.os.Build.VERSION.SDK_INT < 30) return false
         return runCatching {
             val am = context.getSystemService(android.app.ActivityManager::class.java) ?: return false
-            am.getHistoricalProcessExitReasons(context.packageName, 0, 3)
-                .firstOrNull { it.processName == context.packageName }
-                ?.let { memoryKill(it.reason, it.description) } == true
+            val log = File(dir, "app.log")
+            val lastLine = log.lastModified()
+            val own = am.getHistoricalProcessExitReasons(context.packageName, 0, 0)
+                .firstOrNull { it.processName == context.packageName && it.timestamp >= lastLine - 60_000L }
+            if (own != null) return memoryKill(own.reason, own.description)
+            // Android keeps 16 records per app: the workers that die with the main process push its record out.
+            val processStart = System.currentTimeMillis() - android.os.SystemClock.elapsedRealtime() +
+                android.os.Process.getStartElapsedRealtime()
+            lastLine in 1 until processStart && log.useLines { MemoryLog.endsExhausted(it) }
         }.getOrDefault(false)
     }
 
