@@ -976,7 +976,9 @@ object SessionPrefs {
 
     fun setComponentMode(context: Context, comp: String, mode: String) {
         require(mode == ComponentUpdates.AUTO || mode == ComponentUpdates.MANUAL)
-        prefs(context).edit().putString("componentMode.$comp", mode).remove("componentTakeOver.$comp").commit()
+        val edit = prefs(context).edit().putString("componentMode.$comp", mode)
+        if (mode == ComponentUpdates.MANUAL) edit.remove("componentTakeOver.$comp")
+        edit.commit()
     }
 
     fun startAutoTakeOver(context: Context, comp: String) {
