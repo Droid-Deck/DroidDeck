@@ -1650,6 +1650,7 @@ static void surface_state_apply(struct surface *s, struct surface_state *st) {
 
 static struct surface *g_zero_copy_shown, *g_unwaited, *g_unwaited_omitted;
 static int64_t g_unwaited_since_ns;
+static int64_t g_scene_hold_since_ns;
 #define UNWAITED_BUFFER_LIMIT_NS 100000000LL
 
 static int state_unfinished_fd(const struct surface *s, const struct surface_state *st, int *unwaited) {
@@ -1858,6 +1859,7 @@ static void surface_commit(struct wl_client *c, struct wl_resource *r) {
         s->acquire_unwaited = 1;
         if (g_unwaited != s || g_unwaited_since_ns <= 0)
             g_unwaited_since_ns = s->acquire_unwaited_since_ns;
+        if (g_scene_hold_since_ns <= 0) g_scene_hold_since_ns = now_ns();
         g_unwaited = s;
         if (!g_unwaited_timer)
             g_unwaited_timer = wl_event_loop_add_timer(wl_display_get_event_loop(g_display),
@@ -3381,8 +3383,8 @@ static int on_pictures_finished(int fd, uint32_t mask, void *data) {
 
 static void render_scene(int64_t scene_clock_ns) {
     /* Never stall the Wayland event loop or read a producer buffer whose fence is pending. */
-    if (!settle_unwaited() && g_unwaited_since_ns > 0 &&
-            now_ns() - g_unwaited_since_ns < UNWAITED_BUFFER_LIMIT_NS) {
+    if (!settle_unwaited() && g_scene_hold_since_ns > 0 &&
+            now_ns() - g_scene_hold_since_ns < UNWAITED_BUFFER_LIMIT_NS) {
         g_dirty = 1;
         if (g_display && !g_fallback_armed) {
             if (!g_fallback_timer)
@@ -3395,6 +3397,8 @@ static void render_scene(int64_t scene_clock_ns) {
         }
         return;
     }
+    /* The shared hold ends when a scene is allowed through, not when a buffer is replaced. */
+    g_scene_hold_since_ns = 0;
     sc_layer_begin_scene();
     vkp_framegen_pace();
     g_scene_due_ns = scene_next_due(scene_clock_ns, g_scene_due_ns, g_fps_limit);
