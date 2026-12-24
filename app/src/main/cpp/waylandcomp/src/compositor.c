@@ -1645,7 +1645,7 @@ static void surface_state_apply(struct surface *s, struct surface_state *st) {
 
 #define COMMIT_WAIT_LIMIT_MS 1000
 
-static struct surface *g_zero_copy_shown, *g_unwaited;
+static struct surface *g_zero_copy_shown, *g_unwaited, *g_unwaited_omitted;
 static int64_t g_unwaited_since_ns;
 #define UNWAITED_BUFFER_LIMIT_NS 100000000LL
 
@@ -2740,7 +2740,10 @@ static int surface_translucent(const struct surface *s, int w, int h) {
 
 static void add_surface(struct draw_list *dl, struct surface *s, int ox, int oy) {
     if (s == g_unwaited && g_unwaited_since_ns > 0 &&
-        now_ns() - g_unwaited_since_ns >= UNWAITED_BUFFER_LIMIT_NS) return;
+        now_ns() - g_unwaited_since_ns >= UNWAITED_BUFFER_LIMIT_NS) {
+        g_unwaited_omitted = s;
+        return;
+    }
     struct vkp_image *img = surface_image(s);
     float sx = 0, sy = 0, sw = (float)s->buf_w, sh = (float)s->buf_h;
     int dw, dh;
@@ -3388,6 +3391,7 @@ static void render_scene(int64_t scene_clock_ns) {
     g_hud_fresh = 0;
     g_hdr_unimported = NULL;
     wl_list_for_each(s, &g_surfaces, link) s->drawn = 0;
+    g_unwaited_omitted = NULL;
     scene_size(&w, &h);
     if (w != g_scene_w || h != g_scene_h) {
         if (g_desktop) droiddeck_log("desktop", "size %dx%d", w, h);
@@ -3645,7 +3649,7 @@ static void render_scene(int64_t scene_clock_ns) {
         }
         wl_list_for_each(s, &g_surfaces, link) {
             if (s->drawn) feedback_present_all(&s->feedback, t);
-            else if (s != g_unwaited) g_pace.undrawn += feedback_discard_all(&s->feedback);
+            else if (s != g_unwaited_omitted) g_pace.undrawn += feedback_discard_all(&s->feedback);
         }
         fire_all_frames();
     } else {
