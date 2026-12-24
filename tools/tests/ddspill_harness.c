@@ -16,6 +16,7 @@ static char end_file[4096];
 #include <pthread.h>
 #include <stdarg.h>
 #include <sys/prctl.h>
+#include <sys/vfs.h>
 
 #define CHECK(what) \
   do { \
@@ -275,6 +276,16 @@ static int on_itself(const char *mode) {
     swap(0, 0, 0), swap(1, 100, 868), swap(2, 900, 1668);
     CHECK(run() == 0 && moved_pages(0, PAGES) == 2 * 768);
     if (mapped_most > PIECE) printf("%llu KB in one stop\n", (unsigned long long)mapped_most >> 10), _exit(1);
+  } else if (!strcmp(mode, "cache")) {
+    struct statfs fs;
+    CHECK(!statfs(directory, &fs));
+    if (fs.f_type == 0x01021994) return 77;  // tmpfs is nothing but page cache
+    unsigned char in[1200];
+    size_t kept = 0;
+    CHECK(run() == 0 && !mincore(region + 200 * PAGE, sizeof in * PAGE, in));
+    for (size_t i = 0; i < sizeof in; i++) kept += in[i] & 1;
+    CHECK(kept == 0);
+    all_moved();
   } else if (!strcmp(mode, "end")) {
     swap(1, 2000, 3000);
     end_at_stop = 4;  // the second one that moves memory

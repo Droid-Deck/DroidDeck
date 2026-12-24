@@ -509,6 +509,7 @@ int main(int argc, char **argv) {
   int bad = 0, waits = 0;
   while (i < nruns && !bad && !asked_to_end()) {
     double t = ms();
+    uint64_t from = off;
     if (stop()) { go(); bad = 1; break; }
     why = ready(&s);
     if (why == 5 && ++waits < 100) { go(); usleep(20000); continue; }
@@ -548,7 +549,11 @@ int main(int argc, char **argv) {
     t = ms() - t;
     together += t, stops++;
     if (t > longest) longest = t;
-    sync_file_range(out, 0, 0, SYNC_FILE_RANGE_WRITE);
+    // Left in the page cache, the copy would push out files that are in use.
+    if (off > from) {
+      sync_file_range(out, (off_t)from, (off_t)(off - from), SYNC_FILE_RANGE_WAIT_BEFORE | SYNC_FILE_RANGE_WRITE | SYNC_FILE_RANGE_WAIT_AFTER);
+      posix_fadvise(out, (off_t)from, (off_t)(off - from), POSIX_FADV_DONTNEED);
+    }
     usleep(50000);
   }
   if (off < total && ftruncate(out, (off_t)off)) perror("ddspill");

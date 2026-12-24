@@ -63,6 +63,12 @@ class DdspillTest(unittest.TestCase):
     def test_two_runs_that_do_not_fit_one_stop_get_two(self):
         self.check("budget")
 
+    def test_what_was_moved_does_not_fill_the_page_cache(self):
+        code, text = self.run_mode("cache")
+        if code == 77:
+            self.skipTest("the temporary directory is in memory")
+        self.assertEqual(0, code, text)
+
     def test_the_move_ends_when_the_session_asks(self):
         self.assertIn("stopped early", self.check("end"))
 
