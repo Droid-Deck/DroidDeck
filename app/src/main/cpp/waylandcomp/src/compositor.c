@@ -3560,10 +3560,8 @@ static void render_scene(int64_t scene_clock_ns) {
                 r = sc_layer_present(dl.d[li].img, copy_chosen ? dd_frame_acquire_fd(&ls->frame_acquire) : -1, w, h, ld,
                                      ls ? droiddeck_surface_color(ls) : NULL,
                                      over == 1 ? &dl.d[li + 1] : NULL, &ov);
-                if (copy_chosen && r == 0) {
-                    if (sc_layer_copy_ns() >= 0) ahb_swapchain_copied(sc_layer_copy_ns());
-                    else r = -1;
-                }
+                if (copy_chosen && r == 0 && sc_layer_copy_ns() >= 0)
+                    ahb_swapchain_copied(sc_layer_copy_ns());
                 ov_done = 1;
             }
         }
