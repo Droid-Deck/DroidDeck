@@ -5,11 +5,13 @@
 #include <fcntl.h>
 #include <errno.h>
 #include <linux/futex.h>
+#include <malloc.h>
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -86,7 +88,11 @@ const char *const *dc_strs(struct dc *a, const char *const *s, size_t n) {
   return d;
 }
 
+static __thread unsigned chain_unknown;
+
 void dc_unknown(VkStructureType type) {
+  if (type != VK_STRUCTURE_TYPE_LOADER_INSTANCE_CREATE_INFO && type != VK_STRUCTURE_TYPE_LOADER_DEVICE_CREATE_INFO)
+    chain_unknown++;
   static int seen[64], nseen;
   for (int i = 0; i < nseen; i++)
     if (seen[i] == (int)type) return;
@@ -400,6 +406,12 @@ static void hdel(uint64_t h) {
 struct obj_state {
   void *mapped;            // device memory: where the application has it mapped
   uint64_t map_offset, map_size, alloc_size;
+  uint64_t address;
+  void *moved;
+  int in_place;
+  int taken;
+  int replays_addresses;
+  uint32_t address_types;
   uint32_t type_index;
   void *saved;             // device memory: its contents at the checkpoint, when they could not be staged
   uint64_t saved_at;       // device memory: where the staging file has them, plus one
@@ -485,6 +497,14 @@ static void stage_open(void) {
   if (stage_fd >= 0) close(fd);
   else stage_fd = fd;
   if (!stage_buf && posix_memalign(&stage_buf, 4096, STAGE_BLOCK) != 0) stage_buf = NULL;
+}
+
+static void stage_release(void) {
+  if (stage_fd < 0) return;
+  if (ftruncate(stage_fd, 0) != 0) shim_log("the staged memory was not released: %s", strerror(errno));
+  close(stage_fd);
+  stage_fd = -1;
+  stage_end = 0;
 }
 
 // Returns where the bytes went plus one, 0 when they were not written.
@@ -627,6 +647,12 @@ void *shim_rec_new(int cmd, size_t size, uint64_t owner) {
 
 static void rec_free(struct shim_rec *r) {
   if (!r) return;
+  if (r->needed) {
+    r->gone = 1;
+    return;
+  }
+  for (size_t i = 0; i < r->nmodules; i++)
+    if (r->modules[i] && !--r->modules[i]->needed && r->modules[i]->gone) rec_free(r->modules[i]);
   dc_free(&r->dc);
   free(r->made);
   free(r->steer);
@@ -648,6 +674,18 @@ static void rec_unlink(struct shim_rec *r) {
   if (r->next) r->next->prev = r->prev;
   else if (recs_tail == r) recs_tail = r->prev;
   r->prev = r->next = NULL;
+}
+
+static void *chain_find(const void *chain, VkStructureType type) {
+  for (const VkBaseInStructure *s = chain; s; s = s->pNext)
+    if (s->sType == type) return (void *)s;
+  return NULL;
+}
+
+static const void *chain_copy(struct dc *a, const void *chain) {
+  unsigned before = chain_unknown;
+  const void *copy = dc_chain(a, chain);
+  return a->failed || chain_unknown != before ? NULL : copy;
 }
 
 // The dma-buf an allocation imports, found before the driver takes the descriptor.
@@ -693,6 +731,48 @@ static void add_child_handle(uint64_t parent, uint64_t child) {
       p->children++;
       return;
     }
+  }
+}
+
+static VkPipelineShaderStageCreateInfo *pipeline_stage(struct shim_rec *r, size_t index) {
+  if (r->cmd == SHIM_vkCreateComputePipelines) {
+    struct rec_vkCreateComputePipelines *c = (struct rec_vkCreateComputePipelines *)r;
+    if (!c->pCreateInfos || index >= c->createInfoCount) return NULL;
+    return (VkPipelineShaderStageCreateInfo *)&c->pCreateInfos[index].stage;
+  }
+  if (r->cmd == SHIM_vkCreateGraphicsPipelines) {
+    struct rec_vkCreateGraphicsPipelines *g = (struct rec_vkCreateGraphicsPipelines *)r;
+    for (uint32_t i = 0; g->pCreateInfos && i < g->createInfoCount; i++) {
+      size_t count = g->pCreateInfos[i].pStages ? g->pCreateInfos[i].stageCount : 0;
+      if (index < count) return (VkPipelineShaderStageCreateInfo *)&g->pCreateInfos[i].pStages[index];
+      index -= count;
+    }
+  }
+  if (r->cmd == SHIM_vkCreateRayTracingPipelinesKHR) {
+    struct rec_vkCreateRayTracingPipelinesKHR *t = (struct rec_vkCreateRayTracingPipelinesKHR *)r;
+    for (uint32_t i = 0; t->pCreateInfos && i < t->createInfoCount; i++) {
+      size_t count = t->pCreateInfos[i].pStages ? t->pCreateInfos[i].stageCount : 0;
+      if (index < count) return (VkPipelineShaderStageCreateInfo *)&t->pCreateInfos[i].pStages[index];
+      index -= count;
+    }
+  }
+  return NULL;
+}
+
+static void modules_hold(struct shim_rec *r) {
+  size_t n = 0;
+  while (pipeline_stage(r, n)) n++;
+  if (!n) return;
+  r->modules = dc_alloc(&r->dc, n * sizeof(*r->modules));
+  if (!r->modules) {
+    recs_incomplete = 1;
+    return;
+  }
+  r->nmodules = n;
+  for (size_t i = 0; i < n; i++) {
+    struct hent *e = hget((uint64_t)(uintptr_t)pipeline_stage(r, i)->module);
+    r->modules[i] = e && e->rec->cmd == SHIM_vkCreateShaderModule ? e->rec : NULL;
+    if (r->modules[i]) r->modules[i]->needed++;
   }
 }
 
@@ -835,6 +915,16 @@ void shim_created(struct shim_rec *r, VkResult res, const uint64_t *handles, siz
     st->alloc_size = m->pAllocateInfo->allocationSize;
     st->type_index = m->pAllocateInfo->memoryTypeIndex;
     st->import_ino = r->import_ino;
+    VkMemoryOpaqueCaptureAddressAllocateInfo *at =
+        chain_find(m->pAllocateInfo->pNext, VK_STRUCTURE_TYPE_MEMORY_OPAQUE_CAPTURE_ADDRESS_ALLOCATE_INFO);
+    struct obj_state *dev = at ? state_get(r->owner, 0) : NULL;
+    if (dev && dev->replays_addresses) {
+      VkDeviceMemoryOpaqueCaptureAddressInfo which = {VK_STRUCTURE_TYPE_DEVICE_MEMORY_OPAQUE_CAPTURE_ADDRESS_INFO, NULL,
+                                                      (VkDeviceMemory)(uintptr_t)handles[0]};
+      st = state_get(handles[0], 1);
+      st->address = down.vkGetDeviceMemoryOpaqueCaptureAddress((VkDevice)(uintptr_t)r->owner, &which);
+      at->opaqueCaptureAddress = st->address;
+    }
     for (const VkBaseInStructure *s = m->pAllocateInfo->pNext; s; s = s->pNext)
       if (s->sType == VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT) st->host_import = 1;
   } else if (type == VK_OBJECT_TYPE_COMMAND_BUFFER || type == VK_OBJECT_TYPE_DESCRIPTOR_SET) {
@@ -856,6 +946,8 @@ void shim_created(struct shim_rec *r, VkResult res, const uint64_t *handles, siz
       struct obj_state *ls = ci->pSetLayouts[i] ? state_get((uint64_t)(uintptr_t)ci->pSetLayouts[i], 0) : NULL;
       if (ls) ls->needed++;
     }
+  } else if (type == VK_OBJECT_TYPE_PIPELINE) {
+    modules_hold(r);
   }
   pthread_mutex_unlock(&recs_lock);
 }
@@ -2251,6 +2343,7 @@ static void *control_thread(void *arg) {
       int r = restore(req == 3);
       released = 0;
       rebuild_failed = r != 0;
+      if (r == 0 && req == 3) stage_release();
       ddsnap_vk_control.generation++;
       __atomic_store_n(&ddsnap_vk_control.state, r == 0 ? 3 : -2, __ATOMIC_RELEASE);
       // After a failed rebuild the program's calls stay held: they would reach objects the driver does not have.
@@ -2306,6 +2399,80 @@ VKAPI_ATTR void VKAPI_CALL shim_vkDestroyInstance(VkInstance instance, const VkA
   if (instance == down_instance) down_instance = NULL;
 }
 
+static const void *address_chain(struct dc *a, VkPhysicalDevice pd, const void *chain) {
+  const VkPhysicalDeviceVulkan12Features *all = chain_find(chain, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES);
+  const VkPhysicalDeviceBufferDeviceAddressFeatures *one =
+      chain_find(chain, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES);
+  if (!(all && all->bufferDeviceAddress) && !(one && one->bufferDeviceAddress)) return NULL;
+  if (!down.vkGetPhysicalDeviceFeatures2) return NULL;
+  VkPhysicalDeviceBufferDeviceAddressFeatures has = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES};
+  VkPhysicalDeviceFeatures2 query = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &has};
+  down.vkGetPhysicalDeviceFeatures2(pd, &query);
+  if (!has.bufferDeviceAddressCaptureReplay) return NULL;
+  const void *copy = chain_copy(a, chain);
+  if (!copy) return NULL;
+  if (all) ((VkPhysicalDeviceVulkan12Features *)chain_find(copy, all->sType))->bufferDeviceAddressCaptureReplay = VK_TRUE;
+  else ((VkPhysicalDeviceBufferDeviceAddressFeatures *)chain_find(copy, one->sType))->bufferDeviceAddressCaptureReplay = VK_TRUE;
+  return copy;
+}
+
+static void address_device(VkPhysicalDevice pd, VkDevice device, int places_mappings) {
+  if (!down.vkGetDeviceMemoryOpaqueCaptureAddress) return;
+  VkPhysicalDeviceMemoryProperties props;
+  down.vkGetPhysicalDeviceMemoryProperties(pd, &props);
+  uint32_t types = 0;
+  for (uint32_t i = 0; i < props.memoryTypeCount; i++) {
+    VkMemoryPropertyFlags has = props.memoryTypes[i].propertyFlags;
+    if (has & (VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT | VK_MEMORY_PROPERTY_PROTECTED_BIT)) continue;
+    if (places_mappings && (has & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)) continue;
+    types |= 1u << i;
+  }
+  pthread_mutex_lock(&recs_lock);
+  struct obj_state *st = state_get((uint64_t)(uintptr_t)device, 1);
+  st->replays_addresses = 1;
+  st->address_types = types;
+  pthread_mutex_unlock(&recs_lock);
+  shim_log("device %p keeps its memory's addresses (memory types %x)", (void *)device, types);
+}
+
+static int address_wanted(VkDevice device, const VkMemoryAllocateInfo *info) {
+  pthread_mutex_lock(&recs_lock);
+  struct obj_state *st = state_get((uint64_t)(uintptr_t)device, 0);
+  int wanted = st && st->replays_addresses && info->memoryTypeIndex < 32 && (st->address_types >> info->memoryTypeIndex & 1);
+  pthread_mutex_unlock(&recs_lock);
+  if (!wanted || !info->allocationSize) return 0;
+  for (const VkBaseInStructure *s = info->pNext; s; s = s->pNext)
+    if (s->sType != VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO && s->sType != VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO &&
+        s->sType != VK_STRUCTURE_TYPE_MEMORY_PRIORITY_ALLOCATE_INFO_EXT)
+      return 0;
+  return 1;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL shim_vkAllocateMemory(VkDevice device, const VkMemoryAllocateInfo *info,
+                                                     const VkAllocationCallbacks *a, VkDeviceMemory *out) {
+  if (!address_wanted(device, info)) return gen_vkAllocateMemory(device, info, a, out);
+  struct dc chain = {0};
+  VkMemoryAllocateInfo copy = *info;
+  VkMemoryAllocateFlagsInfo flags = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO};
+  VkMemoryAllocateFlagsInfo *into = &flags;
+  if (chain_find(info->pNext, flags.sType)) {
+    copy.pNext = chain_copy(&chain, info->pNext);
+    into = chain_find(copy.pNext, flags.sType);
+  } else {
+    flags.pNext = info->pNext;
+    copy.pNext = &flags;
+  }
+  VkResult r = VK_ERROR_UNKNOWN;
+  if (into) {
+    into->flags |= VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT | VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_CAPTURE_REPLAY_BIT;
+    VkMemoryOpaqueCaptureAddressAllocateInfo at = {VK_STRUCTURE_TYPE_MEMORY_OPAQUE_CAPTURE_ADDRESS_ALLOCATE_INFO, copy.pNext, 0};
+    copy.pNext = &at;
+    r = gen_vkAllocateMemory(device, &copy, a, out);
+  }
+  dc_free(&chain);
+  return r == VK_SUCCESS ? r : gen_vkAllocateMemory(device, info, a, out);
+}
+
 VKAPI_ATTR VkResult VKAPI_CALL shim_vkCreateDevice(VkPhysicalDevice pd, const VkDeviceCreateInfo *ci,
                                                    const VkAllocationCallbacks *a, VkDevice *out) {
   // Placed mapping puts mapped memory back at its old address after a restore.
@@ -2324,8 +2491,20 @@ VKAPI_ATTR VkResult VKAPI_CALL shim_vkCreateDevice(VkPhysicalDevice pd, const Vk
   copy.ppEnabledExtensionNames = exts;
   VkPhysicalDeviceMapMemoryPlacedFeaturesEXT placed = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_FEATURES_EXT,
                                                         (void *)ci->pNext, VK_TRUE, VK_FALSE, VK_FALSE};
+  struct dc chain = {0};
+  const void *addressed = address_chain(&chain, pd, ci->pNext);
+  if (addressed) copy.pNext = placed.pNext = (void *)addressed;
   if (!have_placed) copy.pNext = &placed;
   VkResult r = gen_vkCreateDevice(pd, &copy, a, out);
+  if (r != VK_SUCCESS && addressed) {
+    shim_log("device without address replay (%d)", r);
+    addressed = NULL;
+    copy.pNext = placed.pNext = (void *)ci->pNext;
+    if (!have_placed) copy.pNext = &placed;
+    r = gen_vkCreateDevice(pd, &copy, a, out);
+  }
+  dc_free(&chain);
+  if (r == VK_SUCCESS && addressed) address_device(pd, *out, have_placed);
   if (r != VK_SUCCESS && !have_placed) {
     shim_log("device without placed mapping (%d); restores will not keep mapped addresses", r);
     r = gen_vkCreateDevice(pd, ci, a, out);
@@ -2569,6 +2748,40 @@ static uint64_t now_ns(void);
 
 static int dispatchable(VkObjectType t);
 
+static uint64_t place_size(const struct obj_state *st) {
+  uint64_t page = (uint64_t)sysconf(_SC_PAGESIZE);
+  return (st->alloc_size + page - 1) & ~(page - 1);
+}
+
+static void address_release(uint64_t address) {
+  struct {
+    unsigned long gpuaddr;
+  } which = {address};
+  int fd = open("/dev/kgsl-3d0", O_RDWR | O_CLOEXEC);
+  if (fd < 0) return;
+  if (ioctl(fd, _IOW(0x09, 0x21, which), &which) != 0)
+    shim_log("memory at %llx was not released: %s", (unsigned long long)address, strerror(errno));
+  close(fd);
+}
+
+static int place_clear(struct obj_state *st, int alone) {
+  if (st->taken) return -1;
+  void *place = (void *)(uintptr_t)st->address;
+  uint64_t len = place_size(st);
+  int live = alone && st->mapped;
+  if (live) {
+    st->moved = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    if (st->moved == MAP_FAILED) {
+      st->moved = NULL;
+      return -1;
+    }
+    memcpy(st->moved, place, st->alloc_size);
+  }
+  int r = munmap(place, len);
+  if (live) address_release(st->address);
+  return r;
+}
+
 static int checkpoint(void) {
   uint64_t began = now_ns();
   if (gate_close(10000) != 0) {
@@ -2608,10 +2821,13 @@ static int checkpoint(void) {
     if (is_type(r, VK_OBJECT_TYPE_DEVICE_MEMORY) && r->made[0].live && !state_get(r->made[0].handle, 1)->host_import) {
       struct obj_state *st = state_get(r->made[0].handle, 1);
       saved_drop(st);
-      if (st->mapped && st->map_offset == 0 && (st->map_size == VK_WHOLE_SIZE || st->map_size >= st->alloc_size)) {
+      st->taken = 0;
+      st->in_place = st->address && st->mapped && (uint64_t)(uintptr_t)st->mapped == st->address + st->map_offset;
+      if (st->in_place ||
+          (st->mapped && st->map_offset == 0 && (st->map_size == VK_WHOLE_SIZE || st->map_size >= st->alloc_size))) {
         // Mapped memory stays mapped and alive: threads outside Vulkan calls may still write to it until the
         // process is stopped.
-        if (saved_keep(st, st->mapped) != 0) lost++;
+        if (saved_keep(st, (char *)st->mapped - st->map_offset) != 0) lost++;
       } else {
         // The GPU's memory is the CPU's here: a mapping reads it without queueing behind other work.
         void *p = NULL;
@@ -2620,6 +2836,7 @@ static int checkpoint(void) {
         VkDeviceMemory mem = (VkDeviceMemory)(uintptr_t)r->made[0].handle;
         if (!st->mapped && down.vkMapMemory(dev, mem, 0, VK_WHOLE_SIZE, 0, &p) == VK_SUCCESS && p) {
           if (saved_keep(st, p) != 0) lost++;
+          st->in_place = st->address && (uint64_t)(uintptr_t)p == st->address;
           down.vkUnmapMemory(dev, mem);
           read_bytes += st->alloc_size;
         } else {
@@ -2640,7 +2857,15 @@ static int checkpoint(void) {
         // read and none released, a device short of such pages has its low-memory killer end the session.
         // The device goes without its objects being destroyed anyway (below). Memory a copy that did not
         // finish still reads stays until then.
-        if (!st->mapped && !pending) down.vkFreeMemory(dev, mem, shim_allocator());
+        if (!st->mapped && !pending) {
+          down.vkFreeMemory(dev, mem, shim_allocator());
+          if (st->in_place && mmap((void *)(uintptr_t)st->address, place_size(st), PROT_NONE,
+                                   MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE, -1, 0) == MAP_FAILED) {
+            shim_log("memory at %llx: its place was not kept: %s", (unsigned long long)st->address, strerror(errno));
+            st->taken = 1;
+            lost++;
+          }
+        }
       }
       saved_bytes += st->alloc_size;
     }
@@ -3165,6 +3390,74 @@ static VkResult replay_bind(struct shim_rec *r) {
   return r->replay_result;
 }
 
+static void *VKAPI_PTR heap_alloc(void *user, size_t size, size_t align, VkSystemAllocationScope scope) {
+  void *p = NULL;
+  (void)user;
+  (void)scope;
+  return posix_memalign(&p, align < sizeof(void *) ? sizeof(void *) : align, size) ? NULL : p;
+}
+
+static void *VKAPI_PTR heap_realloc(void *user, void *old, size_t size, size_t align, VkSystemAllocationScope scope) {
+  if (!size) {
+    free(old);
+    return NULL;
+  }
+  void *p = heap_alloc(user, size, align, scope);
+  if (!p) return NULL;
+  size_t held = old ? malloc_usable_size(old) : 0;
+  if (held) memcpy(p, old, held < size ? held : size);
+  free(old);
+  return p;
+}
+
+static void VKAPI_PTR heap_free(void *user, void *p) {
+  (void)user;
+  free(p);
+}
+
+static const VkAllocationCallbacks heap_callbacks = {NULL, heap_alloc, heap_realloc, heap_free, NULL, NULL};
+
+static void modules_drop(struct shim_rec *r, VkShaderModule *made) {
+  for (size_t i = 0; made && i < r->nmodules; i++) {
+    if (!made[i]) continue;
+    down.vkDestroyShaderModule((VkDevice)(uintptr_t)r->owner, made[i], &heap_callbacks);
+    pipeline_stage(r, i)->module = VK_NULL_HANDLE;
+  }
+  free(made);
+}
+
+static int modules_make(struct shim_rec *r, VkShaderModule **made) {
+  *made = NULL;
+  size_t gone = 0;
+  for (size_t i = 0; i < r->nmodules; i++) gone += r->modules[i] && r->modules[i]->gone;
+  if (!gone) return 0;
+  *made = calloc(r->nmodules, sizeof(**made));
+  if (!*made) return -1;
+  for (size_t i = 0; i < r->nmodules; i++) {
+    if (!r->modules[i] || !r->modules[i]->gone) continue;
+    struct rec_vkCreateShaderModule *m = (struct rec_vkCreateShaderModule *)r->modules[i];
+    VkResult res = down.vkCreateShaderModule((VkDevice)(uintptr_t)r->owner, m->pCreateInfo, &heap_callbacks, &(*made)[i]);
+    if (res < 0) {
+      shim_log("restore: a destroyed shader module was not made again: %d", res);
+      (*made)[i] = VK_NULL_HANDLE;
+      modules_drop(r, *made);
+      *made = NULL;
+      return -1;
+    }
+    pipeline_stage(r, i)->module = (*made)[i];
+  }
+  return 0;
+}
+
+static void cache_check(struct shim_rec *r) {
+  VkPipelineCache *cache = r->cmd == SHIM_vkCreateComputePipelines    ? &((struct rec_vkCreateComputePipelines *)r)->pipelineCache
+                           : r->cmd == SHIM_vkCreateGraphicsPipelines ? &((struct rec_vkCreateGraphicsPipelines *)r)->pipelineCache
+                           : r->cmd == SHIM_vkCreateRayTracingPipelinesKHR
+                               ? &((struct rec_vkCreateRayTracingPipelinesKHR *)r)->pipelineCache
+                               : NULL;
+  if (cache && !made_before((uint64_t)(uintptr_t)*cache, r)) *cache = VK_NULL_HANDLE;
+}
+
 static int replay_create(struct shim_rec *r) {
   VkObjectType t = shim_cmd_objtype[r->cmd];
   if (t == VK_OBJECT_TYPE_QUEUE) {
@@ -3185,6 +3478,11 @@ static int replay_create(struct shim_rec *r) {
     VkSwapchainCreateInfoKHR *info = (VkSwapchainCreateInfoKHR *)sc->pCreateInfo;
     if (!made_before((uint64_t)(uintptr_t)info->oldSwapchain, r)) info->oldSwapchain = VK_NULL_HANDLE;
   }
+  VkShaderModule *modules = NULL;
+  if (t == VK_OBJECT_TYPE_PIPELINE) {
+    cache_check(r);
+    if (modules_make(r, &modules) != 0) return -1;
+  }
   // the loader's dispatch pointers, which a fresh object would not have
   size_t n = dispatchable(t) ? r->nmade : 0;
   uint64_t first_small[64], *first = n <= 64 ? first_small : malloc(n * sizeof(*first));
@@ -3200,6 +3498,7 @@ static int replay_create(struct shim_rec *r) {
   shim_replay(r);
   steer_plan = NULL;
   steer_count = 0;
+  modules_drop(r, modules);
   if (r->replay_result < 0) {
     shim_log("replay of %s failed: %d", shim_cmd_names[r->cmd], r->replay_result);
     if (r->cmd == SHIM_vkCreateSwapchainKHR) describe_surface((uint64_t)((struct rec_vkCreateSwapchainKHR *)r)->pCreateInfo->surface);
@@ -3231,9 +3530,29 @@ static int replay_create(struct shim_rec *r) {
   return bad ? -1 : 0;
 }
 
+static int restore_in_place(VkDevice dev, VkDeviceMemory mem, struct obj_state *st) {
+  void *p = NULL;
+  int ok = 0;
+  if (down.vkMapMemory(dev, mem, 0, VK_WHOLE_SIZE, 0, &p) != VK_SUCCESS || (uint64_t)(uintptr_t)p != st->address) {
+    shim_log("memory %p mapped at %p instead of %llx", (void *)mem, p, (unsigned long long)st->address);
+    ok = -1;
+  } else if (st->moved) {
+    memcpy(p, st->moved, st->alloc_size);
+  } else if (saved_has(st) && saved_read(st, 0, p, st->alloc_size) != 0) {
+    shim_log("memory %p: its saved contents could not be read", (void *)mem);
+    ok = -1;
+  }
+  if (p && !st->mapped) down.vkUnmapMemory(dev, mem);
+  if (st->moved) munmap(st->moved, place_size(st));
+  st->moved = NULL;
+  saved_drop(st);
+  return ok;
+}
+
 static int restore_memory(struct shim_rec *r) {
   uint64_t h = r->made[0].handle;
   struct obj_state *st = state_get(h, 1);
+  if (st->in_place) return restore_in_place((VkDevice)(uintptr_t)r->owner, (VkDeviceMemory)(uintptr_t)h, st);
   struct helper hp;
   if (helper_open(&hp, r->owner) != 0) return -1;
   VkDevice dev = (VkDevice)(uintptr_t)r->owner;
@@ -3410,6 +3729,12 @@ static int restore(int alone) {
       }
       // What comes after an object that could not be made again may depend on it: the rebuild stops there.
       int imported = is_type(r, VK_OBJECT_TYPE_DEVICE_MEMORY) ? reimport(r) : 0;
+      struct obj_state *placed = is_type(r, VK_OBJECT_TYPE_DEVICE_MEMORY) && r->made[0].live ? state_get(r->made[0].handle, 0) : NULL;
+      if (placed && placed->in_place && place_clear(placed, alone) != 0) {
+        shim_log("restore: the place of memory %llx was not cleared", (unsigned long long)r->made[0].handle);
+        failures++;
+        break;
+      }
       if (imported < 0 || replay_create(r) != 0) {
         failures++;
         break;
