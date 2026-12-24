@@ -700,6 +700,15 @@ int main(int argc, char **argv) {
     close(b);
     pthread_mutex_lock(&mu); release = 1; pthread_cond_broadcast(&cv); pthread_mutex_unlock(&mu);
     assert(wait_for(settled, 2000) && count(&opened_over_dead) == 0);
+
+    /* The compositor's watchdog uses the same session generation and kill transport as the LSFG watchdog. */
+    const unsigned generation = lsfg_npu_local_dsp_generation();
+    pthread_mutex_lock(&mu); kill_rc = 0; kills_asked = 0; pthread_mutex_unlock(&mu);
+    assert(lsfg_npu_local_kill_stuck_session(generation) == 1);
+    assert(lsfg_npu_local_dsp_generation() != generation);
+    assert(count(&kills_asked) == 1 && kill_domain == LSFG_NPU_RPC_CDSP);
+    assert(lsfg_npu_local_kill_stuck_session(generation) == 1); /* already killed: don't kill the new generation */
+    assert(count(&kills_asked) == 1);
     puts("PASS");
     return 0;
 }
