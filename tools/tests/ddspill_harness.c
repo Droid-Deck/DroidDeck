@@ -39,13 +39,14 @@ static uint64_t mapped_now, mapped_most;  // in one stop
 long __real_ptrace(int request, pid_t tid, void *addr, void *data);
 pid_t __real_waitpid(pid_t pid, int *status, int options);
 ssize_t __real_pread64(int fd, void *to, size_t n, off64_t at);
-static int signal_after_seize, seized_thread;
+static int signal_after_seize, seized_thread, to_process;
 
 long __wrap_ptrace(int request, pid_t tid, void *addr, void *data) {
   if (!played) {
     long ret = __real_ptrace(request, tid, addr, data);
     if (request == PTRACE_SEIZE && !ret && tid == seized_thread) {
-      syscall(SYS_tgkill, target, tid, signal_after_seize);
+      if (to_process) kill(target, signal_after_seize);
+      else syscall(SYS_tgkill, target, tid, signal_after_seize);
       usleep(20000);
     }
     return ret;
@@ -467,15 +468,17 @@ static int real_signals(void) {
     }
     _exit(0);
   }
-  int st, any = 0;
+  int st;
   while (!__real_waitpid(sender, &st, WNOHANG)) {
     CHECK(stop() == 0 && ntids == 2);
-    any |= sigs[0] | sigs[1];
     go();
     usleep(300);
   }
-  CHECK(any);
-  finish(1000);
+  // One that is sure to meet a stop.
+  seized_thread = target, signal_after_seize = SIGRTMIN, to_process = 1;
+  CHECK(stop() == 0 && sigs[0] == SIGRTMIN);
+  go();
+  finish(1001);
   return 0;
 }
 
