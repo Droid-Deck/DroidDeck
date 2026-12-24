@@ -51,6 +51,8 @@ int lsfg_npu_local_unlimited(void);
 unsigned lsfg_npu_local_dsp_generation(void);
 /* Nonblocking: true while a session-kill control call is in flight. */
 int lsfg_npu_local_dsp_kill_pending(void);
+/* False until LSFG handles invalidated by a prior kill have been closed. */
+int lsfg_npu_local_dsp_can_open(void);
 /* Keep process-wide DSP session kills out of QNN graph teardown. These are paired around wl_fsr4_qnn_free(). */
 void lsfg_npu_local_dsp_cleanup_begin(void);
 void lsfg_npu_local_dsp_cleanup_end(void);
