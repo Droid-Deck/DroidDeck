@@ -91,6 +91,18 @@ class SteamGpuCompositingTest {
         assertTrue(SessionPrefs.steamGpuCompositingChosen(context, SessionService.MODE_STEAM))
     }
 
+    @Test fun onlyASavedSoftwareChoiceIsChosenSoftware() {
+        assertFalse(SessionPrefs.steamSoftwareCompositingChosen(context))
+        SessionPrefs.setSteamGpuCompositing(context, false)
+        assertTrue(SessionPrefs.steamSoftwareCompositingChosen(context))
+        SessionPrefs.setSteamGpuCompositing(context, true)
+        assertFalse(SessionPrefs.steamSoftwareCompositingChosen(context))
+    }
+
+    @Test fun aGpuWithoutTheSwitchHasChosenNothing() {
+        assertFalse(SessionPrefs.softwareCompositingChosen(switchShown = false, gpuDrawing = false))
+    }
+
     @Test fun systemDriverPathIsOffOnDevicesWithoutThePowerVrDriver() {
         assertFalse(SessionPrefs.systemDriverSteamPath(context))
     }
