@@ -291,7 +291,7 @@ available=4000 apps=" 413150" swap=64
             return (root / 'log').read_text().splitlines()
 
     ASKED = 'ask:60 10 12 20 11 control 1'
-    MOVED = ['move:180 10 /var/tmp 512', 'move:180 12 /var/tmp 512', 'move:180 20 /var/tmp 512 3', 'move:180 11 /var/tmp 512 3']
+    MOVED = ['move:180 10 /var/tmp 512', 'move:180 12 /var/tmp 512', 'move:180 20 /var/tmp 512 3', 'move:180 11 /var/tmp 512 8']
 
     def test_unused_web_helper_memory_goes_to_storage_during_a_game(self):
         self.assertEqual([self.ASKED, 'then 2 0'] + self.MOVED + ['move:780 10 /var/tmp 512', 'move:780 12 /var/tmp 512'],
@@ -303,7 +303,7 @@ available=4000 apps=" 413150" swap=64
 
     def test_a_look_at_the_client_starts_the_wait_again(self):
         # The focus is read every 5 seconds: away from 105, back at 115.
-        self.assertEqual([self.ASKED, self.READ_BACK % 110, 'ask:174 10 12 20 11 control 1', 'move:294 10 /var/tmp 512', 'move:294 12 /var/tmp 512', 'move:294 20 /var/tmp 512 3', 'move:294 11 /var/tmp 512 3'],
+        self.assertEqual([self.ASKED, self.READ_BACK % 110, 'ask:174 10 12 20 11 control 1', 'move:294 10 /var/tmp 512', 'move:294 12 /var/tmp 512', 'move:294 20 /var/tmp 512 3', 'move:294 11 /var/tmp 512 8'],
                          self.store('run 0 100; focus=1; run 101 110; focus=0; run 111 300\n'))
 
     READ_BACK = 'ask:%d 10 11 12 control 0'
@@ -321,7 +321,7 @@ available=4000 apps=" 413150" swap=64
                          self.store('beside=1 swap=15; run 0 181; begun; focus=1; run 182 190; wait\n', tool=slow))
 
     def test_nothing_goes_to_storage_while_programs_wait_for_memory(self):
-        self.assertEqual(['ask:91 10 12 20 11 control 1', 'move:221 10 /var/tmp 512', 'move:221 12 /var/tmp 512', 'move:221 20 /var/tmp 512 3', 'move:221 11 /var/tmp 512 3'], self.store(
+        self.assertEqual(['ask:91 10 12 20 11 control 1', 'move:221 10 /var/tmp 512', 'move:221 12 /var/tmp 512', 'move:221 20 /var/tmp 512 3', 'move:221 11 /var/tmp 512 8'], self.store(
             'psi=500; run 0 90; psi=499; run 91 200; psi=500; run 201 220; psi=0; run 221 400\n'))
 
     def test_nothing_goes_to_storage_while_very_little_memory_is_left(self):
@@ -363,7 +363,7 @@ available=4000 apps=" 413150" swap=64
         self.assertEqual([self.ASKED] + self.MOVED, self.store('run 0 180; swap=15; run 181 200; focus=1; run 201 400\n'))
 
     def test_another_game_starts_the_wait_again(self):
-        self.assertEqual([self.ASKED, 'ask:165 10 12 20 11 control 1', 'move:285 10 /var/tmp 512', 'move:285 12 /var/tmp 512', 'move:285 20 /var/tmp 512 3', 'move:285 11 /var/tmp 512 3'],
+        self.assertEqual([self.ASKED, 'ask:165 10 12 20 11 control 1', 'move:285 10 /var/tmp 512', 'move:285 12 /var/tmp 512', 'move:285 20 /var/tmp 512 3', 'move:285 11 /var/tmp 512 8'],
                          self.store('run 0 100; apps=" 9"; run 101 300\n'))
 
     def test_nothing_goes_to_storage_without_a_game(self):

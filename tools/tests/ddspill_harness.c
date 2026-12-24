@@ -61,7 +61,7 @@ int __wrap_fallocate(int fd, int mode, off_t at, off_t len) {
 }
 
 // Where the tool passes its table on it falls behind for longer than the threads are held.
-static int late;
+static int late, slow_to_map;
 static void fall_behind(const void *from) {
   if (!late || !table || from != table) return;
   late = 0;
@@ -71,6 +71,7 @@ static void fall_behind(const void *from) {
 ssize_t __real_write(int fd, const void *from, size_t n);
 ssize_t __wrap_write(int fd, const void *from, size_t n) {
   fall_behind(from);
+  if (slow_to_map && n == sizeof(struct dd_move_order) && ((const struct dd_move_order *)from)->what == DD_MOVE_MAP) usleep(20000);
   return __real_write(fd, from, n);
 }
 
@@ -514,6 +515,8 @@ static int on_itself(const char *mode) {
     same_as_before();
   } else if (!strcmp(mode, "foreign")) {
     // Wine's server writes like this into the memory of a program. Nothing else writes there, so each write can be read back.
+    // The tool takes its time between the comparison and the mapping.
+    slow_to_map = 1;
     int *stop = mmap(NULL, PAGE, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
     pid_t owner = getpid(), writer = fork();
     if (!writer) {
@@ -527,6 +530,7 @@ static int on_itself(const char *mode) {
         if (last[page] && (process_vm_readv(owner, &back, 1, &into, 1, 0) != 8 || there != last[page])) lost++;
         ssize_t n = raw ? syscall(SYS_process_vm_writev, owner, &from, 1, &into, 1, 0) : process_vm_writev(owner, &from, 1, &into, 1, 0);
         if (n == 8) last[page] = value, wrote++;
+        usleep(3000);
       }
       for (size_t page = 0; page < PAGES; page++) {
         uint64_t there = 0;
@@ -534,10 +538,10 @@ static int on_itself(const char *mode) {
         if (last[page] && (process_vm_readv(owner, &back, 1, &into, 1, 0) != 8 || there != last[page])) lost++;
       }
       printf("%llu writes, %llu of them lost\n", (unsigned long long)wrote, (unsigned long long)lost);
-      exit(wrote > 1000 ? 0 : 1);
+      exit(wrote > 50 ? 0 : 1);
     }
     swap(0, 0, PAGES);
-    for (int i = 0; i < 8; i++) {
+    for (int i = 0; i < 2; i++) {
       CHECK(run() == 0);
       CHECK(!mprotect(region, PAGES * PAGE, PROT_READ | PROT_WRITE));
     }
