@@ -48,7 +48,7 @@ internal class AddonPack(
     fun installed(context: Context): Boolean = version(context).isNotEmpty() && File(dir(context), COMPLETE).isFile
 
     private fun version(context: Context): String =
-        if (reuseDeviceCopy || labBuild) deviceCopy(context) ?: sha256 else sha256
+        if (reuseDeviceCopy || (labBuild && name != "proot")) deviceCopy(context) ?: sha256 else sha256
 
     private fun deviceCopy(context: Context): String? = root(context).listFiles().orEmpty()
         .filter { dir ->
