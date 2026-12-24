@@ -157,6 +157,7 @@ void closefrom(int first) {
 
 static int kernel_answer(unsigned long request, struct ifreq *ifr) {
     const char *links = getenv("NETLINK_TEST_KERNEL_LINKS");
+    if (links && !strcmp(links, "refused")) links = NULL;
     char name[IFNAMSIZ];
     int index, length;
     while (links && sscanf(links, "%15[^=]=%d%n", name, &index, &length) == 2) {
@@ -172,6 +173,17 @@ static int kernel_answer(unsigned long request, struct ifreq *ifr) {
     }
     errno = links ? ENODEV : EACCES;
     return -1;
+}
+
+int ioctl(int fd, unsigned long request, ...) {
+    static int (*real)(int, unsigned long, ...);
+    if (!real) real = dlsym(RTLD_NEXT, "ioctl");
+    va_list ap;
+    va_start(ap, request);
+    void *argument = va_arg(ap, void *);
+    va_end(ap);
+    if (request == SIOCGIFINDEX || request == SIOCGIFNAME) return kernel_answer(request, argument);
+    return real(fd, request, argument);
 }
 
 long syscall(long number, ...) {
@@ -1362,6 +1374,14 @@ int main(int argc, char **argv) {
             }
             interface_test(argv[i + 1]);
         }
+    } else if (!strcmp(argv[1], "lost_index")) {
+        printf("%u ", if_nametoindex(argv[2]));
+        setenv("NETLINK_TEST_KERNEL_LINKS", "refused", 1);
+        usleep(1100000);
+        printf("%u ", if_nametoindex(argv[2]));
+        require(rename(argv[3], getenv("NETLINK_TEST_SNAPSHOT")) == 0, "next link");
+        usleep(1100000);
+        printf("%u", if_nametoindex(argv[4]));
     } else if (!strcmp(argv[1], "other_interface")) {
         char name[IF_NAMESIZE] = "-";
         unsigned index = if_nametoindex(argv[2]);
@@ -1614,10 +1634,8 @@ class NetlinkPreloadTest(unittest.TestCase):
         files = self.interface_files()
         mobile = self.directory / "mobile"
         mobile.write_text(SNAPSHOT.replace("wlan0", "rmnet_data1"))
-        offline = self.directory / "dropped"
-        offline.write_text(SNAPSHOT.replace("wlan0", "eth0"))
-        words = self.run_program("interface", "-", "wlan0", str(mobile), "rmnet_data1", str(offline), "eth0", **files,
-                                 kernel_links="dummy0=2,rmnet_data1=19,wlan0=44")
+        words = self.run_program("interface", "-", "wlan0", str(mobile), "rmnet_data1", str(self.offline_link()),
+                                 "eth0", **files, kernel_links="dummy0=2,rmnet_data1=19,wlan0=44")
         self.assertEqual(51, len(words))
         self.assert_one_index("wlan0", 44, words[:17])
         self.assert_one_index("rmnet_data1", 19, words[17:34])
@@ -1627,6 +1645,18 @@ class NetlinkPreloadTest(unittest.TestCase):
         links = "rmnet_data1=19,wlan0=44"
         self.assertEqual(["19", "rmnet_data1"], self.run_program("other_interface", "rmnet_data1", kernel_links=links))
         self.assertEqual(["0", "EACCES"], self.run_program("other_interface", "tun0", kernel_links=links))
+
+    def test_an_index_the_link_already_has_is_not_given_to_another_interface(self):
+        self.assertEqual(["0", "EACCES"], self.run_program("other_interface", "dummy0", kernel_links="dummy0=2"))
+
+    def test_the_kernels_index_stays_when_a_later_request_fails(self):
+        self.assertEqual(["44", "44", "2"], self.run_program("lost_index", "wlan0", str(self.offline_link()), "eth0",
+                                                             kernel_links="wlan0=44", **self.interface_files()))
+
+    def offline_link(self):
+        offline = self.directory / "dropped"
+        offline.write_text(SNAPSHOT.replace("wlan0", "eth0"))
+        return offline
 
     def test_loopback_and_own_addresses_are_local_routes(self):
         for destination, source in (("127.0.0.2", "127.0.0.1"), ("::1", "::1"),

@@ -52,6 +52,7 @@ struct link_addr {
 struct link {
     char name[IFNAMSIZ];
     unsigned index;
+    unsigned kernel_index;
     int mtu;
     unsigned char mac[6];
     struct link_addr addrs[MAX_ADDRS];
@@ -102,6 +103,9 @@ static int read_link(struct link *link) {
     FILE *f = real_fopen ? real_fopen(LINK_FILE, "re") : NULL;
     if (f == NULL) return 0;
 
+    char last_name[IFNAMSIZ];
+    unsigned last_index = link->kernel_index;
+    memcpy(last_name, link->name, sizeof(last_name));
     memset(link, 0, sizeof(*link));
     char line[160], text[64];
     unsigned m[6], prefix;
@@ -124,8 +128,9 @@ static int read_link(struct link *link) {
         }
     }
     fclose(f);
-    unsigned index = kernel_index(link->name);
-    if (index != 0) link->index = index;
+    link->kernel_index = kernel_index(link->name);
+    if (link->kernel_index == 0 && strcmp(link->name, last_name) == 0) link->kernel_index = last_index;
+    if (link->kernel_index != 0) link->index = link->kernel_index;
     return link->name[0] != '\0' && link->index > LO_INDEX && link->addr_count > 0;
 }
 
@@ -355,8 +360,10 @@ unsigned int if_nametoindex(const char *name) {
     int saved = errno;
     struct link link;
     if (strcmp(name, LO_NAME) == 0) return LO_INDEX;
-    if (load_link(&link) && strcmp(name, link.name) == 0) return link.index;
+    int linked = load_link(&link);
+    if (linked && strcmp(name, link.name) == 0) return link.index;
     index = kernel_index(name);
+    if (linked && index == link.index) index = 0;
     errno = saved;
     return index;
 }
