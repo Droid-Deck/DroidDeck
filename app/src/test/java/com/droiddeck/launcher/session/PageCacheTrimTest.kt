@@ -371,7 +371,7 @@ class PageCacheTrimTest {
     }
 
     @Test fun aTrimServedDuringAPacedWalkStillGetsEveryRootCheckedAfterIt() {
-      for (trims in listOf(false, true)) {
+      for ((trims, fails) in listOf(false to false, true to false, true to true)) {
         val lists = session()
         lists.publish(Scan(card, 0, paths("/game"))) { true }
         val refresh = java.util.concurrent.LinkedBlockingQueue<Unit>(1)
@@ -382,10 +382,16 @@ class PageCacheTrimTest {
               Thread.sleep(3)
               assertTrue(active.asBoolean)
               assertTrue("the rest takes the request", refresh.isEmpty())
+              check(!fails)
             }
             Scan(root, PageCacheTrim.RESCAN_MS, paths("/game"), paced = paced)
           }
-          assertTrue(lister.list(card))
+          try {
+            assertTrue(lister.list(card))
+            assertFalse(fails)
+          } catch (_: IllegalStateException) {
+            assertTrue(fails)
+          }
         }
         assertEquals(trims, refresh.poll() != null)
       }

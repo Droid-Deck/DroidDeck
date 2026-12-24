@@ -210,11 +210,14 @@ internal object PageCacheTrim {
             list(localRoot)
           }
         }
-        val found = walk(root, paced ?: collecting, if (card) watch.reset() else null, paced != null)
+        val found = try {
+          walk(root, paced ?: collecting, if (card) watch.reset() else null, paced != null)
+        } finally {
+          // The guest list can be old again by now, or the library's folder another one.
+          if (asked) refresh.offer(Unit)
+        }
         // Publishing asks with the lists locked, so it must not be given the check that rests.
         if (!lists.publish(found, collecting)) return false
-        // The guest list can be old again by now, or the library's folder another one.
-        if (asked) refresh.offer(Unit)
         if (card) watch.finish(found)
         if (card && found.coverage == Coverage.COMPLETE) {
           Handler(Looper.getMainLooper()).postDelayed({
