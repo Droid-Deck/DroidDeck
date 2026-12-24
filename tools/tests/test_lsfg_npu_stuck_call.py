@@ -47,6 +47,7 @@ static int opens, closes, kills_asked, kill_domain = -1, kill_rc, opened_over_de
 static int allocs, frees, runs, dead_calls;
 static int hang_next, hanging, release;   /* the next frame call hangs until a kill (or release) */
 static int pause_open, open_paused, open_go;   /* the next open waits, before it looks at the session, until open_go */
+static int pause_close, close_paused, close_go; /* the next handle close waits until close_go */
 static int open_calls;                         /* opens begun (counted as they enter, before any pause) */
 static int pipeline_rc;
 static int fail_alloc;                         /* the next shared block is refused */
@@ -147,6 +148,11 @@ static int handle_invoke(uint64_t h, uint32_t scalars, lsfg_npu_rpc_arg *args) {
 static int handle_close(uint64_t h) {
     pthread_mutex_lock(&mu);
     assert(h > 0 && h < (uint64_t)next_h && h_open[h]);
+    if (pause_close) {
+        pause_close = 0; close_paused = 1; pthread_cond_broadcast(&cv);
+        while (!close_go) pthread_cond_wait(&cv, &mu);
+        close_paused = 0; close_go = 0;
+    }
     h_open[h] = 0; closes++;
     pthread_mutex_unlock(&mu);
     return 0;
@@ -251,6 +257,8 @@ static int wait_for(int (*f)(void), int timeout_ms) { const long long end = ms()
 static int is_hanging(void) { return count(&hanging); }
 static int killed_once(void) { return count(&kills_asked) == 1; }
 static int is_open_paused(void) { return count(&open_paused); }
+static int is_close_paused(void) { return count(&close_paused); }
+static void close_proceed(void) { pthread_mutex_lock(&mu); close_go = 1; pthread_cond_broadcast(&cv); pthread_mutex_unlock(&mu); }
 static int no_dead_open(void) { pthread_mutex_lock(&mu); const int r = !dead_open_locked(); pthread_mutex_unlock(&mu); return r; }
 static void open_proceed(void) { pthread_mutex_lock(&mu); open_go = 1; pthread_cond_broadcast(&cv); pthread_mutex_unlock(&mu); }
 static int is_alloc_paused(void) { return count(&alloc_paused); }
@@ -560,11 +568,22 @@ int main(int argc, char **argv) {
     close(a);
     assert(wait_for(settled, 2000) && count(&kills_asked) == 0);
     assert(wait_for(none_unlimited, 2000));
-    /* one with a limit on its VTCM leaves room for others */
-    config.vtcm_bytes = LSFG_NPU_ENGINE_VTCM_NEED;
-    a = connect_hello();
-    assert(a >= 0 && lsfg_npu_local_unlimited() == 0);
+    /* A limited successor waits until an unlimited predecessor has actually closed its DSP handle. */
+    pthread_mutex_lock(&mu); pause_close = 1; pthread_mutex_unlock(&mu);
     close(a);
+    assert(wait_for(is_close_paused, 2000));
+    config.vtcm_bytes = LSFG_NPU_ENGINE_VTCM_NEED;
+    int b = connect_slot();
+    assert(b >= 0 && lsfg_npu_local_unlimited() == 1);
+    const int calls_before_successor = count(&open_calls);
+    put(b, LSFG_NPU_HELLO, 0, 0);
+    lsfg_npu_msg successor_reply;
+    assert(!answer(b, &successor_reply, 150));
+    assert(count(&open_calls) == calls_before_successor);
+    close_proceed();
+    assert(answer(b, &successor_reply, 3000) && successor_reply.type == LSFG_NPU_READY);
+    assert(lsfg_npu_local_unlimited() == 0);
+    close(b);
     assert(wait_for(settled, 2000));
     config.vtcm_bytes = 0;
     /* a HELLO that fails before the engine's open leaves no open under way behind it */
