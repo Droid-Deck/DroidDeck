@@ -42,6 +42,7 @@ if (flag) store.droiddeckDownloadsPaused = "1";
 if (scenario === "owned-read-failure") {
   const first = eval(require("fs").readFileSync(prior, "utf8"));
   press(); report(); await update();
+  now += 40000;
   failRead = true; failRemove = true;
   const state = eval(require("fs").readFileSync(script, "utf8"));
   console.log(JSON.stringify({ first, state, calls, ours: window.__droiddeckDlPause?.ours ?? false,
