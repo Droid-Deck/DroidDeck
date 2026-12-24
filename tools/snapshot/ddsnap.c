@@ -3496,6 +3496,19 @@ static int ip_rebind(const struct snap_obj *o) {
   return -1;
 }
 
+// Shared memory whose file was removed while in use (Chromium's) comes back as such a file, not as a memfd:
+// Android's policy does not let an app open a memfd again, so no read-only descriptor of one can be made, and
+// Chromium's new processes exit when a descriptor promised read-only is writable.
+static int removed_shm_file(const char *path, int id) {
+  const char *name = strrchr(path, '/');
+  char fresh[PATH_LEN + 48];
+  if (path[0] != '/' || !strstr(path, "/shm/")) return -1;
+  snprintf(fresh, sizeof(fresh), "%.*s/.ddsnap-%d-%d", (int)(name - path), path, (int)getpid(), id);
+  int fd = (int)syscall(SYS_openat, AT_FDCWD, fresh, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+  if (fd >= 0) syscall(SYS_unlinkat, AT_FDCWD, fresh, 0);
+  return fd;
+}
+
 // Both ends of a TCP connection inside the set, as a new loopback connection: sv[0] for o, sv[1] for its peer.
 static int tcp_pair(const struct snap_obj *o, int sv[2]) {
   struct sockaddr_storage a;
@@ -3636,7 +3649,10 @@ static void create_objects(void) {
         char *path = o->path, clean[PATH_LEN];
         snprintf(clean, sizeof(clean), "%s", path);
         char *del = strstr(clean, " (deleted)");
-        if (del) *del = 0;
+        if (del) {
+          *del = 0;
+          fd = removed_shm_file(clean, i);
+        }
         if (!o->deleted && clean[0] == '/') fd = (int)syscall(SYS_openat, AT_FDCWD, clean, O_RDWR | O_CREAT | O_TRUNC, 0600);
         // A neutral name: the native hook closes memfds it takes for its own handoff table at every exec.
         if (fd < 0) fd = (int)syscall(SYS_memfd_create, "ddsnap", MFD_ALLOW_SEALING);
