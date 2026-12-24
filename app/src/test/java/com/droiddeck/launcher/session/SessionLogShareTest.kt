@@ -97,6 +97,39 @@ class SessionLogShareTest {
         }
     }
 
+    @Test fun capturedIdentitySurvivesShareRepairMutatingTheSameCsv() {
+        val context = RuntimeEnvironment.getApplication()
+        val session = File(SessionFiles.logDirectory(context), "2026-12-23-05-share-repair").apply { mkdirs() }
+        val csv = File(session, SessionPerformanceLog.FILE).apply {
+            writeText("elapsed_ms,interval_seconds,fps_current\n1000,1,60\n")
+        }
+        try {
+            val token = SessionPerformanceLog.clearToken(context)
+            val captured = token.retainedBenchmarkFiles.single { it.file == csv }
+            csv.appendText("2000,1,60\n")
+            assertTrue(SessionPerformanceLog.isSameCapturedFile(captured))
+        } finally {
+            session.deleteRecursively()
+        }
+    }
+
+    @Test fun unprovenancedCsvIsNotExportedAsRecorderOutput() {
+        val context = RuntimeEnvironment.getApplication()
+        val originalConsent = SessionPrefs.performanceBenchmarkLogs(context)
+        SessionPrefs.setPerformanceBenchmarkLogs(context, true)
+        val session = File(SessionFiles.logDirectory(context), "2026-12-23-06-untrusted-benchmark").apply { mkdirs() }
+        val csv = File(session, SessionPerformanceLog.FILE).apply {
+            writeText("elapsed_ms,interval_seconds,fps_current\n1000,1,60\n")
+        }
+        try {
+            assertNull(SessionLogShare.performanceCsv(context))
+            assertTrue(csv.isFile)
+        } finally {
+            session.deleteRecursively()
+            SessionPrefs.setPerformanceBenchmarkLogs(context, originalConsent)
+        }
+    }
+
     @Test fun capturedRetainedBenchmarkCanBeMarkedIneligibleWhenFolderDeletionIsDeferred() {
         val session = tmp.newFolder("2026-12-23-04-deferred-clear")
         val csv = File(session, SessionPerformanceLog.FILE).apply {
@@ -181,8 +214,8 @@ class SessionLogShareTest {
         csv.writeText("elapsed_ms,interval_seconds,fps_current\n1000,1\n")
         try {
             val shared = SessionLogShare.performanceCsv(context)
-            assertFalse(csv.exists())
-            assertTrue(shared == null || shared != csv)
+            assertNull(shared)
+            assertTrue(csv.exists())
         } finally {
             session.deleteRecursively()
             SessionPrefs.setPerformanceBenchmarkLogs(context, originalConsent)
