@@ -3511,6 +3511,18 @@ static int removed_shm_file(const char *path, int id) {
   return fd;
 }
 
+static int write_at(int fd, const char *buf, size_t len, uint64_t off) {
+  while (len > 0) {
+    long n = syscall(SYS_pwrite64, fd, buf, len, (long)off);
+    if (n == -EINTR) continue;
+    if (n <= 0) return -1;
+    buf += n;
+    len -= (size_t)n;
+    off += (uint64_t)n;
+  }
+  return 0;
+}
+
 static int fill_memfile(int fd, int data, const struct snap_obj *o) {
   if (syscall(SYS_ftruncate, fd, (long)o->size) != 0) return -1;
   int failed = 0;
@@ -3524,7 +3536,7 @@ static int fill_memfile(int fd, int data, const struct snap_obj *o) {
       for (uint64_t done = 0; !failed && done < head[1]; done += CHUNK) {
         size_t step = head[1] - done > CHUNK ? CHUNK : head[1] - done;
         read_all(data, buf, step, (off_t)(o->data_off + at + done));
-        failed = syscall(SYS_pwrite64, fd, buf, step, head[0] + done) != (long)step;
+        failed = write_at(fd, buf, step, head[0] + done) != 0;
       }
       at += head[1];
     }
@@ -3532,7 +3544,7 @@ static int fill_memfile(int fd, int data, const struct snap_obj *o) {
     for (uint64_t at = 0; !failed && at < o->data_len; at += CHUNK) {
       size_t step = o->data_len - at > CHUNK ? CHUNK : o->data_len - at;
       read_all(data, buf, step, (off_t)(o->data_off + at));
-      failed = syscall(SYS_pwrite64, fd, buf, step, at) != (long)step;
+      failed = write_at(fd, buf, step, at) != 0;
     }
   }
   free(buf);
@@ -3684,8 +3696,11 @@ static void create_objects(void) {
           *del = 0;
           fd = removed_shm_file(clean, i);
           if (fd >= 0 && fill_memfile(fd, data, o) == 0) break;
-          // the storage is full: a memfd needs none
-          if (fd >= 0) syscall(SYS_close, fd);
+          if (fd >= 0) {
+            // the storage is full, say: a memfd needs none
+            say("shared memory %d (%s): its file could not be written, a memfd takes its place", i, clean);
+            syscall(SYS_close, fd);
+          }
           fd = -1;
         }
         if (!o->deleted && clean[0] == '/') fd = (int)syscall(SYS_openat, AT_FDCWD, clean, O_RDWR | O_CREAT | O_TRUNC, 0600);

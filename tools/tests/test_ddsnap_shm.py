@@ -17,13 +17,14 @@ PROGRAM = r"""
 #undef NDEBUG
 #include <assert.h>
 
-// ddsnap's raw system calls, with no room left for a file below full/
+// ddsnap's raw system calls: a write takes 3 bytes at most, and a file below full/ has room for no more
 long kernel_rsys(long n, long a, long b, long c, long d, long e, long f) __asm__("rsys");
 long limited_rsys(long n, long a, long b, long c, long d, long e, long f) {
   char path[64], target[PATH_LEN] = "";
   if (n == SYS_pwrite64) {
     snprintf(path, sizeof(path), "/proc/self/fd/%d", (int)a);
-    if (readlink(path, target, sizeof(target) - 1) > 0 && strstr(target, "/full/")) return -ENOSPC;
+    if (readlink(path, target, sizeof(target) - 1) > 0 && strstr(target, "/full/") && d > 0) return -ENOSPC;
+    if (c > 3) c = 3;
   }
   return kernel_rsys(n, a, b, c, d, e, f);
 }
