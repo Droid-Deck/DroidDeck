@@ -1,6 +1,7 @@
 // The driver sees the caller's storage on record and the shim's saved values on replay.
 #include "vkshim.c"
 #include <assert.h>
+#include <sys/wait.h>
 
 static unsigned draws, barriers, updates;
 static int fail_chunk;
@@ -1435,7 +1436,182 @@ static void shared_memory(void) {
   broker_up = 0;
 }
 
+#define BUFFERS 5
+
+static struct {
+  uint64_t address;
+  uint64_t size;
+} buffers[BUFFERS];
+static int rebuilding, buffers_made, plain_buffers, replay_supported, refuse_replay_device, devices_made;
+static uintptr_t device_words[4];
+
+static void address_features(VkPhysicalDevice pd, VkPhysicalDeviceFeatures2 *out) {
+  VkPhysicalDeviceBufferDeviceAddressFeatures *f = out->pNext;
+  assert(f->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES);
+  f->bufferDeviceAddress = VK_TRUE;
+  f->bufferDeviceAddressCaptureReplay = replay_supported;
+}
+
+static void memory_types(VkPhysicalDevice pd, VkPhysicalDeviceMemoryProperties *out) {
+  *out = (VkPhysicalDeviceMemoryProperties){.memoryTypeCount = 3, .memoryHeapCount = 1};
+  out->memoryTypes[0].propertyFlags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
+  out->memoryTypes[1].propertyFlags = VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT;
+  out->memoryTypes[2].propertyFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+}
+
+static int device_replays(const void *chain) {
+  const VkPhysicalDeviceVulkan12Features *all = chain_find(chain, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES);
+  return all && all->bufferDeviceAddressCaptureReplay;
+}
+
+static VkResult create_device(VkPhysicalDevice pd, const VkDeviceCreateInfo *info, const VkAllocationCallbacks *a, VkDevice *out) {
+  if (refuse_replay_device && device_replays(info->pNext)) return VK_ERROR_FEATURE_NOT_PRESENT;
+  *out = (VkDevice)&device_words[devices_made];
+  return VK_SUCCESS;
+}
+
+static void destroy_device(VkDevice dev, const VkAllocationCallbacks *a) {}
+static void destroy_instance(VkInstance instance, const VkAllocationCallbacks *a) {}
+
+static VkResult allocate_buffer(VkDevice dev, const VkMemoryAllocateInfo *info, const VkAllocationCallbacks *a, VkDeviceMemory *out) {
+  const VkMemoryAllocateFlagsInfo *flags = chain_find(info->pNext, VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO);
+  const VkMemoryOpaqueCaptureAddressAllocateInfo *at =
+      chain_find(info->pNext, VK_STRUCTURE_TYPE_MEMORY_OPAQUE_CAPTURE_ADDRESS_ALLOCATE_INFO);
+  if (!flags || !(flags->flags & VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_CAPTURE_REPLAY_BIT)) plain_buffers++;
+  void *want = at ? (void *)(uintptr_t)at->opaqueCaptureAddress : NULL;
+  assert(!want == !rebuilding);
+  void *got = mmap(want, info->allocationSize, PROT_READ | PROT_WRITE,
+                   MAP_SHARED | MAP_ANONYMOUS | (want ? MAP_FIXED_NOREPLACE : 0), -1, 0);
+  if (got == MAP_FAILED) return VK_ERROR_INVALID_OPAQUE_CAPTURE_ADDRESS;
+  buffers[buffers_made].address = (uintptr_t)got;
+  buffers[buffers_made].size = info->allocationSize;
+  *out = (VkDeviceMemory)(uintptr_t)(0x500 + buffers_made++);
+  return VK_SUCCESS;
+}
+
+static void *buffer_at(VkDeviceMemory mem) { return (void *)(uintptr_t)buffers[(uintptr_t)mem - 0x500].address; }
+
+static void free_buffer(VkDevice dev, VkDeviceMemory mem, const VkAllocationCallbacks *a) {
+  assert(!munmap(buffer_at(mem), buffers[(uintptr_t)mem - 0x500].size));
+}
+
+static VkResult map_buffer(VkDevice dev, VkDeviceMemory mem, VkDeviceSize offset, VkDeviceSize size, VkMemoryMapFlags flags, void **out) {
+  *out = (char *)buffer_at(mem) + offset;
+  return VK_SUCCESS;
+}
+
+static void unmap_buffer(VkDevice dev, VkDeviceMemory mem) {}
+
+static uint64_t buffer_address(VkDevice dev, const VkDeviceMemoryOpaqueCaptureAddressInfo *info) {
+  return (uintptr_t)buffer_at(info->memory);
+}
+
+static VkDevice make_device(int wants_addresses, int places) {
+  VkPhysicalDeviceVulkan12Features features = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
+                                               .bufferDeviceAddress = wants_addresses};
+  const char *ext = "VK_EXT_map_memory_placed";
+  VkDeviceCreateInfo info = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = &features,
+                             .enabledExtensionCount = places ? 1 : 0, .ppEnabledExtensionNames = &ext};
+  VkDevice dev;
+  assert(CALL(vkCreateDevice)((VkPhysicalDevice)&device_words[3], &info, NULL, &dev) == VK_SUCCESS);
+  assert(!features.bufferDeviceAddressCaptureReplay);
+  return dev;
+}
+
+static VkDeviceMemory make_buffer(VkDevice dev, uint32_t type, uint64_t size, const void *chain) {
+  VkMemoryAllocateInfo info = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .pNext = chain, .allocationSize = size,
+                               .memoryTypeIndex = type};
+  VkDeviceMemory mem;
+  assert(CALL(vkAllocateMemory)(dev, &info, NULL, &mem) == VK_SUCCESS);
+  return mem;
+}
+
+static void address_driver(void) {
+  down.vkGetPhysicalDeviceFeatures2 = address_features;
+  down.vkGetPhysicalDeviceMemoryProperties = memory_types;
+  down.vkCreateDevice = create_device;
+  down.vkDestroyDevice = destroy_device;
+  down.vkDestroyInstance = destroy_instance;
+  down.vkAllocateMemory = allocate_buffer;
+  down.vkFreeMemory = free_buffer;
+  down.vkMapMemory = map_buffer;
+  down.vkUnmapMemory = unmap_buffer;
+  down.vkGetDeviceMemoryOpaqueCaptureAddress = buffer_address;
+}
+
+static void addresses_survive(void) {
+  replay_supported = 1;
+  address_driver();
+  VkDevice dev = make_device(1, 0);
+  VkMemoryAllocateFlagsInfo flags = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO, .flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT};
+  VkDeviceMemory whole = make_buffer(dev, 0, 8192, &flags), part = make_buffer(dev, 0, 3 * 65536, NULL),
+                 unmapped = make_buffer(dev, 2, 65536 + 100, NULL);
+  assert(!plain_buffers && flags.flags == VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT);
+  void *at[3] = {buffer_at(whole), buffer_at(part), buffer_at(unmapped)};
+  void *seen;
+  assert(!CALL(vkMapMemory)(dev, whole, 0, VK_WHOLE_SIZE, 0, &seen) && seen == at[0]);
+  assert(!CALL(vkMapMemory)(dev, part, 65536, 65536, 0, &seen) && seen == (char *)at[1] + 65536);
+  memset(at[0], 1, 8192);
+  memset(at[1], 2, 3 * 65536);
+  memset(at[2], 3, 65536 + 100);
+  for (int round = 0; round < 2; round++) {
+    assert(!checkpoint());
+    assert(((char *)at[0])[8191] == 1 && ((char *)at[1])[0] == 2);
+    ((char *)at[0])[100 + round] = 9;
+    for (int i = 0; i < 8; i++) {
+      char *other = mmap(at[i % 3], 4096, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+      for (int k = 0; k < 3; k++) assert(other + 4096 <= (char *)at[k] || other >= (char *)at[k] + buffers[k].size);
+    }
+    buffers_made = 0;
+    rebuilding = 1;
+    assert(!restore(1));
+    rebuilding = 0;
+    gate_open();
+    assert(buffer_at(whole) == at[0] && buffer_at(part) == at[1] && buffer_at(unmapped) == at[2]);
+    assert(((char *)at[0])[100 + round] == 9 && ((char *)at[0])[8191] == 1);
+    assert(((char *)at[1])[0] == 2 && ((char *)at[1])[3 * 65536 - 1] == 2);
+    assert(((char *)at[2])[0] == 3 && ((char *)at[2])[65536 + 99] == 3);
+  }
+
+  VkExportMemoryAllocateInfo shared = {.sType = VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO,
+                                       .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT};
+  make_buffer(dev, 0, 4096, &shared);
+  assert(plain_buffers == 1);
+  make_buffer(dev, 1, 4096, NULL);
+  assert(plain_buffers == 2);
+}
+
+static void addresses_left_alone(int wants, int supported, int refused, int places) {
+  replay_supported = supported;
+  refuse_replay_device = refused;
+  address_driver();
+  VkDevice dev = make_device(wants, places);
+  make_buffer(dev, 0, 4096, NULL);
+  assert(plain_buffers == 1);
+}
+
+static void apart(void (*run)(void)) {
+  pid_t child = fork();
+  assert(child >= 0);
+  if (!child) {
+    run();
+    _exit(0);
+  }
+  int status;
+  assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && !WEXITSTATUS(status));
+}
+
+static void without_the_feature(void) { addresses_left_alone(0, 1, 0, 0); }
+static void without_support(void) { addresses_left_alone(1, 0, 0, 0); }
+static void with_a_refused_device(void) { addresses_left_alone(1, 1, 1, 0); }
+static void with_placed_mappings(void) { addresses_left_alone(1, 1, 0, 1); }
+
 int main(void) {
+  apart(addresses_survive);
+  apart(without_the_feature);
+  apart(without_support);
+  apart(with_a_refused_device);
+  apart(with_placed_mappings);
   queue_replay(0);
   queue_replay(1);
   shared_memory();
