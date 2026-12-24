@@ -182,11 +182,11 @@ internal object PageCacheTrim {
         val stopped = clock()
         val worked = stopped - resumed
         if (worked >= WORK_NS && active.asBoolean) {
-          val due = minOf(worked * REST_PER_WORK, MAX_REST_NS) - spare
+          val due = minOf(minOf(worked * REST_PER_WORK, MAX_REST_NS) - spare, MAX_REST_NS)
           if (due > 0) rest(due)
           resumed = clock()
-          // Android can wake a background thread 40 ms late.
-          spare = (resumed - stopped - due).coerceIn(0L, MAX_REST_NS)
+          // Android can wake a background thread 40 ms late, and a trim cuts a rest short.
+          spare = (resumed - stopped - due).coerceIn(-MAX_REST_NS, MAX_REST_NS)
         }
         return active.asBoolean
       }

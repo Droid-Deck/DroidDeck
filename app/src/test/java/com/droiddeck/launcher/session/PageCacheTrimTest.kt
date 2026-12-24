@@ -269,6 +269,27 @@ class PageCacheTrimTest {
       assertTrue("worked $longest ns without a rest", longest <= 10_000_000)
     }
 
+    @Test fun aRestCutShortIsMadeUpByTheNext() {
+      val bench = Bench()
+      val rests = ArrayList<Long>()
+      val pace = PageCacheTrim.Paced({ true }, { bench.now }) {
+        rests += it
+        if (rests.size > 1) bench.now += it
+      }
+      repeat(3) {
+        bench.now += PageCacheTrim.WORK_NS
+        assertTrue(pace.asBoolean)
+      }
+      assertEquals(listOf(9, 18, 9).map { it * PageCacheTrim.WORK_NS }, rests)
+      bench.now += 60_000_000_000
+      rests.clear()
+      repeat(2) {
+        pace.asBoolean
+        bench.now += PageCacheTrim.MAX_REST_NS
+      }
+      assertTrue(rests.all { it <= PageCacheTrim.MAX_REST_NS })
+    }
+
     @Test fun aSlowEntryRestsForALimitedTime() {
       val bench = Bench()
       val pace = PageCacheTrim.Paced({ true }, { bench.now }) { bench.rested += it }
