@@ -61,6 +61,9 @@ class DdspillTest(unittest.TestCase):
     def test_a_second_run_keeps_what_the_first_moved(self):
         self.check("again")
 
+    def test_a_new_table_is_in_use_before_the_old_one_and_its_list_go(self):
+        self.check("publish")
+
     def test_moved_memory_that_cannot_be_read_during_a_second_run_stays_in_the_table(self):
         self.check("closed")
 

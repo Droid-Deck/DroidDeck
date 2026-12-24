@@ -16,9 +16,9 @@
 //     with the threads running again: one stopped inside the old madvise() could still discard memory unseen. It answers
 //     that too while busy is not 0 or a thread's pc is in entry[i] < pc < entry[i] + entry_len[i].
 //     Held longer than DD_MOVE_HOLD_MS without another order, the threads go on and the mover ends.
-//  3. DD_MOVE_ROOM maps value bytes. The tool writes a table there, for every page such a file is mapped at now, by
+//  3. DD_MOVE_ROOM maps value bytes, which are unmapped again if they do not become the table. The tool writes a table there, for every page such a file is mapped at now, by
 //     /proc/pid/maps, and every page about to be mapped.
-//  4. Held: DD_MOVE_TABLE makes the table at value the one in use. DD_MOVE_MAP sets the bits of count runs, which follow
+//  4. Held: DD_MOVE_TABLE makes the table at value the one in use and unmaps the old one. DD_MOVE_MAP sets the bits of count runs, which follow
 //     the order, and maps the file there. DD_MOVE_GO lets the threads go on.
 // The tool never moves the table, nor what is in own[]: the mover writes there while the threads are held.
 #define DD_SPILL_MAGIC 0x324c4c4950534444ULL  // "DDSPILL2"

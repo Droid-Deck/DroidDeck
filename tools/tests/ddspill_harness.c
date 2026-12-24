@@ -116,6 +116,24 @@ static void swap(int slot, size_t from, size_t to) {
   swapped[slot][0] = (uint64_t)region + from * PAGE, swapped[slot][1] = (uint64_t)region + to * PAGE;
 }
 
+static int unmapped(uint64_t at) { return msync((void *)at, PAGE, MS_ASYNC) == -1 && errno == ENOMEM; }
+
+#define TABLES 20000
+static struct { uint32_t step, wrong, stop; uint64_t old, unused, first; } *seen;
+
+// A process that shares the memory and is not held, as the program is not once a mover died. While the table is the old
+// one, the list of memory that mremap() took elsewhere has to be there.
+static int look_on(void *arg) {
+  while (!__atomic_load_n(&seen->stop, __ATOMIC_ACQUIRE)) {
+    uint32_t step = __atomic_load_n(&seen->step, __ATOMIC_SEQ_CST);
+    if (step % 2) continue;
+    uint32_t moves = __atomic_load_n(&net->moves, __ATOMIC_SEQ_CST);
+    uint64_t table = __atomic_load_n(&net->table, __ATOMIC_SEQ_CST), old = __atomic_load_n(&seen->old, __ATOMIC_SEQ_CST);
+    if (!moves && table == old && __atomic_load_n(&seen->step, __ATOMIC_SEQ_CST) == step) seen->wrong++;
+  }
+  return 0;
+}
+
 static int stop_all;
 
 static void *idle(void *arg) {
@@ -304,8 +322,12 @@ static int on_itself(const char *mode) {
     while (wait4(child, &st, 0, NULL) != child) {}
     CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 5 && moved_pages(0, PAGES) == 16);
   } else if (!strcmp(mode, "move")) {
+    char left[4096];
+    snprintf(left, sizeof left, "%s/" DD_SPILL_NAME "1", directory);
+    CHECK(!close(open(left, O_CREAT | O_WRONLY, 0600)));
     CHECK(run() == 0);
     all_moved();
+    CHECK(access(left, F_OK) == -1);
     CHECK(net->status == DD_SPILL_ARMED && !madvise(region + 6 * PAGE, 3 * PAGE, MADV_DONTNEED));
     CHECK(holds(5, value(5)) && holds(6, 0) && holds(8, 0) && holds(9, value(9)));
   } else if (!strcmp(mode, "again")) {
@@ -313,7 +335,7 @@ static int on_itself(const char *mode) {
     uint64_t first = net->table;
     swap(0, 20, 40);
     swap(2, 2000, 2100);
-    CHECK(run() == 0 && net->table != first);
+    CHECK(run() == 0 && net->table != first && unmapped(first));
     CHECK(moved_pages(4, 40) == 36 && moved_pages(200, 1400) == 1200 && moved_pages(2000, 2100) == 100);
     CHECK(!madvise(region, PAGES * PAGE, MADV_DONTNEED) && moved_pages(0, PAGES) == 0);
     for (size_t i = 0; i < PAGES; i++) CHECK(holds(i, 0));
@@ -430,6 +452,41 @@ static int on_itself(const char *mode) {
     CHECK(end(child) == 0);
     stop_all = 1;
     usleep(100000);
+  } else if (!strcmp(mode, "publish")) {
+    static char pid[16], stack[65536] __attribute__((aligned(16)));
+    snprintf(pid, sizeof pid, "%d", getpid());
+    seen = mmap(NULL, PAGE, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    seen->step = 1;
+    pid_t watcher = clone(look_on, stack + sizeof stack, CLONE_VM | SIGCHLD, NULL);
+    CHECK(watcher > 0);
+    pid_t child = fork();
+    if (!child) {
+      signal(SIGPIPE, SIG_IGN);
+      CHECK(!open_target(pid) && !find_state() && !connect_mover(open(directory, O_RDONLY | O_DIRECTORY)));
+      int64_t result;
+      while ((result = order(DD_MOVE_HOLD, 1000, NULL, 0).result) == DD_MOVE_LATER) usleep(1000);
+      CHECK(!result);
+      const uint32_t one = 1;
+      for (int i = 0; i < TABLES; i++) {
+        int64_t room = order(DD_MOVE_ROOM, PAGE, NULL, 0).result;
+        CHECK(room > 0 && !peek(state_at + offsetof(struct dd_spill_state, table), &seen->old, 8));
+        if (i == 1) seen->first = seen->old;
+        CHECK(!poke(state_at + offsetof(struct dd_spill_state, moves), &one, sizeof one));
+        __atomic_fetch_add(&seen->step, 1, __ATOMIC_SEQ_CST);
+        CHECK(!order(DD_MOVE_TABLE, (uint64_t)room, NULL, 0).result);
+        __atomic_fetch_add(&seen->step, 1, __ATOMIC_SEQ_CST);
+      }
+      seen->unused = (uint64_t)order(DD_MOVE_ROOM, PAGE, NULL, 0).result;
+      order(DD_MOVE_GO, 0, NULL, 0);
+      end_mover();
+      exit(0);
+    }
+    CHECK(end(child) == 0);
+    seen->stop = 1;
+    CHECK(waitpid(watcher, NULL, 0) == watcher);
+    printf("%u times without a table or a list\n", seen->wrong);
+    CHECK(!seen->wrong && !net->moves && !unmapped(net->table));
+    CHECK(seen->first && unmapped(seen->first) && unmapped(seen->old) && seen->unused && unmapped(seen->unused));
   } else if (!strcmp(mode, "writers")) {
     counters = (uint64_t *)region;
     memset(region, 0, PAGES * PAGE);

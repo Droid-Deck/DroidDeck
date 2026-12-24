@@ -61,7 +61,7 @@ static size_t nruns, room;
 static struct vma *vmas;
 static size_t nvmas, vroom, mappings;
 static char copy[PIECE], buf[1 << 18];
-static uint64_t state_at, table_at, table_len, old_table, old_table_len;
+static uint64_t state_at, table_at, table_len, old_table;
 static struct dd_spill_table *table;
 
 static double ms(void) {
@@ -355,10 +355,20 @@ static int asked_to_end(void) {
   return !access("/tmp/.dd-zram.hold", F_OK) || !access(STORE_END, F_OK) || (!sigpending(&s) && sigismember(&s, SIGTERM));
 }
 
+// A tool that was killed before it took the name off its file leaves an empty one.
+static void remove_leftovers(const char *directory) {
+  DIR *d = opendir(directory);
+  if (!d) return;
+  for (struct dirent *e; (e = readdir(d));)
+    if (!strncmp(e->d_name, DD_SPILL_NAME, sizeof DD_SPILL_NAME - 1)) unlinkat(dirfd(d), e->d_name, 0);
+  closedir(d);
+}
+
 static int move_memory(const char *directory, uint64_t max) {
   char p[512];
   struct statvfs fs;
   if (statvfs(directory, &fs)) { perror("ddspill"); return 1; }
+  remove_leftovers(directory);
   snprintf(p, sizeof p, "%s/" DD_SPILL_NAME "%d", directory, getpid());
   int out = open(p, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
   if (out < 0) { perror("ddspill"); return 1; }
@@ -375,12 +385,9 @@ static int move_memory(const char *directory, uint64_t max) {
   if (why) { puts(why == DD_MOVE_LATER ? "busy" : "it does not stop"); return 5; }
 
   struct dd_spill_state s;
-  uint64_t count = 0, off = 0, total = 0;
-  struct dd_spill_run last = {0, 0, 0};
+  uint64_t off = 0, total = 0;
   if (peek(state_at, &s, sizeof s)) return 1;
   old_table = s.table;
-  if (old_table && !peek(old_table, &count, 8) && count && !peek(old_table + 8 + (count - 1) * sizeof last, &last, sizeof last))
-    old_table_len = (8 + count * sizeof last + (last.first + (last.end - last.start) / PAGE + 63) / 64 * 8 + PAGE - 1) & ~(PAGE - 1);
   if (async_io()) { puts("the kernel writes to its memory on its own"); return 4; }
   if (read_maps(1)) return 1;
   find_runs();
