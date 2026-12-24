@@ -294,7 +294,8 @@ static void *worker(void *arg) {
         wl_fsr4_qnn *q = build(dir, w, h);
         clock_gettime(CLOCK_MONOTONIC, &t1);
         const unsigned completed_generation = dsp_generation();
-        if (q && completed_generation != build_generation) {
+        const int session_changed = q && completed_generation != build_generation;
+        if (session_changed) {
             wl_fsr4_qnn_free(q);
             q = NULL;
         }
@@ -314,7 +315,7 @@ static void *worker(void *arg) {
             g_w = w;
             g_h = h;
             g_generation++;
-        } else if (setup == g_setup) {
+        } else if (setup == g_setup && !session_changed) {
             g_failed_w = w;
             g_failed_h = h;
         }
