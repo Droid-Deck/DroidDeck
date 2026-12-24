@@ -96,9 +96,10 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
     fun chooseFexWindows(file: String) = chooseFex(SessionPrefs.fexChoice(activity).copy(mode = FexCatalog.MIX, windows = file))
 
     private fun chooseFex(choice: FexCatalog.Choice) {
+        val returningToAuto = choice.mode == FexCatalog.AUTO && SessionPrefs.fexChoice(activity).mode != FexCatalog.AUTO
         SessionPrefs.setFexChoice(activity, choice)
         fexBuilds = fexBuilds.copy(mode = choice.mode, pairs = fexBuilds.pairs.map { it.copy(active = choice.mode == FexCatalog.PAIR && it.key == choice.pair) })
-        checkComponentUpdates(force = true)
+        checkAfterChoice("fex", returningToAuto)
     }
 
     fun refreshFexBuilds() {
@@ -148,10 +149,25 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
     }
 
     fun chooseComponentMode(comp: String, mode: String) {
-        SessionPrefs.setComponentMode(activity, comp, mode)
+        val returningToAuto = mode == ComponentUpdates.AUTO && SessionPrefs.componentMode(activity, comp) != ComponentUpdates.AUTO
+        if (returningToAuto) SessionPrefs.startAutoTakeOver(activity, comp) else SessionPrefs.setComponentMode(activity, comp, mode)
         compModes = compModes + (comp to mode)
-        if (mode != ComponentUpdates.AUTO) return
-        checkComponentUpdates(force = true)
+        if (mode == ComponentUpdates.AUTO) return checkAfterChoice(comp, returningToAuto)
+        Thread({
+            runCatching { ComponentUpdater.returnPicks(activity, comp) }.onFailure { Log.w(TAG, "component picks", it) }
+            ui.post { refreshComponents() }
+        }, "component-picks").start()
+    }
+
+    private fun checkAfterChoice(comp: String, returningToAuto: Boolean) {
+        if (!returningToAuto) return checkComponentUpdates(force = true)
+        Thread({
+            runCatching { ComponentUpdater.retry(activity, comp) }.onFailure { Log.w(TAG, "component retry", it) }
+            ui.post {
+                compModes = compModes + (comp to SessionPrefs.componentMode(activity, comp))
+                checkComponentUpdates(force = true)
+            }
+        }, "component-retry").start()
     }
 
     private var checkAgain: Boolean? = null

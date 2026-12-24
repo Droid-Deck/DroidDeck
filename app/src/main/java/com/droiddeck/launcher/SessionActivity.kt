@@ -2965,10 +2965,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 val active = snap.protons.firstOrNull { it.proton.id == protonId }?.components?.get(comp)?.activeFile
                 val build = snap.protons.firstOrNull { it.proton.id == protonId }?.proton?.version?.let(ComponentsManager::safeName)
                 val current = active ?: "orig:$build"
-                if (queued != null && value == current) {
-                    ComponentsManager.cancelQueued(this, protonId, comp); getString(R.string.comp_swap_cancelled)
-                } else if (value.startsWith("orig:")) ComponentsManager.restore(this, protonId, comp, value.removePrefix("orig:"))
-                else ComponentsManager.swap(this, protonId, value)
+                ComponentsManager.chooseByHand(this, protonId, comp) {
+                    if (queued != null && value == current) {
+                        ComponentsManager.cancelQueued(this, protonId, comp); getString(R.string.comp_swap_cancelled)
+                    } else if (value.startsWith("orig:")) ComponentsManager.restore(this, protonId, comp, value.removePrefix("orig:"))
+                    else ComponentsManager.swap(this, protonId, value)
+                }
             }.getOrElse { e -> getString(R.string.session_swap_failed, e.message ?: e.javaClass.simpleName) }
             uiHandler.post {
                 android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show()
