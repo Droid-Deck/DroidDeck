@@ -68,7 +68,7 @@ object SessionSnapshots {
 
     data class Saved(
         val id: String, val savedAt: Long, val spawnSession: Int, val gameId: String?, val gameTitle: String?,
-        val bytes: Long, val frame: File?,
+        val bytes: Long, val frame: File?, val keyboardLayout: String? = null,
     )
 
     /** The session's last picture (JPEG), set before a save is asked for; the save keeps it beside the snapshot. */
@@ -147,6 +147,7 @@ object SessionSnapshots {
                 dir.name, o.getLong("savedAt"), o.optInt("spawnSession", 0),
                 o.optString("gameId").takeIf { it.isNotEmpty() }, o.optString("gameTitle").takeIf { it.isNotEmpty() },
                 o.optLong("bytes", 0L), File(dir, FRAME).takeIf { it.isFile },
+                o.optString("keyboardLayout").takeIf { it.isNotEmpty() },
             )
         }.getOrNull()
     }
@@ -363,12 +364,12 @@ object SessionSnapshots {
      */
     fun save(
         context: Context, id: String, root: Int, spawnSession: Int, gameId: String?, gameTitle: String?,
-        inputDir: File?, onProgress: (Float) -> Unit = {}, frame: ByteArray? = null,
+        inputDir: File?, onProgress: (Float) -> Unit = {}, frame: ByteArray? = null, keyboardLayout: String? = null,
     ): Failure? {
         val base = hostDir(context).apply { mkdirs() }
         val staged = beginSave(base, id)
         return try {
-            dump(context, base, staged, id, root, spawnSession, gameId, gameTitle, inputDir, onProgress, frame)
+            dump(context, base, staged, id, root, spawnSession, gameId, gameTitle, inputDir, onProgress, frame, keyboardLayout)
         } catch (e: Exception) {
             Log.w(TAG, "saving the session failed", e)
             File(base, "$id.new").deleteRecursively()
@@ -401,7 +402,7 @@ object SessionSnapshots {
 
     private fun dump(
         context: Context, base: File, staged: File, id: String, root: Int, spawnSession: Int, gameId: String?,
-        gameTitle: String?, inputDir: File?, onProgress: (Float) -> Unit, frame: ByteArray?,
+        gameTitle: String?, inputDir: File?, onProgress: (Float) -> Unit, frame: ByteArray?, keyboardLayout: String?,
     ): Failure? {
         val rootfs = LinuxRuntime.rootDir(context)
         if (!NativeGuest.available(rootfs)) return Failure("the native userland is not available", untouched = true)
@@ -447,7 +448,7 @@ object SessionSnapshots {
             return failure
         }
         if (inputDir != null && input.isDirectory) refreshInput(input, inputDir)
-        val failure = place(base, staged, id, startedAt, spawnSession, gameId, gameTitle, input, frame)
+        val failure = place(base, staged, id, startedAt, spawnSession, gameId, gameTitle, input, frame, keyboardLayout)
         if (failure == null) Log.i(TAG, "session saved in $ms ms (slot $id)")
         return failure
     }
@@ -455,7 +456,7 @@ object SessionSnapshots {
     /** Puts what ddsnap wrote to `[id].new` in place as slot [id], with the staged GPU memory and the pads. */
     internal fun place(
         base: File, staged: File, id: String, startedAt: Long, spawnSession: Int, gameId: String?, gameTitle: String?,
-        input: File, frame: ByteArray? = null,
+        input: File, frame: ByteArray? = null, keyboardLayout: String? = null,
     ): Failure? {
         val fresh = File(base, "$id.new")
         synchronized(lock) {
@@ -490,6 +491,7 @@ object SessionSnapshots {
                 .put("gameId", gameId ?: "")
                 .put("gameTitle", gameTitle ?: "")
                 .put("bytes", bytes)
+                .put("keyboardLayout", keyboardLayout ?: "")
                 .toString(),
         )
         frame?.let { runCatching { File(fresh, FRAME).writeBytes(it) } }

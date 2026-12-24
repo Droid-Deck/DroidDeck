@@ -703,6 +703,13 @@ class ProcessTest(Temp):
         self.assertFalse(BNET["shares_sign_in"](["D2R.exe", "-uid", "osi"]))
         self.assertFalse(BNET["shares_sign_in"](["-sso.exe"]))
 
+    def test_sign_in_flags_are_whole_arguments_after_the_program(self):
+        for argv in (["Example.exe", "-launcherlogin"], ["Example.exe", "-LAUNCHERLOGIN"]):
+            self.assertTrue(BNET["shares_sign_in"](argv))
+        for argv in ([], ["-launcherlogin"], ["Example.exe", "--launcherlogin"],
+                     ["Example.exe", "-launcherlogin=false"], ["Example.exe", "path/-launcherlogin"]):
+            self.assertFalse(BNET["shares_sign_in"](argv))
+
     def test_battle_net_takes_work_once_its_agent_is_up(self):
         client = (1, ["C:\\Program Files (x86)\\Battle.net\\Battle.net.exe"])
         agent = (2, ["C:\\ProgramData\\Battle.net\\Agent\\Agent.9824\\Agent.exe"])
@@ -820,8 +827,36 @@ class RequestTest(Temp):
             self.assertTrue(BNET["serve_requests"]("/p/pfx", self.UP, str(self.tmp)))
             (self.tmp / "battlenet-request.00000000000000000003").write_text("launch\nWTCG;reboot\n")
             self.assertFalse(BNET["serve_requests"]("/p/pfx", self.UP, str(self.tmp)))
+        failed_attempts = []
+        with mock.patch.dict(BNET, {"spawn": lambda exe, verb, args=(): failed_attempts.append(list(args)) or 127}):
+            failed = self.tmp / "battlenet-request.00000000000000000004"
+            later = self.tmp / "battlenet-request.00000000000000000005"
+            failed.write_text("launch\nWTCG\n")
+            later.write_text("launch\nOSI\n")
+            self.assertFalse(BNET["serve_requests"]("/p/pfx", self.UP, str(self.tmp)))
+            self.assertEqual(failed_attempts, [["--exec=launch WTCG"]])
+            self.assertTrue(failed.exists())
+            self.assertTrue(later.exists())
+        with mock.patch.dict(BNET, {"spawn": lambda exe, verb, args=(): calls.append((exe, verb, list(args))) or 0}):
+            self.assertTrue(BNET["serve_requests"]("/p/pfx", self.UP, str(self.tmp)))
+            self.assertFalse(failed.exists())
+            self.assertFalse(later.exists())
         client = "/p/pfx/drive_c/Program Files (x86)/Battle.net/Battle.net.exe"
-        self.assertEqual(calls, [(client, "run", ["--install", "--game=hs_beta"]), (client, "run", ["--exec=launch WTCG"])])
+        self.assertEqual(calls, [
+            (client, "run", ["--install", "--game=hs_beta"]),
+            (client, "run", ["--exec=launch WTCG"]),
+            (client, "run", ["--exec=launch WTCG"]),
+            (client, "run", ["--exec=launch OSI"]),
+        ])
+        self.assertEqual(list(self.tmp.iterdir()), [])
+
+    def test_a_request_that_never_spawns_is_dropped(self):
+        attempts = []
+        (self.tmp / "battlenet-request.00000000000000000001").write_text("launch\nWTCG\n")
+        with mock.patch.dict(BNET, {"spawn": lambda exe, verb, args=(): attempts.append(list(args)) or 127}):
+            for _ in range(BNET["REQUEST_TRIES"] + 2):
+                self.assertFalse(BNET["serve_requests"]("/p/pfx", self.UP, str(self.tmp)))
+        self.assertEqual(len(attempts), BNET["REQUEST_TRIES"])
         self.assertEqual(list(self.tmp.iterdir()), [])
 
     def test_requests_left_before_the_poll_are_all_served_in_order(self):
@@ -883,6 +918,51 @@ class TidyTest(unittest.TestCase):
         self.assertEqual(closed, [False, False, False, False])
         self.assertEqual(self.stopped, [])
         self.assertEqual(self.notified, [])
+
+    def test_launcher_sign_in_keeps_the_client_without_a_time_limit(self):
+        for flag in ("-launcherlogin", "-LAUNCHERLOGIN"):
+            with self.subTest(flag=flag):
+                game = (6, ["C:\\Games\\Example.exe", flag, "-uid", "example"])
+                tidy = BNET["Tidy"](settle=20, gone=30)
+                up = [self.CLIENT, self.PAGE, self.AGENT, game]
+                self.assertEqual(self.run_tidy(tidy, [(0, up), (20, up), (120, up), (3600, up)]),
+                                 [False, False, False, False])
+        self.assertEqual(self.stopped, [])
+        self.assertEqual(self.notified, [])
+
+    def test_launcher_sign_in_still_reclaims_helpers_after_the_client_exits(self):
+        game = (6, ["C:\\Games\\Example.exe", "-launcherlogin", "-uid", "example"])
+        tidy = BNET["Tidy"](settle=20, gone=30)
+        self.run_tidy(tidy, [(0, [self.CLIENT, self.AGENT, game]),
+                             (5, [self.AGENT, game]), (20, [self.AGENT, game])])
+        self.assertEqual(self.stopped, [[3]])
+
+    def test_sign_in_helpers_are_reclaimed_after_a_post_settle_client_exit(self):
+        for flag in ("-sso", "-launcherlogin"):
+            with self.subTest(flag=flag):
+                self.stopped.clear()
+                game = (6, ["C:\\Games\\Example.exe", flag, "-uid", "example"])
+                tidy = BNET["Tidy"](settle=20, gone=30)
+                up = [self.CLIENT, self.PAGE, self.AGENT, self.WINE, game]
+                remaining = [self.AGENT, self.WINE, game]
+                closed = self.run_tidy(tidy, [(0, up), (20, up), (29, up), (30, remaining),
+                                              (40, remaining)])
+                self.assertEqual(closed, [False, False, False, True, False])
+                self.assertEqual(self.stopped, [[3]])
+                self.assertEqual(self.notified, [])
+
+    def test_stay_open_preference_preserves_helpers_after_a_post_settle_client_exit(self):
+        for flag in ("-sso", "-launcherlogin"):
+            with self.subTest(flag=flag):
+                game = (6, ["C:\\Games\\Example.exe", flag, "-uid", "example"])
+                tidy = BNET["Tidy"](settle=20, gone=30)
+                up = [self.CLIENT, self.AGENT, game]
+                with mock.patch.dict(BNET, {"keeps_open": lambda root: True}):
+                    closed = self.run_tidy(tidy, [(0, up), (20, up), (30, [self.AGENT, game]),
+                                                  (120, [self.AGENT, game])])
+                self.assertEqual(closed, [False, False, False, False])
+                self.assertEqual(self.stopped, [])
+                self.assertEqual(self.notified, [])
 
     def test_what_battle_net_left_beside_such_a_game_once_closed_itself_is_stopped(self):
         d4 = (6, ["C:\\Program Files (x86)\\Diablo IV\\Diablo IV.exe", "-sso", "-launch", "-uid", "fenris"])
@@ -1195,6 +1275,15 @@ class LaunchTest(Harness):
             self.assertEqual(BNET["launch"](self.root, "Fen"), 0)
         self.assertEqual([c for c in self.calls if c[0] == "stop"], [("stop", [10, 11, 12, 13, 14, 30])])
 
+    def test_launcher_sign_in_keeps_the_client_until_the_game_exits(self):
+        self.install()
+        up = self.clients() + [(30, self.AGENT)]
+        game = (40, ["C:\\Games\\Example.exe", "-launcherlogin", "-uid", "example"])
+        self.states = [[], [], up, up + [game], up + [game], up + [game], up, up]
+        with mock.patch.dict(BNET, {"GAME_SETTLE": 0}):
+            self.assertEqual(BNET["launch"](self.root, "Example"), 0)
+        self.assertEqual([c for c in self.calls if c[0] == "stop"], [("stop", [10, 11, 12, 13, 14, 30])])
+
     def test_a_game_installed_in_battle_nets_folder_is_followed_not_stopped(self):
         self.install()
         up = self.clients() + [(30, self.AGENT)]
@@ -1218,17 +1307,61 @@ class LaunchTest(Harness):
         asks = []
         times = iter([0, 16, 32, 33, 34, 50, 70])
         with mock.patch.object(BNET["time"], "monotonic", lambda: next(times)):
-            self.assertTrue(BNET["follow"]("/pfx", poll=0, grace=15, ask=lambda: asks.append(1)))
+            self.assertTrue(BNET["follow"]("/pfx", poll=0, grace=15, ask=lambda code: asks.append(1)))
         self.assertEqual(len(asks), 2)
 
-    def test_battle_net_is_asked_at_most_three_times(self):
+    def test_battle_net_keeps_asking_across_slow_agent_warmup_until_launch_window(self):
+        up = self.clients()
+        game = (40, self.GAME + ["-uid", "wowf"])
+        self.states = [up] * 9 + [up + [game], [game], [], []]
+        asks = []
+        times = iter([0, 15, 30, 45, 60, 75, 90, 105, 120, 125, 126, 130, 150])
+        with mock.patch.object(BNET["time"], "monotonic", lambda: next(times)):
+            self.assertTrue(BNET["follow"]("/pfx", poll=0, grace=15, ask=lambda code: asks.append(1)))
+        self.assertEqual(len(asks), 8)
+
+    def test_battle_net_stops_asking_once_the_launch_window_expires(self):
         up = self.clients()
         self.states = [up] * 6 + [[], []]
         asks = []
-        times = iter([0, 20, 40, 60, 80, 100, 101, 130])
+        times = iter([0, 100, 200, 300, 320, 340, 341, 360])
         with mock.patch.object(BNET["time"], "monotonic", lambda: next(times)):
-            self.assertFalse(BNET["follow"]("/pfx", poll=0, grace=15, ask=lambda: asks.append(1)))
-        self.assertEqual(len(asks), 2)
+            self.assertFalse(BNET["follow"]("/pfx", poll=0, grace=15, ask=lambda code: asks.append(1)))
+        self.assertEqual(len(asks), 3)
+
+    def followed(self, code, states, times, served=None):
+        self.states = states
+        asks = []
+        clock = iter(times)
+        patches = {}
+        if served is not None:
+            answers = iter(served)
+            patches["serve_requests"] = lambda *a, **k: next(answers)
+        with mock.patch.object(BNET["time"], "monotonic", lambda: next(clock)), mock.patch.dict(BNET, patches):
+            self.assertFalse(BNET["follow"]("/pfx", code, poll=0, grace=15, ask=asks.append))
+        return asks
+
+    def test_the_same_game_pressed_again_during_warm_up_is_still_asked_for(self):
+        up = self.clients()
+        self.assertEqual(self.followed("WoWF", [up, up, up, [], []], [0, 10, 26, 30, 50],
+                                       served=[False, "WoWF", False, False, False]), ["WoWF"])
+
+    def test_a_different_game_takes_over_the_retries_with_a_new_window(self):
+        up = self.clients()
+        self.assertEqual(self.followed("WoWF", [up, up, up, [], []], [0, 200, 400, 401, 420],
+                                       served=[False, "OSI", False, False, False]), ["OSI"])
+
+    def test_an_install_request_does_not_cancel_the_retries(self):
+        up = self.clients() + [(30, self.AGENT)]
+        os.environ["DD_LAUNCH_DIR"] = str(self.tmp)
+        (self.tmp / "battlenet-request.00000000000000000001").write_text("install-game\nhs_beta\n")
+        self.assertEqual(self.followed("Fen", [up, up, [], []], [0, 16, 20, 40]), ["Fen"])
+
+    def test_the_older_game_is_not_asked_for_while_a_newer_one_waits(self):
+        up = self.clients()
+        os.environ["DD_LAUNCH_DIR"] = str(self.tmp)
+        (self.tmp / "battlenet-request.00000000000000000001").write_text("launch\nOSI\n")
+        self.assertEqual(self.followed("Fen", [up, up, [], []], [0, 16, 20, 40]), [])
 
     def test_the_wallpaper_is_droiddecks_logo_on_its_dark_gradient(self):
         bmp = BNET["wallpaper_bmp"](192, 108)

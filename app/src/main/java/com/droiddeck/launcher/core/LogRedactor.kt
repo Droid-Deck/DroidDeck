@@ -85,11 +85,15 @@ object LogRedactor {
     private val JWT_LABELLED = Regex("(?i)(\\bJWT[\\s=:]+)(\\d{8,})")
     private val JWT_BASE64 = Regex("ey[A-Za-z0-9_\\-]{6,}\\.[A-Za-z0-9_\\-]{6,}\\.[A-Za-z0-9_\\-]{6,}")
     private val GUID = Regex("\\b[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\\b")
+    private fun escapedValue(group: Int) =
+        "(\\\\+[\"'])(?!\\$group|<redacted)[^\\r\\n]*?(?:(?<!\\\\)\\$group|$)"
+    private const val BARE = "(?!\\\\+[\"'])"
     private val SECRET_KV = Regex(
         "(?i)(\\b(?:access[_-]?token|refresh[_-]?token|auth[_-]?token|authtoken|token|authcode|" +
             "auth[_-]?ticket|ticket|sessionid|steamloginsecure|webapikey|api[_-]?key|" +
-            "machine[_-]?auth(?:[_-]?token)?|machineauth|password|passwd|pwd|secret)[\"']?\\s*[=:]\\s*)" +
-            "(?:([\"'])((?:\\\\.|(?!\\2)[^\\\\\\r\\n]){4,})\\2|([^\\s\"'<>&;,]{4,}))"
+            "machine[_-]?auth(?:[_-]?token)?|machineauth|password|passwd|pwd|secret)(?:\\\\*[\"'])?\\s*[=:]\\s*)" +
+            "(?:(\"(?=[^\"\\\\]*+(?:\\\\.[^\"\\\\]*+)*+\\\\?$)|'(?=[^'\\\\]*+(?:\\\\.[^'\\\\]*+)*+\\\\?$)).+|" +
+            "([\"'])((?:\\\\.|(?!\\3)[^\\\\\\r\\n]){4,})\\3|$BARE([^\\s\"'<>&;,]{4,})|${escapedValue(6)})"
     )
     private val GUARD_CODE = Regex(
         "(?i)((?:steam\\s*)?guard\\s*code[\\s:=]*|two[\\s-]?factor[\\s:=]*|2fa[\\s:=]*)([A-Za-z0-9]{5})"
@@ -109,23 +113,45 @@ object LogRedactor {
         "(?i)(\\bmac(?:[_ ]?address)?[\"']?\\s*[:=]\\s*[\"']?)[0-9a-f]{2}([:-])" +
             "(?:[0-9a-f]{2}\\2){4}[0-9a-f]{2}(?![0-9a-z:-])"
     )
+    private const val UNCLOSED = "\"(?!<redacted)[^\"\\r\\n]+$|'(?!<redacted)[^'\\r\\n]+$"
     private val DEVICE_IDENTIFIER = Regex(
         "(?i)(\\b(?:android[_ ]?id|(?:device|controller)[_ ]?serial|serial(?:[_ ]?number)?|build\\.serial)" +
-            "[\"']?\\s*[:=]\\s*)(\"[^\"\\r\\n<>]+\"|'[^'\\r\\n<>]+'|[^\\s\"'<>&;,\\[\\]{}]+)"
+            "(?:\\\\*[\"'])?\\s*[:=]\\s*)(\"[^\"\\r\\n<>]+\"|'[^'\\r\\n<>]+'|$UNCLOSED|" +
+            "$BARE[^\\s\"'<>&;,\\[\\]{}]+|${escapedValue(3)})"
     )
 
     private val LOGIN_STATE = Regex("(?i)(OnLoginStateChange:? )([^\\s<]\\S*)")
     private val LOGIN_USERS = Regex("(OnLoginUsersChanged )(\\S.*)$")
 
-    private const val ACCOUNT_VALUE = "(\"[^\"<\\r\\n]+\"|'[^'<\\r\\n]+'|[^\\s\"'<>&;,}]+)"
+    private val ACCOUNT_VALUE =
+        "(\"[^\"<\\r\\n]+\"|'[^'<\\r\\n]+'|$UNCLOSED|$BARE[^\\s\"'<>&;,}]+|${escapedValue(4)})"
     private val ACCOUNT_KV = Regex(
         "(?i)(?<![A-Za-z0-9_])(account[_-]?name|account[_\\s-]?id|family[_\\s-]?group[_\\s-]?id|user[_-]?name|epicusername)" +
-            "([\"']?\\s*[=:]\\s*|[\"']\\s+)" + ACCOUNT_VALUE
+            "((?:\\\\*[\"'])?\\s*[=:]\\s*|\\\\*[\"']\\s++(?![=:]))" + ACCOUNT_VALUE
     )
     private val ACCOUNT_PATH = Regex("(?i)(\\buserdata[/\\\\]|\\bSteam Controller Configs[/\\\\])([1-9][0-9]*)(?![0-9])")
+    private val VOLUME_ID = Regex("(?<![0-9A-Za-z-])[0-9A-F]{4}-[0-9A-F]{2}([0-9A-F]{2})(?=-[0-9a-f]{8}\\b|[^0-9A-Za-z-]|$)")
+    private val LONG_VOLUME_ID = Regex("(?i)(?<=/(?:storage|media_rw|droiddeck-stores)/)[0-9A-F]{14}([0-9A-F]{2})(?![0-9A-Za-z])")
+    private val LONG_HEX_ID = Regex("(?i)(?<![0-9A-Za-z])[0-9A-F]{14}([0-9A-F]{2})(?![0-9A-Za-z])")
+    private val COUNTRY = Regex("(\\bCOUNTRY=)[A-Z]{2}\\b")
     private val LOGIN_KV = Regex(
-        "(?i)(?<![A-Za-z0-9_])(login)(\\s*=\\s*|[\"']\\s*[=:]\\s*|[\"']\\s+)" + ACCOUNT_VALUE
+        "(?i)(?<![A-Za-z0-9_])(login)(\\s*=\\s*|\\\\*[\"']\\s*[=:]\\s*|\\\\*[\"']\\s++(?![=:]))" + ACCOUNT_VALUE
     )
+
+    private val STEAM_CLOUD_SYNC_ID = Regex("(\\bFile is in sync\\s+)(\\d+)(?=/)")
+    private val STEAM_ACCOUNT_PROSE = Regex(
+        "(?i)(\\b(?:for\\s+(?:account|user)|preferred\\s+owner|current\\s+player)\\s+)(?!0\\b)(\\d+)"
+    )
+    private val STEAM_FAMILY_GROUP_ID = Regex("(?i)(\\bgroupID\\s*=\\s*)(\\d+)")
+    private val STEAM_FAMILY_GROUP_NAME = Regex(
+        "(Loaded cached family info[^\\r\\n]*?\\bname\\s*=\\s*)(?:\"((?:\\\\.|[^\"\\\\\\r\\n])*?)([\"'](?=\\s*[,)]|\\s*$)|\")|'((?:\\\\.|[^'\\\\\\r\\n])*?)([\"'](?=\\s*[,)]|\\s*$)|'))"
+    )
+    private val STEAM_PEER_HOST = Regex("(Adding peer server\\s+[\"'])([^\"'\\r\\n]+)([\"'])")
+    private val STEAM_REMOTE_CLIENT = Regex(
+        "((?:Received broadcast message from client|Client)\\s+)(\\d+)(\\s*\\()([^)\\r\\n]+)(\\))"
+    )
+    private val STEAM_CLIENT_ID = Regex("(?i)(\\bLoaded client id\\s*:\\s*)(\\d+)")
+    private val STEAM_CLIENT_PORT = Regex("\\b\\d{15,20}(?=:27036\\b)")
 
     private class Learned(val regex: Regex, val needs: String?)
 
@@ -279,7 +305,7 @@ object LogRedactor {
         true
     }
 
-    const val RULES_VERSION = 4
+    const val RULES_VERSION = 6
 
     private val LAN_IPV4 = Regex(
         "(?<![\\d.])(?:10\\.\\d{1,3}|192\\.168|172\\.(?:1[6-9]|2\\d|3[01])|169\\.254)\\.\\d{1,3}\\.\\d{1,3}(?!\\.?\\d)"
@@ -291,12 +317,20 @@ object LogRedactor {
         shouldStop: () -> Boolean = { false },
     ): Boolean = scrubLines(src, out, ::redact, shouldStop)
 
+    private fun hasThreeDots(text: String): Boolean {
+        var dots = 0
+        for (i in 0 until text.length) {
+            if (text[i] == '.' && ++dots >= 3) return true
+        }
+        return false
+    }
+
     fun redactForShare(line: String): String {
         if (line.isEmpty()) return line
         if (line.length > MAX_LINE_LENGTH) return OVERSIZED_LINE
         return try {
             val out = SecretScrub.scrub(redact(line), SecretScrub.Urls.KEEP_PATH, "<redacted:token>")
-            replaceMatches(out, LAN_IPV4, "<lan-address>")
+            if (hasThreeDots(out)) replaceMatches(out, LAN_IPV4, "<lan-address>") else out
         } catch (t: Throwable) {
             "<redaction failed; line withheld>"
         }
@@ -391,6 +425,7 @@ object LogRedactor {
                 if (count < 0) break
                 if (shouldStop()) return false
                 for (i in 0 until count) {
+                    if (shouldStop()) return false
                     val char = chunk[i]
                     if (pendingCarriageReturn) {
                         emit()
@@ -421,9 +456,10 @@ object LogRedactor {
         return true
     }
 
-    private fun quoted(value: String): String {
-        val q = value.first().takeIf { it == '"' || it == '\'' }?.toString().orEmpty()
-        return "$q<redacted:account>$q"
+    private val OPENING_QUOTE = Regex("^\\\\*[\"']")
+    private fun quoted(value: String, mask: String = "<redacted:account>"): String {
+        val open = OPENING_QUOTE.find(value)?.value.orEmpty()
+        return open + mask + if (value.length > open.length && value.endsWith(open)) open else ""
     }
 
     private class Line(var text: String) {
@@ -466,17 +502,15 @@ object LogRedactor {
             if (out.has("mac")) out.set(replaceMatches(out.text, MAC_FIELD) { "${it.group(1)}<redacted:mac>" })
             if (out.holds(':', 5) || out.holds('-', 5)) out.set(replaceMatches(out.text, MAC, "<redacted:mac>"))
             if (out.has("serial", "android")) out.set(replaceMatches(out.text, DEVICE_IDENTIFIER) {
-                val value = it.group(2)
-                val quote = value.first().takeIf { char -> char == '\"' || char == '\'' }?.toString().orEmpty()
-                "${it.group(1)}${quote}<redacted:serial>${quote}"
+                "${it.group(1)}${quoted(it.group(2), "<redacted:serial>")}"
             })
             if (out.holds('-', 4)) out.set(replaceMatches(out.text, GUID, "<redacted:guid>"))
             if (out.has("jwt")) out.set(replaceMatches(out.text, JWT_LABELLED) { "${it.group(1)}<redacted:jwt>" })
             if ("ey" in out.text) out.set(replaceMatches(out.text, JWT_BASE64, "<redacted:jwt>"))
             if (out.has("token", "auth", "ticket", "sessionid", "steamloginsecure", "api", "machine", "pass", "pwd", "secret")) {
                 out.set(replaceMatches(out.text, SECRET_KV) {
-                    val quote = it.group(2).orEmpty()
-                    "${it.group(1)}${quote}<redacted:token>${quote}"
+                    val quote = it.group(3) ?: it.group(6).orEmpty()
+                    "${it.group(1)}${it.group(2) ?: quote}<redacted:token>$quote"
                 })
 
             }
@@ -485,6 +519,18 @@ object LogRedactor {
             if (out.has("userdata", "controller configs")) {
                 out.set(replaceMatches(out.text, ACCOUNT_PATH) { "${it.group(1)}<redacted:account>" })
             }
+            if (out.has("/storage/", "/media_rw/", "/droiddeck-stores/", "/droiddeck-lib/")) {
+                out.set(replaceMatches(out.text, VOLUME_ID) { "<redacted:volume-${it.group(1)}>" })
+                val ids = LinkedHashSet<String>()
+                out.set(replaceMatches(out.text, LONG_VOLUME_ID) {
+                    ids += it.group().uppercase()
+                    "<redacted:volume-${it.group(1)}>"
+                })
+                if (ids.isNotEmpty()) out.set(replaceMatches(out.text, LONG_HEX_ID) {
+                    if (it.group().uppercase() in ids) "<redacted:volume-${it.group(1)}>" else it.group()
+                })
+            }
+            if ("COUNTRY=" in out.text) out.set(replaceMatches(out.text, COUNTRY) { "${it.group(1)}<redacted:country>" })
             if ("76561" in out.text) out.set(replaceMatches(out.text, STEAMID64) { "${it.group(1)}********${it.group(3)}" })
             if ("[U:1:" in out.text) out.set(replaceMatches(out.text, STEAMID3) { m ->
                 val id = m.group(1)
@@ -496,6 +542,28 @@ object LogRedactor {
             if ("OnLoginUsersChanged " in out.text) out.set(replaceMatches(out.text, LOGIN_USERS) { "${it.group(1)}<redacted:account>" })
             if (out.has("account", "user", "family")) {
                 out.set(replaceMatches(out.text, ACCOUNT_KV) { "${it.group(1)}${it.group(2)}${quoted(it.group(3))}" })
+            }
+            if ("File is in sync " in out.text) {
+                out.set(replaceMatches(out.text, STEAM_CLOUD_SYNC_ID) { "${it.group(1)}<redacted:account>" })
+            }
+            if (out.has("account ", "user ", "owner ", "player ")) {
+                out.set(replaceMatches(out.text, STEAM_ACCOUNT_PROSE) { "${it.group(1)}<redacted:account>" })
+            }
+            if (out.has("groupid", "family info")) {
+                out.set(replaceMatches(out.text, STEAM_FAMILY_GROUP_ID) { "${it.group(1)}<redacted:family>" })
+                out.set(replaceMatches(out.text, STEAM_FAMILY_GROUP_NAME) {
+                    val q = if (it.group(2) != null) "\"" else "'"
+                    val close = it.group(3) ?: it.group(5)
+                    "${it.group(1)}$q<redacted:family>$close"
+                })
+            }
+            if (out.has("peer server", "broadcast message from client", "client ") || ":27036" in out.text) {
+                out.set(replaceMatches(out.text, STEAM_PEER_HOST) { "${it.group(1)}<redacted:host>${it.group(3)}" })
+                out.set(replaceMatches(out.text, STEAM_REMOTE_CLIENT) {
+                    "${it.group(1)}<redacted:client>${it.group(3)}<redacted:host>${it.group(5)}"
+                })
+                out.set(replaceMatches(out.text, STEAM_CLIENT_ID) { "${it.group(1)}<redacted:client>" })
+                out.set(replaceMatches(out.text, STEAM_CLIENT_PORT, "<redacted:client>"))
             }
             if (out.has("login")) out.set(replaceMatches(out.text, LOGIN_KV) { "${it.group(1)}${it.group(2)}${quoted(it.group(3))}" })
             for (r in accounts) if (r.needs == null || out.has(r.needs)) out.set(replaceMatches(out.text, r.regex, "<redacted:account>"))

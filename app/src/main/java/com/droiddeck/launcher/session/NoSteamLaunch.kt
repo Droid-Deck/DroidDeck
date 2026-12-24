@@ -4,6 +4,7 @@ import android.content.Context
 import com.droiddeck.launcher.core.GameEnvironment
 import com.droiddeck.launcher.frontend.AddedGames
 import com.droiddeck.launcher.frontend.Library
+import com.droiddeck.launcher.frontend.SteamShortcuts
 import com.droiddeck.launcher.stores.epic.EpicClient
 
 object NoSteamLaunch {
@@ -13,9 +14,16 @@ object NoSteamLaunch {
 
     class Command(val program: String, val args: List<String>, val name: String)
 
+    fun running(mode: String, program: String?): Boolean =
+        mode == SessionService.MODE_RUN && program in setOf(PROTON_RUN, EPIC, BATTLENET)
+
+    fun windowsGames(mode: String, program: String?): Boolean =
+        mode == SessionService.MODE_STEAM || mode == SessionService.MODE_DESKTOP || running(mode, program)
+
     fun scope(game: Library.SteamGame): String? = when {
         game.library == Library.EPIC_LAUNCHER -> EpicClient.shortcutAppId.toString()
         game.library == Library.BATTLENET_LAUNCHER -> com.droiddeck.launcher.runtime.BattleNet.APP_ID.toString()
+        game.library == Library.STEAM_SHORTCUT -> game.profileKey.takeIf { game.shortcutDirect }
         game.library == Library.ADDED || game.appId > 0 -> game.profileKey
         else -> null
     }?.takeIf { it.isNotEmpty() && GameEnvironment.validScope(it) }
@@ -54,13 +62,21 @@ object NoSteamLaunch {
     private fun viaBattleNet(game: Library.SteamGame): Boolean =
         game.library == Library.ADDED && game.source == com.droiddeck.launcher.stores.Store.BATTLENET.id
 
-    fun command(game: Library.SteamGame, added: AddedGames.Game?): Command? = when {
+    fun command(game: Library.SteamGame, added: AddedGames.Game?, shortcut: SteamShortcuts.Resolved? = null): Command? = when {
         game.library == Library.EPIC_LAUNCHER -> Command(EPIC, listOf("run"), game.name)
         viaBattleNet(game) ->
             game.storeId?.let(com.droiddeck.launcher.runtime.BattleNet::title)?.let { Command(BATTLENET, listOf("launch", it.code), game.name) }
+        game.library == Library.STEAM_SHORTCUT -> shortcut?.takeIf { it.direct }?.let(::shortcutCommand)
         game.library == Library.ADDED -> added?.takeUnless { it.linux }?.let { a -> a.steamAppId?.let { Command(PROTON_RUN, listOf("--app", it.toString()), a.name) } ?: addedCommand(a) }
         game.appId > 0 -> Command(PROTON_RUN, listOf("--app", game.appId.toString()), game.name)
         else -> null
+    }
+
+    // No --options: droiddeck-proton-run reads the shortcut's current launch options from shortcuts.vdf.
+    fun shortcutCommand(s: SteamShortcuts.Resolved): Command? {
+        val exe = s.guestExe ?: return null
+        val dir = s.guestDir ?: return null
+        return Command(PROTON_RUN, listOf("--app", s.entry.id.toString(), "--dir", dir, "--", exe), s.entry.name)
     }
 
     fun addedCommand(game: AddedGames.Game): Command = Command(
@@ -77,6 +93,34 @@ object NoSteamLaunch {
         val id = game.appId.toLong() and 0xFFFFFFFFL
         val one = game.gameFiles?.let { AddedGames.single(context, it.path, reuse = true) }
         return one?.takeIf { settingsId(it) == id } ?: AddedGames.scan(context).firstOrNull { settingsId(it) == id }
+    }
+
+    private fun option(args: List<String>, name: String): String? {
+        val at = args.indexOf(name)
+        return if (at >= 0) args.getOrNull(at + 1) else null
+    }
+
+    fun addedGame(context: Context, args: List<String>): AddedGames.Game? {
+        val id = option(args, "--app")?.toLongOrNull() ?: return null
+        return AddedGames.scan(context).firstOrNull { settingsId(it) == id }
+    }
+
+    /** The added game the session is playing. With the Steam client, the one in front comes before the one the app
+     *  asked for: Steam's own library can start games too. */
+    fun currentGame(context: Context, mode: String, gameId: String?, args: List<String>, focused: Long = 0): AddedGames.Game? {
+        if (mode != SessionService.MODE_STEAM) return addedGame(context, args)
+        if (gameId.isNullOrEmpty() && focused <= 0) return null
+        val games = AddedGames.scan(context)
+        return games.firstOrNull { focused > 0 && settingsId(it) == focused }
+            ?: games.firstOrNull { java.lang.Long.toUnsignedString(it.gameId) == gameId }
+    }
+
+    class Attach(val appId: Long, val dir: String?)
+
+    fun attach(program: String?, args: List<String>): Attach? {
+        if (program != PROTON_RUN) return null
+        val id = option(args, "--app")?.toLongOrNull()?.takeIf { it > 0 } ?: return null
+        return Attach(id, option(args, "--dir")?.takeIf { it.isNotEmpty() })
     }
 
     fun nameFor(program: String?, args: List<String>): String? = when (program) {

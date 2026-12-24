@@ -589,6 +589,51 @@ input never moved the game pointer while direct touch (`SDL_FINGERDOWN`) still w
 `bAlwaysWarpCursor = true`, matching 0111; real finger events stay `false` so 0143 still applies.
 `tools/tests/test_gamescope_sdl_pointer_warp.py` covers the patch and its interaction with 0141 and 0143.
 
+## 0153 steamcompmgr: reach windows larger than the screen on one axis
+
+0130 grows the X screen only for a window that covers all of it. A desktop app's 900x800 window on a 1280x720 screen is
+larger on one axis only, so it was scaled to fit and fully drawn, while X kept the pointer out of its last 80 rows. The
+screen now also grows on the axis such a window overflows. Steam games keep the screen size they had. Outside a Steam
+session every window has its own ID as app ID, so the rule applies to all of them there. The window is placed after the
+screen has its new size, which brings a window centred past the top edge back to the origin. A desktop window that fills
+the screen is not resized either until then, or it would be cut back to the old size. The screen goes back to its own
+size for a window that fits, and for another window that may not grow it. It stays for the window it grew for, so moving
+that window off the origin does not make the screen flap. A request in flight counts as the current size, so focus that
+moves on before the screen has followed asks for the right size again. The wait ends when the screen reports the size
+asked for, or after a second with the size it really has; a size the screen refused is not asked for again until the
+screen changes or another size is needed. The size to go back to is kept until the screen reports it, or until the
+screen changes to a size nobody asked for here. When gamescope itself sets the size for another reason (Steam's mode
+control or a new output size), it forgets both the size to go back to and the request in flight.
+`tests/screen-fit.cpp` covers the sizes and these steps.
+
+## 0154 The drawn cursor follows windows away from the screen origin
+
+Since upstream a563226 a game window keeps its X11 position while it is composited at the origin. The drawn cursor
+comes from `XQueryPointer` in screen coordinates, so it appeared shifted by the window's position and could not reach
+the window's top and left. `MouseCursor::paint` now works with the pointer's place inside the window. This undoes the
+cursor half of a563226, which took the origin as 0 for both; its other half, leaving the window where the game put it,
+stays. While zoomed, the picture was centred with the same screen coordinates, so the centre was off by the window's
+position; it now uses the place inside the window too, and the arrow and the picture agree. A constraint's cursor hint
+and the position kept while the cursor has no image are already relative to the window and are used as they are.
+`tools/gamescope/tests/cursor-in-window.cpp` covers the rule, zoomed and not.
+
+## 0155 HDR formats the host cannot scan out are composited instead of refused
+
+The WSI layer offers HDR games `R16G16B16A16_SFLOAT` and `A2R10G10B10` next to `A2B10G10R10`, but gamescope only
+offered its clients the formats its own host accepts. The app's compositor takes 10-bit buffers in one channel order
+and no float ones, so the layer refused the swapchain the game had just been offered, on every try. When the host takes
+10-bit output, gamescope now offers those formats too, never hands such a buffer to the host, and composites the frame
+into its 10-bit output. Without 10-bit output nothing changes. `tools/gamescope/tests/composite-only-format.cpp` covers
+the rule. Ship it with 0156, which keeps the formats out of the ordinary colour spaces.
+
+## 0156 WSI layer: HDR formats are listed only with their HDR colour space
+
+The driver lists every format gamescope accepts for a surface that skips Xwayland, so with 0155 float16 and
+`A2R10G10B10` would also appear with the ordinary colour spaces, with HDR switched off too. The layer leaves them out
+of the driver's list and adds them only as the HDR entries it already offered. It also returns the number of entries it
+wrote: before, a program that passed a larger array than needed got its own array size back and read entries nobody had
+filled. `tools/gamescope/tests/surface-format-list.cpp` covers both. The Bionic layer build applies this patch as well.
+
 ## 0998 Wayland backend: verified producer acquire fences for forwarded frames
 
 When the app opts in and the parent Wayland registry actually advertises
@@ -600,3 +645,12 @@ Only a forwarded, unchanged source buffer can carry its completed fence to
 the parent. Composited output, unsupported clients, older hosts, and X11
 continue through their existing paths. The host and producer do not need
 to upgrade simultaneously to retain the existing copy fallback.
+
+## 0999 Wayland backend: frames go on while their producer is still writing
+
+With 0998 a frame waited in gamescope until the game's GPU work was done, and was only picked up at the next vblank
+after that. A game just short of the refresh rate missed that vblank nearly every time and settled at two thirds of it:
+40 fps instead of 53 to 57 at 60 Hz. A host that offers version 2 of `droiddeck_frame_acquire_v1` accepts a pending fence.
+There a commit is ready at once, as it is without 0998 on these kernels, and the pending fence goes to the host with
+the frame. The host hands it to the display or lets its own copy wait for it on the GPU. A fence that already failed is
+still never shown, and a version 1 host still gets signaled fences only.

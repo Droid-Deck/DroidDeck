@@ -106,8 +106,12 @@ def encode_request(request: dict) -> str:
 def receiver_call(adb: str, serial: str, method: str, arg: str | None, request: dict | None, timeout: float) -> dict:
     """The agent bridge through a broadcast, for shells without the `content` command."""
     # Its receiver is registered by the running app; a broadcast does not start the app the way `content call` does
-    running = run_adb(adb, serial, "shell", f"pidof {PACKAGE}", timeout=30)
-    if not running.stdout.decode(errors="replace").strip():
+    for _ in range(3):
+        running = run_adb(adb, serial, "shell", f"pidof {PACKAGE}; echo checked", timeout=30).stdout.decode(errors="replace").split()
+        if "checked" in running:
+            break
+        time.sleep(1)
+    if running == ["checked"]:
         # Opening the launcher is what a person would do; the receiver is registered once the app runs
         print(f"{PACKAGE} is not running; opening it", file=sys.stderr)
         run_adb(adb, serial, "shell", "am", "start", "-W", "-n", f"{PACKAGE}/com.droiddeck.launcher.FrontEndActivity", timeout=60)
@@ -1483,17 +1487,102 @@ def steam_summary(response: dict) -> dict:
     }
 
 
-def steam(adb: str, serial: str, op: str) -> dict:
+def steam_call(adb: str, serial: str, op: str) -> dict:
     request = {"op": "status"} if op == "status" else {"op": "set", "mode": {"online": "off", "offline": "on", "auto": "auto"}[op]}
     response = checked(provider_call(adb, serial, "steam", request=request), "STEAM_FAILED")
     return {**response, **steam_summary(response)}
+
+
+def online_record(adb: str, serial: str) -> dict:
+    """This device's online claim, also one left by the previous owner of an adopted session."""
+    return leases.snapshot(adb, serial)[1].get("online") or {}
+
+
+def steam_alive(adb: str, serial: str) -> bool:
+    """Whether a Steam client process exists, whatever the app's session is doing."""
+    return leases.shell(adb, serial, """all=$(ps -A -o ARGS) && [ -n "$all" ] || exit 1
+if echo "$all" | grep -qE '(^|/)steam( |$)'; then echo yes; else echo no; fi""") != "no"
+
+
+def steam_offline(adb: str, serial: str, timeout: float = 30) -> dict:
+    """Set offline mode. The online device also waits for Steam's log to say it signed out, then gives the claim up."""
+    claim = online_record(adb, serial)
+    if claim.get("package", PACKAGE) != PACKAGE:
+        raise ControlError(f"Steam went online in {claim['package']}. Set DROIDDECK_PACKAGE to it for this command.",
+                           "INVALID_REQUEST")
+    if claim:
+        # The log keeps lines from earlier runs. A retry finds offline mode already on and compares with the entry
+        # from before the first attempt.
+        status = steam_call(adb, serial, "status")
+        if not status.get("offlineNow") or "before" not in claim:
+            claim["before"] = None if status.get("offlineNow") else status["signIn"] or {}
+            leases.guard(adb, serial, PACKAGE, "signing-out", baseline=claim["before"])
+    response = steam_call(adb, serial, "offline")
+    deadline = time.monotonic() + timeout
+
+    def signed_out() -> bool:
+        entry = response["signIn"] or {}
+        if entry.get("state") == "Logged Off" and entry != claim["before"]:
+            return True
+        # The app reports Steam as not running before it has exited, and while a desktop session runs it.
+        return not response.get("steamRunning") and not steam_alive(adb, serial)
+
+    while claim and not signed_out():
+        if time.monotonic() >= deadline:
+            raise ControlError("Steam has not confirmed signing out after switching to offline mode, so this device "
+                               "keeps its reservation and online claim. Retry `steam offline`, or `stop` the session "
+                               "first.", "TIMEOUT")
+        time.sleep(2)
+        response = steam_call(adb, serial, "status")
+    leases.guard(adb, serial, PACKAGE, "offline")
+    return response
+
+
+def steam(adb: str, serial: str, op: str, wait: int = 0, ignore_unreachable: bool = False) -> dict:
+    if op == "status":
+        return steam_call(adb, serial, op)
+    if op == "offline":
+        return steam_offline(adb, serial)
+    # An app that refuses Steam commands fails here, before anything is claimed.
+    if not steam_call(adb, serial, "status").get("steamRunning") and op == "auto":
+        return steam_call(adb, serial, op)
+    unchecked = leases.claim_online(adb, serial, PACKAGE, wait, ignore_unreachable)
+    # A failed reply does not prove Steam stayed offline, so the claim stays until `steam offline`.
+    response = steam_call(adb, serial, op)
+    if unchecked:
+        response["warnings"].append("Could not ask these devices whether they are online: " + ", ".join(map(str, unchecked)))
+    return {**response, "onlineClaim": True}
+
+
+def defer_to_online(adb: str, serial: str) -> None:
+    """Refuse to bring Steam online here while another device holds the online claim."""
+    try:
+        if steam_call(adb, serial, "status").get("offlineNow"):
+            return
+    except ControlError:
+        pass
+    held, _ = leases.online_elsewhere(adb, serial)
+    if held:
+        raise leases.online_refusal(held)
+
+
+def release(adb: str, serial: str) -> dict:
+    result = {"ok": True}
+    if online_record(adb, serial):
+        with leases.working(adb, serial, PACKAGE):
+            steam_offline(adb, serial)
+        result["steamOffline"] = True
+    result["reservation"] = leases.guard(adb, serial, PACKAGE, "release")
+    return result
 
 
 def execute(args: argparse.Namespace, adb: str, serial: str) -> dict:
     command = args.command
     if command == "reservation":
         return {"ok": True, "reservation": leases.public(*leases.snapshot(adb, serial)[1:])}
-    if command in ("release", "hold", "hide"):
+    if command == "release":
+        return release(adb, serial)
+    if command in ("hold", "hide"):
         status = leases.guard(adb, serial, PACKAGE, command, getattr(args, "minutes", 0) * 60)
         return {"ok": True, "reservation": status}
     if command == 'xr-frame':
@@ -1523,6 +1612,8 @@ def execute(args: argparse.Namespace, adb: str, serial: str) -> dict:
             if current.get("running") and current.get("mode") == wanted and current.get("phase") not in {"STOPPING", "FAILED"}:
                 state = wait_for_phase(adb, serial, "READY", args.timeout) if args.wait else get_state(adb, serial)
                 return add_serial(dict(state, reused=True), serial)
+        if args.mode == "steam":
+            defer_to_online(adb, serial)
         started = start_session(adb, serial, request)
         if args.wait:
             return add_serial(wait_for_phase(adb, serial, "READY", args.timeout), serial)
@@ -1581,6 +1672,9 @@ def execute(args: argparse.Namespace, adb: str, serial: str) -> dict:
         return add_serial(wait_for_artifacts(adb, serial, state, args.artifact_timeout), serial)
 
     if command == "resume":
+        session = get_state(adb, serial).get("session") or {}
+        if session.get("suspended") and session.get("mode") == "steam":
+            defer_to_online(adb, serial)
         return add_serial(checked(provider_call(adb, serial, "resume"), "RESUME_FAILED"), serial)
 
     if command == "launch":
@@ -1588,6 +1682,8 @@ def execute(args: argparse.Namespace, adb: str, serial: str) -> dict:
             raise ControlError("launch takes a Steam app id or --game, not both", "INVALID_ARGUMENTS")
         if args.game is not None:
             game = find_game(adb, serial, args.game)
+            if not game.get("withoutSteam"):
+                defer_to_online(adb, serial)
             open_game_link(adb, serial, game["id"])
             response = {"ok": True, "command": "launch", "game": game}
             if args.wait:
@@ -1595,6 +1691,7 @@ def execute(args: argparse.Namespace, adb: str, serial: str) -> dict:
                                    lambda s: focused(s, None), args.timeout, 0.5)
                 response["focus"] = state["session"].get("focus")
             return add_serial(response, serial)
+        defer_to_online(adb, serial)
         response = checked(provider_call(adb, serial, "launch", request={"appId": str(args.app_id)}), "LAUNCH_FAILED")
         if args.wait:
             state = wait_until(adb, serial, f"app {args.app_id} to have focus",
@@ -1736,7 +1833,7 @@ def execute(args: argparse.Namespace, adb: str, serial: str) -> dict:
         return add_serial(setting_control(adb, serial, args.label, args.tag, value, not args.here), serial)
 
     if command == "steam":
-        return add_serial(steam(adb, serial, args.steam_op or "status"), serial)
+        return add_serial(steam(adb, serial, args.steam_op or "status", args.wait, args.ignore_unreachable), serial)
 
     if command == "ui":
         if args.ui_op != "dump" and not args.tag and not args.match:
@@ -2236,6 +2333,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     steam_cmd = commands.add_parser("steam", help="Steam offline mode, sign-in and cloud sync from Steam's logs (debugging tools)")
     steam_cmd.add_argument("steam_op", nargs="?", choices=["status", "online", "offline", "auto"], default="status")
+    steam_cmd.add_argument("--wait", type=int, default=0,
+                           help="with online: seconds to wait for another device to give up the online claim")
+    steam_cmd.add_argument("--ignore-unreachable", action="store_true",
+                           help="with online: go ahead although a connected device did not answer")
 
     profile = commands.add_parser("proot-profile", help="profile PRoot syscall handlers in the next session, or rank a saved log")
     profile_ops = profile.add_subparsers(dest="profile_op", required=True)

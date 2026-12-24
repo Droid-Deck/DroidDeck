@@ -53,6 +53,7 @@ class Tier2RefusedTest(unittest.TestCase):
         built = subprocess.run([compiler, '-std=gnu11', '-g', '-Wall', '-Wno-unused-function', '-UNDEBUG',
                                 '-I', str(tmp), '-idirafter', str(headers), '-I', str(SRC),
                                 str(Path(__file__).with_name('lsfg_npu_t2_refused_harness.c')),
+                                str(SRC / 'framegen_hold.c'),
                                 '-pthread', '-o', str(cls.binary)], capture_output=True, text=True)
         if built.returncode:
             raise AssertionError(built.stdout + built.stderr)

@@ -347,6 +347,44 @@ public final class LinuxRuntimeInstaller {
         for (File file : files) file.delete();
     }
 
+    /** Reports one download made of several files as one percent. */
+    static final class CombinedDownload {
+        private final ProgressListener listener;
+        private final String stage;
+        private final long total;
+        private final long kept;
+        private long before;
+
+        /** [kept]: bytes of the last part that an earlier attempt saved; they count from the start. */
+        CombinedDownload(ProgressListener listener, String stage, long total, long kept) {
+            this.listener = listener;
+            this.stage = stage;
+            this.total = Math.max(total, 1L);
+            this.kept = kept;
+        }
+
+        void lastPart(long size, float fraction) { report(before, size, fraction); }
+
+        void part(long size, float fraction) { report(before + kept, size, fraction); }
+
+        private void report(long done, long size, float fraction) {
+            if (listener != null) listener.onProgress(Step.DOWNLOADING, stage, percent(done, size, fraction, total));
+        }
+
+        void done(long size) { before += size; }
+
+        kotlin.jvm.functions.Function1<AddonPack.State, kotlin.Unit> pack(long size) {
+            return state -> {
+                if (state instanceof AddonPack.State.Downloading) part(size, ((AddonPack.State.Downloading) state).getProgress());
+                return kotlin.Unit.INSTANCE;
+            };
+        }
+    }
+
+    static int percent(long before, long size, float fraction, long total) {
+        return (int) Math.min(100L, Math.round((before + size * (double) Math.max(0f, Math.min(1f, fraction))) * 100.0 / total));
+    }
+
     private static kotlin.jvm.functions.Function1<AddonPack.State, kotlin.Unit> packProgress(ProgressListener listener, String stage) {
         return state -> {
             if (listener != null && state instanceof AddonPack.State.Downloading) {
@@ -374,7 +412,7 @@ public final class LinuxRuntimeInstaller {
 
     private static boolean installOnce(Context context, Release release, ProgressListener listener) {
         File archive = new File(context.getCacheDir(), archiveName(release));
-        boolean keepPartial = false;
+        boolean keepPartial = true;
         try {
             deleteOtherArchives(context.getCacheDir(), archive.getName());
             File pendingRemoval = removalDirectory(LinuxRuntime.rootDir(context));
@@ -382,6 +420,9 @@ public final class LinuxRuntimeInstaller {
             if (!discard(pendingRemoval, null)) throw new IOException("Cannot clear the previous runtime: " + pendingRemoval);
             emptyTrash(LinuxRuntime.rootDir(context).getParentFile());
             String downloading = context.getString(R.string.rtinst_downloading);
+            RuntimeAutoUpdate.downloading(context, release.version, true);
+            long prootSize = LinuxRuntime.patchedProot(context) || AddonPack.PROOT.installed(context) ? 0L : AddonPack.PROOT.getSize();
+            long audioSize = AddonPack.DIRECTAUDIO.installed(context) ? 0L : AddonPack.DIRECTAUDIO.getSize();
             if (!LinuxRuntime.patchedProot(context)) AddonPack.PROOT.ensure(context, ignored -> kotlin.Unit.INSTANCE);
             AddonPack.DIRECTAUDIO.ensure(context, ignored -> kotlin.Unit.INSTANCE);
             boolean verifiedArchive = false;
@@ -389,35 +430,43 @@ public final class LinuxRuntimeInstaller {
                 if (listener != null) listener.onProgress(Step.VERIFYING, context.getString(R.string.rtinst_verifying), -1);
                 verifiedArchive = release.sha256.equalsIgnoreCase(Hashes.sha256(archive));
             }
-            if (!verifiedArchive) {
-                if (listener != null) listener.onProgress(Step.DOWNLOADING, downloading, 0);
+            CombinedDownload download = new CombinedDownload(listener, downloading, prootSize + audioSize + release.size, 0L);
+            if (verifiedArchive) {
+                download.done(release.size);
+                download.part(0L, 0f);
+            } else {
+                long saved = Downloader.completedBytes(archive, release.sha256);
+                download.lastPart(release.size, release.size > 0 ? (float) saved / release.size : 0f);
                 boolean ok = Downloader.downloadFile(release.url, archive, true, release.sha256, (fraction) -> {
-                    if (listener != null) {
-                        listener.onProgress(Step.DOWNLOADING, downloading,
-                                fraction < 0 ? -1 : Math.round(fraction * 95f));
-                    }
+                    if (fraction >= 0) download.lastPart(release.size, fraction);
                 });
                 if (!ok) {
-                    keepPartial = true;
+                    RuntimeAutoUpdate.downloading(context, release.version, Downloader.canContinue(archive, release.size, release.sha256));
                     return fail("Cannot download the runtime", Downloader.lastFailure());
                 }
+                download.done(release.size);
             }
-            kotlin.jvm.functions.Function1<AddonPack.State, kotlin.Unit> packWait = state -> {
-                if (listener != null && state instanceof AddonPack.State.Downloading) {
-                    listener.onProgress(Step.DOWNLOADING, downloading, -1);
-                }
-                return kotlin.Unit.INSTANCE;
-            };
-            if (!LinuxRuntime.patchedProot(context) && !AddonPack.PROOT.await(context, () -> true, packWait)
+            if (!LinuxRuntime.patchedProot(context) && !AddonPack.PROOT.await(context, () -> true, download.pack(prootSize))
                     && !LinuxRuntime.stockProotAllowed(context)) {
-                keepPartial = true;
+                RuntimeAutoUpdate.downloading(context, release.version, AddonPack.PROOT.getCutOff());
                 return fail("Cannot download proot", AddonPack.PROOT.getFailure());
             }
-            if (!AddonPack.DIRECTAUDIO.await(context, () -> true, packWait)) {
-                keepPartial = true;
+            download.done(prootSize);
+            if (!AddonPack.DIRECTAUDIO.await(context, () -> true, download.pack(audioSize))) {
+                RuntimeAutoUpdate.downloading(context, release.version, AddonPack.DIRECTAUDIO.getCutOff());
                 return fail("Cannot download DirectAudio", AddonPack.DIRECTAUDIO.getFailure());
             }
-            if (listener != null) listener.onProgress(Step.DOWNLOADING, downloading, 100);
+            download.done(audioSize);
+            download.part(0L, 0f);
+
+            keepPartial = false;
+            RuntimeAutoUpdate.downloading(context, release.version, false);
+            if (!verifiedArchive) {
+                if (listener != null) listener.onProgress(Step.VERIFYING, context.getString(R.string.rtinst_verifying), -1);
+                String actual = Hashes.sha256(archive);
+                if (!release.sha256.equalsIgnoreCase(actual))
+                    return fail("Runtime checksum mismatch", "wanted " + release.sha256 + ", got " + actual);
+            }
 
             File root = LinuxRuntime.rootDir(context);
             File staging = new File(root.getParentFile(), LinuxRuntime.DIR + ".new");

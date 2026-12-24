@@ -184,7 +184,7 @@ fun ComponentsPage(
     val density = LocalDensity.current
     val inputMode = LocalInputModeManager.current
     val openComp = (if (comp == "fex") FEX_TAB else comp).takeIf { it in COMPONENT_LINES }
-    BackHandler(onBack = onBack)
+    BackHandler(enabled = !LocalRailPage.current, onBack = onBack)
     var scopeMenu by remember { mutableStateOf(false) }
     var selectedGameKey by remember(initialGameKey) { mutableStateOf(initialGameKey) }
     var fexMenu by remember { mutableStateOf(false) }
@@ -246,10 +246,12 @@ fun ComponentsPage(
                     ComponentsManager.gameComponents(ctx, game.profileKey),
                 )
             }
+            val current = withContext(Dispatchers.IO) { GameEnvironmentStore.read(ctx) }
             if (profileLoadGeneration == generation && selectedGameKey == game.profileKey) {
                 gameProtonChoice = choice
                 gameProtonId = id
                 gameComponents = components
+                environment = current
             }
         } catch (error: CancellationException) {
             throw error
@@ -466,9 +468,11 @@ fun ComponentsPage(
 
     val checked = if (catalogAt > 0) DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(catalogAt * 1000)) else stringResource(R.string.comp_never)
     val firstRow = remember { FocusRequester() }
-    LaunchedEffect(requestInitialFocus) {
+    LaunchedEffect(requestInitialFocus, ComponentsEntry.asks) {
         if (!requestInitialFocus || selectedGame != null || inputMode.inputMode != InputMode.Keyboard) return@LaunchedEffect
+        val returns = ComponentsEntry.returns
         delay(Motion.ms(200).toLong())
+        if (ComponentsEntry.returns != returns) return@LaunchedEffect
         focusSoon { tabFocus.getValue(tab) }
     }
     var pageFocused by remember { mutableStateOf(false) }
@@ -1195,7 +1199,7 @@ fun ComponentsPage(
             selectedGame.gameFiles,
             winOpen,
             compat = selectedGame.protonPrefix,
-            steamAppId = selectedGame.appId.takeIf { selectedGame.library != Library.ADDED },
+            steamAppId = selectedGame.appId.takeIf { selectedGame.library != Library.ADDED && selectedGame.library != Library.STEAM_SHORTCUT },
             game = selectedGame,
         ) {
             winComponentsOpen = null
@@ -1861,4 +1865,9 @@ private fun gpuCardValue(gpu: GpuDriversState, auto: String): String {
             ?: if (gpu.display.name == gpu.runtime.name) gpu.display.name else stringResource(R.string.gpu_summary_mix, gpu.display.name, gpu.runtime.name)
     }
     return if (gpu.display.pending) stringResource(R.string.gpu_summary_restart, value) else value
+}
+
+internal object ComponentsEntry {
+    var asks by androidx.compose.runtime.mutableIntStateOf(0)
+    var returns = 0
 }

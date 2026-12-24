@@ -32,6 +32,13 @@ struct surface { int unused; };
 struct vkp_draw { int unused; };
 struct dmabuf_buffer { int fd; void *slot; };
 typedef struct AHardwareBuffer { int unused; } AHardwareBuffer;
+struct droiddeck_color { int dataspace; };
+#include "direct_choice.h"
+#define AHB_COPY_CHOSEN (-2)
+static struct dd_direct_choice g_choice;
+static struct surface *g_choice_for;
+static struct droiddeck_color hdr = {1};
+static int is_hdr;
 DEFINES
 STRUCT
 static unsigned g_stat_zero_copy;
@@ -65,7 +72,7 @@ static int droiddeck_surface_dup_acquire(const struct surface *s, const struct d
     assert(fd >= 0);
     return fd;
 }
-static const void *droiddeck_surface_color(struct surface *s) { (void)s; return NULL; }
+static const struct droiddeck_color *droiddeck_surface_color(struct surface *s) { (void)s; return is_hdr ? &hdr : NULL; }
 static void droiddeck_surface_describe(struct surface *s, char *out, size_t n) { (void)s; snprintf(out, n, "game"); }
 static void droiddeck_log(const char *tag, const char *fmt, ...) { (void)tag; (void)fmt; ++logs; }
 static int sc_layer_present_ahb(AHardwareBuffer *a, int w, int h, int acquire, void *token, int sw, int sh,
@@ -86,6 +93,15 @@ static void run(int fd, int can_export, int copyable) {
     ab.id = 7; ab.w = 64; ab.h = 64; ab.fence_fd = -1;
     b.slot = &ab;
     export_ok = can_export;
+    if (explicit_proof == 1 && draw) {
+        assert(ahb_swapchain_present(&b, &s, 64, 64, draw) == AHB_COPY_CHOSEN);
+        assert(!presents && !exports && !polls && !logs && !ab.on_layer);
+        is_hdr = 1;
+        assert(ahb_swapchain_present(&b, &s, 64, 64, draw) == 0 && presents == 1);
+        is_hdr = presents = 0;
+        ab.on_layer = 0;
+        for (int i = 0; i < DD_COPY_SLOW_MAX; i++) dd_direct_copied(&g_choice, now_ns(), DD_COPY_SLOW_NS);
+    }
     int r = ahb_swapchain_present(&b, &s, 64, 64, draw);
     if (explicit_proof) {
         assert(exports == 0 && polls == 0);
@@ -132,7 +148,7 @@ class ZeroCopyAcquireFenceTest(unittest.TestCase):
         probe.write_text(source)
         cls.binary = probe.with_suffix('')
         built = subprocess.run([cc, '-std=c11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', '-UNDEBUG',
-                                '-include', 'stdio.h', '-I', str(SRC.parent / 'prebuilt/include'), str(probe),
+                                '-include', 'stdio.h', '-I', str(SRC), '-I', str(SRC.parent / 'prebuilt/include'), str(probe),
                                 '-o', str(cls.binary)],
                                capture_output=True, text=True)
         if built.returncode:
@@ -143,8 +159,11 @@ class ZeroCopyAcquireFenceTest(unittest.TestCase):
                                 timeout=10)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_explicit_fence_goes_to_display_without_dmabuf_ioctl(self):
+    def test_explicit_fence_goes_to_display_without_dmabuf_ioctl_once_copies_wait(self):
         self.scenario(5, 0, explicit_proof=1)
+
+    def test_a_frame_that_cannot_be_copied_is_shown_directly_at_once(self):
+        self.scenario(5, 0, copyable=0, explicit_proof=1)
 
     def test_failed_explicit_dup_never_falls_through_to_legacy(self):
         self.scenario(5, 1, explicit_proof=2)

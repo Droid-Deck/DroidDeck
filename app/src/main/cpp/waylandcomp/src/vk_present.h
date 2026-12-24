@@ -83,6 +83,7 @@ int vkp_device_lost(void);
  * buffer references and withhold DMA-BUF releases until the app process exits.
  * This terminal state is distinct from genuine device loss. */
 int vkp_completion_unknown(void);
+int vkp_device_unusable(void);
 /* Only release or replace frame generation resources after confirmed completion. */
 int vkp_framegen_wait_idle(void);
 
@@ -125,7 +126,8 @@ int vkp_pass_begin_hdr(int scene_w, int scene_h, const struct vkp_draw *draws, i
 
 struct vkp_blit {
     struct vkp_image *src, *dst;
-    int wait_fd;
+    int wait_fd;  /* the destination's last use */
+    int src_fd;   /* the source's last write */
 };
 int vkp_blit_images(const struct vkp_blit *blits, int n);
 int vkp_image_readback(struct vkp_image *src, uint32_t *out, int max_px);

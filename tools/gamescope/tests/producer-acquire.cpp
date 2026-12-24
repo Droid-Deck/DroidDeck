@@ -15,6 +15,7 @@ int main()
     auto fd = std::make_shared<ProducerFence>(readEnd);
     assert(fd->SyncStatus() < 0); // ordinary pipe must never become a ready writer fence
     assert(fd->SignaledFd() < 0);
+    assert(fd->ForwardFd(true) < 0 && fd->ForwardFd(false) < 0);
     int a, b;
     PendingProducerFence old{fd, 21, &a};
     assert(!old.Consume(true, 22, &a));
