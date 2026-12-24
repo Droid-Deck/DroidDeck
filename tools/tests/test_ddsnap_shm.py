@@ -10,10 +10,23 @@ SNAPSHOT = Path(__file__).resolve().parents[1] / "snapshot"
 
 PROGRAM = r"""
 #define main ddsnap_main
+#define rsys limited_rsys
 #include "ddsnap.c"
+#undef rsys
 #undef main
 #undef NDEBUG
 #include <assert.h>
+
+// ddsnap's raw system calls, with no room left for a file below full/
+long kernel_rsys(long n, long a, long b, long c, long d, long e, long f) __asm__("rsys");
+long limited_rsys(long n, long a, long b, long c, long d, long e, long f) {
+  char path[64], target[PATH_LEN] = "";
+  if (n == SYS_pwrite64) {
+    snprintf(path, sizeof(path), "/proc/self/fd/%d", (int)a);
+    if (readlink(path, target, sizeof(target) - 1) > 0 && strstr(target, "/full/")) return -ENOSPC;
+  }
+  return kernel_rsys(n, a, b, c, d, e, f);
+}
 
 static void link_of(int fd, char *target, size_t size) {
   char path[64];
@@ -31,12 +44,13 @@ int main(int argc, char **argv) {
   assert(write(data, "content", 7) == 7);
   close(data);
   snapdir = ".";
-  objs = calloc(3, sizeof(*objs));
-  set.nobjs = 3;
-  for (int i = 0; i < 3; i++) objs[i] = (struct snap_obj){.kind = OBJ_MEMFILE, .size = 4096, .data_len = 7, .deleted = 1};
+  objs = calloc(4, sizeof(*objs));
+  set.nobjs = 4;
+  for (int i = 0; i < 4; i++) objs[i] = (struct snap_obj){.kind = OBJ_MEMFILE, .size = 4096, .data_len = 7, .deleted = 1};
   snprintf(objs[0].path, sizeof(objs[0].path), "%s/shm/.steam.a1 (deleted)", argv[1]);
   snprintf(objs[1].path, sizeof(objs[1].path), "%s/gone/shm/.steam.b2 (deleted)", argv[1]);
   snprintf(objs[2].path, sizeof(objs[2].path), "/memfd:other (deleted)");
+  snprintf(objs[3].path, sizeof(objs[3].path), "%s/full/shm/.steam.c3 (deleted)", argv[1]);
   create_objects();
 
   // a removed file again, in the folder it was in, and taken for shared memory by the next save
@@ -44,7 +58,7 @@ int main(int argc, char **argv) {
   snprintf(folder, sizeof(folder), "%s/shm/", argv[1]);
   link_of(obj_fd(0), target, sizeof(target));
   assert(!strncmp(target, folder, strlen(folder)) && strstr(target, " (deleted)") && memfile_link(target));
-  for (int i = 0; i < 3; i++) {
+  for (int i = 0; i < 4; i++) {
     struct stat st;
     assert(fstat(obj_fd(i), &st) == 0 && st.st_size == 4096);
     assert(pread(obj_fd(i), buf, 7, 0) == 7 && !memcmp(buf, "content", 7));
@@ -77,8 +91,10 @@ class DdsnapShmTest(unittest.TestCase):
             subprocess.run([cc, "-O1", "-w", "-I", SNAPSHOT, src, "-o", exe], check=True)
             work = Path(tmp) / "work"
             os.makedirs(work / "shm")
+            os.makedirs(work / "full/shm")
             subprocess.run([*prefix, exe, work], check=True, timeout=30)
             self.assertEqual([], os.listdir(work / "shm"))
+            self.assertEqual([], os.listdir(work / "full/shm"))
 
 
 if __name__ == "__main__":

@@ -3504,9 +3504,40 @@ static int removed_shm_file(const char *path, int id) {
   char fresh[PATH_LEN + 48];
   if (path[0] != '/' || !strstr(path, "/shm/")) return -1;
   snprintf(fresh, sizeof(fresh), "%.*s/.ddsnap-%d-%d", (int)(name - path), path, (int)getpid(), id);
+  // the next save reads it back with " (deleted)" behind it
+  if (strlen(fresh) + sizeof(" (deleted)") > PATH_LEN) return -1;
   int fd = (int)syscall(SYS_openat, AT_FDCWD, fresh, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
   if (fd >= 0) syscall(SYS_unlinkat, AT_FDCWD, fresh, 0);
   return fd;
+}
+
+static int fill_memfile(int fd, int data, const struct snap_obj *o) {
+  if (syscall(SYS_ftruncate, fd, (long)o->size) != 0) return -1;
+  int failed = 0;
+  char *buf = malloc(CHUNK);
+  if (o->flags & MEMFILE_SPARSE) {
+    // pieces: the holes between them stay holes
+    for (uint64_t at = 0; !failed && at + 16 <= o->data_len;) {
+      uint64_t head[2];
+      read_all(data, head, sizeof(head), (off_t)(o->data_off + at));
+      at += sizeof(head);
+      for (uint64_t done = 0; !failed && done < head[1]; done += CHUNK) {
+        size_t step = head[1] - done > CHUNK ? CHUNK : head[1] - done;
+        read_all(data, buf, step, (off_t)(o->data_off + at + done));
+        failed = syscall(SYS_pwrite64, fd, buf, step, head[0] + done) != (long)step;
+      }
+      at += head[1];
+    }
+  } else {
+    for (uint64_t at = 0; !failed && at < o->data_len; at += CHUNK) {
+      size_t step = o->data_len - at > CHUNK ? CHUNK : o->data_len - at;
+      read_all(data, buf, step, (off_t)(o->data_off + at));
+      failed = syscall(SYS_pwrite64, fd, buf, step, at) != (long)step;
+    }
+  }
+  free(buf);
+  if (failed) return -1;
+  return syscall(SYS_ftruncate, fd, (long)o->size) == 0 ? 0 : -1;
 }
 
 // Both ends of a TCP connection inside the set, as a new loopback connection: sv[0] for o, sv[1] for its peer.
@@ -3652,35 +3683,16 @@ static void create_objects(void) {
         if (del) {
           *del = 0;
           fd = removed_shm_file(clean, i);
+          if (fd >= 0 && fill_memfile(fd, data, o) == 0) break;
+          // the storage is full: a memfd needs none
+          if (fd >= 0) syscall(SYS_close, fd);
+          fd = -1;
         }
         if (!o->deleted && clean[0] == '/') fd = (int)syscall(SYS_openat, AT_FDCWD, clean, O_RDWR | O_CREAT | O_TRUNC, 0600);
         // A neutral name: the native hook closes memfds it takes for its own handoff table at every exec.
         if (fd < 0) fd = (int)syscall(SYS_memfd_create, "ddsnap", MFD_ALLOW_SEALING);
         if (fd >= 0) {
-          char *buf = malloc(CHUNK);
-          syscall(SYS_ftruncate, fd, (long)o->size);
-          if (o->flags & MEMFILE_SPARSE) {
-            // pieces: the holes between them stay holes
-            for (uint64_t at = 0; at + 16 <= o->data_len;) {
-              uint64_t head[2];
-              read_all(data, head, sizeof(head), (off_t)(o->data_off + at));
-              at += sizeof(head);
-              for (uint64_t done = 0; done < head[1]; done += CHUNK) {
-                size_t step = head[1] - done > CHUNK ? CHUNK : head[1] - done;
-                read_all(data, buf, step, (off_t)(o->data_off + at + done));
-                syscall(SYS_pwrite64, fd, buf, step, head[0] + done);
-              }
-              at += head[1];
-            }
-          } else {
-            for (uint64_t at = 0; at < o->data_len; at += CHUNK) {
-              size_t step = o->data_len - at > CHUNK ? CHUNK : o->data_len - at;
-              read_all(data, buf, step, (off_t)(o->data_off + at));
-              syscall(SYS_pwrite64, fd, buf, step, at);
-            }
-          }
-          free(buf);
-          syscall(SYS_ftruncate, fd, (long)o->size);
+          if (fill_memfile(fd, data, o) != 0) say("shared memory %d (%s) is incomplete", i, o->path);
         }
         break;
       }
