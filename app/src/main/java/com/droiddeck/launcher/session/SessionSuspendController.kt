@@ -345,11 +345,20 @@ internal class SessionSuspendController(
     }
 
     private fun endRequest(control: File) {
-        try {
-            control.writeText(NO_REQUEST)
-        } catch (_: IOException) {
-        }
-        holdFile(control).delete()
+        val hold = holdFile(control)
+        if (write(control, NO_REQUEST)) hold.delete() else write(hold, NO_REQUEST)
+    }
+
+    private fun endScopedRequests(requests: List<File>) = requests.forEach {
+        write(it, "")
+        it.delete()
+    }
+
+    private fun write(file: File, request: String) = try {
+        file.writeText(request)
+        true
+    } catch (_: IOException) {
+        false
     }
 
     private fun holdFile(control: File) = File(control.parentFile, "${control.name}.hold")
@@ -638,7 +647,7 @@ internal class SessionSuspendController(
             hold.writeText(NO_REQUEST)
             requests.forEach { it.writeText(READ_BACK_REQUEST) }
         } catch (_: IOException) {
-            requests.forEach { it.delete() }
+            endScopedRequests(requests)
             endRequest(control)
             return
         }
@@ -657,7 +666,7 @@ internal class SessionSuspendController(
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
         } finally {
-            requests.forEach { it.delete() }
+            endScopedRequests(requests)
             endRequest(control)
         }
         pagedIn(chosen.size, memoryKb(targets).second, before, available, nowMillis() - start)

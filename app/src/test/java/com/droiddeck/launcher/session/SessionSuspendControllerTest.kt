@@ -9,6 +9,7 @@ import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -729,6 +730,18 @@ class SessionSuspendControllerTest {
         fixture.availableKb = 3_500_000L
         fixture.controller.freeze(pageOut = true) { assertTrue(it) }
         fixture.controller.resume { assertTrue(it) }
+        assertEquals("2 0", fixture.requestSeenBy(GAME))
+    }
+
+    @Test fun aControlThatCannotBeWrittenLeavesNoReadBackBehind() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.controller.freeze(pageOut = true) { assertTrue(it) }
+        fixture.control.writeText("0")
+        assertTrue(fixture.control.setReadOnly())
+        assumeFalse(fixture.control.canWrite())
+        fixture.controller.resume { assertTrue(it) }
+        assertEquals("0", fixture.control.readText())
         assertEquals("2 0", fixture.requestSeenBy(GAME))
     }
 
