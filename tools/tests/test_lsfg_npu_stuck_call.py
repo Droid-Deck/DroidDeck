@@ -196,7 +196,14 @@ static const lsfg_npu_rpc transport = {"stand-in", session_control, handle_open,
                                        mem_alloc, mem_free, mem_to_fd, NULL, NULL};
 
 /* ---- the client's side: the raw protocol ---- */
-static void log_line(void *ctx, const char *line) { (void)ctx; fprintf(stderr, "  [serve] %s\n", line); }
+static int vtcm_waits, vtcm_left;              /* engines that waited for one of the other kind; whose client left then */
+static void log_line(void *ctx, const char *line) {
+    (void)ctx; fprintf(stderr, "  [serve] %s\n", line);
+    pthread_mutex_lock(&mu);
+    vtcm_waits += !!strstr(line, "waiting for the engine before");
+    vtcm_left += !!strstr(line, "client left while the engine before");
+    pthread_mutex_unlock(&mu);
+}
 static lsfg_npu_local_config config;
 static long long ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000; }
 static void nap(int m) { struct timespec t = {m / 1000, (m % 1000) * 1000000L}; nanosleep(&t, NULL); }
@@ -532,6 +539,42 @@ static void two_opens_during_kill(void) {
 
 static int none_unlimited(void) { return lsfg_npu_local_unlimited() == 0; }
 
+static int waits_for_vtcm(void) { return count(&vtcm_waits); }
+static int left_the_wait(void) { return count(&vtcm_left); }
+/* An engine is only opened once the one before it, with the other VTCM limit, has closed; and not at all for a client
+   that has left by then */
+static void other_limit(int before, int after, int leaves) {
+    assert(wait_for(settled, 2000) && wait_for(none_unlimited, 2000));
+    config.vtcm_bytes = before;
+    const int a = connect_hello();
+    assert(a >= 0 && run(a, 0, 1000) == LSFG_NPU_DONE);
+    assert(lsfg_npu_local_unlimited() == !before);
+    pthread_mutex_lock(&mu); pause_close = 1; vtcm_waits = vtcm_left = 0; const int opened = open_calls; pthread_mutex_unlock(&mu);
+    close(a);
+    assert(wait_for(is_close_paused, 2000));
+    config.vtcm_bytes = after;
+    const int b = connect_slot();
+    assert(b >= 0 && lsfg_npu_local_unlimited() == 1);
+    put(b, LSFG_NPU_HELLO, 0, 0);
+    assert(wait_for(waits_for_vtcm, 2000));
+    lsfg_npu_msg r;
+    assert(!answer(b, &r, 50) && count(&open_calls) == opened);
+    if (leaves) {
+        close(b);
+        assert(wait_for(left_the_wait, 2000));
+        close_proceed();
+        assert(wait_for(settled, 2000) && wait_for(none_unlimited, 2000) && count(&open_calls) == opened);
+    } else {
+        close_proceed();
+        assert(answer(b, &r, 3000) && r.type == LSFG_NPU_READY && count(&open_calls) > opened);
+        if (after) assert(wait_for(none_unlimited, 2000));
+        assert(run(b, 0, 1000) == LSFG_NPU_DONE);
+        close(b);
+    }
+    assert(wait_for(settled, 2000));
+    config.vtcm_bytes = 0;
+}
+
 int main(int argc, char **argv) {
     assert(argc == 2);
     lsfg_npu_local_config_init(&config);
@@ -568,27 +611,9 @@ int main(int argc, char **argv) {
     close(a);
     assert(wait_for(settled, 2000) && count(&kills_asked) == 0);
     assert(wait_for(none_unlimited, 2000));
-    /* A limited successor waits until an unlimited predecessor has actually closed its DSP handle. */
-    a = connect_hello();
-    assert(a >= 0 && run(a, 0, 1000) == LSFG_NPU_DONE);
-    assert(lsfg_npu_local_unlimited() == 1);
-    pthread_mutex_lock(&mu); pause_close = 1; pthread_mutex_unlock(&mu);
-    close(a);
-    assert(wait_for(is_close_paused, 2000));
-    config.vtcm_bytes = LSFG_NPU_ENGINE_VTCM_NEED;
-    int successor_fd = connect_slot();
-    assert(successor_fd >= 0 && lsfg_npu_local_unlimited() == 1);
-    const int calls_before_successor = count(&open_calls);
-    put(successor_fd, LSFG_NPU_HELLO, 0, 0);
-    lsfg_npu_msg successor_reply;
-    assert(!answer(successor_fd, &successor_reply, 150));
-    assert(count(&open_calls) == calls_before_successor);
-    close_proceed();
-    assert(answer(successor_fd, &successor_reply, 3000) && successor_reply.type == LSFG_NPU_READY);
-    assert(lsfg_npu_local_unlimited() == 0);
-    close(successor_fd);
-    assert(wait_for(settled, 2000));
-    config.vtcm_bytes = 0;
+    other_limit(0, LSFG_NPU_ENGINE_VTCM_NEED, 0);
+    other_limit(LSFG_NPU_ENGINE_VTCM_NEED, 0, 0);
+    other_limit(0, LSFG_NPU_ENGINE_VTCM_NEED, 1);
     /* a HELLO that fails before the engine's open leaves no open under way behind it */
     a = connect_slot();
     assert(a >= 0);

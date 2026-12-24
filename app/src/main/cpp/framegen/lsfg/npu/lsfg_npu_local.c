@@ -132,6 +132,7 @@ typedef struct {
     int t2_fds[TF_FD_SLOTS];
     region_t mip[LSFG_NPU_LEVELS], alpha[LSFG_NPU_LEVELS][2], beta[LSFG_NPU_BETAS], motion[3]; uint32_t nmotion;
     lsfg_npu_msg lay; uint32_t w, h; int made;
+    int holds_vtcm;                             // counted in vtcm_held (vtcm_take)
     int counted; unsigned gen;                   // this server's DSP handle is counted (handle_begin), opened after the gen-th kill
     int opening;                                 // its open is the one under way (open_begin to open_done)
     _Atomic long long hello_until;               // HELLO deadline; -1 once the watcher has cancelled this connection
@@ -289,12 +290,39 @@ static void stats_reset(server *s) {
     s->pre_runs = s->flow_runs = s->again_runs = 0;
     s->pre_s = s->pre_max = s->flow_s = s->flow_max = s->flow_dsp_s = s->frame_s = s->frame_max = s->again_s = s->again_max = 0;
 }
+// Engines with (1) and without (0) a limit on their VTCM. One is not opened beside one of the other kind that is still
+// closing: it would find no VTCM, or settle for less than it could have.
+static pthread_mutex_t vtcm_mu = PTHREAD_MUTEX_INITIALIZER;
+static int vtcm_held[2];
+static int vtcm_take(server *s) {
+    const int kind = s->vtcm_bytes != 0;
+    for (int waited = 0;; waited += 10) {
+        pthread_mutex_lock(&vtcm_mu);
+        const int ok = !vtcm_held[!kind];
+        if (ok) { vtcm_held[kind]++; s->holds_vtcm = 1; }
+        pthread_mutex_unlock(&vtcm_mu);
+        if (ok) return 1;
+        char b;
+        if (s->sock >= 0 && recv(s->sock, &b, 1, MSG_PEEK | MSG_DONTWAIT) == 0) { say(s, "the client left while the engine before its own was closing"); return 0; }
+        if (waited >= LSFG_NPU_LOCAL_STUCK_MS + LSFG_NPU_LOCAL_REOPEN_WAIT_MS) { say(s, "the engine before this one is still closing: not opened"); return 0; }
+        if (!waited) say(s, "waiting for the engine before this one to close");
+        sleep_us(10000);
+    }
+}
+static void vtcm_give(server *s) {
+    if (!s->holds_vtcm) return;
+    pthread_mutex_lock(&vtcm_mu);
+    vtcm_held[s->vtcm_bytes != 0]--;
+    pthread_mutex_unlock(&vtcm_mu);
+    s->holds_vtcm = 0;
+}
 // A DSP call under way (the watchdog's clock)
 static void call_begin(server *s) { atomic_store(&s->busy_ms, now_ms()); }
 static void call_end(server *s) { atomic_store(&s->busy_ms, 0); }
 // The prepared size let go: the engine closed, the block freed
 static void net_free(server *s) {
     if (s->eng) { call_begin(s); lsfg_npu_engine_close(s->eng); call_end(s); s->eng = NULL; }
+    vtcm_give(s);
     for (int i = 1; i < TF_FD_SLOTS; i++) {
         if (s->t2_fds[i] >= 0) { close(s->t2_fds[i]); s->t2_fds[i] = -1; }
     }
@@ -528,16 +556,7 @@ static int net_make(server *s, uint32_t w, uint32_t h) {
     off += s->bac_out_cap;
     s->mem_size = round_up(off + s->page, s->page);   // (a page past the last output: the engine's vector stores may run past a row's end)
     if (s->mem_size > LSFG_NPU_LOCAL_MEM_MAX) { say(s, "%ux%u needs %zu bytes of shared memory: too much", w, h, s->mem_size); s->mem_size = 0; return 0; }
-    /* A limited successor must not allocate VTCM until a previous unlimited engine has finished closing. */
-    if (s->vtcm_bytes) {
-        for (int waited = 0; lsfg_npu_local_unlimited() > 0; waited += 50) {
-            if (waited >= LSFG_NPU_LOCAL_STUCK_MS + LSFG_NPU_LOCAL_REOPEN_WAIT_MS) {
-                say(s, "an unlimited-VTCM engine is still closing: %ux%u not prepared", w, h);
-                return 0;
-            }
-            sleep_us(50000);
-        }
-    }
+    if (!vtcm_take(s)) return 0;
     if (!handle_begin(&s->gen)) { say(s, "the DSP session killed after a call that did not return still has handles open: %ux%u not prepared", w, h); return 0; }
     s->counted = 1;
     // Omit TRY_MAP_STATIC when fastrpc_mmap is available: persistent slot 0 maps the fd once for the session

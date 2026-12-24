@@ -3,6 +3,7 @@ package com.droiddeck.launcher.session
 import android.content.Context
 import android.os.Environment
 import android.util.Log
+import androidx.annotation.WorkerThread
 import com.droiddeck.launcher.core.AddonPack
 import com.droiddeck.launcher.core.Downloader
 import com.droiddeck.launcher.core.GameEnvironment
@@ -13,6 +14,7 @@ import com.droiddeck.launcher.gpu.SocNames
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -286,10 +288,27 @@ object UpscaleComponent {
     )
     internal val BRIDGE_FILES = listOf("x86_64-windows", "aarch64-windows").flatMap { arch -> BRIDGE_NAMES.map { "$arch/$it" } }
 
-    internal fun dataFileReady(file: File, data: DataFile): Boolean =
-        file.isFile && file.length() == data.size &&
-            (data.group != Group.NPU || runCatching { sha256(file) == data.sha256 }.getOrDefault(false))
+    /** The NPU files whose contents were right in this process, as they were on disk then. */
+    private val verified = ConcurrentHashMap<Pair<String, String>, FileStamp>()
 
+    internal fun dataFileReady(
+        file: File, data: DataFile, stampOf: (File) -> FileStamp? = FileStamp::read,
+        now: () -> Long = System::currentTimeMillis, hash: (File) -> String = ::sha256,
+    ): Boolean {
+        if (!file.isFile || file.length() != data.size) return false
+        if (data.group != Group.NPU) return true
+        val key = file.path to data.sha256
+        synchronized(verified) {
+            val stamp = stampOf(file)?.takeIf { it.settled(now()) }
+            if (stamp != null && verified[key] == stamp) return true
+            val right = runCatching { hash(file) == data.sha256 }.getOrDefault(false)
+            if (right && stamp != null) verified[key] = stamp else verified.remove(key)
+            return right
+        }
+    }
+
+    /** Reads all the NPU files the first time, and those that changed since: not for the UI thread. */
+    @WorkerThread
     fun filesReady(context: Context, groups: Set<Group>): Boolean =
         wantedFiles(groups, fileArch()).all { f -> dataFileReady(File(dataDir(context), f.relative), f) }
 
@@ -297,25 +316,32 @@ object UpscaleComponent {
         BRIDGE_FILES.all { File(bridgesDir(context), it).let { f -> f.isFile && f.length() > 0 } }
 
     /** Everything [groups] need: the data files and, for a game (CORE), the bridge DLLs. */
+    @WorkerThread
     fun ready(context: Context, groups: Set<Group>): Boolean =
         filesReady(context, groups) && (Group.CORE !in groups || bridgesReady(context))
 
     private val fetches = FetchQueue<Set<Group>>("upscale-files")
+    private val checks = FetchQueue<Set<Group>>("upscale-check")
 
     /**
      * Fetches what [groups] still lack (data files, then the bridge DLLs) in the background. Asked for while another
-     * fetch runs, [groups] are fetched after it.
+     * fetch runs, [groups] are fetched after it; files that are there do not wait for it. [onDone] runs on another thread.
      */
     fun ensure(context: Context, groups: Set<Group>, onDone: (Boolean) -> Unit = {}) {
         val app = context.applicationContext
-        if (ready(app, groups)) {
+        ensure(groups, checks, fetches, onDone, check = { ready(app, groups) }, fetch = { fetch(app, groups) })
+    }
+
+    internal fun ensure(
+        groups: Set<Group>, checks: FetchQueue<Set<Group>>, fetches: FetchQueue<Set<Group>>,
+        onDone: (Boolean) -> Unit, check: () -> Boolean, fetch: () -> Boolean,
+    ) = checks.add(groups, onDone = { there ->
+        if (there) {
             filesArrived(groups)
             stateOf(groups).value = State.Ready
             onDone(true)
-            return
-        }
-        fetches.add(groups, onWait = { stateOf(groups).value = State.Downloading(0f) }, onDone = onDone) { fetch(app, groups) }
-    }
+        } else fetches.add(groups, onWait = { stateOf(groups).value = State.Downloading(0f) }, onDone = onDone, fetch = fetch)
+    }, fetch = check)
 
     private fun fetch(app: Context, groups: Set<Group>): Boolean = try {
         val files = filesReady(app, groups) || download(app, groups)
