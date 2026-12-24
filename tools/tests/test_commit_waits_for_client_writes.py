@@ -300,6 +300,64 @@ class CommitWaitsForClientWritesTest(unittest.TestCase):
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             self.assertEqual(run.stdout.strip(), 'PASS')
 
+    def test_unwaited_buffer_waits_past_100ms_before_scene_or_composed_reads(self):
+        source = SOURCE.read_text()
+        settle = function(source, 'settle_unwaited')
+        self.assertIn('poll(&p, 1, -1)', settle)
+        self.assertNotIn('deadline', settle)
+        self.assertIn('g_unwaited = NULL;', settle)
+        scene = function(source, 'render_scene')
+        self.assertIn('if (framegen && li >= 0) settle_unwaited();', scene)
+        self.assertIn('settle_unwaited();\\n            rendered = (fifo_result', scene)
+
+        compiler = shutil.which(os.environ.get('CC', 'cc'))
+        if not compiler:
+            self.skipTest('A host C compiler is required')
+        harness = r'''
+#include <errno.h>
+#include <stdint.h>
+#include <stdio.h>
+#define POLLIN 1
+#define POLLERR 8
+#define POLLHUP 16
+#define POLLNVAL 32
+struct pollfd { int fd; short events, revents; };
+struct dmabuf_buffer { int fd[2]; int n_planes; };
+struct dd_frame_acquire { int fd; };
+struct surface { struct dmabuf_buffer *dmabuf_buf; struct dd_frame_acquire frame_acquire; };
+static struct surface *g_unwaited;
+static int64_t elapsed_ms;
+static int now_ns(void) { return (int)(elapsed_ms * 1000000); }
+static int dd_frame_acquire_fd(const struct dd_frame_acquire *f) { return f->fd; }
+static int poll(struct pollfd *p, unsigned long n, int timeout) {
+    if (n != 1 || timeout != -1) return -1;
+    elapsed_ms += 101;
+    p->revents = POLLIN;
+    return 1;
+}
+SETTLE
+int main(void) {
+    struct dmabuf_buffer db = {{10, 11}, 2};
+    struct surface s = {&db, {12}};
+    g_unwaited = &s;
+    settle_unwaited();
+    if (elapsed_ms < 202 || g_unwaited != NULL) return 1;
+    puts("PASS");
+    return 0;
+}
+'''
+        probe = harness.replace('SETTLE', settle)
+        with tempfile.TemporaryDirectory(prefix='droiddeck-unwaited-fence-') as temp:
+            folder = Path(temp)
+            (folder / 'probe.c').write_text(probe)
+            built = subprocess.run([compiler, '-std=gnu11', '-Wall', '-Wextra', '-Wno-unused-parameter',
+                                    str(folder / 'probe.c'), '-o', str(folder / 'probe')],
+                                   capture_output=True, text=True)
+            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            run = subprocess.run([str(folder / 'probe')], capture_output=True, text=True, timeout=10)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertEqual(run.stdout.strip(), 'PASS')
+
     def test_scenes_settle_an_unwaited_buffer_before_copying_it(self):
         body = function(SOURCE.read_text(), 'render_scene').splitlines()
         copies = [i for i, line in enumerate(body) if 'vkp_render(w, h, dl.d, dl.n)' in line or
