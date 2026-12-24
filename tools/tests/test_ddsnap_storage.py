@@ -11,9 +11,10 @@ PROGRAM = r"""
 #define _GNU_SOURCE
 #include <malloc.h>
 #include <stdlib.h>
+#include <time.h>
 static int no_memory;
 #define main ddsnap_main
-#define nanosleep(time, rest) 0
+#define nanosleep(...) 0
 #define realloc(at, size) (no_memory ? NULL : realloc(at, size))
 #include "ddsnap.c"
 #undef realloc
