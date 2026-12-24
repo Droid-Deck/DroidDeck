@@ -1419,7 +1419,7 @@ class Ubisoft(unittest.TestCase):
         def launch():
             with patch.object(store.subprocess, 'run', run), patch.object(store.time, 'monotonic', lambda: clock[0]):
                 return store.ubisoft_setup_scripts(self.folder, self.sidecar, runs, str(self.compat_data), str(proton), 'en-US')
-        self.assertEqual((['ok', 'timeout', 'timeout'], [300.0, 100.0, 0.0]), (launch(), given))
+        self.assertEqual((['ok', 'timeout', 'timeout'], [300.0, 100.0]), (launch(), given))
         self.assertEqual(['done', 'ok', 'timeout'], launch())
         self.assertEqual(['done', 'done', 'ok'], launch())
 

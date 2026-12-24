@@ -1773,6 +1773,8 @@ def run_setup_once(marker, stamp, command, cwd, name, timeout, any_exit=False):
             return "done"
     except OSError:
         pass
+    if timeout <= 0:
+        return "timeout"
     try:
         sink = tempfile.TemporaryFile()
     except OSError:
