@@ -209,6 +209,7 @@
     <string name="session_powervr_missing">تعذّر تنزيل بيئة رسومات PowerVR. تحقق من الاتصال وحاول مرة أخرى.</string>
     <string name="session_graphics_runtime_failed">تعذّر تجهيز بيئة الرسومات، لذا لم تبدأ الجلسة.</string>
     <string name="session_game_environment_failed">تعذّر إعداد بيئة اللعبة، لذا لم تبدأ الجلسة.</string>
+    <string name="session_steam_prefetch_busy">لا يزال إيقاف إعداد عميل Steam قيد التقدم؛ يرجى المحاولة مرة أخرى</string>
     <string name="session_directaudio_missing">تعذّر تنزيل DirectAudio، لذا يستخدم صوت الألعاب المسار الأبطأ في هذه الجلسة.</string>
     <string name="session_end_program">هذا البرنامج</string>
     <string name="session_end_present_fault">لم تتمكن الجلسة من الرسم على الشاشة: %1$s. تعرض هذه الشاشة السبب بدلًا من شاشة سوداء؛ والتفاصيل في سجلات الجلسة.</string>
@@ -2537,6 +2538,7 @@
     <string name="rtinst_channel_description">يظهر أثناء تثبيت بيئة تشغيل Linux أو إزالتها</string>
     <string name="rtinst_title_installing">جارٍ تثبيت بيئة تشغيل Linux</string>
     <string name="rtinst_title_removing">جارٍ إزالة بيئة تشغيل Linux</string>
+    <string name="rtinst_busy_steam_setup">بيئة التشغيل مشغولة: إعداد Steam قيد التقدم</string>
     <string name="deskpkg_runtime_missing">بيئة تشغيل Linux غير مثبَّتة</string>
     <string name="deskpkg_no_checksum">لا يتضمّن الكتالوج مجموعًا اختباريًا لـ %1$s</string>
     <string name="deskpkg_checksum_mismatch">المجموع الاختباري غير مطابق - لم يتم تغيير أي شيء</string>
@@ -4944,6 +4946,7 @@
     <string name="onboarding_steam_downloading">جارٍ تنزيل عميل Steam</string>
     <string name="onboarding_steam_downloading_mb">جارٍ تنزيل عميل Steam (%1$d MB)</string>
     <string name="onboarding_steam_failed">ستتم إعادة محاولة تنزيل عميل Steam</string>
+    <string name="onboarding_steam_no_space">لا توجد مساحة تخزين فارغة كافية لتنزيل عميل Steam وإعداده</string>
     <string name="onboarding_limit_reason">يمكن لـ Android إغلاق عمليات Steam المساعدة. أوقف ذلك الآن، أثناء تشغيل التنزيلات، ليكون Play جاهزًا لحظة انتهائها.</string>
     <string name="onboarding_limit_action">نفّذ ذلك لي</string>
     <string name="onboarding_limit_while_waiting">أجرِ الإعداد أثناء الانتظار</string>

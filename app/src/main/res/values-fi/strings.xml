@@ -209,6 +209,7 @@
     <string name="session_powervr_missing">PowerVR-grafiikkaympäristöä ei voitu ladata. Tarkista yhteys ja yritä uudelleen.</string>
     <string name="session_graphics_runtime_failed">Grafiikkaympäristöä ei voitu valmistella, joten istuntoa ei käynnistetty.</string>
     <string name="session_game_environment_failed">Peliympäristöä ei voitu määrittää, joten istuntoa ei käynnistetty.</string>
+    <string name="session_steam_prefetch_busy">Steam-asiakasohjelman valmistelu on vielä pysähtymässä; yritä uudelleen</string>
     <string name="session_directaudio_missing">DirectAudiota ei voitu ladata, joten pelin ääni käyttää tässä istunnossa hitaampaa reittiä.</string>
     <string name="session_end_program">Tämä ohjelma</string>
     <string name="session_end_present_fault">Istunto ei pystynyt piirtämään näytölle: %1$s. Mustan ruudun sijaan tämä näyttö kertoo syyn. Tarkemmat tiedot ovat istuntolokeissa.</string>
@@ -2429,6 +2430,7 @@
     <string name="rtinst_channel_description">Näytetään, kun Linux-ajoympäristöä asennetaan tai poistetaan</string>
     <string name="rtinst_title_installing">Asennetaan Linux-ajoympäristöä</string>
     <string name="rtinst_title_removing">Poistetaan Linux-ajoympäristöä</string>
+    <string name="rtinst_busy_steam_setup">Ajoympäristö varattu: Steamin määritys on käynnissä</string>
     <string name="deskpkg_runtime_missing">Linux-ajoympäristöä ei ole asennettu</string>
     <string name="deskpkg_no_checksum">Luettelossa ei ole tarkistussummaa kohteelle %1$s</string>
     <string name="deskpkg_checksum_mismatch">Tarkistussumma ei täsmää - mitään ei muutettu</string>
@@ -4780,6 +4782,7 @@
     <string name="onboarding_steam_downloading">Ladataan Steam-asiakasohjelmaa</string>
     <string name="onboarding_steam_downloading_mb">Ladataan Steam-asiakasohjelmaa (%1$d Mt)</string>
     <string name="onboarding_steam_failed">Steam-asiakasohjelman lataus yritetään uudelleen</string>
+    <string name="onboarding_steam_no_space">Vapaa tallennustila ei riitä Steam-asiakasohjelman lataamiseen ja valmisteluun</string>
     <string name="onboarding_limit_reason">Android voi sulkea Steamin apuprosessit. Poista rajoitus nyt latausten aikana, niin Play on valmis heti, kun lataukset päättyvät.</string>
     <string name="onboarding_limit_action">Tee se puolestani</string>
     <string name="onboarding_limit_while_waiting">Määritä odottaessasi</string>

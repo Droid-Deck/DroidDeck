@@ -209,6 +209,7 @@
     <string name="session_powervr_missing">Persekitaran grafik PowerVR tidak dapat dimuat turun. Semak sambungan dan cuba lagi.</string>
     <string name="session_graphics_runtime_failed">Persekitaran grafik tidak dapat disediakan, jadi sesi tidak dimulakan.</string>
     <string name="session_game_environment_failed">Persekitaran permainan tidak dapat disediakan, jadi sesi tidak dimulakan.</string>
+    <string name="session_steam_prefetch_busy">Penyediaan klien Steam masih dihentikan; sila cuba lagi</string>
     <string name="session_directaudio_missing">DirectAudio tidak dapat dimuat turun, jadi audio permainan menggunakan laluan yang lebih perlahan untuk sesi ini.</string>
     <string name="session_end_program">Program ini</string>
     <string name="session_end_present_fault">Sesi gagal melukis pada skrin: %1$s. Skrin ini menunjukkan sebabnya, bukannya skrin hitam; butiran ada dalam log sesi.</string>
@@ -2403,6 +2404,7 @@
     <string name="rtinst_channel_description">Dipaparkan semasa masa jalan Linux dipasang atau dialih keluar</string>
     <string name="rtinst_title_installing">Memasang masa jalan Linux</string>
     <string name="rtinst_title_removing">Mengalih keluar masa jalan Linux</string>
+    <string name="rtinst_busy_steam_setup">Masa jalan sibuk: persediaan Steam sedang berlangsung</string>
     <string name="deskpkg_runtime_missing">Masa jalan Linux belum dipasang</string>
     <string name="deskpkg_no_checksum">Katalog tidak mempunyai checksum untuk %1$s</string>
     <string name="deskpkg_checksum_mismatch">Checksum tidak sepadan - tiada apa yang diubah</string>
@@ -4749,6 +4751,7 @@
     <string name="onboarding_steam_downloading">Memuat turun klien Steam</string>
     <string name="onboarding_steam_downloading_mb">Memuat turun klien Steam (%1$d MB)</string>
     <string name="onboarding_steam_failed">Muat turun klien Steam akan dicuba lagi</string>
+    <string name="onboarding_steam_no_space">Ruang storan kosong tidak mencukupi untuk memuat turun dan menyediakan klien Steam</string>
     <string name="onboarding_limit_reason">Android boleh menutup proses pembantu Steam. Matikan had itu sekarang, semasa muat turun berjalan, dan Play sedia sebaik sahaja ia selesai.</string>
     <string name="onboarding_limit_action">Lakukan untuk saya</string>
     <string name="onboarding_limit_while_waiting">Sediakan sementara menunggu</string>

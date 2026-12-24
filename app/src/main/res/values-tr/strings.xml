@@ -209,6 +209,7 @@
     <string name="session_powervr_missing">PowerVR grafik ortamı indirilemedi. Bağlantıyı kontrol edip tekrar deneyin.</string>
     <string name="session_graphics_runtime_failed">Grafik ortamı hazırlanamadı, bu yüzden oturum başlatılmadı.</string>
     <string name="session_game_environment_failed">Oyun ortamı ayarlanamadı, bu yüzden oturum başlatılmadı.</string>
+    <string name="session_steam_prefetch_busy">Steam istemcisi hazırlığı hâlâ durduruluyor; lütfen tekrar deneyin</string>
     <string name="session_directaudio_missing">DirectAudio indirilemedi, bu yüzden oyun sesi bu oturumda daha yavaş yolu kullanıyor.</string>
     <string name="session_end_program">Bu program</string>
     <string name="session_end_present_fault">Oturum ekrana görüntü çizemedi: %1$s. Bu ekran, siyah bir ekran yerine nedenini gösteriyor; ayrıntılar oturum günlüklerinde.</string>
@@ -2421,6 +2422,7 @@
     <string name="rtinst_channel_description">Linux çalışma ortamı yüklenirken veya kaldırılırken gösterilir</string>
     <string name="rtinst_title_installing">Linux çalışma ortamı yükleniyor</string>
     <string name="rtinst_title_removing">Linux çalışma ortamı kaldırılıyor</string>
+    <string name="rtinst_busy_steam_setup">Çalışma zamanı meşgul: Steam kurulumu devam ediyor</string>
     <string name="deskpkg_runtime_missing">Linux çalışma ortamı yüklü değil</string>
     <string name="deskpkg_no_checksum">Katalogda %1$s için sağlama toplamı yok</string>
     <string name="deskpkg_checksum_mismatch">Sağlama toplamı uyuşmuyor - hiçbir şey değiştirilmedi</string>
@@ -4780,6 +4782,7 @@
     <string name="onboarding_steam_downloading">Steam istemcisi indiriliyor</string>
     <string name="onboarding_steam_downloading_mb">Steam istemcisi indiriliyor (%1$d MB)</string>
     <string name="onboarding_steam_failed">Steam istemcisi indirmesi yeniden denenecek</string>
+    <string name="onboarding_steam_no_space">Steam istemcisini indirmek ve hazırlamak için yeterli boş depolama alanı yok</string>
     <string name="onboarding_limit_reason">Android, Steam\'in yardımcı süreçlerini kapatabilir. İndirmeler sürerken bunu şimdi kapatın; indirmeler biter bitmez Play hazır olsun.</string>
     <string name="onboarding_limit_action">Benim için yap</string>
     <string name="onboarding_limit_while_waiting">Beklerken ayarlayın</string>

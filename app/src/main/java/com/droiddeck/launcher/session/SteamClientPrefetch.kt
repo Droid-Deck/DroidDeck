@@ -2,6 +2,7 @@ package com.droiddeck.launcher.session
 
 import android.content.Context
 import android.util.Log
+import com.droiddeck.launcher.R
 import com.droiddeck.launcher.core.DownloadSource
 import com.droiddeck.launcher.runtime.LinuxNetworkLinkComponent
 import com.droiddeck.launcher.runtime.LinuxRuntime
@@ -33,6 +34,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
+/**
+ * Downloads Valve's Steam client while the session is stopped, so the first Play does not wait on it.
+ * It runs the same droiddeck-steam-install the session runs, which keeps what arrived when it is cut
+ * short and resumes from there.
+ */
 object SteamClientPrefetch {
     private const val TAG = "SteamClientPrefetch"
     private val DOWNLOADING = Regex("""downloading Steam: .*, (\d+) of (\d+) MB""")
@@ -62,6 +68,7 @@ object SteamClientPrefetch {
     private val lock = Any()
     private var process: Process? = null
     private var cancelled = false
+    @Volatile private var retryableFailure = true
     private val applyingState = MutableStateFlow(false)
     val applyingFlow: StateFlow<Boolean> = applyingState.asStateFlow()
     private val activeConnections = ConcurrentHashMap.newKeySet<HttpURLConnection>()
@@ -106,6 +113,7 @@ object SteamClientPrefetch {
         }
     }
 
+    /** Stops a running download so a session can take over; the script resumes the partial files. */
     fun cancel() {
         val current: Thread?
         synchronized(lock) {
@@ -130,7 +138,10 @@ object SteamClientPrefetch {
 
     internal fun resetCancelForTest() {
         synchronized(lock) { cancelled = false }
+        retryableFailure = true
     }
+
+    internal fun isRetryableFailureForTest(): Boolean = retryableFailure
 
     private fun isCancelled() = synchronized(lock) { cancelled }
 
@@ -161,6 +172,7 @@ object SteamClientPrefetch {
             return
         }
         val worker = Thread({
+            retryableFailure = true
             Onboarding.report(Onboarding.Step.STEAM, label(-1), -1)
             val problem = runCatching { run(app, label) }.getOrElse { it.message ?: it.javaClass.simpleName }
             synchronized(lock) { process = null }
@@ -172,7 +184,7 @@ object SteamClientPrefetch {
             ) {
                 Onboarding.finish(Onboarding.Step.STEAM)
             } else {
-                Onboarding.fail(Onboarding.Step.STEAM, problem ?: failedLabel)
+                Onboarding.fail(Onboarding.Step.STEAM, problem ?: failedLabel, again = retryableFailure)
             }
             Onboarding.settle()
         }, "steam-client-prefetch")
@@ -216,17 +228,58 @@ object SteamClientPrefetch {
         }
     }
 
+    internal fun hasInstalledStamp(steamRoot: File): Boolean =
+        File(steamRoot, "package/droiddeck-installed").isFile ||
+            File(steamRoot, "package/bannerlator-installed").isFile
+
+    internal fun requiredDiskBytes(
+        cache: File,
+        steamRoot: File,
+        blocks: List<SteamClientPreapply.Block>,
+    ): Long {
+        if (blocks.isEmpty()) return 0L
+        var remainingDownload = 0L
+        var installGrowth = 0L
+        var maxBlock = 0L
+        val stamped = hasInstalledStamp(steamRoot)
+        for (block in blocks) {
+            val needDownload = block.estimatedBytes
+            val full = File(cache, block.preferredFile)
+            val part = File(cache, "${block.preferredFile}.part")
+            val have = when {
+                full.isFile && (block.preferredSize <= 0L || full.length() == block.preferredSize) ->
+                    full.length().coerceAtMost(needDownload)
+                part.isFile && (block.preferredSize <= 0L || part.length() <= block.preferredSize) ->
+                    part.length().coerceAtMost(needDownload)
+                else -> 0L
+            }
+            remainingDownload += (needDownload - have).coerceAtLeast(0L)
+            val blockUnpacked = maxOf(block.size, block.preferredSize)
+            if (!stamped) installGrowth += blockUnpacked
+            if (blockUnpacked > maxBlock) maxBlock = blockUnpacked
+        }
+        return remainingDownload + installGrowth + maxBlock + 64L * 1024 * 1024
+    }
+
+    private fun usableSpaceAt(file: File): Long {
+        var cur: File? = file
+        while (cur != null && !cur.exists()) cur = cur.parentFile
+        return cur?.usableSpace?.takeIf { it > 0L } ?: Long.MAX_VALUE
+    }
+
     private fun run(context: Context, label: (Int) -> String): String? {
         if (isCancelled() || SessionState.running) return CANCELLED
         val root = LinuxRuntime.rootDir(context)
         if (File(root, "root/.dd-steam-repair").exists()) {
             val lease = acquireRuntimeLease(context)
-                ?: return if (isCancelled() || SessionState.running) CANCELLED else null
+                ?: return if (isCancelled() || SessionState.running) CANCELLED
+                else if (!LinuxRuntime.isInstalled(context)) null
+                else "runtime busy"
             return withGuestScriptLease(lease) { runGuestScript(context, label) }
         }
 
         val nativeResult = runNative(context, label)
-        if (nativeResult == null || nativeResult == CANCELLED || isCancelled() || SessionState.running) {
+        if (nativeResult == null || nativeResult == CANCELLED || !retryableFailure || isCancelled() || SessionState.running) {
             return nativeResult
         }
         if (!LinuxRuntime.isInstalled(context)) return nativeResult
@@ -237,20 +290,27 @@ object SteamClientPrefetch {
         return withGuestScriptLease(lease) { runGuestScript(context, label) }
     }
 
-    private fun runNative(context: Context, label: (Int) -> String): String? {
+    internal fun runNative(
+        context: Context,
+        label: (Int) -> String,
+        cdns: List<String> = DEFAULT_CDNS,
+        reserveLease: () -> AutoCloseable? = { LinuxRuntimeInstaller.reserveForUse(context) },
+        isRuntimeInstalled: () -> Boolean = { LinuxRuntime.isInstalled(context) },
+        isRuntimeBusy: () -> Boolean = { LinuxRuntimeInstaller.isBusy() },
+        usableSpace: (File, File) -> Long = { c, s -> minOf(usableSpaceAt(c), usableSpaceAt(s)) },
+    ): String? {
         val root = LinuxRuntime.rootDir(context)
         val cache = cacheDir(context).apply { mkdirs() }
 
         val (channel, pinned) = wantedChannel(root)
-        val fetched = fetchManifest(channel, pinned, DEFAULT_CDNS)
+        val fetched = fetchManifest(channel, pinned, cdns)
             ?: return if (isCancelled() || SessionState.running) CANCELLED else "no Steam client CDN answered"
 
         val totalBytes = fetched.manifest.blocks.sumOf { it.estimatedBytes }
         val totalMb = (totalBytes / 1_000_000L).toInt()
 
-        val probeBlock = fetched.manifest.blocks.maxByOrNull { it.estimatedBytes }
-        val rankedCdns = if (probeBlock != null) rankCdns(fetched.cdns, probeBlock.preferredFile) else fetched.cdns
-        Log.i(TAG, "Steam CDN order for ${fetched.manifestName} (${fetched.manifest.version}, $totalMb MB): $rankedCdns")
+        val steamRoot = File(root, "root/.local/share/Steam")
+        val guestHome = File(root, "root")
 
         val expectedFiles = fetched.manifest.blocks.map { it.preferredFile }.toSet()
         cache.listFiles()?.forEach { f ->
@@ -261,8 +321,18 @@ object SteamClientPrefetch {
             }
         }
 
-        val steamRoot = File(root, "root/.local/share/Steam")
-        val guestHome = File(root, "root")
+        val needBytes = requiredDiskBytes(cache, steamRoot, fetched.manifest.blocks)
+        val freeBytes = usableSpace(cache, steamRoot)
+        if (freeBytes != Long.MAX_VALUE && needBytes > 0L && freeBytes < needBytes) {
+            retryableFailure = false
+            return context.getString(R.string.onboarding_steam_no_space)
+        }
+
+        val probeBlock = fetched.manifest.blocks.maxByOrNull { it.estimatedBytes }
+        val rankedCdns = if (probeBlock != null) rankCdns(fetched.cdns, probeBlock.preferredFile) else fetched.cdns
+        Log.i(TAG, "Steam CDN order for ${fetched.manifestName} (${fetched.manifest.version}, $totalMb MB): $rankedCdns")
+
+        val preserveExistingInstall = hasInstalledStamp(steamRoot)
         val sessionLock = Any()
         var preapplySession: SteamClientPreapply.Session? = null
         var runtimeLease: AutoCloseable? = null
@@ -276,7 +346,7 @@ object SteamClientPrefetch {
                 if (closed || isCancelled() || SessionState.running) return null
                 val existing = preapplySession
                 if (existing != null) return existing
-                val lease = LinuxRuntimeInstaller.reserveForUse(context) ?: return null
+                val lease = reserveLease() ?: return null
                 applyingState.value = true
                 return try {
                     SteamClientPreapply.Session(
@@ -304,6 +374,7 @@ object SteamClientPrefetch {
         fun maybeStartPipeline(idx: Int, file: File) {
             if (isCancelled() || SessionState.running) return
             readyForApply[idx] = file
+            if (preserveExistingInstall || hasInstalledStamp(steamRoot)) return
             val session = getOrCreateSession() ?: return
             for ((readyIdx, readyFile) in readyForApply) {
                 if (isCancelled() || SessionState.running) return
@@ -328,17 +399,27 @@ object SteamClientPrefetch {
             if (dlProblem != null) return dlProblem
             if (isCancelled() || SessionState.running) return CANCELLED
 
-            while (LinuxRuntimeInstaller.isBusy() ||
-                (!LinuxRuntime.isInstalled(context) && Onboarding.active.value.containsKey(Onboarding.Step.RUNTIME))
-            ) {
+            var session: SteamClientPreapply.Session? = null
+            var unexpectedRefusals = 0
+            while (session == null) {
+                if (isCancelled() || SessionState.running) return CANCELLED
+                session = getOrCreateSession()
+                if (session != null) break
+                val runtimeBusy = isRuntimeBusy()
+                val runtimeInstalled = isRuntimeInstalled()
+                if (!runtimeBusy && !runtimeInstalled && !Onboarding.active.value.containsKey(Onboarding.Step.RUNTIME)) {
+                    return null
+                }
+                if (!runtimeBusy && runtimeInstalled) {
+                    if (++unexpectedRefusals >= 3) return "runtime busy"
+                } else {
+                    unexpectedRefusals = 0
+                }
                 if (!cancellableSleep(200L)) return CANCELLED
             }
-            if (!LinuxRuntime.isInstalled(context) || LinuxRuntimeInstaller.isBusy()) {
-                return null
-            }
 
-            val session = getOrCreateSession() ?: return CANCELLED
-            session.finish { pct ->
+            val activeSession = session ?: return "runtime busy"
+            activeSession.finish { pct ->
                 if (!isCancelled()) {
                     Onboarding.report(Onboarding.Step.STEAM, label(totalMb), 85 + (pct * 15 / 100).coerceIn(0, 15))
                 }
@@ -369,7 +450,7 @@ object SteamClientPrefetch {
                     cache.deleteRecursively()
                 } else {
                     if (leaseToRelease == null) {
-                        leaseToRelease = LinuxRuntimeInstaller.reserveForUse(context)
+                        leaseToRelease = reserveLease()
                     }
                     if (leaseToRelease != null) {
                         applyingState.value = true

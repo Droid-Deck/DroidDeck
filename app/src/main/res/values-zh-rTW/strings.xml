@@ -209,6 +209,7 @@
     <string name="session_powervr_missing">無法下載 PowerVR 圖形環境。請檢查網路連線後再試。</string>
     <string name="session_graphics_runtime_failed">無法準備圖形環境，因此未啟動工作階段。</string>
     <string name="session_game_environment_failed">無法設定遊戲環境，因此未啟動工作階段。</string>
+    <string name="session_steam_prefetch_busy">Steam 用戶端準備仍在停止中，請重試</string>
     <string name="session_directaudio_missing">無法下載 DirectAudio，因此本次工作階段的遊戲音訊會使用較慢的路徑。</string>
     <string name="session_end_program">此程式</string>
     <string name="session_end_present_fault">工作階段無法在螢幕上繪製畫面：%1$s。此畫面會顯示原因，而不是黑畫面；詳細資訊請見工作階段記錄。</string>
@@ -2398,6 +2399,7 @@
     <string name="rtinst_channel_description">在安裝或移除 Linux 執行環境時顯示</string>
     <string name="rtinst_title_installing">正在安裝 Linux 執行環境</string>
     <string name="rtinst_title_removing">正在移除 Linux 執行環境</string>
+    <string name="rtinst_busy_steam_setup">執行環境忙碌中：正在設定 Steam</string>
     <string name="deskpkg_runtime_missing">尚未安裝 Linux 執行環境</string>
     <string name="deskpkg_no_checksum">目錄中沒有 %1$s 的校驗碼</string>
     <string name="deskpkg_checksum_mismatch">校驗碼不符 - 未進行任何變更</string>
@@ -4753,6 +4755,7 @@
     <string name="onboarding_steam_downloading">正在下載 Steam 用戶端</string>
     <string name="onboarding_steam_downloading_mb">正在下載 Steam 用戶端（%1$d MB）</string>
     <string name="onboarding_steam_failed">Steam 用戶端下載將會重試</string>
+    <string name="onboarding_steam_no_space">可用儲存空間不足，無法下載並準備 Steam 用戶端</string>
     <string name="onboarding_limit_reason">Android 會關閉 Steam 的輔助程序。趁下載仍在進行時關掉這個限制，下載一完成就能立刻開玩。</string>
     <string name="onboarding_limit_action">幫我處理</string>
     <string name="onboarding_limit_while_waiting">趁等待時完成設定</string>

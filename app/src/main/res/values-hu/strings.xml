@@ -209,6 +209,7 @@
     <string name="session_powervr_missing">A PowerVR grafikus környezetet nem sikerült letölteni. Ellenőrizd a kapcsolatot, és próbáld újra.</string>
     <string name="session_graphics_runtime_failed">A grafikus környezetet nem sikerült előkészíteni, ezért a munkamenet nem indult el.</string>
     <string name="session_game_environment_failed">A játékkörnyezetet nem sikerült beállítani, ezért a munkamenet nem indult el.</string>
+    <string name="session_steam_prefetch_busy">A Steam kliens előkészítése még leáll; kérjük, próbálja újra</string>
     <string name="session_directaudio_missing">A DirectAudio nem tölthető le, ezért a játékhang ebben a munkamenetben a lassabb útvonalat használja.</string>
     <string name="session_end_program">Ez a program</string>
     <string name="session_end_present_fault">A munkamenet nem tudta megjeleníteni a képet a képernyőn: %1$s. Fekete képernyő helyett ez a képernyő mutatja az okot; a részletek a munkamenet naplóiban találhatók.</string>
@@ -2429,6 +2430,7 @@
     <string name="rtinst_channel_description">Megjelenik, amíg a Linux futtatókörnyezet telepítése vagy eltávolítása zajlik</string>
     <string name="rtinst_title_installing">A Linux futtatókörnyezet telepítése</string>
     <string name="rtinst_title_removing">A Linux futtatókörnyezet eltávolítása</string>
+    <string name="rtinst_busy_steam_setup">A futtatókörnyezet foglalt: a Steam beállítása folyamatban van</string>
     <string name="deskpkg_runtime_missing">A Linux futtatókörnyezet nincs telepítve</string>
     <string name="deskpkg_no_checksum">A katalógusban nincs ellenőrzőösszeg a %1$s-hez</string>
     <string name="deskpkg_checksum_mismatch">Az ellenőrzőösszeg nem egyezik – semmi nem változott</string>
@@ -4780,6 +4782,7 @@
     <string name="onboarding_steam_downloading">Steam-ügyfél letöltése</string>
     <string name="onboarding_steam_downloading_mb">Steam-ügyfél letöltése (%1$d MB)</string>
     <string name="onboarding_steam_failed">A Steam-ügyfél letöltése újrapróbálkozik</string>
+    <string name="onboarding_steam_no_space">Nincs elég szabad tárhely a Steam kliens letöltéséhez és előkészítéséhez</string>
     <string name="onboarding_limit_reason">Az Android leállíthatja a Steam segédfolyamatait. Kapcsolja ki ezt most, amíg a letöltések futnak, és a Play kész lesz, mihelyt azok végeztek.</string>
     <string name="onboarding_limit_action">Végezze el helyettem</string>
     <string name="onboarding_limit_while_waiting">Beállítás várakozás közben</string>

@@ -209,6 +209,7 @@
     <string name="session_powervr_missing">ดาวน์โหลดสภาพแวดล้อมกราฟิก PowerVR ไม่สำเร็จ ตรวจสอบการเชื่อมต่อแล้วลองอีกครั้ง</string>
     <string name="session_graphics_runtime_failed">เตรียมสภาพแวดล้อมกราฟิกไม่สำเร็จ จึงไม่ได้เริ่มเซสชัน</string>
     <string name="session_game_environment_failed">ตั้งค่าสภาพแวดล้อมของเกมไม่สำเร็จ จึงไม่ได้เริ่มเซสชัน</string>
+    <string name="session_steam_prefetch_busy">การเตรียมไคลเอนต์ Steam ยังคงหยุดทำงานอยู่ โปรดลองอีกครั้ง</string>
     <string name="session_directaudio_missing">ดาวน์โหลด DirectAudio ไม่ได้ เสียงเกมในเซสชันนี้จึงใช้เส้นทางที่ช้ากว่า</string>
     <string name="session_end_program">โปรแกรมนี้</string>
     <string name="session_end_present_fault">เซสชันไม่สามารถแสดงผลบนหน้าจอได้: %1$s หน้าจอนี้แสดงสาเหตุแทนที่จะเป็นหน้าจอสีดำ รายละเอียดอยู่ในบันทึกของเซสชัน</string>
@@ -2403,6 +2404,7 @@
     <string name="rtinst_channel_description">แสดงขณะติดตั้งหรือลบรันไทม์ Linux</string>
     <string name="rtinst_title_installing">กำลังติดตั้งรันไทม์ Linux</string>
     <string name="rtinst_title_removing">กำลังลบรันไทม์ Linux</string>
+    <string name="rtinst_busy_steam_setup">รันไทม์ไม่ว่าง: กำลังตั้งค่า Steam</string>
     <string name="deskpkg_runtime_missing">ยังไม่ติดตั้งรันไทม์ Linux</string>
     <string name="deskpkg_no_checksum">แคตตาล็อกไม่มีค่าตรวจสอบสำหรับ %1$s</string>
     <string name="deskpkg_checksum_mismatch">ค่าตรวจสอบไม่ตรงกัน - ไม่มีการเปลี่ยนแปลงใด ๆ</string>
@@ -4749,6 +4751,7 @@
     <string name="onboarding_steam_downloading">กำลังดาวน์โหลดไคลเอนต์ Steam</string>
     <string name="onboarding_steam_downloading_mb">กำลังดาวน์โหลดไคลเอนต์ Steam (%1$d MB)</string>
     <string name="onboarding_steam_failed">การดาวน์โหลดไคลเอนต์ Steam จะลองใหม่</string>
+    <string name="onboarding_steam_no_space">พื้นที่เก็บข้อมูลว่างไม่เพียงพอสำหรับดาวน์โหลดและเตรียมไคลเอนต์ Steam</string>
     <string name="onboarding_limit_reason">Android อาจปิดโปรเซสช่วยของ Steam ปิดข้อจำกัดนี้ตอนนี้ระหว่างดาวน์โหลด แล้ว Play จะพร้อมทันทีที่ดาวน์โหลดเสร็จ</string>
     <string name="onboarding_limit_action">ทำให้เลย</string>
     <string name="onboarding_limit_while_waiting">ตั้งค่าระหว่างรอ</string>

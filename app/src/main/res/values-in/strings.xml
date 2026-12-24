@@ -209,6 +209,7 @@
     <string name="session_powervr_missing">Lingkungan grafis PowerVR tidak dapat diunduh. Periksa koneksi dan coba lagi.</string>
     <string name="session_graphics_runtime_failed">Lingkungan grafis tidak dapat disiapkan, jadi sesi tidak dimulai.</string>
     <string name="session_game_environment_failed">Lingkungan game tidak dapat disiapkan, jadi sesi tidak dimulai.</string>
+    <string name="session_steam_prefetch_busy">Persiapan klien Steam masih berhenti; silakan coba lagi</string>
     <string name="session_directaudio_missing">DirectAudio tidak dapat diunduh, jadi audio gim menggunakan jalur yang lebih lambat di sesi ini.</string>
     <string name="session_end_program">Program ini</string>
     <string name="session_end_present_fault">Sesi gagal menampilkan gambar ke layar: %1$s. Layar ini menunjukkan alasannya, bukan layar hitam; rinciannya ada di log sesi.</string>
@@ -2404,6 +2405,7 @@
     <string name="rtinst_channel_description">Ditampilkan saat runtime Linux diinstal atau dihapus</string>
     <string name="rtinst_title_installing">Menginstal runtime Linux</string>
     <string name="rtinst_title_removing">Menghapus runtime Linux</string>
+    <string name="rtinst_busy_steam_setup">Runtime sibuk: penyiapan Steam sedang berlangsung</string>
     <string name="deskpkg_runtime_missing">Runtime Linux tidak terinstal</string>
     <string name="deskpkg_no_checksum">Katalog tidak memiliki checksum untuk %1$s</string>
     <string name="deskpkg_checksum_mismatch">Checksum tidak cocok - tidak ada yang diubah</string>
@@ -4750,6 +4752,7 @@
     <string name="onboarding_steam_downloading">Mengunduh klien Steam</string>
     <string name="onboarding_steam_downloading_mb">Mengunduh klien Steam (%1$d MB)</string>
     <string name="onboarding_steam_failed">Unduhan klien Steam akan dicoba lagi</string>
+    <string name="onboarding_steam_no_space">Penyimpanan kosong tidak cukup untuk mengunduh dan menyiapkan klien Steam</string>
     <string name="onboarding_limit_reason">Android dapat menutup proses pembantu Steam. Matikan itu sekarang, selagi unduhan berjalan, dan Play siap begitu unduhan selesai.</string>
     <string name="onboarding_limit_action">Lakukan untuk saya</string>
     <string name="onboarding_limit_while_waiting">Atur selagi menunggu</string>

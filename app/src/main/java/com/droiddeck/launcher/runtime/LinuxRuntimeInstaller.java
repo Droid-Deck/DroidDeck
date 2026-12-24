@@ -156,7 +156,7 @@ public final class LinuxRuntimeInstaller {
             }
             if (running == null && externalUsers > 0) {
                 Job rejected = new Job(false, null);
-                rejected.failure = "Runtime busy: Steam setup in progress";
+                rejected.failure = text(context, R.string.rtinst_busy_steam_setup);
                 Log.w(TAG, rejected.failure);
                 LAST_INSTALL.set(rejected);
                 return false;

@@ -50,7 +50,6 @@ import java.util.zip.CRC32
 internal object SteamClientPreapply {
     private const val TAG = "SteamClientPreapply"
     private const val OSVER = "-184"
-    // Steam's .installed records add +8h (PST offset) to raw DOS entry timestamps treated as UTC.
     private const val MTIME_OFFSET = 28800L
     private const val STREAM_BUF = 1 shl 16
     private const val MIN_MEMORY_BUDGET_KIB = 32 * 1024
@@ -249,7 +248,6 @@ internal object SteamClientPreapply {
             }
             val bounded = BoundedInputStream(BufferedInputStream(fis, STREAM_BUF), payloadLen)
             lzma = LZMAInputStream(bounded, expectedSize, props, dictSize)
-            // Valve VZip streams often omit the LZMA end-of-payload marker because the trailer carries exact size.
             lzma.enableRelaxedEndCondition()
             val destPath = destZip.toPath()
             Files.deleteIfExists(destPath)
@@ -313,16 +311,18 @@ internal object SteamClientPreapply {
             canonicalRootPrefix = canonicalRoot.path + File.separator
 
             val maxBlockBytes = manifest.blocks.maxOfOrNull { maxOf(it.size, it.preferredSize) } ?: 0L
+            val pkgDir = File(canonicalRoot, "package")
+            val stamped = File(pkgDir, "droiddeck-installed").isFile || File(pkgDir, "bannerlator-installed").isFile
+            val installGrowth = if (stamped) 0L else manifest.blocks.sumOf { maxOf(it.size, it.preferredSize) }
             val usableSpace = minOf(
                 packageDir.usableSpace.takeIf { it > 0L } ?: Long.MAX_VALUE,
                 steamRoot.usableSpace.takeIf { it > 0L } ?: Long.MAX_VALUE,
             )
-            if (usableSpace != Long.MAX_VALUE && maxBlockBytes > 0L && usableSpace < maxBlockBytes + 32L * 1024 * 1024) {
+            val needSpace = installGrowth + maxBlockBytes + 32L * 1024 * 1024
+            if (usableSpace != Long.MAX_VALUE && maxBlockBytes > 0L && usableSpace < needSpace) {
                 throw IOException("insufficient disk space for native Steam preapply (${usableSpace / (1024 * 1024)} MiB free)")
             }
 
-            // Clear stale completion stamps up front so a failed or cancelled run never leaves them over a mixed tree.
-            val pkgDir = File(canonicalRoot, "package")
             File(pkgDir, "$manifestName.installed").delete()
             File(pkgDir, "droiddeck-cached").delete()
             File(pkgDir, "droiddeck-installed").delete()
@@ -633,7 +633,6 @@ internal object SteamClientPreapply {
                 val dest = File(canonicalRoot, rel)
                 val parent = dest.parentFile ?: canonicalRoot
 
-                // Read external attributes directly: commons-compress returns 0 from unixMode for non-Unix zip entries.
                 val mode = ((entry.externalAttributes ushr 16) and 0xFFFFL).toInt()
                 val isLink = (mode and 0xF000) == 0xA000
 
@@ -758,7 +757,6 @@ internal object SteamClientPreapply {
         }
     }
 
-    // Reads raw DOS time/date directly from the zip Central Directory in UTC, ignoring Info-ZIP UT/NTFS extra fields and JVM DST rules to match Python zipfile.
     internal fun readCentralDirectoryDosTimes(zipFile: File): IntArray {
         RandomAccessFile(zipFile, "r").use { raf ->
             val fileLen = raf.length()
@@ -937,7 +935,6 @@ internal object SteamClientPreapply {
         val path = link.toPath()
         return try {
             if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
-                // Files.delete unlinks symlinks, files, and empty dirs without following symlinks, and refuses non-empty dirs like ln -sfn.
                 Files.delete(path)
             }
             Files.createSymbolicLink(path, Paths.get(target))

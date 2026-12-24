@@ -219,7 +219,6 @@ class SteamClientPreapplyTest {
         val pyHome = tmp.newFolder("parity-py-home")
         val pySteam = File(pyHome, ".local/share/Steam")
 
-        // 2025-03-09 02:30:00 falls directly inside the America/New_York spring-forward DST gap.
         val dstDate = packDosDate(2025, 3, 9)
         val dstTime = packDosTime(2, 30, 0)
         val otherDate = packDosDate(2025, 5, 17)
@@ -304,13 +303,11 @@ class SteamClientPreapplyTest {
         assertEquals(String(pyInstalled), String(kotlinInstalled))
         assertArrayEquals(pyInstalled, kotlinInstalled)
 
-        // Verify SHA-1 line explicitly matches.
         assertEquals(
             String(pyInstalled).trimEnd().lines().last(),
             String(kotlinInstalled).trimEnd().lines().last(),
         )
 
-        // Verify symlinks (both platform=0 DOS and platform=3 Unix).
         for (rel in listOf("bin/dos_link", "bin/unix_link", "shared/dos_sym_override")) {
             val kPath = File(kotlinSteam, rel).toPath()
             val pPath = File(pySteam, rel).toPath()
@@ -318,14 +315,12 @@ class SteamClientPreapplyTest {
             assertEquals(Files.readSymbolicLink(pPath).toString(), Files.readSymbolicLink(kPath).toString())
         }
 
-        // Verify executable bits (including platform=0 DOS entries and overwritten block).
         for (rel in listOf("bin/unix_exec", "bin/dos_exec", "shared/override.txt")) {
             assertTrue("expected executable $rel", File(kotlinSteam, rel).canExecute())
             assertEquals(File(pySteam, rel).canExecute(), File(kotlinSteam, rel).canExecute())
         }
         assertFalse(File(kotlinSteam, "win/backslash.txt").canExecute())
 
-        // Verify overlapping last-block-wins and Cp437 non-ASCII filename contents.
         assertEquals("winner-from-block-1", File(kotlinSteam, "shared/override.txt").readText())
         assertEquals(File(pySteam, "shared/override.txt").readText(), File(kotlinSteam, "shared/override.txt").readText())
         assertEquals("coffee", File(kotlinSteam, "cp437/caf\u00e9.txt").readText())
@@ -335,26 +330,22 @@ class SteamClientPreapplyTest {
     @Test fun decompressVZipHandlesValidRelaxedErrorsAndCancel() {
         val payload = ByteArray(256 * 1024) { ((it * 31) xor (it ushr 5)).toByte() }
 
-        // Valid VZip with EOPM.
         val withEopm = tmp.newFile("valid-eopm.vz").apply { writeBytes(buildVZip(payload, useEndMarker = true)) }
         val out1 = File(tmp.root, "out-eopm.zip")
         SteamClientPreapply.decompressVZip(withEopm, out1)
         assertArrayEquals(payload, out1.readBytes())
 
-        // Valid VZip without EOPM (relaxed end condition).
         val noEopm = tmp.newFile("valid-noeopm.vz").apply { writeBytes(buildVZip(payload, useEndMarker = false)) }
         val out2 = File(tmp.root, "out-noeopm.zip")
         SteamClientPreapply.decompressVZip(noEopm, out2)
         assertArrayEquals(payload, out2.readBytes())
 
-        // Bad CRC32.
         val badCrcBytes = buildVZip(payload).also { it[it.size - 10] = (it[it.size - 10].toInt() xor 0xFF).toByte() }
         val badCrc = tmp.newFile("bad-crc.vz").apply { writeBytes(badCrcBytes) }
         val outBadCrc = File(tmp.root, "out-bad-crc.zip")
         assertThrows(IOException::class.java) { SteamClientPreapply.decompressVZip(badCrc, outBadCrc) }
         assertFalse(outBadCrc.exists())
 
-        // Bad uncompressed size.
         val badSizeBytes = buildVZip(payload)
         ByteBuffer.wrap(badSizeBytes, badSizeBytes.size - 6, 4).order(ByteOrder.LITTLE_ENDIAN).putInt(payload.size + 17)
         val badSize = tmp.newFile("bad-size.vz").apply { writeBytes(badSizeBytes) }
@@ -362,7 +353,6 @@ class SteamClientPreapplyTest {
         assertThrows(IOException::class.java) { SteamClientPreapply.decompressVZip(badSize, outBadSize) }
         assertFalse(outBadSize.exists())
 
-        // Truncated stream (keep header + truncated payload + trailer).
         val full = buildVZip(payload)
         val truncatedBytes = full.copyOfRange(0, 64) + full.copyOfRange(full.size - 10, full.size)
         val truncated = tmp.newFile("truncated.vz").apply { writeBytes(truncatedBytes) }
@@ -370,14 +360,12 @@ class SteamClientPreapplyTest {
         assertThrows(IOException::class.java) { SteamClientPreapply.decompressVZip(truncated, outTrunc) }
         assertFalse(outTrunc.exists())
 
-        // Over memory limit.
         val outMem = File(tmp.root, "out-mem.zip")
         assertThrows(IOException::class.java) {
             SteamClientPreapply.decompressVZip(withEopm, outMem, memoryLimitKiB = 1)
         }
         assertFalse(outMem.exists())
 
-        // Cancel mid-decompress deletes partial dest.
         val calls = AtomicInteger(0)
         val outCancel = File(tmp.root, "out-cancel.zip")
         assertThrows(InterruptedException::class.java) {
@@ -458,7 +446,6 @@ class SteamClientPreapplyTest {
         val steamRoot = File(guestHome, ".local/share/Steam")
         val manifestName = "steam_client_steamdeck_publicbeta_linuxarm64"
 
-        // Pre-seed stale .installed, droiddeck-cached, droiddeck-installed, and legacy bannerlator-installed.
         val pkgMeta = File(steamRoot, "package").apply { mkdirs() }
         val installedFile = File(pkgMeta, "$manifestName.installed").apply { writeText("stale\n") }
         val cachedFile = File(pkgMeta, "droiddeck-cached").apply { writeText("old\n") }
@@ -590,7 +577,6 @@ class SteamClientPreapplyTest {
             }
         }
 
-        // 1. 404 on beta falls back to steamdeck_stable.
         withServer({ path ->
             if (path.contains("steamdeck_publicbeta")) 404 to ""
             else 200 to validStable
@@ -601,7 +587,6 @@ class SteamClientPreapplyTest {
             assertTrue(fetched.fallback)
         }
 
-        // 2. Blockless 200 manifest (no _all or _linuxarm64_linuxarm64 blocks) falls back to steamdeck_stable.
         withServer({ path ->
             if (path.contains("steamdeck_publicbeta")) 200 to blocklessBeta
             else 200 to validStable
@@ -612,7 +597,6 @@ class SteamClientPreapplyTest {
             assertTrue(fetched.fallback)
         }
 
-        // 3. HTTP 500 on beta is Unreachable: must NOT fall back to steamdeck_stable.
         withServer({ path ->
             if (path.contains("steamdeck_publicbeta")) 500 to "boom"
             else 200 to validStable
@@ -623,7 +607,6 @@ class SteamClientPreapplyTest {
             assertFalse("must never request stable after 500", requests.any { it.contains("steamdeck_stable") })
         }
 
-        // 4. Connection refused is Unreachable: must NOT fall back to steamdeck_stable.
         val closedPort = ServerSocket(0).use { it.localPort }
         val refused = SteamClientPrefetch.fetchManifest(
             "steamdeck_publicbeta",
@@ -674,12 +657,10 @@ class SteamClientPreapplyTest {
         val cache = tmp.newFolder("cleanup-cache")
         File(cache, "pkg.zip.vz").writeText("cached")
 
-        // Pending initially -> cache must be kept.
         assertTrue(SteamClientPrefetch.pendingIn(rootDir))
         SteamClientPrefetch.cleanupCacheIfNotPending(rootDir, cache)
         assertTrue(cache.exists())
 
-        // Mark Steam installed & cached so pendingIn becomes false.
         val steamRoot = File(rootDir, "root/.local/share/Steam")
         File(steamRoot, "steamrtarm64").apply {
             mkdirs()
@@ -704,20 +685,17 @@ class SteamClientPreapplyTest {
         val innerLink = File(dir, "link-to-outside").toPath()
         Files.createSymbolicLink(innerLink, outside.toPath())
 
-        // Non-empty real directory must NOT be deleted and inner symlink must NOT be followed.
         assertFalse(SteamClientPreapply.replaceSymlink(dir, "/some/target"))
         assertTrue(dir.isDirectory)
         assertTrue(Files.isSymbolicLink(innerLink))
         assertTrue(precious.isFile)
         assertEquals("keep me", precious.readText())
 
-        // Existing symlink IS replaced cleanly.
         val existingLink = File(tmp.root, "existing-link")
         Files.createSymbolicLink(existingLink.toPath(), Paths.get("/old/target"))
         assertTrue(SteamClientPreapply.replaceSymlink(existingLink, "/new/target"))
         assertEquals("/new/target", Files.readSymbolicLink(existingLink.toPath()).toString())
 
-        // Empty real directory IS replaced cleanly.
         val emptyDir = tmp.newFolder("empty-dir")
         assertTrue(SteamClientPreapply.replaceSymlink(emptyDir, "/empty/target"))
         assertTrue(Files.isSymbolicLink(emptyDir.toPath()))
@@ -748,7 +726,6 @@ class SteamClientPreapplyTest {
         }
         assertFalse(File(steamRoot.parentFile, "escaped.txt").exists())
 
-        // Directory entry traversing through a symlink that points outside Steam root must be rejected without creating the outside dir.
         val outside = tmp.newFolder("dir-escape-outside")
         val symlinkEscapeZip = buildRawZip(listOf(
             RawZipEntry("escape", outside.absolutePath.toByteArray(), 0xA1FF),
@@ -933,7 +910,6 @@ class SteamClientPreapplyTest {
         File(cache, wrongSizeName).writeBytes(wrongSizeBytes)
 
         val blocks = listOf(
-            // Deliberately mismatched sha2vz proves verifiedInSession skips re-hashing while still checking file size.
             SteamClientPreapply.Block("a_all", "fast.zip.1", "00", 999L, fastName, "f".repeat(64)),
             SteamClientPreapply.Block("b_all", unverifiedName, "e".repeat(64), unverifiedBytes.size.toLong(), null, null),
             SteamClientPreapply.Block("c_all", "wrongsize.zip.3", "00", 999L, wrongSizeName, "d".repeat(64)),
@@ -1106,7 +1082,6 @@ class SteamClientPreapplyTest {
         ))
         File(pkgDir, "a.zip").writeBytes(zipBytes)
 
-        // Pre-plant predictable temp symlinks inside steamRoot for both regular extraction and writeAtomic.
         val binDir = File(steamRoot, "bin").apply { mkdirs() }
         Files.createSymbolicLink(File(binDir, "app.dd-tmp-0").toPath(), victimFile.toPath())
         val pkgMeta = File(steamRoot, "package").apply { mkdirs() }

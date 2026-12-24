@@ -209,6 +209,7 @@
     <string name="session_powervr_missing">Die PowerVR-Grafikumgebung konnte nicht heruntergeladen werden. Prüfe die Verbindung und versuch es erneut.</string>
     <string name="session_graphics_runtime_failed">Die Grafikumgebung konnte nicht vorbereitet werden, daher wurde die Sitzung nicht gestartet.</string>
     <string name="session_game_environment_failed">Die Spielumgebung konnte nicht eingerichtet werden, daher wurde die Sitzung nicht gestartet.</string>
+    <string name="session_steam_prefetch_busy">Die Vorbereitung des Steam-Clients wird noch beendet; bitte versuche es erneut</string>
     <string name="session_directaudio_missing">DirectAudio konnte nicht heruntergeladen werden, daher nutzt der Spielton in dieser Sitzung den langsameren Weg.</string>
     <string name="session_end_program">Dieses Programm</string>
     <string name="session_end_present_fault">Die Sitzung konnte nicht auf den Bildschirm zeichnen: %1$s. Auf diesem Bildschirm sehen Sie den Grund statt eines schwarzen Bildschirms; die Details finden Sie in den Sitzungsprotokollen.</string>
@@ -2421,6 +2422,7 @@
     <string name="rtinst_channel_description">Wird angezeigt, während die Linux-Laufzeit installiert oder entfernt wird</string>
     <string name="rtinst_title_installing">Linux-Laufzeit wird installiert</string>
     <string name="rtinst_title_removing">Linux-Laufzeit wird entfernt</string>
+    <string name="rtinst_busy_steam_setup">Laufzeitumgebung beschäftigt: Steam-Einrichtung läuft</string>
     <string name="deskpkg_runtime_missing">Die Linux-Laufzeit ist nicht installiert</string>
     <string name="deskpkg_no_checksum">Der Katalog hat keine Prüfsumme für %1$s</string>
     <string name="deskpkg_checksum_mismatch">Prüfsumme stimmt nicht überein - es wurde nichts geändert</string>
@@ -4780,6 +4782,7 @@
     <string name="onboarding_steam_downloading">Steam-Client wird heruntergeladen</string>
     <string name="onboarding_steam_downloading_mb">Steam-Client wird heruntergeladen (%1$d MB)</string>
     <string name="onboarding_steam_failed">Der Steam-Client-Download wird erneut versucht</string>
+    <string name="onboarding_steam_no_space">Nicht genügend freier Speicherplatz zum Herunterladen und Vorbereiten des Steam-Clients</string>
     <string name="onboarding_limit_reason">Android kann Steams Hilfsprozesse schließen. Schalte das jetzt aus, während die Downloads laufen, und Play ist bereit, sobald sie fertig sind.</string>
     <string name="onboarding_limit_action">Für mich erledigen</string>
     <string name="onboarding_limit_while_waiting">Beim Warten einrichten</string>

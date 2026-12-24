@@ -560,7 +560,7 @@ class SessionService : Service() {
                 val stillActive = synchronized(stopLock) {
                     if (gen == sessionGen && SessionState.running) {
                         Log.w(TAG, "SteamClientPrefetch did not stop within 15s before session start")
-                        failSession(gen, "STEAM_PREFETCH_BUSY", "Steam client preparation is still stopping; please try again", -1)
+                        failSession(gen, "STEAM_PREFETCH_BUSY", getString(R.string.session_steam_prefetch_busy), -1)
                         true
                     } else {
                         false

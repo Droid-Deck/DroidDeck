@@ -209,6 +209,7 @@
     <string name="session_powervr_missing">Não foi possível transferir o ambiente gráfico PowerVR. Verifique a ligação e tente novamente.</string>
     <string name="session_graphics_runtime_failed">Não foi possível preparar o ambiente gráfico, pelo que a sessão não foi iniciada.</string>
     <string name="session_game_environment_failed">Não foi possível configurar o ambiente do jogo, pelo que a sessão não foi iniciada.</string>
+    <string name="session_steam_prefetch_busy">A preparação do cliente Steam ainda está a parar; tente novamente</string>
     <string name="session_directaudio_missing">Não foi possível transferir o DirectAudio, por isso o áudio dos jogos utiliza o caminho mais lento nesta sessão.</string>
     <string name="session_end_program">Este programa</string>
     <string name="session_end_present_fault">A sessão não conseguiu desenhar no ecrã: %1$s. Este ecrã mostra o motivo em vez de um ecrã preto; os registos da sessão têm os detalhes.</string>
@@ -2461,6 +2462,7 @@
     <string name="rtinst_channel_description">Aparece enquanto o runtime Linux é instalado ou removido</string>
     <string name="rtinst_title_installing">A instalar o runtime Linux</string>
     <string name="rtinst_title_removing">A remover o runtime Linux</string>
+    <string name="rtinst_busy_steam_setup">Ambiente ocupado: configuração do Steam em curso</string>
     <string name="deskpkg_runtime_missing">O runtime Linux não está instalado</string>
     <string name="deskpkg_no_checksum">O catálogo não tem soma de verificação para %1$s</string>
     <string name="deskpkg_checksum_mismatch">A soma de verificação não corresponde - nada foi alterado</string>
@@ -4819,6 +4821,7 @@
     <string name="onboarding_steam_downloading">A transferir o cliente Steam</string>
     <string name="onboarding_steam_downloading_mb">A transferir o cliente Steam (%1$d MB)</string>
     <string name="onboarding_steam_failed">A transferência do cliente Steam será repetida</string>
+    <string name="onboarding_steam_no_space">Espaço livre insuficiente para transferir e preparar o cliente Steam</string>
     <string name="onboarding_limit_reason">O Android pode fechar os processos auxiliares do Steam. Desative isso agora, enquanto as transferências decorrem, e o Play estará pronto assim que terminarem.</string>
     <string name="onboarding_limit_action">Fazer isso por si</string>
     <string name="onboarding_limit_while_waiting">Configurar enquanto espera</string>
