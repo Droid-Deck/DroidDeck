@@ -546,7 +546,15 @@ class SessionService : Service() {
         acquireLocks()
         Thread({
             OrphanReaper.reap("session starting")
-            SteamClientPrefetch.cancel()
+            if (synchronized(stopLock) {
+                    if (gen != sessionGen || !SessionState.running) {
+                        true
+                    } else {
+                        SteamClientPrefetch.cancel()
+                        false
+                    }
+                }
+            ) return@Thread
             val prefetchStopped = SteamClientPrefetch.awaitStopped(15_000L)
             if (!prefetchStopped) {
                 val stillActive = synchronized(stopLock) {

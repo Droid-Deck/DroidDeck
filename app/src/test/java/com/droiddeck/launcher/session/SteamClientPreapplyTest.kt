@@ -1193,4 +1193,61 @@ class SteamClientPreapplyTest {
         assertTrue("sibling worker must have terminated before Session.close() returned", goodExited.get())
         assertFalse(File(pkgDir, ".preapply-tmp").exists())
     }
+
+    @Test fun withGuestScriptLeaseMarksApplyingAndClosesLeaseOnReturnAndThrow() {
+        val closed = AtomicBoolean(false)
+        var applyingInside = false
+        val result = SteamClientPrefetch.withGuestScriptLease(AutoCloseable { closed.set(true) }) {
+            applyingInside = SteamClientPrefetch.applying()
+            "ok"
+        }
+        assertEquals("ok", result)
+        assertTrue(applyingInside)
+        assertFalse(SteamClientPrefetch.applying())
+        assertTrue(closed.get())
+
+        val closedOnError = AtomicBoolean(false)
+        assertThrows(IllegalStateException::class.java) {
+            SteamClientPrefetch.withGuestScriptLease(AutoCloseable { closedOnError.set(true) }) {
+                assertTrue(SteamClientPrefetch.applying())
+                throw IllegalStateException("boom")
+            }
+        }
+        assertFalse(SteamClientPrefetch.applying())
+        assertTrue(closedOnError.get())
+    }
+
+    @Test fun concurrentOnboardingReportAndFinishKeepActiveMapConsistent() {
+        Onboarding.active.value = emptyMap()
+        Onboarding.failed.value = emptyMap()
+        try {
+            repeat(200) { iter ->
+                Onboarding.report(Onboarding.Step.RUNTIME, "rt", 50)
+                val ready = CountDownLatch(2)
+                val go = CountDownLatch(1)
+                val t1 = Thread {
+                    ready.countDown()
+                    go.await()
+                    Onboarding.finish(Onboarding.Step.RUNTIME)
+                }
+                val t2 = Thread {
+                    ready.countDown()
+                    go.await()
+                    Onboarding.report(Onboarding.Step.STEAM, "steam-$iter", iter % 100)
+                }
+                t1.start()
+                t2.start()
+                ready.await(5, TimeUnit.SECONDS)
+                go.countDown()
+                t1.join(5_000)
+                t2.join(5_000)
+                assertFalse("RUNTIME remained active after finish on iteration $iter", Onboarding.Step.RUNTIME in Onboarding.active.value)
+                assertTrue(Onboarding.Step.STEAM in Onboarding.active.value)
+                Onboarding.finish(Onboarding.Step.STEAM)
+            }
+        } finally {
+            Onboarding.active.value = emptyMap()
+            Onboarding.failed.value = emptyMap()
+        }
+    }
 }

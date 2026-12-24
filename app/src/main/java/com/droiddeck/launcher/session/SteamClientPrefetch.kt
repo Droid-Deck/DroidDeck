@@ -197,25 +197,44 @@ object SteamClientPrefetch {
     /** The guest asks Android to look up hosts, through a service that otherwise only a session starts. */
     internal fun connect(context: Context, root: File) = LinuxNetworkLinkComponent(context, root).publish(details = false)
 
+    private fun acquireRuntimeLease(context: Context): AutoCloseable? {
+        while (true) {
+            if (isCancelled() || SessionState.running) return null
+            LinuxRuntimeInstaller.reserveForUse(context)?.let { return it }
+            if (!LinuxRuntimeInstaller.isBusy()) return null
+            if (!cancellableSleep(200L)) return null
+        }
+    }
+
+    internal fun withGuestScriptLease(lease: AutoCloseable, block: () -> String?): String? {
+        applyingState.value = true
+        return try {
+            block()
+        } finally {
+            applyingState.value = false
+            runCatching { lease.close() }
+        }
+    }
+
     private fun run(context: Context, label: (Int) -> String): String? {
         if (isCancelled() || SessionState.running) return CANCELLED
         val root = LinuxRuntime.rootDir(context)
         if (File(root, "root/.dd-steam-repair").exists()) {
-            while (LinuxRuntimeInstaller.isBusy()) {
-                if (!cancellableSleep(200L)) return CANCELLED
-            }
-            if (!LinuxRuntime.isInstalled(context)) return null
-            return runGuestScript(context, label)
+            val lease = acquireRuntimeLease(context)
+                ?: return if (isCancelled() || SessionState.running) CANCELLED else null
+            return withGuestScriptLease(lease) { runGuestScript(context, label) }
         }
 
         val nativeResult = runNative(context, label)
         if (nativeResult == null || nativeResult == CANCELLED || isCancelled() || SessionState.running) {
             return nativeResult
         }
-        if (!LinuxRuntime.isInstalled(context) || LinuxRuntimeInstaller.isBusy()) return nativeResult
+        if (!LinuxRuntime.isInstalled(context)) return nativeResult
+        val lease = acquireRuntimeLease(context)
+            ?: return if (isCancelled() || SessionState.running) CANCELLED else nativeResult
 
         Log.w(TAG, "native Steam prefetch failed ($nativeResult); falling back to guest script")
-        return runGuestScript(context, label)
+        return withGuestScriptLease(lease) { runGuestScript(context, label) }
     }
 
     private fun runNative(context: Context, label: (Int) -> String): String? {

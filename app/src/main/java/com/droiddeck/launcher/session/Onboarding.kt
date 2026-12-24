@@ -6,6 +6,7 @@ import com.droiddeck.launcher.frontend.AutoComponents
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.runtime.RuntimeInstallService
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 
 /** What first run installs by itself, in the order it is needed, and how far each part has got. */
 object Onboarding {
@@ -130,22 +131,20 @@ object Onboarding {
         }
     }
 
-    fun report(step: Step, label: String, percent: Int) {
+    @Synchronized fun report(step: Step, label: String, percent: Int) {
         worked = true
-        synchronized(this) {
-            val before = reached[step] ?: 0
-            if (percent > before) reached[step] = percent
-            retry.running(step, moved = percent > before)
-        }
-        failed.value = failed.value - step
-        active.value = active.value + (step to Progress(label, percent))
+        val before = reached[step] ?: 0
+        if (percent > before) reached[step] = percent
+        retry.running(step, moved = percent > before)
+        failed.update { it - step }
+        active.update { it + (step to Progress(label, percent)) }
         keepAlive()
     }
 
-    fun finish(step: Step) {
+    @Synchronized fun finish(step: Step) {
         retry.running(step, moved = true)
-        active.value = active.value - step
-        failed.value = failed.value - step
+        active.update { it - step }
+        failed.update { it - step }
         keepAlive()
     }
 
@@ -155,9 +154,9 @@ object Onboarding {
         fail(step, "")
     }
 
-    fun fail(step: Step, message: String, again: Boolean = true) {
-        active.value = active.value - step
-        failed.value = failed.value + (step to message)
+    @Synchronized fun fail(step: Step, message: String, again: Boolean = true) {
+        active.update { it - step }
+        failed.update { it + (step to message) }
         if (!again) retry.drop(step) else appContext?.takeIf { firstRun.value && worked }?.let { retry.failed(it, step) }
         keepAlive()
     }
