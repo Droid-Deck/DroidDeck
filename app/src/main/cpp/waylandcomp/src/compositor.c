@@ -1827,8 +1827,9 @@ static void surface_commit(struct wl_client *c, struct wl_resource *r) {
         free(st);
     }
     if (unwaited) {
+        if (g_unwaited != s || g_unwaited_since_ns <= 0)
+            g_unwaited_since_ns = now_ns();
         g_unwaited = s;
-        g_unwaited_since_ns = now_ns();
         if (!g_unwaited_timer)
             g_unwaited_timer = wl_event_loop_add_timer(wl_display_get_event_loop(g_display),
                                                        on_unwaited_timer, NULL);
@@ -3644,7 +3645,7 @@ static void render_scene(int64_t scene_clock_ns) {
         }
         wl_list_for_each(s, &g_surfaces, link) {
             if (s->drawn) feedback_present_all(&s->feedback, t);
-            else g_pace.undrawn += feedback_discard_all(&s->feedback);
+            else if (s != g_unwaited) g_pace.undrawn += feedback_discard_all(&s->feedback);
         }
         fire_all_frames();
     } else {
