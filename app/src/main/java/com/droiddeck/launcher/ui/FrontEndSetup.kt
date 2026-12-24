@@ -1350,8 +1350,9 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
     val npuDefault = remember(host.open == key) { npuDefaultHere(appContext, npuHere, npuOff) }
     val npuPrep = if (upscale != null && upscale.engine.npu && npuHere) rememberNpuPrep() else null
     val upFiles by com.droiddeck.launcher.session.UpscaleComponent.state.collectAsState()
+    val upFilterFiles by com.droiddeck.launcher.session.UpscaleComponent.filterState.collectAsState()
     val upGroups = upscale?.takeIf { host.open == key }?.let { com.droiddeck.launcher.session.UpscaleComponent.groups(it.engine, npuHere) }
-    val upFilesThere by produceState<Boolean?>(null, upGroups, upFiles::class) {
+    val upFilesThere by produceState<Boolean?>(null, upGroups, upFiles::class, upFilterFiles::class) {
         value = upGroups?.let { groups ->
             withContext(Dispatchers.IO) { runCatching { com.droiddeck.launcher.session.UpscaleComponent.ready(appContext, groups) }.getOrDefault(false) }
         }
