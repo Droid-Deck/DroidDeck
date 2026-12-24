@@ -391,6 +391,17 @@ static uint64_t *internal_folder(uint64_t h) {
   return &internal_folders[h % INTERNAL_FOLDERS];
 }
 
+static int parents_are_folders(const char *path, size_t drive, size_t end) {
+  char folder[PATH_MAX];
+  struct stat st;
+  for (size_t at = drive + 1 + strcspn(path + drive + 1, "/"); at < end; at += 1 + strcspn(path + at + 1, "/")) {
+    memcpy(folder, path, at);
+    folder[at] = 0;
+    if (next_lstat(folder, &st) != 0 || !S_ISDIR(st.st_mode)) return 0;
+  }
+  return 1;
+}
+
 /* Where shared storage begins in path: its drive, a folder of a drive that is the whole tree, or 0. */
 static size_t beginning(const char *path, size_t drive, int look) {
   uint64_t h = hash_exact(path, drive);
@@ -412,6 +423,7 @@ static size_t beginning(const char *path, size_t drive, int look) {
     if (next_lstat(folder, &st) != 0 || !S_ISDIR(st.st_mode)) return 0;
     if ((shared = on_shared_storage(path, end)) < 0) return 0;
     if (shared) {
+      if (!parents_are_folders(path, drive, end)) return 0;
       mounts[nmounts++ % MAX_MOUNTS] = h;
       return end;
     }
