@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Bundle
 import com.droiddeck.launcher.FrontEndActivity
 import com.droiddeck.launcher.HomeApp
+import com.droiddeck.launcher.LauncherHandoff
 import com.droiddeck.launcher.stores.StoreLoginActivity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -67,6 +68,12 @@ class PipGuardTest {
             assertNull(next.data)
             assertNull(next.action)
         }
+    }
+
+    @Test fun aRestoredFrontEndHandsItsStateToTheOneThatReplacesIt() {
+        pinned(FrontEndActivity::class.java, Intent(link), Bundle().apply { putString("queued", "launch") })
+
+        assertEquals("launch", LauncherHandoff.take()?.getString("queued"))
     }
 
     @Test fun aScreenThatStillLandsInTheFloatingTaskIsNotMovedAgain() {

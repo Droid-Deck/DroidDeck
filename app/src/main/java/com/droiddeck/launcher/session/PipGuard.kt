@@ -32,9 +32,11 @@ object PipGuard {
         if (moved) move = null
         if (activity.isInPictureInPictureMode) {
             if (moved) return
-            leave(activity, handled = savedInstanceState != null || activity.intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0)
+            val restored = savedInstanceState != null || activity.intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+            leave(activity, if (activity is FrontEndActivity && restored) activity.successor(savedInstanceState ?: Bundle()) else Intent(activity.intent))
         } else (activity as? ComponentActivity)?.addOnPictureInPictureModeChangedListener {
-            if (it.isInPictureInPictureMode && !activity.isFinishing) leave(activity, handled = true)
+            if (it.isInPictureInPictureMode && !activity.isFinishing)
+                leave(activity, if (activity is FrontEndActivity) activity.successor(null) else Intent(activity.intent))
         }
     }
 
@@ -43,13 +45,11 @@ object PipGuard {
         runCatching(start).onFailure { Log.w(TAG, "could not reopen ${activity.localClassName}", it) }
     }
 
-    /** [handled]: the front end already acted on its intent, so the link or game in it must not run again. */
-    private fun leave(activity: Activity, handled: Boolean) {
+    private fun leave(activity: Activity, next: Intent) {
         val id = UUID.randomUUID().toString().also { move = it }
-        val frontEnd = activity is FrontEndActivity
-        val next = (if (frontEnd && handled) Intent(activity, FrontEndActivity::class.java) else Intent(activity.intent)).putExtra(EXTRA_MOVE, id)
+        next.putExtra(EXTRA_MOVE, id)
         next.flags = next.flags and (GRANTS or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        if (frontEnd) {
+        if (activity is FrontEndActivity) {
             if (runCatching { HomeApp.showFrontEnd(activity, next) }
                     .onFailure { Log.w(TAG, "could not move the front end out of picture in picture", it) }.isFailure) return
         } else {

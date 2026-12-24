@@ -981,18 +981,28 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
     // recreate() leaves this activity's window drawing nothing and ignoring input on some devices (#2668).
     private fun restartLauncher() {
-        LauncherHandoff.put(Bundle().also(::saveLauncherState))
-        switchPoll?.let { ui.removeCallbacks(it) }
-        switchPoll = null
-        switchingTo = null
-        queuedLaunch.clear()
-        cancelCompatLaunch()
+        handOffState()
         startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
             .setComponent(LauncherIcon.activity(this))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
             .putExtra(com.droiddeck.launcher.stores.download.StoreDownloadService.EXTRA_NAV, "setup:launcher")
             .putExtra(EXTRA_RESTARTED, true))
         finishAndRemoveTask()
+    }
+
+    private fun handOffState() {
+        LauncherHandoff.put(Bundle().also(::saveLauncherState))
+        switchPoll?.let { ui.removeCallbacks(it) }
+        switchPoll = null
+        switchingTo = null
+        queuedLaunch.clear()
+        cancelCompatLaunch()
+    }
+
+    /** The intent for a launcher that carries on from [saved], or from this one, without running this one's link or game again. */
+    internal fun successor(saved: Bundle?): Intent {
+        if (saved != null) LauncherHandoff.put(saved) else handOffState()
+        return Intent(this, FrontEndActivity::class.java).putExtra(EXTRA_RESTARTED, true)
     }
 
     private fun readGameIntent(request: Intent, fresh: Boolean = true) {
