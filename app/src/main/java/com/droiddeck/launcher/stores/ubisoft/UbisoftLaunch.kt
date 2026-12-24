@@ -72,6 +72,7 @@ object UbisoftLaunch {
             .put("language", kept ?: language)
             .put("chunks", chunks ?: JSONArray())
             .put("registry", setup?.optJSONArray("registry") ?: JSONArray())
+            .put("installRuns", setup?.optJSONArray("installRuns") ?: JSONArray())
     }
 
     internal fun cdKeyKnown(native: JSONObject, product: Long): Boolean {

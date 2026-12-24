@@ -1367,6 +1367,60 @@ class Ubisoft(unittest.TestCase):
     def prepare(self, ask_app):
         return store.prepare_ubisoft(self.folder, self.sidecar, str(self.compat_data), str(self.root / 'launch'), '/proton', ask_app=ask_app)
 
+    def setup_scripts(self, language='en-US', code=0):
+        proton = self.root / 'proton'
+        proton.write_text('')
+        ran = []
+
+        def run(command, **options):
+            ran.append((command, options['cwd']))
+            return subprocess.CompletedProcess(command, code)
+
+        runs = [{'exe': '$INSTALL_DIR/support/inst/vcredist_x86.exe', 'arguments': '/q'},
+                {'exe': '$INSTALL_DIR/Support/inst/copy language.bat', 'arguments': '/to "$INSTALL_DIR\\Sound"'},
+                {'exe': '$INSTALL_DIR/../outside.bat', 'arguments': ''},
+                {'exe': '$INSTALL_DIR/support/inst/gone.cmd', 'arguments': ''}]
+        with patch.object(store.subprocess, 'run', run):
+            result = store.ubisoft_setup_scripts(self.folder, self.sidecar, runs, str(self.compat_data), str(proton), language)
+        return result, ran
+
+    def test_the_scripts_a_manifest_lists_run_once_from_the_game_folder(self):
+        script = self.folder / 'support/Inst/Copy Language.bat'
+        script.parent.mkdir(parents=True)
+        script.write_text('')
+        (self.folder / 'support/Inst/vcredist_x86.exe').write_bytes(b'MZ')
+        (self.folder.parent / 'outside.bat').write_text('')
+        result, ran = self.setup_scripts()
+        self.assertEqual(['ok', 'missing', 'missing'], result)
+        self.assertEqual([([str(self.root / 'proton'), 'run', 'cmd.exe', '/d', '/c', 'support\\Inst\\Copy Language.bat',
+                            '/to', store.windows_path(str(self.folder)) + '\\Sound'], str(self.folder))], ran)
+        self.assertEqual((['done', 'missing', 'missing'], []), self.setup_scripts())
+        self.assertEqual(1, len(self.setup_scripts(language='fr-FR')[1]))
+        self.sidecar['installVersion'] = '2'
+        result, ran = self.setup_scripts(code=1)
+        self.assertEqual(('exit-1', 1), (result[0], len(ran)))
+        self.assertEqual('done', self.setup_scripts()[0][0])
+
+    def test_a_launch_runs_the_setup_scripts_after_the_registry_is_written(self):
+        self.runtime()
+        script = self.folder / 'setup.bat'
+        script.write_text('')
+        proton = self.root / 'proton'
+        proton.write_text('')
+        seen = []
+
+        def run(command, **_options):
+            seen.append('"Language"="EN"' in (self.compat_data / 'pfx/system.reg').read_text())
+            return subprocess.CompletedProcess(command, 0)
+
+        answer = dict(self.answer(), language='en-US', installRuns=[{'exe': '$INSTALL_DIR/setup.bat', 'arguments': ''}], registry=[
+            {'key': 'HKEY_LOCAL_MACHINE\\SOFTWARE\\Ubisoft\\Game\\Language', 'values': [{'name': 'FR', 'value': 'fr-FR'}, {'name': 'EN', 'value': 'en-US'}]}])
+        with patch.object(store.subprocess, 'run', run):
+            result = store.prepare_ubisoft(self.folder, self.sidecar, str(self.compat_data), str(self.root / 'launch'), str(proton),
+                                           ask_app=lambda *_a, **_k: answer)
+        self.assertEqual([True], seen)
+        self.assertEqual('runtime present, registered 109, 2 manifest value(s), setup ok, session ready', result)
+
     def test_an_extracted_runtime_is_not_extracted_again(self):
         self.runtime()
         with patch.object(store.subprocess, 'run') as run:
