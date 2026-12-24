@@ -921,6 +921,7 @@ int main(int argc, char **argv) {
     int waited = left ? 0 : nap_wait(by_id);
     printf("left\t%d\n", left);
     printf("eintr\t%d\n", waited == -1 && errno == EINTR);
+    printf("waited\t%d\n", !left && waited == 0);
     printf("handled\t%d\n", (int)nap_handled);
     if (left) nap_own_timers();
     if (left || waited == -1) printf("again\t%d\n", nap_wait(by_id));
@@ -965,6 +966,18 @@ int main(int argc, char **argv) {
     waitpid(borrower, &status, 0);
     sigaction(SIGALRM, NULL, &old);
     printf("borrowed\t%d\n", old.sa_handler == nap_plain);
+    int kept = 0;
+    sa.sa_flags = 0;
+    for (long at = 1; at <= 200; at++) {
+      sa.sa_handler = (void (*)(int))(at * 4096);
+      sigaction(SIGUSR1, &sa, NULL);
+      kept += sigaction(SIGUSR1, NULL, &old) == 0 && old.sa_handler == sa.sa_handler;
+    }
+    printf("many\t%d\n", kept);
+    nap_handled = 0;
+    nap_set("info");
+    raise(SIGALRM);
+    printf("still\t%d\n", nap_handled == 1);
     return 0;
   }
   if (strcmp(argv[1], "nothreadnested") == 0) {
@@ -2468,6 +2481,7 @@ class NativeHookHandoffTest(unittest.TestCase):
                     result, _, out = self.run_parent("napsignal", stage, how, "waitpid")
                     self.assertEqual("1", result.get("handled"), out.stdout + out.stderr)
                     self.assertEqual("0", result.get("eintr"), out.stdout)
+                    self.assertEqual("1", result.get("waited"), out.stdout)
 
     def test_a_handler_that_jumps_out_of_a_wait(self):
         result, _, out = self.run_parent("napsignal", "2", "leaves", "waitpid")
@@ -2481,6 +2495,8 @@ class NativeHookHandoffTest(unittest.TestCase):
         for name in "plain", "replaced", "info", "reset", "restored", "signal", "refused", "sysv", "borrowed":
             self.assertEqual("1", result.get(name), "%s: %s%s" % (name, out.stdout, out.stderr))
         self.assertEqual("0", result.get("mixed"), out.stdout)
+        self.assertEqual("200", result.get("many"), out.stdout)
+        self.assertEqual("1", result.get("still"), out.stdout)
 
     def test_a_wait_with_options_wait4_refuses_or_clone_only_leaves_the_exit(self):
         result, requests, out = self.run_parent("badopts", "5")
