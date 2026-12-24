@@ -80,6 +80,17 @@ class SessionSnapshotsTest {
         assertFalse(File(base, "vk").exists())
     }
 
+    @Test fun aFailedSaveOfARestoredSessionTakesTheLinkedStageAway() {
+        val kept = File(base, "gA/vk").apply { mkdirs() }
+        java.nio.file.Files.createSymbolicLink(File(base, "vk").toPath(), kept.toPath())
+        SessionSnapshots.beginSave(base, "gA")
+        File(base, "vk/buffer").writeText("gpu")
+        SessionSnapshots.endSave(base, "gA")
+        SessionSnapshots.clearFailedStage(app)
+        assertFalse(File(base, "vk").exists())
+        assertEquals(emptyList<String>(), kept.list()?.toList().orEmpty())
+    }
+
     @Test fun aFailedSaveLeavesTheStageOfANewerSession() {
         File(base, "vk").apply { mkdirs(); File(this, "buffer").writeText("gpu") }
         SessionSnapshots.beginSave(base, "fA")

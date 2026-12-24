@@ -232,8 +232,7 @@ object SessionSnapshots {
         }.forEach { it.delete() }
     }
 
-    private fun isLink(file: File): Boolean =
-        runCatching { android.system.OsConstants.S_ISLNK(android.system.Os.lstat(file.path).st_mode) }.getOrDefault(false)
+    private fun isLink(file: File): Boolean = java.nio.file.Files.isSymbolicLink(file.toPath())
 
     /** A new session starts with no GPU memory staged: a frozen session's copy stays in its slot. */
     fun clearStage(context: Context) {
@@ -260,7 +259,17 @@ object SessionSnapshots {
     }
 
     fun clearFailedStage(context: Context) {
-        synchronized(lock) { if (!stageReplaced) clearStage(context) }
+        synchronized(lock) {
+            if (stageReplaced) return
+            val base = hostDir(context)
+            val stage = File(base, STAGE)
+            if (isLink(stage)) {
+                runCatching { stage.canonicalFile }.getOrNull()
+                    ?.takeIf { it.name == STAGE && it.parentFile?.parentFile == base.canonicalFile }
+                    ?.listFiles()?.forEach { it.delete() }
+            }
+            clearStage(context)
+        }
     }
 
     /** Puts slot [id]'s staged GPU memory where its programs look for it. */
@@ -505,7 +514,10 @@ object SessionSnapshots {
         synchronized(lock) {
             val current = File(base, id)
             current.deleteRecursively()
-            if (!fresh.renameTo(current)) return Failure("the snapshot could not be put in place", untouched = false)
+            if (!fresh.renameTo(current)) {
+                fresh.deleteRecursively()
+                return Failure("the snapshot could not be put in place", untouched = false)
+            }
             File(base, "$id$USED").delete()
             thawGen++
             if (held == id) replacedWhileHeld = id

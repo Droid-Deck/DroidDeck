@@ -2091,25 +2091,38 @@ static void add_open_files(struct shared_files *files, pid_t pid) {
 }
 
 static int add_mapped_files(struct shared_files *files, pid_t pid, const char *table) {
-  char path[64], line[1024 + PATH_LEN];
+  char path[320], line[1024 + PATH_LEN];
   snprintf(path, sizeof(path), "/proc/%d/%s", pid, table);
   FILE *f = fopen(path, "re");
   if (!f) return 0;
   struct shared_file *file = NULL;
-  int found = 0;
+  int found = 0, private_view = 0;
+  unsigned long long kb, rss = 0;
   while (fgets(line, sizeof(line), f)) {
     char perms[8];
     unsigned major, minor;
-    unsigned long long ino, kb;
+    unsigned long long start, end, ino;
     int name = 0;
-    if (sscanf(line, "%*x-%*x %7s %*x %x:%x %llu %n", perms, &major, &minor, &ino, &name) >= 4) {
+    if (sscanf(line, "%llx-%llx %7s %*x %x:%x %llu %n", &start, &end, perms, &major, &minor, &ino, &name) >= 6) {
       file = NULL;
-      if (!name || !ino || perms[3] != 's' || !memfile_link(line + name)) continue;
+      if (!name || !ino || !memfile_link(line + name)) continue;
       file = shared_file_of(files, makedev(major, minor), ino);
       if (file && file - files->at < files->open) file = NULL;
-      if (file) found = 1;
-    } else if (file && sscanf(line, "Rss: %llu", &kb) == 1 && file->size < kb << 10) {
-      file->size = kb << 10;
+      if (!file) continue;
+      struct stat st;
+      snprintf(path, sizeof(path), "/proc/%d/map_files/%llx-%llx", pid, start, end);
+      if (syscall(SYS_newfstatat, AT_FDCWD, path, &st, 0) == 0) {
+        file->size = (uint64_t)st.st_blocks * 512;
+        file = NULL;
+        continue;
+      }
+      private_view = perms[3] == 'p';
+      found = 1;
+    } else if (file && sscanf(line, "Rss: %llu", &kb) == 1) {
+      rss = kb;
+      if (!private_view && file->size < rss << 10) file->size = rss << 10;
+    } else if (file && private_view && sscanf(line, "Anonymous: %llu", &kb) == 1 && rss > kb && file->size < (rss - kb) << 10) {
+      file->size = (rss - kb) << 10;
     }
   }
   fclose(f);
