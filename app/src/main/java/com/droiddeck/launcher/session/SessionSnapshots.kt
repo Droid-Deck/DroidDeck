@@ -66,7 +66,7 @@ object SessionSnapshots {
     private var stageLost = false
     private var stageReplaced = false
     private var stagedBefore = emptyMap<String, Long>()
-    internal var renameStage: (File, File) -> Boolean = { from, to -> from.renameTo(to) }
+    internal var rename: (File, File) -> Boolean = { from, to -> from.renameTo(to) }
 
     data class Saved(
         val id: String, val savedAt: Long, val spawnSession: Int, val gameId: String?, val gameTitle: String?,
@@ -120,6 +120,7 @@ object SessionSnapshots {
     }
 
     private const val ASIDE = "meta.json.aside"
+    private const val REPLACED = ".old"
 
     /** Makes the mark file; replaced where a test needs the write to fail. */
     internal var createMark: (File) -> Boolean = { it.createNewFile() }
@@ -156,7 +157,7 @@ object SessionSnapshots {
 
     /** The frozen sessions that can be thawed, newest first. */
     fun all(context: Context): List<Saved> =
-        (hostDir(context).listFiles() ?: emptyArray()).filter { it.isDirectory && it.name != STAGE && !it.name.endsWith(".new") }
+        (hostDir(context).listFiles() ?: emptyArray()).filter { it.isDirectory && it.name != STAGE && !it.name.endsWith(".new") && !it.name.endsWith(REPLACED) }
             .mapNotNull { read(it) }.sortedByDescending { it.savedAt }
 
     /** The frozen session in slot [id], or the newest one. A slot a save is replacing is not there to thaw. */
@@ -189,6 +190,7 @@ object SessionSnapshots {
             if (runCatching { stage.canonicalFile == File(base, "$id/$STAGE").canonicalFile }.getOrDefault(false)) stage.delete()
             val gone = File(base, id).deleteRecursively()
             File(base, "$id.new").deleteRecursively()
+            File(base, "$id$REPLACED").deleteRecursively()
             // the marker is what keeps a half-deleted slot from being offered again
             if (!gone) {
                 Log.w(TAG, "frozen session $id could not be deleted completely and stays hidden")
@@ -217,6 +219,10 @@ object SessionSnapshots {
 
     /** Deletes what this build of the app cannot thaw: slots of other builds and saves that never finished. */
     fun sweep(context: Context) = synchronized(lock) {
+        hostDir(context).listFiles().orEmpty().filter { it.isDirectory && it.name.endsWith(REPLACED) }.forEach {
+            val slot = File(it.parentFile, it.name.removeSuffix(REPLACED))
+            if (!slot.exists()) it.renameTo(slot)
+        }
         val kept = all(context).map { it.id }.toSet()
         val busy = saving
         val aside = stageAside?.name
@@ -246,7 +252,7 @@ object SessionSnapshots {
             } else if (busy != null && stageAside == null && stage.isDirectory) {
                 // The session a save is still putting in place staged this, and the save has yet to take it.
                 val aside = File(stage.parentFile, "$busy.stage").apply { deleteRecursively() }
-                if (renameStage(stage, aside)) {
+                if (rename(stage, aside)) {
                     stageAside = aside
                 } else {
                     // the save fails rather than put its slot in place without the GPU memory
@@ -517,11 +523,14 @@ object SessionSnapshots {
         frame?.let { runCatching { File(fresh, FRAME).writeBytes(it) } }
         synchronized(lock) {
             val current = File(base, id)
-            current.deleteRecursively()
-            if (!fresh.renameTo(current)) {
+            val replaced = File(base, "$id$REPLACED").apply { deleteRecursively() }
+            val kept = current.exists()
+            if ((kept && !rename(current, replaced)) || !rename(fresh, current)) {
+                if (kept && !current.exists()) rename(replaced, current)
                 fresh.deleteRecursively()
                 return Failure("the snapshot could not be put in place", untouched = false)
             }
+            replaced.deleteRecursively()
             File(base, "$id$USED").delete()
             thawGen++
             if (held == id) replacedWhileHeld = id

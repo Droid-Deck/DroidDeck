@@ -26,7 +26,7 @@ class SessionSnapshotsTest {
     }
 
     @After fun tearDown() {
-        SessionSnapshots.renameStage = { from, to -> from.renameTo(to) }
+        SessionSnapshots.rename = { from, to -> from.renameTo(to) }
         SessionSnapshots.endSave(base, "fA")
         base.deleteRecursively()
     }
@@ -46,7 +46,7 @@ class SessionSnapshotsTest {
         slot("fA", 1L)
         File(base, "vk").apply { mkdirs(); File(this, "buffer").writeText("gpu") }
         val staged = SessionSnapshots.beginSave(base, "fA")
-        SessionSnapshots.renameStage = { _, _ -> false }
+        SessionSnapshots.rename = { _, _ -> false }
         SessionSnapshots.clearStage(app)
         dumped("fA")
 
@@ -70,6 +70,44 @@ class SessionSnapshotsTest {
         assertNull(SessionSnapshots.place(base, staged, "fA", System.currentTimeMillis(), 1, "42", null, File(base, "fA.input")))
         assertEquals("new", File(base, "fA/set").readText())
         assertEquals("gpu", File(base, "fA/vk/buffer").readText())
+    }
+
+    private fun place(id: String): SessionSnapshots.Failure? {
+        val staged = SessionSnapshots.beginSave(base, id)
+        dumped(id)
+        return SessionSnapshots.place(base, staged, id, System.currentTimeMillis(), 1, "42", null, File(base, "$id.input"))
+            .also { SessionSnapshots.endSave(base, id) }
+    }
+
+    @Test fun aSaveThatCannotBePutInPlaceKeepsTheOneItWasToReplace() {
+        slot("fA", 1L)
+        SessionSnapshots.rename = { from, to -> from.name != "fA.new" && from.renameTo(to) }
+        assertFalse(place("fA")!!.untouched)
+        assertEquals("old", File(base, "fA/set").readText())
+        assertEquals(1L, SessionSnapshots.saved(app, "fA")?.savedAt)
+        assertEquals(listOf("fA"), base.list()!!.toList())
+        SessionSnapshots.rename = { from, to -> from.name != "fA" && from.renameTo(to) }
+        assertFalse(place("fA")!!.untouched)
+        assertEquals("old", File(base, "fA/set").readText())
+        assertEquals(listOf("fA"), base.list()!!.toList())
+    }
+
+    @Test fun aSavePutInPlaceLeavesNothingOfTheOneItReplaced() {
+        slot("fA", 1L)
+        assertNull(place("fA"))
+        assertEquals("new", File(base, "fA/set").readText())
+        assertEquals(listOf("fA"), base.list()!!.toList())
+    }
+
+    @Test fun aSlotSetAsideWhenTheAppWasKilledComesBackAtTheNextStart() {
+        slot("fA.old", 1L)
+        slot("fB", 2L)
+        slot("fB.old", 1L, "older")
+        assertEquals(listOf("fB"), SessionSnapshots.all(app).map { it.id })
+        SessionSnapshots.sweep(app)
+        assertEquals(listOf("fB", "fA"), SessionSnapshots.all(app).map { it.id })
+        assertEquals("old", File(base, "fB/set").readText())
+        assertFalse(File(base, "fB.old").exists())
     }
 
     @Test fun aFailedSaveTakesItsOwnStageAway() {
