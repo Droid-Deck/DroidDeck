@@ -4086,17 +4086,13 @@ static long make_again(const char *path, char *unfinished, size_t room) {
     syscall(SYS_mkdirat, AT_FDCWD, folder, 0700);
     *end = '/';
   }
-  snprintf(unfinished, room, "%s.%d.unfinished", path, (int)getpid());
-  return syscall(SYS_openat, AT_FDCWD, unfinished, O_RDWR | O_CREAT | O_TRUNC, 0600);
-}
-
-static long put_in_place(const char *unfinished, const char *path) {
-  long placed = syscall(SYS_renameat2, AT_FDCWD, unfinished, AT_FDCWD, path, RENAME_NOREPLACE);
-  if (placed == -ENOSYS || placed == -EINVAL) {
-    placed = syscall(SYS_faccessat, AT_FDCWD, path, F_OK) == 0 ? -EEXIST : syscall(SYS_renameat, AT_FDCWD, unfinished, AT_FDCWD, path);
+  int folder_len = (int)(strrchr(path, '/') - path);
+  long fd = -EEXIST;
+  for (int i = 0; fd == -EEXIST && i < 1000; i++) {
+    snprintf(unfinished, room, "%.*s/.ddsnap.%d.%d", folder_len, path, (int)getpid(), i);
+    fd = syscall(SYS_openat, AT_FDCWD, unfinished, O_RDWR | O_CREAT | O_EXCL, 0600);
   }
-  if (placed < 0) syscall(SYS_unlinkat, AT_FDCWD, unfinished, 0);
-  return placed;
+  return fd;
 }
 
 static void fill_file(int fd, const char *buf, size_t len, uint64_t off, const char *path) {
@@ -4111,6 +4107,35 @@ static void fill_file(int fd, const char *buf, size_t len, uint64_t off, const c
     off += (uint64_t)n;
     len -= (size_t)n;
   }
+}
+
+static void copy_whole(int from, int to, const char *path) {
+  struct stat st;
+  char *buf = malloc(1 << 20);
+  long n = buf ? syscall(SYS_fstat, from, &st) : -ENOMEM;
+  if (n == 0) n = syscall(SYS_ftruncate, to, (long)st.st_size);
+  for (off_t done = 0; n >= 0 && done < st.st_size; done += n > 0 ? n : 0) {
+    n = syscall(SYS_pread64, from, buf, 1 << 20, (long)done);
+    if (n == -EINTR) n = 0;
+    else if (n == 0) n = -EIO;
+    else if (n > 0) fill_file(to, buf, (size_t)n, (uint64_t)done, path);
+  }
+  free(buf);
+  if (n >= 0) return;
+  syscall(SYS_unlinkat, AT_FDCWD, path, 0);
+  die("copy %s: %ld", path, n);
+}
+
+static long put_in_place(int fd, const char *unfinished, const char *path) {
+  long placed = syscall(SYS_renameat2, AT_FDCWD, unfinished, AT_FDCWD, path, RENAME_NOREPLACE);
+  if (placed == 0) return fd;
+  syscall(SYS_unlinkat, AT_FDCWD, unfinished, 0);
+  if (placed == -ENOSYS || placed == -EINVAL) {
+    placed = syscall(SYS_openat, AT_FDCWD, path, O_RDWR | O_CREAT | O_EXCL, 0600);
+    if (placed >= 0) copy_whole(fd, (int)placed, path);
+  }
+  syscall(SYS_close, fd);
+  return placed == -EEXIST ? syscall(SYS_openat, AT_FDCWD, path, O_RDWR, 0) : placed;
 }
 
 static void restore_in_place(int index) {
@@ -4213,13 +4238,8 @@ static void restore_in_place(int index) {
               done += step;
             }
           free(buf);
-          long placed = put_in_place(unfinished, v->path);
-          if (placed == 0) {
-            say("%s was gone; made again as it was", v->path);
-          } else {
-            syscall(SYS_close, fd);
-            fd = placed == -EEXIST ? syscall(SYS_openat, AT_FDCWD, v->path, O_RDWR, 0) : placed;
-          }
+          fd = put_in_place((int)fd, unfinished, v->path);
+          if (fd >= 0) say("%s was gone; made again as it was", v->path);
         }
       }
       if (fd < 0) die("open %s: %ld", v->path, fd);
