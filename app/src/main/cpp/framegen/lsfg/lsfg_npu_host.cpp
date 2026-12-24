@@ -139,6 +139,8 @@ lsfg_npu_pipe* pipe() {
         g_answerFd = fd;
         lsfg_npu_pipe_set_connect(g_pipe, [](void* ctx, uint32_t w, uint32_t h) {
             g_connectGeneration = vkp_framegen_applied_lsfg_game();
+            // The filter may have asked for its share since the frame began (shareVtcm), and found no engine in its way.
+            if (npu_sr_in_use()) g_vtcmBytes = LSFG_NPU_ENGINE_VTCM_NEED;
             g_config.vtcm_bytes = g_vtcmBytes;
             return lsfg_npu_local_open(ctx, w, h);
         }, &g_config);

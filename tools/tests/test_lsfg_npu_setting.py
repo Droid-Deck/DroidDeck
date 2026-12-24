@@ -186,6 +186,12 @@ int main() {
     expect("/files/dsp", "/files/params");
     assert(g_config.vtcm_bytes == 0);
 
+    /* a filter that asks for its share after the frame began, just before the engine is opened, gets it at once */
+    filterInUse = 1;
+    expect("/files/dsp", "/files/params");
+    assert(g_config.vtcm_bytes == LSFG_NPU_ENGINE_VTCM_NEED && lsfg_npu_leaves_room());
+    assert(!host.shareVtcm() && releases == 1);
+
     host.configure(true, "/files/dsp", nullptr);
     assert(!host.on_);
     return 0;
