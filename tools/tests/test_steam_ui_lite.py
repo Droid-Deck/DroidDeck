@@ -333,6 +333,29 @@ class ScriptTest(unittest.TestCase):
         self.assertFalse(r["unsafeAfterRollback"])
         self.assertEqual(r["flag"], "1")
 
+    def test_failed_marker_read_does_not_let_stale_marker_resume_downloads(self):
+        harness = DOWNLOAD_HARNESS.replace(
+            'if (scenario === "unowned-marker-failure") {',
+            'if (scenario === "unowned-read-failure") {\n'
+            '  const handler = { ours: false, stopped: false };\n'
+            '  window.__droiddeckDlPause = handler; failRead = true;\n'
+            '  const first = eval(require("fs").readFileSync(script, "utf8"));\n'
+            '  const fenced = !!window.__droiddeckDlPauseMarkerUnsafe;\n'
+            '  const detached = !window.__droiddeckDlPause;\n'
+            '  failRead = false;\n'
+            '  const second = eval(require("fs").readFileSync(script, "utf8"));\n'
+            '  console.log(JSON.stringify({ first, second, fenced, detached, calls, flag: store.droiddeckDownloadsPaused ?? null }));\n'
+            '  return;\n'
+            '}\n'
+            'if (scenario === "unowned-marker-failure") {')
+        r = self.node(harness, LIVE["DOWNLOAD_PAUSE_UNDO_JS"], "unowned-read-failure", "1")
+        self.assertEqual(r["first"], "unavailable")
+        self.assertTrue(r["fenced"])
+        self.assertTrue(r["detached"])
+        self.assertEqual(r["second"], "resumed")
+        self.assertEqual(r["calls"], [])
+        self.assertIsNone(r["flag"])
+
     def test_pause_undo_stops_and_recovers_the_existing_handler(self):
         with tempfile.TemporaryDirectory() as tmp:
             undo = Path(tmp, "undo.js")
