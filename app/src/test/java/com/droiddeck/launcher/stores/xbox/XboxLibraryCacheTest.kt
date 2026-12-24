@@ -10,16 +10,18 @@ import org.junit.Test
 class XboxLibraryCacheTest {
     private val account = "test@example.test"
     private val now = 1_792_440_000_000L
-    private fun game(id: String, subscription: Boolean) = CatalogItem(Store.XBOX, id, "A game", "https://example.test/hero",
+    private fun game(id: String, subscription: Boolean, releaseDate: String = "2025-06-15") = CatalogItem(Store.XBOX, id, "A game", "https://example.test/hero",
         tallImageUrl = "https://example.test/poster", description = "Description", developer = "Developer", publisher = "Publisher",
+        releaseDate = releaseDate,
         sizeBytes = 12345, owned = !subscription, subscription = subscription, storeUrl = "https://www.xbox.com/games/store/$id",
         extra = mapOf("market" to "US", "access" to if (subscription) "gamepass" else "owned", "pc" to "1", "cloud" to "0", "cloudId" to ""))
 
     @Test fun restartRestoresMetadataWithoutTurningSubscriptionsIntoPurchases() {
-        val games = listOf(game("9AAAAAAAAAAA", false), game("9BBBBBBBBBBB", true))
+        val games = listOf(game("9AAAAAAAAAAA", false, "2025-10-15"), game("9BBBBBBBBBBB", true, ""))
         val text = XboxLibraryCache.encode(account, "US", games, now)
         val cached = XboxLibraryCache.decode(text, account, "US", now)!!
         assertEquals(games, cached.games)
+        assertFalse(cached.needsRefresh(false, now + 1_000))
         assertFalse(cached.games[1].owned)
         assertTrue(cached.games[1].subscription)
     }
@@ -58,5 +60,20 @@ class XboxLibraryCacheTest {
         assertEquals(listOf(stream, folded), cached.games)
         assertFalse(cached.games[0].xboxPc); assertTrue(cached.games[0].xboxCloud)
         assertEquals("9DDDDDDDDDDD", cached.games[1].xboxCloudId)
+    }
+
+    @Test fun legacyCacheWithoutReleaseDateStillLoadsButRequestsRefresh() {
+        val text = XboxLibraryCache.encode(account, "US", listOf(game("9AAAAAAAAAAA", false, "2025-06-15")), now)
+        val legacy = org.json.JSONObject(text).apply {
+            getJSONArray("games").getJSONObject(0).remove("releaseDate")
+        }.toString()
+        val cached = XboxLibraryCache.decode(legacy, account, "US", now)!!
+        assertEquals("", cached.games.single().releaseDate)
+        assertTrue(cached.needsRefresh(false, now + 1_000))
+
+        val sentinel = org.json.JSONObject(text).apply {
+            getJSONArray("games").getJSONObject(0).put("releaseDate", "9999-12-30")
+        }.toString()
+        assertEquals("", XboxLibraryCache.decode(sentinel, account, "US", now)!!.games.single().releaseDate)
     }
 }
