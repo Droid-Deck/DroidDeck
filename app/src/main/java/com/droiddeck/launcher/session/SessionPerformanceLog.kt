@@ -84,7 +84,7 @@ object SessionPerformanceLog {
         val capturedAt = System.currentTimeMillis()
         val directory = File(SessionFiles.logDirectory(context), BENCHMARKS_DIR)
         val files = directory.listFiles()?.filter { file ->
-            file.isFile && file.lastModified() <= capturedAt &&
+            file.isFile && (file == output || file.lastModified() <= capturedAt) &&
                 (file.extension == "csv" || file.name.endsWith(".recording") ||
                     file.name.endsWith(".pending") || file.name.endsWith(".opted-out"))
         }?.toSet().orEmpty()
