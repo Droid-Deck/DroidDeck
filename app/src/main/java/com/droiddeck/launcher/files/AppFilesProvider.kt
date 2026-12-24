@@ -220,6 +220,7 @@ class AppFilesProvider : DocumentsProvider() {
         if (inSessionLogs && (
                 f.name == SessionPerformanceLog.FILE || realName(f) == SessionPerformanceLog.FILE ||
                 f.name.endsWith(".opted-out") || realName(f)?.endsWith(".opted-out") == true ||
+                f.name.endsWith(".recorder") || realName(f)?.endsWith(".recorder") == true ||
                 f.name.startsWith(".") && (f.name.endsWith(".recording") || f.name.endsWith(".csv.pending")) ||
                 realName(f)?.let { it.startsWith(".") && (it.endsWith(".recording") || it.endsWith(".csv.pending")) } == true
             )) return true
