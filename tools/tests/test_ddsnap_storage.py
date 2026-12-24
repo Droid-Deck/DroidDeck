@@ -8,8 +8,14 @@ from tools.tests.test_usr2_preload import runner
 SNAPSHOT = Path(__file__).resolve().parents[1] / "snapshot"
 
 PROGRAM = r"""
+#define _GNU_SOURCE
+#include <malloc.h>
+#include <stdlib.h>
+static int no_memory;
 #define main ddsnap_main
+#define realloc(at, size) (no_memory ? NULL : realloc(at, size))
 #include "ddsnap.c"
+#undef realloc
 #undef main
 #include <assert.h>
 
@@ -165,6 +171,13 @@ int main(int argc, char **argv) {
   free(distant.held);
   for (int i = 0; i < 5000; i++) note_shared_file(1ull << 40, i, self, i);
   assert(shared_file(1ull << 40, 4999) && shared_files[nshared_files - 1].fd == 4999);
+  pid_t scan = fork();
+  if (!scan) {
+    no_memory = 1;
+    for (int i = 0;; i++) note_shared_file(1ull << 41, i, self, i);
+  }
+  int ended;
+  assert(waitpid(scan, &ended, 0) == scan && WIFEXITED(ended) && WEXITSTATUS(ended) == EXIT_UNTOUCHED);
   setrlimit(RLIMIT_NOFILE, &(struct rlimit){40000, 40000});
   int kept_partly = (int)syscall(SYS_memfd_create, "partly", 0);
   assert(kept_partly >= 0 && pwrite(kept_partly, "whole", 5, 0) == 5 && fstat(kept_partly, &of) == 0);

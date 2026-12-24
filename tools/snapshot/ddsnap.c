@@ -1695,7 +1695,7 @@ static void note_shared_file(uint64_t dev, uint64_t ino, pid_t pid, int fd) {
   if (i == shared_files_room) {
     int room = shared_files_room ? shared_files_room * 2 : 256;
     struct shared_holder *grown = realloc(shared_files, (size_t)room * sizeof(*grown));
-    if (!grown) die("out of memory");
+    if (!grown) give_up("out of memory");
     shared_files = grown;
     shared_files_room = room;
   }
