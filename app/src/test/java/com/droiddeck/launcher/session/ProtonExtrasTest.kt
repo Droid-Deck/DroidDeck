@@ -884,6 +884,8 @@ class ProtonExtrasTest {
         val kept = listOf(
             current,
             left("${current.name}.resume.properties"),
+            left("droiddeck-DroidDeck-Proton-11-19.10-aarch64.tar.gz"),
+            left("droiddeck-DroidDeck-Proton-11-19.10-aarch64.tar.gz.resume.properties"),
             left("droiddeck-DroidDeck-Proton-exp-1-DroidDeck-Proton-exp-1-aarch64.tar.gz"),
             left("droiddeck-wine-test-DroidDeck-Proton-11-19.7-aarch64.tar.gz"),
             left("anticheat-DroidDeck-Proton-11-19.1-x86_64.tar.gz"),

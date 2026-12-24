@@ -516,7 +516,8 @@ object ProtonExtras {
             val archive = file.name.removeSuffix(".tmp").removeSuffix(".resume.properties")
             val asset = archive.removePrefix("${tool.id}-")
             if (file.isFile && archive != current.name && asset != archive && tool.assetPattern.containsMatchIn(asset) &&
-                asset.startsWith(tool.prefix) && asset.lastIndexOf(tool.prefix) == 0) file.delete()
+                asset.startsWith(tool.prefix) && asset.lastIndexOf(tool.prefix) == 0 &&
+                compareVersions(archive, current.name) < 0) file.delete()
         }
     }
 
