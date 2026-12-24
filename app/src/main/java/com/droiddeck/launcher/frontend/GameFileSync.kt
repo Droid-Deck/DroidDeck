@@ -57,12 +57,14 @@ object GameFileSync {
         // Inventories written before libraries were recorded only have the last synced card to go by.
         val unrecorded = (listOfNotNull(prefs(context).getString("storagePath", null)) +
             SteamLibraries.list(context).map { it.path }).firstOrNull(::missing)
-        val games = Library.launchableGames(context, strictRead = true)
+        val unreadable = HashSet<String>()
+        val games = Library.launchableGames(context, strictRead = true, unreadable = unreadable)
         val roots = listOfNotNull(storage?.let { File(it.path) }) + SteamLibraries.list(context).map { it.host } +
             AddedGames.roots(context).map { it.host } + StoreInstallRoot.roots(context)
         val skipped = GameFiles.sync(
             context, folder, games, unmounted = AddedGames.unmountedShortcuts(context, games),
-            library = { libraryOf(it, roots) }, unrecorded = unrecorded, missing = ::missing,
+            library = { libraryOf(it, roots) }, unrecorded = unrecorded,
+            missing = { missing(it) || SteamLibraries.canonical(File(it)) in unreadable },
         )
         prefs(context).edit().putString("storagePath", storage?.path).putString("skipped", skipped.joinToString("/").ifEmpty { null }).apply()
         return skipped
