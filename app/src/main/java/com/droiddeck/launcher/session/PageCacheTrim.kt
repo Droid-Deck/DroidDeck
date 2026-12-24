@@ -25,18 +25,13 @@ internal object PageCacheTrim {
     internal const val MIN_FILE_BYTES = 8L shl 20
     private const val POLL_MS = 500L
     internal const val RESCAN_MS = 120_000L
-    internal const val WORK_NS = 2_000_000L
-    internal const val REST_PER_WORK = 9
-    internal const val MAX_REST_NS = 100_000_000L
     private val generation = AtomicLong()
     private val watchOwner = AtomicReference<CardWatch>()
     private val library = RecentScan()
 
     data class Mem(val freeKb: Long, val fileKb: Long)
     internal enum class Coverage { COMPLETE, PARTIAL }
-    internal class Scan(
-        val root: File, val at: Long, val files: List<ByteArray>, val coverage: Coverage = Coverage.COMPLETE, val paced: Boolean = false,
-    ) {
+    internal class Scan(val root: File, val at: Long, val files: List<ByteArray>, val coverage: Coverage = Coverage.COMPLETE) {
         // A write through a hard link created outside the watched directories can be invisible.
         fun canTrustWatch(dir: File, now: Long) =
             coverage == Coverage.COMPLETE && dir == root && now - at in 0L until 2 * RESCAN_MS
@@ -121,13 +116,9 @@ internal object PageCacheTrim {
 
         @Synchronized fun needsScan(root: File, now: Long) = current(root, now).let { it == null || stale(it.at, now) }
 
-        // A card without a list is walked at full speed, because no trim can reach its files yet.
-        @Synchronized fun canPace(root: File, now: Long) = root != localRoot && current(root, now)?.files?.isNotEmpty() == true
-
         @Synchronized fun publish(scan: Scan, active: BooleanSupplier): Boolean {
             val root = scan.root
-            // What a paced walk saw first can be minutes old when it ends, too old to hand to the next session.
-            if (root == localRoot || scan.coverage == Coverage.PARTIAL || scan.paced) {
+            if (root == localRoot || scan.coverage == Coverage.PARTIAL) {
               if (!active.asBoolean) return false
             } else if (!recent.publish(scan, active)) return false
             val old = scans.put(root, scan)?.files
@@ -171,64 +162,6 @@ internal object PageCacheTrim {
       }
     }
 
-    // Android's storage service does most of a card walk's work, at its own priority and not at the walking thread's.
-    internal class Paced(
-      private val active: BooleanSupplier, private val clock: () -> Long = System::nanoTime, private val rest: (Long) -> Unit,
-    ) : BooleanSupplier {
-      private var resumed = clock()
-      private var spare = 0L
-
-      override fun getAsBoolean(): Boolean {
-        val stopped = clock()
-        val worked = stopped - resumed
-        if (worked >= WORK_NS && active.asBoolean) {
-          val due = minOf(minOf(worked * REST_PER_WORK, MAX_REST_NS) - spare, MAX_REST_NS)
-          if (due > 0) rest(due)
-          resumed = clock()
-          // Android can wake a background thread 40 ms late, and a trim cuts a rest short.
-          spare = (resumed - stopped - due).coerceIn(-MAX_REST_NS, MAX_REST_NS)
-        }
-        return active.asBoolean
-      }
-    }
-
-    internal class Lister(
-      private val localRoot: File, private val lists: Lists, private val watch: CardWatch, private val refresh: BlockingQueue<Unit>,
-      private val active: BooleanSupplier, private val clock: () -> Long = SystemClock::elapsedRealtime,
-      private val walk: (File, BooleanSupplier, IntArray?, Boolean) -> Scan = PageCacheTrim::scan,
-    ) {
-      fun list(root: File): Boolean {
-        val began = clock()
-        if (!lists.needsScan(root, began)) return true
-        val card = root != localRoot
-        if (card && watch.unchanged(root, began)) return true
-        val collecting = untilCancelled { active.asBoolean }
-        var asked = false
-        val paced = if (!lists.canPace(root, began)) null else Paced(collecting) { ns ->
-          if (refresh.poll(ns, TimeUnit.NANOSECONDS) != null) {
-            asked = true
-            list(localRoot)
-          }
-        }
-        val found = try {
-          walk(root, paced ?: collecting, if (card) watch.reset() else null, paced != null)
-        } finally {
-          // The guest list can be old again by now, or the library's folder another one.
-          if (asked) refresh.offer(Unit)
-        }
-        // Publishing asks with the lists locked, so it must not be given the check that rests.
-        if (!lists.publish(found, collecting)) return false
-        if (card) watch.finish(found)
-        if (card && found.coverage == Coverage.COMPLETE) {
-          Handler(Looper.getMainLooper()).postDelayed({
-            library.expire(SystemClock.elapsedRealtime())
-          }, RESCAN_MS)
-        }
-        Log.i(TAG, "scan: ${found.files.size} files, ${found.at - began} ms${if (found.paced) ", paced" else ""}")
-        return true
-      }
-    }
-
     // Nothing is listed again until a trim asks, because only a trim reads the lists.
     internal fun awaitTrim(refresh: BlockingQueue<Unit>, active: BooleanSupplier, idle: () -> Unit) {
       do {
@@ -251,11 +184,24 @@ internal object PageCacheTrim {
         Thread({
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
             CardWatch().use { watch ->
-                val lister = Lister(localRoot, lists, watch, refresh, active)
                 while (active.asBoolean) {
                     runCatching {
                         for (root in roots()) {
-                            if (!active.asBoolean || !lister.list(root)) return@Thread
+                            if (!active.asBoolean) return@Thread
+                            val began = SystemClock.elapsedRealtime()
+                            if (!lists.needsScan(root, began)) continue
+                            val card = root != localRoot
+                            if (card && watch.unchanged(root, began)) continue
+                            val collecting = untilCancelled { active.asBoolean }
+                            val found = scan(root, collecting, if (card) watch.reset() else null)
+                            if (!lists.publish(found, collecting)) return@Thread
+                            if (card) watch.finish(found)
+                            if (card && found.coverage == Coverage.COMPLETE) {
+                                Handler(Looper.getMainLooper()).postDelayed({
+                                    library.expire(SystemClock.elapsedRealtime())
+                                }, RESCAN_MS)
+                            }
+                            Log.i(TAG, "scan: ${found.files.size} files, ${found.at - began} ms")
                         }
                     }.onFailure {
                         watch.close()
@@ -330,7 +276,7 @@ internal object PageCacheTrim {
     // Without FOLLOW_LINKS, symlinked directories are never descended into, like the old onEnter,
     // except that a starting directory that is itself a link has to be resolved first; a link
     // whose target has vanished yields an empty result instead of an error.
-    internal fun bigFiles(root: File, active: BooleanSupplier = BooleanSupplier { true }): List<File> {
+    internal fun bigFiles(root: File): List<File> {
         val out = ArrayList<File>()
         val start = root.toPath()
         val real = if (Files.isSymbolicLink(start)) {
@@ -340,16 +286,13 @@ internal object PageCacheTrim {
                 return out
             }
         } else start
-        fun next() = if (active.asBoolean) FileVisitResult.CONTINUE else FileVisitResult.TERMINATE
         Files.walkFileTree(real, object : SimpleFileVisitor<Path>() {
-            override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult = next()
-
             override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
                 if (attrs.isRegularFile && attrs.size() >= MIN_FILE_BYTES) out.add(file.toFile())
-                return next()
+                return FileVisitResult.CONTINUE
             }
 
-            override fun visitFileFailed(file: Path, error: IOException): FileVisitResult = next()
+            override fun visitFileFailed(file: Path, error: IOException): FileVisitResult = FileVisitResult.CONTINUE
 
             override fun postVisitDirectory(dir: Path, error: IOException?): FileVisitResult = FileVisitResult.CONTINUE
         })
@@ -387,12 +330,12 @@ internal object PageCacheTrim {
         }
     }
 
-    private fun scan(root: File, active: BooleanSupplier, watch: IntArray?, paced: Boolean): Scan {
+    private fun scan(root: File, active: BooleanSupplier, watch: IntArray?): Scan {
         val paths = ArrayList<ByteArray>()
-        val status = PageCacheNative.collect(root.absolutePath.toByteArray(), MIN_FILE_BYTES, paths, active, watch, paced)
-        val files = if (status == PageCacheNative.FALLBACK) bigFiles(root, active).map { it.path.toByteArray() } else paths
+        val status = PageCacheNative.collect(root.absolutePath.toByteArray(), MIN_FILE_BYTES, paths, active, watch)
+        val files = if (status == PageCacheNative.FALLBACK) bigFiles(root).map { it.path.toByteArray() } else paths
         val coverage = if (status == PageCacheNative.COMPLETE) Coverage.COMPLETE else Coverage.PARTIAL
-        return Scan(root, SystemClock.elapsedRealtime(), files, coverage, paced)
+        return Scan(root, SystemClock.elapsedRealtime(), files, coverage)
     }
 }
 
@@ -403,7 +346,7 @@ internal object PageCacheNative {
         System.loadLibrary("sdnative")
     }
 
-    @JvmStatic external fun collect(root: ByteArray, minimum: Long, results: ArrayList<ByteArray>, active: BooleanSupplier, watch: IntArray?, paced: Boolean): Int
+    @JvmStatic external fun collect(root: ByteArray, minimum: Long, results: ArrayList<ByteArray>, active: BooleanSupplier, watch: IntArray?): Int
     @JvmStatic external fun unchanged(watch: IntArray, root: ByteArray, minimum: Long): Boolean
     @JvmStatic external fun closeWatch(fd: Int)
     @JvmStatic external fun fadviseDontNeed(path: ByteArray, minimum: Long): Int

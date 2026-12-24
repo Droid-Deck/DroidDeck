@@ -95,14 +95,11 @@ import java.util.Set;
 
 class PageCacheNative {
     static final int FALLBACK = 0, COMPLETE = 1, PARTIAL = 2;
-    static native int collect(byte[] root, long minimum, ArrayList<byte[]> results, java.util.function.BooleanSupplier active, int[] watch, boolean paced);
+    static native int collect(byte[] root, long minimum, ArrayList<byte[]> results, java.util.function.BooleanSupplier active, int[] watch);
     static native boolean unchanged(int[] watch, byte[] root, long minimum);
     static native void closeWatch(int fd);
     static int collect(byte[] root, long minimum, ArrayList<byte[]> results, java.util.function.BooleanSupplier active) {
         return collect(root, minimum, results, active, null);
-    }
-    static int collect(byte[] root, long minimum, ArrayList<byte[]> results, java.util.function.BooleanSupplier active, int[] watch) {
-        return collect(root, minimum, results, active, watch, false);
     }
     static native int fadviseDontNeed(byte[] path, long minimum);
 
@@ -270,18 +267,6 @@ class PageCacheNative {
                     calls[0] != 2 || paths.isEmpty() || paths.size() >= 1100) throw new AssertionError("mid-walk cancel");
             expect("fallback", COMPLETE, "fallback/before", "fallback/exhausted/after");
         }
-        paths.clear();
-        int[] asked = {0};
-        if (collect("wide".getBytes(), 4, paths, () -> ++asked[0] > 0, null, true) != COMPLETE ||
-                paths.size() != 1100 || asked[0] < 1100) throw new AssertionError("paced walk asked " + asked[0] + " times");
-        paths.clear();
-        asked[0] = 0;
-        if (collect("wide".getBytes(), 4, paths, () -> ++asked[0] < 10, null, true) != PARTIAL ||
-                asked[0] != 10 || paths.size() >= 10) throw new AssertionError("paced cancel after " + paths.size());
-        paths.clear();
-        asked[0] = 0;
-        if (collect("fallback".getBytes(), 4, paths, () -> ++asked[0] > 0, null, true) != COMPLETE ||
-                paths.size() != 2 || asked[0] < 6) throw new AssertionError("paced fallback asked " + asked[0] + " times");
         if (openCount() != fds) throw new AssertionError("descriptor leak");
     }
 }

@@ -160,11 +160,11 @@ struct scan {
     jobject results, active;
     jmethodID add, check;
     jlong minimum;
-    unsigned interval, visited;
+    unsigned visited;
 };
 
 static int running(struct scan *s) {
-    if (s->visited++ % s->interval) return 1;
+    if (s->visited++ % 1024) return 1;
     JNIEnv *env = s->env;
     jboolean live = (*env)->CallBooleanMethod(env, s->active, s->check);
     return !(*env)->ExceptionCheck(env) && live;
@@ -354,8 +354,7 @@ static jint scan_relative(struct scan *s, char *path, struct watches *w) {
 
 JNIEXPORT jint JNICALL
 Java_com_droiddeck_launcher_session_PageCacheNative_collect(JNIEnv *env, jclass clazz, jbyteArray root,
-                                                           jlong minimum, jobject results, jobject active, jintArray watch,
-                                                           jboolean paced) {
+                                                           jlong minimum, jobject results, jobject active, jintArray watch) {
     (void)clazz;
     char path[PATH_MAX];
     if (!copy_path(env, root, path)) return SCAN_FALLBACK;
@@ -367,7 +366,7 @@ Java_com_droiddeck_launcher_session_PageCacheNative_collect(JNIEnv *env, jclass 
     if (!supplier) return SCAN_FALLBACK;
     jmethodID check = (*env)->GetMethodID(env, supplier, "getAsBoolean", "()Z");
     if (!check) return SCAN_FALLBACK;
-    struct scan scan = {env, results, active, add, check, minimum, paced ? 1 : 1024, 0};
+    struct scan scan = {env, results, active, add, check, minimum, 0};
     jmethodID empty = (*env)->GetMethodID(env, list, "isEmpty", "()Z");
     if (!empty) return SCAN_FALLBACK;
     jboolean fresh = (*env)->CallBooleanMethod(env, results, empty);

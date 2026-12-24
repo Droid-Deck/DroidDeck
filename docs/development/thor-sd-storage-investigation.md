@@ -530,12 +530,11 @@ library path, an expired entry or a new process needs a new scan. The trim
 worker can use the list while the scan worker walks private storage. Each
 session tracks missed trims and newly listed files separately.
 
-Only a complete native walk at full speed can supply the next session. A walk
-that rests between files takes minutes, so what it saw first is too old by the
-time it ends. If the walker skips an unreadable subtree, the current session
-can still trim the files it found. The same limit applies to the Java
-fallback. A delayed cleanup releases the shared list. Session start and lookup
-also discard expired entries if device sleep delayed the callback.
+Only a complete native walk can supply the next session. If the walker
+skips an unreadable subtree, the current session can still trim the files
+it found. The same limit applies to the Java fallback. A delayed cleanup
+releases the shared list. Session start and lookup also discard expired
+entries if device sleep delayed the callback.
 
 The path can refer to a different file by the time the trim worker opens
 it. Check the open descriptor before giving cache advice. The file must
