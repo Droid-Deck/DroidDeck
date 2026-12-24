@@ -497,6 +497,28 @@ class ComponentUpdatesTest {
         assertEquals(on.older, on.installed())
     }
 
+    @Test fun aQueuedPickComesBackWhenOnlyTheLastSaveOfTheTakeOverFails() {
+        val on = Vkd3dProtons("DroidDeck-Proton-11-12.8")
+        on.manual()
+        whileInUse { on.pick(on.older) }
+        SessionPrefs.startAutoTakeOver(on.context, "vkd3d")
+        val updates = File(on.context.filesDir, "components/updates.json")
+        val blocker = File(on.context.filesDir, "components/updates.json.new/held")
+        val failsAfterPicks = object : android.content.ContextWrapper(on.context) {
+            override fun getFilesDir(): File = super.getFilesDir().also {
+                if (updates.isFile && JSONObject(updates.readText()).optJSONObject("picks")?.has("vkd3d") == true) blocker.mkdirs()
+            }
+        }
+        try {
+            assertFalse(ComponentUpdater.retry(failsAfterPicks, "vkd3d"))
+        } finally {
+            assertTrue(blocker.delete() && blocker.parentFile!!.delete())
+        }
+        assertEquals(ComponentUpdates.MANUAL, SessionPrefs.componentMode(on.context, "vkd3d"))
+        ComponentsManager.applyQueued(on.context)
+        assertEquals(on.older, on.installed())
+    }
+
     @Test fun aBuildQueuedRightAfterChoosingManualWinsOverTheSavedPick() {
         val newer = "DD-vkd3d-proton-3.1+28-nightly.wcp"
         val on = Vkd3dProtons("DroidDeck-Proton-11-12.8")

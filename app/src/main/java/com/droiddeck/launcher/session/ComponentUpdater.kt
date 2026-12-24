@@ -44,6 +44,7 @@ object ComponentUpdater {
         val output = runCatching { atomic.startWrite() }.onFailure { Log.w(TAG, "could not save", it) }.getOrNull() ?: return false
         try {
             output.write(state.toString(1).toByteArray(Charsets.UTF_8))
+            output.fd.sync()
             atomic.finishWrite(output)
             true
         } catch (error: Exception) {
@@ -547,7 +548,12 @@ object ComponentUpdater {
     }
 
     fun retry(context: Context, comp: String): Boolean = synchronized(lock) {
-        finishTakeOver(context, load(context), comp).also { if (!it && comp != "fex") SessionPrefs.setComponentMode(context, comp, ComponentUpdates.MANUAL) }
+        finishTakeOver(context, load(context), comp).also {
+            if (!it && comp != "fex") {
+                SessionPrefs.setComponentMode(context, comp, ComponentUpdates.MANUAL)
+                returnPicks(context, comp)
+            }
+        }
     }
 
     private fun judge(context: Context, state: JSONObject, protons: List<ComponentsManager.Proton>, notes: MutableList<String>) {
