@@ -181,6 +181,15 @@ static unsigned kills;          // sessions killed in this process
 static int handles;             // compute-DSP handles counted open (from before their open to after their close)
 static int stale;               // of those, the ones open at the last kill and not closed yet
 static long long open_ms;       // when the open under way began (now_ms; 0: none)
+static lsfg_npu_rpc g_kill_rpc;
+static int g_kill_rpc_ready;
+/* Preserve the transport used by LSFG (including injected test transports) for coordinated recovery from QuickSRNet. */
+static void remember_kill_rpc(const lsfg_npu_rpc *rpc) {
+    if (!rpc) return;
+    pthread_mutex_lock(&kill_mu);
+    if (!g_kill_rpc_ready) { g_kill_rpc = *rpc; g_kill_rpc_ready = 1; }
+    pthread_mutex_unlock(&kill_mu);
+}
 // Counts a handle about to be opened, or 0 when handles from before a kill are still open after the wait
 static int handle_begin(unsigned *gen) {
     for (int waited = 0;; waited += 50) {
@@ -243,6 +252,52 @@ static int handle_dead(unsigned gen) {
     return dead;
 }
 
+unsigned lsfg_npu_local_dsp_generation(void) {
+    pthread_mutex_lock(&kill_mu);
+    const unsigned generation = kills;
+    pthread_mutex_unlock(&kill_mu);
+    return generation;
+}
+
+/* Used by the compositor's QNN worker when graphExecute does not return. This shares the generation, open guard, and
+ * stale-handle accounting with the LSFG watchdog; otherwise a second kill could race an open or leave LSFG on dead
+ * handles. It never frees any caller-owned graph or memory. */
+int lsfg_npu_local_kill_stuck_session(unsigned expected_generation) {
+    char why[256] = "";
+    const lsfg_npu_rpc *available = NULL;
+    pthread_mutex_lock(&kill_mu);
+    const int need_provider = !g_kill_rpc_ready;
+    pthread_mutex_unlock(&kill_mu);
+    if (need_provider) available = lsfg_npu_rpc_get(why, sizeof why);
+
+    pthread_mutex_lock(&kill_mu);
+    if (!g_kill_rpc_ready && available) {
+        g_kill_rpc = *available;
+        g_kill_rpc_ready = 1;
+    }
+    if (expected_generation != kills) {
+        pthread_mutex_unlock(&kill_mu);
+        return 1; /* Another watchdog already killed this session generation. */
+    }
+    if (open_ms && now_ms() - open_ms < LSFG_NPU_LOCAL_OPEN_STUCK_MS) {
+        pthread_mutex_unlock(&kill_mu);
+        return 0; /* Respect the existing in-flight open window and retry later. */
+    }
+    if (!g_kill_rpc_ready || !g_kill_rpc.session_control) {
+        pthread_mutex_unlock(&kill_mu);
+        return -1;
+    }
+    const lsfg_npu_rpc_process_kill request = {LSFG_NPU_RPC_CDSP};
+    const int rc = g_kill_rpc.session_control(LSFG_NPU_RPC_SESSION_PROCESS_KILL,
+                                               (void *)&request, (uint32_t)sizeof request);
+    if (!rc) {
+        kills++;
+        stale = handles;
+    }
+    pthread_mutex_unlock(&kill_mu);
+    return rc ? -1 : 1;
+}
+
 __attribute__((format(printf, 2, 3))) static void say(server *s, const char *fmt, ...) {
     char line[768];
     va_list ap; va_start(ap, fmt); vsnprintf(line, sizeof line, fmt, ap); va_end(ap);
@@ -279,10 +334,11 @@ static server *server_new(const lsfg_npu_local_config *c) {
 }
 // The provider; NULL with a line said when there is none
 static const lsfg_npu_rpc *provider(server *s) {
-    if (s->rpc) return s->rpc;
+    if (s->rpc) { remember_kill_rpc(s->rpc); return s->rpc; }
     char why[256] = "";
     s->rpc = lsfg_npu_rpc_get(why, sizeof why);
     if (!s->rpc) say(s, "no FastRPC transport in this process: %s", why);
+    remember_kill_rpc(s->rpc);
     return s->rpc;
 }
 
