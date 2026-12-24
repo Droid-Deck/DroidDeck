@@ -482,8 +482,12 @@ object ShaderPrecompManager {
     internal fun refusal(stamp: String, attempted: String, replayer: String, counts: Compiled): String =
         (listOf(stamp, REPLAYER + replayer, "$SKIPPED${counts.skipped}/${counts.done + counts.skipped}") + attempted.lines().drop(1)).joinToString("\n")
 
+    private fun recordedArchives(refusal: String): Set<String> =
+        refusal.lines().drop(1).takeWhile { !it.startsWith(REPLAYER) }.filter { it != PASSES && it != COUNTED }.mapTo(HashSet()) { it.substringBeforeLast(':') }
+
     internal fun refused(stored: String, stamp: String, replayer: () -> String, shaderDir: File, archives: List<File>): Boolean =
-        stored.isNotEmpty() && pendingArchives(stored, stamp, shaderDir, archives) { stored }.all { archiveKind(it) == ArchiveKind.HASHES } &&
+        stored.isNotEmpty() && archives.mapTo(HashSet()) { it.relativeTo(shaderDir).path }.containsAll(recordedArchives(stored)) &&
+            pendingArchives(stored, stamp, shaderDir, archives) { stored }.all { archiveKind(it) == ArchiveKind.HASHES } &&
             REPLAYER + replayer() in stored.lines()
 
     internal fun toPrepare(games: List<Game>, auto: Boolean): List<Game> = games.filter { !it.prepared && !(auto && it.refused) }

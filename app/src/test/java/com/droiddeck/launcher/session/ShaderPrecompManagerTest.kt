@@ -773,8 +773,10 @@ class ShaderPrecompManagerTest {
         val record = ShaderPrecompManager.refusal(done, ShaderPrecompManager.attempted(done, tried), "replayer", ShaderPrecompManager.Compiled(20, 5238))
         ShaderPrecompManager.writeStamp(shader, record, ShaderPrecompManager.REFUSED_FILE)
         assertTrue("skipped=5238/5258" in record.lines())
-        fun game(vararg added: File, on: ShaderPrecompManager.Driver = driver, with: Map<String, String> = env, replayer: String = "replayer"): ShaderPrecompManager.Game {
-            val files = tried + added
+        fun game(
+            vararg added: File, on: ShaderPrecompManager.Driver = driver, with: Map<String, String> = env, replayer: String = "replayer", base: List<File> = tried,
+        ): ShaderPrecompManager.Game {
+            val files = base + added
             val now = stamp(files, on, with)
             val stored = ShaderPrecompManager.readStamp(shader, ShaderPrecompManager.REFUSED_FILE)
             val pending = ShaderPrecompManager.pendingArchives(ShaderPrecompManager.readStamp(shader), now, shader, files)
@@ -788,6 +790,8 @@ class ShaderPrecompManagerTest {
         assertTrue(manual(game()))
         assertTrue(automatic(game(on = ShaderPrecompManager.Driver(emptyMap(), "other"))))
         assertTrue(automatic(game(replayer = "newer")))
+        assertTrue(automatic(game(base = tried.drop(1))))
+        assertTrue(automatic(game(base = tried.dropLast(1))))
         assertTrue(automatic(game(with = env + ("TU_DEBUG" to "sysmem"))))
         val repeat = put("steamapprun_pipeline_cache.abc.3.foz", 5 to 24, 6 to 24, 7 to 10)
         assertFalse(automatic(game(repeat)))
