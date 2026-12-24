@@ -2110,8 +2110,10 @@ class SessionService : Service() {
                     Toast.makeText(this, getString(R.string.snapshot_save_failed, failure.why), Toast.LENGTH_LONG).show()
                     // the dump ends what it stopped even when it fails: the session cannot go on. One that
                     // failed before the dump began left the session as it was.
-                    if (!failure.untouched && gen == sessionGen && SessionState.running) stopSession(0, gen)
-                    else if (exited != null) stopSession(exited, gen)
+                    if (!failure.untouched && gen == sessionGen && SessionState.running) {
+                        SessionSnapshots.clearStage(this)
+                        stopSession(0, gen)
+                    } else if (exited != null) stopSession(exited, gen)
                 } else if (gen == sessionGen && SessionState.running) {
                     // the frozen picture stays up for its closing flourish before the session's screen goes
                     SessionState.snapshotSealed = true

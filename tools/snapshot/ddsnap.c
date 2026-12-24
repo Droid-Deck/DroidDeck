@@ -38,6 +38,7 @@
 #include <sys/prctl.h>
 #include <sys/ptrace.h>
 #include <sys/resource.h>
+#include <sys/statvfs.h>
 #include <sys/signalfd.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -2021,7 +2022,7 @@ static int has_vk_control_thread(pid_t pid) {
   return found;
 }
 
-// The Vulkan snapshot shim's control word in a running process: {request, state, generation, failures}.
+// The Vulkan snapshot shim's control word in a running process: {request, state, generation, failures, memory}.
 static uint64_t vk_control_of(pid_t pid) {
   if (!has_vk_control_thread(pid)) return 0;
   char path[64], line[1024 + PATH_LEN];
@@ -2039,6 +2040,36 @@ static uint64_t vk_control_of(pid_t pid) {
   }
   if (f) fclose(f);
   return found;
+}
+
+#define STORAGE_MARGIN (256ull << 20)
+
+static uint64_t save_size(const pid_t *list, const uint64_t *vk, int count) {
+  uint64_t total = 0;
+  for (int i = 0; i < count; i++) {
+    char path[64], text[2048];
+    snprintf(path, sizeof(path), "/proc/%d/smaps_rollup", list[i]);
+    if (read_text(path, text, sizeof(text)) > 0) {
+      static const char *const kept[] = {"\nAnonymous:", "\nSwap:"};
+      for (int k = 0; k < 2; k++) {
+        const char *at = strstr(text, kept[k]);
+        if (at) total += strtoull(at + strlen(kept[k]), NULL, 10) << 10;
+      }
+    }
+    uint64_t gpu = 0;
+    struct iovec l = {&gpu, sizeof(gpu)}, r = {(void *)(uintptr_t)(vk[i] + 16), sizeof(gpu)};
+    if (vk[i] && rsys(SYS_process_vm_readv, list[i], (long)&l, 1, (long)&r, 1, 0) == sizeof(gpu)) total += gpu;
+  }
+  return total;
+}
+
+static void refuse_without_room(const char *dir, uint64_t size) {
+  struct statvfs fs;
+  if (statvfs(dir, &fs) != 0) return;
+  uint64_t room = (uint64_t)fs.f_bavail * fs.f_frsize, needed = size + STORAGE_MARGIN;
+  say("the save takes about %llu MB, %llu MB free", (unsigned long long)(size >> 20), (unsigned long long)(room >> 20));
+  if (room < needed)
+    refuse("not enough storage to freeze: %llu MB free, %llu MB needed", (unsigned long long)(room >> 20), (unsigned long long)(needed >> 20));
 }
 
 // Asks the process's shim to wait for the GPU, save what lives only there and release the driver, while
@@ -2467,6 +2498,7 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
     if (vk_controls[i]) waves[i] = display_server_wave(list[i]);
   }
   refuse_unreachable_mappings(list, vk_controls, count);
+  refuse_without_room(dir, save_size(list, vk_controls, count));
   for (int wave = 0; wave < 3; wave++) {
     uint64_t asked[MAX_PROCS] = {0};
     for (int i = 0; i < count; i++) {
