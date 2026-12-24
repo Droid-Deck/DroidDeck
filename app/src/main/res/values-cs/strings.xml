@@ -4195,8 +4195,6 @@
     <string name="setup_bg_limit">Aplikace na pozadí během relace</string>
     <string name="setup_bg_limit_hint">Během relace Android ponechá v mezipaměti nejvýše tolik aplikací a ostatní zavře, aby hra dostala jejich paměť. Po skončení relace DroidDeck vrátí limit na původní hodnotu. Musí být zapnuté Bezdrátové ladění.</string>
     <string name="setup_bg_limit_4">Nejvýše 4</string>
-    <string name="setup_bg_limit_1">Nejvýše 1</string>
-    <string name="setup_bg_limit_0">Žádné</string>
     <string name="setup_adb_pair">Bezdrátové ladění</string>
     <string name="setup_adb_pair_hint">Spáruje DroidDeck s Bezdrátovým laděním Androidu pro výše uvedené možnosti. Omezení pro dětské procesy zůstane vypnuté.</string>
     <string name="setup_adb_pair_button">Spárovat</string>

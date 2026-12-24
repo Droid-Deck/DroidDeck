@@ -74,6 +74,34 @@ class DependencyDetectorTest {
         assertEquals(setOf("dotnet40"), found("Engine/Extras/Redist/en-us/DotNet/4.0", "dotnetfx35setup.exe"))
     }
 
+    private fun frameworksIn(vararg files: String): Set<String> {
+        val game = tmp.newFolder()
+        for (file in files) File(game, file).apply { parentFile!!.mkdirs() }.writeText("x")
+        return DependencyDetector.detect(game).map { it.componentName }.toSet()
+    }
+
+    @Test fun aFileThatOnlyRepeatsItsFolderDoesNotKeepTheFolderVersion() {
+        assertEquals(setOf("dotnet35"), frameworksIn("DotNet/4.0/dotnetfx35setup.exe", "DotNet/4.0/readme.txt"))
+        assertEquals(setOf("dotnet35"), frameworksIn("DotNet/4.0/dotnetfx35setup.exe", "DotNet/4.0/x86/netfx.cab"))
+        assertEquals(setOf("dotnet35"), frameworksIn("Extras.net/4.0/dotnetfx35setup.exe", "Extras.net/4.0/netfx.dll"))
+    }
+
+    @Test fun anInstallerBelowAVersionFolderAlsoReplacesItsVersion() {
+        assertEquals(setOf("dotnet35"), frameworksIn("DotNet/4.0/x86/dotnetfx35setup.exe"))
+        assertEquals(setOf("dotnet35"), frameworksIn("DotNet/4.0/x86/dotnetfx35setup.exe", "DotNet/4.0/readme.txt"))
+        assertEquals(setOf("dotnet35"), frameworksIn("DotNet/4.0/x86/dotnetfx35setup.exe", "DotNet/4.0/docs/readme.txt"))
+    }
+
+    @Test fun aVersionNamedByItsOwnFileOrAnotherFolderStays() {
+        val both = setOf("dotnet35", "dotnet40")
+        assertEquals(both, frameworksIn("DotNet/4.0/x86/dotnetfx35setup.exe", "DotNet/4.0/x64/install.exe"))
+        assertEquals(both, frameworksIn("DotNet/4.0/dotnetfx35setup.exe", "DotNet/4.0/dotNetFx40_Full_x86_x64.exe"))
+        assertEquals(both, frameworksIn("DotNet/4.0/dotnetfx35setup.exe", "Redist/DotNet/4.0/readme.txt"))
+        assertEquals(both, frameworksIn("DotNet/4.0/dotnetfx35setup.exe", "DotNet/readme-4.0.txt"))
+        assertEquals(both, frameworksIn("DotNet/4.0/dotnetfx35setup.exe", "DotNet/4.0/dotnetfx40.cab"))
+        assertEquals(both, frameworksIn("DotNet/4.0/dotnetfx35setup.exe", "DotNet/4.0/x86/ndp40-kb.cab"))
+    }
+
     @Test fun aBundledDesktopRuntimeFolderIsNotTakenForTheFramework() {
         val folder = tmp.newFolder("Game")
         File(folder, "DotNetCore").mkdirs()

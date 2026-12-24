@@ -4642,8 +4642,6 @@
     <string name="setup_bg_limit">Background apps during a session</string>
     <string name="setup_bg_limit_hint">While a session runs, Android keeps at most this many apps cached and closes the rest, so the game has their memory. DroidDeck puts the limit back as it was when the session ends. Wireless debugging must be on.</string>
     <string name="setup_bg_limit_4">At most 4</string>
-    <string name="setup_bg_limit_1">At most 1</string>
-    <string name="setup_bg_limit_0">None</string>
     <string name="setup_adb_pair">Wireless debugging</string>
     <string name="setup_adb_pair_hint">Pairs DroidDeck with Android\'s Wireless debugging for the options above. The child-process limit stays off.</string>
     <string name="setup_adb_pair_button">Pair</string>
@@ -5379,6 +5377,28 @@
     <string name="input_haptics_crisp">Crisp</string>
     <string name="input_haptics_heavy">Heavy</string>
     <string name="input_haptics_reset">Default</string>
+    <string name="trainer_title">Trainers</string>
+    <string name="trainer_add">Add trainer</string>
+    <string name="trainer_off">Off</string>
+    <string name="trainer_program">Program</string>
+    <string name="trainer_args">Arguments</string>
+    <string name="trainer_delay">Delay</string>
+    <string name="trainer_delay_value">%1$d s</string>
+    <string name="trainer_enabled">Run with the game</string>
+    <string name="trainer_move_up">Move up</string>
+    <string name="trainer_move_down">Move down</string>
+    <string name="trainer_remove">Remove trainer</string>
+    <string name="trainer_remove_confirm">Remove trainer?</string>
+    <string name="drawer_page_tasks">Tasks</string>
+    <string name="tasks_game">Game</string>
+    <string name="tasks_windows">Windows</string>
+    <string name="tasks_no_windows">No windows are open</string>
+    <string name="tasks_not_running">Not running</string>
+    <string name="tasks_end">End</string>
+    <string name="tasks_run">Run program…</string>
+    <string name="tasks_run_title">Run program</string>
+    <string name="tasks_switch">Switch to</string>
+    <string name="tasks_switch_failed">Could not switch to that window</string>
     <string name="perf_cursor_size">Mouse cursor size</string>
     <string name="perf_cursor_size_hint">Scale the Gamescope cursor in Steam sessions. Desktop mode uses Plasma\'s cursor size. Applies to new sessions.</string>
 </resources>

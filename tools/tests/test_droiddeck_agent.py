@@ -1204,5 +1204,290 @@ class VrFocusTest(unittest.TestCase):
         self.assertEqual(signal.SIG_IGN, signal.getsignal(36))
 
 
+X_CLASS = agent.X
+
+
+class Recorder:
+    def __init__(self):
+        self.sent = []
+
+    def sendall(self, data):
+        self.sent.append(data)
+
+
+def shown_window(window, app=7, **more):
+    return dict({"window": window, "appId": app, "map": "viewable", "overrideRedirect": False, "inputOnly": False,
+                 "geometry": [0, 0, 1280, 720]}, **more)
+
+
+class SwitchWindowTest(unittest.TestCase):
+    """gamescope shows the window of an app that opened last: a trainer over its game."""
+
+    def setUp(self):
+        test = self
+        self.writes, self.broken = [], set()
+        self.snap = {"baselayerAppIds": [7, 769], "baselayerWindow": None,
+                     "displays": {":0": [shown_window(1, 769)], ":1": [shown_window(20), shown_window(30)]}}
+
+        class FakeX:
+            root = "root"
+
+            def __init__(self, display):
+                self.display = display
+
+            def cardinals(self, window, name, values):
+                if self.display in test.broken:
+                    raise OSError("X connection closed")
+                test.writes.append((self.display, window, name, values))
+                if (self.display, window) == (":0", "root"):
+                    test.snap["baselayerWindow"] = values[0]
+
+            def bring_forward(self, window):
+                test.raised = (self.display, window)
+
+            def attributes(self, window):
+                pass
+
+            def prop(self, window, name):
+                return [test.focused]
+
+            def close(self):
+                pass
+
+        self.focused = 20
+        self.pin = agent.WindowPin()
+        for patcher in (patch.object(agent, "X", FakeX), patch.object(agent, "PIN", self.pin),
+                        patch.object(agent, "displays", return_value=[":0", ":1"]), patch.object(agent.time, "sleep"),
+                        patch.object(agent, "focus_snapshot", side_effect=lambda: self.snap)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def switch(self, window=20, **more):
+        reply = agent.switch_window(Path("/"), {"window": window, **more})
+        done, self.writes[:] = list(self.writes), []
+        return reply, done
+
+    def steered(self, window):
+        return [(display, "root", "GAMESCOPECTRL_BASELAYER_WINDOW", [window]) for display in (":0", ":1")]
+
+    def test_with_steam_gamescope_is_told_the_window(self):
+        reply, done = self.switch(display=":1")
+        self.assertTrue(reply["switched"])
+        self.assertEqual(done, self.steered(20))
+        self.assertEqual(self.raised, (":1", 20))
+        self.pin.follow(self.snap)
+        self.assertEqual(self.writes, [])
+
+    def test_the_display_is_found_when_it_is_not_given(self):
+        self.switch()
+        self.assertEqual(self.raised, (":1", 20))
+
+    def test_the_answer_says_when_gamescope_shows_another_window(self):
+        self.focused = 30
+        self.assertFalse(self.switch()[0]["switched"])
+
+    def test_steams_own_screen_comes_through_and_the_window_returns(self):
+        self.switch()
+        self.snap["baselayerAppIds"] = [769]
+        self.pin.follow(self.snap)
+        self.assertEqual(self.writes, self.steered(0))
+        self.writes.clear()
+        self.snap["baselayerAppIds"] = [7, 769]
+        self.pin.follow(self.snap)
+        self.assertEqual(self.writes, self.steered(20))
+
+    def test_a_new_window_or_the_end_of_this_one_ends_it(self):
+        for change in (lambda wins: wins.append(shown_window(40)), lambda wins: wins.pop(0)):
+            with self.subTest():
+                self.snap["displays"][":1"] = [shown_window(20), shown_window(30)]
+                self.switch()
+                change(self.snap["displays"][":1"])
+                self.pin.follow(self.snap)
+                self.assertEqual(self.writes, self.steered(0))
+                self.assertIsNone(self.pin.window)
+                self.writes.clear()
+
+    def test_tooltips_and_the_restored_game_do_not_end_it(self):
+        self.snap["displays"][":1"][0]["geometry"] = [0, 0, 160, 24]
+        self.switch()
+        self.snap["displays"][":1"][0]["geometry"] = [0, 0, 1280, 720]
+        self.snap["displays"][":1"].append(shown_window(50, overrideRedirect=True))
+        self.pin.follow(self.snap)
+        self.assertEqual((self.writes, self.pin.window), ([], 20))
+
+    def test_a_dialog_that_was_hidden_ends_it(self):
+        self.snap["displays"][":1"].append(shown_window(40, map="unmapped"))
+        self.switch()
+        self.pin.follow(self.snap)
+        self.assertEqual(self.pin.window, 20)
+        self.snap["displays"][":1"][-1]["map"] = "viewable"
+        self.pin.follow(self.snap)
+        self.assertEqual((self.writes, self.pin.window), (self.steered(0), None))
+
+    def test_a_display_that_does_not_answer_leaves_nothing_behind(self):
+        self.broken.add(":1")
+        with self.assertRaises(OSError):
+            self.switch()
+        self.assertEqual(self.writes[-1], self.steered(0)[0])
+        self.broken.clear()
+        self.snap["displays"][":1"].pop(0)
+        self.pin.follow(self.snap)
+        self.assertEqual((self.writes[-2:], self.pin.window), (self.steered(0), None))
+
+    def test_the_end_is_tried_again(self):
+        self.switch()
+        self.snap["displays"][":1"].append(shown_window(40))
+        self.broken.add(":0")
+        with self.assertRaises(OSError):
+            self.pin.follow(self.snap)
+        self.broken.clear()
+        self.pin.follow(self.snap)
+        self.assertEqual((self.writes, self.pin.window), (self.steered(0), None))
+
+    def test_a_hidden_window_can_be_chosen(self):
+        self.snap["displays"][":1"][0]["map"] = "unmapped"
+        self.switch()
+        self.pin.follow(self.snap)
+        self.snap["displays"][":1"][0]["map"] = "viewable"
+        self.pin.follow(self.snap)
+        self.assertEqual((self.writes, self.pin.window), ([], 20))
+        self.snap["displays"][":1"][0]["map"] = "unmapped"
+        self.pin.follow(self.snap)
+        self.assertIsNone(self.pin.window)
+
+    def test_a_window_that_hides_before_the_first_look_ends_it(self):
+        self.switch()
+        self.snap["displays"][":1"][0]["map"] = "unmapped"
+        self.pin.follow(self.snap)
+        self.assertIsNone(self.pin.window)
+
+    def test_a_change_that_reached_one_display_is_finished(self):
+        self.switch()
+        self.snap["baselayerAppIds"] = [769]
+        self.broken.add(":1")
+        with self.assertRaises(OSError):
+            self.pin.follow(self.snap)
+        self.broken.clear()
+        self.writes.clear()
+        self.pin.follow(self.snap)
+        self.assertEqual((self.writes, self.pin.window), (self.steered(0), 20))
+
+    def test_apps_are_given_back_after_a_switch_that_failed(self):
+        self.snap = {"baselayerAppIds": [], "displays": {":0": [shown_window(20), shown_window(30)]}}
+
+        def fail(x, window):
+            self.broken.add(":0")
+            raise OSError("X connection closed")
+        with patch.object(agent.X, "bring_forward", fail), self.assertRaises(OSError):
+            self.switch()
+        self.broken.clear()
+        self.writes.clear()
+        self.pin.follow(self.snap)
+        self.assertEqual((self.writes, self.pin.window), ([(":0", 30, "STEAM_GAME", [7])], None))
+
+    def test_steams_own_choice_of_a_window_is_left_alone(self):
+        self.switch()
+        self.snap["baselayerWindow"] = 30
+        self.pin.follow(self.snap)
+        self.assertEqual((self.writes, self.pin.window), ([], None))
+
+    def test_without_steam_the_other_windows_give_up_their_app_for_the_time(self):
+        self.snap = {"baselayerAppIds": [], "displays": {":0": [shown_window(20), shown_window(30), shown_window(31, None),
+                                                                shown_window(32, overrideRedirect=True)]}}
+        _, done = self.switch()
+        self.assertEqual(done, [(":0", 30, "STEAM_GAME", [0]), (":0", 31, "STEAM_GAME", [0])])
+        self.snap["displays"][":0"] = [shown_window(20), shown_window(30, 0), shown_window(40)]
+        self.pin.follow(self.snap)
+        self.assertEqual(self.writes, [(":0", 30, "STEAM_GAME", [7])])
+
+    def test_another_switch_starts_from_the_windows_own_apps(self):
+        self.snap = {"baselayerAppIds": [], "displays": {":0": [shown_window(20), shown_window(30)]}}
+        self.switch()
+        _, done = self.switch(30)
+        self.assertEqual(done, [(":0", 30, "STEAM_GAME", [7]), (":0", 20, "STEAM_GAME", [0])])
+
+    def test_the_window_is_mapped_and_raised(self):
+        x = X_CLASS.__new__(X_CLASS)
+        x.s, x.root, x._atoms = Recorder(), 0x900, {"_NET_ACTIVE_WINDOW": 0x1234}
+        x.bring_forward(0x45)
+        self.assertEqual(x.s.sent[0], struct.pack("<BxHI", 8, 2, 0x45))
+        self.assertEqual(struct.unpack("<BBHII", x.s.sent[1][:12]), (25, 0, 11, 0x900, (1 << 19) | (1 << 20)))
+        self.assertEqual(struct.unpack("<BBHII5I", x.s.sent[1][12:])[:6], (33, 32, 0, 0x45, 0x1234, 2))
+
+    def test_bad_requests_are_refused(self):
+        with self.assertRaises(agent.AgentError):
+            agent.switch_window(Path("/"), {"window": 0})
+        with patch.object(agent, "displays", return_value=[]):
+            with self.assertRaises(agent.AgentError):
+                agent.switch_window(Path("/"), {"window": 20})
+        for request in ({"window": 9}, {"window": 20, "display": ":7"}):
+            with self.assertRaises(agent.AgentError):
+                agent.switch_window(Path("/"), request)
+
+
+class RunProgramTest(unittest.TestCase):
+    def test_a_bare_program_name_resolves_in_the_attached_prefix(self):
+        with tempfile.TemporaryDirectory() as steam, \
+             patch.dict(os.environ, {"STEAM_COMPAT_CLIENT_INSTALL_PATH": steam}):
+            found = Path(steam) / "steamapps" / "compatdata" / "123" / "pfx" / "dosdevices" / "c" / "windows" / "system32"
+            found.mkdir(parents=True)
+            (found / "taskmgr.exe").write_bytes(b"")
+            self.assertEqual(agent.resolve_exe(["taskmgr.exe"], None, "123"),
+                             [str(found / "taskmgr.exe")])
+            self.assertEqual(agent.resolve_exe(["/full/path/x.exe"], None, "123"), ["/full/path/x.exe"])
+            self.assertEqual(agent.resolve_exe(["taskmgr.exe"], None, None), ["taskmgr.exe"])
+
+    def test_a_windows_program_that_is_not_there_is_refused(self):
+        with patch.object(agent.os, "access", return_value=True), patch.object(agent.subprocess, "Popen") as started:
+            with self.assertRaises(agent.AgentError):
+                agent.run_launch({"command": "/does/not/exist.exe"})
+            started.assert_not_called()
+
+    def test_the_runner_says_why_a_program_did_not_start(self):
+        with tempfile.TemporaryDirectory() as folder:
+            program, runner = Path(folder) / "a.exe", Path(folder) / "runner"
+            program.write_text("")
+            started = agent.subprocess.Popen
+            for script, reason in (('printf "no Proton" >&$DD_RUNNER_STATUS_FD; exit 69', "no Proton"),
+                                   ('eval "exec $DD_RUNNER_STATUS_FD>&-"; exit 3', None)):
+                runner.write_text("#!/bin/bash\n" + script)
+                runner.chmod(0o755)
+                with patch.object(agent.os, "access", return_value=True), patch.dict(os.environ, {"DD_LAUNCH_DIR": folder}), \
+                     patch.object(agent.subprocess, "Popen", side_effect=lambda argv, **more: started([str(runner)] + argv[1:], **more)):
+                    if reason:
+                        with self.assertRaisesRegex(agent.AgentError, reason):
+                            agent.run_launch({"command": str(program)})
+                    else:
+                        self.assertIn("pid", agent.run_launch({"command": str(program)}))
+
+    def test_the_library_the_game_is_installed_in_comes_first(self):
+        with tempfile.TemporaryDirectory() as steam, tempfile.TemporaryDirectory() as library:
+            for root in (steam, library):
+                found = Path(root) / "steamapps" / "compatdata" / "123" / "pfx" / "drive_c" / "windows" / "system32"
+                found.mkdir(parents=True)
+                (found / "taskmgr.exe").write_bytes(b"")
+            (Path(library) / "steamapps" / "appmanifest_123.acf").write_text('"AppState" { "installdir" "Game" }')
+            (Path(steam) / "steamapps" / "appmanifest_123.acf").write_text("")  # not an installed game
+            (Path(steam) / "steamapps" / "libraryfolders.vdf").write_text('"libraryfolders" { "1" { "path" "%s" } }' % library)
+            with patch.dict(os.environ, {"STEAM_COMPAT_CLIENT_INSTALL_PATH": steam}):
+                self.assertEqual(agent.resolve_exe(["taskmgr.exe"], None, "123"), [str(found / "taskmgr.exe")])
+                # a copy only the other library has belongs to another prefix
+                (found / "taskmgr.exe").unlink()
+                self.assertEqual(agent.resolve_exe(["taskmgr.exe"], None, "123"), ["taskmgr.exe"])
+
+    def test_a_bare_name_resolves_in_a_second_library_and_a_signed_prefix(self):
+        with tempfile.TemporaryDirectory() as steam, tempfile.TemporaryDirectory() as library:
+            os.makedirs(os.path.join(steam, "steamapps"))
+            found = (Path(library) / "steamapps" / "compatdata" / "-1418194900" / "pfx" /
+                     "dosdevices" / "c" / "windows" / "system32")
+            found.mkdir(parents=True)
+            (found / "taskmgr.exe").write_bytes(b"")
+            (Path(steam) / "steamapps" / "libraryfolders.vdf").write_text(
+                '"libraryfolders" { "0" { "path" "%s" } }' % library)
+            with patch.dict(os.environ, {"STEAM_COMPAT_CLIENT_INSTALL_PATH": steam}):
+                self.assertEqual(agent.resolve_exe(["taskmgr.exe"], None, "2876772396"),
+                                 [str(found / "taskmgr.exe")])
+
+
 if __name__ == "__main__":
     unittest.main()

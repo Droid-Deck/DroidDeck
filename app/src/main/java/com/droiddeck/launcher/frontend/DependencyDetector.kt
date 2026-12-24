@@ -70,10 +70,15 @@ object DependencyDetector {
                 Kind.BUNDLED else Kind.SHIPPED
             for (comp in classify(path, name, isDir)) {
                 if (comp.startsWith("dotnet")) {
-                    if (isDir) dotnetFolders.getOrPut(comp) { mutableSetOf() } += f
-                    else {
-                        dotnetFiles += comp
-                        if (isInstaller(name) && dotnetComponent(name) != null) f.parentFile?.let { ownVersion += it }
+                    val folder = when {
+                        isDir -> f
+                        !isInstaller(name) && dotnetComponent(name) != comp && dotnetComponent(path.substringBeforeLast('/', "")) == comp -> f.parentFile
+                        else -> null
+                    }
+                    if (folder != null) dotnetFolders.getOrPut(comp) { mutableSetOf() } += versionFolder(gameDir, folder, comp)
+                    else dotnetFiles += comp
+                    if (!isDir && isInstaller(name) && dotnetComponent(name) != null) {
+                        ownVersion += generateSequence(f.parentFile) { it.parentFile }.takeWhile { it != gameDir }
                     }
                 }
                 val existing = hits[comp]
@@ -130,6 +135,11 @@ object DependencyDetector {
         val hasSpecific = hits.keys.any { it in YEAR_TO_VCREDIST.values }
         if (!hasSpecific) hits["vcredist2022"] = loose.copy(componentName = "vcredist2022", label = LABELS["vcredist2022"]!!)
     }
+
+    private fun versionFolder(gameDir: File, folder: File, comp: String): File =
+        generateSequence(folder) { it.parentFile }
+            .takeWhile { it != gameDir && dotnetComponent(relativeReason(gameDir, it).lowercase(Locale.US)) == comp }
+            .lastOrNull() ?: folder
 
     private fun relativeReason(gameDir: File, f: File): String {
         val g = gameDir.path.replace('\\', '/')
