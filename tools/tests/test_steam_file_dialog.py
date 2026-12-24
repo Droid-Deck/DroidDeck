@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 BIN = Path(__file__).resolve().parents[1] / "linuxfs/overlay/usr/local/bin"
@@ -131,6 +132,49 @@ class FileDialogBridgeTest(unittest.TestCase):
                     mock.patch.object(sys, "stdout", io.StringIO()) as out:
                 self.assertEqual(LIVE["chooser_main"](), code)
                 self.assertEqual(out.getvalue(), printed)
+
+    def test_a_touch_presses_a_chooser_button_once_where_x_does_not_emulate_a_pointer(self):
+        class Button:
+            def __init__(self, sensitive=True, choices=None):
+                self.choices = choices
+                self.is_sensitive = lambda: sensitive
+                self.clicks = 0
+
+            def clicked(self):
+                self.clicks += 1
+
+            def get_ancestor(self, kind):
+                return self.choices
+
+        types = SimpleNamespace(TOUCH_BEGIN=1, TOUCH_END=2, TOUCH_CANCEL=3, BUTTON_PRESS=4)
+        window = SimpleNamespace(get_width=lambda: 80, get_height=lambda: 30)
+        passed = []
+        handle = LIVE["touch_taps"](SimpleNamespace(EventType=types),
+                                     SimpleNamespace(Button=Button, ComboBox=object, get_event_widget=lambda event: event.widget,
+                                                     main_do_event=passed.append))
+
+        def touch(kind, widget, x=5, emulated=False):
+            handle(SimpleNamespace(type=kind, widget=widget, window=window, get_coords=lambda: (True, x, 5),
+                                   get_pointer_emulated=lambda: emulated))
+
+        for expected, button, end, options in ((1, Button(), 2, {}), (0, Button(), 3, {}), (0, Button(), 2, {"x": 90}),
+                                               (0, Button(sensitive=False), 2, {}), (0, Button(), 2, {"emulated": True})):
+            touch(1, button, emulated=options.get("emulated", False))
+            touch(end, button, **options)
+            touch(2, button)
+            self.assertEqual(button.clicks, expected)
+        row = object()
+        touch(1, row)
+        touch(2, row)
+        touch(4, Button())
+        self.assertEqual(len(passed), 18)
+        picked = [0]
+        choices = SimpleNamespace(get_active=lambda: picked[-1], set_active=picked.append, get_model=lambda: ["a", "b"])
+        button = Button(choices=choices)
+        for _ in range(2):
+            touch(1, button)
+            touch(2, button)
+        self.assertEqual((button.clicks, picked), (0, [0, 1, 0]))
 
     def test_attach_installs_the_file_dialog_bridge(self):
         page = mock.Mock()

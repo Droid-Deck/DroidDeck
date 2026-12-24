@@ -922,11 +922,39 @@ def start_cloud_sync(data, appid):
         say("Windows saves of app %d not synced: %s" % (appid, e))
 
 
+def touch_taps(Gdk, Gtk):
+    pressed = []
+
+    def handle(event):
+        tapped = None
+        if event.type in (Gdk.EventType.TOUCH_BEGIN, Gdk.EventType.TOUCH_END, Gdk.EventType.TOUCH_CANCEL):
+            widget = Gtk.get_event_widget(event)
+            if event.type == Gdk.EventType.TOUCH_BEGIN:
+                pressed[:] = [widget] if isinstance(widget, Gtk.Button) and not event.get_pointer_emulated() else []
+            else:
+                known, x, y = event.get_coords()
+                if (event.type == Gdk.EventType.TOUCH_END and widget in pressed and known and widget.is_sensitive() and
+                        0 <= x < event.window.get_width() and 0 <= y < event.window.get_height()):
+                    tapped = widget
+                pressed.clear()
+        Gtk.main_do_event(event)
+        if tapped is None:
+            return
+        choices = tapped.get_ancestor(Gtk.ComboBox)
+        if choices is None:
+            tapped.clicked()
+        else:
+            choices.set_active((choices.get_active() + 1) % len(choices.get_model()))
+
+    return handle
+
+
 def choose_file(options):
     import gi
     gi.require_version("Gdk", "3.0")
     gi.require_version("Gtk", "3.0")
     from gi.repository import Gdk, Gtk
+    Gdk.event_handler_set(touch_taps(Gdk, Gtk))
     directory = bool(options.get("bChooseDirectory"))
     save = bool(options.get("bSaveMode")) and not directory
     action = (Gtk.FileChooserAction.SELECT_FOLDER if directory else
