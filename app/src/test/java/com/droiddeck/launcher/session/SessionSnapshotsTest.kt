@@ -145,6 +145,27 @@ class SessionSnapshotsTest {
         assertEquals(listOf("fA", "fA.used", "fB"), base.list()!!.sorted())
     }
 
+    @Test fun aFinishedSaveReplacesTheUsedSlotItWasMadeFrom() {
+        slot("fA", 1L)
+        slot("fA.new", 2L, "new")
+        File(base, "fA.used").writeText("1")
+        SessionSnapshots.rename = { from, to -> from.name != "fA.new" && from.renameTo(to) }
+        SessionSnapshots.sweep(app)
+        assertEquals("new", File(base, "fA.new/set").readText())
+        SessionSnapshots.rename = { from, to -> from.renameTo(to) }
+        SessionSnapshots.sweep(app)
+        assertEquals(2L, SessionSnapshots.saved(app, "fA")?.savedAt)
+        assertFalse(File(base, "fA.new").exists())
+    }
+
+    @Test fun aFinishedSaveDoesNotReplaceASlotThatIsStillGood() {
+        slot("fA", 1L)
+        slot("fA.new", 2L, "new")
+        SessionSnapshots.sweep(app)
+        assertEquals(1L, SessionSnapshots.saved(app, "fA")?.savedAt)
+        assertFalse(File(base, "fA.new").exists())
+    }
+
     @Test fun aSlotWhoseGpuMemoryAFailedSaveTookIsNotOffered() {
         val slot = slot("fA", 1L)
         val stage = File(slot, "vk").apply { mkdirs(); File(this, "buffer").writeText("gpu") }
@@ -153,7 +174,11 @@ class SessionSnapshotsTest {
         assertFalse(place("fA")!!.untouched)
         assertTrue(File(base, "fA/set").exists())
         assertNull(SessionSnapshots.saved(app, "fA"))
+        assertEquals("gpu", File(base, "fA.new/vk/buffer").readText())
         SessionSnapshots.rename = { from, to -> from.renameTo(to) }
+        SessionSnapshots.sweep(app)
+        assertEquals("gpu", File(base, "fA/vk/buffer").readText())
+        assertNotNull(SessionSnapshots.saved(app, "fA"))
         assertNull(place("fA"))
         assertNotNull(SessionSnapshots.saved(app, "fA"))
     }
@@ -178,7 +203,8 @@ class SessionSnapshotsTest {
     @Test fun aGameStartedAgainTakesItsSlotThatWasSetAside() {
         slot("fA.old", 1L, gameId = "42")
         slot("fB.old", 1L, gameId = "43")
-        assertEquals(listOf("fA"), SessionSnapshots.discardForGame(app, "42"))
+        slot("fC.new", 1L, gameId = "42")
+        assertEquals(listOf("fA", "fC"), SessionSnapshots.discardForGame(app, "42").sorted())
         assertEquals(listOf("fB.old"), base.list()!!.toList())
     }
 
