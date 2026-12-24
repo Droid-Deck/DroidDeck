@@ -1406,7 +1406,7 @@ static int eventfd_semaphore(int fd, const char *reported, uint64_t count) {
 
 static int can_read(int fd) {
   long flags = syscall(SYS_fcntl, fd, F_GETFL);
-  return flags >= 0 && (flags & O_ACCMODE) != O_WRONLY;
+  return flags >= 0 && !(flags & O_PATH) && (flags & O_ACCMODE) != O_WRONLY;
 }
 
 static int memfile_link(const char *link) {
@@ -1647,7 +1647,7 @@ static void memfile_fill(struct snap_obj *o, const struct snap_vma *v, char *buf
   char mp[96];
   snprintf(mp, sizeof(mp), "/proc/%d/map_files/%" PRIx64 "-%" PRIx64, target, v->start, v->end);
   int mf = (int)syscall(SYS_openat, AT_FDCWD, mp, O_RDONLY | O_CLOEXEC, 0);
-  if (mf < 0 && !shared) mf = held_descriptor(o->dev, o->ino);
+  if (mf < 0) mf = held_descriptor(o->dev, o->ino);
   o->data_len = 0;
   if (mf >= 0) {
     save_contents(o, mf);
@@ -2225,7 +2225,7 @@ static struct shared_file *shared_file_of(struct shared_files *files, uint64_t d
   if (files->count == files->room) {
     int room = files->room ? files->room * 2 : 256;
     void *grown = realloc(files->at, (size_t)room * sizeof(*files->at));
-    if (!grown) return NULL;
+    if (!grown) give_up("out of memory");
     files->at = grown;
     files->room = room;
   }
@@ -2248,7 +2248,7 @@ static void add_open_files(struct shared_files *files, pid_t pid) {
     if (!memfile_link(link) || syscall(SYS_newfstatat, AT_FDCWD, path, &st, AT_SYMLINK_NOFOLLOW) != 0 || !(st.st_mode & S_IRUSR)) continue;
     if (syscall(SYS_newfstatat, AT_FDCWD, path, &st, 0) != 0 || !S_ISREG(st.st_mode)) continue;
     struct shared_file *file = shared_file_of(files, st.st_dev, st.st_ino);
-    if (file) file->size = (uint64_t)st.st_blocks * 512;
+    file->size = (uint64_t)st.st_blocks * 512;
   }
   closedir(d);
 }
@@ -2362,7 +2362,7 @@ static void add_mapped_files(struct shared_files *files, pid_t pid, const char *
       continue;
     }
     struct shared_file *seen = shared_file_of(files, makedev(major, minor), ino);
-    if (!seen || seen - files->at < files->open) continue;
+    if (seen - files->at < files->open) continue;
     if (held != UINT64_MAX) {
       free(seen->held);
       *seen = (struct shared_file){.dev = seen->dev, .ino = seen->ino, .size = held, .end = held};
@@ -2421,18 +2421,30 @@ static void refuse_without_room(const char *dir, uint64_t size) {
     refuse("not enough storage to freeze: %llu MB free, %llu MB needed", (unsigned long long)(room >> 20), (unsigned long long)(needed >> 20));
 }
 
-// Asks the process's shim to wait for the GPU, save what lives only there and release the driver, while
-// the process still runs; it answers state 2.
-static int vk_request(pid_t pid, uint64_t control) {
+static int32_t vk_settled(pid_t pid, uint64_t control) {
+  int32_t now[2] = {0, 0};
   // A failed save before this one had the shim build its GPU state again: let that finish first.
   for (int waited = 0; waited < 60000; waited += 20) {
-    int32_t now[2] = {0, 0};
     struct iovec l = {now, sizeof(now)}, r = {(void *)(uintptr_t)control, sizeof(now)};
-    if (rsys(SYS_process_vm_readv, pid, (long)&l, 1, (long)&r, 1, 0) != sizeof(now)) break;
+    if (rsys(SYS_process_vm_readv, pid, (long)&l, 1, (long)&r, 1, 0) != sizeof(now)) return 0;
     if (now[0] != 2 && now[1] != 5) break;
     struct timespec t = {0, 20000000};
     nanosleep(&t, NULL);
   }
+  return now[1];
+}
+
+static void end_without_gpu_state(const pid_t *list, const uint64_t *vk, int count) {
+  for (int i = 0; i < count; i++) {
+    int32_t state = vk[i] ? vk_settled(list[i], vk[i]) : 0;
+    if (state == -1 || state == -2) die("process %d did not get its GPU state back after an earlier save", list[i]);
+  }
+}
+
+// Asks the process's shim to wait for the GPU, save what lives only there and release the driver, while
+// the process still runs; it answers state 2.
+static int vk_request(pid_t pid, uint64_t control) {
+  vk_settled(pid, control);
   int32_t req[2] = {1, 0};
   struct iovec local = {req, sizeof(req)}, remote = {(void *)(uintptr_t)control, sizeof(req)};
   return rsys(SYS_process_vm_writev, pid, (long)&local, 1, (long)&remote, 1, 0) == sizeof(req) ? 0 : -1;
@@ -2868,6 +2880,7 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
     vk_controls[i] = vk_control_of(list[i]);
     if (vk_controls[i]) waves[i] = display_server_wave(list[i]);
   }
+  end_without_gpu_state(list, vk_controls, count);
   refuse_unreachable_mappings(list, vk_controls, count);
   refuse_without_room(dir, save_size(list, vk_controls, count));
   for (int wave = 0; wave < 3; wave++) {

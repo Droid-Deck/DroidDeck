@@ -115,7 +115,14 @@ int main(int argc, char **argv) {
     assert(kept_whole.flags == MEMFILE_SPARSE && kept_whole.size == 8 << 20 && objdata_off == kept_whole.data_len);
     assert(kept_whole.data_len >= 1 << 20 && kept_whole.data_len < (1 << 20) + 4096);
     memset(block, 1, 1 << 20);
+    struct snap_obj viewed = {.dev = of.st_dev, .ino = of.st_ino};
+    memfile_fill(&viewed, &part, block, 1);
+    assert(viewed.flags == MEMFILE_SPARSE && viewed.size == 8 << 20 && viewed.data_len == kept_whole.data_len);
+    memset(block, 1, 1 << 20);
   }
+  snprintf(kept, sizeof(kept), "/proc/self/fd/%d", whole);
+  int named = open(kept, O_PATH);
+  assert(named >= 0 && can_read(whole) && !can_read(named) && close(named) == 0);
   snprintf(kept, sizeof(kept), "/proc/self/fd/%d", whole);
   int unread = open(kept, O_WRONLY), reread = open(kept, O_RDONLY);
   assert(unread >= 0 && reread > unread && close(whole) == 0);
@@ -185,6 +192,25 @@ int main(int argc, char **argv) {
     for (int i = 0;; i++) note_shared_file(1ull << 41, i, self, i);
   }
   assert(waitpid(scan, &ended, 0) == scan && WIFEXITED(ended) && WEXITSTATUS(ended) == 1);
+  scan = fork();
+  if (!scan) {
+    no_memory = 1;
+    struct shared_files none = {0};
+    shared_file_of(&none, 1, 1);
+    _exit(0);
+  }
+  assert(waitpid(scan, &ended, 0) == scan && WIFEXITED(ended) && WEXITSTATUS(ended) == EXIT_UNTOUCHED);
+  for (int32_t left = -3; left <= 3; left++) {
+    scan = fork();
+    if (!scan) {
+      control.word[1] = left;
+      if (process_vm_readv(self, &l, 1, &r, 1, 0) != sizeof(seen)) _exit(left == -1 || left == -2);
+      pid_t me = getpid();
+      end_without_gpu_state(&me, &with, 1);
+      _exit(0);
+    }
+    assert(waitpid(scan, &ended, 0) == scan && WIFEXITED(ended) && WEXITSTATUS(ended) == (left == -1 || left == -2));
+  }
   setrlimit(RLIMIT_NOFILE, &(struct rlimit){40000, 40000});
   int kept_partly = (int)syscall(SYS_memfd_create, "partly", 0);
   assert(kept_partly >= 0 && pwrite(kept_partly, "whole", 5, 0) == 5 && fstat(kept_partly, &of) == 0);
