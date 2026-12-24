@@ -17,6 +17,7 @@ void test_storage_ok(struct vkp_image *img, int yes);
 void present_setup(void);
 void layer_setup(void);
 void ordinary_targets(void);
+int layer_time_asked(void);
 int layer_pool(void);
 void layer_blittable(int yes);
 void layer_storage_ok(int yes);
@@ -109,6 +110,17 @@ void ordinary_targets(void) {
     assert(separate_present_target(t, 2 * p, 3 * p, 1) == t);
     assert(separate_present_target(t, 2 * p, 3 * p, 0) == t);
     assert(separate_present_target(t, 2 * p, 3 * p, 1) == t);
+}
+
+static int g_time_asked;
+static void note_time(ASurfaceTransaction *t, int64_t ns) { g_time_asked = 1; }
+int layer_time_asked(void) {
+    void (*kept)(ASurfaceTransaction *, int64_t) = api.setDesiredPresentTime;
+    api.setDesiredPresentTime = note_time;
+    g_time_asked = 0;
+    apply_present_time(NULL, 1, 0);
+    api.setDesiredPresentTime = kept;
+    return g_time_asked;
 }
 
 ASurfaceTransaction *display_begin(void);
@@ -457,6 +469,23 @@ int test_clock(clockid_t id, struct timespec *t) {
 }
 static struct { void *ctx; void (*fn)(void *, void *); int64_t due; } completions[64];
 static int ncompletions;
+void sc_layer_frame_timeline(int64_t present_ns, int64_t deadline_ns, int64_t period_ns);
+static int time_asked_after(int quarters) {
+    now += (int64_t)PERIOD * quarters / 4;
+    const int64_t next = (now / PERIOD + 1) * PERIOD;
+    sc_layer_frame_timeline(next + PERIOD, next, PERIOD);
+    return layer_time_asked();
+}
+static void close_frames(void) {
+    for (int i = 0; i < 40; i++) time_asked_after(12);
+    for (int i = 0; i < 20; i++) {
+        assert(time_asked_after(12));
+        assert(time_asked_after(20));
+        assert(!time_asked_after(4));
+    }
+    for (int i = 0; i < 80; i++) time_asked_after(4);
+    for (int i = 0; i < 20; i++) assert(time_asked_after(4));
+}
 void display_buffer(uintptr_t img, int t2_fd) { pending_img = img; pending_t2_fd = t2_fd; }
 void display_complete(void *ctx, void (*fn)(void *, void *)) {
     completions[ncompletions].ctx = ctx; completions[ncompletions].due = -1; completions[ncompletions++].fn = fn;
@@ -1459,6 +1488,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "off")) off();
     else if (!strcmp(name, "marks")) marks();
     else if (!strcmp(name, "ordinary-targets")) ordinary_targets();
+    else if (!strcmp(name, "close-frames")) close_frames();
     else if (!strcmp(name, "uneven")) uneven();
     else if (!strcmp(name, "upscale")) upscale();
     else if (!strcmp(name, "direct-tier1")) direct_tier1();

@@ -403,6 +403,9 @@ static void apply_present_time(ASurfaceTransaction *tx, int game, int unfinished
     const int64_t present = g_timeline_present_ns, deadline = g_timeline_deadline_ns, period = g_timeline_period_ns;
     pthread_mutex_unlock(&g_timeline_lock);
     const int64_t now = now_ns();
+    static int64_t previous_ns;
+    const int64_t since_previous = now - previous_ns;
+    if (game) previous_ns = now;
     if (period <= 0 || now - deadline > 4 * period) return;
     int64_t ahead = now > deadline ? (now - deadline + period - 1) / period : -((deadline - now) / period);
     const int64_t slack = deadline + ahead * period - now;
@@ -453,6 +456,12 @@ static void apply_present_time(ASurfaceTransaction *tx, int game, int unfinished
                !(even && g_cadence_gap_ns > period + period / 2)) {
         /* SurfaceFlinger's back pressure, one buffer a refresh and none dropped, ignores a transaction that asks for a
          * time. Two unfinished frames that finish before the same refresh would show as one. */
+        return;
+    }
+    if (game && !planned && !g_showing_queued && g_group_frames == 1 && g_cadence_gap_ns > period + period / 8 &&
+        since_previous < period + period / 2) {
+        /* The same loss for a slow game's frame close behind the one before it, whose time SurfaceFlinger may still be
+         * waiting for: with a time of its own this frame would replace that one. */
         return;
     }
     if (g_timeline_late) g_stat_aimed_later++; else g_stat_aimed_next++;
