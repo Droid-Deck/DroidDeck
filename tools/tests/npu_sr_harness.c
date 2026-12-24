@@ -37,6 +37,8 @@ unsigned lsfg_npu_local_dsp_generation(void) {
     return atomic_load(&dsp_generation);
 }
 
+int lsfg_npu_local_dsp_kill_pending(void) { return 0; }
+
 int lsfg_npu_local_kill_stuck_session(unsigned expected_generation) {
     if (!allow_kill) return -1; /* exercise the safe refusal path before the recovery case */
     if (atomic_load(&dsp_generation) != expected_generation) return 1;
