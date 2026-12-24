@@ -178,6 +178,7 @@ static void sleep_us(long us) { struct timespec t = {us / 1000000, (us % 1000000
 #define LSFG_NPU_LOCAL_WATCH_MS 200
 static pthread_mutex_t kill_mu = PTHREAD_MUTEX_INITIALIZER;
 static _Atomic unsigned kills; // sessions killed in this process; lock-free reads keep the compositor off the RPC lock
+static _Atomic int kill_pending;  // lock-free guard while remote_handle_control can overlap a QNN return
 static int handles;             // compute-DSP handles counted open (from before their open to after their close)
 static int stale;               // of those, the ones open at the last kill and not closed yet
 static long long open_ms;       // when the open under way began (now_ms; 0: none)
@@ -257,6 +258,10 @@ unsigned lsfg_npu_local_dsp_generation(void) {
     return atomic_load_explicit(&kills, memory_order_acquire);
 }
 
+int lsfg_npu_local_dsp_kill_pending(void) {
+    return atomic_load_explicit(&kill_pending, memory_order_acquire);
+}
+
 /* Used by the compositor's QNN worker when graphExecute does not return. This shares the generation, open guard, and
  * stale-handle accounting with the LSFG watchdog; otherwise a second kill could race an open or leave LSFG on dead
  * handles. It never frees any caller-owned graph or memory. */
@@ -286,12 +291,14 @@ int lsfg_npu_local_kill_stuck_session(unsigned expected_generation) {
         return -1;
     }
     const lsfg_npu_rpc_process_kill request = {LSFG_NPU_RPC_CDSP};
+    atomic_store_explicit(&kill_pending, 1, memory_order_release);
     const int rc = g_kill_rpc.session_control(LSFG_NPU_RPC_SESSION_PROCESS_KILL,
                                                (void *)&request, (uint32_t)sizeof request);
     if (!rc) {
-        kills++;
         stale = handles;
+        kills++;
     }
+    atomic_store_explicit(&kill_pending, 0, memory_order_release);
     pthread_mutex_unlock(&kill_mu);
     return rc ? -1 : 1;
 }
@@ -1014,8 +1021,10 @@ static int kill_session(server *s, long long b) {
         s->put_off = 1;
         return 0;
     }
+    atomic_store_explicit(&kill_pending, 1, memory_order_release);
     const int rc = s->rpc->session_control(LSFG_NPU_RPC_SESSION_PROCESS_KILL, &k, (uint32_t)sizeof k);
-    if (!rc) { kills++; stale = handles; }
+    if (!rc) { stale = handles; kills++; }
+    atomic_store_explicit(&kill_pending, 0, memory_order_release);
     const int n = handles;
     pthread_mutex_unlock(&kill_mu);
     if (rc) say(s, "a DSP call has not returned in %lld ms and its client has gone; the DSP session was not killed (0x%x), so the call keeps its thread", ms, (unsigned)rc);
