@@ -506,7 +506,7 @@ int main(int argc, char **argv) {
   double longest = 0, together = 0;
   size_t stops = 0, gone = 0, i = 0;
   uint64_t moved = 0;
-  int bad = 0, waits = 0;
+  int bad = 0, waits = 0, unwritten = 0;
   while (i < nruns && !bad && !asked_to_end()) {
     double t = ms();
     uint64_t from = off;
@@ -551,14 +551,16 @@ int main(int argc, char **argv) {
     if (t > longest) longest = t;
     // Left in the page cache, the copy would push out files that are in use.
     if (off > from) {
-      sync_file_range(out, (off_t)from, (off_t)(off - from), SYNC_FILE_RANGE_WAIT_BEFORE | SYNC_FILE_RANGE_WRITE | SYNC_FILE_RANGE_WAIT_AFTER);
-      posix_fadvise(out, (off_t)from, (off_t)(off - from), POSIX_FADV_DONTNEED);
+      // What did not reach storage is only in the page cache now, so it stays there and nothing more is moved.
+      if (sync_file_range(out, (off_t)from, (off_t)(off - from), SYNC_FILE_RANGE_WAIT_BEFORE | SYNC_FILE_RANGE_WRITE | SYNC_FILE_RANGE_WAIT_AFTER)) bad = unwritten = 1;
+      else posix_fadvise(out, (off_t)from, (off_t)(off - from), POSIX_FADV_DONTNEED);
     }
     usleep(50000);
   }
   if (off < total && ftruncate(out, (off_t)off)) perror("ddspill");
-  fdatasync(out);
-  printf("moved %llu MB in %zu stops, longest %.0f ms, together %.0f ms; %zu runs, %zu used again meanwhile%s\n",
-         (unsigned long long)moved >> 20, stops, longest, together, nruns, gone, i < nruns ? "; stopped early" : "");
+  if (fdatasync(out)) bad = unwritten = 1;
+  printf("moved %llu MB in %zu stops, longest %.0f ms, together %.0f ms; %zu runs, %zu used again meanwhile%s%s\n",
+         (unsigned long long)moved >> 20, stops, longest, together, nruns, gone, i < nruns ? "; stopped early" : "",
+         unwritten ? "; storage did not take all of it" : "");
   return bad;
 }

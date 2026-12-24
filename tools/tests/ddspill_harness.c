@@ -132,6 +132,14 @@ int __wrap_fallocate(int fd, int mode, off_t at, off_t len) {
   return -1;
 }
 
+static int fails_at, syncs;
+int __real_sync_file_range(int fd, off_t at, off_t len, unsigned flags);
+int __wrap_sync_file_range(int fd, off_t at, off_t len, unsigned flags) {
+  if (++syncs != fails_at) return __real_sync_file_range(fd, at, len, flags);
+  errno = EIO;
+  return -1;
+}
+
 // ---- main() on this process ----
 #define PAGES 4096
 static uint8_t *region;
@@ -287,6 +295,13 @@ static int on_itself(const char *mode) {
     for (size_t i = 0; i < sizeof in; i++) kept += in[i] & 1;
     CHECK(kept == 0);
     all_moved();
+  } else if (!strcmp(mode, "unwritten")) {
+    swap(1, 2000, 3000);
+    fails_at = 2;
+    CHECK(run() == 1 && syncs == 2);
+    size_t moved = moved_pages(0, PAGES);
+    CHECK(moved >= 1024 && moved < 2216);
+    for (size_t i = 0; i < PAGES; i++) CHECK(holds(i, value(i)));
   } else if (!strcmp(mode, "end")) {
     swap(1, 2000, 3000);
     end_at_stop = 4;  // the second one that moves memory

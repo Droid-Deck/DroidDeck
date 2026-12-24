@@ -8,7 +8,7 @@ import unittest
 
 TOOLS = Path(__file__).resolve().parents[1]
 PRELOAD = TOOLS / "linuxfs/preload"
-WRAPPED = "ptrace waitpid pread64 statvfs fallocate"
+WRAPPED = "ptrace waitpid pread64 statvfs fallocate sync_file_range"
 
 
 @unittest.skipUnless(platform.system() == "Linux" and platform.machine() in ("x86_64", "aarch64") and shutil.which("gcc"),
@@ -68,6 +68,9 @@ class DdspillTest(unittest.TestCase):
         if code == 77:
             self.skipTest("the temporary directory is in memory")
         self.assertEqual(0, code, text)
+
+    def test_the_move_ends_when_storage_does_not_take_the_copy(self):
+        self.assertIn("storage did not take all of it", self.check("unwritten"))
 
     def test_the_move_ends_when_the_session_asks(self):
         self.assertIn("stopped early", self.check("end"))
