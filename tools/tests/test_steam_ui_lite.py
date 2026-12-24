@@ -298,7 +298,8 @@ class ScriptTest(unittest.TestCase):
         self.assertEqual(r["flag"], "1")
 
     def test_legacy_tick_read_failure_fences_leftover_marker(self):
-        r = self.download("legacy-tick-read-failure", flag="1")
+        r = self.node(DOWNLOAD_HARNESS, LIVE["DOWNLOAD_PAUSE_UNDO_JS"],
+                      "legacy-tick-read-failure", "1")
         self.assertEqual(r["first"], "left to the user")
         self.assertTrue(r["fenced"])
         self.assertTrue(r["detached"])
