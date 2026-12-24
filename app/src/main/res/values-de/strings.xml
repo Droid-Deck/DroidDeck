@@ -1933,7 +1933,7 @@
     <string name="second_key_clear">Leeren</string>
     <string name="game_sync_err_runtime">Installiere zuerst die Laufzeit</string>
     <string name="game_sync_err_steam_library">Steam-Bibliothek ist nicht verfügbar</string>
-    <string name="game_sync_err_previous_sd">Vorherige SD-Bibliothek ist nicht verfügbar</string>
+    <string name="game_sync_skipped">Übersprungen, Speicher nicht gefunden: %1$s. Die Spieldateien bleiben erhalten.</string>
     <string name="game_sync_err_game_storage">Spielspeicher ist nicht verfügbar</string>
     <string name="game_sync_err_manifests">Steam-Manifeste sind nicht verfügbar</string>
     <string name="content_system_many">Viele Systeme</string>

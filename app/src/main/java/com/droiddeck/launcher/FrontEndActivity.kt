@@ -956,15 +956,16 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         pickSave(LauncherJobs.SavePicker.DIRECTORY,
             InAppFilePicker.buildDirIntent(this, getString(R.string.game_file_folder), gameSyncFolder)) { a, folder ->
             a.saveAction(a.getString(R.string.game_frontend_files)) {
+                var skipped: String? = null
                 val saved = if (game != null) GameFiles.export(a, folder, game)
                 else {
-                    GameFileSync.enable(a, folder)
+                    skipped = GameFileSync.skippedMessage(a, GameFileSync.enable(a, folder))
                     folder
                 }
                 a.ui.post {
                     a.gameSyncFolder = GameFileSync.folder(a)
                 }
-                a.getString(R.string.game_file_exported, saved.path)
+                skipped ?: a.getString(R.string.game_file_exported, saved.path)
             }
         }
     }
