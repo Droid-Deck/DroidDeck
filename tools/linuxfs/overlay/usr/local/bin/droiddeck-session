@@ -1435,15 +1435,22 @@ case $mode in
           _dd_session=("${_dd_sorted[@]}")
         }
         dd_largest_first() {
-          local _p _list=()
+          local _p _a _j _n=0
+          local -a _anon=()
           _dd_sorted=()
           for _p in "$@"; do
             dd_zram_usage "$_p" > /dev/null
-            _list+=("$_dd_anon $_p")
+            _a=${_dd_anon:-0}
+            _j=$_n
+            while [ "$_j" -gt 0 ] && [ "${_anon[_j - 1]}" -lt "$_a" ]; do
+              _anon[_j]=${_anon[_j - 1]}
+              _dd_sorted[_j]=${_dd_sorted[_j - 1]}
+              _j=$((_j - 1))
+            done
+            _anon[_j]=$_a
+            _dd_sorted[_j]=$_p
+            _n=$((_n + 1))
           done
-          [ "${#_list[@]}" -gt 0 ] || return 0
-          mapfile -t _dd_sorted < <(printf '%s\n' "${_list[@]}" | sort -s -k1,1rn)
-          _dd_sorted=("${_dd_sorted[@]#* }")
         }
         dd_memory_relieved() {
           local _k _v _u
@@ -1799,17 +1806,27 @@ case $mode in
       # Machlator turns a finger into the mouse itself, and Steam's own mode for those games (5) drops touches. The start
       # time (/proc/<pid>/stat field 22) must match too, so a later process given the same pid does not count.
       machlator_apps() {
-        local list=${DD_MACHLATOR_APPS:-/tmp/droiddeck-machlator-apps} id pid start now
+        local list=${DD_MACHLATOR_APPS:-/tmp/droiddeck-machlator-apps} id pid start stat tail i
         [ -f "$list" ] || return 0
         while read -r id pid start; do
           [ -n "$start" ] || continue
-          now=$(sed 's/.*) //' "/proc/$pid/stat" 2>/dev/null | cut -d' ' -f20)
-          [ "$now" = "$start" ] && printf '%s ' "$id"
+          case $pid in ''|*[!0-9]*) continue ;; esac
+          stat=
+          IFS= read -r -d '' stat < "/proc/$pid/stat" 2>/dev/null || [ -n "$stat" ] || continue
+          stat=${stat%$'\n'}
+          case $stat in *') '*) ;; *) continue ;; esac
+          tail=${stat##*') '}
+          for ((i = 0; i < 19; i++)); do
+            case $tail in *' '*) tail=${tail#*' '} ;; *) tail= ; break ;; esac
+          done
+          [ "${tail%%' '*}" = "$start" ] && printf '%s ' "$id"
         done < "$list"
       }
       android_touch_mode() {
+        local extra=
         [ -n "$app" ] || return 0
-        case " ${DD_ANDROID_APP_IDS:-} $(machlator_apps) " in
+        [ -f "${DD_MACHLATOR_APPS:-/tmp/droiddeck-machlator-apps}" ] && extra=$(machlator_apps)
+        case " ${DD_ANDROID_APP_IDS:-} $extra " in
           *" $app "*) xprop -root -f STEAM_TOUCH_CLICK_MODE 32c -set STEAM_TOUCH_CLICK_MODE 4 ;;
         esac
       }
