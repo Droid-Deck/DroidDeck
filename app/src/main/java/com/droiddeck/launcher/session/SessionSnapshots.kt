@@ -65,6 +65,7 @@ object SessionSnapshots {
     // Set when that move failed and the stage was deleted before the save could take it (under lock).
     private var stageLost = false
     private var stageReplaced = false
+    private var stagedBefore = emptyMap<String, Long>()
     internal var renameStage: (File, File) -> Boolean = { from, to -> from.renameTo(to) }
 
     data class Saved(
@@ -266,7 +267,7 @@ object SessionSnapshots {
             if (isLink(stage)) {
                 runCatching { stage.canonicalFile }.getOrNull()
                     ?.takeIf { it.name == STAGE && it.parentFile?.parentFile == base.canonicalFile }
-                    ?.listFiles()?.forEach { it.delete() }
+                    ?.listFiles()?.filter { stagedBefore[it.name] != it.lastModified() }?.forEach { it.delete() }
             }
             clearStage(context)
         }
@@ -403,7 +404,9 @@ object SessionSnapshots {
         stageLost = false
         stageReplaced = false
         val stage = File(base, STAGE)
-        runCatching { stage.canonicalFile }.getOrDefault(stage)
+        val staged = runCatching { stage.canonicalFile }.getOrDefault(stage)
+        stagedBefore = staged.listFiles().orEmpty().associate { it.name to it.lastModified() }
+        staged
     }
 
     internal fun endSave(base: File, id: String) {

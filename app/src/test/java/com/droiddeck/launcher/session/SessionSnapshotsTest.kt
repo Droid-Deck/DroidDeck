@@ -91,6 +91,21 @@ class SessionSnapshotsTest {
         assertEquals(emptyList<String>(), kept.list()?.toList().orEmpty())
     }
 
+    @Test fun aFailedSaveOfARestoredSessionKeepsWhatItsSlotAlreadyHeld() {
+        val kept = File(base, "gA/vk").apply { mkdirs() }
+        File(kept, "held").apply { writeText("held"); setLastModified(1_000_000L) }
+        File(kept, "rewritten").apply { writeText("held"); setLastModified(1_000_000L) }
+        java.nio.file.Files.createSymbolicLink(File(base, "vk").toPath(), kept.toPath())
+        SessionSnapshots.beginSave(base, "gA")
+        File(base, "vk/rewritten").writeText("gpu")
+        File(base, "vk/buffer").writeText("gpu")
+        SessionSnapshots.endSave(base, "gA")
+        SessionSnapshots.clearFailedStage(app)
+        assertFalse(File(base, "vk").exists())
+        assertEquals(listOf("held"), kept.list()?.toList())
+        assertEquals("held", File(kept, "held").readText())
+    }
+
     @Test fun aFailedSaveLeavesTheStageOfANewerSession() {
         File(base, "vk").apply { mkdirs(); File(this, "buffer").writeText("gpu") }
         SessionSnapshots.beginSave(base, "fA")
