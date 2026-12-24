@@ -126,7 +126,7 @@ index ec74950..31c11f6 100644
  #include "path/binding.h"
  #include "path/temp.h"
  #include "path/path.h"
-@@ -214,3 +217,131 @@ int translate_socketcall_exit(Tracee *tracee, word_t sock_addr, word_t size_addr
+@@ -214,3 +217,135 @@ int translate_socketcall_exit(Tracee *tracee, word_t sock_addr, word_t size_addr
  
  	return 0;
  }
@@ -141,32 +141,40 @@ index ec74950..31c11f6 100644
 +static word_t redirected_address(Tracee *tracee, word_t address, word_t size)
 +{
 +	union guest_dns_address copy;
++	ino_t inode = guest_dns_socket_inode(tracee->pid, (int) peek_reg(tracee, CURRENT, SYSARG_1));
 +	in_port_t *port;
 +	in_port_t target;
 +	word_t moved;
 +
-+	if (address == 0 || size > sizeof(copy))
++	if (address == 0 || size > sizeof(copy)) {
++		guest_dns_forget(&redirected_sockets, inode);
 +		return 0;
++	}
 +
 +	bzero(&copy, sizeof(copy));
-+	if (read_data(tracee, &copy, address, size) < 0)
++	if (read_data(tracee, &copy, address, size) < 0) {
++		guest_dns_forget(&redirected_sockets, inode);
 +		return 0;
++	}
 +
 +	port = guest_dns_loopback_port(&copy, size);
-+	if (port == NULL || *port != htons(GUEST_DNS_PORT))
++	if (port == NULL || *port != htons(GUEST_DNS_PORT)) {
++		guest_dns_forget(&redirected_sockets, inode);
 +		return 0;
++	}
 +
 +	target = guest_dns_read_port(getenv("PROOT_DNS_PORT_FILE"));
-+	if (target == 0)
++	if (target == 0) {
++		guest_dns_forget(&redirected_sockets, inode);
 +		return 0;
++	}
 +	*port = target;
 +
 +	moved = alloc_mem(tracee, sizeof(copy));
 +	if (moved == 0 || write_data(tracee, moved, &copy, size) < 0)
 +		return 0;
 +
-+	guest_dns_remember(redirected_sockets, guest_dns_socket_inode(tracee->pid,
-+				(int) peek_reg(tracee, CURRENT, SYSARG_1)), target);
++	guest_dns_remember(&redirected_sockets, inode, target);
 +	return moved;
 +}
 +
