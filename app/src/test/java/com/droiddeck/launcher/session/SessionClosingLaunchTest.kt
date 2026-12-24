@@ -138,7 +138,11 @@ class SessionClosingLaunchTest {
         stopFile(service)
         SessionState.snapshotsOn = true
         returnAfterGame(service)
+        SessionSnapshots.pendingFrame = byteArrayOf(1)
+        val answered = SessionState.snapshotSaves
         ReflectionHelpers.callInstanceMethod<Void>(service, "saveSnapshot")
+        assertEquals(answered + 1, SessionState.snapshotSaves)
+        assertNull(SessionSnapshots.pendingFrame)
         assertFalse(SessionState.savingSnapshot)
         assertFalse(ReflectionHelpers.getField(service, "snapshotSaving"))
     }

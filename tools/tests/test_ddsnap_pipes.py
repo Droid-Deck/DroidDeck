@@ -84,6 +84,19 @@ int main(int argc, char **argv) {
   close(reader);
   assert(rename("objects.data", "data") == 0);
 
+  struct snap_obj private_pipe = {.kind = OBJ_PIPE, .path = "pipe:[7]", .data_len = 1 << 20};
+  int bytes = open("large", O_RDWR | O_CREAT, 0600), queued = 0;
+  assert(bytes >= 0 && ftruncate(bytes, 1 << 20) == 0 && pipe(ends) == 0);
+  assert(send_pending(ends[1], &private_pipe, bytes) && ioctl(ends[0], FIONREAD, &queued) == 0 && queued == 1 << 20);
+  assert(send_pending(ends[1], &private_pipe, bytes));
+  close(ends[0]);
+  close(ends[1]);
+  private_pipe.data_len = 64 << 20;
+  assert(ftruncate(bytes, 64 << 20) == 0 && pipe(ends) == 0 && !send_pending(ends[1], &private_pipe, bytes));
+  close(ends[0]);
+  close(ends[1]);
+  close(bytes);
+
   assert(open_named_pipe("pipe:[1234]", ends, &outside) != 0);
   snprintf(path, sizeof(path), "%s/command (deleted)", argv[1]);
   assert(open_named_pipe(path, ends, &outside) != 0);

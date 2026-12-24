@@ -2941,6 +2941,8 @@ static void load_set(void) {
   read_all(in, &set, sizeof(set), 0);
   if (set.magic != SNAP_MAGIC) die("%s is not a snapshot", snapdir);
   if (set.nprocs < 1 || set.nprocs > MAX_PROCS) die("invalid snapshot process count %d", set.nprocs);
+  if (set.nobjs < 0 || set.nobjs > MAX_OBJS) die("invalid snapshot object count %d", set.nobjs);
+  if (set.nepoll < 0 || set.nepoll > MAX_EPOLL) die("invalid snapshot epoll registration count %d", set.nepoll);
   procs = xcalloc((size_t)set.nprocs, sizeof(*procs));
   objs = xcalloc((size_t)set.nobjs + 1, sizeof(*objs));
   epolls = xcalloc((size_t)set.nepoll + 1, sizeof(*epolls));
@@ -3109,19 +3111,22 @@ static int open_named_pipe(const char *path, int ends[2], int32_t *read_outside)
   return -1;
 }
 
-static void send_pending(int fd, struct snap_obj *o, int data) {
+static int send_pending(int fd, struct snap_obj *o, int data) {
   int unread = 0;
-  if (!o->data_len || (o->kind == OBJ_PIPE && ioctl(fd, FIONREAD, &unread) == 0 && unread)) return;
+  if (!o->data_len || (o->kind == OBJ_PIPE && ioctl(fd, FIONREAD, &unread) == 0 && unread)) return 1;
+  int whole = 1;
   char *buf = malloc(o->data_len);
   read_all(data, buf, o->data_len, (off_t)o->data_off);
   if (o->kind == OBJ_PIPE) {
-    syscall(SYS_fcntl, fd, F_SETPIPE_SZ, (long)(o->data_len + 65536));
+    if (syscall(SYS_fcntl, fd, F_SETPIPE_SZ, (long)(o->data_len + 65536)) < 0)
+      syscall(SYS_fcntl, fd, F_SETPIPE_SZ, (long)o->data_len);
     long flags = syscall(SYS_fcntl, fd, F_GETFL), n = 1;
     syscall(SYS_fcntl, fd, F_SETFL, flags | O_NONBLOCK);
     uint64_t at = 0;
     while (at < o->data_len && ((n = syscall(SYS_write, fd, buf + at, o->data_len - at)) > 0 || n == -EINTR)) at += n > 0 ? (uint64_t)n : 0;
     syscall(SYS_fcntl, fd, F_SETFL, flags);
-    if (at < o->data_len) say("pipe %s took %llu of %llu saved bytes: %ld", o->path, (unsigned long long)at, (unsigned long long)o->data_len, n);
+    whole = at == o->data_len;
+    if (!whole) say("pipe %s took %llu of %llu saved bytes: %ld", o->path, (unsigned long long)at, (unsigned long long)o->data_len, n);
   } else if (o->sotype == SOCK_STREAM) {
     write_all(fd, buf, o->data_len);
   } else {
@@ -3134,6 +3139,7 @@ static void send_pending(int fd, struct snap_obj *o, int data) {
     }
   }
   free(buf);
+  return whole;
 }
 
 // Creates every object once, at OBJ_FD_BASE + id, before any process is started.
@@ -3244,8 +3250,9 @@ static void create_objects(void) {
       case OBJ_PIPE: {
         int p[2];
         o->external = 0;
-        if (open_named_pipe(o->path, p, &o->external) == 0 || syscall(SYS_pipe2, p, 0) == 0) {
-          if (!o->external) send_pending(p[1], o, data);
+        int named = open_named_pipe(o->path, p, &o->external) == 0;
+        if (named || syscall(SYS_pipe2, p, 0) == 0) {
+          if (!o->external && !send_pending(p[1], o, data) && !named) die("pipe %s does not hold its saved bytes", o->path);
           // The read end and the write end share the object id; descriptors pick their end by access mode.
           syscall(SYS_dup3, p[1], OBJ_FD_BASE + MAX_OBJS + i, 0);
           syscall(SYS_close, p[1]);
@@ -3720,9 +3727,10 @@ static int32_t restored_pid(int32_t vpid) {
 
 // A pidfd watches the restored process that stands for the one it watched (wine's processes watch the one
 // that started them, and end when it does). That process registers its pid early in its own restore.
+static int saved_id(int32_t vpid);
+
 static long reopen_pidfd(int32_t vpid) {
-  int in_set = 0;
-  for (int i = 0; i < set.nprocs && !in_set; i++) in_set = procs[i].vpid == vpid;
+  int in_set = saved_id(vpid);
   if (vpid > 0 && !in_set && set.root >= 0 && set.root < set.nprocs) {
     // Left out of the snapshot while it ran (a program that exited but lingers to keep its worker's cgroup):
     // it would have lasted as long as the session. Its number now belongs to whatever process got it, whose
@@ -4015,8 +4023,19 @@ static void join_saved_group(int32_t vpid, int32_t vpgid, const char *comm) {
   if (moved < 0) say("process %d (%s) is not in group %d: %ld", vpid, comm, vpgid, moved);
 }
 
+static int started_below(int32_t vpid, int index) {
+  int at = -1;
+  for (int i = 0; i < set.nprocs && at < 0; i++)
+    if (procs[i].vpid == vpid) at = procs[i].parent;
+  for (int i = 0; i < nzombies && at < 0; i++)
+    if (zombies[i].vpid == vpid) at = zombies[i].parent;
+  for (int up = 0; at >= 0 && at < set.nprocs && up < set.nprocs; up++, at = procs[at].parent)
+    if (at == index) return 1;
+  return 0;
+}
+
 static int ended_in_earlier_session(const struct snap_zombie *z, const struct snap_proc *parent) {
-  return parent->vsid == parent->vpid && z->vsid != z->vpid && z->vsid != parent->vpid;
+  return parent->vsid == parent->vpid && z->vsid != z->vpid && z->vsid != parent->vpid && !started_below(z->vsid, (int)(parent - procs));
 }
 
 static void restore_zombies(int index, int earlier_session) {

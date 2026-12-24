@@ -70,6 +70,18 @@ int main(int argc, char **argv) {
   memset(zombies, 0, sizeof(zombies));
   load_set();
   assert(nzombies == 2 && saved(left) && saved(killed));
+  for (int bad = 0; bad < 4; bad++) {
+    int32_t *count = bad & 1 ? &set.nepoll : &set.nobjs;
+    *count = bad & 2 ? -1 : (bad & 1 ? MAX_EPOLL : MAX_OBJS) + 1;
+    store(argv[1], 0);
+    pid_t loader = fork();
+    if (!loader) {
+      load_set();
+      _exit(0);
+    }
+    assert(waitpid(loader, &status, 0) == loader && !(WIFEXITED(status) && WEXITSTATUS(status) == 0));
+    *count = 0;
+  }
 
   struct rlimit files = {40000, 40000};
   setrlimit(RLIMIT_NOFILE, &files);
@@ -150,6 +162,10 @@ int main(int argc, char **argv) {
   assert(session_at_fork(3) == 0);
   nzombies = 3;
   assert(session_at_fork(3) == 50);
+  zombies[2] = (struct snap_zombie){.vpid = 204, .vpgid = 106, .vsid = 106, .parent = 5, .status = 6 << 8};
+  assert(!ended_in_earlier_session(&zombies[2], &procs[5]));
+  zombies[2].vsid = 103;
+  assert(ended_in_earlier_session(&zombies[2], &procs[5]));
   nzombies = 2;
   pid_t peer = fork();
   if (!peer) {
@@ -162,6 +178,9 @@ int main(int argc, char **argv) {
     restore_session_and_children(0);
     restore_zombies(0, 0);
     pid_t earlier = restored_pid(201), own = restored_pid(202);
+    set.root = 0;
+    struct pollfd watched = {.fd = (int)reopen_pidfd(201), .events = POLLIN};
+    assert(watched.fd >= 0 && poll(&watched, 1, 0) == 1 && close(watched.fd) == 0);
     assert(getsid(earlier) == before && getpgid(earlier) == peer);
     assert(getsid(own) == getpid() && getpgid(own) == own);
     assert(waitpid(-peer, &status, WNOHANG) == earlier && WEXITSTATUS(status) == 3);
