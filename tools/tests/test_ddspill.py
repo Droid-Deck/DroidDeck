@@ -8,7 +8,7 @@ import unittest
 
 TOOLS = Path(__file__).resolve().parents[1]
 PRELOAD = TOOLS / "linuxfs/preload"
-WRAPPED = "pread64 statvfs fallocate sync_file_range fopen"
+WRAPPED = "pread64 statvfs fallocate sync_file_range fopen write pwrite64"
 
 
 @unittest.skipUnless(platform.system() == "Linux" and platform.machine() in ("x86_64", "aarch64") and shutil.which("gcc"),
@@ -23,7 +23,7 @@ class DdspillTest(unittest.TestCase):
         # On a busy machine the time limits would end a move that is fine.
         limits = ["-DDD_MOVE_HOLD_MS=3000", "-DLONGEST_WAIT=3000"]
         subprocess.run(["gcc", "-shared", "-fPIC", "-O2", "-Wall", *limits, "-o", str(cls.dir / "libddsession.so"),
-                        "-pthread", str(PRELOAD / "memspill.c"), str(PRELOAD / "zram.c"), "-ldl"], check=True)
+                        "-pthread", str(PRELOAD / "memspill.c"), str(PRELOAD / "zram.c"), str(PRELOAD / "vmwrite.c"), "-ldl"], check=True)
         # The program also runs its own copy of the tool, whose calls below it changes.
         subprocess.run(["gcc", "-O1", "-w", "-U_FORTIFY_SOURCE", "-pthread", *limits, *include,
                         *(f"-Wl,--wrap={name}" for name in WRAPPED.split()),
@@ -37,6 +37,7 @@ class DdspillTest(unittest.TestCase):
         root = Path(tempfile.mkdtemp(dir=self.dir))
         (root / "tmp").mkdir()
         (root / "tmp/.dd-zram").write_text("2 0\n")
+        (root / "tmp/.dd-zram.move").touch()
         env = {**os.environ, "LD_PRELOAD": str(self.dir / "libddsession.so"), "DDNATV_ROOT": str(root), **more}
         program = self.dir / name
         if not program.exists():
@@ -72,12 +73,21 @@ class DdspillTest(unittest.TestCase):
     def test_a_program_with_one_thread(self):
         for mode in ("move", "again", "sleep", "signals", "silent", "tool-killed", "mover-killed"):
             with self.subTest(mode):
-                self.check(mode, name="wineserver", LONE="1")
+                self.check(mode, name="python3", LONE="1")
 
     def test_the_other_programs_of_the_session(self):
-        for name in ("steam", "Xwayland", "wine", "wine-preloader", "python3", "crashpad_handler"):
+        for name in ("steam", "wine", "wine-preloader", "crashpad_handler"):
             with self.subTest(name):
                 self.check("move", name=name)
+    def test_a_program_others_wait_for_is_left_alone_when_its_stops_take_long(self):
+        self.assertIn(" over 1e+03 ms", self.check("limit", LIMIT="1000"))
+        self.assertIn("its stops take too long", self.check("limit", LIMIT="0.001"))
+
+    def test_what_another_process_writes_during_a_move_is_not_lost(self):
+        self.assertIn(" 0 of them lost", self.check("foreign"))
+
+    def test_a_tool_that_falls_behind_writes_over_nothing(self):
+        self.check("late")
 
     def test_a_new_table_is_in_use_before_the_old_one_and_its_list_go(self):
         self.check("publish")

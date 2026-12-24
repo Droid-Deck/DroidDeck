@@ -21,6 +21,8 @@
 //     unmaps the old one. The tool does not write there itself: when it is late, the program may have that memory.
 //  4. Held: DD_MOVE_MAP sets the bits of count runs, which follow the order, and maps the file there. DD_MOVE_GO lets the
 //     threads go on.
+// A mover that holds the threads also holds <control file>.move alone, which a write into another process takes part in
+// (vmwrite.c), so no such write falls between the comparison and the mapping. Without that file nothing is moved.
 // The tool never moves the table, nor what is in own[]: the mover writes there while the threads are held.
 #define DD_SPILL_MAGIC 0x324c4c4950534444ULL  // "DDSPILL2"
 #define DD_SPILL_NAME ".dd-spill-"

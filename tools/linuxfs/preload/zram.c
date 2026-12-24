@@ -9,6 +9,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
 #include <sys/syscall.h>
@@ -267,9 +268,19 @@ static char *zr_find(char *text, char c, size_t n) {
 static char zr_ctl[ZR_PATH] = ZR_CTL;
 static char zr_hold[ZR_PATH + sizeof(".hold")];
 static char zr_resume[ZR_PATH + sizeof(".resume")];
+static char zr_moving[ZR_PATH + sizeof(".move")];
 
 static int zr_open(const char *path) {
   return (int)zr_sys(SYS_openat, AT_FDCWD, path, O_RDONLY | O_CLOEXEC, 0);
+}
+
+// Taken by whoever writes into another process, until the write is done. A mover holds it alone while it compares memory
+// and maps a file there, so such a write is over before the comparison or comes after the mapping.
+__attribute__((visibility("hidden"))) int dd_write_lock(void) {
+  int fd = zr_open(zr_moving);
+  while (fd >= 0 && zr_sys(SYS_flock, fd, LOCK_SH) == -EINTR) {
+  }
+  return fd;
 }
 
 // The number after a request's mode: kB to trim, or for a spill the resume count it was asked under.
@@ -810,7 +821,8 @@ static void zr_mover(void) {
   int orders = zr_open_of(zr_tool, dd_spill.orders, O_RDONLY);
   int answers = zr_open_of(zr_tool, dd_spill.answers, O_WRONLY);
   int file = zr_open_of(zr_tool, dd_spill.file, O_RDONLY);
-  if (orders < 0 || answers < 0 || file < 0 || !zr_answer(answers, DD_MOVE_DONE, zr_sys(SYS_getpid))) return;
+  int lock = zr_open(zr_moving);
+  if (orders < 0 || answers < 0 || file < 0 || lock < 0 || !zr_answer(answers, DD_MOVE_DONE, zr_sys(SYS_getpid))) return;
   for (int held = 0;;) {
     struct dd_move_order order;
     int got = zr_receive(orders, &order, sizeof(order), held ? DD_MOVE_HOLD_MS : 1000);
@@ -818,9 +830,10 @@ static void zr_mover(void) {
     if (got <= 0) break;
     long result = -EINVAL, value = 0;
     if (order.what == DD_MOVE_HOLD && !held) {
-      result = zr_hold_all((long)order.value);
+      result = zr_sys(SYS_flock, lock, LOCK_EX | LOCK_NB) == 0 ? zr_hold_all((long)order.value) : DD_MOVE_LATER;
       held = result == DD_MOVE_DONE;
       value = zr_held_at;
+      if (!held && result != DD_MOVE_STUCK) zr_sys(SYS_flock, lock, LOCK_UN);
     } else if (order.what == DD_MOVE_TABLE && held) {
       long room = zr_sys(SYS_mmap, 0, order.value, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
       if (room <= 0) break;
@@ -840,6 +853,7 @@ static void zr_mover(void) {
       for (result = 0; value < order.count && (result = zr_put(file, &runs[value])) == 0;) value++;
     } else if (order.what == DD_MOVE_GO && held) {
       zr_detach_all();
+      zr_sys(SYS_flock, lock, LOCK_UN);
       held = 0;
       result = 0;
       value = zr_now_us() - zr_held_at;
@@ -1401,6 +1415,8 @@ static void zr_paths(void) {
   size_t n = strlen(zr_ctl);
   memcpy(zr_hold, zr_ctl, n);
   memcpy(zr_hold + n, ".hold", sizeof(".hold"));
+  memcpy(zr_moving, zr_ctl, n);
+  memcpy(zr_moving + n, ".move", sizeof(".move"));
   memcpy(zr_resume, zr_ctl, n);
   memcpy(zr_resume + n, ".resume", sizeof(".resume"));
 }

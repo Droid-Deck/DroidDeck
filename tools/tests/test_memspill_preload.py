@@ -80,12 +80,12 @@ class MemspillTest(Harness, unittest.TestCase):
         self.assertNotEqual(0, code, text)
 
     def test_other_programs_are_left_alone(self):
-        for name in ("gamescope-wl", "pipewire", "steamwebhelpe"):
+        for name in ("gamescope-wl", "pipewire", "Xwayland", "wineserver", "steamwebhelpe"):
             with self.subTest(name):
                 self.assertEqual((2, "not ready: 0\n"), self.run_mode("basic", name=name))
 
     def test_programs_that_stay_for_the_session_are_ready(self):
-        for name in ("steam", "Xwayland", "wine", "wine-preloader", "wineserver", "python3", "crashpad_handler"):
+        for name in ("steam", "wine", "wine-preloader", "python3", "crashpad_handler"):
             with self.subTest(name):
                 self.assertNotIn("not ready", self.run_mode("basic", name=name)[1])
 

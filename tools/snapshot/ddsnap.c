@@ -372,13 +372,26 @@ static void release_seized(void) {
   nseized = 0;
 }
 
+// As vmwrite.c does: no write falls into a moment in which ddspill replaces memory of the process.
+static long vk_ask(pid_t pid, uint64_t control, const int32_t req[2]) {
+  char path[PATH_LEN];
+  const char *root = getenv("DDNATV_ROOT");
+  snprintf(path, sizeof(path), "%s/tmp/.dd-zram.move", root ? root : "");
+  int lock = open(path, O_RDONLY | O_CLOEXEC);
+  while (lock >= 0 && flock(lock, LOCK_SH) != 0 && errno == EINTR) {
+  }
+  struct iovec local = {(void *)req, 2 * sizeof(*req)}, remote = {(void *)(uintptr_t)control, 2 * sizeof(*req)};
+  long wrote = rsys(SYS_process_vm_writev, pid, (long)&local, 1, (long)&remote, 1, 0);
+  if (lock >= 0) close(lock);
+  return wrote;
+}
+
 static void vk_rebuild_asked(void) {
   for (int i = 0; i < vk_nasked; i++) {
     // request 3: a rebuild in a process that was never stopped, with no broker; state 5: rebuilding, until
     // the shim reports 3 (or a failure)
     int32_t req[2] = {3, 5};
-    struct iovec local = {req, sizeof(req)}, remote = {(void *)(uintptr_t)vk_asked_ctl[i], sizeof(req)};
-    rsys(SYS_process_vm_writev, vk_asked_pid[i], (long)&local, 1, (long)&remote, 1, 0);
+    vk_ask(vk_asked_pid[i], vk_asked_ctl[i], req);
   }
 }
 
@@ -2449,8 +2462,7 @@ static void end_without_gpu_state(const pid_t *list, const uint64_t *vk, int cou
 static int vk_request(pid_t pid, uint64_t control) {
   vk_settled(pid, control);
   int32_t req[2] = {1, 0};
-  struct iovec local = {req, sizeof(req)}, remote = {(void *)(uintptr_t)control, sizeof(req)};
-  return rsys(SYS_process_vm_writev, pid, (long)&local, 1, (long)&remote, 1, 0) == sizeof(req) ? 0 : -1;
+  return vk_ask(pid, control, req) == sizeof(req) ? 0 : -1;
 }
 
 static int32_t vk_state(pid_t pid, uint64_t control) {
@@ -5576,8 +5588,7 @@ int main(int argc, char **argv) {
     if (!control) die("process %d has no Vulkan shim running", pid);
     int rebuild = !strcmp(argv[3], "rebuild");
     int32_t req[2] = {rebuild ? 3 : 1, 0};  // 3: the process was never stopped, and no broker runs
-    struct iovec local = {req, sizeof(req)}, remote = {(void *)(uintptr_t)control, sizeof(req)};
-    if (rsys(SYS_process_vm_writev, pid, (long)&local, 1, (long)&remote, 1, 0) != sizeof(req)) die("ask %d", pid);
+    if (vk_ask(pid, control, req) != sizeof(req)) die("ask %d", pid);
     for (int waited = 0; waited < 60000; waited += 20) {
       int32_t s = vk_state(pid, control);
       if (s != 0) {

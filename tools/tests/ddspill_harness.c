@@ -15,6 +15,7 @@ static int between_stops = 1000;
 #include <sched.h>
 #include <sys/prctl.h>
 #include <sys/ptrace.h>
+#include <sys/uio.h>
 #include <sys/vfs.h>
 #include <sys/wait.h>
 
@@ -57,6 +58,26 @@ int __wrap_fallocate(int fd, int mode, off_t at, off_t len) {
   if (!no_room) return __real_fallocate(fd, mode, at, len);
   errno = ENOSPC;
   return -1;
+}
+
+// Where the tool passes its table on it falls behind for longer than the threads are held.
+static int late;
+static void fall_behind(const void *from) {
+  if (!late || !table || from != table) return;
+  late = 0;
+  usleep(DD_MOVE_HOLD_MS * 1000 + 1500000);
+}
+
+ssize_t __real_write(int fd, const void *from, size_t n);
+ssize_t __wrap_write(int fd, const void *from, size_t n) {
+  fall_behind(from);
+  return __real_write(fd, from, n);
+}
+
+ssize_t __real_pwrite64(int fd, const void *from, size_t n, off64_t at);
+ssize_t __wrap_pwrite64(int fd, const void *from, size_t n, off64_t at) {
+  fall_behind(from);
+  return __real_pwrite64(fd, from, n, at);
 }
 
 int __real_sync_file_range(int fd, off_t at, off_t len, unsigned flags);
@@ -169,12 +190,12 @@ static void prepare(void) {
 
 static pid_t begin(void) {
   static char pid[16];
-  char *argv[] = {"ddspill", pid, directory, NULL};
+  char *argv[] = {"ddspill", pid, directory, "1024", getenv("LIMIT"), NULL};
   snprintf(pid, sizeof pid, "%d", getpid());
   pid_t child = fork();
   if (child) return child;
   prctl(PR_SET_NAME, "ddspill");
-  exit(ddspill_main(3, argv));
+  exit(ddspill_main(argv[4] ? 5 : 4, argv));
 }
 
 static int end(pid_t child) {
@@ -486,6 +507,61 @@ static int on_itself(const char *mode) {
     CHECK(moved_pages(2000, 2100) == 100 && moved_pages(2200, 2300) == 100);
     CHECK(moved_pages(2400, 2500) == 0 && moved_pages(2600, 2700) == 0);
     for (size_t i = 0; i < PAGES; i++) CHECK(holds(i, value(i)));
+  } else if (!strcmp(mode, "limit")) {
+    swap(0, 0, PAGES);
+    CHECK(run() == 0);
+    CHECK(atof(getenv("LIMIT")) < 1 ? moved_pages(0, PAGES) < PAGES : moved_pages(0, PAGES) == PAGES);
+    same_as_before();
+  } else if (!strcmp(mode, "foreign")) {
+    // Wine's server writes like this into the memory of a program. Nothing else writes there, so each write can be read back.
+    int *stop = mmap(NULL, PAGE, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    pid_t owner = getpid(), writer = fork();
+    if (!writer) {
+      uint64_t last[PAGES] = {0}, wrote = 0, lost = 0, state = 1;
+      const int raw = getenv("UNLOCKED") != NULL;
+      while (!*stop) {
+        state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+        size_t page = (state >> 40) % PAGES;
+        uint64_t value = state, there;
+        struct iovec from = {&value, 8}, into = {region + page * PAGE + 64, 8}, back = {&there, 8};
+        if (last[page] && (process_vm_readv(owner, &back, 1, &into, 1, 0) != 8 || there != last[page])) lost++;
+        ssize_t n = raw ? syscall(SYS_process_vm_writev, owner, &from, 1, &into, 1, 0) : process_vm_writev(owner, &from, 1, &into, 1, 0);
+        if (n == 8) last[page] = value, wrote++;
+      }
+      for (size_t page = 0; page < PAGES; page++) {
+        uint64_t there = 0;
+        struct iovec into = {region + page * PAGE + 64, 8}, back = {&there, 8};
+        if (last[page] && (process_vm_readv(owner, &back, 1, &into, 1, 0) != 8 || there != last[page])) lost++;
+      }
+      printf("%llu writes, %llu of them lost\n", (unsigned long long)wrote, (unsigned long long)lost);
+      exit(wrote > 1000 ? 0 : 1);
+    }
+    swap(0, 0, PAGES);
+    for (int i = 0; i < 8; i++) {
+      CHECK(run() == 0);
+      CHECK(!mprotect(region, PAGES * PAGE, PROT_READ | PROT_WRITE));
+    }
+    *stop = 1;
+    CHECK(end(writer) == 0);
+  } else if (!strcmp(mode, "late")) {
+    // The program takes new memory all the time, so what the mover gave back is in use again when the tool goes on.
+    enum { BLOCKS = 20000 };
+    static uint8_t *block[BLOCKS];
+    late = 1;
+    pid_t child = begin();
+    int st, wrong = 0, blocks = 0;
+    while (!waitpid(child, &st, WNOHANG)) {
+      if (blocks < BLOCKS) {
+        block[blocks] = mmap(NULL, PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        memset(block[blocks++], 0xaa, PAGE);
+      }
+      usleep(100);
+    }
+    for (int i = 0; i < blocks; i++)
+      for (size_t k = 0; k < PAGE; k++) wrong += block[i][k] != 0xaa;
+    printf("%d bytes of the program were written over\n", wrong);
+    CHECK(!wrong && WIFEXITED(st) && WEXITSTATUS(st) == 1 && all_quiet());
+    untouched();
   } else if (!strcmp(mode, "publish")) {
     static char pid[16], stack[65536] __attribute__((aligned(16)));
     snprintf(pid, sizeof pid, "%d", getpid());

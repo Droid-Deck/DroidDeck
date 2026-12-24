@@ -1,5 +1,6 @@
-// ddspill <pid> <directory> [max MB]: moves memory of a program that sits in swap to a file without a name, and
+// ddspill <pid> <directory> [max MB [ms]]: moves memory of a program that sits in swap to a file without a name, and
 //   maps the file in its place. The process stops only while the copy is compared and mapped: memspill.h.
+//   ms: how long a stop may take in a program others wait for. It is left alone when its stops take longer.
 // ddspill state <pid>: how much of the moved memory the process has given back.
 // Exit status: 0 done, 1 failed, 2 usage, 3 not enough storage, 4 not a process this works on, 5 try again later.
 #define _GNU_SOURCE
@@ -62,6 +63,8 @@ static struct run *runs;
 static size_t nruns, room;
 static struct vma *vmas;
 static size_t nvmas, vroom, mappings;
+static double limit;
+static uint64_t longest_run = LONGEST_RUN;
 static char copy[PIECE], buf[1 << 18];
 static uint64_t state_at, table_len, old_table;
 static struct dd_spill_table *table;
@@ -223,28 +226,38 @@ static int library(const char *name) {
   return name[0] == '/' && so && (!so[3] || so[3] == '.' || so[3] == ' ') && !strstr(name, "/libddsession.so");
 }
 
-// Private memory without a file behind it or of a library, as mapped now, and all that is mapped to a file of this tool: a discard has to
-// find that also when it could not be read at this moment.
-static int read_maps(int flags) {
-  char p[64], line[8192];
+// Private memory without a file behind it or of a library, as mapped now, and all that is mapped to a file of this tool:
+// a discard has to find that also when it could not be read at this moment.
+// Only up to last, when it is given: the kernel takes a while for each mapping.
+static int read_maps_to(int flags, uint64_t last) {
+  static char line[8192], all[1 << 16];
+  char p[64];
   snprintf(p, sizeof p, "/proc/%d/%s", target, flags ? "smaps" : "maps");
   FILE *f = fopen(p, "r");
   if (!f) return -1;
-  nvmas = mappings = 0;
-  int ours = 0;
+  setvbuf(f, all, _IOFBF, sizeof all);
+  size_t seen = 0;
+  int ours = 0, whole = 1;
+  nvmas = 0;
   while (fgets(line, sizeof line, f)) {
-    unsigned long a, b;
-    char perm[8], name[512] = "";
     if (!strncmp(line, "VmFlags:", 8)) {
       // Memory with rules of its own: locked, left out of or wiped in a fork, watched by userfaultfd.
       if (ours && (strstr(line, " lo") || strstr(line, " dc") || strstr(line, " wf") || strstr(line, " um") || strstr(line, " uw")))
         vmas[nvmas - 1].keep = 1;
       continue;
     }
-    if (sscanf(line, "%lx-%lx %7s %*s %*s %*s %511[^\n]", &a, &b, perm, name) < 3) continue;
+    char *at, *name;
+    uint64_t a = strtoull(line, &at, 16);
+    if (at == line || *at != '-') continue;
+    uint64_t b = strtoull(at + 1, &at, 16);
+    if (*at != ' ' || strlen(at) < 6) continue;
+    if (a >= last) { whole = 0; break; }
+    const char *perm = name = at + 1;
+    for (int field = 0; field < 4; field++) name += strcspn(name, " "), name += strspn(name, " ");
+    name[strcspn(name, "\n")] = 0;
     ours = 0;
-    mappings++;
-    int moved = strstr(line, "/" DD_SPILL_NAME) != NULL, usable = perm[0] == 'r' && perm[2] != 'x' && perm[3] == 'p';
+    seen++;
+    int moved = name[0] == '/' && strstr(name, "/" DD_SPILL_NAME) != NULL, usable = perm[0] == 'r' && perm[2] != 'x' && perm[3] == 'p';
     if (!moved && (!usable || (name[0] && strcmp(name, "[heap]") && strncmp(name, "[anon:", 6) && !library(name)))) continue;
     ours = 1;
     if (nvmas == vroom) vmas = realloc(vmas, (vroom = vroom ? vroom * 2 : 4096) * sizeof *vmas);
@@ -252,7 +265,24 @@ static int read_maps(int flags) {
                                  !usable || (a <= old_table && old_table < b), moved};
   }
   fclose(f);
+  if (whole) mappings = seen;
   return 0;
+}
+
+static int read_maps(int flags) { return read_maps_to(flags, UINT64_MAX); }
+
+// Whether the table has every page such a file is mapped at now. It was made while the program ran.
+static int table_covers(void) {
+  const uint64_t *bits = (const uint64_t *)&table->runs[table->count];
+  for (size_t i = 0, k = 0; i < nvmas; i++) {
+    if (!vmas[i].ours) continue;
+    while (k < table->count && table->runs[k].end < vmas[i].end) k++;
+    if (k == table->count || table->runs[k].start > vmas[i].start) return 0;
+    uint64_t bit = table->runs[k].first + (vmas[i].start - table->runs[k].start) / PAGE, end = bit + (vmas[i].end - vmas[i].start) / PAGE;
+    for (; bit < end; bit++)
+      if (!(bits[bit / 64] >> bit % 64 & 1)) return 0;
+  }
+  return 1;
 }
 
 static int of_mover(uint64_t start, uint64_t end) {
@@ -271,7 +301,7 @@ static void find_runs(void) {
       ssize_t got = pread64(pagemap, e, n * 8, (off64_t)(pg * 8)) / 8;
       if (got <= 0) break;
       for (ssize_t i = 0; i <= got; i++) {
-        int in = i < got && SWAPPED(e[i]) && (!start || (pg + (uint64_t)i) * PAGE - start < LONGEST_RUN);
+        int in = i < got && SWAPPED(e[i]) && (!start || (pg + (uint64_t)i) * PAGE - start < longest_run);
         uint64_t at = (pg + (uint64_t)i) * PAGE;
         if (in && !start) start = at;
         if (!in && start) {
@@ -397,10 +427,11 @@ static int move_memory(const char *directory, uint64_t max) {
   unlink(p);
   int why = connect_mover(out);
   if (why) { puts(why == 4 ? "not a process this works on" : "no answer from the process"); return why; }
+  const int wait = limit ? LONGEST_WAIT / 8 : LONGEST_WAIT;
   why = DD_MOVE_LATER;
   for (int tries = 0; tries < 20 && why == DD_MOVE_LATER; tries++) {
     if (tries) usleep(100000);
-    why = (int)order(DD_MOVE_HOLD, LONGEST_WAIT, NULL, 0).result;
+    why = (int)order(DD_MOVE_HOLD, (uint64_t)wait, NULL, 0).result;
     if (!why) order(DD_MOVE_GO, 0, NULL, 0);
   }
   if (why == DD_MOVE_NEVER) { puts("cannot change how it gives memory back"); return 4; }
@@ -426,10 +457,10 @@ static int move_memory(const char *directory, uint64_t max) {
   struct dd_move_run list[DD_MOVE_RUNS];
   struct dd_move_answer a;
   const size_t most = most_mappings();
-  double longest = 0, together = 0;
-  size_t stops = 0, gone = 0, i = 0, n = 0, k = 0;
+  double longest = 0, together = 0, budget = limit ? limit / 2 : LONGEST_STOP;
+  size_t stops = 0, over = 0, gone = 0, i = 0, n = 0, k = 0;
   uint64_t moved = 0, base = 0;
-  int bad = 0, waits = 0, unwritten = 0, crowded = 0;
+  int bad = 0, installed = 0, waits = 0, unwritten = 0, crowded = 0;
   const char *ended = "";
   while (!bad && !crowded && !asked_to_end()) {
     if (k == n) {
@@ -437,9 +468,11 @@ static int move_memory(const char *directory, uint64_t max) {
       n = take(parts, &i, &gone, out, base);
       if (n == SIZE_MAX) { n = k, bad = unwritten = 1; break; }
       if (!n) break;
+      if (read_maps(0)) { bad = 1; break; }
       off = base + parts[n - 1].at + parts[n - 1].r.len;
     }
-    a = order(DD_MOVE_HOLD, LONGEST_WAIT, NULL, 0);
+    if (!table) build_table();
+    a = order(DD_MOVE_HOLD, (uint64_t)wait, NULL, 0);
     if (a.result == DD_MOVE_LATER && ++waits < 100) { usleep(20000); continue; }
     if (a.result) {
       ended = a.result == DD_MOVE_LATER ? "; busy" : a.result == DD_MOVE_STUCK ? "; it did not stop in time" : "; the mover is gone";
@@ -448,12 +481,20 @@ static int move_memory(const char *directory, uint64_t max) {
     }
     double since = (double)a.value / 1e3;
     uint32_t count = 0;
-    bad = read_maps(0);
-    if (!bad && !table) {
-      build_table();
-      bad = use_table(table, table_len) != 0;
+    const int first = !installed;
+    if (first) {
+      bad = read_maps(0);
+      if (!bad && !table_covers()) {
+        order(DD_MOVE_GO, 0, NULL, 0);
+        free(table), table = NULL;
+        if (++waits == 100 || read_maps(0)) { ended = "; busy", bad = 1; break; }
+        continue;
+      }
+      if (!bad) bad = use_table(table, table_len) != 0, installed = 1;
+    } else {
+      bad = read_maps_to(0, parts[n - 1].r.addr + parts[n - 1].r.len);
     }
-    for (; k < n && !bad && !crowded && (!count || ms() - since < LONGEST_STOP); k++) {
+    for (; k < n && !first && !bad && !crowded && (!count || ms() - since < budget); k++) {
       struct part *q = &parts[k];
       int prot = prot_of(&q->r);
       if (prot < 0 || !same(q)) { gone++; continue; }
@@ -464,18 +505,26 @@ static int move_memory(const char *directory, uint64_t max) {
       a = order(DD_MOVE_MAP, 0, list, count);
       if (a.result) printf("mmap: %lld\n", (long long)a.result), bad = 1;
       for (int64_t m = 0; m < a.value; m++) moved += list[m].bytes;
+      mappings += 2 * count;
     }
     a = order(DD_MOVE_GO, 0, NULL, 0);
-    if (a.result) { ended = "; the mover had let go"; bad = 1; break; }
-    double t = (double)a.value / 1e3;
+    // Without an answer the time is not known: no longer than until now.
+    double t = a.result ? ms() - since : (double)a.value / 1e3;
     together += t, stops++;
     if (t > longest) longest = t;
+    if (a.result) { ended = "; the mover had let go"; bad = 1; break; }
+    if (limit && t > limit) {
+      over++, budget /= 2;
+      if (over >= 5 && over * 4 > stops) { ended = "; its stops take too long"; break; }
+    }
     usleep(BETWEEN_STOPS);
   }
   if (off < total && ftruncate(out, (off_t)off)) perror("ddspill");
   if (fdatasync(out)) bad = unwritten = 1;
-  printf("moved %llu MB in %zu stops, longest %.0f ms, together %.0f ms; %zu runs, %zu used again meanwhile%s%s%s%s\n",
-         (unsigned long long)moved >> 20, stops, longest, together, nruns, gone, i < nruns || k < n ? "; stopped early" : "",
+  char beyond[64] = "";
+  if (limit) snprintf(beyond, sizeof beyond, "%zu over %.3g ms, ", over, limit);
+  printf("moved %llu MB in %zu stops, longest %.1f ms, %s together %.0f ms; %zu runs, %zu used again meanwhile%s%s%s%s\n",
+         (unsigned long long)moved >> 20, stops, longest, beyond, together, nruns, gone, i < nruns || k < n ? "; stopped early" : "",
          crowded ? "; too many mappings" : "", unwritten ? "; storage did not take all of it" : "", ended);
   return bad;
 }
@@ -496,6 +545,7 @@ int main(int argc, char **argv) {
     return 0;
   }
   if (open_target(argv[1]) || find_state()) { puts("not a process this works on"); return 4; }
+  if (argc > 4 && (limit = atof(argv[4])) > 0) longest_run = LONGEST_RUN / 4;
   int ret = move_memory(argv[2], argc > 3 ? strtoull(argv[3], 0, 10) << 20 : 1ULL << 30);
   end_mover();
   return ret;

@@ -261,6 +261,7 @@ clear_stale_tmp() {
 [ -z "${DD_INSIDE:-}" ] && clear_stale_tmp
 if [ -z "${DD_INSIDE:-}" ]; then
   if [ "${DD_ZRAM:-0}" = 1 ]; then printf 0 > /tmp/.dd-zram; else rm -f /tmp/.dd-zram; fi
+  : >> /tmp/.dd-zram.move
   rm -f /tmp/.dd-zram.hold /tmp/.dd-zram.hold.*
   dd if=/dev/zero of=/tmp/.dd-clock bs=8 count=1 conv=notrunc status=none
 fi
@@ -1664,7 +1665,8 @@ case $mode in
           fi
         }
         # Which processes of the session have memory that a game leaves unused, by the first 15 letters of their names. Not
-        # the game, gamescope or sound. Steam comes last: it reads the controllers.
+        # the game, gamescope or sound, nor Xwayland and wineserver, which a frame of the game waits for. Steam comes last:
+        # it reads the controllers.
         dd_store_list() {
           local _p _name _steam=() _rest=()
           _helpers=() _dd_store_names=()
@@ -1673,7 +1675,7 @@ case $mode in
             case $_name in
               steamwebhelper) _helpers+=("$_p") ;;
               steam) _steam+=("$_p") ;;
-              Xwayland|wineserver|steam.exe|explorer.exe|services.exe|winedevice.exe|plugplay.exe|svchost.exe|rpcss.exe|\
+              steam.exe|explorer.exe|services.exe|winedevice.exe|plugplay.exe|svchost.exe|rpcss.exe|\
               UnityCrashHandl|crashpad_handle|python3) _rest+=("$_p") ;;
               *) continue ;;
             esac
@@ -1696,7 +1698,7 @@ case $mode in
             ! dd_store_strained 2000 30 || : > /tmp/.dd-zram.store.end
             return 0
           fi
-          local _wait=60 _p _i _name _room=$_dd_swap_room _helpers=() _ask=()
+          local _wait=60 _p _i _name _ms _room=$_dd_swap_room _helpers=() _ask=()
           case $_dd_store_step in 1) _wait=120 ;; 2) _wait=600 ;; esac
           [ $((SECONDS - _dd_store_from)) -ge "$_wait" ] || return 0
           ! dd_store_strained 500 20 || return 0
@@ -1733,7 +1735,9 @@ case $mode in
             (
               for _p in "${_helpers[@]}"; do
                 [ ! -e /tmp/.dd-zram.store.end ] || break
-                _name=$(/usr/local/bin/ddspill "$_p" /var/tmp 512 2>&1 | tail -n 1)
+                # The game may wait for an answer of any of these but the web pages.
+                _ms=3; [ "${_dd_store_names[$_p]}" != steamwebhelper ] || _ms=
+                _name=$(/usr/local/bin/ddspill "$_p" /var/tmp 512 $_ms 2>&1 | tail -n 1)
                 step "memory: ${_dd_store_names[$_p]} $_p to storage: ${_name:-ended}"
               done
             ) &
