@@ -435,10 +435,12 @@ int main(void) {
     const int frees_before_build_stuck = frees;
     kill_calls = 0;
     build_fails = 0;
-    build_stuck = 1;
-    const int entered_stuck_build = build_entered;
+    npu_sr_set_dir(NULL);
+    wait_let_go();
     npu_sr_set_dir("/data");
     npu_sr_picked();
+    build_stuck = 1;
+    const int entered_stuck_build = build_entered;
     while (build_entered == entered_stuck_build) assert(!ready(640, 360));
     npu_sr_set_dir(NULL);
     for (int i = 0; i < 800 && !kill_calls; i++) usleep(10000);
