@@ -637,7 +637,7 @@
     <string name="perf_client_ui">Klientgrensesnitt</string>
     <string name="perf_steam_ui">Steam-grensesnitt</string>
     <string name="perf_steam_ui_lite">Lettere Steam-grensesnitt</string>
-    <string name="perf_steam_ui_lite_hint">Slår av Steams uskarphet og lange dekorative animasjoner for å redusere belastningen på Big Picture.. I Auto-modus aktiveres denne innstillingen bare når programvarekomponering er bekreftet; den forblir deaktivert når GPU-en komponerer grensesnittet. Gjelder når Steam starter.</string>
+    <string name="perf_steam_ui_lite_hint">Slår av Steams uskarphet og lange dekorative animasjoner for å redusere belastningen på Big Picture. I Auto-modus aktiveres denne innstillingen bare når programvarekomponering er bekreftet; den forblir deaktivert når GPU-en komponerer grensesnittet. Gjelder når Steam starter.</string>
     <string name="perf_steam_download_pause">Sett nedlastinger på pause mens du bruker kontrollene</string>
     <string name="perf_steam_download_pause_hint">Steam-nedlastinger settes på pause når du trykker på en knapp, og fortsetter 30 sekunder etter siste trykk, slik at Big Picture henger med. Ikke mens Nedlastinger-siden er åpen. Auto gjør dette når Steam tegner uten GPU-en. Gjelder når Steam starter.</string>
     <string name="perf_glthread">Trådet GL</string>
