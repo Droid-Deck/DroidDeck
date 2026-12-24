@@ -49,7 +49,7 @@ class UpscaleLogComponent(private val logFile: File, private val since: Long = S
             nowMs: Long = System.currentTimeMillis(),
             onNewScanObserved: () -> Unit = {},
             onScan: (String?) -> Unit,
-            onStatus: (status: String, key: String?) -> Unit,
+            onStatus: (status: String, key: String?) -> Boolean,
         ) {
             val scanStamp = stampOf(scanFile)?.takeIf { it.isFile }
             if (scanStamp != null && scanStamp.modifiedMs >= since && (scanStamp != lastReadScanStamp || !isOpen())) {
@@ -76,7 +76,6 @@ class UpscaleLogComponent(private val logFile: File, private val since: Long = S
                 if (statusStamp == null) {
                     lastStatusStamp = null
                     lastStatusText = null
-                    lastStatusLogged = false
                 }
                 return
             }
@@ -85,8 +84,8 @@ class UpscaleLogComponent(private val logFile: File, private val since: Long = S
                 if (isOpen() && lastStatusLogged) return
                 val cachedStatus = lastStatusText
                 if (cachedStatus != null) {
-                    onStatus(cachedStatus, if (!lastStatusLogged) lastKey else null)
-                    if (isOpen()) lastStatusLogged = true
+                    val logged = onStatus(cachedStatus, if (!lastStatusLogged) lastKey else null)
+                    if (logged) lastStatusLogged = true
                     return
                 }
             }
@@ -99,10 +98,9 @@ class UpscaleLogComponent(private val logFile: File, private val since: Long = S
             val after = stampOf(statusFile)?.takeIf { it.isFile }
             val key = statusKey(status)
             val changedKey = if (key != lastKey || !lastStatusLogged) key else null
-            onStatus(status, changedKey)
-            val opened = isOpen()
+            val logged = onStatus(status, changedKey)
             lastKey = key
-            lastStatusLogged = opened
+            lastStatusLogged = logged
             if (stable && after == statusStamp) {
                 lastStatusStamp = statusStamp
                 lastStatusText = status
@@ -154,7 +152,7 @@ class UpscaleLogComponent(private val logFile: File, private val since: Long = S
                     onStatus = { status, changedKey ->
                         open()
                         synchronized(lock) { lastStatus = status }
-                        if (changedKey != null) write("status: $changedKey")
+                        if (changedKey != null) write("status: $changedKey") else synchronized(lock) { writer != null }
                     },
                 )
                 Thread.sleep(PERIOD_MS)
@@ -183,11 +181,11 @@ class UpscaleLogComponent(private val logFile: File, private val since: Long = S
         if (logcatPid == -1) write("layer log: logcat could not be started")
     }
 
-    private fun write(line: String, stamp: Boolean = true) {
+    private fun write(line: String, stamp: Boolean = true): Boolean {
         synchronized(lock) {
-            val w = writer ?: return
-            if (logFile.length() >= MAX_BYTES) return
-            runCatching {
+            val w = writer ?: return false
+            if (logFile.length() >= MAX_BYTES) return false
+            return runCatching {
                 if (stamp) {
                     timeFormat.timeZone = TimeZone.getDefault()
                     timeDate.time = System.currentTimeMillis()
@@ -197,7 +195,7 @@ class UpscaleLogComponent(private val logFile: File, private val since: Long = S
                 w.write(line)
                 w.write('\n'.code)
                 w.flush()
-            }
+            }.isSuccess
         }
     }
 
