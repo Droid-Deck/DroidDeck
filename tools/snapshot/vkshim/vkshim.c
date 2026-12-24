@@ -5,6 +5,7 @@
 #include <fcntl.h>
 #include <errno.h>
 #include <linux/futex.h>
+#include <malloc.h>
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -3391,10 +3392,16 @@ static void *VKAPI_PTR heap_alloc(void *user, size_t size, size_t align, VkSyste
 }
 
 static void *VKAPI_PTR heap_realloc(void *user, void *old, size_t size, size_t align, VkSystemAllocationScope scope) {
-  (void)user;
-  (void)align;
-  (void)scope;
-  return realloc(old, size);
+  if (!size) {
+    free(old);
+    return NULL;
+  }
+  void *p = heap_alloc(user, size, align, scope);
+  if (!p) return NULL;
+  size_t held = old ? malloc_usable_size(old) : 0;
+  if (held) memcpy(p, old, held < size ? held : size);
+  free(old);
+  return p;
 }
 
 static void VKAPI_PTR heap_free(void *user, void *p) {

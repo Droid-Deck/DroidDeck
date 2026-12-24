@@ -1610,7 +1610,20 @@ static void without_support(void) { addresses_left_alone(1, 0, 0, 0); }
 static void with_a_refused_device(void) { addresses_left_alone(1, 1, 1, 0); }
 static void with_placed_mappings(void) { addresses_left_alone(1, 1, 0, 1); }
 
+static void aligned_heap(void) {
+  for (int i = 0; i < 32; i++) {
+    unsigned char *p = heap_realloc(NULL, NULL, 64, 256, VK_SYSTEM_ALLOCATION_SCOPE_OBJECT);
+    assert(p && (uintptr_t)p % 256 == 0);
+    memset(p, i + 1, 64);
+    p = heap_realloc(NULL, p, 100 + i, 1024, VK_SYSTEM_ALLOCATION_SCOPE_OBJECT);
+    assert(p && (uintptr_t)p % 1024 == 0);
+    for (int j = 0; j < 64; j++) assert(p[j] == i + 1);
+    assert(!heap_realloc(NULL, p, 0, 16, VK_SYSTEM_ALLOCATION_SCOPE_OBJECT));
+  }
+}
+
 int main(void) {
+  aligned_heap();
   apart(addresses_survive);
   apart(without_the_feature);
   apart(without_support);
