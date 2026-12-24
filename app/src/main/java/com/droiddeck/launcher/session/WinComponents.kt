@@ -394,17 +394,20 @@ object WinComponents {
         if (archive != null) {
             val archiveName = archive.optString("name")
             val url = c.snapshot.substringBeforeLast('/') + "/" + archiveName
-            val file = File(work, "${c.name}.files.tar.xz")
             val sha = archive.optString("sha256").takeIf { it.matches(Regex("(?i)[0-9a-f]{64}")) }
-            if (!Downloader.downloadFile(url, file, false, sha) { f -> onProgress(Progress(c.name, archiveName, Phase.DOWNLOAD, if (f < 0) -1 else Math.round(f * 100f))) }) {
+            // With a known checksum the partial file outlives this attempt, so the next one continues it.
+            val file = if (sha == null) File(work, "${c.name}.files.tar.xz")
+                else File(File(context.cacheDir, "wincomponents-partial").apply { mkdirs(); Downloader.sweepAbandoned(this) }, "$sha.files.tar.xz")
+            if (!Downloader.downloadFile(url, file, sha != null, sha) { f -> onProgress(Progress(c.name, archiveName, Phase.DOWNLOAD, if (f < 0) -1 else Math.round(f * 100f))) }) {
                 return null to "download failed: $archiveName"
             }
             archive.optString("sha256").takeIf { it.length == 64 }?.let { sha ->
                 if (!digest(file, "SHA-256").equals(sha, ignoreCase = true)) return null to "checksum mismatch: $archiveName"
             }
             onProgress(Progress(c.name, "unpacking $archiveName", Phase.INSTALL, -1))
-            if (!extract(file, staging)) return null to "could not unpack $archiveName"
+            val unpacked = extract(file, staging)
             file.delete()
+            if (!unpacked) return null to "could not unpack $archiveName"
             placed = drive.walkTopDown().count { it.isFile }
         } else {
             val step = c.steps.firstOrNull { it.action in INSTALLER_STEPS && it.str("url").startsWith("https://") }

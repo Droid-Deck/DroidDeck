@@ -261,7 +261,7 @@ clear_stale_tmp() {
 [ -z "${DD_INSIDE:-}" ] && clear_stale_tmp
 if [ -z "${DD_INSIDE:-}" ]; then
   if [ "${DD_ZRAM:-0}" = 1 ]; then printf 0 > /tmp/.dd-zram; else rm -f /tmp/.dd-zram; fi
-  rm -f /tmp/.dd-zram.hold
+  rm -f /tmp/.dd-zram.hold /tmp/.dd-zram.hold.*
   dd if=/dev/zero of=/tmp/.dd-clock bs=8 count=1 conv=notrunc status=none
 fi
 
@@ -944,6 +944,7 @@ dd_stretch_game_screen() {
   xprop -root -f GAMESCOPE_XWAYLAND_MODE_CONTROL 32c -set GAMESCOPE_XWAYLAND_MODE_CONTROL "$idx, ${3%x*}, ${3#*x}, 1" 2>/dev/null
 }
 export GDK_BACKEND=x11 QT_QPA_PLATFORM=xcb SDL_VIDEODRIVER=x11
+[ -z "${GAMESCOPE_WAYLAND_DISPLAY:-}" ] || export GTK3_MODULES="/usr/local/lib/libddsession.so${GTK3_MODULES:+:$GTK3_MODULES}"
 reap_orphans() {
   local round p stat pid left
   # Started by the app as an Android process of its own: its parent is zygote, whose other
