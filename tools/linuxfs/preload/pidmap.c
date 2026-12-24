@@ -325,10 +325,15 @@ static int pm_map(int fd) {
   return 0;
 }
 
+__attribute__((visibility("hidden"))) int dd_restores;
+
 // Called by the snapshot restore in each restored process before its threads start. Raw calls only:
 // the restore has already closed the descriptors the rest of the preload relies on.
 int dd_pidmap_arm(int fd) __attribute__((visibility("default")));
-int dd_pidmap_arm(int fd) { return pm_map(fd); }
+int dd_pidmap_arm(int fd) {
+  dd_restores++;
+  return pm_map(fd);
+}
 
 // The snapshot tool works with real ids only: one that equals a restored process's old id is still its own.
 void dd_pidmap_off(void) __attribute__((visibility("default")));
