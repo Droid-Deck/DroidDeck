@@ -54,8 +54,8 @@ static int g_worker;
 static int g_want_w, g_want_h; /* asked for, not taken by the worker yet */
 static int g_building;
 static int g_failed_w, g_failed_h;
-/* An ended build is retried only when the user explicitly picks this filter again. */
-static int g_ended_build_w, g_ended_build_h;
+/* A build had to be ended: none of any size is tried until the user explicitly picks this filter again. */
+static int g_build_ended;
 /* What was started before the filter was picked again, or its files set, does not count against it. */
 static unsigned g_pick, g_setup;
 static unsigned g_run_pick, g_run_setup; /* the ones g_run was asked for under */
@@ -446,8 +446,7 @@ static void *worker(void *arg) {
             g_generation++;
         } else if (ended && files == g_files && pick == g_pick) {
             /* Keep an ended build out until an explicit filter pick, independent of setup notifications. */
-            g_ended_build_w = w;
-            g_ended_build_h = h;
+            g_build_ended = 1;
         } else if (!session_changed && setup == g_setup) {
             g_failed_w = w;
             g_failed_h = h;
@@ -467,14 +466,14 @@ void npu_sr_set_dir(const char *dir) {
     }
     g_failed_w = g_failed_h = 0;
     g_setup++;
-    /* Do not clear g_ended_build_w/h here; only an explicit filter pick retries an ended build. */
+    /* Do not clear g_build_ended here; only an explicit filter pick retries an ended build. */
     pthread_mutex_unlock(&g_mu);
 }
 
 void npu_sr_picked(void) {
     pthread_mutex_lock(&g_mu);
     g_failed_w = g_failed_h = 0;
-    g_ended_build_w = g_ended_build_h = 0;
+    g_build_ended = 0;
     g_late_runs = 0;
     g_setup++;
     g_pick++;
@@ -623,8 +622,8 @@ int npu_sr_ready(VkDevice dev, const VkPhysicalDeviceMemoryProperties *mp, int w
     int ready = 0;
     pthread_mutex_lock(&g_mu);
     g_unused = 0;
-    if (g_dir[0] && !g_building && !g_want_w && g_run == RUN_NONE && !too_late() &&
-        !(w == g_failed_w && h == g_failed_h) && !(w == g_ended_build_w && h == g_ended_build_h)) {
+    if (g_dir[0] && !g_building && !g_want_w && g_run == RUN_NONE && !too_late() && !g_build_ended &&
+        !(w == g_failed_w && h == g_failed_h)) {
         if (!g_graph || g_graph_files != g_files || w != g_w || h != g_h ||
             g_graph_dsp_generation != current_generation) {
             if (g_graph && g_graph_dsp_generation != current_generation) pthread_cond_signal(&g_cv);

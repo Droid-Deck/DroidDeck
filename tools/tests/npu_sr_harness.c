@@ -167,8 +167,8 @@ static void wait_let_go(void) {
 }
 
 static void not_tried_again(int entered) {
-    for (int i = 0; i < 100; i++) {
-        assert(!ready(640, 360));
+    for (int i = 0; i < 200; i++) {
+        assert(i < 100 ? !ready(800, 450) : !ready(640, 360));
         usleep(1000);
     }
     pthread_mutex_lock(&g_mu);
@@ -464,8 +464,8 @@ int main(void) {
     wait_let_go();
     assert(frees == frees_before_build_stuck + 1 && !npu_sr_in_use());
 
-    /* The graph of an ended session is not used where nothing counts the sessions either, and its size is not tried
-     * again until the filter is picked. */
+    /* The graph of an ended session is not used where nothing counts the sessions either, and no size is tried
+     * until the filter is picked. */
     kill_answer = 2;
     npu_sr_set_dir("/data");
     npu_sr_picked();
