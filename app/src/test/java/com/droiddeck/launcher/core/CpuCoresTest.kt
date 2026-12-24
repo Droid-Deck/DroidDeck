@@ -43,6 +43,19 @@ class CpuCoresTest {
         assertEquals(emptySet<Int>(), beside(emptySet(), emptyMap()))
     }
 
+    @Test fun gamesOnEveryCoreLeaveTheLittleOnes() {
+        assertEquals(setOf(0, 1, 2), beside(emptySet(), threeSizes))
+        assertEquals(setOf(1), beside(emptySet(), threeSizes, allowed = setOf(1, 3, 4)))
+        assertEquals(emptySet<Int>(), beside(emptySet(), threeSizes, allowed = setOf(3, 4, 7)))
+        assertEquals(setOf(2), beside(emptySet(), threeSizes, single = setOf(0, 1)))
+    }
+
+    @Test fun coresOfHalfTheSpeedAreNotLittle() {
+        fun sizes(slow: Int) = every.associateWith { if (it < 6) slow else 1024 }
+        assertEquals(emptySet<Int>(), beside(emptySet(), sizes(512)))
+        assertEquals(setOf(0, 1, 2, 3, 4, 5), beside(emptySet(), sizes(511)))
+    }
+
     @Test fun coresOfASingleGameAreNeverTaken() {
         assertEquals(setOf(2), beside(setOf(3, 4, 5, 6, 7), threeSizes, single = setOf(0, 1)))
         assertEquals(setOf(6, 7), beside(setOf(4, 5), oneSize, single = setOf(0, 1, 2, 3)))

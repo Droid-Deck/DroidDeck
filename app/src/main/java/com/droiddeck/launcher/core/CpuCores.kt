@@ -56,15 +56,24 @@ object CpuCores {
         return if (known.size == cores.size) known.toMap() else emptyMap()
     }
 
-    /** The cores, of those [allowed], for background work that should not hold up a game. Empty if there are none. */
+    /**
+     * The cores, of those [allowed], for background work that should not hold up a game: the ones games are kept
+     * off, or the little ones if games may use every core. Empty if there are none.
+     */
     fun besideGames(allowed: Set<Int>, games: GameCores, capacity: Map<Int, Int>): Set<Int> {
-        val unused = if (games.session.isEmpty()) emptySet() else allowed - games.session
+        val unused = if (games.session.isEmpty()) little(allowed, capacity) else allowed - games.session
         val free = unused - games.single
         val speeds = free.mapNotNull { capacity[it] }
         if (speeds.size < free.size) return free
         // Nothing waits for this work, so it goes to the slowest: they need the least power for it.
         val slowest = speeds.minOrNull()
         return free.filterTo(HashSet()) { capacity[it] == slowest }
+    }
+
+    // Less than half as fast as the fastest core: the middle one of three sizes is not little, a game needs it.
+    private fun little(allowed: Set<Int>, capacity: Map<Int, Int>): Set<Int> {
+        val fastest = capacity.values.maxOrNull() ?: return emptySet()
+        return allowed.filterTo(HashSet()) { core -> capacity[core]?.let { it * 2 < fastest } == true }
     }
 
     /** The cores in an affinity mask as the kernel takes it, and the other way round. */
