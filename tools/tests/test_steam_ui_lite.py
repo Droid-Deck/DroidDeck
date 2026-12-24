@@ -19,11 +19,11 @@ DOWNLOAD_HARNESS = r"""
 let now = 1000;
 Date.now = () => now;
 const calls = [], store = {}, steps = [];
-let paused = false, reported = false, rate = 3000000, appid = 7, inputCb = null, overviewCb = null, page = "/routes/library/home";
+let paused = false, reported = false, rate = 3000000, appid = 7, inputCb = null, overviewCb = null, page = "/routes/library/home", failRead = false, failRemove = false;
 const entry = { get paused() { return reported; }, get update_appid() { return appid; },
   get update_network_bytes_per_second() { return rate; } };
 globalThis.window = globalThis;
-globalThis.localStorage = { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = v; }, removeItem: k => { delete store[k]; } };
+globalThis.localStorage = { getItem: k => { if (failRead) throw Error("blocked"); return store[k] ?? null; }, setItem: (k, v) => { store[k] = v; }, removeItem: k => { if (failRemove) throw Error("blocked"); delete store[k]; } };
 globalThis.downloadsStore = { m_DownloadOverview: { get: k => (k === "0" ? entry : null) } };
 globalThis.g_PopupManager = { GetPopups: () => [{ window: { location: { get pathname() { return page; } } } }] };
 globalThis.SteamClient = {
@@ -39,6 +39,16 @@ const update = async () => { report(); overviewCb(); await null; await null; };
 const [script, scenario, flag, prior] = process.argv.slice(1);
 if (flag) store.droiddeckDownloadsPaused = "1";
 (async () => {
+if (scenario === "owned-read-failure") {
+  const first = eval(require("fs").readFileSync(prior, "utf8"));
+  press(); report(); await update();
+  failRead = true; failRemove = true;
+  const state = eval(require("fs").readFileSync(script, "utf8"));
+  console.log(JSON.stringify({ first, state, calls, ours: window.__droiddeckDlPause?.ours ?? false,
+    hasHandler: !!window.__droiddeckDlPause, hasRecovery: !!window.__droiddeckDlPauseRecovery,
+    unsafe: !!window.__droiddeckDlPauseMarkerUnsafe, flag: store.droiddeckDownloadsPaused ?? null }));
+  return;
+}
 if (scenario === "live-resume-marker-failure") {
   const first = eval(require("fs").readFileSync(prior, "utf8"));
   press(); report(); await update();
@@ -258,6 +268,20 @@ class ScriptTest(unittest.TestCase):
         r = self.node(harness, LIVE["DOWNLOAD_PAUSE_UNDO_JS"], "resume-failure", "1")
         self.assertEqual(r["first"], "unavailable")
         self.assertEqual(r["calls"], [])
+        self.assertEqual(r["flag"], "1")
+
+    def test_decided_cleanup_resumes_owned_pause_when_marker_read_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prior = Path(tmp, "pause.js")
+            prior.write_text(LIVE["DOWNLOAD_PAUSE_JS"])
+            r = self.node(DOWNLOAD_HARNESS, LIVE["DOWNLOAD_PAUSE_UNDO_JS"], "owned-read-failure", "",
+                          str(prior))
+        self.assertEqual(r["state"], "resumed")
+        self.assertEqual(r["calls"], ["pause:0", "resume:0"])
+        self.assertFalse(r["ours"])
+        self.assertFalse(r["hasHandler"])
+        self.assertFalse(r["hasRecovery"])
+        self.assertTrue(r["unsafe"])
         self.assertEqual(r["flag"], "1")
 
     def test_live_resume_marker_failure_cannot_authorize_a_second_resume(self):
