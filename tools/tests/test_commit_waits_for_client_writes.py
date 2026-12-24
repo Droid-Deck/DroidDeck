@@ -316,6 +316,12 @@ class CommitWaitsForClientWritesTest(unittest.TestCase):
         add_surface = function(source, 'add_surface')
         self.assertIn('s == g_unwaited', add_surface)
         self.assertIn('UNWAITED_BUFFER_LIMIT_NS) return;', add_surface)
+        self.assertIn('static int on_unwaited_timer(void *data) {', source)
+        retry = function(source, 'on_unwaited_timer')
+        self.assertIn('settle_unwaited();', retry)
+        self.assertIn('if (!g_unwaited) schedule_render();', retry)
+        self.assertIn('wl_event_source_timer_update(g_unwaited_timer, 8);', retry)
+        self.assertIn('on_unwaited_timer, NULL);', source)
         self.assertIn('settle_unwaited();\n            rendered = (fifo_result', scene)
 
         compiler = shutil.which(os.environ.get('CC', 'cc'))
