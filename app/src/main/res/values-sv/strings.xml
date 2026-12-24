@@ -1941,7 +1941,7 @@
     <string name="second_key_clear">Rensa</string>
     <string name="game_sync_err_runtime">Installera körmiljön först</string>
     <string name="game_sync_err_steam_library">Steam-biblioteket är inte tillgängligt</string>
-    <string name="game_sync_err_previous_sd">Det tidigare SD-biblioteket är inte tillgängligt</string>
+    <string name="game_sync_skipped">Hoppades över, lagringen hittades inte: %1$s. Deras spelfiler behålls.</string>
     <string name="game_sync_err_game_storage">Spellagringen är inte tillgänglig</string>
     <string name="game_sync_err_manifests">Steam-manifesten är inte tillgängliga</string>
     <string name="content_system_many">Många system</string>

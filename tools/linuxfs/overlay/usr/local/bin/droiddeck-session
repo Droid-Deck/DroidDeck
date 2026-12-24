@@ -585,8 +585,9 @@ agent_host() {
   printf '{"kind":"host","program":"%s","argv":[%s]}\n' "$1" "$argv" > "$agent_request.tmp" &&
     mv -f "$agent_request.tmp" "$agent_request"
 }
-start_pace_cores() {
-  if agent_host droiddeck-pace-cores "$@"; then
+# Runs helper $1 (with its arguments) in the agent, or on its own when no agent takes it.
+start_helper() {
+  if agent_host "$@"; then
     # Background shells cannot ask whether the agent is alive: its pid is known only to the shell that started it.
     (
       for ((i = 0; i < 60; i++)); do
@@ -594,10 +595,10 @@ start_pace_cores() {
         nap 1
       done
       rm "$agent_request" 2>/dev/null || exit 0
-      exec /usr/local/bin/droiddeck-pace-cores "$@"
+      exec "/usr/local/bin/$1" "${@:2}"
     ) &
   else
-    /usr/local/bin/droiddeck-pace-cores "$@" &
+    "/usr/local/bin/$1" "${@:2}" &
   fi
 }
 login_manager='' login_request=
@@ -1024,14 +1025,14 @@ if [ "${DD_DESKTOP:-}" != 1 ] && [ -n "${DD_ANDROID_CLIPBOARD:-}" ] && [ -x /usr
   dd_spawn /usr/local/bin/droiddeck-clipboard "$DD_ANDROID_CLIPBOARD"
 fi
 
+[ "${DD_DESKTOP:-}" = 1 ] || start_agent
+
 ime_text_pid=
 if [ "${DD_DESKTOP:-}" != 1 ] && [ -n "${DISPLAY:-}" ] && [ -n "${DD_LAUNCH_DIR:-}" ] \
    && [ -x /usr/local/bin/droiddeck-text-input ]; then
-  /usr/local/bin/droiddeck-text-input "$DD_LAUNCH_DIR/text-input.sock" &
+  start_helper droiddeck-text-input "$DD_LAUNCH_DIR/text-input.sock"
   ime_text_pid=$!
 fi
-
-[ "${DD_DESKTOP:-}" = 1 ] || start_agent
 
 # The game's trainers, started by the app for this launch. A run session has the added game's own
 # program; a Steam session only gets the list and the game's executable to wait for.
@@ -1193,6 +1194,8 @@ case $mode in
         echo "== network: system bus up, NetworkManager stand-in running"
         rm -f "$DD_LAUNCH_DIR/steam-sleep-ready"
         start_login1
+        # Without the agent D-Bus starts it when the desktop portal asks for it.
+        [ -z "$login_request" ] || [ ! -x /usr/local/bin/droiddeck-documents ] || agent_host droiddeck-documents
       else
         echo "== network: the system bus did not come up; the client will show no connection"
         exit 69
@@ -1810,7 +1813,7 @@ case $mode in
        && [ -x /usr/local/bin/droiddeck-pace-cores ]; then
       # One Python process for both governors, the agent's when it can.
       _dd_pace_args=("$DROIDDECK_HUD_FRAMES" ${_dd_launcher_focus:+--with-launcher-cores "$_dd_launcher_focus"})
-      start_pace_cores "${_dd_pace_args[@]}" 2>&1
+      start_helper droiddeck-pace-cores "${_dd_pace_args[@]}" 2>&1
     elif [ -n "$_dd_launcher_focus" ]; then
       /usr/local/bin/droiddeck-launcher-cores "$_dd_launcher_focus" 2>&1 &
     fi
@@ -2872,11 +2875,12 @@ case $mode in
       wait "$games_watcher" 2>/dev/null || true
     fi
     stop_steam_ime
-    if [ -n "${ime_text_pid:-}" ]; then
+    # In the agent it stops with the agent, and by now its number may belong to another process.
+    if [ -n "${ime_text_pid:-}" ] && [[ " $(jobs -pr | tr '\n' ' ')" == *" $ime_text_pid "* ]]; then
       kill "$ime_text_pid" 2>/dev/null || true
       wait "$ime_text_pid" 2>/dev/null || true
-      ime_text_pid=
     fi
+    ime_text_pid=
     if [ -n "${DD_DESKTOP:-}" ]; then
       if [ -n "${decky_supervisor:-}" ]; then
         kill "$decky_supervisor" 2>/dev/null || true

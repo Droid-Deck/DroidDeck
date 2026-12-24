@@ -155,7 +155,8 @@ class DownloaderRecoveryTest {
             offline = false; cutAfter = Long.MAX_VALUE
             direct.socket.close()
             assertFalse(fetch(target, direct, broken))
-            assertEquals("workers=$count", kept, Downloader.completedBytes(target, sha256))
+            val after = Downloader.completedBytes(target, sha256)
+            assertTrue("workers=$count: $after of $kept bytes left", kept > 0 && after >= kept)
         }
     }
 

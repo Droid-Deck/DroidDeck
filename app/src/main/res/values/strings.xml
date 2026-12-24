@@ -2355,7 +2355,7 @@
     <string name="game_sync_err_runtime">Install the runtime first</string>
     <string name="game_sync_err_steam_library">Steam library is unavailable</string>
     <string name="steam_install_library_needs_registration">Open and close Steam to register these libraries before installing here.</string>
-    <string name="game_sync_err_previous_sd">Previous SD library is unavailable</string>
+    <string name="game_sync_skipped">Skipped, storage not found: %1$s. Their game files are kept.</string>
     <string name="game_sync_err_game_storage">Game storage is unavailable</string>
     <string name="game_sync_err_manifests">Steam manifests are unavailable</string>
     <string name="content_system_many">Many systems</string>
