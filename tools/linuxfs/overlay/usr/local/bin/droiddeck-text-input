@@ -1,11 +1,9 @@
-#!/usr/bin/python3
+#!/usr/bin/python3 /usr/local/bin/droiddeck-helper
 """Deliver committed Android IME text to the focused X11 client."""
 import ctypes
-import ctypes.util
 import errno
 import os
 import select
-import shutil
 import signal
 import socket
 import stat
@@ -59,10 +57,18 @@ class _DisplayState:
         self.owned = {}    # keycode -> (width, original row) for shutdown restore
 
 
+def _library(name, soname):
+    try:
+        return ctypes.CDLL(soname)
+    except OSError:
+        from ctypes.util import find_library
+        return ctypes.CDLL(find_library(name) or soname)
+
+
 class XBridge:
     def __init__(self):
-        self.lib = ctypes.CDLL(ctypes.util.find_library('X11') or 'libX11.so.6')
-        self.xtst = ctypes.CDLL(ctypes.util.find_library('Xtst') or 'libXtst.so.6')
+        self.lib = _library('X11', 'libX11.so.6')
+        self.xtst = _library('Xtst', 'libXtst.so.6')
         self._open_displays = {}
         self._declare()
 
@@ -445,6 +451,11 @@ def _pause(deadline, seconds):
         time.sleep(seconds)
 
 
+def _on_path(program):
+    paths = (os.path.join(directory, program) for directory in os.get_exec_path())
+    return any(os.path.isfile(path) and os.access(path, os.X_OK) for path in paths)
+
+
 def paste(bridge, name, text, cancelled=None, deadline=None):
     """Publish text on the CLIPBOARD selection and send Ctrl+V."""
     handle = bridge.display(name)
@@ -510,7 +521,7 @@ def deliver(bridge, text, cancelled=None, input_method=None):
     if target is None:
         return False
     runs = list(delivery_runs(text))
-    can_paste = shutil.which('xclip') is not None
+    can_paste = _on_path('xclip')
     state = bridge.state(target)
     if state is None:
         return False
@@ -576,12 +587,13 @@ def _release(path, owned):
             pass
 
 
-def serve(path, bridge, input_method=None):
+def serve(path, bridge, input_method=None, wake=None):
     if not _remove_stale(path):
         print("droiddeck-text-input: refusing to replace %s" % path, file=sys.stderr)
         return 1
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     owned = None
+    sources, timeout = ([server], 0.25) if wake is None else ([server, wake], None)
     try:
         server.bind(path)
         os.chmod(path, 0o600)
@@ -590,10 +602,10 @@ def serve(path, bridge, input_method=None):
         owned = _identity(path)
         while not _STOP:
             try:
-                ready, _, _ = select.select([server], [], [], 0.25)
+                ready, _, _ = select.select(sources, [], [], timeout)
             except OSError:
                 break
-            if not ready:
+            if server not in ready:
                 continue
             try:
                 connection, _ = server.accept()
@@ -655,6 +667,14 @@ def _adopt_parent_death():
     return os.getppid() == parent and parent > 1
 
 
+def _trim_memory():
+    # Compiling this script leaves a megabyte of freed blocks that glibc keeps.
+    try:
+        ctypes.CDLL(None).malloc_trim(0)
+    except (OSError, AttributeError):
+        pass
+
+
 def main(argv):
     if len(argv) not in (2, 3) or not argv[1]:
         return 2
@@ -665,9 +685,14 @@ def main(argv):
     os.umask(0o077)
     for name in ('SIGTERM', 'SIGINT', 'SIGHUP'):
         signal.signal(getattr(signal, name), _stop)
+    # A signal writes to alarm, which ends the wait for a connection.
+    wake, alarm = socket.socketpair()
+    alarm.setblocking(False)
+    signal.set_wakeup_fd(alarm.fileno(), warn_on_full_buffer=False)
     bridge = XBridge()
+    _trim_memory()
     try:
-        return serve(argv[1], bridge, input_method)
+        return serve(argv[1], bridge, input_method, wake)
     finally:
         if input_method is not None:
             input_method.close()

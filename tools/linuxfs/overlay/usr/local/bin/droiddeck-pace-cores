@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/python3 /usr/local/bin/droiddeck-helper
 import importlib.machinery
 import importlib.util
 import os
@@ -6,7 +6,6 @@ import signal
 import struct
 import sys
 import time
-import traceback
 from pathlib import Path
 
 MAGIC = 0x46484444
@@ -28,6 +27,12 @@ QUICK_BACKOFF = (120.0, 600.0, float("inf"))
 
 def log(message):
     print("droiddeck-pace-cores: " + message, flush=True)
+
+
+def print_exception():
+    # traceback takes 3 MB for as long as the process lives.
+    import traceback
+    traceback.print_exc()
 
 
 def parse_cores(text):
@@ -309,11 +314,12 @@ def close(governor):
     try:
         governor.close()
     except Exception:
-        traceback.print_exc()
+        print_exception()
 
 
-def run(governors, clock=time.monotonic, sleep=time.sleep):
-    """Ticks each (governor, poll) at its own rate; one that raises is closed and the others go on."""
+def run(governors, clock=time.monotonic, sleep=time.sleep, stopping=None):
+    """Ticks each (governor, poll) at its own rate; one that raises is closed and the others go on. Ends with a signal,
+    or in the agent once the event stopping is set."""
     active = [[clock(), poll, governor] for governor, poll in governors]
 
     def stop(*_):
@@ -321,9 +327,14 @@ def run(governors, clock=time.monotonic, sleep=time.sleep):
             close(governor)
         sys.exit(0)
 
-    for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
-        signal.signal(sig, stop)
+    if stopping is None:
+        for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            signal.signal(sig, stop)
+    else:
+        sleep = stopping.wait
     while active:
+        if stopping is not None and stopping.is_set():
+            stop()
         for entry in list(active):
             due, poll, governor = entry
             if clock() < due:
@@ -332,14 +343,14 @@ def run(governors, clock=time.monotonic, sleep=time.sleep):
                 governor.tick()
                 entry[0] = clock() + poll
             except Exception:
-                traceback.print_exc()
+                print_exception()
                 close(governor)
                 active.remove(entry)
         if active:
             sleep(max(0.0, min(entry[0] for entry in active) - clock()))
 
 
-def main(argv):
+def main(argv, stopping=None):
     if len(argv) != 1 and not (len(argv) == 3 and argv[1] == "--with-launcher-cores"):
         print("usage: droiddeck-pace-cores <gamescope HUD frames file> [--with-launcher-cores <agent focus.json>]",
               file=sys.stderr)
@@ -350,13 +361,13 @@ def main(argv):
         try:
             governor = make(argument)
         except Exception:
-            traceback.print_exc()
+            print_exception()
             status = 1
             continue
         if governor:
             governors.append(governor)
     if governors:
-        run(governors)
+        run(governors, stopping=stopping)
         return 1
     return status
 

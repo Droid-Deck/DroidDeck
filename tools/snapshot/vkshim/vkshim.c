@@ -583,6 +583,12 @@ static void saved_drop(struct obj_state *st) {
 }
 
 static void cb_clear(struct obj_state *st);
+struct ddsnap_vk_control {
+  volatile int32_t request, state, generation, failures;
+  volatile uint64_t memory;
+};
+__attribute__((visibility("default"))) struct ddsnap_vk_control ddsnap_vk_control;
+
 static void state_drop(uint64_t h, struct obj_state *st);
 static void pool_join(uint64_t pool, uint64_t h);
 
@@ -927,6 +933,7 @@ void shim_created(struct shim_rec *r, VkResult res, const uint64_t *handles, siz
     }
     for (const VkBaseInStructure *s = m->pAllocateInfo->pNext; s; s = s->pNext)
       if (s->sType == VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT) st->host_import = 1;
+    if (!st->host_import) ddsnap_vk_control.memory += st->alloc_size;
   } else if (type == VK_OBJECT_TYPE_COMMAND_BUFFER || type == VK_OBJECT_TYPE_DESCRIPTOR_SET) {
     uint64_t pool = create_info_pool(r);
     for (size_t i = 0; i < n; i++) pool_join(pool, handles[i]);
@@ -1051,6 +1058,7 @@ static void state_drop(uint64_t h, struct obj_state *st) {
   pool_leave(h);
   pool_release(st);
   free(st->saved);
+  if (!st->host_import) ddsnap_vk_control.memory -= st->alloc_size;
   memset(st, 0, sizeof(*st));
 }
 
@@ -2297,10 +2305,6 @@ static int load_driver(void) {
 // ddsnap writes request 1 (checkpoint) before it stops the process, and request 2 (restore) into the
 // restored process before it lets it run; request 3 rebuilds in a process that was never stopped (a failed
 // save), with no broker. state answers: 2 checkpointed, 3 restored, negative on failure.
-struct ddsnap_vk_control {
-  volatile int32_t request, state, generation, failures;
-};
-__attribute__((visibility("default"))) struct ddsnap_vk_control ddsnap_vk_control;
 
 static int checkpoint(void);
 static int restore(int alone);
