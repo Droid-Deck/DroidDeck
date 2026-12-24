@@ -973,6 +973,31 @@ object SessionArtifacts {
         if (old.isNotEmpty()) Log.i(TAG, "deleted ${old.size} session folder(s) past the newest ${SessionPaths.KEEP_SESSIONS}")
     }
 
+    /** Removes ordinary session artifacts while retaining a benchmark and all its sidecars. */
+    internal fun clearOrdinaryLogsPreservingBenchmark(folder: File, csv: File): Boolean {
+        val protectedPaths = setOf(
+            csv.absoluteFile.toPath().normalize(),
+            File(csv.parentFile, csv.name + ".recorder").absoluteFile.toPath().normalize(),
+            File(csv.parentFile, csv.name + ".opted-out").absoluteFile.toPath().normalize(),
+        )
+        var removed = false
+        fun clear(dir: File) {
+            val children = dir.listFiles() ?: return
+            for (child in children) {
+                val path = child.absoluteFile.toPath().normalize()
+                if (path in protectedPaths) continue
+                if (child.isDirectory && !java.nio.file.Files.isSymbolicLink(child.toPath())) {
+                    clear(child)
+                    if (child.listFiles()?.isEmpty() == true) child.delete()
+                } else if (child.delete() || !child.exists()) {
+                    removed = true
+                }
+            }
+        }
+        clear(folder)
+        return removed
+    }
+
     data class ClearResult(val sessionFolders: Int, val benchmarkCsvs: Int)
 
     fun clearAll(context: Context): ClearResult {
@@ -988,12 +1013,16 @@ object SessionArtifacts {
             }
             // Retire only benchmark files captured at the same Clear Logs cutoff. A new CSV
             // appearing after that snapshot must not be swept with an older session folder.
+            var partiallyCleared = 0
             val safeToDelete = gone.filter { folder ->
                 val csv = File(folder, SessionPerformanceLog.FILE)
                 if (!csv.isFile) return@filter true
                 val captured = capturedByPath[runCatching { csv.canonicalPath }.getOrDefault(csv.absolutePath)]
-                if (captured == null || !SessionPerformanceLog.isSameCapturedFile(captured) ||
-                    !SessionPerformanceLog.markIneligibleForSharing(csv)) {
+                if (captured == null || !SessionPerformanceLog.isSameCapturedFile(captured)) {
+                    return@filter false
+                }
+                if (!SessionPerformanceLog.markIneligibleForSharing(csv)) {
+                    if (clearOrdinaryLogsPreservingBenchmark(folder, csv)) partiallyCleared++
                     return@filter false
                 }
                 // Retire the CSV before recursive folder deletion can remove its opt-out marker.
@@ -1006,7 +1035,7 @@ object SessionArtifacts {
                 captured.file to captured.file
             }
             val tools = File(LinuxRuntime.logDir(context), SessionPaths.TOOLS_DIR)
-            var cleared = 0
+            var cleared = partiallyCleared
             deleteFolders(safeToDelete + listOf(tools)) { dir ->
                 com.droiddeck.launcher.core.FileUtils.delete(dir)
                 if (dir != tools && !dir.exists()) cleared++

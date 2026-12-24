@@ -170,6 +170,33 @@ class SessionLogShareTest {
         }
     }
 
+    @Test fun clearLogsRemovesOrdinaryFilesWhenBenchmarkRetirementFails() {
+        val context = RuntimeEnvironment.getApplication()
+        val session = File(SessionFiles.logDirectory(context), "2099-12-31-99-clear-benchmark-fallback").apply { mkdirs() }
+        val csv = File(session, SessionPerformanceLog.FILE).apply {
+            writeText("elapsed_ms,interval_seconds,fps_current\n1000,1,60\n")
+        }
+        val ordinaryLog = File(session, "app.log").apply { writeText("ordinary session log") }
+        val nestedLog = File(session, "nested/wayland.log").apply {
+            parentFile?.mkdirs()
+            writeText("ordinary nested log")
+        }
+        val recorder = File(session, csv.name + ".recorder")
+        val optOut = File(session, csv.name + ".opted-out").apply { mkdir() }
+        try {
+            SessionPerformanceLog.writeRecorderMarker(context, csv)
+            val result = SessionArtifacts.clearAll(context)
+            assertEquals(1, result.sessionFolders)
+            assertTrue(csv.isFile)
+            assertTrue(recorder.isFile)
+            assertTrue(optOut.isDirectory)
+            assertFalse(ordinaryLog.exists())
+            assertFalse(nestedLog.exists())
+        } finally {
+            session.deleteRecursively()
+        }
+    }
+
     @Test fun nestedBenchmarkCsvIsExcludedFromOrdinaryDiagnostics() {
         val folder = tmp.newFolder("2026-10-18-01-nested-benchmark")
         File(folder, "nested/archive").mkdirs()
