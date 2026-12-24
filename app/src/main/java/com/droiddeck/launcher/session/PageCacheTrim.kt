@@ -176,12 +176,17 @@ internal object PageCacheTrim {
       private val active: BooleanSupplier, private val clock: () -> Long = System::nanoTime, private val rest: (Long) -> Unit,
     ) : BooleanSupplier {
       private var resumed = clock()
+      private var spare = 0L
 
       override fun getAsBoolean(): Boolean {
-        val worked = clock() - resumed
+        val stopped = clock()
+        val worked = stopped - resumed
         if (worked >= WORK_NS && active.asBoolean) {
-          rest(minOf(worked * REST_PER_WORK, MAX_REST_NS))
+          val due = minOf(worked * REST_PER_WORK, MAX_REST_NS) - spare
+          if (due > 0) rest(due)
           resumed = clock()
+          // Android can wake a background thread 40 ms late.
+          spare = (resumed - stopped - due).coerceIn(0L, MAX_REST_NS)
         }
         return active.asBoolean
       }

@@ -254,6 +254,21 @@ class PageCacheTrimTest {
       assertTrue(rests.all { it < 10 * 2_300_000L })
     }
 
+    @Test fun wakingLateDoesNotSlowAPacedWalk() {
+      val bench = Bench()
+      var stretch = 0L
+      var longest = 0L
+      val pace = PageCacheTrim.Paced({ true }, { bench.now }) { bench.now += it + 40_000_000; stretch = 0 }
+      repeat(10_000) {
+        bench.now += 300_000
+        stretch += 300_000
+        longest = maxOf(longest, stretch)
+        assertTrue(pace.asBoolean)
+      }
+      assertEquals(3_000_000_000.0 / bench.now, 0.1, 0.005)
+      assertTrue("worked $longest ns without a rest", longest <= 10_000_000)
+    }
+
     @Test fun aSlowEntryRestsForALimitedTime() {
       val bench = Bench()
       val pace = PageCacheTrim.Paced({ true }, { bench.now }) { bench.rested += it }
