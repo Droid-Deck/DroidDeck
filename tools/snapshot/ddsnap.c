@@ -1695,6 +1695,7 @@ static void note_shared_file(uint64_t dev, uint64_t ino, pid_t pid, int fd) {
   if (i == shared_files_room) {
     int room = shared_files_room ? shared_files_room * 2 : 256;
     struct shared_holder *grown = realloc(shared_files, (size_t)room * sizeof(*grown));
+    if (!grown && vk_nasked) die("out of memory");
     if (!grown) give_up("out of memory");
     shared_files = grown;
     shared_files_room = room;
@@ -2223,7 +2224,7 @@ static void add_mapped_files(struct shared_files *files, pid_t pid, const char *
     int name = 0;
     if (sscanf(line, "%llx-%llx %7s %llx %x:%x %llu %n", &start, &end, perms, &offset, &major, &minor, &ino, &name) < 7) {
       if (file && !counted && sscanf(line, "Rss: %llu", &kb) == 1) file->size += (kb << 10) / (uint64_t)sysconf(_SC_PAGESIZE) * SAVED_RECORD;
-      if (file && sscanf(line, "Swap: %llu", &kb) == 1) file->size += kb << 10;
+      if (file && sscanf(line, "Swap: %llu", &kb) == 1) file->size += counted ? kb << 10 : (kb << 10) / (uint64_t)sysconf(_SC_PAGESIZE) * SAVED_RECORD;
       continue;
     }
     file = NULL;

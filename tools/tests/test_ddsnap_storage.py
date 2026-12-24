@@ -178,6 +178,13 @@ int main(int argc, char **argv) {
   }
   int ended;
   assert(waitpid(scan, &ended, 0) == scan && WIFEXITED(ended) && WEXITSTATUS(ended) == EXIT_UNTOUCHED);
+  scan = fork();
+  if (!scan) {
+    no_memory = vk_nasked = 1;
+    vk_asked_pid[0] = -1;
+    for (int i = 0;; i++) note_shared_file(1ull << 41, i, self, i);
+  }
+  assert(waitpid(scan, &ended, 0) == scan && WIFEXITED(ended) && WEXITSTATUS(ended) == 1);
   setrlimit(RLIMIT_NOFILE, &(struct rlimit){40000, 40000});
   int kept_partly = (int)syscall(SYS_memfd_create, "partly", 0);
   assert(kept_partly >= 0 && pwrite(kept_partly, "whole", 5, 0) == 5 && fstat(kept_partly, &of) == 0);
