@@ -3007,7 +3007,7 @@ static struct surface *ahb_layer_only_candidate(int scene_w, int scene_h) {
     int w = 0, h = 0, reason = 0;
     if (wl_list_empty(&g_toplevels)) return NULL;
     s = wl_container_of(g_toplevels.prev, s, toplevel_link);
-    if (s->acquire_unwaited && !surface_acquire_ready(s)) return NULL;
+    if (s->acquire_unwaited && !surface_acquire_ready(s)) { g_unwaited_omitted = s; return NULL; }
     if (!s->dmabuf_buf) reason = 1;
     else if (s->dmabuf_buf->img) reason = 2;
     else if (!ahb_swapchain_has_ahb(s->dmabuf_buf)) reason = 3;
