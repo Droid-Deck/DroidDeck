@@ -99,7 +99,9 @@ object SessionPerformanceLog {
         val capturedRecorderMarkers = (
             directory.listFiles()?.filter { it.isFile && it.name.endsWith(".recorder") }.orEmpty() +
                 sessionFolders.map { File(it, FILE + ".recorder") }.filter { it.isFile }
-            ).distinct().associateWith { marker -> marker.readText() }
+            ).distinct().mapNotNull { marker ->
+                runCatching { marker to marker.readText() }.getOrNull()
+            }.toMap()
         ClearToken(
             generation, currentOutput, files, outputFileKey, capturedAt, sessionFolders,
             retainedBenchmarkFiles, capturedRecorderMarkers,
@@ -324,7 +326,8 @@ object SessionPerformanceLog {
         val directory = File(SessionFiles.logDirectory(context), BENCHMARKS_DIR)
         val recordings = directory.listFiles { file -> file.isFile && file.name.startsWith(".") && file.name.endsWith(".recording") }.orEmpty()
         recordings.forEach { source ->
-            if (source == output || !isEligibleForSharing(source)) return@forEach
+            if (source == output || !isEligibleForSharing(source) ||
+                !hasRecorderProvenance(context, source)) return@forEach
             runCatching {
                 val recordingModified = source.lastModified()
                 if (!validateAndRepairCsv(source)) {

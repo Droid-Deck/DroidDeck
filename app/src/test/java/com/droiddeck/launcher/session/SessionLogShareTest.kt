@@ -152,6 +152,7 @@ class SessionLogShareTest {
         val base = "clear-captured-${java.util.UUID.randomUUID()}"
         val source = File(directory, ".${base}.recording")
         source.writeText("elapsed_ms,interval_seconds,fps_current\n1000,1,60\n")
+        SessionPerformanceLog.writeRecorderMarker(context, source)
         try {
             val token = SessionPerformanceLog.clearToken(context)
             SessionPerformanceLog.recoverInterrupted(context)
@@ -191,6 +192,7 @@ class SessionLogShareTest {
         val base = "interrupted-test-${java.util.UUID.randomUUID()}"
         val source = File(directory, ".$base.recording")
         source.writeText("elapsed_ms,interval_seconds,fps_current\n1000,1,60\n")
+        SessionPerformanceLog.writeRecorderMarker(context, source)
         val recordingModified = 1_600_000_000_000L
         source.setLastModified(recordingModified)
         try {
@@ -202,6 +204,37 @@ class SessionLogShareTest {
         } finally {
             source.delete()
             directory.listFiles { file -> file.name.startsWith("$base-") && file.extension == "csv" }?.forEach { it.delete() }
+            SessionPrefs.setPerformanceBenchmarkLogs(context, originalConsent)
+        }
+    }
+
+    @Test fun recoveryDoesNotDiscardSourceForAnUnprovenancedFinalCsv() {
+        val context = RuntimeEnvironment.getApplication()
+        val originalConsent = SessionPrefs.performanceBenchmarkLogs(context)
+        SessionPrefs.setPerformanceBenchmarkLogs(context, true)
+        val directory = File(SessionFiles.logDirectory(context), SessionPerformanceLog.BENCHMARKS_DIR).apply { mkdirs() }
+        val base = "recover-unmarked-${java.util.UUID.randomUUID()}"
+        val source = File(directory, ".$base.recording")
+        val unmarkedFinal = File(directory, "$base-old.csv")
+        source.writeText("elapsed_ms,interval_seconds,fps_current\n1000,1,60\n")
+        SessionPerformanceLog.writeRecorderMarker(context, source)
+        unmarkedFinal.writeText("elapsed_ms,interval_seconds,fps_current\n2000,1,30\n")
+        try {
+            SessionPerformanceLog.recoverInterrupted(context)
+            assertFalse(source.exists())
+            assertTrue(unmarkedFinal.exists())
+            val recovered = directory.listFiles { file ->
+                file.isFile && file.extension == "csv" && file.name.startsWith("$base-") &&
+                    file != unmarkedFinal && SessionPerformanceLog.hasRecorderProvenance(context, file)
+            }?.singleOrNull()
+            assertTrue("recovery should publish the authenticated source", recovered != null)
+        } finally {
+            source.delete()
+            File(directory, source.name + ".recorder").delete()
+            directory.listFiles { file -> file.name.startsWith("$base-") }?.forEach {
+                it.delete()
+                File(it.parentFile, it.name + ".recorder").delete()
+            }
             SessionPrefs.setPerformanceBenchmarkLogs(context, originalConsent)
         }
     }
