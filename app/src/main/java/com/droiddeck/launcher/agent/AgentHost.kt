@@ -12,11 +12,13 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.droiddeck.launcher.R
+import com.droiddeck.launcher.core.AddonPack
 import com.droiddeck.launcher.runtime.GuestDnsServer
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.session.OrphanReaper
 import com.droiddeck.launcher.session.SessionPrefs
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 
 /**
@@ -552,6 +554,8 @@ object AgentHost {
      * droiddeckctl reaches the app.
      */
     fun guest(app: Context, command: List<String>, workdir: String = "/root", connectAdb: Boolean = true, fakeRoot: Boolean = false): ProcessBuilder {
+        if (!AddonPack.PROOT.await(app)) throw IOException(
+            "Couldn't install the patched PRoot runtime. Check your connection and try again. ${AddonPack.PROOT.failure.orEmpty()}")
         val adb = AgentAdb.prepare(app)
         val root = LinuxRuntime.rootDir(app)
         runCatching { com.droiddeck.launcher.runtime.LinuxNetworkLinkComponent(app, root).publish() }
