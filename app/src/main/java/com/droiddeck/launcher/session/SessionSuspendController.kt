@@ -652,16 +652,19 @@ internal class SessionSuspendController(
             return
         }
         val start = nowMillis()
-        for (record in chosen) send(record, SIGURG)
-        var swap = memoryKb(chosen).second
-        var unchanged = 0
         try {
-            while (!closing && nowMillis() - start < READ_BACK_TIMEOUT_MS) {
-                sleep(READ_BACK_POLL_MS)
-                val current = memoryKb(chosen).second
-                unchanged = if (current == swap) unchanged + 1 else 0
-                swap = current
-                if (swap == 0L || unchanged >= READ_BACK_STABLE_POLLS) break
+            // The largest one, the game, alone first: each stops reading once little memory is free.
+            for (group in listOf(chosen.take(1), chosen.drop(1))) {
+                for (record in group) send(record, SIGURG)
+                var swap = memoryKb(group).second
+                var unchanged = 0
+                while (group.isNotEmpty() && !closing && nowMillis() - start < READ_BACK_TIMEOUT_MS) {
+                    sleep(READ_BACK_POLL_MS)
+                    val current = memoryKb(group).second
+                    unchanged = if (current == swap) unchanged + 1 else 0
+                    swap = current
+                    if (swap == 0L || unchanged >= READ_BACK_STABLE_POLLS) break
+                }
             }
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()

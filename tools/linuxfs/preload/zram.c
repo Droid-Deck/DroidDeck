@@ -43,6 +43,15 @@
 #define ZR_INLINE_KB (32UL << 10)
 #define ZR_INLINE_CHUNKS 512UL
 #define ZR_FAILED (~0UL)
+#ifndef ZR_MEMINFO
+#define ZR_MEMINFO "/proc/meminfo"
+#endif
+#ifndef ZR_PRESSURE
+#define ZR_PRESSURE "/proc/pressure/memory"
+#endif
+#define ZR_FREE_SHARE 16
+#define ZR_STALL_US 10000L
+#define ZR_STALL_MS 250L
 #define ZR_CANCELLED (-2L)
 #define ZR_FUTEX_WAIT 0
 #define ZR_PTRACE_DETACH 17
@@ -326,6 +335,57 @@ static int zr_eligible(const char *line, int compress, unsigned long *start, uns
   return *p == 0 || zr_prefix(p, "[heap]") || zr_prefix(p, "[anon:");
 }
 
+static long zr_field(const char *text, const char *key);
+
+static void zr_nap(int *word, int value, long ms) {
+  struct { long sec, nsec; } wait = {ms / 1000, ms % 1000 * 1000000};
+  zr_sys(SYS_futex, word, ZR_FUTEX_WAIT, value, &wait, NULL, 0);
+}
+
+static long zr_now_ms(void) {
+  struct { long sec, nsec; } now = {0, 0};
+  zr_sys(SYS_clock_gettime, CLOCK_MONOTONIC, &now);
+  return now.sec * 1000 + now.nsec / 1000000;
+}
+
+static long zr_stalled_us(void) {
+  char text[256];
+  long n = zr_read_text(ZR_PRESSURE, text, sizeof(text) - 1), total = -1;
+  for (long i = 0; i < n; i++) {
+    if (text[i] != '=') continue;
+    total = 0;
+    while (++i < n && text[i] >= '0' && text[i] <= '9') total = total * 10 + (text[i] - '0');
+  }
+  return total;
+}
+
+// The kernel counts reading from swap as a memory stall. Android's low memory killer ends programs, this
+// session's included, when stalls add up while little memory is free, however much of it is reclaimable.
+static int zr_may_read(void) {
+  static long window_ms, window_us;
+  char text[160];
+  unsigned long want;
+  long n = zr_read_text(ZR_MEMINFO, text, sizeof(text) - 1);
+  if (n > 0) {
+    text[n] = 0;
+    if (zr_field(text, "MemFree:") < zr_field(text, "MemTotal:") / ZR_FREE_SHARE) return 0;
+  }
+  if (zr_mode(&want) != 0) return 0;
+  long stalled = zr_stalled_us(), now = zr_now_ms();
+  if (stalled < 0 || zr_visits != ZR_FAILED) return 1;
+  if (now - window_ms < ZR_STALL_MS && stalled - window_us > ZR_STALL_US) {
+    int word = 0;
+    zr_nap(&word, 0, ZR_STALL_MS - (now - window_ms));
+    now = zr_now_ms();
+    stalled = zr_stalled_us();
+  }
+  if (now - window_ms >= ZR_STALL_MS) {
+    window_ms = now;
+    window_us = stalled;
+  }
+  return 1;
+}
+
 static void zr_read_back(int pagemap, unsigned long start, unsigned long end) {
   pid_t self = (pid_t)zr_sys(SYS_getpid);
   struct iovec local = {zr_sink, 0};
@@ -340,6 +400,10 @@ static void zr_read_back(int pagemap, unsigned long start, unsigned long end) {
       if (!(zr_entries[i] & ZR_SWAPPED)) continue;
       zr_iov[n].iov_base = (void *)(addr + i * zr_page);
       zr_iov[n++].iov_len = 1;
+    }
+    if (n > 0 && !zr_may_read()) {
+      zr_visits = 0;
+      return;
     }
     for (unsigned long done = 0; done < n;) {
       local.iov_len = n - done;
@@ -500,17 +564,6 @@ static int zr_read_small(const char *path, char *text, long size) {
   do n = zr_sys(SYS_read, fd, text, size); while (n == -EINTR);
   zr_sys(SYS_close, fd);
   return n > 0 ? (int)n : 0;
-}
-
-static void zr_nap(int *word, int value, long ms) {
-  struct { long sec, nsec; } wait = {ms / 1000, ms % 1000 * 1000000};
-  zr_sys(SYS_futex, word, ZR_FUTEX_WAIT, value, &wait, NULL, 0);
-}
-
-static long zr_now_ms(void) {
-  struct { long sec, nsec; } now = {0, 0};
-  zr_sys(SYS_clock_gettime, CLOCK_MONOTONIC, &now);
-  return now.sec * 1000 + now.nsec / 1000000;
 }
 
 static size_t zr_digits(char *out, long value) {
