@@ -1676,7 +1676,6 @@ static void settle_unwaited(void) {
             const int r = poll(&p, 1, -1);
             if (r > 0 && (p.revents & POLLIN)) break;
             if (r < 0 && errno == EINTR) continue;
-            if (r > 0 && (p.revents & (POLLERR | POLLHUP | POLLNVAL))) break;
         }
     }
     g_unwaited = NULL;
