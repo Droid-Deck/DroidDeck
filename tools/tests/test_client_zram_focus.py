@@ -443,9 +443,21 @@ check "" "" " 413150"
                 'dd_largest_first; echo "[${_dd_sorted[*]}]"' % source,
                 env={'PATH': f'{shims}:/usr/bin:/bin'},
             )
+            proc = Path(tmp) / 'proc'
+            (proc / '101').mkdir(parents=True)
+            (proc / '102').mkdir(parents=True)
+            (proc / '102/status').write_text('RssAnon: 512 kB\nVmSwap: 0 kB\n')
+            usage_src = function_source('dd_zram_usage').replace('/proc/$_p/status', str(proc) + '/$_p/status')
+            real_result = run_bash(
+                f'{usage_src}\n{source}\n_dd_anon=999\ndd_largest_first 101 102; echo "${{_dd_sorted[*]}}|$_dd_anon"',
+                env={'PATH': f'{shims}:/usr/bin:/bin'},
+            )
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual('', result.stderr)
         self.assertEqual(['20 50 10 30 40', '99', '[]'], result.stdout.splitlines())
+        self.assertEqual(0, real_result.returncode, real_result.stderr)
+        self.assertEqual('', real_result.stderr)
+        self.assertEqual('102 101|512', real_result.stdout.strip())
 
     def test_dd_zram_scan_checks_epic_hidden_environ_without_forking_grep(self):
         with tempfile.TemporaryDirectory() as tmp:

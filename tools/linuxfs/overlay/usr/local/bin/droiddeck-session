@@ -1812,7 +1812,7 @@ case $mode in
           [ -n "$start" ] || continue
           case $pid in ''|*[!0-9]*) continue ;; esac
           stat=
-          IFS= read -r -d '' stat < "/proc/$pid/stat" 2>/dev/null || [ -n "$stat" ] || continue
+          IFS= read -r -d '' stat 2>/dev/null < "/proc/$pid/stat" || [ -n "$stat" ] || continue
           stat=${stat%$'\n'}
           case $stat in *') '*) ;; *) continue ;; esac
           tail=${stat##*') '}
