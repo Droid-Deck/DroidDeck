@@ -1664,21 +1664,20 @@ static int state_unfinished_fd(const struct surface *s, const struct surface_sta
     return fd;
 }
 
-static void settle_unwaited(void) {
+static int settle_unwaited(void) {
     struct surface *s = g_unwaited;
-    if (!s) return;
+    if (!s) return 1;
     struct dmabuf_buffer *db = s->dmabuf_buf;
     for (int i = -1; db && i < db->n_planes; i++) {
         const int fd = i < 0 ? dd_frame_acquire_fd(&s->frame_acquire) : db->fd[i];
         if (fd < 0) continue;
         struct pollfd p = {.fd = fd, .events = POLLIN};
-        for (;;) {
-            const int r = poll(&p, 1, -1);
-            if (r > 0 && (p.revents & POLLIN)) break;
-            if (r < 0 && errno == EINTR) continue;
-        }
+        int r;
+        do { r = poll(&p, 1, 0); } while (r < 0 && errno == EINTR);
+        if (r <= 0 || !(p.revents & POLLIN)) return 0;
     }
     g_unwaited = NULL;
+    return 1;
 }
 
 static void surface_state_discard(struct surface_state *st) {
@@ -3326,6 +3325,8 @@ static int on_pictures_finished(int fd, uint32_t mask, void *data) {
 }
 
 static void render_scene(int64_t scene_clock_ns) {
+    /* Never stall the Wayland event loop or read a producer buffer whose fence is pending. */
+    if (!settle_unwaited()) return;
     sc_layer_begin_scene();
     vkp_framegen_pace();
     g_scene_due_ns = scene_next_due(scene_clock_ns, g_scene_due_ns, g_fps_limit);
@@ -3559,8 +3560,11 @@ static void render_scene(int64_t scene_clock_ns) {
                 r = sc_layer_present(dl.d[li].img, copy_chosen ? dd_frame_acquire_fd(&ls->frame_acquire) : -1, w, h, ld,
                                      ls ? droiddeck_surface_color(ls) : NULL,
                                      over == 1 ? &dl.d[li + 1] : NULL, &ov);
-                if (copy_chosen && r == 0 && sc_layer_copy_ns() >= 0)
-                    ahb_swapchain_copied(sc_layer_copy_ns());
+                if (copy_chosen && r == 0) {
+                    const int64_t copy_ns = sc_layer_copy_ns();
+                    if (copy_ns >= 0) ahb_swapchain_copied(copy_ns);
+                    else r = -1;
+                }
                 ov_done = 1;
             }
         }
