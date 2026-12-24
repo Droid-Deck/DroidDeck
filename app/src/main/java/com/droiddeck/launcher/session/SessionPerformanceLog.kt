@@ -318,8 +318,9 @@ object SessionPerformanceLog {
                         throw failure
                     }
                     published.setLastModified(System.currentTimeMillis())
-                    directory.listFiles { candidate -> candidate.isFile && candidate.extension == "csv" }
-                        ?.sortedByDescending { it.lastModified() }
+                    directory.listFiles { candidate ->
+                        candidate.isFile && candidate.extension == "csv" && hasRecorderProvenance(context, candidate)
+                    }?.sortedByDescending { it.lastModified() }
                         ?.drop(SessionPaths.KEEP_SESSIONS)
                         ?.forEach { deleteCsvAndMarkers(it) }
                 }.onFailure {
@@ -391,8 +392,9 @@ object SessionPerformanceLog {
                 Log.w(TAG, "could not recover interrupted benchmark CSV", it)
             }
         }
-        directory.listFiles { file -> file.isFile && file.extension == "csv" }
-            ?.sortedByDescending { it.lastModified() }?.drop(SessionPaths.KEEP_SESSIONS)
+        directory.listFiles { file ->
+            file.isFile && file.extension == "csv" && hasRecorderProvenance(context, file)
+        }?.sortedByDescending { it.lastModified() }?.drop(SessionPaths.KEEP_SESSIONS)
             ?.forEach { deleteCsvAndMarkers(it) }
     }
     /** Immediately stops an active recording and discards its unshared session CSV. */
