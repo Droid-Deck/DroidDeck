@@ -125,7 +125,26 @@ object SessionPerformanceLog {
 
     private fun recorderMarker(file: File) = File(file.parentFile, file.name + ".recorder")
 
-    internal fun hasRecorderProvenance(file: File): Boolean = recorderMarker(file).isFile
+    private fun provenanceSecret(context: Context): String {
+        val prefs = context.applicationContext.getSharedPreferences("session-performance-log", Context.MODE_PRIVATE)
+        return prefs.getString("provenance-secret", null) ?: java.util.UUID.randomUUID().toString().also {
+            check(prefs.edit().putString("provenance-secret", it).commit())
+        }
+    }
+
+    private fun provenanceValue(context: Context, file: File): String {
+        val input = provenanceSecret(context) + "\n" + canonicalPath(file)
+        return java.security.MessageDigest.getInstance("SHA-256")
+            .digest(input.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+    }
+
+    private fun writeRecorderMarker(context: Context, file: File) {
+        recorderMarker(file).writeText(provenanceValue(context, file) + "\n")
+    }
+
+    internal fun hasRecorderProvenance(context: Context, file: File): Boolean =
+        runCatching { recorderMarker(file).readText().trim() == provenanceValue(context, file) }.getOrDefault(false)
 
     private fun discardOptedOut(file: File) {
         if (file.delete() || !file.exists()) {
@@ -164,7 +183,7 @@ object SessionPerformanceLog {
             }
             runCatching {
                 optOutMarker(file).delete()
-                recorderMarker(file).writeText("droiddeck-session-performance-log\n")
+                writeRecorderMarker(context, file)
                 intervalMs = SessionPrefs.performanceBenchmarkIntervalSeconds(context) * 1_000L
                 file.writeText(
                     "elapsed_ms,interval_seconds,fps_current,fps_average,frametime_ms,frametime_min_ms,frametime_max_ms,frametime_stddev_ms,frametime_p50_ms,frametime_p95_ms,frametime_p99_ms,frame_samples_graph,frames_presented_interval,frames_over_33ms_graph,frames_over_50ms_graph,fps_1_percent_low,fps_0_1_percent_low,slow_frames_last_1s,host_cpu_percent,game_process_cpu_percent,cpu_per_core_percent,cpu_governors,cpu_freq_min_mhz,cpu_freq_max_mhz,cpu_throttle_events_interval,gpu_load_percent,gpu_busy_percent,cpu_clock_mhz,gpu_clock_mhz,cpu_temperature_c,gpu_temperature_c,launcher_cpu_ms_total,game_process_rss_mb,game_process_pss_mb,zram_used_mb,memory_pressure_some_avg10,available_memory_mb,total_memory_mb,used_ram_mb,used_vram_mb,swap_used_mb,battery_percent,battery_temperature_c,battery_power_mw,power_source,thermal_status,display_width,display_height,display_refresh_hz,game_engine,game_output_width,game_output_height,game_refresh_hz,steam_focused,framegen_active,framegen_engine,framegen_mode,framegen_source_fps,framegen_output_fps,framegen_generated_log_delta,framegen_generated_total,framegen_output_source_ratio\n"
@@ -234,7 +253,7 @@ object SessionPerformanceLog {
                         }
                     }
                     recorderMarker(file).delete()
-                    recorderMarker(published).writeText("droiddeck-session-performance-log\n")
+                    writeRecorderMarker(context, published)
                     published.setLastModified(System.currentTimeMillis())
                     directory.listFiles { candidate -> candidate.isFile && candidate.extension == "csv" }
                         ?.sortedByDescending { it.lastModified() }
@@ -286,7 +305,7 @@ object SessionPerformanceLog {
                     }
                 }
                 recorderMarker(source).delete()
-                recorderMarker(published).writeText("droiddeck-session-performance-log\n")
+                writeRecorderMarker(context, published)
                 published.setLastModified(recordingModified)
             }.onFailure {
                 // Keep a validated source if publication failed for an I/O reason; a later
