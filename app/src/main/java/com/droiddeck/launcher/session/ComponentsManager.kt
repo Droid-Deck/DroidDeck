@@ -1094,6 +1094,13 @@ object ComponentsManager {
         Log.i(TAG, "swapped ${info.comp} ${info.version} into ${p.name} ${p.version}")
     }
 
+    /** A user-initiated component action ends automatic ownership before applying the requested change. */
+    internal fun <T> chooseByHand(context: Context, protonId: String, comp: String, action: () -> T): T {
+        require(protonId.isNotBlank() && comp in COMPONENTS)
+        SessionPrefs.setComponentMode(context, comp, ComponentUpdates.MANUAL)
+        return action()
+    }
+
     fun restore(context: Context, protonId: String, comp: String, protonVersion: String): String = synchronized(lock) {
         requireSelectable(context, comp)
         val p = proton(context, protonId)
