@@ -47,7 +47,7 @@ object AgentSetup {
     /** A GET from the userland, which reaches the LAN servers the app's own cleartext policy does not. */
     private fun fetch(app: Context, url: String, token: String?): String {
         // The key goes in on stdin, so it is never in a command line.
-        val process = AgentHost.guest(app, listOf("curl", "-fsSL", "--max-time", "20", "-H", "@-", url), connectAdb = false).start()
+        val process = AgentHost.guest(app, listOf("curl", "-fsSL", "--max-time", "20", "-H", "@-", url), connectAdb = false, requirePatchedProot = true).start()
         process.outputStream.bufferedWriter().use { if (token != null) it.write("Authorization: Bearer $token\n") }
         val output = process.inputStream.bufferedReader().readText()
         check(process.waitFor(30, TimeUnit.SECONDS) && process.exitValue() == 0) { output.trim().lines().lastOrNull()?.takeIf { it.isNotEmpty() } ?: "Cannot reach $url" }
