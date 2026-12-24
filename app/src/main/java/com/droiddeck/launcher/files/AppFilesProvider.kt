@@ -244,7 +244,7 @@ class AppFilesProvider : DocumentsProvider() {
             val children = dir.listFiles() ?: return true
             return children.any { child ->
                 if (child.isFile) {
-                    child.name == SessionPerformanceLog.FILE || child.name.endsWith(".opted-out") ||
+                    child.name == SessionPerformanceLog.FILE || child.name.endsWith(".opted-out") || child.name.endsWith(".recorder") ||
                         child.name.startsWith(".") && (child.name.endsWith(".recording") || child.name.endsWith(".csv.pending"))
                 } else if (child.isDirectory) {
                     contains(child)
