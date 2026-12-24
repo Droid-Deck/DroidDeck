@@ -462,6 +462,8 @@ int main(void) {
     build_stuck = 1;
     const int entered_uncounted = build_entered;
     while (build_entered == entered_uncounted) assert(!ready(640, 360));
+    /* A same-directory setup notification must not hide the ended-build marker on completion. */
+    npu_sr_set_dir("/data");
     for (int i = 0; i < 800 && kill_calls < 2; i++) usleep(10000);
     assert(kill_calls == 2);
     wait_let_go();
