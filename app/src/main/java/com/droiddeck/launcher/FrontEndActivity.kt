@@ -956,15 +956,16 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         pickSave(LauncherJobs.SavePicker.DIRECTORY,
             InAppFilePicker.buildDirIntent(this, getString(R.string.game_file_folder), gameSyncFolder)) { a, folder ->
             a.saveAction(a.getString(R.string.game_frontend_files)) {
+                var skipped: String? = null
                 val saved = if (game != null) GameFiles.export(a, folder, game)
                 else {
-                    GameFileSync.enable(a, folder)
+                    skipped = GameFileSync.skippedMessage(a, GameFileSync.enable(a, folder))
                     folder
                 }
                 a.ui.post {
                     a.gameSyncFolder = GameFileSync.folder(a)
                 }
-                a.getString(R.string.game_file_exported, saved.path)
+                skipped ?: a.getString(R.string.game_file_exported, saved.path)
             }
         }
     }
@@ -1138,8 +1139,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         val files = game.gameFiles?.takeIf { game.source == com.droiddeck.launcher.stores.Store.XBOX.id }
         val steamClient = Library.fromSteamClient(game)
         if (files == null && !steamClient) {
-            if (startGame(game, returnHome, onHandled, request)) onSettled()
-            else launchCoordinator.releaseHandling(request)
+            startAndSettle(game, returnHome, onHandled, request, onSettled)
             return
         }
         val app = applicationContext
@@ -1160,8 +1160,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                     }
                     else -> {
                         if (uncached) android.widget.Toast.makeText(this, getString(R.string.game_steam_offline_uncached, game.name), android.widget.Toast.LENGTH_LONG).show()
-                        if (startGame(game, returnHome, onHandled, request)) onSettled()
-                        else launchCoordinator.releaseHandling(request)
+                        startAndSettle(game, returnHome, onHandled, request, onSettled)
                     }
                 }
             }
@@ -1174,14 +1173,45 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         return startWithSteam(game, returnHome)
     }
 
-    private fun startWithSteam(game: Library.SteamGame, returnHome: Boolean): Boolean {
+    /** Starts the game, then settles its launch. */
+    private fun startAndSettle(
+        game: Library.SteamGame, returnHome: Boolean, onHandled: () -> Unit, ticket: LaunchTicket, onSettled: () -> Unit,
+    ) {
+        fun settle(started: Boolean) = if (started) onSettled() else launchCoordinator.releaseHandling(ticket)
+        // Steam starts the game, so the session gets its trainers here, as in launchWithoutSteam.
+        val app = applicationContext
+        val folder = game.gameFiles?.path
+        val wantsTrainers = folder != null &&
+            runCatching { com.droiddeck.launcher.frontend.Trainers.load(app, folder).any { it.enabled } }.getOrDefault(false)
+        if (!wantsTrainers || !com.droiddeck.launcher.session.NoSteamLaunch.needsAddedGame(game) ||
+            com.droiddeck.launcher.session.NoSteamLaunch.enabled(this, game)) {
+            settle(startGame(game, returnHome, onHandled, ticket))
+            return
+        }
+        Thread({
+            val added = runCatching { com.droiddeck.launcher.session.NoSteamLaunch.addedGame(app, game) }.getOrNull()
+            val trainers = runCatching {
+                added?.let { com.droiddeck.launcher.frontend.Trainers.entriesJson(app, it) }.orEmpty()
+            }.getOrDefault("")
+            val trainerGame = added?.let { com.droiddeck.launcher.frontend.Trainers.gameExe(app, it) }.orEmpty()
+            ui.post {
+                onHandled()
+                settle(launchCoordinator.isCurrent(ticket) && !isFinishing && !isDestroyed &&
+                    startWithSteam(game, returnHome, trainers, trainerGame))
+            }
+        }, "game-trainers").start()
+    }
+
+    private fun startWithSteam(
+        game: Library.SteamGame, returnHome: Boolean, trainers: String? = null, trainerGame: String? = null,
+    ): Boolean {
         if (SessionState.running && !SessionState.closing) {
             if (SessionState.mode != SessionService.MODE_STEAM) {
                 android.widget.Toast.makeText(this, R.string.game_link_session_busy, android.widget.Toast.LENGTH_LONG).show()
                 return true
             }
             val steamVr = game.gameIdString == com.droiddeck.launcher.gpu.SteamVr.APP_ID
-            if (!steamVr && !SessionService.launchGame(this, game.gameIdString)) {
+            if (!steamVr && !SessionService.launchGame(this, game.gameIdString, trainers, trainerGame)) {
                 android.widget.Toast.makeText(this, R.string.game_link_failed, android.widget.Toast.LENGTH_LONG).show()
                 return false
             }
@@ -1192,18 +1222,21 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
             return true
         }
-        return startSession(Intent(this, SessionActivity::class.java)
-                .returnTo(returnHome)
-                .apply {
-                    if (game.gameIdString == com.droiddeck.launcher.gpu.SteamVr.APP_ID) {
-                        putExtra(SessionActivity.EXTRA_STEAMVR, true)
-                    } else {
-                        putExtra(SessionService.EXTRA_STEAM_URL,
-                            com.droiddeck.launcher.frontend.GameLaunchLink.steamUrl(game.gameIdString))
-                        putExtra(SessionService.EXTRA_FRONTEND_STEAM_GAME, true)
-                    }
+        val next = Intent(this, SessionActivity::class.java)
+            .returnTo(returnHome)
+            .apply {
+                if (game.gameIdString == com.droiddeck.launcher.gpu.SteamVr.APP_ID) {
+                    putExtra(SessionActivity.EXTRA_STEAMVR, true)
+                } else {
+                    putExtra(SessionService.EXTRA_STEAM_URL,
+                        com.droiddeck.launcher.frontend.GameLaunchLink.steamUrl(game.gameIdString))
+                    putExtra(SessionService.EXTRA_FRONTEND_STEAM_GAME, true)
                 }
-                .playing(game), steamSession = true)
+                if (trainers != null) putExtra(SessionService.EXTRA_TRAINERS, trainers)
+                if (trainerGame != null) putExtra(SessionService.EXTRA_TRAINER_GAME, trainerGame)
+            }
+            .playing(game)
+        return startSession(next, steamSession = true)
     }
 
     private fun Intent.playing(game: Library.SteamGame): Intent =
@@ -1240,6 +1273,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             val added = if (com.droiddeck.launcher.session.NoSteamLaunch.needsAddedGame(game)) runCatching { com.droiddeck.launcher.session.NoSteamLaunch.addedGame(app, game) }.getOrNull() else null
             val shortcut = if (game.library == Library.STEAM_SHORTCUT) runCatching { com.droiddeck.launcher.frontend.SteamShortcuts.entry(app, game) }.getOrNull() else null
             val command = com.droiddeck.launcher.session.NoSteamLaunch.command(game, added, shortcut)
+            val trainers = runCatching {
+                added?.let { com.droiddeck.launcher.frontend.Trainers.entriesJson(app, it) }.orEmpty()
+            }.getOrDefault("")
+            val trainerGame = added?.let { com.droiddeck.launcher.frontend.Trainers.gameExe(app, it) }.orEmpty()
             ui.post {
                 onHandled()
                 if (!launchCoordinator.isCurrent(request) || isFinishing || isDestroyed) {
@@ -1248,7 +1285,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 }
                 // The shortcut can no longer be started directly, such as when its ID became shared; Steam still can.
                 if (command == null && game.library == Library.STEAM_SHORTCUT) {
-                    if (!startWithSteam(game, returnHome)) launchCoordinator.releaseHandling(request)
+                    if (!startWithSteam(game, returnHome, trainers, trainerGame)) launchCoordinator.releaseHandling(request)
                     return@post
                 }
                 if (command == null) {
@@ -1263,6 +1300,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                     .putExtra(SessionService.EXTRA_PROGRAM, command.program)
                     .putExtra(SessionService.EXTRA_PROGRAM_ARGS, command.args.toTypedArray())
                     .putExtra(SessionService.EXTRA_GAME_ID, com.droiddeck.launcher.session.NoSteamLaunch.scope(game))
+                    .putExtra(SessionService.EXTRA_TRAINERS, trainers)
+                    .putExtra(SessionService.EXTRA_TRAINER_GAME, trainerGame)
                     .playing(game)
                 when {
                     !SessionState.running || SessionState.closing -> startSessionOrWait(next)
@@ -2226,6 +2265,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         }
         if (wanted.isNotEmpty()) requestPermissions(wanted.toTypedArray(), 1)
         com.droiddeck.launcher.session.Onboarding.onFirstRunReady = firstRunReady
+        com.droiddeck.launcher.session.Onboarding.onRetry = retryStep
         Thread({ com.droiddeck.launcher.stores.StoreAccounts.encryptAll(this) }, "store-credentials").start()
         if (!SessionState.running) Thread({
             com.droiddeck.launcher.session.LogMigration.run(this)
@@ -2621,6 +2661,15 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         runOnUiThread { if (front) autoStartSteam() }
     }
 
+    private val retryStep: (com.droiddeck.launcher.session.Onboarding.Step) -> Unit = { step ->
+        when (step) {
+            com.droiddeck.launcher.session.Onboarding.Step.RUNTIME ->
+                if (catalogFresh) autoUpdateRuntime(again = true) else if (!busy) Thread({ checkCatalog() }, "catalog").start()
+            com.droiddeck.launcher.session.Onboarding.Step.PROTON -> protons.retryOwn()
+            com.droiddeck.launcher.session.Onboarding.Step.STEAM -> protons.ensureSteamClient()
+        }
+    }
+
     private fun autoStartSteam() {
         if (isFinishing || isDestroyed || SessionState.running || !inFront) return
         if (busy) autoSteamPending = true else playSteam()
@@ -2638,7 +2687,9 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     override fun onResume() {
         super.onResume()
         inFront = true
+        com.droiddeck.launcher.session.Onboarding.resumed()
         if (!com.droiddeck.launcher.session.SessionState.running) com.droiddeck.launcher.ui.runPendingBionicMoves(this)
+        if (!com.droiddeck.launcher.session.SessionState.running) com.droiddeck.launcher.core.RedmagicPerformance.recoverAsync(this)
         com.droiddeck.launcher.power.PowerManager.syncGameSpaceFan(this)
         if (!homeChoiceOpen) {
             HomeApp.releaseUnusedHomeEntry(this)
@@ -2814,6 +2865,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         SessionPrefs.sessionPrefs(this).unregisterOnSharedPreferenceChangeListener(suspendPrefListener)
         // The queued launch was saved before this; a restored activity keeps its copy, and this one must not start it too.
         if (com.droiddeck.launcher.session.Onboarding.onFirstRunReady === firstRunReady) com.droiddeck.launcher.session.Onboarding.onFirstRunReady = null
+        if (com.droiddeck.launcher.session.Onboarding.onRetry === retryStep) com.droiddeck.launcher.session.Onboarding.onRetry = null
         queuedLaunchRunner.destroy()
         ui.removeCallbacks(rehideSystemBars)
         triggerKeys.cancel()
@@ -3038,11 +3090,11 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             onViewProton = { components.compProton = it },
             defaultProtonId = components.compDefault,
             onComp = { components.compComp = it },
-            onSwap = { file -> components.compProton?.let { pid -> components.componentAction(getString(R.string.comp_busy_swapping)) { ComponentsManager.swap(this, pid, file) } } },
-            onRestore = { version -> components.compProton?.let { pid -> components.componentAction(getString(R.string.comp_busy_restoring)) { ComponentsManager.restore(this, pid, components.compComp, version) } } },
-            onCancelQueued = { components.compProton?.let { pid -> components.componentAction(getString(R.string.comp_busy_cancelling)) { ComponentsManager.cancelQueued(this, pid, components.compComp); getString(R.string.comp_swap_cancelled) } } },
+            onSwap = { file -> components.compProton?.let { pid -> val comp = components.compComp; components.componentAction(getString(R.string.comp_busy_swapping)) { ComponentsManager.chooseByHand(this, pid, comp) { ComponentsManager.swap(this, pid, file) } } } },
+            onRestore = { version -> components.compProton?.let { pid -> val comp = components.compComp; components.componentAction(getString(R.string.comp_busy_restoring)) { ComponentsManager.chooseByHand(this, pid, comp) { ComponentsManager.restore(this, pid, comp, version) } } } },
+            onCancelQueued = { components.compProton?.let { pid -> val comp = components.compComp; components.componentAction(getString(R.string.comp_busy_cancelling)) { ComponentsManager.chooseByHand(this, pid, comp) { ComponentsManager.cancelQueued(this, pid, comp); getString(R.string.comp_swap_cancelled) } } } },
             onDeletePackage = { file -> components.componentAction(getString(R.string.comp_busy_deleting)) { ComponentsManager.deletePackage(this, file) } },
-            onDeleteOriginal = { version -> components.compProton?.let { pid -> components.componentAction(getString(R.string.comp_busy_deleting)) { ComponentsManager.deleteOriginal(this, pid, components.compComp, version) } } },
+            onDeleteOriginal = { version -> components.compProton?.let { pid -> val comp = components.compComp; components.componentAction(getString(R.string.comp_busy_deleting)) { ComponentsManager.deleteOriginal(this, pid, comp, version) } } },
             onDownload = { components.downloadComponent(it) },
             onRefresh = {
                 components.refreshComponentCatalog()
@@ -4314,15 +4366,16 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         }, "runtime-operation").start()
     }
 
-    private fun autoUpdateRuntime() {
+    private fun autoUpdateRuntime(again: Boolean = false) {
         val release = available?.takeIf { catalogFresh } ?: return
-        if (!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) || runtimeChangesBlocked() || removalPending) return
+        val allowed = lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) || again && com.droiddeck.launcher.runtime.RuntimeInstallService.inForeground()
+        if (!allowed || runtimeChangesBlocked() || removalPending) return
         if (com.droiddeck.launcher.session.SessionSnapshots.any(this)) return
         if (installed != null) com.droiddeck.launcher.runtime.RuntimeAutoUpdate.seed(this)
         if (release.version == installed) return
         if (installed == null && (OfflineMode.enabled(this) || !com.droiddeck.launcher.core.DeviceSupport.canDraw(this) ||
                 !com.droiddeck.launcher.frontend.AutoComponents.online(this) || com.droiddeck.launcher.frontend.AutoComponents.firstRunHeldBack(this))) return
-        if (com.droiddeck.launcher.runtime.RuntimeAutoUpdate.claim(this, installed, release.version)) {
+        if (com.droiddeck.launcher.runtime.RuntimeAutoUpdate.claim(this, installed, release.version, downloadGapMs = if (again) 0L else com.droiddeck.launcher.runtime.RuntimeAutoUpdate.DOWNLOAD_RETRY_MS)) {
             Log.i(TAG, "runtime: installing ${release.version} over ${installed ?: "nothing"} by itself")
             if (installed == null) protons.prefetchOwn()
             install(release)
@@ -4333,10 +4386,16 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         val release = LinuxRuntimeInstaller.fetchRelease()
         Log.i(TAG, "catalog: " + (release?.version ?: "unreachable"))
         ui.post {
-            if (release == null) return@post
+            if (isDestroyed) return@post
+            if (release == null) {
+                if (!catalogFresh && !LinuxRuntime.isInstalled(this) && !OfflineMode.enabled(this) && com.droiddeck.launcher.core.DeviceSupport.canDraw(this) &&
+                    com.droiddeck.launcher.runtime.RuntimeAutoUpdate.installsItself(this))
+                    com.droiddeck.launcher.session.Onboarding.cannotStart(com.droiddeck.launcher.session.Onboarding.Step.RUNTIME)
+                return@post
+            }
             available = release
             catalogFresh = true
-            autoUpdateRuntime()
+            autoUpdateRuntime(again = true)
         }
     }
 

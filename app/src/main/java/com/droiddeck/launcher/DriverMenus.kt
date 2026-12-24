@@ -51,7 +51,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
     var pairPercent by mutableIntStateOf(-1)
     var autoStatus by mutableStateOf("")
     var activeBundle by mutableStateOf<String?>(null)
-    private var lastAutoCheck = 0L
+    private var autoChecked = false
     private var pairModeOpen by mutableStateOf(false)
     var restartPending by mutableStateOf(false)
         private set
@@ -249,6 +249,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
         }
         SessionPrefs.setGpuDriverMode(activity, mode)
         autoStatus = ""
+        if (!auto) noteAuto(null)
         if (returningToAuto) {
             AutoDriverTrial.reset(activity)
             lastAutoCheck = 0L
@@ -309,13 +310,17 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
         }
         AutoDriverTrial.rollbackDue(activity)?.let { trial ->
             AutoDriverTrial.rollBack(activity, trial)
+            noteAuto("${trial.name} rolled back")
             autoStatus = activity.getString(R.string.drivers_rolled_back, trial.name)
             // The drivers before the trial on a Mali are the runtime's Turnip, which finds no GPU there.
             if (gpu.family.mali && maliHasNoRoute()) useMaliFallback(trial.name)
             refreshDrivers()
             return
         }
-        if (!force && System.currentTimeMillis() - lastAutoCheck < RELEASE_CHECK_INTERVAL_MS) return
+        val firstPair = DriverPairs.autoEligible(gpu) && !pairInstalled()
+        val interval = if (firstPair) FIRST_PAIR_CHECK_INTERVAL_MS else RELEASE_CHECK_INTERVAL_MS
+        if (!force && (firstPair || autoChecked) && System.currentTimeMillis() - lastAutoCheck < interval) return
+        autoChecked = true
         lastAutoCheck = System.currentTimeMillis()
         val displayChanged = SessionPrefs.androidDriver(activity) != QuestExperimental.defaultAndroidDriver()
         if (QuestExperimental.applyAutoDrivers(activity)) {
@@ -363,7 +368,9 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                     pair?.key?.let { key -> DriverPairs.isNonAdreno(key) } == true || TurnipReleases.cached(activity)?.failed?.contains(it) == true
                 }
                 ?: activity.getString(R.string.setup_offline)
-            val holdBack = !force && com.droiddeck.launcher.frontend.AutoComponents.constrained(activity)
+            val holdBack = !force && com.droiddeck.launcher.frontend.AutoComponents.let {
+                if (pairInstalled()) it.constrained(activity) else it.metered(activity)
+            }
             runCatching { com.droiddeck.launcher.gpu.VulkanInfo.query() }
             ui.post {
                 releaseChecking = false
@@ -375,18 +382,23 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                 val key = DriverPairs.recommendedKey(gpu, pairs)
                 val pair = pairs.firstOrNull { it.key == key }
                 val row = pairRows.firstOrNull { it.key == key }
+                val listIncomplete = checkFailed || TurnipReleases.cached(activity)?.failed?.contains(TurnipReleases.NON_ADRENO_LABEL) == true
+                if (pair == null || !pair.complete) noteAuto(
+                    "$key ${if (pair == null) "not" else "incomplete"} in the list; " +
+                        if (failure != null) "check failed: ${problem ?: failure.javaClass.simpleName}"
+                        else "failed sources: ${TurnipReleases.cached(activity)?.failed.orEmpty().ifEmpty { listOf("none") }.joinToString()}")
                 when {
                     row?.active == true -> {
+                        noteAuto("$key installed")
                         if (MaliAutoRoute.shouldEnd(
                                 SessionPrefs.maliFallbackByAuto(activity), gpu.family.mali,
                                 pair?.key?.let { DriverPairs.isNonAdreno(it) } == true,
                             )) endMaliFallback()
-                        autoStatus = if (checkFailed || TurnipReleases.cached(activity)?.failed?.contains(TurnipReleases.NON_ADRENO_LABEL) == true)
+                        autoStatus = if (listIncomplete)
                             activity.getString(R.string.drivers_up_to_date_check_failed, failureReason(problem, pair))
                         else activity.getString(R.string.upd_current_status)
                     }
-                    gpu.family == GpuInfo.Family.POWERVR && (pair == null || !pair.complete) &&
-                        (checkFailed || TurnipReleases.cached(activity)?.failed?.contains(TurnipReleases.NON_ADRENO_LABEL) == true) -> {
+                    gpu.family == GpuInfo.Family.POWERVR && (pair == null || !pair.complete) && listIncomplete -> {
                         if (gpu.name.contains("Xclipse", ignoreCase = true) && DriverPairs.xclipseNeedsUpstream(gpu.name)) {
                             if (!SessionState.running) SessionPrefs.ensurePowerVrAutoDrivers(activity, powerVr = true, autoOwnedOnly = true)
                         } else {
@@ -405,8 +417,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                         autoStatus = activity.getString(R.string.drivers_powervr_builtin)
                         refreshDrivers()
                     }
-                    gpu.family.mali && (pair == null || !pair.complete) &&
-                        (checkFailed || TurnipReleases.cached(activity)?.failed?.contains(TurnipReleases.NON_ADRENO_LABEL) == true) -> {
+                    gpu.family.mali && (pair == null || !pair.complete) && listIncomplete -> {
                         // The list could not be read: nothing is known to be missing, so a working route stays.
                         // With no open driver, Venus or bridge the session would run the runtime's Turnip,
                         // which finds no GPU on a Mali, so the stand-in goes on anyway.
@@ -421,17 +432,26 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                         autoStatus = useMaliFallback(key?.let { DriverPairs.nonAdrenoName(it) } ?: gpu.name)
                         refreshDrivers()
                     }
-                    pair == null || !pair.complete ->
+                    pair == null || !pair.complete -> {
                         autoStatus = problem?.let { activity.getString(R.string.upd_couldnt_check, it) } ?: activity.getString(R.string.drivers_recommended_unpublished)
+                    }
                     AutoDriverTrial.release(pair) in AutoDriverTrial.bad(activity) -> {
+                        noteAuto("${pair.key} skipped: rolled back earlier")
                         autoStatus = activity.getString(R.string.drivers_skipping_bad, pair.name, pair.version)
                         if (gpu.family.mali && maliHasNoRoute()) {
                             useMaliFallback(pair.name)
                             refreshDrivers()
                         }
                     }
-                    held() -> autoStatus = activity.getString(R.string.drivers_auto_waits_for_session)
-                    holdBack && row?.installed != true -> autoStatus = activity.getString(R.string.drivers_auto_waits_for_network, pair.name, pair.version)
+                    held() -> {
+                        lastAutoCheck = 0L
+                        noteAuto("${pair.key} waits for the session to end")
+                        autoStatus = activity.getString(R.string.drivers_auto_waits_for_session)
+                    }
+                    holdBack && row?.installed != true -> {
+                        noteAuto("${pair.key} waits: ${com.droiddeck.launcher.frontend.AutoComponents.constraints(activity)}")
+                        autoStatus = activity.getString(R.string.drivers_auto_waits_for_network, pair.name, pair.version)
+                    }
                     else -> installPair(pair, auto = true)
                 }
             }
@@ -494,8 +514,24 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
         if (SessionPrefs.vkBridge(activity)) return false
         // Venus on a Vulkan 1.1 driver does not start (VenusComponent.wanted), so it is no route.
         if (SessionPrefs.venus(activity) && com.droiddeck.launcher.session.VenusComponent.hostVulkanTooOld(activity) == null) return false
+        return !openLinuxDriverInstalled()
+    }
+
+    private fun noteAuto(state: String?) {
+        if (autoNote == state) return
+        autoNote = state
+        if (state != null) Log.i(TAG, "auto: $state")
+    }
+
+    private fun pairInstalled(): Boolean {
+        val display = SessionPrefs.androidDriver(activity)
+        return openLinuxDriverInstalled() &&
+            ((gpu.family.mali && display == TurnipDriver.AUTO) || TurnipDriver(activity).isInstalled(display))
+    }
+
+    private fun openLinuxDriverInstalled(): Boolean {
         val linux = SessionPrefs.linuxDriver(activity)
-        return linux.isEmpty() || !LinuxVulkanDriverManager(activity).isInstalled(linux)
+        return linux.isNotEmpty() && LinuxVulkanDriverManager(activity).isInstalled(linux)
     }
 
     /** A pair is installed for this Mali: the route Auto switched on in its place goes off again. */
@@ -529,7 +565,10 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
         if (!pair.complete) return
         pairBusy = pair.key
         pairPercent = 0
-        if (auto) autoStatus = activity.getString(R.string.drivers_downloading_pair, pair.name, pair.version)
+        if (auto) {
+            noteAuto("${pair.key} installing")
+            autoStatus = activity.getString(R.string.drivers_downloading_pair, pair.name, pair.version)
+        }
         Thread({
             var downloaded = false
             val result = runCatching {
@@ -551,6 +590,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                     if (auto && SessionPrefs.gpuDriverMode(activity) != SessionPrefs.GPU_DRIVERS_AUTO) return@onSuccess
                     if (auto && held()) {
                         lastAutoCheck = 0L
+                        noteAuto("${pair.key} waits for the session to end")
                         autoStatus = activity.getString(R.string.drivers_auto_waits_for_session)
                         return@onSuccess
                     }
@@ -574,6 +614,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                         )) endMaliFallback()
                     val restart = displayChanged && CompositorHost.isStarted
                     if (auto) {
+                        noteAuto("${pair.key} installed")
                         val trial = AutoDriverTrial.current(activity)
                         val lastGood = trial?.let { setOf(it.previousDisplay, it.previousLinux) } ?: setOf(previousDisplay, previousLinux)
                         val changed = previousDisplay != displayId || previousLinux != linuxId
@@ -596,8 +637,10 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                 }.onFailure { e ->
                     Log.w(TAG, "driver pair ${pair.key}", e)
                     val why = if (e is IllegalArgumentException) e.message else activity.getString(R.string.comp_download_failed, e.message)
-                    if (auto) autoStatus = why ?: activity.getString(R.string.user_apps_download_failed)
-                    else android.widget.Toast.makeText(activity, why, android.widget.Toast.LENGTH_LONG).show()
+                    if (auto) {
+                        if (SessionPrefs.gpuDriverMode(activity) == SessionPrefs.GPU_DRIVERS_AUTO) noteAuto("${pair.key} failed: ${e.message}")
+                        autoStatus = why ?: activity.getString(R.string.user_apps_download_failed)
+                    } else android.widget.Toast.makeText(activity, why, android.widget.Toast.LENGTH_LONG).show()
                 }
                 refreshDrivers()
             }
@@ -703,10 +746,12 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
     }
 
     fun deleteDriver(id: String, linux: Boolean) {
+        val hadPair = pairInstalled()
         val bundle = DriverBundle.containing(activity, id, linux)
         if (bundle != null) {
             DriverBundle.remove(activity, bundle)
             TurnipReleases.forget(activity, bundle.id)
+            if (hadPair && !pairInstalled()) noteAuto(null)
             android.widget.Toast.makeText(activity, activity.getString(R.string.drivers_deleted_bundle, bundle.label), android.widget.Toast.LENGTH_SHORT).show()
             refreshDrivers()
             return
@@ -720,6 +765,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
             if (SessionPrefs.androidDriver(activity) == id) SessionPrefs.setAndroidDriver(activity, TurnipDriver.AUTO)
         }
         TurnipReleases.forget(activity, id)
+        if (hadPair && !pairInstalled()) noteAuto(null)
         android.widget.Toast.makeText(activity, activity.getString(R.string.drivers_deleted, id), android.widget.Toast.LENGTH_SHORT).show()
         refreshDrivers()
     }
@@ -802,9 +848,16 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
         }, "download-turnip").start()
     }
 
-    private companion object {
+    internal companion object {
         const val TAG = "MainActivity"
         const val RELEASE_CHECK_INTERVAL_MS = 3_600_000L
+        const val FIRST_PAIR_CHECK_INTERVAL_MS = 60_000L
+
+        private var lastAutoCheck = 0L
+
+        @Volatile
+        var autoNote: String? = null
+            private set
     }
 }
 

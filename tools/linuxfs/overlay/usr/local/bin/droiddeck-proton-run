@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/python3 /usr/local/bin/droiddeck-helper
 import json
 import os
 import re
@@ -20,14 +20,45 @@ DESKTOP_GL = {"LIBGL_ALWAYS_SOFTWARE": "1", "GALLIUM_DRIVER": "llvmpipe"}
 NOT_DESKTOP_GL = ("MESA_LOADER_DRIVER_OVERRIDE", "LIBGL_KOPPER_DRI2")
 VERB = "waitforexitandrun"
 VERBS = (VERB, "run")
+# Joins a prefix whose game is running: "run" and "waitforexitandrun" first wait for it to end, or stop it.
+JOIN = "runinprefix"
 SHORTCUT_BIT = 0x80000000
 STEAM_APP_LIMIT = 2 ** 31
 
 _compat = None
 
 
+_said = ""
+
+
 def say(message):
+    global _said
+    _said = message
     print("droiddeck-proton-run: %s" % message, file=sys.stderr, flush=True)
+
+
+def reported(run, argv):
+    """run(argv). Whoever starts this runner with a pipe in DD_RUNNER_STATUS_FD reads there why the program did not
+    start; the pipe closes empty when it did."""
+    status = os.environ.pop("DD_RUNNER_STATUS_FD", "")
+    if not status.isdigit():
+        return run(argv)
+    status = int(status)
+    try:
+        os.set_inheritable(status, False)
+    except OSError:
+        return run(argv)
+    try:
+        code = run(argv)
+    except OSError as error:
+        say("could not start: %s" % error)
+        code = 126
+    if code:
+        try:
+            os.write(status, (_said or "status %d" % code).encode("utf-8", "replace")[:1024])
+        except OSError:
+            pass
+    return code
 
 
 def compat():
@@ -315,6 +346,41 @@ def prefix_folder(root, appid):
     return os.path.join(folder, str(appid % 2 ** 32))
 
 
+def attached_prefix(root, appid):
+    # Steam keeps the compatdata of a game installed in a second library there, not under its own root.
+    wanted = appid % 2 ** 32
+    library, _ = steam_install(str(wanted), root)
+    installed = os.path.realpath(os.path.join(library, "steamapps", "compatdata")) if library else ""
+    candidates = []
+    seen = set()
+    for base in libraries(root):
+        folder = os.path.join(base, "steamapps", "compatdata")
+        try:
+            names = sorted(os.listdir(folder))
+        except OSError:
+            continue
+        for name in names:
+            if not re.fullmatch(r"-?[0-9]+", name):
+                continue
+            try:
+                matches = int(name) % 2 ** 32 == wanted
+            except ValueError:
+                continue
+            match = os.path.join(folder, name)
+            key = os.path.realpath(match)
+            if not matches or not os.path.isdir(match) or key in seen:
+                continue
+            seen.add(key)
+            candidates.append((os.path.realpath(folder) == installed,
+                               os.path.isdir(os.path.join(match, "pfx")),
+                               name == str(wanted), name, match))
+    if candidates:
+        return min(candidates, key=lambda item: (not item[0], not item[1], not item[2], item[3]))[4]
+    if library:
+        return os.path.join(library, "steamapps", "compatdata", str(wanted))
+    return os.path.join(root, "steamapps", "compatdata", str(wanted))
+
+
 def vdf_string(token):
     return re.sub(r'\\(.)', r'\1', token[1:-1]) if token.startswith('"') else ""
 
@@ -551,7 +617,7 @@ def main(argv):
     verb = VERB
     game_id = None
     desktop = None
-    app, start, options = None, None, None
+    app, attach, start, options = None, None, None, None
     while argv and argv[0].startswith("--"):
         option = argv.pop(0)
         if option == "--window":
@@ -566,10 +632,12 @@ def main(argv):
             game_id = argv.pop(0)
         elif option == "--desktop" and argv and re.fullmatch(r"[1-9][0-9]{2,4}x[1-9][0-9]{2,4}", argv[0]):
             desktop = argv.pop(0)
-        elif option in ("--app", "--dir", "--options") and argv:
+        elif option in ("--app", "--attach", "--dir", "--options") and argv:
             value = argv.pop(0)
             if option == "--app":
                 app = value
+            elif option == "--attach":
+                attach = value
             elif option == "--dir":
                 start = value
             else:
@@ -582,8 +650,11 @@ def main(argv):
     if app is not None and not (app.isdigit() and 0 < int(app) < 2 ** 32):
         say("%s is not an app id" % app)
         return 2
-    if not argv and app is None:
-        say("usage: droiddeck-proton-run [--window] [--prefix ID [--compatdata DIR]] [--verb run] [--game-id ID] [--desktop WxH] PROGRAM [ARGS...]")
+    if attach is not None and not (attach.isdigit() and 0 < int(attach) < 2 ** 32):
+        say("%s is not an app id" % attach)
+        return 2
+    if not argv and (app is None or attach is not None):
+        say("usage: droiddeck-proton-run [--window] [--prefix ID [--compatdata DIR]] [--verb run] [--game-id ID] [--desktop WxH] [--attach ID [--compatdata DIR]] PROGRAM [ARGS...]")
         return 2
     root = os.environ.get("STEAM_COMPAT_CLIENT_INSTALL_PATH") or STEAM_ROOT
     if options is None:
@@ -604,7 +675,14 @@ def main(argv):
             say("%s does not exist" % program)
             return 2
         args = args + argv[1:]
-        if app is not None and int(app) >= STEAM_APP_LIMIT:
+        if attach is not None:
+            verb = JOIN
+            joined = compatdata if compatdata and os.path.isdir(os.path.join(compatdata, "pfx")) \
+                else attached_prefix(root, int(attach))
+            target = Target(attach, joined,
+                            start if start and os.path.isdir(start) else os.path.dirname(program), root,
+                            "attached", start if start and os.path.isdir(start) else None)
+        elif app is not None and int(app) >= STEAM_APP_LIMIT:
             target = shortcut_target(app, program, start, root)
         elif prefix:
             target = fixed(program, root, prefix, compatdata)
@@ -630,7 +708,7 @@ def main(argv):
             env["DROIDDECK_STEAM_EA_FALLBACK"] = "1"
         else:
             args = own + args
-    if app is None and verb == VERB:
+    if app is None and attach is None and verb == VERB:
         env["DROIDDECK_DESKTOP_PROGRAM"] = program
     say("%s with %s (%s), %s prefix %s%s" % (program, name, why, target.kind, target.compatdata,
                                               ", without the Steam client" if app is not None else ""))
@@ -643,4 +721,4 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(reported(main, sys.argv[1:]))

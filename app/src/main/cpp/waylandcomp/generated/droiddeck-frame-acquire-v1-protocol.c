@@ -29,7 +29,7 @@ static const struct wl_message droiddeck_frame_acquire_v1_requests[] = {
 };
 
 WL_PRIVATE const struct wl_interface droiddeck_frame_acquire_v1_interface = {
-	"droiddeck_frame_acquire_v1", 1,
+	"droiddeck_frame_acquire_v1", 2,
 	2, droiddeck_frame_acquire_v1_requests,
 	0, NULL,
 };

@@ -19,6 +19,7 @@ void *dc_bytes(struct dc *a, const void *p, size_t n);
 const char *dc_str(struct dc *a, const char *s);
 const char *const *dc_strs(struct dc *a, const char *const *s, size_t n);
 void dc_unknown(VkStructureType type);
+const void *dc_chain(struct dc *a, const void *p);
 void dc_free(struct dc *a);
 
 // One recorded call. Creating calls also remember which allocation of the call each handle came from.
@@ -45,6 +46,10 @@ struct shim_rec {
   uint64_t import_ino;               // memory imported from a dma-buf: that buffer's inode
   struct shim_steer *steer;          // a call that made objects it did not return (the physical devices of
   size_t nsteer;                     // a count query): its allocations, which its replay is steered to
+  struct shim_rec **modules;
+  size_t nmodules;
+  size_t needed;
+  int gone;
 };
 
 struct shim_command {

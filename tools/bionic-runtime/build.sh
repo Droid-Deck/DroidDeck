@@ -311,6 +311,7 @@ echo "$(date -u +%s) $NAME" > "$T/version"
   echo "vkd3d $VKD3D_URL sha256 $VKD3D_SHA256"
 } > "$T/SOURCES.txt"
 python3 "$HERE/check-needed.py" "$READELF" "$T/files" --available "$T/files/lib"
+find "$T/files/lib/wine" -type f -path '*-windows/*' ! -name 'lib*fex.dll' -exec chmod a-w {} +
 echo "== no link may point out of the tool (DroidDeck deletes old tool folders)"
 python3 - "$T" <<'PY'
 import os, sys

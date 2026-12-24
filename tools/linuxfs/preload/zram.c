@@ -43,6 +43,9 @@
 #define ZR_INLINE_KB (32UL << 10)
 #define ZR_INLINE_CHUNKS 512UL
 #define ZR_FAILED (~0UL)
+#ifndef ZR_MEMINFO
+#define ZR_MEMINFO "/proc/meminfo"
+#endif
 #define ZR_CANCELLED (-2L)
 #define ZR_FUTEX_WAIT 0
 #define ZR_PTRACE_DETACH 17
@@ -266,20 +269,31 @@ static int zr_open(const char *path) {
 // The number after a request's mode: kB to trim, or for a spill the resume count it was asked under.
 static unsigned long zr_request_arg;
 
+static void zr_path(char *path, const char *suffix, long pid) {
+  char digits[20];
+  size_t n = 0, d = 0;
+  for (const char *p = zr_ctl; *p; p++) path[n++] = *p;
+  for (const char *p = suffix; *p; p++) path[n++] = *p;
+  do digits[d++] = (char)('0' + pid % 10); while ((pid /= 10) > 0);
+  while (d > 0) path[n++] = digits[--d];
+  path[n] = 0;
+}
+
+static long zr_read_text(const char *path, char *text, size_t size) {
+  int fd = zr_open(path);
+  if (fd < 0) return 0;
+  long n = zr_sys(SYS_read, fd, text, size);
+  zr_sys(SYS_close, fd);
+  return n;
+}
+
 static int zr_mode(unsigned long *want) {
   char text[24];
-  long n = 0;
-  int fd = zr_open(zr_hold);
-  if (fd >= 0) {
-    n = zr_sys(SYS_read, fd, text, sizeof(text));
-    zr_sys(SYS_close, fd);
-  }
-  if (n < 1) {
-    fd = zr_open(zr_ctl);
-    if (fd < 0) return -1;
-    n = zr_sys(SYS_read, fd, text, sizeof(text));
-    zr_sys(SYS_close, fd);
-  }
+  char own[sizeof(zr_ctl) + sizeof(".hold.") + 20];
+  zr_path(own, ".hold.", zr_sys(SYS_getpid));
+  long n = zr_read_text(own, text, sizeof(text));
+  if (n < 1) n = zr_read_text(zr_hold, text, sizeof(text));
+  if (n < 1) n = zr_read_text(zr_ctl, text, sizeof(text));
   if (n < 1 || text[0] < '0' || text[0] > '4') return -1;
   unsigned long kb = 0;
   for (long i = 2; i < n && text[i] >= '0' && text[i] <= '9'; i++)
@@ -315,6 +329,21 @@ static int zr_eligible(const char *line, int compress, unsigned long *start, uns
   return *p == 0 || zr_prefix(p, "[heap]") || zr_prefix(p, "[anon:");
 }
 
+static long zr_field(const char *text, const char *key);
+
+// "0 <kB>" keeps that much memory free. Without room, each page read back makes Android reclaim another one,
+// and its low memory killer ends programs over that, this session's included.
+static int zr_may_read(void) {
+  unsigned long keep = zr_request_arg, want;
+  char text[160];
+  if (keep == 0) return 1;
+  if (zr_mode(&want) != 0) return 0;
+  long n = zr_read_text(ZR_MEMINFO, text, sizeof(text) - 1);
+  if (n < 1) return 1;
+  text[n] = 0;
+  return zr_field(text, "MemFree:") >= (long)keep;
+}
+
 static void zr_read_back(int pagemap, unsigned long start, unsigned long end) {
   pid_t self = (pid_t)zr_sys(SYS_getpid);
   struct iovec local = {zr_sink, 0};
@@ -329,6 +358,10 @@ static void zr_read_back(int pagemap, unsigned long start, unsigned long end) {
       if (!(zr_entries[i] & ZR_SWAPPED)) continue;
       zr_iov[n].iov_base = (void *)(addr + i * zr_page);
       zr_iov[n++].iov_len = 1;
+    }
+    if (n > 0 && !zr_may_read()) {
+      zr_visits = 0;
+      return;
     }
     for (unsigned long done = 0; done < n;) {
       local.iov_len = n - done;
@@ -465,17 +498,12 @@ static unsigned long zr_walk(int mode, unsigned long want, unsigned long lo, uns
 static void zr_ack(long value, const char *suffix) {
   char path[sizeof(zr_ctl) + sizeof(".restored.") + 20];
   char digits[20];
-  size_t n = 0, d = 0;
-  for (const char *p = zr_ctl; *p; p++) path[n++] = *p;
-  for (const char *p = suffix; *p; p++) path[n++] = *p;
+  size_t n = 0, d;
   long pid = __atomic_load_n(&zr_owner, __ATOMIC_ACQUIRE);
   if (pid == 0) pid = zr_sys(SYS_getpid);
-  do digits[d++] = (char)('0' + pid % 10); while ((pid /= 10) > 0);
-  while (d > 0) path[n++] = digits[--d];
-  path[n] = 0;
+  zr_path(path, suffix, pid);
   int fd = (int)zr_sys(SYS_openat, AT_FDCWD, path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
   if (fd < 0) return;
-  n = 0;
   if (value < -1) {
     path[n++] = '-';
     value = -value;

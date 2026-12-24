@@ -60,6 +60,42 @@ Java_com_droiddeck_launcher_session_ThreadSignals_ignoreSignal(JNIEnv *env, jcla
 }
 
 #define MAX_AFFINITY_BYTES 128
+#ifndef CPUS_ONLINE
+#define CPUS_ONLINE "/sys/devices/system/cpu/online"
+#endif
+
+static void read_cpu_list(const char *path, const char *field, unsigned char *cpus) {
+    char line[1024];
+    size_t skip = strlen(field);
+    memset(cpus, 0, MAX_AFFINITY_BYTES);
+    FILE *file = fopen(path, "re");
+    if (!file) return;
+    while (fgets(line, sizeof line, file)) {
+        if (strncmp(line, field, skip) != 0) continue;
+        unsigned first, last;
+        int used;
+        for (const char *at = line + skip; sscanf(at, " %u%n", &first, &used) == 1;) {
+            at += used;
+            last = first;
+            if (sscanf(at, "-%u%n", &last, &used) == 1) at += used;
+            for (; first <= last && first < MAX_AFFINITY_BYTES * 8; first++) cpus[first / 8] |= 1u << (first % 8);
+            if (*at++ != ',') break;
+        }
+        break;
+    }
+    fclose(file);
+}
+
+// The kernel leaves cores Android has parked for the moment out of its answer. A worker given that answer
+// would never use them again, and neither would the programs it starts.
+static void add_parked_cpus(int pid, unsigned char *cpus, size_t size) {
+    char path[48] = "/proc/thread-self/status";
+    unsigned char allowed[MAX_AFFINITY_BYTES], online[MAX_AFFINITY_BYTES];
+    if (pid > 0) snprintf(path, sizeof path, "/proc/%d/status", pid);
+    read_cpu_list(path, "Cpus_allowed_list:", allowed);
+    read_cpu_list(CPUS_ONLINE, "", online);
+    for (size_t i = 0; i < size && i < MAX_AFFINITY_BYTES; i++) cpus[i] |= allowed[i] & online[i];
+}
 
 JNIEXPORT jbyteArray JNICALL
 Java_com_droiddeck_launcher_session_ThreadSignals_getAffinity(JNIEnv *env, jclass clazz, jint pid) {
@@ -69,7 +105,8 @@ Java_com_droiddeck_launcher_session_ThreadSignals_getAffinity(JNIEnv *env, jclas
     memset(mask, 0, sizeof(mask));
     long n = syscall(SYS_sched_getaffinity, (pid_t)pid, sizeof(mask), mask);
     if (n <= 0 || (size_t)n > sizeof(mask) || ((size_t)n % sizeof(unsigned long)) != 0) return NULL;
-    const unsigned char *bytes = (const unsigned char *)mask;
+    unsigned char *bytes = (unsigned char *)mask;
+    add_parked_cpus(pid, bytes, (size_t)n);
     int any = 0;
     for (long i = 0; i < n; i++) {
         if (bytes[i] != 0) {

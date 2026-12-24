@@ -353,4 +353,35 @@ class RuntimeInstallRollbackTest {
         assertFalse(attempt(failRollback = false).result)
         assertTrue(LinuxRuntimeInstaller.installError().orEmpty().startsWith("Cannot carry user data into the new runtime"))
     }
+
+    @Test fun aRuntimeThatFailsItsChecksumUsesATryAndAFailedConnectionDoesNot() {
+        val context = packedContext()
+        fun install(answer: Boolean) {
+            val server = ServerSocket(0)
+            val body = ByteArray(16)
+            val thread = if (answer) serveOnce(server, "HTTP/1.1 200 OK", body) else null
+            if (!answer) server.close()
+            val release = LinuxRuntimeInstaller.Release("synthetic", "http://127.0.0.1:${server.localPort}/runtime.tar.zst", "a".repeat(64), body.size.toLong())
+            assertFalse(LinuxRuntimeInstaller.install(context, release, null))
+            server.close()
+            thread?.join(1000)
+        }
+        fun again() = RuntimeAutoUpdate.claim(context, null, "synthetic", downloadGapMs = 0L)
+        assertTrue(again())
+        install(answer = false)
+        assertTrue("the download is still wanted", again())
+        install(answer = true)
+        assertFalse("the next try waits and is counted", again())
+    }
+
+    @Test fun savedRuntimeBytesCountWhilePacksDownload() {
+        val seen = mutableListOf<Int>()
+        val progress = LinuxRuntimeInstaller.CombinedDownload({ _, percent -> seen += percent }, "", 1000L, 400L)
+        progress.part(0L, 0f)
+        progress.part(200L, 0.5f)
+        progress.done(200L)
+        progress.lastPart(800L, 0.5f)
+        progress.lastPart(800L, 1f)
+        assertEquals(listOf(40, 50, 60, 100), seen)
+    }
 }

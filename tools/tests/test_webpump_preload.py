@@ -23,6 +23,7 @@ FAKE_CEF = r"""
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -48,6 +49,12 @@ static int post(int64_t delay_ns) {
 
 int cef_post_delayed_task(int thread, void *task, int64_t ms) { (void)thread; (void)task; return post(ms * 1000000LL); }
 int cef_post_task(int thread, void *task) { (void)thread; (void)task; return post(0); }
+
+typedef struct { char *str; size_t length; void (*dtor)(char *); } cef_string;
+int cef_string_utf8_cmp(const cef_string *a, const cef_string *b) {
+  int differs = memcmp(a->str, b->str, a->length < b->length ? a->length : b->length);
+  return differs ? differs : (int)a->length - (int)b->length;
+}
 
 int fake_pushes;
 void TSQueueBase_Push(void *queue, void *node) { (void)queue; (void)node; __atomic_add_fetch(&fake_pushes, 1, __ATOMIC_SEQ_CST); }
@@ -94,10 +101,13 @@ __attribute__((constructor)) static void init(void) {
 """
 
 WEBHELPER = r"""
+#define _GNU_SOURCE
+#include <dlfcn.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -160,7 +170,31 @@ static long latency_ms(void *(*act)(void *)) {
   return (long)((hit - mark) / 1000000);
 }
 
+typedef struct { char *str; size_t length; void (*dtor)(char *); } cef_string;
+int cef_string_utf8_cmp(const cef_string *a, const cef_string *b);
+
+static int is(char *type, char *wanted) {
+  cef_string a = {type, strlen(type), NULL}, b = {wanted, strlen(wanted), NULL};
+  return cef_string_utf8_cmp(&a, &b) == 0;
+}
+
+static int counts(void) {
+  int (*restored)(int) = (int (*)(int))dlsym(RTLD_DEFAULT, "dd_pidmap_arm");
+  if (!restored) return 2;
+  printf("started %d\n", is("gpu-process", "gpu-process"));
+  restored(-1);
+  printf("renderer %d\n", is("renderer", "gpu-process"));
+  printf("other %d\n", is("disabled", "disabled"));
+  printf("loaded %d\n", is("gpu-process", "gpu-process"));
+  printf("crashed %d\n", is("gpu-process", "gpu-process"));
+  restored(-1);
+  printf("loaded_again %d\n", is("gpu-process", "gpu-process"));
+  printf("crashed_again %d\n", is("gpu-process", "gpu-process"));
+  return 0;
+}
+
 int main(int argc, char **argv) {
+  if (argc > 1 && !strcmp(argv[1], "counts")) return counts();
   pump();
   run(1600);
   printf("idle %d\n", run(2000));
@@ -280,6 +314,14 @@ class WebpumpPreloadTest(unittest.TestCase):
         self.assertLess(int(out["idle"]), 20)
         self.assert_woken(out, "push_ms")
         self.assertEqual(out["pushes"], "1")
+
+    def test_the_gpu_process_a_restored_browser_starts_is_not_counted_as_a_restart(self):
+        for name, env in (("steamwebhelper", {}), ("lazy/steamwebhelper", {}), ("steamwebhelper", {"DD_WEBPUMP": "0"})):
+            with self.subTest(name=name, env=env):
+                out = self.run_program(name, "counts", **env)
+                self.assertEqual({"started": "1", "renderer": "0", "other": "1", "loaded": "0", "crashed": "1",
+                                  "loaded_again": "0", "crashed_again": "1"}, out)
+        self.assertEqual("1", self.run_program("otherhelper", "counts")["loaded"])
 
     def test_a_stats_file_nobody_reads_does_not_hold_the_frame_task(self):
         fifo = self.dir / "stats.fifo"

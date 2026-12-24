@@ -1,23 +1,15 @@
 package com.droiddeck.launcher.session
 
+import com.droiddeck.launcher.files.FileStamp
 import java.io.File
-import java.nio.file.Files
-import java.nio.file.attribute.BasicFileAttributes
-import java.nio.file.attribute.FileTime
-import kotlin.math.abs
 
 object OverlayShown {
-    private const val RACY_MTIME_MS = 50L
-
     private data class CachedState(
         val tmpPath: String,
-        val dirMtime: FileTime?,
-        val dirKey: Any?,
+        val dirStamp: FileStamp?,
         val candidates: List<File>,
         val configPath: String?,
-        val fileMtime: FileTime?,
-        val fileLength: Long,
-        val fileKey: Any?,
+        val configStamp: FileStamp?,
         val shown: Boolean,
     )
 
@@ -31,19 +23,18 @@ object OverlayShown {
         nowMs: Long,
         onDirScan: (() -> Unit)? = null,
         onFileRead: (() -> Unit)? = null,
+        stampOf: (File) -> FileStamp? = FileStamp::read,
     ): Boolean {
         val tmpDir = File(root, "tmp")
-        val dirAttrs = stat(tmpDir)
-        if (dirAttrs == null || !dirAttrs.isDirectory) {
+        val dirStamp = stampOf(tmpDir)
+        if (dirStamp == null || !dirStamp.isDirectory) {
             clearFor(tmpDir.path)
             return false
         }
-        val dirMtime = dirAttrs.lastModifiedTime()
-        val dirKey = dirAttrs.fileKey()
         val prev = synchronized(lock) { cached?.takeIf { it.tmpPath == tmpDir.path } }
 
-        val dirStable = abs(nowMs - dirMtime.toMillis()) >= RACY_MTIME_MS
-        val reusedDir = prev != null && dirStable && prev.dirMtime == dirMtime && prev.dirKey == dirKey
+        val dirStable = dirStamp.settled(nowMs)
+        val reusedDir = prev != null && dirStable && prev.dirStamp == dirStamp
         val candidates = if (reusedDir) {
             prev!!.candidates
         } else {
@@ -57,24 +48,21 @@ object OverlayShown {
         }
 
         var newest: File? = null
-        var newestAttrs: BasicFileAttributes? = null
+        var newestStamp: FileStamp? = null
         for (candidate in candidates) {
-            val attrs = stat(candidate) ?: continue
-            if (newestAttrs == null || attrs.lastModifiedTime() > newestAttrs.lastModifiedTime()) {
+            val stamp = stampOf(candidate) ?: continue
+            if (newestStamp == null || stamp.modifiedNs > newestStamp.modifiedNs) {
                 newest = candidate
-                newestAttrs = attrs
+                newestStamp = stamp
             }
         }
 
-        val afterDir = if (dirStable) stat(tmpDir) else null
-        val cacheDir = dirStable && afterDir != null && afterDir.isDirectory
-            && afterDir.lastModifiedTime() == dirMtime
-            && afterDir.fileKey() == dirKey
+        val cacheDir = dirStable && stampOf(tmpDir) == dirStamp
 
-        if (newest == null || newestAttrs == null) {
+        if (newest == null || newestStamp == null) {
             if (cacheDir) {
                 synchronized(lock) {
-                    cached = CachedState(tmpDir.path, dirMtime, dirKey, candidates, null, null, -1L, null, false)
+                    cached = CachedState(tmpDir.path, dirStamp, candidates, null, null, false)
                 }
             } else {
                 clearFor(tmpDir.path)
@@ -82,24 +70,18 @@ object OverlayShown {
             return false
         }
 
-        val fileMtime = newestAttrs.lastModifiedTime()
-        val fileLen = newestAttrs.size()
-        val fileKey = newestAttrs.fileKey()
-        val fileStable = abs(nowMs - fileMtime.toMillis()) >= RACY_MTIME_MS
+        val fileStable = newestStamp.settled(nowMs)
         if (prev != null && fileStable
             && prev.configPath == newest.path
-            && prev.fileMtime == fileMtime
-            && prev.fileLength == fileLen
-            && prev.fileKey == fileKey
+            && prev.configStamp == newestStamp
         ) {
             if (!reusedDir) {
                 synchronized(lock) {
                     cached = CachedState(
                         tmpDir.path,
-                        if (cacheDir) dirMtime else null,
-                        if (cacheDir) dirKey else null,
+                        if (cacheDir) dirStamp else null,
                         if (cacheDir) candidates else emptyList(),
-                        newest.path, fileMtime, fileLen, fileKey, prev.shown,
+                        newest.path, newestStamp, prev.shown,
                     )
                 }
             }
@@ -113,22 +95,15 @@ object OverlayShown {
             return false
         }
         val shown = !text.contains("no_display")
-        val afterFile = if (fileStable) stat(newest) else null
-        val cacheFile = fileStable && afterFile != null && afterFile.isRegularFile
-            && afterFile.lastModifiedTime() == fileMtime
-            && afterFile.size() == fileLen
-            && afterFile.fileKey() == fileKey
+        val cacheFile = fileStable && stampOf(newest) == newestStamp
         if (cacheDir || cacheFile) {
             synchronized(lock) {
                 cached = CachedState(
                     tmpDir.path,
-                    if (cacheDir) dirMtime else null,
-                    if (cacheDir) dirKey else null,
+                    if (cacheDir) dirStamp else null,
                     if (cacheDir) candidates else emptyList(),
                     if (cacheFile) newest.path else null,
-                    if (cacheFile) fileMtime else null,
-                    if (cacheFile) fileLen else -1L,
-                    if (cacheFile) fileKey else null,
+                    if (cacheFile) newestStamp else null,
                     shown,
                 )
             }
@@ -146,11 +121,5 @@ object OverlayShown {
 
     internal fun clearCache() {
         synchronized(lock) { cached = null }
-    }
-
-    private fun stat(file: File): BasicFileAttributes? = try {
-        Files.readAttributes(file.toPath(), BasicFileAttributes::class.java)
-    } catch (_: Exception) {
-        null
     }
 }
