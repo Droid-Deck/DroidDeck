@@ -93,25 +93,26 @@ static inline void guest_dns_forget(struct guest_dns_socket **sockets, ino_t ino
 	}
 }
 
-static inline void guest_dns_remember(struct guest_dns_socket **sockets, ino_t inode, in_port_t port)
+static inline int guest_dns_remember(struct guest_dns_socket **sockets, ino_t inode, in_port_t port)
 {
 	struct guest_dns_socket *entry;
 
 	if (inode == 0)
-		return;
+		return 0;
 	for (entry = *sockets; entry != NULL; entry = entry->next) {
 		if (entry->inode == inode) {
 			entry->port = port;
-			return;
+			return 1;
 		}
 	}
 	entry = malloc(sizeof(*entry));
 	if (entry == NULL)
-		return;
+		return 0;
 	entry->inode = inode;
 	entry->port = port;
 	entry->next = *sockets;
 	*sockets = entry;
+	return 1;
 }
 
 static inline int guest_dns_was_redirected(const struct guest_dns_socket *sockets, ino_t inode, in_port_t port)
