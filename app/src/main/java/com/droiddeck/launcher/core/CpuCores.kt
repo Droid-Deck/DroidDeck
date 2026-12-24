@@ -39,7 +39,7 @@ object CpuCores {
     // droiddeck-game-env takes ranges too, such as 0-4, and ignores a list with a part it cannot read.
     private fun ranges(list: String): Set<Int> {
         val cores = HashSet<Int>()
-        for (part in list.replace(" ", "").split(',')) {
+        for (part in list.trim().replace(" ", "").split(',')) {
             val (first, last) = RANGE.matchEntire(part)?.destructured ?: return emptySet()
             cores += first.toInt()..last.ifEmpty { first }.toInt()
         }

@@ -65,6 +65,8 @@ class CpuCoresTest {
     @Test fun theListsOfSingleGamesAreReadAsTheirLaunchReadsThem() {
         assertEquals(CpuCores.GameCores(emptySet(), emptySet()), CpuCores.gameCores("", emptyList()))
         assertEquals(setOf(0, 2, 3, 4, 6), CpuCores.gameCores("", listOf("2-4, 6", "3", "0")).single)
+        assertEquals(setOf(0, 1, 2), CpuCores.gameCores("", listOf("\t0-2\t")).single)
+        assertEquals(setOf(5), CpuCores.gameCores("", listOf("5\n", "6,\t7")).single)
         assertEquals(setOf(2), CpuCores.gameCores("", listOf("", "all", "4,x", "5-", "2")).single)
     }
 
