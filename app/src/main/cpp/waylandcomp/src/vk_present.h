@@ -126,7 +126,8 @@ int vkp_pass_begin_hdr(int scene_w, int scene_h, const struct vkp_draw *draws, i
 
 struct vkp_blit {
     struct vkp_image *src, *dst;
-    int wait_fd;
+    int wait_fd;  /* the destination's last use */
+    int src_fd;   /* the source's last write */
 };
 int vkp_blit_images(const struct vkp_blit *blits, int n);
 int vkp_image_readback(struct vkp_image *src, uint32_t *out, int max_px);

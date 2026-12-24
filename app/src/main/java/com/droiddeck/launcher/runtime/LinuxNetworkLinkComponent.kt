@@ -46,6 +46,7 @@ class LinuxNetworkLinkComponent(
     private var scanRequestStamp = 0L
     private var lastScanRequest = -SCAN_INTERVAL_MS
     @Volatile private var lastNamesAllowed = false
+    private var sharesDns = false
     private val scanRequests = object : Runnable {
         override fun run() {
             if (wifiReceiver == null) return
@@ -64,16 +65,23 @@ class LinuxNetworkLinkComponent(
         }
     }
 
-    fun publish() = synchronized(lock) {
+    /** [details]: also the state only a session's NetworkManager reads, which can name nearby Wi-Fi networks. */
+    fun publish(details: Boolean = true) = synchronized(lock) {
         GuestNameService.ensureStarted(rootDir)
         currentNetwork = connectivity.activeNetwork
         currentProperties = currentNetwork?.let(connectivity::getLinkProperties)
         currentCapabilities = currentNetwork?.let(connectivity::getNetworkCapabilities)
-        write(currentProperties, currentCapabilities)
+        if (details) write(currentProperties, currentCapabilities)
+        else {
+            writeLink(currentProperties, currentCapabilities)
+            writeResolver()
+        }
     }
 
     override fun start() {
         GuestNameService.ensureStarted(rootDir)
+        if (!sharesDns) GuestDnsServer.acquire(rootDir)
+        sharesDns = true
         val registered = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) = synchronized(lock) {
                 currentNetwork = network
@@ -127,6 +135,8 @@ class LinuxNetworkLinkComponent(
     }
 
     override fun stop() {
+        if (sharesDns) GuestDnsServer.release(rootDir)
+        sharesDns = false
         scanHandler.removeCallbacks(scanRequests)
         wifiReceiver?.let { receiver ->
             try {
@@ -160,16 +170,20 @@ class LinuxNetworkLinkComponent(
     }
 
     private fun write(properties: LinkProperties?, capabilities: NetworkCapabilities?) {
-        val file = File(rootDir, LINK_FILE)
         synchronized(lock) {
-            try {
-                file.parentFile?.mkdirs()
-                replace(file, describe(properties, capabilities))
-            } catch (e: IOException) {
-                Log.w(TAG, "Could not publish the network link", e)
-            }
+            writeLink(properties, capabilities)
             writeNetworkState(properties, capabilities)
             writeResolver()
+        }
+    }
+
+    private fun writeLink(properties: LinkProperties?, capabilities: NetworkCapabilities?) {
+        val file = File(rootDir, LINK_FILE)
+        try {
+            file.parentFile?.mkdirs()
+            replace(file, describe(properties, capabilities))
+        } catch (e: IOException) {
+            Log.w(TAG, "Could not publish the network link", e)
         }
     }
 
@@ -252,22 +266,6 @@ class LinuxNetworkLinkComponent(
         }
     }
 
-    /**
-     * Writes [text] to [file] through a staged copy. The copy is synced before the rename, or a
-     * crash or power cut can keep the rename and lose the data, leaving a file of NUL bytes.
-     */
-    private fun replace(file: File, text: String) {
-        synchronized(WRITES) {
-            if (runCatching { file.isFile && file.readText() == text }.getOrDefault(false)) return
-            val staged = File(file.path + ".staged")
-            java.io.FileOutputStream(staged).use { out ->
-                out.write(text.toByteArray())
-                out.fd.sync()
-            }
-            if (!staged.renameTo(file)) throw IOException("Could not replace $file")
-        }
-    }
-
     private fun writeResolver() {
         try {
             val etc = File(rootDir, "etc")
@@ -315,6 +313,22 @@ class LinuxNetworkLinkComponent(
         seededMac { Settings.Secure.getString(appContext.contentResolver, Settings.Secure.ANDROID_ID) }
 
     companion object {
+        /**
+         * Writes [text] to [file] through a staged copy. The copy is synced before the rename, or a
+         * crash or power cut can keep the rename and lose the data, leaving a file of NUL bytes.
+         */
+        internal fun replace(file: File, text: String) {
+            synchronized(WRITES) {
+                if (runCatching { file.isFile && file.readText() == text }.getOrDefault(false)) return
+                val staged = File(file.path + ".staged")
+                java.io.FileOutputStream(staged).use { out ->
+                    out.write(text.toByteArray())
+                    out.fd.sync()
+                }
+                if (!staged.renameTo(file)) throw IOException("Could not replace $file")
+            }
+        }
+
         private val WRITES = Any()
         internal const val GUEST_RESOLVER = "# Host lookups use Android DNS; edits are overwritten.\n" +
             "nameserver 127.0.0.1\noptions timeout:1 attempts:1\n"

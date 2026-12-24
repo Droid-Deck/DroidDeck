@@ -51,6 +51,7 @@ import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.PictureInPictureAlt
@@ -179,6 +180,7 @@ import com.droiddeck.launcher.gpu.ScreenEffectLooks
 import com.droiddeck.launcher.gpu.Cardboard
 import com.droiddeck.launcher.gpu.SteamVr
 import com.droiddeck.launcher.gpu.ScreenEffects
+import com.droiddeck.launcher.session.DesktopKeyboard
 import com.droiddeck.launcher.session.FullscreenMode
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.session.ComponentsManager
@@ -200,6 +202,7 @@ internal val SessionDrawerPage.title: Int get() = when (this) {
     SessionDrawerPage.VR -> R.string.drawer_page_vr
     SessionDrawerPage.EFFECTS -> R.string.drawer_page_effects
     SessionDrawerPage.GAMES -> R.string.drawer_page_game
+    SessionDrawerPage.TASKS -> R.string.drawer_page_tasks
     SessionDrawerPage.ACHIEVEMENTS -> R.string.achievements_title
     SessionDrawerPage.AGENT -> R.string.rail_agent
     SessionDrawerPage.SESSION -> R.string.mode_session
@@ -215,6 +218,7 @@ internal val SessionDrawerPage.icon get() = when (this) {
     SessionDrawerPage.VR -> VrHeadsetIcon
     SessionDrawerPage.EFFECTS -> Icons.Outlined.AutoFixHigh
     SessionDrawerPage.GAMES -> Icons.Outlined.Layers
+    SessionDrawerPage.TASKS -> Icons.Outlined.Memory
     SessionDrawerPage.ACHIEVEMENTS -> Icons.Outlined.EmojiEvents
     SessionDrawerPage.AGENT -> Icons.Outlined.Terminal
     SessionDrawerPage.SESSION -> Icons.Outlined.Settings
@@ -287,10 +291,12 @@ class DrawerActions(
     val onBackDoubleTapMs: (Int) -> Unit = {},
     val padType: String? = null,
     val onPadType: (String) -> Unit = {},
+    val onSwitchProInput: () -> Unit = {},
     val touchMode: String,
     val touchAuto: String,
     val pen: SessionPrefs.Pen? = null,
     val onPen: (key: String, value: String) -> Unit = { _, _ -> },
+    val onPenPalm: (Boolean) -> Unit = {},
     val fexPreset: String,
     val upscaler: Int = 0,
     val upscaleSharpness: Int = 75,
@@ -310,6 +316,7 @@ class DrawerActions(
     val cardboard: Cardboard = Cardboard.OFF,
     val cardboardSensor: Boolean = false,
     val steamVr: SteamVr.Status? = null,
+    val steamVrPercent: Int? = null,
     val glassesPresent: Boolean = false,
     val glassesOutput: Boolean = false,
     val immersiveSteamVr: Boolean = false,
@@ -331,6 +338,8 @@ class DrawerActions(
     val onHudOnlyDuringGame: (Boolean) -> Unit = {},
     val onHudSetting: (String, String) -> Unit = { _, _ -> },
     val onGpuClockPin: (Boolean) -> Unit = {},
+    /** A REDMAGIC performance mode picked for [game], or for the default when it is null. */
+    val onRedmagicMode: (mode: Int?, game: String?) -> Unit = { _, _ -> },
     val onHudOrder: (Map<String, Boolean>, List<String>) -> Unit = { _, _ -> },
     val onHudOrderReset: () -> Unit = {},
     val onHudReset: () -> Unit = {},
@@ -350,6 +359,7 @@ class DrawerActions(
     val onHdr: (Boolean) -> Unit = {},
     val onKeyboard: () -> Unit,
     val onHardwareKeyboard: () -> Unit,
+    val onDesktopKeyboard: (String) -> Unit = {},
     val wowChatShown: Boolean = false,
     val wowChat: String? = null,
     val onWowChat: (String?) -> Unit = {},
@@ -481,6 +491,8 @@ class DrawerActions(
     val onGameFexPreset: (Long, String?) -> Unit = { _, _ -> },
     val gameNoSteamSaving: Boolean = false,
     val onGameNoSteam: (Long, Boolean) -> Unit = { _, _ -> },
+    val gameLocaleSaving: Boolean = false,
+    val onGameLocale: (Long, String?) -> Unit = { _, _ -> },
     val onComponentSwap: (protonId: String, comp: String, value: String) -> Unit = { _, _, _ -> },
     val onGameComponent: (appId: Long, comp: String, file: String?) -> Unit = { _, _, _ -> },
     val defaultProtonId: String? = null,
@@ -562,7 +574,7 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
         }
     }
     LaunchedEffect(a.selectedGameProfileId) {
-        if (host.open == "fex") host.open = null
+        if (host.open == "fex" || host.open == "locale") host.open = null
     }
     LaunchedEffect(open, page, a.componentDownloadRevision) {
         if (open && page == SessionDrawerPage.GAMES) {
@@ -750,6 +762,7 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
                         SessionDrawerPage.DISPLAY -> DrawerDisplayPage(host, a, track)
                         SessionDrawerPage.EFFECTS -> ScreenEffectsGroup(host, a, track)
                         SessionDrawerPage.GAMES -> DrawerGamePage(host, a, track)
+                        SessionDrawerPage.TASKS -> TasksPage { key -> focus.track(page, key) }
                         SessionDrawerPage.VR -> DrawerVrPage(host, a, glasses, glassesSettings, track)
                         SessionDrawerPage.SESSION -> DrawerSessionPage(host, a, track) { app ->
                             host.open = null
@@ -819,6 +832,7 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
         SessionPrefs.CONTROLLER_STEAM to stringResource(R.string.mode_controller_steam),
         SessionPrefs.CONTROLLER_DS4 to stringResource(R.string.mode_controller_ds4),
         SessionPrefs.CONTROLLER_DUALSENSE to stringResource(R.string.mode_controller_dualsense),
+        SessionPrefs.CONTROLLER_SWITCH_PRO to stringResource(R.string.mode_controller_switch_pro),
         SessionPrefs.CONTROLLER_XBOX360 to stringResource(R.string.mode_controller_x360))
     val rumbleLabel = stringResource(R.string.ctrl_rumble)
     val airTriggers = a.airTriggers
@@ -833,6 +847,7 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
         a.padType?.let { type ->
             ChoiceRow(host, "pad-type", stringResource(R.string.input_virtual_controller), stringResource(R.string.input_virtual_controller_hint),
                 padTypes, type, chipModifier = track("pad-type"), onPick = a.onPadType)
+            if (type == SessionPrefs.CONTROLLER_SWITCH_PRO) SwitchProInputRow(host, track("switch-pro-input"), a.onSwitchProInput)
         }
         c?.let {
             ToggleRow(host, "rumble", rumbleLabel, null, it.rumble, chipModifier = track("rumble"), onChange = a.onRumble)
@@ -924,7 +939,7 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
             chipModifier = track("evdev-mouse"), onChange = a.onEvdevMouse)
         if (a.touchActive != SessionPrefs.TOUCH_PAD) RelativeMouseRow(host, a, track("relative-mouse"))
     }
-    a.pen?.let { PenSettingsGroup(host, it, track = track, onPick = a.onPen) }
+    a.pen?.let { PenSettingsGroup(host, it, track = track, onPick = a.onPen, onPalm = a.onPenPalm) }
     val backOrders = listOf(false to stringResource(SessionPrefs.BACK_MENU_THEN_QAM), true to stringResource(SessionPrefs.BACK_QAM_THEN_MENU))
     SettingsGroup(stringResource(R.string.shortcuts_title), key = "controller-shortcuts",
         detail = if (a.steam) summary(backOrders.labelOf(a.backActionsInverted), stringResource(R.string.back_tap_ms, a.backDoubleTapMs)) else null) {
@@ -948,12 +963,24 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
     remember { PcKeyboardPrefs.load(keyboardContext) }
     SettingsGroup(stringResource(R.string.drawer_section_keyboard_layout), key = "controller-keyboard",
         detail = summary("${PcKeyboardPrefs.size}%", "${PcKeyboardPrefs.opacity}%")) {
+        var desktopKeyboardDefault by remember { mutableStateOf(SessionPrefs.desktopKeyboard(keyboardContext)) }
+        ChoiceRow(host, "desktop-keyboard", stringResource(R.string.drawer_desktop_keyboard), null,
+            listOf(
+                DesktopKeyboard.PC to stringResource(R.string.drawer_pc_keyboard),
+                DesktopKeyboard.ANDROID to stringResource(R.string.drawer_android_keyboard),
+                DesktopKeyboard.NONE to stringResource(R.string.drawer_desktop_keyboard_none),
+            ),
+            desktopKeyboardDefault, chipModifier = track("desktop-keyboard")) {
+            desktopKeyboardDefault = it
+            a.onDesktopKeyboard(it)
+        }
         if (a.wowChatShown) ChoiceRow(
             host, "wow-chat", stringResource(R.string.wow_chat_title), null,
             listOf(
                 null to stringResource(R.string.wow_chat_ask),
                 SessionPrefs.WOW_CHAT_VOICE to stringResource(R.string.wow_chat_voice),
                 SessionPrefs.WOW_CHAT_KEYBOARD to stringResource(R.string.pckb_android),
+                SessionPrefs.WOW_CHAT_GAME to stringResource(R.string.wow_chat_game),
             ),
             a.wowChat, chipModifier = track("wow-chat"), onPick = a.onWowChat,
         )
@@ -1175,6 +1202,7 @@ private fun DrawerGamePage(host: MenuHost, a: DrawerActions, track: (String) -> 
     if (a.steam || a.direct) SettingsGroup(stringResource(R.string.drawer_section_compat), key = "game-compat") {
         DrawerFexPresetRow(host, a, track("fex"))
         DrawerNoSteamRow(host, a, track("no-steam"))
+        DrawerLocaleRow(host, a, track("locale"))
         GameEnvironmentRow(
             modifier = track("game-env"),
             showHint = false,
@@ -1696,7 +1724,47 @@ private fun ScreenEffectsGroup(host: MenuHost, a: DrawerActions, track: (String)
             a.onEffects(e.copy(aaMode = aaMode))
         }
         ToggleRow(host, "toon", stringResource(R.string.drawer_toon), null, e.toon, chipModifier = track("toon")) { a.onEffects(e.copy(toon = it)) }
-        ToggleRow(host, "crt", stringResource(R.string.drawer_crt), null, e.crt, chipModifier = track("crt")) { a.onEffects(e.copy(crt = it)) }
+        ChoiceRow(host, "crt", stringResource(R.string.drawer_crt), null,
+            listOf(
+                "off" to stringResource(R.string.frame_gen_off),
+                "classic" to stringResource(R.string.drawer_crt_classic),
+                "new_pixie" to stringResource(R.string.drawer_crt_new_pixie),
+                "guest" to stringResource(R.string.drawer_crt_guest),
+                "lottes" to stringResource(R.string.drawer_crt_lottes),
+                "pvm" to stringResource(R.string.drawer_crt_pvm),
+                "hyllian" to stringResource(R.string.drawer_crt_hyllian),
+                "geom" to stringResource(R.string.drawer_crt_geom),
+                "lcd" to stringResource(R.string.drawer_crt_lcd),
+            ),
+            when (e.crtMode) {
+                ScreenEffects.CRT_CLASSIC -> "classic"
+                ScreenEffects.CRT_NEW_PIXIE -> "new_pixie"
+                ScreenEffects.CRT_GUEST -> "guest"
+                ScreenEffects.CRT_LOTTES -> "lottes"
+                ScreenEffects.CRT_PVM -> "pvm"
+                ScreenEffects.CRT_HYLLIAN -> "hyllian"
+                ScreenEffects.CRT_GEOM -> "geom"
+                ScreenEffects.CRT_LCD -> "lcd"
+                else -> "off"
+            }, chipModifier = track("crt")) { mode ->
+            val crtMode = when (mode) {
+                "classic" -> ScreenEffects.CRT_CLASSIC
+                "new_pixie" -> ScreenEffects.CRT_NEW_PIXIE
+                "guest" -> ScreenEffects.CRT_GUEST
+                "lottes" -> ScreenEffects.CRT_LOTTES
+                "pvm" -> ScreenEffects.CRT_PVM
+                "hyllian" -> ScreenEffects.CRT_HYLLIAN
+                "geom" -> ScreenEffects.CRT_GEOM
+                "lcd" -> ScreenEffects.CRT_LCD
+                else -> ScreenEffects.CRT_OFF
+            }
+            a.onEffects(e.copy(crtMode = crtMode))
+        }
+        if (e.crtMode != ScreenEffects.CRT_OFF) {
+            ToggleRow(host, "crt-curvature", stringResource(R.string.drawer_crt_curvature), null, e.crtCurvature, chipModifier = track("crt-curvature")) {
+                a.onEffects(e.copy(crtCurvature = it))
+            }
+        }
         ToggleRow(host, "ntsc", stringResource(R.string.drawer_ntsc), null, e.ntsc, chipModifier = track("ntsc")) { a.onEffects(e.copy(ntsc = it)) }
         if (a.hdrAvailable) ToggleRow(host, "hdr", stringResource(R.string.mode_hdr), null, a.hdr,
             chipModifier = track("hdr"), onChange = a.onHdr)
@@ -1774,7 +1842,7 @@ private fun SteamVrGroup(a: DrawerActions, track: (String) -> Modifier) {
         }
         when (a.steamVr) {
             SteamVr.Status.NOT_INSTALLED -> button(vrLabel, stringResource(R.string.cardboard_steamvr_install), "install")
-            SteamVr.Status.INSTALLING -> SettingsRow(vrLabel, stringResource(R.string.cardboard_steamvr_installing)) {}
+            SteamVr.Status.INSTALLING -> SteamVrInstalling(vrLabel, a.steamVrPercent)
             SteamVr.Status.READY -> button(vrLabel, enterLabel, "start")
             SteamVr.Status.RUNNING -> {
                 if (a.immersiveSteamVr) button(vrLabel, enterLabel, "start")
@@ -1790,11 +1858,18 @@ private fun SteamVrGroup(a: DrawerActions, track: (String) -> Modifier) {
 }
 
 @Composable
+private fun SteamVrInstalling(label: String, percent: Int?) {
+    SettingsRow(label, stringResource(R.string.cardboard_steamvr_installing)) {
+        if (percent != null) Text(stringResource(R.string.ctrl_percent, percent), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
 private fun SteamVrRow(a: DrawerActions) {
     val vrLabel = stringResource(R.string.cardboard_steamvr)
     when (a.steamVr) {
         SteamVr.Status.NOT_INSTALLED -> ActionRow(vrLabel, null, stringResource(R.string.cardboard_steamvr_install), { a.onSteamVr("install") })
-        SteamVr.Status.INSTALLING -> SettingsRow(vrLabel, stringResource(R.string.cardboard_steamvr_installing)) {}
+        SteamVr.Status.INSTALLING -> SteamVrInstalling(vrLabel, a.steamVrPercent)
         SteamVr.Status.READY -> ActionRow(vrLabel, null, stringResource(R.string.cardboard_steamvr_start), { a.onSteamVr("start") })
         SteamVr.Status.RUNNING -> ActionRow(vrLabel, null, stringResource(R.string.cardboard_steamvr_stop), { a.onSteamVr("stop") })
         SteamVr.Status.UNAVAILABLE -> SettingsRow(vrLabel, stringResource(R.string.cardboard_steamvr_unavailable)) {}
@@ -2006,6 +2081,19 @@ private fun DrawerNoSteamRow(host: MenuHost, a: DrawerActions, modifier: Modifie
         host, "no-steam", stringResource(R.string.game_no_steam_title), stringResource(R.string.game_no_steam_detail),
         profile.startWithoutSteam, enabled = !a.gameNoSteamSaving, chipModifier = modifier,
     ) { on -> a.onGameNoSteam(appId, on) }
+}
+
+@Composable
+private fun DrawerLocaleRow(host: MenuHost, a: DrawerActions, modifier: Modifier) {
+    val appId = a.selectedGameProfileId ?: return
+    val profile = a.selectedGameProfile?.takeIf { it.appId == appId } ?: return
+    val options: List<Pair<String?, String>> = listOf(null to stringResource(R.string.comp_game_use_general)) +
+        GameEnvironment.locales.map { it to localeLabel(it) } +
+        listOfNotNull(profile.locale?.takeIf { it !in GameEnvironment.locales }?.let { it to it })
+    ChoiceRow(
+        host, "locale", stringResource(R.string.game_locale_title), null, options, profile.locale,
+        enabled = !a.gameLocaleSaving, chipModifier = modifier,
+    ) { locale -> if (locale != profile.locale) a.onGameLocale(appId, locale) }
 }
 
 @Composable
@@ -2274,6 +2362,7 @@ private fun SelectedGameProfileGroup(host: MenuHost, a: DrawerActions, track: (S
             if (profile.startWithoutSteam) {
                 ProfileSummaryRow(stringResource(R.string.game_no_steam_title), stringResource(R.string.game_no_steam_on))
             }
+            profile.locale?.let { ProfileSummaryRow(stringResource(R.string.game_locale_title), localeLabel(it)) }
             if (profile.environmentOverrides > 0) {
                 ProfileSummaryRow(
                     stringResource(R.string.game_env_title),

@@ -267,6 +267,9 @@ object DownloadQueue {
         return true
     }
 
+    /** False for a paused job, which keeps its files. */
+    internal fun isDiscarded(key: String): Boolean = synchronized(lock) { items[key]?.let { it.cancelled.get() && !it.pauseRequested } == true }
+
     fun resume(context: Context, key: String) {
         val app = context.applicationContext
         val retry: (() -> Unit)?

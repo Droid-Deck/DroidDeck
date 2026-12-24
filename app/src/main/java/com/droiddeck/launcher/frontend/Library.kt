@@ -23,20 +23,22 @@ object Library {
         val soundtrack: Boolean = false,
         val isAlternateProgram: Boolean = false,
         internal val addedShortcutOrigin: String? = null,
+        val shortcutDirect: Boolean = false,
         val manifest: File? = null,
     ) {
         fun withArt(art: File?, hero: File?, icon: File?, logo: File? = this.logo) =
-            SteamGame(appId, name, art, library, gameId, hero, lastPlayed, gameFiles, protonPrefix, icon, source, storeId, logo, installedAt, soundtrack, isAlternateProgram, addedShortcutOrigin, manifest)
+            SteamGame(appId, name, art, library, gameId, hero, lastPlayed, gameFiles, protonPrefix, icon, source, storeId, logo, installedAt, soundtrack, isAlternateProgram, addedShortcutOrigin, shortcutDirect, manifest)
 
         val gameIdString: String get() = java.lang.Long.toUnsignedString(gameId)
         val launchKey: String get() = if (storeId != null) "$source:$storeId" else gameIdString
         val profileKey: String get() = when {
             source == com.droiddeck.launcher.stores.Store.BATTLENET.id -> com.droiddeck.launcher.runtime.BattleNet.APP_ID.toString()
-            library == ADDED -> java.lang.Integer.toUnsignedString(appId)
+            library == ADDED || library == STEAM_SHORTCUT -> java.lang.Integer.toUnsignedString(appId)
             else -> appId.toString()
         }
     }
     const val ADDED = "added"
+    const val STEAM_SHORTCUT = "steam-shortcut"
     private const val PLAYED = "added_games_played"
     const val EPIC_LAUNCHER = "epic-launcher"
     const val EPIC_LAUNCHER_NAME = "Epic Games Launcher"
@@ -44,6 +46,7 @@ object Library {
     const val XBOX_CLOUD = "xbox-cloud"
     const val SOURCE_STEAM = "steam"
     const val SOURCE_COLLECTION = "collection"
+    const val SOURCE_ANDROID = "android"
 
     class Rom(val name: String, val hostPath: File, val guestPath: String, val emulatorId: String, val art: File? = null)
     class Emulator(val id: String, val name: String, val system: String, val program: String, val installed: Boolean, val games: List<Rom>) {
@@ -252,7 +255,7 @@ object Library {
         return hidden + private
     }
 
-    fun fromSteamClient(g: SteamGame): Boolean = g.library != ADDED && g.source == SOURCE_STEAM
+    fun fromSteamClient(g: SteamGame): Boolean = g.library != ADDED && g.library != STEAM_SHORTCUT && g.source == SOURCE_STEAM
 
     fun launchableGames(
         context: Context, strictRead: Boolean = false, added: List<AddedGames.Game>? = null,
@@ -261,8 +264,12 @@ object Library {
         val roots = steamLibraries(context, arch).map { it.first }
         val list = added ?: AddedGames.scan(context)
         var steam = steamGames(context, strictRead, arch)
-        val targets = steam.filter(::fromSteamClient).map { SteamGrid.target(it, context) } + list.map { SteamGrid.target(it, context) }
-        if (runCatching { SteamGrid.sync(context, targets) }.getOrDefault(false)) steam = steamGames(context, strictRead, arch)
+        var shortcuts = SteamShortcuts.scan(context, steam, list, arch)
+        val targets = (steam.filter(::fromSteamClient) + shortcuts).map { SteamGrid.target(it, context) } + list.map { SteamGrid.target(it, context) }
+        if (runCatching { SteamGrid.sync(context, targets) }.getOrDefault(false)) {
+            steam = steamGames(context, strictRead, arch)
+            shortcuts = SteamShortcuts.scan(context, steam, list, arch)
+        }
         val claimed = claimedFolders(steam)
         val own = list.filter { g ->
             g.steamAppId != null || !g.steamProgram || claimed.isEmpty() ||
@@ -270,11 +277,12 @@ object Library {
                     AddedGames.guestPath(context, g.folder).let { it == null || it !in claimed })
         }
         val played = shortcutsLastPlayed(SessionPrefs.steamRoot(context, arch))
-        return (steam + own.map { g -> addedGame(context, g, roots, played[g.appId] ?: 0L) }).distinctBy { it.gameId }
+        val addedGames = own.map { g -> addedGame(context, g, roots, played[g.appId] ?: 0L) }
+        return (steam + addedGames + shortcuts).distinctBy { it.gameId }
     }
 
     fun recordPlayed(context: Context, game: SteamGame) {
-        if (game.library == ADDED) recordPlayed(context, game.gameIdString)
+        if (game.library == ADDED || game.library == STEAM_SHORTCUT) recordPlayed(context, game.gameIdString)
     }
 
     fun recordPlayed(context: Context, gameId: String) {
@@ -301,7 +309,7 @@ object Library {
     internal fun mergeQuickSteamGames(
         quick: List<SteamGame>, previous: List<SteamGame>, claimed: Set<String>,
     ): List<SteamGame> = (quick + previous.filter { game ->
-        game.library == ADDED && (game.isAlternateProgram ||
+        game.library == STEAM_SHORTCUT || game.library == ADDED && (game.isAlternateProgram ||
             game.gameFiles?.absolutePath.let { it == null || it !in claimed })
     }).distinctBy { it.gameId }
 

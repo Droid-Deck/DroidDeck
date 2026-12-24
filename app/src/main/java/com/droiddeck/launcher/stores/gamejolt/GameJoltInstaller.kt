@@ -12,6 +12,7 @@ import com.droiddeck.launcher.stores.StoreInstalls
 import com.droiddeck.launcher.stores.StoreNet
 import com.droiddeck.launcher.stores.download.DownloadQueue
 import com.droiddeck.launcher.stores.download.DownloadStage
+import com.droiddeck.launcher.stores.download.ResumeRetry
 import com.droiddeck.launcher.stores.itch.ItchArchives
 import com.droiddeck.launcher.stores.itch.ItchStaging
 import java.io.File
@@ -116,6 +117,13 @@ internal class GameJoltInstaller(
             handle.progress(expected, expected)
             return
         }
+        ResumeRetry.run({ cancelled.get() }, { target.length() }, { handle.log("Game Jolt: $it") }) {
+            fetch(build, target, handle)
+        }
+    }
+
+    private fun fetch(build: GameJoltBuild, target: File, handle: DownloadQueue.JobHandle) {
+        val expected = build.size
         for (attempt in 0..1) {
             val have = target.length()
             val url = downloadLink(build)
@@ -134,6 +142,7 @@ internal class GameJoltInstaller(
                     target.delete()
                     continue
                 }
+                if (code >= 500) throw java.io.IOException(app.getString(R.string.stores_gamejolt_download_failed, code))
                 if (code !in 200..299) throw IllegalStateException(app.getString(R.string.stores_gamejolt_download_failed, code))
                 val append = code == 206 && have > 0
                 if (have > 0) handle.log(if (append) "Game Jolt: resuming at $have bytes" else "Game Jolt: server ignored the resume, starting over")
@@ -153,7 +162,7 @@ internal class GameJoltInstaller(
                         }
                     }
                 }
-                if (total > 0 && done < total) throw IllegalStateException(app.getString(R.string.stores_gamejolt_download_failed, code))
+                if (total > 0 && done < total) throw java.io.IOException(app.getString(R.string.stores_gamejolt_download_failed, code))
                 return
             } finally {
                 runCatching { conn?.disconnect() }
@@ -165,9 +174,9 @@ internal class GameJoltInstaller(
         val answer = GameJoltApi.post("/web/discover/games/builds/get-download-url/${build.id}", GameJoltAuth.cookies(app))
         val url = answer.payload?.optString("url").orEmpty()
         if (url.startsWith("https://")) return url
+        if (answer.code == 0) throw java.io.IOException(app.getString(R.string.stores_gamejolt_download_unreachable))
         throw IllegalStateException(
             when {
-                answer.code == 0 -> app.getString(R.string.stores_gamejolt_download_unreachable)
                 answer.ok -> app.getString(R.string.stores_gamejolt_download_no_link)
                 else -> app.getString(R.string.stores_gamejolt_download_failed, answer.code)
             },

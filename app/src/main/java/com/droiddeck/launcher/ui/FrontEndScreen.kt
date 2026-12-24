@@ -45,6 +45,9 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -146,7 +149,7 @@ class FrontEndState(
     val isHomeApp: Boolean = false,
     val homeScreenEnabled: Boolean = false,
     val defaultHomeLabel: String? = null,
-    val integration: com.droiddeck.launcher.core.SteamIntegration.State = com.droiddeck.launcher.core.SteamIntegration.State(suggested = false),
+    val integration: com.droiddeck.launcher.core.SteamIntegration.State = com.droiddeck.launcher.core.SteamIntegration.State(),
     val integrationFocus: SteamIntegrationFocusRequest? = null,
     val androidApps: List<HomeApp.LaunchableApp> = emptyList(),
     val secondScreenDisplays: List<SecondScreenDisplay> = emptyList(),
@@ -237,6 +240,7 @@ class FrontEndActions(
     val onEmulator: (Library.Emulator) -> Unit,
     val onFlatpakApp: (String, String) -> Unit = { _, _ -> },
     val onUserApp: (com.droiddeck.launcher.runtime.UserApps.App) -> Unit = {},
+    val onUserAppShortcut: (com.droiddeck.launcher.runtime.UserApps.App) -> Unit = {},
     val onBattleNet: () -> Unit = {},
     val onRom: (Library.Rom) -> Unit,
     val onResume: () -> Unit,
@@ -326,8 +330,6 @@ class FrontEndActions(
     val onHomeApp: () -> Unit = {},
     val onHomeScreen: (Boolean) -> Unit = {},
     val onAppIconsChanged: () -> Unit = {},
-    val onSteamIntegration: (com.droiddeck.launcher.core.SteamIntegration.Feature?) -> Unit = {},
-    val onDismissIntegration: () -> Unit = {},
     val onIntegration: (com.droiddeck.launcher.core.SteamIntegration.Feature) -> Unit = {},
     val onIntegrationAppInfo: () -> Unit = {},
     val onIntegrationLocation: () -> Unit = {},
@@ -816,12 +818,17 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
     val launcherFullscreen = s.launcherFullscreenMode.hidesSystemBars(
         androidx.compose.ui.platform.LocalConfiguration.current.orientation,
     )
+    val insets = if (launcherFullscreen) WindowInsets.systemBars.union(WindowInsets.displayCutout) else WindowInsets.systemBars
+    // Bars a swipe brings in for a few seconds must not flip the tabs between the bottom and the side.
+    val passingBars = (if (launcherFullscreen) insets.exclude(WindowInsets.displayCutout) else WindowInsets(0)).asPaddingValues()
+    val layoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
     androidx.compose.foundation.layout.BoxWithConstraints(
         modifier = Modifier.fillMaxSize().background(if (LocalFrost.current != null) Color.Transparent else colors.background)
-            .windowInsetsPadding(if (launcherFullscreen) WindowInsets.displayCutout else WindowInsets.systemBars)
+            .windowInsetsPadding(insets)
             .onFocusChanged { anyFocused = it.hasFocus },
     ) {
-        val bottomNavigation = maxHeight > maxWidth
+        val bottomNavigation = maxHeight + passingBars.calculateTopPadding() + passingBars.calculateBottomPadding() >
+            maxWidth + passingBars.calculateLeftPadding(layoutDirection) + passingBars.calculateRightPadding(layoutDirection)
         val railTurn = remember { RailTurn(bottomNavigation) }
         if (railTurn.bottom != bottomNavigation) {
             railTurn.bottom = bottomNavigation

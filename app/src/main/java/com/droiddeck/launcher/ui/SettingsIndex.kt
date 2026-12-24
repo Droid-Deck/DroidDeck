@@ -107,7 +107,12 @@ internal object SettingsIndex {
 
         s(SettingsSection.CONTROLLER, R.string.setup_tab_controller, "gamepad", "buttons", "mapping", "profile", "remap", "default profile", "desktop mode", "game mode"),
         s(SettingsSection.CONTROLLER, R.string.input_corner_tap, "double tap", "corner", "in-game menu", "drawer", "shortcut"),
+        s(SettingsSection.CONTROLLER, R.string.ctrl_virtual_haptics, "touch", "on-screen", "vibration", "haptics"),
         s(SettingsSection.CONTROLLER, R.string.ctrl_rumble, "rumble", "haptics"),
+        s(SettingsSection.CONTROLLER, R.string.ctrl_rumble_left_min, "rumble", "vibration", "strength"),
+        s(SettingsSection.CONTROLLER, R.string.ctrl_rumble_left_max, "rumble", "vibration", "strength"),
+        s(SettingsSection.CONTROLLER, R.string.ctrl_rumble_right_min, "rumble", "vibration", "strength"),
+        s(SettingsSection.CONTROLLER, R.string.ctrl_rumble_right_max, "rumble", "vibration", "strength"),
         s(SettingsSection.CONTROLLER, R.string.ctrl_dead_zone, "deadzone", "drift", "stick"),
         s(SettingsSection.CONTROLLER, R.string.ctrl_joycon_vr, "joycon", "joy-con", "vr"),
         s(SettingsSection.CONTROLLER, R.string.drawer_steam_menu, "physical button shortcuts", "shortcut", "home button", "guide button"),
@@ -185,6 +190,7 @@ internal object SettingsIndex {
         d(R.string.drawer_page_controller, R.string.flow_layout, "touch layout", "edit layout", "on-screen", "osc"),
         d(R.string.drawer_page_controller, R.string.flow_buttons, "remap", "mapping", "bindings", "buttons", "per game", "profile"),
         d(R.string.drawer_page_controller, R.string.drawer_pc_keyboard, "keyboard", "typing"),
+        d(R.string.drawer_page_controller, R.string.drawer_desktop_keyboard, "desktop", "keyboard", "pc", "android", "default", "ime"),
         d(R.string.mode_session, R.string.report_problem, "logs", "log", "bug", "crash", "share", "zip"),
         d(R.string.mode_session, R.string.mode_suspend, "sleep", "background", "native", "resume"),
 

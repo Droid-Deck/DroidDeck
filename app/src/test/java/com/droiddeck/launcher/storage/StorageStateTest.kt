@@ -26,7 +26,10 @@ import java.util.concurrent.atomic.AtomicInteger
 class StorageStateTest {
     private val app get() = RuntimeEnvironment.getApplication()
 
-    private fun sampleReport(at: Long = System.currentTimeMillis(), tools: List<ToolUsage> = emptyList()) = StorageReport(
+    private fun sampleReport(
+        at: Long = System.currentTimeMillis(), tools: List<ToolUsage> = emptyList(), games: List<GameUsage> = emptyList(),
+        leftovers: List<Leftover> = emptyList(), logs: List<File> = emptyList(),
+    ) = StorageReport(
         at = at,
         total = 64L shl 30,
         free = 32L shl 30,
@@ -35,10 +38,10 @@ class StorageStateTest {
         shaders = 0L,
         workshop = 0L,
         flatpak = 0L,
-        games = emptyList(),
+        games = games,
         tools = tools,
-        leftovers = emptyList(),
-        logs = emptyList(),
+        leftovers = leftovers,
+        logs = logs,
         logBytes = 0L,
         components = emptyList(),
         flatpakApps = emptyList(),
@@ -105,6 +108,42 @@ class StorageStateTest {
             assertFalse(JSONObject(records.readText()).has(build.name))
         }
         records.delete()
+    }
+
+    @Test fun keptGameFilesSurviveCleanupUntilTheToggleIsOff() {
+        StorageState.setKeepGameFiles(app, true)
+        val root = File(app.filesDir, "game-files")
+        val prefix = File(root, "compatdata/10")
+        val unsure = File(root, "compatdata/20")
+        val shaders = File(root, "shadercache/30")
+        val log = File(root, "log")
+        fun make() = listOf(prefix, unsure, shaders, log).forEach { it.mkdirs(); File(it, "data").writeText("x") }
+        val report = sampleReport(
+            games = listOf(GameUsage(30, "Game", null, "Internal", true, 0L, 1L, 0L, 4L, 0L, listOf(shaders))),
+            leftovers = listOf(Leftover(10L, prefix, null, 1L, safe = true), Leftover(20L, unsure, null, 2L, safe = false)),
+            logs = listOf(log),
+        )
+        StorageState.scanner = { report }
+        val items = setOf(CleanItem.LEFTOVERS, CleanItem.LEFTOVERS_UNSURE, CleanItem.SHADERS, CleanItem.LOGS)
+        fun clean() {
+            val done = AtomicBoolean(false)
+            StorageState.clean(app, items) { done.set(true) }
+            awaitMain { done.get() && !StorageState.cleaning }
+        }
+
+        make()
+        clean()
+        assertTrue(prefix.exists() && unsure.exists() && shaders.exists())
+        assertFalse(log.exists())
+        assertEquals(0L, StorageState.safeBytes(report))
+
+        StorageState.setKeepGameFiles(app, false)
+        make()
+        assertEquals(1L, StorageState.safeBytes(report))
+        clean()
+        assertFalse(prefix.exists() || unsure.exists() || shaders.exists())
+        root.deleteRecursively()
+        StorageState.setKeepGameFiles(app, true)
     }
 
     @Test fun cleanClearsCleaningAndReportsErrorWhenPreScanThrows() {

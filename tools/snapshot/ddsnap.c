@@ -4702,6 +4702,36 @@ static char *host_path(const char *path) {
   return strdup(out);
 }
 
+// A save outside the app's slots still needs the files its processes map. The session script reads this
+// list before it removes what a killed Decky loader left in /tmp; it finds a slot's indexes only directly under the
+// slots folder, in names without a leading dot. Entries end with a NUL, as a directory's name may hold a newline, and
+// start with one, which closes what an append that failed halfway left. 0 when the save may go ahead.
+static int note_outside_dump(const char *dir) {
+  char *slots = host_path("/var/lib/droiddeck-snapshots"), *cwd = NULL, list[PATH_LEN + 16];
+  size_t n = strlen(slots);
+  // a relative name is listed in full, as the session script resolves it from another folder
+  if (dir[0] != '/' && !(cwd = getcwd(NULL, 0))) {
+    free(slots);
+    return -1;
+  }
+  const char *full = cwd ? cwd : "";
+  // The session script opens <listed name>/p<pid>.idx whole, which the kernel refuses past PATH_MAX.
+  if (strlen(full) + 1 + strlen(dir) + sizeof("/p2147483647.idx") > PATH_MAX) {
+    free(slots);
+    free(cwd);
+    return -1;
+  }
+  int slot = !strncmp(dir, slots, n) && dir[n] == '/' && dir[n + 1] && dir[n + 1] != '.' && !strchr(dir + n + 1, '/');
+  if (!slot) mkdir(slots, 0700);
+  snprintf(list, sizeof(list), "%s/.outside", slots);
+  free(slots);
+  FILE *f = slot ? NULL : fopen(list, "ae");
+  int written = f && fputc(0, f) == 0 && fprintf(f, "%s%s%s", full, full[0] ? "/" : "", dir) > 0 && fputc(0, f) == 0;
+  int closed = f && fclose(f) == 0;
+  free(cwd);
+  return slot || (written && closed) ? 0 : -1;
+}
+
 int main(int argc, char **argv) {
   self_argv = argv;
   // The session preload's pid translation would turn a real pid that happens to equal a saved one into
@@ -4767,6 +4797,10 @@ int main(int argc, char **argv) {
     load_seen_ids();
     if (session) n = session_processes(roots, MAX_PROCS);
     if (!n) die("no processes to dump");
+    // Every save is listed, whichever processes it takes and whether it ends them: those left running may exit later.
+    if (note_outside_dump(argv[2]))
+      die("the list of saves outside the app's slots was not updated: the next session could remove files this "
+          "save needs, so nothing was saved");
     return cmd_dump(argv[2], kill_after, roots, n);
   }
   if (argc >= 4 && !strcmp(argv[1], "age")) {

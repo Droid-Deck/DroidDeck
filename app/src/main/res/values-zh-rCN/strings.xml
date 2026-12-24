@@ -298,6 +298,7 @@
     <string name="mode_pen_mouse">鼠标</string>
     <string name="mode_pen_touch">触摸</string>
     <string name="mode_pen_button">侧键</string>
+    <string name="mode_pen_palm">防误触</string>
     <string name="mode_osc">屏幕控制</string>
     <string name="mode_osc_note">自动模式会在未连接手柄时显示屏幕控制。</string>
     <string name="osc_steam_touch">Steam 触控（测试版）</string>
@@ -313,6 +314,8 @@
     <string name="mode_controller_ds4">DualShock 4</string>
     <string name="mode_controller_dualsense">DualSense</string>
     <string name="mode_controller_x360">Xbox 360 手柄</string>
+    <string name="switch_pro_input">交换 A/B 和 X/Y</string>
+    <string name="switch_pro_input_hint">仅对玩家 1 生效。系统使用任天堂布局时，选择右侧发送 A、上方发送 X 的手柄。使用 Xbox 布局时请关闭。</string>
     <string name="mode_controller_note">Deck：快捷访问按钮与陀螺仪。Xbox 360：用 Guide+A 打开快捷访问。</string>
     <string name="mode_back">返回</string>
     <string name="back_hold">长按返回键使用 Steam 快捷操作</string>
@@ -544,6 +547,7 @@
     <string name="game_settings_default">默认</string>
     <string name="game_settings_default_detail">将为此游戏更改的所有内容恢复为应用的设置。</string>
     <string name="game_sync_custom">自定义同步变量</string>
+    <string name="game_locale_title">区域</string>
     <string name="comp_game_proton_live">%1$s 的 Proton 选择已保存，现已在 Steam 中可用。</string>
     <string name="comp_game_proton_next">%1$s 的 Proton 选择已保存。启动游戏前请重启 Steam。</string>
     <string name="comp_game_proton_not_runnable">%1$s 无法在此设备上使用所选的 Proton。</string>
@@ -807,6 +811,15 @@
     <string name="drawer_fxaa">FXAA（边缘平滑）</string>
     <string name="drawer_toon">卡通描边</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">经典</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">掌机 LCD</string>
+    <string name="drawer_crt_curvature">CRT 曲率</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">纹理过滤</string>
     <string name="drawer_texture_hint">DirectX 9–11 游戏，下次启动时生效。</string>
@@ -829,6 +842,8 @@
     <string name="drawer_relative_mouse_off">关</string>
     <string name="drawer_pc_keyboard">PC 键盘</string>
     <string name="drawer_android_keyboard">Android</string>
+    <string name="drawer_desktop_keyboard">桌面文本框默认打开</string>
+    <string name="drawer_desktop_keyboard_none">不打开</string>
     <string name="drawer_second_screen">副屏</string>
     <string name="drawer_second_screen_shows">显示</string>
     <string name="drawer_android_apps">Android 应用</string>
@@ -883,6 +898,10 @@
     <string name="setup_gpu_untested">未经测试的 GPU</string>
     <string name="setup_gpu_unsupported">GPU 不受支持</string>
     <string name="setup_gpu_bridged">GPU 通过 Mali 桥接</string>
+    <string name="setup_gpu_venus">GPU 通过 Mali (Venus)</string>
+    <string name="setup_gpu_venus_detail">%s 通过 Venus Vulkan 虚拟化</string>
+    <string name="setup_gpu_open_driver">GPU 通过开源驱动</string>
+    <string name="setup_gpu_open_driver_detail">%s 通过所选的开源 GPU 驱动</string>
     <string name="setup_gpu_detail">%1$s · %2$s</string>
     <string name="setup_gpu_untested_detail">%1$s：%2$s</string>
     <string name="setup_gpu_unsupported_detail">没有可用的兼容图形后端；%1$s 可能显示黑屏</string>
@@ -1472,6 +1491,20 @@
     <string name="air_trigger_rate_low">低</string>
     <string name="air_trigger_rate_normal">正常</string>
     <string name="air_trigger_rate_high">高</string>
+    <string name="redmagic_perf_title">性能模式</string>
+    <string name="redmagic_perf_leave">交给红魔</string>
+    <string name="redmagic_perf_default">使用默认值（%1$s）</string>
+    <string name="redmagic_perf_hint">游戏运行时使用的红魔性能模式。会话结束后恢复。Diablo 仍在红魔悬浮窗中设置。</string>
+    <string name="redmagic_perf_unpaired">需要先完成无线调试配对。在此之前，模式交由红魔决定。</string>
+    <string name="redmagic_perf_needs_pairing">需要配对</string>
+    <string name="redmagic_app_reading">正在读取红魔的模式…</string>
+    <string name="redmagic_app_held">红魔当前为：%1$s</string>
+    <string name="redmagic_app_other">红魔自己的值（%1$s）</string>
+    <string name="redmagic_app_failed">无法读取或设置红魔的模式：%1$s</string>
+    <string name="redmagic_live_hint_game">已为此游戏保存，因此其启动设置也会改变。立即生效，会话结束后恢复。</string>
+    <string name="redmagic_live_hint_default">当前没有游戏在运行，因此这会更改所有游戏的默认值。立即生效。</string>
+    <string name="redmagic_live_diablo">DroidDeck 的 Diablo 模式已开启，因此模式需在红魔悬浮窗中设置。</string>
+    <string name="redmagic_live_not_listed">红魔没有为 DroidDeck 列出模式，因此没有可更改的内容。</string>
     <string name="ctrl_dead_zone">摇杆死区</string>
     <string name="ctrl_steam_button">Steam 按钮</string>
     <string name="ctrl_qam_button">QAM 按钮</string>
@@ -2242,6 +2275,8 @@
     <string name="bottom_bar_show">显示栏</string>
     <string name="bottom_brightness">下屏幕亮度</string>
     <string name="bottom_screen_off">关闭下屏</string>
+    <string name="phone_screen_off">关闭此屏幕</string>
+    <string name="phone_screen_keep_on">保持此屏幕开启</string>
     <string name="bottom_page_guides">指南</string>
     <string name="bottom_guides_no_game">启动游戏后，这里会显示它的 Steam 指南。</string>
     <string name="bottom_guides_continue">继续阅读</string>
@@ -2644,6 +2679,8 @@
     <string name="cmgr_nightly_replaced">下载失败：此每夜版本可能已被更新的版本替换。请刷新列表后重试。</string>
     <string name="cmgr_list_predates_checksums">此软件包列表早于校验和功能 — 请刷新后重试</string>
     <string name="cmgr_checksum_mismatch">校验和不匹配</string>
+    <string name="cmgr_recovery_mismatch">无法确认此下载内容与所选软件包一致。请先清除该游戏的单独设置或还原原始组件，再下载替换文件。</string>
+    <string name="cmgr_saved_session">即时存档可能仍在使用这些文件。请载入每个即时存档，在游戏内存档后退出会话，然后重试。</string>
     <string name="sprefs_upscaler_linear">线性</string>
     <string name="sprefs_upscaler_nearest">最近邻</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR（质量）</string>
@@ -2789,6 +2826,11 @@
     <string name="display_filter_live">即时生效。由 Steam 和桌面共享。</string>
     <string name="display_filter_note">FSR、GSR 和 NIS 在放大会话画面时生效。“仅锐化”在不放大时也可用。</string>
     <string name="display_sharpness">滤镜锐度</string>
+    <string name="display_desktop_compositor">桌面合成器</string>
+    <string name="display_software_rendering">强制软件渲染</string>
+    <string name="display_software_rendering_hint">开启这个选项可能改善部分设备上桌面模式黑屏/渲染错误的情况，但可能降低性能</string>
+    <string name="display_software_rendering_locked">配置冲突，无法修改</string>
+    <string name="display_software_rendering_failed">无法更改软件渲染</string>
     <string name="display_look_filter">%1$s 将缩放设为 %2$s。</string>
     <string name="display_match_screen">匹配屏幕（%1$d×%2$d）</string>
     <string name="display_follow_screen">跟随屏幕（折叠或展开时调整大小）</string>
@@ -3432,6 +3474,7 @@
     <string name="storage_other_apps">其他 Android 应用</string>
     <string name="storage_safe_now">现在可安全释放</string>
     <string name="storage_safe_hint">未使用的运行时、残留、旧日志</string>
+    <string name="storage_safe_hint_protected">此估算不包括受保护的残留游戏前缀；开启保护时，可在清理对话框中查看可释放的空间。</string>
     <string name="storage_clean_up">清理…</string>
     <string name="storage_session_running">停止会话后才能清理或移除。容量仍会显示。</string>
     <string name="storage_default_group">安装位置</string>
@@ -3479,6 +3522,8 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">清理</string>
     <string name="storage_clean_up_lede">此处不会影响已安装的游戏或进行中的下载。</string>
+    <string name="storage_keep_game_files">保留本地游戏文件</string>
+    <string name="storage_keep_game_files_detail">跳过残留游戏前缀和着色器缓存。关闭后会将其纳入清理。</string>
     <string name="storage_nothing_to_clean">目前没有可清理的内容。</string>
     <string name="storage_selected">已选：%1$s · %2$s → 可用 %3$s</string>
     <string name="storage_cleaning">正在清理…</string>
@@ -4033,6 +4078,8 @@
     <string name="session_end_steam_try_x64">可尝试“Steam 设置 → Steam 客户端 → x86-64（实验）”。此选项需要额外下载，运行速度也可能更慢。</string>
     <string name="session_end_fex_kernel">x86 程序和 x86-64 Steam 客户端通过 FEX 运行，而 FEX 无法在此设备的 Linux 内核（%1$s）上运行。</string>
     <string name="session_end_vulkan_device">Linux 图形驱动未找到可用的 Vulkan 设备。请确认所选 Linux GPU 驱动支持这颗 GPU。</string>
+    <string name="session_end_gpu_device_lost">图形驱动停止响应 (VK_ERROR_DEVICE_LOST)。请尝试关闭零拷贝呈现或限制帧率。</string>
+    <string name="session_end_gpu_device_lost_venus">图形驱动停止响应 (VK_ERROR_DEVICE_LOST)。请尝试在设置向导中启用 Mali (Venus)、关闭零拷贝呈现或限制帧率。</string>
     <string name="session_end_gpu_unsupported">当前配置缺少兼容这颗 GPU 的 Linux Vulkan 驱动，会话无法启动。Adreno Turnip 驱动不能为联发科／Mali GPU 增加支持。</string>
     <string name="session_end_inet_blocked">Android 正在阻止 DroidDeck 访问网络，这也会阻断 Steam 的内部本地连接。请在“应用信息”中允许 DroidDeck 使用网络或移动数据，然后重试。</string>
     <string name="setup_group_memory">内存</string>
@@ -4042,8 +4089,6 @@
     <string name="setup_bg_limit">会话期间的后台应用</string>
     <string name="setup_bg_limit_hint">会话运行期间，Android 最多缓存这么多个应用并关闭其余应用，让游戏使用它们的内存。会话结束后恢复原状。需要开启无线调试。</string>
     <string name="setup_bg_limit_4">最多 4 个</string>
-    <string name="setup_bg_limit_1">最多 1 个</string>
-    <string name="setup_bg_limit_0">无</string>
     <string name="setup_adb_pair">无线调试</string>
     <string name="setup_adb_pair_hint">为上面的选项将 DroidDeck 与 Android 无线调试配对。子进程限制保持关闭。</string>
     <string name="setup_adb_pair_button">配对</string>
@@ -4267,6 +4312,7 @@
     <string name="wow_chat_voice">语音输入</string>
     <string name="wow_chat_remember">记住此选择</string>
     <string name="wow_chat_ask">每次询问</string>
+    <string name="wow_chat_game">在游戏内输入</string>
     <string name="wow_chat_send">发送</string>
     <string name="wow_chat_listening">正在聆听…</string>
     <string name="wow_chat_voice_unavailable">此设备不支持语音输入。</string>
@@ -4679,14 +4725,9 @@
     <string name="drawer_open_steam_qam">打开</string>
     <string name="report_problem">报告问题</string>
     <string name="report_problem_hint">分享本次会话的日志以便提交问题</string>
-    <string name="drawer_hint_steam">按返回打开此菜单 · 按两次返回打开 Steam 菜单</string>
-    <string name="drawer_hint">按返回打开此菜单</string>
-    <string name="drawer_hint_button">%1$s 打开此菜单</string>
-    <string name="drawer_hint_steam_inverted">按两次返回打开此菜单 · 按一次返回打开 Steam 菜单</string>
     <string name="drawer_corner_tap">点按角落打开此菜单</string>
     <string name="drawer_docked_menu_controller">物理手柄可使用下屏</string>
     <string name="drawer_corner_tap_hint">双击右上角，适用于没有返回键的设备</string>
-    <string name="drawer_handle">打开会话菜单</string>
     <string name="play_needs_you">设置需要你处理</string>
     <string name="library_accounts">商店账户</string>
     <string name="library_account_sign_in">登录</string>
@@ -5134,6 +5175,9 @@
     <string name="npu_reset_title">重置 %1$s 的放大引擎？</string>
     <string name="npu_reset_body">此游戏的放大引擎将被关闭。</string>
     <string name="npu_recheck">重新检查 NPU</string>
+    <string name="library_non_steam_games">非 Steam 游戏</string>
+    <string name="library_non_steam_game">非 Steam 游戏</string>
+    <string name="edit_launch_options_shortcut_hint">这些选项由 Steam 为其自己的快捷方式保存。请在 Steam 中更改。</string>
     <string name="apps_add_to_steam">添加到 Steam</string>
     <string name="apps_remove_from_steam">从 Steam 移除</string>
     <string name="apps_steam_pairing_required">在 DroidDeck 设置 → 性能 → 内存 中配对无线调试，然后重启 Steam。</string>
@@ -5186,4 +5230,21 @@
     <plurals name="upd_save_states_warning">
         <item quantity="other">本次安装可能会丢弃 %d 个即时存档。若要保留进度，请取消安装，读取每个存档并在游戏内保存。常规游戏内存档不受影响。</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">虚拟手柄震动</string>
+    <string name="ctrl_virtual_haptics_hint">游戏画面上的屏幕按键也会震动，力度采用布局编辑器中每个按键的设置。第二屏幕上的按键始终震动。</string>
+    <string name="ctrl_rumble_left_min">左马达最小值</string>
+    <string name="ctrl_rumble_left_max">左马达最大值</string>
+    <string name="ctrl_rumble_right_min">右马达最小值</string>
+    <string name="ctrl_rumble_right_max">右马达最大值</string>
+    <string name="ctrl_rumble_min_hint">增强微弱震动，使其可被感知。范围 %1$d 至 %2$d。</string>
+    <string name="ctrl_rumble_max_hint">限制最强震动。设为 0 可关闭此马达。</string>
+    <string name="input_haptics_title">按键震动（默认 %1$d，%2$d 毫秒）</string>
+    <string name="input_haptics_strength">震动强度</string>
+    <string name="input_haptics_strength_hint">设为 0 可关闭此按键的震动</string>
+    <string name="input_haptics_duration">震动时长</string>
+    <string name="input_haptics_off">关闭</string>
+    <string name="input_haptics_light">轻</string>
+    <string name="input_haptics_crisp">清脆</string>
+    <string name="input_haptics_heavy">重</string>
+    <string name="input_haptics_reset">默认</string>
 </resources>

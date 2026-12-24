@@ -50,7 +50,7 @@ object SessionInstalls {
         fun poll(): Changes {
             val fresh = ArrayList<Manifest>()
             val updated = ArrayList<Manifest>()
-            for (dir in dirs()) for (f in dir.listFiles { x -> x.isFile && x.name.startsWith("appmanifest_") && x.name.endsWith(".acf") }.orEmpty()) {
+            for (dir in dirs()) for (f in dir.listFiles { x -> x.name.startsWith("appmanifest_") && x.name.endsWith(".acf") && x.isFile }.orEmpty()) {
                 val before = seen[f.path]
                 if (before != null && before.first == f.lastModified()) continue
                 val now = parse(f)

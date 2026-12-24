@@ -357,6 +357,8 @@ object PortsState {
         override fun cancel(deleteFiles: Boolean) = inner.cancel(deleteFiles)
     }
 
+    private val SHA256 = Regex("[0-9a-fA-F]{64}")
+
     fun installApk(context: Context, port: PortCatalog.Port, apk: PortCatalog.Apk) {
         val app = context.applicationContext
         // Asked before the download, so granting it doesn't cost a second one.
@@ -367,8 +369,13 @@ object PortsState {
         enqueue(app, port, JobKind.APK, app.getString(R.string.ports_job_apk, port.name), apk.size) {
             object : DownloadQueue.DownloadJob {
                 private val stop = AtomicBoolean(false)
+                private val discard = AtomicBoolean(false)
+                private var running = false
+                // With a known checksum the partial file outlives this attempt, so the next one continues it.
+                private val kept = apk.sha256?.takeIf(SHA256::matches)?.let { sha -> File(File(app.cacheDir, "port-downloads/%08x".format(port.id.hashCode())), sha) }
 
                 override fun run(handle: DownloadQueue.JobHandle): String? {
+                    synchronized(this) { running = true }
                     // A retried row keeps the last attempt's flags: this attempt may be paused until it submits.
                     handle.interruptible(true)
                     handle.stage(DownloadStage.DOWNLOAD)
@@ -380,11 +387,14 @@ object PortsState {
                             ?.forEach { it.deleteRecursively() }
                         File(root, "apk-%08x-%d".format(port.id.hashCode(), System.nanoTime())).apply { mkdirs(); stagingDirs += name }
                     }
+                    var downloaded = false
                     try {
-                        val download = File(dir, apk.fileName.replace('/', '_'))
+                        Downloader.sweepAbandoned(File(app.cacheDir, "port-downloads"))
+                        kept?.parentFile?.apply { mkdirs(); listFiles()?.filterNot { it.name.startsWith(kept.name) }?.forEach { it.delete() } }
+                        val download = kept?.let { File(it.path + "-" + apk.fileName.replace('/', '_')) } ?: File(dir, apk.fileName.replace('/', '_'))
                         var session = -1
                         val error = runCatching {
-                            val ok = Downloader.downloadFile(apk.url, download, false, apk.sha256, { stop.get() || handle.isCancelled }) { f ->
+                            val ok = Downloader.downloadFile(apk.url, download, kept != null, apk.sha256, { stop.get() || handle.isCancelled }) { f ->
                                 if (f >= 0) {
                                     if (apk.size > 0) handle.progress((f * apk.size).toLong(), apk.size)
                                     else handle.stageProgress((f * 1000).toLong(), 1000)
@@ -392,6 +402,7 @@ object PortsState {
                             }
                             if (stop.get() || handle.isCancelled) { finish(port.id, null, app); return null }
                             if (!ok) return@runCatching app.getString(R.string.ports_download_failed)
+                            downloaded = true
                             handle.stage(DownloadStage.INSTALL)
                             val file = if (download.name.endsWith(".zip", ignoreCase = true))
                                 PortApk.unzipApk(download, apk.zipEntry, File(dir, "port.apk"), apk.entryPath, apk.entrySha256) else download
@@ -424,11 +435,23 @@ object PortsState {
                         return download.path
                     } finally {
                         dir.deleteRecursively()
+                        // Asked outside the job's lock: the queue holds its own while it cancels a job.
+                        val discarded = DownloadQueue.isDiscarded(handle.key)
+                        synchronized(this) {
+                            running = false
+                            if (downloaded || discarded || discard.get()) dropKept()
+                        }
                         synchronized(stagingDirs) { stagingDirs -= dir.name }
                     }
                 }
 
-                override fun cancel(deleteFiles: Boolean) { stop.set(true) }
+                override fun cancel(deleteFiles: Boolean) {
+                    stop.set(true)
+                    // A running attempt still writes the file, and deletes it as it ends.
+                    if (deleteFiles) synchronized(this) { if (running) discard.set(true) else dropKept() }
+                }
+
+                private fun dropKept() { kept?.parentFile?.deleteRecursively() }
             }
         }
     }
@@ -472,11 +495,18 @@ object PortsState {
                             }) throw Refused(app.getString(R.string.ports_zip_source_incomplete))
                         val record = File(app.filesDir, "ports/copies/%08x.json".format(target.absolutePath.hashCode()))
                         val plan = PortData.plan(port, need, source, target, shape, named, record, move, origin?.keep.orEmpty())
-                        PortData.copy(plan, { stop.get() || handle.isCancelled },
+                        val copied = PortData.copy(plan, { stop.get() || handle.isCancelled },
                             starting = { if (plan.result == plan.target) markPartial(app, plan.target.path) },
                             keepExistingZip = keepExistingZip) { p ->
                             handle.progress(p.done, p.total, p.file)
                         }
+                        if (shape == PortData.Shape.FOLDER && copied.isDirectory) {
+                            if (stop.get() || handle.isCancelled) throw InterruptedException()
+                            runCatching { PortRedistDlls.supplyMissing(app, need, source, copied, stop) }
+                                .onFailure { Log.w(TAG, "redist DLL lookup failed for ${port.id}", it) }
+                            if (stop.get() || handle.isCancelled) throw InterruptedException()
+                        }
+                        copied
                     } catch (e: InterruptedException) {
                         finish(port.id, null, app)
                         return null

@@ -1,9 +1,12 @@
 #!/usr/bin/python3
+import importlib.machinery
+import importlib.util
 import os
 import signal
 import struct
 import sys
 import time
+import traceback
 from pathlib import Path
 
 MAGIC = 0x46484444
@@ -19,6 +22,8 @@ MAX_INTERVAL = 1e9 / 30
 SPREAD = 0.08
 BACKOFF = 30.0
 BACKOFF_MAX = 600.0
+QUICK = 60.0
+QUICK_BACKOFF = (120.0, 600.0, float("inf"))
 
 
 def log(message):
@@ -138,6 +143,14 @@ class Parker:
         except OSError:
             return []
 
+    def process(self, pid):
+        """The pid and its start time, as a pid can come back as another process."""
+        try:
+            stat = (self.proc / str(pid) / "stat").read_bytes()
+        except OSError:
+            return pid, None
+        return pid, int(stat.rpartition(b")")[2].split()[19])
+
     def park(self, pid):
         self.pid = pid
         tids = self.tasks(pid)
@@ -185,10 +198,13 @@ class Governor:
         self.parker = parker
         self.clock = clock
         self.pid = None
+        self.game = None
         self.window = []
         self.since = None
         self.held = None
+        self.parked = None
         self.blocked = {}
+        self.quick = {}
 
     def tick(self):
         read = self.frames.read()
@@ -200,6 +216,9 @@ class Governor:
             if self.parker.pid is not None:
                 self.release(now, "focus left the game", backoff=False)
             self.pid = None if steam else pid
+            for gone in [known for known in self.blocked if self.parker.process(known[0]) != known]:
+                del self.blocked[gone]
+                self.quick.pop(gone, None)
             self.window, self.since = [], now
             return
         self.window.extend((now, value) for value in intervals)
@@ -213,7 +232,10 @@ class Governor:
 
     def consider(self, now):
         self.window = [entry for entry in self.window if entry[0] >= now - SETTLE]
-        if now - self.since < SETTLE or now < self.blocked.get(self.pid, (0, 0))[0]:
+        if now - self.since < SETTLE:
+            return
+        self.game = self.parker.process(self.pid)
+        if now < self.blocked.get(self.game, (0, 0))[0]:
             return
         intervals = [value for _, value in self.window]
         if sum(intervals) < 0.9 * SETTLE * 1e9:
@@ -225,7 +247,7 @@ class Governor:
         self.parker.park(self.pid)
         if self.parker.before:
             self.window = []
-            self.since = now
+            self.since = self.parked = now
             log(f"pid {self.pid} holds {1e9 / held:.0f} fps, {len(self.parker.before)} thread(s) off the fastest cores")
         else:
             self.parker.release()
@@ -233,7 +255,7 @@ class Governor:
     def watch(self, now, latest):
         self.parker.park(self.pid)
         if len(latest) >= 8 and median(latest) > SLOWER * self.held:
-            self.release(now, "frames fell behind")
+            self.release(now, "frames fell behind", slow=True)
             return
         self.window = [entry for entry in self.window if entry[0] >= now - WINDOW]
         intervals = [value for _, value in self.window]
@@ -243,38 +265,100 @@ class Governor:
             self.release(now, "frames stalled")
             return
         if late_share(intervals, self.held) > RELEASE_LATE_SHARE or median(intervals) > SLOWER * self.held:
-            self.release(now, "frames fell behind")
+            self.release(now, "frames fell behind", slow=True)
 
-    def release(self, now, why, backoff=True):
+    def release(self, now, why, backoff=True, slow=False):
         pid = self.parker.pid
         self.parker.release()
+        quick = now - self.parked < QUICK
+        if not quick:
+            self.quick[self.game] = 0
         if backoff:
-            _, wait = self.blocked.get(pid, (0, BACKOFF / 2))
-            wait = min(wait * 2, BACKOFF_MAX)
-            self.blocked[pid] = (now + wait, wait)
-            log(f"pid {pid} back on every core: {why}; not again for {wait:.0f} s")
+            _, last = self.blocked.get(self.game, (0, BACKOFF / 2))
+            if slow and quick:
+                # The slower cores cannot hold this game: each further try costs it frames.
+                failures = self.quick[self.game] = self.quick.get(self.game, 0) + 1
+                wait = QUICK_BACKOFF[min(failures, len(QUICK_BACKOFF)) - 1]
+            else:
+                last = wait = min(last * 2, BACKOFF_MAX)
+            self.blocked[self.game] = (now + wait, last)
+            again = f"not again for {wait:.0f} s" if wait < float("inf") else "not again in this run of the game"
+            log(f"pid {pid} back on every core: {why}; {again}")
         else:
             log(f"pid {pid} back on every core: {why}")
         self.window, self.since = [], now
 
-    def stop(self, *_):
+    def close(self):
         self.parker.release()
+
+
+def pace_governor(frames):
+    efficient = efficient_cores()
+    return (Governor(Frames(frames), Parker(efficient)), POLL) if efficient else None
+
+
+def launcher_governor(focus):
+    path = Path(__file__).resolve().with_name("droiddeck-launcher-cores")
+    loader = importlib.machinery.SourceFileLoader("droiddeck_launcher_cores", str(path))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return module.Governor(focus), module.POLL
+
+
+def close(governor):
+    try:
+        governor.close()
+    except Exception:
+        traceback.print_exc()
+
+
+def run(governors, clock=time.monotonic, sleep=time.sleep):
+    """Ticks each (governor, poll) at its own rate; one that raises is closed and the others go on."""
+    active = [[clock(), poll, governor] for governor, poll in governors]
+
+    def stop(*_):
+        for _, _, governor in active:
+            close(governor)
         sys.exit(0)
+
+    for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(sig, stop)
+    while active:
+        for entry in list(active):
+            due, poll, governor = entry
+            if clock() < due:
+                continue
+            try:
+                governor.tick()
+                entry[0] = clock() + poll
+            except Exception:
+                traceback.print_exc()
+                close(governor)
+                active.remove(entry)
+        if active:
+            sleep(max(0.0, min(entry[0] for entry in active) - clock()))
 
 
 def main(argv):
-    if len(argv) != 1:
-        print("usage: droiddeck-pace-cores <gamescope HUD frames file>", file=sys.stderr)
+    if len(argv) != 1 and not (len(argv) == 3 and argv[1] == "--with-launcher-cores"):
+        print("usage: droiddeck-pace-cores <gamescope HUD frames file> [--with-launcher-cores <agent focus.json>]",
+              file=sys.stderr)
         return 2
-    efficient = efficient_cores()
-    if not efficient:
-        return 0
-    governor = Governor(Frames(argv[0]), Parker(efficient))
-    for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
-        signal.signal(sig, governor.stop)
-    while True:
-        governor.tick()
-        time.sleep(POLL)
+    wanted = [(pace_governor, argv[0])] + [(launcher_governor, focus) for focus in argv[2:]]
+    governors, status = [], 0
+    for make, argument in wanted:
+        try:
+            governor = make(argument)
+        except Exception:
+            traceback.print_exc()
+            status = 1
+            continue
+        if governor:
+            governors.append(governor)
+    if governors:
+        run(governors)
+        return 1
+    return status
 
 
 if __name__ == "__main__":

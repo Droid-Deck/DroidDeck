@@ -54,6 +54,9 @@ fi
 
 # Steam and its helpers share one session bus per session; an existing desktop bus is inherited.
 if [ "$mode" = steam ] && [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+  case $(pgrep -af 'dbus-run-session|dbus-daemon.*--session|dbus-launch' 2>/dev/null) in
+    '') find /tmp -mindepth 1 -maxdepth 1 -name '.ctx_sock_*' -exec rm -f {} + 2>/dev/null ;;
+  esac
   exec dbus-run-session -- "$0" "$mode" "$@"
 fi
 
@@ -240,7 +243,7 @@ clear_stale_tmp() {
   case $running in *droiddeck-appimage-run*) ;; *) names+=(-o -name 'droiddeck-appimage.??????') ;; esac
   case $running in
     *dbus-run-session* | *dbus-daemon*--session* | *dbus-launch*) ;;
-    *) names+=(-o \( -type s -name 'dbus-??????????' \)) ;;
+    *) names+=(-o \( -type s -name 'dbus-??????????' \) -o -name '.ctx_sock_*') ;;
   esac
   case $running in
     *kwin* | *plasmashell*) ;;
@@ -258,7 +261,7 @@ clear_stale_tmp() {
 [ -z "${DD_INSIDE:-}" ] && clear_stale_tmp
 if [ -z "${DD_INSIDE:-}" ]; then
   if [ "${DD_ZRAM:-0}" = 1 ]; then printf 0 > /tmp/.dd-zram; else rm -f /tmp/.dd-zram; fi
-  rm -f /tmp/.dd-zram.hold
+  rm -f /tmp/.dd-zram.hold /tmp/.dd-zram.hold.*
   dd if=/dev/zero of=/tmp/.dd-clock bs=8 count=1 conv=notrunc status=none
 fi
 
@@ -373,6 +376,18 @@ dd_webhelper_layout() {
     layout="$layout --use-gl=angle --use-angle=$DD_VKBRIDGE_CEF_ANGLE"
   fi
   printf '%s\n' "$layout"
+}
+# On Turnip, Chromium composites Steam's UI with Vulkan, which it only does in a GPU process of its own.
+# Through OpenGL on Zink the UI kept about 280 MB of GPU memory behind a running game, and neither Android
+# nor zram can take GPU memory back. The Purge, Prune and Reclaim features drop what it has not used lately.
+dd_webhelper_turnip_layout() {
+  [ "${DD_STEAM_UI_VULKAN:-1}" != 0 ] || return 1
+  [ "$1" = vulkan ] || return 1
+  case "${2:-}" in *freedreno*) ;; *) return 1 ;; esac
+  echo "--no-zygote -AudioServiceOutOfProcess --use-gl=angle --use-angle=vulkan" \
+    "+Vulkan +VulkanFromANGLE +DefaultANGLEVulkan" \
+    "+PurgeOldCacheEntriesOnTimer +PruneOldTransferCacheEntries" \
+    "+ReclaimPrepaintTilesWhenIdle +ReclaimOldPrepaintTiles +ReclaimResourcesDelayedFlushInBackground"
 }
 dd_now_ms() {
   if [ -n "${EPOCHREALTIME:-}" ]; then
@@ -857,10 +872,15 @@ if [ -z "${DD_INSIDE:-}" ]; then
   fi
   unset dd_refresh
   [ "$mode" = steam ] && [ "${DD_STEAM_UI:-}" != desktop ] && args+=(-e)
-  if [ "$mode" = steam ] && [ "${DD_XWAYLAND_COUNT:-2}" -gt 1 ]; then
-    args+=(--xwayland-count "${DD_XWAYLAND_COUNT:-2}")
+  # Without -e gamescope never moves the focus to a window on the second server, so a game would stay behind Steam.
+  dd_xwaylands=2
+  [ "${DD_STEAM_UI:-}" = desktop ] && dd_xwaylands=1
+  dd_xwaylands=${DD_XWAYLAND_COUNT:-$dd_xwaylands}
+  if [ "$mode" = steam ] && [ "$dd_xwaylands" -gt 1 ]; then
+    args+=(--xwayland-count "$dd_xwaylands")
     export STEAM_MULTIPLE_XWAYLANDS=1
   fi
+  unset dd_xwaylands
   [ "$mode" = steam ] && args+=(--default-touch-mode 4)
   [ "${DD_HDR:-0}" = 1 ] && args+=(--hdr-enabled)
   # An SDR game reaches Android as its own SDR buffer, but whenever gamescope composites (a Steam
@@ -924,6 +944,7 @@ dd_stretch_game_screen() {
   xprop -root -f GAMESCOPE_XWAYLAND_MODE_CONTROL 32c -set GAMESCOPE_XWAYLAND_MODE_CONTROL "$idx, ${3%x*}, ${3#*x}, 1" 2>/dev/null
 }
 export GDK_BACKEND=x11 QT_QPA_PLATFORM=xcb SDL_VIDEODRIVER=x11
+[ -z "${GAMESCOPE_WAYLAND_DISPLAY:-}" ] || export GTK3_MODULES="/usr/local/lib/libddsession.so${GTK3_MODULES:+:$GTK3_MODULES}"
 reap_orphans() {
   local round p stat pid left
   # Started by the app as an Android process of its own: its parent is zygote, whose other
@@ -960,6 +981,20 @@ if [ "${DD_DESKTOP:-}" != 1 ] && [ -n "${DISPLAY:-}" ] && [ -n "${DD_LAUNCH_DIR:
 fi
 
 [ "${DD_DESKTOP:-}" = 1 ] || start_agent
+
+# The game's trainers, started by the app for this launch. A run session has the added game's own
+# program; a Steam session only gets the list and the game's executable to wait for.
+start_trainers() {
+  [ -n "${DD_TRAINERS:-}" ] || return 0
+  if [ -f "$DD_TRAINERS" ] && [ -x /usr/local/bin/droiddeck-trainers ]; then
+    /usr/local/bin/droiddeck-trainers "$DD_TRAINERS" "${DD_TRAINER_GAME:-}" &
+  else
+    echo "== trainer: $DD_TRAINERS is not visible, or droiddeck-trainers is missing" >&2
+    if [ -n "${DD_LAUNCH_DIR:-}" ]; then
+      echo "$(date +%H:%M:%S) the trainer list or runner is missing" >> "$DD_LAUNCH_DIR/trainers.log"
+    fi
+  fi
+}
 
 case $mode in
   desktop)
@@ -1001,6 +1036,7 @@ case $mode in
         3|62) fex=(/usr/local/bin/droiddeck-fex run --mode on --) ;;
       esac
     fi
+    start_trainers
     case ${target,,} in
       *.appimage)
         run_program /usr/local/bin/droiddeck-appimage-exec "$target" "$@"
@@ -1024,6 +1060,7 @@ case $mode in
     export MOZ_DISABLE_CONTENT_SANDBOX=1 MOZ_DISABLE_GMP_SANDBOX=1 MOZ_DISABLE_RDD_SANDBOX=1
     export MOZ_DISABLE_SOCKET_PROCESS_SANDBOX=1 MOZ_DISABLE_UTILITY_SANDBOX=1
     export MOZ_SHM_NO_SEALS=1
+    start_trainers
     steam_x64=0
     [ "${DD_STEAM_CLIENT_ARCH:-}" = x86_64 ] && steam_x64=1
     steam_cef_gpu=1
@@ -1634,13 +1671,18 @@ case $mode in
       }
       dd_job _dd_job_zram
     fi
+    _dd_launcher_focus=
     if [ "${DD_LAUNCHER_CORES:-1}" != 0 ] && [ -n "${DD_LAUNCH_DIR:-}" ] && [ -z "${DD_DESKTOP:-}" ] \
        && [ "${DD_STEAM_UI:-}" != desktop ] && [ -x /usr/local/bin/droiddeck-launcher-cores ]; then
-      /usr/local/bin/droiddeck-launcher-cores "$DD_LAUNCH_DIR/agent/focus.json" 2>&1 &
+      _dd_launcher_focus=$DD_LAUNCH_DIR/agent/focus.json
     fi
     if [ "${DD_PACE_CORES:-1}" != 0 ] && [ -n "${DROIDDECK_HUD_FRAMES:-}" ] && [ -z "${DD_DESKTOP:-}" ] \
        && [ -x /usr/local/bin/droiddeck-pace-cores ]; then
-      /usr/local/bin/droiddeck-pace-cores "$DROIDDECK_HUD_FRAMES" 2>&1 &
+      # One Python process for both governors.
+      /usr/local/bin/droiddeck-pace-cores "$DROIDDECK_HUD_FRAMES" \
+        ${_dd_launcher_focus:+--with-launcher-cores "$_dd_launcher_focus"} 2>&1 &
+    elif [ -n "$_dd_launcher_focus" ]; then
+      /usr/local/bin/droiddeck-launcher-cores "$_dd_launcher_focus" 2>&1 &
     fi
 
     if [ "$steam_x64" = 0 ]; then
@@ -1981,6 +2023,67 @@ case $mode in
           # The guest has no "deck" user, which Decky otherwise requires at startup.
           export UNPRIVILEGED_USER=root
           export LIVE_RELOAD=0
+          # The loader is a PyInstaller onefile: one killed with its session (an app update, a failed session) leaves
+          # its 80 MB extraction behind. No loader runs yet, so every one found is stale, unless a session saved or
+          # being saved still maps it. A save's ddsnap reads each loader's map while it runs and ends the processes
+          # only after their last index is written, so live maps are read first, nothing is removed while a dump
+          # runs, and a staged <id>.new, finished or abandoned, counts as a slot.
+          (
+            shopt -s nullglob
+            # Every call but a read of /proc/<pid>/status shows the app's user as root, so the real ids there are
+            # compared with this shell's own. Only a process of this user can be a loader, and one whose map cannot be
+            # read (it is not dumpable) might be: nothing is removed this time.
+            decky_me=
+            while read -r decky_key decky_uid _; do [ "$decky_key" = Uid: ] && decky_me=$decky_uid && break; done 2>/dev/null < /proc/self/status
+            [ -n "$decky_me" ] || exit 0
+            decky_live=
+            for decky_proc in /proc/[0-9]*; do
+              decky_key=
+              while read -r decky_key decky_uid _; do [ "$decky_key" = Uid: ] && break; done 2>/dev/null < "$decky_proc/status"
+              [ "$decky_key" = Uid: ] && [ "$decky_uid" = "$decky_me" ] || continue
+              decky_argv=()
+              mapfile -d '' -t decky_argv 2>/dev/null < "$decky_proc/cmdline"
+              [[ " ${decky_argv[*]} " == *"ddsnap dump "* ]] && exit 0
+              if mapfile -t decky_maps 2>/dev/null < "$decky_proc/maps"; then decky_live+=" ${decky_maps[*]}"
+              elif [ -e "$decky_proc" ]; then exit 0
+              fi
+            done
+            decky_outside=()
+            if [ -e /var/lib/droiddeck-snapshots/.outside ]; then
+              mapfile -d '' -t decky_outside < /var/lib/droiddeck-snapshots/.outside || exit 0
+            fi
+            # A save folder that cannot be listed hides its indexes, and a slot renamed while the folders are listed
+            # (a save moving into place) can be missed: either keeps everything this time, so the list is taken
+            # twice. Only regular files are read, so nothing found in a folder can hold the job up.
+            decky_scan() {
+              local dir index
+              local -A decky_seen=()
+              decky_found=()
+              # a folder saved to again is listed again, and is read once
+              for dir in /var/lib/droiddeck-snapshots /var/lib/droiddeck-snapshots/*/ "${decky_outside[@]}"; do
+                dir=${dir%/}
+                [ -n "$dir" ] && [ -z "${decky_seen[$dir]:-}" ] && [ -e "$dir" ] || continue
+                decky_seen[$dir]=1
+                [ -r "$dir" ] && [ -x "$dir" ] || return 1
+                for index in "$dir"/p*.idx; do [ -f "$index" ] && decky_found+=("$index"); done
+              done
+              return 0
+            }
+            decky_scan || exit 0
+            decky_indexes=("${decky_found[@]}")
+            decky_scan || exit 0
+            [ "${decky_indexes[*]}" = "${decky_found[*]}" ] || exit 0
+            for decky_old in "${TMPDIR:-/tmp}"/_MEI*/decky_loader; do
+              [ -d "$decky_old" ] || continue
+              decky_old=${decky_old%/decky_loader}
+              [[ $decky_live == *"/${decky_old##*/}/"* ]] && continue
+              if [ "${#decky_indexes[@]}" != 0 ]; then
+                grep -qsF "/${decky_old##*/}/" "${decky_indexes[@]}"
+                [ "$?" = 1 ] || continue
+              fi
+              rm -rf -- "$decky_old"
+            done
+          )
           while :; do
             if [ "$decky_arch" = x86_64 ]; then /usr/local/bin/droiddeck-fex run --mode on -- "$decky_loader" >>"$HOME/homebrew/services/PluginLoader.log" 2>&1 &
             else "$decky_loader" >>"$HOME/homebrew/services/PluginLoader.log" 2>&1 &
@@ -2060,6 +2163,16 @@ case $mode in
       DD_WEBHELPER_ARGS=$(dd_webhelper_layout)
       export DD_WEBHELPER_ARGS
       echo "== steam: web helper process layout: $DD_WEBHELPER_ARGS (Mali bridge)"
+    elif [ -z "${DD_WEBHELPER_ARGS:-}" ] && [ "$steam_x64" = 0 ] && [ "${DD_STEAM_UI:-}" != desktop ] &&
+         [ "${_dd_cef[0]}" = -cef-force-gpu ] && [ ${#dd_steam_presentation[@]} = 0 ]; then
+      _dd_icd=${VK_ICD_FILENAMES:-}
+      _dd_driver=${DD_VKSHIM_DRIVER:-$(grep -o '"library_path"[^,}]*' "${_dd_icd%%:*}" 2>/dev/null)}
+      if DD_WEBHELPER_ARGS=$(dd_webhelper_turnip_layout "$dd_steam_angle" "$_dd_driver"); then
+        export DD_WEBHELPER_ARGS
+        echo "== steam: web helper process layout: $DD_WEBHELPER_ARGS (Turnip)"
+      else
+        unset DD_WEBHELPER_ARGS
+      fi
     fi
     if [ "${DD_STEAM_UI:-}" != desktop ]; then
       if [ "$steam_x64" = 0 ] || [ "${DD_X64_DECK:-1}" != 0 ]; then
@@ -2068,6 +2181,9 @@ case $mode in
         export STEAM_GAMESCOPE_FANCY_SCALING_SUPPORT=1
         echo "== steam: Deck mode on (-steamdeck -steamos3)"
       fi
+    elif [ "$steam_x64" = 0 ]; then
+      _dd_ui+=(-steamdeck)
+      echo "== steam: desktop UI on the Steam Deck client channel (-steamdeck)"
     fi
     export STEAMOS_STEAM_SHUTDOWN_SENTINEL="$HOME/.dd-steam-shutdown"
     export STEAMOS_STEAM_REBOOT_SENTINEL="$HOME/.dd-steam-reboot"
@@ -2245,7 +2361,7 @@ case $mode in
     }
     requests=
     if [ -n "${DD_LAUNCH_DIR:-}" ] && [ -d "$DD_LAUNCH_DIR" ]; then
-      rm -f "$DD_LAUNCH_DIR/steam-stop" "$DD_LAUNCH_DIR/steam-game" "$DD_LAUNCH_DIR/steam-game.tmp"
+      rm -f "$DD_LAUNCH_DIR/steam-stop" "$DD_LAUNCH_DIR/steam-game" "$DD_LAUNCH_DIR/steam-game.tmp" "$DD_LAUNCH_DIR/trainers-game" "$DD_LAUNCH_DIR/trainers-game.tmp"
       requests=1
     fi
     _dd_job_requests() {
@@ -2330,6 +2446,19 @@ case $mode in
                 "${steam_client[@]}" "steam://uninstall/$uninstall_id" >/dev/null 2>&1 &
                 ;;
             esac
+          fi
+          # Taken before it is read: a newer request may replace the file at any time.
+          if [ -f "$DD_LAUNCH_DIR/trainers-game" ] && mv -f "$DD_LAUNCH_DIR/trainers-game" "$DD_LAUNCH_DIR/trainers-taken" 2>/dev/null; then
+            trainer_game='' trainer_list=''
+            { IFS= read -r trainer_game; IFS= read -r trainer_list; } < "$DD_LAUNCH_DIR/trainers-taken" || true
+            trainer_list="$DD_LAUNCH_DIR/${trainer_list##*/}"
+            rm -f "$DD_LAUNCH_DIR/trainers-taken"
+            if [ -n "$trainer_game" ] && [ -f "$trainer_list" ]; then
+              echo "== trainer: requested for $trainer_game in the running client"
+              local trainers_list="${DD_TRAINERS:-}" trainers_target="${DD_TRAINER_GAME:-}"
+              DD_TRAINERS="$trainer_list" DD_TRAINER_GAME="$trainer_game" start_trainers
+              DD_TRAINERS="$trainers_list" DD_TRAINER_GAME="$trainers_target"
+            fi
           fi
           if [ -f "$DD_LAUNCH_DIR/steam-game" ]; then
             game_id=$(cat "$DD_LAUNCH_DIR/steam-game" 2>/dev/null)
@@ -2483,10 +2612,14 @@ case $mode in
     fi
     while :; do
       rm -f "$HOME/.dd-restart-once" "$HOME/.dd-restart-lost"
-      if [ -f "$steam_beta" ] && [ "$(cat "$steam_beta" 2>/dev/null)" != "$steam_channel" ]; then
-        echo "== steam: client branch on disk was '$(cat "$steam_beta" 2>/dev/null)', set to '$steam_channel' to match -clientbeta"
+      _dd_beta=$(cat "$steam_beta" 2>/dev/null || true)
+      # Recover the deleted branch file only for the ARM client.
+      if [ "$_dd_beta" != "$steam_channel" ] && [ -d "${steam_beta%/*}" ] &&
+          { [ -f "$steam_beta" ] || [ "$steam_x64" = 0 ]; }; then
+        echo "== steam: client branch on disk was '${_dd_beta:-missing}', set to '$steam_channel' to match -clientbeta"
         echo "$steam_channel" > "$steam_beta"
       fi
+      unset _dd_beta
       if [ -z "${_dd_counted:-}" ] && [ -z "${DD_DESKTOP:-}" ]; then
         echo start >> "$steam_root/package/droiddeck-unconfirmed"
         _dd_counted=1
@@ -2505,10 +2638,16 @@ case $mode in
         desktop_ui_pid=$!
       fi
       steam_started=$SECONDS
+      package_source=()
+      # Used for one start only: a source that was fastest at install time must not pin every later client update.
+      if [ "${steam_x64:-0}" = 0 ] && [ -s "$steam_root/package/droiddeck-cdn" ]; then
+        package_source=(-overridepackageurl "https://$(cat "$steam_root/package/droiddeck-cdn")")
+        rm -f "$steam_root/package/droiddeck-cdn"
+      fi
       PATH="$dd_steam_path" \
       TMPDIR="$dd_steam_tmpdir" \
       DD_STEAM_WEBHELPER="$steam_root/steamrtarm64/steamwebhelper" \
-      "${steam_client[@]}" "${_dd_ui[@]}" "${_dd_cdp[@]}" "${_dd_lang[@]}" -clientbeta "$steam_channel" \
+      "${steam_client[@]}" ${package_source[@]+"${package_source[@]}"} "${_dd_ui[@]}" "${_dd_cdp[@]}" "${_dd_lang[@]}" -clientbeta "$steam_channel" \
         -no-cef-sandbox -cef-ozone-platform=x11 "${_dd_cef[@]}" "$@"
       rc=$?
       steam_ran=$((SECONDS - steam_started))

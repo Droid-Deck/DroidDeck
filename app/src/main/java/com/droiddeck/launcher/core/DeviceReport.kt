@@ -242,6 +242,7 @@ object DeviceReport {
         k("Driver mode", SessionPrefs.gpuDriverMode(context) +
             (com.droiddeck.launcher.gpu.DriverPairs.recommendedKey(gpu, com.droiddeck.launcher.gpu.DriverPairs.from(
                 com.droiddeck.launcher.gpu.TurnipReleases.cached(context)))?.let { " (recommended pair: $it)" } ?: ""))
+        com.droiddeck.launcher.DriverMenus.autoNote?.let { k("  automatic pair", it) }
         val turnip = TurnipDriver(context)
         val androidChoice = SessionPrefs.androidDriver(context)
         val displayId = androidChoice.ifEmpty { turnip.autoId() }
@@ -328,6 +329,7 @@ object DeviceReport {
         k("Touch mode", SessionPrefs.touchMode(context))
         k("Pen mode", SessionPrefs.penMode(context))
         k("Pen side button", SessionPrefs.penButton(context))
+        k("Pen palm rejection", SessionPrefs.penPalm(context))
         k("Performance HUD", SessionPrefs.hudEnabled(context))
         k("Game storage", when (val g = SessionPrefs.gameStorage(context)) {
             "" -> "automatic (" + (com.droiddeck.launcher.session.GameStorage.effective(context)?.path ?: "no card present") + ")"

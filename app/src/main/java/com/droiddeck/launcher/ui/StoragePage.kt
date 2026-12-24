@@ -131,7 +131,7 @@ internal fun StoragePanel(s: FrontEndState, a: FrontEndActions) {
     var view by remember { mutableStateOf("overview") }
     var cleanup by remember { mutableStateOf(false) }
     val report = StorageState.report
-    val summary = report?.let { remember(it) { StorageSummary.of(it) } } ?: StorageState.saved
+    val summary = report?.let { remember(it, StorageState.keepGameFiles) { StorageSummary.of(it) } } ?: StorageState.saved
     LaunchedEffect(Unit) { StorageState.refresh(ctx); AgentStorage.measure(ctx) }
     LaunchedEffect(s.sessionRunning) { if (!s.sessionRunning) StorageState.refresh(ctx, force = report != null) }
     if (summary == null) {
@@ -154,7 +154,7 @@ internal fun StoragePanel(s: FrontEndState, a: FrontEndActions) {
     } else if (report == null) Overview(summary, s.sessionRunning, ready = false, onCleanUp = { cleanup = true }, onRetry = { StorageState.refresh(ctx, force = true) }, onOpen = { view = it })
     else when (view) {
         "games" -> GamesView(report, s.sessionRunning, a) { view = "overview" }
-        "data" -> GameDataView(report, s.sessionRunning) { view = "overview" }
+        "data" -> GameDataView(report, s.sessionRunning, onCleanUp = { cleanup = true }) { view = "overview" }
         "components" -> ComponentsView(report, s.sessionRunning) { view = "overview" }
         "desktop" -> DesktopView(report, s.sessionRunning) { view = "overview" }
         "stores" -> StoreGamesView(report, s.sessionRunning) { view = "overview" }
@@ -385,7 +385,7 @@ private fun OverviewContent(
     val freeable: @Composable (Modifier) -> Unit = { m -> Column(m) {
         Text(stringResource(R.string.storage_safe_now), fontSize = 13.sp, color = colors.onSurfaceVariant)
         Text(gb(safe), fontSize = 26.sp, fontWeight = FontWeight.Bold, color = if (safe > 0) pal.good else colors.onBackground)
-        Text(stringResource(R.string.storage_safe_hint), fontSize = 12.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(bottom = 10.dp))
+        Text(stringResource(if (StorageState.keepGameFiles) R.string.storage_safe_hint_protected else R.string.storage_safe_hint), fontSize = 12.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(bottom = 10.dp))
         PrimaryButton(stringResource(R.string.storage_clean_up), enabled = !sessionRunning && !StorageState.busy && ready, compact = true, onClick = onCleanUp)
         if (!ready && StorageState.scanning) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) {
@@ -565,7 +565,9 @@ private fun CleanUpDialog(report: StorageReport, sessionRunning: Boolean, onDism
     val pal = LocalPalette.current
     val available = CleanItem.entries.filter { StorageState.bytes(report, it) > 0 }
     var picked by remember { mutableStateOf(available.filter { it in StorageState.SAFE }.toSet()) }
-    val total = picked.sumOf { StorageState.bytes(report, it) }
+    val shown = available.filterNot(StorageState::kept)
+    val selected = picked.filterNot(StorageState::kept).toSet()
+    val total = selected.sumOf { StorageState.bytes(report, it) }
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
     AlertDialog(
@@ -576,8 +578,10 @@ private fun CleanUpDialog(report: StorageReport, sessionRunning: Boolean, onDism
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.storage_clean_up_lede), fontSize = 13.sp, color = colors.onSurfaceVariant)
-                if (available.isEmpty()) Text(stringResource(R.string.storage_nothing_to_clean), fontSize = 14.sp, color = colors.onBackground)
-                available.forEachIndexed { i, item ->
+                DialogToggleRow(stringResource(R.string.storage_keep_game_files), StorageState.keepGameFiles) { StorageState.setKeepGameFiles(ctx, it) }
+                Text(stringResource(R.string.storage_keep_game_files_detail), fontSize = 12.sp, color = colors.onSurfaceVariant)
+                if (shown.isEmpty()) Text(stringResource(R.string.storage_nothing_to_clean), fontSize = 14.sp, color = colors.onBackground)
+                shown.forEachIndexed { i, item ->
                     val on = item in picked
                     CleanRow(
                         item, report, on, if (i == 0) Modifier.focusRequester(first) else Modifier,
@@ -594,9 +598,9 @@ private fun CleanUpDialog(report: StorageReport, sessionRunning: Boolean, onDism
             }
         },
         confirmButton = {
-            if (picked.isNotEmpty() && !sessionRunning && !StorageState.busy) {
+            if (selected.isNotEmpty() && !sessionRunning && !StorageState.busy) {
                 FocusText(stringResource(R.string.storage_free_button, gb(total)), pal.signal) {
-                    StorageState.clean(ctx, picked) { onDismiss() }
+                    StorageState.clean(ctx, selected) { onDismiss() }
                 }
             }
         },
@@ -1064,7 +1068,7 @@ private fun ConfirmDialog(title: String, body: String, confirm: String, danger: 
 private class DataTarget(val key: String, val label: String, val prefixes: List<Pair<java.io.File, Long>>, val shaders: List<Pair<java.io.File, Long>>)
 
 @Composable
-private fun GameDataView(report: StorageReport, sessionRunning: Boolean, onBack: () -> Unit) {
+private fun GameDataView(report: StorageReport, sessionRunning: Boolean, onCleanUp: () -> Unit, onBack: () -> Unit) {
     val ctx = LocalContext.current
     val busy = sessionRunning || StorageState.busy
     var confirm by remember { mutableStateOf<com.droiddeck.launcher.storage.Leftover?>(null) }
@@ -1091,7 +1095,8 @@ private fun GameDataView(report: StorageReport, sessionRunning: Boolean, onBack:
         kept.filter { StorageState.keptRemovable(report, it) }
             .forEach { k -> add(DataTarget("kept:${k.dir.path}", keptNames[k.dir.path].orEmpty(), listOf(k.dir to k.bytes), listOfNotNull(k.shaders?.let { it to k.shaderBytes }))) }
     }.associateBy { it.key }
-    val chosen = picked.mapNotNull { targets[it] }
+    val keep = StorageState.keepGameFiles
+    val chosen = picked.filterNot { keep && (it == "safe" || it.startsWith("left:")) }.mapNotNull { targets[it] }
     fun bytesOf(t: DataTarget, prefixes: Boolean, shaders: Boolean): Long =
         (if (prefixes) t.prefixes.sumOf { it.second } else 0L) + (if (shaders) t.shaders.sumOf { it.second } else 0L)
     fun toggle(key: String) { picked = if (key in picked) picked - key else picked + key }
@@ -1127,16 +1132,22 @@ private fun GameDataView(report: StorageReport, sessionRunning: Boolean, onBack:
             if (safe.isNotEmpty()) ItemRow(
                 safeLabel, null, safe.sumOf { it.bytes }, unsure.isEmpty(),
                 pill = { Pill(stringResource(R.string.storage_tag_safe), LocalPalette.current.good) },
-                selected = "safe" in picked, selectable = !busy, onSelect = { toggle("safe") },
-                action = { SecondaryButton(stringResource(R.string.storage_remove), compact = true, enabled = !busy) { StorageState.clean(ctx, setOf(CleanItem.LEFTOVERS)) { } } },
+                selected = !keep && "safe" in picked, selectable = !busy && !keep, onSelect = { toggle("safe") },
+                action = {
+                    if (keep) SecondaryButton(stringResource(R.string.storage_clean_up), compact = true, enabled = !busy, onClick = onCleanUp)
+                    else SecondaryButton(stringResource(R.string.storage_remove), compact = true, enabled = !busy) { StorageState.clean(ctx, setOf(CleanItem.LEFTOVERS)) { } }
+                },
             )
             unsure.forEachIndexed { i, l ->
                 val key = "left:${leftoverKey(l)}"
                 ItemRow(
                     leftoverName(l), stringResource(R.string.storage_leftover_unsure_detail), l.bytes, i == unsure.lastIndex,
                     pill = { Pill(stringResource(R.string.storage_tag_saves), AttentionAmber) },
-                    selected = key in picked, selectable = !busy, onSelect = { toggle(key) },
-                    action = { SecondaryButton(stringResource(R.string.storage_remove), compact = true, enabled = !busy) { confirm = l } },
+                    selected = !keep && key in picked, selectable = !busy && !keep, onSelect = { toggle(key) },
+                    action = {
+                        if (keep) SecondaryButton(stringResource(R.string.storage_clean_up), compact = true, enabled = !busy, onClick = onCleanUp)
+                        else SecondaryButton(stringResource(R.string.storage_remove), compact = true, enabled = !busy) { confirm = l }
+                    },
                 )
             }
         }

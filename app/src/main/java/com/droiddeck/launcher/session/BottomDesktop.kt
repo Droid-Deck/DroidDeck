@@ -61,10 +61,13 @@ object BottomDesktop {
     private var pendingAttach: Message? = null
     /** The desktop guest's proot: -1 when there is none, 0 while it is being started. */
     @Volatile private var guestPid = -1
+    @Volatile var layout: com.droiddeck.launcher.input.GuestLayout? = null
+        private set
 
     /** The proot to freeze with the session when it pauses. */
     val suspendPid: Int get() = guestPid
-    private var guestGeneration = 0
+    @Volatile private var guestGeneration = 0
+    private val layoutLock = Any()
     var outputSize = 0 to 0
         private set
     private var attachedSurface: Surface? = null
@@ -323,10 +326,19 @@ object BottomDesktop {
             }
             val dir = File(current.sessionDir, "bottom-desktop").apply { mkdirs() }
             val runtime = runtimeDir(context).apply { mkdirs() }
+            val active = com.droiddeck.launcher.input.GuestLayout.active
+                ?.withGuestSettings(com.droiddeck.launcher.input.GuestLayout.guestSettings(current.root))
+            val layoutWritten = synchronized(layoutLock) {
+                if (generation != guestGeneration) return@Thread
+                runCatching { active?.writeTo(runtime) }
+                    .onFailure { Log.w(TAG, "could not write the keyboard layout", it) }.isSuccess
+                    .also { written -> layout = active.takeIf { written } }
+            }
             val imeDir = File(current.sessionRoot, "bottom-desktop-ime")
             main.post { if (generation == guestGeneration) watchIme(imeDir) }
             val binds = LinuxRuntime.binds(context, current.sessionRoot, runtime, current.sharedStorage, current.binds)
-            val guest = bottomDesktopEnvironment(context, current.guest, current.sessionDir).apply {
+            val inherited = current.guest.filter { layoutWritten || !it.startsWith("XKB_") }
+            val guest = bottomDesktopEnvironment(context, inherited, current.sessionDir).apply {
                 if (DeviceSupport.mali()) SessionFiles.guardMaliRedraw(context, current.root, this)
                 add("DD_WIDTH=$width")
                 add("DD_HEIGHT=$height")

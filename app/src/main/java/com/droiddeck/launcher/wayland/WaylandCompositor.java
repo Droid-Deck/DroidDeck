@@ -378,7 +378,10 @@ public final class WaylandCompositor {
 
     public static void setSessionLogFile(java.io.File file) {
         sessionLogFile = file;
+        nativeSetLogFile(file.getPath());
     }
+
+    private static native void nativeSetLogFile(String path);
 
     public static java.io.File currentLogFile() {
         return sessionLogFile;
@@ -459,7 +462,7 @@ public final class WaylandCompositor {
     public static native void nativeSetDeband(boolean enabled, int strength);
 
     public static native void nativeSetScreenEffects(float brightness, float contrast, float gamma, float saturation,
-                                                     int aaMode, boolean toon, boolean crt, boolean ntsc);
+                                                     int aaMode, boolean toon, int crtMode, boolean crtCurvature, boolean ntsc);
 
     public static native void nativeSetLookName(String name);
 
@@ -488,7 +491,8 @@ public final class WaylandCompositor {
 
     public static native void nativeSendSceneInput(int type, int a, int b);
 
-    public static final int SCENE_BUTTON = 3, SCENE_WHEEL = 4, SCENE_POINTER_DELTA = 6, SCENE_AXIS = 11, SCENE_AXIS_FINGER = 12;
+    public static final int SCENE_BUTTON = 3, SCENE_WHEEL = 4, SCENE_POINTER_DELTA = 6, SCENE_AXIS = 11, SCENE_AXIS_FINGER = 12,
+        SCENE_POINTER_SCALED = 18;
     public static final int WHEEL_STEP_UNITS = 120, POINTER_DELTA_SCALE = 256;
 
     public static final int FG_ENGINE_LSFG = 0, FG_ENGINE_DDFG = 1, FG_ENGINE_ZEROFG = 2;

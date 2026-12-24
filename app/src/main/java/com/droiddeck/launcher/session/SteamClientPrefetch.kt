@@ -3,6 +3,7 @@ package com.droiddeck.launcher.session
 import android.content.Context
 import android.util.Log
 import com.droiddeck.launcher.core.DownloadSource
+import com.droiddeck.launcher.runtime.LinuxNetworkLinkComponent
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.runtime.LinuxRuntimeInstaller
 import java.io.BufferedInputStream
@@ -192,6 +193,9 @@ object SteamClientPrefetch {
     internal fun cleanupCacheIfReady(context: Context) {
         cleanupCacheIfNotPending(LinuxRuntime.rootDir(context), cacheDir(context))
     }
+
+    /** The guest asks Android to look up hosts, through a service that otherwise only a session starts. */
+    internal fun connect(context: Context, root: File) = LinuxNetworkLinkComponent(context, root).publish(details = false)
 
     private fun run(context: Context, label: (Int) -> String): String? {
         if (isCancelled() || SessionState.running) return CANCELLED
@@ -1002,6 +1006,7 @@ object SteamClientPrefetch {
         val root = LinuxRuntime.rootDir(context)
         LinuxRuntime.writeAccounts(context)
         SessionFiles.stage(context, root)
+        connect(context, root)
         val install = installPending(context)
         val cacheProblem = script(context, listOf("--cache"), label, 0, if (install) 90 else 100)
         if (cacheProblem == CANCELLED || !install) return cacheProblem

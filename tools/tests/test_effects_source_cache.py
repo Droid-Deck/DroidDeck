@@ -72,6 +72,9 @@ class EffectsSourceCacheTest(unittest.TestCase):
     def test_failed_settle_during_target_resize_aborts_effects_pass(self):
         self.check_cache('settle-quarantine')
 
+    def test_crt_variant_failure_falls_back_to_classic_and_glow_quarantine_aborts(self):
+        self.check_cache('crt-fallback')
+
 
 if __name__ == '__main__':
     unittest.main()

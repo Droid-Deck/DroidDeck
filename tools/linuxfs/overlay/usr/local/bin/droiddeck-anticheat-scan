@@ -1,0 +1,261 @@
+#!/usr/bin/python3
+from collections import Counter
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import time
+
+
+CACHE = Path.home() / ".cache/droiddeck/anticheat-scan"
+LEVELS = 5
+TOP_LEVELS = 2
+WORKERS = 8
+SETTLED_NS = 5_000_000_000
+NAMES = ("easyanticheat_x64.so", "beclient_x64.so", "beservice_x64.exe")
+SETTINGS = "/easyanticheat/settings.json"
+INSTALLED = 4
+HARMLESS_STATES = 2 | 64
+UPDATE_PAUSED = 512
+CONTENT_LIST = 0x71F617D0
+CONTENT_INFO = 0x1F4812BE
+NAMES_ENCRYPTED = 4
+FOLDER = 64
+
+
+def is_marker(path):
+    path = path.lower()
+    return path.endswith(SETTINGS) or os.path.basename(path) in NAMES
+
+
+def varint(data, at):
+    value = shift = 0
+    while True:
+        byte = data[at]
+        value |= (byte & 0x7F) << shift
+        at += 1
+        if byte < 0x80:
+            return value, at
+        shift += 7
+
+
+def fields(data, at, end):
+    while at < end:
+        key, at = varint(data, at)
+        kind = key & 7
+        if kind == 0:
+            value, at = varint(data, at)
+        elif kind == 2:
+            size, start = varint(data, at)
+            at = start + size
+            value = (start, at)
+        else:
+            value, at = None, at + {1: 8, 5: 4}[kind]
+        if at > end:
+            raise ValueError("cut off")
+        yield key >> 3, value
+
+
+def shipped_files(manifest):
+    data = manifest.read_bytes()
+    names, at = None, 0
+    while at + 8 <= len(data):
+        magic, size = int.from_bytes(data[at:at + 4], "little"), int.from_bytes(data[at + 4:at + 8], "little")
+        start, at = at + 8, at + 8 + size
+        if magic == CONTENT_LIST:
+            if at > len(data):
+                raise ValueError("cut off")
+            names = []
+            for number, span in fields(data, start, at):
+                if number == 1:
+                    entry = dict(fields(data, *span))
+                    if not entry.get(3, 0) & FOLDER:
+                        names.append(os.fsdecode(data[slice(*entry[1])]).replace("\\", "/"))
+        elif magic == CONTENT_INFO:
+            if any(number == NAMES_ENCRYPTED and value for number, value in fields(data, start, at)):
+                raise ValueError("encrypted names")
+    if names is None:
+        raise ValueError("no file list")
+    return names
+
+
+def installed_manifests(folder):
+    common, name = os.path.split(folder.rstrip("/"))
+    library = os.path.dirname(common)
+    if os.path.basename(common) != "common":
+        return []
+    found = []
+    for app in os.listdir(library):
+        if not re.fullmatch(r"appmanifest_\d+\.acf", app):
+            continue
+        text = Path(library, app).read_text(encoding="utf-8", errors="surrogateescape")
+        values = dict(re.findall(r'^\s*"(installdir|StateFlags|BytesDownloaded|BytesStaged)"\s+"(.*)"\s*$', text, re.MULTILINE))
+        if values.get("installdir", "").casefold() != name.casefold():
+            continue
+        depots = re.search(r'"InstalledDepots"\s*\{((?:\s*"\d+"\s*\{[^{}]*\})*)\s*\}', text)
+        manifests = re.findall(r'"(\d+)"\s*\{\s*"manifest"\s*"(\d+)"', depots[1]) if depots else []
+        waiting = values.get("BytesDownloaded") == values.get("BytesStaged") == "0"
+        harmless = HARMLESS_STATES | (UPDATE_PAUSED if waiting else 0)
+        if int(values.get("StateFlags", 0)) & ~harmless != INSTALLED or not manifests or len(manifests) != depots[1].count("{"):
+            return []
+        found += ["%s_%s.manifest" % pair for pair in manifests]
+    return sorted(found)
+
+
+def shipped_content(folder, manifests):
+    steam = os.environ.get("STEAM_COMPAT_CLIENT_INSTALL_PATH") or os.path.expanduser("~/.local/share/Steam")
+    markers, folders = set(), set()
+    for manifest in manifests:
+        for name in shipped_files(Path(steam, "depotcache", manifest)):
+            path = os.path.join(folder, name)
+            if name.count("/") < LEVELS and is_marker(path):
+                os.lstat(path)
+                markers.add(path)
+            parent = os.path.dirname(name).casefold()
+            while parent and parent not in folders:
+                folders.add(parent)
+                parent = os.path.dirname(parent)
+    return markers, folders
+
+
+def usable(entry):
+    return (isinstance(entry, list) and len(entry) == 3
+            and all(isinstance(names, list) and all(isinstance(name, str) for name in names) for names in entry[1:]))
+
+
+def read_folder(folder, relative, known, now):
+    path = os.path.join(folder, relative)
+    info = os.stat(path, follow_symlinks=not relative)
+    stamp = [info.st_mtime_ns, info.st_ctime_ns]
+    if usable(known) and known[0] == stamp:
+        return known
+    folders, markers = [], []
+    with os.scandir(path) as entries:
+        for entry in entries:
+            if entry.is_dir(follow_symlinks=False):
+                folders.append(entry.name)
+            if is_marker(entry.path):
+                markers.append(entry.name)
+    return [stamp if max(stamp) < now - SETTLED_NS else None, folders, markers]
+
+
+def unsearched(known):
+    children = (os.path.join(relative, name) for relative, entry in known.items() if usable(entry) for name in entry[1])
+    return sorted((child for child in children if child not in known and child.count("/") + 2 <= LEVELS), key=lambda child: child.count("/"))
+
+
+def scan(folder, known, shipped, limit=None):
+    now = time.time_ns()
+    deadline = None if limit is None else time.monotonic() + limit
+    found, expired, finished = {}, False, True
+    with ThreadPoolExecutor(WORKERS) as pool:
+        pending, queued = {}, set()
+
+        def search(relative, level):
+            if relative not in queued:
+                queued.add(relative)
+                pending[pool.submit(read_folder, folder, relative, known.get(relative), now)] = (relative, level)
+
+        search("", 1)
+        for relative in unsearched(known):
+            if relative.casefold() not in shipped:
+                search(relative, relative.count("/") + 2)
+        while pending:
+            waiting = None if deadline is None or expired else max(0, deadline - time.monotonic())
+            done = wait(pending, timeout=waiting, return_when=FIRST_COMPLETED).done
+            if waiting is not None and time.monotonic() >= deadline:
+                expired = True
+                for job in [job for job, (_, level) in pending.items() if level > TOP_LEVELS and job.cancel()]:
+                    del pending[job]
+                    finished = False
+            for job in done:
+                relative, level = pending.pop(job)
+                try:
+                    found[relative] = job.result()
+                except OSError:
+                    if not relative:
+                        raise
+                    continue
+                if level == LEVELS:
+                    continue
+                names = Counter(name.casefold() for name in found[relative][1])
+                for name in found[relative][1]:
+                    child = os.path.join(relative, name)
+                    if level < TOP_LEVELS or child.casefold() not in shipped or names[name.casefold()] > 1:
+                        if expired and level >= TOP_LEVELS:
+                            finished = False
+                            continue
+                        search(child, level + 1)
+    return found, finished
+
+
+def load(path, folder, build):
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8", errors="surrogateescape"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(saved, dict) or saved.get("folder") != folder or saved.get("build") != build:
+        return {}
+    return saved["folders"] if isinstance(saved.get("folders"), dict) else {}
+
+
+def forget_removed_games():
+    for path in CACHE.glob("*.json"):
+        try:
+            folder = json.loads(path.read_text(encoding="utf-8", errors="surrogateescape"))["folder"]
+            if os.path.isdir(os.path.dirname(folder.rstrip("/"))) and not os.path.isdir(folder):
+                path.unlink()
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+
+
+def save(path, folder, build, folders):
+    staged = path.with_name("%s.%d" % (path.name, os.getpid()))
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        staged.write_text(json.dumps({"folder": folder, "build": build, "folders": folders}, separators=(",", ":")))
+        os.replace(staged, path)
+    except OSError:
+        return
+    forget_removed_games()
+
+
+def reached_by_a_link(folder, relative):
+    while relative:
+        if os.path.islink(os.path.join(folder, relative)):
+            return True
+        relative = os.path.dirname(relative)
+    return False
+
+
+def anticheat_files(folder, limit=None):
+    if os.path.islink(folder):
+        return []
+    manifests, found, shipped = [], set(), set()
+    try:
+        manifests = installed_manifests(folder)
+        found, shipped = shipped_content(folder, manifests)
+    except (OSError, ValueError, LookupError, TypeError):
+        found, shipped = set(), set()
+    path = CACHE / (hashlib.sha256(os.fsencode(folder)).hexdigest() + ".json")
+    known = load(path, folder, manifests)
+    folders, finished = scan(folder, known, shipped, limit)
+    if not finished:
+        for relative, entry in {**known, **load(path, folder, manifests)}.items():
+            if relative not in folders and usable(entry):
+                markers = [name for name in entry[2] if os.path.lexists(os.path.join(folder, relative, name))]
+                folders[relative] = [entry[0] if markers == entry[2] else None, entry[1], markers]
+        print("droiddeck-anticheat-scan: search unfinished after %g s and %d folders so far; the next launch continues it" % (limit, len(folders)), file=sys.stderr)
+    if folders != known:
+        save(path, folder, manifests, folders)
+    found.update(os.path.join(folder, relative, name) for relative, entry in folders.items()
+                 if entry[2] and not reached_by_a_link(folder, relative) for name in entry[2])
+    return sorted(found, key=lambda name: (name.count("/"), name))
+
+
+if __name__ == "__main__":
+    for marker in anticheat_files(sys.argv[1], float(sys.argv[2]) if len(sys.argv) > 2 else None):
+        sys.stdout.buffer.write(os.fsencode(marker) + b"\n")

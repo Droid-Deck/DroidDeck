@@ -298,6 +298,7 @@
     <string name="mode_pen_mouse">Миша</string>
     <string name="mode_pen_touch">Сенсорне введення</string>
     <string name="mode_pen_button">Бічна кнопка</string>
+    <string name="mode_pen_palm">Захист від дотиків долонею</string>
     <string name="mode_osc">Екранне керування</string>
     <string name="mode_osc_note">«Авто» показує екранне керування, коли контролер не під’єднано.</string>
     <string name="osc_steam_touch">Сенсорне керування Steam (бета)</string>
@@ -312,6 +313,8 @@
     <string name="mode_controller_steam">Steam Controller</string>
     <string name="mode_controller_ds4">DualShock 4</string>
     <string name="mode_controller_dualsense">DualSense</string>
+    <string name="switch_pro_input">Поміняти місцями A/B та X/Y</string>
+    <string name="switch_pro_input_hint">Для гравця 1: виберіть контролер, який надсилає A праворуч і X зверху. Для розкладки кнопок Xbox залиште вимкненим.</string>
     <string name="mode_controller_x360">Контролер Xbox 360</string>
     <string name="mode_controller_note">Deck: кнопка швидкого доступу й гіроскоп. Steam Controller: те саме плюс датчики хвату на задніх кнопках. DualShock 4 і DualSense: гіроскоп, а трекпади працюють як їхня сенсорна панель. Xbox 360: меню швидкого доступу відкривається комбінацією Guide+A.</string>
     <string name="mode_back">Кнопка Back</string>
@@ -550,6 +553,7 @@
     <string name="game_settings_default">За замовчуванням</string>
     <string name="game_settings_default_detail">Повертає все, що змінено для цієї гри, до налаштувань застосунку.</string>
     <string name="game_sync_custom">Власні змінні синхронізації</string>
+    <string name="game_locale_title">Регіон</string>
     <string name="comp_game_proton_live">Вибір Proton для %1$s збережено, і він уже доступний у Steam.</string>
     <string name="comp_game_proton_next">Вибір Proton для %1$s збережено. Перезапустіть Steam перед запуском гри.</string>
     <string name="comp_game_proton_not_runnable">%1$s не може використовувати вибраний Proton на цьому пристрої.</string>
@@ -813,6 +817,15 @@
     <string name="drawer_fxaa">FXAA (згладжування країв)</string>
     <string name="drawer_toon">Мультиплікаційні контури</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">Класичний</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">Портативний LCD</string>
+    <string name="drawer_crt_curvature">Викривлення CRT</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">Фільтрація текстур</string>
     <string name="drawer_texture_hint">Ігри на DirectX 9–11, з наступного запуску.</string>
@@ -835,6 +848,8 @@
     <string name="drawer_relative_mouse_off">Вимкнено</string>
     <string name="drawer_pc_keyboard">Клавіатура ПК</string>
     <string name="drawer_android_keyboard">Android</string>
+    <string name="drawer_desktop_keyboard">Текстові поля робочого столу</string>
+    <string name="drawer_desktop_keyboard_none">Нічого</string>
     <string name="drawer_second_screen">Другий екран</string>
     <string name="drawer_second_screen_shows">Показує</string>
     <string name="drawer_android_apps">Додатки Android</string>
@@ -892,6 +907,10 @@
     <string name="setup_gpu_untested">GPU не перевірено</string>
     <string name="setup_gpu_unsupported">GPU не підтримується</string>
     <string name="setup_gpu_bridged">GPU через міст Mali</string>
+    <string name="setup_gpu_venus">GPU через Mali (Venus)</string>
+    <string name="setup_gpu_venus_detail">%s через віртуалізацію Vulkan Venus</string>
+    <string name="setup_gpu_open_driver">GPU через відкритий драйвер</string>
+    <string name="setup_gpu_open_driver_detail">%s через вибраний відкритий драйвер GPU</string>
     <string name="setup_gpu_detail">%1$s · %2$s</string>
     <string name="setup_gpu_untested_detail">%1$s: %2$s</string>
     <string name="setup_gpu_unsupported_detail">Для %1$s немає сумісного графічного бекенда. Steam може показувати чорний екран.</string>
@@ -1399,6 +1418,20 @@
     <string name="air_trigger_rate_low">Низька</string>
     <string name="air_trigger_rate_normal">Звичайна</string>
     <string name="air_trigger_rate_high">Висока</string>
+    <string name="redmagic_perf_title">Режим продуктивності</string>
+    <string name="redmagic_perf_leave">Залишити на розсуд RedMagic</string>
+    <string name="redmagic_perf_default">Використовувати типовий (%1$s)</string>
+    <string name="redmagic_perf_hint">Режим продуктивності RedMagic, поки запущена гра. Повертається після завершення сеансу. Diablo залишається в оверлеї RedMagic.</string>
+    <string name="redmagic_perf_unpaired">Потрібне сполучення бездротового налагодження. До того часу режим залишається за RedMagic.</string>
+    <string name="redmagic_perf_needs_pairing">Потрібне сполучення</string>
+    <string name="redmagic_app_reading">Читання режиму RedMagic…</string>
+    <string name="redmagic_app_held">У RedMagic: %1$s</string>
+    <string name="redmagic_app_other">Власне значення RedMagic (%1$s)</string>
+    <string name="redmagic_app_failed">Не вдалося прочитати або задати режим RedMagic: %1$s</string>
+    <string name="redmagic_live_hint_game">Зберігається для цієї гри, тож змінюється і її налаштування запуску. Застосовується одразу й повертається після завершення сеансу.</string>
+    <string name="redmagic_live_hint_default">Жодна гра не запущена, тож це змінює типове значення для всіх ігор. Застосовується одразу.</string>
+    <string name="redmagic_live_diablo">Для DroidDeck увімкнено Diablo, тож режим задається в оверлеї RedMagic.</string>
+    <string name="redmagic_live_not_listed">У RedMagic немає режиму для DroidDeck, тож змінювати нічого.</string>
     <string name="ctrl_dead_zone">Мертва зона стіка</string>
     <string name="ctrl_steam_button">Кнопка Steam</string>
     <string name="ctrl_qam_button">Кнопка QAM</string>
@@ -2229,6 +2262,8 @@
     <string name="bottom_bar_show">Показати панель</string>
     <string name="bottom_brightness">Яскравість нижнього екрана</string>
     <string name="bottom_screen_off">Вимкнути нижній екран</string>
+    <string name="phone_screen_off">Вимкнути цей екран</string>
+    <string name="phone_screen_keep_on">Не вимикати цей екран</string>
     <string name="bottom_page_guides">Посібники</string>
     <string name="bottom_guides_no_game">Запустіть гру, щоб побачити тут її посібники Steam.</string>
     <string name="bottom_guides_continue">Продовжити читання</string>
@@ -2634,6 +2669,8 @@
     <string name="cmgr_nightly_replaced">Не вдалося завантажити: можливо, цю нічну збірку замінено новішою. Оновіть список і спробуйте ще раз.</string>
     <string name="cmgr_list_predates_checksums">Цей список пакетів створено до появи контрольних сум - оновіть його і спробуйте ще раз</string>
     <string name="cmgr_checksum_mismatch">Контрольна сума не збіглася</string>
+    <string name="cmgr_recovery_mismatch">Неможливо підтвердити, що це завантаження відповідає вибраному пакету. Перш ніж завантажувати заміну, скиньте налаштування для гри або відновіть оригінальний компонент.</string>
+    <string name="cmgr_saved_session">Ці файли ще може використовувати збережений стан. Завантажте кожен збережений стан, збережіться в грі та завершіть сеанс. Потім повторіть спробу.</string>
     <string name="sprefs_upscaler_linear">Лінійний</string>
     <string name="sprefs_upscaler_nearest">Найближчий</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR (якість)</string>
@@ -2779,6 +2816,11 @@
     <string name="display_filter_live">Застосовується відразу. Спільний для Steam і Робочого столу.</string>
     <string name="display_filter_note">FSR, GSR і NIS застосовуються під час збільшення зображення сеансу. «Лише різкість» працює і без збільшення.</string>
     <string name="display_sharpness">Різкість фільтра</string>
+    <string name="display_desktop_compositor">Композитор робочого столу</string>
+    <string name="display_software_rendering">Примусове програмне відтворення</string>
+    <string name="display_software_rendering_hint">Увімкнення може виправити чорний екран або помилки відтворення в режимі робочого столу на деяких пристроях, але може знизити продуктивність.</string>
+    <string name="display_software_rendering_locked">Конфлікт налаштувань; змінити неможливо</string>
+    <string name="display_software_rendering_failed">Не вдалося змінити програмне відтворення</string>
     <string name="display_look_filter">%1$s Встановлює масштабування на %2$s.</string>
     <string name="display_match_screen">Під екран (%1$d×%2$d)</string>
     <string name="display_follow_screen">Слідувати за екраном (змінює розмір при згортанні чи розгортанні)</string>
@@ -3524,6 +3566,7 @@
     <string name="storage_other_apps">Інші застосунки Android</string>
     <string name="storage_safe_now">Можна звільнити зараз</string>
     <string name="storage_safe_hint">Невикористані середовища виконання, залишки, старі журнали</string>
+    <string name="storage_safe_hint_protected">Оцінка не враховує захищені залишкові префікси ігор; вікно очищення показує, що можна звільнити, коли захист увімкнено.</string>
     <string name="storage_clean_up">Очищення…</string>
     <string name="storage_session_running">Зупиніть сеанс, щоб очистити або видалити будь-що. Розміри залишаться видними.</string>
     <string name="storage_default_group">Місце встановлення</string>
@@ -3571,6 +3614,8 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">Очистити</string>
     <string name="storage_clean_up_lede">Ніщо тут не зачіпає встановлені ігри чи поточні завантаження.</string>
+    <string name="storage_keep_game_files">Зберігати локальні файли ігор</string>
+    <string name="storage_keep_game_files_detail">Пропускає залишкові префікси ігор і кеші шейдерів. Вимкніть, щоб включити їх до очищення.</string>
     <string name="storage_nothing_to_clean">Зараз немає чого очищати.</string>
     <string name="storage_selected">Вибрано: %1$s · %2$s → звільниться %3$s</string>
     <string name="storage_cleaning">Очищення…</string>
@@ -4138,6 +4183,8 @@
     <string name="session_end_steam_try_x64">Можна спробувати «Налаштування Steam → Клієнт Steam → x86-64 (експериментально)». Потрібне додаткове завантаження, і робота може бути повільнішою.</string>
     <string name="session_end_fex_kernel">Програми x86 і клієнт Steam x86-64 працюють через FEX, який не може запуститися, оскільки ядро Linux цього пристрою (%1$s) не надає регістри ідентифікації CPU (відсутній cpuid).</string>
     <string name="session_end_vulkan_device">Графічний драйвер Linux не знайшов придатного пристрою Vulkan. Перевірте, чи вибраний драйвер GPU для Linux підтримує цей GPU.</string>
+    <string name="session_end_gpu_device_lost">Графічний драйвер перестав відповідати (VK_ERROR_DEVICE_LOST). Спробуйте вимкнути показ без копіювання або обмежити частоту кадрів.</string>
+    <string name="session_end_gpu_device_lost_venus">Графічний драйвер перестав відповідати (VK_ERROR_DEVICE_LOST). Спробуйте ввімкнути Mali (Venus) у налаштуванні, вимкнути показ без копіювання або обмежити частоту кадрів.</string>
     <string name="session_end_gpu_unsupported">Сеанс не може запуститися: для цього GPU в поточній конфігурації немає сумісного драйвера Vulkan для Linux. Драйвери Adreno Turnip не можуть увімкнути підтримку GPU MediaTek/Mali.</string>
     <string name="session_end_inet_blocked">Android блокує доступ DroidDeck до мережі, через що також зупиняються внутрішні локальні зʼєднання Steam. Дозвольте доступ до мережі або мобільних даних для DroidDeck у розділі «Про додаток» і спробуйте ще раз.</string>
     <string name="setup_group_memory">Пам\'ять</string>
@@ -4147,8 +4194,6 @@
     <string name="setup_bg_limit">Фонові додатки під час сеансу</string>
     <string name="setup_bg_limit_hint">Під час сеансу Android тримає в кеші не більше ніж стільки додатків і закриває решту, щоб гра отримала їхню пам\'ять. Коли сеанс завершується, DroidDeck повертає попереднє обмеження. Бездротове налагодження має бути ввімкнене.</string>
     <string name="setup_bg_limit_4">Не більше 4</string>
-    <string name="setup_bg_limit_1">Не більше 1</string>
-    <string name="setup_bg_limit_0">Жодного</string>
     <string name="setup_adb_pair">Бездротове налагодження</string>
     <string name="setup_adb_pair_hint">Поєднує DroidDeck з бездротовим налагодженням Android для параметрів вище. Обмеження дочірніх процесів залишається вимкненим.</string>
     <string name="setup_adb_pair_button">Поєднати</string>
@@ -4376,6 +4421,7 @@
     <string name="wow_chat_voice">Голосове введення</string>
     <string name="wow_chat_remember">Запам\'ятати цей вибір</string>
     <string name="wow_chat_ask">Питати щоразу</string>
+    <string name="wow_chat_game">Введення в грі</string>
     <string name="wow_chat_send">Надіслати</string>
     <string name="wow_chat_listening">Слухаю…</string>
     <string name="wow_chat_voice_unavailable">Голосове введення недоступне на цьому пристрої.</string>
@@ -4788,14 +4834,9 @@
     <string name="drawer_open_steam_qam">Відкрити</string>
     <string name="report_problem">Повідомити про проблему</string>
     <string name="report_problem_hint">Надсилає журнали цієї сесії для звіту про помилку</string>
-    <string name="drawer_hint_steam">Назад відкриває це меню · Подвійне «Назад» відкриває меню Steam</string>
-    <string name="drawer_hint">Назад відкриває це меню</string>
-    <string name="drawer_hint_button">%1$s відкриває це меню</string>
-    <string name="drawer_hint_steam_inverted">Подвійне «Назад» відкриває це меню · Одне «Назад» відкриває меню Steam</string>
     <string name="drawer_corner_tap">Торкання кута відкриває це меню</string>
     <string name="drawer_docked_menu_controller">Фізичне керування може використовувати нижній екран</string>
     <string name="drawer_corner_tap_hint">Подвійне торкання правого верхнього кута — для пристроїв без кнопки «Назад»</string>
-    <string name="drawer_handle">Відкрити меню сесії</string>
     <string name="play_needs_you">Налаштування чекають на вас</string>
     <string name="library_accounts">Акаунти магазинів</string>
     <string name="library_account_sign_in">Увійти</string>
@@ -5247,6 +5288,9 @@
     <string name="npu_reset_title">Скинути масштабування %1$s?</string>
     <string name="npu_reset_body">Масштабування для цієї гри буде вимкнено.</string>
     <string name="npu_recheck">Перевірити NPU ще раз</string>
+    <string name="library_non_steam_games">Ігри не зі Steam</string>
+    <string name="library_non_steam_game">Гра не зі Steam</string>
+    <string name="edit_launch_options_shortcut_hint">Ці параметри зберігає сам Steam для своїх ярликів. Змініть їх у Steam.</string>
     <string name="apps_add_to_steam">Додати до Steam</string>
     <string name="apps_remove_from_steam">Видалити з Steam</string>
     <string name="apps_steam_pairing_required">Паруйте бездротове налагодження в налаштуваннях DroidDeck → Продуктивність → Пам\'ять, потім перезапустіть Steam.</string>
@@ -5305,4 +5349,21 @@
         <item quantity="few">Ця установка може вилучити %d збережені стани. Щоб зберегти прогрес, скасуйте, завантажте кожен стан і збережіться у грі. Звичайні внутрішньоігрові збереження не постраждають.</item>
         <item quantity="many">Ця установка може вилучити %d збережених станів. Щоб зберегти прогрес, скасуйте, завантажте кожен стан і збережіться у грі. Звичайні внутрішньоігрові збереження не постраждають.</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">Вібрація віртуального контролера</string>
+    <string name="ctrl_virtual_haptics_hint">Вібрувати й для екранних кнопок поверх гри з силою, заданою для кожної кнопки в редакторі розкладки. Кнопки на другому екрані вібрують завжди.</string>
+    <string name="ctrl_rumble_left_min">Мінімум лівого мотора</string>
+    <string name="ctrl_rumble_left_max">Максимум лівого мотора</string>
+    <string name="ctrl_rumble_right_min">Мінімум правого мотора</string>
+    <string name="ctrl_rumble_right_max">Максимум правого мотора</string>
+    <string name="ctrl_rumble_min_hint">Підсилює слабку вібрацію, щоб вона відчувалася. Діапазон від %1$d до %2$d.</string>
+    <string name="ctrl_rumble_max_hint">Обмежує найсильнішу вібрацію. 0 вимикає цей мотор.</string>
+    <string name="input_haptics_title">Вібрація кнопки (типово %1$d, %2$d мс)</string>
+    <string name="input_haptics_strength">Сила вібрації</string>
+    <string name="input_haptics_strength_hint">0 вимикає вібрацію цієї кнопки</string>
+    <string name="input_haptics_duration">Тривалість вібрації</string>
+    <string name="input_haptics_off">Вимк.</string>
+    <string name="input_haptics_light">Легка</string>
+    <string name="input_haptics_crisp">Чітка</string>
+    <string name="input_haptics_heavy">Сильна</string>
+    <string name="input_haptics_reset">Типово</string>
 </resources>

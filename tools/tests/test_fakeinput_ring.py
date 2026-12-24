@@ -490,6 +490,133 @@ class FakeinputRingTest(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(run.stdout, "JSIOCGNAME -1 EINVAL\n28de:11ff Microsoft X-Box 360 pad 0\n")
 
+    def test_switch_pro_reports_nintendo_identity_to_steam(self):
+        library, binary = self.build("-m64", PROBE.replace("event16", "event0"), "probe")
+        _, env = self.pad_ring(6)
+        run = subprocess.run([self.as_process(binary, "steam")], capture_output=True, text=True,
+                             env=dict(env, LD_PRELOAD=str(library)), timeout=10)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("057e:2009 Nintendo Switch Pro Controller", run.stdout)
+
+    def test_steam_switch_pro_button_order_and_snapshot(self):
+        program = r"""
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/input.h>
+#include <linux/joystick.h>
+#include <stdio.h>
+#include <unistd.h>
+#define HAS(bits, n) ((bits)[(n)/8] & (1 << ((n)%8)))
+int main(void) {
+    int fd = open("/dev/input/event0", O_RDONLY | O_NONBLOCK);
+    unsigned char keys[KEY_MAX/8+1] = {0}, axes[ABS_MAX/8+1] = {0}, down[sizeof(keys)] = {0};
+    if (fd < 0 || ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keys)), keys) < 0 ||
+        ioctl(fd, EVIOCGBIT(EV_ABS, sizeof(axes)), axes) < 0 ||
+        ioctl(fd, EVIOCGKEY(sizeof(down)), down) < 0) return 1;
+    struct input_absinfo info;
+    if (ioctl(fd, EVIOCGABS(ABS_X), &info) < 0) return 2;
+    if (HAS(keys, BTN_TL2)) {
+        int triggers[] = {ABS_Z, ABS_RZ, ABS_BRAKE, ABS_GAS};
+        for (int i = 0; i < 4; ++i)
+            if (HAS(axes, triggers[i]) || ioctl(fd, EVIOCGABS(triggers[i]), &info) != -1 || errno != EINVAL)
+                return 3;
+    } else if (ioctl(fd, EVIOCGABS(ABS_Z), &info) < 0 || info.value != 128) return 4;
+    int index = 0;
+    for (int i = BTN_GAMEPAD; i <= KEY_MAX; ++i)
+        if (HAS(keys, i)) printf("%d:%d%s ", index++, i, HAS(down, i) ? "*" : "");
+    int js = open("/dev/input/js0", O_RDONLY | O_NONBLOCK);
+    unsigned char axis_count, button_count;
+    if (js < 0 || ioctl(js, JSIOCGAXES, &axis_count) < 0 ||
+        ioctl(js, JSIOCGBUTTONS, &button_count) < 0) return 5;
+    if (button_count != index || axis_count != (HAS(keys, BTN_TL2) ? 6 : 8)) return 6;
+    printf("analog=%d\n", !!(HAS(axes, ABS_Z) || HAS(axes, ABS_BRAKE)));
+    return 0;
+}
+"""
+        library, binary = self.build("-m64", program, "buttons")
+        ring, env = self.pad_ring(6)
+        (Path(env["FAKE_EVDEV_DIR"]) / "js0").touch()
+        data = bytearray(ring.read_bytes())
+        struct.pack_into("<I6h", data, 40, (1 << 2) | (1 << 6) | (1 << 7), 0, 0, 0, 0, 127, 128)
+        ring.write_bytes(data)
+        for name, expected in (
+            ("steam", "0:304 1:305 2:307 3:308* 4:309 5:310 6:311 7:312* 8:313 9:314* 10:315* 11:316 12:317 13:318 analog=0"),
+            ("game", "0:304 1:305 2:307* 3:308 4:310 5:311 6:314* 7:315* 8:316 9:317 10:318 analog=1"),
+        ):
+            run = subprocess.run([self.as_process(binary, name)], capture_output=True, text=True,
+                                 env=dict(env, LD_PRELOAD=str(library)), timeout=10)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual(run.stdout.strip(), expected)
+
+    def test_switch_pro_reopens_event0_with_a_fresh_held_button_snapshot(self):
+        program = r"""
+#include <assert.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/input.h>
+#include <poll.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+static void check_keys(int fd, int key, int held) {
+    unsigned char down[KEY_MAX/8+1] = {0};
+    assert(fd >= 0 && ioctl(fd, EVIOCGKEY(sizeof(down)), down) >= 0);
+    assert(!!(down[BTN_X/8] & (1 << (BTN_X%8))) == (held && key == BTN_X));
+    assert(!!(down[BTN_Y/8] & (1 << (BTN_Y%8))) == (held && key == BTN_Y));
+}
+
+static int open_pad(int key, int held) {
+    int fd = open("/dev/input/event0", O_RDONLY | O_NONBLOCK);
+    check_keys(fd, key, held);
+    return fd;
+}
+
+static void disconnected(int fd) {
+    struct input_event ev;
+    struct input_id id;
+    struct pollfd p = {fd, POLLIN, 0};
+    assert(read(fd, &ev, sizeof(ev)) == -1 && errno == ENODEV);
+    assert(poll(&p, 1, 0) == 1 && (p.revents & POLLHUP));
+    assert(ioctl(fd, EVIOCGID, &id) == -1 && errno == ENODEV);
+}
+
+int main(int argc, char **argv) {
+    int ring = open(argv[1], O_RDWR);
+    off_t offset = atol(argv[2]);
+    int second = open("/dev/input/event1", O_RDONLY | O_NONBLOCK);
+    int xbox = open_pad(BTN_X, 1);
+    unsigned int type = 0x80000006;
+    assert(pwrite(ring, &type, sizeof(type), offset) == sizeof(type));
+    disconnected(xbox);
+    int pro = open_pad(BTN_Y, 1);
+    check_keys(second, BTN_X, 1);
+    unsigned int released = 0;
+    assert(pwrite(ring, &released, sizeof(released), 40) == sizeof(released));
+    check_keys(pro, BTN_Y, 0);
+    type = 0x80000002;
+    assert(pwrite(ring, &type, sizeof(type), offset) == sizeof(type));
+    struct pollfd p = {pro, POLLIN, 0};
+    assert(poll(&p, 1, 0) == 1 && (p.revents & POLLHUP));
+    disconnected(pro);
+    disconnected(xbox);
+    check_keys(second, BTN_X, 1);
+    close(open_pad(BTN_X, 0));
+    return 0;
+}
+"""
+        library, binary = self.build("-m64", program, "switch")
+        ring, env = self.pad_ring(2)
+        with ring.open("r+b") as data:
+            data.seek(40)
+            data.write(struct.pack("<I", 1 << 2))
+        second = self.tmp / "ring1"
+        shutil.copyfile(ring, second)
+        (Path(env["FAKE_EVDEV_DIR"]) / "event1").touch()
+        env["FAKE_EVDEV_MEMFD_PATHS"] += ";1=" + str(second)
+        run = subprocess.run([self.as_process(binary, "steam"), str(ring), str(RING_SIZE + 44)],
+                             env=dict(env, LD_PRELOAD=str(library)), capture_output=True, text=True, timeout=10)
+        self.assertEqual(run.returncode, 0, run.stderr)
+
     def pad_ring(self, pad_type, triton_connected=False):
         hooks, ring = self.ring(virtual=False)
         data = bytearray(ring.read_bytes()) + bytearray(DECK_IMU + TRITON_BLOCK)
@@ -557,6 +684,241 @@ int main() {
         subprocess.run(["g++", "-std=c++17", "-O2", "-Wno-attributes", "-pthread", "-include",
                         str(SOURCE), str(probe), "-ldl", "-o", str(binary)], check=True)
         subprocess.run([str(binary)], check=True, timeout=5)
+
+    def test_a_blocked_poll_sleeps_until_the_pad_has_something(self):
+        probe = self.tmp / "pad_wake.cpp"
+        probe.write_text(r"""
+#include <cassert>
+#include <sys/resource.h>
+#include <sys/wait.h>
+#include <thread>
+static FakeInputRingHeader *ring;
+static uint64_t published;
+static std::shared_ptr<FakeController> plug(int *fd) {
+    auto fake = std::make_shared<FakeController>();
+    fake->ring = static_cast<FakeInputRingHeader *>(mmap(nullptr, FAKE_INPUT_RING_SIZE, PROT_READ | PROT_WRITE,
+                                                         MAP_SHARED | MAP_ANONYMOUS, -1, 0));
+    fake->mapping_size = FAKE_INPUT_RING_SIZE;
+    fake->needs_keyframe = false;
+    ring = fake->ring;
+    published = 0;
+    *fd = open("/dev/null", O_RDWR | O_CLOEXEC);
+    controller_map()[*fd] = fake;
+    watch_fd(*fd);
+    return fake;
+}
+static void publish_after(int ms) {
+    usleep(ms * 1000);
+    __atomic_store_n(&published, monotonic_us(), __ATOMIC_SEQ_CST);
+    __atomic_add_fetch(&ring->write_seq, 1, __ATOMIC_SEQ_CST);
+    ring_wake(ring);
+}
+// Publishes 10 ms after a poll has started to wait on the wake descriptor; a timed check would come about 40 ms later.
+static void publish_to(FakeController *held) {
+    while (!__atomic_load_n(&held->wake_claimed_by, __ATOMIC_SEQ_CST)) usleep(500);
+    publish_after(10);
+}
+static long naps() {
+    struct rusage use;
+    assert(getrusage(RUSAGE_THREAD, &use) == 0);
+    return use.ru_nvcsw;
+}
+int main() {
+    config();
+    int fd, extra[2];
+    assert(pipe(extra) == 0);
+    auto fake = plug(&fd);
+    pollfd fds[] = {{fd, POLLIN, 0}, {extra[0], POLLIN, 0}};
+
+    assert(poll(fds, 2, 0) == 0 && fake->wake_read < 0);
+    long before = naps();
+    uint64_t began = monotonic_us();
+    assert(poll(fds, 2, 500) == 0);
+    assert(monotonic_us() - began >= 499000 && fake->wake_read >= 0);
+    assert(naps() - before < 20);
+
+    int prompt = 0;
+    for (int i = 0; i < 20; i++) {
+        std::thread writer(publish_to, fake.get());
+        assert(poll(fds, 2, -1) == 1 && fds[0].revents == POLLIN && !fds[1].revents);
+        prompt += monotonic_us() - published < 10000;
+        writer.join();
+        fake->read_seq = ring->write_seq;
+    }
+    assert(prompt > 10);
+    assert(poll(fds, 2, 60) == 0);
+
+    std::thread other([&] { usleep(20000); assert(write(extra[1], "x", 1) == 1); });
+    assert(poll(fds, 2, -1) == 1 && fds[1].revents == POLLIN && !fds[0].revents);
+    other.join();
+    char byte;
+    assert(syscall(SYS_read, extra[0], &byte, 1) == 1);
+
+    // Two threads on one pad both hear of an event.
+    std::atomic<int> heard{0};
+    std::atomic<int> inside{0};
+    auto wait = [&] {
+        pollfd p = {fd, POLLIN, 0};
+        // Waits that time out show the thread got as far as blocking.
+        assert(poll(&p, 1, 20) == 0);
+        inside++;
+        const long slept = naps();
+        if (poll(&p, 1, 2000) == 1 && p.revents == POLLIN && naps() > slept) heard++;
+    };
+    std::thread one(wait), two(wait);
+    while (inside < 2) usleep(1000);
+    std::thread writer(publish_after, 50);
+    one.join();
+    two.join();
+    writer.join();
+    assert(heard == 2);
+    fake->read_seq = ring->write_seq;
+
+    // A thread that ends inside its poll gives the pad back.
+    pthread_t ending;
+    assert(pthread_create(&ending, nullptr, [](void *arg) -> void * {
+        PadWakes wakes;
+        assert(wakes.claim(*static_cast<std::shared_ptr<FakeController> *>(arg)));
+        wakes.held.clear();
+        syscall(SYS_exit, 0);
+        return nullptr;
+    }, &fake) == 0);
+    while (!fake->wake_claimed_by || syscall(SYS_tgkill, getpid(), fake->wake_claimed_by, 0) == 0) usleep(1000);
+    {
+        PadWakes wakes;
+        assert(wakes.claim(fake));
+    }
+
+    // The waiter thread does not follow a fork: the child lets go of the parent's and starts its own.
+    fake->wake_sent = true;
+    pid_t child = fork();
+    if (child == 0) {
+        if (fake->wake_read >= 0 || fake->wake_owner || fake.use_count() != 2) _exit(2);
+        for (int i = 0, soon = 0; i < 9; i++) {
+            std::thread late(publish_to, fake.get());
+            pollfd p = {fd, POLLIN, 0};
+            int ready = poll(&p, 1, 1000);
+            soon += monotonic_us() - published < 10000;
+            late.join();
+            fake->read_seq = ring->write_seq;
+            if (ready != 1 || fake->wake_owner != getpid() || (i == 8 && soon < 5)) _exit(1);
+        }
+        std::weak_ptr<FakeController> left = fake;
+        fake.reset();
+        close(fd);
+        for (int i = 0; i < 100 && !left.expired(); i++) usleep(10000);
+        _exit(left.expired() ? 0 : 3);
+    }
+    int status;
+    assert(waitpid(child, &status, 0) == child && status == 0);
+    fake->read_seq = ring->write_seq;
+
+    // A pad that was withdrawn and came back is heard of again.
+    uint64_t generation = fake->generation;
+    std::thread withdraw([&] {
+        while (!__atomic_load_n(&fake->wake_claimed_by, __ATOMIC_SEQ_CST)) usleep(500);
+        std::lock_guard<std::recursive_mutex> guard(controller_mutex());
+        published = monotonic_us();
+        fake->generation = generation + 1;
+    });
+    // Only the worker can end this wait before its own check after 1000 ms.
+    assert(poll(fds, 1, 5000) == 1 && fds[0].revents == POLLHUP);
+    assert(monotonic_us() - published < 500000);
+    withdraw.join();
+    fake->generation = generation;
+    prompt = 0;
+    for (int i = 0; i < 9; i++) {
+        std::thread writer(publish_to, fake.get());
+        assert(poll(fds, 1, 2000) == 1 && fds[0].revents == POLLIN);
+        prompt += monotonic_us() - published < 10000;
+        writer.join();
+        fake->read_seq = ring->write_seq;
+    }
+    assert(prompt > 4);
+
+    // A program that closed the descriptors and reused their numbers keeps its files, and still gets its events.
+    assert(poll(fds, 1, 100) == 0);
+    int file = memfd_create("reused", 0);
+    const int taken[] = {fake->wake_read, fake->wake_write};
+    for (int number : taken) assert(syscall(SYS_dup3, file, number, 0) == number);
+    std::thread again(publish_after, 20);
+    assert(poll(fds, 1, 2000) == 1 && fds[0].revents == POLLIN);
+    again.join();
+    fake->read_seq = ring->write_seq;
+
+    // Its next wait gets new ones, as it does in a session loaded from a save.
+    assert(poll(fds, 1, 100) == 0);
+    for (int number : taken) assert(fake->wake_read != number && fake->wake_write != number);
+    prompt = 0;
+    for (int i = 0; i < 9; i++) {
+        std::thread writer(publish_to, fake.get());
+        assert(poll(fds, 1, 2000) == 1 && fds[0].revents == POLLIN);
+        prompt += monotonic_us() - published < 10000;
+        writer.join();
+        fake->read_seq = ring->write_seq;
+    }
+    assert(prompt > 4);
+    std::weak_ptr<FakeController> reused = fake;
+    fake.reset();
+    close(fd);
+    for (int i = 0; i < 100 && !reused.expired(); i++) usleep(10000);
+    assert(reused.expired());
+    struct stat st;
+    for (int number : taken) assert(fstat(number, &st) == 0 && S_ISREG(st.st_mode) && st.st_size == 0);
+
+    int second;
+    auto unplugged = plug(&second);
+    pollfd gone = {second, POLLIN, 0};
+    std::thread leave([&] {
+        usleep(60000);
+        published = monotonic_us();
+        __atomic_add_fetch(&ring->generation, 1, __ATOMIC_SEQ_CST);
+    });
+    assert(poll(&gone, 1, 2000) == 1 && gone.revents == POLLHUP);
+    assert(monotonic_us() - published < 250000);
+    leave.join();
+
+    // A second event that lands while the first one's signal is being read is still heard of.
+    int fourth;
+    auto busy = plug(&fourth);
+    PadWakes direct;
+    assert(direct.claim(busy));
+    std::atomic<uint64_t> read_to{ring_write_seq(ring)};
+    std::thread pairs([&] {
+        for (int i = 0; i < 5000; i++) {
+            for (int event = 0; event < 2; event++) {
+                __atomic_add_fetch(&ring->write_seq, 1, __ATOMIC_SEQ_CST);
+                ring_wake(ring);
+                for (volatile int spin = 0; spin < i % 100 * 40; spin = spin + 1) {}
+            }
+            while (read_to != ring_write_seq(ring)) sched_yield();
+        }
+    });
+    const uint64_t end = read_to + 10000;
+    while (read_to != end) {
+        pollfd p = {busy->wake_read, POLLIN, 0};
+        assert(syscall(SYS_poll, &p, 1, 5000) == 1);
+        drain_pad_wake(*busy);
+        read_to = ring_write_seq(ring);
+    }
+    pairs.join();
+    direct.release();
+
+    int third;
+    auto closing = plug(&third);
+    std::weak_ptr<FakeController> left = closing;
+    pollfd last = {third, POLLIN, 0};
+    assert(poll(&last, 1, 30) == 0 && closing->wake_read >= 0);
+    closing.reset();
+    close(third);
+    for (int i = 0; i < 100 && !left.expired(); i++) usleep(10000);
+    assert(left.expired());
+}
+""")
+        binary = self.tmp / "pad_wake"
+        subprocess.run(["g++", "-std=c++17", "-O2", "-Wno-attributes", "-pthread", "-include",
+                        str(SOURCE), str(probe), "-ldl", "-o", str(binary)], check=True)
+        subprocess.run([str(binary)], check=True, timeout=20)
 
     def test_stalled_pad_resumes_after_one_raw_read_without_growing_the_queue(self):
         probe = self.tmp / "stalled.cpp"
