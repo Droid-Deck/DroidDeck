@@ -1268,4 +1268,53 @@ mod tests {
         assert!(ran.outcome.ok(), "{:?} {:?}", ran.outcome, ran.lines);
         assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
     }
+
+    #[test]
+    fn one_object_every_host_refuses_does_not_take_the_hosts_from_another_depot() {
+        let (broken, bodies) = depot(40);
+        let (mut other, _) = depot(40);
+        other.metadata.depot_id = DEPOT + 1;
+        let bad = format!("/depot/{DEPOT}/chunk/{}", cdn::hex_encode(&broken.files[0].chunks[7].sha));
+        let hosts: Vec<ContentHost> = (0..3)
+            .map(|_| {
+                let (bodies, bad) = (Arc::clone(&bodies), bad.clone());
+                let other_depot = format!("/depot/{}/", DEPOT + 1);
+                content_host(move |path, _| {
+                    let known = path.replace(&other_depot, &format!("/depot/{DEPOT}/"));
+                    match bodies.get(&known) {
+                        Some(body) if path != bad => (200, body.clone()),
+                        _ => (403, Vec::new()),
+                    }
+                })
+            })
+            .collect();
+        let servers: Vec<_> = hosts.iter().map(|h| h.server()).collect();
+        let steam = FakeSteam::new(|_| true);
+        let access = CdnAccess::new(&steam, &|_| {});
+        let dir = std::env::temp_dir().join(format!("droiddeck_steam_badobj_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let cancel = AtomicBool::new(false);
+        let write = |manifest: &ContentManifest| {
+            let request = DepotWriteRequest {
+                manifest,
+                depot_key: &KEY,
+                app_id: APP,
+                access: &access,
+                servers: &servers,
+                target_dir: &dir.join(manifest.metadata.depot_id.to_string()),
+                ca_bundle_path: "",
+                max_workers: 4,
+                process_workers: 2,
+                skip_symlinks: false,
+            };
+            write_depot(&request, &cancel, &|_| {}, &|_| {})
+        };
+        let refused = write(&broken);
+        assert!(refused.error.as_deref().is_some_and(|e| e.contains("Servers tried: 3")), "{refused:?}");
+        let served = write(&other);
+        let file = fs::read(dir.join((DEPOT + 1).to_string()).join("game.pak")).ok();
+        let _ = fs::remove_dir_all(&dir);
+        assert!(served.ok(), "{served:?}");
+        assert_eq!(file, whole(40));
+    }
 }
