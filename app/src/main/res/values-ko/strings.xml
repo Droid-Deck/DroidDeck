@@ -635,7 +635,7 @@
     <string name="perf_client_ui">클라이언트 UI</string>
     <string name="perf_steam_ui">Steam 인터페이스</string>
     <string name="perf_steam_ui_lite">가벼운 Steam 인터페이스</string>
-    <string name="perf_steam_ui_lite_hint">Big Picture의 부하를 줄이기 위해 Steam의 흐림 효과와 긴 장식 애니메이션을 끕니다.. 자동 모드에서는 소프트웨어 합성이 확인된 경우에만 이 설정이 켜지며, GPU가 합성할 때는 꺼진 상태를 유지합니다. Steam 시작 시 적용됩니다.</string>
+    <string name="perf_steam_ui_lite_hint">Big Picture의 부하를 줄이기 위해 Steam의 흐림 효과와 긴 장식 애니메이션을 끕니다. 자동 모드에서는 소프트웨어 합성이 확인된 경우에만 이 설정이 켜지며, GPU가 합성할 때는 꺼진 상태를 유지합니다. Steam 시작 시 적용됩니다.</string>
     <string name="perf_steam_download_pause">컨트롤을 사용하는 동안 다운로드 일시 중지</string>
     <string name="perf_steam_download_pause_hint">버튼을 누르면 Steam 다운로드가 일시 중지되고 마지막으로 누른 지 30초 후에 계속되어 Big Picture가 부드럽게 반응합니다. 다운로드 페이지가 열려 있을 때는 제외합니다. 자동은 Steam이 GPU 없이 그릴 때 이렇게 합니다. Steam을 시작할 때 적용됩니다.</string>
     <string name="perf_glthread">GL 멀티스레딩</string>
