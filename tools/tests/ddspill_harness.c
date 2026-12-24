@@ -71,7 +71,7 @@ static void fall_behind(const void *from) {
 ssize_t __real_write(int fd, const void *from, size_t n);
 ssize_t __wrap_write(int fd, const void *from, size_t n) {
   fall_behind(from);
-  if (slow_to_map && n == sizeof(struct dd_move_order) && ((const struct dd_move_order *)from)->what == DD_MOVE_MAP) usleep(20000);
+  if (slow_to_map && n == sizeof(struct dd_move_order) && ((const struct dd_move_order *)from)->what == DD_MOVE_MAP) usleep((useconds_t)slow_to_map * 1000);
   return __real_write(fd, from, n);
 }
 
@@ -509,14 +509,16 @@ static int on_itself(const char *mode) {
     CHECK(moved_pages(2400, 2500) == 0 && moved_pages(2600, 2700) == 0);
     for (size_t i = 0; i < PAGES; i++) CHECK(holds(i, value(i)));
   } else if (!strcmp(mode, "limit")) {
-    swap(0, 0, PAGES);
+    const size_t some = getenv("SLOW") ? 512 : PAGES;
+    slow_to_map = getenv("SLOW") ? atoi(getenv("SLOW")) : 0;
+    swap(0, 0, some);
     CHECK(run() == 0);
-    CHECK(atof(getenv("LIMIT")) < 1 ? moved_pages(0, PAGES) < PAGES : moved_pages(0, PAGES) == PAGES);
+    CHECK(atof(getenv("LIMIT")) < 1 ? moved_pages(0, some) < some : moved_pages(0, some) == some);
     same_as_before();
   } else if (!strcmp(mode, "foreign")) {
     // Wine's server writes like this into the memory of a program. Nothing else writes there, so each write can be read back.
     // The tool takes its time between the comparison and the mapping.
-    slow_to_map = 1;
+    slow_to_map = 20;
     int *stop = mmap(NULL, PAGE, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
     pid_t owner = getpid(), writer = fork();
     if (!writer) {

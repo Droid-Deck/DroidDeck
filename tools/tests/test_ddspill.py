@@ -83,6 +83,9 @@ class DdspillTest(unittest.TestCase):
         self.assertIn(" over 1e+03 ms", self.check("limit", LIMIT="1000"))
         self.assertIn("its stops take too long", self.check("limit", LIMIT="0.001"))
 
+    def test_stops_a_little_over_the_limit_do_not_end_a_move(self):
+        self.assertNotIn(" 0 over 50 ms", self.check("limit", LIMIT="50", SLOW="70"))
+
     def test_what_another_process_writes_during_a_move_is_not_lost(self):
         self.assertIn(" 0 of them lost", self.check("foreign"))
 

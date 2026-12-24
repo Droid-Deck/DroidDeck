@@ -1,6 +1,7 @@
 // ddspill <pid> <directory> [max MB [ms]]: moves memory of a program that sits in swap to a file without a name, and
 //   maps the file in its place. The process stops only while the copy is compared and mapped: memspill.h.
-//   ms: how long a stop may take in a program others wait for. It is left alone when its stops take longer.
+//   ms: how long a stop may take in a program others wait for. After a longer one it moves less at a time and rests more,
+//   and the program is left alone when its stops take twice as long.
 // ddspill state <pid>: how much of the moved memory the process has given back.
 // Exit status: 0 done, 1 failed, 2 usage, 3 not enough storage, 4 not a process this works on, 5 try again later.
 #define _GNU_SOURCE
@@ -457,8 +458,8 @@ static int move_memory(const char *directory, uint64_t max) {
   struct dd_move_run list[DD_MOVE_RUNS];
   struct dd_move_answer a;
   const size_t most = most_mappings();
-  double longest = 0, together = 0, budget = limit ? limit / 2 : LONGEST_STOP;
-  size_t stops = 0, over = 0, gone = 0, i = 0, n = 0, k = 0;
+  double longest = 0, together = 0, holding = 0, budget = limit ? limit / 2 : LONGEST_STOP;
+  size_t stops = 0, over = 0, far = 0, gone = 0, i = 0, n = 0, k = 0;
   uint64_t moved = 0, base = 0;
   int bad = 0, installed = 0, waits = 0, unwritten = 0, crowded = 0;
   const char *ended = "";
@@ -480,6 +481,7 @@ static int move_memory(const char *directory, uint64_t max) {
       break;
     }
     double since = (double)a.value / 1e3;
+    holding += ms() - since;
     uint32_t count = 0;
     const int first = !installed;
     if (first) {
@@ -513,16 +515,20 @@ static int move_memory(const char *directory, uint64_t max) {
     together += t, stops++;
     if (t > longest) longest = t;
     if (a.result) { ended = "; the mover had let go"; bad = 1; break; }
+    double rest = BETWEEN_STOPS;
     if (limit && t > limit) {
-      over++, budget /= 2;
-      if (over >= 5 && over * 4 > stops) { ended = "; its stops take too long"; break; }
+      over++, budget /= 2, far += t > 2 * limit;
+      if (far >= 5 && far * 4 > stops) { ended = "; its stops take too long"; break; }
+      if (t * 20e3 > rest) rest = t * 20e3;
+    } else if (limit) {
+      budget = budget * 1.2 < limit / 2 ? budget * 1.2 : limit / 2;
     }
-    usleep(BETWEEN_STOPS);
+    for (; rest > 0 && !asked_to_end(); rest -= BETWEEN_STOPS) usleep(BETWEEN_STOPS);
   }
   if (off < total && ftruncate(out, (off_t)off)) perror("ddspill");
   if (fdatasync(out)) bad = unwritten = 1;
-  char beyond[64] = "";
-  if (limit) snprintf(beyond, sizeof beyond, "%zu over %.3g ms, ", over, limit);
+  char beyond[96] = "";
+  if (limit) snprintf(beyond, sizeof beyond, "%zu over %.3g ms, %.1f ms on average to hold it, ", over, limit, stops ? holding / (double)stops : 0);
   printf("moved %llu MB in %zu stops, longest %.1f ms, %stogether %.0f ms; %zu runs, %zu used again meanwhile%s%s%s%s\n",
          (unsigned long long)moved >> 20, stops, longest, beyond, together, nruns, gone, i < nruns || k < n ? "; stopped early" : "",
          crowded ? "; too many mappings" : "", unwritten ? "; storage did not take all of it" : "", ended);

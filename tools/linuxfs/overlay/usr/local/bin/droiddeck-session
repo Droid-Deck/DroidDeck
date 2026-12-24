@@ -1681,8 +1681,13 @@ case $mode in
             esac
             _dd_store_names[$_p]=$_name
           done
-          # Once per game is enough for all but the web pages.
-          [ "${#_helpers[@]}" = 0 ] || [ "$_dd_store_step" = 2 ] || _helpers+=("${_rest[@]}" "${_steam[@]}")
+          # Once per game is enough for all but the web pages, unless a move ended early.
+          if [ "$_dd_store_step" != 2 ]; then
+            [ "${#_helpers[@]}" = 0 ] || _helpers+=("${_rest[@]}" "${_steam[@]}")
+          elif [ -e /tmp/.dd-zram.store.again ]; then
+            local _again=" $(tr '\n' ' ' < /tmp/.dd-zram.store.again 2>/dev/null)"
+            for _p in "${_rest[@]}" "${_steam[@]}"; do [[ $_again != *" $_p "* ]] || _helpers+=("$_p"); done
+          fi
         }
         # While a game is in front, what Steam and the services around it do not use goes to a file: first they give their memory to
         # zram, and what they have not read back two minutes later is moved there. Runs beside this loop.
@@ -1731,7 +1736,7 @@ case $mode in
             [ "$_dd_store_step" = 1 ] || [ "$_dd_swap" -ge $((64 * 1024)) ] || return 0
             _dd_store_step=2
             for _p in "${_helpers[@]}"; do rm -f "/tmp/.dd-zram.ack.$_p"; done
-            rm -f /tmp/.dd-zram.store.end
+            rm -f /tmp/.dd-zram.store.end /tmp/.dd-zram.store.again
             (
               for _p in "${_helpers[@]}"; do
                 [ ! -e /tmp/.dd-zram.store.end ] || break
@@ -1739,6 +1744,7 @@ case $mode in
                 case ${_dd_store_names[$_p]} in steamwebhelper) _ms= ;; steam) _ms=8 ;; *) _ms=3 ;; esac
                 _name=$(/usr/local/bin/ddspill "$_p" /var/tmp 512 $_ms 2>&1 | tail -n 1)
                 step "memory: ${_dd_store_names[$_p]} $_p to storage: ${_name:-ended}"
+                case $_ms${_name:-} in [0-9]*moved*"stopped early"*|[0-9]*busy|[0-9]*"does not stop") echo "$_p" >> /tmp/.dd-zram.store.again ;; esac
               done
             ) &
             _dd_store_pid=$!
