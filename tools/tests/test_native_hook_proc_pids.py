@@ -12,8 +12,12 @@ HOOK_BUILD = Path(__file__).resolve().parents[1] / "nativeguest/build.sh"
 # The session preload's pid map (tools/linuxfs/preload/pidmap.c), from DD_TEST_PIDS="old=real;...":
 # qemu's -E splits a value at commas.
 PIDMAP = r"""
+#define _GNU_SOURCE
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 
 static int lookup(int id, int to_real) {
   const char *map = getenv("DD_TEST_PIDS");
@@ -33,6 +37,19 @@ int dd_pid_translating(void) {
 }
 int dd_pid_real(int old) { return lookup(old, 1); }
 int dd_pid_virtual(int real) { return lookup(real, 0); }
+
+// The hook's raw system calls pass here: with DD_TEST_NO_MEMFD_OPEN a memfd cannot be opened again, as under
+// the policy of some Android versions.
+int dd_pid_translate_syscall(long number, const long *args, long *ret) {
+  const char *path = (const char *)args[1];
+  char target[256];
+  if (number != SYS_openat || !getenv("DD_TEST_NO_MEMFD_OPEN") || strncmp(path, "/proc/thread-self/fd/", 21)) return 0;
+  ssize_t n = readlink(path, target, sizeof(target) - 1);
+  if (n <= 0 || strncmp(target, "/memfd:", 7)) return 0;
+  errno = EACCES;
+  *ret = -1;
+  return 1;
+}
 """
 
 PROBE = r"""
@@ -231,10 +248,10 @@ class NativeHookProcPidsTest(unittest.TestCase):
         self.assertEqual("ready", child.stdout.readline().strip())
         return child.pid
 
-    def probe(self, pids, *paths, program=None):
+    def probe(self, pids, *paths, program=None, extra=None):
         hook_env = {"DDNATV_ROOT": str(Path(self.tmp.name) / "session"), "DDNATV_BINDS": "/proc:/proc",
                     "LD_PRELOAD": f"{self.hook}:{self.pidmap}",
-                    "DD_TEST_PIDS": ";".join(f"{old}={real}" for old, real in pids)}
+                    "DD_TEST_PIDS": ";".join(f"{old}={real}" for old, real in pids), **(extra or {})}
         env = {k: v for k, v in os.environ.items() if k != "LD_PRELOAD" and not k.startswith("DDNATV_")}
         if self.prefix:
             cmd = list(self.prefix) + [arg for key, value in hook_env.items() for arg in ("-E", f"{key}={value}")]
@@ -283,6 +300,19 @@ class NativeHookProcPidsTest(unittest.TestCase):
         old = unused_pid()
         self.probe([(old, real)], f"readonly:/proc/{old}/status", f"readonly:/proc/{old}/stat",
                    f"readonly:/proc/{real}/status")
+
+    def test_old_ids_are_given_where_a_memfd_cannot_be_opened_again(self):
+        real = self.start("session")
+        old = unused_pid()
+        shm = Path(self.tmp.name) / "session/tmp/shm"  # where the hook keeps /dev/shm
+        shm.mkdir(parents=True, exist_ok=True)
+        refused = {"DD_TEST_NO_MEMFD_OPEN": "1"}
+        stat, status = f"/proc/{old}/stat", f"/proc/{old}/status"
+        got = self.probe([(old, real), (old + 1, os.getpid())], stat, status, extra=refused)
+        self.assertTrue(got[stat].startswith(f"{old} ("))
+        self.assertEqual([str(old)], self.field(got[status], "Pid"))
+        self.probe([(old, real)], f"readonly:{stat}", f"readonly:{status}", extra=refused)
+        self.assertEqual([], os.listdir(shm))
 
     def test_reopen_uses_the_worker_descriptor_table(self):
         real = self.start("session")
