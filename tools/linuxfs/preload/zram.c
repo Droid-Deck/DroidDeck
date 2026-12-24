@@ -728,9 +728,11 @@ static long zr_put(int file, const struct dd_move_run *run) {
 }
 
 static int zr_receive(int fd, void *to, size_t size, long ms) {
+  const long end = zr_now_ms() + ms;
   for (size_t have = 0; have < size;) {
     struct { int fd; short events, revents; } wait = {fd, 1 /* POLLIN */, 0};
-    struct { long sec, nsec; } time = {ms / 1000, ms % 1000 * 1000000};
+    const long left = end > zr_now_ms() ? end - zr_now_ms() : 0;
+    struct { long sec, nsec; } time = {left / 1000, left % 1000 * 1000000};
     long n = zr_sys(SYS_ppoll, &wait, 1, &time, NULL, 0);
     if (n == -EINTR) continue;
     if (n <= 0) return n < 0 || have > 0 ? -1 : 0;
