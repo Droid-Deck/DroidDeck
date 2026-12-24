@@ -523,7 +523,7 @@ static int move_memory(const char *directory, uint64_t max) {
   if (fdatasync(out)) bad = unwritten = 1;
   char beyond[64] = "";
   if (limit) snprintf(beyond, sizeof beyond, "%zu over %.3g ms, ", over, limit);
-  printf("moved %llu MB in %zu stops, longest %.1f ms, %s together %.0f ms; %zu runs, %zu used again meanwhile%s%s%s%s\n",
+  printf("moved %llu MB in %zu stops, longest %.1f ms, %stogether %.0f ms; %zu runs, %zu used again meanwhile%s%s%s%s\n",
          (unsigned long long)moved >> 20, stops, longest, beyond, together, nruns, gone, i < nruns || k < n ? "; stopped early" : "",
          crowded ? "; too many mappings" : "", unwritten ? "; storage did not take all of it" : "", ended);
   return bad;
