@@ -1,0 +1,253 @@
+#!/usr/bin/python3
+"""Starts an added game's trainers, in order, once the game itself is running.
+
+    droiddeck-trainers LIST GAME
+
+LIST is the JSON array the app writes for the session (exe, args, delay, app, dir): every entry is
+a Windows program that joins GAME's Proton prefix through droiddeck-proton-run --attach. Entries
+start in list order; the first waits for GAME's process, and each entry's delay is counted from the
+game's start or from the previous entry. When the game is gone the rest do not start and those running end.
+"""
+import json
+import os
+import re
+import shlex
+import signal
+import subprocess
+import sys
+import time
+
+RUNNER = "/usr/local/bin/droiddeck-proton-run"
+# A Steam session has to boot the client before the game runs, so the game may take minutes to appear;
+# a run session starts it in seconds.
+WAIT_SECONDS = 900
+POLL = 0.5
+# A game counts as gone after this long without any of its programs.
+GONE = 10
+# In the environment of every trainer and, with that, of whatever a trainer starts. DroidDeck-Bionic keeps the
+# STEAM_COMPAT_ names and drops ones it does not know.
+MARK = "STEAM_COMPAT_DD_TRAINER"
+
+
+def say(message):
+    print("== trainer: %s" % message, flush=True)
+    directory = os.environ.get("DD_LAUNCH_DIR")
+    if directory:
+        try:
+            with open(os.path.join(directory, "trainers.log"), "a") as stream:
+                stream.write("%s %s\n" % (time.strftime("%H:%M:%S"), message))
+        except OSError:
+            pass
+
+
+def arguments(pid):
+    try:
+        with open("/proc/%s/cmdline" % pid, "rb") as stream:
+            return stream.read().decode("utf-8", "replace").rstrip("\0").split("\0")
+    except OSError:
+        return []
+
+
+def environment(pid):
+    try:
+        with open("/proc/%s/environ" % pid, "rb") as stream:
+            pairs = stream.read().decode("utf-8", "surrogateescape").split("\0")
+    except OSError:
+        return {}
+    return dict(pair.split("=", 1) for pair in pairs if "=" in pair)
+
+
+def leaf(path):
+    return re.split(r"[\\/]", path)[-1].lower()
+
+
+def program(words):
+    """The Windows program a Wine process runs. Wine names the process after it; its loader, just before that,
+    has it as an argument. Scripts and Steam's helpers that carry the game's path are not Wine processes."""
+    if not words:
+        return ""
+    if leaf(words[0]).endswith(".exe"):
+        return words[0]
+    if leaf(words[0]).startswith("wine"):
+        return next((word for word in words[1:] if leaf(word).endswith(".exe")), "")
+    return ""
+
+
+def programs():
+    try:
+        entries = os.listdir("/proc")
+    except OSError:
+        return
+    for entry in entries:
+        if entry.isdigit():
+            path = program(arguments(entry))
+            if path:
+                yield entry, path
+
+
+class Game:
+    """The game: its own program, or another one of its folder once it was seen (a launcher that starts the
+    game and quits). The trainers themselves often sit in that folder and do not count."""
+
+    def __init__(self, path, trainers=()):
+        self.name = leaf(path)
+        self.folder = "/%s/" % leaf(os.path.dirname(path)) if os.path.dirname(path).strip("/") else None
+        self.trainers = {leaf(trainer) for trainer in trainers} - {self.name}
+        self.seen = False
+
+    def pid(self):
+        other = None
+        for pid, path in programs():
+            if leaf(path) == self.name:
+                self.seen = True
+                return pid
+            if self.seen and self.folder and self.folder in path.replace("\\", "/").lower() \
+                    and leaf(path) not in self.trainers and MARK not in environment(pid):
+                other = pid
+        return other
+
+    def wait(self, seconds):
+        deadline = time.monotonic() + seconds
+        while True:
+            pid = self.pid()
+            if pid or time.monotonic() >= deadline:
+                return pid
+            time.sleep(POLL)
+
+    def lasts(self, seconds):
+        """Whether the game is still there after this time. A launcher may be gone before the game shows."""
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            if not self.pid() and not self.wait(GONE):
+                return False
+            time.sleep(min(POLL, max(0.05, deadline - time.monotonic())))
+        return True
+
+
+def joined(pid):
+    """What a program needs from the running game's environment to join it: its prefix, and the Proton settings its
+    launch options made (another esync or fsync setting cannot join a running wineserver)."""
+    found = environment(pid)
+    return found.get("STEAM_COMPAT_DATA_PATH", ""), {k: v for k, v in found.items() if k.startswith("PROTON_")}
+
+
+def start(entry, prefix="", settings=None):
+    app = str(entry.get("app", ""))
+    path = entry.get("exe") or ""
+    name = os.path.basename(path) if isinstance(path, str) else ""
+    if not (app.isdigit() and 0 < int(app) < 2 ** 32) or not isinstance(path, str) or not path:
+        say("skipping an incomplete entry")
+        return None
+    if not os.path.isfile(path):
+        say("%s does not exist" % name)
+        return None
+    argv = [RUNNER, "--attach", app]
+    if prefix and os.path.isabs(prefix):
+        argv += ["--compatdata", prefix]
+    directory = entry.get("dir")
+    if isinstance(directory, str) and directory:
+        argv += ["--dir", directory]
+    words = []
+    extra = entry.get("args")
+    if isinstance(extra, str) and extra.strip():
+        try:
+            words = shlex.split(extra)
+        except ValueError:
+            words = []
+    argv += ["--", path] + words
+    # One that ends at once may have come while the game's prefix was still being built.
+    for attempt in range(3):
+        try:
+            child = subprocess.Popen(argv, stdin=subprocess.DEVNULL, start_new_session=True,
+                                     env={**os.environ, **(settings or {}), MARK: str(os.getpid())})
+        except OSError as error:
+            say("%s did not start (%s)" % (name, error))
+            return None
+        try:
+            code = child.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            say("started %s" % name)
+            return child
+        if code == 0:
+            say("%s ran" % name)
+            return None
+        say("%s exited with %d (%d/%d)" % (name, code, attempt + 1, 3))
+        if attempt < 2:
+            time.sleep(2)
+    return None
+
+
+def running():
+    """The processes of the trainers this script started. One that only starts another program and quits, or a
+    helper of its own, is not a child of this script."""
+    own = str(os.getpid())
+    try:
+        entries = os.listdir("/proc")
+    except OSError:
+        return []
+    return [int(entry) for entry in entries
+            if entry.isdigit() and entry != own and environment(entry).get(MARK) == own]
+
+
+def stop():
+    """A program left in the prefix keeps its wineserver up, and the game's next start would wait for it."""
+    for sent in (signal.SIGTERM, signal.SIGKILL):
+        left = running()
+        if not left:
+            return
+        for pid in left:
+            try:
+                os.kill(pid, sent)
+            except OSError:
+                pass
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and running():
+            time.sleep(0.1)
+
+
+def main(argv):
+    directory = os.environ.get("DD_LAUNCH_DIR")
+    if directory:
+        try:
+            with open(os.path.join(directory, "trainers.log"), "w"):
+                pass
+        except OSError:
+            pass
+    if not argv:
+        say("usage: droiddeck-trainers LIST GAME")
+        return 2
+    try:
+        with open(argv[0], encoding="utf-8") as stream:
+            entries = json.load(stream)
+    except (OSError, ValueError) as error:
+        say("no trainer list (%s)" % error)
+        return 0
+    if not isinstance(entries, list) or not entries:
+        return 0
+    if not os.access(RUNNER, os.X_OK):
+        say("the Proton runner is missing")
+        return 0
+    entries = [entry for entry in entries if isinstance(entry, dict)]
+    game = Game(argv[1] if len(argv) > 1 else "", [str(entry.get("exe", "")) for entry in entries])
+    if not game.name or not game.wait(WAIT_SECONDS):
+        say("the game did not start; trainers not started")
+        return 0
+    try:
+        for entry in entries:
+            try:
+                delay = min(600, max(0, int(entry.get("delay", 10))))
+            except (TypeError, ValueError):
+                delay = 10
+            if not game.lasts(delay):
+                say("the game stopped; trainers not started")
+                return 0
+            start(entry, *joined(game.pid() or 0))
+        while running() and (game.pid() or game.wait(GONE)):
+            time.sleep(2)
+    finally:
+        stop()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

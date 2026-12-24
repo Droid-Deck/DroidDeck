@@ -1138,8 +1138,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         val files = game.gameFiles?.takeIf { game.source == com.droiddeck.launcher.stores.Store.XBOX.id }
         val steamClient = Library.fromSteamClient(game)
         if (files == null && !steamClient) {
-            if (startGame(game, returnHome, onHandled, request)) onSettled()
-            else launchCoordinator.releaseHandling(request)
+            startAndSettle(game, returnHome, onHandled, request, onSettled)
             return
         }
         val app = applicationContext
@@ -1160,8 +1159,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                     }
                     else -> {
                         if (uncached) android.widget.Toast.makeText(this, getString(R.string.game_steam_offline_uncached, game.name), android.widget.Toast.LENGTH_LONG).show()
-                        if (startGame(game, returnHome, onHandled, request)) onSettled()
-                        else launchCoordinator.releaseHandling(request)
+                        startAndSettle(game, returnHome, onHandled, request, onSettled)
                     }
                 }
             }
@@ -1174,14 +1172,45 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         return startWithSteam(game, returnHome)
     }
 
-    private fun startWithSteam(game: Library.SteamGame, returnHome: Boolean): Boolean {
+    /** Starts the game, then settles its launch. */
+    private fun startAndSettle(
+        game: Library.SteamGame, returnHome: Boolean, onHandled: () -> Unit, ticket: LaunchTicket, onSettled: () -> Unit,
+    ) {
+        fun settle(started: Boolean) = if (started) onSettled() else launchCoordinator.releaseHandling(ticket)
+        // Steam starts the game, so the session gets its trainers here, as in launchWithoutSteam.
+        val app = applicationContext
+        val folder = game.gameFiles?.path
+        val wantsTrainers = folder != null &&
+            runCatching { com.droiddeck.launcher.frontend.Trainers.load(app, folder).any { it.enabled } }.getOrDefault(false)
+        if (!wantsTrainers || !com.droiddeck.launcher.session.NoSteamLaunch.needsAddedGame(game) ||
+            com.droiddeck.launcher.session.NoSteamLaunch.enabled(this, game)) {
+            settle(startGame(game, returnHome, onHandled, ticket))
+            return
+        }
+        Thread({
+            val added = runCatching { com.droiddeck.launcher.session.NoSteamLaunch.addedGame(app, game) }.getOrNull()
+            val trainers = runCatching {
+                added?.let { com.droiddeck.launcher.frontend.Trainers.entriesJson(app, it) }.orEmpty()
+            }.getOrDefault("")
+            val trainerGame = added?.let { com.droiddeck.launcher.frontend.Trainers.gameExe(app, it) }.orEmpty()
+            ui.post {
+                onHandled()
+                settle(launchCoordinator.isCurrent(ticket) && !isFinishing && !isDestroyed &&
+                    startWithSteam(game, returnHome, trainers, trainerGame))
+            }
+        }, "game-trainers").start()
+    }
+
+    private fun startWithSteam(
+        game: Library.SteamGame, returnHome: Boolean, trainers: String? = null, trainerGame: String? = null,
+    ): Boolean {
         if (SessionState.running && !SessionState.closing) {
             if (SessionState.mode != SessionService.MODE_STEAM) {
                 android.widget.Toast.makeText(this, R.string.game_link_session_busy, android.widget.Toast.LENGTH_LONG).show()
                 return true
             }
             val steamVr = game.gameIdString == com.droiddeck.launcher.gpu.SteamVr.APP_ID
-            if (!steamVr && !SessionService.launchGame(this, game.gameIdString)) {
+            if (!steamVr && !SessionService.launchGame(this, game.gameIdString, trainers, trainerGame)) {
                 android.widget.Toast.makeText(this, R.string.game_link_failed, android.widget.Toast.LENGTH_LONG).show()
                 return false
             }
@@ -1192,18 +1221,21 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
             return true
         }
-        return startSession(Intent(this, SessionActivity::class.java)
-                .returnTo(returnHome)
-                .apply {
-                    if (game.gameIdString == com.droiddeck.launcher.gpu.SteamVr.APP_ID) {
-                        putExtra(SessionActivity.EXTRA_STEAMVR, true)
-                    } else {
-                        putExtra(SessionService.EXTRA_STEAM_URL,
-                            com.droiddeck.launcher.frontend.GameLaunchLink.steamUrl(game.gameIdString))
-                        putExtra(SessionService.EXTRA_FRONTEND_STEAM_GAME, true)
-                    }
+        val next = Intent(this, SessionActivity::class.java)
+            .returnTo(returnHome)
+            .apply {
+                if (game.gameIdString == com.droiddeck.launcher.gpu.SteamVr.APP_ID) {
+                    putExtra(SessionActivity.EXTRA_STEAMVR, true)
+                } else {
+                    putExtra(SessionService.EXTRA_STEAM_URL,
+                        com.droiddeck.launcher.frontend.GameLaunchLink.steamUrl(game.gameIdString))
+                    putExtra(SessionService.EXTRA_FRONTEND_STEAM_GAME, true)
                 }
-                .playing(game), steamSession = true)
+                if (trainers != null) putExtra(SessionService.EXTRA_TRAINERS, trainers)
+                if (trainerGame != null) putExtra(SessionService.EXTRA_TRAINER_GAME, trainerGame)
+            }
+            .playing(game)
+        return startSession(next, steamSession = true)
     }
 
     private fun Intent.playing(game: Library.SteamGame): Intent =
@@ -1240,6 +1272,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             val added = if (com.droiddeck.launcher.session.NoSteamLaunch.needsAddedGame(game)) runCatching { com.droiddeck.launcher.session.NoSteamLaunch.addedGame(app, game) }.getOrNull() else null
             val shortcut = if (game.library == Library.STEAM_SHORTCUT) runCatching { com.droiddeck.launcher.frontend.SteamShortcuts.entry(app, game) }.getOrNull() else null
             val command = com.droiddeck.launcher.session.NoSteamLaunch.command(game, added, shortcut)
+            val trainers = runCatching {
+                added?.let { com.droiddeck.launcher.frontend.Trainers.entriesJson(app, it) }.orEmpty()
+            }.getOrDefault("")
+            val trainerGame = added?.let { com.droiddeck.launcher.frontend.Trainers.gameExe(app, it) }.orEmpty()
             ui.post {
                 onHandled()
                 if (!launchCoordinator.isCurrent(request) || isFinishing || isDestroyed) {
@@ -1248,7 +1284,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 }
                 // The shortcut can no longer be started directly, such as when its ID became shared; Steam still can.
                 if (command == null && game.library == Library.STEAM_SHORTCUT) {
-                    if (!startWithSteam(game, returnHome)) launchCoordinator.releaseHandling(request)
+                    if (!startWithSteam(game, returnHome, trainers, trainerGame)) launchCoordinator.releaseHandling(request)
                     return@post
                 }
                 if (command == null) {
@@ -1263,6 +1299,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                     .putExtra(SessionService.EXTRA_PROGRAM, command.program)
                     .putExtra(SessionService.EXTRA_PROGRAM_ARGS, command.args.toTypedArray())
                     .putExtra(SessionService.EXTRA_GAME_ID, com.droiddeck.launcher.session.NoSteamLaunch.scope(game))
+                    .putExtra(SessionService.EXTRA_TRAINERS, trainers)
+                    .putExtra(SessionService.EXTRA_TRAINER_GAME, trainerGame)
                     .playing(game)
                 when {
                     !SessionState.running || SessionState.closing -> startSessionOrWait(next)

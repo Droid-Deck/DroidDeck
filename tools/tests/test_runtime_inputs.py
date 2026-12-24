@@ -1,5 +1,6 @@
 import importlib.util
 import gzip
+import hashlib
 import io
 import json
 from pathlib import Path, PureWindowsPath
@@ -446,6 +447,24 @@ class RuntimeInputsTest(unittest.TestCase):
         (self.root / runtime.PACKS / 'xbox.tar.zst').unlink()
         with self.assertRaisesRegex(ValueError, 'Missing add-on pack xbox'):
             runtime.check_apk(apk, self.root)
+
+    def test_a_pack_padded_past_its_last_entry_is_read_to_the_end(self):
+        self.pack('padded', {'one.exe': b'MZ'})
+        path = self.root / runtime.PACKS / 'padded.tar.zst'
+        archive = subprocess.run(['zstd', '-dc', str(path)], check=True, capture_output=True).stdout
+        subprocess.run(['zstd', '-q', '-f', '-o', str(path)], input=archive + bytes(1 << 20), check=True)
+        self.assertEqual({'one.exe': hashlib.sha256(b'MZ').hexdigest()}, runtime.pack_digests(self.root, 'padded'))
+
+    def test_a_pack_with_a_damaged_checksum_is_rejected(self):
+        self.pack('damaged', {'one.exe': b'MZ'})
+        path = self.root / runtime.PACKS / 'damaged.tar.zst'
+        archive = subprocess.run(['zstd', '-dc', str(path)], check=True, capture_output=True).stdout
+        subprocess.run(['zstd', '-q', '-f', '--check', '-o', str(path)], input=archive + bytes(1 << 20), check=True)
+        data = bytearray(path.read_bytes())
+        data[-1] ^= 1
+        path.write_bytes(data)
+        with self.assertRaisesRegex(ValueError, 'Invalid add-on pack damaged'):
+            runtime.pack_digests(self.root, 'damaged')
 
     def test_windows_manifest_matches_portable_apk_paths(self):
         path_type = type(self.root)
