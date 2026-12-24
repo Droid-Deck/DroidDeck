@@ -46,7 +46,7 @@ class LabOverlayTest {
     /** An installed APK in a folder the test can write; `oat` can be entered but not listed, as on a device. */
     private fun install(): File {
         val folder = File(root, "install").apply { mkdirs() }
-        app.applicationInfo.sourceDir = File(folder, "base.apk").path
+        app.applicationInfo.sourceDir = File(folder, "base.apk").invariantSeparatorsPath
         return File(folder, "oat")
     }
 
