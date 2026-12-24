@@ -318,6 +318,19 @@ class ReconcileTest(unittest.TestCase):
         self.assertTrue(state["live"])
         self.assertEqual(self.helper.installed, ["10", "11"])
 
+    def test_library_metadata_is_dropped_only_while_a_game_runs(self):
+        helper_class = LIVE["Helper"]
+        cache = LIVE["COMPAT"]["APPINFO_CACHE"]
+        self.addCleanup(cache.clear)
+        for running in (False, True):
+            helper = helper_class(self.steam, 1)
+            helper.valve_names = None
+            cache["/appinfo.vdf"] = (0, {}, None, None)
+            with mock.patch.dict(LIVE["COMPAT"], game_running=lambda: running, valve_proton_needed=lambda *_: [],
+                                 tool_downloads=lambda *_: []):
+                helper.ensure_tools()
+            self.assertEqual(bool(cache), not running)
+
     def test_large_library_reads_all_pages_before_writing(self):
         apps = [str(i) for i in range(10000, 10300)]
         page = FakePage({"0": TOOL, "10": TOOL, "11": TOOL}, [TOOL, TOOL_11])

@@ -1,0 +1,14 @@
+#!/usr/bin/python3
+"""Runs a session helper that stays: droiddeck-helper <script> [arguments].
+
+"python3 <script>" keeps the script's syntax tree for as long as the script runs (2 to 8 MB for these) and compiles the
+script at every start. Loaded from here it is compiled once, to a bytecode file."""
+import importlib.machinery
+import sys
+import types
+
+del sys.argv[0]
+module = types.ModuleType("__main__")
+module.__file__ = sys.argv[0]
+sys.modules["__main__"] = module
+exec(importlib.machinery.SourceFileLoader("__main__", sys.argv[0]).get_code("__main__"), vars(module))

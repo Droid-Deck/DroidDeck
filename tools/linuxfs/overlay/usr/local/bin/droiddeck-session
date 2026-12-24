@@ -570,6 +570,57 @@ start_agent() {
   [ -n "${DD_LAUNCH_DIR:-}" ] && [ -x /usr/local/bin/droiddeck-agent ] || return 0
   mkdir -p "$DD_LAUNCH_DIR/agent"
   /usr/local/bin/droiddeck-agent "$@" 2>&1 &
+  agent_pid=$!
+}
+agent_pid=
+# Asks the agent to run helper $1 (with its arguments) as one of its threads. Fails when no agent runs.
+agent_host() {
+  local dir=${DD_LAUNCH_DIR:-}/agent/req argv= arg
+  agent_request=$dir/$1.json
+  [ -n "$agent_pid" ] && kill -0 "$agent_pid" 2>/dev/null && mkdir -p "$dir" || return 1
+  for arg in "${@:2}"; do
+    arg=${arg//\\/\\\\}
+    argv+="${argv:+,}\"${arg//\"/\\\"}\""
+  done
+  printf '{"kind":"host","program":"%s","argv":[%s]}\n' "$1" "$argv" > "$agent_request.tmp" &&
+    mv -f "$agent_request.tmp" "$agent_request"
+}
+start_pace_cores() {
+  if agent_host droiddeck-pace-cores "$@"; then
+    # Background shells cannot ask whether the agent is alive: its pid is known only to the shell that started it.
+    (
+      for ((i = 0; i < 60; i++)); do
+        [ -e "$agent_request" ] || exit 0
+        nap 1
+      done
+      rm "$agent_request" 2>/dev/null || exit 0
+      exec /usr/local/bin/droiddeck-pace-cores "$@"
+    ) &
+  else
+    /usr/local/bin/droiddeck-pace-cores "$@" &
+  fi
+}
+login_manager='' login_request=
+start_login1() {
+  if [ "${1:-}" != alone ] && agent_host droiddeck-login1 --with-netmanager; then
+    login_manager=$agent_pid login_request=$agent_request
+  else
+    dd_spawn droiddeck-login1 --with-netmanager
+    login_manager=$dd_spawned login_request=
+  fi
+}
+login1_ready() {
+  local i
+  for ((i = 0; i < 50; i++)); do
+    [ -f "$DD_LAUNCH_DIR/steam-sleep-ready" ] && return 0
+    kill -0 "$login_manager" 2>/dev/null || break
+    nap 0.1
+  done
+  # The agent is gone, or never took the request.
+  [ -n "$login_request" ] && { rm "$login_request" 2>/dev/null || ! kill -0 "$login_manager" 2>/dev/null; } || return 1
+  echo "== sleep: the agent did not run login1; starting it on its own"
+  start_login1 alone
+  login1_ready
 }
 nap() {
   [ -n "${dd_nap_fd:-}" ] || exec {dd_nap_fd}<> <(:)
@@ -1141,8 +1192,7 @@ case $mode in
       if [ -S /run/dbus/system_bus_socket ]; then
         echo "== network: system bus up, NetworkManager stand-in running"
         rm -f "$DD_LAUNCH_DIR/steam-sleep-ready"
-        dd_spawn droiddeck-login1 --with-netmanager
-        login_manager=$dd_spawned
+        start_login1
       else
         echo "== network: the system bus did not come up; the client will show no connection"
         exit 69
@@ -1729,9 +1779,9 @@ case $mode in
     fi
     if [ "${DD_PACE_CORES:-1}" != 0 ] && [ -n "${DROIDDECK_HUD_FRAMES:-}" ] && [ -z "${DD_DESKTOP:-}" ] \
        && [ -x /usr/local/bin/droiddeck-pace-cores ]; then
-      # One Python process for both governors.
-      /usr/local/bin/droiddeck-pace-cores "$DROIDDECK_HUD_FRAMES" \
-        ${_dd_launcher_focus:+--with-launcher-cores "$_dd_launcher_focus"} 2>&1 &
+      # One Python process for both governors, the agent's when it can.
+      _dd_pace_args=("$DROIDDECK_HUD_FRAMES" ${_dd_launcher_focus:+--with-launcher-cores "$_dd_launcher_focus"})
+      start_pace_cores "${_dd_pace_args[@]}" 2>&1
     elif [ -n "$_dd_launcher_focus" ]; then
       /usr/local/bin/droiddeck-launcher-cores "$_dd_launcher_focus" 2>&1 &
     fi
@@ -2003,12 +2053,7 @@ case $mode in
       echo "== autolaunch $_dd_url"
       set -- "$@" "$_dd_url"
     fi
-    for ((_i = 0; _i < 50; _i++)); do
-      [ -f "$DD_LAUNCH_DIR/steam-sleep-ready" ] && break
-      kill -0 "$login_manager" 2>/dev/null || break
-      nap 0.1
-    done
-    if [ ! -f "$DD_LAUNCH_DIR/steam-sleep-ready" ]; then
+    if ! login1_ready; then
       echo "== sleep: login1 did not start; refusing a client that cannot resume"
       exit 69
     fi

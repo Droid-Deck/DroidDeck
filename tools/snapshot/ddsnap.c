@@ -39,6 +39,7 @@
 #include <sys/prctl.h>
 #include <sys/ptrace.h>
 #include <sys/resource.h>
+#include <sys/statvfs.h>
 #include <sys/signalfd.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -67,6 +68,8 @@
 #define PATH_LEN 512
 #define CHUNK (8UL << 20)
 #define SPARSE_WINDOW (1UL << 20)
+#define SAVED_BLOCK 65536UL
+#define SAVED_RECORD (SAVED_BLOCK + 2 * sizeof(uint64_t))
 #define PM_PRESENT (1ULL << 63)
 #define PM_SWAPPED (1ULL << 62)
 #define PM_FILE (1ULL << 61)
@@ -1404,6 +1407,15 @@ static int eventfd_semaphore(int fd, const char *reported, uint64_t count) {
   return 0;
 }
 
+static int can_read(int fd) {
+  long flags = syscall(SYS_fcntl, fd, F_GETFL);
+  return flags >= 0 && !(flags & O_PATH) && (flags & O_ACCMODE) != O_WRONLY;
+}
+
+static int memfile_link(const char *link) {
+  return strstr(link, "(deleted)") || !strncmp(link, "/memfd:", 7) || strstr(link, "/shm/");
+}
+
 // Returns the object a descriptor refers to, creating it on first sight; -1 for ordinary files.
 static int classify(int ofd, const char *link, const char *info, int owner_index, int fdnum) {
   (void)fdnum;
@@ -1411,7 +1423,7 @@ static int classify(int ofd, const char *link, const char *info, int owner_index
   if (fstat(ofd, &st) != 0) return -1;
   int anon = anon_link(link);
   int existing = anon ? anon_find(ofd, link) : obj_find((uint64_t)st.st_dev, (uint64_t)st.st_ino);
-  if (existing >= 0 && objs[existing].kind == OBJ_MEMFILE && (objs[existing].flags & MEMFILE_PARTIAL)) {
+  if (existing >= 0 && objs[existing].kind == OBJ_MEMFILE && (objs[existing].flags & MEMFILE_PARTIAL) && can_read(ofd)) {
     objs[existing].data_len = 0;
     save_contents(&objs[existing], ofd);  // first seen through a private view of it
   }
@@ -1431,7 +1443,7 @@ static int classify(int ofd, const char *link, const char *info, int owner_index
   else if (!strcmp(link, "anon_inode:inotify")) kind = OBJ_INOTIFY;
   else if (!strcmp(link, "anon_inode:[pidfd]")) kind = OBJ_PIDFD;
   else if (S_ISCHR(st.st_mode)) kind = OBJ_DEV;
-  else if (S_ISREG(st.st_mode) && (strstr(link, "(deleted)") || !strncmp(link, "/memfd:", 7) || strstr(link, "/shm/")))
+  else if (S_ISREG(st.st_mode) && memfile_link(link))
     kind = OBJ_MEMFILE;
   else return -1;  // ordinary files are reopened by path per descriptor
   int id = obj_new(kind, anon ? 0 : (uint64_t)st.st_dev, anon ? 0 : (uint64_t)st.st_ino);
@@ -1555,6 +1567,7 @@ static int classify(int ofd, const char *link, const char *info, int owner_index
     case OBJ_MEMFILE:
       o->deleted = strstr(link, "(deleted)") != NULL || !strncmp(link, "/memfd:", 7);
       save_contents(o, ofd);
+      if (!can_read(ofd)) o->flags |= MEMFILE_PARTIAL;
       break;
     default:
       break;
@@ -1631,10 +1644,13 @@ static int gpu_mapping(const char *path) { return strstr(path, "kgsl-3d0") != NU
 // to empty memory: that session is refused.
 static int dmabuf_mapping(const char *path) { return !strncmp(path, "/dmabuf:", 8); }
 
+static int held_descriptor(uint64_t dev, uint64_t ino);
+
 static void memfile_fill(struct snap_obj *o, const struct snap_vma *v, char *buf, int shared) {
   char mp[96];
   snprintf(mp, sizeof(mp), "/proc/%d/map_files/%" PRIx64 "-%" PRIx64, target, v->start, v->end);
   int mf = (int)syscall(SYS_openat, AT_FDCWD, mp, O_RDONLY | O_CLOEXEC, 0);
+  if (mf < 0) mf = held_descriptor(o->dev, o->ino);
   o->data_len = 0;
   if (mf >= 0) {
     save_contents(o, mf);
@@ -1709,8 +1725,8 @@ static void memfile_fill(struct snap_obj *o, const struct snap_vma *v, char *buf
     } else if (peek_mem(a, buf, step) != (long)step) {
       memset(buf, 0, step);
     }
-    for (size_t b = 0; b < step; b += 65536) {
-      size_t len = step - b > 65536 ? 65536 : step - b;
+    for (size_t b = 0; b < step; b += SAVED_BLOCK) {
+      size_t len = step - b > SAVED_BLOCK ? SAVED_BLOCK : step - b;
       if (all_zero(buf + b, len)) continue;
       uint64_t head[2] = {v->offset + (a - v->start) + b, len};
       obj_append(o, head, sizeof(head));
@@ -1722,11 +1738,12 @@ static void memfile_fill(struct snap_obj *o, const struct snap_vma *v, char *buf
 
 // Deleted files a process of the set holds open or maps shared: a save keeps those whole, from that
 // descriptor or mapping, so a private view of one can come back as a view of it.
-#define MAX_SHARED_FILES 4096
-static struct {
+static struct shared_holder {
   uint64_t dev, ino;
-} shared_files[MAX_SHARED_FILES];
-static int nshared_files;
+  pid_t pid;
+  int fd;
+} *shared_files;
+static int nshared_files, shared_files_room;
 
 static int shared_file(uint64_t dev, uint64_t ino) {
   for (int i = 0; i < nshared_files; i++)
@@ -1734,10 +1751,39 @@ static int shared_file(uint64_t dev, uint64_t ino) {
   return 0;
 }
 
-static void note_shared_file(uint64_t dev, uint64_t ino) {
-  if (shared_file(dev, ino) || nshared_files == MAX_SHARED_FILES) return;
-  shared_files[nshared_files].dev = dev;
-  shared_files[nshared_files++].ino = ino;
+static void note_shared_file(uint64_t dev, uint64_t ino, pid_t pid, int fd) {
+  int i = 0;
+  while (i < nshared_files && (shared_files[i].dev != dev || shared_files[i].ino != ino)) i++;
+  if (i < nshared_files && (shared_files[i].fd >= 0 || fd < 0)) return;
+  if (i == shared_files_room) {
+    int room = shared_files_room ? shared_files_room * 2 : 256;
+    struct shared_holder *grown = realloc(shared_files, (size_t)room * sizeof(*grown));
+    if (!grown && vk_nasked) die("out of memory");
+    if (!grown) give_up("out of memory");
+    shared_files = grown;
+    shared_files_room = room;
+  }
+  shared_files[i].dev = dev;
+  shared_files[i].ino = ino;
+  shared_files[i].pid = pid;
+  shared_files[i].fd = fd;
+  if (i == nshared_files) nshared_files++;
+}
+
+static int held_descriptor(uint64_t dev, uint64_t ino) {
+  for (int i = 0; i < nshared_files; i++) {
+    if (shared_files[i].dev != dev || shared_files[i].ino != ino) continue;
+    if (shared_files[i].fd < 0) return -1;
+    int pidfd = (int)syscall(SYS_pidfd_open, shared_files[i].pid, 0);
+    if (pidfd < 0) return -1;
+    int fd = (int)syscall(SYS_pidfd_getfd, pidfd, shared_files[i].fd, 0);
+    syscall(SYS_close, pidfd);
+    struct stat st;
+    if (fd >= 0 && fstat(fd, &st) == 0 && (uint64_t)st.st_dev == dev && (uint64_t)st.st_ino == ino) return fd;
+    if (fd >= 0) syscall(SYS_close, fd);
+    return -1;
+  }
+  return -1;
 }
 
 static void note_shared_files(const pid_t *pids, int count) {
@@ -1751,11 +1797,11 @@ static void note_shared_files(const pid_t *pids, int count) {
       if (e->d_name[0] == '.') continue;
       snprintf(path, sizeof(path), "/proc/%d/fd/%s", pids[i], e->d_name);
       ssize_t n = readlink(path, link, sizeof(link) - 1);
-      struct stat st;
+      struct stat st, held;
       if (n <= 0) continue;
       link[n] = 0;
-      if (strstr(link, "(deleted)") && stat(path, &st) == 0 && S_ISREG(st.st_mode))
-        note_shared_file((uint64_t)st.st_dev, (uint64_t)st.st_ino);
+      if (strstr(link, "(deleted)") && lstat(path, &held) == 0 && stat(path, &st) == 0 && S_ISREG(st.st_mode))
+        note_shared_file((uint64_t)st.st_dev, (uint64_t)st.st_ino, pids[i], held.st_mode & S_IRUSR ? atoi(e->d_name) : -1);
     }
     if (d) closedir(d);
     snprintf(path, sizeof(path), "/proc/%d/maps", pids[i]);
@@ -1769,7 +1815,7 @@ static void note_shared_files(const pid_t *pids, int count) {
           sscanf(line, "%" SCNx64 "-%" SCNx64 " %7s %" SCNx64 " %15s %llu", &start, &end, perms, &offset, dev, &ino) < 6 ||
           perms[3] != 's' || sscanf(dev, "%x:%x", &maj, &min) != 2)
         continue;
-      note_shared_file(makedev(maj, min), ino);
+      note_shared_file(makedev(maj, min), ino, pids[i], -1);
     }
     if (f) fclose(f);
   }
@@ -2143,7 +2189,7 @@ static int has_vk_control_thread(pid_t pid) {
   return found;
 }
 
-// The Vulkan snapshot shim's control word in a running process: {request, state, generation, failures}.
+// The Vulkan snapshot shim's control word in a running process: {request, state, generation, failures, memory}.
 static uint64_t vk_control_of(pid_t pid) {
   if (!has_vk_control_thread(pid)) return 0;
   char path[64], line[1024 + PATH_LEN];
@@ -2163,18 +2209,245 @@ static uint64_t vk_control_of(pid_t pid) {
   return found;
 }
 
-// Asks the process's shim to wait for the GPU, save what lives only there and release the driver, while
-// the process still runs; it answers state 2.
-static int vk_request(pid_t pid, uint64_t control) {
+#define STORAGE_MARGIN (256ull << 20)
+
+struct shared_file {
+  uint64_t dev, ino, size, end, base, words, first;
+  uint64_t *held;
+  int partial;
+};
+
+struct shared_files {
+  struct shared_file *at;
+  int count, room, open;
+};
+
+static struct shared_file *shared_file_of(struct shared_files *files, uint64_t dev, uint64_t ino) {
+  for (int i = 0; i < files->count; i++)
+    if (files->at[i].dev == dev && files->at[i].ino == ino) return &files->at[i];
+  if (files->count == files->room) {
+    int room = files->room ? files->room * 2 : 256;
+    void *grown = realloc(files->at, (size_t)room * sizeof(*files->at));
+    if (!grown) give_up("out of memory");
+    files->at = grown;
+    files->room = room;
+  }
+  files->at[files->count] = (struct shared_file){.dev = dev, .ino = ino};
+  return &files->at[files->count++];
+}
+
+static void add_open_files(struct shared_files *files, pid_t pid) {
+  char path[320], link[PATH_LEN];
+  snprintf(path, sizeof(path), "/proc/%d/fd", pid);
+  DIR *d = opendir(path);
+  if (!d) return;
+  struct dirent *e;
+  while ((e = readdir(d))) {
+    struct stat st;
+    snprintf(path, sizeof(path), "/proc/%d/fd/%s", pid, e->d_name);
+    long n = syscall(SYS_readlinkat, AT_FDCWD, path, link, sizeof(link) - 1);
+    if (n <= 0) continue;
+    link[n] = 0;
+    if (!memfile_link(link) || syscall(SYS_newfstatat, AT_FDCWD, path, &st, AT_SYMLINK_NOFOLLOW) != 0 || !(st.st_mode & S_IRUSR)) continue;
+    if (syscall(SYS_newfstatat, AT_FDCWD, path, &st, 0) != 0 || !S_ISREG(st.st_mode)) continue;
+    struct shared_file *file = shared_file_of(files, st.st_dev, st.st_ino);
+    file->size = (uint64_t)st.st_blocks * 512;
+  }
+  closedir(d);
+}
+
+static int saved_whole(const char *link, int private_view, uint64_t dev, uint64_t ino) {
+  if (!private_view || !strncmp(link, "/memfd:", 7)) return 1;
+  return strstr(link, "(deleted)") && (strstr(link, "/shm/") || shared_file(dev, ino));
+}
+
+static int copied_from_shared(const char *link, const char *perms, uint64_t length) {
+  return perms[0] == 'r' && perms[3] == 's' && length <= (4u << 20) && strncmp(link, "/dev/", 5) && !gpu_mapping(link) && !dmabuf_mapping(link);
+}
+
+static int copied_from_deleted(const char *link, const char *perms) {
+  return perms[0] == 'r' && perms[3] == 'p' && strstr(link, "(deleted)") && strncmp(link, "/dev/", 5);
+}
+
+static int hold_pages(struct shared_file *file, uint64_t first, const uint64_t *entries, uint64_t count) {
+  uint64_t from = first / 64, to = (first + count + 63) / 64;
+  if (file->words) {
+    if (file->base < from) from = file->base;
+    if (file->base + file->words > to) to = file->base + file->words;
+  }
+  if (to - from > file->words) {
+    if (file->words && from == file->base && to - from < 2 * file->words) to = from + 2 * file->words;
+    uint64_t *grown = calloc(to - from, sizeof(*grown));
+    if (!grown) return 0;
+    if (file->words) memcpy(grown + (file->base - from), file->held, file->words * sizeof(*grown));
+    free(file->held);
+    file->held = grown;
+    file->base = from;
+    file->words = to - from;
+  }
+  for (uint64_t i = 0; i < count; i++) {
+    uint64_t at = first + i - file->base * 64;
+    if (entries[i] & (PM_PRESENT | PM_SWAPPED)) file->held[at / 64] |= 1ull << at % 64;
+  }
+  return 1;
+}
+
+static int hold_view(struct shared_file *file, pid_t pid, uint64_t start, uint64_t length, uint64_t offset) {
+  char path[64];
+  uint64_t entries[512], page = (uint64_t)sysconf(_SC_PAGESIZE);
+  snprintf(path, sizeof(path), "/proc/%d/pagemap", pid);
+  int pagemap = open(path, O_RDONLY | O_CLOEXEC);
+  if (pagemap < 0) return 0;
+  int known = 1;
+  for (uint64_t done = 0, pages = length / page; known && done < pages; done += 512) {
+    uint64_t count = pages - done < 512 ? pages - done : 512;
+    known = pread(pagemap, entries, count * 8, (off_t)((start / page + done) * 8)) == (ssize_t)(count * 8) &&
+            hold_pages(file, offset / page + done, entries, count);
+  }
+  close(pagemap);
+  return known;
+}
+
+static uint64_t object_size(const struct shared_file *file, int open) {
+  if (open) return file->size;
+  const uint64_t pages = SAVED_BLOCK / (uint64_t)sysconf(_SC_PAGESIZE);
+  uint64_t blocks = 0;
+  for (uint64_t shift = 0; shift < pages; shift++) {
+    uint64_t found = 0, last = UINT64_MAX;
+    for (uint64_t i = 0; i < file->words; i++)
+      for (uint64_t left = file->held[i]; left; left &= left - 1) {
+        uint64_t block = ((file->base + i) * 64 + (uint64_t)__builtin_ctzll(left) + shift) / pages;
+        found += block != last;
+        last = block;
+      }
+    if (found > blocks) blocks = found;
+  }
+  uint64_t size = file->size + blocks * SAVED_RECORD;
+  return size > file->end ? file->end : size;
+}
+
+static void free_shared_files(struct shared_files *files) {
+  for (int i = 0; i < files->count; i++) free(files->at[i].held);
+  free(files->at);
+}
+
+static void add_mapped_files(struct shared_files *files, pid_t pid, const char *table, uint64_t *copies) {
+  char path[320], line[1024 + PATH_LEN];
+  snprintf(path, sizeof(path), "/proc/%d/%s", pid, table);
+  FILE *f = fopen(path, "re");
+  if (!f) return;
+  struct shared_file *file = NULL;
+  int counted = 0;
+  unsigned long long kb;
+  while (fgets(line, sizeof(line), f)) {
+    char perms[8];
+    unsigned major, minor;
+    unsigned long long start, end, offset, ino;
+    int name = 0;
+    if (sscanf(line, "%llx-%llx %7s %llx %x:%x %llu %n", &start, &end, perms, &offset, &major, &minor, &ino, &name) < 7) {
+      if (file && !counted && sscanf(line, "Rss: %llu", &kb) == 1) file->size += (kb << 10) / (uint64_t)sysconf(_SC_PAGESIZE) * SAVED_RECORD;
+      if (file && sscanf(line, "Swap: %llu", &kb) == 1) file->size += counted ? kb << 10 : (kb << 10) / (uint64_t)sysconf(_SC_PAGESIZE) * SAVED_RECORD;
+      continue;
+    }
+    file = NULL;
+    if (!name || !ino) continue;
+    const char *link = line + name;
+    uint64_t length = end - start, held = UINT64_MAX;
+    if (!memfile_link(link)) {
+      if (copied_from_shared(link, perms, length)) *copies += length;
+      continue;
+    }
+    struct stat st;
+    snprintf(path, sizeof(path), "/proc/%d/map_files/%llx-%llx", pid, start, end);
+    if (syscall(SYS_newfstatat, AT_FDCWD, path, &st, 0) == 0) held = (uint64_t)st.st_blocks * 512;
+    if (!saved_whole(link, perms[3] == 'p', makedev(major, minor), ino)) {
+      if (copied_from_deleted(link, perms)) *copies += held < length ? held : length;
+      continue;
+    }
+    struct shared_file *seen = shared_file_of(files, makedev(major, minor), ino);
+    if (seen - files->at < files->open) continue;
+    if (held != UINT64_MAX) {
+      free(seen->held);
+      *seen = (struct shared_file){.dev = seen->dev, .ino = seen->ino, .size = held, .end = held};
+      continue;
+    }
+    if (!seen->end) seen->partial = perms[3] == 'p';
+    else if (seen->partial && !seen->first) seen->first = object_size(seen, 0);
+    if (seen->partial && perms[3] == 's') {
+      *copies += seen->first;
+      seen->partial = 0;
+    }
+    if (seen->end < offset + length) seen->end = offset + length;
+    file = seen;
+    counted = hold_view(seen, pid, start, length, offset);
+  }
+  fclose(f);
+}
+
+static uint64_t shared_size(const pid_t *list, int count) {
+  struct shared_files files = {0};
+  uint64_t total = 0;
+  note_shared_files(list, count);
+  for (int i = 0; i < count; i++) add_open_files(&files, list[i]);
+  files.open = files.count;
+  for (int i = 0; i < count; i++) add_mapped_files(&files, list[i], "smaps", &total);
+  for (int i = 0; i < files.count; i++) total += object_size(&files.at[i], i < files.open);
+  free_shared_files(&files);
+  return total;
+}
+
+static uint64_t save_size(const pid_t *list, const uint64_t *vk, int count) {
+  uint64_t total = shared_size(list, count);
+  for (int i = 0; i < count; i++) {
+    char path[64], text[2048];
+    snprintf(path, sizeof(path), "/proc/%d/smaps_rollup", list[i]);
+    if (read_text(path, text, sizeof(text)) > 0) {
+      static const char *const kept[] = {"\nAnonymous:", "\nSwap:"};
+      for (int k = 0; k < 2; k++) {
+        const char *at = strstr(text, kept[k]);
+        if (at) total += strtoull(at + strlen(kept[k]), NULL, 10) << 10;
+      }
+    }
+    uint64_t gpu = 0;
+    struct iovec l = {&gpu, sizeof(gpu)}, r = {(void *)(uintptr_t)(vk[i] + 16), sizeof(gpu)};
+    if (vk[i] && rsys(SYS_process_vm_readv, list[i], (long)&l, 1, (long)&r, 1, 0) == sizeof(gpu)) total += gpu;
+  }
+  return total;
+}
+
+static void refuse_without_room(const char *dir, uint64_t size) {
+  struct statvfs fs;
+  if (statvfs(dir, &fs) != 0) return;
+  uint64_t room = (uint64_t)fs.f_bavail * fs.f_frsize, needed = size + STORAGE_MARGIN;
+  say("the save takes about %llu MB, %llu MB free", (unsigned long long)(size >> 20), (unsigned long long)(room >> 20));
+  if (room < needed)
+    refuse("not enough storage to freeze: %llu MB free, %llu MB needed", (unsigned long long)(room >> 20), (unsigned long long)(needed >> 20));
+}
+
+static int32_t vk_settled(pid_t pid, uint64_t control) {
+  int32_t now[2] = {0, 0};
   // A failed save before this one had the shim build its GPU state again: let that finish first.
   for (int waited = 0; waited < 60000; waited += 20) {
-    int32_t now[2] = {0, 0};
     struct iovec l = {now, sizeof(now)}, r = {(void *)(uintptr_t)control, sizeof(now)};
-    if (rsys(SYS_process_vm_readv, pid, (long)&l, 1, (long)&r, 1, 0) != sizeof(now)) break;
-    if (now[0] != 2 && now[1] != 5) break;
+    if (rsys(SYS_process_vm_readv, pid, (long)&l, 1, (long)&r, 1, 0) != sizeof(now)) return 0;
+    if (now[0] != 2 && now[1] != 5) return now[1];
     struct timespec t = {0, 20000000};
     nanosleep(&t, NULL);
   }
+  return -2;
+}
+
+static void end_without_gpu_state(const pid_t *list, const uint64_t *vk, int count) {
+  for (int i = 0; i < count; i++) {
+    int32_t state = vk[i] ? vk_settled(list[i], vk[i]) : 0;
+    if (state == -1 || state == -2) die("process %d did not get its GPU state back after an earlier save", list[i]);
+  }
+}
+
+// Asks the process's shim to wait for the GPU, save what lives only there and release the driver, while
+// the process still runs; it answers state 2.
+static int vk_request(pid_t pid, uint64_t control) {
+  vk_settled(pid, control);
   int32_t req[2] = {1, 0};
   struct iovec local = {req, sizeof(req)}, remote = {(void *)(uintptr_t)control, sizeof(req)};
   return rsys(SYS_process_vm_writev, pid, (long)&local, 1, (long)&remote, 1, 0) == sizeof(req) ? 0 : -1;
@@ -2631,7 +2904,9 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
     vk_controls[i] = vk_control_of(list[i]);
     if (vk_controls[i]) waves[i] = display_server_wave(list[i]);
   }
+  end_without_gpu_state(list, vk_controls, count);
   refuse_unreachable_mappings(list, vk_controls, count);
+  refuse_without_room(dir, save_size(list, vk_controls, count));
   for (int wave = 0; wave < 3; wave++) {
     uint64_t asked[MAX_PROCS] = {0};
     for (int i = 0; i < count; i++) {
