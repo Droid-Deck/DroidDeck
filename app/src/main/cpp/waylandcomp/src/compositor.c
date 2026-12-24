@@ -305,6 +305,8 @@ struct surface {
     struct wl_list frames;
     struct wl_list feedback;
     int drawn;
+    int acquire_unwaited;
+    int64_t acquire_unwaited_since_ns;
     int64_t next_release_ns;
     int releases_pending;
     int release_pace_open;
@@ -471,6 +473,7 @@ static void schedule_render(void);
 static void on_commit_idle(void *data);
 static int on_fallback_timer(void *data);
 static int on_unwaited_timer(void *data);
+static int surface_acquire_ready(struct surface *s);
 
 static int64_t now_ns(void) {
     struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -1668,9 +1671,8 @@ static int state_unfinished_fd(const struct surface *s, const struct surface_sta
     return fd;
 }
 
-static int settle_unwaited(void) {
-    struct surface *s = g_unwaited;
-    if (!s) return 1;
+static int surface_acquire_ready(struct surface *s) {
+    if (!s || !s->acquire_unwaited) return 1;
     struct dmabuf_buffer *db = s->dmabuf_buf;
     for (int i = -1; db && i < db->n_planes; i++) {
         const int fd = i < 0 ? dd_frame_acquire_fd(&s->frame_acquire) : db->fd[i];
@@ -1678,14 +1680,21 @@ static int settle_unwaited(void) {
         struct pollfd p = {.fd = fd, .events = POLLIN};
         int r;
         do { r = poll(&p, 1, 0); } while (r < 0 && errno == EINTR);
-        if (r <= 0 || !(p.revents & POLLIN))
-            return g_unwaited_since_ns > 0 && now_ns() - g_unwaited_since_ns >= UNWAITED_BUFFER_LIMIT_NS;
+        if (r <= 0 || !(p.revents & POLLIN)) return 0;
     }
+    s->acquire_unwaited = 0;
+    s->acquire_unwaited_since_ns = 0;
     const int omitted = g_unwaited_omitted == s;
-    g_unwaited = NULL;
-    g_unwaited_since_ns = 0;
+    if (g_unwaited == s) {
+        g_unwaited = NULL;
+        g_unwaited_since_ns = 0;
+    }
     if (omitted) schedule_render();
     return 1;
+}
+
+static int settle_unwaited(void) {
+    return surface_acquire_ready(g_unwaited);
 }
 
 static void surface_state_discard(struct surface_state *st) {
@@ -1829,16 +1838,23 @@ static void surface_commit(struct wl_client *c, struct wl_resource *r) {
         free(st);
     }
     if (unwaited) {
+        if (!s->acquire_unwaited || s->acquire_unwaited_since_ns <= 0)
+            s->acquire_unwaited_since_ns = now_ns();
+        s->acquire_unwaited = 1;
         if (g_unwaited != s || g_unwaited_since_ns <= 0)
-            g_unwaited_since_ns = now_ns();
+            g_unwaited_since_ns = s->acquire_unwaited_since_ns;
         g_unwaited = s;
         if (!g_unwaited_timer)
             g_unwaited_timer = wl_event_loop_add_timer(wl_display_get_event_loop(g_display),
                                                        on_unwaited_timer, NULL);
         if (g_unwaited_timer) wl_event_source_timer_update(g_unwaited_timer, 8);
-    } else if (attaches && g_unwaited == s) {
-        g_unwaited = NULL;
-        g_unwaited_since_ns = 0;
+    } else if (attaches) {
+        s->acquire_unwaited = 0;
+        s->acquire_unwaited_since_ns = 0;
+        if (g_unwaited == s) {
+            g_unwaited = NULL;
+            g_unwaited_since_ns = 0;
+        }
     }
 }
 static void surface_set_buffer_transform(struct wl_client *c, struct wl_resource *r, int32_t t) {}
@@ -2115,6 +2131,7 @@ static void surface_resource_destroy(struct wl_resource *r) {
     }
     if (g_zero_copy_shown == s) g_zero_copy_shown = NULL;
     if (g_unwaited == s) { g_unwaited = NULL; g_unwaited_since_ns = 0; }
+    if (g_unwaited_omitted == s) g_unwaited_omitted = NULL;
     pending_releases_forget_surface(s);
     drop_dmabuf(s, 0);
     ahb_swapchain_surface_gone(s);
@@ -2741,8 +2758,7 @@ static int surface_translucent(const struct surface *s, int w, int h) {
 }
 
 static void add_surface(struct draw_list *dl, struct surface *s, int ox, int oy) {
-    if (s == g_unwaited && g_unwaited_since_ns > 0 &&
-        now_ns() - g_unwaited_since_ns >= UNWAITED_BUFFER_LIMIT_NS) {
+    if (s->acquire_unwaited && !surface_acquire_ready(s)) {
         g_unwaited_omitted = s;
         return;
     }
@@ -2974,6 +2990,7 @@ static struct surface *ahb_layer_only_candidate(int scene_w, int scene_h) {
     int w = 0, h = 0, reason = 0;
     if (wl_list_empty(&g_toplevels)) return NULL;
     s = wl_container_of(g_toplevels.prev, s, toplevel_link);
+    if (s->acquire_unwaited && !surface_acquire_ready(s)) return NULL;
     if (!s->dmabuf_buf) reason = 1;
     else if (s->dmabuf_buf->img) reason = 2;
     else if (!ahb_swapchain_has_ahb(s->dmabuf_buf)) reason = 3;
@@ -3671,10 +3688,17 @@ static void render_scene(int64_t scene_clock_ns) {
 }
 
 static int on_unwaited_timer(void *data) {
-    if (!g_unwaited) return 0;
-    settle_unwaited();
-    if (!g_unwaited) schedule_render();
-    else if (g_unwaited_timer) wl_event_source_timer_update(g_unwaited_timer, 8);
+    int pending = 0, delay_ms = 100;
+    const int64_t now = now_ns();
+    struct surface *s;
+    wl_list_for_each(s, &g_surfaces, link) {
+        if (!s->acquire_unwaited) continue;
+        if (surface_acquire_ready(s)) continue;
+        pending = 1;
+        if (s->acquire_unwaited_since_ns > 0 &&
+            now - s->acquire_unwaited_since_ns < UNWAITED_BUFFER_LIMIT_NS) delay_ms = 8;
+    }
+    if (pending && g_unwaited_timer) wl_event_source_timer_update(g_unwaited_timer, delay_ms);
     return 0;
 }
 
