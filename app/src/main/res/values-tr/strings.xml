@@ -1933,7 +1933,7 @@
     <string name="second_key_clear">Temizle</string>
     <string name="game_sync_err_runtime">Önce çalışma ortamını yükleyin</string>
     <string name="game_sync_err_steam_library">Steam kütüphanesi kullanılamıyor</string>
-    <string name="game_sync_err_previous_sd">Önceki SD kütüphanesi kullanılamıyor</string>
+    <string name="game_sync_skipped">Atlandı, depolama bulunamadı: %1$s. Oyun dosyaları korunuyor.</string>
     <string name="game_sync_err_game_storage">Oyun depolama alanı kullanılamıyor</string>
     <string name="game_sync_err_manifests">Steam manifest dosyaları kullanılamıyor</string>
     <string name="content_system_many">Birçok sistem</string>

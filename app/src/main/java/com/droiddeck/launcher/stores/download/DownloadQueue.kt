@@ -324,7 +324,7 @@ object DownloadQueue {
         StoresState.logLine("cancelled \"${item.entry.name}\"")
         StoreDownloadService.finish(app, key)
         advance(app)
-        Thread({ Thread.sleep(3000); synchronized(lock) { if (items[key]?.entry?.state == DownloadState.CANCELLED) { items.remove(key); publishLocked() } } }, "store-dl-cancelled").start()
+        Thread({ Thread.sleep(3000); synchronized(lock) { if (items[key]?.entry?.state == DownloadState.CANCELLED) { items.remove(key); publishLocked(save = false) } } }, "store-dl-cancelled").start()
     }
 
     fun clear(context: Context, key: String) {
@@ -377,7 +377,7 @@ object DownloadQueue {
     private var publishPending = false
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
 
-    private fun publishLocked(progressOnly: Boolean = false) {
+    private fun publishLocked(progressOnly: Boolean = false, save: Boolean = !progressOnly) {
         val now = android.os.SystemClock.uptimeMillis()
         if (progressOnly) {
             val wait = lastPublishAt + PROGRESS_PUBLISH_MS - now
@@ -390,7 +390,7 @@ object DownloadQueue {
             }
         }
         lastPublishAt = now
-        if (!progressOnly) SavedQueue.save(savedEntriesLocked())
+        if (save) SavedQueue.save(savedEntriesLocked())
         val list = items.values.map { it.entry }.sortedByDescending { it.startedAt }
         StoresState.post { StoresState.publishDownloads(list) }
     }

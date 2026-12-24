@@ -1982,7 +1982,7 @@
     <string name="second_key_clear">Очистить</string>
     <string name="game_sync_err_runtime">Сначала установите среду выполнения</string>
     <string name="game_sync_err_steam_library">Библиотека Steam недоступна</string>
-    <string name="game_sync_err_previous_sd">Предыдущая библиотека на SD-карте недоступна</string>
+    <string name="game_sync_skipped">Пропущено, накопитель не найден: %1$s. Файлы этих игр сохранены.</string>
     <string name="game_sync_err_game_storage">Хранилище игр недоступно</string>
     <string name="game_sync_err_manifests">Манифесты Steam недоступны</string>
     <string name="content_system_many">Множество систем</string>

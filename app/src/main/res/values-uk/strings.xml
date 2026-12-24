@@ -1981,7 +1981,7 @@
     <string name="second_key_clear">Очистити</string>
     <string name="game_sync_err_runtime">Спершу встановіть середовище</string>
     <string name="game_sync_err_steam_library">Бібліотека Steam недоступна</string>
-    <string name="game_sync_err_previous_sd">Попередня бібліотека на SD-карті недоступна</string>
+    <string name="game_sync_skipped">Пропущено, сховище не знайдено: %1$s. Файли цих ігор збережено.</string>
     <string name="game_sync_err_game_storage">Сховище ігор недоступне</string>
     <string name="game_sync_err_manifests">Маніфести Steam недоступні</string>
     <string name="content_system_many">Багато систем</string>

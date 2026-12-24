@@ -1436,6 +1436,24 @@ static void shared_memory(void) {
   broker_up = 0;
 }
 
+static void memory_total(void) {
+  uint64_t before = ddsnap_vk_control.memory;
+  uint64_t handles[] = {0x7001, 0x7002};
+  VkImportMemoryHostPointerInfoEXT host = {.sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT};
+  VkMemoryAllocateInfo own = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = 3u << 20};
+  VkMemoryAllocateInfo imported = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .pNext = &host, .allocationSize = 5u << 20};
+  const VkMemoryAllocateInfo *infos[] = {&own, &imported};
+  for (int i = 0; i < 2; i++) {
+    struct rec_vkAllocateMemory *r = shim_rec_new(SHIM_vkAllocateMemory, sizeof(*r), 1);
+    r->pAllocateInfo = infos[i];
+    shim_create_begin((struct shim_rec *)r);
+    shim_created((struct shim_rec *)r, VK_SUCCESS, &handles[i], sizeof(handles[i]), 1);
+  }
+  assert(ddsnap_vk_control.memory == before + (3u << 20));
+  shim_destroyed(1, handles, sizeof(handles[0]), 2);
+  assert(ddsnap_vk_control.memory == before);
+}
+
 #define BUFFERS 5
 
 static struct {
@@ -1646,6 +1664,7 @@ static void aligned_heap(void) {
 }
 
 int main(void) {
+  memory_total();
   aligned_heap();
   apart(addresses_survive);
   apart(a_taken_place_is_left_alone);

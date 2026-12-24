@@ -1941,7 +1941,7 @@
     <string name="second_key_clear">Tyhjennä</string>
     <string name="game_sync_err_runtime">Asenna ajoympäristö ensin</string>
     <string name="game_sync_err_steam_library">Steam-kirjasto ei ole käytettävissä</string>
-    <string name="game_sync_err_previous_sd">Aiempi SD-kirjasto ei ole käytettävissä</string>
+    <string name="game_sync_skipped">Ohitettu, tallennustilaa ei löytynyt: %1$s. Niiden pelitiedostot säilytetään.</string>
     <string name="game_sync_err_game_storage">Pelien tallennustila ei ole käytettävissä</string>
     <string name="game_sync_err_manifests">Steam-manifestit eivät ole käytettävissä</string>
     <string name="content_system_many">Useita järjestelmiä</string>
