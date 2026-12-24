@@ -207,6 +207,9 @@ class Governor:
             if self.parker.pid is not None:
                 self.release(now, "focus left the game", backoff=False)
             self.pid = None if steam else pid
+            for gone in [known for known in self.blocked if not (self.parker.proc / str(known)).exists()]:
+                del self.blocked[gone]
+                self.quick.pop(gone, None)
             self.window, self.since = [], now
             return
         self.window.extend((now, value) for value in intervals)
@@ -255,14 +258,16 @@ class Governor:
     def release(self, now, why, backoff=True):
         pid = self.parker.pid
         self.parker.release()
+        quick = now - self.parked < QUICK
+        if not quick:
+            self.quick[pid] = 0
         if backoff:
             _, last = self.blocked.get(pid, (0, BACKOFF / 2))
-            if now - self.parked < QUICK:
+            if quick:
                 # The slower cores cannot hold this game: each further try costs it frames.
                 failures = self.quick[pid] = self.quick.get(pid, 0) + 1
                 wait = QUICK_BACKOFF[min(failures, len(QUICK_BACKOFF)) - 1]
             else:
-                self.quick[pid] = 0
                 last = wait = min(last * 2, BACKOFF_MAX)
             self.blocked[pid] = (now + wait, last)
             again = f"not again for {wait:.0f} s" if wait < float("inf") else "not again in this run of the game"

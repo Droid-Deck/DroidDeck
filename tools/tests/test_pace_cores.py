@@ -194,6 +194,35 @@ class GovernorTest(unittest.TestCase):
         self.run_for(125, VBLANK)
         self.assertEqual(self.governor.parker.pid, self.PID)
 
+    def test_a_long_hold_that_steam_ends_clears_them_too(self):
+        self.run_for(4, VBLANK)
+        self.fail()
+        self.run_for(125, VBLANK)
+        self.fail()
+        self.run_for(700, VBLANK)
+        self.feed.focus(self.PID, steam=True)
+        self.now += 0.5
+        self.governor.tick()
+        self.feed.focus(self.PID)
+        self.run_for(4, VBLANK)
+        self.fail()
+        self.run_for(125, VBLANK)
+        self.assertEqual(self.governor.parker.pid, self.PID)
+
+    def test_a_new_game_with_the_same_pid_starts_afresh(self):
+        self.run_for(4, VBLANK)
+        self.fail()
+        self.run_for(125, VBLANK)
+        self.fail()
+        process = self.governor.parker.proc / str(self.PID)
+        process.rename(process.with_name('gone'))
+        self.feed.focus(self.PID, steam=True)
+        self.governor.tick()
+        process.with_name('gone').rename(process)
+        self.feed.focus(self.PID)
+        self.run_for(4, VBLANK)
+        self.assertEqual(self.governor.parker.pid, self.PID)
+
     def test_struggling_game_stays_on_every_core(self):
         for step in range(20):
             self.now += 0.5
