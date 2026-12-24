@@ -4395,7 +4395,7 @@ class GameEnvironmentTest(unittest.TestCase):
             config.write_text(json.dumps({"version": 1, "shared": {"CUSTOM": "shared"}, "games": {"42": {"CUSTOM": "specific"}}}))
             wrappers = (tools / COMPAT["TOOL"] / COMPAT["LAUNCHER"], extra / COMPAT["EXTRA_WRAPPER"])
             for wrapper in wrappers:
-                wrapper.write_text(wrapper.read_text().replace("/usr/local/bin/droiddeck-game-env", str(BIN / "droiddeck-game-env")))
+                wrapper.write_text(wrapper.read_text().replace("/usr/local/bin/droiddeck-game-env", "%s %s" % (BIN / "droiddeck-helper", BIN / "droiddeck-game-env")))
                 result = subprocess.run([str(wrapper), "waitforexitandrun", "game with spaces.exe"],
                     env={"PATH": os.defpath, "HOME": tmp, "STEAM_COMPAT_DATA_PATH": "/compatdata/42", "STEAM_COMPAT_CLIENT_INSTALL_PATH": str(steam)},
                     text=True, capture_output=True)

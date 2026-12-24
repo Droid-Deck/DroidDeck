@@ -1,14 +1,85 @@
 #!/usr/bin/python3
-"""Runs a session helper that stays: droiddeck-helper <script> [arguments].
+"""Runs a DroidDeck script from bytecode: droiddeck-helper <script> [arguments].
 
-"python3 <script>" keeps the script's syntax tree for as long as the script runs (2 to 8 MB for these) and compiles the
-script at every start. Loaded from here it is compiled once, to a bytecode file."""
-import importlib.machinery
+"python3 <script>" compiles the script at every start, and keeps its syntax tree for as long as it runs (2 to 8 MB for
+the helpers that stay). Here it, and every script it loads with runpy.run_path, is compiled once."""
+import importlib.util
+import marshal
+import os
+import runpy
 import sys
 import types
 
-del sys.argv[0]
-module = types.ModuleType("__main__")
-module.__file__ = sys.argv[0]
-sys.modules["__main__"] = module
-exec(importlib.machinery.SourceFileLoader("__main__", sys.argv[0]).get_code("__main__"), vars(module))
+# A PEP 552 header: the bytecode belongs to a source with this hash, whatever its date. The app writes the scripts
+# again at an update, and a file's date and size can stay the same.
+CHECKED_HASH = (3).to_bytes(4, "little")
+
+
+def store(cache, data):
+    staged = "%s.%d" % (cache, os.getpid())
+    try:
+        os.makedirs(os.path.dirname(cache), exist_ok=True)
+        try:
+            with open(staged, "xb") as f:
+                f.write(data)
+                f.flush()
+                # Without it a power cut can leave a file of the right length and wrong content.
+                os.fsync(f.fileno())
+            os.replace(staged, cache)
+        except OSError:
+            os.unlink(staged)
+    except OSError:
+        pass
+
+
+def load(path):
+    with open(path, "rb") as f:
+        source = f.read()
+    header = importlib.util.MAGIC_NUMBER + CHECKED_HASH + importlib.util.source_hash(source)
+    cache = importlib.util.cache_from_source(path)
+    try:
+        with open(cache, "rb") as f:
+            data = f.read()
+        if data.startswith(header):
+            code = marshal.loads(memoryview(data)[len(header):])
+            if isinstance(code, types.CodeType):
+                return code
+    except (OSError, ValueError, EOFError, TypeError):
+        pass
+    code = compile(source, path, "exec", dont_inherit=True)
+    if not sys.dont_write_bytecode:
+        store(cache, header + marshal.dumps(code))
+    return code
+
+
+def run_path(path, init_globals=None, run_name=None):
+    """runpy.run_path for a script file."""
+    run_name = run_name or "<run_path>"
+    path = os.fspath(path)
+    code = load(path)
+    module = types.ModuleType(run_name)
+    vars(module).update(init_globals or {}, __file__=path, __cached__=None, __package__="")
+    before, program = sys.modules.get(run_name), sys.argv[0]
+    sys.modules[run_name], sys.argv[0] = module, path
+    try:
+        exec(code, vars(module))
+        return dict(vars(module))
+    finally:
+        sys.argv[0] = program
+        if before is None:
+            del sys.modules[run_name]
+        else:
+            sys.modules[run_name] = before
+
+
+def main():
+    del sys.argv[0]
+    runpy.run_path = run_path
+    module = types.ModuleType("__main__")
+    module.__file__ = sys.argv[0]
+    sys.modules["__main__"] = module
+    exec(load(sys.argv[0]), vars(module))
+
+
+if __name__ == "__main__":
+    main()
