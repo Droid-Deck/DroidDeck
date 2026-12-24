@@ -1,7 +1,13 @@
 from pathlib import Path
+import os
 import runpy
+import shutil
+import signal
 import struct
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
 
 
@@ -118,6 +124,8 @@ class GovernorTest(unittest.TestCase):
         root = Path(temp.name)
         for tid in self.TIDS:
             (root / f'proc/{self.PID}/task/{tid}').mkdir(parents=True)
+        self.proc = root / 'proc'
+        self.start(1000)
         self.cores = FakeCores(self.TIDS)
         self.feed = FeedWriter(root / 'frames')
         self.feed.focus(self.PID)
@@ -125,6 +133,9 @@ class GovernorTest(unittest.TestCase):
         self.governor = Governor(Frames(root / 'frames'), Parker(EFFICIENT, root / 'proc', self.cores),
                                  clock=lambda: self.now)
         self.governor.tick()
+
+    def start(self, ticks):
+        (self.proc / str(self.PID) / 'stat').write_text(f'{self.PID} (a (game) x.exe) S {"0 " * 18}{ticks} 0 0')
 
     def run_for(self, seconds, interval):
         for _ in range(int(seconds / 0.5)):
@@ -156,10 +167,84 @@ class GovernorTest(unittest.TestCase):
         self.run_for(2, 2 * VBLANK)
         self.assertIsNone(self.governor.parker.pid)
         self.assertTrue(all(cpus == ALL for cpus in self.cores.state.values()))
-        self.run_for(10, VBLANK)
+        self.run_for(110, VBLANK)
         self.assertIsNone(self.governor.parker.pid)
-        self.run_for(30, VBLANK)
+        self.run_for(20, VBLANK)
         self.assertEqual(self.governor.parker.pid, self.PID)
+
+    def fail(self):
+        self.assertEqual(self.governor.parker.pid, self.PID)
+        self.run_for(0.5, 2 * VBLANK)
+        self.assertIsNone(self.governor.parker.pid)
+
+    def test_a_game_that_keeps_failing_at_once_is_left_alone(self):
+        self.run_for(4, VBLANK)
+        self.fail()
+        self.run_for(125, VBLANK)
+        self.fail()
+        self.run_for(590, VBLANK)
+        self.assertIsNone(self.governor.parker.pid)
+        self.run_for(15, VBLANK)
+        self.fail()
+        self.run_for(7200, VBLANK)
+        self.assertIsNone(self.governor.parker.pid)
+
+    def test_a_long_hold_clears_the_quick_failures(self):
+        self.run_for(4, VBLANK)
+        self.fail()
+        self.run_for(200, VBLANK)
+        self.fail()
+        self.run_for(35, VBLANK)
+        self.fail()
+        self.run_for(125, VBLANK)
+        self.assertEqual(self.governor.parker.pid, self.PID)
+
+    def test_a_long_hold_that_steam_ends_clears_them_too(self):
+        self.run_for(4, VBLANK)
+        self.fail()
+        self.run_for(125, VBLANK)
+        self.fail()
+        self.run_for(700, VBLANK)
+        self.feed.focus(self.PID, steam=True)
+        self.now += 0.5
+        self.governor.tick()
+        self.feed.focus(self.PID)
+        self.run_for(4, VBLANK)
+        self.fail()
+        self.run_for(125, VBLANK)
+        self.assertEqual(self.governor.parker.pid, self.PID)
+
+    def test_a_game_that_stops_presenting_has_not_failed(self):
+        for wait in (30, 60, 120, 240):
+            self.run_for(wait + 4, VBLANK)
+            self.assertEqual(self.governor.parker.pid, self.PID)
+            for _ in range(4):
+                self.now += 0.5
+                self.governor.tick()
+            self.assertIsNone(self.governor.parker.pid)
+        self.run_for(490, VBLANK)
+        self.assertEqual(self.governor.parker.pid, self.PID)
+
+    def test_a_new_game_with_the_same_pid_starts_afresh(self):
+        self.run_for(4, VBLANK)
+        self.fail()
+        self.run_for(125, VBLANK)
+        self.fail()
+        self.run_for(605, VBLANK)
+        self.fail()
+        self.run_for(700, VBLANK)
+        self.assertIsNone(self.governor.parker.pid)
+        self.start(2000)
+        self.run_for(4, VBLANK)
+        self.assertEqual(self.governor.parker.pid, self.PID)
+
+    def test_the_memory_of_a_game_that_exited_is_dropped(self):
+        self.run_for(4, VBLANK)
+        self.fail()
+        shutil.rmtree(self.proc / str(self.PID))
+        self.feed.focus(self.PID, steam=True)
+        self.governor.tick()
+        self.assertFalse(self.governor.blocked or self.governor.quick)
 
     def test_struggling_game_stays_on_every_core(self):
         for step in range(20):
@@ -260,6 +345,128 @@ class GovernorTest(unittest.TestCase):
         self.run_for(4, VBLANK)
         self.assertEqual(self.cores.state[402], {6, 7})
         self.assertEqual(self.cores.state[400], EFFICIENT)
+
+
+class Ticker:
+
+    def __init__(self, clock, ticks, stop_at=None, fail_at=None):
+        self.clock, self.ticks, self.stop_at, self.fail_at = clock, ticks, stop_at, fail_at
+        self.closed = 0
+
+    def tick(self):
+        self.ticks.append(self.clock[0])
+        if len(self.ticks) == self.fail_at:
+            raise RuntimeError('broken governor')
+        if len(self.ticks) == self.stop_at:
+            signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+
+    def close(self):
+        self.closed += 1
+
+
+class RunTest(unittest.TestCase):
+
+    def setUp(self):
+        for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            self.addCleanup(signal.signal, sig, signal.getsignal(sig))
+        self.now = [0.0]
+
+    def run_both(self, first, second):
+        def sleep(seconds):
+            self.now[0] += seconds
+        MODULE['run']([(first, 0.5), (second, 2.0)], clock=lambda: self.now[0], sleep=sleep)
+
+    def test_each_governor_keeps_its_own_rate_and_both_are_closed_on_sigterm(self):
+        fast, slow = [], []
+        first = Ticker(self.now, fast, stop_at=10)
+        second = Ticker(self.now, slow)
+        with self.assertRaises(SystemExit) as exit:
+            self.run_both(first, second)
+        self.assertEqual(exit.exception.code, 0)
+        self.assertEqual(fast, [0.5 * i for i in range(10)])
+        self.assertEqual(slow, [0.0, 2.0, 4.0])
+        self.assertEqual((first.closed, second.closed), (1, 1))
+
+    def test_a_failing_governor_is_closed_and_the_other_goes_on(self):
+        fast, slow = [], []
+        first = Ticker(self.now, fast, fail_at=2)
+        second = Ticker(self.now, slow, stop_at=3)
+        with self.assertRaises(SystemExit):
+            self.run_both(first, second)
+        self.assertEqual(len(fast), 2)
+        self.assertEqual(slow, [0.0, 2.0, 4.0])
+        self.assertEqual((first.closed, second.closed), (1, 1))
+
+
+STUB = """
+from pathlib import Path
+POLL = 0.05
+
+
+class Governor:
+    def __init__(self, focus):
+        self.focus = Path(focus)
+
+    def tick(self):
+        self.focus.with_name('ticked').touch()
+
+    def close(self):
+        self.focus.with_name('closed').touch()
+"""
+
+
+@unittest.skipUnless(os.name == 'posix' and Path('/proc/thread-self').exists(), 'requires Linux')
+class CombinedProcessTest(unittest.TestCase):
+
+    def test_the_launcher_governor_runs_inside_and_is_released_on_sigterm(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shutil.copy(BIN / 'droiddeck-pace-cores', root)
+            (root / 'droiddeck-launcher-cores').write_text(STUB)
+            process = subprocess.Popen([sys.executable, str(root / 'droiddeck-pace-cores'), str(root / 'frames'),
+                                        '--with-launcher-cores', str(root / 'focus.json')])
+            self.addCleanup(process.kill)
+            deadline = time.monotonic() + 10
+            while not (root / 'ticked').exists():
+                self.assertIsNone(process.poll())
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.05)
+            process.terminate()
+            self.assertEqual(process.wait(timeout=5), 0)
+            self.assertTrue((root / 'closed').exists())
+
+
+@unittest.skipUnless(os.name == 'posix' and shutil.which('bash'), 'requires bash')
+class SessionStartTest(unittest.TestCase):
+
+    def started(self, **env):
+        session = (BIN / 'droiddeck-session').read_text()
+        first = session.index('_dd_launcher_focus=\n')
+        block = session[first:session.index('if [ "$steam_x64" = 0 ]; then', first)]
+        starter = session.index('start_pace_cores() {\n')
+        block = 'agent_host() { false; }\n' + session[starter:session.index('\n}\n', starter) + 3] + block
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ('droiddeck-pace-cores', 'droiddeck-launcher-cores'):
+                (root / name).write_text(f'#!/bin/sh\n{{ printf {name}; printf " [%s]" "$@"; echo; }} >> "{root}/calls"\n')
+                (root / name).chmod(0o755)
+            base = {'PATH': os.environ['PATH'], 'DD_LAUNCH_DIR': '/launch dir', 'DROIDDECK_HUD_FRAMES': '/hud'}
+            subprocess.run(['bash', '-euc', block.replace('/usr/local/bin', str(root)) + 'wait\n'],
+                           env={**base, **env}, check=True)
+            calls = root / 'calls'
+            return calls.read_text().splitlines() if calls.exists() else []
+
+    def test_both_enabled_share_one_process(self):
+        self.assertEqual(self.started(),
+                         ['droiddeck-pace-cores [/hud] [--with-launcher-cores] [/launch dir/agent/focus.json]'])
+
+    def test_each_can_run_alone_or_not_at_all(self):
+        launcher = ['droiddeck-launcher-cores [/launch dir/agent/focus.json]']
+        self.assertEqual(self.started(DD_PACE_CORES='0'), launcher)
+        self.assertEqual(self.started(DROIDDECK_HUD_FRAMES=''), launcher)
+        self.assertEqual(self.started(DD_LAUNCHER_CORES='0'), ['droiddeck-pace-cores [/hud]'])
+        self.assertEqual(self.started(DD_STEAM_UI='desktop'), ['droiddeck-pace-cores [/hud]'])
+        self.assertEqual(self.started(DD_DESKTOP='1'), [])
 
 
 if __name__ == '__main__':

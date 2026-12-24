@@ -813,6 +813,15 @@
     <string name="drawer_fxaa">FXAA (élsimítás)</string>
     <string name="drawer_toon">Rajzfilmes körvonalak</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">Klasszikus</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">Kézi LCD</string>
+    <string name="drawer_crt_curvature">CRT-görbület</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">Textúraszűrés</string>
     <string name="drawer_texture_hint">DirectX 9–11 játékok, a következő indításuktól.</string>
@@ -1393,6 +1402,20 @@
     <string name="air_trigger_rate_low">Alacsony</string>
     <string name="air_trigger_rate_normal">Normál</string>
     <string name="air_trigger_rate_high">Magas</string>
+    <string name="redmagic_perf_title">Teljesítménymód</string>
+    <string name="redmagic_perf_leave">A RedMagicre bízva</string>
+    <string name="redmagic_perf_default">Alapértelmezett használata (%1$s)</string>
+    <string name="redmagic_perf_hint">A RedMagic teljesítménymódja, amíg egy játék fut. A munkamenet végén visszaáll. A Diablo a RedMagic átfedő felületén marad.</string>
+    <string name="redmagic_perf_unpaired">Ehhez párosított vezeték nélküli hibakeresés szükséges. Addig a mód a RedMagicre marad.</string>
+    <string name="redmagic_perf_needs_pairing">Párosítás szükséges</string>
+    <string name="redmagic_app_reading">A RedMagic módjának beolvasása…</string>
+    <string name="redmagic_app_held">A RedMagicnél: %1$s</string>
+    <string name="redmagic_app_other">A RedMagic saját értéke (%1$s)</string>
+    <string name="redmagic_app_failed">Nem sikerült beolvasni vagy beállítani a RedMagic módját: %1$s</string>
+    <string name="redmagic_live_hint_game">Ehhez a játékhoz mentve, így az indítási beállítása is megváltozik. Azonnal érvénybe lép, a munkamenet végén pedig visszaáll.</string>
+    <string name="redmagic_live_hint_default">Nem fut játék, ezért ez az összes játék alapértelmezését módosítja. Azonnal érvénybe lép.</string>
+    <string name="redmagic_live_diablo">A Diablo be van kapcsolva a DroidDeckhez, ezért a mód a RedMagic átfedő felületén állítható.</string>
+    <string name="redmagic_live_not_listed">A RedMagic nem tart nyilván módot a DroidDeckhez, így nincs mit módosítani.</string>
     <string name="ctrl_dead_zone">Kar holtzónája</string>
     <string name="ctrl_steam_button">Steam gomb</string>
     <string name="ctrl_qam_button">QAM gomb</string>
@@ -2592,6 +2615,8 @@
     <string name="cmgr_nightly_replaced">A letöltés sikertelen: lehet, hogy ezt a nightly buildet egy újabb váltotta. Frissítse a listát, és próbálja újra.</string>
     <string name="cmgr_list_predates_checksums">Ez a csomaglista régebbi, mint az ellenőrzőösszegek – frissítse, és próbálja újra</string>
     <string name="cmgr_checksum_mismatch">Az ellenőrzőösszeg nem egyezik</string>
+    <string name="cmgr_recovery_mismatch">Nem igazolható, hogy ez a letöltés megegyezik a kiválasztott csomaggal. A csere letöltése előtt töröld a játék egyedi beállítását, vagy állítsd vissza az eredeti összetevőt.</string>
+    <string name="cmgr_saved_session">Egy mentett állapot még használhatja ezeket a fájlokat. Tölts be minden mentett állapotot, ments a játékban, és lépj ki a munkamenetből. Utána próbáld újra.</string>
     <string name="sprefs_upscaler_linear">Lineáris</string>
     <string name="sprefs_upscaler_nearest">Legközelebbi</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR (minőség)</string>
@@ -3479,6 +3504,7 @@
     <string name="storage_other_apps">Egyéb Android-alkalmazások</string>
     <string name="storage_safe_now">Most felszabadítható</string>
     <string name="storage_safe_hint">Nem használt futtatókörnyezetek, maradványok, régi naplók</string>
+    <string name="storage_safe_hint_protected">A becslés nem tartalmazza a védett, megmaradt játékprefixeket; a tisztítási párbeszédablak mutatja, mi szabadítható fel bekapcsolt védelem mellett.</string>
     <string name="storage_clean_up">Takarítás…</string>
     <string name="storage_session_running">A takarításhoz vagy törléshez állítsd le a munkamenetet. A méretek láthatók maradnak.</string>
     <string name="storage_default_group">Telepítési hely</string>
@@ -3526,6 +3552,8 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">Takarítás</string>
     <string name="storage_clean_up_lede">Itt semmi sem érinti a telepített játékokat vagy a futó letöltéseket.</string>
+    <string name="storage_keep_game_files">Helyi játékfájlok megtartása</string>
+    <string name="storage_keep_game_files_detail">Kihagyja a megmaradt játékprefixeket és shader-gyorsítótárakat. Kapcsold ki, ha ezeket is bele szeretnéd venni a tisztításba.</string>
     <string name="storage_nothing_to_clean">Most nincs mit takarítani.</string>
     <string name="storage_selected">Kijelölve: %1$s · %2$s → %3$s szabadul fel</string>
     <string name="storage_cleaning">Takarítás…</string>
@@ -4085,8 +4113,6 @@
     <string name="setup_bg_limit">Háttéralkalmazások munkamenet közben</string>
     <string name="setup_bg_limit_hint">Munkamenet közben az Android legfeljebb ennyi alkalmazást tart a gyorsítótárban, a többit bezárja, így azok memóriája a játéké lesz. A munkamenet végén a DroidDeck visszaállítja a korábbi korlátot. A vezeték nélküli hibakeresésnek bekapcsolva kell lennie.</string>
     <string name="setup_bg_limit_4">Legfeljebb 4</string>
-    <string name="setup_bg_limit_1">Legfeljebb 1</string>
-    <string name="setup_bg_limit_0">Nincs</string>
     <string name="setup_adb_pair">Vezeték nélküli hibakeresés</string>
     <string name="setup_adb_pair_hint">Párosítja a DroidDecket az Android vezeték nélküli hibakeresésével a fenti beállításokhoz. A gyermekfolyamat-korlát kikapcsolva marad.</string>
     <string name="setup_adb_pair_button">Párosítás</string>
@@ -4313,6 +4339,7 @@
     <string name="wow_chat_voice">Hangalapú gépelés</string>
     <string name="wow_chat_remember">Választás megjegyzése</string>
     <string name="wow_chat_ask">Kérdezzen minden alkalommal</string>
+    <string name="wow_chat_game">Gépelés a játékban</string>
     <string name="wow_chat_send">Küldés</string>
     <string name="wow_chat_listening">Figyelés…</string>
     <string name="wow_chat_voice_unavailable">A hangalapú gépelés nem érhető el ezen az eszközön.</string>
@@ -5179,6 +5206,9 @@
     <string name="npu_reset_title">Visszaállítja a %1$s felskálázóját?</string>
     <string name="npu_reset_body">A játék felskálázója ki lesz kapcsolva.</string>
     <string name="npu_recheck">NPU újraellenőrzése</string>
+    <string name="library_non_steam_games">Nem Steames játékok</string>
+    <string name="library_non_steam_game">Nem Steames játék</string>
+    <string name="edit_launch_options_shortcut_hint">Ezeket a beállításokat a Steam tárolja a saját parancsikonjaihoz. A Steamben módosíthatod őket.</string>
     <string name="apps_add_to_steam">Hozzáadás a Steamhez</string>
     <string name="apps_remove_from_steam">Eltávolítás a Steamről</string>
     <string name="apps_steam_pairing_required">Párosítsa a Vezeték nélküli hibakeresést a DroidDeck beállításaiban → Teljesítmény → Memória oldalon, majd indítsa újra a Steamet.</string>
@@ -5233,4 +5263,21 @@
         <item quantity="one">Ez a telepítés %d mentett állapotot elvethet. A fejlődés megőrzéséhez szakítsa meg, töltse be az állapotot, és mentse a játékban. A szokásos játékbeli mentések nem érintettek.</item>
         <item quantity="other">Ez a telepítés %d mentett állapotot elvethet. A fejlődés megőrzéséhez szakítsa meg, töltse be az összes állapotot, és mentse a játékban. A szokásos játékbeli mentések nem érintettek.</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">Virtuális kontroller rezgése</string>
+    <string name="ctrl_virtual_haptics_hint">A játék fölötti képernyős vezérlőknél is rezeg, az elrendezésszerkesztőben gombonként megadott erősséggel. A második képernyő vezérlői mindig rezegnek.</string>
+    <string name="ctrl_rumble_left_min">Bal motor minimuma</string>
+    <string name="ctrl_rumble_left_max">Bal motor maximuma</string>
+    <string name="ctrl_rumble_right_min">Jobb motor minimuma</string>
+    <string name="ctrl_rumble_right_max">Jobb motor maximuma</string>
+    <string name="ctrl_rumble_min_hint">Felerősíti a gyenge rezgést, hogy érezhető legyen. Tartomány: %1$d–%2$d.</string>
+    <string name="ctrl_rumble_max_hint">Korlátozza a legerősebb rezgést. A 0 kikapcsolja ezt a motort.</string>
+    <string name="input_haptics_title">Gomb rezgése (alapérték %1$d, %2$d ms)</string>
+    <string name="input_haptics_strength">Rezgés erőssége</string>
+    <string name="input_haptics_strength_hint">A 0 kikapcsolja ennek a gombnak a rezgését</string>
+    <string name="input_haptics_duration">Rezgés időtartama</string>
+    <string name="input_haptics_off">Ki</string>
+    <string name="input_haptics_light">Enyhe</string>
+    <string name="input_haptics_crisp">Éles</string>
+    <string name="input_haptics_heavy">Erős</string>
+    <string name="input_haptics_reset">Alapértelmezett</string>
 </resources>

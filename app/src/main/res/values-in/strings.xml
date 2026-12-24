@@ -811,6 +811,15 @@
     <string name="drawer_fxaa">FXAA (penghalusan tepi)</string>
     <string name="drawer_toon">Garis tepi toon</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">Klasik</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">LCD genggam</string>
+    <string name="drawer_crt_curvature">Kelengkungan CRT</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">Pemfilteran tekstur</string>
     <string name="drawer_texture_hint">Gim DirectX 9–11, mulai dari peluncuran berikutnya.</string>
@@ -1387,6 +1396,20 @@
     <string name="air_trigger_rate_low">Rendah</string>
     <string name="air_trigger_rate_normal">Normal</string>
     <string name="air_trigger_rate_high">Tinggi</string>
+    <string name="redmagic_perf_title">Mode performa</string>
+    <string name="redmagic_perf_leave">Serahkan ke RedMagic</string>
+    <string name="redmagic_perf_default">Gunakan default (%1$s)</string>
+    <string name="redmagic_perf_hint">Mode performa RedMagic selama game berjalan. Dikembalikan saat sesi berakhir. Diablo tetap di overlay RedMagic.</string>
+    <string name="redmagic_perf_unpaired">Memerlukan Debugging nirkabel yang sudah disandingkan. Sampai saat itu, mode diserahkan ke RedMagic.</string>
+    <string name="redmagic_perf_needs_pairing">Perlu disandingkan</string>
+    <string name="redmagic_app_reading">Membaca mode RedMagic…</string>
+    <string name="redmagic_app_held">RedMagic memiliki: %1$s</string>
+    <string name="redmagic_app_other">Nilai milik RedMagic sendiri (%1$s)</string>
+    <string name="redmagic_app_failed">Tidak dapat membaca atau mengatur mode RedMagic: %1$s</string>
+    <string name="redmagic_live_hint_game">Disimpan untuk game ini, sehingga setelan peluncurannya ikut berubah. Berlaku sekarang dan dikembalikan saat sesi berakhir.</string>
+    <string name="redmagic_live_hint_default">Tidak ada game yang berjalan, jadi ini mengubah default untuk semua game. Berlaku sekarang.</string>
+    <string name="redmagic_live_diablo">Diablo aktif untuk DroidDeck, jadi mode diatur di overlay RedMagic.</string>
+    <string name="redmagic_live_not_listed">RedMagic tidak mencantumkan mode untuk DroidDeck, jadi tidak ada yang bisa diubah.</string>
     <string name="ctrl_dead_zone">Zona mati stik</string>
     <string name="ctrl_steam_button">Tombol Steam</string>
     <string name="ctrl_qam_button">Tombol QAM</string>
@@ -2567,6 +2590,8 @@
     <string name="cmgr_nightly_replaced">Unduhan gagal: build nightly ini mungkin sudah diganti dengan yang lebih baru. Segarkan daftar lalu coba lagi.</string>
     <string name="cmgr_list_predates_checksums">Daftar paket ini dibuat sebelum adanya checksum - segarkan dan coba lagi</string>
     <string name="cmgr_checksum_mismatch">Checksum tidak cocok</string>
+    <string name="cmgr_recovery_mismatch">Tidak dapat dipastikan bahwa unduhan ini cocok dengan paket yang dipilih. Hapus penggantian khusus game atau pulihkan komponen asli sebelum mengunduh pengganti.</string>
+    <string name="cmgr_saved_session">Status tersimpan mungkin masih menggunakan file ini. Muat setiap status tersimpan, simpan di dalam game, lalu akhiri sesi. Setelah itu coba lagi.</string>
     <string name="sprefs_upscaler_linear">Linier</string>
     <string name="sprefs_upscaler_nearest">Terdekat</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR (kualitas)</string>
@@ -3450,6 +3475,7 @@
     <string name="storage_other_apps">Aplikasi Android lain</string>
     <string name="storage_safe_now">Bisa dikosongkan sekarang</string>
     <string name="storage_safe_hint">Runtime yang tidak dipakai, sisa, log lama</string>
+    <string name="storage_safe_hint_protected">Perkiraan tidak mencakup prefiks game tersisa yang dilindungi; dialog pembersihan menampilkan ruang yang dapat dibebaskan saat perlindungan aktif.</string>
     <string name="storage_clean_up">Membersihkan…</string>
     <string name="storage_session_running">Hentikan sesi untuk membersihkan atau menghapus apa pun. Ukuran tetap terlihat.</string>
     <string name="storage_default_group">Lokasi instalasi</string>
@@ -3497,6 +3523,8 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">Bersihkan</string>
     <string name="storage_clean_up_lede">Tidak ada di sini yang menyentuh gim terpasang atau unduhan yang berjalan.</string>
+    <string name="storage_keep_game_files">Simpan file game lokal</string>
+    <string name="storage_keep_game_files_detail">Melewati prefiks game tersisa dan cache shader. Nonaktifkan untuk menyertakannya dalam pembersihan.</string>
     <string name="storage_nothing_to_clean">Tidak ada yang perlu dibersihkan sekarang.</string>
     <string name="storage_selected">Dipilih: %1$s · %2$s → %3$s akan kosong</string>
     <string name="storage_cleaning">Membersihkan…</string>
@@ -4058,8 +4086,6 @@
     <string name="setup_bg_limit">Aplikasi latar belakang selama sesi</string>
     <string name="setup_bg_limit_hint">Selama sesi berjalan, Android menyimpan paling banyak sejumlah ini aplikasi di cache dan menutup sisanya agar gim mendapat memorinya. DroidDeck mengembalikan batas seperti semula saat sesi berakhir. Debugging nirkabel harus aktif.</string>
     <string name="setup_bg_limit_4">Paling banyak 4</string>
-    <string name="setup_bg_limit_1">Paling banyak 1</string>
-    <string name="setup_bg_limit_0">Tidak ada</string>
     <string name="setup_adb_pair">Debugging nirkabel</string>
     <string name="setup_adb_pair_hint">Menyandingkan DroidDeck dengan Debugging nirkabel Android untuk opsi di atas. Batas proses turunan tetap nonaktif.</string>
     <string name="setup_adb_pair_button">Pasangkan</string>
@@ -4283,6 +4309,7 @@
     <string name="wow_chat_voice">Ketik dengan suara</string>
     <string name="wow_chat_remember">Ingat pilihan ini</string>
     <string name="wow_chat_ask">Tanya setiap kali</string>
+    <string name="wow_chat_game">Ketik di dalam gim</string>
     <string name="wow_chat_send">Kirim</string>
     <string name="wow_chat_listening">Mendengarkan…</string>
     <string name="wow_chat_voice_unavailable">Ketik dengan suara tidak tersedia di perangkat ini.</string>
@@ -5149,6 +5176,9 @@
     <string name="npu_reset_title">Atur ulang penskala %1$s?</string>
     <string name="npu_reset_body">Penskala untuk gim ini akan dinonaktifkan.</string>
     <string name="npu_recheck">Periksa NPU lagi</string>
+    <string name="library_non_steam_games">Game non-Steam</string>
+    <string name="library_non_steam_game">Game non-Steam</string>
+    <string name="edit_launch_options_shortcut_hint">Steam menyimpan opsi ini untuk pintasannya sendiri. Ubah di Steam.</string>
     <string name="apps_add_to_steam">Tambahkan ke Steam</string>
     <string name="apps_remove_from_steam">Hapus dari Steam</string>
     <string name="apps_steam_pairing_required">Pasangkan Debugging nirkabel di Setelan DroidDeck → Performa → Memori, lalu restart Steam.</string>
@@ -5203,4 +5233,21 @@
         <item quantity="one">Instalasi ini dapat membuang %d status tersimpan. Untuk mempertahankan progres, batalkan, muat status, lalu simpan di dalam game. Simpanan dalam game biasa tidak terpengaruh.</item>
         <item quantity="other">Instalasi ini dapat membuang %d status tersimpan. Untuk mempertahankan progres, batalkan, muat setiap status, lalu simpan di dalam game. Simpanan dalam game biasa tidak terpengaruh.</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">Getaran pengontrol virtual</string>
+    <string name="ctrl_virtual_haptics_hint">Getarkan juga untuk kontrol layar di atas gim, dengan kekuatan tiap tombol dari editor tata letak. Kontrol di layar kedua selalu bergetar.</string>
+    <string name="ctrl_rumble_left_min">Minimum motor kiri</string>
+    <string name="ctrl_rumble_left_max">Maksimum motor kiri</string>
+    <string name="ctrl_rumble_right_min">Minimum motor kanan</string>
+    <string name="ctrl_rumble_right_max">Maksimum motor kanan</string>
+    <string name="ctrl_rumble_min_hint">Menaikkan getaran lemah agar terasa. Rentang %1$d sampai %2$d.</string>
+    <string name="ctrl_rumble_max_hint">Membatasi getaran terkuat. 0 mematikan motor ini.</string>
+    <string name="input_haptics_title">Getaran tombol (bawaan %1$d, %2$d md)</string>
+    <string name="input_haptics_strength">Kekuatan getaran</string>
+    <string name="input_haptics_strength_hint">0 mematikan getaran untuk tombol ini</string>
+    <string name="input_haptics_duration">Durasi getaran</string>
+    <string name="input_haptics_off">Mati</string>
+    <string name="input_haptics_light">Ringan</string>
+    <string name="input_haptics_crisp">Tajam</string>
+    <string name="input_haptics_heavy">Kuat</string>
+    <string name="input_haptics_reset">Bawaan</string>
 </resources>

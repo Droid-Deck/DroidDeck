@@ -811,6 +811,15 @@
     <string name="drawer_fxaa">FXAA (pelicinan tepi)</string>
     <string name="drawer_toon">Garis luar kartun</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">Klasik</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">LCD pegang tangan</string>
+    <string name="drawer_crt_curvature">Kelengkungan CRT</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">Penapisan tekstur</string>
     <string name="drawer_texture_hint">Permainan DirectX 9–11, bermula daripada pelancaran seterusnya.</string>
@@ -1386,6 +1395,20 @@
     <string name="air_trigger_rate_low">Rendah</string>
     <string name="air_trigger_rate_normal">Biasa</string>
     <string name="air_trigger_rate_high">Tinggi</string>
+    <string name="redmagic_perf_title">Mod prestasi</string>
+    <string name="redmagic_perf_leave">Serahkan kepada RedMagic</string>
+    <string name="redmagic_perf_default">Guna lalai (%1$s)</string>
+    <string name="redmagic_perf_hint">Mod prestasi RedMagic semasa permainan berjalan. Dikembalikan apabila sesi tamat. Diablo kekal dalam tindanan RedMagic.</string>
+    <string name="redmagic_perf_unpaired">Memerlukan Debugging Wayarles digandingkan. Sehingga itu, mod diserahkan kepada RedMagic.</string>
+    <string name="redmagic_perf_needs_pairing">Perlu digandingkan</string>
+    <string name="redmagic_app_reading">Membaca mod RedMagic…</string>
+    <string name="redmagic_app_held">RedMagic mempunyai: %1$s</string>
+    <string name="redmagic_app_other">Nilai RedMagic sendiri (%1$s)</string>
+    <string name="redmagic_app_failed">Tidak dapat membaca atau menetapkan mod RedMagic: %1$s</string>
+    <string name="redmagic_live_hint_game">Disimpan untuk permainan ini, jadi tetapan pelancarannya turut berubah. Digunakan sekarang dan dikembalikan apabila sesi tamat.</string>
+    <string name="redmagic_live_hint_default">Tiada permainan sedang berjalan, jadi ini mengubah lalai untuk semua permainan. Digunakan sekarang.</string>
+    <string name="redmagic_live_diablo">Diablo dihidupkan untuk DroidDeck, jadi mod ditetapkan dalam tindanan RedMagic.</string>
+    <string name="redmagic_live_not_listed">RedMagic tidak menyenaraikan mod untuk DroidDeck, jadi tiada apa-apa untuk diubah.</string>
     <string name="ctrl_dead_zone">Zon mati kayu bedik</string>
     <string name="ctrl_steam_button">Butang Steam</string>
     <string name="ctrl_qam_button">Butang QAM</string>
@@ -2566,6 +2589,8 @@
     <string name="cmgr_nightly_replaced">Muat turun gagal: binaan nightly ini mungkin telah diganti dengan yang lebih baharu. Segarkan semula senarai dan cuba lagi.</string>
     <string name="cmgr_list_predates_checksums">Senarai pakej ini mendahului checksum - segarkan dan cuba lagi</string>
     <string name="cmgr_checksum_mismatch">Checksum tidak sepadan</string>
+    <string name="cmgr_recovery_mismatch">Tidak dapat disahkan bahawa muat turun ini sepadan dengan pakej yang dipilih. Kosongkan tetapan khusus permainan atau pulihkan komponen asal sebelum memuat turun pengganti.</string>
+    <string name="cmgr_saved_session">Keadaan disimpan mungkin masih menggunakan fail ini. Muatkan setiap keadaan disimpan, simpan dalam permainan dan tamatkan sesi. Kemudian cuba lagi.</string>
     <string name="sprefs_upscaler_linear">Linear</string>
     <string name="sprefs_upscaler_nearest">Terdekat</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR (kualiti)</string>
@@ -3449,6 +3474,7 @@
     <string name="storage_other_apps">Aplikasi Android lain</string>
     <string name="storage_safe_now">Boleh dikosongkan sekarang</string>
     <string name="storage_safe_hint">Runtime tidak digunakan, sisa, log lama</string>
+    <string name="storage_safe_hint_protected">Anggaran tidak termasuk awalan permainan tertinggal yang dilindungi; dialog pembersihan menunjukkan ruang yang boleh dibebaskan apabila perlindungan dihidupkan.</string>
     <string name="storage_clean_up">Membersihkan…</string>
     <string name="storage_session_running">Hentikan sesi untuk membersihkan atau memadam apa-apa. Saiz kekal kelihatan.</string>
     <string name="storage_default_group">Lokasi pemasangan</string>
@@ -3496,6 +3522,8 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">Bersihkan</string>
     <string name="storage_clean_up_lede">Tiada apa di sini yang menyentuh permainan yang dipasang atau muat turun yang sedang berjalan.</string>
+    <string name="storage_keep_game_files">Kekalkan fail permainan setempat</string>
+    <string name="storage_keep_game_files_detail">Langkau awalan permainan tertinggal dan cache shader. Matikan untuk memasukkannya dalam pembersihan.</string>
     <string name="storage_nothing_to_clean">Tiada apa untuk dibersihkan sekarang.</string>
     <string name="storage_selected">Dipilih: %1$s · %2$s → %3$s akan kosong</string>
     <string name="storage_cleaning">Membersihkan…</string>
@@ -4055,8 +4083,6 @@
     <string name="setup_bg_limit">Apl latar belakang semasa sesi</string>
     <string name="setup_bg_limit_hint">Semasa sesi berjalan, Android menyimpan paling banyak bilangan apl ini dalam cache dan menutup selebihnya, supaya permainan mendapat memori apl tersebut. DroidDeck memulihkan had seperti asal apabila sesi tamat. Debugging Wayarles mesti dihidupkan.</string>
     <string name="setup_bg_limit_4">Paling banyak 4</string>
-    <string name="setup_bg_limit_1">Paling banyak 1</string>
-    <string name="setup_bg_limit_0">Tiada</string>
     <string name="setup_adb_pair">Debugging Wayarles</string>
     <string name="setup_adb_pair_hint">Menggandingkan DroidDeck dengan Debugging Wayarles Android untuk pilihan di atas. Had proses anak kekal dimatikan.</string>
     <string name="setup_adb_pair_button">Gandingkan</string>
@@ -4282,6 +4308,7 @@
     <string name="wow_chat_voice">Taip dengan suara</string>
     <string name="wow_chat_remember">Ingat pilihan ini</string>
     <string name="wow_chat_ask">Tanya setiap kali</string>
+    <string name="wow_chat_game">Taip dalam permainan</string>
     <string name="wow_chat_send">Hantar</string>
     <string name="wow_chat_listening">Mendengar…</string>
     <string name="wow_chat_voice_unavailable">Taip dengan suara tidak tersedia pada peranti ini.</string>
@@ -5148,6 +5175,9 @@
     <string name="npu_reset_title">Tetapkan semula peningkatan skala %1$s?</string>
     <string name="npu_reset_body">Peningkatan skala untuk permainan ini akan dimatikan.</string>
     <string name="npu_recheck">Semak NPU sekali lagi</string>
+    <string name="library_non_steam_games">Permainan bukan Steam</string>
+    <string name="library_non_steam_game">Permainan bukan Steam</string>
+    <string name="edit_launch_options_shortcut_hint">Steam menyimpan pilihan ini untuk pintasannya sendiri. Ubahnya dalam Steam.</string>
     <string name="apps_add_to_steam">Tambah ke Steam</string>
     <string name="apps_remove_from_steam">Buang daripada Steam</string>
     <string name="apps_steam_pairing_required">Pasangkan Debugging Wayarles dalam Tetapan DroidDeck → Prestasi → Memori, kemudian mulakan semula Steam.</string>
@@ -5202,4 +5232,21 @@
         <item quantity="one">Pemasangan ini boleh membuang %d keadaan disimpan. Untuk mengekalkan kemajuan anda, batal, muat keadaan tersebut dan simpan dalam permainan. Simpanan dalam permainan biasa tidak terjejas.</item>
         <item quantity="other">Pemasangan ini boleh membuang %d keadaan disimpan. Untuk mengekalkan kemajuan anda, batal, muat setiap keadaan dan simpan dalam permainan. Simpanan dalam permainan biasa tidak terjejas.</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">Getaran pengawal maya</string>
+    <string name="ctrl_virtual_haptics_hint">Turut bergetar untuk kawalan pada skrin di atas permainan, dengan kekuatan setiap butang daripada editor susun atur. Kawalan skrin kedua sentiasa bergetar.</string>
+    <string name="ctrl_rumble_left_min">Minimum motor kiri</string>
+    <string name="ctrl_rumble_left_max">Maksimum motor kiri</string>
+    <string name="ctrl_rumble_right_min">Minimum motor kanan</string>
+    <string name="ctrl_rumble_right_max">Maksimum motor kanan</string>
+    <string name="ctrl_rumble_min_hint">Menaikkan getaran lemah supaya dapat dirasai. Julat %1$d hingga %2$d.</string>
+    <string name="ctrl_rumble_max_hint">Mengehadkan getaran paling kuat. 0 mematikan motor ini.</string>
+    <string name="input_haptics_title">Getaran butang (lalai %1$d, %2$d ms)</string>
+    <string name="input_haptics_strength">Kekuatan getaran</string>
+    <string name="input_haptics_strength_hint">0 mematikan getaran untuk butang ini</string>
+    <string name="input_haptics_duration">Tempoh getaran</string>
+    <string name="input_haptics_off">Mati</string>
+    <string name="input_haptics_light">Ringan</string>
+    <string name="input_haptics_crisp">Tajam</string>
+    <string name="input_haptics_heavy">Kuat</string>
+    <string name="input_haptics_reset">Lalai</string>
 </resources>

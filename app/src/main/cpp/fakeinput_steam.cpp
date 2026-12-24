@@ -100,10 +100,11 @@ enum class Next : size_t {
   opendir,
   scandir,
   inotify_add_watch,
+  fork,
   count
 };
 
-static const char *const next_names[] = {"open", "openat", "close", "write", "ioctl", "poll", "ppoll", "usleep", "nanosleep", "select", "stat", "stat64", "fstat", "fstat64", "__xstat", "__xstat64", "__fxstat", "__fxstat64", "statx", "statfs", "fstatfs", "access", "faccessat", "opendir", "scandir", "inotify_add_watch"};
+static const char *const next_names[] = {"open", "openat", "close", "write", "ioctl", "poll", "ppoll", "usleep", "nanosleep", "select", "stat", "stat64", "fstat", "fstat64", "__xstat", "__xstat64", "__fxstat", "__fxstat64", "statx", "statfs", "fstatfs", "access", "faccessat", "opendir", "scandir", "inotify_add_watch", "fork"};
 static_assert(sizeof(next_names) / sizeof(next_names[0]) == static_cast<size_t>(Next::count), "next_names");
 static SymbolSlot next_slots[static_cast<size_t>(Next::count)];
 
@@ -223,8 +224,16 @@ struct FakeController {
   bool mouse = false;
   int playing_ff = -1;
   pid_t owner = getpid();
+  int wake_read = -1, wake_write = -1;
+  ino_t wake_read_inode = 0, wake_write_inode = 0;
+  pid_t wake_owner = 0;
+  pid_t wake_claimed_by = 0;
+  std::atomic<bool> wake_sent{false};
+  std::shared_ptr<FakeController> *wake_worker = nullptr;
 
+  void close_wake();
   ~FakeController() {
+    close_wake();
     if (ring) munmap(ring, mapping_size);
     free(event);
   }
@@ -442,6 +451,8 @@ static int next_ff_id = 0;
 static void controller_fork_prepare() { controller_mutex().lock(); }
 static void controller_fork_parent() { controller_mutex().unlock(); }
 
+static void drop_parent_wake_workers();
+
 static void controller_fork_child() {
   pthread_mutexattr_t attr;
 
@@ -449,6 +460,17 @@ static void controller_fork_child() {
   pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
   pthread_mutex_init(controller_mutex().native_handle(), &attr);
   pthread_mutexattr_destroy(&attr);
+  drop_parent_wake_workers();
+}
+
+// Hooks here call into other preloads (libddsession) with controller_mutex held. Their fork handlers
+// can run before ours and take their own locks, so fork takes the mutex before any handler runs.
+EXPORT pid_t fork(void) {
+  const auto my_fork = next_symbol<decltype(&::fork)>(Next::fork);
+  std::unique_lock<std::recursive_mutex> guard(controller_mutex());
+  pid_t pid = my_fork();
+  if (pid == 0) guard.release();
+  return pid;
 }
 
 namespace Logger {
@@ -1033,6 +1055,159 @@ static short fake_poll_revents(const std::shared_ptr<FakeController> &fake, shor
     ready |= events & (POLLIN | POLLRDNORM);
   return ready;
 }
+
+static int real_fstat(int fd, struct stat *buf);
+
+// Programs close and reuse descriptors they did not open, so a wake descriptor is only used while it is still ours.
+static bool is_wake_fd(int fd, ino_t inode) {
+  struct stat st;
+  return fd >= 0 && real_fstat(fd, &st) == 0 && S_ISSOCK(st.st_mode) && st.st_ino == inode;
+}
+
+void FakeController::close_wake() {
+  if (is_wake_fd(wake_read, wake_read_inode)) syscall(SYS_close, wake_read);
+  if (is_wake_fd(wake_write, wake_write_inode)) syscall(SYS_close, wake_write);
+  wake_read = wake_write = -1;
+}
+
+static void signal_pad_wake(FakeController &fake) {
+  if (fake.wake_sent.exchange(true)) return;
+  std::lock_guard<std::recursive_mutex> guard(controller_mutex());
+  if (is_wake_fd(fake.wake_write, fake.wake_write_inode))
+    syscall(SYS_sendto, fake.wake_write, "", 1, MSG_NOSIGNAL | MSG_DONTWAIT, nullptr, 0);
+}
+
+static bool drain_pad_wake(FakeController &fake) {
+  char bytes[64];
+  const bool heard = is_wake_fd(fake.wake_read, fake.wake_read_inode) &&
+                     syscall(SYS_recvfrom, fake.wake_read, bytes, sizeof(bytes), MSG_DONTWAIT, nullptr, nullptr) > 0;
+  // Cleared last: a signal left out until here is for news the caller looks for next.
+  fake.wake_sent.store(false);
+  return heard;
+}
+
+static constexpr long PAD_WAKE_CHECK_NS = 50 * 1000 * 1000;
+
+// Passes the ring's futex wake on to a descriptor the kernel can poll. Writers only wake readers for events, so a
+// pad that went away or came back is noticed at the next check.
+static void *pad_wake_thread(void *arg) {
+  auto *held = static_cast<std::shared_ptr<FakeController> *>(arg);
+  FakeController &fake = **held;
+  uint64_t told_seq = 0, told_generation = 0;
+  uint32_t told_resync = 0;
+  bool told = false, told_gone = false;
+  for (;;) {
+    const uint64_t seq = ring_write_seq(fake.ring), generation = ring_generation(fake.ring);
+    const uint32_t resync = ring_resync_seq(fake.ring);
+    bool gone;
+    {
+      std::lock_guard<std::recursive_mutex> guard(controller_mutex());
+      if (fake.closed) {
+        fake.wake_worker = nullptr;
+        delete held;
+        return nullptr;
+      }
+      gone = controller_gone(fake);
+    }
+    if (!told || gone != told_gone || seq != told_seq || generation != told_generation || resync != told_resync)
+      signal_pad_wake(fake);
+    told = true;
+    told_gone = gone;
+    told_seq = seq;
+    told_generation = generation;
+    told_resync = resync;
+    ring_wait(fake.ring, seq, PAD_WAKE_CHECK_NS);
+  }
+}
+
+// The worker threads stayed in the parent, along with the references they hold.
+static void drop_parent_wake_workers() {
+  for (auto &[fd, fake] : controller_map()) {
+    if (!fake || !fake->wake_owner) continue;
+    fake->close_wake();
+    fake->wake_owner = fake->wake_claimed_by = 0;
+    delete fake->wake_worker;
+    fake->wake_worker = nullptr;
+  }
+}
+
+// The pads one poll call waits on through their wake descriptors. A signal reaches one reader, so a pad another
+// thread already waits on is not taken twice.
+struct PadWakes {
+  std::vector<std::shared_ptr<FakeController>> held;
+
+  bool claim(const std::shared_ptr<FakeController> &fake) {
+    std::lock_guard<std::recursive_mutex> guard(controller_mutex());
+    if (fake->closed || !(fake->wake_owner ? fake->wake_owner == getpid() : start(fake))) return false;
+    if (!fake->wake_worker) return false;
+    const pid_t self = syscall(SYS_gettid), other = fake->wake_claimed_by;
+    // A thread that ends inside poll runs no destructor, so its claim ends with it.
+    if (other && other != self && (syscall(SYS_tgkill, getpid(), other, 0) == 0 || errno != ESRCH)) return false;
+    // A session loaded from a save has new sockets behind the old numbers.
+    if (!(is_wake_fd(fake->wake_read, fake->wake_read_inode) && is_wake_fd(fake->wake_write, fake->wake_write_inode))) {
+      fake->close_wake();
+      if (!open_wake(*fake)) return false;
+    }
+    fake->wake_claimed_by = self;
+    // A thread that ended in the middle of its drain, or the parent before a fork, may have left it set.
+    fake->wake_sent.store(false);
+    held.push_back(fake);
+    return true;
+  }
+
+  void release() {
+    if (held.empty()) return;
+    std::lock_guard<std::recursive_mutex> guard(controller_mutex());
+    for (auto &fake : held) fake->wake_claimed_by = 0;
+    held.clear();
+  }
+
+  ~PadWakes() {
+    const int saved_errno = errno;
+    release();
+    errno = saved_errno;
+  }
+
+private:
+  static bool open_wake(FakeController &fake) {
+    int pair[2];
+    struct stat ends[2];
+    if (syscall(SYS_socketpair, AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0, pair) != 0) return false;
+    if (real_fstat(pair[0], &ends[0]) != 0 || real_fstat(pair[1], &ends[1]) != 0) {
+      syscall(SYS_close, pair[0]);
+      syscall(SYS_close, pair[1]);
+      return false;
+    }
+    fake.wake_read = pair[0];
+    fake.wake_read_inode = ends[0].st_ino;
+    fake.wake_write = pair[1];
+    fake.wake_write_inode = ends[1].st_ino;
+    return true;
+  }
+
+  static bool start(const std::shared_ptr<FakeController> &fake) {
+    fake->wake_owner = getpid();
+    if (!open_wake(*fake)) return false;
+    fake->wake_worker = new std::shared_ptr<FakeController>(fake);
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    pthread_attr_setstacksize(&attr, 128 * 1024);
+    // The program's own signals must not run its handlers on this thread.
+    sigset_t all, before;
+    sigfillset(&all);
+    pthread_sigmask(SIG_SETMASK, &all, &before);
+    pthread_t thread;
+    const bool started = pthread_create(&thread, &attr, pad_wake_thread, fake->wake_worker) == 0;
+    pthread_sigmask(SIG_SETMASK, &before, nullptr);
+    pthread_attr_destroy(&attr);
+    if (started) return true;
+    delete fake->wake_worker;
+    fake->wake_worker = nullptr;
+    fake->close_wake();
+    return false;
+  }
+};
 
 __attribute__((visibility("hidden"))) static long long
 timespec_to_ms(const struct timespec *timeout) {
@@ -4329,6 +4504,7 @@ EXPORT int close(int fd) {
                 controller->second->event ? controller->second->event : "(unknown)");
     stop_ff(*controller->second);
     controller->second->closed = true;
+    signal_pad_wake(*controller->second);
     controller_map().erase(fd);
   }
   unwatch_fd(fd);
@@ -4648,12 +4824,24 @@ static int poll_fake(struct pollfd *fds, nfds_t nfds, int timeout,
 
   const long long deadline_ms = timeout < 0 ? -1 : monotonic_ms() + timeout;
   int backoff_ms = 1;
+  PadWakes wakes;
+  bool waited = false, tried_wakes = false, woken = false;
 
   while (true) {
     int ready = 0;
 
     for (nfds_t i = 0; i < nfds; i++)
       fds[i].revents = 0;
+
+    // Most polls find something or do not wait, so the first wait is a plain one.
+    if (waited && !tried_wakes) {
+      tried_wakes = woken = true;
+      for (nfds_t i = 0; i < nfds && woken; i++)
+        if (fake_fds[i]) woken = wakes.claim(fake_fds[i]);
+      if (!woken) wakes.release();
+      for (nfds_t i = 0; i < nfds && woken; i++)
+        if (fake_fds[i]) real_fds[i] = {fake_fds[i]->wake_read, POLLIN, 0};
+    }
 
     for (nfds_t i = 0; i < nfds; i++) {
       if (!fake_fds[i]) continue;
@@ -4665,9 +4853,10 @@ static int poll_fake(struct pollfd *fds, nfds_t nfds, int timeout,
 
     int real_timeout = ready > 0 ? 0 : [&] {
       if (timeout == 0) return 0;
+      const int longest = woken ? 1000 : backoff_ms;
       int remaining = deadline_ms < 0
-                          ? backoff_ms
-                          : std::min(backoff_ms, (int)(deadline_ms - monotonic_ms()));
+                          ? longest
+                          : (int)std::min<long long>(longest, deadline_ms - monotonic_ms());
       return std::max(remaining, 0);
     }();
 
@@ -4685,7 +4874,15 @@ static int poll_fake(struct pollfd *fds, nfds_t nfds, int timeout,
           fds[i].revents = real_fds[i].revents;
           if (fds[i].revents)
             ready++;
+        } else if (real_fds[i].revents) {
+          // A program that closes descriptors it does not know leaves the rest of this wait to timed checks.
+          if (!drain_pad_wake(*fake_fds[i])) woken = false;
         }
+      }
+      if (!woken && !wakes.held.empty()) {
+        wakes.release();
+        for (nfds_t i = 0; i < nfds; i++)
+          if (fake_fds[i]) real_fds[i] = {-1, 0, 0};
       }
     }
 
@@ -4708,6 +4905,7 @@ static int poll_fake(struct pollfd *fds, nfds_t nfds, int timeout,
     if (deadline_ms >= 0 && monotonic_ms() >= deadline_ms)
       return 0;
 
+    waited = true;
     if (backoff_ms < kMaxRingWaitMs && !low_latency(LATENCY_CONTROLLER))
       backoff_ms *= 2;
   }

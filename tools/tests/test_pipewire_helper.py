@@ -281,7 +281,7 @@ class PipeWireHelperTest(unittest.TestCase):
             try:
                 if stat.read_text().rsplit(')', 1)[1].split()[0] in 'ZX':
                     return
-            except FileNotFoundError:
+            except (FileNotFoundError, ProcessLookupError):
                 return
             time.sleep(0.05)
         self.fail('the default sink follower never finished')

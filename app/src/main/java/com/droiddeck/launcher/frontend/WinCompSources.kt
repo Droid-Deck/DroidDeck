@@ -133,6 +133,7 @@ object WinCompSources {
         val store = Store.byId(game.source)
         val sidecar = folder?.let { StoreGameSidecar.read(it) }
         when {
+            game.library == Library.STEAM_SHORTCUT -> {}
             game.library != Library.ADDED -> if (game.appId > 0) out += steamList(context, folder, game.appId, game.name, auto = true)
             store == Store.GOG -> sidecar?.extra?.get(GOG_DEPENDENCIES)?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }?.forEach { id ->
                 val parts = gog(id)

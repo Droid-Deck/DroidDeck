@@ -821,6 +821,15 @@
     <string name="drawer_fxaa">FXAA (تنعيم الحواف)</string>
     <string name="drawer_toon">الحدود الكرتونية</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">كلاسيكي</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">شاشة LCD محمولة</string>
+    <string name="drawer_crt_curvature">انحناء CRT</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">تصفية الملمس</string>
     <string name="drawer_texture_hint">ألعاب DirectX 9–11، من تشغيلها التالي.</string>
@@ -1425,6 +1434,20 @@
     <string name="air_trigger_rate_low">منخفض</string>
     <string name="air_trigger_rate_normal">عادي</string>
     <string name="air_trigger_rate_high">مرتفع</string>
+    <string name="redmagic_perf_title">وضع الأداء</string>
+    <string name="redmagic_perf_leave">ترك الأمر لـ RedMagic</string>
+    <string name="redmagic_perf_default">استخدام الافتراضي (%1$s)</string>
+    <string name="redmagic_perf_hint">وضع الأداء من RedMagic أثناء تشغيل اللعبة. يُعاد عند انتهاء الجلسة. يبقى Diablo في واجهة RedMagic العائمة.</string>
+    <string name="redmagic_perf_unpaired">يتطلب إقران تصحيح الأخطاء اللاسلكي. حتى ذلك الحين يُترك الوضع لـ RedMagic.</string>
+    <string name="redmagic_perf_needs_pairing">يتطلب الإقران</string>
+    <string name="redmagic_app_reading">جارٍ قراءة وضع RedMagic…</string>
+    <string name="redmagic_app_held">لدى RedMagic: %1$s</string>
+    <string name="redmagic_app_other">قيمة RedMagic الخاصة (%1$s)</string>
+    <string name="redmagic_app_failed">تعذّرت قراءة وضع RedMagic أو ضبطه: %1$s</string>
+    <string name="redmagic_live_hint_game">محفوظ لهذه اللعبة، لذا يتغير إعداد تشغيلها أيضًا. يُطبَّق الآن ويُعاد عند انتهاء الجلسة.</string>
+    <string name="redmagic_live_hint_default">لا توجد لعبة قيد التشغيل، لذا يغيّر هذا الإعداد الافتراضي لكل الألعاب. يُطبَّق الآن.</string>
+    <string name="redmagic_live_diablo">Diablo مفعّل لـ DroidDeck، لذا يُضبط الوضع من واجهة RedMagic العائمة.</string>
+    <string name="redmagic_live_not_listed">لا يوجد وضع مُدرج لـ DroidDeck لدى RedMagic، لذا لا يوجد ما يمكن تغييره.</string>
     <string name="ctrl_dead_zone">المنطقة الميتة لعصا التحكم</string>
     <string name="ctrl_steam_button">زر Steam</string>
     <string name="ctrl_qam_button">زر QAM</string>
@@ -2700,6 +2723,8 @@
     <string name="cmgr_nightly_replaced">فشل التنزيل: ربما استُبدل هذا الإصدار الليلي بإصدار أحدث. حدّث القائمة وحاول مرة أخرى.</string>
     <string name="cmgr_list_predates_checksums">قائمة الحزم هذه أقدم من إضافة المجاميع الاختبارية - حدِّثها وحاوِل مرة أخرى</string>
     <string name="cmgr_checksum_mismatch">عدم تطابق المجموع الاختباري</string>
+    <string name="cmgr_recovery_mismatch">يتعذّر التأكد من أن هذا التنزيل يطابق الحزمة المحددة. امسح التجاوز الخاص باللعبة أو استعد المكوّن الأصلي قبل تنزيل بديل.</string>
+    <string name="cmgr_saved_session">لا تزال هناك حالة محفوظة قد تستخدم هذه الملفات. حمّل كل حالة محفوظة، واحفظ داخل اللعبة ثم أنهِ الجلسة. بعد ذلك أعد المحاولة.</string>
     <string name="sprefs_upscaler_linear">خطي</string>
     <string name="sprefs_upscaler_nearest">الأقرب</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR (جودة)</string>
@@ -3603,6 +3628,7 @@
     <string name="storage_other_apps">تطبيقات Android الأخرى</string>
     <string name="storage_safe_now">يمكن تحريره الآن</string>
     <string name="storage_safe_hint">بيئات تشغيل غير مستخدمة وبقايا وسجلات قديمة</string>
+    <string name="storage_safe_hint_protected">تستثني التقديرات بادئات الألعاب المتبقية المحمية؛ يعرض مربع التنظيف ما يمكن تحريره مع تفعيل الحماية.</string>
     <string name="storage_clean_up">جارٍ التنظيف…</string>
     <string name="storage_session_running">أوقف الجلسة لتنظيف التخزين أو حذف شيء. تبقى الأحجام ظاهرة.</string>
     <string name="storage_default_group">موقع التثبيت</string>
@@ -3650,6 +3676,8 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">التنظيف</string>
     <string name="storage_clean_up_lede">لا يمس أي شيء هنا الألعاب المثبَّتة ولا التنزيلات الجارية.</string>
+    <string name="storage_keep_game_files">الاحتفاظ بملفات الألعاب المحلية</string>
+    <string name="storage_keep_game_files_detail">يتخطى بادئات الألعاب المتبقية وذاكرة تظليل الشيدر. أوقفه لتضمينها في التنظيف.</string>
     <string name="storage_nothing_to_clean">لا يوجد ما يُنظَّف الآن.</string>
     <string name="storage_selected">المحدد: %1$s · %2$s ← %3$s ستُحرَّر</string>
     <string name="storage_cleaning">جارٍ التنظيف…</string>
@@ -4247,8 +4275,6 @@
     <string name="setup_bg_limit">التطبيقات في الخلفية أثناء الجلسة</string>
     <string name="setup_bg_limit_hint">أثناء تشغيل الجلسة، يُبقي Android هذا العدد من التطبيقات كحد أقصى في الذاكرة المؤقتة ويُغلق الباقي، لتحصل اللعبة على ذاكرتها. يُعيد DroidDeck الحد إلى ما كان عليه عند انتهاء الجلسة. يجب تفعيل تصحيح الأخطاء اللاسلكي.</string>
     <string name="setup_bg_limit_4">4 كحد أقصى</string>
-    <string name="setup_bg_limit_1">1 كحد أقصى</string>
-    <string name="setup_bg_limit_0">لا شيء</string>
     <string name="setup_adb_pair">تصحيح الأخطاء اللاسلكي</string>
     <string name="setup_adb_pair_hint">يُقرن DroidDeck بتصحيح الأخطاء اللاسلكي في Android للخيارات أعلاه. يبقى حد العمليات الفرعية متوقفًا.</string>
     <string name="setup_adb_pair_button">إقران</string>
@@ -4477,6 +4503,7 @@
     <string name="wow_chat_voice">الكتابة بالصوت</string>
     <string name="wow_chat_remember">تذكّر هذا الاختيار</string>
     <string name="wow_chat_ask">السؤال في كل مرة</string>
+    <string name="wow_chat_game">الكتابة داخل اللعبة</string>
     <string name="wow_chat_send">إرسال</string>
     <string name="wow_chat_listening">جارٍ الاستماع…</string>
     <string name="wow_chat_voice_unavailable">الكتابة بالصوت غير متاحة على هذا الجهاز.</string>
@@ -5343,6 +5370,9 @@
     <string name="npu_reset_title">هل تريد إعادة تعيين تكبير %1$s؟</string>
     <string name="npu_reset_body">سيتم إيقاف التكبير لهذه اللعبة.</string>
     <string name="npu_recheck">فحص NPU مرة أخرى</string>
+    <string name="library_non_steam_games">ألعاب من خارج Steam</string>
+    <string name="library_non_steam_game">لعبة من خارج Steam</string>
+    <string name="edit_launch_options_shortcut_hint">يحتفظ Steam بهذه الخيارات لاختصاراته الخاصة. غيّرها من Steam.</string>
     <string name="apps_add_to_steam">إضافة إلى Steam</string>
     <string name="apps_remove_from_steam">إزالة من Steam</string>
     <string name="apps_steam_pairing_required">اربط التنقيح اللاسلكي في إعدادات DroidDeck ← الأداء ← الذاكرة، ثم أعد تشغيل Steam.</string>
@@ -5405,4 +5435,21 @@
         <item quantity="many">قد يؤدي هذا التثبيت إلى حذف %d من الحالات المحفوظة. للحفاظ على تقدمك، ألغِ وحمّل الحالة واحفظ في اللعبة. لا تتأثر عمليات الحفظ العادية داخل اللعبة.</item>
         <item quantity="other">قد يؤدي هذا التثبيت إلى حذف %d من الحالات المحفوظة. للحفاظ على تقدمك، ألغِ وحمّل الحالة واحفظ في اللعبة. لا تتأثر عمليات الحفظ العادية داخل اللعبة.</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">اهتزاز أدوات التحكم الافتراضية</string>
+    <string name="ctrl_virtual_haptics_hint">الاهتزاز أيضًا عند استخدام أزرار الشاشة فوق اللعبة، بقوة كل زر المحددة في محرر التخطيط. أزرار الشاشة الثانية تهتز دائمًا.</string>
+    <string name="ctrl_rumble_left_min">الحد الأدنى للمحرك الأيسر</string>
+    <string name="ctrl_rumble_left_max">الحد الأقصى للمحرك الأيسر</string>
+    <string name="ctrl_rumble_right_min">الحد الأدنى للمحرك الأيمن</string>
+    <string name="ctrl_rumble_right_max">الحد الأقصى للمحرك الأيمن</string>
+    <string name="ctrl_rumble_min_hint">يقوّي الاهتزاز الضعيف حتى يمكن الإحساس به. النطاق من %1$d إلى %2$d.</string>
+    <string name="ctrl_rumble_max_hint">يحدّ من أقوى اهتزاز. القيمة 0 توقف هذا المحرك.</string>
+    <string name="input_haptics_title">اهتزاز الزر (الافتراضي %1$d، %2$d مللي ثانية)</string>
+    <string name="input_haptics_strength">قوة الاهتزاز</string>
+    <string name="input_haptics_strength_hint">القيمة 0 توقف الاهتزاز لهذا الزر</string>
+    <string name="input_haptics_duration">مدة الاهتزاز</string>
+    <string name="input_haptics_off">إيقاف</string>
+    <string name="input_haptics_light">خفيف</string>
+    <string name="input_haptics_crisp">حاد</string>
+    <string name="input_haptics_heavy">قوي</string>
+    <string name="input_haptics_reset">افتراضي</string>
 </resources>

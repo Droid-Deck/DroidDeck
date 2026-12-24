@@ -813,6 +813,15 @@
     <string name="drawer_fxaa">FXAA (kantudjævning)</string>
     <string name="drawer_toon">Toon-konturer</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">Klassisk</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">Håndholdt LCD</string>
+    <string name="drawer_crt_curvature">CRT-krumning</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">Teksturfiltrering</string>
     <string name="drawer_texture_hint">DirectX 9–11-spil, fra deres næste start.</string>
@@ -1393,6 +1402,20 @@
     <string name="air_trigger_rate_low">Lav</string>
     <string name="air_trigger_rate_normal">Normal</string>
     <string name="air_trigger_rate_high">Høj</string>
+    <string name="redmagic_perf_title">Ydelsestilstand</string>
+    <string name="redmagic_perf_leave">Overlad til RedMagic</string>
+    <string name="redmagic_perf_default">Brug standarden (%1$s)</string>
+    <string name="redmagic_perf_hint">RedMagics ydelsestilstand, mens et spil kører. Sættes tilbage, når sessionen slutter. Diablo forbliver i RedMagic-overlayet.</string>
+    <string name="redmagic_perf_unpaired">Kræver, at Trådløs fejlretning er parret. Indtil da overlades tilstanden til RedMagic.</string>
+    <string name="redmagic_perf_needs_pairing">Kræver parring</string>
+    <string name="redmagic_app_reading">Læser RedMagics tilstand…</string>
+    <string name="redmagic_app_held">RedMagic har: %1$s</string>
+    <string name="redmagic_app_other">RedMagics egen værdi (%1$s)</string>
+    <string name="redmagic_app_failed">Kunne ikke læse eller indstille RedMagics tilstand: %1$s</string>
+    <string name="redmagic_live_hint_game">Gemt for dette spil, så dets startindstilling ændres også. Gælder nu og sættes tilbage, når sessionen slutter.</string>
+    <string name="redmagic_live_hint_default">Der kører ikke noget spil, så dette ændrer standarden for alle spil. Gælder nu.</string>
+    <string name="redmagic_live_diablo">Diablo er slået til for DroidDeck, så tilstanden indstilles i RedMagic-overlayet.</string>
+    <string name="redmagic_live_not_listed">RedMagic har ingen tilstand angivet for DroidDeck, så der er intet at ændre.</string>
     <string name="ctrl_dead_zone">Dødzone for styrepind</string>
     <string name="ctrl_steam_button">Steam-knap</string>
     <string name="ctrl_qam_button">QAM-knap</string>
@@ -2592,6 +2615,8 @@
     <string name="cmgr_nightly_replaced">Download mislykkedes: denne nightly kan være erstattet af en nyere build. Opdater listen, og prøv igen.</string>
     <string name="cmgr_list_predates_checksums">Denne pakkeliste er ældre end tjeksummer - opdater den, og forsøg igen</string>
     <string name="cmgr_checksum_mismatch">Tjeksum stemmer ikke</string>
+    <string name="cmgr_recovery_mismatch">Det kan ikke bekræftes, at denne download svarer til den valgte pakke. Ryd spillets tilsidesættelse, eller gendan den originale komponent, før du henter en erstatning.</string>
+    <string name="cmgr_saved_session">En gemt tilstand kan stadig bruge disse filer. Indlæs hver gemt tilstand, gem i spillet, og afslut sessionen. Prøv derefter igen.</string>
     <string name="sprefs_upscaler_linear">Lineær</string>
     <string name="sprefs_upscaler_nearest">Nærmeste</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR (kvalitet)</string>
@@ -3479,6 +3504,7 @@
     <string name="storage_other_apps">Andre Android-apps</string>
     <string name="storage_safe_now">Kan frigøres nu</string>
     <string name="storage_safe_hint">Ubrugte kørselsmiljøer, rester, gamle logfiler</string>
+    <string name="storage_safe_hint_protected">Estimatet udelader beskyttede resterende præfikser; oprydningsdialogen viser, hvad der kan frigøres med beskyttelsen slået til.</string>
     <string name="storage_clean_up">Rydder op…</string>
     <string name="storage_session_running">Stop sessionen for at rydde op eller slette noget. Størrelserne vises stadig.</string>
     <string name="storage_default_group">Installationsplacering</string>
@@ -3526,6 +3552,8 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">Ryd op</string>
     <string name="storage_clean_up_lede">Intet her rører installerede spil eller igangværende hentninger.</string>
+    <string name="storage_keep_game_files">Behold lokale spilfiler</string>
+    <string name="storage_keep_game_files_detail">Springer resterende spilpræfikser og shadercaches over. Slå fra for at medtage dem i oprydningen.</string>
     <string name="storage_nothing_to_clean">Der er intet at rydde op lige nu.</string>
     <string name="storage_selected">Valgt: %1$s · %2$s → %3$s frigøres</string>
     <string name="storage_cleaning">Rydder op…</string>
@@ -4087,8 +4115,6 @@
     <string name="setup_bg_limit">Baggrundsapps under en session</string>
     <string name="setup_bg_limit_hint">Mens en session kører, holder Android højst så mange apps i cache og lukker resten, så spillet får deres hukommelse. DroidDeck sætter grænsen tilbage, som den var, når sessionen slutter. Trådløs fejlretning skal være slået til.</string>
     <string name="setup_bg_limit_4">Højst 4</string>
-    <string name="setup_bg_limit_1">Højst 1</string>
-    <string name="setup_bg_limit_0">Ingen</string>
     <string name="setup_adb_pair">Trådløs fejlretning</string>
     <string name="setup_adb_pair_hint">Parrer DroidDeck med Androids Trådløs fejlretning til indstillingerne ovenfor. Grænsen for underprocesser forbliver slået fra.</string>
     <string name="setup_adb_pair_button">Par</string>
@@ -4313,6 +4339,7 @@
     <string name="wow_chat_voice">Stemmeindtastning</string>
     <string name="wow_chat_remember">Husk dette valg</string>
     <string name="wow_chat_ask">Spørg hver gang</string>
+    <string name="wow_chat_game">Indtastning i spillet</string>
     <string name="wow_chat_send">Send</string>
     <string name="wow_chat_listening">Lytter…</string>
     <string name="wow_chat_voice_unavailable">Stemmeindtastning er ikke tilgængelig på denne enhed.</string>
@@ -5179,6 +5206,9 @@
     <string name="npu_reset_title">Nulstil %1$s’s opskalering?</string>
     <string name="npu_reset_body">Opskaleringen for dette spil slås fra.</string>
     <string name="npu_recheck">Tjek NPU igen</string>
+    <string name="library_non_steam_games">Ikke-Steam-spil</string>
+    <string name="library_non_steam_game">Ikke-Steam-spil</string>
+    <string name="edit_launch_options_shortcut_hint">Steam gemmer disse indstillinger til sine egne genveje. Ret dem i Steam.</string>
     <string name="apps_add_to_steam">Tilføj til Steam</string>
     <string name="apps_remove_from_steam">Fjern fra Steam</string>
     <string name="apps_steam_pairing_required">Par Trådløs fejlsøgning i DroidDeck-indstillinger → Ydeevne → Hukommelse, og genstart derefter Steam.</string>
@@ -5233,4 +5263,21 @@
         <item quantity="one">Denne installation kan slette %d gemt tilstand. For at beholde din fremgang skal du annullere, indlæse tilstanden og gemme i spillet. Normale gemninger i spillet påvirkes ikke.</item>
         <item quantity="other">Denne installation kan slette %d gemte tilstande. For at beholde din fremgang skal du annullere, indlæse hver tilstand og gemme i spillet. Normale gemninger i spillet påvirkes ikke.</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">Vibration for virtuel controller</string>
+    <string name="ctrl_virtual_haptics_hint">Vibrer også ved skærmknapper oven på spillet med hver knaps styrke fra layouteditoren. Knapper på den anden skærm vibrerer altid.</string>
+    <string name="ctrl_rumble_left_min">Venstre motor, minimum</string>
+    <string name="ctrl_rumble_left_max">Venstre motor, maksimum</string>
+    <string name="ctrl_rumble_right_min">Højre motor, minimum</string>
+    <string name="ctrl_rumble_right_max">Højre motor, maksimum</string>
+    <string name="ctrl_rumble_min_hint">Forstærker svag vibration, så den kan mærkes. Område %1$d til %2$d.</string>
+    <string name="ctrl_rumble_max_hint">Begrænser den kraftigste vibration. 0 slår denne motor fra.</string>
+    <string name="input_haptics_title">Knapvibration (standard %1$d, %2$d ms)</string>
+    <string name="input_haptics_strength">Vibrationsstyrke</string>
+    <string name="input_haptics_strength_hint">0 slår vibration fra for denne knap</string>
+    <string name="input_haptics_duration">Vibrationsvarighed</string>
+    <string name="input_haptics_off">Fra</string>
+    <string name="input_haptics_light">Let</string>
+    <string name="input_haptics_crisp">Skarp</string>
+    <string name="input_haptics_heavy">Kraftig</string>
+    <string name="input_haptics_reset">Standard</string>
 </resources>

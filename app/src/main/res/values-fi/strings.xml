@@ -813,6 +813,15 @@
     <string name="drawer_fxaa">FXAA (reunan pehmennys)</string>
     <string name="drawer_toon">Piirrosääriviivat</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">Klassinen</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">Käsikonsoli-LCD</string>
+    <string name="drawer_crt_curvature">CRT-kaarevuus</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">Tekstuurisuodatus</string>
     <string name="drawer_texture_hint">DirectX 9–11 -pelit, niiden seuraavasta käynnistyksestä alkaen.</string>
@@ -1393,6 +1402,20 @@
     <string name="air_trigger_rate_low">Matala</string>
     <string name="air_trigger_rate_normal">Normaali</string>
     <string name="air_trigger_rate_high">Korkea</string>
+    <string name="redmagic_perf_title">Suorituskykytila</string>
+    <string name="redmagic_perf_leave">Jätä RedMagicille</string>
+    <string name="redmagic_perf_default">Käytä oletusta (%1$s)</string>
+    <string name="redmagic_perf_hint">RedMagicin suorituskykytila pelin ollessa käynnissä. Palautetaan, kun istunto päättyy. Diablo pysyy RedMagicin peittonäkymässä.</string>
+    <string name="redmagic_perf_unpaired">Vaatii, että langaton virheenkorjaus on paritettu. Siihen asti tila jätetään RedMagicille.</string>
+    <string name="redmagic_perf_needs_pairing">Vaatii parituksen</string>
+    <string name="redmagic_app_reading">Luetaan RedMagicin tilaa…</string>
+    <string name="redmagic_app_held">RedMagicilla on: %1$s</string>
+    <string name="redmagic_app_other">RedMagicin oma arvo (%1$s)</string>
+    <string name="redmagic_app_failed">RedMagicin tilaa ei voitu lukea tai asettaa: %1$s</string>
+    <string name="redmagic_live_hint_game">Tallennetaan tälle pelille, joten myös sen käynnistysasetus muuttuu. Tulee voimaan heti ja palautetaan, kun istunto päättyy.</string>
+    <string name="redmagic_live_hint_default">Mikään peli ei ole käynnissä, joten tämä muuttaa kaikkien pelien oletusta. Tulee voimaan heti.</string>
+    <string name="redmagic_live_diablo">Diablo on päällä DroidDeckille, joten tila asetetaan RedMagicin peittonäkymässä.</string>
+    <string name="redmagic_live_not_listed">RedMagicilla ei ole DroidDeckille listattua tilaa, joten muutettavaa ei ole.</string>
     <string name="ctrl_dead_zone">Ohjaussauvan kuollut alue</string>
     <string name="ctrl_steam_button">Steam-painike</string>
     <string name="ctrl_qam_button">QAM-painike</string>
@@ -2592,6 +2615,8 @@
     <string name="cmgr_nightly_replaced">Lataus epäonnistui: tämä yöversio on ehkä korvattu uudemmalla. Päivitä luettelo ja yritä uudelleen.</string>
     <string name="cmgr_list_predates_checksums">Tämä pakettiluettelo on tarkistussummia vanhempi - päivitä se ja yritä uudelleen</string>
     <string name="cmgr_checksum_mismatch">Tarkistussumma ei täsmää</string>
+    <string name="cmgr_recovery_mismatch">Ei voida varmistaa, että tämä lataus vastaa valittua pakettia. Poista pelikohtainen ohitus tai palauta alkuperäinen komponentti ennen korvaavan lataamista.</string>
+    <string name="cmgr_saved_session">Tallennettu tila voi yhä käyttää näitä tiedostoja. Lataa jokainen tallennettu tila, tallenna pelissä ja lopeta istunto. Yritä sitten uudelleen.</string>
     <string name="sprefs_upscaler_linear">Lineaarinen</string>
     <string name="sprefs_upscaler_nearest">Lähin</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR (laatu)</string>
@@ -3479,6 +3504,7 @@
     <string name="storage_other_apps">Muut Android-sovellukset</string>
     <string name="storage_safe_now">Vapautettavissa nyt</string>
     <string name="storage_safe_hint">Käyttämättömät ajonaikaympäristöt, jäänteet, vanhat lokit</string>
+    <string name="storage_safe_hint_protected">Arvio ei sisällä suojattuja jäljelle jääneitä pelupäätteitä; siivousikkuna näyttää, mitä voidaan vapauttaa suojauksen ollessa käytössä.</string>
     <string name="storage_clean_up">Siivotaan…</string>
     <string name="storage_session_running">Pysäytä istunto, jos haluat siivota tai poistaa jotain. Koot näkyvät silti.</string>
     <string name="storage_default_group">Asennussijainti</string>
@@ -3526,6 +3552,8 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">Siivoa</string>
     <string name="storage_clean_up_lede">Mikään tässä ei koske asennettuihin peleihin tai käynnissä oleviin latauksiin.</string>
+    <string name="storage_keep_game_files">Säilytä paikalliset pelitiedostot</string>
+    <string name="storage_keep_game_files_detail">Ohittaa jäljelle jääneet pelupäätteet ja shader-välimuistit. Poista käytöstä, jos haluat sisällyttää ne siivoukseen.</string>
     <string name="storage_nothing_to_clean">Nyt ei ole siivottavaa.</string>
     <string name="storage_selected">Valittu: %1$s · %2$s → %3$s vapautuu</string>
     <string name="storage_cleaning">Siivotaan…</string>
@@ -4087,8 +4115,6 @@
     <string name="setup_bg_limit">Taustasovellukset istunnon aikana</string>
     <string name="setup_bg_limit_hint">Istunnon aikana Android pitää välimuistissa enintään näin monta sovellusta ja sulkee loput, jotta peli saa niiden muistin. DroidDeck palauttaa rajan ennalleen, kun istunto päättyy. Langattoman virheenkorjauksen on oltava päällä.</string>
     <string name="setup_bg_limit_4">Enintään 4</string>
-    <string name="setup_bg_limit_1">Enintään 1</string>
-    <string name="setup_bg_limit_0">Ei mitään</string>
     <string name="setup_adb_pair">Langaton virheenkorjaus</string>
     <string name="setup_adb_pair_hint">Pariuttaa DroidDeckin Androidin Langattomaan virheenkorjaukseen yllä olevia asetuksia varten. Lapsiprosessien raja pysyy pois päältä.</string>
     <string name="setup_adb_pair_button">Pariuta</string>
@@ -4313,6 +4339,7 @@
     <string name="wow_chat_voice">Puhekirjoitus</string>
     <string name="wow_chat_remember">Muista tämä valinta</string>
     <string name="wow_chat_ask">Kysy joka kerta</string>
+    <string name="wow_chat_game">Kirjoitus pelissä</string>
     <string name="wow_chat_send">Lähetä</string>
     <string name="wow_chat_listening">Kuunnellaan…</string>
     <string name="wow_chat_voice_unavailable">Puhekirjoitus ei ole käytettävissä tällä laitteella.</string>
@@ -5179,6 +5206,9 @@
     <string name="npu_reset_title">Palautetaanko %1$s:n skaalain?</string>
     <string name="npu_reset_body">Tämän pelin skaalain kytketään pois päältä.</string>
     <string name="npu_recheck">Tarkista NPU uudelleen</string>
+    <string name="library_non_steam_games">Ei-Steam-pelit</string>
+    <string name="library_non_steam_game">Ei-Steam-peli</string>
+    <string name="edit_launch_options_shortcut_hint">Steam tallentaa nämä asetukset omille pikakuvakkeilleen. Muuta niitä Steamissä.</string>
     <string name="apps_add_to_steam">Lisää Steamiin</string>
     <string name="apps_remove_from_steam">Poista Steamista</string>
     <string name="apps_steam_pairing_required">Pariuta langaton virheenkorjaus DroidDeck-asetuksissa → Suorituskyky → Muisti ja käynnistä Steam uudelleen.</string>
@@ -5233,4 +5263,21 @@
         <item quantity="one">Tämä asennus voi hylätä %d tallennetun tilan. Säilyttääksesi edistymisesi, peruuta, lataa tila ja tallenna pelissä. Tavalliset pelin tallennukset eivät muutu.</item>
         <item quantity="other">Tämä asennus voi hylätä %d tallennettua tilaa. Säilyttääksesi edistymisesi, peruuta, lataa jokainen tila ja tallenna pelissä. Tavalliset pelin tallennukset eivät muutu.</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">Virtuaaliohjaimen värinä</string>
+    <string name="ctrl_virtual_haptics_hint">Värisee myös pelin päällä olevista näyttöohjaimista kunkin painikkeen asettelueditorissa määritetyllä voimakkuudella. Toisen näytön ohjaimet värisevät aina.</string>
+    <string name="ctrl_rumble_left_min">Vasemman moottorin vähimmäisarvo</string>
+    <string name="ctrl_rumble_left_max">Vasemman moottorin enimmäisarvo</string>
+    <string name="ctrl_rumble_right_min">Oikean moottorin vähimmäisarvo</string>
+    <string name="ctrl_rumble_right_max">Oikean moottorin enimmäisarvo</string>
+    <string name="ctrl_rumble_min_hint">Vahvistaa heikkoa värinää, jotta se tuntuu. Alue %1$d–%2$d.</string>
+    <string name="ctrl_rumble_max_hint">Rajoittaa voimakkainta värinää. 0 poistaa moottorin käytöstä.</string>
+    <string name="input_haptics_title">Painikkeen värinä (oletus %1$d, %2$d ms)</string>
+    <string name="input_haptics_strength">Värinän voimakkuus</string>
+    <string name="input_haptics_strength_hint">0 poistaa tämän painikkeen värinän käytöstä</string>
+    <string name="input_haptics_duration">Värinän kesto</string>
+    <string name="input_haptics_off">Pois</string>
+    <string name="input_haptics_light">Kevyt</string>
+    <string name="input_haptics_crisp">Terävä</string>
+    <string name="input_haptics_heavy">Voimakas</string>
+    <string name="input_haptics_reset">Oletus</string>
 </resources>

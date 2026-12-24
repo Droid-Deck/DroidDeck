@@ -817,6 +817,15 @@
     <string name="drawer_fxaa">FXAA (vyhlazení hran)</string>
     <string name="drawer_toon">Kreslené obrysy</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">Klasický</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">Kapesní LCD</string>
+    <string name="drawer_crt_curvature">Zakřivení CRT</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">Filtrování textur</string>
     <string name="drawer_texture_hint">Hry na DirectX 9–11, od jejich dalšího spuštění.</string>
@@ -1409,6 +1418,20 @@
     <string name="air_trigger_rate_low">Nízká</string>
     <string name="air_trigger_rate_normal">Normální</string>
     <string name="air_trigger_rate_high">Vysoká</string>
+    <string name="redmagic_perf_title">Režim výkonu</string>
+    <string name="redmagic_perf_leave">Ponechat na RedMagic</string>
+    <string name="redmagic_perf_default">Použít výchozí (%1$s)</string>
+    <string name="redmagic_perf_hint">Režim výkonu RedMagic, dokud běží hra. Po skončení relace se vrátí zpět. Diablo zůstává v překryvné vrstvě RedMagic.</string>
+    <string name="redmagic_perf_unpaired">Vyžaduje spárované bezdrátové ladění. Do té doby je režim ponechán na RedMagic.</string>
+    <string name="redmagic_perf_needs_pairing">Vyžaduje spárování</string>
+    <string name="redmagic_app_reading">Načítání režimu RedMagic…</string>
+    <string name="redmagic_app_held">RedMagic má: %1$s</string>
+    <string name="redmagic_app_other">Vlastní hodnota RedMagic (%1$s)</string>
+    <string name="redmagic_app_failed">Režim RedMagic se nepodařilo načíst ani nastavit: %1$s</string>
+    <string name="redmagic_live_hint_game">Uloženo pro tuto hru, takže se změní i její nastavení spuštění. Použije se hned a po skončení relace se vrátí zpět.</string>
+    <string name="redmagic_live_hint_default">Neběží žádná hra, takže se tím mění výchozí hodnota pro všechny hry. Použije se hned.</string>
+    <string name="redmagic_live_diablo">Pro DroidDeck je zapnutý režim Diablo, takže se režim nastavuje v překryvné vrstvě RedMagic.</string>
+    <string name="redmagic_live_not_listed">RedMagic nemá pro DroidDeck uveden žádný režim, takže není co měnit.</string>
     <string name="ctrl_dead_zone">Mrtvá zóna páčky</string>
     <string name="ctrl_steam_button">Tlačítko Steam</string>
     <string name="ctrl_qam_button">Tlačítko QAM</string>
@@ -2646,6 +2669,8 @@
     <string name="cmgr_nightly_replaced">Stažení selhalo: tento noční build mohl být nahrazen novějším. Obnovte seznam a zkuste to znovu.</string>
     <string name="cmgr_list_predates_checksums">Tento seznam balíčků předchází kontrolním součtům - obnovte ho a zkuste to znovu</string>
     <string name="cmgr_checksum_mismatch">Neshoda kontrolního součtu</string>
+    <string name="cmgr_recovery_mismatch">Nelze ověřit, že tento stažený soubor odpovídá vybranému balíčku. Než stáhnete náhradu, zrušte přepsání pro hru nebo obnovte původní komponentu.</string>
+    <string name="cmgr_saved_session">Tyto soubory může stále používat uložený stav. Načtěte každý uložený stav, uložte hru a ukončete relaci. Potom to zkuste znovu.</string>
     <string name="sprefs_upscaler_linear">Lineární</string>
     <string name="sprefs_upscaler_nearest">Nejbližší</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR (kvalita)</string>
@@ -3541,6 +3566,7 @@
     <string name="storage_other_apps">Ostatní aplikace pro Android</string>
     <string name="storage_safe_now">Lze uvolnit hned</string>
     <string name="storage_safe_hint">Nevyužitá prostředí, zbytky, staré logy</string>
+    <string name="storage_safe_hint_protected">Odhad nezahrnuje chráněné zbytkové prefixy; dialog čištění ukazuje, co lze uvolnit při zapnuté ochraně.</string>
     <string name="storage_clean_up">Čištění…</string>
     <string name="storage_session_running">Zastav relaci, ať můžeš uklidit nebo něco smazat. Velikosti zůstávají vidět.</string>
     <string name="storage_default_group">Umístění instalace</string>
@@ -3588,6 +3614,8 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">Uklidit</string>
     <string name="storage_clean_up_lede">Nic tady se nedotkne nainstalovaných her ani probíhajících stahování.</string>
+    <string name="storage_keep_game_files">Ponechat místní soubory her</string>
+    <string name="storage_keep_game_files_detail">Přeskočí zbytkové herní prefixy a mezipaměti shaderů. Vypnutím je zahrnete do čištění.</string>
     <string name="storage_nothing_to_clean">Teď není co uklidit.</string>
     <string name="storage_selected">Vybráno: %1$s · %2$s → uvolní se %3$s</string>
     <string name="storage_cleaning">Čištění…</string>
@@ -4167,8 +4195,6 @@
     <string name="setup_bg_limit">Aplikace na pozadí během relace</string>
     <string name="setup_bg_limit_hint">Během relace Android ponechá v mezipaměti nejvýše tolik aplikací a ostatní zavře, aby hra dostala jejich paměť. Po skončení relace DroidDeck vrátí limit na původní hodnotu. Musí být zapnuté Bezdrátové ladění.</string>
     <string name="setup_bg_limit_4">Nejvýše 4</string>
-    <string name="setup_bg_limit_1">Nejvýše 1</string>
-    <string name="setup_bg_limit_0">Žádné</string>
     <string name="setup_adb_pair">Bezdrátové ladění</string>
     <string name="setup_adb_pair_hint">Spáruje DroidDeck s Bezdrátovým laděním Androidu pro výše uvedené možnosti. Omezení pro dětské procesy zůstane vypnuté.</string>
     <string name="setup_adb_pair_button">Spárovat</string>
@@ -4395,6 +4421,7 @@
     <string name="wow_chat_voice">Hlasové psaní</string>
     <string name="wow_chat_remember">Zapamatovat tuto volbu</string>
     <string name="wow_chat_ask">Pokaždé se zeptat</string>
+    <string name="wow_chat_game">Psaní ve hře</string>
     <string name="wow_chat_send">Odeslat</string>
     <string name="wow_chat_listening">Poslouchám…</string>
     <string name="wow_chat_voice_unavailable">Hlasové psaní není na tomto zařízení k dispozici.</string>
@@ -5261,6 +5288,9 @@
     <string name="npu_reset_title">Resetovat škálování %1$s?</string>
     <string name="npu_reset_body">Škálování pro tuto hru bude vypnuto.</string>
     <string name="npu_recheck">Znovu zkontrolovat NPU</string>
+    <string name="library_non_steam_games">Hry mimo Steam</string>
+    <string name="library_non_steam_game">Hra mimo Steam</string>
+    <string name="edit_launch_options_shortcut_hint">Tyto možnosti spravuje Steam pro vlastní zástupce. Změňte je ve Steamu.</string>
     <string name="apps_add_to_steam">Přidat do Steamu</string>
     <string name="apps_remove_from_steam">Odebrat ze Steamu</string>
     <string name="apps_steam_pairing_required">Spárujte bezdrátové ladění v Nastavení DroidDeck → Výkon → Paměť a poté restartujte Steam.</string>
@@ -5319,4 +5349,21 @@
         <item quantity="few">Tato instalace může zahodit %d uložené stavy. Chcete-li si postup uchovat, zrušte ji, načtěte každý stav a uložte hru. Běžné uložené pozice nejsou ovlivněny.</item>
         <item quantity="many">Tato instalace může zahodit %d uložených stavů. Chcete-li si postup uchovat, zrušte ji, načtěte každý stav a uložte hru. Běžné uložené pozice nejsou ovlivněny.</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">Vibrace virtuálního ovladače</string>
+    <string name="ctrl_virtual_haptics_hint">Vibrovat i u ovládacích prvků na obrazovce nad hrou, se silou jednotlivých tlačítek z editoru rozložení. Ovládací prvky na druhé obrazovce vibrují vždy.</string>
+    <string name="ctrl_rumble_left_min">Minimum levého motoru</string>
+    <string name="ctrl_rumble_left_max">Maximum levého motoru</string>
+    <string name="ctrl_rumble_right_min">Minimum pravého motoru</string>
+    <string name="ctrl_rumble_right_max">Maximum pravého motoru</string>
+    <string name="ctrl_rumble_min_hint">Zesílí slabé vibrace, aby byly cítit. Rozsah %1$d až %2$d.</string>
+    <string name="ctrl_rumble_max_hint">Omezuje nejsilnější vibrace. 0 tento motor vypne.</string>
+    <string name="input_haptics_title">Vibrace tlačítka (výchozí %1$d, %2$d ms)</string>
+    <string name="input_haptics_strength">Síla vibrací</string>
+    <string name="input_haptics_strength_hint">0 vypne vibrace tohoto tlačítka</string>
+    <string name="input_haptics_duration">Délka vibrace</string>
+    <string name="input_haptics_off">Vypnuto</string>
+    <string name="input_haptics_light">Lehká</string>
+    <string name="input_haptics_crisp">Ostrá</string>
+    <string name="input_haptics_heavy">Silná</string>
+    <string name="input_haptics_reset">Výchozí</string>
 </resources>

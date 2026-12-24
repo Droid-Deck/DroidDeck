@@ -148,6 +148,7 @@ VkImageView vkp_effects_framegen_image_view(VkImage img, int w, int h, VkFormat 
 }
 void sc_layer_timeline(int64_t *present_ns, int64_t *period_ns) { *present_ns = 0; *period_ns = 0; }
 uint64_t droiddeck_game_frames(void) { return 0; }
+uint32_t droiddeck_output_refresh_mhz(void) { return 60000; }
 void droiddeck_log(const char *tag, const char *fmt, ...) {
     va_list ap;
     const size_t at = strlen(said_text);

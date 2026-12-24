@@ -811,6 +811,15 @@
     <string name="drawer_fxaa">FXAA (làm mượt cạnh)</string>
     <string name="drawer_toon">Viền hoạt hình</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">Cổ điển</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">LCD cầm tay</string>
+    <string name="drawer_crt_curvature">Độ cong CRT</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">Lọc texture</string>
     <string name="drawer_texture_hint">Game DirectX 9–11, từ lần khởi chạy kế tiếp.</string>
@@ -1386,6 +1395,20 @@
     <string name="air_trigger_rate_low">Thấp</string>
     <string name="air_trigger_rate_normal">Bình thường</string>
     <string name="air_trigger_rate_high">Cao</string>
+    <string name="redmagic_perf_title">Chế độ hiệu năng</string>
+    <string name="redmagic_perf_leave">Để RedMagic quyết định</string>
+    <string name="redmagic_perf_default">Dùng mặc định (%1$s)</string>
+    <string name="redmagic_perf_hint">Chế độ hiệu năng của RedMagic khi trò chơi đang chạy. Được trả lại khi phiên kết thúc. Diablo vẫn nằm trong lớp phủ của RedMagic.</string>
+    <string name="redmagic_perf_unpaired">Cần ghép nối Gỡ lỗi qua mạng không dây. Cho đến lúc đó, chế độ được để cho RedMagic quyết định.</string>
+    <string name="redmagic_perf_needs_pairing">Cần ghép nối</string>
+    <string name="redmagic_app_reading">Đang đọc chế độ của RedMagic…</string>
+    <string name="redmagic_app_held">RedMagic đang đặt: %1$s</string>
+    <string name="redmagic_app_other">Giá trị riêng của RedMagic (%1$s)</string>
+    <string name="redmagic_app_failed">Không thể đọc hoặc đặt chế độ của RedMagic: %1$s</string>
+    <string name="redmagic_live_hint_game">Được lưu cho trò chơi này nên cài đặt khởi chạy của nó cũng thay đổi. Áp dụng ngay và được trả lại khi phiên kết thúc.</string>
+    <string name="redmagic_live_hint_default">Không có trò chơi nào đang chạy nên thao tác này thay đổi mặc định cho mọi trò chơi. Áp dụng ngay.</string>
+    <string name="redmagic_live_diablo">Diablo đang bật cho DroidDeck nên chế độ được đặt trong lớp phủ của RedMagic.</string>
+    <string name="redmagic_live_not_listed">RedMagic không liệt kê chế độ nào cho DroidDeck nên không có gì để thay đổi.</string>
     <string name="ctrl_dead_zone">Vùng chết của cần điều khiển</string>
     <string name="ctrl_steam_button">Nút Steam</string>
     <string name="ctrl_qam_button">Nút QAM</string>
@@ -2566,6 +2589,8 @@
     <string name="cmgr_nightly_replaced">Tải xuống thất bại: bản nightly này có thể đã được thay bằng bản mới hơn. Hãy làm mới danh sách và thử lại.</string>
     <string name="cmgr_list_predates_checksums">Danh sách gói này có trước checksum - hãy làm mới và thử lại</string>
     <string name="cmgr_checksum_mismatch">Checksum không khớp</string>
+    <string name="cmgr_recovery_mismatch">Không thể xác nhận bản tải xuống này khớp với gói đã chọn. Hãy xóa thiết lập riêng của trò chơi hoặc khôi phục thành phần gốc trước khi tải bản thay thế.</string>
+    <string name="cmgr_saved_session">Một trạng thái đã lưu có thể vẫn đang dùng các tệp này. Hãy tải từng trạng thái đã lưu, lưu trong trò chơi rồi thoát phiên. Sau đó thử lại.</string>
     <string name="sprefs_upscaler_linear">Tuyến tính</string>
     <string name="sprefs_upscaler_nearest">Gần nhất</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR (chất lượng)</string>
@@ -3449,6 +3474,7 @@
     <string name="storage_other_apps">Ứng dụng Android khác</string>
     <string name="storage_safe_now">Có thể dọn ngay</string>
     <string name="storage_safe_hint">Runtime không dùng, phần còn lại, log cũ</string>
+    <string name="storage_safe_hint_protected">Ước tính không bao gồm các tiền tố trò chơi còn lại được bảo vệ; hộp thoại dọn dẹp hiển thị dung lượng có thể giải phóng khi bật chế độ bảo vệ.</string>
     <string name="storage_clean_up">Đang dọn…</string>
     <string name="storage_session_running">Dừng phiên để dọn hoặc xóa bất cứ thứ gì. Kích thước vẫn hiển thị.</string>
     <string name="storage_default_group">Vị trí cài đặt</string>
@@ -3496,6 +3522,8 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">Dọn</string>
     <string name="storage_clean_up_lede">Không mục nào ở đây đụng vào game đã cài hay bản tải đang chạy.</string>
+    <string name="storage_keep_game_files">Giữ tệp trò chơi cục bộ</string>
+    <string name="storage_keep_game_files_detail">Bỏ qua tiền tố trò chơi còn lại và bộ nhớ đệm shader. Tắt để đưa chúng vào quá trình dọn dẹp.</string>
     <string name="storage_nothing_to_clean">Hiện không có gì để dọn.</string>
     <string name="storage_selected">Đã chọn: %1$s · %2$s → sẽ trống %3$s</string>
     <string name="storage_cleaning">Đang dọn…</string>
@@ -4056,8 +4084,6 @@
     <string name="setup_bg_limit">Ứng dụng nền trong phiên</string>
     <string name="setup_bg_limit_hint">Trong khi phiên chạy, Android chỉ giữ tối đa chừng này ứng dụng trong bộ nhớ đệm và đóng phần còn lại để game có bộ nhớ của chúng. DroidDeck đặt lại giới hạn như cũ khi phiên kết thúc. Phải bật Gỡ lỗi qua mạng không dây.</string>
     <string name="setup_bg_limit_4">Tối đa 4</string>
-    <string name="setup_bg_limit_1">Tối đa 1</string>
-    <string name="setup_bg_limit_0">Không có</string>
     <string name="setup_adb_pair">Gỡ lỗi qua mạng không dây</string>
     <string name="setup_adb_pair_hint">Ghép nối DroidDeck với Gỡ lỗi qua mạng không dây của Android cho các tùy chọn ở trên. Giới hạn tiến trình con vẫn tắt.</string>
     <string name="setup_adb_pair_button">Ghép nối</string>
@@ -4282,6 +4308,7 @@
     <string name="wow_chat_voice">Nhập bằng giọng nói</string>
     <string name="wow_chat_remember">Ghi nhớ lựa chọn này</string>
     <string name="wow_chat_ask">Hỏi mỗi lần</string>
+    <string name="wow_chat_game">Nhập trong game</string>
     <string name="wow_chat_send">Gửi</string>
     <string name="wow_chat_listening">Đang nghe…</string>
     <string name="wow_chat_voice_unavailable">Thiết bị này không hỗ trợ nhập bằng giọng nói.</string>
@@ -5148,6 +5175,9 @@
     <string name="npu_reset_title">Đặt lại bộ phóng to của %1$s?</string>
     <string name="npu_reset_body">Bộ phóng to của game này sẽ bị tắt.</string>
     <string name="npu_recheck">Kiểm tra lại NPU</string>
+    <string name="library_non_steam_games">Game ngoài Steam</string>
+    <string name="library_non_steam_game">Game ngoài Steam</string>
+    <string name="edit_launch_options_shortcut_hint">Steam giữ các tùy chọn này cho lối tắt của riêng nó. Hãy thay đổi chúng trong Steam.</string>
     <string name="apps_add_to_steam">Thêm vào Steam</string>
     <string name="apps_remove_from_steam">Gỡ khỏi Steam</string>
     <string name="apps_steam_pairing_required">Ghép nối Gỡ lỗi không dây trong Cài đặt DroidDeck → Hiệu năng → Bộ nhớ, rồi khởi động lại Steam.</string>
@@ -5200,4 +5230,21 @@
     <plurals name="upd_save_states_warning">
         <item quantity="other">Lần cài đặt này có thể bỏ %d trạng thái đã lưu. Để giữ tiến trình, hãy hủy, tải trạng thái và lưu trong trò chơi. Các lần lưu trong trò chơi thông thường không bị ảnh hưởng.</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">Rung tay cầm ảo</string>
+    <string name="ctrl_virtual_haptics_hint">Rung cả khi dùng các nút trên màn hình phủ lên trò chơi, theo độ mạnh của từng nút trong trình chỉnh bố cục. Nút trên màn hình thứ hai luôn rung.</string>
+    <string name="ctrl_rumble_left_min">Mức tối thiểu mô-tơ trái</string>
+    <string name="ctrl_rumble_left_max">Mức tối đa mô-tơ trái</string>
+    <string name="ctrl_rumble_right_min">Mức tối thiểu mô-tơ phải</string>
+    <string name="ctrl_rumble_right_max">Mức tối đa mô-tơ phải</string>
+    <string name="ctrl_rumble_min_hint">Tăng rung yếu để bạn cảm nhận được. Khoảng %1$d đến %2$d.</string>
+    <string name="ctrl_rumble_max_hint">Giới hạn độ rung mạnh nhất. 0 sẽ tắt mô-tơ này.</string>
+    <string name="input_haptics_title">Rung nút (mặc định %1$d, %2$d ms)</string>
+    <string name="input_haptics_strength">Độ mạnh rung</string>
+    <string name="input_haptics_strength_hint">0 sẽ tắt rung cho nút này</string>
+    <string name="input_haptics_duration">Thời lượng rung</string>
+    <string name="input_haptics_off">Tắt</string>
+    <string name="input_haptics_light">Nhẹ</string>
+    <string name="input_haptics_crisp">Gọn</string>
+    <string name="input_haptics_heavy">Mạnh</string>
+    <string name="input_haptics_reset">Mặc định</string>
 </resources>

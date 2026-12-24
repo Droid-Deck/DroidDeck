@@ -815,6 +815,15 @@
     <string name="drawer_fxaa">FXAA (smussatura dei bordi)</string>
     <string name="drawer_toon">Contorni cartoon</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">Classico</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">LCD portatile</string>
+    <string name="drawer_crt_curvature">Curvatura CRT</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">Filtro delle texture</string>
     <string name="drawer_texture_hint">Giochi DirectX 9–11, dal prossimo avvio.</string>
@@ -1392,6 +1401,20 @@
     <string name="air_trigger_rate_low">Bassa</string>
     <string name="air_trigger_rate_normal">Normale</string>
     <string name="air_trigger_rate_high">Alta</string>
+    <string name="redmagic_perf_title">Modalità prestazioni</string>
+    <string name="redmagic_perf_leave">Lascia a RedMagic</string>
+    <string name="redmagic_perf_default">Usa il valore predefinito (%1$s)</string>
+    <string name="redmagic_perf_hint">La modalità prestazioni di RedMagic mentre un gioco è in esecuzione. Viene ripristinata al termine della sessione. Diablo resta nell\'overlay di RedMagic.</string>
+    <string name="redmagic_perf_unpaired">Richiede che il debug wireless sia accoppiato. Fino ad allora la modalità è lasciata a RedMagic.</string>
+    <string name="redmagic_perf_needs_pairing">Richiede l\'accoppiamento</string>
+    <string name="redmagic_app_reading">Lettura della modalità di RedMagic…</string>
+    <string name="redmagic_app_held">RedMagic ha: %1$s</string>
+    <string name="redmagic_app_other">Valore proprio di RedMagic (%1$s)</string>
+    <string name="redmagic_app_failed">Impossibile leggere o impostare la modalità di RedMagic: %1$s</string>
+    <string name="redmagic_live_hint_game">Salvata per questo gioco, quindi cambia anche la sua impostazione di avvio. Si applica subito e viene ripristinata al termine della sessione.</string>
+    <string name="redmagic_live_hint_default">Nessun gioco è in esecuzione, quindi questo cambia il valore predefinito per tutti i giochi. Si applica subito.</string>
+    <string name="redmagic_live_diablo">Diablo è attivo per DroidDeck, quindi la modalità si imposta nell\'overlay di RedMagic.</string>
+    <string name="redmagic_live_not_listed">RedMagic non ha alcuna modalità elencata per DroidDeck, quindi non c\'è nulla da cambiare.</string>
     <string name="ctrl_dead_zone">Zona morta dello stick</string>
     <string name="ctrl_steam_button">Tasto Steam</string>
     <string name="ctrl_qam_button">Tasto QAM</string>
@@ -2610,6 +2633,8 @@
     <string name="cmgr_nightly_replaced">Download non riuscito: questa build nightly potrebbe essere stata sostituita da una più recente. Aggiorna l’elenco e riprova.</string>
     <string name="cmgr_list_predates_checksums">Questo elenco di pacchetti è anteriore ai checksum - aggiornalo e riprova</string>
     <string name="cmgr_checksum_mismatch">Checksum non corrispondente</string>
+    <string name="cmgr_recovery_mismatch">Non è possibile confermare che questo download corrisponda al pacchetto selezionato. Rimuovi l’impostazione specifica del gioco o ripristina il componente originale prima di scaricare un sostituto.</string>
+    <string name="cmgr_saved_session">Uno stato salvato può ancora usare questi file. Carica ogni stato salvato, salva nel gioco e chiudi la sessione. Poi riprova.</string>
     <string name="sprefs_upscaler_linear">Lineare</string>
     <string name="sprefs_upscaler_nearest">Più vicino</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR (qualità)</string>
@@ -3509,6 +3534,7 @@
     <string name="storage_other_apps">Altre app Android</string>
     <string name="storage_safe_now">Liberabile ora</string>
     <string name="storage_safe_hint">Runtime inutilizzati, residui, vecchi log</string>
+    <string name="storage_safe_hint_protected">La stima esclude i prefissi di gioco residui protetti; la finestra di pulizia mostra cosa si può liberare con la protezione attiva.</string>
     <string name="storage_clean_up">Pulisci…</string>
     <string name="storage_session_running">Interrompi la sessione per pulire o rimuovere qualcosa. Le dimensioni restano visibili.</string>
     <string name="storage_default_group">Posizione di installazione</string>
@@ -3556,6 +3582,8 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">Pulizia</string>
     <string name="storage_clean_up_lede">Qui nulla tocca i giochi installati o i download in corso.</string>
+    <string name="storage_keep_game_files">Mantieni i file di gioco locali</string>
+    <string name="storage_keep_game_files_detail">Salta i prefissi di gioco residui e le cache degli shader. Disattiva per includerli nella pulizia.</string>
     <string name="storage_nothing_to_clean">Al momento non c\'è nulla da pulire.</string>
     <string name="storage_selected">Selezionato: %1$s · %2$s → %3$s liberi</string>
     <string name="storage_cleaning">Pulizia…</string>
@@ -4124,8 +4152,6 @@
     <string name="setup_bg_limit">App in background durante una sessione</string>
     <string name="setup_bg_limit_hint">Durante una sessione, Android tiene in cache al massimo questo numero di app e chiude le altre, così il gioco ha la loro memoria. Al termine della sessione DroidDeck ripristina il limite precedente. Il Debug wireless deve essere attivo.</string>
     <string name="setup_bg_limit_4">Al massimo 4</string>
-    <string name="setup_bg_limit_1">Al massimo 1</string>
-    <string name="setup_bg_limit_0">Nessuna</string>
     <string name="setup_adb_pair">Debug wireless</string>
     <string name="setup_adb_pair_hint">Accoppia DroidDeck al Debug wireless di Android per le opzioni qui sopra. Il limite dei processi figlio resta disattivato.</string>
     <string name="setup_adb_pair_button">Accoppia</string>
@@ -4353,6 +4379,7 @@
     <string name="wow_chat_voice">Digitazione vocale</string>
     <string name="wow_chat_remember">Ricorda questa scelta</string>
     <string name="wow_chat_ask">Chiedi ogni volta</string>
+    <string name="wow_chat_game">Digitazione nel gioco</string>
     <string name="wow_chat_send">Invia</string>
     <string name="wow_chat_listening">In ascolto…</string>
     <string name="wow_chat_voice_unavailable">La digitazione vocale non è disponibile su questo dispositivo.</string>
@@ -5219,6 +5246,9 @@
     <string name="npu_reset_title">Reimpostare l\'upscaler di %1$s?</string>
     <string name="npu_reset_body">L\'upscaler di questo gioco verrà disattivato.</string>
     <string name="npu_recheck">Controlla di nuovo la NPU</string>
+    <string name="library_non_steam_games">Giochi non Steam</string>
+    <string name="library_non_steam_game">Gioco non Steam</string>
+    <string name="edit_launch_options_shortcut_hint">Steam gestisce queste opzioni per i propri collegamenti. Modificale in Steam.</string>
     <string name="apps_add_to_steam">Aggiungi a Steam</string>
     <string name="apps_remove_from_steam">Rimuovi da Steam</string>
     <string name="apps_steam_pairing_required">Abbina il debug wireless in Impostazioni DroidDeck → Prestazioni → Memoria, poi riavvia Steam.</string>
@@ -5273,4 +5303,21 @@
         <item quantity="one">Questa installazione può eliminare %d stato salvato. Per mantenere i progressi, annulla, carica lo stato e salva nel gioco. I salvataggi normali nel gioco non sono interessati.</item>
         <item quantity="other">Questa installazione può eliminare %d stati salvati. Per mantenere i progressi, annulla, carica ogni stato e salva nel gioco. I salvataggi normali nel gioco non sono interessati.</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">Vibrazione del controller virtuale</string>
+    <string name="ctrl_virtual_haptics_hint">Vibra anche con i comandi su schermo sopra il gioco, con l\'intensità di ogni pulsante impostata nell\'editor del layout. I comandi del secondo schermo vibrano sempre.</string>
+    <string name="ctrl_rumble_left_min">Minimo del motore sinistro</string>
+    <string name="ctrl_rumble_left_max">Massimo del motore sinistro</string>
+    <string name="ctrl_rumble_right_min">Minimo del motore destro</string>
+    <string name="ctrl_rumble_right_max">Massimo del motore destro</string>
+    <string name="ctrl_rumble_min_hint">Rafforza le vibrazioni deboli perché si sentano. Intervallo da %1$d a %2$d.</string>
+    <string name="ctrl_rumble_max_hint">Limita la vibrazione più forte. 0 spegne questo motore.</string>
+    <string name="input_haptics_title">Vibrazione del pulsante (predefinito %1$d, %2$d ms)</string>
+    <string name="input_haptics_strength">Intensità della vibrazione</string>
+    <string name="input_haptics_strength_hint">0 disattiva la vibrazione di questo pulsante</string>
+    <string name="input_haptics_duration">Durata della vibrazione</string>
+    <string name="input_haptics_off">Spenta</string>
+    <string name="input_haptics_light">Leggera</string>
+    <string name="input_haptics_crisp">Netta</string>
+    <string name="input_haptics_heavy">Forte</string>
+    <string name="input_haptics_reset">Predefinita</string>
 </resources>

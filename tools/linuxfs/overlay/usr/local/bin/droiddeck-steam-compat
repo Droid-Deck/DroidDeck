@@ -1,10 +1,11 @@
-#!/usr/bin/python3
+#!/usr/bin/python3 /usr/local/bin/droiddeck-helper
 import base64
 import ctypes
+import importlib.machinery
+import importlib.util
 import json
 import math
 import os
-import runpy
 import select
 import signal
 import socket
@@ -15,7 +16,16 @@ import threading
 import time
 
 HERE = os.path.dirname(os.path.realpath(__file__))
-COMPAT = runpy.run_path(os.path.join(HERE, "steam-compatibility"))
+
+
+def load_compat():
+    loader = importlib.machinery.SourceFileLoader("steam_compatibility", os.path.join(HERE, "steam-compatibility"))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return dict(vars(module))
+
+
+COMPAT = load_compat()
 BINDING = "droiddeckCompatChanged"
 BRIGHTNESS_BINDING = "droiddeckBrightnessChanged"
 CONTROLS_DIR = "/etc/droiddeck-device-controls"
@@ -29,6 +39,59 @@ LIBRARY_ART_JS = r"""
   const native = store.BHasCachedLibraryAsset.bind(store);
   store.BHasCachedLibraryAsset = (appid, version, type) => native(appid, version, type) || !version;
   window.__droiddeckLibraryArt = true;
+  return "installed";
+})()
+"""
+LIBRARY_COPIES_JS = r"""
+(() => {
+  if (window.__droiddeckLibraryCopies) return "present";
+  const store = typeof appStore === "object" ? appStore : null;
+  const lists = typeof collectionStore === "object" ? collectionStore : null;
+  if (!store || typeof lists?.OnAppOverviewChange !== "function") return "unavailable";
+  // Each library push makes Steam build new game lists whose MobX values are marked keepAlive. The lists they replace
+  // stay subscribed to the store for good, each with a copy of every game (446 MB after four hours).
+  const watchers = () => {
+    const symbol = Object.getOwnPropertySymbols(store).find(s => s.description === "mobx administration");
+    const all = new Set(), todo = [];
+    for (const value of store[symbol]?.values_?.values() ?? []) todo.push(...value.observers_ ?? []);
+    while (todo.length) {
+      const one = todo.pop();
+      if (all.has(one) || !(one.observers_ instanceof Set)) continue;
+      all.add(one);
+      todo.push(...one.observers_);
+    }
+    return all;
+  };
+  // A stale value is computed again before its next use, so dropping one that nothing watches changes no result.
+  const spent = one => one.keepAlive_ === true && !one.observers_.size && one.dependenciesState_ > 0 &&
+    !one.isComputing_ && typeof one.suspend_ === "function";
+  const release = () => {
+    let released = 0;
+    for (let pass = 0; pass < 20; pass++) {
+      const found = [...watchers()].filter(spent);
+      if (!found.length) break;
+      for (const one of found) {
+        one.keepAlive_ = false;
+        try { one.suspend_(); } finally { one.keepAlive_ = true; }
+        released++;
+      }
+    }
+    return released;
+  };
+  const self = { release, timer: 0 };
+  // UpdateAppOverview itself is a locked MobX action; it ends with this call.
+  const native = lists.OnAppOverviewChange;
+  const changed = function (...args) {
+    const result = native.apply(this, args);
+    if (!self.timer) self.timer = setTimeout(() => {
+      self.timer = 0;
+      try { release(); } catch (e) { console.error("DroidDeck library copies", e); }
+    }, 1000);
+    return result;
+  };
+  lists.OnAppOverviewChange = changed;
+  if (lists.OnAppOverviewChange !== changed) return "unavailable";
+  window.__droiddeckLibraryCopies = self;
   return "installed";
 })()
 """
@@ -1318,6 +1381,20 @@ def window_action(action):
         x11.XCloseDisplay(display)
 
 
+def trim_memory():
+    try:
+        ctypes.CDLL(None).malloc_trim(0)
+    except (OSError, AttributeError):
+        pass
+
+
+def release_memory():
+    """While a game runs: the app metadata of the whole library, which the next use reads back from its cache file."""
+    if COMPAT["APPINFO_CACHE"]:
+        COMPAT["APPINFO_CACHE"].clear()
+        trim_memory()
+
+
 class Helper:
     def __init__(self, steam_root, port, steamos=False, files_only=False):
         self.steam_root = steam_root
@@ -1690,9 +1767,10 @@ class Helper:
             if os.access(reaper, os.X_OK):
                 command = [reaper, "SteamLaunch", "AppId=769", "--"] + command
                 break
+        env = {name: value for name, value in os.environ.items() if name != "DD_HANDOFF"}
         try:
             proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                    stderr=subprocess.DEVNULL, start_new_session=True)
+                                    stderr=subprocess.DEVNULL, start_new_session=True, env=env)
             proc.stdin.write(json.dumps(options).encode("utf-8"))
             proc.stdin.close()
         except OSError as e:
@@ -1743,6 +1821,7 @@ class Helper:
                 page.call("Runtime.addBinding", {"name": FILE_BINDING})
                 page.evaluate(FILE_JS)
                 page.evaluate(LIBRARY_ART_JS)
+                page.evaluate(LIBRARY_COPIES_JS)
                 self.page = page
                 self.note_browser()
                 self.controls_state = None
@@ -1755,6 +1834,7 @@ class Helper:
             page.call("Runtime.addBinding", {"name": FILE_BINDING})
             page.evaluate(FILE_JS)
             page.evaluate(LIBRARY_ART_JS)
+            page.evaluate(LIBRARY_COPIES_JS)
             try:
                 page.evaluate(TOUR_JS)
             except RuntimeError:
@@ -2008,6 +2088,7 @@ class Helper:
             return
         self.tools_checked = now
         if COMPAT["game_running"]():
+            release_memory()
             return
         needed = COMPAT["valve_proton_needed"](self.steam_root, None if refresh else self.valve_names)
         for app, action in COMPAT["tool_downloads"](self.steam_root, needed):
@@ -2079,6 +2160,7 @@ class Helper:
         retry = not self.reconcile()
         retry_at, delay = 0, 1
         self.ensure_tools(refresh=retry)
+        trim_memory()
         while True:
             self.sync_controls()
             self.sync_frame_limit()

@@ -813,6 +813,15 @@
     <string name="drawer_fxaa">FXAA (изглаждане на ръбове)</string>
     <string name="drawer_toon">Карикатурни контури</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">Класически</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">Преносим LCD</string>
+    <string name="drawer_crt_curvature">Извивка на CRT</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">Филтриране на текстури</string>
     <string name="drawer_texture_hint">Игри с DirectX 9–11, от следващото им стартиране.</string>
@@ -1393,6 +1402,20 @@
     <string name="air_trigger_rate_low">Ниска</string>
     <string name="air_trigger_rate_normal">Нормална</string>
     <string name="air_trigger_rate_high">Висока</string>
+    <string name="redmagic_perf_title">Режим на производителност</string>
+    <string name="redmagic_perf_leave">Оставяне на RedMagic</string>
+    <string name="redmagic_perf_default">Използване на стандартния (%1$s)</string>
+    <string name="redmagic_perf_hint">Режимът на производителност на RedMagic, докато работи игра. Връща се, когато сесията приключи. Diablo остава в наслагването на RedMagic.</string>
+    <string name="redmagic_perf_unpaired">Изисква сдвояване на безжичното отстраняване на грешки. Дотогава режимът се оставя на RedMagic.</string>
+    <string name="redmagic_perf_needs_pairing">Изисква сдвояване</string>
+    <string name="redmagic_app_reading">Четене на режима на RedMagic…</string>
+    <string name="redmagic_app_held">RedMagic има: %1$s</string>
+    <string name="redmagic_app_other">Собствена стойност на RedMagic (%1$s)</string>
+    <string name="redmagic_app_failed">Режимът на RedMagic не можа да бъде прочетен или зададен: %1$s</string>
+    <string name="redmagic_live_hint_game">Запазва се за тази игра, така че се променя и настройката ѝ за стартиране. Прилага се сега и се връща, когато сесията приключи.</string>
+    <string name="redmagic_live_hint_default">Няма работеща игра, така че това променя стандартната стойност за всички игри. Прилага се сега.</string>
+    <string name="redmagic_live_diablo">Diablo е включен за DroidDeck, така че режимът се задава в наслагването на RedMagic.</string>
+    <string name="redmagic_live_not_listed">RedMagic няма посочен режим за DroidDeck, така че няма какво да се променя.</string>
     <string name="ctrl_dead_zone">Мъртва зона на стика</string>
     <string name="ctrl_steam_button">Бутон Steam</string>
     <string name="ctrl_qam_button">Бутон QAM</string>
@@ -2592,6 +2615,8 @@
     <string name="cmgr_nightly_replaced">Изтеглянето не бе успешно: тази нощна версия може да е заменена с по-нова. Обновете списъка и опитайте отново.</string>
     <string name="cmgr_list_predates_checksums">Този списък с пакети е отпреди въвеждането на контролни суми - обнови го и опитай отново</string>
     <string name="cmgr_checksum_mismatch">Несъответствие в контролната сума</string>
+    <string name="cmgr_recovery_mismatch">Не може да се потвърди, че това изтегляне съответства на избрания пакет. Изчистете настройката за играта или възстановете оригиналния компонент, преди да изтеглите заместител.</string>
+    <string name="cmgr_saved_session">Запазено състояние може все още да използва тези файлове. Заредете всяко запазено състояние, запазете в играта и затворете сесията. След това опитайте отново.</string>
     <string name="sprefs_upscaler_linear">Линейно</string>
     <string name="sprefs_upscaler_nearest">Най-близко</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR (качество)</string>
@@ -3479,6 +3504,7 @@
     <string name="storage_other_apps">Други приложения за Android</string>
     <string name="storage_safe_now">Може да се освободи сега</string>
     <string name="storage_safe_hint">Неизползвани среди, остатъци, стари логове</string>
+    <string name="storage_safe_hint_protected">Оценката не включва защитените остатъчни префикси; диалогът за почистване показва какво може да се освободи при включена защита.</string>
     <string name="storage_clean_up">Почистване…</string>
     <string name="storage_session_running">Спри сесията, за да почистиш или изтриеш нещо. Размерите остават видими.</string>
     <string name="storage_default_group">Място за инсталиране</string>
@@ -3526,6 +3552,8 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">Почистване</string>
     <string name="storage_clean_up_lede">Нищо тук не засяга инсталирани игри или текущи изтегляния.</string>
+    <string name="storage_keep_game_files">Запазване на локалните файлове на игрите</string>
+    <string name="storage_keep_game_files_detail">Пропуска остатъчните префикси на игрите и кешовете на шейдърите. Изключете, за да ги включите в почистването.</string>
     <string name="storage_nothing_to_clean">В момента няма какво да се почисти.</string>
     <string name="storage_selected">Избрано: %1$s · %2$s → %3$s ще се освободят</string>
     <string name="storage_cleaning">Почистване…</string>
@@ -4087,8 +4115,6 @@
     <string name="setup_bg_limit">Фонови приложения по време на сесия</string>
     <string name="setup_bg_limit_hint">Докато сесията работи, Android държи в кеша най-много толкова приложения и затваря останалите, за да получи играта тяхната памет. DroidDeck връща предишното ограничение, когато сесията приключи. Безжичното отстраняване на грешки трябва да е включено.</string>
     <string name="setup_bg_limit_4">Най-много 4</string>
-    <string name="setup_bg_limit_1">Най-много 1</string>
-    <string name="setup_bg_limit_0">Нито едно</string>
     <string name="setup_adb_pair">Безжично отстраняване на грешки</string>
     <string name="setup_adb_pair_hint">Сдвоява DroidDeck с безжичното отстраняване на грешки на Android за опциите по-горе. Ограничението на дъщерните процеси остава изключено.</string>
     <string name="setup_adb_pair_button">Сдвояване</string>
@@ -4313,6 +4339,7 @@
     <string name="wow_chat_voice">Гласово въвеждане</string>
     <string name="wow_chat_remember">Запомни този избор</string>
     <string name="wow_chat_ask">Питай всеки път</string>
+    <string name="wow_chat_game">Въвеждане в играта</string>
     <string name="wow_chat_send">Изпрати</string>
     <string name="wow_chat_listening">Слушане…</string>
     <string name="wow_chat_voice_unavailable">Гласовото въвеждане не е налично на това устройство.</string>
@@ -5179,6 +5206,9 @@
     <string name="npu_reset_title">Нулиране на мащабирането на %1$s?</string>
     <string name="npu_reset_body">Мащабирането за тази игра ще бъде изключено.</string>
     <string name="npu_recheck">Провери NPU отново</string>
+    <string name="library_non_steam_games">Игри извън Steam</string>
+    <string name="library_non_steam_game">Игра извън Steam</string>
+    <string name="edit_launch_options_shortcut_hint">Тези настройки се пазят от Steam за собствените му преки пътища. Променете ги в Steam.</string>
     <string name="apps_add_to_steam">Добавяне в Steam</string>
     <string name="apps_remove_from_steam">Премахване от Steam</string>
     <string name="apps_steam_pairing_required">Свържете безжичното отстраняване на грешки в Настройки на DroidDeck → Производителност → Памет, след което рестартирайте Steam.</string>
@@ -5233,4 +5263,21 @@
         <item quantity="one">Това инсталиране може да изтрие %d запазено състояние. За да запазите напредъка си, отменете, заредете състоянието и запишете в играта. Обикновените запазвания в играта не се засягат.</item>
         <item quantity="other">Това инсталиране може да изтрие %d запазени състояния. За да запазите напредъка си, отменете, заредете всяко състояние и запишете в играта. Обикновените запазвания в играта не се засягат.</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">Вибрация на виртуалните контроли</string>
+    <string name="ctrl_virtual_haptics_hint">Вибрира и при екранните контроли върху играта със силата на всеки бутон от редактора на оформления. Контролите на втория екран винаги вибрират.</string>
+    <string name="ctrl_rumble_left_min">Минимум на левия мотор</string>
+    <string name="ctrl_rumble_left_max">Максимум на левия мотор</string>
+    <string name="ctrl_rumble_right_min">Минимум на десния мотор</string>
+    <string name="ctrl_rumble_right_max">Максимум на десния мотор</string>
+    <string name="ctrl_rumble_min_hint">Усилва слабата вибрация, за да се усеща. Диапазон от %1$d до %2$d.</string>
+    <string name="ctrl_rumble_max_hint">Ограничава най-силната вибрация. 0 изключва този мотор.</string>
+    <string name="input_haptics_title">Вибрация на бутона (по подразбиране %1$d, %2$d мс)</string>
+    <string name="input_haptics_strength">Сила на вибрацията</string>
+    <string name="input_haptics_strength_hint">0 изключва вибрацията за този бутон</string>
+    <string name="input_haptics_duration">Продължителност на вибрацията</string>
+    <string name="input_haptics_off">Изкл.</string>
+    <string name="input_haptics_light">Лека</string>
+    <string name="input_haptics_crisp">Отчетлива</string>
+    <string name="input_haptics_heavy">Силна</string>
+    <string name="input_haptics_reset">По подразбиране</string>
 </resources>

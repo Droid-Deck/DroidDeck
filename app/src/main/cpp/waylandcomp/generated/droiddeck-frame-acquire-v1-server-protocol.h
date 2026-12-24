@@ -83,14 +83,16 @@ struct droiddeck_frame_acquire_v1_interface {
 	 *
 	 * After wl_surface.attach of a non-null buffer, and before its
 	 * next wl_surface.commit, send the producer's final writer fence
-	 * for that exact attachment. This outer probe requires that fence
-	 * to have already successfully signaled. The fence must be a real
+	 * for that exact attachment. In version 1 that fence must have
+	 * signaled successfully. From version 2 on it may still be
+	 * pending: the receiver gives it to the display, or orders its
+	 * own copy behind it on the GPU. The fence must be a real
 	 * Linux sync_file, not a dma-buf, eventfd, or Vulkan OPAQUE_FD.
 	 * The server consumes its received descriptor once for that
 	 * attachment; the caller closes its local FD after marshalling.
 	 *
 	 * The receiver validates the matching pending surface and buffer
-	 * and validates the descriptor. A duplicate, invalid, pending or
+	 * and validates the descriptor. A duplicate, invalid or
 	 * mismatched request is a protocol error; it is never downgraded
 	 * to implicit sync. Another attach (even the same wl_buffer),
 	 * detach, surface/resource loss or supersession makes the old

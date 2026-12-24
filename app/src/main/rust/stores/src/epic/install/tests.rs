@@ -406,6 +406,7 @@ fn fresh_install_then_rerun_then_repair() {
     assert_eq!(done.launch_exe, "a.bin");
     assert_eq!(done.prereq_path, "redist/setup.exe");
     assert!(done.prereq_read);
+    assert_eq!(done.to_json()["args"], serde_json::json!(["-PCStore=EGS", "-log=a b.txt"]));
     assert_eq!(done.deployment_id, "dep");
     assert_eq!(done.disk_bytes, 4000 + 2096 + 100);
     assert_eq!(events.replaced.load(Ordering::SeqCst), 1);

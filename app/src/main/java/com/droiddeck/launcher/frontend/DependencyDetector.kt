@@ -58,6 +58,9 @@ object DependencyDetector {
     fun detect(gameDir: File): List<Recommendation> {
         if (!gameDir.isDirectory) return emptyList()
         val hits = LinkedHashMap<String, Recommendation>()
+        val dotnetFolders = HashMap<String, MutableSet<File>>()
+        val dotnetFiles = HashSet<String>()
+        val ownVersion = HashSet<File>()
         var visited = 0
 
         fun consider(f: File, isDir: Boolean, insideRedist: Boolean) {
@@ -66,6 +69,18 @@ object DependencyDetector {
             val kind = if (insideRedist || isDir || name.endsWith(".exe") || name.endsWith(".msi") || name.endsWith(".cab"))
                 Kind.BUNDLED else Kind.SHIPPED
             for (comp in classify(path, name, isDir)) {
+                if (comp.startsWith("dotnet")) {
+                    val folder = when {
+                        isDir -> f
+                        !isInstaller(name) && dotnetComponent(name) != comp && dotnetComponent(path.substringBeforeLast('/', "")) == comp -> f.parentFile
+                        else -> null
+                    }
+                    if (folder != null) dotnetFolders.getOrPut(comp) { mutableSetOf() } += versionFolder(gameDir, folder, comp)
+                    else dotnetFiles += comp
+                    if (!isDir && isInstaller(name) && dotnetComponent(name) != null) {
+                        ownVersion += generateSequence(f.parentFile) { it.parentFile }.takeWhile { it != gameDir }
+                    }
+                }
                 val existing = hits[comp]
                 if (existing == null) {
                     hits[comp] = Recommendation(comp, LABELS[comp] ?: comp, relativeReason(gameDir, f), kind)
@@ -96,6 +111,7 @@ object DependencyDetector {
 
         return try {
             walk(gameDir, 0, false)
+            for ((comp, folders) in dotnetFolders) if (comp !in dotnetFiles && folders.all { it in ownVersion }) hits.remove(comp)
             resolveLooseVcredist(hits)
             hits.values.sortedBy { INSTALL_ORDER.indexOf(it.componentName).let { i -> if (i < 0) 999 else i } }
         } catch (_: Throwable) {
@@ -119,6 +135,11 @@ object DependencyDetector {
         val hasSpecific = hits.keys.any { it in YEAR_TO_VCREDIST.values }
         if (!hasSpecific) hits["vcredist2022"] = loose.copy(componentName = "vcredist2022", label = LABELS["vcredist2022"]!!)
     }
+
+    private fun versionFolder(gameDir: File, folder: File, comp: String): File =
+        generateSequence(folder) { it.parentFile }
+            .takeWhile { it != gameDir && dotnetComponent(relativeReason(gameDir, it).lowercase(Locale.US)) == comp }
+            .lastOrNull() ?: folder
 
     private fun relativeReason(gameDir: File, f: File): String {
         val g = gameDir.path.replace('\\', '/')
@@ -160,7 +181,7 @@ object DependencyDetector {
         }
         if (path.contains("xna")) return listOf(if (path.contains("3.1") || path.contains("3_1") || path.contains("v31")) "xna31" else "xna40")
         if (path.contains("dotnet") || path.contains(".net") || name.startsWith("ndp") || name.startsWith("dotnetfx") || name.contains("windowsdesktop-runtime")) {
-            val comp = dotnetComponent("$path $name")
+            val comp = dotnetComponent(if (isInstaller(name)) name else if (isDir) path else folders) ?: dotnetComponent(path)
             return when {
                 comp != null -> listOf(comp)
                 isDir || CORE_RUNTIME.containsMatchIn(path) -> emptyList()
@@ -189,6 +210,8 @@ object DependencyDetector {
         "3" to "dotnetcoredesktop3", "5" to "dotnet50", "6" to "dotnetcoredesktop6", "7" to "dotnetcoredesktop7", "8" to "dotnetcoredesktop8",
     )
 
+    private fun isInstaller(name: String): Boolean = name.endsWith(".exe") || name.endsWith(".msi")
+
     private fun dotnetComponent(s: String): String? {
         CORE_RUNTIME.find(s)?.let { return CORE_RUNTIMES[it.groupValues[1]] }
         return byVersion(s)
@@ -201,7 +224,7 @@ object DependencyDetector {
         s.contains("ndp48") || s.contains("fx48") || s.contains("4.8") -> "dotnet48"
         s.contains("ndp472") || s.contains("4.7.2") -> "dotnet472"
         s.contains("ndp46") || s.contains("4.6") -> "dotnet46"
-        s.contains("ndp452") || s.contains("4.5.2") -> "dotnet452"
+        s.contains("fx451") || s.contains("ndp451") || s.contains("4.5.1") || s.contains("fx452") || s.contains("ndp452") || s.contains("4.5.2") -> "dotnet452"
         s.contains("dotnetfx45") || s.contains("ndp45") || s.contains("4.5") -> "dotnet45"
         s.contains("dotnetfx40") || s.contains("ndp40") || s.contains("4.0") -> "dotnet40"
         s.contains("dotnetfx35") || s.contains("3.5") -> "dotnet35"

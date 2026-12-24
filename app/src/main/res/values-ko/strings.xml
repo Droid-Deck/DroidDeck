@@ -811,6 +811,15 @@
     <string name="drawer_fxaa">FXAA(가장자리 보정)</string>
     <string name="drawer_toon">툰 윤곽선</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">클래식</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">휴대용 LCD</string>
+    <string name="drawer_crt_curvature">CRT 곡률</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">텍스처 필터링</string>
     <string name="drawer_texture_hint">DirectX 9–11 게임, 다음 실행부터 적용.</string>
@@ -1386,6 +1395,20 @@
     <string name="air_trigger_rate_low">낮음</string>
     <string name="air_trigger_rate_normal">보통</string>
     <string name="air_trigger_rate_high">높음</string>
+    <string name="redmagic_perf_title">성능 모드</string>
+    <string name="redmagic_perf_leave">RedMagic에 맡기기</string>
+    <string name="redmagic_perf_default">기본값 사용(%1$s)</string>
+    <string name="redmagic_perf_hint">게임이 실행되는 동안 사용할 RedMagic 성능 모드입니다. 세션이 끝나면 원래대로 돌아갑니다. Diablo는 계속 RedMagic 오버레이에서 설정합니다.</string>
+    <string name="redmagic_perf_unpaired">무선 디버깅 페어링이 필요합니다. 그때까지는 모드를 RedMagic에 맡깁니다.</string>
+    <string name="redmagic_perf_needs_pairing">페어링 필요</string>
+    <string name="redmagic_app_reading">RedMagic 모드를 읽는 중…</string>
+    <string name="redmagic_app_held">RedMagic 설정: %1$s</string>
+    <string name="redmagic_app_other">RedMagic 자체 값(%1$s)</string>
+    <string name="redmagic_app_failed">RedMagic 모드를 읽거나 설정할 수 없습니다: %1$s</string>
+    <string name="redmagic_live_hint_game">이 게임에 저장되므로 실행 설정도 함께 바뀝니다. 지금 적용되고 세션이 끝나면 원래대로 돌아갑니다.</string>
+    <string name="redmagic_live_hint_default">실행 중인 게임이 없으므로 모든 게임의 기본값이 바뀝니다. 지금 적용됩니다.</string>
+    <string name="redmagic_live_diablo">DroidDeck에 Diablo가 켜져 있어 모드는 RedMagic 오버레이에서 설정합니다.</string>
+    <string name="redmagic_live_not_listed">RedMagic에 DroidDeck용 모드가 등록되어 있지 않아 변경할 것이 없습니다.</string>
     <string name="ctrl_dead_zone">스틱 데드존</string>
     <string name="ctrl_steam_button">Steam 버튼</string>
     <string name="ctrl_qam_button">QAM 버튼</string>
@@ -2566,6 +2589,8 @@
     <string name="cmgr_nightly_replaced">다운로드 실패: 이 나이틀리 빌드가 더 새로운 빌드로 교체되었을 수 있습니다. 목록을 새로 고친 후 다시 시도하세요.</string>
     <string name="cmgr_list_predates_checksums">이 패키지 목록은 체크섬 도입 이전의 것입니다. 새로 고친 후 다시 시도하세요</string>
     <string name="cmgr_checksum_mismatch">체크섬 불일치</string>
+    <string name="cmgr_recovery_mismatch">이 다운로드가 선택한 패키지와 일치하는지 확인할 수 없습니다. 대체 파일을 다운로드하기 전에 게임별 설정을 지우거나 원래 구성 요소를 복원하세요.</string>
+    <string name="cmgr_saved_session">저장된 상태가 아직 이 파일을 사용할 수 있습니다. 저장된 상태를 각각 불러와 게임 안에서 저장하고 세션을 종료한 다음 다시 시도하세요.</string>
     <string name="sprefs_upscaler_linear">선형</string>
     <string name="sprefs_upscaler_nearest">최근접</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR(품질)</string>
@@ -3449,6 +3474,7 @@
     <string name="storage_other_apps">다른 Android 앱</string>
     <string name="storage_safe_now">지금 안전하게 확보 가능</string>
     <string name="storage_safe_hint">사용하지 않는 런타임, 잔여물, 오래된 로그</string>
+    <string name="storage_safe_hint_protected">예상치에는 보호된 잔여 게임 프리픽스가 포함되지 않습니다. 보호가 켜져 있을 때 확보할 수 있는 공간은 정리 대화상자에서 확인할 수 있습니다.</string>
     <string name="storage_clean_up">정리…</string>
     <string name="storage_session_running">세션을 중지해야 정리하거나 제거할 수 있습니다. 용량은 계속 표시됩니다.</string>
     <string name="storage_default_group">설치 위치</string>
@@ -3496,6 +3522,8 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">정리</string>
     <string name="storage_clean_up_lede">설치된 게임이나 진행 중인 다운로드에는 영향을 주지 않습니다.</string>
+    <string name="storage_keep_game_files">로컬 게임 파일 유지</string>
+    <string name="storage_keep_game_files_detail">남은 게임 프리픽스와 셰이더 캐시를 건너뜁니다. 정리에 포함하려면 끄세요.</string>
     <string name="storage_nothing_to_clean">지금은 정리할 항목이 없습니다.</string>
     <string name="storage_selected">선택: %1$s · %2$s → 사용 가능 %3$s</string>
     <string name="storage_cleaning">정리 중…</string>
@@ -4057,8 +4085,6 @@
     <string name="setup_bg_limit">세션 중 백그라운드 앱</string>
     <string name="setup_bg_limit_hint">세션이 실행되는 동안 Android가 캐시에 두는 앱을 이 개수까지로 제한하고 나머지는 닫아 게임이 그 메모리를 쓰게 합니다. 세션이 끝나면 원래대로 돌아갑니다. 무선 디버깅이 켜져 있어야 합니다.</string>
     <string name="setup_bg_limit_4">최대 4개</string>
-    <string name="setup_bg_limit_1">최대 1개</string>
-    <string name="setup_bg_limit_0">없음</string>
     <string name="setup_adb_pair">무선 디버깅</string>
     <string name="setup_adb_pair_hint">위 옵션을 위해 DroidDeck을 Android 무선 디버깅과 페어링합니다. 하위 프로세스 제한은 꺼진 상태로 유지됩니다.</string>
     <string name="setup_adb_pair_button">페어링</string>
@@ -4282,6 +4308,7 @@
     <string name="wow_chat_voice">음성 입력</string>
     <string name="wow_chat_remember">이 선택 기억하기</string>
     <string name="wow_chat_ask">매번 묻기</string>
+    <string name="wow_chat_game">게임 내 입력</string>
     <string name="wow_chat_send">보내기</string>
     <string name="wow_chat_listening">듣는 중…</string>
     <string name="wow_chat_voice_unavailable">이 기기에서는 음성 입력을 사용할 수 없습니다.</string>
@@ -5148,6 +5175,9 @@
     <string name="npu_reset_title">%1$s의 업스케일러를 초기화하시겠습니까?</string>
     <string name="npu_reset_body">이 게임의 업스케일러가 꺼집니다.</string>
     <string name="npu_recheck">NPU 다시 확인</string>
+    <string name="library_non_steam_games">비 Steam 게임</string>
+    <string name="library_non_steam_game">비 Steam 게임</string>
+    <string name="edit_launch_options_shortcut_hint">이 옵션은 Steam이 자체 바로 가기용으로 보관합니다. Steam에서 변경하세요.</string>
     <string name="apps_add_to_steam">Steam에 추가</string>
     <string name="apps_remove_from_steam">Steam에서 제거</string>
     <string name="apps_steam_pairing_required">DroidDeck 설정 → 성능 → 메모리에서 무선 디버깅을 페어링한 다음 Steam을 다시 시작하세요.</string>
@@ -5200,4 +5230,21 @@
     <plurals name="upd_save_states_warning">
         <item quantity="other">이 설치는 %d개의 상태 저장을 버릴 수 있습니다. 진행 상황을 유지하려면 취소한 뒤 각 상태를 불러와 게임 내에서 저장하세요. 일반 게임 내 저장에는 영향을 주지 않습니다.</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">가상 컨트롤러 진동</string>
+    <string name="ctrl_virtual_haptics_hint">게임 위의 화면 컨트롤에서도 레이아웃 편집기에서 정한 버튼별 세기로 진동합니다. 두 번째 화면의 컨트롤은 항상 진동합니다.</string>
+    <string name="ctrl_rumble_left_min">왼쪽 모터 최솟값</string>
+    <string name="ctrl_rumble_left_max">왼쪽 모터 최댓값</string>
+    <string name="ctrl_rumble_right_min">오른쪽 모터 최솟값</string>
+    <string name="ctrl_rumble_right_max">오른쪽 모터 최댓값</string>
+    <string name="ctrl_rumble_min_hint">약한 진동을 느낄 수 있도록 키웁니다. 범위 %1$d~%2$d.</string>
+    <string name="ctrl_rumble_max_hint">가장 강한 진동을 제한합니다. 0이면 이 모터가 꺼집니다.</string>
+    <string name="input_haptics_title">버튼 진동(기본값 %1$d, %2$dms)</string>
+    <string name="input_haptics_strength">진동 세기</string>
+    <string name="input_haptics_strength_hint">0이면 이 버튼의 진동이 꺼집니다</string>
+    <string name="input_haptics_duration">진동 시간</string>
+    <string name="input_haptics_off">끔</string>
+    <string name="input_haptics_light">약하게</string>
+    <string name="input_haptics_crisp">또렷하게</string>
+    <string name="input_haptics_heavy">강하게</string>
+    <string name="input_haptics_reset">기본값</string>
 </resources>

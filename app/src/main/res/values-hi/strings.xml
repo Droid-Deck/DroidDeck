@@ -813,6 +813,15 @@
     <string name="drawer_fxaa">FXAA (एज स्मूदिंग)</string>
     <string name="drawer_toon">टून आउटलाइन</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">क्लासिक</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">हैंडहेल्ड LCD</string>
+    <string name="drawer_crt_curvature">CRT वक्रता</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">टेक्सचर फ़िल्टरिंग</string>
     <string name="drawer_texture_hint">DirectX 9–11 गेम, उनके अगले लॉन्च से।</string>
@@ -1393,6 +1402,20 @@
     <string name="air_trigger_rate_low">कम</string>
     <string name="air_trigger_rate_normal">सामान्य</string>
     <string name="air_trigger_rate_high">ज़्यादा</string>
+    <string name="redmagic_perf_title">परफ़ॉर्मेंस मोड</string>
+    <string name="redmagic_perf_leave">RedMagic पर छोड़ें</string>
+    <string name="redmagic_perf_default">डिफ़ॉल्ट का उपयोग करें (%1$s)</string>
+    <string name="redmagic_perf_hint">गेम चलने के दौरान RedMagic का परफ़ॉर्मेंस मोड। सेशन खत्म होने पर वापस कर दिया जाता है। Diablo, RedMagic ओवरले में ही रहता है।</string>
+    <string name="redmagic_perf_unpaired">इसके लिए वायरलेस डीबगिंग का पेयर होना ज़रूरी है। तब तक मोड RedMagic पर छोड़ा जाता है।</string>
+    <string name="redmagic_perf_needs_pairing">पेयरिंग ज़रूरी है</string>
+    <string name="redmagic_app_reading">RedMagic का मोड पढ़ा जा रहा है…</string>
+    <string name="redmagic_app_held">RedMagic में है: %1$s</string>
+    <string name="redmagic_app_other">RedMagic का अपना मान (%1$s)</string>
+    <string name="redmagic_app_failed">RedMagic का मोड पढ़ा या सेट नहीं किया जा सका: %1$s</string>
+    <string name="redmagic_live_hint_game">इस गेम के लिए सेव किया गया, इसलिए इसकी लॉन्च सेटिंग भी बदलती है। अभी लागू होता है और सेशन खत्म होने पर वापस कर दिया जाता है।</string>
+    <string name="redmagic_live_hint_default">कोई गेम नहीं चल रहा है, इसलिए यह हर गेम का डिफ़ॉल्ट बदलता है। अभी लागू होता है।</string>
+    <string name="redmagic_live_diablo">DroidDeck के लिए Diablo चालू है, इसलिए मोड RedMagic ओवरले में सेट किया जाता है।</string>
+    <string name="redmagic_live_not_listed">RedMagic में DroidDeck के लिए कोई मोड सूचीबद्ध नहीं है, इसलिए बदलने के लिए कुछ नहीं है।</string>
     <string name="ctrl_dead_zone">स्टिक का डेड ज़ोन</string>
     <string name="ctrl_steam_button">Steam बटन</string>
     <string name="ctrl_qam_button">QAM बटन</string>
@@ -2592,6 +2615,8 @@
     <string name="cmgr_nightly_replaced">डाउनलोड विफल: हो सकता है यह नाइटली बिल्ड किसी नए बिल्ड से बदल दिया गया हो। सूची रीफ़्रेश करें और फिर से कोशिश करें।</string>
     <string name="cmgr_list_predates_checksums">यह पैकेज लिस्ट चेकसम से पुरानी है - इसे रीफ़्रेश करें और फिर कोशिश करें</string>
     <string name="cmgr_checksum_mismatch">चेकसम मेल नहीं खाया</string>
+    <string name="cmgr_recovery_mismatch">यह पुष्टि नहीं हो सकती कि यह डाउनलोड चुने गए पैकेज से मेल खाता है। बदला हुआ पैकेज डाउनलोड करने से पहले गेम का ओवरराइड हटाएँ या मूल कंपोनेंट बहाल करें।</string>
+    <string name="cmgr_saved_session">कोई सेव स्टेट अब भी इन फ़ाइलों का उपयोग कर सकता है। हर सेव स्टेट लोड करें, गेम के अंदर सेव करें और सेशन बंद करें। फिर दोबारा कोशिश करें।</string>
     <string name="sprefs_upscaler_linear">लीनियर</string>
     <string name="sprefs_upscaler_nearest">निअरेस्ट</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR (क्वालिटी)</string>
@@ -3479,6 +3504,7 @@
     <string name="storage_other_apps">दूसरे Android ऐप</string>
     <string name="storage_safe_now">अभी खाली की जा सकती है</string>
     <string name="storage_safe_hint">अप्रयुक्त रनटाइम, बचे अवशेष, पुराने लॉग</string>
+    <string name="storage_safe_hint_protected">अनुमान में सुरक्षित रखे गए बचे हुए गेम प्रीफ़िक्स शामिल नहीं हैं; सुरक्षा चालू होने पर सफ़ाई संवाद बताता है कि कितनी जगह खाली की जा सकती है।</string>
     <string name="storage_clean_up">साफ़ कर रहे हैं…</string>
     <string name="storage_session_running">साफ़ करने या कुछ हटाने के लिए सेशन रोकें। आकार दिखते रहेंगे।</string>
     <string name="storage_default_group">इंस्टॉल की जगह</string>
@@ -3526,6 +3552,8 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">साफ़ करें</string>
     <string name="storage_clean_up_lede">यहाँ कुछ भी इंस्टॉल किए गेम या चालू डाउनलोड को नहीं छूता।</string>
+    <string name="storage_keep_game_files">स्थानीय गेम फ़ाइलें सुरक्षित रखें</string>
+    <string name="storage_keep_game_files_detail">बचे हुए गेम प्रीफ़िक्स और शेडर कैश छोड़ देता है। इन्हें सफ़ाई में शामिल करने के लिए इसे बंद करें।</string>
     <string name="storage_nothing_to_clean">अभी साफ़ करने के लिए कुछ नहीं है।</string>
     <string name="storage_selected">चुना गया: %1$s · %2$s → %3$s खाली होगा</string>
     <string name="storage_cleaning">साफ़ कर रहे हैं…</string>
@@ -4087,8 +4115,6 @@
     <string name="setup_bg_limit">सेशन के दौरान बैकग्राउंड ऐप</string>
     <string name="setup_bg_limit_hint">सेशन चलते समय Android ज़्यादा से ज़्यादा इतने ऐप कैश में रखता है और बाकी बंद कर देता है, ताकि गेम को उनकी मेमोरी मिले। सेशन खत्म होने पर DroidDeck सीमा को पहले जैसा कर देता है। वायरलेस डीबगिंग चालू होनी चाहिए।</string>
     <string name="setup_bg_limit_4">ज़्यादा से ज़्यादा 4</string>
-    <string name="setup_bg_limit_1">ज़्यादा से ज़्यादा 1</string>
-    <string name="setup_bg_limit_0">कोई नहीं</string>
     <string name="setup_adb_pair">वायरलेस डीबगिंग</string>
     <string name="setup_adb_pair_hint">ऊपर दिए गए विकल्पों के लिए DroidDeck को Android की वायरलेस डीबगिंग से पेयर करता है। चाइल्ड-प्रोसेस सीमा बंद ही रहती है।</string>
     <string name="setup_adb_pair_button">पेयर करें</string>
@@ -4313,6 +4339,7 @@
     <string name="wow_chat_voice">आवाज़ से टाइप करें</string>
     <string name="wow_chat_remember">यह चुनाव याद रखें</string>
     <string name="wow_chat_ask">हर बार पूछें</string>
+    <string name="wow_chat_game">गेम में टाइप करें</string>
     <string name="wow_chat_send">भेजें</string>
     <string name="wow_chat_listening">सुन रहा है…</string>
     <string name="wow_chat_voice_unavailable">इस डिवाइस पर आवाज़ से टाइपिंग उपलब्ध नहीं है।</string>
@@ -5179,6 +5206,9 @@
     <string name="npu_reset_title">%1$s का अपस्केलर रीसेट करें?</string>
     <string name="npu_reset_body">इस गेम के लिए अपस्केलर बंद कर दिया जाएगा।</string>
     <string name="npu_recheck">NPU फिर से जांचें</string>
+    <string name="library_non_steam_games">गैर-Steam गेम</string>
+    <string name="library_non_steam_game">गैर-Steam गेम</string>
+    <string name="edit_launch_options_shortcut_hint">ये विकल्प Steam अपने शॉर्टकट के लिए रखता है। इन्हें Steam में बदलें।</string>
     <string name="apps_add_to_steam">Steam में जोड़ें</string>
     <string name="apps_remove_from_steam">Steam से हटाएँ</string>
     <string name="apps_steam_pairing_required">DroidDeck सेटिंग → परफ़ॉर्मेंस → मेमोरी में वायरलेस डीबगिंग को पेयर करें, फिर Steam को रीस्टार्ट करें।</string>
@@ -5233,4 +5263,21 @@
         <item quantity="one">यह इंस्टॉल %d सेव स्टेट को फेंक सकता है। अपनी प्रगति बनाए रखने के लिए रद्द करें, स्टेट लोड करें और गेम में सेव करें। नियमित इन-गेम सेव प्रभावित नहीं होतीं।</item>
         <item quantity="other">यह इंस्टॉल %d सेव स्टेट फेंक सकता है। अपनी प्रगति बनाए रखने के लिए रद्द करें, हर स्टेट लोड करें और गेम में सेव करें। नियमित इन-गेम सेव प्रभावित नहीं होतीं।</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">वर्चुअल कंट्रोलर वाइब्रेशन</string>
+    <string name="ctrl_virtual_haptics_hint">गेम के ऊपर दिखने वाले ऑन-स्क्रीन कंट्रोल पर भी वाइब्रेट करें, हर बटन की लेआउट एडिटर में तय तीव्रता के साथ। दूसरी स्क्रीन के कंट्रोल हमेशा वाइब्रेट करते हैं।</string>
+    <string name="ctrl_rumble_left_min">बाईं मोटर का न्यूनतम</string>
+    <string name="ctrl_rumble_left_max">बाईं मोटर का अधिकतम</string>
+    <string name="ctrl_rumble_right_min">दाईं मोटर का न्यूनतम</string>
+    <string name="ctrl_rumble_right_max">दाईं मोटर का अधिकतम</string>
+    <string name="ctrl_rumble_min_hint">कमज़ोर वाइब्रेशन को बढ़ाता है ताकि वह महसूस हो। सीमा %1$d से %2$d।</string>
+    <string name="ctrl_rumble_max_hint">सबसे तेज़ वाइब्रेशन को सीमित करता है। 0 इस मोटर को बंद करता है।</string>
+    <string name="input_haptics_title">बटन वाइब्रेशन (डिफ़ॉल्ट %1$d, %2$d ms)</string>
+    <string name="input_haptics_strength">वाइब्रेशन की तीव्रता</string>
+    <string name="input_haptics_strength_hint">0 इस बटन का वाइब्रेशन बंद करता है</string>
+    <string name="input_haptics_duration">वाइब्रेशन की अवधि</string>
+    <string name="input_haptics_off">बंद</string>
+    <string name="input_haptics_light">हल्का</string>
+    <string name="input_haptics_crisp">तीखा</string>
+    <string name="input_haptics_heavy">तेज़</string>
+    <string name="input_haptics_reset">डिफ़ॉल्ट</string>
 </resources>
