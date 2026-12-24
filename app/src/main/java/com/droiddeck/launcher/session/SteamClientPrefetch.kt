@@ -498,9 +498,14 @@ object SteamClientPrefetch {
                 moveVerifiedIfPresent(cache, steamPackageDir, block.file, block.size, block.sha2, verifiedInSession, allowHashing)
             }
         }
+        val completePartSizes = blocks.associate { "${it.preferredFile}.part" to it.preferredSize }
         cache.listFiles()?.forEach { f ->
-            if (f.name.endsWith(".part") || f.name == ".preapply-tmp") {
+            if (f.name == ".preapply-tmp") {
                 f.deleteRecursively()
+            } else if (f.name.endsWith(".part")) {
+                val expectedSize = completePartSizes[f.name] ?: 0L
+                val keepComplete = expectedSize > 0L && f.isFile && f.length() == expectedSize
+                if (!keepComplete) f.deleteRecursively()
             }
         }
         if (cache.listFiles().isNullOrEmpty()) {

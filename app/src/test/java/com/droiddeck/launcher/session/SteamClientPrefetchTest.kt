@@ -411,4 +411,28 @@ class SteamClientPrefetchTest {
             serverThread.join(2000)
         }
     }
+
+    @Test fun handoffKeepsCompletePartForLaterVerificationAndDeletesIncompletePart() {
+        val payload = zipOf("bin/a.bin", ByteArray(4096) { 11 })
+        val block = SteamClientPreapply.Block(
+            name = "pkg0_all",
+            file = "pkg0.zip",
+            sha2 = sha256(payload),
+            size = payload.size.toLong(),
+            zipvz = null,
+            sha2vz = null,
+        )
+        val cache = folder.newFolder("handoff-part-cache")
+        val steamPkg = folder.newFolder("handoff-steam-pkg")
+        val completePart = File(cache, "pkg0.zip.part").apply { writeBytes(payload) }
+        val incompletePart = File(cache, "other.zip.part").apply { writeText("half") }
+
+        SteamClientPrefetch.handoffVerifiedCacheToGuest(cache, steamPkg, listOf(block))
+
+        assertTrue(completePart.isFile)
+        assertEquals(payload.size.toLong(), completePart.length())
+        assertFalse(File(steamPkg, "pkg0.zip").exists())
+        assertFalse(File(steamPkg, "pkg0.zip.part").exists())
+        assertFalse(incompletePart.exists())
+    }
 }
