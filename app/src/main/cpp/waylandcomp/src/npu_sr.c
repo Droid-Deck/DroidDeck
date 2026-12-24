@@ -17,6 +17,7 @@
 /* LSFG owns the process-wide FastRPC session generation and serializes DSP kills against opens. These symbols are
  * optional in standalone builds which do not link the in-process LSFG engine. */
 extern unsigned lsfg_npu_local_dsp_generation(void) __attribute__((weak));
+extern int lsfg_npu_local_dsp_kill_pending(void) __attribute__((weak));
 extern int lsfg_npu_local_kill_stuck_session(unsigned expected_generation) __attribute__((weak));
 
 #define PAGE_ALIGN(n) (((uint64_t)(n) + 4095u) & ~(uint64_t)4095u)
@@ -80,6 +81,10 @@ static double ms_between(const struct timespec *a, const struct timespec *b) {
 
 static unsigned dsp_generation(void) {
     return lsfg_npu_local_dsp_generation ? lsfg_npu_local_dsp_generation() : 0u;
+}
+
+static int dsp_kill_pending(void) {
+    return lsfg_npu_local_dsp_kill_pending && lsfg_npu_local_dsp_kill_pending();
 }
 
 struct run_watchdog_args {
@@ -200,9 +205,17 @@ static void run_graph(void) {
     /* If the execute returns while the kill request is in flight, do not tear down QNN or publish its result before the
      * session decision completes. On a refused kill the call remains authoritative and retains its graph. */
     while (g_run_id == id && g_run_recovery == 1) pthread_cond_wait(&g_cv, &g_mu);
+    /* Another LSFG watchdog may be killing the same process-wide DSP session. Wait for its control call to finish before
+     * freeing QNN contexts, even when that call eventually reports a refusal. */
+    while (g_run_id == id && dsp_kill_pending()) {
+        pthread_mutex_unlock(&g_mu);
+        usleep(1000);
+        pthread_mutex_lock(&g_mu);
+    }
+    const unsigned settled_generation = dsp_generation();
     const int invalidated = g_run_id == id &&
                             (g_run_recovery == 2 || after_generation != graph_generation ||
-                             dsp_generation() != graph_generation);
+                             settled_generation != graph_generation);
     if (invalidated) {
         if (g_graph == q) g_graph = NULL;
         g_generation++;
@@ -483,7 +496,8 @@ static void ask(int w, int h) {
 }
 
 int npu_sr_ready(VkDevice dev, const VkPhysicalDeviceMemoryProperties *mp, int w, int h, struct npu_sr_frame *frame) {
-    if (w < MIN_SIDE || h < MIN_SIDE || w > MAX_SIDE || h > MAX_SIDE || w * h > MAX_PIXELS) return 0;
+    if (w < MIN_SIDE || h < MIN_SIDE || w > MAX_SIDE || h > MAX_SIDE || w * h > MAX_PIXELS ||
+        dsp_kill_pending()) return 0;
     const unsigned current_generation = dsp_generation();
     int ready = 0;
     pthread_mutex_lock(&g_mu);
@@ -509,7 +523,7 @@ int npu_sr_execute(void) {
     double ms = 0;
     int ok = 0;
     pthread_mutex_lock(&g_mu);
-    if (g_graph && g_graph_files == g_files && g_run == RUN_NONE &&
+    if (!dsp_kill_pending() && g_graph && g_graph_files == g_files && g_run == RUN_NONE &&
         g_graph_dsp_generation == dsp_generation()) {
         struct timespec until, started;
         clock_gettime(CLOCK_MONOTONIC, &started);
