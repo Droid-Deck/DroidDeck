@@ -1345,6 +1345,11 @@ static char *fdinfo_field(char *text, const char *key) {
 // Holds a dup of every socket so their queues can be drained and their peers found after all are known.
 static int sock_dups[MAX_OBJS];
 
+static int can_read(int fd) {
+  long flags = syscall(SYS_fcntl, fd, F_GETFL);
+  return flags >= 0 && (flags & O_ACCMODE) != O_WRONLY;
+}
+
 static int memfile_link(const char *link) {
   return strstr(link, "(deleted)") || !strncmp(link, "/memfd:", 7) || strstr(link, "/shm/");
 }
@@ -1356,7 +1361,7 @@ static int classify(int ofd, const char *link, const char *info, int owner_index
   if (fstat(ofd, &st) != 0) return -1;
   int anon = anon_link(link);
   int existing = anon ? anon_find(ofd, link) : obj_find((uint64_t)st.st_dev, (uint64_t)st.st_ino);
-  if (existing >= 0 && objs[existing].kind == OBJ_MEMFILE && (objs[existing].flags & MEMFILE_PARTIAL)) {
+  if (existing >= 0 && objs[existing].kind == OBJ_MEMFILE && (objs[existing].flags & MEMFILE_PARTIAL) && can_read(ofd)) {
     objs[existing].data_len = 0;
     save_contents(&objs[existing], ofd);  // first seen through a private view of it
   }
@@ -1499,6 +1504,7 @@ static int classify(int ofd, const char *link, const char *info, int owner_index
     case OBJ_MEMFILE:
       o->deleted = strstr(link, "(deleted)") != NULL || !strncmp(link, "/memfd:", 7);
       save_contents(o, ofd);
+      if (!can_read(ofd)) o->flags |= MEMFILE_PARTIAL;
       break;
     default:
       break;
@@ -1669,13 +1675,12 @@ static void memfile_fill(struct snap_obj *o, const struct snap_vma *v, char *buf
 
 // Deleted files a process of the set holds open or maps shared: a save keeps those whole, from that
 // descriptor or mapping, so a private view of one can come back as a view of it.
-#define MAX_SHARED_FILES 4096
-static struct {
+static struct shared_holder {
   uint64_t dev, ino;
   pid_t pid;
   int fd;
-} shared_files[MAX_SHARED_FILES];
-static int nshared_files;
+} *shared_files;
+static int nshared_files, shared_files_room;
 
 static int shared_file(uint64_t dev, uint64_t ino) {
   for (int i = 0; i < nshared_files; i++)
@@ -1686,7 +1691,14 @@ static int shared_file(uint64_t dev, uint64_t ino) {
 static void note_shared_file(uint64_t dev, uint64_t ino, pid_t pid, int fd) {
   int i = 0;
   while (i < nshared_files && (shared_files[i].dev != dev || shared_files[i].ino != ino)) i++;
-  if (i == MAX_SHARED_FILES || (i < nshared_files && (shared_files[i].fd >= 0 || fd < 0))) return;
+  if (i < nshared_files && (shared_files[i].fd >= 0 || fd < 0)) return;
+  if (i == shared_files_room) {
+    int room = shared_files_room ? shared_files_room * 2 : 256;
+    struct shared_holder *grown = realloc(shared_files, (size_t)room * sizeof(*grown));
+    if (!grown) die("out of memory");
+    shared_files = grown;
+    shared_files_room = room;
+  }
   shared_files[i].dev = dev;
   shared_files[i].ino = ino;
   shared_files[i].pid = pid;
@@ -2077,7 +2089,7 @@ static uint64_t vk_control_of(pid_t pid) {
 #define STORAGE_MARGIN (256ull << 20)
 
 struct shared_file {
-  uint64_t dev, ino, size, end, words, first;
+  uint64_t dev, ino, size, end, base, words, first;
   uint64_t *held;
   int partial;
 };
@@ -2134,16 +2146,24 @@ static int copied_from_deleted(const char *link, const char *perms) {
 }
 
 static int hold_pages(struct shared_file *file, uint64_t first, const uint64_t *entries, uint64_t count) {
-  uint64_t words = (first + count + 63) / 64;
-  if (words > file->words) {
-    uint64_t *grown = realloc(file->held, words * sizeof(*grown));
-    if (!grown) return 0;
-    memset(grown + file->words, 0, (words - file->words) * sizeof(*grown));
-    file->held = grown;
-    file->words = words;
+  uint64_t from = first / 64, to = (first + count + 63) / 64;
+  if (file->words) {
+    if (file->base < from) from = file->base;
+    if (file->base + file->words > to) to = file->base + file->words;
   }
-  for (uint64_t i = 0; i < count; i++)
-    if (entries[i] & (PM_PRESENT | PM_SWAPPED)) file->held[(first + i) / 64] |= 1ull << (first + i) % 64;
+  if (to - from > file->words) {
+    uint64_t *grown = calloc(to - from, sizeof(*grown));
+    if (!grown) return 0;
+    if (file->words) memcpy(grown + (file->base - from), file->held, file->words * sizeof(*grown));
+    free(file->held);
+    file->held = grown;
+    file->base = from;
+    file->words = to - from;
+  }
+  for (uint64_t i = 0; i < count; i++) {
+    uint64_t at = first + i - file->base * 64;
+    if (entries[i] & (PM_PRESENT | PM_SWAPPED)) file->held[at / 64] |= 1ull << at % 64;
+  }
   return 1;
 }
 
@@ -2171,7 +2191,7 @@ static uint64_t object_size(const struct shared_file *file, int open) {
     uint64_t found = 0, last = UINT64_MAX;
     for (uint64_t i = 0; i < file->words; i++)
       for (uint64_t left = file->held[i]; left; left &= left - 1) {
-        uint64_t block = (i * 64 + (uint64_t)__builtin_ctzll(left) + shift) / pages;
+        uint64_t block = ((file->base + i) * 64 + (uint64_t)__builtin_ctzll(left) + shift) / pages;
         found += block != last;
         last = block;
       }

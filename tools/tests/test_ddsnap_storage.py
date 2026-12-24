@@ -146,6 +146,28 @@ int main(int argc, char **argv) {
   assert(hold_pages(&scattered, 0, first, 1));
   assert(object_size(&scattered, 0) == 4400 * SAVED_RECORD);
   free(scattered.held);
+  struct shared_file distant = {.end = UINT64_MAX};
+  assert(hold_pages(&distant, 1ull << 40, first, 1) && distant.words == 1);
+  assert(hold_pages(&distant, (1ull << 40) - 64 * per_block, first, 1) && distant.words == per_block + 1);
+  assert(object_size(&distant, 0) == 2 * SAVED_RECORD);
+  free(distant.held);
+  for (int i = 0; i < 5000; i++) note_shared_file(1ull << 40, i, self, i);
+  assert(shared_file(1ull << 40, 4999) && shared_files[nshared_files - 1].fd == 4999);
+  setrlimit(RLIMIT_NOFILE, &(struct rlimit){40000, 40000});
+  int kept_partly = (int)syscall(SYS_memfd_create, "partly", 0);
+  assert(kept_partly >= 0 && pwrite(kept_partly, "whole", 5, 0) == 5 && fstat(kept_partly, &of) == 0);
+  snprintf(kept, sizeof(kept), "/proc/self/fd/%d", kept_partly);
+  int only_written = open(kept, O_WRONLY);
+  assert(only_written >= 0);
+  objdata = (int)syscall(SYS_memfd_create, "objects", 0);
+  objdata_off = 0;
+  objs = calloc(MAX_OBJS, sizeof(*objs));
+  int partly = classify(only_written, "/memfd:partly (deleted)", "", 0, 0);
+  assert(partly >= 0 && (objs[partly].flags & MEMFILE_PARTIAL));
+  objs[partly].data_len = 5;
+  assert(classify(only_written, "/memfd:partly (deleted)", "", 0, 0) == partly && objs[partly].data_len == 5);
+  assert(classify(kept_partly, "/memfd:partly (deleted)", "", 0, 0) == partly);
+  assert(!(objs[partly].flags & MEMFILE_PARTIAL) && objs[partly].data_len == 16 + 5);
   refuse_without_room(argv[1], strtoull(argv[2], NULL, 10));
   return 0;
 }
