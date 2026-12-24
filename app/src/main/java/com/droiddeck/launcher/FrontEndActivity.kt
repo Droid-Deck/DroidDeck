@@ -2264,6 +2264,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         }
         if (wanted.isNotEmpty()) requestPermissions(wanted.toTypedArray(), 1)
         com.droiddeck.launcher.session.Onboarding.onFirstRunReady = firstRunReady
+        com.droiddeck.launcher.session.Onboarding.onRetry = retryStep
         Thread({ com.droiddeck.launcher.stores.StoreAccounts.encryptAll(this) }, "store-credentials").start()
         if (!SessionState.running) Thread({
             com.droiddeck.launcher.session.LogMigration.run(this)
@@ -2659,6 +2660,15 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         runOnUiThread { if (front) autoStartSteam() }
     }
 
+    private val retryStep: (com.droiddeck.launcher.session.Onboarding.Step) -> Unit = { step ->
+        when (step) {
+            com.droiddeck.launcher.session.Onboarding.Step.RUNTIME ->
+                if (catalogFresh) autoUpdateRuntime(again = true) else if (!busy) Thread({ checkCatalog() }, "catalog").start()
+            com.droiddeck.launcher.session.Onboarding.Step.PROTON -> protons.retryOwn()
+            com.droiddeck.launcher.session.Onboarding.Step.STEAM -> protons.ensureSteamClient()
+        }
+    }
+
     private fun autoStartSteam() {
         if (isFinishing || isDestroyed || SessionState.running || !inFront) return
         if (busy) autoSteamPending = true else playSteam()
@@ -2676,6 +2686,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     override fun onResume() {
         super.onResume()
         inFront = true
+        com.droiddeck.launcher.session.Onboarding.resumed()
         if (!com.droiddeck.launcher.session.SessionState.running) com.droiddeck.launcher.ui.runPendingBionicMoves(this)
         if (!com.droiddeck.launcher.session.SessionState.running) com.droiddeck.launcher.core.RedmagicPerformance.recoverAsync(this)
         com.droiddeck.launcher.power.PowerManager.syncGameSpaceFan(this)
@@ -2853,6 +2864,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         SessionPrefs.sessionPrefs(this).unregisterOnSharedPreferenceChangeListener(suspendPrefListener)
         // The queued launch was saved before this; a restored activity keeps its copy, and this one must not start it too.
         if (com.droiddeck.launcher.session.Onboarding.onFirstRunReady === firstRunReady) com.droiddeck.launcher.session.Onboarding.onFirstRunReady = null
+        if (com.droiddeck.launcher.session.Onboarding.onRetry === retryStep) com.droiddeck.launcher.session.Onboarding.onRetry = null
         queuedLaunchRunner.destroy()
         ui.removeCallbacks(rehideSystemBars)
         triggerKeys.cancel()
@@ -4353,15 +4365,16 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         }, "runtime-operation").start()
     }
 
-    private fun autoUpdateRuntime() {
+    private fun autoUpdateRuntime(again: Boolean = false) {
         val release = available?.takeIf { catalogFresh } ?: return
-        if (!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) || runtimeChangesBlocked() || removalPending) return
+        val allowed = lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) || again && com.droiddeck.launcher.runtime.RuntimeInstallService.inForeground()
+        if (!allowed || runtimeChangesBlocked() || removalPending) return
         if (com.droiddeck.launcher.session.SessionSnapshots.any(this)) return
         if (installed != null) com.droiddeck.launcher.runtime.RuntimeAutoUpdate.seed(this)
         if (release.version == installed) return
         if (installed == null && (OfflineMode.enabled(this) || !com.droiddeck.launcher.core.DeviceSupport.canDraw(this) ||
                 !com.droiddeck.launcher.frontend.AutoComponents.online(this) || com.droiddeck.launcher.frontend.AutoComponents.firstRunHeldBack(this))) return
-        if (com.droiddeck.launcher.runtime.RuntimeAutoUpdate.claim(this, installed, release.version)) {
+        if (com.droiddeck.launcher.runtime.RuntimeAutoUpdate.claim(this, installed, release.version, downloadGapMs = if (again) 0L else com.droiddeck.launcher.runtime.RuntimeAutoUpdate.DOWNLOAD_RETRY_MS)) {
             Log.i(TAG, "runtime: installing ${release.version} over ${installed ?: "nothing"} by itself")
             if (installed == null) protons.prefetchOwn()
             install(release)
@@ -4372,10 +4385,16 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         val release = LinuxRuntimeInstaller.fetchRelease()
         Log.i(TAG, "catalog: " + (release?.version ?: "unreachable"))
         ui.post {
-            if (release == null) return@post
+            if (isDestroyed) return@post
+            if (release == null) {
+                if (!catalogFresh && !LinuxRuntime.isInstalled(this) && !OfflineMode.enabled(this) && com.droiddeck.launcher.core.DeviceSupport.canDraw(this) &&
+                    com.droiddeck.launcher.runtime.RuntimeAutoUpdate.installsItself(this))
+                    com.droiddeck.launcher.session.Onboarding.cannotStart(com.droiddeck.launcher.session.Onboarding.Step.RUNTIME)
+                return@post
+            }
             available = release
             catalogFresh = true
-            autoUpdateRuntime()
+            autoUpdateRuntime(again = true)
         }
     }
 
