@@ -62,6 +62,7 @@
 #define MAX_FDS 6144
 #define MAX_OBJS 8192
 #define MAX_EPOLL 16384
+#define MAX_ZOMBIES 256
 #define PATH_LEN 512
 #define CHUNK (8UL << 20)
 #define SPARSE_WINDOW (1UL << 20)
@@ -144,6 +145,11 @@ struct snap_run {
 // session comes back larger than it was (a game's by hundreds of megabytes) on a device that has no room.
 #define RUN_SWAPPED (1ULL << 63)
 
+struct snap_lock {
+  uint64_t owner;
+  int32_t thread, pad;
+};
+
 static int32_t seen_as(int32_t real);
 static const struct pm_start *seen_starts;
 
@@ -202,6 +208,11 @@ struct snap_proc {
   int32_t cmdline_len;
   uint32_t start_hi;
   char cmdline[2048];  // its arguments, NUL-separated: the restorer runs with them, so /proc/<pid>/cmdline shows them
+};
+
+struct snap_zombie {
+  int32_t vpid, vpgid, vsid, parent, status;
+  char comm[16];
 };
 
 struct snap_set {
@@ -276,6 +287,14 @@ static uint64_t marked_deadline(const struct user_pt_regs *r, uint32_t insn, int
   return at;
 }
 
+static int waited_id(const struct user_pt_regs *r, uint32_t insn, int32_t *id) {
+  if (insn != SVC_0) return -1;
+  int at = r->regs[8] == SYS_wait4 ? 0 : r->regs[8] == SYS_waitid && (r->regs[0] == P_PID || r->regs[0] == P_PGID) ? 1 : -1;
+  if (at < 0) return -1;
+  *id = (int32_t)r->regs[at];
+  return *id > 0 || (at == 0 && *id < -1 && *id != INT32_MIN) ? at : -1;
+}
+
 static void deadline_add(int64_t ts[2], int64_t ns) {
   int64_t total = ts[1] + ns % 1000000000LL;
   ts[0] += ns / 1000000000LL + total / 1000000000LL;
@@ -314,6 +333,8 @@ static struct snap_set set;
 static struct snap_proc *procs;
 static struct snap_obj *objs;
 static struct snap_epoll *epolls;
+static struct snap_zombie zombies[MAX_ZOMBIES];
+static int nzombies;
 
 // The process being dumped or restored.
 static struct snap_thread threads[MAX_THREADS];
@@ -766,6 +787,23 @@ static int process_state(pid_t pid) {
   if (read_text(path, text, sizeof(text)) <= 0) return 0;
   char *s = strrchr(text, ')');
   return s && s[1] == ' ' ? s[2] : 0;
+}
+
+static int read_zombie(pid_t pid, struct snap_zombie *z, pid_t *ppid) {
+  char path[64], text[1024];
+  snprintf(path, sizeof(path), "/proc/%d/stat", pid);
+  if (read_text(path, text, sizeof(text)) <= 0) return 0;
+  char *name = strchr(text, '('), *end = strrchr(text, ')');
+  int pgid, sid;
+  if (!name || !end || sscanf(end, ") Z %d %d %d", ppid, &pgid, &sid) != 3) return 0;
+  char *last = strrchr(end, ' ');
+  memset(z, 0, sizeof(*z));
+  z->vpid = seen_as(pid);
+  z->vpgid = seen_as(pgid);
+  z->vsid = seen_as(sid);
+  z->status = atoi(last + 1);
+  snprintf(z->comm, sizeof(z->comm), "%.*s", (int)(end - name - 1), name + 1);
+  return 1;
 }
 
 static int process_alive(pid_t pid) {
@@ -1342,6 +1380,21 @@ static char *fdinfo_field(char *text, const char *key) {
 // Holds a dup of every socket so their queues can be drained and their peers found after all are known.
 static int sock_dups[MAX_OBJS];
 
+static int eventfd_semaphore(int fd, const char *reported, uint64_t count) {
+  if (reported) return atoi(reported) == 1;
+  if (count > UINT32_MAX) return 0;
+  uint64_t add = 2, got = 0;
+  if (syscall(SYS_write, fd, &add, sizeof(add)) != (long)sizeof(add)) return 0;
+  if (syscall(SYS_read, fd, &got, sizeof(got)) != (long)sizeof(got)) return 0;
+  if (got == 1) {
+    syscall(SYS_read, fd, &got, sizeof(got));
+    return 1;
+  }
+  got -= add;
+  if (got) syscall(SYS_write, fd, &got, sizeof(got));
+  return 0;
+}
+
 // Returns the object a descriptor refers to, creating it on first sight; -1 for ordinary files.
 static int classify(int ofd, const char *link, const char *info, int owner_index, int fdnum) {
   (void)fdnum;
@@ -1470,6 +1523,7 @@ static int classify(int ofd, const char *link, const char *info, int owner_index
     }
     case OBJ_EVENTFD:
       if ((f = fdinfo_field(text, "eventfd-count:"))) o->evcount = (int64_t)strtoull(f, NULL, 16);
+      if (eventfd_semaphore(ofd, fdinfo_field(text, "eventfd-semaphore:"), (uint64_t)o->evcount)) o->flags = EFD_SEMAPHORE;
       break;
     case OBJ_TIMERFD: {
       if ((f = fdinfo_field(text, "clockid:"))) o->clockid = atoi(f);
@@ -1754,6 +1808,59 @@ static int own_memory(uint64_t start, uint64_t end, const char *path) {
   return 0;
 }
 
+#define MAX_LOCKS 4096
+#define MUTEX_OWNER 2
+#define MUTEX_WORDS 10
+#define RWLOCK_WRITER 6
+#define RWLOCK_WORDS 13
+static struct snap_lock locks[MAX_LOCKS];
+static int nlocks;
+
+static int thread_holding(int32_t tid) {
+  for (int t = 0; t < nthreads; t++)
+    if (threads[t].ctid && threads[t].tid == tid) return t;
+  return -1;
+}
+
+static int held_mutex(const int32_t *w) {
+  int kind = w[4] & ~128;
+  if ((w[0] != 1 && w[0] != 2) || w[3] < 1 || w[3] > nthreads) return -1;
+  if (!(kind == PTHREAD_MUTEX_RECURSIVE && w[1] > 0) && !(kind == PTHREAD_MUTEX_ERRORCHECK && !w[1])) return -1;
+  for (int i = 5; i < MUTEX_WORDS; i++)
+    if (w[i]) return -1;
+  return thread_holding(w[MUTEX_OWNER]);
+}
+
+static int written_rwlock(const int32_t *w) {
+  if ((w[0] & 3) != 3 || (w[2] & ~2) != 1 || (w[3] & ~2) != 1 || w[4] || w[5] || (w[7] & ~1)) return -1;
+  for (int i = 8; i < RWLOCK_WORDS - 1; i++)
+    if (w[i]) return -1;
+  if (w[12] < 0 || w[12] > 3) return -1;
+  return thread_holding(w[RWLOCK_WRITER]);
+}
+
+static void note_locks(uint64_t at, const char *buf, size_t len) {
+  for (size_t i = 0; i + 8 <= len; i += 8) {
+    const int32_t *here = (const int32_t *)(buf + i);
+    int mutex = here[0] == 1 || here[0] == 2, rwlock = (here[0] & 3) == 3;
+    if (!mutex && !rwlock) continue;
+    int32_t w[RWLOCK_WORDS];
+    size_t need = (mutex ? MUTEX_WORDS : RWLOCK_WORDS) * sizeof(int32_t);
+    if (i + need <= len) memcpy(w, here, need);
+    else if (peek_mem(at + i, w, need) != (long)need) continue;
+    int t = mutex ? held_mutex(w) : written_rwlock(w);
+    if (t < 0) continue;
+    if (nlocks == MAX_LOCKS) die("too many held locks");
+    locks[nlocks++] = (struct snap_lock){at + i + (mutex ? MUTEX_OWNER : RWLOCK_WRITER) * sizeof(int32_t), t, 0};
+  }
+}
+
+static int foreign_program(uint64_t at) {
+  Elf64_Ehdr e;
+  size_t need = offsetof(Elf64_Ehdr, e_version);
+  return peek_mem(at, &e, need) == (long)need && !memcmp(e.e_ident, ELFMAG, SELFMAG) && e.e_machine != EM_AARCH64;
+}
+
 static void dump_memory(struct snap_proc *p, int data) {
   char path[64], line[1024 + PATH_LEN];
   snprintf(path, sizeof(path), "/proc/%d/maps", target);
@@ -1767,6 +1874,8 @@ static void dump_memory(struct snap_proc *p, int data) {
   uint64_t off = 0;
   nvmas = 0;
   nruns = 0;
+  nlocks = 0;
+  int foreign = 0;
   memset(p->arm_addr, 0, sizeof(p->arm_addr));
   load_own_ranges();
   int dmabuf_places = p->vk_control != 0;
@@ -1846,6 +1955,7 @@ static void dump_memory(struct snap_proc *p, int data) {
       v->kind = VMA_ANON;  // also private mappings of deleted files: their pages are copied below
     }
     if (v->kind == VMA_FILE_PRIVATE || v->kind == VMA_FILE_SHARED) file_used(v->path);
+    if (!foreign && v->kind == VMA_FILE_PRIVATE && !v->offset && (v->prot & PROT_READ)) foreign = foreign_program(v->start);
     v->run_first = (uint64_t)nruns;
     // A small file shared with others (a virtual input device's state, between Steam and the game) is kept
     // too: the app's per-session files are gone when the session is restored, and it comes back from these.
@@ -1903,6 +2013,8 @@ static void dump_memory(struct snap_proc *p, int data) {
               uint64_t kept = (uint64_t)(m - k) * (uint64_t)page;
               add_run(from + done + k * (uint64_t)page, kept, off | swapped);
               write_pages(data, buf + k * (size_t)page, kept);
+              if (!foreign && v->kind != VMA_PRIVATE_OBJ && (v->prot & PROT_WRITE))
+                note_locks(from + done + k * (uint64_t)page, buf + k * (size_t)page, kept);
               off += kept;
               k = m;
             }
@@ -1916,6 +2028,7 @@ static void dump_memory(struct snap_proc *p, int data) {
     v->run_count = (uint64_t)nruns - v->run_first;
     nvmas++;
   }
+  if (foreign) nlocks = 0;
   free(buf);
   syscall(SYS_close, pagemap);
   fclose(f);
@@ -2313,6 +2426,28 @@ static void collect_set(pid_t *roots, int nroots, pid_t *list, int *count) {
   }
 }
 
+static void collect_zombies(const pid_t *list, int count) {
+  nzombies = 0;
+  DIR *d = opendir("/proc");
+  struct dirent *e;
+  while (d && (e = readdir(d))) {
+    pid_t pid = (pid_t)atoi(e->d_name), ppid;
+    struct snap_zombie z;
+    if (pid <= 0 || !read_zombie(pid, &z, &ppid)) continue;
+    for (int i = 0; i < count; i++) {
+      if (list[i] != ppid) continue;
+      if (nzombies == MAX_ZOMBIES) {
+        say("more than %d ended processes wait for their parents: %d is left out", MAX_ZOMBIES, pid);
+        break;
+      }
+      z.parent = i;
+      zombies[nzombies++] = z;
+      break;
+    }
+  }
+  if (d) closedir(d);
+}
+
 // A program's process the native hook keeps after it exited, so Android does not end its worker's cgroup with
 // the daemon it left there (ddnatv_lingering in the hook). It is left out; its children start in workers of
 // their own when restored.
@@ -2587,15 +2722,23 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
     syscall(SYS_close, data);
     snprintf(name, sizeof(name), "p%d.idx", p->vpid);
     int idx = open_out(dir, name);
-    for (int t = 0; t < nthreads; t++) threads[t].tid = seen_as(threads[t].tid);
+    for (int t = 0; t < nthreads; t++) {
+      uint32_t insn = 0;
+      int32_t id = 0;
+      peek_mem(threads[t].regs.pc, &insn, sizeof(insn));
+      int at = waited_id(&threads[t].regs, insn, &id);
+      if (at >= 0) threads[t].regs.regs[at] = (uint64_t)(int64_t)(id > 0 ? seen_as(id) : -seen_as(-id));
+      threads[t].tid = seen_as(threads[t].tid);
+    }
     write_all(idx, threads, sizeof(threads[0]) * (size_t)nthreads);
     write_all(idx, vmas, sizeof(vmas[0]) * (size_t)nvmas);
     write_all(idx, runs, sizeof(runs[0]) * (size_t)nruns);
     write_all(idx, fds, sizeof(fds[0]) * (size_t)nfds);
+    write_all(idx, locks, sizeof(locks[0]) * (size_t)nlocks);
     syscall(SYS_close, idx);
     syscall(SYS_close, mem_fd);
     syscall(SYS_close, pid_fd);
-    say("dumped %d (%s): %d threads, %d mappings, %d fds", target, p->comm, nthreads, nvmas, nfds);
+    say("dumped %d (%s): %d threads, %d mappings, %d fds, %d held locks", target, p->comm, nthreads, nvmas, nfds, nlocks);
     fprintf(stderr, "ddsnap: progress %d %d\n", i + 1, count);
   }
   set.nprocs = count;
@@ -2605,6 +2748,7 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
     for (int j = 0; j < count; j++)
       if (procs[j].vpid == procs[i].vppid) procs[i].parent = j;
   }
+  collect_zombies(list, count);
   // The killed processes' TCP connections end with a reset: one left in TIME_WAIT keeps its listener's
   // port from being bound again by the restore.
   if (kill_after)
@@ -2619,6 +2763,7 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
   write_all(out, procs, sizeof(procs[0]) * (size_t)set.nprocs);
   write_all(out, objs, sizeof(objs[0]) * (size_t)set.nobjs);
   write_all(out, epolls, sizeof(epolls[0]) * (size_t)set.nepoll);
+  write_all(out, zombies, sizeof(zombies[0]) * (size_t)nzombies);
   syscall(SYS_close, out);
   int pairs = 0, external = 0, tcp_pairs = 0, ip = 0;
   for (int i = 0; i < set.nobjs; i++) {
@@ -2629,8 +2774,8 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
   }
   fprintf(stderr,
           "ddsnap: saved %d processes, %d objects (%d socket pairs, %d sockets leaving the set, %d IP sockets, %d TCP "
-          "connections inside the set), %d epoll entries\n",
-          set.nprocs, set.nobjs, pairs, external, ip, tcp_pairs, set.nepoll);
+          "connections inside the set), %d epoll entries, %d ended processes\n",
+          set.nprocs, set.nobjs, pairs, external, ip, tcp_pairs, set.nepoll, nzombies);
   dump_committed = kill_after;
   written = clock_ns(CLOCK_MONOTONIC);
   for (int i = 0; i < count; i++) {
@@ -2804,6 +2949,12 @@ static void load_set(void) {
   if (set.nobjs) read_all(in, objs, sizeof(objs[0]) * (size_t)set.nobjs, at);
   at += (off_t)(sizeof(objs[0]) * (size_t)set.nobjs);
   if (set.nepoll) read_all(in, epolls, sizeof(epolls[0]) * (size_t)set.nepoll, at);
+  at += (off_t)(sizeof(epolls[0]) * (size_t)set.nepoll);
+  struct stat whole;
+  off_t left = fstat(in, &whole) == 0 && whole.st_size > at ? whole.st_size - at : 0;
+  nzombies = (int)(left / (off_t)sizeof(zombies[0]));
+  if (left % (off_t)sizeof(zombies[0]) || nzombies > MAX_ZOMBIES) die("%s ends in %lld bytes that are not its own", snapdir, (long long)left);
+  if (nzombies) read_all(in, zombies, sizeof(zombies[0]) * (size_t)nzombies, at);
   syscall(SYS_close, in);
 }
 
@@ -2827,6 +2978,14 @@ static void load_proc(int index) {
   at += (off_t)(sizeof(runs[0]) * (size_t)nruns);
   if (nfds > MAX_FDS) die("process %d: %d descriptors in the snapshot, more than %d", p->vpid, nfds, MAX_FDS);
   read_all(in, fds, sizeof(fds[0]) * (size_t)nfds, at);
+  at += (off_t)(sizeof(fds[0]) * (size_t)nfds);
+  struct stat whole;
+  off_t left = fstat(in, &whole) == 0 && whole.st_size > at ? whole.st_size - at : 0;
+  nlocks = (int)(left / (off_t)sizeof(locks[0]));
+  if (left % (off_t)sizeof(locks[0]) || nlocks > MAX_LOCKS) die("process %d ends in %lld bytes that are not its own", p->vpid, (long long)left);
+  if (nlocks) read_all(in, locks, sizeof(locks[0]) * (size_t)nlocks, at);
+  for (int i = 0; i < nlocks; i++)
+    if (locks[i].thread < 0 || locks[i].thread >= nthreads) die("process %d: a lock held by no thread of its own", p->vpid);
   syscall(SYS_close, in);
   // an older dump kept these numbers, which a restore now keeps for itself
   for (int i = 0; i < nfds; i++)
@@ -2921,6 +3080,25 @@ static void place(int fd, int id) {
     syscall(SYS_dup3, fd, obj_fd(id), 0);
     syscall(SYS_close, fd);
   }
+}
+
+static int open_named_pipe(const char *path, int ends[2]) {
+  if (path[0] != '/') return -1;
+  long both = syscall(SYS_openat, AT_FDCWD, path, O_RDWR | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC, 0);
+  if (both < 0) return -1;
+  struct stat st;
+  ends[0] = ends[1] = -1;
+  if (fstat((int)both, &st) == 0 && S_ISFIFO(st.st_mode)) {
+    char self_fd[48];
+    snprintf(self_fd, sizeof(self_fd), "/proc/self/fd/%ld", both);
+    ends[0] = (int)syscall(SYS_openat, AT_FDCWD, self_fd, O_RDONLY, 0);
+    ends[1] = (int)syscall(SYS_openat, AT_FDCWD, self_fd, O_WRONLY, 0);
+  }
+  syscall(SYS_close, both);
+  if (ends[0] >= 0 && ends[1] >= 0) return 0;
+  for (int i = 0; i < 2; i++)
+    if (ends[i] >= 0) syscall(SYS_close, ends[i]);
+  return -1;
 }
 
 static void send_pending(int fd, struct snap_obj *o, int data) {
@@ -3051,7 +3229,7 @@ static void create_objects(void) {
     switch (o->kind) {
       case OBJ_PIPE: {
         int p[2];
-        if (syscall(SYS_pipe2, p, 0) == 0) {
+        if (open_named_pipe(o->path, p) == 0 || syscall(SYS_pipe2, p, 0) == 0) {
           send_pending(p[1], o, data);
           // The read end and the write end share the object id; descriptors pick their end by access mode.
           syscall(SYS_dup3, p[1], OBJ_FD_BASE + MAX_OBJS + i, 0);
@@ -3119,7 +3297,7 @@ static void create_objects(void) {
         break;
       }
       case OBJ_EVENTFD:
-        fd = eventfd((unsigned)o->evcount, 0);
+        fd = eventfd((unsigned)o->evcount, o->flags & EFD_SEMAPHORE);
         break;
       case OBJ_TIMERFD:
         fd = timerfd_create(o->clockid, 0);
@@ -3378,6 +3556,30 @@ static void close_others(void) {
   }
 }
 
+static int epoll_disarmed(const struct snap_epoll *ep) {
+  return (ep->events & EPOLLONESHOT) && !(ep->events & ~(uint32_t)(EPOLLONESHOT | EPOLLET | EPOLLWAKEUP));
+}
+
+static void add_disarmed(int epfd, int epoll_obj, int owner) {
+  struct epoll_event got[64];
+  unsigned char delivered[MAX_EPOLL / 8] = {0};
+  for (int i = 0; i < set.nepoll; i++) {
+    struct snap_epoll *ep = &epolls[i];
+    if (ep->owner != owner || ep->epoll_obj != epoll_obj || !epoll_disarmed(ep)) continue;
+    struct epoll_event ev = {.events = ep->events | EPOLLIN | EPOLLOUT, .data.u64 = (uint64_t)i};
+    syscall(SYS_epoll_ctl, epfd, EPOLL_CTL_ADD, ep->tfd, &ev);
+  }
+  long n;
+  while ((n = syscall(SYS_epoll_pwait, epfd, got, 64, 0, 0, 8)) > 0)
+    for (long k = 0; k < n; k++) delivered[got[k].data.u64 / 8] |= (unsigned char)(1 << got[k].data.u64 % 8);
+  for (int i = 0; i < set.nepoll; i++) {
+    struct snap_epoll *ep = &epolls[i];
+    if (ep->owner != owner || ep->epoll_obj != epoll_obj || !epoll_disarmed(ep) || (delivered[i / 8] & (1 << i % 8))) continue;
+    struct epoll_event ev = {.events = ep->events, .data.u64 = ep->data};
+    syscall(SYS_epoll_ctl, epfd, EPOLL_CTL_MOD, ep->tfd, &ev);
+  }
+}
+
 // A shared epoll set shows the same registrations in every holder; the first holder in the set adds them,
 // with the descriptor numbers they were registered under there.
 static void restore_epolls(int index) {
@@ -3392,6 +3594,10 @@ static void restore_epolls(int index) {
     for (int f = 0; f < nfds; f++)
       if (fds[f].obj == ep->epoll_obj) epfd = fds[f].fd;
     if (epfd < 0) continue;
+    int seen = 0;
+    for (int j = 0; j < i && !seen; j++) seen = epolls[j].owner == index && epolls[j].epoll_obj == ep->epoll_obj;
+    if (!seen) add_disarmed(epfd, ep->epoll_obj, index);
+    if (epoll_disarmed(ep)) continue;
     struct epoll_event ev;
     ev.events = ep->events;
     ev.data.u64 = ep->data;
@@ -3481,6 +3687,18 @@ static void pm_register(int32_t virt, int32_t real) {
   }
 }
 
+static int32_t restored_pid(int32_t vpid) {
+  for (int waited = 0; waited < 20000; waited += 5) {
+    int32_t n = __atomic_load_n(&pm_table->count, __ATOMIC_ACQUIRE);
+    for (int32_t i = 0; i < n && i < PM_ENTRIES; i++)
+      if (__atomic_load_n(&pm_table->e[i].virt, __ATOMIC_ACQUIRE) == vpid) return pm_table->e[i].real;
+    struct timespec ms = {0, 5000000};
+    nanosleep(&ms, NULL);
+  }
+  say("no restored process %d", vpid);
+  return -1;
+}
+
 // A pidfd watches the restored process that stands for the one it watched (wine's processes watch the one
 // that started them, and end when it does). That process registers its pid early in its own restore.
 static long reopen_pidfd(int32_t vpid) {
@@ -3495,16 +3713,25 @@ static long reopen_pidfd(int32_t vpid) {
     in_set = 1;
   }
   if (!in_set || !pm_table) return syscall(SYS_pidfd_open, vpid, 0);
-  for (int waited = 0; waited < 20000; waited += 5) {
-    int32_t n = __atomic_load_n(&pm_table->count, __ATOMIC_ACQUIRE);
-    for (int32_t i = 0; i < n && i < PM_ENTRIES; i++)
-      if (__atomic_load_n(&pm_table->e[i].virt, __ATOMIC_ACQUIRE) == vpid)
-        return syscall(SYS_pidfd_open, pm_table->e[i].real, 0);
-    struct timespec ms = {0, 5000000};
-    nanosleep(&ms, NULL);
+  int32_t real = restored_pid(vpid);
+  return real > 0 ? syscall(SYS_pidfd_open, real, 0) : -1;
+}
+
+static int pc_in_code(uint64_t pc);
+
+static void retarget_waits(void) {
+  for (int t = 0; t < nthreads; t++) {
+    struct user_pt_regs *r = &threads[t].regs;
+    int32_t id = 0;
+    int at = pc_in_code(r->pc) ? waited_id(r, *(const uint32_t *)(uintptr_t)r->pc, &id) : -1;
+    if (at < 0) continue;
+    int32_t vpid = id > 0 ? id : -id;
+    int in_set = 0;
+    for (int i = 0; i < set.nprocs && !in_set; i++) in_set = procs[i].vpid == vpid;
+    for (int i = 0; i < nzombies && !in_set; i++) in_set = zombies[i].vpid == vpid;
+    int32_t real = in_set ? restored_pid(vpid) : -1;
+    if (real > 0) r->regs[at] = (uint64_t)(int64_t)(id > 0 ? real : -real);
   }
-  say("no restored process %d to watch", vpid);
-  return -1;
 }
 
 static void spawn_process(int index);
@@ -3635,6 +3862,13 @@ static int timerfd_kind(int fd) {
 }
 static int writable(uint64_t at, uint64_t len) { return mapped_with(at, len, PROT_READ | PROT_WRITE); }
 
+static int32_t new_tids[MAX_THREADS];
+
+static void hand_over_locks(void) {
+  for (int i = 0; i < nlocks; i++)
+    if (writable(locks[i].owner, sizeof(int32_t))) *(int32_t *)(uintptr_t)locks[i].owner = new_tids[locks[i].thread];
+}
+
 static void leave_kernel_stack(int index) __attribute__((noreturn));
 static void leave_kernel_stack(int index) {
   const size_t size = 1 << 20;
@@ -3715,6 +3949,33 @@ static void mark_own_memory(struct stack_room room) {
   syscall(SYS_prctl, 0x53564d41 /* PR_SET_VMA */, 0 /* PR_SET_VMA_ANON_NAME */, at, size, OWN_NAME "-table");
 }
 
+static void restore_zombie(const struct snap_zombie *z) {
+  long pid = syscall(SYS_clone, SIGCHLD, 0, 0, 0, 0);
+  if (pid < 0) {
+    say("ended process %d (%s) is not restored: %ld", z->vpid, z->comm, pid);
+    return;
+  }
+  if (pid == 0) {
+    if (z->vsid == z->vpid) syscall(SYS_setsid);
+    else if (z->vpgid == z->vpid) syscall(SYS_setpgid, 0, 0);
+    syscall(SYS_prctl, PR_SET_NAME, z->comm);
+    if (WIFSIGNALED(z->status)) {
+      int ended_by = WTERMSIG(z->status);
+      sigset_t only;
+      sigemptyset(&only);
+      sigaddset(&only, ended_by);
+      setrlimit(RLIMIT_CORE, &(struct rlimit){0, 0});
+      signal(ended_by, SIG_DFL);
+      sigprocmask(SIG_UNBLOCK, &only, NULL);
+      syscall(SYS_kill, syscall(SYS_getpid), ended_by);
+    }
+    for (;;) syscall(SYS_exit_group, WEXITSTATUS(z->status));
+  }
+  siginfo_t ended;
+  while (syscall(SYS_waitid, P_PID, pid, &ended, WEXITED | WNOWAIT, 0) == -EINTR) {}
+  pm_register(z->vpid, (int32_t)pid);
+}
+
 static void restore_in_place(int index) {
   struct snap_proc *p = &procs[index];
   // while this process still has its own environment and libc: the shift is handed over after they are gone
@@ -3760,6 +4021,8 @@ static void restore_in_place(int index) {
   if (saved_start) pm_table->starts[index] = (struct pm_start){p->vpid, real_pid, saved_start, live_start()};
   if (p->vsid == p->vpid) syscall(SYS_setsid);
   else if (p->vpgid == p->vpid) syscall(SYS_setpgid, 0, 0);
+  for (int z = 0; z < nzombies; z++)
+    if (zombies[z].parent == index) restore_zombie(&zombies[z]);
 
   struct frame *frames = aligned_alloc(16, sizeof(struct frame) * (size_t)nthreads);
   char *stacks = aligned_alloc(16, (size_t)(nthreads + 1) * 16384);
@@ -3905,6 +4168,7 @@ static void restore_in_place(int index) {
   }
   syscall(SYS_umask, p->umask_value);
   if (p->cwd[0]) syscall(SYS_chdir, p->cwd);
+  retarget_waits();
   int main_index = 0;
   for (int i = 0; i < nthreads; i++) {
     build_frame(&frames[i], &threads[i]);
@@ -3980,6 +4244,7 @@ static void restore_in_place(int index) {
     long r = ddsnap_clone(flags, f, ptid, t->tls, ctid);
     if (r < 0) die("thread: %ld", r);
     pm_register(t->tid, (int32_t)r);
+    new_tids[i] = (int32_t)r;
     if (t->comm[0]) {
       char cp[64];
       snprintf(cp, sizeof(cp), "/proc/self/task/%ld/comm", r);
@@ -3997,6 +4262,8 @@ static void restore_in_place(int index) {
   } else if (m->ctid) {
     *(int *)m->ctid = (int)syscall(SYS_set_tid_address, m->ctid);
   }
+  new_tids[main_index] = (int32_t)syscall(SYS_gettid);
+  hand_over_locks();
   if (p->comm[0]) syscall(SYS_prctl, PR_SET_NAME, p->comm);
   __atomic_add_fetch(&bar->ready, 1, __ATOMIC_ACQ_REL);
   syscall(SYS_futex, &bar->ready, FUTEX_WAKE, 1);
