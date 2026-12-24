@@ -280,6 +280,7 @@ class RumbleComponent : SessionPart() {
         if (Build.VERSION.SDK_INT >= 31) {
             val manager = device.vibratorManager
             val ids = manager.vibratorIds.sortedArray()
+            logController(device, ids.contentToString(), manager.defaultVibrator.hasVibrator())
             if (ids.isNotEmpty()) {
                 return if (JoyCon.side(device) >= 0) JoyConMotors(name, manager) else PadMotors(name, manager, ids)
             }
@@ -288,7 +289,14 @@ class RumbleComponent : SessionPart() {
         }
         @Suppress("DEPRECATION")
         val vibrator = device.vibrator
+        logController(device, "unlisted", vibrator.hasVibrator())
         return if (vibrator.hasVibrator()) LegacyPadMotors(name, vibrator) else null
+    }
+
+    private fun logController(device: InputDevice, vibratorIds: String, defaultVibrator: Boolean) {
+        Log.i(TAG, "rumble: \"%s\" (%04x:%04x, id %d, sources 0x%x, keyboard type %d) vibrators %s, default vibrator %b".format(
+            device.name, device.vendorId, device.productId, device.id, device.sources, device.keyboardType,
+            vibratorIds, defaultVibrator))
     }
 
     private fun motors(id: Int): Motors? {

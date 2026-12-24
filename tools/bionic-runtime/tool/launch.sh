@@ -490,17 +490,36 @@ setup_prefix() {
   echo "$(date +%H:%M:%S) prefix ready"
 }
 
+process_id() { # ID = number, name, start time and environment address (an exec moves it) of process $1, empty once it
+  # ended (a zombie too); starts no program
+  local s
+  ID=
+  read -r s 2>/dev/null < "/proc/$1/stat" || return
+  set -- "${s%) *})" ${s##*) }
+  case "$2" in [ZXx]) return ;; esac
+  [ -n "${21}" ] && ID="$1 ${21} ${49}"
+}
+
+# The program programs_left found last. A search starts tr and grep per process, on the game's cores, and runs again only
+# once this program ended, started another in its place or changed its name (Wine's services start under their loader's).
+LEFT=
 programs_left() { # a program of this prefix is still running, apart from Wine's own services and this script's helpers
+  if [ -n "$LEFT" ]; then
+    process_id "${LEFT%% *}"
+    [ "$ID" = "$LEFT" ] && return 0
+    LEFT=
+  fi
   for p in /proc/[0-9]*; do
     q=${p#/proc/}
     [ -O "$p" ] || continue
     [ "$q" = "$$" ] || [ "$q" = "${GT:-x}" ] && continue
+    process_id "$q" # before the name is checked: a service that takes its name in between must not be kept
     c=; read -r c < "$p/comm" 2>/dev/null
     case "$c" in
       ""|wineserver|services.exe|winedevice.exe|plugplay.exe|explorer.exe|svchost.exe|rpcss.exe|conhost.exe|start.exe|\
       winemenubuilder|wineboot.exe|tabtip.exe) continue ;;
     esac
-    tr '\0' '\n' 2>/dev/null < "$p/environ" | grep -qx "WINEPREFIX=$COMPAT/pfx" && return 0
+    tr '\0' '\n' 2>/dev/null < "$p/environ" | grep -qx "WINEPREFIX=$COMPAT/pfx" && LEFT=$ID && return 0
   done
   return 1
 }
