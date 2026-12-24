@@ -49,6 +49,7 @@ static int hang_next, hanging, release;   /* the next frame call hangs until a k
 static int pause_open, open_paused, open_go;   /* the next open waits, before it looks at the session, until open_go */
 static int pause_close, close_paused, close_go; /* the next handle close waits until close_go */
 static int open_calls;                         /* opens begun (counted as they enter, before any pause) */
+static int pause_kill, kill_paused, kill_go;    /* the next kill waits until kill_go */
 static int pipeline_rc;
 static int fail_alloc;                         /* the next shared block is refused */
 static int pause_alloc, alloc_paused, alloc_go;   /* the next shared block waits until alloc_go (the server has counted its handle) */
@@ -96,6 +97,11 @@ static int session_control(uint32_t req, void *data, uint32_t len) {
     pthread_mutex_lock(&mu);
     kills_asked++;
     kill_domain = ((const lsfg_npu_rpc_process_kill *)data)->domain;
+    if (pause_kill) {
+        pause_kill = 0; kill_paused = 1; pthread_cond_broadcast(&cv);
+        while (!kill_go) pthread_cond_wait(&cv, &mu);
+        kill_paused = 0; kill_go = 0;
+    }
     const int rc = kill_rc;
     if (!rc) { session++; pthread_cond_broadcast(&cv); }
     pthread_mutex_unlock(&mu);
@@ -288,6 +294,7 @@ static void second_client(int hello_first) {
     assert(b >= 0 && run(b, 0, 1000) == LSFG_NPU_DONE);
     close(a);
     assert(wait_for(killed_once, 5 * STUCK_MS));
+    assert(!lsfg_npu_local_dsp_can_open());   /* QNN waits for the hung call's handle too */
     if (!hello_first) assert(run(b, 1, 1000) == LSFG_NPU_FAIL);
     lsfg_npu_msg r;
     put(b, LSFG_NPU_HELLO, 0, 0);
@@ -576,6 +583,50 @@ static void other_limit(int before, int after, int leaves) {
     config.vtcm_bytes = 0;
 }
 
+static int is_kill_paused(void) { return count(&kill_paused); }
+static int can_open(void) { return lsfg_npu_local_dsp_can_open(); }
+static unsigned qnn_session;
+static int qnn_kill(void) { return lsfg_npu_local_kill_stuck_session(qnn_session) == 1; }
+static void *qnn_kill_thread(void *arg) { assert(wait_for(qnn_kill, 2000)); return arg; }
+
+/* The scaling filter's own stuck call, in the same DSP session: it is ended only once no engine is open that the kill
+   would take along. Whoever draws never waits for a kill */
+static void filter_kill(void) {
+    pthread_mutex_lock(&mu); kill_rc = 0; kills_asked = 0; pthread_mutex_unlock(&mu);
+    int a = connect_hello();
+    assert(a >= 0 && run(a, 0, 1000) == LSFG_NPU_DONE);
+    qnn_session = lsfg_npu_local_dsp_generation();
+    assert(lsfg_npu_local_kill_stuck_session(qnn_session) == 0 && count(&kills_asked) == 0);
+    assert(run(a, 1, 1000) == LSFG_NPU_DONE);
+    close(a);
+    assert(wait_for(settled, 2000) && wait_for(can_open, 2000));
+
+    pthread_mutex_lock(&mu); pause_kill = 1; pthread_mutex_unlock(&mu);
+    pthread_t killer;
+    assert(!pthread_create(&killer, NULL, qnn_kill_thread, NULL) && wait_for(is_kill_paused, 3000));
+    const long long asked = ms();
+    assert(!lsfg_npu_local_dsp_can_open() && lsfg_npu_local_dsp_kill_pending());
+    assert(lsfg_npu_local_dsp_generation() == qnn_session && ms() - asked < 1000);
+    pthread_mutex_lock(&mu); kill_go = 1; pthread_cond_broadcast(&cv); pthread_mutex_unlock(&mu);
+    assert(!pthread_join(killer, NULL) && lsfg_npu_local_dsp_generation() != qnn_session);
+    assert(count(&kills_asked) == 1 && kill_domain == LSFG_NPU_RPC_CDSP && wait_for(can_open, 2000));
+    assert(qnn_kill() && count(&kills_asked) == 1);   /* already killed: the new session is left alone */
+
+    /* its graph being closed holds an open and a kill up, but not for good */
+    qnn_session = lsfg_npu_local_dsp_generation();
+    lsfg_npu_local_dsp_cleanup_begin();
+    assert(!lsfg_npu_local_dsp_can_open() && lsfg_npu_local_kill_stuck_session(qnn_session) == 0);
+    a = connect_slot();
+    assert(a >= 0);
+    put(a, LSFG_NPU_HELLO, 0, 0);
+    lsfg_npu_msg r;
+    assert(!answer(a, &r, STUCK_MS / 3));
+    assert(answer(a, &r, 3000) && r.type == LSFG_NPU_READY && run(a, 0, 1000) == LSFG_NPU_DONE);
+    lsfg_npu_local_dsp_cleanup_end();
+    close(a);
+    assert(wait_for(settled, 2000) && count(&opened_over_dead) == 0 && count(&kills_asked) == 1);
+}
+
 int main(int argc, char **argv) {
     assert(argc == 2);
     lsfg_npu_local_config_init(&config);
@@ -701,20 +752,7 @@ int main(int argc, char **argv) {
     pthread_mutex_lock(&mu); release = 1; pthread_cond_broadcast(&cv); pthread_mutex_unlock(&mu);
     assert(wait_for(settled, 2000) && count(&opened_over_dead) == 0);
 
-    /* The compositor's watchdog uses the same session generation and kill transport as the LSFG watchdog. */
-    a = connect_hello();
-    assert(a >= 0 && run(a, 0, 1000) == LSFG_NPU_DONE);
-    assert(lsfg_npu_local_dsp_can_open());
-    const unsigned generation = lsfg_npu_local_dsp_generation();
-    pthread_mutex_lock(&mu); kill_rc = 0; kills_asked = 0; pthread_mutex_unlock(&mu);
-    assert(lsfg_npu_local_kill_stuck_session(generation) == 1);
-    assert(lsfg_npu_local_dsp_generation() != generation);
-    assert(count(&kills_asked) == 1 && kill_domain == LSFG_NPU_RPC_CDSP);
-    assert(!lsfg_npu_local_dsp_can_open()); /* the old handle must retire before QNN opens a new graph */
-    close(a);
-    assert(wait_for(settled, 2000) && lsfg_npu_local_dsp_can_open());
-    assert(lsfg_npu_local_kill_stuck_session(generation) == 1); /* already killed: don't kill the new generation */
-    assert(count(&kills_asked) == 1);
+    filter_kill();
     puts("PASS");
     return 0;
 }

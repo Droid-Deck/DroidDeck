@@ -3,7 +3,6 @@
 #include <assert.h>
 #include <stdarg.h>
 #include <stdint.h>
-#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,6 +16,14 @@ int vkp_ahb_memory(void) { return 1; }
 static _Atomic int room = 1;
 int lsfg_npu_leaves_room(void) { return room; }
 
+#include <pthread.h>
+static _Atomic int threads;
+static int counted_create(pthread_t *t, const pthread_attr_t *a, void *(*f)(void *), void *arg) {
+    threads++;
+    return pthread_create(t, a, f, arg);
+}
+#define pthread_create counted_create
+#define RUN_RECOVERY_MS 400
 #include "npu_sr.c"
 
 struct vk_api g_vk;
@@ -24,8 +31,9 @@ struct vk_api g_vk;
 static _Atomic int builds, frees, runs, late_lines;
 static _Atomic uint32_t vtcm;
 static _Atomic int stuck, broken, build_stuck, build_fails, build_entered, withdrawn_in_run;
-static _Atomic unsigned dsp_generation = 1;
-static _Atomic int kill_calls, allow_kill;
+static _Atomic unsigned dsp_session = 1;
+static _Atomic int kill_calls, kills_put_off;
+static _Atomic int kill_answer = -1; /* refused, put off (0) or done (1) */
 static int graph;
 
 void droiddeck_log(const char *tag, const char *fmt, ...) {
@@ -34,16 +42,17 @@ void droiddeck_log(const char *tag, const char *fmt, ...) {
 }
 
 unsigned lsfg_npu_local_dsp_generation(void) {
-    return atomic_load(&dsp_generation);
+    return dsp_session;
 }
 
 int lsfg_npu_local_dsp_kill_pending(void) { return 0; }
 
 int lsfg_npu_local_kill_stuck_session(unsigned expected_generation) {
-    if (!allow_kill) return -1; /* exercise the safe refusal path before the recovery case */
-    if (atomic_load(&dsp_generation) != expected_generation) return 1;
+    if (!kill_answer) kills_put_off++;
+    if (kill_answer <= 0) return kill_answer;
+    if (dsp_session != expected_generation) return 1;
     kill_calls++;
-    atomic_fetch_add(&dsp_generation, 1);
+    dsp_session++;
     stuck = 0; /* the fake FastRPC session kill makes the outstanding graphExecute return */
     return 1;
 }
@@ -141,6 +150,13 @@ static void *pick_during_a_run(void *arg) {
     pthread_mutex_unlock(&g_mu);
     npu_sr_picked();
     return arg;
+}
+
+static int recovery(void) {
+    pthread_mutex_lock(&g_mu);
+    const int r = g_run_recovery;
+    pthread_mutex_unlock(&g_mu);
+    return r;
 }
 
 static void wait_let_go(void) {
@@ -346,11 +362,45 @@ int main(void) {
     wait_ready(640, 360);
     assert(builds == had + 3);
 
+    /* Nor does one that the end of the DSP session made fail: the size is tried again. */
+    build_stuck = build_fails = 1;
+    const int before_end = build_entered, had_then = builds;
+    while (build_entered == before_end) assert(!ready(960, 540));
+    dsp_session++;
+    build_stuck = build_fails = 0;
+    wait_ready(960, 540);
+    assert(builds == had_then + 2);
+
+    /* A graph of a session that has ended goes at once and is built again. Runs in time start no thread. */
+    const int frees_before_end = frees;
+    dsp_session++;
+    wait_ready(960, 540);
+    assert(builds == had_then + 3 && frees == frees_before_end + 1);
+    wait_ready(640, 360);
+    const int threads_before = threads, late_before = late_lines;
+    for (int i = 0; i < 20; i++) {
+        wait_ready(640, 360);
+        npu_sr_execute();
+    }
+    assert(threads - threads_before == late_lines - late_before);
+
+    /* A kill that is put off is not made up for once the NPU has answered: the graph stays in use. */
+    npu_sr_picked();
+    wait_ready(640, 360);
+    const int frees_before_answer = frees;
+    kill_answer = 0;
+    stuck = 1;
+    assert(npu_sr_execute() == 0);
+    for (int i = 0; i < 800 && !kills_put_off; i++) usleep(10000);
+    assert(kills_put_off);
+    stuck = 0;
+    wait_ready(640, 360);
+    assert(npu_sr_execute() == 1 && !kill_calls && frees == frees_before_answer);
+
     /* A request that stays blocked past the recovery deadline kills the shared DSP session. The worker frees the graph
      * only after graphExecute returns, and picking the filter again builds and runs a graph in the new session. */
-    assert(npu_sr_execute() == 1);
     const int frees_before_stuck = frees;
-    allow_kill = 1;
+    kill_answer = 1;
     stuck = 1;
     assert(npu_sr_execute() == 0);
     npu_sr_set_dir(NULL);
@@ -365,11 +415,11 @@ int main(void) {
 
     /* A refused recovery must not free the graph or release its VTCM while graphExecute still owns it. */
     const int frees_before_refusal = frees;
-    allow_kill = 0;
+    kill_answer = -1;
     stuck = 1;
     assert(npu_sr_execute() == 0);
-    for (int i = 0; i < 800 && g_run_recovery != -1; i++) usleep(10000);
-    assert(g_run_recovery == -1 && npu_sr_in_use() && frees == frees_before_refusal);
+    for (int i = 0; i < 800 && recovery() != -1; i++) usleep(10000);
+    assert(recovery() == -1 && npu_sr_in_use() && frees == frees_before_refusal);
     npu_sr_set_dir(NULL);
     stuck = 0;
     wait_let_go();

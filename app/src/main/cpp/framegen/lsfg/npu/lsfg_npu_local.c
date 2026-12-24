@@ -182,10 +182,12 @@ static void sleep_us(long us) { struct timespec t = {us / 1000000, (us % 1000000
 static pthread_mutex_t kill_mu = PTHREAD_MUTEX_INITIALIZER;
 static _Atomic unsigned kills; // sessions killed in this process; lock-free reads keep the compositor off the RPC lock
 static _Atomic int kill_pending;  // lock-free guard while remote_handle_control can overlap a QNN return
-static int qnn_cleanups;            // QNN contexts/allocations being destroyed, protected by kill_mu
+static long long cleanup_ms;    // when the QNN graph being closed began to (now_ms; 0: none), protected by kill_mu
 static int handles;             // compute-DSP handles counted open (from before their open to after their close)
 static int stale;               // of those, the ones open at the last kill and not closed yet
 static long long open_ms;       // when the open under way began (now_ms; 0: none)
+// A QNN graph is being closed (kill_mu held). One that takes as long as a stuck call holds up neither opens nor kills
+static int cleaning(void) { return cleanup_ms && now_ms() - cleanup_ms < LSFG_NPU_LOCAL_STUCK_MS; }
 static lsfg_npu_rpc g_kill_rpc;
 static int g_kill_rpc_ready;
 /* Preserve the transport used by LSFG (including injected test transports) for coordinated recovery from QuickSRNet. */
@@ -199,7 +201,7 @@ static void remember_kill_rpc(const lsfg_npu_rpc *rpc) {
 static int handle_begin(unsigned *gen) {
     for (int waited = 0;; waited += 50) {
         pthread_mutex_lock(&kill_mu);
-        const int ok = !stale && !qnn_cleanups;
+        const int ok = !stale && !cleaning();
         if (ok) { handles++; *gen = kills; }
         pthread_mutex_unlock(&kill_mu);
         if (ok) return 1;
@@ -217,7 +219,7 @@ void LSFG_NPU_LOCAL_OPEN_WAIT_HOOK(void);
 static int open_begin(unsigned gen, int *opening) {
     for (int waited = 0;; waited += 50) {
         pthread_mutex_lock(&kill_mu);
-        const int r = gen != kills ? 0 : (open_ms || qnn_cleanups) ? -1 : 1;
+        const int r = gen != kills ? 0 : (open_ms || cleaning()) ? -1 : 1;
         if (r == 1) { open_ms = now_ms(); *opening = 1; }
         pthread_mutex_unlock(&kill_mu);
         if (r != -1 || waited >= LSFG_NPU_LOCAL_REOPEN_WAIT_MS) return r;
@@ -267,33 +269,27 @@ int lsfg_npu_local_dsp_kill_pending(void) {
 }
 
 int lsfg_npu_local_dsp_can_open(void) {
-    pthread_mutex_lock(&kill_mu);
-    const int can = !stale && !qnn_cleanups && !atomic_load_explicit(&kill_pending, memory_order_acquire);
+    if (pthread_mutex_trylock(&kill_mu)) return 0;   /* a kill, which may take long, holds it */
+    const int can = !stale && !cleaning();
     pthread_mutex_unlock(&kill_mu);
     return can;
 }
+
 void lsfg_npu_local_dsp_cleanup_begin(void) {
-    /* If FastRPC is currently killing the process session, wait for the outcome before touching QNN contexts. */
-    pthread_mutex_lock(&kill_mu);
-    while (atomic_load_explicit(&kill_pending, memory_order_acquire)) {
-        pthread_mutex_unlock(&kill_mu);
-        sleep_us(1000);
-        pthread_mutex_lock(&kill_mu);
-    }
-    qnn_cleanups++;
+    pthread_mutex_lock(&kill_mu);   /* (held through a kill: QNN contexts are not touched before its outcome) */
+    cleanup_ms = now_ms();
     pthread_mutex_unlock(&kill_mu);
 }
 
 void lsfg_npu_local_dsp_cleanup_end(void) {
     pthread_mutex_lock(&kill_mu);
-    if (qnn_cleanups > 0) qnn_cleanups--;
+    cleanup_ms = 0;
     pthread_mutex_unlock(&kill_mu);
 }
 
 
-/* Used by the compositor's QNN worker when graphExecute does not return. This shares the generation, open guard, and
- * stale-handle accounting with the LSFG watchdog; otherwise a second kill could race an open or leave LSFG on dead
- * handles. It never frees any caller-owned graph or memory. */
+/* Used by the compositor when graphExecute does not return. The kill ends LSFG's engines too, so it waits until none is
+ * open; a call of theirs that is stuck as well is their own watchdog's. It never frees any caller-owned graph or memory. */
 int lsfg_npu_local_kill_stuck_session(unsigned expected_generation) {
     char why[256] = "";
     const lsfg_npu_rpc *available = NULL;
@@ -311,13 +307,9 @@ int lsfg_npu_local_kill_stuck_session(unsigned expected_generation) {
         pthread_mutex_unlock(&kill_mu);
         return 1; /* Another watchdog already killed this session generation. */
     }
-    if (qnn_cleanups > 0) {
+    if (handles > 0 || cleaning()) {
         pthread_mutex_unlock(&kill_mu);
-        return 0; /* Do not kill the DSP while QNN tears down a graph. */
-    }
-    if (open_ms && now_ms() - open_ms < LSFG_NPU_LOCAL_OPEN_STUCK_MS) {
-        pthread_mutex_unlock(&kill_mu);
-        return 0; /* Respect the existing in-flight open window and retry later. */
+        return 0;
     }
     const int shared_control = g_kill_rpc_ready && g_kill_rpc.session_control;
     if (!shared_control && !wl_fsr4_qnn_kill_stuck_dsp_session) {
@@ -1055,7 +1047,7 @@ static int kill_session(server *s, long long b) {
     const long long ms = now_ms() - b;
     if (atomic_load(&s->busy_ms) != b) { pthread_mutex_unlock(&kill_mu); return 0; }
     if (s->gen != kills) { pthread_mutex_unlock(&kill_mu); return 1; }
-    if (qnn_cleanups > 0) {
+    if (cleaning()) {
         pthread_mutex_unlock(&kill_mu);
         if (!s->put_off) say(s, "a DSP call has not returned in %lld ms and its client has gone: the kill waits for QNN graph cleanup", ms);
         s->put_off = 1;
