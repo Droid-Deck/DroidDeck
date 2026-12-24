@@ -183,12 +183,16 @@ object SessionPerformanceLog {
         return deleted
     }
 
-    private fun deleteCapturedCsvAndMarkers(file: File, token: ClearToken): Boolean {
+    private fun deleteCapturedCsvAndMarkers(
+        file: File,
+        token: ClearToken,
+        markerContentCapturedForRecovery: String? = null,
+    ): Boolean {
         val deleted = file.delete() || !file.exists()
         if (!deleted || file.exists()) return false
         optOutMarker(file).delete()
         val marker = recorderMarker(file)
-        val captured = token.capturedRecorderMarkers[marker]
+        val captured = token.capturedRecorderMarkers[marker] ?: markerContentCapturedForRecovery
         if (captured != null && marker.isFile &&
             runCatching { marker.readText() == captured }.getOrDefault(false)) {
             marker.delete()
@@ -448,6 +452,10 @@ object SessionPerformanceLog {
             }
             capturedPendingCsvs.forEach { add(File(directory, it)) }
         }
+        val recoveredPublications = candidates.filter { file ->
+            file.isFile && file.extension == "csv" &&
+                capturedPublishedNames.any { base -> file.name.startsWith("$base-") }
+        }
         val capturedWorkingFiles = token.standaloneFiles.filterNot { it.name.endsWith(".opted-out") }
         candidates.filter { it.name.endsWith(".opted-out") }.forEach { marker ->
             val working = File(marker.parentFile, marker.name.removeSuffix(".opted-out"))
@@ -456,7 +464,11 @@ object SessionPerformanceLog {
         }
         candidates.filterNot { it.name.endsWith(".opted-out") }.forEach { file ->
             if (!file.exists()) return@forEach
-            if (deleteCapturedCsvAndMarkers(file, token)) {
+            val recoveryMarker = if (file in recoveredPublications &&
+                hasRecorderProvenance(context, file)) {
+                runCatching { recorderMarker(file).readText() }.getOrNull()
+            } else null
+            if (deleteCapturedCsvAndMarkers(file, token, recoveryMarker)) {
                 if (file.extension == "csv") deletedCsvs++
             } else {
                 discardOptedOut(file)
