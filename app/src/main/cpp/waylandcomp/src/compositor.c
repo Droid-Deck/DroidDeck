@@ -1684,12 +1684,11 @@ static int surface_acquire_ready(struct surface *s) {
     }
     s->acquire_unwaited = 0;
     s->acquire_unwaited_since_ns = 0;
-    const int omitted = g_unwaited_omitted == s;
     if (g_unwaited == s) {
         g_unwaited = NULL;
         g_unwaited_since_ns = 0;
     }
-    if (omitted) schedule_render();
+    schedule_render();
     return 1;
 }
 
@@ -1707,10 +1706,9 @@ static int settle_unwaited(void) {
     }
     s->acquire_unwaited = 0;
     s->acquire_unwaited_since_ns = 0;
-    const int omitted = g_unwaited_omitted == s;
     g_unwaited = NULL;
     g_unwaited_since_ns = 0;
-    if (omitted) schedule_render();
+    schedule_render();
     return 1;
 }
 
