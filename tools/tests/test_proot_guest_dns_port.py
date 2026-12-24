@@ -20,14 +20,14 @@ static int redirected(int family, const char *host, size_t size) {
   return guest_dns_loopback_port(&address, size ? size : sizeof(address)) != NULL;
 }
 
-static struct guest_dns_socket sockets[GUEST_DNS_SOCKETS];
+static struct guest_dns_socket *sockets;
 
 static void print_sockets(void) {
   int asked = socket(AF_INET, SOCK_DGRAM, 0);
   int direct = socket(AF_INET, SOCK_DGRAM, 0);
   ino_t inode = guest_dns_socket_inode(getpid(), asked);
   ino_t other = guest_dns_socket_inode(getpid(), direct);
-  guest_dns_remember(sockets, inode, 40123);
+  guest_dns_remember(&sockets, inode, 40123);
   printf("%d%d%d%d", guest_dns_was_redirected(sockets, inode, 40123), guest_dns_was_redirected(sockets, other, 40123),
          guest_dns_was_redirected(sockets, inode, 40124), guest_dns_was_redirected(sockets, 0, 0));
   guest_dns_remember(sockets, inode, 40124);
