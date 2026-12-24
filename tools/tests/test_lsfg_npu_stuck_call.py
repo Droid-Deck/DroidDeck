@@ -576,17 +576,17 @@ int main(int argc, char **argv) {
     close(a);
     assert(wait_for(is_close_paused, 2000));
     config.vtcm_bytes = LSFG_NPU_ENGINE_VTCM_NEED;
-    int b = connect_slot();
-    assert(b >= 0 && lsfg_npu_local_unlimited() == 1);
+    int successor_fd = connect_slot();
+    assert(successor_fd >= 0 && lsfg_npu_local_unlimited() == 1);
     const int calls_before_successor = count(&open_calls);
-    put(b, LSFG_NPU_HELLO, 0, 0);
+    put(successor_fd, LSFG_NPU_HELLO, 0, 0);
     lsfg_npu_msg successor_reply;
-    assert(!answer(b, &successor_reply, 150));
+    assert(!answer(successor_fd, &successor_reply, 150));
     assert(count(&open_calls) == calls_before_successor);
     close_proceed();
-    assert(answer(b, &successor_reply, 3000) && successor_reply.type == LSFG_NPU_READY);
+    assert(answer(successor_fd, &successor_reply, 3000) && successor_reply.type == LSFG_NPU_READY);
     assert(lsfg_npu_local_unlimited() == 0);
-    close(b);
+    close(successor_fd);
     assert(wait_for(settled, 2000));
     config.vtcm_bytes = 0;
     /* a HELLO that fails before the engine's open leaves no open under way behind it */
