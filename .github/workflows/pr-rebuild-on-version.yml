@@ -1,10 +1,8 @@
 name: PR Rebuild On Version Bump
 run-name: rebuild test builds below versionCode on main
 
+# release.yml starts this once a release is out. Start it by hand after a version bump without a release.
 on:
-  push:
-    branches: [main]
-    paths: [app/build.gradle]
   workflow_dispatch:
 
 permissions:
@@ -21,40 +19,25 @@ concurrency:
 jobs:
   rebuild:
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
         with:
           ref: main
-          fetch-depth: 2
+          fetch-depth: 0
+          filter: blob:none
           persist-credentials: false
       - name: Rebuild open PRs whose test build Android would refuse over main
         env:
           GH_TOKEN: ${{ github.token }}
-          EVENT_NAME: ${{ github.event_name }}
-          BEFORE: ${{ github.event.before }}
-          PUSHED_AT: ${{ github.event.repository.pushed_at }}
         run: |
           set -euo pipefail
           code() { sed -n 's/^[[:space:]]*versionCode[[:space:]][[:space:]]*\([0-9][0-9]*\)[[:space:]]*$/\1/p'; }
           now=$(code < app/build.gradle)
           [[ "$now" =~ ^[0-9]+$ ]] || { echo "::error::No numeric versionCode on main"; exit 1; }
-          if [ "$EVENT_NAME" = push ]; then
-            was=$(git show "$BEFORE:app/build.gradle" 2>/dev/null | code || true)
-            if [[ "$was" =~ ^[0-9]+$ ]] && [ "$was" -ge "$now" ]; then
-              echo "versionCode stayed at $now"
-              exit 0
-            fi
-          fi
-          # This run is created right after the push, so a PR build that started earlier may have pinned the old main.
-          bumped=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
-          # A build can finish between the push and this run's creation; the push event carries the push time.
-          if [[ "${PUSHED_AT:-}" =~ ^[0-9]+$ ]]; then
-            pushed=$(date -u -d "@$PUSHED_AT" +%Y-%m-%dT%H:%M:%SZ)
-            [[ "$pushed" < "$bumped" ]] && bumped=$pushed
-          else
-            pushed=$(date -u -d "$bumped - 10 minutes" +%Y-%m-%dT%H:%M:%SZ)
-          fi
+          # A PR build that started before the bump reached main may have pinned the old main.
+          bumped=$(TZ=UTC git log -1 --first-parent --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ -G'^[[:space:]]*versionCode[[:space:]]' -- app/build.gradle)
+          [[ "$bumped" == 2*Z ]] || { echo "::error::No commit that set versionCode"; exit 1; }
           note() {
             local number=$1
             local marker="<!-- droiddeck-rebuild-$now -->"
@@ -66,16 +49,30 @@ jobs:
             gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?event=pull_request&head_sha=$1&per_page=20" \
               --jq '[.workflow_runs[] | select(.head_sha == "'"$1"'")] | sort_by(.created_at) | last // empty | [.id, .status, (.run_started_at // .created_at), .created_at, .updated_at] | @tsv'
           }
+          # All at once, the rebuilds would hold back every other PR for hours: the next one starts when few builds wait.
+          room() {
+            local waiting
+            while [ "$SECONDS" -lt $((320 * 60)) ]; do
+              waiting=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?status=queued&per_page=1" --jq .total_count) || waiting=
+              [[ "$waiting" =~ ^[0-9]+$ ]] && [ "$waiting" -lt 3 ] && return 0
+              sleep 60
+            done
+            return 1
+          }
+          left_out=0
           consider() {
             local number=$1 head=$2 built=$3 id status started created updated
             IFS=$'\t' read -r id status started created updated <<<"$4"
             if [[ "$started" > "$bumped" ]]; then
               echo "PR #$number: build $id started after the bump"
+            elif ! room; then
+              left_out=$((left_out + 1))
             elif ! gh api "repos/$GITHUB_REPOSITORY/pulls/$number" |
               jq -e --arg head "$head" '.state == "open" and .draft == false and .base.ref == "main" and .head.sha == $head' >/dev/null; then
               echo "PR #$number: moved on since the scan, its own build covers it"
             elif gh run rerun "$id" -R "$GITHUB_REPOSITORY"; then
               echo "PR #$number: rebuilding ${head:0:7} on main (versionCode $built -> $now)"
+              sleep 20
             else
               echo "::warning::PR #$number: could not rerun build $id"
               # GitHub only re-runs a workflow within 30 days of its first run.
@@ -97,7 +94,7 @@ jobs:
                 run=$(latest "$sha")
                 [ -n "$run" ] || continue
                 IFS=$'\t' read -r _ status started _ updated <<<"$run"
-                if [[ "$started" < "$bumped" ]] && { [ "$status" != completed ] || [[ ! "$updated" < "$pushed" ]]; }; then
+                if [[ "$started" < "$bumped" ]] && { [ "$status" != completed ] || [[ ! "$updated" < "$bumped" ]]; }; then
                   printf '%s\t?\n' "$number"
                 fi
               done
@@ -121,7 +118,7 @@ jobs:
             fi
           done < "$found"
           # Builds still running are polled together so one slow build cannot hold up the rest.
-          deadline=$((SECONDS + 150 * 60))
+          deadline=$((SECONDS + 150 * 60 < 330 * 60 ? SECONDS + 150 * 60 : 330 * 60))
           while [ ${#pending[@]} -gt 0 ] && [ "$SECONDS" -lt "$deadline" ]; do
             sleep 60
             left=()
@@ -139,3 +136,4 @@ jobs:
           for item in ${pending[@]+"${pending[@]}"}; do
             echo "::warning::PR #${item%% *}: its build did not finish in time"
           done
+          [ "$left_out" = 0 ] || echo "::warning::$left_out PRs are not rebuilt yet: start this workflow again"
