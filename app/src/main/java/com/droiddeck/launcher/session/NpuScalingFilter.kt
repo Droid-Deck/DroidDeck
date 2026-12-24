@@ -25,6 +25,8 @@ internal object NpuScalingFilter {
     }
 
     private fun prepare(context: Context) {
+        // Do not let a previous activation's directory authorize graph use while this activation is checked.
+        WaylandCompositor.nativeSetNpuUpscalerDir(null)
         val npu = UpscaleComponent.npu()
         if (npu == null) {
             WaylandCompositor.nativeSetNpuUpscalerDir(null)
