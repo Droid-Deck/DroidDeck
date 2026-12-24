@@ -110,6 +110,19 @@ int main(int argc, char **argv) {
     assert(kept_whole.data_len >= 1 << 20 && kept_whole.data_len < (1 << 20) + 4096);
     memset(block, 1, 1 << 20);
   }
+  snprintf(kept, sizeof(kept), "/proc/self/fd/%d", whole);
+  int unread = open(kept, O_WRONLY), reread = open(kept, O_RDONLY);
+  assert(unread >= 0 && reread > unread && close(whole) == 0);
+  note_shared_files(&self, 1);
+  int readable = held_descriptor(of.st_dev, of.st_ino);
+  assert(again < 0 || close(again) == 0);
+  assert((readable >= 0) == (again >= 0) && (readable < 0 || pread(readable, block, 1, 0) == 1));
+  if (readable >= 0) assert(close(readable) == 0);
+  assert(close(reread) == 0);
+  note_shared_files(&self, 1);
+  assert(held_descriptor(of.st_dev, of.st_ino) == -1);
+  block[0] = 1;
+  whole = unread;
   assert(close(whole) == 0 && held_descriptor(of.st_dev, of.st_ino) == -1);
   const uint64_t page = 1ull << 63 | 1ull << 61, private_copy = 1ull << 63, swapped = 1ull << 62, per_block = SAVED_BLOCK / system_page;
   const uint64_t first[] = {page, page, 0, private_copy, swapped}, second[] = {page, page, page}, own[] = {private_copy, 0, swapped};

@@ -1721,11 +1721,11 @@ static void note_shared_files(const pid_t *pids, int count) {
       if (e->d_name[0] == '.') continue;
       snprintf(path, sizeof(path), "/proc/%d/fd/%s", pids[i], e->d_name);
       ssize_t n = readlink(path, link, sizeof(link) - 1);
-      struct stat st;
+      struct stat st, held;
       if (n <= 0) continue;
       link[n] = 0;
-      if (strstr(link, "(deleted)") && stat(path, &st) == 0 && S_ISREG(st.st_mode))
-        note_shared_file((uint64_t)st.st_dev, (uint64_t)st.st_ino, pids[i], atoi(e->d_name));
+      if (strstr(link, "(deleted)") && lstat(path, &held) == 0 && stat(path, &st) == 0 && S_ISREG(st.st_mode))
+        note_shared_file((uint64_t)st.st_dev, (uint64_t)st.st_ino, pids[i], held.st_mode & S_IRUSR ? atoi(e->d_name) : -1);
     }
     if (d) closedir(d);
     snprintf(path, sizeof(path), "/proc/%d/maps", pids[i]);
