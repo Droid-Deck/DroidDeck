@@ -645,7 +645,7 @@ internal class SessionSuspendController(
         val requests = chosen.map { File(control.parentFile, "${hold.name}.${it.pid}") }
         try {
             hold.writeText(NO_REQUEST)
-            requests.forEach { it.writeText(READ_BACK_REQUEST) }
+            requests.forEach { it.writeText("$READ_BACK_REQUEST ${total / READ_BACK_FREE_SHARE}") }
         } catch (_: IOException) {
             endScopedRequests(requests)
             endRequest(control)
@@ -653,7 +653,7 @@ internal class SessionSuspendController(
         }
         val start = nowMillis()
         try {
-            // The largest one, the game, alone first: each stops reading once little memory is free.
+            // The largest one, the game, gets the free memory first.
             for (group in listOf(chosen.take(1), chosen.drop(1))) {
                 for (record in group) send(record, SIGURG)
                 var swap = memoryKb(group).second
@@ -832,6 +832,7 @@ internal class SessionSuspendController(
         const val READ_BACK_HEADROOM_KB = 1_048_576L
         const val READ_BACK_AVAILABLE_FACTOR = 2L
         const val READ_BACK_TOTAL_SHARE = 10L
+        const val READ_BACK_FREE_SHARE = 8L
         const val RESTORE_CHECKS = 80
         const val FREEZE_TIMEOUT_MS = 8_000L
         const val FREEZE_MAX_PASSES = 256
