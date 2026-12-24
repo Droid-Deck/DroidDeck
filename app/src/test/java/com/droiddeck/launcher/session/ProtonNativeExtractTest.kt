@@ -453,11 +453,22 @@ class ProtonNativeExtractTest {
             mkdirs()
             File(this, "proton").writeText("unfinalized-new")
         }
+        val discardedHalfDeleted = File(toolsDir, ".droiddeck-download/discard/Finalized-Proton-123").apply {
+            mkdirs()
+            File(this, "partial").writeText("trash")
+        }
+        File(toolsDir, "Finalized-Proton").apply {
+            mkdirs()
+            File(this, "proton").writeText("finalized-good")
+        }
 
         ProtonExtras.restoreBackups(toolsDir)
         assertEquals("other-previous", File(toolsDir, "Other-Proton/proton").readText())
         assertEquals("good-previous", File(toolsDir, "Unfinalized-Proton/proton").readText())
+        assertEquals("finalized-good", File(toolsDir, "Finalized-Proton/proton").readText())
         assertFalse(unfinalizedBackup.exists())
+        assertFalse(discardedHalfDeleted.exists())
+        assertFalse(File(toolsDir, ".droiddeck-download/discard").exists())
         assertFalse(File(toolsDir, ".droiddeck-download/replaced").exists())
     }
 }

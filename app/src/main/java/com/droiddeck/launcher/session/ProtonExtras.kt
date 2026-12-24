@@ -742,8 +742,23 @@ object ProtonExtras {
         java.nio.file.Files.deleteIfExists(path)
     }
 
+    private fun discardBackup(backup: File) {
+        val path = backup.toPath()
+        if (!java.nio.file.Files.exists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return
+        val backupsDir = backup.parentFile
+        val staging = backupsDir?.parentFile
+        val trashDir = staging?.let { File(it, "discard").apply { mkdirs() } }
+        val trash = trashDir?.let { File(it, "${backup.name}-${System.nanoTime()}") }
+        val target = if (trash != null && backup.renameTo(trash)) trash else backup
+        deleteTreeWritable(target)
+        if (trashDir?.listFiles()?.isEmpty() == true) trashDir.delete()
+        if (backupsDir?.listFiles()?.isEmpty() == true) backupsDir.delete()
+    }
+
     internal fun restoreBackups(toolsDir: File) {
-        val backupsDir = File(File(toolsDir, ".droiddeck-download"), "replaced")
+        val staging = File(toolsDir, ".droiddeck-download")
+        deleteTreeWritable(File(staging, "discard"))
+        val backupsDir = File(staging, "replaced")
         backupsDir.listFiles()?.forEach { backup ->
             val target = File(toolsDir, backup.name)
             deleteTreeWritable(target)
@@ -756,15 +771,11 @@ object ProtonExtras {
 
     internal fun discardBackupFor(toolsDir: File, dirName: String) {
         val backupsDir = File(File(toolsDir, ".droiddeck-download"), "replaced")
-        deleteTreeWritable(File(backupsDir, dirName))
-        if (backupsDir.listFiles()?.isEmpty() == true) backupsDir.delete()
+        discardBackup(File(backupsDir, dirName))
     }
 
     internal fun discardPlacedBackup(placed: PlacedProton) {
-        placed.backup?.let { backup ->
-            deleteTreeWritable(backup)
-            if (backup.parentFile?.listFiles()?.isEmpty() == true) backup.parentFile?.delete()
-        }
+        placed.backup?.let(::discardBackup)
     }
 
     internal fun restorePlacedBackup(toolsDir: File, placed: PlacedProton) {
