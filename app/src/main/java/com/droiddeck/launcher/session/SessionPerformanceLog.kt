@@ -314,7 +314,7 @@ object SessionPerformanceLog {
                             try {
                                 file.copyTo(pending, overwrite = false)
                                 if (!pending.renameTo(published)) throw java.io.IOException("could not publish benchmark CSV")
-                                if (file.delete() || !file.exists()) recorderMarker(file).delete()
+                                if ((file.delete() || !file.exists()) && !file.exists()) recorderMarker(file).delete()
                             } finally {
                                 pending.delete()
                             }
@@ -382,7 +382,7 @@ object SessionPerformanceLog {
                         try {
                             source.copyTo(pending, overwrite = false)
                             if (!pending.renameTo(published)) throw java.io.IOException("could not recover benchmark CSV")
-                            if (source.delete() || !source.exists()) recorderMarker(source).delete()
+                            if ((source.delete() || !source.exists()) && !source.exists()) recorderMarker(source).delete()
                         } finally {
                             pending.delete()
                         }
