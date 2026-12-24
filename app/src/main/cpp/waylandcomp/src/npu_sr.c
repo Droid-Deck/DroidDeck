@@ -54,6 +54,8 @@ static int g_worker;
 static int g_want_w, g_want_h; /* asked for, not taken by the worker yet */
 static int g_building;
 static int g_failed_w, g_failed_h;
+/* An ended build is retried only when the user explicitly picks this filter again. */
+static int g_ended_build_w, g_ended_build_h;
 /* What was started before the filter was picked again, or its files set, does not count against it. */
 static unsigned g_pick, g_setup;
 static unsigned g_run_pick, g_run_setup; /* the ones g_run was asked for under */
@@ -389,7 +391,7 @@ static void *worker(void *arg) {
         }
         char dir[sizeof(g_dir)];
         const int w = g_want_w, h = g_want_h;
-        const unsigned setup = g_setup, files = g_files;
+        const unsigned setup = g_setup, files = g_files, pick = g_pick;
         wl_fsr4_qnn *old = g_graph;
         snprintf(dir, sizeof(dir), "%s", g_dir);
         g_want_w = g_want_h = 0;
@@ -442,7 +444,11 @@ static void *worker(void *arg) {
             g_w = w;
             g_h = h;
             g_generation++;
-        } else if (setup == g_setup && (ended || !session_changed)) { /* one that got stuck would do so again */
+        } else if (ended && files == g_files && pick == g_pick) {
+            /* Keep an ended build out until an explicit filter pick, independent of setup notifications. */
+            g_ended_build_w = w;
+            g_ended_build_h = h;
+        } else if (!session_changed && setup == g_setup) {
             g_failed_w = w;
             g_failed_h = h;
         }
@@ -457,16 +463,17 @@ void npu_sr_set_dir(const char *dir) {
     if (strcmp(to, g_dir)) {
         memcpy(g_dir, to, sizeof(g_dir));
         g_files++;
+        g_failed_w = g_failed_h = 0;
+        g_setup++;
         if (g_worker) pthread_cond_signal(&g_cv);
     }
-    g_failed_w = g_failed_h = 0;
-    g_setup++;
     pthread_mutex_unlock(&g_mu);
 }
 
 void npu_sr_picked(void) {
     pthread_mutex_lock(&g_mu);
     g_failed_w = g_failed_h = 0;
+    g_ended_build_w = g_ended_build_h = 0;
     g_late_runs = 0;
     g_setup++;
     g_pick++;
@@ -616,7 +623,7 @@ int npu_sr_ready(VkDevice dev, const VkPhysicalDeviceMemoryProperties *mp, int w
     pthread_mutex_lock(&g_mu);
     g_unused = 0;
     if (g_dir[0] && !g_building && !g_want_w && g_run == RUN_NONE && !too_late() &&
-        !(w == g_failed_w && h == g_failed_h)) {
+        !(w == g_failed_w && h == g_failed_h) && !(w == g_ended_build_w && h == g_ended_build_h)) {
         if (!g_graph || g_graph_files != g_files || w != g_w || h != g_h ||
             g_graph_dsp_generation != current_generation) {
             if (g_graph && g_graph_dsp_generation != current_generation) pthread_cond_signal(&g_cv);
