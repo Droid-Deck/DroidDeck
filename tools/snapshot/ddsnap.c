@@ -3087,7 +3087,7 @@ static int open_named_pipe(const char *path, int ends[2], int32_t *read_outside)
   if (path[0] != '/') return -1;
   long reader = syscall(SYS_openat, AT_FDCWD, path, O_WRONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC, 0);
   long both = syscall(SYS_openat, AT_FDCWD, path, O_RDWR | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC, 0);
-  *read_outside = reader >= 0;
+  *read_outside = reader >= 0 && both >= 0;
   if (both < 0) {
     if (reader >= 0) syscall(SYS_close, reader);
     return -1;
@@ -3116,7 +3116,12 @@ static void send_pending(int fd, struct snap_obj *o, int data) {
   read_all(data, buf, o->data_len, (off_t)o->data_off);
   if (o->kind == OBJ_PIPE) {
     syscall(SYS_fcntl, fd, F_SETPIPE_SZ, (long)(o->data_len + 65536));
-    write_all(fd, buf, o->data_len);
+    long flags = syscall(SYS_fcntl, fd, F_GETFL), n = 1;
+    syscall(SYS_fcntl, fd, F_SETFL, flags | O_NONBLOCK);
+    uint64_t at = 0;
+    while (at < o->data_len && ((n = syscall(SYS_write, fd, buf + at, o->data_len - at)) > 0 || n == -EINTR)) at += n > 0 ? (uint64_t)n : 0;
+    syscall(SYS_fcntl, fd, F_SETFL, flags);
+    if (at < o->data_len) say("pipe %s took %llu of %llu saved bytes: %ld", o->path, (unsigned long long)at, (unsigned long long)o->data_len, n);
   } else if (o->sotype == SOCK_STREAM) {
     write_all(fd, buf, o->data_len);
   } else {
@@ -4010,11 +4015,16 @@ static void join_saved_group(int32_t vpid, int32_t vpgid, const char *comm) {
   if (moved < 0) say("process %d (%s) is not in group %d: %ld", vpid, comm, vpgid, moved);
 }
 
-static void restore_zombies(int index) {
+static int ended_in_earlier_session(const struct snap_zombie *z, const struct snap_proc *parent) {
+  return parent->vsid == parent->vpid && z->vsid != z->vpid && z->vsid != parent->vpid;
+}
+
+static void restore_zombies(int index, int earlier_session) {
   for (int z = 0; z < nzombies; z++)
-    if (zombies[z].parent == index) restore_zombie(&zombies[z]);
+    if (zombies[z].parent == index && ended_in_earlier_session(&zombies[z], &procs[index]) == earlier_session) restore_zombie(&zombies[z]);
   for (int z = 0; z < nzombies; z++)
-    if (zombies[z].parent == index) join_saved_group(zombies[z].vpid, zombies[z].vpgid, zombies[z].comm);
+    if (zombies[z].parent == index && ended_in_earlier_session(&zombies[z], &procs[index]) == earlier_session)
+      join_saved_group(zombies[z].vpid, zombies[z].vpgid, zombies[z].comm);
 }
 
 static int32_t session_at_fork(int index) {
@@ -4023,6 +4033,8 @@ static int32_t session_at_fork(int index) {
     int32_t needed = procs[c].parent == index ? session_at_fork(c) : 0;
     if (needed && needed != procs[index].vpid) return needed;
   }
+  for (int z = 0; z < nzombies; z++)
+    if (zombies[z].parent == index && ended_in_earlier_session(&zombies[z], &procs[index])) return zombies[z].vsid;
   return 0;
 }
 
@@ -4037,6 +4049,7 @@ static void spawn_children(int index, int in_new_session) {
 
 static void restore_session_and_children(int index) {
   spawn_children(index, 0);
+  restore_zombies(index, 1);
   if (procs[index].vsid == procs[index].vpid) syscall(SYS_setsid);
   spawn_children(index, 1);
 }
@@ -4084,7 +4097,7 @@ static void restore_in_place(int index) {
   uint64_t saved_start = (uint64_t)p->start_hi << 32 | p->start_lo;
   if (saved_start) pm_table->starts[index] = (struct pm_start){p->vpid, real_pid, saved_start, live_start()};
   if (p->vsid != p->vpid && p->vpgid == p->vpid) syscall(SYS_setpgid, 0, 0);
-  restore_zombies(index);
+  restore_zombies(index, 0);
   if (p->vsid != p->vpid) join_saved_group(p->vpid, p->vpgid, p->comm);
 
   struct frame *frames = aligned_alloc(16, sizeof(struct frame) * (size_t)nthreads);

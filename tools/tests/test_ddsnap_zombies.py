@@ -105,7 +105,7 @@ int main(int argc, char **argv) {
   };
   nzombies = 5;
   memcpy(zombies, group, sizeof(group));
-  restore_zombies(0);
+  restore_zombies(0, 0);
   pid_t first = restored_pid(6001), second = restored_pid(6002);
   assert(getpgid(first) == second && getpgid(second) == second);
   assert(waitpid(-second, &status, WNOHANG) > 0 && waitpid(-second, &status, WNOHANG) > 0);
@@ -139,9 +139,32 @@ int main(int argc, char **argv) {
   procs[5] = (struct snap_proc){.vpid = 105, .vpgid = 105, .vsid = 105, .parent = 0};
   procs[6] = (struct snap_proc){.vpid = 106, .vpgid = 106, .vsid = 106, .parent = 5};
   procs[7] = (struct snap_proc){.vpid = 107, .vpgid = 50, .vsid = 50, .parent = 6};
+  struct snap_zombie across[] = {
+      {.vpid = 201, .vpgid = 102, .vsid = 50, .parent = 0, .status = 3 << 8},
+      {.vpid = 202, .vpgid = 202, .vsid = 100, .parent = 0, .status = 4 << 8},
+      {.vpid = 203, .vpgid = 50, .vsid = 50, .parent = 3, .status = 5 << 8},
+  };
+  procs[2].vpgid = 102;
+  nzombies = 2;
+  memcpy(zombies, across, sizeof(across));
+  assert(session_at_fork(3) == 0);
+  nzombies = 3;
+  assert(session_at_fork(3) == 50);
+  nzombies = 2;
+  pid_t peer = fork();
+  if (!peer) {
+    setpgid(0, 0);
+    for (;;) pause();
+  }
+  pm_register(102, peer);
   pid_t before = getsid(0), session = fork();
   if (!session) {
     restore_session_and_children(0);
+    restore_zombies(0, 0);
+    pid_t earlier = restored_pid(201), own = restored_pid(202);
+    assert(getsid(earlier) == before && getpgid(earlier) == peer);
+    assert(getsid(own) == getpid() && getpgid(own) == own);
+    assert(waitpid(-peer, &status, WNOHANG) == earlier && WEXITSTATUS(status) == 3);
     assert(getsid(0) == getpid() && !bar->children[4]);
     assert(getsid(bar->children[1]) == getpid() && getsid(bar->children[2]) == before && getsid(bar->children[3]) == getpid());
     assert(getsid(bar->children[5]) == before && !bar->children[6] && !bar->children[7]);
@@ -152,6 +175,8 @@ int main(int argc, char **argv) {
     _exit(0);
   }
   assert(waitpid(session, &status, 0) == session && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+  kill(peer, SIGKILL);
+  assert(waitpid(peer, &status, 0) == peer);
 
   struct pm_table ids = {0};
   keep_fresh_clear(&ids, 4000);

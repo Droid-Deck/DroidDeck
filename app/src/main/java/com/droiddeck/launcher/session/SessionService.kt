@@ -2035,7 +2035,7 @@ class SessionService : Service() {
     private val saveStateLock = Any()
 
     private fun saveSnapshot() {
-        if (!SessionState.running || !SessionState.snapshotsOn || snapshotSaving) return
+        if (!SessionState.running || SessionState.closing || !SessionState.snapshotsOn || snapshotSaving) return
         val gen = sessionGen
         val root = SessionState.guestPid
         // A thawed session's programs still name the session they were first started in.
@@ -2454,7 +2454,7 @@ class SessionService : Service() {
                 return@postDelayed
             }
 
-            if (snapshotSaving || snapshotSaved) {
+            if (snapshotSaving && savingGen == gen || snapshotSaved) {
                 returnAfterGame(gameId, gen, token, syncDeadline)
                 return@postDelayed
             }

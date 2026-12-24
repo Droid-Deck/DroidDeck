@@ -57,6 +57,7 @@ class SessionClosingLaunchTest {
     @After fun tearDown() {
         SessionState.running = false
         SessionState.stopRequested = false
+        SessionState.snapshotsOn = false
         SessionState.gameLaunchPending = false
         SessionState.closeEndedScreen = null
         SessionState.suspended = false
@@ -130,6 +131,29 @@ class SessionClosingLaunchTest {
         assertTrue(SessionState.closing)
         assertTrue(SessionState.resuming)
         assertEquals(1, work.size)
+    }
+
+    @Test fun aClosingSessionIsNotSaved() {
+        val service = service()
+        stopFile(service)
+        SessionState.snapshotsOn = true
+        returnAfterGame(service)
+        ReflectionHelpers.callInstanceMethod<Void>(service, "saveSnapshot")
+        assertFalse(SessionState.savingSnapshot)
+        assertFalse(ReflectionHelpers.getField(service, "snapshotSaving"))
+    }
+
+    @Test fun onlyASaveOfThisSessionHoldsItsClose() {
+        val service = service()
+        val stop = stopFile(service)
+        val gen = ReflectionHelpers.getField<Int>(service, "sessionGen")
+        ReflectionHelpers.setField(service, "snapshotSaving", true)
+        ReflectionHelpers.setField(service, "savingGen", gen)
+        returnAfterGame(service)
+        assertFalse(stop.exists())
+        ReflectionHelpers.setField(service, "savingGen", gen - 1)
+        pass(3)
+        assertTrue(stop.exists())
     }
 
     @Test fun aHiddenClosingSessionIsNotSuspended() {

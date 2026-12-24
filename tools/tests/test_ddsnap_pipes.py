@@ -43,6 +43,27 @@ int main(int argc, char **argv) {
   assert(read(ends[0], buf, sizeof(buf)) == 0);
   close(ends[0]);
 
+  assert(open_named_pipe(path, ends, &outside) == 0);
+  other = open(path, O_WRONLY | O_NONBLOCK);
+  assert(other >= 0 && fcntl(other, F_SETPIPE_SZ, 4096) >= 4096);
+  char *full = calloc(1, 1 << 21);
+  struct snap_obj crowded = {.kind = OBJ_PIPE, .data_len = 2 << 20};
+  int large = open("large", O_RDWR | O_CREAT, 0600);
+  assert(write(large, full, 2 << 20) == 2 << 20);
+  send_pending(ends[1], &crowded, large);
+  int held = 0;
+  assert(ioctl(ends[0], FIONREAD, &held) == 0 && held > 0);
+  assert(!(fcntl(ends[1], F_GETFL) & O_NONBLOCK));
+  close(large);
+  close(other);
+  close(ends[0]);
+  close(ends[1]);
+  int listening = open(path, O_RDONLY | O_NONBLOCK);
+  assert(listening >= 0 && chmod(path, 0200) == 0);
+  outside = 1;
+  if (access(path, R_OK) != 0) assert(open_named_pipe(path, ends, &outside) != 0 && !outside);
+  assert(chmod(path, 0600) == 0 && close(listening) == 0);
+
   setrlimit(RLIMIT_NOFILE, &(struct rlimit){40000, 40000});
   objs = calloc(2, sizeof(*objs));
   set.nobjs = 2;
