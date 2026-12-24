@@ -7,6 +7,7 @@ import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
 import android.util.Log
+import com.droiddeck.launcher.core.KernelFiles
 import com.droiddeck.launcher.core.SessionPart
 import com.droiddeck.launcher.session.SessionState
 import java.io.File
@@ -48,6 +49,9 @@ class ClockLogComponent(
         var ceiling = ceilingSource(maxSources)
         val power = app().getSystemService(Context.POWER_SERVICE) as? PowerManager
         val time = SimpleDateFormat("HH:mm:ss", Locale.US)
+        val nodes = KernelFiles()
+        val policyNodes = policies.map { PolicyNodes(it) }
+        var samples = 0
         try {
             FileWriter(logFile, true).use { w ->
                 w.write("== clocks: ${Build.MANUFACTURER} ${Build.MODEL} (${Build.HARDWARE}), every ${PERIOD_MS / 1000}s\n")
@@ -61,15 +65,16 @@ class ClockLogComponent(
                 while (running && logFile.length() < MAX_BYTES) {
                     if (!paused()) {
                         val line = StringBuilder(time.format(Date()))
-                        for (p in policies) {
-                            val cur = firstNumber(File(p, "scaling_cur_freq").path)
-                            val max = firstNumber(File(p, "scaling_max_freq").path)
-                            val hw = firstNumber(File(p, "cpuinfo_max_freq").path)
-                            line.append(" ${p.name.removePrefix("policy").let { "p$it" }} ${mhz(cur)}/${mhz(max)}")
+                        for (p in policyNodes) {
+                            val cur = nodes.firstNumber(p.current)
+                            val max = nodes.firstNumber(p.limit)
+                            if (p.hardwareMax == null || samples % HARDWARE_LIMIT_EVERY == 0) p.hardwareMax = nodes.firstNumber(p.hardwareLimit)
+                            val hw = p.hardwareMax
+                            line.append(' ').append(p.label).append(' ').append(mhz(cur)).append('/').append(mhz(max))
                             if (hw != null && max != null && max < hw) line.append("(of ${mhz(hw)})")
                         }
                         if (ceiling == null) ceiling = ceilingSource(maxSources)?.also { w.write("gpu ceiling from: $it\n") }
-                        line.append(gpuField(gpu, ceiling, steps?.mhz?.last()))
+                        line.append(gpuField(gpu, ceiling, steps?.mhz?.last(), nodes::firstNumber))
                         if (power != null && Build.VERSION.SDK_INT >= 29) {
                             line.append(" | thermal ${power.currentThermalStatus}")
                             if (Build.VERSION.SDK_INT >= 30) {
@@ -80,13 +85,24 @@ class ClockLogComponent(
                         batteryTenths()?.let { line.append(String.format(Locale.US, " | battery %.1f C", it / 10.0)) }
                         w.write(line.append('\n').toString())
                         w.flush()
+                        samples++
                     }
                     try { Thread.sleep(PERIOD_MS) } catch (e: InterruptedException) { break }
                 }
             }
         } catch (e: Exception) {
             Log.w(TAG, "clock log stopped: $e")
+        } finally {
+            nodes.close()
         }
+    }
+
+    private class PolicyNodes(policy: File) {
+        val label = "p" + policy.name.removePrefix("policy")
+        val current = File(policy, "scaling_cur_freq").path
+        val limit = File(policy, "scaling_max_freq").path
+        val hardwareLimit = File(policy, "cpuinfo_max_freq").path
+        var hardwareMax: Long? = null
     }
 
     private fun batteryTenths(): Int? =
@@ -96,6 +112,8 @@ class ClockLogComponent(
     companion object {
         private const val TAG = "SessionService"
         private const val PERIOD_MS = 2000L
+        // Some Qualcomm kernels walk the caller's memory map to answer cpuinfo_max_freq.
+        private const val HARDWARE_LIMIT_EVERY = 30
         private const val MAX_BYTES = 4L shl 20
 
         private fun gpuSources(): List<String> {
@@ -130,10 +148,10 @@ class ClockLogComponent(
             "gpu floor: " + (floor?.let { "${it.mhz.first()} MHz from ${it.path}" } ?: "nothing readable"),
         )
 
-        internal fun gpuField(clock: String?, ceiling: String?, top: Long?): String {
+        internal fun gpuField(clock: String?, ceiling: String?, top: Long?, read: (String) -> Long? = ::firstNumber): String {
             if (clock == null && ceiling == null) return ""
-            val field = StringBuilder(" | gpu ").append(mhz(clock?.let(::firstNumber)))
-            ceiling?.let(::limit)?.let { max ->
+            val field = StringBuilder(" | gpu ").append(mhz(clock?.let(read)))
+            ceiling?.let(read)?.takeIf { it > 0 }?.let { max ->
                 field.append('/').append(mhz(max))
                 if (top != null && GpuLimits.mhz(max) < top) field.append("(of $top)")
             }

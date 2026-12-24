@@ -95,6 +95,34 @@ object NoSteamLaunch {
         return one?.takeIf { settingsId(it) == id } ?: AddedGames.scan(context).firstOrNull { settingsId(it) == id }
     }
 
+    private fun option(args: List<String>, name: String): String? {
+        val at = args.indexOf(name)
+        return if (at >= 0) args.getOrNull(at + 1) else null
+    }
+
+    fun addedGame(context: Context, args: List<String>): AddedGames.Game? {
+        val id = option(args, "--app")?.toLongOrNull() ?: return null
+        return AddedGames.scan(context).firstOrNull { settingsId(it) == id }
+    }
+
+    /** The added game the session is playing. With the Steam client, the one in front comes before the one the app
+     *  asked for: Steam's own library can start games too. */
+    fun currentGame(context: Context, mode: String, gameId: String?, args: List<String>, focused: Long = 0): AddedGames.Game? {
+        if (mode != SessionService.MODE_STEAM) return addedGame(context, args)
+        if (gameId.isNullOrEmpty() && focused <= 0) return null
+        val games = AddedGames.scan(context)
+        return games.firstOrNull { focused > 0 && settingsId(it) == focused }
+            ?: games.firstOrNull { java.lang.Long.toUnsignedString(it.gameId) == gameId }
+    }
+
+    class Attach(val appId: Long, val dir: String?)
+
+    fun attach(program: String?, args: List<String>): Attach? {
+        if (program != PROTON_RUN) return null
+        val id = option(args, "--app")?.toLongOrNull()?.takeIf { it > 0 } ?: return null
+        return Attach(id, option(args, "--dir")?.takeIf { it.isNotEmpty() })
+    }
+
     fun nameFor(program: String?, args: List<String>): String? = when (program) {
         EPIC -> Library.EPIC_LAUNCHER_NAME
         BATTLENET -> args.getOrNull(args.indexOf("launch") + 1)?.takeIf { args.contains("launch") }?.let { names[it] } ?: com.droiddeck.launcher.stores.Store.BATTLENET.label
