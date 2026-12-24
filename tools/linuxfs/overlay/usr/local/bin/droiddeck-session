@@ -1628,7 +1628,8 @@ case $mode in
           dd_zram_usage "${_dd_client[@]}" > /dev/null
           [ ! -e /tmp/.dd-zram.hold ] || return 0
           if [ "$_dd_swap" -lt $((16 * 1024)) ]; then
-            _dd_client_out=0
+            # A helper asked by dd_client_store() may not have got far yet.
+            [ $((SECONDS - _dd_store_asked)) -lt 30 ] || _dd_client_out=0
             return 0
           fi
           [ $((_dd_available - _dd_swap)) -ge $((_dd_target + _dd_floor)) ] || return 0
@@ -1643,6 +1644,7 @@ case $mode in
         dd_client_store() {
           [ -x /usr/local/bin/ddspill ] && [ "${DD_CLIENT_STORE:-1}" != 0 ] || return 0
           if [ "$_dd_game" != 1 ] || [ "$_dd_focus" != 0 ] || [ "$_dd_store_apps" != "$_dd_apps" ]; then
+            [ -z "$_dd_store_pid" ] || ! kill -0 "$_dd_store_pid" 2>/dev/null || : > /tmp/.dd-zram.store.end
             _dd_store_apps=$_dd_apps _dd_store_from=$SECONDS _dd_store_step=0
             return 0
           fi
@@ -1662,7 +1664,7 @@ case $mode in
             printf 1 > /tmp/.dd-zram || return 0
             kill -URG "${_helpers[@]}" 2>/dev/null || :
             # dd_client_readback() measures the amount. An ack only says that the helper has begun.
-            _dd_client_out=$((_dd_client_out + 1))
+            _dd_client_out=$((_dd_client_out + 1)) _dd_store_asked=$SECONDS
             for ((_i = 0; _i < 25; _i++)); do
               for _p in "${_helpers[@]}"; do [ -e "/tmp/.dd-zram.ack.$_p" ] || { nap 0.02; continue 2; }; done
               break
@@ -1673,8 +1675,10 @@ case $mode in
             [ "$_dd_store_step" = 1 ] || [ "$_dd_swap" -ge $((64 * 1024)) ] || return 0
             _dd_store_step=2
             for _p in "${_helpers[@]}"; do rm -f "/tmp/.dd-zram.ack.$_p"; done
+            rm -f /tmp/.dd-zram.store.end
             (
               for _p in "${_helpers[@]}"; do
+                [ ! -e /tmp/.dd-zram.store.end ] || break
                 _name=$(/usr/local/bin/ddspill "$_p" /var/tmp 512 2>&1 | tail -n 1)
                 step "memory: web helper $_p to storage: ${_name:-ended}"
               done
@@ -1765,7 +1769,7 @@ case $mode in
         _dd_trim_at=-30 _dd_back_at=-30 _dd_forced_at=-10 _dd_full_at=-60 _dd_noted_at=-5
         _dd_rest=0 _dd_rest_until=0 _dd_rest_available=0
         _dd_game=0 _dd_launch_poll_until=0
-        _dd_store_apps= _dd_store_from=0 _dd_store_step=0 _dd_store_pid=
+        _dd_store_apps= _dd_store_from=0 _dd_store_step=0 _dd_store_pid= _dd_store_asked=-30
         while kill -0 "$dd_session_pid" 2>/dev/null; do
           dd_memory_tick
           dd_memory_poll_interval

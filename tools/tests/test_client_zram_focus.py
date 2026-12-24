@@ -310,6 +310,14 @@ available=4000 apps=" 413150" swap=64
         self.assertEqual([self.ASKED, self.READ_BACK % 70], self.store('run 0 61; focus=1; run 62 400\n'))
         self.assertEqual([self.ASKED, self.READ_BACK % 65], self.store('run 0 61; game=0; run 62 400\n'))
 
+    def test_a_client_that_is_slow_to_go_to_zram_is_still_read_back(self):
+        self.assertEqual([self.ASKED, self.READ_BACK % 75], self.store('swap=0; run 0 61; focus=1; run 62 74; swap=64; run 75 400\n'))
+
+    def test_a_player_back_in_steam_ends_the_move(self):
+        slow = self.MOVE + 'for _ in $(seq 500); do [ ! -e "$ROOT/ctl.store.end" ] || { echo ended >> "$ROOT/log"; exit 0; }; sleep 0.01; done\n'
+        self.assertEqual([self.ASKED, 'move:180 10 /var/tmp 512', 'ended'],
+                         self.store('beside=1 swap=15; run 0 181; focus=1; run 182 190; wait\n', tool=slow))
+
     def test_a_short_look_before_the_move_reads_nothing_back(self):
         self.assertEqual([self.ASKED], self.store('run 0 61; focus=1; run 62 66; focus=0; run 67 120\n'))
 
@@ -343,7 +351,8 @@ cat /tmp/.dd-zram >> "$ROOT/log"
 
     def test_storage_is_written_by_one_job_at_a_time(self):
         slow = self.MOVE + 'for _ in $(seq 500); do [ ! -e "$ROOT/go" ] || exit 0; sleep 0.01; done\n'
-        self.assertEqual([self.ASKED, 'move:180 10 /var/tmp 512', 'move:180 12 /var/tmp 512', 'ask:1501 10 12 control 1'],
+        # The other game ends it before the second helper.
+        self.assertEqual([self.ASKED, 'move:180 10 /var/tmp 512', 'ask:1501 10 12 control 1'],
                          self.store('beside=1; run 0 1000; apps=" 9"; run 1001 1500\n: > "$ROOT/go"; wait; run 1501 1510\n', tool=slow))
 
     def test_scan_keeps_the_running_game_and_ignores_steams_own_reaper(self):
