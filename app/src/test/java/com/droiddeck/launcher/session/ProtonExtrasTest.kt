@@ -875,4 +875,28 @@ class ProtonExtrasTest {
         assertTrue(ProtonExtras.partlyDownloaded(context, own, "DroidDeck-Proton-11-8"))
         assertFalse(ProtonExtras.partlyDownloaded(context, own, "DroidDeck-Proton-11-9"))
     }
+
+    @Test
+    fun onlyOlderArchivesOfTheSameToolAreRemoved() {
+        val downloads = temp.newFolder("proton-downloads")
+        fun left(name: String) = File(downloads, name).apply { writeText("partial") }
+        val current = left("droiddeck-DroidDeck-Proton-11-19.8-aarch64.tar.gz")
+        val kept = listOf(
+            current,
+            left("${current.name}.resume.properties"),
+            left("droiddeck-DroidDeck-Proton-exp-1-DroidDeck-Proton-exp-1-aarch64.tar.gz"),
+            left("droiddeck-wine-test-DroidDeck-Proton-11-19.7-aarch64.tar.gz"),
+            left("anticheat-DroidDeck-Proton-11-19.1-x86_64.tar.gz"),
+            left("ge-GE-Proton11-18-aarch64.tar.gz"),
+            left("cachyos-proton-cachyos-11.0-20261205-base-13-g2f3094db-arm64.tar.xz"),
+        )
+        val old = "droiddeck-DroidDeck-Proton-11-19.7-aarch64.tar.gz"
+        val superseded = listOf(left(old), left("$old.resume.properties"), left("$old.resume.properties.tmp"))
+        ProtonExtras.removeSuperseded(downloads, tool("droiddeck"), current)
+        kept.forEach { assertTrue(it.name, it.exists()) }
+        superseded.forEach { assertFalse(it.name, it.exists()) }
+        ProtonExtras.removeSuperseded(downloads, tool("ge"), File(downloads, "ge-GE-Proton11-19-aarch64.tar.gz"))
+        ProtonExtras.removeSuperseded(downloads, tool("cachyos"), File(downloads, "cachyos-proton-cachyos-12-arm64.tar.xz"))
+        assertEquals(kept.dropLast(2).map { it.name }.toSet(), downloads.list()?.toSet())
+    }
 }
