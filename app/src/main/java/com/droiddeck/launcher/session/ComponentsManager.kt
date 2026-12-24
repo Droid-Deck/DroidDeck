@@ -1099,6 +1099,13 @@ object ComponentsManager {
         val wcp = File(originalsDir(context), "$protonId/${safeName(protonVersion)}/$comp.wcp")
         check(wcp.isFile) { context.getString(R.string.cmgr_original_missing) }
         val state = loadState(context)
+        if (comp == "dxvk") {
+            val pendingTrials = state.optJSONObject("pendingGuardedTrials")
+            val pending = pendingTrials?.optJSONObject(p.id)
+            pending?.remove(comp)
+            if (pending?.length() == 0) pendingTrials?.remove(p.id)
+            if (pendingTrials?.length() == 0) state.remove("pendingGuardedTrials")
+        }
         if (inUse(context, p)) {
             state.sub("queued").sub(p.id).put(comp, JSONObject().put("kind", "original").put("protonVersion", protonVersion).put("label", "Original $protonVersion").put("expectedProtonVersion", p.version))
             saveState(context, state)
