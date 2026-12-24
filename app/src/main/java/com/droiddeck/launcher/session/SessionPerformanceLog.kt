@@ -142,33 +142,25 @@ object SessionPerformanceLog {
         }
     }
 
-    private fun provenanceValue(context: Context, file: File, nonce: String): String {
-        val input = provenanceSecret(context) + "\n" + canonicalPath(file) + "\n" + nonce
+    private fun provenanceValue(context: Context, file: File, nonce: String, identityKey: String): String {
+        val input = provenanceSecret(context) + "\n" + canonicalPath(file) + "\n" + identityKey + "\n" + nonce
         return java.security.MessageDigest.getInstance("SHA-256")
             .digest(input.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
     }
 
-    internal fun writeRecorderMarker(context: Context, file: File) {
+    internal fun writeRecorderMarker(context: Context, file: File, identity: Any? = fileKey(file)) {
+        val identityKey = identity?.toString()
+            ?: throw java.io.IOException("filesystem file identity unavailable for benchmark provenance")
         val nonce = java.util.UUID.randomUUID().toString()
-        recorderMarker(file).writeText("$nonce\n${provenanceValue(context, file, nonce)}\n")
-    }
-
-    private fun legacyProvenanceValue(context: Context, file: File): String {
-        val input = provenanceSecret(context) + "\n" + canonicalPath(file)
-        return java.security.MessageDigest.getInstance("SHA-256")
-            .digest(input.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
+        recorderMarker(file).writeText("$nonce\n$identityKey\n${provenanceValue(context, file, nonce, identityKey)}\n")
     }
 
     internal fun hasRecorderProvenance(context: Context, file: File): Boolean = runCatching {
         val parts = recorderMarker(file).readLines()
-        when {
-            parts.size == 2 && parts[0].isNotBlank() ->
-                parts[1] == provenanceValue(context, file, parts[0])
-            parts.size == 1 -> parts[0] == legacyProvenanceValue(context, file)
-            else -> false
-        }
+        val currentIdentity = fileKey(file)?.toString() ?: return@runCatching false
+        parts.size == 3 && parts[0].isNotBlank() && parts[1] == currentIdentity &&
+            parts[2] == provenanceValue(context, file, parts[0], parts[1])
     }.getOrDefault(false)
 
     private fun deleteRecorderMarkerIfUnchanged(file: File, capturedContent: String? = null) {
@@ -248,11 +240,11 @@ object SessionPerformanceLog {
             }
             runCatching {
                 optOutMarker(file).delete()
-                writeRecorderMarker(context, file)
                 intervalMs = SessionPrefs.performanceBenchmarkIntervalSeconds(context) * 1_000L
                 file.writeText(
                     "elapsed_ms,interval_seconds,fps_current,fps_average,frametime_ms,frametime_min_ms,frametime_max_ms,frametime_stddev_ms,frametime_p50_ms,frametime_p95_ms,frametime_p99_ms,frame_samples_graph,frames_presented_interval,frames_over_33ms_graph,frames_over_50ms_graph,fps_1_percent_low,fps_0_1_percent_low,slow_frames_last_1s,host_cpu_percent,game_process_cpu_percent,cpu_per_core_percent,cpu_governors,cpu_freq_min_mhz,cpu_freq_max_mhz,cpu_throttle_events_interval,gpu_load_percent,gpu_busy_percent,cpu_clock_mhz,gpu_clock_mhz,cpu_temperature_c,gpu_temperature_c,launcher_cpu_ms_total,game_process_rss_mb,game_process_pss_mb,zram_used_mb,memory_pressure_some_avg10,available_memory_mb,total_memory_mb,used_ram_mb,used_vram_mb,swap_used_mb,battery_percent,battery_temperature_c,battery_power_mw,power_source,thermal_status,display_width,display_height,display_refresh_hz,game_engine,game_output_width,game_output_height,game_refresh_hz,steam_focused,framegen_active,framegen_engine,framegen_mode,framegen_source_fps,framegen_output_fps,framegen_generated_log_delta,framegen_generated_total,framegen_output_source_ratio\n"
                 )
+                writeRecorderMarker(context, file)
                 output = file
                 startedAt = SystemClock.elapsedRealtime()
                 nextSampleAt = startedAt
@@ -308,11 +300,16 @@ object SessionPerformanceLog {
                         throw java.io.IOException("refusing to publish malformed benchmark CSV")
                     }
                     val pending = File(directory, ".$name.pending")
-                    writeRecorderMarker(context, published)
+                    val sourceIdentity = fileKey(file)
+                        ?: throw java.io.IOException("filesystem file identity unavailable for benchmark publication")
+                    writeRecorderMarker(context, published, sourceIdentity)
                     try {
                         if (!file.renameTo(published)) {
                             try {
                                 file.copyTo(pending, overwrite = false)
+                                val pendingIdentity = fileKey(pending)
+                                    ?: throw java.io.IOException("filesystem file identity unavailable for pending benchmark")
+                                writeRecorderMarker(context, published, pendingIdentity)
                                 if (!pending.renameTo(published)) throw java.io.IOException("could not publish benchmark CSV")
                                 if ((file.delete() || !file.exists()) && !file.exists()) recorderMarker(file).delete()
                             } finally {
@@ -376,11 +373,16 @@ object SessionPerformanceLog {
                 val name = "$base-${System.currentTimeMillis()}-${java.util.UUID.randomUUID()}.csv"
                 val published = File(directory, name)
                 val pending = File(directory, ".$name.pending")
-                writeRecorderMarker(context, published)
+                val sourceIdentity = fileKey(source)
+                    ?: throw java.io.IOException("filesystem file identity unavailable for benchmark recovery")
+                writeRecorderMarker(context, published, sourceIdentity)
                 try {
                     if (!source.renameTo(published)) {
                         try {
                             source.copyTo(pending, overwrite = false)
+                            val pendingIdentity = fileKey(pending)
+                                ?: throw java.io.IOException("filesystem file identity unavailable for pending recovery")
+                            writeRecorderMarker(context, published, pendingIdentity)
                             if (!pending.renameTo(published)) throw java.io.IOException("could not recover benchmark CSV")
                             if ((source.delete() || !source.exists()) && !source.exists()) recorderMarker(source).delete()
                         } finally {
