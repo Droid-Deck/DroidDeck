@@ -36,7 +36,7 @@ class SessionSuspendControllerTest {
         assertEquals(listOf(GAME), urgent.map { it.pid })
         assertTrue(fixture.signals.indexOfFirst { it.signal == URG } < fixture.signals.indexOfFirst { it.signal == STOP })
         assertEquals(listOf<String?>("1"), fixture.held)
-        assertEquals("0", fixture.control.readText())
+        assertEquals("2 0", fixture.control.readText())
         assertEquals(listOf(Triple(1, 1_000_000L, 3_000_000L)), fixture.pagedOut)
         assertEquals(0, fixture.unacknowledged)
         assertTrue(fixture.game.threads.all { it.state == 't' })
@@ -114,7 +114,7 @@ class SessionSuspendControllerTest {
         val resumed = fixture.signals.drop(before)
         assertEquals(listOf(GAME), resumed.filter { it.signal == URG }.map { it.pid })
         assertTrue(resumed.indexOfLast { it.signal == CONT } < resumed.indexOfFirst { it.signal == URG })
-        assertEquals("0", fixture.control.readText())
+        assertEquals("2 0", fixture.control.readText())
         assertEquals(listOf(Triple(1, 0L, 3_000_000L)), fixture.pagedIn)
         assertTrue(fixture.game.threads.all { it.state == 'S' })
         val again = fixture.signals.size
@@ -670,7 +670,7 @@ class SessionSuspendControllerTest {
         fixture.controller.freeze(pageOut = true) { assertTrue(it) }
         fixture.controller.resume { assertTrue(it) }
         assertEquals(listOf<String?>("1", "0"), fixture.held)
-        assertEquals("2 4096\n", fixture.control.readText())
+        assertEquals("2 0", fixture.control.readText())
         assertEquals(listOf(Triple(1, 1_000_000L, 3_000_000L)), fixture.pagedOut)
         assertEquals(listOf(Triple(1, 0L, 3_000_000L)), fixture.pagedIn)
     }
@@ -699,6 +699,37 @@ class SessionSuspendControllerTest {
         assertEquals(listOf(GAME), fixture.signals.drop(before).filter { it.signal == URG }.map { it.pid })
         assertEquals(listOf(Triple(1, 1_000_000L, 4_000_000L)), fixture.pagedIn)
         assertEquals(1_000_000L, fixture.service.swap)
+    }
+
+    @Test fun readBackAsksOnlyTheProcessesItChose() {
+        val fixture = fixture(17)
+        fixture.addService(2_000_000L)
+        fixture.control.writeText("0")
+        fixture.availableKb = 7_000_000L
+        fixture.controller.freeze(pageOut = true) { assertTrue(it) }
+        fixture.shared.clear()
+        fixture.controller.resume { assertTrue(it) }
+        assertEquals(listOf<String?>("2 0"), fixture.shared)
+        assertTrue(fixture.control.parentFile!!.listFiles()!!.none { it.name.startsWith(".dd-zram.hold") })
+    }
+
+    @Test fun aRequestDeliveredAfterTheReadBackAsksForNothing() {
+        val fixture = fixture(17)
+        fixture.addService(2_000_000L)
+        fixture.control.writeText("0")
+        fixture.availableKb = 7_000_000L
+        fixture.controller.freeze(pageOut = true) { assertTrue(it) }
+        fixture.controller.resume { assertTrue(it) }
+        assertEquals("2 0", fixture.requestSeenBy(SERVICE))
+    }
+
+    @Test fun aRequestDeliveredWhenNothingIsReadBackAsksForNothing() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.availableKb = 3_500_000L
+        fixture.controller.freeze(pageOut = true) { assertTrue(it) }
+        fixture.controller.resume { assertTrue(it) }
+        assertEquals("2 0", fixture.requestSeenBy(GAME))
     }
 
     @Test fun aProcessTooLargeForTheBudgetDoesNotStopTheOthers() {
@@ -1060,6 +1091,9 @@ class SessionSuspendControllerTest {
 
         val service = Paging()
 
+        fun requestSeenBy(pid: Int): String? =
+            listOf(".hold.$pid", ".hold", "").map { File(control.parentFile, "${control.name}$it") }.firstOrNull { it.isFile }?.readText()
+
         fun addService(residentKb: Long) {
             groups += Group(SERVICE, ROOT, 0, mutableListOf(Task(SERVICE, 3000, 'S')))
             service.resident = residentKb
@@ -1154,8 +1188,7 @@ class SessionSuspendControllerTest {
             signals += SentSignal(pid, signal)
             helperStep()
             val sharedRequest = File(control.parentFile, "${control.name}.hold").takeIf { it.isFile }?.readText()
-            val ownRequest = File(control.parentFile, "${control.name}.hold.$pid").takeIf { it.isFile }?.readText()
-            val request = if (signal == URG) ownRequest ?: sharedRequest else null
+            val request = if (signal == URG) requestSeenBy(pid) else null
             if (signal == URG) shared += sharedRequest
             if (signal == URG) held += request
             val group = groups.first { it.pid == pid }

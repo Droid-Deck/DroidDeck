@@ -340,8 +340,16 @@ internal class SessionSuspendController(
             if (spill) spill(control, records, root, helpers) else pageOut(control, records, root, helpers)
         } catch (_: IOException) {
         } finally {
-            hold.delete()
+            endRequest(control)
         }
+    }
+
+    private fun endRequest(control: File) {
+        try {
+            control.writeText(NO_REQUEST)
+        } catch (_: IOException) {
+        }
+        holdFile(control).delete()
     }
 
     private fun holdFile(control: File) = File(control.parentFile, "${control.name}.hold")
@@ -631,7 +639,7 @@ internal class SessionSuspendController(
             requests.forEach { it.writeText(READ_BACK_REQUEST) }
         } catch (_: IOException) {
             requests.forEach { it.delete() }
-            hold.delete()
+            endRequest(control)
             return
         }
         val start = nowMillis()
@@ -650,7 +658,7 @@ internal class SessionSuspendController(
             Thread.currentThread().interrupt()
         } finally {
             requests.forEach { it.delete() }
-            hold.delete()
+            endRequest(control)
         }
         pagedIn(chosen.size, memoryKb(targets).second, before, available, nowMillis() - start)
     }

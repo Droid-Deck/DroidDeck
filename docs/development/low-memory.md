@@ -99,7 +99,8 @@ reads it back on resume, it holds the monitor off with `/tmp/.dd-zram.hold`. A p
 first, then the shared one, and the control file only when both are missing or empty. A trim
 request the monitor wrote at the same moment cannot replace the app's, and a process that was
 not chosen does not read back, even if it only now starts the page-out request it was sent
-before the suspend. The suspend page-out answers `1`
+before the suspend. Both leave `2 0` in the control file before they remove the hold files, so a
+request that is only delivered after that asks for nothing. The suspend page-out answers `1`
 in `/tmp/.dd-zram.ack.<pid>` and a trim answers its kB in `/tmp/.dd-zram.trim.<pid>`, so the
 monitor never removes or reads an answer the app is waiting for, and the app never takes a
 trim's answer for its own. A trim budget smaller than a chunk covers the stretch of the chunk

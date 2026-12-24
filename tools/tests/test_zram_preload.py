@@ -447,6 +447,15 @@ int main(int argc, char **argv) {
       printf("own %ld\n", status("VmSwap:"));
       unlink(own);
       unlink(hold);
+      request('1');
+      printf("again %ld\n", status("VmSwap:"));
+      f = fopen(ctl, "w");
+      if (!f) exit(3);
+      fputs("2 0", f);
+      fclose(f);
+      kill(getpid(), SIGURG);
+      usleep(1000000);
+      printf("late %ld\n", status("VmSwap:"));
       printf("intact %d\n", sum(data, size) == before);
       return 0;
     } else if (!strcmp(argv[4], "trim-fork")) {
@@ -883,6 +892,7 @@ class ZramPreloadTest(unittest.TestCase):
         self.assertGreater(out["out"][0], 32 * 1024, out)
         self.assertGreater(out["shared"][0], out["out"][0] * 3 // 4, out)
         self.assertLess(out["own"][0], out["out"][0] // 4, out)
+        self.assertGreater(out["late"][0], out["again"][0] * 3 // 4, out)
         self.assertEqual([1], out["intact"])
 
     @unittest.skipUnless(swap_total_kb() > 256 * 1024, "needs swap")
