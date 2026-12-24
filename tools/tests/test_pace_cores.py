@@ -124,6 +124,8 @@ class GovernorTest(unittest.TestCase):
         root = Path(temp.name)
         for tid in self.TIDS:
             (root / f'proc/{self.PID}/task/{tid}').mkdir(parents=True)
+        self.proc = root / 'proc'
+        self.start(1000)
         self.cores = FakeCores(self.TIDS)
         self.feed = FeedWriter(root / 'frames')
         self.feed.focus(self.PID)
@@ -131,6 +133,9 @@ class GovernorTest(unittest.TestCase):
         self.governor = Governor(Frames(root / 'frames'), Parker(EFFICIENT, root / 'proc', self.cores),
                                  clock=lambda: self.now)
         self.governor.tick()
+
+    def start(self, ticks):
+        (self.proc / str(self.PID) / 'stat').write_text(f'{self.PID} (a (game) x.exe) S {"0 " * 18}{ticks} 0 0')
 
     def run_for(self, seconds, interval):
         for _ in range(int(seconds / 0.5)):
@@ -225,14 +230,21 @@ class GovernorTest(unittest.TestCase):
         self.fail()
         self.run_for(125, VBLANK)
         self.fail()
-        process = self.governor.parker.proc / str(self.PID)
-        process.rename(process.with_name('gone'))
-        self.feed.focus(self.PID, steam=True)
-        self.governor.tick()
-        process.with_name('gone').rename(process)
-        self.feed.focus(self.PID)
+        self.run_for(605, VBLANK)
+        self.fail()
+        self.run_for(700, VBLANK)
+        self.assertIsNone(self.governor.parker.pid)
+        self.start(2000)
         self.run_for(4, VBLANK)
         self.assertEqual(self.governor.parker.pid, self.PID)
+
+    def test_the_memory_of_a_game_that_exited_is_dropped(self):
+        self.run_for(4, VBLANK)
+        self.fail()
+        shutil.rmtree(self.proc / str(self.PID))
+        self.feed.focus(self.PID, steam=True)
+        self.governor.tick()
+        self.assertFalse(self.governor.blocked or self.governor.quick)
 
     def test_struggling_game_stays_on_every_core(self):
         for step in range(20):

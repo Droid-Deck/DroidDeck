@@ -143,6 +143,14 @@ class Parker:
         except OSError:
             return []
 
+    def process(self, pid):
+        """The pid and its start time, as a pid can come back as another process."""
+        try:
+            stat = (self.proc / str(pid) / "stat").read_bytes()
+        except OSError:
+            return pid, None
+        return pid, int(stat.rpartition(b")")[2].split()[19])
+
     def park(self, pid):
         self.pid = pid
         tids = self.tasks(pid)
@@ -190,6 +198,7 @@ class Governor:
         self.parker = parker
         self.clock = clock
         self.pid = None
+        self.game = None
         self.window = []
         self.since = None
         self.held = None
@@ -207,7 +216,7 @@ class Governor:
             if self.parker.pid is not None:
                 self.release(now, "focus left the game", backoff=False)
             self.pid = None if steam else pid
-            for gone in [known for known in self.blocked if not (self.parker.proc / str(known)).exists()]:
+            for gone in [known for known in self.blocked if self.parker.process(known[0]) != known]:
                 del self.blocked[gone]
                 self.quick.pop(gone, None)
             self.window, self.since = [], now
@@ -223,7 +232,10 @@ class Governor:
 
     def consider(self, now):
         self.window = [entry for entry in self.window if entry[0] >= now - SETTLE]
-        if now - self.since < SETTLE or now < self.blocked.get(self.pid, (0, 0))[0]:
+        if now - self.since < SETTLE:
+            return
+        self.game = self.parker.process(self.pid)
+        if now < self.blocked.get(self.game, (0, 0))[0]:
             return
         intervals = [value for _, value in self.window]
         if sum(intervals) < 0.9 * SETTLE * 1e9:
@@ -260,16 +272,16 @@ class Governor:
         self.parker.release()
         quick = now - self.parked < QUICK
         if not quick:
-            self.quick[pid] = 0
+            self.quick[self.game] = 0
         if backoff:
-            _, last = self.blocked.get(pid, (0, BACKOFF / 2))
+            _, last = self.blocked.get(self.game, (0, BACKOFF / 2))
             if slow and quick:
                 # The slower cores cannot hold this game: each further try costs it frames.
-                failures = self.quick[pid] = self.quick.get(pid, 0) + 1
+                failures = self.quick[self.game] = self.quick.get(self.game, 0) + 1
                 wait = QUICK_BACKOFF[min(failures, len(QUICK_BACKOFF)) - 1]
             else:
                 last = wait = min(last * 2, BACKOFF_MAX)
-            self.blocked[pid] = (now + wait, last)
+            self.blocked[self.game] = (now + wait, last)
             again = f"not again for {wait:.0f} s" if wait < float("inf") else "not again in this run of the game"
             log(f"pid {pid} back on every core: {why}; {again}")
         else:
