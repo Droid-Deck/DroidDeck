@@ -94,6 +94,8 @@ int          wl_fsr4_qnn_exec_offsets_zc(wl_fsr4_qnn *q, int slot,
 // the copy is cleaned to memory. 0 = no mapping, out of range, or the bracket failed (the copy is not to be used).
 int          wl_fsr4_qnn_copy_zc(wl_fsr4_qnn *q, uint64_t dst_off, uint64_t src_off, uint32_t bytes);
 int          wl_fsr4_qnn_set_power_mode(const char *power_mode);
+/* Fallback for builds without the in-process LSFG session coordinator: ask FastRPC to end this process's CDSP session. */
+int          wl_fsr4_qnn_kill_stuck_dsp_session(void);
 const char  *wl_fsr4_qnn_get_power_mode(void);
 void         wl_fsr4_pin_worker_non_prime(const char *worker_name);
 // Reason for the calling thread's last failed init or precompile.
