@@ -423,6 +423,30 @@ class ProtonNativeExtractTest {
         assertFalse(File(toolsDir, ".droiddeck-download/replaced").exists())
     }
 
+    @Test fun firstInstallIsRemovedWhenSteamCompatibilityFails() {
+        val toolsDir = tmp.newFolder("tools-first-install-fail")
+        val archive = File(tmp.root, "first-install-fail.tar.gz").also {
+            writeCompressed(it, standardProtonTarBytes()) { os -> GZIPOutputStream(os) }
+        }
+
+        val firstPlaced = ProtonExtras.extractProtonArchive(archive, toolsDir)
+        assertEquals(null, firstPlaced.backup)
+        assertTrue(File(toolsDir, firstPlaced.dirName).isDirectory)
+        assertThrows(java.io.IOException::class.java) {
+            ProtonExtras.finalizeNativeInstall(toolsDir, firstPlaced) {
+                throw java.io.IOException("guest could not start")
+            }
+        }
+        assertFalse(File(toolsDir, firstPlaced.dirName).exists())
+        assertFalse(File(toolsDir, ".droiddeck-download/discard").exists())
+
+        val secondPlaced = ProtonExtras.extractProtonArchive(archive, toolsDir)
+        assertEquals(null, secondPlaced.backup)
+        assertEquals(127, ProtonExtras.finalizeNativeInstall(toolsDir, secondPlaced) { 127 })
+        assertFalse(File(toolsDir, secondPlaced.dirName).exists())
+        assertFalse(File(toolsDir, ".droiddeck-download/discard").exists())
+    }
+
     @Test fun perBuildBackupIsPreservedAcrossOtherBuildsAndRestoredOrCleaned() {
         val toolsDir = tmp.newFolder("tools-per-build-backup")
         val otherBackup = File(toolsDir, ".droiddeck-download/replaced/Other-Proton").apply {

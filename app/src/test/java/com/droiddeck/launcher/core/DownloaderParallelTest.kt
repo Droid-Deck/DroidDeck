@@ -862,6 +862,67 @@ class DownloaderParallelTest {
         }
     }
 
+    @Test fun crawlDetectionResumesAfterConcurrentDownloadFinishes() {
+        Downloader.parallelMinBytes = 100L shl 20
+        Downloader.crawlWarmupMs = 80L
+        Downloader.crawlWindowMs = 200L
+        Downloader.crawlMinBytesPerSec = 512L * 1024L
+        val data = ByteArray(256 * 1024) { (it * 5 + 3).toByte() }
+        val sha = sha256(data)
+        val bothActive = CountDownLatch(2)
+        val fallbackRanges = CopyOnWriteArrayList<String?>()
+        val (slowPrimary, stopSlow) = startServer(data) { socket, _ ->
+            bothActive.countDown()
+            bothActive.await(5, TimeUnit.SECONDS)
+            val out = socket.getOutputStream()
+            out.write("HTTP/1.1 200 OK\r\nETag: \"v1\"\r\nContent-Length: ${data.size}\r\nConnection: close\r\n\r\n".toByteArray())
+            val step = 1024
+            var pos = 0
+            while (pos < data.size) {
+                val n = minOf(step, data.size - pos)
+                out.write(data, pos, n)
+                out.flush()
+                pos += n
+                Thread.sleep(50)
+            }
+            true
+        }
+        val (fastOther, stopOther) = startServer(data) { socket, _ ->
+            bothActive.countDown()
+            bothActive.await(5, TimeUnit.SECONDS)
+            val out = socket.getOutputStream()
+            out.write("HTTP/1.1 200 OK\r\nETag: \"v1\"\r\nContent-Length: ${data.size}\r\nConnection: close\r\n\r\n".toByteArray())
+            out.write(data)
+            out.flush()
+            true
+        }
+        val (fastFallback, stopFast) = startServer(data, rangesLog = fallbackRanges)
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            val fOther = pool.submit<Boolean> {
+                val u = "http://127.0.0.1:${fastOther.localPort}/pack"
+                Downloader.downloadCandidates(u, listOf(u), File(dir, "pack.bin"), true, sha, null)
+            }
+            val started = System.nanoTime()
+            val fMain = pool.submit<Boolean> {
+                val u1 = "http://127.0.0.1:${slowPrimary.localPort}/main"
+                val u2 = "http://127.0.0.1:${fastFallback.localPort}/main"
+                Downloader.downloadCandidates(u1, listOf(u1, u2), File(dir, "main.bin"), true, sha, null)
+            }
+            assertTrue(fOther.get(5, TimeUnit.SECONDS))
+            assertTrue(fMain.get(10, TimeUnit.SECONDS))
+            val elapsedMs = (System.nanoTime() - started) / 1_000_000L
+            assertTrue("expected failover after concurrent pack finished, took ${elapsedMs}ms", elapsedMs < 4_000L)
+            assertTrue("expected fast fallback to serve main download", fallbackRanges.isNotEmpty())
+            assertArrayEquals(data, File(dir, "main.bin").readBytes())
+        } finally {
+            pool.shutdownNow()
+            stopSlow()
+            stopOther()
+            stopFast()
+        }
+    }
+
     @Test fun crawlDetectionDisabledOnLastSourceInPassZero() {
         Downloader.parallelMinBytes = 100L shl 20
         Downloader.crawlWarmupMs = 80L

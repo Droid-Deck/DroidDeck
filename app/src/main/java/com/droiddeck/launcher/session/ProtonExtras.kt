@@ -176,13 +176,25 @@ object ProtonExtras {
     private const val RETRY_MS = 15L * 60 * 1000
     private const val USER_SETTINGS = "user_settings.py"
     private var lastAttempt = 0L
+    private var discoverySeq = 0L
+    private val lastDiscovery = HashMap<String, Long>()
+    private val prefetchEpoch = HashMap<String, Long>()
 
-    fun checkLatest(context: Context, force: Boolean = false, now: Long = System.currentTimeMillis()): Boolean {
+    private fun nextDiscovery(): Long = synchronized(checkLock) { ++discoverySeq }
+
+    fun checkLatest(context: Context, force: Boolean = false, now: Long = System.currentTimeMillis()): Boolean =
+        checkLatest(context, force, now) { releases(it) }
+
+    internal fun checkLatest(
+        context: Context,
+        force: Boolean = false,
+        now: Long = System.currentTimeMillis(),
+        fetch: (Tool) -> JSONArray?,
+    ): Boolean {
         cleanRemoved(toolsDir(context))
         forgetDeleted(context)
         keepBionicCurrent(context)
         val file = latestFile(context)
-        val seen: Map<String, String?>
         val due: List<Tool>
         synchronized(checkLock) {
             val cache = readJson(file)
@@ -192,20 +204,33 @@ object ProtonExtras {
             }
             if (due.isEmpty() || !force && (now - lastAttempt) in 0 until RETRY_MS) return false
             lastAttempt = now
-            seen = due.associate { it.id to cache.optJSONObject(it.id)?.optString("tag")?.ifEmpty { null } }
         }
-        val fetched = due.map { it to releases(it) }
+        val fetched = due.map { tool ->
+            val (seq, seenTag) = synchronized(checkLock) {
+                ++discoverySeq to readJson(file).optJSONObject(tool.id)?.optString("tag")?.ifEmpty { null }
+            }
+            Triple(tool, seq to seenTag, fetch(tool))
+        }
         synchronized(checkLock) {
             val cache = readJson(file)
-            for ((tool, array) in fetched) {
+            for ((tool, marker, array) in fetched) {
                 if (array == null) continue
+                val (seq, seenTag) = marker
                 val picked = pickAsset(tool, array)
                 val currentTag = cache.optJSONObject(tool.id)?.optString("tag")?.ifEmpty { null }
-                if (currentTag == seen[tool.id]) {
+                val latestSeq = lastDiscovery[tool.id] ?: 0L
+                if (seq > latestSeq && currentTag == seenTag) {
+                    lastDiscovery[tool.id] = maxOf(latestSeq, seq)
                     updateLatest(cache, tool, array, now)
-                    remember(context, tool, picked)
+                    remember(context, tool, picked, seq)
                 } else if (picked != null && recordLatest(cache, tool, picked.tag, now)) {
                     remember(context, tool, picked)
+                } else {
+                    val stored = remembered(readJson(assetsFile(context)), tool)
+                    if (stored != picked || (prefetchedAsset?.first == tool.id && prefetchedAsset?.second != picked)) {
+                        prefetchEpoch[tool.id] = ++discoverySeq
+                        if (prefetchedAsset?.first == tool.id) clearPrefetch()
+                    }
                 }
             }
             runCatching { file.writeText(cache.toString()) }
@@ -225,7 +250,10 @@ object ProtonExtras {
         runCatching {
             synchronized(checkLock) {
                 val latest = readJson(latestFile(context))
-                if (recordLatest(latest, tool, tag, System.currentTimeMillis())) latestFile(context).writeText(latest.toString())
+                if (recordLatest(latest, tool, tag, System.currentTimeMillis())) {
+                    lastDiscovery[tool.id] = ++discoverySeq
+                    latestFile(context).writeText(latest.toString())
+                }
             }
             if (dir != null) synchronized(releasesLock) {
                 val releases = readJson(releasesFile(context))
@@ -359,6 +387,7 @@ object ProtonExtras {
     internal fun settleLatest(context: Context, tool: Tool, tag: String) {
         runCatching {
             synchronized(checkLock) {
+                lastDiscovery[tool.id] = ++discoverySeq
                 val latest = readJson(latestFile(context))
                 latestFile(context).writeText(latest.put(tool.id, JSONObject().put("tag", tag).put("at", System.currentTimeMillis())).toString())
             }
@@ -478,9 +507,21 @@ object ProtonExtras {
     private fun assetsFile(context: Context) = File(context.filesDir, "proton-assets.json")
 
     /** The newest build, or the last one GitHub named when it does not answer, as when its hourly request limit is used up. */
-    internal fun newestAsset(context: Context, tool: Tool, fetch: () -> JSONArray? = { releases(tool) }): Asset? {
-        val array = fetch() ?: return lastKnown(context, tool)
-        return pickAsset(tool, array).also { remember(context, tool, it) }
+    internal fun newestAsset(context: Context, tool: Tool, fetch: () -> JSONArray? = { releases(tool) }): Asset? =
+        newestAssetWithEpoch(context, tool, fetch)?.first
+
+    private fun newestAssetWithEpoch(
+        context: Context,
+        tool: Tool,
+        fetch: () -> JSONArray? = { releases(tool) },
+    ): Pair<Asset, Long?>? {
+        val seq = nextDiscovery()
+        val array = fetch() ?: return synchronized(checkLock) {
+            lastKnown(context, tool)?.let { it to (prefetchEpoch[tool.id] ?: 0L) }
+        }
+        val picked = pickAsset(tool, array)
+        val epoch = remember(context, tool, picked, seq)
+        return picked?.let { it to epoch }
     }
 
     /** Never a build older than the one the last check settled on. */
@@ -489,11 +530,25 @@ object ProtonExtras {
         remembered(readJson(assetsFile(context)), tool)?.takeIf { latest == null || compareVersions(it.tag, latest) >= 0 }
     }
 
-    private fun remember(context: Context, tool: Tool, asset: Asset?) {
+    private fun remember(context: Context, tool: Tool, asset: Asset?, seq: Long? = null): Long? {
         synchronized(checkLock) {
+            val latestSeq = lastDiscovery[tool.id] ?: 0L
+            val stored = remembered(readJson(assetsFile(context)), tool)
+            if (seq != null && seq < latestSeq) {
+                if (stored != asset || (prefetchedAsset?.first == tool.id && prefetchedAsset?.second != asset)) {
+                    prefetchEpoch[tool.id] = ++discoverySeq
+                    if (prefetchedAsset?.first == tool.id) clearPrefetch()
+                }
+                return null
+            }
+            val nextSeq = seq ?: ++discoverySeq
+            lastDiscovery[tool.id] = maxOf(latestSeq, nextSeq)
             val current = prefetchedAsset
-            if (current != null && current.first == tool.id && (asset == null || current.second != asset)) {
-                clearPrefetch()
+            if (stored != asset || (current != null && current.first == tool.id && (asset == null || current.second != asset))) {
+                prefetchEpoch[tool.id] = ++discoverySeq
+                if (current != null && current.first == tool.id && (asset == null || current.second != asset)) {
+                    clearPrefetch()
+                }
             }
             val cache = readJson(assetsFile(context))
             if (asset == null) cache.remove(tool.id)
@@ -502,6 +557,7 @@ object ProtonExtras {
                 .put("size", asset.size).put("sha256", asset.sha256).put("release", asset.releaseName))
             runCatching { com.droiddeck.launcher.runtime.LinuxNetworkLinkComponent.replace(assetsFile(context), cache.toString()) }
                 .onFailure { Log.w(TAG, "remember ${tool.id}", it) }
+            return prefetchEpoch[tool.id] ?: 0L
         }
     }
 
@@ -535,7 +591,8 @@ object ProtonExtras {
 
     private fun prefetchNow(context: Context, tool: Tool, onProgress: (String, Int) -> Unit): String? {
         archiveRejected = false
-        val asset = newestAsset(context, tool) ?: return context.getString(R.string.pextra_no_release, tool.name, tool.arch)
+        val discovered = newestAssetWithEpoch(context, tool) ?: return context.getString(R.string.pextra_no_release, tool.name, tool.arch)
+        val (asset, epoch) = discovered
         runCatching {
             synchronized(checkLock) {
                 val latest = readJson(latestFile(context))
@@ -549,38 +606,44 @@ object ProtonExtras {
         val missing = (asset.size - Downloader.completedBytes(archive, asset.sha256)).coerceAtLeast(0L)
         if (StatFs(context.filesDir.path).availableBytes < NEED_BYTES + missing) return context.getString(R.string.pextra_no_space, tool.name)
         val problem = fetchArchive(context, tool, asset, archive, onProgress)
-        if (problem == null) rememberPrefetch(tool.id, asset, archive) else clearPrefetch()
+        if (problem == null && epoch != null) rememberPrefetch(tool.id, asset, archive, epoch) else clearPrefetch()
         return problem
     }
 
-    internal fun rememberPrefetch(toolId: String, asset: Asset, archive: File) {
-        val valid = asset.sha256 != null && asset.size > 0 && archive.length() == asset.size
-        checkedArchive = if (valid) fingerprint(archive) else null
-        checkedDigest = if (valid) asset.sha256 else null
-        prefetchedAsset = toolId to asset
+    internal fun rememberPrefetch(toolId: String, asset: Asset, archive: File, expectedEpoch: Long? = null) {
+        synchronized(checkLock) {
+            if (expectedEpoch != null && (prefetchEpoch[toolId] ?: 0L) != expectedEpoch) {
+                if (prefetchedAsset?.first == toolId) clearPrefetch()
+                return
+            }
+            val valid = asset.sha256 != null && asset.size > 0 && archive.length() == asset.size
+            checkedArchive = if (valid) fingerprint(archive) else null
+            checkedDigest = if (valid) asset.sha256 else null
+            prefetchedAsset = toolId to asset
+        }
     }
 
     internal fun clearPrefetch() {
-        prefetchedAsset = null
-        checkedArchive = null
-        checkedDigest = null
+        synchronized(checkLock) {
+            prefetchedAsset = null
+            checkedArchive = null
+            checkedDigest = null
+        }
     }
 
     internal fun usablePrefetch(
         context: Context,
         tool: Tool,
         downloads: File = File(context.filesDir, "proton-downloads"),
-    ): Asset? {
+    ): Asset? = synchronized(checkLock) {
         val asset = prefetchedAsset?.takeIf { it.first == tool.id }?.second ?: return null
         val known = cachedLatest(context, tool)
         if (known != null && known != asset.tag) {
             clearPrefetch()
             return null
         }
-        val rememberedAsset = synchronized(checkLock) {
-            val file = assetsFile(context)
-            if (file.isFile) remembered(readJson(file), tool) else asset
-        }
+        val file = assetsFile(context)
+        val rememberedAsset = if (file.isFile) remembered(readJson(file), tool) else asset
         if (rememberedAsset != asset) {
             clearPrefetch()
             return null
@@ -590,7 +653,7 @@ object ProtonExtras {
             !checkedDigest.equals(asset.sha256, ignoreCase = true)) {
             return null
         }
-        return asset
+        asset
     }
 
     private fun installNow(context: Context, tool: Tool, cancelled: java.util.function.BooleanSupplier?,
@@ -790,11 +853,25 @@ object ProtonExtras {
         placed.backup?.let(::discardBackup)
     }
 
+    private fun detachAndDelete(toolsDir: File, target: File) {
+        val path = target.toPath()
+        if (!java.nio.file.Files.exists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return
+        val trashDir = File(File(toolsDir, ".droiddeck-download"), "discard").apply { mkdirs() }
+        val trash = File(trashDir, "${target.name}-${System.nanoTime()}")
+        val doomed = if (target.renameTo(trash)) trash else target
+        deleteTreeWritable(doomed)
+        if (trashDir.listFiles()?.isEmpty() == true) trashDir.delete()
+    }
+
     internal fun restorePlacedBackup(toolsDir: File, placed: PlacedProton) {
         val finalDir = File(toolsDir, placed.dirName)
-        val backup = placed.backup ?: return
+        val backup = placed.backup
+        if (backup == null) {
+            detachAndDelete(toolsDir, finalDir)
+            return
+        }
         if (!backup.exists() && !java.nio.file.Files.isSymbolicLink(backup.toPath())) return
-        deleteTreeWritable(finalDir)
+        detachAndDelete(toolsDir, finalDir)
         if (!finalDir.exists() && !java.nio.file.Files.isSymbolicLink(finalDir.toPath())) {
             if (!backup.renameTo(finalDir)) {
                 Log.w(TAG, "could not restore previous Proton backup at ${backup.path} to ${finalDir.path}")
