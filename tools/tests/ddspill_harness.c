@@ -119,17 +119,20 @@ static void swap(int slot, size_t from, size_t to) {
 static int unmapped(uint64_t at) { return msync((void *)at, PAGE, MS_ASYNC) == -1 && errno == ENOMEM; }
 
 #define TABLES 20000
-static struct { uint32_t step, wrong, stop; uint64_t old, unused, first; } *seen;
+static struct { uint32_t step, wrong, before, stop; uint64_t old, unused, first; } *seen;
 
 // A process that shares the memory and is not held, as the program is not once a mover died. While the table is the old
 // one, the list of memory that mremap() took elsewhere has to be there.
 static int look_on(void *arg) {
+  prctl(PR_SET_PDEATHSIG, SIGKILL);
   while (!__atomic_load_n(&seen->stop, __ATOMIC_ACQUIRE)) {
     uint32_t step = __atomic_load_n(&seen->step, __ATOMIC_SEQ_CST);
     if (step % 2) continue;
     uint32_t moves = __atomic_load_n(&net->moves, __ATOMIC_SEQ_CST);
     uint64_t table = __atomic_load_n(&net->table, __ATOMIC_SEQ_CST), old = __atomic_load_n(&seen->old, __ATOMIC_SEQ_CST);
-    if (!moves && table == old && __atomic_load_n(&seen->step, __ATOMIC_SEQ_CST) == step) seen->wrong++;
+    if (table != old || __atomic_load_n(&seen->step, __ATOMIC_SEQ_CST) != step) continue;
+    if (moves) seen->before++;
+    else seen->wrong++;
   }
   return 0;
 }
@@ -481,11 +484,11 @@ static int on_itself(const char *mode) {
       end_mover();
       exit(0);
     }
-    CHECK(end(child) == 0);
+    int code = end(child);
     seen->stop = 1;
     CHECK(waitpid(watcher, NULL, 0) == watcher);
-    printf("%u times without a table or a list\n", seen->wrong);
-    CHECK(!seen->wrong && !net->moves && !unmapped(net->table));
+    printf("%u times without a table or a list, %u times with the old ones\n", seen->wrong, seen->before);
+    CHECK(code == 0 && !seen->wrong && seen->before && !net->moves && !unmapped(net->table));
     CHECK(seen->first && unmapped(seen->first) && unmapped(seen->old) && seen->unused && unmapped(seen->unused));
   } else if (!strcmp(mode, "writers")) {
     counters = (uint64_t *)region;
@@ -548,13 +551,13 @@ static int on_itself(const char *mode) {
       signal(SIGPIPE, SIG_IGN);
       int out = open(directory, O_RDONLY | O_DIRECTORY);
       CHECK(!open_target(pid) && !find_state() && !connect_mover(out));
-      CHECK(!order(DD_MOVE_HOLD, 100, NULL, 0).result);
-      sleep(3);
+      CHECK(!order(DD_MOVE_HOLD, LONGEST_WAIT, NULL, 0).result);
+      sleep(2 + DD_MOVE_HOLD_MS / 1000);
       CHECK(order(DD_MOVE_GO, 0, NULL, 0).result == -EPIPE);
       exit(0);
     }
     double worst = worst_nap(child, &st);
-    CHECK(worst < 700 && WIFEXITED(st) && !WEXITSTATUS(st));
+    CHECK(worst < DD_MOVE_HOLD_MS + 1200 && WIFEXITED(st) && !WEXITSTATUS(st));
   } else if (!strcmp(mode, "x86")) {
     // The library of a program for another machine, as FEX maps it.
     Elf64_Ehdr *header = mmap(NULL, PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);

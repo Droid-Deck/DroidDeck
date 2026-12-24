@@ -27,7 +27,9 @@
 #define DD_SPILL_MOVES 64
 #define DD_MOVE_OWN 5
 #define DD_MOVE_RUNS 256
+#ifndef DD_MOVE_HOLD_MS
 #define DD_MOVE_HOLD_MS 300
+#endif
 
 enum {
   DD_SPILL_OFF = 0,        // not steamwebhelper

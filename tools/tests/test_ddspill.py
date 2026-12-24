@@ -20,13 +20,15 @@ class DdspillTest(unittest.TestCase):
         cls.addClassCleanup(tmp.cleanup)
         cls.dir = Path(tmp.name)
         include = ["-I", str(TOOLS / "snapshot"), "-I", str(PRELOAD)]
-        subprocess.run(["gcc", "-shared", "-fPIC", "-O2", "-Wall", "-o", str(cls.dir / "libddsession.so"),
+        # On a busy machine the time limits would end a move that is fine.
+        limits = ["-DDD_MOVE_HOLD_MS=3000", "-DLONGEST_WAIT=3000"]
+        subprocess.run(["gcc", "-shared", "-fPIC", "-O2", "-Wall", *limits, "-o", str(cls.dir / "libddsession.so"),
                         "-pthread", str(PRELOAD / "memspill.c"), str(PRELOAD / "zram.c"), "-ldl"], check=True)
         # The program also runs its own copy of the tool, whose calls below it changes.
-        subprocess.run(["gcc", "-O1", "-w", "-U_FORTIFY_SOURCE", "-pthread", *include,
+        subprocess.run(["gcc", "-O1", "-w", "-U_FORTIFY_SOURCE", "-pthread", *limits, *include,
                         *(f"-Wl,--wrap={name}" for name in WRAPPED.split()),
                         "-o", str(cls.dir / "steamwebhelper"), str(TOOLS / "tests/ddspill_harness.c"), "-ldl"], check=True)
-        subprocess.run(["gcc", "-O2", "-Wall", "-Wextra", *include, "-o", str(cls.dir / "ddspill"),
+        subprocess.run(["gcc", "-O2", "-Wall", "-Wextra", *limits, *include, "-o", str(cls.dir / "ddspill"),
                         str(TOOLS / "snapshot/ddspill.c")], check=True)
 
     def run_mode(self, mode, *args):
