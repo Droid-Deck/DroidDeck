@@ -131,7 +131,7 @@ index ec74950..31c11f6 100644
  	return 0;
  }
 +
-+static struct guest_dns_socket redirected_sockets[GUEST_DNS_SOCKETS];
++static struct guest_dns_socket *redirected_sockets;
 +
 +bool guest_dns_enabled(void)
 +{
