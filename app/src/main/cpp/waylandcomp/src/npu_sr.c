@@ -18,6 +18,8 @@
  * optional in standalone builds which do not link the in-process LSFG engine. */
 extern unsigned lsfg_npu_local_dsp_generation(void) __attribute__((weak));
 extern int lsfg_npu_local_dsp_kill_pending(void) __attribute__((weak));
+extern void lsfg_npu_local_dsp_cleanup_begin(void) __attribute__((weak));
+extern void lsfg_npu_local_dsp_cleanup_end(void) __attribute__((weak));
 extern int lsfg_npu_local_kill_stuck_session(unsigned expected_generation) __attribute__((weak));
 
 #define PAGE_ALIGN(n) (((uint64_t)(n) + 4095u) & ~(uint64_t)4095u)
@@ -85,6 +87,13 @@ static unsigned dsp_generation(void) {
 
 static int dsp_kill_pending(void) {
     return lsfg_npu_local_dsp_kill_pending && lsfg_npu_local_dsp_kill_pending();
+}
+
+static void free_graph(wl_fsr4_qnn *q) {
+    if (!q) return;
+    if (lsfg_npu_local_dsp_cleanup_begin) lsfg_npu_local_dsp_cleanup_begin();
+    wl_fsr4_qnn_free(q);
+    if (lsfg_npu_local_dsp_cleanup_end) lsfg_npu_local_dsp_cleanup_end();
 }
 
 struct run_watchdog_args {
@@ -207,7 +216,7 @@ static void run_graph(void) {
         g_generation++;
         g_building = 1;
         pthread_mutex_unlock(&g_mu);
-        wl_fsr4_qnn_free(stale);
+        free_graph(stale);
         pthread_mutex_lock(&g_mu);
         g_building = 0;
         g_failed_w = g_failed_h = 0;
@@ -254,7 +263,7 @@ static void run_graph(void) {
         g_run_ms = ms;
         g_used = t1;
         pthread_mutex_unlock(&g_mu);
-        wl_fsr4_qnn_free(q);
+        free_graph(q);
         pthread_mutex_lock(&g_mu);
         g_building = 0;
         g_failed_w = g_failed_h = 0;
@@ -303,7 +312,7 @@ static void *worker(void *arg) {
                 g_graph = NULL;
                 g_building = 1;
                 pthread_mutex_unlock(&g_mu);
-                wl_fsr4_qnn_free(idle);
+                free_graph(idle);
                 pthread_mutex_lock(&g_mu);
                 g_building = 0;
                 droiddeck_log("effects", "NPU upscaler: no longer used, its graph is unloaded");
@@ -331,7 +340,7 @@ static void *worker(void *arg) {
         g_graph = NULL;
         g_building = 1;
         pthread_mutex_unlock(&g_mu);
-        if (old) wl_fsr4_qnn_free(old);
+        free_graph(old);
         struct timespec t0, t1;
         const unsigned build_generation = dsp_generation();
         clock_gettime(CLOCK_MONOTONIC, &t0);
@@ -340,7 +349,7 @@ static void *worker(void *arg) {
         const unsigned completed_generation = dsp_generation();
         const int session_changed = q && completed_generation != build_generation;
         if (session_changed) {
-            wl_fsr4_qnn_free(q);
+            free_graph(q);
             q = NULL;
         }
         if (q) {
