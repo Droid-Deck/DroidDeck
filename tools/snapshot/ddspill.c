@@ -42,7 +42,9 @@
 #define BETWEEN_STOPS 50000  // us
 #endif
 #define LONGEST_STOP 10  // ms, after which a stop compares no other run
+#ifndef LONGEST_WAIT
 #define LONGEST_WAIT 100  // ms for the threads to stop, or they go on
+#endif
 #define SHORTEST_RUN (4 * PAGE)
 #define LONGEST_RUN (1ULL << 20)
 #define KEEP_FREE (1ULL << 30)
@@ -408,6 +410,7 @@ static int move_memory(const char *directory, uint64_t max) {
   size_t stops = 0, gone = 0, i = 0, n = 0, k = 0;
   uint64_t moved = 0, base = 0;
   int bad = 0, waits = 0, unwritten = 0, crowded = 0;
+  const char *ended = "";
   while (!bad && !crowded && !asked_to_end()) {
     if (k == n) {
       base = off, k = 0;
@@ -418,7 +421,11 @@ static int move_memory(const char *directory, uint64_t max) {
     }
     a = order(DD_MOVE_HOLD, LONGEST_WAIT, NULL, 0);
     if (a.result == DD_MOVE_LATER && ++waits < 100) { usleep(20000); continue; }
-    if (a.result) { bad = 1; break; }
+    if (a.result) {
+      ended = a.result == DD_MOVE_LATER ? "; busy" : a.result == DD_MOVE_STUCK ? "; it did not stop in time" : "; the mover is gone";
+      bad = 1;
+      break;
+    }
     double since = (double)a.value / 1e3;
     uint32_t count = 0;
     bad = read_maps(0);
@@ -442,7 +449,7 @@ static int move_memory(const char *directory, uint64_t max) {
       for (int64_t m = 0; m < a.value; m++) moved += list[m].bytes;
     }
     a = order(DD_MOVE_GO, 0, NULL, 0);
-    if (a.result) { bad = 1; break; }
+    if (a.result) { ended = "; the mover had let go"; bad = 1; break; }
     double t = (double)a.value / 1e3;
     together += t, stops++;
     if (t > longest) longest = t;
@@ -450,9 +457,9 @@ static int move_memory(const char *directory, uint64_t max) {
   }
   if (off < total && ftruncate(out, (off_t)off)) perror("ddspill");
   if (fdatasync(out)) bad = unwritten = 1;
-  printf("moved %llu MB in %zu stops, longest %.0f ms, together %.0f ms; %zu runs, %zu used again meanwhile%s%s%s\n",
+  printf("moved %llu MB in %zu stops, longest %.0f ms, together %.0f ms; %zu runs, %zu used again meanwhile%s%s%s%s\n",
          (unsigned long long)moved >> 20, stops, longest, together, nruns, gone, i < nruns || k < n ? "; stopped early" : "",
-         crowded ? "; too many mappings" : "", unwritten ? "; storage did not take all of it" : "");
+         crowded ? "; too many mappings" : "", unwritten ? "; storage did not take all of it" : "", ended);
   return bad;
 }
 
