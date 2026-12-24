@@ -532,7 +532,7 @@ object ComponentUpdater {
     }
 
     private fun finishTakeOver(context: Context, state: JSONObject, comp: String): Boolean {
-        if (!SessionPrefs.takeOverPending(context, comp)) return true
+        val request = SessionPrefs.takeOverRequest(context, comp) ?: return true
         if (comp != "fex" && !ComponentsManager.exclusively { takeOver(context, state, comp) }) return false
         val lines = state.optJSONObject("lines")
         val tracked = ComponentUpdates.LINES.filter { it.comp == comp }.mapNotNull { lines?.optJSONObject(it.key) } +
@@ -543,7 +543,7 @@ object ComponentUpdater {
             ls.remove("note")
         }
         if (!save(context, state)) return false
-        SessionPrefs.endTakeOver(context, comp)
+        SessionPrefs.endTakeOver(context, comp, request)
         return true
     }
 

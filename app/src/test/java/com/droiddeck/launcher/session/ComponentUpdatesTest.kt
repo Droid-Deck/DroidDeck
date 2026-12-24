@@ -536,6 +536,22 @@ class ComponentUpdatesTest {
         assertFalse(SessionPrefs.takeOverPending(on.context, "vkd3d"))
     }
 
+    @Test fun aFinishedTakeOverLeavesANewerRequestPending() {
+        val on = Vkd3dProtons("DroidDeck-Proton-11-12.8")
+        on.manual()
+        on.pick(on.older)
+        SessionPrefs.startAutoTakeOver(on.context, "vkd3d")
+        val first = SessionPrefs.takeOverRequest(on.context, "vkd3d")!!
+        SessionPrefs.setComponentMode(on.context, "vkd3d", ComponentUpdates.MANUAL)
+        SessionPrefs.startAutoTakeOver(on.context, "vkd3d")
+        SessionPrefs.endTakeOver(on.context, "vkd3d", first)
+        assertTrue(SessionPrefs.takeOverPending(on.context, "vkd3d"))
+        assertTrue(ComponentUpdater.retry(on.context, "vkd3d"))
+        assertFalse(SessionPrefs.takeOverPending(on.context, "vkd3d"))
+        ComponentUpdater.ensure(on.context, false)
+        assertEquals(on.auto, on.installed())
+    }
+
     @Test fun aBuildQueuedRightAfterChoosingManualWinsOverTheSavedPick() {
         val newer = "DD-vkd3d-proton-3.1+28-nightly.wcp"
         val on = Vkd3dProtons("DroidDeck-Proton-11-12.8")

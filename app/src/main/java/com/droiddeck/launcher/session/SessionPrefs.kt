@@ -16,6 +16,7 @@ import com.droiddeck.launcher.input.SecondScreenMode
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.UUID
 
 private const val SCREEN_EFFECTS_PROFILE_UPSCALER_KEY = "upscaler"
 
@@ -974,21 +975,24 @@ object SessionPrefs {
 
     fun componentModeChosen(context: Context, comp: String): Boolean = prefs(context).contains("componentMode.$comp")
 
-    fun setComponentMode(context: Context, comp: String, mode: String) {
+    @Synchronized fun setComponentMode(context: Context, comp: String, mode: String) {
         require(mode == ComponentUpdates.AUTO || mode == ComponentUpdates.MANUAL)
         val edit = prefs(context).edit().putString("componentMode.$comp", mode)
         if (mode == ComponentUpdates.MANUAL) edit.remove("componentTakeOver.$comp")
         edit.commit()
     }
 
-    fun startAutoTakeOver(context: Context, comp: String) {
-        prefs(context).edit().putString("componentMode.$comp", ComponentUpdates.AUTO).putBoolean("componentTakeOver.$comp", true).commit()
+    @Synchronized fun startAutoTakeOver(context: Context, comp: String) {
+        prefs(context).edit().putString("componentMode.$comp", ComponentUpdates.AUTO)
+            .putString("componentTakeOver.$comp", UUID.randomUUID().toString()).commit()
     }
 
-    fun takeOverPending(context: Context, comp: String): Boolean = prefs(context).getBoolean("componentTakeOver.$comp", false)
+    fun takeOverRequest(context: Context, comp: String): String? = prefs(context).all["componentTakeOver.$comp"]?.toString()
 
-    fun endTakeOver(context: Context, comp: String) {
-        prefs(context).edit().remove("componentTakeOver.$comp").commit()
+    fun takeOverPending(context: Context, comp: String): Boolean = prefs(context).contains("componentTakeOver.$comp")
+
+    @Synchronized fun endTakeOver(context: Context, comp: String, request: String) {
+        if (takeOverRequest(context, comp) == request) prefs(context).edit().remove("componentTakeOver.$comp").commit()
     }
 
     fun autoTakenOver(context: Context, comp: String): Boolean =
@@ -1003,7 +1007,7 @@ object SessionPrefs {
         )
     }
 
-    fun setFexChoice(context: Context, choice: FexCatalog.Choice) {
+    @Synchronized fun setFexChoice(context: Context, choice: FexCatalog.Choice) {
         require(choice.mode in FexCatalog.MODES)
         val edit = prefs(context).edit()
         val before = fexChoice(context)
@@ -1011,7 +1015,7 @@ object SessionPrefs {
             edit.putLong("fexChoiceAt", System.currentTimeMillis())
         }
         if (choice.mode != FexCatalog.AUTO) edit.remove("componentTakeOver.fex")
-        else if (before.mode != FexCatalog.AUTO) edit.putBoolean("componentTakeOver.fex", true)
+        else if (before.mode != FexCatalog.AUTO) edit.putString("componentTakeOver.fex", UUID.randomUUID().toString())
         edit.putString("fexMode", choice.mode).putString("fexPair", choice.pair)
             .putString("fexMixLinux", choice.linux).putString("fexMixWindows", choice.windows).commit()
     }
