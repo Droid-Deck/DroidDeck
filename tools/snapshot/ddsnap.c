@@ -4110,34 +4110,49 @@ static void fill_file(int fd, const char *buf, size_t len, uint64_t off, const c
   }
 }
 
-static void copy_whole(int from, int to, const char *path) {
-  struct stat st;
+static void fill_saved(int fd, int data, const char *path, const char *unfinished) {
+  uint64_t size = 0;
+  for (int i = 0; i < nvmas; i++) {
+    const struct snap_vma *v = &vmas[i];
+    if (v->kind == VMA_FILE_SHARED && !strcmp(v->path, path) && v->offset + v->end - v->start > size)
+      size = v->offset + v->end - v->start;
+  }
+  long sized = syscall(SYS_ftruncate, fd, (long)size);
+  if (sized != 0) die("size %s: %ld", path, sized);
   char *buf = malloc(1 << 20);
-  long n = buf ? syscall(SYS_fstat, from, &st) : -ENOMEM;
-  if (n == 0) n = syscall(SYS_ftruncate, to, (long)st.st_size);
-  for (off_t done = 0; n >= 0 && done < st.st_size; done += n > 0 ? n : 0) {
-    n = syscall(SYS_pread64, from, buf, 1 << 20, (long)done);
-    if (n == -EINTR) n = 0;
-    else if (n == 0) n = -EIO;
-    else if (n > 0) fill_file(to, buf, (size_t)n, (uint64_t)done, path);
+  if (!buf) die("out of memory");
+  for (int i = 0; i < nvmas; i++) {
+    const struct snap_vma *v = &vmas[i];
+    if (v->kind != VMA_FILE_SHARED || strcmp(v->path, path)) continue;
+    for (uint64_t r = v->run_first; r < v->run_first + v->run_count; r++)
+      for (uint64_t done = 0; done < runs[r].len;) {
+        size_t step = runs[r].len - done > (1u << 20) ? (1u << 20) : runs[r].len - done;
+        read_all(data, buf, step, (off_t)((runs[r].data_off & ~RUN_SWAPPED) + done));
+        fill_file(fd, buf, step, v->offset + runs[r].addr - v->start + done, unfinished);
+        done += step;
+      }
   }
   free(buf);
-  if (n < 0) die("copy %s: %ld", path, n);
+}
+
+static long rename_alone(const char *unfinished, const char *path) {
+  char folder[PATH_LEN];
+  snprintf(folder, sizeof(folder), "%.*s", (int)(strrchr(path, '/') - path), path);
+  long dir = syscall(SYS_openat, AT_FDCWD, folder, O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
+  if (dir < 0) return dir;
+  long placed;
+  while ((placed = syscall(SYS_flock, dir, LOCK_EX)) == -EINTR) continue;
+  if (placed == 0) placed = syscall(SYS_faccessat, AT_FDCWD, path, F_OK) == -ENOENT ? syscall(SYS_renameat, AT_FDCWD, unfinished, AT_FDCWD, path) : -EEXIST;
+  syscall(SYS_close, dir);
+  return placed;
 }
 
 static long put_in_place(int fd, const char *unfinished, const char *path) {
   long placed = syscall(SYS_renameat2, AT_FDCWD, unfinished, AT_FDCWD, path, RENAME_NOREPLACE);
+  if (placed == -ENOSYS || placed == -EINVAL) placed = rename_alone(unfinished, path);
   unfinished_file = NULL;
   if (placed == 0) return fd;
   syscall(SYS_unlinkat, AT_FDCWD, unfinished, 0);
-  if (placed == -ENOSYS || placed == -EINVAL) {
-    placed = syscall(SYS_openat, AT_FDCWD, path, O_RDWR | O_CREAT | O_EXCL, 0600);
-    if (placed >= 0) {
-      unfinished_file = path;
-      copy_whole(fd, (int)placed, path);
-      unfinished_file = NULL;
-    }
-  }
   syscall(SYS_close, fd);
   return placed == -EEXIST ? syscall(SYS_openat, AT_FDCWD, path, O_RDWR, 0) : placed;
 }
@@ -4230,18 +4245,8 @@ static void restore_in_place(int index) {
         char unfinished[PATH_LEN + 32];
         fd = make_again(v->path, unfinished, sizeof(unfinished));
         if (fd >= 0) {
-          syscall(SYS_ftruncate, fd, (long)(v->offset + v->end - v->start));
           // what it held when saved; another process that maps it finds it in place
-          char *buf = malloc(1 << 20);
-          if (!buf) die("out of memory");
-          for (uint64_t r = v->run_first; r < v->run_first + v->run_count; r++)
-            for (uint64_t done = 0; done < runs[r].len;) {
-              size_t step = runs[r].len - done > (1u << 20) ? (1u << 20) : runs[r].len - done;
-              read_all(data, buf, step, (off_t)((runs[r].data_off & ~RUN_SWAPPED) + done));
-              fill_file((int)fd, buf, step, v->offset + runs[r].addr - v->start + done, unfinished);
-              done += step;
-            }
-          free(buf);
+          fill_saved((int)fd, data, v->path, unfinished);
           fd = put_in_place((int)fd, unfinished, v->path);
           if (fd >= 0) say("%s was gone; made again as it was", v->path);
         }

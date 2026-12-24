@@ -74,6 +74,43 @@ int main(int argc, char **argv) {
     assert(child > 0 && waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 1);
     assert(lstat(next, &now) != 0);
 
+    snprintf(path, sizeof(path), "%s/%u/pieces/ring", argv[1], rename_how);
+    int data = (int)syscall(SYS_memfd_create, "pages", 0);
+    assert(data >= 0 && pwrite(data, "headtail", 8, 0) == 8);
+    vmas = calloc(4, sizeof(*vmas));
+    runs = calloc(2, sizeof(*runs));
+    nvmas = 4;
+    for (int i = 0; i < 4; i++) {
+      vmas[i].kind = i == 3 ? VMA_FILE_PRIVATE : VMA_FILE_SHARED;
+      vmas[i].start = 0x100000 * (uint64_t)(i + 1);
+      vmas[i].end = vmas[i].start + 4096;
+      snprintf(vmas[i].path, sizeof(vmas[i].path), "%s", i == 2 ? "/elsewhere" : path);
+    }
+    vmas[1].offset = 1ull << 30;
+    vmas[3].offset = 2ull << 30;
+    vmas[0].run_count = vmas[1].run_count = 1;
+    vmas[1].run_first = 1;
+    runs[0].addr = vmas[0].start;
+    runs[1].addr = vmas[1].start + 4092;
+    runs[1].data_off = 4;
+    runs[0].len = runs[1].len = 4;
+    fd = make_again(path, unfinished, sizeof(unfinished));
+    assert(fd >= 0);
+    fill_saved((int)fd, data, path, unfinished);
+    fd = put_in_place((int)fd, unfinished, path);
+    assert(fd >= 0 && fstat((int)fd, &st) == 0 && st.st_blocks < 2048 && !close((int)fd));
+    holds(path, "tail", (1ll << 30) + 4096);
+    fd = open(path, O_RDONLY);
+    assert(pread((int)fd, next, 4, 0) == 4 && !memcmp(next, "head", 4) && !close((int)fd));
+
+    child = fork();
+    if (!child) {
+      close(2);
+      fill_saved(open("/dev/null", O_RDONLY), data, path, unfinished);
+      _exit(0);
+    }
+    assert(child > 0 && waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 1);
+
     strcat(path, "/below");
     assert(make_again(path, unfinished, sizeof(unfinished)) == -ENOTDIR);
   }
