@@ -118,7 +118,15 @@ int main(int argc, char **argv) {
   assert(again < 0 || close(again) == 0);
   assert((readable >= 0) == (again >= 0) && (readable < 0 || pread(readable, block, 1, 0) == 1));
   if (readable >= 0) assert(close(readable) == 0);
+  struct shared_files listed = {0};
+  add_open_files(&listed, self);
+  int all = listed.count;
+  free_shared_files(&listed);
   assert(close(reread) == 0);
+  listed = (struct shared_files){0};
+  add_open_files(&listed, self);
+  assert(listed.count == all - 1);
+  free_shared_files(&listed);
   note_shared_files(&self, 1);
   assert(held_descriptor(of.st_dev, of.st_ino) == -1);
   block[0] = 1;
@@ -143,6 +151,10 @@ int main(int argc, char **argv) {
   struct shared_file scattered = {.end = 1 << 30};
   for (uint64_t i = 0; i < 4400; i++) assert(hold_pages(&scattered, i * per_block, first, 1));
   assert(object_size(&scattered, 0) == 4400 * SAVED_RECORD);
+  uint64_t *room = scattered.held;
+  uint64_t span = scattered.words;
+  assert(span * 64 > 4400 * per_block && span < 2 * (4400 * per_block / 64 + 1));
+  assert(hold_pages(&scattered, span * 64 - 1, second + 2, 0) && scattered.held == room);
   assert(hold_pages(&scattered, 0, first, 1));
   assert(object_size(&scattered, 0) == 4400 * SAVED_RECORD);
   free(scattered.held);

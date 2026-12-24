@@ -2125,7 +2125,8 @@ static void add_open_files(struct shared_files *files, pid_t pid) {
     long n = syscall(SYS_readlinkat, AT_FDCWD, path, link, sizeof(link) - 1);
     if (n <= 0) continue;
     link[n] = 0;
-    if (!memfile_link(link) || syscall(SYS_newfstatat, AT_FDCWD, path, &st, 0) != 0 || !S_ISREG(st.st_mode)) continue;
+    if (!memfile_link(link) || syscall(SYS_newfstatat, AT_FDCWD, path, &st, AT_SYMLINK_NOFOLLOW) != 0 || !(st.st_mode & S_IRUSR)) continue;
+    if (syscall(SYS_newfstatat, AT_FDCWD, path, &st, 0) != 0 || !S_ISREG(st.st_mode)) continue;
     struct shared_file *file = shared_file_of(files, st.st_dev, st.st_ino);
     if (file) file->size = (uint64_t)st.st_blocks * 512;
   }
@@ -2152,6 +2153,7 @@ static int hold_pages(struct shared_file *file, uint64_t first, const uint64_t *
     if (file->base + file->words > to) to = file->base + file->words;
   }
   if (to - from > file->words) {
+    if (file->words && from == file->base && to - from < 2 * file->words) to = from + 2 * file->words;
     uint64_t *grown = calloc(to - from, sizeof(*grown));
     if (!grown) return 0;
     if (file->words) memcpy(grown + (file->base - from), file->held, file->words * sizeof(*grown));
