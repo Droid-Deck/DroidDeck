@@ -352,7 +352,8 @@ class CommitWaitsForClientWritesTest(unittest.TestCase):
         self.assertIn('return;', add_surface)
         commit = function(source, 'surface_commit')
         self.assertIn('if (g_unwaited != s || g_unwaited_since_ns <= 0)', commit)
-        self.assertIn('else g_pace.undrawn += feedback_discard_all(&s->feedback);', source)
+        self.assertIn('else if (!s->acquire_unwaited)', source)
+        self.assertIn('g_pace.undrawn += feedback_discard_all(&s->feedback);', source)
         self.assertIn('if (omitted) schedule_render();', settle)
         self.assertIn('settle_unwaited();\n            rendered = (fifo_result', scene)
 
