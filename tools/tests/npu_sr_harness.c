@@ -25,7 +25,7 @@ static _Atomic int builds, frees, runs, late_lines;
 static _Atomic uint32_t vtcm;
 static _Atomic int stuck, broken, build_stuck, build_fails, build_entered, withdrawn_in_run;
 static _Atomic unsigned dsp_generation = 1;
-static _Atomic int kill_calls;
+static _Atomic int kill_calls, allow_kill;
 static int graph;
 
 void droiddeck_log(const char *tag, const char *fmt, ...) {
@@ -38,6 +38,7 @@ unsigned lsfg_npu_local_dsp_generation(void) {
 }
 
 int lsfg_npu_local_kill_stuck_session(unsigned expected_generation) {
+    if (!allow_kill) return -1; /* exercise the safe refusal path before the recovery case */
     if (atomic_load(&dsp_generation) != expected_generation) return 1;
     kill_calls++;
     atomic_fetch_add(&dsp_generation, 1);
@@ -347,6 +348,7 @@ int main(void) {
      * only after graphExecute returns, and picking the filter again builds and runs a graph in the new session. */
     assert(npu_sr_execute() == 1);
     const int frees_before_stuck = frees;
+    allow_kill = 1;
     stuck = 1;
     assert(npu_sr_execute() == 0);
     npu_sr_set_dir(NULL);
