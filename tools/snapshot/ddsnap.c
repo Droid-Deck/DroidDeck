@@ -3984,28 +3984,47 @@ static void restore_zombie(const struct snap_zombie *z) {
   pm_register(z->vpid, (int32_t)pid);
 }
 
-static void join_saved_group(const struct snap_zombie *z) {
-  int32_t pid = restored_pid(z->vpid), leader = saved_id(z->vpgid) ? restored_pid(z->vpgid) : -1;
+static int saved_group_leader(int32_t vpgid) {
+  for (int i = 0; i < set.nprocs; i++)
+    if (procs[i].vpid == vpgid) return procs[i].vpgid == vpgid;
+  for (int i = 0; i < nzombies; i++)
+    if (zombies[i].vpid == vpgid) return zombies[i].vpgid == vpgid;
+  return 0;
+}
+
+static void join_saved_group(int32_t vpid, int32_t vpgid, const char *comm) {
+  if (vpid == vpgid || !saved_group_leader(vpgid)) return;
+  int32_t pid = restored_pid(vpid), leader = restored_pid(vpgid);
   if (leader < 0 || syscall(SYS_getpgid, pid) == leader) return;
   for (int waited = 0; waited < 20000 && syscall(SYS_getpgid, leader) != leader; waited += 5)
     nanosleep(&(struct timespec){0, 5000000}, NULL);
   long moved = syscall(SYS_setpgid, pid, leader);
-  if (moved < 0) say("ended process %d (%s) is not in group %d: %ld", z->vpid, z->comm, z->vpgid, moved);
+  if (moved < 0) say("process %d (%s) is not in group %d: %ld", vpid, comm, vpgid, moved);
 }
 
 static void restore_zombies(int index) {
   for (int z = 0; z < nzombies; z++)
     if (zombies[z].parent == index) restore_zombie(&zombies[z]);
   for (int z = 0; z < nzombies; z++)
-    if (zombies[z].parent == index && zombies[z].vpgid != zombies[z].vpid) join_saved_group(&zombies[z]);
+    if (zombies[z].parent == index) join_saved_group(zombies[z].vpid, zombies[z].vpgid, zombies[z].comm);
+}
+
+static int32_t session_at_fork(int index) {
+  if (procs[index].vsid != procs[index].vpid) return procs[index].vsid;
+  for (int c = 0; c < set.nprocs; c++) {
+    int32_t needed = procs[c].parent == index ? session_at_fork(c) : 0;
+    if (needed && needed != procs[index].vpid) return needed;
+  }
+  return 0;
 }
 
 static void spawn_children(int index, int in_new_session) {
   const struct snap_proc *p = &procs[index];
-  for (int c = 0; c < set.nprocs; c++)
-    if (procs[c].parent == index &&
-        (p->vsid == p->vpid && (procs[c].vsid == p->vpid || procs[c].vsid == procs[c].vpid)) == in_new_session)
-      spawn_process(c);
+  for (int c = 0; c < set.nprocs; c++) {
+    if (procs[c].parent != index) continue;
+    int32_t needed = session_at_fork(c);
+    if ((p->vsid == p->vpid && (!needed || needed == p->vpid)) == in_new_session) spawn_process(c);
+  }
 }
 
 static void restore_session_and_children(int index) {
@@ -4058,6 +4077,7 @@ static void restore_in_place(int index) {
   if (saved_start) pm_table->starts[index] = (struct pm_start){p->vpid, real_pid, saved_start, live_start()};
   if (p->vsid != p->vpid && p->vpgid == p->vpid) syscall(SYS_setpgid, 0, 0);
   restore_zombies(index);
+  if (p->vsid != p->vpid) join_saved_group(p->vpid, p->vpgid, p->comm);
 
   struct frame *frames = aligned_alloc(16, sizeof(struct frame) * (size_t)nthreads);
   char *stacks = aligned_alloc(16, (size_t)(nthreads + 1) * 16384);

@@ -94,7 +94,7 @@ int main(int argc, char **argv) {
     setpgid(0, 0);
     for (;;) pause();
   }
-  procs[0].vpid = 5000;
+  procs[0].vpid = procs[0].vpgid = 5000;
   pm_register(5000, leader);
   struct snap_zombie group[] = {
       {.vpid = 6001, .vpgid = 6002, .vsid = 1, .status = 3 << 8},
@@ -111,6 +111,14 @@ int main(int argc, char **argv) {
   assert(waitpid(-second, &status, WNOHANG) > 0 && waitpid(-second, &status, WNOHANG) > 0);
   assert(waitpid(-leader, &status, WNOHANG) == restored_pid(6003) && WEXITSTATUS(status) == 5);
   assert(waitpid(-getpgrp(), &status, WNOHANG) == restored_pid(6004) && WEXITSTATUS(status) == 6);
+  pid_t member = fork();
+  if (!member) {
+    pm_register(6006, getpid());
+    join_saved_group(6006, 5000, "member");
+    join_saved_group(6006, 7000, "member");
+    _exit(getpgrp() == leader ? 8 : 9);
+  }
+  assert(waitpid(member, &status, 0) == member && WEXITSTATUS(status) == 8);
   kill(leader, SIGKILL);
   assert(waitpid(leader, &status, 0) == leader && waitpid(-1, &status, WNOHANG) == -1);
 
@@ -121,21 +129,26 @@ int main(int argc, char **argv) {
   snprintf(self_path, sizeof(self_path), "%s", program);
   bar = mmap(NULL, sizeof(struct barrier), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
   assert(bar != MAP_FAILED);
-  set.nprocs = 5;
-  procs = calloc(5, sizeof(*procs));
+  set.nprocs = 8;
+  procs = calloc(8, sizeof(*procs));
   procs[0] = (struct snap_proc){.vpid = 100, .vpgid = 100, .vsid = 100, .parent = -1};
   procs[1] = (struct snap_proc){.vpid = 101, .vpgid = 101, .vsid = 100, .parent = 0};
   procs[2] = (struct snap_proc){.vpid = 102, .vpgid = 50, .vsid = 50, .parent = 0};
   procs[3] = (struct snap_proc){.vpid = 103, .vpgid = 103, .vsid = 103, .parent = 0};
   procs[4] = (struct snap_proc){.vpid = 104, .vpgid = 101, .vsid = 100, .parent = 1};
+  procs[5] = (struct snap_proc){.vpid = 105, .vpgid = 105, .vsid = 105, .parent = 0};
+  procs[6] = (struct snap_proc){.vpid = 106, .vpgid = 106, .vsid = 106, .parent = 5};
+  procs[7] = (struct snap_proc){.vpid = 107, .vpgid = 50, .vsid = 50, .parent = 6};
   pid_t before = getsid(0), session = fork();
   if (!session) {
     restore_session_and_children(0);
     assert(getsid(0) == getpid() && !bar->children[4]);
     assert(getsid(bar->children[1]) == getpid() && getsid(bar->children[2]) == before && getsid(bar->children[3]) == getpid());
+    assert(getsid(bar->children[5]) == before && !bar->children[6] && !bar->children[7]);
     pid_t late = ended("late", 0, 0);
     assert(setpgid(late, 0) == 0 && getsid(late) == getpid());
-    for (int c = 1; c < 4; c++) kill(bar->children[c], SIGKILL);
+    for (int c = 1; c < 6; c++)
+      if (bar->children[c]) kill(bar->children[c], SIGKILL);
     _exit(0);
   }
   assert(waitpid(session, &status, 0) == session && WIFEXITED(status) && WEXITSTATUS(status) == 0);

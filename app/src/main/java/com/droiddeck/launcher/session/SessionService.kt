@@ -422,6 +422,7 @@ class SessionService : Service() {
         // chosen and held in one step, so a Discard cannot take it in between
         restoreFrom = if (thaw) SessionSnapshots.reserve(this, thawSlot) else null
         restoreMissing = thaw && restoreFrom == null
+        if (restoreFrom != null) File(LinuxRuntime.sessionRoot(this), "steam-stop").delete()
         if (restoreFrom == null) SessionSnapshots.held = null
         // A game started afresh rewrites caches in its Wine prefix that the frozen sessions of that game have
         // mapped, so those cannot be thawed any more: in a fresh session a game coming to the front takes them.
@@ -1663,7 +1664,6 @@ class SessionService : Service() {
             if (file.name.startsWith(".uinput-") || (node != null && node >= FIRST_VIRTUAL_PAD) ||
                 (hiddenPad && node == 0)) file.delete()
         }
-        if (restoreFrom != null) File(LinuxRuntime.sessionRoot(this), "steam-stop").delete()
         val padsBack = restoreFrom?.let { SessionSnapshots.putBackInput(this, it.id, fakeInputDir) } ?: true
         guest.add("FAKE_EVDEV_DIR=" + fakeInputDir.path)
         val rings = FakeInputWriter.getRingEnv(fakeInputDir)
