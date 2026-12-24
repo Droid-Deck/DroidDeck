@@ -69,6 +69,10 @@ static unsigned g_run_id, g_run_dsp_generation;
 static struct timespec g_run_started; /* when it became RUN_ACTIVE */
 static int g_run_returned;            /* the NPU has answered, and the worker is not done with it */
 static int g_run_recovery; /* 0: none, 1: kill being attempted, 2: DSP session invalidated, -1: recovery refused */
+static unsigned g_build_id;
+static struct timespec g_build_started;
+static int g_build_returned;
+static int g_build_recovery; /* 0: none, 1: kill being attempted, 2: session invalidated, -1: refused */
 
 /* The compositor thread's. */
 static VkBuffer g_buf;
@@ -157,6 +161,63 @@ static void watch_run(unsigned run_id, unsigned generation) {
     if (pthread_create(&thread, NULL, run_watchdog, args) != 0) {
         free(args);
         droiddeck_log("error", "NPU upscaler: cannot start DSP recovery monitor");
+        return;
+    }
+    pthread_detach(thread);
+}
+
+struct build_watchdog_args { unsigned build_id, dsp_generation; };
+
+static void *build_watchdog(void *arg) {
+    struct build_watchdog_args *watch = arg;
+    const unsigned id = watch->build_id, generation = watch->dsp_generation;
+    free(watch);
+    for (;;) {
+        usleep(RUN_WATCH_MS * 1000);
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        pthread_mutex_lock(&g_mu);
+        if (g_build_id != id || !g_building || g_build_returned) {
+            pthread_mutex_unlock(&g_mu);
+            return NULL;
+        }
+        if (ms_between(&g_build_started, &now) < RUN_RECOVERY_MS || g_build_recovery == 1) {
+            pthread_mutex_unlock(&g_mu);
+            continue;
+        }
+        g_build_recovery = 1;
+        pthread_mutex_unlock(&g_mu);
+        const int rc = lsfg_npu_local_kill_stuck_session
+                           ? lsfg_npu_local_kill_stuck_session(generation)
+                           : wl_fsr4_qnn_kill_stuck_dsp_session();
+        pthread_mutex_lock(&g_mu);
+        if (g_build_id == id && !g_build_returned)
+            g_build_recovery = rc > 0 ? 2 : rc < 0 ? -1 : 0;
+        pthread_cond_broadcast(&g_cv);
+        pthread_mutex_unlock(&g_mu);
+        if (rc > 0) {
+            droiddeck_log("effects", "NPU upscaler: ended a stuck DSP session during graph initialization");
+            return NULL;
+        }
+        if (rc < 0) {
+            droiddeck_log("error", "NPU upscaler: graph initialization is stuck and DSP recovery was refused; keeping its resources reserved");
+            return NULL;
+        }
+    }
+}
+
+static void watch_build(unsigned id, unsigned generation) {
+    struct build_watchdog_args *args = malloc(sizeof *args);
+    if (!args) {
+        droiddeck_log("error", "NPU upscaler: cannot start graph initialization recovery monitor");
+        return;
+    }
+    args->build_id = id;
+    args->dsp_generation = generation;
+    pthread_t thread;
+    if (pthread_create(&thread, NULL, build_watchdog, args) != 0) {
+        free(args);
+        droiddeck_log("error", "NPU upscaler: cannot start graph initialization recovery monitor");
         return;
     }
     pthread_detach(thread);
@@ -335,8 +396,24 @@ static void *worker(void *arg) {
         free_graph(old);
         struct timespec t0, t1;
         clock_gettime(CLOCK_MONOTONIC, &t0);
+        pthread_mutex_lock(&g_mu);
+        const unsigned build_id = ++g_build_id;
+        g_build_started = t0;
+        g_build_returned = 0;
+        g_build_recovery = 0;
+        pthread_mutex_unlock(&g_mu);
+        watch_build(build_id, build_generation);
         wl_fsr4_qnn *q = build(dir, w, h);
         clock_gettime(CLOCK_MONOTONIC, &t1);
+        pthread_mutex_lock(&g_mu);
+        g_build_returned = 1;
+        while (g_build_id == build_id && g_build_recovery == 1) pthread_cond_wait(&g_cv, &g_mu);
+        while (g_build_id == build_id && dsp_kill_pending()) {
+            pthread_mutex_unlock(&g_mu);
+            usleep(1000);
+            pthread_mutex_lock(&g_mu);
+        }
+        pthread_mutex_unlock(&g_mu);
         const unsigned completed_generation = dsp_generation();
         const int session_changed = completed_generation != build_generation;
         if (session_changed) {
