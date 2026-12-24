@@ -2090,14 +2090,19 @@ static void add_open_files(struct shared_files *files, pid_t pid) {
   closedir(d);
 }
 
-static int add_mapped_files(struct shared_files *files, pid_t pid, const char *table) {
+static int saved_whole(const char *link, int private_view, uint64_t dev, uint64_t ino) {
+  if (!private_view || !strncmp(link, "/memfd:", 7)) return 1;
+  return strstr(link, "(deleted)") && (strstr(link, "/shm/") || shared_file(dev, ino));
+}
+
+static int add_mapped_files(struct shared_files *files, pid_t pid, const char *table, uint64_t *copies) {
   char path[320], line[1024 + PATH_LEN];
   snprintf(path, sizeof(path), "/proc/%d/%s", pid, table);
   FILE *f = fopen(path, "re");
   if (!f) return 0;
   struct shared_file *file = NULL;
-  int found = 0, private_view = 0;
-  unsigned long long kb, rss = 0;
+  int found = 0;
+  unsigned long long kb;
   while (fgets(line, sizeof(line), f)) {
     char perms[8];
     unsigned major, minor;
@@ -2106,23 +2111,27 @@ static int add_mapped_files(struct shared_files *files, pid_t pid, const char *t
     if (sscanf(line, "%llx-%llx %7s %*x %x:%x %llu %n", &start, &end, perms, &major, &minor, &ino, &name) >= 6) {
       file = NULL;
       if (!name || !ino || !memfile_link(line + name)) continue;
+      struct stat st;
+      snprintf(path, sizeof(path), "/proc/%d/map_files/%llx-%llx", pid, start, end);
+      if (!saved_whole(line + name, perms[3] == 'p', makedev(major, minor), ino)) {
+        if (!copies || perms[0] != 'r' || !strstr(line + name, "(deleted)") || !strncmp(line + name, "/dev/", 5)) continue;
+        uint64_t copy = end - start;
+        if (syscall(SYS_newfstatat, AT_FDCWD, path, &st, 0) == 0 && (uint64_t)st.st_blocks * 512 < copy)
+          copy = (uint64_t)st.st_blocks * 512;
+        *copies += copy;
+        continue;
+      }
       file = shared_file_of(files, makedev(major, minor), ino);
       if (file && file - files->at < files->open) file = NULL;
       if (!file) continue;
-      struct stat st;
-      snprintf(path, sizeof(path), "/proc/%d/map_files/%llx-%llx", pid, start, end);
       if (syscall(SYS_newfstatat, AT_FDCWD, path, &st, 0) == 0) {
         file->size = (uint64_t)st.st_blocks * 512;
         file = NULL;
         continue;
       }
-      private_view = perms[3] == 'p';
       found = 1;
-    } else if (file && sscanf(line, "Rss: %llu", &kb) == 1) {
-      rss = kb;
-      if (!private_view && file->size < rss << 10) file->size = rss << 10;
-    } else if (file && private_view && sscanf(line, "Anonymous: %llu", &kb) == 1 && rss > kb && file->size < (rss - kb) << 10) {
-      file->size = (rss - kb) << 10;
+    } else if (file && sscanf(line, "Rss: %llu", &kb) == 1 && file->size < kb << 10) {
+      file->size = kb << 10;
     }
   }
   fclose(f);
@@ -2132,10 +2141,11 @@ static int add_mapped_files(struct shared_files *files, pid_t pid, const char *t
 static uint64_t shared_size(const pid_t *list, int count) {
   struct shared_files files = {0};
   uint64_t total = 0;
+  note_shared_files(list, count);
   for (int i = 0; i < count; i++) add_open_files(&files, list[i]);
   files.open = files.count;
   for (int i = 0; i < count; i++)
-    if (add_mapped_files(&files, list[i], "maps")) add_mapped_files(&files, list[i], "smaps");
+    if (add_mapped_files(&files, list[i], "maps", &total)) add_mapped_files(&files, list[i], "smaps", NULL);
   for (int i = 0; i < files.count; i++) total += files.at[i].size;
   free(files.at);
   return total;
