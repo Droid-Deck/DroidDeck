@@ -585,17 +585,20 @@ agent_host() {
   printf '{"kind":"host","program":"%s","argv":[%s]}\n' "$1" "$argv" > "$agent_request.tmp" &&
     mv -f "$agent_request.tmp" "$agent_request"
 }
-# In a background shell: core pacing, by the agent when it takes the request.
 start_pace_cores() {
-  local i
   if agent_host droiddeck-pace-cores "$@"; then
-    for ((i = 0; i < 50; i++)); do
-      [ -e "$agent_request" ] && kill -0 "$agent_pid" 2>/dev/null || break
-      nap 0.1
-    done
-    rm "$agent_request" 2>/dev/null || return 0
+    # Background shells cannot ask whether the agent is alive: its pid is known only to the shell that started it.
+    (
+      for ((i = 0; i < 60; i++)); do
+        [ -e "$agent_request" ] || exit 0
+        nap 1
+      done
+      rm "$agent_request" 2>/dev/null || exit 0
+      exec /usr/local/bin/droiddeck-pace-cores "$@"
+    ) &
+  else
+    /usr/local/bin/droiddeck-pace-cores "$@" &
   fi
-  exec /usr/local/bin/droiddeck-pace-cores "$@"
 }
 login_manager='' login_request=
 start_login1() {
@@ -1734,7 +1737,7 @@ case $mode in
        && [ -x /usr/local/bin/droiddeck-pace-cores ]; then
       # One Python process for both governors, the agent's when it can.
       _dd_pace_args=("$DROIDDECK_HUD_FRAMES" ${_dd_launcher_focus:+--with-launcher-cores "$_dd_launcher_focus"})
-      start_pace_cores "${_dd_pace_args[@]}" 2>&1 &
+      start_pace_cores "${_dd_pace_args[@]}" 2>&1
     elif [ -n "$_dd_launcher_focus" ]; then
       /usr/local/bin/droiddeck-launcher-cores "$_dd_launcher_focus" 2>&1 &
     fi

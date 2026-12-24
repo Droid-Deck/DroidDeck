@@ -211,6 +211,10 @@ class SessionHostTest(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
+        program = self.root / 'pace-cores'
+        program.write_text('#!/bin/sh\nprintf own; printf " [%s]" "$@"; echo\n')
+        program.chmod(0o755)
+        functions = functions.replace('/usr/local/bin/droiddeck-pace-cores', str(program))
         prelude = ('nap() { sleep 0.01; }\n'
                    'dd_spawn() { echo "spawn $*"; sleep 30 & dd_spawned=$!; [ -n "${broken:-}" ] || : > "$DD_LAUNCH_DIR/steam-sleep-ready"; }\n')
         done = subprocess.run(['bash', '-uc', prelude + functions + script + '\nkill $(jobs -p) 2>/dev/null\n'],
@@ -249,12 +253,12 @@ class SessionHostTest(unittest.TestCase):
                 self.assertEqual(self.requests(), [])
 
     def test_core_pacing_runs_on_its_own_only_when_the_agent_did_not_take_it(self):
-        pace = 'exec() { echo "own $*"; }\nstart_pace_cores /hud "b c" &\n'
-        own = ['own /usr/local/bin/droiddeck-pace-cores /hud b c']
-        self.assertEqual(self.run_shell(pace + 'wait $!'), own)
-        self.assertEqual(self.run_shell('sleep 30 & agent_pid=$!\n' + pace + 'wait $!'), own)
+        pace = 'start_pace_cores /hud "b c"; p=$!\n'
+        own = ['own [/hud] [b c]']
+        self.assertEqual(self.run_shell(pace + 'wait $p'), own)
+        self.assertEqual(self.run_shell('sleep 30 & agent_pid=$!\n' + pace + 'wait $p'), own)
         self.assertEqual(self.requests(), [])
-        self.assertEqual(self.run_shell('sleep 30 & agent_pid=$!\n' + pace + 'p=$!\nwhile ! rm "$DD_LAUNCH_DIR"/agent/req/*.json 2>/dev/null; do :; done\nwait $p'), [])
+        self.assertEqual(self.run_shell('sleep 30 & agent_pid=$!\n' + pace + 'rm "$DD_LAUNCH_DIR"/agent/req/*.json\nwait $p'), [])
 
     def test_a_login1_that_failed_is_reported(self):
         took = 'sleep 30 & agent_pid=$!\nstart_login1\nrm "$DD_LAUNCH_DIR"/agent/req/*.json\nlogin1_ready || echo failed'
