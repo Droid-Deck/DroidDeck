@@ -161,6 +161,48 @@ class SteamStoreDiscardTest {
     }
 
     @Test
+    fun onlyDownloadsThatWaitForAConnectionArePausedForASession() {
+        val running = CountDownLatch(1)
+        val change = CountDownLatch(1)
+        val stopped = CountDownLatch(1)
+        val entry = DownloadEntry(Store.STEAM, "51", "Waiting")
+        DownloadQueue.enqueue(context, entry) {
+            object : DownloadQueue.DownloadJob {
+                override fun run(handle: DownloadQueue.JobHandle): String? {
+                    running.countDown()
+                    change.await(10, TimeUnit.SECONDS)
+                    if (stopped.count > 0) handle.waitingForNetwork()
+                    stopped.await(30, TimeUnit.SECONDS)
+                    return null
+                }
+
+                override fun cancel(deleteFiles: Boolean) = stopped.countDown()
+            }
+        }
+        fun until(done: () -> Boolean): Boolean {
+            val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+            while (System.nanoTime() < end) {
+                if (done()) return true
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                Thread.sleep(10)
+            }
+            return false
+        }
+        try {
+            assertTrue(running.await(5, TimeUnit.SECONDS))
+            assertTrue(until { SteamStore.downloading() })
+            assertFalse(SteamStore.pauseWaiting())
+            assertEquals(1L, stopped.count)
+            change.countDown()
+            assertTrue(until { SteamStore.pauseWaiting() })
+            assertTrue(until { !SteamStore.downloading() })
+            assertEquals(DownloadState.PAUSED, DownloadQueue.entry(entry.key)?.state)
+        } finally {
+            DownloadQueue.cancel(context, entry.key)
+        }
+    }
+
+    @Test
     fun aRestoreThatASignOutOvertookIsQueuedPaused() {
         val item = CatalogItem(Store.STEAM, "41", "Restored", imageUrl = null, extra = mapOf("library" to guest))
         SteamStore.restore(context, item)
@@ -168,7 +210,7 @@ class SteamStoreDiscardTest {
         val key = SteamStore.key(41)
         try {
             val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-            while (DownloadQueue.entry(key) == null && System.nanoTime() < until) {
+            while (DownloadQueue.entry(key)?.state != DownloadState.PAUSED && System.nanoTime() < until) {
                 org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
                 Thread.sleep(10)
             }

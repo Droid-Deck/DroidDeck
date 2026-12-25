@@ -593,9 +593,11 @@ object PortsState {
         val target = File(job.getString("target"))
         val gog = job.optJSONObject("gog")?.let { com.droiddeck.launcher.stores.download.SavedQueue.itemOf(it) }
         val entryKey = "${Store.STEAM.id}:${jobId(portId, JobKind.STORE)}"
-        if (gog == null) steamFetches.add(entryKey) else steamFetches.remove(entryKey)
         enqueue(app, portId, job.optString("cover").ifEmpty { null }, JobKind.STORE, job.getString("label"), job.optLong("bytes"), listOf(target),
-            { com.droiddeck.launcher.stores.download.SavedQueue.rememberJob(app, entryKey, job) }) {
+            {
+                if (gog == null) steamFetches.add(entryKey) else steamFetches.remove(entryKey)
+                com.droiddeck.launcher.stores.download.SavedQueue.rememberJob(app, entryKey, job)
+            }) {
             val starting = { markPartial(app, target.path) }
             val inner = gog?.let { com.droiddeck.launcher.stores.gog.GogExportJob(app, it, target, starting) }
                 ?: com.droiddeck.launcher.stores.steam.SteamExportJob(app, job.getInt("appId"), job.getString("os"), job.getString("branch"), target, starting)

@@ -165,6 +165,20 @@ internal object SteamStore {
         it.store == Store.STEAM && (it.state == DownloadState.RUNNING || it.state == DownloadState.QUEUED)
     }
 
+    /**
+     * Pauses the Steam downloads when all they do is wait for a connection, so that Steam can start offline.
+     * False when there is none to pause, or one may be writing.
+     */
+    fun pauseWaiting(): Boolean {
+        val active = StoresState.latestDownloads.filter {
+            it.store == Store.STEAM && (it.state == DownloadState.RUNNING || it.state == DownloadState.QUEUED)
+        }
+        if (active.none { it.waitingForNetwork } || active.any { it.state == DownloadState.RUNNING && !it.waitingForNetwork }) return false
+        val keys = active.map { it.key }
+        DownloadQueue.pauseAll { it.key in keys }
+        return true
+    }
+
     /** A Steam store download holds every session that could start the Steam client. */
     fun blocksSession(intent: Intent?): Boolean {
         val mode = intent?.getStringExtra(SessionService.EXTRA_MODE) ?: SessionService.MODE_STEAM
@@ -337,10 +351,13 @@ internal object SteamStore {
             StoresState.post {
                 SavedQueue.remember(app, item, null)
                 val entry = DownloadEntry(Store.STEAM, item.id, item.title, cover = item.imageUrl, location = item.extra[LIBRARY_LABEL].orEmpty())
-                DownloadQueue.enqueue(app, entry) { SteamInstallJob(app, appId, guest) }
-                // Signed out since this restore began: it waits for the user like the downloads paused then. Checked
-                // once it is queued, so a sign-out after this finds it there.
-                if (signOuts.get() != seen) DownloadQueue.pause(key(appId))
+                synchronized(signOuts) {
+                    // Signed out since this restore began: it waits for the user like the downloads paused then.
+                    val held = signOuts.get() != seen
+                    if (held) DownloadQueue.holdPaused(key(appId))
+                    DownloadQueue.enqueue(app, entry) { SteamInstallJob(app, appId, guest) }
+                    if (held) DownloadQueue.dropHeld(key(appId))
+                }
             }
         }
     }
@@ -510,8 +527,10 @@ internal object SteamBackend : StoreBackend {
 
     override fun signOut(context: Context) {
         // A waiting job would otherwise sign in again by itself with the Steam client's saved login.
-        SteamStore.signOuts.incrementAndGet()
-        DownloadQueue.pauseAll { SteamStore.signsIn(it.key) }
+        synchronized(SteamStore.signOuts) {
+            SteamStore.signOuts.incrementAndGet()
+            DownloadQueue.pauseAll { SteamStore.signsIn(it.key) }
+        }
         SteamEngine.forget()
         SteamStore.forgetLibrary(context)
     }
