@@ -1682,7 +1682,8 @@ case $mode in
           : > /tmp/.dd-zram.store.end
           step "memory: move to storage ends early: $1"
         }
-        # The program in front, and what it has started, whatever its name.
+        dd_front_known() { [ "${#_dd_front[@]}" -gt 0 ] && [ "$_dd_blind" = 0 ]; }
+        # The program in front and what it is still the parent of, whatever their names. An orphan is not recognized.
         dd_of_front() {
           local _q=$1 _s _n
           [ "${#_dd_front[@]}" -gt 0 ] || return 1
@@ -1715,6 +1716,8 @@ case $mode in
             esac
             _dd_store_names[$_p]=$_name
           done
+          # Without knowing what is in front, any of the others may be the game.
+          dd_front_known || _rest=() _steam=()
           # Once per game is enough for all but the web pages, unless a move ended early.
           if [ "$_dd_store_step" != 2 ]; then
             [ "${#_helpers[@]}" = 0 ] || _helpers+=("${_rest[@]}" "${_steam[@]}")
@@ -1798,6 +1801,14 @@ case $mode in
                 # Chromium's zygotes never answer, and each one asked costs seconds.
                 ! grep -qsa -e --type=zygote "/proc/$_p/cmdline" || continue
                 # How many ms a stop may take. Steam passes the controllers on, and has too many threads for less.
+                # The player may have switched to it since the list was made.
+                if [ "${_dd_store_names[$_p]}" != steamwebhelper ]; then
+                  dd_game_windows
+                  if ! dd_front_known || dd_of_front "$_p"; then
+                    echo "$_p" >> /tmp/.dd-zram.store.again
+                    continue
+                  fi
+                fi
                 case ${_dd_store_names[$_p]} in steamwebhelper) _ms= ;; steam) _ms=8 ;; *) _ms=3 ;; esac
                 _name=$(/usr/local/bin/ddspill "$_p" /var/tmp 512 $_ms 2>&1 | tail -n 1)
                 step "memory: ${_dd_store_names[$_p]} $_p to storage: ${_name:-ended}"

@@ -138,7 +138,7 @@ run() { for NOW in $(seq "$1" "$2"); do dd_memory_tick; done; }
 
     def tick(self, body):
         functions = '\n'.join(function_source(name) for name in (
-            'dd_memory_need', 'dd_memory_relieve', 'dd_memory_note', 'dd_client_readback', 'dd_store_strained', 'dd_store_end', 'dd_of_front', 'dd_store_list', 'dd_client_store', 'dd_memory_scan_due', 'dd_memory_tick',
+            'dd_memory_need', 'dd_memory_relieve', 'dd_memory_note', 'dd_client_readback', 'dd_store_strained', 'dd_store_end', 'dd_front_known', 'dd_of_front', 'dd_store_list', 'dd_client_store', 'dd_memory_scan_due', 'dd_memory_tick',
             'dd_largest_first', 'dd_trim_group'))
         with tempfile.TemporaryDirectory() as tmp:
             script = (functions + self.TICK + body).replace('/tmp/.dd-zram', tmp + '/ctl')
@@ -260,7 +260,7 @@ dd_zram_scan() { _dd_game=$game _dd_pids=(10 11 12) _dd_client=(10 11 12) _dd_ot
 dd_zram_usage() { _dd_swap=$((swap * 1024)) _dd_anon=$((300 * 1024)); }
 nap() { :; }
 declare -A _dd_front=() _dd_image=()
-dd_game_windows() { :; }
+dd_game_windows() { _dd_front=([21]=1) _dd_blind=0; }
 kill() {
     [ "$1" != -0 ] || { builtin kill "$@"; return; }
     echo "ask:$NOW ${*:2} control $(< /tmp/.dd-zram)" >> "$ROOT/log"
@@ -276,7 +276,7 @@ available=4000 apps=" 413150" swap=64
     def store(self, body, tool=MOVE, mode=0o755, helpers=(10, 12), zygotes=(), others=()):
         functions = '\n'.join(function_source(name) for name in (
             'dd_memory_need', 'dd_memory_relieve', 'dd_memory_note', 'dd_client_readback', 'dd_memory_scan_due', 'dd_memory_tick',
-            'dd_largest_first', 'dd_trim_group', 'dd_store_strained', 'dd_store_end', 'dd_of_front', 'dd_store_list', 'dd_client_store'))
+            'dd_largest_first', 'dd_trim_group', 'dd_store_strained', 'dd_store_end', 'dd_front_known', 'dd_of_front', 'dd_store_list', 'dd_client_store'))
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             for pid, name in {10: 'steam', 11: 'steam', 12: 'steam', 20: 'services.exe', 21: 'Game.exe', 22: 'gamescope-wl'}.items():
@@ -377,10 +377,24 @@ available=4000 apps=" 413150" swap=64
     def test_the_game_in_front_is_left_alone_whatever_its_name(self):
         # 30 is a Python game in front, 31 what it started, 32 a helper beside it.
         body = ('dd_zram_scan() { _dd_game=$game _dd_pids=(10 11 12) _dd_client=(10 11 12) _dd_others=(30 31 32) _dd_apps=$apps; }\n'
-                'dd_game_windows() { _dd_front=([30]=1); }\nrun 0 200\n')
+                'dd_game_windows() { _dd_front=([30]=1) _dd_blind=0; }\nrun 0 200\n')
         log = self.store(body, others=((30, 'python3', 2), (31, 'python3', 30), (32, 'python3', 2)))
         self.assertEqual(['move:180 10 /var/tmp 512', 'move:180 12 /var/tmp 512', 'move:180 32 /var/tmp 512 3',
                           'move:180 11 /var/tmp 512 8'], [line for line in log if line.startswith('move:')])
+
+    def test_only_web_helpers_move_while_the_program_in_front_is_unknown(self):
+        for unknown in ('_dd_front=() _dd_blind=0', '_dd_front=([21]=1) _dd_blind=1'):
+            with self.subTest(unknown):
+                log = self.store('dd_game_windows() { %s; }\nrun 0 200\n' % unknown)
+                self.assertEqual(self.MOVED[:2], [line for line in log if line.startswith('move:')])
+
+    def test_a_program_that_has_come_to_the_front_is_not_moved(self):
+        # 20 comes to the front while the first helper is being moved.
+        tool = self.MOVE + '[ "$1" != 10 ] || : > "$ROOT/switched"\n'
+        body = ('dd_game_windows() { _dd_blind=0; if [ -e "$ROOT/switched" ]; then _dd_front=([20]=1); '
+                'else _dd_front=([21]=1); fi; }\nrun 0 200\n')
+        log = self.store(body, tool=tool)
+        self.assertEqual([m for m in self.MOVED if ' 20 ' not in m], [line for line in log if line.startswith('move:')])
 
     def test_programs_a_move_did_not_reach_are_tried_again(self):
         slow = self.MOVE + ('[ -e "$ROOT/go" ] && exit 0\nfor _ in $(seq 500); do [ ! -e "$ROOT/ctl.store.end" ] || '
