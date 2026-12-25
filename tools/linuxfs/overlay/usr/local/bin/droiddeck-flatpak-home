@@ -40,11 +40,12 @@ for metadata in "$data"/app/*/current/active/metadata; do
   # Whoever else names the home folder decides about it: the app, a global override or the user.
   [[ -z $named ]] || mode=
   [[ $mode != "$present" ]] || continue
-  if [[ -z $mode ]]; then
+  if [[ -n $present ]]; then
     # "flatpak override --nofilesystem" would leave a "!home" behind, which looks like the user's own.
-    sed -i "/^filesystems=/s/\([=;]\)$present\(;\|\$\)/\1/" "$data/overrides/$app" && rm -f "$note" &&
-      echo "droiddeck-flatpak-home: $app no longer given the home folder"
-  else
+    sed -i "/^filesystems=/s/\([=;]\)$present\(;\|\$\)/\1/" "$data/overrides/$app" && rm -f "$note" || continue
+    echo "droiddeck-flatpak-home: $app no longer given $present"
+  fi
+  if [[ -n $mode ]]; then
     # The note comes first: a grant without one would look like the user's.
     mkdir -p "${note%/*}" && echo "$mode" > "$note" && flatpak override --user "--filesystem=$mode" "$app" &&
       echo "droiddeck-flatpak-home: $app given $mode"

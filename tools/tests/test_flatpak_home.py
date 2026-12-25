@@ -63,7 +63,7 @@ class FlatpakHomeTest(unittest.TestCase):
         app = "org.gimp.GIMP"
         self.app(app, "host;")
         # what the override holds, what it holds after the run, what is granted in it
-        for before, after, grant in ((None, None, "home"), ("home;", "home;", None), ("host:ro;home;", "host:ro;home;", "home:ro"),
+        for before, after, grant in ((None, None, "home"), ("home;", "home;", None), ("host:ro;home;", "host:ro;", "home:ro"),
                                      ("xdg-music;home:ro;!host;", "xdg-music;!host;", None), ("!host;", "!host;", None),
                                      ("xdg-music;", "xdg-music;", "home"), ("home;!host", "!host", None),
                                      ("host;", "host;", "home"), ("!host;home", "!host;", None)):
@@ -74,6 +74,20 @@ class FlatpakHomeTest(unittest.TestCase):
             self.assertEqual(self.calls(), ["override --user --filesystem=%s %s" % (grant, app)] if grant else [], before)
             if after:
                 self.assertEqual((self.data / "overrides" / app).read_text(), "[Context]\nfilesystems=%s\n" % after)
+
+    def test_a_grant_that_fails_is_tried_again(self):
+        app = "org.gimp.GIMP"
+        self.app(app, "host;")
+        self.run_once()
+        self.override(app, "host:ro;home;")
+        flatpak = self.root / "bin/flatpak"
+        works = flatpak.read_text()
+        flatpak.write_text("#!/bin/sh\nexit 1\n")
+        self.run_once()
+        self.assertEqual((self.data / "overrides" / app).read_text(), "[Context]\nfilesystems=host:ro;\n")
+        flatpak.write_text(works)
+        self.run_once()
+        self.assertIn("override --user --filesystem=home:ro " + app, self.calls())
 
     def test_a_home_the_user_denies_stays_denied(self):
         app = "org.gimp.GIMP"
