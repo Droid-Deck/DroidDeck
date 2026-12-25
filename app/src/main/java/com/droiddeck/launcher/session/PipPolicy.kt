@@ -11,6 +11,14 @@ object PipPolicy {
     fun autoEnter(enabled: Boolean, launchedByAnotherApp: Boolean, gameOnMonitor: Boolean = false): Boolean =
         enabled && !launchedByAnotherApp && !gameOnMonitor
 
+    private val floating = setOf(
+        "com.droiddeck.launcher.SessionActivity",
+        "com.droiddeck.launcher.DeviceCodeActivity",
+        "com.droiddeck.launcher.PairingGuideActivity",
+    )
+
+    fun mayFloat(activity: String): Boolean = activity in floating
+
     fun aspect(width: Int, height: Int): Pair<Int, Int> = when {
         width <= 0 || height <= 0 -> 16 to 9
         width.toDouble() / height > 2.39 -> 239 to 100

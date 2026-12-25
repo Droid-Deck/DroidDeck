@@ -1060,6 +1060,7 @@
     <string name="store_starting">Starter…</string>
     <string name="store_categories">Kategorier</string>
     <string name="store_unreachable">Kunne ikke nå Flathub. Kontroller tilkoblingen og prøv igjen.</string>
+    <string name="steam_store_unreachable">Kunne ikke nå Steam. Kontroller tilkoblingen og prøv igjen.</string>
     <string name="store_try_again">Prøv igjen</string>
     <string name="store_search_label">Søk på Flathub</string>
     <string name="store_search_placeholder">Firefox, spill, emulatorer…</string>
@@ -2889,6 +2890,7 @@
     <string name="library_display_title">Vis tittel</string>
     <string name="library_display_size">Vis størrelse</string>
     <string name="library_display_ratings">Vis vurderinger</string>
+    <string name="library_display_store_names">Vis butikknavn</string>
     <string name="stores_sort_last_played">Nylig spilt</string>
     <string name="stores_sort_recently_installed">Nylig installert</string>
     <string name="stores_sort_title_asc">Tittel A–Å</string>
@@ -2986,6 +2988,7 @@
     <string name="stores_kv_steam_on">lagt til i Steam ved installasjon (Deck-grensesnitt + Steam Input)</string>
     <string name="stores_downloads_empty">Ingen nedlastinger</string>
     <string name="stores_dl_paused">Pauset</string>
+    <string name="stores_dl_waiting_network">Venter på nettverkstilkobling…</string>
     <string name="stores_dl_queued">I kø</string>
     <string name="stores_dl_queued_at">I kø · #%1$d</string>
     <string name="stores_dl_cancelled">Avbrutt</string>
@@ -4299,6 +4302,14 @@
     <string name="gog_repair_action">Reparer filer</string>
     <string name="gog_refresh_action">Oppdater installasjonen</string>
     <string name="gog_select_patch">Velg</string>
+    <string name="stores_install_build">Versjon</string>
+    <string name="gog_mac_hint">Kjører gjennom Machlator, uten Proton.</string>
+    <string name="gog_mac_unusable">macOS-versjonen av dette spillet krever en Intel-Mac og kan ikke kjøre her.</string>
+    <string name="gog_switch">Bytt til %1$s-versjonen</string>
+    <string name="gog_switch_saves">De to versjonene har hver sine lagringer på denne enheten.</string>
+    <string name="gog_switch_later">%1$s-versjonen fjernes når nedlastingen er ferdig.</string>
+    <string name="gog_switch_first">%1$s-versjonen fjernes før nedlastingen starter.</string>
+    <string name="cloud_mac_local">GOG har ingen skylagring for macOS-versjonen. Lagringene blir på denne enheten.</string>
     <string name="stores_gamejolt_not_owned">Ikke i Game Jolt-biblioteket ditt</string>
     <string name="stores_gamejolt_no_build">Ingen Windows-nedlasting for dette spillet</string>
     <string name="stores_gamejolt_no_exe">Fant ikke noe Windows-spill i nedlastingen</string>

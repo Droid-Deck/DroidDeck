@@ -45,7 +45,7 @@ internal class GogExportJob(private val app: Context, private val item: CatalogI
                 handle.stage(when (stage) { "check" -> DownloadStage.MANIFEST; "verify" -> DownloadStage.VERIFY; else -> DownloadStage.INSTALL })
                 handle.stageProgress(done, total, items, itemsTotal, bytes = stage == "install")
             }
-        }, cancelled, language) ?: return null
+        }, cancelled, language, GogInstallRecord.WINDOWS) ?: return null
         if (cancelled.get()) return null
         File(folder, ".gog_chunks").deleteRecursively()
         return folder.path

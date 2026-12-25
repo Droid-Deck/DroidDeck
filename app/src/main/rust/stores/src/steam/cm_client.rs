@@ -7,7 +7,7 @@ use crate::steam::crypto::generate_session_key;
 use crate::steam::emsg::EMsg;
 use crate::steam::job_manager::JobResult;
 use crate::steam::pb::ccontentserverdirectory::{
-    CContentServerDirectoryGetManifestRequestCodeRequest,
+    CContentServerDirectoryGetCDNAuthTokenRequest, CContentServerDirectoryGetManifestRequestCodeRequest,
     CContentServerDirectoryGetServersForSteamPipeRequest,
 };
 use crate::steam::pb::cmsg_client_get_depot_decryption_key::CMsgClientGetDepotDecryptionKey;
@@ -410,6 +410,28 @@ impl CMClientCore {
                 manifest_id,
                 app_branch,
                 branch_password_hash: String::new(),
+            }
+            .serialize(),
+        )
+    }
+
+    pub fn build_cdn_auth_token_call(
+        &self,
+        app_id: u32,
+        depot_id: u32,
+        host_name: &str,
+        job_id: u64,
+    ) -> Option<OutboundServiceCall> {
+        if app_id == 0 || depot_id == 0 || host_name.is_empty() {
+            return None;
+        }
+        self.build_authed_service_call(
+            "ContentServerDirectory.GetCDNAuthToken#1",
+            job_id,
+            CContentServerDirectoryGetCDNAuthTokenRequest {
+                depot_id,
+                host_name: host_name.to_string(),
+                app_id,
             }
             .serialize(),
         )

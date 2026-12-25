@@ -648,6 +648,161 @@ for func, record, command in [('shim_replay', 'shim_rec', False), ('shim_replay_
     out_c.append('  }')
     out_c.append('}')
 
+# ---------------------------------------------------------------- the objects a recorded command names
+
+# Members and parameters the driver ignores in some calls: they may hold anything then.
+READ_IF = {
+    ('VkRenderingAttachmentInfo', 'resolveImageView'): 's->resolveMode != VK_RESOLVE_MODE_NONE',
+    ('VkAccelerationStructureBuildGeometryInfoKHR', 'srcAccelerationStructure'):
+        's->mode == VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR',
+    ('vkCmdBuildAccelerationStructureNV', 'src'): 'r->update',
+}
+# A push descriptor write: its set is ignored, and its type says which of its arrays is read.
+PUSH_WRITE = '''static int gone_VkWriteDescriptorSet(const VkWriteDescriptorSet *s, shim_gone_fn gone, void *ctx) {
+  for (uint32_t i = 0; i < s->descriptorCount; i++) {
+    uint64_t h = 0;
+    switch (s->descriptorType) {
+    case VK_DESCRIPTOR_TYPE_SAMPLER:
+      if (s->pImageInfo) h = (uint64_t)(uintptr_t)s->pImageInfo[i].sampler;
+      break;
+    case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:
+    case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
+    case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:
+    case VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT:
+      if (s->pImageInfo) h = (uint64_t)(uintptr_t)s->pImageInfo[i].imageView;
+      break;
+    case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER:
+    case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER:
+      if (s->pTexelBufferView) h = (uint64_t)(uintptr_t)s->pTexelBufferView[i];
+      break;
+    case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
+    case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
+    case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC:
+    case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC:
+      if (s->pBufferInfo) h = (uint64_t)(uintptr_t)s->pBufferInfo[i].buffer;
+      break;
+    default:
+      break;
+    }
+    if (h && gone(ctx, h)) return 1;
+  }
+  return gone_chain(s->pNext, gone, ctx);
+}'''
+
+held = {}  # whether a structure can name an object: itself, through a member or through its pNext chain
+
+
+def can_name(t):
+    t = resolve(t)
+    if t not in structs or t in unions or t not in allowed:
+        return False
+    if t not in held:
+        held[t] = False
+        held[t] = any(m.name == 'pNext' or resolve(m.type) in handles or can_name(m.type) for m in structs[t])
+    return held[t]
+
+
+def gone_member(t, m, at):
+    """Statements that return 1 when the structure member m of s names a gone object."""
+    mt = resolve(m.type)
+    if m.name == 'pNext':
+        return ['if (gone_chain(s->pNext, gone, ctx)) return 1;']
+    if mt not in handles and not can_name(mt):
+        return []
+    if m.ptr:
+        if m.ptr != 1 or not member_copy(m, 's', 'd', 's->'):
+            return []
+        cnt = len_expr(m, 's->') or '1'
+        see = (f'{at}[k] && gone(ctx, (uint64_t)(uintptr_t){at}[k])' if mt in handles
+               else f'gone_{mt}(&{at}[k], gone, ctx)')
+        return [f'for (size_t k = 0; {at} && k < (size_t)({cnt}); k++)', f'  if ({see}) return 1;']
+    if m.array:
+        if '][' in m.decl:
+            return []
+        size = re.search(r'\[\s*(\w+)\s*\]', m.decl).group(1)
+        see = f'{at}[k] && gone(ctx, (uint64_t)(uintptr_t){at}[k])' if mt in handles else f'gone_{mt}(&{at}[k], gone, ctx)'
+        return [f'for (size_t k = 0; k < (size_t)({size}); k++)', f'  if ({see}) return 1;']
+    if mt in handles:
+        return [f'if ({at} && gone(ctx, (uint64_t)(uintptr_t){at})) return 1;']
+    return [f'if (gone_{mt}(&{at}, gone, ctx)) return 1;']
+
+
+namers = sorted(t for t in structs if can_name(t))
+out_c.append('static int gone_chain(const void *chain, shim_gone_fn gone, void *ctx);')
+for t in namers:
+    out_c.append(f'static int gone_{t}(const {t} *s, shim_gone_fn gone, void *ctx);')
+for t in namers:
+    if t == 'VkWriteDescriptorSet':
+        out_c.append(PUSH_WRITE)
+        continue
+    out_c.append(f'static int gone_{t}(const {t} *s, shim_gone_fn gone, void *ctx) {{')
+    out_c.append('  (void)s; (void)gone; (void)ctx;')
+    for m in structs[t]:
+        lines = gone_member(t, m, f's->{m.name}')
+        cond = READ_IF.get((t, m.name))
+        if lines and cond:
+            lines = [f'if ({cond}) {{'] + lines + ['}']
+        out_c.extend('  ' + x for x in lines)
+    out_c.append('  return 0;')
+    out_c.append('}')
+out_c.append('static int gone_chain(const void *chain, shim_gone_fn gone, void *ctx) {')
+out_c.append('  for (const VkBaseInStructure *p = chain; p; p = p->pNext) {')
+out_c.append('    switch ((int)p->sType) {')
+done_stypes = set()
+for t in namers:
+    stype = stype_of.get(t)
+    # a chained structure that only has its own chain is passed by the loop
+    if not stype or stype in done_stypes or not any(
+            m.name != 'pNext' and (resolve(m.type) in handles or can_name(m.type)) for m in structs[t]):
+        continue
+    done_stypes.add(stype)
+    out_c.append(f'    case {stype}: if (gone_{t}((const {t} *)p, gone, ctx)) return 1; break;')
+out_c.append('    default: break;')
+out_c.append('    }')
+out_c.append('  }')
+out_c.append('  return 0;')
+out_c.append('}')
+
+out_h.append('// Whether a recorded command names an object for which gone() says so.')
+out_h.append('typedef int (*shim_gone_fn)(void *ctx, uint64_t handle);')
+out_h.append('int shim_command_gone(const struct shim_command *rec, shim_gone_fn gone, void *ctx);')
+out_c.append('int shim_command_gone(const struct shim_command *rec, shim_gone_fn gone, void *ctx) {')
+out_c.append('  switch (rec->cmd) {')
+for n in core_names:
+    c = commands[n]
+    if kind(c) != 'CMD':
+        continue
+    lines = []
+    # the first parameter is the command buffer itself
+    for p in c.params[1:]:
+        t = resolve(p.type)
+        if t not in handles and not can_name(t):
+            continue
+        at = f'r->{p.name}'
+        see = (lambda x: f'{x} && gone(ctx, (uint64_t)(uintptr_t){x})') if t in handles else None
+        if not p.ptr:
+            if p.array:
+                continue
+            one = [f'if ({see(at)}) return 1;' if see else f'if (gone_{t}(&{at}, gone, ctx)) return 1;']
+        else:
+            if p.ptr != 1 or not p.const:
+                continue
+            cnt = len_expr(p, 'r->') or '1'
+            one = [f'for (size_t k = 0; {at} && k < (size_t)({cnt}); k++)',
+                   f'  if ({see(at + "[k]") if see else f"gone_{t}(&{at}[k], gone, ctx)"}) return 1;']
+        cond = READ_IF.get((n, p.name))
+        lines += [f'if ({cond}) {{'] + one + ['}'] if cond else one
+    if lines:
+        out_c.append(f'  case SHIM_{n}: {{')
+        out_c.append(f'    const struct rec_{n} *r = (const struct rec_{n} *)rec;')
+        out_c.extend('    ' + x for x in lines)
+        out_c.append('    break;')
+        out_c.append('  }')
+out_c.append('  default: break;')
+out_c.append('  }')
+out_c.append('  return 0;')
+out_c.append('}')
+
 # name lookup: every command and alias the registry wants, to our forwarder
 out_c.append('struct shim_name { const char *name; PFN_vkVoidFunction fn; };')
 out_c.append('static const struct shim_name shim_names[] = {')

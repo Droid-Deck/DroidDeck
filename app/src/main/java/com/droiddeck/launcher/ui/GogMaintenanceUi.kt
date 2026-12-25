@@ -47,6 +47,12 @@ internal fun GogMaintenanceActions(game: InstalledStoreGame) {
     val download = com.droiddeck.launcher.stores.StoresState.download(key)
     val active = download?.isActive == true
     val check = GogMaintenance.checks[game.sidecar.id]
+    val mac = game.sidecar.isMac
+    val macBuild = rememberMacBuild(game.sidecar.id)
+    val current by produceState(if (mac) GogMac.OS else GogInstallRecord.WINDOWS, game.folder.path, menu, active, mac) {
+        value = withContext(Dispatchers.IO) { GogMaintenance.switchingTo(game.folder) } ?: if (mac) GogMac.OS else GogInstallRecord.WINDOWS
+    }
+    val other = if (current == GogMac.OS) GogInstallRecord.WINDOWS else GogMac.OS.takeIf { macBuild != null }
     LaunchedEffect(game.folder.path) { GogMaintenance.check(ctx, game) }
     LaunchedEffect(menu, active) {
         if (menu) {
@@ -59,14 +65,14 @@ internal fun GogMaintenanceActions(game: InstalledStoreGame) {
             result.onSuccess { recoverablePatch = it }.onFailure { error = it.message }
         }
     }
-    fun prepare(operation: GogOperation, patch: GogOfflineDownload? = null) {
+    fun propose(make: () -> GogMaintenance.Proposal) {
         menu = false; patches = null; busy = true; error = null
         scope.launch {
-            runCatching { withContext(Dispatchers.IO) { GogMaintenance.prepare(ctx, game, operation, patch) } }
-                .onSuccess { proposal = it }.onFailure { error = it.message }
+            runCatching { withContext(Dispatchers.IO) { make() } }.onSuccess { proposal = it }.onFailure { error = it.message }
             busy = false
         }
     }
+    fun prepare(operation: GogOperation, patch: GogOfflineDownload? = null) = propose { GogMaintenance.prepare(ctx, game, operation, patch) }
     if (active) {
         ActionChip(downloadLabel(download!!), ok = false, fraction = download!!.stageFraction.takeIf { it >= 0f }, key = download!!.stage)
         if (download.interruptible) {
@@ -98,7 +104,10 @@ internal fun GogMaintenanceActions(game: InstalledStoreGame) {
             MenuItem(stringResource(R.string.common_update), checked = false) { prepare(GogOperation.UPDATE) }
             MenuItem(stringResource(R.string.gog_check), checked = false, focusRequester = first) { menu = false; GogMaintenance.check(ctx, game, true) }
             MenuItem(stringResource(R.string.gog_repair), checked = false, modifier = Modifier.testTag("gog-repair")) { prepare(GogOperation.REPAIR) }
-            MenuItem(stringResource(R.string.gog_patches), checked = false, modifier = Modifier.testTag("gog-patches")) {
+            if (other != null) MenuItem(stringResource(R.string.gog_switch, gogBuildName(other == GogMac.OS)), checked = false, modifier = Modifier.testTag("gog-switch")) {
+                propose { GogMaintenance.prepareSwitch(ctx, game, other) }
+            }
+            if (!mac) MenuItem(stringResource(R.string.gog_patches), checked = false, modifier = Modifier.testTag("gog-patches")) {
                 menu = false; busy = true
                 scope.launch {
                     runCatching { withContext(Dispatchers.IO) { GogMaintenance.offlinePatches(ctx, game) } }
@@ -106,7 +115,7 @@ internal fun GogMaintenanceActions(game: InstalledStoreGame) {
                     busy = false
                 }
             }
-            MenuItem(stringResource(R.string.gog_refresh), checked = false) { prepare(GogOperation.REFRESH) }
+            if (!mac) MenuItem(stringResource(R.string.gog_refresh), checked = false) { prepare(GogOperation.REFRESH) }
             if (recoverablePatch) MenuItem(stringResource(R.string.gog_recover), checked = false, modifier = Modifier.testTag("gog-recover")) {
                 menu = false; busy = true
                 scope.launch {
@@ -143,46 +152,61 @@ internal fun GogMaintenanceActions(game: InstalledStoreGame) {
         }
     }
     proposal?.let { selected ->
-        val shown = rememberShown { proposal = null }
-        val close = { shown.targetState = false }
-        val action = when (selected.operation) {
-            GogOperation.UPDATE -> R.string.common_update
-            GogOperation.REPAIR -> R.string.gog_repair_action
-            GogOperation.PATCH -> R.string.gog_open_patch
-            GogOperation.REFRESH -> R.string.gog_refresh_action
-        }
-        AppDialog(shown, close, "gogMaintenance", wide = false, maxWidth = 460.dp) {
-            DialogTitleRow(stringResource(action), close)
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(listOf(game.sidecar.title, selected.before.version).filter { it.isNotBlank() }.joinToString(" · "), fontSize = 12.sp, lineHeight = 16.sp, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (selected.operation != GogOperation.REPAIR) Text(selected.patch?.name ?: selected.target.version.ifBlank { selected.target.build }, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold,
-                    color = colors.onBackground, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.fillMaxWidth().clip(Shape12).background(colors.surface.copy(alpha = 0.65f)).padding(12.dp)) {
-                GogMetric(stringResource(R.string.gog_download_label), formatBytes(selected.downloadBytes), Modifier.weight(1f))
-                GogMetric(stringResource(if (selected.operation == GogOperation.PATCH || selected.operation == GogOperation.REFRESH) R.string.gog_space_estimate_label else R.string.gog_space_label),
-                    formatBytes(selected.diskBytes), Modifier.weight(1f))
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(stringResource(R.string.gog_managed_files), fontSize = 12.sp, lineHeight = 18.sp, color = colors.onSurfaceVariant)
-                if (selected.fullFiles) Text(stringResource(R.string.gog_full_files), fontSize = 12.sp, lineHeight = 18.sp, color = colors.onSurfaceVariant)
-                if (selected.operation == GogOperation.PATCH) Text(stringResource(R.string.gog_patch_installer_note), fontSize = 12.sp, lineHeight = 18.sp, color = colors.onSurfaceVariant)
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                PrimaryButton(stringResource(action), enabled = !busy, modifier = Modifier.testTag("gog-apply")) {
-                    busy = true
-                    close()
-                    scope.launch {
-                        runCatching { withContext(Dispatchers.IO) { GogMaintenance.enqueue(ctx, game, selected) } }.onFailure { error = it.message }
-                        busy = false
-                    }
-                }
-                SecondaryButton(stringResource(R.string.common_cancel), onClick = close)
+        GogProposalDialog(game.sidecar.title, selected, enabled = !busy, onDismiss = { proposal = null }) {
+            busy = true
+            scope.launch {
+                runCatching { withContext(Dispatchers.IO) { GogMaintenance.enqueue(ctx, game, selected) } }.onFailure { error = it.message }
+                busy = false
             }
         }
     }
     error?.let { Text(it, fontSize = 12.sp, color = colors.error) }
 }
+
+@Composable
+internal fun GogProposalDialog(title: String, selected: GogMaintenance.Proposal, enabled: Boolean, onDismiss: () -> Unit, onApply: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val shown = rememberShown(onDismiss)
+    val close = { shown.targetState = false }
+    val action = when (selected.operation) {
+        GogOperation.UPDATE -> stringResource(R.string.common_update)
+        GogOperation.REPAIR -> stringResource(R.string.gog_repair_action)
+        GogOperation.PATCH -> stringResource(R.string.gog_open_patch)
+        GogOperation.REFRESH -> stringResource(R.string.gog_refresh_action)
+        GogOperation.SWITCH -> stringResource(R.string.gog_switch, gogBuildName(selected.target.isMac))
+    }
+    AppDialog(shown, close, "gogMaintenance", wide = false, maxWidth = 460.dp) {
+        DialogTitleRow(action, close)
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(listOf(title, selected.before.version).filter { it.isNotBlank() }.joinToString(" · "), fontSize = 12.sp, lineHeight = 16.sp, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (selected.operation != GogOperation.REPAIR) Text(selected.patch?.name ?: selected.target.version.ifBlank { selected.target.build }, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold,
+                color = colors.onBackground, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.fillMaxWidth().clip(Shape12).background(colors.surface.copy(alpha = 0.65f)).padding(12.dp)) {
+            GogMetric(stringResource(R.string.gog_download_label), formatBytes(selected.downloadBytes), Modifier.weight(1f))
+            GogMetric(stringResource(if (selected.operation == GogOperation.PATCH || selected.operation == GogOperation.REFRESH) R.string.gog_space_estimate_label else R.string.gog_space_label),
+                formatBytes(selected.diskBytes), Modifier.weight(1f))
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (selected.operation == GogOperation.SWITCH) {
+                GogNote(stringResource(if (selected.removeFirst) R.string.gog_switch_first else R.string.gog_switch_later, gogBuildName(!selected.target.isMac)))
+                GogNote(stringResource(R.string.gog_switch_saves))
+            } else GogNote(stringResource(R.string.gog_managed_files))
+            if (selected.fullFiles) GogNote(stringResource(R.string.gog_full_files))
+            if (selected.operation == GogOperation.PATCH) GogNote(stringResource(R.string.gog_patch_installer_note))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            PrimaryButton(action, enabled = enabled, modifier = Modifier.testTag("gog-apply")) {
+                close()
+                onApply()
+            }
+            SecondaryButton(stringResource(R.string.common_cancel), onClick = close)
+        }
+    }
+}
+
+@Composable
+private fun GogNote(text: String) = Text(text, fontSize = 12.sp, lineHeight = 18.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
 @Composable
 private fun GogMetric(label: String, value: String, modifier: Modifier) {

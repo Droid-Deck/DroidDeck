@@ -3,6 +3,8 @@
     <string name="shortcuts_title">Pintasan tombol fisik</string>
     <string name="shortcuts_dd_menu">Menu DroidDeck</string>
     <string name="input_corner_tap">Ketuk dua kali sudut kanan atas untuk membuka menu dalam game</string>
+    <string name="input_trackpad_momentum">Momentum trackpad</string>
+    <string name="input_trackpad_momentum_hint">Jentikan cepat membuat penunjuk terus bergerak setelah jari diangkat</string>
     <string name="shortcuts_capture">Tetapkan: %1$s</string>
     <string name="shortcuts_press">Tekan lalu lepaskan tombol. Penetapan disimpan otomatis.</string>
     <string name="shortcuts_release">Lepaskan tombol untuk melanjutkan.</string>

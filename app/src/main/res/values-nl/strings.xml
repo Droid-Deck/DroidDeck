@@ -1060,6 +1060,7 @@
     <string name="store_starting">Starten…</string>
     <string name="store_categories">Categorieën</string>
     <string name="store_unreachable">Kan Flathub niet bereiken. Controleer je verbinding en probeer het opnieuw.</string>
+    <string name="steam_store_unreachable">Kan Steam niet bereiken. Controleer je verbinding en probeer het opnieuw.</string>
     <string name="store_try_again">Opnieuw proberen</string>
     <string name="store_search_label">Flathub doorzoeken</string>
     <string name="store_search_placeholder">Firefox, games, emulators…</string>
@@ -2889,6 +2890,7 @@
     <string name="library_display_title">Titel tonen</string>
     <string name="library_display_size">Grootte tonen</string>
     <string name="library_display_ratings">Beoordelingen tonen</string>
+    <string name="library_display_store_names">Winkelnamen tonen</string>
     <string name="stores_sort_last_played">Onlangs gespeeld</string>
     <string name="stores_sort_recently_installed">Onlangs geïnstalleerd</string>
     <string name="stores_sort_title_asc">Titel A–Z</string>
@@ -2986,6 +2988,7 @@
     <string name="stores_kv_steam_on">toegevoegd aan Steam bij installatie (Deck-UI + Steam Input)</string>
     <string name="stores_downloads_empty">Geen downloads</string>
     <string name="stores_dl_paused">Gepauzeerd</string>
+    <string name="stores_dl_waiting_network">Wachten op een netwerkverbinding…</string>
     <string name="stores_dl_queued">In wachtrij</string>
     <string name="stores_dl_queued_at">In wachtrij · #%1$d</string>
     <string name="stores_dl_cancelled">Geannuleerd</string>
@@ -4299,6 +4302,14 @@
     <string name="gog_repair_action">Bestanden repareren</string>
     <string name="gog_refresh_action">Installatie vernieuwen</string>
     <string name="gog_select_patch">Kiezen</string>
+    <string name="stores_install_build">Versie</string>
+    <string name="gog_mac_hint">Draait via Machlator, zonder Proton.</string>
+    <string name="gog_mac_unusable">De macOS-versie van deze game heeft een Intel-Mac nodig en werkt hier niet.</string>
+    <string name="gog_switch">Overschakelen naar de %1$s-versie</string>
+    <string name="gog_switch_saves">De twee versies hebben aparte saves op dit apparaat.</string>
+    <string name="gog_switch_later">De %1$s-versie wordt verwijderd zodra de download klaar is.</string>
+    <string name="gog_switch_first">De %1$s-versie wordt vóór de download verwijderd.</string>
+    <string name="cloud_mac_local">GOG heeft geen cloudsaves voor de macOS-versie. Saves blijven op dit apparaat.</string>
     <string name="stores_gamejolt_not_owned">Niet in je Game Jolt-bibliotheek</string>
     <string name="stores_gamejolt_no_build">Geen Windows-download voor dit spel</string>
     <string name="stores_gamejolt_no_exe">Geen Windows-game gevonden in de download</string>

@@ -1057,6 +1057,7 @@
     <string name="store_starting">Memulai…</string>
     <string name="store_categories">Kategori</string>
     <string name="store_unreachable">Tidak dapat menjangkau Flathub. Periksa koneksi Anda dan coba lagi.</string>
+    <string name="steam_store_unreachable">Tidak dapat menjangkau Steam. Periksa koneksi Anda dan coba lagi.</string>
     <string name="store_try_again">Coba lagi</string>
     <string name="store_search_label">Cari di Flathub</string>
     <string name="store_search_placeholder">Firefox, gim, emulator…</string>
@@ -2864,6 +2865,7 @@
     <string name="library_display_title">Tampilkan judul</string>
     <string name="library_display_size">Tampilkan ukuran</string>
     <string name="library_display_ratings">Tampilkan rating</string>
+    <string name="library_display_store_names">Tampilkan nama toko</string>
     <string name="stores_sort_last_played">Baru dimainkan</string>
     <string name="stores_sort_recently_installed">Baru dipasang</string>
     <string name="stores_sort_title_asc">Judul A–Z</string>
@@ -2961,6 +2963,7 @@
     <string name="stores_kv_steam_on">ditambahkan ke Steam saat instalasi (UI Deck + Steam Input)</string>
     <string name="stores_downloads_empty">Tidak ada unduhan</string>
     <string name="stores_dl_paused">Dijeda</string>
+    <string name="stores_dl_waiting_network">Menunggu koneksi jaringan…</string>
     <string name="stores_dl_queued">Dalam antrean</string>
     <string name="stores_dl_queued_at">Dalam antrean · #%1$d</string>
     <string name="stores_dl_cancelled">Dibatalkan</string>
@@ -4269,6 +4272,14 @@
     <string name="gog_repair_action">Perbaiki file</string>
     <string name="gog_refresh_action">Segarkan instalasi</string>
     <string name="gog_select_patch">Pilih</string>
+    <string name="stores_install_build">Versi</string>
+    <string name="gog_mac_hint">Berjalan lewat Machlator, tanpa Proton.</string>
+    <string name="gog_mac_unusable">Versi macOS gim ini memerlukan Mac Intel dan tidak dapat berjalan di sini.</string>
+    <string name="gog_switch">Beralih ke versi %1$s</string>
+    <string name="gog_switch_saves">Kedua versi memiliki simpanan terpisah di perangkat ini.</string>
+    <string name="gog_switch_later">Versi %1$s dihapus setelah unduhan selesai.</string>
+    <string name="gog_switch_first">Versi %1$s dihapus sebelum unduhan dimulai.</string>
+    <string name="cloud_mac_local">GOG tidak punya simpanan cloud untuk versi macOS. Simpanan tetap di perangkat ini.</string>
     <string name="stores_gamejolt_not_owned">Tidak ada di pustaka Game Jolt Anda</string>
     <string name="stores_gamejolt_no_build">Tidak ada unduhan Windows untuk game ini</string>
     <string name="stores_gamejolt_no_exe">Tidak ada game Windows di unduhan</string>

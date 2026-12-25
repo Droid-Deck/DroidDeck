@@ -98,6 +98,10 @@ int vkp_fifo_backdrop_size(int *width, int *height);
 int vkp_fifo_available(void);
 int vkp_render_plain(int scene_w, int scene_h);
 int vkp_base_black(int scene_w, int scene_h);
+/* Frees the screen swapchain while display layers alone show the scene; the next frame that needs it builds it again. */
+int vkp_release_idle_swapchain(void);
+/* Any thread. The display's rotation changed. */
+void vkp_display_rotated(void);
 
 struct vkp_perf {
     unsigned acquires, presents, waits;

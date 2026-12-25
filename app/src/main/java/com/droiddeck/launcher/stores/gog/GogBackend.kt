@@ -27,7 +27,17 @@ object GogBackend : StoreBackend {
     internal fun playTaskMark(folder: File): Map<String, String> =
         if (runCatching { GogDownloadManager.manifestsReadable(folder) }.getOrDefault(false)) mapOf(PLAY_TASK_READ to "1") else emptyMap()
 
+    internal fun extraOf(folder: File, result: GogDownloadManager.Result, language: String, mac: Boolean): Map<String, String> =
+        mapOf(com.droiddeck.launcher.frontend.WinCompSources.GOG_DEPENDENCIES to result.dependencies.joinToString(",")) +
+            (if (result.dependenciesRead) mapOf(com.droiddeck.launcher.frontend.WinCompSources.LIST_READ to "1") else emptyMap()) +
+            mapOf(StoreLanguage.EXTRA to language) +
+            if (mac) mapOf(PLAY_TASK_READ to "1", StoreGameSidecar.PLATFORM to StoreGameSidecar.MAC) else playTaskMark(folder)
+
     fun withPlayTask(folder: File, sidecar: StoreGameSidecar, replaceExe: Boolean): StoreGameSidecar {
+        if (sidecar.isMac) {
+            val task = runCatching { GogMac.launch(folder, sidecar.id, sidecar.title) }.getOrNull() ?: return sidecar
+            return sidecar.copy(exe = task.path, workdir = task.workDir, args = task.args)
+        }
         val mark = playTaskMark(folder)
         if (mark.isEmpty()) return sidecar.copy(extra = sidecar.extra - PLAY_TASK_READ)
         val task = runCatching { GogDownloadManager.declaredGameTask(folder, sidecar.id) }.getOrNull()?.takeIf { replaceExe || it.args.isNotEmpty() }
@@ -53,6 +63,7 @@ object GogBackend : StoreBackend {
 
     override fun signOut(context: Context) {
         GogMaintenance.reset()
+        GogMac.forget(context)
         GogPrefs.get(context).edit().remove("library_cache").remove("library_cache_v2").remove("library_synced_at").apply()
     }
 
@@ -137,6 +148,7 @@ object GogBackend : StoreBackend {
             }
             var downloading = false
             val language = item.extra[StoreLanguage.EXTRA] ?: StoreLanguage.preferredCode(app)
+            val mac = item.extra[StoreGameSidecar.PLATFORM] == StoreGameSidecar.MAC
             val result = try {
                 GogDownloadManager.install(app, game, folder, object : GogDownloadManager.Callback {
                     override fun onProgress(message: String, pct: Int) {
@@ -155,7 +167,7 @@ object GogBackend : StoreBackend {
                         handle.stage(when (stage) { "check" -> DownloadStage.MANIFEST; "verify" -> DownloadStage.VERIFY; else -> DownloadStage.INSTALL })
                         handle.stageProgress(done, total, items, itemsTotal, bytes = stage == "install")
                     }
-                }, cancelled, language)
+                }, cancelled, language, if (mac) GogMac.OS else GogInstallRecord.WINDOWS)
             } catch (t: Throwable) {
                 if (t is GogDownloadManager.InstallerException && !cancelled.get()) {
                     StoreInstalls.discard(app, folder, listOf(File(folder, ".gog_chunks")))
@@ -172,10 +184,9 @@ object GogBackend : StoreBackend {
                 installVersion = result.buildId, installedAt = System.currentTimeMillis(),
                 cover = item.tallImageUrl ?: item.imageUrl, hero = item.imageUrl,
                 logo = item.logoUrl ?: fetchLogo(game.gameId),
-                extra = mapOf(com.droiddeck.launcher.frontend.WinCompSources.GOG_DEPENDENCIES to result.dependencies.joinToString(","))
-                    + (if (result.dependenciesRead) mapOf(com.droiddeck.launcher.frontend.WinCompSources.LIST_READ to "1") else emptyMap())
-                    + mapOf(StoreLanguage.EXTRA to installedLanguage) + playTaskMark(folder),
+                extra = extraOf(folder, result, installedLanguage, mac),
             )
+            if (mac && sidecar.exe.isEmpty()) error("The macOS build has no program to start")
             if (sidecar.exe.isEmpty()) handle.log("gog: no exe found in ${folder.name}; pick one in Steam settings › Added games")
             StoreInstalls.complete(app, folder, onStep = { done, steps -> handle.stageProgress(done.toLong(), steps.toLong()) }, sidecar = if (sidecar.exe.isEmpty()) sidecar.copy(exe = "game.exe") else sidecar)
             return folder.path

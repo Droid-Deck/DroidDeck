@@ -21,6 +21,7 @@ from pathlib import Path
 
 LAUNCHER = ".droiddeck-launch.bat"
 SIDECAR = ".droiddeck-store.json"
+MAC_PROGRAM = ".app/contents/macos/"
 EPIC_CODE = ".droiddeck-epic-code"
 EPIC_ARGS = ".droiddeck-epic-args"
 EPIC_CLIENT = "/usr/local/bin/droiddeck-epic"
@@ -56,7 +57,7 @@ def find_store_game(argv, depth=MAX_DEPTH):
     for raw in argv:
         arg = raw.strip().strip('"').strip("'").replace("\\", "/")
         low = arg.lower()
-        if not (low.endswith(LAUNCHER) or low.endswith(".exe") or low.endswith(".bat")) or "/" not in arg:
+        if not (low.endswith(LAUNCHER) or low.endswith(".exe") or low.endswith(".bat") or MAC_PROGRAM in low) or "/" not in arg:
             continue
         folder = Path(arg).parent
         for _ in range(depth):
@@ -2452,11 +2453,12 @@ def main(argv):
     compat_data = os.environ.get("STEAM_COMPAT_DATA_PATH", "").rstrip("/")
     prefix_id = os.path.basename(compat_data) if compat_data else ""
     launch_dir = os.environ.get("DD_LAUNCH_DIR", "")
-    if launch_dir and cloud_on(sidecar) and store != "ea":
+    mac = (sidecar.get("extra") or {}).get("platform") == "mac"
+    if launch_dir and cloud_on(sidecar) and store != "ea" and not mac:
         made = create_prefix(compat_data, os.environ.get("DD_STORE_PROTON", ""))
         if made != "present":
             log("cloud %s %s prefix=%s" % (store, game, made))
-    if store == "gog":
+    if store == "gog" and not mac:
         prepare_gog(sidecar, compat_data, launch_dir)
         log("gog registry: " + apply_gog_registry(folder, compat_data, os.environ.get("DD_STORE_PROTON", "")))
         log("gog support data: " + gog_support_data(folder, compat_data, os.environ.get("DD_STORE_PROTON", "")))
