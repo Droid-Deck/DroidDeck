@@ -2288,31 +2288,52 @@ class GameEnvironmentTest(unittest.TestCase):
             loc.write_bytes(b"offer")
         return folder
 
-    def test_install_script_string_guards_are_checked(self):
+    EA_KEYS = ("EADesktopSetup", "Windows6.1-KB2670838-x64.msu")
+
+    def test_install_script_string_guards_do_not_count_as_run(self):
         with tempfile.TemporaryDirectory() as tmp:
             script = Path(tmp) / "evaluatorscript_1328660.vdf"
             script.write_text(self.EA_SCRIPT % tmp)
-            keys = MODULE["run_keys"](MODULE["read_vdf"](script.read_text()))
-            self.assertEqual(keys, {
-                ("hkey_local_machine\\software\\electronic arts\\ea desktop", "installsuccessful", "true"),
-                ("hkey_local_machine\\software\\valve\\steam\\apps\\1328660", "windows6.1-kb2670838-x64.msu", 1),
-            })
+            app = "hkey_local_machine\\software\\valve\\steam\\apps\\1328660"
+            self.assertEqual(MODULE["run_keys"](MODULE["read_vdf"](script.read_text())), {(app, name.lower(), 1) for name in self.EA_KEYS})
             prefix = Path(tmp) / "compat/pfx"
             prefix.mkdir(parents=True)
             env = {"STEAM_COMPAT_DATA_PATH": str(prefix.parent)}
             done = MODULE["install_scripts_done"]
-            msu = '[Software\\\\Valve\\\\Steam\\\\Apps\\\\1328660] 1\n"Windows6.1-KB2670838-x64.msu"=dword:00000001\n'
-            (prefix / "system.reg").write_text(msu)
+            string = '[Software\\\\Electronic Arts\\\\EA Desktop] 1\n"InstallSuccessful"="true"\n\n'
+            section = '[Software\\\\Wow6432Node\\\\Valve\\\\Steam\\\\Apps\\\\1328660] 1\n'
+            (prefix / "system.reg").write_text(string + section + '"%s"=dword:00000001\n' % self.EA_KEYS[1])
             self.assertFalse(done([str(script)], env))
-            (prefix / "system.reg").write_text(msu + '[Software\\\\Electronic Arts\\\\EA Desktop] 1\n"InstallSuccessful"=dword:00000001\n')
-            self.assertFalse(done([str(script)], env))
-            (prefix / "system.reg").write_text(msu + '[Software\\\\Electronic Arts\\\\EA Desktop] 1\n"InstallSuccessful"="false"\n')
-            self.assertFalse(done([str(script)], env))
-            (prefix / "system.reg").write_text(msu + '[Software\\\\Wow6432Node\\\\Electronic Arts\\\\EA Desktop] 1\n"InstallSuccessful"="True"\n')
+            self.assertEqual(MODULE["pending_installers"]([str(script)], env, "/x/proton"),
+                             ["EADesktopSetup (EAappInstaller.exe EAX_LAUNCH_CLIENT=0 IGNORE_INSTALLED=1)"])
+            (prefix / "system.reg").write_text(section + "".join('"%s"=dword:00000001\n' % name for name in self.EA_KEYS))
             self.assertTrue(done([str(script)], env))
-            broken = Path(tmp) / "evaluatorscript_1328661.vdf"
-            broken.write_text(script.read_text().replace('"HasRunStringValue" "true"', ''))
-            self.assertFalse(done([str(broken)], env))
+
+    def test_installers_with_a_satisfied_string_guard_get_the_mark_steam_reads(self):
+        script_text = self.EA_SCRIPT.replace("EAappInstaller.exe", "vendor.exe").replace("Electronic Arts", "Vendor")
+        for value, marked in (("True", True), ("false", False), (None, False)):
+            with self.subTest(value=value), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                script = root / "legacycompat/evaluatorscript_1328660.vdf"
+                script.parent.mkdir(parents=True)
+                script.write_text(script_text % "Z:")
+                prefix = root / "compatdata/1328660/pfx"
+                prefix.mkdir(parents=True)
+                reg = prefix / "system.reg"
+                section = '[Software\\\\Wow6432Node\\\\Vendor\\\\EA Desktop] 1\n'
+                reg.write_text("WINE REGISTRY Version 2\n\n" + section + ('"InstallSuccessful"="%s"\n' % value if value else ""))
+                before = reg.read_text()
+                env = {"STEAM_COMPAT_CLIENT_INSTALL_PATH": str(root), "STEAM_COMPAT_DATA_PATH": str(prefix.parent)}
+                evaluator = [str(root / "proton"), "run", str(root / "legacycompat/iscriptevaluator.exe"), "legacycompat\\evaluatorscript_1328660.vdf"]
+                with patch.object(MODULE["mark_install_scripts"].__globals__["subprocess"], "run"):
+                    MODULE["mark_install_scripts"](evaluator, env)
+                    first = reg.read_text()
+                    MODULE["mark_install_scripts"](evaluator, env)
+                self.assertEqual(reg.read_text(), first)
+                self.assertEqual(first.count('"EADesktopSetup"=dword:00000001'), 2 if marked else 0)
+                self.assertNotIn("KB2670838", first)
+                if not marked:
+                    self.assertEqual(first, before)
 
     def test_ea_install_script_is_seeded_for_supported_signed_in_steam_ea_title(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -2346,6 +2367,7 @@ class GameEnvironmentTest(unittest.TestCase):
             self.assertIn('[SOFTWARE\\\\Electronic Arts\\\\EA Desktop]', text)
             self.assertIn('[Software\\\\Wow6432Node\\\\Electronic Arts\\\\EA Desktop]', text)
             self.assertEqual(text.count('"InstallSuccessful"="true"'), 2)
+            self.assertEqual(text.count('"EADesktopSetup"=dword:00000001'), 2)
             self.assertEqual(int(reg.stat().st_mtime), 1_700_000_000)
             self.assertTrue(MODULE["install_scripts_done"](scripts, env))
             self.assertFalse(MODULE["seed_ea_install_guards"](prefix, [
@@ -2429,9 +2451,11 @@ class GameEnvironmentTest(unittest.TestCase):
             'WINE REGISTRY Version 2\r\n\r\n[Software\\\\Electronic Arts\\\\EA Desktop] 2\r\n#time=1\r\n'
             '"InstallSuccessful"="true"\r\n"Kept"="caf\\xe9"\r\n\r\n'
             '[Software\\\\Wow6432Node\\\\Electronic Arts\\\\EA Desktop] 2\r\n"InstallSuccessful"="true"\r\n\r\n'
-            '[Software\\\\Electronic Arts\\\\Origin] 2\r\n"InstallSuccessful"="true"\r\n'
+            '[Software\\\\Electronic Arts\\\\Origin] 2\r\n"InstallSuccessful"="true"\r\n\r\n'
+            '[Software\\\\Valve\\\\Steam\\\\Apps\\\\1328660] 2\r\n"EADesktopSetup"=dword:00000001\r\n\r\n'
+            '[Software\\\\Wow6432Node\\\\Valve\\\\Steam\\\\Apps\\\\1328660] 2\r\n"EADesktopSetup"=dword:00000001\r\n'
         ).encode()
-        dropped = rewritten.replace(b'"InstallSuccessful"="true"\r\n', b"", 2)
+        dropped = rewritten.replace(b'"InstallSuccessful"="true"\r\n', b"", 2).replace(b'"EADesktopSetup"=dword:00000001\r\n', b"")
         cases = {
             "signed_out": ({"ok": True, "signedIn": False}, dropped),
             "unsupported": ({"ok": True, "signedIn": True}, dropped),

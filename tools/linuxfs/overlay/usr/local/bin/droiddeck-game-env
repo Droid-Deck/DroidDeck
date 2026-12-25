@@ -1685,13 +1685,13 @@ def mark_install_scripts(command, env):
     scripts = [path for path in scripts if os.path.isfile(path)]
     if not scripts:
         return []
-    ea_guards, ea_paths = [], []
+    ea_guards, ea_paths, parsed = [], [], []
     for path in scripts:
         try:
-            parsed = read_vdf(Path(path).read_text(encoding="utf-8", errors="replace"))
+            parsed.append(read_vdf(Path(path).read_text(encoding="utf-8", errors="replace")))
         except (OSError, ValueError):
             continue
-        guards, paths = ea_install_entries(parsed)
+        guards, paths = ea_install_entries(parsed[-1])
         ea_guards.extend(guards)
         for p in paths:
             if p not in ea_paths:
@@ -1724,6 +1724,13 @@ def mark_install_scripts(command, env):
         print("droiddeck-game-env: install scripts not marked (%s)" % error, file=sys.stderr)
     if need_ea and data and seed_ea_install_guards(os.path.join(data, "pfx"), ea_guards, env):
         print("droiddeck-game-env: marked EA app install script for native EA launch", file=sys.stderr)
+    if data:
+        try:
+            marked = string_marked_guards(parsed, registry_values(os.path.join(data, "pfx", "system.reg")))
+        except OSError:
+            marked = []
+        if marked and seed_ea_install_guards(os.path.join(data, "pfx"), marked, env):
+            print("droiddeck-game-env: marked installers whose own registry value says they ran", file=sys.stderr)
     return scripts
 
 
@@ -1750,26 +1757,28 @@ def read_vdf(text):
     return block()
 
 
-def _entry_guards(name, value, appid):
+def _entry_guard(name, value, appid):
     has_run_key = next((v for n, v in value if n.lower() == "hasrunkey" and isinstance(v, str)), None)
-    has_run_str_key = next((v for n, v in value if n.lower() == "hasrunstringkey" and isinstance(v, str)), None)
-    has_run_str_val = next((v for n, v in value if n.lower() == "hasrunstringvalue" and isinstance(v, str)), None)
-    guards = []
-    if has_run_str_key is not None:
-        key_path, sep, val_name = has_run_str_key.rpartition("\\")
-        if sep and key_path and val_name and has_run_str_val is not None:
-            guards.append((key_path, val_name, has_run_str_val))
-        else:
-            guards.append((has_run_str_key, "", None))
-    if has_run_key is not None or has_run_str_key is None:
-        key = has_run_key if has_run_key is not None else "HKEY_LOCAL_MACHINE\\Software\\Valve\\Steam\\Apps\\" + appid
-        minimum = next((v for n, v in value if n.lower() == "minimumhasrunvalue" and isinstance(v, str)), "1")
-        try:
-            minimum = int(minimum.strip(), 0)
-        except ValueError:
-            minimum = int(minimum.strip()) if minimum.strip().isdigit() else 1
-        guards.append((key, name, minimum))
-    return guards
+    key = has_run_key if has_run_key is not None else "HKEY_LOCAL_MACHINE\\Software\\Valve\\Steam\\Apps\\" + appid
+    minimum = next((v for n, v in value if n.lower() == "minimumhasrunvalue" and isinstance(v, str)), "1")
+    try:
+        minimum = int(minimum.strip(), 0)
+    except ValueError:
+        minimum = int(minimum.strip()) if minimum.strip().isdigit() else 1
+    return key, name, minimum
+
+
+def _entry_string_guards(value):
+    key = next((v for n, v in value if n.lower() == "hasrunstringkey" and isinstance(v, str)), "")
+    expected = next((v for n, v in value if n.lower() == "hasrunstringvalue" and isinstance(v, str)), None)
+    path, _, val_name = key.rpartition("\\")
+    return [(path, val_name, expected)] if path and val_name and expected is not None else []
+
+
+def string_marked_guards(parsed, values):
+    return [guard for items in parsed for _, value, guard in run_entries(items)
+            for key, val_name, expected in _entry_string_guards(value)
+            if has_run(key.lower(), val_name.lower(), values, expected)]
 
 
 def ea_install_entries(items, appid="", install_path=""):
@@ -1781,7 +1790,8 @@ def ea_install_entries(items, appid="", install_path=""):
             continue
         procs = [v for n, v in value if isinstance(v, str) and re.fullmatch(r"process [0-9]+", n.lower())]
         if procs and any(EA_APP_INSTALLER.search(os.path.basename(p.replace("\\", "/"))) for p in procs):
-            guards.extend(_entry_guards(name, value, appid))
+            guards.append(_entry_guard(name, value, appid))
+            guards.extend(_entry_string_guards(value))
             if install_path and install_path not in paths:
                 paths.append(install_path)
         sub_guards, sub_paths = ea_install_entries(value, appid, install_path)
@@ -1798,15 +1808,15 @@ def run_entries(items, appid=""):
         if not isinstance(value, list):
             continue
         if any(isinstance(v, str) and re.fullmatch(r"process [0-9]+", n.lower()) for n, v in value):
-            yield name, value, _entry_guards(name, value, appid)
+            yield name, value, _entry_guard(name, value, appid)
         yield from run_entries(value, appid)
 
 
 def run_keys(items, appid=""):
-    # (key, value name, MinimumHasRunValue or HasRunStringValue) of each "run process" entry; Steam runs the
-    # process unless the guard DWORD is at least that minimum or the HasRunStringKey matches HasRunStringValue.
-    return {(key.lower(), val_name.lower(), expected)
-            for _, _, guards in run_entries(items, appid) for key, val_name, expected in guards}
+    # (key, value name, MinimumHasRunValue) of each "run process" entry; Steam runs the
+    # process unless the guard DWORD is at least that minimum.
+    return {(key.lower(), val_name.lower(), minimum)
+            for _, _, (key, val_name, minimum) in run_entries(items, appid)}
 
 
 def registry_section(line):
@@ -1919,8 +1929,8 @@ def pending_installers(scripts, env, proton):
             entries = list(run_entries(read_vdf(Path(path).read_text(encoding="utf-8", errors="replace"))))
         except (OSError, ValueError):
             continue
-        for name, value, guards in entries:
-            if all(has_run(key.lower(), val_name.lower(), values, expected) for key, val_name, expected in guards):
+        for name, value, (key, val_name, minimum) in entries:
+            if has_run(key.lower(), val_name.lower(), values, minimum):
                 continue
             fields = {n.lower(): v for n, v in value if isinstance(v, str)}
             steps = [" ".join(part for part in (os.path.basename(v.replace("\\", "/")), fields.get(n.replace("process", "command"), "")) if part)
