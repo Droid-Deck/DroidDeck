@@ -53,6 +53,8 @@ object LsfgNpu {
     fun dspDir(context: Context) = File(context.filesDir, "lsfg/npu/dsp")
     fun paramsDir(context: Context) = File(context.filesDir, "lsfg/npu/params")
 
+    fun dspArch(): Int = LsfgNative.nativeDspArch()
+
     fun blocked(context: Context, state: State): String? = when (state.status) {
         OK, FLOW_MEMORY -> null
         UNCHECKED -> context.getString(R.string.lsfg_npu_checking)

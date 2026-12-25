@@ -90,6 +90,26 @@ class UpscaleComponentNpuTest {
         assertNull(UpscaleComponent.npuOffArch("SM8450", fastRpc = false))
     }
 
+    @Test fun theDspNamesTheArchitectureBeforeTheChipList() {
+        assertEquals(UpscaleComponent.Npu("v73", systemLibs = false, fromDsp = true),
+            UpscaleComponent.npu("SM8650", fastRpc = true, system = null) { 73 })
+        assertEquals(UpscaleComponent.Npu("v79", systemLibs = false, fromDsp = true),
+            UpscaleComponent.npu("CQ8725S", fastRpc = true, system = null) { 79 })
+    }
+
+    @Test fun anAnswerWithoutFilesKeepsTheChipList() {
+        for (answer in listOf(0, -1, 68, 69, 85, 99))
+            assertEquals(UpscaleComponent.Npu("v75", systemLibs = false),
+                UpscaleComponent.npu("SM8650", fastRpc = true, system = null) { answer })
+    }
+
+    @Test fun theDspIsNotAskedWhenItsAnswerWouldNotCount() {
+        val asked = { throw AssertionError("asked") }
+        assertEquals(UpscaleComponent.Npu("v85", systemLibs = true), UpscaleComponent.npu("SM8650", fastRpc = true, system = "v85", asked))
+        assertNull(UpscaleComponent.npu("SM8650", fastRpc = false, system = null, asked))
+        assertNull(UpscaleComponent.npu("CQ7790S", fastRpc = true, system = null, asked))
+    }
+
     @Test fun statusSizesAreParsed() {
         assertEquals(1280 to 720, UpscaleComponent.parseSize("1280x720"))
         assertNull(UpscaleComponent.parseSize("0x0"))

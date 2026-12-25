@@ -2,6 +2,7 @@ package com.droiddeck.launcher.session
 
 import android.content.Context
 import android.os.Environment
+import android.os.Looper
 import android.util.Log
 import com.droiddeck.launcher.core.AddonPack
 import com.droiddeck.launcher.core.Downloader
@@ -9,10 +10,14 @@ import com.droiddeck.launcher.core.GameEnvironment
 import com.droiddeck.launcher.core.GameUpscaler
 import com.droiddeck.launcher.files.FileStamp
 import com.droiddeck.launcher.gpu.GpuInfo
+import com.droiddeck.launcher.gpu.LsfgNpu
 import com.droiddeck.launcher.gpu.SocNames
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -184,7 +189,9 @@ object UpscaleComponent {
     fun runDir(context: Context) = File(LinuxRuntime.rootDir(context), GUEST_RUN.removePrefix("/"))
 
     /** The NPU this phone has: its Hexagon HTP generation and whether its own QNN libraries run it. */
-    data class Npu(val arch: String, val systemLibs: Boolean)
+    data class Npu(val arch: String, val systemLibs: Boolean, val fromDsp: Boolean = false) : java.io.Serializable {
+        val archSource: String get() = if (systemLibs) "phone's QNN" else if (fromDsp) "DSP" else "chip list"
+    }
 
     private val SYSTEM_QNN = listOf("libQnnHtp.so", "libQnnHtpPrepare.so", "libQnnSystem.so")
     private val SYSTEM_STUB = Regex("libQnnHtpV(\\d{2,3})Stub\\.so")
@@ -224,6 +231,31 @@ object UpscaleComponent {
     )
     private val PLATFORM_ARCH = mapOf("kalama" to "v73", "cliffs" to "v73", "pineapple" to "v75", "sun" to "v79", "canoe" to "v81")
 
+    private val bundledArchs: Set<String> by lazy { FILES.mapNotNull { it.arch }.toSet() }
+
+    private const val DSP_WAIT_MS = 3000L
+    @Volatile private var dspSilent = false
+    private val dspQuery: FutureTask<Int> by lazy {
+        FutureTask {
+            runCatching { LsfgNpu.dspArch() }.onFailure { Log.w(TAG, "DSP architecture query failed", it) }.getOrDefault(0)
+                .also { Log.i(TAG, "DSP architecture: ${if (it > 0) "v$it" else "no answer"}") }
+        }.also { Thread(it, "npu-dsp-arch").apply { isDaemon = true }.start() }
+    }
+
+    private fun reportedArch(): Int {
+        val query = dspQuery
+        val wait = if (dspSilent || Looper.myLooper() == Looper.getMainLooper()) 0L else DSP_WAIT_MS
+        return try {
+            query.get(wait, TimeUnit.MILLISECONDS)
+        } catch (_: TimeoutException) {
+            if (wait > 0) dspSilent = true
+            0
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            0
+        }
+    }
+
     /** The NPU files [groups] need here: the shared runtime plus the stub and skel of [arch]; all of them when it is unknown. */
     internal fun wantedFiles(groups: Set<Group>, arch: String?): List<DataFile> =
         FILES.filter { it.group in groups && (it.arch == null || arch == null || it.arch == arch) }
@@ -245,12 +277,17 @@ object UpscaleComponent {
 
     /**
      * This phone's NPU, or null. The phone's own QNN runtime first (any HTP generation, nothing to download);
-     * else the bundled QNN files ([packArch]). Either way only while FastRPC is there ([fastRpcNow]).
+     * else the bundled QNN files, for the generation the DSP reports or [packArch] when it gives no usable answer. Either way only while FastRPC is there ([fastRpcNow]).
      */
-    fun npu(model: String = SocNames.model(), fastRpc: Boolean = fastRpcNow()): Npu? {
+    fun npu(model: String = SocNames.model(), fastRpc: Boolean = fastRpcNow()): Npu? =
+        npu(model, fastRpc, systemNpu, ::reportedArch)
+
+    internal fun npu(model: String, fastRpc: Boolean, system: String?, reported: () -> Int): Npu? {
         if (!fastRpc) return null
-        systemNpu?.let { return Npu(it, systemLibs = true) }
-        return packArch(model, platform())?.let { Npu(it, systemLibs = false) }
+        system?.let { return Npu(it, systemLibs = true) }
+        val listed = packArch(model, platform()) ?: return null
+        val dsp = "v${reported()}".takeIf { it in bundledArchs }
+        return Npu(dsp ?: listed, systemLibs = false, fromDsp = dsp != null)
     }
 
     fun npuArch(model: String = SocNames.model()): String? = npu(model)?.arch

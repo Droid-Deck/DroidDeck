@@ -50,6 +50,7 @@ static void vendor_load(void) {
     v.mem_to_fd = (__typeof__(v.mem_to_fd))dlsym(lib, "rpcmem_to_fd");
     v.fastrpc_mmap = (__typeof__(v.fastrpc_mmap))dlsym(lib, "fastrpc_mmap");
     v.fastrpc_munmap = (__typeof__(v.fastrpc_munmap))dlsym(lib, "fastrpc_munmap");
+    v.dsp_control = (__typeof__(v.dsp_control))dlsym(lib, "remote_handle_control");
     const char *missing = !v.session_control ? "remote_session_control" : !v.handle_open ? "remote_handle64_open" : !v.handle_invoke ? "remote_handle64_invoke"
                           : !v.handle_close ? "remote_handle64_close" : !v.handle_control ? "remote_handle64_control" : !v.mem_alloc ? "rpcmem_alloc"
                           : !v.mem_free ? "rpcmem_free" : !v.mem_to_fd ? "rpcmem_to_fd" : NULL;
@@ -77,6 +78,14 @@ const lsfg_npu_rpc *lsfg_npu_rpc_get(char *why, size_t n) {
     reason(why, n, "FastRPC is not available on this platform");
     return NULL;
 #endif
+}
+
+int lsfg_npu_rpc_dsp_arch(const lsfg_npu_rpc *p) {
+    if (!p || !p->dsp_control) return 0;
+    lsfg_npu_rpc_capability c = {LSFG_NPU_RPC_CDSP, LSFG_NPU_RPC_ARCH_VER, 0};
+    if (p->dsp_control(LSFG_NPU_RPC_GET_DSP_INFO, &c, (uint32_t)sizeof c)) return 0;
+    const int tens = (int)(c.capability >> 4 & 0xf), ones = (int)(c.capability & 0xf);
+    return tens <= 9 && ones <= 9 ? tens * 10 + ones : 0;
 }
 
 // ---------- The marshalling ----------

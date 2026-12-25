@@ -199,12 +199,15 @@ class SessionLogShareZipTest {
         val out = File(app.getExternalFilesDir(null), "shared-logs/npu")
         try {
             File(session, "session.log").writeText("booted\n")
-            UpscaleNpuCache.writeStatus(app, "failed", null, "context create failed 0x3ea")
+            UpscaleNpuCache.writeStatus(app, "failed", null, "context create failed 0x3ea",
+                npu = UpscaleComponent.Npu("v73", systemLibs = false, fromDsp = true))
 
             val zip = EnhancedSessionLogShare.createLegacy(app, session, outputDirectory = out)!!
             ZipFile(zip).use { archive ->
                 val entry = archive.getEntry("tools/npu-prep-status")
-                assertTrue(archive.getInputStream(entry).bufferedReader().readText().contains("error=context create failed 0x3ea"))
+                val status = archive.getInputStream(entry).bufferedReader().readText()
+                assertTrue(status.contains("error=context create failed 0x3ea"))
+                assertTrue(status.contains("arch=v73\narch_from=DSP\n"))
             }
         } finally {
             out.deleteRecursively()
