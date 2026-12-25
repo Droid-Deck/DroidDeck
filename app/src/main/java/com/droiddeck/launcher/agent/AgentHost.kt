@@ -400,7 +400,7 @@ object AgentHost {
             runCatching { current.prepare(LinuxRuntime.rootDir(app)) }
             runCatching { AgentSetup.installHelpers(app) }
             val child = try {
-                guest(app, command, workdir, requirePatchedProot = true, stillRunning = { generation == gen && state == State.WORKING }).start()
+                guest(app, command, workdir, requirePatchedProot = true, stillRunning = { generation == gen && state == State.WORKING })
             } catch (e: Exception) {
                 Log.w(TAG, "could not start ${current.name}", e)
                 main.post { if (generation == gen) finish(app, e.message ?: "could not start") }
@@ -570,7 +570,8 @@ object AgentHost {
     fun guest(
         app: Context, command: List<String>, workdir: String = "/root", connectAdb: Boolean = true,
         fakeRoot: Boolean = false, requirePatchedProot: Boolean = false, stillRunning: () -> Boolean = { true },
-    ): ProcessBuilder {
+        configure: ProcessBuilder.() -> Unit = {},
+    ): Process {
         while (requirePatchedProot && stillRunning() && LinuxRuntimeInstaller.isBusy()) Thread.sleep(RUNTIME_POLL_MS)
         if (!stillRunning()) throw IOException("The command was stopped before it started.")
         if (requirePatchedProot && (!AddonPack.PROOT.await(app, stillRunning) || !LinuxRuntime.patchedProot(app))) throw IOException(
@@ -578,8 +579,31 @@ object AgentHost {
         val adb = AgentAdb.prepare(app)
         val root = LinuxRuntime.rootDir(app)
         runCatching { com.droiddeck.launcher.runtime.LinuxNetworkLinkComponent(app, root).publish(details = false) }
+        GuestDnsServer.acquire(root)
+        var child: Process? = null
+        try {
+            child = guestBuilder(app, command, workdir, connectAdb, fakeRoot, requirePatchedProot, stillRunning, adb, root).apply(configure).start()
+            return child
+        } finally {
+            if (child == null) GuestDnsServer.release(root) else releaseDnsAfter(child, root)
+        }
+    }
+
+    private fun releaseDnsAfter(child: Process, root: File) {
+        Thread({
+            try {
+                child.waitFor()
+            } finally {
+                GuestDnsServer.release(root)
+            }
+        }, "agent-dns").apply { isDaemon = true; start() }
+    }
+
+    private fun guestBuilder(
+        app: Context, command: List<String>, workdir: String, connectAdb: Boolean, fakeRoot: Boolean,
+        requirePatchedProot: Boolean, stillRunning: () -> Boolean, adb: AgentAdb.Link, root: File,
+    ): ProcessBuilder {
         val dnsPort = runCatching {
-            GuestDnsServer.keep(root)
             if (requirePatchedProot) GuestDnsServer.awaitPort(root, running = stillRunning) else GuestDnsServer.currentPort(root)
         }.getOrNull()
         if (!stillRunning()) throw IOException("The command was stopped before it started.")
@@ -823,7 +847,7 @@ object AgentHost {
         Thread({
             runCatching {
                 val child = guest(app, listOf("sh", "-c",
-                    "mkdir -p /root/.cache; DD_LAB_DETACHED=1 exec dd-lab-build \"\$@\" > /root/.cache/dd-lab-build.log 2>&1", "dd-lab-build") + args, cwd).start()
+                    "mkdir -p /root/.cache; DD_LAB_DETACHED=1 exec dd-lab-build \"\$@\" > /root/.cache/dd-lab-build.log 2>&1", "dd-lab-build") + args, cwd)
                 main.post { labProcess = child }
                 val pid = AgentProcesses.pidOf(child)
                 OrphanReaper.keep(pid)

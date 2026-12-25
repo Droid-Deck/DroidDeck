@@ -158,6 +158,7 @@ internal class GuestDnsServer private constructor(
         private const val STREAM_IDLE_MS = 5000
         private const val ANSWER_MS = 4000L
         private const val PROBE_MS = 250
+        private const val OWNER_ATTEMPTS = 8
         private const val PROBE_FLAGS: Byte = 0x10
 
         fun open(port: Int = 0, answer: (ByteArray) -> ByteArray?): GuestDnsServer {
@@ -202,7 +203,6 @@ internal class GuestDnsServer private constructor(
         }
 
         private val shared = mutableMapOf<String, Shared>()
-        private val kept = mutableSetOf<String>()
 
         fun acquire(root: File): Unit = synchronized(shared) {
             val entry = shared.getOrPut(root.absolutePath) { Shared() }
@@ -213,11 +213,6 @@ internal class GuestDnsServer private constructor(
             } catch (e: IOException) {
                 Log.w(TAG, UNAVAILABLE, e)
             }
-        }
-
-        fun keep(root: File): Unit = synchronized(shared) {
-            acquire(root)
-            if (!kept.add(root.absolutePath)) release(root)
         }
 
         fun currentPort(root: File): Int? {
@@ -271,11 +266,10 @@ internal class GuestDnsServer private constructor(
             if (!directory.mkdirs() && !directory.isDirectory || directory.canonicalFile != root.canonicalFile.resolve(GuestNameService.DIR)) {
                 throw IOException("No directory for the DNS port")
             }
-            val channel = FileChannel.open(root.resolve(OWNER_FILE).toPath(),
-                StandardOpenOption.READ, StandardOpenOption.WRITE, StandardOpenOption.CREATE, LinkOption.NOFOLLOW_LINKS)
+            val (channel, owner) = openOwner(root)
             entry.channel = channel
+            entry.owner = owner
             try {
-                entry.owner = ownerKey(root)
                 if (channel.tryLock() != null) return serve(root, entry, 0)
                 ownedPort(channel).takeIf { it != 0 && !root.resolve(PORT_FILE).exists() }?.let { publish(root, it) }
             } catch (e: IOException) {
@@ -343,6 +337,19 @@ internal class GuestDnsServer private constructor(
             val text = ByteBuffer.allocate(PORT_TEXT_MAX)
             channel.read(text, 0)
             return String(text.array(), 0, text.position()).trim().toIntOrNull()?.takeIf { it in 1..65535 } ?: 0
+        }
+
+        internal fun openOwner(root: File, open: () -> FileChannel = {
+            FileChannel.open(root.resolve(OWNER_FILE).toPath(),
+                StandardOpenOption.READ, StandardOpenOption.WRITE, StandardOpenOption.CREATE, LinkOption.NOFOLLOW_LINKS)
+        }): Pair<FileChannel, Any> {
+            repeat(OWNER_ATTEMPTS) {
+                val before = ownerKey(root)
+                val channel = open()
+                if (before != null && before == ownerKey(root)) return channel to before
+                channel.close()
+            }
+            throw IOException("The DNS owner file keeps changing")
         }
 
         private fun ownerKey(root: File) = runCatching {

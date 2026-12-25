@@ -102,7 +102,10 @@ static void *hold_socket(void *unused) {
   struct stat status;
   (void) unused;
   if (fd < 0 || fstat(fd, &status) != 0) _exit(1);
-  for (int i = 0; i < 200 && guest_dns_socket_inode(getpid(), fd) != 0; i++) usleep(1000);
+  for (int i = 0; guest_dns_socket_inode(getpid(), fd) != 0; i++) {
+    if (i == 5000) _exit(1);
+    usleep(1000);
+  }
   if (write(told[1], &status.st_ino, sizeof(status.st_ino)) != sizeof(status.st_ino)) _exit(1);
   pause();
   return NULL;

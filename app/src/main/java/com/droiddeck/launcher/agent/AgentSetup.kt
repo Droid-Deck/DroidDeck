@@ -54,7 +54,7 @@ object AgentSetup {
     /** A GET from the userland, which reaches the LAN servers the app's own cleartext policy does not. */
     private fun fetch(app: Context, url: String, token: String?): String {
         // The key goes in on stdin, so it is never in a command line.
-        val process = AgentHost.guest(app, listOf("curl", "-fsSL", "--max-time", "20", "-H", "@-", url), connectAdb = false, requirePatchedProot = true).start()
+        val process = AgentHost.guest(app, listOf("curl", "-fsSL", "--max-time", "20", "-H", "@-", url), connectAdb = false, requirePatchedProot = true)
         process.outputStream.bufferedWriter().use { if (token != null) it.write("Authorization: Bearer $token\n") }
         val output = process.inputStream.bufferedReader().readText()
         check(process.waitFor(30, TimeUnit.SECONDS) && process.exitValue() == 0) { output.trim().lines().lastOrNull()?.takeIf { it.isNotEmpty() } ?: "Cannot reach $url" }
@@ -115,8 +115,7 @@ object AgentSetup {
         AgentHostService.setupStarted(app)
         Thread({
             val ok = runCatching {
-                val child = AgentHost.guest(app, command, connectAdb = false)
-                    .redirectErrorStream(true).redirectOutput(File("/dev/null")).start()
+                val child = AgentHost.guest(app, command, connectAdb = false) { redirectOutput(File("/dev/null")) }
                 try {
                     child.outputStream.close()
                     child.waitFor(PROBE_TIMEOUT_S, TimeUnit.SECONDS) && child.exitValue() == 0
@@ -252,7 +251,7 @@ object AgentSetup {
             val result = runCatching {
                 installHelpers(app)
                 runCatching { harness.prepare(LinuxRuntime.rootDir(app)) }
-                val child = AgentHost.guest(app, command, fakeRoot = runsAsRoot(step)).start()
+                val child = AgentHost.guest(app, command, fakeRoot = runsAsRoot(step))
                 val pid = AgentProcesses.pidOf(child)
                 OrphanReaper.keep(pid)
                 try {
@@ -317,7 +316,7 @@ object AgentSetup {
     private fun probe(app: Context, harness: AgentHarness, step: Step, command: List<String>, generation: Int, authGeneration: Int) {
         var output = ""
         val ok = runCatching {
-            val child = AgentHost.guest(app, command, connectAdb = step == Step.CONNECTION).start()
+            val child = AgentHost.guest(app, command, connectAdb = step == Step.CONNECTION)
             child.outputStream.close()
             val reader = Thread({ output = child.inputStream.bufferedReader().readText() }, "agent-check-output").apply { isDaemon = true; start() }
             val exited = child.waitFor(PROBE_TIMEOUT_S, TimeUnit.SECONDS)

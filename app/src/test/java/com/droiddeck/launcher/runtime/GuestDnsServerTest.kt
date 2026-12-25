@@ -10,6 +10,9 @@ import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.Socket
 import java.net.SocketException
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.file.StandardOpenOption
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -194,10 +197,10 @@ class GuestDnsServerTest {
         }
     }
 
-    @Test fun aKeptServerOutlivesSessionsAndPublishesItsPortAgain() {
-        val root = temporary.newFolder("kept")
+    @Test fun anAgentCommandKeepsTheServerPastASessionAndNoLonger() {
+        val root = temporary.newFolder("command")
         val file = root.resolve(GuestDnsServer.PORT_FILE)
-        GuestDnsServer.keep(root)
+        GuestDnsServer.acquire(root)
         val port = file.readText().trim().toInt()
         try {
             val session = LinuxNetworkLinkComponent(ApplicationProvider.getApplicationContext(), root)
@@ -205,12 +208,36 @@ class GuestDnsServerTest {
             session.stop()
             answersOn(port)
             assertTrue(file.delete())
-            GuestDnsServer.keep(root)
+            GuestDnsServer.acquire(root)
+            GuestDnsServer.release(root)
             assertEquals(port, file.readText().trim().toInt())
         } finally {
             GuestDnsServer.release(root)
         }
         assertFalse(file.exists())
+        assertNull(GuestDnsServer.currentPort(root))
+    }
+
+    @Test fun anOwnerFileReplacedWhileItOpensIsOpenedAgain() {
+        val root = temporary.newFolder("swapped")
+        val owner = root.resolve(GuestDnsServer.PORT_FILE).resolveSibling(".droiddeck-dns-server")
+        owner.parentFile!!.mkdirs()
+        owner.writeText("old")
+        var opens = 0
+        val (channel, _) = GuestDnsServer.openOwner(root) {
+            FileChannel.open(owner.toPath(), StandardOpenOption.READ, StandardOpenOption.WRITE).also {
+                if (++opens == 1) {
+                    assertTrue(owner.renameTo(owner.resolveSibling("earlier")))
+                    owner.writeText("new")
+                }
+            }
+        }
+        channel.use {
+            val text = ByteBuffer.allocate(3)
+            it.read(text, 0)
+            assertEquals("new", String(text.array()))
+        }
+        assertEquals(2, opens)
     }
 
     @Test fun aReplacedTreeIsOwnedAgainBeforeItsPortIsPublished() {

@@ -2,12 +2,15 @@ package com.droiddeck.launcher.agent
 
 import android.os.Looper
 import com.droiddeck.launcher.core.AddonPack
+import com.droiddeck.launcher.runtime.GuestDnsServer
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.runtime.LinuxRuntimeInstaller
+import com.droiddeck.launcher.runtime.LinuxRuntimeRootPrefixTest
 import java.io.File
 import java.io.IOException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -18,7 +21,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], manifest = Config.NONE)
+@Config(sdk = [28], manifest = Config.NONE, shadows = [LinuxRuntimeRootPrefixTest.Uname::class])
 class AgentGuestStartTest {
     private val app = RuntimeEnvironment.getApplication()
     private val root = LinuxRuntime.rootDir(app)
@@ -33,6 +36,24 @@ class AgentGuestStartTest {
         runCatching { AgentHost.guest(app, listOf("true"), connectAdb = false) }
         assertTrue(File(root, "etc/resolv.conf").isFile)
         assertFalse(File(root, "etc/droiddeck-network.json").exists())
+    }
+
+    @Test(timeout = 20_000) fun theResolverIsLentOnlyWhileACommandRuns() {
+        patchedProot()
+        AddonPack.PROOT.file(app, "libproot.so").apply { writeText("#!/bin/sh\nread line\n"); assertTrue(setExecutable(true)) }
+        val port = File(root, GuestDnsServer.PORT_FILE)
+        val child = AgentHost.guest(app, listOf("true"), connectAdb = false)
+        assertTrue(child.isAlive)
+        assertTrue(port.isFile)
+        child.outputStream.close()
+        child.waitFor()
+        while (port.exists()) Thread.sleep(10)
+        assertNull(GuestDnsServer.currentPort(root))
+    }
+
+    @Test fun aCommandThatCannotStartGivesTheResolverBack() {
+        assertThrows(IOException::class.java) { AgentHost.guest(app, listOf("true"), connectAdb = false) }
+        assertFalse(File(root, GuestDnsServer.PORT_FILE).exists())
     }
 
     @Test fun aTurnStoppedAfterTheDnsWaitIsNotStarted() {
