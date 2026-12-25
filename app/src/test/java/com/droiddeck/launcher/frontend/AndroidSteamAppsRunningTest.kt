@@ -1,7 +1,7 @@
 package com.droiddeck.launcher.frontend
 
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -17,12 +17,14 @@ class AndroidSteamAppsRunningTest {
         folder.newFolder("12")
         process("self", "/bin/bash", AndroidSteamApps.LAUNCHER, "com.example")
         process("20", "/usr/bin/scrcpy", "-G")
-        assertFalse(AndroidSteamApps.running(folder.root))
+        assertEquals(false, AndroidSteamApps.running(folder.root))
         process("31", "/bin/bash", AndroidSteamApps.LAUNCHER, "com.example")
-        assertTrue(AndroidSteamApps.running(folder.root))
+        assertEquals(true, AndroidSteamApps.running(folder.root))
     }
 
-    @Test fun anUnreadableProcessListMeansNoMirroredApp() {
-        assertFalse(AndroidSteamApps.running(File(folder.root, "none")))
+    @Test fun anUnreadableProcessListAnswersNothing() {
+        assertNull(AndroidSteamApps.running(File(folder.root, "none")))
+        folder.newFolder("12")
+        assertNull(AndroidSteamApps.running(folder.root))
     }
 }

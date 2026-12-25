@@ -22,7 +22,7 @@ import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.InputDeviceBuilder
 import org.robolectric.shadows.ShadowKeyEvent
 import org.robolectric.shadows.ShadowMotionEvent
-import java.util.function.BooleanSupplier
+import java.util.function.Supplier
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE, shadows = [PadBridgeRoutingTest.RegisteredKeyEvent::class,
@@ -30,7 +30,7 @@ import java.util.function.BooleanSupplier
 class PadBridgeRoutingTest {
     private val appMirroring = PadBridge.appMirroring
 
-    @Before fun noMirroredApp() { PadBridge.mirroredPads.clear(); PadBridge.appMirroring = BooleanSupplier { false } }
+    @Before fun noMirroredApp() { PadBridge.mirroredPads.clear(); PadBridge.appMirroring = Supplier<Boolean?> { false } }
 
     @After fun restoreMirrorCheck() { PadBridge.mirroredPads.clear(); PadBridge.appMirroring = appMirroring }
 
@@ -98,7 +98,7 @@ class PadBridgeRoutingTest {
             InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK, InputDevice.KEYBOARD_TYPE_NONE,
             name = "Microsoft X-Box 360 Pad", external = external, vendor = 0x045e, product = 0x028e,
         )
-        PadBridge.appMirroring = BooleanSupplier { true }
+        PadBridge.appMirroring = Supplier<Boolean?> { true }
         val mirrored = xbox(external = false)
         assertFalse(PadBridge.anyControllerConnected())
         assertFalse(PadBridge.isControllerKeyEvent(key(mirrored, KeyEvent.KEYCODE_BUTTON_A, KeyEvent.ACTION_DOWN)))
@@ -112,11 +112,13 @@ class PadBridgeRoutingTest {
         val own = pad()
         assertTrue(PadBridge.isFromController(own))
         assertTrue(PadBridge.isControllerKeyEvent(key(own, KeyEvent.KEYCODE_BUTTON_A, KeyEvent.ACTION_DOWN)))
-        PadBridge.appMirroring = BooleanSupplier { true }
+        PadBridge.appMirroring = Supplier<Boolean?> { null }
         val mirrored = pad()
         assertFalse(PadBridge.isFromController(mirrored))
+        PadBridge.appMirroring = Supplier<Boolean?> { true }
+        assertFalse(PadBridge.isFromController(mirrored))
         assertTrue(PadBridge.isFromController(own))
-        PadBridge.appMirroring = BooleanSupplier { false }
+        PadBridge.appMirroring = Supplier<Boolean?> { false }
         assertFalse(PadBridge.isFromController(mirrored))
     }
 
