@@ -721,12 +721,12 @@ class SessionService : Service() {
             Log.i(TAG, "session stopped while its files were staging")
             return
         }
-        SessionArtifacts.awaitCollections()
+        SessionArtifacts.hurried { SessionArtifacts.awaitCollections() }
         if (!stillStarting()) {
             Log.i(TAG, "session stopped while earlier session logs were being collected")
             return
         }
-        SessionArtifacts.finishAbandoned(this, beforeGuestStart = true)
+        SessionArtifacts.hurried { SessionArtifacts.finishAbandoned(this, beforeGuestStart = true) }
         VacDiagnostics.arm(this)
         com.droiddeck.launcher.agent.AgentGuest.reset(this, gameFocusListener)
         com.droiddeck.launcher.stores.gog.GogComet.begin()

@@ -390,4 +390,67 @@ class SessionSteamLogsTest {
         assertEquals("previous valid snapshot\n", snapshot.readText())
         assertFalse(staging.exists())
     }
+
+    @Test fun aResumedRecoveryCopiesOnlyWhatIsMissingOrNewer() {
+        val logs = tmp.newFolder("logs")
+        val dir = tmp.newFolder("session")
+        val out = tmp.newFolder("out")
+        val done = File(logs, "done.txt").apply { writeText("done\n"); setLastModified(1_000_000L) }
+        val grown = File(logs, "grown.txt").apply { writeText("first\n"); setLastModified(1_000_000L) }
+        SessionArtifacts.copySessionLogs(logs, dir, out, resume = true)
+        File(logs, "partial.txt").apply { writeText("whole line\n"); setLastModified(1_000_000L) }
+        File(out, "partial.txt").writeText("who")
+        grown.appendText("second\n")
+        grown.setLastModified(System.currentTimeMillis() + 60_000L)
+        File(logs, "missed.txt").writeText("missed\n")
+
+        val copied = SessionArtifacts.copySessionLogs(logs, dir, out, resume = true)
+        assertEquals(listOf("grown.txt", "missed.txt", "partial.txt"), names(copied))
+        assertEquals("first\nsecond\n", File(out, "grown.txt").readText())
+        assertEquals("done\n", File(out, done.name).readText())
+    }
+
+    @Test fun aResumeThatStartsElsewhereInTheLogCopiesItAgain() {
+        val logs = tmp.newFolder("logs")
+        val dir = tmp.newFolder("session")
+        val out = tmp.newFolder("out")
+        val src = File(logs, "web.txt").apply { writeText("earlier session\n") }
+        SessionArtifacts.markSteamLogs(dir, logs)
+        src.appendText("this session\n")
+        src.setLastModified(1_000_000L)
+        val marks = File(dir, "steam-log-marks.txt")
+        val kept = marks.readText()
+        marks.delete()
+        SessionArtifacts.copySessionLogs(logs, dir, out, resume = true)
+        assertEquals("earlier session\nthis session\n", File(out, src.name).readText())
+
+        marks.writeText(kept)
+        SessionArtifacts.copySessionLogs(logs, dir, out, resume = true)
+        assertEquals("this session\n", File(out, src.name).readText())
+    }
+
+    @Test fun anUnusableCheckpointDoesNotStopTheCopies() {
+        val logs = tmp.newFolder("logs")
+        val dir = tmp.newFolder("session")
+        val out = tmp.newFolder("out")
+        File(dir, ".recovery-copied").mkdirs()
+        File(logs, "web.txt").writeText("line\n")
+        repeat(2) { assertEquals(listOf("web.txt"), names(SessionArtifacts.copySessionLogs(logs, dir, out, resume = true))) }
+        assertEquals("line\n", File(out, "web.txt").readText())
+    }
+
+    @Test fun aLogThatGrewWhileItWasCopiedIsCopiedAgainOnResume() {
+        val logs = tmp.newFolder("logs")
+        val dir = tmp.newFolder("session")
+        val out = tmp.newFolder("out")
+        val src = File(logs, "live.txt").apply { writeText("first\n"); setLastModified(1_000_000L) }
+        SessionArtifacts.copySessionLogs(logs, dir, out, resume = true) { staging ->
+            src.appendText("second\n")
+            staging.bufferedWriter()
+        }
+        assertEquals("first\n", File(out, src.name).readText())
+
+        SessionArtifacts.copySessionLogs(logs, dir, out, resume = true)
+        assertEquals("first\nsecond\n", File(out, src.name).readText())
+    }
 }
