@@ -189,7 +189,11 @@ internal object GogFiles {
                             Files.exists(child.toPath(), LinkOption.NOFOLLOW_LINKS)
                         }
                     } else false
-                    exists[child] = childPresent
+                    // A file where a folder has to be, or the reverse, can only be replaced if it is leaving.
+                    val folderWanted = relative.length < path.length || file.optBoolean("directory")
+                    val clash = childPresent && child.isDirectory != folderWanted
+                    require(!clash || relative in leaving) { "An existing file or folder is in the way: $path" }
+                    exists[child] = childPresent && !clash
                 }
                 parent = child
             }

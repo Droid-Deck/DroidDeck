@@ -348,6 +348,83 @@ class CloudSavesTest {
         assertFalse(pending())
     }
 
+    @Test fun aRecordThatFinishesUpdatingDuringTheSyncKeepsItsPendingUpload() {
+        val gameId = "1207664645"
+        val folder = File(StoreInstallRoot.storeDir(StoreInstallRoot.internalRoot(app), Store.GOG), "Finishing").apply { mkdirs() }
+        val sidecar = StoreGameSidecar(Store.GOG, gameId, "Finishing", "game.exe")
+        sidecar.copy(state = StoreGameSidecar.STATE_UPDATING).write(folder)
+        CloudSaves.markDirty(app, Store.GOG, gameId)
+        val before = org.robolectric.shadows.ShadowLog.stream
+        org.robolectric.shadows.ShadowLog.stream = object : java.io.PrintStream(java.io.ByteArrayOutputStream()) {
+            override fun println(x: String?) { if (x.orEmpty().contains("not-installed")) sidecar.write(folder) }
+        }
+        try {
+            assertEquals("not-installed", CloudSaves.uploadDirty(app, Store.GOG, gameId, "session-end")!!.reason)
+        } finally {
+            org.robolectric.shadows.ShadowLog.stream = before
+        }
+        assertEquals(StoreGameSidecar.STATE_INSTALLED, StoreGameSidecar.read(folder)!!.state)
+        assertTrue(CloudSaves.dirty(app).contains(Store.GOG to gameId))
+        folder.deleteRecursively()
+    }
+
+    @Test fun aWindowsSyncGoesByTheOneRecordItReadFirst() {
+        val gameId = "1207664646"
+        val folder = File(StoreInstallRoot.storeDir(StoreInstallRoot.internalRoot(app), Store.GOG), "Swapped").apply { mkdirs() }
+        val windows = StoreGameSidecar(Store.GOG, gameId, "Swapped", "game.exe")
+        windows.write(folder)
+        val prefs = com.droiddeck.launcher.stores.gog.GogPrefs.get(app)
+        // The two builds differ in what is cached for them, so the outcome shows which record was used.
+        prefs.edit().putString("cloud_template_$gameId", "<?SAVED_GAMES?>/Swapped")
+            .putString("cloud_template_$gameId@mac", "none").putLong("cloud_template_at_$gameId@mac", System.currentTimeMillis()).apply()
+        // The macOS build takes the folder right after the sync has read the Windows record.
+        var lookups = 0
+        var perLookup = Int.MAX_VALUE
+        val context = object : android.content.ContextWrapper(app) {
+            override fun getApplicationContext() = this
+            override fun getFilesDir(): File {
+                if (lookups++ == perLookup) windows.copy(extra = mapOf(StoreGameSidecar.PLATFORM to StoreGameSidecar.MAC)).write(folder)
+                return super.getFilesDir()
+            }
+        }
+        StoreInstallRoot.gameFolders(context)
+        perLookup = lookups
+        lookups = 0
+        val result = CloudSaves.upload(context, Store.GOG, gameId)
+        assertTrue(StoreGameSidecar.read(folder)!!.isMac)
+        assertEquals("no-prefix", result.reason)
+        assertEquals(0, prefs.getInt("cloud_layout_$gameId", 0))
+        folder.deleteRecursively()
+    }
+
+    @Test fun aPublishedSwitchHandsItsSavesOverWithoutAskingGog() {
+        val gameId = "1207664647"
+        val folder = File(StoreInstallRoot.storeDir(StoreInstallRoot.internalRoot(app), Store.GOG), "Published").apply { mkdirs() }
+        val before = com.droiddeck.launcher.stores.gog.GogInstallRecord(gameId, "depot", build = "1")
+        val target = com.droiddeck.launcher.stores.gog.GogInstallRecord(gameId, "depot", build = "2", os = "osx")
+        target.write(folder)
+        val sidecar = StoreGameSidecar(Store.GOG, gameId, "Published", "game.exe", extra = mapOf(StoreGameSidecar.PLATFORM to StoreGameSidecar.MAC))
+        sidecar.write(folder)
+        val journal = com.droiddeck.launcher.stores.gog.GogFiles.journal(folder)
+        com.droiddeck.launcher.stores.gog.GogFiles.write(journal, org.json.JSONObject().put("schema", 1).put("folder", folder.canonicalPath)
+            .put("operation", "SWITCH").put("before", before.json()).put("target", target.json())
+            .put("sidecar", sidecar.copy(extra = emptyMap()).toJson()).put("phase", "applying"))
+        CloudSaves.markDirty(app, Store.GOG, gameId)
+        CloudSaves.beforeBuildSwitch(app, Store.GOG, gameId, "osx")
+        // No GOG account here: asking it for any build would fail.
+        com.droiddeck.launcher.stores.gog.GogMaintenance.restore(app, com.droiddeck.launcher.stores.CatalogItem(Store.GOG, gameId, "Published", "",
+            extra = mapOf(com.droiddeck.launcher.stores.gog.GogMaintenance.FOLDER to folder.canonicalPath)))
+        val end = System.currentTimeMillis() + 20_000
+        while (journal.exists() && System.currentTimeMillis() < end) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            Thread.sleep(20)
+        }
+        assertFalse(journal.exists())
+        assertTrue(CloudSaves.dirty(app).contains(Store.GOG to gameId))
+        assertEquals("2", com.droiddeck.launcher.stores.gog.GogInstallRecord.read(folder)!!.build)
+        folder.deleteRecursively()
+    }
+
     @Test fun aNegativeCloudTemplateIsRetriedAfterADay() {
         val now = 1_000_000L
         assertTrue(CloudSaves.noneTemplateIsCurrent(now, now + 60_000L))

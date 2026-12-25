@@ -25,7 +25,9 @@ internal object GogMaintenance {
     data class Proposal(val folder: File, val before: GogInstallRecord, val target: GogInstallRecord,
         val operation: GogOperation, val downloadBytes: Long, val diskBytes: Long, val patch: GogOfflineDownload? = null, val deltas: JSONArray = JSONArray(), val fullFiles: Boolean = false,
         /** The old build has to go before the download: both do not fit, or their paths differ only by case. */
-        val removeFirst: Boolean = false, val credentials: Pair<String, String>? = null) {
+        val removeFirst: Boolean = false, val credentials: Pair<String, String>? = null,
+        /** The new build is already installed; only what follows its publication is left. */
+        val published: Boolean = false) {
         override fun toString() = "Proposal($operation, ${folder.name}, ${before.build} -> ${target.build})"
     }
 
@@ -176,6 +178,7 @@ internal object GogMaintenance {
         val folder = game.folder.canonicalFile
         val journal = GogFiles.read(GogFiles.journal(folder))
         require(journal == null || journal.optString("folder") == folder.path && journal.optString("operation") == GogOperation.SWITCH.name) { "Resume the existing GOG operation first" }
+        if (journal != null) published(folder, journal, os)?.let { return it }
         val old = journal?.optJSONObject("before")?.let(GogInstallRecord::parse) ?: GogInstallRecord.migrate(folder, game.sidecar)
         val interrupted = journal?.optJSONObject("target")?.let(GogInstallRecord::parse)
         require(old.verified && old.source == "depot") { "This installation came from an offline installer. Uninstall the game to choose another build." }
@@ -196,26 +199,36 @@ internal object GogMaintenance {
         }
         check(before.files.length() > 0) { "The installed GOG build is unknown; update it first" }
         if (interrupted != null) before = before.copy(files = withFilesOf(before.files, interrupted.files))
+        val clash = rolesClash(before.files, target.files)
         val native = GogNative.isAvailable()
         val size = GogEstimate.calculate(folder, before, target, JSONArray(), reuseChunks = native)
         val free = StoreInstallRoot.availableBytes(folder)
         val collides = differOnlyByCase(before.files, target.files) ||
             interrupted != null && differOnlyByCase(old.files, interrupted.files)
-        val removeFirst = collides || StoreInstallRoot.insufficientSpace(size.required, free)
+        val removeFirst = collides || clash || StoreInstallRoot.insufficientSpace(size.required, free)
         var required = size.required
         if (removeFirst) {
-            val freed = removable(before.files, target.files).sumOf { file -> if (deletable(folder, file)) file.optLong("size") else 0L }
+            val freed = removable(before.files, target.files).filter { deletable(folder, it) }.distinctBy { it.getString("path") }.sumOf { it.optLong("size") }
             required = (required - freed).coerceAtLeast(0L)
         }
         GogFiles.validate(target.files, folder, leaving = if (removeFirst) leaving(folder, before.files, target.files) else emptySet())
         return Proposal(folder, before, target, GogOperation.SWITCH, size.download, required, fullFiles = !native, removeFirst = removeFirst, credentials = credentials)
     }
 
+    private fun published(folder: File, journal: JSONObject, os: String): Proposal? {
+        val target = journal.optJSONObject("target")?.let(GogInstallRecord::parse)?.takeIf { it.os == os } ?: return null
+        val record = GogInstallRecord.read(folder) ?: return null
+        val sidecar = StoreGameSidecar.read(folder)?.takeIf { it.isInstalled && it.isMac == target.isMac } ?: return null
+        if (sidecar.id != target.id || record.os != target.os || record.build != target.build) return null
+        val before = journal.optJSONObject("before")?.let(GogInstallRecord::parse) ?: return null
+        return Proposal(folder, before, record, GogOperation.SWITCH, 0L, 0L, published = true)
+    }
+
     internal fun withFilesOf(files: JSONArray, more: JSONArray): JSONArray {
         val out = JSONArray(files.objects())
-        // Both spellings of a name are kept: either may be the one on disk.
-        val listed = files.objects().mapTo(HashSet()) { it.getString("path") }
-        for (file in more.objects()) if (listed.add(file.getString("path"))) out.put(file)
+        // Every spelling and version of a name is kept: any may be the one on disk.
+        val listed = files.objects().mapTo(HashSet()) { it.toString() }
+        for (file in more.objects()) if (listed.add(file.toString())) out.put(file)
         return out
     }
 
@@ -236,13 +249,26 @@ internal object GogMaintenance {
     private fun collides(spelled: Map<String, String>, path: String): Boolean =
         path.isNotEmpty() && (spelled[path.lowercase(Locale.ROOT)].let { it != null && it != path } || collides(spelled, path.substringBeforeLast('/', "")))
 
-    /** The old build's files that the new one neither keeps nor copies pieces of. */
+    private fun filesOf(files: JSONArray): Set<String> =
+        files.objects().filter { !it.optBoolean("directory") }.mapTo(HashSet()) { it.getString("path") }
+
+    /** Whether a name is a file in one build and a folder in the other. */
+    internal fun rolesClash(old: JSONArray, new: JSONArray): Boolean =
+        filesOf(new).let { files -> foldersOf(old).any { it in files } } || foldersOf(new).let { folders -> filesOf(old).any { it in folders } }
+
+    private fun under(files: Set<String>, path: String): Boolean =
+        generateSequence(path) { it.substringBeforeLast('/', "").ifEmpty { null } }.any { it in files }
+
+    /** The old build's files that the new one neither keeps nor copies pieces of, and those in its way. */
     internal fun removable(old: JSONArray, new: JSONArray): List<JSONObject> {
         val spelled = spellings(new)
+        val files = filesOf(new)
+        val folders = foldersOf(new)
         val wanted = new.objects().flatMapTo(HashSet()) { file -> file.optJSONArray("chunks")?.objects().orEmpty().map { it.optString("md5").lowercase(Locale.ROOT) } }
         return old.objects().filter { file ->
             val path = file.getString("path")
-            !file.optBoolean("directory") && (collides(spelled, path) || spelled[path.lowercase(Locale.ROOT)] == null &&
+            !file.optBoolean("directory") && (collides(spelled, path) || path in folders || under(files, path.substringBeforeLast('/', "")) ||
+                spelled[path.lowercase(Locale.ROOT)] == null &&
                 file.optJSONArray("chunks")?.objects().orEmpty().none { it.optString("md5").lowercase(Locale.ROOT) in wanted })
         }
     }
@@ -259,12 +285,20 @@ internal object GogMaintenance {
         pruneFolders(folder, before)
     }
 
-    /** The names on disk that differ from the new build's by case alone and that [removeOld] will delete. A file the player changed is not one. */
+    /**
+     * The names on disk that [removeOld] will delete and that are in the new build's way: spelled another way, or a file
+     * where it has a folder and the reverse. A file the player changed is not one.
+     */
     internal fun leaving(folder: File, before: JSONArray, target: JSONArray, cancelled: AtomicBoolean? = null): Set<String> {
         val spelled = spellings(target)
-        val out = before.objects().filter { !it.optBoolean("directory") && collides(spelled, it.getString("path")) && GogFiles.matches(folder, it, cancelled) }
-            .mapTo(HashSet()) { it.getString("path") }
-        for (path in foldersOf(before).filter { collides(spelled, it) }.sortedByDescending { it.length })
+        val files = filesOf(target)
+        val folders = foldersOf(target)
+        val out = before.objects().filter { file ->
+            val path = file.getString("path")
+            !file.optBoolean("directory") && (collides(spelled, path) || path in folders || under(files, path.substringBeforeLast('/', ""))) &&
+                GogFiles.matches(folder, file, cancelled)
+        }.mapTo(HashSet()) { it.getString("path") }
+        for (path in foldersOf(before).filter { collides(spelled, it) || under(files, it) }.sortedByDescending { it.length })
             if (GogFiles.inside(folder, path).list()?.all { "$path/$it" in out } == true) out.add(path)
         return out
     }
@@ -329,10 +363,13 @@ internal object GogMaintenance {
         require(game.folder.canonicalFile == proposal.folder)
         check(!DownloadQueue.isActive("gog:${game.sidecar.id}")) { "GOG maintenance is already queued" }
         check(!StoreInstallRoot.insufficientSpace(proposal.diskBytes, StoreInstallRoot.availableBytes(proposal.folder))) { "Not enough free space for GOG maintenance" }
-        val journal = JSONObject().put("schema", 1).put("folder", proposal.folder.path).put("operation", proposal.operation.name)
-            .put("before", proposal.before.json()).put("target", proposal.target.json()).put("sidecar", game.sidecar.toJson()).put("phase", "download")
-        proposal.patch?.let { journal.put("downloadId", it.id).put("downloadVersion", it.version) }
-        GogFiles.write(GogFiles.journal(proposal.folder), journal)
+        // A published switch keeps its journal: the sidecar in it still names the program Steam's shortcut starts.
+        if (!proposal.published) {
+            val journal = JSONObject().put("schema", 1).put("folder", proposal.folder.path).put("operation", proposal.operation.name)
+                .put("before", proposal.before.json()).put("target", proposal.target.json()).put("sidecar", game.sidecar.toJson()).put("phase", "download")
+            proposal.patch?.let { journal.put("downloadId", it.id).put("downloadVersion", it.version) }
+            GogFiles.write(GogFiles.journal(proposal.folder), journal)
+        }
         val item = CatalogItem(Store.GOG, game.sidecar.id, game.sidecar.title, game.sidecar.hero, tallImageUrl = game.sidecar.cover,
             extra = mapOf(OPERATION to proposal.operation.name, FOLDER to proposal.folder.path))
         SavedQueue.remember(app, item, null)
@@ -394,6 +431,10 @@ internal object GogMaintenance {
             val folder = proposal.folder
             val journal = GogFiles.read(GogFiles.journal(folder)) ?: error("GOG operation journal is missing")
             val sidecar = StoreGameSidecar.parse(journal.getJSONObject("sidecar").toString()) ?: error("GOG previous installation is missing")
+            if (proposal.published) {
+                handOver(folder, sidecar, proposal.target)
+                return finish(handle, sidecar.id)
+            }
             if (proposal.operation == GogOperation.PATCH) {
                 val result = GogOffline.apply(app, proposal, handle, cancelled, onApplying = { applyingPatch = true; handle.interruptible(false) })
                 applyingPatch = false; handle.interruptible(true)
@@ -437,17 +478,30 @@ internal object GogMaintenance {
                 StoreInstalls.complete(app, folder, sidecar.copy(exe = result.exeRelative, launcher = null, workdir = result.workDir, args = result.args,
                     installVersion = target.build, state = StoreGameSidecar.STATE_INSTALLED,
                     extra = sidecar.extra - StoreGameSidecar.PLATFORM + GogBackend.extraOf(folder, result, target.language, target.isMac)))
-                CloudSaves.afterBuildSwitch(app, Store.GOG, sidecar.id, target.os)
-                val game = AddedGames.single(app, folder.path)
-                if (game != null && previous != null) SteamLiveShortcuts.switchBuild(app, game, previous)
+                handOver(folder, sidecar, target, previous)
             } else {
                 target.write(folder)
                 StoreInstalls.complete(app, folder, GogBackend.withPlayTask(folder, sidecar.copy(installVersion = target.build.ifBlank { target.version }, state = StoreGameSidecar.STATE_INSTALLED), replaceExe = true))
             }
+            return finish(handle, sidecar.id)
+        }
+
+        private fun program(sidecar: StoreGameSidecar): String? =
+            AddedGames.guestPath(app, sidecar.launcherFile(proposal.folder) ?: sidecar.exeFile(proposal.folder))
+
+        /** The saves and Steam's shortcut follow a published switch. */
+        private fun handOver(folder: File, sidecar: StoreGameSidecar, target: GogInstallRecord, previous: String? = program(sidecar)) {
+            CloudSaves.afterBuildSwitch(app, Store.GOG, sidecar.id, target.os)
+            val game = AddedGames.single(app, folder.path)
+            if (game != null && previous != null) SteamLiveShortcuts.switchBuild(app, game, previous)
+        }
+
+        private fun finish(handle: DownloadQueue.JobHandle, id: String): String {
+            val folder = proposal.folder
             check(GogFiles.journal(folder).delete()) { "Could not finish the GOG recovery record" }
             runCatching { cleanCaches() }.onFailure { handle.log("gog: completed; could not remove expendable cache: ${it.message}") }
             checkedAt.remove(folder.path)
-            StoresState.post { checks.remove(sidecar.id) }
+            StoresState.post { checks.remove(id) }
             return folder.path
         }
     }

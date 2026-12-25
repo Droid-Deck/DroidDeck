@@ -221,6 +221,63 @@ class GogMacTest {
         assertTrue(folder.list().orEmpty().none { it == "README.txt" })
     }
 
+    private fun shipped(name: String, content: String) = JSONObject().put("path", name).put("size", content.length)
+        .put("md5", java.security.MessageDigest.getInstance("MD5").digest(content.toByteArray()).joinToString("") { "%02x".format(it) })
+
+    @Test fun bothVersionsOfAFileSurviveAnInterruptedSwitch() {
+        val folder = temporary.newFolder()
+        val before = GogMaintenance.withFilesOf(JSONArray().put(shipped("Data/a", "old")), JSONArray().put(shipped("Data/a", "newer")))
+        assertEquals(2, before.length())
+        assertEquals(2, GogMaintenance.withFilesOf(before, JSONArray().put(shipped("Data/a", "newer"))).length())
+        val target = JSONArray().put(shipped("data/a", "next"))
+        File(folder, "Data").mkdirs()
+        for (content in listOf("old", "newer")) {
+            File(folder, "Data/a").writeText(content)
+            GogFiles.validate(target, folder, leaving = GogMaintenance.leaving(folder, before, target))
+        }
+        File(folder, "Data/a").writeText("edited")
+        assertThrows(IllegalArgumentException::class.java) { GogFiles.validate(target, folder, leaving = GogMaintenance.leaving(folder, before, target)) }
+        File(folder, "Data/a").writeText("newer")
+        GogMaintenance.removeOld(folder, before, target, AtomicBoolean())
+        assertFalse(File(folder, "Data").exists())
+    }
+
+    @Test fun aFileWhereTheNewBuildHasAFolderGoesFirstOrStopsTheSwitch() {
+        val folder = temporary.newFolder()
+        val before = JSONArray().put(shipped("Data", "old")).put(shipped("game.exe", "program"))
+        val target = JSONArray().put(shipped("Data/a.bin", "new"))
+        assertTrue(GogMaintenance.rolesClash(before, target))
+        fun check() = GogFiles.validate(target, folder, leaving = GogMaintenance.leaving(folder, before, target))
+        File(folder, "Data").writeText("changed"); File(folder, "game.exe").writeText("program")
+        assertThrows(IllegalArgumentException::class.java) { check() }
+        assertThrows(IllegalArgumentException::class.java) { GogFiles.validate(target, folder) }
+        File(folder, "Data").writeText("old")
+        check()
+        GogMaintenance.removeOld(folder, before, target, AtomicBoolean())
+        assertFalse(File(folder, "Data").exists())
+    }
+
+    @Test fun aFolderWhereTheNewBuildHasAFileGoesFirstOrStopsTheSwitch() {
+        val folder = temporary.newFolder()
+        // The new build reuses the old file's chunk; it is still in the way.
+        fun chunked(name: String, content: String) = shipped(name, content).let {
+            it.put("chunks", JSONArray().put(JSONObject().put("md5", it.getString("md5")).put("size", content.length)))
+        }
+        val before = JSONArray().put(chunked("Data/sub/a.bin", "old"))
+        val target = JSONArray().put(chunked("Data", "old"))
+        assertTrue(GogMaintenance.rolesClash(before, target))
+        fun check() = GogFiles.validate(target, folder, leaving = GogMaintenance.leaving(folder, before, target))
+        File(folder, "Data/sub").mkdirs(); File(folder, "Data/sub/a.bin").writeText("new")
+        assertThrows(IllegalArgumentException::class.java) { check() }
+        File(folder, "Data/sub/a.bin").writeText("old")
+        File(folder, "Data/mod.pak").writeText("added by the player")
+        assertThrows(IllegalArgumentException::class.java) { check() }
+        File(folder, "Data/mod.pak").delete()
+        check()
+        GogMaintenance.removeOld(folder, before, target, AtomicBoolean())
+        assertFalse(File(folder, "Data").exists())
+    }
+
     @Test fun anUnfinishedSwitchNamesTheBuildItHeadsFor() {
         val folder = temporary.newFolder()
         assertNull(GogMaintenance.switchingTo(folder))
