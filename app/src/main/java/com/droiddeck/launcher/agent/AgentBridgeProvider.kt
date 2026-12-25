@@ -430,9 +430,8 @@ class AgentBridgeProvider : ContentProvider() {
         private val recoveryComplete = CountDownLatch(1)
 
         fun awaitRecovery() {
-            SessionArtifacts.hurry()
             try {
-                if (!recoveryComplete.await(90, TimeUnit.SECONDS)) {
+                if (!SessionArtifacts.hurried { recoveryComplete.await(90, TimeUnit.SECONDS) }) {
                     throw IllegalStateException("Session artifact recovery did not finish")
                 }
             } catch (e: InterruptedException) {

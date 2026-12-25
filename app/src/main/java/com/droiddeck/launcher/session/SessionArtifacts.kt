@@ -32,19 +32,17 @@ object SessionArtifacts {
 
     private const val DELETE_WAIT_MS = 10_000L
 
-    private const val RECOVERY_COPIED = ".recovery-copied"
+    const val RECOVERY_COPIED = ".recovery-copied"
 
     private val backgroundThreads = HashSet<Int>()
-    private var hurried = false
+    private var hurryWaiters = 0
 
-    /** Runs [block] on this thread at background priority, until [hurry] says something is waiting. */
+    /** Runs [block] on this thread at background priority, except while [hurried] work waits for it. */
     fun inBackground(block: () -> Unit) {
         val tid = android.os.Process.myTid()
         synchronized(backgroundThreads) {
-            if (!hurried) {
-                backgroundThreads.add(tid)
-                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
-            }
+            backgroundThreads.add(tid)
+            if (hurryWaiters == 0) android.os.Process.setThreadPriority(tid, android.os.Process.THREAD_PRIORITY_BACKGROUND)
         }
         try {
             block()
@@ -56,12 +54,21 @@ object SessionArtifacts {
     }
 
     /** Every recovery thread, not only the caller's: any of them may hold the lock the others wait for. */
-    fun hurry(): Unit = synchronized(backgroundThreads) {
-        hurried = true
-        backgroundThreads.forEach {
-            runCatching { android.os.Process.setThreadPriority(it, android.os.Process.THREAD_PRIORITY_DEFAULT) }
+    fun <T> hurried(wait: () -> T): T {
+        synchronized(backgroundThreads) {
+            if (hurryWaiters++ == 0) setRecoveryPriority(android.os.Process.THREAD_PRIORITY_DEFAULT)
+        }
+        try {
+            return wait()
+        } finally {
+            synchronized(backgroundThreads) {
+                if (--hurryWaiters == 0) setRecoveryPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+            }
         }
     }
+
+    private fun setRecoveryPriority(priority: Int) =
+        backgroundThreads.forEach { runCatching { android.os.Process.setThreadPriority(it, priority) } }
 
     private val collectingLock = java.util.concurrent.locks.ReentrantLock()
     private val collectingDone = collectingLock.newCondition()

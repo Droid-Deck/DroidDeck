@@ -311,6 +311,23 @@ class EnhancedSessionLogShareTest {
         SessionLogShare.clear(app)
     }
 
+    @Test fun anInterruptedRecoverysNotesStayOutOfTheArchives() {
+        val session = tmp.newFolder("2026-11-04-09-steam")
+        session.resolve("session.log").writeText("safe\n")
+        session.resolve(SessionArtifacts.RECOVERY_COPIED).writeText("12 34 web.txt\n")
+
+        val zips = EnhancedSessionLogShare.create(app, session)
+
+        assertTrue(zips.isNotEmpty())
+        zips.forEach { zip ->
+            ZipFile(zip).use { archive ->
+                assertFalse(archive.entries().toList().any { it.name.endsWith(SessionArtifacts.RECOVERY_COPIED) })
+            }
+        }
+        assertTrue(session.resolve(SessionArtifacts.RECOVERY_COPIED).isFile)
+        SessionLogShare.clear(app)
+    }
+
     @Test fun hardLinksAreRejectedInsteadOfFollowingASecondNameToItsContent() {
         assumeFalse(System.getProperty("os.name").startsWith("Windows"))
         val session = tmp.newFolder("2026-11-04-09-steam")
