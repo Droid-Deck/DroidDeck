@@ -285,7 +285,9 @@ exit "${SMOKE_STATUS:-0}"''')
         self.assertEqual(starts("-rootless", DD_XWAYLAND_STARTS=str(self.root / "missing/starts")), ["stock gpu"] * 4)
         self.assertEqual(starts("-rootless", DD_XWAYLAND_STARTS=""), ["stock gpu"] * 4)
         record.write_text("%d\n" % (time.time() - 700) * 5)
-        self.assertEqual(starts("-rootless"), ["stock gpu"] * 2 + ["stock 1"] * 2)
+        self.assertEqual(starts("-rootless"), ["stock gpu"] + ["stock 1"] * 3)
+        record.write_text("%d\n" % (time.time() - 700))
+        self.assertEqual(starts("-rootless"), ["stock gpu"] + ["stock 1"] * 3)
 
     def test_each_compositor_starts_its_own_count_and_a_declined_redraw_drops_an_inherited_route(self):
         for settings, route in ((dict(DD_XWAYLAND_REDRAW="off"), "unset"),

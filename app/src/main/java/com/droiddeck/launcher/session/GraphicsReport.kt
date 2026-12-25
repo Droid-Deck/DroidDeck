@@ -168,6 +168,7 @@ object GraphicsReport {
     private fun read(path: String): String? = FileUtils.readString(File(path))?.trim()?.takeIf { it.isNotEmpty() }
 
     private const val XWAYLAND_FALLBACK = "== Xwayland: ended twice"
+    private const val XWAYLAND_PRIVATE_START = "== Xwayland redraw fix: starting"
 
     internal fun desktopDriverRoute(log: File): String? = runCatching {
         val prefix = "== droiddeck-desktop: "
@@ -177,6 +178,7 @@ object GraphicsReport {
             for (line in lines) {
                 if (route == null && line.startsWith("${prefix}KWin uses MaliBridge")) route = line.removePrefix(prefix)
                 if (line.startsWith(XWAYLAND_FALLBACK)) fallback = line.removePrefix("== ")
+                if (line.startsWith(XWAYLAND_PRIVATE_START)) fallback = null
             }
             listOfNotNull(route, fallback).joinToString("\n").ifEmpty { null }
         }

@@ -123,6 +123,10 @@ class GraphicsReportTest {
         val fallback = "Xwayland: ended twice within ten minutes; the stock server now draws in software."
         log.appendText("== $fallback\n== $fallback\n")
         assertEquals("$route\n$fallback", GraphicsReport.desktopDriverRoute(log))
+        log.appendText("== Xwayland redraw fix: starting the PanVK server with DRI3.\n")
+        assertEquals(route, GraphicsReport.desktopDriverRoute(log))
+        log.appendText("== $fallback\n")
+        assertEquals("$route\n$fallback", GraphicsReport.desktopDriverRoute(log))
     }
 
     @Test fun desktopLogCanDisappearBetweenStatAndOpen() {
