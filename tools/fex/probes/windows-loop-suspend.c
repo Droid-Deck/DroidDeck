@@ -1,7 +1,7 @@
 /* windows-loop-suspend <kind> <out>, built for x86-64 and x86 and run under Proton: a thread runs a loop with a
  * known result while the main thread suspends it, reads its context and resumes it over and over. Kinds: jcc
  * (conditional back edge), loop (LOOP), jmp (unconditional back edge), rep (REPE CMPSB). The loop's result must
- * be exact, and a context read at the loop head must fit. */
+ * be exact, and a context read at the loop head must fit. Exits with 0 only if all of that holds. */
 #include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -54,7 +54,7 @@ static DWORD WINAPI worker( void *arg )
     else
     {
         int i;
-        for (i = 0; i < 40; i++)
+        for (i = 0; i < 200; i++)
         {
             const char *s = buf1, *d = buf2;
             size_t n = REP_SIZE;
@@ -71,10 +71,16 @@ static DWORD WINAPI worker( void *arg )
 int main( int argc, char **argv )
 {
     unsigned int suspends = 0, at_head = 0, misfit = 0;
+    BOOL ok;
     DWORD start = GetTickCount();
     HANDLE thread;
     FILE *f;
 
+    if (argc < 3 || !(f = fopen( argv[2], "a" )))
+    {
+        fprintf( stderr, "usage: %s <kind> <writable output file>\n", argv[0] );
+        return 2;
+    }
     kind = argv[1];
     buf1 = calloc( 1, REP_SIZE );
     buf2 = calloc( 1, REP_SIZE );
@@ -95,10 +101,11 @@ int main( int argc, char **argv )
         suspends++;
     }
     WaitForSingleObject( thread, 5000 );
-    f = fopen( argv[2], "a" );
+    /* a loop that never looks for a suspend is still caught once, when it ends */
+    ok = finished && !bad_result && !misfit && suspends > 1;
     fprintf( f, "%s %u-bit finished %ld result %s suspends %u at-head %u misfit %u ms %lu\n", kind,
-             (unsigned int)sizeof(void *) * 8, finished, bad_result ? "WRONG" : "ok", suspends, at_head, misfit,
+             (unsigned int)sizeof(void *) * 8, finished, ok ? "ok" : "WRONG", suspends, at_head, misfit,
              GetTickCount() - start );
     fclose( f );
-    ExitProcess( 0 );
+    ExitProcess( !ok );
 }
