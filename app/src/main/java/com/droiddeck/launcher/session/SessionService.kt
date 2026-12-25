@@ -721,6 +721,7 @@ class SessionService : Service() {
             Log.i(TAG, "session stopped while its files were staging")
             return
         }
+        SessionArtifacts.hurry()
         SessionArtifacts.awaitCollections()
         if (!stillStarting()) {
             Log.i(TAG, "session stopped while earlier session logs were being collected")

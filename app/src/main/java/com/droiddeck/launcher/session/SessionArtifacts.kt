@@ -624,8 +624,8 @@ object SessionArtifacts {
         var deferred = false
         // Only a copy this recovery recorded counts as done: other writers can leave a partial file.
         val checkpoint = File(dir, RECOVERY_COPIED)
-        val done = if (resume && checkpoint.isFile) checkpoint.readLines().toHashSet() else emptySet<String>()
-        fun entry(size: Long, modified: Long, dst: File) = "$size $modified ${dst.length()} ${dst.lastModified()} ${dst.name}"
+        val done = if (resume && checkpoint.isFile) runCatching { checkpoint.readLines().toHashSet() }.getOrDefault(hashSetOf()) else hashSetOf()
+        fun entry(from: Long, size: Long, modified: Long, dst: File) = "$from $size $modified ${dst.length()} ${dst.lastModified()} ${dst.name}"
         val sources = logs.listFiles { f -> f.isFile && accept(f) } ?: return CopyResult(copied, true, false)
         for (src in sources) {
             if (shouldStop()) {
@@ -639,7 +639,7 @@ object SessionArtifacts {
             if (marks != null && from == size || marks == null && size >= MAX_STEAM_LOG) continue
             val dst = File(out, src.name)
             // An interrupted recovery resumes instead of copying every log again.
-            if (resume && dst.isFile && entry(size, modified, dst) in done) continue
+            if (resume && dst.isFile && entry(from, size, modified, dst) in done) continue
             val staging = File(out, ".${src.name}.copy")
             try {
                 val complete = openWriter(staging).use { scrubToLimit(src, from, size, staging, it, shouldStop) }
@@ -656,7 +656,8 @@ object SessionArtifacts {
                     StandardCopyOption.REPLACE_EXISTING,
                 )
                 copied += dst
-                if (resume) checkpoint.appendText(entry(size, modified, dst) + "\n")
+                // Without its line the copy is only made again on a resume.
+                if (resume) runCatching { checkpoint.appendText(entry(from, size, modified, dst) + "\n") }
             } catch (e: Exception) {
                 staging.delete()
                 Log.w(TAG, "could not scrub ${src.name}", e)
@@ -893,6 +894,7 @@ object SessionArtifacts {
                     }
                 }
                 if (cancelled() || !dir.isDirectory) continue
+                if (runtimeCaptured.exists() || runtimeExpired.exists()) File(dir, RECOVERY_COPIED).delete()
                 if (record.deferred || stopWhenSessionStarts && SessionState.running) {
                     record.failed = true
                     record.deferred = true
@@ -922,6 +924,7 @@ object SessionArtifacts {
                 val marked = markScrubbed(scrubbed)
                 if (scrubbed.deferred) break
                 if (!marked || cancelled() || !dir.isDirectory) continue
+                File(dir, RECOVERY_COPIED).delete()
                 File(dir, COMPLETE_MARKER).writeText("collected: late, at next app start, ${now()}\n")
                 Log.i(TAG, "finished the abandoned session folder $dir")
             } catch (e: Exception) {
