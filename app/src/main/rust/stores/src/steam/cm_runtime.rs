@@ -808,6 +808,57 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(1));
     }
 
+    #[test]
+    fn a_cancel_during_the_license_list_wait_leaves_no_logged_on_session() {
+        use crate::steam::proto_envelope::decode_proto_envelope;
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        let shared = Arc::new(MockTransportState::default());
+        let login = crate::steam::signin::SavedLogin {
+            account: "a".to_string(),
+            token: "t".to_string().into(),
+            steam_id: 1,
+            steam_root: Default::default(),
+        };
+        let done = AtomicBool::new(false);
+        let started = std::time::Instant::now();
+        let result = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let mut connected = false;
+                while !done.load(SeqCst) {
+                    if !connected && shared.message.lock().unwrap().is_some() {
+                        std::thread::sleep(Duration::from_millis(20));
+                        shared.fire_connected();
+                        connected = true;
+                    }
+                    for wire in shared.take_sent() {
+                        if decode_proto_envelope(&wire).is_some_and(|sent| sent.emsg == EMsg::CLIENT_LOGON) {
+                            let mut body = Vec::new();
+                            ProtoWriter::new(&mut body).int32_field(1, 1);
+                            let header = CMsgProtoBufHeader {
+                                steamid: 1,
+                                client_sessionid: 1,
+                                ..Default::default()
+                            };
+                            shared.fire_message(&encode_proto_envelope(EMsg::CLIENT_LOGON_RESPONSE, &header, &body));
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+            });
+            let result = crate::steam::session::connect_and_logon(
+                &["wss://cm.example.com/".to_string()],
+                &login,
+                "",
+                &|| started.elapsed() > Duration::from_millis(500),
+                &|| Box::new(MockTransport { shared: Arc::clone(&shared) }),
+            );
+            done.store(true, SeqCst);
+            result.map(|_| ())
+        });
+        assert_eq!(result.err().as_deref(), Some("cancelled"));
+        assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+    }
+
     struct MockTransport {
         shared: Arc<MockTransportState>,
     }

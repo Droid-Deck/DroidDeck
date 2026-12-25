@@ -316,10 +316,13 @@ internal object SteamStore {
         DownloadQueue.enqueue(app, entry) { SteamInstallJob(app, appId, target.library.guest) }
     }
 
+    internal val signOuts = java.util.concurrent.atomic.AtomicInteger()
+
     internal fun restore(context: Context, item: CatalogItem) {
         val app = context.applicationContext
         val appId = item.id.toIntOrNull() ?: return
         val guest = item.extra[LIBRARY] ?: return
+        val seen = signOuts.get()
         work.execute {
             // Either client may have finished the install from where this download was paused.
             if (installedByAClient(app, appId)) {
@@ -328,6 +331,8 @@ internal object SteamStore {
                 return@execute
             }
             StoresState.post {
+                // Signed out since this restore began: it waits for the user like the downloads paused then.
+                if (signOuts.get() != seen) DownloadQueue.holdPaused(key(appId))
                 SavedQueue.remember(app, item, null)
                 val entry = DownloadEntry(Store.STEAM, item.id, item.title, cover = item.imageUrl, location = item.extra[LIBRARY_LABEL].orEmpty())
                 DownloadQueue.enqueue(app, entry) { SteamInstallJob(app, appId, guest) }
@@ -416,9 +421,20 @@ internal object SteamStore {
     private fun holds(folder: File, token: String?): Boolean =
         token != null && runCatching { File(folder, CLAIM).readText() == token }.getOrDefault(false)
 
-    private fun stamp(folder: File, token: String) {
-        folder.mkdirs()
-        File(folder, CLAIM).writeText(token)
+    /** Creates [folder] as this download's; false when something else put it there first. */
+    private fun stamp(folder: File, token: String): Boolean {
+        if (!folder.mkdirs()) {
+            if (folder.isDirectory) return false
+            throw java.io.IOException("could not create $folder")
+        }
+        try {
+            File(folder, CLAIM).writeText(token)
+        } catch (e: java.io.IOException) {
+            File(folder, CLAIM).delete()
+            folder.delete()
+            throw e
+        }
+        return true
     }
 
     /** Whether this download made [folder]: decided by its first attempt and kept for every resume. */
@@ -427,13 +443,22 @@ internal object SteamStore {
         if (marker.isFile) {
             val (name, token) = claimRecord(context, appId, guest) ?: return false
             if (name != folder.name || token == null) return false
-            if (!folder.exists()) runCatching { stamp(folder, token) }
+            if (!folder.exists()) stamp(folder, token)
             return holds(folder, token)
         }
         if (folder.exists()) return false
         val token = java.util.UUID.randomUUID().toString()
         marker.parentFile?.mkdirs()
-        return runCatching { marker.writeText("${folder.name}\n$token"); stamp(folder, token); true }.getOrDefault(false)
+        // A download that cannot record its folder fails here: it could neither clean up nor tell its folder on a resume.
+        try {
+            marker.writeText("${folder.name}\n$token")
+            if (stamp(folder, token)) return true
+        } catch (e: java.io.IOException) {
+            marker.delete()
+            throw e
+        }
+        marker.delete()
+        return false
     }
 
     /**
@@ -480,6 +505,7 @@ internal object SteamBackend : StoreBackend {
 
     override fun signOut(context: Context) {
         // A waiting job would otherwise sign in again by itself with the Steam client's saved login.
+        SteamStore.signOuts.incrementAndGet()
         DownloadQueue.pauseAll(Store.STEAM)
         SteamEngine.forget()
         SteamStore.forgetLibrary(context)

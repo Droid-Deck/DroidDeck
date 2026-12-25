@@ -218,6 +218,10 @@ pub(crate) fn connect_and_logon(
                 core.cell_id()
             ));
             wait_until(LICENSE_LIST_TIMEOUT, || stop() || core.license_list().is_some());
+            if stop() {
+                runtime.disconnect();
+                return Err("cancelled".to_string());
+            }
             return Ok(runtime);
         }
         let eresult = core.last_logon_eresult();

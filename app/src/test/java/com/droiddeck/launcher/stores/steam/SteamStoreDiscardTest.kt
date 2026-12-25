@@ -8,6 +8,7 @@ import com.droiddeck.launcher.stores.download.DownloadState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -111,36 +112,42 @@ class SteamStoreDiscardTest {
     }
 
     @Test
-    fun signingOutPausesSteamDownloadsAndLeavesNoneToStart() {
-        val cancels = java.util.Collections.synchronizedList(mutableListOf<Boolean>())
-        val release = CountDownLatch(1)
-        val runs = java.util.concurrent.atomic.AtomicInteger()
+    fun aFolderThatCannotBeCreatedFailsTheDownloadAndLeavesNoRecord() {
+        val blocked = File(common, "file").apply { writeText("x") }
+        assertThrows(java.io.IOException::class.java) { SteamStore.claimFolder(context, 7, guest, File(blocked, "Game")) }
+        assertFalse(File(context.filesDir, "${SteamStore.JOURNAL}/7").listFiles().orEmpty().any { it.name.startsWith("created-") })
+    }
+
+    /** Jobs that run until cancelled, whether their worker had made them yet or not when the sign-out came. */
+    @Test
+    fun signingOutPausesEverySteamDownload() {
+        val deletes = java.util.concurrent.atomic.AtomicBoolean(false)
         val keys = (1..4).map { n ->
             val entry = DownloadEntry(Store.STEAM, "signout$n", "Game $n")
             DownloadQueue.enqueue(context, entry) {
                 object : DownloadQueue.DownloadJob {
+                    private val cancelled = CountDownLatch(1)
+
                     override fun run(handle: DownloadQueue.JobHandle): String? {
-                        runs.incrementAndGet()
-                        release.await(10, TimeUnit.SECONDS)
+                        cancelled.await(30, TimeUnit.SECONDS)
                         return null
                     }
 
-                    override fun cancel(deleteFiles: Boolean) { cancels.add(deleteFiles) }
+                    override fun cancel(deleteFiles: Boolean) {
+                        if (deleteFiles) deletes.set(true)
+                        cancelled.countDown()
+                    }
                 }
             }
             entry.key
         }
         try {
             SteamBackend.signOut(context)
-            val started = cancels.size
-            assertTrue(started > 0)
-            assertTrue(cancels.none { it })
-            release.countDown()
-            Thread.sleep(500)
-            keys.forEach { assertEquals(DownloadState.PAUSED, DownloadQueue.entry(it)?.state) }
-            assertTrue(runs.get() <= started)
+            val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+            while (keys.any { DownloadQueue.entry(it)?.state != DownloadState.PAUSED } && System.nanoTime() < until) Thread.sleep(10)
+            assertEquals(List(keys.size) { DownloadState.PAUSED }, keys.map { DownloadQueue.entry(it)?.state })
+            assertFalse(deletes.get())
         } finally {
-            release.countDown()
             keys.forEach { DownloadQueue.cancel(context, it) }
         }
     }
