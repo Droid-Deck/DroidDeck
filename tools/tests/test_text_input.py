@@ -925,13 +925,23 @@ class TextInputTest(unittest.TestCase):
             self.assertIsNotNone(bridge.reserve_text(state, chr(character)))
             character += 1
         before = dict(state.codes)
+        grace = bridge.reserve_text.__globals__["REUSE_GRACE"]
         asked = []
+        state.typed_at = started = time.monotonic()
         self.assertIsNone(bridge.reserve_text(state, chr(character),
-                                              cancelled=lambda: not asked.append(1)))
-        self.assertEqual([1], asked)
+                                              cancelled=lambda: not asked.append(time.monotonic())))
+        self.assertEqual(1, len(asked))
+        self.assertGreaterEqual(asked[0] - started, grace)
         self.assertEqual(before, state.codes)
+        state.typed_at = started = time.monotonic()
+        self.assertIsNone(bridge.reserve_text(state, chr(character), deadline=started + grace / 2))
+        self.assertLess(time.monotonic() - started, grace / 2)
+        self.assertEqual(before, state.codes)
+        held, oldest = bridge.held_keys, list(before)[:2]
+        bridge.held_keys = lambda handle: held(handle) | {before[oldest[0]]}
         self.assertIsNotNone(bridge.reserve_text(state, chr(character), cancelled=lambda: False))
-        self.assertNotEqual(before, state.codes)
+        self.assertIn(oldest[0], state.codes)
+        self.assertNotIn(oldest[1], state.codes)
 
     def test_two_displays_route_to_the_format8_property(self):
         self.assert_routing(lambda root, display: root.set_string(FOCUS_PROPERTY, display))

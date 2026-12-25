@@ -334,11 +334,11 @@ class XBridge:
                 return False
             time.sleep(0.002)
 
-    def reserve_text(self, state, text, keep=(), cancelled=None):
+    def reserve_text(self, state, text, keep=(), cancelled=None, deadline=None):
         """The key for every keysym text needs; None (and nothing typed) when no room is left.
 
         The keys of the keysyms in keep stay as they are. A frame cancelled by the time it
-        would take over older keys takes none.
+        would take over older keys takes none, and so does one with no time left to wait.
         """
         handle = state.handle
         needed = []
@@ -364,8 +364,16 @@ class XBridge:
                     _log_capacity_exhausted()
                     return None
                 # Give the client time to decode what was typed before its keys change.
-                time.sleep(max(0.0, state.typed_at + REUSE_GRACE - time.monotonic()))
+                ready = state.typed_at + REUSE_GRACE
+                if deadline is not None and ready > deadline:
+                    return None
+                time.sleep(max(0.0, ready - time.monotonic()))
                 if cancelled is not None and cancelled():
+                    return None
+                held = self.held_keys(handle)
+                spare = [keysym for keysym in spare if state.codes[keysym] not in held]
+                if len(spare) < short:
+                    _log_capacity_exhausted()
                     return None
                 for keysym in spare[:short]:
                     keycode = state.codes.pop(keysym)
@@ -385,7 +393,7 @@ class XBridge:
                 return None
         return {keysym: keys.get(keysym) or (state.codes[keysym], 0) for keysym in needed}
 
-    def type_text(self, state, text, keys, cancelled=None):
+    def type_text(self, state, text, keys, cancelled=None, deadline=None):
         """Type text with the keys reserve_text gave for the whole frame."""
         handle = state.handle
         for character in text:
@@ -393,7 +401,7 @@ class XBridge:
             keycode, shift = keys[keysym]
             # The player can press keys or Caps Lock after the frame's keys were chosen.
             if keycode not in state.owned and not self.still_types(state, keysym, keycode, shift):
-                fresh = self.reserve_text(state, character, keys, cancelled)
+                fresh = self.reserve_text(state, character, keys, cancelled, deadline)
                 if fresh is None:
                     return False
                 keycode, shift = fresh[keysym]
@@ -666,7 +674,7 @@ def deliver(bridge, text, cancelled=None, input_method=None):
     # no keycodes.
     deadline = time.monotonic() + DELIVERY_BUDGET
     typed = ''.join(run for run in runs if run.isascii() or not can_paste)
-    keys = bridge.reserve_text(state, typed, cancelled=cancelled) if typed else {}
+    keys = bridge.reserve_text(state, typed, (), cancelled, deadline) if typed else {}
     if keys is None:
         return False
     for run in runs:
@@ -683,11 +691,11 @@ def deliver(bridge, text, cancelled=None, input_method=None):
         if not run.isascii() and can_paste:
             if cancelled is not None and cancelled():
                 return False
-            fallback = bridge.reserve_text(state, run, keys, cancelled)
+            fallback = bridge.reserve_text(state, run, keys, cancelled, deadline)
             if fallback is None:
                 return False
             keys.update(fallback)
-        if not bridge.type_text(state, run, keys, cancelled):
+        if not bridge.type_text(state, run, keys, cancelled, deadline):
             return False
     return True
 
