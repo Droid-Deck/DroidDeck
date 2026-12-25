@@ -116,13 +116,13 @@ internal object ProtectedFiles {
     /** A folder counts with all that is in it, because deleting it here is final. */
     fun mark(context: Context, file: File): FileMark = FileMark(run(context, marking(file)).trim(), GUARDED, 0)
 
-    /** On a card a file is told by its two ends, or with [full] by all of it. */
+    /** On a card a file is told by its two ends, or with [full] by all of it, whatever its date says. */
     internal fun marking(file: File, full: Boolean = false): String {
         val item = quote("./" + file.name)
         // A FAT card makes up new inode numbers whenever it is read again, and keeps times to two seconds.
         val sum = if (full) "cksum <\"\$f\"" else "{ head -c 65536 \"\$f\"; tail -c 65536 \"\$f\"; } | cksum"
         val facts = if (FileMark.lasting(file)) "find $item -exec stat -c '%i|%s|%y|%z|%n' {} +"
-            else "{ find $item -exec stat -c '%s|%Y|%n' {} +; find $item -type f -exec sh -c 'for f; do echo \"\$($sum) \$f\"; done' sh {} +; }"
+            else "{ find $item -exec stat -c '%s|${if (full) "" else "%Y"}|%n' {} +; find $item -type f -exec sh -c 'for f; do echo \"\$($sum) \$f\"; done' sh {} +; }"
         return "cd ${quote(file.parentFile!!.invariantSeparatorsPath)} && $facts | sort | cksum"
     }
 
@@ -130,7 +130,7 @@ internal object ProtectedFiles {
         run(context, "du -sk ${quote(file.path)}").trim().substringBefore('\t').substringBefore(' ').toLongOrNull()?.times(1024) ?: 0L
 
     /** [left] is why the original of a move could not be taken away. */
-    class Transferred(val file: File, val mark: FileMark, val left: Throwable? = null)
+    class Transferred(val file: File, val mark: FileMark, val left: Throwable? = null, internal val seal: String = "")
 
     /** Runs a script and gives back what it printed. */
     internal fun interface Shell { fun run(script: String, cancelled: () -> Boolean): String }
@@ -153,28 +153,40 @@ internal object ProtectedFiles {
         var held = false
         fun stop() { if (cancelled()) throw CancellationException() }
         fun erase(file: File) { if (!FileOps.delete(file)) throw FileFaultException(FileFault.NO_ACCESS, file.path) }
-        fun takeBack(copy: Transferred) {
-            if (guarded(copy.file)) shell.run(unchanged(copy.file, copy.mark.id.orEmpty()) + removal(copy.file), never)
-            else if (copy.mark.holds(copy.file)) erase(copy.file)
+        fun hidden(file: File) = !guarded(file) && isPrivate(file)
+        /** Any write to the copy since it got its name counts, because one of the two is about to go. Empty where the shell cannot look. */
+        fun intact(copy: Transferred): String {
+            if (!hidden(copy.file)) return unchanged(copy.file, copy.seal, full = true)
+            if (FileMark.exact(copy.file) != copy.seal) throw FileFaultException(FileFault.CHANGED)
+            return ""
         }
-        /** Only while both the original is still what was copied and the copy is still there. */
+        fun takeBack(copy: Transferred) {
+            val check = intact(copy)
+            if (guarded(copy.file)) shell.run(check + removal(copy.file), never)
+            else {
+                if (check.isNotEmpty()) shell.run(check, never)
+                erase(copy.file)
+            }
+        }
+        /** Only while both the original is still what was copied and so is the copy. */
         fun takeOriginal(was: String, copy: Transferred) {
-            val there = if (guarded(copy.file)) unchanged(copy.file, copy.mark.id.orEmpty()) else ""
+            val check = intact(copy)
             if (guarded(from)) {
-                if (there.isEmpty() && !copy.mark.holds(copy.file)) throw FileFaultException(FileFault.CHANGED)
-                shell.run(unchanged(from, was, full = true) + there + removal(from), never)
+                shell.run(unchanged(from, was, full = true) + check + removal(from), never)
                 return
             }
-            if (there.isNotEmpty()) shell.run(there, never)
-            if (FileMark.exact(from) != was || there.isEmpty() && !copy.mark.holds(copy.file)) throw FileFaultException(FileFault.CHANGED)
+            if (check.isNotEmpty()) shell.run(check, never)
+            if (FileMark.exact(from) != was) throw FileFaultException(FileFault.CHANGED)
             erase(from)
         }
         fun publish(item: File): Transferred {
             repeat(NAMES_TRIED) {
                 val target = FileNames.free(to) { if (guarded(it)) shell.run(presence(it), never).trim() == "yes" else FileNames.exists(it) }
                 try {
-                    val mark = shell.run(commit(item, target, held = true), never).trim().lines().last()
-                    return Transferred(target, if (guarded(target)) FileMark(mark, GUARDED, 0) else FileMark.whole(target) ?: throw FileFaultException(FileFault.MISSING, target.path))
+                    val script = commit(item, target, held = true) + if (move) "\n" + marking(target, full = true) else ""
+                    val lines = shell.run(script, never).trim().lines()
+                    val mark = if (guarded(target)) FileMark(lines[lines.size - if (move) 2 else 1], GUARDED, 0) else FileMark.whole(target) ?: throw FileFaultException(FileFault.MISSING, target.path)
+                    return Transferred(target, mark, seal = if (move) lines.last() else "")
                 } catch (e: FileFaultException) {
                     if (e.fault != FileFault.EXISTS) throw e
                 }
@@ -206,7 +218,12 @@ internal object ProtectedFiles {
                 stop()
                 if (!FileOps.moveWithProgress(item, holder, null, cancelled)) { stop(); throw FileFaultException(FileFault.NO_ACCESS, to.path) }
                 stop()
-                FileNames.put(holder, to, over = false).let { Transferred(it, FileMark.whole(it) ?: throw FileFaultException(FileFault.MISSING, it.path)) }
+                FileNames.naming {
+                    val target = FileNames.put(holder, to, over = false)
+                    fun gone() = FileFaultException(FileFault.MISSING, target.path)
+                    val seal = if (move) FileMark.exact(target) ?: throw gone() else ""
+                    Transferred(target, FileMark.whole(target) ?: throw gone(), seal = seal)
+                }
             } else {
                 held = true
                 val item = File(holder, "item")

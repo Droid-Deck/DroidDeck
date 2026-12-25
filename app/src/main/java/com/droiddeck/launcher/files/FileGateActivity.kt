@@ -151,7 +151,7 @@ internal object FileGate {
     }
 
     /** An archive is told by its name, which the sender can keep apart from the file. */
-    internal fun opensAlike(name: String, real: File): Boolean = FileKinds.of(name) != FileKind.ARCHIVE || FileKinds.of(real.name) == FileKind.ARCHIVE
+    internal fun opensAlike(name: String, real: File): Boolean = FileKinds.of(name) != FileKind.ARCHIVE || FileKinds.of(real.name) == FileKind.ARCHIVE && ArchiveFormat.of(name) == ArchiveFormat.of(real.name)
 
     /** Whoever sends this decides how much there is, so it stops while there is still room for everything else. */
     internal fun keep(input: java.io.InputStream, copy: File, size: Long, cancelled: () -> Boolean = { false }, free: () -> Long): File {

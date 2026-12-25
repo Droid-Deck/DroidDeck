@@ -634,8 +634,8 @@ internal object Archives {
         }
     }
 
-    /** Packs [sources] into [target], which only appears once it is complete. */
-    fun pack(sources: List<File>, target: File, format: PackFormat, level: PackLevel, password: String?, host: ArchiveHost) {
+    /** Packs [sources] into [target], which only appears once it is complete. Returns what it was then. */
+    fun pack(sources: List<File>, target: File, format: PackFormat, level: PackLevel, password: String?, host: ArchiveHost): FileMark? {
         val part = File.createTempFile(".droiddeck-", ".part", target.parentFile)
         try {
             when (format) {
@@ -643,7 +643,10 @@ internal object Archives {
                 PackFormat.SEVEN_ZIP -> packSevenZip(sources, part, level, password, host)
                 else -> packTar(sources, part, format, level, host)
             }
-            FileNames.naming { Files.move(part.toPath(), target.toPath()) }
+            return FileNames.naming {
+                Files.move(part.toPath(), target.toPath())
+                FileMark.of(target)
+            }
         } finally {
             part.delete()
         }

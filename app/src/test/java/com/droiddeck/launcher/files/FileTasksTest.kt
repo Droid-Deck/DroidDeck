@@ -694,6 +694,70 @@ class FileTasksTest {
         Files.move(other.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
     }
 
+    @Test fun aMoveKeepsTheOriginalOfAFreshCopyThatWasWrittenInPlace() {
+        for (early in listOf(true, false)) {
+            val source = file(from, "$early", "mine")
+            val copy = File(to, "$early")
+            val date = source.lastModified()
+            fun write() { copy.writeText("his!"); copy.setLastModified(date) }
+            val host = Mover { if (it == copy && !early) write(); true }
+            host.mover.copyToMove(source, copy)
+            if (early) write()
+            host.mover.settle()
+            assertEquals("mine", source.readText())
+            assertEquals(listOf(source.path), host.failures)
+        }
+    }
+
+    @Test fun aMergeLeavesAFolderThatWasReplacedSinceItWasMarked() {
+        file(from, "in/a", "mine")
+        file(to, "in/b", "b")
+        val folder = File(from, "in")
+        org.junit.Assume.assumeTrue("needs inodes", FileMark.of(folder)!!.id != null)
+        var swapped = false
+        val late = object : File(folder.path) {
+            override fun listFiles(): Array<File>? {
+                if (!swapped) { swapped = true; assertTrue(folder.renameTo(File(from, "moved"))); file(from, "in/theirs", "theirs") }
+                return super.listFiles()
+            }
+        }
+        val host = Mover()
+        assertNull(host.mover.move(late, File(to, "in"), FileMark.whole(folder)))
+        assertEquals(listOf(folder.path), host.failures)
+        assertEquals("theirs", File(from, "in/theirs").readText())
+        assertEquals(listOf("b"), File(to, "in").list()!!.toList())
+    }
+
+    @Test fun aNameGivenToRecoverAFileCanBeUndone() {
+        for (n in 0..3) file(from, "$n", "was $n")
+        val end = run(TaskSpec.Rename((0..2).map { File(from, "$it") to File(from, "${it + 1}") }))
+        assertEquals("was 0", File(from, "1").readText())
+        assertEquals("was 1", File(from, "1 (1)").readText())
+        val back = run(end.undo!!)
+        assertEquals(back.failures.toString(), TaskState.DONE, back.state)
+        assertEquals((0..3).map { "$it" }, from.list()!!.sorted())
+        for (n in 0..3) assertEquals("was $n", File(from, "$n").readText())
+    }
+
+    @Test fun aRenameLeavesWhatTookThePlaceOfAParkedFile() {
+        file(from, "1", "one")
+        file(from, "2", "two")
+        var swapped = false
+        val late = object : File(from, "1") {
+            override fun toPath(): java.nio.file.Path = super.toPath().also {
+                val parked = from.listFiles()!!.filter { it.name.startsWith(".droiddeck-rename-") }
+                if (!swapped && parked.size == 1 && File(from, "2").exists()) { swapped = true; parked.forEach { swap(it) } }
+            }
+        }
+        val end = run(TaskSpec.Rename(listOf(File(from, "1") to File(from, "2"), File(from, "2") to late)))
+        org.junit.Assume.assumeTrue("needs inodes", FileMark.of(from)!!.id != null)
+        assertTrue(swapped)
+        assertTrue(end.failures.toString(), end.failures.isNotEmpty() && end.failures.all { it.fault == FileFault.CHANGED })
+        assertEquals("one", File(from, "2").readText())
+        assertFalse(File(from, "1").exists())
+        assertEquals("his!", from.listFiles()!!.single { it.name != "2" }.readText())
+    }
+
     @Test fun aMoveKeepsAnOriginalThatIsNotTheOneItCopied() {
         val source = file(from, "a", "mine").apply { setLastModified(1_700_000_000_000) }
         val host = Mover()
@@ -814,7 +878,7 @@ class FileTasksTest {
     }
 
     /** Runs the protected scripts in the shell of this computer. [after] sees each one once it has run. */
-    private fun protectedMove(source: File, target: File, cancelled: () -> Boolean = { false }, after: (String) -> Unit = {}): ProtectedFiles.Transferred {
+    private fun protectedMove(source: File, target: File, cancelled: () -> Boolean = { false }, guarded: (File) -> Boolean = { true }, after: (String) -> Unit = {}): ProtectedFiles.Transferred {
         val shell = ProtectedFiles.Shell { script, _ ->
             val process = runCatching { ProcessBuilder("sh", file(tmp.root, "script", script).invariantSeparatorsPath).redirectErrorStream(true).start() }.getOrNull()
             org.junit.Assume.assumeTrue("no shell here", process != null)
@@ -823,7 +887,23 @@ class FileTasksTest {
             after(script)
             text
         }
-        return ProtectedFiles.transfer(shell, { true }, tmp.newFolder(), source, target, true, cancelled)
+        return ProtectedFiles.transfer(shell, guarded, tmp.newFolder(), source, target, true, cancelled)
+    }
+
+    @Test fun aProtectedMoveKeepsTheOriginalWhenItsCopyIsWrittenInPlace() {
+        for (outside in listOf(true, false)) {
+            val kept = file(from, "$outside", "mine")
+            val copy = File(to, "$outside")
+            org.junit.Assume.assumeTrue("needs change times", runCatching { Files.getAttribute(kept.toPath(), "unix:ctime") }.isSuccess)
+            val end = runCatching {
+                protectedMove(kept, copy, guarded = { !outside || it.startsWith(from) }) {
+                    if (it == "sync") { val date = copy.lastModified(); Thread.sleep(20); copy.writeText("his!"); copy.setLastModified(date) }
+                }
+            }
+            assertEquals(FileFault.CHANGED, FileFault.of(end.exceptionOrNull()!!))
+            assertEquals("mine", kept.readText())
+            assertEquals("his!", copy.readText())
+        }
     }
 
     @Test fun aProtectedMoveTakesTheOriginalLast() {

@@ -85,6 +85,8 @@ class FileGateTest {
     @Test fun `an archive kept under another name is still opened as one`() {
         assertFalse(FileGate.opensAlike("mods.zip", File("/storage/emulated/0/Download/blob.bin")))
         assertTrue(FileGate.opensAlike("mods.zip", File("/storage/emulated/0/Download/1.zip")))
+        assertFalse(FileGate.opensAlike("mods.tar.gz", File("/storage/emulated/0/Download/blob.gz")))
+        assertTrue(FileGate.opensAlike("mods.tar.gz", File("/storage/emulated/0/Download/blob.tgz")))
         assertTrue(FileGate.opensAlike("notes.txt", File("/storage/emulated/0/Download/blob.bin")))
     }
 

@@ -221,6 +221,49 @@ class ShareServerTest {
         assertTrue(runCatching { ask("GET", "/list?path=") }.isFailure)
     }
 
+    /** Starts sending ten bytes to [path], runs [then] with five of them there, and hangs up. */
+    private fun halfAnUpload(path: String, dir: File, then: () -> Unit) = Socket(InetAddress.getLoopbackAddress(), server.port).use { socket ->
+        val head = listOf("PUT /file?path=$path HTTP/1.1", "Host: 127.0.0.1:${server.port}", "X-Files: 1", "Cookie: $cookie", "Content-Length: 10")
+        socket.getOutputStream().apply { write((head.joinToString("\r\n") + "\r\n\r\n12345").toByteArray()); flush() }
+        assertTrue("the upload never started", soon { dir.list()!!.any { it.endsWith(".part") } })
+        then()
+    }
+
+    private fun soon(done: () -> Boolean): Boolean {
+        val end = System.nanoTime() + 5_000_000_000L
+        while (!done() && System.nanoTime() < end) Thread.sleep(5)
+        return done()
+    }
+
+    /** The way to [dir] that lasts while it is open. */
+    private fun held(dir: File): HeldFolder {
+        val open = java.nio.channels.FileChannel.open(dir.toPath(), java.nio.file.StandardOpenOption.READ)
+        val at = File("/proc/self/fd").listFiles()!!.last { runCatching { it.canonicalFile == dir.canonicalFile }.getOrDefault(false) }
+        return HeldFolder(at) { open.close() }
+    }
+
+    @Test fun `an upload that breaks off leaves nothing in a folder that was renamed meanwhile`() {
+        org.junit.Assume.assumeTrue("needs /proc", File("/proc/self/fd").isDirectory)
+        server.close()
+        server = ShareServer(root, InetAddress.getLoopbackAddress(), 0, PIN, { "page".toByteArray() }, JSONObject(), 60_000, {}, {}, hold = ::held)
+        signIn()
+        val moved = File(root, "Moved")
+        halfAnUpload("Saves%2Flate.txt", File(root, "Saves")) { assertTrue(File(root, "Saves").renameTo(moved)) }
+        assertTrue(soon { moved.list()!!.none { it.endsWith(".part") } })
+        assertEquals(listOf("slot 1.sav"), moved.list()!!.toList())
+    }
+
+    @Test fun `uploads leave room for everything else, also together`() {
+        server.close()
+        server = ShareServer(root, InetAddress.getLoopbackAddress(), 0, PIN, { "page".toByteArray() }, JSONObject(), 60_000, {}, {}, free = { FileGate.SPARE + 14 })
+        signIn()
+        fun refused(size: Int) = assertEquals(507, ask("PUT", "/file?path=more.txt", headers = mine + "Content-Length: $size").code)
+        refused(15)
+        halfAnUpload("late.txt", root) { refused(10) }
+        assertTrue(soon { root.list()!!.none { it.endsWith(".part") } })
+        assertTrue(soon { ask("PUT", "/file?path=more.txt", ByteArray(14), mine).code == 200 })
+    }
+
     /** A server that holds on to the folder itself, as the app's does, with the way to it and what a card would say of its path. */
     private fun holding(test: (ShareServer) -> Unit) {
         val numbers = File("/proc/self/fd")

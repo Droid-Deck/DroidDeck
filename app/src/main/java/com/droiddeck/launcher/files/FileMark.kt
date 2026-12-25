@@ -70,7 +70,7 @@ internal data class FileMark(val id: String?, val size: Long, val modified: Long
 
         /**
          * For taking an original away for good, where every write since [file] was read has to show. Cards tell too little
-         * about a file, so there all of it is read. Null when something cannot be read.
+         * about a file, and may round its date later, so there all of it is read instead. Null when something cannot be read.
          */
         fun exact(file: File, cancelled: () -> Boolean = { false }): String? {
             val steady = lasting(file)
@@ -81,7 +81,7 @@ internal data class FileMark(val id: String?, val size: Long, val modified: Long
                 val path = one.toPath()
                 val own = Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
                 val more = if (steady) runCatching { Files.readAttributes(path, "unix:ino,ctime", LinkOption.NOFOLLOW_LINKS).toSortedMap().toString() }.getOrDefault("") else ""
-                val facts = if (own.isDirectory) "folder" else "${own.size()}|${own.lastModifiedTime()}"
+                val facts = if (own.isDirectory) "folder" else "${own.size()}|${if (steady) own.lastModifiedTime() else ""}"
                 sum.update("${one.path.length}|${one.path}|$facts|$more\n".toByteArray())
                 if (own.isDirectory) (one.listFiles() ?: throw IOException(one.path)).sorted().forEach(::step)
                 else if (!steady && own.isRegularFile) one.inputStream().use { input ->

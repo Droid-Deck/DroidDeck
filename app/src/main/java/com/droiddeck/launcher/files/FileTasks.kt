@@ -514,18 +514,18 @@ internal class FileTask(
         }
         val levels = known.groupBy { (from, _) -> generateSequence(from) { it.parentFile }.count() }.toSortedMap(reverseOrder()).values
         val done = ArrayList<ArrayList<Pair<File, File>>>()
-        val parked = LinkedHashMap<File, File>()
+        val parked = LinkedHashMap<File, Parked>()
         val marks = HashMap<File, FileMark>()
         try {
             for (level in levels) {
                 done += ArrayList<Pair<File, File>>()
                 renameLevel(level, done.last(), parked, marks, own)
-                unpark(parked)
+                unpark(parked, done.last(), marks)
             }
         } catch (e: CancellationException) {
             for (level in done.asReversed()) {
                 stepAside(level, parked, marks)
-                unpark(parked)
+                unpark(parked, level, marks)
             }
             throw e
         } finally {
@@ -543,8 +543,19 @@ internal class FileTask(
         }
     }
 
+    /** A file on its way to another name, and what it was when it got the one it waits under. */
+    private class Parked(val via: File, private val mark: FileMark?) {
+        fun check() { if (mark?.holds(via) != true) throw FileFaultException(FileFault.CHANGED, via.path) }
+    }
+
+    private fun park(file: File, via: File): Parked {
+        java.nio.file.Files.move(file.toPath(), via.toPath())
+        val mark = FileMark.of(via)
+        return Parked(via, mark?.renamed(via)?.takeIf { it.holds(via) } ?: mark)
+    }
+
     /** Names that swap, shift along, or only change case need a step through a name nothing uses, kept in [parked]. */
-    private fun renameLevel(items: List<Pair<File, File>>, done: MutableList<Pair<File, File>>, parked: MutableMap<File, File>, marks: MutableMap<File, FileMark>, own: Map<File, FileMark>) {
+    private fun renameLevel(items: List<Pair<File, File>>, done: MutableList<Pair<File, File>>, parked: MutableMap<File, Parked>, marks: MutableMap<File, FileMark>, own: Map<File, FileMark>) {
         val sources = items.map { it.first.path.lowercase() }.toSet()
         val targets = items.map { it.second.path.lowercase() }.toSet()
         val ready = items.filterIndexed { index, (from, to) ->
@@ -554,11 +565,10 @@ internal class FileTask(
                 if (to.path.lowercase() !in sources && FileNames.exists(to)) throw FileFaultException(FileFault.EXISTS)
                 if (from.path.lowercase() in targets) {
                     val via = File(from.parentFile, ".droiddeck-rename-$id-$index")
-                    FileNames.naming {
+                    parked[from] = FileNames.naming {
                         known(from, own)
-                        java.nio.file.Files.move(from.toPath(), via.toPath())
+                        park(from, via)
                     }
-                    parked[from] = via
                 }
                 true
             } catch (e: Exception) {
@@ -572,7 +582,8 @@ internal class FileTask(
             try {
                 if (FileNames.exists(to)) throw FileFaultException(FileFault.EXISTS)
                 FileNames.naming {
-                    val now = parked[from] ?: from
+                    parked[from]?.check()
+                    val now = parked[from]?.via ?: from
                     own[from]?.let { known(now, mapOf(now to it)) }
                     java.nio.file.Files.move(now.toPath(), to.toPath())
                     FileMark.of(to)?.let { marks[to] = it.renamed(to) }
@@ -586,16 +597,15 @@ internal class FileTask(
     }
 
     /** All of them step aside first: a new name can be the old name of a file that has yet to go back. */
-    private fun stepAside(done: MutableList<Pair<File, File>>, parked: MutableMap<File, File>, marks: Map<File, FileMark>) {
+    private fun stepAside(done: MutableList<Pair<File, File>>, parked: MutableMap<File, Parked>, marks: Map<File, FileMark>) {
         done.toList().forEachIndexed { index, pair ->
             val (from, to) = pair
             val via = File(from.parentFile, ".droiddeck-rename-$id-back-$index")
             try {
-                FileNames.naming {
+                parked[from] = FileNames.naming {
                     known(to, marks)
-                    java.nio.file.Files.move(to.toPath(), via.toPath())
+                    park(to, via)
                 }
-                parked[from] = via
                 done -= pair
             } catch (e: Exception) {
                 failures += TaskFailure(to.path, FileFault.of(e), e.message)
@@ -603,12 +613,20 @@ internal class FileTask(
         }
     }
 
-    private fun unpark(parked: MutableMap<File, File>) {
-        for ((from, via) in parked) {
+    /** Where the old name is taken by now, the file gets another one, which counts as a rename that can be undone. */
+    private fun unpark(parked: MutableMap<File, Parked>, done: MutableList<Pair<File, File>>, marks: MutableMap<File, FileMark>) {
+        for ((from, one) in parked) {
             try {
-                FileNames.put(via, from, over = false)
+                FileNames.naming {
+                    one.check()
+                    val placed = FileNames.put(one.via, from, over = false)
+                    if (placed != from) {
+                        done += from to placed
+                        FileMark.of(placed)?.let { marks[placed] = it.renamed(placed) }
+                    }
+                }
             } catch (e: Exception) {
-                failures += TaskFailure(via.path, FileFault.of(e), e.message)
+                failures += TaskFailure(one.via.path, FileFault.of(e), e.message)
             }
         }
         parked.clear()
@@ -712,8 +730,8 @@ internal class FileTask(
         totalBytes = bytes
         totalItems = items
         val target = FileNames.free(spec.target)
-        Archives.pack(spec.sources, target, spec.format, spec.level, spec.password, this)
+        val mark = Archives.pack(spec.sources, target, spec.format, spec.level, spec.password, this)
         results += target
-        undo = TaskSpec.Trash(listOf(target), marks = listOfNotNull(FileMark.of(target)?.let { target to it }).toMap())
+        undo = TaskSpec.Trash(listOf(target), marks = listOfNotNull(mark?.let { target to it }).toMap())
     }
 }

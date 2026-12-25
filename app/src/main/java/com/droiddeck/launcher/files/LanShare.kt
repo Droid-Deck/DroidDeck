@@ -1,6 +1,10 @@
 package com.droiddeck.launcher.files
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
 import android.os.ParcelFileDescriptor
 import com.droiddeck.launcher.R
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,6 +40,11 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
+/** A folder that is kept open. [at] leads to it whatever happens to its name. */
+internal class HeldFolder(val at: File, private val release: () -> Unit = {}) : java.io.Closeable {
+    override fun close() = release()
+}
+
 /** One folder, offered to browsers on the same network behind a PIN for as long as it is switched on. */
 internal object LanShare {
     data class Session(val root: File, val address: String, val pin: String, val id: Long = 0)
@@ -46,6 +55,7 @@ internal object LanShare {
     val session: StateFlow<Session?> = state.asStateFlow()
     private var server: ShareServer? = null
     private var count = 0L
+    private var unwatch: (() -> Unit)? = null
 
     @Synchronized
     fun start(context: Context, root: File): Boolean {
@@ -53,19 +63,44 @@ internal object LanShare {
         val address = localAddress() ?: return false
         val pin = "%06d".format(Locale.ROOT, SecureRandom().nextInt(1_000_000))
         val app = context.applicationContext
-        // Whatever happens to its name, this stays the folder that was chosen.
-        val held = try { ParcelFileDescriptor.open(root, ParcelFileDescriptor.MODE_READ_ONLY) } catch (_: IOException) { return false }
-        val at = File("/proc/self/fd/" + held.fd)
+        val held = try { hold(root) } catch (_: IOException) { return false }
         val made = try {
-            ShareServer(at.canonicalFile, address, PORT, pin, { app.resources.openRawResource(R.raw.share_page).use { it.readBytes() } }, labels(app), IDLE_MS, { FileTasks.touched() }, ::ended, at = at) { runCatching { held.close() } }
+            ShareServer(held.at.canonicalFile, address, PORT, pin, { app.resources.openRawResource(R.raw.share_page).use { it.readBytes() } }, labels(app), IDLE_MS, { FileTasks.touched() }, ::ended, at = held.at, release = held::close, hold = ::hold)
         } catch (_: IOException) {
-            runCatching { held.close() }
+            held.close()
             return false
         }
         server = made
         state.value = Session(root, "http://" + address.hostAddress + ":" + made.port, pin, ++count)
-        FileTaskService.hold(app)
-        return true
+        // Without the service, Android would end the sharing at any moment and nothing would show that it is on.
+        if (FileTaskService.hold(app) || FileTaskService.running) {
+            watch(app, root)
+            return true
+        }
+        stop()
+        return false
+    }
+
+    /** Android ends an app that still has a file open on a card that is being taken out. */
+    private fun watch(app: Context, root: File) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                val volume = intent.data?.path ?: return
+                if (root.path == volume || root.path.startsWith("$volume/")) stop()
+            }
+        }
+        val filter = IntentFilter(Intent.ACTION_MEDIA_EJECT).apply {
+            addAction(Intent.ACTION_MEDIA_UNMOUNTED)
+            addAction(Intent.ACTION_MEDIA_BAD_REMOVAL)
+            addDataScheme("file")
+        }
+        if (Build.VERSION.SDK_INT >= 33) app.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED) else app.registerReceiver(receiver, filter)
+        unwatch = { runCatching { app.unregisterReceiver(receiver) } }
+    }
+
+    private fun hold(dir: File): HeldFolder {
+        val open = ParcelFileDescriptor.open(dir, ParcelFileDescriptor.MODE_READ_ONLY)
+        return HeldFolder(File("/proc/self/fd/" + open.fd)) { runCatching { open.close() } }
     }
 
     /** For a button that may be pressed late: only the sharing it was made for. */
@@ -74,6 +109,8 @@ internal object LanShare {
 
     @Synchronized
     fun stop() {
+        unwatch?.invoke()
+        unwatch = null
         server?.close()
         server = null
         state.value = null
@@ -103,7 +140,8 @@ internal object LanShare {
 internal class ShareServer(
     private val root: File, address: InetAddress, wantedPort: Int, private val pin: String, private val page: () -> ByteArray, private val labels: JSONObject,
     private val idleMs: Long, private val onChange: () -> Unit, private val onClosed: (ShareServer) -> Unit, private val setupMs: Long = 15_000,
-    private val at: File = root, private val release: () -> Unit = {},
+    private val at: File = root, private val release: () -> Unit = {}, private val hold: (File) -> HeldFolder = { HeldFolder(it) },
+    private val free: (File) -> Long = { it.usableSpace },
 ) {
     /** Until [trusted], everything a visitor sends has to arrive within one deadline, or a few slow ones could hold every place. */
     private class Incoming(private val client: Socket, setupMs: Long) : java.io.FilterInputStream(client.getInputStream()) {
@@ -147,6 +185,8 @@ internal class ShareServer(
     private val pool = Executors.newCachedThreadPool { Thread(it, "file-share").apply { isDaemon = true } }
     private val clients = ConcurrentHashMap.newKeySet<Socket>()
     private val commit = Any()
+    /** What uploads under way have yet to write. */
+    private val promised = java.util.concurrent.atomic.AtomicLong()
     private var stopped = false
     @Volatile private var lastUse = System.nanoTime()
 
@@ -363,28 +403,44 @@ internal class ShareServer(
         val parent = target.parentFile ?: throw Refused(400)
         val length = request.length
         if (target == at || FileNames.problem(target.name, named(parent)) != null) throw Refused(400)
-        if (length > parent.usableSpace) throw Refused(507)
         // Files from before 1970 have a negative date, which a file here cannot be given.
         val modified = request.query["time"]?.toLongOrNull()?.takeIf { it >= 0 }
-        val part = File.createTempFile(".droiddeck-", ".part", parent)
-        try {
-            part.outputStream().use { file ->
-                val buffer = ByteArray(256 * 1024)
-                var left = length
-                while (left > 0) {
-                    val read = request.body.read(buffer, 0, minOf(left, buffer.size.toLong()).toInt())
-                    if (read < 0) throw IOException("cut off")
-                    file.write(buffer, 0, read)
-                    left -= read
-                }
-                file.fd.sync()
+        // The folder can get another name meanwhile, and what is left of the upload still has to go.
+        val folder = try { hold(parent) } catch (_: IOException) { throw Refused(404) }
+        folder.use {
+            var left = length
+            synchronized(promised) {
+                if (length > free(parent) - FileGate.SPARE - promised.get()) throw Refused(507)
+                promised.addAndGet(length)
             }
-            modified?.let { part.setLastModified(it) }
-            val placed = committing { place(part, target) }
-            onChange()
-            json(out, JSONObject().put("name", placed.name))
-        } finally {
-            part.delete()
+            var part: File? = null
+            try {
+                val made = File.createTempFile(".droiddeck-", ".part", folder.at).also { part = it }
+                made.outputStream().use { file ->
+                    val buffer = ByteArray(256 * 1024)
+                    var unchecked = 0L
+                    while (left > 0) {
+                        val read = request.body.read(buffer, 0, minOf(left, buffer.size.toLong()).toInt())
+                        if (read < 0) throw IOException("cut off")
+                        file.write(buffer, 0, read)
+                        left -= read
+                        promised.addAndGet(-read.toLong())
+                        unchecked += read
+                        if (unchecked >= FileGate.CHECKED) {
+                            if (free(folder.at) < FileGate.SPARE) throw IOException("the storage is filling up")
+                            unchecked = 0
+                        }
+                    }
+                    file.fd.sync()
+                }
+                modified?.let { made.setLastModified(it) }
+                val placed = committing { place(made, target) }
+                onChange()
+                json(out, JSONObject().put("name", placed.name))
+            } finally {
+                promised.addAndGet(-left)
+                part?.delete()
+            }
         }
     }
 
