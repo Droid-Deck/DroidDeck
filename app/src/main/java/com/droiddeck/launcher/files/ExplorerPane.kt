@@ -60,6 +60,9 @@ import androidx.compose.ui.draganddrop.DragAndDropTransferData
 import androidx.compose.ui.draganddrop.toAndroidDragEvent
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -373,7 +376,12 @@ internal fun paneSummary(tab: PaneTab): String {
 private fun Modifier.dragSource(state: ExplorerState, tab: PaneTab, entry: () -> FileEntry): Modifier {
     if (tab.place == Place.Trash) return this
     val context = LocalContext.current
-    return dragAndDropSource {
+    // Without a picture of its own, the modifier keeps drawing the row from a recording that new text of the same width does not renew.
+    val picture = rememberGraphicsLayer()
+    return drawWithContent {
+        picture.record { this@drawWithContent.drawContent() }
+        drawLayer(picture)
+    }.dragAndDropSource(drawDragDecoration = { drawLayer(picture) }) {
         awaitEachGestureThen({ mouse ->
             val held = entry()
             val dragged = state.subject(tab, held)
