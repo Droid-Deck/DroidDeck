@@ -1664,13 +1664,23 @@ case $mode in
             _dd_store_by=$_by
             step "memory: moves to storage go by $_by"
           fi
-          [ "$_dd_force" != 1 ] || return 0
-          [ "$_dd_file" -lt 0 ] || [ "$_dd_file" -ge $((_ram / $2)) ] || return 0
-          if [ "$_dd_psi" -ge 0 ]; then
-            [ "$_dd_psi" -ge "$1" ]
+          if [ "$_dd_force" = 1 ]; then
+            _dd_store_why="available $((_dd_available / 1024)) MB, under $((_dd_floor / 2048)) MB"
+          elif [ "$_dd_file" -ge 0 ] && [ "$_dd_file" -lt $((_ram / $2)) ]; then
+            _dd_store_why="file cache $((_dd_file / 1024)) MB, under $((_ram / $2 / 1024)) MB"
+          elif [ "$_dd_psi" -ge "$1" ]; then
+            _dd_store_why="stalls $_dd_psi, limit $1 (hundredths of a percent)"
+          elif [ "$_dd_psi" -lt 0 ] && [ "$_dd_rate" -ge $((32 * 1024)) ]; then
+            _dd_store_why="memory falling $((_dd_rate / 1024)) MB/s, limit 32"
           else
-            [ "$_dd_rate" -ge $((32 * 1024)) ]
+            return 1
           fi
+        }
+        # ddspill and the job beside this loop stop once this file is there.
+        dd_store_end() {
+          [ -n "$_dd_store_pid" ] && [ ! -e /tmp/.dd-zram.store.end ] && kill -0 "$_dd_store_pid" 2>/dev/null || return 0
+          : > /tmp/.dd-zram.store.end
+          step "memory: move to storage ends early: $1"
         }
         # Which processes of the session have memory that a game leaves unused, by the first 15 letters of their names. Not
         # the game, gamescope or sound, nor Xwayland and wineserver, which a frame of the game waits for. Steam comes last:
@@ -1708,22 +1718,28 @@ case $mode in
           if [ /tmp/.dd-clock-shift -nt /tmp/.dd-zram.store.loaded ]; then
             printf 1 > /tmp/.dd-zram.store.loaded
             [ -z "$_dd_store_pid" ] || : > /tmp/.dd-zram.store.end
+            [ -z "$_dd_store_pid" ] || step "memory: move to storage ends early: the session was loaded"
             _dd_store_pid= _dd_store_from=$SECONDS _dd_store_step=0
           fi
           if [ "$_dd_game" != 1 ] || [ "$_dd_focus" != 0 ] || [ "$_dd_store_apps" != "$_dd_apps" ]; then
-            [ -z "$_dd_store_pid" ] || ! kill -0 "$_dd_store_pid" 2>/dev/null || : > /tmp/.dd-zram.store.end
+            dd_store_end "game $_dd_game, focus $_dd_focus, apps$_dd_apps"
             _dd_store_apps=$_dd_apps _dd_store_from=$SECONDS _dd_store_step=0
             return 0
           fi
           [ ! -e /tmp/.dd-zram.hold ] || return 0
           if [ -n "$_dd_store_pid" ] && kill -0 "$_dd_store_pid" 2>/dev/null; then
-            ! dd_store_strained 2000 30 || : > /tmp/.dd-zram.store.end
+            ! dd_store_strained 2000 30 || dd_store_end "$_dd_store_why"
             return 0
           fi
           local _wait=60 _p _i _name _ms _room=$_dd_swap_room _helpers=() _ask=()
           case $_dd_store_step in 1) _wait=120 ;; 2) _wait=600 ;; esac
           [ $((SECONDS - _dd_store_from)) -ge "$_wait" ] || return 0
-          ! dd_store_strained 500 20 || return 0
+          if dd_store_strained 500 20; then
+            [ "$_dd_store_off" = "$_dd_store_step" ] || step "memory: move to storage put off: $_dd_store_why"
+            _dd_store_off=$_dd_store_step
+            return 0
+          fi
+          _dd_store_off=
           dd_store_list
           [ "${#_helpers[@]}" -gt 0 ] || return 0
           _dd_store_from=$SECONDS
@@ -1737,7 +1753,10 @@ case $mode in
               _ask+=("$_p")
             done
             _helpers=("${_ask[@]}")
-            [ "${#_helpers[@]}" -gt 0 ] || return 0
+            if [ "${#_helpers[@]}" = 0 ]; then
+              step "memory: nothing paged out before the move: zram room $((_dd_swap_room / 1024)) MB"
+              return 0
+            fi
             for _p in "${_helpers[@]}"; do rm -f "/tmp/.dd-zram.ack.$_p"; done
             printf 1 > /tmp/.dd-zram || return 0
             kill -URG "${_helpers[@]}" 2>/dev/null || :
@@ -1853,7 +1872,7 @@ case $mode in
         _dd_trim_at=-30 _dd_back_at=-30 _dd_forced_at=-10 _dd_full_at=-60 _dd_noted_at=-5
         _dd_rest=0 _dd_rest_until=0 _dd_rest_available=0
         _dd_game=0 _dd_launch_poll_until=0
-        _dd_store_apps= _dd_store_from=0 _dd_store_step=0 _dd_store_pid= _dd_store_asked=-30 _dd_store_by= _dd_file=-1
+        _dd_store_apps= _dd_store_from=0 _dd_store_step=0 _dd_store_pid= _dd_store_asked=-30 _dd_store_by= _dd_store_why= _dd_store_off= _dd_file=-1
         while kill -0 "$dd_session_pid" 2>/dev/null; do
           dd_memory_tick
           dd_memory_poll_interval

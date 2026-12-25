@@ -138,7 +138,7 @@ run() { for NOW in $(seq "$1" "$2"); do dd_memory_tick; done; }
 
     def tick(self, body):
         functions = '\n'.join(function_source(name) for name in (
-            'dd_memory_need', 'dd_memory_relieve', 'dd_memory_note', 'dd_client_readback', 'dd_store_strained', 'dd_store_list', 'dd_client_store', 'dd_memory_scan_due', 'dd_memory_tick',
+            'dd_memory_need', 'dd_memory_relieve', 'dd_memory_note', 'dd_client_readback', 'dd_store_strained', 'dd_store_end', 'dd_store_list', 'dd_client_store', 'dd_memory_scan_due', 'dd_memory_tick',
             'dd_largest_first', 'dd_trim_group'))
         with tempfile.TemporaryDirectory() as tmp:
             script = (functions + self.TICK + body).replace('/tmp/.dd-zram', tmp + '/ctl')
@@ -274,7 +274,7 @@ available=4000 apps=" 413150" swap=64
     def store(self, body, tool=MOVE, mode=0o755, helpers=(10, 12), zygotes=()):
         functions = '\n'.join(function_source(name) for name in (
             'dd_memory_need', 'dd_memory_relieve', 'dd_memory_note', 'dd_client_readback', 'dd_memory_scan_due', 'dd_memory_tick',
-            'dd_largest_first', 'dd_trim_group', 'dd_store_strained', 'dd_store_list', 'dd_client_store'))
+            'dd_largest_first', 'dd_trim_group', 'dd_store_strained', 'dd_store_end', 'dd_store_list', 'dd_client_store'))
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             for pid, name in {10: 'steam', 11: 'steam', 12: 'steam', 20: 'services.exe', 21: 'Game.exe', 22: 'gamescope-wl'}.items():
@@ -367,6 +367,23 @@ available=4000 apps=" 413150" swap=64
             self.assertEqual([self.ASKED, 'move:180 10 /var/tmp 512', 'ended'], self.store(
                 'beside=1; run 0 181; begun; psi=1999 file=239; run 182 185; [ ! -e /tmp/.dd-zram.store.end ] || echo early >> "$ROOT/log"; '
                 f'{short}; run 186 187; wait\n', tool=slow))
+
+    def test_an_early_end_says_why_once(self):
+        slow = self.MOVE + 'for _ in $(seq 500); do [ ! -e "$ROOT/ctl.store.end" ] || exit 0; sleep 0.01; done\n'
+        say = 'step() { echo "$1" >> "$ROOT/log"; }; beside=1; run 0 181; begun; '
+        ends = 'memory: move to storage ends early: '
+        for short, why in (('psi=2000', 'stalls 2000, limit 2000 (hundredths of a percent)'),
+                           ('available=400', 'available 400 MB, under 448 MB'),
+                           ('file=238', 'file cache 238 MB, under 238 MB'),
+                           ('psi=-1 available=6000 rate=32', 'memory falling 32 MB/s, limit 32'),
+                           ('focus=1', 'game 1, focus 1, apps 413150')):
+            log = self.store(say + short + '; run 186 195; wait\n', tool=slow)
+            self.assertEqual([ends + why], [line for line in log if line.startswith(ends)])
+
+    def test_a_move_put_off_says_why_once(self):
+        log = self.store('step() { echo "$1" >> "$ROOT/log"; }; psi=500; run 0 90; psi=0; run 91 100\n')
+        self.assertEqual(['memory: move to storage put off: stalls 500, limit 500 (hundredths of a percent)'],
+                         [line for line in log if 'put off' in line])
 
     def test_a_short_look_before_the_move_reads_nothing_back(self):
         self.assertEqual([self.ASKED], self.store('run 0 61; focus=1; run 62 66; focus=0; run 67 120\n'))
