@@ -1,5 +1,6 @@
 #!/usr/bin/python3 /usr/local/bin/droiddeck-helper
 import fcntl
+import gzip
 import hashlib
 import json
 import mmap
@@ -16,8 +17,10 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 from pathlib import Path
 import xml.etree.ElementTree as ElementTree
+import zlib
 
 GAME_PREFIX = "DROIDDECK_GAME_"
 GAME_SPLIT_KEYS = ("TU_DEBUG", "MESA_NO_ERROR", "DROIDDECK_GAME_FRAME_ACQUIRE")
@@ -2881,6 +2884,117 @@ def heal_steam_registry(prefix_path, env=None):
     return fixed
 
 
+HIVES = ("system.reg", "userdef.reg", "user.reg")
+HIVE_HEADER = re.compile(rb"WINE REGISTRY Version 2\r?\n")
+HIVE_COPIES = ".droiddeck-registry"
+MACHINE_GUID = re.compile(rb'("MachineGuid"=)"[^"\r\n]*"')
+
+
+def readable_hive(path, opener=open):
+    try:
+        with opener(path, "rb") as hive:
+            return HIVE_HEADER.match(hive.read(64)) is not None
+    except (OSError, EOFError, zlib.error):
+        return False
+
+
+def hive_copy(pfx, name):
+    return pfx / HIVE_COPIES / (name + ".gz")
+
+
+def write_synced(path, data, mode, times=None):
+    handle, staged = tempfile.mkstemp(prefix=path.name + ".", suffix=".droiddeck-tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(handle, "wb") as out:
+            out.write(data)
+            out.flush()
+            os.fsync(out.fileno())
+        try:
+            os.chmod(staged, mode)
+        except OSError:
+            pass
+        if times:
+            os.utime(staged, ns=times)
+        os.replace(staged, path)
+    except BaseException:
+        if os.path.lexists(staged):
+            os.unlink(staged)
+        raise
+
+
+def template_hives(proton, env):
+    tool = os.path.dirname(proton)
+    return Path(template_registry(tool, env)).parent, Path(tool) / "files/default_pfx"
+
+
+def readable_copy(pfx, name):
+    try:
+        data = gzip.decompress(hive_copy(pfx, name).read_bytes())
+    except (OSError, EOFError, zlib.error):
+        return None
+    return data if HIVE_HEADER.match(data) else None
+
+
+def restore_hives(prefix_path, proton, env):
+    pfx = Path(prefix_path) / "pfx"
+    damaged = [name for name in HIVES if (pfx / name).is_file() and not readable_hive(pfx / name)]
+    restored, reset = [], []
+    if not damaged or _wineserver_running(pfx, env):
+        return restored, reset
+    for name in damaged:
+        reg = pfx / name
+        data = readable_copy(pfx, name)
+        if data is None:
+            template = next((folder / name for folder in template_hives(proton, env) if readable_hive(folder / name)), None)
+            if template is None:
+                print("droiddeck-game-env: %s is unreadable and has no replacement" % name, file=sys.stderr)
+                continue
+            data = MACHINE_GUID.sub(rb'\1"%s"' % str(uuid.uuid4()).encode(), template.read_bytes())
+            reset.append(name)
+        old, mode = reg.read_bytes(), stat.S_IMODE(reg.stat().st_mode)
+        if old.strip(b"\0"):
+            write_synced(reg.with_name(name + ".damaged"), old, mode)
+        write_synced(reg, data, mode)
+        restored.append(name)
+    if reset:
+        for record in ("winetricks.log", INSTALL_STAMP, EA_GUARDS, ".droiddeck-bionic"):
+            (pfx / record).unlink(missing_ok=True)
+    return restored, reset
+
+
+def keep_hives(prefix_path, env):
+    pfx = Path(prefix_path) / "pfx"
+    changed = []
+    for name in HIVES:
+        reg, copy = pfx / name, hive_copy(pfx, name)
+        if not readable_hive(reg):
+            continue
+        written = reg.stat().st_mtime_ns
+        if not copy.is_file() or copy.stat().st_mtime_ns != written:
+            changed.append((reg, copy, written))
+    if not changed or _wineserver_running(pfx, env):
+        return
+    (pfx / HIVE_COPIES).mkdir(exist_ok=True)
+    for reg, copy, written in changed:
+        write_synced(copy, gzip.compress(reg.read_bytes(), 1), stat.S_IMODE(reg.stat().st_mode), (written, written))
+
+
+def guard_registry(prefix_path, proton, env):
+    lock = prefix_lock(prefix_path)
+    if lock is None:
+        return
+    try:
+        restored, reset = restore_hives(prefix_path, proton, env)
+        if restored:
+            print("droiddeck-game-env: unreadable registry files replaced: %s" % ", ".join(
+                "%s (%s)" % (name, "Proton's own" if name in reset else "last good copy") for name in restored), file=sys.stderr)
+        keep_hives(prefix_path, env)
+    except OSError as error:
+        print("droiddeck-game-env: registry check skipped (%s)" % error, file=sys.stderr)
+    finally:
+        os.close(lock)
+
+
 def heal_prefix(prefix_path, proton, env):
     lock = prefix_lock(prefix_path)
     steam_reg_fixed = 0
@@ -3533,6 +3647,8 @@ def main():
                 launch_config_valid = False
         if not launch_config_valid:
             print("droiddeck-game-env: invalid configuration; using inherited environment", file=sys.stderr)
+    if prefix_path:
+        guard_registry(prefix_path, command[0], effective_env)
     if waiting:
         components = win_components(prefix_path, app_id, command[0], effective_env, command[2] if len(command) > 2 else None)
     if prefix_path and command:

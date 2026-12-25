@@ -1,6 +1,7 @@
 import contextlib
 import fcntl
 import hashlib
+import gzip
 import io
 import json
 import os
@@ -6774,6 +6775,118 @@ class ForceSsbsTest(unittest.TestCase):
                 self.assertEqual(MODULE["force_ssbs"]([str(x86 / "proton")], on), on)
             finally:
                 g["SSBS_LIB"] = old
+
+
+class UnreadableRegistryTest(unittest.TestCase):
+    GOOD = b'WINE REGISTRY Version 2\n;; All keys relative to \\\\Machine\n\n#arch=win64\n\n'
+    HIVES = ("system.reg", "userdef.reg", "user.reg")
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.compat = self.root / "compat"
+        self.pfx = self.compat / "pfx"
+        self.pfx.mkdir(parents=True)
+        self.tool = self.root / "tool"
+        self.env = {"DD_WINE_SERVER_BASE": str(self.root / "wine"), "PROTON_USE_ARM64": "0"}
+
+    def template(self, folder="files/share/default_pfx"):
+        target = self.tool / folder
+        target.mkdir(parents=True)
+        for name in self.HIVES:
+            (target / name).write_bytes(self.GOOD + b'[Template]\n"MachineGuid"="shared"\n')
+
+    def hives(self, content):
+        for name in self.HIVES:
+            (self.pfx / name).write_bytes(content)
+
+    def guard(self):
+        with contextlib.redirect_stderr(io.StringIO()) as output:
+            MODULE["guard_registry"](str(self.compat), str(self.tool / "proton"), self.env)
+        return output.getvalue()
+
+    def test_the_last_good_copy_comes_back_after_the_files_are_lost(self):
+        self.template()
+        for lost in (b"", b"\0" * 9000):
+            self.hives(self.GOOD + b"[Game settings]\n")
+            self.assertEqual("", self.guard())
+            (self.pfx / "winetricks.log").write_text("d3dx9\n")
+            self.hives(lost)
+            self.assertIn("system.reg (last good copy)", self.guard())
+            for name in self.HIVES:
+                self.assertEqual(self.GOOD + b"[Game settings]\n", (self.pfx / name).read_bytes())
+                self.assertFalse((self.pfx / (name + ".damaged")).exists())
+            self.assertTrue((self.pfx / "winetricks.log").exists())
+            self.assertEqual("", self.guard())
+
+    def test_a_prefix_without_a_copy_gets_protons_registry_and_runs_its_installers_again(self):
+        for folder in ("files/share/default_pfx", "files/default_pfx"):
+            with self.subTest(folder):
+                self.tool = self.root / folder.replace("/", "-")
+                self.template(folder)
+                shutil.rmtree(self.pfx)
+                self.pfx.mkdir()
+                self.hives(b"\0" * 9000)
+                save = self.pfx / "drive_c/save.dat"
+                save.parent.mkdir()
+                save.write_text("progress")
+                records = ("winetricks.log", ".droiddeck-install-scripts", ".droiddeck-ea-guards", ".droiddeck-bionic")
+                for record in records:
+                    (self.pfx / record).write_text("done")
+                self.assertIn("user.reg (Proton's own)", self.guard())
+                text = (self.pfx / "system.reg").read_bytes()
+                self.assertTrue(text.startswith(self.GOOD + b"[Template]\n"))
+                self.assertNotIn(b"shared", text)
+                self.assertEqual("progress", save.read_text())
+                self.assertFalse(any((self.pfx / record).exists() for record in records))
+
+    def test_only_the_unreadable_file_is_replaced_and_its_remains_are_kept(self):
+        self.template()
+        self.hives(self.GOOD + b"[Mine]\n")
+        (self.pfx / "user.reg").write_bytes(b"\0" * 4096 + b"[Rest]\n")
+        self.guard()
+        self.assertIn(b"[Mine]", (self.pfx / "system.reg").read_bytes())
+        self.assertIn(b"[Template]", (self.pfx / "user.reg").read_bytes())
+        self.assertIn(b"[Rest]", (self.pfx / "user.reg.damaged").read_bytes())
+
+    def test_a_damaged_copy_is_never_used(self):
+        self.template()
+        self.hives(self.GOOD)
+        self.guard()
+        for name in self.HIVES:
+            (self.pfx / ".droiddeck-registry" / (name + ".gz")).write_bytes(b"\0" * 300)
+        self.hives(b"")
+        self.assertIn("system.reg (Proton's own)", self.guard())
+
+    def test_a_prefix_in_use_a_new_one_and_one_without_a_template_are_left_alone(self):
+        self.assertEqual("", self.guard())
+        self.assertEqual([], list(self.pfx.iterdir()))
+        self.hives(b"")
+        self.assertIn("has no replacement", self.guard())
+        self.assertEqual(b"", (self.pfx / "system.reg").read_bytes())
+        self.template()
+        st = self.pfx.stat()
+        server = self.root / "wine" / ("server-%x-%x" % (st.st_dev, st.st_ino))
+        server.mkdir(parents=True)
+        (server / "socket").touch()
+        self.assertEqual("", self.guard())
+        self.assertEqual(b"", (self.pfx / "system.reg").read_bytes())
+        self.hives(self.GOOD)
+        self.guard()
+        self.assertFalse((self.pfx / ".droiddeck-registry").exists())
+
+    def test_the_copy_is_renewed_only_when_the_registry_changed(self):
+        self.hives(self.GOOD)
+        self.guard()
+        copy = self.pfx / ".droiddeck-registry/system.reg.gz"
+        first = copy.stat().st_ino
+        self.guard()
+        self.assertEqual(first, copy.stat().st_ino)
+        (self.pfx / "system.reg").write_bytes(self.GOOD + b"[New]\n")
+        os.utime(self.pfx / "system.reg", ns=(1, 1))
+        self.guard()
+        self.assertIn(b"[New]", gzip.decompress(copy.read_bytes()))
 
 
 class SteamRegistryHealTest(unittest.TestCase):
