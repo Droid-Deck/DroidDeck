@@ -465,11 +465,30 @@ object LogRedactor {
     private class Line(var text: String) {
         private val unfolded = text.any { it.code >= 0x80 }
         private var lower: String? = null
+        private val pairs = LongArray(16)
 
         fun has(vararg words: String): Boolean {
             if (unfolded) return true
-            val folded = lower ?: text.lowercase().also { lower = it }
-            return words.any { folded.contains(it) }
+            val folded = lower ?: fold()
+            // Most words are absent: a word whose first two characters never met needs no search.
+            for (word in words) if (holdsPair(word[0], word[1]) && folded.contains(word)) return true
+            return false
+        }
+
+        private fun fold(): String = text.lowercase().also {
+            lower = it
+            pairs.fill(0L)
+            for (i in 1 until it.length) {
+                val pair = pair(it[i - 1], it[i])
+                pairs[pair shr 6] = pairs[pair shr 6] or (1L shl (pair and 63))
+            }
+        }
+
+        private fun pair(first: Char, second: Char): Int = (first.code * 37 + second.code) and 1023
+
+        private fun holdsPair(first: Char, second: Char): Boolean {
+            val pair = pair(first, second)
+            return pairs[pair shr 6] and (1L shl (pair and 63)) != 0L
         }
 
         fun set(next: String) {
@@ -482,6 +501,33 @@ object LogRedactor {
         fun holds(c: Char, times: Int): Boolean {
             var n = 0
             for (ch in text) if (ch == c && ++n >= times) return true
+            return false
+        }
+
+        /** Whether one of [marks] appears [times] times, [step] characters apart. */
+        fun spaced(marks: String, step: Int, times: Int): Boolean {
+            val span = step * (times - 1)
+            for (i in 0 until text.length - span) {
+                val c = text[i]
+                if (c !in marks) continue
+                var at = i + step
+                while (at <= i + span && text[at] == c) at += step
+                if (at > i + span) return true
+            }
+            return false
+        }
+
+        /** Whether "account" is followed by the start of "name" or "id", with at most one separator. */
+        fun namesAccount(): Boolean {
+            if (!has("account")) return false
+            val folded = lower ?: return true
+            var at = folded.indexOf("account")
+            while (at >= 0) {
+                var next = at + 7
+                if (next < folded.length && (folded[next] == '_' || folded[next] == '-' || folded[next].isWhitespace())) next++
+                if (next < folded.length && (folded[next] == 'n' || folded[next] == 'i')) return true
+                at = folded.indexOf("account", at + 7)
+            }
             return false
         }
 
@@ -500,21 +546,22 @@ object LogRedactor {
         return try {
             val out = Line(line)
             if (out.has("mac")) out.set(replaceMatches(out.text, MAC_FIELD) { "${it.group(1)}<redacted:mac>" })
-            if (out.holds(':', 5) || out.holds('-', 5)) out.set(replaceMatches(out.text, MAC, "<redacted:mac>"))
+            if (out.spaced(":-", 3, 5)) out.set(replaceMatches(out.text, MAC, "<redacted:mac>"))
             if (out.has("serial", "android")) out.set(replaceMatches(out.text, DEVICE_IDENTIFIER) {
                 "${it.group(1)}${quoted(it.group(2), "<redacted:serial>")}"
             })
-            if (out.holds('-', 4)) out.set(replaceMatches(out.text, GUID, "<redacted:guid>"))
+            if (out.spaced("-", 5, 4)) out.set(replaceMatches(out.text, GUID, "<redacted:guid>"))
             if (out.has("jwt")) out.set(replaceMatches(out.text, JWT_LABELLED) { "${it.group(1)}<redacted:jwt>" })
             if ("ey" in out.text) out.set(replaceMatches(out.text, JWT_BASE64, "<redacted:jwt>"))
-            if (out.has("token", "auth", "ticket", "sessionid", "steamloginsecure", "api", "machine", "pass", "pwd", "secret")) {
+            if ((':' in out.text || '=' in out.text) &&
+                out.has("token", "auth", "ticket", "sessionid", "steamloginsecure", "api", "machine", "pass", "pwd", "secret")) {
                 out.set(replaceMatches(out.text, SECRET_KV) {
                     val quote = it.group(3) ?: it.group(6).orEmpty()
                     "${it.group(1)}${it.group(2) ?: quote}<redacted:token>$quote"
                 })
 
             }
-            if (out.has("guard", "factor", "2fa")) out.set(replaceMatches(out.text, GUARD_CODE) { "${it.group(1)}<redacted:code>" })
+            if (out.has("guard") && out.has("code") || out.has("factor", "2fa")) out.set(replaceMatches(out.text, GUARD_CODE) { "${it.group(1)}<redacted:code>" })
             if (out.hasRun(32, ::isHex)) out.set(replaceMatches(out.text, WEBAPI_KEY, "<redacted:key>"))
             if (out.has("userdata", "controller configs")) {
                 out.set(replaceMatches(out.text, ACCOUNT_PATH) { "${it.group(1)}<redacted:account>" })
@@ -540,7 +587,7 @@ object LogRedactor {
             for (r in own) if (r.needs == null || out.has(r.needs)) out.set(replaceMatches(out.text, r.regex, "<redacted:ip>"))
             if (out.has("onloginstatechange")) out.set(replaceMatches(out.text, LOGIN_STATE) { "${it.group(1)}<redacted:account>" })
             if ("OnLoginUsersChanged " in out.text) out.set(replaceMatches(out.text, LOGIN_USERS) { "${it.group(1)}<redacted:account>" })
-            if (out.has("account", "user", "family")) {
+            if (out.namesAccount() || out.has("username", "user_name", "user-name", "family")) {
                 out.set(replaceMatches(out.text, ACCOUNT_KV) { "${it.group(1)}${it.group(2)}${quoted(it.group(3))}" })
             }
             if ("File is in sync " in out.text) {
@@ -557,14 +604,12 @@ object LogRedactor {
                     "${it.group(1)}$q<redacted:family>$close"
                 })
             }
-            if (out.has("peer server", "broadcast message from client", "client ") || ":27036" in out.text) {
-                out.set(replaceMatches(out.text, STEAM_PEER_HOST) { "${it.group(1)}<redacted:host>${it.group(3)}" })
-                out.set(replaceMatches(out.text, STEAM_REMOTE_CLIENT) {
-                    "${it.group(1)}<redacted:client>${it.group(3)}<redacted:host>${it.group(5)}"
-                })
-                out.set(replaceMatches(out.text, STEAM_CLIENT_ID) { "${it.group(1)}<redacted:client>" })
-                out.set(replaceMatches(out.text, STEAM_CLIENT_PORT, "<redacted:client>"))
-            }
+            if ("Adding peer server" in out.text) out.set(replaceMatches(out.text, STEAM_PEER_HOST) { "${it.group(1)}<redacted:host>${it.group(3)}" })
+            if ("Client" in out.text || "message from client" in out.text) out.set(replaceMatches(out.text, STEAM_REMOTE_CLIENT) {
+                "${it.group(1)}<redacted:client>${it.group(3)}<redacted:host>${it.group(5)}"
+            })
+            if (out.has("client id")) out.set(replaceMatches(out.text, STEAM_CLIENT_ID) { "${it.group(1)}<redacted:client>" })
+            if (":27036" in out.text) out.set(replaceMatches(out.text, STEAM_CLIENT_PORT, "<redacted:client>"))
             if (out.has("login")) out.set(replaceMatches(out.text, LOGIN_KV) { "${it.group(1)}${it.group(2)}${quoted(it.group(3))}" })
             for (r in accounts) if (r.needs == null || out.has(r.needs)) out.set(replaceMatches(out.text, r.regex, "<redacted:account>"))
             if ('@' in out.text) out.set(replaceMatches(out.text, EMAIL) { m ->

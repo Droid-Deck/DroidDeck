@@ -34,9 +34,12 @@ class AgentBridgeProvider : ContentProvider() {
     override fun onCreate(): Boolean {
         val appContext = context?.applicationContext ?: return false
         Thread({
+            Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+            recoveryThread = Process.myTid()
             try {
                 SessionArtifacts.finishAbandoned(appContext)
             } finally {
+                recoveryThread = 0
                 recoveryComplete.countDown()
             }
         }, "agent-recover-artifacts").start()
@@ -429,7 +432,12 @@ class AgentBridgeProvider : ContentProvider() {
         private const val LOG_EXPORT_RETENTION_MS = 24 * 60 * 60 * 1000L
         private val recoveryComplete = CountDownLatch(1)
 
+        @Volatile
+        private var recoveryThread = 0
+
         fun awaitRecovery() {
+            // Someone is waiting now, so it no longer runs in the background.
+            recoveryThread.takeIf { it != 0 }?.let { runCatching { Process.setThreadPriority(it, Process.THREAD_PRIORITY_DEFAULT) } }
             try {
                 if (!recoveryComplete.await(90, TimeUnit.SECONDS)) {
                     throw IllegalStateException("Session artifact recovery did not finish")

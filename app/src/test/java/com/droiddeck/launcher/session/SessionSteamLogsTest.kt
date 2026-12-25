@@ -390,4 +390,21 @@ class SessionSteamLogsTest {
         assertEquals("previous valid snapshot\n", snapshot.readText())
         assertFalse(staging.exists())
     }
+
+    @Test fun aResumedRecoveryCopiesOnlyWhatIsMissingOrNewer() {
+        val logs = tmp.newFolder("logs")
+        val dir = tmp.newFolder("session")
+        val out = tmp.newFolder("out")
+        val done = File(logs, "done.txt").apply { writeText("done\n"); setLastModified(1_000_000L) }
+        val grown = File(logs, "grown.txt").apply { writeText("first\n"); setLastModified(1_000_000L) }
+        SessionArtifacts.copySessionLogs(logs, dir, out)
+        grown.appendText("second\n")
+        grown.setLastModified(System.currentTimeMillis() + 60_000L)
+        File(logs, "missed.txt").writeText("missed\n")
+
+        val copied = SessionArtifacts.copySessionLogs(logs, dir, out, resume = true)
+        assertEquals(listOf("grown.txt", "missed.txt"), names(copied))
+        assertEquals("first\nsecond\n", File(out, "grown.txt").readText())
+        assertEquals("done\n", File(out, done.name).readText())
+    }
 }

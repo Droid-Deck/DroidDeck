@@ -532,13 +532,14 @@ object SessionArtifacts {
         dir: File,
         record: Record,
         steamArch: String? = null,
+        resume: Boolean = false,
         shouldStop: () -> Boolean = { false },
     ) {
         if (shouldStop()) return
         val logs = File(steamArch?.let { SessionPrefs.steamRoot(context, it) } ?: SessionPrefs.activeSteamRoot(context), "logs")
         if (!logs.isDirectory) return
         val out = File(dir, "steam").apply { mkdirs() }
-        addCopied(record, copySessionLogsResult(logs, dir, out, shouldStop = shouldStop))
+        addCopied(record, copySessionLogsResult(logs, dir, out, resume = resume, shouldStop = shouldStop))
         Log.i(TAG, "collected ${out.listFiles()?.size ?: 0} Steam log(s), scrubbed, into $out")
     }
 
@@ -571,9 +572,10 @@ object SessionArtifacts {
         logs: File,
         dir: File,
         out: File,
+        resume: Boolean = false,
         shouldStop: () -> Boolean = { false },
         openWriter: (File) -> Writer = { it.bufferedWriter() },
-    ): List<File> = copySessionLogsResult(logs, dir, out, openWriter = openWriter, shouldStop = shouldStop).files
+    ): List<File> = copySessionLogsResult(logs, dir, out, openWriter = openWriter, resume = resume, shouldStop = shouldStop).files
 
     private fun copySessionLogsResult(
         logs: File,
@@ -582,6 +584,7 @@ object SessionArtifacts {
         marksName: String = LOG_MARKS,
         accept: (File) -> Boolean = { true },
         openWriter: (File) -> Writer = { it.bufferedWriter() },
+        resume: Boolean = false,
         shouldStop: () -> Boolean,
     ): CopyResult {
         val marks = logMarks(dir, marksName)
@@ -599,6 +602,8 @@ object SessionArtifacts {
             val from = marks?.let { startOf(src, size, it) } ?: 0L
             if (marks != null && from == size || marks == null && size >= MAX_STEAM_LOG) continue
             val dst = File(out, src.name)
+            // An interrupted recovery resumes: a copy is moved into place whole, so one newer than its source is done.
+            if (resume && dst.isFile && dst.lastModified() >= src.lastModified()) continue
             val staging = File(out, ".${src.name}.copy")
             try {
                 val complete = openWriter(staging).use { scrubToLimit(src, from, size, staging, it, shouldStop) }
@@ -826,6 +831,7 @@ object SessionArtifacts {
                         dir,
                         record,
                         steamArch = recordedClient(dir),
+                        resume = true,
                         shouldStop = shouldStop,
                     )
                     copyRpcs3Log(context, dir, record, shouldStop = shouldStop)
