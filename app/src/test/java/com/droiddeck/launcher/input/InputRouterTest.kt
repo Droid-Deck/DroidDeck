@@ -331,7 +331,7 @@ class InputRouterTest {
     }
 
     /** Finger travel a lifted move coasts for, in mm (160 dp to the inch), on a pad [spanPx] wide. */
-    private fun coastMm(density: Float, spanPx: Float, mm: Float, millis: Int, easing: Boolean = false, momentum: Boolean = true): Float {
+    private fun coastMm(density: Float, spanPx: Float, mm: Float, millis: Int, easing: Boolean = false, momentum: Boolean = true, gain: Float = 1f): Float {
         var now = 1_000_000_000L
         var travelled = 0f
         val out = object : Output() {
@@ -348,7 +348,8 @@ class InputRouterTest {
         pad.update(0f, 0f, true)
         for (weight in weights) {
             now += 8_000_000L
-            pad.pointerDelta(2 * px * weight / weights.sum() / spanPx, 0f, spanDp)
+            val step = px * weight / weights.sum()
+            pad.pointerDelta(2 * step * gain / spanPx, 0f, step / density, 0f)
         }
         now += 4_000_000L
         travelled = 0f
@@ -371,6 +372,8 @@ class InputRouterTest {
             assertTrue("flick, $at: $flick", flick in 25f..45f)
             assertTrue("hard flick is faster and capped, $at: $hard", hard >= flick && hard < 80f)
             assertEquals("momentum off, $at", 0f, coastMm(density, spanPx, 25f, 64, momentum = false))
+            // The largest acceleration of a mouse-gesture pad moves the pointer further, not the launch speed.
+            assertEquals("accelerated reposition, $at", 0f, coastMm(density, spanPx, 25f, 248, gain = 2.875f))
         }
     }
 
