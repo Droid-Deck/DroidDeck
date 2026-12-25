@@ -26,6 +26,9 @@ typedef uint16_t u16;
 #define SLOT_ARGV 8192u
 #define SLOT_ENV 16384u
 #define SLOT_PATH_CAP 4096u
+#define SLOT_LOADER (SLOT_PATH_B + 1024u)
+#define LOADER_CAP 2048u
+#define ENV_CHUNK 8192u
 #define ARGV_CAP 1000u   // entries of the argv array that starts a program
 #define ENV_CAP 2000u
 
@@ -35,7 +38,7 @@ enum {
     NR_LLISTXATTR = 12, NR_REMOVEXATTR = 14, NR_LREMOVEXATTR = 15, NR_GETCWD = 17,
     NR_INOTIFY_ADD_WATCH = 27, NR_MKNODAT = 33, NR_MKDIRAT = 34, NR_UNLINKAT = 35, NR_SYMLINKAT = 36,
     NR_LINKAT = 37, NR_RENAMEAT = 38, NR_STATFS = 43, NR_TRUNCATE = 45, NR_FACCESSAT = 48,
-    NR_CHDIR = 49, NR_CHROOT = 51, NR_FCHMODAT = 53, NR_FCHOWNAT = 54, NR_OPENAT = 56, NR_CLOSE = 57,
+    NR_CHDIR = 49, NR_CHROOT = 51, NR_FCHMODAT = 53, NR_FCHOWNAT = 54, NR_OPENAT = 56, NR_CLOSE = 57, NR_READ = 63,
     NR_READLINKAT = 78, NR_NEWFSTATAT = 79, NR_UTIMENSAT = 88, NR_BIND = 200, NR_CONNECT = 203,
     NR_SENDTO = 206, NR_SENDMSG = 211,
     NR_EXECVE = 221, NR_NAME_TO_HANDLE_AT = 264, NR_RENAMEAT2 = 276, NR_STATX = 291,
@@ -465,6 +468,50 @@ static i64 with_sendmsg(const struct gosys_hdr *h, u32 *held, i64 a0, i64 a1, i6
 
 // ---- Starting programs -------------------------------------------------------------------
 
+static int is_exec_loader(const char *path, i64 n) {
+    static const char name[] = "/libddexec.so";
+    i64 len = sizeof(name) - 1;
+    if (n < len) return 0;
+    for (i64 i = 0; i < len; i++)
+        if (path[n - len + i] != name[i]) return 0;
+    return 1;
+}
+
+static int find_exec_loader(char *buf, u64 cap) {
+    i64 n = sc(NR_READLINKAT, AT_FDCWD, (i64) "/proc/self/exe", (i64)buf, (i64)cap - 1, 0, 0);
+    if (n <= 0 || !is_exec_loader(buf, n)) return 0;
+    buf[n] = '\0';
+    return 1;
+}
+
+static i64 own_env_value(const char *key, char *out, u64 cap, char *chunk) {
+    i64 fd = sc(NR_OPENAT, AT_FDCWD, (i64) "/proc/self/environ", 02000000, 0, 0, 0);
+    if (fd < 0) return 0;
+    u64 matched = 0, len = 0;
+    int skipping = 0, done = 0;
+    while (!done) {
+        i64 n = sc(NR_READ, fd, (i64)chunk, ENV_CHUNK, 0, 0, 0);
+        if (n == -4) continue;
+        if (n <= 0) break;
+        for (i64 i = 0; i < n && !done; i++) {
+            char c = chunk[i];
+            if (!skipping && !key[matched]) {
+                if (c == '\0' || len + 1 >= cap) done = c == '\0' ? 1 : -1;
+                else out[len++] = c;
+            } else if (c == '\0') {
+                matched = 0;
+                skipping = 0;
+            } else if (!skipping && c == key[matched]) {
+                matched++;
+            } else {
+                skipping = 1;
+            }
+        }
+    }
+    sc(NR_CLOSE, fd, 0, 0, 0, 0, 0);
+    return done == 1 ? (i64)len : 0;
+}
+
 static int starts_with(const char *s, const char *lit) {
     for (u64 i = 0; lit[i]; i++)
         if (s[i] != lit[i]) return 0;
@@ -531,33 +578,48 @@ static i64 with_execve(const struct gosys_hdr *h, u32 *held, i64 a0, i64 a1, i64
 
     u32 argc = 0;
     while (argv && argv[argc]) argc++;
-    if (argc + 12 > ARGV_CAP) return sc(NR_EXECVE, (i64)p, a1, a2, 0, 0, 0);
+    if (argc + 14 > ARGV_CAP) return sc(NR_EXECVE, (i64)p, a1, a2, 0, 0, 0);
+
+    char *loader_kv = slot + SLOT_LOADER;
+    char *loader = loader_kv + 12;
+    int has_loader = find_exec_loader(loader, LOADER_CAP);
 
     // DDNATV_ROOT must reach env even when the caller built an environment of its own
     char *const *env = envp;
     u32 envc = 0;
-    int has_root = 0;
+    int add_root = 1, add_loader = has_loader;
     while (envp && envp[envc]) {
         const char *e = envp[envc];
-        if (e[0] == 'D' && e[1] == 'D' && e[2] == 'N' && e[3] == 'A' && e[4] == 'T' && e[5] == 'V' &&
-            e[6] == '_' && e[7] == 'R' && e[8] == 'O' && e[9] == 'O' && e[10] == 'T' && e[11] == '=')
-            has_root = 1;
+        if (starts_with(e, "DDNATV_ROOT=")) add_root = 0;
+        else if (starts_with(e, "DDNATV_EXEC=/")) add_loader = 0;
         envc++;
     }
-    if (!has_root) {
-        if (envc + 2 > ENV_CAP) return sc(NR_EXECVE, (i64)p, a1, a2, 0, 0, 0);
+    if (add_root || add_loader) {
+        if (envc + 3 > ENV_CAP) return sc(NR_EXECVE, (i64)p, a1, (i64)envp, 0, 0, 0);
         char **ne = (char **)(slot + SLOT_ENV);
-        char *kv = slot + SLOT_PATH_B;
-        mcopy(kv, "DDNATV_ROOT=", 12);
-        mcopy(kv + 12, h->root, h->root_len + 1);
-        for (u32 i = 0; i < envc; i++) ne[i] = envp[i];
-        ne[envc] = kv;
-        ne[envc + 1] = 0;
+        u32 at = 0;
+        for (u32 i = 0; i < envc; i++)
+            if (!add_loader || !starts_with(envp[i], "DDNATV_EXEC=")) ne[at++] = envp[i];
+        if (add_root) {
+            char *kv = slot + SLOT_PATH_B;
+            mcopy(kv, "DDNATV_ROOT=", 12);
+            mcopy(kv + 12, h->root, h->root_len + 1);
+            ne[at++] = kv;
+        }
+        if (add_loader) {
+            mcopy(loader_kv, "DDNATV_EXEC=", 12);
+            ne[at++] = loader_kv;
+        }
+        ne[at] = 0;
         env = ne;
     }
 
     char **v = (char **)(slot + SLOT_ARGV);
     u32 n = 0;
+    if (has_loader) {
+        v[n++] = loader;
+        v[n++] = (char *)h->ldso;
+    }
     v[n++] = (char *)h->ldso;
     if (h->hook_len) {
         v[n++] = (char *)"--preload";
@@ -577,7 +639,7 @@ static i64 with_execve(const struct gosys_hdr *h, u32 *held, i64 a0, i64 a1, i64
     v[n++] = (char *)(ddnatv_root_alias_suffix(path, h->root) ? p : path);
     for (u32 i = 1; i < argc; i++) v[n++] = argv[i];
     v[n] = 0;
-    return sc(NR_EXECVE, (i64)h->ldso, (i64)v, (i64)env, 0, 0, 0);
+    return sc(NR_EXECVE, (i64)(has_loader ? loader : h->ldso), (i64)v, (i64)env, 0, 0, 0);
 }
 
 // ---- The entry ---------------------------------------------------------------------------
@@ -586,7 +648,7 @@ static i64 with_execve(const struct gosys_hdr *h, u32 *held, i64 a0, i64 a1, i64
 // the call, and shows the program the paths it expects in what the call returns.
 static i64 with_paths(const struct gosys_hdr *h, u32 *held, i64 nr, i64 *a, int i1, int i2) {
     char *slot = 0;
-    int proc_link = 0;
+    int proc_link = 0, own_exe = 0;
     int idx[2] = { i1, i2 };
     for (int k = 0; k < 2; k++) {
         int i = idx[k];
@@ -594,10 +656,23 @@ static i64 with_paths(const struct gosys_hdr *h, u32 *held, i64 nr, i64 *a, int 
         const char *p = (const char *)a[i];
         if (!p || p[0] != '/') continue;
         if (!slot) slot = take_slot(h, held);
-        if (nr == NR_READLINKAT && k == 0 && pre(p, "/proc", 5)) proc_link = 1;
+        if (nr == NR_READLINKAT && k == 0 && pre(p, "/proc", 5)) {
+            proc_link = 1;
+            own_exe = pre(p, "/proc/self/exe", 14) || pre(p, "/proc/thread-self/exe", 21);
+        }
         a[i] = (i64)rw_path(h, p, slot + (k ? SLOT_PATH_B : SLOT_PATH_A), SLOT_PATH_CAP);
     }
     i64 r = sc(nr, a[0], a[1], a[2], a[3], a[4], a[5]);
+    if (own_exe && r > 0 && is_exec_loader((const char *)a[2], r)) {
+        char *real = slot + SLOT_PATH_B;
+        i64 n = own_env_value("DDNATV_REAL_EXE=", real, SLOT_PATH_CAP, slot + SLOT_ENV);
+        n = unmap_prefix(h, real, n, 0);
+        if (n > 0) {
+            r = n < a[3] ? n : a[3];
+            mcopy((char *)a[2], real, (u64)r);
+        }
+        return r;
+    }
     if (proc_link && r > 0) r = unmap_prefix(h, (char *)a[2], r, 0);
     return r;
 }
