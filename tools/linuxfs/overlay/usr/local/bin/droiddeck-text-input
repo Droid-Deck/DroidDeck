@@ -326,10 +326,13 @@ class XBridge:
         handle = state.handle
         while True:
             late = time.monotonic() >= state.typed_at + SETTLE
-            mods = self.lock_modifiers(handle)
-            if (mods is not None and not self.held_keys(handle) & {keycode, shift}
-                    and self.typed_by(handle, keycode, mods | (SHIFT_MASK if shift else 0)) == keysym):
-                return True
+            if not self.held_keys(handle) & {keycode, shift}:
+                if keycode in state.owned:
+                    return True
+                mods = self.lock_modifiers(handle)
+                if (mods is not None
+                        and self.typed_by(handle, keycode, mods | (SHIFT_MASK if shift else 0)) == keysym):
+                    return True
             if late or not self.alive(handle):
                 return False
             time.sleep(0.002)
@@ -371,6 +374,8 @@ class XBridge:
                 if cancelled is not None and cancelled():
                     return None
                 held = self.held_keys(handle)
+                available = [row for row in available if row[0] not in held]
+                short = len(missing) - len(available)
                 spare = [keysym for keysym in spare if state.codes[keysym] not in held]
                 if len(spare) < short:
                     _log_capacity_exhausted()
@@ -393,18 +398,15 @@ class XBridge:
                 return None
         return {keysym: keys.get(keysym) or (state.codes[keysym], 0) for keysym in needed}
 
-    def type_text(self, state, text, keys, cancelled=None, deadline=None):
+    def type_text(self, state, text, keys, cancelled=None):
         """Type text with the keys reserve_text gave for the whole frame."""
         handle = state.handle
         for character in text:
             keysym = _character_keysym(character)
             keycode, shift = keys[keysym]
-            # The player can press keys or Caps Lock after the frame's keys were chosen.
-            if keycode not in state.owned and not self.still_types(state, keysym, keycode, shift):
-                fresh = self.reserve_text(state, character, keys, cancelled, deadline)
-                if fresh is None:
-                    return False
-                keycode, shift = fresh[keysym]
+            # The player pressed keys or Caps Lock after the frame's keys were chosen.
+            if not self.still_types(state, keysym, keycode, shift):
+                return False
             if _STOP:
                 return False
             if cancelled is not None and cancelled():
@@ -695,7 +697,7 @@ def deliver(bridge, text, cancelled=None, input_method=None):
             if fallback is None:
                 return False
             keys.update(fallback)
-        if not bridge.type_text(state, run, keys, cancelled, deadline):
+        if not bridge.type_text(state, run, keys, cancelled):
             return False
     return True
 

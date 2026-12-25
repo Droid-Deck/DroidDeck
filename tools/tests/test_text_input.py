@@ -811,7 +811,7 @@ class TextInputTest(unittest.TestCase):
         xtst.XTestFakeKeyEvent(handle, 25, 0, 0)
         self.lib.XSync(handle, 0)
 
-    def test_a_key_pressed_after_the_keys_were_chosen(self):
+    def test_a_key_pressed_after_the_keys_were_chosen_ends_the_frame(self):
         for pressed, stays in ((25, True), (50, True), (66, False)):  # W, Shift, Caps Lock
             with self.subTest(pressed=pressed):
                 display = self.start_display()
@@ -824,11 +824,9 @@ class TextInputTest(unittest.TestCase):
                 if not stays:
                     bridge.xtst.XTestFakeKeyEvent(state.handle, pressed, 0, 0)
                 bridge.lib.XSync(state.handle, 0)
-                self.assertTrue(bridge.type_text(state, "nowA", keys))
-                deadline = time.monotonic() + 10
-                while not consumer.text().endswith("nowA") and time.monotonic() < deadline:
-                    time.sleep(0.01)
-                self.assertTrue(consumer.text().endswith("nowA"), consumer.text())
+                self.assertFalse(bridge.type_text(state, "nowA", keys))
+                bridge.lib.XSync(state.handle, 0)
+                self.assertEqual({}, state.owned)
                 self.assertEqual([pressed] if stays else [], consumer.pressed_keys())
                 bridge.xtst.XTestFakeKeyEvent(state.handle, pressed, 0, 0)
                 bridge.lib.XSync(state.handle, 0)
@@ -849,25 +847,21 @@ class TextInputTest(unittest.TestCase):
         self.assertTrue(consumer.wait_for(5))
         self.assertEqual("HeLLo", consumer.text())
 
-    def test_a_key_pressed_on_the_way_takes_no_row_of_the_same_frame(self):
+    def test_a_held_key_of_an_earlier_character_is_not_let_go(self):
         display = self.start_display()
         consumer = self.consume(display)
         bridge = runpy.run_path(str(HELPER))["XBridge"]()
         self.addCleanup(bridge.close)
         state = bridge.state(display)
-        frame = bridge.reserve_text(state, "\u4e2dw")
-        bridge.empty_rows = lambda handle, used: []
-        bridge.xtst.XTestFakeKeyEvent(state.handle, 25, 1, 0)  # W
+        keys = bridge.reserve_text(state, chr(0x4E2D))
+        keycode = keys[0x1004E2D][0]
+        bridge.xtst.XTestFakeKeyEvent(state.handle, keycode, 1, 0)
         bridge.lib.XSync(state.handle, 0)
-        self.assertFalse(bridge.type_text(state, "w", frame))
-        self.assertIn(0x01004e2d, state.codes)
-        # The row of an earlier message is free to take.
-        keys = {ord("w"): frame[ord("w")]}
-        self.assertTrue(bridge.type_text(state, "w", keys))
-        self.assertTrue(consumer.wait_for(1))
-        self.assertEqual([25], consumer.pressed_keys())
-        bridge.xtst.XTestFakeKeyEvent(state.handle, 25, 0, 0)
+        self.assertFalse(bridge.type_text(state, chr(0x4E2D), keys))
+        self.assertEqual([keycode], consumer.pressed_keys())
+        bridge.xtst.XTestFakeKeyEvent(state.handle, keycode, 0, 0)
         bridge.lib.XSync(state.handle, 0)
+        self.assertTrue(bridge.type_text(state, chr(0x4E2D), keys))
 
     def test_caps_lock_does_not_change_the_typed_case(self):
         self.check_caps_lock("Ab1!")
@@ -937,11 +931,15 @@ class TextInputTest(unittest.TestCase):
         self.assertIsNone(bridge.reserve_text(state, chr(character), deadline=started + grace / 2))
         self.assertLess(time.monotonic() - started, grace / 2)
         self.assertEqual(before, state.codes)
-        held, oldest = bridge.held_keys, list(before)[:2]
+        held, oldest = bridge.held_keys, list(before)[:3]
         bridge.held_keys = lambda handle: held(handle) | {before[oldest[0]]}
-        self.assertIsNotNone(bridge.reserve_text(state, chr(character), cancelled=lambda: False))
+        # An empty row whose key went down during the wait is as unusable as an older key that did.
+        row = (before[oldest[0]],) + state.owned[before[oldest[0]]]
+        bridge.empty_rows = lambda handle, used: [row]
+        self.assertIsNotNone(bridge.reserve_text(state, chr(character) + chr(character + 1),
+                                                 cancelled=lambda: False))
         self.assertIn(oldest[0], state.codes)
-        self.assertNotIn(oldest[1], state.codes)
+        self.assertFalse(set(oldest[1:]) & set(state.codes))
 
     def test_two_displays_route_to_the_format8_property(self):
         self.assert_routing(lambda root, display: root.set_string(FOCUS_PROPERTY, display))
@@ -1056,6 +1054,9 @@ class TextInputTest(unittest.TestCase):
             def state(self, name):
                 return SimpleNamespace(handle=None, codes={ord("a"): 1, ord("b"): 2},
                                        owned={1: None, 2: None})
+
+            def still_types(self, state, keysym, keycode, shift):
+                return True
 
             def _tap(self, handle, keycode):
                 taps.append(keycode)
