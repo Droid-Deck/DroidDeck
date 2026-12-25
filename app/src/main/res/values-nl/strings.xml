@@ -2830,6 +2830,7 @@
     <string name="library_display_title">Titel tonen</string>
     <string name="library_display_size">Grootte tonen</string>
     <string name="library_display_ratings">Beoordelingen tonen</string>
+    <string name="library_display_store_names">Winkelnamen tonen</string>
     <string name="stores_sort_last_played">Onlangs gespeeld</string>
     <string name="stores_sort_recently_installed">Onlangs geïnstalleerd</string>
     <string name="stores_sort_title_asc">Titel A–Z</string>

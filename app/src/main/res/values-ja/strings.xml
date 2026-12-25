@@ -2807,6 +2807,7 @@
     <string name="library_display_title">タイトルを表示</string>
     <string name="library_display_size">サイズを表示</string>
     <string name="library_display_ratings">評価を表示</string>
+    <string name="library_display_store_names">ストア名を表示</string>
     <string name="stores_sort_last_played">最近プレイ</string>
     <string name="stores_sort_recently_installed">最近インストール</string>
     <string name="stores_sort_title_asc">タイトル A–Z</string>

@@ -2878,6 +2878,7 @@
     <string name="library_display_title">Показувати назву</string>
     <string name="library_display_size">Показувати розмір</string>
     <string name="library_display_ratings">Показувати оцінки</string>
+    <string name="library_display_store_names">Показувати назви крамниць</string>
     <string name="stores_sort_last_played">Нещодавно запущені</string>
     <string name="stores_sort_recently_installed">Нещодавно встановлені</string>
     <string name="stores_sort_title_asc">Назва А–Я</string>

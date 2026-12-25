@@ -2822,6 +2822,7 @@
     <string name="library_display_title">Titel anzeigen</string>
     <string name="library_display_size">Größe anzeigen</string>
     <string name="library_display_ratings">Bewertungen anzeigen</string>
+    <string name="library_display_store_names">Shop-Namen anzeigen</string>
     <string name="stores_sort_last_played">Zuletzt gespielt</string>
     <string name="stores_sort_recently_installed">Zuletzt installiert</string>
     <string name="stores_sort_title_asc">Titel A–Z</string>

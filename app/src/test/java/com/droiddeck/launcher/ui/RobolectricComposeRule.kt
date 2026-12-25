@@ -17,6 +17,7 @@ fun createRobolectricComposeRule() = createComposeRule().also {
     shadowOf(context.packageManager).addActivityIfNotPresent(
         ComponentName(context, ComponentActivity::class.java),
     )
+    rescheduleMainFrame()
     resumeDroppedUiDispatch()
     Snapshot.sendApplyNotifications()
 }
@@ -49,6 +50,14 @@ internal class UiDispatch {
             found
         }
     }
+}
+
+// A queue reset can drop the pending vsync and leave the Choreographer waiting for it. No frame then
+// runs, the next activity's window never attaches and its launch throws in windowFocusChanged.
+private fun rescheduleMainFrame() {
+    val choreographer = Choreographer.getInstance()
+    Choreographer::class.java.getDeclaredField("mFrameScheduled").apply { isAccessible = true }.setBoolean(choreographer, false)
+    choreographer.postFrameCallback {}
 }
 
 internal fun uiDispatchDropped(): Boolean = UiDispatch().run { synchronized(lock) { trampolineDropped() || frameDropped() } }

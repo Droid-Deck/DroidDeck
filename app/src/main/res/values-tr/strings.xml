@@ -2822,6 +2822,7 @@
     <string name="library_display_title">Başlığı göster</string>
     <string name="library_display_size">Boyutu göster</string>
     <string name="library_display_ratings">Puanları göster</string>
+    <string name="library_display_store_names">Mağaza adlarını göster</string>
     <string name="stores_sort_last_played">Son oynanan</string>
     <string name="stores_sort_recently_installed">Son yüklenen</string>
     <string name="stores_sort_title_asc">Başlık A–Z</string>

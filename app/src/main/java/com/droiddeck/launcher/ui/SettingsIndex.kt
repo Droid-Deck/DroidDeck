@@ -107,6 +107,7 @@ internal object SettingsIndex {
 
         s(SettingsSection.CONTROLLER, R.string.setup_tab_controller, "gamepad", "buttons", "mapping", "profile", "remap", "default profile", "desktop mode", "game mode"),
         s(SettingsSection.CONTROLLER, R.string.input_corner_tap, "double tap", "corner", "in-game menu", "drawer", "shortcut"),
+        s(SettingsSection.CONTROLLER, R.string.input_trackpad_momentum, "trackpad", "trackball", "inertia", "pointer", "mouse", "cursor", "fling"),
         s(SettingsSection.CONTROLLER, R.string.ctrl_virtual_haptics, "touch", "on-screen", "vibration", "haptics"),
         s(SettingsSection.CONTROLLER, R.string.ctrl_rumble, "rumble", "haptics"),
         s(SettingsSection.CONTROLLER, R.string.ctrl_rumble_left_min, "rumble", "vibration", "strength"),

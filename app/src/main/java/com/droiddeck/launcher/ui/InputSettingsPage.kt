@@ -258,6 +258,13 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
                             SessionPrefs.setDrawerCornerTap(context, it)
                             onChanged()
                         }
+                        var momentum by remember { mutableStateOf(ControllerPrefs.trackpadMomentum(context)) }
+                        ToggleRow(host, "trackpad-momentum", stringResource(R.string.input_trackpad_momentum),
+                            stringResource(R.string.input_trackpad_momentum_hint), momentum) {
+                            ControllerPrefs.setTrackpadMomentum(context, it)
+                            momentum = it
+                            onChanged()
+                        }
                         var touch by remember { mutableStateOf(ControllerPrefs.read(context)) }
                         SliderRow(stringResource(R.string.flow_size_overall), null, touch.size, ControllerPrefs.sizes.first()..ControllerPrefs.sizes.last(), step = 5,
                             format = { "$it%" }) { ControllerPrefs.setSize(context, it); touch = ControllerPrefs.read(context); onChanged() }

@@ -111,6 +111,32 @@ private fun RatedLibrary() {
     }
     PreviewHost { FrontEndScreen(sampleState(navigate = "games", storesSort = "metacriticDesc"), sampleActions) }
 }
+/** A Library with games from several stores, each tile naming its store. */
+@Composable
+private fun StoreNamesLibrary() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    androidx.compose.runtime.remember {
+        com.droiddeck.launcher.session.SessionPrefs.setLibraryShowStoreNames(context, true)
+        com.droiddeck.launcher.session.SessionPrefs.setLibraryShowTitle(context, true)
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose {
+            com.droiddeck.launcher.session.SessionPrefs.setLibraryShowStoreNames(context, false)
+            com.droiddeck.launcher.session.SessionPrefs.setLibraryShowTitle(context, false)
+            LibraryDisplay.load(context)
+        }
+    }
+    val sources = listOf(
+        com.droiddeck.launcher.frontend.Library.SOURCE_STEAM, com.droiddeck.launcher.stores.Store.UBISOFT.id,
+        com.droiddeck.launcher.stores.Store.GOG.id, com.droiddeck.launcher.stores.Store.EPIC.id, com.droiddeck.launcher.stores.Store.EA.id,
+    )
+    Launcher("games", games = sampleGames.mapIndexed { i, g ->
+        com.droiddeck.launcher.frontend.Library.SteamGame(
+            g.appId, g.name, art = null, library = g.library, lastPlayed = g.lastPlayed, source = sources[i % sources.size],
+        )
+    })
+}
+@DroidDeckPreviews @Composable private fun LibraryStoreNamesPreview() = StoreNamesLibrary()
 @DroidDeckPreviews @Composable private fun StoresPreview() = Launcher("stores")
 @DroidDeckPreviews @Composable private fun DownloadsPreview() = Launcher("downloads")
 @DroidDeckPreviews @Composable private fun SettingsPreview() = Launcher("setup")
@@ -350,6 +376,7 @@ internal val previewCases: List<PreviewCase> = com.droiddeck.launcher.files.expl
     PreviewCase("library", storesLoaded) { Launcher("games") },
     PreviewCase("library-empty", storesLoaded) { Launcher("games", games = emptyList()) },
     PreviewCase("library-ratings", storesLoaded) { RatedLibrary() },
+    PreviewCase("library-store-names", storesLoaded) { StoreNamesLibrary() },
     PreviewCase("library-non-steam", storesLoaded) { NonSteamLibrary(expanded = true) },
     PreviewCase("library-non-steam-collapsed", storesLoaded) { NonSteamLibrary(expanded = false) },
     PreviewCase("stores", storesLoaded) { Launcher("stores") },

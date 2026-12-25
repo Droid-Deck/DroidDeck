@@ -2830,6 +2830,7 @@
     <string name="library_display_title">Visa titel</string>
     <string name="library_display_size">Visa storlek</string>
     <string name="library_display_ratings">Visa betyg</string>
+    <string name="library_display_store_names">Visa butiksnamn</string>
     <string name="stores_sort_last_played">Senast spelade</string>
     <string name="stores_sort_recently_installed">Senast installerade</string>
     <string name="stores_sort_title_asc">Titel A–Ö</string>

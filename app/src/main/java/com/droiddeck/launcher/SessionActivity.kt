@@ -1227,7 +1227,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         bridge.setStickDeadZone(ControllerPrefs.deadZone(this))
         bridge.setBuiltinPad(SessionState.mode != SessionService.MODE_STEAM || SessionPrefs.builtinPad(this))
         padBridge = bridge
-        inputRouter = InputRouter(inputOutput).also { bridge.setInputRouter(it); DeckControls.setRouter(it); physicalInputBindings = com.droiddeck.launcher.input.PhysicalInputBindings(it) }
+        inputRouter = InputRouter(inputOutput, momentum = { ControllerPrefs.trackpadMomentum(this) }).also { bridge.setInputRouter(it); DeckControls.setRouter(it); physicalInputBindings = com.droiddeck.launcher.input.PhysicalInputBindings(it) }
         if (RedMagicAirTriggers.supported(this)) {
             airTriggerInput = AirTriggerInput(bridge, ::holdOnScreen, ::airTriggerTouched)
             RedMagicAirTriggers.restore(this)
@@ -8807,6 +8807,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         runOnUiThread {
             if (isFinishing || isDestroyed) return@runOnUiThread
             loading.visible = false
+            com.droiddeck.launcher.ui.LauncherPictures.sessionShown(this)
             hud.start()
             if (started) {
                 settleDualScreenControls()

@@ -21,6 +21,16 @@ class LibraryDisplayTest {
         LibraryDisplay.load(context)
     }
 
+    @Test fun storeNamesDefaultOffAndStayPicked() {
+        assertFalse(LibraryDisplay.storeNames)
+        LibraryDisplay.toggleStoreNames(context)
+        LibraryDisplay.load(context)
+        assertTrue(LibraryDisplay.storeNames)
+        LibraryDisplay.toggleStoreNames(context)
+        LibraryDisplay.load(context)
+        assertFalse(LibraryDisplay.storeNames)
+    }
+
     @Test fun titleSizeAndRatingsDefaultOff() {
         assertFalse(LibraryDisplay.title)
         assertFalse(LibraryDisplay.size)
