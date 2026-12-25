@@ -26,6 +26,7 @@ object GameThreadHints {
     private const val PACE_WINDOW_S = 3
     private const val PACE_LEAVE_S = 10
     private const val PACE_TOLERANCE = 0.08
+    private const val PACED_SCAN_EVERY = 10
 
     private val NOT_GAMES = setOf("steam", "steamwebhelper")
     private const val MIN_PACED_FPS = 59.0
@@ -60,12 +61,12 @@ object GameThreadHints {
         var pacedFor = 0
         try {
             while (!Thread.currentThread().isInterrupted) {
-                val busy = scanner.sample()
                 frames.addLast(WaylandCompositor.gameFrameCount())
                 if (frames.size > PACE_WINDOW_S + 1) frames.removeFirst()
                 val fps = (frames.last() - frames.first()).toDouble() / (frames.size - 1).coerceAtLeast(1)
                 val paced = frames.size > PACE_WINDOW_S && holdsPace(fps, SessionState.refreshHz.toDouble(), frameLimit())
                 pacedFor = if (paced) pacedFor + 1 else 0
+                val busy = if (scanDue(pacedFor, boosted)) scanner.sample() else emptyMap()
                 val spare = pm.isPowerSaveMode || pm.currentThermalStatus >= PowerManager.THERMAL_STATUS_CRITICAL
                 val next = when {
                     spare || pacedFor >= PACE_LEAVE_S -> emptySet()
@@ -119,6 +120,10 @@ object GameThreadHints {
         if (fps < MIN_PACED_FPS) return false
         return (1..4).any { k -> refreshHz / k >= MIN_PACED_FPS && near(fps, refreshHz / k) }
     }
+
+    /** While the game holds its pace nothing gets boosted; a rare scan keeps the share each thread is compared with. */
+    internal fun scanDue(pacedFor: Int, boosted: Set<Int>): Boolean =
+        pacedFor < PACE_LEAVE_S || boosted.isNotEmpty() || pacedFor % PACED_SCAN_EVERY == 0
 
     private fun frameLimit(): Int = SessionState.fpsLimit.takeIf { it > 0 && SessionState.noSteam }
         ?: WaylandCompositor.refreshTargetFrameRate().coerceAtLeast(0)

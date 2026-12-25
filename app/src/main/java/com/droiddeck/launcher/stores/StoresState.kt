@@ -51,9 +51,11 @@ object StoresState {
     private var notifiedAt = 0L
 
     internal fun publishDownloads(list: List<DownloadEntry>) {
+        val status = { l: List<DownloadEntry> -> l.map { Triple(it.key, it.state, it.waitingForNetwork) } }
+        val changed = status(list) != status(latestDownloads)
         latestDownloads = list
         val now = android.os.SystemClock.uptimeMillis()
-        if (now - notifiedAt >= 1000) { notifiedAt = now; com.droiddeck.launcher.stores.download.StoreDownloadService.tick() }
+        if (changed || now - notifiedAt >= 1000) { notifiedAt = now; com.droiddeck.launcher.stores.download.StoreDownloadService.tick() }
         val keys = list.mapTo(HashSet()) { it.key }
         for (e in list) rows.getOrPut(e.key) { mutableStateOf(null) }.value = e
         for ((k, holder) in rows) if (k !in keys) holder.value = null

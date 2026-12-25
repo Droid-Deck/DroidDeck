@@ -55,6 +55,14 @@ class MemoryReadoutTest {
         SwapFree:       10358080 kB
     """.trimIndent()
 
+    @Test fun mappedGpuMemoryIsReadAgainOnceItIsOld() {
+        var now = 5_000L
+        val mapped = MemoryReadout.MappedGpu(keepMs = 55_000) { now }
+        var value = 0L
+        val seen = listOf(0L, 10_000L, 40_000L, 10_000L, 600_000L).map { now += it; mapped.kb { ++value } }
+        assertEquals(listOf(1L, 1L, 1L, 2L, 3L), seen)
+    }
+
     @Test fun memoryAndSwapInUseComeFromMeminfo() {
         val device = MemoryReadout.parseMeminfo(meminfo)!!
         assertEquals(11379920L - 3235768L, device.usedKb)
@@ -114,6 +122,19 @@ class MemoryReadoutTest {
             MemoryLog.line(device, split),
         )
         assertTrue(MemoryLog.line(device, split.copy(gpuKb = null)).endsWith("gpu ? MB"))
+    }
+
+    @Test fun aLogThatStopsWithoutMemoryAndSwapEndedExhausted() {
+        fun logged(availableMb: Long, swapFreeMb: Long) = "12-24 12:35:39.926  9894 10270 I Memory  : " + MemoryLog.line(
+            MemoryReadout.Device(3538 * 1024L, availableMb * 1024, 2194 * 1024L, swapFreeMb * 1024),
+            MemoryReadout.Split(gameKb = 1024, droiddeckKb = 1024, gpuKb = null),
+        )
+        val other = "12-24 12:35:40.100  9894  9894 I SessionService: x"
+        assertTrue(MemoryLog.endsExhausted(sequenceOf(logged(900, 1000), logged(119, 0), other)))
+        assertFalse(MemoryLog.endsExhausted(sequenceOf(logged(119, 0), logged(900, 1000), other)))
+        assertFalse(MemoryLog.endsExhausted(sequenceOf(logged(119, 500))))
+        assertFalse(MemoryLog.endsExhausted(sequenceOf(logged(300, 0))))
+        assertFalse(MemoryLog.endsExhausted(sequenceOf(other)))
     }
 
     @Test fun singlePassParsersIgnoreMalformedLinesAndSubstrings() {

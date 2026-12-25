@@ -29,8 +29,8 @@ Date of modification: 2026-11-07.
 - `cm_runtime`: no persona or friends traffic after logon, the C-ABI bridge (`cm_bridge`) is
   removed, and outbound messages are cleared from memory once sent.
 - Blocking HTTP replaced by a one-shot request helper (`http`); `cdn_client` reduced to `cdn`
-  (URLs, manifest and HTTP-delivered appinfo fetches); CDN servers are de-duplicated by host,
-  capped at 10 and filtered by `allowed_app_ids`.
+  (URLs, manifest and HTTP-delivered appinfo fetches); CDN servers are de-duplicated by host
+  and filtered by `allowed_app_ids`; a depot uses 10 at a time, the others when those refuse.
 - `depot_writer` rewritten on DroidDeck's shared fetch core: files are written in place without
   `fallocate` or zero-fill and trimmed with `set_len`; the number of decode/write workers is a
   parameter; a chunk used in several places is fetched once; on resume, chunks on disk are read
@@ -47,6 +47,8 @@ Date of modification: 2026-11-07.
 - New `safe_fs`: the depot writer, adoption of a client's staged files and shared-depot removal
   open every path below their folder relative to its descriptor without following symlinks.
   Installs hold the shared depots they rely on, so an uninstall in the meantime keeps them.
+- New `host_access`: access tokens for content hosts that answer HTTP 403, and leaving out the ones
+  that keep refusing; the fetch core asks it through `HostAccess`.
 - Not ported: QR and password sign-in, auth sessions, friends, chat and chat images, persona,
   lobbies, cloud, user stats, achievements, inventory, published files and workshop, app and
   ownership tickets, playing-session control, the Wine bridge, the other stores' downloaders,

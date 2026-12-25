@@ -395,6 +395,20 @@ class DroiddeckctlTest(FakeAdbTest):
         self.assertEqual(4, code)
         self.assertEqual("GUEST_EXIT", out["error"]["code"])
 
+    def test_a_save_the_app_refuses_ends_with_its_reason(self):
+        def told(saves, failure):
+            running = state()
+            running["session"]["snapshot"] = {"saves": saves, "lastFailure": failure}
+            return running
+
+        why = "not enough storage to freeze: 1352 MB free, 3072 MB needed"
+        self.configure({"save": {"ok": True, "command": "save"},
+                        "state": [told(6, "an older one"), told(6, "an older one"), told(7, why)]})
+        code, out = self.run_ctl("save", "--timeout", "5")
+        self.assertNotEqual(0, code)
+        self.assertEqual("SAVE_FAILED", out["error"]["code"])
+        self.assertIn(why, out["error"]["message"])
+
     def test_disabled_agent_commands_exit_7(self):
         self.configure({"guest": {"ok": False, "error": {"code": "AGENT_COMMANDS_DISABLED", "message": "off"}}})
         code, out = self.run_ctl("guest", "--", "true")

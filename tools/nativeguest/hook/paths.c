@@ -24,6 +24,14 @@ static void ddnatv_resolve_libc(void) {
     if (!libc_syscall) libc_syscall = (long (*)(long, ...))dlsym(RTLD_NEXT, "syscall");
 }
 
+// libc's, not the program's: bash has a setenv of its own, and once that has run before main its getenv
+// no longer reads the environment, in any library that starts after this one.
+static void ddnatv_setenv(const char *name, const char *value, int overwrite) {
+    static int (*libc_setenv)(const char *, const char *, int) = NULL;
+    if (!libc_setenv) libc_setenv = (int (*)(const char *, const char *, int))dlsym(RTLD_NEXT, "setenv");
+    if (libc_setenv) libc_setenv(name, value, overwrite);
+}
+
 static size_t ddnatv_resolve_path(const char *path, size_t len, char *out, size_t outsz, int *found) {
     ddnatv_resolve_libc();
     char given[PATH_MAX];
@@ -214,7 +222,7 @@ static void ddnatv_load_binds(const char *spec, const char *known) {
             used = ddnatv_append(table, size + 1, used, "|", 1);
             if (binds[i].resolved) used = ddnatv_append(table, size + 1, used, binds[i].src, binds[i].src_len);
         }
-        if (!known || strcmp(known, table) != 0) setenv("DDNATV_BINDS_KERNEL", table, 1);
+        if (!known || strcmp(known, table) != 0) ddnatv_setenv("DDNATV_BINDS_KERNEL", table, 1);
         g_binds_kernel = table;
     }
     free(cache);

@@ -205,32 +205,32 @@ class SessionSteamLogsTest {
         return copied.single().readText().also { tmp.root.listFiles()!!.forEach { it.deleteRecursively() } }
     }
 
-    @Test fun aLineStillBeingWrittenAtTheStartOfTheCopyIsFinishedOrLeftOut() {
-        val value = "abcdvwxyefghqrst"
-        listOf("sessionid=\"", "sessionid=", "{\"access_token\": \"").forEach { key ->
-            (1 until value.length).forEach { cut ->
-                val long = if (cut == 6) listOf("ok\n" + lines(2 * limit)) else emptyList()
-                (listOf("ok\n") + long).forEach { before ->
-                    val start = before + "GET /x?" + key + value.take(cut)
-                    val rest = value.drop(cut) + "\" 200"
-                    val whole = LogRedactor.redact("GET /x?$key$value\" 200")
-                    val finished = collectWhileWritten(start, "$rest\nlate\n")
-                    assertTrue(finished.endsWith("\n$whole\n"))
-                    assertFalse(finished.contains("abc") || finished.contains("qrst"))
-                    listOf(rest, "y".repeat(3 * LogRedactor.MAX_LINE_LENGTH) + "\n").forEach {
-                        val left = collectWhileWritten(start, it)
-                        assertFalse(left.contains("GET") || left.contains("abc") || left.contains("yyy"))
-                        assertTrue(left.startsWith("ok\n"))
-                    }
-                }
-            }
+    @Test fun anUnterminatedRecordIsWithheldEvenIfCompletedDuringCopy() {
+        listOf("ok\n", "ok\n" + lines(2 * limit)).forEach { before ->
+            val start = before + "partial record"
+            val got = collectWhileWritten(start, " completed later\nlate\n")
+            assertTrue(got.startsWith("ok\n"))
+            assertFalse(got.contains("partial record"))
+            assertFalse(got.contains("late"))
         }
+        assertEquals("ok\n", collect("", "ok\nlast"))
     }
 
-    @Test fun aLogThatEndsWithoutALineEndKeepsItsLastLine() {
-        assertEquals("ok\nlast\n", collect("", "ok\nlast"))
-        tmp.root.listFiles()!!.forEach { it.deleteRecursively() }
-        assertTrue(collectWhileWritten("ok\nlast", "").endsWith("last\n"))
+    @Test fun aShortReadDoesNotReplaceThePreviousSnapshot() {
+        val logs = tmp.newFolder("logs")
+        val dir = tmp.newFolder("session")
+        val out = tmp.newFolder("out")
+        val log = File(logs, "web.txt").apply { writeText("first\n" + lines(3 * limit)) }
+        val snapshot = File(out, "web.txt").apply { writeText("previous snapshot\n") }
+        SessionArtifacts.markSteamLogs(dir, tmp.newFolder("before"))
+        var reads = 0
+        val copied = SessionArtifacts.copySessionLogs(logs, dir, out, shouldStop = {
+            if (++reads == 3) java.io.RandomAccessFile(log, "rw").use { it.setLength(3) }
+            false
+        })
+        assertTrue(copied.isEmpty())
+        assertEquals("previous snapshot\n", snapshot.readText())
+        assertFalse(File(out, ".web.txt.copy").exists())
     }
 
     @Test fun aLogReplacedWhileItIsCopiedIsNeverCutInsideALine() {
@@ -389,5 +389,68 @@ class SessionSteamLogsTest {
         assertTrue(copied.isEmpty())
         assertEquals("previous valid snapshot\n", snapshot.readText())
         assertFalse(staging.exists())
+    }
+
+    @Test fun aResumedRecoveryCopiesOnlyWhatIsMissingOrNewer() {
+        val logs = tmp.newFolder("logs")
+        val dir = tmp.newFolder("session")
+        val out = tmp.newFolder("out")
+        val done = File(logs, "done.txt").apply { writeText("done\n"); setLastModified(1_000_000L) }
+        val grown = File(logs, "grown.txt").apply { writeText("first\n"); setLastModified(1_000_000L) }
+        SessionArtifacts.copySessionLogs(logs, dir, out, resume = true)
+        File(logs, "partial.txt").apply { writeText("whole line\n"); setLastModified(1_000_000L) }
+        File(out, "partial.txt").writeText("who")
+        grown.appendText("second\n")
+        grown.setLastModified(System.currentTimeMillis() + 60_000L)
+        File(logs, "missed.txt").writeText("missed\n")
+
+        val copied = SessionArtifacts.copySessionLogs(logs, dir, out, resume = true)
+        assertEquals(listOf("grown.txt", "missed.txt", "partial.txt"), names(copied))
+        assertEquals("first\nsecond\n", File(out, "grown.txt").readText())
+        assertEquals("done\n", File(out, done.name).readText())
+    }
+
+    @Test fun aResumeThatStartsElsewhereInTheLogCopiesItAgain() {
+        val logs = tmp.newFolder("logs")
+        val dir = tmp.newFolder("session")
+        val out = tmp.newFolder("out")
+        val src = File(logs, "web.txt").apply { writeText("earlier session\n") }
+        SessionArtifacts.markSteamLogs(dir, logs)
+        src.appendText("this session\n")
+        src.setLastModified(1_000_000L)
+        val marks = File(dir, "steam-log-marks.txt")
+        val kept = marks.readText()
+        marks.delete()
+        SessionArtifacts.copySessionLogs(logs, dir, out, resume = true)
+        assertEquals("earlier session\nthis session\n", File(out, src.name).readText())
+
+        marks.writeText(kept)
+        SessionArtifacts.copySessionLogs(logs, dir, out, resume = true)
+        assertEquals("this session\n", File(out, src.name).readText())
+    }
+
+    @Test fun anUnusableCheckpointDoesNotStopTheCopies() {
+        val logs = tmp.newFolder("logs")
+        val dir = tmp.newFolder("session")
+        val out = tmp.newFolder("out")
+        File(dir, ".recovery-copied").mkdirs()
+        File(logs, "web.txt").writeText("line\n")
+        repeat(2) { assertEquals(listOf("web.txt"), names(SessionArtifacts.copySessionLogs(logs, dir, out, resume = true))) }
+        assertEquals("line\n", File(out, "web.txt").readText())
+    }
+
+    @Test fun aLogThatGrewWhileItWasCopiedIsCopiedAgainOnResume() {
+        val logs = tmp.newFolder("logs")
+        val dir = tmp.newFolder("session")
+        val out = tmp.newFolder("out")
+        val src = File(logs, "live.txt").apply { writeText("first\n"); setLastModified(1_000_000L) }
+        SessionArtifacts.copySessionLogs(logs, dir, out, resume = true) { staging ->
+            src.appendText("second\n")
+            staging.bufferedWriter()
+        }
+        assertEquals("first\n", File(out, src.name).readText())
+
+        SessionArtifacts.copySessionLogs(logs, dir, out, resume = true)
+        assertEquals("first\nsecond\n", File(out, src.name).readText())
     }
 }

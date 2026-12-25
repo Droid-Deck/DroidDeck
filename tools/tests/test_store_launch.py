@@ -323,6 +323,23 @@ class CloudHooks(unittest.TestCase):
             self.assertEqual(store.CLOUD_TIMEOUT, asked[1][1])
             self.assertEqual('cloud-up', asked[2][0]['op'])
 
+    def test_a_macos_build_syncs_its_saves_without_a_proton_prefix(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = game(root, store_id='gog', ident='1207664643')
+            sc = json.loads((folder / '.droiddeck-store.json').read_text()); sc['extra'] = {'platform': 'mac'}
+            (folder / '.droiddeck-store.json').write_text(json.dumps(sc))
+            program = str(folder / 'Metalstorm.app/Contents/MacOS/Metalstorm')
+            asked = []
+            refuse = lambda *a, **k: self.fail('no Proton step belongs to a macOS build')
+            with patch.dict(os.environ, {'DD_LAUNCH_DIR': str(Path(root) / 'session'), 'STEAM_COMPAT_DATA_PATH': str(Path(root) / 'compat')}), \
+                    patch.object(store, 'ask', side_effect=lambda channel, request, timeout=5.0, claim=False: asked.append(request['op']) or {'ok': True}), \
+                    patch.object(store, 'create_prefix', side_effect=refuse), patch.object(store, 'prepare_gog', side_effect=refuse), \
+                    patch.object(store, 'apply_gog_registry', side_effect=refuse), patch.object(store, 'gog_support_data', side_effect=refuse), \
+                    patch.object(store, 'gog_save_paths', side_effect=refuse):
+                self.assertEqual(store.STORE_GAME, store.main([program]))
+                self.assertEqual(0, store.main(['--exited', '--code', '0', program]))
+            self.assertEqual(['cloud-down', 'cloud-up'], asked)
+
     def test_a_cloud_request_that_cannot_be_written_still_starts_the_game_and_uploads_on_exit(self):
         with tempfile.TemporaryDirectory() as root:
             folder = game(root, store_id='ubisoft', ident='space-1')
@@ -1367,6 +1384,158 @@ class Ubisoft(unittest.TestCase):
     def prepare(self, ask_app):
         return store.prepare_ubisoft(self.folder, self.sidecar, str(self.compat_data), str(self.root / 'launch'), '/proton', ask_app=ask_app)
 
+    def setup_scripts(self, language='en-US', code=0):
+        proton = self.root / 'proton'
+        proton.write_text('')
+        ran = []
+
+        def run(command, cwd, *_args):
+            ran.append((command, str(cwd)))
+            return code
+
+        runs = [{'exe': '$INSTALL_DIR/support/inst/vcredist_x86.exe', 'arguments': '/q'},
+                {'exe': '$INSTALL_DIR/Support/inst/copy language.bat', 'arguments': '/to "$INSTALL_DIR\\Sound"'},
+                {'exe': '$INSTALL_DIR/../outside.bat', 'arguments': ''},
+                {'exe': '$INSTALL_DIR/support/inst/gone.cmd', 'arguments': ''}]
+        with patch.object(store, 'run_in_group', run):
+            result = store.ubisoft_setup_scripts(self.folder, self.sidecar, runs, str(self.compat_data), str(proton), language)
+        return result, ran
+
+    def test_the_scripts_a_manifest_lists_run_once_from_the_game_folder(self):
+        script = self.folder / 'support/Inst/Copy Language.bat'
+        script.parent.mkdir(parents=True)
+        script.write_text('')
+        (self.folder / 'support/Inst/vcredist_x86.exe').write_bytes(b'MZ')
+        (self.folder.parent / 'outside.bat').write_text('')
+        result, ran = self.setup_scripts()
+        self.assertEqual(['ok', 'missing', 'missing'], result)
+        self.assertEqual([([str(self.root / 'proton'), 'run', 'cmd.exe', '/d', '/c', 'support\\Inst\\Copy Language.bat',
+                            '/to', store.windows_path(str(self.folder)) + '\\Sound'], str(self.folder))], ran)
+        self.assertEqual((['done', 'missing', 'missing'], []), self.setup_scripts())
+        self.assertEqual(1, len(self.setup_scripts(language='fr-FR')[1]))
+        self.sidecar['installVersion'] = '2'
+        result, ran = self.setup_scripts(code=1)
+        self.assertEqual(('exit-1', 1), (result[0], len(ran)))
+        self.assertEqual('done', self.setup_scripts()[0][0])
+
+    def test_a_setup_ended_by_a_signal_runs_again(self):
+        (self.folder / 'support/Inst').mkdir(parents=True)
+        (self.folder / 'support/Inst/Copy Language.bat').write_text('')
+        self.assertEqual('signal-15', self.setup_scripts(code=-15)[0][0])
+        self.assertEqual('ok', self.setup_scripts()[0][0])
+
+    def test_a_setup_that_runs_out_of_time_ends_with_everything_it_started(self):
+        self.assert_setup_leaves_nothing('timeout', 'sleep 60 & echo $! > "%s"; wait', 1)
+
+    def test_a_setup_ended_by_a_signal_ends_with_everything_it_started(self):
+        self.assert_setup_leaves_nothing('signal-9', 'sleep 60 & echo $! > "%s"; kill -9 $$', 30)
+
+    def assert_setup_leaves_nothing(self, result, script, timeout):
+        marker, pid = self.root / 'marker', self.root / 'pid'
+        self.assertEqual(result, store.run_setup_once(marker, 'stamp', ['bash', '-c', script % pid], self.root, 'setup', timeout))
+        self.assertFalse(marker.exists())
+        child = Path('/proc') / pid.read_text().strip() / 'stat'
+        for _ in range(50):
+            try:
+                if child.read_text().rpartition(')')[2].split()[0] == 'Z':
+                    break
+            except (FileNotFoundError, ProcessLookupError):
+                break
+            time.sleep(0.05)
+        else:
+            self.fail('the program the setup started is still running')
+
+    def test_the_setup_scripts_share_one_time_limit(self):
+        proton = self.root / 'proton'
+        proton.write_text('')
+        for name in ('one.bat', 'two.bat', 'three.bat'):
+            (self.folder / name).write_text('')
+        runs = [{'exe': name} for name in ('one.bat', 'two.bat', 'three.bat')]
+        clock, given = [100.0], []
+
+        def run(command, _cwd, _output, timeout):
+            given.append(timeout)
+            clock[0] += min(timeout, 200.0)
+            if timeout < 200.0:
+                raise subprocess.TimeoutExpired(command, timeout)
+            return 0
+
+        def launch():
+            with patch.object(store, 'run_in_group', run), patch.object(store.time, 'monotonic', lambda: clock[0]):
+                return store.ubisoft_setup_scripts(self.folder, self.sidecar, runs, str(self.compat_data), str(proton), 'en-US')
+        self.assertEqual((['ok', 'timeout', 'timeout'], [300.0, 100.0]), (launch(), given))
+        self.assertEqual(['done', 'ok', 'timeout'], launch())
+        self.assertEqual(['done', 'done', 'ok'], launch())
+
+    def test_a_setup_script_that_never_ends_does_not_hold_back_the_others(self):
+        proton = self.root / 'proton'
+        proton.write_text('')
+        for name in ('stuck.bat', 'quick.bat'):
+            (self.folder / name).write_text('')
+        runs = [{'exe': 'stuck.bat'}, {'exe': 'quick.bat'}]
+        clock = [100.0]
+
+        def run(command, _cwd, _output, timeout):
+            if 'stuck.bat' in command:
+                clock[0] += timeout
+                raise subprocess.TimeoutExpired(command, timeout)
+            return 0
+
+        def launch():
+            with patch.object(store, 'run_in_group', run), patch.object(store.time, 'monotonic', lambda: clock[0]):
+                return store.ubisoft_setup_scripts(self.folder, self.sidecar, runs, str(self.compat_data), str(proton), 'en-US')
+        self.assertEqual(['timeout', 'timeout'], launch())
+        self.assertEqual(['timeout', 'ok'], launch())
+        self.assertEqual(['timeout', 'done'], launch())
+        self.assertEqual(['done', 'done'], launch())
+
+    def test_a_setup_script_that_ran_out_of_time_once_is_tried_again(self):
+        proton = self.root / 'proton'
+        proton.write_text('')
+        (self.folder / 'slow.bat').write_text('')
+        replies = [subprocess.TimeoutExpired('slow', 300), 0]
+
+        def launch():
+            with patch.object(store, 'run_in_group', side_effect=replies[:1]):
+                replies.pop(0)
+                return store.ubisoft_setup_scripts(self.folder, self.sidecar, [{'exe': 'slow.bat'}], str(self.compat_data), str(proton), 'en-US')
+        self.assertEqual(['timeout'], launch())
+        self.assertEqual(['ok'], launch())
+
+    def test_an_interrupted_setup_for_another_choice_forgets_the_finished_one(self):
+        marker = self.root / 'marker'
+        with patch.object(store, 'run_in_group', side_effect=[0, -15, 0]):
+            self.assertEqual('ok', store.run_setup_once(marker, 'first', ['x'], self.root, 'setup', 5))
+            self.assertEqual('signal-15', store.run_setup_once(marker, 'second', ['x'], self.root, 'setup', 5))
+            self.assertEqual('ok', store.run_setup_once(marker, 'first', ['x'], self.root, 'setup', 5))
+
+    def test_a_launch_runs_the_setup_scripts_after_the_registry_is_written(self):
+        self.runtime()
+        script = self.folder / 'setup.bat'
+        script.write_text('')
+        proton = self.root / 'proton'
+        proton.write_text('')
+        seen = []
+
+        def run(*_args):
+            seen.append('"Language"="EN"' in (self.compat_data / 'pfx/system.reg').read_text())
+            return 0
+
+        answer = dict(self.answer(), language='en-US', installRuns=[{'exe': '$INSTALL_DIR/setup.bat', 'arguments': ''}], registry=[
+            {'key': 'HKEY_LOCAL_MACHINE\\SOFTWARE\\Ubisoft\\Game\\Language', 'values': [{'name': 'FR', 'value': 'fr-FR'}, {'name': 'EN', 'value': 'en-US'}]}])
+        def prepare(idle):
+            with patch.object(store, 'run_in_group', run), patch.object(store, 'wait_for_server', return_value=idle):
+                return store.prepare_ubisoft(self.folder, self.sidecar, str(self.compat_data), str(self.root / 'launch'), str(proton),
+                                             ask_app=lambda *_a, **_k: answer)
+        self.assertEqual(('runtime present, server-running, 0 manifest value(s), session ready', []), (prepare(False), seen))
+        machine = self.compat_data / 'pfx/system.reg'
+        machine.rename(self.root / 'system.reg')
+        self.assertNotIn('setup', prepare(True))
+        self.assertEqual([], seen)
+        (self.root / 'system.reg').rename(machine)
+        self.assertEqual('runtime present, registered 109, 2 manifest value(s), setup ok, session ready', prepare(True))
+        self.assertEqual([True], seen)
+
     def test_an_extracted_runtime_is_not_extracted_again(self):
         self.runtime()
         with patch.object(store.subprocess, 'run') as run:
@@ -1460,7 +1629,7 @@ class Ubisoft(unittest.TestCase):
         reg = (self.compat_data / 'pfx/system.reg').read_text()
         self.assertIn(r'[SOFTWARE\\Wow6432Node\\Ubisoft\\Launcher\\Installs\\109]', reg)
         self.assertIn(r'[SOFTWARE\\Ubisoft\\Launcher\\Installs\\109]', reg)
-        self.assertIn('"Language"="en-US"', reg)
+        self.assertIn('"Language"="English"', reg)
         folder = store.windows_path(str(self.folder)).replace('\\', '\\\\')
         self.assertIn('"GamePath"="%s\\\\"' % folder, reg)
 
@@ -1473,8 +1642,8 @@ class Ubisoft(unittest.TestCase):
              'values': [{'name': '$INSTALL_DIR/', 'value': ''}]},
             {'key': r"HKEY_LOCAL_MACHINE\SOFTWARE\Ubisoft\Assassin's Creed\ExePath",
              'values': [{'name': r'$INSTALL_DIR\AssassinsCreed_Dx10.exe', 'value': ''}]},
-            {'key': r"HKEY_LOCAL_MACHINE\SOFTWARE\Ubisoft\Assassin's Creed\FallbackValue",
-             'values': [{'name': '', 'value': '$INSTALL_DIR\\'}]},
+            {'key': r"HKEY_LOCAL_MACHINE\SOFTWARE\Ubisoft\Assassin's Creed\DataPath",
+             'values': [{'name': '$INSTALL_DIR/fr', 'value': 'fr-FR'}, {'name': '$INSTALL_DIR/en', 'value': 'en-US'}]},
         ]
         answer = dict(self.answer(), registry=registry, language='en-US')
         result = self.prepare(lambda *_a, **_k: answer)
@@ -1484,8 +1653,37 @@ class Ubisoft(unittest.TestCase):
         self.assertIn('"InstallDir"="%s\\\\"' % folder, reg)
         self.assertIn('"installdir"="%s\\\\"' % folder, reg)
         self.assertIn('"ExePath"="%s\\\\AssassinsCreed_Dx10.exe"' % folder, reg)
-        self.assertIn('"FallbackValue"="%s\\\\"' % folder, reg)
+        self.assertIn('"DataPath"="%s\\\\en"' % folder, reg)
         self.assertNotIn('$INSTALL_DIR', reg)
+
+    def test_the_manifest_registry_writes_the_data_for_the_language_and_never_its_tag(self):
+        self.runtime()
+        languages = [{'name': '1036', 'value': 'fr-FR'}, {'name': '9', 'value': 'en-US'}, {'name': '7', 'value': 'de-DE'}]
+        registry = [
+            {'key': r'HKEY_LOCAL_MACHINE\SOFTWARE\Ubisoft\Game\Product_Language', 'values': languages},
+            {'key': r'HKEY_LOCAL_MACHINE\SOFTWARE\Ubisoft\Game\LanguageId', 'number': True, 'values': languages},
+            {'key': r'HKEY_LOCAL_MACHINE\SOFTWARE\Ubisoft\Game\Broken', 'number': True, 'values': [{'name': 'x', 'value': ''}]},
+        ]
+        for language, text, number in (('en-US', '9', 9), ('fr-CA', '1036', 1036), ('ja-JP', '1036', 1036)):
+            self.prepare(lambda *_a, **_k: dict(self.answer(), registry=registry, language=language))
+            reg = (self.compat_data / 'pfx/system.reg').read_text()
+            last = reg[reg.rindex('"Product_Language"='):]
+            self.assertTrue(last.startswith('"Product_Language"="%s"\n' % text), last)
+            self.assertIn('"LanguageId"=dword:%08x\n' % number, last)
+        self.assertNotIn('"Broken"', reg)
+
+    def test_a_corrected_manifest_value_replaces_the_one_an_earlier_launch_wrote(self):
+        self.runtime()
+        reg = self.compat_data / 'pfx/system.reg'
+        key = r'[SOFTWARE\\Ubisoft\\Game]'
+        store.set_value(reg, key, 'Product_Language', 'en-US')
+        registry = [{'key': r'HKEY_LOCAL_MACHINE\SOFTWARE\Ubisoft\Game\Product_Language', 'values': [{'name': '9', 'value': 'en-US'}]}]
+        answer = dict(self.answer(), registry=registry, language='en-US')
+        self.prepare(lambda *_a, **_k: answer)
+        once = reg.read_text()
+        self.assertGreater(once.rindex('"Product_Language"="9"'), once.rindex('"Product_Language"="en-US"'))
+        self.prepare(lambda *_a, **_k: answer)
+        self.assertEqual(once.count('"Product_Language"="9"'), reg.read_text().count('"Product_Language"="9"'))
 
 
 class BattleNetLaunchOptions(unittest.TestCase):

@@ -31,8 +31,9 @@ permissions:
   actions: read
   pull-requests: write
 
+# A version bump is what gets released, so a later push must not cancel its run.
 concurrency:
-  group: build-${{ github.event.pull_request.number || (github.event_name == 'push' && 'main') || github.run_id }}
+  group: "build-${{ github.event.pull_request.number || (github.event_name == 'push' && !startsWith(github.event.head_commit.message, 'chore: bump version') && 'main') || github.run_id }}"
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 jobs:
@@ -122,6 +123,16 @@ jobs:
       - name: Test process handoff on native ARM64
         timeout-minutes: 8
         run: python3 -m unittest -v tools.tests.test_native_hook_handoff
+      - name: Test moving memory to storage on native ARM64
+        timeout-minutes: 8
+        run: |
+          if [ -z "$(swapon --noheadings)" ]; then
+            sudo fallocate -l 1G /swap-test
+            sudo chmod 600 /swap-test
+            sudo mkswap /swap-test
+            sudo swapon /swap-test
+          fi
+          python3 -m unittest -v tools.tests.test_ddspill tools.tests.test_memspill_preload
       - name: Plan component identities
         id: plan
         run: python3 tools/components/prepare.py plan
@@ -884,7 +895,7 @@ jobs:
     needs: source
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:

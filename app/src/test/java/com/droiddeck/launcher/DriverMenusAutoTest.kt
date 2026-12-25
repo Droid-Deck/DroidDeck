@@ -427,17 +427,21 @@ class DriverMenusAutoTest {
         val (activity, menus) = prepareActiveMaliJmPair()
         SessionPrefs.setLinuxDriver(activity, "")
         setCachedMaliJmPair(activity, "PanVK-New-Pair.zip")
-        menus.ensureAuto(force = true)
-        for (i in 0..60) {
-            shadowOf(Looper.getMainLooper()).idle()
-            if (menus.pairBusy != null) break
-            Thread.sleep(50)
-        }
-        assertEquals("${DriverPairs.NAD_MALI_JM} installing", DriverMenus.autoNote)
-        menus.setMode(auto = false)
-        left.countDown()
-        settle(menus)
-        assertNull(DriverMenus.autoNote)
+        val original = TurnipReleases.fetch
+        TurnipReleases.fetch = { _, _, _ -> throw java.io.IOException("offline") }
+        try {
+            menus.ensureAuto(force = true)
+            for (i in 0..60) {
+                shadowOf(Looper.getMainLooper()).idle()
+                if (menus.pairBusy != null) break
+                Thread.sleep(50)
+            }
+            assertEquals("${DriverPairs.NAD_MALI_JM} installing", DriverMenus.autoNote)
+            menus.setMode(auto = false)
+            left.countDown()
+            settle(menus)
+            assertNull(DriverMenus.autoNote)
+        } finally { TurnipReleases.fetch = original }
     }
 
     @Test fun deletingTheInstalledPairClearsTheNote() {

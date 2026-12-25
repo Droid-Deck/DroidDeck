@@ -14,6 +14,10 @@ on:
         description: The Build APK run whose apk to sign; empty for the calling run's own
         type: string
         default: ''
+      commit:
+        description: The commit run_id built, whose variants.txt applies; empty for the calling run's own
+        type: string
+        default: ''
       label:
         description: Goes in the file names (a version); empty for <branch>-<short sha>
         type: string
@@ -39,6 +43,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.commit }}
           persist-credentials: false
 
       - name: The apk (this run's build)

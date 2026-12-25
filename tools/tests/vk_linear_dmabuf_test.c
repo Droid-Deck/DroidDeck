@@ -1,6 +1,9 @@
+#define _GNU_SOURCE
 #include <assert.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "vk_linear_dmabuf.h"
 
@@ -43,6 +46,22 @@ static void check_rejected_layouts(void) {
     assert(vkp_linear_dmabuf_copy(VK_FORMAT_R8G8B8A8_UNORM, 0, 720, 6400, 0, &copy) == 0);
     assert(vkp_linear_dmabuf_copy(VK_FORMAT_R8G8B8A8_UNORM, 1560, 0, 6400, 0, &copy) == 0);
     assert(vkp_linear_dmabuf_copy(VK_FORMAT_R8G8B8A8_UNORM, 1560, 720, 6400, 0, NULL) == 0);
+}
+
+static void check_descriptor_identity(void) {
+    FILE *buffer = tmpfile();
+    FILE *other = tmpfile();
+    assert(buffer && other);
+    const int fd = fileno(buffer);
+    const int owned = dup(fd);
+    assert(vkp_fds_name_same_file(owned, fd));
+    close(owned);
+    assert(!vkp_fds_name_same_file(owned, fd));
+    assert(dup2(fileno(other), owned) == owned);
+    assert(!vkp_fds_name_same_file(owned, fd));
+    close(owned);
+    fclose(other);
+    fclose(buffer);
 }
 
 static void check_path_choice(void) {
@@ -133,5 +152,6 @@ int main(void) {
     check_foreign_image();
     check_readback_order();
     check_ownership();
+    check_descriptor_identity();
     return 0;
 }
