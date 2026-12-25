@@ -4222,12 +4222,18 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         val retry = object : Runnable {
             override fun run() {
                 if (isDestroyed) return
-                if (com.droiddeck.launcher.stores.steam.SteamStore.downloading() && android.os.SystemClock.uptimeMillis() < deadline) {
+                val shown = lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+                val uninstalled = com.droiddeck.launcher.stores.epic.EpicClient.uninstalling && opensEpicLauncher(intent)
+                if (!uninstalled && (!shown || com.droiddeck.launcher.stores.steam.SteamStore.downloading()) &&
+                    android.os.SystemClock.uptimeMillis() < deadline) {
                     ui.postDelayed(this, SESSION_SWITCH_POLL_MS)
                     return
                 }
                 switchPoll = null
-                startSession(intent, steamSession, queueIfBlocked)
+                if (uninstalled || !shown) return
+                if (!startSession(intent, steamSession, queueIfBlocked) && (busy || LinuxRuntimeInstaller.isBusy())) {
+                    android.widget.Toast.makeText(this@FrontEndActivity, R.string.main_wait_runtime, android.widget.Toast.LENGTH_SHORT).show()
+                }
             }
         }
         switchPoll = retry
