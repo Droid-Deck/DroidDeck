@@ -797,11 +797,12 @@ object ComponentsManager {
             val files = bundle.files
             // A bionic tool never loses a FEX file: its launch.sh would put the whole bundled FEX back.
             val removed = if (comp == "fex" && bionicTool(p.dir.name)) emptySet() else managed(comp) - files.keys
-            val (kept, dropped) = removed.partition { it.substringAfterLast('/') == PROTON_D3D8 }
+            val d3d8 = removed.filter { it.substringAfterLast('/') == PROTON_D3D8 }
             // Publishing Proton's saved copy also brings back one an earlier version deleted.
-            val original = originalFile(context, p, comp).takeIf { kept.isNotEmpty() && it.isFile }
+            val original = originalFile(context, p, comp).takeIf { d3d8.isNotEmpty() && it.isFile }
                 ?.let { unpack("original-${p.id}-${safeName(p.version)}-$comp", it, comp) }
-            for (rel in dropped) {
+            val kept = d3d8.filter { original == null || it in original.files }.toSet()
+            for (rel in removed - kept) {
                 lines.append(scope).append('\t').append(p.dir.name).append('\t').append(p.version).append('\t').append(comp)
                     .append('\t').append(rel).append("\t-\t-\n")
             }
