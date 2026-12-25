@@ -135,7 +135,7 @@ index ec74950..31c11f6 100644
 +
 +bool guest_dns_enabled(void)
 +{
-+	return getenv("PROOT_DNS_PORT_FILE") != NULL;
++	return getenv("PROOT_DNS_PORT") != NULL;
 +}
 +
 +static word_t redirected_address(Tracee *tracee, word_t address, word_t size)
@@ -157,7 +157,7 @@ index ec74950..31c11f6 100644
 +	if (port == NULL || *port != htons(GUEST_DNS_PORT))
 +		return 0;
 +
-+	target = guest_dns_read_port(getenv("PROOT_DNS_PORT_FILE"));
++	target = guest_dns_read_port(getenv("PROOT_DNS_PORT"));
 +	if (target == 0)
 +		return 0;
 +	*port = target;
