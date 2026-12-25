@@ -29,6 +29,11 @@ FOCUS_PROPERTY = b'GAMESCOPE_KEYBOARD_FOCUS_DISPLAY'
 ANY_PROPERTY_TYPE = 0
 PROPERTY_WORDS = 1024
 PR_SET_PDEATHSIG = 1
+XKB_CORE_KEYBOARD = 0x100
+SHIFT_L = 0xffe1  # XK_Shift_L
+LOCK_MASK = 1 << 1
+NUM_LOCK_MASK = 1 << 4  # Mod2
+REUSE_GRACE = 0.5
 UNICODE_KEYSYM_FLAG = 0x01000000
 X11_SPECIAL_KEYSYMS = {
     '\r': 0xff0d,  # XK_Return
@@ -51,13 +56,14 @@ class XModifierKeymap(ctypes.Structure):
 
 
 class _DisplayState:
-    """Keep mappings stable until shutdown because clients may decode key events later."""
+    """Keep mappings stable while there is room, because clients may decode key events later."""
 
-    __slots__ = ('handle', 'codes', 'owned')
+    __slots__ = ('handle', 'codes', 'owned', 'typed_at')
 
     def __init__(self, handle):
         self.handle = handle
-        self.codes = {}    # keysym -> keycode, stable for the session
+        self.codes = {}    # keysym -> keycode, least recently used first
+        self.typed_at = 0.0
         self.owned = {}    # keycode -> (width, original row) for shutdown restore
 
 
@@ -120,6 +126,8 @@ class XBridge:
         lib.XSync.restype = ctypes.c_int
         lib.XQueryKeymap.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
         lib.XQueryKeymap.restype = ctypes.c_int
+        lib.XkbGetState.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p]
+        lib.XkbGetState.restype = ctypes.c_int
         lib.XGetModifierMapping.argtypes = [ctypes.c_void_p]
         lib.XGetModifierMapping.restype = ctypes.POINTER(XModifierKeymap)
         lib.XFreeModifiermap.argtypes = [ctypes.POINTER(XModifierKeymap)]
@@ -273,8 +281,34 @@ class XBridge:
             available.append((keycode, width, tuple(row)))
         return available
 
+    def layout_keys(self, state):
+        """keysym -> (keycode, Shift keycode or 0) for what the layout's own keys type right now.
+
+        Wine reads the keymap when a program starts, so only these keys are sure to type there.
+        """
+        current = ctypes.create_string_buffer(32)
+        if self.lib.XkbGetState(state.handle, XKB_CORE_KEYBOARD, current) != 0:
+            return {}
+        group, mods = current.raw[0], current.raw[6]  # XkbStateRec
+        keymap = self.keymap(state.handle)
+        if keymap is None or group or mods & ~(LOCK_MASK | NUM_LOCK_MASK):
+            return {}
+        lowest, _, rows = keymap
+        shift = next((lowest + index for index, row in enumerate(rows) if row[0] == SHIFT_L), 0)
+        keys = {}
+        for keycode, row in enumerate(rows, lowest):
+            if keycode in state.owned:
+                continue
+            # Caps Lock swaps the two levels of a letter.
+            swapped = bool(mods & LOCK_MASK and row[0] < 256 and chr(row[0]).isalpha())
+            for level, keysym in enumerate(row[:2]):
+                shifted = (level == 1) != swapped
+                if keysym and (shift or not shifted):
+                    keys.setdefault(keysym, (keycode, shift if shifted else 0))
+        return keys
+
     def reserve_text(self, state, text):
-        """Allocate every keysym text needs; False (and nothing typed) when no room is left."""
+        """The key for every keysym text needs; None (and nothing typed) when no room is left."""
         handle = state.handle
         needed = []
         seen = set()
@@ -283,28 +317,44 @@ class XBridge:
             if keysym not in seen:
                 seen.add(keysym)
                 needed.append(keysym)
-        missing = [keysym for keysym in needed if keysym not in state.codes]
-        if not missing:
-            return True
-        available = self.empty_rows(handle, set(state.codes.values()))
-        if len(available) < len(missing):
-            _log_capacity_exhausted()
-            return False
+        keys = self.layout_keys(state)
+        for keysym in needed:
+            if keysym in state.codes:
+                state.codes[keysym] = state.codes.pop(keysym)
+        missing = [keysym for keysym in needed if keysym not in keys and keysym not in state.codes]
+        available = []
+        if missing:
+            available = self.empty_rows(handle, set(state.codes.values()))
+            short = len(missing) - len(available)
+            if short > 0:
+                spare = [keysym for keysym in state.codes if keysym not in needed]
+                if len(spare) < short:
+                    _log_capacity_exhausted()
+                    return None
+                # Give the client time to decode what was typed before its keys change.
+                time.sleep(max(0.0, state.typed_at + REUSE_GRACE - time.monotonic()))
+                for keysym in spare[:short]:
+                    keycode = state.codes.pop(keysym)
+                    available.append((keycode,) + state.owned[keycode])
         for keysym, (keycode, width, original) in zip(missing, available):
             row = (ctypes.c_ulong * width)(*[keysym] * width)
             # XChangeKeyboardMapping queues the request and returns 0.
             self.lib.XChangeKeyboardMapping(handle, keycode, width, row, 1)
             state.codes[keysym] = keycode
-            state.owned[keycode] = (width, original)
-        self.lib.XSync(handle, 0)
-        # The client may not have read MappingNotify yet; typing at once
-        # used to drop the first character of a run (Hi arrived as i).
-        time.sleep(0.05)
-        return self.alive(handle)
+            state.owned.setdefault(keycode, (width, original))
+        if missing:
+            self.lib.XSync(handle, 0)
+            # The client may not have read MappingNotify yet; typing at once
+            # used to drop the first character of a run (Hi arrived as i).
+            time.sleep(0.05)
+            if not self.alive(handle):
+                return None
+        return {keysym: keys.get(keysym) or (state.codes[keysym], 0) for keysym in needed}
 
     def type_text(self, state, text, cancelled=None):
         """Reserve all required mappings before injecting any part of a frame."""
-        if not self.reserve_text(state, text):
+        keys = self.reserve_text(state, text)
+        if keys is None:
             return False
         handle = state.handle
         for character in text:
@@ -312,10 +362,20 @@ class XBridge:
                 return False
             if cancelled is not None and cancelled():
                 return False
-            keycode = state.codes[_character_keysym(character)]
-            if not self._tap(handle, keycode):
+            keycode, shift = keys[_character_keysym(character)]
+            typed = self._tap_shifted(handle, shift, keycode) if shift else self._tap(handle, keycode)
+            state.typed_at = time.monotonic()
+            if not typed:
                 return False
         return True
+
+    def _tap_shifted(self, handle, shift, keycode):
+        try:
+            return bool(self.xtst.XTestFakeKeyEvent(handle, shift, 1, 0)) and self._tap(handle, keycode)
+        finally:
+            if self.alive(handle):
+                self.xtst.XTestFakeKeyEvent(handle, shift, 0, 0)
+                self.lib.XSync(handle, 0)
 
     def _tap(self, handle, keycode):
         pressed = False
@@ -567,7 +627,7 @@ def deliver(bridge, text, cancelled=None, input_method=None):
     # before it was split into runs. Non-ASCII runs the clipboard takes need
     # no keycodes.
     typed = ''.join(run for run in runs if run.isascii() or not can_paste)
-    if typed and not bridge.reserve_text(state, typed):
+    if typed and bridge.reserve_text(state, typed) is None:
         return False
     deadline = time.monotonic() + DELIVERY_BUDGET
     for run in runs:

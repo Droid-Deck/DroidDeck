@@ -777,6 +777,54 @@ class TextInputTest(unittest.TestCase):
         time.sleep(0.3)
         self.assertEqual(0, main_consumer.press_count(), "the text went to both displays")
 
+    def test_the_layout_s_own_keys_type_without_changing_the_keymap(self):
+        display = self.start_display()
+        consumer = self.consume(display)
+        socket_path = self.dir / "text-input.sock"
+        self.start_helper(socket_path, display)
+        text = "Merry Christmas 09!?\"'/@#()<>_+~"
+        self.assertEqual(ACK_OK, self.commit(socket_path, text))
+        shifts = sum(1 for character in text if character in 'MC!?"@#()<>_+~')
+        self.assertTrue(consumer.wait_for(len(text) + shifts))
+        self.assertEqual(text, consumer.text())
+        self.assertEqual(consumer.snapshot, consumer.keymap(), "a key of the layout was not used")
+        self.assertEqual([], consumer.pressed_keys(), "the bridge left Shift held")
+
+    def test_caps_lock_does_not_change_the_typed_case(self):
+        display = self.start_display()
+        xtst = ctypes.CDLL(ctypes.util.find_library("Xtst") or "libXtst.so.6")
+        xtst.XTestFakeKeyEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int,
+                                           ctypes.c_ulong]
+        handle = self.lib.XOpenDisplay(display.encode())
+        self.addCleanup(self.lib.XCloseDisplay, handle)
+        for down in (1, 0):
+            xtst.XTestFakeKeyEvent(handle, 66, down, 0)  # Caps Lock
+        self.lib.XSync(handle, 0)
+        consumer = self.consume(display)
+        socket_path = self.dir / "text-input.sock"
+        self.start_helper(socket_path, display)
+        text = "Ab1!"
+        self.assertEqual(ACK_OK, self.commit(socket_path, text))
+        self.assertTrue(consumer.wait_for(len(text)))
+        self.assertEqual(text, consumer.text())
+
+    def test_the_longest_unused_keycodes_are_reused_when_none_are_empty(self):
+        display = self.start_display()
+        consumer = self.consume(display)
+        socket_path = self.dir / "text-input.sock"
+        process = self.start_helper(socket_path, display)
+        sent = ""
+        for start in range(0, 300, 10):
+            text = "".join(chr(0x4E00 + start + offset) for offset in range(10))
+            self.assertEqual(ACK_OK, self.commit(socket_path, text))
+            sent += text
+            # The client decodes each send before later ones can take its keys.
+            self.assertTrue(consumer.wait_for(len(sent)))
+        self.assertEqual(sent, consumer.text())
+        self.stop_helper(process)
+        self.assertEqual(consumer.snapshot, consumer.keymap(),
+                         "the bridge did not restore the keyboard map")
+
     def test_two_displays_route_to_the_format8_property(self):
         self.assert_routing(lambda root, display: root.set_string(FOCUS_PROPERTY, display))
 
@@ -880,6 +928,9 @@ class TextInputTest(unittest.TestCase):
         class FakeBridge:
             type_text = bridge_type.type_text
             reserve_text = bridge_type.reserve_text
+
+            def layout_keys(self, state):
+                return {}
 
             def target_display(self):
                 return ":fake"
@@ -1097,7 +1148,7 @@ class HostedByTheAgentTest(TextInputTest):
         keep = self.consume(display)
         before = keymap()
         process = self.start_helper(socket_path, display)
-        self.assertEqual(ACK_OK, self.commit(socket_path, "ab"))
+        self.assertEqual(ACK_OK, self.commit(socket_path, "中文"))
         self.assertTrue(keep.wait_for(2))
         self.assertNotEqual(before, keymap())
         process.terminate()
