@@ -968,9 +968,15 @@ static int basic(int unsafe) {
   state->busy = 1;
   pid = fork();
   if (!pid) _exit(state->busy != 0);
-  waitpid(pid, &st, 0);
+  int ended = pid > 0;
+  if (ended) {
+    pid_t got;
+    do got = waitpid(pid, &st, 0);
+    while (got < 0 && errno == EINTR);
+    ended = got == pid;
+  }
   state->busy = 0;
-  wrong += report("a fork starts with nothing busy", st == 0);
+  wrong += report("a fork starts with nothing busy", ended && st == 0);
   return wrong != 0;
 }
 

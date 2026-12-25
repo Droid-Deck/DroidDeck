@@ -113,7 +113,8 @@ static int find_state(void) {
   snprintf(p, sizeof p, "/proc/%d/maps", target);
   FILE *f = fopen(p, "r");
   uint64_t base = 0;
-  while (f && !base && fgets(line, sizeof line, f)) {
+  // A restored process also has its restorer's copy of the library mapped, below its own: the last one is the program's.
+  while (f && fgets(line, sizeof line, f)) {
     unsigned long a, off;
     if (strstr(line, "/libddsession.so") && sscanf(line, "%lx-%*x %*s %lx", &a, &off) == 2 && off == 0) base = a;
   }
