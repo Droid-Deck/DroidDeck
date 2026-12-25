@@ -285,6 +285,7 @@ available=4000 apps=" 413150" swap=64
                 (root / 'ddspill').chmod(mode)
             (root / 'log').touch()
             script = (functions + self.TICK + self.STORE + body).replace('/tmp/.dd-zram', tmp + '/ctl')
+            script = script.replace('/tmp/.dd-clock-shift', tmp + '/shift')
             script = script.replace('/usr/local/bin/ddspill', tmp + '/ddspill').replace('/proc/$_p/comm', tmp + '/proc/$_p/comm')
             result = run_bash((f'NOW=0 ROOT={tmp}\nset -u\n' + STATE + script).replace('SECONDS', 'NOW'))
             self.assertEqual((0, ''), (result.returncode, result.stderr))
@@ -391,6 +392,25 @@ cat /tmp/.dd-zram >> "$ROOT/log"
         self.assertEqual([], self.store('run 0 1000\n', tool=None))
         self.assertEqual([], self.store('run 0 1000\n', mode=0o644))
         self.assertEqual([], self.store('run 0 1000\n', helpers=()))
+
+    # What a restore does: a new clock shift, later than anything the saved session had written.
+    LOAD = 'sleep 0.05; printf x > "$ROOT/shift"\n'
+
+    def test_a_loaded_session_starts_the_sequence_again(self):
+        again = ['ask:261 10 12 control 1', 'move:381 10 /var/tmp 512', 'move:381 12 /var/tmp 512']
+        self.assertEqual([self.ASKED] + self.MOVED + again,
+                         self.store('run 0 200\n' + self.LOAD + 'run 201 400\n'))
+        self.assertEqual([self.ASKED] + self.MOVED + again +
+                         ['ask:461 10 12 control 1', 'move:581 10 /var/tmp 512', 'move:581 12 /var/tmp 512'],
+                         self.store('run 0 200\n' + self.LOAD + 'run 201 400\n' + self.LOAD + 'run 401 600\n'))
+
+    def test_a_move_that_a_save_cut_short_ends_before_the_loaded_session_starts_again(self):
+        slow = self.MOVE + ('[ ! -e "$ROOT/go" ] || exit 0\nfor _ in $(seq 500); do [ ! -e "$ROOT/ctl.store.end" ] || '
+                            '{ echo ended >> "$ROOT/log"; : > "$ROOT/go"; exit 0; }; sleep 0.01; done\n')
+        self.assertEqual([self.ASKED, 'move:180 10 /var/tmp 512', 'ended', 'ask:242 10 12 control 1',
+                          'move:362 10 /var/tmp 512', 'move:362 12 /var/tmp 512'],
+                         self.store('beside=1; run 0 181; begun\n' + self.LOAD + 'run 182 182; wait; beside=; run 183 400\n',
+                                    tool=slow))
 
     def test_storage_is_written_by_one_job_at_a_time(self):
         slow = self.MOVE + 'for _ in $(seq 500); do [ ! -e "$ROOT/go" ] || exit 0; sleep 0.01; done\n'

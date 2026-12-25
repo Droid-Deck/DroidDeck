@@ -1275,17 +1275,17 @@ static long zr_field(const char *text, const char *key) {
   return -1;
 }
 
-static int zr_status(long *threads, long *filters) {
+static int zr_status(char *text, long size, long *threads, long *filters) {
   int fd = zr_open("/proc/thread-self/status");
   if (fd < 0) return 0;
   long have = 0, n;
-  while (have < (long)sizeof(zr_maps) - 1 &&
-         ((n = zr_sys(SYS_read, fd, zr_maps + have, sizeof(zr_maps) - 1 - (size_t)have)) > 0 || n == -EINTR))
+  while (have < size - 1 &&
+         ((n = zr_sys(SYS_read, fd, text + have, (size_t)(size - 1 - have))) > 0 || n == -EINTR))
     if (n > 0) have += n;
   zr_sys(SYS_close, fd);
-  zr_maps[have] = 0;
-  *threads = zr_field(zr_maps, "Threads:");
-  *filters = zr_field(zr_maps, "Seccomp_filters:");
+  text[have] = 0;
+  *threads = zr_field(text, "Threads:");
+  *filters = zr_field(text, "Seccomp_filters:");
   return have > 0;
 }
 
@@ -1299,15 +1299,16 @@ static int zr_may_start(long threads) {
 }
 
 // Called by a restore before the threads run: a loaded session has one filter more than the program started with. One
-// that the program sets up for itself later still counts.
+// that the program sets up for itself later still counts. zr_maps may hold what a thread was reading at the save.
 __attribute__((visibility("default"))) void dd_zram_restored(void) {
+  char text[2048];
   long threads;
-  if (!zr_status(&threads, &zr_filters)) zr_filters = -1;
+  if (!zr_status(text, sizeof(text), &threads, &zr_filters)) zr_filters = -1;
 }
 
 static int zr_start(void) {
   long threads, filters;
-  if (!zr_status(&threads, &filters) || !zr_may_start(threads) || filters > zr_filters) return 0;
+  if (!zr_status(zr_maps, sizeof(zr_maps), &threads, &filters) || !zr_may_start(threads) || filters > zr_filters) return 0;
   if (zr_stack == NULL) {
     long base = zr_sys(ZR_MMAP, 0, ZR_STACK, PROT_READ | PROT_WRITE,
                        MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK | MAP_NORESERVE, -1, 0);
@@ -1445,7 +1446,7 @@ __attribute__((constructor)) static void zr_init(void) {
   long page = sysconf(_SC_PAGESIZE);
   zr_page = page > 0 ? (unsigned long)page : 4096UL;
   long threads;
-  if (!zr_status(&threads, &zr_filters)) zr_filters = -1;
+  if (!zr_status(zr_maps, sizeof(zr_maps), &threads, &zr_filters)) zr_filters = -1;
   struct sigaction old;
   if (sigaction(SIGURG, NULL, &old) != 0) return;
   if ((old.sa_flags & SA_SIGINFO) || old.sa_handler != SIG_DFL) return;

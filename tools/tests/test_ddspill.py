@@ -10,6 +10,18 @@ TOOLS = Path(__file__).resolve().parents[1]
 PRELOAD = TOOLS / "linuxfs/preload"
 WRAPPED = "pread64 statvfs fallocate sync_file_range fopen write pwrite64"
 
+RESTORED = r"""
+#include "zram.c"
+
+int main(void) {
+    memset(zr_maps, 0x5a, sizeof(zr_maps));
+    dd_zram_restored();
+    for (size_t i = 0; i < sizeof(zr_maps); i++)
+        if (zr_maps[i] != 0x5a) return 1;
+    return 0;
+}
+"""
+
 
 @unittest.skipUnless(platform.system() == "Linux" and platform.machine() in ("x86_64", "aarch64") and shutil.which("gcc"),
                      "needs gcc on 64-bit Linux")
@@ -46,6 +58,12 @@ class DdspillTest(unittest.TestCase):
                              timeout=120)
         self.assertEqual([], list(files.iterdir()), "a file was left behind")
         return out.returncode, out.stdout + out.stderr
+
+    def check_loaded(self, mode, how):
+        code, text = self.run_mode(mode, LOADED=how)
+        if code == 77:
+            self.skipTest("no seccomp filter here")
+        self.assertEqual(0, code, text)
 
     def check(self, mode, **more):
         code, text = self.run_mode(mode, **more)
@@ -93,12 +111,12 @@ class DdspillTest(unittest.TestCase):
     def test_a_program_started_in_a_loaded_session(self):
         for mode in ("move", "again", "signals"):
             with self.subTest(mode):
-                self.check(mode, LOADED="start")
+                self.check_loaded(mode, "start")
 
     def test_a_program_that_was_loaded_from_a_save(self):
         for mode in ("move", "again", "signals"):
             with self.subTest(mode):
-                self.check(mode, LOADED="restored")
+                self.check_loaded(mode, "restored")
 
     def test_a_restore_counts_the_filters_after_it_set_the_clock(self):
         source = (TOOLS / "snapshot/ddsnap.c").read_text()
@@ -106,6 +124,12 @@ class DdspillTest(unittest.TestCase):
         self.assertLess(wake.index("p->shift_addr)("), wake.index("p->arm_addr[a];"))
         arm = (PRELOAD / "pidmap.c").read_text().split("int dd_pidmap_arm(int fd) {")[1].split("\n}")[0]
         self.assertIn("dd_zram_restored()", arm)
+
+    def test_a_restore_leaves_the_buffer_of_a_stopped_thread_alone(self):
+        binary = self.dir / "restored-buffer"
+        subprocess.run(["gcc", "-O2", "-w", "-pthread", "-I", str(PRELOAD), "-x", "c", "-", "-x", "none",
+                        str(PRELOAD / "memspill.c"), "-o", str(binary), "-ldl"], input=RESTORED, text=True, check=True)
+        self.assertEqual(0, subprocess.run([str(binary)], timeout=10).returncode)
 
     def test_a_stop_the_mover_ended_is_not_counted_until_the_tool_goes_on(self):
         self.assertLess(float(self.check("late").split("longest ")[1].split(" ms")[0]), 4000)

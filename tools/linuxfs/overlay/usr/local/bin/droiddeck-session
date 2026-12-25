@@ -359,6 +359,10 @@ dd_vkbridge_mali_arch() {
   digit=$(sed -n 's/.*| real name="[^"]*" vendor=0x13b5 device=0x\([0-9a-fA-F]\)[0-9a-fA-F]\{7\}.*/\1/p' | head -n1)
   if [ -n "$digit" ]; then echo $((16#$digit)); fi
 }
+# The release number of the Arm driver behind the bridge: 27 for "driverInfo = v1.r27p0-01eac0".
+dd_vkbridge_mali_release() {
+  sed -n 's/^[[:space:]]*driverInfo[[:space:]]*=[[:space:]]*v[0-9]*\.r\([0-9][0-9]*\)p[0-9].*/\1/p' | head -n1
+}
 dd_webhelper_layout() {
   local layout
   if [ -n "${DD_VKBRIDGE_WEBHELPER_ARGS:-}" ]; then
@@ -476,7 +480,11 @@ if [ "${DD_VKBRIDGE:-0}" = 1 ]; then
       if [ -n "$DD_VKBRIDGE_MALI_ARCH" ]; then export DD_VKBRIDGE_MALI_ARCH; else unset DD_VKBRIDGE_MALI_ARCH; fi
       unset dd_vkb_smoke
       if command -v vulkaninfo >/dev/null 2>&1; then
-        timeout 30 vulkaninfo --summary 2>&1 | sed -n '/^Devices:/,$p' | head -40 | sed 's/^/== vulkaninfo: /'
+        dd_vkb_info=$(timeout 30 vulkaninfo --summary 2>&1 | sed -n '/^Devices:/,$p' | head -40)
+        [ -z "$dd_vkb_info" ] || printf '%s\n' "$dd_vkb_info" | sed 's/^/== vulkaninfo: /'
+        DD_VKBRIDGE_MALI_RELEASE=$(printf '%s\n' "$dd_vkb_info" | dd_vkbridge_mali_release)
+        if [ -n "$DD_VKBRIDGE_MALI_RELEASE" ]; then export DD_VKBRIDGE_MALI_RELEASE; else unset DD_VKBRIDGE_MALI_RELEASE; fi
+        unset dd_vkb_info
       fi
     fi
     [ "${DD_VKBRIDGE:-0}" = 1 ] && echo "== vulkan driver: Mali bridge ($dd_vkb_icd, server at $VKBRIDGE_SOCKET)"
@@ -1693,6 +1701,12 @@ case $mode in
         # zram, and what they have not read back two minutes later is moved there. Runs beside this loop.
         dd_client_store() {
           [ -x /usr/local/bin/ddspill ] && [ "${DD_CLIENT_STORE:-1}" != 0 ] || return 0
+          # Only a restore writes the clock shift. A loaded session has everything back in memory, so it starts over.
+          if [ /tmp/.dd-clock-shift -nt /tmp/.dd-zram.store.loaded ]; then
+            printf 1 > /tmp/.dd-zram.store.loaded
+            [ -z "$_dd_store_pid" ] || ! kill -0 "$_dd_store_pid" 2>/dev/null || : > /tmp/.dd-zram.store.end
+            _dd_store_from=$SECONDS _dd_store_step=0
+          fi
           if [ "$_dd_game" != 1 ] || [ "$_dd_focus" != 0 ] || [ "$_dd_store_apps" != "$_dd_apps" ]; then
             [ -z "$_dd_store_pid" ] || ! kill -0 "$_dd_store_pid" 2>/dev/null || : > /tmp/.dd-zram.store.end
             _dd_store_apps=$_dd_apps _dd_store_from=$SECONDS _dd_store_step=0

@@ -963,6 +963,14 @@ static int basic(int unsafe) {
   }
   wrong += report("moved and grown", !bad && state->every);
   wrong += report("nothing left busy", !state->busy);
+
+  // As for a fork() while another thread is inside a discard.
+  state->busy = 1;
+  pid = fork();
+  if (!pid) _exit(state->busy != 0);
+  waitpid(pid, &st, 0);
+  state->busy = 0;
+  wrong += report("a fork starts with nothing busy", st == 0);
   return wrong != 0;
 }
 
