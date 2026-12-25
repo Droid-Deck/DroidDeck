@@ -1,0 +1,51 @@
+package com.droiddeck.launcher.core
+
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+class SteamSleepTest {
+    @get:Rule val folder = TemporaryFolder()
+
+    @After fun forget() {
+        SteamSleep.control = null
+    }
+
+    private fun file(suffix: String) = File(folder.root, ".dd-zram.$suffix")
+
+    private fun session() {
+        SteamSleep.control = File(folder.root, ".dd-zram")
+    }
+
+    @Test fun `nothing changes while no helper is held`() {
+        session()
+        assertFalse(SteamSleep.wake())
+        assertFalse(file("resume").exists())
+    }
+
+    @Test fun `a wake moves the resume count on once`() {
+        session()
+        file("resume").writeText("4\n")
+        file("asleep").writeText("12 13\n")
+        assertTrue(SteamSleep.wake())
+        assertEquals("5", file("resume").readText())
+        assertFalse(file("asleep").exists())
+        assertFalse(SteamSleep.wake())
+        assertEquals("5", file("resume").readText())
+    }
+
+    @Test fun `a waiting wake returns once every helper has its memory back`() {
+        session()
+        file("asleep").writeText("12")
+        file("hold.12").writeText("4 0")
+        file("restored.12").writeText("0")
+        val start = System.nanoTime()
+        assertTrue(SteamSleep.wake(5_000))
+        assertTrue((System.nanoTime() - start) / 1_000_000 < 4_000)
+    }
+}

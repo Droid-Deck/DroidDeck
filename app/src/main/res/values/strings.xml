@@ -751,6 +751,8 @@
     <string name="perf_game_cores_group">Game cores</string>
     <string name="perf_game_cores">Game cores</string>
     <string name="perf_game_cores_hint">Cores for games. With all selected, Android schedules freely.</string>
+    <string name="perf_steam_sleep" xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">Free Steam’s memory while playing (experimental)</string>
+    <string name="perf_steam_sleep_hint" xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">Puts Steam’s menus away a minute into a game. The Steam menu then opens a little later.</string>
     <string name="perf_pace_cores">Save power on steady games</string>
     <string name="perf_pace_cores_hint">Runs a game on the slower cores while it holds a steady frame rate, and back on its usual cores once it falls behind.</string>
     <string name="perf_client_ui">Client interface</string>

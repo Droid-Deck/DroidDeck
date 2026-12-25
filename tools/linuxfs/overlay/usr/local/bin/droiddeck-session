@@ -1785,7 +1785,7 @@ case $mode in
             _dd_store_apps=$_dd_apps _dd_store_from=$SECONDS _dd_store_step=0
             return 0
           fi
-          [ ! -e /tmp/.dd-zram.hold ] || return 0
+          [ ! -e /tmp/.dd-zram.hold ] && [ ! -e /tmp/.dd-zram.asleep ] || return 0
           if [ -n "$_dd_store_pid" ] && kill -0 "$_dd_store_pid" 2>/dev/null; then
             ! dd_store_strained 2000 30 || dd_store_end "$_dd_store_why"
             return 0
@@ -1864,6 +1864,57 @@ case $mode in
             _dd_store_pid=$!
           fi
         }
+        # Writes the web helpers' memory to storage while a game is in front, and holds them until the resume count changes:
+        # the app changes it for the Steam and quick-access buttons, before a suspend and at the end of the session, this
+        # loop once the game is no longer in front. .dd-zram.asleep names who was asked; whoever wakes them removes it.
+        dd_steam_wake() {
+          [ -e /tmp/.dd-zram.asleep ] || return 0
+          local _count=0
+          { read -r _count < /tmp/.dd-zram.resume; } 2>/dev/null || :
+          [[ $_count =~ ^[0-9]+$ ]] || return 0
+          echo $((_count + 1)) > /tmp/.dd-zram.resume.new && mv /tmp/.dd-zram.resume.new /tmp/.dd-zram.resume || return 0
+          rm -f /tmp/.dd-zram.asleep
+        }
+        dd_steam_sleep() {
+          [ "${DD_STEAM_SLEEP:-}" = 1 ] && [ "${DD_STEAM_CLIENT_ARCH:-}" != x86_64 ] || return 0
+          local _p _type _count=0 _ask=()
+          if [ -e /tmp/.dd-zram.asleep ]; then
+            if [ "$_dd_game" != 1 ] || [ -e /tmp/.dd-zram.hold ] || ! kill -0 "${_dd_reaper:-0}" 2>/dev/null || ! dd_game_focused 1; then
+              step "memory: Steam's web helpers wake: the game is not in front"
+              dd_steam_wake
+            fi
+            return 0
+          fi
+          if [ -n "$_dd_slept" ]; then
+            # Woken, by the app or above. A helper's own request file would outrank the next suspend's.
+            for _p in $_dd_slept; do rm -f "/tmp/.dd-zram.hold.$_p" "/tmp/.dd-zram.ack.$_p" "/tmp/.dd-zram.restored.$_p"; done
+            _dd_slept= _dd_sleep_from=
+          fi
+          if [ "$_dd_game" != 1 ] || [ "$_dd_focus" != 0 ] || [ -e /tmp/.dd-zram.hold ] || ! dd_game_focused 1; then
+            _dd_sleep_from=
+            return 0
+          fi
+          [ -n "$_dd_sleep_from" ] || _dd_sleep_from=$SECONDS
+          [ $((SECONDS - _dd_sleep_from)) -ge "${DD_STEAM_SLEEP_AFTER:-60}" ] || return 0
+          # A move to storage must not be in one of them.
+          [ -z "$_dd_store_pid" ] || ! kill -0 "$_dd_store_pid" 2>/dev/null || return 0
+          for _p in $(pgrep -x steamwebhelper); do
+            _type=$(tr '\0' '\n' 2>/dev/null < "/proc/$_p/cmdline" | sed -n 's/^--type=//p')
+            # The small ones are not worth a process each, and zygotes do not answer.
+            case $_type in ''|renderer|gpu-process) _ask+=("$_p") ;; esac
+          done
+          [ "${#_ask[@]}" -gt 0 ] || return 0
+          { read -r _count < /tmp/.dd-zram.resume; } 2>/dev/null || :
+          [[ $_count =~ ^[0-9]+$ ]] || return 0
+          _dd_slept="${_ask[*]}"
+          echo "$_dd_slept" > /tmp/.dd-zram.asleep || return 0
+          for _p in "${_ask[@]}"; do
+            rm -f "/tmp/.dd-zram.ack.$_p" "/tmp/.dd-zram.restored.$_p"
+            echo "4 $_count" > "/tmp/.dd-zram.hold.$_p"
+          done
+          kill -URG "${_ask[@]}" 2>/dev/null || :
+          step "memory: Steam's web helpers $_dd_slept to storage while the game is in front"
+        }
         dd_game_focused() {
           if [ "${DD_DESKTOP:-}" = 1 ] || [ -z "${DD_LAUNCH_DIR:-}" ]; then
             return 0
@@ -1898,7 +1949,10 @@ case $mode in
         }
         dd_memory_poll_interval() {
           _dd_poll_seconds=5
-          if [ "$_dd_available" -ge 0 ] &&
+          if [ -e /tmp/.dd-zram.asleep ]; then
+            # A game that ends must not leave Steam's window unanswered for long.
+            _dd_poll_seconds=1
+          elif [ "$_dd_available" -ge 0 ] &&
              { [ "$_dd_available" -lt $((_dd_mem_total * 2 / 5)) ] ||
                [ "$_dd_rate" -ge $((16 * 1024)) ] ||
                { [ "$_dd_game" = 1 ] && [ "$SECONDS" -lt "$_dd_launch_poll_until" ]; }; }; then
@@ -1938,6 +1992,7 @@ case $mode in
           dd_memory_note
           [ "$_dd_need" -gt 0 ] || dd_client_readback
           dd_client_store
+          dd_steam_sleep
         }
         declare -A _dd_store_names=()
         declare -A _dd_deaf=() _dd_preloaded=() _dd_added=()
@@ -1949,6 +2004,8 @@ case $mode in
         _dd_rest=0 _dd_rest_until=0 _dd_rest_available=0
         _dd_game=0 _dd_launch_poll_until=0
         _dd_store_apps= _dd_store_from=0 _dd_store_step=0 _dd_store_pid= _dd_store_asked=-30 _dd_store_by= _dd_store_why= _dd_store_off= _dd_file=-1
+        _dd_slept= _dd_sleep_from=
+        rm -f /tmp/.dd-zram.asleep
         while kill -0 "$dd_session_pid" 2>/dev/null; do
           dd_memory_tick
           dd_memory_poll_interval

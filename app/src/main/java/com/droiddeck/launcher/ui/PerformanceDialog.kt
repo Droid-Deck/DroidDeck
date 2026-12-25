@@ -44,6 +44,7 @@ fun PerformancePage(
     clientCores: Set<Int>,
     gameCores: Set<Int>,
     paceCores: Boolean,
+    steamSleep: Boolean,
     tuSysmem: Boolean,
     zinkLazy: Boolean,
     glThread: Boolean,
@@ -63,6 +64,7 @@ fun PerformancePage(
     phantomWarning: String?,
     onClientOverride: (Boolean) -> Unit,
     onPaceCores: (Boolean) -> Unit,
+    onSteamSleep: (Boolean) -> Unit,
     onTuSysmem: (Boolean) -> Unit,
     onZinkLazy: (Boolean) -> Unit,
     onGlThread: (Boolean) -> Unit,
@@ -122,6 +124,11 @@ fun PerformancePage(
                 host, "paceCores", stringResource(R.string.perf_pace_cores),
                 stringResource(R.string.perf_pace_cores_hint),
                 paceCores, sideBySide = true, onChange = onPaceCores,
+            )
+            ToggleRow(
+                host, "steamSleep", stringResource(R.string.perf_steam_sleep),
+                stringResource(R.string.perf_steam_sleep_hint),
+                steamSleep, sideBySide = true, onChange = onSteamSleep,
             )
             if (GpuClockPin.supported) ToggleRow(
                 host, "gpuclock", stringResource(R.string.perf_gpuclock), null,
