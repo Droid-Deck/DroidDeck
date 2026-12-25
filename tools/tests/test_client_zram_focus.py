@@ -311,10 +311,14 @@ available=4000 apps=" 413150" swap=64
                          self.store('run 0 200' + chr(10), zygotes=(12,)))
 
     def test_a_move_that_ended_early_is_taken_up_again(self):
-        tool = self.MOVE + '[ "$1" != 20 ] || echo "moved 1 MB in 5 stops; stopped early; its stops take too long"\n'
-        self.assertEqual([self.ASKED] + self.MOVED + [f'move:{at} {rest}' for at in (780, 1380) for rest in
-                                                      ('10 /var/tmp 512', '12 /var/tmp 512', '20 /var/tmp 512 3')],
-                         self.store('run 0 1400\n', tool=tool))
+        # The second is ddspill's status for "later", whatever it says.
+        for answer in ('echo "moved 1 MB in 5 stops; stopped early; its stops take too long"',
+                       '{ echo "no answer from the process"; exit 5; }'):
+            with self.subTest(answer):
+                tool = self.MOVE + '[ "$1" != 20 ] || %s\n' % answer
+                self.assertEqual([self.ASKED] + self.MOVED + [f'move:{at} {rest}' for at in (780, 1380) for rest in
+                                                              ('10 /var/tmp 512', '12 /var/tmp 512', '20 /var/tmp 512 3')],
+                                 self.store('run 0 1400\n', tool=tool))
 
     def test_only_enough_swapped_memory_is_moved_again(self):
         self.assertEqual([self.ASKED] + self.MOVED + ['move:1380 10 /var/tmp 512', 'move:1380 12 /var/tmp 512'],

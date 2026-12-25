@@ -1810,9 +1810,12 @@ case $mode in
                   fi
                 fi
                 case ${_dd_store_names[$_p]} in steamwebhelper) _ms= ;; steam) _ms=8 ;; *) _ms=3 ;; esac
-                _name=$(/usr/local/bin/ddspill "$_p" /var/tmp 512 $_ms 2>&1 | tail -n 1)
+                _st=0
+                _name=$(/usr/local/bin/ddspill "$_p" /var/tmp 512 $_ms 2>&1) || _st=$?
+                _name=${_name##*$'\n'}
                 step "memory: ${_dd_store_names[$_p]} $_p to storage: ${_name:-ended}"
-                case $_ms${_name:-} in [0-9]*moved*"stopped early"*|[0-9]*busy|[0-9]*"does not stop") echo "$_p" >> /tmp/.dd-zram.store.again ;; esac
+                # 5: ddspill could not work on it now.
+                case $_ms:$_st:${_name:-} in [0-9]*:5:*|[0-9]*:*moved*"stopped early"*) echo "$_p" >> /tmp/.dd-zram.store.again ;; esac
               done
             ) &
             _dd_store_pid=$!
