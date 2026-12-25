@@ -229,10 +229,10 @@ abstract class NavTabsFixture {
         steamGames = emptyList(), emulators = emptyList(), running = null, dualScreenDevice = true,
     )
 
-    protected fun state(downloads: Int = 0, setupReady: Boolean = true, snapshots: Boolean = true) = FrontEndState(
+    protected fun state(downloads: Int = 0, setupReady: Boolean = true, snapshots: Boolean = true, navigate: String? = null) = FrontEndState(
         installed = "r9", ready = setupReady, available = null, busy = false, stage = "", percent = -1,
         desktopInstalled = true, offlineAccount = null, frameGenLabel = "", romsDir = null, logsEnabled = false,
         steamGames = emptyList(), emulators = emptyList(), running = null,
-        storeDownloadsActive = downloads, sessionSnapshots = snapshots,
+        storeDownloadsActive = downloads, sessionSnapshots = snapshots, navigate = navigate,
     )
 }
