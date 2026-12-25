@@ -2031,7 +2031,7 @@ class SessionService : Service() {
         }
         for ((host, guests) in staged) {
             try {
-                binds.addAll(SecondaryLibrary.runtimeBinds(filesDir, host, guests, bindRoom() - reservedBinds, stagingProblem(host)))
+                binds.addAll(SecondaryLibrary.runtimeBinds(filesDir, host, guests, bindRoom() - reservedBinds, binds.toSet(), stagingProblem(host)))
             } catch (e: Exception) {
                 Log.w(TAG, "steam library: $host runtime directories could not be prepared", e)
             }

@@ -96,13 +96,19 @@ object SecondaryLibrary {
     }
 
     fun runtimeBinds(
-        files: File, library: File, guests: List<String>, room: Int = Int.MAX_VALUE, problem: (String) -> Unit = {},
+        files: File, library: File, guests: List<String>, room: Int = Int.MAX_VALUE, bound: Collection<String> = emptyList(),
+        problem: (String) -> Unit = {},
     ): List<String> {
         val apps = File(library, "steamapps")
         val private = privateRoot(files, library)
-        val runtimes = laterRuntimes.filterKeys { !File(apps, "appmanifest_$it.acf").exists() }.map { (id, dir) -> stagedPaths(id, dir) }
-        val (kept, unused) = runtimes.partition { runtime -> runtime.any { ownsData(File(private, it.first())) } }
-        val needed = guests.size * runtimes.sumOf { runtime -> runtime.sumOf { it.size } }
+        fun owned(runtime: List<List<String>>) = runtime.any { ownsData(File(private, it.first())) }
+        fun missing(paths: List<String>) =
+            guests.flatMap { at(it, paths.map { path -> File(private, paths.first()) to path }) }.filterNot { it in bound }
+        val runtimes = laterRuntimes.map { (id, dir) -> id to stagedPaths(id, dir) }
+            .filter { (id, runtime) -> !File(apps, "appmanifest_$id.acf").exists() || owned(runtime) }
+            .map { (_, runtime) -> runtime.filter { missing(it).isNotEmpty() } }
+        val (kept, unused) = runtimes.partition(::owned)
+        val needed = runtimes.flatten().sumOf { missing(it).size }
         if (needed > room && unused.isNotEmpty()) problem("$needed binds needed, $room left; ${unused.size} runtimes stay on the card")
         val overrides = (if (needed > room) kept else runtimes).flatten().flatMap { paths ->
             try {
@@ -112,7 +118,7 @@ object SecondaryLibrary {
                 emptyList()
             }
         }
-        return guests.flatMap { at(it, overrides) }
+        return guests.flatMap { at(it, overrides) }.filterNot { it in bound }
     }
 
     private fun at(guest: String, overrides: List<Pair<File, String>>) =
@@ -144,9 +150,10 @@ object SecondaryLibrary {
             if (!target.isDirectory || !ownsData(target)) throw e
             problem("$target could not be prepared: $e")
         }
-        if (target.isDirectory) Files.walk(target.toPath()).use { files ->
-            files.filter { Files.isRegularFile(it, NOFOLLOW_LINKS) }.forEach { it.toFile().setExecutable(true, true) }
-        }
+        target.walkTopDown().onEnter { !Files.isSymbolicLink(it.toPath()) }
+            .onFail { folder, error -> problem("$folder could not be read: $error") }
+            .filter { Files.isRegularFile(it.toPath(), NOFOLLOW_LINKS) }
+            .forEach { it.setExecutable(true, true) }
         return paths.map { target to it }
     }
 

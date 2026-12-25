@@ -3,6 +3,7 @@ package com.droiddeck.launcher.session
 import java.io.File
 import java.nio.file.Files
 import org.junit.Assert.*
+import org.junit.Assume.assumeFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -303,6 +304,41 @@ class SecondaryLibraryTest {
         assertTrue(Files.isSymbolicLink(File(target, "link").toPath()))
         assertTrue(File(target, "run").canExecute())
         assertFalse(outside.canExecute())
+    }
+
+    @Test fun aFolderThatCannotBeReadLeavesTheRuntimeBound() {
+        val files = tmp.newFolder("files")
+        val library = tmp.newFolder("shared").apply { resolve("steamapps").mkdirs() }
+        val target = File(SecondaryLibrary.privateRoot(files, library), "steamapps/common/SteamLinuxRuntime_4")
+        val closed = File(target, "closed").apply { mkdirs() }
+        File(target, "run").apply { writeText("private"); setExecutable(false) }
+        assertTrue(closed.setReadable(false))
+        assumeFalse(closed.canRead())
+        try {
+            val problems = ArrayList<String>()
+            val binds = SecondaryLibrary.runtimeBinds(files, library, listOf("/mnt/droiddeck-sd")) { problems += it }
+            assertTrue(binds.any { it.startsWith("${target.path}:") })
+            assertTrue(File(target, "run").canExecute())
+            assertTrue(problems.any { closed.path in it })
+        } finally {
+            closed.setReadable(true)
+        }
+    }
+
+    @Test fun aRuntimeInstalledAfterTheFirstPassKeepsItsPrivateCopy() {
+        val files = tmp.newFolder("files")
+        val library = tmp.newFolder("shared")
+        val guests = listOf("/mnt/droiddeck-sd")
+        val first = SecondaryLibrary.binds(files, library, guests)
+        val target = File(SecondaryLibrary.privateRoot(files, library), "steamapps/common/SteamLinuxRuntime_4")
+        File(target, "run").apply { parentFile!!.mkdirs(); writeText("private") }
+        File(library, "steamapps").mkdirs()
+        File(library, "steamapps/appmanifest_4183110.acf").writeText("\"appid\" \"4183110\"\n\"installdir\" \"SteamLinuxRuntime_4\"")
+        val late = SecondaryLibrary.runtimeBinds(files, library, guests, bound = first)
+        assertEquals(1, late.count { it.endsWith("/common/SteamLinuxRuntime_4") })
+        val both = SecondaryLibrary.binds(files, library, guests)
+        val again = SecondaryLibrary.runtimeBinds(files, library, guests, bound = both)
+        assertTrue(again.none { it in both || "SteamLinuxRuntime_4" in it })
     }
 
     @Test fun anInstalledToolThatCannotBeCopiedStillStopsTheLibrary() {
