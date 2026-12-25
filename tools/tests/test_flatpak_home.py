@@ -1,7 +1,6 @@
 import os
 import subprocess
 import tempfile
-import time
 import unittest
 from pathlib import Path
 
@@ -21,7 +20,7 @@ class FlatpakHomeTest(unittest.TestCase):
         stub.write_text('#!/bin/sh\necho "$*" >> "%s"\n' % self.log)
         stub.chmod(0o755)
         self.env = dict(os.environ, HOME=str(self.root / "home"), XDG_RUNTIME_DIR=str(self.root),
-                        FLATPAK_SYSTEM_DIR=str(self.root / "system"), DD_FLATPAK_HOME_EVERY="0.1",
+                        FLATPAK_SYSTEM_DIR=str(self.root / "system"),
                         PATH="%s:%s" % (stub.parent, os.environ["PATH"]))
         self.env.pop("XDG_DATA_HOME", None)
 
@@ -60,28 +59,12 @@ class FlatpakHomeTest(unittest.TestCase):
         self.run_once()
         self.assertEqual(self.calls(), [])
 
-    def test_the_desktop_watch_covers_an_app_installed_while_it_runs(self):
-        watch = subprocess.Popen(["bash", str(SCRIPT), "--watch"], env=self.env, stdout=subprocess.DEVNULL)
-        self.addCleanup(watch.wait)
-        self.addCleanup(watch.kill)
-        stamp = self.root / "droiddeck-flatpak-home"
-        self.wait_for(stamp.exists)
-        time.sleep(0.2)
-        self.app("org.gimp.GIMP", "host;")
-        (self.data / ".changed").touch()
-        self.wait_for(lambda: self.calls())
-        self.assertEqual(self.calls()[0], "override --user --filesystem=home org.gimp.GIMP")
-
-    def wait_for(self, done):
-        for _ in range(100):
-            if done():
-                return
-            time.sleep(0.1)
-        self.fail("timed out")
-
-    def test_the_desktop_session_runs_the_watch(self):
-        desktop = (LINUXFS / "desktop/droiddeck-desktop").read_text()
-        self.assertIn("droiddeck-flatpak-home --watch", desktop)
+    def test_it_runs_at_desktop_start_and_after_an_install(self):
+        self.assertIn("/droiddeck-flatpak-home ", (LINUXFS / "desktop/droiddeck-desktop").read_text())
+        installer = (LINUXFS / "overlay/usr/local/bin/droiddeck-flatpak").read_text()
+        for name in ("install", "install_bundle"):
+            body = installer.split("def %s(" % name)[1].split("\ndef ")[0]
+            self.assertLess(body.index("grant_home()"), body.rindex('emit(e="done"'))
 
 
 if __name__ == "__main__":

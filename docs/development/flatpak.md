@@ -96,8 +96,8 @@ menu entries appear in Plasma's launcher. Games are wrapped through `droiddeck-g
 rootfs's own, since the desktop composites in software.
 
 Other menu entries run plain `flatpak run`, which would leave an app granted `host` with an empty
-home. `droiddeck-flatpak-home`, run by the desktop session at its start and after every Flatpak
-change, stores the same `home` grant as a per-app override under the same conditions, so
+home. `droiddeck-flatpak-home`, run when the desktop starts and after DroidDeck installs an app,
+stores the same `home` grant as a per-app override under the same conditions, so
 `flatpak override --user --nofilesystem=home <app>` turns it off.
 
 ## The store

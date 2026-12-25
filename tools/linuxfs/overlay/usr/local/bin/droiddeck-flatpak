@@ -243,6 +243,15 @@ def arches():
     return [native, "x86_64"] if native == "aarch64" else [native]
 
 
+def grant_home():
+    """The desktop menu's launches of the app; stdout is the app's own event stream."""
+    try:
+        subprocess.run(["bash", os.path.join(os.path.dirname(os.path.realpath(__file__)), "droiddeck-flatpak-home")],
+                       stdin=subprocess.DEVNULL, stdout=sys.stderr, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as err:
+        sys.stderr.write("droiddeck-flatpak-home: %s\n" % err)
+
+
 def install(app_id):
     inst = installation()
     if app_ref(inst, app_id) is not None:
@@ -271,6 +280,7 @@ def install(app_id):
         emit(e="error", message="%s did not install; see flatpak-install.log" % app_id)
         return 1
     if rc == 0:
+        grant_home()
         emit(e="done")
     return rc
 
@@ -298,6 +308,7 @@ def install_bundle(path):
         emit(e="error", message="%s did not install; see flatpak-install-bundle.log" % app_id)
         return 1
     if rc == 0:
+        grant_home()
         emit(e="done", id=app_id)
     return rc
 
