@@ -27,6 +27,15 @@ class RuntimeInputsTest(unittest.TestCase):
         component_check = patch.object(runtime, 'verify_powervr')
         component_check.start()
         self.addCleanup(component_check.stop)
+        self.mali_fixture = {
+            'linuxfs/usr/local/lib/droiddeck-x11-mesa-26.0.8/libgallium-26.0.8.so': b'mesa',
+            'linuxfs/usr/local/libexec/droiddeck-panvk-x11/Xwayland': b'xwayland',
+            'linuxfs/usr/local/lib/droiddeck-x11-mesa-26.0.8/libEGL_mesa.so.0': b'egl',
+        }
+        mali_digests = {k: hashlib.sha256(v).hexdigest() for k, v in self.mali_fixture.items()}
+        mali_check = patch.object(runtime, 'mali_expected_digests', return_value=mali_digests)
+        mali_check.start()
+        self.addCleanup(mali_check.stop)
         paths = runtime.outputs(self.root)
         for name in runtime.required():
             path = self.root / paths.get(name, 'app/src/main/' + name)
@@ -70,10 +79,7 @@ class RuntimeInputsTest(unittest.TestCase):
         self.pack('proot', proot)
         self.pack('butler', {'butler': b'butler', '7z.so': b'7z', 'libc7zip.so': b'c7zip', 'version': b'15.32.0'})
         self.pack('machlator', {'machlator': b'machlator', 'version': b'linux-0.3.58-1'})
-        self.pack('mali-xwayland', {
-            'linuxfs/usr/local/lib/droiddeck-x11-mesa-26.0.8/libgallium-26.0.8.so': b'mesa',
-            'linuxfs/usr/local/libexec/droiddeck-panvk-x11/Xwayland': b'xwayland',
-        })
+        self.pack('mali-xwayland', self.mali_fixture)
         out = runtime.outputs(self.root)
         ime_files = {}
         for name, rel_path in out.items():
@@ -534,3 +540,18 @@ class RuntimeInputsTest(unittest.TestCase):
         path.write_bytes(b'not a gzip stream')
         with self.assertRaisesRegex(ValueError, 'Invalid desktop removal inventory'):
             runtime.record(self.root)
+
+    def test_incomplete_stale_or_extra_mali_pack_is_rejected(self):
+        apk = self.current_apk(self.root / 'current.apk')
+        missing = {k: v for k, v in self.mali_fixture.items() if not k.endswith('libEGL_mesa.so.0')}
+        self.pack('mali-xwayland', missing)
+        with self.assertRaisesRegex(ValueError, 'mali-xwayland mismatch'):
+            runtime.check_apk(apk, self.root)
+        stale = dict(self.mali_fixture, **{'linuxfs/usr/local/libexec/droiddeck-panvk-x11/Xwayland': b'older'})
+        self.pack('mali-xwayland', stale)
+        with self.assertRaisesRegex(ValueError, 'mali-xwayland mismatch'):
+            runtime.check_apk(apk, self.root)
+        extra = dict(self.mali_fixture, **{'linuxfs/usr/local/lib/droiddeck-x11-mesa-26.0.8/extra.so': b'unexpected'})
+        self.pack('mali-xwayland', extra)
+        with self.assertRaisesRegex(ValueError, 'mali-xwayland mismatch'):
+            runtime.check_apk(apk, self.root)

@@ -261,6 +261,12 @@ public final class TurnipDriver {
         return id;
     }
 
+    public boolean needsTurnipPack() {
+        if (AddonPack.TURNIP.installed(context) || !AddonPack.TURNIP.getAvailable()) return false;
+        String id = choose();
+        return id != null && !new File(new File(contentDir, id), "meta.json").isFile();
+    }
+
     public String install() {
         String id = choose();
         DriverSetupLog.write(context, "install.begin driver=" + id);
@@ -272,6 +278,9 @@ public final class TurnipDriver {
                 if (Looper.myLooper() != Looper.getMainLooper()) {
                     AddonPack.TURNIP.awaitNow(context, () -> true);
                 } else {
+                    if (AddonPack.TURNIP.getAvailable()) {
+                        Log.w(TAG, "Turnip pack not ready for " + id + "; falling back to system driver while pack downloads");
+                    }
                     AddonPack.TURNIP.ensure(context);
                 }
             }

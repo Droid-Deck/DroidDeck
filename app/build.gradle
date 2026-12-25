@@ -139,6 +139,14 @@ def variantSuffixes = rootProject.file('tools/release/variants.txt').readLines()
     .collect { def f = it.trim().split(/\s+/); "${f[1]}=${f[2] == '-' ? '' : f[2]}" }
     .join(';')
 
+def packBuilt = { String name -> ciBuild || file("build/packs/${name}.tar.zst").isFile() }
+def ignoredAssetDirs = ['droiddeck-xbox', 'droiddeck-comet', 'droiddeck-ubisoft', 'droiddeck-rockstar',
+                        'droiddeck-dirt', 'droiddeck-epic', 'droiddeck-upscale', 'directaudio', 'hybris']
+if (packBuilt('vr')) ignoredAssetDirs += ['droiddeck-vr']
+if (packBuilt('ime')) ignoredAssetDirs += ['droiddeck-ime', 'pyzy', 'ibus-pinyin', 'ibus']
+if (packBuilt('turnip')) ignoredAssetDirs += ['graphics_driver']
+if (packBuilt('desktop-removal')) ignoredAssetDirs += ['desktop-removal']
+
 android {
     namespace 'com.droiddeck.launcher'
     compileSdk 34
@@ -230,7 +238,8 @@ android {
     if (velaNpuDir && qairtJniLibs) sourceSets.main.jniLibs.srcDir(rootProject.file(qairtJniLibs))
 
     androidResources {
-        ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:<dir>_*:!CVS:!thumbs.db:!picasa.ini:!*~:<dir>droiddeck-xbox:<dir>droiddeck-comet:<dir>droiddeck-ubisoft:<dir>droiddeck-rockstar:<dir>droiddeck-dirt:<dir>droiddeck-epic:<dir>droiddeck-upscale:<dir>droiddeck-vr:<dir>droiddeck-ime:<dir>pyzy:<dir>ibus-pinyin:<dir>ibus:<dir>directaudio:<dir>hybris:<dir>graphics_driver:<dir>desktop-removal'
+        ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:<dir>_*:!CVS:!thumbs.db:!picasa.ini:!*~:' +
+            ignoredAssetDirs.collect { "<dir>${it}" }.join(':')
     }
 
     packagingOptions {
@@ -308,23 +317,25 @@ def stageRuntimeAssets = tasks.register('stageRuntimeAssets', Sync) {
     dependsOn(stageSessionScripts)
     from(layout.projectDirectory.dir('src/main/assets')) {
         exclude 'pulseaudio.tzst'
-        exclude 'graphics_driver/**'
-        exclude 'desktop-removal/**'
-        exclude 'linuxfs/usr/local/lib/droiddeck-vr/**'
-        exclude 'linuxfs/usr/local/lib/droiddeck-ime/**'
-        exclude 'linuxfs/usr/share/pyzy/**'
-        exclude 'linuxfs/usr/share/ibus-pinyin/**'
-        exclude 'linuxfs/usr/share/ibus/**'
-        exclude 'linuxfs/usr/local/share/droiddeck/ime-files.json'
-        exclude 'linuxfs/usr/local/share/droiddeck/ibus.profile'
-        exclude 'linuxfs/usr/local/share/licenses/droiddeck-ime/**'
+        if (packBuilt('turnip')) exclude 'graphics_driver/**'
+        if (packBuilt('desktop-removal')) exclude 'desktop-removal/**'
+        if (packBuilt('vr')) exclude 'linuxfs/usr/local/lib/droiddeck-vr/**'
+        if (packBuilt('ime')) {
+            exclude 'linuxfs/usr/local/lib/droiddeck-ime/**'
+            exclude 'linuxfs/usr/share/pyzy/**'
+            exclude 'linuxfs/usr/share/ibus-pinyin/**'
+            exclude 'linuxfs/usr/share/ibus/**'
+            exclude 'linuxfs/usr/local/share/droiddeck/ime-files.json'
+            exclude 'linuxfs/usr/local/share/droiddeck/ibus.profile'
+            exclude 'linuxfs/usr/local/share/licenses/droiddeck-ime/**'
+        }
     }
     from(rootProject.file('tools/linuxfs/innoextract'))
     from(rootProject.file('tools')) { include 'droiddeckctl', 'droiddeck-scenario', 'adb_device.py', 'device_reservation.py', 'proot_profile.py'; into('agent/ctl') }
     from(rootProject.file('tools/agent/AGENTS.md')) { into('agent/ctl') }
     from(rootProject.file('docs/agent-control.md')) { into('agent/ctl') }
     from(rootProject.file('tools/agent/skills')) { into('agent/skills') }
-    from(layout.buildDirectory.dir('prepared-assets')) { exclude 'graphics_driver/**' }
+    from(layout.buildDirectory.dir('prepared-assets')) { if (packBuilt('turnip')) exclude 'graphics_driver/**' }
     into(runtimeAssetsDir)
 }
 android.sourceSets.main.assets.setSrcDirs([runtimeAssetsDir])

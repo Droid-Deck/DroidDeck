@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.runtime
 
 import android.content.Context
+import android.os.Looper
 import android.util.Log
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.core.AddonPack
@@ -41,8 +42,12 @@ internal object DesktopRemoval {
         val root = LinuxRuntime.rootDir(context)
         if (DesktopPack.info(root) != null) return DesktopPack.installedSize(root)
         if (!hasInventory(context)) {
-            AddonPack.DESKTOP_REMOVAL.ensure(context)
-            return 0L
+            if (Looper.myLooper() != Looper.getMainLooper()) {
+                ensureInventory(context)
+            } else {
+                AddonPack.DESKTOP_REMOVAL.ensure(context)
+            }
+            if (!hasInventory(context)) return 0L
         }
         return lines(context, "kde-remove.tsv.gzip").sumOf { line -> line.split('\t').getOrNull(1)?.toLongOrNull() ?: 0L }
     }
@@ -74,6 +79,15 @@ internal object DesktopRemoval {
 
     private fun removeLegacy(context: Context, root: File, listener: LinuxRuntimeInstaller.ProgressListener): String? = try {
         ensureInventory(context)
+        val needMaliComparison = SessionFiles.maliXwaylandFiles.any { (asset, path) ->
+            val target = DesktopFileRemoval.safeFile(root, path) ?: return@any false
+            isRegularFile(target) && openLinuxAsset(context, asset)?.use { false } ?: true
+        }
+        if (needMaliComparison && !AddonPack.MALI_XWAYLAND.installed(context)) {
+            check(AddonPack.MALI_XWAYLAND.available && AddonPack.MALI_XWAYLAND.await(context)) {
+                "Could not download Mali comparison files"
+            }
+        }
         val pending = File(root, PENDING)
         val marker = File(root, ".droiddeck-pkg-${DesktopCatalog.DESKTOP_ID}")
         val installing = DesktopCatalog.interrupted(root).firstOrNull { it.id == DesktopCatalog.DESKTOP_ID }

@@ -84,6 +84,19 @@ class DesktopRemovalTest {
         assertEquals("keep", linked.readText())
     }
 
+    @Test fun legacyRemovalFailsBeforeDeletingWhenMaliComparisonSourceIsMissing() {
+        val desktop = desktopFiles()
+        marker.writeText(BuildConfig.DESKTOP_KDE_TAG)
+        val (_, path) = SessionFiles.maliXwaylandFiles.first()
+        val maliFile = file(path, "staged-mali")
+        File(context.filesDir, "addons/mali-xwayland").deleteRecursively()
+
+        assertNotNull(DesktopRemoval.remove(context, listener))
+        assertTrue(maliFile.exists())
+        assertEquals(BuildConfig.DESKTOP_KDE_TAG, marker.readText())
+        assertTrue(Files.isSymbolicLink(desktop.toPath()))
+    }
+
     @Test fun removesTheDesktopWhileKeepingRuntimeAppsGamesAndSettings() {
         val desktop = desktopFiles()
         marker.writeText(BuildConfig.DESKTOP_KDE_TAG)

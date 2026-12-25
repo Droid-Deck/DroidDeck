@@ -38,10 +38,10 @@ object SteamVr {
     data class Report(val status: Status, val percent: Int? = null)
 
     private fun ensureDriverStaged(context: Context) {
-        if (AddonPack.VR.installed(context) || !AddonPack.VR.available) return
-        if (AddonPack.VR.await(context)) {
-            LinuxRuntime.rootDir(context).takeIf { it.isDirectory }?.let { SessionFiles.stageVr(context, it) }
+        if (!AddonPack.VR.installed(context)) {
+            if (!AddonPack.VR.available || !AddonPack.VR.await(context)) return
         }
+        LinuxRuntime.rootDir(context).takeIf { it.isDirectory }?.let { SessionFiles.stageVr(context, it) }
     }
 
     fun status(context: Context): Status = report(context).status

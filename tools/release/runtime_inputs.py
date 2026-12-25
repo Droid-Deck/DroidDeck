@@ -2,6 +2,7 @@ import hashlib
 import gzip
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -315,6 +316,16 @@ def ime_packed_member(name):
     return None
 
 
+def mali_expected_digests(root):
+    if str(Path(__file__).resolve().parent) not in sys.path:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from check_session_assets import mali_component
+    mali = mali_component()
+    pin = mali.read_release(root)
+    files = mali.assets(root, pin, os.getenv('DROIDDECK_MALI_XWAYLAND_ARCHIVE'), materialize=True)
+    return {asset.removeprefix('assets/'): digest(source) for source, asset in files.items()}
+
+
 def check_apk(apk, root=ROOT):
     data = verify(root)
     packs = {name: pack_digests(root, name) for name in PACK_NAMES
@@ -335,12 +346,16 @@ def check_apk(apk, root=ROOT):
                 raise ValueError('APK still carries ' + library + ', which the ' + pack + ' pack provides')
             if library.rsplit('/', 1)[1] not in packs[pack]:
                 raise ValueError(pack.capitalize() + ' pack missing ' + library)
-        for member in ('linuxfs/usr/local/lib/droiddeck-x11-mesa-26.0.8/libgallium-26.0.8.so',
-                       'linuxfs/usr/local/libexec/droiddeck-panvk-x11/Xwayland'):
+        expected_mali = mali_expected_digests(root)
+        for member in sorted(expected_mali):
             if 'assets/' + member in names:
                 raise ValueError('APK still carries assets/' + member + ', which the mali-xwayland pack provides')
-            if member not in packs['mali-xwayland']:
-                raise ValueError('Add-on pack mali-xwayland is missing ' + member)
+        actual_mali = packs['mali-xwayland']
+        if actual_mali != expected_mali:
+            missing = sorted(set(expected_mali) - set(actual_mali))
+            extra = sorted(set(actual_mali) - set(expected_mali))
+            stale = sorted(m for m in expected_mali if m in actual_mali and actual_mali[m] != expected_mali[m])
+            raise ValueError(f'Add-on pack mali-xwayland mismatch (missing={missing}, extra={extra}, stale={stale})')
         for name, output in data['outputs'].items():
             if name in PACKED_FILES:
                 pack, rel = PACKED_FILES[name]

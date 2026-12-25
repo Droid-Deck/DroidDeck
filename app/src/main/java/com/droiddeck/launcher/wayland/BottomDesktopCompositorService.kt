@@ -20,6 +20,8 @@ class BottomDesktopCompositorService : Service() {
     private var client: Messenger? = null
     /** Echoed in every reply, so the session process can tell replies to an earlier attach apart. */
     @Volatile private var attachTag = 0
+    @Volatile private var destroyed = false
+    private var turnipPackAttempted = false
     private var outputWidth = 0
     private var outputHeight = 0
 
@@ -38,6 +40,7 @@ class BottomDesktopCompositorService : Service() {
                 MSG_NEW_GUEST -> WaylandCompositor.nativeResetFirstFrame()
                 MSG_TEXT -> msg.data?.getString(KEY_TEXT)?.let { WaylandCompositor.textInputCommit(it) }
                 MSG_STOP -> {
+                    destroyed = true
                     Log.i(TAG, "bottom-screen desktop closed; ending its compositor process")
                     // A producer that dies still connected keeps the panel's surface from taking another one.
                     CompositorHost.detach(null)
@@ -53,9 +56,15 @@ class BottomDesktopCompositorService : Service() {
     override fun onBind(intent: Intent?): IBinder = messenger.binder
 
     override fun onUnbind(intent: Intent?): Boolean {
+        destroyed = true
         // The session process went away without saying so; nothing is left to draw for.
         android.os.Process.killProcess(android.os.Process.myPid())
         return false
+    }
+
+    override fun onDestroy() {
+        destroyed = true
+        super.onDestroy()
     }
 
     private fun attach(msg: Message) {
@@ -77,6 +86,25 @@ class BottomDesktopCompositorService : Service() {
             WaylandCompositor.nativeSetScaleMode(SCALE_FIT, ALIGN_CENTER)
         }
         val turnip = com.droiddeck.launcher.gpu.TurnipDriver(this)
+        if (!CompositorHost.isStarted && !turnipPackAttempted && turnip.needsTurnipPack()) {
+            turnipPackAttempted = true
+            val tag = attachTag
+            val pending = Message.obtain(msg)
+            Thread({
+                val ready = com.droiddeck.launcher.core.AddonPack.TURNIP.awaitNow(this) { !destroyed && attachTag == tag }
+                if (!ready) {
+                    Log.w(TAG, "Turnip pack unavailable before bottom desktop compositor start; falling back to system driver")
+                }
+                handler.post {
+                    try {
+                        if (!destroyed && attachTag == tag) attach(pending)
+                    } finally {
+                        pending.recycle()
+                    }
+                }
+            }, "turnip-pack-bottom").start()
+            return
+        }
         val driverId = if (CompositorHost.isStarted) null else turnip.install()
         val resized = CompositorHost.isStarted && (width != outputWidth || height != outputHeight)
         val started = CompositorHost.startOrAttach(

@@ -7,9 +7,9 @@
 
 # Native-to-Java JNI callbacks looked up by name in C/C++/Rust.
 -keepclassmembers class com.droiddeck.launcher.wayland.WaylandCompositor {
-    public static void on*(...);
-    static void on*(...);
-    void on*(...);
+    public static *** on*(...);
+    static *** on*(...);
+    *** on*(...);
 }
 -keepclassmembers class com.droiddeck.launcher.QuestXrActivity {
     *** onXr*(...);

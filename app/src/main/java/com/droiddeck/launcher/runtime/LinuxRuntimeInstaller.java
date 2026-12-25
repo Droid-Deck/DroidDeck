@@ -406,11 +406,19 @@ public final class LinuxRuntimeInstaller {
         String downloading = context.getString(R.string.rtinst_downloading);
         if (listener != null) listener.onProgress(Step.DOWNLOADING, downloading, 0);
         boolean adreno = com.droiddeck.launcher.core.DeviceSupport.INSTANCE.adreno();
-        return AddonPack.PROOT.await(context, () -> true, packProgress(listener, downloading))
-                && AddonPack.DIRECTAUDIO.await(context, () -> true, packProgress(listener, downloading))
-                && (!adreno || !AddonPack.TURNIP.getAvailable() || AddonPack.TURNIP.await(context, () -> true, packProgress(listener, downloading)))
-                && (!AddonPack.IME.getAvailable() || AddonPack.IME.await(context, () -> true, packProgress(listener, downloading)))
-                && LinuxRuntime.isInstalled(context);
+        if (!AddonPack.PROOT.await(context, () -> true, packProgress(listener, downloading))
+                || !AddonPack.DIRECTAUDIO.await(context, () -> true, packProgress(listener, downloading))) {
+            return false;
+        }
+        if (adreno && AddonPack.TURNIP.getAvailable() && !AddonPack.TURNIP.installed(context)
+                && !AddonPack.TURNIP.await(context, () -> true, packProgress(listener, downloading))) {
+            Log.w(TAG, "Turnip pack unavailable during packs-only repair: " + AddonPack.TURNIP.getFailure());
+        }
+        if (AddonPack.IME.getAvailable() && !AddonPack.IME.installed(context)
+                && !AddonPack.IME.await(context, () -> true, packProgress(listener, downloading))) {
+            Log.w(TAG, "IME pack unavailable during packs-only repair: " + AddonPack.IME.getFailure());
+        }
+        return LinuxRuntime.isInstalled(context);
     }
 
     private static boolean installOnce(Context context, Release release, ProgressListener listener) {

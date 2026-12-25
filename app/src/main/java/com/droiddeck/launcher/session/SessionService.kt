@@ -674,7 +674,7 @@ class SessionService : Service() {
         }
         if (stillStarting() && (SessionState.steamVr || QuestExperimental.isSupported()
             || com.droiddeck.launcher.glasses.Glasses.state.value.connected
-            || SessionPrefs.cardboard(this) != com.droiddeck.launcher.gpu.Cardboard.OFF)) {
+            || SessionPrefs.cardboard(this).enabled)) {
             AddonPack.VR.awaitNow(this, stillStarting)
         }
         if (stillStarting()) AddonPack.IME.awaitNow(this, stillStarting)

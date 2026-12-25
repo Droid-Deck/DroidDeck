@@ -70,7 +70,7 @@ object SessionFiles {
     }).map { it to "usr/local/lib/droiddeck-vr/$it" } +
         listOf("layer/VK_LAYER_DROIDDECK_vr_implicit.json" to "usr/share/vulkan/implicit_layer.d/droiddeck_vr.json")
 
-    private val maliXwaylandFiles = (listOf(
+    internal val maliXwaylandFiles = (listOf(
         "libgallium-26.0.8.so", "libgbm.so.1", "libEGL_mesa.so.0", "libGLX_mesa.so.0",
         "dri/zink_dri.so", "gbm/dri_gbm.so", "libdroiddeck-server-env.so",
     ).map { "usr/local/lib/droiddeck-x11-mesa-26.0.8/$it" } +
@@ -521,7 +521,7 @@ object SessionFiles {
     }
 
     fun stageVr(context: Context, root: File) = synchronized(STAGE_LOCK) {
-        val ledger = StageLedger(File(root, STAGED_LEDGER), apkIdentity(context))
+        val ledger = StageLedger(File(root, STAGED_LEDGER), apkIdentity(context), partial = true)
         stageVrEntries(context, root, vrEntries, ledger)
         ledger.save()
     }
@@ -647,12 +647,12 @@ object SessionFiles {
         return "${apk.path} ${apk.length()} ${apk.lastModified()}"
     }
 
-    private class StageLedger(private val file: File, private val identity: String) {
+    private class StageLedger(private val file: File, private val identity: String, partial: Boolean = false) {
         private val before: Map<String, String> = FileUtils.readString(file)?.lines()
             ?.takeIf { it.firstOrNull() == identity }
             ?.drop(1)?.mapNotNull { line -> line.split('\t').takeIf { it.size == 2 }?.let { it[0] to it[1] } }?.toMap()
             .orEmpty()
-        private val after = LinkedHashMap<String, String>()
+        private val after = if (partial) LinkedHashMap(before) else LinkedHashMap()
 
         fun current(relative: String, target: File): Boolean {
             val mark = mark(target) ?: return false
