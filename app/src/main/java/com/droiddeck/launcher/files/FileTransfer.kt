@@ -5,8 +5,10 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.nio.channels.FileChannel
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
+import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.PosixFilePermission
 import java.util.UUID
 import java.util.concurrent.CancellationException
@@ -14,7 +16,10 @@ import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
 /** Copies, moves and removes trees for one task. A source is only removed once its copy is complete and on the disk. */
-internal class FileTransfer(private val host: ArchiveHost, private val failed: (String, Throwable) -> Unit, private val changed: () -> Unit) {
+internal class FileTransfer(
+    private val host: ArchiveHost, private val failed: (String, Throwable) -> Unit, private val changed: () -> Unit,
+    private val force: (File) -> Boolean = ::onDisk,
+) {
     /** [source] is what the original was before it was read, and [mark] what the copy was when it got its name. Folders have no [to]. */
     private class Copied(val from: File, val to: File? = null, val source: FileMark? = null, val mark: FileMark? = null, val merged: Boolean = false)
 
@@ -206,15 +211,19 @@ internal class FileTransfer(private val host: ArchiveHost, private val failed: (
         val all = ArrayList(waiting)
         waiting.clear()
         waitingBytes = 0
-        runCatching { ProcessBuilder("/system/bin/sync").redirectErrorStream(true).start().waitFor(60, TimeUnit.SECONDS) }
+        val synced = sync()
         for (one in all.filter { it.to != null }) {
             val copy = FileMark.of(one.to!!)
             val source = FileMark.of(one.from)
             val ours = copy != null && source != null && stillCopied(one, source, copy)
+            if (ours && !synced && !force(one.to)) {
+                keep(one.from, FileFaultException(FileFault.NO_ACCESS))
+                continue
+            }
             // Nothing in this app can change either of the two between this look and the removal.
             FileNames.naming {
-                if (!ours || FileMark.of(one.to) != copy || FileMark.of(one.from) != source) failed(one.from.path, FileFaultException(FileFault.CHANGED))
-                else runCatching { Files.deleteIfExists(one.from.toPath()) }.onFailure { failed(one.from.path, it) }
+                if (!ours || FileMark.of(one.to) != copy || FileMark.of(one.from) != source) keep(one.from, FileFaultException(FileFault.CHANGED))
+                else runCatching { Files.deleteIfExists(one.from.toPath()) }.onFailure { keep(one.from, it) }
             }
         }
         for (one in all.filter { it.to == null }) {
@@ -224,14 +233,22 @@ internal class FileTransfer(private val host: ArchiveHost, private val failed: (
         changed()
     }
 
+    /** With the original still there, moving the copy back would only make a second one. */
+    private fun keep(from: File, why: Throwable) {
+        landed.removeAll { it.first == from }
+        failed(from.path, why)
+    }
+
     private fun stillCopied(one: Copied, source: FileMark, copy: FileMark): Boolean {
         val to = one.to!!
         val read = one.source ?: return false
         val put = one.mark ?: return false
+        // The same contents do not make another file the one that was copied.
+        if (FileMark.lasting(one.from) && source.id != read.id || FileMark.lasting(to) && copy.id != put.id) return false
         if (FileOps.isSymlink(one.from)) return FileOps.isSymlink(to) && runCatching { Files.readSymbolicLink(to.toPath()) == Files.readSymbolicLink(one.from.toPath()) }.getOrDefault(false)
         // FAT keeps times to two seconds, and may only round them once the file has left memory.
         if (source.size != read.size || abs(source.modified - read.modified) > 2000 || copy.size != put.size || abs(copy.modified - put.modified) > 2000) return false
-        val same = source.id != null && source.id == read.id && source.modified == read.modified && copy.id != null && copy.id == put.id
+        val same = source.id != null && source == read && copy.id != null && copy.id == put.id
         return same || runCatching { sameContent(one.from, to) }.getOrDefault(false)
     }
 
@@ -277,6 +294,17 @@ internal class FileTransfer(private val host: ArchiveHost, private val failed: (
         private const val SETTLE_FILES = 1000
         private const val SETTLE_BYTES = 4L * 1024 * 1024 * 1024
         private const val FAT_LIMIT = 4L * 1024 * 1024 * 1024 - 1
+
+        private fun sync(): Boolean = runCatching {
+            val process = ProcessBuilder("/system/bin/sync").redirectErrorStream(true).start()
+            process.waitFor(60, TimeUnit.SECONDS) && process.exitValue() == 0
+        }.getOrDefault(false)
+
+        /** A link has no contents of its own, only its name in the folder. */
+        internal fun onDisk(file: File): Boolean = runCatching {
+            val link = FileOps.isSymlink(file)
+            FileChannel.open((if (link) file.absoluteFile.parentFile else file).toPath(), if (link) StandardOpenOption.READ else StandardOpenOption.WRITE).use { it.force(true) }
+        }.isSuccess
 
         fun same(a: File, b: File): Boolean = runCatching { a.canonicalPath == b.canonicalPath }.getOrDefault(a.absolutePath == b.absolutePath) ||
             runCatching { Files.isSameFile(a.toPath(), b.toPath()) && !FileOps.isSymlink(a) && !FileOps.isSymlink(b) }.getOrDefault(false)

@@ -1,39 +1,66 @@
 package com.droiddeck.launcher.files
 
 import java.io.File
+import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.attribute.BasicFileAttributes
+import java.util.zip.CRC32
 import kotlin.math.abs
 
 /**
  * What a file was when a task made it. Something else that has taken its name since does not match. [inside] stands for
- * what a folder held then: everything below it, or without [deep] only what lies directly in it.
+ * what a folder held then: everything below it, or without [deep] only what lies directly in it. [sample] stands for the
+ * two ends of a file where its inode says nothing.
  */
-internal data class FileMark(val id: String?, val size: Long, val modified: Long, val inside: Long? = null, val deep: Boolean = true) {
+internal data class FileMark(val id: String?, val size: Long, val modified: Long, val inside: Long? = null, val deep: Boolean = true, val sample: Long? = null) {
     private val isFolder: Boolean get() = size == FOLDER
 
     fun holds(file: File): Boolean {
         val now = of(file) ?: return false
         // FAT keeps times to two seconds.
-        return now.size == size && abs(now.modified - modified) <= 2000 && (now.id == id || !lasting(file)) && (inside == null || inside == tree(file, deep))
+        return now.size == size && abs(now.modified - modified) <= 2000 && (now.id == id || !lasting(file)) && now.sample == sample && (inside == null || inside == tree(file, deep))
     }
 
     /** For a folder that was renamed to [file]. Where its inode can change, it is told by the names in it. */
-    fun renamed(file: File): FileMark = if (isFolder && !lasting(file)) copy(inside = tree(file, deep = false), deep = false) else this
+    fun renamed(file: File): FileMark = if (isFolder && !lasting(file)) holding(tree(file, deep = false), deep = false) else this
+
+    /** A folder that could not be read matches nothing. */
+    private fun holding(inside: Long?, deep: Boolean): FileMark = if (inside == null) copy(size = UNREAD) else copy(inside = inside, deep = deep)
 
     companion object {
         private const val FOLDER = -1L
+        private const val UNREAD = -3L
+        private const val SAMPLED = 64 * 1024
 
         /** A folder is told by its inode alone, because its date moves with whatever is put into it. */
-        fun of(file: File): FileMark? {
+        fun of(file: File): FileMark? = of(file, lasting(file))
+
+        private fun of(file: File, steady: Boolean): FileMark? {
             val path = file.toPath()
             val own = runCatching { Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS) }.getOrNull() ?: return null
             val id = runCatching { Files.readAttributes(path, "unix:dev,ino", LinkOption.NOFOLLOW_LINKS).let { "${it["dev"]}:${it["ino"]}" } }.getOrNull()
-            return if (own.isDirectory) FileMark(id, FOLDER, 0) else FileMark(id, own.size(), own.lastModifiedTime().toMillis())
+            if (own.isDirectory) return FileMark(id, FOLDER, 0)
+            val sample = if (steady || !own.isRegularFile) null else sample(file) ?: return null
+            return FileMark(id, own.size(), own.lastModifiedTime().toMillis(), sample = sample)
         }
 
-        fun whole(file: File): FileMark? = of(file)?.let { if (it.isFolder) it.copy(inside = tree(file)) else it }
+        /** The whole file would take as long to read as it took to copy. */
+        private fun sample(file: File): Long? = runCatching {
+            RandomAccessFile(file, "r").use { input ->
+                val sum = CRC32()
+                val buffer = ByteArray(SAMPLED)
+                for (at in setOf(0L, (input.length() - SAMPLED).coerceAtLeast(0))) {
+                    input.seek(at)
+                    val size = minOf(input.length() - at, SAMPLED.toLong()).toInt()
+                    input.readFully(buffer, 0, size)
+                    sum.update(buffer, 0, size)
+                }
+                sum.value
+            }
+        }.getOrNull()
+
+        fun whole(file: File): FileMark? = of(file)?.let { if (it.isFolder) it.holding(tree(file), deep = true) else it }
 
         /** Cards are mostly FAT, which makes up new inode numbers whenever a file is read again. */
         fun lasting(file: File): Boolean = file.absolutePath.let { !it.startsWith("/storage/") || it.startsWith("/storage/emulated/") }
@@ -57,7 +84,7 @@ internal data class FileMark(val id: String?, val size: Long, val modified: Long
             val waiting = ArrayDeque(listOf(top))
             while (waiting.isNotEmpty()) {
                 for (file in waiting.removeFirst().listFiles() ?: return null) {
-                    val mark = of(file) ?: return null
+                    val mark = of(file, steady) ?: return null
                     sum += part(top, file, mark, steady)
                     if (deep && mark.isFolder) waiting += file
                 }
@@ -67,7 +94,7 @@ internal data class FileMark(val id: String?, val size: Long, val modified: Long
 
         private fun part(top: File, file: File, mark: FileMark, steady: Boolean): Long {
             var hash = -0x340d631b7bdddcdbL
-            val text = file.path.substring(top.path.length) + "|" + mark.size + "|" + Math.floorDiv(mark.modified, 2000L) + "|" + if (steady) mark.id else ""
+            val text = file.path.substring(top.path.length) + "|" + mark.size + "|" + Math.floorDiv(mark.modified, 2000L) + "|" + if (steady) mark.id else mark.sample
             for (char in text) hash = (hash xor char.code.toLong()) * 0x100000001b3L
             hash = (hash xor (hash ushr 32)) * -0x61c8864680b583ebL
             return hash xor (hash ushr 29)

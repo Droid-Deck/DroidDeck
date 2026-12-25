@@ -137,14 +137,15 @@ class FileTaskService : Service() {
             }
         }
 
-        /** Keeps the service up for files another app sent, or for sharing. Another app's grant ends with the activity it was given to, unless a running service holds it too. */
-        internal fun hold(context: Context, uris: List<android.net.Uri> = emptyList()) {
+        /** Keeps the service up for files another app sent, or for sharing. Another app's grant ends with the activity it was given to, unless a running service holds it too. False when it does not. */
+        internal fun hold(context: Context, uris: List<android.net.Uri> = emptyList()): Boolean {
             val clip = uris.firstOrNull()?.let { android.content.ClipData.newRawUri(null, it) }
             uris.drop(1).forEach { clip?.addItem(android.content.ClipData.Item(it)) }
-            try {
-                context.startForegroundService(Intent(context, FileTaskService::class.java).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).apply { clipData = clip })
+            return try {
+                context.startForegroundService(Intent(context, FileTaskService::class.java).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).apply { clipData = clip }) != null
             } catch (e: Exception) {
                 Log.w(TAG, "could not hold the files: ${e.message}")
+                false
             }
         }
 

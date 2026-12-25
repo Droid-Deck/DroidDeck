@@ -22,7 +22,10 @@ internal object OpenedCopies {
 
     fun folder(home: File, name: String = UUID.randomUUID().toString()): File {
         home.listFiles()?.filter { it.name != name && System.currentTimeMillis() - it.lastModified() > KEEP_MS }?.forEach { FileOps.delete(it) }
-        return File(home, name).apply { mkdirs() }
+        return File(home, name).apply {
+            mkdirs()
+            setLastModified(System.currentTimeMillis())
+        }
     }
 
     /** Whether [file] only stands in for one in an archive, a protected folder or another app. */

@@ -34,7 +34,7 @@ internal sealed interface TaskSpec {
     data class Delete(val files: List<File>) : TaskSpec
     data class Restore(val ids: List<String>) : TaskSpec
     data class Rename(val items: List<Pair<File, File>>, val marks: Map<File, FileMark> = emptyMap()) : TaskSpec
-    data class Extract(val archive: File, val dest: File, val pick: Set<String>? = null, val base: String = "", val password: String? = null) : TaskSpec
+    data class Extract(val archive: File, val dest: File, val pick: Set<String>? = null, val base: String = "", val password: String? = null, val ownFolder: Boolean = false) : TaskSpec
     data class Compress(val sources: List<File>, val target: File, val format: PackFormat, val level: PackLevel, val password: String?) : TaskSpec
     data class Import(val uris: List<android.net.Uri>, val dest: File) : TaskSpec
 
@@ -412,9 +412,10 @@ internal class FileTask(
                     known(from, spec.marks)
                     val placed = ProtectedFiles.transfer(context, from, to, spec.move) { cancelled }
                     results += placed.file
+                    // An original that could not go may be missing parts, and then the copy is the only whole one.
+                    placed.left?.let { throw it }
                     passed += from to placed.file
                     marks[placed.file] = placed.mark
-                    placed.left?.let { failed(from.path, it) }
                 } catch (e: Exception) {
                     failed(from.path, e)
                 }
@@ -591,31 +592,39 @@ internal class FileTask(
         parked.clear()
     }
 
+    /** Another app's folder takes no writing, so [fill] makes everything elsewhere and the shell puts it in [dest]. */
+    private fun throughShell(dest: File, ownFolder: Boolean, fill: (File) -> Unit) {
+        val whole = ownFolder || !ProtectedFiles.exists(context, dest)
+        val stage = ProtectedFiles.staging(context)
+        val marks = LinkedHashMap<File, FileMark>()
+        try {
+            fill(stage)
+            val items = if (whole) listOf(stage to dest) else stage.listFiles().orEmpty().map { it to File(dest, it.name) }
+            for ((from, to) in items) {
+                checkpoint()
+                try {
+                    val placed = ProtectedFiles.transfer(context, from, to, move = false) { cancelled }
+                    marks[placed.file] = placed.mark
+                    results += placed.file
+                } catch (e: Exception) {
+                    failed(to.path, e)
+                }
+                changed()
+            }
+        } finally {
+            FileOps.delete(stage)
+            if (marks.isNotEmpty()) undo = TaskSpec.Trash(emptyList(), marks.keys.toList(), marks)
+        }
+    }
+
     private fun extract(spec: TaskSpec.Extract) {
+        if (ProtectedFiles.covers(spec.dest)) return throughShell(spec.dest, spec.ownFolder) { unpack(spec, it) }
         val made = !spec.dest.exists()
         if (!spec.dest.isDirectory && !spec.dest.mkdirs()) throw FileFaultException(FileFault.NO_ACCESS, spec.dest.path)
         if (made) made(spec.dest, spec.dest, replaced = false)
-        var password = spec.password
         var whole = false
         try {
-            while (true) {
-                try {
-                    if (Archives.listsCheaply(spec.archive)) {
-                        val items = Archives.list(context, spec.archive, password).filter { !it.isDirectory && Archives.picked(it.path, spec.pick) }
-                        totalBytes = items.sumOf { it.size.coerceAtLeast(0) }
-                        totalItems = items.size
-                        if (spec.dest.usableSpace in 1 until totalBytes) throw FileFaultException(FileFault.NO_SPACE)
-                    }
-                    doneBytes = 0
-                    doneItems = 0
-                    Archives.extract(context, spec.archive, spec.dest, password, spec.pick, spec.base, this)
-                    break
-                } catch (e: ArchiveException) {
-                    val wrong = e.reason == ArchiveException.Reason.WRONG_PASSWORD
-                    if (!wrong && e.reason != ArchiveException.Reason.PASSWORD_NEEDED) throw e
-                    password = ask(TaskQuestion.Password(spec.archive.name, wrong)) as String
-                }
-            }
+            unpack(spec, spec.dest)
             results += spec.dest
             whole = true
         } finally {
@@ -624,27 +633,55 @@ internal class FileTask(
         }
     }
 
-    private fun receive(spec: TaskSpec.Import) {
-        if (!spec.dest.isDirectory && !spec.dest.mkdirs()) throw FileFaultException(FileFault.NO_ACCESS, spec.dest.path)
-        val known = spec.uris.map { it to SharedFiles.describe(context, it) }
-        totalBytes = if (known.all { it.second.size >= 0 }) known.sumOf { it.second.size } else 0
-        totalItems = known.size
-        if (spec.dest.usableSpace in 1 until totalBytes) throw FileFaultException(FileFault.NO_SPACE)
-        try {
-            for ((uri, info) in known) {
-                checkpoint()
-                onItem(info.name)
-                try {
-                    val target = place(File(spec.dest, info.name), info.size.coerceAtLeast(0), info.modified) ?: continue
-                    val input = context.contentResolver.openInputStream(uri) ?: throw FileFaultException(FileFault.MISSING)
-                    results += input.use { Archives.write(it, target, this) }
-                } catch (e: Exception) {
-                    failed(info.name, e)
+    private fun unpack(spec: TaskSpec.Extract, dest: File) {
+        var password = spec.password
+        while (true) {
+            try {
+                if (Archives.listsCheaply(spec.archive)) {
+                    val items = Archives.list(context, spec.archive, password).filter { !it.isDirectory && Archives.picked(it.path, spec.pick) }
+                    totalBytes = items.sumOf { it.size.coerceAtLeast(0) }
+                    totalItems = items.size
+                    if (dest.usableSpace in 1 until totalBytes) throw FileFaultException(FileFault.NO_SPACE)
                 }
+                doneBytes = 0
+                doneItems = 0
+                return Archives.extract(context, spec.archive, dest, password, spec.pick, spec.base, this)
+            } catch (e: ArchiveException) {
+                val wrong = e.reason == ArchiveException.Reason.WRONG_PASSWORD
+                if (!wrong && e.reason != ArchiveException.Reason.PASSWORD_NEEDED) throw e
+                password = ask(TaskQuestion.Password(spec.archive.name, wrong)) as String
             }
+        }
+    }
+
+    private fun receive(spec: TaskSpec.Import) {
+        if (ProtectedFiles.covers(spec.dest)) return throughShell(spec.dest, ownFolder = false) { stage -> bringIn(spec, stage) }
+        if (!spec.dest.isDirectory && !spec.dest.mkdirs()) throw FileFaultException(FileFault.NO_ACCESS, spec.dest.path)
+        try {
+            results += bringIn(spec, spec.dest)
         } finally {
             if (tops.isNotEmpty()) undo = marked(tops.toList())
         }
+    }
+
+    private fun bringIn(spec: TaskSpec.Import, dest: File): List<File> {
+        val known = spec.uris.map { it to SharedFiles.describe(context, it) }
+        totalBytes = if (known.all { it.second.size >= 0 }) known.sumOf { it.second.size } else 0
+        totalItems = known.size
+        if (dest.usableSpace in 1 until totalBytes) throw FileFaultException(FileFault.NO_SPACE)
+        val came = ArrayList<File>()
+        for ((uri, info) in known) {
+            checkpoint()
+            onItem(info.name)
+            try {
+                val target = place(File(dest, info.name), info.size.coerceAtLeast(0), info.modified) ?: continue
+                val input = context.contentResolver.openInputStream(uri) ?: throw FileFaultException(FileFault.MISSING)
+                came += input.use { Archives.write(it, target, this) }
+            } catch (e: Exception) {
+                failed(info.name, e)
+            }
+        }
+        return came
     }
 
     private fun compress(spec: TaskSpec.Compress) {

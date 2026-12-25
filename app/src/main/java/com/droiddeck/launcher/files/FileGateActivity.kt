@@ -18,8 +18,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -27,6 +31,7 @@ import com.droiddeck.launcher.R
 import com.droiddeck.launcher.ui.DroidDeckTheme
 import com.droiddeck.launcher.ui.LocalPalette
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -57,15 +62,27 @@ class FileGateActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun SaveTo(uris: List<Uri>) = FileManagerScreen(
-        pickMode = true, pickDirMode = true, initialDir = File(ExplorerState.INTERNAL, "Download").takeIf { it.isDirectory },
-        pickerTitle = stringResource(R.string.fx_save_here), onExit = { finish() },
-        onPick = { dir ->
-            FileTasks.submit(this, TaskSpec.Import(uris, dir))
-            FileTaskService.hold(this, uris)
-            finish()
-        },
-    )
+    private fun SaveTo(uris: List<Uri>) {
+        var saving by remember { mutableStateOf<Long?>(null) }
+        FileManagerScreen(
+            pickMode = true, pickDirMode = true, initialDir = File(ExplorerState.INTERNAL, "Download").takeIf { it.isDirectory },
+            pickerTitle = stringResource(R.string.fx_save_here), onExit = { finish() },
+            onPick = { dir ->
+                if (saving == null) {
+                    val held = FileTaskService.hold(this, uris)
+                    val task = FileTasks.submit(this, TaskSpec.Import(uris, dir))
+                    if (held) finish() else saving = task
+                }
+            },
+        )
+        // Without the service the files can only be read for as long as this is open.
+        saving?.let { task ->
+            LaunchedEffect(task) {
+                FileTasks.tasks.first { all -> all.none { it.id == task && !it.state.over } }
+                finish()
+            }
+        }
+    }
 
     @Composable
     private fun ChooseFor(request: Intent) {

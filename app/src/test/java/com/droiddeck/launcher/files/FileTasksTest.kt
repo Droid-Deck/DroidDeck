@@ -309,9 +309,9 @@ class FileTasksTest {
     }
 
     /** Starts the runner on a command that has a child, and gives back the runner and the child's process id. */
-    private fun startRunner(dir: File): Pair<Process, String> {
+    private fun startRunner(dir: File, before: String = ""): Pair<Process, String> {
         org.junit.Assume.assumeTrue("needs setsid", runCatching { ProcessBuilder("setsid", "true").start().waitFor() }.getOrNull() == 0)
-        file(dir, "go", ProtectedFiles.RUNNER)
+        file(dir, "go", before + ProtectedFiles.RUNNER)
         file(dir, "run", "(sleep 60; echo late >late) &\necho \$! >child\nwait\n")
         file(dir, "keep")
         file(dir, "alive")
@@ -340,14 +340,41 @@ class FileTasksTest {
         assertTrue(File(dir, "done").readText().trim() != "0")
     }
 
+    @Test fun protectedWorkEndsWhereNoSignalCanReachIt() {
+        val dir = tmp.newFolder("unwritable")
+        val (_, child) = startRunner(dir, "touch() { [ ! -e fixed ] && command touch \"\$@\"; }\n")
+        assertTrue(alive(child))
+        file(dir, "fixed")
+        until { !alive(child) }
+        assertTrue(File(dir, "keep").exists())
+    }
+
+    @Test fun cancellingWhileAProtectedCopyRunsLeavesTheOriginalAndNothingElse() {
+        org.junit.Assume.assumeTrue("needs setsid", runCatching { ProcessBuilder("setsid", "true").start().waitFor() }.getOrNull() == 0)
+        val kept = file(from, "save/a", "a")
+        val home = tmp.newFolder("home")
+        val halfway = File(tmp.root, "halfway")
+        val slow = "cp() { command cp \"\$@\"; : >'${halfway.path}'; sleep 60; }\n"
+        val shell = ProtectedFiles.Shell { script, cancelled ->
+            ProtectedFiles.run(home, if ("cp -R" in script) slow + script else script, cancelled) { ProcessBuilder("sh", "go").directory(it).start() }
+        }
+        val started = System.nanoTime()
+        val end = runCatching { ProtectedFiles.transfer(shell, { true }, tmp.newFolder(), File(from, "save"), File(to, "save"), true) { halfway.exists() } }
+        assertTrue(end.exceptionOrNull().toString(), end.exceptionOrNull() is java.util.concurrent.CancellationException)
+        assertTrue("waited for the copy", System.nanoTime() - started < 30_000_000_000L)
+        assertEquals("a", kept.readText())
+        assertEquals(emptyList<String>(), to.list()!!.toList())
+        assertEquals(emptyList<String>(), home.list()!!.toList())
+    }
+
     @Test fun protectedWorkEndsWithItsRunner() {
         val dir = tmp.newFolder("orphan")
         val (runner, child) = startRunner(dir)
         runner.destroyForcibly().waitFor()
         until { !alive(child) && !File(dir, "alive").exists() }
-        val beat = File(dir, "beat").readText()
+        val beat = File(dir, "beat").lastModified()
         Thread.sleep(1200)
-        assertEquals(beat, File(dir, "beat").readText())
+        assertEquals(beat, File(dir, "beat").lastModified())
         assertFalse(File(dir, "done").exists())
     }
 
@@ -562,6 +589,34 @@ class FileTasksTest {
         assertFalse(mark.holds(card(dir)))
     }
 
+    @Test fun aFileOnACardIsToldByWhatIsInIt() {
+        fun card(dir: File) = object : File(dir.path) { override fun getAbsolutePath() = "/storage/1234-5678/x" }
+        val dir = File(to, "x").apply { mkdir() }
+        val inside = file(dir, "a", "mine").apply { setLastModified(1_700_000_000_000) }
+        val folder = FileMark.whole(card(dir))!!
+        val alone = FileMark.of(card(inside))!!
+        assertTrue(folder.holds(card(dir)) && alone.holds(card(inside)))
+        inside.writeText("his!")
+        inside.setLastModified(1_700_000_000_000)
+        assertFalse(folder.holds(card(dir)))
+        assertFalse(alone.holds(card(inside)))
+    }
+
+    @Test fun aFolderThatCannotBeReadMatchesNothing() {
+        val shut = object : File(to.path) {
+            override fun getAbsolutePath() = "/storage/1234-5678/x"
+            override fun listFiles(): Array<File>? = null
+        }
+        assertFalse(FileMark.whole(shut)!!.holds(to))
+        assertFalse(FileMark.of(to)!!.renamed(shut).holds(to))
+    }
+
+    @Test fun aForgedListingCannotNameTheParent() {
+        assertNull(ProtectedFiles.parse(from, "directory|4096|0|.."))
+        assertNull(ProtectedFiles.parse(from, "directory|4096|0|./a/../../b"))
+        assertEquals(File(from, "a..b"), ProtectedFiles.parse(from, "directory|4096|0|./a..b")!!.file)
+    }
+
     @Test fun aFolderAndWhatIsInItCanBeRenamedTogether() {
         file(from, "a/a.txt", "x")
         file(from, "a/sub/s.txt", "s")
@@ -595,9 +650,9 @@ class FileTasksTest {
         assertEquals("x", File(from, "a/a.txt").readText())
     }
 
-    private open class Mover : ArchiveHost {
+    private open class Mover(force: (File) -> Boolean = FileTransfer::onDisk) : ArchiveHost {
         val failures = ArrayList<String>()
-        val mover = FileTransfer(this, { path, _ -> failures += path }, {})
+        val mover = FileTransfer(this, { path, _ -> failures += path }, {}, force)
         override fun checkpoint() = Unit
         override fun onItem(name: String) = Unit
         override fun onBytes(count: Long) = Unit
@@ -606,8 +661,8 @@ class FileTasksTest {
     }
 
     /** Another file of the same size and date takes the name of [file]. */
-    private fun swap(file: File) {
-        val other = File(file.parentFile, "other").apply { writeText("his!"); setLastModified(file.lastModified()) }
+    private fun swap(file: File, text: String = "his!") {
+        val other = File(file.parentFile, "other").apply { writeText(text); setLastModified(file.lastModified()) }
         Files.move(other.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
     }
 
@@ -619,6 +674,27 @@ class FileTasksTest {
         host.mover.settle()
         assertEquals("his!", source.readText())
         assertEquals(listOf(source.path), host.failures)
+    }
+
+    @Test fun aMoveKeepsAnotherOriginalWithTheSameContents() {
+        val source = file(from, "a", "mine").apply { setLastModified(1_700_000_000_000) }
+        org.junit.Assume.assumeTrue("needs inodes", FileMark.of(source)!!.id != null)
+        val host = Mover()
+        host.mover.copyToMove(source, File(to, "a"))
+        swap(source, "mine")
+        host.mover.settle()
+        assertEquals("mine", source.readText())
+        assertEquals(listOf(source.path), host.failures)
+    }
+
+    @Test fun aMoveKeepsTheOriginalUntilItsCopyIsOnTheDisk() {
+        val source = file(from, "a", "mine")
+        val host = Mover { false }
+        host.mover.copyToMove(source, File(to, "a"))
+        host.mover.settle()
+        assertEquals("mine", source.readText())
+        assertEquals(listOf(source.path), host.failures)
+        assertTrue(host.mover.landed.isEmpty())
     }
 
     @Test fun aCopyReplacedTheMomentItIsNamedIsNotTakenForTheCopy() {
@@ -703,6 +779,19 @@ class FileTasksTest {
         assertEquals(FileFault.CHANGED, FileFault.of(end.exceptionOrNull()!!))
         assertEquals("newer", kept.readText())
         assertEquals(emptyList<String>(), to.list()!!.toList())
+    }
+
+    @Test fun aProtectedMarkSeesAChangeWithinOneSecond() {
+        val save = file(from, "save", "one")
+        val out = File(tmp.root, "mark")
+        fun mark(file: File) = script("{ " + ProtectedFiles.marking(file) + "\n} >'${out.invariantSeparatorsPath}'").let { assertEquals(0, it); out.readText() }
+        val card = object : File(save.path) { override fun getAbsolutePath() = "/storage/1234-5678/x" }
+        save.setLastModified(1_700_000_000_000)
+        val marks = listOf(save, card).map(::mark)
+        assertEquals(marks, listOf(save, card).map(::mark))
+        save.writeText("two")
+        save.setLastModified(1_700_000_000_000)
+        assertEquals(listOf(true, true), marks.zip(listOf(save, card).map(::mark)) { old, new -> old != new })
     }
 
     @Test fun aProtectedFolderNeverTakesThePlaceOfOneThatJustCame() {

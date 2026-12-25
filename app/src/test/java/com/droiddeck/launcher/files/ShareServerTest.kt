@@ -206,6 +206,17 @@ class ShareServerTest {
         assertEquals(setOf("notes.txt", "Saves"), root.list()!!.toSet())
     }
 
+    @Test fun `another folder of the same name is not shared`() {
+        signIn()
+        assertEquals(200, ask("GET", "/list?path=").code)
+        assertTrue(root.renameTo(File(temp.root, "moved")))
+        root.mkdir()
+        org.junit.Assume.assumeTrue("needs inodes", FileMark.of(root)?.id != null)
+        File(root, "private.txt").writeText("private")
+        assertEquals(403, ask("GET", "/file?path=private.txt").code)
+        assertTrue(runCatching { ask("GET", "/list?path=") }.isFailure)
+    }
+
     @Test fun `the trash is not for visitors`() {
         signIn()
         assertEquals(403, ask("PUT", "/file?path=.droiddeck-trash%2Fx", "x".toByteArray(), mine).code)

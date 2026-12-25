@@ -80,7 +80,8 @@ internal object ProtectedFiles {
     internal fun parse(dir: File, line: String): FileEntry? {
         val (type, size, modified, path) = LISTED.find(line)?.destructured ?: return null
         val name = path.removePrefix("./")
-        if (name.isEmpty() || name == ".") return null
+        // A name with a line break in it can pass for an entry of its own.
+        if (name.isEmpty() || name == "." || name.split('/').any { it == ".." }) return null
         return File(dir, name).let { FileEntry(it, it.name, type == "directory", size.toLong(), modified.toLong() * 1000) }
     }
 
@@ -113,9 +114,11 @@ internal object ProtectedFiles {
     fun mark(context: Context, file: File): FileMark = FileMark(run(context, marking(file)).trim(), GUARDED, 0)
 
     internal fun marking(file: File): String {
-        // A FAT card makes up new inode numbers whenever it is read again.
-        val facts = if (FileMark.lasting(file)) "%i|%s|%Y|%n" else "%s|%Y|%n"
-        return "cd ${quote(file.parentFile!!.invariantSeparatorsPath)} && find ${quote("./" + file.name)} -exec stat -c '$facts' {} + | sort | cksum"
+        val item = quote("./" + file.name)
+        // A FAT card makes up new inode numbers whenever it is read again, and keeps times to two seconds.
+        val facts = if (FileMark.lasting(file)) "find $item -exec stat -c '%i|%s|%y|%z|%n' {} +"
+            else "{ find $item -exec stat -c '%s|%Y|%n' {} +; find $item -type f -exec sh -c 'for f; do echo \"\$({ head -c 65536 \"\$f\"; tail -c 65536 \"\$f\"; } | cksum) \$f\"; done' sh {} +; }"
+        return "cd ${quote(file.parentFile!!.invariantSeparatorsPath)} && $facts | sort | cksum"
     }
 
     fun size(context: Context, file: File): Long =
@@ -196,6 +199,7 @@ internal object ProtectedFiles {
             if (original == null) return placed
             // From here the copy is whole and the original is only taken away, so stopping would leave half of it behind.
             return try {
+                shell.run("sync", never)
                 remove(from, original)
                 placed
             } catch (e: FileFaultException) {
@@ -261,6 +265,9 @@ internal object ProtectedFiles {
         return copy
     }
 
+    /** A folder of its own that both the app and the shell can use. */
+    fun staging(context: Context): File = File(cache(context), UUID.randomUUID().toString()).apply { mkdirs() }
+
     private fun isPrivate(file: File) = file.absolutePath.startsWith("/data/")
 
     private fun cache(context: Context): File = File(context.externalCacheDir ?: throw FileFaultException(FileFault.NO_ACCESS), STAGING).apply { mkdirs() }
@@ -269,18 +276,17 @@ internal object ProtectedFiles {
 
     /**
      * Runs "run" on its own, so that neither the device service nor an ADB connection has to last as long as the work. The
-     * watcher counts in "beat" for as long as any of its processes is left, and ends them once "keep" or this script itself is
+     * watcher touches "beat" for as long as any of its processes is left, and ends them once "keep" or this script itself is
      * gone. The exit code goes to "done", and "alive" goes when nothing is running any more. Both signals take a file away,
-     * because on a full disk none can be made.
+     * because on a full disk none can be made. Where not even that works any more, "beat" cannot be touched either.
      */
     internal const val RUNNER = "mkdir started 2>/dev/null || exit\n" +
         "[ -e keep ] || { rm -f alive; exit; }\n" +
         "setsid sh run >out 2>&1 &\n" +
         "p=\$!\n" +
-        "(n=0; k=TERM\n" +
+        "(k=TERM\n" +
         "while kill -0 -\$p || kill -0 \$p; do\n" +
-        "  n=\$((n+1)); echo \$n >beat\n" +
-        "  if [ ! -e keep ] || ! kill -0 \$\$; then kill -\$k -\$p || kill -\$k \$p; k=KILL; fi\n" +
+        "  if ! touch beat || [ ! -e keep ] || ! kill -0 \$\$; then kill -\$k -\$p || kill -\$k \$p; k=KILL; fi\n" +
         "  sleep 0.5\n" +
         "done\n" +
         "kill -0 \$\$ || rm -f alive) >/dev/null 2>&1 &\n" +
@@ -306,11 +312,13 @@ internal object ProtectedFiles {
         }
     }
 
-    private fun run(context: Context, script: String, cancelled: (() -> Boolean)? = null): String {
-        val folder = File(cache(context), UUID.randomUUID().toString().take(8)).apply { mkdirs() }
+    private fun run(context: Context, script: String, cancelled: (() -> Boolean)? = null): String = run(cache(context), script, cancelled) { start(context, it) }
+
+    internal fun run(home: File, script: String, cancelled: (() -> Boolean)?, start: (File) -> Unit): String {
+        val folder = File(home, UUID.randomUUID().toString().take(8)).apply { mkdirs() }
         val keep = File(folder, "keep")
         val alive = File(folder, "alive")
-        var beats = ""
+        var last = 0L
         try {
             File(folder, "run").writeText(script + "\n")
             File(folder, "go").writeText(RUNNER)
@@ -318,20 +326,20 @@ internal object ProtectedFiles {
             alive.createNewFile()
             val done = File(folder, "done")
             val beat = File(folder, "beat")
-            start(context, folder)
+            start(folder)
             var heard = System.nanoTime()
             var stopping = false
             while (alive.exists()) {
                 Thread.sleep(WAIT_STEP_MS)
-                if (!stopping && cancelled?.invoke() == true) {
+                if (stopping || cancelled?.invoke() == true) {
                     keep.delete()
                     stopping = true
                 }
-                val now = runCatching { beat.readText() }.getOrDefault("")
-                if (now != beats) {
-                    beats = now
+                val now = beat.lastModified()
+                if (now != last) {
+                    last = now
                     heard = System.nanoTime()
-                } else if (System.nanoTime() - heard > (if (beats.isEmpty()) START_NS else SILENT_NS)) {
+                } else if (System.nanoTime() - heard > (if (last == 0L) START_NS else SILENT_NS)) {
                     if (stopping) throw CancellationException()
                     throw FileFaultException(FileFault.NO_ACCESS)
                 }
@@ -346,7 +354,7 @@ internal object ProtectedFiles {
             // Whatever ended the wait, the work must have stopped before its folder goes.
             keep.delete()
             val end = System.nanoTime() + STOP_NS
-            while (beats.isNotEmpty() && alive.exists() && System.nanoTime() < end) Thread.sleep(WAIT_STEP_MS)
+            while (last != 0L && alive.exists() && System.nanoTime() < end) Thread.sleep(WAIT_STEP_MS)
             FileOps.delete(folder)
         }
     }

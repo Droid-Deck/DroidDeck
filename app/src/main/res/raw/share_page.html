@@ -45,7 +45,7 @@ const url=(p,path,more="")=>p+"?path="+encodeURIComponent(path)+more;
 const join=(a,b)=>a?a+"/"+b:b;
 const size=n=>{const u=["B","KB","MB","GB","TB"];let i=0;while(n>=1000&&i<4){n/=1000;i++}return(i?n.toFixed(1):n)+" "+u[i]};
 async function show(path){
-  want=path;const mine=++turn,r=await fetch(url("/list",path)).catch(()=>null);
+  want=path;const mine=++turn,r=await fetch(url("/list",path),{signal:AbortSignal.timeout?.(30000)}).catch(()=>null);
   if(mine!==turn)return;
   const sorry=()=>{want=here;alert((path.split("/").pop()||"DroidDeck")+": "+L.faults.NO_ACCESS)};
   if(!r)return sorry();
@@ -80,7 +80,7 @@ $("make").onclick=async()=>{const n=prompt(L.folder);if(!n)return;
   if(/[\\/]/.test(n)||n==="."||n==="..")return alert(n+": "+L.faults.BAD_NAME);
   const r=await fetch(url("/folder",join(here,n)),{method:"POST",headers:{"X-Files":"1"}}).catch(()=>null);
   if(!r||!r.ok&&r.status!==401)alert(n+": "+(r&&L.faults[await r.text()]||L.faults.NO_ACCESS));
-  if(r)show(here)};
+  if(r)show(want)};
 $("all").onclick=()=>{location.href=url("/zip",here)};
 addEventListener("dragover",e=>{e.preventDefault();document.body.classList.add("drop")});
 addEventListener("dragleave",e=>{if(!e.relatedTarget)document.body.classList.remove("drop")});

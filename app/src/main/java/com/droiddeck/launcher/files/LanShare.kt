@@ -127,6 +127,7 @@ internal class ShareServer(
     val port: Int = socket.localPort
     private val host = address.hostAddress + ":" + port
     private val token = ByteArray(24).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+    private val approved = FileMark.of(root)
     private val attempts = Any()
     private var wrong = 0
     private val room = Semaphore(MAX_CLIENTS)
@@ -266,7 +267,15 @@ internal class ShareServer(
 
     private fun same(a: String, b: String) = MessageDigest.isEqual(a.toByteArray(), b.toByteArray())
 
+    /** Another folder that has taken the name was never offered. */
+    private fun checkRoot() {
+        if (approved?.holds(root) == true) return
+        runCatching { socket.close() }
+        throw Refused(403)
+    }
+
     private fun resolve(path: String): File {
+        checkRoot()
         if ('\u0000' in path) throw Refused(400)
         val file = File(root, path)
         // The last step may not exist yet, so its folder is what gets checked.
@@ -360,6 +369,7 @@ internal class ShareServer(
 
     private inline fun <T> committing(block: () -> T): T = synchronized(commit) {
         if (stopped) throw IOException("sharing has stopped")
+        checkRoot()
         block()
     }
 

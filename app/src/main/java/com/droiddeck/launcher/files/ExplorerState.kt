@@ -628,7 +628,7 @@ internal class ExplorerState(context: Context, private val scope: CoroutineScope
     fun extract(archives: List<FileEntry>, dest: File, ownFolder: Boolean) {
         archives.forEach { entry ->
             val target = if (ownFolder) FileNames.free(File(dest, ArchiveFormat.baseName(entry.name))) else dest
-            FileTasks.submit(context, TaskSpec.Extract(entry.file, target, password = passwords[entry.file.path]))
+            FileTasks.submit(context, TaskSpec.Extract(entry.file, target, password = passwords[entry.file.path], ownFolder = ownFolder))
         }
         tab.clearSelection()
     }
@@ -723,9 +723,9 @@ internal class ExplorerState(context: Context, private val scope: CoroutineScope
     }
 
     /** Runs [then] with what [read] finds in a file, which can take a while. */
-    fun <T> inspect(read: () -> T, then: (T) -> Unit) {
+    fun <T> inspect(read: () -> T, then: (T) -> Unit): Job {
         val mine = asked
-        scope.launch {
+        return scope.launch {
             val result = withContext(Dispatchers.IO) { read() }
             if (mine == asked) then(result)
         }

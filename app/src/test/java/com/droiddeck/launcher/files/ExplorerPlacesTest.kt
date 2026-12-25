@@ -87,13 +87,11 @@ class ExplorerPlacesTest {
     @Test fun `a file that opens slowly does not come up in a new tab`() {
         for (behind in listOf(false, true)) {
             val gate = java.util.concurrent.CountDownLatch(1)
-            val read = java.util.concurrent.CountDownLatch(1)
             var shown = false
-            state.inspect({ gate.await(); read.countDown() }) { shown = true }
+            val job = state.inspect({ gate.await() }) { shown = true }
             state.newTab(inBackground = behind)
             gate.countDown()
-            assertTrue(read.await(10, java.util.concurrent.TimeUnit.SECONDS))
-            Thread.sleep(300)
+            kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(10_000) { job.join() } }
             assertEquals(behind, shown)
         }
     }
