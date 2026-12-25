@@ -288,6 +288,82 @@ class GuestDnsServerTest {
         assertFalse(file.exists())
     }
 
+    @Test fun aLiveOwnerInAnotherProcessLendsItsPort() {
+        val file = temporary.root.resolve(GuestDnsServer.PORT_FILE).apply { parentFile!!.mkdirs() }
+        val server = GuestDnsServer.open(answer = ::addressAnswer)
+        val holder = holder(file.resolveSibling(".droiddeck-dns-server").apply { writeText("${server.port}\n") })
+        try {
+            assertNull(GuestDnsServer.currentPort(temporary.root))
+            GuestDnsServer.acquire(temporary.root)
+            assertEquals(server.port, GuestDnsServer.currentPort(temporary.root))
+            assertEquals(server.port, GuestDnsServer.awaitPort(temporary.root))
+            server.close()
+            assertNull(GuestDnsServer.currentPort(temporary.root))
+        } finally {
+            server.close()
+            GuestDnsServer.release(temporary.root)
+            holder.destroyForcibly()
+        }
+    }
+
+    @Test fun aPortSomethingElseTookIsNotLent() {
+        val file = temporary.root.resolve(GuestDnsServer.PORT_FILE).apply { parentFile!!.mkdirs() }
+        DatagramSocket(0, InetAddress.getByName("127.0.0.1")).use { other ->
+            val echo = Thread {
+                runCatching {
+                    while (true) {
+                        val packet = DatagramPacket(ByteArray(512), 512)
+                        other.receive(packet)
+                        other.send(packet)
+                    }
+                }
+            }.apply { isDaemon = true; start() }
+            val holder = holder(file.resolveSibling(".droiddeck-dns-server").apply { writeText("${other.localPort}\n") })
+            try {
+                GuestDnsServer.acquire(temporary.root)
+                assertTrue(echo.isAlive)
+                assertNull(GuestDnsServer.currentPort(temporary.root))
+            } finally {
+                GuestDnsServer.release(temporary.root)
+                holder.destroyForcibly()
+            }
+        }
+    }
+
+    @Test fun aStoppedCommandDoesNotWaitForThePort() {
+        val started = System.nanoTime()
+        assertThrows(java.io.IOException::class.java) {
+            GuestDnsServer.awaitPort(temporary.root, timeoutMs = 60_000) { System.nanoTime() - started < 100_000_000L }
+        }
+        GuestDnsServer.acquire(temporary.root)
+        try {
+            assertThrows(java.io.IOException::class.java) { GuestDnsServer.awaitPort(temporary.root) { false } }
+        } finally {
+            GuestDnsServer.release(temporary.root)
+        }
+    }
+
+    @Test(timeout = 20_000) fun aPipeOrAHugeFileInPlaceOfThePortNeverBlocks() {
+        val file = temporary.root.resolve(GuestDnsServer.PORT_FILE).apply { parentFile!!.mkdirs() }
+        val staged = java.io.File(file.path + ".staged")
+        fun pipe(at: java.io.File) = assertEquals(0, ProcessBuilder("mkfifo", at.path).start().waitFor())
+        fun check() {
+            GuestDnsServer.acquire(temporary.root)
+            try {
+                assertTrue(file.isFile)
+                answersOn(file.readText().trim().toInt())
+            } finally {
+                GuestDnsServer.release(temporary.root)
+            }
+            assertFalse(file.exists())
+        }
+        pipe(file)
+        pipe(staged)
+        check()
+        java.io.RandomAccessFile(file, "rw").use { it.setLength(1L shl 40) }
+        check()
+    }
+
     @Test fun aWaiterThatStartedBeforePublicationTakesOverTheSamePort() {
         val file = temporary.root.resolve(GuestDnsServer.PORT_FILE).apply { parentFile!!.mkdirs() }
         val port = GuestDnsServer.open(answer = ::addressAnswer).use { it.port }
