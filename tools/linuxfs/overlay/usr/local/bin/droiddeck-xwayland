@@ -1,11 +1,17 @@
 #!/bin/sh
 case " $* " in
     *" -rootless "*)
-        starts=${XDG_RUNTIME_DIR:-/nonexistent}/droiddeck-xwayland-starts.$PPID
-        if [ -z "${XWAYLAND_NO_GLAMOR+x}" ] && { echo >>"$starts"; } 2>/dev/null &&
-            [ "$(wc -l <"$starts")" -gt 2 ]; then
-            export XWAYLAND_NO_GLAMOR=1
-            echo "== Xwayland: ended twice in this session; drawing in software." >&2
+        now=$(date +%s)
+        if [ -n "${DD_XWAYLAND_STARTS:-}" ] && [ -z "${XWAYLAND_NO_GLAMOR+x}" ] &&
+            { echo "$now" >>"$DD_XWAYLAND_STARTS"; } 2>/dev/null; then
+            recent=0
+            while read -r started; do
+                [ $((now - started)) -ge 600 ] || recent=$((recent + 1))
+            done <"$DD_XWAYLAND_STARTS"
+            if [ "$recent" -gt 2 ]; then
+                export XWAYLAND_NO_GLAMOR=1
+                echo "== Xwayland: ended twice within ten minutes; the stock server now draws in software." >&2
+            fi
         fi
         ;;
 esac
