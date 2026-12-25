@@ -134,6 +134,10 @@ int main( int argc, char **argv )
     fprintf( f, "%s %u-bit finished %ld result %s suspends %u inside %u misfit %u ms %lu\n", kind,
              (unsigned int)sizeof(void *) * 8, finished, ok ? "ok" : "WRONG", suspends, inside, misfit,
              GetTickCount() - start );
-    fclose( f );
+    if (ferror( f ) || fclose( f ))
+    {
+        fprintf( stderr, "could not write %s\n", argv[2] );
+        ExitProcess( 2 );
+    }
     ExitProcess( !ok );
 }
