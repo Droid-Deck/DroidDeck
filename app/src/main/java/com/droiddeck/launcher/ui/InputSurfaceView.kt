@@ -599,7 +599,7 @@ class InputSurfaceView(
             override fun onMove(x: Float, y: Float) {
                 val span = min(width, height).coerceAtLeast(1)
                 val density = resources.displayMetrics.density
-                source?.pointerDelta(2 * (x - gestureX) / span, 2 * (y - gestureY) / span, fingerStepX / density, fingerStepY / density)
+                source?.pointerDelta(2 * (x - gestureX) / span, 2 * (y - gestureY) / span, mouse.stepX / density, mouse.stepY / density)
                 gestureX = x; gestureY = y
             }
             override fun onButton(button: Int, pressed: Boolean, x: Float, y: Float) { source?.gestureButton(button, pressed) }
@@ -611,8 +611,6 @@ class InputSurfaceView(
         private var clicked = false
         private var fingerX = 0f
         private var fingerY = 0f
-        private var fingerStepX = 0f
-        private var fingerStepY = 0f
         private val guide = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = GUIDE }
         private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ACCENT }
         private val glow = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -651,9 +649,6 @@ class InputSurfaceView(
                 }
                 val cancelled = event.actionMasked == MotionEvent.ACTION_CANCEL || event.flags and MotionEvent.FLAG_CANCELED != 0
                 touching = event.actionMasked != MotionEvent.ACTION_UP && event.actionMasked != MotionEvent.ACTION_CANCEL
-                val down = event.actionMasked == MotionEvent.ACTION_DOWN
-                fingerStepX = if (down) 0f else event.x - fingerX
-                fingerStepY = if (down) 0f else event.y - fingerY
                 fingerX = event.x; fingerY = event.y
                 mouse.onTouch(event)
                 if (!touching) {
