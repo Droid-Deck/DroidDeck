@@ -148,6 +148,10 @@ registry file is replaced with the last good copy, and its records go back with 
 Without a copy, a file that lost its header is replaced with the one the selected
 Proton ships, and the records are cleared so that the game's installers run again.
 A damaged file is never copied, and what is left of it is kept as `<name>.damaged`.
+A file cut exactly at the end of a line looks complete to Wine and to this check, so
+it is not recognised as damaged. The copy is not renewed when the registry changes
+while it is read or when the game's Windows components could not be prepared, and it
+never holds the sign-in that a store launcher hands to a single launch.
 Game files and saves in the prefix are not touched, and neither is the record of files
 a store's install script copied.
 

@@ -1060,7 +1060,7 @@ def win_components(compat, app_id, proton=None, env=None, program=None):
         return module["overrides_value"](names)
     except Exception as error:
         print("droiddeck-game-env: Windows components not applied (%s)" % error, file=sys.stderr)
-        return ""
+        return None
     finally:
         if lock is not None:
             os.close(lock)
@@ -2903,6 +2903,7 @@ HIVE_RECORDS = {
     ".droiddeck-comet-service": ("system.reg",), ".droiddeck-ea-registry-*": ("system.reg", "user.reg"),
 }
 COMPONENT_HIVES = {"system.reg": "HKLM", "user.reg": "HKCU"}
+SIGN_IN_KEYS = rb"[Software\\Blizzard Entertainment\\Battle.net\\Launch Options\\"
 MACHINE_GUID = re.compile(rb'("MachineGuid"=)"[^"\r\n]*"')
 
 
@@ -2915,6 +2916,18 @@ def read_or_none(path):
 
 def whole_hive(data):
     return HIVE_HEADER.match(data) is not None and data.endswith(b"\n") and b"\0" not in data
+
+
+def without_sign_in(data):
+    if SIGN_IN_KEYS not in data:
+        return data
+    rows, skipping = [], False
+    for row in data.splitlines(keepends=True):
+        if row.startswith(b"["):
+            skipping = row.startswith(SIGN_IN_KEYS)
+        if not skipping:
+            rows.append(row)
+    return b"".join(rows)
 
 
 def component_registry(data):
@@ -2972,9 +2985,12 @@ def kept_registry(pfx):
     try:
         with zipfile.ZipFile(pfx / HIVE_COPIES) as kept:
             files = {name: kept.read(name) for name in kept.namelist()}
-    except (OSError, EOFError, ValueError, zipfile.BadZipFile, zlib.error):
+    except (OSError, EOFError, ValueError, RuntimeError, zipfile.BadZipFile, zlib.error):
         return {}
-    return files if all(whole_hive(files.get(name, b"")) for name in HIVES) else {}
+    if not all(whole_hive(files.get(name, b"")) for name in HIVES):
+        return {}
+    files["user.reg"] = without_sign_in(files["user.reg"])
+    return files
 
 
 def hive_records(pfx, kept=()):
@@ -3043,9 +3059,14 @@ def restore_hives(prefix_path, proton, env):
 
 def keep_hives(prefix_path, env):
     pfx = Path(prefix_path) / "pfx"
+    try:
+        seen = {name: registry_state(pfx / name) for name in HIVES}
+    except FileNotFoundError:
+        return
     files = {name: read_or_none(pfx / name) for name in HIVES}
     if not all(data and whole_hive(data) for data in files.values()):
         return
+    files["user.reg"] = without_sign_in(files["user.reg"])
     for record, _ in hive_records(pfx):
         files[record] = read_or_none(pfx / record)
     files[WINCOMPONENTS_STATE] = read_or_none(Path(prefix_path) / WINCOMPONENTS_STATE)
@@ -3056,7 +3077,7 @@ def keep_hives(prefix_path, env):
             if {(item.filename, item.file_size, item.CRC) for item in kept.infolist()} == \
                     {(name, len(data), zlib.crc32(data)) for name, data in files.items()} and kept.testzip() is None:
                 return
-    except (OSError, EOFError, ValueError, zipfile.BadZipFile, zlib.error):
+    except (OSError, EOFError, ValueError, RuntimeError, zipfile.BadZipFile, zlib.error):
         pass
     if _wineserver_running(pfx, env):
         return
@@ -3064,6 +3085,8 @@ def keep_hives(prefix_path, env):
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as out:
         for name, data in files.items():
             out.writestr(zipfile.ZipInfo(name), data, zipfile.ZIP_DEFLATED, 1)
+    if _wineserver_running(pfx, env) or any(registry_state(pfx / name) != seen[name] for name in HIVES):
+        return
     write_synced(copy, archive.getvalue(), stat.S_IMODE((pfx / "user.reg").stat().st_mode))
 
 
@@ -3742,10 +3765,11 @@ def main():
         guard_registry(prefix_path, command[0], effective_env)
     if waiting:
         components = win_components(prefix_path, app_id, command[0], effective_env, command[2] if len(command) > 2 else None)
+    prepared = components is not None
     if prefix_path and command:
         heal_prefix(prefix_path, command[0], effective_env)
     scripts = mark_install_scripts(command, game_locale(effective_env, configured, session_env) if configured else effective_env)
-    if prefix_path:
+    if prefix_path and prepared:
         guard_registry(prefix_path, command[0], effective_env, keep=True)
     if scripts and install_scripts_done(scripts, env):
         print("droiddeck-game-env: install scripts already run in this prefix; evaluator skipped", file=sys.stderr)

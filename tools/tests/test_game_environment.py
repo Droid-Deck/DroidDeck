@@ -6913,6 +6913,78 @@ class UnreadableRegistryTest(unittest.TestCase):
                 self.assertEqual(whole, (self.pfx / "user.reg").read_bytes())
                 self.assertEqual(damaged, (self.pfx / "user.reg.damaged").read_bytes())
 
+    def test_a_registry_written_while_it_is_copied_does_not_replace_the_copy(self):
+        self.hives(self.GOOD)
+        self.guard()
+        self.hives(self.GOOD + b"[Second]\n")
+        written = zipfile.ZipFile.writestr
+
+        def write(archive, *args):
+            (self.pfx / "user.reg").write_bytes(self.GOOD + b"[Third]\n[Fourth]\n")
+            return written(archive, *args)
+
+        with mock.patch.object(zipfile.ZipFile, "writestr", write):
+            self.guard()
+        self.assertEqual(self.GOOD, self.kept("system.reg"))
+        self.guard()
+        self.assertIn(b"[Second]", self.kept("system.reg"))
+        self.assertIn(b"[Fourth]", self.kept("user.reg"))
+
+    def test_an_archive_that_cannot_be_read_does_not_stop_the_launch(self):
+        self.template()
+        for flag, method in ((1, 0), (0, 99)):
+            with self.subTest(flag=flag, method=method):
+                self.hives(self.GOOD)
+                (self.pfx / ".droiddeck-registry.zip").unlink(missing_ok=True)
+                self.guard()
+                copy = self.pfx / ".droiddeck-registry.zip"
+                data = bytearray(copy.read_bytes())
+                for signature, at in ((b"PK\3\4", 6), (b"PK\1\2", 8)):
+                    start = data.find(signature)
+                    while start >= 0:
+                        data[start + at] |= flag
+                        if method:
+                            data[start + at + 2] = method
+                        start = data.find(signature, start + 4)
+                copy.write_bytes(data)
+                self.hives(b"")
+                self.assertIn("system.reg (Proton's own)", self.guard())
+                self.assertIn(b"[Template]", self.kept("system.reg"))
+
+    def test_sign_in_values_of_one_launch_are_not_kept_or_brought_back(self):
+        key = b"[Software\\\\Blizzard Entertainment\\\\Battle.net\\\\Launch Options\\\\Pro] 1\n\"WEB_TOKEN\"=\"earlier\"\n\n"
+        signed_in = self.GOOD + key + b"[Mine]\n"
+        self.hives(signed_in)
+        self.guard()
+        self.assertEqual(signed_in, (self.pfx / "user.reg").read_bytes())
+        self.assertEqual(self.GOOD + b"[Mine]\n", self.kept("user.reg"))
+        copy = self.pfx / ".droiddeck-registry.zip"
+        first = copy.stat().st_ino
+        self.guard()
+        self.assertEqual(first, copy.stat().st_ino)
+        with zipfile.ZipFile(copy, "w") as archive:
+            for name in self.HIVES:
+                archive.writestr(name, signed_in)
+        (self.pfx / "user.reg").write_bytes(b"")
+        self.assertIn("user.reg (last good copy)", self.guard())
+        self.assertEqual(self.GOOD + b"[Mine]\n", (self.pfx / "user.reg").read_bytes())
+
+    def test_the_copy_is_not_renewed_when_the_components_could_not_be_prepared(self):
+        for prepared, renewed in ((None, []), ("", [True])):
+            with self.subTest(prepared=prepared):
+                kept = []
+                stubs = launch_stubs({
+                    "win_components": lambda *args: prepared,
+                    "guard_registry": lambda *args, keep=False: kept.append(keep) if keep else None,
+                    "start": lambda command, env, *args: 7,
+                })
+                environment = {"HOME": str(self.root), "SteamGameId": "42", "STEAM_COMPAT_DATA_PATH": str(self.compat)}
+                command = ["game-env", "/stock/proton", "waitforexitandrun", "/game/game.exe"]
+                with patch.dict(os.environ, environment, clear=True), patch.object(sys, "argv", command), \
+                        patch.dict(MODULE["main"].__globals__, stubs):
+                    self.assertEqual(7, MODULE["main"]())
+                self.assertEqual(renewed, kept)
+
     def test_the_records_go_back_with_the_registry_they_describe(self):
         self.template()
         self.hives(self.GOOD)
