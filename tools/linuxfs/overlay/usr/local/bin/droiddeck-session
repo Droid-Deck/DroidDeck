@@ -1774,8 +1774,11 @@ case $mode in
             for _p in "${_helpers[@]}"; do rm -f "/tmp/.dd-zram.ack.$_p"; done
             rm -f /tmp/.dd-zram.store.end /tmp/.dd-zram.store.again
             (
+              _i=0
               for _p in "${_helpers[@]}"; do
-                [ ! -e /tmp/.dd-zram.store.end ] || break
+                # Those not reached are tried again as well.
+                [ ! -e /tmp/.dd-zram.store.end ] || { printf '%s\n' "${_helpers[@]:_i}" >> /tmp/.dd-zram.store.again; break; }
+                _i=$((_i + 1))
                 # Chromium's zygotes never answer, and each one asked costs seconds.
                 ! grep -qsa -e --type=zygote "/proc/$_p/cmdline" || continue
                 # How many ms a stop may take. Steam passes the controllers on, and has too many threads for less.

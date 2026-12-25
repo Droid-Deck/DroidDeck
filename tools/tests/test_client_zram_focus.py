@@ -368,6 +368,13 @@ available=4000 apps=" 413150" swap=64
                 'beside=1; run 0 181; begun; psi=1999 file=239; run 182 185; [ ! -e /tmp/.dd-zram.store.end ] || echo early >> "$ROOT/log"; '
                 f'{short}; run 186 187; wait\n', tool=slow))
 
+    def test_programs_a_move_did_not_reach_are_tried_again(self):
+        slow = self.MOVE + ('[ -e "$ROOT/go" ] && exit 0\nfor _ in $(seq 500); do [ ! -e "$ROOT/ctl.store.end" ] || '
+                            '{ : > "$ROOT/go"; exit 0; }; sleep 0.01; done\n')
+        self.assertEqual([self.ASKED, 'move:180 10 /var/tmp 512'] + [f'move:780 {rest}' for rest in (
+            '10 /var/tmp 512', '12 /var/tmp 512', '20 /var/tmp 512 3', '11 /var/tmp 512 8')],
+            self.store('beside=1; run 0 181; begun; psi=2000; run 182 183; wait; psi=0; beside=; run 184 1000\n', tool=slow))
+
     def test_an_early_end_says_why_once(self):
         slow = self.MOVE + 'for _ in $(seq 500); do [ ! -e "$ROOT/ctl.store.end" ] || exit 0; sleep 0.01; done\n'
         say = 'step() { echo "$1" >> "$ROOT/log"; }; beside=1; run 0 181; begun; '
