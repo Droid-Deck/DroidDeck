@@ -1072,6 +1072,22 @@ class TextInputTest(unittest.TestCase):
         self.assertFalse(helper["deliver"](FullKeymap(), "a\rb"))
         self.assertEqual([38], taps)
 
+    def test_a_paste_that_was_cancelled_takes_no_keycode(self):
+        deliver = runpy.run_path(str(HELPER))["deliver"]
+        gone = []
+        reserved = []
+
+        def paste(*_):
+            gone.append(True)
+            return False
+
+        deliver.__globals__.update(paste=paste, _on_path=lambda name: True)
+        bridge = SimpleNamespace(target_display=lambda: ":fake", state=lambda name: SimpleNamespace(),
+                                 reserve_text=lambda *args: reserved.append(args))
+        self.assertFalse(deliver(bridge, "\u4e2d", lambda: bool(gone)))
+        self.assertEqual([True], gone)
+        self.assertEqual([], reserved)
+
     def test_a_stalled_client_does_not_block_the_service(self):
         display = self.start_display()
         consumer = self.consume(display)

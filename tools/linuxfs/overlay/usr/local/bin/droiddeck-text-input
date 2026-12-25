@@ -670,6 +670,8 @@ def deliver(bridge, text, cancelled=None, input_method=None):
             if paste(bridge, target, run, cancelled, deadline):
                 continue
         if not run.isascii() and can_paste:
+            if cancelled is not None and cancelled():
+                return False
             fallback = bridge.reserve_text(state, run, keys)
             if fallback is None:
                 return False
