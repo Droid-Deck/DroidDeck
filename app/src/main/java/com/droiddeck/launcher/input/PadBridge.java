@@ -9,13 +9,16 @@ import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 
+import com.droiddeck.launcher.frontend.AndroidSteamApps;
 import com.droiddeck.launcher.session.SessionState;
 
 import java.io.File;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicIntegerArray;
+import java.util.function.BooleanSupplier;
 
 public final class PadBridge {
     private static final String TAG = "PadBridge";
@@ -44,6 +47,8 @@ public final class PadBridge {
     private static final long QAM_A_HOLD_MS = 200;
     static final long CONTROLLER_SETTLE_MS = 300;
     private static final long QAM_GUIDE_TAIL_MS = 200;
+    static final Map<Integer, Boolean> mirroredPads = new ConcurrentHashMap<>();
+    static BooleanSupplier appMirroring = () -> AndroidSteamApps.INSTANCE.running(new File("/proc"));
     private static final Handler chordHandler;
     static {
         android.os.HandlerThread thread = new android.os.HandlerThread("qam-chord", android.os.Process.THREAD_PRIORITY_DISPLAY);
@@ -311,7 +316,8 @@ public final class PadBridge {
         return device.isVirtual() || isSystemVirtualInputName(device.getName())
                 || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !device.isExternal()
                 && device.getVendorId() == 0x045e && device.getProductId() == 0x028e
-                && "Microsoft X-Box 360 Pad".equals(device.getName()));
+                && "Microsoft X-Box 360 Pad".equals(device.getName())
+                && mirroredPads.computeIfAbsent(device.getId(), id -> appMirroring.getAsBoolean()));
     }
 
     private static boolean isDigitizer(InputDevice device) {

@@ -6,7 +6,9 @@ import android.view.InputEvent
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.MotionEvent
+import org.junit.After
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -20,11 +22,18 @@ import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.InputDeviceBuilder
 import org.robolectric.shadows.ShadowKeyEvent
 import org.robolectric.shadows.ShadowMotionEvent
+import java.util.function.BooleanSupplier
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE, shadows = [PadBridgeRoutingTest.RegisteredKeyEvent::class,
     PadBridgeRoutingTest.RegisteredMotionEvent::class])
 class PadBridgeRoutingTest {
+    private val appMirroring = PadBridge.appMirroring
+
+    @Before fun noMirroredApp() { PadBridge.mirroredPads.clear(); PadBridge.appMirroring = BooleanSupplier { false } }
+
+    @After fun restoreMirrorCheck() { PadBridge.mirroredPads.clear(); PadBridge.appMirroring = appMirroring }
+
     @Test fun aCompositeKeyboardDoesNotCountAsAConnectedPad() {
         val keyboard = device(COMPOSITE, InputDevice.KEYBOARD_TYPE_ALPHABETIC)
         assertFalse(PadBridge.isFromController(keyboard))
@@ -89,11 +98,26 @@ class PadBridgeRoutingTest {
             InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK, InputDevice.KEYBOARD_TYPE_NONE,
             name = "Microsoft X-Box 360 Pad", external = external, vendor = 0x045e, product = 0x028e,
         )
+        PadBridge.appMirroring = BooleanSupplier { true }
         val mirrored = xbox(external = false)
         assertFalse(PadBridge.anyControllerConnected())
         assertFalse(PadBridge.isControllerKeyEvent(key(mirrored, KeyEvent.KEYCODE_BUTTON_A, KeyEvent.ACTION_DOWN)))
         assertTrue(PadBridge.isFromController(xbox(external = true)))
         assertTrue(PadBridge.anyControllerConnected())
+    }
+
+    @Test fun aScrcpyGamepadFromAComputerWorksAlsoBesideAMirroredApp() {
+        fun pad() = device(InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK, InputDevice.KEYBOARD_TYPE_NONE,
+            name = "Microsoft X-Box 360 Pad", external = false, vendor = 0x045e, product = 0x028e)
+        val own = pad()
+        assertTrue(PadBridge.isFromController(own))
+        assertTrue(PadBridge.isControllerKeyEvent(key(own, KeyEvent.KEYCODE_BUTTON_A, KeyEvent.ACTION_DOWN)))
+        PadBridge.appMirroring = BooleanSupplier { true }
+        val mirrored = pad()
+        assertFalse(PadBridge.isFromController(mirrored))
+        assertTrue(PadBridge.isFromController(own))
+        PadBridge.appMirroring = BooleanSupplier { false }
+        assertFalse(PadBridge.isFromController(mirrored))
     }
 
     @Test fun homeShortcutsIgnoreHomeFromSystemKeys() {
