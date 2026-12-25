@@ -1,6 +1,8 @@
 package com.droiddeck.launcher.session
 
 import java.io.File
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -108,6 +110,24 @@ class UpscaleComponentNpuTest {
         assertEquals(UpscaleComponent.Npu("v85", systemLibs = true), UpscaleComponent.npu("SM8650", fastRpc = true, system = "v85", asked))
         assertNull(UpscaleComponent.npu("SM8650", fastRpc = false, system = null, asked))
         assertNull(UpscaleComponent.npu("CQ7790S", fastRpc = true, system = null, asked))
+    }
+
+    @Test fun anAnswerThatComesTooLateDoesNotChangeTheArchitectureInUse() {
+        val query = CompletableFuture<Int>()
+        val settled = AtomicReference<Int?>(null)
+        assertEquals(0, UpscaleComponent.settledArch(query, settled, canWait = false, waitMs = 0))
+        assertNull(settled.get())
+        assertEquals(0, UpscaleComponent.settledArch(query, settled, canWait = true, waitMs = 1))
+        query.complete(73)
+        assertEquals(0, UpscaleComponent.settledArch(query, settled, canWait = true, waitMs = 1))
+        assertEquals(0, UpscaleComponent.settledArch(query, settled, canWait = false, waitMs = 0))
+    }
+
+    @Test fun anAnswerInTimeIsUsedByEveryCaller() {
+        val settled = AtomicReference<Int?>(null)
+        val query = CompletableFuture.completedFuture(73)
+        assertEquals(73, UpscaleComponent.settledArch(query, settled, canWait = false, waitMs = 0))
+        assertEquals(73, UpscaleComponent.settledArch(CompletableFuture(), settled, canWait = true, waitMs = 1))
     }
 
     @Test fun statusSizesAreParsed() {

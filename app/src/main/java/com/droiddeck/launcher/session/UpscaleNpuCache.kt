@@ -53,6 +53,8 @@ internal object UpscaleNpuCache {
     /** Holds the prep process's pid while it is in Qualcomm's libraries; still there afterwards = it died in them. */
     fun guardFile(context: Context) = File(context.filesDir, "upscale/npu-prep-guard")
 
+    private fun prepPid(context: Context): Int? = runCatching { guardFile(context).readText().toInt() }.getOrNull()
+
     /** The pinned upscaler data the graphs are built from ([UpscaleComponent.UPSTREAM_COMMIT]). */
     val dataVersion: String get() = "neuralscale-" + UpscaleComponent.UPSTREAM_COMMIT.take(8)
 
@@ -132,6 +134,7 @@ internal object UpscaleNpuCache {
         val app = context.applicationContext
         Thread({
             runCatching {
+                if (prepPid(app)?.let { File("/proc/$it").exists() } == true) return@runCatching
                 val npu = UpscaleComponent.npu() ?: return@runCatching
                 val key = currentKey(app, npu) ?: return@runCatching
                 val dir = link(root(app), fsr4Dir(app), npu.arch, key) ?: return@runCatching
@@ -142,7 +145,7 @@ internal object UpscaleNpuCache {
     }
 
     fun npuFilesReady(context: Context, npu: UpscaleComponent.Npu): Boolean =
-        npu.systemLibs || UpscaleComponent.filesReady(context, setOf(UpscaleComponent.Group.NPU))
+        npu.systemLibs || UpscaleComponent.filesReady(context, setOf(UpscaleComponent.Group.NPU), npu.arch)
 
     // ── Prep (UpscaleNpuPrepService) ──────────────────────────────────────────────────────────────────
 
@@ -158,7 +161,7 @@ internal object UpscaleNpuCache {
     fun state(context: Context, nowMs: Long = System.currentTimeMillis()): PrepState {
         val key = runCatching { currentKey(context) }.getOrNull()
         val ready = if (key == null) emptySet() else GRAPHS.filter { cached(root(context), key, it) != null }.map { it.id }.toSet()
-        val pid = runCatching { guardFile(context).readText().toInt() }.getOrNull()
+        val pid = prepPid(context)
         return prepState(key != null, ready, readStatus(context), nowMs, died = pid != null && !File("/proc/$pid").exists())
     }
 
