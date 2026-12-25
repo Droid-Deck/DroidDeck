@@ -383,9 +383,9 @@ class XBridge:
             # The player can press keys or Caps Lock after the frame's keys were chosen.
             if keycode not in state.owned and not self.still_types(handle, keysym, keycode, shift):
                 fresh = self.reserve_text(state, character, keys)
-                if fresh is None and self.held_keys(handle) & {keycode, shift}:
+                if fresh is None:
                     return False
-                keycode, shift = (fresh or keys)[keysym]
+                keycode, shift = fresh[keysym]
             if _STOP:
                 return False
             if cancelled is not None and cancelled():

@@ -1041,11 +1041,10 @@ class TextInputTest(unittest.TestCase):
         self.assertFalse(worker.is_alive(), "the connection thread did not finish")
         self.assertEqual([1], taps, "the bridge kept tapping after the client went away")
 
-    def test_a_frame_keeps_its_keys_when_a_modifier_is_pressed_on_the_way(self):
+    def test_a_frame_stops_when_its_keys_type_something_else_and_no_other_is_left(self):
         helper = runpy.run_path(str(HELPER))
         bridge_type = helper["XBridge"]
         taps = []
-        held = {37}
 
         class FullKeymap:
             type_text = bridge_type.type_text
@@ -1056,9 +1055,6 @@ class TextInputTest(unittest.TestCase):
 
             def still_types(self, handle, keysym, keycode, shift):
                 return not taps
-
-            def held_keys(self, handle):
-                return held if taps else set()
 
             def empty_rows(self, handle, used):
                 return []
@@ -1073,13 +1069,8 @@ class TextInputTest(unittest.TestCase):
                 taps.append(keycode)
                 return True
 
-        self.assertTrue(helper["deliver"](FullKeymap(), "a\rb"))
-        self.assertEqual([38, 36, 56], taps)
-        # The key itself is held: typing with it would let go of it.
-        taps.clear()
-        held = {56}
         self.assertFalse(helper["deliver"](FullKeymap(), "a\rb"))
-        self.assertEqual([38, 36], taps)
+        self.assertEqual([38], taps)
 
     def test_a_stalled_client_does_not_block_the_service(self):
         display = self.start_display()
