@@ -497,6 +497,30 @@ class ReconcileTest(unittest.TestCase):
         self.assertEqual(page.mapping["4000"], "machlator")
         self.assertEqual(state["mac"], [])
 
+    def test_a_macos_assignment_made_before_a_later_write_failed_is_still_released(self):
+        listing = Path(self.tmp.name) / "added.json"
+        games = [{"appid": app, "exe": "/x/Game"} for app in (3723230429, 3723230430)]
+        listing.write_text(json.dumps([dict(game, mac=True) for game in games]))
+        page = FakePage({"0": TOOL, "10": TOOL, "11": TOOL, "3723230429": TOOL, "3723230430": TOOL}, [TOOL, TOOL_11, "machlator"])
+        (self.state / "state.json").write_text(json.dumps({"default": TOOL, "auto": {"10": TOOL, "11": TOOL}}))
+        original = page.compat
+
+        def compat(call):
+            if call.startswith("set(3723230430,"):
+                raise LIVE["Closed"]("gone")
+            return original(call)
+
+        page.compat = compat
+        with mock.patch.dict(os.environ, {"DD_ADDED_GAMES": str(listing)}):
+            with self.assertRaises(LIVE["Closed"]):
+                self.reconcile(page)
+            self.assertEqual(page.mapping["3723230429"], "machlator")
+            listing.write_text(json.dumps(games))
+            page.compat = original
+            state = self.reconcile(page)
+        self.assertEqual(page.mapping["3723230429"], TOOL)
+        self.assertEqual(state["mac"], [])
+
     def test_a_client_that_does_not_know_machlator_yet_is_not_told_to_use_it(self):
         page, _ = self.mac_reconcile({"mac": True}, {"3723230429": TOOL}, known=())
         self.assertEqual(page.mapping["3723230429"], TOOL)

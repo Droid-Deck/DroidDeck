@@ -2054,6 +2054,8 @@ class Helper:
                             owned[app] = auto[app]
                     state.update(auto=owned, native_choices=sorted(native_owned), games_applied=applied, written=default,
                                  picked=COMPAT["picked_after"](current, completed))
+                    if set(completed) & set(mac):
+                        state["mac"] = sorted(set(recorded_mac) | (set(completed) & set(mac)), key=COMPAT["app_order"])
                     COMPAT["write_json"](state_file, state)
             names = set(dict(current, **changes).values()) | {default}
             if COMPAT["uses_valve_proton"](names) and not COMPAT["uses_valve_proton"](self.valve_names or ()):
