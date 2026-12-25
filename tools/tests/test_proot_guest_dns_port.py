@@ -65,13 +65,9 @@ class ProotGuestDnsPortTest(unittest.TestCase):
             program = root / "probe"
             subprocess.run(["cc", "-D_GNU_SOURCE", "-Wall", "-Wextra", "-Werror", "-I", str(PROOT),
                             "-o", str(program), str(source)], check=True)
-            (root / "port").write_text("40123\n")
-            (root / "empty").write_text("")
-            (root / "large").write_text("70000\n")
-            (root / "link").symlink_to(root / "port")
-            files = [str(root / name) for name in ("port", "empty", "large", "link", "missing")]
-            out = subprocess.run([str(program), *files], check=True, capture_output=True, text=True, timeout=10)
-            self.assertEqual("111\n000\n00000\n1000011110\n40123\n0\n0\n0\n0\n", out.stdout)
+            ports = ["40123", "", "70000", "40123junk", "0", "-1"]
+            out = subprocess.run([str(program), *ports], check=True, capture_output=True, text=True, timeout=10)
+            self.assertEqual("111\n000\n00000\n1000011110\n40123\n0\n0\n0\n0\n0\n", out.stdout)
 
 
 if __name__ == "__main__":
