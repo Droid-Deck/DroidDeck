@@ -3,6 +3,7 @@ package com.droiddeck.launcher.agent
 import android.os.Looper
 import com.droiddeck.launcher.core.AddonPack
 import com.droiddeck.launcher.runtime.GuestDnsServer
+import com.droiddeck.launcher.runtime.GuestNameService
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.runtime.LinuxRuntimeInstaller
 import com.droiddeck.launcher.runtime.LinuxRuntimeRootPrefixTest
@@ -63,6 +64,14 @@ class AgentGuestStartTest {
             AgentHost.guest(app, listOf("true"), connectAdb = false, requirePatchedProot = true, stillRunning = { ++checks < 2 })
         }
         assertEquals(2, checks)
+    }
+
+    @Test(timeout = 20_000) fun aTurnStartsWithoutRedirectionWhenTheResolverCannotOpen() {
+        patchedProot()
+        AddonPack.PROOT.file(app, "libproot.so").apply { writeText("#!/bin/sh\necho port:\${PROOT_DNS_PORT-none}\n"); assertTrue(setExecutable(true)) }
+        File(root, GuestNameService.DIR.trimStart('/')).apply { parentFile!!.mkdirs(); writeText("") }
+        val child = AgentHost.guest(app, listOf("true"), connectAdb = false, requirePatchedProot = true)
+        assertEquals("port:none", child.inputStream.bufferedReader().readText().trim())
     }
 
     @Test(timeout = 20_000) fun aTurnWaitsForTheRuntimeToBeReady() {

@@ -607,7 +607,7 @@ object AgentHost {
             if (requirePatchedProot) GuestDnsServer.awaitPort(root, running = stillRunning) else GuestDnsServer.currentPort(root)
         }.getOrNull()
         if (!stillRunning()) throw IOException("The command was stopped before it started.")
-        if (requirePatchedProot && dnsPort == null) throw IOException("The guest DNS server is not ready.")
+        if (requirePatchedProot && dnsPort == null) Log.w(TAG, "Starting without DNS redirection: the guest DNS server is not ready")
         val env = listOf(
             "/usr/bin/env", "HOME=/root", "PATH=$GUEST_PATH", "LANG=C.UTF-8",
             "ADB_SERIAL=${adb.serial}", "ADB_VENDOR_KEYS=${adb.vendorKeys}", "DROIDDECK_PACKAGE=${app.packageName}",
