@@ -194,6 +194,49 @@ class SessionLogShareZipTest {
         }
     }
 
+    @Test fun theReasonTheNpuPreparationFailedComesAlong() {
+        val session = File(LinuxRuntime.logDir(app), "2026-12-25-12-steam").apply { mkdirs() }
+        val out = File(app.getExternalFilesDir(null), "shared-logs/npu")
+        try {
+            File(session, "session.log").writeText("booted\n")
+            UpscaleNpuCache.writeStatus(app, "failed", null, "context create failed 0x3ea")
+
+            val zip = EnhancedSessionLogShare.createLegacy(app, session, outputDirectory = out)!!
+            ZipFile(zip).use { archive ->
+                val entry = archive.getEntry("tools/npu-prep-status")
+                assertTrue(archive.getInputStream(entry).bufferedReader().readText().contains("error=context create failed 0x3ea"))
+            }
+        } finally {
+            out.deleteRecursively()
+            session.deleteRecursively()
+            UpscaleNpuCache.statusFile(app).delete()
+        }
+    }
+
+    @Test fun theOutputOfAMacGamesLastStartComesAlong() {
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+        val session = File(LinuxRuntime.logDir(app), "2026-12-25-11-steam").apply { mkdirs() }
+        val out = File(app.getExternalFilesDir(null), "shared-logs/machlator")
+        val game = File(SessionPrefs.steamRoot(app, SessionPrefs.activeSteamClientArch(app)), "steamapps/compatdata/1145360")
+        try {
+            File(session, "session.log").writeText("booted\n")
+            val logs = File(game, "machlator/logs").apply { mkdirs() }
+            File(logs, "last-run.txt").writeText("unsupported load command\n")
+            File(logs, "windows-cloud.txt").writeText("a save's name\n")
+
+            val zip = EnhancedSessionLogShare.createLegacy(app, session, outputDirectory = out)!!
+            ZipFile(zip).use { archive ->
+                val entry = archive.entries().toList().single { it.name.startsWith("machlator/") }
+                assertEquals("machlator/1145360/library1/last-run.txt", entry.name)
+                assertTrue(archive.getInputStream(entry).bufferedReader().readText().contains("unsupported load command"))
+            }
+        } finally {
+            out.deleteRecursively()
+            session.deleteRecursively()
+            game.deleteRecursively()
+        }
+    }
+
     @Test fun unityPlayerLogsFromGamePrefixesComeAlong() {
         SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
         val session = File(LinuxRuntime.logDir(app), "2026-12-14-16-steam").apply { mkdirs() }

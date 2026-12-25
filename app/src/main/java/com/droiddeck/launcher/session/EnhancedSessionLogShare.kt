@@ -718,6 +718,8 @@ internal object EnhancedSessionLogShare {
             scan.files.filter { recent(it) }.sortedByDescending { it.lastModified() }.take(remaining(maxFiles, out.size))
                 .forEach { add(it, root, "$name/${it.name}", name) }
         }
+        UpscaleNpuCache.statusFile(context).takeIf { lstat(it.toPath()) { partial = true }?.isRegularFile == true }
+            ?.let { add(it, it.parentFile!!, "${SessionPaths.TOOLS_DIR}/${it.name}", SessionPaths.TOOLS_DIR) }
         if (legacy) {
             val scan = legacyBattleNet(context)
             truncated = truncated || scan.truncated
@@ -740,6 +742,13 @@ internal object EnhancedSessionLogShare {
         val antiCheat = prefixRoots(context, EAC_LOG_DIR)
         partial = partial || antiCheat.partial
         antiCheat.roots.forEach { (appId, root) -> addRecentLogs(root, "anticheat/$appId", "anticheat") }
+        val mac = prefixRoots(context, MACHLATOR_LOG_DIR)
+        partial = partial || mac.partial
+        mac.roots.forEach { (appId, root) ->
+            File(root, MACHLATOR_RUN_LOG)
+                .takeIf { lstat(it.toPath()) { partial = true }?.isRegularFile == true && recent(it) }
+                ?.let { add(it, root, "machlator/$appId/${it.name}", "machlator") }
+        }
         val unity = prefixRoots(context, LOCAL_LOW_DIR)
         partial = partial || unity.partial
         unity.roots.forEach { (appId, root) ->
@@ -1008,7 +1017,7 @@ internal object EnhancedSessionLogShare {
 
     private fun category(entry: String): Category {
         val value = entry.lowercase(Locale.US)
-        if (value.startsWith("battlenet/") || value.startsWith("anticheat/") || value.startsWith("unity/") || value.startsWith("stores/") || value.startsWith("tools/") || value.startsWith("rpcs3/") ||
+        if (value.startsWith("battlenet/") || value.startsWith("anticheat/") || value.startsWith("machlator/") || value.startsWith("unity/") || value.startsWith("stores/") || value.startsWith("tools/") || value.startsWith("rpcs3/") ||
             value.contains("droiddeck-esync/") || GAME_LOG.matches(value.substringAfterLast('/')) ||
             listOf("proton", "wine", "dxvk", "vkd3d", "battle.net", "game-debug", "bionic").any(value::contains)) return Category.GAMES
         if (listOf("wayland", "gamescope", "xwayland", "vulkan", "gpu", "mesa", "egl", "glx", "drm", "compositor", "frame-trace").any(value::contains)) return Category.GRAPHICS
@@ -1025,7 +1034,7 @@ internal object EnhancedSessionLogShare {
         "droiddeck-bionic.log",
         "console_log.txt", "webhelper_js.txt", "controller_support.txt", "systemperfmanager.txt",
         "droiddeck-steamvr-launch.log", "droiddeck-vrstartup.log",
-        "rpcs3", "RPCS3.log", "upscaler.log", "unity", "Player.log", "Player-prev.log",
+        "rpcs3", "RPCS3.log", "upscaler.log", "unity", "Player.log", "Player-prev.log", "machlator", "last-run.txt", "npu-prep-status",
     )
     private val KNOWN_COMPONENT_PATTERNS = listOf(
         Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{2,}-[a-z0-9-]{1,24}"),
@@ -1048,8 +1057,11 @@ internal object EnhancedSessionLogShare {
     private const val STORE_LOG_SCAN = 512
     private const val EAC_LOG_DIR = "pfx/drive_c/users/steamuser/AppData/Roaming/EasyAntiCheat"
     private const val LOCAL_LOW_DIR = "pfx/drive_c/users/steamuser/AppData/LocalLow"
+    // steam-compatibility's macOS tool sends the output of a game's last start here.
+    private const val MACHLATOR_LOG_DIR = "machlator/logs"
+    private const val MACHLATOR_RUN_LOG = "last-run.txt"
     private val UNITY_PLAYER_LOGS = listOf("Player.log", "Player-prev.log")
-    private val PREFIX_LOG_FOLDERS = setOf("anticheat", "unity")
+    private val PREFIX_LOG_FOLDERS = setOf("anticheat", "machlator", "unity")
     private const val COPY_BUFFER_BYTES = 64 * 1024
     private const val TRACE_SCAN_BYTES = 16L * 1024 * 1024
     private const val LEGACY_LOG_MAX_BYTES = 8L * 1024 * 1024
