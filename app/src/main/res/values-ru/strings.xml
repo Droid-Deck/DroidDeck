@@ -1653,6 +1653,8 @@
     <string name="game_env_eyebrow">Игры Proton</string>
     <string name="pip_title">Картинка в картинке</string>
     <string name="pip_auto">Автоматически переходить в режим PiP</string>
+    <string name="menu_controls">Управление в меню</string>
+    <string name="deck_controls_when_half_folded">В полусложенном виде</string>
     <string name="unfolded_controls">Управление на разложенном экране</string>
     <string name="unfolded_controls_hint">В разложенном виде игра находится над тачпадами и грипсами Steam Deck. В сложенном — игра на весь экран.</string>
     <string name="unfolded_controls_with_controller">Оставлять с контроллером</string>

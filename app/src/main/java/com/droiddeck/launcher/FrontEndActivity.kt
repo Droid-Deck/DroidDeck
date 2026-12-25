@@ -1604,7 +1604,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             val frostShown = frostShown()
             androidx.compose.runtime.LaunchedEffect(frostShown) { frost.show(frostShown) }
             val frostChoice = if (frostShown) com.droiddeck.launcher.ui.FrostChoice(frostTransparency, frostCards, frostCardTransparency) else null
-            DroidDeckTheme(theme, appScale = appScale, frost = frostChoice) {
+            DroidDeckTheme(theme, appScale = appScale, frost = frostChoice, height = foldMenus.menuHeight) {
             val palette = com.droiddeck.launcher.ui.LocalPalette.current
             val veil = com.droiddeck.launcher.ui.LocalFrost.current
             val ground = if (frost.prepared) androidx.compose.ui.Modifier.background(veil ?: palette.background) else androidx.compose.ui.Modifier
@@ -2406,6 +2406,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (!hasFocus) {
+            foldMenus.fitOverlays()
             triggerKeys.cancel()
             stopRightStickScroll()
         }
@@ -2485,6 +2486,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private var touchDragged = false
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (foldMenus.takesTouch(event)) return true
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 com.droiddeck.launcher.ui.ScreenTaps.count++
@@ -2520,7 +2522,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         if (com.droiddeck.launcher.ui.AgentPet.handleBack(this, event)) return true
         if (compatLaunch != null) {
             if (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_BUTTON_B) {
-                if (event.action == KeyEvent.ACTION_UP) cancelCompatLaunch()
+                if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) cancelCompatLaunch()
                 return true
             }
             if (!compatLaunch!!.loading.ended && event.keyCode !in listOf(
@@ -2560,6 +2562,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
     internal fun onMenuMotion(event: MotionEvent) = triggerKeys.onMotion(event)
 
+    private val foldMenus by lazy { com.droiddeck.launcher.ui.FoldMenus(this) { root, value ->
+        if (compatLaunch?.loading?.ended != false) dispatchRightStickScroll(value, android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, root)
+    } }
+
     private val rightStickLayouts = HashMap<Int, Boolean>()
     private val rightStickScrollHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var rightStickScrollDeviceId = -1
@@ -2592,9 +2598,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         rightStickScrollScheduled = false
     }
 
-    private fun dispatchRightStickScroll(value: Float, deviceId: Int) {
+    private fun dispatchRightStickScroll(value: Float, deviceId: Int, root: View = window.decorView) {
         val now = android.os.SystemClock.uptimeMillis()
-        val root = window.decorView
         if (root.width <= 0 || root.height <= 0) return
         val properties = android.view.MotionEvent.PointerProperties().apply {
             id = 0
@@ -2602,7 +2607,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         }
         val coordinates = android.view.MotionEvent.PointerCoords().apply {
             x = root.width * 0.65f
-            y = root.height * 0.5f
+            y = (foldMenus.menuHeight.takeIf { it > 0 && root === window.decorView } ?: root.height) * 0.5f
             setAxisValue(android.view.MotionEvent.AXIS_VSCROLL, -value * 3f)
         }
         val scroll = android.view.MotionEvent.obtain(
@@ -2611,7 +2616,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             deviceId, 0, android.view.InputDevice.SOURCE_MOUSE, 0,
         )
         try {
-            super.dispatchGenericMotionEvent(scroll)
+            if (root === window.decorView) super.dispatchGenericMotionEvent(scroll) else root.dispatchGenericMotionEvent(scroll)
         } finally {
             scroll.recycle()
         }
@@ -2777,6 +2782,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
     override fun onStart() {
         super.onStart()
+        foldMenus.start()
         registerReceiver(wifiLocationReceiver, android.content.IntentFilter(android.location.LocationManager.MODE_CHANGED_ACTION))
         registerReceiver(dateReceiver, android.content.IntentFilter(Intent.ACTION_DATE_CHANGED))
         registerReceiver(mediaReceiver, android.content.IntentFilter().apply {
@@ -2890,6 +2896,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     }
 
     override fun onStop() {
+        foldMenus.stop()
         if (!homeChoiceOpen) HomeApp.releaseUnusedHomeEntry(this)
         unregisterReceiver(wifiLocationReceiver)
         unregisterReceiver(dateReceiver)
@@ -2936,6 +2943,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
     private fun refreshSecondScreenDisplays() {
         if (!::displayManager.isInitialized) return
+        foldMenus.update()
         val ownDisplayId = ownDisplayId()
         dualScreenMode = SessionPrefs.dualScreenMode(this)
         secondScreenDisplays = SecondScreenDisplays.available(displayManager, ownDisplayId)
@@ -3048,7 +3056,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
     @Composable
     private fun MappingHost() {
-        com.droiddeck.launcher.ui.InputSettingsPage(onBack = { showMapping = false })
+        com.droiddeck.launcher.ui.InputSettingsPage(onBack = { showMapping = false; foldMenus.reloadLayout() })
     }
 
     private fun openComponents(focusContent: Boolean = true, tab: String? = null, gameKey: String? = null) {
@@ -3324,6 +3332,12 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 pipAutoEnter = pipAutoEnter,
                 unfoldedControls = if (mode == SessionService.MODE_STEAM) unfoldedControls else null,
                 unfoldedControlsWithController = unfoldedControlsWithController,
+                controlsBelow = controlsBelow.takeIf {
+                    mode == SessionService.MODE_STEAM && com.droiddeck.launcher.session.SessionDisplay.foldable(this)
+                },
+                menuControls = menuControls.takeIf {
+                    mode == SessionService.MODE_STEAM && com.droiddeck.launcher.session.SessionDisplay.foldable(this)
+                },
                 oscMode = if (mode == SessionService.MODE_STEAM) oscMode else null,
                 backHold = backHold,
                 backActionsInverted = backActionsInverted,
@@ -3410,8 +3424,19 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 onDiskSpill = { on -> SessionPrefs.setDiskSpill(this, on); diskSpill = on },
                 onPipAutoEnter = { on -> SessionPrefs.setPipAutoEnter(this, on); pipAutoEnter = on },
                 onUnfoldedControls = { on -> SessionPrefs.setUnfoldedControls(this, on); unfoldedControls = on },
+                onControlsBelow = { choice ->
+                    SessionPrefs.setControlsBelow(this, choice)
+                    controlsBelow = choice
+                    unfoldedControls = choice.whenFlat
+                },
+                onMenuControls = { choice ->
+                    SessionPrefs.setMenuControls(this, choice)
+                    menuControls = choice
+                    foldMenus.update()
+                },
                 onUnfoldedControlsWithController = { on ->
                     SessionPrefs.setUnfoldedControlsWithController(this, on); unfoldedControlsWithController = on
+                    foldMenus.update()
                 },
                 onOsc = { o -> SessionPrefs.setOscMode(this, o); oscMode = o },
                 onInputSettings = { showPerformance = false; showComponents = false; showMapping = true },
@@ -3733,6 +3758,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private var pipAutoEnter by mutableStateOf(false)
     private var unfoldedControls by mutableStateOf(false)
     private var unfoldedControlsWithController by mutableStateOf(false)
+    private var controlsBelow by mutableStateOf(SessionPrefs.ControlsBelow.HALF_FOLDED)
+    private var menuControls by mutableStateOf(SessionPrefs.ControlsBelow.HALF_FOLDED)
     private var shaderPrecacheGeneration = 0
 
     private fun loadShaderPrecache(mode: String) {
@@ -3761,6 +3788,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private fun loadModeSettings(mode: String) {
         pipAutoEnter = SessionPrefs.pipAutoEnter(this)
         unfoldedControls = SessionPrefs.unfoldedControls(this)
+        controlsBelow = SessionPrefs.controlsBelow(this)
+        menuControls = SessionPrefs.menuControls(this)
         unfoldedControlsWithController = SessionPrefs.unfoldedControlsWithController(this)
         loadResolutions(mode)
         fexPreset = SessionPrefs.fexPreset(this)

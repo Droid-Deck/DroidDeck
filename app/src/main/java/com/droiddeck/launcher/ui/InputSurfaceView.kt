@@ -78,6 +78,10 @@ class InputSurfaceView(
 
     val shownElements: List<InputSurfaceElement> get() = customLayout
     var onTouchMiss: ((MotionEvent) -> Unit)? = null
+    /** Sees input before the pad does, with whether it was cancelled; true keeps it from the pad. */
+    var onInput: ((InputSurfaceElement, Float, Float, Boolean) -> Boolean)? = null
+    /** True keeps stick and D-pad clicks from the pad. */
+    var blocksClicks: (() -> Boolean)? = null
     private var forwardedPointers = 0
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
@@ -584,7 +588,8 @@ class InputSurfaceView(
             if (down == pressed) return
             down = pressed
             if (pressed && touch) feedback(this, HapticFeedbackConstants.VIRTUAL_KEY)
-            if (!pressed && cancelled) source?.cancel() else source?.update(if (pressed) 1f else 0f)
+            val taken = onInput?.invoke(element, if (pressed) 1f else 0f, 0f, cancelled) == true
+            if (!pressed && cancelled) source?.cancel() else if (!taken) source?.update(if (pressed) 1f else 0f)
             invalidate()
             if (artwork != null && this in artworkDpad) customCanvas?.invalidate()
         }
@@ -854,7 +859,7 @@ class InputSurfaceView(
         private fun move(dx: Float, dy: Float, r: Float, throttled: Boolean = false, rim: Boolean = false) {
             knobX = dx
             knobY = dy
-            source?.update(dx / r, dy / r)
+            if (onInput?.invoke(element, dx / r, dy / r, false) != true) source?.update(dx / r, dy / r)
             if (!throttled) {
                 redraw.cancel()
                 drawnX = dx
@@ -871,7 +876,7 @@ class InputSurfaceView(
             if (clicking == down) return
             clicking = down
             if (down) feedback(this, HapticFeedbackConstants.VIRTUAL_KEY, click = true)
-            source?.click(down)
+            if (!down || blocksClicks?.invoke() != true) source?.click(down)
         }
 
         override fun onDetachedFromWindow() {
@@ -1112,9 +1117,9 @@ class InputSurfaceView(
             if (bits == held) return
             if (bits and held.inv() != 0) feedback(this, HapticFeedbackConstants.VIRTUAL_KEY)
             held = bits
-            source?.update((if (bits and 2 != 0) 1f else 0f) - (if (bits and 8 != 0) 1f else 0f),
-                (if (bits and 4 != 0) 1f else 0f) - (if (bits and 1 != 0) 1f else 0f))
-
+            val x = (if (bits and 2 != 0) 1f else 0f) - (if (bits and 8 != 0) 1f else 0f)
+            val y = (if (bits and 4 != 0) 1f else 0f) - (if (bits and 1 != 0) 1f else 0f)
+            if (onInput?.invoke(element, x, y, false) != true) source?.update(x, y)
             invalidate()
         }
 
@@ -1122,6 +1127,7 @@ class InputSurfaceView(
             if (held == 0) return
             held = 0
             source?.cancel()
+            onInput?.invoke(element, 0f, 0f, true)
             invalidate()
         }
 
@@ -1129,7 +1135,7 @@ class InputSurfaceView(
             if (clicking == down) return
             clicking = down
             if (down) feedback(this, HapticFeedbackConstants.VIRTUAL_KEY)
-            source?.click(down)
+            if (!down || blocksClicks?.invoke() != true) source?.click(down)
         }
 
         private fun cancelClick() {

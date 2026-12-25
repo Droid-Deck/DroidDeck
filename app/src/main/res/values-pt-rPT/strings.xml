@@ -1634,6 +1634,8 @@
     <string name="game_env_eyebrow">Jogos Proton</string>
     <string name="pip_title">Ecrã no ecrã</string>
     <string name="pip_auto">Entrar automaticamente em ecrã no ecrã</string>
+    <string name="menu_controls">Controlos nos menus</string>
+    <string name="deck_controls_when_half_folded">Meio dobrado</string>
     <string name="unfolded_controls">Controlos no ecrã desdobrado</string>
     <string name="unfolded_controls_hint">Desdobrado, o jogo fica acima dos trackpads e das pegas traseiras do Steam Deck. Dobrado, o jogo ocupa o ecrã inteiro.</string>
     <string name="unfolded_controls_with_controller">Manter com um comando</string>

@@ -1627,6 +1627,8 @@
     <string name="game_env_eyebrow">Proton 게임</string>
     <string name="pip_title">PIP (픽처 인 픽처)</string>
     <string name="pip_auto">자동으로 PIP 시작</string>
+    <string name="menu_controls">메뉴의 컨트롤</string>
+    <string name="deck_controls_when_half_folded">반쯤 접었을 때</string>
     <string name="unfolded_controls">펼친 화면의 컨트롤</string>
     <string name="unfolded_controls_hint">펼치면 게임이 Steam Deck 터치패드와 뒷면 그립 위에 표시됩니다. 접으면 게임이 전체 화면으로 표시됩니다.</string>
     <string name="unfolded_controls_with_controller">컨트롤러 사용 시에도 유지</string>

@@ -1653,6 +1653,8 @@
     <string name="game_env_eyebrow">Gry Proton</string>
     <string name="pip_title">Obraz w obrazie</string>
     <string name="pip_auto">Automatycznie włączaj obraz w obrazie</string>
+    <string name="menu_controls">Sterowanie w menu</string>
+    <string name="deck_controls_when_half_folded">Po złożeniu do połowy</string>
     <string name="unfolded_controls">Sterowanie na rozłożonym ekranie</string>
     <string name="unfolded_controls_hint">Po rozłożeniu gra jest nad trackpadami i tylnymi uchwytami Steam Deck. Po złożeniu gra zajmuje cały ekran.</string>
     <string name="unfolded_controls_with_controller">Zachowaj je przy kontrolerze</string>
