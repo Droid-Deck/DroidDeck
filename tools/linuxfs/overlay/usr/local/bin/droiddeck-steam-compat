@@ -617,8 +617,8 @@ DOWNLOAD_PAUSE_UNDO_JS = r"""
   const handler = window.__droiddeckDlPause || window.__droiddeckDlPauseRecovery;
   if (deferOwned && handler?.ours) {
     // Keep observing controller input and the live pause while Auto is undecided, even if storage is unreadable.
-    handler.stopped = false;
-    handler.last = Date.now();
+    // Keep recovery ticks active without accepting new pauses or extending the idle deadline.
+    handler.stopped = true;
     return "owned";
   }
   if ((markerReadFailed || !flag) && handler?.ours) {
