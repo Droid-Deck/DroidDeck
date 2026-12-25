@@ -45,9 +45,15 @@ internal object AndroidSteamApps {
     fun supports(pkg: String): Boolean = Build.VERSION.SDK_INT >= MIN_ANDROID && packagePattern.matches(pkg)
 
     fun running(proc: File): Boolean? {
-        val programs = proc.list().orEmpty().filter { it.all(Char::isDigit) }
-            .mapNotNull { pid -> runCatching { File(proc, "$pid/cmdline").readText() }.getOrNull() }
-        return if (programs.isEmpty()) null else programs.any { LAUNCHER in it.split('\u0000') }
+        val pids = proc.list().orEmpty().filter { it.all(Char::isDigit) }
+        val programs = pids.map { pid ->
+            runCatching { File(proc, "$pid/cmdline").readText() }.getOrElse { if (File(proc, pid).exists()) null else "" }
+        }
+        return when {
+            programs.any { program -> program?.split('\u0000')?.any { it.endsWith(LAUNCHER) } == true } -> true
+            programs.isEmpty() || null in programs -> null
+            else -> false
+        }
     }
 
     private data class Artwork(val slot: String, val width: Int, val height: Int, val iconSize: Float = 0f)

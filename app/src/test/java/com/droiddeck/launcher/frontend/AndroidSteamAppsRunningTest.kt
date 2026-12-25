@@ -14,7 +14,6 @@ class AndroidSteamAppsRunningTest {
         File(folder.newFolder(pid), "cmdline").writeText(args.joinToString("") { "$it\u0000" })
 
     @Test fun onlyTheShortcutProgramCountsAsAMirroredApp() {
-        folder.newFolder("12")
         process("self", "/bin/bash", AndroidSteamApps.LAUNCHER, "com.example")
         process("20", "/usr/bin/scrcpy", "-G")
         assertEquals(false, AndroidSteamApps.running(folder.root))
@@ -22,9 +21,18 @@ class AndroidSteamAppsRunningTest {
         assertEquals(true, AndroidSteamApps.running(folder.root))
     }
 
+    @Test fun aLauncherSeenThroughItsHostPathCountsToo() {
+        process("20", "/data/files/linuxfs/usr/bin/bash", "/data/files/linuxfs" + AndroidSteamApps.LAUNCHER, "com.example")
+        assertEquals(true, AndroidSteamApps.running(folder.root))
+    }
+
     @Test fun anUnreadableProcessListAnswersNothing() {
         assertNull(AndroidSteamApps.running(File(folder.root, "none")))
         folder.newFolder("12")
         assertNull(AndroidSteamApps.running(folder.root))
+        process("20", "/usr/bin/scrcpy", "-G")
+        assertNull(AndroidSteamApps.running(folder.root))
+        process("31", "/bin/bash", AndroidSteamApps.LAUNCHER, "com.example")
+        assertEquals(true, AndroidSteamApps.running(folder.root))
     }
 }
