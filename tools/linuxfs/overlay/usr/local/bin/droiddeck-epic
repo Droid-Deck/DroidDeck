@@ -44,8 +44,7 @@ AUTH_FILE = os.path.join(DATA, "auth", "auth.json")
 AUTH_ENV = "prod"
 AUTO_SIGN_IN = os.path.join(STATE, "auto-sign-in")
 SIGNED_OUT = os.path.join(STATE, "signed-out")
-SIGN_IN_FAILED = os.path.join(STATE, "sign-in-failed.json")
-SIGN_IN_TRY = os.path.join(STATE, "sign-in-try.json")
+SIGN_IN_NOTES = os.path.join(STATE, "sign-in")
 WEB_COOKIES = os.path.join(DATA, "cookies")
 A11Y_OFF = ("NO_AT_BRIDGE", "GTK_A11Y")
 A11Y_WEB_ROOT = "/org/a11y/webkit/accessible"
@@ -545,25 +544,30 @@ def signed_in():
 
 
 def note_sign_in_try(version):
-    path = "%s.%d" % (SIGN_IN_TRY, os.getpid())
+    path = os.path.join(SIGN_IN_NOTES, "try-%d" % os.getpid())
     with contextlib.suppress(OSError):
+        os.makedirs(SIGN_IN_NOTES, exist_ok=True)
         write_json(path, {"at": time.time(), "version": version})
     return path
 
 
-def note_failed_sign_in(tried):
+def failed_sign_in_note(version):
+    return os.path.join(SIGN_IN_NOTES, "failed-" + version_name(version))
+
+
+def note_failed_sign_in(tried, version):
     with contextlib.suppress(OSError):
-        os.replace(tried, SIGN_IN_FAILED)
+        os.replace(tried, failed_sign_in_note(version))
 
 
 def forget_failed_sign_in():
-    for path in [SIGN_IN_FAILED] + glob.glob(glob.escape(SIGN_IN_TRY) + ".*"):
+    for path in glob.glob(os.path.join(glob.escape(SIGN_IN_NOTES), "*")):
         with contextlib.suppress(OSError):
             os.unlink(path)
 
 
 def sign_in_failed(version):
-    noted = read_json(SIGN_IN_FAILED)
+    noted = read_json(failed_sign_in_note(version))
     if not isinstance(noted, dict) or noted.get("version") != version or not isinstance(noted.get("at"), (int, float)):
         return False
     return noted["at"] <= time.time() < noted["at"] + SIGN_IN_RETRY
@@ -1359,7 +1363,7 @@ class Session:
             display = base.get("DISPLAY") or ":0"
         path = broker_path()
         self.broker = Broker(path, self.mode, base)
-        write_json(instance_file(), {"pid": os.getpid(), "mode": self.mode, "bus": bus, "broker": path})
+        write_json(instance_file(), {"pid": os.getpid(), "mode": self.mode, "bus": bus, "broker": path, "version": current.get("app")})
         env = client_environment(base, fex, files, display, bus, path, self.a11y, hidden=self.mode == "hidden", libs=libs)
         self.command = [fex["bin"], app_command(app_dir)]
         self.env = env
@@ -1647,8 +1651,9 @@ def launch(options):
                 or spawned.poll() is not None:
             stop_spawned(spawned, read_json(instance_file()))
             return answer(False, reason="client-start")
-        tried = note_sign_in_try(report["app"])
         info = live_instance()
+        version = (info or {}).get("version") or report["app"]
+        tried = note_sign_in_try(version)
     try:
         reply = hand_off(info, spawned, app, namespace, item, options.get("owner"), deadline)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
@@ -1657,7 +1662,7 @@ def launch(options):
         if spawned is not None and reply.get("reason") == "signed-out":
             say("the launcher did not sign in")
             if reply.get("waited"):
-                note_failed_sign_in(tried)
+                note_failed_sign_in(tried, version)
         if tried:
             with contextlib.suppress(OSError):
                 os.unlink(tried)

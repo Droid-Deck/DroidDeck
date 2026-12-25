@@ -48,7 +48,7 @@ class EpicCredentialStoreTest {
     }
 
     @Test fun aNewSignInForgetsAFailedLauncherSignInAndARefreshKeepsIt() {
-        val notes = listOf("sign-in-try.json", "sign-in-failed.json").map { File(EpicClient.stateDir(app), it) }
+        val notes = listOf("sign-in/try-42", "sign-in/failed-1.0").map { File(EpicClient.stateDir(app), it) }
         notes.forEach { it.parentFile!!.mkdirs(); it.writeText("{}") }
         val tokens = EpicCredentialStore.TokenResult("AT2", "RT2", "acc", "Someone", 5L)
         EpicCredentialStore.save(app, tokens)

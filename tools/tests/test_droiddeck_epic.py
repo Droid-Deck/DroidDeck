@@ -77,8 +77,7 @@ class EpicTestCase(unittest.TestCase):
             "V1_MANIFESTS": str(self.home / ".local/share/Epic/EpicGamesLauncher/Data/Manifests"),
             "AUTO_SIGN_IN": str(state / "auto-sign-in"),
             "SIGNED_OUT": str(state / "signed-out"),
-            "SIGN_IN_FAILED": str(state / "sign-in-failed.json"),
-            "SIGN_IN_TRY": str(state / "sign-in-try.json"),
+            "SIGN_IN_NOTES": str(state / "sign-in"),
             "WEB_COOKIES": str(data / "cookies"),
         }
         for name, value in patches.items():
@@ -1259,7 +1258,7 @@ class LaunchTest(EpicTestCase):
             return proc
 
         report = {"app": self.version, "installed": True, "fex": True, "signedIn": signed_in}
-        info = {"pid": 4321, "broker": "/run/x.sock", "mode": "hidden"}
+        info = {"pid": 4321, "broker": "/run/x.sock", "mode": "hidden", "version": self.session_version or self.version}
         with mock.patch("sys.stdout", new_callable=io.StringIO) as out, \
                 mock.patch.object(subprocess, "Popen", spawn), \
                 mock.patch.dict(G, {"status": lambda: report, "handoff_ready": ready,
@@ -1270,6 +1269,7 @@ class LaunchTest(EpicTestCase):
         return len(started), json.loads(out.getvalue()).get("reason")
 
     version = "1.0"
+    session_version = None
 
     def test_a_failed_sign_in_is_not_waited_for_again(self):
         self.assertEqual((1, "signed-out"), self.launching())
@@ -1277,9 +1277,9 @@ class LaunchTest(EpicTestCase):
 
     def test_a_failed_sign_in_is_tried_again_later_or_after_a_launcher_update(self):
         self.launching()
-        noted = json.loads(Path(G["SIGN_IN_FAILED"]).read_text())
+        noted = json.loads(Path(G["failed_sign_in_note"]("1.0")).read_text())
         for at in (time.time() - G["SIGN_IN_RETRY"] - 5, time.time() + 3600):
-            Path(G["SIGN_IN_FAILED"]).write_text(json.dumps(dict(noted, at=at)))
+            Path(G["failed_sign_in_note"]("1.0")).write_text(json.dumps(dict(noted, at=at)))
             self.assertEqual(1, self.launching()[0])
         self.version = "1.1"
         self.assertEqual(1, self.launching()[0])
@@ -1287,29 +1287,29 @@ class LaunchTest(EpicTestCase):
     def test_other_failures_do_not_skip_the_launcher(self):
         self.launching(reply={"ok": False, "reason": "client-not-ready"})
         self.assertEqual(1, self.launching(reply={"ok": True})[0])
-        self.assertFalse(Path(G["SIGN_IN_FAILED"]).exists())
+        self.assertFalse(Path(G["failed_sign_in_note"]("1.0")).exists())
 
     def test_a_signed_in_or_open_launcher_is_used_after_a_failed_sign_in(self):
         self.launching()
         self.assertEqual((0, None), self.launching(live={"pid": 1, "broker": "/run/x.sock", "mode": "visible"}, reply={"ok": True}))
         self.assertEqual((1, None), self.launching(signed_in=True, reply={"ok": True}))
-        self.assertFalse(Path(G["SIGN_IN_FAILED"]).exists())
+        self.assertFalse(Path(G["failed_sign_in_note"]("1.0")).exists())
 
     def test_opening_the_launcher_forgets_a_failed_sign_in(self):
         self.launching()
         with mock.patch.object(G["Session"], "run", return_value=0), mock.patch.object(G["Session"], "stop", lambda session: None), \
                 mock.patch.object(signal, "signal"), mock.patch.dict(G, {"retire_hidden": lambda: None}):
             G["serve"]("hidden")
-            self.assertTrue(Path(G["SIGN_IN_FAILED"]).exists())
+            self.assertTrue(Path(G["failed_sign_in_note"]("1.0")).exists())
             G["serve"]("visible")
-        self.assertFalse(Path(G["SIGN_IN_FAILED"]).exists())
+        self.assertFalse(Path(G["failed_sign_in_note"]("1.0")).exists())
 
     def test_a_reset_during_an_attempt_is_not_undone_when_it_fails(self):
         def fail_after_reset():
             G["forget_failed_sign_in"]()
             return {"ok": False, "reason": "signed-out", "waited": True}
         self.launching(reply=fail_after_reset)
-        self.assertFalse(Path(G["SIGN_IN_FAILED"]).exists())
+        self.assertFalse(Path(G["failed_sign_in_note"]("1.0")).exists())
         self.assertEqual(1, self.launching()[0])
 
     def test_an_older_launch_that_fails_late_does_not_blame_the_updated_launcher(self):
@@ -1323,6 +1323,21 @@ class LaunchTest(EpicTestCase):
         self.version = "1.1"
         self.assertEqual(1, self.launching()[0])
 
+    def test_the_version_that_ran_is_blamed_not_the_one_seen_before_it_started(self):
+        self.session_version = "1.1"
+        self.launching()
+        self.assertFalse(G["sign_in_failed"]("1.0"))
+        self.assertTrue(G["sign_in_failed"]("1.1"))
+
+    def test_a_late_failure_keeps_the_updated_launchers_note(self):
+        def fail_after_the_update_failed():
+            with mock.patch.object(os, "getpid", return_value=99999):
+                G["note_failed_sign_in"](G["note_sign_in_try"]("1.1"), "1.1")
+            return {"ok": False, "reason": "signed-out", "waited": True}
+        self.launching(reply=fail_after_the_update_failed)
+        self.assertTrue(G["sign_in_failed"]("1.0"))
+        self.assertTrue(G["sign_in_failed"]("1.1"))
+
     def test_a_note_that_cannot_be_removed_does_not_stop_a_signed_in_launch(self):
         self.launching()
         with mock.patch.object(os, "unlink", side_effect=PermissionError):
@@ -1330,7 +1345,7 @@ class LaunchTest(EpicTestCase):
 
     def test_a_launch_that_ran_out_of_time_does_not_skip_the_next_sign_in(self):
         self.launching(reply={"ok": False, "reason": "signed-out", "waited": False})
-        self.assertEqual([], list(Path(G["STATE"]).glob("sign-in*")))
+        self.assertEqual([], list(Path(G["SIGN_IN_NOTES"]).iterdir()))
         self.assertEqual(1, self.launching()[0])
 
     def test_a_launcher_that_closed_during_the_readiness_wait_is_started_again(self):
@@ -1339,7 +1354,7 @@ class LaunchTest(EpicTestCase):
                                                    ready=lambda: live.clear() or True, reply={"ok": True}))
 
     def test_an_unreadable_failed_sign_in_note_is_ignored(self):
-        path = Path(G["SIGN_IN_FAILED"])
+        path = Path(G["failed_sign_in_note"]("1.0"))
         path.parent.mkdir(parents=True)
         for text in ("", "[]", '{"version": "1.0"}', '{"version": "1.0", "at": "x"}', '{"version": "1.0", "at": 1%s}' % ("0" * 309)):
             path.write_text(text)

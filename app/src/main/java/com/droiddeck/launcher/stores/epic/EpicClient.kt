@@ -57,8 +57,8 @@ object EpicClient {
     private const val AUTH = "auth/auth.json"
     private const val SIGNED_OUT = "signed-out"
     private const val AUTO_SIGN_IN = "auto-sign-in"
-    private val SIGN_IN_TRIES = listOf("sign-in-try.json", "sign-in-failed.json")
-    private val UNINSTALL_PATHS = listOf("current.json", "app", "runtime", "downloads", "bin", "fex", "run", "logs", "status.json", "instance.json") + SIGN_IN_TRIES
+    private const val SIGN_IN_NOTES = "sign-in"
+    private val UNINSTALL_PATHS = listOf("current.json", "app", "runtime", "downloads", "bin", "fex", "run", "logs", "status.json", "instance.json", SIGN_IN_NOTES)
     private const val COOKIE_DOMAIN = ".epicgames.com"
     private val COOKIE_PATHS = listOf("/", "/id")
     private val COOKIE_URLS = listOf(
@@ -91,7 +91,9 @@ object EpicClient {
 
     private fun ready(dir: File): Boolean = File(dir, ".droiddeck-ready").isFile
 
-    internal fun forgetFailedSignIn(context: Context) = SIGN_IN_TRIES.forEach { File(stateDir(context.applicationContext), it).delete() }
+    internal fun forgetFailedSignIn(context: Context) {
+        File(stateDir(context.applicationContext), SIGN_IN_NOTES).listFiles()?.forEach { it.delete() }
+    }
 
     internal fun canHandOff(context: Context): Boolean = EpicCredentialStore.isLoggedIn(context.applicationContext)
 
