@@ -87,7 +87,8 @@ class MemspillTest(Harness, unittest.TestCase):
     def test_programs_that_stay_for_the_session_are_ready(self):
         for name in ("steam", "wine", "wine-preloader", "python3", "crashpad_handler"):
             with self.subTest(name):
-                self.assertNotIn("not ready", self.run_mode("basic", name=name)[1])
+                code, text = self.run_mode("basic", name=name)
+                self.assertEqual(0, code, text)
 
 
 @unittest.skipUnless(runner()[0] and runner()[1], "needs the arm64 cross compiler and qemu-aarch64")

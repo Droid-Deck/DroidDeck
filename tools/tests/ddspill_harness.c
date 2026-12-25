@@ -555,6 +555,7 @@ static int on_itself(const char *mode) {
     }
     *stop = 1;
     CHECK(end(writer) == 0);
+    CHECK(moved_pages(0, PAGES) > 0);
   } else if (!strcmp(mode, "refused")) {
     // A write that cannot take part in the lock is not made.
     char path[512];
