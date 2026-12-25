@@ -42,8 +42,12 @@ def ime_managed():
 
 
 def pack_folders():
-    pattern = re.search(r"ignoreAssetsPattern '([^']+)'", (ROOT / "app/build.gradle").read_text()).group(1)
-    return {entry[len("<dir>"):] for entry in pattern.split(":") if entry.startswith("<dir>") and "*" not in entry}
+    gradle = (ROOT / "app/build.gradle").read_text()
+    pattern = re.search(r"ignoreAssetsPattern '([^']+)'", gradle).group(1)
+    folders = {entry[len("<dir>"):] for entry in pattern.split(":") if entry.startswith("<dir>") and "*" not in entry}
+    for block in re.findall(r"ignoredAssetDirs\s*\+?=\s*\[([^\]]+)\]", gradle, re.S):
+        folders |= set(re.findall(r"'([^']+)'", block))
+    return folders
 
 
 class RuntimeAssetStagingTest(unittest.TestCase):

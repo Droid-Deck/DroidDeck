@@ -250,8 +250,9 @@ android {
             useLegacyPackaging = true
             keepDebugSymbols += ['**/libdroiddeck_tegra_*.so']
             pickFirsts += ['**/libtermux.so']
-            excludes += ['**/libproot.so', '**/libopencv_java4.so', '**/libmediapipe_tasks_jni.so',
-                         '**/libsyncthingnative.so', '**/libjingle_peerconnection_so.so']
+            excludes += ['**/libproot.so', '**/libopencv_java4.so', '**/libmediapipe_tasks_jni.so']
+            if (packBuilt('syncthing')) excludes += ['**/libsyncthingnative.so']
+            if (packBuilt('webrtc')) excludes += ['**/libjingle_peerconnection_so.so']
         }
     }
 
@@ -312,6 +313,8 @@ def stageSessionScripts = tasks.register('stageSessionScripts', Exec) {
 }
 tasks.named('preBuild').configure { dependsOn(stageSessionScripts) }
 
+def maliXwaylandPin = new groovy.json.JsonSlurper().parse(rootProject.file('tools/mali-xwayland/release.json')).sha256
+def maliXwaylandZip = rootProject.layout.buildDirectory.file("mali-xwayland/${maliXwaylandPin}/mali-xwayland-arm64.zip")
 def runtimeAssetsDir = layout.buildDirectory.dir('runtimeAssets')
 def stageRuntimeAssets = tasks.register('stageRuntimeAssets', Sync) {
     dependsOn(stageSessionScripts)
@@ -336,6 +339,7 @@ def stageRuntimeAssets = tasks.register('stageRuntimeAssets', Sync) {
     from(rootProject.file('docs/agent-control.md')) { into('agent/ctl') }
     from(rootProject.file('tools/agent/skills')) { into('agent/skills') }
     from(layout.buildDirectory.dir('prepared-assets')) { if (packBuilt('turnip')) exclude 'graphics_driver/**' }
+    if (!packBuilt('mali-xwayland')) from(zipTree(maliXwaylandZip))
     into(runtimeAssetsDir)
 }
 android.sourceSets.main.assets.setSrcDirs([runtimeAssetsDir])
