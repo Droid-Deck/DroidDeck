@@ -215,6 +215,25 @@ internal class GuestDnsServer private constructor(
             if (!kept.add(root.absolutePath)) release(root)
         }
 
+        fun currentPort(root: File): Int? = synchronized(shared) {
+            shared[root.absolutePath]?.server?.port?.takeIf { it in 1..65535 }
+        }
+
+        fun awaitPort(root: File, timeoutMs: Long = 5000): Int {
+            val deadline = SystemClock.elapsedRealtime() + timeoutMs
+            while (true) {
+                currentPort(root)?.let { return it }
+                val remaining = deadline - SystemClock.elapsedRealtime()
+                if (remaining <= 0) throw IOException("DNS server is not ready")
+                try {
+                    Thread.sleep(minOf(remaining, 25L))
+                } catch (e: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw IOException("Interrupted while waiting for DNS server", e)
+                }
+            }
+        }
+
         fun release(root: File): Unit = synchronized(shared) {
             val entry = shared[root.absolutePath] ?: return
             if (--entry.users > 0) return
@@ -290,7 +309,14 @@ internal class GuestDnsServer private constructor(
         }.getOrNull()
 
         private fun publishedPort(file: File) = runCatching {
-            Files.newInputStream(file.toPath(), LinkOption.NOFOLLOW_LINKS).use { it.readBytes() }.decodeToString().trim().toInt()
+            val path = file.toPath()
+            val attributes = Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+            if (!attributes.isRegularFile || attributes.size() > PORT_TEXT_MAX) return@runCatching null
+            Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS).use { input ->
+                val bytes = ByteArray(PORT_TEXT_MAX)
+                val count = input.read(bytes)
+                if (count <= 0) null else String(bytes, 0, count).trim().toIntOrNull()?.takeIf { it in 1..65535 }
+            }
         }.getOrNull()
 
         private fun androidAnswer(root: File, query: ByteArray): ByteArray? {
