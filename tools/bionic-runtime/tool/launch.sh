@@ -46,9 +46,9 @@ for v in $(env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p'); do
     DD_SYNC|DD_FSYNC_FIRST|DD_SYNC_FALLBACK|PROTON_NO_ESYNC|PROTON_NO_FSYNC|PROTON_NO_NTSYNC|WINEESYNC|DD_SEMPOOL) ;;
     PROTON_USE_D7VK) ;;
     XODUS_*|RUST_LOG) ;;
-    WINE_OFFSCREEN_CHECK_MS|WINE_CPU_TOPOLOGY|WINE_LARGE_ADDRESS_AWARE|WINESTEAMNOEXEC|TZ) ;;
+    WINE_SLEEP0_THROTTLE|WINE_SLEEP0_THROTTLE_SKIP|WINE_OFFSCREEN_CHECK_MS|WINE_CPU_TOPOLOGY|WINE_LARGE_ADDRESS_AWARE|WINESTEAMNOEXEC|TZ|WINE_HOST_TZ) ;;
     DXVK_LOG_LEVEL|DXVK_HDR|VKD3D_DEBUG|VKD3D_SHADER_DEBUG) ;;
-    DXVK_LOG_PATH|VKD3D_LOG_FILE|MESA_LOG_FILE) ;;
+    DXVK_LOG_PATH|VKD3D_LOG_FILE|MESA_LOG_FILE|WINEDEBUG) ;;
     DROIDDECK_GPU_LOAD|DROIDDECK_GPU_LOAD_DIR|DROIDDECK_VRAM_CAP|DROIDDECK_VRAM_CAP_MB|DROIDDECK_DISPLAY_DRIVER) ;;
     DROIDDECK_GUEST_ROOT) ;;
     DROIDDECK_UPSCALE|DROIDDECK_UPSCALE_*|WINEDLLPATH|ADSP_LIBRARY_PATH|PROTON_ENABLE_NVAPI|DXVK_ENABLE_NVAPI|WINE_HIDE_NVIDIA_GPU) ;;
@@ -138,10 +138,13 @@ export WINENTSYNC=$NT WINEESYNC=$ES
 export NTSYNC_SHM=$COMPAT/ntsync-shm
 # DroidDeck's Force SSBS (its glibc libssbs.so preload) is bionic Wine's own WINE_FORCE_SSBS
 on "${DROIDDECK_FORCE_SSBS:-}" && export WINE_FORCE_SSBS=1
-export HODLL=libwow64fex.dll WINEDEBUG=err+all,fixme-all
+export HODLL=libwow64fex.dll WINEDEBUG=${WINEDEBUG:-err+all,fixme-all}
 # The network adapter list (GetAdaptersAddresses) from the layer's getifaddrs code: its default if_nameindex code never
 # answered here, and the Paradox Launcher (Europa Universalis IV) waited on it forever.
 export WINE_NEW_NDIS=${WINE_NEW_NDIS:-1}
+# A game that waits for its next frame by calling Sleep(0) in a loop keeps a core busy. This Wine sleeps 250 us per
+# call only after 50000 such calls in a row, which a 60 fps wait never reaches; here 50 us after 1500. 0 turns it off.
+export WINE_SLEEP0_THROTTLE=${WINE_SLEEP0_THROTTLE:-1500,50,10,500}
 export XENVIRONMENT=$TOOL/bionic/Xdefaults
 # The adapter's Wayland swapchain gets its buffers back from gamescope later than DroidDeck-Proton's Turnip does;
 # with gamescope's default three images the game waits for one about a fifth of the time at high frame rates.
@@ -152,9 +155,11 @@ case "${vk_x11_strict_image_count:-}" in
 esac
 # FEX: DroidDeck-Proton's defaults (its share/fex-emu/Config.json: x87 in 64-bit precision, TSO without the vector
 # and memcpy parts); droiddeck-game-env's per-game choices (FEX_* in the environment, e.g. .NET, Unity) win.
+# Code a game writes at run time is not cached: it rarely matches at the next launch, and every process loads its index.
 export FEX_TSOENABLED=${FEX_TSOENABLED:-1} FEX_VECTORTSOENABLED=${FEX_VECTORTSOENABLED:-0} \
   FEX_MEMCPYSETTSOENABLED=${FEX_MEMCPYSETTSOENABLED:-0} FEX_HALFBARRIERTSOENABLED=${FEX_HALFBARRIERTSOENABLED:-1} \
-  FEX_X87REDUCEDPRECISION=${FEX_X87REDUCEDPRECISION:-1} FEX_MULTIBLOCK=${FEX_MULTIBLOCK:-1} FEX_MAXINST=${FEX_MAXINST:-500} FEX_DISKCACHE=${FEX_DISKCACHE:-1}
+  FEX_X87REDUCEDPRECISION=${FEX_X87REDUCEDPRECISION:-1} FEX_MULTIBLOCK=${FEX_MULTIBLOCK:-1} FEX_MAXINST=${FEX_MAXINST:-500} FEX_DISKCACHE=${FEX_DISKCACHE:-1} \
+  FEX_DISKCACHEANONCACHING=${FEX_DISKCACHEANONCACHING:-0}
 echo "fex $(env | grep '^FEX_' | sort | tr '\n' ' ')"
 echo "sync ntsync=$WINENTSYNC esync=$WINEESYNC ssbs=${WINE_FORCE_SSBS:-0} tu_debug=${TU_DEBUG:-} kept=$(echo $KEEP)"
 export WINESTEAMCLIENTPATH64=$ROOTFS/root/.local/share/Steam/androidarm64/libsteamclient.so
@@ -244,6 +249,9 @@ SEMPOOL=
 case "${DD_SEMPOOL:-}" in ""|0) ;; *) SEMPOOL=$PACK/preload/libsempool.so: ;; esac
 PRELOAD=$PACK/preload/libexecshim.so:$PACK/preload/libnotag.so:$PACK/preload/libfakeinput.so:$PACK/preload/libsteamshm.so
 WINE_PRELOAD=$PACK/preload/libexecshim.so:$PACK/preload/libnotag.so:$SEMPOOL$PACK/preload/libfakeinput.so:$PACK/preload/libsteamshm.so
+# libhnavenhancements.so: an empty stand-in for Honor's media plugin (see hnavstub.c).
+PRELOAD=$PRELOAD:$PACK/preload/libhnavenhancements.so
+WINE_PRELOAD=$WINE_PRELOAD:$PACK/preload/libhnavenhancements.so
 wine_() { LD_LIBRARY_PATH=$WINE_LIBS LD_PRELOAD=$WINE_PRELOAD "$LINKER" "$F/lib/wine/aarch64-unix/wine" "$@"; }
 wineserver_() { LD_LIBRARY_PATH=$LIBS LD_PRELOAD=$PRELOAD "$LINKER" "$F/bin/wineserver" "$@"; }
 
@@ -260,6 +268,7 @@ dropped() { # name patterns
   for p in $2; do case "$1" in $p) set +f; return 0 ;; esac; done
   set +f; return 1
 }
+REDIST_DLLS="concrt1*.dll msvcp*.dll msvcr*.dll vcamp1*.dll vcomp*.dll vccorlib1*.dll vcruntime1*.dll atl1*.dll atl80.dll atl90.dll ucrtbase.dll"
 link_dir() { # src dst [names]: links every file of src into dst; replaces links and Wine builtin copies, keeps native
   # DLLs; names (wine.inf patterns) are not linked and a link left under one is removed
   [ -d "$1" ] || return 0
@@ -270,15 +279,49 @@ link_dir() { # src dst [names]: links every file of src into dst; replaces links
       [ -L "$t" ] && rm -f "$t"
       continue
     fi
+    copy=
+    dropped "${f##*/}" "$REDIST_DLLS" && copy=1
     if [ -L "$t" ]; then
-      [ "$(readlink "$t")" = "$f" ] && continue
-      rm -f "$t"
+      [ -z "$copy" ] && [ "$(readlink "$t")" = "$f" ] && continue
+      [ ! -d "$t" ] || rm -f "$t"
     elif [ -e "$t" ]; then
       is_builtin "$t" || continue
-      rm -f "$t"
+    elif [ -z "$copy" ]; then
+      ln -s "$f" "$t" || SETUP_FAILED=1
+      continue
     fi
-    ln -s "$f" "$t"
+    rm -f "$t.dd-new"
+    if [ -n "$copy" ]; then
+      cp "$f" "$t.dd-new" && chmod u+w "$t.dd-new"
+    else
+      ln -s "$f" "$t.dd-new"
+    fi && mv -f "$t.dd-new" "$t" || { rm -f "$t.dd-new"; SETUP_FAILED=1; }
   done
+}
+move_missing() {
+  local src dst e d
+  src=$1
+  dst=$2
+  for e in "$src"/* "$src"/.[!.]* "$src"/..?*; do
+    [ -e "$e" ] || [ -L "$e" ] || continue
+    d=$dst/${e##*/}
+    if [ -d "$e" ] && [ ! -L "$e" ] && [ -d "$d" ] && [ ! -L "$d" ]; then
+      move_missing "$e" "$d" || return 1
+    elif [ ! -e "$d" ] && [ ! -L "$d" ]; then
+      mv "$e" "$d" || return 1
+    fi
+  done
+}
+copy_template() {
+  rm -rf "$COMPAT/pfx.dd-new"
+  true > "$COMPAT/.droiddeck-bionic-template" &&
+    cp -a "$F/default_pfx" "$COMPAT/pfx.dd-new" &&
+    mkdir -p "$P" &&
+    move_missing "$COMPAT/pfx.dd-new" "$P" &&
+    rm -f "$COMPAT/.droiddeck-bionic-template"
+  set -- $?
+  rm -rf "$COMPAT/pfx.dd-new"
+  return $1
 }
 winpath() { echo "Z:$1" | sed 's#/#\\#g'; }
 
@@ -405,18 +448,28 @@ unify_user_profiles() {
   fi
 }
 
-prepare_prefix() {
+prepare_prefix() { setup_prefix 9> "$COMPAT/.droiddeck-bionic-lock"; }
+
+setup_prefix() {
+  flock 9 || echo "$(date +%H:%M:%S) prefix lock not available"
   P=$COMPAT/pfx
   drive_z "$P"
   unify_user_profiles "$P"
   if [ -f "$P/.droiddeck-bionic" ] && [ "$(cat "$P/.droiddeck-bionic")" = "$VERSION" ] && \
      [ "$(cat "$COMPAT/version" 2>/dev/null)" = "$VERSION" ]; then return 0; fi
-  if [ ! -f "$P/system.reg" ]; then
+  rm -f "$P/.droiddeck-bionic"
+  SETUP_FAILED=
+  if ! echo "$VERSION" > "$COMPAT/version"; then
+    echo "$(date +%H:%M:%S) prefix version not written; the next launch tries again"
+    return 0
+  fi
+  [ -e "$COMPAT/tracked_files" ] || true > "$COMPAT/tracked_files" || SETUP_FAILED=1
+  if [ ! -f "$P/system.reg" ] || [ -e "$COMPAT/.droiddeck-bionic-template" ]; then
     echo "$(date +%H:%M:%S) new prefix from the layer's template"
-    mkdir -p "$P" && cp -a "$F/default_pfx/." "$P/"
+    copy_template || SETUP_FAILED=1
   fi
   W=$P/drive_c/windows
-  mkdir -p "$W/system32" "$W/syswow64" "$P/dosdevices"
+  mkdir -p "$W/system32" "$W/syswow64" "$P/dosdevices" || SETUP_FAILED=1
   echo "$(date +%H:%M:%S) linking builtins"
   link_dir "$F/lib/wine/aarch64-windows" "$W/system32" "$(inf_drops FakeDlls)"
   link_dir "$F/lib/wine/i386-windows" "$W/syswow64" "$(inf_drops FakeDllsWow64)"
@@ -425,30 +478,48 @@ prepare_prefix() {
     link_dir "$F/lib/wine/$c/i386-windows" "$W/syswow64"
   done
   unify_user_profiles "$P"
-  [ -e "$P/dosdevices/c:" ] || ln -s ../drive_c "$P/dosdevices/c:"
-  [ -e "$P/dosdevices/z:" ] || ln -s / "$P/dosdevices/z:"
-  wine_ regedit /S "$(winpath "$TOOL/bionic/desktop.reg")"
-  wineserver_ -w
+  [ -e "$P/dosdevices/c:" ] || ln -s ../drive_c "$P/dosdevices/c:" || SETUP_FAILED=1
+  [ -e "$P/dosdevices/z:" ] || ln -s / "$P/dosdevices/z:" || SETUP_FAILED=1
+  wine_ regedit /S "$(winpath "$TOOL/bionic/desktop.reg")" 9>&- || SETUP_FAILED=1
+  wineserver_ -w 9>&-
+  if [ -n "$SETUP_FAILED" ]; then
+    echo "$(date +%H:%M:%S) prefix setup incomplete; the next launch tries again"
+    return 0
+  fi
   echo "$VERSION" > "$P/.droiddeck-bionic"
-  echo "$VERSION" > "$COMPAT/version"
-  # Proton (DroidDeck-Proton, GE, ...) reads tracked_files when it takes this prefix over; one this tool made has
-  # none. The version above is not a Proton prefix version, so Proton updates the prefix and never treats it as
-  # one from a newer Proton (which would delete its tracked files).
-  [ -e "$COMPAT/tracked_files" ] || : > "$COMPAT/tracked_files"
   echo "$(date +%H:%M:%S) prefix ready"
 }
 
+process_id() { # ID = number, name, start time and environment address (an exec moves it) of process $1, empty once it
+  # ended (a zombie too); starts no program
+  local s
+  ID=
+  read -r s 2>/dev/null < "/proc/$1/stat" || return
+  set -- "${s%) *})" ${s##*) }
+  case "$2" in [ZXx]) return ;; esac
+  [ -n "${21}" ] && ID="$1 ${21} ${49}"
+}
+
+# The program programs_left found last. A search starts tr and grep per process, on the game's cores, and runs again only
+# once this program ended, started another in its place or changed its name (Wine's services start under their loader's).
+LEFT=
 programs_left() { # a program of this prefix is still running, apart from Wine's own services and this script's helpers
+  if [ -n "$LEFT" ]; then
+    process_id "${LEFT%% *}"
+    [ "$ID" = "$LEFT" ] && return 0
+    LEFT=
+  fi
   for p in /proc/[0-9]*; do
     q=${p#/proc/}
     [ -O "$p" ] || continue
     [ "$q" = "$$" ] || [ "$q" = "${GT:-x}" ] && continue
+    process_id "$q" # before the name is checked: a service that takes its name in between must not be kept
     c=; read -r c < "$p/comm" 2>/dev/null
     case "$c" in
       ""|wineserver|services.exe|winedevice.exe|plugplay.exe|explorer.exe|svchost.exe|rpcss.exe|conhost.exe|start.exe|\
       winemenubuilder|wineboot.exe|tabtip.exe) continue ;;
     esac
-    tr '\0' '\n' 2>/dev/null < "$p/environ" | grep -qx "WINEPREFIX=$COMPAT/pfx" && return 0
+    tr '\0' '\n' 2>/dev/null < "$p/environ" | grep -qx "WINEPREFIX=$COMPAT/pfx" && LEFT=$ID && return 0
   done
   return 1
 }
@@ -523,10 +594,11 @@ prepare_prefix
 # kills this script, so the stamp was never current and every launch threw the cache away.
 fexid=$(cat "$F/lib/wine/aarch64-windows/libarm64ecfex.dll" "$F/lib/wine/aarch64-windows/libwow64fex.dll" \
   "$F/lib/wine/aarch64-unix/libarm64ecfex.so" "$F/lib/wine/aarch64-unix/libwow64fex.so" 2>/dev/null | md5sum | cut -c1-16)
+[ "$FEX_DISKCACHEANONCACHING" = 0 ] && fexid=$fexid-files
 rm -f "$COMPAT/pfx/.droiddeck-fex-cache"
 if [ -z "${FEX_DISKCACHEPATH:-}" ]; then
   for u in "$COMPAT/pfx/drive_c/users"/*; do
-    [ -L "$u" ] && continue
+    [ "$verb" = runinprefix ] || [ -L "$u" ] && continue
     for c in "$u/AppData/Local/fex-emu/DiskCache-"*; do
       [ -d "$c" ] && [ "${c##*/}" != "DiskCache-$fexid" ] && rm -rf "$c" && echo "$(date +%H:%M:%S) FEX code cache ${c##*/} of ${u##*/} removed (another FEX build)"
     done

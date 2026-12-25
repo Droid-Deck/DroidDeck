@@ -17,6 +17,7 @@ void test_storage_ok(struct vkp_image *img, int yes);
 void present_setup(void);
 void layer_setup(void);
 void ordinary_targets(void);
+int layer_time_asked(int last_of_group);
 int layer_pool(void);
 void layer_blittable(int yes);
 void layer_storage_ok(int yes);
@@ -26,6 +27,8 @@ int layer_t2_in_refs(int idx);
 int layer_t2_in_sf_busy(int idx);
 int layer_t2_out_busy_count(void);
 int layer_waiting(void);
+void layer_swap_next(int fails);
+int layer_swap_pending(void);
 int layer_queue_reserve(void);
 struct vkp_draw;
 int present_render(int w, int h, const struct vkp_draw *draw);
@@ -86,6 +89,9 @@ int present_quarantined(void) { return vkp_completion_unknown(); }
 #include <sys/mman.h>
 #include <time.h>
 int test_clock(clockid_t id, struct timespec *t);
+#include <stdlib.h>
+static int fail_calloc;
+#define calloc(n, size) (fail_calloc ? NULL : calloc(n, size))
 #define clock_gettime test_clock
 #include "sc_layer.c"
 #include <assert.h>
@@ -104,6 +110,18 @@ void ordinary_targets(void) {
     assert(separate_present_target(t, 2 * p, 3 * p, 1) == t);
     assert(separate_present_target(t, 2 * p, 3 * p, 0) == t);
     assert(separate_present_target(t, 2 * p, 3 * p, 1) == t);
+}
+
+static int g_time_asked;
+static void note_time(ASurfaceTransaction *t, int64_t ns) { g_time_asked = 1; }
+int layer_time_asked(int last_of_group) {
+    void (*kept)(ASurfaceTransaction *, int64_t) = api.setDesiredPresentTime;
+    api.setDesiredPresentTime = note_time;
+    g_time_asked = 0;
+    if (last_of_group) { g_group_frames = 2; g_group_index = 1; }
+    apply_present_time(NULL, 1, 0);
+    api.setDesiredPresentTime = kept;
+    return g_time_asked;
 }
 
 ASurfaceTransaction *display_begin(void);
@@ -260,6 +278,8 @@ int layer_t2_out_busy_count(void) {
     for (int i = 0; i < l->pool_n; i++) if (l->slots[i].busy) n++;
     return n;
 }
+void layer_swap_next(int fails) { layer_of(SC_LAYER_GAME)->recreate_pending = 1; fail_calloc = fails; }
+int layer_swap_pending(void) { fail_calloc = 0; return layer_of(SC_LAYER_GAME)->recreate_pending; }
 int layer_waiting(void) { return layer_of(SC_LAYER_GAME)->pending_callbacks; }
 int layer_queue_reserve(void) { return QUEUE_RESERVE; }
 
@@ -450,6 +470,28 @@ int test_clock(clockid_t id, struct timespec *t) {
 }
 static struct { void *ctx; void (*fn)(void *, void *); int64_t due; } completions[64];
 static int ncompletions;
+void sc_layer_frame_timeline(int64_t present_ns, int64_t deadline_ns, int64_t period_ns);
+static int last_of_group;
+static int time_asked_after(int quarters) {
+    now += (int64_t)PERIOD * quarters / 4;
+    const int64_t next = (now / PERIOD + 1) * PERIOD;
+    sc_layer_frame_timeline(next + PERIOD, next, PERIOD);
+    return layer_time_asked(last_of_group);
+}
+static void close_frames(void) {
+    for (int i = 0; i < 40; i++) time_asked_after(12);
+    for (int i = 0; i < 20; i++) {
+        assert(time_asked_after(12));
+        assert(time_asked_after(20));
+        assert(!time_asked_after(4));
+    }
+    assert(time_asked_after(20));
+    last_of_group = 1;
+    assert(time_asked_after(4));
+    last_of_group = 0;
+    for (int i = 0; i < 80; i++) time_asked_after(4);
+    for (int i = 0; i < 20; i++) assert(time_asked_after(4));
+}
 void display_buffer(uintptr_t img, int t2_fd) { pending_img = img; pending_t2_fd = t2_fd; }
 void display_complete(void *ctx, void (*fn)(void *, void *)) {
     completions[ncompletions].ctx = ctx; completions[ncompletions].due = -1; completions[ncompletions++].fn = fn;
@@ -539,8 +581,6 @@ int vkp_framegen_run(VkCommandBuffer c, VkImage s, VkImageView v, int w, int h, 
     return 0;
 }
 int vkp_framegen_queues(void) { return engine_on || t2_on; }
-void adrenotools_set_context_priority(uint32_t priority) { (void)priority; }
-uint32_t adrenotools_context_priority_raised(void) { return 0; }
 int vkp_framegen_queue_ready(int make_room) {
     if (!nflights) return 0;
     return bare || fences[(uintptr_t)flights[0].inputs].signalled || (make_room && nflights == VKP_QUEUE_FRAMES - 1);
@@ -1067,6 +1107,68 @@ static void stopped(void) {
     in_order();
 }
 
+static void swapping(void) {
+    engine_on = 0;
+    frame();
+    drain_completions_now();
+    assert(!sc_layer_game_arriving());
+    layer_swap_next(1);
+    assert(sc_layer_present_generated(&draw, 1, NULL, 64, 64, 1, NULL) < 0);
+    assert(layer_swap_pending() && !ncompletions);
+    assert(!sc_layer_game_arriving());
+    frame();
+    assert(!layer_swap_pending());
+    assert(sc_layer_game_arriving());
+    drain_completions_now();
+    assert(!sc_layer_game_arriving());
+    frame();
+    layer_swap_next(0);
+    frame();
+    assert(!layer_swap_pending() && ncompletions == 2);
+    refresh();
+    assert(ncompletions == 1 && sc_layer_game_arriving());
+    drain_completions_now();
+    assert(!sc_layer_game_arriving());
+    sc_layer_hide();
+    drain_completions_now();
+    frame();
+    layer_swap_next(1);
+    assert(sc_layer_present_generated(&draw, 1, NULL, 64, 64, 1, NULL) < 0);
+    assert(layer_swap_pending() && sc_layer_game_arriving());
+    drain_completions_now();
+    assert(!sc_layer_game_arriving());
+}
+
+static void queued_then_hidden(void) {
+    frame();
+    assert(nflights && sc_layer_scene_queued() && sc_layer_game_arriving());
+    sc_layer_hide();
+    assert(!nflights && !sc_layer_scene_queued() && !sc_layer_game_arriving());
+    drain();
+}
+
+static void arriving(void) {
+    engine_on = 0;
+    assert(!sc_layer_game_arriving());
+    frame();
+    assert(sc_layer_game_arriving());
+    refresh();
+    drain_completions_now();
+    assert(!sc_layer_game_arriving());
+    frame();
+    assert(!sc_layer_game_arriving());
+    sc_layer_hide();
+    assert(!sc_layer_game_arriving());
+    frame();
+    assert(sc_layer_game_arriving());
+    ncompletions--;
+    struct { void *ctx; void (*fn)(void *, void *); } newest = {completions[ncompletions].ctx, completions[ncompletions].fn};
+    drain_completions_now();
+    assert(sc_layer_game_arriving());
+    newest.fn(newest.ctx, NULL);
+    assert(!sc_layer_game_arriving());
+}
+
 /* With no frame queued there is nothing of it: no objects, no idle wait, the stock pool, one submission and one wait a frame. */
 static void off(void) {
     engine_on = 0;
@@ -1384,9 +1486,13 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "slow-gpu")) order(0);
     else if (!strcmp(name, "mixed")) mixed();
     else if (!strcmp(name, "stopped")) stopped();
+    else if (!strcmp(name, "arriving")) arriving();
+    else if (!strcmp(name, "swapping")) swapping();
+    else if (!strcmp(name, "queued-then-hidden")) queued_then_hidden();
     else if (!strcmp(name, "off")) off();
     else if (!strcmp(name, "marks")) marks();
     else if (!strcmp(name, "ordinary-targets")) ordinary_targets();
+    else if (!strcmp(name, "close-frames")) close_frames();
     else if (!strcmp(name, "uneven")) uneven();
     else if (!strcmp(name, "upscale")) upscale();
     else if (!strcmp(name, "direct-tier1")) direct_tier1();

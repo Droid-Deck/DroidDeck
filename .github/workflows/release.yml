@@ -1,5 +1,5 @@
 name: Release APKs
-run-name: release ${{ inputs.version }} from main ${{ github.sha }}
+run-name: release ${{ inputs.version }} from main ${{ inputs.commit || github.sha }}
 
 on:
   workflow_dispatch:
@@ -7,6 +7,9 @@ on:
       version:
         description: Version for the file names, e.g. 0.1.7
         required: true
+      commit:
+        description: Full SHA of the main commit to release; empty for the newest. The run waits for its build and tests
+        default: ''
 
 permissions:
   contents: read
@@ -21,12 +24,25 @@ jobs:
     name: find the main build
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      COMMIT: ${{ inputs.commit || github.sha }}
     outputs:
+      commit: ${{ env.COMMIT }}
       run_id: ${{ steps.find.outputs.run_id }}
       variants: ${{ steps.find.outputs.variants }}
     steps:
+      - name: The commit is on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ $COMMIT =~ ^[0-9a-f]{40}$ ]] || { echo "::error::commit '$COMMIT': give the full SHA"; exit 1; }
+          missing=$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...$COMMIT" --jq .ahead_by)
+          [ "$missing" = 0 ] || { echo "::error::$COMMIT is not on main"; exit 1; }
       - uses: actions/checkout@v4
         with:
+          ref: ${{ env.COMMIT }}
           persist-credentials: false
       - id: find
         env:
@@ -39,25 +55,36 @@ jobs:
           [[ $VERSION == "$name" || $VERSION == "$name"-* ]] || {
             echo "::error::version '$VERSION' does not match versionName '$name' in app/build.gradle: bump versionName and versionCode first"; exit 1;
           }
-          runs=$(gh run list -R "$GITHUB_REPOSITORY" --workflow build.yml --branch main --commit "$GITHUB_SHA" \
-                   --status success --json databaseId,event,headSha -L 20)
-          id=$(jq -r --arg sha "$GITHUB_SHA" \
-                 '[.[] | select(.headSha == $sha and (.event == "push" or .event == "workflow_dispatch"))][0].databaseId // empty' <<<"$runs")
-          if [ -z "$id" ]; then
-            echo "::error::main ${GITHUB_SHA::7} has no successful Build APK run yet: wait for it, then release"
-            exit 1
-          fi
-          tests=$(gh run list -R "$GITHUB_REPOSITORY" --workflow unit-tests.yml --branch main --commit "$GITHUB_SHA" \
-                    --json conclusion,event,headSha -L 20 |
-                  jq -r --arg sha "$GITHUB_SHA" '[.[] | select(.headSha == $sha and (.event == "push" or .event == "workflow_dispatch"))][0].conclusion // empty')
-          if [ "$tests" != success ]; then
-            echo "::error::main ${GITHUB_SHA::7} has no passing Unit tests run (${tests:-none yet}): fix or wait for it, then release"
-            exit 1
-          fi
+          # Sets found to a run of workflow $1 whose job $2 passed, or to nothing while one may still pass.
+          find_run() {
+            local id state open=
+            found=
+            for id in $(gh run list -R "$GITHUB_REPOSITORY" --workflow "$1" --branch main --commit "$COMMIT" --json databaseId,event -L 20 \
+                          --jq '.[] | select(.event == "push" or .event == "workflow_dispatch") | .databaseId'); do
+              state=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" --jq .status) &&
+                state+=:$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?per_page=100" \
+                            --jq ".jobs[] | select(.name == \"$2\") | .conclusion // empty") || state=
+              case $state in
+                *:success) found=$id; return ;;
+                completed:*) ;;
+                *) open=1 ;;
+              esac
+            done
+            [ -n "$open" ] || [ "$SECONDS" -lt 300 ] || {
+              echo "::error::main ${COMMIT::7}: no run of $1 passed and none is going. Start or re-run one, then release"; exit 1;
+            }
+          }
+          while :; do
+            find_run build.yml 'Compile and test APK'; id=$found
+            find_run unit-tests.yml 'Unit tests'; tests=$found
+            [ -z "$id" ] || [ -z "$tests" ] || break
+            echo "Waiting for ${COMMIT::7}: build ${id:-not ready}, tests ${tests:-not ready}"
+            sleep 30
+          done
           variants=$(awk '!/^#/ && NF { print $1 }' tools/release/variants.txt | jq -R . | jq -sc .)
           echo "run_id=$id" >> "$GITHUB_OUTPUT"
           echo "variants=$variants" >> "$GITHUB_OUTPUT"
-          echo "Signing Build APK run $id (main ${GITHUB_SHA::7}) as $VERSION: $variants" >> "$GITHUB_STEP_SUMMARY"
+          echo "Signing Build APK run $id (main ${COMMIT::7}) as $VERSION: $variants" >> "$GITHUB_STEP_SUMMARY"
 
   sign:
     needs: find
@@ -66,6 +93,7 @@ jobs:
       environment: release
       variants: ${{ needs.find.outputs.variants }}
       run_id: ${{ needs.find.outputs.run_id }}
+      commit: ${{ needs.find.outputs.commit }}
       label: ${{ inputs.version }}
       artifact: droiddeck-release
     secrets: inherit
@@ -99,6 +127,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ needs.find.outputs.commit }}
           persist-credentials: false
 
       - uses: actions/download-artifact@v4
@@ -112,6 +141,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
           BUILD_RUN: ${{ needs.find.outputs.run_id }}
+          COMMIT: ${{ needs.find.outputs.commit }}
         run: |
           set -euo pipefail
           notes="docs/releases/$VERSION.md"
@@ -129,11 +159,11 @@ jobs:
             echo
             echo "Already have DroidDeck? **[Install in DroidDeck](https://droid-deck.dev/install/?build=stable)** opens its Updates tab on your Android device and installs the latest Stable release."
             echo
-            echo "Built by [Build APK run $BUILD_RUN]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN) from \`$GITHUB_SHA\`, signed and published by [Release APKs run $GITHUB_RUN_ID]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)."
+            echo "Built by [Build APK run $BUILD_RUN]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN) from \`$COMMIT\`, signed and published by [Release APKs run $GITHUB_RUN_ID]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)."
           } > "$RUNNER_TEMP/body.md"
           ( cd out && cat SHA256SUMS-*.txt | sort -k2 > SHA256SUMS.txt && rm SHA256SUMS-*.txt && cat SHA256SUMS.txt )
           gh release create "$VERSION" -R "$GITHUB_REPOSITORY" out/*.apk out/SHA256SUMS.txt \
-            --target "$GITHUB_SHA" --title "$title" --notes-file "$RUNNER_TEMP/body.md" --latest
+            --target "$COMMIT" --title "$title" --notes-file "$RUNNER_TEMP/body.md" --latest
           echo "Published [$title]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$VERSION)" >> "$GITHUB_STEP_SUMMARY"
 
   catalog:
@@ -143,3 +173,16 @@ jobs:
       contents: read
       pull-requests: read
     secrets: inherit
+
+  # Started here and not by the version bump, so that a hundred PR builds do not compete with the release's own.
+  rebuild-prs:
+    name: rebuild the open PRs on the new version
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run pr-rebuild-on-version.yml -R "$GITHUB_REPOSITORY" --ref main

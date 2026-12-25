@@ -48,6 +48,54 @@ impl CContentServerDirectoryGetManifestRequestCodeResponse {
     }
 }
 
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct CContentServerDirectoryGetCDNAuthTokenRequest {
+    pub depot_id: u32,
+    pub host_name: String,
+    pub app_id: u32,
+}
+
+impl CContentServerDirectoryGetCDNAuthTokenRequest {
+    pub fn serialize(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut w = Writer::new(&mut out);
+        w.uint32_field(1, self.depot_id);
+        w.string_field(2, &self.host_name);
+        w.uint32_field(3, self.app_id);
+        out
+    }
+}
+
+/// Holds an access token: no `Debug`, so it cannot end up in a log line.
+#[derive(Default)]
+pub struct CContentServerDirectoryGetCDNAuthTokenResponse {
+    pub token: String,
+    /// Unix seconds.
+    pub expiration_time: u32,
+}
+
+impl CContentServerDirectoryGetCDNAuthTokenResponse {
+    pub fn deserialize(body: &[u8]) -> Option<Self> {
+        let mut reader = Reader::new(body);
+        let mut msg = Self::default();
+        while !reader.eof() {
+            let Some(tag) = reader.next_tag() else {
+                return reader.ok().then_some(msg);
+            };
+            match tag.field_number {
+                1 => msg.token = reader.string()?,
+                2 => msg.expiration_time = reader.u32()?,
+                _ => {
+                    if !reader.skip(tag.wire_type) {
+                        return None;
+                    }
+                }
+            }
+        }
+        Some(msg)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CContentServerDirectoryServerInfo {
     pub server_type: String,
@@ -185,6 +233,32 @@ impl CContentServerDirectoryGetServersForSteamPipeResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cdn_auth_token_messages_use_the_published_field_numbers() {
+        let request = CContentServerDirectoryGetCDNAuthTokenRequest {
+            depot_id: 11,
+            host_name: "a.example".into(),
+            app_id: 10,
+        };
+        let mut expected = Vec::new();
+        {
+            let mut w = Writer::new(&mut expected);
+            w.uint32_field(1, 11);
+            w.string_field(2, "a.example");
+            w.uint32_field(3, 10);
+        }
+        assert_eq!(request.serialize(), expected);
+
+        let mut body = Vec::new();
+        {
+            let mut w = Writer::new(&mut body);
+            w.string_field(1, "?t=x");
+            w.uint32_field(2, 1_900_000_000);
+        }
+        let response = CContentServerDirectoryGetCDNAuthTokenResponse::deserialize(&body).unwrap();
+        assert_eq!((response.token.as_str(), response.expiration_time), ("?t=x", 1_900_000_000));
+    }
 
     #[test]
     fn parses_server_info_with_packed_and_unpacked_app_ids() {

@@ -34,9 +34,6 @@
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
 #define LOGE(...) droiddeck_log("error", __VA_ARGS__)
 #define MOD_INVALID VKP_MOD_INVALID
-#include "../../adrenotools/include/adrenotools/driver.h"
-/* KGSL: 1 highest .. 15 lowest, default 8. */
-#define VKP_KGSL_PRIORITY 4
 
 enum vkp_image_source {
     VKP_IMAGE_SOURCE_NONE = 0,
@@ -201,7 +198,8 @@ static int g_first_frame_done;
 static int g_base_black;
 static int g_fifo_backdrop;
 static int g_fifo_fault;
-static int64_t g_backdrop_retry_ns;
+static int64_t g_backdrop_retry_ns, g_backdrop_wait_ns;
+static int g_backdrop_wait_w, g_backdrop_wait_h;
 
 int vkp_quest_layer_presentation(void) {
     static int enabled = -1;
@@ -514,6 +512,10 @@ int vkp_has_window(void) {
 
 int vkp_device_lost(void) { return g_dev_state == -2; }
 int vkp_completion_unknown(void) { return g_dev_state == -3; }
+int vkp_device_unusable(void) {
+    int state = __atomic_load_n(&g_dev_state, __ATOMIC_RELAXED);
+    return state == -1 || state == -3 || (state == -2 && __atomic_load_n(&g_recovery_attempted, __ATOMIC_RELAXED));
+}
 
 void vk_present_set_scale_mode(int mode, int alignment) {
     if (mode < VKP_MODE_OFF || mode > VKP_MODE_INTEGER) mode = VKP_MODE_FIT;
@@ -844,12 +846,9 @@ static VkResult create_device(const VkDeviceCreateInfo *dci, VkDeviceQueueCreate
         .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO_EXT,
         .globalPriority = VK_QUEUE_GLOBAL_PRIORITY_HIGH_EXT};
     qci->pNext = *high_priority ? &gp : NULL;
-    /* Turnip on KGSL accepts the request without acting on it. */
-    adrenotools_set_context_priority(*high_priority ? VKP_KGSL_PRIORITY : 0);
     VkResult dr = g_vk.CreateDevice(g_pd, dci, NULL, &g_dev);
     if (dr == VK_ERROR_NOT_PERMITTED_EXT && *high_priority) {
         qci->pNext = NULL;
-        adrenotools_set_context_priority(0);
         const VkResult plain = g_vk.CreateDevice(g_pd, dci, NULL, &g_dev);
         if (plain == VK_SUCCESS) {
             droiddeck_log("gpu", "the driver refused a high-priority compositor queue (%s); using the default priority",
@@ -858,7 +857,6 @@ static VkResult create_device(const VkDeviceCreateInfo *dci, VkDeviceQueueCreate
         }
         dr = plain;
     }
-    adrenotools_set_context_priority(0);
     qci->pNext = NULL;
     return dr;
 }
@@ -1039,7 +1037,6 @@ static int dev_init_once(void) {
     VkDeviceCreateInfo dci = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = fg_features,
                               .queueCreateInfoCount = 1, .pQueueCreateInfos = &qci,
                               .enabledExtensionCount = n_dev_exts, .ppEnabledExtensionNames = dev_exts};
-    const uint32_t kgsl_raised_before = adrenotools_context_priority_raised();
     VkResult dr = create_device(&dci, &qci, &high_priority);
     if (dr != VK_SUCCESS && fg_features) {
         droiddeck_log("framegen", "the driver refused the LSFG feature set (%s); device created without it",
@@ -1055,8 +1052,6 @@ static int dev_init_once(void) {
     }
     vk_loader_load_device(g_dev);
     if (high_priority) droiddeck_log("gpu", "compositor queue runs at high GPU priority");
-    const uint32_t kgsl_raised = adrenotools_context_priority_raised() - kgsl_raised_before;
-    if (kgsl_raised) droiddeck_log("gpu", "compositor KGSL contexts at priority %d: %u", VKP_KGSL_PRIORITY, kgsl_raised);
     log_display_driver();
     g_vk.GetDeviceQueue(g_dev, g_qfam, 0, &g_queue);
     vkp_gpu_busy_device(g_pd, g_dev, g_qfam);
@@ -1852,6 +1847,11 @@ static void destroy_image_objects(struct vkp_image *img) {
     img->staged = 0; img->in_general = 0;
 }
 
+static void close_refused_import_fd(int dupfd, int fd) {
+    if (vkp_fds_name_same_file(dupfd, fd)) close(dupfd);
+    else droiddeck_log("error", "dmabuf: the driver closed the descriptor of an import it refused");
+}
+
 static int import_linear_dmabuf(struct vkp_image *img, int fd, const VkBufferImageCopy *copy, VkDeviceSize need) {
     int dupfd = dup(fd);
     if (dupfd < 0) return -1;
@@ -1925,7 +1925,7 @@ static int import_linear_dmabuf(struct vkp_image *img, int fd, const VkBufferIma
 fail:
     LOGE("dmabuf: %s the linear %dx%d buffer at its row pitch failed (%s)",
          img->blit_dst ? "writing" : "reading", img->w, img->h, vk_result_name(r));
-    if (dupfd >= 0) close(dupfd);
+    if (dupfd >= 0) close_refused_import_fd(dupfd, fd);
     destroy_image_objects(img);
     return -1;
 }
@@ -2043,6 +2043,7 @@ struct vkp_image *vkp_image_import_dmabuf(int fd, uint32_t drm_format, uint64_t 
     }
 
     int dupfd = dup(fd);
+    if (dupfd < 0) { g_vk.DestroyImage(g_dev, img->image, NULL); free(img); return NULL; }
     uint32_t allowed = 0xffffffff;
     if (g_vk.GetMemoryFdPropertiesKHR) {
         VkMemoryFdPropertiesKHR fp = {.sType = VK_STRUCTURE_TYPE_MEMORY_FD_PROPERTIES_KHR};
@@ -2073,7 +2074,7 @@ struct vkp_image *vkp_image_import_dmabuf(int fd, uint32_t drm_format, uint64_t 
         LOGE("%s: importing the %s dma-buf (%dx%d, pitch %u, offset %u, %llu bytes, memory type %d of image types "
              "%#x & fd types %#x) -> %s", as_blit_dst ? "layer" : "dmabuf", vkp_modifier_name(modifier), w, h,
              stride, offset, (unsigned long long)req.size, idx, req.memoryTypeBits, allowed, vk_result_name(mr));
-        g_vk.DestroyImage(g_dev, img->image, NULL); close(dupfd); free(img); return NULL;
+        g_vk.DestroyImage(g_dev, img->image, NULL); close_refused_import_fd(dupfd, fd); free(img); return NULL;
     }
     VkResult br = g_vk.BindImageMemory(g_dev, img->image, img->mem, 0);
     if (br != VK_SUCCESS) {
@@ -3505,8 +3506,23 @@ static int cover_fifo_backdrop(void) {
     return r;
 }
 
+static int backdrop_waits_for_layer(int scene_w, int scene_h) {
+    if (g_base_black || !g_swapchain || vkp_quest_layer_presentation() || !sc_layer_game_arriving()) return 0;
+    const int64_t now = perf_now();
+    if (!g_backdrop_retry_ns) g_backdrop_wait_ns = now;
+    if (now - g_backdrop_wait_ns >= 100000000LL) return 0;
+    g_backdrop_wait_w = scene_w;
+    g_backdrop_wait_h = scene_h;
+    g_backdrop_retry_ns = now + 4000000LL;
+    return 1;
+}
+
 int vkp_child_backdrop(int scene_w, int scene_h) {
-    if (!g_fifo_backdrop) return current_base_black(scene_w, scene_h);
+    if (!g_fifo_backdrop) {
+        if (backdrop_waits_for_layer(scene_w, scene_h)) return 0;
+        g_backdrop_retry_ns = 0;
+        return current_base_black(scene_w, scene_h);
+    }
     if (g_dev_state != 1 || !g_window) return -1;
     /* Preserve queue acceptance. Its first child transaction carries the cover. */
     if (!sc_layer_needs_backdrop()) return sc_layer_scene_queued() ? 0 : -1;
@@ -3517,6 +3533,10 @@ int vkp_backdrop_pending(void) { return g_backdrop_retry_ns != 0; }
 
 void vkp_retry_backdrop(int64_t now) {
     if (!g_backdrop_retry_ns || now < g_backdrop_retry_ns) return;
+    if (!g_fifo_backdrop && g_dev_state == 1 && g_window && (sc_layer_needs_backdrop() || sc_layer_game_arriving())) {
+        vkp_child_backdrop(g_backdrop_wait_w, g_backdrop_wait_h);
+        return;
+    }
     g_backdrop_retry_ns = 0;
     if (g_fifo_backdrop && g_dev_state == 1 && g_window && sc_layer_needs_backdrop()) cover_fifo_backdrop();
 }
@@ -3644,12 +3664,30 @@ static int merge_wait_fds(int a, int b) {
     return -2;
 }
 
+/* A fence that cannot be merged is waited for here: a game's frame is finished soon, and the display's fence stays. */
+static int add_source_fd(int wait_fd, int src_fd) {
+    if (src_fd < 0 || wait_fd == -1) return src_fd < 0 ? wait_fd : src_fd;
+    struct sync_merge_data m = {.name = "droiddeck-layer-copy", .fd2 = src_fd};
+    struct pollfd p = {.fd = src_fd, .events = POLLIN};
+    int r = wait_fd == -2;
+    if (!r && ioctl(wait_fd, SYNC_IOC_MERGE, &m) == 0) {
+        close(wait_fd);
+        wait_fd = m.fence;
+    } else if (!r) {
+        do { r = poll(&p, 1, 1000); } while (r < 0 && errno == EINTR);
+        if (r <= 0) { close(wait_fd); wait_fd = -2; }
+    }
+    close(src_fd);
+    return wait_fd;
+}
+
 int vkp_blit_images(const struct vkp_blit *blits, int n) {
     int wait_fd = -1;
     for (int i = 0; i < n; i++) {
         if (wait_fd == -2) { if (blits[i].wait_fd >= 0) close(blits[i].wait_fd); continue; }
         wait_fd = merge_wait_fds(wait_fd, blits[i].wait_fd);
     }
+    for (int i = 0; i < n; i++) wait_fd = add_source_fd(wait_fd, blits[i].src_fd);
     int valid = n > 0 && wait_fd != -2;
     for (int i = 0; valid && i < n; i++) {
         const struct vkp_image *src = blits[i].src, *dst = blits[i].dst;

@@ -26,7 +26,7 @@ class SessionSnapshotsTest {
     }
 
     @After fun tearDown() {
-        SessionSnapshots.renameStage = { from, to -> from.renameTo(to) }
+        SessionSnapshots.rename = { from, to -> from.renameTo(to) }
         SessionSnapshots.endSave(base, "fA")
         base.deleteRecursively()
     }
@@ -46,7 +46,7 @@ class SessionSnapshotsTest {
         slot("fA", 1L)
         File(base, "vk").apply { mkdirs(); File(this, "buffer").writeText("gpu") }
         val staged = SessionSnapshots.beginSave(base, "fA")
-        SessionSnapshots.renameStage = { _, _ -> false }
+        SessionSnapshots.rename = { _, _ -> false }
         SessionSnapshots.clearStage(app)
         dumped("fA")
 
@@ -70,6 +70,253 @@ class SessionSnapshotsTest {
         assertNull(SessionSnapshots.place(base, staged, "fA", System.currentTimeMillis(), 1, "42", null, File(base, "fA.input")))
         assertEquals("new", File(base, "fA/set").readText())
         assertEquals("gpu", File(base, "fA/vk/buffer").readText())
+    }
+
+    private fun place(id: String): SessionSnapshots.Failure? {
+        val staged = SessionSnapshots.beginSave(base, id)
+        dumped(id)
+        return SessionSnapshots.place(base, staged, id, System.currentTimeMillis(), 1, "42", null, File(base, "$id.input"))
+            .also { SessionSnapshots.endSave(base, id) }
+    }
+
+    @Test fun aSaveThatCannotBePutInPlaceKeepsTheOneItWasToReplace() {
+        slot("fA", 1L)
+        SessionSnapshots.rename = { from, to -> from.name != "fA.new" && from.renameTo(to) }
+        assertFalse(place("fA")!!.untouched)
+        assertEquals("old", File(base, "fA/set").readText())
+        assertEquals(1L, SessionSnapshots.saved(app, "fA")?.savedAt)
+        assertEquals(listOf("fA"), base.list()!!.toList())
+        SessionSnapshots.rename = { from, to -> from.name != "fA" && from.renameTo(to) }
+        assertFalse(place("fA")!!.untouched)
+        assertEquals("old", File(base, "fA/set").readText())
+        assertEquals(listOf("fA"), base.list()!!.toList())
+    }
+
+    @Test fun aSavePutInPlaceLeavesNothingOfTheOneItReplaced() {
+        slot("fA", 1L)
+        assertNull(place("fA"))
+        assertEquals("new", File(base, "fA/set").readText())
+        assertEquals(listOf("fA"), base.list()!!.toList())
+    }
+
+    @Test fun aSlotSetAsideWhenTheAppWasKilledComesBackAtTheNextStart() {
+        slot("fA.old", 1L)
+        slot("fB", 2L)
+        slot("fB.old", 1L, "older")
+        assertEquals(listOf("fB"), SessionSnapshots.all(app).map { it.id })
+        SessionSnapshots.sweep(app)
+        assertEquals(listOf("fB", "fA"), SessionSnapshots.all(app).map { it.id })
+        assertEquals("old", File(base, "fB/set").readText())
+        assertFalse(File(base, "fB.old").exists())
+    }
+
+    @Test fun aSaveThatReplacedAUsedSlotIsKeptWhenTheAppWasKilledBeforeTheMarkWasGone() {
+        slot("fA", 2L, "new")
+        slot("fA.old", 1L)
+        File(base, "fA.used").writeText("1")
+        SessionSnapshots.sweep(app)
+        assertEquals(2L, SessionSnapshots.saved(app, "fA")?.savedAt)
+        assertEquals("new", File(base, "fA/set").readText())
+        assertFalse(File(base, "fA.old").exists())
+    }
+
+    @Test fun aUsedSlotThatWasSetAsideIsNeverOfferedAgain() {
+        slot("fA.old", 1L)
+        File(base, "fA.used").writeText("1")
+        SessionSnapshots.rename = { _, _ -> false }
+        SessionSnapshots.sweep(app)
+        assertEquals(listOf("fA.old", "fA.used"), base.list()!!.sorted())
+        SessionSnapshots.rename = { from, to -> from.renameTo(to) }
+        SessionSnapshots.sweep(app)
+        assertNull(SessionSnapshots.saved(app, "fA"))
+        assertEquals(emptyList<String>(), base.list()!!.toList())
+    }
+
+    @Test fun aFinishedSaveIsUsedWhenTheAppWasKilledBeforeItWasInPlace() {
+        slot("fA.old", 1L)
+        slot("fA.new", 2L, "new")
+        File(base, "fA.used").writeText("1")
+        slot("fB.old", 1L)
+        dumped("fB")
+        SessionSnapshots.sweep(app)
+        assertEquals(listOf(2L, 1L), SessionSnapshots.all(app).map { it.savedAt })
+        assertEquals("new", File(base, "fA/set").readText())
+        assertEquals("old", File(base, "fB/set").readText())
+        assertEquals(listOf("fA", "fA.used", "fB"), base.list()!!.sorted())
+    }
+
+    @Test fun aFinishedSaveReplacesTheUsedSlotItWasMadeFrom() {
+        slot("fA", 1L)
+        slot("fA.new", 2L, "new")
+        File(base, "fA.used").writeText("1")
+        SessionSnapshots.rename = { from, to -> from.name != "fA.new" && from.renameTo(to) }
+        SessionSnapshots.sweep(app)
+        assertEquals("new", File(base, "fA.new/set").readText())
+        SessionSnapshots.rename = { from, to -> from.renameTo(to) }
+        SessionSnapshots.sweep(app)
+        assertEquals(2L, SessionSnapshots.saved(app, "fA")?.savedAt)
+        assertFalse(File(base, "fA.new").exists())
+    }
+
+    @Test fun aFinishedSaveOfAFreshSessionIsInPlaceOnceTheSessionEnds() {
+        SessionSnapshots.rename = { from, to -> from.name != "fA.new" && from.renameTo(to) }
+        assertFalse(place("fA")!!.untouched)
+        assertNull(SessionSnapshots.saved(app, "fA"))
+        SessionSnapshots.rename = { from, to -> from.renameTo(to) }
+        SessionSnapshots.sessionEnded(app, null)
+        assertNotNull(SessionSnapshots.saved(app, "fA"))
+        assertFalse(File(base, "fA.new").exists())
+    }
+
+    @Test fun aFinishedSaveOfAThawedSessionOutlivesTheSessionsEnd() {
+        for (renamesAgain in listOf(true, false)) {
+            File(slot("fA", 1L), "vk").apply { mkdirs(); File(this, "buffer").writeText("gpu") }
+            val thawed = SessionSnapshots.reserve(app, "fA")
+            java.nio.file.Files.createSymbolicLink(File(base, "vk").toPath(), File(base, "fA/vk").toPath())
+            SessionSnapshots.markUsed(app)
+            SessionSnapshots.rename = { from, to -> from.name != "fA.new" && from.renameTo(to) }
+            assertFalse(place("fA")!!.untouched)
+            if (renamesAgain) SessionSnapshots.rename = { from, to -> from.renameTo(to) }
+            SessionSnapshots.held = null
+            SessionSnapshots.sessionEnded(app, thawed)
+            assertEquals(!renamesAgain, File(base, "fA.new/set").exists())
+            SessionSnapshots.rename = { from, to -> from.renameTo(to) }
+            SessionSnapshots.sweep(app)
+            assertEquals("new", File(base, "fA/set").readText())
+            assertEquals("gpu", File(base, "fA/vk/buffer").readText())
+            assertTrue(SessionSnapshots.saved(app, "fA")!!.savedAt > 1L)
+            SessionSnapshots.sessionEnded(app, thawed)
+            assertNotNull(SessionSnapshots.saved(app, "fA"))
+            assertTrue(SessionSnapshots.purge(app, "fA"))
+        }
+    }
+
+    @Test fun aThawedSessionThatEndsWithoutASaveTakesItsSlotAndNoOther() {
+        slot("fA", 1L)
+        slot("fB", 2L)
+        val thawed = SessionSnapshots.reserve(app, "fA")
+        SessionSnapshots.sessionEnded(app, thawed)
+        assertTrue(File(base, "fA/set").exists())
+        SessionSnapshots.held = null
+        SessionSnapshots.sessionEnded(app, thawed)
+        assertFalse(File(base, "fA").exists())
+        assertEquals(listOf("fB"), SessionSnapshots.all(app).map { it.id })
+    }
+
+    @Test fun aFinishedSaveDoesNotReplaceASlotThatIsStillGood() {
+        slot("fA", 1L)
+        slot("fA.new", 2L, "new")
+        SessionSnapshots.sweep(app)
+        assertEquals(1L, SessionSnapshots.saved(app, "fA")?.savedAt)
+        assertFalse(File(base, "fA.new").exists())
+    }
+
+    @Test fun aSlotWhoseGpuMemoryAFailedSaveTookIsNotOffered() {
+        val slot = slot("fA", 1L)
+        val stage = File(slot, "vk").apply { mkdirs(); File(this, "buffer").writeText("gpu") }
+        java.nio.file.Files.createSymbolicLink(File(base, "vk").toPath(), stage.toPath())
+        SessionSnapshots.rename = { from, to -> from.name != "fA.new" && from.renameTo(to) }
+        assertFalse(place("fA")!!.untouched)
+        assertTrue(File(base, "fA/set").exists())
+        assertNull(SessionSnapshots.saved(app, "fA"))
+        assertEquals("gpu", File(base, "fA.new/vk/buffer").readText())
+        SessionSnapshots.rename = { from, to -> from.renameTo(to) }
+        SessionSnapshots.sweep(app)
+        assertEquals("gpu", File(base, "fA/vk/buffer").readText())
+        assertNotNull(SessionSnapshots.saved(app, "fA"))
+        assertNull(place("fA"))
+        assertNotNull(SessionSnapshots.saved(app, "fA"))
+    }
+
+    @Test fun aSetAsideOrUnfinishedSlotCannotBeAskedForByName() {
+        slot("fA.old", 1L)
+        slot("fB.new", 1L)
+        assertNull(SessionSnapshots.reserve(app, "fA.old"))
+        assertNull(SessionSnapshots.reserve(app, "fB.new"))
+    }
+
+    @Test fun aSlotThatCannotBePutBackYetIsTriedAgain() {
+        slot("fA.old", 1L)
+        SessionSnapshots.rename = { _, _ -> false }
+        SessionSnapshots.sweep(app)
+        assertEquals("old", File(base, "fA.old/set").readText())
+        SessionSnapshots.rename = { from, to -> from.renameTo(to) }
+        SessionSnapshots.sweep(app)
+        assertEquals(1L, SessionSnapshots.saved(app, "fA")?.savedAt)
+    }
+
+    @Test fun aGameStartedAgainTakesItsSlotThatWasSetAside() {
+        slot("fA.old", 1L, gameId = "42")
+        slot("fB.old", 1L, gameId = "43")
+        slot("fC.new", 1L, gameId = "42")
+        assertEquals(listOf("fA", "fC"), SessionSnapshots.discardForGame(app, "42").sorted())
+        assertEquals(listOf("fB.old"), base.list()!!.toList())
+    }
+
+    @Test fun aRetryDoesNotSaveASessionThatStartedInBetween() {
+        SessionSnapshots.beginSave(base, "fA")
+        SessionSnapshots.endSave(base, "fA")
+        SessionSnapshots.clearStage(app)
+        val failure = SessionSnapshots.save(app, "fA", 1, 1, "42", null, null, again = true)
+        assertEquals("another session has started", failure?.why)
+        assertTrue(failure!!.untouched && failure.final)
+    }
+
+    @Test fun aFailedSaveTakesItsOwnStageAway() {
+        File(base, "vk").apply { mkdirs(); File(this, "buffer").writeText("gpu") }
+        SessionSnapshots.beginSave(base, "fA")
+        SessionSnapshots.endSave(base, "fA")
+        SessionSnapshots.clearFailedStage(app)
+        assertFalse(File(base, "vk").exists())
+    }
+
+    @Test fun aFailedSaveOfARestoredSessionTakesTheLinkedStageAway() {
+        val kept = File(base, "gA/vk").apply { mkdirs() }
+        java.nio.file.Files.createSymbolicLink(File(base, "vk").toPath(), kept.toPath())
+        SessionSnapshots.beginSave(base, "gA")
+        File(base, "vk/buffer").writeText("gpu")
+        SessionSnapshots.endSave(base, "gA")
+        SessionSnapshots.clearFailedStage(app)
+        assertFalse(File(base, "vk").exists())
+        assertEquals(emptyList<String>(), kept.list()?.toList().orEmpty())
+    }
+
+    @Test fun aFailedSaveOfARestoredSessionKeepsWhatItsSlotAlreadyHeld() {
+        val kept = File(base, "gA/vk").apply { mkdirs() }
+        File(kept, "held").apply { writeText("held"); setLastModified(1_000_000L) }
+        File(kept, "rewritten").apply { writeText("held"); setLastModified(1_000_000L) }
+        java.nio.file.Files.createSymbolicLink(File(base, "vk").toPath(), kept.toPath())
+        SessionSnapshots.beginSave(base, "gA")
+        File(base, "vk/rewritten").writeText("gpu")
+        File(base, "vk/buffer").writeText("gpu")
+        SessionSnapshots.endSave(base, "gA")
+        SessionSnapshots.clearFailedStage(app)
+        assertFalse(File(base, "vk").exists())
+        assertEquals(listOf("held"), kept.list()?.toList())
+        assertEquals("held", File(kept, "held").readText())
+    }
+
+    @Test fun aSecondAttemptStillClearsWhatTheFirstOneLeft() {
+        val kept = File(base, "gA/vk").apply { mkdirs() }
+        File(kept, "held").writeText("held")
+        java.nio.file.Files.createSymbolicLink(File(base, "vk").toPath(), kept.toPath())
+        SessionSnapshots.beginSave(base, "gA")
+        File(base, "vk/buffer").writeText("gpu")
+        SessionSnapshots.endSave(base, "gA")
+        SessionSnapshots.beginSave(base, "gA", again = true)
+        SessionSnapshots.endSave(base, "gA")
+        SessionSnapshots.clearFailedStage(app)
+        assertEquals(listOf("held"), kept.list()?.toList())
+    }
+
+    @Test fun aFailedSaveLeavesTheStageOfANewerSession() {
+        File(base, "vk").apply { mkdirs(); File(this, "buffer").writeText("gpu") }
+        SessionSnapshots.beginSave(base, "fA")
+        SessionSnapshots.clearStage(app)
+        File(base, "vk").apply { mkdirs(); File(this, "buffer").writeText("newer") }
+        SessionSnapshots.endSave(base, "fA")
+        SessionSnapshots.clearFailedStage(app)
+        assertEquals("newer", File(base, "vk/buffer").readText())
     }
 
     @Test fun theSlotASaveIsReplacingIsNotTheNewestToThaw() {
@@ -274,5 +521,15 @@ class SessionSnapshotsTest {
         val refused = SessionSnapshots.dumpFailure(76, "")
         assertTrue(SessionSnapshots.retried(dumpFailed, refused)!!.final)
         assertNull(SessionSnapshots.retried(dumpFailed, null))
+    }
+
+    @Test fun aSnapshotKeepsTheKeyboardLayoutItWasSavedWith() {
+        for (layout in listOf("{\"symbols\":\"x\"}", null)) {
+            val staged = SessionSnapshots.beginSave(base, "fA")
+            dumped("fA")
+            assertNull(SessionSnapshots.place(base, staged, "fA", System.currentTimeMillis(), 1, "42", null, File(base, "fA.input"), keyboardLayout = layout))
+            SessionSnapshots.endSave(base, "fA")
+            assertEquals(layout, SessionSnapshots.saved(app, "fA")?.keyboardLayout)
+        }
     }
 }

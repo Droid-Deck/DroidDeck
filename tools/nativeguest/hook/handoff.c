@@ -409,6 +409,8 @@ static void ddh_find_parent_table(void) {
     int report = -1;
     const char *spec = getenv("DDH_TABLE");
     if (spec && getenv("DDH_WORKER_PID") && atoi(getenv("DDH_WORKER_PID")) == getpid()) report = atoi(spec);
+    // A snapshot's restorer (DDSNAP_COORD) carries the tables of the processes it restores across its execs.
+    int restorer = getenv("DDSNAP_COORD") != NULL;
     static int open_fds[DDH_LISTED_FDS];
     int count = ddh_list_fds(open_fds, DDH_LISTED_FDS);
     for (int i = 0; i < count; i++) {
@@ -417,6 +419,7 @@ static void ddh_find_parent_table(void) {
             ddh_keep(fd);
             continue;
         }
+        if (restorer) continue;
         int n = snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
         if (n <= 0) continue;
         long len = syscall(SYS_readlinkat, AT_FDCWD, path, target, sizeof(target) - 1);
@@ -1304,10 +1307,11 @@ static int ddh_waiter(pid_t pid) {
 static int ddh_pressure_keeps(const char *filename, char *const argv[]) {
     static const char *const kept[] = {"steam", "steam.sh", "steamwebhelper", "droiddeck-steam-x64", "reaper",
                                        "steam-launch-wrapper", "pw-audio-namespace", "gamescope", "gamescopereaper"};
-    static const char *const quick[] = {"awk", "basename", "cat", "cut", "date", "dirname", "egrep", "expr", "fgrep",
-                                        "gawk", "grep", "head", "id", "jq", "ls", "mawk", "mkdir", "mktemp", "pgrep",
-                                        "pidof", "printf", "ps", "readlink", "realpath", "rm", "sed", "seq", "sort",
-                                        "stat", "touch", "tr", "uname", "uniq", "wc", "xprop"};
+    static const char *const quick[] = {"awk", "basename", "cat", "chmod", "cmp", "cut", "date", "dirname", "egrep",
+                                        "expr", "false", "fgrep", "gawk", "grep", "head", "id", "jq", "ln", "ls",
+                                        "mawk", "mkdir", "mktemp", "nproc", "pgrep", "pidof", "printf", "ps",
+                                        "readlink", "realpath", "rm", "rmdir", "sed", "seq", "sort", "stat", "test",
+                                        "touch", "tr", "true", "uname", "uniq", "wc", "xprop"};
     if (ddh_windows_program_outside_wine(filename, argv)) return 1;
     if (filename) {
         for (size_t k = 0; k < sizeof(quick) / sizeof(quick[0]); k++) {
@@ -2127,20 +2131,18 @@ static ddh_wait4_f ddh_libc_wait4;
 // libc's wait4, with the pids of a session restored from a snapshot translated around it (procpids.c):
 // the preload's translated call is a raw one, and a blocking wait must stay a cancellation point.
 static pid_t ddh_translated_wait4(pid_t pid, int *status, int options, struct rusage *ru) {
-    if (!proc_pids_on()) return ddh_libc_wait4(pid, status, options, ru);
-    pid_t real = pid > 0 ? g_pid_real(pid) : pid < -1 && pid != INT_MIN ? -g_pid_real(-pid) : pid;
+    pid_t real = !proc_pids_on() ? pid : pid > 0 ? g_pid_real(pid) : pid < -1 && pid != INT_MIN ? -g_pid_real(-pid) : pid;
     pid_t r = ddh_libc_wait4(real, status, options, ru);
-    return r > 0 ? g_pid_virtual(r) : r;
+    return r > 0 && proc_pids_on() ? g_pid_virtual(r) : r;
 }
 
 typedef int (*ddh_waitid_f)(idtype_t, id_t, siginfo_t *, int);
 
 // A libc waitid, translated as ddh_translated_wait4 is
 static int ddh_waitid_ids(ddh_waitid_f libc, idtype_t idtype, id_t id, siginfo_t *info, int options) {
-    if (!proc_pids_on()) return libc(idtype, id, info, options);
-    id_t real = (idtype == P_PID || idtype == P_PGID) && (int)id > 0 ? (id_t)g_pid_real((int)id) : id;
+    id_t real = proc_pids_on() && (idtype == P_PID || idtype == P_PGID) && (int)id > 0 ? (id_t)g_pid_real((int)id) : id;
     int r = libc(idtype, real, info, options);
-    if (r == 0 && info && info->si_pid > 0) info->si_pid = g_pid_virtual(info->si_pid);
+    if (r == 0 && info && info->si_pid > 0 && proc_pids_on()) info->si_pid = g_pid_virtual(info->si_pid);
     return r;
 }
 

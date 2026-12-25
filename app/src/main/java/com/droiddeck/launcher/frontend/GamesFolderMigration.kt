@@ -18,7 +18,7 @@ object GamesFolderMigration {
         if (dirs.isEmpty()) return
         val roots = legacyRoots(SessionPrefs.gameFolderBinds(context).map { it.first } + dirs)
             .filter { root -> root.host.path in dirs }
-        SessionPrefs.setGameFolderBinds(context, SessionPrefs.gameFolderBinds(context) + roots.map { it.host.path to it.guest })
+        SessionPrefs.updateGameFolderBinds(context) { binds -> binds + roots.map { it.host.path to it.guest } }
         val removed = SessionPrefs.removedAddedGames(context).toSet()
         val entries = AddedExes.list(context).map { it.folder }.toMutableSet()
         val storeRoots = StoreInstallRoot.roots(context).map { it.absolutePath }
@@ -60,12 +60,15 @@ object GamesFolderMigration {
     }
 
     private fun repathInternalGuest(context: Context) {
-        val binds = SessionPrefs.gameFolderBinds(context)
-        if (binds.none { it.second == StoreInstallRoot.INTERNAL_GUEST }) return
+        if (SessionPrefs.gameFolderBinds(context).none { it.second == StoreInstallRoot.INTERNAL_GUEST }) return
+        SessionPrefs.updateGameFolderBinds(context, ::repathedBinds)
+    }
+
+    private fun repathedBinds(binds: List<Pair<String, String>>): List<Pair<String, String>> {
         val hosts = binds.map { it.first }
         val roots = legacyRoots(hosts).associateBy { it.host.path }
         val taken = binds.map { it.second }.filter { it != StoreInstallRoot.INTERNAL_GUEST }.toMutableSet()
-        SessionPrefs.setGameFolderBinds(context, binds.map { (host, guest) ->
+        return binds.map { (host, guest) ->
             if (guest != StoreInstallRoot.INTERNAL_GUEST) return@map host to guest
             val base = roots.getValue(host).guest
             var next = base
@@ -73,7 +76,7 @@ object GamesFolderMigration {
             while (next in taken) next = "$base-${n++}"
             taken.add(next)
             host to next
-        })
+        }
     }
 
     internal fun legacyRoots(paths: List<String>): List<AddedGames.Root> {

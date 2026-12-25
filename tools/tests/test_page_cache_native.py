@@ -101,7 +101,7 @@ class PageCacheNative {
     static int collect(byte[] root, long minimum, ArrayList<byte[]> results, java.util.function.BooleanSupplier active) {
         return collect(root, minimum, results, active, null);
     }
-    static native int fadviseDontNeed(byte[] path);
+    static native int fadviseDontNeed(byte[] path, long minimum);
 
     static void expect(String root, int status, String... expected) {
         ArrayList<byte[]> paths = new ArrayList<>();
@@ -190,10 +190,24 @@ class PageCacheNative {
         if (collect("alias".getBytes(), 4, paths, () -> true) != COMPLETE || paths.size() != 2) throw new AssertionError("complete");
         boolean raw = false;
         for (byte[] path : paths) {
-            if (fadviseDontNeed(path) != 0) throw new AssertionError();
+            if (fadviseDontNeed(path, 4) != 0) throw new AssertionError();
             raw |= path[path.length - 1] == -1;
         }
         if (!raw) throw new AssertionError();
+        Path target = Path.of("root/large");
+        byte[] retained = "alias/large".getBytes();
+        Files.delete(target);
+        if (fadviseDontNeed(retained, 4) == 0) throw new AssertionError("missing file");
+        Files.writeString(target, "123");
+        long beforeAdvice = openCount();
+        if (fadviseDontNeed(retained, 4) == 0) throw new AssertionError("smaller replacement");
+        Files.delete(target);
+        Files.createDirectory(target);
+        if (fadviseDontNeed(retained, 4) == 0) throw new AssertionError("directory replacement");
+        Files.delete(target);
+        Files.writeString(target, "1234");
+        if (fadviseDontNeed(retained, 4) != 0) throw new AssertionError("recovered file at threshold");
+        if (openCount() != beforeAdvice) throw new AssertionError("advice descriptor leak");
         Files.createDirectory(Path.of("root/unreadable"));
         Files.writeString(Path.of("root/unreadable/hidden"), "12345");
         paths.clear();
@@ -293,6 +307,46 @@ class ThreadSignals {
             subprocess.run(["java", "-Xcheck:jni", "-Djava.library.path=.", "com.droiddeck.launcher.session.ThreadSignals"],
                            cwd=work, check=True, timeout=10)
 
+    @unittest.skipUnless(hasattr(os, "sched_getaffinity") and len(os.sched_getaffinity(0)) >= 3, "needs three cores")
+    def test_a_worker_keeps_cores_that_are_parked_when_it_is_handed_a_program(self):
+        source = NATIVE.read_text()
+        start = source.index("#define MAX_AFFINITY_BYTES")
+        code = source[start:source.index("JNIEXPORT", start)]
+        cores = sorted(os.sched_getaffinity(0))[:3]
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            (work / "parked.c").write_text("""
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+""" + code + """
+int main(int argc, char **argv) {
+    unsigned char cpus[MAX_AFFINITY_BYTES] = {0};
+    int awake = atoi(argv[1]);
+    cpus[awake / 8] = 1u << (awake % 8);
+    add_parked_cpus(argc > 2 ? getpid() : 0, cpus, sizeof cpus);
+    for (int cpu = 0; cpu < MAX_AFFINITY_BYTES * 8; cpu++) if (cpus[cpu / 8] >> (cpu % 8) & 1) printf("%d ", cpu);
+    return 0;
+}
+""")
+            online = work / "online"
+            subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", f'-DCPUS_ONLINE="{online}"',
+                            work / "parked.c", "-o", work / "parked"], check=True)
+
+            def ask(allowed, on, *pid):
+                online.write_text(",".join(map(str, on)) + "\n")
+                return [int(cpu) for cpu in subprocess.run(
+                    [work / "parked", str(cores[0]), *pid], check=True, capture_output=True, text=True,
+                    preexec_fn=lambda: os.sched_setaffinity(0, allowed)).stdout.split()]
+
+            self.assertEqual(ask(cores, cores), cores)
+            self.assertEqual(ask(cores, cores, "pid"), cores)
+            self.assertEqual(ask(cores[:2], cores), cores[:2])
+            self.assertEqual(ask(cores, cores[:2]), cores[:2])
+            online.unlink()
+            self.assertEqual(ask(cores, []), cores[:1])
+
     def test_thread_signals_affinity_propagates_from_peer_across_exec(self):
         with tempfile.TemporaryDirectory() as temp:
             work = Path(temp)
@@ -372,6 +426,14 @@ class ThreadSignals {
             }
             if (!Arrays.equals(original, getAffinity(0)))
                 throw new AssertionError("restored mask mismatch");
+
+            // A mask with every bit gives a bound thread all the cores the kernel lets it use.
+            byte[] every = new byte[original.length];
+            Arrays.fill(every, (byte) -1);
+            if (setAffinity(peerMask) != 0 || setAffinity(every) != 0) throw new AssertionError("full mask refused");
+            byte[] back = getAffinity(0);
+            for (int i = 0; i < original.length; i++)
+                if ((original[i] & ~back[i]) != 0) throw new AssertionError("cores missing after a full mask");
         } finally {
             peer.destroyForcibly();
             peer.waitFor();

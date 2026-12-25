@@ -53,9 +53,10 @@ internal fun sampleState(
     frozen: androidx.compose.ui.graphics.ImageBitmap? = null,
     storesSort: String = com.droiddeck.launcher.session.SessionPrefs.STORES_SORTS.first(),
     pageKey: String? = null,
+    offlineAccount: String? = null,
 ): FrontEndState = FrontEndState(
     installed = "ubuntu-r1", ready = ready, available = "ubuntu-r1", busy = false, stage = "", percent = 0,
-    desktopInstalled = true, offlineAccount = null, frameGenLabel = "Off", romsDir = null, logsEnabled = true,
+    desktopInstalled = true, offlineAccount = offlineAccount, frameGenLabel = "Off", romsDir = null, logsEnabled = true,
     steamGames = games, emulators = emptyList(), running = if (frozen != null) "Sonic Mania" else null, navigate = navigate,
     frozenSessions = if (frozen != null) listOf(FrozenEntry("slot-1", "Sonic Mania", System.currentTimeMillis() - 12 * 60_000, 2_100_000_000L, frozen)) else emptyList(),
     sessionSnapshots = frozen != null, sessionRunning = frozen != null, storesSort = storesSort, pageKey = pageKey,
@@ -72,7 +73,7 @@ internal val sampleActions: FrontEndActions = FrontEndActions(
 /** The in-game menu's actions with settled sample values; its switches do nothing. */
 internal fun sampleDrawerActions(
     steam: Boolean = true, desktop: Boolean = false, secondScreen: SecondScreenMode? = null, inputGame: Pair<String, String>? = null,
-    snapshotsOn: Boolean = false, monitor: Boolean = false,
+    snapshotsOn: Boolean = false, monitor: Boolean = false, wowChat: String? = null,
 ): DrawerActions = DrawerActions(
     snapshotsOn = snapshotsOn,
     steam = steam, desktop = desktop, title = if (!steam && !desktop) "Hades" else null,
@@ -96,4 +97,5 @@ internal fun sampleDrawerActions(
     onSteamMenu = if (steam) ({}) else null, onQam = if (steam) ({}) else null,
     onLaunchAndroidApp = { _, _ -> }, onBackground = {}, onShareLogs = {}, onStop = {}, onClose = {},
     inputGame = inputGame, gesturesForGame = inputGame != null, onEditLayout = {},
+    wowChatShown = wowChat != null, wowChat = wowChat,
 )

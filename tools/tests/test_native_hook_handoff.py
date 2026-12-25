@@ -41,6 +41,60 @@ int main(int argc, char **argv) {
 }
 """
 
+RESTORED_WAIT = r"""
+#define _GNU_SOURCE
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#define SHIFT 100000000
+
+static atomic_int translating, waiting, started;
+static int may_end[2];
+
+__attribute__((visibility("default"))) int dd_pid_translating(void) {
+  int now = translating;
+  if (waiting) started = 1;
+  return now;
+}
+__attribute__((visibility("default"))) int dd_pid_virtual(int real) { return real > 0 && real < SHIFT ? real + SHIFT : real; }
+__attribute__((visibility("default"))) int dd_pid_real(int virt) { return virt > SHIFT ? virt - SHIFT : virt; }
+
+static void *restored(void *arg) {
+  while (!started) usleep(1000);
+  translating = 1;
+  return write(may_end[1], "", 1) == 1 ? arg : NULL;
+}
+
+int main(int argc, char **argv) {
+  if (pipe(may_end) != 0) return 1;
+  pid_t child = fork();
+  if (child == 0) {
+    char end;
+    _exit(read(may_end[0], &end, 1) == 1 ? 5 : 6);
+  }
+  pthread_t thread;
+  pthread_create(&thread, NULL, restored, NULL);
+  int status = -1;
+  siginfo_t info;
+  memset(&info, 0, sizeof(info));
+  pid_t got;
+  waiting = 1;
+  if (argc > 1 && !strcmp(argv[1], "waitid")) {
+    got = waitid(P_ALL, 0, &info, WEXITED) == 0 ? info.si_pid : -1;
+    status = info.si_status;
+  } else {
+    got = wait(&status);
+    status = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+  }
+  printf("same\t%d\nexit\t%d\n", got == dd_pid_virtual(child), status);
+  return 0;
+}
+"""
+
 PARENT = r"""
 #define _GNU_SOURCE
 #include <dirent.h>
@@ -958,6 +1012,16 @@ int main(int argc, char **argv) {
     int err = posix_spawn(&pid, argc > 3 ? argv[3] : "/bin/target", &actions, NULL, args, environ);
     printf("spawned\t%d\n", err);
     if (err) return 0;
+  } else if (strcmp(argv[1], "spawnchdir") == 0) {
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_addchdir_np(&actions, argv[2]);
+    posix_spawn_file_actions_addopen(&actions, 1, argv[3], O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    char *args[] = {"target", argc > 4 ? argv[4] : "cwd", NULL};
+    int err = posix_spawn(&pid, "/bin/target", &actions, NULL, args, environ);
+    posix_spawn_file_actions_destroy(&actions);
+    printf("spawned\t%d\n", err);
+    if (err) return 0;
   } else if ((pid = fork()) == 0) {
     if (strcmp(argv[1], "closefds") == 0) {
       // as Python's subprocess does before exec; an ordinary fd shows that it closed them
@@ -1202,6 +1266,13 @@ TARGET = r"""
 
 int main(int argc, char **argv) {
   if (strcmp(argv[1], "sleep") == 0) for (;;) pause();
+  if (strcmp(argv[1], "cwd") == 0) {
+    char buf[4096];
+    if (!getcwd(buf, sizeof(buf) - 1)) return 2;
+    size_t len = strlen(buf);
+    buf[len++] = '\n';
+    return write(1, buf, len) == (ssize_t)len ? 0 : 3;
+  }
   return atoi(argv[1]);
 }
 """
@@ -1677,6 +1748,9 @@ class NativeHookHandoffTest(unittest.TestCase):
         (tmp / "parent.c").write_text(PARENT)
         cls.parent = tmp / "parent"
         subprocess.run([cls.cc, "-O1", "-pthread", "-o", str(cls.parent), str(tmp / "parent.c")], check=True)
+        (tmp / "restored.c").write_text(RESTORED_WAIT)
+        cls.restored = tmp / "restored"
+        subprocess.run([cls.cc, "-O1", "-pthread", "-rdynamic", "-o", str(cls.restored), str(tmp / "restored.c")], check=True)
         cls.root = tmp / "root"
         (cls.root / "bin").mkdir(parents=True)
         (tmp / "target.c").write_text(TARGET)
@@ -1716,7 +1790,7 @@ class NativeHookHandoffTest(unittest.TestCase):
             raise RuntimeError("workers that may still run: %s" % failed)
 
     def run_parent(self, *argv, handoff="target", hook=True, reports=True, pressure=None, as_shell=False, terminal=False,
-                   delay=0, extra_env=None, parent_name=None):
+                   delay=0, extra_env=None, parent_name=None, program=None):
         name = "dd-handoff-test-%d-%s-%s-%d" % (os.getpid(), self.id().rsplit(".", 1)[-1], handoff, hook)
         self.runs = getattr(self, "runs", 0) + 1  # subtests run the fixture again under the same test id
         if self.runs > 1:
@@ -1734,7 +1808,7 @@ class NativeHookHandoffTest(unittest.TestCase):
             # a dynamic program a child execs runs through binfmt_misc, whose qemu-user takes its sysroot from here
             hook_env["QEMU_LD_PREFIX"] = self.prefix[self.prefix.index("-L") + 1]
         env = {k: v for k, v in os.environ.items() if k not in hook_env}
-        prefix, parent = list(self.prefix or []), str(self.parent)
+        prefix, parent = list(self.prefix or []), str(program or self.parent)
         if as_shell or parent_name:
             # the hook tells a shell's or a launcher's child by its parent's name (qemu-user takes the program's)
             shell = Path(self.tmp.name) / ("shell-%s" % self.id().rsplit(".", 1)[-1]) / (parent_name or "bash")
@@ -1879,6 +1953,23 @@ class NativeHookHandoffTest(unittest.TestCase):
         self.assertEqual([], requests)
         self.assertEqual(str(errno.ENOENT), result.get("spawned"), out.stdout)
 
+    def test_posix_spawn_addchdir_and_addopen_translate_guest_paths(self):
+        work = self.root / "root/spawn-work"
+        work.mkdir(parents=True, exist_ok=True)
+        if self.child_status == "3":
+            result, requests, out = self.run_parent("spawnchdir", "/root/spawn-work", "/root/spawn-work/direct.txt", handoff="other")
+            self.assertEqual("0", result.get("spawned"), out.stdout + out.stderr)
+            self.assertEqual("0", result.get("exit"), out.stdout + out.stderr)
+            self.assertEqual([], requests)
+            self.assertEqual(str(work), (work / "direct.txt").read_text().strip())
+
+        result, requests, out = self.run_parent("spawnchdir", "/root/spawn-work", "handoff.txt", "0", handoff="target")
+        self.assertEqual("0", result.get("spawned"), out.stdout + out.stderr)
+        self.assertEqual("0", result.get("exit"), out.stdout + out.stderr)
+        self.assertEqual(1, len(requests), out.stderr)
+        self.assertEqual(str(work), requests[0].get("cwd"))
+        self.assertTrue((work / "handoff.txt").is_file())
+
     def test_a_wait_for_a_group_takes_only_that_groups_children(self):
         result, requests, out = self.run_parent("group", "4")
         self.assertEqual(1, len(requests), out.stderr)
@@ -1926,6 +2017,12 @@ class NativeHookHandoffTest(unittest.TestCase):
         self.assertEqual(str(CLD_EXITED), result.get("code"), out.stdout)
         self.assertEqual(self.child_status, result.get("exit"), out.stdout)
         self.assertEqual(str(os.getuid()), result.get("uid"), out.stdout)
+
+    def test_a_wait_that_a_restore_interrupts_reports_the_childs_old_pid(self):
+        for call in ("wait", "waitid"):
+            with self.subTest(call=call):
+                result, _, out = self.run_parent(call, program=self.restored)
+                self.assertEqual({"same": "1", "exit": "5"}, result, out.stderr)
 
     def test_near_the_limit_a_shells_child_is_handed_off(self):
         result, requests, out = self.run_parent("wait", "7", handoff="other", pressure=0, as_shell=True)

@@ -1,20 +1,31 @@
-#!/usr/bin/python3
+#!/usr/bin/python3 /usr/local/bin/droiddeck-helper
 import base64
 import ctypes
+import importlib.machinery
+import importlib.util
 import json
 import math
 import os
-import runpy
 import select
 import signal
 import socket
 import struct
 import subprocess
 import sys
+import threading
 import time
 
 HERE = os.path.dirname(os.path.realpath(__file__))
-COMPAT = runpy.run_path(os.path.join(HERE, "steam-compatibility"))
+
+
+def load_compat():
+    loader = importlib.machinery.SourceFileLoader("steam_compatibility", os.path.join(HERE, "steam-compatibility"))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return dict(vars(module))
+
+
+COMPAT = load_compat()
 BINDING = "droiddeckCompatChanged"
 BRIGHTNESS_BINDING = "droiddeckBrightnessChanged"
 CONTROLS_DIR = "/etc/droiddeck-device-controls"
@@ -28,6 +39,59 @@ LIBRARY_ART_JS = r"""
   const native = store.BHasCachedLibraryAsset.bind(store);
   store.BHasCachedLibraryAsset = (appid, version, type) => native(appid, version, type) || !version;
   window.__droiddeckLibraryArt = true;
+  return "installed";
+})()
+"""
+LIBRARY_COPIES_JS = r"""
+(() => {
+  if (window.__droiddeckLibraryCopies) return "present";
+  const store = typeof appStore === "object" ? appStore : null;
+  const lists = typeof collectionStore === "object" ? collectionStore : null;
+  if (!store || typeof lists?.OnAppOverviewChange !== "function") return "unavailable";
+  // Each library push makes Steam build new game lists whose MobX values are marked keepAlive. The lists they replace
+  // stay subscribed to the store for good, each with a copy of every game (446 MB after four hours).
+  const watchers = () => {
+    const symbol = Object.getOwnPropertySymbols(store).find(s => s.description === "mobx administration");
+    const all = new Set(), todo = [];
+    for (const value of store[symbol]?.values_?.values() ?? []) todo.push(...value.observers_ ?? []);
+    while (todo.length) {
+      const one = todo.pop();
+      if (all.has(one) || !(one.observers_ instanceof Set)) continue;
+      all.add(one);
+      todo.push(...one.observers_);
+    }
+    return all;
+  };
+  // A stale value is computed again before its next use, so dropping one that nothing watches changes no result.
+  const spent = one => one.keepAlive_ === true && !one.observers_.size && one.dependenciesState_ > 0 &&
+    !one.isComputing_ && typeof one.suspend_ === "function";
+  const release = () => {
+    let released = 0;
+    for (let pass = 0; pass < 20; pass++) {
+      const found = [...watchers()].filter(spent);
+      if (!found.length) break;
+      for (const one of found) {
+        one.keepAlive_ = false;
+        try { one.suspend_(); } finally { one.keepAlive_ = true; }
+        released++;
+      }
+    }
+    return released;
+  };
+  const self = { release, timer: 0 };
+  // UpdateAppOverview itself is a locked MobX action; it ends with this call.
+  const native = lists.OnAppOverviewChange;
+  const changed = function (...args) {
+    const result = native.apply(this, args);
+    if (!self.timer) self.timer = setTimeout(() => {
+      self.timer = 0;
+      try { release(); } catch (e) { console.error("DroidDeck library copies", e); }
+    }, 1000);
+    return result;
+  };
+  lists.OnAppOverviewChange = changed;
+  if (lists.OnAppOverviewChange !== changed) return "unavailable";
+  window.__droiddeckLibraryCopies = self;
   return "installed";
 })()
 """
@@ -364,7 +428,7 @@ FRAME_LIMIT_JS = r"""
     service = null;
   }
   if (!service || !settings?.clientSettings || typeof SteamClient.Settings?.SetSetting !== "function") return "unavailable";
-  const self = { timer: null };
+  const self = { timer: null, wanted: null, written: null };
   const write = value => (__SET_SETTING__)(21002, value);
   self.check = async () => {
     if (!settings.clientSettings.gamescope_enable_app_target_framerate) return;
@@ -378,9 +442,18 @@ FRAME_LIMIT_JS = r"""
     }
     if (!Array.isArray(rates) || rates.length === 0) return;
     const current = settings.clientSettings;
-    if (!current.gamescope_enable_app_target_framerate || rates.includes(current.gamescope_app_target_framerate)) return;
+    const value = current.gamescope_app_target_framerate;
+    if (value !== self.written) {
+      self.wanted = value > 0 ? value : Infinity;
+      self.written = null;
+    }
+    if (!current.gamescope_enable_app_target_framerate) return;
+    const fitting = rates.filter(rate => rate <= self.wanted);
+    const next = fitting.length ? Math.max(...fitting) : Math.min(...rates);
+    if (next === value) return;
     try {
-      await write(Math.max(...rates));
+      await write(next);
+      self.written = next;
     } catch (e) {
     }
   };
@@ -734,10 +807,15 @@ VR_JS = r"""
 
 def launch_steamvr():
     say("SteamVR library launch: using the DroidDeck ARM64 helper")
-    state = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "droiddeck-steamvr")
+    logs = os.path.join(os.path.expanduser("~"), ".local/share/Steam/logs")
     try:
-        os.makedirs(state, exist_ok=True)
-        with open(os.path.join(state, "library-launch.log"), "a") as log:
+        os.makedirs(logs, exist_ok=True)
+        log = open(os.path.join(logs, "droiddeck-steamvr-launch.log"), "a")
+    except OSError as e:
+        say("SteamVR launch log unavailable: %s" % e)
+        log = open(os.devnull, "a")
+    try:
+        with log:
             return subprocess.Popen([VR_HELPER, "launch"], stdin=subprocess.DEVNULL,
                                     stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
     except OSError as e:
@@ -942,13 +1020,22 @@ def connect(port, timeout=5):
     return sock
 
 
-def http_get(port, path):
-    sock = connect(port)
+def time_left(deadline):
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise TimeoutError("devtools did not finish its answer in time")
+    return left
+
+
+def http_get(port, path, deadline=None):
+    sock = connect(port) if deadline is None else connect(port, time_left(deadline))
     try:
         sock.sendall(("GET %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nConnection: close\r\n\r\n" % (path, port)).encode())
         data = b""
         length = None
         while length is None or len(data) < length:
+            if deadline is not None:
+                sock.settimeout(time_left(deadline))
             chunk = sock.recv(65536)
             if not chunk:
                 break
@@ -970,18 +1057,24 @@ def http_get(port, path):
 
 
 class WebSocket:
-    def __init__(self, port, path):
-        self.sock = connect(port)
-        key = base64.b64encode(os.urandom(16)).decode()
-        self.sock.sendall(("GET %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-                           "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n" % (path, port, key)).encode())
-        self.buffer = b""
-        deadline = time.monotonic() + 5
-        while b"\r\n\r\n" not in self.buffer:
-            self.fill(deadline)
-        head, _, self.buffer = self.buffer.partition(b"\r\n\r\n")
-        if not head.startswith(b"HTTP/1.1 101"):
-            raise OSError("devtools refused the websocket: %r" % head[:60])
+    def __init__(self, port, path, deadline=None):
+        self.sock = connect(port) if deadline is None else connect(port, time_left(deadline))
+        try:
+            key = base64.b64encode(os.urandom(16)).decode()
+            self.sock.sendall(("GET %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                               "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n" % (path, port, key)).encode())
+            self.buffer = b""
+            handshake = time.monotonic() + 5
+            if deadline is not None:
+                handshake = min(handshake, deadline)
+            while b"\r\n\r\n" not in self.buffer:
+                self.fill(handshake)
+            head, _, self.buffer = self.buffer.partition(b"\r\n\r\n")
+            if not head.startswith(b"HTTP/1.1 101"):
+                raise OSError("devtools refused the websocket: %r" % head[:60])
+        except BaseException:
+            self.sock.close()
+            raise
 
     def fileno(self):
         return self.sock.fileno()
@@ -1062,8 +1155,8 @@ class WebSocket:
 
 
 class Page:
-    def __init__(self, port, path):
-        self.ws = WebSocket(port, path)
+    def __init__(self, port, path, deadline=None):
+        self.ws = WebSocket(port, path, deadline)
         self.next_id = 0
         self.events = []
 
@@ -1104,6 +1197,29 @@ class Page:
                 self.events.append(message)
         events, self.events = self.events, []
         return events
+
+
+def gpu_compositing(port):
+    """Chrome's own word on its compositor: True on the GPU, False on the CPU, None while it cannot tell. A web helper
+    started without --disable-gpu can still composite on the CPU: on the Mali bridge its EGL window surface fails
+    (EGL_BAD_CONFIG) and every frame, blur included, is put together by one CPU thread."""
+    # One deadline for discovery, the handshake and every read: a DevTools that trickles out half an answer cannot
+    # hold the probe, so Auto gets to ask again.
+    deadline = time.monotonic() + 10
+    try:
+        url = http_get(port, "/json/version", deadline).get("webSocketDebuggerUrl") or ""
+        page = Page(port, "/" + url.split("/", 3)[3], deadline)
+    except (OSError, ValueError, IndexError, Closed):
+        return None
+    try:
+        answer = page.call("SystemInfo.getInfo", timeout=deadline - time.monotonic())
+        status = (answer.get("gpu") or {}).get("featureStatus") or {}
+    except (OSError, ValueError, RuntimeError, Closed):
+        return None
+    finally:
+        page.ws.close()
+    value = status.get("gpu_compositing")
+    return value.startswith("enabled") if isinstance(value, str) and value else None
 
 
 def shared_context(port):
@@ -1265,6 +1381,20 @@ def window_action(action):
         x11.XCloseDisplay(display)
 
 
+def trim_memory():
+    try:
+        ctypes.CDLL(None).malloc_trim(0)
+    except (OSError, AttributeError):
+        pass
+
+
+def release_memory():
+    """While a game runs: the app metadata of the whole library, which the next use reads back from its cache file."""
+    if COMPAT["APPINFO_CACHE"]:
+        COMPAT["APPINFO_CACHE"].clear()
+        trim_memory()
+
+
 class Helper:
     def __init__(self, steam_root, port, steamos=False, files_only=False):
         self.steam_root = steam_root
@@ -1295,6 +1425,9 @@ class Helper:
         self.lite_retry = 0
         self.download_pause = os.environ.get("DD_STEAM_DOWNLOAD_PAUSE", "auto")
         self.software_ui = None
+        self.compositing_probe = None
+        self.compositing_next = 0
+        self.browser = None
         self.download_pause_undone = False
         self.download_pause_state = None
         self.download_pause_next = 0
@@ -1466,14 +1599,60 @@ class Helper:
                 del self.windows[ident]
 
     def wants(self, setting):
-        """An explicit 1 or 0, or automatic: on once the web helper turns out to draw without the GPU."""
+        """An explicit 1 or 0, or automatic: on once the web helper turns out to draw without the GPU, either started
+        with --disable-gpu or compositing on the CPU by Chrome's own account."""
         if setting in ("0", "1"):
             return setting == "1"
         if self.software_ui is None:
-            self.software_ui = software_ui()
-            if self.software_ui is not None:
-                say("Steam's web helper draws %s" % ("in software" if self.software_ui else "on the GPU"))
+            software = software_ui()
+            if software is False:
+                software = self.cpu_compositing()
+            self.software_ui = software
+            if software is not None:
+                say("Steam's web helper draws %s" % ("in software" if software else "on the GPU"))
         return bool(self.software_ui)
+
+    def cpu_compositing(self):
+        """Whether Chrome composites on the CPU by its own account; None until it answers. Asked on a thread: Chrome can
+        take seconds to answer, and the serve loops keep handling file dialogs and the controls meanwhile. A question
+        left without an answer is asked again five seconds later."""
+        if self.compositing_probe is None:
+            if time.monotonic() < self.compositing_next:
+                return None
+            answer = []
+            probe = threading.Thread(target=lambda ask=gpu_compositing: answer.append(ask(self.port)), daemon=True)
+            self.compositing_probe = (probe, answer)
+            probe.start()
+            return None
+        probe, answer = self.compositing_probe
+        if probe.is_alive():
+            return None
+        self.compositing_probe = None
+        gpu = answer[0] if answer else None
+        if gpu is None:
+            self.compositing_next = time.monotonic() + 5
+            return None
+        if not gpu:
+            say("Steam's web helper runs on the GPU but composites on the CPU")
+        return not gpu
+
+    def note_browser(self):
+        """Auto's answer holds for one browser process. When Steam starts a new one, forget it, a pending question and
+        the windows lightened in the old one, and undo a leftover download pause again if the new answer is off."""
+        try:
+            browser = http_get(self.port, "/json/version", time.monotonic() + 5).get("webSocketDebuggerUrl") or None
+        except (OSError, ValueError, AttributeError):
+            return
+        if browser is None or browser == self.browser:
+            return
+        self.browser = browser
+        self.software_ui = None
+        self.compositing_probe = None
+        self.compositing_next = 0
+        self.download_pause_undone = False
+        for page in self.lite_pages.values():
+            page.ws.close()
+        self.lite_pages = {}
 
     def sync_ui_lite(self):
         if time.monotonic() < self.lite_retry:
@@ -1588,9 +1767,10 @@ class Helper:
             if os.access(reaper, os.X_OK):
                 command = [reaper, "SteamLaunch", "AppId=769", "--"] + command
                 break
+        env = {name: value for name, value in os.environ.items() if name != "DD_HANDOFF"}
         try:
             proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                    stderr=subprocess.DEVNULL, start_new_session=True)
+                                    stderr=subprocess.DEVNULL, start_new_session=True, env=env)
             proc.stdin.write(json.dumps(options).encode("utf-8"))
             proc.stdin.close()
         except OSError as e:
@@ -1641,7 +1821,9 @@ class Helper:
                 page.call("Runtime.addBinding", {"name": FILE_BINDING})
                 page.evaluate(FILE_JS)
                 page.evaluate(LIBRARY_ART_JS)
+                page.evaluate(LIBRARY_COPIES_JS)
                 self.page = page
+                self.note_browser()
                 self.controls_state = None
                 self.controls_installed = False
                 self.sync_controls()
@@ -1652,6 +1834,7 @@ class Helper:
             page.call("Runtime.addBinding", {"name": FILE_BINDING})
             page.evaluate(FILE_JS)
             page.evaluate(LIBRARY_ART_JS)
+            page.evaluate(LIBRARY_COPIES_JS)
             try:
                 page.evaluate(TOUR_JS)
             except RuntimeError:
@@ -1664,6 +1847,7 @@ class Helper:
             page.ws.close()
             raise
         self.page = page
+        self.note_browser()
         self.controls_state = None
         self.controls_installed = False
         self.frame_limit_state = None
@@ -1749,8 +1933,12 @@ class Helper:
             native.update({app: tool for app, tool in linux.items() if app not in refused})
             raw_mapping = COMPAT["read_config_mapping"](
                 os.path.join(self.steam_root, "config", "config.vdf"))
+            proton_picks = set(COMPAT["valve_proton_picks"](self.steam_root))
+            chosen_live = {app for app in native_choices if current.get(app) in self.known
+                           and (current[app] != current["0"] or app in proton_picks)
+                           and not COMPAT["unrunnable"](current[app], runnable)}
             if raw_mapping is None:
-                for app in native_choices:
+                for app in native_choices - chosen_live:
                     current[app] = ""
                 for app in set(native) - native_choices:
                     if not current.get(app) and app not in picked:
@@ -1760,7 +1948,7 @@ class Helper:
                     if app in raw_mapping:
                         if raw_mapping[app] == "" or current.get(app) not in self.known:
                             current[app] = raw_mapping[app]
-                    elif app in prior_auto or app in native_choices or app in picked and (
+                    elif app in prior_auto or app in native_choices - chosen_live or app in picked and (
                             not current.get(app) or COMPAT["unrunnable"](current[app], runnable)):
                         current[app] = ""
                     elif not current.get(app):
@@ -1787,7 +1975,7 @@ class Helper:
             changes, auto = COMPAT["plan_mapping"](
                 current, installed, listed, default,
                 following, native, picks, overrides,
-                prior_auto.keys(), native_choices, tools,
+                prior_auto.keys(), native_choices, tools, proton_picks=proton_picks,
                 needs_fex=lambda app: live_tools.get(app) not in self.known - {COMPAT["FEX_TOOL"]} and
                 COMPAT["linux_build_needs_fex"](self.steam_root, app))
             changes = dict(moved, **changes)
@@ -1900,6 +2088,7 @@ class Helper:
             return
         self.tools_checked = now
         if COMPAT["game_running"]():
+            release_memory()
             return
         needed = COMPAT["valve_proton_needed"](self.steam_root, None if refresh else self.valve_names)
         for app, action in COMPAT["tool_downloads"](self.steam_root, needed):
@@ -1971,6 +2160,7 @@ class Helper:
         retry = not self.reconcile()
         retry_at, delay = 0, 1
         self.ensure_tools(refresh=retry)
+        trim_memory()
         while True:
             self.sync_controls()
             self.sync_frame_limit()

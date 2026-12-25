@@ -46,7 +46,7 @@ GNUTLS_COMMIT=f56f75cb6beca9dbfa165b87313d723ea4e462ed                          
 GNUTLS_SHA256=da74237147c68996712a394645e4a1362577ba5ac5be9ae9c26858a918df97cd   # gnutls-accel.tzst (libgnutls.so 22817f98)
 GAMESCOPE_TAG=3.16.29
 GAMESCOPE_COMMIT=8f212644c46460549035971ab914421180f61a7c
-GAMESCOPE_PATCHES="0117-wsi-cache-present-bypass-check.patch 0119-wsi-default-images-under-limiter.patch"
+GAMESCOPE_PATCHES="0117-wsi-cache-present-bypass-check.patch 0119-wsi-default-images-under-limiter.patch 0156-wsi-list-hdr-formats-only-with-their-colour-space.patch"
 VULKAN_HEADERS_TAG=v1.4.341
 # The bionic DroidDeck-Proton layer the pack is made for: linked against (libwayland-client) and checked against, not packed.
 # Layer 19.1: DroidDeck-Proton 11.0-19.1 (Valve Wine 7f082c6b, as GE-Proton11-19). It is the 14.1 layer's Bionic branch
@@ -226,6 +226,7 @@ echo "== DroidDeck fake input (app/src/main/cpp/fakeinput_steam.cpp), heap-taggi
 "$CC" -shared -fPIC -O2 -Wall "$HERE/notag.c" -ldl -o "$PACK/preload/libnotag.so"
 "$CC" -shared -fPIC -O2 -Wall "$HERE/execshim.c" "$HERE/handoff.c" -ldl -o "$PACK/preload/libexecshim.so"
 "$CC" -shared -fPIC -O2 -Wall -Wextra -fvisibility=hidden "$HERE/steamshm.c" -ldl -o "$PACK/preload/libsteamshm.so"
+"$CC" -shared -fPIC -O2 -Wall "$HERE/hnavstub.c" -Wl,-soname,libhnavenhancements.so -o "$PACK/preload/libhnavenhancements.so"
 "$CC" -std=c11 -shared -fPIC -O2 -Wall -Wextra -fvisibility=hidden -pthread \
   "$ROOT/tools/linuxfs/preload/sempool.c" "$HERE/sempool_helpers.c" -ldl -o "$PACK/preload/libsempool.so"
 "$CC" -O2 -Wall "$HERE/gstag.c" -o "$PACK/bin/gstag"
@@ -264,6 +265,7 @@ T="$WORK/tool/$NAME"
 mkdir -p "$T/files" "$T/bionic"
 tar --zstd -xf "$WORK/layer.wcp" -C "$T/files" bin lib share prefixPack.txz
 python3 "$HERE/ntdll-47bit.py" "$T/files/lib/wine/aarch64-unix/ntdll.so"
+python3 "$HERE/ntdll-cmdline.py" "$T/files/lib/wine/aarch64-unix/ntdll.so"
 mkdir -p "$WORK/pfx" && tar -xJf "$T/files/prefixPack.txz" -C "$WORK/pfx" && rm "$T/files/prefixPack.txz"
 mv "$WORK/pfx/.wine" "$T/files/default_pfx"
 # No drives in the template: its links point into Winlator, and a Z: -> / link here once let DroidDeck's tool delete
@@ -310,6 +312,7 @@ echo "$(date -u +%s) $NAME" > "$T/version"
   echo "vkd3d $VKD3D_URL sha256 $VKD3D_SHA256"
 } > "$T/SOURCES.txt"
 python3 "$HERE/check-needed.py" "$READELF" "$T/files" --available "$T/files/lib"
+find "$T/files/lib/wine" -type f -path '*-windows/*' ! -name 'lib*fex.dll' -exec chmod a-w {} +
 echo "== no link may point out of the tool (DroidDeck deletes old tool folders)"
 python3 - "$T" <<'PY'
 import os, sys

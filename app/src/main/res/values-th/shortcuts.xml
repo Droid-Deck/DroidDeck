@@ -3,6 +3,8 @@
     <string name="shortcuts_title">ทางลัดปุ่มจริง</string>
     <string name="shortcuts_dd_menu">เมนู DroidDeck</string>
     <string name="input_corner_tap">แตะสองครั้งที่มุมขวาบนเพื่อเปิดเมนูในเกม</string>
+    <string name="input_trackpad_momentum">แรงเฉื่อยของแทร็กแพด</string>
+    <string name="input_trackpad_momentum_hint">การปัดนิ้วเร็ว ๆ จะทำให้ตัวชี้เคลื่อนต่อหลังยกนิ้ว</string>
     <string name="shortcuts_capture">กำหนด: %1$s</string>
     <string name="shortcuts_press">กดปุ่มแล้วปล่อย การกำหนดปุ่มจะบันทึกโดยอัตโนมัติ</string>
     <string name="shortcuts_release">ปล่อยปุ่มเพื่อดำเนินการต่อ</string>

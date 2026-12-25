@@ -318,6 +318,19 @@ class ReconcileTest(unittest.TestCase):
         self.assertTrue(state["live"])
         self.assertEqual(self.helper.installed, ["10", "11"])
 
+    def test_library_metadata_is_dropped_only_while_a_game_runs(self):
+        helper_class = LIVE["Helper"]
+        cache = LIVE["COMPAT"]["APPINFO_CACHE"]
+        self.addCleanup(cache.clear)
+        for running in (False, True):
+            helper = helper_class(self.steam, 1)
+            helper.valve_names = None
+            cache["/appinfo.vdf"] = (0, {}, None, None)
+            with mock.patch.dict(LIVE["COMPAT"], game_running=lambda: running, valve_proton_needed=lambda *_: [],
+                                 tool_downloads=lambda *_: []):
+                helper.ensure_tools()
+            self.assertEqual(bool(cache), not running)
+
     def test_large_library_reads_all_pages_before_writing(self):
         apps = [str(i) for i in range(10000, 10300)]
         page = FakePage({"0": TOOL, "10": TOOL, "11": TOOL}, [TOOL, TOOL_11])
@@ -926,6 +939,98 @@ class ReconcileTest(unittest.TestCase):
         page.mapping[app] = ""
         page.sets.clear()
         state = self.reconcile(page)
+        self.assertEqual(page.sets, [])
+        self.assertEqual(state["native_choices"], [app])
+
+    def test_a_cleared_dual_platform_game_whose_steam_default_is_valve_proton_gets_the_default(self):
+        app, page = self.dual_platform_game({"default": TOOL, "auto": {"10": TOOL, "11": TOOL}, "native_choices": ["892970"]})
+        page.mapping[app] = ""
+        with mock.patch.dict(COMPAT, {"valve_proton_picks": lambda _root: [app]}):
+            state = self.reconcile(page)
+            self.assertEqual(page.sets, [(app, TOOL)])
+            self.assertEqual(state["auto"][app], TOOL)
+            self.assertEqual(state["native_choices"], [])
+
+            page.mapping[app] = ""
+            page.sets.clear()
+            state = self.reconcile(page)
+        self.assertEqual(page.sets, [(app, TOOL)])
+        self.assertEqual(state["native_choices"], [])
+
+    def test_a_tool_picked_live_for_a_cleared_valve_proton_game_is_kept_before_the_client_writes_its_config(self):
+        app, page = self.dual_platform_game({"default": TOOL, "auto": {"10": TOOL, "11": TOOL}, "native_choices": ["892970"]})
+        page.known.append(COMPAT["FEX_TOOL"])
+        with mock.patch.dict(COMPAT, {"valve_proton_picks": lambda _root: [app]}):
+            for config in (True, False):
+                if not config:
+                    (self.steam / "config/config.vdf").unlink()
+                    (self.state / "state.json").write_text(json.dumps(
+                        {"default": TOOL, "auto": {"10": TOOL, "11": TOOL}, "native_choices": [app]}))
+                page.mapping[app] = COMPAT["FEX_TOOL"]
+                page.sets.clear()
+                self.reconcile(page)
+                self.assertEqual(page.sets, [], config)
+                self.assertEqual(page.mapping[app], COMPAT["FEX_TOOL"], config)
+
+    def test_a_custom_proton_named_tool_picked_live_for_a_cleared_valve_proton_game_is_kept(self):
+        app, page = self.dual_platform_game({"default": TOOL, "auto": {"10": TOOL, "11": TOOL}, "native_choices": ["892970"]})
+        build = "proton-cachyos-10.0-arm64"
+        (self.steam / "compatibilitytools.d" / build).mkdir(parents=True)
+        (self.steam / "compatibilitytools.d" / build / COMPAT["EXTRA_WRAPPER"]).write_text("")
+        page.known.append(build)
+        with mock.patch.dict(COMPAT, {"valve_proton_picks": lambda _root: [app]}):
+            for config in (True, False):
+                if not config:
+                    (self.steam / "config/config.vdf").unlink()
+                (self.state / "state.json").write_text(json.dumps(
+                    {"default": TOOL, "auto": {"10": TOOL, "11": TOOL}, "native_choices": [app]}))
+                page.mapping[app] = build
+                page.sets.clear()
+                state = self.reconcile(page)
+                self.assertEqual(page.sets, [], config)
+                self.assertEqual(page.mapping[app], build, config)
+                self.assertNotIn(app, state["auto"], config)
+                self.assertEqual(state["native_choices"], [], config)
+
+    def test_the_default_picked_live_for_a_cleared_valve_proton_game_stays_picked_and_does_not_follow(self):
+        app, page = self.dual_platform_game({"default": TOOL, "auto": {"10": TOOL, "11": TOOL}, "native_choices": ["892970"]})
+        with mock.patch.dict(COMPAT, {"valve_proton_picks": lambda _root: [app]}):
+            for config in (True, False):
+                if not config:
+                    (self.steam / "config/config.vdf").unlink()
+                (self.state / "state.json").write_text(json.dumps(
+                    {"default": TOOL, "auto": {"10": TOOL, "11": TOOL}, "native_choices": [app]}))
+                page.mapping[app] = TOOL
+                page.sets.clear()
+                state = self.reconcile(page)
+                self.assertEqual(page.sets, [], config)
+                self.assertNotIn(app, state["auto"], config)
+                self.assertEqual(state["native_choices"], [], config)
+                self.assertIn(app, state["picked"], config)
+
+    def test_a_cleared_game_without_a_valve_proton_pick_showing_the_default_stays_native(self):
+        app, page = self.dual_platform_game({"default": TOOL, "auto": {"10": TOOL, "11": TOOL}, "native_choices": ["892970"]})
+        (self.steam / "config/config.vdf").unlink()
+        page.mapping[app] = TOOL
+        with mock.patch.dict(COMPAT, {"valve_proton_picks": lambda _root: ["10"]}):
+            state = self.reconcile(page)
+        self.assertNotIn(app, state["auto"])
+        self.assertEqual(state["native_choices"], [app])
+
+    def test_a_cleared_valve_proton_game_showing_its_inherited_valve_proton_gets_the_default(self):
+        app, page = self.dual_platform_game({"default": TOOL, "auto": {"10": TOOL, "11": TOOL}, "native_choices": ["892970"]})
+        page.known.append("proton_11")
+        page.mapping[app] = "proton_11"
+        with mock.patch.dict(COMPAT, {"valve_proton_picks": lambda _root: [app]}):
+            state = self.reconcile(page)
+        self.assertEqual(page.sets, [(app, TOOL)])
+        self.assertEqual(state["native_choices"], [])
+
+    def test_a_cleared_dual_platform_game_without_a_valve_proton_pick_stays_native(self):
+        app, page = self.dual_platform_game({"default": TOOL, "auto": {"10": TOOL, "11": TOOL}, "native_choices": ["892970"]})
+        page.mapping[app] = ""
+        with mock.patch.dict(COMPAT, {"valve_proton_picks": lambda _root: ["10"]}):
+            state = self.reconcile(page)
         self.assertEqual(page.sets, [])
         self.assertEqual(state["native_choices"], [app])
 
@@ -1833,13 +1938,22 @@ class SwitchToDesktopTest(unittest.TestCase):
             self.assertEqual(patched["launch_steamvr"].call_count, 2)
 
     def test_vr_launch_runs_helper_without_shell_in_background(self):
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": tmp}):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"HOME": tmp}):
             with mock.patch.object(self.globals["subprocess"], "Popen") as popen:
                 LIVE["launch_steamvr"]()
                 self.assertEqual(popen.call_args.args, ([LIVE["VR_HELPER"], "launch"],))
                 self.assertTrue(popen.call_args.kwargs["start_new_session"])
                 self.assertNotIn("shell", popen.call_args.kwargs)
-            self.assertTrue((Path(tmp) / "droiddeck-steamvr/library-launch.log").exists())
+                self.assertEqual(popen.call_args.kwargs["stdout"].name,
+                                 str(Path(tmp) / ".local/share/Steam/logs/droiddeck-steamvr-launch.log"))
+            self.assertTrue((Path(tmp) / ".local/share/Steam/logs/droiddeck-steamvr-launch.log").exists())
+
+    def test_vr_launch_continues_without_its_log(self):
+        with mock.patch.object(self.globals["os"], "makedirs", side_effect=OSError("read-only")):
+            with mock.patch.object(self.globals["subprocess"], "Popen") as popen:
+                LIVE["launch_steamvr"]()
+                popen.assert_called_once()
+                self.assertEqual(popen.call_args.kwargs["stdout"].name, os.devnull)
 
     def test_the_request_goes_to_steamos_session_select(self):
         helper = LIVE["Helper"]("/steam", 1)

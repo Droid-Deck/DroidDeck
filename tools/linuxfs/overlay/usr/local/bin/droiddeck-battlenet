@@ -58,7 +58,8 @@ READY_SETTLE = 5
 CLIENT_WAIT = 300
 GAME_GRACE = 15
 LAUNCH_WAIT = 15
-LAUNCH_ASKS = 3
+LAUNCH_WINDOW = CLIENT_WAIT
+REQUEST_TRIES = 5
 CLIENT_PATH = re.compile(r"[a-z]:\\(program files \(x86\)\\battle\.net\\([^\\]+$|battle\.net\.\d+\\)|programdata\\battle\.net\\)")
 IDLE = {"agent.exe", "conhost.exe", "explorer.exe", "lsass.exe", "plugplay.exe", "rpcss.exe", "services.exe",
         "start.exe", "steam.exe", "svchost.exe", "tabtip.exe", "winedevice.exe", "wineserver"}
@@ -1039,7 +1040,7 @@ def launched(argv):
 
 
 def shares_sign_in(argv):
-    return "-sso" in (arg.lower() for arg in argv[1:])
+    return any(arg.lower() in ("-sso", "-launcherlogin") for arg in argv[1:])
 
 
 def agent_up(processes):
@@ -1053,6 +1054,7 @@ class Tidy:
         self.gone = AGENT_GONE if gone is None else gone
         self.game_since = None
         self.closed_for_game = False
+        self.retained_for_sign_in = False
         self.agent_seen = False
         self.agent_lost = None
 
@@ -1061,19 +1063,23 @@ class Tidy:
         games = [argv for _, argv in processes if launched(argv)]
         if games:
             self.game_since = self.game_since if self.game_since is not None else now
-            if own and not self.closed_for_game and now - self.game_since >= self.settle:
+            client_open = any(is_client(argv) for _, argv in own)
+            cleanup_pending = not self.closed_for_game or (self.retained_for_sign_in and not client_open)
+            if own and cleanup_pending and now - self.game_since >= self.settle:
                 self.closed_for_game, self.agent_seen, self.agent_lost = True, False, None
+                self.retained_for_sign_in = False
                 if keeps_open(steam_root()):
                     say("Battle.net is set to stay open as a game launches: left open")
                     return False
-                if any(is_client(argv) for _, argv in own) and any(shares_sign_in(argv) for argv in games):
+                if client_open and any(shares_sign_in(argv) for argv in games):
+                    self.retained_for_sign_in = True
                     say("Battle.net stayed open beside a game signing in with its token: left open")
                     return False
                 say("the game is up: closing what is left of Battle.net (%d process(es)) to leave it their memory" % len(own))
                 stop(own)
                 return True
             return False
-        self.game_since, self.closed_for_game = None, False
+        self.game_since, self.closed_for_game, self.retained_for_sign_in = None, False, False
         if not any(is_client(argv) for _, argv in processes):
             self.agent_seen, self.agent_lost = False, None
         elif agent_up(processes):
@@ -1132,6 +1138,21 @@ def queued_requests(launch_dir):
     return sorted(name for name in names if REQUEST_FILE.fullmatch(name))
 
 
+def launch_queued(launch_dir=None):
+    launch_dir = launch_dir or os.environ.get("DD_LAUNCH_DIR")
+    for name in queued_requests(launch_dir) if launch_dir else []:
+        try:
+            with open(os.path.join(launch_dir, name), encoding="utf-8") as f:
+                if f.readline().strip() == "launch":
+                    return True
+        except OSError:
+            continue
+    return False
+
+
+failed_requests = {}
+
+
 def serve_requests(pfx, processes=None, launch_dir=None):
     launch_dir = launch_dir or os.environ.get("DD_LAUNCH_DIR")
     names = queued_requests(launch_dir) if launch_dir else []
@@ -1144,18 +1165,37 @@ def serve_requests(pfx, processes=None, launch_dir=None):
         try:
             with open(path, encoding="utf-8") as f:
                 args = [line for line in f.read().splitlines() if line]
-            os.unlink(path)
         except OSError:
             continue
         if len(args) == 2 and args[0] == "install-game" and GAME_UID.fullmatch(args[1]):
-            spawn(client, "run", ["--install", "--game=%s" % args[1]])
+            status = spawn(client, "run", ["--install", "--game=%s" % args[1]])
         elif len(args) == 2 and args[0] == "launch" and CODE.fullmatch(args[1]):
-            spawn(client, "run", ["--exec=launch %s" % args[1]])
+            status = spawn(client, "run", ["--exec=launch %s" % args[1]])
         else:
             say("not a request: %s" % " ".join(args))
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
             continue
-        say("the app asked for %s" % " ".join(args))
-        served = True
+        if status == 0:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+            say("the app asked for %s" % " ".join(args))
+            failed_requests.pop(path, None)
+            served = args[1] if args[0] == "launch" else served or True
+        else:
+            failed_requests[path] = failed_requests.get(path, 0) + 1
+            if failed_requests[path] < REQUEST_TRIES:
+                break
+            del failed_requests[path]
+            say("giving up on %s" % " ".join(args))
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
     return served
 
 
@@ -1373,15 +1413,18 @@ def wait_ready(pfx, wait=None, poll=None, settle=None):
         time.sleep(POLL if poll is None else poll)
 
 
-def follow(pfx, poll=None, grace=None, tidy=None, ask=None):
+def follow(pfx, code=None, poll=None, grace=None, tidy=None, ask=None, launch_window=None):
     seen, gone_at = False, None
-    asked, asks = None, 1
+    started_at, asked = None, None
     grace = GAME_GRACE if grace is None else grace
     tidy = Tidy() if tidy is None else tidy
+    window = LAUNCH_WINDOW if launch_window is None else launch_window
     while True:
         processes = wine_processes(pfx)
-        serve_requests(pfx, processes)
+        served = serve_requests(pfx, processes)
         now = time.monotonic()
+        if isinstance(served, str):
+            code, started_at, asked = served, now, now
         if tidy(processes, now):
             processes = wine_processes(pfx)
         games = sorted({program(argv) for _, argv in processes if is_game(argv)})
@@ -1396,11 +1439,12 @@ def follow(pfx, poll=None, grace=None, tidy=None, ask=None):
                 return seen
         else:
             gone_at = None
-            asked = now if asked is None else asked
-            if ask is not None and asks < LAUNCH_ASKS and now - asked >= LAUNCH_WAIT:
+            if started_at is None:
+                started_at = asked = now
+            if ask is not None and now - started_at <= window and now - asked >= LAUNCH_WAIT and not launch_queued():
                 say("Battle.net has not started the game yet; asking again")
-                ask()
-                asked, asks = now, asks + 1
+                ask(code)
+                asked = now
         time.sleep(POLL if poll is None else poll)
 
 
@@ -1428,7 +1472,7 @@ def launch(root, code):
             wow_settings(root)
         say("launching %s" % code)
         spawn(client, "run", ["--exec=launch %s" % code])
-        played = follow(pfx, ask=lambda: spawn(client, "run", ["--exec=launch %s" % code]))
+        played = follow(pfx, code, ask=lambda wanted: spawn(client, "run", ["--exec=launch %s" % wanted]))
         if own is not None:
             leftovers = wine_processes(pfx)
             say("stopping what the Battle.net opened for %s left: %d process(es)" % (code, len(leftovers)))

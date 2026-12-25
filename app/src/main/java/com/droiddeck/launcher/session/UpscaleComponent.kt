@@ -7,6 +7,7 @@ import com.droiddeck.launcher.core.AddonPack
 import com.droiddeck.launcher.core.Downloader
 import com.droiddeck.launcher.core.GameEnvironment
 import com.droiddeck.launcher.core.GameUpscaler
+import com.droiddeck.launcher.files.FileStamp
 import com.droiddeck.launcher.gpu.GpuInfo
 import com.droiddeck.launcher.gpu.SocNames
 import com.droiddeck.launcher.runtime.LinuxRuntime
@@ -37,6 +38,16 @@ object UpscaleComponent {
     private const val LOCAL_COPY = "droiddeck-upscale"
     internal const val LAYER_LIBRARY = "libVkLayer_droiddeck_upscale.so"
     private const val BRIDGES_STAMP = ".pack"
+
+    private data class CachedFile<T>(
+        val path: String,
+        val stamp: FileStamp,
+        val value: T,
+    )
+
+    private val fileCacheLock = Any()
+    private var cachedLaunchScan: CachedFile<GameUpscaler.LaunchScan?>? = null
+    private var cachedStatus: CachedFile<GameUpscaler.Status?>? = null
 
     enum class Group { CORE, XESS, NPU }
 
@@ -518,10 +529,49 @@ object UpscaleComponent {
     }
 
     /** What droiddeck-game-env found at the last launch (UPSCALE_RUN/game), or null. */
-    fun launchScan(context: Context): GameUpscaler.LaunchScan? {
-        val file = File(runDir(context), "game")
-        if (!file.isFile) return null
-        return runCatching { GameUpscaler.parseLaunchScan(file.readText(), file.lastModified()) }.getOrNull()
+    fun launchScan(context: Context): GameUpscaler.LaunchScan? =
+        launchScanFile(File(runDir(context), "game"))
+
+    internal fun launchScanFile(
+        file: File,
+        nowMs: Long = System.currentTimeMillis(),
+        stampOf: (File) -> FileStamp? = FileStamp::read,
+        onRead: (() -> Unit)? = null,
+    ): GameUpscaler.LaunchScan? {
+        val stamp = stampOf(file)?.takeIf { it.isFile }
+        if (stamp == null) {
+            synchronized(fileCacheLock) {
+                if (cachedLaunchScan?.path == file.path) cachedLaunchScan = null
+            }
+            return null
+        }
+        val stable = stamp.settled(nowMs)
+        if (stable) {
+            synchronized(fileCacheLock) {
+                cachedLaunchScan?.let { cached ->
+                    if (cached.path == file.path && cached.stamp == stamp) return cached.value
+                }
+            }
+        }
+        onRead?.invoke()
+        val text = runCatching { file.readText() }.getOrNull()
+        if (text == null) {
+            synchronized(fileCacheLock) {
+                if (cachedLaunchScan?.path == file.path) cachedLaunchScan = null
+            }
+            return null
+        }
+        val after = stampOf(file)
+        val parsed = runCatching { GameUpscaler.parseLaunchScan(text, (after ?: stamp).modifiedMs) }.getOrNull()
+        val unchanged = stable && after == stamp
+        synchronized(fileCacheLock) {
+            if (unchanged) {
+                cachedLaunchScan = CachedFile(file.path, stamp, parsed)
+            } else if (cachedLaunchScan?.path == file.path) {
+                cachedLaunchScan = null
+            }
+        }
+        return parsed
     }
 
     /**
@@ -624,28 +674,78 @@ object UpscaleComponent {
      */
     fun gameOutputGuess(context: Context, config: GameEnvironment.Config?, scope: String): Pair<Int, Int> {
         val noSteam = config?.let { GameEnvironment.gameNoSteam(it, scope) } == true
-        val output = if (SessionState.running) SessionState.outputSize else launchOutput(context, noSteam)
+        return gameOutputGuess(config, scope, if (SessionState.running) SessionState.output else launchOutput(context, noSteam))
+    }
+
+    internal fun gameOutputGuess(config: GameEnvironment.Config?, scope: String, output: SessionDisplay.Output): Pair<Int, Int> {
+        val noSteam = config?.let { GameEnvironment.gameNoSteam(it, scope) } == true
         val resolution = config?.let { runCatching { GameEnvironment.gameResolution(it, scope) }.getOrNull() }
-        return if (noSteam && resolution != null) com.droiddeck.launcher.core.GameResolution.resolve(resolution, output) else output
+        return if (noSteam && resolution != null) com.droiddeck.launcher.core.GameResolution.resolve(resolution, output.unscaled)
+            else output.size
     }
 
     /** The output a new session gets from the display settings (SessionActivity.outputSize, landscape). */
-    private fun launchOutput(context: Context, noSteam: Boolean): Pair<Int, Int> = runCatching {
+    private fun launchOutput(context: Context, noSteam: Boolean): SessionDisplay.Output = runCatching {
         val panel = SessionDisplay.panelSize(context)
         val mode = SessionPrefs.displayMode(context, if (noSteam) SessionService.MODE_RUN else SessionService.MODE_STEAM,
             if (noSteam) NoSteamLaunch.PROTON_RUN else null)
-        SessionDisplay.resolveChoice(panel, SessionPrefs.resolutionChoice(context, mode, panel, nativeSteamDefault = !noSteam))
-    }.getOrElse { SessionDisplay.screenSize(SessionDisplay.panelSize(context)) }
+        SessionDisplay.resolveOutput(panel, SessionPrefs.resolutionChoice(context, mode, panel, nativeSteamDefault = !noSteam))
+    }.getOrElse { SessionDisplay.Output(SessionDisplay.screenSize(SessionDisplay.panelSize(context))) }
 
     /** What the layer reports, if it wrote in the last few seconds and since the last launch scan. */
     fun status(context: Context, nowMs: Long = System.currentTimeMillis()): GameUpscaler.Status? =
         freshStatus(File(runDir(context), "status"), launchScan(context)?.timestampMs, nowMs)
 
     /** A status written before [launchedMs] is the previous game's: droiddeck-game-env leaves it at the next launch. */
-    internal fun freshStatus(file: File, launchedMs: Long?, nowMs: Long): GameUpscaler.Status? {
-        val modified = file.lastModified()
-        if (!file.isFile || nowMs - modified > 5000 || (launchedMs != null && modified < launchedMs)) return null
-        return runCatching { GameUpscaler.parseStatus(file.readText()) }.getOrNull()
+    internal fun freshStatus(
+        file: File,
+        launchedMs: Long?,
+        nowMs: Long,
+        stampOf: (File) -> FileStamp? = FileStamp::read,
+        onRead: (() -> Unit)? = null,
+    ): GameUpscaler.Status? {
+        val stamp = stampOf(file)?.takeIf { it.isFile }
+        if (stamp == null) {
+            synchronized(fileCacheLock) {
+                if (cachedStatus?.path == file.path) cachedStatus = null
+            }
+            return null
+        }
+        val modified = stamp.modifiedMs
+        if (nowMs - modified > 5000 || (launchedMs != null && modified < launchedMs)) return null
+        val stable = stamp.settled(nowMs)
+        if (stable) {
+            synchronized(fileCacheLock) {
+                cachedStatus?.let { cached ->
+                    if (cached.path == file.path && cached.stamp == stamp) return cached.value
+                }
+            }
+        }
+        onRead?.invoke()
+        val text = runCatching { file.readText() }.getOrNull()
+        if (text == null) {
+            synchronized(fileCacheLock) {
+                if (cachedStatus?.path == file.path) cachedStatus = null
+            }
+            return null
+        }
+        val parsed = runCatching { GameUpscaler.parseStatus(text) }.getOrNull()
+        val unchanged = stable && stampOf(file) == stamp
+        synchronized(fileCacheLock) {
+            if (unchanged) {
+                cachedStatus = CachedFile(file.path, stamp, parsed)
+            } else if (cachedStatus?.path == file.path) {
+                cachedStatus = null
+            }
+        }
+        return parsed
+    }
+
+    internal fun clearFileCaches() {
+        synchronized(fileCacheLock) {
+            cachedLaunchScan = null
+            cachedStatus = null
+        }
     }
 
     fun anyGame(config: GameEnvironment.Config): Boolean = config.games.keys.any { GameUpscaler.choice(config, it) != null }

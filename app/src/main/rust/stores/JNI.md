@@ -159,12 +159,13 @@ synchronous on the calling thread (network calls block: call them off the main t
 | `auth.refresh` | `refreshToken` | same as `auth.signIn` (absent fields: keep the stored ones) |
 | `auth.exchange` | `accessToken` | `code` (single-use launch exchange code) |
 | `library.owned` | `accessToken` | `records[]` of `appName`, `namespace`, `catalogItemId` (all pages; filtered to installable Windows games). A refused token answers `{"error":…, "signIn": true}`; any failed page fails the whole call |
-| `catalog.details` | `accessToken`, `namespace`, `catalogItemId` | `details`: `title`, `developer`, `description`, `publisher`, `releaseDate`, `tall`, `wide`, `canRunOffline`, `dlc`, `mainGameId` |
+| `catalog.details` | `accessToken`, `namespace`, `catalogItemId` | `details`: `title`, `developer`, `description`, `publisher`, `releaseDate`, `tall`, `wide`, `canRunOffline`, `dlc`, `mainGameId`; `{}` = no catalog entry |
 | `catalog.attribute` | `accessToken`, `namespace`, `catalogItemId`, `name` | `value` (`""` = absent), or `unknown: true` when the service could not be asked |
 | `build.info` | `accessToken`, `namespace`, `catalogItemId`, `appName` | `info`: the opaque build description (`manifest`, `buildVersion`, `deploymentId`, `cdns[]` of `base`/`dir`/`auth`) |
 | `build.cdns` | `info` | `cdns[]` |
 | `build.prereq` | `info` | `name`, `path`, `read` (downloads and parses the manifest) |
 | `shop.shelves` | `country` | `new`, `deals`, `free`, `trending`: arrays in the `store_featured` item shape plus `allTags`; `art`: cover URLs from every promotion, for the signed-out wall |
+| `shop.storeUrl` | `namespace`, `catalogItemId`, `country` | `slug`, `url`: canonical `https://store.epicgames.com/en-US/p/<slug>` for the namespace's product page, or `{}` when unknown |
 | `achievements` | `accessToken`, `namespace`, `accountId`, `locale` | `list[]` of `id`, `name`, `description`, `hidden`, `unlocked`, `unlockedAt` (s), `icon`, `iconLocked` |
 | `cloud.list` | `accessToken`, `accountId`, `appName` | `files[]` of `name`, `modified` (ms, -1 unknown), `hash`, `readLink` |
 | `cloud.writeLinks` | `accessToken`, `accountId`, `appName`, `names[]` | `links`: name → write link |
@@ -203,7 +204,7 @@ completes.
 | `onInstall(done, total, files, filesTotal)` | `(JJII)V` | every file is written and verified |
 | `onLog(line)` | `(Ljava/lang/String;)V` | `manifest …`, `plan …`, the fetch core's lines, `summary …`; also in logcat under `EpicNative` |
 | `beforeReplace(): Boolean` | `()Z` | once, before the first file replaces its destination; `false` or a throw fails the run with nothing replaced |
-| `onComplete(success, cancelled, error, result)` | `(ZZLjava/lang/String;Ljava/lang/String;)V` | terminal. `result` (on success) is JSON: `buildVersion`, `launchExe`, `prereqName`, `prereqPath`, `prereqRead`, `deploymentId`, `diskBytes`, `bytesWritten`, `filesWritten`; `error` is `"cancelled"` on cancel |
+| `onComplete(success, cancelled, error, result)` | `(ZZLjava/lang/String;Ljava/lang/String;)V` | terminal. `result` (on success) is JSON: `buildVersion`, `launchExe`, `args[]`, `prereqName`, `prereqPath`, `prereqRead`, `deploymentId`, `diskBytes`, `bytesWritten`, `filesWritten`; `error` is `"cancelled"` on cancel |
 
 On-disk protocol: game files are staged in `<gameDir>/.droiddeck-epic-staging/*.stage` (owner
 marker `owner` = `DroidDeck Epic staging v1\n`) and renamed over their destination after size and
@@ -421,6 +422,7 @@ safe until `nativeRelease`; call `nativeRelease` exactly once per non-zero handl
 | Listener method | JNI signature | When |
 |---|---|---|
 | `onProgress(doneBytes: Long, totalBytes: Long, phase: String)` | `(JJLjava/lang/String;)V` | `phase` is `preparing` (sign-in check, plan, takeover, keys, manifests; `0`/`0`), `downloading` (the game's depots), `shared` (shared depots) or `registering`. `doneBytes`/`totalBytes` count the depot files (decompressed) of everything this run installs, shared depots included; chunks already correct on disk count as done. At most every 250 ms, plus at every phase change and depot end. |
+| `onLog(line: String)` | `(Ljava/lang/String;)V` | one line for the store log: the run's steps, the fetch core's lines and what each content host refused. Never a token. |
 | `onComplete(ok: Boolean, result: String)` | `(ZLjava/lang/String;)V` | `{"ok":true,"alreadyInstalled":false}` after a download, `{"ok":true,"alreadyInstalled":true}` when the game was already fully installed at the current build (nothing downloaded or written), or `{"ok":false,"error":"…"}`: `cancelled`, `not_signed_in`, `already_running` (a run for the same app is active), `not_owned`, `free_license_refused`, `library_not_in_libraryfolders` (no `libraryfolders.vdf` entry has the guest path), `not_enough_space: need … MiB, have … MiB`, `access_denied: depot <id>`, or a short message for network and disk failures. |
 
 What a run does, in order:
@@ -438,7 +440,11 @@ What a run does, in order:
    no temp files, no space reservation, each file trimmed to its exact size when its last chunk
    lands. A chunk used several times is fetched once. Files already on disk are read back chunk by
    chunk and only wrong or missing chunks are fetched (resume, update, taking over a client's
-   partial files).
+   partial files). A content host that answers HTTP 403 gets an access token for the app, depot and
+   host (`ContentServerDirectory.GetCDNAuthToken`), which its URLs then carry as the query until
+   shortly before it expires. A host that still refuses, or that Steam gives no token for, is left
+   out for the rest of the run, unless a depot it did not refuse has no other host; the run fails once
+   a depot was refused by every server of the directory.
 4. Shared depots go into the library that holds `appmanifest_<fromAppId>.acf` (else the Steam
    root's own library), folder `steamapps/common/<that app's installdir>`; a shared depot already
    installed at the planned manifest is skipped.
@@ -496,5 +502,15 @@ Lines go to logcat under `GogNative` and `EpicNative` (the Amazon module logs on
 (`fetch-start`, `fetch-window`, `throughput`, `fetch-end`, `summary`) is unchanged, so its tuning
 notes still read against a DroidDeck log.
 
-The Steam module logs under `DroidDeckSteam` and never logs a token; its chunk downloads go
-through the fetch core with the label `steam depot=<id>`.
+The Steam module logs its session under `DroidDeckSteam` and never logs a token. An install or
+export sends its lines through `onLog`; its chunk downloads go through the fetch core with the label
+`steam depot=<id>`. What content hosts refuse reads:
+
+| Line | Meaning |
+|---|---|
+| `cdn-servers count=<n> types=<type>:<n>,…` | the servers Steam's directory offers for the app |
+| `cdn-refused host= type= depot= status=403 signed=no next=ask-steam` | a host refused; a token is asked for |
+| `cdn-refused … signed=yes next=renew` | a token that had worked ran out |
+| `cdn-signed host= type= depot= valid_for=` | Steam gave a token |
+| `cdn-dropped host= type= depot= reason=` | the host is left out: `refused-while-signed`, `steam-refused-access eresult=…`, `steam-has-no-access-for-it` (an empty token) or `steam-did-not-answer` |
+| `manifest-error depot= host= type= attempt= msg=` | another failure of a manifest request; an expired request code is HTTP 401 |
