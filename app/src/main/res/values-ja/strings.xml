@@ -5198,6 +5198,7 @@
     <string name="fx_fault_read_only">読み取り専用のストレージです</string>
     <string name="fx_fault_missing">すでに存在しません</string>
     <string name="fx_fault_exists">その名前はすでに使われています</string>
+    <string name="fx_fault_changed">その後変更されたため、そのまま残しました</string>
     <string name="fx_fault_name">ここでは使えない名前です</string>
     <string name="fx_fault_links">このストレージではリンクを使えません</string>
     <string name="fx_fault_outside">アーカイブの外を指しています</string>

@@ -5228,6 +5228,7 @@
     <string name="fx_fault_read_only">Speicher ist schreibgeschützt</string>
     <string name="fx_fault_missing">Nicht mehr vorhanden</string>
     <string name="fx_fault_exists">Name ist bereits vergeben</string>
+    <string name="fx_fault_changed">Seitdem geändert, daher unverändert gelassen</string>
     <string name="fx_fault_name">Name ist hier nicht zulässig</string>
     <string name="fx_fault_links">Verknüpfungen funktionieren auf diesem Speicher nicht</string>
     <string name="fx_fault_outside">Verweist auf einen Ort außerhalb des Archivs</string>

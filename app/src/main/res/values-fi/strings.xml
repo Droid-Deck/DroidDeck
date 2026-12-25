@@ -5228,6 +5228,7 @@
     <string name="fx_fault_read_only">Tallennustila on vain luku -tilassa</string>
     <string name="fx_fault_missing">Ei ole enää olemassa</string>
     <string name="fx_fault_exists">Nimi on jo käytössä</string>
+    <string name="fx_fault_changed">Se on muuttunut sen jälkeen, joten se jätettiin ennalleen</string>
     <string name="fx_fault_name">Nimi ei kelpaa tässä</string>
     <string name="fx_fault_links">Linkit eivät toimi tässä tallennustilassa</string>
     <string name="fx_fault_outside">Osoittaa arkiston ulkopuolelle</string>

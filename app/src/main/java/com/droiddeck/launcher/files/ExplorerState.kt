@@ -17,6 +17,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.droiddeck.launcher.ui.AgentPhotos
@@ -61,6 +62,8 @@ internal class PaneTab(place: Place, root: File, private val options: () -> List
     var query by mutableStateOf("")
     var deep by mutableStateOf(false)
     var found by mutableStateOf<List<FileEntry>?>(null)
+    /** Folders the search could not look into. */
+    var unread by mutableStateOf<List<File>>(emptyList())
     var selecting by mutableStateOf(false)
     var selected by mutableStateOf<Set<String>>(emptySet())
     var sizes by mutableStateOf<Map<String, Long>>(emptyMap())
@@ -150,7 +153,12 @@ internal class ExplorerState(context: Context, private val scope: CoroutineScope
     var secondWanted by mutableStateOf(prefs.getBoolean("fxSecond", true))
         private set
     var dialog by mutableStateOf<ExplorerDialog?>(null)
-    var viewer by mutableStateOf<Viewer?>(null)
+    private var shownViewer by mutableStateOf<Viewer?>(null)
+    var viewer: Viewer?
+        get() = shownViewer
+        set(value) { supersede(); shownViewer = value }
+    /** Moves on with everything the person opens or leaves, so a file that took long to open does not come up over something newer. */
+    private var asked = 0
     var opening by mutableStateOf<String?>(null)
     var notice by mutableStateOf<FileFault?>(null)
     var favorites by mutableIntStateOf(0)
@@ -264,13 +272,19 @@ internal class ExplorerState(context: Context, private val scope: CoroutineScope
     private fun hidesFiles(place: Place): Boolean = place is Place.Folder && AllFilesAccess.mayHideFilesIn(place.dir.path) &&
         !(pick?.onlyImages == true && AgentPhotos.access(context) == AgentPhotos.Access.ALL)
 
+    /** Drops whatever is still being opened. */
+    fun supersede() {
+        asked++
+        opening = null
+    }
+
     fun refresh() {
         reload(sides[0].tab)
         if (split || secondShown) reload(sides[1].tab)
     }
 
-    private fun reload(tab: PaneTab) {
-        load(tab, quiet = true)
+    private fun reload(tab: PaneTab, quiet: Boolean = true) {
+        load(tab, quiet)
         if (tab.found != null) search(tab, tab.query, quiet = true)
     }
 
@@ -329,6 +343,7 @@ internal class ExplorerState(context: Context, private val scope: CoroutineScope
     // Going places
 
     fun go(place: Place, tab: PaneTab = this.tab, root: File = if (place is Place.Folder && isWithin(place.dir, tab.root)) tab.root else rootFor(place), record: Boolean = true) {
+        supersede()
         if (place == tab.place) return load(tab)
         if (record) {
             tab.back += tab.place to tab.root
@@ -405,7 +420,7 @@ internal class ExplorerState(context: Context, private val scope: CoroutineScope
     fun showSplit(on: Boolean) {
         if (split == on) return
         split = on
-        if (on) load(sides[1].tab) else {
+        if (on) reload(sides[1].tab, quiet = false) else {
             if (active == 1) {
                 val kept = sides[1].tab
                 active = 0
@@ -424,7 +439,7 @@ internal class ExplorerState(context: Context, private val scope: CoroutineScope
     fun secondScreen(on: Boolean) {
         secondShown = on
         active = 0
-        if (on) load(sides[1].tab, quiet = sides[1].tab.read.isNotEmpty())
+        if (on) reload(sides[1].tab, quiet = sides[1].tab.read.isNotEmpty())
     }
 
     fun swapSides() {
@@ -453,14 +468,16 @@ internal class ExplorerState(context: Context, private val scope: CoroutineScope
         side.tabs[index].run { loadJob?.cancel(); searchJob?.cancel(); sizeJob?.cancel() }
         side.tabs.removeAt(index)
         if (side.index > index || side.index > side.tabs.lastIndex) side.index--
-        load(side.tab, quiet = true)
+        supersede()
+        reload(side.tab)
         remember()
     }
 
     fun showTab(side: PaneSide, index: Int) {
         side.index = index.coerceIn(0, side.tabs.lastIndex)
         active = sides.indexOf(side)
-        load(side.tab, quiet = side.tab.read.isNotEmpty())
+        supersede()
+        reload(side.tab, quiet = side.tab.read.isNotEmpty())
         remember()
     }
 
@@ -479,6 +496,7 @@ internal class ExplorerState(context: Context, private val scope: CoroutineScope
         tab.query = query
         tab.deep = deep
         tab.searchJob?.cancel()
+        if (!quiet) tab.unread = emptyList()
         val dir = tab.dir
         if (!deep || query.isBlank() || dir == null) {
             tab.found = null
@@ -488,16 +506,20 @@ internal class ExplorerState(context: Context, private val scope: CoroutineScope
             delay(250)
             if (!quiet) tab.found = emptyList()
             val hits = ArrayList<FileEntry>()
-            FileSearch.walk(dir, query, options.showHidden) { batch ->
+            val unread = FileSearch.walk(dir, query, options.showHidden, ::guarded) { batch ->
                 hits += batch
                 if (!quiet) withContext(Dispatchers.Main) { tab.found = hits.toList() }
             }
+            tab.unread = unread
             if (quiet) {
                 tab.found = hits.toList()
                 tab.selected = tab.selected.intersect(hits.map { it.key }.toSet())
             }
         }
     }
+
+    private fun guarded(folder: File, cancelled: () -> Boolean): List<FileEntry>? =
+        if (ProtectedFiles.covers(folder)) runCatching { ProtectedFiles.tree(context, folder, cancelled) }.getOrNull() else null
 
     fun stopSearch(tab: PaneTab) {
         tab.searchJob?.cancel()
@@ -679,12 +701,15 @@ internal class ExplorerState(context: Context, private val scope: CoroutineScope
 
     /** Runs [then] with a file the app can open: itself, or a copy of what is in an archive or a protected folder. */
     fun withFile(entry: FileEntry, then: (File) -> Unit) {
+        supersede()
+        val mine = asked
         if (entry.inner == null && !ProtectedFiles.covers(entry.file)) return then(entry.file)
         scope.launch {
             opening = entry.name
             val result = withContext(Dispatchers.IO) {
                 runCatching { if (entry.inner != null) unpackOne(entry) else ProtectedFiles.fetch(context, entry.file) }
             }
+            if (mine != asked) return@launch
             opening = null
             result.onSuccess(then).onFailure { error ->
                 if (error is ArchiveException && FileFault.of(error) == FileFault.PASSWORD) {
@@ -696,7 +721,11 @@ internal class ExplorerState(context: Context, private val scope: CoroutineScope
 
     /** Runs [then] with what [read] finds in a file, which can take a while. */
     fun <T> inspect(read: () -> T, then: (T) -> Unit) {
-        scope.launch { then(withContext(Dispatchers.IO) { read() }) }
+        val mine = asked
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { read() }
+            if (mine == asked) then(result)
+        }
     }
 
     private fun unpackOne(entry: FileEntry): File {
@@ -709,6 +738,7 @@ internal class ExplorerState(context: Context, private val scope: CoroutineScope
             override fun onItem(name: String) = Unit
             override fun onBytes(count: Long) = Unit
             override fun place(target: File, size: Long, modified: Long) = target
+            override fun mayReplace(target: File) = true
             override fun skipped(path: String, why: FileFault) = Unit
         })
         if (!target.isFile) throw FileFaultException(FileFault.DAMAGED)
@@ -768,14 +798,33 @@ internal object FileSearch {
         return next == pattern.size
     }
 
-    suspend fun walk(dir: File, query: String, hidden: Boolean, onFound: suspend (List<FileEntry>) -> Unit) = withContext(Dispatchers.IO) {
+    /**
+     * Returns the folders that could not be read. [guarded] is asked for everything below such a folder first, and gives null
+     * when it cannot tell either.
+     */
+    suspend fun walk(
+        dir: File, query: String, hidden: Boolean, guarded: (File, () -> Boolean) -> List<FileEntry>?, onFound: suspend (List<FileEntry>) -> Unit,
+    ): List<File> = withContext(Dispatchers.IO) {
+        val unread = ArrayList<File>()
         val waiting = ArrayDeque(listOf(dir))
         var batch = ArrayList<FileEntry>()
         var total = 0
         var sent = System.nanoTime()
         while (waiting.isNotEmpty() && total < LIMIT) {
             ensureActive()
-            for (file in waiting.removeFirst().listFiles().orEmpty()) {
+            val folder = waiting.removeFirst()
+            val inside = folder.listFiles()
+            if (inside == null && folder.exists()) {
+                val below = guarded(folder) { !isActive }
+                ensureActive()
+                if (below == null) unread += folder
+                else for (entry in below) {
+                    if (total >= LIMIT) break
+                    if (!hidden && entry.file.path.removePrefix(folder.path).contains(File.separator + ".")) continue
+                    if (matches(entry.name, query)) { batch += entry; total++ }
+                }
+            }
+            for (file in inside.orEmpty()) {
                 if ((!hidden && file.name.startsWith(".")) || file.name == FileTrash.FOLDER) continue
                 if (matches(file.name, query)) FileEntry.of(file)?.let { batch += it; total++ }
                 if (file.isDirectory && !FileOps.isSymlink(file)) waiting += file
@@ -787,5 +836,6 @@ internal object FileSearch {
             }
         }
         if (batch.isNotEmpty()) onFound(batch)
+        unread
     }
 }

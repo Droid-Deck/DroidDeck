@@ -5228,6 +5228,7 @@
     <string name="fx_fault_read_only">Αποθηκευτικός χώρος μόνο για ανάγνωση</string>
     <string name="fx_fault_missing">Δεν υπάρχει πλέον</string>
     <string name="fx_fault_exists">Το όνομα χρησιμοποιείται ήδη</string>
+    <string name="fx_fault_changed">Έχει αλλάξει από τότε, οπότε έμεινε ως έχει</string>
     <string name="fx_fault_name">Το όνομα δεν επιτρέπεται εδώ</string>
     <string name="fx_fault_links">Οι σύνδεσμοι δεν λειτουργούν σε αυτόν τον αποθηκευτικό χώρο</string>
     <string name="fx_fault_outside">Δείχνει έξω από το συμπιεσμένο αρχείο</string>

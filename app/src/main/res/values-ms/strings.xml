@@ -5200,6 +5200,7 @@
     <string name="fx_fault_read_only">Storan baca sahaja</string>
     <string name="fx_fault_missing">Sudah tiada</string>
     <string name="fx_fault_exists">Nama itu sudah digunakan</string>
+    <string name="fx_fault_changed">Ia telah berubah sejak itu, jadi dibiarkan seadanya</string>
     <string name="fx_fault_name">Nama tidak dibenarkan di sini</string>
     <string name="fx_fault_links">Pautan tidak berfungsi pada storan ini</string>
     <string name="fx_fault_outside">Menghala ke luar arkib</string>

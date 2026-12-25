@@ -5228,6 +5228,7 @@
     <string name="fx_fault_read_only">Хранилище само за четене</string>
     <string name="fx_fault_missing">Вече не е там</string>
     <string name="fx_fault_exists">Това име е заето</string>
+    <string name="fx_fault_changed">Променено е междувременно, затова е оставено както е</string>
     <string name="fx_fault_name">Това име не е разрешено тук</string>
     <string name="fx_fault_links">Връзките не работят в това хранилище</string>
     <string name="fx_fault_outside">Сочи извън архива</string>

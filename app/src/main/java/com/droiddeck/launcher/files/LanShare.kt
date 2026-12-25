@@ -91,10 +91,31 @@ internal object LanShare {
 /** Plain HTTP/1.1, one request per connection. */
 internal class ShareServer(
     private val root: File, address: InetAddress, wantedPort: Int, private val pin: String, private val page: () -> ByteArray, private val labels: JSONObject,
-    private val idleMs: Long, private val onChange: () -> Unit, private val onClosed: (ShareServer) -> Unit,
+    private val idleMs: Long, private val onChange: () -> Unit, private val onClosed: (ShareServer) -> Unit, private val setupMs: Long = 15_000,
 ) {
+    /** Until [trusted], everything a visitor sends has to arrive within one deadline, or a few slow ones could hold every place. */
+    private class Incoming(private val client: Socket, setupMs: Long) : java.io.FilterInputStream(client.getInputStream()) {
+        private val end = System.nanoTime() + setupMs * 1_000_000
+        private var trusted = false
+
+        fun trust() {
+            trusted = true
+            client.soTimeout = READ_MS
+        }
+
+        private fun wait() {
+            if (trusted) return
+            val left = (end - System.nanoTime()) / 1_000_000
+            if (left <= 0) throw java.net.SocketTimeoutException()
+            client.soTimeout = left.coerceAtMost(READ_MS.toLong()).toInt()
+        }
+
+        override fun read(): Int { wait(); return super.read() }
+        override fun read(b: ByteArray, off: Int, len: Int): Int { wait(); return super.read(b, off, len) }
+    }
+
     private class Refused(val code: Int) : IOException(code.toString())
-    private class Request(val method: String, val path: String, val query: Map<String, String>, val headers: Map<String, String>, val body: InputStream) {
+    private class Request(val method: String, val path: String, val query: Map<String, String>, val headers: Map<String, String>, val body: InputStream, val trust: () -> Unit) {
         val length: Long get() = headers["content-length"]?.toLongOrNull()?.takeIf { it >= 0 } ?: throw Refused(411)
     }
 
@@ -148,11 +169,11 @@ internal class ShareServer(
     }
 
     private fun serve(client: Socket) {
-        client.soTimeout = 30_000
+        val incoming = Incoming(client, setupMs)
         val out = BufferedOutputStream(client.getOutputStream(), 64 * 1024)
         busy.incrementAndGet()
         try {
-            val request = read(BufferedInputStream(client.getInputStream(), 64 * 1024)) ?: return
+            val request = read(BufferedInputStream(incoming, 64 * 1024), incoming::trust) ?: return
             try {
                 answer(request, out)
             } catch (e: Refused) {
@@ -169,7 +190,7 @@ internal class ShareServer(
         }
     }
 
-    private fun read(input: InputStream): Request? {
+    private fun read(input: InputStream, trust: () -> Unit): Request? {
         var left = 32 * 1024
         fun line(): String? {
             val bytes = java.io.ByteArrayOutputStream()
@@ -190,7 +211,7 @@ internal class ShareServer(
             headers[next.substringBefore(':').trim().lowercase()] = next.substringAfter(':', "").trim()
         }
         val query = first[1].substringAfter('?', "").split('&').filter { '=' in it }.associate { decode(it.substringBefore('=')) to decode(it.substringAfter('=')) }
-        return Request(first[0], first[1].substringBefore('?'), query, headers, input)
+        return Request(first[0], first[1].substringBefore('?'), query, headers, input, trust)
     }
 
     private fun decode(text: String): String = try { URLDecoder.decode(text, "UTF-8") } catch (_: IllegalArgumentException) { throw IOException("bad address") }
@@ -205,6 +226,7 @@ internal class ShareServer(
         }
         val cookie = request.headers["cookie"].orEmpty().split(';').map { it.trim() }.firstOrNull { it.startsWith("files=") }?.substringAfter('=')
         if (cookie == null || !same(cookie, token)) throw Refused(401)
+        request.trust()
         if (request.method != "GET" && request.headers["x-files"] != "1") throw Refused(403)
         val target = resolve(request.query["path"].orEmpty())
         when (request.method + " " + request.path) {
@@ -311,6 +333,8 @@ internal class ShareServer(
         val length = request.length
         if (target == root || FileNames.problem(target.name, parent) != null) throw Refused(400)
         if (length > parent.usableSpace) throw Refused(507)
+        // Files from before 1970 have a negative date, which a file here cannot be given.
+        val modified = request.query["time"]?.toLongOrNull()?.takeIf { it >= 0 }
         val part = File.createTempFile(".droiddeck-", ".part", parent)
         try {
             part.outputStream().use { file ->
@@ -325,7 +349,7 @@ internal class ShareServer(
                 file.fd.sync()
             }
             val placed = committing { place(part, target) }
-            request.query["time"]?.toLongOrNull()?.let { placed.setLastModified(it) }
+            modified?.let { placed.setLastModified(it) }
             onChange()
             json(out, JSONObject().put("name", placed.name))
         } finally {
@@ -382,6 +406,7 @@ internal class ShareServer(
 
     private companion object {
         const val MAX_CLIENTS = 12
+        private const val READ_MS = 30_000
         const val MAX_WRONG = 8
     }
 }

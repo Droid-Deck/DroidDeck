@@ -5198,6 +5198,7 @@
     <string name="fx_fault_read_only">읽기 전용 저장소입니다</string>
     <string name="fx_fault_missing">더 이상 없습니다</string>
     <string name="fx_fault_exists">이미 사용 중인 이름입니다</string>
+    <string name="fx_fault_changed">그 후 변경되어 그대로 두었습니다</string>
     <string name="fx_fault_name">여기에서는 사용할 수 없는 이름입니다</string>
     <string name="fx_fault_links">이 저장소에서는 링크가 작동하지 않습니다</string>
     <string name="fx_fault_outside">압축 파일 바깥을 가리킵니다</string>

@@ -5228,6 +5228,7 @@
     <string name="fx_fault_read_only">Skrivskyddad lagring</string>
     <string name="fx_fault_missing">Finns inte längre</string>
     <string name="fx_fault_exists">Namnet är upptaget</string>
+    <string name="fx_fault_changed">Den har ändrats sedan dess och lämnades därför orörd</string>
     <string name="fx_fault_name">Namnet är inte tillåtet här</string>
     <string name="fx_fault_links">Länkar fungerar inte på den här lagringen</string>
     <string name="fx_fault_outside">Pekar utanför arkivet</string>

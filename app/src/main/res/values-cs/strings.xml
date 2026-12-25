@@ -5308,6 +5308,7 @@
     <string name="fx_fault_read_only">Úložiště jen pro čtení</string>
     <string name="fx_fault_missing">Už tam není</string>
     <string name="fx_fault_exists">Tento název je už obsazený</string>
+    <string name="fx_fault_changed">Mezitím se to změnilo, proto to zůstalo beze změny</string>
     <string name="fx_fault_name">Název zde není povolen</string>
     <string name="fx_fault_links">Odkazy na tomto úložišti nefungují</string>
     <string name="fx_fault_outside">Odkazuje mimo archiv</string>

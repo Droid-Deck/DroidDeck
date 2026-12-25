@@ -5265,6 +5265,7 @@
     <string name="fx_fault_read_only">Stockage en lecture seule</string>
     <string name="fx_fault_missing">N\'existe plus</string>
     <string name="fx_fault_exists">Ce nom est déjà pris</string>
+    <string name="fx_fault_changed">Modifié depuis, donc laissé tel quel</string>
     <string name="fx_fault_name">Nom non autorisé ici</string>
     <string name="fx_fault_links">Les liens ne fonctionnent pas sur ce stockage</string>
     <string name="fx_fault_outside">Pointe hors de l\'archive</string>

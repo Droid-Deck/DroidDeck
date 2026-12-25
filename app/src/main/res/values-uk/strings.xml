@@ -5308,6 +5308,7 @@
     <string name="fx_fault_read_only">Сховище лише для читання</string>
     <string name="fx_fault_missing">Більше не існує</string>
     <string name="fx_fault_exists">Ця назва вже зайнята</string>
+    <string name="fx_fault_changed">Відтоді змінилося, тому залишено як є</string>
     <string name="fx_fault_name">Така назва тут недопустима</string>
     <string name="fx_fault_links">Посилання не працюють у цьому сховищі</string>
     <string name="fx_fault_outside">Вказує за межі архіву</string>

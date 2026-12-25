@@ -5198,6 +5198,7 @@
     <string name="fx_fault_read_only">只读存储</string>
     <string name="fx_fault_missing">已不存在</string>
     <string name="fx_fault_exists">该名称已被使用</string>
+    <string name="fx_fault_changed">此后已更改，因此保持原样</string>
     <string name="fx_fault_name">此处不允许使用该名称</string>
     <string name="fx_fault_links">此存储不支持链接</string>
     <string name="fx_fault_outside">指向压缩包之外</string>

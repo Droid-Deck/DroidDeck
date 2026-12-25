@@ -68,6 +68,39 @@ class ShareServerTest {
         assertFalse(File(root, "new.txt").exists())
     }
 
+    @Test fun `a visitor who dawdles before the pin loses the place`() {
+        val quick = ShareServer(root, InetAddress.getLoopbackAddress(), 0, PIN, { "page".toByteArray() }, JSONObject(), 60_000, {}, {}, setupMs = 600)
+        try {
+            for (start in listOf("G", "POST /login HTTP/1.1\r\nHost: 127.0.0.1:${quick.port}\r\nContent-Length: 60\r\n\r\n")) {
+                Socket(InetAddress.getLoopbackAddress(), quick.port).use { socket ->
+                    socket.soTimeout = 100
+                    val began = System.nanoTime()
+                    socket.getOutputStream().write(start.toByteArray())
+                    var closed = false
+                    while (!closed && System.nanoTime() - began < 10_000_000_000L) {
+                        closed = try {
+                            socket.getOutputStream().write('1'.code)
+                            socket.getInputStream().read() < 0
+                        } catch (_: java.net.SocketTimeoutException) {
+                            false
+                        } catch (_: java.io.IOException) {
+                            true
+                        }
+                    }
+                    assertTrue(closed)
+                }
+            }
+        } finally {
+            quick.close()
+        }
+    }
+
+    @Test fun `an upload with a date before 1970 still arrives`() {
+        signIn()
+        assertEquals(200, ask("PUT", "/file?path=old.txt&time=-1", "old".toByteArray(), mine).code)
+        assertEquals("old", File(root, "old.txt").readText())
+    }
+
     @Test fun `a listing shows the folder and downloads keep their bytes`() {
         signIn()
         val items = JSONObject(ask("GET", "/list?path=").text).getJSONArray("items")

@@ -113,6 +113,7 @@ internal fun PaneView(state: ExplorerState, side: PaneSide, modifier: Modifier =
     val pal = LocalPalette.current
     Column(modifier) {
         if (tab.partial) AccessRow(state)
+        if (tab.found != null && tab.unread.isNotEmpty()) UnreadRow(state, tab)
         Box(
             Modifier.weight(1f).fillMaxWidth().testTag("files-pane-$index")
                 .onFocusChanged { if (it.hasFocus) state.active = index }
@@ -138,6 +139,17 @@ private fun AccessRow(state: ExplorerState) = Row(
 ) {
     Text(stringResource(R.string.fx_needs_all_files), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, modifier = Modifier.weight(1f))
     SecondaryButton(stringResource(R.string.upd_open_settings), compact = true) { AllFilesAccess.open(state.context) }
+}
+
+/** Names the folders a search had to leave out. */
+@Composable
+private fun UnreadRow(state: ExplorerState, tab: PaneTab) = Row(
+    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp).testTag("files-unread"),
+    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+) {
+    val names = tab.unread.joinToString(", ") { it.path.removePrefix(tab.dir?.path.orEmpty()).trimStart('/').ifEmpty { it.name } }
+    Text(stringResource(R.string.fx_fault_access) + ": " + names, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+    if (tab.unread.any(ProtectedFiles::covers)) SecondaryButton(stringResource(R.string.fx_protected_connect), compact = true) { state.dialog = ExplorerDialog.Protected }
 }
 
 /** Only appears once a folder has taken long enough to notice. */

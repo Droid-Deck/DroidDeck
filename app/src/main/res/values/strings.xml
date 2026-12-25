@@ -2457,6 +2457,7 @@
     <string name="fx_fault_read_only">Read-only storage</string>
     <string name="fx_fault_missing">No longer there</string>
     <string name="fx_fault_exists">That name is taken</string>
+    <string name="fx_fault_changed">It has changed since, so it was left as it is</string>
     <string name="fx_fault_name">Name not allowed here</string>
     <string name="fx_fault_links">Links don\'t work on this storage</string>
     <string name="fx_fault_outside">Points outside the archive</string>

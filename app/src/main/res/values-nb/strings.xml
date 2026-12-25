@@ -5228,6 +5228,7 @@
     <string name="fx_fault_read_only">Skrivebeskyttet lagring</string>
     <string name="fx_fault_missing">Finnes ikke lenger</string>
     <string name="fx_fault_exists">Navnet er i bruk</string>
+    <string name="fx_fault_changed">Den er endret siden, så den ble latt være</string>
     <string name="fx_fault_name">Navnet er ikke tillatt her</string>
     <string name="fx_fault_links">Lenker virker ikke på denne lagringen</string>
     <string name="fx_fault_outside">Peker utenfor arkivet</string>

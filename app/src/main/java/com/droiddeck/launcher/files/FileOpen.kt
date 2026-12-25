@@ -11,6 +11,7 @@ internal object FileOpen {
     private const val TEXT_LIMIT = 4L * 1024 * 1024
 
     fun open(context: Context, state: ExplorerState, tab: PaneTab, entry: FileEntry) {
+        state.supersede()
         when {
             entry.trashId != null -> state.dialog = ExplorerDialog.Trashed(entry)
             entry.isDirectory && entry.inner != null -> state.go(Place.Archive(entry.file, entry.inner), tab)
@@ -57,7 +58,7 @@ internal object FileOpen {
     }
 
     /** The web address in a Windows internet shortcut. Anything but a web address is left alone. */
-    internal fun link(file: File): Uri? = runCatching {
+    internal fun link(file: File): Uri? = if (!file.isFile) null else runCatching {
         val head = ByteArray(8192)
         val read = FileInputStream(file).use { it.read(head) }.coerceAtLeast(0)
         String(head, 0, read, Charsets.UTF_8).lineSequence().firstOrNull { it.startsWith("URL=", ignoreCase = true) }?.substring(4)?.trim()

@@ -5308,6 +5308,7 @@
     <string name="fx_fault_read_only">Pamięć tylko do odczytu</string>
     <string name="fx_fault_missing">Już nie istnieje</string>
     <string name="fx_fault_exists">Ta nazwa jest zajęta</string>
+    <string name="fx_fault_changed">Od tego czasu uległo zmianie, więc pozostawiono bez zmian</string>
     <string name="fx_fault_name">Niedozwolona nazwa w tym miejscu</string>
     <string name="fx_fault_links">Dowiązania nie działają w tej pamięci</string>
     <string name="fx_fault_outside">Wskazuje poza archiwum</string>

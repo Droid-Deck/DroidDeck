@@ -5228,6 +5228,7 @@
     <string name="fx_fault_read_only">Csak olvasható tárhely</string>
     <string name="fx_fault_missing">Már nincs ott</string>
     <string name="fx_fault_exists">Ez a név már foglalt</string>
+    <string name="fx_fault_changed">Azóta megváltozott, ezért érintetlen maradt</string>
     <string name="fx_fault_name">Ez a név itt nem engedélyezett</string>
     <string name="fx_fault_links">A hivatkozások nem működnek ezen a tárhelyen</string>
     <string name="fx_fault_outside">Az archívumon kívülre mutat</string>

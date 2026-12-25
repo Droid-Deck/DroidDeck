@@ -118,4 +118,31 @@ class FileListingTest {
             file.delete()
         }
     }
+
+    @Test fun aSearchAsksForWhatItCannotReadAndNamesTheRest() {
+        val root = java.nio.file.Files.createTempDirectory("search").toFile()
+        try {
+            File(root, "open").mkdir()
+            File(root, "open/save.dat").writeText("x")
+            fun shut(name: String) = object : File(root, name) { override fun listFiles(): Array<File>? = null }.apply { mkdir() }
+            val guarded = shut("guarded")
+            val closed = shut("closed")
+            val top = object : File(root.path) { override fun listFiles(): Array<File> = arrayOf(File(root, "open"), guarded, closed) }
+            val found = ArrayList<String>()
+            val unread = kotlinx.coroutines.runBlocking {
+                FileSearch.walk(top, "save", hidden = false, guarded = { folder, _ ->
+                    if (folder != guarded) null
+                    else listOf("a/save.1", ".x/save.2", "other").map { File(folder, it).let { file -> FileEntry(file, file.name, false, 1, 1) } }
+                }) { batch -> found += batch.map { it.name } }
+            }
+            assertEquals(listOf("save.dat", "save.1"), found)
+            assertEquals(listOf<File>(closed), unread)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun aLinkIsOnlyReadFromAnOrdinaryFile() {
+        assertNull(FileOpen.link(java.nio.file.Files.createTempDirectory("link").toFile().apply { deleteOnExit() }))
+    }
 }

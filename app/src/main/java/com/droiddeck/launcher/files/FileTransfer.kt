@@ -15,17 +15,24 @@ import kotlin.math.abs
 
 /** Copies, moves and removes trees for one task. A source is only removed once its copy is complete and on the disk. */
 internal class FileTransfer(private val host: ArchiveHost, private val failed: (String, Throwable) -> Unit, private val changed: () -> Unit) {
-    /** [stamp] is the copy's own date, by which a file that has since taken its place shows. */
-    private class Copied(val from: File, val to: File?, val size: Long, val modified: Long, val stamp: Long = 0, val merged: Boolean = false)
+    /** [mark] is what the copy was once it had its name. */
+    private class Copied(val from: File, val to: File?, val size: Long, val modified: Long, val mark: FileMark? = null, val merged: Boolean = false)
 
     /** Everything new this made, each with where it came from. A folder stands for all that is in it. */
     val landed = ArrayList<Pair<File, File>>()
+    /** What each of [landed] was when it got there. */
+    val marks = HashMap<File, FileMark>()
     /** Folders whose contents went into one that was already there, and which are gone since. */
     val merged = ArrayList<File>()
 
     private val waiting = ArrayList<Copied>()
     private var waitingBytes = 0L
     private val limits = HashMap<String, Long>()
+
+    private fun land(from: File, to: File) {
+        landed += from to to
+        FileMark.of(to)?.let { marks[to] = it }
+    }
 
     fun measure(files: List<File>): Pair<Long, Int> {
         var bytes = 0L
@@ -54,6 +61,9 @@ internal class FileTransfer(private val host: ArchiveHost, private val failed: (
     /** Where [from] ended up, or null when nothing of it was copied. */
     fun copy(from: File, to: File): File? = copyTree(from, if (same(from, to)) FileNames.free(to) else to, moving = false, record = true)
 
+    /** A move between volumes. The original goes at the next [settle]. */
+    internal fun copyToMove(from: File, to: File): File? = copyTree(from, to, moving = true, record = true)
+
     fun move(from: File, to: File): File? {
         host.checkpoint()
         if (same(from, to) && from.name == to.name) return null
@@ -75,18 +85,16 @@ internal class FileTransfer(private val host: ArchiveHost, private val failed: (
                 return to
             }
         }
-        if (!sameVolume(from, to)) return copyTree(from, to, moving = true, record = true)
+        if (!sameVolume(from, to)) return copyToMove(from, to)
         return try {
             to.parentFile?.let { if (!it.isDirectory && !it.mkdirs()) throw FileFaultException(FileFault.NO_ACCESS, it.path) }
-            val fresh = !FileNames.exists(to)
             val target = host.place(to, if (from.isDirectory && !FileOps.isSymlink(from)) -1 else from.length(), from.lastModified()) ?: return null
             host.onItem(from.name)
-            val made = fresh || target != to
-            val placed = FileNames.put(from, target, over = !made)
-            if (made) landed += from to placed
+            val (placed, over) = host.commit(from, target)
+            if (!over) land(from, placed)
             placed
         } catch (e: AtomicMoveNotSupportedException) {
-            copyTree(from, to, moving = true, record = true)
+            copyToMove(from, to)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -106,7 +114,7 @@ internal class FileTransfer(private val host: ArchiveHost, private val failed: (
             val target = if (to.isDirectory) to else if (FileNames.exists(to)) host.place(to, -1, from.lastModified()) ?: return null else to
             val fresh = !target.isDirectory
             if (fresh && !target.mkdirs()) throw IOException("Could not create ${target.path}")
-            if (fresh && record) landed += from to target
+            if (fresh && record) land(from, target)
             val modified = from.lastModified()
             children.forEach { copyTree(it, File(target, it.name), moving, record && !fresh) }
             if (modified > 0) target.setLastModified(modified)
@@ -121,21 +129,19 @@ internal class FileTransfer(private val host: ArchiveHost, private val failed: (
     }
 
     private fun copyLink(from: File, to: File, moving: Boolean, record: Boolean): File? {
-        val fresh = !FileNames.exists(to)
         val target = host.place(to, 0, from.lastModified()) ?: return null
         host.onItem(from.name)
         val points = Files.readSymbolicLink(from.toPath())
         val part = File(target.absoluteFile.parentFile, ".droiddeck-${UUID.randomUUID()}.part")
-        val made = fresh || target != to
-        val placed = try {
+        val (placed, over) = try {
             Files.createSymbolicLink(part.toPath(), points)
-            FileNames.put(part, target, over = !made)
+            host.commit(part, target)
         } catch (e: IOException) {
             throw FileFaultException(FileFault.LINKS, e.message)
         } finally {
             Files.deleteIfExists(part.toPath())
         }
-        if (record && made) landed += from to placed
+        if (record && !over) land(from, placed)
         if (moving) waiting += Copied(from, placed, -1, 0)
         return placed
     }
@@ -146,12 +152,10 @@ internal class FileTransfer(private val host: ArchiveHost, private val failed: (
         val parent = to.absoluteFile.parentFile ?: throw FileFaultException(FileFault.MISSING)
         if (!parent.isDirectory && !parent.mkdirs()) throw FileFaultException(FileFault.NO_ACCESS, parent.path)
         if (size > limits.getOrPut(parent.path) { sizeLimit(parent) }) throw FileFaultException(FileFault.TOO_BIG)
-        val fresh = !FileNames.exists(to)
         val target = host.place(to, size, modified) ?: return null
         host.onItem(from.name)
         val part = File.createTempFile(".droiddeck-", ".part", parent)
-        val made = fresh || target != to
-        val placed = try {
+        val (placed, over) = try {
             FileInputStream(from).channel.use { input ->
                 FileOutputStream(part).channel.use { output ->
                     var at = 0L
@@ -167,13 +171,13 @@ internal class FileTransfer(private val host: ArchiveHost, private val failed: (
             }
             copyMode(from, part)
             if (modified > 0) part.setLastModified(modified)
-            FileNames.put(part, target, over = !made)
+            host.commit(part, target)
         } finally {
             part.delete()
         }
-        if (record && made) landed += from to placed
+        if (record && !over) land(from, placed)
         if (moving) {
-            waiting += Copied(from, placed, size, modified, placed.lastModified())
+            waiting += Copied(from, placed, size, modified, FileMark.of(placed))
             waitingBytes += size
             if (waiting.size >= SETTLE_FILES || waitingBytes >= SETTLE_BYTES) settle()
         }
@@ -199,14 +203,42 @@ internal class FileTransfer(private val host: ArchiveHost, private val failed: (
         waitingBytes = 0
         runCatching { ProcessBuilder("/system/bin/sync").redirectErrorStream(true).start().waitFor(60, TimeUnit.SECONDS) }
         for (one in all.filter { it.to != null }) {
-            // FAT keeps times to two seconds, and may only round them once the file has left memory.
-            val whole = if (one.size < 0) FileNames.exists(one.to!!) else one.to!!.length() == one.size && abs(one.to.lastModified() - one.stamp) <= 2000 &&
-                one.from.length() == one.size && one.from.lastModified() == one.modified
-            if (!whole) failed(one.from.path, FileFaultException(FileFault.OTHER, "The file or its copy changed, so the original was kept"))
-            else runCatching { Files.deleteIfExists(one.from.toPath()) }.onFailure { failed(one.from.path, it) }
+            val copy = FileMark.of(one.to!!)
+            val ours = copy != null && stillCopied(one, copy)
+            // Nothing in this app can change either of the two between this look and the removal.
+            FileNames.naming {
+                if (!ours || FileMark.of(one.to) != copy) failed(one.from.path, FileFaultException(FileFault.CHANGED))
+                else runCatching { Files.deleteIfExists(one.from.toPath()) }.onFailure { failed(one.from.path, it) }
+            }
         }
         all.filter { it.to == null }.forEach { if (it.from.list()?.isEmpty() == true && it.from.delete() && it.merged) merged += it.from }
         changed()
+    }
+
+    private fun stillCopied(one: Copied, copy: FileMark): Boolean {
+        val to = one.to!!
+        if (one.size < 0) return FileOps.isSymlink(to) && runCatching { Files.readSymbolicLink(to.toPath()) == Files.readSymbolicLink(one.from.toPath()) }.getOrDefault(false)
+        // FAT keeps times to two seconds, and may only round them once the file has left memory.
+        if (copy.size != one.size || abs(copy.modified - (one.mark?.modified ?: 0)) > 2000 || one.from.length() != one.size || one.from.lastModified() != one.modified) return false
+        return (copy.id != null && copy.id == one.mark?.id) || runCatching { sameContent(one.from, to) }.getOrDefault(false)
+    }
+
+    private fun sameContent(a: File, b: File): Boolean = FileInputStream(a).use { one ->
+        FileInputStream(b).use { other ->
+            val left = java.io.DataInputStream(one)
+            val right = java.io.DataInputStream(other)
+            val mine = ByteArray(COMPARED)
+            val theirs = ByteArray(COMPARED)
+            var rest = a.length()
+            while (rest > 0) {
+                val next = minOf(rest, COMPARED.toLong()).toInt()
+                left.readFully(mine, 0, next)
+                right.readFully(theirs, 0, next)
+                if (!mine.contentEquals(theirs)) return false
+                rest -= next
+            }
+            one.read() < 0 && other.read() < 0
+        }
     }
 
     fun remove(file: File) {
@@ -229,6 +261,7 @@ internal class FileTransfer(private val host: ArchiveHost, private val failed: (
 
     companion object {
         private const val CHUNK = 4L * 1024 * 1024
+        private const val COMPARED = 256 * 1024
         private const val SETTLE_FILES = 1000
         private const val SETTLE_BYTES = 4L * 1024 * 1024 * 1024
         private const val FAT_LIMIT = 4L * 1024 * 1024 * 1024 - 1

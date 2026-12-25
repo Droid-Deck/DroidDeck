@@ -5228,6 +5228,7 @@
     <string name="fx_fault_read_only">Alleen-lezen opslag</string>
     <string name="fx_fault_missing">Bestaat niet meer</string>
     <string name="fx_fault_exists">Die naam is al in gebruik</string>
+    <string name="fx_fault_changed">Sindsdien gewijzigd, dus ongemoeid gelaten</string>
     <string name="fx_fault_name">Naam hier niet toegestaan</string>
     <string name="fx_fault_links">Koppelingen werken niet op deze opslag</string>
     <string name="fx_fault_outside">Verwijst buiten het archief</string>

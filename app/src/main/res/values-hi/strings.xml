@@ -5228,6 +5228,7 @@
     <string name="fx_fault_read_only">स्टोरेज रीड-ओनली है</string>
     <string name="fx_fault_missing">अब वहां नहीं है</string>
     <string name="fx_fault_exists">यह नाम पहले से लिया जा चुका है</string>
+    <string name="fx_fault_changed">यह तब से बदल गया है, इसलिए इसे वैसे ही छोड़ दिया गया</string>
     <string name="fx_fault_name">यह नाम यहां मान्य नहीं है</string>
     <string name="fx_fault_links">इस स्टोरेज पर लिंक काम नहीं करते</string>
     <string name="fx_fault_outside">आर्काइव के बाहर की ओर इशारा करता है</string>

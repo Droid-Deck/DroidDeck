@@ -5228,6 +5228,7 @@
     <string name="fx_fault_read_only">Skrivebeskyttet lager</string>
     <string name="fx_fault_missing">Findes ikke længere</string>
     <string name="fx_fault_exists">Navnet er optaget</string>
+    <string name="fx_fault_changed">Den er ændret siden og blev derfor ladt i fred</string>
     <string name="fx_fault_name">Navnet er ikke tilladt her</string>
     <string name="fx_fault_links">Links virker ikke på dette lager</string>
     <string name="fx_fault_outside">Peger uden for arkivet</string>

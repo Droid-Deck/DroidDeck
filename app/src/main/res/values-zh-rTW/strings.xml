@@ -5198,6 +5198,7 @@
     <string name="fx_fault_read_only">唯讀儲存空間</string>
     <string name="fx_fault_missing">已不存在</string>
     <string name="fx_fault_exists">這個名稱已被使用</string>
+    <string name="fx_fault_changed">之後已變更，因此保持原狀</string>
     <string name="fx_fault_name">這裡不允許使用這個名稱</string>
     <string name="fx_fault_links">此儲存空間不支援連結</string>
     <string name="fx_fault_outside">指向壓縮檔以外</string>

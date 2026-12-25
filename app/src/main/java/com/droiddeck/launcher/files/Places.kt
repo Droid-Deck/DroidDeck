@@ -91,17 +91,19 @@ internal object PlaceReader {
         })
     }
 
+    private fun unfinished(entry: FileEntry) = entry.name.startsWith(".droiddeck-") && entry.name.endsWith(".part")
+
     private fun folder(context: Context, dir: File): Listing {
         if (ProtectedFiles.covers(dir) && dir.list() == null) {
             if (!ProtectedFiles.ready(context)) return Listing(emptyList(), ReadProblem.PROTECTED)
             return try {
-                Listing(ProtectedFiles.list(context, dir).orEmpty())
+                Listing(ProtectedFiles.list(context, dir).orEmpty().filterNot(::unfinished))
             } catch (e: Exception) {
                 Listing(emptyList(), if (FileFault.of(e) == FileFault.MISSING) ReadProblem.MISSING else ReadProblem.PROTECTED)
             }
         }
         FileListing.read(dir)?.let { all ->
-            val shown = all.filterNot { it.name == FileTrash.FOLDER || (it.name.startsWith(".droiddeck-") && it.name.endsWith(".part")) }
+            val shown = all.filterNot { it.name == FileTrash.FOLDER || unfinished(it) }
             val games = SteamFolders.names(dir)
             return Listing(if (games.isEmpty()) shown else shown.map { entry -> games[entry.name]?.let { entry.copy(note = it) } ?: entry })
         }

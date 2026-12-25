@@ -5201,6 +5201,7 @@
     <string name="fx_fault_read_only">Penyimpanan hanya-baca</string>
     <string name="fx_fault_missing">Sudah tidak ada</string>
     <string name="fx_fault_exists">Nama itu sudah dipakai</string>
+    <string name="fx_fault_changed">Sudah berubah sejak itu, jadi dibiarkan apa adanya</string>
     <string name="fx_fault_name">Nama tidak diizinkan di sini</string>
     <string name="fx_fault_links">Tautan tidak berfungsi di penyimpanan ini</string>
     <string name="fx_fault_outside">Menunjuk ke luar arsip</string>

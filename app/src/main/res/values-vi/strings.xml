@@ -5198,6 +5198,7 @@
     <string name="fx_fault_read_only">Bộ lưu trữ chỉ đọc</string>
     <string name="fx_fault_missing">Không còn tồn tại</string>
     <string name="fx_fault_exists">Tên này đã được dùng</string>
+    <string name="fx_fault_changed">Đã thay đổi kể từ đó nên được giữ nguyên</string>
     <string name="fx_fault_name">Tên không được phép ở đây</string>
     <string name="fx_fault_links">Liên kết không hoạt động trên bộ lưu trữ này</string>
     <string name="fx_fault_outside">Trỏ ra ngoài tệp nén</string>

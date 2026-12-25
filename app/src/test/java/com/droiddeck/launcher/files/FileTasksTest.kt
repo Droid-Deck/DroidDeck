@@ -126,13 +126,17 @@ class FileTasksTest {
     }
 
     @Test fun cancellingARenamePutsEveryNameBack() {
-        val count = 1500
+        val count = 6
         for (n in 0 until count) file(from, "$n", "was $n")
-        val task = FileTask(context, 900_001, TaskSpec.Rename((0 until count).map { File(from, "$it") to File(from, "${it + 1}") }), {}, {})
-        val runner = Thread(task::run).apply { start() }
-        while (task.view().doneItems < 5 && runner.isAlive) Thread.yield()
-        task.cancel()
-        runner.join()
+        lateinit var task: FileTask
+        // Its name is read once while the names are checked and once more when its turn comes.
+        val third = object : File(from, "4") {
+            var read = 0
+            override fun getName(): String = super.getName().also { if (++read == 2) task.cancel() }
+        }
+        task = FileTask(context, 900_001, TaskSpec.Rename((0 until count).map { File(from, "$it") to if (it == 3) third else File(from, "${it + 1}") }), {}, {})
+        task.run()
+        assertEquals(2, third.read)
         assertEquals(TaskState.CANCELLED, task.view().state)
         assertEquals(emptyList<TaskFailure>(), task.view().failures)
         assertNull(task.view().undo)
@@ -158,7 +162,7 @@ class FileTasksTest {
         assertEquals(TaskState.CANCELLED, task.view().state)
         val kept = to.listFiles()!!.single()
         assertEquals("1", kept.readText())
-        assertEquals(TaskSpec.Trash(listOf(kept)), task.view().undo)
+        assertEquals(listOf(kept), (task.view().undo as TaskSpec.Trash).files)
     }
 
     @Test fun aCopyNeverReplacesWhatCameMeanwhile() {
@@ -177,6 +181,166 @@ class FileTasksTest {
         assertEquals("a (1).txt", copy?.name)
         assertEquals("copy", copy?.readText())
         assertEquals(listOf(source to copy), mover.landed)
+    }
+
+    @Test fun anUndoLeavesWhatTookTheNameSince() {
+        for (move in listOf(false, true)) {
+            val source = file(from, "a-$move", "mine")
+            val done = run(TaskSpec.into(listOf(source), to, move))
+            val copy = File(to, "a-$move")
+            assertTrue(copy.delete())
+            copy.writeText("something else")
+            val end = run(done.undo!!)
+            assertEquals(TaskState.FAILED, end.state)
+            assertEquals(FileFault.CHANGED, end.failures.single().fault)
+            assertEquals("something else", copy.readText())
+            assertEquals(!move, source.exists())
+        }
+    }
+
+    @Test fun undoingARenameLeavesWhatTookTheNameSince() {
+        file(from, "old", "mine")
+        val done = run(TaskSpec.Rename(listOf(File(from, "old") to File(from, "new"))))
+        File(from, "new").apply { delete(); writeText("something else") }
+        assertEquals(FileFault.CHANGED, run(done.undo!!).failures.single().fault)
+        assertEquals("something else", File(from, "new").readText())
+    }
+
+    @Test fun aMoveKeepsTheOriginalWhenItsCopyWasReplaced() {
+        for (replaced in listOf(false, true)) {
+            val source = file(from, "$replaced", "mine").apply { setLastModified(1_700_000_000_000) }
+            val copy = File(to, "$replaced")
+            val failures = ArrayList<String>()
+            val mover = FileTransfer(object : ArchiveHost {
+                override fun checkpoint() = Unit
+                override fun onItem(name: String) = Unit
+                override fun onBytes(count: Long) = Unit
+                override fun place(target: File, size: Long, modified: Long) = target
+                override fun skipped(path: String, why: FileFault) = Unit
+            }, { path, _ -> failures += path }, {})
+            mover.copyToMove(source, copy)
+            // The same size and date, but not the same file.
+            if (replaced) {
+                val other = file(to, "other", "his!").apply { setLastModified(copy.lastModified()) }
+                Files.move(other.toPath(), copy.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            }
+            mover.settle()
+            assertEquals(replaced, source.exists())
+            assertEquals(if (replaced) listOf(source.path) else emptyList(), failures)
+        }
+    }
+
+    @Test fun unpackingIntoAFolderCanBeUndoneWithoutWhatWasThere() {
+        val archive = zip("save/new" to "n", "save/deep/a" to "a", "top" to "t")
+        file(to, "save/old", "o")
+        val done = run(TaskSpec.Extract(archive, to))
+        assertEquals(done.failures.toString(), TaskState.DONE, done.state)
+        assertEquals(TaskState.DONE, run(done.undo!!).state)
+        assertEquals(listOf("save"), to.list()!!.filter { it != FileTrash.FOLDER })
+        assertEquals(listOf("old"), File(to, "save").list()!!.toList())
+    }
+
+    @Test fun stoppingAnUnpackCanStillUndoWhatCameOut() {
+        val archive = zip("one" to "1", "two" to "2", "three" to "3")
+        file(to, "two", "mine")
+        val end = run(TaskSpec.Extract(archive, to)) { _, id -> FileTasks.cancel(id) }
+        assertEquals(TaskState.CANCELLED, end.state)
+        assertEquals(listOf(File(to, "one")), (end.undo as TaskSpec.Trash).files)
+        assertEquals("mine", File(to, "two").readText())
+    }
+
+    @Test fun anImportNeverReplacesWhatCameWhileItOpened() {
+        val uri = android.net.Uri.parse("content://com.example.files/late")
+        org.robolectric.Shadows.shadowOf(context.contentResolver).registerInputStreamSupplier(uri) {
+            to.listFiles()!!.ifEmpty { arrayOf(file(to, SharedFiles.describe(context, uri).name, "mine")) }
+            "came in".byteInputStream()
+        }
+        val task = FileTask(context, 900_003, TaskSpec.Import(listOf(uri), to), {}, {})
+        task.run()
+        assertEquals(task.view().failures.toString(), TaskState.DONE, task.view().state)
+        assertEquals(setOf("mine", "came in"), to.listFiles()!!.map { it.readText() }.toSet())
+    }
+
+    private fun zip(vararg entries: Pair<String, String>) = File(tmp.root, "made.zip").also { archive ->
+        java.util.zip.ZipOutputStream(archive.outputStream()).use { out ->
+            for ((name, text) in entries) { out.putNextEntry(java.util.zip.ZipEntry(name)); out.write(text.toByteArray()); out.closeEntry() }
+        }
+    }
+
+    @Test fun aProtectedCopyIsWholeAndNeverReplacesAnything() {
+        file(from, "save/deep/it's a", "one")
+        file(from, "save/.b", "two")
+        val holder = File(to, "hold")
+        val item = File(holder, "item")
+        assertEquals(0, shell(from, "-c", ProtectedFiles.copy(File(from, "save"), item)))
+        file(to, "save/theirs", "mine")
+        assertTrue(shell(from, "-c", ProtectedFiles.commit(item, File(to, "save"), held = true)) != 0)
+        assertEquals(listOf("theirs"), File(to, "save").list()!!.toList())
+        assertEquals(0, shell(from, "-c", ProtectedFiles.commit(item, File(to, "save (1)"), held = true)))
+        assertEquals("one", File(to, "save (1)/deep/it's a").readText())
+        assertEquals("two", File(to, "save (1)/.b").readText())
+        assertFalse(holder.exists())
+
+        val single = file(from, "x", "new")
+        file(to, "x", "mine")
+        assertTrue(shell(from, "-c", ProtectedFiles.commit(single, File(to, "x"))) != 0)
+        assertEquals("mine", File(to, "x").readText())
+        assertEquals(0, shell(from, "-c", ProtectedFiles.commit(single, File(to, "y"))))
+        assertEquals("new", File(to, "y").readText())
+        assertFalse(single.exists())
+    }
+
+    @Test fun onlyOneAppsFoldersAreRenamedInPlace() {
+        val base = "/storage/emulated/0/Android"
+        fun same(a: String, b: String) = ProtectedFiles.sameApp(File(a), File(b))
+        // Java on Windows puts a drive in front of these.
+        org.junit.Assume.assumeTrue(File(base).absolutePath == base)
+        assertTrue(same("$base/data/com.a/files/x", "$base/data/com.a/x"))
+        assertFalse(same("$base/data/com.a/x", "$base/data/com.b/x"))
+        assertFalse(same("$base/data/com.a/x", "$base/obb/com.a/x"))
+        assertFalse(same("$base/data/com.a/x", "/storage/1234-5678/Android/data/com.a/x"))
+        assertFalse(same("$base/data/com.a/x", "/storage/emulated/0/Download/x"))
+    }
+
+    /** Starts the runner on a command that has a child, and gives back the runner and the child's process id. */
+    private fun startRunner(dir: File): Pair<Process, String> {
+        org.junit.Assume.assumeTrue("needs setsid", runCatching { ProcessBuilder("setsid", "true").start().waitFor() }.getOrNull() == 0)
+        file(dir, "go", ProtectedFiles.RUNNER)
+        file(dir, "run", "(sleep 60; echo late >late) &\necho \$! >child\nwait\n")
+        val process = ProcessBuilder("sh", "go").directory(dir).start()
+        until { File(dir, "child").exists() && File(dir, "child").readText().isNotBlank() }
+        return process to File(dir, "child").readText().trim()
+    }
+
+    private fun until(done: () -> Boolean) {
+        val end = System.nanoTime() + 15_000_000_000L
+        while (!done()) {
+            assertTrue("took too long", System.nanoTime() < end)
+            Thread.sleep(20)
+        }
+    }
+
+    private fun alive(process: String) = shell(from, "-c", "kill -0 $process") == 0
+
+    @Test fun stoppingProtectedWorkEndsEveryProcessBeforeItIsDone() {
+        val dir = tmp.newFolder("stopped")
+        val (_, child) = startRunner(dir)
+        assertTrue(alive(child))
+        file(dir, "stop")
+        until { File(dir, "done").exists() }
+        assertFalse(alive(child))
+        assertTrue(File(dir, "done").readText().trim() != "0")
+    }
+
+    @Test fun protectedWorkEndsWithItsRunner() {
+        val dir = tmp.newFolder("orphan")
+        val (runner, child) = startRunner(dir)
+        runner.destroyForcibly().waitFor()
+        until { !alive(child) }
+        val beat = File(dir, "beat").readText()
+        Thread.sleep(1200)
+        assertEquals(beat, File(dir, "beat").readText())
+        assertFalse(File(dir, "done").exists())
     }
 
     private fun shell(dir: File, vararg command: String): Int {
@@ -200,10 +364,11 @@ class FileTasksTest {
     }
 
     @Test fun protectedWorkRunsOnceAndNotAfterAStop() {
-        for (stopped in listOf(false, true)) {
+        for (stopped in listOf(true, false)) {
             val dir = tmp.newFolder("run-$stopped")
             file(dir, "go", ProtectedFiles.RUNNER)
             file(dir, "run", "echo ran >>log\nexit 3\n")
+            org.junit.Assume.assumeTrue("needs setsid", stopped || runCatching { ProcessBuilder("setsid", "true").start().waitFor() }.getOrNull() == 0)
             if (stopped) file(dir, "stop")
             repeat(2) { shell(dir, "go") }
             assertEquals(if (stopped) "1" else "3", File(dir, "done").readText().trim())

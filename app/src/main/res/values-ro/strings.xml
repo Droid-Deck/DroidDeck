@@ -5268,6 +5268,7 @@
     <string name="fx_fault_read_only">Stocare doar pentru citire</string>
     <string name="fx_fault_missing">Nu mai există</string>
     <string name="fx_fault_exists">Numele este deja folosit</string>
+    <string name="fx_fault_changed">S-a schimbat între timp, așa că a fost lăsat așa cum este</string>
     <string name="fx_fault_name">Nume nepermis aici</string>
     <string name="fx_fault_links">Linkurile nu funcționează pe această stocare</string>
     <string name="fx_fault_outside">Indică în afara arhivei</string>

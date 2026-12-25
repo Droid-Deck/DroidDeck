@@ -115,7 +115,19 @@ internal interface ArchiveHost {
     fun onBytes(count: Long)
     /** The file to write, or null to leave the entry out. [size] is -1 for a folder. */
     fun place(target: File, size: Long, modified: Long): File?
+    /** Whether [target] may take the place of what has its name: the person said so, or this task wrote that itself. */
+    fun mayReplace(target: File): Boolean = false
+    /** [file] is there now, and was to become [asked]. */
+    fun made(file: File, asked: File, replaced: Boolean) = Unit
     fun skipped(path: String, why: FileFault)
+}
+
+/** Gives the finished [part] its name. What came there without being asked about stays, and [part] gets another name. */
+internal fun ArchiveHost.commit(part: File, target: File): Pair<File, Boolean> = FileNames.naming {
+    val over = mayReplace(target)
+    val placed = FileNames.put(part, target, over)
+    made(placed, target, over)
+    placed to over
 }
 
 internal enum class PackFormat(val suffix: String, val passwords: Boolean) {
@@ -139,7 +151,10 @@ internal class UnpackPlaces(private val dest: File, private val host: ArchiveHos
         if (folder.path in folders) return folders[folder.path]
         val wanted = file(folder)
         val place = if (wanted == null || wanted.isDirectory || !FileNames.exists(wanted)) wanted else host.place(wanted, -1, 0)
-        if (place != null && !place.isDirectory && !place.mkdirs()) throw IOException("Could not create ${place.path}")
+        if (place != null && !place.isDirectory) {
+            if (!place.mkdirs()) throw IOException("Could not create ${place.path}")
+            host.made(place, place, replaced = false)
+        }
         folders[folder.path] = place
         return place
     }
@@ -223,9 +238,8 @@ internal object Archives {
             return false
         }
         val target = host.place(wanted, twin?.length() ?: item.size.coerceAtLeast(0), item.modified) ?: return false
-        val place = (if (twin != null) FileInputStream(twin) else content()).use { input -> write(input, target, host, item.execute) }
+        val place = (if (twin != null) FileInputStream(twin) else content()).use { input -> write(input, target, host, item.modified, item.execute) }
         places.written[item.path] = place
-        if (item.modified > 0) place.setLastModified(item.modified)
         return true
     }
 
@@ -246,18 +260,14 @@ internal object Archives {
         val end = File(target.parentFile, to).canonicalPath
         when {
             to.startsWith("/") || (end != root && !end.startsWith(root + File.separator)) -> host.skipped(path, FileFault.OUTSIDE)
-            Files.exists(target.toPath(), LinkOption.NOFOLLOW_LINKS) -> host.skipped(path, FileFault.EXISTS)
+            Files.exists(target.toPath(), LinkOption.NOFOLLOW_LINKS) -> if (!FileOps.isSymlink(target) || !host.mayReplace(target)) host.skipped(path, FileFault.EXISTS)
             else -> runCatching { Files.createSymbolicLink(target.toPath(), Paths.get(to)) }
-                .onFailure { host.skipped(path, FileFault.LINKS) }
+                .onSuccess { host.made(target, target, replaced = false) }.onFailure { host.skipped(path, FileFault.LINKS) }
         }
     }
 
-    /**
-     * Writes beside [target] first, so stopping part-way never leaves half a file under the real name. What is there now is
-     * replaced, but not what comes meanwhile: the file then gets another name, which is returned.
-     */
-    fun write(input: InputStream, target: File, host: ArchiveHost, execute: Int = 0): File {
-        val over = FileNames.exists(target)
+    /** Writes beside [target] first, so stopping part-way never leaves half a file under the real name. Returns where it went. */
+    fun write(input: InputStream, target: File, host: ArchiveHost, modified: Long = 0, execute: Int = 0): File {
         val part = File.createTempFile(".droiddeck-", ".part", target.parentFile)
         try {
             FileOutputStream(part).use { out ->
@@ -271,7 +281,8 @@ internal object Archives {
                 }
             }
             if (execute != 0) allowRunning(part, execute)
-            return FileNames.put(part, target, over)
+            if (modified > 0) part.setLastModified(modified)
+            return host.commit(part, target).first
         } finally {
             part.delete()
         }
@@ -603,7 +614,7 @@ internal object Archives {
             }
             val size = file.length()
             val wanted = places.file(target) ?: continue
-            host.place(wanted, size, file.lastModified())?.let { FileNames.put(file, it, over = FileNames.exists(it)) }
+            host.place(wanted, size, file.lastModified())?.let { host.commit(file, it) }
             host.onBytes(size)
         }
     }

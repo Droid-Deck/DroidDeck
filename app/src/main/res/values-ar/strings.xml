@@ -5388,6 +5388,7 @@
     <string name="fx_fault_read_only">وحدة تخزين للقراءة فقط</string>
     <string name="fx_fault_missing">لم يعد موجودًا</string>
     <string name="fx_fault_exists">الاسم مستخدم بالفعل</string>
+    <string name="fx_fault_changed">تغيّر منذ ذلك الحين، لذا تُرك كما هو</string>
     <string name="fx_fault_name">الاسم غير مسموح به هنا</string>
     <string name="fx_fault_links">الروابط لا تعمل على وحدة التخزين هذه</string>
     <string name="fx_fault_outside">يشير إلى خارج الأرشيف</string>

@@ -5228,6 +5228,7 @@
     <string name="fx_fault_read_only">Salt okunur depolama</string>
     <string name="fx_fault_missing">Artık orada değil</string>
     <string name="fx_fault_exists">Bu ad kullanılıyor</string>
+    <string name="fx_fault_changed">O zamandan beri değişti, bu yüzden olduğu gibi bırakıldı</string>
     <string name="fx_fault_name">Bu ada burada izin verilmiyor</string>
     <string name="fx_fault_links">Bu depolama alanında bağlantılar çalışmaz</string>
     <string name="fx_fault_outside">Arşivin dışını gösteriyor</string>

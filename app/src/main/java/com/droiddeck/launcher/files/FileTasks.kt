@@ -25,14 +25,15 @@ internal enum class TaskState {
     val over: Boolean get() = this == DONE || this == FAILED || this == CANCELLED
 }
 
+/** An undo names files by path, so it carries their marks and leaves alone whatever has taken their place since. */
 internal sealed interface TaskSpec {
     /** [folders] are made first: undoing a merge brings back folders that were left empty and removed. */
-    data class Transfer(val items: List<Pair<File, File>>, val move: Boolean, val folders: List<File> = emptyList()) : TaskSpec
+    data class Transfer(val items: List<Pair<File, File>>, val move: Boolean, val folders: List<File> = emptyList(), val marks: Map<File, FileMark> = emptyMap()) : TaskSpec
     /** [copies] are in folders that have no trash. Undoing a copy deletes them, and what they were made from is still there. */
-    data class Trash(val files: List<File>, val copies: List<File> = emptyList()) : TaskSpec
+    data class Trash(val files: List<File>, val copies: List<File> = emptyList(), val marks: Map<File, FileMark> = emptyMap()) : TaskSpec
     data class Delete(val files: List<File>) : TaskSpec
     data class Restore(val ids: List<String>) : TaskSpec
-    data class Rename(val items: List<Pair<File, File>>) : TaskSpec
+    data class Rename(val items: List<Pair<File, File>>, val marks: Map<File, FileMark> = emptyMap()) : TaskSpec
     data class Extract(val archive: File, val dest: File, val pick: Set<String>? = null, val base: String = "", val password: String? = null) : TaskSpec
     data class Compress(val sources: List<File>, val target: File, val format: PackFormat, val level: PackLevel, val password: String?) : TaskSpec
     data class Import(val uris: List<android.net.Uri>, val dest: File) : TaskSpec
@@ -183,6 +184,12 @@ internal class FileTask(
     private val results = java.util.concurrent.CopyOnWriteArrayList<File>()
     /** Where each path of an archive went, null for one left out. */
     private val extracted = HashMap<String, File?>()
+    /** What the person agreed to replace. */
+    private val agreed = HashSet<File>()
+    /** What came out of an archive or another app, and the folders among it. */
+    private val written = HashMap<File, FileMark>()
+    private val folders = HashSet<File>()
+    private val tops = ArrayList<File>()
     private var lastPublish = 0L
     private var sampleAt = 0L
     private var sampleBytes = 0L
@@ -288,6 +295,26 @@ internal class FileTask(
         return settled(target, size, modified).also { extracted[key] = it }
     }
 
+    override fun mayReplace(target: File): Boolean = target in agreed || written[target]?.holds(target) == true
+
+    override fun made(file: File, asked: File, replaced: Boolean) {
+        if (spec !is TaskSpec.Extract && spec !is TaskSpec.Import) return
+        written[file] = FileMark.of(file) ?: return
+        if (file != asked) extracted.entries.forEach { if (it.value == asked) it.setValue(file) }
+        if (replaced) return
+        if (file.parentFile !in folders) tops += file
+        if (file.isDirectory && !FileOps.isSymlink(file)) folders += file
+    }
+
+    /** Throws when something else has taken the place of [file] since this app made it. */
+    private fun known(file: File, marks: Map<File, FileMark>) {
+        val mark = marks[file] ?: return
+        val same = if (ProtectedFiles.covers(file)) ProtectedFiles.mark(context, file) == mark else !FileNames.exists(file) || mark.holds(file)
+        if (!same) throw FileFaultException(FileFault.CHANGED)
+    }
+
+    private fun marked(files: List<File>) = TaskSpec.Trash(files, marks = files.mapNotNull { file -> written[file]?.let { file to it } }.toMap())
+
     private fun settled(target: File, size: Long, modified: Long): File? {
         if (!FileNames.exists(target)) return target
         val folder = target.isDirectory
@@ -305,6 +332,7 @@ internal class FileTask(
             ConflictChoice.KEEP_BOTH -> FileNames.free(target)
             ConflictChoice.SKIP -> null
         }
+        if (place == target) agreed += target
         if (place == null) {
             leftOut++
             if (totalBytes > 0) onBytes(size.coerceAtLeast(0))
@@ -322,7 +350,7 @@ internal class FileTask(
                 is TaskSpec.Trash -> trash(spec)
                 is TaskSpec.Delete -> delete(spec.files)
                 is TaskSpec.Restore -> restore(spec.ids)
-                is TaskSpec.Rename -> rename(spec.items)
+                is TaskSpec.Rename -> rename(spec)
                 is TaskSpec.Extract -> extract(spec)
                 is TaskSpec.Compress -> compress(spec)
                 is TaskSpec.Import -> receive(spec)
@@ -354,6 +382,7 @@ internal class FileTask(
         val guarded = spec.items.filter { ProtectedFiles.covers(it.first) || ProtectedFiles.covers(it.second) }
         val plain = spec.items - guarded.toSet()
         val passed = ArrayList<Pair<File, File>>()
+        val marks = HashMap<File, FileMark>()
         try {
             val far = if (spec.move) plain.filterNot { (from, to) -> FileTransfer.sameVolume(from, to) } else plain
             val (bytes, items) = mover.measure(far.map { it.first })
@@ -365,6 +394,12 @@ internal class FileTask(
                 if (free in 1 until need) throw FileFaultException(FileFault.NO_SPACE)
             }
             for ((from, to) in plain) {
+                try {
+                    known(from, spec.marks)
+                } catch (e: FileFaultException) {
+                    failed(from.path, e)
+                    continue
+                }
                 (if (spec.move) mover.move(from, to) else mover.copy(from, to))?.let { results += it }
                 changed()
             }
@@ -373,10 +408,12 @@ internal class FileTask(
                 current = from.name
                 show(force = true)
                 try {
-                    val target = if (ProtectedFiles.exists(context, to)) FileNames.free(to) { ProtectedFiles.exists(context, it) } else to
-                    ProtectedFiles.transfer(context, from, target, spec.move) { cancelled }
+                    if (spec.move && from == to) continue
+                    known(from, spec.marks)
+                    val (target, mark) = ProtectedFiles.transfer(context, from, to, spec.move) { cancelled }
                     results += target
                     passed += from to target
+                    marks[target] = mark
                 } catch (e: Exception) {
                     failed(from.path, e)
                 }
@@ -385,14 +422,15 @@ internal class FileTask(
         } finally {
             mover.settle()
             val landed = mover.landed
+            marks += mover.marks
             undo = when {
                 landed.isEmpty() && mover.merged.isEmpty() && passed.isEmpty() -> null
                 // Backwards, so what was merged into a folder leaves it before the folder itself goes.
-                spec.move -> TaskSpec.Transfer((landed.asReversed() + passed.asReversed()).map { it.second to it.first }, true, mover.merged.toList())
+                spec.move -> TaskSpec.Transfer((landed.asReversed() + passed.asReversed()).map { it.second to it.first }, true, mover.merged.toList(), marks)
                 else -> landed.map { it.second }.let { all ->
                     val made = all.toHashSet()
                     val (locked, open) = passed.map { it.second }.partition(ProtectedFiles::covers)
-                    TaskSpec.Trash(all.filter { file -> generateSequence(file.parentFile) { it.parentFile }.none { it in made } } + open, locked)
+                    TaskSpec.Trash(all.filter { file -> generateSequence(file.parentFile) { it.parentFile }.none { it in made } } + open, locked, marks)
                 }
             }
         }
@@ -417,7 +455,11 @@ internal class FileTask(
         val ids = ArrayList<String>()
         try {
             each(spec.files + spec.copies, { it.path }) { file ->
-                if (file in copies) ProtectedFiles.delete(context, file) { cancelled } else ids += FileTrash.put(file, bins).id
+                if (file in copies) ProtectedFiles.delete(context, file, spec.marks[file]) { cancelled }
+                else FileNames.naming {
+                    known(file, spec.marks)
+                    ids += FileTrash.put(file, bins).id
+                }
             }
         } finally {
             if (ids.isNotEmpty()) undo = TaskSpec.Restore(ids)
@@ -445,17 +487,20 @@ internal class FileTask(
         }
     }
 
-    private fun rename(items: List<Pair<File, File>>) {
+    private fun rename(spec: TaskSpec.Rename) {
+        val items = spec.items
         val sources = items.map { it.first.path.lowercase() }.toSet()
         val targets = items.map { it.second.path.lowercase() }.toSet()
         val done = ArrayList<Pair<File, File>>()
         val parked = LinkedHashMap<File, File>()
+        val marks = HashMap<File, FileMark>()
         totalItems = items.size
         try {
             // Names that swap, shift along, or only change case need a step through a name nothing uses.
             val ready = items.filterIndexed { index, (from, to) ->
                 checkpoint()
                 try {
+                    known(from, spec.marks)
                     FileNames.problem(to.name, to.parentFile)?.let { throw FileFaultException(it) }
                     if (to.path.lowercase() !in sources && FileNames.exists(to)) throw FileFaultException(FileFault.EXISTS)
                     if (from.path.lowercase() in targets) {
@@ -477,6 +522,7 @@ internal class FileTask(
                     FileNames.naming { java.nio.file.Files.move((parked[from] ?: from).toPath(), to.toPath()) }
                     parked.remove(from)
                     done += from to to
+                    FileMark.of(to)?.let { marks[to] = it }
                     results += to
                 } catch (e: Exception) {
                     failed(from.path, e)
@@ -505,13 +551,14 @@ internal class FileTask(
                     failures += TaskFailure(via.path, FileFault.of(e), e.message)
                 }
             }
-            if (done.isNotEmpty()) undo = TaskSpec.Rename(done.map { it.second to it.first })
+            if (done.isNotEmpty()) undo = TaskSpec.Rename(done.map { it.second to it.first }, marks)
         }
     }
 
     private fun extract(spec: TaskSpec.Extract) {
         val made = !spec.dest.exists()
         if (!spec.dest.isDirectory && !spec.dest.mkdirs()) throw FileFaultException(FileFault.NO_ACCESS, spec.dest.path)
+        if (made) made(spec.dest, spec.dest, replaced = false)
         var password = spec.password
         var whole = false
         try {
@@ -534,15 +581,14 @@ internal class FileTask(
                 }
             }
             results += spec.dest
-            if (made) undo = TaskSpec.Trash(listOf(spec.dest))
             whole = true
         } finally {
-            if (made && !whole) spec.dest.delete()
+            val left = whole || !made || !spec.dest.delete()
+            if (left && tops.isNotEmpty()) undo = marked(tops.toList())
         }
     }
 
     private fun receive(spec: TaskSpec.Import) {
-        val made = ArrayList<File>()
         if (!spec.dest.isDirectory && !spec.dest.mkdirs()) throw FileFaultException(FileFault.NO_ACCESS, spec.dest.path)
         val known = spec.uris.map { it to SharedFiles.describe(context, it) }
         totalBytes = if (known.all { it.second.size >= 0 }) known.sumOf { it.second.size } else 0
@@ -553,19 +599,15 @@ internal class FileTask(
                 checkpoint()
                 onItem(info.name)
                 try {
-                    val wanted = File(spec.dest, info.name)
-                    val fresh = !FileNames.exists(wanted)
-                    val target = place(wanted, info.size.coerceAtLeast(0), info.modified) ?: continue
+                    val target = place(File(spec.dest, info.name), info.size.coerceAtLeast(0), info.modified) ?: continue
                     val input = context.contentResolver.openInputStream(uri) ?: throw FileFaultException(FileFault.MISSING)
-                    val placed = input.use { Archives.write(it, target, this) }
-                    results += placed
-                    if (fresh || placed != wanted) made += placed
+                    results += input.use { Archives.write(it, target, this) }
                 } catch (e: Exception) {
                     failed(info.name, e)
                 }
             }
         } finally {
-            if (made.isNotEmpty()) undo = TaskSpec.Trash(made)
+            if (tops.isNotEmpty()) undo = marked(tops.toList())
         }
     }
 
@@ -576,6 +618,6 @@ internal class FileTask(
         val target = FileNames.free(spec.target)
         Archives.pack(spec.sources, target, spec.format, spec.level, spec.password, this)
         results += target
-        undo = TaskSpec.Trash(listOf(target))
+        undo = TaskSpec.Trash(listOf(target), marks = listOfNotNull(FileMark.of(target)?.let { target to it }).toMap())
     }
 }

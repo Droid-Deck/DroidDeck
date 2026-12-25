@@ -5265,6 +5265,7 @@
     <string name="fx_fault_read_only">Memoria in sola lettura</string>
     <string name="fx_fault_missing">Non esiste più</string>
     <string name="fx_fault_exists">Nome già in uso</string>
+    <string name="fx_fault_changed">È cambiato nel frattempo, quindi è stato lasciato com’è</string>
     <string name="fx_fault_name">Nome non consentito qui</string>
     <string name="fx_fault_links">I collegamenti non funzionano su questa memoria</string>
     <string name="fx_fault_outside">Punta fuori dall\'archivio</string>

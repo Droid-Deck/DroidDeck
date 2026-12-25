@@ -5198,6 +5198,7 @@
     <string name="fx_fault_read_only">พื้นที่จัดเก็บแบบอ่านอย่างเดียว</string>
     <string name="fx_fault_missing">ไม่มีอยู่แล้ว</string>
     <string name="fx_fault_exists">ชื่อนี้ถูกใช้แล้ว</string>
+    <string name="fx_fault_changed">มีการเปลี่ยนแปลงหลังจากนั้น จึงปล่อยไว้ตามเดิม</string>
     <string name="fx_fault_name">ใช้ชื่อนี้ที่นี่ไม่ได้</string>
     <string name="fx_fault_links">ลิงก์ใช้งานไม่ได้บนพื้นที่จัดเก็บนี้</string>
     <string name="fx_fault_outside">ชี้ไปนอกไฟล์บีบอัด</string>

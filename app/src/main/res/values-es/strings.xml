@@ -5266,6 +5266,7 @@
     <string name="fx_fault_read_only">Almacenamiento de solo lectura</string>
     <string name="fx_fault_missing">Ya no está ahí</string>
     <string name="fx_fault_exists">Ese nombre ya está en uso</string>
+    <string name="fx_fault_changed">Ha cambiado desde entonces, así que se ha dejado como está</string>
     <string name="fx_fault_name">Nombre no permitido aquí</string>
     <string name="fx_fault_links">Los enlaces no funcionan en este almacenamiento</string>
     <string name="fx_fault_outside">Apunta fuera del archivo comprimido</string>

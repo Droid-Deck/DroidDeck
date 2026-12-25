@@ -76,6 +76,7 @@ document.querySelector("form").onsubmit=async e=>{e.preventDefault();
 $("up").onclick=()=>$("pick").click();
 $("pick").onchange=e=>{send([...e.target.files]);e.target.value=""};
 $("make").onclick=async()=>{const n=prompt(L.folder);if(!n)return;
+  if(/[\\/]/.test(n)||n==="."||n==="..")return alert(n+": "+L.faults.BAD_NAME);
   const r=await fetch(url("/folder",join(here,n)),{method:"POST",headers:{"X-Files":"1"}}).catch(()=>null);
   if(!r||!r.ok&&r.status!==401)alert(n+": "+(r&&L.faults[await r.text()]||L.faults.NO_ACCESS));
   if(r)show(here)};

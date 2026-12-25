@@ -16,6 +16,7 @@ internal enum class FileFault(@StringRes val text: Int) {
     READ_ONLY(R.string.fx_fault_read_only),
     MISSING(R.string.fx_fault_missing),
     EXISTS(R.string.fx_fault_exists),
+    CHANGED(R.string.fx_fault_changed),
     BAD_NAME(R.string.fx_fault_name),
     LINKS(R.string.fx_fault_links),
     OUTSIDE(R.string.fx_fault_outside),
