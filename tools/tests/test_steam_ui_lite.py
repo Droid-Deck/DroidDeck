@@ -19,11 +19,11 @@ DOWNLOAD_HARNESS = r"""
 let now = 1000;
 Date.now = () => now;
 const calls = [], store = {}, steps = [];
-let paused = false, reported = false, rate = 3000000, appid = 7, inputCb = null, overviewCb = null, page = "/routes/library/home", failRead = false, failRemove = false;
+let paused = false, reported = false, rate = 3000000, appid = 7, inputCb = null, overviewCb = null, page = "/routes/library/home", failRead = false, failRemove = false, failSet = false;
 const entry = { get paused() { return reported; }, get update_appid() { return appid; },
   get update_network_bytes_per_second() { return rate; } };
 globalThis.window = globalThis;
-globalThis.localStorage = { getItem: k => { if (failRead) throw Error("blocked"); return store[k] ?? null; }, setItem: (k, v) => { store[k] = v; }, removeItem: k => { if (scenario === "storage-failure") throw Error("blocked"); if (scenario === "retry-marker" && calls.includes("resume:0") && !store.retryDone) { store.retryDone = "1"; throw Error("blocked"); } if (scenario === "live-resume-marker-failure" && calls.includes("resume:0")) throw Error("blocked"); if (failRemove) throw Error("blocked"); delete store[k]; } };
+globalThis.localStorage = { getItem: k => { if (failRead) throw Error("blocked"); return store[k] ?? null; }, setItem: (k, v) => { if (failSet) throw Error("blocked"); store[k] = v; }, removeItem: k => { if (scenario === "storage-failure") throw Error("blocked"); if (scenario === "retry-marker" && calls.includes("resume:0") && !store.retryDone) { store.retryDone = "1"; throw Error("blocked"); } if (scenario === "live-resume-marker-failure" && calls.includes("resume:0")) throw Error("blocked"); if (failRemove) throw Error("blocked"); delete store[k]; } };
 globalThis.downloadsStore = { m_DownloadOverview: { get: k => (k === "0" ? entry : null) } };
 globalThis.g_PopupManager = { GetPopups: () => [{ window: { location: { get pathname() { return page; } } } }] };
 globalThis.SteamClient = {
@@ -76,6 +76,16 @@ if (scenario === "live-resume-marker-failure") {
   const reinstalled = eval(require("fs").readFileSync(prior, "utf8"));
   console.log(JSON.stringify({ first, resumed, state, reinstalled, calls,
     unsafe: !!window.__droiddeckDlPauseMarkerUnsafe, flag: store.droiddeckDownloadsPaused ?? null }));
+  return;
+}
+if (scenario === "missing-marker-later-manual-pause") {
+  const first = eval(require("fs").readFileSync(prior, "utf8"));
+  failSet = true; press();
+  reported = true; appid = 8; rate = 0;
+  failSet = false;
+  const state = eval(require("fs").readFileSync(script, "utf8"));
+  console.log(JSON.stringify({ first, state, calls, hasHandler: !!window.__droiddeckDlPause,
+    flag: store.droiddeckDownloadsPaused ?? null }));
   return;
 }
 if (scenario === "unowned-marker-failure") {
@@ -368,6 +378,18 @@ class ScriptTest(unittest.TestCase):
         self.assertTrue(r["hasHandler"])
         self.assertFalse(r["hasRecovery"])
         self.assertEqual(r["flag"], "1", "Auto must preserve the live owner's marker until the compositor decision")
+
+    def test_missing_marker_does_not_resume_a_later_manual_pause(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            enabled = Path(tmp, "enabled.js")
+            enabled.write_text(LIVE["DOWNLOAD_PAUSE_JS"])
+            r = self.node(DOWNLOAD_HARNESS, LIVE["DOWNLOAD_PAUSE_UNDO_JS"],
+                          "missing-marker-later-manual-pause", "", str(enabled))
+        self.assertEqual(r["first"], "installed")
+        self.assertEqual(r["state"], "unavailable")
+        self.assertEqual(r["calls"], ["pause:0"])
+        self.assertFalse(r["hasHandler"])
+        self.assertIsNone(r["flag"])
 
     def test_failed_stale_marker_cleanup_retires_callback_for_enabled_rollback(self):
         with tempfile.TemporaryDirectory() as tmp:
