@@ -47,6 +47,11 @@ jobs:
           python3 -I tools/dxvk/check_fp64_shader_validation.py "$src/src/d3d11/d3d11_device.cpp"
           python3 -I tools/dxvk/check_optional_storage.py "$src/src/dxvk/dxvk_device_info.cpp"
           bash tools/components/apply-series.sh tools/dxvk/patches/gplasync "$src"
+      - name: DXVK for Vulkan 1.1 drivers
+        run: |
+          set -euo pipefail
+          git clone -q --depth=1 --branch "$(cat tools/dxvk/patches/vulkan11/release)" https://github.com/doitsujin/dxvk.git "$RUNNER_TEMP/vulkan11"
+          bash tools/components/apply-series.sh tools/dxvk/patches/vulkan11 "$RUNNER_TEMP/vulkan11"
       - name: PowerVR pack recipe
         run: |
           set -euo pipefail
