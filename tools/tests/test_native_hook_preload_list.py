@@ -70,6 +70,10 @@ int main(int argc, char **argv) {
         self.assertEqual("LD_PRELOAD=/r/session.so:/r/hook.so:/r/overlay.so",
                          self.merge("/r/session.so", "/r/session.so:/r/hook.so:/r/overlay.so", "/r/hook.so"))
 
+    def test_session_libraries_named_twice_stay_ahead_of_the_hook(self):
+        self.assertEqual("LD_PRELOAD=/r/session.so:/r/fake.so:/r/hook.so:/r/user.so",
+                         self.merge("/r/session.so:/r/fake.so", "/r/session.so:/r/fake.so:/r/user.so", "/r/hook.so"))
+
     def test_similar_names_are_not_taken_for_the_hook(self):
         self.assertEqual("LD_PRELOAD=/r/session.so:/r/hook.so:/r/hook.so.extra",
                          self.merge("/r/session.so", "/r/hook.so.extra", "/r/hook.so"))
