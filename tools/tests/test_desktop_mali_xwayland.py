@@ -40,7 +40,7 @@ if [ -n "${VKBRIDGE_SOCKET:-}" ]; then id=$PANVK; else
     grep -Fq '"/usr/bin/vulkaninfo"' "${XDG_CONFIG_DIRS%%:*}/vulkan/loader_settings.d/vk_loader_settings.json" || exit 1
     id=$PROBE
 fi
-printf 'driverID = DRIVER_ID_%s\\ndeviceName = %s\\ndriverInfo = %s\\n' "$id" "$GPU" "$DRIVER"''')
+printf 'driverID = DRIVER_ID_%s\\ndeviceName = %s\\ndriverInfo = %s\\nnullDescriptor = true\\n' "$id" "$GPU" "$DRIVER"''')
         self.private = self.program("private-Xwayland", 'printf "private %s\\n" "${DD_XWAYLAND_PANVK_PRESENT:-}"')
         runtime = self.root / "private-mesa"
         for name in ("libEGL_mesa.so.0", "libGLX_mesa.so.0", "libgbm.so.1", "libgallium-26.0.8.so",
