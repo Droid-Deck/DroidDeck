@@ -614,11 +614,15 @@ static void ddh_parent_pidfd_unlock(int locked) {
     if (locked) ddh_pidfd_release();
 }
 
+static int ddh_open_listed(const char *path) {
+    return (int)call_orig_syscall(SYS_openat, (unsigned long)AT_FDCWD, (unsigned long)path, O_RDONLY | O_CLOEXEC, 0, 0, 0);
+}
+
 // The line of /proc/PID/cgroup that names the app's per-process cgroup ("...:/uid_U/pid_P").
 static int ddh_cgroup_line(pid_t pid, const char *want, char *out, size_t size) {
     char path[48], buf[512];
     snprintf(path, sizeof(path), "/proc/%d/cgroup", (int)pid);
-    int fd = (int)syscall(SYS_openat, AT_FDCWD, path, O_RDONLY | O_CLOEXEC);
+    int fd = want ? ddh_open_listed(path) : (int)syscall(SYS_openat, AT_FDCWD, path, O_RDONLY | O_CLOEXEC);
     if (fd < 0) return 0;
     long n = syscall(SYS_read, fd, buf, sizeof(buf) - 1);
     syscall(SYS_close, fd);
@@ -640,7 +644,7 @@ static int ddh_cgroup_line(pid_t pid, const char *want, char *out, size_t size) 
 
 static int ddh_stat_alive(const char *path) {
     char stat[256];
-    int fd = (int)syscall(SYS_openat, AT_FDCWD, path, O_RDONLY | O_CLOEXEC);
+    int fd = ddh_open_listed(path);
     if (fd < 0) return 0;
     long n = syscall(SYS_read, fd, stat, sizeof(stat) - 1);
     syscall(SYS_close, fd);

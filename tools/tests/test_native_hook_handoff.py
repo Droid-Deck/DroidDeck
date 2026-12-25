@@ -2329,11 +2329,14 @@ class NativeHookHandoffTest(unittest.TestCase):
             self.skipTest("no host compiler")
         hook = HOOK_BUILD.with_name("hook").joinpath("handoff.c").read_text()
         functions = "".join(re.search(r"^static int %s\(.*?^}\n" % name, hook, re.S | re.M).group(0)
-                            for name in ("ddh_stat_alive", "ddh_live_threads", "ddh_threads_ended"))
+                            for name in ("ddh_open_listed", "ddh_stat_alive", "ddh_live_threads", "ddh_threads_ended"))
         source = Path(self.tmp.name) / "threads.c"
         source.write_text("#define _GNU_SOURCE\n" + "".join("#include <%s>\n" % name for name in (
             "fcntl.h", "pthread.h", "stdio.h", "stdlib.h", "string.h", "sys/syscall.h", "time.h", "unistd.h")) +
-            "static void ddh_linger_note(const char *what, long value) { (void)what; (void)value; }\n" + functions +
+            "static void ddh_linger_note(const char *what, long value) { (void)what; (void)value; }\n"
+            "static long call_orig_syscall(long number, long a, long b, long c, long d, long e, long f) { return syscall(number, a, b, c, d, e, f); }\n"
+            "#define syscall(number, ...) ((number) == SYS_openat && translated(__VA_ARGS__, 0) ? -1 : syscall(number, __VA_ARGS__))\n"
+            "static int translated(int dir, const char *path, ...) { (void)dir; return strstr(path, \"/stat\") != NULL; }\n" + functions +
             "static void *wait_for(void *ms) { usleep(atoi(ms) * 1000); return NULL; }\n" + THREADS_ENDED)
         program = Path(self.tmp.name) / "threads"
         subprocess.run([cc, "-O1", "-pthread", "-o", str(program), str(source)], check=True)
