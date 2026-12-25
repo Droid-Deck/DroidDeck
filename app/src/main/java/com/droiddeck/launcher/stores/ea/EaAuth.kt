@@ -12,12 +12,19 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
+/** Why EA gave nothing. The message carries no account data, so it can be logged. */
+internal class EaFailure(message: String) : Exception(message)
+
+internal fun safeReason(e: Throwable): String = (e as? EaFailure)?.message ?: e.javaClass.simpleName
+
 object EaAuth {
     private const val TAG = "EaAuth"
     const val CLIENT_ID = "JUNO_PC_CLIENT"
     private const val CLIENT_SECRET = "4mRLtYMb6vq9qglomWEaT4ChxsXWcyqbQpuBNfMPOYOiDmYYQmjuaBsF2Zp0RyVeWkfqhE9TuGgAw7te"
     const val AUTH_URL = "https://accounts.ea.com/connect/auth"
+    internal var mintUrl = AUTH_URL
     internal var tokenUrl = "https://accounts.ea.com/connect/token"
+    private val OAUTH_ERROR = Regex("[a-z_]{1,40}")
     const val REDIRECT = "qrc:///html/login_successful.html"
     private const val REFRESH_MARGIN_MS = 5 * 60 * 1000L
     private val refreshLock = Any()
@@ -90,8 +97,9 @@ object EaAuth {
         scopes: List<String> = emptyList(),
         tokenFormat: String? = null,
         expiresIn: Int? = null,
+        base: String = AUTH_URL,
     ): String {
-        val b = Uri.parse(AUTH_URL).buildUpon()
+        val b = Uri.parse(base).buildUpon()
             .appendQueryParameter("client_id", clientId)
             .appendQueryParameter("sbiod_enabled", "false")
             .appendQueryParameter("response_type", responseType)
@@ -224,22 +232,28 @@ object EaAuth {
         scopes: List<String> = emptyList(),
         tokenFormat: String? = null,
         expiresIn: Int? = null,
-    ): String? {
-        val access = accessToken(context) ?: return null
-        val url = authUrl(deviceId(context), responseType, accessToken = access, clientId = clientId, scopes = scopes, tokenFormat = tokenFormat, expiresIn = expiresIn)
-        val reply = runCatching { EaHttp.request(url, follow = false) }.getOrElse {
-            Log.w(TAG, "mint $clientId: ${it.javaClass.simpleName}")
-            return null
-        }
-        val location = reply.header("Location") ?: run {
-            Log.w(TAG, "mint $clientId: no redirect (${reply.status})")
-            return null
-        }
-        if (location.startsWith("https://signin.ea.com")) {
-            Log.w(TAG, "mint $clientId: the session needs a new sign-in")
-            return null
-        }
+    ): String? = runCatching { mintOrThrow(context, clientId, responseType, scopes, tokenFormat, expiresIn) }
+        .onFailure { Log.w(TAG, "mint $clientId: ${safeReason(it)}") }
+        .getOrNull()
+
+    /** [mint] that throws [EaFailure] with EA's HTTP status when there is nothing to hand out. */
+    internal fun mintOrThrow(
+        context: Context,
+        clientId: String,
+        responseType: String,
+        scopes: List<String> = emptyList(),
+        tokenFormat: String? = null,
+        expiresIn: Int? = null,
+    ): String {
+        val access = accessToken(context) ?: throw EaFailure("no EA session")
+        val url = authUrl(deviceId(context), responseType, accessToken = access, clientId = clientId, scopes = scopes, tokenFormat = tokenFormat, expiresIn = expiresIn, base = mintUrl)
+        val reply = EaHttp.request(url, follow = false)
+        fun failure(detail: String?) = EaFailure("HTTP ${reply.status}" + detail?.let { " $it" }.orEmpty())
+        val location = reply.header("Location")
+            ?: throw failure(runCatching { JSONObject(reply.text).optString("error") }.getOrNull()?.takeIf(OAUTH_ERROR::matches))
+        if (location.startsWith("https://signin.ea.com")) throw failure("needs a new sign-in")
         return redirectValue(location, if (responseType == "token") "access_token" else responseType)
+            ?: throw failure(redirectValue(location, "error")?.takeIf(OAUTH_ERROR::matches) ?: "without a $responseType")
     }
 
     /** Waits for any refresh in progress, so it cannot write the sign-in back afterwards. */

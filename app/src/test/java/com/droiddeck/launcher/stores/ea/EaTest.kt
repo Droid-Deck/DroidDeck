@@ -146,7 +146,7 @@ class EaTest {
 
     private fun lsx(body: String) = EaLsx.parse("<LSX><Request recipient=\"EbisuSDK\" id=\"5\">$body</Request></LSX>")!!
 
-    @Test fun theGamesSecondSessionGetsTheProfileButNoSecrets() {
+    @Test fun aClaimedButUntrustedSessionGetsTheProfileButNoSecrets() {
         EaLsx.account = LsxAccount
         try {
             val sdk = EaLsx.Session(java.net.Socket(), java.io.ByteArrayOutputStream(), false, unverifiable = true).apply { claimed = true }
