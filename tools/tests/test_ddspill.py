@@ -43,6 +43,12 @@ class DdspillTest(unittest.TestCase):
         self.assertEqual([], list(files.iterdir()), "a file was left behind")
         return out.returncode, out.stdout + out.stderr
 
+    def check_loaded(self, mode, how):
+        code, text = self.run_mode(mode, LOADED=how)
+        if code == 77:
+            self.skipTest("no seccomp filter here")
+        self.assertEqual(0, code, text)
+
     def check(self, mode, **more):
         code, text = self.run_mode(mode, **more)
         self.assertEqual(0, code, text)
@@ -66,12 +72,12 @@ class DdspillTest(unittest.TestCase):
     def test_a_program_started_in_a_loaded_session(self):
         for mode in ("move", "again", "signals"):
             with self.subTest(mode):
-                self.check(mode, LOADED="start")
+                self.check_loaded(mode, "start")
 
     def test_a_program_that_was_loaded_from_a_save(self):
         for mode in ("move", "again", "signals"):
             with self.subTest(mode):
-                self.check(mode, LOADED="restored")
+                self.check_loaded(mode, "restored")
 
     def test_a_restore_counts_the_filters_after_it_set_the_clock(self):
         source = (TOOLS / "snapshot/ddsnap.c").read_text()

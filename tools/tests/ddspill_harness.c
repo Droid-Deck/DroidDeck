@@ -786,6 +786,7 @@ static int whole(const char *tool) {
   for (size_t i = 0; i < PAGES; i++) CHECK(holds(i, i >= 100 && i < 3100 ? 0 : value(i)));
   stop_all = 1;
   for (int i = 0; i < 3; i++) pthread_join(t[i], NULL);
+  if (net->busy || !net->discarded) printf("busy %u, given back %llu, zeroed %llu, lookups %llu, moves %u, status %d", net->busy, (unsigned long long)net->discarded, (unsigned long long)net->zeroed, (unsigned long long)net->lookups, net->moves, net->status);
   CHECK(!net->busy && net->discarded);
   return 0;
 }
