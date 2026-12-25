@@ -3,6 +3,7 @@ package com.droiddeck.launcher.agent
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -52,9 +53,13 @@ object AgentSetup {
     fun removeKey(context: Context, provider: AgentHarness.Provider) = signInLocally(context) { harness, root, _ -> harness.removeKey(root, provider) }
 
     /** A GET from the userland, which reaches the LAN servers the app's own cleartext policy does not. */
-    private fun fetch(app: Context, url: String, token: String?): String {
+    internal fun fetch(app: Context, url: String, token: String?): String {
         // The key goes in on stdin, so it is never in a command line.
-        val process = AgentHost.guest(app, listOf("curl", "-fsSL", "--max-time", "20", "-H", "@-", url), connectAdb = false, requirePatchedProot = true)
+        val deadline = SystemClock.elapsedRealtime() + RUNTIME_WAIT_MS
+        val process = AgentHost.guest(
+            app, listOf("curl", "-fsSL", "--max-time", "20", "-H", "@-", url), connectAdb = false, requirePatchedProot = true,
+            stillRunning = { SystemClock.elapsedRealtime() < deadline },
+        )
         process.outputStream.bufferedWriter().use { if (token != null) it.write("Authorization: Bearer $token\n") }
         val output = process.inputStream.bufferedReader().readText()
         check(process.waitFor(30, TimeUnit.SECONDS) && process.exitValue() == 0) { output.trim().lines().lastOrNull()?.takeIf { it.isNotEmpty() } ?: "Cannot reach $url" }
@@ -63,6 +68,7 @@ object AgentSetup {
 
     fun useFree(context: Context) = signInLocally(context) { harness, root, _ -> harness.useFree(root) }
 
+    private const val RUNTIME_WAIT_MS = 120_000L
     private val signInLock = Any()
 
     private fun signInLocally(
