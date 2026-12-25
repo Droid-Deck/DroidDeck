@@ -328,6 +328,26 @@ class CloudSavesTest {
         assertEquals(null, CloudSaves.uploadDirty(app, Store.GOG, gameId, "session-end"))
     }
 
+    @Test fun aPendingUploadFollowsItsBuildThroughAnInterruptedSwitch() {
+        val gameId = "1207664644"
+        val folder = File(StoreInstallRoot.storeDir(StoreInstallRoot.internalRoot(app), Store.GOG), "Switched").apply { mkdirs() }
+        val sidecar = StoreGameSidecar(Store.GOG, gameId, "Switched", "game.exe")
+        fun pending() = CloudSaves.dirty(app).contains(Store.GOG to gameId)
+        CloudSaves.markDirty(app, Store.GOG, gameId)
+        sidecar.copy(state = StoreGameSidecar.STATE_UPDATING).write(folder)
+        assertEquals("not-installed", CloudSaves.uploadDirty(app, Store.GOG, gameId, "session-end")!!.reason)
+        assertTrue(pending())
+        CloudSaves.beforeBuildSwitch(app, Store.GOG, gameId, "windows")
+        assertFalse(pending())
+        CloudSaves.afterBuildSwitch(app, Store.GOG, gameId, "osx")
+        assertFalse(pending())
+        CloudSaves.afterBuildSwitch(app, Store.GOG, gameId, "windows")
+        assertTrue(pending())
+        folder.deleteRecursively()
+        CloudSaves.uploadDirty(app, Store.GOG, gameId, "session-end")
+        assertFalse(pending())
+    }
+
     @Test fun aNegativeCloudTemplateIsRetriedAfterADay() {
         val now = 1_000_000L
         assertTrue(CloudSaves.noneTemplateIsCurrent(now, now + 60_000L))
@@ -342,5 +362,11 @@ class CloudSavesTest {
         StoreGameSidecar(Store.GOG, "1207664643", "ELDERBORN", "ELDERBORN.exe").write(folder)
         assertEquals("deferred", CloudSaves.downloadOrDefer(app, Store.GOG, "1207664643", Executor { deferred += it }).result)
         assertEquals(1, deferred.size)
+        // The macOS build took its place meanwhile: the download asked for by the Windows launch must not reach it.
+        StoreGameSidecar(Store.GOG, "1207664643", "ELDERBORN", "ELDERBORN.app/Contents/MacOS/ELDERBORN",
+            extra = mapOf(StoreGameSidecar.PLATFORM to StoreGameSidecar.MAC)).write(folder)
+        val started = System.currentTimeMillis()
+        deferred.single().run()
+        assertTrue(System.currentTimeMillis() - started < 30_000)
     }
 }

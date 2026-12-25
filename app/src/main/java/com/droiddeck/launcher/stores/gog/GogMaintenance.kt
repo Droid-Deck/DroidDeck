@@ -144,6 +144,8 @@ internal object GogMaintenance {
         val build = GogBuild.select(builds,
             pinned = pinned?.build ?: if (operation == GogOperation.REPAIR) old.build.ifBlank { error("The installed GOG build is unknown; update it first") } else "",
             branch = pinned?.branch ?: old.branch, os = old.os) ?: error("The requested GOG build is no longer available")
+        if (old.isMac && operation == GogOperation.UPDATE && pinned == null)
+            checkNotNull(GogMac.usable(GogMac.probe(old.id, build, token))) { context.getString(com.droiddeck.launcher.R.string.gog_mac_unusable) }
         val target = GogContent.snapshot(old, build, token)
         GogFiles.validate(target.files, folder)
         var before = journal?.optJSONObject("before")?.let(GogInstallRecord::parse) ?: old
@@ -161,8 +163,16 @@ internal object GogMaintenance {
     fun switchingTo(folder: File): String? = runCatching { GogFiles.read(GogFiles.journal(folder)) }.getOrNull()
         ?.takeIf { it.optString("operation") == GogOperation.SWITCH.name }?.optJSONObject("target")?.let { it.optString("os").ifEmpty { GogInstallRecord.WINDOWS } }
 
-    /** Puts GOG's build for [os] in place of the installed one. Both stay until the new one is complete, unless they cannot. */
-    fun prepareSwitch(context: Context, game: InstalledStoreGame, os: String): Proposal {
+    /** The build a switch installs: the [checked] one alone, or else the [pinned] one, or else the newest. */
+    internal fun switchBuild(builds: JSONObject, os: String, checked: String?, pinned: String): GogBuild? =
+        if (checked != null) GogBuild.select(builds, pinned = checked, os = os)
+        else pinned.takeIf { it.isNotBlank() }?.let { GogBuild.select(builds, pinned = it, os = os) } ?: GogBuild.select(builds, os = os)
+
+    /**
+     * Puts GOG's build for [os] in place of the installed one. Both stay until the new one is complete, unless they cannot.
+     * With [exact], an unfinished switch only goes on with the build the player agreed to.
+     */
+    fun prepareSwitch(context: Context, game: InstalledStoreGame, os: String, exact: Boolean = false): Proposal {
         val folder = game.folder.canonicalFile
         val journal = GogFiles.read(GogFiles.journal(folder))
         require(journal == null || journal.optString("folder") == folder.path && journal.optString("operation") == GogOperation.SWITCH.name) { "Resume the existing GOG operation first" }
@@ -173,10 +183,8 @@ internal object GogMaintenance {
         val token = GogContent.token(context)
         val builds = GogContent.builds(old.id, token, os)
         val resumed = interrupted?.takeIf { it.os == os && it.build.isNotBlank() }?.let { GogBuild.select(builds, pinned = it.build, os = os) }
-        val checked = if (os != GogMac.OS || resumed != null) null else checkNotNull(GogMac.find(context, old.id, fresh = true)) { context.getString(com.droiddeck.launcher.R.string.gog_mac_unusable) }
-        // A macOS build is only installed when its own program was looked at.
-        val pinned = checked?.id ?: listOfNotNull(interrupted, old).firstOrNull { it.os == os }?.build.orEmpty()
-        val build = resumed ?: pinned.takeIf { it.isNotBlank() }?.let { GogBuild.select(builds, pinned = it, os = os) } ?: GogBuild.select(builds, os = os)
+        val checked = if (os != GogMac.OS || resumed != null || exact) null else checkNotNull(GogMac.find(context, old.id, fresh = true)) { context.getString(com.droiddeck.launcher.R.string.gog_mac_unusable) }
+        val build = resumed ?: (if (exact) null else switchBuild(builds, os, checked?.id, listOfNotNull(interrupted, old).firstOrNull { it.os == os }?.build.orEmpty()))
             ?: error("The requested GOG build is no longer available")
         var credentials: Pair<String, String>? = null
         val target = GogContent.snapshot(GogInstallRecord(old.id, "depot", language = old.language, os = os), build, token,
@@ -199,8 +207,7 @@ internal object GogMaintenance {
             val freed = removable(before.files, target.files).sumOf { file -> if (deletable(folder, file)) file.optLong("size") else 0L }
             required = (required - freed).coerceAtLeast(0L)
         }
-        // Removing the old build first leaves nothing on disk to compare with, but the new list still has to be sound.
-        GogFiles.validate(target.files, if (removeFirst) File(folder, ".droiddeck-gog/unused") else folder)
+        GogFiles.validate(target.files, folder, leaving = if (removeFirst) leaving(folder, before.files, target.files) else emptySet())
         return Proposal(folder, before, target, GogOperation.SWITCH, size.download, required, fullFiles = !native, removeFirst = removeFirst, credentials = credentials)
     }
 
@@ -225,14 +232,17 @@ internal object GogMaintenance {
         return spellings(old).any { (key, path) -> spelled[key].let { it != null && it != path } }
     }
 
+    /** Whether [path], or a folder it is in, is spelled another way in [spelled]. */
+    private fun collides(spelled: Map<String, String>, path: String): Boolean =
+        path.isNotEmpty() && (spelled[path.lowercase(Locale.ROOT)].let { it != null && it != path } || collides(spelled, path.substringBeforeLast('/', "")))
+
     /** The old build's files that the new one neither keeps nor copies pieces of. */
     internal fun removable(old: JSONArray, new: JSONArray): List<JSONObject> {
         val spelled = spellings(new)
         val wanted = new.objects().flatMapTo(HashSet()) { file -> file.optJSONArray("chunks")?.objects().orEmpty().map { it.optString("md5").lowercase(Locale.ROOT) } }
-        fun collides(path: String): Boolean = path.isNotEmpty() && (spelled[path.lowercase(Locale.ROOT)].let { it != null && it != path } || collides(path.substringBeforeLast('/', "")))
         return old.objects().filter { file ->
             val path = file.getString("path")
-            !file.optBoolean("directory") && (collides(path) || spelled[path.lowercase(Locale.ROOT)] == null &&
+            !file.optBoolean("directory") && (collides(spelled, path) || spelled[path.lowercase(Locale.ROOT)] == null &&
                 file.optJSONArray("chunks")?.objects().orEmpty().none { it.optString("md5").lowercase(Locale.ROOT) in wanted })
         }
     }
@@ -249,24 +259,33 @@ internal object GogMaintenance {
         pruneFolders(folder, before)
     }
 
-    /** Folders of the old build that hold nothing any more. */
-    internal fun pruneFolders(folder: File, files: JSONArray, keep: JSONArray = JSONArray()) {
-        val folders = HashSet<String>()
+    /** The names on disk that differ from the new build's by case alone and that [removeOld] will delete. A file the player changed is not one. */
+    internal fun leaving(folder: File, before: JSONArray, target: JSONArray, cancelled: AtomicBoolean? = null): Set<String> {
+        val spelled = spellings(target)
+        val out = before.objects().filter { !it.optBoolean("directory") && collides(spelled, it.getString("path")) && GogFiles.matches(folder, it, cancelled) }
+            .mapTo(HashSet()) { it.getString("path") }
+        for (path in foldersOf(before).filter { collides(spelled, it) }.sortedByDescending { it.length })
+            if (GogFiles.inside(folder, path).list()?.all { "$path/$it" in out } == true) out.add(path)
+        return out
+    }
+
+    private fun foldersOf(files: JSONArray): HashSet<String> = HashSet<String>().apply {
         for (file in files.objects()) {
             var path = file.getString("path").let { if (file.optBoolean("directory")) it else it.substringBeforeLast('/', "") }
-            while (path.isNotEmpty() && folders.add(path)) path = path.substringBeforeLast('/', "")
+            while (path.isNotEmpty() && add(path)) path = path.substringBeforeLast('/', "")
         }
-        for (file in keep.objects()) {
-            var path = file.getString("path").let { if (file.optBoolean("directory")) it else it.substringBeforeLast('/', "") }
-            while (path.isNotEmpty()) { folders.remove(path); path = path.substringBeforeLast('/', "") }
-        }
+    }
+
+    /** Folders of the old build that hold nothing any more. */
+    internal fun pruneFolders(folder: File, files: JSONArray, keep: JSONArray = JSONArray()) {
+        val folders = foldersOf(files) - foldersOf(keep)
         for (path in folders.sortedByDescending { it.length }) GogFiles.inside(folder, path).let { if (it.isDirectory) it.delete() }
     }
 
-    fun resume(context: Context, game: InstalledStoreGame): Proposal {
+    fun resume(context: Context, game: InstalledStoreGame, exact: Boolean = false): Proposal {
         val journal = GogFiles.read(GogFiles.journal(game.folder)) ?: error("GOG operation journal is missing")
         val operation = GogOperation.valueOf(journal.getString("operation"))
-        if (operation == GogOperation.SWITCH) return prepareSwitch(context, game, GogInstallRecord.parse(journal.getJSONObject("target")).os)
+        if (operation == GogOperation.SWITCH) return prepareSwitch(context, game, GogInstallRecord.parse(journal.getJSONObject("target")).os, exact)
         val patch = if (operation == GogOperation.PATCH) offlinePatches(context, game)
             .firstOrNull { it.id == journal.optString("downloadId") } ?: error("The selected GOG patch is no longer available") else null
         return prepare(context, game, operation, patch, resume = true)
@@ -338,7 +357,7 @@ internal object GogMaintenance {
         }
         val game = InstalledStoreGame(sidecar, folder)
         SavedQueue.remember(context, item, null)
-        enqueueJob(context, item, resume(context, game))
+        enqueueJob(context, item, resume(context, game, exact = true))
     }
 
     private class Job(val app: Context, val proposal: Proposal) : DownloadQueue.DownloadJob {
@@ -384,11 +403,14 @@ internal object GogMaintenance {
                     val lock = runCatching { lease.channel.tryLock() }.getOrNull() ?: error("Close the GOG game before updating it")
                     lock.use {
                         ensureIdle(app, folder)
-                        // Once the new build is published, a pending upload is the new build's own.
-                        if (proposal.operation == GogOperation.SWITCH && GogInstallRecord.read(folder)?.os != proposal.target.os) {
-                            runCatching { CloudSaves.beforeBuildSwitch(app, Store.GOG, sidecar.id, proposal.before.os) }.onFailure { handle.log("gog: saves of the old build not uploaded: ${it.javaClass.simpleName}") }
-                        }
+                        if (proposal.removeFirst) GogFiles.validate(proposal.target.files, folder, cancelled, leaving(folder, proposal.before.files, proposal.target.files, cancelled))
+                        if (cancelled.get()) return null
+                        // A pending upload is that of the build installed now, which after an unfinished switch can be either one.
+                        val outgoing = if (proposal.operation == GogOperation.SWITCH) (GogInstallRecord.read(folder)?.os ?: proposal.before.os).takeIf { it != proposal.target.os } else null
+                        if (outgoing != null) runCatching { CloudSaves.uploadDirty(app, Store.GOG, sidecar.id, "build-switch") }
+                            .onFailure { handle.log("gog: saves of the old build not uploaded: ${it.javaClass.simpleName}") }
                         sidecar.copy(state = StoreGameSidecar.STATE_UPDATING).write(folder)
+                        if (outgoing != null) CloudSaves.beforeBuildSwitch(app, Store.GOG, sidecar.id, outgoing)
                         GogFiles.write(GogFiles.journal(folder), journal.put("phase", "applying"))
                         if (proposal.operation == GogOperation.REFRESH) {
                             GogOffline.refresh(app, proposal, handle, cancelled)

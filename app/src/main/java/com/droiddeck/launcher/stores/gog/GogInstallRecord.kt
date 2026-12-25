@@ -153,7 +153,8 @@ internal object GogFiles {
         } || f.length() == 0L
     }
 
-    fun validate(files: JSONArray, folder: File, cancelled: AtomicBoolean? = null) {
+    /** [leaving] names what is on disk now and will be gone before [files] arrive. */
+    fun validate(files: JSONArray, folder: File, cancelled: AtomicBoolean? = null, leaving: Set<String> = emptySet()) {
         val base = folder.canonicalFile
         val paths = HashSet<String>()
         val components = HashMap<String, String>()
@@ -177,7 +178,8 @@ internal object GogFiles {
                     val childPresent = if (parentPresent) {
                         val existing = listings.getOrPut(parent) { parent.list()?.groupBy { it.lowercase(Locale.ROOT) } }
                         if (existing != null) {
-                            val matched = existing[part.lowercase(Locale.ROOT)].orEmpty()
+                            val above = relative.dropLast(part.length)
+                            val matched = existing[part.lowercase(Locale.ROOT)].orEmpty().filter { it == part || above + it !in leaving }
                             require(matched.all { it == part }) { "An existing path differs only by case: $path" }
                             if (matched.isNotEmpty()) require(!Files.isSymbolicLink(child.toPath())) { "GOG path is a symbolic link: $path" }
                             matched.isNotEmpty()

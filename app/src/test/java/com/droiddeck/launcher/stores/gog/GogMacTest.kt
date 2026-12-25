@@ -105,6 +105,17 @@ class GogMacTest {
         val info = JSONObject("""{"playTasks":[{"category":"game","isPrimary":true,"path":"Launcher.app"}]}""")
         assertEquals("Launcher.app", GogMac.mainBundle(bundles, info, "KSP"))
         assertNull(GogMac.mainBundle(emptyList(), info, "KSP"))
+        val tool = JSONObject("""{"playTasks":[{"category":"launcher","path":"Launcher.app"}]}""")
+        assertEquals("KSP.app", GogMac.mainBundle(bundles, tool, "KSP"))
+        val primary = JSONObject("""{"playTasks":[{"category":"game","path":"KSP.app"},{"category":"launcher","isPrimary":true,"path":"Launcher.app"}]}""")
+        assertEquals("Launcher.app", GogMac.mainBundle(bundles, primary, "KSP"))
+    }
+
+    @Test fun aSwitchTakesOnlyTheBuildThatWasChecked() {
+        assertEquals(build.id, GogMaintenance.switchBuild(builds, GogMac.OS, build.id, "")!!.id)
+        assertNull(GogMaintenance.switchBuild(builds, GogMac.OS, "gone", ""))
+        val windows = GogBuild.select(builds)!!
+        assertEquals(windows.id, GogMaintenance.switchBuild(builds, GogInstallRecord.WINDOWS, null, "gone")!!.id)
     }
 
     @Test fun theInstalledGameStartsTheBundleThatWasProbed() {
@@ -178,6 +189,36 @@ class GogMacTest {
         GogMaintenance.removeOld(folder, JSONArray().put(entry("game.exe", "program")).put(entry("settings.ini", "volume=1")), JSONArray(), AtomicBoolean())
         assertFalse(File(folder, "game.exe").exists())
         assertEquals("volume=9", File(folder, "settings.ini").readText())
+    }
+
+    @Test fun aChangedFileInTheWayStopsASwitchBeforeAnythingIsDeleted() {
+        val folder = temporary.newFolder()
+        fun entry(name: String, shipped: String) = JSONObject().put("path", name).put("size", shipped.length)
+            .put("md5", java.security.MessageDigest.getInstance("MD5").digest(shipped.toByteArray()).joinToString("") { "%02x".format(it) })
+        File(folder, "Data").mkdirs()
+        File(folder, "Readme.txt").writeText("shipped"); File(folder, "Data/a.pak").writeText("a")
+        val before = JSONArray().put(entry("Readme.txt", "shipped")).put(entry("Data/a.pak", "a"))
+        val target = JSONArray().put(entry("README.txt", "new")).put(entry("data/b.pak", "b"))
+        fun check() = GogFiles.validate(target, folder, leaving = GogMaintenance.leaving(folder, before, target))
+        assertEquals(setOf("Readme.txt", "Data/a.pak", "Data"), GogMaintenance.leaving(folder, before, target))
+        check()
+        File(folder, "Data/mod.pak").writeText("added by the player")
+        assertThrows(IllegalArgumentException::class.java) { check() }
+        File(folder, "Data/mod.pak").delete()
+        File(folder, "Readme.txt").writeText("changed")
+        assertThrows(IllegalArgumentException::class.java) { check() }
+    }
+
+    @Test fun switchingBackAfterAnInterruptionRemovesTheOtherSpelling() {
+        val folder = temporary.newFolder()
+        fun entry(name: String, shipped: String) = JSONObject().put("path", name).put("size", shipped.length)
+            .put("md5", java.security.MessageDigest.getInstance("MD5").digest(shipped.toByteArray()).joinToString("") { "%02x".format(it) })
+        val old = JSONArray().put(entry("Readme.txt", "old")); val interrupted = JSONArray().put(entry("README.txt", "new"))
+        File(folder, "README.txt").writeText("new")
+        val before = GogMaintenance.withFilesOf(old, interrupted)
+        GogFiles.validate(old, folder, leaving = GogMaintenance.leaving(folder, before, old))
+        GogMaintenance.removeOld(folder, before, old, AtomicBoolean())
+        assertTrue(folder.list().orEmpty().none { it == "README.txt" })
     }
 
     @Test fun anUnfinishedSwitchNamesTheBuildItHeadsFor() {

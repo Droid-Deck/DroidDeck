@@ -37,6 +37,19 @@ class MachlatorToolTest(unittest.TestCase):
         self.assertIn('"/machlator-tool %verb%"', (self.tool / "toolmanifest.vdf").read_text())
         self.assertTrue(os.access(self.tool / COMPAT["MAC_LAUNCHER"], os.X_OK))
 
+    def test_a_saved_proton_waits_while_the_macos_build_is_installed(self):
+        mac = COMPAT["MAC_TOOL"]
+        proton = {"name": "GE-Proton11-7", "display": "GE", "dir": "GE-Proton11-7", "valve": False}
+        saved = {"10": {"valve": False, "dir": "GE-Proton11-7"}}
+        state = {"tools": [proton], "games_applied": dict(saved), "mac": ["10"]}
+        self.assertEqual(COMPAT["settle_game_requests"](saved, state, {"10": mac}, [proton]), (saved, False))
+        requested = COMPAT["requested_games"](saved, [proton])
+        self.assertEqual(COMPAT["mac_overrides"](state, ["10"], {"10": mac}, requested), {"10": mac})
+        self.assertEqual(COMPAT["mac_overrides"](state, [], {"10": mac}, requested), {})
+        self.assertEqual(COMPAT["mac_overrides"](state, [], {"10": mac}, {}), {"10": None})
+        missing = COMPAT["requested_games"](saved, [])
+        self.assertEqual(COMPAT["mac_overrides"](state, [], {"10": mac}, missing), {"10": None})
+
     def test_steam_lists_it_with_the_staged_version(self):
         self.make_runtime()
         COMPAT["build_mac_tool"](str(self.tool), str(self.runtime))

@@ -1973,7 +1973,7 @@ class Helper:
             if listed_linux is not None:
                 overrides.update(COMPAT["released_linux"](state, linux, current))
             if listed_mac is not None:
-                forced = COMPAT["mac_overrides"](state, mac, current)
+                forced = COMPAT["mac_overrides"](state, mac, current, requested)
                 # Machlator staged after this client started is unknown to it until the next start.
                 overrides.update({app: tool for app, tool in forced.items() if tool is None or tool in self.known})
             overrides = {app: tool for app, tool in overrides.items() if app not in refused}

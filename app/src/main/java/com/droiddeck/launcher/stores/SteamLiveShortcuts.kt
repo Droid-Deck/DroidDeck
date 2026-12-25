@@ -119,6 +119,7 @@ object SteamLiveShortcuts {
         // One update at a time, each from what is installed now: a deferred one must not undo a later switch.
         synchronized(switching) {
             val game = AddedGames.single(context, built.folder.path) ?: built
+            val tool = if (game.mac) MAC_TOOL else com.droiddeck.launcher.session.ProtonDefault.gameTool(context, (game.appId and 0xFFFFFFFFL).toString()) ?: compatTool(context)
             val js = """
                 (async () => {
                   const id = await ${KNOWN}(${game.appId and 0xFFFFFFFFL}, ${JSONObject.quote(game.name)}, ${JSONObject.quote(previousExe)});
@@ -126,7 +127,7 @@ object SteamLiveShortcuts {
                   SteamClient.Apps.SetShortcutExe(id, ${JSONObject.quote("\"" + game.guestExe + "\"")});
                   SteamClient.Apps.SetShortcutStartDir(id, ${JSONObject.quote("\"" + game.guestDir + "\"")});
                   SteamClient.Apps.SetShortcutLaunchOptions(id, ${JSONObject.quote(game.launchOptions)});
-                  SteamClient.Apps.SpecifyCompatTool(id, ${JSONObject.quote(if (game.mac) MAC_TOOL else compatTool(context))});
+                  SteamClient.Apps.SpecifyCompatTool(id, ${JSONObject.quote(tool)});
                   return id;
                 })()
             """.trimIndent()

@@ -378,10 +378,13 @@ object CloudSaves {
         if (!g.second.cloud) return done(store, id, "down", Result("skipped", 0, 0, "off"))
         val ready = { g.second.isMac || (if (store == Store.UBISOFT) File(UbisoftConnect.prefix(app), "pfx") else prefix(app, g.first))?.let { CloudSavePaths.profile(it).isDirectory } == true }
         if (ready()) return download(app, store, id, claim = claim)
+        val state = stateId(id, g.second)
+        val sameBuild = { stateId(id, game(app, store, id)?.second) == state }
         executor.execute {
             val end = System.currentTimeMillis() + PREFIX_WAIT_MS
             while (System.currentTimeMillis() < end) {
-                if (ready()) { download(app, store, id); return@execute }
+                if (!sameBuild()) { done(store, id, "down", Result("skipped", 0, 0, "build-changed")); return@execute }
+                if (ready()) { download(app, store, id, claim = sameBuild); return@execute }
                 Thread.sleep(2000)
             }
             done(store, id, "down", Result("skipped", 0, 0, "no-prefix"))
@@ -695,15 +698,17 @@ object CloudSaves {
         val key = "dirty:${store.id}:$id"
         if (!marks(context).contains(key)) return null
         val r = sync(context, store, id, "up trigger=$trigger") { state, dir, cloud -> upWith(context, store, state, dir, cloud, force = false) }
-        if (r.result == "ok" || (r.result == "skipped" && r.reason in FINAL_SKIPS)) marks(context).edit().remove(key).apply()
+        val final = r.result == "ok" || r.result == "skipped" && r.reason in FINAL_SKIPS && !(r.reason == "not-installed" && updating(context, store, id))
+        if (final) marks(context).edit().remove(key).apply()
         r
     }
 
-    /** A pending upload belongs to the build whose saves changed: what cannot go up now waits for that build to return. */
-    fun beforeBuildSwitch(context: Context, store: Store, id: String, from: String) {
-        runCatching { uploadDirty(context, store, id, "build-switch") }
+    private fun updating(context: Context, store: Store, id: String): Boolean = StoreInstallRoot.gameFolders(context)
+        .any { folder -> StoreGameSidecar.read(folder)?.let { it.store == store && it.id == id && it.state == StoreGameSidecar.STATE_UPDATING } == true }
+
+    /** A pending upload belongs to the build whose saves changed: what could not go up waits for that build to return. */
+    fun beforeBuildSwitch(context: Context, store: Store, id: String, from: String) =
         moveMark(context, "dirty:${store.id}:$id", "held:$from:${store.id}:$id")
-    }
 
     fun afterBuildSwitch(context: Context, store: Store, id: String, to: String) =
         moveMark(context, "held:$to:${store.id}:$id", "dirty:${store.id}:$id")

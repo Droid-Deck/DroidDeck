@@ -113,10 +113,14 @@ internal object GogMac {
         return bundles.minWith(compareBy({ key(it) != key(title) }, { bundle -> tools.any { it in key(bundle) } }, { it.length }, { it }))
     }
 
+    /** Ranked like the Windows build's tasks: a launcher that is not primary is a configuration tool. */
     private fun gameTask(info: JSONObject?): JSONObject? = info?.optJSONArray("playTasks")?.let { list ->
-        (0 until list.length()).mapNotNull(list::optJSONObject)
-            .filter { it.optString("category").lowercase(Locale.ROOT) in setOf("game", "launcher") }
-            .maxByOrNull { if (it.optBoolean("isPrimary")) 1 else 0 }
+        fun rank(task: JSONObject): Int = when (task.optString("category").lowercase(Locale.ROOT)) {
+            "game" -> if (task.optBoolean("isPrimary")) 4 else 2
+            "launcher" -> if (task.optBoolean("isPrimary")) 3 else 0
+            else -> 0
+        }
+        (0 until list.length()).mapNotNull(list::optJSONObject).filter { rank(it) > 0 }.maxByOrNull(::rank)
     }
 
     /** How the installed macOS build starts, or null when its program is missing. */

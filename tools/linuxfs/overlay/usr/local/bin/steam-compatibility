@@ -2293,7 +2293,8 @@ def settle_game_requests(requests, state, current, catalog, missing_is_cleared=F
             picked = ""
         else:
             continue
-        if picked == wanted:
+        # A macOS build runs on Machlator whatever is saved; the choice waits for the Windows build.
+        if picked == wanted or picked == MAC_TOOL:
             continue
         tool = by_name.get(picked)
         if tool and tool["dir"]:
@@ -2577,10 +2578,12 @@ def mac_shortcuts(listing=None):
     return marked_shortcuts("mac", MAC_TOOL, listing)
 
 
-def mac_overrides(state, mac, current):
-    """Machlator for every macOS build, whatever was picked for the game before; a game that is no longer one leaves it."""
+def mac_overrides(state, mac, current, requested=None):
+    """Machlator for every macOS build, whatever was picked for the game before; a game that is no longer one leaves it
+    for its choice in requested, or for the default."""
     before = state.get("mac") if isinstance(state.get("mac"), list) else []
-    released = {app: None for app in before if app not in mac and current.get(app) == MAC_TOOL}
+    released = {app: None for app in before if app not in mac and current.get(app) == MAC_TOOL and
+                (requested or {}).get(app, DEFERRED_GAME_TOOL) is DEFERRED_GAME_TOOL}
     return dict(released, **{app: MAC_TOOL for app in mac})
 
 
@@ -2678,7 +2681,7 @@ def register_default(config_path, apps=(), protect=(), default=None, catalog=Non
             native.update({app: linux_tool for app in linux})
             overrides.update(released_linux(state, linux, current))
         if mac is not None:
-            overrides.update(mac_overrides(state, mac, current))
+            overrides.update(mac_overrides(state, mac, current, overrides))
             state["mac"] = sorted(set(mac), key=app_order)
         for app in picked_apps(state) & set(native):
             current.setdefault(app, "")
