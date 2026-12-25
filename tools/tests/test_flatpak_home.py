@@ -59,6 +59,20 @@ class FlatpakHomeTest(unittest.TestCase):
         self.run_once()
         self.assertEqual(self.calls(), [])
 
+    def test_its_own_grant_follows_the_host_permission(self):
+        app = "org.gimp.GIMP"
+        self.app(app, "host;")
+        self.run_once()
+        expected = ["override --user --filesystem=home " + app]
+        for filesystems, call in (("home;", None), ("host:ro;home;", "--filesystem=home:ro"),
+                                  ("!host;home:ro;", "--nofilesystem=home"), ("!host;!home;", None),
+                                  ("!home;", "--filesystem=home"), ("home:ro;", None)):
+            self.override(app, filesystems)
+            self.run_once()
+            if call:
+                expected.append("override --user %s %s" % (call, app))
+            self.assertEqual(self.calls(), sorted(expected), filesystems)
+
     def test_it_runs_at_desktop_start_and_after_an_install(self):
         self.assertIn("/droiddeck-flatpak-home ", (LINUXFS / "desktop/droiddeck-desktop").read_text())
         installer = (LINUXFS / "overlay/usr/local/bin/droiddeck-flatpak").read_text()

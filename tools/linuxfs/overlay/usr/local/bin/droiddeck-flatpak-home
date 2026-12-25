@@ -10,7 +10,8 @@ for metadata in "$data"/app/*/current/active/metadata; do
   [[ -r $metadata ]] || continue
   app=${metadata%/current/active/metadata}
   app=${app##*/}
-  mode= named=
+  mode= named= present= ours=
+  [[ -r $data/droiddeck-home/$app ]] && ours=$(<"$data/droiddeck-home/$app")
   for file in "$metadata" "$system/overrides/global" "$system/overrides/$app" \
               "$data/overrides/global" "$data/overrides/$app"; do
     [[ -r $file ]] || continue
@@ -23,7 +24,8 @@ for metadata in "$data"/app/*/current/active/metadata; do
         path=${entry#!}
         case $path in *:ro|*:rw|*:create|*:reset) path=${path%:*} ;; esac
         case $path in
-          home|"~"|"~/"|"$home"|"$home/") named=1 ;;
+          home|"~"|"~/"|"$home"|"$home/")
+            if [[ $file == "$data/overrides/$app" && $entry == "$ours" ]]; then present=$entry; else named=1; fi ;;
           host)
             case $entry in
               "!"*) mode= ;;
@@ -34,7 +36,12 @@ for metadata in "$data"/app/*/current/active/metadata; do
       done
     done < "$file"
   done
-  [[ -n $mode && -z $named ]] || continue
-  flatpak override --user "--filesystem=$mode" "$app" &&
+  # A grant made here goes when the app loses "host".
+  [[ -z $mode && -n $present ]] && mode="!home"
+  [[ -n $mode && -z $named && $mode != "$present" ]] || continue
+  option=--filesystem=$mode
+  [[ $mode == "!home" ]] && option=--nofilesystem=home
+  flatpak override --user "$option" "$app" && mkdir -p "$data/droiddeck-home" &&
+    printf '%s\n' "$mode" > "$data/droiddeck-home/$app" &&
     echo "droiddeck-flatpak-home: $app given $mode"
 done
