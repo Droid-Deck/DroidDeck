@@ -31,6 +31,18 @@ struct shim_steer {
   uint64_t loader;  // a dispatchable object's first word (the loader's dispatch pointer), kept at checkpoint
 };
 
+struct shim_library {
+  struct shim_rec *rec;
+  uint32_t index;
+  VkPipeline *at;
+};
+
+// A pipeline layout or render pass a pipeline names, and where its create info names it.
+struct shim_input {
+  struct shim_rec *rec;
+  void *at;
+};
+
 struct shim_rec {
   int cmd;
   VkResult replay_result;
@@ -48,6 +60,13 @@ struct shim_rec {
   size_t nsteer;                     // a count query): its allocations, which its replay is steered to
   struct shim_rec **modules;
   size_t nmodules;
+  struct shim_library *libraries;    // the pipeline libraries a pipeline is linked from
+  size_t nlibraries;
+  struct shim_input *inputs;         // the layouts and render passes of a pipeline
+  size_t ninputs;
+  int holds_sets;                    // a pipeline layout: its set layouts are kept until it is let go
+  uint64_t *again;                   // during a restore: destroyed pipelines a later one is linked from
+  struct shim_rec *again_next;
   size_t needed;
   int gone;
 };
@@ -55,6 +74,7 @@ struct shim_rec {
 struct shim_command {
   int cmd;
   VkResult replay_result;
+  uint64_t seq;  // the newest record when the command was: what it names was made by then
   struct shim_command *next;
 };
 

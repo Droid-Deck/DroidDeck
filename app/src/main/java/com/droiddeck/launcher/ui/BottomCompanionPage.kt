@@ -23,6 +23,7 @@ internal fun CompanionPanel(runningGame: () -> String?) {
             delay(GAME_POLL_MS)
         }
     }
+    LaunchedEffect(appId) { CompanionUi.libraryOpen.value = false }
     val context = LocalContext.current
     val revision = CompanionStore.revision.intValue
     val pkg = remember(appId, revision) { appId?.let { CompanionStore.enabledFor(context, it) } }

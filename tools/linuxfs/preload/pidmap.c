@@ -329,9 +329,11 @@ __attribute__((visibility("hidden"))) int dd_restores;
 
 // Called by the snapshot restore in each restored process before its threads start. Raw calls only:
 // the restore has already closed the descriptors the rest of the preload relies on.
+void dd_zram_restored(void) __attribute__((weak));  // zram.c
 int dd_pidmap_arm(int fd) __attribute__((visibility("default")));
 int dd_pidmap_arm(int fd) {
   dd_restores++;
+  if (dd_zram_restored) dd_zram_restored();
   return pm_map(fd);
 }
 
