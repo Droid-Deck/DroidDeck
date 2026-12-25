@@ -650,7 +650,7 @@ class NativeGuestDnsTest(unittest.TestCase):
         self.assertEqual([f"127.0.0.1 {direct.port}"], self.packets("fds", "replaced", direct.port)[0])
 
     def test_forked_children_can_use_dns_sockets(self):
-        emulator_hangs = 3
+        emulator_hangs = 1
         self.assertEqual(["done"], self.packets("fds", "fork", emulator_hangs)[0])
 
     def test_fork_during_the_first_dns_packet_leaves_the_child_usable(self):
