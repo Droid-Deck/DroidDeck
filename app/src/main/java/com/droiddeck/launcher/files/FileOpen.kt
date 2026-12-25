@@ -40,7 +40,7 @@ internal object FileOpen {
             FileKind.ANDROID_APP -> if (entry.extension == "apk") outside(context, state, file) else state.dialog = ExplorerDialog.OpenWith(file)
             FileKind.WINDOWS_APP, FileKind.LINUX_APP -> state.dialog = ExplorerDialog.OpenWith(file)
             else -> when {
-                entry.extension == "url" -> link(file)?.let { SharedFiles.start(context, Intent(Intent.ACTION_VIEW, it)) } ?: run { state.viewer = Viewer.Text(file) }
+                entry.extension == "url" -> if (link(file)?.let { SharedFiles.start(context, Intent(Intent.ACTION_VIEW, it)) } != true) state.viewer = Viewer.Text(file)
                 looksLikeText(file) -> state.viewer = Viewer.Text(file)
                 else -> state.dialog = ExplorerDialog.OpenWith(file)
             }
@@ -53,7 +53,9 @@ internal object FileOpen {
 
     /** The web address in a Windows internet shortcut. Anything but a web address is left alone. */
     internal fun link(file: File): Uri? = runCatching {
-        file.useLines { lines -> lines.take(40).firstOrNull { it.startsWith("URL=", ignoreCase = true) } }?.substring(4)?.trim()
+        val head = ByteArray(8192)
+        val read = FileInputStream(file).use { it.read(head) }.coerceAtLeast(0)
+        String(head, 0, read, Charsets.UTF_8).lineSequence().firstOrNull { it.startsWith("URL=", ignoreCase = true) }?.substring(4)?.trim()
             ?.takeIf { it.startsWith("https://") || it.startsWith("http://") }?.let(Uri::parse)
     }.getOrNull()
 

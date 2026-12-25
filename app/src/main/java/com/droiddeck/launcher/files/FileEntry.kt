@@ -24,6 +24,8 @@ internal data class FileEntry(
     val key: String get() = trashId ?: if (inner != null) file.path + ARCHIVE_MARK + inner else file.path
     val hidden: Boolean get() = name.startsWith(".")
     val extension: String get() = FileKinds.extension(name)
+    /** An ordinary file or folder, which this app can read and write itself. */
+    val isPlain: Boolean get() = inner == null && trashId == null && !ProtectedFiles.covers(file)
     val kind: FileKind get() = if (isDirectory) FileKind.FOLDER else FileKinds.of(name)
 
     companion object {

@@ -84,6 +84,7 @@ internal fun SelectionBar(state: ExplorerState, tab: PaneTab, touchOnly: Boolean
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End)) {
                 val some = chosen.isNotEmpty()
                 val real = chosen.all { it.inner == null && it.trashId == null }
+                val plain = chosen.all { it.isPlain }
                 @Composable
                 fun act(label: Int, icon: androidx.compose.ui.graphics.vector.ImageVector, key: String, enabled: Boolean = some, run: () -> Unit) =
                     HeaderIconButton(stringResource(label), icon, "sel-$key", Modifier.size(40.dp), enabled, run)
@@ -95,11 +96,11 @@ internal fun SelectionBar(state: ExplorerState, tab: PaneTab, touchOnly: Boolean
                         act(R.string.fx_copy_other, Icons.Filled.VerticalSplit, "copy-other") { state.sendToOther(chosen, false) }
                         if (real) act(R.string.fx_move_other, Icons.AutoMirrored.Filled.DriveFileMove, "move-other") { state.sendToOther(chosen, true) }
                     }
-                    if (real && !touchOnly) {
+                    if (plain && !touchOnly) {
                         act(R.string.fm_rename, Icons.Filled.DriveFileRenameOutline, "rename") { state.dialog = if (chosen.size == 1) ExplorerDialog.Rename(chosen.first()) else ExplorerDialog.RenameMany(chosen) }
                         act(R.string.fx_compress, Icons.Filled.FolderZip, "compress", some && tab.dir != null) { tab.dir?.let { state.dialog = ExplorerDialog.Compress(chosen, it) } }
                     }
-                    if (real && chosen.none { it.isDirectory }) act(R.string.sync_share, Icons.Filled.Share, "share") { SharedFiles.share(context, chosen.map { it.file }) }
+                    if (plain && chosen.none { it.isDirectory }) act(R.string.sync_share, Icons.Filled.Share, "share") { SharedFiles.share(context, chosen.map { it.file }) }
                 }
                 act(R.string.fm_properties, Icons.Filled.Info, "info") { state.dialog = ExplorerDialog.Properties(chosen) }
                 if (real || chosen.any { it.trashId != null }) act(R.string.common_delete, Icons.Filled.Delete, "delete") { state.askDelete(chosen) }

@@ -87,6 +87,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.ui.LocalPalette
 import com.droiddeck.launcher.ui.SecondaryButton
@@ -180,7 +181,7 @@ private fun PaneMessage(state: ExplorerState, tab: PaneTab, modifier: Modifier) 
 @Composable
 private fun PaneList(state: ExplorerState, tab: PaneTab, shown: List<FileEntry>, touchOnly: Boolean) {
     LandFocus(tab, shown) { tab.list.scrollToItem(it) }
-    val biggest = remember(shown, tab.sizes) { if (state.folderSizes) shown.maxOf { tab.sizes[it.key] ?: it.size }.coerceAtLeast(1) else 0L }
+    val biggest = remember(shown, tab.sizes, state.folderSizes) { if (state.folderSizes) shown.maxOf { tab.sizes[it.key] ?: it.size }.coerceAtLeast(1) else 0L }
     LazyColumn(state = tab.list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 4.dp)) {
         items(shown, key = { it.key }, contentType = { "row" }) { entry ->
             EntryFrame(state, tab, entry, touchOnly, Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 1.dp)) { menu -> EntryRow(state, tab, entry, biggest, menu) }
@@ -437,7 +438,8 @@ private fun dragClip(context: android.content.Context, entries: List<FileEntry>)
 @Composable
 internal fun Modifier.fileDrop(state: ExplorerState, dest: File?, onOver: (Boolean) -> Unit): Modifier {
     if (dest == null) return this
-    val activity = LocalContext.current as? android.app.Activity
+    // A window on the second screen has no activity for its context, but lives by the one that opened it.
+    val activity = LocalContext.current as? android.app.Activity ?: LocalLifecycleOwner.current as? android.app.Activity
     val over by rememberUpdatedState(onOver)
     val target = remember(state, dest) {
         object : DragAndDropTarget {

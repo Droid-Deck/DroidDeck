@@ -1000,7 +1000,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         .putExtra(EXTRA_RESTARTED, true).putExtra(EXTRA_HANDOFF, LauncherHandoff.put(saved))
 
     private fun readGameIntent(request: Intent, fresh: Boolean = true) {
-        com.droiddeck.launcher.files.GameHandoff.take()?.let { addGameExe(it.path) }
+        val handedGame = com.droiddeck.launcher.files.GameHandoff.take()?.also { addGameExe(it.path) }
         request.getStringExtra(com.droiddeck.launcher.stores.download.StoreDownloadService.EXTRA_NAV)?.let { navRequest = it; request.removeExtra(com.droiddeck.launcher.stores.download.StoreDownloadService.EXTRA_NAV) }
         request.data?.takeIf { com.droiddeck.launcher.nexus.NexusOAuth.available && com.droiddeck.launcher.nexus.NexusOAuth.isCallback(it) }?.let { uri ->
             if (fresh && request.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) com.droiddeck.launcher.nexus.NexusOAuth.receive(this, uri)
@@ -1058,7 +1058,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         } else shortcutLibraryScanning = false
         gameLinkReading = false
         gameLinkTried = false
-        shortcutLaunch = false
+        shortcutLaunch = handedGame != null
         val userAppKey = com.droiddeck.launcher.frontend.UserAppShortcuts.read(request)
         if (userAppKey != null) {
             shortcutLaunch = true

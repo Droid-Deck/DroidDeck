@@ -202,7 +202,12 @@ private fun MediaViewer(viewer: Viewer.Media, state: ExplorerState, modifier: Mo
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying }
-            override fun onMediaItemTransition(item: MediaItem?, reason: Int) { index = player.currentMediaItemIndex; failed = false }
+            override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
+                index = player.currentMediaItemIndex
+                failed = false
+                // A file that could not be played stops the player until it is prepared again.
+                if (player.playbackState == Player.STATE_IDLE) player.prepare()
+            }
             override fun onVideoSizeChanged(size: VideoSize) { shape = if (size.width > 0 && size.height > 0) size.width * size.pixelWidthHeightRatio / size.height else null }
             override fun onPlayerError(error: PlaybackException) { failed = true }
         }
@@ -233,7 +238,11 @@ private fun MediaViewer(viewer: Viewer.Media, state: ExplorerState, modifier: Mo
             val button = Modifier.size(44.dp)
             if (viewer.files.size > 1) HeaderIconButton(stringResource(R.string.soundtracks_previous), Icons.Filled.SkipPrevious, "media-previous", button) { player.seekToPreviousMediaItem() }
             HeaderIconButton(stringResource(if (playing) R.string.soundtracks_pause else R.string.soundtracks_play), if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, "media-play", button) {
-                if (playing) player.pause() else { if (player.playbackState == Player.STATE_ENDED) player.seekTo(0); player.play() }
+                if (playing) player.pause() else {
+                    if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
+                    if (player.playbackState == Player.STATE_IDLE) { failed = false; player.prepare() }
+                    player.play()
+                }
             }
             if (viewer.files.size > 1) HeaderIconButton(stringResource(R.string.soundtracks_next), Icons.Filled.SkipNext, "media-next", button) { player.seekToNextMediaItem() }
             val shown = seeking?.let { (it * length).toLong() } ?: at
@@ -258,14 +267,17 @@ private class PdfPages(file: File) {
     private var closed = false
     val count = renderer.pageCount
 
-    suspend fun draw(index: Int, width: Int): Bitmap? = withContext(Dispatchers.IO) {
+    /** A failure is one damaged page: the others can still be fine. */
+    suspend fun draw(index: Int, width: Int): Result<Bitmap>? = withContext(Dispatchers.IO) {
         turn.withLock {
             if (closed) return@withLock null
-            renderer.openPage(index).use { page ->
-                val wide = width.coerceIn(1, 2400)
-                Bitmap.createBitmap(wide, (wide.toLong() * page.height / page.width.coerceAtLeast(1)).toInt().coerceIn(1, 8000), Bitmap.Config.ARGB_8888).also {
-                    it.eraseColor(AndroidColor.WHITE)
-                    page.render(it, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+            runCatching {
+                renderer.openPage(index).use { page ->
+                    val wide = width.coerceIn(1, 2400)
+                    Bitmap.createBitmap(wide, (wide.toLong() * page.height / page.width.coerceAtLeast(1)).toInt().coerceIn(1, 8000), Bitmap.Config.ARGB_8888).also {
+                        it.eraseColor(AndroidColor.WHITE)
+                        page.render(it, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    }
                 }
             }
         }
@@ -288,12 +300,17 @@ private fun PdfViewer(file: File, state: ExplorerState, modifier: Modifier, onEx
     val scope = rememberCoroutineScope()
     val focus = remember { FocusRequester() }
     LaunchedEffect(file) {
-        val opened = withContext(Dispatchers.IO) { runCatching { PdfPages(file) }.getOrNull() }
-        failed = opened == null
-        pages = opened
-        runCatching { focus.requestFocus() }
-        try { kotlinx.coroutines.awaitCancellation() } finally { withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { opened?.close() } }
+        var opened: PdfPages? = null
+        try {
+            withContext(Dispatchers.IO) { opened = runCatching { PdfPages(file) }.getOrNull() }
+            failed = opened == null
+            pages = opened
+            kotlinx.coroutines.awaitCancellation()
+        } finally {
+            withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { opened?.close() }
+        }
     }
+    LaunchedEffect(pages) { if (pages != null) runCatching { focus.requestFocus() } }
     val count = pages?.count ?: 0
     Column(modifier.sideKeys { by -> scope.launch { list.animateScrollToItem((list.firstVisibleItemIndex + by).coerceIn(0, (count - 1).coerceAtLeast(0))) } }) {
         ViewerBar(file, if (count > 0) "${list.firstVisibleItemIndex + 1} / $count" else "", state, onExit)
@@ -305,10 +322,12 @@ private fun PdfViewer(file: File, state: ExplorerState, modifier: Modifier, onEx
                 modifier = Modifier.fillMaxSize().focusRequester(focus).scrollKeys(list, scope).focusable().testTag("viewer-pdf"),
             ) {
                 items(count) { index ->
-                    val bitmap by produceState<Bitmap?>(null, open, index, width) { value = open.draw(index, width) }
-                    val page = bitmap
+                    val drawn by produceState<Result<Bitmap>?>(null, open, index, width) { value = open.draw(index, width) }
+                    val page = drawn?.getOrNull()
                     val size = with(LocalDensity.current) { width.toDp() }
-                    if (page == null) Box(Modifier.size(size, size * 1.41f), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = LocalPalette.current.signal) }
+                    if (page == null) Box(Modifier.size(size, size * 1.41f), contentAlignment = Alignment.Center) {
+                        if (drawn?.isFailure == true) Failed() else CircularProgressIndicator(color = LocalPalette.current.signal)
+                    }
                     else Image(page.asImageBitmap(), null, Modifier.size(size, size * (page.height.toFloat() / page.width)))
                 }
             }

@@ -55,6 +55,7 @@ class FilePickerActivity : ComponentActivity() {
                             setResult(Activity.RESULT_OK, Intent().putExtra(EXTRA_SELECTED_FOLDER, dir.absolutePath).putExtra(EXTRA_SHOW_HIDDEN, hidden))
                             finish()
                         },
+                        pickForGames = intent.getBooleanExtra(EXTRA_FOR_GAMES, false),
                         onExit = { finish() },
                     )
                 }
@@ -76,5 +77,6 @@ class FilePickerActivity : ComponentActivity() {
         const val EXTRA_ALL_LABEL = "allLabel"
         const val EXTRA_SELECTED_FOLDER = "selectedFolder"
         const val EXTRA_SHOW_HIDDEN = "showHidden"
+        const val EXTRA_FOR_GAMES = "forGames"
     }
 }

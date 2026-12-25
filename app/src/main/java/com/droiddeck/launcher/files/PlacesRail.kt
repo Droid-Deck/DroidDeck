@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.droiddeck.launcher.ui.LocalPalette
 import com.droiddeck.launcher.ui.Motion
+import com.droiddeck.launcher.ui.controllerConfirm
 import com.droiddeck.launcher.ui.focusGlide
 
 internal data class RailItem(val label: String, val icon: ImageVector, val selected: Boolean, val onClick: () -> Unit)
@@ -62,6 +63,7 @@ internal fun PlacesRail(title: String, sections: List<RailSection>, modifier: Mo
     val colors = MaterialTheme.colorScheme
     val prefs = remember { context.getSharedPreferences("file_manager", Context.MODE_PRIVATE) }
     var folded by remember { mutableStateOf(prefs.getBoolean(FOLDED, false)) }
+    val fold = { folded = !folded; prefs.edit().putBoolean(FOLDED, folded).apply() }
     val shape = RoundedCornerShape(12.dp)
     Column(
         modifier.fillMaxHeight().animateContentSize(Motion.tw(180)).width(if (folded) 60.dp else 188.dp)
@@ -77,7 +79,7 @@ internal fun PlacesRail(title: String, sections: List<RailSection>, modifier: Mo
                     overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 10.dp))
                 if (index == 0) Box(
                     Modifier.size(32.dp).focusGlide(CircleShape).clip(CircleShape).testTag("files-rail-fold").semantics { contentDescription = title }
-                        .clickable(role = Role.Button) { folded = !folded; prefs.edit().putBoolean(FOLDED, folded).apply() },
+                        .clickable(role = Role.Button, onClick = fold).controllerConfirm(onClick = fold),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(if (folded) Icons.AutoMirrored.Filled.KeyboardArrowRight else Icons.AutoMirrored.Filled.KeyboardArrowLeft, null, tint = colors.onSurfaceVariant, modifier = Modifier.size(20.dp))
@@ -87,7 +89,7 @@ internal fun PlacesRail(title: String, sections: List<RailSection>, modifier: Mo
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 40.dp).focusGlide(shape).clip(shape)
                         .background(if (item.selected) pal.signal.copy(alpha = 0.14f) else Color.Transparent)
-                        .selectable(item.selected, role = Role.Tab, onClick = item.onClick)
+                        .selectable(item.selected, role = Role.Tab, onClick = item.onClick).controllerConfirm(onClick = item.onClick)
                         .then(if (folded) Modifier.semantics { contentDescription = item.label } else Modifier)
                         .padding(horizontal = 10.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = if (folded) Arrangement.Center else Arrangement.spacedBy(12.dp),

@@ -70,7 +70,7 @@ private class Shortcuts(val drives: List<StorageRoot>, val linux: File?, val qui
 internal fun placeSections(state: ExplorerState, tab: PaneTab = state.front): List<RailSection> {
     val context = LocalContext.current
     val changes by FileTasks.changes.collectAsState()
-    val found by produceState<Shortcuts?>(null, changes, state.favorites) { value = withContext(Dispatchers.IO) { runCatching { Shortcuts.read(context.applicationContext) }.getOrNull() } }
+    val found by produceState<Shortcuts?>(null, changes, state.favorites, state.returns) { value = withContext(Dispatchers.IO) { runCatching { Shortcuts.read(context.applicationContext) }.getOrNull() } }
     val quick = found?.quick.orEmpty()
     val here = tab.dir ?: (tab.place as? Place.Archive)?.file
     val inQuick = quick.map { it.third }.filter { here != null && isWithin(here, it) }.maxByOrNull { it.path.length }

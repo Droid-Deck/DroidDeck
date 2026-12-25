@@ -156,7 +156,7 @@ private fun ReloadOnReturn(state: ExplorerState) {
         var left = false
         val watcher = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE) left = true
-            if (event == Lifecycle.Event.ON_RESUME && left) { ProtectedFiles.forget(); state.refresh() }
+            if (event == Lifecycle.Event.ON_RESUME && left) { ProtectedFiles.forget(); state.returns++; state.refresh() }
         }
         owner.lifecycle.addObserver(watcher)
         onDispose { owner.lifecycle.removeObserver(watcher) }
@@ -272,7 +272,7 @@ internal fun Crumbs(state: ExplorerState, tab: PaneTab, marked: Boolean, modifie
             val last = index == steps.lastIndex
             if (index > 0) Icon(Icons.Filled.ChevronRight, null, tint = colors.onSurfaceVariant, modifier = Modifier.size(16.dp))
             val shape = RoundedCornerShape(8.dp)
-            val open = { if (last) state.dialog = ExplorerDialog.GoTo((step as? Place.Folder)?.dir?.path ?: tab.root.path) else state.go(step, tab, tab.root) }
+            val open = { if (last) state.dialog = ExplorerDialog.GoTo((step as? Place.Folder)?.dir?.path ?: tab.root.path, tab) else state.go(step, tab, tab.root) }
             Text(
                 placeLabel(state, step, tab.root), fontSize = 13.sp, maxLines = 1, fontWeight = if (last) FontWeight.Bold else FontWeight.Medium,
                 color = if (last && marked) pal.signal else if (last) colors.onBackground else colors.onSurfaceVariant,
@@ -378,7 +378,7 @@ internal fun moreActions(state: ExplorerState): List<MenuEntry> = buildList {
         if (state.split || state.secondShown) add(MenuEntry(R.string.fx_swap_panes, Icons.Filled.SwapHoriz) { state.swapSides() })
     }
     if (state.pick == null && dir != null) add(MenuEntry(R.string.fx_share, Icons.Filled.Wifi) { state.dialog = ExplorerDialog.Share(dir) })
-    add(MenuEntry(R.string.fx_go_to, Icons.AutoMirrored.Filled.DriveFileMove, divided = true) { state.dialog = ExplorerDialog.GoTo(dir?.path ?: state.tab.root.path) })
+    add(MenuEntry(R.string.fx_go_to, Icons.AutoMirrored.Filled.DriveFileMove, divided = true) { state.dialog = ExplorerDialog.GoTo(dir?.path ?: state.tab.root.path, state.tab) })
     add(MenuEntry(R.string.stores_refresh, Icons.Filled.Refresh) { state.refresh() })
 }
 
@@ -395,7 +395,7 @@ private fun shortcut(state: ExplorerState, event: KeyEvent): Boolean {
             KeyEvent.KEYCODE_V -> state.paste()
             KeyEvent.KEYCODE_A -> if (managing) state.selectAll(tab)
             KeyEvent.KEYCODE_F -> tab.searching = true
-            KeyEvent.KEYCODE_L -> state.dialog = ExplorerDialog.GoTo(tab.dir?.path ?: tab.root.path)
+            KeyEvent.KEYCODE_L -> state.dialog = ExplorerDialog.GoTo(tab.dir?.path ?: tab.root.path, tab)
             KeyEvent.KEYCODE_H -> state.showHidden(!state.options.showHidden)
             KeyEvent.KEYCODE_T -> if (managing) state.newTab()
             KeyEvent.KEYCODE_W -> state.closeTab(state.side, state.side.index)
@@ -418,7 +418,7 @@ private fun shortcut(state: ExplorerState, event: KeyEvent): Boolean {
     when (event.keyCode) {
         KeyEvent.KEYCODE_FORWARD_DEL -> if (managing && !tab.searching) state.askDelete(subject, forever = event.isShiftPressed)
         KeyEvent.KEYCODE_DEL -> if (tab.searching) return false else state.up()
-        KeyEvent.KEYCODE_F2 -> if (managing && subject.isNotEmpty()) state.dialog = if (subject.size == 1) ExplorerDialog.Rename(subject.first()) else ExplorerDialog.RenameMany(subject)
+        KeyEvent.KEYCODE_F2 -> if (managing && subject.isNotEmpty() && subject.all { it.isPlain }) state.dialog = if (subject.size == 1) ExplorerDialog.Rename(subject.first()) else ExplorerDialog.RenameMany(subject)
         KeyEvent.KEYCODE_F3 -> if (managing) state.showSplit(!state.split)
         KeyEvent.KEYCODE_F5 -> state.refresh()
         else -> return false

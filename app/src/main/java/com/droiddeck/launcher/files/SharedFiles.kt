@@ -9,9 +9,25 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.core.content.FileProvider
 import java.io.File
+import java.security.MessageDigest
+import java.util.UUID
 
 /** Hands single files to other apps. It is not exported, so a file is only readable through a grant made here. */
 class ExplorerFileProvider : FileProvider()
+
+/** Copies made to open or hand on. Each has a folder of its own, since whoever was given one can come back to it later. */
+internal object OpenedCopies {
+    private const val KEEP_MS = 86_400_000L
+
+    fun folder(home: File, name: String = UUID.randomUUID().toString()): File {
+        home.listFiles()?.filter { it.name != name && System.currentTimeMillis() - it.lastModified() > KEEP_MS }?.forEach { FileOps.delete(it) }
+        return File(home, name).apply { mkdirs() }
+    }
+
+    /** The same name for the same file, until that file changes. */
+    fun name(source: File): String = MessageDigest.getInstance("SHA-256")
+        .digest("${source.path}|${source.lastModified()}|${source.length()}".toByteArray()).joinToString("") { "%02x".format(it) }
+}
 
 /** Files going to other apps and coming from them. */
 internal object SharedFiles {

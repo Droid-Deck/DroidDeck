@@ -19,13 +19,14 @@ fun FileManagerScreen(
     pickTypes: List<String> = emptyList(),
     pickAll: String? = null,
     onPickAll: (File, Boolean) -> Unit = { _, _ -> },
+    pickForGames: Boolean = false,
     onPick: ((File) -> Unit)? = null,
     onExit: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val state = remember(initialDir, pickMode) {
-        ExplorerState(context, scope, initialDir, if (pickMode) PickRequest(pickDirMode, pickExtensions, pickerTitle, pickTypes, pickAll, onPickAll) { onPick?.invoke(it) } else null)
+        ExplorerState(context, scope, initialDir, if (pickMode) PickRequest(pickDirMode, pickExtensions, pickerTitle, pickTypes, pickAll, onPickAll, pickForGames) { onPick?.invoke(it) } else null)
     }
     if (!pickMode) state.onAddGame = { GameHandoff.send(context, it) }
     DisposableEffect(state) { onDispose { state.close() } }

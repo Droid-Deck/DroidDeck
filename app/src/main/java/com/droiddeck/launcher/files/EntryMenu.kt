@@ -84,8 +84,8 @@ internal fun entryActions(context: android.content.Context, state: ExplorerState
             add(MenuEntry(R.string.fx_copy_other, Icons.Filled.VerticalSplit) { state.sendToOther(all, false) })
             add(MenuEntry(R.string.fx_move_other, Icons.AutoMirrored.Filled.DriveFileMove) { state.sendToOther(all, true) })
         }
-        if (!touchOnly) add(MenuEntry(R.string.fm_rename, Icons.Filled.DriveFileRenameOutline) { state.dialog = if (one) ExplorerDialog.Rename(entry) else ExplorerDialog.RenameMany(all) })
-        if (!touchOnly && all.none { ProtectedFiles.covers(it.file) }) file.parentFile?.let { here -> add(MenuEntry(R.string.fx_compress, Icons.Filled.FolderZip) { state.dialog = ExplorerDialog.Compress(all, here) }) }
+        if (!touchOnly && all.all { it.isPlain }) add(MenuEntry(R.string.fm_rename, Icons.Filled.DriveFileRenameOutline) { state.dialog = if (one) ExplorerDialog.Rename(entry) else ExplorerDialog.RenameMany(all) })
+        if (!touchOnly && all.all { it.isPlain }) file.parentFile?.let { here -> add(MenuEntry(R.string.fx_compress, Icons.Filled.FolderZip) { state.dialog = ExplorerDialog.Compress(all, here) }) }
         if (all.none { it.isDirectory || ProtectedFiles.covers(it.file) }) add(MenuEntry(R.string.sync_share, Icons.Filled.Share) { SharedFiles.share(context, all.map { it.file }) })
         if (one && entry.isDirectory) {
             val on = FavoritesStore.isFavorite(context, file.absolutePath)

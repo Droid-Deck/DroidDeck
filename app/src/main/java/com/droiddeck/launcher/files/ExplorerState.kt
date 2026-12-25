@@ -37,7 +37,7 @@ internal fun backExitsAtRootHop(currentDir: File, currentRoot: File, previous: P
 /** What someone came to choose. [all] offers the whole folder too, under that label. */
 internal class PickRequest(
     val folders: Boolean, extensions: List<String>, val title: String?, types: List<String> = emptyList(),
-    val all: String? = null, val onAll: (File, Boolean) -> Unit = { _, _ -> }, val onPick: (File) -> Unit,
+    val all: String? = null, val onAll: (File, Boolean) -> Unit = { _, _ -> }, val forGames: Boolean = false, val onPick: (File) -> Unit,
 ) {
     private val endings = extensions.map { "." + it.lowercase() }
 
@@ -108,7 +108,7 @@ internal sealed interface ExplorerDialog {
     data class Properties(val entries: List<FileEntry>) : ExplorerDialog
     data class OpenWith(val file: File) : ExplorerDialog
     data class Dropped(val entries: List<FileEntry>, val dest: File) : ExplorerDialog
-    data class GoTo(val from: String) : ExplorerDialog
+    data class GoTo(val from: String, val tab: PaneTab) : ExplorerDialog
     data class Trashed(val entry: FileEntry) : ExplorerDialog
     data class ArchivePassword(val file: File, val wrong: Boolean) : ExplorerDialog
     data class Share(val dir: File) : ExplorerDialog
@@ -128,8 +128,11 @@ internal sealed interface Viewer {
 internal class ExplorerState(context: Context, private val scope: CoroutineScope, start: File? = null, val pick: PickRequest? = null, private val saved: Boolean = false) {
     val context: Context = context.applicationContext
     private val prefs = this.context.getSharedPreferences("file_manager", Context.MODE_PRIVATE)
+    /** Choosing a game keeps its own answer on hidden files: adding a whole folder goes by it. */
+    private val hiddenPrefs = if (pick?.forGames == true) this.context.getSharedPreferences("game_picker", Context.MODE_PRIVATE) else prefs
+    private val hiddenKey = if (pick?.forGames == true) "show_hidden" else "fmShowHidden"
 
-    var options by mutableStateOf(ListOptions(SortBy.of(prefs.getString("fmSortBy", null)), prefs.getBoolean("fmSortDesc", false), prefs.getBoolean("fmFoldersFirst", true), prefs.getBoolean("fmShowHidden", true)))
+    var options by mutableStateOf(ListOptions(SortBy.of(prefs.getString("fmSortBy", null)), prefs.getBoolean("fmSortDesc", false), prefs.getBoolean("fmFoldersFirst", true), hiddenPrefs.getBoolean(hiddenKey, pick?.forGames != true)))
         private set
     var gridView by mutableStateOf(prefs.getBoolean("fmGridView", true))
         private set
@@ -155,6 +158,10 @@ internal class ExplorerState(context: Context, private val scope: CoroutineScope
     /** The entry the controller or keyboard is on, which shortcuts act on when nothing is selected. */
     var pointed: FileEntry? = null
     var onAddGame: ((File) -> Unit)? = null
+    /** Moves on when the app comes back to the front, by when a card may have been put in or taken out. */
+    var returns by mutableIntStateOf(0)
+    /** For when no launcher page is there to take a game itself. */
+    val handOff: (File) -> Unit = { GameHandoff.send(this.context, it) }
     private val passwords = HashMap<String, String>()
     private val watchers = arrayOfNulls<FileObserver>(2)
 
@@ -211,7 +218,7 @@ internal class ExplorerState(context: Context, private val scope: CoroutineScope
     private fun remember() {
         if (!saved) return
         val json = JSONObject().put("split", split).put("sides", JSONArray(sides.map { side ->
-            JSONObject().put("index", side.index).put("tabs", JSONArray(side.tabs.map { it.place.key }))
+            JSONObject().put("index", side.index).put("tabs", JSONArray(side.tabs.map { it.place.saved }))
         }))
         prefs.edit().putString(LAYOUT, json.toString()).apply()
     }
@@ -258,8 +265,13 @@ internal class ExplorerState(context: Context, private val scope: CoroutineScope
         !(pick?.onlyImages == true && AgentPhotos.access(context) == AgentPhotos.Access.ALL)
 
     fun refresh() {
-        load(sides[0].tab, quiet = true)
-        if (split || secondShown) load(sides[1].tab, quiet = true)
+        reload(sides[0].tab)
+        if (split || secondShown) reload(sides[1].tab)
+    }
+
+    private fun reload(tab: PaneTab) {
+        load(tab, quiet = true)
+        if (tab.found != null) search(tab, tab.query, quiet = true)
     }
 
     private fun watch(tab: PaneTab) {
@@ -277,7 +289,7 @@ internal class ExplorerState(context: Context, private val scope: CoroutineScope
                     pending?.cancel()
                     pending = scope.launch {
                         delay(400)
-                        if (tab.dir == dir) load(tab, quiet = true)
+                        if (tab.dir == dir) reload(tab)
                     }
                 }
             }
@@ -463,7 +475,7 @@ internal class ExplorerState(context: Context, private val scope: CoroutineScope
 
     // Search and view
 
-    fun search(tab: PaneTab, query: String, deep: Boolean = tab.deep) {
+    fun search(tab: PaneTab, query: String, deep: Boolean = tab.deep, quiet: Boolean = false) {
         tab.query = query
         tab.deep = deep
         tab.searchJob?.cancel()
@@ -474,11 +486,15 @@ internal class ExplorerState(context: Context, private val scope: CoroutineScope
         }
         tab.searchJob = scope.launch {
             delay(250)
-            tab.found = emptyList()
+            if (!quiet) tab.found = emptyList()
             val hits = ArrayList<FileEntry>()
             FileSearch.walk(dir, query, options.showHidden) { batch ->
                 hits += batch
-                withContext(Dispatchers.Main) { tab.found = hits.toList() }
+                if (!quiet) withContext(Dispatchers.Main) { tab.found = hits.toList() }
+            }
+            if (quiet) {
+                tab.found = hits.toList()
+                tab.selected = tab.selected.intersect(hits.map { it.key }.toSet())
             }
         }
     }
@@ -497,7 +513,7 @@ internal class ExplorerState(context: Context, private val scope: CoroutineScope
 
     fun showHidden(on: Boolean) {
         options = options.copy(showHidden = on)
-        prefs.edit().putBoolean("fmShowHidden", on).apply()
+        hiddenPrefs.edit().putBoolean(hiddenKey, on).apply()
     }
 
     fun foldersFirst(on: Boolean) {
@@ -577,7 +593,9 @@ internal class ExplorerState(context: Context, private val scope: CoroutineScope
     }
 
     fun receive(uris: List<Uri>, dest: File) {
-        if (uris.isNotEmpty()) FileTasks.submit(context, TaskSpec.Import(uris, dest))
+        if (uris.isEmpty()) return
+        FileTasks.submit(context, TaskSpec.Import(uris, dest))
+        FileTaskService.hold(context, uris)
     }
 
     fun extract(archives: List<FileEntry>, dest: File, ownFolder: Boolean) {
@@ -640,7 +658,7 @@ internal class ExplorerState(context: Context, private val scope: CoroutineScope
                 FileNames.problem(name, dir) ?: runCatching {
                     when {
                         FileNames.exists(file) -> throw FileFaultException(FileFault.EXISTS)
-                        ProtectedFiles.covers(file) -> ProtectedFiles.makeFolder(context, file)
+                        ProtectedFiles.covers(file) -> if (folder) ProtectedFiles.makeFolder(context, file) else ProtectedFiles.makeFile(context, file)
                         folder -> java.nio.file.Files.createDirectory(file.toPath())
                         else -> java.nio.file.Files.createFile(file.toPath())
                     }
@@ -676,12 +694,9 @@ internal class ExplorerState(context: Context, private val scope: CoroutineScope
 
     private fun unpackOne(entry: FileEntry): File {
         val inner = entry.inner!!
-        val home = File(context.cacheDir, "opened").apply { mkdirs() }
-        home.listFiles()?.filter { System.currentTimeMillis() - it.lastModified() > 86_400_000L }?.forEach { FileOps.delete(it) }
-        val folder = File(home, Integer.toHexString((entry.file.path + entry.file.lastModified()).hashCode()))
+        val folder = OpenedCopies.folder(File(context.cacheDir, "opened"), OpenedCopies.name(entry.file))
         val target = File(folder, inner)
         if (target.isFile && target.length() == entry.size) return target
-        folder.mkdirs()
         Archives.extract(context, entry.file, folder, passwords[entry.file.path], setOf(inner), "", object : ArchiveHost {
             override fun checkpoint() = Unit
             override fun onItem(name: String) = Unit
@@ -707,7 +722,10 @@ internal class ExplorerState(context: Context, private val scope: CoroutineScope
 
         /** The Files tab's explorer. The second screen draws the same one. */
         fun shared(context: Context): ExplorerState = kept ?: synchronized(this) {
-            kept ?: ExplorerState(context, CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Main.immediate), saved = true).also { kept = it }
+            kept ?: ExplorerState(context, CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Main.immediate), saved = true).also {
+                it.onAddGame = it.handOff
+                kept = it
+            }
         }
     }
 }

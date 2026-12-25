@@ -67,8 +67,9 @@ class FileListingTest {
         val archive = Place.Archive(File("/storage/1234-ABCD/mods.zip"), "a/b")
         val trail = generateSequence<Place>(archive) { Place.parent(it, File("/storage/1234-ABCD")) }.take(3).map { it.key.substringAfterLast("mods.zip") }.toList()
         assertEquals(listOf("!/a/b", "!/a", "!/"), trail)
-        assertEquals(archive, Place.parse(archive.key))
-        assertEquals(Place.Trash, Place.parse("trash:"))
+        val folder = Place.Folder(File("/storage/1234-ABCD/odd!/name"))
+        val inOdd = Place.Archive(File("/storage/1234-ABCD/odd!/mods.zip"), "a/b")
+        for (place in listOf(archive, folder, inOdd, Place.Trash)) assertEquals(place, Place.parse(place.saved))
     }
 
     @Test fun otherAppsDataIsGuardedButNotOurs() {

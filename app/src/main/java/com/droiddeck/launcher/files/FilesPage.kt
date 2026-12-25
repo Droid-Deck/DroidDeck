@@ -2,6 +2,8 @@ package com.droiddeck.launcher.files
 
 import android.content.Context
 import android.content.Intent
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Box
@@ -16,13 +18,16 @@ import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.SideEffect
+
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -37,7 +42,10 @@ import java.io.File
 internal fun FilesPage(onAddGame: (File) -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val state = remember { ExplorerState.shared(context) }
-    SideEffect { state.onAddGame = onAddGame }
+    DisposableEffect(state, onAddGame) {
+        state.onAddGame = onAddGame
+        onDispose { if (state.onAddGame === onAddGame) state.onAddGame = state.handOff }
+    }
     ExplorerScreen(state, modifier, inTab = true)
 }
 
@@ -56,7 +64,9 @@ internal fun FilesPanel(onTiles: () -> Unit): Boolean {
     val sections = placeSections(state, tab)
     var places by remember { mutableStateOf(false) }
     val button = Modifier.size(48.dp)
-    Column(Modifier.fillMaxSize().padding(8.dp).testTag("files-second")) {
+    Column(Modifier.fillMaxSize().onPreviewKeyEvent { state.active = 1; false }
+        .pointerInput(state) { awaitEachGesture { awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial); state.active = 1 } }
+        .padding(8.dp).testTag("files-second")) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             HeaderIconButton(stringResource(R.string.rail_more), Icons.Filled.Apps, "second-tiles", button, onClick = onTiles)
             Box {

@@ -91,7 +91,7 @@ internal fun ExePickerDialog(
     LaunchedEffect(Unit) {
         if (opened) return@LaunchedEffect
         opened = true
-        picker.launch(InAppFilePicker.buildIntent(context, kind.extensions.toList(), title, start?.path).putExtra(FilePickerActivity.EXTRA_ALL_LABEL, all))
+        picker.launch(InAppFilePicker.buildIntent(context, kind.extensions.toList(), title, start?.path).putExtra(FilePickerActivity.EXTRA_ALL_LABEL, all).putExtra(FilePickerActivity.EXTRA_FOR_GAMES, true))
     }
 }
 

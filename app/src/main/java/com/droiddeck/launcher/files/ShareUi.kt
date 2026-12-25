@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.files
 
+import android.view.KeyEvent
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.OnBackPressedDispatcherOwner
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
@@ -16,6 +17,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -84,6 +86,18 @@ internal fun ShareStrip(onOpen: (File) -> Unit) {
     }
 }
 
+/** The lower screen's window hands Back to the explorer through here. */
+internal object SessionFilesBack {
+    var dispatcher: OnBackPressedDispatcher? = null
+
+    /** False when the explorer has nowhere to go back to. */
+    fun take(event: KeyEvent): Boolean {
+        val open = dispatcher?.takeIf { it.hasEnabledCallbacks() } ?: return false
+        if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) open.onBackPressed()
+        return true
+    }
+}
+
 /** The explorer on the lower screen while a game or the desktop runs above. */
 @Composable
 internal fun SessionFilesPanel() {
@@ -96,6 +110,10 @@ internal fun SessionFilesPanel() {
             override val onBackPressedDispatcher = OnBackPressedDispatcher(null)
             override val lifecycle: Lifecycle get() = life.lifecycle
         }
+    }
+    DisposableEffect(back) {
+        SessionFilesBack.dispatcher = back.onBackPressedDispatcher
+        onDispose { if (SessionFilesBack.dispatcher === back.onBackPressedDispatcher) SessionFilesBack.dispatcher = null }
     }
     CompositionLocalProvider(LocalOnBackPressedDispatcherOwner provides back) { ExplorerScreen(state, inTab = true) }
 }

@@ -135,7 +135,7 @@ internal fun EntryArt(entry: FileEntry, size: Dp, modifier: Modifier = Modifier)
     val kind = entry.kind
     // An archive's or a protected folder's files would have to be unpacked or copied first.
     val direct = entry.inner == null && !ProtectedFiles.covers(entry.file)
-    var failed by remember(entry.key) { mutableStateOf(false) }
+    var failed by remember(entry.key, entry.modified) { mutableStateOf(false) }
     var art by remember(entry.key, entry.modified) { mutableStateOf(if (direct) Thumbs.known(entry) else null) }
     var pending by remember(entry.key) { mutableStateOf(true) }
     val drawn = direct && (kind == FileKind.WINDOWS_APP || kind == FileKind.ANDROID_APP || kind == FileKind.VIDEO || kind == FileKind.AUDIO)

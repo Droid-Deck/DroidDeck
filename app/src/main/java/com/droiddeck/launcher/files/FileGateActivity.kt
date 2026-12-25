@@ -117,9 +117,7 @@ internal object FileGate {
             if (real != null && shared(real) && real.canRead()) return real
         }
         val about = SharedFiles.describe(context, uri)
-        val folder = File(context.cacheDir, "opened/" + Integer.toHexString(uri.toString().hashCode())).apply { mkdirs() }
-        val copy = File(folder, about.name)
-        if (copy.isFile && copy.length() == about.size) return copy
+        val copy = File(OpenedCopies.folder(File(context.cacheDir, "opened")), about.name)
         (context.contentResolver.openInputStream(uri) ?: throw FileFaultException(FileFault.MISSING)).use { input -> copy.outputStream().use { input.copyTo(it, 256 * 1024) } }
         return copy
     }

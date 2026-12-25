@@ -263,6 +263,8 @@ class SecondScreenPresentation(
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_BACK && !menuShown && currentMode == SecondScreenMode.FILES &&
+            com.droiddeck.launcher.files.SessionFilesBack.take(event)) return true
         val ownKeys = currentMode == SecondScreenMode.TERMINAL || currentMode.sessionPanel ||
             currentMode == SecondScreenMode.DESKTOP
         val back = event.keyCode == KeyEvent.KEYCODE_BACK && currentMode.dashboardPanel

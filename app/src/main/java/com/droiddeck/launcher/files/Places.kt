@@ -7,14 +7,18 @@ import java.io.File
 /** Something a pane can show. */
 internal sealed interface Place {
     val key: String
+    /** For keeping a place between runs. A folder's own name can hold the mark an archive's [key] has. */
+    val saved: String get() = key
 
     data class Folder(val dir: File) : Place {
         override val key: String get() = dir.path
+        override val saved: String get() = FOLDER + dir.path
     }
 
     /** A folder inside an archive. [inner] is empty at its top. */
     data class Archive(val file: File, val inner: String = "") : Place {
         override val key: String get() = file.path + FileEntry.ARCHIVE_MARK + inner
+        override val saved: String get() = ARCHIVE + file.path.length + ":" + file.path + inner
     }
 
     data object Trash : Place {
@@ -22,10 +26,17 @@ internal sealed interface Place {
     }
 
     companion object {
-        fun parse(key: String): Place = when {
-            key == Trash.key -> Trash
-            FileEntry.ARCHIVE_MARK in key -> Archive(File(key.substringBefore(FileEntry.ARCHIVE_MARK)), key.substringAfter(FileEntry.ARCHIVE_MARK))
-            else -> Folder(File(key))
+        private const val FOLDER = "folder:"
+        private const val ARCHIVE = "archive:"
+
+        fun parse(saved: String): Place = when {
+            saved == Trash.saved -> Trash
+            saved.startsWith(ARCHIVE) -> saved.removePrefix(ARCHIVE).let { rest ->
+                val paths = rest.substringAfter(':')
+                val length = rest.substringBefore(':').toInt()
+                Archive(File(paths.take(length)), paths.drop(length))
+            }
+            else -> Folder(File(saved.removePrefix(FOLDER)))
         }
 
         /** One level up, or null at the top of [root]. */

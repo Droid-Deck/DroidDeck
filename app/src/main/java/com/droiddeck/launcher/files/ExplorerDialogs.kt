@@ -128,7 +128,7 @@ internal fun ExplorerDialogs(state: ExplorerState) {
         is ExplorerDialog.Properties -> PropertiesDialog(state, dialog.entries, close)
         is ExplorerDialog.OpenWith -> OpenWithDialog(state, dialog.file, close)
         is ExplorerDialog.Dropped -> DroppedDialog(state, dialog, close)
-        is ExplorerDialog.GoTo -> GoToDialog(state, dialog.from, close)
+        is ExplorerDialog.GoTo -> GoToDialog(state, dialog.from, dialog.tab, close)
         is ExplorerDialog.Trashed -> TrashedDialog(state, dialog.entry, close)
         is ExplorerDialog.ArchivePassword -> PasswordDialog(dialog.file.name, dialog.wrong, close) { close(); state.unlock(dialog.file, it) }
         is ExplorerDialog.Share -> ShareDialog(dialog.dir, close)
@@ -205,7 +205,7 @@ private fun RenameManyDialog(state: ExplorerState, entries: List<FileEntry>, clo
     var with by remember { mutableStateOf(TextFieldValue()) }
     val old = remember(entries) { entries.map { it.name to it.isDirectory } }
     val new = if (replacing) BatchNames.replace(old, find.text, with.text) else BatchNames.pattern(old, pattern.text, 1)
-    val fault = new.zip(entries).firstNotNullOfOrNull { (name, entry) -> FileNames.problem(name, entry.file.parentFile) } ?: FileFault.EXISTS.takeIf { BatchNames.clash(new) }
+    val fault = new.zip(entries).firstNotNullOfOrNull { (name, entry) -> FileNames.problem(name, entry.file.parentFile) } ?: FileFault.EXISTS.takeIf { BatchNames.clash(new.zip(entries) { name, entry -> File(entry.file.parentFile, name).path }) }
     val ok = fault == null && new != entries.map { it.name }
     val rename = {
         if (ok) {
@@ -335,14 +335,14 @@ private fun DroppedDialog(state: ExplorerState, dialog: ExplorerDialog.Dropped, 
 }
 
 @Composable
-private fun GoToDialog(state: ExplorerState, from: String, close: () -> Unit) {
+private fun GoToDialog(state: ExplorerState, from: String, tab: PaneTab, close: () -> Unit) {
     var path by remember { mutableStateOf(TextFieldValue(from, TextRange(from.length))) }
     var fault by remember { mutableStateOf<FileFault?>(null) }
     val go = {
         val file = oneName(File(path.text.trim()))
         when {
-            file.isDirectory || ProtectedFiles.covers(file) -> { close(); state.go(Place.Folder(file)) }
-            file.isFile -> { close(); file.parentFile?.let { state.go(Place.Folder(it)); state.tab.focusKey = file.path } }
+            file.isDirectory || ProtectedFiles.covers(file) -> { close(); state.go(Place.Folder(file), tab) }
+            file.isFile -> { close(); file.parentFile?.let { state.go(Place.Folder(it), tab); tab.focusKey = file.path } }
             else -> fault = FileFault.MISSING
         }
         Unit
