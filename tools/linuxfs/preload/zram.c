@@ -526,9 +526,13 @@ static void zr_nap(int *word, int value, long ms) {
   zr_sys(SYS_futex, word, ZR_FUTEX_WAIT, value, &wait, NULL, 0);
 }
 
+// The mark (SHIFT_MARK in tools/nativeguest/hook/clockshift.c) takes the call past the filter of a session loaded from
+// a save. Its trap would kill a helper, which has every signal blocked, and before Linux 5.16 the program with it.
+#define ZR_CLOCK_MARK 0x000044c55ca1ab1eULL
+
 static long zr_now_us(void) {
   struct { long sec, nsec; } now = {0, 0};
-  zr_sys(SYS_clock_gettime, CLOCK_MONOTONIC, &now);
+  zr_sys(SYS_clock_gettime, CLOCK_MONOTONIC, &now, 0, 0, 0, ZR_CLOCK_MARK);
   return now.sec * 1000000 + now.nsec / 1000;
 }
 
@@ -793,7 +797,8 @@ static void zr_mover(void) {
   int answers = zr_open_of(zr_tool, dd_spill.answers, O_WRONLY);
   int file = zr_open_of(zr_tool, dd_spill.file, O_RDONLY);
   if (orders < 0 || answers < 0 || file < 0 || !zr_answer(answers, DD_MOVE_DONE, zr_sys(SYS_getpid))) return;
-  for (int held = 0;;) {
+  int held = 0;
+  for (;;) {
     struct dd_move_order order;
     int got = zr_receive(orders, &order, sizeof(order), held ? DD_MOVE_HOLD_MS : 1000);
     if (got == 0 && !held && zr_sys(SYS_getppid) == zr_owner) continue;
@@ -802,7 +807,7 @@ static void zr_mover(void) {
     if (order.what == DD_MOVE_HOLD && !held) {
       result = zr_hold_all((long)order.value);
       held = result == DD_MOVE_DONE;
-      value = zr_held_at;
+      value = held ? zr_now_us() - zr_held_at : 0;
     } else if (order.what == DD_MOVE_TABLE && held) {
       long room = zr_sys(SYS_mmap, 0, order.value, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
       if (room <= 0) break;
@@ -830,6 +835,7 @@ static void zr_mover(void) {
     if (!zr_answer(answers, result, value) || result == DD_MOVE_STUCK) break;
   }
   zr_detach_all();
+  if (held) zr_answer(answers, DD_MOVE_LET_GO, zr_now_us() - zr_held_at);
 }
 
 #endif
@@ -1247,6 +1253,13 @@ static int zr_status(long *threads, long *filters) {
   *threads = zr_field(zr_maps, "Threads:");
   *filters = zr_field(zr_maps, "Seccomp_filters:");
   return have > 0;
+}
+
+// Called by a restore before the threads run: a loaded session has one filter more than the program started with. One
+// that the program sets up for itself later still counts.
+__attribute__((visibility("default"))) void dd_zram_restored(void) {
+  long threads;
+  if (!zr_status(&threads, &zr_filters)) zr_filters = -1;
 }
 
 static int zr_start(void) {

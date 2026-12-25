@@ -31,20 +31,20 @@ class DdspillTest(unittest.TestCase):
         subprocess.run(["gcc", "-O2", "-Wall", "-Wextra", *limits, *include, "-o", str(cls.dir / "ddspill"),
                         str(TOOLS / "snapshot/ddspill.c")], check=True)
 
-    def run_mode(self, mode, *args):
+    def run_mode(self, mode, *args, **more):
         files = Path(tempfile.mkdtemp(prefix="with space ", dir=self.dir))
         # The library takes requests only where the session has its control file.
         root = Path(tempfile.mkdtemp(dir=self.dir))
         (root / "tmp").mkdir()
         (root / "tmp/.dd-zram").write_text("2 0\n")
-        env = {**os.environ, "LD_PRELOAD": str(self.dir / "libddsession.so"), "DDNATV_ROOT": str(root)}
+        env = {**os.environ, "LD_PRELOAD": str(self.dir / "libddsession.so"), "DDNATV_ROOT": str(root), **more}
         out = subprocess.run([str(self.dir / "steamwebhelper"), mode, *args, str(files)], env=env, capture_output=True, text=True,
                              timeout=120)
         self.assertEqual([], list(files.iterdir()), "a file was left behind")
         return out.returncode, out.stdout + out.stderr
 
-    def check(self, mode):
-        code, text = self.run_mode(mode)
+    def check(self, mode, **more):
+        code, text = self.run_mode(mode, **more)
         self.assertEqual(0, code, text)
         return text
 
@@ -62,6 +62,26 @@ class DdspillTest(unittest.TestCase):
 
     def test_a_second_run_keeps_what_the_first_moved(self):
         self.check("again")
+
+    def test_a_program_started_in_a_loaded_session(self):
+        for mode in ("move", "again", "signals"):
+            with self.subTest(mode):
+                self.check(mode, LOADED="start")
+
+    def test_a_program_that_was_loaded_from_a_save(self):
+        for mode in ("move", "again", "signals"):
+            with self.subTest(mode):
+                self.check(mode, LOADED="restored")
+
+    def test_a_restore_counts_the_filters_after_it_set_the_clock(self):
+        source = (TOOLS / "snapshot/ddsnap.c").read_text()
+        wake = source[source.index("static void wake_program("):source.index("static void restore_zombie(")]
+        self.assertLess(wake.index("p->shift_addr)("), wake.index("p->arm_addr[a];"))
+        arm = (PRELOAD / "pidmap.c").read_text().split("int dd_pidmap_arm(int fd) {")[1].split("\n}")[0]
+        self.assertIn("dd_zram_restored()", arm)
+
+    def test_a_stop_the_mover_ended_is_not_counted_until_the_tool_goes_on(self):
+        self.assertLess(float(self.check("late").split("longest ")[1].split(" ms")[0]), 4000)
 
     def test_a_tool_that_falls_behind_writes_over_nothing(self):
         self.check("late")

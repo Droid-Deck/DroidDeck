@@ -15,7 +15,8 @@
 //  2. DD_MOVE_HOLD stops every thread, for value ms at most. The first time it arms the net and answers DD_MOVE_LATER,
 //     with the threads running again: one stopped inside the old madvise() could still discard memory unseen. It answers
 //     that too while busy is not 0 or a thread's pc is in entry[i] < pc < entry[i] + entry_len[i].
-//     Held longer than DD_MOVE_HOLD_MS without another order, the threads go on and the mover ends.
+//     Held longer than DD_MOVE_HOLD_MS without another order, the threads go on and the mover ends: its last answer,
+//     DD_MOVE_LET_GO, says how long they were held. Times are lengths in us: the tool's clock may be another one.
 //  3. Held: DD_MOVE_TABLE is followed by value bytes, a table for every page such a file is mapped at now, by
 //     /proc/pid/maps, and every page about to be mapped. The mover puts it in new memory, makes it the one in use and
 //     unmaps the old one. The tool does not write there itself: when it is late, the program may have that memory.
@@ -70,7 +71,7 @@ struct dd_spill_state {
 };
 
 enum { DD_MOVE_HOLD = 1, DD_MOVE_TABLE, DD_MOVE_MAP, DD_MOVE_GO };
-enum { DD_MOVE_DONE = 0, DD_MOVE_NEVER = 4, DD_MOVE_LATER = 5, DD_MOVE_STUCK = 6 };
+enum { DD_MOVE_DONE = 0, DD_MOVE_NEVER = 4, DD_MOVE_LATER = 5, DD_MOVE_STUCK = 6, DD_MOVE_LET_GO = 7 };
 
 struct dd_move_order {
   uint32_t what, count;
