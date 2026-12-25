@@ -286,6 +286,15 @@ vfork-safe (Python's subprocess execs under `vfork`). Details that mattered:
   counted then: Steam's client and launch chain (10), Firefox's helpers (6), Konsole's shell,
   Proton's script and `wineserver`.
 
+**x86-64 programs are not handed off.** A program FEX runs is started as FEX itself
+(`/proc/self/exe` with the program in its arguments), which the list does not name, and FEX's forks,
+waits and kills go past the hook. So an x86-64 Proton or Steam client keeps all its processes
+counted. On an AYANEO Pocket Nova (Android 13, limit 32), Dead Space 2 on DroidDeck-Proton 11-19.1
+x86-64 passed the limit while starting: Android trimmed Steam and two web helper processes and the
+session ended with 137. The same game on the arm64 DroidDeck-Proton 11-19.9 kept 23 counted. When a
+session ends that way with the limit on, the app stops reporting the limit as handled until it is
+updated.
+
 Default list: the portals, at-spi, `python3`, PipeWire, WirePlumber, Decky's PluginLoader, the log's
 `gnudd`, `xprop -spy`, the web helper's renderers, `wine`, `wine-preloader`, `wineserver`.
 
