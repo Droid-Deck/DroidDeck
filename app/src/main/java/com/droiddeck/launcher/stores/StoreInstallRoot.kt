@@ -162,8 +162,10 @@ object StoreInstallRoot {
         }
     }
 
-    fun externalRootsForXodus(context: Context): List<Pair<File, String>> {
-        val roots = externalRoots(context)
+    fun externalRootsForXodus(context: Context): List<Pair<File, String>> =
+        withSelectedLibrary(context, externalRoots(context))
+
+    private fun withSelectedLibrary(context: Context, roots: List<Pair<File, String>>): List<Pair<File, String>> {
         val selectedLibrary = GameStorage.effective(context)?.let { File(it.path, ON_VOLUME) }
             ?.takeUnless { isInternal(context, it) } ?: return roots
         return withSelectedLibrary(roots, selectedLibrary, guestFor(context, selectedLibrary))
@@ -174,8 +176,10 @@ object StoreInstallRoot {
      * mount that holds it, so a second mount of the whole Games folder renames every game in it (Easy Anti-Cheat then
      * does not find its executable). Only Xbox games run from the second path.
      */
-    fun externalRootsForSession(context: Context): List<Pair<File, String>> =
-        sessionRoots(externalRoots(context), externalRootsForXodus(context))
+    fun externalRootsForSession(context: Context): List<Pair<File, String>> {
+        val own = externalRoots(context)
+        return sessionRoots(own, withSelectedLibrary(context, own))
+    }
 
     internal fun sessionRoots(own: List<Pair<File, String>>, withLibrary: List<Pair<File, String>>): List<Pair<File, String>> =
         own + withLibrary.drop(own.size).mapNotNull { (library, guest) ->
