@@ -423,7 +423,7 @@ class ZramSpillPreloadTest(unittest.TestCase):
         prog = cls.dir / "spill"
         (cls.dir / "spill.c").write_text(PROGRAM)
         subprocess.run(["cc", "-O2", "-shared", "-fPIC", f'-DZR_CTL="{cls.ctl}"', "-o", str(lib),
-                        str(PRELOAD / "zram.c")], check=True)
+                        str(PRELOAD / "zram.c"), str(PRELOAD / "memspill.c"), "-ldl"], check=True)
         subprocess.run(["cc", "-O2", "-pthread", "-o", str(prog), str(cls.dir / "spill.c")], check=True)
         (cls.dir / "loaded.c").write_text(LOADED)
         subprocess.run(["cc", "-O2", "-w", "-I", str(HOOK), "-o", str(cls.dir / "loaded"), str(cls.dir / "loaded.c"), "-ldl"],
