@@ -694,10 +694,11 @@ class FileTasksTest {
         Files.move(other.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
     }
 
-    @Test fun aMoveKeepsTheOriginalOfAFreshCopyThatWasWrittenInPlace() {
-        for (early in listOf(true, false)) {
-            val source = file(from, "$early", "mine")
-            val copy = File(to, "$early")
+    @Test fun aMoveKeepsTheOriginalOfACopyThatWasWrittenInPlace() {
+        for (early in listOf(true, false)) for (old in listOf(true, false)) {
+            val source = file(from, "$early $old", "mine")
+            if (old) source.setLastModified(1_700_000_000_000)
+            val copy = File(to, "$early $old")
             val date = source.lastModified()
             fun write() { copy.writeText("his!"); copy.setLastModified(date) }
             val host = Mover { if (it == copy && !early) write(); true }
@@ -878,7 +879,7 @@ class FileTasksTest {
     }
 
     /** Runs the protected scripts in the shell of this computer. [after] sees each one once it has run. */
-    private fun protectedMove(source: File, target: File, cancelled: () -> Boolean = { false }, guarded: (File) -> Boolean = { true }, after: (String) -> Unit = {}): ProtectedFiles.Transferred {
+    private fun protectedMove(source: File, target: File, cancelled: () -> Boolean = { false }, guarded: (File) -> Boolean = { true }, hidden: (File) -> Boolean = { false }, was: FileMark? = null, after: (String) -> Unit = {}): ProtectedFiles.Transferred {
         val shell = ProtectedFiles.Shell { script, _ ->
             val process = runCatching { ProcessBuilder("sh", file(tmp.root, "script", script).invariantSeparatorsPath).redirectErrorStream(true).start() }.getOrNull()
             org.junit.Assume.assumeTrue("no shell here", process != null)
@@ -887,16 +888,34 @@ class FileTasksTest {
             after(script)
             text
         }
-        return ProtectedFiles.transfer(shell, guarded, tmp.newFolder(), source, target, true, cancelled)
+        return ProtectedFiles.transfer(shell, guarded, tmp.newFolder(), source, target, true, cancelled, was, hidden)
+    }
+
+    @Test fun undoingAProtectedMoveLeavesWhatChangedAfterTheFirstLook() {
+        for (inside in listOf(true, false)) {
+            val moved = file(from, "$inside", "mine")
+            var mark = FileMark.of(moved)!!
+            if (inside) {
+                val out = File(tmp.root, "mark")
+                org.junit.Assume.assumeTrue("no shell here", runCatching { script("{ " + ProtectedFiles.marking(moved) + "\n} >'${out.invariantSeparatorsPath}'") }.getOrDefault(1) == 0)
+                mark = FileMark(out.readText().trim(), -2, 0)
+            }
+            val guarded = { it: File -> inside || it.startsWith(to) }
+            fun end(name: String) = runCatching { protectedMove(moved, File(to, name), guarded = guarded, was = mark) }
+            moved.writeText("something else")
+            assertEquals(FileFault.CHANGED, FileFault.of(end("$inside").exceptionOrNull()!!))
+            assertEquals("something else", moved.readText())
+            assertEquals(emptyList<String>(), to.list()!!.toList())
+        }
     }
 
     @Test fun aProtectedMoveKeepsTheOriginalWhenItsCopyIsWrittenInPlace() {
-        for (outside in listOf(true, false)) {
-            val kept = file(from, "$outside", "mine")
-            val copy = File(to, "$outside")
+        for (place in listOf("guarded", "outside", "private")) {
+            val kept = file(from, place, "mine")
+            val copy = File(to, place)
             org.junit.Assume.assumeTrue("needs change times", runCatching { Files.getAttribute(kept.toPath(), "unix:ctime") }.isSuccess)
             val end = runCatching {
-                protectedMove(kept, copy, guarded = { !outside || it.startsWith(from) }) {
+                protectedMove(kept, copy, guarded = { place == "guarded" || it.startsWith(from) }, hidden = { place == "private" && it.startsWith(to) }) {
                     if (it == "sync") { val date = copy.lastModified(); Thread.sleep(20); copy.writeText("his!"); copy.setLastModified(date) }
                 }
             }
@@ -966,7 +985,6 @@ class FileTasksTest {
 
     @Test fun anOriginalIsNotTakenForTheSameAfterAnyWrite() {
         val save = file(from, "save/a", "old!").apply { setLastModified(1_700_000_000_000) }
-        org.junit.Assume.assumeTrue("needs change times", runCatching { Files.getAttribute(save.toPath(), "unix:ctime") }.isSuccess)
         val before = FileMark.exact(File(from, "save"))
         assertEquals(before, FileMark.exact(File(from, "save")))
         Thread.sleep(20)

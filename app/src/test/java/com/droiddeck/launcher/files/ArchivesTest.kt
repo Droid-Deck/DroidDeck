@@ -47,6 +47,34 @@ class ArchivesTest {
         assertTrue(File(root, "empty").isDirectory)
     }
 
+    @Test fun cancellingAtTheVeryEndPublishesNothing() {
+        var over = false
+        val host = object : ArchiveHost by Host() {
+            override fun checkpoint() { if (over) throw java.util.concurrent.CancellationException() }
+        }
+        val last = object : java.io.ByteArrayInputStream("text".toByteArray()) {
+            override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { if (it < 0) over = true }
+        }
+        val out = tmp.newFolder("out")
+        assertTrue(runCatching { Archives.write(last, File(out, "a"), host) }.exceptionOrNull() is java.util.concurrent.CancellationException)
+        assertEquals(0, out.list()!!.size)
+        for (format in PackFormat.entries) {
+            fun pack(stopAt: Int): Int {
+                var asked = 0
+                val counting = object : ArchiveHost by Host() {
+                    override fun checkpoint() { if (++asked == stopAt) throw java.util.concurrent.CancellationException() }
+                }
+                runCatching { Archives.pack(listOf(tree), File(out, "a." + format.suffix), format, PackLevel.FAST, null, counting) }
+                return asked
+            }
+            val times = pack(0)
+            assertEquals(1, out.list()!!.size)
+            out.listFiles()!!.forEach { it.delete() }
+            pack(times)
+            assertEquals(0, out.list()!!.size)
+        }
+    }
+
     @Test fun everyFormatComesBackAsItWent() {
         for (format in PackFormat.entries) for (level in listOf(PackLevel.STORE, PackLevel.NORMAL)) {
             val archive = File(tmp.root, "$format$level." + format.suffix)

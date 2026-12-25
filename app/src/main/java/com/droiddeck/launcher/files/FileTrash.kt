@@ -87,6 +87,11 @@ internal object FileTrash {
 
 internal object FileNames {
     private val NUMBERED = Regex("^(.*) \\((\\d+)\\)$")
+    /** The number of one part of a split archive. */
+    private val PART = Regex("[.][0-9]{2,3}$")
+    private const val MOST_CHARS = 120
+    private const val MOST_BYTES = 200
+    private const val MOST_ENDING = 24
     private const val FORBIDDEN = "/\u0000"
     private const val FORBIDDEN_SHARED = "\\:*?\"<>|"
 
@@ -128,9 +133,18 @@ internal object FileNames {
         else -> null
     }
 
-    /** Makes a name another app gave us safe to create here. */
+    /** Makes a name another app gave us safe to create here. A long one keeps its ending, which tells what kind of file it is. */
     fun clean(name: String): String = name.substringAfterLast('/').map { if (it in FORBIDDEN || it in FORBIDDEN_SHARED || it < ' ') '_' else it }
-        .joinToString("").trim().trimStart('.').take(120).ifBlank { "file" }
+        .joinToString("").trim().trimStart('.').let(::shorten).ifBlank { "file" }
+
+    private fun shorten(name: String): String {
+        if (name.length <= MOST_CHARS && name.toByteArray().size <= MOST_BYTES) return name
+        val part = PART.find(name)?.value.orEmpty()
+        val end = (split(name.dropLast(part.length)).second + part).takeIf { it.toByteArray().size <= MOST_ENDING }.orEmpty()
+        var stem = name.dropLast(end.length).take(MOST_CHARS - end.length)
+        while ((stem + end).toByteArray().size > MOST_BYTES || stem.lastOrNull()?.isHighSurrogate() == true) stem = stem.dropLast(1)
+        return stem + end
+    }
 
     private fun isShared(dir: File) = dir.path.replace('\\', '/').let { it.startsWith("/storage/") || it.startsWith("/mnt/") || it.startsWith("/sdcard") }
 }

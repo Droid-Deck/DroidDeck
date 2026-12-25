@@ -20,8 +20,12 @@ internal class FileTransfer(
     private val host: ArchiveHost, private val failed: (String, Throwable) -> Unit, private val changed: () -> Unit,
     private val force: (File) -> Boolean = ::onDisk,
 ) {
-    /** [source] is what the original was [at] the time before it was read, and [mark] what the copy was when it got its name. Folders have no [to]. */
-    private class Copied(val from: File, val to: File? = null, val source: FileMark? = null, val mark: FileMark? = null, val merged: Boolean = false, val into: File? = null, val at: Long = 0)
+    /** [source] is what the original was before it was read, and [mark] what the copy was when it got its name. Folders have no [to]. */
+    private class Copied(val from: File, val to: File? = null, val source: FileMark? = null, val mark: FileMark? = null, val merged: Boolean = false, val into: File? = null)
+
+    private data class Look(val mark: FileMark?, val stamp: String?) {
+        constructor(file: File) : this(FileMark.of(file), FileMark.stamp(file))
+    }
 
     /** Everything new this made, each with where it came from. A folder stands for all that is in it. */
     val landed = ArrayList<Pair<File, File>>()
@@ -179,7 +183,6 @@ internal class FileTransfer(
     }
 
     private fun copyFile(from: File, to: File, moving: Boolean, record: Boolean, was: FileMark?): File? {
-        val began = System.currentTimeMillis()
         val source = FileMark.of(from) ?: throw FileFaultException(FileFault.MISSING)
         val size = source.size
         val modified = source.modified
@@ -206,6 +209,7 @@ internal class FileTransfer(
             }
             copyMode(from, part)
             if (modified > 0) part.setLastModified(modified)
+            host.checkpoint()
             host.commit(part, target)
         } finally {
             part.delete()
@@ -213,7 +217,7 @@ internal class FileTransfer(
         made[placed] = mark
         if (record && !over) landed += from to placed
         if (moving) {
-            waiting += Copied(from, placed, source, mark, at = began)
+            waiting += Copied(from, placed, source, mark)
             waitingBytes += size
             if (waiting.size >= SETTLE_FILES || waitingBytes >= SETTLE_BYTES) settle()
         }
@@ -240,17 +244,22 @@ internal class FileTransfer(
         val synced = sync()
         val flushed = HashSet<File>()
         for (one in all.filter { it.to != null }) {
-            val looked = System.currentTimeMillis()
-            val copy = FileMark.of(one.to!!)
-            val source = FileMark.of(one.from)
-            val ours = copy != null && source != null && stillCopied(one, source, copy)
-            if (ours && !synced && !flush(one.to, flushed)) {
+            if (!synced && FileNames.exists(one.to!!) && !flush(one.to, flushed)) {
                 keep(one.from, FileFaultException(FileFault.NO_ACCESS))
+                continue
+            }
+            val copy = Look(one.to!!)
+            val source = Look(one.from)
+            val ours = try {
+                copy.mark != null && source.mark != null && stillCopied(one, source.mark, copy.mark)
+            } catch (_: CancellationException) {
+                // Not known to be whole, so both stay.
+                landed.removeAll { it.first == one.from }
                 continue
             }
             // Nothing in this app can change either of the two between this look and the removal.
             FileNames.naming {
-                if (!ours || FileMark.of(one.to) != copy || FileMark.of(one.from) != source || !tells(looked, source!!, copy!!) && !sameFile(one.from, one.to)) keep(one.from, FileFaultException(FileFault.CHANGED))
+                if (!ours || Look(one.to) != copy || Look(one.from) != source) keep(one.from, FileFaultException(FileFault.CHANGED))
                 else runCatching { Files.deleteIfExists(one.from.toPath()) }.onFailure { keep(one.from, it) }
             }
         }
@@ -284,20 +293,14 @@ internal class FileTransfer(
         val put = one.mark ?: return false
         // The same contents do not make another file the one that was copied.
         if (FileMark.lasting(one.from) && source.id != read.id || FileMark.lasting(to) && copy.id != put.id) return false
-        if (FileOps.isSymlink(one.from)) return sameFile(one.from, to)
+        if (FileOps.isSymlink(one.from)) return FileOps.isSymlink(to) && runCatching { Files.readSymbolicLink(to.toPath()) == Files.readSymbolicLink(one.from.toPath()) }.getOrDefault(false)
         // FAT keeps times to two seconds, and may only round them once the file has left memory.
         if (source.size != read.size || abs(source.modified - read.modified) > 2000 || copy.size != put.size || abs(copy.modified - put.modified) > 2000) return false
-        val same = source.id != null && source == read && copy.id != null && copy.id == put.id && tells(one.at, source, copy)
-        return same || sameFile(one.from, to)
+        // No date proves that nothing was written, because whoever writes can put the old one back.
+        return try { sameContent(one.from, to) } catch (_: IOException) { false }
     }
 
-    /** Whether a write after [at] would have given the file another date. One that was new then can be written again without that. */
-    private fun tells(at: Long, vararg marks: FileMark) = marks.all { at - it.modified > SETTLED_MS }
-
-    private fun sameFile(a: File, b: File): Boolean = runCatching {
-        if (FileOps.isSymlink(a)) FileOps.isSymlink(b) && Files.readSymbolicLink(a.toPath()) == Files.readSymbolicLink(b.toPath()) else sameContent(a, b)
-    }.getOrDefault(false)
-
+    /** Stops when cancelled only where it takes long. */
     private fun sameContent(a: File, b: File): Boolean = FileInputStream(a).use { one ->
         FileInputStream(b).use { other ->
             val left = java.io.DataInputStream(one)
@@ -305,7 +308,9 @@ internal class FileTransfer(
             val mine = ByteArray(COMPARED)
             val theirs = ByteArray(COMPARED)
             var rest = a.length()
+            val long = rest > SETTLE_BYTES
             while (rest > 0) {
+                if (long && host.cancelled) throw CancellationException()
                 val next = minOf(rest, COMPARED.toLong()).toInt()
                 left.readFully(mine, 0, next)
                 right.readFully(theirs, 0, next)
@@ -337,10 +342,9 @@ internal class FileTransfer(
     companion object {
         private const val CHUNK = 4L * 1024 * 1024
         private const val COMPARED = 256 * 1024
-        /** Twice what FAT may be off by. */
-        private const val SETTLED_MS = 4000L
         private const val SETTLE_FILES = 1000
-        private const val SETTLE_BYTES = 4L * 1024 * 1024 * 1024
+        /** Few enough that most of it is still in memory when it is compared. */
+        private const val SETTLE_BYTES = 1024L * 1024 * 1024
         private const val FAT_LIMIT = 4L * 1024 * 1024 * 1024 - 1
 
         private fun sync(): Boolean = runCatching {

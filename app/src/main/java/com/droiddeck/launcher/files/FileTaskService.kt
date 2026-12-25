@@ -123,7 +123,6 @@ class FileTaskService : Service() {
         private const val ACTION_STOP_SHARE = "droiddeck.files.STOP_SHARE"
         private const val ACTION_CANCEL = "droiddeck.files.CANCEL"
         @Volatile private var instance: FileTaskService? = null
-        internal val running: Boolean get() = instance != null
 
         internal fun start(context: Context) {
             if (instance != null || FileTasks.active().isEmpty()) return

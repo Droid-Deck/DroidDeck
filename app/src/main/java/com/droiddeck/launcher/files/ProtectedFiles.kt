@@ -135,16 +135,16 @@ internal object ProtectedFiles {
     /** Runs a script and gives back what it printed. */
     internal fun interface Shell { fun run(script: String, cancelled: () -> Boolean): String }
 
-    fun transfer(context: Context, from: File, to: File, move: Boolean, cancelled: () -> Boolean = { false }): Transferred =
-        transfer({ script, stop -> run(context, script, stop) }, ::covers, cache(context), from, to, move, cancelled)
+    fun transfer(context: Context, from: File, to: File, move: Boolean, was: FileMark? = null, cancelled: () -> Boolean = { false }): Transferred =
+        transfer({ script, stop -> run(context, script, stop) }, ::covers, cache(context), from, to, move, cancelled, was)
 
     /**
      * Puts a copy of [from] at [to], or at the next free name. It is whole before it gets that name, and nothing that has the
-     * name is replaced. The original of a move goes last, and only if it is still what was copied.
+     * name is replaced. The original of a move goes last, and only if it is still what was copied, and what [was] says.
      *
      * The app's private side is closed to the shell, so files going there or coming from there pass through [cache].
      */
-    internal fun transfer(shell: Shell, guarded: (File) -> Boolean, cache: File, from: File, to: File, move: Boolean, cancelled: () -> Boolean): Transferred {
+    internal fun transfer(shell: Shell, guarded: (File) -> Boolean, cache: File, from: File, to: File, move: Boolean, cancelled: () -> Boolean, was: FileMark? = null, isPrivate: (File) -> Boolean = { it.absolutePath.startsWith("/data/") }): Transferred {
         if (to != from && isWithin(to, from)) throw FileFaultException(FileFault.ITSELF)
         val never = { false }
         val id = UUID.randomUUID().toString()
@@ -195,15 +195,18 @@ internal object ProtectedFiles {
         }
         try {
             stop()
+            val expected = if (move && was != null && guarded(from)) unchanged(from, was.id.orEmpty()) else ""
             if (move && sameApp(from, to)) {
                 try {
-                    return Transferred(to, FileMark(shell.run(commit(from, to), never).trim().lines().last(), GUARDED, 0))
+                    return Transferred(to, FileMark(shell.run(expected + commit(from, to), never).trim().lines().last(), GUARDED, 0))
                 } catch (e: FileFaultException) {
                     if (e.fault != FileFault.EXISTS) throw e
                 }
             }
-            val original = if (!move) null else if (guarded(from)) shell.run(marking(from, full = true), cancelled).trim()
+            // First what is there, then whether that is what was meant, so that nothing can come in between.
+            val original = if (!move) null else if (guarded(from)) shell.run(marking(from, full = true) + "\n" + expected, cancelled).trim()
                 else FileMark.exact(from, cancelled) ?: throw FileFaultException(if (FileNames.exists(from)) FileFault.NO_ACCESS else FileFault.MISSING, from.path)
+            if (move && was != null && !guarded(from) && !was.holds(from)) throw FileFaultException(FileFault.CHANGED, from.path)
             stop()
             var source = from
             if (!guarded(from) && isPrivate(from)) {
@@ -302,8 +305,6 @@ internal object ProtectedFiles {
 
     /** A folder of its own that both the app and the shell can use. */
     fun staging(context: Context): File = File(cache(context), UUID.randomUUID().toString()).apply { mkdirs() }
-
-    private fun isPrivate(file: File) = file.absolutePath.startsWith("/data/")
 
     private fun cache(context: Context): File = File(context.externalCacheDir ?: throw FileFaultException(FileFault.NO_ACCESS), STAGING).apply {
         mkdirs()

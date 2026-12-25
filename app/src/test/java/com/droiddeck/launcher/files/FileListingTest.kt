@@ -73,6 +73,14 @@ class FileListingTest {
         assertEquals(".bashrc" to "", FileNames.split(".bashrc"))
         assertEquals("a (2).txt", FileNames.free(File("/d/a (1).txt")) { it.name in setOf("a.txt", "a (1).txt") }.name)
         assertEquals("evil", FileNames.clean("../../evil"))
+        val long = "mods." + "a".repeat(120)
+        for (end in listOf(".zip", ".tar.gz", ".7z.001")) {
+            val name = FileNames.clean(long + end)
+            assertTrue(name, name.startsWith("mods.a") && name.endsWith("a$end") && name.length == 120)
+            assertEquals(ArchiveFormat.of("x$end"), ArchiveFormat.of(name))
+        }
+        assertEquals(120, FileNames.clean(long).length)
+        assertTrue(FileNames.clean("\uD83D\uDE00".repeat(70) + ".zip").let { it.toByteArray().size <= 200 && it.endsWith("\uDE00.zip") })
         assertNull(FileNames.problem("a:b", File("/data/x")))
         assertNotNull(FileNames.problem("a:b", File("/storage/emulated/0")))
         assertNotNull(FileNames.problem("..", null))

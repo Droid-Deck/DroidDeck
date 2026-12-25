@@ -192,6 +192,8 @@ internal class FileTask(
     private val tops = ArrayList<File>()
     /** The folder something for a protected one is made in first, on a volume nobody chose, and how much went there since its free space was looked at. */
     private var stage: File? = null
+    /** Where files from another app go. How much comes in is up to that app, whatever it said before. */
+    private var incoming: File? = null
     private var unchecked = 0L
     private var lastPublish = 0L
     private var sampleAt = 0L
@@ -278,7 +280,7 @@ internal class FileTask(
 
     override fun onBytes(count: Long) {
         doneBytes += count
-        stage?.let {
+        (stage ?: incoming?.takeIf { doneBytes > totalBytes })?.let {
             unchecked += count
             if (unchecked >= FileGate.CHECKED) {
                 unchecked = 0
@@ -287,6 +289,8 @@ internal class FileTask(
         }
         show()
     }
+
+    override val spare: Long get() = if (stage != null) FileGate.SPARE else 0
 
     override fun skipped(path: String, why: FileFault) {
         failures += TaskFailure(path, why)
@@ -420,7 +424,7 @@ internal class FileTask(
                 try {
                     if (spec.move && from == to) continue
                     known(from, spec.marks)
-                    val placed = ProtectedFiles.transfer(context, from, to, spec.move) { cancelled }
+                    val placed = ProtectedFiles.transfer(context, from, to, spec.move, spec.marks[from]) { cancelled }
                     results += placed.file
                     // An original that could not go may be missing parts, and then the copy is the only whole one.
                     placed.left?.let { throw it }
@@ -699,6 +703,7 @@ internal class FileTask(
         if (ProtectedFiles.covers(spec.dest)) return throughShell(spec.dest, ownFolder = false) { stage -> bringIn(spec, stage) }
         if (!spec.dest.isDirectory && !spec.dest.mkdirs()) throw FileFaultException(FileFault.NO_ACCESS, spec.dest.path)
         try {
+            incoming = spec.dest
             results += bringIn(spec, spec.dest)
         } finally {
             if (tops.isNotEmpty()) undo = marked(tops.toList())

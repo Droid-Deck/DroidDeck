@@ -68,6 +68,9 @@ internal data class FileMark(val id: String?, val size: Long, val modified: Long
         /** Cards are mostly FAT, which makes up new inode numbers whenever a file is read again. */
         fun lasting(file: File): Boolean = file.absolutePath.let { !it.startsWith("/storage/") || it.startsWith("/storage/emulated/") }
 
+        /** Changes with every write, even one that puts the old date back. Null where that cannot be told. */
+        fun stamp(file: File): String? = runCatching { Files.readAttributes(file.toPath(), "unix:size,lastModifiedTime,ino,ctime", LinkOption.NOFOLLOW_LINKS).toSortedMap().toString() }.getOrNull()
+
         /**
          * For taking an original away for good, where every write since [file] was read has to show. Cards tell too little
          * about a file, and may round its date later, so there all of it is read instead. Null when something cannot be read.
@@ -78,13 +81,13 @@ internal data class FileMark(val id: String?, val size: Long, val modified: Long
             val buffer = ByteArray(SAMPLED)
             fun step(one: File) {
                 if (cancelled()) throw CancellationException()
+                val stamp = if (steady) stamp(one) else null
                 val path = one.toPath()
                 val own = Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
-                val more = if (steady) runCatching { Files.readAttributes(path, "unix:ino,ctime", LinkOption.NOFOLLOW_LINKS).toSortedMap().toString() }.getOrDefault("") else ""
                 val facts = if (own.isDirectory) "folder" else "${own.size()}|${if (steady) own.lastModifiedTime() else ""}"
-                sum.update("${one.path.length}|${one.path}|$facts|$more\n".toByteArray())
+                sum.update("${one.path.length}|${one.path}|$facts|$stamp\n".toByteArray())
                 if (own.isDirectory) (one.listFiles() ?: throw IOException(one.path)).sorted().forEach(::step)
-                else if (!steady && own.isRegularFile) one.inputStream().use { input ->
+                else if (stamp == null && own.isRegularFile) one.inputStream().use { input ->
                     while (true) {
                         if (cancelled()) throw CancellationException()
                         val read = input.read(buffer)

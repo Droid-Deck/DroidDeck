@@ -109,6 +109,8 @@ internal class ArchiveException(val reason: Reason, detail: String? = null, caus
 /** What reading or writing an archive asks of the task running it. */
 internal interface ArchiveHost {
     val cancelled: Boolean get() = false
+    /** What has to stay free while an archive comes out. */
+    val spare: Long get() = 0
     /** Waits while paused, and throws [CancellationException] once cancelled. */
     fun checkpoint()
     fun onItem(name: String)
@@ -297,6 +299,7 @@ internal object Archives {
             }
             if (execute != 0) allowRunning(part, execute)
             if (modified > 0) part.setLastModified(modified)
+            host.checkpoint()
             return host.commit(part, target).file
         } finally {
             part.delete()
@@ -539,13 +542,19 @@ internal object Archives {
     private fun bsdtar(context: Context, args: List<String>, archive: File, writable: File?, host: ArchiveHost?, onLine: (String) -> Unit): Int {
         if (!LinuxRuntime.isInstalled(context)) throw ArchiveException(ArchiveException.Reason.NEEDS_LINUX)
         val stop = AtomicBoolean(false)
+        val full = AtomicBoolean(false)
         // The folder rather than the file, because an archive in parts reads its neighbours.
         val binds = listOfNotNull(archive.absoluteFile.parentFile, writable)
             .filterNot { dir -> listOf(context.filesDir, context.cacheDir).any { dir.absolutePath.startsWith(it.absolutePath + "/") } }.map { it.absolutePath }
         val watcher = host?.let {
             Thread({
                 try {
-                    while (!it.cancelled) Thread.sleep(200)
+                    val before = writable?.usableSpace ?: 0
+                    while (!it.cancelled && !full.get()) {
+                        Thread.sleep(200)
+                        val free = writable?.usableSpace ?: continue
+                        if (free < it.spare && before - free >= FileGate.CHECKED) full.set(true)
+                    }
                     stop.set(true)
                 } catch (_: InterruptedException) {
                 }
@@ -567,6 +576,7 @@ internal object Archives {
             watcher?.interrupt()
         }
         host?.checkpoint()
+        if (full.get()) throw FileFaultException(FileFault.NO_SPACE)
         return code
     }
 
@@ -643,6 +653,7 @@ internal object Archives {
                 PackFormat.SEVEN_ZIP -> packSevenZip(sources, part, level, password, host)
                 else -> packTar(sources, part, format, level, host)
             }
+            host.checkpoint()
             return FileNames.naming {
                 Files.move(part.toPath(), target.toPath())
                 FileMark.of(target)

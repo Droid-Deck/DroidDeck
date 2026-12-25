@@ -322,6 +322,17 @@ class ShareServerTest {
         assertEquals(403, ask("PUT", "/file?path=.droiddeck-trash%2Fx", "x".toByteArray(), mine).code)
     }
 
+    @Test fun `a download leaves the trash out however its name is written`() {
+        signIn()
+        for (name in listOf(FileTrash.FOLDER, FileTrash.FOLDER.uppercase())) {
+            val bin = File(root, "Saves/$name").apply { mkdirs() }
+            File(bin, "deleted").writeText("deleted")
+            val names = java.util.zip.ZipInputStream(ask("GET", "/zip?path=").body.inputStream()).use { zip -> generateSequence { zip.nextEntry?.name }.toList() }
+            assertTrue(names.toString(), "Saves/slot 1.sav" in names && names.none { "deleted" in it })
+            bin.deleteRecursively()
+        }
+    }
+
     @Test fun `guessing the pin ends the sharing`() {
         repeat(8) { assertEquals(401, ask("POST", "/login", "999999".toByteArray()).code) }
         assertTrue(runCatching { ask("POST", "/login", PIN.toByteArray()).code }.getOrDefault(0) != 200)

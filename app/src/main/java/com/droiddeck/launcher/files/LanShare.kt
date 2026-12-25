@@ -73,7 +73,7 @@ internal object LanShare {
         server = made
         state.value = Session(root, "http://" + address.hostAddress + ":" + made.port, pin, ++count)
         // Without the service, Android would end the sharing at any moment and nothing would show that it is on.
-        if (FileTaskService.hold(app) || FileTaskService.running) {
+        if (FileTaskService.hold(app)) {
             watch(app, root)
             return true
         }
@@ -384,7 +384,7 @@ internal class ShareServer(
         fun step(file: File, name: String) {
             // Too late to refuse, so the download breaks off.
             if (!rootStays()) throw IOException("the shared folder is gone")
-            if (FileOps.isSymlink(file) || file.name == FileTrash.FOLDER) return
+            if (FileOps.isSymlink(file) || file.name.equals(FileTrash.FOLDER, ignoreCase = true)) return
             if (file.isDirectory) {
                 zip.putNextEntry(ZipEntry("$name/"))
                 zip.closeEntry()
