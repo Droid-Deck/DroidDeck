@@ -465,30 +465,11 @@ object LogRedactor {
     private class Line(var text: String) {
         private val unfolded = text.any { it.code >= 0x80 }
         private var lower: String? = null
-        private val pairs = LongArray(16)
 
         fun has(vararg words: String): Boolean {
             if (unfolded) return true
-            val folded = lower ?: fold()
-            // Most words are absent: a word whose first two characters never met needs no search.
-            for (word in words) if (holdsPair(word[0], word[1]) && folded.contains(word)) return true
-            return false
-        }
-
-        private fun fold(): String = text.lowercase().also {
-            lower = it
-            pairs.fill(0L)
-            for (i in 1 until it.length) {
-                val pair = pair(it[i - 1], it[i])
-                pairs[pair shr 6] = pairs[pair shr 6] or (1L shl (pair and 63))
-            }
-        }
-
-        private fun pair(first: Char, second: Char): Int = (first.code * 37 + second.code) and 1023
-
-        private fun holdsPair(first: Char, second: Char): Boolean {
-            val pair = pair(first, second)
-            return pairs[pair shr 6] and (1L shl (pair and 63)) != 0L
+            val folded = lower ?: text.lowercase().also { lower = it }
+            return words.any { folded.contains(it) }
         }
 
         fun set(next: String) {
