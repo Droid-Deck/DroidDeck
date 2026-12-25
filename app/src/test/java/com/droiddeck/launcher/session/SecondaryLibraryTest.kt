@@ -273,6 +273,34 @@ class SecondaryLibraryTest {
         assertTrue(binds.contains("$target:/mnt/droiddeck-sd/steamapps/common/SteamLinuxRuntime_4"))
     }
 
+    @Test fun aRuntimeWhoseMarkerCannotBeWrittenStaysBoundOnceItIsInstalled() {
+        val files = tmp.newFolder("files")
+        val library = tmp.newFolder("shared")
+        val guests = listOf("/mnt/droiddeck-sd")
+        SecondaryLibrary.runtimeBinds(files, library, guests)
+        val target = File(SecondaryLibrary.privateRoot(files, library), "steamapps/common/SteamLinuxRuntime_4")
+        val run = File(target, "run").apply { writeText("private"); setExecutable(false) }
+        assertTrue(File(target.parentFile, ".SteamLinuxRuntime_4.migrated").mkdir())
+        val apps = File(library, "steamapps").apply { mkdirs() }
+        File(apps, "appmanifest_4183110.acf").writeText("\"AppState\" { \"appid\" \"4183110\" \"installdir\" \"SteamLinuxRuntime_4\" }")
+        val problems = ArrayList<String>()
+        val binds = SecondaryLibrary.binds(files, library, guests) { problems.add(it) }
+        assertEquals(1, problems.size)
+        assertTrue(binds.contains("$library:/mnt/droiddeck-sd"))
+        assertTrue(binds.contains("$target:/mnt/droiddeck-sd/steamapps/common/SteamLinuxRuntime_4"))
+        assertTrue(run.canExecute())
+    }
+
+    @Test fun anInstalledToolThatCannotBeCopiedStillStopsTheLibrary() {
+        val files = tmp.newFolder("files")
+        val library = tmp.newFolder("shared")
+        File(library, "steamapps/common/FEX-Emu").apply { mkdirs() }.resolve("FEX").writeText("card")
+        val private = SecondaryLibrary.privateRoot(files, library)
+        File(private, "steamapps").mkdirs()
+        File(private, "steamapps/common").writeText("")
+        assertThrows(IllegalStateException::class.java) { SecondaryLibrary.binds(files, library) }
+    }
+
     @Test fun anUnusedPlaceholderTakesWhatAnEarlierVersionLeftOnTheCard() {
         val files = tmp.newFolder("files")
         val library = tmp.newFolder("shared")

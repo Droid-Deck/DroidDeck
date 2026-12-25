@@ -79,7 +79,9 @@ object SecondaryLibrary {
 
     val CARD_GUESTS = listOf("/mnt/droiddeck-sd", "/mnt/bannerlator-sd")
 
-    fun binds(files: File, library: File, guests: List<String> = CARD_GUESTS, content: File = library): List<String> {
+    fun binds(
+        files: File, library: File, guests: List<String> = CARD_GUESTS, content: File = library, problem: (String) -> Unit = {},
+    ): List<String> {
         val private = privateRoot(files, library)
         val apps = File(library, "steamapps")
         val tools = bootstrapTools + installedTools(apps)
@@ -89,7 +91,7 @@ object SecondaryLibrary {
             migrate(File(apps, name), target)
             overrides.add(target to "steamapps/$name")
         }
-        overrides.addAll(staged(library, private, tools))
+        overrides.addAll(staged(library, private, tools, problem))
         return guests.flatMap { guest -> listOf("${content.path}:$guest") + at(guest, overrides) }
     }
 
@@ -103,12 +105,11 @@ object SecondaryLibrary {
         val needed = guests.size * runtimes.sumOf { runtime -> runtime.sumOf { it.size } }
         if (needed > room && unused.isNotEmpty()) problem("$needed binds needed, $room left; ${unused.size} runtimes stay on the card")
         val overrides = (if (needed > room) kept else runtimes).flatten().flatMap { paths ->
-            val target = File(private, paths.first())
             try {
-                stage(library, private, paths)
+                stage(library, private, paths, problem)
             } catch (e: Exception) {
-                problem("$target could not be prepared: $e")
-                if (ownsData(target) && target.isDirectory) paths.map { target to it } else emptyList()
+                problem("${File(private, paths.first())} could not be prepared: $e")
+                emptyList()
             }
         }
         return guests.flatMap { at(it, overrides) }
@@ -132,12 +133,17 @@ object SecondaryLibrary {
     private fun stagedPaths(id: String, dir: String) =
         listOf("steamapps/common/$dir", "steamapps/downloading/$id").map { listOf(it, it.lowercase(Locale.ROOT)).distinct() }
 
-    private fun staged(library: File, private: File, tools: Map<String, String>): List<Pair<File, String>> =
-        tools.flatMap { (id, dir) -> stagedPaths(id, dir) }.flatMap { stage(library, private, it) }
+    private fun staged(library: File, private: File, tools: Map<String, String>, problem: (String) -> Unit): List<Pair<File, String>> =
+        tools.flatMap { (id, dir) -> stagedPaths(id, dir) }.flatMap { stage(library, private, it, problem) }
 
-    private fun stage(library: File, private: File, paths: List<String>): List<Pair<File, String>> {
+    private fun stage(library: File, private: File, paths: List<String>, problem: (String) -> Unit): List<Pair<File, String>> {
         val target = File(private, paths.first())
-        migrate(File(library, paths.first()), target)
+        try {
+            migrate(File(library, paths.first()), target)
+        } catch (e: Exception) {
+            if (!target.isDirectory || !ownsData(target)) throw e
+            problem("$target could not be prepared: $e")
+        }
         target.walkTopDown().filter { it.isFile }.forEach { it.setExecutable(true, true) }
         return paths.map { target to it }
     }
