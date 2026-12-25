@@ -318,14 +318,13 @@ class EnhancedSessionLogShareTest {
 
         val zips = EnhancedSessionLogShare.create(app, session)
 
-        assertTrue(zips.isNotEmpty())
-        zips.forEach { zip ->
+        val shared = zips.flatMap { zip ->
             ZipFile(zip).use { archive ->
-                archive.entries().toList().forEach { entry ->
-                    assertFalse(entry.name, archive.getInputStream(entry).bufferedReader().readText().contains("recovery-note"))
-                }
+                archive.entries().toList().map { "${it.name}: ${archive.getInputStream(it).bufferedReader().readText()}" }
             }
         }
+        assertTrue("$shared", shared.any { it.endsWith("safe\n") })
+        assertFalse("$shared", shared.any { "recovery-note" in it })
         assertTrue(session.resolve(SessionArtifacts.RECOVERY_COPIED).isFile)
         SessionLogShare.clear(app)
     }
