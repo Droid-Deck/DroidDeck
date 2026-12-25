@@ -109,6 +109,7 @@ object AgentSettings {
             else if (tab != null) {
                 if (tab == NavTabs.MORE) MoreTabs.editing = true
                 if (tab == "downloads") DownloadsNav.showSettings = true
+                RailRequest.subtab = entry.subtab
                 RailRequest.key = tab
             }
         }

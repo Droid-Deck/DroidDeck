@@ -795,4 +795,120 @@ class ProtonMenuAutoTest {
         waitUntil { menu.protonBusyId == null }
         assertEquals(listOf("droiddeck"), attempts)
     }
+
+    @Test fun cancellingRecordsInstallerSelectedTagInsteadOfCachedSnapshot() {
+        install("DroidDeck-Proton-11-11.1")
+        val entered = CountDownLatch(1)
+        menu.installer = { tool, cancelled, progress ->
+            attempts.add(tool.id)
+            menu.reportSelectedTag("DroidDeck-Proton-11-13")
+            progress("Downloading", 15)
+            entered.countDown()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (!cancelled.asBoolean && System.nanoTime() < deadline) Thread.sleep(10)
+            if (cancelled.asBoolean) activity.getString(R.string.pextra_interrupted) else null
+        }
+        menu.ensureAutoUpdates()
+        assertTrue(entered.await(5, TimeUnit.SECONDS))
+        menu.cancelProton("droiddeck")
+        waitUntil { menu.protonBusyId == null }
+
+        val latest = JSONObject(File(activity.filesDir, "proton-latest.json").readText())
+        latest.put("droiddeck", JSONObject().put("tag", "DroidDeck-Proton-11-13").put("at", System.currentTimeMillis()))
+        File(activity.filesDir, "proton-latest.json").writeText(latest.toString())
+        menu.ensureAutoUpdates()
+        assertNull(menu.protonBusyId)
+        assertEquals(listOf("droiddeck"), attempts)
+    }
+
+    @Test fun reenablingAutoUpdatesWhilePauseIsStoppingClearsPauseAndResumes() {
+        install("DroidDeck-Proton-11-11.1")
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val count = AtomicInteger()
+        menu.installer = { tool, cancelled, progress ->
+            val n = count.incrementAndGet()
+            attempts.add(tool.id)
+            if (n == 1) {
+                progress("Downloading", 20)
+                entered.countDown()
+                release.await(5, TimeUnit.SECONDS)
+                if (cancelled.asBoolean) activity.getString(R.string.pextra_interrupted) else null
+            } else {
+                install("${tool.prefix}-11-12")
+                null
+            }
+        }
+        menu.ensureAutoUpdates()
+        assertTrue(entered.await(5, TimeUnit.SECONDS))
+        SessionPrefs.setProtonAutoUpdates(activity, false)
+        menu.setAutoUpdatesEnabled(false)
+        SessionPrefs.setProtonAutoUpdates(activity, true)
+        menu.setAutoUpdatesEnabled(true)
+        release.countDown()
+        waitUntil { menu.protonBusyId == null && attempts.size == 2 }
+        assertFalse(menu.protonRows.single { it.id == "droiddeck" }.paused)
+        assertEquals("DroidDeck-Proton-11-12", ProtonExtras.installed(activity, ProtonExtras.tools.first { it.id == "droiddeck" }))
+    }
+
+    @Test fun disablingAutoUpdatesPausesAutomaticPrefetchWithoutStoppingForcedRetry() {
+        File(root, "usr/bin/gamescope").delete()
+        val autoEntered = CountDownLatch(1)
+        val autoCancelled = CountDownLatch(1)
+        menu.prefetcher = { _, cancelled, _ ->
+            autoEntered.countDown()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (!cancelled.asBoolean && System.nanoTime() < deadline) Thread.sleep(10)
+            if (cancelled.asBoolean) {
+                autoCancelled.countDown()
+                activity.getString(R.string.pextra_interrupted)
+            } else null
+        }
+        menu.prefetchOwn(force = false)
+        assertTrue(autoEntered.await(5, TimeUnit.SECONDS))
+        SessionPrefs.setProtonAutoUpdates(activity, false)
+        menu.setAutoUpdatesEnabled(false)
+        assertTrue(autoCancelled.await(5, TimeUnit.SECONDS))
+        waitUntil { menu.protonRows.singleOrNull { it.id == "droiddeck" }?.paused == true }
+
+        val forcedEntered = CountDownLatch(1)
+        val forcedFinish = CountDownLatch(1)
+        var forcedSawCancel = false
+        menu.prefetcher = { _, cancelled, _ ->
+            forcedEntered.countDown()
+            forcedFinish.await(5, TimeUnit.SECONDS)
+            forcedSawCancel = cancelled.asBoolean
+            null
+        }
+        menu.prefetchOwn(force = true)
+        assertTrue(forcedEntered.await(5, TimeUnit.SECONDS))
+        menu.setAutoUpdatesEnabled(false)
+        forcedFinish.countDown()
+        waitUntil { !forcedSawCancel && menu.protonRows.singleOrNull { it.id == "droiddeck" }?.paused == false }
+        assertFalse(forcedSawCancel)
+    }
+
+    @Test fun cancellingDuringActivePrefetchStopsWorkerBeforeDeletingPartials() {
+        File(root, "usr/bin/gamescope").delete()
+        val (archive, resume) = seedPartialAsset("droiddeck", "DroidDeck-Proton-11-12", "DroidDeck-Proton-11-12-aarch64.tar.gz")
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        var existedUntilExit = false
+        menu.prefetcher = { _, cancelled, _ ->
+            entered.countDown()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (!cancelled.asBoolean && System.nanoTime() < deadline) Thread.sleep(10)
+            release.await(5, TimeUnit.SECONDS)
+            existedUntilExit = archive.isFile && resume.isFile
+            if (cancelled.asBoolean) activity.getString(R.string.pextra_interrupted) else null
+        }
+        menu.prefetchOwn(force = false)
+        assertTrue(entered.await(5, TimeUnit.SECONDS))
+        menu.cancelProton("droiddeck")
+        assertTrue("partial archive must remain until prefetch stops", archive.isFile)
+        assertTrue("resume metadata must remain until prefetch stops", resume.isFile)
+        release.countDown()
+        waitUntil { !archive.exists() && !resume.exists() }
+        assertTrue(existedUntilExit)
+    }
 }

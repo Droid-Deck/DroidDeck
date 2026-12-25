@@ -918,13 +918,19 @@ class ProtonExtrasTest {
 
         val ownArchive = File(downloads, "droiddeck-$name").apply { writeBytes(ByteArray(350)) }
         val ownResume = File(downloads, "droiddeck-$name.resume.properties").apply { writeText("sha256=${"a".repeat(64)}\n") }
+        val expArchive = File(downloads, "droiddeck-DroidDeck-Proton-exp-1-DroidDeck-Proton-exp-1-aarch64.tar.gz").apply { writeBytes(ByteArray(150)) }
+        val expResume = File(downloads, "droiddeck-DroidDeck-Proton-exp-1-DroidDeck-Proton-exp-1-aarch64.tar.gz.resume.properties").apply { writeText("x\n") }
+        val wineTestArchive = File(downloads, "droiddeck-wine-test-DroidDeck-Proton-11-19.7-aarch64.tar.gz").apply { writeBytes(ByteArray(120)) }
         val geArchive = File(downloads, "ge-GE-Proton11-10-aarch64.tar.gz").apply { writeBytes(ByteArray(200)) }
         assertTrue(ProtonExtras.hasPartialDownload(context, own))
         assertEquals(35, ProtonExtras.partialDownloadPercent(context, own))
 
-        ProtonExtras.clearPartialDownload(context, own)
+        assertTrue(ProtonExtras.clearPartialDownload(context, own))
         assertFalse(ownArchive.exists())
         assertFalse(ownResume.exists())
+        assertTrue("experimental archive stays untouched", expArchive.isFile)
+        assertTrue("experimental resume stays untouched", expResume.isFile)
+        assertTrue("non-standard prefixed archive stays untouched", wineTestArchive.isFile)
         assertTrue("other tool's download stays untouched", geArchive.isFile)
         assertFalse(ProtonExtras.hasPartialDownload(context, own))
         assertNull(ProtonExtras.partialDownloadPercent(context, own))
