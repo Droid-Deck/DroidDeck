@@ -153,6 +153,7 @@ static void send_toplevel_configure(struct surface *s) { (void)s; }
 struct wl_client;
 static struct surface surf;
 static struct wl_list g_surfaces;
+static void feedback_bound_deferred(struct surface *s) { (void)s; }
 static void schedule_render(void) {}
 static int surface_acquire_ready(struct surface *s) {
     if (!s || !s->acquire_unwaited) return 1;
@@ -360,6 +361,10 @@ class CommitWaitsForClientWritesTest(unittest.TestCase):
         self.assertIn('if (g_unwaited != s || g_unwaited_since_ns <= 0)', commit)
         self.assertIn('else if (!s->acquire_unwaited)', source)
         self.assertIn('g_pace.undrawn += feedback_discard_all(&s->feedback);', source)
+        bound_feedback = function(source, 'feedback_bound_deferred')
+        self.assertIn('#define DEFERRED_FEEDBACK_LIMIT 64', source)
+        self.assertIn('Keep the first feedback for the deferred attachment and the newest commits.', bound_feedback)
+        self.assertIn('feedback_bound_deferred(s);', commit)
         self.assertIn('schedule_render();', settle)
         self.assertIn('settle_unwaited();\n            rendered = (fifo_result', scene)
 
