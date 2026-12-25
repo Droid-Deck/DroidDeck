@@ -779,7 +779,7 @@ prepare_arm_library() {
 # Started here, after DD_HANDOFF is set, so that the services it activates are handed off too.
 if [ "$mode" = steam ]; then
   if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
-    _dd_bus=${XDG_RUNTIME_DIR:-/run/droiddeck}/bus
+    _dd_bus=${XDG_RUNTIME_DIR:-/run/droiddeck}/bus-$$
     rm -f "$_dd_bus"
     dd_spawn dbus-daemon --session --address="unix:path=$_dd_bus" --nofork --nopidfile
     session_bus_pid=$dd_spawned
@@ -987,7 +987,7 @@ if [ -z "${DD_INSIDE:-}" ]; then
       rm -f "$DD_ARM_SETUP"
     fi
     /usr/local/bin/droiddeck-pipewire stop
-    [ -z "${session_bus_pid:-}" ] || kill "$session_bus_pid" 2>/dev/null
+    [ -z "${session_bus_pid:-}" ] || { kill "$session_bus_pid" 2>/dev/null; rm -f "$_dd_bus"; }
     exit $_dd_status
   fi
   exec gamescope "${args[@]}" -- "$0" "$mode" "$@"
