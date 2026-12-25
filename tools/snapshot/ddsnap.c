@@ -391,6 +391,7 @@ static long vk_ask(pid_t pid, uint64_t control, const int32_t req[2]) {
   struct iovec local = {(void *)req, 2 * sizeof(*req)}, remote = {(void *)(uintptr_t)control, 2 * sizeof(*req)};
   long wrote = rsys(SYS_process_vm_writev, pid, (long)&local, 1, (long)&remote, 1, 0);
   if (lock >= 0) close(lock);
+  if (wrote != 2 * (long)sizeof(*req)) errno = wrote < 0 ? (int)-wrote : EIO;
   return wrote;
 }
 
