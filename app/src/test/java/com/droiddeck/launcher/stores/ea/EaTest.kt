@@ -904,19 +904,23 @@ class EaTest {
     @Test fun aSteamCopysSavesStayWithTheAccountThatStartedIt() {
         val app = RuntimeEnvironment.getApplication()
         val saves = com.droiddeck.launcher.stores.CloudSaves
-        val prefs = saves.prefs(app, Store.EA)
-        val baseline = com.droiddeck.launcher.stores.CloudPlan.toJson(mapOf("Save.sav" to com.droiddeck.launcher.stores.CloudPlan.Entry("aa", "aa", 5L)))
-        prefs.edit().putString("cloud_baseline_game", baseline).apply()
-        assertFalse(saves.ownsSteamSaves(app, "game", "one"))
-        saves.ownSteamSaves(app, "game", "one")
-        saves.ownSteamSaves(app, "game", "one")
-        assertEquals(setOf("Save.sav"), saves.baseline(app, Store.EA, "game")!!.keys)
-        assertTrue(saves.ownsSteamSaves(app, "game", "one"))
-        assertFalse(saves.ownsSteamSaves(app, "game", "two"))
-        saves.ownSteamSaves(app, "game", "two")
-        assertTrue(saves.baseline(app, Store.EA, "game")!!.isEmpty())
-        assertTrue(saves.ownsSteamSaves(app, "game", "two"))
-        assertFalse(saves.ownsSteamSaves(app, "game", "one"))
+        val prefix = File("/prefix")
+        assertNull(saves.steamSavesTurn(app, "offer", prefix, "one"))
+        assertEquals(0, saves.ownSteamSaves(app, "offer", prefix, "one"))
+        assertEquals(0, saves.ownSteamSaves(app, "offer", prefix, "one"))
+        assertEquals(0, saves.steamSavesTurn(app, "offer", prefix, "one"))
+        assertNull(saves.steamSavesTurn(app, "offer", prefix, "two"))
+        assertEquals(1, saves.ownSteamSaves(app, "offer", prefix, "two"))
+        assertNull(saves.steamSavesTurn(app, "offer", prefix, "one"))
+        assertEquals(2, saves.ownSteamSaves(app, "offer", prefix, "one"))
+        assertNull(saves.steamSavesTurn(app, "offer", File("/other"), "one"))
+    }
+
+    @Test fun aNewOwnerNeverSharesTheEarlierOwnersSyncState() {
+        val saves = com.droiddeck.launcher.stores.CloudSaves
+        val dir = File("/prefix/saves")
+        assertEquals(saves.steamScope("offer", dir), saves.steamScope("offer", dir, 0))
+        assertEquals(3, (0..2).map { saves.steamScope("offer", dir, it) }.toSet().size)
     }
 
     @Test fun aFirstSyncWithAnEmptyBaselineKeepsDifferingLocalSaves() {
