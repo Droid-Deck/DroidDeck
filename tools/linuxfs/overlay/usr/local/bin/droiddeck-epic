@@ -570,7 +570,8 @@ def sign_in_failed(version):
     noted = read_json(failed_sign_in_note(version))
     if not isinstance(noted, dict) or noted.get("version") != version or not isinstance(noted.get("at"), (int, float)):
         return False
-    return noted["at"] <= time.time() < noted["at"] + SIGN_IN_RETRY
+    now = time.time()
+    return now - SIGN_IN_RETRY < noted["at"] <= now
 
 
 def forget_sign_in():
@@ -1019,9 +1020,10 @@ class Launch:
 
 
 class Broker:
-    def __init__(self, path, mode, session_env):
+    def __init__(self, path, mode, session_env, version=None):
         self.path = path
         self.mode = mode
+        self.version = version
         self.session_env = session_env
         self.cond = threading.Condition()
         self.launches = []
@@ -1055,7 +1057,7 @@ class Broker:
                 request = receive(conn, 30.0)
                 op = request.get("op") if isinstance(request, dict) else None
                 if op == "status":
-                    send(conn, {"mode": self.mode, "pid": os.getpid(), "game": self.game is not None})
+                    send(conn, {"mode": self.mode, "pid": os.getpid(), "version": self.version, "game": self.game is not None})
                 elif op == "await":
                     self.wait_for_launch(conn, request)
                 elif op == "launch":
@@ -1362,7 +1364,7 @@ class Session:
         else:
             display = base.get("DISPLAY") or ":0"
         path = broker_path()
-        self.broker = Broker(path, self.mode, base)
+        self.broker = Broker(path, self.mode, base, current.get("app"))
         write_json(instance_file(), {"pid": os.getpid(), "mode": self.mode, "bus": bus, "broker": path, "version": current.get("app")})
         env = client_environment(base, fex, files, display, bus, path, self.a11y, hidden=self.mode == "hidden", libs=libs)
         self.command = [fex["bin"], app_command(app_dir)]
@@ -1630,7 +1632,7 @@ def launch(options):
     info = live_instance()
     if report["signedIn"]:
         forget_failed_sign_in()
-    elif info is None and sign_in_failed(report["app"]):
+    elif info is None and sign_in_failed(current_dirs()[2].get("app")):
         say("the launcher could not sign in before; starting %s without it" % app)
         return answer(False, reason="signed-out")
     elif not handoff_ready():

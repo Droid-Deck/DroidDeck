@@ -1262,6 +1262,7 @@ class LaunchTest(EpicTestCase):
         with mock.patch("sys.stdout", new_callable=io.StringIO) as out, \
                 mock.patch.object(subprocess, "Popen", spawn), \
                 mock.patch.dict(G, {"status": lambda: report, "handoff_ready": ready,
+                                    "current_dirs": lambda: (None, None, {"app": self.active_version or self.version}),
                                     "live_instance": lambda: (live() if callable(live) else live) or (info if started else None),
                                     "stop_spawned": lambda *a: None, "write_args": lambda *a: None,
                                     "hand_off": lambda *a: reply() if callable(reply) else reply or {"ok": False, "reason": "signed-out", "waited": True}}):
@@ -1270,6 +1271,20 @@ class LaunchTest(EpicTestCase):
 
     version = "1.0"
     session_version = None
+    active_version = None
+
+    def test_an_update_during_the_status_check_is_not_held_back_by_the_old_version(self):
+        self.launching()
+        self.active_version = self.session_version = "1.1"
+        self.assertEqual((1, "signed-out"), self.launching())
+        self.assertTrue(G["sign_in_failed"]("1.1"))
+        self.assertEqual((0, "signed-out"), self.launching())
+
+    def test_the_broker_that_answers_names_its_own_version(self):
+        G["write_json"](G["instance_file"](), {"pid": os.getpid(), "broker": "/run/x.sock", "mode": "hidden", "version": "1.0"})
+        with mock.patch.dict(G, {"ask_broker": lambda *a, **k: {"mode": "hidden", "pid": 7, "version": "1.1", "game": False}}):
+            info = G["live_instance"]()
+        self.assertEqual(("1.1", 7), (info["version"], info["pid"]))
 
     def test_a_failed_sign_in_is_not_waited_for_again(self):
         self.assertEqual((1, "signed-out"), self.launching())
@@ -1356,7 +1371,8 @@ class LaunchTest(EpicTestCase):
     def test_an_unreadable_failed_sign_in_note_is_ignored(self):
         path = Path(G["failed_sign_in_note"]("1.0"))
         path.parent.mkdir(parents=True)
-        for text in ("", "[]", '{"version": "1.0"}', '{"version": "1.0", "at": "x"}', '{"version": "1.0", "at": 1%s}' % ("0" * 309)):
+        for text in ("", "[]", '{"version": "1.0"}', '{"version": "1.0", "at": "x"}', '{"version": "1.0", "at": 1%s}' % ("0" * 309),
+                     '{"version": "1.0", "at": -1%s}' % ("0" * 309)):
             path.write_text(text)
             self.assertFalse(G["sign_in_failed"]("1.0"), text)
 
