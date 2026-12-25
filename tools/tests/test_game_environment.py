@@ -1,4 +1,5 @@
 import contextlib
+import errno
 import fcntl
 import hashlib
 import io
@@ -2415,6 +2416,25 @@ class GameEnvironmentTest(unittest.TestCase):
                 with patch.dict(MODULE["can_skip_ea_install_script"].__globals__, {"load_store_launch": lambda: store}):
                     self.assertIs(expected, MODULE["can_skip_ea_install_script"](env))
                 self.assertEqual(["ea-signed-in"] + ["ea-launcher"] * signed_in, asked)
+
+    def test_a_failed_read_of_the_ea_program_leaves_the_install_script_alone(self):
+        def fail(*args):
+            raise OSError(errno.EIO, "read failed")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = {
+                "STEAM_EA_CLIENT": "EA/launcher.exe",
+                "ea_manifest": lambda folder: {"exe": None, "launcher": False, "contentIds": ["1"]},
+                "steam_ea_offers": lambda folder: ["OFB-EAST:12345"],
+                "steam_ea_manifest": fail,
+                "ask": lambda channel, request, timeout: {"signedIn": True},
+            }
+            env = {"STEAM_COMPAT_DATA_PATH": tmp, "DD_LAUNCH_DIR": tmp, "STEAM_COMPAT_INSTALL_PATH": tmp}
+            with patch.dict(MODULE["can_skip_ea_install_script"].__globals__, {"load_store_launch": lambda: store}):
+                self.assertIsNone(MODULE["can_skip_ea_install_script"](env))
+            store = MODULE["load_store_launch"]()
+            with patch.object(Path, "exists", fail):
+                self.assertIsNone(store["find_case"](tmp, "Older.exe"))
 
     def test_ea_install_script_initializes_new_prefix_without_touching_default_pfx(self):
         with tempfile.TemporaryDirectory() as tmp:

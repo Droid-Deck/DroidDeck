@@ -1718,10 +1718,10 @@ def find_case(folder, relative):
     current = Path(folder)
     for part in [p for p in relative.replace("\\", "/").split("/") if p and p != "."]:
         exact = current / part
-        if exact.exists():
-            current = exact
-            continue
         try:
+            if exact.exists():
+                current = exact
+                continue
             current = next(c for c in current.iterdir() if c.name.lower() == part.lower())
         except (OSError, StopIteration):
             return None
