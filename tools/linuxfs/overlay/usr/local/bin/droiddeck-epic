@@ -4,6 +4,7 @@ import collections
 import fcntl
 import filecmp
 import http.client
+import glob
 import json
 import os
 import re
@@ -544,18 +545,20 @@ def signed_in():
 
 
 def note_sign_in_try(version):
+    path = "%s.%d" % (SIGN_IN_TRY, os.getpid())
     with contextlib.suppress(OSError):
-        write_json(SIGN_IN_TRY, {"at": time.time(), "version": version})
+        write_json(path, {"at": time.time(), "version": version})
+    return path
 
 
-def note_failed_sign_in():
+def note_failed_sign_in(tried):
     with contextlib.suppress(OSError):
-        os.replace(SIGN_IN_TRY, SIGN_IN_FAILED)
+        os.replace(tried, SIGN_IN_FAILED)
 
 
 def forget_failed_sign_in():
-    for path in (SIGN_IN_TRY, SIGN_IN_FAILED):
-        with contextlib.suppress(FileNotFoundError):
+    for path in [SIGN_IN_FAILED] + glob.glob(glob.escape(SIGN_IN_TRY) + ".*"):
+        with contextlib.suppress(OSError):
             os.unlink(path)
 
 
@@ -563,7 +566,7 @@ def sign_in_failed(version):
     noted = read_json(SIGN_IN_FAILED)
     if not isinstance(noted, dict) or noted.get("version") != version or not isinstance(noted.get("at"), (int, float)):
         return False
-    return 0 <= time.time() - noted["at"] < SIGN_IN_RETRY
+    return noted["at"] <= time.time() < noted["at"] + SIGN_IN_RETRY
 
 
 def forget_sign_in():
@@ -1631,13 +1634,12 @@ def launch(options):
     else:
         info = live_instance()
     remove(os.path.join(folder, ARGS_FILE))
-    spawned = None
+    spawned = tried = None
     if info is None:
         log = os.path.join(LOGS, "hidden.log")
         os.makedirs(LOGS, exist_ok=True)
         with contextlib.suppress(OSError):
             os.replace(log, log + ".1")
-        note_sign_in_try(report["app"])
         with open(log, "wb") as out:
             spawned = subprocess.Popen([sys.executable, SELF, "serve", "--mode", "hidden"], stdin=subprocess.DEVNULL,
                                        stdout=out, stderr=out, start_new_session=True)
@@ -1645,6 +1647,7 @@ def launch(options):
                 or spawned.poll() is not None:
             stop_spawned(spawned, read_json(instance_file()))
             return answer(False, reason="client-start")
+        tried = note_sign_in_try(report["app"])
         info = live_instance()
     try:
         reply = hand_off(info, spawned, app, namespace, item, options.get("owner"), deadline)
@@ -1654,7 +1657,10 @@ def launch(options):
         if spawned is not None and reply.get("reason") == "signed-out":
             say("the launcher did not sign in")
             if reply.get("waited"):
-                note_failed_sign_in()
+                note_failed_sign_in(tried)
+        if tried:
+            with contextlib.suppress(OSError):
+                os.unlink(tried)
         stop_spawned(spawned, info)
         return answer(False, reason=reply.get("reason") or "no-launch")
     write_args(folder, sidecar, reply.get("args") or [])
