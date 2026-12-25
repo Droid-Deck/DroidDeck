@@ -658,9 +658,7 @@ DOWNLOAD_PAUSE_UNDO_JS = r"""
       try { localStorage.removeItem("droiddeckDownloadsPaused"); }
       catch (e) {
         window.__droiddeckDlPauseMarkerUnsafe = true;
-        // Keep the existing input callback live. An older enabled helper will reuse this handler
-        // without re-registering its callback, and must not mistake the stale marker for ownership.
-        handler.stopped = false;
+        // Keep the callback stopped until an enabled installer explicitly reactivates it.
         return "unavailable";
       }
     }
@@ -1848,10 +1846,10 @@ class Helper:
                 raise ValueError("options are not an object")
         except (ValueError, KeyError, TypeError) as e:
             say("ignored a file dialog request (%s)" % e)
-            return
+            return False
         if self.chooser is not None:
             self.finish_chooser(ident, None)
-            return
+            return True
         command = [sys.executable, os.path.realpath(__file__), "--choose-file"]
         data = os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local", "share")
         for root in (self.steam_root, os.path.join(data, "Steam")):
@@ -1867,9 +1865,10 @@ class Helper:
         except OSError as e:
             say("could not open a file dialog (%s)" % e)
             self.finish_chooser(ident, None)
-            return
+            return True
         say("file dialog open: %s" % (options.get("strTitle") or "untitled"))
         self.chooser = (ident, proc)
+        return True
 
     def chooser_done(self):
         ident, proc = self.chooser
@@ -2224,9 +2223,8 @@ class Helper:
                 except (ValueError, KeyError, TypeError):
                     self.open_chooser(payload)
                 else:
-                    if ident not in file_requests:
+                    if ident not in file_requests and self.open_chooser(payload):
                         file_requests.add(ident)
-                        self.open_chooser(payload)
             if called(e, CLOUD_BINDING):
                 request = cloud_request(e.get("params", {}).get("payload"))
                 if request:
