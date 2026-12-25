@@ -215,7 +215,7 @@ object BwrapSpawner {
      * and the session's video driver for SDL.
      */
     internal fun withoutRootfsSettings(env: MutableMap<String, String>, rootfs: String) {
-        env.keys.removeAll { it.startsWith("DDNATV_") }
+        env.keys.removeAll { it.startsWith("DDNATV_") && it != "DDNATV_USER" }
         for (key in ROOTFS_PIPEWIRE) if (env[key]?.startsWith("/usr/local/lib/droiddeck-pipewire") == true) env.remove(key)
         // the session's choice of X11 for SDL, in an app that Flatpak gave Wayland and no X display
         if (env["SDL_VIDEODRIVER"] == "x11" && env["DISPLAY"].isNullOrEmpty() && !env["WAYLAND_DISPLAY"].isNullOrEmpty()) env.remove("SDL_VIDEODRIVER")
@@ -471,6 +471,7 @@ object BwrapSpawner {
         writeRunpathConf(plan, ::host)
         val launch = envToolLaunch(loader, program, plan)
         val env = linkedMapOf(
+            "DDNATV_USER" to plan.env["DDNATV_USER"].orEmpty(),
             "DDNATV_ROOT" to sandbox,
             "DDNATV_EXEC" to NativeGuest.execLoader.orEmpty(),
             "DDNATV_LINK_ROOT" to rootfs.path,

@@ -66,6 +66,9 @@ class BwrapSpawnerTest {
         BwrapSpawner.withoutRootfsSettings(env, rootfs)
         assertEquals(mapOf("HOME" to "/root", "LD_PRELOAD" to "/run/droiddeck-preload/libddsession.so",
             "DROIDDECK_FDS" to "droiddeck-fds-1"), env)
+        val asUser = mutableMapOf("DDNATV_USER" to "app", "DDNATV_ROOT" to rootfs, "DDNATV_BINDS" to "/a:/b")
+        BwrapSpawner.withoutRootfsSettings(asUser, rootfs)
+        assertEquals(mapOf("DDNATV_USER" to "app"), asUser)
         val onlySession = mutableMapOf("LD_PRELOAD" to "$rootfs/usr/lib/libddnatv-hook.so")
         BwrapSpawner.withoutRootfsSettings(onlySession, rootfs)
         assertTrue(onlySession.isEmpty())
