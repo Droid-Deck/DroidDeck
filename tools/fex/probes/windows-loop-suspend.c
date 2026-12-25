@@ -1,7 +1,8 @@
 /* windows-loop-suspend <kind> <out>, built for x86-64 and x86 and run under Proton: a thread runs a loop with a
  * known result while the main thread suspends it, reads its context and resumes it over and over. Kinds: jcc
  * (conditional back edge), loop (LOOP), jmp (unconditional back edge), rep (REPE CMPSB). The loop's result must
- * be exact, and a context read at the loop head must fit. Exits with 0 only if all of that holds. */
+ * be exact, at least one context must be read inside the loop, and one read at the loop head must fit exactly.
+ * Exits with 0 only if all of that holds. */
 #include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -9,16 +10,21 @@
 
 #define N 600000000u
 #define REP_SIZE (16u << 20)
+#define LOOP_BYTES 12 /* the longest of the three counted loops */
 #ifdef _WIN64
 #define AX Rax
 #define BX Rbx
 #define CX Rcx
+#define SI Rsi
+#define DI Rdi
 #define IP Rip
 #define LEA_HEAD "lea 1f(%%rip),%%rax\n mov %%rax,%[head]\n xorl %%eax,%%eax\n"
 #else
 #define AX Eax
 #define BX Ebx
 #define CX Ecx
+#define SI Esi
+#define DI Edi
 #define IP Eip
 #define LEA_HEAD "movl $1f,%[head]\n"
 #endif
@@ -59,7 +65,8 @@ static DWORD WINAPI worker( void *arg )
             const char *s = buf1, *d = buf2;
             size_t n = REP_SIZE;
             unsigned char eq;
-            __asm__ volatile( "cld\n repe cmpsb\n sete %0\n" : "=q"(eq), "+S"(s), "+D"(d), "+c"(n) :: "cc", "memory" );
+            __asm__ volatile( LEA_HEAD "cld\n 1: repe cmpsb\n sete %%al\n"
+                              : "=&a"(eq), "+S"(s), "+D"(d), "+c"(n), [head] "=m"(head) :: "cc", "memory" );
             /* the only difference is the last byte */
             if (eq || n || s != buf1 + REP_SIZE || d != buf2 + REP_SIZE) bad_result = 1;
         }
@@ -70,7 +77,7 @@ static DWORD WINAPI worker( void *arg )
 
 int main( int argc, char **argv )
 {
-    unsigned int suspends = 0, at_head = 0, misfit = 0;
+    unsigned int suspends = 0, inside = 0, misfit = 0;
     BOOL ok;
     DWORD start = GetTickCount();
     HANDLE thread;
@@ -91,20 +98,35 @@ int main( int argc, char **argv )
         CONTEXT c = { .ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER };
         Sleep( 2 );
         if (SuspendThread( thread ) == (DWORD)-1) break;
-        if (GetThreadContext( thread, &c ) && head && c.IP == head)
+        if (GetThreadContext( thread, &c ) && head && c.IP - head < LOOP_BYTES)
         {
-            unsigned int a = c.AX, b = c.BX, n = c.CX, total = strcmp( kind, "loop" ) ? N : N / 2;
-            at_head++;
-            if (b != 3u * a || a + n != total) misfit++;
+            if (!strcmp( kind, "rep" ))
+            {
+                ULONG_PTR done = REP_SIZE - c.CX;
+                if (c.IP == head && c.CX && c.CX < REP_SIZE)
+                {
+                    inside++;
+                    if (c.SI != (ULONG_PTR)buf1 + done || c.DI != (ULONG_PTR)buf2 + done) misfit++;
+                }
+            }
+            else
+            {
+                unsigned int a = c.AX, b = c.BX, n = c.CX, total = strcmp( kind, "loop" ) ? N : N / 2;
+                BOOL exact = b == 3u * a && a + n == total;
+                /* one or both additions done, the count not yet lowered */
+                BOOL between = a + n == total + 1 && (b == 3u * a || b == 3u * (a - 1));
+                if (c.IP == head && !exact) misfit++;
+                else if (a && n && (exact || between)) inside++;
+            }
         }
         ResumeThread( thread );
         suspends++;
     }
     WaitForSingleObject( thread, 5000 );
     /* a loop that never looks for a suspend is still caught once, when it ends */
-    ok = finished && !bad_result && !misfit && suspends > 1;
-    fprintf( f, "%s %u-bit finished %ld result %s suspends %u at-head %u misfit %u ms %lu\n", kind,
-             (unsigned int)sizeof(void *) * 8, finished, ok ? "ok" : "WRONG", suspends, at_head, misfit,
+    ok = finished && !bad_result && inside && !misfit && suspends > 1;
+    fprintf( f, "%s %u-bit finished %ld result %s suspends %u inside %u misfit %u ms %lu\n", kind,
+             (unsigned int)sizeof(void *) * 8, finished, ok ? "ok" : "WRONG", suspends, inside, misfit,
              GetTickCount() - start );
     fclose( f );
     ExitProcess( !ok );
