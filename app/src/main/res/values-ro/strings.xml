@@ -5365,7 +5365,7 @@
     <string name="fx_rename_replace">Caută și înlocuiește</string>
     <string name="fx_save_here">Salvează în acest folder</string>
     <string name="fx_share">Partajează prin Wi-Fi</string>
-    <string name="fx_share_text">Orice browser din această rețea poate deschide %1$s cu un PIN, pentru a descărca fișiere și a adăuga altele noi. Nu poate modifica sau șterge ce există acolo.</string>
+    <string name="fx_share_text">Orice browser din această rețea poate deschide %1$s cu un PIN, pentru a descărca fișiere și a adăuga altele noi. Nu poate modifica sau șterge ce există acolo. Conexiunea nu este criptată, așa că folosește-o doar într-o rețea în care ai încredere.</string>
     <string name="fx_share_start">Începe partajarea</string>
     <string name="fx_share_stop">Oprește partajarea</string>
     <string name="fx_share_on">Se partajează %1$s</string>

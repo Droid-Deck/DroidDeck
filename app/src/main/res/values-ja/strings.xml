@@ -5291,7 +5291,7 @@
     <string name="fx_rename_replace">検索と置換</string>
     <string name="fx_save_here">このフォルダに保存</string>
     <string name="fx_share">Wi-Fi で共有</string>
-    <string name="fx_share_text">このネットワーク上のどのブラウザからも PIN を使って %1$s を開き、ファイルのダウンロードや追加ができます。既存の内容の変更や削除はできません。</string>
+    <string name="fx_share_text">このネットワーク上のどのブラウザからも PIN を使って %1$s を開き、ファイルのダウンロードや追加ができます。既存の内容の変更や削除はできません。接続は暗号化されないため、信頼できるネットワークでのみ使用してください。</string>
     <string name="fx_share_start">共有を開始</string>
     <string name="fx_share_stop">共有を停止</string>
     <string name="fx_share_on">%1$sを共有中</string>

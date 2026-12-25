@@ -5323,7 +5323,7 @@
     <string name="fx_rename_replace">खोजें और बदलें</string>
     <string name="fx_save_here">इस फ़ोल्डर में सेव करें</string>
     <string name="fx_share">Wi-Fi पर शेयर करें</string>
-    <string name="fx_share_text">इस नेटवर्क का कोई भी ब्राउज़र PIN से %1$s खोलकर फ़ाइलें डाउनलोड कर सकता है और नई जोड़ सकता है। वह वहां मौजूद चीज़ों को बदल या हटा नहीं सकता।</string>
+    <string name="fx_share_text">इस नेटवर्क का कोई भी ब्राउज़र PIN से %1$s खोलकर फ़ाइलें डाउनलोड कर सकता है और नई जोड़ सकता है। वह वहां मौजूद चीज़ों को बदल या हटा नहीं सकता। कनेक्शन एन्क्रिप्टेड नहीं है, इसलिए इसे केवल भरोसेमंद नेटवर्क पर इस्तेमाल करें।</string>
     <string name="fx_share_start">शेयर करना शुरू करें</string>
     <string name="fx_share_stop">शेयर करना बंद करें</string>
     <string name="fx_share_on">%1$s शेयर हो रहा है</string>

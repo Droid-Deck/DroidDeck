@@ -115,6 +115,35 @@ class ShareServerTest {
         assertEquals(403, ask("GET", "/list?path=", host = "evil.example:${server.port}").code)
     }
 
+    @Test fun `files sent at once under one name are all kept`() {
+        signIn()
+        val senders = (1..8).map { n -> Thread { ask("PUT", "/file?path=same.txt", "from $n".toByteArray(), mine) }.apply { start() } }
+        senders.forEach { it.join() }
+        assertEquals((1..8).map { "from $it" }.toSet(), root.listFiles()!!.filter { it.name.startsWith("same") }.map { it.readText() }.toSet())
+    }
+
+    @Test fun `an upload still going when sharing stops leaves nothing`() {
+        signIn()
+        Socket(InetAddress.getLoopbackAddress(), server.port).use { socket ->
+            socket.soTimeout = 10_000
+            val head = listOf("PUT /file?path=late.txt HTTP/1.1", "Host: 127.0.0.1:${server.port}", "X-Files: 1", "Cookie: $cookie", "Content-Length: 10")
+            socket.getOutputStream().apply { write((head.joinToString("\r\n") + "\r\n\r\n12345").toByteArray()); flush() }
+            val end = System.nanoTime() + 5_000_000_000L
+            while (root.list()!!.none { it.endsWith(".part") } && System.nanoTime() < end) Thread.sleep(5)
+            server.close()
+            runCatching { socket.getOutputStream().apply { write("67890".toByteArray()); flush() } }
+            runCatching { socket.getInputStream().readBytes() }
+        }
+        val end = System.nanoTime() + 5_000_000_000L
+        while (root.list()!!.any { it.endsWith(".part") } && System.nanoTime() < end) Thread.sleep(5)
+        assertEquals(setOf("notes.txt", "Saves"), root.list()!!.toSet())
+    }
+
+    @Test fun `the trash is not for visitors`() {
+        signIn()
+        assertEquals(403, ask("PUT", "/file?path=.droiddeck-trash%2Fx", "x".toByteArray(), mine).code)
+    }
+
     @Test fun `guessing the pin ends the sharing`() {
         repeat(8) { assertEquals(401, ask("POST", "/login", "999999".toByteArray()).code) }
         assertTrue(runCatching { ask("POST", "/login", PIN.toByteArray()).code }.getOrDefault(0) != 200)

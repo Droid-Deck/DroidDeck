@@ -26,6 +26,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicInteger
@@ -49,7 +50,7 @@ internal object LanShare {
         val pin = "%06d".format(SecureRandom().nextInt(1_000_000))
         val app = context.applicationContext
         val made = try {
-            ShareServer(root.canonicalFile, address, PORT, pin, { app.resources.openRawResource(R.raw.share_page).use { it.readBytes() } }, labels(app), IDLE_MS, { FileTasks.touched() }) { closed -> if (server === closed) stop() }
+            ShareServer(root.canonicalFile, address, PORT, pin, { app.resources.openRawResource(R.raw.share_page).use { it.readBytes() } }, labels(app), IDLE_MS, { FileTasks.touched() }, ::ended)
         } catch (_: IOException) {
             return false
         }
@@ -64,6 +65,11 @@ internal object LanShare {
         server?.close()
         server = null
         state.value = null
+    }
+
+    @Synchronized
+    private fun ended(closed: ShareServer) {
+        if (server === closed) stop()
     }
 
     /** Only a home network's address will do: a phone network or a VPN would show the folder to strangers. */
@@ -102,12 +108,18 @@ internal class ShareServer(
     private val room = Semaphore(MAX_CLIENTS)
     private val busy = AtomicInteger()
     private val pool = Executors.newCachedThreadPool { Thread(it, "file-share").apply { isDaemon = true } }
+    private val clients = ConcurrentHashMap.newKeySet<Socket>()
+    private val commit = Any()
+    private var stopped = false
     @Volatile private var lastUse = System.nanoTime()
 
     init { pool.execute(::accept) }
 
+    /** Once this returns, nothing more is read from the folder's visitors or added to it. */
     fun close() {
+        synchronized(commit) { stopped = true }
         runCatching { socket.close() }
+        clients.forEach { runCatching { it.close() } }
         pool.shutdownNow()
     }
 
@@ -121,8 +133,10 @@ internal class ShareServer(
                 break
             }
             if (!room.tryAcquire()) { runCatching { client.close() }; continue }
+            clients += client
+            if (socket.isClosed) runCatching { client.close() }
             try {
-                pool.execute { try { client.use(::serve) } finally { room.release() } }
+                pool.execute { try { client.use(::serve) } finally { clients -= client; room.release() } }
             } catch (_: java.util.concurrent.RejectedExecutionException) {
                 runCatching { client.close() }
             }
@@ -196,7 +210,7 @@ internal class ShareServer(
             "GET /zip" -> zip(target, out)
             "PUT /file" -> receive(target, request, out)
             "POST /folder" -> {
-                if (FileNames.problem(target.name, target.parentFile) != null || !target.mkdir()) throw Refused(409)
+                if (FileNames.problem(target.name, target.parentFile) != null || !committing { target.mkdir() }) throw Refused(409)
                 onChange()
                 json(out, JSONObject().put("ok", true))
             }
@@ -226,6 +240,8 @@ internal class ShareServer(
         // The last step may not exist yet, so its folder is what gets checked.
         val real = runCatching { if (file.exists()) file.canonicalFile else File(file.parentFile!!.canonicalFile, file.name) }.getOrElse { throw Refused(404) }
         if (real != root && !real.path.startsWith(root.path.trimEnd(File.separatorChar) + File.separator) || real.name == "..") throw Refused(403)
+        // What is in the trash says where it goes back to, which is not for a visitor to write.
+        if (real.path.removePrefix(root.path).split(File.separatorChar).any { it.equals(FileTrash.FOLDER, ignoreCase = true) }) throw Refused(403)
         return real
     }
 
@@ -298,12 +314,32 @@ internal class ShareServer(
                 }
                 file.fd.sync()
             }
-            val placed = synchronized(this) { FileNames.free(target).also { Files.move(part.toPath(), it.toPath(), StandardCopyOption.ATOMIC_MOVE) } }
+            val placed = committing { place(part, target) }
             request.query["time"]?.toLongOrNull()?.let { placed.setLastModified(it) }
             onChange()
             json(out, JSONObject().put("name", placed.name))
         } finally {
             part.delete()
+        }
+    }
+
+    private inline fun <T> committing(block: () -> T): T = synchronized(commit) {
+        if (stopped) throw IOException("sharing has stopped")
+        block()
+    }
+
+    /** Claims a name by creating it, which fails when anything has it, and only then moves [part] over that claim. */
+    private fun place(part: File, wanted: File): File {
+        while (true) {
+            val free = FileNames.free(wanted)
+            if (!free.createNewFile()) continue
+            try {
+                Files.move(part.toPath(), free.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            } catch (e: IOException) {
+                free.delete()
+                throw e
+            }
+            return free
         }
     }
 

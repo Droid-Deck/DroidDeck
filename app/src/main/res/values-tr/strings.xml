@@ -5323,7 +5323,7 @@
     <string name="fx_rename_replace">Bul ve değiştir</string>
     <string name="fx_save_here">Bu klasöre kaydet</string>
     <string name="fx_share">Wi-Fi üzerinden paylaş</string>
-    <string name="fx_share_text">Bu ağdaki herhangi bir tarayıcı, dosya indirmek ve yeni dosya eklemek için %1$s klasörünü bir PIN ile açabilir. Mevcut dosyaları değiştiremez veya silemez.</string>
+    <string name="fx_share_text">Bu ağdaki herhangi bir tarayıcı, dosya indirmek ve yeni dosya eklemek için %1$s klasörünü bir PIN ile açabilir. Mevcut dosyaları değiştiremez veya silemez. Bağlantı şifreli değildir, bu yüzden yalnızca güvendiğiniz bir ağda kullanın.</string>
     <string name="fx_share_start">Paylaşımı başlat</string>
     <string name="fx_share_stop">Paylaşımı durdur</string>
     <string name="fx_share_on">%1$s paylaşılıyor</string>

@@ -5323,7 +5323,7 @@
     <string name="fx_rename_replace">Suchen und ersetzen</string>
     <string name="fx_save_here">In diesem Ordner speichern</string>
     <string name="fx_share">Über Wi-Fi teilen</string>
-    <string name="fx_share_text">Jeder Browser in diesem Netzwerk kann %1$s mit einer PIN öffnen, um Dateien herunterzuladen und neue hinzuzufügen. Vorhandenes kann nicht geändert oder gelöscht werden.</string>
+    <string name="fx_share_text">Jeder Browser in diesem Netzwerk kann %1$s mit einer PIN öffnen, um Dateien herunterzuladen und neue hinzuzufügen. Vorhandenes kann nicht geändert oder gelöscht werden. Die Verbindung ist nicht verschlüsselt, also nur in einem vertrauenswürdigen Netzwerk verwenden.</string>
     <string name="fx_share_start">Freigabe starten</string>
     <string name="fx_share_stop">Freigabe beenden</string>
     <string name="fx_share_on">%1$s wird geteilt</string>

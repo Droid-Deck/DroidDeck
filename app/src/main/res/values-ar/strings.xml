@@ -5491,7 +5491,7 @@
     <string name="fx_rename_replace">بحث واستبدال</string>
     <string name="fx_save_here">حفظ في هذا المجلد</string>
     <string name="fx_share">مشاركة عبر Wi-Fi</string>
-    <string name="fx_share_text">يمكن لأي متصفح على هذه الشبكة فتح %1$s برمز PIN، لتنزيل الملفات وإضافة ملفات جديدة. ولا يمكنه تغيير الموجود أو حذفه.</string>
+    <string name="fx_share_text">يمكن لأي متصفح على هذه الشبكة فتح %1$s برمز PIN، لتنزيل الملفات وإضافة ملفات جديدة. ولا يمكنه تغيير الموجود أو حذفه. الاتصال غير مشفّر، لذا استخدمه فقط على شبكة تثق بها.</string>
     <string name="fx_share_start">بدء المشاركة</string>
     <string name="fx_share_stop">إيقاف المشاركة</string>
     <string name="fx_share_on">تتم مشاركة %1$s</string>

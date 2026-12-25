@@ -5407,7 +5407,7 @@
     <string name="fx_rename_replace">Najít a nahradit</string>
     <string name="fx_save_here">Uložit do této složky</string>
     <string name="fx_share">Sdílet přes Wi-Fi</string>
-    <string name="fx_share_text">Kterýkoli prohlížeč v této síti může pomocí PINu otevřít %1$s, stahovat soubory a přidávat nové. Nemůže měnit ani mazat to, co tam je.</string>
+    <string name="fx_share_text">Kterýkoli prohlížeč v této síti může pomocí PINu otevřít %1$s, stahovat soubory a přidávat nové. Nemůže měnit ani mazat to, co tam je. Připojení není šifrované, proto ho používejte jen v síti, které důvěřujete.</string>
     <string name="fx_share_start">Zahájit sdílení</string>
     <string name="fx_share_stop">Ukončit sdílení</string>
     <string name="fx_share_on">Sdílí se %1$s</string>

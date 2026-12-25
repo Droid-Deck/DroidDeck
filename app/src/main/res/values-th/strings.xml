@@ -5291,7 +5291,7 @@
     <string name="fx_rename_replace">ค้นหาและแทนที่</string>
     <string name="fx_save_here">บันทึกลงโฟลเดอร์นี้</string>
     <string name="fx_share">แชร์ผ่าน Wi-Fi</string>
-    <string name="fx_share_text">เบราว์เซอร์ใดก็ได้บนเครือข่ายนี้สามารถเปิด %1$s ด้วย PIN เพื่อดาวน์โหลดไฟล์และเพิ่มไฟล์ใหม่ แต่แก้ไขหรือลบสิ่งที่มีอยู่ไม่ได้</string>
+    <string name="fx_share_text">เบราว์เซอร์ใดก็ได้บนเครือข่ายนี้สามารถเปิด %1$s ด้วย PIN เพื่อดาวน์โหลดไฟล์และเพิ่มไฟล์ใหม่ แต่แก้ไขหรือลบสิ่งที่มีอยู่ไม่ได้ การเชื่อมต่อไม่ได้เข้ารหัส จึงควรใช้เฉพาะบนเครือข่ายที่คุณเชื่อถือ</string>
     <string name="fx_share_start">เริ่มแชร์</string>
     <string name="fx_share_stop">หยุดแชร์</string>
     <string name="fx_share_on">กำลังแชร์ %1$s</string>

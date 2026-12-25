@@ -5293,7 +5293,7 @@
     <string name="fx_rename_replace">Cari dan ganti</string>
     <string name="fx_save_here">Simpan ke folder ini</string>
     <string name="fx_share">Kongsi melalui Wi-Fi</string>
-    <string name="fx_share_text">Mana-mana pelayar pada rangkaian ini boleh membuka %1$s dengan PIN untuk memuat turun fail dan menambah fail baharu. Ia tidak boleh mengubah atau memadam kandungan yang sedia ada.</string>
+    <string name="fx_share_text">Mana-mana pelayar pada rangkaian ini boleh membuka %1$s dengan PIN untuk memuat turun fail dan menambah fail baharu. Ia tidak boleh mengubah atau memadam kandungan yang sedia ada. Sambungan tidak disulitkan, jadi gunakannya hanya pada rangkaian yang anda percayai.</string>
     <string name="fx_share_start">Mula berkongsi</string>
     <string name="fx_share_stop">Henti berkongsi</string>
     <string name="fx_share_on">Berkongsi %1$s</string>

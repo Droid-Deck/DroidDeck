@@ -5291,7 +5291,7 @@
     <string name="fx_rename_replace">Tìm và thay thế</string>
     <string name="fx_save_here">Lưu vào thư mục này</string>
     <string name="fx_share">Chia sẻ qua Wi-Fi</string>
-    <string name="fx_share_text">Mọi trình duyệt trong mạng này đều có thể mở %1$s bằng mã PIN để tải tệp về và thêm tệp mới. Không thể sửa hoặc xóa những gì đang có.</string>
+    <string name="fx_share_text">Mọi trình duyệt trong mạng này đều có thể mở %1$s bằng mã PIN để tải tệp về và thêm tệp mới. Không thể sửa hoặc xóa những gì đang có. Kết nối không được mã hóa, vì vậy chỉ dùng trên mạng bạn tin cậy.</string>
     <string name="fx_share_start">Bắt đầu chia sẻ</string>
     <string name="fx_share_stop">Dừng chia sẻ</string>
     <string name="fx_share_on">Đang chia sẻ %1$s</string>

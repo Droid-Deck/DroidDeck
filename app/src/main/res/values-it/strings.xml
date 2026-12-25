@@ -5362,7 +5362,7 @@
     <string name="fx_rename_replace">Trova e sostituisci</string>
     <string name="fx_save_here">Salva in questa cartella</string>
     <string name="fx_share">Condividi via Wi-Fi</string>
-    <string name="fx_share_text">Qualsiasi browser su questa rete può aprire %1$s con un PIN, per scaricare file e aggiungerne di nuovi. Non può modificare né eliminare ciò che c\'è.</string>
+    <string name="fx_share_text">Qualsiasi browser su questa rete può aprire %1$s con un PIN, per scaricare file e aggiungerne di nuovi. Non può modificare né eliminare ciò che c\'è. La connessione non è crittografata: usala solo su una rete attendibile.</string>
     <string name="fx_share_start">Avvia condivisione</string>
     <string name="fx_share_stop">Interrompi condivisione</string>
     <string name="fx_share_on">Condivisione di %1$s</string>

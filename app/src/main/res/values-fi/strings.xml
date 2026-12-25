@@ -5323,7 +5323,7 @@
     <string name="fx_rename_replace">Etsi ja korvaa</string>
     <string name="fx_save_here">Tallenna tähän kansioon</string>
     <string name="fx_share">Jaa Wi-Fin kautta</string>
-    <string name="fx_share_text">Mikä tahansa tämän verkon selain voi avata kohteen %1$s PIN-koodilla, ladata tiedostoja ja lisätä uusia. Se ei voi muuttaa tai poistaa siellä olevia.</string>
+    <string name="fx_share_text">Mikä tahansa tämän verkon selain voi avata kohteen %1$s PIN-koodilla, ladata tiedostoja ja lisätä uusia. Se ei voi muuttaa tai poistaa siellä olevia. Yhteyttä ei ole salattu, joten käytä sitä vain luotettavassa verkossa.</string>
     <string name="fx_share_start">Aloita jakaminen</string>
     <string name="fx_share_stop">Lopeta jakaminen</string>
     <string name="fx_share_on">Jaetaan %1$s</string>

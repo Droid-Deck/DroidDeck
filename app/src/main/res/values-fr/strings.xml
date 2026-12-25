@@ -5362,7 +5362,7 @@
     <string name="fx_rename_replace">Rechercher et remplacer</string>
     <string name="fx_save_here">Enregistrer dans ce dossier</string>
     <string name="fx_share">Partager en Wi-Fi</string>
-    <string name="fx_share_text">Tout navigateur de ce réseau peut ouvrir %1$s avec un code PIN, pour télécharger des fichiers et en ajouter. Il ne peut ni modifier ni supprimer ce qui s\'y trouve.</string>
+    <string name="fx_share_text">Tout navigateur de ce réseau peut ouvrir %1$s avec un code PIN, pour télécharger des fichiers et en ajouter. Il ne peut ni modifier ni supprimer ce qui s\'y trouve. La connexion n\'est pas chiffrée : à utiliser uniquement sur un réseau de confiance.</string>
     <string name="fx_share_start">Démarrer le partage</string>
     <string name="fx_share_stop">Arrêter le partage</string>
     <string name="fx_share_on">Partage de %1$s</string>

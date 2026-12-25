@@ -5407,7 +5407,7 @@
     <string name="fx_rename_replace">Znajdź i zamień</string>
     <string name="fx_save_here">Zapisz w tym folderze</string>
     <string name="fx_share">Udostępnij przez Wi-Fi</string>
-    <string name="fx_share_text">Każda przeglądarka w tej sieci może po podaniu kodu PIN otworzyć %1$s, pobierać pliki i dodawać nowe. Nie może zmieniać ani usuwać istniejącej zawartości.</string>
+    <string name="fx_share_text">Każda przeglądarka w tej sieci może po podaniu kodu PIN otworzyć %1$s, pobierać pliki i dodawać nowe. Nie może zmieniać ani usuwać istniejącej zawartości. Połączenie nie jest szyfrowane, więc używaj go tylko w zaufanej sieci.</string>
     <string name="fx_share_start">Zacznij udostępniać</string>
     <string name="fx_share_stop">Zakończ udostępnianie</string>
     <string name="fx_share_on">Udostępnianie: %1$s</string>

@@ -5323,7 +5323,7 @@
     <string name="fx_rename_replace">Намиране и замяна</string>
     <string name="fx_save_here">Запазване в тази папка</string>
     <string name="fx_share">Споделяне по Wi-Fi</string>
-    <string name="fx_share_text">Всеки браузър в тази мрежа може да отвори %1$s с PIN, за да изтегля файлове и да добавя нови. Не може да променя или изтрива наличното.</string>
+    <string name="fx_share_text">Всеки браузър в тази мрежа може да отвори %1$s с PIN, за да изтегля файлове и да добавя нови. Не може да променя или изтрива наличното. Връзката не е шифрована, затова я използвайте само в мрежа, на която имате доверие.</string>
     <string name="fx_share_start">Начало на споделянето</string>
     <string name="fx_share_stop">Спиране на споделянето</string>
     <string name="fx_share_on">Споделяне на %1$s</string>

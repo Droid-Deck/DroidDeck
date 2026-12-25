@@ -2552,7 +2552,7 @@
     <string name="fx_rename_replace">Find and replace</string>
     <string name="fx_save_here">Save to this folder</string>
     <string name="fx_share">Share over Wi-Fi</string>
-    <string name="fx_share_text">Any browser on this network can open %1$s with a PIN, to download files and add new ones. It cannot change or delete what is there.</string>
+    <string name="fx_share_text">Any browser on this network can open %1$s with a PIN, to download files and add new ones. It cannot change or delete what is there. The connection is not encrypted, so only use it on a network you trust.</string>
     <string name="fx_share_start">Start sharing</string>
     <string name="fx_share_stop">Stop sharing</string>
     <string name="fx_share_on">Sharing %1$s</string>

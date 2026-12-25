@@ -5291,7 +5291,7 @@
     <string name="fx_rename_replace">찾아 바꾸기</string>
     <string name="fx_save_here">이 폴더에 저장</string>
     <string name="fx_share">Wi-Fi로 공유</string>
-    <string name="fx_share_text">이 네트워크의 모든 브라우저에서 PIN으로 %1$s을(를) 열어 파일을 다운로드하고 새 파일을 추가할 수 있습니다. 기존 항목은 변경하거나 삭제할 수 없습니다.</string>
+    <string name="fx_share_text">이 네트워크의 모든 브라우저에서 PIN으로 %1$s을(를) 열어 파일을 다운로드하고 새 파일을 추가할 수 있습니다. 기존 항목은 변경하거나 삭제할 수 없습니다. 연결이 암호화되지 않으므로 신뢰할 수 있는 네트워크에서만 사용하세요.</string>
     <string name="fx_share_start">공유 시작</string>
     <string name="fx_share_stop">공유 중지</string>
     <string name="fx_share_on">%1$s 공유 중</string>

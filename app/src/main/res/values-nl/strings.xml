@@ -5323,7 +5323,7 @@
     <string name="fx_rename_replace">Zoeken en vervangen</string>
     <string name="fx_save_here">In deze map opslaan</string>
     <string name="fx_share">Delen via Wi-Fi</string>
-    <string name="fx_share_text">Elke browser in dit netwerk kan %1$s openen met een pincode, om bestanden te downloaden en nieuwe toe te voegen. Wat er al staat, kan niet worden gewijzigd of verwijderd.</string>
+    <string name="fx_share_text">Elke browser in dit netwerk kan %1$s openen met een pincode, om bestanden te downloaden en nieuwe toe te voegen. Wat er al staat, kan niet worden gewijzigd of verwijderd. De verbinding is niet versleuteld, dus gebruik dit alleen in een netwerk dat je vertrouwt.</string>
     <string name="fx_share_start">Delen starten</string>
     <string name="fx_share_stop">Delen stoppen</string>
     <string name="fx_share_on">%1$s wordt gedeeld</string>

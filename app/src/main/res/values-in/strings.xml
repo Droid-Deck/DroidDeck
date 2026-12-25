@@ -5294,7 +5294,7 @@
     <string name="fx_rename_replace">Cari dan ganti</string>
     <string name="fx_save_here">Simpan ke folder ini</string>
     <string name="fx_share">Bagikan lewat Wi-Fi</string>
-    <string name="fx_share_text">Browser apa pun di jaringan ini dapat membuka %1$s dengan PIN, untuk mengunduh file dan menambahkan yang baru. Browser tidak dapat mengubah atau menghapus isi yang ada.</string>
+    <string name="fx_share_text">Browser apa pun di jaringan ini dapat membuka %1$s dengan PIN, untuk mengunduh file dan menambahkan yang baru. Browser tidak dapat mengubah atau menghapus isi yang ada. Koneksi tidak dienkripsi, jadi gunakan hanya di jaringan yang Anda percayai.</string>
     <string name="fx_share_start">Mulai berbagi</string>
     <string name="fx_share_stop">Berhenti berbagi</string>
     <string name="fx_share_on">Membagikan %1$s</string>

@@ -5407,7 +5407,7 @@
     <string name="fx_rename_replace">Знайти й замінити</string>
     <string name="fx_save_here">Зберегти в цю папку</string>
     <string name="fx_share">Поділитися через Wi-Fi</string>
-    <string name="fx_share_text">Будь-який браузер у цій мережі зможе відкрити %1$s за PIN-кодом, щоб завантажувати файли й додавати нові. Змінювати чи видаляти наявне він не зможе.</string>
+    <string name="fx_share_text">Будь-який браузер у цій мережі зможе відкрити %1$s за PIN-кодом, щоб завантажувати файли й додавати нові. Змінювати чи видаляти наявне він не зможе. З\'єднання не шифрується, тому користуйтеся ним лише в мережі, якій довіряєте.</string>
     <string name="fx_share_start">Почати доступ</string>
     <string name="fx_share_stop">Припинити доступ</string>
     <string name="fx_share_on">Надано доступ: %1$s</string>

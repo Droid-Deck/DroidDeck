@@ -5323,7 +5323,7 @@
     <string name="fx_rename_replace">Søk og erstatt</string>
     <string name="fx_save_here">Lagre i denne mappen</string>
     <string name="fx_share">Del over Wi-Fi</string>
-    <string name="fx_share_text">Alle nettlesere på dette nettverket kan åpne %1$s med en PIN-kode, for å laste ned filer og legge til nye. De kan ikke endre eller slette det som er der.</string>
+    <string name="fx_share_text">Alle nettlesere på dette nettverket kan åpne %1$s med en PIN-kode, for å laste ned filer og legge til nye. De kan ikke endre eller slette det som er der. Tilkoblingen er ikke kryptert, så bruk den bare på et nettverk du stoler på.</string>
     <string name="fx_share_start">Start deling</string>
     <string name="fx_share_stop">Stopp deling</string>
     <string name="fx_share_on">Deler %1$s</string>

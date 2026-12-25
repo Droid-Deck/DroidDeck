@@ -5363,7 +5363,7 @@
     <string name="fx_rename_replace">Localizar e substituir</string>
     <string name="fx_save_here">Salvar nesta pasta</string>
     <string name="fx_share">Compartilhar por Wi-Fi</string>
-    <string name="fx_share_text">Qualquer navegador nesta rede pode abrir %1$s com um PIN para baixar arquivos e adicionar novos. Não é possível alterar nem excluir o que já está lá.</string>
+    <string name="fx_share_text">Qualquer navegador nesta rede pode abrir %1$s com um PIN para baixar arquivos e adicionar novos. Não é possível alterar nem excluir o que já está lá. A conexão não é criptografada, então use apenas em uma rede confiável.</string>
     <string name="fx_share_start">Começar a compartilhar</string>
     <string name="fx_share_stop">Parar de compartilhar</string>
     <string name="fx_share_on">Compartilhando %1$s</string>

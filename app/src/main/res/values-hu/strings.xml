@@ -5323,7 +5323,7 @@
     <string name="fx_rename_replace">Keresés és csere</string>
     <string name="fx_save_here">Mentés ebbe a mappába</string>
     <string name="fx_share">Megosztás Wi-Fi-n</string>
-    <string name="fx_share_text">A hálózat bármely böngészője PIN-kóddal megnyithatja ezt: %1$s, letölthet fájlokat és újakat adhat hozzá. A meglévőket nem módosíthatja és nem törölheti.</string>
+    <string name="fx_share_text">A hálózat bármely böngészője PIN-kóddal megnyithatja ezt: %1$s, letölthet fájlokat és újakat adhat hozzá. A meglévőket nem módosíthatja és nem törölheti. A kapcsolat nincs titkosítva, ezért csak megbízható hálózaton használd.</string>
     <string name="fx_share_start">Megosztás indítása</string>
     <string name="fx_share_stop">Megosztás leállítása</string>
     <string name="fx_share_on">Megosztás: %1$s</string>
