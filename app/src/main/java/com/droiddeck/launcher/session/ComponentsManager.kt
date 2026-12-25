@@ -800,7 +800,10 @@ object ComponentsManager {
             val d3d8 = removed.filter { it.substringAfterLast('/') == PROTON_D3D8 }
             // Publishing Proton's saved copy also brings back one an earlier version deleted.
             val original = originalFile(context, p, comp).takeIf { d3d8.isNotEmpty() && it.isFile }
-                ?.let { unpack("original-${p.id}-${safeName(p.version)}-$comp", it, comp) }
+                ?.let { saved ->
+                    runCatching { unpack("original-${p.id}-${safeName(p.version)}-$comp", saved, comp) }
+                        .onFailure { Log.w(TAG, "Cannot read Proton's saved $comp", it) }.getOrNull()
+                }
             val kept = d3d8.filter { original == null || it in original.files }.toSet()
             for (rel in removed - kept) {
                 lines.append(scope).append('\t').append(p.dir.name).append('\t').append(p.version).append('\t').append(comp)
