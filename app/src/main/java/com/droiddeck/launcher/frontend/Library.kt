@@ -150,7 +150,7 @@ object Library {
     fun steamGames(
         context: Context, strictRead: Boolean = false, arch: String = SessionPrefs.activeSteamClientArch(context),
         withShared: Boolean = true, soundtracks: Boolean = false, soundtracksOnly: Boolean = false,
-        onlyAppIds: Set<Int>? = null,
+        onlyAppIds: Set<Int>? = null, unreadable: MutableSet<String>? = null,
     ): List<SteamGame> {
         val root = SessionPrefs.steamRoot(context, arch)
         val cache = File(root, "appcache/librarycache")
@@ -161,13 +161,19 @@ object Library {
         for ((library, label) in libraries) {
             val steamapps = File(library, "steamapps")
             val manifests = steamapps.listFiles { f -> f.isFile && f.name.startsWith("appmanifest_") && f.name.endsWith(".acf") }
-            if (strictRead && steamapps.isDirectory) check(manifests != null) { context.getString(R.string.game_sync_err_manifests) }
+            // A damaged card must not hold up the other libraries; the client's own library has to be readable.
+            fun unread(e: Exception) {
+                if (!strictRead) return
+                if (unreadable == null || library == root) throw e
+                unreadable += SteamLibraries.canonical(library)
+            }
+            if (manifests == null && steamapps.isDirectory) unread(IllegalStateException(context.getString(R.string.game_sync_err_manifests)))
             manifests?.sortedBy { it.name }?.forEach { manifest ->
                     val appId = manifest.name.removePrefix("appmanifest_").removeSuffix(".acf").toIntOrNull() ?: return@forEach
                     if (appId in NOT_GAMES || out.containsKey(appId) ||
                         (onlyAppIds != null && appId !in onlyAppIds)
                     ) return@forEach
-                    val text = try { manifest.readText() } catch (e: Exception) { if (strictRead) throw e; return@forEach }
+                    val text = try { manifest.readText() } catch (e: Exception) { unread(e); return@forEach }
                     val name = NAME.find(text)?.groupValues?.get(1)?.trim().orEmpty()
                     val flags = STATE.find(text)?.groupValues?.get(1)?.toIntOrNull() ?: 0
                     if (name.isEmpty() || flags and 4 == 0) return@forEach
@@ -212,6 +218,7 @@ object Library {
                         withShared = false,
                         soundtracks = soundtracks,
                         onlyAppIds = shared,
+                        unreadable = unreadable,
                     )
                 } catch (e: Exception) {
                     if (strictRead) throw e
@@ -257,17 +264,18 @@ object Library {
 
     fun fromSteamClient(g: SteamGame): Boolean = g.library != ADDED && g.library != STEAM_SHORTCUT && g.source == SOURCE_STEAM
 
+    /** With [strictRead], a library that could not be read whole goes into [unreadable], or throws when that is null. */
     fun launchableGames(
         context: Context, strictRead: Boolean = false, added: List<AddedGames.Game>? = null,
-        arch: String = SessionPrefs.activeSteamClientArch(context),
+        arch: String = SessionPrefs.activeSteamClientArch(context), unreadable: MutableSet<String>? = null,
     ): List<SteamGame> {
         val roots = steamLibraries(context, arch).map { it.first }
         val list = added ?: AddedGames.scan(context)
-        var steam = steamGames(context, strictRead, arch)
+        var steam = steamGames(context, strictRead, arch, unreadable = unreadable)
         var shortcuts = SteamShortcuts.scan(context, steam, list, arch)
         val targets = (steam.filter(::fromSteamClient) + shortcuts).map { SteamGrid.target(it, context) } + list.map { SteamGrid.target(it, context) }
         if (runCatching { SteamGrid.sync(context, targets) }.getOrDefault(false)) {
-            steam = steamGames(context, strictRead, arch)
+            steam = steamGames(context, strictRead, arch, unreadable = unreadable)
             shortcuts = SteamShortcuts.scan(context, steam, list, arch)
         }
         val claimed = claimedFolders(steam)

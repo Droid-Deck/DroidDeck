@@ -529,9 +529,13 @@ static void zr_nap(int *word, int value, long ms) {
   zr_sys(SYS_futex, word, ZR_FUTEX_WAIT, value, &wait, NULL, 0);
 }
 
+// The mark (SHIFT_MARK in tools/nativeguest/hook/clockshift.c) takes the call past the filter of a session loaded from
+// a save. Its trap would kill the helper, which has every signal blocked, and before Linux 5.16 the program with it.
+#define ZR_CLOCK_MARK 0x000044c55ca1ab1eULL
+
 static long zr_now_ms(void) {
   struct { long sec, nsec; } now = {0, 0};
-  zr_sys(SYS_clock_gettime, CLOCK_MONOTONIC, &now);
+  zr_sys(SYS_clock_gettime, CLOCK_MONOTONIC, &now, 0, 0, 0, ZR_CLOCK_MARK);
   return now.sec * 1000 + now.nsec / 1000000;
 }
 
