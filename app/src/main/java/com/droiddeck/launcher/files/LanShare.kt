@@ -103,15 +103,15 @@ internal class ShareServer(
             client.soTimeout = READ_MS
         }
 
-        private fun wait() {
+        private fun hurry() {
             if (trusted) return
             val left = (end - System.nanoTime()) / 1_000_000
             if (left <= 0) throw java.net.SocketTimeoutException()
             client.soTimeout = left.coerceAtMost(READ_MS.toLong()).toInt()
         }
 
-        override fun read(): Int { wait(); return super.read() }
-        override fun read(b: ByteArray, off: Int, len: Int): Int { wait(); return super.read(b, off, len) }
+        override fun read(): Int { hurry(); return super.read() }
+        override fun read(b: ByteArray, off: Int, len: Int): Int { hurry(); return super.read(b, off, len) }
     }
 
     private class Refused(val code: Int) : IOException(code.toString())

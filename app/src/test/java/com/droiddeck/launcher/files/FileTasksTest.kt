@@ -231,12 +231,15 @@ class FileTasksTest {
     }
 
     @Test fun unpackingIntoAFolderCanBeUndoneWithoutWhatWasThere() {
+        // Undo needs a place that has a trash.
+        val to = File(context.filesDir, "unpacked").apply { mkdirs() }
         val archive = zip("save/new" to "n", "save/deep/a" to "a", "top" to "t")
         file(to, "save/old", "o")
         val done = run(TaskSpec.Extract(archive, to))
         assertEquals(done.failures.toString(), TaskState.DONE, done.state)
-        assertEquals(TaskState.DONE, run(done.undo!!).state)
-        assertEquals(listOf("save"), to.list()!!.filter { it != FileTrash.FOLDER })
+        val undone = run(done.undo!!)
+        assertEquals(undone.failures.toString(), TaskState.DONE, undone.state)
+        assertEquals(listOf("save"), to.list()!!.toList())
         assertEquals(listOf("old"), File(to, "save").list()!!.toList())
     }
 
@@ -272,23 +275,26 @@ class FileTasksTest {
         file(from, "save/.b", "two")
         val holder = File(to, "hold")
         val item = File(holder, "item")
-        assertEquals(0, shell(from, "-c", ProtectedFiles.copy(File(from, "save"), item)))
+        assertEquals(0, script(ProtectedFiles.copy(File(from, "save"), item)))
         file(to, "save/theirs", "mine")
-        assertTrue(shell(from, "-c", ProtectedFiles.commit(item, File(to, "save"), held = true)) != 0)
+        assertTrue(script(ProtectedFiles.commit(item, File(to, "save"), held = true)) != 0)
         assertEquals(listOf("theirs"), File(to, "save").list()!!.toList())
-        assertEquals(0, shell(from, "-c", ProtectedFiles.commit(item, File(to, "save (1)"), held = true)))
+        assertEquals(0, script(ProtectedFiles.commit(item, File(to, "save (1)"), held = true)))
         assertEquals("one", File(to, "save (1)/deep/it's a").readText())
         assertEquals("two", File(to, "save (1)/.b").readText())
         assertFalse(holder.exists())
 
         val single = file(from, "x", "new")
         file(to, "x", "mine")
-        assertTrue(shell(from, "-c", ProtectedFiles.commit(single, File(to, "x"))) != 0)
+        assertTrue(script(ProtectedFiles.commit(single, File(to, "x"))) != 0)
         assertEquals("mine", File(to, "x").readText())
-        assertEquals(0, shell(from, "-c", ProtectedFiles.commit(single, File(to, "y"))))
+        assertEquals(0, script(ProtectedFiles.commit(single, File(to, "y"))))
         assertEquals("new", File(to, "y").readText())
         assertFalse(single.exists())
     }
+
+    /** From a file, because Windows takes the quotes out of an argument. */
+    private fun script(text: String): Int = shell(from, file(tmp.root, "script", text).invariantSeparatorsPath)
 
     @Test fun onlyOneAppsFoldersAreRenamedInPlace() {
         val base = "/storage/emulated/0/Android"
