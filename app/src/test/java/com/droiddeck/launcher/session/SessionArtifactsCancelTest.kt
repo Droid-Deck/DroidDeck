@@ -23,6 +23,25 @@ import java.util.concurrent.atomic.AtomicReference
 class SessionArtifactsCancelTest {
     @get:Rule val tmp = TemporaryFolder()
 
+    @Test fun recoveryRunsAtFullPriorityOnlyWhileSomethingWaitsForIt() {
+        val background = android.os.Process.THREAD_PRIORITY_BACKGROUND
+        val normal = android.os.Process.THREAD_PRIORITY_DEFAULT
+        val tid = android.os.Process.myTid()
+        fun priority() = android.os.Process.getThreadPriority(tid)
+
+        SessionArtifacts.inBackground {
+            assertEquals(background, priority())
+            SessionArtifacts.hurried {
+                SessionArtifacts.hurried { assertEquals(normal, priority()) }
+                assertEquals(normal, priority())
+            }
+            assertEquals(background, priority())
+        }
+        assertEquals(normal, priority())
+        SessionArtifacts.hurried { SessionArtifacts.inBackground { assertEquals(normal, priority()) } }
+        SessionArtifacts.inBackground { assertEquals(background, priority()) }
+    }
+
     @Test fun deleteFolderCancelsInFlightScrubAndWaitsBeforeDeleting() {
         val dir = tmp.newFolder("2026-12-04-01-steam")
         File(dir, "a.log").writeText("GET /x?sessionid=abcdef123456 200\n")

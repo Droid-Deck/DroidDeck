@@ -818,6 +818,11 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetFpsLimit(JNIEnv *
 }
 
 JNIEXPORT void JNICALL
+Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeDisplayRotated(JNIEnv *env, jclass clazz) {
+    vkp_display_rotated();
+}
+
+JNIEXPORT void JNICALL
 Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetSurface(
         JNIEnv *env, jclass clazz, jobject surface) {
     if (surface) {
