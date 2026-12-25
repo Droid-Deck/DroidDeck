@@ -58,6 +58,14 @@ pub struct FetchOptions {
     /// The most a buffered body of an item that asks for no range may hold, whatever length the server
     /// declares or leaves out; refused while it is read. None leaves such bodies bounded only by a declared length.
     pub body_limit: Option<fn(&FetchItem) -> Option<u64>>,
+    /// When set, applies a per-read inactivity timeout (for headers and each body chunk) instead of a
+    /// whole-request deadline in buffered mode or STREAM_IDLE_CAP in streaming mode.
+    pub read_idle_timeout: Option<Duration>,
+    /// When true, ranged requests must return HTTP 206 Partial Content (HTTP 200 is rejected).
+    pub require_partial_range: bool,
+    /// When set, if any failed attempt for an item returned a matching HTTP status and the item later
+    /// exhausts its retries with a non-matching failure, surface the sticky status error instead.
+    pub sticky_status: Option<fn(u16) -> bool>,
 }
 
 impl Default for FetchOptions {
@@ -72,6 +80,9 @@ impl Default for FetchOptions {
             label: String::new(),
             stream: false,
             body_limit: None,
+            read_idle_timeout: None,
+            require_partial_range: false,
+            sticky_status: None,
         }
     }
 }
@@ -94,6 +105,8 @@ pub trait FetchSink: Send + Sync {
         let _ = (item, total_len);
         Err(SinkError::Fatal("streaming not supported by this sink".to_string()))
     }
+
+    fn on_rx(&self, _bytes: u64) {}
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -119,7 +132,7 @@ pub fn run_fetch(
     progress: &(dyn Fn(u64, u64) + Sync),
     log: &(dyn Fn(&str) + Sync),
 ) -> FetchOutcome {
-    run_fetch_gated(items, hosts, opts, sink, cancel, progress, log, &|_: usize| true)
+    run_fetch_inner(items, hosts, opts, sink, cancel, progress, log, None)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -132,6 +145,20 @@ pub fn run_fetch_gated(
     progress: &(dyn Fn(u64, u64) + Sync),
     log: &(dyn Fn(&str) + Sync),
     gate: &(dyn Fn(usize) -> bool + Sync),
+) -> FetchOutcome {
+    run_fetch_inner(items, hosts, opts, sink, cancel, progress, log, Some(gate))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_fetch_inner(
+    items: Vec<FetchItem>,
+    hosts: &[String],
+    opts: &FetchOptions,
+    sink: &dyn FetchSink,
+    cancel: &AtomicBool,
+    progress: &(dyn Fn(u64, u64) + Sync),
+    log: &(dyn Fn(&str) + Sync),
+    gate: Option<&(dyn Fn(usize) -> bool + Sync)>,
 ) -> FetchOutcome {
     let started = Instant::now();
     let label = opts.label.as_str();
@@ -375,6 +402,7 @@ mode={}",
                 rt.block_on(run_driver(DriverCtx {
                     items: items.as_slice(),
                     gate,
+                    sink,
                     hosts: hosts.as_slice(),
                     opts,
                     label,
@@ -477,14 +505,21 @@ pub fn url_for_host(item: &FetchItem, host_idx: usize) -> Option<&str> {
         return None;
     }
     if item.urls.len() == 1 {
-        return Some(item.urls[0].as_str());
+        let u = item.urls[0].as_str();
+        return (!u.is_empty()).then_some(u);
     }
-    Some(
-        item.urls
-            .get(host_idx)
-            .unwrap_or(&item.urls[0])
-            .as_str(),
-    )
+    match item.urls.get(host_idx) {
+        Some(u) if u.is_empty() => None,
+        Some(u) => Some(u.as_str()),
+        None => {
+            let u = item.urls[0].as_str();
+            (!u.is_empty()).then_some(u)
+        }
+    }
+}
+
+fn has_any_url(item: &FetchItem, host_count: usize) -> bool {
+    (0..host_count).any(|s| url_for_host(item, s).is_some())
 }
 
 pub fn range_len(range: (u64, u64)) -> Option<u64> {
@@ -624,6 +659,7 @@ async fn send_checked(
     url: &str,
     range: Option<(u64, u64)>,
     timeout: Option<Duration>,
+    require_partial_range: bool,
 ) -> Result<reqwest::Response, AsyncFetchError> {
     let mut request = http.request(url, range);
     if let Some(timeout) = timeout {
@@ -632,14 +668,21 @@ async fn send_checked(
     let response = match request.send().await {
         Ok(response) => response,
         Err(err) => {
+            let kind = classify_reqwest_error(&err);
+            let err = err.without_url();
             return Err(AsyncFetchError {
                 message: format!("http get: {err}"),
-                kind: classify_reqwest_error(&err),
+                kind,
             });
         }
     };
     let status = response.status().as_u16();
-    if !status_accepted(status, range.is_some()) {
+    let accepted = if require_partial_range && range.is_some() {
+        status == 206
+    } else {
+        status_accepted(status, range.is_some())
+    };
+    if !accepted {
         return Err(AsyncFetchError {
             message: format!("unexpected HTTP status ({status})"),
             kind: classify_status(status),
@@ -648,63 +691,115 @@ async fn send_checked(
     Ok(response)
 }
 
+#[allow(clippy::too_many_arguments)]
+async fn read_buffered_body(
+    mut response: reqwest::Response,
+    range: Option<(u64, u64)>,
+    max_body: Option<u64>,
+    chunk_idle: Option<Duration>,
+    host_rx: &AtomicU64,
+    sink: &dyn FetchSink,
+) -> Result<Vec<u8>, AsyncFetchError> {
+    let content_length = response.content_length();
+    // What the request is owed: the range asked for, else the length the server declared, never past
+    // the item's own limit. A body past it is refused while it is read, not after it has all been buffered.
+    let limit = match range.and_then(range_len) {
+        Some(n) => Some(n),
+        None => match (content_length, max_body) {
+            (Some(n), Some(m)) => Some(n.min(m)),
+            (n, m) => n.or(m),
+        },
+    };
+    let mut body = Vec::with_capacity(content_length.unwrap_or(0).min(limit.unwrap_or(u64::MAX)).min(64 << 20) as usize);
+    loop {
+        let next = match chunk_idle {
+            Some(idle) => match tokio::time::timeout(idle, response.chunk()).await {
+                Ok(res) => res,
+                Err(_) => {
+                    return Err(AsyncFetchError {
+                        message: format!("http body: idle timeout at offset {}", body.len()),
+                        kind: FetchFailKind::Timeout,
+                    });
+                }
+            },
+            None => response.chunk().await,
+        };
+        match next {
+            Ok(Some(piece)) => {
+                let piece_len = piece.len() as u64;
+                host_rx.fetch_add(piece_len, Ordering::Relaxed);
+                if limit.is_some_and(|n| body.len() as u64 + piece_len > n) {
+                    return Err(AsyncFetchError {
+                        message: format!("body longer than the {} bytes expected", limit.unwrap_or(0)),
+                        kind: FetchFailKind::ServerFault,
+                    });
+                }
+                if piece_len > 0 {
+                    sink.on_rx(piece_len);
+                }
+                let needed = body.len() + piece.len();
+                if let Some(cap) = limit.filter(|_| needed > body.capacity()) {
+                    // Grow by doubling, but never past what the request may hold: the memory the
+                    // buffer owns is then what the in-flight budget reserved for it.
+                    let target = needed.max(body.capacity().saturating_mul(2)).min(cap as usize).max(needed);
+                    body.reserve_exact(target - body.len());
+                }
+                body.extend_from_slice(&piece);
+            }
+            Ok(None) => break,
+            Err(err) => {
+                let kind = classify_reqwest_error(&err);
+                let err = err.without_url();
+                return Err(AsyncFetchError {
+                    message: format!("http body: {err}"),
+                    kind,
+                });
+            }
+        }
+    }
+    validate_body_len(body.len() as u64, content_length, range)?;
+    // The budget is charged the body's length from here until its sink finishes: capacity the growth
+    // left over is returned now so the memory held is the memory charged.
+    body.shrink_to_fit();
+    Ok(body)
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn fetch_once(
     http: &Http,
     url: &str,
     range: Option<(u64, u64)>,
     max_body: Option<u64>,
     timeout: Duration,
+    read_idle_timeout: Option<Duration>,
+    require_partial_range: bool,
     host_rx: &AtomicU64,
+    sink: &dyn FetchSink,
     started: Instant,
     ttfb: &mut Option<Duration>,
 ) -> Result<Vec<u8>, AsyncFetchError> {
-    let whole = async {
-        let mut response = send_checked(http, url, range, None).await?;
-        *ttfb = Some(started.elapsed());
-        let content_length = response.content_length();
-        // What the request is owed: the range asked for, else the length the server declared, never past
-        // the item's own limit. A body past it is refused while it is read, not after it has all been buffered.
-        let limit = match range.and_then(range_len) {
-            Some(n) => Some(n),
-            None => match (content_length, max_body) {
-                (Some(n), Some(m)) => Some(n.min(m)),
-                (n, m) => n.or(m),
-            },
-        };
-        let mut body = Vec::with_capacity(content_length.unwrap_or(0).min(limit.unwrap_or(u64::MAX)).min(64 << 20) as usize);
-        loop {
-            match response.chunk().await {
-                Ok(Some(piece)) => {
-                    host_rx.fetch_add(piece.len() as u64, Ordering::Relaxed);
-                    if limit.is_some_and(|n| body.len() as u64 + piece.len() as u64 > n) {
-                        return Err(AsyncFetchError {
-                            message: format!("body longer than the {} bytes expected", limit.unwrap_or(0)),
-                            kind: FetchFailKind::ServerFault,
-                        });
-                    }
-                    let needed = body.len() + piece.len();
-                    if let Some(cap) = limit.filter(|_| needed > body.capacity()) {
-                        // Grow by doubling, but never past what the request may hold: the memory the
-                        // buffer owns is then what the in-flight budget reserved for it.
-                        let target = needed.max(body.capacity().saturating_mul(2)).min(cap as usize).max(needed);
-                        body.reserve_exact(target - body.len());
-                    }
-                    body.extend_from_slice(&piece);
-                }
-                Ok(None) => break,
-                Err(err) => {
-                    return Err(AsyncFetchError {
-                        message: format!("http body: {err}"),
-                        kind: classify_reqwest_error(&err),
-                    });
-                }
+    if let Some(idle) = read_idle_timeout {
+        let response = match tokio::time::timeout(
+            idle,
+            send_checked(http, url, range, None, require_partial_range),
+        )
+        .await
+        {
+            Ok(res) => res?,
+            Err(_) => {
+                return Err(AsyncFetchError {
+                    message: "http get: response headers timed out".to_string(),
+                    kind: FetchFailKind::Timeout,
+                });
             }
-        }
-        validate_body_len(body.len() as u64, content_length, range)?;
-        // The budget is charged the body's length from here until its sink finishes: capacity the growth
-        // left over is returned now so the memory held is the memory charged.
-        body.shrink_to_fit();
-        Ok(body)
+        };
+        *ttfb = Some(started.elapsed());
+        return read_buffered_body(response, range, max_body, Some(idle), host_rx, sink).await;
+    }
+    let whole = async {
+        let response = send_checked(http, url, range, None, require_partial_range).await?;
+        *ttfb = Some(started.elapsed());
+        read_buffered_body(response, range, max_body, None, host_rx, sink).await
     };
     match tokio::time::timeout(timeout, whole).await {
         Ok(res) => res,
@@ -721,6 +816,8 @@ async fn fetch_stream(
     url: &str,
     range: Option<(u64, u64)>,
     timeout: Duration,
+    read_idle_timeout: Option<Duration>,
+    require_partial_range: bool,
     idx: usize,
     attempts: u32,
     tx: &tokio::sync::mpsc::UnboundedSender<ProcessMsg>,
@@ -729,20 +826,26 @@ async fn fetch_stream(
     cancel: &AtomicBool,
     abandon: Option<&AtomicU32>,
     host_rx: &AtomicU64,
+    sink: &dyn FetchSink,
     started: Instant,
     ttfb: &mut Option<Duration>,
 ) -> Result<u64, AsyncFetchError> {
-    let idle = timeout.min(STREAM_IDLE_CAP);
-    let mut response =
-        match tokio::time::timeout(timeout, send_checked(http, url, range, None)).await {
-            Ok(res) => res?,
-            Err(_) => {
-                return Err(AsyncFetchError {
-                    message: "http get: response headers timed out".to_string(),
-                    kind: FetchFailKind::Timeout,
-                })
-            }
-        };
+    let header_timeout = read_idle_timeout.unwrap_or(timeout);
+    let idle = read_idle_timeout.unwrap_or_else(|| timeout.min(STREAM_IDLE_CAP));
+    let mut response = match tokio::time::timeout(
+        header_timeout,
+        send_checked(http, url, range, None, require_partial_range),
+    )
+    .await
+    {
+        Ok(res) => res?,
+        Err(_) => {
+            return Err(AsyncFetchError {
+                message: "http get: response headers timed out".to_string(),
+                kind: FetchFailKind::Timeout,
+            })
+        }
+    };
     *ttfb = Some(started.elapsed());
     let content_length = response.content_length();
     let mut offset = 0u64;
@@ -766,9 +869,11 @@ async fn fetch_stream(
             Ok(Ok(Some(piece))) => piece,
             Ok(Ok(None)) => break,
             Ok(Err(err)) => {
+                let kind = classify_reqwest_error(&err);
+                let err = err.without_url();
                 return Err(AsyncFetchError {
                     message: format!("http body: {err}"),
-                    kind: classify_reqwest_error(&err),
+                    kind,
                 });
             }
             Err(_) => {
@@ -782,6 +887,7 @@ async fn fetch_stream(
             continue;
         }
         host_rx.fetch_add(piece.len() as u64, Ordering::Relaxed);
+        sink.on_rx(piece.len() as u64);
         let data = piece.to_vec();
         let len = data.len() as u64;
         in_flight.fetch_add(len, Ordering::Relaxed);
@@ -847,6 +953,7 @@ struct PendingItem {
     idx: usize,
     attempts: u32,
     not_before: Instant,
+    tried_slots: u64,
 }
 
 enum Fetched {
@@ -868,7 +975,8 @@ struct FetchDone {
 
 struct DriverCtx<'a> {
     items: &'a [FetchItem],
-    gate: &'a (dyn Fn(usize) -> bool + Sync),
+    gate: Option<&'a (dyn Fn(usize) -> bool + Sync)>,
+    sink: &'a dyn FetchSink,
     hosts: &'a [String],
     opts: &'a FetchOptions,
     label: &'a str,
@@ -887,10 +995,31 @@ struct DriverCtx<'a> {
     per_host_cap: usize,
 }
 
+fn pick_terminal_error(
+    items: &[FetchItem],
+    item_sticky: &mut HashMap<usize, String>,
+    failed_idx: usize,
+    failed_msg: String,
+    sticky_status: Option<fn(u16) -> bool>,
+) -> (u64, String) {
+    if sticky_status.is_some_and(|pred| rejected_status(&failed_msg).is_some_and(pred)) {
+        return (items[failed_idx].id, failed_msg);
+    }
+    if let Some(sticky) = item_sticky.remove(&failed_idx) {
+        return (items[failed_idx].id, sticky);
+    }
+    if let Some(&other_idx) = item_sticky.keys().min() {
+        let sticky = item_sticky.remove(&other_idx).unwrap();
+        return (items[other_idx].id, sticky);
+    }
+    (items[failed_idx].id, failed_msg)
+}
+
 async fn run_driver(ctx: DriverCtx<'_>) {
     let DriverCtx {
         items,
         gate,
+        sink,
         hosts,
         opts,
         label,
@@ -911,6 +1040,9 @@ async fn run_driver(ctx: DriverCtx<'_>) {
     let timeout = opts.timeout;
     let stream = opts.stream;
     let body_limit = opts.body_limit;
+    let read_idle_timeout = opts.read_idle_timeout;
+    let require_partial_range = opts.require_partial_range;
+    let sticky_status = opts.sticky_status;
 
     let http = match build_http(opts, per_host_cap) {
         Ok(http) => http,
@@ -924,6 +1056,9 @@ async fn run_driver(ctx: DriverCtx<'_>) {
     let mut window = AdaptiveWindow::new(bootstrap, win_min, win_max, Instant::now());
     let mut sched = FetchScheduler::new(hosts, per_host_cap);
     let mut retry: VecDeque<PendingItem> = VecDeque::new();
+    let mut item_tried: Vec<u64> = vec![0; items.len()];
+    let mut item_sticky: HashMap<usize, String> = HashMap::new();
+    let mut dispatched: Vec<bool> = vec![false; items.len()];
     let mut next_item = 0usize;
     let mut errors_logged: u32 = 0;
     let mut outstanding = 0usize;
@@ -948,7 +1083,9 @@ async fn run_driver(ctx: DriverCtx<'_>) {
         while let Ok(fb) = fb_rx.try_recv() {
             outstanding = outstanding.saturating_sub(1);
             match fb.verdict {
-                SinkVerdict::Ok => {}
+                SinkVerdict::Ok => {
+                    item_sticky.remove(&fb.idx);
+                }
                 SinkVerdict::Fatal => break 'outer,
                 SinkVerdict::Retry(message) => {
                     let now = Instant::now();
@@ -956,18 +1093,28 @@ async fn run_driver(ctx: DriverCtx<'_>) {
                     if window.record_err(now, FetchFailKind::Other) {
                         log(&window.summary_line(label, inflight.len(), now));
                     }
+                    if fb.server_idx < 64 {
+                        item_tried[fb.idx] |= 1u64 << fb.server_idx;
+                    }
                     if fb.attempts < MAX_ITEM_ATTEMPTS {
                         retry.push_back(PendingItem {
                             idx: fb.idx,
                             attempts: fb.attempts,
                             not_before: now + Duration::from_millis(retry_backoff_millis(fb.attempts)),
+                            tried_slots: item_tried[fb.idx],
                         });
                     } else {
+                        let (err_id, final_msg) = pick_terminal_error(
+                            items,
+                            &mut item_sticky,
+                            fb.idx,
+                            message,
+                            sticky_status,
+                        );
                         record_first_error(
                             error_slot,
                             format!(
-                                "{label}: item {} failed after {MAX_ITEM_ATTEMPTS} attempts: {message}",
-                                items[fb.idx].id
+                                "{label}: item {err_id} failed after {MAX_ITEM_ATTEMPTS} attempts: {final_msg}"
                             ),
                         );
                         break 'outer;
@@ -1032,27 +1179,89 @@ async fn run_driver(ctx: DriverCtx<'_>) {
             }
             let now = Instant::now();
 
-            let use_retry = retry.front().is_some_and(|p| p.not_before <= now);
-            let (idx, attempts) = if use_retry {
-                let p = *retry.front().expect("retry nonempty");
-                (p.idx, p.attempts)
-            } else if next_item < items.len() && gate(next_item) {
-                (next_item, 0u32)
-            } else {
+            let mut picked: Option<(Option<usize>, usize, u32, usize, u64)> = None;
+            let mut budget_stalled = false;
+            let mut host_stalled = false;
+            let pick_slot = |sched: &mut FetchScheduler, item: &FetchItem, tried: u64| {
+                sched
+                    .pick_for(now, |s| {
+                        url_for_host(item, s).is_some() && (s >= 64 || (tried & (1u64 << s)) == 0)
+                    })
+                    .or_else(|| sched.pick_for(now, |s| url_for_host(item, s).is_some()))
+            };
+
+            for (pos, p) in retry.iter().enumerate() {
+                if p.not_before > now {
+                    continue;
+                }
+                let item = &items[p.idx];
+                if !has_any_url(item, hosts.len()) {
+                    record_first_error(error_slot, format!("{label}: item {} has no url", item.id));
+                    break 'outer;
+                }
+                let reserve = if stream { 0 } else { reserve_bytes(item) };
+                if !budget_admits(in_flight.load(Ordering::Relaxed), reserve, budget) {
+                    budget_stalled = true;
+                    continue;
+                }
+                if let Some(server_idx) = pick_slot(&mut sched, item, p.tried_slots) {
+                    picked = Some((Some(pos), p.idx, p.attempts, server_idx, reserve));
+                    break;
+                }
+                host_stalled = true;
+            }
+            if picked.is_none() {
+                while next_item < items.len() && dispatched[next_item] {
+                    next_item += 1;
+                }
+                if let Some(gate_fn) = gate {
+                    if next_item < items.len() && gate_fn(next_item) {
+                        let item = &items[next_item];
+                        if !has_any_url(item, hosts.len()) {
+                            record_first_error(error_slot, format!("{label}: item {} has no url", item.id));
+                            break 'outer;
+                        }
+                        let reserve = if stream { 0 } else { reserve_bytes(item) };
+                        if !budget_admits(in_flight.load(Ordering::Relaxed), reserve, budget) {
+                            budget_stalled = true;
+                        } else if let Some(server_idx) = pick_slot(&mut sched, item, 0) {
+                            picked = Some((None, next_item, 0u32, server_idx, reserve));
+                        } else {
+                            host_stalled = true;
+                        }
+                    }
+                } else {
+                    for idx in next_item..items.len() {
+                        if dispatched[idx] {
+                            continue;
+                        }
+                        let item = &items[idx];
+                        if !has_any_url(item, hosts.len()) {
+                            record_first_error(error_slot, format!("{label}: item {} has no url", item.id));
+                            break 'outer;
+                        }
+                        let reserve = if stream { 0 } else { reserve_bytes(item) };
+                        if !budget_admits(in_flight.load(Ordering::Relaxed), reserve, budget) {
+                            budget_stalled = true;
+                            continue;
+                        }
+                        if let Some(server_idx) = pick_slot(&mut sched, item, 0) {
+                            picked = Some((None, idx, 0u32, server_idx, reserve));
+                            break;
+                        }
+                        host_stalled = true;
+                    }
+                }
+            }
+            let Some((retry_pos, idx, attempts, server_idx, reserve)) = picked else {
+                if budget_stalled {
+                    window.note_budget_stall();
+                } else if host_stalled {
+                    window.note_host_stall();
+                }
                 break;
             };
             let item = &items[idx];
-
-            let reserve = if stream { 0 } else { reserve_bytes(item) };
-            if !budget_admits(in_flight.load(Ordering::Relaxed), reserve, budget) {
-                window.note_budget_stall();
-                break;
-            }
-
-            let Some(server_idx) = sched.pick(now) else {
-                window.note_host_stall();
-                break;
-            };
             let permit = match sched.host_sem(server_idx).clone().try_acquire_owned() {
                 Ok(permit) => permit,
                 Err(_) => {
@@ -1069,10 +1278,13 @@ async fn run_driver(ctx: DriverCtx<'_>) {
             let range = item.range;
             let max_body = body_limit.and_then(|limit| limit(item));
 
-            if use_retry {
-                retry.pop_front();
+            if let Some(pos) = retry_pos {
+                retry.remove(pos);
             } else {
-                next_item += 1;
+                dispatched[idx] = true;
+                while next_item < items.len() && dispatched[next_item] {
+                    next_item += 1;
+                }
             }
             in_flight.fetch_add(reserve, Ordering::Relaxed);
             let http = &http;
@@ -1098,6 +1310,8 @@ async fn run_driver(ctx: DriverCtx<'_>) {
                                 &url,
                                 range,
                                 timeout,
+                                read_idle_timeout,
+                                require_partial_range,
                                 idx,
                                 attempts + 1,
                                 tx,
@@ -1106,15 +1320,28 @@ async fn run_driver(ctx: DriverCtx<'_>) {
                                 cancel,
                                 abandon_flag,
                                 rx_counter,
+                                sink,
                                 started,
                                 &mut ttfb,
                             )
                             .await
                             .map(Fetched::Streamed)
                         } else {
-                            fetch_once(http, &url, range, max_body, timeout, rx_counter, started, &mut ttfb)
-                                .await
-                                .map(Fetched::Body)
+                            fetch_once(
+                                http,
+                                &url,
+                                range,
+                                max_body,
+                                timeout,
+                                read_idle_timeout,
+                                require_partial_range,
+                                rx_counter,
+                                sink,
+                                started,
+                                &mut ttfb,
+                            )
+                            .await
+                            .map(Fetched::Body)
                         }
                     };
                     match select(pin!(fetch), pin!(abort.notified())).await {
@@ -1163,10 +1390,14 @@ async fn run_driver(ctx: DriverCtx<'_>) {
         running[done.server_idx] = running[done.server_idx].saturating_sub(1);
         if done.stalled {
             in_flight.fetch_sub(done.reserve, Ordering::Relaxed);
+            if done.server_idx < 64 {
+                item_tried[done.idx] |= 1u64 << done.server_idx;
+            }
             retry.push_front(PendingItem {
                 idx: done.idx,
                 attempts: done.attempts,
                 not_before: now,
+                tried_slots: item_tried[done.idx],
             });
             continue;
         }
@@ -1238,6 +1469,14 @@ window_shrink={} msg={}",
                         ));
                     }
                 }
+                if sticky_status.is_some_and(|pred| rejected_status(&err.message).is_some_and(pred)) {
+                    item_sticky
+                        .entry(done.idx)
+                        .or_insert_with(|| err.message.clone());
+                }
+                if done.server_idx < 64 {
+                    item_tried[done.idx] |= 1u64 << done.server_idx;
+                }
                 sched.on_error(done.server_idx, now, err.kind);
                 if !client_rejection && window.record_err(now, err.kind) {
                     log(&window.summary_line(label, inflight.len(), now));
@@ -1248,13 +1487,20 @@ window_shrink={} msg={}",
                         idx: done.idx,
                         attempts: done.attempts,
                         not_before: now + Duration::from_millis(backoff),
+                        tried_slots: item_tried[done.idx],
                     });
                 } else {
+                    let (err_id, final_msg) = pick_terminal_error(
+                        items,
+                        &mut item_sticky,
+                        done.idx,
+                        err.message,
+                        sticky_status,
+                    );
                     record_first_error(
                         error_slot,
                         format!(
-                            "{label}: item {} failed after {MAX_ITEM_ATTEMPTS} attempts: {}",
-                            items[done.idx].id, err.message
+                            "{label}: item {err_id} failed after {MAX_ITEM_ATTEMPTS} attempts: {final_msg}"
                         ),
                     );
                     break;
@@ -1371,6 +1617,8 @@ struct ServerHealth {
 struct FetchScheduler {
     health: Vec<ServerHealth>,
     server_host: Vec<usize>,
+    host_ewma: Vec<f64>,
+    host_samples: Vec<u32>,
     host_sems: Vec<Arc<Semaphore>>,
     dispatch_counter: u64,
 }
@@ -1389,6 +1637,7 @@ impl FetchScheduler {
                 });
             server_host.push(idx);
         }
+        let host_count = host_keys.len();
         let host_sems = host_keys
             .iter()
             .map(|_| Arc::new(Semaphore::new(per_host_cap.max(1))))
@@ -1396,6 +1645,8 @@ impl FetchScheduler {
         Self {
             health: hosts.iter().map(|_| ServerHealth::default()).collect(),
             server_host,
+            host_ewma: vec![0.0; host_count],
+            host_samples: vec![0; host_count],
             host_sems,
             dispatch_counter: 0,
         }
@@ -1412,14 +1663,22 @@ impl FetchScheduler {
                 .map_or(true, |t| t <= now)
     }
 
+    #[cfg(test)]
     fn pick(&mut self, now: Instant) -> Option<usize> {
+        self.pick_for(now, |_| true)
+    }
+
+    fn pick_for(&mut self, now: Instant, allow: impl Fn(usize) -> bool) -> Option<usize> {
         let eligible: Vec<usize> = (0..self.health.len())
-            .filter(|&i| self.eligible(i, now))
+            .filter(|&i| allow(i) && self.eligible(i, now))
             .collect();
         if eligible.is_empty() {
             return None;
         }
-        if let Some(&cold) = eligible.iter().find(|&&i| self.health[i].samples == 0) {
+        if let Some(&cold) = eligible
+            .iter()
+            .find(|&&i| self.host_samples[self.server_host[i]] == 0)
+        {
             return Some(cold);
         }
         self.dispatch_counter = self.dispatch_counter.wrapping_add(1);
@@ -1427,12 +1686,11 @@ impl FetchScheduler {
             return eligible
                 .iter()
                 .copied()
-                .min_by_key(|&i| self.health[i].samples);
+                .min_by_key(|&i| (self.host_samples[self.server_host[i]], i));
         }
         eligible.iter().copied().max_by(|&a, &b| {
-            self.health[a]
-                .ewma_bps
-                .partial_cmp(&self.health[b].ewma_bps)
+            self.host_ewma[self.server_host[a]]
+                .partial_cmp(&self.host_ewma[self.server_host[b]])
                 .unwrap_or(std::cmp::Ordering::Equal)
                 .then(
                     self.host_sem(a)
@@ -1446,12 +1704,18 @@ impl FetchScheduler {
     fn on_success(&mut self, server_idx: usize, bytes: u64, elapsed: Duration, now: Instant) {
         let secs = elapsed.as_secs_f64().max(0.001);
         let bps = bytes as f64 / secs;
-        let h = &mut self.health[server_idx];
-        h.ewma_bps = if h.samples == 0 {
+        let host_idx = self.server_host[server_idx];
+        let samples = &mut self.host_samples[host_idx];
+        let ewma = &mut self.host_ewma[host_idx];
+        *ewma = if *samples == 0 {
             bps
         } else {
-            0.7 * h.ewma_bps + 0.3 * bps
+            0.7 * *ewma + 0.3 * bps
         };
+        *samples = samples.saturating_add(1);
+
+        let h = &mut self.health[server_idx];
+        h.ewma_bps = *ewma;
         h.samples = h.samples.saturating_add(1);
         h.consecutive_errors = 0;
         if let Some(fault) = h.fault_until.filter(|until| *until > now) {
@@ -1463,12 +1727,16 @@ impl FetchScheduler {
     }
 
     fn rest(&mut self, server_idx: usize, now: Instant, rest: Duration) {
+        let host_idx = self.server_host[server_idx];
+        self.host_ewma[host_idx] *= 0.25;
         let h = &mut self.health[server_idx];
         h.cooldown_until = Some(now + rest);
-        h.ewma_bps *= 0.25;
+        h.ewma_bps = self.host_ewma[host_idx];
     }
 
     fn on_error(&mut self, server_idx: usize, now: Instant, kind: FetchFailKind) {
+        let host_idx = self.server_host[server_idx];
+        self.host_ewma[host_idx] *= 0.5;
         let h = &mut self.health[server_idx];
         h.consecutive_errors = h.consecutive_errors.saturating_add(1);
         let mut backoff = retry_backoff_millis(h.consecutive_errors);
@@ -1484,7 +1752,7 @@ impl FetchScheduler {
         let current = h.cooldown_until.unwrap_or(until);
         let fault = h.fault_until.unwrap_or(until);
         h.cooldown_until = Some(current.max(fault).max(until));
-        h.ewma_bps *= 0.5;
+        h.ewma_bps = self.host_ewma[host_idx];
     }
 }
 
@@ -2303,6 +2571,7 @@ mod tests {
             label: label.to_string(),
             stream: false,
             body_limit: None,
+            ..FetchOptions::default()
         }
     }
 
@@ -2527,5 +2796,215 @@ mod tests {
         );
         assert!(outcome.cancelled);
         assert_eq!(outcome.items_ok, 0);
+    }
+
+    #[test]
+    fn read_idle_timeout_allows_slow_progress_in_buffered_and_stream_modes() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut req = [0u8; 1024];
+                let _ = stream.read(&mut req);
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 16\r\nConnection: close\r\n\r\n");
+                for part in [b"aaaa", b"bbbb", b"cccc", b"dddd"] {
+                    std::thread::sleep(Duration::from_millis(60));
+                    let _ = stream.write_all(part);
+                    let _ = stream.flush();
+                }
+            }
+        });
+        let hosts = vec!["127.0.0.1".to_string()];
+        let url = format!("http://{addr}/slow");
+        let cancel = AtomicBool::new(false);
+
+        let mut buffered_opts = opts("t-idle");
+        buffered_opts.stream = false;
+        buffered_opts.timeout = Duration::from_millis(150);
+        buffered_opts.read_idle_timeout = Some(Duration::from_millis(150));
+        let buffered_sink = CollectSink {
+            got: Mutex::new(HashMap::new()),
+            retry_once_id: None,
+            retried: AtomicUsize::new(0),
+        };
+        let outcome = run_fetch(
+            vec![item(1, &[url.as_str()], None)],
+            &hosts,
+            &buffered_opts,
+            &buffered_sink,
+            &cancel,
+            &|_: u64, _: u64| {},
+            &|_: &str| {},
+        );
+        assert!(outcome.ok(), "stream=false outcome={outcome:?}");
+        assert_eq!(buffered_sink.got.lock().unwrap()[&1], b"aaaabbbbccccdddd".to_vec());
+
+        let mut stream_opts = opts("t-idle-stream");
+        stream_opts.stream = true;
+        stream_opts.timeout = Duration::from_millis(150);
+        stream_opts.read_idle_timeout = Some(Duration::from_millis(150));
+        let stream_sink = StreamSink {
+            got: Mutex::new(HashMap::new()),
+            finished: Mutex::new(HashMap::new()),
+            retry_once_id: None,
+            retried: AtomicUsize::new(0),
+        };
+        let outcome = run_fetch(
+            vec![item(1, &[url.as_str()], None)],
+            &hosts,
+            &stream_opts,
+            &stream_sink,
+            &cancel,
+            &|_: u64, _: u64| {},
+            &|_: &str| {},
+        );
+        assert!(outcome.ok(), "stream=true outcome={outcome:?}");
+        assert_eq!(stream_sink.got.lock().unwrap()[&1], b"aaaabbbbccccdddd".to_vec());
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn item_specific_host_eligibility_and_shared_host_ewma() {
+        let hosts = vec![
+            "cdn-a".to_string(),
+            "cdn-b".to_string(),
+            "cdn-a".to_string(),
+        ];
+        let mut sched = FetchScheduler::new(&hosts, 2);
+        let t0 = Instant::now();
+        // Recording a sample on slot 0 updates shared host EWMA for slot 2 as well.
+        sched.on_success(0, 10_000, Duration::from_secs(1), t0);
+        assert_eq!(sched.host_samples[sched.server_host[2]], 1);
+        // Only slot 1 (cdn-b) is still cold.
+        assert_eq!(sched.pick_for(t0, |s| s == 1 || s == 2), Some(1));
+        sched.on_success(1, 2_000, Duration::from_secs(1), t0);
+        // Between slot 0 and slot 2 (same host), tie-breaker picks primary slot 0.
+        assert_eq!(sched.pick_for(t0, |_| true), Some(0));
+        // If item only allows slot 1 (empty slot markers on 0 and 2), pick_for returns slot 1.
+        let b_only = item(2, &["", "https://cdn-b/x", ""], None);
+        assert_eq!(url_for_host(&b_only, 0), None);
+        assert_eq!(url_for_host(&b_only, 1), Some("https://cdn-b/x"));
+        assert_eq!(url_for_host(&b_only, 2), None);
+        assert_eq!(
+            sched.pick_for(t0, |s| url_for_host(&b_only, s).is_some()),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn ungated_dispatch_does_not_head_of_line_stall_on_busy_host() {
+        let slow_a = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr_a = slow_a.local_addr().unwrap();
+        let fast_b = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr_b = fast_b.local_addr().unwrap();
+
+        let b_done = Arc::new(AtomicBool::new(false));
+        let b_done_before_a_release = Arc::new(AtomicBool::new(false));
+        let b_done_for_a = Arc::clone(&b_done);
+        let b_before_a = Arc::clone(&b_done_before_a_release);
+        let b_done_for_b = Arc::clone(&b_done);
+
+        let ta = std::thread::spawn(move || {
+            for i in 0..2 {
+                let (mut s, _) = slow_a.accept().unwrap();
+                let mut req = [0u8; 1024];
+                let _ = s.read(&mut req);
+                let deadline = Instant::now() + Duration::from_secs(2);
+                while !b_done_for_a.load(Ordering::Relaxed) && Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                if i == 0 {
+                    b_before_a.store(b_done_for_a.load(Ordering::Relaxed), Ordering::Relaxed);
+                }
+                let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\nConnection: close\r\n\r\na");
+            }
+        });
+        let tb = std::thread::spawn(move || {
+            let (mut s, _) = fast_b.accept().unwrap();
+            let mut req = [0u8; 1024];
+            let _ = s.read(&mut req);
+            let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\nConnection: close\r\n\r\nb");
+            let _ = s.flush();
+            b_done_for_b.store(true, Ordering::Relaxed);
+        });
+
+        let hosts = vec!["host-a".to_string(), "host-b".to_string()];
+        let items = vec![
+            item(0, &[&format!("http://{addr_a}/0"), ""], None),
+            item(1, &[&format!("http://{addr_a}/1"), ""], None),
+            item(2, &["", &format!("http://{addr_b}/2")], None),
+        ];
+        let mut options = opts("t-hol");
+        options.max_workers = 4;
+        options.per_host_cap = 1;
+        let sink = CollectSink {
+            got: Mutex::new(HashMap::new()),
+            retry_once_id: None,
+            retried: AtomicUsize::new(0),
+        };
+        let cancel = AtomicBool::new(false);
+        let outcome = run_fetch(items, &hosts, &options, &sink, &cancel, &|_, _| {}, &|_| {});
+        ta.join().unwrap();
+        tb.join().unwrap();
+        assert!(outcome.ok(), "{outcome:?}");
+        assert!(
+            b_done_before_a_release.load(Ordering::Relaxed),
+            "host-b item should complete before host-a releases its first response"
+        );
+    }
+
+    #[test]
+    fn cross_item_sticky_status_survives_another_items_terminal_502() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_flag = Arc::clone(&stop);
+        let server = std::thread::spawn(move || {
+            let mut a_hits = 0usize;
+            while !stop_flag.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((mut s, _)) => {
+                        let mut req = [0u8; 1024];
+                        let n = s.read(&mut req).unwrap_or(0);
+                        let line = String::from_utf8_lossy(&req[..n]);
+                        if line.contains("GET /a ") {
+                            a_hits += 1;
+                            if a_hits == 1 {
+                                let _ = s.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                            } else {
+                                let _ = s.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                            }
+                        } else {
+                            let _ = s.write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(5)),
+                    Err(_) => break,
+                }
+            }
+        });
+        let hosts = vec!["host-a".to_string(), "host-b".to_string()];
+        let items = vec![
+            item(10, &[&format!("http://{addr}/a"), ""], None),
+            item(20, &["", &format!("http://{addr}/b")], None),
+        ];
+        let mut options = opts("t-sticky");
+        options.max_workers = 2;
+        options.per_host_cap = 2;
+        options.sticky_status = Some(|code| code == 403 || code == 404);
+        let sink = CollectSink {
+            got: Mutex::new(HashMap::new()),
+            retry_once_id: None,
+            retried: AtomicUsize::new(0),
+        };
+        let cancel = AtomicBool::new(false);
+        let outcome = run_fetch(items, &hosts, &options, &sink, &cancel, &|_, _| {}, &|_| {});
+        stop.store(true, Ordering::Relaxed);
+        server.join().unwrap();
+        let err = outcome.error.expect("expected failure");
+        assert!(err.contains("item 10"), "expected sticky item 10 in error: {err}");
+        assert!(err.contains("403"), "expected sticky 403 in error: {err}");
     }
 }
