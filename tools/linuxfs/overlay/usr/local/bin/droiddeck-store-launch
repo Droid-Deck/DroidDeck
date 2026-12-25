@@ -1769,18 +1769,25 @@ def setup_marker(pfx, name, sidecar):
     return pfx / (".droiddeck-%s-%s" % (name, re.sub(r"[^A-Za-z0-9._-]", "_", str(sidecar.get("id")))))
 
 
+def end_group(leader):
+    try:
+        os.killpg(leader, signal.SIGKILL)
+    except OSError:
+        pass
+
+
 def run_in_group(command, cwd, output, timeout):
     child = subprocess.Popen(command, cwd=str(cwd), stdin=subprocess.DEVNULL, stdout=output,
                              stderr=subprocess.STDOUT, start_new_session=True)
     try:
-        return child.wait(timeout=timeout)
+        code = child.wait(timeout=timeout)
     except BaseException:
-        try:
-            os.killpg(child.pid, signal.SIGKILL)
-        except OSError:
-            pass
+        end_group(child.pid)
         child.wait()
         raise
+    if code < 0:
+        end_group(child.pid)
+    return code
 
 
 def run_setup_once(marker, stamp, command, cwd, name, timeout, any_exit=False):

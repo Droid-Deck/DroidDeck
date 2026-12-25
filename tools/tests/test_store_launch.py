@@ -1408,9 +1408,14 @@ class Ubisoft(unittest.TestCase):
         self.assertEqual('ok', self.setup_scripts()[0][0])
 
     def test_a_setup_that_runs_out_of_time_ends_with_everything_it_started(self):
+        self.assert_setup_leaves_nothing('timeout', 'sleep 60 & echo $! > "%s"; wait', 1)
+
+    def test_a_setup_ended_by_a_signal_ends_with_everything_it_started(self):
+        self.assert_setup_leaves_nothing('signal-9', 'sleep 60 & echo $! > "%s"; kill -9 $$', 30)
+
+    def assert_setup_leaves_nothing(self, result, script, timeout):
         marker, pid = self.root / 'marker', self.root / 'pid'
-        script = 'sleep 60 & echo $! > "%s"; wait' % pid
-        self.assertEqual('timeout', store.run_setup_once(marker, 'stamp', ['bash', '-c', script], self.root, 'setup', 1))
+        self.assertEqual(result, store.run_setup_once(marker, 'stamp', ['bash', '-c', script % pid], self.root, 'setup', timeout))
         self.assertFalse(marker.exists())
         child = Path('/proc') / pid.read_text().strip() / 'stat'
         for _ in range(50):
