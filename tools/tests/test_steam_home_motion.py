@@ -47,7 +47,7 @@ const popup = { document: { addEventListener: (type, f) => { (listeners[type] ||
   getComputedStyle: e => ({ opacity: e.opacity, transformOrigin: DEFAULT_ORIGIN }),
   MutationObserver: class {
     constructor(f) { this.f = f; }
-    observe(target) { this.target = target; observers.push(this); }
+    observe(target, options) { this.target = target; this.options = options; observers.push(this); }
     disconnect() { observers.splice(observers.indexOf(this), 1); }
   } };
 const send = (type, target, animationName) => (listeners[type] || []).forEach(f => f({ type, target, animationName, pseudoElement: "" }));
@@ -58,7 +58,8 @@ const start = (target, name, duration, frames) => {
   return a;
 };
 const fade = (s, opacity) => { s.picture.opacity = opacity; send("animationend", s.picture, "fade"); };
-const touch = s => observers.filter(o => o.target === s.frame).forEach(o => o.f());
+const touch = (s, attribute) => observers.filter(o => o.target === s.frame && (!o.options.attributeFilter || o.options.attributeFilter.includes(attribute)))
+  .forEach(o => o.f());
 const [script, scenario] = process.argv.slice(1);
 const source = require("fs").readFileSync(script, "utf8");
 globalThis.window = globalThis;
@@ -83,8 +84,11 @@ if (scenario === "early") {
     now = 4000;
     fade(s, scenario === "fades-in" ? "1" : "0");
     out.hidden = a.playState;
+    now = 6000;
+    touch(s, "name");
+    out.rerender = a.playState;
     now = scenario === "late" ? 90000 : 9000;
-    touch(s);
+    touch(s, "class");
     out.shown = a.playState;
     out.at = a.currentTime;
     out.observers = observers.length;
@@ -148,6 +152,9 @@ class MotionScriptTest(unittest.TestCase):
     def test_a_faded_out_picture_stops_and_returns_where_it_would_have_been(self):
         out = self.run_script("hides")
         self.assertEqual((out["hidden"], out["shown"], out["at"], out["observers"]), ("paused", "running", 9000, 0))
+
+    def test_a_render_that_shows_nothing_leaves_it_stopped(self):
+        self.assertEqual(self.run_script("hides")["rerender"], "paused")
 
     def test_a_picture_shown_after_its_zoom_would_have_ended_is_finished(self):
         out = self.run_script("late")
