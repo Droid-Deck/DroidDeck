@@ -784,9 +784,9 @@ if [ "$mode" = steam ] && [ "${DD_TEGRA_XWAYLAND:-0}" != 1 ]; then
     rm -f "$_dd_bus"
     dd_spawn dbus-daemon --session --address="unix:path=$_dd_bus" --nofork --nopidfile
     session_bus_pid=$dd_spawned
-    for ((_i = 0; _i < 500; _i++)); do
+    for ((_i = 0, _dd_until = SECONDS + 5; SECONDS < _dd_until; _i++)); do
       # Where the install's path is long, the socket has another name on disk and only a connection finds it.
-      if [ -S "$_dd_bus" ] || { ((_i % 25 == 24)) && timeout 2 dbus-send --bus="unix:path=$_dd_bus" --print-reply \
+      if [ -S "$_dd_bus" ] || { ((_i % 25 == 24)) && timeout 1 dbus-send --bus="unix:path=$_dd_bus" --print-reply \
           --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.GetId >/dev/null 2>&1; }; then
         export DBUS_SESSION_BUS_ADDRESS="unix:path=$_dd_bus"
         echo "== session bus up at $_dd_bus"
