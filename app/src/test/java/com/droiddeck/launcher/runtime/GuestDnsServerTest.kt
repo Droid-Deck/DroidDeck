@@ -330,14 +330,16 @@ class GuestDnsServerTest {
         }
     }
 
-    @Test fun aStoppedCommandDoesNotWaitForThePort() {
-        val started = System.nanoTime()
-        assertThrows(java.io.IOException::class.java) {
-            GuestDnsServer.awaitPort(temporary.root, timeoutMs = 60_000) { System.nanoTime() - started < 100_000_000L }
-        }
+    @Test(timeout = 20_000) fun aStoppedCommandDoesNotWaitForThePort() {
+        fun stopped(running: () -> Boolean) = assertEquals(
+            "Stopped while waiting for DNS server",
+            assertThrows(java.io.IOException::class.java) { GuestDnsServer.awaitPort(temporary.root, running = running) }.message,
+        )
+        var checks = 0
+        stopped { ++checks < 3 }
         GuestDnsServer.acquire(temporary.root)
         try {
-            assertThrows(java.io.IOException::class.java) { GuestDnsServer.awaitPort(temporary.root) { false } }
+            stopped { false }
         } finally {
             GuestDnsServer.release(temporary.root)
         }
