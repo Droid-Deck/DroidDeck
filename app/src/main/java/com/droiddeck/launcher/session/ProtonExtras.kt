@@ -606,6 +606,7 @@ object ProtonExtras {
         val missing = (asset.size - Downloader.completedBytes(archive, asset.sha256)).coerceAtLeast(0L)
         if (StatFs(context.filesDir.path).availableBytes < NEED_BYTES + missing) return context.getString(R.string.pextra_no_space, tool.name)
         val problem = fetchArchive(context, tool, asset, archive, onProgress, cancelled)
+        if (problem == null && cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
         checkedArchive = if (problem == null && asset.sha256 != null && asset.size > 0 && archive.length() == asset.size) fingerprint(archive) else null
         checkedDigest = if (checkedArchive != null) asset.sha256 else null
         return problem

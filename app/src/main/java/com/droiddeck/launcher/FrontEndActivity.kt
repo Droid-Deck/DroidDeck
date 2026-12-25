@@ -2672,7 +2672,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         when (step) {
             com.droiddeck.launcher.session.Onboarding.Step.RUNTIME ->
                 if (catalogFresh) autoUpdateRuntime(again = true) else if (!busy) Thread({ checkCatalog() }, "catalog").start()
-            com.droiddeck.launcher.session.Onboarding.Step.PROTON -> protons.retryOwn()
+            com.droiddeck.launcher.session.Onboarding.Step.PROTON ->
+                if (SessionPrefs.protonAutoUpdates(this)) protons.retryOwn()
             com.droiddeck.launcher.session.Onboarding.Step.STEAM -> protons.ensureSteamClient()
         }
     }
@@ -3152,10 +3153,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 onRestart = { drivers.restartApp() },
             ),
             protons = com.droiddeck.launcher.ui.ProtonsState(
-                rows = protons.protonRows, busyId = protons.protonBusyId, stage = protons.protonStage, percent = protons.protonPercent,
+                rows = protons.protonRows, busyId = protons.displayBusyId, stage = protons.displayStage, percent = protons.displayPercent,
                 runtimeReady = ready && !busy, sessionRunning = SessionState.running, experimental = protons.experimentalDirs,
                 experimentalReleases = protons.experimentalReleases,
-                cancellable = protons.protonCancellable,
+                cancellable = protons.displayCancellable,
             ),
             protonActions = com.droiddeck.launcher.ui.ProtonsActions(
                 onInstall = { id -> protons.installProton(id) },

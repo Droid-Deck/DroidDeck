@@ -906,11 +906,42 @@ class ProtonMenuAutoTest {
         }
         menu.prefetchOwn(force = false)
         assertTrue(entered.await(5, TimeUnit.SECONDS))
+        assertEquals("droiddeck", menu.displayBusyId)
+        assertTrue(menu.displayCancellable)
         menu.cancelProton("droiddeck")
+        assertFalse(menu.displayCancellable)
         assertTrue("partial archive must remain until prefetch stops", archive.isFile)
         assertTrue("resume metadata must remain until prefetch stops", resume.isFile)
         release.countDown()
-        waitUntil { !archive.exists() && !resume.exists() && !menu.isPrefetchActive() }
+        waitUntil { !archive.exists() && !resume.exists() && !menu.isPrefetchActive() && menu.displayBusyId == null }
         assertTrue(existedUntilExit)
+    }
+
+    @Test fun prefetchOwnSkipsPausedOrDismissedTagUnlessForcedAndHonorsLateCancel() {
+        File(root, "usr/bin/gamescope").delete()
+        val (archive, resume) = seedPartialAsset("droiddeck", "DroidDeck-Proton-11-12", "DroidDeck-Proton-11-12-aarch64.tar.gz")
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val runs = AtomicInteger()
+        menu.prefetcher = { _, _, _ ->
+            runs.incrementAndGet()
+            entered.countDown()
+            release.await(5, TimeUnit.SECONDS)
+            null
+        }
+        menu.prefetchOwn(force = false)
+        assertTrue(entered.await(5, TimeUnit.SECONDS))
+        menu.cancelProton("droiddeck")
+        release.countDown()
+        waitUntil { !archive.exists() && !resume.exists() && !menu.isPrefetchActive() && menu.displayBusyId == null }
+        assertEquals(1, runs.get())
+
+        menu.prefetchOwn(force = false)
+        assertEquals(1, runs.get())
+        assertNull(menu.displayBusyId)
+
+        menu.prefetchOwn(force = true)
+        waitUntil { runs.get() == 2 && !menu.isPrefetchActive() && menu.displayBusyId == null }
+        assertEquals(2, runs.get())
     }
 }
