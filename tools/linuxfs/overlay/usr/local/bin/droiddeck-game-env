@@ -1628,7 +1628,7 @@ def swap_registry(reg, staged, seen, env=None):
 
 def stage_registry(reg, lines):
     st = reg.stat()
-    staged = reg.with_name(reg.name + ".droiddeck-tmp")
+    staged = reg.with_name("%s.%d.droiddeck-tmp" % (reg.name, os.getpid()))
     try:
         with staged.open("w", encoding="utf-8", errors="surrogateescape", newline="") as out:
             out.writelines(lines)
@@ -1738,7 +1738,7 @@ def mark_install_scripts(command, env):
     if need_ea and data and seed_ea_install_guards(os.path.join(data, "pfx"), ea_guards, env):
         print("droiddeck-game-env: marked EA app install script for native EA launch", file=sys.stderr)
     if data and seed_install_guards(os.path.join(data, "pfx"), lambda values: string_marked_guards(
-            parsed, values, seeded_ea_guards(os.path.join(data, "pfx"))), env):
+            parsed, values, seeded_ea_guards(os.path.join(data, "pfx")), has_ea_client(os.path.join(data, "pfx"))), env):
         print("droiddeck-game-env: marked installers whose own registry value says they ran", file=sys.stderr)
     return scripts
 
@@ -1784,9 +1784,26 @@ def _entry_string_guards(value):
     return [(path, val_name, expected)] if path and val_name and expected is not None else []
 
 
-def string_marked_guards(parsed, values, seeded=()):
+def has_ea_client(prefix):
+    parent = Path(prefix) / "drive_c/Program Files/Electronic Arts/EA Desktop"
+    return any(path.is_file() for name in ("*/EADesktop.exe", "*/EA Desktop/EADesktop.exe") for path in parent.glob(name))
+
+
+def _runs_ea_installer(value):
+    return any(isinstance(v, str) and re.fullmatch(r"process [0-9]+", n.lower())
+               and EA_APP_INSTALLER.search(os.path.basename(v.replace("\\", "/"))) for n, v in value)
+
+
+def _below_minimum(guard, values):
+    key, name, minimum = guard
+    found = [values.get((view.lower(), name.lower())) for view in guard_views(key)]
+    return any(type(actual) is int and actual < minimum for actual in found)
+
+
+def string_marked_guards(parsed, values, seeded=(), ea_client=False):
     ours = {(key, name) for key, name, _ in seeded}
     return [guard for items in parsed for _, value, guard in run_entries(items)
+            if (ea_client or not _runs_ea_installer(value)) and not _below_minimum(guard, values)
             for key, val_name, expected in _entry_string_guards(value)
             if has_run(key.lower(), val_name.lower(), values, expected)
             and not any((view.lower(), val_name.lower()) in ours for view in guard_views(key))]
@@ -1799,8 +1816,7 @@ def ea_install_entries(items, appid="", install_path=""):
     for name, value in items:
         if not isinstance(value, list):
             continue
-        procs = [v for n, v in value if isinstance(v, str) and re.fullmatch(r"process [0-9]+", n.lower())]
-        if procs and any(EA_APP_INSTALLER.search(os.path.basename(p.replace("\\", "/"))) for p in procs):
+        if _runs_ea_installer(value):
             guards.append(_entry_guard(name, value, appid))
             guards.extend(_entry_string_guards(value))
             if install_path and install_path not in paths:
