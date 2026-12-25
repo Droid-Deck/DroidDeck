@@ -374,8 +374,10 @@ static void reset_sync(void) {
     for (int k = 0; k < MAX_PRESENTS; k++) {
         if (g_acqs[k]) g_vk.DestroySemaphore(g_dev, g_acqs[k], NULL);
         g_acqs[k] = VK_NULL_HANDLE;
-        if (g_vk.CreateSemaphore(g_dev, &semci, NULL, &g_acqs[k]) != VK_SUCCESS)
+        if (g_vk.CreateSemaphore(g_dev, &semci, NULL, &g_acqs[k]) != VK_SUCCESS) {
+            g_acqs[k] = VK_NULL_HANDLE;
             droiddeck_log("error", "present: failed to recreate acquire semaphore %d", k);
+        }
     }
 }
 
@@ -2907,6 +2909,13 @@ static int acquire_image(int k, int first, uint32_t *img, VkResult *ar_out, int 
     for (int attempt = 0; ; attempt++) {
         if (g_dev_state != 1) return -1;
         if (!g_swapchain && (!first || swap_init() != 0)) return -1;
+        if (!g_acqs[k]) {
+            const VkSemaphoreCreateInfo semci = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+            if (g_vk.CreateSemaphore(g_dev, &semci, NULL, &g_acqs[k]) != VK_SUCCESS) {
+                g_acqs[k] = VK_NULL_HANDLE;
+                return -1;
+            }
+        }
         const int64_t t_acq = perf_now();
         VkResult ar = g_vk.AcquireNextImageKHR(g_dev, g_swapchain, poll_only ? 0 : 1000000000ULL,
                                               g_acqs[k], VK_NULL_HANDLE, img);
