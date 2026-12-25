@@ -1,0 +1,185 @@
+From 3f1098e7456d36fe4194d97b4bd3634b92219d86 Mon Sep 17 00:00:00 2001
+From: Kurt Himebauch <136133082+xXJSONDeruloXx@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 23:10:32 -0500
+Subject: [PATCH] Arm64JIT: Check for a suspend on a conditional back edge
+
+A suspend is taken at block entries and, inside a translation unit, before an
+unconditional or fall-through branch back to emitted code. A conditional branch
+back to a block has neither: a loop such as `while (!stop);` never leaves the
+unit and never looks at the suspend doorbell, so SuspendThread() on it does not
+return and ExitProcess() hangs.
+
+Check the doorbell on the taken path of such a branch. A suspend taken there
+resumes at the branch target, since the branch is already decided and LOOP has
+already decremented RCX.
+
+The disk cache format changes so that code translated without the check is not
+reused.
+---
+ FEXCore/Source/Interface/Core/DiskCache.h     |  2 +-
+ .../Source/Interface/Core/JIT/BranchOps.cpp   | 51 +++++++++++++++++--
+ FEXCore/Source/Interface/Core/JIT/JIT.cpp     | 19 ++++++-
+ FEXCore/Source/Interface/Core/JIT/JITClass.h  |  4 +-
+ 4 files changed, 68 insertions(+), 8 deletions(-)
+
+diff --git a/FEXCore/Source/Interface/Core/DiskCache.h b/FEXCore/Source/Interface/Core/DiskCache.h
+index 138467bd7..ffe8829b9 100644
+--- a/FEXCore/Source/Interface/Core/DiskCache.h
++++ b/FEXCore/Source/Interface/Core/DiskCache.h
+@@ -254,7 +254,7 @@ namespace DiskCache {
+   // The current version of the diskcache.
+   // This must be changed any time codegen changes occur!
+   // Be aware of the impact of changing this frequently!
+-  static constexpr uint16_t FormatVersion = 0x8000 | (1 << 8) | 52;
++  static constexpr uint16_t FormatVersion = 0x8000 | (2 << 8) | 52;
+ 
+   static constexpr uint32_t LOOKUP_KEY_MAX_BUCKET_DEPTH = 500;
+ 
+diff --git a/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp b/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp
+index 7b9c15b61..57085c584 100644
+--- a/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp
++++ b/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp
+@@ -8,6 +8,7 @@ $end_info$
+ #include "Interface/Context/Context.h"
+ #include "FEXCore/IR/IR.h"
+ #include "Interface/Core/LookupCache.h"
++#include "Interface/Core/JIT/DebugData.h"
+ 
+ #include "Interface/Core/JIT/JITClass.h"
+ 
+@@ -264,9 +265,17 @@ DEF_OP(CondJump) {
+   auto Op = IROp->C<IR::IROp_CondJump>();
+ 
+   auto TrueTargetLabel = JumpTarget(Op->TrueBlock);
++  // A loop closed by this branch passes no block entry, so its taken path needs a suspend check of its own.
++  const bool CheckBackEdge = TrueTargetLabel->Backward.Location && NeedsSuspendInterruptCheck();
++  ARMEmitter::ForwardLabel NotTaken;
+ 
+   if (Op->FromNZCV) {
+-    b_OrRestart(MapCC(Op->Cond), TrueTargetLabel);
++    if (CheckBackEdge) {
++      // Conditions come in pairs that differ in the low bit.
++      (void)b(static_cast<ARMEmitter::Condition>(FEXCore::ToUnderlying(MapCC(Op->Cond)) ^ 1), &NotTaken);
++    } else {
++      b_OrRestart(MapCC(Op->Cond), TrueTargetLabel);
++    }
+   } else {
+     uint64_t Const;
+     const bool isConst = IsInlineConstant(Op->Cmp2, &Const);
+@@ -279,21 +288,53 @@ DEF_OP(CondJump) {
+ 
+     if (Op->Cond == IR::CondClass::EQ) {
+       LOGMAN_THROW_A_FMT(Const == 0, "CondJump: Expected 0 source");
+-      cbz_OrRestart(Size, Reg, TrueTargetLabel);
++      if (CheckBackEdge) {
++        (void)cbnz(Size, Reg, &NotTaken);
++      } else {
++        cbz_OrRestart(Size, Reg, TrueTargetLabel);
++      }
+     } else if (Op->Cond == IR::CondClass::NEQ) {
+       LOGMAN_THROW_A_FMT(Const == 0, "CondJump: Expected 0 source");
+-      cbnz_OrRestart(Size, Reg, TrueTargetLabel);
++      if (CheckBackEdge) {
++        (void)cbz(Size, Reg, &NotTaken);
++      } else {
++        cbnz_OrRestart(Size, Reg, TrueTargetLabel);
++      }
+     } else if (Op->Cond == IR::CondClass::TSTZ) {
+       LOGMAN_THROW_A_FMT(Const < 64, "CondJump: Expected valid bit source");
+-      tbz_OrRestart(Reg, Const, TrueTargetLabel);
++      if (CheckBackEdge) {
++        (void)tbnz(Reg, Const, &NotTaken);
++      } else {
++        tbz_OrRestart(Reg, Const, TrueTargetLabel);
++      }
+     } else if (Op->Cond == IR::CondClass::TSTNZ) {
+       LOGMAN_THROW_A_FMT(Const < 64, "CondJump: Expected valid bit source");
+-      tbnz_OrRestart(Reg, Const, TrueTargetLabel);
++      if (CheckBackEdge) {
++        (void)tbz(Reg, Const, &NotTaken);
++      } else {
++        tbnz_OrRestart(Reg, Const, TrueTargetLabel);
++      }
+     } else {
+       LOGMAN_THROW_A_FMT(false, "CondJump expected simple condition");
+     }
+   }
+ 
++  if (CheckBackEdge) {
++    // A suspend taken here resumes at the loop head: the branch is already decided, and for LOOP RCX is already
++    // decremented. A target that is not a guest block is inside one instruction (REP), which keeps its own RIP.
++    const auto Target = IR->GetOp<IR::IROp_CodeBlock>(Op->TrueBlock);
++    const bool IsGuestBlock = Target->EntryPoint || Target->GuestEntryOffset;
++    const uint64_t PreviousOffset = DebugData->GuestOpcodes.empty() ? 0 : DebugData->GuestOpcodes.back().GuestEntryOffset;
++    if (IsGuestBlock) {
++      DebugData->GuestOpcodes.push_back({Target->GuestEntryOffset, GetCursorAddress<uint8_t*>() - CodeData.BlockBegin});
++    }
++    EmitSuspendInterruptCheck(TrueTargetLabel);
++    (void)Bind(&NotTaken);
++    if (IsGuestBlock) {
++      DebugData->GuestOpcodes.push_back({PreviousOffset, GetCursorAddress<uint8_t*>() - CodeData.BlockBegin});
++    }
++  }
++
+   PendingTargetLabel = JumpTarget(Op->FalseBlock);
+ }
+ 
+diff --git a/FEXCore/Source/Interface/Core/JIT/JIT.cpp b/FEXCore/Source/Interface/Core/JIT/JIT.cpp
+index 223551de6..da94e5fae 100644
+--- a/FEXCore/Source/Interface/Core/JIT/JIT.cpp
++++ b/FEXCore/Source/Interface/Core/JIT/JIT.cpp
+@@ -776,7 +776,15 @@ void Arm64JITCore::EmitTFCheck() {
+   (void)Bind(&l_TFUnset);
+ }
+ 
+-void Arm64JITCore::EmitSuspendInterruptCheck() {
++bool Arm64JITCore::NeedsSuspendInterruptCheck() const {
++#ifdef _WIN32
++  return true;
++#else
++  return CTX->Config.NeedsPendingInterruptFaultCheck;
++#endif
++}
++
++void Arm64JITCore::EmitSuspendInterruptCheck(ARMEmitter::BiDirectionalLabel* BackEdge) {
+   if (CTX->Config.NeedsPendingInterruptFaultCheck) {
+     // Trigger a fault if there are any pending interrupts
+     // Used only for gdbserver at the moment
+@@ -795,10 +803,19 @@ void Arm64JITCore::EmitSuspendInterruptCheck() {
+   static constexpr uint16_t SuspendMagic {0xCAFE};
+ 
+   ldr(TMP2.W(), STATE_PTR(CpuStateFrame, SuspendDoorbell));
++  if (BackEdge) {
++    cbz_OrRestart(ARMEmitter::Size::i32Bit, TMP2, BackEdge);
++    brk(SuspendMagic);
++    return;
++  }
+   ARMEmitter::ForwardLabel l_NoSuspend;
+   (void)cbz(ARMEmitter::Size::i32Bit, TMP2, &l_NoSuspend);
+   brk(SuspendMagic);
+   (void)Bind(&l_NoSuspend);
++#else
++  if (BackEdge) {
++    b_OrRestart(BackEdge);
++  }
+ #endif
+ }
+ 
+diff --git a/FEXCore/Source/Interface/Core/JIT/JITClass.h b/FEXCore/Source/Interface/Core/JIT/JITClass.h
+index 684ac9d9d..b20e013ec 100644
+--- a/FEXCore/Source/Interface/Core/JIT/JITClass.h
++++ b/FEXCore/Source/Interface/Core/JIT/JITClass.h
+@@ -654,7 +654,9 @@ private:
+   void EmitDivllu(ARMEmitter::Register Quotient, ARMEmitter::Register Remainder, ARMEmitter::Register Upper, ARMEmitter::Register Lower,
+                   ARMEmitter::Register Divisor);
+ 
+-  void EmitSuspendInterruptCheck();
++  bool NeedsSuspendInterruptCheck() const;
++  // With BackEdge the check ends in a branch there instead of falling through.
++  void EmitSuspendInterruptCheck(ARMEmitter::BiDirectionalLabel* BackEdge = nullptr);
+ 
+   void EmitEntryPoint(ARMEmitter::BackwardLabel& HeaderLabel, bool CheckTF);
+ 
+-- 
+2.50.0.windows.1
+
