@@ -155,7 +155,7 @@ object SessionArtifacts {
         collectingLock.lock()
         try {
             var left = java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(timeoutMs)
-            while (collecting.isNotEmpty() && left > 0) left = hurried { collectingDone.awaitNanos(left) }
+            while (collecting.isNotEmpty() && left > 0) left = collectingDone.awaitNanos(left)
         } finally {
             collectingLock.unlock()
         }
