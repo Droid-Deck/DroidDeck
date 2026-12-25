@@ -313,7 +313,7 @@ available=4000 apps=" 413150" swap=64
     def test_a_move_that_ended_early_is_taken_up_again(self):
         # The second is ddspill's status for "later", whatever it says.
         for answer in ('echo "moved 1 MB in 5 stops; stopped early; its stops take too long"',
-                       '{ echo "no answer from the process"; exit 5; }'):
+                       '{ echo "no answer from the process"; exit 5; }', 'kill -9 $$'):
             with self.subTest(answer):
                 tool = self.MOVE + '[ "$1" != 20 ] || %s\n' % answer
                 self.assertEqual([self.ASKED] + self.MOVED + [f'move:{at} {rest}' for at in (780, 1380) for rest in
@@ -413,6 +413,11 @@ available=4000 apps=" 413150" swap=64
                 'else _dd_front=([21]=1); fi; }\nrun 0 200\n')
         log = self.store(body, tool=tool)
         self.assertEqual([m for m in self.MOVED if ' 20 ' not in m], [line for line in log if line.startswith('move:')])
+
+    def test_a_program_that_has_started_another_is_not_moved(self):
+        tool = self.MOVE + '[ "$1" != 10 ] || echo Other.exe > "$ROOT/proc/20/comm"' + chr(10)
+        self.assertEqual([m for m in self.MOVED if ' 20 ' not in m],
+                         [line for line in self.store('run 0 200' + chr(10), tool=tool) if line.startswith('move:')])
 
     def test_programs_a_move_did_not_reach_are_tried_again(self):
         slow = self.MOVE + ('[ -e "$ROOT/go" ] && exit 0\nfor _ in $(seq 500); do [ ! -e "$ROOT/ctl.store.end" ] || '

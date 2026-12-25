@@ -261,7 +261,8 @@ clear_stale_tmp() {
 [ -z "${DD_INSIDE:-}" ] && clear_stale_tmp
 if [ -z "${DD_INSIDE:-}" ]; then
   if [ "${DD_ZRAM:-0}" = 1 ]; then printf 0 > /tmp/.dd-zram; else rm -f /tmp/.dd-zram; fi
-  : >> /tmp/.dd-zram.move
+  # Without this file nothing moves memory, and no write into another process has to wait for a move.
+  if [ "${DD_CLIENT_STORE:-1}" = 0 ]; then rm -f /tmp/.dd-zram.move; else : >> /tmp/.dd-zram.move; fi
   rm -f /tmp/.dd-zram.hold /tmp/.dd-zram.hold.*
   dd if=/dev/zero of=/tmp/.dd-clock bs=8 count=1 conv=notrunc status=none
 fi
@@ -1805,6 +1806,8 @@ case $mode in
                 # Those not reached are tried again as well.
                 [ ! -e /tmp/.dd-zram.store.end ] || { printf '%s\n' "${_helpers[@]:_i}" >> /tmp/.dd-zram.store.again; break; }
                 _i=$((_i + 1))
+                # It may have started another program since.
+                { IFS= read -r _name < "/proc/$_p/comm"; } 2>/dev/null && [ "$_name" = "${_dd_store_names[$_p]}" ] || continue
                 # Chromium's zygotes never answer, and each one asked costs seconds.
                 ! grep -qsa -e --type=zygote "/proc/$_p/cmdline" || continue
                 # How many ms a stop may take. Steam passes the controllers on, and has too many threads for less.
@@ -1821,8 +1824,8 @@ case $mode in
                 _name=$(/usr/local/bin/ddspill "$_p" /var/tmp 512 $_ms 2>&1) || _st=$?
                 _name=${_name##*$'\n'}
                 step "memory: ${_dd_store_names[$_p]} $_p to storage: ${_name:-ended}"
-                # 5: ddspill could not work on it now.
-                case $_ms:$_st:${_name:-} in [0-9]*:5:*|[0-9]*:*moved*"stopped early"*) echo "$_p" >> /tmp/.dd-zram.store.again ;; esac
+                # 5: ddspill could not work on it now. Over 128: it was killed.
+                case $_ms:$_st:${_name:-} in [0-9]*:5:*|[0-9]*:1[2-9][0-9]:*|[0-9]*:*moved*"stopped early"*) echo "$_p" >> /tmp/.dd-zram.store.again ;; esac
               done
             ) &
             _dd_store_pid=$!
