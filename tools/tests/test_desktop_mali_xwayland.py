@@ -4,6 +4,7 @@ import socket
 import shlex
 import subprocess
 import tempfile
+import time
 import threading
 import unittest
 
@@ -77,7 +78,7 @@ printf 'driverID = DRIVER_ID_%s\\ndeviceName = %s\\ndriverInfo = %s\\n' "$id" "$
         self.assertFalse(self.activate(DD_XWAYLAND_REDRAW="on"))
         state, kwin = self.run_desktop()
         self.assertIn("droiddeck-kwin-vulkan", kwin)
-        self.assertNotIn("DD_XWAYLAND_PANVK_ROUTE", kwin)
+        self.assertNotIn("DD_XWAYLAND_PANVK_ROUTE=1", kwin)
         self.assertEqual(state, [self.env["DD_VKBRIDGE_FALLBACK_ICD"], "unset"])
 
     def test_automatic_checks_device_gpu_driver_and_both_package_versions(self):
@@ -126,13 +127,13 @@ printf 'driverID = DRIVER_ID_%s\\ndeviceName = %s\\ndriverInfo = %s\\n' "$id" "$
                 state, kwin = self.run_desktop(**settings)
                 self.assertEqual(state, [self.env["DD_VKBRIDGE_FALLBACK_ICD"], "unset"])
                 self.assertIn("droiddeck-kwin-vulkan", kwin)
-                self.assertNotIn("DD_XWAYLAND_PANVK_ROUTE", kwin)
+                self.assertNotIn("DD_XWAYLAND_PANVK_ROUTE=1", kwin)
                 self.assertNotIn("droiddeck-kwin-mesa", kwin)
 
     def test_neither_route_works_keeps_the_inherited_driver(self):
         state, kwin = self.run_desktop(PROBE="MESA_PANVK")
         self.assertEqual(state, [BRIDGE, self.env["VKBRIDGE_SOCKET"]])
-        self.assertNotIn("DD_XWAYLAND_PANVK_ROUTE", kwin)
+        self.assertNotIn("DD_XWAYLAND_PANVK_ROUTE=1", kwin)
         self.assertNotIn("XDG_CONFIG_DIRS", kwin)
 
     def bottom_launcher(self):
@@ -260,7 +261,50 @@ exit "${SMOKE_STATUS:-0}"''')
             (["-rootless"], {"DD_XWAYLAND_PANVK_ROUTE": "0"}, "stock"),
             (["-rootless"], {"XWL_VERSION": "newer"}, "stock"),
         ]:
-            with self.subTest(args=args, changed=changed):
-                got = subprocess.check_output([path, *args], env=env | changed, text=True,
+            with self.subTest(args=args, changed=changed), tempfile.TemporaryDirectory() as runtime:
+                got = subprocess.check_output([path, *args], env=env | {"XDG_RUNTIME_DIR": runtime} | changed, text=True,
                                               stderr=subprocess.DEVNULL).splitlines()
                 self.assertEqual(got, [expected, *args])
+
+    def test_a_server_that_keeps_ending_draws_in_software_for_that_compositor_only(self):
+        stock = self.program("stock-Xwayland", 'echo "stock ${XWAYLAND_NO_GLAMOR:-gpu}"')
+        path = self.program("wrapper", self.script("droiddeck-xwayland").replace(
+            "/usr/bin/Xwayland", shlex.quote(str(stock))))
+        compositor = 'for start in 1 2 3 4; do "$0" "$@"; done; exit 0'
+        record = self.root / "starts"
+
+        def starts(*args, **changed):
+            return subprocess.check_output(["sh", "-c", compositor, path, *args], text=True,
+                                           env=self.env | {"DD_XWAYLAND_STARTS": str(record)} | changed,
+                                           stderr=subprocess.DEVNULL, timeout=10).splitlines()
+
+        for _ in range(2):
+            record.unlink(missing_ok=True)
+            self.assertEqual(starts(":1", "-rootless"), ["stock gpu"] * 2 + ["stock 1"] * 2)
+        self.assertEqual(starts("-version"), ["stock gpu"] * 4)
+        self.assertEqual(starts("-rootless", DD_XWAYLAND_STARTS=str(self.root / "missing/starts")), ["stock gpu"] * 4)
+        self.assertEqual(starts("-rootless", DD_XWAYLAND_STARTS=""), ["stock gpu"] * 4)
+        record.write_text("%d\n" % (time.time() - 700) * 5)
+        self.assertEqual(starts("-rootless"), ["stock gpu"] + ["stock 1"] * 3)
+        record.write_text("%d\n" % (time.time() - 700))
+        self.assertEqual(starts("-rootless"), ["stock gpu"] + ["stock 1"] * 3)
+
+    def test_each_compositor_starts_its_own_count_and_a_declined_redraw_drops_an_inherited_route(self):
+        for settings, route in ((dict(DD_XWAYLAND_REDRAW="off"), "unset"),
+                                (dict(DD_XWAYLAND_REDRAW="on"), "1")):
+            with self.subTest(settings=settings):
+                _, kwin = self.run_desktop(**settings)
+                report = shlex.quote(str(self.program("report-kwin",
+                    'printf "%s\\n" "${DD_XWAYLAND_PANVK_ROUTE-unset}" "$DD_XWAYLAND_STARTS" "$$"; echo 1 >"$DD_XWAYLAND_STARTS"')))
+                launcher = self.program("launch-kwin", kwin.replace(
+                    "/usr/local/bin/droiddeck-kwin-mesa /usr/bin/kwin_wayland", report).replace(
+                    "/usr/bin/kwin_wayland", report))
+                env = self.env | {"DD_XWAYLAND_PANVK_ROUTE": "1", "XDG_RUNTIME_DIR": str(self.root)}
+                seen, record, pid = subprocess.check_output([launcher], env=env, text=True, timeout=10).splitlines()
+                self.assertEqual(seen, route)
+                self.assertEqual(record, str(self.root / ("droiddeck-xwayland-starts." + pid)))
+                self.assertIn('rm -f "$DD_XWAYLAND_STARTS"', kwin)
+
+    def test_every_desktop_starts_the_display_server_through_the_fallback(self):
+        launcher = next(line for line in DESKTOP.splitlines() if "GALLIUM_THREAD=0 exec /usr/bin/kwin_wayland" in line)
+        self.assertIn("/usr/local/libexec/droiddeck-kwin:$PATH", launcher)
