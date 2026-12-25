@@ -314,14 +314,16 @@ class EnhancedSessionLogShareTest {
     @Test fun anInterruptedRecoverysNotesStayOutOfTheArchives() {
         val session = tmp.newFolder("2026-11-04-09-steam")
         session.resolve("session.log").writeText("safe\n")
-        session.resolve(SessionArtifacts.RECOVERY_COPIED).writeText("12 34 web.txt\n")
+        session.resolve(SessionArtifacts.RECOVERY_COPIED).writeText("recovery-note 12 34 web.txt\n")
 
         val zips = EnhancedSessionLogShare.create(app, session)
 
         assertTrue(zips.isNotEmpty())
         zips.forEach { zip ->
             ZipFile(zip).use { archive ->
-                assertFalse(archive.entries().toList().any { it.name.endsWith(SessionArtifacts.RECOVERY_COPIED) })
+                archive.entries().toList().forEach { entry ->
+                    assertFalse(entry.name, archive.getInputStream(entry).bufferedReader().readText().contains("recovery-note"))
+                }
             }
         }
         assertTrue(session.resolve(SessionArtifacts.RECOVERY_COPIED).isFile)
