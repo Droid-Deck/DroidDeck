@@ -283,6 +283,7 @@ public final class WaylandCompositor {
                                                      String nativeLibDir, boolean allowDriverFallback);
 
     public static native void nativeSetSurface(Surface surface);
+    public static native void nativeDisplayRotated();
     public static native boolean nativeWaitSurface(int timeoutMs);
 
     public static native void nativeSendPointer(int action, int x, int y);

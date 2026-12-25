@@ -22,6 +22,8 @@ object SessionEvents {
             SessionState.failureCode = null
             SessionState.failureMessage = null
             SessionState.failureStatus = null
+            SessionState.endedByChildLimit = false
+            SessionState.limitedRetry = null
             SessionState.logDirectory = dir
             SessionState.logFile = File(dir, "session.log")
             SessionState.eventsFile = File(dir, "events.jsonl")

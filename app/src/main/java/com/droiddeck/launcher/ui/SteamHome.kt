@@ -38,6 +38,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -287,6 +288,7 @@ internal fun CapsuleWall(
     modifier: Modifier = Modifier,
     owned: List<Pair<Int, java.io.File>> = emptyList(),
     featured: List<com.droiddeck.launcher.frontend.SteamFeatured.Game> = emptyList(),
+    pictures: Boolean = LauncherPictures.held,
 ) {
     val pal = LocalPalette.current
     val blank = remember(pal) { WallCapsule(Brush.linearGradient(listOf(pal.surface, pal.background)), edge = pal.line) }
@@ -296,7 +298,7 @@ internal fun CapsuleWall(
         val store = if (owned.isEmpty()) featured.filter { shown.add(it.appId) }.map { it.name to it.art } else emptyList()
         (library + store).take((WALL_DISTINCT - games.size).coerceAtLeast(0))
     }
-    TiltedWall(games.size + padding.size, driftMs, modifier) { i ->
+    TiltedWall(games.size + padding.size, driftMs, modifier, pictures = pictures) { i ->
         when {
             i < games.size -> WallCapsule(artBrush(hueOf(games[i].name)), games[i].art)
             i - games.size < padding.size -> padding[i - games.size].let { (seed, art) -> WallCapsule(artBrush(hueOf(seed)), art) }
@@ -316,6 +318,7 @@ internal fun TiltedWall(
     capH: androidx.compose.ui.unit.Dp = 168.dp,
     gap: androidx.compose.ui.unit.Dp = 14.dp,
     corner: androidx.compose.ui.unit.Dp = 10.dp,
+    pictures: Boolean = LauncherPictures.held,
     capsule: (index: Int) -> WallCapsule,
 ) {
     val still = Motion.scale == 0f
@@ -355,7 +358,13 @@ internal fun TiltedWall(
         val barH = with(density) { 12.dp.toPx() }
         val indexOf = { c: Int, i: Int -> if (count == 0) 0 else (c * 5 + (i % perRun) * 3) % count }
         val shown = remember(count, columns, perRun) { (0 until columns).flatMap { c -> (0 until perRun).map { indexOf(c, it) } }.distinct() }
+        // A stopped window keeps what its last frame drew, so the wall leaves as a whole and not only its pictures.
+        if (!pictures) return@BoxWithConstraints
         val looks = HashMap<Int, Pair<WallCapsule, Painter?>>(shown.size * 2)
+        // Compose can keep a removed node and its draw block for a long time, so the pictures leave the map with the wall.
+        val drawn = remember { arrayOfNulls<HashMap<Int, Pair<WallCapsule, Painter?>>>(1) }
+        drawn[0] = looks
+        DisposableEffect(Unit) { onDispose { drawn[0]?.clear() } }
         for (index in shown) key(index) {
             val look = capsule(index)
             looks[index] = look to (look.art?.let { rememberCapsuleArt(it, cap, radius) } ?: look.icon?.let { rememberIcon(it) })

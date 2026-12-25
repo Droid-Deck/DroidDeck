@@ -1060,6 +1060,7 @@
     <string name="store_starting">Käynnistyy…</string>
     <string name="store_categories">Luokat</string>
     <string name="store_unreachable">Flathubia ei tavoitettu. Tarkista yhteytesi ja yritä uudelleen.</string>
+    <string name="steam_store_unreachable">Steamia ei tavoitettu. Tarkista yhteytesi ja yritä uudelleen.</string>
     <string name="store_try_again">Yritä uudelleen</string>
     <string name="store_search_label">Hae Flathubista</string>
     <string name="store_search_placeholder">Firefox, pelit, emulaattorit…</string>
@@ -2889,6 +2890,7 @@
     <string name="library_display_title">Näytä nimi</string>
     <string name="library_display_size">Näytä koko</string>
     <string name="library_display_ratings">Näytä arviot</string>
+    <string name="library_display_store_names">Näytä kauppojen nimet</string>
     <string name="stores_sort_last_played">Viimeksi pelatut</string>
     <string name="stores_sort_recently_installed">Viimeksi asennetut</string>
     <string name="stores_sort_title_asc">Nimi A–Ö</string>
@@ -2986,6 +2988,7 @@
     <string name="stores_kv_steam_on">lisätty Steamiin asennuksen yhteydessä (Deck-käyttöliittymä + Steam Input)</string>
     <string name="stores_downloads_empty">Ei latauksia</string>
     <string name="stores_dl_paused">Keskeytetty</string>
+    <string name="stores_dl_waiting_network">Odotetaan verkkoyhteyttä…</string>
     <string name="stores_dl_queued">Jonossa</string>
     <string name="stores_dl_queued_at">Jonossa · #%1$d</string>
     <string name="stores_dl_cancelled">Peruutettu</string>
@@ -4299,6 +4302,14 @@
     <string name="gog_repair_action">Korjaa tiedostot</string>
     <string name="gog_refresh_action">Päivitä asennus</string>
     <string name="gog_select_patch">Valitse</string>
+    <string name="stores_install_build">Versio</string>
+    <string name="gog_mac_hint">Toimii Machlatorilla ilman Protonia.</string>
+    <string name="gog_mac_unusable">Tämän pelin macOS-versio vaatii Intel-Macin, eikä sitä voi käyttää tässä.</string>
+    <string name="gog_switch">Vaihda %1$s-versioon</string>
+    <string name="gog_switch_saves">Versioilla on tällä laitteella erilliset tallennukset.</string>
+    <string name="gog_switch_later">%1$s-versio poistetaan, kun lataus on valmis.</string>
+    <string name="gog_switch_first">%1$s-versio poistetaan ennen latauksen alkua.</string>
+    <string name="cloud_mac_local">GOGissa ei ole pilvitallennuksia macOS-versiolle. Tallennukset pysyvät tällä laitteella.</string>
     <string name="stores_gamejolt_not_owned">Ei Game Jolt-kirjastossasi</string>
     <string name="stores_gamejolt_no_build">Ei Windows-latausta tälle pelille</string>
     <string name="stores_gamejolt_no_exe">Latauksesta ei löytynyt Windows-peliä</string>

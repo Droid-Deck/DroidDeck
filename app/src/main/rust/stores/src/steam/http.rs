@@ -27,6 +27,7 @@ pub fn get(url: &str, timeout: Duration, ca_bundle_path: &str) -> Result<Respons
 async fn get_async(url: &str, timeout: Duration, ca_bundle_path: &str) -> Result<Response, String> {
     let mut builder = reqwest::Client::builder()
         .user_agent(USER_AGENT)
+        .referer(false)
         .connect_timeout(crate::fetch_tuning::connect_timeout())
         .timeout(timeout);
     if !ca_bundle_path.is_empty() {

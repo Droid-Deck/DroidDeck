@@ -199,6 +199,7 @@ class SessionService : Service() {
         suspendAttemptFailed = false
         updateSuspendPolicy()
     }
+    @Volatile private var openedGen = -1
     @Volatile private var sessionGen = 0
     // What this session's agent observer is told when a game comes to the front (null in a thawed session)
     private var gameFocusListener: ((Long) -> Unit)? = null
@@ -548,7 +549,7 @@ class SessionService : Service() {
             resolvedGameId?.let { watchGameExit(it, gen, ++gameExitWatchToken) }
         }
         acquireLocks()
-        Thread({
+        val starter = Thread({
             OrphanReaper.reap("session starting")
             ProtonExtras.awaitReplacement(120_000)
             runCatching { ProtonExtras.dropDeclinedRequests(this) }.onFailure { Log.w(TAG, "declined Proton requests", it) }
@@ -557,7 +558,9 @@ class SessionService : Service() {
                 if (appId != null) SteamInputOverride.clearEmptyGamepadOverrides(this, appId)
             }
             runSession(gen, launchSteamUrl, frontendSteamGame)
-        }, "session-start").start()
+        }, "session-start")
+        starter.start()
+        StartStallWatch.watch(starter, { gen != sessionGen || openedGen == gen })
         return START_NOT_STICKY
     }
 
@@ -718,12 +721,12 @@ class SessionService : Service() {
             Log.i(TAG, "session stopped while its files were staging")
             return
         }
-        SessionArtifacts.awaitCollections()
+        SessionArtifacts.hurried { SessionArtifacts.awaitCollections() }
         if (!stillStarting()) {
             Log.i(TAG, "session stopped while earlier session logs were being collected")
             return
         }
-        SessionArtifacts.finishAbandoned(this, beforeGuestStart = true)
+        SessionArtifacts.hurried { SessionArtifacts.finishAbandoned(this, beforeGuestStart = true) }
         VacDiagnostics.arm(this)
         com.droiddeck.launcher.agent.AgentGuest.reset(this, gameFocusListener)
         com.droiddeck.launcher.stores.gog.GogComet.begin()
@@ -732,6 +735,7 @@ class SessionService : Service() {
 
         com.droiddeck.launcher.runtime.HostWatchdog.acquire(this, gen)
         val sessionDir = openSessionFolder()
+        openedGen = gen
         try {
             SessionEvents.step("game-environment") {
                 com.droiddeck.launcher.runtime.BattleNet.ensureDefaults(this, SessionState.program)
@@ -1156,6 +1160,10 @@ class SessionService : Service() {
             synchronized(saveStateLock) {
                 deferred = snapshotSaving && savingGen == gen
                 saved = snapshotSaved
+            }
+            if (program == null && !deferred && !saved) synchronized(stopLock) {
+                if (gen == sessionGen && SessionState.running && !SessionState.stopRequested)
+                    SessionState.endedByChildLimit = com.droiddeck.launcher.core.PhantomProcessLimit.noteSessionEnd(this, code)
             }
             if (deferred) {
                 mainHandler.post {
@@ -1853,7 +1861,7 @@ class SessionService : Service() {
                 Log.w(TAG, "added games: ${root.host} is not a readable folder this session")
             }
         }
-        for ((host, guest) in com.droiddeck.launcher.stores.StoreInstallRoot.externalRootsForXodus(this)) {
+        for ((host, guest) in com.droiddeck.launcher.stores.StoreInstallRoot.externalRootsForSession(this)) {
             if (host.isDirectory && host.canRead()) {
                 File(LinuxRuntime.rootDir(this), guest.removePrefix("/")).mkdirs()
                 binds.add(host.path + ":" + guest)

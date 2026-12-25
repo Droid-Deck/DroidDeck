@@ -1066,6 +1066,7 @@
     <string name="store_starting">Spouští se…</string>
     <string name="store_categories">Kategorie</string>
     <string name="store_unreachable">Nepodařilo se spojit s Flathub. Zkontrolujte připojení a zkuste to znovu.</string>
+    <string name="steam_store_unreachable">Nepodařilo se spojit se službou Steam. Zkontrolujte připojení a zkuste to znovu.</string>
     <string name="store_try_again">Zkusit znovu</string>
     <string name="store_search_label">Hledat na Flathub</string>
     <string name="store_search_placeholder">Firefox, hry, emulátory…</string>
@@ -2943,6 +2944,7 @@
     <string name="library_display_title">Zobrazit název</string>
     <string name="library_display_size">Zobrazit velikost</string>
     <string name="library_display_ratings">Zobrazit hodnocení</string>
+    <string name="library_display_store_names">Zobrazit názvy obchodů</string>
     <string name="stores_sort_last_played">Nedávno hrané</string>
     <string name="stores_sort_recently_installed">Nedávno nainstalované</string>
     <string name="stores_sort_title_asc">Název A–Z</string>
@@ -3040,6 +3042,7 @@
     <string name="stores_kv_steam_on">přidáno do Steamu při instalaci (Deck UI + Steam Input)</string>
     <string name="stores_downloads_empty">Žádná stahování</string>
     <string name="stores_dl_paused">Pozastaveno</string>
+    <string name="stores_dl_waiting_network">Čeká se na připojení k síti…</string>
     <string name="stores_dl_queued">V čekání</string>
     <string name="stores_dl_queued_at">V čekání · #%1$d</string>
     <string name="stores_dl_cancelled">Zrušeno</string>
@@ -4381,6 +4384,14 @@
     <string name="gog_repair_action">Opravit soubory</string>
     <string name="gog_refresh_action">Obnovit instalaci</string>
     <string name="gog_select_patch">Vybrat</string>
+    <string name="stores_install_build">Verze</string>
+    <string name="gog_mac_hint">Běží přes Machlator, bez Protonu.</string>
+    <string name="gog_mac_unusable">Verze této hry pro macOS vyžaduje Mac s procesorem Intel a zde ji nelze spustit.</string>
+    <string name="gog_switch">Přepnout na verzi pro %1$s</string>
+    <string name="gog_switch_saves">Obě verze mají na tomto zařízení oddělené uložené pozice.</string>
+    <string name="gog_switch_later">Verze pro %1$s se odstraní po dokončení stahování.</string>
+    <string name="gog_switch_first">Verze pro %1$s se odstraní před začátkem stahování.</string>
+    <string name="cloud_mac_local">GOG nemá pro verzi pro macOS cloudové ukládání. Pozice zůstanou v tomto zařízení.</string>
     <string name="stores_gamejolt_not_owned">Není ve vaší knihovně Game Jolt</string>
     <string name="stores_gamejolt_no_build">Pro tuto hru není ke stažení verze pro Windows</string>
     <string name="stores_gamejolt_no_exe">Ve stahování nebyla nalezena hra pro Windows</string>

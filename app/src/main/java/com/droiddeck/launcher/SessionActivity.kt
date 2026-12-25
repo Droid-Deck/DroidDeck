@@ -999,12 +999,14 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) {
+            noteDisplayRotation(displayId)
             notifyActivityDisplayStateChanged(displayId)
             refreshSecondScreenDisplays()
             updateBottomGame()
             updateOnScreenControls()
         }
         override fun onDisplayRemoved(displayId: Int) {
+            seenRotations.delete(displayId)
             if (refreshActivityDisplayId() && started) {
                 SessionService.setActivityDisplay(this@SessionActivity, sessionActivityDisplayId)
             }
@@ -1013,12 +1015,26 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             updateOnScreenControls()
         }
         override fun onDisplayChanged(displayId: Int) {
+            noteDisplayRotation(displayId)
             notifyActivityDisplayStateChanged(displayId)
             followPanelRefresh(displayId)
             updateBottomGame()
             refreshSecondScreenDisplays()
             updateOnScreenControls()
         }
+    }
+
+    private val seenRotations = android.util.SparseIntArray()
+
+    @Suppress("DEPRECATION")
+    private fun noteDisplayRotation(displayId: Int) {
+        if (!started) return
+        // Any display: the game may be shown on another one than this activity.
+        val rotation = displayManager.getDisplay(displayId)?.rotation ?: return
+        val before = seenRotations.get(displayId, -1)
+        if (rotation == before) return
+        seenRotations.put(displayId, rotation)
+        if (before != -1) com.droiddeck.launcher.wayland.WaylandCompositor.nativeDisplayRotated()
     }
 
     @Suppress("DEPRECATION")
@@ -1128,6 +1144,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
         if (!SessionState.running && com.droiddeck.launcher.stores.steam.SteamStore.blocksSession(intent)) {
             runtimeRemovalBlocked = true
+            com.droiddeck.launcher.stores.steam.SteamStore.pauseWaiting()
             android.widget.Toast.makeText(this, R.string.steam_store_session_wait, android.widget.Toast.LENGTH_SHORT).show()
             finish()
             return
@@ -1227,7 +1244,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         bridge.setStickDeadZone(ControllerPrefs.deadZone(this))
         bridge.setBuiltinPad(SessionState.mode != SessionService.MODE_STEAM || SessionPrefs.builtinPad(this))
         padBridge = bridge
-        inputRouter = InputRouter(inputOutput).also { bridge.setInputRouter(it); DeckControls.setRouter(it); physicalInputBindings = com.droiddeck.launcher.input.PhysicalInputBindings(it) }
+        inputRouter = InputRouter(inputOutput, momentum = { ControllerPrefs.trackpadMomentum(this) }).also { bridge.setInputRouter(it); DeckControls.setRouter(it); physicalInputBindings = com.droiddeck.launcher.input.PhysicalInputBindings(it) }
         if (RedMagicAirTriggers.supported(this)) {
             airTriggerInput = AirTriggerInput(bridge, ::holdOnScreen, ::airTriggerTouched)
             RedMagicAirTriggers.restore(this)
@@ -4460,9 +4477,15 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun retrySession() {
         val again = Intent(intent)
+        val limit = com.droiddeck.launcher.core.PhantomProcessLimit
+        val limited = SessionState.endedByChildLimit && activeSessionMode() == SessionService.MODE_STEAM && limit.blocksSteam(limit.read(this))
         closeAtOnce = true
         finish()
-        startActivity(again)
+        if (limited) {
+            SessionState.limitedRetry = again
+            startActivity(Intent(this, FrontEndActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+        } else startActivity(again)
     }
 
     private class EndHint(val text: String, val evenOnSuccess: Boolean = false, val repair: Boolean = false, val appInfo: Boolean = false)
@@ -4511,8 +4534,17 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun sessionExitHint(status: Int): EndHint? {
         val (crashed, killed) = com.droiddeck.launcher.gpu.VkBridgeComponent.endedDuringSession()
         val hint = if (status == 0) bridgeCrashedHint(crashed) ?: bridgeKilledHint(killed) ?: sessionEndHint(SessionState.logFile)
-            else runtimeDamageHint() ?: bridgeCrashedHint(crashed) ?: bridgeKilledHint(killed) ?: sessionEndHint(SessionState.logFile) ?: startFailureHint()
+            else childLimitHint(status) ?: runtimeDamageHint() ?: bridgeCrashedHint(crashed) ?: bridgeKilledHint(killed) ?: sessionEndHint(SessionState.logFile) ?: startFailureHint()
         return hint?.takeIf { status != 0 || it.evenOnSuccess }
+    }
+
+    // before the bridge's: Android's trim can take the bridge's server with the session
+    private fun childLimitHint(status: Int): EndHint? {
+        val limit = com.droiddeck.launcher.core.PhantomProcessLimit
+        if (status == 0 || !SessionState.endedByChildLimit) return null
+        val state = limit.read(this)
+        if (!limit.blocksSteam(state)) return null
+        return EndHint(getString(R.string.phantom_warning, limit.title(this, state), limit.gateInstructions(this, state), "").trim())
     }
 
     private fun bridgeCrashedHint(crashed: com.droiddeck.launcher.gpu.VkBridgeComponent.Crashed?): EndHint? {
@@ -7810,6 +7842,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         started = true
         if (::hud.isInitialized) hud.setBackgrounded(false)
         refreshActivityDisplayId()
+        for (shown in displayManager.displays) noteDisplayRotation(shown.displayId)
         displayManager.registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
         com.droiddeck.launcher.input.DualScreen.watchTaken(bottomScreenListener)
         for (name in arrayOf("peak_refresh_rate", "min_refresh_rate")) {
@@ -8807,6 +8840,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         runOnUiThread {
             if (isFinishing || isDestroyed) return@runOnUiThread
             loading.visible = false
+            com.droiddeck.launcher.ui.LauncherPictures.sessionShown(this)
             hud.start()
             if (started) {
                 settleDualScreenControls()

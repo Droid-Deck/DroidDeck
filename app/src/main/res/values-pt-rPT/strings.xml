@@ -1055,6 +1055,7 @@
     <string name="store_starting">A iniciar…</string>
     <string name="store_categories">Categorias</string>
     <string name="store_unreachable">Não foi possível aceder ao Flathub. Verifique a sua ligação e tente novamente.</string>
+    <string name="steam_store_unreachable">Não foi possível aceder ao Steam. Verifique a sua ligação e tente novamente.</string>
     <string name="store_try_again">Tentar novamente</string>
     <string name="store_search_label">Pesquisar no Flathub</string>
     <string name="store_search_placeholder">Firefox, jogos, emuladores…</string>
@@ -2921,6 +2922,7 @@
     <string name="library_display_title">Mostrar título</string>
     <string name="library_display_size">Mostrar tamanho</string>
     <string name="library_display_ratings">Mostrar classificações</string>
+    <string name="library_display_store_names">Mostrar nomes das lojas</string>
     <string name="stores_sort_last_played">Jogados recentemente</string>
     <string name="stores_sort_recently_installed">Instalados recentemente</string>
     <string name="stores_sort_title_asc">Título A–Z</string>
@@ -3018,6 +3020,7 @@
     <string name="stores_kv_steam_on">adicionado ao Steam na instalação (interface Deck + Steam Input)</string>
     <string name="stores_downloads_empty">Sem transferências</string>
     <string name="stores_dl_paused">Em pausa</string>
+    <string name="stores_dl_waiting_network">A aguardar ligação à rede…</string>
     <string name="stores_dl_queued">Em fila</string>
     <string name="stores_dl_queued_at">Em fila · #%1$d</string>
     <string name="stores_dl_cancelled">Cancelada</string>
@@ -4353,6 +4356,14 @@
     <string name="gog_repair_action">Reparar ficheiros</string>
     <string name="gog_refresh_action">Renovar instalação</string>
     <string name="gog_select_patch">Selecionar</string>
+    <string name="stores_install_build">Versão</string>
+    <string name="gog_mac_hint">Funciona através do Machlator, sem o Proton.</string>
+    <string name="gog_mac_unusable">A versão macOS deste jogo precisa de um Mac com Intel e não funciona aqui.</string>
+    <string name="gog_switch">Mudar para a versão %1$s</string>
+    <string name="gog_switch_saves">As duas versões têm jogos guardados separados neste dispositivo.</string>
+    <string name="gog_switch_later">A versão %1$s é removida quando a transferência terminar.</string>
+    <string name="gog_switch_first">A versão %1$s é removida antes do início da transferência.</string>
+    <string name="cloud_mac_local">A GOG não tem jogos guardados na nuvem para a versão macOS. Ficam neste dispositivo.</string>
     <string name="stores_gamejolt_not_owned">Não está na sua biblioteca do Game Jolt</string>
     <string name="stores_gamejolt_no_build">Sem transferência para Windows deste jogo</string>
     <string name="stores_gamejolt_no_exe">Não foi encontrado nenhum jogo para Windows na transferência</string>

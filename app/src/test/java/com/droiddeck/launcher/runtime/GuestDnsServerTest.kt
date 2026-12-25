@@ -9,6 +9,7 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.Socket
+import java.net.SocketException
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -119,6 +120,9 @@ class GuestDnsServerTest {
                 Thread.sleep(20)
             } catch (_: ConnectException) {
                 refused = true
+            } catch (_: SocketException) {
+                // Linux resets a connection that was still in the queue when the listener closed.
+                Thread.sleep(20)
             }
         }
         assertTrue(refused)

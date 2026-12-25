@@ -5262,7 +5262,10 @@ int droiddeck_key_is_down(uint32_t evdev) {
 static struct wl_event_source *g_stats_timer;
 volatile unsigned g_zero_copy_last;
 
+#define SWAPCHAIN_IDLE_TICKS 3
+
 static int on_stats_timer(void *data) {
+    static int idle_ticks;
     int windows = 0;
     struct surface *s;
     wl_list_for_each(s, &g_toplevels, toplevel_link) windows++;
@@ -5307,6 +5310,8 @@ static int on_stats_timer(void *data) {
                        g_perf.commit_waits, g_perf.commit_wait_limits, drops, aimed_next, aimed_later, aimed_even);
 #undef PERF_MS
         memset(&g_perf, 0, sizeof(g_perf));
+        idle_ticks = zero_copy + layer_frames > 0 && !vp.presents ? idle_ticks + 1 : 0;
+        if (idle_ticks >= SWAPCHAIN_IDLE_TICKS && !g_mirror_capture) vkp_release_idle_swapchain();
     }
     const uint64_t game = g_game_frames - g_pace.game_frames_seen;
     if (g_pace.ticks || g_pace.renders || game || g_pace.reattaches || g_pace.null_attaches || g_pace.distinct ||

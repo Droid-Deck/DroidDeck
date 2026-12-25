@@ -1066,6 +1066,7 @@
     <string name="store_starting">Запуск…</string>
     <string name="store_categories">Категории</string>
     <string name="store_unreachable">Не удалось подключиться к Flathub. Проверьте подключение к сети и повторите попытку.</string>
+    <string name="steam_store_unreachable">Не удалось подключиться к Steam. Проверьте подключение к сети и повторите попытку.</string>
     <string name="store_try_again">Повторить</string>
     <string name="store_search_label">Поиск в Flathub</string>
     <string name="store_search_placeholder">Firefox, игры, эмуляторы…</string>
@@ -2944,6 +2945,7 @@
     <string name="library_display_title">Показывать название</string>
     <string name="library_display_size">Показывать размер</string>
     <string name="library_display_ratings">Показывать оценки</string>
+    <string name="library_display_store_names">Показывать названия магазинов</string>
     <string name="stores_sort_last_played">Недавно запущенные</string>
     <string name="stores_sort_recently_installed">Недавно установленные</string>
     <string name="stores_sort_title_asc">Название А–Я</string>
@@ -3041,6 +3043,7 @@
     <string name="stores_kv_steam_on">добавляется в Steam при установке (интерфейс Deck + Steam Input)</string>
     <string name="stores_downloads_empty">Нет загрузок</string>
     <string name="stores_dl_paused">Приостановлено</string>
+    <string name="stores_dl_waiting_network">Ожидание подключения к сети…</string>
     <string name="stores_dl_queued">В очереди</string>
     <string name="stores_dl_queued_at">В очереди · №%1$d</string>
     <string name="stores_dl_cancelled">Отменено</string>
@@ -4382,6 +4385,14 @@
     <string name="gog_repair_action">Восстановить файлы</string>
     <string name="gog_refresh_action">Обновить установку</string>
     <string name="gog_select_patch">Выбрать</string>
+    <string name="stores_install_build">Версия</string>
+    <string name="gog_mac_hint">Работает через Machlator, без Proton.</string>
+    <string name="gog_mac_unusable">Версии этой игры для macOS нужен Mac с процессором Intel, здесь она не запустится.</string>
+    <string name="gog_switch">Перейти на версию для %1$s</string>
+    <string name="gog_switch_saves">У каждой версии на этом устройстве свои сохранения.</string>
+    <string name="gog_switch_later">Версия для %1$s удаляется после завершения загрузки.</string>
+    <string name="gog_switch_first">Версия для %1$s удаляется до начала загрузки.</string>
+    <string name="cloud_mac_local">У GOG нет облачных сохранений для версии macOS. Они остаются на этом устройстве.</string>
     <string name="stores_gamejolt_not_owned">Нет в вашей библиотеке Game Jolt</string>
     <string name="stores_gamejolt_no_build">Для этой игры нет загрузки для Windows</string>
     <string name="stores_gamejolt_no_exe">В загрузке не найдена игра для Windows</string>

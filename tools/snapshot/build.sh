@@ -28,6 +28,8 @@ fi
 mkdir -p "$out/usr/local/bin" "$out/usr/local/lib/droiddeck-snapshot"
 
 "$cc" -O2 -Wall -Wextra -mbranch-protection=standard -o "$out/usr/local/bin/ddsnap" "$here/ddsnap.c"
+"$cc" -O2 -Wall -Wextra -mbranch-protection=standard -I"$root/tools/linuxfs/preload" \
+  -o "$out/usr/local/bin/ddspill" "$here/ddspill.c"
 
 bash "$here/vkshim/platform.sh" "$work"
 # gen.py writes next to itself: a copy keeps the generated sources out of the tree.
@@ -43,5 +45,5 @@ python3 "$here/wlrelay/gen.py" "$work/wlproto_gen.c" "$here/wlrelay/protocols/wa
   -o "$out/usr/local/bin/ddwlrelay" "$here/wlrelay/wlrelay.c" "$work/wlproto_gen.c"
 
 strip=${STRIP:-${cc%gcc*}strip}
-"$strip" --strip-unneeded "$out/usr/local/bin/ddsnap" "$out/usr/local/bin/ddwlrelay" \
+"$strip" --strip-unneeded "$out/usr/local/bin/ddsnap" "$out/usr/local/bin/ddspill" "$out/usr/local/bin/ddwlrelay" \
   "$out/usr/local/lib/droiddeck-snapshot/libvkshim.so"
