@@ -405,6 +405,16 @@ cat /tmp/.dd-zram >> "$ROOT/log"
                          self.store('beside=1; run 0 181; begun\n' + self.LOAD + 'run 182 182; wait; beside=; run 183 400\n',
                                     tool=slow))
 
+    def test_a_loaded_session_does_not_wait_for_whatever_has_the_old_jobs_number(self):
+        again = ['ask:261 10 12 control 1', 'move:381 10 /var/tmp 512', 'move:381 12 /var/tmp 512']
+        # A thread of the loaded session may have the number: here the shell itself stands for it.
+        self.assertEqual([self.ASKED] + self.MOVED + again,
+                         self.store('run 0 200\n_dd_store_pid=$$\n' + self.LOAD + 'run 201 400\n'))
+
+    def test_the_number_of_an_ended_job_is_forgotten(self):
+        self.assertEqual([self.ASKED] + self.MOVED + ['pid '],
+                         self.store('run 0 200\necho "pid $_dd_store_pid" >> "$ROOT/log"\n'))
+
     def test_storage_is_written_by_one_job_at_a_time(self):
         slow = self.MOVE + 'for _ in $(seq 500); do [ ! -e "$ROOT/go" ] || exit 0; sleep 0.01; done\n'
         # The other game ends it before the second helper.

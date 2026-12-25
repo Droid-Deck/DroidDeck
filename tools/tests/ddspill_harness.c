@@ -837,6 +837,9 @@ int main(int argc, char **argv) {
   setvbuf(stdout, NULL, _IONBF, 0);
   if (argc < 3) return 2;
   as_loaded(argv);
+  // another copy of the library, mapped below the program's own as a restorer's is
+  const char *second = getenv("SECOND");
+  if (second && !dlopen(second, RTLD_NOW)) return 79;
   const char *mode = argv[1];
   directory = argv[argc - 1];
   snprintf(end_file, sizeof end_file, "%s/end", directory);

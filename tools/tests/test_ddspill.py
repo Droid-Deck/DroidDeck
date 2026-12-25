@@ -187,6 +187,15 @@ class DdspillTest(unittest.TestCase):
             self.skipTest("nothing went to swap")
         self.assertEqual(0, code, text)
 
+    def test_the_tool_finds_the_process_own_copy_of_the_library(self):
+        second = self.dir / "restorer"
+        second.mkdir()
+        shutil.copy(self.dir / "libddsession.so", second)
+        code, text = self.run_mode("whole", str(self.dir / "ddspill"), SECOND=str(second / "libddsession.so"))
+        if code == 77:
+            self.skipTest("nothing went to swap")
+        self.assertEqual(0, code, text)
+
 
 if __name__ == "__main__":
     unittest.main()

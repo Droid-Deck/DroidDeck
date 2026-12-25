@@ -1675,11 +1675,14 @@ case $mode in
         # zram, and what they have not read back two minutes later is moved there. Runs beside this loop.
         dd_client_store() {
           [ -x /usr/local/bin/ddspill ] && [ "${DD_CLIENT_STORE:-1}" != 0 ] || return 0
+          # An ended job's number is soon another thread's, and kill -0 would take that for the job: forget it.
+          [ -z "$_dd_store_pid" ] || kill -0 "$_dd_store_pid" 2>/dev/null || _dd_store_pid=
           # Only a restore writes the clock shift. A loaded session has everything back in memory, so it starts over.
+          # Its processes have other real numbers, so the job's may be anyone's: told to end, and not waited for.
           if [ /tmp/.dd-clock-shift -nt /tmp/.dd-zram.store.loaded ]; then
             printf 1 > /tmp/.dd-zram.store.loaded
-            [ -z "$_dd_store_pid" ] || ! kill -0 "$_dd_store_pid" 2>/dev/null || : > /tmp/.dd-zram.store.end
-            _dd_store_from=$SECONDS _dd_store_step=0
+            [ -z "$_dd_store_pid" ] || : > /tmp/.dd-zram.store.end
+            _dd_store_pid= _dd_store_from=$SECONDS _dd_store_step=0
           fi
           if [ "$_dd_game" != 1 ] || [ "$_dd_focus" != 0 ] || [ "$_dd_store_apps" != "$_dd_apps" ]; then
             [ -z "$_dd_store_pid" ] || ! kill -0 "$_dd_store_pid" 2>/dev/null || : > /tmp/.dd-zram.store.end
