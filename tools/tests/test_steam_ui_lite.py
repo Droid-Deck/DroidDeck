@@ -92,10 +92,10 @@ if (scenario === "unowned-marker-failure") {
   return;
 }
 if (scenario === "owned-state") {
-  const handler = { ours: true, stopped: false, tick: () => "paused" };
+  const handler = { ours: true, stopped: false, last: 42, tick: () => "paused" };
   window.__droiddeckDlPause = handler;
   const state = eval(require("fs").readFileSync(script, "utf8"));
-  console.log(JSON.stringify({ state, ours: handler.ours, stopped: handler.stopped,
+  console.log(JSON.stringify({ state, ours: handler.ours, stopped: handler.stopped, last: handler.last,
     hasHandler: window.__droiddeckDlPause === handler, hasRecovery: !!window.__droiddeckDlPauseRecovery }));
   return;
 }
@@ -322,9 +322,7 @@ class ScriptTest(unittest.TestCase):
         self.assertEqual(r["flag"], "1")
 
     def test_live_resume_marker_failure_cannot_authorize_a_second_resume(self):
-        harness = DOWNLOAD_HARNESS.replace(
-            'removeItem: k => { if (failRemove) throw Error("blocked"); delete store[k]; }',
-            'removeItem: k => { if (scenario === "live-resume-marker-failure" && calls.includes("resume:0")) throw Error("blocked"); delete store[k]; }')
+        harness = DOWNLOAD_HARNESS
         with tempfile.TemporaryDirectory() as tmp:
             prior = Path(tmp, "pause.js")
             prior.write_text(LIVE["DOWNLOAD_PAUSE_JS"])
@@ -343,6 +341,15 @@ class ScriptTest(unittest.TestCase):
         r = self.node(DOWNLOAD_HARNESS, script, "none", "1")
         self.assertEqual(r["first"], "deferred")
         self.assertEqual(r["calls"], [])
+
+    def test_undecided_auto_stops_new_pauses_without_extending_idle_deadline(self):
+        script = LIVE["DOWNLOAD_PAUSE_UNDO_JS"].replace("const deferOwned = false;", "const deferOwned = true;")
+        r = self.node(DOWNLOAD_HARNESS, script, "owned-state", "1")
+        self.assertEqual(r["state"], "owned")
+        self.assertTrue(r["stopped"])
+        self.assertEqual(r["last"], 42)
+        self.assertTrue(r["hasHandler"])
+        self.assertFalse(r["hasRecovery"])
         self.assertEqual(r["flag"], "1", "Auto must preserve the live owner's marker until the compositor decision")
 
     def test_failed_stale_marker_cleanup_preserves_pause_and_enabled_handler(self):
