@@ -4502,6 +4502,13 @@
     <string name="steam_store_linux_build">Acest joc își instalează versiunea pentru Linux. Instalează-l din Steam.</string>
     <string name="game_zoom_title">Zoom joc</string>
     <string name="game_zoom_hint">Reglați mărirea jocului între 100% și 300%</string>
+    <string name="desktop_lock">Blocare desktop cu PIN</string>
+    <string name="desktop_lock_new">PIN nou (4–8 cifre)</string>
+    <string name="desktop_lock_confirm">Confirmați PIN-ul</string>
+    <string name="desktop_lock_enter">Introduceți PIN-ul</string>
+    <string name="desktop_lock_wrong">PIN greșit</string>
+    <string name="desktop_lock_invalid">Folosiți între 4 și 8 cifre</string>
+    <string name="desktop_lock_mismatch">PIN-urile nu se potrivesc</string>
     <string name="glasses_shortcut_group">Comandă rapidă în joc</string>
     <string name="glasses_show_shortcut">Afișează comanda rapidă Smart Glasses</string>
     <string name="glasses_show_shortcut_hint">Afișează butonul plutitor Smart Glasses peste joc.</string>

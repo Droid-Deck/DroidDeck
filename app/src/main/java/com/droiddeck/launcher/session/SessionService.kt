@@ -256,6 +256,8 @@ class SessionService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_STOP -> {
+                if (intent.hasExtra(DesktopLock.EXTRA_UNLOCK_SOURCE) &&
+                    !DesktopLock.currentSession(intent.getStringExtra(DesktopLock.EXTRA_UNLOCK_SOURCE), SessionState.instanceId, SessionState.running)) return START_NOT_STICKY
                 Log.i(TAG, "stop requested from the notification")
                 stopSession(0)
                 return START_NOT_STICKY
@@ -1351,6 +1353,7 @@ class SessionService : Service() {
         SessionState.logFile = sessionLog
         SessionState.logDirectory = sessionDir
         SessionState.sessionId = sessionDir.name
+        SessionState.instanceId = java.util.UUID.randomUUID().toString()
         SessionState.eventsFile = File(sessionDir, "events.jsonl")
         SessionEvents.record("session.logs_ready", mapOf("logDir" to sessionDir.path))
         if (EnhancedDiagnostics.isActive(this, sessionDir)) SessionEvents.record("diagnostics.enhanced", mapOf("schema" to 1))
@@ -2671,6 +2674,16 @@ class SessionService : Service() {
                     .putExtra(EXTRA_STEAM_UI, ui)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 if (url.isNotEmpty()) next.putExtra(EXTRA_STEAM_URL, url)
+                if (DesktopLock.requiresUnlock(DesktopLock.enabled(this@SessionService), session, ui)) {
+                    val unlock = DesktopLock.handoff(session, ui, url)?.copy(source = SessionState.instanceId) ?: return
+                    val home = unlock.put(Intent(this@SessionService, com.droiddeck.launcher.FrontEndActivity::class.java))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        if (gen != sessionGen || !SessionState.running) return@post
+                        startActivity(home)
+                    }
+                    return
+                }
                 SessionState.queueRelaunch(next)
                 android.os.Handler(android.os.Looper.getMainLooper()).post { stopSession(0, relaunch = true) }
             }
@@ -3555,7 +3568,14 @@ class SessionService : Service() {
             if (SessionState.running) context.startService(Intent(context, SessionService::class.java).setAction(ACTION_SAVE_SNAPSHOT))
         }
 
-        fun stop(context: Context) {
+        fun stop(context: Context, source: String? = null) {
+            if (source != null) {
+                if (DesktopLock.currentSession(source, SessionState.instanceId, SessionState.running)) {
+                    context.startService(Intent(context, SessionService::class.java).setAction(ACTION_STOP)
+                        .putExtra(DesktopLock.EXTRA_UNLOCK_SOURCE, source))
+                }
+                return
+            }
             if (!SessionState.running) {
                 SessionState.stopRequested = true
                 SessionState.installCancellation?.cancel()

@@ -92,6 +92,9 @@ object SessionState {
     var snapshotsOn by mutableStateOf(false)
     @Volatile var pipActive = false
     @Volatile
+    var instanceId: String? = null
+
+    @Volatile
     var program: String? = null
     @Volatile
     var programArgs: List<String> = emptyList()
