@@ -260,7 +260,26 @@ exit "${SMOKE_STATUS:-0}"''')
             (["-rootless"], {"DD_XWAYLAND_PANVK_ROUTE": "0"}, "stock"),
             (["-rootless"], {"XWL_VERSION": "newer"}, "stock"),
         ]:
-            with self.subTest(args=args, changed=changed):
-                got = subprocess.check_output([path, *args], env=env | changed, text=True,
+            with self.subTest(args=args, changed=changed), tempfile.TemporaryDirectory() as runtime:
+                got = subprocess.check_output([path, *args], env=env | {"XDG_RUNTIME_DIR": runtime} | changed, text=True,
                                               stderr=subprocess.DEVNULL).splitlines()
                 self.assertEqual(got, [expected, *args])
+
+    def test_a_server_that_keeps_ending_draws_in_software_for_that_compositor_only(self):
+        stock = self.program("stock-Xwayland", 'echo "stock ${XWAYLAND_NO_GLAMOR:-gpu}"')
+        path = self.program("wrapper", self.script("droiddeck-xwayland").replace(
+            "/usr/bin/Xwayland", shlex.quote(str(stock))))
+        compositor = 'for start in 1 2 3 4; do "$0" "$@"; done; exit 0'
+
+        def starts(*args, **changed):
+            return subprocess.check_output(["sh", "-c", compositor, path, *args], env=self.env | changed, text=True,
+                                           stderr=subprocess.DEVNULL, timeout=10).splitlines()
+
+        for _ in range(2):
+            self.assertEqual(starts(":1", "-rootless"), ["stock gpu"] * 2 + ["stock 1"] * 2)
+        self.assertEqual(starts("-version"), ["stock gpu"] * 4)
+        self.assertEqual(starts("-rootless", XDG_RUNTIME_DIR=str(self.root / "missing")), ["stock gpu"] * 4)
+
+    def test_every_desktop_starts_the_display_server_through_the_fallback(self):
+        launcher = next(line for line in DESKTOP.splitlines() if "GALLIUM_THREAD=0 exec /usr/bin/kwin_wayland" in line)
+        self.assertIn("/usr/local/libexec/droiddeck-kwin:$PATH", launcher)

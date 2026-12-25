@@ -1,4 +1,14 @@
 #!/bin/sh
+case " $* " in
+    *" -rootless "*)
+        starts=${XDG_RUNTIME_DIR:-/nonexistent}/droiddeck-xwayland-starts.$PPID
+        if [ -z "${XWAYLAND_NO_GLAMOR+x}" ] && { echo >>"$starts"; } 2>/dev/null &&
+            [ "$(wc -l <"$starts")" -gt 2 ]; then
+            export XWAYLAND_NO_GLAMOR=1
+            echo "== Xwayland: ended twice in this session; drawing in software." >&2
+        fi
+        ;;
+esac
 [ "${DD_XWAYLAND_PANVK_ROUTE:-}" = 1 ] && [ -z "${XWAYLAND_NO_GLAMOR+x}" ] ||
     exec /usr/bin/Xwayland "$@"
 rootless=false
