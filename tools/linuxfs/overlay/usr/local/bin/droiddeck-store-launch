@@ -1916,6 +1916,7 @@ def ea_listed_launcher(offers, compat_data, launch_dir):
     if isinstance(answer, dict) and (answer.get("ok") or answer.get("reason") == "no-launcher"):
         try:
             if answer.get("ok"):
+                kept.parent.mkdir(parents=True, exist_ok=True)
                 kept.write_text(json.dumps({"offers": offers, "launcher": answer}))
             else:
                 kept.unlink(missing_ok=True)
@@ -1925,7 +1926,8 @@ def ea_listed_launcher(offers, compat_data, launch_dir):
     try:
         known = json.loads(kept.read_text())
         if known["offers"] == offers and known["launcher"]["ok"]:
-            log("steam ea: EA did not answer, using the launcher it named before")
+            if launch_dir:
+                log("steam ea: EA did not answer, using the launcher it named before")
             return known["launcher"]
     except (OSError, ValueError, KeyError, TypeError):
         pass

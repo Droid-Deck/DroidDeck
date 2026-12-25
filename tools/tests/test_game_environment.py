@@ -2389,14 +2389,18 @@ class GameEnvironmentTest(unittest.TestCase):
     def test_an_older_ea_title_skips_the_ea_app_only_with_a_program_from_ea(self):
         path = "[HKEY_LOCAL_MACHINE\\SOFTWARE\\EA\\Install Dir]Older.exe"
         cases = (
-            (True, {"ok": True, "path": path}, True),
-            (True, {"ok": True, "path": "Other.exe"}, False),
-            (True, {"ok": False, "reason": "no-launcher"}, False),
-            (True, None, False),
-            (False, {"ok": True, "path": path}, False),
+            (True, {"ok": True, "path": path}, "new", True),
+            (True, {"ok": True, "path": path}, "unwritable", False),
+            (True, {"ok": True, "path": "Other.exe"}, "new", False),
+            (True, {"ok": False, "reason": "no-launcher"}, "new", False),
+            (True, None, "new", False),
+            (False, {"ok": True, "path": path}, "new", False),
         )
-        for signed_in, launcher, expected in cases:
-            with self.subTest(signed_in=signed_in, launcher=launcher), tempfile.TemporaryDirectory() as tmp:
+        for signed_in, launcher, data, expected in cases:
+            with self.subTest(signed_in=signed_in, launcher=launcher, data=data), tempfile.TemporaryDirectory() as tmp:
+                compat_data = Path(tmp) / data
+                if data == "unwritable":
+                    compat_data.write_bytes(b"")
                 folder = Path(tmp) / "steamapps/common/Older"
                 (folder / "__Installer/LOC").mkdir(parents=True)
                 (folder / "Older.exe").write_bytes(b"MZ")
@@ -2412,7 +2416,7 @@ class GameEnvironmentTest(unittest.TestCase):
 
                 store["steam_ea_manifest"].__globals__["ask"] = ask
                 store["ask"] = ask
-                env = {"STEAM_COMPAT_DATA_PATH": tmp, "DD_LAUNCH_DIR": tmp, "STEAM_COMPAT_INSTALL_PATH": str(folder)}
+                env = {"STEAM_COMPAT_DATA_PATH": str(compat_data), "DD_LAUNCH_DIR": tmp, "STEAM_COMPAT_INSTALL_PATH": str(folder)}
                 with patch.dict(MODULE["can_skip_ea_install_script"].__globals__, {"load_store_launch": lambda: store}):
                     self.assertIs(expected, MODULE["can_skip_ea_install_script"](env))
                 self.assertEqual(["ea-signed-in"] + ["ea-launcher"] * signed_in, asked)
