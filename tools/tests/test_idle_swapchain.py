@@ -10,7 +10,9 @@ SOURCE = ROOT / 'app/src/main/cpp/waylandcomp/src/vk_present.c'
 
 HARNESS = r'''
 #include <assert.h>
+#include <stdatomic.h>
 #include <stdint.h>
+static atomic_int g_display_rotated;
 typedef struct { uint32_t width, height; } VkExtent2D;
 typedef void ANativeWindow;
 static int g_dev_state=1, g_fifo_fault, g_fifo_backdrop=1, g_swap_is_hdr=1;
@@ -54,6 +56,11 @@ int main(void) {
     now_ns+=200000000LL; assert(swapchain_still_released());
     window_w=2000; assert(swapchain_still_released());
     now_ns+=200000000LL; assert(!swapchain_still_released() && !g_swap_released);
+
+    g_swapchain=2; atomic_store(&g_display_rotated, 1);
+    assert(vkp_release_idle_swapchain() && swapchain_still_released());
+    atomic_store(&g_display_rotated, 1);
+    assert(!swapchain_still_released() && !g_swap_released);
 
     g_swapchain=2; idle_fails=1;
     assert(!vkp_release_idle_swapchain() && !g_swap_released && g_dev_state==-3);

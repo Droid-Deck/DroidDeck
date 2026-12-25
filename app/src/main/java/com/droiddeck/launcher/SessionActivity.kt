@@ -1013,12 +1013,24 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             updateOnScreenControls()
         }
         override fun onDisplayChanged(displayId: Int) {
+            noteDisplayRotation(displayId)
             notifyActivityDisplayStateChanged(displayId)
             followPanelRefresh(displayId)
             updateBottomGame()
             refreshSecondScreenDisplays()
             updateOnScreenControls()
         }
+    }
+
+    private var seenRotation = -1
+
+    @Suppress("DEPRECATION")
+    private fun noteDisplayRotation(displayId: Int) {
+        if (!started || displayId != sessionActivityDisplayId) return
+        val rotation = displayRotation()
+        if (rotation == seenRotation) return
+        seenRotation = rotation
+        com.droiddeck.launcher.wayland.WaylandCompositor.nativeDisplayRotated()
     }
 
     @Suppress("DEPRECATION")

@@ -21,6 +21,7 @@
 #include <sys/system_properties.h>
 #include <unistd.h>
 #include <errno.h>
+#include <stdatomic.h>
 #include <poll.h>
 #include <linux/sync_file.h>
 #include <sys/ioctl.h>
@@ -199,6 +200,7 @@ static int g_base_black;
 static int g_fifo_backdrop;
 static int g_fifo_fault;
 static int g_swap_released, g_released_w, g_released_h;
+static atomic_int g_display_rotated;
 static int64_t g_backdrop_retry_ns, g_backdrop_wait_ns;
 static int g_backdrop_wait_w, g_backdrop_wait_h;
 
@@ -2965,6 +2967,8 @@ static void check_surface_changed(int defer) {
 
 static int swapchain_still_released(void) {
     if (!g_swap_released) return 0;
+    /* A half turn keeps the window size; only a new swapchain reads the new transform. */
+    if (atomic_exchange(&g_display_rotated, 0)) { g_swap_released = 0; return 0; }
     const int64_t now = perf_now();
     if (now - g_surface_checked_ns < 100000000LL) return 1;
     g_surface_checked_ns = now;
@@ -2972,6 +2976,8 @@ static int swapchain_still_released(void) {
     g_swap_released = 0;
     return 0;
 }
+
+void vkp_display_rotated(void) { atomic_store(&g_display_rotated, 1); }
 
 int vkp_release_idle_swapchain(void) {
     if (g_dev_state != 1 || !g_swapchain || !g_window || g_fifo_fault || vkp_quest_layer_presentation() ||
@@ -2985,6 +2991,7 @@ int vkp_release_idle_swapchain(void) {
     g_released_w = ANativeWindow_getWidth(g_window);
     g_released_h = ANativeWindow_getHeight(g_window);
     g_surface_checked_ns = perf_now();
+    atomic_store(&g_display_rotated, 0);
     g_swap_released = 1;
     droiddeck_log("gpu", "the game's display layer covers the screen: %u idle %ux%u buffers of the screen swapchain given back",
                images, g_extent.width, g_extent.height);
