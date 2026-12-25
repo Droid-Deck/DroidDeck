@@ -12,7 +12,7 @@ import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
-internal enum class GogOperation { UPDATE, REPAIR, PATCH, REFRESH }
+internal enum class GogOperation { UPDATE, REPAIR, PATCH, REFRESH, SWITCH }
 
 internal data class GogInstallRecord(
     val id: String,
@@ -26,21 +26,28 @@ internal data class GogInstallRecord(
     val manifest: JSONObject = JSONObject(),
     val files: JSONArray = JSONArray(),
     val verified: Boolean = true,
+    /** The installed build's platform in GOG's terms. Records without one hold a Windows build. */
+    val os: String = WINDOWS,
 ) {
+    val isMac: Boolean get() = os == GogMac.OS
+
     fun json() = JSONObject().put("schema", 1).put("id", id).put("source", source)
         .put("generation", generation).put("build", build).put("version", version).put("branch", branch)
         .put("language", language).put("products", JSONArray(products)).put("manifest", manifest)
-        .put("files", files).put("verified", verified)
+        .put("files", files).put("verified", verified).put("os", os)
 
     fun write(folder: File) = GogFiles.write(File(GogFiles.dir(folder), "installed.json"), json())
 
     companion object {
+        const val WINDOWS = "windows"
+
         fun parse(o: JSONObject): GogInstallRecord {
             require(o.optInt("schema") == 1) { "Unsupported GOG installation record" }
             return GogInstallRecord(o.getString("id"), o.getString("source"), o.optInt("generation"),
                 o.optString("build"), o.optString("version"), o.optString("branch"), o.optString("language", "en-US"),
                 o.optJSONArray("products")?.strings().orEmpty().ifEmpty { listOf(o.getString("id")) },
-                o.optJSONObject("manifest") ?: JSONObject(), o.optJSONArray("files") ?: JSONArray(), o.optBoolean("verified", true))
+                o.optJSONObject("manifest") ?: JSONObject(), o.optJSONArray("files") ?: JSONArray(), o.optBoolean("verified", true),
+                o.optString("os").ifEmpty { WINDOWS })
         }
 
         fun read(folder: File): GogInstallRecord? = GogFiles.read(File(GogFiles.dir(folder), "installed.json"))?.let(::parse)
@@ -57,7 +64,7 @@ internal data class GogInstallRecord(
             return GogInstallRecord(sidecar.id, if (legacy != null || sidecar.installVersion.isNotBlank()) "depot" else "offline",
                 legacy?.optInt("generation", if (build.isNotBlank()) 2 else 0) ?: if (build.isNotBlank()) 2 else 0,
                 build, info?.optString("versionName").orEmpty(), language = sidecar.extra[com.droiddeck.launcher.stores.StoreLanguage.EXTRA] ?: "en-US",
-                products = (listOf(sidecar.id) + ids).distinct()).also { it.write(folder) }
+                products = (listOf(sidecar.id) + ids).distinct(), os = if (sidecar.isMac) GogMac.OS else WINDOWS).also { it.write(folder) }
         }
     }
 }
@@ -146,7 +153,8 @@ internal object GogFiles {
         } || f.length() == 0L
     }
 
-    fun validate(files: JSONArray, folder: File, cancelled: AtomicBoolean? = null) {
+    /** [leaving] names what is on disk now and will be gone before [files] arrive. */
+    fun validate(files: JSONArray, folder: File, cancelled: AtomicBoolean? = null, leaving: Set<String> = emptySet()) {
         val base = folder.canonicalFile
         val paths = HashSet<String>()
         val components = HashMap<String, String>()
@@ -170,7 +178,8 @@ internal object GogFiles {
                     val childPresent = if (parentPresent) {
                         val existing = listings.getOrPut(parent) { parent.list()?.groupBy { it.lowercase(Locale.ROOT) } }
                         if (existing != null) {
-                            val matched = existing[part.lowercase(Locale.ROOT)].orEmpty()
+                            val above = relative.dropLast(part.length)
+                            val matched = existing[part.lowercase(Locale.ROOT)].orEmpty().filter { it == part || above + it !in leaving }
                             require(matched.all { it == part }) { "An existing path differs only by case: $path" }
                             if (matched.isNotEmpty()) require(!Files.isSymbolicLink(child.toPath())) { "GOG path is a symbolic link: $path" }
                             matched.isNotEmpty()
@@ -180,7 +189,11 @@ internal object GogFiles {
                             Files.exists(child.toPath(), LinkOption.NOFOLLOW_LINKS)
                         }
                     } else false
-                    exists[child] = childPresent
+                    // A file where a folder has to be, or the reverse, can only be replaced if it is leaving.
+                    val folderWanted = relative.length < path.length || file.optBoolean("directory")
+                    val clash = childPresent && child.isDirectory != folderWanted
+                    require(!clash || relative in leaving) { "An existing file or folder is in the way: $path" }
+                    exists[child] = childPresent && !clash
                 }
                 parent = child
             }
@@ -193,8 +206,8 @@ internal fun JSONArray.strings(): List<String> = (0 until length()).map { optStr
 
 internal data class GogBuild(val id: String, val version: String, val generation: Int, val branch: String, val link: String) {
     companion object {
-        fun select(builds: JSONObject, pinned: String = "", branch: String = ""): GogBuild? {
-            val items = builds.optJSONArray("items")?.objects().orEmpty().filter { it.optString("os", "windows") == "windows" }
+        fun select(builds: JSONObject, pinned: String = "", branch: String = "", os: String = GogInstallRecord.WINDOWS): GogBuild? {
+            val items = builds.optJSONArray("items")?.objects().orEmpty().filter { it.optString("os", GogInstallRecord.WINDOWS) == os }
             val item = if (pinned.isNotBlank()) items.firstOrNull { it.optString("build_id") == pinned || it.optString("legacy_build_id") == pinned }
                 else items.firstOrNull { it.optString("branch").let { b -> (if (b == "null") "" else b) == branch } }
             return item?.let { GogBuild(it.optString("build_id"), it.optString("version_name"), it.optInt("generation", 2),
