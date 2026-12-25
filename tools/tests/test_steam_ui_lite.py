@@ -91,35 +91,6 @@ if (scenario === "unowned-marker-failure") {
     unsafeAfterRollback: !!window.__droiddeckDlPauseMarkerUnsafe, flag: store.droiddeckDownloadsPaused ?? null }));
   return;
 }
-if (scenario === "file-dialog-duplicate-invalid") {
-  const helper = Object.create(Helper.prototype);
-  helper.chooser = null;
-  helper.steam_root = "/nonexistent";
-  helper.page = { evaluate: () => true };
-  helper.finish_chooser = (id, path) => steps.push([id, path]);
-  const events = [
-    { method: "Runtime.bindingCalled", params: { name: "droiddeckFileDialog", payload: JSON.stringify({ id: 17, options: [] }) } },
-    { method: "Runtime.bindingCalled", params: { name: "droiddeckFileDialog", payload: JSON.stringify({ id: 17, options: {} }) } },
-  ];
-  const opened = [];
-  helper.open_chooser = payload => {
-    const req = JSON.parse(payload);
-    if (!req.options || typeof req.options !== "object" || Array.isArray(req.options)) return false;
-    opened.push(req.id);
-    return true;
-  };
-  const requests = new Set();
-  for (const e of events) {
-    if (e.params.name !== "droiddeckFileDialog") continue;
-    const payload = e.params.payload;
-    try {
-      const ident = Number(JSON.parse(payload).id);
-      if (!requests.has(ident) && helper.open_chooser(payload)) requests.add(ident);
-    } catch {}
-  }
-  console.log(JSON.stringify({ opened, requests: [...requests] }));
-  return;
-}
 if (scenario === "owned-state") {
   const handler = { ours: true, stopped: false, last: 42, tick: () => "paused" };
   window.__droiddeckDlPause = handler;
@@ -367,10 +338,21 @@ class ScriptTest(unittest.TestCase):
         self.assertEqual(r["flag"], "1")
 
     def test_invalid_file_dialog_options_do_not_consume_a_valid_request_id(self):
-        r = self.node(DOWNLOAD_HARNESS, LIVE["DOWNLOAD_PAUSE_UNDO_JS"], "file-dialog-duplicate-invalid", "")
-        self.assertEqual(r["opened"], [17])
-        self.assertEqual(r["requests"], [17])
-
+        helper = object.__new__(LIVE["Helper"])
+        events = [
+            {"method": "Runtime.bindingCalled", "params": {"name": LIVE["FILE_BINDING"],
+             "payload": json.dumps({"id": 17, "options": []})}},
+            {"method": "Runtime.bindingCalled", "params": {"name": LIVE["FILE_BINDING"],
+             "payload": json.dumps({"id": 17, "options": {}})}},
+        ]
+        helper.page = mock.Mock()
+        helper.page.drain.return_value = events
+        helper.open_chooser = mock.Mock(side_effect=lambda payload: isinstance(
+            json.loads(payload).get("options"), dict))
+        helper.vr_launch = None
+        helper.drain()
+        self.assertEqual(helper.open_chooser.call_count, 2)
+        self.assertEqual(json.loads(helper.open_chooser.call_args_list[1].args[0])["options"], {})
     def test_auto_defers_a_stale_marker_until_ownership_is_known(self):
         script = LIVE["DOWNLOAD_PAUSE_UNDO_JS"].replace("const deferOwned = false;", "const deferOwned = true;")
         r = self.node(DOWNLOAD_HARNESS, script, "none", "1")
