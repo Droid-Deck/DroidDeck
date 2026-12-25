@@ -58,9 +58,8 @@ int main(void) {
     now_ns+=200000000LL; assert(!swapchain_still_released() && !g_swap_released);
 
     g_swapchain=2; atomic_store(&g_display_rotated, 1);
-    assert(vkp_release_idle_swapchain() && swapchain_still_released());
-    atomic_store(&g_display_rotated, 1);
-    assert(!swapchain_still_released() && !g_swap_released);
+    /* A turn that no new swapchain has read yet survives the release. */
+    assert(vkp_release_idle_swapchain() && !swapchain_still_released() && !g_swap_released);
 
     g_swapchain=2; idle_fails=1;
     assert(!vkp_release_idle_swapchain() && !g_swap_released && g_dev_state==-3);

@@ -1421,6 +1421,7 @@ static int swap_init_locked(void) {
     if (!sup) { SWLOGE("present: queue can't present to the window"); return -1; }
 
     VkSurfaceCapabilitiesKHR caps;
+    atomic_store(&g_display_rotated, 0);
     g_vk.GetPhysicalDeviceSurfaceCapabilitiesKHR(g_pd, g_surface, &caps);
     g_surface_transform = caps.currentTransform;
     g_surface_transform_known = 1;
@@ -2991,7 +2992,6 @@ int vkp_release_idle_swapchain(void) {
     g_released_w = ANativeWindow_getWidth(g_window);
     g_released_h = ANativeWindow_getHeight(g_window);
     g_surface_checked_ns = perf_now();
-    atomic_store(&g_display_rotated, 0);
     g_swap_released = 1;
     droiddeck_log("gpu", "the game's display layer covers the screen: %u idle %ux%u buffers of the screen swapchain given back",
                images, g_extent.width, g_extent.height);
