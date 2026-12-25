@@ -94,6 +94,12 @@ class IdleSwapchainTest(unittest.TestCase):
             ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=10)
             self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
 
+    def test_the_first_display_change_is_not_taken_for_a_turn(self):
+        root = Path(__file__).resolve().parents[2]
+        text = (root / 'app/src/main/java/com/droiddeck/launcher/SessionActivity.kt').read_text(encoding='utf-8')
+        seeded = text.find('seenRotation = displayRotation()\n        displayManager.registerDisplayListener(')
+        self.assertNotEqual(seeded, -1)
+
 
 if __name__ == '__main__':
     unittest.main()

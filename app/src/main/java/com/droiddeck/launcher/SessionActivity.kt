@@ -7822,6 +7822,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         started = true
         if (::hud.isInitialized) hud.setBackgrounded(false)
         refreshActivityDisplayId()
+        seenRotation = displayRotation()
         displayManager.registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
         com.droiddeck.launcher.input.DualScreen.watchTaken(bottomScreenListener)
         for (name in arrayOf("peak_refresh_rate", "min_refresh_rate")) {
