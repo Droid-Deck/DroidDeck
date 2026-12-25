@@ -86,16 +86,16 @@ class SessionBusTest(unittest.TestCase):
         functions = "".join(re.search(r"^%s\(\) \{\n.*?^\}\n" % name, SESSION.read_text(), re.M | re.S).group(0)
                             for name in ("stop_session_bus", "steam_setup_failed"))
         script = functions + """
-"$1" 30 & pid=$! session_bus_pid=$! _dd_bus=$2
-until read -r comm < /proc/$pid/comm && [ "$comm" = "${1##*/}" ]; do sleep 0.01; done
+python3 -c 'import time; print("up", flush=True); time.sleep(30)' "--address=unix:path=$2" > "$1.up" & pid=$!
+session_bus_pid=$pid _dd_bus=$1
+until [ -s "$1.up" ]; do sleep 0.01; done
 trap 'sleep 0.1; jobs -pr | grep -qx $pid && echo alive || echo ended; kill -9 $pid' EXIT
 steam_setup_failed 3
 """
-        for name, expected in (("dbus-daemon", "ended"), ("other", "alive")):
-            program, bus = self.bin / name, self.runtime / "bus-1"
-            shutil.copy(shutil.which("sleep"), program)
+        bus = self.runtime / "bus-1"
+        for address, expected in ((bus, "ended"), (self.runtime / "bus-16", "alive")):
             bus.touch()
-            result = subprocess.run(["bash", "-c", script, "x", str(program), str(bus)], capture_output=True, text=True,
+            result = subprocess.run(["bash", "-c", script, "x", str(bus), str(address)], capture_output=True, text=True,
                                     env={"PATH": "/usr/bin:/bin"}, timeout=30)
             self.assertEqual((3, expected), (result.returncode, result.stdout.split()[-1]), result.stderr)
             self.assertFalse(bus.exists())

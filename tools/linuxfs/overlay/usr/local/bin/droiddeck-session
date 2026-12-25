@@ -119,8 +119,8 @@ fi
 stop_session_bus() {
   [ -n "${_dd_bus:-}" ] || return 0
   # Once the bus has ended, its number may be another program's.
-  if [ -n "${session_bus_pid:-}" ] && { IFS= read -r _dd_comm < "/proc/$session_bus_pid/comm"; } 2>/dev/null &&
-     [ "$_dd_comm" = dbus-daemon ]; then
+  if [ -n "${session_bus_pid:-}" ] &&
+     grep -qzxF -- "--address=unix:path=$_dd_bus" "/proc/$session_bus_pid/cmdline" 2>/dev/null; then
     kill "$session_bus_pid" 2>/dev/null || :
   fi
   rm -f "$_dd_bus"
