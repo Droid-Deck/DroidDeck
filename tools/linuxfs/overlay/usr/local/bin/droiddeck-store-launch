@@ -1842,7 +1842,7 @@ STEAM_EA_CLIENT = "drive_c/Program Files/Electronic Arts/EA Desktop/EA Desktop/E
 EA_DESKTOP_PARENT = "drive_c/Program Files/Electronic Arts/EA Desktop"
 EA_DESKTOP_MARKERS = ("EABackgroundService.exe", "EADesktop.exe")
 EA_DESKTOP_REG_RE = re.compile(r'(Electronic Arts\\\\EA Desktop\\\\)EA Desktop(\\\\|\\"|")', re.IGNORECASE)
-STEAM_EA_OFFER = re.compile(r"^(Origin\.OFR\.[0-9]+\.[0-9]+)\.dat$", re.IGNORECASE)
+STEAM_EA_OFFER = re.compile(r"^(?:(Origin\.OFR\.[0-9]+\.[0-9]+)|(OFB-EAST|DR)([0-9]+))\.dat$", re.IGNORECASE)
 REPLACED = 13
 STEAM_EA_LOCALES = {
     "arabic": ("ar_SA",), "brazilian": ("pt_BR",), "bulgarian": ("bg_BG",), "czech": ("cs_CZ",), "danish": ("da_DK",),
@@ -1882,19 +1882,38 @@ def ea_manifest(folder):
     launcher = next((l for l in launchers if not l[2]), launchers[0] if launchers else None)
     version = root.find("buildMetaData/gameVersion")
     titles = {e.get("locale"): (e.text or "").strip() for e in root.iter("gameTitle") if e.get("locale")}
+    if not titles:
+        titles = {e.get("locale"): (e.findtext("title") or "").strip() for e in root.iter("localeInfo") if e.get("locale")}
     listed = [l.strip() for l in (root.findtext("installMetaData/locales") or "").split(",") if l.strip()]
-    exe = None
-    if launcher is not None:
-        relative = re.sub(r"^\[[^\]]*\]", "", launcher[0]).replace("{installLocation}", "").lstrip("\\/")
-        exe = find_case(folder, relative)
     return {
         "contentIds": contents,
-        "exe": exe if exe is not None and exe.is_file() else None,
+        "exe": ea_program(folder, launcher[0]) if launcher is not None else None,
+        "launcher": launcher is not None,
         "parameters": launcher[1] if launcher else "",
-        "version": version.get("version", "") if version is not None else "",
+        "version": version.get("version", "") if version is not None else root.get("gameVersion", ""),
         "title": titles.get("en_US") or next(iter(titles.values()), "") or Path(folder).name,
         "locales": listed or list(titles),
     }
+
+
+def ea_program(folder, launch_path):
+    relative = re.sub(r"^\[[^\]]*\]", "", launch_path).replace("{installLocation}", "").lstrip("\\/")
+    exe = find_case(folder, relative) if relative else None
+    return exe if exe is not None and exe.is_file() else None
+
+
+def steam_ea_manifest(folder, launch_dir):
+    manifest, offers = ea_manifest(folder), steam_ea_offers(folder)
+    if manifest is None or manifest["launcher"] or not manifest["contentIds"] or not offers or not launch_dir:
+        return manifest
+    answer = ask(Path(launch_dir) / "stores", {"op": "ea-launcher", "store": "ea", "offers": offers}, timeout=20.0)
+    if not isinstance(answer, dict) or not answer.get("ok"):
+        log("steam ea: no launcher from EA (%s)" % ((answer or {}).get("reason") or "no answer"))
+        return manifest
+    content = str(answer.get("contentId") or "")
+    contents = [content] * (content in manifest["contentIds"]) + [c for c in manifest["contentIds"] if c != content]
+    return dict(manifest, launcher=True, exe=ea_program(folder, str(answer.get("path") or "")),
+                parameters=str(answer.get("parameters") or ""), contentIds=contents)
 
 
 def steam_ea_offers(folder):
@@ -1903,7 +1922,7 @@ def steam_ea_offers(folder):
         names = sorted(p.name for p in loc.iterdir()) if loc is not None and loc.is_dir() else []
     except OSError:
         names = []
-    return [m.group(1) for m in map(STEAM_EA_OFFER.match, names) if m]
+    return [m.group(1) or "%s:%s" % (m.group(2).upper(), m.group(3)) for m in map(STEAM_EA_OFFER.match, names) if m]
 
 
 def steam_game_language(folder, appid):
@@ -1998,7 +2017,7 @@ def steam_ea_session(argv, compat_data, launch_dir):
     if (Path(compat_data) / "pfx" / STEAM_EA_CLIENT).is_file():
         log("steam ea: the EA app is installed in this prefix, left to it")
         return 0
-    manifest = ea_manifest(folder)
+    manifest = steam_ea_manifest(folder, launch_dir)
     offers = steam_ea_offers(folder)
     if manifest is None or manifest["exe"] is None or not manifest["contentIds"] or not offers:
         log("steam ea: %s has no EA manifest, launcher or offer, left to the EA app" % folder)

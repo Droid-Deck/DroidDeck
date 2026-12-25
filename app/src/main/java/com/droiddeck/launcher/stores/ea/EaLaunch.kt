@@ -91,8 +91,27 @@ object EaLaunch {
         return reply
     }
 
-    private val OFFER = Regex("Origin\\.OFR\\.[0-9]+\\.[0-9]+")
+    private val OFFER = Regex("Origin\\.OFR\\.[0-9]+\\.[0-9]+|(?:OFB-EAST|DR):[0-9]+")
     private val CONTENT = Regex("[A-Za-z0-9._-]{1,64}")
+
+    private fun strings(request: JSONObject, name: String, pattern: Regex) =
+        request.optJSONArray(name)?.let { a -> (0 until a.length()).map { a.optString(it) } }
+            .orEmpty().filter { pattern.matches(it) }.distinct()
+
+    fun launcher(app: Context, request: JSONObject): JSONObject {
+        val failed = JSONObject().put("ok", false)
+        val offers = strings(request, "offers", OFFER)
+        if (offers.isEmpty()) return failed.put("reason", "no-offer")
+        val token = EaAuth.accessToken(app) ?: return failed.put("reason", "sign-in-expired")
+        return launcher(offers, EaApi.offers(token, offers))
+    }
+
+    internal fun launcher(wanted: List<String>, found: List<EaApi.Offer>): JSONObject {
+        val offer = wanted.firstNotNullOfOrNull { id -> found.firstOrNull { it.offerId == id && it.executePathOverride.isNotEmpty() } }
+            ?: return JSONObject().put("ok", false).put("reason", "no-launcher")
+        return JSONObject().put("ok", true).put("path", offer.executePathOverride)
+            .put("parameters", offer.executeParameters).put("contentId", offer.contentId)
+    }
 
     /** Steam's copy of an EA game, which Steam would hand to the EA app; the env comes back in the reply. */
     private fun prepareSteam(app: Context, request: JSONObject, steam: JSONObject): JSONObject {
@@ -100,10 +119,8 @@ object EaLaunch {
         val rootfs = com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(app)
         val folder = steamFolder(rootfs, com.droiddeck.launcher.frontend.AddedGames.hostPath(app, steam.optString("folder")))
             ?: return failed.put("reason", "no-folder")
-        fun strings(name: String, pattern: Regex) = steam.optJSONArray(name)?.let { a -> (0 until a.length()).map { a.optString(it) } }
-            .orEmpty().filter { pattern.matches(it) }.distinct()
-        val offers = strings("offers", OFFER)
-        val contents = strings("contentIds", CONTENT)
+        val offers = strings(steam, "offers", OFFER)
+        val contents = strings(steam, "contentIds", CONTENT)
         if (offers.isEmpty() || contents.isEmpty()) return failed.put("reason", "no-offer")
         val game = Started(folder, offers.first(), contents.first(), contents.toSet(), contents, steam.optString("title").ifEmpty { folder.name },
             steam.optString("version"), steam.optString("locale").ifEmpty { "en_US" }, steam.optString("exe"))

@@ -2353,6 +2353,37 @@ class GameEnvironmentTest(unittest.TestCase):
             ]))
             self.assertEqual(reg.read_text(), text)
 
+    def test_an_older_ea_title_skips_the_ea_app_only_with_a_program_from_ea(self):
+        path = "[HKEY_LOCAL_MACHINE\\SOFTWARE\\EA\\Install Dir]Older.exe"
+        cases = (
+            (True, {"ok": True, "path": path}, True),
+            (True, {"ok": True, "path": "Other.exe"}, False),
+            (True, {"ok": False, "reason": "no-launcher"}, None),
+            (True, None, None),
+            (False, {"ok": True, "path": path}, False),
+        )
+        for signed_in, launcher, expected in cases:
+            with self.subTest(signed_in=signed_in, launcher=launcher), tempfile.TemporaryDirectory() as tmp:
+                folder = Path(tmp) / "steamapps/common/Older"
+                (folder / "__Installer/LOC").mkdir(parents=True)
+                (folder / "Older.exe").write_bytes(b"MZ")
+                (folder / "__Installer/LOC/OFB-EAST12345.dat").write_bytes(b"")
+                (folder / "__Installer/installerdata.xml").write_text(
+                    '<game gameVersion="1.0" manifestVersion="2.1"><contentIDs><contentID>1</contentID></contentIDs></game>')
+                store = MODULE["load_store_launch"]()
+                asked = []
+
+                def ask(channel, request, timeout=5.0):
+                    asked.append(request["op"])
+                    return {"ok": True, "signedIn": signed_in} if request["op"] == "ea-signed-in" else launcher
+
+                store["steam_ea_manifest"].__globals__["ask"] = ask
+                store["ask"] = ask
+                env = {"STEAM_COMPAT_DATA_PATH": tmp, "DD_LAUNCH_DIR": tmp, "STEAM_COMPAT_INSTALL_PATH": str(folder)}
+                with patch.dict(MODULE["can_skip_ea_install_script"].__globals__, {"load_store_launch": lambda: store}):
+                    self.assertIs(expected, MODULE["can_skip_ea_install_script"](env))
+                self.assertEqual(["ea-signed-in"] + ["ea-launcher"] * signed_in, asked)
+
     def test_ea_install_script_initializes_new_prefix_without_touching_default_pfx(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
