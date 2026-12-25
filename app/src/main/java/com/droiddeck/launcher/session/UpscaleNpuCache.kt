@@ -47,7 +47,7 @@ internal object UpscaleNpuCache {
 
     fun root(context: Context) = File(context.filesDir, "upscale/npu-cache")
     fun fsr4Dir(context: Context) = File(UpscaleComponent.dataDir(context), "fsr4")
-    private fun statusFile(context: Context) = File(context.filesDir, "upscale/npu-prep-status")
+    internal fun statusFile(context: Context) = File(context.filesDir, "upscale/npu-prep-status")
     private fun timesFile(context: Context) = File(context.filesDir, "upscale/npu-prep-times.properties")
 
     /** Holds the prep process's pid while it is in Qualcomm's libraries; still there afterwards = it died in them. */

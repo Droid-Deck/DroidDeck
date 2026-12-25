@@ -52,14 +52,6 @@ elif [ "${DD_SNAPSHOTS:-0}" = 1 ] && [ -z "${DD_INSIDE:-}" ] && [ -z "${DD_RELAY
   unset _dd_i
 fi
 
-# Steam and its helpers share one session bus per session; an existing desktop bus is inherited.
-if [ "$mode" = steam ] && [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
-  case $(pgrep -af 'dbus-run-session|dbus-daemon.*--session|dbus-launch' 2>/dev/null) in
-    '') find /tmp -mindepth 1 -maxdepth 1 -name '.ctx_sock_*' -exec rm -f {} + 2>/dev/null ;;
-  esac
-  exec dbus-run-session -- "$0" "$mode" "$@"
-fi
-
 step() {
   local LC_NUMERIC=C now=$EPOCHREALTIME
   TZ=UTC printf '== STEP %(%H:%M:%S)T.%.3s %s\n' "${now%[.,]*}" "${now#*[.,]}" "$*"
@@ -113,7 +105,7 @@ dd_job() {
 # window's app by walking its process's parents) or its utility processes (the client only accepts
 # its transport from its own children).
 if [ "${DD_SPAWN_DAEMONS:-1}" = 1 ] && [ -n "${DD_SPAWN:-}" ]; then
-  export DD_HANDOFF=${DD_HANDOFF-xdg-desktop-portal:xdg-permission-store:xdg-desktop-portal-gtk:at-spi-bus-launcher:at-spi2-registryd:plasma_waitforname:bash+dd-job:droiddeck-log-writer:gamescope:gamescopereaper:droiddeck-session+steam:Xwayland:dbus-launch:droiddeck-agent:droiddeck-launcher-cores:droiddeck-pace-cores:droiddeck-documents:droiddeck-steam-games+watch:droiddeck-steam-compat:dbus-daemon+--nofork:proton:pipewire:wireplumber:PluginLoader:PluginLoader.real:xprop+-spy:gnudd:steamwebhelper+--type=renderer:wine:wine-preloader:wine64:wine64-preloader:wineserver:droiddeck-login1:droiddeck-snapd:droiddeck-polkitd:droiddeck-root+/usr/libexec/packagekitd:droiddeck-desktop-clipboard:droiddeck-ime:droiddeck-pad-defaults+--every:droiddeck-library-perms:droiddeck-clipboard:dbus-run-session:droiddeck-session-bus:startplasma-wayland:plasma_session:kwin_wayland_wrapper:kwin_wayland:kded6:ksmserver:kglobalacceld:plasmashell:krunner:org_kde_powerdevil:xembedsniproxy:kaccess:xsettingsd:kdeconnectd:kunifiedpush-distributor:kactivitymanagerd:xdg-desktop-portal-kde:dconf-service:polkit-kde-authentication-agent-1:plasma-welcome:kioworker}
+  export DD_HANDOFF=${DD_HANDOFF-xdg-desktop-portal:xdg-permission-store:xdg-desktop-portal-gtk:at-spi-bus-launcher:at-spi2-registryd:plasma_waitforname:bash+dd-job:droiddeck-log-writer:gamescope:gamescopereaper:droiddeck-session+steam:Xwayland:dbus-launch:droiddeck-agent:droiddeck-launcher-cores:droiddeck-pace-cores:droiddeck-documents:droiddeck-steam-games+watch:droiddeck-steam-compat:dbus-daemon+--nofork:proton:pipewire:wireplumber:PluginLoader:PluginLoader.real:xprop+-spy:gnudd:steamwebhelper+--type=renderer:wine:wine-preloader:wine64:wine64-preloader:wineserver:droiddeck-login1:droiddeck-snapd:droiddeck-polkitd:droiddeck-root+/usr/libexec/packagekitd:droiddeck-desktop-clipboard:droiddeck-ime:ibus-daemon:ibus-memconf:ibus-engine-pinyin:droiddeck-pad-defaults+--every:droiddeck-library-perms:droiddeck-clipboard:dbus-run-session:droiddeck-session-bus:startplasma-wayland:plasma_session:kwin_wayland_wrapper:kwin_wayland:kded6:ksmserver:kglobalacceld:plasmashell:krunner:org_kde_powerdevil:xembedsniproxy:kaccess:xsettingsd:kdeconnectd:kunifiedpush-distributor:kactivitymanagerd:xdg-desktop-portal-kde:dconf-service:polkit-kde-authentication-agent-1:plasma-welcome:kioworker}
   # The programs these start for the user (an app from the panel, a file opened in Dolphin)
   export DD_HANDOFF_LAUNCHERS=${DD_HANDOFF_LAUNCHERS-plasmashell:krunner:dolphin}
   # Each process's first parent, so that a process can reap the zombies it adopts as a subreaper, and
@@ -124,9 +116,20 @@ if [ "${DD_SPAWN_DAEMONS:-1}" = 1 ] && [ -n "${DD_SPAWN:-}" ]; then
 else
   unset DD_HANDOFF DD_HANDOFF_LAUNCHERS DD_PARENTS DD_REAP_ADOPTED
 fi
+stop_session_bus() {
+  [ -n "${_dd_bus:-}" ] || return 0
+  # Once the bus has ended, its number may be another program's.
+  if [ -n "${session_bus_pid:-}" ] &&
+     grep -qzxF -- "--address=unix:path=$_dd_bus" "/proc/$session_bus_pid/cmdline" 2>/dev/null; then
+    kill "$session_bus_pid" 2>/dev/null || :
+  fi
+  rm -f "$_dd_bus"
+  session_bus_pid= _dd_bus=
+}
 steam_setup_failed() {
   echo "== steam: the Steam client could not be set up (status $1)"
   [ -z "${DD_STEAM_EXIT_FILE:-}" ] || printf '%s\n' "$1" > "$DD_STEAM_EXIT_FILE"
+  stop_session_bus
   exit "$1"
 }
 if [ -n "${DD_LOG:-}" ] && [ -z "${DD_INSIDE:-}" ]; then
@@ -782,6 +785,35 @@ prepare_arm_library() {
   fi
 }
 
+# Steam and its helpers share one session bus; an existing desktop bus is inherited. Without one
+# libdbus autolaunches a bus under the game, which never exits and Steam's reaper waits on it.
+# Started here, after DD_HANDOFF is set, so that the services it activates are handed off too.
+# droiddeck-tegra-xwayland starts one for its own session.
+if [ "$mode" = steam ] && [ "${DD_TEGRA_XWAYLAND:-0}" != 1 ]; then
+  if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+    _dd_bus=${XDG_RUNTIME_DIR:-/run/droiddeck}/bus-$$
+    rm -f "$_dd_bus"
+    dd_spawn dbus-daemon --session --address="unix:path=$_dd_bus" --nofork --nopidfile
+    session_bus_pid=$dd_spawned
+    _dd_until=$((${EPOCHREALTIME//[!0-9]/} + 5000000))
+    for ((_i = 0; (_dd_left = _dd_until - ${EPOCHREALTIME//[!0-9]/}) > 0; _i++)); do
+      ((_dd_left < 1000000)) || _dd_left=1000000
+      printf -v _dd_left '%d.%06d' $((_dd_left / 1000000)) $((_dd_left % 1000000))
+      # Where the install's path is long, the socket has another name on disk and only a connection finds it.
+      if [ -S "$_dd_bus" ] || { ((_i % 25 == 24)) && timeout "$_dd_left" dbus-send --bus="unix:path=$_dd_bus" --print-reply \
+          --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.GetId >/dev/null 2>&1; }; then
+        export DBUS_SESSION_BUS_ADDRESS="unix:path=$_dd_bus"
+        echo "== session bus up at $_dd_bus"
+        break
+      fi
+      nap 0.01
+    done
+    if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+      echo "== session bus did not come up; programs may start their own"
+    fi
+  fi
+fi
+
 if [ -z "${DD_INSIDE:-}" ]; then
   unset DD_ARM_SETUP DD_ARM_WORKER
   if [ "$mode" = steam ] && [ "${DD_TEGRA_XWAYLAND:-0}" != 1 ] && [[ ${DD_GAMESCOPE_BACKEND:-wayland} = @(wayland|sdl) ]]; then
@@ -973,6 +1005,7 @@ if [ -z "${DD_INSIDE:-}" ]; then
       rm -f "$DD_ARM_SETUP"
     fi
     /usr/local/bin/droiddeck-pipewire stop
+    stop_session_bus
     exit $_dd_status
   fi
   exec gamescope "${args[@]}" -- "$0" "$mode" "$@"
@@ -2112,24 +2145,6 @@ case $mode in
       exit 69
     fi
     echo "== sleep: login1 ready, Android session pause/resume available"
-    # Without a session bus libdbus autolaunches one under the game; it never exits and Steam's
-    # reaper waits on it, so the launch or exit never finishes.
-    if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
-      _dd_bus=${XDG_RUNTIME_DIR:-/run/droiddeck}/bus
-      rm -f "$_dd_bus"
-      dd_spawn dbus-daemon --session --address="unix:path=$_dd_bus" --nofork --nopidfile
-      for ((_i = 0; _i < 500; _i++)); do
-        [ -S "$_dd_bus" ] && break
-        nap 0.01
-      done
-      if [ -S "$_dd_bus" ]; then
-        export DBUS_SESSION_BUS_ADDRESS="unix:path=$_dd_bus"
-        echo "== session bus up at $_dd_bus"
-      else
-        echo "== session bus did not come up; programs may start their own"
-      fi
-    fi
-
     # Finish registry writes before Steam or its compatibility watcher can launch Wine.
     if [ -n "${DD_ARM_WORKER:-}" ]; then
       while [ ! -s "$DD_ARM_SETUP" ] && kill -0 "$DD_ARM_WORKER" 2>/dev/null; do nap 0.01; done
