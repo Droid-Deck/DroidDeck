@@ -1422,6 +1422,8 @@ static int swap_init_locked(void) {
 
     VkSurfaceCapabilitiesKHR caps;
     atomic_store(&g_display_rotated, 0);
+    g_released_w = ANativeWindow_getWidth(g_window);
+    g_released_h = ANativeWindow_getHeight(g_window);
     g_vk.GetPhysicalDeviceSurfaceCapabilitiesKHR(g_pd, g_surface, &caps);
     g_surface_transform = caps.currentTransform;
     g_surface_transform_known = 1;
@@ -2989,8 +2991,6 @@ int vkp_release_idle_swapchain(void) {
     if (g_dev_state != 1) return 0;
     g_fifo_backdrop = 0;
     g_swap_is_hdr = 0;
-    g_released_w = ANativeWindow_getWidth(g_window);
-    g_released_h = ANativeWindow_getHeight(g_window);
     g_surface_checked_ns = perf_now();
     g_swap_released = 1;
     droiddeck_log("gpu", "the game's display layer covers the screen: %u idle %ux%u buffers of the screen swapchain given back",

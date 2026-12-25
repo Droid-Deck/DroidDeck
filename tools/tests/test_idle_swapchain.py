@@ -16,7 +16,7 @@ static atomic_int g_display_rotated;
 typedef struct { uint32_t width, height; } VkExtent2D;
 typedef void ANativeWindow;
 static int g_dev_state=1, g_fifo_fault, g_fifo_backdrop=1, g_swap_is_hdr=1;
-static int g_swap_released, g_released_w, g_released_h;
+static int g_swap_released, g_released_w=1080, g_released_h=1920;
 static uint32_t g_nimg=5;
 static int64_t g_surface_checked_ns, now_ns=1000000000LL;
 static uintptr_t g_swapchain=2;
