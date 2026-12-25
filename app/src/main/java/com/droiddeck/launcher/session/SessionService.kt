@@ -1810,6 +1810,7 @@ class SessionService : Service() {
             }
         }
         val library = GameStorage.effective(this)
+        val staged = ArrayList<Pair<File, List<String>>>()
         steamLibraryMounts = emptyMap()
         var storageDiagnosticLibrary: File? = null
         if (library != null) {
@@ -1821,6 +1822,7 @@ class SessionService : Service() {
                     val configured = File(library.path)
                     val content = SecondaryLibrary.contentPath(configured) { Log.i(TAG, "game storage: native card path not used: $it") }
                     binds.addAll(SecondaryLibrary.binds(filesDir, configured, content = content))
+                    staged.add(configured to SecondaryLibrary.CARD_GUESTS)
                     storageDiagnosticLibrary = content
                     steamLibraryMounts = SecondaryLibrary.CARD_GUESTS.associateWith { content }
                     val route = if (content === configured) "configured" else "verified-native"
@@ -1899,6 +1901,7 @@ class SessionService : Service() {
                     }
                     binds.addAll(extra)
                     room -= extra.size
+                    staged.add(games.host to listOf(games.guest))
                     libraries.add(games.guest to games.label)
                     Log.i(TAG, "steam library: ${games.host} -> ${games.guest} (\"${games.label}\")")
                 } catch (e: Exception) {
@@ -1934,6 +1937,7 @@ class SessionService : Service() {
                 }
                 File(LinuxRuntime.rootDir(this), entry.guest.removePrefix("/")).mkdirs()
                 binds.addAll(extra)
+                staged.add(entry.host to listOf(entry.guest))
                 libraries.add(entry.guest to entry.label)
                 steamLibraryMounts = steamLibraryMounts + (entry.guest to content)
                 addedLibraries.add(entry)
@@ -1960,6 +1964,7 @@ class SessionService : Service() {
                     Log.w(TAG, "x86-64 steam library: $x64 needs ${extra.size} binds, $room left for the fast path; not a library this session")
                 } else {
                     binds.addAll(extra)
+                    staged.add(x64 to listOf(GameStorage.X64_CARD_GUEST))
                     x64Libraries.put(org.json.JSONObject().put("path", GameStorage.X64_CARD_GUEST).put("label", library.label.replace('"', ' ').replace('\\', ' ')))
                     Log.i(TAG, "x86-64 steam library: $x64 -> ${GameStorage.X64_CARD_GUEST} (\"${library.label}\")")
                 }
@@ -1983,6 +1988,7 @@ class SessionService : Service() {
                     continue
                 }
                 binds.addAll(extra)
+                staged.add(entry.x64Host to listOf(entry.x64Guest))
                 x64Libraries.put(org.json.JSONObject().put("path", entry.x64Guest).put("label", entry.label))
             } catch (e: Exception) {
                 Log.w(TAG, "x86-64 steam library: ${entry.x64Host} private directories could not be prepared", e)
@@ -2026,6 +2032,18 @@ class SessionService : Service() {
                 guest.add(envAt, "DD_DESKTOP_VOLUMES=" + listing.path)
             } catch (e: Exception) {
                 Log.w(TAG, "desktop volumes: the list could not be written", e)
+            }
+        }
+        for ((host, guests) in staged) {
+            val room = if (fastPath) {
+                ProotFastPath.MAX_BINDS - LinuxRuntime.binds(this, sessionRoot, runtimeDir, sharedStorage, binds).size
+            } else Int.MAX_VALUE
+            try {
+                val extra = SecondaryLibrary.runtimeBinds(filesDir, host, guests)
+                if (extra.size <= room) binds.addAll(extra)
+                else Log.w(TAG, "steam library: $host has no room to keep runtimes off the card ($room left for the fast path)")
+            } catch (e: Exception) {
+                Log.w(TAG, "steam library: $host runtime directories could not be prepared", e)
             }
         }
         return binds

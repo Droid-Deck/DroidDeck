@@ -180,7 +180,10 @@ class SecondaryLibraryTest {
         val files = tmp.newFolder("files")
         val library = tmp.newFolder("shared")
         val private = SecondaryLibrary.privateRoot(files, library)
-        val binds = SecondaryLibrary.binds(files, library, listOf("/mnt/droiddeck-sd"))
+        val guests = listOf("/mnt/droiddeck-sd")
+        val required = SecondaryLibrary.binds(files, library, guests)
+        val binds = required + SecondaryLibrary.runtimeBinds(files, library, guests)
+        assertFalse(required.any { "SteamLinuxRuntime_soldier" in it })
         for ((id, dir) in listOf(
             "4183110" to "SteamLinuxRuntime_4", "1628350" to "SteamLinuxRuntime_sniper",
             "1391110" to "SteamLinuxRuntime_soldier", "1070560" to "SteamLinuxRuntime",
@@ -190,6 +193,39 @@ class SecondaryLibraryTest {
             assertTrue(path, File(private, path).isDirectory)
         }
         assertFalse(binds.any { "/steamapps/common/Some Game" in it })
+    }
+
+    @Test fun anInstalledRuntimeIsAlwaysStagedAndAGameWithItsIdNeverIs() {
+        val files = tmp.newFolder("files")
+        val library = tmp.newFolder("shared")
+        val apps = File(library, "steamapps").apply { mkdirs() }
+        File(apps, "appmanifest_1391110.acf").writeText("\"AppState\" { \"appid\" \"1391110\" \"installdir\" \"SteamLinuxRuntime_soldier\" }")
+        File(apps, "appmanifest_1070560.acf").writeText("\"AppState\" { \"appid\" \"1070560\" \"installdir\" \"Some Game\" }")
+        val guests = listOf("/mnt/droiddeck-sd")
+        val required = SecondaryLibrary.binds(files, library, guests)
+        val later = SecondaryLibrary.runtimeBinds(files, library, guests)
+        assertTrue(required.any { it.endsWith("common/SteamLinuxRuntime_soldier") })
+        assertFalse(later.any { "SteamLinuxRuntime_soldier" in it })
+        assertFalse((required + later).any { "Some Game" in it })
+        assertTrue(later.any { it.endsWith("common/SteamLinuxRuntime") })
+    }
+
+    @Test fun anUnusedPlaceholderTakesWhatAnEarlierVersionLeftOnTheCard() {
+        val files = tmp.newFolder("files")
+        val library = tmp.newFolder("shared")
+        val guests = listOf("/mnt/droiddeck-sd")
+        SecondaryLibrary.runtimeBinds(files, library, guests)
+        val target = File(SecondaryLibrary.privateRoot(files, library), "steamapps/common/SteamLinuxRuntime_4")
+        assertTrue(target.list()!!.isEmpty())
+        val card = File(library, "steamapps/common/SteamLinuxRuntime_4").apply { mkdirs() }
+        SecondaryLibrary.runtimeBinds(files, library, guests)
+        assertTrue(target.list()!!.isEmpty())
+        File(card, "run").writeText("card")
+        SecondaryLibrary.runtimeBinds(files, library, guests)
+        assertEquals("card", File(target, "run").readText())
+        assertTrue(File(target, "run").delete())
+        SecondaryLibrary.runtimeBinds(files, library, guests)
+        assertTrue(target.list()!!.isEmpty())
     }
 
     @Test fun deletingAStagedDepotDoesNotRestoreTheOldSharedDownload() {

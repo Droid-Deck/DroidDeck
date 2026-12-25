@@ -13,13 +13,16 @@ object SecondaryLibrary {
         "4185400" to "SteamLinuxRuntime_4-arm64",
         "4427310" to "Proton Experimental (ARM64)",
         "4628740" to "Proton 11.0 (ARM64)",
-        "4183110" to "SteamLinuxRuntime_4",
         "1628350" to "SteamLinuxRuntime_sniper",
+        "3127680" to "FEX-Emu",
+    )
+
+    private val laterRuntimes = linkedMapOf(
+        "4183110" to "SteamLinuxRuntime_4",
         "1391110" to "SteamLinuxRuntime_soldier",
         "1070560" to "SteamLinuxRuntime",
         "1826330" to "Proton EasyAntiCheat Runtime",
         "1161040" to "Proton BattlEye Runtime",
-        "3127680" to "FEX-Emu",
     )
 
     fun contentPath(library: File, refused: (String) -> Unit = {}): File {
@@ -79,7 +82,28 @@ object SecondaryLibrary {
     fun binds(files: File, library: File, guests: List<String> = CARD_GUESTS, content: File = library): List<String> {
         val private = privateRoot(files, library)
         val apps = File(library, "steamapps")
-        val tools = LinkedHashMap(bootstrapTools)
+        val tools = bootstrapTools + installedTools(apps)
+        val overrides = ArrayList<Pair<File, String>>()
+        for (name in listOf("compatdata", "shadercache")) {
+            val target = File(private, "steamapps/$name")
+            migrate(File(apps, name), target)
+            overrides.add(target to "steamapps/$name")
+        }
+        overrides.addAll(staged(library, private, tools))
+        return guests.flatMap { guest -> listOf("${content.path}:$guest") + at(guest, overrides) }
+    }
+
+    fun runtimeBinds(files: File, library: File, guests: List<String>): List<String> {
+        val missing = laterRuntimes - installedTools(File(library, "steamapps")).keys
+        val overrides = staged(library, privateRoot(files, library), missing)
+        return guests.flatMap { at(it, overrides) }
+    }
+
+    private fun at(guest: String, overrides: List<Pair<File, String>>) =
+        overrides.map { (host, relative) -> "${host.path}:$guest/$relative" }
+
+    private fun installedTools(apps: File): Map<String, String> {
+        val tools = LinkedHashMap<String, String>()
         apps.listFiles()?.filter { it.name.matches(Regex("appmanifest_\\d+\\.acf")) }?.forEach { manifest ->
             val text = manifest.readText()
             val id = Regex("\"appid\"\\s+\"(\\d+)\"").find(text)?.groupValues?.get(1)
@@ -87,12 +111,11 @@ object SecondaryLibrary {
             if (id != null && dir != null && File(dir).name == dir &&
                 (dir.startsWith("Proton ") || dir.startsWith("SteamLinuxRuntime") || id in bootstrapTools)) tools[id] = dir
         }
+        return tools
+    }
+
+    private fun staged(library: File, private: File, tools: Map<String, String>): List<Pair<File, String>> {
         val overrides = ArrayList<Pair<File, String>>()
-        for (name in listOf("compatdata", "shadercache")) {
-            val target = File(private, "steamapps/$name")
-            migrate(File(apps, name), target)
-            overrides.add(target to "steamapps/$name")
-        }
         for ((id, dir) in tools) {
             for (relative in listOf("steamapps/common/$dir", "steamapps/downloading/$id")) {
                 val target = File(private, relative)
@@ -103,21 +126,21 @@ object SecondaryLibrary {
                 if (lower != relative) overrides.add(target to lower)
             }
         }
-        return guests.flatMap { guest ->
-            listOf("${content.path}:$guest") + overrides.map { (host, relative) -> "${host.path}:$guest/$relative" }
-        }
+        return overrides
     }
 
     private fun migrate(source: File, target: File) {
         val migrated = File(target.parentFile, ".${target.name}.migrated")
+        val offered = source.isDirectory && source.list()?.isEmpty() != true
         if (target.isDirectory) {
-            if (!migrated.isFile) migrated.writeText(source.canonicalPath)
-            return
+            if (migrated.isFile) return
+            if (target.list()?.isEmpty() != true) return migrated.writeText(source.canonicalPath)
+            if (!offered) return
+            check(target.delete()) { "cannot replace $target" }
         }
         check(target.parentFile!!.isDirectory || target.parentFile!!.mkdirs()) { "cannot create ${target.parent}" }
-        if (!source.isDirectory || migrated.isFile) {
+        if (!offered || migrated.isFile) {
             check(target.mkdirs()) { "cannot create $target" }
-            if (!migrated.isFile) migrated.writeText(source.canonicalPath)
             return
         }
         val stage = File(target.parentFile, "${target.name}.migrating")
