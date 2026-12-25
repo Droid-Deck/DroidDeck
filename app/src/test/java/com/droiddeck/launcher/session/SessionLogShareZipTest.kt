@@ -221,8 +221,10 @@ class SessionLogShareZipTest {
         try {
             File(session, "session.log").writeText("booted\n")
             val logs = File(game, "machlator/logs").apply { mkdirs() }
-            File(logs, "last-run.txt").writeText("unsupported load command\n")
+            File(logs, "last-run.txt").apply { writeText("an earlier start\n"); setLastModified(System.currentTimeMillis() - 60_000L) }
             File(logs, "windows-cloud.txt").writeText("a save's name\n")
+            File(game, "machlator-76561190000000000/logs").apply { mkdirs() }
+                .resolve("last-run.txt").writeText("unsupported load command\n")
 
             val zip = EnhancedSessionLogShare.createLegacy(app, session, outputDirectory = out)!!
             ZipFile(zip).use { archive ->

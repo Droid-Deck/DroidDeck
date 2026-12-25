@@ -742,12 +742,15 @@ internal object EnhancedSessionLogShare {
         val antiCheat = prefixRoots(context, EAC_LOG_DIR)
         partial = partial || antiCheat.partial
         antiCheat.roots.forEach { (appId, root) -> addRecentLogs(root, "anticheat/$appId", "anticheat") }
-        val mac = prefixRoots(context, MACHLATOR_LOG_DIR)
-        partial = partial || mac.partial
-        mac.roots.forEach { (appId, root) ->
-            File(root, MACHLATOR_RUN_LOG)
-                .takeIf { lstat(it.toPath()) { partial = true }?.isRegularFile == true && recent(it) }
-                ?.let { add(it, root, "machlator/$appId/${it.name}", "machlator") }
+        val prefixes = prefixRoots(context, "")
+        partial = partial || prefixes.partial
+        prefixes.roots.forEach { (appId, prefix) ->
+            val homes = childDirectories(prefix, MACHLATOR_DIR)
+            partial = partial || homes.partial
+            homes.files.map { File(it, MACHLATOR_RUN_LOG) }
+                .filter { lstat(it.toPath()) { partial = true }?.isRegularFile == true && recent(it) }
+                .maxByOrNull { it.lastModified() }
+                ?.let { add(it, it.parentFile!!, "machlator/$appId/${it.name}", "machlator") }
         }
         val unity = prefixRoots(context, LOCAL_LOW_DIR)
         partial = partial || unity.partial
@@ -1057,9 +1060,9 @@ internal object EnhancedSessionLogShare {
     private const val STORE_LOG_SCAN = 512
     private const val EAC_LOG_DIR = "pfx/drive_c/users/steamuser/AppData/Roaming/EasyAntiCheat"
     private const val LOCAL_LOW_DIR = "pfx/drive_c/users/steamuser/AppData/LocalLow"
-    // steam-compatibility's macOS tool sends the output of a game's last start here.
-    private const val MACHLATOR_LOG_DIR = "machlator/logs"
-    private const val MACHLATOR_RUN_LOG = "last-run.txt"
+    // steam-compatibility's macOS tool sends the output of a game's last start here. Some games have one such folder per account.
+    private const val MACHLATOR_DIR = "machlator"
+    private const val MACHLATOR_RUN_LOG = "logs/last-run.txt"
     private val UNITY_PLAYER_LOGS = listOf("Player.log", "Player-prev.log")
     private val PREFIX_LOG_FOLDERS = setOf("anticheat", "machlator", "unity")
     private const val COPY_BUFFER_BYTES = 64 * 1024
