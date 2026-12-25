@@ -155,7 +155,7 @@ object SessionArtifacts {
         collectingLock.lock()
         try {
             var left = java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(timeoutMs)
-            while (collecting.isNotEmpty() && left > 0) left = collectingDone.awaitNanos(left)
+            while (collecting.isNotEmpty() && left > 0) left = hurried { collectingDone.awaitNanos(left) }
         } finally {
             collectingLock.unlock()
         }
@@ -183,7 +183,7 @@ object SessionArtifacts {
             var left = java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(timeoutMs)
             while (keys.any(::isActiveLocked) && left > 0) {
                 try {
-                    left = collectingDone.awaitNanos(left)
+                    left = hurried { collectingDone.awaitNanos(left) }
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                     break
