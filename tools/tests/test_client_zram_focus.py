@@ -271,7 +271,7 @@ available=4000 apps=" 413150" swap=64
 '''
     MOVE = '#!/bin/bash\necho "move:$NOW $*" >> "$ROOT/log"\n'
 
-    def store(self, body, tool=MOVE, mode=0o755, helpers=(10, 12)):
+    def store(self, body, tool=MOVE, mode=0o755, helpers=(10, 12), zygotes=()):
         functions = '\n'.join(function_source(name) for name in (
             'dd_memory_need', 'dd_memory_relieve', 'dd_memory_note', 'dd_client_readback', 'dd_memory_scan_due', 'dd_memory_tick',
             'dd_largest_first', 'dd_trim_group', 'dd_store_strained', 'dd_store_list', 'dd_client_store'))
@@ -280,13 +280,15 @@ available=4000 apps=" 413150" swap=64
             for pid, name in {10: 'steam', 11: 'steam', 12: 'steam', 20: 'services.exe', 21: 'Game.exe', 22: 'gamescope-wl'}.items():
                 (root / 'proc' / str(pid)).mkdir(parents=True)
                 (root / 'proc' / str(pid) / 'comm').write_text('steamwebhelper\n' if pid in helpers else name + '\n')
+            for pid in zygotes:
+                (root / 'proc' / str(pid) / 'cmdline').write_text('steamwebhelper --type=zygote')
             if tool is not None:
                 (root / 'ddspill').write_text(tool)
                 (root / 'ddspill').chmod(mode)
             (root / 'log').touch()
             script = (functions + self.TICK + self.STORE + body).replace('/tmp/.dd-zram', tmp + '/ctl')
             script = script.replace('/tmp/.dd-clock-shift', tmp + '/shift')
-            script = script.replace('/usr/local/bin/ddspill', tmp + '/ddspill').replace('/proc/$_p/comm', tmp + '/proc/$_p/comm')
+            script = script.replace('/usr/local/bin/ddspill', tmp + '/ddspill').replace('/proc/$_p/comm', tmp + '/proc/$_p/comm').replace('/proc/$_p/cmdline', tmp + '/proc/$_p/cmdline')
             result = run_bash((f'NOW=0 ROOT={tmp}\nset -u\n' + STATE + script).replace('SECONDS', 'NOW'))
             self.assertEqual((0, ''), (result.returncode, result.stderr))
             return (root / 'log').read_text().splitlines()
@@ -297,6 +299,10 @@ available=4000 apps=" 413150" swap=64
     def test_unused_web_helper_memory_goes_to_storage_during_a_game(self):
         self.assertEqual([self.ASKED, 'then 2 0'] + self.MOVED + ['move:780 10 /var/tmp 512', 'move:780 12 /var/tmp 512'],
                          self.store('run 0 60; echo "then $(< /tmp/.dd-zram)" >> "$ROOT/log"; run 61 1379\n'))
+
+    def test_a_zygote_is_not_asked_to_move(self):
+        self.assertEqual([self.ASKED] + [m for m in self.MOVED if ' 12 ' not in m],
+                         self.store('run 0 200' + chr(10), zygotes=(12,)))
 
     def test_a_move_that_ended_early_is_taken_up_again(self):
         tool = self.MOVE + '[ "$1" != 20 ] || echo "moved 1 MB in 5 stops; stopped early; its stops take too long"\n'

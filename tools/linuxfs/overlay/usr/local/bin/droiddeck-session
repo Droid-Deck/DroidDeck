@@ -1757,6 +1757,8 @@ case $mode in
             (
               for _p in "${_helpers[@]}"; do
                 [ ! -e /tmp/.dd-zram.store.end ] || break
+                # Chromium's zygotes never answer, and each one asked costs seconds.
+                ! grep -qsa -e --type=zygote "/proc/$_p/cmdline" || continue
                 # How many ms a stop may take. Steam passes the controllers on, and has too many threads for less.
                 case ${_dd_store_names[$_p]} in steamwebhelper) _ms= ;; steam) _ms=8 ;; *) _ms=3 ;; esac
                 _name=$(/usr/local/bin/ddspill "$_p" /var/tmp 512 $_ms 2>&1 | tail -n 1)
