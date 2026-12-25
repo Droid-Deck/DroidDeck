@@ -532,7 +532,7 @@ static void show_fenced(void) {
     if (poll(&p, 1, 0) != 1) return;
     close(fenced[0].fd);
     assert(last_use[fenced[0].img] <= completed && tags[fenced[0].img] == fenced[0].tag);
-    const int64_t at = fenced[0].ns ? fenced[0].ns : now;
+    const int64_t at = fenced[0].ns > now ? fenced[0].ns : now;
     note_shown_at(fenced[0].tag, at);
     for (int i = 0; i < ncompletions; i++) {
         if (completions[i].due != HELD) continue;
