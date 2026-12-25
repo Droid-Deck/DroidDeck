@@ -66,6 +66,7 @@ class FlatpakHomeTest(unittest.TestCase):
         expected = ["override --user --filesystem=home " + app]
         for filesystems, call in (("home;", None), ("host:ro;home;", "--filesystem=home:ro"),
                                   ("!host;home:ro;", "--nofilesystem=home"), ("!host;!home;", None),
+                                  ("!home;", "--filesystem=home"), ("home;", None),
                                   ("!home;", None), ("home:ro;", None)):
             self.override(app, filesystems)
             self.run_once()

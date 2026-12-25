@@ -38,8 +38,9 @@ for metadata in "$data"/app/*/current/active/metadata; do
   done
   note=$data/droiddeck-home/$app
   if [[ -z $mode && -n $present ]]; then
-    # A grant made here goes when the app loses "host"; what is stored then counts as the user's.
-    flatpak override --user --nofilesystem=home "$app" && rm -f "$note" &&
+    [[ $present == "!home" ]] && continue
+    # A grant made here goes when the app loses "host". Flatpak stores that as "!home"; the note tells it from the user's.
+    flatpak override --user --nofilesystem=home "$app" && echo "!home" > "$note" &&
       echo "droiddeck-flatpak-home: $app no longer given the home folder"
   elif [[ -n $mode && $mode != "$present" && ( -z $named || -n $present ) ]]; then
     # The note comes first: a grant without one would look like the user's.
