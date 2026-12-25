@@ -815,12 +815,23 @@ class ProtonMenuAutoTest {
         menu.cancelProton("droiddeck")
         waitUntil { menu.protonBusyId == null }
 
+        menu.ensureAutoUpdates()
+        assertNull(menu.protonBusyId)
+        assertEquals(listOf("droiddeck"), attempts)
+
         val latest = JSONObject(File(activity.filesDir, "proton-latest.json").readText())
         latest.put("droiddeck", JSONObject().put("tag", "DroidDeck-Proton-11-13").put("at", System.currentTimeMillis()))
         File(activity.filesDir, "proton-latest.json").writeText(latest.toString())
         menu.ensureAutoUpdates()
         assertNull(menu.protonBusyId)
         assertEquals(listOf("droiddeck"), attempts)
+
+        latest.put("droiddeck", JSONObject().put("tag", "DroidDeck-Proton-11-14").put("at", System.currentTimeMillis()))
+        File(activity.filesDir, "proton-latest.json").writeText(latest.toString())
+        menu.installer = { tool, _, _ -> attempts.add(tool.id); install("${tool.prefix}-11-14"); null }
+        menu.ensureAutoUpdates()
+        waitUntil { menu.protonBusyId == null && attempts.size == 2 }
+        assertEquals(listOf("droiddeck", "droiddeck"), attempts)
     }
 
     @Test fun reenablingAutoUpdatesWhilePauseIsStoppingClearsPauseAndResumes() {

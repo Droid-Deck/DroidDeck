@@ -111,12 +111,13 @@ internal class ProtonMenu(
         val prefs = autoPrefs()
         if (!prefs.getBoolean("${tool.id}.paused", false)) return false
         val saved = prefs.getString("${tool.id}.pausedTag", null)
-        return saved.isNullOrEmpty() || tag == null || saved == tag
+        return saved.isNullOrEmpty() || tag == null || ProtonExtras.compareVersions(tag, saved) <= 0
     }
 
     private fun isDismissedFor(tool: ProtonExtras.Tool, tag: String?): Boolean {
         if (tag == null) return false
-        return autoPrefs().getString("${tool.id}.dismissedTag", null) == tag
+        val saved = autoPrefs().getString("${tool.id}.dismissedTag", null) ?: return false
+        return ProtonExtras.compareVersions(tag, saved) <= 0
     }
 
     private fun clearPauseAndDismiss(id: String) {
@@ -183,15 +184,17 @@ internal class ProtonMenu(
             val stop = Operation.stopReason
             val interrupted = problem == activity.getString(R.string.pextra_interrupted)
             val yielded = automatic && stop == StopReason.YIELD && interrupted
-            val paused = stop == StopReason.PAUSE && interrupted
-            val cancelledByUser = stop == StopReason.CANCEL && interrupted
+            val pauseRequested = stop == StopReason.PAUSE
+            val cancelRequested = stop == StopReason.CANCEL
+            val paused = pauseRequested && interrupted
+            val cancelledByUser = cancelRequested && interrupted
             val userStopped = yielded || paused || cancelledByUser
             val recordedTag = Operation.selectedTag ?: targetTag
             var pauseSuperseded = false
             if (problem == null) {
                 clearPauseAndDismiss(tool.id)
                 if (!automatic && tool.id in REMEMBERED) ProtonExtras.setDeclined(activity, false, tool.id)
-            } else if (paused) {
+            } else if (pauseRequested) {
                 synchronized(Operation) {
                     pauseSuperseded = Operation.autoToggleSeq.get() != Operation.pauseToggleSeq &&
                         SessionPrefs.protonAutoUpdates(activity)
@@ -201,7 +204,7 @@ internal class ProtonMenu(
                         markPaused(tool.id, recordedTag)
                     }
                 }
-            } else if (cancelledByUser) {
+            } else if (cancelRequested) {
                 if (ProtonExtras.clearPartialDownload(activity, tool)) {
                     ProtonExtras.unqueue(activity, tool)
                     markCancelled(tool.id, recordedTag)
@@ -213,7 +216,11 @@ internal class ProtonMenu(
             }
             if (tool.id == ProtonExtras.OWN) {
                 if (problem == null || userStopped) Onboarding.finish(Onboarding.Step.PROTON)
-                else Onboarding.fail(Onboarding.Step.PROTON, problem, again = !ProtonExtras.archiveRejected)
+                else Onboarding.fail(
+                    Onboarding.Step.PROTON,
+                    problem,
+                    again = !ProtonExtras.archiveRejected && !pauseRequested && !cancelRequested,
+                )
                 Onboarding.recheck(activity)
             } else if (tool.id == ProtonExtras.BIONIC && problem == null && ProtonExtras.ownProtonInstalled(activity)) {
                 Onboarding.finish(Onboarding.Step.PROTON)
@@ -234,7 +241,7 @@ internal class ProtonMenu(
                     else android.widget.Toast.makeText(activity, problem, android.widget.Toast.LENGTH_LONG).show()
                 }
                 if (problem == null) onInstalled()
-                if ((automatic && !paused && !cancelledByUser) || pauseSuperseded) ensureAutoUpdates()
+                if ((automatic && !pauseRequested && !cancelRequested) || pauseSuperseded) ensureAutoUpdates()
             }
         }, "install-proton-$id").start()
     }
@@ -488,8 +495,7 @@ internal class ProtonMenu(
                 while (true) {
                     val stop = synchronized(Operation) {
                         val current = Operation.prefetchStop
-                        if ((handledStop != StopReason.NONE && current == handledStop) ||
-                            (current != StopReason.NONE && !interrupted && problem != null)) {
+                        if (handledStop != StopReason.NONE && current == handledStop) {
                             Operation.prefetchActive = false
                             Operation.prefetchAuto = false
                             Operation.prefetchStop = StopReason.NONE
@@ -510,7 +516,7 @@ internal class ProtonMenu(
                         break
                     }
                     handledStop = stop
-                    userStopped = true
+                    if (interrupted || problem == null) userStopped = true
                     if (stop == StopReason.CANCEL) {
                         if (ProtonExtras.clearPartialDownload(activity, tool)) {
                             ProtonExtras.unqueue(activity, tool)
@@ -529,7 +535,11 @@ internal class ProtonMenu(
                     }
                 }
                 if (problem == null || userStopped) Onboarding.finish(Onboarding.Step.PROTON)
-                else Onboarding.fail(Onboarding.Step.PROTON, problem, again = !ProtonExtras.archiveRejected)
+                else Onboarding.fail(
+                    Onboarding.Step.PROTON,
+                    problem,
+                    again = !ProtonExtras.archiveRejected && handledStop == StopReason.NONE,
+                )
                 Onboarding.recheck(activity)
             } finally {
                 synchronized(Operation) {
@@ -539,10 +549,12 @@ internal class ProtonMenu(
                     Operation.prefetchSelectedTag = null
                 }
                 ui.post {
-                    Operation.prefetchBusyId.value = null
-                    Operation.prefetchCancellable.value = false
-                    Operation.prefetchStage.value = null
-                    Operation.prefetchPercent.intValue = -1
+                    if (!Operation.prefetchActive) {
+                        Operation.prefetchBusyId.value = null
+                        Operation.prefetchCancellable.value = false
+                        Operation.prefetchStage.value = null
+                        Operation.prefetchPercent.intValue = -1
+                    }
                     refreshProtons()
                     if (pauseSuperseded && !LinuxRuntime.isInstalled(activity)) prefetchOwn()
                     else if ((problem == null && !userStopped) || pauseSuperseded) ensureAutoUpdates()
