@@ -4,8 +4,6 @@ import android.net.DnsResolver
 import android.os.Build
 import android.os.CancellationSignal
 import android.os.SystemClock
-import android.system.Os
-import android.system.OsConstants
 import android.util.Log
 import androidx.annotation.RequiresApi
 import java.io.Closeable
@@ -312,16 +310,9 @@ internal class GuestDnsServer private constructor(
         }.getOrNull()
 
         private fun publishedPort(file: File) = runCatching {
-            val fd = Os.open(file.path, OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW or OsConstants.O_NONBLOCK, 0)
-            try {
-                val attributes = Os.fstat(fd)
-                if (!OsConstants.S_ISREG(attributes.st_mode) || attributes.st_size > PORT_TEXT_MAX) return@runCatching null
-                val bytes = ByteArray(PORT_TEXT_MAX)
-                val count = Os.read(fd, bytes, 0, bytes.size)
-                if (count <= 0) null else String(bytes, 0, count).trim().toIntOrNull()?.takeIf { it in 1..65535 }
-            } finally {
-                Os.close(fd)
-            }
+            val path = file.toPath()
+            if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) || Files.size(path) > PORT_TEXT_MAX) return@runCatching null
+            Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS).use { it.readBytes() }.decodeToString().trim().toIntOrNull()?.takeIf { it in 1..65535 }
         }.getOrNull()
 
         private fun androidAnswer(root: File, query: ByteArray): ByteArray? {
