@@ -3772,6 +3772,10 @@ static int replay_create(struct shim_rec *r) {
     if (first[i]) *(uint64_t *)(uintptr_t)r->made[i].handle = first[i];
   if (first != first_small) free(first);
   // objects freed since: destroy them again
+  if (t == VK_OBJECT_TYPE_PIPELINE)
+    for (size_t i = 0; got && i < r->nmade && r->made[i].handle; i++)
+      if (!r->made[i].live)
+        down.vkDestroyPipeline((VkDevice)(uintptr_t)r->owner, (VkPipeline)(uintptr_t)got[i], shim_allocator());
   if (t == VK_OBJECT_TYPE_COMMAND_BUFFER || t == VK_OBJECT_TYPE_DESCRIPTOR_SET)
     for (size_t i = 0; got && i < r->nmade && r->made[i].handle; i++)
       if (!r->made[i].live) {

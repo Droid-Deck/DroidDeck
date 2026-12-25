@@ -491,6 +491,17 @@ static void pipelines_made_again_do_not_name_gone_bases(void) {
   CALL(vkDestroyPipeline)(dev, linked, NULL);
   CALL(vkDestroyPipeline)(dev, child, NULL);
   assert(records() == before && !recs_incomplete);
+
+  // a batch replayed for the pipeline that lives does not leave the destroyed one behind
+  VkGraphicsPipelineCreateInfo both[2] = {
+      {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .basePipelineIndex = -1, .subpass = 5},
+      {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .basePipelineIndex = -1, .subpass = 6}};
+  assert(CALL(vkCreateGraphicsPipelines)(dev, VK_NULL_HANDLE, 2, both, NULL, made) == VK_SUCCESS);
+  struct shim_rec *pair_rec = hget((uintptr_t)made[1])->rec;
+  CALL(vkDestroyPipeline)(dev, made[0], NULL);
+  assert(!replay_create(pair_rec) && !dep_live[8005] && dep_live[8006]);
+  CALL(vkDestroyPipeline)(dev, made[1], NULL);
+  assert(records() == before && !recs_incomplete);
 }
 
 static VkSwapchainKHR expected_old, created;
