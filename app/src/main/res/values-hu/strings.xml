@@ -1060,6 +1060,7 @@
     <string name="store_starting">Indítás…</string>
     <string name="store_categories">Kategóriák</string>
     <string name="store_unreachable">Nem sikerült elérni a Flathubot. Ellenőrizze a kapcsolatot, és próbálja újra.</string>
+    <string name="steam_store_unreachable">Nem sikerült elérni a Steamet. Ellenőrizze a kapcsolatot, és próbálja újra.</string>
     <string name="store_try_again">Próbálja újra</string>
     <string name="store_search_label">Keresés a Flathubon</string>
     <string name="store_search_placeholder">Firefox, játékok, emulátorok…</string>
@@ -2986,6 +2987,7 @@
     <string name="stores_kv_steam_on">a Steamhez adva telepítéskor (Deck felhasználói felület + Steam Input)</string>
     <string name="stores_downloads_empty">Nincs letöltés</string>
     <string name="stores_dl_paused">Szüneteltetve</string>
+    <string name="stores_dl_waiting_network">Várakozás hálózati kapcsolatra…</string>
     <string name="stores_dl_queued">Sorban</string>
     <string name="stores_dl_queued_at">Sorban · #%1$d</string>
     <string name="stores_dl_cancelled">Megszakítva</string>

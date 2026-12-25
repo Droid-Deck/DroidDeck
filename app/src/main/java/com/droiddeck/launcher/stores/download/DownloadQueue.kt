@@ -20,6 +20,7 @@ object DownloadQueue {
         val isCancelled: Boolean get() = cancelled.get()
         fun stage(stage: DownloadStage, detail: String = "") = enter(key, stage, stripSpeed(detail))
         fun stageProgress(done: Long, total: Long, items: Int = 0, itemsTotal: Int = 0, bytes: Boolean = false) = stageCount(key, done, total, items, itemsTotal, bytes)
+        fun waitingForNetwork() = update(key) { it.copy(waitingForNetwork = true, speedBps = 0, etaSeconds = -1) }
         fun diskSize(bytes: Long) = update(key) { if (bytes > 0) it.copy(diskBytes = bytes) else it }
         fun progress(bytesDone: Long, bytesTotal: Long, detail: String? = null, @Suppress("UNUSED_PARAMETER") speedBps: Long = -1L) = measure(key, bytesDone, bytesTotal, detail?.let(::stripSpeed))
         fun log(line: String) = StoresState.logLine(line)
@@ -35,9 +36,9 @@ object DownloadQueue {
     private fun enter(key: String, stage: DownloadStage, detail: String) {
         synchronized(lock) {
             val item = items[key] ?: return
-            val moved = item.entry.stage != stage || item.entry.state != DownloadState.RUNNING
+            val moved = item.entry.stage != stage || item.entry.state != DownloadState.RUNNING || item.entry.waitingForNetwork
             transitionLocked(item, stage)
-            item.entry = item.entry.copy(detail = detail.ifEmpty { item.entry.detail }, state = DownloadState.RUNNING)
+            item.entry = item.entry.copy(detail = detail.ifEmpty { item.entry.detail }, state = DownloadState.RUNNING, waitingForNetwork = false)
             publishLocked(progressOnly = !moved)
         }
     }
@@ -94,8 +95,8 @@ object DownloadQueue {
             if (bytesDone >= 0) sample(item, done)
             val speed = item.speedEwma.toLong()
             val eta = if (speed > 0 && total > done) (total - done) / speed else -1L
-            val moved = e.stage != DownloadStage.DOWNLOAD || e.state != DownloadState.RUNNING
-            item.entry = e.copy(state = DownloadState.RUNNING, stage = DownloadStage.DOWNLOAD, bytesDone = done, bytesTotal = total, detail = detail ?: e.detail, speedBps = speed, etaSeconds = eta)
+            val moved = e.stage != DownloadStage.DOWNLOAD || e.state != DownloadState.RUNNING || e.waitingForNetwork
+            item.entry = e.copy(waitingForNetwork = false, state = DownloadState.RUNNING, stage = DownloadStage.DOWNLOAD, bytesDone = done, bytesTotal = total, detail = detail ?: e.detail, speedBps = speed, etaSeconds = eta)
             publishLocked(progressOnly = !moved)
         }
     }

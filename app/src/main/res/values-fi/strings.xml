@@ -1060,6 +1060,7 @@
     <string name="store_starting">Käynnistyy…</string>
     <string name="store_categories">Luokat</string>
     <string name="store_unreachable">Flathubia ei tavoitettu. Tarkista yhteytesi ja yritä uudelleen.</string>
+    <string name="steam_store_unreachable">Steamia ei tavoitettu. Tarkista yhteytesi ja yritä uudelleen.</string>
     <string name="store_try_again">Yritä uudelleen</string>
     <string name="store_search_label">Hae Flathubista</string>
     <string name="store_search_placeholder">Firefox, pelit, emulaattorit…</string>
@@ -2986,6 +2987,7 @@
     <string name="stores_kv_steam_on">lisätty Steamiin asennuksen yhteydessä (Deck-käyttöliittymä + Steam Input)</string>
     <string name="stores_downloads_empty">Ei latauksia</string>
     <string name="stores_dl_paused">Keskeytetty</string>
+    <string name="stores_dl_waiting_network">Odotetaan verkkoyhteyttä…</string>
     <string name="stores_dl_queued">Jonossa</string>
     <string name="stores_dl_queued_at">Jonossa · #%1$d</string>
     <string name="stores_dl_cancelled">Peruutettu</string>

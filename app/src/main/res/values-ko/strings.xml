@@ -1057,6 +1057,7 @@
     <string name="store_starting">시작 중…</string>
     <string name="store_categories">카테고리</string>
     <string name="store_unreachable">Flathub에 연결할 수 없습니다. 네트워크 연결을 확인한 후 다시 시도하세요.</string>
+    <string name="steam_store_unreachable">Steam에 연결할 수 없습니다. 네트워크 연결을 확인한 후 다시 시도하세요.</string>
     <string name="store_try_again">다시 시도</string>
     <string name="store_search_label">Flathub 검색</string>
     <string name="store_search_placeholder">Firefox, 게임, 에뮬레이터…</string>
@@ -2960,6 +2961,7 @@
     <string name="stores_kv_steam_on">설치 시 Steam에 추가됨(Deck UI + Steam Input)</string>
     <string name="stores_downloads_empty">다운로드 없음</string>
     <string name="stores_dl_paused">일시 중지됨</string>
+    <string name="stores_dl_waiting_network">네트워크 연결을 기다리는 중…</string>
     <string name="stores_dl_queued">대기 중</string>
     <string name="stores_dl_queued_at">대기 중 · #%1$d</string>
     <string name="stores_dl_cancelled">취소됨</string>

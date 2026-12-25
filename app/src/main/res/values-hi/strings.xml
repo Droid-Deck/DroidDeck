@@ -1060,6 +1060,7 @@
     <string name="store_starting">शुरू हो रहा है…</string>
     <string name="store_categories">कैटेगरी</string>
     <string name="store_unreachable">Flathub तक नहीं पहुंच सका। अपना कनेक्शन जांचें और फिर कोशिश करें।</string>
+    <string name="steam_store_unreachable">Steam तक नहीं पहुंच सका। अपना कनेक्शन जांचें और फिर कोशिश करें।</string>
     <string name="store_try_again">फिर कोशिश करें</string>
     <string name="store_search_label">Flathub में सर्च करें</string>
     <string name="store_search_placeholder">Firefox, गेम, एमुलेटर…</string>
@@ -2986,6 +2987,7 @@
     <string name="stores_kv_steam_on">इंस्टॉल पर Steam में जोड़ा गया (Deck UI + Steam Input)</string>
     <string name="stores_downloads_empty">कोई डाउनलोड नहीं</string>
     <string name="stores_dl_paused">रुका हुआ</string>
+    <string name="stores_dl_waiting_network">नेटवर्क कनेक्शन की प्रतीक्षा है…</string>
     <string name="stores_dl_queued">कतार में</string>
     <string name="stores_dl_queued_at">कतार में · #%1$d</string>
     <string name="stores_dl_cancelled">रद्द</string>

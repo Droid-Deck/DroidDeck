@@ -91,7 +91,7 @@ class StoreDownloadService : Service() {
             first.stage == DownloadStage.MANIFEST -> getString(R.string.stores_stage_preparing_copy)
             else -> stageName(first.stage)
         }
-        b.setContentText(DownloadNotificationText.line(first, stage, getString(R.string.stores_dl_paused), getString(R.string.stores_dl_queued)))
+        b.setContentText(DownloadNotificationText.line(first, stage, getString(R.string.stores_dl_paused), getString(R.string.stores_dl_queued), getString(R.string.stores_dl_waiting_network)))
         val fraction = first.stageFraction
         if (fraction >= 0f) b.setProgress(1000, (fraction * 1000).toInt(), false) else b.setProgress(0, 0, true)
         val code = first.key.hashCode()
@@ -265,12 +265,13 @@ class StoreDownloadService : Service() {
 }
 
 object DownloadNotificationText {
-    fun line(d: DownloadEntry, stageName: String, paused: String, queued: String): String {
+    fun line(d: DownloadEntry, stageName: String, paused: String, queued: String, waiting: String = ""): String {
         val parts = ArrayList<String>()
         parts += d.name
         when {
             d.state == DownloadState.PAUSED -> parts += paused
             d.state == DownloadState.QUEUED -> parts += queued
+            d.waitingForNetwork -> parts += waiting
             d.stage == DownloadStage.DOWNLOAD -> {
                 if (d.bytesTotal > 0) { parts += "${d.percent}%"; parts += "${formatBytes(d.bytesDone)}/${formatBytes(d.bytesTotal)}" }
                 if (d.speedBps > 0) parts += formatSpeed(d.speedBps)

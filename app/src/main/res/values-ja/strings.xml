@@ -1057,6 +1057,7 @@
     <string name="store_starting">起動中…</string>
     <string name="store_categories">カテゴリ</string>
     <string name="store_unreachable">Flathubに接続できません。ネットワーク接続を確認して再試行してください。</string>
+    <string name="steam_store_unreachable">Steamに接続できません。ネットワーク接続を確認して再試行してください。</string>
     <string name="store_try_again">再試行</string>
     <string name="store_search_label">Flathubを検索</string>
     <string name="store_search_placeholder">Firefox、ゲーム、エミュレーター…</string>
@@ -2960,6 +2961,7 @@
     <string name="stores_kv_steam_on">インストール時にSteamに追加（Deck UI + Steam Input）</string>
     <string name="stores_downloads_empty">ダウンロードはありません</string>
     <string name="stores_dl_paused">一時停止中</string>
+    <string name="stores_dl_waiting_network">ネットワーク接続を待っています…</string>
     <string name="stores_dl_queued">待機中</string>
     <string name="stores_dl_queued_at">待機中 · #%1$d</string>
     <string name="stores_dl_cancelled">キャンセル済み</string>

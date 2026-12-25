@@ -1060,6 +1060,7 @@
     <string name="store_starting">Starter…</string>
     <string name="store_categories">Kategorier</string>
     <string name="store_unreachable">Kunne ikke nå Flathub. Kontroller din forbindelse, og prøv igen.</string>
+    <string name="steam_store_unreachable">Kunne ikke nå Steam. Kontroller din forbindelse, og prøv igen.</string>
     <string name="store_try_again">Prøv igen</string>
     <string name="store_search_label">Søg på Flathub</string>
     <string name="store_search_placeholder">Firefox, spil, emulatorer…</string>
@@ -2986,6 +2987,7 @@
     <string name="stores_kv_steam_on">tilføjet til Steam ved installation (Deck UI + Steam Input)</string>
     <string name="stores_downloads_empty">Ingen downloads</string>
     <string name="stores_dl_paused">Pause</string>
+    <string name="stores_dl_waiting_network">Venter på netværksforbindelse…</string>
     <string name="stores_dl_queued">I kø</string>
     <string name="stores_dl_queued_at">I kø · #%1$d</string>
     <string name="stores_dl_cancelled">Annulleret</string>

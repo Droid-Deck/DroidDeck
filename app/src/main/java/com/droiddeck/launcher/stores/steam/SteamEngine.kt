@@ -65,6 +65,13 @@ internal object SteamEngine {
         return if ("RateLimitExceeded" in error || "Throttle" in error) THROTTLED_MS else RETRY_MS
     }
 
+    /** Drops the connection and a remembered connection failure; a throttled sign-in stays waited out. */
+    fun reconnect() {
+        synchronized(lock) {
+            if (failed?.let { waitAfter(it) == THROTTLED_MS } != true) forget()
+        }
+    }
+
     fun forget() {
         synchronized(lock) {
             failed = null

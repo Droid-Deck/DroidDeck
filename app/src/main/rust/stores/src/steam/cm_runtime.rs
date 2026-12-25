@@ -553,6 +553,73 @@ mod tests {
         }
     }
 
+    /// Answers each PICS request on the mock transport; the first `empty` product info answers
+    /// leave out the appinfo.
+    fn app_info_after(empty: u32) -> (bool, u32) {
+        use crate::steam::pb::cmsg_client_pics::PicsAppInfoResp;
+        use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
+        let shared = Arc::new(MockTransportState::default());
+        let runtime = runtime_with_shared_transport(Arc::clone(&shared));
+        assert!(runtime.connect("wss://cm.example.com:443/cmsocket/"));
+        shared.fire_connected();
+        runtime.core.set_state(ClientState::LoggedOn);
+        let session = crate::steam::session::Session::for_test(Arc::clone(&runtime));
+        let done = AtomicBool::new(false);
+        let asked = AtomicU32::new(0);
+        let found = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !done.load(SeqCst) {
+                    for wire in shared.take_sent() {
+                        let Some(sent) = decode_proto_envelope(&wire) else {
+                            continue;
+                        };
+                        let header = CMsgProtoBufHeader {
+                            jobid_target: sent.header.jobid_source,
+                            eresult: 1,
+                            ..Default::default()
+                        };
+                        let (emsg, body) = if sent.emsg == EMsg::CLIENT_PICS_ACCESS_TOKEN_REQUEST {
+                            (EMsg::CLIENT_PICS_ACCESS_TOKEN_RESPONSE, Vec::new())
+                        } else if sent.emsg == EMsg::CLIENT_PICS_PRODUCT_INFO_REQUEST {
+                            let buffer = if asked.fetch_add(1, SeqCst) < empty {
+                                Vec::new()
+                            } else {
+                                b"\"appinfo\" { \"common\" { \"name\" \"Game\" } }".to_vec()
+                            };
+                            let response = CMsgClientPICSProductInfoResponse {
+                                apps: vec![PicsAppInfoResp {
+                                    appid: 7,
+                                    buffer,
+                                    ..Default::default()
+                                }],
+                                ..Default::default()
+                            };
+                            (EMsg::CLIENT_PICS_PRODUCT_INFO_RESPONSE, response.serialize())
+                        } else {
+                            continue;
+                        };
+                        runtime.handle_channel_message(&encode_proto_envelope(emsg, &header, &body));
+                    }
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+            });
+            let found = session.app_info(7).is_some();
+            done.store(true, SeqCst);
+            found
+        });
+        (found, asked.load(SeqCst))
+    }
+
+    #[test]
+    fn an_answer_without_the_appinfo_is_asked_again() {
+        assert_eq!(app_info_after(1), (true, 2));
+    }
+
+    #[test]
+    fn an_appinfo_that_never_arrives_is_given_up_after_three_asks() {
+        assert_eq!(app_info_after(10), (false, 3));
+    }
+
     struct MockTransport {
         shared: Arc<MockTransportState>,
     }

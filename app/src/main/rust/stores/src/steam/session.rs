@@ -34,6 +34,8 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const LOGON_TIMEOUT: Duration = Duration::from_secs(20);
 const LICENSE_LIST_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_CM_ATTEMPTS: usize = 4;
+const APP_INFO_ATTEMPTS: u32 = 3;
+const APP_INFO_PAUSE: Duration = Duration::from_secs(1);
 const MAX_RESOLVE_ATTEMPTS: u32 = 4;
 const ERESULT_OK: i32 = 1;
 /// EResults after which another CM is worth a try (the token itself was not refused).
@@ -223,6 +225,18 @@ pub enum CodeResolution {
 }
 
 impl Session {
+    #[cfg(test)]
+    pub(crate) fn for_test(runtime: Arc<CMClientRuntime>) -> Session {
+        Session {
+            runtime,
+            account: String::new(),
+            steam_id: 0,
+            ca_bundle_path: String::new(),
+            library: Mutex::new(None),
+            library_generation: std::sync::atomic::AtomicU64::new(0),
+        }
+    }
+
     pub fn is_logged_on(&self) -> bool {
         self.runtime.core().state() == ClientState::LoggedOn
     }
@@ -388,10 +402,27 @@ impl Session {
         }
     }
 
-    /// The app's appinfo (`appinfo` node), with its PICS access token.
+    /// The app's appinfo (`appinfo` node), with its PICS access token. An answer that does not
+    /// carry it is asked again, and why is logged.
     pub fn app_info(&self, app_id: u32) -> Option<KVNode> {
-        let token = self
-            .pics_access_tokens(Vec::new(), vec![app_id])
+        for attempt in 1..=APP_INFO_ATTEMPTS {
+            let miss = match self.app_info_once(app_id) {
+                Ok(info) => return Some(info),
+                Err(miss) => miss,
+            };
+            crate::steam::log(&format!("appinfo app={app_id} attempt={attempt}: {miss}"));
+            if attempt == APP_INFO_ATTEMPTS || !self.is_logged_on() {
+                break;
+            }
+            thread::sleep(APP_INFO_PAUSE);
+        }
+        None
+    }
+
+    fn app_info_once(&self, app_id: u32) -> Result<KVNode, &'static str> {
+        let tokens = self.pics_access_tokens(Vec::new(), vec![app_id]);
+        let tokens_answered = tokens.is_some();
+        let token = tokens
             .and_then(|r| {
                 r.app_access_tokens
                     .iter()
@@ -399,20 +430,34 @@ impl Session {
                     .map(|t| t.access_token)
             })
             .unwrap_or(0);
-        let response = self.pics_product_info(
-            Vec::new(),
-            vec![PicsAppInfoReq {
-                appid: app_id,
-                access_token: token,
-                only_public_obsolete: false,
-            }],
-        )?;
+        let response = self
+            .pics_product_info(
+                Vec::new(),
+                vec![PicsAppInfoReq {
+                    appid: app_id,
+                    access_token: token,
+                    only_public_obsolete: false,
+                }],
+            )
+            .ok_or("no product info answer")?;
         let app = response
             .apps
             .into_iter()
-            .find(|a| a.appid == app_id && !a.buffer.is_empty())?;
-        let root = crate::steam::vdf::parse_auto(&app.buffer)?;
-        Some(crate::steam::plan::appinfo_root(&root).clone())
+            .find(|a| a.appid == app_id)
+            .ok_or("not in the product info answer")?;
+        if app.buffer.is_empty() {
+            return Err(if app.missing_token && !tokens_answered {
+                "no access token answer"
+            } else if app.missing_token {
+                "access token missing"
+            } else if !app.sha.is_empty() {
+                "appinfo download over HTTP failed"
+            } else {
+                "empty appinfo"
+            });
+        }
+        let root = crate::steam::vdf::parse_auto(&app.buffer).ok_or("unreadable appinfo")?;
+        Ok(crate::steam::plan::appinfo_root(&root).clone())
     }
 
     pub fn library(&self) -> Result<Arc<Library>, String> {

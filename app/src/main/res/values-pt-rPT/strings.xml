@@ -1055,6 +1055,7 @@
     <string name="store_starting">A iniciar…</string>
     <string name="store_categories">Categorias</string>
     <string name="store_unreachable">Não foi possível aceder ao Flathub. Verifique a sua ligação e tente novamente.</string>
+    <string name="steam_store_unreachable">Não foi possível aceder ao Steam. Verifique a sua ligação e tente novamente.</string>
     <string name="store_try_again">Tentar novamente</string>
     <string name="store_search_label">Pesquisar no Flathub</string>
     <string name="store_search_placeholder">Firefox, jogos, emuladores…</string>
@@ -3018,6 +3019,7 @@
     <string name="stores_kv_steam_on">adicionado ao Steam na instalação (interface Deck + Steam Input)</string>
     <string name="stores_downloads_empty">Sem transferências</string>
     <string name="stores_dl_paused">Em pausa</string>
+    <string name="stores_dl_waiting_network">A aguardar ligação à rede…</string>
     <string name="stores_dl_queued">Em fila</string>
     <string name="stores_dl_queued_at">Em fila · #%1$d</string>
     <string name="stores_dl_cancelled">Cancelada</string>

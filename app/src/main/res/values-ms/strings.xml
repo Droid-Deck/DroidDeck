@@ -1057,6 +1057,7 @@
     <string name="store_starting">Memulakan…</string>
     <string name="store_categories">Kategori</string>
     <string name="store_unreachable">Tidak dapat menghubungi Flathub. Semak sambungan anda dan cuba lagi.</string>
+    <string name="steam_store_unreachable">Tidak dapat menghubungi Steam. Semak sambungan anda dan cuba lagi.</string>
     <string name="store_try_again">Cuba lagi</string>
     <string name="store_search_label">Cari di Flathub</string>
     <string name="store_search_placeholder">Firefox, permainan, emulator…</string>
@@ -2960,6 +2961,7 @@
     <string name="stores_kv_steam_on">ditambah ke Steam semasa pemasangan (UI Deck + Steam Input)</string>
     <string name="stores_downloads_empty">Tiada muat turun</string>
     <string name="stores_dl_paused">Dijeda</string>
+    <string name="stores_dl_waiting_network">Menunggu sambungan rangkaian…</string>
     <string name="stores_dl_queued">Dalam baris gilir</string>
     <string name="stores_dl_queued_at">Dalam baris gilir · #%1$d</string>
     <string name="stores_dl_cancelled">Dibatalkan</string>

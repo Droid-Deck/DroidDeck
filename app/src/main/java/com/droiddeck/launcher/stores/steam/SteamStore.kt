@@ -96,6 +96,7 @@ internal object SteamStore {
             error == SteamEngine.MISSING -> SteamEngine.MISSING_TEXT
             error == LINUX_BUILD -> context.getString(R.string.steam_store_linux_build)
             isSignInError(error) -> context.getString(R.string.stores_login_title, Store.STEAM.label)
+            SteamTrouble.isPassing(error) -> context.getString(R.string.steam_store_unreachable)
             error.isBlank() -> "Steam: install failed"
             else -> error
         }

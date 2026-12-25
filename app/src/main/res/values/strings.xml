@@ -1273,6 +1273,7 @@
     <string name="store_starting">Starting…</string>
     <string name="store_categories">Categories</string>
     <string name="store_unreachable">Couldn\'t reach Flathub. Check your connection and try again.</string>
+    <string name="steam_store_unreachable">Couldn\'t reach Steam. Check your connection and try again.</string>
     <string name="store_try_again">Try again</string>
     <string name="store_search_label">Search Flathub</string>
     <string name="store_search_placeholder">Firefox, games, emulators…</string>
@@ -3513,6 +3514,7 @@
     <string name="stores_kv_steam_on">added to Steam on install (Deck UI + Steam Input)</string>
     <string name="stores_downloads_empty">No downloads</string>
     <string name="stores_dl_paused">Paused</string>
+    <string name="stores_dl_waiting_network">Waiting for a network connection…</string>
     <string name="stores_dl_queued">Queued</string>
     <string name="stores_dl_queued_at">Queued · #%1$d</string>
     <string name="stores_dl_cancelled">Cancelled</string>

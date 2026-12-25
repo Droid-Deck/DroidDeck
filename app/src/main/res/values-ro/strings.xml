@@ -1063,6 +1063,7 @@
     <string name="store_starting">Se pornește…</string>
     <string name="store_categories">Categorii</string>
     <string name="store_unreachable">Flathub nu a putut fi accesat. Verifică conexiunea și încearcă din nou.</string>
+    <string name="steam_store_unreachable">Steam nu a putut fi accesat. Verifică conexiunea și încearcă din nou.</string>
     <string name="store_try_again">Încearcă din nou</string>
     <string name="store_search_label">Caută pe Flathub</string>
     <string name="store_search_placeholder">Firefox, jocuri, emulatoare…</string>
@@ -3013,6 +3014,7 @@
     <string name="stores_kv_steam_on">adăugat la Steam la instalare (interfață Deck + Steam Input)</string>
     <string name="stores_downloads_empty">Nicio descărcare</string>
     <string name="stores_dl_paused">Pe pauză</string>
+    <string name="stores_dl_waiting_network">Se așteaptă conexiunea la rețea…</string>
     <string name="stores_dl_queued">În așteptare</string>
     <string name="stores_dl_queued_at">În așteptare · #%1$d</string>
     <string name="stores_dl_cancelled">Anulată</string>
