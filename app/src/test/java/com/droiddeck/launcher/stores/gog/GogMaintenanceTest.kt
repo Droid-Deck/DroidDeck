@@ -1212,4 +1212,68 @@ class GogMaintenanceTest {
             org.robolectric.shadows.ShadowStatFs.reset()
         }
     }
+
+    @Test fun transferParallelGen2MarksExecutableFilesAndPublishesMonotonicFileCounts() {
+        val app = RuntimeEnvironment.getApplication()
+        val folder = temporary.newFolder()
+        org.robolectric.shadows.ShadowStatFs.registerStats(folder, 1024 * 1024, 1024 * 1024, 1024 * 1024)
+        try {
+            val data = "program".toByteArray()
+            val md5 = java.security.MessageDigest.getInstance("MD5").digest(data).joinToString("") { "%02x".format(it) }
+            val chunk = JSONObject()
+                .put("md5", md5)
+                .put("compressedMd5", "b".repeat(32))
+                .put("size", data.size.toLong())
+                .put("compressedSize", data.size.toLong())
+            val resumedExec = File(folder, "Game.app/Contents/MacOS/resumed").apply {
+                parentFile!!.mkdirs()
+                writeBytes(data)
+                setExecutable(false, false)
+            }
+            val files = JSONArray()
+                .put(JSONObject().put("path", "Game.app/Contents/MacOS/game").put("size", data.size.toLong()).put("md5", md5).put("product", "1").put("executable", true).put("chunks", JSONArray().put(chunk)))
+                .put(JSONObject().put("path", "Game.app/Contents/MacOS/resumed").put("size", data.size.toLong()).put("md5", md5).put("product", "1").put("executable", true).put("chunks", JSONArray().put(chunk)))
+                .put(JSONObject().put("path", "Game.app/Contents/Resources/data.bin").put("size", data.size.toLong()).put("md5", md5).put("product", "1").put("chunks", JSONArray().put(chunk)))
+            val target = GogInstallRecord("1", "depot", generation = 2, products = listOf("1"), files = files)
+            val proposal = GogMaintenance.Proposal(folder, GogInstallRecord("1", "depot"), target, GogOperation.UPDATE, data.size * 3L, data.size * 3L)
+            val stageCounts = ArrayList<Int>()
+            val callback = object : GogDownloadManager.Callback {
+                override fun onProgress(message: String, pct: Int) {}
+                override fun onStage(stage: String, done: Long, total: Long, itemsDone: Int, itemsTotal: Int) { stageCounts.add(itemsDone) }
+            }
+            val engine = object : GogMaintenance.NativeEngine {
+                override fun isAvailable(): Boolean = true
+                override fun start(
+                    kind: Int, depotManifests: Array<String>, cdnBases: Array<String>, installDir: String, skipPaths: Array<String>,
+                    caBundlePath: String, maxWorkers: Int, processWorkers: Int, sortLargestFirst: Boolean, label: String, listener: GogNative.Listener,
+                ): Long {
+                    File(folder, "Game.app/Contents/MacOS/game").apply { parentFile!!.mkdirs(); writeBytes(data); setExecutable(false, false) }
+                    File(folder, "Game.app/Contents/Resources/data.bin").apply { parentFile!!.mkdirs(); writeBytes(data); setExecutable(false, false) }
+                    listener.onProgress(data.size.toLong(), data.size * 3L, 2, 3, "Game.app/Contents/MacOS/game", data.size.toLong(), false)
+                    listener.onProgress(data.size.toLong(), data.size * 3L, 1, 3, "Game.app/Contents/MacOS/resumed", data.size.toLong(), true)
+                    listener.onProgress(data.size * 3L, data.size * 3L, 3, 3, "Game.app/Contents/Resources/data.bin", data.size.toLong(), false)
+                    listener.onComplete(true, false, false, "", data.size * 3L, 3)
+                    return 1L
+                }
+                override fun cancel(handle: Long) {}
+                override fun release(handle: Long) {}
+            }
+            GogMaintenance.transfer(
+                context = app,
+                proposal = proposal,
+                handle = null,
+                stop = AtomicBoolean(false),
+                callback = callback,
+                freshInstall = true,
+                engine = engine,
+                fetchLinks = { JSONObject().put("1", JSONArray().put("https://cdn1.gog.com/p1")) },
+            )
+            assertTrue(File(folder, "Game.app/Contents/MacOS/game").canExecute())
+            assertTrue(resumedExec.canExecute())
+            assertFalse(File(folder, "Game.app/Contents/Resources/data.bin").canExecute())
+            assertEquals(listOf(2, 3), stageCounts)
+        } finally {
+            org.robolectric.shadows.ShadowStatFs.reset()
+        }
+    }
 }

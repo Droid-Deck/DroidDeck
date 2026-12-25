@@ -787,6 +787,19 @@ internal object GogMaintenance {
                 callback?.onBytes(reported, total, 0)
             }
         }
+        val stageLock = Any()
+        var maxReportedFiles = 0
+        val publishStage: (Boolean, Int, Int) -> Unit = { verified, rawDone, totalFiles ->
+            synchronized(stageLock) {
+                val clamped = rawDone.coerceIn(0, totalFiles)
+                if (clamped >= maxReportedFiles) {
+                    maxReportedFiles = clamped
+                    handle?.stage(if (verified) DownloadStage.VERIFY else DownloadStage.INSTALL)
+                    handle?.stageProgress(clamped.toLong(), totalFiles.toLong(), clamped, totalFiles)
+                    callback?.onStage(if (verified) "verify" else "install", clamped.toLong(), totalFiles.toLong(), clamped, totalFiles)
+                }
+            }
+        }
         for (attempt in 0..4) {
             if (stop.get()) return
             val links = fetchLinks?.invoke() ?: GogContent.links(proposal.target, GogContent.token(context), cancelled = stop)
@@ -862,10 +875,7 @@ internal object GogMaintenance {
                                     assembledByProduct.getOrPut(batch.product) { LinkedHashMap() }.putIfAbsent(file, fileBytes)
                                 }
                             }
-                            val done = (baseFiles + filesDone).coerceAtMost(totalFiles)
-                            handle?.stage(if (verified) DownloadStage.VERIFY else DownloadStage.INSTALL)
-                            handle?.stageProgress(done.toLong(), totalFiles.toLong(), done, totalFiles)
-                            callback?.onStage(if (verified) "verify" else "install", done.toLong(), totalFiles.toLong(), done, totalFiles)
+                            publishStage(verified, baseFiles + filesDone, totalFiles)
                         },
                         onBytes = { bytesDone, _ -> publishBytes((baseBytes + bytesDone).coerceAtMost(completedBytes + batch.diskBytes), totalDisk) },
                         onLog = { line -> handle?.log(line); callback?.onLog(line) },
@@ -875,6 +885,11 @@ internal object GogMaintenance {
                     if (!outcome.success) {
                         batchOutcome = outcome
                         break
+                    }
+                    for (file in batch.files) {
+                        if (file.optBoolean("executable")) {
+                            GogFiles.inside(proposal.folder, file.getString("path")).setExecutable(true, false)
+                        }
                     }
                     completedProducts.add(batch.product)
                     completedBytes += batch.diskBytes
@@ -909,10 +924,7 @@ internal object GogMaintenance {
                         label = "gog maintenance fallback",
                         stop = stop,
                         onProgress = { filesDone, _, _, _, verified ->
-                            val done = (baseFiles + filesDone).coerceAtMost(totalFiles)
-                            handle?.stage(if (verified) DownloadStage.VERIFY else DownloadStage.INSTALL)
-                            handle?.stageProgress(done.toLong(), totalFiles.toLong(), done, totalFiles)
-                            callback?.onStage(if (verified) "verify" else "install", done.toLong(), totalFiles.toLong(), done, totalFiles)
+                            publishStage(verified, baseFiles + filesDone, totalFiles)
                         },
                         onBytes = { bytesDone, bytesTotal ->
                             val wireDone = previousFallbackWire + bytesDone
