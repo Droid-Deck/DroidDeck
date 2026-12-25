@@ -1022,14 +1022,15 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
     }
 
-    private var seenRotation = -1
+    private val seenRotations = android.util.SparseIntArray()
 
     @Suppress("DEPRECATION")
     private fun noteDisplayRotation(displayId: Int) {
-        if (!started || displayId != sessionActivityDisplayId) return
-        val rotation = displayRotation()
-        if (rotation == seenRotation) return
-        seenRotation = rotation
+        if (!started) return
+        // Any display: the game may be shown on another one than this activity.
+        val rotation = displayManager.getDisplay(displayId)?.rotation ?: return
+        if (rotation == seenRotations.get(displayId, -1)) return
+        seenRotations.put(displayId, rotation)
         com.droiddeck.launcher.wayland.WaylandCompositor.nativeDisplayRotated()
     }
 
@@ -7822,7 +7823,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         started = true
         if (::hud.isInitialized) hud.setBackgrounded(false)
         refreshActivityDisplayId()
-        seenRotation = displayRotation()
+        for (shown in displayManager.displays) seenRotations.put(shown.displayId, shown.rotation)
         displayManager.registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
         com.droiddeck.launcher.input.DualScreen.watchTaken(bottomScreenListener)
         for (name in arrayOf("peak_refresh_rate", "min_refresh_rate")) {
