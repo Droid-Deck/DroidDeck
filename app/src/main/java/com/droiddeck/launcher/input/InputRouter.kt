@@ -17,6 +17,7 @@ interface InputOutput {
 
 class InputRouter @JvmOverloads constructor(
     private val output: InputOutput,
+    private val momentum: () -> Boolean = { true },
     private val clockNanos: () -> Long = System::nanoTime,
 ) {
     private val keys = IntArray(256)
@@ -160,6 +161,7 @@ class InputRouter @JvmOverloads constructor(
         private var trackballPendingDx = 0f
         private var trackballPendingDy = 0f
         private var trackballSamples = 0
+        private var spanDp = DEFAULT_PAD_SPAN_DP
 
         internal fun actionFrom(profile: InputProfile) = element?.let { if (elementClick) profile.elementClickAction(role, it) else profile.elementAction(role, it.id, control) }
             ?: profile.action(role, control)
@@ -198,13 +200,14 @@ class InputRouter @JvmOverloads constructor(
 
         fun acceptsPointerGesture() = synchronized(this@InputRouter) { enabled && !blocked && contact && action is InputAction.Pointer }
 
-        fun pointerDelta(dx: Float, dy: Float) = synchronized(this@InputRouter) {
+        fun pointerDelta(dx: Float, dy: Float, padSpanDp: Float = DEFAULT_PAD_SPAN_DP) = synchronized(this@InputRouter) {
+            if (padSpanDp > 0f) spanDp = padSpanDp
             val pointer = action as? InputAction.Pointer
             if (enabled && !blocked && contact && pointer != null && dx.isFinite() && dy.isFinite()) {
                 val px = dx * pointer.speed
                 val py = dy * pointer.speed
                 output.pointer(px, py)
-                recordTrackballMove(px, py, pointer.speed)
+                recordTrackballMove(px, py)
             }
         }
 
@@ -241,7 +244,7 @@ class InputRouter @JvmOverloads constructor(
                                 val dx = (x - oldX) * a.speed
                                 val dy = -(y - oldY) * a.speed
                                 output.pointer(dx, dy)
-                                recordTrackballMove(dx, dy, a.speed)
+                                recordTrackballMove(dx, dy)
                             }
                         } else if (oldContact) {
                             releaseTrackball()
@@ -312,7 +315,7 @@ class InputRouter @JvmOverloads constructor(
             trackballLastNanos = clockNanos()
         }
 
-        private fun recordTrackballMove(dx: Float, dy: Float, speed: Float) {
+        private fun recordTrackballMove(dx: Float, dy: Float) {
             if (!control.isTrackpad || (dx == 0f && dy == 0f)) return
             val now = clockNanos()
             val prev = trackballLastNanos
@@ -348,20 +351,20 @@ class InputRouter @JvmOverloads constructor(
                 coastVy += (instVy - coastVy) * alpha
             }
             trackballSamples++
-            val maxSpeed = maxOf(TRACKBALL_MAX_SPEED, speed * 10f)
-            val magnitude = hypot(coastVx, coastVy)
-            if (magnitude > maxSpeed) {
-                val scale = maxSpeed / magnitude
-                coastVx *= scale
-                coastVy *= scale
-            }
         }
 
         private fun releaseTrackball() {
             if (!control.isTrackpad) return
             val now = clockNanos()
             val fresh = trackballLastNanos != 0L && now - trackballLastNanos <= TRACKBALL_STALE_NS
-            if (fresh && trackballSamples >= 2 && hypot(coastVx, coastVy) >= TRACKBALL_LAUNCH_SPEED) {
+            val speed = (action as? InputAction.Pointer)?.speed
+            val magnitude = hypot(coastVx, coastVy)
+            // A pointer delta of `speed` is half the pad's width.
+            val flick = speed != null && magnitude / speed * spanDp / 2f >= TRACKBALL_LAUNCH_DP_PER_SECOND
+            if (speed != null && flick && fresh && trackballSamples >= 2 && momentum()) {
+                val scale = minOf(1f, maxOf(TRACKBALL_MAX_SPEED, speed * 10f) / magnitude)
+                coastVx *= scale
+                coastVy *= scale
                 coasting = true
                 trackballPendingDx = 0f
                 trackballPendingDy = 0f
@@ -449,7 +452,8 @@ class InputRouter @JvmOverloads constructor(
     companion object {
         private const val TRACKBALL_FRICTION = 5f
         private const val TRACKBALL_SMOOTHING_TAU = 0.025f
-        private const val TRACKBALL_LAUNCH_SPEED = 180f
+        const val DEFAULT_PAD_SPAN_DP = 220f
+        private const val TRACKBALL_LAUNCH_DP_PER_SECOND = 700f
         private const val TRACKBALL_STOP_SPEED = 25f
         private const val TRACKBALL_MAX_SPEED = 8000f
         private const val TRACKBALL_MIN_SAMPLE_NS = 2_000_000L

@@ -21,10 +21,10 @@ class InputSurfaceSource(private val pad: PadBridge, private val role: InputRole
     val directions get() = route?.action as? InputAction.Directions
 
     fun gestureContact(touching: Boolean) { if (!closed) route?.update(0f, 0f, touching) }
-    fun pointerDelta(dx: Float, dy: Float) {
+    fun pointerDelta(dx: Float, dy: Float, padSpanDp: Float = InputRouter.DEFAULT_PAD_SPAN_DP) {
         if (closed) return
         val timing = InputTiming.begin()
-        route?.pointerDelta(dx, dy)
+        route?.pointerDelta(dx, dy, padSpanDp)
         InputTiming.end(timing)
     }
     fun gestureWheel(steps: Int) { if (!closed && route?.acceptsPointerGesture() == true) gestureWheel?.wheelSteps(steps) }

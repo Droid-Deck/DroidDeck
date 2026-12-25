@@ -598,7 +598,7 @@ class InputSurfaceView(
         private val mouse = TouchpadGestures(ViewConfiguration.get(context).scaledTouchSlop.toFloat(), object : PointerGestures.Listener {
             override fun onMove(x: Float, y: Float) {
                 val span = min(width, height).coerceAtLeast(1)
-                source?.pointerDelta(2 * (x - gestureX) / span, 2 * (y - gestureY) / span)
+                source?.pointerDelta(2 * (x - gestureX) / span, 2 * (y - gestureY) / span, span / resources.displayMetrics.density)
                 gestureX = x; gestureY = y
             }
             override fun onButton(button: Int, pressed: Boolean, x: Float, y: Float) { source?.gestureButton(button, pressed) }
@@ -709,7 +709,7 @@ class InputSurfaceView(
                     val dy = fingerY - prevY
                     if (dx != 0f || dy != 0f) {
                         val span = min(width, height).coerceAtLeast(1)
-                        source.pointerDelta(2 * dx / span, 2 * dy / span)
+                        source.pointerDelta(2 * dx / span, 2 * dy / span, span / resources.displayMetrics.density)
                     }
                 }
             } else {
