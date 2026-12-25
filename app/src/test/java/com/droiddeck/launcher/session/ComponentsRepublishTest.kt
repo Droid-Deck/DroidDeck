@@ -626,6 +626,25 @@ class ComponentsRepublishTest {
         assertFalse(launchState().exists())
     }
 
+    @Test fun aDxvkWithoutD3d8LeavesProtonItsOwnAndBringsBackADeletedOne() {
+        val tool = "Proton Experimental (ARM64)"
+        val d3d8 = "files/lib/wine/dxvk/aarch64-windows/d3d8.dll"
+        val d3d9 = "files/lib/wine/dxvk/aarch64-windows/d3d9.dll"
+        proton(tool, "experimental-11.0")
+        for (path in listOf(d3d8, d3d9)) File(protonDir(tool), path).apply { parentFile!!.mkdirs(); writeText("Proton's own") }
+        packageFile("dxvk-1.10.3.wcp", "DXVK-Linux", "old", path = d3d9)
+        val id = ComponentsManager.protons(context).single().id
+
+        ComponentsManager.swap(context, id, "dxvk-1.10.3.wcp")
+
+        assertEquals("Proton's own", File(protonDir(tool), d3d8).readText())
+        assertEquals("old", File(protonDir(tool), d3d9).readText())
+        File(protonDir(tool), d3d8).delete()
+        ComponentsManager.republish(context)
+        val row = rows().single { it[0] == "*" && it[4] == d3d8 }
+        assertEquals("Proton's own", File(LinuxRuntime.rootDir(context), row[6].removePrefix("/")).readText())
+    }
+
     private fun scopedTools() = rows().filter { it[0] == scope }.map { it[1] }.toSet()
 
     @Test fun battleNetDropsAnOldPinnedFexOnceAndKeepsAnyOtherChoice() {
