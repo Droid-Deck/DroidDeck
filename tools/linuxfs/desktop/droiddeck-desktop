@@ -151,6 +151,7 @@ python3 /usr/local/bin/droiddeck-pad-defaults --every 30 &
 python3 /usr/local/bin/droiddeck-desktop-gpu 2>&1 | sed 's/^/[gpu] /'
 /usr/local/bin/droiddeck-desktop-window-rules 2>&1 | sed 's/^/[rules] /'
 python3 /usr/local/bin/droiddeck-library-perms 2>&1 &
+bash /usr/local/bin/droiddeck-flatpak-home --watch 2>&1 &
 mkdir -p /usr/local/share/applications
 cat > /usr/local/share/applications/droiddeck-ime.desktop <<'ENTRY'
 [Desktop Entry]

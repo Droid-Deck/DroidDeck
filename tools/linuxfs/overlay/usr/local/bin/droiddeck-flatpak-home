@@ -1,0 +1,56 @@
+#!/bin/bash
+# Flatpak's "host" permission leaves out /root, this session's home, and the desktop menu runs
+# plain "flatpak run", so the grant droiddeck-flatpak-run adds per launch is stored per app here.
+set -u
+home=${HOME:-/root}
+data=${XDG_DATA_HOME:-$home/.local/share}/flatpak
+system=${FLATPAK_SYSTEM_DIR:-/var/lib/flatpak}
+
+pass() {
+  local metadata app file line group entry path mode named entries
+  for metadata in "$data"/app/*/current/active/metadata; do
+    [[ -r $metadata ]] || continue
+    app=${metadata%/current/active/metadata}
+    app=${app##*/}
+    mode= named=
+    for file in "$metadata" "$system/overrides/global" "$system/overrides/$app" \
+                "$data/overrides/global" "$data/overrides/$app"; do
+      [[ -r $file ]] || continue
+      group=
+      while IFS= read -r line || [[ -n $line ]]; do
+        [[ $line == "["* ]] && { group=$line; continue; }
+        [[ $group == "[Context]" && $line == filesystems=* ]] || continue
+        IFS=';' read -ra entries <<< "${line#filesystems=}"
+        for entry in "${entries[@]}"; do
+          path=${entry#!}
+          case $path in *:ro|*:rw|*:create|*:reset) path=${path%:*} ;; esac
+          case $path in
+            home|"~"|"~/"|"$home"|"$home/") named=1 ;;
+            host)
+              case $entry in
+                "!"*) mode= ;;
+                *:ro) mode=home:ro ;;
+                *) mode=home ;;
+              esac ;;
+          esac
+        done
+      done < "$file"
+    done
+    [[ -n $mode && -z $named ]] || continue
+    flatpak override --user "--filesystem=$mode" "$app" &&
+      echo "droiddeck-flatpak-home: $app given $mode"
+  done
+}
+
+[[ ${1:-} == --watch ]] || { pass; exit 0; }
+stamp=${XDG_RUNTIME_DIR:-/tmp}/droiddeck-flatpak-home
+rm -f "$stamp"
+exec {idle}<> <(:)
+while :; do
+  # Flatpak touches .changed after every change to the installation.
+  if [[ ! -e $stamp || $data/.changed -nt $stamp ]]; then
+    : > "$stamp"
+    pass
+  fi
+  read -r -t "${DD_FLATPAK_HOME_EVERY:-3}" -u "$idle"
+done

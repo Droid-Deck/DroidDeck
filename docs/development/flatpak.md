@@ -95,6 +95,11 @@ On the Linux desktop, the apps' exported
 menu entries appear in Plasma's launcher. Games are wrapped through `droiddeck-gpu` like the
 rootfs's own, since the desktop composites in software.
 
+Other menu entries run plain `flatpak run`, which would leave an app granted `host` with an empty
+home. `droiddeck-flatpak-home`, run by the desktop session at its start and after every Flatpak
+change, stores the same `home` grant as a per-app override under the same conditions, so
+`flatpak override --user --nofilesystem=home <app>` turns it off.
+
 ## The store
 
 `FlathubApi` reads flathub.org's public API: collections, search filtered to `aarch64`, and
