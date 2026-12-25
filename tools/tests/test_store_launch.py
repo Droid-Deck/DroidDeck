@@ -1482,8 +1482,29 @@ class Ubisoft(unittest.TestCase):
             with patch.object(store, 'run_in_group', run), patch.object(store.time, 'monotonic', lambda: clock[0]):
                 return store.ubisoft_setup_scripts(self.folder, self.sidecar, runs, str(self.compat_data), str(proton), 'en-US')
         self.assertEqual(['timeout', 'timeout'], launch())
-        self.assertEqual(['done', 'ok'], launch())
+        self.assertEqual(['timeout', 'ok'], launch())
+        self.assertEqual(['timeout', 'done'], launch())
         self.assertEqual(['done', 'done'], launch())
+
+    def test_a_setup_script_that_ran_out_of_time_once_is_tried_again(self):
+        proton = self.root / 'proton'
+        proton.write_text('')
+        (self.folder / 'slow.bat').write_text('')
+        replies = [subprocess.TimeoutExpired('slow', 300), 0]
+
+        def launch():
+            with patch.object(store, 'run_in_group', side_effect=replies[:1]):
+                replies.pop(0)
+                return store.ubisoft_setup_scripts(self.folder, self.sidecar, [{'exe': 'slow.bat'}], str(self.compat_data), str(proton), 'en-US')
+        self.assertEqual(['timeout'], launch())
+        self.assertEqual(['ok'], launch())
+
+    def test_an_interrupted_setup_for_another_choice_forgets_the_finished_one(self):
+        marker = self.root / 'marker'
+        with patch.object(store, 'run_in_group', side_effect=[0, -15, 0]):
+            self.assertEqual('ok', store.run_setup_once(marker, 'first', ['x'], self.root, 'setup', 5))
+            self.assertEqual('signal-15', store.run_setup_once(marker, 'second', ['x'], self.root, 'setup', 5))
+            self.assertEqual('ok', store.run_setup_once(marker, 'first', ['x'], self.root, 'setup', 5))
 
     def test_a_launch_runs_the_setup_scripts_after_the_registry_is_written(self):
         self.runtime()

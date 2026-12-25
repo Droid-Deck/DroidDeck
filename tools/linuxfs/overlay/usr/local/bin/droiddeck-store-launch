@@ -919,8 +919,8 @@ def ubisoft_setup_scripts(folder, sidecar, runs, compat_data, proton, language, 
     """Runs the batch files a manifest lists as install steps, once per install, from the game folder."""
     if not proton or not Path(proton).is_file():
         return []
-    results, spent = [], False
-    deadline = time.monotonic() + wait
+    results, late, spent = [], [], False
+    stamp = setup_stamp(sidecar) + " " + language
     for number, item in enumerate(runs or []):
         if not isinstance(item, dict):
             continue
@@ -934,11 +934,18 @@ def ubisoft_setup_scripts(folder, sidecar, runs, compat_data, proton, language, 
         args = touchup_args(str(item.get("arguments") or "").replace("$INSTALL_DIR", windows_path(str(folder)).rstrip("\\")), language, "")
         command = [proton, "run", "cmd.exe", "/d", "/c", str(script.relative_to(folder)).replace("/", "\\")] + args
         marker = setup_marker(Path(compat_data) / "pfx", "ubisoft-setup-%d" % number, sidecar)
+        slow = marker.with_name(marker.name + ".slow")
+        late.append((stamped(slow, stamp), len(results), marker, slow, command))
+        results.append("")
+    deadline = time.monotonic() + wait
+    for slowed, place, marker, slow, command in sorted(late, key=lambda script: script[:2]):
         left = max(0.0, deadline - time.monotonic())
-        accept = ("ok", "exit-") if spent else ("ok", "exit-", "timeout")
-        result = run_setup_once(marker, setup_stamp(sidecar) + " " + language, command, folder, "setup", left, accept)
+        accept = ("ok", "exit-", "timeout") if slowed and not spent else ("ok", "exit-")
+        result = run_setup_once(marker, stamp, command, folder, "setup", left, accept)
+        if result == "timeout" and not spent and not slowed:
+            write_stamp(slow, stamp)
         spent = spent or result != "done"
-        results.append(result)
+        results[place] = result
     return results
 
 
@@ -1794,14 +1801,29 @@ def run_in_group(command, cwd, output, timeout):
     return code
 
 
-def run_setup_once(marker, stamp, command, cwd, name, timeout, accept=("ok",)):
+def stamped(marker, stamp):
     try:
-        if marker.is_file() and marker.read_text() == stamp:
-            return "done"
+        return marker.is_file() and marker.read_text() == stamp
+    except OSError:
+        return False
+
+
+def write_stamp(marker, stamp):
+    try:
+        marker.write_text(stamp)
     except OSError:
         pass
+
+
+def run_setup_once(marker, stamp, command, cwd, name, timeout, accept=("ok",)):
+    if stamped(marker, stamp):
+        return "done"
     if timeout <= 0:
         return "timeout"
+    try:
+        marker.unlink()
+    except OSError:
+        pass
     try:
         sink = tempfile.TemporaryFile()
     except OSError:
@@ -1827,10 +1849,7 @@ def run_setup_once(marker, stamp, command, cwd, name, timeout, accept=("ok",)):
         log("%s: %s" % (name, line))
     if not result.startswith(accept):
         return result
-    try:
-        marker.write_text(stamp)
-    except OSError:
-        pass
+    write_stamp(marker, stamp)
     return result
 
 
