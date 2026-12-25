@@ -1057,6 +1057,7 @@
     <string name="store_starting">กำลังเริ่ม…</string>
     <string name="store_categories">หมวดหมู่</string>
     <string name="store_unreachable">ไม่สามารถเชื่อมต่อ Flathub ได้ ตรวจสอบการเชื่อมต่อแล้วลองใหม่</string>
+    <string name="steam_store_unreachable">ไม่สามารถเชื่อมต่อ Steam ได้ ตรวจสอบการเชื่อมต่อแล้วลองใหม่</string>
     <string name="store_try_again">ลองใหม่</string>
     <string name="store_search_label">ค้นหาใน Flathub</string>
     <string name="store_search_placeholder">Firefox, เกม, โปรแกรมจำลอง…</string>
@@ -2863,6 +2864,7 @@
     <string name="library_display_title">แสดงชื่อ</string>
     <string name="library_display_size">แสดงขนาด</string>
     <string name="library_display_ratings">แสดงคะแนน</string>
+    <string name="library_display_store_names">แสดงชื่อร้านค้า</string>
     <string name="stores_sort_last_played">เล่นล่าสุด</string>
     <string name="stores_sort_recently_installed">เพิ่งติดตั้ง</string>
     <string name="stores_sort_title_asc">ชื่อ A–Z</string>
@@ -2960,6 +2962,7 @@
     <string name="stores_kv_steam_on">เพิ่มเข้า Steam เมื่อติดตั้ง (Deck UI + Steam Input)</string>
     <string name="stores_downloads_empty">ไม่มีการดาวน์โหลด</string>
     <string name="stores_dl_paused">หยุดชั่วคราว</string>
+    <string name="stores_dl_waiting_network">กำลังรอการเชื่อมต่อเครือข่าย…</string>
     <string name="stores_dl_queued">อยู่ในคิว</string>
     <string name="stores_dl_queued_at">อยู่ในคิว · #%1$d</string>
     <string name="stores_dl_cancelled">ยกเลิกแล้ว</string>
@@ -4268,6 +4271,14 @@
     <string name="gog_repair_action">ซ่อมแซมไฟล์</string>
     <string name="gog_refresh_action">รีเฟรชการติดตั้ง</string>
     <string name="gog_select_patch">เลือก</string>
+    <string name="stores_install_build">เวอร์ชัน</string>
+    <string name="gog_mac_hint">ทำงานผ่าน Machlator โดยไม่ใช้ Proton</string>
+    <string name="gog_mac_unusable">เวอร์ชัน macOS ของเกมนี้ต้องใช้ Mac ที่เป็น Intel จึงเล่นที่นี่ไม่ได้</string>
+    <string name="gog_switch">เปลี่ยนเป็นเวอร์ชัน %1$s</string>
+    <string name="gog_switch_saves">ทั้งสองเวอร์ชันเก็บเซฟแยกกันในอุปกรณ์นี้</string>
+    <string name="gog_switch_later">เวอร์ชัน %1$s จะถูกลบเมื่อดาวน์โหลดเสร็จ</string>
+    <string name="gog_switch_first">เวอร์ชัน %1$s จะถูกลบก่อนเริ่มดาวน์โหลด</string>
+    <string name="cloud_mac_local">GOG ไม่มีเซฟบนคลาวด์สำหรับเวอร์ชัน macOS เซฟจะอยู่ในอุปกรณ์นี้</string>
     <string name="stores_gamejolt_not_owned">ไม่มีในคลัง Game Jolt ของคุณ</string>
     <string name="stores_gamejolt_no_build">เกมนี้ไม่มีการดาวน์โหลดสำหรับ Windows</string>
     <string name="stores_gamejolt_no_exe">ไม่พบเกม Windows ในไฟล์ที่ดาวน์โหลด</string>

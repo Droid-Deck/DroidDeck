@@ -73,8 +73,9 @@ pub fn build_plan(
     app_id: u32,
     language: &str,
     request_free_license: bool,
+    stop: &(dyn Fn() -> bool + Sync),
 ) -> Result<AppPlan, String> {
-    build_plan_for(session, app_id, language, "windows", "public", request_free_license)
+    build_plan_for(session, app_id, language, "windows", "public", request_free_license, stop)
 }
 
 /// [`build_plan`] for another OS's build or another unencrypted branch (an export, see `export.rs`).
@@ -85,12 +86,26 @@ pub fn build_plan_for(
     os: &str,
     branch: &str,
     request_free_license: bool,
+    stop: &(dyn Fn() -> bool + Sync),
 ) -> Result<AppPlan, String> {
-    let appinfo = session
-        .app_info(app_id)
-        .ok_or_else(|| "appinfo unavailable".to_string())?;
-    let mut library = session.library()?;
-    if !library.owns(app_id) {
+    let stopped = || "cancelled".to_string();
+    let appinfo = session.app_info(app_id, stop).ok_or_else(|| {
+        if stop() {
+            stopped()
+        } else {
+            "appinfo unavailable".to_string()
+        }
+    })?;
+    let library = || {
+        session
+            .library_until(stop)
+            .map_err(|err| if stop() { stopped() } else { err })
+    };
+    let mut owned = library()?;
+    if stop() {
+        return Err(stopped());
+    }
+    if !owned.owns(app_id) {
         if !crate::steam::plan::is_free(&appinfo) {
             return Err("not_owned".to_string());
         }
@@ -98,24 +113,31 @@ pub fn build_plan_for(
             if !session.request_free_license(app_id) {
                 return Err("free_license_refused".to_string());
             }
-            library = session.library()?;
-            if !library.owns(app_id) {
+            if stop() {
+                return Err(stopped());
+            }
+            owned = library()?;
+            if !owned.owns(app_id) {
                 return Err("not_owned".to_string());
             }
         }
     }
     // An app planned without its license (a free one, for sizes) has no granted depots to go by.
-    let owned_depots = library.owns(app_id).then_some(&library.owned_depots);
+    let owned_depots = owned.owns(app_id).then_some(&owned.owned_depots);
     let mut plan = crate::steam::plan::plan_app_for(
         app_id,
         &appinfo,
-        &library.owned_apps,
+        &owned.owned_apps,
         owned_depots,
         language,
         os,
         branch,
     )?;
-    crate::steam::plan::resolve_shared(&mut plan, &|from| session.app_info(from))?;
+    let shared = crate::steam::plan::resolve_shared(&mut plan, &|from| session.app_info(from, stop));
+    if stop() {
+        return Err(stopped());
+    }
+    shared?;
     Ok(plan)
 }
 
@@ -189,7 +211,7 @@ pub fn run(
     let log = |line: &str| events.log(line);
     let cancelled = || cancel.load(Ordering::Relaxed);
 
-    let plan = match build_plan(session, req.app_id, &req.language, true) {
+    let plan = match build_plan(session, req.app_id, &req.language, true, &cancelled) {
         Ok(plan) => plan,
         Err(err) => return fail(err),
     };

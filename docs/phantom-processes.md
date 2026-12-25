@@ -286,6 +286,15 @@ vfork-safe (Python's subprocess execs under `vfork`). Details that mattered:
   counted then: Steam's client and launch chain (10), Firefox's helpers (6), Konsole's shell,
   Proton's script and `wineserver`.
 
+**x86-64 programs are not handed off.** A program FEX runs is started as FEX itself
+(`/proc/self/exe` with the program in its arguments), which the list does not name, and FEX's forks,
+waits and kills go past the hook. So an x86-64 Proton or Steam client keeps all its processes
+counted. On an AYANEO Pocket Nova (Android 13, limit 32), Dead Space 2 on DroidDeck-Proton 11-19.1
+x86-64 passed the limit while starting: Android trimmed Steam and two web helper processes and the
+session ended with 137. The same game on the arm64 DroidDeck-Proton 11-19.9 kept 23 counted. When a
+session ends that way with the limit on, the app stops reporting the limit as handled until it is
+updated.
+
 Default list: the portals, at-spi, `python3`, PipeWire, WirePlumber, Decky's PluginLoader, the log's
 `gnudd`, `xprop -spy`, the web helper's renderers, `wine`, `wine-preloader`, `wineserver`.
 
@@ -438,6 +447,17 @@ lingers in its worker; see below).
 Quitting the game (also from Steam), stopping the session (no worker is left) and starting
 again all work. Started from the front end with the limit on, Setup shows "Child-process limit
 handled by DroidDeck" and Steam starts.
+
+### The Steam session bus
+
+The session bus must start after `DD_HANDOFF` is exported: a `dbus-daemon` started before it, and
+every service it activates (the portals, at-spi, `plasma_waitforname`), stays in the count. It did
+for a while (a `dbus-run-session` re-exec at the top of the session script), and an idle session on
+a Retroid Pocket 6 (Android 13) counted 20. With the bus started through `dd_spawn` again, and
+IBus, `pw-metadata` and its follower moved out too, it counts 6: Steam and five web helper
+processes. A game on x86-64 Proton with its Wine programs then peaked at 23 to 24, where it had
+passed 32 and ended the session. The stubs of handed-off programs (zombies, gamescope has two for
+its Xwaylands) are not counted.
 
 ### The bionic runtime
 

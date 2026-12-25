@@ -159,9 +159,14 @@ def hdr_request(payload, directory=CONTROLS_DIR):
 INSTALL_JS = r"""
 (() => {
   const existing = window.__droiddeckCompat;
+  const offers = (self) => (app, tool) => self.get(app).then((r) => r.tools.includes(tool), (e) => {
+    if (e.eresult !== 128) throw e;
+    return false;
+  });
   if (existing) {
     // An older transport in a surviving Steam context has only serial reads.
     existing.resume ??= () => existing.get(0);
+    existing.offers ??= offers(existing);
     return "present";
   }
   const enc = new TextEncoder(), dec = new TextDecoder();
@@ -297,6 +302,7 @@ INSTALL_JS = r"""
     }
     return out;
   };
+  self.offers = offers(self);
   window.__droiddeckCompat = self;
   return "installed";
 })()
@@ -603,6 +609,94 @@ DOWNLOAD_PAUSE_UNDO_JS = r"""
   SteamClient.Downloads.EnableAllDownloads(true, "0");
   try { localStorage.removeItem("droiddeckDownloadsPaused"); } catch (e) {}
   return "resumed";
+})()
+"""
+# The home screen's slow picture zoom, drawn by the compositor and stopped while its picture is faded out.
+MOTION_JS = r"""
+(() => {
+  if (window.__droiddeckMotion) return "present";
+  const popups = window.g_PopupManager;
+  if (!popups?.GetPopups || !popups.AddPopupCreatedCallback) return "unavailable";
+  const LONG = 10000, STEPS = 100;
+  const EASINGS = { linear: [0, 0, 1, 1], ease: [.25, .1, .25, 1], "ease-in": [.42, 0, 1, 1], "ease-out": [0, 0, .58, 1], "ease-in-out": [.42, 0, .58, 1] };
+  const easing = text => {
+    const m = /^cubic-bezier\(([^)]+)\)$/.exec(text), c = EASINGS[text] || (m && m[1].split(",").map(Number));
+    if (!c || c.length !== 4 || c.some(isNaN)) return null;
+    const at = (a, b, t) => 3 * (1 - t) * (1 - t) * t * a + 3 * (1 - t) * t * t * b + t * t * t;
+    return x => {
+      let low = 0, high = 1;
+      for (let i = 0; i < 40; i++) {
+        const t = (low + high) / 2;
+        if (at(c[0], c[2], t) < x) low = t; else high = t;
+      }
+      return at(c[1], c[3], low);
+    };
+  };
+  const total = a => {
+    const t = a.effect?.getComputedTiming?.().activeDuration;
+    return Number.isFinite(t) ? t : 0;
+  };
+  // Zoom whose origin moves: Chromium runs it on the main thread. The same path as plain transforms runs on the compositor.
+  const zoom = (w, el, a) => {
+    const k = a.effect.getKeyframes();
+    if (k.length !== 2 || k[0].computedOffset !== 0 || k[1].computedOffset !== 1) return false;
+    if (k.some(f => Object.keys(f).some(p => !["offset", "computedOffset", "easing", "composite", "transform", "transformOrigin"].includes(p)))) return false;
+    const width = el.offsetWidth, height = el.offsetHeight, ease = easing(k[0].easing);
+    const scale = k.map(f => Number(/^scale\(([\d.]+)\)$/.exec(f.transform)?.[1]));
+    const origin = text => {
+      const v = (text || "").split(" ").slice(0, 2).map((x, i) => x.endsWith("%") ? parseFloat(x) : x.endsWith("px") ? parseFloat(x) * 100 / [width, height][i] : NaN);
+      return v.length === 2 && v.every(Number.isFinite) ? v : null;
+    };
+    const from = origin(k[0].transformOrigin), to = origin(k[1].transformOrigin);
+    if (!width || !height || !ease || !from || !to || scale.some(s => !(s > 0))) return false;
+    a.effect.setKeyframes([]);
+    const base = origin(w.getComputedStyle(el).transformOrigin);
+    if (!base) {
+      a.effect.setKeyframes(k);
+      return false;
+    }
+    a.effect.setKeyframes(Array.from({ length: STEPS + 1 }, (_, i) => {
+      const p = ease(i / STEPS), s = scale[0] + (scale[1] - scale[0]) * p;
+      const [x, y] = [0, 1].map(n => (from[n] + (to[n] - from[n]) * p - base[n]) * (1 - s));
+      return { offset: i / STEPS, easing: "linear", transform: `translate(${x.toFixed(6)}%, ${y.toFixed(6)}%) scale(${s.toFixed(8)})` };
+    }));
+    return true;
+  };
+  const patch = w => {
+    const d = w?.document;
+    if (!d || d.__droiddeckMotion) return;
+    d.__droiddeckMotion = true;
+    const zooms = new WeakMap();
+    d.addEventListener("animationstart", e => {
+      if (e.pseudoElement) return;
+      const a = e.target.getAnimations().find(x => x.animationName === e.animationName);
+      if (a && total(a) >= LONG && zoom(w, e.target, a)) zooms.set(e.target, a);
+    }, true);
+    // A picture that faded out stays in the page and its zoom goes on unseen.
+    d.addEventListener("animationend", e => {
+      const picture = e.target, frame = picture.parentElement, a = frame && zooms.get(frame);
+      if (!a || a.playState !== "running" || w.getComputedStyle(picture).opacity !== "0") return;
+      if ([...frame.children].some(x => x !== picture && x.getClientRects().length)) return;
+      const since = performance.now();
+      a.pause();
+      const seen = new w.MutationObserver(() => {
+        seen.disconnect();
+        if (a.playState !== "paused") return;
+        const at = a.currentTime + performance.now() - since;
+        if (at >= a.effect.getComputedTiming().endTime) a.finish();
+        else {
+          a.currentTime = at;
+          a.play();
+        }
+      });
+      // Steam rewrites other attributes in the frame on every render, which shows nothing.
+      seen.observe(frame, { attributes: true, attributeFilter: ["class", "style", "src", "hidden"], childList: true, subtree: true });
+    }, true);
+  };
+  for (const popup of popups.GetPopups()) patch(popup.window);
+  popups.AddPopupCreatedCallback(popup => patch(popup.window));
+  window.__droiddeckMotion = true;
+  return "installed";
 })()
 """
 # Big Picture, Quick Access and the other UI windows are popups of the shared context, opened as about:blank.
@@ -1159,6 +1253,31 @@ class Page:
         self.ws = WebSocket(port, path, deadline)
         self.next_id = 0
         self.events = []
+        self.posted = {}
+
+    def keep(self, message):
+        if "method" in message:
+            self.events.append(message)
+        elif message.get("id") in self.posted:
+            self.posted[message["id"]] = message
+
+    def post(self, expression):
+        """Runs a script without waiting for it: a client that is slow to answer costs this connection nothing."""
+        self.next_id += 1
+        self.posted[self.next_id] = None
+        params = {"expression": expression, "awaitPromise": True, "returnByValue": True}
+        self.ws.send(json.dumps({"id": self.next_id, "method": "Runtime.evaluate", "params": params}), time.monotonic() + 30)
+        return self.next_id
+
+    def answer(self, posted):
+        """What a posted script returned, or None while its answer is not in."""
+        message = self.posted[posted]
+        if message is None:
+            return None
+        del self.posted[posted]
+        if "error" in message:
+            raise RuntimeError("Runtime.evaluate: %s" % message["error"].get("message"))
+        return self.returned(message.get("result", {}))
 
     def call(self, method, params=None, timeout=30):
         self.next_id += 1
@@ -1171,11 +1290,13 @@ class Page:
                 if "error" in message:
                     raise RuntimeError("%s: %s" % (method, message["error"].get("message")))
                 return message.get("result", {})
-            if "method" in message:
-                self.events.append(message)
+            self.keep(message)
 
     def evaluate(self, expression, timeout=30):
-        result = self.call("Runtime.evaluate", {"expression": expression, "awaitPromise": True, "returnByValue": True}, timeout)
+        return self.returned(self.call("Runtime.evaluate", {"expression": expression, "awaitPromise": True, "returnByValue": True}, timeout))
+
+    @staticmethod
+    def returned(result):
         if "exceptionDetails" in result:
             details = result["exceptionDetails"]
             raise RuntimeError((details.get("exception") or {}).get("description") or details.get("text") or "script failed")
@@ -1192,9 +1313,7 @@ class Page:
         while True:
             if not self.ws.pending() and not select.select([self.ws], [], [], 0)[0]:
                 break
-            message = json.loads(self.ws.recv(deadline))
-            if "method" in message:
-                self.events.append(message)
+            self.keep(json.loads(self.ws.recv(deadline)))
         events, self.events = self.events, []
         return events
 
@@ -1423,6 +1542,9 @@ class Helper:
         self.ui_lite = os.environ.get("DD_STEAM_UI_LITE", "auto")
         self.lite_pages = {}
         self.lite_retry = 0
+        self.motion_installed = False
+        self.motion_posted = None
+        self.motion_retry = 0
         self.download_pause = os.environ.get("DD_STEAM_DOWNLOAD_PAUSE", "auto")
         self.software_ui = None
         self.compositing_probe = None
@@ -1654,6 +1776,25 @@ class Helper:
             page.ws.close()
         self.lite_pages = {}
 
+    def sync_motion(self):
+        if self.motion_installed:
+            return
+        if self.motion_posted is None:
+            # A send that cannot be written in time closes the connection file dialogs and save sync share.
+            if time.monotonic() >= self.motion_retry and select.select([], [self.page.ws], [], 0)[1]:
+                self.motion_posted = self.page.post(MOTION_JS)
+            return
+        try:
+            answer = self.page.answer(self.motion_posted)
+            if answer is None:
+                return
+            self.motion_posted = None
+            self.motion_retry = time.monotonic() + 2
+            self.motion_installed = answer != "unavailable"
+        except RuntimeError as e:
+            self.motion_installed = True
+            say("home screen motion: %s" % e)
+
     def sync_ui_lite(self):
         if time.monotonic() < self.lite_retry:
             return
@@ -1826,6 +1967,9 @@ class Helper:
                 self.note_browser()
                 self.controls_state = None
                 self.controls_installed = False
+                self.motion_installed = False
+                self.motion_posted = None
+                self.motion_retry = 0
                 self.sync_controls()
                 return True
             page.call("Runtime.addBinding", {"name": BINDING})
@@ -1855,6 +1999,9 @@ class Helper:
         self.hdr_state = None
         self.hdr_installed = False
         self.hdr_retry = 0
+        self.motion_installed = False
+        self.motion_posted = None
+        self.motion_retry = 0
         self.sync_controls()
         return True
 
@@ -1892,7 +2039,11 @@ class Helper:
             listed_linux = COMPAT["linux_shortcuts"]()
             linux = listed_linux or {}
             recorded = state.get("linux") if isinstance(state.get("linux"), list) else []
-            apps = sorted(set(apps) | set(asked) | set(linux) | set(recorded) | set(self.unconfirmed), key=COMPAT["app_order"])
+            listed_mac = COMPAT["mac_shortcuts"]()
+            mac = listed_mac or {}
+            recorded_mac = state.get("mac") if isinstance(state.get("mac"), list) else []
+            apps = sorted(set(apps) | set(asked) | set(linux) | set(recorded) | set(mac) | set(recorded_mac) | set(self.unconfirmed),
+                          key=COMPAT["app_order"])
             # A single Runtime.evaluate deadline for the whole library can expire
             # while Steam is still replying, restarting reconciliation from scratch.
             def selections(ids):
@@ -1968,6 +2119,12 @@ class Helper:
             overrides = dict(requested)
             if listed_linux is not None:
                 overrides.update(COMPAT["released_linux"](state, linux, current))
+            if listed_mac is not None:
+                forced = COMPAT["mac_overrides"](state, mac, current, requested)
+                # Steam lists a macOS tool only for the game itself, not among its general tools. One staged after this
+                # client started is unknown to it until the next start.
+                overrides.update({app: tool for app, tool in forced.items() if app not in refused and (
+                    tool is None or live_tools.get(app) == tool or page.compat("offers(%d, %s)" % (int(app), json.dumps(tool))))})
             overrides = {app: tool for app, tool in overrides.items() if app not in refused}
             following = COMPAT["followers"](state, current)
             if recovered:
@@ -2046,6 +2203,8 @@ class Helper:
                             owned[app] = auto[app]
                     state.update(auto=owned, native_choices=sorted(native_owned), games_applied=applied, written=default,
                                  picked=COMPAT["picked_after"](current, completed))
+                    if set(completed) & set(mac):
+                        state["mac"] = sorted(set(recorded_mac) | (set(completed) & set(mac)), key=COMPAT["app_order"])
                     COMPAT["write_json"](state_file, state)
             names = set(dict(current, **changes).values()) | {default}
             if COMPAT["uses_valve_proton"](names) and not COMPAT["uses_valve_proton"](self.valve_names or ()):
@@ -2071,6 +2230,8 @@ class Helper:
                 games_applied=COMPAT["applied_game_requests"](game_requests if retry else requests, satisfied, state))
             if listed_linux is not None:
                 state["linux"] = sorted({app for app in linux if app not in refused} | (set(recorded) & refused), key=COMPAT["app_order"])
+            if listed_mac is not None:
+                state["mac"] = sorted({app for app in mac if app not in refused} | (set(recorded_mac) & refused), key=COMPAT["app_order"])
             state.pop("native", None)
             if waiting:
                 state["pending"] = wanted
@@ -2139,6 +2300,7 @@ class Helper:
         while True:
             self.sync_controls()
             self.sync_windows()
+            self.sync_motion()
             self.sync_ui_lite()
             self.sync_download_pause()
             self.sync_cloud()
@@ -2166,6 +2328,7 @@ class Helper:
             self.sync_frame_limit()
             self.sync_hdr()
             self.sync_windows()
+            self.sync_motion()
             self.sync_ui_lite()
             self.sync_download_pause()
             self.sync_cloud()

@@ -1057,6 +1057,7 @@
     <string name="store_starting">起動中…</string>
     <string name="store_categories">カテゴリ</string>
     <string name="store_unreachable">Flathubに接続できません。ネットワーク接続を確認して再試行してください。</string>
+    <string name="steam_store_unreachable">Steamに接続できません。ネットワーク接続を確認して再試行してください。</string>
     <string name="store_try_again">再試行</string>
     <string name="store_search_label">Flathubを検索</string>
     <string name="store_search_placeholder">Firefox、ゲーム、エミュレーター…</string>
@@ -2863,6 +2864,7 @@
     <string name="library_display_title">タイトルを表示</string>
     <string name="library_display_size">サイズを表示</string>
     <string name="library_display_ratings">評価を表示</string>
+    <string name="library_display_store_names">ストア名を表示</string>
     <string name="stores_sort_last_played">最近プレイ</string>
     <string name="stores_sort_recently_installed">最近インストール</string>
     <string name="stores_sort_title_asc">タイトル A–Z</string>
@@ -2960,6 +2962,7 @@
     <string name="stores_kv_steam_on">インストール時にSteamに追加（Deck UI + Steam Input）</string>
     <string name="stores_downloads_empty">ダウンロードはありません</string>
     <string name="stores_dl_paused">一時停止中</string>
+    <string name="stores_dl_waiting_network">ネットワーク接続を待っています…</string>
     <string name="stores_dl_queued">待機中</string>
     <string name="stores_dl_queued_at">待機中 · #%1$d</string>
     <string name="stores_dl_cancelled">キャンセル済み</string>
@@ -4268,6 +4271,14 @@
     <string name="gog_repair_action">ファイルを修復</string>
     <string name="gog_refresh_action">インストールを更新</string>
     <string name="gog_select_patch">選択</string>
+    <string name="stores_install_build">ビルド</string>
+    <string name="gog_mac_hint">Protonを使わず、Machlatorで動作します。</string>
+    <string name="gog_mac_unusable">このゲームのmacOS版はIntel Macが必要なため、ここでは動作しません。</string>
+    <string name="gog_switch">%1$s版に切り替える</string>
+    <string name="gog_switch_saves">2つの版のセーブデータは、この端末に別々に保存されます。</string>
+    <string name="gog_switch_later">ダウンロードが完了すると%1$s版は削除されます。</string>
+    <string name="gog_switch_first">%1$s版はダウンロードの開始前に削除されます。</string>
+    <string name="cloud_mac_local">GOGのmacOS版にはクラウドセーブがありません。セーブデータはこの端末に残ります。</string>
     <string name="stores_gamejolt_not_owned">Game Jolt ライブラリにありません</string>
     <string name="stores_gamejolt_no_build">このゲームには Windows 版のダウンロードがありません</string>
     <string name="stores_gamejolt_no_exe">ダウンロードに Windows 版のゲームが見つかりません</string>
