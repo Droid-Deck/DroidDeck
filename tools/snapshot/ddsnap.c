@@ -3768,7 +3768,8 @@ static void create_objects(void) {
         }
         if (!o->deleted && clean[0] == '/') fd = (int)syscall(SYS_openat, AT_FDCWD, clean, O_RDWR | O_CREAT | O_TRUNC, 0600);
         if (fd < 0) fd = (int)syscall(SYS_memfd_create, memfile_name(data, o), MFD_ALLOW_SEALING);
-        if (fd >= 0 && fill_memfile(fd, data, o) != 0) die("shared memory %d (%s) could not be written", i, o->path);
+        if (fd < 0) die("shared memory %d (%s) could not be recreated: %s", i, o->path, strerror(-fd));
+        if (fill_memfile(fd, data, o) != 0) die("shared memory %d (%s) could not be written", i, o->path);
         break;
       }
       case OBJ_DEV: {
