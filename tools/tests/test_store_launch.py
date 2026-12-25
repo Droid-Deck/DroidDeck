@@ -1436,7 +1436,10 @@ class Ubisoft(unittest.TestCase):
         self.assertFalse(marker.exists())
         child = Path('/proc') / pid.read_text().strip() / 'stat'
         for _ in range(50):
-            if not child.exists() or child.read_text().rpartition(')')[2].split()[0] == 'Z':
+            try:
+                if child.read_text().rpartition(')')[2].split()[0] == 'Z':
+                    break
+            except (FileNotFoundError, ProcessLookupError):
                 break
             time.sleep(0.05)
         else:
