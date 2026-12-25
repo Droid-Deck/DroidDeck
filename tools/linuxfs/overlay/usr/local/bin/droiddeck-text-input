@@ -299,10 +299,12 @@ class XBridge:
             return {}
         lowest, _, rows = keymap
         shift = next((lowest + index for index, row in enumerate(rows) if row[0] == SHIFT_L), 0)
+        # Typing with a key the player holds would let go of it.
+        held = self.held_keys(state.handle)
         keys = {}
         used, keysym = ctypes.c_uint(0), ctypes.c_ulong(0)
         for keycode, row in enumerate(rows, lowest):
-            if keycode in state.owned or not any(row):
+            if keycode in state.owned or keycode in held or not any(row):
                 continue
             for shifted in (0, SHIFT_MASK) if shift else (0,):
                 if self.lib.XkbLookupKeySym(state.handle, keycode, mods | shifted,

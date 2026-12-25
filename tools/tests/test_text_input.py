@@ -790,6 +790,27 @@ class TextInputTest(unittest.TestCase):
         self.assertEqual(consumer.snapshot, consumer.keymap(), "a key of the layout was not used")
         self.assertEqual([], consumer.pressed_keys(), "the bridge left Shift held")
 
+    def test_a_held_key_stays_held(self):
+        display = self.start_display()
+        xtst = ctypes.CDLL(ctypes.util.find_library("Xtst") or "libXtst.so.6")
+        xtst.XTestFakeKeyEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int,
+                                           ctypes.c_ulong]
+        handle = self.lib.XOpenDisplay(display.encode())
+        self.addCleanup(self.lib.XCloseDisplay, handle)
+        consumer = self.consume(display)
+        xtst.XTestFakeKeyEvent(handle, 25, 1, 0)  # W
+        self.lib.XSync(handle, 0)
+        socket_path = self.dir / "text-input.sock"
+        self.start_helper(socket_path, display)
+        self.assertEqual(ACK_OK, self.commit(socket_path, "now"))
+        deadline = time.monotonic() + 10
+        while not consumer.text().endswith("now") and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertTrue(consumer.text().endswith("now"), consumer.text())
+        self.assertEqual([25], consumer.pressed_keys())
+        xtst.XTestFakeKeyEvent(handle, 25, 0, 0)
+        self.lib.XSync(handle, 0)
+
     def test_caps_lock_does_not_change_the_typed_case(self):
         self.check_caps_lock("Ab1!")
 
