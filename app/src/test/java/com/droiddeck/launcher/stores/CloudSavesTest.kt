@@ -47,39 +47,6 @@ class CloudSavesTest {
     private fun dir() = File(app.filesDir, "saves-${System.nanoTime()}").apply { mkdirs() }
     private val id get() = "g${System.nanoTime()}"
 
-    @Test fun aNewOwnerDoesNotSendSavesTheEarlierOwnerLeft() {
-        val game = id; val dir = dir()
-        val first = Memory().apply { files["slot0.sav"] = "one".toByteArray() to 1000L }
-        assertEquals("ok", CloudSaves.steamDown(app, game, dir, 0, first).result)
-        File(dir, "slot1.sav").writeText("one too")
-        assertEquals("ok", CloudSaves.steamUp(app, game, dir, 0, first).result)
-        assertEquals(listOf("slot1.sav"), first.puts)
-
-        val second = Memory().apply { files["slot0.sav"] = "two".toByteArray() to 1000L }
-        assertEquals(1, CloudSaves.steamDown(app, game, dir, 1, second).conflicts)
-        assertEquals("one", File(dir, "slot0.sav").readText())
-        assertEquals(null, CloudSaves.baseline(app, Store.EA, CloudSaves.steamScope(game, dir, 0)))
-        CloudSaves.steamUp(app, game, dir, 1, second)
-        assertEquals(emptyList<String>(), second.puts)
-
-        File(dir, "slot1.sav").writeText("two played")
-        File(dir, "slot2.sav").writeText("two new")
-        CloudSaves.steamUp(app, game, dir, 1, second)
-        assertEquals(listOf("slot1.sav", "slot2.sav"), second.puts.sorted())
-        assertEquals("two", String(second.files.getValue("slot0.sav").first))
-    }
-
-    @Test fun anInheritedSaveStaysAConflictWhenTheCloudGetsItsOwnLater() {
-        val game = id; val dir = dir(); File(dir, "slot0.sav").writeText("one")
-        val cloud = Memory()
-        CloudSaves.steamDown(app, game, dir, 1, cloud)
-        cloud.files["slot0.sav"] = "two".toByteArray() to 1000L
-        assertEquals(1, CloudSaves.steamDown(app, game, dir, 1, cloud).conflicts)
-        assertEquals("one", File(dir, "slot0.sav").readText())
-        CloudSaves.steamUp(app, game, dir, 1, cloud)
-        assertEquals(emptyList<String>(), cloud.puts)
-    }
-
     @Test fun savesTheCloudMarksDeletedAreNotDownloaded() {
         val dir = dir()
         val cloud = Memory().apply {

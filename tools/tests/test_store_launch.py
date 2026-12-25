@@ -709,6 +709,7 @@ class SteamEa(unittest.TestCase):
 
     def test_program_parameters_cannot_add_commands_to_the_launcher(self):
         for given, written in (('-w 1 -name "a & b"', '-w 1 -name "a & b"'), ('-w & del x', '-w ^& del x'), ('-a|b>c<d^e', '-a^|b^>c^<d^^e'),
+                               ('-a "b & c', '-a "b & c'),
                                ('-w\r\ndel %x%', '-w del %%x%%')):
             with self.subTest(given=given):
                 self.assertEqual(written, store.batch_arguments(given))

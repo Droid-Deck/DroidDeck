@@ -3,13 +3,7 @@ package com.droiddeck.launcher.stores
 import org.json.JSONObject
 
 object CloudPlan {
-    private const val INHERITED = "inherited"
-
-    data class Entry(val localMd5: String, val cloudMd5: String?, val cloudModified: Long) {
-        val inherited get() = cloudMd5 == INHERITED
-    }
-
-    fun inherited(localMd5: String) = Entry(localMd5, INHERITED, -1L)
+    data class Entry(val localMd5: String, val cloudMd5: String?, val cloudModified: Long)
 
     class Local(val md5: String)
     class Remote(val md5: String?, val modified: Long)
@@ -17,7 +11,7 @@ object CloudPlan {
     class Plan(val transfer: List<String>, val conflicts: List<String>, val same: List<String>, val refused: String? = null)
 
     private fun cloudChanged(r: Remote, b: Entry?): Boolean {
-        if (b == null || b.inherited) return true
+        if (b == null) return true
         if (r.md5 != null && b.cloudMd5 != null) return !r.md5.equals(b.cloudMd5, ignoreCase = true)
         return r.modified > 0 && b.cloudModified > 0 && kotlin.math.abs(r.modified - b.cloudModified) > 2000
     }
@@ -35,7 +29,7 @@ object CloudPlan {
                 l == null -> transfer += name
                 same(l, r) -> same += name
                 baseline == null -> transfer += name
-                cloudChanged(r, b) && (localChanged(l, b) || b?.inherited == true) -> conflicts += name
+                cloudChanged(r, b) && localChanged(l, b) -> conflicts += name
                 cloudChanged(r, b) -> transfer += name
             }
         }
@@ -49,7 +43,7 @@ object CloudPlan {
             val r = remote[name]
             val b = baseline[name]
             when {
-                r == null && (name in deleted || b?.inherited == true) && !localChanged(l, b) -> Unit
+                r == null && name in deleted && !localChanged(l, b) -> Unit
                 r == null -> transfer += name
                 same(l, r) -> same += name
                 localChanged(l, b) && cloudChanged(r, b) -> conflicts += name

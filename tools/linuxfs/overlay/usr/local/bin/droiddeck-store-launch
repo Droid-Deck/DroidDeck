@@ -2069,7 +2069,7 @@ def batch_text(value):
 
 def batch_arguments(value):
     line = re.sub(r"[\x00-\x1f]+", " ", value).replace("%", "%%")
-    return re.sub(r'"[^"]*"|[&|<>^]', lambda found: found[0] if found[0][0] == '"' else "^" + found[0], line)
+    return re.sub(r'"[^"]*(?:"|$)|[&|<>^]', lambda found: found[0] if found[0][0] == '"' else "^" + found[0], line)
 
 
 def steam_ea_launcher(folder, exe, parameters, compat_data):
