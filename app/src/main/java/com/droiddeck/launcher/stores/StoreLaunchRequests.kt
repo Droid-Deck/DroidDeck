@@ -84,6 +84,8 @@ object StoreLaunchRequests {
                 }
             "ea-prepare" -> runCatching { lastLaunched = Store.EA to request.optString("id"); com.droiddeck.launcher.stores.ea.EaLaunch.prepare(app, request) }
                 .getOrElse { JSONObject().put("ok", false).put("reason", "error-" + it.javaClass.simpleName) }
+            "ea-launcher" -> runCatching { com.droiddeck.launcher.stores.ea.EaLaunch.launcher(app, request) }
+                .getOrElse { JSONObject().put("ok", false).put("reason", "error-" + it.javaClass.simpleName) }
             "ea-signed-in" -> JSONObject().put("ok", true).put("signedIn", com.droiddeck.launcher.stores.ea.EaAuth.signedIn(app))
             "ea-exited" -> {
                 com.droiddeck.launcher.stores.ea.EaLsx.stop(request.optString("id"))

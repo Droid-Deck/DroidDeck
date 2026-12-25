@@ -1753,10 +1753,10 @@ def find_case(folder, relative):
     current = Path(folder)
     for part in [p for p in relative.replace("\\", "/").split("/") if p and p != "."]:
         exact = current / part
-        if exact.exists():
-            current = exact
-            continue
         try:
+            if exact.exists():
+                current = exact
+                continue
             current = next(c for c in current.iterdir() if c.name.lower() == part.lower())
         except (OSError, StopIteration):
             return None
@@ -1917,12 +1917,13 @@ STEAM_EA_LINK = re.compile(r"(?i)^steam2ea://launchgame/([0-9]+)")
 STEAM_EA_LAUNCHER = "droiddeck-ea-steam.bat"
 STEAM_EA_ENV = ".droiddeck-ea-steam-env"
 STEAM_EA_STATE = ".droiddeck-ea-steam.json"
+STEAM_EA_LISTED = ".droiddeck-ea-launcher.json"
 STEAM_EA_FALLBACK = "DROIDDECK_STEAM_EA_FALLBACK"
 STEAM_EA_CLIENT = "drive_c/Program Files/Electronic Arts/EA Desktop/EA Desktop/EADesktop.exe"
 EA_DESKTOP_PARENT = "drive_c/Program Files/Electronic Arts/EA Desktop"
 EA_DESKTOP_MARKERS = ("EABackgroundService.exe", "EADesktop.exe")
 EA_DESKTOP_REG_RE = re.compile(r'(Electronic Arts\\\\EA Desktop\\\\)EA Desktop(\\\\|\\"|")', re.IGNORECASE)
-STEAM_EA_OFFER = re.compile(r"^(Origin\.OFR\.[0-9]+\.[0-9]+)\.dat$", re.IGNORECASE)
+STEAM_EA_OFFER = re.compile(r"^(?:(Origin\.OFR\.[0-9]+\.[0-9]+)|(OFB-EAST|DR)([0-9]+))\.dat$", re.IGNORECASE)
 REPLACED = 13
 STEAM_EA_LOCALES = {
     "arabic": ("ar_SA",), "brazilian": ("pt_BR",), "bulgarian": ("bg_BG",), "czech": ("cs_CZ",), "danish": ("da_DK",),
@@ -1962,19 +1963,74 @@ def ea_manifest(folder):
     launcher = next((l for l in launchers if not l[2]), launchers[0] if launchers else None)
     version = root.find("buildMetaData/gameVersion")
     titles = {e.get("locale"): (e.text or "").strip() for e in root.iter("gameTitle") if e.get("locale")}
+    if not titles:
+        titles = {e.get("locale"): (e.findtext("title") or "").strip() for e in root.iter("localeInfo") if e.get("locale")}
     listed = [l.strip() for l in (root.findtext("installMetaData/locales") or "").split(",") if l.strip()]
-    exe = None
-    if launcher is not None:
-        relative = re.sub(r"^\[[^\]]*\]", "", launcher[0]).replace("{installLocation}", "").lstrip("\\/")
-        exe = find_case(folder, relative)
     return {
         "contentIds": contents,
-        "exe": exe if exe is not None and exe.is_file() else None,
+        "exe": ea_program(folder, launcher[0]) if launcher is not None else None,
+        "launcher": launcher is not None,
         "parameters": launcher[1] if launcher else "",
-        "version": version.get("version", "") if version is not None else "",
+        "version": version.get("version", "") if version is not None else root.get("gameVersion", ""),
         "title": titles.get("en_US") or next(iter(titles.values()), "") or Path(folder).name,
         "locales": listed or list(titles),
     }
+
+
+def ea_program(folder, launch_path):
+    relative = re.sub(r"^\[[^\]]*\]", "", launch_path).replace("{installLocation}", "").lstrip("\\/")
+    exe = find_case(folder, relative) if relative else None
+    try:
+        inside = exe is not None and exe.is_file() and exe.resolve().is_relative_to(Path(folder).resolve())
+        if inside and ".." in Path(relative.replace("\\", "/")).parts:
+            exe = Path(folder) / exe.resolve().relative_to(Path(folder).resolve())
+    except (OSError, RuntimeError):
+        inside = False
+    return exe if inside else None
+
+
+def ea_listed_launcher(offers, compat_data, launch_dir):
+    kept = Path(compat_data) / STEAM_EA_LISTED
+    try:
+        answer = ask(Path(launch_dir) / "stores", {"op": "ea-launcher", "store": "ea", "offers": offers}, timeout=20.0) if launch_dir else None
+    except OSError as error:
+        answer = {"reason": type(error).__name__}
+    if isinstance(answer, dict) and (answer.get("ok") or answer.get("reason") == "no-launcher"):
+        try:
+            if answer.get("ok"):
+                kept.parent.mkdir(parents=True, exist_ok=True)
+                kept.write_text(json.dumps({"offers": offers, "launcher": answer}))
+            else:
+                kept.unlink(missing_ok=True)
+        except OSError as error:
+            log("steam ea: launcher details not kept (%s)" % type(error).__name__)
+        return answer
+    try:
+        known = json.loads(kept.read_text())
+        if known["offers"] == offers and known["launcher"]["ok"]:
+            if launch_dir:
+                log("steam ea: EA did not answer, using the launcher it named before")
+            return dict(known["launcher"], kept=True)
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return answer
+
+
+def steam_ea_manifest(folder, compat_data, launch_dir):
+    manifest, offers = ea_manifest(folder), steam_ea_offers(folder)
+    if manifest is None:
+        return None
+    manifest["offers"] = offers
+    if manifest["launcher"] or not manifest["contentIds"] or not offers:
+        return manifest
+    answer = ea_listed_launcher(offers, compat_data, launch_dir)
+    if not isinstance(answer, dict) or not answer.get("ok"):
+        log("steam ea: no launcher from EA (%s)" % ((answer or {}).get("reason") or "no answer"))
+        return manifest
+    first = lambda chosen, known: [chosen] * (chosen in known) + [k for k in known if k != chosen]
+    return dict(manifest, launcher=True, kept=answer.get("kept") is True, exe=ea_program(folder, str(answer.get("path") or "")),
+                parameters=str(answer.get("parameters") or ""), offers=first(str(answer.get("offerId") or ""), offers),
+                contentIds=first(str(answer.get("contentId") or ""), manifest["contentIds"]))
 
 
 def steam_ea_offers(folder):
@@ -1983,7 +2039,7 @@ def steam_ea_offers(folder):
         names = sorted(p.name for p in loc.iterdir()) if loc is not None and loc.is_dir() else []
     except OSError:
         names = []
-    return [m.group(1) for m in map(STEAM_EA_OFFER.match, names) if m]
+    return ["Origin.OFR" + m.group(1)[10:] if m.group(1) else "%s:%s" % (m.group(2).upper(), m.group(3)) for m in map(STEAM_EA_OFFER.match, names) if m]
 
 
 def steam_game_language(folder, appid):
@@ -2012,7 +2068,8 @@ def batch_text(value):
 
 
 def batch_arguments(value):
-    return re.sub(r"[\x00-\x1f]+", " ", value).replace("%", "%%")
+    line = re.sub(r"[\x00-\x1f]+", " ", value).replace("%", "%%")
+    return re.sub(r'"[^"]*(?:"|$)|[&|<>^]', lambda found: found[0] if found[0][0] == '"' else "^" + found[0], line)
 
 
 def steam_ea_launcher(folder, exe, parameters, compat_data):
@@ -2054,7 +2111,7 @@ def steam_ea_fallback(compat_data):
     """Without the Steam client nothing else takes the link: start the game bare so it shows its own EA error.
     When even that cannot be set up, the launch fails (the session ends with an error) instead of passing the link on."""
     folder = Path(os.environ.get("STEAM_COMPAT_INSTALL_PATH") or os.getcwd())
-    manifest = ea_manifest(folder)
+    manifest = steam_ea_manifest(folder, compat_data, "")
     if manifest is None or manifest["exe"] is None:
         log("steam ea: %s has no EA launcher to start, the launch fails" % folder)
         return RAN_FAILED
@@ -2078,15 +2135,14 @@ def steam_ea_session(argv, compat_data, launch_dir):
     if (Path(compat_data) / "pfx" / STEAM_EA_CLIENT).is_file():
         log("steam ea: the EA app is installed in this prefix, left to it")
         return 0
-    manifest = ea_manifest(folder)
-    offers = steam_ea_offers(folder)
-    if manifest is None or manifest["exe"] is None or not manifest["contentIds"] or not offers:
+    manifest = steam_ea_manifest(folder, compat_data, launch_dir)
+    if manifest is None or manifest["exe"] is None or not manifest["contentIds"] or not manifest["offers"]:
         log("steam ea: %s has no EA manifest, launcher or offer, left to the EA app" % folder)
         return 0
     if not launch_dir:
         log("steam ea: no channel to DroidDeck, left to the EA app")
         return 0
-    exe = manifest["exe"]
+    exe, offers = manifest["exe"], manifest["offers"]
     locale = steam_ea_locale(manifest["locales"], steam_game_language(folder, steam_ea_app_id(argv)))
     sidecar = {"store": "ea", "id": offers[0], "title": manifest["title"],
                "extra": {"contentIds": ",".join(manifest["contentIds"]), "displayName": manifest["title"], "locale": locale}}
