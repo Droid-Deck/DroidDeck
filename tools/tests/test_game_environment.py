@@ -361,7 +361,7 @@ class UpscalerSettingsTest(unittest.TestCase):
 
 
 class OpenSslShaNiTest(unittest.TestCase):
-    CRYPTO_OFF = {"FEX_HOSTFEATURES": "disablecrypto"}
+    SHA_NI_OFF = {"OPENSSL_ia32cap": ":~0x20000000"}
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -392,16 +392,16 @@ class OpenSslShaNiTest(unittest.TestCase):
         shipping = self.binary(game / "Falcon/Binaries/Win64/Spyro-Win64-Shipping.exe", b"OpenSSL 1.0.2g  1 Mar 2016")
         for exe in (launcher, shipping):
             env, extra, notes = self.fixes(exe)
-            self.assertEqual((env, extra), (self.CRYPTO_OFF, []), exe)
+            self.assertEqual((env, extra), (self.SHA_NI_OFF, []), exe)
             self.assertTrue(any(note.startswith("OpenSSL 1.0.2 to 1.0.2h") for note in notes))
         config = {"version": 1, "games": {"42": {"FEX_HOSTFEATURES": "off"}}}
-        self.assertEqual(MODULE["apply_config"]({}, {"version": 1}, "42", env)["FEX_HOSTFEATURES"], "disablecrypto")
+        self.assertEqual(MODULE["apply_config"]({}, {"version": 1}, "42", env)["OPENSSL_ia32cap"], ":~0x20000000")
         self.assertEqual(MODULE["apply_config"]({}, config, "42", env)["FEX_HOSTFEATURES"], "off")
 
     def test_only_the_releases_before_the_fix_count(self):
         for version in (b"OpenSSL 1.0.2 22 Jan 2015", b"OpenSSL 1.0.2a 19 Mar 2015", b"OpenSSL 1.0.2h  3 May 2016"):
             exe = self.binary(self.root / version.decode().replace(" ", "_") / "Game.exe", version)
-            self.assertEqual(self.fixes(exe)[0], self.CRYPTO_OFF, version)
+            self.assertEqual(self.fixes(exe)[0], self.SHA_NI_OFF, version)
         for version in (b"OpenSSL 1.0.2i  22 Sep 2016", b"OpenSSL 1.0.2u  20 Dec 2019", b"OpenSSL 1.1.0  25 Aug 2016",
                         b"OpenSSL 1.0.1u  22 Sep 2016", b""):
             exe = self.binary(self.root / (version.decode().replace(" ", "_") or "none") / "Game.exe", version)
@@ -419,16 +419,16 @@ class OpenSslShaNiTest(unittest.TestCase):
     def test_an_openssl_dll_beside_the_game_counts(self):
         exe = self.binary(self.root / "dll/Game.exe")
         self.binary(self.root / "dll/LIBEAY32.dll", b"OpenSSL 1.0.2d 9 Jul 2015")
-        self.assertEqual(self.fixes(exe)[0], self.CRYPTO_OFF)
+        self.assertEqual(self.fixes(exe)[0], self.SHA_NI_OFF)
         game = self.root / "unreal"
         launcher = self.binary(game / "Game.exe")
         self.binary(game / "Game/Binaries/Win64/Game-Win64-Shipping.exe")
         self.binary(game / "Game/Binaries/Win64/libeay32.dll", b"OpenSSL 1.0.2h  3 May 2016")
-        self.assertEqual(self.fixes(launcher)[0], self.CRYPTO_OFF)
+        self.assertEqual(self.fixes(launcher)[0], self.SHA_NI_OFF)
 
     def test_a_pe_header_far_into_the_file_is_read(self):
         exe = self.binary(self.root / "far/Game.exe", b"OpenSSL 1.0.2g  1 Mar 2016", header_at=0x2000)
-        self.assertEqual(self.fixes(exe)[0], self.CRYPTO_OFF)
+        self.assertEqual(self.fixes(exe)[0], self.SHA_NI_OFF)
 
     def test_the_scan_is_kept_until_the_binary_changes(self):
         exe = self.binary(self.root / "cached/Game.exe", b"OpenSSL 1.0.2g  1 Mar 2016")

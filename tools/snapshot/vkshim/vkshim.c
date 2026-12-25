@@ -420,6 +420,7 @@ struct obj_state {
   struct shim_commands *commands;
   struct shim_rec *begin;
   int ended;
+  int unrecorded;          // command buffers: the last restore left it so, it names destroyed objects
   uint64_t pool;           // command buffers and descriptor sets: their pool
   uint64_t pool_prev, pool_next;
   uint64_t members;
@@ -651,6 +652,8 @@ void *shim_rec_new(int cmd, size_t size, uint64_t owner) {
   return r;
 }
 
+static void layout_unneeded(uint64_t layout);
+
 static void rec_free(struct shim_rec *r) {
   if (!r) return;
   if (r->needed) {
@@ -659,6 +662,14 @@ static void rec_free(struct shim_rec *r) {
   }
   for (size_t i = 0; i < r->nmodules; i++)
     if (r->modules[i] && !--r->modules[i]->needed && r->modules[i]->gone) rec_free(r->modules[i]);
+  for (size_t i = 0; i < r->nlibraries; i++)
+    if (r->libraries[i].rec && !--r->libraries[i].rec->needed && r->libraries[i].rec->gone) rec_free(r->libraries[i].rec);
+  for (size_t i = 0; i < r->ninputs; i++)
+    if (r->inputs[i].rec && !--r->inputs[i].rec->needed && r->inputs[i].rec->gone) rec_free(r->inputs[i].rec);
+  if (r->holds_sets) {
+    const VkPipelineLayoutCreateInfo *ci = ((struct rec_vkCreatePipelineLayout *)r)->pCreateInfo;
+    for (uint32_t i = 0; i < ci->setLayoutCount; i++) layout_unneeded((uint64_t)(uintptr_t)ci->pSetLayouts[i]);
+  }
   dc_free(&r->dc);
   free(r->made);
   free(r->steer);
@@ -779,6 +790,103 @@ static void modules_hold(struct shim_rec *r) {
     struct hent *e = hget((uint64_t)(uintptr_t)pipeline_stage(r, i)->module);
     r->modules[i] = e && e->rec->cmd == SHIM_vkCreateShaderModule ? e->rec : NULL;
     if (r->modules[i]) r->modules[i]->needed++;
+  }
+}
+
+// What one create info of a pipeline batch names, besides its shader stages and libraries.
+struct pipeline_fields {
+  VkPipelineLayout *layout;
+  VkRenderPass *pass;
+  VkPipelineCreateFlags *flags;
+  const void *chain;
+  VkPipeline *base;
+  int32_t *base_index;
+};
+
+#define PIPELINE_FIELDS(command)                                                \
+  do {                                                                          \
+    struct rec_##command *p = (struct rec_##command *)r;                        \
+    if (!p->pCreateInfos || index >= p->createInfoCount) return 0;              \
+    f->layout = (VkPipelineLayout *)&p->pCreateInfos[index].layout;             \
+    f->flags = (VkPipelineCreateFlags *)&p->pCreateInfos[index].flags;          \
+    f->chain = p->pCreateInfos[index].pNext;                                    \
+    f->base = (VkPipeline *)&p->pCreateInfos[index].basePipelineHandle;         \
+    f->base_index = (int32_t *)&p->pCreateInfos[index].basePipelineIndex;       \
+  } while (0)
+
+static int pipeline_fields(struct shim_rec *r, size_t index, struct pipeline_fields *f) {
+  f->pass = NULL;
+  if (r->cmd == SHIM_vkCreateComputePipelines) {
+    PIPELINE_FIELDS(vkCreateComputePipelines);
+  } else if (r->cmd == SHIM_vkCreateRayTracingPipelinesKHR) {
+    PIPELINE_FIELDS(vkCreateRayTracingPipelinesKHR);
+  } else if (r->cmd == SHIM_vkCreateGraphicsPipelines) {
+    PIPELINE_FIELDS(vkCreateGraphicsPipelines);
+    f->pass = (VkRenderPass *)&((struct rec_vkCreateGraphicsPipelines *)r)->pCreateInfos[index].renderPass;
+  } else {
+    return 0;
+  }
+  return 1;
+}
+
+// A program may destroy a pipeline layout or render pass as soon as the pipelines that name it are made.
+static void inputs_hold(struct shim_rec *r) {
+  struct pipeline_fields f;
+  size_t n = 0;
+  while (pipeline_fields(r, n, &f)) n++;
+  if (!n) return;
+  r->inputs = dc_alloc(&r->dc, 2 * n * sizeof(*r->inputs));
+  if (!r->inputs) {
+    recs_incomplete = 1;
+    return;
+  }
+  r->ninputs = 2 * n;
+  for (size_t i = 0; i < r->ninputs; i++) {
+    struct shim_input *in = &r->inputs[i];
+    pipeline_fields(r, i / 2, &f);
+    in->at = i % 2 ? (void *)f.pass : (void *)f.layout;
+    in->rec = NULL;
+    uint64_t h = 0;
+    if (in->at) memcpy(&h, in->at, sizeof(h));
+    struct hent *e = h ? hget(h) : NULL;
+    VkObjectType want = i % 2 ? VK_OBJECT_TYPE_RENDER_PASS : VK_OBJECT_TYPE_PIPELINE_LAYOUT;
+    if (!e || shim_cmd_objtype[e->rec->cmd] != want) continue;
+    in->rec = e->rec;
+    in->rec->needed++;
+  }
+}
+
+static VkPipeline *pipeline_library(struct shim_rec *r, size_t index) {
+  if (r->cmd != SHIM_vkCreateGraphicsPipelines) return NULL;
+  struct rec_vkCreateGraphicsPipelines *g = (struct rec_vkCreateGraphicsPipelines *)r;
+  for (uint32_t i = 0; g->pCreateInfos && i < g->createInfoCount; i++) {
+    VkPipelineLibraryCreateInfoKHR *l = chain_find(g->pCreateInfos[i].pNext, VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR);
+    size_t count = l && l->pLibraries ? l->libraryCount : 0;
+    if (index < count) return (VkPipeline *)&l->pLibraries[index];
+    index -= count;
+  }
+  return NULL;
+}
+
+// A program may destroy a pipeline library as soon as the pipelines linked from it are made.
+static void libraries_hold(struct shim_rec *r) {
+  size_t n = 0;
+  while (pipeline_library(r, n)) n++;
+  if (!n) return;
+  r->libraries = dc_alloc(&r->dc, n * sizeof(*r->libraries));
+  if (!r->libraries) {
+    recs_incomplete = 1;
+    return;
+  }
+  r->nlibraries = n;
+  for (size_t i = 0; i < n; i++) {
+    struct shim_library *l = &r->libraries[i];
+    l->at = pipeline_library(r, i);
+    struct hent *e = hget((uint64_t)(uintptr_t)*l->at);
+    l->rec = e && e->rec->cmd == SHIM_vkCreateGraphicsPipelines ? e->rec : NULL;
+    if (!l->rec) continue;
+    l->index = e->index;
+    l->rec->needed++;
   }
 }
 
@@ -953,8 +1061,11 @@ void shim_created(struct shim_rec *r, VkResult res, const uint64_t *handles, siz
       struct obj_state *ls = ci->pSetLayouts[i] ? state_get((uint64_t)(uintptr_t)ci->pSetLayouts[i], 0) : NULL;
       if (ls) ls->needed++;
     }
+    r->holds_sets = 1;
   } else if (type == VK_OBJECT_TYPE_PIPELINE) {
+    inputs_hold(r);
     modules_hold(r);
+    libraries_hold(r);
   }
   pthread_mutex_unlock(&recs_lock);
 }
@@ -990,12 +1101,13 @@ void *shim_cmd_new(int cmd, size_t size, uint64_t owner, struct shim_commands **
   pthread_mutex_lock(&recs_lock);
   struct obj_state *st = state_get(owner, 0);
   *commands = st ? st->commands : NULL;
+  uint64_t seq = recs_seq;
   pthread_mutex_unlock(&recs_lock);
   if (!*commands) return NULL;
   // An earlier failed copy already set recs_incomplete if its command succeeded; a rejected one must not taint this call.
   (*commands)->arena->failed = 0;
   struct shim_command *r = dc_alloc((*commands)->arena, size);
-  if (r) *r = (struct shim_command){.cmd = cmd};
+  if (r) *r = (struct shim_command){.cmd = cmd, .seq = seq};
   return r;
 }
 
@@ -1983,9 +2095,6 @@ static void handle_died_inner(uint64_t h, int may_prune) {
   VkObjectType type = shim_cmd_objtype[r->cmd];
   if (type == VK_OBJECT_TYPE_DESCRIPTOR_SET) {
     layout_unneeded(set_layout);
-  } else if (type == VK_OBJECT_TYPE_PIPELINE_LAYOUT) {
-    const VkPipelineLayoutCreateInfo *ci = ((struct rec_vkCreatePipelineLayout *)r)->pCreateInfo;
-    for (uint32_t i = 0; i < ci->setLayoutCount; i++) layout_unneeded((uint64_t)(uintptr_t)ci->pSetLayouts[i]);
   }
   for (size_t i = 0; i < r->nmade; i++)
     if (r->made[i].live && r->made[i].handle) return;
@@ -3453,6 +3562,72 @@ static int modules_make(struct shim_rec *r, VkShaderModule **made) {
   return 0;
 }
 
+static size_t inputs_made;  // during a restore
+
+static void inputs_drop(struct shim_rec *r, uint64_t *made) {
+  VkDevice dev = (VkDevice)(uintptr_t)r->owner;
+  for (size_t i = 0; made && i < r->ninputs; i++) {
+    if (!made[i]) continue;
+    if (i % 2)
+      down.vkDestroyRenderPass(dev, (VkRenderPass)(uintptr_t)made[i], &heap_callbacks);
+    else
+      down.vkDestroyPipelineLayout(dev, (VkPipelineLayout)(uintptr_t)made[i], &heap_callbacks);
+    memset(r->inputs[i].at, 0, sizeof(*made));
+  }
+  free(made);
+}
+
+static VkResult input_again(struct shim_rec *in, uint64_t *made) {
+  VkDevice dev = (VkDevice)(uintptr_t)in->owner;
+  if (in->cmd == SHIM_vkCreatePipelineLayout)
+    return down.vkCreatePipelineLayout(dev, ((struct rec_vkCreatePipelineLayout *)in)->pCreateInfo, &heap_callbacks,
+                                       (VkPipelineLayout *)made);
+  if (in->cmd == SHIM_vkCreateRenderPass)
+    return down.vkCreateRenderPass(dev, ((struct rec_vkCreateRenderPass *)in)->pCreateInfo, &heap_callbacks,
+                                   (VkRenderPass *)made);
+  return down.vkCreateRenderPass2(dev, ((struct rec_vkCreateRenderPass2 *)in)->pCreateInfo, &heap_callbacks,
+                                  (VkRenderPass *)made);
+}
+
+// The destroyed layouts and render passes of a pipeline, made for the length of its replay.
+static int inputs_make(struct shim_rec *r, uint64_t **made) {
+  *made = NULL;
+  size_t gone = 0;
+  for (size_t i = 0; i < r->ninputs; i++) gone += r->inputs[i].rec && r->inputs[i].rec->gone;
+  if (!gone) return 0;
+  *made = calloc(r->ninputs, sizeof(**made));
+  if (!*made) return -1;
+  for (size_t i = 0; i < r->ninputs; i++) {
+    if (!r->inputs[i].rec || !r->inputs[i].rec->gone) continue;
+    VkResult res = input_again(r->inputs[i].rec, &(*made)[i]);
+    if (res < 0) {
+      shim_log("restore: a destroyed pipeline layout or render pass was not made again: %d", res);
+      (*made)[i] = 0;
+      inputs_drop(r, *made);
+      *made = NULL;
+      return -1;
+    }
+    memcpy(r->inputs[i].at, &(*made)[i], sizeof(**made));
+    inputs_made++;
+  }
+  return 0;
+}
+
+// A derivative is only a hint: one that would name a pipeline this replay does not have is made on its own.
+static void derivation_drop(struct pipeline_fields *f) {
+  VkPipelineCreateFlags2CreateInfo *f2 = chain_find(f->chain, VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO);
+  if (f2) f2->flags &= ~VK_PIPELINE_CREATE_2_DERIVATIVE_BIT;
+  *f->flags &= ~VK_PIPELINE_CREATE_DERIVATIVE_BIT;
+  *f->base = VK_NULL_HANDLE;
+  *f->base_index = -1;
+}
+
+static void bases_check(struct shim_rec *r) {
+  struct pipeline_fields f;
+  for (size_t i = 0; pipeline_fields(r, i, &f); i++)
+    if (!made_before((uint64_t)(uintptr_t)*f.base, r)) derivation_drop(&f);
+}
+
 static void cache_check(struct shim_rec *r) {
   VkPipelineCache *cache = r->cmd == SHIM_vkCreateComputePipelines    ? &((struct rec_vkCreateComputePipelines *)r)->pipelineCache
                            : r->cmd == SHIM_vkCreateGraphicsPipelines ? &((struct rec_vkCreateGraphicsPipelines *)r)->pipelineCache
@@ -3460,6 +3635,77 @@ static void cache_check(struct shim_rec *r) {
                                ? &((struct rec_vkCreateRayTracingPipelinesKHR *)r)->pipelineCache
                                : NULL;
   if (cache && !made_before((uint64_t)(uintptr_t)*cache, r)) *cache = VK_NULL_HANDLE;
+}
+
+static struct shim_rec *again_head;
+
+static int libraries_make(struct shim_rec *r);
+
+static int library_again(struct shim_rec *r, uint32_t index) {
+  struct rec_vkCreateGraphicsPipelines *g = (struct rec_vkCreateGraphicsPipelines *)r;
+  if (!r->again) {
+    r->again = calloc(r->nmade, sizeof(*r->again));
+    if (!r->again) return -1;
+    r->again_next = again_head;
+    again_head = r;
+  }
+  if (r->again[index]) return 0;
+  VkShaderModule *modules = NULL;
+  uint64_t *inputs = NULL;
+  cache_check(r);
+  if (libraries_make(r) != 0 || modules_make(r, &modules) != 0 || inputs_make(r, &inputs) != 0) {
+    modules_drop(r, modules);
+    return -1;
+  }
+  // Made alone, so an index into the recorded batch means nothing; the record stays as it was.
+  VkGraphicsPipelineCreateInfo one = g->pCreateInfos[index];
+  VkPipelineCreateFlags2CreateInfo *f2 = chain_find(one.pNext, VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO);
+  VkPipelineCreateFlags2 kept = f2 ? f2->flags : 0;
+  if (one.basePipelineIndex != -1 || !made_before((uint64_t)(uintptr_t)one.basePipelineHandle, r)) {
+    struct pipeline_fields f = {NULL, NULL, &one.flags, one.pNext, &one.basePipelineHandle, &one.basePipelineIndex};
+    derivation_drop(&f);
+  }
+  VkPipeline made = VK_NULL_HANDLE;
+  VkResult res = down.vkCreateGraphicsPipelines((VkDevice)(uintptr_t)r->owner, g->pipelineCache, 1, &one, &heap_callbacks,
+                                                &made);
+  if (f2) f2->flags = kept;
+  inputs_drop(r, inputs);
+  modules_drop(r, modules);
+  if (!made) {
+    shim_log("restore: a destroyed pipeline library was not made again: %d", res);
+    return -1;
+  }
+  r->again[index] = (uint64_t)(uintptr_t)made;
+  return 0;
+}
+
+static int libraries_make(struct shim_rec *r) {
+  for (size_t i = 0; i < r->nlibraries; i++) {
+    struct shim_library *l = &r->libraries[i];
+    if (!l->rec || (!l->rec->gone && l->rec->made[l->index].live)) continue;
+    if (library_again(l->rec, l->index) != 0) return -1;
+    *l->at = (VkPipeline)(uintptr_t)l->rec->again[l->index];
+  }
+  return 0;
+}
+
+static void libraries_drop(void) {
+  size_t n = 0;
+  while (again_head) {
+    struct shim_rec *r = again_head;
+    again_head = r->again_next;
+    for (size_t i = 0; i < r->nmade; i++) {
+      if (!r->again[i]) continue;
+      down.vkDestroyPipeline((VkDevice)(uintptr_t)r->owner, (VkPipeline)(uintptr_t)r->again[i], &heap_callbacks);
+      n++;
+    }
+    free(r->again);
+    r->again = NULL;
+    r->again_next = NULL;
+  }
+  if (n) shim_log("restore: %zu destroyed pipeline libraries made again for the pipelines linked from them", n);
+  if (inputs_made) shim_log("restore: destroyed pipeline layouts and render passes made again %zu times", inputs_made);
+  inputs_made = 0;
 }
 
 static int replay_create(struct shim_rec *r) {
@@ -3483,9 +3729,14 @@ static int replay_create(struct shim_rec *r) {
     if (!made_before((uint64_t)(uintptr_t)info->oldSwapchain, r)) info->oldSwapchain = VK_NULL_HANDLE;
   }
   VkShaderModule *modules = NULL;
+  uint64_t *inputs = NULL;
   if (t == VK_OBJECT_TYPE_PIPELINE) {
     cache_check(r);
-    if (modules_make(r, &modules) != 0) return -1;
+    bases_check(r);
+    if (libraries_make(r) != 0 || modules_make(r, &modules) != 0 || inputs_make(r, &inputs) != 0) {
+      modules_drop(r, modules);
+      return -1;
+    }
   }
   // the loader's dispatch pointers, which a fresh object would not have
   size_t n = dispatchable(t) ? r->nmade : 0;
@@ -3502,6 +3753,7 @@ static int replay_create(struct shim_rec *r) {
   shim_replay(r);
   steer_plan = NULL;
   steer_count = 0;
+  inputs_drop(r, inputs);
   modules_drop(r, modules);
   if (r->replay_result < 0) {
     shim_log("replay of %s failed: %d", shim_cmd_names[r->cmd], r->replay_result);
@@ -3522,6 +3774,10 @@ static int replay_create(struct shim_rec *r) {
     if (first[i]) *(uint64_t *)(uintptr_t)r->made[i].handle = first[i];
   if (first != first_small) free(first);
   // objects freed since: destroy them again
+  if (t == VK_OBJECT_TYPE_PIPELINE)
+    for (size_t i = 0; got && i < r->nmade && r->made[i].handle; i++)
+      if (!r->made[i].live)
+        down.vkDestroyPipeline((VkDevice)(uintptr_t)r->owner, (VkPipeline)(uintptr_t)got[i], shim_allocator());
   if (t == VK_OBJECT_TYPE_COMMAND_BUFFER || t == VK_OBJECT_TYPE_DESCRIPTOR_SET)
     for (size_t i = 0; got && i < r->nmade && r->made[i].handle; i++)
       if (!r->made[i].live) {
@@ -3686,6 +3942,94 @@ static void broker_announce(void) {
 }
 
 // alone: a rebuild in a process that was never stopped (a failed save), which no broker serves.
+// A recorded command must not be replayed once an object it names is destroyed: the driver reads the object, and
+// the command buffer is invalid anyway. Gone also when the handle has since been given to a later object, or when
+// an object that a view or framebuffer is made of is gone.
+static int handle_gone(uint64_t h, uint64_t seq) {
+  struct hent *e = hget(h);
+  if (!e || e->rec->seq > seq) return 1;
+  struct shim_rec *r = e->rec;
+  switch (r->cmd) {
+    case SHIM_vkCreateImageView:
+      return handle_gone((uint64_t)(uintptr_t)((struct rec_vkCreateImageView *)r)->pCreateInfo->image, r->seq);
+    case SHIM_vkCreateBufferView:
+      return handle_gone((uint64_t)(uintptr_t)((struct rec_vkCreateBufferView *)r)->pCreateInfo->buffer, r->seq);
+    case SHIM_vkCreateFramebuffer: {
+      const VkFramebufferCreateInfo *f = ((struct rec_vkCreateFramebuffer *)r)->pCreateInfo;
+      if (f->flags & VK_FRAMEBUFFER_CREATE_IMAGELESS_BIT) return 0;
+      for (uint32_t i = 0; i < f->attachmentCount; i++)
+        if (f->pAttachments[i] && handle_gone((uint64_t)(uintptr_t)f->pAttachments[i], r->seq)) return 1;
+      return 0;
+    }
+    case SHIM_vkAllocateCommandBuffers: {
+      // a secondary command buffer, which must still hold what the primary took from it
+      struct obj_state *st = state_get(h, 0);
+      return !st || !st->begin || st->begin->seq > seq || st->unrecorded;
+    }
+    default:
+      return 0;
+  }
+}
+
+static int command_gone(void *seq, uint64_t h) { return handle_gone(h, *(const uint64_t *)seq); }
+
+static int secondary(uint64_t h) {
+  struct hent *e = hget(h);
+  return e && e->rec->cmd == SHIM_vkAllocateCommandBuffers &&
+         ((struct rec_vkAllocateCommandBuffers *)e->rec)->pAllocateInfo->level == VK_COMMAND_BUFFER_LEVEL_SECONDARY;
+}
+
+static int names_gone(const struct obj_state *st, int is_secondary) {
+  const VkCommandBufferBeginInfo *info = ((struct rec_vkBeginCommandBuffer *)st->begin)->pBeginInfo;
+  // Only a secondary that continues a render pass has these read.
+  if (is_secondary && (info->flags & VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT) && info->pInheritanceInfo) {
+    uint64_t pass = (uint64_t)(uintptr_t)info->pInheritanceInfo->renderPass;
+    uint64_t framebuffer = (uint64_t)(uintptr_t)info->pInheritanceInfo->framebuffer;
+    if ((pass && handle_gone(pass, st->begin->seq)) || (framebuffer && handle_gone(framebuffer, st->begin->seq))) return 1;
+  }
+  for (struct shim_command *c = st->commands->first; c; c = c->next)
+    if (shim_command_gone(c, command_gone, &c->seq)) return 1;
+  return 0;
+}
+
+// Secondary command buffers first: a primary takes their commands as it is recorded. An ended one that names a
+// destroyed object is left unrecorded: the application may not submit it anyway. One still being recorded is
+// begun, and only the commands that name such objects are left out.
+static int commands_replay(void) {
+  size_t unrecorded = 0, left_out = 0;
+  for (int level = 1; level >= 0; level--)
+    for (size_t i = 0; i < scap; i++) {
+      uint64_t h = stab[i].handle;
+      if (!h || !hget(h)) continue;
+      struct obj_state *st = &stab[i].st;
+      if (!st->begin || secondary(h) != level) continue;
+      if (!st->commands) return -1;
+      st->unrecorded = st->ended && names_gone(st, level);
+      if (st->unrecorded) {
+        unrecorded++;
+        continue;
+      }
+      shim_replay(st->begin);
+      if (st->begin->replay_result < 0) {
+        shim_log("restore: command buffer %llx did not begin: %d", (unsigned long long)h, st->begin->replay_result);
+        return -1;
+      }
+      for (struct shim_command *c = st->commands->first; c; c = c->next) {
+        if (shim_command_gone(c, command_gone, &c->seq)) left_out++;
+        else shim_replay_command(c);
+      }
+      VkResult end = st->ended ? down.vkEndCommandBuffer((VkCommandBuffer)(uintptr_t)h) : VK_SUCCESS;
+      if (end < 0) {
+        shim_log("restore: command buffer %llx did not end: %d", (unsigned long long)h, end);
+        return -1;
+      }
+    }
+  if (unrecorded || left_out)
+    shim_log("restore: %zu command buffers left unrecorded and %zu commands left out, they name destroyed objects",
+             unrecorded, left_out);
+  return 0;
+}
+
 static int restore(int alone) {
   shim_log("restore: start");
   broker_up = !alone;
@@ -3770,33 +4114,13 @@ static int restore(int alone) {
       }
     }
   }
+  libraries_drop();
   // descriptor writes and command buffers once every object exists
   if (!failures) {
     updates_prune();
     for (struct shim_rec *w = updates_head; w; w = w->cb_next)
       if (replay_update(w) != 0) failures++;
-    for (size_t i = 0; i < scap; i++) {
-      if (!stab[i].handle || !hget(stab[i].handle)) continue;
-      struct obj_state *st = &stab[i].st;
-      if (!st->begin) continue;
-      if (!st->commands) {
-        failures++;
-        break;
-      }
-      shim_replay(st->begin);
-      if (st->begin->replay_result < 0) {
-        shim_log("restore: command buffer %llx did not begin: %d", (unsigned long long)stab[i].handle, st->begin->replay_result);
-        failures++;
-        break;
-      }
-      for (struct shim_command *c = st->commands->first; c; c = c->next) shim_replay_command(c);
-      VkResult end = st->ended ? down.vkEndCommandBuffer((VkCommandBuffer)(uintptr_t)stab[i].handle) : VK_SUCCESS;
-      if (end < 0) {
-        shim_log("restore: command buffer %llx did not end: %d", (unsigned long long)stab[i].handle, end);
-        failures++;
-        break;
-      }
-    }
+    if (commands_replay() != 0) failures++;
     for (struct shim_rec *r = recs_head; !failures && r; r = r->next)
       if ((is_type(r, VK_OBJECT_TYPE_FENCE) || is_type(r, VK_OBJECT_TYPE_EVENT) || is_type(r, VK_OBJECT_TYPE_SEMAPHORE)) &&
           r->made[0].live)

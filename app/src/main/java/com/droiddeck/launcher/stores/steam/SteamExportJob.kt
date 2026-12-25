@@ -57,6 +57,8 @@ internal class SteamExportJob(
                 }
             }
 
+            override fun onLog(line: String) { handle.log("steam export: $line") }
+
             override fun onComplete(ok: Boolean, result: String?) {
                 answer.set(result.orEmpty())
                 succeeded.set(ok)

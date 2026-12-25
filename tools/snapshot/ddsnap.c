@@ -2908,6 +2908,26 @@ static void refuse_unreachable_mappings(const pid_t *list, const uint64_t *vk, i
   }
 }
 
+// ddspill holds a web helper for milliseconds at a time, and only one tracer can: each one ends between two pieces.
+static void end_spills(void) {
+  struct timespec wait = {0, 30 * 1000000};
+  for (int tries = 0, quiet = 0; tries < 100 && quiet < 2; tries++) {
+    int found = 0;
+    DIR *d = opendir("/proc");
+    struct dirent *e;
+    while (d && (e = readdir(d))) {
+      pid_t pid = (pid_t)atoi(e->d_name);
+      char path[64], name[32] = "";
+      snprintf(path, sizeof(path), "/proc/%d/comm", pid);
+      if (pid <= 0 || read_text(path, name, sizeof(name)) <= 0 || strcmp(name, "ddspill\n") || !process_alive(pid)) continue;
+      if (kill(pid, SIGTERM) == 0) found = 1;
+    }
+    if (d) closedir(d);
+    quiet = found ? 0 : quiet + 1;
+    nanosleep(&wait, NULL);
+  }
+}
+
 static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
   int64_t began = clock_ns(CLOCK_MONOTONIC), stopped = 0, written = 0;
   procs = xcalloc(MAX_PROCS, sizeof(*procs));
@@ -2917,6 +2937,7 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
   for (int i = 0; i < MAX_OBJS; i++) sock_dups[i] = anon_dups[i] = -1;
   long made = syscall(SYS_mkdirat, AT_FDCWD, dir, 0700);
   if (made != 0 && made != -EEXIST) die("mkdir %s: %ld", dir, made);
+  end_spills();
   pid_t list[MAX_PROCS];
   int count;
   collect_set(roots, nroots, list, &count);
@@ -4388,12 +4409,13 @@ static void place_deferred(void) {
 
 static void wake_program(const struct snap_proc *p, struct stack_room extra) {
   place_deferred();
+  // Before the session's library looks at the filters this process has.
+  if (p->shift_addr) ((int (*)(int64_t, int64_t))p->shift_addr)(clock_shift[0], clock_shift[1]);
   for (int a = 0; a < 4 && p->arm_addr[a]; a++) {
     int (*arm)(int) = (int (*)(int))p->arm_addr[a];
     if (arm(PIDMAP_FD) != 0) say("pid translation not armed in %d", p->vpid);
   }
   if (p->rewatch_addr) ((void (*)(void))p->rewatch_addr)();
-  if (p->shift_addr) ((int (*)(int64_t, int64_t))p->shift_addr)(clock_shift[0], clock_shift[1]);
   mark_own_memory(extra);
   // glibc's own idea of the break, made the kernel's (raised above the saved heap at the start, see
   // raise_break()): its heap then grows from there as from a foreign sbrk, and shrinks only what it grew.

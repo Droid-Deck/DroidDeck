@@ -15,6 +15,7 @@ import java.util.concurrent.atomic.AtomicReference
 /** Called by the engine on its own threads. */
 interface SteamInstallListener {
     fun onProgress(doneBytes: Long, totalBytes: Long, phase: String?)
+    fun onLog(line: String)
     fun onComplete(ok: Boolean, result: String?)
 }
 
@@ -86,6 +87,8 @@ internal class SteamInstallJob(
                     }
                 }
             }
+
+            override fun onLog(line: String) { handle.log("steam: $line") }
 
             override fun onComplete(ok: Boolean, result: String?) {
                 answer.set(result.orEmpty())

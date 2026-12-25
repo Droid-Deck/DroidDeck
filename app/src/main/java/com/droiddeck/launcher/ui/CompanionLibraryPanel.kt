@@ -190,7 +190,8 @@ internal fun CompanionLibraryPanel(appId: Long?) {
     val actions = CompanionPackagesActions(
         pick = { offer ->
             val game = appId
-            if (game != null && offer?.id != enabled) work(offer?.name ?: offLabel) {
+            if (offer != null && offer.id == enabled) CompanionUi.libraryOpen.value = false
+            else if (game != null && offer?.id != enabled) work(offer?.name ?: offLabel) {
                 val before = CompanionStore.enabledFor(context, game)?.manifest
                 val next = offer?.let { CompanionStore.get(context, it.id)?.manifest }
                 val restart = next?.needsRestart == true || before?.needsRestart == true
