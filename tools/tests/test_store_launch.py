@@ -1464,6 +1464,27 @@ class Ubisoft(unittest.TestCase):
         self.assertEqual(['done', 'ok', 'timeout'], launch())
         self.assertEqual(['done', 'done', 'ok'], launch())
 
+    def test_a_setup_script_that_never_ends_does_not_hold_back_the_others(self):
+        proton = self.root / 'proton'
+        proton.write_text('')
+        for name in ('stuck.bat', 'quick.bat'):
+            (self.folder / name).write_text('')
+        runs = [{'exe': 'stuck.bat'}, {'exe': 'quick.bat'}]
+        clock = [100.0]
+
+        def run(command, _cwd, _output, timeout):
+            if 'stuck.bat' in command:
+                clock[0] += timeout
+                raise subprocess.TimeoutExpired(command, timeout)
+            return 0
+
+        def launch():
+            with patch.object(store, 'run_in_group', run), patch.object(store.time, 'monotonic', lambda: clock[0]):
+                return store.ubisoft_setup_scripts(self.folder, self.sidecar, runs, str(self.compat_data), str(proton), 'en-US')
+        self.assertEqual(['timeout', 'timeout'], launch())
+        self.assertEqual(['done', 'ok'], launch())
+        self.assertEqual(['done', 'done'], launch())
+
     def test_a_launch_runs_the_setup_scripts_after_the_registry_is_written(self):
         self.runtime()
         script = self.folder / 'setup.bat'

@@ -919,7 +919,7 @@ def ubisoft_setup_scripts(folder, sidecar, runs, compat_data, proton, language, 
     """Runs the batch files a manifest lists as install steps, once per install, from the game folder."""
     if not proton or not Path(proton).is_file():
         return []
-    results = []
+    results, spent = [], False
     deadline = time.monotonic() + wait
     for number, item in enumerate(runs or []):
         if not isinstance(item, dict):
@@ -935,7 +935,10 @@ def ubisoft_setup_scripts(folder, sidecar, runs, compat_data, proton, language, 
         command = [proton, "run", "cmd.exe", "/d", "/c", str(script.relative_to(folder)).replace("/", "\\")] + args
         marker = setup_marker(Path(compat_data) / "pfx", "ubisoft-setup-%d" % number, sidecar)
         left = max(0.0, deadline - time.monotonic())
-        results.append(run_setup_once(marker, setup_stamp(sidecar) + " " + language, command, folder, "setup", left, True))
+        accept = ("ok", "exit-") if spent else ("ok", "exit-", "timeout")
+        result = run_setup_once(marker, setup_stamp(sidecar) + " " + language, command, folder, "setup", left, accept)
+        spent = spent or result != "done"
+        results.append(result)
     return results
 
 
@@ -1791,7 +1794,7 @@ def run_in_group(command, cwd, output, timeout):
     return code
 
 
-def run_setup_once(marker, stamp, command, cwd, name, timeout, any_exit=False):
+def run_setup_once(marker, stamp, command, cwd, name, timeout, accept=("ok",)):
     try:
         if marker.is_file() and marker.read_text() == stamp:
             return "done"
@@ -1822,7 +1825,7 @@ def run_setup_once(marker, stamp, command, cwd, name, timeout, any_exit=False):
             sink.close()
     for line in output.decode("utf-8", "replace").splitlines()[-200:]:
         log("%s: %s" % (name, line))
-    if result != "ok" and not (any_exit and result.startswith("exit-")):
+    if not result.startswith(accept):
         return result
     try:
         marker.write_text(stamp)
