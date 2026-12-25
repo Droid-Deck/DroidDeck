@@ -162,7 +162,8 @@ def lacks_vulkan_loader(path):
 
 # OpenSSL 1.0.2 to 1.0.2h (fixed in 1.0.2i): the Win64 SHA-1 code for CPUs with SHA extensions restores the stack
 # pointer from a register its loop reuses, so the first SHA-1 hash returns to a garbage address. 1.0.2 reads those
-# features only on Intel vendor strings, which FEX reports along with SHA-NI.
+# features only on Intel vendor strings, which FEX reports along with SHA-NI. OPENSSL_ia32cap hides them from
+# OpenSSL alone: FEX_HOSTFEATURES=disablecrypto would also take SSE4.2, AES and PCLMULQDQ from the game.
 OPENSSL_SHA_NI_BUG = re.compile(rb"OpenSSL 1\.0\.2[a-h]? {1,2}[0-9]{1,2} [A-Z][a-z]{2} 20[0-9]{2}")
 OPENSSL_DLLS = {"libeay32.dll", "libeay64.dll"}
 OPENSSL_SCAN_CACHE = Path.home() / ".cache/droiddeck/openssl-sha-ni.json"
@@ -527,7 +528,7 @@ def inno_setup_stability(game):
 @fix
 def openssl_sha_ni(game):
     if sha_ni_openssl(game.exe):
-        return {"FEX_HOSTFEATURES": "disablecrypto"}, [], "OpenSSL 1.0.2 to 1.0.2h: FEX hides the CPU crypto extensions (its SHA-NI SHA-1 code crashes at the first HTTPS request)"
+        return {"OPENSSL_ia32cap": ":~0x20000000"}, [], "OpenSSL 1.0.2 to 1.0.2h: OpenSSL told not to use SHA-NI (that SHA-1 code crashes at the first HTTPS request)"
 
 
 @fix
