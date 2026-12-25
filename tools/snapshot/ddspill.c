@@ -426,6 +426,15 @@ static void remove_leftovers(const char *directory) {
   closedir(d);
 }
 
+struct stops { double longest, together, holding; size_t count, over; };
+
+// Every stop counts towards what is reported, also one that only arms the mover or finds the table out of date.
+static void stopped(struct stops *s, double t) {
+  s->together += t, s->count++;
+  if (t > s->longest) s->longest = t;
+  if (limit && t > limit) s->over++;
+}
+
 static int move_memory(const char *directory, uint64_t max) {
   char p[512];
   struct statvfs fs;
@@ -438,11 +447,15 @@ static int move_memory(const char *directory, uint64_t max) {
   int why = connect_mover(out);
   if (why) { puts(why == 4 ? "not a process this works on" : "no answer from the process"); return why; }
   const int wait = limit ? LONGEST_WAIT / 8 : LONGEST_WAIT;
+  struct stops seen = {0};
   why = DD_MOVE_LATER;
   for (int tries = 0; tries < 20 && why == DD_MOVE_LATER; tries++) {
     if (tries) usleep(100000);
-    why = (int)order(DD_MOVE_HOLD, (uint64_t)wait, NULL, 0).result;
-    if (!why) order(DD_MOVE_GO, 0, NULL, 0);
+    struct dd_move_answer h = order(DD_MOVE_HOLD, (uint64_t)wait, NULL, 0);
+    why = (int)h.result;
+    if (why) continue;
+    struct dd_move_answer g = order(DD_MOVE_GO, 0, NULL, 0);
+    if (!g.result) seen.holding += (double)h.value / 1e3, stopped(&seen, (double)g.value / 1e3);
   }
   if (why == DD_MOVE_NEVER) { puts("cannot change how it gives memory back"); return 4; }
   if (why) { puts(why == DD_MOVE_LATER ? "busy" : "it does not stop"); return 5; }
@@ -467,8 +480,8 @@ static int move_memory(const char *directory, uint64_t max) {
   struct dd_move_run list[DD_MOVE_RUNS];
   struct dd_move_answer a;
   const size_t most = most_mappings();
-  double longest = 0, together = 0, holding = 0, budget = limit ? limit / 2 : LONGEST_STOP;
-  size_t stops = 0, over = 0, far = 0, gone = 0, i = 0, n = 0, k = 0;
+  double budget = limit ? limit / 2 : LONGEST_STOP;
+  size_t far = 0, gone = 0, i = 0, n = 0, k = 0;
   uint64_t moved = 0, base = 0;
   int bad = 0, installed = 0, waits = 0, unwritten = 0, crowded = 0;
   const char *ended = "";
@@ -490,13 +503,14 @@ static int move_memory(const char *directory, uint64_t max) {
       break;
     }
     double since = ms() - (double)a.value / 1e3;
-    holding += (double)a.value / 1e3;
+    seen.holding += (double)a.value / 1e3;
     uint32_t count = 0;
     const int first = !installed;
     if (first) {
       bad = read_maps(0);
       if (!bad && !table_covers()) {
-        order(DD_MOVE_GO, 0, NULL, 0);
+        struct dd_move_answer g = order(DD_MOVE_GO, 0, NULL, 0);
+        if (!g.result) stopped(&seen, (double)g.value / 1e3);
         free(table), table = NULL;
         if (++waits == 100 || read_maps(0)) { ended = "; busy", bad = 1; break; }
         continue;
@@ -521,13 +535,12 @@ static int move_memory(const char *directory, uint64_t max) {
     a = order(DD_MOVE_GO, 0, NULL, 0);
     // Without an answer the time is not known: no longer than until now.
     double t = !a.result ? (double)a.value / 1e3 : let_go ? let_go : ms() - since;
-    together += t, stops++;
-    if (t > longest) longest = t;
+    stopped(&seen, t);
     if (a.result) { ended = "; the mover had let go"; bad = 1; break; }
     double rest = BETWEEN_STOPS;
     if (limit && t > limit) {
-      over++, budget /= 2, far += t > 2 * limit;
-      if (far >= 5 && far * 4 > stops) { ended = "; its stops take too long"; break; }
+      budget /= 2, far += t > 2 * limit;
+      if (far >= 5 && far * 4 > seen.count) { ended = "; its stops take too long"; break; }
       if (t * 20e3 > rest) rest = t * 20e3;
     } else if (limit) {
       budget = budget * 1.2 < limit / 2 ? budget * 1.2 : limit / 2;
@@ -537,9 +550,10 @@ static int move_memory(const char *directory, uint64_t max) {
   if (off < total && ftruncate(out, (off_t)off)) perror("ddspill");
   if (fdatasync(out)) bad = unwritten = 1;
   char beyond[96] = "";
-  if (limit) snprintf(beyond, sizeof beyond, "%zu over %.3g ms, %.1f ms on average to hold it, ", over, limit, stops ? holding / (double)stops : 0);
+  if (limit) snprintf(beyond, sizeof beyond, "%zu over %.3g ms, %.1f ms on average to hold it, ", seen.over, limit,
+                      seen.count ? seen.holding / (double)seen.count : 0);
   printf("moved %llu MB in %zu stops, longest %.1f ms, %stogether %.0f ms; %zu runs, %zu used again meanwhile%s%s%s%s\n",
-         (unsigned long long)moved >> 20, stops, longest, beyond, together, nruns, gone, i < nruns || k < n ? "; stopped early" : "",
+         (unsigned long long)moved >> 20, seen.count, seen.longest, beyond, seen.together, nruns, gone, i < nruns || k < n ? "; stopped early" : "",
          crowded ? "; too many mappings" : "", unwritten ? "; storage did not take all of it" : "", ended);
   return bad;
 }
@@ -560,7 +574,8 @@ int main(int argc, char **argv) {
     return 0;
   }
   if (open_target(argv[1]) || find_state()) { puts("not a process this works on"); return 4; }
-  if (argc > 4 && (limit = atof(argv[4])) > 0) longest_run = LONGEST_RUN / 4;
+  double asked = argc > 4 ? atof(argv[4]) : 0;
+  if (asked > 0) limit = asked, longest_run = LONGEST_RUN / 4;
   int ret = move_memory(argv[2], argc > 3 ? strtoull(argv[3], 0, 10) << 20 : 1ULL << 30);
   end_mover();
   return ret;
