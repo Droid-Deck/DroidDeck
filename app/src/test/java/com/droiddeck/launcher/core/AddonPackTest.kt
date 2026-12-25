@@ -66,6 +66,16 @@ class AddonPackTest {
         assertEquals("b".repeat(64), pack.dir(context).name)
     }
 
+    @Test fun labBuildInstallsThePinnedProotOverAnOlderOne() {
+        val proot = File(context.filesDir, "addons/proot/${"b".repeat(64)}").apply { mkdirs() }
+        File(proot, "tool").writeText("x")
+        File(proot, AddonPack.COMPLETE).writeText(proot.name)
+        val pack = AddonPack("proot", "a".repeat(64), 1L, listOf("tool"), labBuild = true)
+
+        assertFalse(pack.installed(context))
+        assertEquals("a".repeat(64), pack.dir(context).name)
+    }
+
     @Test fun labBuildWithoutCompleteInstalledPackKeepsSourcePin() {
         installed("b".repeat(64), complete = false)
         val pack = AddonPack("sample", "a".repeat(64), 1L, listOf("tool"), labBuild = true)

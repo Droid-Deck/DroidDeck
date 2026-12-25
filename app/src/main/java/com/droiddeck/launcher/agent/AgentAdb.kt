@@ -2,6 +2,7 @@ package com.droiddeck.launcher.agent
 
 import android.content.Context
 import com.droiddeck.launcher.core.WirelessAdbFix
+import com.droiddeck.launcher.runtime.GuestNameService
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import java.io.File
 
@@ -29,7 +30,7 @@ object AgentAdb {
         val guestKey = File(LinuxRuntime.rootDir(app), VENDOR_KEY.removePrefix("/"))
         runCatching {
             if (!guestKey.isFile || !guestKey.readBytes().contentEquals(key.readBytes())) {
-                guestKey.parentFile?.mkdirs()
+                GuestNameService.directoryIn(LinuxRuntime.rootDir(app), VENDOR_KEY.trim('/').substringBeforeLast('/'))
                 guestKey.writeBytes(key.readBytes())
                 guestKey.setReadable(false, false)
                 guestKey.setReadable(true, true)
