@@ -387,7 +387,7 @@ class FileTasksTest {
             ProtectedFiles.run(home, if ("cp -R" in script) slow + script else script, cancelled) { ProcessBuilder("sh", "go").directory(it).start() }
         }
         val started = System.nanoTime()
-        val end = runCatching { ProtectedFiles.transfer(shell, { true }, tmp.newFolder(), File(from, "save"), File(to, "save"), true) { halfway.exists() } }
+        val end = runCatching { ProtectedFiles.transfer(shell, { true }, tmp.newFolder(), File(from, "save"), File(to, "save"), true, { halfway.exists() }) }
         assertTrue(end.exceptionOrNull().toString(), end.exceptionOrNull() is java.util.concurrent.CancellationException)
         assertTrue("waited for the copy", System.nanoTime() - started < 30_000_000_000L)
         assertEquals("a", kept.readText())
