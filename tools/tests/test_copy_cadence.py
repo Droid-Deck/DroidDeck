@@ -152,7 +152,7 @@ static void run(int fifo, int outcome, int child_result) {
 """ + attempt + """
     assert(measured == (child && !child_result && !dropped) && took == 7 * measured);
     if (fifo_copy && result == VKP_FIFO_DECLINED) {
-        assert(child == 1 && r == child_result && ov_done && !hidden && !s.copy_cadence.steady);
+        assert(child == 1 && r == (dropped ? -1 : child_result) && ov_done && !hidden && !s.copy_cadence.steady);
         if (!r) return;
     }
     assert(r != 0);
