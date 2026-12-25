@@ -671,13 +671,14 @@ MOTION_JS = r"""
       const picture = e.target, frame = picture.parentElement, a = frame && zooms.get(frame);
       if (!a || a.playState !== "running" || w.getComputedStyle(picture).opacity !== "0") return;
       if ([...frame.children].some(x => x !== picture && x.getClientRects().length)) return;
-      const since = performance.now(), stoppedAt = a.currentTime;
-      a.finish();
+      const since = performance.now();
+      a.pause();
       const seen = new w.MutationObserver(() => {
         seen.disconnect();
-        if (a.playState !== "finished") return;
-        const at = stoppedAt + performance.now() - since;
-        if (at < a.effect.getComputedTiming().endTime) {
+        if (a.playState !== "paused") return;
+        const at = a.currentTime + performance.now() - since;
+        if (at >= a.effect.getComputedTiming().endTime) a.finish();
+        else {
           a.currentTime = at;
           a.play();
         }
