@@ -151,14 +151,14 @@ object AgentHost {
      * The CLI process when it takes its messages over stdin. It outlives a turn, so work it started in the
      * background can wake it: the answer to a finished task then arrives without a message from the user.
      */
-    private var session: Turn? = null
+    private var session by mutableStateOf<Turn?>(null)
     private var sessionKey: String? = null
     /** The running turn is one the CLI started itself, not an answer to the user. */
     private var background = false
     private val reap = Runnable { if (state != State.WORKING) dropSession() }
     /** Counts turns, so a process that starts after its turn was stopped is not adopted by the next one. */
-    private var generation = 0
-    private var labProcess: Process? = null
+    @Volatile private var generation = 0
+    private var labProcess by mutableStateOf<Process?>(null)
     /** The turn now running resends a message that got no reply, so it is not resent again. */
     private var retrying = false
     private var resend: Runnable? = null
@@ -172,6 +172,7 @@ object AgentHost {
     private var launchedBackground = false
 
     val turnPid: Int get() = turn?.pid ?: 0
+    val usesRuntime: Boolean get() = state == State.WORKING || session != null || labProcess != null
 
     fun seen() {
         unseen = false
@@ -572,12 +573,13 @@ object AgentHost {
             "Couldn't install the pinned PRoot runtime with DNS redirection. Check your connection and try again. ${AddonPack.PROOT.failure.orEmpty()}")
         val adb = AgentAdb.prepare(app)
         val root = LinuxRuntime.rootDir(app)
-        runCatching { com.droiddeck.launcher.runtime.LinuxNetworkLinkComponent(app, root).publish() }
+        runCatching { com.droiddeck.launcher.runtime.LinuxNetworkLinkComponent(app, root).publish(details = false) }
         val dnsPort = runCatching {
             GuestDnsServer.keep(root)
-            if (requirePatchedProot) GuestDnsServer.awaitPort(root) else GuestDnsServer.currentPort(root)
+            if (requirePatchedProot) GuestDnsServer.awaitPort(root, running = stillRunning) else GuestDnsServer.currentPort(root)
         }.getOrNull()
         if (requirePatchedProot && dnsPort == null) throw IOException("The guest DNS server is not ready.")
+        if (!stillRunning()) throw IOException("The command was stopped before it started.")
         val env = listOf(
             "/usr/bin/env", "HOME=/root", "PATH=$GUEST_PATH", "LANG=C.UTF-8",
             "ADB_SERIAL=${adb.serial}", "ADB_VENDOR_KEYS=${adb.vendorKeys}", "DROIDDECK_PACKAGE=${app.packageName}",
