@@ -747,6 +747,7 @@ internal object EnhancedSessionLogShare {
         prefixes.roots.forEach { (appId, prefix) ->
             val homes = childDirectories(prefix, MACHLATOR_DIR)
             partial = partial || homes.partial
+            truncated = truncated || homes.truncated
             homes.files.map { File(it, MACHLATOR_RUN_LOG) }
                 .filter { lstat(it.toPath()) { partial = true }?.isRegularFile == true && recent(it) }
                 .maxByOrNull { it.lastModified() }
