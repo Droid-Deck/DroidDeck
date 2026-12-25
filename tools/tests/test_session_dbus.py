@@ -130,12 +130,12 @@ printf 'BUS=%s\n' "${{DBUS_SESSION_BUS_ADDRESS:-}}"
 reap_orphans
 """
 
-SETUP = '  /usr/local/bin/droiddeck-fonts'
+REEXEC = "  export DD_INSIDE=1"
 
 
 def extract():
     src = SESSION.read_text(encoding="utf-8")
-    gstart = src.index("# Steam and its helpers share one session bus per session")
+    gstart = src.index("# Steam and its helpers share one session bus;")
     guard = src[gstart:src.index("\nfi\n", gstart) + 4]
     rstart = src.index("reap_orphans() {")
     reap = src[rstart:src.index("\n}\n", rstart) + 3]
@@ -145,11 +145,16 @@ def extract():
 def build_harness():
     src, guard, reap = extract()
     assert src.index("shift || true") < src.index(guard)
-    if src.index(guard) < src.index(SETUP):
+    if src.index(guard) < src.index(REEXEC):
         before, after = guard, ""
     else:
         before, after = "", guard
-    return HARNESS.format(guard_before=before, guard_after=after, reap=reap)
+    # what the guard calls
+    helpers = "dd_daemons=\n"
+    for name in ("dd_spawn", "nap"):
+        start = src.index("\n%s() {" % name) + 1
+        helpers += src[start:src.index("\n}\n", start) + 3]
+    return HARNESS.format(guard_before=helpers + before, guard_after=after, reap=reap)
 
 
 @unittest.skipUnless(
@@ -171,6 +176,7 @@ class SessionDBusTest(unittest.TestCase):
             env = {k: v for k, v in os.environ.items()
                    if k not in ("DBUS_SESSION_BUS_ADDRESS", "DD_INSIDE")}
             env["DD_FIXTURE"] = str(fixture)
+            env["XDG_RUNTIME_DIR"] = str(td)
             cmd = ["bash", str(harness), "steam"]
             if inherited:
                 cmd = ["dbus-run-session", "--"] + cmd
