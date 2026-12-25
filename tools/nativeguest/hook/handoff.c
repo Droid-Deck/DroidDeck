@@ -711,11 +711,12 @@ static int ddh_live_threads(void) {
             if (name[0] < '1' || name[0] > '9') continue;
             char path[64];
             snprintf(path, sizeof(path), "/proc/self/task/%s/stat", name);
-            threads += ddh_stat_alive(path);
+            errno = 0;
+            threads += ddh_stat_alive(path) || (errno && errno != ENOENT && errno != ESRCH);
         }
     }
     syscall(SYS_close, dir);
-    return threads;
+    return n < 0 ? -1 : threads;
 }
 
 static int ddh_threads_ended(void) {
@@ -2762,7 +2763,7 @@ static void ddh_mark_exited(void) {
     snprintf(name, sizeof(name), "E%d", (int)getpid());
     int len = snprintf(text, sizeof(text), "%ld\n", ddh_group_start(getpid()));
     int fd = (int)call_orig_syscall(SYS_openat, (unsigned long)dir, (unsigned long)name,
-                                    O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644, 0, 0);
+                                    O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0644, 0, 0);
     if (fd >= 0) {
         call_orig_syscall(SYS_write, (unsigned long)fd, (unsigned long)text, (unsigned long)len, 0, 0, 0);
         syscall(SYS_close, fd);
@@ -2776,7 +2777,8 @@ static int ddh_marked_exited(pid_t pid) {
     if (dir < 0) return 0;
     char name[24], text[32];
     snprintf(name, sizeof(name), "E%d", (int)pid);
-    int fd = (int)call_orig_syscall(SYS_openat, (unsigned long)dir, (unsigned long)name, O_RDONLY | O_CLOEXEC, 0, 0, 0);
+    int fd = (int)call_orig_syscall(SYS_openat, (unsigned long)dir, (unsigned long)name,
+                                    O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0, 0, 0);
     syscall(SYS_close, dir);
     if (fd < 0) return 0;
     long n = call_orig_syscall(SYS_read, (unsigned long)fd, (unsigned long)text, sizeof(text) - 1, 0, 0, 0);

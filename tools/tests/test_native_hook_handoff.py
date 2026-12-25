@@ -1877,6 +1877,7 @@ EXITED_KILL = r"""
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -1897,7 +1898,9 @@ int main(int argc, char **argv) {
   if (pid == 0) for (;;) pause();
   char path[4096];
   snprintf(path, sizeof(path), "%s/E%d", argv[1], (int)pid);
-  FILE *f = argc > 2 ? fopen(path, "w") : NULL;
+  int fifo = argc > 2 && strcmp(argv[2], "fifo") == 0;
+  if (fifo) mkfifo(path, 0644);
+  FILE *f = argc > 2 && !fifo ? fopen(path, "w") : NULL;
   if (f) {
     fprintf(f, "%ld\n", started(pid) + atol(argv[2]));
     fclose(f);
@@ -2317,7 +2320,7 @@ class NativeHookHandoffTest(unittest.TestCase):
         groups = self.root / "run/droiddeck-handoff-groups"
         groups.mkdir(parents=True, exist_ok=True)
         gone, killed = (str(errno.ESRCH), str(errno.ESRCH), "0"), ("0", "0", "1")
-        for sender, marker, expected in (("wineserver", ["0"], gone), ("wineserver", ["1"], killed),
+        for sender, marker, expected in (("wineserver", ["0"], gone), ("wineserver", ["1"], killed), ("wineserver", ["fifo"], killed),
                                          ("wineserver", [], killed), ("bash", ["0"], killed)):
             with self.subTest(sender=sender, marker=marker):
                 result, _, out = self.run_parent(str(groups), *marker, program=program, parent_name=sender)
@@ -2332,17 +2335,21 @@ class NativeHookHandoffTest(unittest.TestCase):
                             for name in ("ddh_open_listed", "ddh_stat_alive", "ddh_live_threads", "ddh_threads_ended"))
         source = Path(self.tmp.name) / "threads.c"
         source.write_text("#define _GNU_SOURCE\n" + "".join("#include <%s>\n" % name for name in (
-            "fcntl.h", "pthread.h", "stdio.h", "stdlib.h", "string.h", "sys/syscall.h", "time.h", "unistd.h")) +
+            "errno.h", "fcntl.h", "pthread.h", "stdio.h", "stdlib.h", "string.h", "sys/syscall.h", "time.h", "unistd.h")) +
             "static void ddh_linger_note(const char *what, long value) { (void)what; (void)value; }\n"
-            "static long call_orig_syscall(long number, long a, long b, long c, long d, long e, long f) { return syscall(number, a, b, c, d, e, f); }\n"
+            "static long call_orig_syscall(long number, long a, long b, long c, long d, long e, long f) {\n"
+            "  static int opened;\n"
+            "  if (getenv(\"REFUSE\") && opened++ % 2) { errno = EACCES; return -1; }\n"
+            "  return syscall(number, a, b, c, d, e, f);\n}\n"
             "#define syscall(number, ...) ((number) == SYS_openat && translated(__VA_ARGS__, 0) ? -1 : syscall(number, __VA_ARGS__))\n"
             "static int translated(int dir, const char *path, ...) { (void)dir; return strstr(path, \"/stat\") != NULL; }\n" + functions +
             "static void *wait_for(void *ms) { usleep(atoi(ms) * 1000); return NULL; }\n" + THREADS_ENDED)
         program = Path(self.tmp.name) / "threads"
         subprocess.run([cc, "-O1", "-pthread", "-o", str(program), str(source)], check=True)
-        for args, ended, least, most in (([], 1, 0, 100), (["200"], 1, 150, 900), (["60000"], 0, 900, 5000)):
-            with self.subTest(args=args):
-                result, took = map(int, subprocess.run([str(program), *args], capture_output=True, text=True, check=True, timeout=30).stdout.split())
+        for args, refuse, ended, least, most in (([], {}, 1, 0, 100), (["200"], {}, 1, 150, 900), (["60000"], {}, 0, 900, 5000),
+                                                 (["60000"], {"REFUSE": "1"}, 0, 900, 5000)):
+            with self.subTest(args=args, refuse=refuse):
+                result, took = map(int, subprocess.run([str(program), *args], env={**os.environ, **refuse}, capture_output=True, text=True, check=True, timeout=30).stdout.split())
                 self.assertEqual(ended, result)
                 self.assertTrue(least <= took <= most, took)
 
