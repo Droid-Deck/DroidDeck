@@ -2889,6 +2889,7 @@
     <string name="library_display_title">Показване на заглавието</string>
     <string name="library_display_size">Показване на размера</string>
     <string name="library_display_ratings">Показване на оценките</string>
+    <string name="library_display_store_names">Показване на имената на магазините</string>
     <string name="stores_sort_last_played">Играни наскоро</string>
     <string name="stores_sort_recently_installed">Инсталирани наскоро</string>
     <string name="stores_sort_title_asc">Заглавие А–Я</string>

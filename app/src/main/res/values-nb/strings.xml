@@ -2889,6 +2889,7 @@
     <string name="library_display_title">Vis tittel</string>
     <string name="library_display_size">Vis størrelse</string>
     <string name="library_display_ratings">Vis vurderinger</string>
+    <string name="library_display_store_names">Vis butikknavn</string>
     <string name="stores_sort_last_played">Nylig spilt</string>
     <string name="stores_sort_recently_installed">Nylig installert</string>
     <string name="stores_sort_title_asc">Tittel A–Å</string>
