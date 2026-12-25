@@ -1,0 +1,298 @@
+diff --git a/src/syscall/enter.c b/src/syscall/enter.c
+index c73551e..e9a9ebd 100644
+--- a/src/syscall/enter.c
++++ b/src/syscall/enter.c
+@@ -324,11 +324,43 @@ int translate_syscall_enter(Tracee *tracee)
+ 		break;
+ 	}
+ 
++	case PR_recvfrom:
++		if (guest_dns_enabled()) {
++			note_guest_dns_reply(tracee, peek_reg(tracee, CURRENT, SYSARG_5),
++					peek_reg(tracee, CURRENT, SYSARG_6));
++			tracee->sysexit_unneeded = tracee->dns_reply_capacity == 0;
++		}
++		status = 0;
++		break;
++
++	case PR_recvmsg:
++		if (guest_dns_enabled()) {
++			note_guest_dns_reply_message(tracee, peek_reg(tracee, CURRENT, SYSARG_2));
++			tracee->sysexit_unneeded = tracee->dns_reply_capacity == 0;
++		}
++		status = 0;
++		break;
++
++	case PR_sendto:
++		if (guest_dns_enabled())
++			redirect_guest_dns(tracee, SYSARG_5, SYSARG_6);
++		status = 0;
++		break;
++
++	case PR_sendmsg:
++		if (guest_dns_enabled())
++			redirect_guest_dns_message(tracee, SYSARG_2);
++		status = 0;
++		break;
++
+ 	case PR_bind:
+ 	case PR_connect: {
+ 		word_t address;
+ 		word_t size;
+ 
++		if (syscall_number == PR_connect && guest_dns_enabled())
++			redirect_guest_dns(tracee, SYSARG_2, SYSARG_3);
++
+ 		address = peek_reg(tracee, CURRENT, SYSARG_2);
+ 		size    = peek_reg(tracee, CURRENT, SYSARG_3);
+ 
+diff --git a/src/syscall/exit.c b/src/syscall/exit.c
+index 71b36f5..23daab8 100644
+--- a/src/syscall/exit.c
++++ b/src/syscall/exit.c
+@@ -133,6 +133,16 @@ void translate_syscall_exit(Tracee *tracee)
+ 		break;
+ 	}
+ 
++	case PR_recvfrom:
++		if (guest_dns_enabled() && (int) syscall_result >= 0)
++			restore_guest_dns(tracee, peek_reg(tracee, ORIGINAL, SYSARG_5));
++		goto end;
++
++	case PR_recvmsg:
++		if (guest_dns_enabled() && (int) syscall_result >= 0)
++			restore_guest_dns_message(tracee, peek_reg(tracee, ORIGINAL, SYSARG_2));
++		goto end;
++
+ 	case PR_accept:
+ 	case PR_accept4:
+ 		/* Nothing special to do if no sockaddr was specified.  */
+diff --git a/src/syscall/seccomp.c b/src/syscall/seccomp.c
+index fdc927f..307fd0e 100644
+--- a/src/syscall/seccomp.c
++++ b/src/syscall/seccomp.c
+@@ -20,6 +20,7 @@
+  * 02110-1301 USA.
+  */
+ 
++#include "syscall/socket.h"
+ #include "build.h"
+ #include "arch.h"
+ 
+@@ -668,6 +669,14 @@ static FilteredSysnum proot_sysnums[] = {
+ 	FILTERED_SYSNUM_END,
+ };
+ 
++static FilteredSysnum guest_dns_sysnums[] = {
++	{ PR_recvfrom,		FILTER_SYSEXIT },
++	{ PR_recvmsg,		FILTER_SYSEXIT },
++	{ PR_sendmsg,		0 },
++	{ PR_sendto,		0 },
++	FILTERED_SYSNUM_END,
++};
++
+ /**
+  * Add the @new_sysnums to the list of filtered @sysnums, using the
+  * given Talloc @context.  This function returns -errno if an error
+@@ -795,6 +804,12 @@ static int collect_filtered_sysnums(TALLOC_CTX *context, const Tracee *tracee,
+ 	if (status < 0)
+ 		return status;
+ 
++	if (guest_dns_enabled()) {
++		status = merge_filtered_sysnums(context, filtered_sysnums, guest_dns_sysnums);
++		if (status < 0)
++			return status;
++	}
++
+ 	/* Merge the sysnums required by the extensions to the list
+ 	 * of filtered sysnums.  */
+ 	if (tracee->extensions != NULL) {
+diff --git a/src/syscall/socket.c b/src/syscall/socket.c
+index ec74950..31c11f6 100644
+--- a/src/syscall/socket.c
++++ b/src/syscall/socket.c
+@@ -27,11 +27,14 @@
+ #include <errno.h>       /* E*, */
+ #include <sys/socket.h>  /* struct sockaddr_un, AF_UNIX, */
+ #include <sys/un.h>      /* struct sockaddr_un, */
++#include <stdlib.h>
+ #include <sys/param.h>   /* MIN(), MAX(), */
+ 
+ #include "syscall/socket.h"
+ #include "tracee/tracee.h"
+ #include "tracee/mem.h"
++#include "tracee/abi.h"
++#include "syscall/guest_dns_port.h"
+ #include "path/binding.h"
+ #include "path/temp.h"
+ #include "path/path.h"
+@@ -214,3 +217,132 @@ int translate_socketcall_exit(Tracee *tracee, word_t sock_addr, word_t size_addr
+ 
+ 	return 0;
+ }
++
++static struct guest_dns_socket *redirected_sockets;
++
++bool guest_dns_enabled(void)
++{
++	return getenv("PROOT_DNS_PORT") != NULL;
++}
++
++static word_t redirected_address(Tracee *tracee, word_t address, word_t size)
++{
++	union guest_dns_address copy;
++	ino_t inode = guest_dns_socket_inode(tracee->pid, (int) peek_reg(tracee, CURRENT, SYSARG_1));
++	in_port_t *port;
++	in_port_t target;
++	word_t moved;
++
++	if (address == 0 || size > sizeof(copy))
++		return 0;
++
++	bzero(&copy, sizeof(copy));
++	if (read_data(tracee, &copy, address, size) < 0)
++		return 0;
++
++	port = guest_dns_loopback_port(&copy, size);
++	if (port == NULL || *port != htons(GUEST_DNS_PORT))
++		return 0;
++
++	target = guest_dns_read_port(getenv("PROOT_DNS_PORT"));
++	if (target == 0)
++		return 0;
++	*port = target;
++
++	moved = alloc_mem(tracee, sizeof(copy));
++	if (moved == 0 || write_data(tracee, moved, &copy, size) < 0)
++		return 0;
++
++	if (!guest_dns_remember(&redirected_sockets, inode, target))
++		return 0;
++	return moved;
++}
++
++void redirect_guest_dns(Tracee *tracee, Reg address_reg, Reg size_reg)
++{
++	word_t moved = redirected_address(tracee, peek_reg(tracee, CURRENT, address_reg),
++					peek_reg(tracee, CURRENT, size_reg));
++
++	if (moved != 0)
++		poke_reg(tracee, address_reg, moved);
++}
++
++void redirect_guest_dns_message(Tracee *tracee, Reg message_reg)
++{
++	const word_t message = peek_reg(tracee, CURRENT, message_reg);
++	const size_t size = 7 * sizeof_word(tracee);
++	word_t header[7];
++	word_t name;
++	word_t length;
++	word_t moved;
++	word_t copy;
++
++	name = peek_word(tracee, message);
++	if (errno != 0)
++		return;
++	length = peek_word(tracee, message + sizeof_word(tracee));
++	if (errno != 0)
++		return;
++
++	moved = redirected_address(tracee, name, (uint32_t) length);
++	if (moved == 0 || read_data(tracee, header, message, size) < 0)
++		return;
++
++	copy = alloc_mem(tracee, size);
++	if (copy == 0 || write_data(tracee, copy, header, size) < 0)
++		return;
++	poke_word(tracee, copy, moved);
++	if (errno == 0)
++		poke_reg(tracee, message_reg, copy);
++}
++
++void note_guest_dns_reply(Tracee *tracee, word_t address, word_t length_address)
++{
++	uint32_t capacity = 0;
++
++	if (address == 0 || length_address == 0
++	    || read_data(tracee, &capacity, length_address, sizeof(capacity)) < 0
++	    || capacity < sizeof(struct sockaddr_in))
++		capacity = 0;
++	tracee->dns_reply_capacity = capacity;
++}
++
++void note_guest_dns_reply_message(Tracee *tracee, word_t message)
++{
++	word_t name = peek_word(tracee, message);
++
++	if (errno != 0)
++		name = 0;
++	note_guest_dns_reply(tracee, name, message + sizeof_word(tracee));
++}
++
++void restore_guest_dns(Tracee *tracee, word_t address)
++{
++	const in_port_t standard = htons(GUEST_DNS_PORT);
++	union guest_dns_address source;
++	in_port_t *port;
++	size_t size;
++
++	if (tracee->dns_reply_capacity == 0)
++		return;
++
++	bzero(&source, sizeof(source));
++	size = MIN(tracee->dns_reply_capacity, sizeof(source.in6));
++	if (read_data(tracee, &source, address, size) < 0)
++		return;
++
++	port = guest_dns_loopback_port(&source, size);
++	if (port == NULL || *port == 0
++	    || !guest_dns_was_redirected(redirected_sockets, guest_dns_socket_inode(tracee->pid,
++				(int) peek_reg(tracee, ORIGINAL, SYSARG_1)), *port))
++		return;
++	(void) write_data(tracee, address + ((char *) port - (char *) &source), &standard, sizeof(standard));
++}
++
++void restore_guest_dns_message(Tracee *tracee, word_t message)
++{
++	word_t name = peek_word(tracee, message);
++
++	if (errno == 0)
++		restore_guest_dns(tracee, name);
++}
+diff --git a/src/syscall/socket.h b/src/syscall/socket.h
+index 8c16cb1..48be89c 100644
+--- a/src/syscall/socket.h
++++ b/src/syscall/socket.h
+@@ -23,10 +23,20 @@
+ #ifndef SOCKET_H
+ #define SOCKET_H
+ 
++#include <stdbool.h>
++#include "tracee/reg.h"
+ #include "arch.h" /* word_t */
+ #include "tracee/tracee.h"
+ 
+ int translate_socketcall_enter(Tracee *tracee, word_t *sock_addr, int size);
+ int translate_socketcall_exit(Tracee *tracee, word_t sock_addr, word_t size_addr, word_t max_size);
+ 
++extern bool guest_dns_enabled(void);
++extern void redirect_guest_dns(Tracee *tracee, Reg address_reg, Reg size_reg);
++extern void redirect_guest_dns_message(Tracee *tracee, Reg message_reg);
++extern void note_guest_dns_reply(Tracee *tracee, word_t address, word_t length_address);
++extern void note_guest_dns_reply_message(Tracee *tracee, word_t message);
++extern void restore_guest_dns(Tracee *tracee, word_t address);
++extern void restore_guest_dns_message(Tracee *tracee, word_t message);
++
+ #endif /* SOCKET_H */
+diff --git a/src/tracee/tracee.h b/src/tracee/tracee.h
+index d7a3f98..3230716 100644
+--- a/src/tracee/tracee.h
++++ b/src/tracee/tracee.h
+@@ -165,6 +165,7 @@ typedef struct tracee {
+ 	bool restore_original_regs_after_seccomp_event;
+ 	bool regs_fresh;
+ 	bool sysexit_unneeded;
++	uint32_t dns_reply_capacity;
+ 
+ 	/* State for the special handling of SIGSTOP.  */
+ 	enum {

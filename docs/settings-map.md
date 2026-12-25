@@ -86,6 +86,7 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 
 | Setting | Where | Also matches |
 | --- | --- | --- |
+| Files | Tabs › Files | file manager, explorer, folder, zip, extract, copy, trash |
 | Storage | Tabs › Storage | sd card, space, uninstall, disk |
 | Phone storage in Linux | Tabs › Storage | sdcard, mount, privacy, files |
 | Syncthing | Tabs › Syncthing | syncthing, saves |

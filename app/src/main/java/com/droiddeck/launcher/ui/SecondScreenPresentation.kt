@@ -263,6 +263,8 @@ class SecondScreenPresentation(
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_BACK && !menuShown && currentMode == SecondScreenMode.FILES &&
+            com.droiddeck.launcher.files.SessionFilesBack.take(event)) return true
         val ownKeys = currentMode == SecondScreenMode.TERMINAL || currentMode.sessionPanel ||
             currentMode == SecondScreenMode.DESKTOP
         val back = event.keyCode == KeyEvent.KEYCODE_BACK && currentMode.dashboardPanel
@@ -400,7 +402,7 @@ class SecondScreenPresentation(
             }
             SecondScreenMode.IN_GAME_STATS, SecondScreenMode.DOWNLOADS, SecondScreenMode.SCREENSHOTS,
             SecondScreenMode.CHAT_VOICE, SecondScreenMode.GUIDES, SecondScreenMode.MIRROR, SecondScreenMode.COMPANION,
-            SecondScreenMode.STEAM_QAM, SecondScreenMode.ART -> renderPanel(mode)
+            SecondScreenMode.STEAM_QAM, SecondScreenMode.ART, SecondScreenMode.FILES -> renderPanel(mode)
             SecondScreenMode.DESKTOP -> {
                 root.addView(BottomDesktopPanel(context, onClose, onMenu,
                     (onSteamMenu to onQam).takeIf { SessionState.mode == SessionService.MODE_STEAM }, onSwap,
@@ -460,7 +462,7 @@ class SecondScreenPresentation(
                 CompanionUi.libraryOpen.value = !CompanionUi.libraryOpen.value
             }) + extras)
             SecondScreenMode.CHAT_VOICE, SecondScreenMode.CUSTOM_CONTROLS, SecondScreenMode.GUIDES,
-            SecondScreenMode.ART -> model(extras)
+            SecondScreenMode.ART, SecondScreenMode.FILES -> model(extras)
             SecondScreenMode.TERMINAL -> model(listOf(BarExtra(context.getString(R.string.drawer_keyboard), icon = R.drawable.ic_bottom_keyboard,
                 tag = "bottom-keyboard") { terminalPanel?.showKeyboard() }) + extras)
             else -> null

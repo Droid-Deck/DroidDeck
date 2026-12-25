@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DroidDeck</title>
+<style>
+:root{color-scheme:light dark;--bg:#f4f6f8;--card:#fff;--text:#14181c;--soft:#5b6670;--line:#dde2e7;--signal:#1a78c2}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1317;--card:#1a2026;--text:#eef2f5;--soft:#97a3ae;--line:#2a323a;--signal:#5ab0f0}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.4 system-ui,sans-serif}
+main{max-width:860px;margin:0 auto;padding:24px 16px 96px}
+h1{font-size:22px;margin:0 0 16px}
+button{font:inherit;font-weight:600;border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:10px;padding:8px 14px;cursor:pointer}
+button.main{background:var(--signal);border-color:var(--signal);color:#fff}
+input[type=text]{font:inherit;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--text)}
+#login form{display:flex;gap:8px;flex-wrap:wrap}
+#pin{font-size:22px;letter-spacing:6px;width:180px}
+#bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+#trail{margin-bottom:12px;overflow-wrap:anywhere}
+#trail button,#list a,#list button{font-weight:inherit;border:0;border-radius:4px;background:none;padding:0;text-align:left;color:inherit;text-decoration:none;cursor:pointer}
+#trail button:hover,#list a:hover,#list button:hover{color:var(--signal)}
+ul{list-style:none;margin:0;padding:0;background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+li{display:flex;gap:12px;align-items:center;padding:10px 14px;border-top:1px solid var(--line)}
+li:first-child{border-top:0}
+li .name{flex:1;overflow-wrap:anywhere}
+li .soft,#none{color:var(--soft);font-size:14px;white-space:nowrap}
+body.drop main{outline:3px dashed var(--signal);outline-offset:-6px;border-radius:14px}
+#sent{position:fixed;left:16px;right:16px;bottom:16px;max-width:828px;margin:0 auto;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px}
+progress{width:100%;accent-color:var(--signal)}
+[hidden]{display:none!important}
+</style>
+<main>
+<h1>DroidDeck</h1>
+<section id="login"><form><input id="pin" type="text" inputmode="numeric" autocomplete="off" maxlength="6" autofocus><button class="main" id="enter"></button></form><p id="wrong" hidden></p></section>
+<section id="files" hidden>
+<div id="trail"></div>
+<div id="bar"><button id="up" class="main"></button><input id="pick" type="file" multiple hidden><button id="make"></button><button id="all"></button></div>
+<ul id="list"></ul><p id="none" hidden></p>
+</section>
+</main>
+<div id="sent" hidden><div id="what"></div><progress max="1"></progress></div>
+<script>
+const $=id=>document.getElementById(id);let L={},here="",want="",sending=0,turn=0;
+const url=(p,path,more="")=>p+"?path="+encodeURIComponent(path)+more;
+const join=(a,b)=>a?a+"/"+b:b;
+const size=n=>{const u=["B","KB","MB","GB","TB"];let i=0;while(n>=1000&&i<4){n/=1000;i++}return(i?n.toFixed(1):n)+" "+u[i]};
+async function show(path){
+  want=path;const mine=++turn,r=await fetch(url("/list",path),{signal:AbortSignal.timeout?.(30000)}).catch(()=>null);
+  if(mine!==turn)return;
+  const sorry=()=>{want=here;alert((path.split("/").pop()||"DroidDeck")+": "+L.faults.NO_ACCESS)};
+  if(!r)return sorry();
+  if(r.status===401){$("login").hidden=false;$("files").hidden=true;$("pin").focus();return}
+  const d=r.ok&&await r.json().catch(()=>null);if(mine!==turn)return;if(!d)return sorry();here=path;$("login").hidden=true;$("files").hidden=false;
+  const trail=$("trail");trail.textContent="";let at="";
+  [d.root,...path.split("/").filter(Boolean)].forEach((name,i)=>{
+    if(i){at=join(at,name);trail.append("  ›  ")}
+    const a=document.createElement("button"),to=at;a.textContent=name;a.onclick=()=>show(to);trail.append(a)});
+  const list=$("list");list.textContent="";
+  for(const f of d.items){
+    const li=document.createElement("li"),a=document.createElement(f.dir?"button":"a"),s=document.createElement("span"),t=document.createElement("span");
+    a.className="name";a.textContent=(f.dir?"📁 ":"📄 ")+f.name;const to=join(path,f.name);
+    if(f.dir)a.onclick=()=>show(to);else{a.href=url("/file",to);a.download=f.name}
+    s.className=t.className="soft";s.textContent=f.dir?"":size(f.size);t.textContent=new Date(f.time).toLocaleDateString();
+    li.append(a,s,t);list.append(li)}
+  list.hidden=!d.items.length;$("none").hidden=!!d.items.length}
+function put(file,to){return new Promise(done=>{
+  const x=new XMLHttpRequest();x.open("PUT",url("/file",join(to,file.name),"&time="+file.lastModified));x.setRequestHeader("X-Files","1");
+  x.upload.onprogress=e=>{document.querySelector("progress").value=e.total?e.loaded/e.total:0};
+  x.onload=()=>done(x.status===200);x.onerror=()=>done(false);x.send(file)})}
+async function send(files){
+  if(sending)return;sending=1;$("sent").hidden=false;const failed=[],to=here;
+  for(const f of files){$("what").textContent=f.name;document.querySelector("progress").value=0;if(!await put(f,to))failed.push(f.name)}
+  sending=0;if(failed.length)$("what").textContent=L.failed+" "+failed.join(", ");else $("sent").hidden=true;show(want)}
+document.querySelector("form").onsubmit=async e=>{e.preventDefault();
+  const r=await fetch("/login",{method:"POST",body:$("pin").value}).catch(()=>({}));$("pin").value="";
+  if(r.ok)show("");else{$("wrong").hidden=false;$("wrong").textContent=L.wrong}};
+$("up").onclick=()=>$("pick").click();
+$("pick").onchange=e=>{send([...e.target.files]);e.target.value=""};
+$("make").onclick=async()=>{const n=prompt(L.folder);if(!n)return;
+  if(/[\\/]/.test(n)||n==="."||n==="..")return alert(n+": "+L.faults.BAD_NAME);
+  const r=await fetch(url("/folder",join(here,n)),{method:"POST",headers:{"X-Files":"1"}}).catch(()=>null);
+  if(!r||!r.ok&&r.status!==401)alert(n+": "+(r&&L.faults[await r.text()]||L.faults.NO_ACCESS));
+  if(r)show(want)};
+$("all").onclick=()=>{location.href=url("/zip",here)};
+addEventListener("dragover",e=>{e.preventDefault();document.body.classList.add("drop")});
+addEventListener("dragleave",e=>{if(!e.relatedTarget)document.body.classList.remove("drop")});
+addEventListener("drop",e=>{e.preventDefault();document.body.classList.remove("drop");if(!$("files").hidden)send([...e.dataTransfer.files])});
+fetch("/labels").then(r=>r.json()).then(l=>{L=l;$("enter").textContent=l.open;$("pin").placeholder=l.pin;$("up").textContent=l.upload;$("make").textContent=l.folder;$("all").textContent=l.zip+" (.zip)";$("none").textContent=l.empty;show("")});
+</script>
+</html>
