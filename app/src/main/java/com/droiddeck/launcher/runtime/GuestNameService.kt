@@ -74,11 +74,11 @@ internal object GuestNameService {
         }
     }
 
-    @Synchronized
     internal fun directoryIn(root: File, path: String): File = path.split('/').fold(root) { parent, name ->
         parent.resolve(name).also { if (!it.mkdir() && !it.isDirectory) throw IOException("No guest directory at $path") }
     }
 
+    @Synchronized
     fun ensureStarted(root: File) {
         val dir = root.resolve(DIR)
         val socketPath = dir.resolve("socket")

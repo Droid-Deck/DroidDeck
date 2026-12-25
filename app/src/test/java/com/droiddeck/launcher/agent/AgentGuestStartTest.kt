@@ -9,6 +9,7 @@ import com.droiddeck.launcher.runtime.LinuxRuntimeInstaller
 import com.droiddeck.launcher.runtime.LinuxRuntimeRootPrefixTest
 import java.io.File
 import java.io.IOException
+import java.time.Duration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -20,6 +21,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowSystemClock
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE, shadows = [LinuxRuntimeRootPrefixTest.Uname::class])
@@ -70,7 +72,11 @@ class AgentGuestStartTest {
         patchedProot()
         AddonPack.PROOT.file(app, "libproot.so").apply { writeText("#!/bin/sh\necho port:\${PROOT_DNS_PORT-none}\n"); assertTrue(setExecutable(true)) }
         File(root, GuestNameService.DIR.trimStart('/')).apply { parentFile!!.mkdirs(); writeText("") }
-        val child = AgentHost.guest(app, listOf("true"), connectAdb = false, requirePatchedProot = true)
+        val child = AgentHost.guest(app, listOf("true"), connectAdb = false, requirePatchedProot = true, stillRunning = {
+            ShadowSystemClock.advanceBy(Duration.ofSeconds(3))
+            true
+        })
+        assertFalse(Thread.currentThread().isInterrupted)
         assertEquals("port:none", child.inputStream.bufferedReader().readText().trim())
     }
 
