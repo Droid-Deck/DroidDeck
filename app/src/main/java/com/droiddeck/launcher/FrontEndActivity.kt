@@ -4217,9 +4217,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     /** Tries the same start again shortly, once the downloads paused for it have stopped. */
     private fun retryStart(intent: Intent, steamSession: Boolean, queueIfBlocked: Boolean) {
         switchPoll?.let { ui.removeCallbacks(it) }
-        switchingTo = intent
+        switchingTo = null
         val deadline = android.os.SystemClock.uptimeMillis() + SESSION_SWITCH_WAIT_MS
-        switchDeadline = deadline
         val retry = object : Runnable {
             override fun run() {
                 if (isDestroyed) return
@@ -4228,7 +4227,6 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                     return
                 }
                 switchPoll = null
-                switchingTo = null
                 startSession(intent, steamSession, queueIfBlocked)
             }
         }

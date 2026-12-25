@@ -268,20 +268,17 @@ object DownloadQueue {
         return true
     }
 
-    /** The queued ones first, so that none starts in the place of a paused running one. */
-    fun pauseAll(which: (DownloadEntry) -> Boolean) {
+    /** The queued ones first, so that none starts in the place of a paused running one. False when none was paused. */
+    fun pauseAll(which: (DownloadEntry) -> Boolean): Boolean =
         synchronized(lock) {
             items.values.map { it.entry }.filter { it.isActive && which(it) }
                 .sortedBy { it.state != DownloadState.QUEUED }.map { it.key }
-        }.forEach { pause(it) }
-    }
+        }.count { pause(it) } > 0
 
     /** Pauses these when at least one waits for a connection and none is doing anything else; false otherwise. */
     fun pauseWaiting(which: (DownloadEntry) -> Boolean): Boolean = synchronized(lock) {
         val running = items.values.map { it.entry }.filter { which(it) && it.state == DownloadState.RUNNING }
-        if (running.isEmpty() || !running.all { it.waitingForNetwork }) return false
-        pauseAll(which)
-        true
+        running.isNotEmpty() && running.all { it.waitingForNetwork } && pauseAll(which)
     }
 
     /** False for a paused job, which keeps its files. */
