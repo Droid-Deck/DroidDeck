@@ -119,6 +119,7 @@ internal object SettingsIndex {
         s(SettingsSection.CONTROLLER, R.string.drawer_open_qam, "physical button shortcuts", "shortcut", "qam"),
         s(SettingsSection.CONTROLLER, R.string.shortcuts_dd_menu, "physical button shortcuts", "shortcut"),
         s(SettingsSection.CONTROLLER, R.string.input_measure, "input lag", "latency", "diagnostics"),
+        SettingsEntry(SettingsPlace.TAB, R.string.fm_rail_title, tab = "files", words = listOf("file manager", "explorer", "folder", "zip", "extract", "copy", "trash")),
         SettingsEntry(SettingsPlace.TAB, R.string.rail_storage, tab = "storage", words = listOf("sd card", "space", "uninstall", "disk")),
         SettingsEntry(SettingsPlace.TAB, R.string.storage_shared_mount, tab = "storage", words = listOf("sdcard", "mount", "privacy", "files")),
         SettingsEntry(SettingsPlace.TAB, R.string.rail_sync, tab = "sync", words = listOf("syncthing", "saves")),

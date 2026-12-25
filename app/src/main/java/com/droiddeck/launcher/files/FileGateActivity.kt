@@ -1,0 +1,139 @@
+package com.droiddeck.launcher.files
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.DocumentsContract
+import android.system.Os
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import com.droiddeck.launcher.R
+import com.droiddeck.launcher.ui.DroidDeckTheme
+import com.droiddeck.launcher.ui.LocalPalette
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+
+/** Where other apps reach the explorer: to save files here, open an archive or folder, or choose a file for themselves. */
+class FileGateActivity : ComponentActivity() {
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(newBase)
+        com.droiddeck.launcher.core.AppLanguage.applyTo(this, newBase)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        requestedOrientation = com.droiddeck.launcher.core.AppUiPrefs.orientation(this)
+        val request = intent ?: return finish()
+        val incoming = FileGate.incoming(this, request)
+        setContent {
+            DroidDeckTheme(appScale = com.droiddeck.launcher.core.AppUiPrefs.scale(this)) {
+                Surface(Modifier.fillMaxSize().systemBarsPadding(), color = MaterialTheme.colorScheme.background) {
+                    when (request.action) {
+                        Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> if (incoming.isEmpty()) finish() else SaveTo(incoming)
+                        Intent.ACTION_GET_CONTENT -> ChooseFor(request)
+                        Intent.ACTION_VIEW -> request.data?.let { Browse(it) } ?: finish()
+                        else -> finish()
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun SaveTo(uris: List<Uri>) = FileManagerScreen(
+        pickMode = true, pickDirMode = true, initialDir = File(ExplorerState.INTERNAL, "Download").takeIf { it.isDirectory },
+        pickerTitle = stringResource(R.string.fx_save_here), onExit = { finish() },
+        onPick = { dir ->
+            FileTasks.submit(this, TaskSpec.Import(uris, dir))
+            FileTaskService.hold(this, uris)
+            finish()
+        },
+    )
+
+    @Composable
+    private fun ChooseFor(request: Intent) {
+        val types = request.getStringArrayExtra(Intent.EXTRA_MIME_TYPES)?.toList() ?: listOfNotNull(request.type)
+        FileManagerScreen(
+            pickMode = true, pickerTitle = stringResource(R.string.fm_choose_file), onExit = { finish() }, pickTypes = types,
+            onPick = { file ->
+                val uri = SharedFiles.uri(this, file)
+                setResult(RESULT_OK, Intent().setDataAndType(uri, FileKinds.mime(file.name)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).apply { clipData = SharedFiles.clip(this@FileGateActivity, listOf(file)) })
+                finish()
+            },
+        )
+    }
+
+    @Composable
+    private fun Browse(uri: Uri) {
+        val found by produceState<Result<File>?>(null, uri) { value = withContext(Dispatchers.IO) { runCatching { FileGate.resolve(this@FileGateActivity, uri) } } }
+        val file = found?.getOrNull()
+        when {
+            found == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = LocalPalette.current.signal) }
+            file == null -> OutlinedAlertDialog(onDismissRequest = { finish() }, text = { Text(stringResource(FileFault.of(found!!.exceptionOrNull()!!).text)) },
+                confirmButton = { DialogButton(stringResource(R.string.common_ok)) { finish() } })
+            else -> FileManagerScreen(initialDir = file, onExit = { finish() })
+        }
+    }
+}
+
+internal object FileGate {
+    private const val STORAGE_DOCUMENTS = "com.android.externalstorage.documents"
+
+    /** A link into this app's own providers would be read with this app's access, and so hand its private files to the sender. */
+    private fun ours(context: Context, uri: Uri): Boolean = uri.authority.orEmpty().substringAfterLast('@').startsWith(context.packageName)
+
+    fun incoming(context: Context, intent: Intent): List<Uri> {
+        val sent = when (intent.action) {
+            Intent.ACTION_SEND -> listOfNotNull(if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java) else @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_STREAM))
+            Intent.ACTION_SEND_MULTIPLE -> (if (Build.VERSION.SDK_INT >= 33) intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java) else @Suppress("DEPRECATION") intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM)).orEmpty()
+            else -> emptyList()
+        }
+        // A plain path from another app would be read with this app's access, not the sender's.
+        return sent.filter { it.scheme == "content" && !ours(context, it) }
+    }
+
+    /** The folder or archive behind [uri]: itself when this app can reach it, or a copy. */
+    fun resolve(context: Context, uri: Uri): File {
+        path(uri)?.let(::File)?.takeIf { shared(it) && it.exists() }?.let { return it }
+        if (uri.scheme != "content" || ours(context, uri)) throw FileFaultException(FileFault.NO_ACCESS)
+        context.contentResolver.openFileDescriptor(uri, "r")?.use { opened ->
+            val real = runCatching { File(Os.readlink("/proc/self/fd/" + opened.fd)) }.getOrNull()
+            if (real != null && shared(real) && real.canRead()) return real
+        }
+        val about = SharedFiles.describe(context, uri)
+        val folder = File(context.cacheDir, "opened/" + Integer.toHexString(uri.toString().hashCode())).apply { mkdirs() }
+        val copy = File(folder, about.name)
+        if (copy.isFile && copy.length() == about.size) return copy
+        (context.contentResolver.openInputStream(uri) ?: throw FileFaultException(FileFault.MISSING)).use { input -> copy.outputStream().use { input.copyTo(it, 256 * 1024) } }
+        return copy
+    }
+
+    internal fun path(uri: Uri): String? = when {
+        uri.scheme == "file" -> uri.path
+        uri.authority == STORAGE_DOCUMENTS -> runCatching {
+            val id = if (uri.pathSegments.firstOrNull() == "tree" && uri.pathSegments.size < 4) DocumentsContract.getTreeDocumentId(uri) else DocumentsContract.getDocumentId(uri)
+            val volume = id.substringBefore(':')
+            (if (volume == "primary") ExplorerState.INTERNAL else "/storage/$volume") + "/" + id.substringAfter(':', "")
+        }.getOrNull()?.trimEnd('/')
+        else -> null
+    }
+
+    /** Only shared storage may be opened by path, never this app's own files. */
+    private fun shared(file: File): Boolean = runCatching { file.canonicalPath }.getOrDefault("").let { it.startsWith("/storage/") || it.startsWith("/mnt/media_rw/") }
+}

@@ -1,0 +1,122 @@
+package com.droiddeck.launcher.files
+
+import android.content.Context
+import org.json.JSONObject
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.util.UUID
+
+internal data class TrashedFile(val id: String, val slot: File, val file: File, val original: File, val deletedAt: Long)
+
+/**
+ * Deleted files wait in a hidden folder on the volume they were on, so deleting is a rename and never a copy.
+ * Each one has a slot folder holding the file under its own name beside a record of where it came from.
+ */
+internal object FileTrash {
+    const val FOLDER = ".droiddeck-trash"
+    const val KEEP_DAYS = 30
+    private const val RECORD = "record.json"
+    private const val CONTENT = "content"
+    private const val DAY_MS = 86_400_000L
+
+    fun bins(context: Context): List<File> = buildList {
+        add(File(context.filesDir, FOLDER))
+        StorageRoots.list(context).forEach { add(File(it.dir, FOLDER)) }
+        context.getExternalFilesDirs(null).orEmpty().filterNotNull().forEach { add(File(it, FOLDER)) }
+    }.distinctBy { it.absolutePath }
+
+    fun isInTrash(file: File): Boolean = generateSequence(file.absoluteFile) { it.parentFile }.any { it.name == FOLDER }
+
+    /** Bins that could take [file] with a rename, the closest first. */
+    internal fun binsFor(file: File, bins: List<File>): List<File> = bins.filter { bin ->
+        val home = bin.parentFile?.absolutePath ?: return@filter false
+        file.absolutePath.startsWith("$home/") || file.absolutePath.startsWith(home + File.separator)
+    }.sortedByDescending { it.path.length }
+
+    fun put(file: File, bins: List<File>, now: Long = System.currentTimeMillis()): TrashedFile {
+        var last: Exception? = null
+        for (bin in binsFor(file, bins)) {
+            val slot = File(bin, "$now-${UUID.randomUUID().toString().take(8)}")
+            val content = File(slot, CONTENT)
+            try {
+                if (!content.mkdirs()) throw IOException("Could not create ${content.path}")
+                File(bin, ".nomedia").apply { if (!exists()) createNewFile() }
+                File(slot, RECORD).writeText(JSONObject().put("path", file.absolutePath).put("at", now).toString())
+                val kept = File(content, file.name)
+                Files.move(file.toPath(), kept.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+                return TrashedFile(slot.name, slot, kept, file.absoluteFile, now)
+            } catch (e: Exception) {
+                last = e
+                if (content.list().isNullOrEmpty()) FileOps.delete(slot)
+            }
+        }
+        val fault = last?.let(FileFault::of)
+        throw if (fault == FileFault.MISSING || fault == FileFault.NO_ACCESS || fault == FileFault.READ_ONLY) last!! else FileFaultException(FileFault.NO_TRASH, last?.message)
+    }
+
+    fun list(bins: List<File>): List<TrashedFile> = bins.flatMap { bin -> bin.listFiles().orEmpty().filter { it.isDirectory }.mapNotNull(::read) }
+        .distinctBy { it.id }.sortedByDescending { it.deletedAt }
+
+    fun find(id: String, bins: List<File>): TrashedFile? = bins.map { File(it, id) }.firstOrNull { it.isDirectory }?.let(::read)
+
+    private fun read(slot: File): TrashedFile? {
+        val file = File(slot, CONTENT).listFiles()?.firstOrNull() ?: return null
+        val record = runCatching { JSONObject(File(slot, RECORD).readText()) }.getOrNull()
+        val at = record?.optLong("at") ?: slot.lastModified()
+        val original = record?.optString("path")?.takeIf { it.isNotEmpty() }?.let(::File) ?: File(slot.parentFile?.parentFile, file.name)
+        return TrashedFile(slot.name, slot, file, original, at)
+    }
+
+    /** Puts [item] back, beside anything that has since taken its name. */
+    fun restore(item: TrashedFile): File {
+        val parent = item.original.parentFile ?: throw FileFaultException(FileFault.MISSING)
+        if (!parent.isDirectory && !parent.mkdirs()) throw FileFaultException(FileFault.NO_ACCESS, parent.path)
+        val target = FileNames.free(item.original)
+        Files.move(item.file.toPath(), target.toPath())
+        FileOps.delete(item.slot)
+        return target
+    }
+
+    fun purgeOld(bins: List<File>, now: Long = System.currentTimeMillis()): Int =
+        list(bins).filter { now - it.deletedAt > KEEP_DAYS * DAY_MS }.count { FileOps.delete(it.slot) }
+}
+
+internal object FileNames {
+    private val NUMBERED = Regex("^(.*) \\((\\d+)\\)$")
+    private const val FORBIDDEN = "/\u0000"
+    private const val FORBIDDEN_SHARED = "\\:*?\"<>|"
+
+    fun exists(file: File): Boolean = Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS)
+
+    /** "a.tar.gz" splits before "tar.gz", so a second copy keeps opening as the same kind of file. */
+    fun split(name: String, folder: Boolean = false): Pair<String, String> {
+        if (folder) return name to ""
+        val archive = ArchiveFormat.entries.flatMap { it.suffixes }.filter { it.contains('.') && name.lowercase().endsWith(".$it") }.maxByOrNull { it.length }
+        val at = if (archive != null) name.length - archive.length - 1 else name.lastIndexOf('.')
+        return if (at <= 0) name to "" else name.substring(0, at) to name.substring(at)
+    }
+
+    /** [wanted], or the first of "name (1)", "name (2)" that nothing has. */
+    fun free(wanted: File, taken: (File) -> Boolean = ::exists): File {
+        if (!taken(wanted)) return wanted
+        val (stem, end) = split(wanted.name, wanted.isDirectory)
+        val base = NUMBERED.find(stem)?.groupValues?.get(1) ?: stem
+        return generateSequence(1) { it + 1 }.map { File(wanted.parentFile, "$base ($it)$end") }.first { !taken(it) }
+    }
+
+    /** Null when [name] can be used in [dir]. Shared storage refuses more characters than Linux does. */
+    fun problem(name: String, dir: File?): FileFault? = when {
+        name.isBlank() || name == "." || name == ".." || name.any { it in FORBIDDEN } -> FileFault.BAD_NAME
+        name.toByteArray().size > 255 -> FileFault.BAD_NAME
+        dir != null && isShared(dir) && name.any { it in FORBIDDEN_SHARED || it < ' ' } -> FileFault.BAD_NAME
+        else -> null
+    }
+
+    /** Makes a name another app gave us safe to create here. */
+    fun clean(name: String): String = name.substringAfterLast('/').map { if (it in FORBIDDEN || it in FORBIDDEN_SHARED || it < ' ') '_' else it }
+        .joinToString("").trim().trimStart('.').take(120).ifBlank { "file" }
+
+    private fun isShared(dir: File) = dir.path.replace('\\', '/').let { it.startsWith("/storage/") || it.startsWith("/mnt/") || it.startsWith("/sdcard") }
+}

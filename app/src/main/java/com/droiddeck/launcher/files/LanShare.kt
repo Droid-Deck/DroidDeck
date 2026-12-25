@@ -1,0 +1,340 @@
+package com.droiddeck.launcher.files
+
+import android.content.Context
+import com.droiddeck.launcher.R
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.io.RandomAccessFile
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.NetworkInterface
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.URLDecoder
+import java.net.URLEncoder
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.concurrent.Executors
+import java.util.concurrent.Semaphore
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+/** One folder, offered to browsers on the same network behind a PIN for as long as it is switched on. */
+internal object LanShare {
+    data class Session(val root: File, val address: String, val pin: String)
+
+    private const val PORT = 8642
+    private const val IDLE_MS = 30 * 60_000L
+    private val state = MutableStateFlow<Session?>(null)
+    val session: StateFlow<Session?> = state.asStateFlow()
+    private var server: ShareServer? = null
+
+    @Synchronized
+    fun start(context: Context, root: File): Boolean {
+        stop()
+        val address = localAddress() ?: return false
+        val pin = "%06d".format(SecureRandom().nextInt(1_000_000))
+        val app = context.applicationContext
+        val made = try {
+            ShareServer(root.canonicalFile, address, PORT, pin, { app.resources.openRawResource(R.raw.share_page).use { it.readBytes() } }, labels(app), IDLE_MS, { FileTasks.touched() }) { closed -> if (server === closed) stop() }
+        } catch (_: IOException) {
+            return false
+        }
+        server = made
+        state.value = Session(root, "http://" + address.hostAddress + ":" + made.port, pin)
+        FileTaskService.hold(app)
+        return true
+    }
+
+    @Synchronized
+    fun stop() {
+        server?.close()
+        server = null
+        state.value = null
+    }
+
+    /** Only a home network's address will do: a phone network or a VPN would show the folder to strangers. */
+    private fun localAddress(): InetAddress? = runCatching {
+        NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback && !it.isPointToPoint && !it.name.startsWith("rmnet") }
+            .sortedBy { if (it.name.startsWith("wlan") || it.name.startsWith("eth")) 0 else 1 }
+            .flatMap { it.inetAddresses.toList() }.firstOrNull { it is Inet4Address && it.isSiteLocalAddress }
+    }.getOrNull()
+
+    private fun labels(context: Context): JSONObject = JSONObject()
+        .put("pin", context.getString(R.string.fx_share_pin)).put("open", context.getString(R.string.fm_edit_open)).put("upload", context.getString(R.string.fx_share_upload))
+        .put("folder", context.getString(R.string.fm_new_folder)).put("empty", context.getString(R.string.fm_empty_directory)).put("zip", context.getString(R.string.common_download))
+        .put("failed", context.getString(R.string.fx_share_failed))
+        .put("wrong", context.getString(R.string.fx_share_wrong))
+}
+
+/** Plain HTTP/1.1, one request per connection. */
+internal class ShareServer(
+    private val root: File, address: InetAddress, wantedPort: Int, private val pin: String, private val page: () -> ByteArray, private val labels: JSONObject,
+    private val idleMs: Long, private val onChange: () -> Unit, private val onClosed: (ShareServer) -> Unit,
+) {
+    private class Refused(val code: Int) : IOException(code.toString())
+    private class Request(val method: String, val path: String, val query: Map<String, String>, val headers: Map<String, String>, val body: InputStream) {
+        val length: Long get() = headers["content-length"]?.toLongOrNull()?.takeIf { it >= 0 } ?: throw Refused(411)
+    }
+
+    private val socket = ServerSocket().apply {
+        reuseAddress = true
+        try { bind(InetSocketAddress(address, wantedPort)) } catch (e: IOException) { if (wantedPort == 0) throw e else bind(InetSocketAddress(address, 0)) }
+        soTimeout = 15_000
+    }
+    val port: Int = socket.localPort
+    private val host = address.hostAddress + ":" + port
+    private val token = ByteArray(24).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+    private val wrong = AtomicInteger()
+    private val room = Semaphore(MAX_CLIENTS)
+    private val busy = AtomicInteger()
+    private val pool = Executors.newCachedThreadPool { Thread(it, "file-share").apply { isDaemon = true } }
+    @Volatile private var lastUse = System.nanoTime()
+
+    init { pool.execute(::accept) }
+
+    fun close() {
+        runCatching { socket.close() }
+        pool.shutdownNow()
+    }
+
+    private fun accept() {
+        while (!socket.isClosed) {
+            val client = try {
+                socket.accept()
+            } catch (_: java.net.SocketTimeoutException) {
+                if (busy.get() == 0 && (System.nanoTime() - lastUse) / 1_000_000 > idleMs) break else continue
+            } catch (_: IOException) {
+                break
+            }
+            if (!room.tryAcquire()) { runCatching { client.close() }; continue }
+            try {
+                pool.execute { try { client.use(::serve) } finally { room.release() } }
+            } catch (_: java.util.concurrent.RejectedExecutionException) {
+                runCatching { client.close() }
+            }
+        }
+        onClosed(this)
+    }
+
+    private fun serve(client: Socket) {
+        client.soTimeout = 30_000
+        val out = BufferedOutputStream(client.getOutputStream(), 64 * 1024)
+        busy.incrementAndGet()
+        try {
+            val request = read(BufferedInputStream(client.getInputStream(), 64 * 1024)) ?: return
+            try {
+                answer(request, out)
+            } catch (e: Refused) {
+                reply(out, e.code, "text/plain", ByteArray(0))
+            } catch (_: RuntimeException) {
+                reply(out, 400, "text/plain", ByteArray(0))
+            }
+            out.flush()
+        } catch (_: IOException) {
+            // The browser went away.
+        } finally {
+            busy.decrementAndGet()
+            lastUse = System.nanoTime()
+        }
+    }
+
+    private fun read(input: InputStream): Request? {
+        var left = 32 * 1024
+        fun line(): String? {
+            val bytes = java.io.ByteArrayOutputStream()
+            while (true) {
+                val b = input.read()
+                if (b < 0) return if (bytes.size() == 0) null else bytes.toString("UTF-8")
+                if (left-- <= 0) throw IOException("headers too long")
+                if (b == '\n'.code) return bytes.toString("UTF-8").trimEnd('\r')
+                bytes.write(b)
+            }
+        }
+        val first = line()?.split(' ') ?: return null
+        if (first.size != 3) return null
+        val headers = HashMap<String, String>()
+        while (true) {
+            val next = line() ?: return null
+            if (next.isEmpty()) break
+            headers[next.substringBefore(':').trim().lowercase()] = next.substringAfter(':', "").trim()
+        }
+        val query = first[1].substringAfter('?', "").split('&').filter { '=' in it }.associate { decode(it.substringBefore('=')) to decode(it.substringAfter('=')) }
+        return Request(first[0], first[1].substringBefore('?'), query, headers, input)
+    }
+
+    private fun decode(text: String): String = try { URLDecoder.decode(text, "UTF-8") } catch (_: IllegalArgumentException) { throw IOException("bad address") }
+
+    private fun answer(request: Request, out: OutputStream) {
+        // A page elsewhere that points its own name at this address would otherwise be let in as this one.
+        if (request.headers["host"] != host) throw Refused(403)
+        when (request.method + " " + request.path) {
+            "GET /" -> return reply(out, 200, "text/html; charset=utf-8", page(), "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'")
+            "GET /labels" -> return json(out, labels)
+            "POST /login" -> return login(request, out)
+        }
+        val cookie = request.headers["cookie"].orEmpty().split(';').map { it.trim() }.firstOrNull { it.startsWith("files=") }?.substringAfter('=')
+        if (cookie == null || !same(cookie, token)) throw Refused(401)
+        if (request.method != "GET" && request.headers["x-files"] != "1") throw Refused(403)
+        val target = resolve(request.query["path"].orEmpty())
+        when (request.method + " " + request.path) {
+            "GET /list" -> list(target, out)
+            "GET /file" -> send(target, request.headers["range"], out)
+            "GET /zip" -> zip(target, out)
+            "PUT /file" -> receive(target, request, out)
+            "POST /folder" -> {
+                if (FileNames.problem(target.name, target.parentFile) != null || !target.mkdir()) throw Refused(409)
+                onChange()
+                json(out, JSONObject().put("ok", true))
+            }
+            else -> throw Refused(404)
+        }
+    }
+
+    private fun login(request: Request, out: OutputStream) {
+        if (wrong.get() >= MAX_WRONG) throw Refused(403)
+        val length = request.length
+        if (length > 64) throw Refused(413)
+        val typed = String(request.body.readNBytesCompat(length.toInt()), Charsets.UTF_8).trim()
+        if (!same(typed, pin)) {
+            // A PIN this short is only safe while it cannot be tried many times.
+            if (wrong.incrementAndGet() >= MAX_WRONG) runCatching { socket.close() }
+            throw Refused(401)
+        }
+        wrong.set(0)
+        reply(out, 200, "application/json", "{}".toByteArray(), "Set-Cookie: files=$token; HttpOnly; SameSite=Strict; Path=/")
+    }
+
+    private fun same(a: String, b: String) = MessageDigest.isEqual(a.toByteArray(), b.toByteArray())
+
+    private fun resolve(path: String): File {
+        if ('\u0000' in path) throw Refused(400)
+        val file = File(root, path)
+        // The last step may not exist yet, so its folder is what gets checked.
+        val real = runCatching { if (file.exists()) file.canonicalFile else File(file.parentFile!!.canonicalFile, file.name) }.getOrElse { throw Refused(404) }
+        if (real != root && !real.path.startsWith(root.path.trimEnd(File.separatorChar) + File.separator) || real.name == "..") throw Refused(403)
+        return real
+    }
+
+    private fun list(dir: File, out: OutputStream) {
+        val entries = FileListing.read(dir) ?: throw Refused(404)
+        val items = JSONArray()
+        FileListing.arrange(entries, ListOptions(showHidden = false)).forEach { items.put(JSONObject().put("name", it.name).put("dir", it.isDirectory).put("size", it.size).put("time", it.modified)) }
+        json(out, JSONObject().put("root", root.name.ifEmpty { "/" }).put("items", items))
+    }
+
+    private fun send(file: File, range: String?, out: OutputStream) {
+        if (!file.isFile) throw Refused(404)
+        val length = file.length()
+        val asked = range?.let { Regex("bytes=([0-9]*)-([0-9]*)").matchEntire(it) }?.destructured?.let { (a, b) ->
+            if (a.isEmpty()) (length - (b.toLongOrNull() ?: 0)).coerceAtLeast(0)..length - 1 else a.toLong()..minOf(b.toLongOrNull() ?: Long.MAX_VALUE, length - 1)
+        }
+        if (asked != null && (asked.first >= length || asked.isEmpty())) return reply(out, 416, "text/plain", ByteArray(0), "Content-Range: bytes */$length")
+        val part = asked ?: 0L until length
+        val size = part.last - part.first + 1
+        head(out, if (asked != null) 206 else 200, "application/octet-stream", size, listOfNotNull(
+            "Content-Disposition: attachment; filename*=UTF-8''" + quote(file.name), "Accept-Ranges: bytes", if (asked != null) "Content-Range: bytes ${part.first}-${part.last}/$length" else null))
+        RandomAccessFile(file, "r").use { input ->
+            input.seek(part.first)
+            val buffer = ByteArray(256 * 1024)
+            var left = size
+            while (left > 0) {
+                val read = input.read(buffer, 0, minOf(left, buffer.size.toLong()).toInt())
+                if (read < 0) break
+                out.write(buffer, 0, read)
+                left -= read
+            }
+        }
+    }
+
+    private fun zip(dir: File, out: OutputStream) {
+        if (!dir.isDirectory) throw Refused(404)
+        head(out, 200, "application/zip", -1, listOf("Content-Disposition: attachment; filename*=UTF-8''" + quote(dir.name.ifEmpty { "files" } + ".zip")))
+        val zip = ZipOutputStream(out).apply { setLevel(1) }
+        fun step(file: File, name: String) {
+            if (FileOps.isSymlink(file) || file.name == FileTrash.FOLDER) return
+            if (file.isDirectory) {
+                zip.putNextEntry(ZipEntry("$name/"))
+                zip.closeEntry()
+                file.listFiles().orEmpty().forEach { step(it, name + "/" + it.name) }
+            } else if (file.canRead()) {
+                zip.putNextEntry(ZipEntry(name).apply { time = file.lastModified() })
+                file.inputStream().use { it.copyTo(zip, 256 * 1024) }
+                zip.closeEntry()
+            }
+        }
+        dir.listFiles().orEmpty().forEach { step(it, it.name) }
+        zip.finish()
+    }
+
+    private fun receive(target: File, request: Request, out: OutputStream) {
+        val parent = target.parentFile ?: throw Refused(400)
+        val length = request.length
+        if (target == root || FileNames.problem(target.name, parent) != null) throw Refused(400)
+        if (length > parent.usableSpace) throw Refused(507)
+        val part = File.createTempFile(".droiddeck-", ".part", parent)
+        try {
+            part.outputStream().use { file ->
+                val buffer = ByteArray(256 * 1024)
+                var left = length
+                while (left > 0) {
+                    val read = request.body.read(buffer, 0, minOf(left, buffer.size.toLong()).toInt())
+                    if (read < 0) throw IOException("cut off")
+                    file.write(buffer, 0, read)
+                    left -= read
+                }
+                file.fd.sync()
+            }
+            val placed = synchronized(this) { FileNames.free(target).also { Files.move(part.toPath(), it.toPath(), StandardCopyOption.ATOMIC_MOVE) } }
+            request.query["time"]?.toLongOrNull()?.let { placed.setLastModified(it) }
+            onChange()
+            json(out, JSONObject().put("name", placed.name))
+        } finally {
+            part.delete()
+        }
+    }
+
+    private fun json(out: OutputStream, body: JSONObject) = reply(out, 200, "application/json", body.toString().toByteArray())
+
+    private fun reply(out: OutputStream, code: Int, type: String, body: ByteArray, vararg more: String) {
+        head(out, code, type, body.size.toLong(), more.toList())
+        out.write(body)
+    }
+
+    private fun head(out: OutputStream, code: Int, type: String, length: Long, more: List<String>) {
+        val lines = listOf("HTTP/1.1 $code " + (if (code < 300) "OK" else "Refused"), "Content-Type: $type", "Connection: close", "X-Content-Type-Options: nosniff", "Referrer-Policy: no-referrer", "Cache-Control: no-store") +
+            listOfNotNull(if (length >= 0) "Content-Length: $length" else null) + more
+        out.write((lines.joinToString("\r\n") + "\r\n\r\n").toByteArray())
+    }
+
+    private fun quote(name: String) = URLEncoder.encode(name, "UTF-8").replace("+", "%20")
+
+    private fun InputStream.readNBytesCompat(count: Int): ByteArray {
+        val bytes = ByteArray(count)
+        var at = 0
+        while (at < count) {
+            val read = read(bytes, at, count - at)
+            if (read < 0) throw IOException("cut off")
+            at += read
+        }
+        return bytes
+    }
+
+    private companion object {
+        const val MAX_CLIENTS = 12
+        const val MAX_WRONG = 8
+    }
+}

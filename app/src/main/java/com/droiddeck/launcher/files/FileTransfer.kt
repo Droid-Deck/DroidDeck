@@ -1,0 +1,226 @@
+package com.droiddeck.launcher.files
+
+import android.system.Os
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.IOException
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.PosixFilePermission
+import java.util.concurrent.CancellationException
+import java.util.concurrent.TimeUnit
+
+/** Copies, moves and removes trees for one task. A source is only removed once its copy is complete and on the disk. */
+internal class FileTransfer(private val host: ArchiveHost, private val failed: (String, Throwable) -> Unit, private val changed: () -> Unit) {
+    private class Copied(val from: File, val to: File?, val size: Long, val modified: Long)
+
+    private val waiting = ArrayList<Copied>()
+    private var waitingBytes = 0L
+    private val limits = HashMap<String, Long>()
+
+    fun measure(files: List<File>): Pair<Long, Int> {
+        var bytes = 0L
+        var items = 0
+        fun step(file: File) {
+            host.checkpoint()
+            if (FileOps.isSymlink(file)) items++
+            else if (file.isDirectory) file.listFiles()?.forEach(::step)
+            else {
+                bytes += file.length()
+                items++
+            }
+        }
+        files.forEach(::step)
+        return bytes to items
+    }
+
+    fun count(files: List<File>): Int {
+        fun step(file: File): Int {
+            host.checkpoint()
+            return 1 + if (file.isDirectory && !FileOps.isSymlink(file)) file.listFiles()?.sumOf(::step) ?: 0 else 0
+        }
+        return files.sumOf(::step)
+    }
+
+    /** Where [from] ended up, or null when nothing of it was copied. */
+    fun copy(from: File, to: File): File? = copyTree(from, if (same(from, to)) FileNames.free(to) else to, moving = false)
+
+    fun move(from: File, to: File): File? {
+        host.checkpoint()
+        if (same(from, to) && from.name == to.name) return null
+        if (from.isDirectory && !FileOps.isSymlink(from)) {
+            if (within(to, from)) {
+                failed(from.path, FileFaultException(FileFault.ITSELF))
+                return null
+            }
+            if (to.isDirectory && !same(from, to)) {
+                val children = from.listFiles()
+                if (children == null) {
+                    failed(from.path, FileFaultException(FileFault.NO_ACCESS))
+                    return null
+                }
+                children.forEach { move(it, File(to, it.name)) }
+                if (from.list()?.isEmpty() == true) from.delete() else if (waiting.isNotEmpty()) waiting += Copied(from, null, 0, 0)
+                return to
+            }
+        }
+        if (!sameVolume(from, to)) return copyTree(from, to, moving = true)
+        return try {
+            to.parentFile?.let { if (!it.isDirectory && !it.mkdirs()) throw FileFaultException(FileFault.NO_ACCESS, it.path) }
+            val target = host.place(to, 0, from.lastModified()) ?: return null
+            host.onItem(from.name)
+            Files.move(from.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            target
+        } catch (e: AtomicMoveNotSupportedException) {
+            copyTree(from, to, moving = true)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            failed(from.path, e)
+            null
+        }
+    }
+
+    private fun copyTree(from: File, to: File, moving: Boolean): File? {
+        host.checkpoint()
+        try {
+            if (FileOps.isSymlink(from)) return copyLink(from, to, moving)
+            if (!from.isDirectory) return copyFile(from, to, moving)
+            if (within(to, from)) throw FileFaultException(FileFault.ITSELF)
+            val children = from.listFiles() ?: throw FileFaultException(FileFault.NO_ACCESS)
+            val target = if (to.isDirectory) to else if (FileNames.exists(to)) host.place(to, -1, from.lastModified()) ?: return null else to
+            if (!target.isDirectory && !target.mkdirs()) throw IOException("Could not create ${target.path}")
+            val modified = from.lastModified()
+            children.forEach { copyTree(it, File(target, it.name), moving) }
+            if (modified > 0) target.setLastModified(modified)
+            if (moving) waiting += Copied(from, null, 0, 0)
+            return target
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            failed(from.path, e)
+            return null
+        }
+    }
+
+    private fun copyLink(from: File, to: File, moving: Boolean): File? {
+        val target = host.place(to, 0, from.lastModified()) ?: return null
+        host.onItem(from.name)
+        val points = Files.readSymbolicLink(from.toPath())
+        try {
+            if (FileNames.exists(target)) Files.delete(target.toPath())
+            Files.createSymbolicLink(target.toPath(), points)
+        } catch (e: IOException) {
+            throw FileFaultException(FileFault.LINKS, e.message)
+        }
+        if (moving) waiting += Copied(from, target, -1, 0)
+        return target
+    }
+
+    private fun copyFile(from: File, to: File, moving: Boolean): File? {
+        val size = from.length()
+        val modified = from.lastModified()
+        val parent = to.absoluteFile.parentFile ?: throw FileFaultException(FileFault.MISSING)
+        if (!parent.isDirectory && !parent.mkdirs()) throw FileFaultException(FileFault.NO_ACCESS, parent.path)
+        if (size > limits.getOrPut(parent.path) { sizeLimit(parent) }) throw FileFaultException(FileFault.TOO_BIG)
+        val target = host.place(to, size, modified) ?: return null
+        host.onItem(from.name)
+        val part = File.createTempFile(".droiddeck-", ".part", parent)
+        try {
+            FileInputStream(from).channel.use { input ->
+                FileOutputStream(part).channel.use { output ->
+                    var at = 0L
+                    while (true) {
+                        host.checkpoint()
+                        val sent = input.transferTo(at, CHUNK, output)
+                        if (sent <= 0) break
+                        at += sent
+                        host.onBytes(sent)
+                    }
+                    if (at < input.size()) throw IOException("Copied $at of ${input.size()} bytes")
+                }
+            }
+            copyMode(from, part)
+            if (modified > 0) part.setLastModified(modified)
+            Files.move(part.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            part.delete()
+        }
+        if (moving) {
+            waiting += Copied(from, target, size, modified)
+            waitingBytes += size
+            if (waiting.size >= SETTLE_FILES || waitingBytes >= SETTLE_BYTES) settle()
+        }
+        return target
+    }
+
+    private fun copyMode(from: File, to: File) {
+        try {
+            val mode = HashSet(Files.getPosixFilePermissions(from.toPath()))
+            mode += PosixFilePermission.OWNER_READ
+            mode += PosixFilePermission.OWNER_WRITE
+            Files.setPosixFilePermissions(to.toPath(), mode)
+        } catch (_: Exception) {
+            // Shared storage has one fixed mode for everything.
+        }
+    }
+
+    /** Removes the sources of the copies made so far, after the copies have reached the disk. */
+    fun settle() {
+        if (waiting.isEmpty()) return
+        val all = ArrayList(waiting)
+        waiting.clear()
+        waitingBytes = 0
+        runCatching { ProcessBuilder("/system/bin/sync").redirectErrorStream(true).start().waitFor(60, TimeUnit.SECONDS) }
+        for (one in all.filter { it.to != null }) {
+            val whole = if (one.size < 0) FileNames.exists(one.to!!) else one.to!!.length() == one.size && one.from.length() == one.size && one.from.lastModified() == one.modified
+            if (whole) runCatching { Files.deleteIfExists(one.from.toPath()) }.onFailure { failed(one.from.path, it) }
+        }
+        all.filter { it.to == null }.forEach { if (it.from.list()?.isEmpty() == true) it.from.delete() }
+        changed()
+    }
+
+    fun remove(file: File) {
+        host.checkpoint()
+        if (file.isDirectory && !FileOps.isSymlink(file)) {
+            // The Linux side keeps some folders read-only, which stops their contents being deleted.
+            if (!file.canWrite()) file.setWritable(true, true)
+            file.listFiles()?.forEach(::remove)
+        }
+        host.onItem(file.name)
+        try {
+            Files.delete(file.toPath())
+        } catch (e: java.nio.file.DirectoryNotEmptyException) {
+            // What is left inside has already been reported.
+        } catch (e: Exception) {
+            failed(file.path, e)
+        }
+    }
+
+    companion object {
+        private const val CHUNK = 4L * 1024 * 1024
+        private const val SETTLE_FILES = 1000
+        private const val SETTLE_BYTES = 4L * 1024 * 1024 * 1024
+        private const val FAT_LIMIT = 4L * 1024 * 1024 * 1024 - 1
+
+        fun same(a: File, b: File): Boolean = runCatching { a.canonicalPath == b.canonicalPath }.getOrDefault(a.absolutePath == b.absolutePath) ||
+            runCatching { Files.isSameFile(a.toPath(), b.toPath()) && !FileOps.isSymlink(a) && !FileOps.isSymlink(b) }.getOrDefault(false)
+
+        fun within(child: File, folder: File): Boolean = isWithin(child, folder)
+
+        fun sameVolume(from: File, to: File): Boolean {
+            val near = generateSequence(to.absoluteFile.parentFile) { it.parentFile }.firstOrNull { it.exists() } ?: return true
+            return runCatching { Os.lstat(from.path).st_dev == Os.stat(near.path).st_dev }.getOrDefault(true)
+        }
+
+        /** Shared storage hides the card's own format, which only the mount underneath names. */
+        internal fun sizeLimit(dir: File, mounts: List<StorageRoots.MountPoint> = mounts()): Long {
+            val volume = dir.absolutePath.removePrefix("/storage/").substringBefore('/').takeIf { dir.absolutePath.startsWith("/storage/") } ?: return Long.MAX_VALUE
+            return if (mounts.any { it.target.name == volume && it.type == "vfat" }) FAT_LIMIT else Long.MAX_VALUE
+        }
+
+        private fun mounts() = runCatching { StorageRoots.parseMountPoints(File("/proc/mounts").readText()) }.getOrDefault(emptyList())
+    }
+}

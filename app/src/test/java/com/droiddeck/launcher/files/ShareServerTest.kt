@@ -1,0 +1,132 @@
+package com.droiddeck.launcher.files
+
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+import java.net.InetAddress
+import java.net.Socket
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class ShareServerTest {
+    @get:Rule val temp = TemporaryFolder()
+    private lateinit var root: File
+    private lateinit var server: ShareServer
+    private var cookie = ""
+
+    private class Answer(val code: Int, val headers: String, val body: ByteArray) {
+        val text get() = String(body, Charsets.UTF_8)
+    }
+
+    @Before fun start() {
+        root = temp.newFolder("shared").canonicalFile
+        File(root, "notes.txt").writeText("0123456789")
+        File(root, "Saves").mkdir()
+        File(root, "Saves/slot 1.sav").writeText("save")
+        temp.newFile("secret.txt").writeText("secret")
+        server = ShareServer(root, InetAddress.getLoopbackAddress(), 0, PIN, { "page".toByteArray() }, JSONObject(), 60_000, {}, {})
+    }
+
+    @After fun stop() = server.close()
+
+    private fun ask(method: String, target: String, body: ByteArray? = null, headers: List<String> = emptyList(), host: String = "127.0.0.1:${server.port}"): Answer =
+        Socket(InetAddress.getLoopbackAddress(), server.port).use { socket ->
+            socket.soTimeout = 10_000
+            val lines = listOf("$method $target HTTP/1.1", "Host: $host") + headers + listOfNotNull(cookie.takeIf { it.isNotEmpty() }?.let { "Cookie: $it" }, body?.let { "Content-Length: ${it.size}" })
+            socket.getOutputStream().apply { write((lines.joinToString("\r\n") + "\r\n\r\n").toByteArray()); body?.let(::write); flush() }
+            val all = socket.getInputStream().readBytes()
+            val split = String(all, Charsets.ISO_8859_1).indexOf("\r\n\r\n")
+            val head = String(all, 0, split, Charsets.UTF_8)
+            Answer(head.split(' ')[1].toInt(), head, all.copyOfRange(split + 4, all.size))
+        }
+
+    private fun signIn() {
+        val answer = ask("POST", "/login", PIN.toByteArray())
+        assertEquals(200, answer.code)
+        cookie = answer.headers.lines().first { it.startsWith("Set-Cookie: ") }.removePrefix("Set-Cookie: ").substringBefore(';')
+    }
+
+    private val mine = listOf("X-Files: 1")
+
+    @Test fun `nothing is readable or writable before the pin`() {
+        assertEquals(200, ask("GET", "/").code)
+        assertEquals(401, ask("GET", "/list?path=").code)
+        assertEquals(401, ask("GET", "/file?path=notes.txt").code)
+        assertEquals(401, ask("GET", "/zip?path=").code)
+        assertEquals(401, ask("PUT", "/file?path=new.txt", "x".toByteArray(), mine).code)
+        assertFalse(File(root, "new.txt").exists())
+    }
+
+    @Test fun `a listing shows the folder and downloads keep their bytes`() {
+        signIn()
+        val items = JSONObject(ask("GET", "/list?path=").text).getJSONArray("items")
+        assertEquals(listOf("Saves", "notes.txt"), (0 until items.length()).map { items.getJSONObject(it).getString("name") })
+        assertEquals("0123456789", ask("GET", "/file?path=notes.txt").text)
+        assertEquals("save", ask("GET", "/file?path=Saves%2Fslot+1.sav").text)
+    }
+
+    @Test fun `a broken download continues where it stopped`() {
+        signIn()
+        val part = ask("GET", "/file?path=notes.txt", headers = listOf("Range: bytes=4-6"))
+        assertEquals(206, part.code)
+        assertEquals("456", part.text)
+        assertEquals("89", ask("GET", "/file?path=notes.txt", headers = listOf("Range: bytes=-2")).text)
+        assertEquals(416, ask("GET", "/file?path=notes.txt", headers = listOf("Range: bytes=10-")).code)
+    }
+
+    @Test fun `paths cannot leave the shared folder`() {
+        signIn()
+        for (path in listOf("..%2Fsecret.txt", "Saves%2F..%2F..%2Fsecret.txt", "..", "%2F..%2Fsecret.txt")) {
+            val answer = ask("GET", "/file?path=$path")
+            assertTrue("$path gave ${answer.code}", answer.code in 400..499)
+            assertFalse(answer.text.contains("secret"))
+        }
+        assertTrue(ask("PUT", "/file?path=..%2Fplanted.txt", "x".toByteArray(), mine).code in 400..499)
+        assertFalse(File(root.parentFile, "planted.txt").exists())
+    }
+
+    @Test fun `an upload lands whole and never replaces a file`() {
+        signIn()
+        val bytes = ByteArray(700_000) { (it * 31).toByte() }
+        assertEquals(200, ask("PUT", "/file?path=Saves%2Fbig.bin&time=1700000000000", bytes, mine).code)
+        assertArrayEquals(bytes, File(root, "Saves/big.bin").readBytes())
+        assertEquals(1_700_000_000_000, File(root, "Saves/big.bin").lastModified())
+        val second = ask("PUT", "/file?path=notes.txt", "other".toByteArray(), mine)
+        assertEquals(200, second.code)
+        assertEquals("0123456789", File(root, "notes.txt").readText())
+        assertEquals("other", File(root, JSONObject(second.text).getString("name")).readText())
+        assertTrue(root.walk().none { it.name.endsWith(".part") })
+    }
+
+    @Test fun `another site cannot send files with the browser's sign-in`() {
+        signIn()
+        assertEquals(403, ask("PUT", "/file?path=new.txt", "x".toByteArray()).code)
+        assertEquals(403, ask("GET", "/list?path=", host = "evil.example:${server.port}").code)
+    }
+
+    @Test fun `guessing the pin ends the sharing`() {
+        repeat(8) { assertEquals(401, ask("POST", "/login", "999999".toByteArray()).code) }
+        assertTrue(runCatching { ask("POST", "/login", PIN.toByteArray()).code }.getOrDefault(0) != 200)
+    }
+
+    @Test fun `a malformed request is refused and the server carries on`() {
+        signIn()
+        assertEquals(400, ask("GET", "/file?path=notes.txt", headers = listOf("Range: bytes=99999999999999999999-")).code)
+        assertEquals(200, ask("GET", "/list?path=").code)
+    }
+
+    private companion object {
+        const val PIN = "482913"
+    }
+}

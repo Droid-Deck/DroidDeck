@@ -1,0 +1,175 @@
+package com.droiddeck.launcher.files
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import java.io.File
+import java.nio.file.Files
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+@RunWith(RobolectricTestRunner::class)
+class FileTasksTest {
+    @get:Rule val tmp = TemporaryFolder()
+    private val context: Context get() = ApplicationProvider.getApplicationContext()
+    private lateinit var from: File
+    private lateinit var to: File
+
+    @Before fun folders() {
+        from = tmp.newFolder("from")
+        to = tmp.newFolder("to")
+    }
+
+    /** Runs [spec] to its end, giving each question to [answer]. */
+    private fun run(spec: TaskSpec, answer: (TaskQuestion, Long) -> Unit = { q, _ -> error("asked $q") }): TaskView {
+        val id = FileTasks.submit(context, spec)
+        val end = System.nanoTime() + 20_000_000_000L
+        var last: TaskQuestion? = null
+        while (System.nanoTime() < end) {
+            val view = FileTasks.view(id) ?: error("gone")
+            if (view.state.over) return view
+            val question = view.question
+            if (question != null && question !== last) answer(question, id)
+            last = question
+            Thread.sleep(5)
+        }
+        error("task did not finish: " + FileTasks.view(id))
+    }
+
+    private fun file(dir: File, name: String, text: String = name) = File(dir, name).apply { parentFile!!.mkdirs(); writeText(text) }
+
+    @Test fun movingTakesTheWholeTreeAndCanBeUndone() {
+        file(from, "save/slot1/a.sav", "one")
+        val done = run(TaskSpec.into(listOf(File(from, "save")), to, move = true))
+        assertEquals(done.failures.toString(), TaskState.DONE, done.state)
+        assertEquals("one", File(to, "save/slot1/a.sav").readText())
+        assertFalse(File(from, "save").exists())
+        assertEquals(TaskState.DONE, run(done.undo!!).state)
+        assertEquals("one", File(from, "save/slot1/a.sav").readText())
+    }
+
+    @Test fun oneAnswerCanSettleEveryConflict() {
+        for (name in listOf("a", "b", "c")) { file(from, name, "new $name"); file(to, name, "old $name") }
+        var asked = 0
+        run(TaskSpec.into(from.listFiles()!!.toList(), to, move = false)) { _, id -> asked++; FileTasks.resolve(id, ConflictChoice.KEEP_BOTH, true) }
+        assertEquals(1, asked)
+        assertEquals("old a", File(to, "a").readText())
+        assertEquals("new a", File(to, "a (1)").readText())
+        assertEquals(6, to.list()!!.size)
+    }
+
+    @Test fun skippingAMoveKeepsTheSource() {
+        file(from, "a", "new")
+        file(to, "a", "old")
+        run(TaskSpec.into(listOf(File(from, "a")), to, move = true)) { _, id -> FileTasks.resolve(id, ConflictChoice.SKIP, false) }
+        assertEquals("new", File(from, "a").readText())
+        assertEquals("old", File(to, "a").readText())
+    }
+
+    @Test fun newerOnlyReplacesWhatIsOlder() {
+        file(from, "a", "new").setLastModified(1_700_000_000_000)
+        file(to, "a", "old").setLastModified(1_000_000_000_000)
+        file(from, "b", "new").setLastModified(1_000_000_000_000)
+        file(to, "b", "old").setLastModified(1_700_000_000_000)
+        run(TaskSpec.into(listOf(File(from, "a"), File(from, "b")), to, move = false)) { _, id -> FileTasks.resolve(id, ConflictChoice.NEWER, true) }
+        assertEquals("new", File(to, "a").readText())
+        assertEquals("old", File(to, "b").readText())
+    }
+
+    @Test fun cancellingAtAConflictLeavesBothSidesWhole() {
+        file(from, "a", "new")
+        file(to, "a", "old")
+        val end = run(TaskSpec.into(listOf(File(from, "a")), to, move = true)) { _, id -> FileTasks.cancel(id) }
+        assertEquals(TaskState.CANCELLED, end.state)
+        assertEquals("new", File(from, "a").readText())
+        assertEquals("old", File(to, "a").readText())
+        assertEquals(listOf("a"), to.list()!!.toList())
+    }
+
+    @Test fun aFolderCannotGoIntoItself() {
+        file(from, "in/a")
+        val end = run(TaskSpec.into(listOf(from), File(from, "in"), move = true))
+        assertEquals(TaskState.FAILED, end.state)
+        assertTrue(File(from, "in/a").isFile)
+    }
+
+    @Test fun copyingNextToItselfMakesASecondOne() {
+        file(from, "a.tar.gz", "x")
+        run(TaskSpec.into(listOf(File(from, "a.tar.gz")), from, move = false))
+        assertEquals("x", File(from, "a (1).tar.gz").readText())
+    }
+
+    @Test fun namesCanTradePlaces() {
+        file(from, "1", "one")
+        file(from, "2", "two")
+        val end = run(TaskSpec.Rename(listOf(File(from, "1") to File(from, "2"), File(from, "2") to File(from, "1"))))
+        assertEquals(end.failures.toString(), TaskState.DONE, end.state)
+        assertEquals("two", File(from, "1").readText())
+        assertEquals("one", File(from, "2").readText())
+    }
+
+    @Test fun deletingALinkLeavesWhatItPointsTo() {
+        val kept = file(to, "kept/a", "safe").parentFile!!
+        val link = File(from, "link")
+        org.junit.Assume.assumeTrue(runCatching { Files.createSymbolicLink(link.toPath(), kept.toPath()) }.isSuccess)
+        run(TaskSpec.Delete(listOf(from)))
+        assertFalse(from.exists())
+        assertEquals("safe", File(kept, "a").readText())
+    }
+
+    @Test fun aLockedArchiveAsksAndThenOpens() {
+        file(from, "a", "secret")
+        val archive = File(tmp.root, "locked.zip")
+        assertEquals(TaskState.DONE, run(TaskSpec.Compress(listOf(File(from, "a")), archive, PackFormat.ZIP, PackLevel.NORMAL, "pw")).state)
+        val asked = ArrayList<Boolean>()
+        val end = run(TaskSpec.Extract(archive, to)) { question, id ->
+            asked += (question as TaskQuestion.Password).wrong
+            FileTasks.password(id, if (asked.size == 1) "no" else "pw")
+        }
+        assertEquals(TaskState.DONE, end.state)
+        assertEquals(listOf(false, true), asked)
+        assertEquals("secret", File(to, "a").readText())
+    }
+
+    @Test fun trashGivesBackWhatItTook() {
+        val bin = File(from, FileTrash.FOLDER)
+        val item = FileTrash.put(file(from, "deep/a.txt", "x"), listOf(bin, File(to, FileTrash.FOLDER)), now = 5)
+        assertFalse(File(from, "deep/a.txt").exists())
+        assertEquals(item, FileTrash.list(listOf(bin)).single())
+        file(from, "deep/a.txt", "newer")
+        val restored = FileTrash.restore(item)
+        assertEquals("a (1).txt", restored.name)
+        assertEquals("x", restored.readText())
+        assertTrue(FileTrash.list(listOf(bin)).isEmpty())
+    }
+
+    @Test fun trashEmptiesItselfAfterAMonth() {
+        val bin = File(from, FileTrash.FOLDER)
+        val day = 86_400_000L
+        FileTrash.put(file(from, "old"), listOf(bin), now = day)
+        FileTrash.put(file(from, "new"), listOf(bin), now = 20 * day)
+        assertEquals(1, FileTrash.purgeOld(listOf(bin), now = 40 * day))
+        assertEquals("new", FileTrash.list(listOf(bin)).single().file.name)
+    }
+
+    @Test fun nothingIsTrashedWhereNoBinCanTakeIt() {
+        val lone = file(from, "a")
+        val fault = runCatching { FileTrash.put(lone, listOf(File(to, FileTrash.FOLDER))) }.exceptionOrNull()
+        assertEquals(FileFault.NO_TRASH, (fault as FileFaultException).fault)
+        assertTrue(lone.isFile)
+    }
+
+    @Test fun failuresNameTheFile() {
+        val end = run(TaskSpec.into(listOf(File(from, "absent")), to, move = false))
+        assertEquals(TaskState.FAILED, end.state)
+        assertEquals(FileFault.MISSING, end.failures.single().fault)
+        assertNull(end.undo)
+    }
+}

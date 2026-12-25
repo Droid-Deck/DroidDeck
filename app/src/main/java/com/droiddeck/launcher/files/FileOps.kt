@@ -20,6 +20,7 @@ object FileOps {
         if (bytes <= 0) return context.getString(R.string.fm_size_zero)
         val units = arrayOf(context.getString(R.string.fm_unit_bytes), "KB", "MB", "GB", "TB")
         val group = (Math.log10(bytes.toDouble()) / Math.log10(1024.0)).toInt().coerceIn(0, units.lastIndex)
+        if (group == 0) return "$bytes " + units[0]
         return String.format(Locale.ENGLISH, "%.2f", bytes / Math.pow(1024.0, group.toDouble())) + " " + units[group]
     }
 

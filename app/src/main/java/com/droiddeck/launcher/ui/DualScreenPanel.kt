@@ -403,6 +403,8 @@ class DualScreenActivity : ComponentActivity() {
 
 @Composable
 internal fun DualPanelContent(model: DualPanelModel) {
+    var tiles by remember(model.title) { mutableStateOf(false) }
+    if (model.title == "files" && !tiles && com.droiddeck.launcher.files.FilesPanel { tiles = true }) return
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
     Column(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
