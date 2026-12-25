@@ -74,6 +74,7 @@ struct shim_rec {
 struct shim_command {
   int cmd;
   VkResult replay_result;
+  uint64_t seq;  // the newest record when the command was: what it names was made by then
   struct shim_command *next;
 };
 

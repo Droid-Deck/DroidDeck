@@ -1949,6 +1949,196 @@ static void aligned_heap(void) {
   }
 }
 
+// Objects for command buffers to name: each create gives the next handle.
+static uint64_t next_named = 9000, begun[64];
+static size_t nbegun;
+static unsigned binds, vertex_binds, passes, renderings, pushes, executes, barriers_seen;
+
+static VkResult named_begin(VkCommandBuffer cb, const VkCommandBufferBeginInfo *info) {
+  begun[nbegun++] = (uintptr_t)cb;
+  return VK_SUCCESS;
+}
+static VkResult allocate_named(VkDevice dev, const VkCommandBufferAllocateInfo *info, VkCommandBuffer *out) {
+  for (uint32_t i = 0; i < info->commandBufferCount; i++) out[i] = (VkCommandBuffer)++next_named;
+  return VK_SUCCESS;
+}
+#define NAMED(name, info, type)                                                                                     \
+  static VkResult name(VkDevice dev, const info *i, const VkAllocationCallbacks *a, type *out) {                    \
+    *out = (type)++next_named;                                                                                      \
+    return VK_SUCCESS;                                                                                              \
+  }
+NAMED(named_buffer, VkBufferCreateInfo, VkBuffer)
+NAMED(named_image, VkImageCreateInfo, VkImage)
+NAMED(named_view, VkImageViewCreateInfo, VkImageView)
+NAMED(named_framebuffer, VkFramebufferCreateInfo, VkFramebuffer)
+NAMED(named_pass, VkRenderPassCreateInfo, VkRenderPass)
+static void unname_buffer(VkDevice dev, VkBuffer h, const VkAllocationCallbacks *a) {}
+static void unname_image(VkDevice dev, VkImage h, const VkAllocationCallbacks *a) {}
+static void unname_view(VkDevice dev, VkImageView h, const VkAllocationCallbacks *a) {}
+static void unname_pipeline(VkDevice dev, VkPipeline h, const VkAllocationCallbacks *a) {}
+static void bind_named(VkCommandBuffer cb, VkPipelineBindPoint point, VkPipeline pipeline) { binds++; }
+static void bind_vertices(VkCommandBuffer cb, uint32_t first, uint32_t n, const VkBuffer *b, const VkDeviceSize *o) {
+  vertex_binds++;
+}
+static void begin_pass(VkCommandBuffer cb, const VkRenderPassBeginInfo *info, VkSubpassContents contents) { passes++; }
+static void begin_rendering(VkCommandBuffer cb, const VkRenderingInfo *info) { renderings++; }
+static void push_set(VkCommandBuffer cb, VkPipelineBindPoint point, VkPipelineLayout layout, uint32_t set, uint32_t n,
+                     const VkWriteDescriptorSet *w) {
+  pushes++;
+}
+static void execute(VkCommandBuffer cb, uint32_t n, const VkCommandBuffer *secondaries) { executes++; }
+static void barrier_named(VkCommandBuffer cb, const VkDependencyInfo *info) { barriers_seen++; }
+
+static int was_begun(VkCommandBuffer cb) {
+  for (size_t i = 0; i < nbegun; i++)
+    if (begun[i] == (uintptr_t)cb) return 1;
+  return 0;
+}
+
+static VkPipeline named_pipeline(VkDevice dev) {
+  VkComputePipelineCreateInfo info = {.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+                                      .stage = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .pName = "main"}};
+  VkPipeline pipeline;
+  next_pipeline = ++next_named;
+  assert(CALL(vkCreateComputePipelines)(dev, VK_NULL_HANDLE, 1, &info, NULL, &pipeline) == VK_SUCCESS);
+  return pipeline;
+}
+
+static void destroyed_objects_are_not_replayed(void) {
+  VkDevice dev = (VkDevice)4;
+  down.vkAllocateCommandBuffers = allocate_named;
+  down.vkBeginCommandBuffer = named_begin;
+  down.vkEndCommandBuffer = end;
+  down.vkCreateComputePipelines = create_compute;
+  down.vkDestroyPipeline = unname_pipeline;
+  down.vkCreateBuffer = named_buffer;
+  down.vkDestroyBuffer = unname_buffer;
+  down.vkCreateImage = named_image;
+  down.vkDestroyImage = unname_image;
+  down.vkCreateImageView = named_view;
+  down.vkDestroyImageView = unname_view;
+  down.vkCreateFramebuffer = named_framebuffer;
+  down.vkCreateRenderPass = named_pass;
+  down.vkCmdBindPipeline = bind_named;
+  down.vkCmdBindVertexBuffers = bind_vertices;
+  down.vkCmdBeginRenderPass = begin_pass;
+  down.vkCmdBeginRendering = begin_rendering;
+  down.vkCmdPushDescriptorSet = push_set;
+  down.vkCmdExecuteCommands = execute;
+  down.vkCmdPipelineBarrier2 = barrier_named;
+
+  VkPipeline live = named_pipeline(dev), dead = named_pipeline(dev), reused = named_pipeline(dev);
+  VkBufferCreateInfo bci = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+  VkBuffer buffer, gone_buffer;
+  assert(CALL(vkCreateBuffer)(dev, &bci, NULL, &buffer) == VK_SUCCESS);
+  assert(CALL(vkCreateBuffer)(dev, &bci, NULL, &gone_buffer) == VK_SUCCESS);
+  VkImageCreateInfo ici = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+  VkImage image, gone_image;
+  assert(CALL(vkCreateImage)(dev, &ici, NULL, &image) == VK_SUCCESS);
+  assert(CALL(vkCreateImage)(dev, &ici, NULL, &gone_image) == VK_SUCCESS);
+  VkImageViewCreateInfo vci = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = image};
+  VkImageView view, gone_view, view_of_gone_image;
+  assert(CALL(vkCreateImageView)(dev, &vci, NULL, &view) == VK_SUCCESS);
+  assert(CALL(vkCreateImageView)(dev, &vci, NULL, &gone_view) == VK_SUCCESS);
+  vci.image = gone_image;
+  assert(CALL(vkCreateImageView)(dev, &vci, NULL, &view_of_gone_image) == VK_SUCCESS);
+  VkRenderPassCreateInfo pci = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+  VkRenderPass pass;
+  assert(CALL(vkCreateRenderPass)(dev, &pci, NULL, &pass) == VK_SUCCESS);
+  VkFramebufferCreateInfo fci = {
+      .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, .renderPass = pass, .attachmentCount = 1, .pAttachments = &view};
+  VkFramebuffer framebuffer, gone_under, imageless;
+  assert(CALL(vkCreateFramebuffer)(dev, &fci, NULL, &framebuffer) == VK_SUCCESS);
+  fci.pAttachments = &gone_view;
+  assert(CALL(vkCreateFramebuffer)(dev, &fci, NULL, &gone_under) == VK_SUCCESS);
+  fci.flags = VK_FRAMEBUFFER_CREATE_IMAGELESS_BIT;
+  fci.pAttachments = NULL;
+  assert(CALL(vkCreateFramebuffer)(dev, &fci, NULL, &imageless) == VK_SUCCESS);
+
+  enum { BINDS_LIVE, BINDS_DEAD, BINDS_REUSED, VERTICES, PASS_LIVE, PASS_DEAD_VIEW, PASS_IMAGELESS, RESOLVE_UNREAD,
+         RESOLVE_DEAD, VIEW_OF_DEAD, PUSH_LIVE, PUSH_DEAD, BARRIER, EXECUTES_DEAD, EXECUTES_LIVE, RECORDING, PRIMARIES };
+  VkCommandBuffer cb[PRIMARIES], sec[2];
+  VkCommandBufferAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+                                    .commandBufferCount = PRIMARIES};
+  assert(CALL(vkAllocateCommandBuffers)(dev, &ai, cb) == VK_SUCCESS);
+  ai.level = VK_COMMAND_BUFFER_LEVEL_SECONDARY;
+  ai.commandBufferCount = 2;
+  assert(CALL(vkAllocateCommandBuffers)(dev, &ai, sec) == VK_SUCCESS);
+  VkCommandBufferBeginInfo start = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+  for (int i = 0; i < PRIMARIES; i++) assert(CALL(vkBeginCommandBuffer)(cb[i], &start) == VK_SUCCESS);
+  for (int i = 0; i < 2; i++) assert(CALL(vkBeginCommandBuffer)(sec[i], &start) == VK_SUCCESS);
+
+  CALL(vkCmdBindPipeline)(cb[BINDS_LIVE], VK_PIPELINE_BIND_POINT_COMPUTE, live);
+  CALL(vkCmdBindPipeline)(cb[BINDS_DEAD], VK_PIPELINE_BIND_POINT_COMPUTE, dead);
+  CALL(vkCmdBindPipeline)(cb[BINDS_REUSED], VK_PIPELINE_BIND_POINT_COMPUTE, reused);
+  VkBuffer vertices[2] = {VK_NULL_HANDLE, gone_buffer};
+  VkDeviceSize offsets[2] = {0, 0};
+  CALL(vkCmdBindVertexBuffers)(cb[VERTICES], 0, 2, vertices, offsets);
+  VkRenderPassBeginInfo rp = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, .renderPass = pass, .framebuffer = framebuffer};
+  CALL(vkCmdBeginRenderPass)(cb[PASS_LIVE], &rp, VK_SUBPASS_CONTENTS_INLINE);
+  rp.framebuffer = gone_under;
+  CALL(vkCmdBeginRenderPass)(cb[PASS_DEAD_VIEW], &rp, VK_SUBPASS_CONTENTS_INLINE);
+  VkRenderPassAttachmentBeginInfo attached = {VK_STRUCTURE_TYPE_RENDER_PASS_ATTACHMENT_BEGIN_INFO, NULL, 1, &gone_view};
+  rp.framebuffer = imageless;
+  rp.pNext = &attached;
+  CALL(vkCmdBeginRenderPass)(cb[PASS_IMAGELESS], &rp, VK_SUBPASS_CONTENTS_INLINE);
+  VkRenderingAttachmentInfo color = {.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = view,
+                                     .resolveImageView = (VkImageView)12345};
+  VkRenderingInfo rendering = {.sType = VK_STRUCTURE_TYPE_RENDERING_INFO, .colorAttachmentCount = 1,
+                               .pColorAttachments = &color};
+  CALL(vkCmdBeginRendering)(cb[RESOLVE_UNREAD], &rendering);
+  color.resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
+  color.resolveImageView = gone_view;
+  CALL(vkCmdBeginRendering)(cb[RESOLVE_DEAD], &rendering);
+  color.resolveMode = VK_RESOLVE_MODE_NONE;
+  color.imageView = view_of_gone_image;
+  CALL(vkCmdBeginRendering)(cb[VIEW_OF_DEAD], &rendering);
+  VkDescriptorBufferInfo range = {buffer, 0, 4};
+  VkWriteDescriptorSet write = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = (VkDescriptorSet)12345,
+                                .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+                                .pBufferInfo = &range};
+  CALL(vkCmdPushDescriptorSet)(cb[PUSH_LIVE], VK_PIPELINE_BIND_POINT_COMPUTE, VK_NULL_HANDLE, 0, 1, &write);
+  range.buffer = gone_buffer;
+  CALL(vkCmdPushDescriptorSet)(cb[PUSH_DEAD], VK_PIPELINE_BIND_POINT_COMPUTE, VK_NULL_HANDLE, 0, 1, &write);
+  VkImageMemoryBarrier2 of_image = {.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2, .image = gone_image};
+  VkDependencyInfo dep = {.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .imageMemoryBarrierCount = 1,
+                          .pImageMemoryBarriers = &of_image};
+  CALL(vkCmdPipelineBarrier2)(cb[BARRIER], &dep);
+  CALL(vkCmdBindPipeline)(sec[0], VK_PIPELINE_BIND_POINT_COMPUTE, dead);
+  CALL(vkCmdBindPipeline)(sec[1], VK_PIPELINE_BIND_POINT_COMPUTE, live);
+  for (int i = 0; i < 2; i++) assert(CALL(vkEndCommandBuffer)(sec[i]) == VK_SUCCESS);
+  CALL(vkCmdExecuteCommands)(cb[EXECUTES_DEAD], 1, &sec[0]);
+  CALL(vkCmdExecuteCommands)(cb[EXECUTES_LIVE], 1, &sec[1]);
+  CALL(vkCmdBindPipeline)(cb[RECORDING], VK_PIPELINE_BIND_POINT_COMPUTE, live);
+  CALL(vkCmdBindPipeline)(cb[RECORDING], VK_PIPELINE_BIND_POINT_COMPUTE, dead);
+  for (int i = 0; i < RECORDING; i++) assert(CALL(vkEndCommandBuffer)(cb[i]) == VK_SUCCESS);
+
+  nbegun = 0;
+  binds = vertex_binds = passes = renderings = pushes = executes = barriers_seen = 0;
+  assert(!commands_replay());
+  assert(nbegun == PRIMARIES + 2 && binds == 7 && vertex_binds == 1 && passes == 3 && renderings == 3 && pushes == 2 &&
+         executes == 2 && barriers_seen == 1);
+
+  CALL(vkDestroyPipeline)(dev, dead, NULL);
+  CALL(vkDestroyPipeline)(dev, reused, NULL);
+  next_named = (uintptr_t)reused - 1;
+  assert(named_pipeline(dev) == reused);
+  next_named = 9500;
+  CALL(vkDestroyBuffer)(dev, gone_buffer, NULL);
+  CALL(vkDestroyImageView)(dev, gone_view, NULL);
+  CALL(vkDestroyImage)(dev, gone_image, NULL);
+  for (int again = 0; again < 2; again++) {
+    nbegun = 0;
+    binds = vertex_binds = passes = renderings = pushes = executes = barriers_seen = 0;
+    assert(!commands_replay());
+    assert(was_begun(cb[BINDS_LIVE]) && was_begun(cb[PASS_LIVE]) && was_begun(cb[RESOLVE_UNREAD]) &&
+           was_begun(cb[PUSH_LIVE]) && was_begun(cb[EXECUTES_LIVE]) && was_begun(sec[1]) && was_begun(cb[RECORDING]));
+    assert(nbegun == 7);
+    // the buffer still being recorded keeps its live bind
+    assert(binds == 3 && !vertex_binds && passes == 1 && renderings == 1 && pushes == 1 && executes == 1 && !barriers_seen);
+  }
+}
+
 int main(void) {
   memory_total();
   aligned_heap();
@@ -2035,5 +2225,6 @@ int main(void) {
   assert(CALL(vkEndCommandBuffer)(a) == VK_SUCCESS);
   assert(CALL(vkResetCommandBuffer)(a, 0) == VK_SUCCESS);
   assert(!state_get(1, 0)->commands);
+  destroyed_objects_are_not_replayed();
   return 0;
 }

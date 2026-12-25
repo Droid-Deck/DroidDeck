@@ -420,6 +420,7 @@ struct obj_state {
   struct shim_commands *commands;
   struct shim_rec *begin;
   int ended;
+  int unrecorded;          // command buffers: the last restore left it so, it names destroyed objects
   uint64_t pool;           // command buffers and descriptor sets: their pool
   uint64_t pool_prev, pool_next;
   uint64_t members;
@@ -1100,12 +1101,13 @@ void *shim_cmd_new(int cmd, size_t size, uint64_t owner, struct shim_commands **
   pthread_mutex_lock(&recs_lock);
   struct obj_state *st = state_get(owner, 0);
   *commands = st ? st->commands : NULL;
+  uint64_t seq = recs_seq;
   pthread_mutex_unlock(&recs_lock);
   if (!*commands) return NULL;
   // An earlier failed copy already set recs_incomplete if its command succeeded; a rejected one must not taint this call.
   (*commands)->arena->failed = 0;
   struct shim_command *r = dc_alloc((*commands)->arena, size);
-  if (r) *r = (struct shim_command){.cmd = cmd};
+  if (r) *r = (struct shim_command){.cmd = cmd, .seq = seq};
   return r;
 }
 
@@ -3940,6 +3942,94 @@ static void broker_announce(void) {
 }
 
 // alone: a rebuild in a process that was never stopped (a failed save), which no broker serves.
+// A recorded command must not be replayed once an object it names is destroyed: the driver reads the object, and
+// the command buffer is invalid anyway. Gone also when the handle has since been given to a later object, or when
+// an object that a view or framebuffer is made of is gone.
+static int handle_gone(uint64_t h, uint64_t seq) {
+  struct hent *e = hget(h);
+  if (!e || e->rec->seq > seq) return 1;
+  struct shim_rec *r = e->rec;
+  switch (r->cmd) {
+    case SHIM_vkCreateImageView:
+      return handle_gone((uint64_t)(uintptr_t)((struct rec_vkCreateImageView *)r)->pCreateInfo->image, r->seq);
+    case SHIM_vkCreateBufferView:
+      return handle_gone((uint64_t)(uintptr_t)((struct rec_vkCreateBufferView *)r)->pCreateInfo->buffer, r->seq);
+    case SHIM_vkCreateFramebuffer: {
+      const VkFramebufferCreateInfo *f = ((struct rec_vkCreateFramebuffer *)r)->pCreateInfo;
+      if (f->flags & VK_FRAMEBUFFER_CREATE_IMAGELESS_BIT) return 0;
+      for (uint32_t i = 0; i < f->attachmentCount; i++)
+        if (f->pAttachments[i] && handle_gone((uint64_t)(uintptr_t)f->pAttachments[i], r->seq)) return 1;
+      return 0;
+    }
+    case SHIM_vkAllocateCommandBuffers: {
+      // a secondary command buffer, which must still hold what the primary took from it
+      struct obj_state *st = state_get(h, 0);
+      return !st || !st->begin || st->begin->seq > seq || st->unrecorded;
+    }
+    default:
+      return 0;
+  }
+}
+
+static int command_gone(void *seq, uint64_t h) { return handle_gone(h, *(const uint64_t *)seq); }
+
+static int secondary(uint64_t h) {
+  struct hent *e = hget(h);
+  return e && e->rec->cmd == SHIM_vkAllocateCommandBuffers &&
+         ((struct rec_vkAllocateCommandBuffers *)e->rec)->pAllocateInfo->level == VK_COMMAND_BUFFER_LEVEL_SECONDARY;
+}
+
+static int names_gone(const struct obj_state *st, int is_secondary) {
+  const VkCommandBufferBeginInfo *info = ((struct rec_vkBeginCommandBuffer *)st->begin)->pBeginInfo;
+  // Only a secondary that continues a render pass has these read.
+  if (is_secondary && (info->flags & VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT) && info->pInheritanceInfo) {
+    uint64_t pass = (uint64_t)(uintptr_t)info->pInheritanceInfo->renderPass;
+    uint64_t framebuffer = (uint64_t)(uintptr_t)info->pInheritanceInfo->framebuffer;
+    if ((pass && handle_gone(pass, st->begin->seq)) || (framebuffer && handle_gone(framebuffer, st->begin->seq))) return 1;
+  }
+  for (struct shim_command *c = st->commands->first; c; c = c->next)
+    if (shim_command_gone(c, command_gone, &c->seq)) return 1;
+  return 0;
+}
+
+// Secondary command buffers first: a primary takes their commands as it is recorded. An ended one that names a
+// destroyed object is left unrecorded: the application may not submit it anyway. One still being recorded is
+// begun, and only the commands that name such objects are left out.
+static int commands_replay(void) {
+  size_t unrecorded = 0, left_out = 0;
+  for (int level = 1; level >= 0; level--)
+    for (size_t i = 0; i < scap; i++) {
+      uint64_t h = stab[i].handle;
+      if (!h || !hget(h)) continue;
+      struct obj_state *st = &stab[i].st;
+      if (!st->begin || secondary(h) != level) continue;
+      if (!st->commands) return -1;
+      st->unrecorded = st->ended && names_gone(st, level);
+      if (st->unrecorded) {
+        unrecorded++;
+        continue;
+      }
+      shim_replay(st->begin);
+      if (st->begin->replay_result < 0) {
+        shim_log("restore: command buffer %llx did not begin: %d", (unsigned long long)h, st->begin->replay_result);
+        return -1;
+      }
+      for (struct shim_command *c = st->commands->first; c; c = c->next) {
+        if (shim_command_gone(c, command_gone, &c->seq)) left_out++;
+        else shim_replay_command(c);
+      }
+      VkResult end = st->ended ? down.vkEndCommandBuffer((VkCommandBuffer)(uintptr_t)h) : VK_SUCCESS;
+      if (end < 0) {
+        shim_log("restore: command buffer %llx did not end: %d", (unsigned long long)h, end);
+        return -1;
+      }
+    }
+  if (unrecorded || left_out)
+    shim_log("restore: %zu command buffers left unrecorded and %zu commands left out, they name destroyed objects",
+             unrecorded, left_out);
+  return 0;
+}
+
 static int restore(int alone) {
   shim_log("restore: start");
   broker_up = !alone;
@@ -4030,28 +4120,7 @@ static int restore(int alone) {
     updates_prune();
     for (struct shim_rec *w = updates_head; w; w = w->cb_next)
       if (replay_update(w) != 0) failures++;
-    for (size_t i = 0; i < scap; i++) {
-      if (!stab[i].handle || !hget(stab[i].handle)) continue;
-      struct obj_state *st = &stab[i].st;
-      if (!st->begin) continue;
-      if (!st->commands) {
-        failures++;
-        break;
-      }
-      shim_replay(st->begin);
-      if (st->begin->replay_result < 0) {
-        shim_log("restore: command buffer %llx did not begin: %d", (unsigned long long)stab[i].handle, st->begin->replay_result);
-        failures++;
-        break;
-      }
-      for (struct shim_command *c = st->commands->first; c; c = c->next) shim_replay_command(c);
-      VkResult end = st->ended ? down.vkEndCommandBuffer((VkCommandBuffer)(uintptr_t)stab[i].handle) : VK_SUCCESS;
-      if (end < 0) {
-        shim_log("restore: command buffer %llx did not end: %d", (unsigned long long)stab[i].handle, end);
-        failures++;
-        break;
-      }
-    }
+    if (commands_replay() != 0) failures++;
     for (struct shim_rec *r = recs_head; !failures && r; r = r->next)
       if ((is_type(r, VK_OBJECT_TYPE_FENCE) || is_type(r, VK_OBJECT_TYPE_EVENT) || is_type(r, VK_OBJECT_TYPE_SEMAPHORE)) &&
           r->made[0].live)
