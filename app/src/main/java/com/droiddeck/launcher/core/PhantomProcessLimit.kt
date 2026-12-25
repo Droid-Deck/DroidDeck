@@ -94,6 +94,13 @@ object PhantomProcessLimit {
     private fun installedAt(context: Context): Long =
         runCatching { context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime }.getOrDefault(0L)
 
+    /** What Android reads, in its order: the global setting, else the property the developer switch writes. */
+    fun rawValues(context: Context): String {
+        val global = runCatching { GlobalSettings.read(context, SETTING) ?: "unset" }.getOrDefault("unreadable")
+        val override = systemProperty(OVERRIDE_PROPERTY)?.ifEmpty { "unset" } ?: "unreadable"
+        return "global=$global, developer switch=$override"
+    }
+
     private fun readSetting(context: Context, sdk: Int): PhantomProcessStatus {
         if (usesDeviceConfig(sdk)) {
             val off = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(PREF_ANDROID_12_OFF, false)
