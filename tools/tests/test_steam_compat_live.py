@@ -120,9 +120,10 @@ const install = require("fs").readFileSync(process.argv[4], "utf8");
 
 
 class FakePage:
-    def __init__(self, mapping, known, refused=()):
+    def __init__(self, mapping, known, refused=(), own=()):
         self.mapping = dict(mapping)
         self.known = list(known)
+        self.own = list(own)  # listed for a game, never among the general tools
         self.refused = set(refused)
         self.receipt = None
         self.sets = []
@@ -133,7 +134,10 @@ class FakePage:
         if name == "resume":
             return dict(self.compat("get(0)"), receipt=self.receipt)
         if name == "get":
-            return {"selected": self.mapping.get(str(args[0]), ""), "fallback": "proton_experimental", "tools": self.known}
+            if args[0] and str(args[0]) in self.refused:
+                raise RuntimeError("GetCompatTools %s failed (128)" % args[0])
+            return {"selected": self.mapping.get(str(args[0]), ""), "fallback": "proton_experimental",
+                    "tools": self.known + (self.own if args[0] else [])}
         if name == "many":
             return {app: self.mapping.get(app, "") for app in args[0] if app not in self.refused}
         if name == "set":
@@ -477,10 +481,10 @@ class ReconcileTest(unittest.TestCase):
         self.assertEqual(page.mapping["3723230429"], "droiddeck-fex")
         self.assertEqual(state["linux"], ["3723230429"])
 
-    def mac_reconcile(self, listed, mapping, known=("machlator",), **state):
+    def mac_reconcile(self, listed, mapping, own=("machlator",), refused=(), **state):
         listing = Path(self.tmp.name) / "added.json"
         listing.write_text(json.dumps([dict({"appid": 3723230429, "exe": "/x/Game"}, **listed)]))
-        page = FakePage(dict({"0": TOOL, "10": TOOL, "11": TOOL}, **mapping), [TOOL, TOOL_11, *known])
+        page = FakePage(dict({"0": TOOL, "10": TOOL, "11": TOOL}, **mapping), [TOOL, TOOL_11], refused=refused, own=own)
         (self.state / "state.json").write_text(json.dumps(dict({"default": TOOL, "auto": {"10": TOOL, "11": TOOL}}, **state)))
         with mock.patch.dict(os.environ, {"DD_ADDED_GAMES": str(listing)}):
             return page, self.reconcile(page)
@@ -490,6 +494,19 @@ class ReconcileTest(unittest.TestCase):
             page, state = self.mac_reconcile({"mac": True}, {"3723230429": before})
             self.assertEqual(page.mapping["3723230429"], "machlator")
             self.assertEqual(state["mac"], ["3723230429"])
+
+    def test_a_macos_build_runs_under_machlator_over_the_proton_saved_for_the_game(self):
+        (self.state / "games.json").write_text(json.dumps({"version": 1, "games": {"3723230429": {"valve": True, "dir": "Proton 11.0 (ARM64)"}}}))
+        page, _ = self.mac_reconcile({"mac": True}, {"3723230429": TOOL_11})
+        self.assertEqual(page.mapping["3723230429"], "machlator")
+        page.sets.clear()
+        with mock.patch.dict(os.environ, {"DD_ADDED_GAMES": str(Path(self.tmp.name) / "added.json")}):
+            self.reconcile(page)
+        self.assertEqual(page.sets, [])
+
+    def test_a_macos_build_the_client_refuses_does_not_fail_the_sync(self):
+        page, _ = self.mac_reconcile({"mac": True}, {"3723230429": TOOL}, refused={"3723230429"})
+        self.assertEqual(page.mapping["3723230429"], TOOL)
 
     def test_a_shortcut_switched_from_its_macos_build_goes_back_to_proton(self):
         page, state = self.mac_reconcile({}, {"3723230429": "machlator", "4000": "machlator"}, mac=["3723230429"])
@@ -501,7 +518,7 @@ class ReconcileTest(unittest.TestCase):
         listing = Path(self.tmp.name) / "added.json"
         games = [{"appid": app, "exe": "/x/Game"} for app in (3723230429, 3723230430)]
         listing.write_text(json.dumps([dict(game, mac=True) for game in games]))
-        page = FakePage({"0": TOOL, "10": TOOL, "11": TOOL, "3723230429": TOOL, "3723230430": TOOL}, [TOOL, TOOL_11, "machlator"])
+        page = FakePage({"0": TOOL, "10": TOOL, "11": TOOL, "3723230429": TOOL, "3723230430": TOOL}, [TOOL, TOOL_11], own=["machlator"])
         (self.state / "state.json").write_text(json.dumps({"default": TOOL, "auto": {"10": TOOL, "11": TOOL}}))
         original = page.compat
 
@@ -522,7 +539,7 @@ class ReconcileTest(unittest.TestCase):
         self.assertEqual(state["mac"], [])
 
     def test_a_client_that_does_not_know_machlator_yet_is_not_told_to_use_it(self):
-        page, _ = self.mac_reconcile({"mac": True}, {"3723230429": TOOL}, known=())
+        page, _ = self.mac_reconcile({"mac": True}, {"3723230429": TOOL}, own=())
         self.assertEqual(page.mapping["3723230429"], TOOL)
 
     def test_an_app_the_client_refuses_is_dropped_instead_of_failing_the_sync(self):

@@ -1974,8 +1974,10 @@ class Helper:
                 overrides.update(COMPAT["released_linux"](state, linux, current))
             if listed_mac is not None:
                 forced = COMPAT["mac_overrides"](state, mac, current, requested)
-                # Machlator staged after this client started is unknown to it until the next start.
-                overrides.update({app: tool for app, tool in forced.items() if tool is None or tool in self.known})
+                # Steam lists a macOS tool only for the game itself, not among its general tools. One staged after this
+                # client started is unknown to it until the next start.
+                overrides.update({app: tool for app, tool in forced.items() if app not in refused and (
+                    tool is None or live_tools.get(app) == tool or tool in page.compat("get(%d)" % int(app))["tools"])})
             overrides = {app: tool for app, tool in overrides.items() if app not in refused}
             following = COMPAT["followers"](state, current)
             if recovered:
