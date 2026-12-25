@@ -103,30 +103,35 @@ object SteamLiveShortcuts {
         if (evaluate(context, js) != null) Log.i(TAG, "live shortcuts: updated $id")
     }
 
+    private val switching = Any()
+
     /** The game's build changed: its shortcut, still named by [previousExe] in the client, gets the new program and its tool. */
-    fun switchBuild(context: Context, game: AddedGames.Game, previousExe: String) {
+    fun switchBuild(context: Context, built: AddedGames.Game, previousExe: String) {
         if (!clientRunning()) {
             if (!SessionState.running || !SessionState.suspended) return
             // A suspended client takes no calls, and nothing else would move the shortcut to the new program.
             Thread({
                 while (SessionState.running && SessionState.suspended) Thread.sleep(1_000)
-                // The game may have changed build again meanwhile.
-                if (clientRunning()) AddedGames.single(context, game.folder.path)?.let { switchBuild(context, it, previousExe) }
+                if (clientRunning()) switchBuild(context, built, previousExe)
             }, "gog-switch-shortcut").start()
             return
         }
-        val js = """
-            (async () => {
-              const id = await ${KNOWN}(${game.appId and 0xFFFFFFFFL}, ${JSONObject.quote(game.name)}, ${JSONObject.quote(previousExe)});
-              if (!id) return 0;
-              SteamClient.Apps.SetShortcutExe(id, ${JSONObject.quote("\"" + game.guestExe + "\"")});
-              SteamClient.Apps.SetShortcutStartDir(id, ${JSONObject.quote("\"" + game.guestDir + "\"")});
-              SteamClient.Apps.SetShortcutLaunchOptions(id, ${JSONObject.quote(game.launchOptions)});
-              SteamClient.Apps.SpecifyCompatTool(id, ${JSONObject.quote(if (game.mac) MAC_TOOL else compatTool(context))});
-              return id;
-            })()
-        """.trimIndent()
-        evaluate(context, js)?.let { Log.i(TAG, "live shortcuts: build changed for $it") }
+        // One update at a time, each from what is installed now: a deferred one must not undo a later switch.
+        synchronized(switching) {
+            val game = AddedGames.single(context, built.folder.path) ?: built
+            val js = """
+                (async () => {
+                  const id = await ${KNOWN}(${game.appId and 0xFFFFFFFFL}, ${JSONObject.quote(game.name)}, ${JSONObject.quote(previousExe)});
+                  if (!id) return 0;
+                  SteamClient.Apps.SetShortcutExe(id, ${JSONObject.quote("\"" + game.guestExe + "\"")});
+                  SteamClient.Apps.SetShortcutStartDir(id, ${JSONObject.quote("\"" + game.guestDir + "\"")});
+                  SteamClient.Apps.SetShortcutLaunchOptions(id, ${JSONObject.quote(game.launchOptions)});
+                  SteamClient.Apps.SpecifyCompatTool(id, ${JSONObject.quote(if (game.mac) MAC_TOOL else compatTool(context))});
+                  return id;
+                })()
+            """.trimIndent()
+            evaluate(context, js)?.let { Log.i(TAG, "live shortcuts: build changed for $it") }
+        }
     }
 
     fun launchOptions(context: Context, appId: Long): String? {

@@ -44,6 +44,12 @@ internal object GogMac {
     private fun cached(context: Context, id: String): JSONObject? =
         GogPrefs.get(context).getString(CACHE + id, null)?.let { runCatching { JSONObject(it) }.getOrNull() }
 
+    /** The sizes follow what the signed-in account owns. */
+    fun forget(context: Context) {
+        val prefs = GogPrefs.get(context)
+        prefs.edit().apply { prefs.all.keys.filter { it.startsWith(CACHE) }.forEach { remove(it) } }.apply()
+    }
+
     /** The game's macOS build when Machlator can run it, judged by its manifest and the first bytes of its program. */
     fun find(context: Context, id: String, fresh: Boolean = false): Build? {
         if (!runsHere(context)) return null
@@ -114,13 +120,15 @@ internal object GogMac {
     }
 
     /** How the installed macOS build starts, or null when its program is missing. */
-    fun launch(folder: File, id: String, title: String): GogDownloadManager.GameTask? {
+    fun launch(folder: File, id: String, title: String,
+        installDirectory: String = GogInstallRecord.read(folder)?.manifest?.optString("installDirectory").orEmpty()): GogDownloadManager.GameTask? {
         val bundles = folder.list().orEmpty().filter { it.endsWith(".app", true) && File(folder, "$it/Contents/Info.plist").isFile }.sorted()
         val info = (listOf("") + bundles.map { "$it/" }).firstNotNullOfOrNull { root ->
             File(folder, "${root}Contents/Resources/goggame-$id.info").takeIf { it.isFile }?.let { runCatching { JSONObject(it.readText()) }.getOrNull() }
         }
         val runnable = bundles.filter { runCatching { hasArm64(program(folder, it)!!) }.getOrDefault(false) }
-        val bundle = mainBundle(runnable.ifEmpty { bundles }, info, title) ?: return null
+        // The same name as when the build was probed, so that the same bundle is picked.
+        val bundle = mainBundle(runnable.ifEmpty { bundles }, info, installDirectory.ifBlank { title }) ?: return null
         val name = executableName(File(folder, "$bundle/Contents/Info.plist").readBytes()) ?: return null
         val program = "$bundle/Contents/MacOS/$name"
         if (!File(folder, program).isFile) return null

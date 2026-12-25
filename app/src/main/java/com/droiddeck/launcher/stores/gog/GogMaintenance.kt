@@ -171,9 +171,10 @@ internal object GogMaintenance {
         require(old.verified && old.source == "depot") { "This installation came from an offline installer. Uninstall the game to choose another build." }
         require(journal != null || old.os != os) { "This build is already installed" }
         val token = GogContent.token(context)
-        if (os == GogMac.OS) checkNotNull(GogMac.find(context, old.id, fresh = true)) { context.getString(com.droiddeck.launcher.R.string.gog_mac_unusable) }
+        val checked = if (os != GogMac.OS) null else checkNotNull(GogMac.find(context, old.id, fresh = true)) { context.getString(com.droiddeck.launcher.R.string.gog_mac_unusable) }
         val builds = GogContent.builds(old.id, token, os)
-        val pinned = listOfNotNull(interrupted, old).firstOrNull { it.os == os }?.build.orEmpty()
+        // A macOS build is only installed when its own program was looked at.
+        val pinned = checked?.id ?: listOfNotNull(interrupted, old).firstOrNull { it.os == os }?.build.orEmpty()
         val build = pinned.takeIf { it.isNotBlank() }?.let { GogBuild.select(builds, pinned = it, os = os) } ?: GogBuild.select(builds, os = os)
             ?: error("The requested GOG build is no longer available")
         var credentials: Pair<String, String>? = null
@@ -196,14 +197,17 @@ internal object GogMaintenance {
         if (removeFirst) {
             val freed = removable(before.files, target.files).sumOf { file -> if (deletable(folder, file)) file.optLong("size") else 0L }
             required = (required - freed).coerceAtLeast(0L)
-        } else GogFiles.validate(target.files, folder)
+        }
+        // Removing the old build first leaves nothing on disk to compare with, but the new list still has to be sound.
+        GogFiles.validate(target.files, if (removeFirst) File(folder, ".droiddeck-gog/unused") else folder)
         return Proposal(folder, before, target, GogOperation.SWITCH, size.download, required, fullFiles = !native, removeFirst = removeFirst, credentials = credentials)
     }
 
     internal fun withFilesOf(files: JSONArray, more: JSONArray): JSONArray {
         val out = JSONArray(files.objects())
-        val listed = files.objects().mapTo(HashSet()) { it.getString("path").lowercase(Locale.ROOT) }
-        for (file in more.objects()) if (listed.add(file.getString("path").lowercase(Locale.ROOT))) out.put(file)
+        // Both spellings of a name are kept: either may be the one on disk.
+        val listed = files.objects().mapTo(HashSet()) { it.getString("path") }
+        for (file in more.objects()) if (listed.add(file.getString("path"))) out.put(file)
         return out
     }
 
@@ -509,7 +513,7 @@ internal object GogMaintenance {
 
     /** What the finished files of [target] start with, and what they need. */
     private fun result(folder: File, target: GogInstallRecord, title: String): GogDownloadManager.Result {
-        val task = if (target.isMac) GogMac.launch(folder, target.id, title)
+        val task = if (target.isMac) GogMac.launch(folder, target.id, title, target.manifest.optString("installDirectory"))
             else GogDownloadManager.pickTask(folder, target.id, GogContent.tempExecutable(target.manifest), title)
         val result = GogDownloadManager.Result(task?.path ?: "", target.build, target.files.objects().sumOf { it.optLong("size") })
         result.workDir = task?.workDir
@@ -526,10 +530,11 @@ internal object GogMaintenance {
     }
 
     @JvmStatic
+    @JvmOverloads
     fun installContent(context: Context, game: GogGame, folder: File, builds: JSONObject, language: String,
-        callback: GogDownloadManager.Callback, cancelled: AtomicBoolean, os: String): GogDownloadManager.Result? {
+        callback: GogDownloadManager.Callback, cancelled: AtomicBoolean, os: String, pinned: String = ""): GogDownloadManager.Result? {
         if (cancelled.get()) return null
-        val build = GogBuild.select(builds, os = os) ?: return null
+        val build = GogBuild.select(builds, pinned = pinned, os = os) ?: return null
         folder.mkdirs()
         val old = GogInstallRecord(game.gameId, "depot", language = language, os = os)
         var credentials: Pair<String, String>? = null

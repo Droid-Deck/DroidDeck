@@ -106,6 +106,16 @@ class GogMacTest {
         assertNull(GogMac.mainBundle(emptyList(), info, "KSP"))
     }
 
+    @Test fun theInstalledGameStartsTheBundleThatWasProbed() {
+        val folder = temporary.newFolder()
+        for (name in listOf("LongGame", "Map")) {
+            File(folder, "$name.app/Contents/MacOS").mkdirs()
+            File(folder, "$name.app/Contents/Info.plist").writeBytes(plist(name))
+            File(folder, "$name.app/Contents/MacOS/$name").writeBytes(thin(ARM))
+        }
+        assertEquals("LongGame.app/Contents/MacOS/LongGame", GogMac.launch(folder, "1", "Long Game Deluxe", "LongGame")?.path)
+    }
+
     @Test fun aBuildThatIsTheInsideOfABundleGetsItsFolder() {
         val inside = listOf("Contents/Info.plist", "Contents/MacOS/factorio")
         assertEquals("Factorio.app/", GogMac.bundleFolder(inside, "Factorio.app"))
@@ -150,7 +160,7 @@ class GogMacTest {
         assertTrue(GogMaintenance.differOnlyByCase(old, new))
         assertFalse(GogMaintenance.differOnlyByCase(old, files("Data2/x" to "1", "data/new" to "2")))
         assertTrue(GogMaintenance.differOnlyByCase(old, files("Data/x" to "1")))
-        assertEquals(5, GogMaintenance.withFilesOf(old, files("GAME.exe" to "9", "added" to "9")).length())
+        assertEquals(6, GogMaintenance.withFilesOf(old, files("GAME.exe" to "9", "added" to "9")).length())
 
         val folder = temporary.newFolder()
         File(folder, "data/kept").mkdirs(); File(folder, "data/kept/player.sav").writeText("x"); File(folder, "empty/deep").mkdirs()

@@ -63,6 +63,7 @@ object GogBackend : StoreBackend {
 
     override fun signOut(context: Context) {
         GogMaintenance.reset()
+        GogMac.forget(context)
         GogPrefs.get(context).edit().remove("library_cache").remove("library_cache_v2").remove("library_synced_at").apply()
     }
 
