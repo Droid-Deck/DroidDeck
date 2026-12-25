@@ -415,7 +415,7 @@ cat /tmp/.dd-zram >> "$ROOT/log"
                                     tool=slow))
 
     def test_a_loaded_session_does_not_wait_for_whatever_has_the_old_jobs_number(self):
-        again = ['ask:261 10 12 control 1', 'move:381 10 /var/tmp 512', 'move:381 12 /var/tmp 512']
+        again = [self.ASKED.replace('ask:60', 'ask:261')] + [m.replace('move:180', 'move:381') for m in self.MOVED]
         # A thread of the loaded session may have the number: here the shell itself stands for it.
         self.assertEqual([self.ASKED] + self.MOVED + again,
                          self.store('run 0 200\n_dd_store_pid=$$\n' + self.LOAD + 'run 201 400\n'))
