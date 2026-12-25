@@ -2335,6 +2335,41 @@ class GameEnvironmentTest(unittest.TestCase):
                 if not marked:
                     self.assertEqual(first, before)
 
+    def test_vendor_marks_stay_when_ea_markers_are_removed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix = Path(tmp)
+            reg = prefix / "system.reg"
+            reg.write_text("WINE REGISTRY Version 2\n")
+            apps = "HKEY_LOCAL_MACHINE\\Software\\Valve\\Steam\\Apps\\1"
+            self.assertTrue(MODULE["seed_ea_install_guards"](prefix, [(apps, "EA", 1)]))
+            self.assertTrue(MODULE["seed_install_guards"](prefix, lambda values: [(apps, "Vendor", 1)]))
+            self.assertTrue(MODULE["drop_ea_install_guards"](prefix))
+            text = reg.read_text()
+            self.assertEqual((text.count('"Vendor"=dword:00000001'), text.count('"EA"=')), (2, 0))
+
+    def test_strings_droiddeck_wrote_are_not_proof_that_an_installer_ran(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix = Path(tmp)
+            (prefix / "system.reg").write_text("WINE REGISTRY Version 2\n")
+            parsed = [MODULE["read_vdf"](self.EA_SCRIPT % "Z:")]
+            seen = lambda: MODULE["registry_values"](prefix / "system.reg")
+            self.assertTrue(MODULE["seed_ea_install_guards"](prefix, [
+                ("HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\EA Desktop", "InstallSuccessful", "true")]))
+            self.assertEqual(MODULE["string_marked_guards"](parsed, seen(), MODULE["seeded_ea_guards"](prefix)), [])
+            MODULE["forget_ea_guards"](prefix)
+            self.assertEqual(len(MODULE["string_marked_guards"](parsed, seen(), MODULE["seeded_ea_guards"](prefix))), 1)
+
+    def test_a_mark_outside_a_dword_is_not_written(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            reg = Path(tmp) / "system.reg"
+            reg.write_text("WINE REGISTRY Version 2\n")
+            before = reg.read_text()
+            for minimum in (-5, 0x100000000):
+                self.assertFalse(MODULE["seed_install_guards"](tmp, lambda values: [("HKEY_LOCAL_MACHINE\\Software\\A", "B", minimum)]))
+            self.assertEqual(reg.read_text(), before)
+            self.assertTrue(MODULE["seed_install_guards"](tmp, lambda values: [("HKEY_LOCAL_MACHINE\\Software\\A", "B", 0xFFFFFFFF)]))
+            self.assertIn('"B"=dword:ffffffff', reg.read_text())
+
     def test_ea_install_script_is_seeded_for_supported_signed_in_steam_ea_title(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

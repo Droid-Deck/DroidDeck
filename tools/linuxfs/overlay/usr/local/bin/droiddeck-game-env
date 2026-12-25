@@ -1530,7 +1530,21 @@ def _guard_satisfied_in_view(values, view_lower, val_lower, expected):
     return isinstance(actual, int) and not isinstance(actual, bool) and actual >= expected
 
 
+def guard_views(key):
+    if not key.lower().startswith("hkey_local_machine\\"):
+        return []
+    rel = key[len("hkey_local_machine\\"):]
+    views = [rel]
+    if rel.lower().startswith("software\\") and not rel.lower().startswith("software\\wow6432node\\"):
+        views.append("Software\\Wow6432Node\\" + rel[len("software\\"):])
+    return views
+
+
 def seed_ea_install_guards(prefix, guards, env=None):
+    return seed_install_guards(prefix, lambda values: guards, env, recorded=True)
+
+
+def seed_install_guards(prefix, guards_for, env=None, recorded=False):
     reg = Path(prefix) / "system.reg"
     if not reg.is_file():
         return False
@@ -1541,14 +1555,10 @@ def seed_ea_install_guards(prefix, guards, env=None):
         return False
     now = int(time.time())
     merged = {}
-    for key, val_name, expected in guards:
-        if expected is None or not key.lower().startswith("hkey_local_machine\\"):
+    for key, val_name, expected in guards_for(existing):
+        if expected is None or isinstance(expected, int) and not 0 <= expected <= 0xFFFFFFFF:
             continue
-        rel = key[len("hkey_local_machine\\"):]
-        views = [rel]
-        if rel.lower().startswith("software\\") and not rel.lower().startswith("software\\wow6432node\\"):
-            views.append("Software\\Wow6432Node\\" + rel[len("software\\"):])
-        for view in views:
+        for view in guard_views(key):
             dedup = (view.lower(), val_name.lower())
             prev = merged.get(dedup)
             if prev is None:
@@ -1572,6 +1582,9 @@ def seed_ea_install_guards(prefix, guards, env=None):
     try:
         with reg.open(encoding="utf-8", errors="surrogateescape", newline="") as source:
             staged = stage_registry(reg, [*source, *blocks])
+        if not recorded:
+            swap_registry(reg, staged, seen, env)
+            return True
         record = Path(prefix) / EA_GUARDS
         before = record.read_bytes() if record.is_file() else None
         kept = [entry for entry in seeded_ea_guards(prefix) if entry[:2] not in [new[:2] for new in seeded]]
@@ -1588,7 +1601,7 @@ def seed_ea_install_guards(prefix, guards, env=None):
     except OSError as error:
         if staged:
             staged.unlink(missing_ok=True)
-        print("droiddeck-game-env: EA install script markers not written (%s)" % error, file=sys.stderr)
+        print("droiddeck-game-env: install script markers not written (%s)" % error, file=sys.stderr)
         return False
 
 
@@ -1724,13 +1737,9 @@ def mark_install_scripts(command, env):
         print("droiddeck-game-env: install scripts not marked (%s)" % error, file=sys.stderr)
     if need_ea and data and seed_ea_install_guards(os.path.join(data, "pfx"), ea_guards, env):
         print("droiddeck-game-env: marked EA app install script for native EA launch", file=sys.stderr)
-    if data:
-        try:
-            marked = string_marked_guards(parsed, registry_values(os.path.join(data, "pfx", "system.reg")))
-        except OSError:
-            marked = []
-        if marked and seed_ea_install_guards(os.path.join(data, "pfx"), marked, env):
-            print("droiddeck-game-env: marked installers whose own registry value says they ran", file=sys.stderr)
+    if data and seed_install_guards(os.path.join(data, "pfx"), lambda values: string_marked_guards(
+            parsed, values, seeded_ea_guards(os.path.join(data, "pfx"))), env):
+        print("droiddeck-game-env: marked installers whose own registry value says they ran", file=sys.stderr)
     return scripts
 
 
@@ -1775,10 +1784,12 @@ def _entry_string_guards(value):
     return [(path, val_name, expected)] if path and val_name and expected is not None else []
 
 
-def string_marked_guards(parsed, values):
+def string_marked_guards(parsed, values, seeded=()):
+    ours = {(key, name) for key, name, _ in seeded}
     return [guard for items in parsed for _, value, guard in run_entries(items)
             for key, val_name, expected in _entry_string_guards(value)
-            if has_run(key.lower(), val_name.lower(), values, expected)]
+            if has_run(key.lower(), val_name.lower(), values, expected)
+            and not any((view.lower(), val_name.lower()) in ours for view in guard_views(key))]
 
 
 def ea_install_entries(items, appid="", install_path=""):
