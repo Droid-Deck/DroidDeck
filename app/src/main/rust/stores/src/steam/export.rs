@@ -8,6 +8,7 @@
 
 use crate::steam::depot_config::DepotConfigStore;
 use crate::steam::depot_downloader::{download_prepared_with, prepare_depot_on_branch, DepotError, PreparedDepot};
+use crate::steam::host_access::CdnAccess;
 use crate::steam::install::{build_plan_for, Events, DEFAULT_MAX_WORKERS, PHASE_DOWNLOADING, PHASE_PREPARING};
 use serde_json::{json, Value};
 use std::fs;
@@ -103,7 +104,7 @@ fn confined(root: &Path, path: &Path) -> bool {
 }
 
 pub fn run(session: &crate::steam::session::Session, req: &ExportRequest, cancel: &AtomicBool, events: &dyn Events) -> Value {
-    let log = |line: &str| crate::steam::log(line);
+    let log = |line: &str| events.log(line);
     let cancelled = || cancel.load(Ordering::Relaxed);
     events.progress(0, 0, PHASE_PREPARING);
     let plan = match build_plan_for(session, req.app_id, &req.language, &req.os, &req.branch, true) {
@@ -121,6 +122,8 @@ pub fn run(session: &crate::steam::session::Session, req: &ExportRequest, cancel
         .filter(|s| s.allowed_app_ids.is_empty() || s.allowed_app_ids.contains(&req.app_id))
         .cloned()
         .collect();
+    log(&crate::steam::cdn::describe_servers(&servers));
+    let access = CdnAccess::new(session, &log);
     // One export writes into a folder at a time; two at once could interleave a file's chunks.
     let _busy = match DestinationLock::take(&req.target_dir) {
         Some(lock) => lock,
@@ -141,7 +144,7 @@ pub fn run(session: &crate::steam::session::Session, req: &ExportRequest, cancel
     let mut prepared: Vec<PreparedDepot> = Vec::new();
     for depot in &plan.depots {
         match prepare_depot_on_branch(
-            session, &servers, Some(&journal), &req.ca_bundle_path, req.app_id, depot.depot_id, depot.manifest_id, &req.branch, cancel,
+            session, &access, &servers, Some(&journal), &req.ca_bundle_path, req.app_id, depot.depot_id, depot.manifest_id, &req.branch, cancel, &log,
         ) {
             Ok(p) => prepared.push(p),
             Err(DepotError::AccessDenied(id)) if depot.dlc_app_id != 0 => log(&format!("skipping DLC depot {id}: access denied")),
@@ -165,7 +168,7 @@ pub fn run(session: &crate::steam::session::Session, req: &ExportRequest, cancel
         // An export destination can be moved or changed while the job is stopped. The writer
         // reuses verified chunks, so journal completion cannot hide missing files.
         let outcome = download_prepared_with(
-            depot, &servers, &req.target_dir, &req.ca_bundle_path, workers, process, true, cancel,
+            depot, &access, &servers, &req.target_dir, &req.ca_bundle_path, workers, process, true, cancel,
             &|done| {
                 let mut at = last.lock().expect("progress poisoned");
                 if at.elapsed().as_millis() >= 250 {

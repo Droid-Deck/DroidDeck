@@ -43,6 +43,6 @@ class ZramSlotTest(unittest.TestCase):
     def test_aligned_chunks_keep_their_page_out_history(self):
         with tempfile.TemporaryDirectory() as tmp:
             binary = Path(tmp) / "slots"
-            subprocess.run(["cc", "-O2", "-pthread", "-I", str(PRELOAD), "-x", "c", "-", "-o", str(binary)],
+            subprocess.run(["cc", "-O2", "-pthread", "-I", str(PRELOAD), "-x", "c", "-", str(PRELOAD / "memspill.c"), "-o", str(binary), "-ldl"],
                            input=PROGRAM, text=True, check=True)
             subprocess.run([str(binary)], check=True, timeout=10)
