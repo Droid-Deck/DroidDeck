@@ -2736,6 +2736,14 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         com.droiddeck.launcher.ui.QuitFlood.take()?.let { c ->
             returning = ReturningFlood(c, com.droiddeck.launcher.ui.LaunchOrigin.takeReturn())
         }
+        SessionState.limitedRetry?.let {
+            SessionState.limitedRetry = null
+            refreshPhantomStatus()
+            if (PhantomProcessLimit.blocksSteam(phantomProcessStatus)) {
+                queuedLaunch.queue(it, System.currentTimeMillis())
+                showPhantomGate = true
+            } else startSession(it, steamSession = true)
+        }
         refreshPhantomStatus()
         syncLossless()
         updates.onResume()

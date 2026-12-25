@@ -32,9 +32,9 @@ class PhantomProcessEndTest {
         limit(true)
         GuestWorkers.sessionRootUncounted = true
         assertEquals(PhantomProcessStatus.UNCOUNTED, PhantomProcessLimit.read(context, 34))
-        PhantomProcessLimit.noteSessionEnd(context, 1, 34)
+        assertFalse(PhantomProcessLimit.noteSessionEnd(context, 1, 34))
         assertFalse(PhantomProcessLimit.endedASession(context))
-        PhantomProcessLimit.noteSessionEnd(context, 137, 34)
+        assertTrue(PhantomProcessLimit.noteSessionEnd(context, 137, 34))
         assertTrue(PhantomProcessLimit.endedASession(context))
         assertEquals(PhantomProcessStatus.ENABLED, PhantomProcessLimit.read(context, 34))
         limit(false)

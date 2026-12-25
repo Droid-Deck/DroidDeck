@@ -73,14 +73,15 @@ object PhantomProcessLimit {
      * the session ends with their status, with no other word to the app, so such an end is remembered and
      * the limit is no longer reported as handled. An app update forgets it.
      */
-    fun noteSessionEnd(context: Context, exit: Int, sdk: Int = Build.VERSION.SDK_INT) {
-        if (sdk < Build.VERSION_CODES.S) return
+    fun noteSessionEnd(context: Context, exit: Int, sdk: Int = Build.VERSION.SDK_INT): Boolean {
+        if (sdk < Build.VERSION_CODES.S) return false
         val memory = android.app.ActivityManager.MemoryInfo()
         context.getSystemService(android.app.ActivityManager::class.java)?.getMemoryInfo(memory)
         if (!endedByLimit(exit, readSetting(context, sdk),
-                com.droiddeck.launcher.runtime.GuestWorkers.sessionRootUncounted == true, memory.lowMemory)) return
+                com.droiddeck.launcher.runtime.GuestWorkers.sessionRootUncounted == true, memory.lowMemory)) return false
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putLong(PREF_ENDED_INSTALL, installedAt(context)).apply()
+        return true
     }
 
     fun endedByLimit(exit: Int, setting: PhantomProcessStatus, inWorkers: Boolean, lowMemory: Boolean): Boolean =

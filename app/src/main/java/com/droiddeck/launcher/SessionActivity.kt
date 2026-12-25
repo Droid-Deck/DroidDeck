@@ -4460,9 +4460,15 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun retrySession() {
         val again = Intent(intent)
+        val limit = com.droiddeck.launcher.core.PhantomProcessLimit
+        val limited = SessionState.endedByChildLimit && activeSessionMode() == SessionService.MODE_STEAM && limit.blocksSteam(limit.read(this))
         closeAtOnce = true
         finish()
-        startActivity(again)
+        if (limited) {
+            SessionState.limitedRetry = again
+            startActivity(Intent(this, FrontEndActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+        } else startActivity(again)
     }
 
     private class EndHint(val text: String, val evenOnSuccess: Boolean = false, val repair: Boolean = false, val appInfo: Boolean = false)
@@ -4518,7 +4524,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     // before the bridge's: Android's trim can take the bridge's server with the session
     private fun childLimitHint(status: Int): EndHint? {
         val limit = com.droiddeck.launcher.core.PhantomProcessLimit
-        if (status != 137 || !limit.endedASession(this)) return null
+        if (status == 0 || !SessionState.endedByChildLimit) return null
         val state = limit.read(this)
         if (!limit.blocksSteam(state)) return null
         return EndHint(getString(R.string.phantom_warning, limit.title(this, state), limit.gateInstructions(this, state), "").trim())

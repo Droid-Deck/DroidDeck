@@ -1162,7 +1162,7 @@ class SessionService : Service() {
                 saved = snapshotSaved
             }
             if (program == null && !deferred && !saved && SessionState.running && !SessionState.stopRequested) {
-                com.droiddeck.launcher.core.PhantomProcessLimit.noteSessionEnd(this, code)
+                SessionState.endedByChildLimit = com.droiddeck.launcher.core.PhantomProcessLimit.noteSessionEnd(this, code)
             }
             if (deferred) {
                 mainHandler.post {
