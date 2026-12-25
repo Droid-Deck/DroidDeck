@@ -140,6 +140,9 @@ class QueuedFramesTest(unittest.TestCase):
     def test_nothing_of_it_runs_while_no_frame_is_queued(self):
         self.check('off')
 
+    def test_an_effects_pass_goes_out_with_a_fence_and_one_at_a_time(self):
+        self.check('effects-pass')
+
     def test_a_client_picture_is_marked_until_the_gpu_has_read_it(self):
         self.check('marks')
 

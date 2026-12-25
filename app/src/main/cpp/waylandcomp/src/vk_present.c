@@ -286,6 +286,25 @@ static VkResult timed_wait(VkFence fence, uint64_t timeout) {
     return r;
 }
 
+/* The "in" flight of an effects pass that was sent without a wait: it still uses the scene image, the effect targets and
+ * their descriptors, so the next recording with any of them waits for it here. */
+static uint64_t g_unwaited_pass;
+
+static int finish_unwaited_pass(void) {
+    const uint64_t mark = g_unwaited_pass;
+    g_unwaited_pass = 0;
+    if (!mark || !g_unsettled || g_dev_state != 1 || g_flights_in - mark >= FLIGHTS) return 0;
+    if (timed_wait(g_flight[(mark - 1) % FLIGHTS].in_done, 1000000000ULL) == VK_ERROR_DEVICE_LOST)
+        device_lost("layer pass");
+    return g_dev_state == 1 ? 0 : -1;
+}
+
+/* Waits without counting it when the fence has long signalled. */
+static VkResult flight_free(VkFence fence) {
+    if (g_vk.WaitForFences(g_dev, 1, &fence, VK_TRUE, 0) == VK_SUCCESS) return VK_SUCCESS;
+    return timed_wait(fence, 1000000000ULL);
+}
+
 static struct { VkImage img; VkDeviceMemory mem; int w, h; } g_scene;
 
 struct vkp_img_slot { VkImage img; VkDeviceMemory mem; int w, h; VkFormat fmt; };
@@ -3098,7 +3117,7 @@ static void send_hdr_metadata(const struct droiddeck_color *c) {
 static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, int n,
                        const struct vkp_hdr_frame *hf, int *how, int fifo_copy) {
     if (how) *how = 0;
-    if (g_dev_state == -1 || g_dev_state == -3) return -1;
+    if (g_dev_state == -1 || g_dev_state == -3 || finish_unwaited_pass() != 0) return -1;
     /* A child or retry belongs to the window selected at the start of its scene. */
     if (!fifo_copy && g_plain_frame != PLAIN_BACKDROP) vkp_apply_window_request();
     if (fifo_copy) {
@@ -3929,6 +3948,7 @@ static struct {
     VkImage direct_dst[VKP_FG_MAX_GENERATIONS];
     int queueable, queued;
     int from_queue, finished_fd;
+    int unwaited;
 } g_pass = {.finished_fd = -1};
 
 int vkp_pass_queued_upscaling(int w, int h) {
@@ -4192,7 +4212,7 @@ int vkp_pass_begin_generate_t2(int scene_w, int scene_h, const struct vkp_draw *
         return -1;
     if (g_dev_state != 1 || !vkp_queue_supported() || !draws || n <= 0) return -1;
     if (g_pass.active) vkp_pass_abort();
-    if (g_dev_state != 1 || vkp_update_map(scene_w, scene_h) != 0) return -1;
+    if (finish_unwaited_pass() != 0 || g_dev_state != 1 || vkp_update_map(scene_w, scene_h) != 0) return -1;
 
     int input_w = scene_w, input_h = scene_h;
     int pass_n = n, overlay_start = n;
@@ -4340,6 +4360,19 @@ int vkp_pass_take_finished(void) {
     return fd;
 }
 
+/* Makes vkp_queue_mark() cover what was sent last, so that client buffers it reads are not released before it ends. */
+static void mark_unwaited_pass(void) {
+    const int k = (int)(g_flights_in % FLIGHTS);
+    const VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO};
+    if (flight_free(g_flight[k].in_done) != VK_SUCCESS ||
+        g_vk.ResetFences(g_dev, 1, &g_flight[k].in_done) != VK_SUCCESS ||
+        g_vk.QueueSubmit(g_queue, 1, &si, g_flight[k].in_done) != VK_SUCCESS) {
+        refuse_queue();   /* waits for the pass */
+        return;
+    }
+    g_unwaited_pass = ++g_flights_in;
+}
+
 static int send_queued_pass(VkCommandBuffer cmd, int gpu_wait) {
     if (g_dev_state != 1) return -1;
     const int k = (int)(g_flights_out % FLIGHTS);
@@ -4352,7 +4385,7 @@ static int send_queued_pass(VkCommandBuffer cmd, int gpu_wait) {
                              .signalSemaphoreCount = 1, .pSignalSemaphores = &g_flight[k].finished};
     barrier_all(cmd);
     VkResult r = g_vk.EndCommandBuffer(cmd);
-    if (r == VK_SUCCESS) r = timed_wait(g_flight[k].out_done, 1000000000ULL);
+    if (r == VK_SUCCESS) r = flight_free(g_flight[k].out_done);
     if (r == VK_SUCCESS) r = g_vk.ResetFences(g_dev, 1, &g_flight[k].out_done);
     if (r == VK_SUCCESS) r = g_vk.QueueSubmit(g_queue, 1, &si, g_flight[k].out_done);
     if (r != VK_SUCCESS) {
@@ -4384,7 +4417,11 @@ static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draw
     if (g_pass.active) vkp_pass_abort();
     g_pass.ngen = 0;
     g_pass.direct_gens = 0;
-    if (vkp_update_map(scene_w, scene_h) != 0) return -1;
+    if (finish_unwaited_pass() != 0 || vkp_update_map(scene_w, scene_h) != 0) return -1;
+    g_pass.unwaited = !hf && !generate;
+    /* An image the CPU writes into cannot still be read once this call returns. */
+    for (int i = 0; i < n; i++)
+        if (draws && draws[i].img && draws[i].img->map) g_pass.unwaited = 0;
     int input_w = scene_w, input_h = scene_h;
     int pass_n = n, overlay_start = n;
     struct vkp_draw source_draw;
@@ -4623,6 +4660,11 @@ static int pass_finish(const VkImage *srcs, VkImageLayout src_layout, struct vkp
         return r;
     }
     g_pass.direct_gens = 0;
+    if (g_pass.unwaited && vkp_queue_supported()) {
+        if (send_queued_pass(cmd, gpu_wait) != 0) return -1;
+        if (g_flights_state == 1) mark_unwaited_pass();
+        return 0;
+    }
     g_vk.EndCommandBuffer(cmd);
 
     VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_TRANSFER_BIT;

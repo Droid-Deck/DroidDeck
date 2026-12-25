@@ -33,6 +33,7 @@ int layer_queue_reserve(void);
 struct vkp_draw;
 int present_render(int w, int h, const struct vkp_draw *draw);
 int present_quarantined(void);
+extern int acquire_fences;
 
 #ifdef PART_PRESENT
 #include "vk_present.c"
@@ -153,7 +154,9 @@ static void release_sc(ASurfaceControl *s) {}
 static ASurfaceTransaction *tx_create(void) { return (ASurfaceTransaction *)(uintptr_t)8; }
 static void tx_delete(ASurfaceTransaction *t) {}
 static void tx_apply(ASurfaceTransaction *t) { display_apply(); }
+int acquire_fences;
 static void set_buffer(ASurfaceTransaction *t, ASurfaceControl *s, AHardwareBuffer *b, int fd) {
+    if (fd >= 0) { acquire_fences++; close(fd); return; }   /* the transaction owns it, and shows it once signalled */
     if (b >= g_ahbs && b < g_ahbs + POOL_MAX) {
         display_buffer(LAYER_IMAGE + (uintptr_t)b->slot, -1);
         return;
@@ -387,8 +390,8 @@ static void blit(VkCommandBuffer c, VkImage s, VkImageLayout sl, VkImage d, VkIm
     uses[nuses].cmd = (uintptr_t)c; uses[nuses++].image = (uintptr_t)d;
 }
 static VkResult submit(VkQueue q, uint32_t n, const VkSubmitInfo *s, VkFence f) {
-    const uintptr_t c = (uintptr_t)s->pCommandBuffers[0], fence = (uintptr_t)f;
-    assert(n == 1 && s->commandBufferCount == 1 && !cmds[c].recording && !cmds[c].pending && submitted < SUBMITS && !frozen);
+    const uintptr_t c = s->commandBufferCount ? (uintptr_t)s->pCommandBuffers[0] : 0, fence = (uintptr_t)f;   /* 0: a fence alone */
+    assert(n == 1 && s->commandBufferCount <= 1 && !cmds[c].recording && !cmds[c].pending && submitted < SUBMITS && !frozen);
     if (history_cmd == c) history_cmd = 0;
     if (fail_submit) return VK_ERROR_OUT_OF_HOST_MEMORY;
     if (s->waitSemaphoreCount) { const uintptr_t w = (uintptr_t)s->pWaitSemaphores[0]; assert(sems[w].imported); sems[w].imported = 0; }
@@ -1203,6 +1206,33 @@ static void marks(void) {
     drain();
 }
 
+/* An effects pass is not waited for: its buffer carries a fence, its source stays marked, and only one is on its way. */
+static void effects_pass(void) {
+    engine_on = 0;
+    assert(sc_layer_present_pass(&draw, 1, 64, 64) == 0);
+    const uint64_t first = vkp_queue_mark();
+    assert(first && !vkp_queue_passed(first) && blocked == 0 && completed == 0 && exports == 1 && acquire_fences == 1);
+    refresh();
+    assert(sc_layer_present_pass(&draw, 1, 64, 64) == 0);
+    assert(blocked == 1 && vkp_queue_passed(first) && exports == 2 && acquire_fences == 2);
+    const uint64_t second = vkp_queue_mark();
+    assert(second > first && !vkp_queue_passed(second));
+    finish(2);
+    assert(vkp_queue_passed(second) && vkp_queue_mark() == 0);
+    refresh();
+    /* A GPU that keeps up is never waited for. */
+    assert(sc_layer_present_pass(&draw, 1, 64, 64) == 0 && blocked == 1 && acquire_fences == 3);
+    finish(2);
+    refresh();
+    fail_export = 1;   /* from here on every pass is waited for again */
+    assert(sc_layer_present_pass(&draw, 1, 64, 64) == 0 && vkp_queue_mark() == 0 && acquire_fences == 3);
+    fail_export = 0;
+    refresh();
+    const int waits = blocked;
+    assert(sc_layer_present_pass(&draw, 1, 64, 64) == 0);
+    assert(blocked == waits + 1 && exports == 3 && acquire_fences == 3 && vkp_queue_mark() == 0);
+}
+
 /* The GPU refuses a frame, the pass that shows one, or that pass's fence: frames are waited for from then on. */
 static void refused(const char *what) {
     for (int i = 0; i < 20; i++) { frame(); finish(3); sc_layer_queue_pump(0); refresh(); }
@@ -1491,6 +1521,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "queued-then-hidden")) queued_then_hidden();
     else if (!strcmp(name, "off")) off();
     else if (!strcmp(name, "marks")) marks();
+    else if (!strcmp(name, "effects-pass")) effects_pass();
     else if (!strcmp(name, "ordinary-targets")) ordinary_targets();
     else if (!strcmp(name, "close-frames")) close_frames();
     else if (!strcmp(name, "uneven")) uneven();

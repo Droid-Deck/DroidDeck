@@ -1184,11 +1184,12 @@ static void rollback_swap_sc(struct layer *l, ASurfaceControl *old, int was_show
 }
 
 static int present_slot_xform(struct layer *l, int idx, const int r[8], const struct droiddeck_color *color,
-                              int translucent, int transform) {
+                              int translucent, int transform, int acquire_fd) {
     struct slot *s = &l->slots[idx];
     struct cover cover = {0};
     ASurfaceTransaction *tx = child_transaction(l, &cover);
     if (!tx) {
+        if (acquire_fd >= 0) close(acquire_fd);
         return -1;
     }
     const int was_shown = l->shown;
@@ -1197,7 +1198,7 @@ static int present_slot_xform(struct layer *l, int idx, const int r[8], const st
     const float hr_applied = l->hr_applied;
     ASurfaceControl *old = swap_sc_begin(l);
     if (old) api.setZOrder(tx, l->sc, l->z);
-    api.setBuffer(tx, l->sc, s->ahb, -1);
+    api.setBuffer(tx, l->sc, s->ahb, acquire_fd);
     if (api.setEnableBackPressure) api.setEnableBackPressure(tx, l->sc, true);
     api.setBufferTransparency(tx, l->sc,
                               translucent ? ASC_TRANSPARENCY_TRANSLUCENT : ASC_TRANSPARENCY_OPAQUE);
@@ -1228,7 +1229,7 @@ static int present_slot_xform(struct layer *l, int idx, const int r[8], const st
 
 static int present_slot(struct layer *l, int idx, const int r[8], const struct droiddeck_color *color,
                         int translucent) {
-    return present_slot_xform(l, idx, r, color, translucent, 0);
+    return present_slot_xform(l, idx, r, color, translucent, 0, -1);
 }
 
 static int present_t2_in_slot(struct layer *l, int t2_idx, const int r[8]) {
@@ -1442,7 +1443,13 @@ int sc_layer_present_pass(const struct vkp_draw *draws, int n, int scene_w, int 
     int idx = take_free_slot(l, rw, rh, AHB_RGBA8, &wait_fd);
     if (idx < 0) { vkp_pass_abort(); log_drop(l); return g_alloc_failed ? -1 : 0; }
     if (vkp_pass_copy_to(l->slots[idx].img, wait_fd) != 0) return -1;
-    if (present_slot(l, idx, r, NULL, 0) != 0) return -1;
+    const int finished = vkp_pass_take_finished();   /* -1 when the pass was waited for */
+    static int said;
+    if (finished >= 0 && !said) {
+        said = 1;
+        droiddeck_log("effects", "the effects pass is no longer waited for: its buffer goes to the display layer with a fence");
+    }
+    if (present_slot_xform(l, idx, r, NULL, 0, 0, finished) != 0) return -1;
     if (!l->first_logged) {
         l->first_logged = 1;
         droiddeck_log("layer", "presenting %dx%d frames on their own SurfaceControl layer (%s pool, %d buffers); "
@@ -1959,7 +1966,7 @@ static int show_generated_t2(struct layer *l, const int *gen_idx, int m, int rea
     for (int k = 0; k < m; k++) {
         plan_output(k, m);
         if (gen_idx[k] >= 0 && gen_idx[k] < POOL_MAX &&
-            present_slot_xform(l, gen_idx[k], rr, NULL, 0, xform) == 0)
+            present_slot_xform(l, gen_idx[k], rr, NULL, 0, xform, -1) == 0)
             continue;
         vkp_framegen_pacer_abort();
         for (int j = k; j < m; j++)
@@ -1972,7 +1979,7 @@ static int show_generated_t2(struct layer *l, const int *gen_idx, int m, int rea
     vkp_framegen_queue_shown(m);
     if (use_rot) {
         plan_output(m, m);
-        if (present_slot_xform(l, real_rot_idx, rr, NULL, 0, xform) != 0) {
+        if (present_slot_xform(l, real_rot_idx, rr, NULL, 0, xform, -1) != 0) {
             vkp_framegen_pacer_abort();
             slots_idle(l, &real_rot_idx, 0, 1);
             g_group_index = 0;

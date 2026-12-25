@@ -267,6 +267,8 @@ VkImage vkp_effects_run(VkCommandBuffer cmd, VkImage scene, int sw, int sh, int 
     return scene;
 }
 
+static int finish_unwaited_pass(void) { return 0; }
+
 #include "present_functions.inc"
 
 #if HAS_COVER_HELPERS
