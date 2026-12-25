@@ -1,0 +1,33 @@
+From: Kurt Himebauch <136133082+xXJSONDeruloXx@users.noreply.github.com>
+Subject: [PATCH] util: include cstdint.
+
+GCC 13 stopped including it through other standard headers, so 1.10.3 does
+not build with the MinGW of Ubuntu 24.04 without it.
+---
+ src/util/config/config.h | 1 +
+ src/util/util_bit.h      | 1 +
+ 2 files changed, 2 insertions(+)
+
+diff --git a/src/util/config/config.h b/src/util/config/config.h
+index f947272c..51f209d7 100644
+--- a/src/util/config/config.h
++++ b/src/util/config/config.h
+@@ -1,5 +1,6 @@
+ #pragma once
+ 
++#include <cstdint>
+ #include <string>
+ #include <unordered_map>
+ 
+diff --git a/src/util/util_bit.h b/src/util/util_bit.h
+index 7682ace8..70afccde 100644
+--- a/src/util/util_bit.h
++++ b/src/util/util_bit.h
+@@ -16,6 +16,7 @@
+ #include "util_likely.h"
+ #include "util_math.h"
+ 
++#include <cstdint>
+ #include <cstring>
+ #include <iterator>
+ #include <type_traits>

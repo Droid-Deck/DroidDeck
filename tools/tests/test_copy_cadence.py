@@ -24,6 +24,7 @@ class CopyCadenceTest(unittest.TestCase):
 #define ASC_VISIBILITY_SHOW 1
 #define ASC_VISIBILITY_HIDE 0
 #define ASC_TRANSPARENCY_OPAQUE 1
+#define DROIDDECK_ADATASPACE_SRGB 142671872
 typedef int ASurfaceTransaction, AHardwareBuffer;
 typedef struct { int a,b,c,d; } ARect;
 static struct layer { int shown; } g_layers[2];
@@ -41,8 +42,8 @@ static struct {
     int *(*txCreate)(void), *(*createFromWindow)(int, const char *);
     void (*txApply)(int *), (*setVisibility)(int *, int *, int);
     void (*txDelete)(int *, ...), (*setBuffer)(int *, ...), (*setBufferTransparency)(int *, ...),
-         (*setZOrder)(int *, ...), (*setGeometry)(int *, ...), (*reparent)(int *, ...), (*release)(int *, ...);
-} api = {create, surface, apply, visibility, noop, noop, noop, noop, noop, noop, noop};
+         (*setZOrder)(int *, ...), (*setGeometry)(int *, ...), (*reparent)(int *, ...), (*release)(int *, ...), (*setColor)(int *, ...);
+} api = {create, surface, apply, visibility, noop, noop, noop, noop, noop, noop, noop, noop};
 static int load_api(void) { return 0; }
 static int vkp_window(void) { return 1; }
 static int *g_blank = objects;

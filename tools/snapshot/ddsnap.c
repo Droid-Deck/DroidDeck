@@ -39,6 +39,7 @@
 #include <sys/prctl.h>
 #include <sys/ptrace.h>
 #include <sys/resource.h>
+#include <sys/statvfs.h>
 #include <sys/signalfd.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -67,6 +68,8 @@
 #define PATH_LEN 512
 #define CHUNK (8UL << 20)
 #define SPARSE_WINDOW (1UL << 20)
+#define SAVED_BLOCK 65536UL
+#define SAVED_RECORD (SAVED_BLOCK + 2 * sizeof(uint64_t))
 #define PM_PRESENT (1ULL << 63)
 #define PM_SWAPPED (1ULL << 62)
 #define PM_FILE (1ULL << 61)
@@ -369,13 +372,44 @@ static void release_seized(void) {
   nseized = 0;
 }
 
+static int vk_lock = -1;
+
+// Keeps ddspill from replacing memory of a process until this one exits, so that no request to a Vulkan shim is lost to it.
+// A save takes it before its first request: from then on it can always ask for a rebuild.
+static int vk_lock_take(void) {
+  if (vk_lock < 0) {
+    char path[PATH_LEN];
+    const char *root = getenv("DDNATV_ROOT");
+    snprintf(path, sizeof(path), "%s/tmp/.dd-zram.move", root ? root : "");
+    vk_lock = open(path, O_RDONLY | O_CLOEXEC);
+    if (vk_lock < 0) return errno == ENOENT ? 0 : -1;
+  }
+  for (int waited = 0; flock(vk_lock, LOCK_SH | LOCK_NB) != 0; waited++) {
+    if ((errno != EWOULDBLOCK && errno != EINTR) || waited >= 2000) return -1;
+    usleep(1000);
+  }
+  return 0;
+}
+
+// The tests run under an emulator that has no process_vm_writev.
+#ifndef VK_WRITEV
+#define VK_WRITEV(pid, local, remote) rsys(SYS_process_vm_writev, pid, (long)(local), 1, (long)(remote), 1, 0)
+#endif
+
+static long vk_ask(pid_t pid, uint64_t control, const int32_t req[2]) {
+  struct iovec local = {(void *)req, 2 * sizeof(*req)}, remote = {(void *)(uintptr_t)control, 2 * sizeof(*req)};
+  long wrote = VK_WRITEV(pid, &local, &remote);
+  if (wrote != 2 * (long)sizeof(*req)) errno = wrote < 0 ? (int)-wrote : EIO;
+  return wrote;
+}
+
 static void vk_rebuild_asked(void) {
   for (int i = 0; i < vk_nasked; i++) {
     // request 3: a rebuild in a process that was never stopped, with no broker; state 5: rebuilding, until
     // the shim reports 3 (or a failure)
     int32_t req[2] = {3, 5};
-    struct iovec local = {req, sizeof(req)}, remote = {(void *)(uintptr_t)vk_asked_ctl[i], sizeof(req)};
-    rsys(SYS_process_vm_writev, vk_asked_pid[i], (long)&local, 1, (long)&remote, 1, 0);
+    if (vk_ask(vk_asked_pid[i], vk_asked_ctl[i], req) != sizeof(req))
+      fprintf(stderr, "ddsnap: process %d could not be asked to rebuild: %s\n", vk_asked_pid[i], strerror(errno));
   }
 }
 
@@ -660,6 +694,54 @@ static int read_text(const char *path, char *buf, size_t len) {
   syscall(SYS_close, fd);
   buf[have] = 0;
   return (int)have;
+}
+
+// Variables by which other programs tell what a process belongs to: its game, its prefix, its Proton. Without
+// CONFIG_CHECKPOINT_RESTORE, as on Android, the kernel refuses PR_SET_MM_MAP and /proc/<pid>/environ goes on
+// showing the environment the restorer was started with, so it is started with the saved process's values.
+static int tells_the_owner(const char *entry) {
+  static const char *const names[] = {"SteamAppId=", "SteamGameId=", "STEAM_COMPAT_", "PROTON_",
+                                      "WINEPREFIX=", "DROIDDECK_EPIC_HIDDEN=", "DD_CDP_PORT="};
+  for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+    if (!strncmp(entry, names[i], strlen(names[i]))) return strchr(entry, '=') != NULL;
+  return 0;
+}
+
+static char owner_env[1 << 18];
+
+// Read from /proc rather than from the saved memory: that leaves out a restorer's stack, which is where the
+// kernel looks in a process loaded before.
+static void save_owner_environment(const char *dir, int32_t vpid, pid_t target) {
+  char path[64], name[64];
+  snprintf(path, sizeof(path), "/proc/%d/environ", target);
+  snprintf(name, sizeof(name), "p%d.env", vpid);
+  int n = read_text(path, owner_env, sizeof(owner_env));
+  int out = open_out(dir, name);
+  for (char *e = owner_env; e < owner_env + n; e += strlen(e) + 1)
+    if (tells_the_owner(e)) write_all(out, e, strlen(e) + 1);
+  syscall(SYS_close, out);
+}
+
+static void take_owner_environment(const char *dir, int32_t vpid) {
+  extern char **environ;
+  // a restorer started by its parent's still has the parent's
+  for (char **e = environ; *e;) {
+    char *equals = tells_the_owner(*e) ? strchr(*e, '=') : NULL;
+    char *variable = equals ? strndup(*e, (size_t)(equals - *e)) : NULL;
+    if (!variable || unsetenv(variable) != 0) e++;
+    free(variable);
+  }
+  char path[PATH_LEN + 64];
+  snprintf(path, sizeof(path), "%s/p%d.env", dir, vpid);
+  int n = read_text(path, owner_env, sizeof(owner_env));
+  for (char *e = owner_env; e < owner_env + n;) {
+    char *next = e + strlen(e) + 1, *equals = strchr(e, '=');
+    if (equals) {
+      *equals = 0;
+      setenv(e, equals + 1, 1);
+    }
+    e = next;
+  }
 }
 
 /* ----------------------------------------------- ELF symbol of a file */
@@ -1404,6 +1486,15 @@ static int eventfd_semaphore(int fd, const char *reported, uint64_t count) {
   return 0;
 }
 
+static int can_read(int fd) {
+  long flags = syscall(SYS_fcntl, fd, F_GETFL);
+  return flags >= 0 && !(flags & O_PATH) && (flags & O_ACCMODE) != O_WRONLY;
+}
+
+static int memfile_link(const char *link) {
+  return strstr(link, "(deleted)") || !strncmp(link, "/memfd:", 7) || strstr(link, "/shm/");
+}
+
 // Returns the object a descriptor refers to, creating it on first sight; -1 for ordinary files.
 static int classify(int ofd, const char *link, const char *info, int owner_index, int fdnum) {
   (void)fdnum;
@@ -1411,7 +1502,7 @@ static int classify(int ofd, const char *link, const char *info, int owner_index
   if (fstat(ofd, &st) != 0) return -1;
   int anon = anon_link(link);
   int existing = anon ? anon_find(ofd, link) : obj_find((uint64_t)st.st_dev, (uint64_t)st.st_ino);
-  if (existing >= 0 && objs[existing].kind == OBJ_MEMFILE && (objs[existing].flags & MEMFILE_PARTIAL)) {
+  if (existing >= 0 && objs[existing].kind == OBJ_MEMFILE && (objs[existing].flags & MEMFILE_PARTIAL) && can_read(ofd)) {
     objs[existing].data_len = 0;
     save_contents(&objs[existing], ofd);  // first seen through a private view of it
   }
@@ -1431,7 +1522,7 @@ static int classify(int ofd, const char *link, const char *info, int owner_index
   else if (!strcmp(link, "anon_inode:inotify")) kind = OBJ_INOTIFY;
   else if (!strcmp(link, "anon_inode:[pidfd]")) kind = OBJ_PIDFD;
   else if (S_ISCHR(st.st_mode)) kind = OBJ_DEV;
-  else if (S_ISREG(st.st_mode) && (strstr(link, "(deleted)") || !strncmp(link, "/memfd:", 7) || strstr(link, "/shm/")))
+  else if (S_ISREG(st.st_mode) && memfile_link(link))
     kind = OBJ_MEMFILE;
   else return -1;  // ordinary files are reopened by path per descriptor
   int id = obj_new(kind, anon ? 0 : (uint64_t)st.st_dev, anon ? 0 : (uint64_t)st.st_ino);
@@ -1555,6 +1646,7 @@ static int classify(int ofd, const char *link, const char *info, int owner_index
     case OBJ_MEMFILE:
       o->deleted = strstr(link, "(deleted)") != NULL || !strncmp(link, "/memfd:", 7);
       save_contents(o, ofd);
+      if (!can_read(ofd)) o->flags |= MEMFILE_PARTIAL;
       break;
     default:
       break;
@@ -1631,10 +1723,13 @@ static int gpu_mapping(const char *path) { return strstr(path, "kgsl-3d0") != NU
 // to empty memory: that session is refused.
 static int dmabuf_mapping(const char *path) { return !strncmp(path, "/dmabuf:", 8); }
 
+static int held_descriptor(uint64_t dev, uint64_t ino);
+
 static void memfile_fill(struct snap_obj *o, const struct snap_vma *v, char *buf, int shared) {
   char mp[96];
   snprintf(mp, sizeof(mp), "/proc/%d/map_files/%" PRIx64 "-%" PRIx64, target, v->start, v->end);
   int mf = (int)syscall(SYS_openat, AT_FDCWD, mp, O_RDONLY | O_CLOEXEC, 0);
+  if (mf < 0) mf = held_descriptor(o->dev, o->ino);
   o->data_len = 0;
   if (mf >= 0) {
     save_contents(o, mf);
@@ -1709,8 +1804,8 @@ static void memfile_fill(struct snap_obj *o, const struct snap_vma *v, char *buf
     } else if (peek_mem(a, buf, step) != (long)step) {
       memset(buf, 0, step);
     }
-    for (size_t b = 0; b < step; b += 65536) {
-      size_t len = step - b > 65536 ? 65536 : step - b;
+    for (size_t b = 0; b < step; b += SAVED_BLOCK) {
+      size_t len = step - b > SAVED_BLOCK ? SAVED_BLOCK : step - b;
       if (all_zero(buf + b, len)) continue;
       uint64_t head[2] = {v->offset + (a - v->start) + b, len};
       obj_append(o, head, sizeof(head));
@@ -1722,11 +1817,12 @@ static void memfile_fill(struct snap_obj *o, const struct snap_vma *v, char *buf
 
 // Deleted files a process of the set holds open or maps shared: a save keeps those whole, from that
 // descriptor or mapping, so a private view of one can come back as a view of it.
-#define MAX_SHARED_FILES 4096
-static struct {
+static struct shared_holder {
   uint64_t dev, ino;
-} shared_files[MAX_SHARED_FILES];
-static int nshared_files;
+  pid_t pid;
+  int fd;
+} *shared_files;
+static int nshared_files, shared_files_room;
 
 static int shared_file(uint64_t dev, uint64_t ino) {
   for (int i = 0; i < nshared_files; i++)
@@ -1734,10 +1830,39 @@ static int shared_file(uint64_t dev, uint64_t ino) {
   return 0;
 }
 
-static void note_shared_file(uint64_t dev, uint64_t ino) {
-  if (shared_file(dev, ino) || nshared_files == MAX_SHARED_FILES) return;
-  shared_files[nshared_files].dev = dev;
-  shared_files[nshared_files++].ino = ino;
+static void note_shared_file(uint64_t dev, uint64_t ino, pid_t pid, int fd) {
+  int i = 0;
+  while (i < nshared_files && (shared_files[i].dev != dev || shared_files[i].ino != ino)) i++;
+  if (i < nshared_files && (shared_files[i].fd >= 0 || fd < 0)) return;
+  if (i == shared_files_room) {
+    int room = shared_files_room ? shared_files_room * 2 : 256;
+    struct shared_holder *grown = realloc(shared_files, (size_t)room * sizeof(*grown));
+    if (!grown && vk_nasked) die("out of memory");
+    if (!grown) give_up("out of memory");
+    shared_files = grown;
+    shared_files_room = room;
+  }
+  shared_files[i].dev = dev;
+  shared_files[i].ino = ino;
+  shared_files[i].pid = pid;
+  shared_files[i].fd = fd;
+  if (i == nshared_files) nshared_files++;
+}
+
+static int held_descriptor(uint64_t dev, uint64_t ino) {
+  for (int i = 0; i < nshared_files; i++) {
+    if (shared_files[i].dev != dev || shared_files[i].ino != ino) continue;
+    if (shared_files[i].fd < 0) return -1;
+    int pidfd = (int)syscall(SYS_pidfd_open, shared_files[i].pid, 0);
+    if (pidfd < 0) return -1;
+    int fd = (int)syscall(SYS_pidfd_getfd, pidfd, shared_files[i].fd, 0);
+    syscall(SYS_close, pidfd);
+    struct stat st;
+    if (fd >= 0 && fstat(fd, &st) == 0 && (uint64_t)st.st_dev == dev && (uint64_t)st.st_ino == ino) return fd;
+    if (fd >= 0) syscall(SYS_close, fd);
+    return -1;
+  }
+  return -1;
 }
 
 static void note_shared_files(const pid_t *pids, int count) {
@@ -1751,11 +1876,11 @@ static void note_shared_files(const pid_t *pids, int count) {
       if (e->d_name[0] == '.') continue;
       snprintf(path, sizeof(path), "/proc/%d/fd/%s", pids[i], e->d_name);
       ssize_t n = readlink(path, link, sizeof(link) - 1);
-      struct stat st;
+      struct stat st, held;
       if (n <= 0) continue;
       link[n] = 0;
-      if (strstr(link, "(deleted)") && stat(path, &st) == 0 && S_ISREG(st.st_mode))
-        note_shared_file((uint64_t)st.st_dev, (uint64_t)st.st_ino);
+      if (strstr(link, "(deleted)") && lstat(path, &held) == 0 && stat(path, &st) == 0 && S_ISREG(st.st_mode))
+        note_shared_file((uint64_t)st.st_dev, (uint64_t)st.st_ino, pids[i], held.st_mode & S_IRUSR ? atoi(e->d_name) : -1);
     }
     if (d) closedir(d);
     snprintf(path, sizeof(path), "/proc/%d/maps", pids[i]);
@@ -1769,7 +1894,7 @@ static void note_shared_files(const pid_t *pids, int count) {
           sscanf(line, "%" SCNx64 "-%" SCNx64 " %7s %" SCNx64 " %15s %llu", &start, &end, perms, &offset, dev, &ino) < 6 ||
           perms[3] != 's' || sscanf(dev, "%x:%x", &maj, &min) != 2)
         continue;
-      note_shared_file(makedev(maj, min), ino);
+      note_shared_file(makedev(maj, min), ino, pids[i], -1);
     }
     if (f) fclose(f);
   }
@@ -2143,7 +2268,7 @@ static int has_vk_control_thread(pid_t pid) {
   return found;
 }
 
-// The Vulkan snapshot shim's control word in a running process: {request, state, generation, failures}.
+// The Vulkan snapshot shim's control word in a running process: {request, state, generation, failures, memory}.
 static uint64_t vk_control_of(pid_t pid) {
   if (!has_vk_control_thread(pid)) return 0;
   char path[64], line[1024 + PATH_LEN];
@@ -2163,21 +2288,257 @@ static uint64_t vk_control_of(pid_t pid) {
   return found;
 }
 
-// Asks the process's shim to wait for the GPU, save what lives only there and release the driver, while
-// the process still runs; it answers state 2.
-static int vk_request(pid_t pid, uint64_t control) {
+#define STORAGE_MARGIN (256ull << 20)
+
+struct shared_file {
+  uint64_t dev, ino, size, end, base, words, first;
+  uint64_t *held;
+  int partial;
+};
+
+struct shared_files {
+  struct shared_file *at;
+  int count, room, open;
+};
+
+static struct shared_file *shared_file_of(struct shared_files *files, uint64_t dev, uint64_t ino) {
+  for (int i = 0; i < files->count; i++)
+    if (files->at[i].dev == dev && files->at[i].ino == ino) return &files->at[i];
+  if (files->count == files->room) {
+    int room = files->room ? files->room * 2 : 256;
+    void *grown = realloc(files->at, (size_t)room * sizeof(*files->at));
+    if (!grown) give_up("out of memory");
+    files->at = grown;
+    files->room = room;
+  }
+  files->at[files->count] = (struct shared_file){.dev = dev, .ino = ino};
+  return &files->at[files->count++];
+}
+
+static void add_open_files(struct shared_files *files, pid_t pid) {
+  char path[320], link[PATH_LEN];
+  snprintf(path, sizeof(path), "/proc/%d/fd", pid);
+  DIR *d = opendir(path);
+  if (!d) return;
+  struct dirent *e;
+  while ((e = readdir(d))) {
+    struct stat st;
+    snprintf(path, sizeof(path), "/proc/%d/fd/%s", pid, e->d_name);
+    long n = syscall(SYS_readlinkat, AT_FDCWD, path, link, sizeof(link) - 1);
+    if (n <= 0) continue;
+    link[n] = 0;
+    if (!memfile_link(link) || syscall(SYS_newfstatat, AT_FDCWD, path, &st, AT_SYMLINK_NOFOLLOW) != 0 || !(st.st_mode & S_IRUSR)) continue;
+    if (syscall(SYS_newfstatat, AT_FDCWD, path, &st, 0) != 0 || !S_ISREG(st.st_mode)) continue;
+    struct shared_file *file = shared_file_of(files, st.st_dev, st.st_ino);
+    file->size = (uint64_t)st.st_blocks * 512;
+  }
+  closedir(d);
+}
+
+static int saved_whole(const char *link, int private_view, uint64_t dev, uint64_t ino) {
+  if (!private_view || !strncmp(link, "/memfd:", 7)) return 1;
+  return strstr(link, "(deleted)") && (strstr(link, "/shm/") || shared_file(dev, ino));
+}
+
+static int copied_from_shared(const char *link, const char *perms, uint64_t length) {
+  return perms[0] == 'r' && perms[3] == 's' && length <= (4u << 20) && strncmp(link, "/dev/", 5) && !gpu_mapping(link) && !dmabuf_mapping(link);
+}
+
+static int copied_from_deleted(const char *link, const char *perms) {
+  return perms[0] == 'r' && perms[3] == 'p' && strstr(link, "(deleted)") && strncmp(link, "/dev/", 5);
+}
+
+static int hold_pages(struct shared_file *file, uint64_t first, const uint64_t *entries, uint64_t count) {
+  uint64_t from = first / 64, to = (first + count + 63) / 64;
+  if (file->words) {
+    if (file->base < from) from = file->base;
+    if (file->base + file->words > to) to = file->base + file->words;
+  }
+  if (to - from > file->words) {
+    if (file->words && from == file->base && to - from < 2 * file->words) to = from + 2 * file->words;
+    uint64_t *grown = calloc(to - from, sizeof(*grown));
+    if (!grown) return 0;
+    if (file->words) memcpy(grown + (file->base - from), file->held, file->words * sizeof(*grown));
+    free(file->held);
+    file->held = grown;
+    file->base = from;
+    file->words = to - from;
+  }
+  for (uint64_t i = 0; i < count; i++) {
+    uint64_t at = first + i - file->base * 64;
+    if (entries[i] & (PM_PRESENT | PM_SWAPPED)) file->held[at / 64] |= 1ull << at % 64;
+  }
+  return 1;
+}
+
+static int hold_view(struct shared_file *file, pid_t pid, uint64_t start, uint64_t length, uint64_t offset) {
+  char path[64];
+  uint64_t entries[512], page = (uint64_t)sysconf(_SC_PAGESIZE);
+  snprintf(path, sizeof(path), "/proc/%d/pagemap", pid);
+  int pagemap = open(path, O_RDONLY | O_CLOEXEC);
+  if (pagemap < 0) return 0;
+  int known = 1;
+  for (uint64_t done = 0, pages = length / page; known && done < pages; done += 512) {
+    uint64_t count = pages - done < 512 ? pages - done : 512;
+    known = pread(pagemap, entries, count * 8, (off_t)((start / page + done) * 8)) == (ssize_t)(count * 8) &&
+            hold_pages(file, offset / page + done, entries, count);
+  }
+  close(pagemap);
+  return known;
+}
+
+static uint64_t object_size(const struct shared_file *file, int open) {
+  if (open) return file->size;
+  const uint64_t pages = SAVED_BLOCK / (uint64_t)sysconf(_SC_PAGESIZE);
+  uint64_t blocks = 0;
+  for (uint64_t shift = 0; shift < pages; shift++) {
+    uint64_t found = 0, last = UINT64_MAX;
+    for (uint64_t i = 0; i < file->words; i++)
+      for (uint64_t left = file->held[i]; left; left &= left - 1) {
+        uint64_t block = ((file->base + i) * 64 + (uint64_t)__builtin_ctzll(left) + shift) / pages;
+        found += block != last;
+        last = block;
+      }
+    if (found > blocks) blocks = found;
+  }
+  uint64_t size = file->size + blocks * SAVED_RECORD;
+  return size > file->end ? file->end : size;
+}
+
+static void free_shared_files(struct shared_files *files) {
+  for (int i = 0; i < files->count; i++) free(files->at[i].held);
+  free(files->at);
+}
+
+static void add_mapped_files(struct shared_files *files, pid_t pid, const char *table, uint64_t *copies) {
+  char path[320], line[1024 + PATH_LEN];
+  snprintf(path, sizeof(path), "/proc/%d/%s", pid, table);
+  FILE *f = fopen(path, "re");
+  if (!f) return;
+  struct shared_file *file = NULL;
+  int counted = 0;
+  unsigned long long kb;
+  while (fgets(line, sizeof(line), f)) {
+    char perms[8];
+    unsigned major, minor;
+    unsigned long long start, end, offset, ino;
+    int name = 0;
+    if (sscanf(line, "%llx-%llx %7s %llx %x:%x %llu %n", &start, &end, perms, &offset, &major, &minor, &ino, &name) < 7) {
+      if (file && !counted && sscanf(line, "Rss: %llu", &kb) == 1) file->size += (kb << 10) / (uint64_t)sysconf(_SC_PAGESIZE) * SAVED_RECORD;
+      if (file && sscanf(line, "Swap: %llu", &kb) == 1) file->size += counted ? kb << 10 : (kb << 10) / (uint64_t)sysconf(_SC_PAGESIZE) * SAVED_RECORD;
+      continue;
+    }
+    file = NULL;
+    if (!name || !ino) continue;
+    const char *link = line + name;
+    uint64_t length = end - start, held = UINT64_MAX;
+    if (!memfile_link(link)) {
+      if (copied_from_shared(link, perms, length)) *copies += length;
+      continue;
+    }
+    struct stat st;
+    snprintf(path, sizeof(path), "/proc/%d/map_files/%llx-%llx", pid, start, end);
+    if (syscall(SYS_newfstatat, AT_FDCWD, path, &st, 0) == 0) held = (uint64_t)st.st_blocks * 512;
+    if (!saved_whole(link, perms[3] == 'p', makedev(major, minor), ino)) {
+      if (copied_from_deleted(link, perms)) *copies += held < length ? held : length;
+      continue;
+    }
+    struct shared_file *seen = shared_file_of(files, makedev(major, minor), ino);
+    if (seen - files->at < files->open) continue;
+    if (held != UINT64_MAX) {
+      free(seen->held);
+      *seen = (struct shared_file){.dev = seen->dev, .ino = seen->ino, .size = held, .end = held};
+      continue;
+    }
+    if (!seen->end) seen->partial = perms[3] == 'p';
+    else if (seen->partial && !seen->first) seen->first = object_size(seen, 0);
+    if (seen->partial && perms[3] == 's') {
+      *copies += seen->first;
+      seen->partial = 0;
+    }
+    if (seen->end < offset + length) seen->end = offset + length;
+    file = seen;
+    counted = hold_view(seen, pid, start, length, offset);
+  }
+  fclose(f);
+}
+
+static uint64_t shared_size(const pid_t *list, int count) {
+  struct shared_files files = {0};
+  uint64_t total = 0;
+  note_shared_files(list, count);
+  for (int i = 0; i < count; i++) add_open_files(&files, list[i]);
+  files.open = files.count;
+  for (int i = 0; i < count; i++) add_mapped_files(&files, list[i], "smaps", &total);
+  for (int i = 0; i < files.count; i++) total += object_size(&files.at[i], i < files.open);
+  free_shared_files(&files);
+  return total;
+}
+
+static uint64_t save_size(const pid_t *list, const uint64_t *vk, int count) {
+  uint64_t total = shared_size(list, count);
+  for (int i = 0; i < count; i++) {
+    char path[64], text[2048];
+    snprintf(path, sizeof(path), "/proc/%d/smaps_rollup", list[i]);
+    if (read_text(path, text, sizeof(text)) > 0) {
+      static const char *const kept[] = {"\nAnonymous:", "\nSwap:"};
+      for (int k = 0; k < 2; k++) {
+        const char *at = strstr(text, kept[k]);
+        if (at) total += strtoull(at + strlen(kept[k]), NULL, 10) << 10;
+      }
+    }
+    uint64_t gpu = 0;
+    struct iovec l = {&gpu, sizeof(gpu)}, r = {(void *)(uintptr_t)(vk[i] + 16), sizeof(gpu)};
+    if (vk[i] && rsys(SYS_process_vm_readv, list[i], (long)&l, 1, (long)&r, 1, 0) == sizeof(gpu)) total += gpu;
+  }
+  return total;
+}
+
+static void refuse_without_room(const char *dir, uint64_t size) {
+  struct statvfs fs;
+  if (statvfs(dir, &fs) != 0) return;
+  uint64_t room = (uint64_t)fs.f_bavail * fs.f_frsize, needed = size + STORAGE_MARGIN;
+  say("the save takes about %llu MB, %llu MB free", (unsigned long long)(size >> 20), (unsigned long long)(room >> 20));
+  if (room < needed)
+    refuse("not enough storage to freeze: %llu MB free, %llu MB needed", (unsigned long long)(room >> 20), (unsigned long long)(needed >> 20));
+}
+
+static int32_t vk_settled(pid_t pid, uint64_t control) {
+  int32_t now[2] = {0, 0};
   // A failed save before this one had the shim build its GPU state again: let that finish first.
   for (int waited = 0; waited < 60000; waited += 20) {
-    int32_t now[2] = {0, 0};
     struct iovec l = {now, sizeof(now)}, r = {(void *)(uintptr_t)control, sizeof(now)};
-    if (rsys(SYS_process_vm_readv, pid, (long)&l, 1, (long)&r, 1, 0) != sizeof(now)) break;
-    if (now[0] != 2 && now[1] != 5) break;
+    if (rsys(SYS_process_vm_readv, pid, (long)&l, 1, (long)&r, 1, 0) != sizeof(now)) return 0;
+    if (now[0] != 2 && now[1] != 5) return now[1];
     struct timespec t = {0, 20000000};
     nanosleep(&t, NULL);
   }
+  return -2;
+}
+
+static void end_without_gpu_state(const pid_t *list, const uint64_t *vk, int count) {
+  for (int i = 0; i < count; i++) {
+    int32_t state = vk[i] ? vk_settled(list[i], vk[i]) : 0;
+    if (state == -1 || state == -2) die("process %d did not get its GPU state back after an earlier save", list[i]);
+  }
+}
+
+// Asks the process's shim to wait for the GPU, save what lives only there and release the driver, while
+// the process still runs; it answers state 2.
+static int vk_request(pid_t pid, uint64_t control) {
+  vk_settled(pid, control);
   int32_t req[2] = {1, 0};
-  struct iovec local = {req, sizeof(req)}, remote = {(void *)(uintptr_t)control, sizeof(req)};
-  return rsys(SYS_process_vm_writev, pid, (long)&local, 1, (long)&remote, 1, 0) == sizeof(req) ? 0 : -1;
+  return vk_ask(pid, control, req) == sizeof(req) ? 0 : -1;
+}
+
+static void vk_lock_for_save(void) {
+  if (!vk_nasked && vk_lock_take() != 0) give_up("the session's memory is being moved: %s", strerror(errno));
+}
+
+// Nothing of the session has changed until the first shim has been asked.
+static void vk_not_asked(pid_t pid) {
+  if (!vk_nasked) give_up("process %d's GPU state could not be asked for: %s", pid, strerror(errno));
+  die("process %d's GPU state could not be asked for", pid);
 }
 
 static int32_t vk_state(pid_t pid, uint64_t control) {
@@ -2587,6 +2948,36 @@ static void refuse_unreachable_mappings(const pid_t *list, const uint64_t *vk, i
   }
 }
 
+// The session's loop would start the next one, which the save would then hold: the file keeps it from that.
+static void end_spill_job(void) {
+  char path[PATH_LEN];
+  const char *root = getenv("DDNATV_ROOT");
+  snprintf(path, sizeof(path), "%s/tmp/.dd-zram.store.end", root ? root : "");
+  int fd = open(path, O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
+  if (fd >= 0) close(fd);
+}
+
+// ddspill holds a web helper for milliseconds at a time, and only one tracer can: each one ends between two pieces.
+static void end_spills(void) {
+  struct timespec wait = {0, 30 * 1000000};
+  end_spill_job();
+  for (int tries = 0, quiet = 0; tries < 100 && quiet < 2; tries++) {
+    int found = 0;
+    DIR *d = opendir("/proc");
+    struct dirent *e;
+    while (d && (e = readdir(d))) {
+      pid_t pid = (pid_t)atoi(e->d_name);
+      char path[64], name[32] = "";
+      snprintf(path, sizeof(path), "/proc/%d/comm", pid);
+      if (pid <= 0 || read_text(path, name, sizeof(name)) <= 0 || strcmp(name, "ddspill\n") || !process_alive(pid)) continue;
+      if (kill(pid, SIGTERM) == 0) found = 1;
+    }
+    if (d) closedir(d);
+    quiet = found ? 0 : quiet + 1;
+    nanosleep(&wait, NULL);
+  }
+}
+
 static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
   int64_t began = clock_ns(CLOCK_MONOTONIC), stopped = 0, written = 0;
   procs = xcalloc(MAX_PROCS, sizeof(*procs));
@@ -2596,6 +2987,7 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
   for (int i = 0; i < MAX_OBJS; i++) sock_dups[i] = anon_dups[i] = -1;
   long made = syscall(SYS_mkdirat, AT_FDCWD, dir, 0700);
   if (made != 0 && made != -EEXIST) die("mkdir %s: %ld", dir, made);
+  end_spills();
   pid_t list[MAX_PROCS];
   int count;
   collect_set(roots, nroots, list, &count);
@@ -2610,13 +3002,16 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
     vk_controls[i] = vk_control_of(list[i]);
     if (vk_controls[i]) waves[i] = display_server_wave(list[i]);
   }
+  end_without_gpu_state(list, vk_controls, count);
   refuse_unreachable_mappings(list, vk_controls, count);
+  refuse_without_room(dir, save_size(list, vk_controls, count));
   for (int wave = 0; wave < 3; wave++) {
     uint64_t asked[MAX_PROCS] = {0};
     for (int i = 0; i < count; i++) {
       if (!vk_controls[i] || waves[i] != wave) continue;
+      vk_lock_for_save();
       if (vk_request(list[i], vk_controls[i]) != 0) {
-        if (process_alive(list[i])) die("process %d's GPU state could not be asked for", list[i]);
+        if (process_alive(list[i])) vk_not_asked(list[i]);
         vk_controls[i] = 0;
         continue;
       }
@@ -2723,6 +3118,7 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
     nseized = nall;
     memcpy(seized, all, sizeof(pid_t) * (size_t)nall);
     dump_process_info(p);
+    save_owner_environment(dir, p->vpid, target);
     dump_fds(p, i);
     char name[64];
     snprintf(name, sizeof(name), "p%d.pages", p->vpid);
@@ -3221,6 +3617,62 @@ static int ip_rebind(const struct snap_obj *o) {
   return -1;
 }
 
+// Shared memory whose file was removed while in use (Chromium's) comes back as such a file, not as a memfd:
+// Android's policy does not let an app open a memfd again, so no read-only descriptor of one can be made, and
+// Chromium's new processes exit when a descriptor promised read-only is writable.
+static int removed_shm_file(const char *path, int id) {
+  const char *name = strrchr(path, '/');
+  char fresh[PATH_LEN + 48];
+  if (path[0] != '/' || !strstr(path, "/shm/")) return -1;
+  snprintf(fresh, sizeof(fresh), "%.*s/.ddsnap-%d-%d", (int)(name - path), path, (int)getpid(), id);
+  // the next save reads it back with " (deleted)" behind it
+  if (strlen(fresh) + sizeof(" (deleted)") > PATH_LEN) return -1;
+  int fd = (int)syscall(SYS_openat, AT_FDCWD, fresh, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+  if (fd >= 0) syscall(SYS_unlinkat, AT_FDCWD, fresh, 0);
+  return fd;
+}
+
+static int write_at(int fd, const char *buf, size_t len, uint64_t off) {
+  while (len > 0) {
+    long n = syscall(SYS_pwrite64, fd, buf, len, (long)off);
+    if (n == -EINTR) continue;
+    if (n <= 0) return -1;
+    buf += n;
+    len -= (size_t)n;
+    off += (uint64_t)n;
+  }
+  return 0;
+}
+
+static int fill_memfile(int fd, int data, const struct snap_obj *o) {
+  if (syscall(SYS_ftruncate, fd, (long)o->size) != 0) return -1;
+  int failed = 0;
+  char *buf = malloc(CHUNK);
+  if (o->flags & MEMFILE_SPARSE) {
+    // pieces: the holes between them stay holes
+    for (uint64_t at = 0; !failed && at + 16 <= o->data_len;) {
+      uint64_t head[2];
+      read_all(data, head, sizeof(head), (off_t)(o->data_off + at));
+      at += sizeof(head);
+      for (uint64_t done = 0; !failed && done < head[1]; done += CHUNK) {
+        size_t step = head[1] - done > CHUNK ? CHUNK : head[1] - done;
+        read_all(data, buf, step, (off_t)(o->data_off + at + done));
+        failed = write_at(fd, buf, step, head[0] + done) != 0;
+      }
+      at += head[1];
+    }
+  } else {
+    for (uint64_t at = 0; !failed && at < o->data_len; at += CHUNK) {
+      size_t step = o->data_len - at > CHUNK ? CHUNK : o->data_len - at;
+      read_all(data, buf, step, (off_t)(o->data_off + at));
+      failed = write_at(fd, buf, step, at) != 0;
+    }
+  }
+  free(buf);
+  if (failed) return -1;
+  return syscall(SYS_ftruncate, fd, (long)o->size) == 0 ? 0 : -1;
+}
+
 // Both ends of a TCP connection inside the set, as a new loopback connection: sv[0] for o, sv[1] for its peer.
 static int tcp_pair(const struct snap_obj *o, int sv[2]) {
   struct sockaddr_storage a;
@@ -3247,6 +3699,20 @@ static int tcp_pair(const struct snap_obj *o, int sv[2]) {
   if (sv[1] >= 0) return 0;
   if (sv[0] >= 0) close(sv[0]);
   return -1;
+}
+
+// The app and the native hook know the table of handed-off programs (struct ddh_table, hook/handoff.c) by its
+// name. Told by its contents: a session saved after an older version loaded it holds the table under another name.
+static const char *memfile_name(int data, const struct snap_obj *o) {
+  struct {
+    uint64_t at, len;
+    int32_t magic;
+  } head = {0};
+  size_t skip = o->flags & MEMFILE_SPARSE ? 0 : offsetof(__typeof__(head), magic);
+  size_t want = offsetof(__typeof__(head), magic) + sizeof(head.magic) - skip;
+  if (o->size != 64 + 1024 * 64 || o->data_len < want) return "ddsnap";
+  read_all(data, (char *)&head + skip, want, (off_t)o->data_off);
+  return !head.at && head.magic == 0x6464686f ? "ddnatv-handoff" : "ddsnap";
 }
 
 static void create_objects(void) {
@@ -3361,36 +3827,21 @@ static void create_objects(void) {
         char *path = o->path, clean[PATH_LEN];
         snprintf(clean, sizeof(clean), "%s", path);
         char *del = strstr(clean, " (deleted)");
-        if (del) *del = 0;
-        if (!o->deleted && clean[0] == '/') fd = (int)syscall(SYS_openat, AT_FDCWD, clean, O_RDWR | O_CREAT | O_TRUNC, 0600);
-        // A neutral name: the native hook closes memfds it takes for its own handoff table at every exec.
-        if (fd < 0) fd = (int)syscall(SYS_memfd_create, "ddsnap", MFD_ALLOW_SEALING);
-        if (fd >= 0) {
-          char *buf = malloc(CHUNK);
-          syscall(SYS_ftruncate, fd, (long)o->size);
-          if (o->flags & MEMFILE_SPARSE) {
-            // pieces: the holes between them stay holes
-            for (uint64_t at = 0; at + 16 <= o->data_len;) {
-              uint64_t head[2];
-              read_all(data, head, sizeof(head), (off_t)(o->data_off + at));
-              at += sizeof(head);
-              for (uint64_t done = 0; done < head[1]; done += CHUNK) {
-                size_t step = head[1] - done > CHUNK ? CHUNK : head[1] - done;
-                read_all(data, buf, step, (off_t)(o->data_off + at + done));
-                syscall(SYS_pwrite64, fd, buf, step, head[0] + done);
-              }
-              at += head[1];
-            }
-          } else {
-            for (uint64_t at = 0; at < o->data_len; at += CHUNK) {
-              size_t step = o->data_len - at > CHUNK ? CHUNK : o->data_len - at;
-              read_all(data, buf, step, (off_t)(o->data_off + at));
-              syscall(SYS_pwrite64, fd, buf, step, at);
-            }
+        if (del) {
+          *del = 0;
+          fd = removed_shm_file(clean, i);
+          if (fd >= 0 && fill_memfile(fd, data, o) == 0) break;
+          if (fd >= 0) {
+            // the storage is full, say: a memfd needs none
+            say("shared memory %d (%s): its file could not be written, a memfd takes its place", i, clean);
+            syscall(SYS_close, fd);
           }
-          free(buf);
-          syscall(SYS_ftruncate, fd, (long)o->size);
+          fd = -1;
         }
+        if (!o->deleted && clean[0] == '/') fd = (int)syscall(SYS_openat, AT_FDCWD, clean, O_RDWR | O_CREAT | O_TRUNC, 0600);
+        if (fd < 0) fd = (int)syscall(SYS_memfd_create, memfile_name(data, o), MFD_ALLOW_SEALING);
+        if (fd < 0) die("shared memory %d (%s) could not be recreated: %s", i, o->path, strerror(-fd));
+        if (fill_memfile(fd, data, o) != 0) die("shared memory %d (%s) could not be written", i, o->path);
         break;
       }
       case OBJ_DEV: {
@@ -3762,11 +4213,18 @@ static int saved_id(int32_t vpid) {
   return 0;
 }
 
+static int in_saved_vdso(uint64_t pc) {
+  for (int i = 0; i < nvmas; i++)
+    if (vmas[i].kind == VMA_VDSO && pc >= vmas[i].start && pc < vmas[i].end) return 1;
+  return 0;
+}
+
 static void retarget_waits(void) {
   for (int t = 0; t < nthreads; t++) {
     struct user_pt_regs *r = &threads[t].regs;
     int32_t id = 0;
-    int at = pc_in_code(r->pc) ? waited_id(r, *(const uint32_t *)(uintptr_t)r->pc, &id) : -1;
+    // A thread stopped in the vdso was reading a clock, and the vdso is not back in its place yet.
+    int at = pc_in_code(r->pc) && !in_saved_vdso(r->pc) ?waited_id(r, *(const uint32_t *)(uintptr_t)r->pc, &id) : -1;
     if (at < 0) continue;
     int32_t vpid = id > 0 ? id : -id;
     int32_t real = saved_id(vpid) ? restored_pid(vpid) : -1;
@@ -4002,12 +4460,13 @@ static void place_deferred(void) {
 
 static void wake_program(const struct snap_proc *p, struct stack_room extra) {
   place_deferred();
+  // Before the session's library looks at the filters this process has.
+  if (p->shift_addr) ((int (*)(int64_t, int64_t))p->shift_addr)(clock_shift[0], clock_shift[1]);
   for (int a = 0; a < 4 && p->arm_addr[a]; a++) {
     int (*arm)(int) = (int (*)(int))p->arm_addr[a];
     if (arm(PIDMAP_FD) != 0) say("pid translation not armed in %d", p->vpid);
   }
   if (p->rewatch_addr) ((void (*)(void))p->rewatch_addr)();
-  if (p->shift_addr) ((int (*)(int64_t, int64_t))p->shift_addr)(clock_shift[0], clock_shift[1]);
   mark_own_memory(extra);
   // glibc's own idea of the break, made the kernel's (raised above the saved heap at the start, see
   // raise_break()): its heap then grows from there as from a foreign sbrk, and shrinks only what it grew.
@@ -5280,8 +5739,8 @@ int main(int argc, char **argv) {
     if (!control) die("process %d has no Vulkan shim running", pid);
     int rebuild = !strcmp(argv[3], "rebuild");
     int32_t req[2] = {rebuild ? 3 : 1, 0};  // 3: the process was never stopped, and no broker runs
-    struct iovec local = {req, sizeof(req)}, remote = {(void *)(uintptr_t)control, sizeof(req)};
-    if (rsys(SYS_process_vm_writev, pid, (long)&local, 1, (long)&remote, 1, 0) != sizeof(req)) die("ask %d", pid);
+    if (vk_lock_take() != 0) die("the session's memory is being moved: %s", strerror(errno));
+    if (vk_ask(pid, control, req) != sizeof(req)) die("ask %d", pid);
     for (int waited = 0; waited < 60000; waited += 20) {
       int32_t s = vk_state(pid, control);
       if (s != 0) {
@@ -5311,6 +5770,7 @@ int main(int argc, char **argv) {
     setenv("DDSNAP_PROC", argv[3], 1);
     setenv("DDSNAP_DIR", snapdir, 1);
     setenv("DDSNAP_SELF", self_path, 1);
+    take_owner_environment(snapdir, procs[index].vpid);
     char *own[256];
     int n = 0;
     const struct snap_proc *p = &procs[index];

@@ -45,6 +45,8 @@ import androidx.compose.ui.unit.sp
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.stores.CatalogItem
+import com.droiddeck.launcher.stores.Store
+import com.droiddeck.launcher.stores.StoreGameSidecar
 import com.droiddeck.launcher.stores.StoreInstallRoot
 import com.droiddeck.launcher.stores.StoreLanguage
 import com.droiddeck.launcher.stores.StoreSizes
@@ -53,11 +55,12 @@ import com.droiddeck.launcher.stores.steam.SteamClient
 import com.droiddeck.launcher.stores.steam.SteamStore
 import com.droiddeck.launcher.stores.formatBytes
 import com.droiddeck.launcher.stores.gog.GogDownloadManager
+import com.droiddeck.launcher.stores.gog.GogMac
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun InstallWhereDialog(item: CatalogItem, onDismiss: () -> Unit) {
+internal fun InstallWhereDialog(item: CatalogItem, macBuild: GogMac.Build? = rememberMacBuild(item.id.takeIf { item.store == Store.GOG }), onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val shown = rememberShown(onDismiss)
@@ -68,16 +71,19 @@ internal fun InstallWhereDialog(item: CatalogItem, onDismiss: () -> Unit) {
     val focus = remember { List(targets.size) { FocusRequester() } }
     val askLanguage = StoreLanguage.selectable(item.store)
     val preferredLanguage = StoreLanguage.preferredCode(ctx)
-    var languages by remember { mutableStateOf(StoreLanguage.fallbackList(item.store)) }
-    var chosen by remember(preferredLanguage) { mutableStateOf(StoreLanguage.pick(languages, preferredLanguage)) }
-    var menuOpen by remember { mutableStateOf(false) }
+    var windowsLanguages by remember { mutableStateOf(StoreLanguage.fallbackList(item.store)) }
+    var mac by remember { mutableStateOf(item.extra[StoreGameSidecar.PLATFORM] == StoreGameSidecar.MAC) }
+    val build = macBuild?.takeIf { mac }
+    val languages = build?.languages?.ifEmpty { null } ?: windowsLanguages
+    var wanted by remember(preferredLanguage) { mutableStateOf(preferredLanguage) }
+    val chosen = StoreLanguage.pick(languages, wanted)
+    val selected = if (build == null) item.copy(extra = item.extra.filterValues { mac || it != StoreGameSidecar.MAC }) else item.copy(
+        sizeBytes = build.installedBytes(chosen), extra = item.extra + (StoreGameSidecar.PLATFORM to StoreGameSidecar.MAC))
     LaunchedEffect(Unit) { focusWithinFrames({ false }) { focus[defaultIndex] } }
     LaunchedEffect(item.key) {
-        if (item.store != com.droiddeck.launcher.stores.Store.GOG) return@LaunchedEffect
+        if (item.store != Store.GOG) return@LaunchedEffect
         val listed = withContext(Dispatchers.IO) { GogDownloadManager.listLanguages(ctx, item.id) }
-        if (listed.isEmpty()) return@LaunchedEffect
-        languages = listed
-        chosen = StoreLanguage.pick(listed, chosen)
+        if (listed.isNotEmpty()) windowsLanguages = listed
     }
     AppDialog(shown, close, "installWhere", wide = false, maxWidth = if (targets.size > 2) 600.dp else 440.dp) {
         Rise(0) {
@@ -92,26 +98,19 @@ internal fun InstallWhereDialog(item: CatalogItem, onDismiss: () -> Unit) {
                 )
             }
         }
-        if (askLanguage) Rise(1) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.stores_install_language), fontSize = 13.sp, color = colors.onSurfaceVariant)
-                Box(Modifier.weight(1f)) {
-                    ValueChip(StoreLanguage.displayName(chosen).ifEmpty { chosen }, menuOpen, modifier = Modifier.fillMaxWidth()) { menuOpen = !menuOpen }
-                    AnchoredMenu(menuOpen, { menuOpen = false }, title = stringResource(R.string.stores_install_language), compact = true) { first ->
-                        languages.forEachIndexed { i, code ->
-                            MenuItem(StoreLanguage.displayName(code).ifEmpty { code }, checked = code == chosen, focusRequester = if (i == 0) first else null) {
-                                chosen = code
-                                menuOpen = false
-                            }
-                        }
-                    }
-                }
+        if (macBuild != null) Rise(1) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                ChoiceRow(stringResource(R.string.stores_install_build), listOf(false, true), mac, { gogBuildName(it) }) { mac = it }
+                if (mac) Text(stringResource(R.string.gog_mac_hint), fontSize = 12.sp, color = colors.onSurfaceVariant)
             }
+        }
+        if (askLanguage) Rise(1) {
+            ChoiceRow(stringResource(R.string.stores_install_language), languages, chosen, { StoreLanguage.displayName(it).ifEmpty { it } }) { wanted = it }
         }
         Rise(if (askLanguage) 2 else 1) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 targets.forEachIndexed { i, t ->
-                    val needed = com.droiddeck.launcher.stores.StoreInstallRoot.estimatedBytesNeeded(item)
+                    val needed = com.droiddeck.launcher.stores.StoreInstallRoot.estimatedBytesNeeded(selected)
                     val freeBytes = t.freeBytes
                     val isLow = com.droiddeck.launcher.stores.StoreInstallRoot.insufficientSpace(needed, freeBytes)
                     val freeText = if (freeBytes < 0L) {
@@ -128,13 +127,48 @@ internal fun InstallWhereDialog(item: CatalogItem, onDismiss: () -> Unit) {
                         warning = isLow, modifier = Modifier.weight(1f),
                     ) {
                         SessionPrefs.setStoresInstallTarget(ctx, t.root.absolutePath)
-                        StoresState.install(ctx, item, t.root, if (askLanguage) chosen else null)
+                        StoresState.install(ctx, selected, t.root, if (askLanguage) chosen else null)
                         close()
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun <T> ChoiceRow(label: String, options: List<T>, chosen: T, name: @Composable (T) -> String, onPick: (T) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+        Text(label, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Box(Modifier.weight(1f)) {
+            ValueChip(name(chosen), open, modifier = Modifier.fillMaxWidth()) { open = !open }
+            AnchoredMenu(open, { open = false }, title = label, compact = true) { first ->
+                options.forEachIndexed { i, option ->
+                    MenuItem(name(option), checked = option == chosen, focusRequester = if (i == 0) first else null) {
+                        onPick(option)
+                        open = false
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun gogBuildName(mac: Boolean): String = stringResource(if (mac) R.string.stores_itch_build_macos else R.string.stores_itch_build_windows)
+
+/** The macOS build of the GOG game [id] when it can run here; null while unknown, and without a [id]. */
+@Composable
+internal fun rememberMacBuild(id: String?): GogMac.Build? {
+    val app = LocalContext.current.applicationContext
+    val build by produceState<GogMac.Build?>(null, id) {
+        value = null
+        if (id == null) return@produceState
+        value = withContext(Dispatchers.IO) { runCatching { GogMac.known(app, id) }.getOrNull() }
+        withContext(Dispatchers.IO) { runCatching { GogMac.find(app, id) } }.onSuccess { value = it }
+    }
+    return build
 }
 
 @Composable

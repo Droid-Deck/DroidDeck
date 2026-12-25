@@ -2,10 +2,12 @@ package com.droiddeck.launcher.ui
 
 import android.os.Looper
 import android.view.Choreographer
+import androidx.activity.ComponentActivity
 import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.platform.AndroidUiDispatcher
+import androidx.test.core.app.ActivityScenario
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
@@ -57,6 +59,14 @@ class RobolectricComposeRuleTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(1, ran.intValue)
         assertFalse(uiDispatchDropped())
+    }
+
+    @Test
+    fun anActivityStillLaunchesAfterTheMainFrameWasLost() {
+        val choreographer = Choreographer.getInstance()
+        Choreographer::class.java.getDeclaredField("mFrameScheduled").apply { isAccessible = true }.setBoolean(choreographer, true)
+        createRobolectricComposeRule()
+        ActivityScenario.launch(ComponentActivity::class.java).close()
     }
 
     @Test

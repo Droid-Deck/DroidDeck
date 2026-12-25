@@ -663,4 +663,17 @@ class LogRedactorTest {
             root.deleteRecursively()
         }
     }
+
+    @Test fun theCheapGatesLetEveryShapeThrough() {
+        assertEquals("peer <redacted:mac> up", redacted("peer aa-bb-cc-dd-ee-ff up"))
+        assertEquals("[12:00:01] <redacted:mac>", redacted("[12:00:01] aa:bb:cc:dd:ee:ff"))
+        assertEquals("at 10-20 <redacted:guid>", redacted("at 10-20 01234567-89ab-cdef-0123-456789abcdef"))
+        assertEquals("Account-Name = <redacted:account>", redacted("Account-Name = somebody"))
+        assertEquals("accounts: 2, account ID: <redacted:account>", redacted("accounts: 2, account ID: 1234"))
+        assertEquals("UserName=<redacted:account>", redacted("UserName=somebody"))
+        assertEquals("Loaded client id: <redacted:client>", redacted("Loaded client id: 123456"))
+        assertEquals("Adding peer server '<redacted:host>'", redacted("Adding peer server 'livingroom'"))
+        assertEquals("Client <redacted:client> (<redacted:host>)", redacted("Client 123456 (livingroom)"))
+        assertEquals("Guard code <redacted:code>", redacted("Guard code AB12C"))
+    }
 }

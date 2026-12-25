@@ -124,6 +124,19 @@ class MemoryReadoutTest {
         assertTrue(MemoryLog.line(device, split.copy(gpuKb = null)).endsWith("gpu ? MB"))
     }
 
+    @Test fun aLogThatStopsWithoutMemoryAndSwapEndedExhausted() {
+        fun logged(availableMb: Long, swapFreeMb: Long) = "12-24 12:35:39.926  9894 10270 I Memory  : " + MemoryLog.line(
+            MemoryReadout.Device(3538 * 1024L, availableMb * 1024, 2194 * 1024L, swapFreeMb * 1024),
+            MemoryReadout.Split(gameKb = 1024, droiddeckKb = 1024, gpuKb = null),
+        )
+        val other = "12-24 12:35:40.100  9894  9894 I SessionService: x"
+        assertTrue(MemoryLog.endsExhausted(sequenceOf(logged(900, 1000), logged(119, 0), other)))
+        assertFalse(MemoryLog.endsExhausted(sequenceOf(logged(119, 0), logged(900, 1000), other)))
+        assertFalse(MemoryLog.endsExhausted(sequenceOf(logged(119, 500))))
+        assertFalse(MemoryLog.endsExhausted(sequenceOf(logged(300, 0))))
+        assertFalse(MemoryLog.endsExhausted(sequenceOf(other)))
+    }
+
     @Test fun singlePassParsersIgnoreMalformedLinesAndSubstrings() {
         assertNull(MemoryReadout.parseMeminfo("OtherMemTotal: 100 kB\nMemAvailable: 50 kB\n"))
         assertNull(MemoryReadout.parseMeminfo("MemTotal: 100 MB\nMemAvailable: 50 kB\n"))

@@ -23,6 +23,11 @@ struct screen
 		const screen_size_t base = state.base_size( root );
 		return state.request( screen_fit( 0, 0, w, h, base.width, base.height, single_axis ), window, root, now );
 	}
+	screen_size_t show( unsigned long window, int w, int h, bool fullscreen, bool single_axis = true )
+	{
+		const screen_size_t base = state.base_size( root );
+		return state.request( screen_fit( 0, 0, w, h, base.width, base.height, single_axis, fullscreen ), window, root, now );
+	}
 
 	void configure( screen_size_t size )
 	{
@@ -212,6 +217,122 @@ static void test_another_change_of_the_screen_does_not_end_the_wait_early()
 	assert( !s.state.pending() );
 }
 
+static constexpr screen_size_t k_Wide = { 1590, 720 };
+static constexpr screen_size_t k_WideTall = { 1590, 749 };
+
+// A window with a menu bar, taller than the screen, that the program then makes full screen.
+static void test_a_tall_window_that_turns_full_screen_gets_the_base_size_back()
+{
+	screen s;
+	s.root = k_Wide;
+	assert( s.show( 1, 1280, 749, false ) == k_WideTall );
+	s.configure( k_WideTall );
+	assert( s.show( 1, 1590, 749, false ) == k_None );
+	assert( s.show( 1, 1590, 749, true ) == k_Wide );
+	assert( s.show( 1, 1590, 749, true ) == k_None && s.state.pending() );
+	s.configure( k_Wide );
+	assert( !s.state.pending() && !s.state.base );
+	for ( int i = 0; i < 3; i++ )
+		assert( s.show( 1, 1590, 749, true ) == k_None && !s.state.pending() );
+	assert( s.show( 1, 1590, 720, true ) == k_None );
+}
+
+static void test_full_screen_during_the_pending_grow()
+{
+	screen s;
+	s.root = k_Wide;
+	assert( s.show( 1, 1280, 749, false ) == k_WideTall );
+	assert( s.show( 1, 1280, 749, true ) == k_Wide );
+	s.configure( k_WideTall );
+	assert( s.show( 1, 1280, 749, true ) == k_None );
+	s.configure( k_Wide );
+	assert( !s.state.pending() && !s.state.base );
+	assert( s.show( 1, 1280, 749, true ) == k_None );
+}
+
+static void test_full_screen_before_the_window_covers_the_screen()
+{
+	screen s;
+	s.root = k_Wide;
+	assert( s.show( 1, 1280, 749, true ) == k_WideTall );
+	s.configure( k_WideTall );
+	assert( s.show( 1, 1590, 749, true ) == k_Wide );
+	s.configure( k_Wide );
+	assert( s.show( 1, 1590, 749, true ) == k_None && !s.state.pending() );
+}
+
+static void test_leaving_and_entering_full_screen_again()
+{
+	screen s;
+	s.root = k_Wide;
+	assert( s.show( 1, 1280, 749, false ) == k_WideTall );
+	s.configure( k_WideTall );
+	assert( s.show( 1, 1590, 749, true ) == k_Wide );
+	s.configure( k_Wide );
+	assert( s.show( 1, 1590, 720, true ) == k_None );
+	assert( s.show( 1, 1280, 749, false ) == k_WideTall );
+	s.configure( k_WideTall );
+	assert( s.show( 1, 1590, 749, true ) == k_Wide );
+	s.configure( k_Wide );
+}
+
+// 0130's case: the program asks for a full screen larger than the screen.
+static void test_a_larger_full_screen_window_keeps_the_larger_screen()
+{
+	const screen_size_t large = { 1920, 1080 };
+	screen s;
+	assert( s.show( 1, 1920, 1080, true ) == large );
+	s.configure( large );
+	assert( s.show( 1, 1920, 1080, true ) == k_None );
+
+	screen late;
+	assert( late.show( 1, 1920, 1080, false ) == large );
+	late.configure( large );
+	assert( late.show( 1, 1920, 1080, true ) == k_None && late.state.base == k_Base );
+
+	screen tall;
+	assert( tall.show( 1, 1280, 800, true ) == k_Tall );
+	tall.configure( k_Tall );
+	assert( tall.show( 1, 1280, 800, true ) == k_None && tall.state.base == k_Base );
+
+	screen steam_game;
+	assert( steam_game.show( 1, 1280, 800, false, false ) == k_Tall );
+	steam_game.configure( k_Tall );
+	assert( steam_game.show( 1, 1280, 800, true, false ) == k_None && steam_game.state.base == k_Base );
+}
+
+static void test_a_larger_full_screen_after_a_tall_window_is_not_held_back()
+{
+	const screen_size_t large = { 1920, 1080 };
+	screen s;
+	assert( s.show( 1, 900, 800, false ) == k_Tall );
+	s.configure( k_Tall );
+	assert( s.show( 1, 1920, 1080, true ) == large );
+	s.configure( large );
+	assert( s.show( 1, 1920, 1080, true ) == k_None && s.state.base == k_Base );
+}
+
+static void test_full_screen_after_the_focus_was_on_a_small_window()
+{
+	screen s;
+	s.root = k_Wide;
+	assert( s.show( 1, 1280, 749, false ) == k_WideTall );
+	s.configure( k_WideTall );
+	assert( s.show( 2, 800, 600, false ) == k_Wide );
+	s.configure( k_Wide );
+	assert( s.show( 1, 1590, 749, true ) == k_None && !s.state.pending() );
+}
+
+static void test_a_tall_window_that_stays_windowed_keeps_the_larger_screen()
+{
+	screen s;
+	s.root = k_Wide;
+	assert( s.show( 1, 1280, 749, false ) == k_WideTall );
+	s.configure( k_WideTall );
+	for ( int i = 0; i < 3; i++ )
+		assert( s.show( 1, 1590, 749, false ) == k_None && s.state.base == k_Wide );
+}
+
 int main()
 {
 	test_focus_returns_to_a_small_window_after_a_finished_grow();
@@ -226,6 +347,14 @@ int main()
 	test_another_screen_size_replaces_the_size_to_go_back_to();
 	test_a_size_set_elsewhere_during_a_pending_grow_is_kept();
 	test_another_change_of_the_screen_does_not_end_the_wait_early();
+	test_a_tall_window_that_turns_full_screen_gets_the_base_size_back();
+	test_full_screen_during_the_pending_grow();
+	test_full_screen_before_the_window_covers_the_screen();
+	test_leaving_and_entering_full_screen_again();
+	test_a_larger_full_screen_window_keeps_the_larger_screen();
+	test_a_larger_full_screen_after_a_tall_window_is_not_held_back();
+	test_full_screen_after_the_focus_was_on_a_small_window();
+	test_a_tall_window_that_stays_windowed_keeps_the_larger_screen();
 
 	assert( screen_fit_single_axis( false, true, false ) );
 	assert( screen_fit_single_axis( false, false, false ) );

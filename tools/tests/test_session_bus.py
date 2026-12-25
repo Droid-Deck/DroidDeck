@@ -63,6 +63,52 @@ class SessionBusTest(unittest.TestCase):
         self.assertIn("ADDRESS=unix:path=/somewhere/else", out)
         self.assertFalse((self.bin / "dbus-daemon.args").exists())
 
+    def test_steam_mode_finds_a_bus_whose_socket_has_another_name(self):
+        for name, text in (("dbus-daemon", REMAPPED_DAEMON), ("dbus-send", REMAPPED_DBUS_SEND)):
+            (self.bin / name).write_text(text)
+            (self.bin / name).chmod(0o755)
+        (self.root / "tmp").mkdir(exist_ok=True)
+        out = self.run_block()
+        self.assertIn("ADDRESS=unix:path=%s/bus-" % self.runtime, out)
+        self.assertEqual([], list(self.runtime.iterdir()))
+
+    def test_a_stalled_bus_delays_steam_by_no_more_than_five_seconds(self):
+        for name, text in (("dbus-daemon", REMAPPED_DAEMON), ("dbus-send", "#!/bin/sh\nexec sleep 60\n")):
+            (self.bin / name).write_text(text)
+            (self.bin / name).chmod(0o755)
+        started = time.monotonic()
+        out = self.run_block()
+        self.assertLess(time.monotonic() - started, 6.5)
+        self.assertGreater(time.monotonic() - started, 4.5)
+        self.assertIn("session bus did not come up", out)
+
+    def test_a_failed_steam_setup_ends_the_bus_and_nothing_else(self):
+        functions = "".join(re.search(r"^%s\(\) \{\n.*?^\}\n" % name, SESSION.read_text(), re.M | re.S).group(0)
+                            for name in ("stop_session_bus", "steam_setup_failed"))
+        script = functions + """
+python3 -c 'import time; print("up", flush=True); time.sleep(30)' "--address=unix:path=$2" > "$1.up" & pid=$!
+session_bus_pid=$pid _dd_bus=$1
+until [ -s "$1.up" ]; do sleep 0.01; done
+trap 'sleep 0.1; jobs -pr | grep -qx $pid && echo alive || echo ended; kill -9 $pid' EXIT
+steam_setup_failed 3
+"""
+        bus = self.runtime / "bus-1"
+        for address, expected in ((bus, "ended"), (self.runtime / "bus-16", "alive")):
+            bus.touch()
+            result = subprocess.run(["bash", "-c", script, "x", str(bus), str(address)], capture_output=True, text=True,
+                                    env={"PATH": "/usr/bin:/bin"}, timeout=30)
+            self.assertEqual((3, expected), (result.returncode, result.stdout.split()[-1]), result.stderr)
+            self.assertFalse(bus.exists())
+
+    def test_a_tegra_session_is_left_to_start_its_own_bus(self):
+        block = re.search(r'^if \[ "\$mode" = steam \].*then\n(?=  if \[ -z "\$\{DBUS_SESSION_BUS_ADDRESS:-\}" \]; then\n)',
+                          SESSION.read_text(), re.M)
+        self.assertIsNotNone(block)
+        for tegra, expected in (("0", "starts"), ("1", "")):
+            out = subprocess.run(["bash", "-c", "mode=steam\n" + block.group(0) + "echo starts\nfi"], text=True, capture_output=True,
+                                 env={"PATH": "/usr/bin:/bin", "DD_TEGRA_XWAYLAND": tegra}).stdout.strip()
+            self.assertEqual(expected, out)
+
 
 HANDED_OFF_DAEMON = """#!/usr/bin/env python3
 import os, signal, socket, sys, time
@@ -343,6 +389,17 @@ class SessionBusHelperTest(unittest.TestCase):
             text = caller.read_text()
             self.assertNotIn("dbus-run-session", text, caller)
             self.assertIn("droiddeck-session-bus", text, caller)
+
+    def test_steam_bus_starts_after_the_handoff_list_is_exported(self):
+        # A bus started before it, and the services it activates, are counted by Android.
+        text = SESSION.read_text()
+        self.assertNotRegex(text, r"(?m)^\s*exec dbus-run-session")
+        self.assertLess(text.index("export DD_HANDOFF=${DD_HANDOFF-"),
+                        text.index('dd_spawn dbus-daemon --session --address="unix:path=$_dd_bus"'))
+
+    def test_each_steam_launch_has_a_bus_socket_of_its_own(self):
+        # A new session may start while the last one's bus is still ending.
+        self.assertRegex(SESSION.read_text(), r"(?m)^    _dd_bus=.*/bus-[$][$]$")
 
     def test_helper_is_handed_off_and_other_daemons_still_are(self):
         handoff = re.search(r"DD_HANDOFF=\$\{DD_HANDOFF-([^}]*)\}", SESSION.read_text()).group(1).split(":")

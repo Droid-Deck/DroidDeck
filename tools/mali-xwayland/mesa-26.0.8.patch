@@ -1,3 +1,34 @@
+diff --git a/src/gallium/drivers/zink/zink_batch.c b/src/gallium/drivers/zink/zink_batch.c
+--- a/src/gallium/drivers/zink/zink_batch.c
++++ b/src/gallium/drivers/zink/zink_batch.c
+@@ -825,11 +825,12 @@ submit_queue(void *data, void *gdata, int thread_index)
+    simple_mtx_unlock(screen->queue_lock);
+ 
+    unsigned i = 0;
++   unsigned num_sems = util_dynarray_num_elements(&bs->signal_semaphores, VkSemaphore);
+    VkSemaphore *sem = bs->signal_semaphores.data;
+    set_foreach(&bs->dmabuf_exports, entry) {
+       struct zink_resource *res = (void*)entry->key;
+       if (res->obj->exportable_dmabuf) {
+-         for (; res; res = zink_resource(res->base.b.next))
++         for (; res && i < num_sems; res = zink_resource(res->base.b.next))
+             zink_screen_import_dmabuf_semaphore(screen, res, sem[i++]);
+       }
+ 
+diff --git a/src/gallium/drivers/zink/zink_screen.c b/src/gallium/drivers/zink/zink_screen.c
+--- a/src/gallium/drivers/zink/zink_screen.c
++++ b/src/gallium/drivers/zink/zink_screen.c
+@@ -2458,6 +2458,10 @@ zink_screen_export_dmabuf_semaphore(struct zink_screen *screen, struct zink_reso
+    }
+ 
+    sem = zink_create_exportable_semaphore(screen);
++   if (unlikely(!sem)) {
++      close(export.fd);
++      return VK_NULL_HANDLE;
++   }
+ 
+    const VkImportSemaphoreFdInfoKHR sdi = {
+       .sType = VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_FD_INFO_KHR,
 diff --git a/src/gallium/drivers/zink/zink_context.c b/src/gallium/drivers/zink/zink_context.c
 --- a/src/gallium/drivers/zink/zink_context.c
 +++ b/src/gallium/drivers/zink/zink_context.c

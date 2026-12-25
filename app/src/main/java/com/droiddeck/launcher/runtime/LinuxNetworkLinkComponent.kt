@@ -20,11 +20,16 @@ import android.provider.Settings
 import android.util.Log
 import com.droiddeck.launcher.core.SessionPart
 import com.droiddeck.launcher.core.WifiDiscovery
+import com.droiddeck.launcher.session.SessionPrefs
 import java.io.File
 import java.io.IOException
 import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.file.Files
+import java.nio.file.StandardOpenOption
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -74,7 +79,7 @@ class LinuxNetworkLinkComponent(
         if (details) write(currentProperties, currentCapabilities)
         else {
             writeLink(currentProperties, currentCapabilities)
-            writeResolver()
+            writeResolver(currentProperties)
         }
     }
 
@@ -173,14 +178,14 @@ class LinuxNetworkLinkComponent(
         synchronized(lock) {
             writeLink(properties, capabilities)
             writeNetworkState(properties, capabilities)
-            writeResolver()
+            writeResolver(properties)
         }
     }
 
     private fun writeLink(properties: LinkProperties?, capabilities: NetworkCapabilities?) {
         val file = File(rootDir, LINK_FILE)
         try {
-            file.parentFile?.mkdirs()
+            GuestNameService.directoryIn(rootDir, "etc")
             replace(file, describe(properties, capabilities))
         } catch (e: IOException) {
             Log.w(TAG, "Could not publish the network link", e)
@@ -266,7 +271,7 @@ class LinuxNetworkLinkComponent(
         }
     }
 
-    private fun writeResolver() {
+    internal fun writeResolver(properties: LinkProperties?) {
         try {
             val etc = File(rootDir, "etc")
             // glibc's host lookup uses the Android-backed UNIX socket. Raw DNS clients must not
@@ -281,7 +286,7 @@ class LinuxNetworkLinkComponent(
             }
             val hosts = File(etc, "hosts")
             val existing = if (hosts.isFile) hosts.readText() else null
-            val wanted = hostsText(existing)
+            val wanted = hostsText(existing, SessionPrefs.guestHostname(appContext), ownAddresses(properties))
             if (wanted != existing) replace(hosts, wanted)
         } catch (e: IOException) {
             Log.w(TAG, "Could not write the resolver", e)
@@ -321,9 +326,11 @@ class LinuxNetworkLinkComponent(
             synchronized(WRITES) {
                 if (runCatching { file.isFile && file.readText() == text }.getOrDefault(false)) return
                 val staged = File(file.path + ".staged")
-                java.io.FileOutputStream(staged).use { out ->
-                    out.write(text.toByteArray())
-                    out.fd.sync()
+                Files.deleteIfExists(staged.toPath())
+                FileChannel.open(staged.toPath(), StandardOpenOption.WRITE, StandardOpenOption.CREATE_NEW).use { out ->
+                    val bytes = ByteBuffer.wrap(text.toByteArray())
+                    while (bytes.hasRemaining()) out.write(bytes)
+                    out.force(true)
                 }
                 if (!staged.renameTo(file)) throw IOException("Could not replace $file")
             }
@@ -344,7 +351,17 @@ class LinuxNetworkLinkComponent(
             "stats.unity3d.com", "perf-events.cloud.unity3d.com",
         )
 
-        internal fun hostsText(existing: String?): String {
+        private const val OWN_NAME_NOTE = "# DroidDeck: this device"
+
+        /** What the session's own name stands for, as nss-myhostname answers it on a desktop. */
+        internal fun ownAddresses(properties: LinkProperties?): List<String> =
+            properties?.linkAddresses.orEmpty().map { it.address }
+                .filter { !it.isLoopbackAddress && !it.isLinkLocalAddress && !it.isAnyLocalAddress }
+                .sortedBy { it is Inet6Address }
+                .mapNotNull { it.hostAddress?.substringBefore('%') }
+                .ifEmpty { listOf("127.0.0.1") }
+
+        internal fun hostsText(existing: String?, ownName: String = "", ownAddresses: List<String> = emptyList()): String {
             val kept = mutableListOf<String>()
             var block: MutableList<String>? = null
             for (line in existing.orEmpty().lines()) {
@@ -359,10 +376,14 @@ class LinuxNetworkLinkComponent(
                 }
             }
             block?.let(kept::addAll)
-            kept.removeAll { it.isBlank() }
+            kept.removeAll { it.isBlank() || it.endsWith(OWN_NAME_NOTE) }
+            val named = ownName.isEmpty() || ownName.equals("localhost", ignoreCase = true) || kept.any { line ->
+                line.substringBefore('#').split(' ', '\t').drop(1).any { it.equals(ownName, ignoreCase = true) }
+            }
             return buildString {
                 if (kept.none { it.substringBefore('#').contains("localhost") }) append("127.0.0.1 localhost\n::1 localhost\n")
                 kept.forEach { append(it).append('\n') }
+                if (!named) ownAddresses.forEach { append("$it $ownName $OWN_NAME_NOTE\n") }
                 append(HOSTS_BLOCK_START).append('\n')
                 append("0.0.0.0 ").append(UNITY_TELEMETRY_HOSTS.joinToString(" ")).append('\n')
                 append(HOSTS_BLOCK_END).append('\n')

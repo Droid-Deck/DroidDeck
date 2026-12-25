@@ -129,6 +129,12 @@ object ControllerPrefs {
 
     fun rumbleEnabled(context: Context): Boolean = prefs(context).getBoolean("rumble", true)
 
+    fun trackpadMomentum(context: Context): Boolean = prefs(context).getBoolean("trackpadMomentum", true)
+
+    fun setTrackpadMomentum(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("trackpadMomentum", on).apply()
+    }
+
     fun virtualHapticsEnabled(context: Context): Boolean = prefs(context).getBoolean("virtualHaptics", false)
 
     fun setVirtualHaptics(context: Context, on: Boolean) {

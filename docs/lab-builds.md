@@ -49,8 +49,13 @@ changes; they need a new APK.
 - Two starts in a row that do not reach a resumed activity for 10 seconds turn the build off.
 - It needs Android 11 or later (`ResourcesLoader`) and no app image (classes in one load before the
   Lab build). `dd-lab-build` runs `cmd package compile -m verify` before restarting. Android's
-  background optimization can bring an app image back; the build is then paused, a notification
-  says so, and Restart in Updates recompiles through the app's wireless debugging pairing.
+  background optimization can bring an app image back (`oat/<isa>/base.art` beside the APK); the
+  build is then paused, a notification says so, and Restart in Updates recompiles through the app's
+  wireless debugging pairing.
+- From Android 14, ART also writes an app image of its own (`cache/oat_primary/<isa>/base.art` in the
+  app's data) after a start without an installed one. DroidDeck removes it when it finds one with a
+  Lab build in use, pauses the build for that start, and the next start loads it. While a Lab build
+  is in use a plain file takes the place of `cache/oat_primary`, so ART cannot write another.
 
 ## Setting up a device
 

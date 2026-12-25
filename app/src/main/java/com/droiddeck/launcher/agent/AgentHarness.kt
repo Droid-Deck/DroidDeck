@@ -696,6 +696,11 @@ object OpenCode : AgentHarness {
         }
     }
 
+    internal fun requestModels(rootfs: File, key: String, typed: String, get: (String, String?) -> String): String {
+        listOf(AUTH, CONFIG).forEach { readJson(File(rootfs, it)) }
+        return get("${endpoint(typed)}/models", key.trim().takeIf { it.isNotEmpty() })
+    }
+
     override fun removeKey(rootfs: File, provider: AgentHarness.Provider) {
         if (File(rootfs, AUTH).exists()) editJson(File(rootfs, AUTH), private = true) { it.remove(provider.id) }
         if (provider.custom && File(rootfs, CONFIG).exists()) editJson(File(rootfs, CONFIG)) { it.optJSONObject("provider")?.remove(CUSTOM) }
