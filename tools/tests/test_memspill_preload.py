@@ -80,8 +80,15 @@ class MemspillTest(Harness, unittest.TestCase):
         self.assertNotEqual(0, code, text)
 
     def test_other_programs_are_left_alone(self):
-        code, text = self.run_mode("basic", name="steam")
-        self.assertEqual((2, "not ready: 0\n"), (code, text))
+        for name in ("gamescope-wl", "pipewire", "Xwayland", "wineserver", "steamwebhelpe"):
+            with self.subTest(name):
+                self.assertEqual((2, "not ready: 0\n"), self.run_mode("basic", name=name))
+
+    def test_programs_that_stay_for_the_session_are_ready(self):
+        for name in ("steam", "wine", "wine-preloader", "python3", "crashpad_handler"):
+            with self.subTest(name):
+                code, text = self.run_mode("basic", name=name)
+                self.assertEqual(0, code, text)
 
 
 @unittest.skipUnless(runner()[0] and runner()[1], "needs the arm64 cross compiler and qemu-aarch64")
