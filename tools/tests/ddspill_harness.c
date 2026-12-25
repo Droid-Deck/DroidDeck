@@ -170,6 +170,7 @@ static size_t mapped_now(void) {
 }
 
 static int stop_all;
+static pthread_t idling;
 
 static void *idle(void *arg) {
   while (!__atomic_load_n(&stop_all, __ATOMIC_SEQ_CST)) usleep(1000);
@@ -183,8 +184,7 @@ static void prepare(void) {
   CHECK(net && net->status == DD_SPILL_IDLE);
   signal(SIGUSR1, count);
   prctl(PR_SET_PTRACER, PR_SET_PTRACER_ANY);
-  pthread_t t;
-  CHECK(!pthread_create(&t, NULL, idle, NULL));  // zram.c starts no thread in a program that has none
+  CHECK(!pthread_create(&idling, NULL, idle, NULL));  // zram.c starts no thread in a program that has none
   swap(0, 4, 20);
   swap(1, 100, 103);
   swap(2, 200, 1400);
@@ -786,6 +786,7 @@ static int whole(const char *tool) {
   for (size_t i = 0; i < PAGES; i++) CHECK(holds(i, i >= 100 && i < 3100 ? 0 : value(i)));
   stop_all = 1;
   for (int i = 0; i < 3; i++) pthread_join(t[i], NULL);
+  pthread_join(idling, NULL);  // a thread that ends gives its stack back with madvise(), which counts in busy
   if (net->busy || !net->discarded) printf("busy %u, given back %llu, zeroed %llu, lookups %llu, moves %u, status %d", net->busy, (unsigned long long)net->discarded, (unsigned long long)net->zeroed, (unsigned long long)net->lookups, net->moves, net->status);
   CHECK(!net->busy && net->discarded);
   return 0;
