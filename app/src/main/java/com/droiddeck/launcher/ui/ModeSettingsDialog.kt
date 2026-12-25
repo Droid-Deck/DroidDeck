@@ -646,8 +646,16 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
 internal fun ProtonOptions(
     syncBackend: String, fexPreset: String, forceSsbs: Boolean,
     onSyncBackend: (String) -> Unit, onFexPreset: (String) -> Unit, onForceSsbs: (Boolean) -> Unit,
+    protonAutoUpdates: Boolean = true,
+    onProtonAutoUpdates: (Boolean) -> Unit = {},
 ) {
     val host = rememberMenuHost()
+    ToggleRow(
+        host, "proton-auto-updates",
+        stringResource(R.string.proton_auto_updates_title),
+        stringResource(R.string.proton_auto_updates_hint),
+        protonAutoUpdates, onChange = onProtonAutoUpdates,
+    )
     SettingsRow(stringResource(R.string.sync_backend_title), stringResource(R.string.sync_backend_hint), stacked = true) {
         SegmentedTabs(
             listOf(

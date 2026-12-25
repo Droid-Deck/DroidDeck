@@ -11,6 +11,7 @@ import com.droiddeck.launcher.runtime.NativeGuest
 import com.droiddeck.launcher.session.ExperimentalProtons
 import com.droiddeck.launcher.session.Onboarding
 import com.droiddeck.launcher.session.ProtonExtras
+import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.session.SessionSnapshots
 import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.session.SessionPhase
@@ -57,6 +58,8 @@ class ProtonMenuAutoTest {
         SessionState.running = false
         SessionState.phase = SessionPhase.IDLE
         SessionState.stopRequested = false
+        SessionPrefs.setProtonAutoUpdates(activity, true)
+        activity.getSharedPreferences("proton-auto-updates", android.content.Context.MODE_PRIVATE).edit().clear().commit()
         ProtonMenu.tidyLeft = emptySet()
         LaunchOrigin.take()
         LaunchOrigin.flooding = null
@@ -69,6 +72,7 @@ class ProtonMenuAutoTest {
         menu.protonProblem = null
         menu.protonStage = null
         menu.protonPercent = -1
+        menu.protonCancellable = false
         menu.experimentalRefresh = { emptyList() }
         menu.installer = { tool, _, progress ->
             progress("Installing ${tool.name}", 50)
@@ -82,6 +86,11 @@ class ProtonMenuAutoTest {
         menu.protonProblem = null
         menu.protonStage = null
         menu.protonPercent = -1
+        menu.protonCancellable = false
+        SessionPrefs.setProtonAutoUpdates(activity, true)
+        activity.getSharedPreferences("proton-auto-updates", android.content.Context.MODE_PRIVATE).edit().clear().commit()
+        File(activity.filesDir, "proton-downloads").deleteRecursively()
+        File(activity.filesDir, "proton-assets.json").delete()
         AutoComponents.online = online
         AutoComponents.unfavourable = constrained
         AutoComponents.firstRunHeldBack = firstRunHeldBack
@@ -550,5 +559,240 @@ class ProtonMenuAutoTest {
             shadowOf(Looper.getMainLooper()).idleFor(500, TimeUnit.MILLISECONDS)
         }
         return session
+    }
+
+    private fun seedPartialAsset(toolId: String, tag: String, fileName: String, size: Long = 1000L, writtenBytes: Int = 420): Pair<File, File> {
+        val assetJson = JSONObject().put(toolId, JSONObject()
+            .put("tag", tag).put("name", fileName).put("url", "https://example.com/$fileName")
+            .put("size", size).put("release", tag))
+        File(activity.filesDir, "proton-assets.json").writeText(assetJson.toString())
+        val downloads = File(activity.filesDir, "proton-downloads").apply { mkdirs() }
+        val archive = File(downloads, "$toolId-$fileName").apply { writeBytes(ByteArray(writtenBytes)) }
+        val resume = File(downloads, "$toolId-$fileName.resume.properties").apply { writeText("etag=test\n") }
+        return archive to resume
+    }
+
+    @Test fun disablingAutoUpdatesStopsAutomaticDownloadsAndRetriesWhileManualInstallWorks() {
+        install("DroidDeck-Proton-11-11.1")
+        SessionPrefs.setProtonAutoUpdates(activity, false)
+        menu.installer = { tool, _, _ -> attempts.add(tool.id); install("${tool.prefix}-11-12"); null }
+        menu.ensureAutoUpdates()
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(3 * ProtonMenu.AUTO_UPDATE_RETRY_MS))
+        assertTrue(attempts.isEmpty())
+        assertNull(menu.protonBusyId)
+
+        menu.installProton("droiddeck")
+        waitUntil { menu.protonBusyId == null }
+        assertEquals(listOf("droiddeck"), attempts)
+        assertEquals("DroidDeck-Proton-11-12", ProtonExtras.installed(activity, ProtonExtras.tools.first { it.id == "droiddeck" }))
+    }
+
+    @Test fun disablingAutoUpdatesPausesRunningAutomaticDownloadWithoutStoppingManualDownload() {
+        install("DroidDeck-Proton-11-11.1")
+        val entered = CountDownLatch(1)
+        menu.installer = { _, cancelled, progress ->
+            progress("Downloading", 30)
+            entered.countDown()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (!cancelled.asBoolean && System.nanoTime() < deadline) Thread.sleep(10)
+            if (cancelled.asBoolean) activity.getString(R.string.pextra_interrupted) else null
+        }
+        menu.ensureAutoUpdates()
+        assertTrue(entered.await(5, TimeUnit.SECONDS))
+        SessionPrefs.setProtonAutoUpdates(activity, false)
+        menu.setAutoUpdatesEnabled(false)
+        waitUntil { menu.protonBusyId == null }
+        assertNull(menu.protonProblem)
+        assertTrue(menu.protonRows.single { it.id == "droiddeck" }.paused)
+
+        // Turning auto-updates off does not interrupt an explicit manual download.
+        val manualEntered = CountDownLatch(1)
+        val manualFinish = CountDownLatch(1)
+        var manualCancelled = false
+        menu.installer = { _, cancelled, progress ->
+            progress("Downloading", 15)
+            manualEntered.countDown()
+            manualFinish.await(5, TimeUnit.SECONDS)
+            manualCancelled = cancelled.asBoolean
+            null
+        }
+        try {
+            menu.installProton("droiddeck", automatic = false)
+            assertTrue(manualEntered.await(5, TimeUnit.SECONDS))
+            menu.setAutoUpdatesEnabled(false)
+            assertEquals("droiddeck", menu.protonBusyId)
+            manualFinish.countDown()
+            waitUntil { menu.protonBusyId == null }
+            assertFalse(manualCancelled)
+        } finally {
+            manualFinish.countDown()
+            waitUntil { menu.protonBusyId == null }
+        }
+    }
+
+    @Test fun pausingAnActiveDownloadKeepsPartialFilesMarksRowPausedAndPreventsAutoRestart() {
+        install("DroidDeck-Proton-11-11.1")
+        val (archive, resume) = seedPartialAsset("droiddeck", "DroidDeck-Proton-11-12", "DroidDeck-Proton-11-12-aarch64.tar.gz")
+        val entered = CountDownLatch(1)
+        menu.installer = { tool, cancelled, progress ->
+            attempts.add(tool.id)
+            progress("Downloading", 42)
+            entered.countDown()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (!cancelled.asBoolean && System.nanoTime() < deadline) Thread.sleep(10)
+            if (cancelled.asBoolean) activity.getString(R.string.pextra_interrupted) else null
+        }
+        menu.ensureAutoUpdates()
+        assertTrue(entered.await(5, TimeUnit.SECONDS))
+        menu.pauseProton("droiddeck")
+        assertFalse(menu.protonCancellable)
+        waitUntil { menu.protonBusyId == null }
+        assertNull(menu.protonProblem)
+        assertTrue("partial archive must be kept on pause", archive.isFile)
+        assertTrue("resume metadata must be kept on pause", resume.isFile)
+        val row = menu.protonRows.single { it.id == "droiddeck" }
+        assertTrue(row.paused)
+        assertEquals(42, row.partialPercent)
+
+        // ensureAutoUpdates must not immediately resume a paused update.
+        menu.ensureAutoUpdates()
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(2 * ProtonMenu.AUTO_UPDATE_RETRY_MS))
+        assertEquals(listOf("droiddeck"), attempts)
+        assertNull(menu.protonBusyId)
+    }
+
+    @Test fun cancellingAnActiveDownloadDeletesPartialFilesAndSuppressesImmediateAutoRestart() {
+        install("DroidDeck-Proton-11-11.1")
+        val (archive, resume) = seedPartialAsset("droiddeck", "DroidDeck-Proton-11-12", "DroidDeck-Proton-11-12-aarch64.tar.gz")
+        val entered = CountDownLatch(1)
+        menu.installer = { tool, cancelled, progress ->
+            attempts.add(tool.id)
+            progress("Downloading", 25)
+            entered.countDown()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (!cancelled.asBoolean && System.nanoTime() < deadline) Thread.sleep(10)
+            if (cancelled.asBoolean) activity.getString(R.string.pextra_interrupted) else null
+        }
+        menu.ensureAutoUpdates()
+        assertTrue(entered.await(5, TimeUnit.SECONDS))
+        menu.cancelProton("droiddeck")
+        assertFalse(menu.protonCancellable)
+        waitUntil { menu.protonBusyId == null }
+        assertNull(menu.protonProblem)
+        assertFalse("partial archive must be deleted on cancel", archive.exists())
+        assertFalse("resume metadata must be deleted on cancel", resume.exists())
+        assertFalse(menu.protonRows.single { it.id == "droiddeck" }.paused)
+
+        // Cancelled tag is not automatically restarted on the next check.
+        menu.ensureAutoUpdates()
+        assertNull(menu.protonBusyId)
+        assertEquals(listOf("droiddeck"), attempts)
+
+        // A manual install still works and clears the dismissed state.
+        menu.installer = { tool, _, _ -> attempts.add(tool.id); install("${tool.prefix}-11-12"); null }
+        menu.installProton("droiddeck")
+        waitUntil { menu.protonBusyId == null }
+        assertEquals(listOf("droiddeck", "droiddeck"), attempts)
+        assertEquals("DroidDeck-Proton-11-12", ProtonExtras.installed(activity, ProtonExtras.tools.first { it.id == "droiddeck" }))
+    }
+
+    @Test fun cancellingAPausedDownloadDeletesPartialFilesAndClearsPausedState() {
+        install("DroidDeck-Proton-11-11.1")
+        val (archive, resume) = seedPartialAsset("droiddeck", "DroidDeck-Proton-11-12", "DroidDeck-Proton-11-12-aarch64.tar.gz")
+        menu.refreshProtons()
+        assertTrue(menu.protonRows.single { it.id == "droiddeck" }.paused)
+
+        menu.cancelProton("droiddeck")
+        assertFalse(archive.exists())
+        assertFalse(resume.exists())
+        assertFalse(menu.protonRows.single { it.id == "droiddeck" }.paused)
+        assertNull(menu.protonRows.single { it.id == "droiddeck" }.partialPercent)
+
+        // Stay dismissed until user installs manually or re-enables auto updates.
+        menu.installer = { tool, _, _ -> attempts.add(tool.id); null }
+        menu.ensureAutoUpdates()
+        assertTrue(attempts.isEmpty())
+    }
+
+    @Test fun enablingAutoUpdatesAfterPauseOrCancelResumesPendingUpdates() {
+        install("DroidDeck-Proton-11-11.1")
+        seedPartialAsset("droiddeck", "DroidDeck-Proton-11-12", "DroidDeck-Proton-11-12-aarch64.tar.gz")
+        menu.cancelProton("droiddeck")
+        menu.installer = { tool, _, _ -> attempts.add(tool.id); install("${tool.prefix}-11-12"); null }
+        SessionPrefs.setProtonAutoUpdates(activity, true)
+        menu.setAutoUpdatesEnabled(true)
+        waitUntil { menu.protonBusyId == null }
+        assertEquals(listOf("droiddeck"), attempts)
+        assertEquals("DroidDeck-Proton-11-12", ProtonExtras.installed(activity, ProtonExtras.tools.first { it.id == "droiddeck" }))
+    }
+
+    @Test fun cancellableClearsOnceExtractionStartsAndDuringRemoval() {
+        install("DroidDeck-Proton-11-11.1")
+        val enteredInstall = CountDownLatch(1)
+        val finish = CountDownLatch(1)
+        val tool = ProtonExtras.tools.first { it.id == "droiddeck" }
+        menu.installer = { _, _, progress ->
+            progress(activity.getString(R.string.pextra_installing, tool.name), -1)
+            enteredInstall.countDown()
+            finish.await(5, TimeUnit.SECONDS)
+            null
+        }
+        try {
+            menu.installProton("droiddeck")
+            assertTrue(enteredInstall.await(5, TimeUnit.SECONDS))
+            waitUntil { !menu.protonCancellable }
+            assertFalse(menu.protonCancellable)
+            finish.countDown()
+            waitUntil { menu.protonBusyId == null }
+        } finally {
+            finish.countDown()
+            waitUntil { menu.protonBusyId == null }
+        }
+        menu.removeProton("droiddeck")
+        assertFalse(menu.protonCancellable)
+        waitUntil { menu.protonBusyId == null }
+    }
+
+    @Test fun aRealFailureDuringPauseIsNotSwallowed() {
+        install("DroidDeck-Proton-11-11.1")
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        menu.installer = { _, _, _ ->
+            entered.countDown()
+            release.await(5, TimeUnit.SECONDS)
+            "checksum mismatch"
+        }
+        menu.ensureAutoUpdates()
+        assertTrue(entered.await(5, TimeUnit.SECONDS))
+        menu.pauseProton("droiddeck")
+        release.countDown()
+        waitUntil { menu.protonBusyId == null }
+        assertEquals("checksum mismatch", menu.protonProblem)
+    }
+
+    @Test fun aRecreatedMenuCanPauseAnActiveDownload() {
+        install("DroidDeck-Proton-11-11.1")
+        val entered = CountDownLatch(1)
+        menu.installer = { _, cancelled, progress ->
+            progress("Downloading", 20)
+            entered.countDown()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (!cancelled.asBoolean && System.nanoTime() < deadline) Thread.sleep(10)
+            if (cancelled.asBoolean) activity.getString(R.string.pextra_interrupted) else null
+        }
+        menu.installProton("droiddeck")
+        assertTrue(entered.await(5, TimeUnit.SECONDS))
+        ProtonMenu(activity, Handler(Looper.getMainLooper())).pauseProton("droiddeck")
+        waitUntil { menu.protonBusyId == null }
+        assertNull(menu.protonProblem)
+        assertTrue(menu.protonRows.single { it.id == "droiddeck" }.paused)
+    }
+
+    @Test fun retryOwnStillWorksWhenAutoUpdatesAreDisabled() {
+        SessionPrefs.setProtonAutoUpdates(activity, false)
+        menu.installer = { tool, _, _ -> attempts.add(tool.id); install("${tool.prefix}-11-12"); null }
+        menu.retryOwn()
+        waitUntil { menu.protonBusyId == null }
+        assertEquals(listOf("droiddeck"), attempts)
     }
 }

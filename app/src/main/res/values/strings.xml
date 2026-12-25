@@ -1985,6 +1985,14 @@
     <string name="proton_remove_body">Games set to this version must be switched to another Proton.</string>
     <string name="proton_install_now">Install now</string>
     <string name="proton_cancel_queued">Cancel queued</string>
+    <string name="proton_auto_updates_title">Automatic Proton updates</string>
+    <string name="proton_auto_updates_hint">Download updates for installed Proton builds in the background. Turn off to update manually.</string>
+    <string name="proton_pausing">Pausing download…</string>
+    <string name="proton_cancelling">Cancelling download…</string>
+    <string name="proton_paused">Paused</string>
+    <string name="proton_paused_percent">Paused · %1$d%%</string>
+    <string name="proton_paused_update">Paused · %1$s</string>
+    <string name="proton_paused_percent_update">Paused · %1$d%% · %2$s</string>
     <string name="pckb_android">Android keyboard</string>
     <string name="pckb_hide">Hide  ✕</string>
     <string name="pckb_size">Size on screen</string>

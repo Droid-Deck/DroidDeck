@@ -467,6 +467,52 @@ object ProtonExtras {
         lastKnown(context, tool)?.takeIf { it.tag == tag }
             ?.let { File(context.filesDir, "proton-downloads/${tool.id}-${it.name}.resume.properties").isFile } == true
 
+    /** Whether a kept partial or paused download for [tool] is sitting on disk ready to resume. */
+    fun hasPartialDownload(context: Context, tool: Tool): Boolean {
+        val asset = lastKnown(context, tool) ?: return false
+        if (installedAlready(context, tool, asset.tag)) return false
+        val archive = File(context.filesDir, "proton-downloads/${tool.id}-${asset.name}")
+        return File(archive.path + ".resume.properties").isFile || (archive.isFile && archive.length() > 0L)
+    }
+
+    /** Completed percentage (0..100, or -1 if size is unknown) for a kept partial download of [tool], or null if none exists. */
+    fun partialDownloadPercent(context: Context, tool: Tool): Int? {
+        val asset = lastKnown(context, tool) ?: return null
+        if (installedAlready(context, tool, asset.tag)) return null
+        val archive = File(context.filesDir, "proton-downloads/${tool.id}-${asset.name}")
+        val hasMarker = File(archive.path + ".resume.properties").isFile
+        if (!hasMarker && (!archive.isFile || archive.length() <= 0L)) return null
+        if (asset.size <= 0L) return -1
+        val completed = Downloader.completedBytes(archive, asset.sha256)
+        return (completed * 100 / asset.size).toInt().coerceIn(0, 100)
+    }
+
+    /** Removes any kept partial archive and resume markers for [tool]. Call only when no install holds the file. */
+    fun clearPartialDownload(context: Context, tool: Tool) {
+        val downloads = File(context.filesDir, "proton-downloads")
+        if (!downloads.isDirectory) return
+        val asset = lastKnown(context, tool)
+        val targets = buildSet {
+            if (asset != null) add("${tool.id}-${asset.name}")
+            downloads.listFiles().orEmpty().forEach { file ->
+                val base = file.name.removeSuffix(".tmp").removeSuffix(".resume.properties")
+                if (file.isFile && base.startsWith("${tool.id}-")) add(base)
+            }
+        }
+        var clearedChecked = false
+        for (base in targets) {
+            val archive = File(downloads, base)
+            if (checkedArchive?.first == archive.path) clearedChecked = true
+            archive.delete()
+            File(downloads, "$base.resume.properties").delete()
+            File(downloads, "$base.resume.properties.tmp").delete()
+        }
+        if (clearedChecked) {
+            checkedArchive = null
+            checkedDigest = null
+        }
+    }
+
     private fun assetsFile(context: Context) = File(context.filesDir, "proton-assets.json")
 
     /** The newest build, or the last one GitHub named when it does not answer, as when its hourly request limit is used up. */

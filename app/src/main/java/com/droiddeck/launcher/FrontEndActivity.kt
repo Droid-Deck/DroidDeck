@@ -635,6 +635,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private var resolutionPortrait by mutableStateOf(com.droiddeck.launcher.session.SessionDisplay.LINK_LANDSCAPE)
     private var fexPreset by mutableStateOf("")
     private var forceSsbs by mutableStateOf(false)
+    private var protonAutoUpdates by mutableStateOf(true)
     private var steamClientArch by mutableStateOf("arm64")
     private var startupSession by mutableStateOf(SessionPrefs.STARTUP_OFF)
     private var bootMovie by mutableStateOf(com.droiddeck.launcher.session.BootMovie.DEFAULT)
@@ -3062,6 +3063,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         showComponents = true
         fexPreset = SessionPrefs.fexPreset(this)
         forceSsbs = SessionPrefs.forceSsbs(this)
+        protonAutoUpdates = SessionPrefs.protonAutoUpdates(this)
         fastSync = SessionPrefs.fastSync(this)
         fsyncFirst = SessionPrefs.fsyncFirst(this)
         syncFallback = SessionPrefs.syncFallback(this)
@@ -3153,10 +3155,12 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 rows = protons.protonRows, busyId = protons.protonBusyId, stage = protons.protonStage, percent = protons.protonPercent,
                 runtimeReady = ready && !busy, sessionRunning = SessionState.running, experimental = protons.experimentalDirs,
                 experimentalReleases = protons.experimentalReleases,
+                cancellable = protons.protonCancellable,
             ),
             protonActions = com.droiddeck.launcher.ui.ProtonsActions(
                 onInstall = { id -> protons.installProton(id) },
-                onCancel = { id -> ProtonExtras.tools.firstOrNull { it.id == id }?.let { ProtonExtras.unqueue(this, it) }; protons.refreshProtons() },
+                onPause = { id -> protons.pauseProton(id) },
+                onCancel = { id -> protons.cancelProton(id) },
                 onRemove = { id, dir -> protons.removeProton(id, dir) },
                 onRemoveOlder = { id -> protons.removeProton(id, older = true) },
                 onExperimentalFile = {
@@ -3177,6 +3181,12 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                     },
                     onFexPreset = { id -> SessionPrefs.setFexPreset(this, id); fexPreset = id },
                     onForceSsbs = { on -> SessionPrefs.setForceSsbs(this, on); forceSsbs = on },
+                    protonAutoUpdates = protonAutoUpdates,
+                    onProtonAutoUpdates = { on ->
+                        SessionPrefs.setProtonAutoUpdates(this, on)
+                        protonAutoUpdates = on
+                        protons.setAutoUpdatesEnabled(on)
+                    },
                 )
             },
         )
@@ -3767,6 +3777,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         loadResolutions(mode)
         fexPreset = SessionPrefs.fexPreset(this)
         forceSsbs = SessionPrefs.forceSsbs(this)
+        protonAutoUpdates = SessionPrefs.protonAutoUpdates(this)
         fastSync = SessionPrefs.fastSync(this)
         fsyncFirst = SessionPrefs.fsyncFirst(this)
         syncFallback = SessionPrefs.syncFallback(this)
