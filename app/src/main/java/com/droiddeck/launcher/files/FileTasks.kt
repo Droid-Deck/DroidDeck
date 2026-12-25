@@ -380,7 +380,7 @@ internal class FileTask(
             mover.settle()
             val landed = mover.landed
             undo = when {
-                landed.isEmpty() -> null
+                landed.isEmpty() && mover.merged.isEmpty() -> null
                 // Backwards, so what was merged into a folder leaves it before the folder itself goes.
                 spec.move -> TaskSpec.Transfer(landed.asReversed().map { it.second to it.first }, true, mover.merged.toList())
                 else -> landed.map { it.second }.let { all ->

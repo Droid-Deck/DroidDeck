@@ -149,6 +149,16 @@ class FileTasksTest {
         assertEquals("a", File(from, "saves/deep/a").readText())
     }
 
+    @Test fun undoingAMergeBringsBackAnEmptyFolder() {
+        File(from, "saves").mkdir()
+        file(to, "saves/old", "o")
+        val done = run(TaskSpec.into(listOf(File(from, "saves")), to, move = true))
+        assertFalse(File(from, "saves").exists())
+        assertEquals(TaskState.DONE, run(done.undo!!).state)
+        assertTrue(File(from, "saves").isDirectory)
+        assertEquals("o", File(to, "saves/old").readText())
+    }
+
     @Test fun undoingACopyIntoAFolderKeepsWhatWasThere() {
         file(from, "saves/new", "n")
         file(to, "saves/old", "o")
