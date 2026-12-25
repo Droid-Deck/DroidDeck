@@ -344,6 +344,13 @@ class SessionBusHelperTest(unittest.TestCase):
             self.assertNotIn("dbus-run-session", text, caller)
             self.assertIn("droiddeck-session-bus", text, caller)
 
+    def test_steam_bus_starts_after_the_handoff_list_is_exported(self):
+        # A bus started before it, and the services it activates, are counted by Android.
+        text = SESSION.read_text()
+        self.assertNotRegex(text, r"(?m)^\s*exec dbus-run-session")
+        self.assertLess(text.index("export DD_HANDOFF=${DD_HANDOFF-"),
+                        text.index('dd_spawn dbus-daemon --session --address="unix:path=$_dd_bus"'))
+
     def test_helper_is_handed_off_and_other_daemons_still_are(self):
         handoff = re.search(r"DD_HANDOFF=\$\{DD_HANDOFF-([^}]*)\}", SESSION.read_text()).group(1).split(":")
         self.assertIn("droiddeck-session-bus", handoff)
