@@ -1,6 +1,7 @@
 /* The presenter (vk_present.c) and the display layer (sc_layer.c), both unmodified, with a GPU and a display that stop the
  * test at every misuse. test_queued_frames.py compiles this file once for each part. */
 #define _GNU_SOURCE
+#include <poll.h>
 #include <stdint.h>
 
 struct vkp_image;
@@ -127,6 +128,7 @@ int layer_time_asked(int last_of_group) {
 
 ASurfaceTransaction *display_begin(void);
 void display_buffer(uintptr_t img, int t2_fd);
+void display_fence(int fd);
 void display_complete(void *ctx, void (*fn)(void *, void *));
 void display_time(int64_t ns);
 void display_apply(void);
@@ -156,7 +158,7 @@ static void tx_delete(ASurfaceTransaction *t) {}
 static void tx_apply(ASurfaceTransaction *t) { display_apply(); }
 int acquire_fences;
 static void set_buffer(ASurfaceTransaction *t, ASurfaceControl *s, AHardwareBuffer *b, int fd) {
-    if (fd >= 0) { acquire_fences++; close(fd); return; }   /* the transaction owns it, and shows it once signalled */
+    if (fd >= 0) { acquire_fences++; display_fence(fd); }
     if (b >= g_ahbs && b < g_ahbs + POOL_MAX) {
         display_buffer(LAYER_IMAGE + (uintptr_t)b->slot, -1);
         return;
@@ -496,6 +498,10 @@ static void close_frames(void) {
     for (int i = 0; i < 20; i++) assert(time_asked_after(4));
 }
 void display_buffer(uintptr_t img, int t2_fd) { pending_img = img; pending_t2_fd = t2_fd; }
+/* Buffers that came with a fence: each is shown at the first refresh after its fence, in the order they were sent. */
+static struct { uintptr_t img; int fd, tag; int64_t ns; } fenced[8];
+static int nfenced, pending_fence = -1;
+void display_fence(int fd) { pending_fence = fd; }   /* the transaction owns it */
 void display_complete(void *ctx, void (*fn)(void *, void *)) {
     completions[ncompletions].ctx = ctx; completions[ncompletions].due = -1; completions[ncompletions++].fn = fn;
 }
@@ -516,7 +522,26 @@ static void note_shown(int tag) {
     close_presents += pending_ns - last_ns < PERIOD * 3 / 4;
     last_ns = pending_ns;
 }
+static void show_fenced(void) {
+    while (nfenced) {
+        struct pollfd p = {.fd = fenced[0].fd, .events = POLLIN};
+        if (poll(&p, 1, 0) != 1) return;
+        close(fenced[0].fd);
+        assert(last_use[fenced[0].img] <= completed && tags[fenced[0].img] == fenced[0].tag);
+        note_shown(fenced[0].tag);
+        memmove(fenced, fenced + 1, sizeof(fenced[0]) * (size_t)--nfenced);
+    }
+}
 void display_apply(void) {
+    if (pending_fence >= 0) {
+        assert(pending_img >= LAYER && pending_img < IMAGES && nfenced < 8);
+        fenced[nfenced].img = pending_img;
+        fenced[nfenced].tag = tags[pending_img];
+        fenced[nfenced].ns = pending_ns;
+        fenced[nfenced++].fd = pending_fence;
+        pending_fence = -1;
+        pending_img = 0;
+    }
     if (ncompletions && completions[ncompletions - 1].due < 0)
         completions[ncompletions - 1].due = pending_ns + PERIOD / 2 + (timed > 0 ? timed : 0) * (int64_t)PERIOD;
     if (pending_img >= T2_IMG && pending_img < IMAGES) {
@@ -531,6 +556,7 @@ void display_apply(void) {
     if (auto_complete) drain_completions_now();
 }
 static void refresh(void) {
+    show_fenced();
     now += PERIOD;
     sc_layer_frame_timeline(now + 2 * PERIOD, now + PERIOD, PERIOD);
     if (deaf > 0) { deaf--; return; }
@@ -1209,28 +1235,38 @@ static void marks(void) {
 /* An effects pass is not waited for: its buffer carries a fence, its source stays marked, and only one is on its way. */
 static void effects_pass(void) {
     engine_on = 0;
+    tags[SCENE] = 19;
     assert(sc_layer_present_pass(&draw, 1, 64, 64) == 0);
     const uint64_t first = vkp_queue_mark();
     assert(first && !vkp_queue_passed(first) && blocked == 0 && completed == 0 && exports == 1 && acquire_fences == 1);
     refresh();
+    assert(nshown == 0);
+    tags[SCENE] = 29;
     assert(sc_layer_present_pass(&draw, 1, 64, 64) == 0);
+    assert(nfenced == 2 && fenced[1].ns == 0);   /* an unfinished picture asks for no time */
     assert(blocked == 1 && vkp_queue_passed(first) && exports == 2 && acquire_fences == 2);
     const uint64_t second = vkp_queue_mark();
     assert(second > first && !vkp_queue_passed(second));
     finish(2);
     assert(vkp_queue_passed(second) && vkp_queue_mark() == 0);
     refresh();
+    assert(nshown == 2 && shown[0] == 19 && shown[1] == 29);
     /* A GPU that keeps up is never waited for. */
+    tags[SCENE] = 39;
     assert(sc_layer_present_pass(&draw, 1, 64, 64) == 0 && blocked == 1 && acquire_fences == 3);
     finish(2);
     refresh();
+    assert(nshown == 3 && shown[2] == 39);
     fail_export = 1;   /* from here on every pass is waited for again */
+    tags[SCENE] = 49;
     assert(sc_layer_present_pass(&draw, 1, 64, 64) == 0 && vkp_queue_mark() == 0 && acquire_fences == 3);
     fail_export = 0;
     refresh();
     const int waits = blocked;
+    tags[SCENE] = 59;
     assert(sc_layer_present_pass(&draw, 1, 64, 64) == 0);
     assert(blocked == waits + 1 && exports == 3 && acquire_fences == 3 && vkp_queue_mark() == 0);
+    assert(nshown == 5 && in_order() == 5 && shown[4] == 59);
 }
 
 /* The GPU refuses a frame, the pass that shows one, or that pass's fence: frames are waited for from then on. */
