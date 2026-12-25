@@ -391,6 +391,15 @@ available=4000 apps=" 413150" swap=64
         self.assertEqual(['move:180 10 /var/tmp 512', 'move:180 12 /var/tmp 512', 'move:180 32 /var/tmp 512 3',
                           'move:180 11 /var/tmp 512 8'], [line for line in log if line.startswith('move:')])
 
+    def test_what_only_waits_beside_the_game_is_moved_but_not_what_the_game_started(self):
+        # 30 is a batch shell, 31 its console, 33 the game it started, 34 the game's own batch shell.
+        body = ('dd_zram_scan() { _dd_game=$game _dd_pids=(10 11 12) _dd_client=(10 11 12) _dd_others=(30 31 32 33 34 35) _dd_apps=$apps; }\n'
+                'dd_game_windows() { _dd_front=([33]=1) _dd_blind=0; }\nrun 0 200\n')
+        log = self.store(body, others=((30, 'cmd.exe', 2), (31, 'conhost.exe', 2), (32, 'wineserver', 2),
+                                       (33, 'Game.exe', 30), (34, 'cmd.exe', 33), (35, 'Xwayland', 2)))
+        self.assertEqual({'30', '31', '10', '11', '12'},
+                         {line.split()[1] for line in log if line.startswith('move:')})
+
     def test_only_web_helpers_move_while_the_program_in_front_is_unknown(self):
         for unknown in ('_dd_front=() _dd_blind=0', '_dd_front=([21]=1) _dd_blind=1'):
             with self.subTest(unknown):
