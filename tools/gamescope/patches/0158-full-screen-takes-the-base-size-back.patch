@@ -1,17 +1,17 @@
 diff --git a/src/screen_fit.h b/src/screen_fit.h
 --- a/src/screen_fit.h
 +++ b/src/screen_fit.h
-@@ -7,6 +7,9 @@
+@@ -7,6 +7,9 @@ struct screen_fit_t
  {
  	int width, height;
  	bool fits;
 +	bool fullscreen = false;
-+	// The screen grows for a window that does not fill it yet: becoming full screen takes the base size back.
++	// The screen grows for a window that does not fill it yet.
 +	bool windowed = false;
  };
  
  static inline bool screen_fit_single_axis( bool steam_session, bool has_app_id, bool override_redirect )
-@@ -14,16 +17,18 @@
+@@ -14,16 +17,18 @@ static inline bool screen_fit_single_axis( bool steam_session, bool has_app_id,
  	return !( steam_session && has_app_id ) && !override_redirect;
  }
  
@@ -34,52 +34,38 @@ diff --git a/src/screen_fit.h b/src/screen_fit.h
  }
  
  enum class screen_fit_step
-@@ -59,6 +64,10 @@
+@@ -59,6 +64,9 @@ struct screen_fit_state_t
  	screen_size_t refused;
  	unsigned long window = 0;
  	uint64_t deadline = 0;
-+	bool windowed = false;
-+	// A full screen window that still has the size the screen had grown to for it.
-+	unsigned long stale_window = 0;
-+	screen_size_t stale;
++	// The size the screen last grew to for a window that did not fill it.
++	unsigned long grown_window = 0;
++	screen_size_t grown;
  
  	bool pending() const { return deadline != 0; }
  
-@@ -67,8 +76,25 @@
+@@ -67,8 +75,20 @@ struct screen_fit_state_t
  		return base ? base : root;
  	}
  
 -	screen_size_t request( const screen_fit_t &fit, unsigned long new_window, screen_size_t root, uint64_t now )
 +	screen_size_t request( screen_fit_t fit, unsigned long new_window, screen_size_t root, uint64_t now )
  	{
-+		if ( base && windowed && new_window == window && fit.fullscreen )
++		if ( fit.fullscreen && new_window && new_window == grown_window && grown == screen_size_t{ fit.width, fit.height } )
 +		{
-+			windowed = false;
-+			stale_window = new_window;
-+			stale = { fit.width, fit.height };
++			// Full screen at the size the window took from the larger screen: the screen's own size comes back.
++			const screen_size_t back = base_size( root );
++			fit = { back.width, back.height, true, true };
 +		}
-+		if ( new_window && new_window == stale_window )
++		else if ( fit.windowed )
 +		{
-+			if ( fit.fullscreen && stale == screen_size_t{ fit.width, fit.height } )
-+			{
-+				const screen_size_t back = base_size( root );
-+				fit = { back.width, back.height, true, true };
-+			}
-+			else
-+				stale_window = 0;
++			grown_window = new_window;
++			grown = { fit.width, fit.height };
 +		}
 +
  		screen_size_t target;
  		switch ( screen_fit_next( fit, bool( base ), new_window == window ) )
  		{
-@@ -77,6 +103,7 @@
- 		case screen_fit_step::grow:
- 			base = base_size( root );
- 			window = new_window;
-+			windowed = fit.windowed;
- 			target = { fit.width, fit.height };
- 			break;
- 		case screen_fit_step::restore:
 diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
 --- a/src/steamcompmgr.cpp
 +++ b/src/steamcompmgr.cpp

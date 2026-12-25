@@ -234,7 +234,7 @@ static void test_a_tall_window_that_turns_full_screen_gets_the_base_size_back()
 	assert( !s.state.pending() && !s.state.base );
 	for ( int i = 0; i < 3; i++ )
 		assert( s.show( 1, 1590, 749, true ) == k_None && !s.state.pending() );
-	assert( s.show( 1, 1590, 720, true ) == k_None && !s.state.stale_window );
+	assert( s.show( 1, 1590, 720, true ) == k_None );
 }
 
 static void test_full_screen_during_the_pending_grow()
@@ -301,6 +301,28 @@ static void test_a_larger_full_screen_window_keeps_the_larger_screen()
 	assert( steam_game.show( 1, 1280, 800, true, false ) == k_None && steam_game.state.base == k_Base );
 }
 
+static void test_a_larger_full_screen_after_a_tall_window_is_not_held_back()
+{
+	const screen_size_t large = { 1920, 1080 };
+	screen s;
+	assert( s.show( 1, 900, 800, false ) == k_Tall );
+	s.configure( k_Tall );
+	assert( s.show( 1, 1920, 1080, true ) == large );
+	s.configure( large );
+	assert( s.show( 1, 1920, 1080, true ) == k_None && s.state.base == k_Base );
+}
+
+static void test_full_screen_after_the_focus_was_on_a_small_window()
+{
+	screen s;
+	s.root = k_Wide;
+	assert( s.show( 1, 1280, 749, false ) == k_WideTall );
+	s.configure( k_WideTall );
+	assert( s.show( 2, 800, 600, false ) == k_Wide );
+	s.configure( k_Wide );
+	assert( s.show( 1, 1590, 749, true ) == k_None && !s.state.pending() );
+}
+
 static void test_a_tall_window_that_stays_windowed_keeps_the_larger_screen()
 {
 	screen s;
@@ -330,6 +352,8 @@ int main()
 	test_full_screen_before_the_window_covers_the_screen();
 	test_leaving_and_entering_full_screen_again();
 	test_a_larger_full_screen_window_keeps_the_larger_screen();
+	test_a_larger_full_screen_after_a_tall_window_is_not_held_back();
+	test_full_screen_after_the_focus_was_on_a_small_window();
 	test_a_tall_window_that_stays_windowed_keeps_the_larger_screen();
 
 	assert( screen_fit_single_axis( false, true, false ) );
