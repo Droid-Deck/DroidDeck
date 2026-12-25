@@ -144,7 +144,9 @@ object SecondaryLibrary {
             if (!target.isDirectory || !ownsData(target)) throw e
             problem("$target could not be prepared: $e")
         }
-        target.walkTopDown().filter { it.isFile }.forEach { it.setExecutable(true, true) }
+        if (target.isDirectory) Files.walk(target.toPath()).use { files ->
+            files.filter { Files.isRegularFile(it, NOFOLLOW_LINKS) }.forEach { it.toFile().setExecutable(true, true) }
+        }
         return paths.map { target to it }
     }
 

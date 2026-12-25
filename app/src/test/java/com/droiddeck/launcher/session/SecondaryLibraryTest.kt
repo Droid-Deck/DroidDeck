@@ -291,6 +291,20 @@ class SecondaryLibraryTest {
         assertTrue(run.canExecute())
     }
 
+    @Test fun aLinkInsideARuntimeIsKeptAndItsTargetIsLeftAlone() {
+        val files = tmp.newFolder("files")
+        val library = tmp.newFolder("shared")
+        val outside = tmp.newFile("outside").apply { setExecutable(false) }
+        val card = File(library, "steamapps/common/SteamLinuxRuntime_4").apply { mkdirs() }
+        File(card, "run").writeText("card")
+        Files.createSymbolicLink(File(card, "link").toPath(), outside.toPath())
+        SecondaryLibrary.runtimeBinds(files, library, listOf("/mnt/droiddeck-sd"))
+        val target = File(SecondaryLibrary.privateRoot(files, library), "steamapps/common/SteamLinuxRuntime_4")
+        assertTrue(Files.isSymbolicLink(File(target, "link").toPath()))
+        assertTrue(File(target, "run").canExecute())
+        assertFalse(outside.canExecute())
+    }
+
     @Test fun anInstalledToolThatCannotBeCopiedStillStopsTheLibrary() {
         val files = tmp.newFolder("files")
         val library = tmp.newFolder("shared")
