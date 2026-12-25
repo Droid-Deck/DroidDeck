@@ -110,7 +110,8 @@ internal class SteamInstallJob(
             failed(signIn)
         }
         val language = SteamClient.language(app)
-        val (plan, planned) = SteamStore.plan(app, appId, language)
+        val (plan, planned) = SteamStore.plan(app, appId, language, cancelled)
+        if (cancelled.get()) return null
         if (plan == null) failed(planned)
         installDir = plan.installDir
         createdDir = SteamStore.claimFolder(app, appId, libraryGuest, File(target.second, "steamapps/common/${plan.installDir}"))
@@ -155,13 +156,19 @@ internal class SteamInstallJob(
                 done.countDown()
             }
         }
-        val native = try {
-            SteamNative.nativeStart(
-                appId, language, SteamClient.root(app).absolutePath, target.second.absolutePath, target.first.guest, engine.json,
-                journal.absolutePath, "", tier.networkWindow.coerceIn(1, 128), tier.processWorkers, listener,
-            )
+        val (native, refused) = try {
+            SteamEngine.start(app) {
+                SteamNative.nativeStart(
+                    appId, language, SteamClient.root(app).absolutePath, target.second.absolutePath, target.first.guest, engine.json,
+                    journal.absolutePath, "", tier.networkWindow.coerceIn(1, 128), tier.processWorkers, listener,
+                )
+            }
         } catch (e: UnsatisfiedLinkError) {
             throw IllegalStateException(SteamEngine.MISSING_TEXT)
+        }
+        if (refused != null) {
+            SteamStore.signInFailed(app, refused.optString("error"))
+            failed(refused)
         }
         if (native == 0L && done.count > 0L) failed(parse(answer.get()))
         if (native != 0L) {

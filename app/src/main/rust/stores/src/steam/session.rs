@@ -216,6 +216,21 @@ fn connect_and_logon(
     Err(last_error)
 }
 
+fn await_answer(
+    rx: &mpsc::Receiver<Option<(i32, Vec<u8>)>>,
+    timeout: Duration,
+    stop: &dyn Fn() -> bool,
+) -> Option<(i32, Vec<u8>)> {
+    let deadline = Instant::now() + timeout + Duration::from_secs(1);
+    loop {
+        match rx.recv_timeout(STOP_POLL) {
+            Ok(answer) => return answer,
+            Err(mpsc::RecvTimeoutError::Timeout) if !stop() && Instant::now() < deadline => {}
+            Err(_) => return None,
+        }
+    }
+}
+
 pub enum KeyResolution {
     Granted(Vec<u8>),
     AccessDenied,
@@ -264,7 +279,20 @@ impl Session {
     where
         F: FnOnce(&CMClientCore, u64) -> Option<OutboundProtoMessage>,
     {
-        if !self.is_logged_on() {
+        self.proto_response_until(timeout, &|| false, build)
+    }
+
+    /// [`Self::proto_response`], given up as soon as `stop` says so.
+    fn proto_response_until<F>(
+        &self,
+        timeout: Duration,
+        stop: &dyn Fn() -> bool,
+        build: F,
+    ) -> Option<(i32, Vec<u8>)>
+    where
+        F: FnOnce(&CMClientCore, u64) -> Option<OutboundProtoMessage>,
+    {
+        if !self.is_logged_on() || stop() {
             return None;
         }
         let job_id = self.runtime.next_job_id();
@@ -281,9 +309,7 @@ impl Session {
             return None;
         }
         self.runtime.flush_outbound();
-        rx.recv_timeout(timeout + Duration::from_secs(1))
-            .ok()
-            .flatten()
+        await_answer(&rx, timeout, stop)
     }
 
     fn service_response<F>(&self, timeout: Duration, build: F) -> Option<(i32, Vec<u8>)>
@@ -320,14 +346,7 @@ impl Session {
             return None;
         }
         self.runtime.flush_outbound();
-        let deadline = Instant::now() + timeout + Duration::from_secs(1);
-        loop {
-            match rx.recv_timeout(STOP_POLL) {
-                Ok(answer) => return answer,
-                Err(mpsc::RecvTimeoutError::Timeout) if !stop() && Instant::now() < deadline => {}
-                Err(_) => return None,
-            }
-        }
+        await_answer(&rx, timeout, stop)
     }
 
     pub fn pics_access_tokens(
@@ -335,7 +354,16 @@ impl Session {
         packages: Vec<u32>,
         apps: Vec<u32>,
     ) -> Option<CMsgClientPICSAccessTokenResponse> {
-        let (eresult, body) = self.proto_response(REQUEST_TIMEOUT, |core, job| {
+        self.pics_access_tokens_until(packages, apps, &|| false)
+    }
+
+    fn pics_access_tokens_until(
+        &self,
+        packages: Vec<u32>,
+        apps: Vec<u32>,
+        stop: &dyn Fn() -> bool,
+    ) -> Option<CMsgClientPICSAccessTokenResponse> {
+        let (eresult, body) = self.proto_response_until(REQUEST_TIMEOUT, stop, |core, job| {
             core.build_pics_access_tokens(packages, apps, job)
         })?;
         if eresult <= 0 {
@@ -350,13 +378,25 @@ impl Session {
         packages: Vec<PicsPackageInfoReq>,
         apps: Vec<PicsAppInfoReq>,
     ) -> Option<CMsgClientPICSProductInfoResponse> {
-        let (eresult, body) = self.proto_response(Duration::from_secs(60), |core, job| {
+        self.pics_product_info_until(packages, apps, &|| false)
+    }
+
+    fn pics_product_info_until(
+        &self,
+        packages: Vec<PicsPackageInfoReq>,
+        apps: Vec<PicsAppInfoReq>,
+        stop: &dyn Fn() -> bool,
+    ) -> Option<CMsgClientPICSProductInfoResponse> {
+        let (eresult, body) = self.proto_response_until(Duration::from_secs(60), stop, |core, job| {
             core.build_pics_product_info(packages, apps, false, job)
         })?;
         if eresult <= 0 {
             return None;
         }
         let mut response = CMsgClientPICSProductInfoResponse::deserialize(&body)?;
+        if stop() {
+            return None;
+        }
         self.hydrate_http_appinfo(&mut response);
         Some(response)
     }
@@ -409,11 +449,14 @@ impl Session {
     }
 
     /// The app's appinfo (`appinfo` node), with its PICS access token. An answer that does not
-    /// carry it is asked again, and why is logged.
-    pub fn app_info(&self, app_id: u32) -> Option<KVNode> {
+    /// carry it is asked again, and why is logged. Nothing more is asked once `stop` says so.
+    pub fn app_info(&self, app_id: u32, stop: &dyn Fn() -> bool) -> Option<KVNode> {
         let started = Instant::now();
         for attempt in 1..=APP_INFO_ATTEMPTS {
-            let miss = match self.app_info_once(app_id) {
+            if stop() {
+                break;
+            }
+            let miss = match self.app_info_once(app_id, stop) {
                 Ok(info) => return Some(info),
                 Err(miss) => miss,
             };
@@ -421,13 +464,20 @@ impl Session {
             if !asks_again(attempt, started.elapsed()) || !self.is_logged_on() {
                 break;
             }
-            thread::sleep(APP_INFO_PAUSE);
+            let resume = Instant::now() + APP_INFO_PAUSE;
+            while Instant::now() < resume && !stop() {
+                thread::sleep(STOP_POLL);
+            }
         }
         None
     }
 
-    fn app_info_once(&self, app_id: u32) -> Result<KVNode, &'static str> {
-        let tokens = self.pics_access_tokens(Vec::new(), vec![app_id]);
+    fn app_info_once(
+        &self,
+        app_id: u32,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<KVNode, &'static str> {
+        let tokens = self.pics_access_tokens_until(Vec::new(), vec![app_id], stop);
         let tokens_answered = tokens.is_some();
         let token = tokens
             .and_then(|r| {
@@ -438,13 +488,14 @@ impl Session {
             })
             .unwrap_or(0);
         let response = self
-            .pics_product_info(
+            .pics_product_info_until(
                 Vec::new(),
                 vec![PicsAppInfoReq {
                     appid: app_id,
                     access_token: token,
                     only_public_obsolete: false,
                 }],
+                stop,
             )
             .ok_or("no product info answer")?;
         let app = response

@@ -7,6 +7,7 @@ import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.stores.StoresNative
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Blocking calls into the Rust engine; they reach the network, so never on the main thread. */
 internal object SteamEngine {
@@ -95,6 +96,17 @@ internal object SteamEngine {
         }
     }
 
+    /**
+     * Signs in and starts a native run under one lock, so no [reconnect] drops the session before the run has claimed
+     * its app. The answer is the run's handle, or the sign-in failure.
+     */
+    fun start(context: Context, run: () -> Long): Pair<Long, JSONObject?> {
+        synchronized(lock) {
+            val signIn = signIn(context)
+            return if (signIn.optBoolean("ok")) run() to null else 0L to signIn
+        }
+    }
+
     private fun signedCall(context: Context, op: String, block: () -> String): JSONObject {
         synchronized(lock) {
             val signIn = signIn(context)
@@ -109,11 +121,11 @@ internal object SteamEngine {
     fun library(context: Context): JSONObject = signedCall(context, "library") { SteamNative.nativeLibrary() }
 
     /** The plan of a download of another OS's build or branch, with the app's branches. */
-    fun planFor(context: Context, appId: Int, language: String, os: String, branch: String): JSONObject =
-        signedCall(context, "planFor") { SteamNative.nativePlanFor(appId, language, os, branch) }
+    fun planFor(context: Context, appId: Int, language: String, os: String, branch: String, stop: AtomicBoolean? = null): JSONObject =
+        signedCall(context, "planFor") { SteamNative.nativePlanFor(appId, language, os, branch, stop) }
 
-    fun plan(context: Context, appId: Int, language: String): JSONObject =
-        signedCall(context, "plan") { SteamNative.nativePlan(appId, language) }
+    fun plan(context: Context, appId: Int, language: String, stop: AtomicBoolean? = null): JSONObject =
+        signedCall(context, "plan") { SteamNative.nativePlan(appId, language, stop) }
 
     fun uninstall(appId: Int, steamRoot: String, host: String, guest: String, roots: String): JSONObject {
         synchronized(lock) {

@@ -73,8 +73,9 @@ pub fn build_plan(
     app_id: u32,
     language: &str,
     request_free_license: bool,
+    stop: &dyn Fn() -> bool,
 ) -> Result<AppPlan, String> {
-    build_plan_for(session, app_id, language, "windows", "public", request_free_license)
+    build_plan_for(session, app_id, language, "windows", "public", request_free_license, stop)
 }
 
 /// [`build_plan`] for another OS's build or another unencrypted branch (an export, see `export.rs`).
@@ -85,11 +86,20 @@ pub fn build_plan_for(
     os: &str,
     branch: &str,
     request_free_license: bool,
+    stop: &dyn Fn() -> bool,
 ) -> Result<AppPlan, String> {
-    let appinfo = session
-        .app_info(app_id)
-        .ok_or_else(|| "appinfo unavailable".to_string())?;
+    let stopped = || "cancelled".to_string();
+    let appinfo = session.app_info(app_id, stop).ok_or_else(|| {
+        if stop() {
+            stopped()
+        } else {
+            "appinfo unavailable".to_string()
+        }
+    })?;
     let mut library = session.library()?;
+    if stop() {
+        return Err(stopped());
+    }
     if !library.owns(app_id) {
         if !crate::steam::plan::is_free(&appinfo) {
             return Err("not_owned".to_string());
@@ -115,7 +125,11 @@ pub fn build_plan_for(
         os,
         branch,
     )?;
-    crate::steam::plan::resolve_shared(&mut plan, &|from| session.app_info(from))?;
+    let shared = crate::steam::plan::resolve_shared(&mut plan, &|from| session.app_info(from, stop));
+    if stop() {
+        return Err(stopped());
+    }
+    shared?;
     Ok(plan)
 }
 
@@ -189,7 +203,7 @@ pub fn run(
     let log = |line: &str| events.log(line);
     let cancelled = || cancel.load(Ordering::Relaxed);
 
-    let plan = match build_plan(session, req.app_id, &req.language, true) {
+    let plan = match build_plan(session, req.app_id, &req.language, true, &cancelled) {
         Ok(plan) => plan,
         Err(err) => return fail(err),
     };

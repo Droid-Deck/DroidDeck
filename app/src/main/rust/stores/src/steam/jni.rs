@@ -120,6 +120,24 @@ pub extern "system" fn Java_com_droiddeck_launcher_stores_steam_SteamNative_nati
     let _ = catch_unwind(session::sign_out);
 }
 
+/// Reads the caller's `AtomicBoolean` (or null) from the calling thread: true once it asks a plan to stop.
+fn stop_flag(env: &mut JNIEnv, flag: &JObject) -> impl Fn() -> bool {
+    let flag = (!flag.is_null())
+        .then(|| env.new_global_ref(flag).ok().zip(env.get_java_vm().ok()))
+        .flatten();
+    move || {
+        let Some((flag, vm)) = flag.as_ref() else {
+            return false;
+        };
+        let Ok(mut env) = vm.attach_current_thread_as_daemon() else {
+            return false;
+        };
+        env.call_method(flag.as_obj(), "get", "()Z", &[])
+            .and_then(|value| value.z())
+            .unwrap_or(false)
+    }
+}
+
 /// Whether the session was dropped: it stays while an install or export uses it.
 fn sign_out_if_idle() -> bool {
     let running = RUNNING.lock().expect("running poisoned");
@@ -161,8 +179,10 @@ pub extern "system" fn Java_com_droiddeck_launcher_stores_steam_SteamNative_nati
     _class: JClass,
     app_id: jint,
     language: JString,
+    stop: JObject,
 ) -> jstring {
     let language = jstring_to_string(&mut env, &language);
+    let stop = stop_flag(&mut env, &stop);
     let value = guarded(|| {
         let Some(live) = session::current() else {
             return error("not_signed_in");
@@ -170,7 +190,7 @@ pub extern "system" fn Java_com_droiddeck_launcher_stores_steam_SteamNative_nati
         if app_id <= 0 {
             return error("bad app id");
         }
-        match install::build_plan(&live, app_id as u32, &language, false) {
+        match install::build_plan(&live, app_id as u32, &language, false, &stop) {
             Ok(plan) => plan.to_json(),
             Err(err) => error(err),
         }
@@ -187,10 +207,12 @@ pub extern "system" fn Java_com_droiddeck_launcher_stores_steam_SteamNative_nati
     language: JString,
     os: JString,
     branch: JString,
+    stop: JObject,
 ) -> jstring {
     let language = jstring_to_string(&mut env, &language);
     let os = jstring_to_string(&mut env, &os);
     let branch = jstring_to_string(&mut env, &branch);
+    let stop = stop_flag(&mut env, &stop);
     let value = guarded(|| {
         let Some(live) = session::current() else {
             return error("not_signed_in");
@@ -199,10 +221,10 @@ pub extern "system" fn Java_com_droiddeck_launcher_stores_steam_SteamNative_nati
             return error("bad app id");
         }
         let branches = live
-            .app_info(app_id as u32)
+            .app_info(app_id as u32, &stop)
             .map(|info| crate::steam::plan::branches_for(crate::steam::plan::appinfo_root(&info), Some(if os.is_empty() { "windows" } else { os.as_str() })))
             .unwrap_or_default();
-        let mut value = match install::build_plan_for(&live, app_id as u32, &language, &os, &branch, false) {
+        let mut value = match install::build_plan_for(&live, app_id as u32, &language, &os, &branch, false, &stop) {
             Ok(plan) => plan.to_json(),
             Err(err) => error(err),
         };
@@ -258,22 +280,22 @@ pub extern "system" fn Java_com_droiddeck_launcher_stores_steam_SteamNative_nati
     }
     let cancel = Arc::new(AtomicBool::new(false));
     let handle = SteamRunHandle { cancel: Arc::clone(&cancel) };
+    let app = request.app_id;
+    let events = Arc::new(JniEvents { vm, listener });
+    let shared = Arc::clone(&events);
+    // Claimed before the worker exists, so a sign-out that comes first leaves the session.
+    let claimed = claimed_run(app, move || {
+        guarded(|| match session::current() {
+            Some(live) => crate::steam::export::run(&live, &request, &cancel, &*shared),
+            None => error("not_signed_in"),
+        })
+    });
     let spawned = thread::Builder::new()
         .name("steam-export".to_string())
         .spawn(move || {
             crate::priority::background();
-            let events = JniEvents { vm, listener };
-            let result = if !claim(request.app_id) {
-                error("already_running")
-            } else {
-                let result = guarded(|| match session::current() {
-                    Some(live) => crate::steam::export::run(&live, &request, &cancel, &events),
-                    None => error("not_signed_in"),
-                });
-                release_claim(request.app_id);
-                result
-            };
-            crate::steam::log(&format!("export app={} result={result}", request.app_id));
+            let result = claimed();
+            crate::steam::log(&format!("export app={app} result={result}"));
             events.complete(&result);
         });
     if spawned.is_err() {
@@ -367,6 +389,23 @@ fn claim(app_id: u32) -> bool {
     guard.get_or_insert_with(HashSet::new).insert(app_id)
 }
 
+/// `run`, under a claim on `app_id` taken now and given back when it ends or is dropped unrun.
+fn claimed_run(app_id: u32, run: impl FnOnce() -> Value) -> impl FnOnce() -> Value {
+    let claimed = claim(app_id).then(|| Claim(app_id));
+    move || match claimed {
+        Some(_held) => run(),
+        None => error("already_running"),
+    }
+}
+
+struct Claim(u32);
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        release_claim(self.0);
+    }
+}
+
 fn release_claim(app_id: u32) {
     if let Some(set) = RUNNING.lock().expect("running poisoned").as_mut() {
         set.remove(&app_id);
@@ -428,22 +467,22 @@ pub extern "system" fn Java_com_droiddeck_launcher_stores_steam_SteamNative_nati
     let handle = SteamRunHandle {
         cancel: Arc::clone(&cancel),
     };
+    let app = request.app_id;
+    let events = Arc::new(JniEvents { vm, listener });
+    let shared = Arc::clone(&events);
+    // Claimed before the worker exists, so a sign-out that comes first leaves the session.
+    let claimed = claimed_run(app, move || {
+        guarded(|| match session::current() {
+            Some(live) => install::run(&live, &request, &cancel, &*shared),
+            None => error("not_signed_in"),
+        })
+    });
     let spawned = thread::Builder::new()
         .name("steam-dl".to_string())
         .spawn(move || {
             crate::priority::background();
-            let events = JniEvents { vm, listener };
-            let result = if !claim(request.app_id) {
-                error("already_running")
-            } else {
-                let result = guarded(|| match session::current() {
-                    Some(live) => install::run(&live, &request, &cancel, &events),
-                    None => error("not_signed_in"),
-                });
-                release_claim(request.app_id);
-                result
-            };
-            crate::steam::log(&format!("run app={} result={result}", request.app_id));
+            let result = claimed();
+            crate::steam::log(&format!("run app={app} result={result}"));
             events.complete(&result);
         });
     if spawned.is_err() {
@@ -572,6 +611,14 @@ mod tests {
         assert!(claim(u32::MAX));
         assert!(!sign_out_if_idle());
         release_claim(u32::MAX);
+        // A run whose worker has not started yet already holds its app.
+        let waiting = claimed_run(u32::MAX, || json!({"ok": true}));
+        assert!(!sign_out_if_idle());
+        assert_eq!(claimed_run(u32::MAX, || json!({}))()["error"], "already_running");
+        assert!(!sign_out_if_idle());
+        assert_eq!(waiting()["ok"], true);
+        assert!(sign_out_if_idle());
+        drop(claimed_run(u32::MAX, || json!({})));
         assert!(sign_out_if_idle());
     }
 

@@ -556,6 +556,18 @@ mod tests {
     /// Answers each PICS request on the mock transport; the first `empty` product info answers
     /// leave out the appinfo.
     fn app_info_after(empty: u32) -> (bool, u32) {
+        let (found, asked, _) = app_info_stopped(empty, u32::MAX, None);
+        (found, asked)
+    }
+
+    /// [`app_info_after`], leaving product info asks past `answered` unanswered and asking the
+    /// lookup to stop `stop_after` the first ask that reached `answered`; also gives how long the
+    /// lookup took to return once stopped.
+    fn app_info_stopped(
+        empty: u32,
+        answered: u32,
+        stop_after: Option<Duration>,
+    ) -> (bool, u32, Duration) {
         use crate::steam::pb::cmsg_client_pics::PicsAppInfoResp;
         use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
         let shared = Arc::new(MockTransportState::default());
@@ -566,7 +578,9 @@ mod tests {
         let session = crate::steam::session::Session::for_test(Arc::clone(&runtime));
         let done = AtomicBool::new(false);
         let asked = AtomicU32::new(0);
-        let found = std::thread::scope(|scope| {
+        let stop_at = std::sync::OnceLock::<std::time::Instant>::new();
+        let stopped = || stop_at.get().is_some_and(|at| std::time::Instant::now() >= *at);
+        let (found, late) = std::thread::scope(|scope| {
             scope.spawn(|| {
                 while !done.load(SeqCst) {
                     for wire in shared.take_sent() {
@@ -581,7 +595,16 @@ mod tests {
                         let (emsg, body) = if sent.emsg == EMsg::CLIENT_PICS_ACCESS_TOKEN_REQUEST {
                             (EMsg::CLIENT_PICS_ACCESS_TOKEN_RESPONSE, Vec::new())
                         } else if sent.emsg == EMsg::CLIENT_PICS_PRODUCT_INFO_REQUEST {
-                            let buffer = if asked.fetch_add(1, SeqCst) < empty {
+                            let ask = asked.fetch_add(1, SeqCst);
+                            if let Some(after) = stop_after {
+                                if ask + 1 >= answered.min(empty) {
+                                    stop_at.get_or_init(|| std::time::Instant::now() + after);
+                                }
+                            }
+                            if ask >= answered {
+                                continue;
+                            }
+                            let buffer = if ask < empty {
                                 Vec::new()
                             } else {
                                 b"\"appinfo\" { \"common\" { \"name\" \"Game\" } }".to_vec()
@@ -603,11 +626,12 @@ mod tests {
                     std::thread::sleep(Duration::from_millis(2));
                 }
             });
-            let found = session.app_info(7).is_some();
+            let found = session.app_info(7, &stopped).is_some();
+            let late = stop_at.get().map_or(Duration::ZERO, |at| at.elapsed());
             done.store(true, SeqCst);
-            found
+            (found, late)
         });
-        (found, asked.load(SeqCst))
+        (found, asked.load(SeqCst), late)
     }
 
     #[test]
@@ -618,6 +642,20 @@ mod tests {
     #[test]
     fn an_appinfo_that_never_arrives_is_given_up_after_three_asks() {
         assert_eq!(app_info_after(10), (false, 3));
+    }
+
+    #[test]
+    fn a_cancel_during_the_retry_pause_ends_the_lookup() {
+        let (found, asked, late) = app_info_stopped(1, u32::MAX, Some(Duration::from_millis(200)));
+        assert_eq!((found, asked), (false, 1));
+        assert!(late < Duration::from_millis(500), "{late:?}");
+    }
+
+    #[test]
+    fn a_cancel_during_a_slow_second_ask_ends_the_lookup() {
+        let (found, asked, late) = app_info_stopped(u32::MAX, 1, Some(Duration::from_millis(1500)));
+        assert_eq!((found, asked), (false, 2));
+        assert!(late < Duration::from_millis(500), "{late:?}");
     }
 
     struct MockTransport {

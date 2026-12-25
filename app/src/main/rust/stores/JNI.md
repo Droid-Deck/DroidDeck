@@ -321,7 +321,7 @@ object SteamNative {
 | `nativeSignOut()` | `()V` | `nativeSignOut` |
 | `nativeSignOutIfIdle(): Boolean` | `()Z` | `nativeSignOutIfIdle` |
 | `nativeLibrary(): String` | `()Ljava/lang/String;` | `nativeLibrary` |
-| `nativePlan(appId, language): String` | `(ILjava/lang/String;)Ljava/lang/String;` | `nativePlan` |
+| `nativePlan(appId, language, stop): String` | `(ILjava/lang/String;Ljava/util/concurrent/atomic/AtomicBoolean;)Ljava/lang/String;` | `nativePlan` |
 | `nativeStart(...)`: Long | `(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IILjava/lang/Object;)J` | `nativeStart` |
 | `nativeCancel(handle: Long)` | `(J)V` | `nativeCancel` |
 | `nativeRelease(handle: Long)` | `(J)V` | `nativeRelease` |
@@ -375,6 +375,9 @@ PICS `common.type` is `game`, sorted by name. `free` = appinfo marks it free to 
 fetches PICS for every owned app and can take a while). `not_signed_in` without a session.
 
 ### `nativePlan`
+
+`stop` is an `AtomicBoolean` or null, read while the call waits for Steam; once true no more is asked and the
+answer is the error `cancelled`. `nativePlanFor` takes the same.
 
 What `nativeStart` would install for `appId` with `language` (Steam's language names, e.g.
 `english`):

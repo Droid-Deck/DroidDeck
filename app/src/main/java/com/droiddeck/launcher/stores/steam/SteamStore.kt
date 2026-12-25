@@ -218,9 +218,14 @@ internal object SteamStore {
     }
 
     /** Reaches the network; call off the main thread. */
-    internal fun plan(context: Context, appId: Int, language: String = SteamClient.language(context)): Pair<Plan?, JSONObject> {
+    internal fun plan(
+        context: Context,
+        appId: Int,
+        language: String = SteamClient.language(context),
+        stop: java.util.concurrent.atomic.AtomicBoolean? = null,
+    ): Pair<Plan?, JSONObject> {
         val plan = plans[appId]?.takeIf { it.first == language }?.second ?: run {
-            val answer = SteamEngine.plan(context, appId, language)
+            val answer = SteamEngine.plan(context, appId, language, stop)
             val error = answer.optString("error")
             if (isSignInError(error)) signInFailed(context, error)
             Plan.of(answer)?.also { plans[appId] = language to it } ?: return null to answer
