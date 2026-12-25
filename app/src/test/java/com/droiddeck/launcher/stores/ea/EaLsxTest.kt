@@ -27,6 +27,7 @@ class EaLsxTest {
         override val persona = "SecretPersona"
         val codesAsked = ArrayList<String>()
         var licences = 0
+        var tokens = 0
         var failure: Exception? = null
         var rows = listOf(mapOf("id" to "secret-entitlement-1"), mapOf("id" to "secret-entitlement-2"))
         override fun authCode(clientId: String, scope: String?): String {
@@ -44,6 +45,7 @@ class EaLsxTest {
         }
         override fun token(): String {
             failure?.let { throw it }
+            tokens++
             return "secret-token"
         }
     }
@@ -119,9 +121,9 @@ class EaLsxTest {
         EaLsx.stop()
     }
 
-    private fun newLaunch() {
+    private fun newLaunch(launchToken: String = "") {
         EaLsx.stop()
-        EaLsx.game = EaLsx.Game("Origin.OFR.50.0003424", "1035052", "Game", "1", "en_US", null, 1)
+        EaLsx.game = EaLsx.Game("Origin.OFR.50.0003424", "1035052", "Game", "1", "en_US", null, 1, launchToken, Long.MAX_VALUE)
         EaLsx.account = account
     }
 
@@ -134,15 +136,30 @@ class EaLsxTest {
 
     private fun loggedWith(text: String) = logged().count { text in it }
 
-    @Test fun theGamesSecondSessionGetsCodesTokensAndEntitlementsButNoLicence() {
-        activation()
+    @Test fun theGamesSecondSessionGetsCodesAndEntitlementsButNoTokenOrLicence() {
+        val first = activation()
         val game = connect().challenge()
         assertEquals(granted, game.code())
-        assertEquals("<AuthToken value=\"secret-token\"/>", game.ask("<GetAuthToken/>"))
+        assertEquals("<AuthToken value=\"\"/>", game.ask("<GetAuthToken/>"))
+        assertEquals(0, account.tokens)
+        assertEquals(1, loggedWith("session ${game.session.number} GetAuthToken refused, only the first session gets a token"))
+        assertEquals(0, loggedWith("session ${game.session.number} GetAuthToken refused as untrusted"))
+        assertEquals("<AuthToken value=\"secret-token\"/>", first.ask("<GetAuthToken/>"))
         val rows = game.ask("<QueryEntitlements Group=\"g\"/>")
         assertTrue(rows, rows.contains("EntitlementId=\"secret-entitlement-2\""))
         assertEquals("<RequestLicenseResponse License=\"\"/>", game.licence())
         assertEquals(1, account.licences)
+    }
+
+    @Test fun theLaunchTokenGoesToTheFirstSessionOnly() {
+        newLaunch("secret-launch-token")
+        val first = activation()
+        val game = connect().challenge()
+        assertEquals("<AuthToken value=\"\"/>", game.ask("<GetAuthToken/>"))
+        assertEquals("<AuthToken value=\"secret-launch-token\"/>", first.ask("<GetAuthToken/>"))
+        first.close()
+        assertEquals("<AuthToken value=\"\"/>", game.ask("<GetAuthToken/>"))
+        assertEquals(granted, game.code())
     }
 
     @Test fun aThirdSessionIsRefused() {
@@ -216,24 +233,25 @@ class EaLsxTest {
     }
 
     @Test fun everyResultIsLoggedWithoutWhatEaReturned() {
-        activation()
+        val first = activation()
         val game = connect().challenge()
         val n = game.session.number
+        val f = first.session.number
         repeat(2) {
             game.code()
-            game.ask("<GetAuthToken/>")
+            first.ask("<GetAuthToken/>")
             game.ask("<QueryEntitlements Group=\"g\"/>")
         }
         assertEquals(2, loggedWith("session $n GetAuthCode (client GAME-CLIENT) granted"))
-        assertEquals(2, loggedWith("session $n GetAuthToken granted"))
+        assertEquals(2, loggedWith("session $f GetAuthToken granted"))
         assertEquals(2, loggedWith("session $n QueryEntitlements granted, 2 rows"))
 
         account.failure = EaFailure("HTTP 400 invalid_client")
         assertEquals(refused, game.code())
-        assertEquals("<AuthToken value=\"\"/>", game.ask("<GetAuthToken/>"))
+        assertEquals("<AuthToken value=\"\"/>", first.ask("<GetAuthToken/>"))
         assertEquals("<QueryEntitlementsResponse></QueryEntitlementsResponse>", game.ask("<QueryEntitlements Group=\"g\"/>"))
         assertEquals(1, loggedWith("session $n GetAuthCode (client GAME-CLIENT) failed at EA (HTTP 400 invalid_client)"))
-        assertEquals(1, loggedWith("session $n GetAuthToken failed at EA (HTTP 400 invalid_client)"))
+        assertEquals(1, loggedWith("session $f GetAuthToken failed at EA (HTTP 400 invalid_client)"))
         assertEquals(1, loggedWith("session $n QueryEntitlements failed at EA (HTTP 400 invalid_client)"))
 
         account.failure = java.net.UnknownHostException("https://accounts.ea.com/connect/auth?access_token=secret-token")

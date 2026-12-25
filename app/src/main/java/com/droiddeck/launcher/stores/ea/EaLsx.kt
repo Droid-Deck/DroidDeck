@@ -73,9 +73,9 @@ object EaLsx {
     @Volatile internal var account: Account? = null
     /** Bumped whenever the launch changes; a connection accepted under an older one is not admitted. */
     @Volatile internal var generation = 0
-    /** The first trusted session of the current launch, the only one that may license it. */
+    /** The first trusted session of the current launch, the only one that may license it or get an auth token. */
     private val holder = java.util.concurrent.atomic.AtomicReference<Session?>(null)
-    /** The game SDK's own session, trusted beside a [holder] that asked for a licence (the activation layer's). */
+    /** The game SDK's own session, trusted for codes and entitlements beside a [holder] that asked for a licence. */
     private val gameSession = java.util.concurrent.atomic.AtomicReference<Session?>(null)
     private val sessionNumbers = java.util.concurrent.atomic.AtomicInteger()
     private var server: ServerSocket? = null
@@ -208,7 +208,7 @@ object EaLsx {
         return first !== session && first.trusted && first.askedLicence && gameSession.compareAndSet(null, session)
     }
 
-    private fun mayLicense(session: Session) = session.trusted && holder.get() === session
+    private fun isFirst(session: Session) = session.trusted && holder.get() === session
 
     internal class Session(val socket: Socket, val output: OutputStream, val verified: Boolean, val unverifiable: Boolean = false) {
         val born = generation
@@ -371,7 +371,7 @@ object EaLsx {
                 val matches = session.mayTrust
                 promote(session, matches)
                 val verdict = when {
-                    mayLicense(session) -> "matches the prepared game"
+                    isFirst(session) -> "matches the prepared game"
                     session.trusted -> "matches the prepared game, trusted as its second session"
                     matches && holder.get()?.askedLicence == false -> "matches, but the first session has not asked for a licence"
                     matches -> "matches, but other sessions hold this launch"
@@ -428,10 +428,18 @@ object EaLsx {
                 }
                 tag("AuthCode", "value" to (code ?: "invalid"))
             }
-            "GetAuthToken" -> tag("AuthToken", "value" to forTrusted(session, who, "GetAuthToken") { g?.validToken ?: it.token() }.orEmpty())
+            "GetAuthToken" -> {
+                val token = if (session.trusted && !isFirst(session)) {
+                    note("session ${session.number} GetAuthToken refused, only the first session gets a token")
+                    null
+                } else {
+                    forTrusted(session, who, "GetAuthToken") { g?.validToken ?: it.token() }
+                }
+                tag("AuthToken", "value" to token.orEmpty())
+            }
             "RequestLicense" -> {
-                if (mayLicense(session)) session.askedLicence = true
-                val token = who?.takeIf { mayLicense(session) }?.license(g?.contentId.orEmpty(), m.attrs["RequestTicket"].orEmpty(), m.attrs["TicketEngine"].orEmpty())?.takeIf { mayLicense(session) }.orEmpty()
+                if (isFirst(session)) session.askedLicence = true
+                val token = who?.takeIf { isFirst(session) }?.license(g?.contentId.orEmpty(), m.attrs["RequestTicket"].orEmpty(), m.attrs["TicketEngine"].orEmpty())?.takeIf { isFirst(session) }.orEmpty()
                 tag("RequestLicenseResponse", "License" to token)
             }
             "QueryEntitlements" -> {
