@@ -39,10 +39,9 @@ object AgentSetup {
 
     /** Saves a pasted key for a harness that signs in with one, then checks the sign-in again. */
     fun saveKey(context: Context, provider: AgentHarness.Provider, key: String, endpoint: String? = null) =
-        signInLocally(context, prepare = { harness ->
+        signInLocally(context, prepare = { harness, root ->
             if (harness === OpenCode && provider.custom) {
-                val base = OpenCode.endpoint(endpoint ?: "")
-                fetch(context.applicationContext, "$base/models", key.trim().takeIf { it.isNotEmpty() })
+                OpenCode.requestModels(root, key, endpoint ?: "") { url, token -> fetch(context.applicationContext, url, token) }
             } else null
         }) { harness, root, prepared ->
             harness.saveKey(root, provider, key, endpoint) { url, token ->
@@ -68,7 +67,7 @@ object AgentSetup {
 
     private fun signInLocally(
         context: Context,
-        prepare: (AgentHarness) -> String? = { null },
+        prepare: (AgentHarness, File) -> String? = { _, _ -> null },
         write: (AgentHarness, File, String?) -> Unit,
     ) {
         val app = context.applicationContext
@@ -76,7 +75,7 @@ object AgentSetup {
         set(Step.SIGN_IN, Status.WORKING)
         Thread({
             // Network work (including PRoot installation) stays outside the write lock.
-            val prepared = runCatching { prepare(harness) }
+            val prepared = runCatching { prepare(harness, LinuxRuntime.rootDir(app)) }
             val result = prepared.fold(
                 onSuccess = { value -> synchronized(signInLock) { runCatching { write(harness, LinuxRuntime.rootDir(app), value) } } },
                 onFailure = { Result.failure(it) },
