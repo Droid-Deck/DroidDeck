@@ -142,6 +142,19 @@ class FileListingTest {
         }
     }
 
+    @Test fun aSearchStopsInTheMiddleOfAHugeFolder() {
+        val root = java.nio.file.Files.createTempDirectory("huge").toFile()
+        try {
+            val one = File(root, "save").apply { writeText("x") }
+            val top = object : File(root.path) { override fun listFiles(): Array<File> = Array(3000) { one } }
+            var found = 0
+            kotlinx.coroutines.runBlocking { FileSearch.walk(top, "save", hidden = false, guarded = { _, _ -> null }) { found += it.size } }
+            assertEquals(2000, found)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun aLinkIsOnlyReadFromAnOrdinaryFile() {
         assertNull(FileOpen.link(java.nio.file.Files.createTempDirectory("link").toFile().apply { deleteOnExit() }))
     }

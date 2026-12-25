@@ -28,6 +28,7 @@ internal object ProtectedFiles {
     @Volatile private var ownPackage = "com.droiddeck.launcher"
     @Volatile private var writer: PowerWriter? = null
     @Volatile private var looked = false
+    private var swept = false
 
     fun covers(file: File): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && isGuarded(file.absolutePath, ownPackage)
 
@@ -104,20 +105,24 @@ internal object ProtectedFiles {
     /** With [mark], only what still is as it was then. */
     fun delete(context: Context, file: File, mark: FileMark? = null, cancelled: () -> Boolean = { false }) {
         check(covers(file))
-        run(context, deletion(file, mark), cancelled)
+        run(context, mark?.let { unchanged(file, it.id.orEmpty()) }.orEmpty() + removal(file), cancelled)
     }
 
-    private fun deletion(file: File, mark: FileMark?): String =
-        mark?.let { "[ \"\$(${marking(file)})\" = ${quote(it.id.orEmpty())} ] || { echo ${FileFault.CHANGED}; exit 1; }\n" }.orEmpty() + "rm -rf ${quote(file.invariantSeparatorsPath)}"
+    private fun removal(file: File): String = "rm -rf ${quote(file.invariantSeparatorsPath)}"
+
+    private fun unchanged(file: File, was: String, full: Boolean = false): String =
+        "[ \"\$(${marking(file, full)})\" = ${quote(was)} ] || { echo ${FileFault.CHANGED}; exit 1; }\n"
 
     /** A folder counts with all that is in it, because deleting it here is final. */
     fun mark(context: Context, file: File): FileMark = FileMark(run(context, marking(file)).trim(), GUARDED, 0)
 
-    internal fun marking(file: File): String {
+    /** On a card a file is told by its two ends, or with [full] by all of it. */
+    internal fun marking(file: File, full: Boolean = false): String {
         val item = quote("./" + file.name)
         // A FAT card makes up new inode numbers whenever it is read again, and keeps times to two seconds.
+        val sum = if (full) "cksum <\"\$f\"" else "{ head -c 65536 \"\$f\"; tail -c 65536 \"\$f\"; } | cksum"
         val facts = if (FileMark.lasting(file)) "find $item -exec stat -c '%i|%s|%y|%z|%n' {} +"
-            else "{ find $item -exec stat -c '%s|%Y|%n' {} +; find $item -type f -exec sh -c 'for f; do echo \"\$({ head -c 65536 \"\$f\"; tail -c 65536 \"\$f\"; } | cksum) \$f\"; done' sh {} +; }"
+            else "{ find $item -exec stat -c '%s|%Y|%n' {} +; find $item -type f -exec sh -c 'for f; do echo \"\$($sum) \$f\"; done' sh {} +; }"
         return "cd ${quote(file.parentFile!!.invariantSeparatorsPath)} && $facts | sort | cksum"
     }
 
@@ -147,11 +152,22 @@ internal object ProtectedFiles {
         val holder = File(to.absoluteFile.parentFile, ".droiddeck-$id.part")
         var held = false
         fun stop() { if (cancelled()) throw CancellationException() }
-        fun mark(file: File) = FileMark(shell.run(marking(file), never).trim(), GUARDED, 0)
-        fun remove(file: File, mark: FileMark) {
-            if (guarded(file)) shell.run(deletion(file, mark), never)
-            else if (!mark.holds(file)) throw FileFaultException(FileFault.CHANGED)
-            else if (!FileOps.delete(file)) throw FileFaultException(FileFault.NO_ACCESS, file.path)
+        fun erase(file: File) { if (!FileOps.delete(file)) throw FileFaultException(FileFault.NO_ACCESS, file.path) }
+        fun takeBack(copy: Transferred) {
+            if (guarded(copy.file)) shell.run(unchanged(copy.file, copy.mark.id.orEmpty()) + removal(copy.file), never)
+            else if (copy.mark.holds(copy.file)) erase(copy.file)
+        }
+        /** Only while both the original is still what was copied and the copy is still there. */
+        fun takeOriginal(was: String, copy: Transferred) {
+            val there = if (guarded(copy.file)) unchanged(copy.file, copy.mark.id.orEmpty()) else ""
+            if (guarded(from)) {
+                if (there.isEmpty() && !copy.mark.holds(copy.file)) throw FileFaultException(FileFault.CHANGED)
+                shell.run(unchanged(from, was, full = true) + there + removal(from), never)
+                return
+            }
+            if (there.isNotEmpty()) shell.run(there, never)
+            if (FileMark.exact(from) != was || there.isEmpty() && !copy.mark.holds(copy.file)) throw FileFaultException(FileFault.CHANGED)
+            erase(from)
         }
         fun publish(item: File): Transferred {
             repeat(NAMES_TRIED) {
@@ -174,7 +190,9 @@ internal object ProtectedFiles {
                     if (e.fault != FileFault.EXISTS) throw e
                 }
             }
-            val original = if (!move) null else if (guarded(from)) mark(from) else FileMark.whole(from) ?: throw FileFaultException(FileFault.MISSING, from.path)
+            val original = if (!move) null else if (guarded(from)) shell.run(marking(from, full = true), cancelled).trim()
+                else FileMark.exact(from, cancelled) ?: throw FileFaultException(if (FileNames.exists(from)) FileFault.NO_ACCESS else FileFault.MISSING, from.path)
+            stop()
             var source = from
             if (!guarded(from) && isPrivate(from)) {
                 source = File(staging, "in")
@@ -200,12 +218,12 @@ internal object ProtectedFiles {
             // From here the copy is whole and the original is only taken away, so stopping would leave half of it behind.
             return try {
                 shell.run("sync", never)
-                remove(from, original)
+                takeOriginal(original, placed)
                 placed
             } catch (e: FileFaultException) {
-                // Untouched, and newer than the copy: nothing has moved.
+                // The original is untouched, so nothing has moved.
                 if (e.fault == FileFault.CHANGED) {
-                    runCatching { remove(placed.file, placed.mark) }
+                    runCatching { takeBack(placed) }
                     throw e
                 }
                 Transferred(placed.file, placed.mark, e)
@@ -258,7 +276,7 @@ internal object ProtectedFiles {
 
     /** A copy the app may open. */
     fun fetch(context: Context, file: File): File {
-        val copy = File(OpenedCopies.folder(File(cache(context), "opened")), file.name)
+        val copy = File(OpenedCopies.folder(File(cache(context), OpenedCopies.HOME)), file.name)
         // Reading a pipe or a device can wait forever.
         run(context, "[ -f ${quote(file.path)} ] || { [ -e ${quote(file.path)} ] && echo ${FileFault.UNSUPPORTED} || echo ${FileFault.MISSING}; exit 1; }\ncp ${quote(file.path)} ${quote(copy.path)}")
         if (!copy.isFile) throw FileFaultException(FileFault.NO_ACCESS, file.path)
@@ -270,30 +288,47 @@ internal object ProtectedFiles {
 
     private fun isPrivate(file: File) = file.absolutePath.startsWith("/data/")
 
-    private fun cache(context: Context): File = File(context.externalCacheDir ?: throw FileFaultException(FileFault.NO_ACCESS), STAGING).apply { mkdirs() }
+    private fun cache(context: Context): File = File(context.externalCacheDir ?: throw FileFaultException(FileFault.NO_ACCESS), STAGING).apply {
+        mkdirs()
+        synchronized(this@ProtectedFiles) {
+            if (!swept) sweep(this)
+            swept = true
+        }
+    }
+
+    /** What was left when this app was killed. Work that is still being stopped keeps its folder until the next time. */
+    internal fun sweep(home: File) {
+        home.listFiles()?.filter { it.name != OpenedCopies.HOME && System.currentTimeMillis() - File(it, "beat").lastModified() > 60_000 }?.forEach { FileOps.delete(it) }
+    }
 
     internal fun quote(path: String): String = "'" + path.replace("'", "'\\''") + "'"
 
     /**
      * Runs "run" on its own, so that neither the device service nor an ADB connection has to last as long as the work. The
      * watcher touches "beat" for as long as any of its processes is left, and ends them once "keep" or this script itself is
-     * gone. The exit code goes to "done", and "alive" goes when nothing is running any more. Both signals take a file away,
-     * because on a full disk none can be made. Where not even that works any more, "beat" cannot be touched either.
+     * gone, or the app has not taken "ask" away for half a minute. The exit code goes to "done", and "alive" goes when nothing
+     * is running any more. Both signals take a file away, because on a full disk none can be made. Where not even that works
+     * any more, "beat" cannot be touched either.
      */
     internal const val RUNNER = "mkdir started 2>/dev/null || exit\n" +
         "[ -e keep ] || { rm -f alive; exit; }\n" +
         "setsid sh run >out 2>&1 &\n" +
         "p=\$!\n" +
         "(k=TERM\n" +
+        "s=\n" +
+        "n=0\n" +
         "while kill -0 -\$p || kill -0 \$p; do\n" +
-        "  if ! touch beat || [ ! -e keep ] || ! kill -0 \$\$; then kill -\$k -\$p || kill -\$k \$p; k=KILL; fi\n" +
+        "  touch beat || s=1\n" +
+        "  if [ -e ask ]; then n=\$((n+1)); else n=0; touch ask; fi\n" +
+        "  [ -e keep ] && [ \$n -lt 60 ] && kill -0 \$\$ || s=1\n" +
+        "  if [ \"\$s\" ]; then kill -\$k -\$p || kill -\$k \$p; k=KILL; fi\n" +
         "  sleep 0.5\n" +
         "done\n" +
         "kill -0 \$\$ || rm -f alive) >/dev/null 2>&1 &\n" +
         "w=\$!\n" +
         "wait \$p\n" +
         "c=\$?\n" +
-        "[ -e keep ] || wait \$w\n" +
+        "[ \$c -lt 128 ] && [ -e keep ] || wait \$w\n" +
         "echo \$c >done\n" +
         "rm -f alive\n"
 
@@ -326,11 +361,13 @@ internal object ProtectedFiles {
             alive.createNewFile()
             val done = File(folder, "done")
             val beat = File(folder, "beat")
+            val ask = File(folder, "ask")
             start(folder)
             var heard = System.nanoTime()
             var stopping = false
             while (alive.exists()) {
                 Thread.sleep(WAIT_STEP_MS)
+                ask.delete()
                 if (stopping || cancelled?.invoke() == true) {
                     keep.delete()
                     stopping = true

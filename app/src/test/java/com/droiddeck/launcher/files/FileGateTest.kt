@@ -70,6 +70,34 @@ class FileGateTest {
         assertEquals(FileFault.NO_SPACE, FileFault.of(runCatching { FileGate.keep(endless, copy, -1) { left } }.exceptionOrNull()!!))
     }
 
+    @Test fun `leaving stops a copy that is still coming in`() {
+        val copy = File(context.cacheDir, "left")
+        var reads = 0
+        val endless = object : java.io.InputStream() {
+            override fun read() = 0
+            override fun read(b: ByteArray, off: Int, len: Int): Int { reads++; return len }
+        }
+        val end = runCatching { FileGate.keep(endless, copy, -1, { reads >= 3 }) { Long.MAX_VALUE } }
+        assertTrue(end.exceptionOrNull() is java.util.concurrent.CancellationException)
+        assertEquals(3, reads)
+    }
+
+    @Test fun `an archive kept under another name is still opened as one`() {
+        assertFalse(FileGate.opensAlike("mods.zip", File("/storage/emulated/0/Download/blob.bin")))
+        assertTrue(FileGate.opensAlike("mods.zip", File("/storage/emulated/0/Download/1.zip")))
+        assertTrue(FileGate.opensAlike("notes.txt", File("/storage/emulated/0/Download/blob.bin")))
+    }
+
+    @Test fun `archives can be looked into for anything but a program`() {
+        fun shows(name: String, folders: Boolean, vararg extensions: String) =
+            PickRequest(folders, extensions.toList(), null) {}.shows(FileEntry(File("/d/$name"), name, false, 1, 1))
+        assertTrue(shows("covers.zip", false, "png"))
+        assertFalse(shows("notes.txt", false, "png"))
+        assertFalse(shows("game.zip", false, "exe"))
+        assertFalse(shows("game.zip", true))
+        assertFalse(PickRequest(false, listOf("png"), null) {}.accepts("covers.zip"))
+    }
+
     @Test fun `copies of files kept elsewhere are told apart, so the editor does not save into them`() {
         val opened = OpenedCopies.folder(File(context.cacheDir, OpenedCopies.HOME))
         assertTrue(OpenedCopies.isCopy(context, File(opened, "deep/notes.txt")))

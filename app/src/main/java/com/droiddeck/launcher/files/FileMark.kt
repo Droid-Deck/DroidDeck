@@ -1,10 +1,13 @@
 package com.droiddeck.launcher.files
 
 import java.io.File
+import java.io.IOException
 import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.attribute.BasicFileAttributes
+import java.security.MessageDigest
+import java.util.concurrent.CancellationException
 import java.util.zip.CRC32
 import kotlin.math.abs
 
@@ -64,6 +67,39 @@ internal data class FileMark(val id: String?, val size: Long, val modified: Long
 
         /** Cards are mostly FAT, which makes up new inode numbers whenever a file is read again. */
         fun lasting(file: File): Boolean = file.absolutePath.let { !it.startsWith("/storage/") || it.startsWith("/storage/emulated/") }
+
+        /**
+         * For taking an original away for good, where every write since [file] was read has to show. Cards tell too little
+         * about a file, so there all of it is read. Null when something cannot be read.
+         */
+        fun exact(file: File, cancelled: () -> Boolean = { false }): String? {
+            val steady = lasting(file)
+            val sum = MessageDigest.getInstance("SHA-256")
+            val buffer = ByteArray(SAMPLED)
+            fun step(one: File) {
+                if (cancelled()) throw CancellationException()
+                val path = one.toPath()
+                val own = Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+                val more = if (steady) runCatching { Files.readAttributes(path, "unix:ino,ctime", LinkOption.NOFOLLOW_LINKS).toSortedMap().toString() }.getOrDefault("") else ""
+                val facts = if (own.isDirectory) "folder" else "${own.size()}|${own.lastModifiedTime()}"
+                sum.update("${one.path.length}|${one.path}|$facts|$more\n".toByteArray())
+                if (own.isDirectory) (one.listFiles() ?: throw IOException(one.path)).sorted().forEach(::step)
+                else if (!steady && own.isRegularFile) one.inputStream().use { input ->
+                    while (true) {
+                        if (cancelled()) throw CancellationException()
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        sum.update(buffer, 0, read)
+                    }
+                }
+            }
+            return try {
+                step(file)
+                sum.digest().joinToString("") { "%02x".format(it) }
+            } catch (_: IOException) {
+                null
+            }
+        }
 
         /** The marks of [tops], where a folder counts with whatever of [made] is in it and in none of the others. */
         fun gather(tops: Collection<File>, made: Map<File, FileMark>): Map<File, FileMark> {

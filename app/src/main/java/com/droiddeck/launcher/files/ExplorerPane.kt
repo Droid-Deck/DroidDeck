@@ -244,7 +244,7 @@ private fun EntryFrame(
     val requester = remember { FocusRequester() }
     val keys = LocalWindowInfo.current
     val current by rememberUpdatedState(entry)
-    val pickable = state.pick == null || entry.isDirectory || state.pick.accepts(entry.name)
+    val pickable = state.pick == null || state.pick.shows(entry)
     val cut = ExplorerState.clipboard?.let { it.cut && it.items.any { held -> held.key == entry.key } } == true
     if (tab.focusKey == entry.key) LaunchedEffect(Unit) {
         androidx.compose.runtime.withFrameNanos { }

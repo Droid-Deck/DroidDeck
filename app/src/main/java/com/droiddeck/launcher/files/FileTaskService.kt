@@ -20,7 +20,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 /** Keeps long file tasks alive with the app in the background, and shows how far they are. */
@@ -42,13 +41,10 @@ class FileTaskService : Service() {
                 delay(500)
             }
         }
-        watchShare()
-    }
-
-    private fun watchShare() = scope.launch {
-        LanShare.session.collectLatest {
-            refresh()
-            while (it != null) {
+        scope.launch { LanShare.session.collect { refresh() } }
+        // The wake lock ends by itself, and one long step tells nothing about how far it is.
+        scope.launch {
+            while (true) {
                 delay(WAKE_MS / 2)
                 refresh()
             }
@@ -63,7 +59,7 @@ class FileTaskService : Service() {
             ACTION_PAUSE -> FileTasks.pause(id)
             ACTION_RESUME -> FileTasks.resume(id)
             ACTION_CANCEL -> FileTasks.cancel(id)
-            ACTION_STOP_SHARE -> LanShare.stop()
+            ACTION_STOP_SHARE -> LanShare.stop(id)
         }
         refresh()
         return START_NOT_STICKY
@@ -99,7 +95,7 @@ class FileTaskService : Service() {
         val note = Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.stat_notify_sync).setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open)
         val share = LanShare.session.value
         if (first == null && share != null) return note.setContentTitle(getString(R.string.fx_share_on, share.root.name)).setContentText(share.address)
-            .addAction(action(ACTION_STOP_SHARE, 0, R.string.fx_share_stop)).build()
+            .addAction(action(ACTION_STOP_SHARE, share.id, R.string.fx_share_stop)).build()
         if (first == null) return note.setContentTitle(getString(R.string.fx_tasks_channel)).build()
         note.setContentTitle(if (active.size > 1) getString(R.string.fx_tasks_many, active.size) else TaskText.title(this, first))
         note.setContentText(TaskText.progress(this, first))

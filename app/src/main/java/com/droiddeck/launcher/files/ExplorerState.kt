@@ -47,7 +47,11 @@ internal class PickRequest(
 
     fun accepts(name: String): Boolean = (endings.isEmpty() || name.lowercase().let { lower -> endings.any { lower.endsWith(it) } }) &&
         (families.isEmpty() || FileKinds.mime(name).let { type -> families.any(type::startsWith) })
-    fun shows(entry: FileEntry): Boolean = entry.isDirectory || (!folders && accepts(entry.name))
+
+    /** A program needs what lies next to it, so one is not looked for inside archives. */
+    private val opensArchives = !folders && extensions.none { FileKinds.of("a.$it") == FileKind.WINDOWS_APP }
+    private fun leadsOn(entry: FileEntry) = opensArchives && entry.kind == FileKind.ARCHIVE && entry.inner == null && !ProtectedFiles.covers(entry.file)
+    fun shows(entry: FileEntry): Boolean = entry.isDirectory || (!folders && accepts(entry.name)) || leadsOn(entry)
 }
 
 internal class PaneTab(place: Place, root: File, private val options: () -> ListOptions, private val pick: PickRequest?) {
@@ -830,6 +834,7 @@ internal object FileSearch {
                 }
             }
             for (file in inside.orEmpty()) {
+                if (total >= LIMIT) break
                 if ((!hidden && file.name.startsWith(".")) || file.name == FileTrash.FOLDER) continue
                 if (matches(file.name, query)) FileEntry.of(file)?.let { batch += it; total++ }
                 if (file.isDirectory && !FileOps.isSymlink(file)) waiting += file

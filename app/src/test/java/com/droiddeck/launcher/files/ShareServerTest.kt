@@ -77,9 +77,11 @@ class ShareServerTest {
                     val began = System.nanoTime()
                     socket.getOutputStream().write(start.toByteArray())
                     var closed = false
+                    var sent = 0
                     while (!closed && System.nanoTime() - began < 10_000_000_000L) {
                         closed = try {
                             socket.getOutputStream().write('1'.code)
+                            sent++
                             socket.getInputStream().read() < 0
                         } catch (_: java.net.SocketTimeoutException) {
                             false
@@ -88,6 +90,8 @@ class ShareServerTest {
                         }
                     }
                     assertTrue(closed)
+                    // A sign-in that arrived whole would have been answered and closed as well.
+                    assertTrue("sent $sent", sent < 60)
                 }
             }
         } finally {
@@ -215,6 +219,59 @@ class ShareServerTest {
         File(root, "private.txt").writeText("private")
         assertEquals(403, ask("GET", "/file?path=private.txt").code)
         assertTrue(runCatching { ask("GET", "/list?path=") }.isFailure)
+    }
+
+    /** A server that holds on to the folder itself, as the app's does, with the way to it and what a card would say of its path. */
+    private fun holding(test: (ShareServer) -> Unit) {
+        val numbers = File("/proc/self/fd")
+        org.junit.Assume.assumeTrue("needs /proc", numbers.isDirectory)
+        java.nio.channels.FileChannel.open(root.toPath(), java.nio.file.StandardOpenOption.READ).use {
+            val at = numbers.listFiles()!!.first { runCatching { it.canonicalFile == root }.getOrDefault(false) }
+            val card = object : File(root.path) { override fun getAbsolutePath() = "/storage/1234-5678/shared" }
+            val old = server
+            server = ShareServer(card, InetAddress.getLoopbackAddress(), 0, PIN, { "page".toByteArray() }, JSONObject(), 60_000, {}, {}, at = at)
+            try { signIn(); test(server) } finally { server.close(); server = old }
+        }
+    }
+
+    @Test fun `a folder reached through its handle works like any other`() = holding {
+        assertEquals("0123456789", ask("GET", "/file?path=notes.txt").text)
+        assertEquals("shared", JSONObject(ask("GET", "/list?path=").text).getString("root"))
+        assertTrue(ask("GET", "/zip?path=").headers.contains("shared.zip"))
+        assertEquals(200, ask("PUT", "/file?path=Saves%2Fnew", "new".toByteArray(), mine).code)
+        assertEquals("new", File(root, "Saves/new").readText())
+        assertEquals(200, ask("POST", "/folder?path=Made", ByteArray(0), mine).code)
+        assertTrue(File(root, "Made").isDirectory)
+        for (path in listOf("..", "..%2Fsecret.txt", "Saves%2F..%2F..%2Fsecret.txt")) assertEquals(403, ask("GET", "/file?path=$path").code)
+    }
+
+    @Test fun `another folder of the same name on a card is not shared`() = holding {
+        assertTrue(root.renameTo(File(temp.root, "moved")))
+        root.mkdir()
+        File(root, "private.txt").writeText("private")
+        assertEquals(403, ask("GET", "/file?path=private.txt").code)
+    }
+
+    @Test fun `a download that is under way takes nothing from another folder of the same name`() = holding {
+        val names = listOf("a.bin", "b.bin")
+        val big = ByteArray(24_000_000).also { java.util.Random(1).nextBytes(it) }
+        root.listFiles()!!.forEach { it.deleteRecursively() }
+        names.forEach { File(root, it).writeBytes(big) }
+        Socket(InetAddress.getLoopbackAddress(), server.port).use { socket ->
+            socket.soTimeout = 10_000
+            socket.getOutputStream().apply { write("GET /zip?path= HTTP/1.1\r\nHost: 127.0.0.1:${server.port}\r\nCookie: $cookie\r\n\r\n".toByteArray()); flush() }
+            val input = socket.getInputStream()
+            var line = 0
+            while (line < 4) { val b = input.read(); if (b == '\r'.code || b == '\n'.code) line++ else line = 0 }
+            assertTrue(root.renameTo(File(temp.root, "moved")))
+            root.mkdir()
+            names.forEach { File(root, it).writeText("private") }
+            val got = ArrayList<Int>()
+            runCatching {
+                java.util.zip.ZipInputStream(input).use { zip -> while (true) { zip.nextEntry ?: break; got += zip.readBytes().size } }
+            }
+            assertTrue(got.toString(), got.size < 2 && got.all { it == big.size })
+        }
     }
 
     @Test fun `the trash is not for visitors`() {

@@ -190,6 +190,9 @@ internal class FileTask(
     private val written = HashMap<File, FileMark>()
     private val folders = HashSet<File>()
     private val tops = ArrayList<File>()
+    /** The folder something for a protected one is made in first, on a volume nobody chose, and how much went there since its free space was looked at. */
+    private var stage: File? = null
+    private var unchecked = 0L
     private var lastPublish = 0L
     private var sampleAt = 0L
     private var sampleBytes = 0L
@@ -275,6 +278,13 @@ internal class FileTask(
 
     override fun onBytes(count: Long) {
         doneBytes += count
+        stage?.let {
+            unchecked += count
+            if (unchecked >= FileGate.CHECKED) {
+                unchecked = 0
+                if (it.usableSpace < FileGate.SPARE) throw FileFaultException(FileFault.NO_SPACE)
+            }
+        }
         show()
     }
 
@@ -377,7 +387,7 @@ internal class FileTask(
     private fun transfer(spec: TaskSpec.Transfer) {
         val mover = FileTransfer(this, ::failed, changed)
         for (folder in spec.folders) {
-            if (!folder.isDirectory && !folder.mkdirs()) failed(folder.path, FileFaultException(if (FileNames.exists(folder)) FileFault.EXISTS else FileFault.NO_ACCESS))
+            if (!mover.folder(folder)) failed(folder.path, FileFaultException(if (FileNames.exists(folder)) FileFault.EXISTS else FileFault.NO_ACCESS))
         }
         val guarded = spec.items.filter { ProtectedFiles.covers(it.first) || ProtectedFiles.covers(it.second) }
         val plain = spec.items - guarded.toSet()
@@ -400,7 +410,7 @@ internal class FileTask(
                     failed(from.path, e)
                     continue
                 }
-                (if (spec.move) mover.move(from, to) else mover.copy(from, to))?.let { results += it }
+                (if (spec.move) mover.move(from, to, spec.marks[from]) else mover.copy(from, to))?.let { results += it }
                 changed()
             }
             for ((from, to) in guarded) {
@@ -498,6 +508,10 @@ internal class FileTask(
             checkpoint()
             runCatching { known(from, spec.marks) }.onFailure { failed(from.path, it) }.isSuccess
         }
+        // What a folder on a card holds has other names by the time it is its turn, when this renames that as well.
+        val own = spec.marks.mapValues { (file, mark) ->
+            if (mark.inside != null && known.any { (from, _) -> from.path.startsWith(file.path + File.separator) }) mark.copy(inside = null) else mark
+        }
         val levels = known.groupBy { (from, _) -> generateSequence(from) { it.parentFile }.count() }.toSortedMap(reverseOrder()).values
         val done = ArrayList<ArrayList<Pair<File, File>>>()
         val parked = LinkedHashMap<File, File>()
@@ -505,12 +519,12 @@ internal class FileTask(
         try {
             for (level in levels) {
                 done += ArrayList<Pair<File, File>>()
-                renameLevel(level, done.last(), parked, marks)
+                renameLevel(level, done.last(), parked, marks, own)
                 unpark(parked)
             }
         } catch (e: CancellationException) {
             for (level in done.asReversed()) {
-                stepAside(level, parked)
+                stepAside(level, parked, marks)
                 unpark(parked)
             }
             throw e
@@ -530,7 +544,7 @@ internal class FileTask(
     }
 
     /** Names that swap, shift along, or only change case need a step through a name nothing uses, kept in [parked]. */
-    private fun renameLevel(items: List<Pair<File, File>>, done: MutableList<Pair<File, File>>, parked: MutableMap<File, File>, marks: MutableMap<File, FileMark>) {
+    private fun renameLevel(items: List<Pair<File, File>>, done: MutableList<Pair<File, File>>, parked: MutableMap<File, File>, marks: MutableMap<File, FileMark>, own: Map<File, FileMark>) {
         val sources = items.map { it.first.path.lowercase() }.toSet()
         val targets = items.map { it.second.path.lowercase() }.toSet()
         val ready = items.filterIndexed { index, (from, to) ->
@@ -540,7 +554,10 @@ internal class FileTask(
                 if (to.path.lowercase() !in sources && FileNames.exists(to)) throw FileFaultException(FileFault.EXISTS)
                 if (from.path.lowercase() in targets) {
                     val via = File(from.parentFile, ".droiddeck-rename-$id-$index")
-                    java.nio.file.Files.move(from.toPath(), via.toPath())
+                    FileNames.naming {
+                        known(from, own)
+                        java.nio.file.Files.move(from.toPath(), via.toPath())
+                    }
                     parked[from] = via
                 }
                 true
@@ -555,7 +572,9 @@ internal class FileTask(
             try {
                 if (FileNames.exists(to)) throw FileFaultException(FileFault.EXISTS)
                 FileNames.naming {
-                    java.nio.file.Files.move((parked[from] ?: from).toPath(), to.toPath())
+                    val now = parked[from] ?: from
+                    own[from]?.let { known(now, mapOf(now to it)) }
+                    java.nio.file.Files.move(now.toPath(), to.toPath())
                     FileMark.of(to)?.let { marks[to] = it.renamed(to) }
                 }
                 parked.remove(from)
@@ -567,12 +586,15 @@ internal class FileTask(
     }
 
     /** All of them step aside first: a new name can be the old name of a file that has yet to go back. */
-    private fun stepAside(done: MutableList<Pair<File, File>>, parked: MutableMap<File, File>) {
+    private fun stepAside(done: MutableList<Pair<File, File>>, parked: MutableMap<File, File>, marks: Map<File, FileMark>) {
         done.toList().forEachIndexed { index, pair ->
             val (from, to) = pair
             val via = File(from.parentFile, ".droiddeck-rename-$id-back-$index")
             try {
-                java.nio.file.Files.move(to.toPath(), via.toPath())
+                FileNames.naming {
+                    known(to, marks)
+                    java.nio.file.Files.move(to.toPath(), via.toPath())
+                }
                 parked[from] = via
                 done -= pair
             } catch (e: Exception) {
@@ -598,7 +620,8 @@ internal class FileTask(
         val stage = ProtectedFiles.staging(context)
         val marks = LinkedHashMap<File, FileMark>()
         try {
-            fill(stage)
+            this.stage = stage
+            try { fill(stage) } finally { this.stage = null }
             val items = if (whole) listOf(stage to dest) else stage.listFiles().orEmpty().map { it to File(dest, it.name) }
             for ((from, to) in items) {
                 checkpoint()

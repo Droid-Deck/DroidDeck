@@ -30,8 +30,10 @@ import androidx.compose.ui.res.stringResource
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.ui.DroidDeckTheme
 import com.droiddeck.launcher.ui.LocalPalette
+import java.util.concurrent.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -99,7 +101,7 @@ class FileGateActivity : ComponentActivity() {
 
     @Composable
     private fun Browse(uri: Uri) {
-        val found by produceState<Result<File>?>(null, uri) { value = withContext(Dispatchers.IO) { runCatching { FileGate.resolve(this@FileGateActivity, uri) } } }
+        val found by produceState<Result<File>?>(null, uri) { value = withContext(Dispatchers.IO) { runCatching { FileGate.resolve(this@FileGateActivity, uri) { !isActive } } } }
         val file = found?.getOrNull()
         when {
             found == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = LocalPalette.current.signal) }
@@ -112,8 +114,8 @@ class FileGateActivity : ComponentActivity() {
 
 internal object FileGate {
     private const val STORAGE_DOCUMENTS = "com.android.externalstorage.documents"
-    private const val SPARE = 512L * 1024 * 1024
-    private const val CHECKED = 8L * 1024 * 1024
+    const val SPARE = 512L * 1024 * 1024
+    const val CHECKED = 8L * 1024 * 1024
 
     /** A link into this app's own providers would be read with this app's access, and so hand its private files to the sender. */
     private fun ours(context: Context, uri: Uri): Boolean {
@@ -132,30 +134,34 @@ internal object FileGate {
     }
 
     /** The folder or archive behind [uri]: itself when this app can reach it, or a copy. */
-    fun resolve(context: Context, uri: Uri): File {
+    fun resolve(context: Context, uri: Uri, cancelled: () -> Boolean = { false }): File {
         path(uri)?.let(::File)?.takeIf { shared(it) && it.exists() }?.let { return it }
         if (uri.scheme != "content" || ours(context, uri)) throw FileFaultException(FileFault.NO_ACCESS)
         // Some apps can only stream what they offer, and refuse this.
         val real = runCatching { context.contentResolver.openFileDescriptor(uri, "r")?.use { File(Os.readlink("/proc/self/fd/" + it.fd)) } }.getOrNull()
-        if (real != null && shared(real) && real.canRead()) return real
         val about = SharedFiles.describe(context, uri)
+        if (real != null && shared(real) && real.canRead() && opensAlike(about.name, real)) return real
         val folder = OpenedCopies.folder(File(context.cacheDir, OpenedCopies.HOME))
         try {
-            return (context.contentResolver.openInputStream(uri) ?: throw FileFaultException(FileFault.MISSING)).use { keep(it, File(folder, about.name), about.size) { folder.usableSpace } }
+            return (context.contentResolver.openInputStream(uri) ?: throw FileFaultException(FileFault.MISSING)).use { keep(it, File(folder, about.name), about.size, cancelled) { folder.usableSpace } }
         } catch (e: Throwable) {
             FileOps.delete(folder)
             throw e
         }
     }
 
+    /** An archive is told by its name, which the sender can keep apart from the file. */
+    internal fun opensAlike(name: String, real: File): Boolean = FileKinds.of(name) != FileKind.ARCHIVE || FileKinds.of(real.name) == FileKind.ARCHIVE
+
     /** Whoever sends this decides how much there is, so it stops while there is still room for everything else. */
-    internal fun keep(input: java.io.InputStream, copy: File, size: Long, free: () -> Long): File {
+    internal fun keep(input: java.io.InputStream, copy: File, size: Long, cancelled: () -> Boolean = { false }, free: () -> Long): File {
         if (size > free() - SPARE) throw FileFaultException(FileFault.NO_SPACE)
         copy.outputStream().use { output ->
             val buffer = ByteArray(256 * 1024)
             var unchecked = 0L
             while (true) {
                 val read = input.read(buffer)
+                if (cancelled()) throw CancellationException()
                 if (read < 0) break
                 unchecked += read
                 if (unchecked >= CHECKED) {

@@ -124,8 +124,9 @@ internal interface ArchiveHost {
 
 internal data class Placed(val file: File, val replaced: Boolean, val mark: FileMark)
 
-/** Gives the finished [part] its name. What came there without being asked about stays, and [part] gets another name. */
-internal fun ArchiveHost.commit(part: File, target: File): Placed = FileNames.naming {
+/** Gives the finished [part] its name. What came there without being asked about stays, and [part] gets another name. With [was], only if it still is that. */
+internal fun ArchiveHost.commit(part: File, target: File, was: FileMark? = null): Placed = FileNames.naming {
+    if (was != null && !was.holds(part)) throw FileFaultException(FileFault.CHANGED, part.path)
     val over = mayReplace(target)
     // Taken while nothing else knows the file, so nothing else can have changed it.
     val mark = FileMark.of(part) ?: throw FileFaultException(FileFault.MISSING, part.path)

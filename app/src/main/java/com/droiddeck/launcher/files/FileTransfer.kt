@@ -21,7 +21,7 @@ internal class FileTransfer(
     private val force: (File) -> Boolean = ::onDisk,
 ) {
     /** [source] is what the original was before it was read, and [mark] what the copy was when it got its name. Folders have no [to]. */
-    private class Copied(val from: File, val to: File? = null, val source: FileMark? = null, val mark: FileMark? = null, val merged: Boolean = false)
+    private class Copied(val from: File, val to: File? = null, val source: FileMark? = null, val mark: FileMark? = null, val merged: Boolean = false, val into: File? = null)
 
     /** Everything new this made, each with where it came from. A folder stands for all that is in it. */
     val landed = ArrayList<Pair<File, File>>()
@@ -34,6 +34,8 @@ internal class FileTransfer(
 
     private val waiting = ArrayList<Copied>()
     private var waitingBytes = 0L
+    /** Folders made here, whose own names have to reach the disk too. */
+    private val created = HashSet<File>()
     private val limits = HashMap<String, Long>()
 
     fun measure(files: List<File>): Pair<Long, Int> {
@@ -60,13 +62,24 @@ internal class FileTransfer(
         return files.sumOf(::step)
     }
 
+    fun folder(dir: File): Boolean {
+        val missing = generateSequence(dir.absoluteFile) { it.parentFile }.takeWhile { !it.exists() }.toList()
+        if (!dir.isDirectory && !dir.mkdirs()) return false
+        created += missing
+        return true
+    }
+
+    /** An answer about the target can take a while, and something else can have the name of [from] by then. */
+    private fun still(from: File, was: FileMark?) { if (was != null && !was.holds(from)) throw FileFaultException(FileFault.CHANGED, from.path) }
+
     /** Where [from] ended up, or null when nothing of it was copied. */
     fun copy(from: File, to: File): File? = copyTree(from, if (same(from, to)) FileNames.free(to) else to, moving = false, record = true)
 
     /** A move between volumes. The original goes at the next [settle]. */
-    internal fun copyToMove(from: File, to: File): File? = copyTree(from, to, moving = true, record = true)
+    internal fun copyToMove(from: File, to: File, was: FileMark? = null): File? = copyTree(from, to, moving = true, record = true, was)
 
-    fun move(from: File, to: File): File? {
+    /** With [was], only what [from] was then. */
+    fun move(from: File, to: File, was: FileMark? = null): File? {
         host.checkpoint()
         if (same(from, to) && from.name == to.name) return null
         if (from.isDirectory && !FileOps.isSymlink(from)) {
@@ -80,26 +93,29 @@ internal class FileTransfer(
                     failed(from.path, FileFaultException(FileFault.NO_ACCESS))
                     return null
                 }
-                children.forEach { move(it, File(to, it.name)) }
+                val marks = children.map { child -> was?.let { FileMark.whole(child) } }
+                children.forEachIndexed { at, child ->
+                    if (was != null && marks[at] == null) failed(child.path, FileFaultException(FileFault.CHANGED)) else move(child, File(to, child.name), marks[at])
+                }
                 if (from.list()?.isEmpty() == true) {
                     if (from.delete()) merged += from else failed(from.path, FileFaultException(FileFault.NO_ACCESS))
-                } else if (waiting.isNotEmpty()) waiting += Copied(from, merged = true)
+                } else if (waiting.isNotEmpty()) waiting += Copied(from, merged = true, into = to)
                 return to
             }
         }
-        if (!sameVolume(from, to)) return copyToMove(from, to)
+        if (!sameVolume(from, to)) return copyToMove(from, to, was)
         return try {
-            to.parentFile?.let { if (!it.isDirectory && !it.mkdirs()) throw FileFaultException(FileFault.NO_ACCESS, it.path) }
+            to.parentFile?.let { if (!folder(it)) throw FileFaultException(FileFault.NO_ACCESS, it.path) }
             val target = host.place(to, if (from.isDirectory && !FileOps.isSymlink(from)) -1 else from.length(), from.lastModified()) ?: return null
             host.onItem(from.name)
-            val (placed, over, mark) = host.commit(from, target)
+            val (placed, over, mark) = host.commit(from, target, was)
             if (!over) {
                 landed += from to placed
                 marks[placed] = mark.renamed(placed)
             }
             placed
         } catch (e: AtomicMoveNotSupportedException) {
-            copyToMove(from, to)
+            copyToMove(from, to, was)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -109,22 +125,24 @@ internal class FileTransfer(
     }
 
     /** [record] is off below a folder that is new itself, since that folder's own record covers them. */
-    private fun copyTree(from: File, to: File, moving: Boolean, record: Boolean): File? {
+    private fun copyTree(from: File, to: File, moving: Boolean, record: Boolean, was: FileMark? = null): File? {
         host.checkpoint()
         try {
-            if (FileOps.isSymlink(from)) return copyLink(from, to, moving, record)
-            if (!from.isDirectory) return copyFile(from, to, moving, record)
+            if (FileOps.isSymlink(from)) return copyLink(from, to, moving, record, was)
+            if (!from.isDirectory) return copyFile(from, to, moving, record, was)
             if (within(to, from)) throw FileFaultException(FileFault.ITSELF)
             val children = from.listFiles() ?: throw FileFaultException(FileFault.NO_ACCESS)
             val target = if (to.isDirectory) to else if (FileNames.exists(to)) host.place(to, -1, from.lastModified()) ?: return null else to
+            still(from, was)
+            val marks = children.map { child -> was?.let { FileMark.of(child) ?: throw FileFaultException(FileFault.CHANGED, child.path) } }
             val fresh = !target.isDirectory
-            if (fresh && !target.mkdirs()) throw IOException("Could not create ${target.path}")
+            if (fresh && !folder(target)) throw IOException("Could not create ${target.path}")
             if (fresh) FileMark.of(target)?.let { made[target] = it }
             if (fresh && record) landed += from to target
             val modified = from.lastModified()
-            children.forEach { copyTree(it, File(target, it.name), moving, record && !fresh) }
+            children.forEachIndexed { at, child -> copyTree(child, File(target, child.name), moving, record && !fresh, marks[at]) }
             if (modified > 0) target.setLastModified(modified)
-            if (moving) waiting += Copied(from, merged = record && !fresh)
+            if (moving) waiting += Copied(from, merged = record && !fresh, into = target)
             return target
         } catch (e: CancellationException) {
             throw e
@@ -134,8 +152,9 @@ internal class FileTransfer(
         }
     }
 
-    private fun copyLink(from: File, to: File, moving: Boolean, record: Boolean): File? {
+    private fun copyLink(from: File, to: File, moving: Boolean, record: Boolean, was: FileMark?): File? {
         val target = host.place(to, 0, from.lastModified()) ?: return null
+        still(from, was)
         host.onItem(from.name)
         val source = FileMark.of(from)
         val points = Files.readSymbolicLink(from.toPath())
@@ -154,14 +173,15 @@ internal class FileTransfer(
         return placed
     }
 
-    private fun copyFile(from: File, to: File, moving: Boolean, record: Boolean): File? {
+    private fun copyFile(from: File, to: File, moving: Boolean, record: Boolean, was: FileMark?): File? {
         val source = FileMark.of(from) ?: throw FileFaultException(FileFault.MISSING)
         val size = source.size
         val modified = source.modified
         val parent = to.absoluteFile.parentFile ?: throw FileFaultException(FileFault.MISSING)
-        if (!parent.isDirectory && !parent.mkdirs()) throw FileFaultException(FileFault.NO_ACCESS, parent.path)
+        if (!folder(parent)) throw FileFaultException(FileFault.NO_ACCESS, parent.path)
         if (size > limits.getOrPut(parent.path) { sizeLimit(parent) }) throw FileFaultException(FileFault.TOO_BIG)
         val target = host.place(to, size, modified) ?: return null
+        still(from, was)
         host.onItem(from.name)
         val part = File.createTempFile(".droiddeck-", ".part", parent)
         val (placed, over, mark) = try {
@@ -212,11 +232,12 @@ internal class FileTransfer(
         waiting.clear()
         waitingBytes = 0
         val synced = sync()
+        val flushed = HashSet<File>()
         for (one in all.filter { it.to != null }) {
             val copy = FileMark.of(one.to!!)
             val source = FileMark.of(one.from)
             val ours = copy != null && source != null && stillCopied(one, source, copy)
-            if (ours && !synced && !force(one.to)) {
+            if (ours && !synced && !flush(one.to, flushed)) {
                 keep(one.from, FileFaultException(FileFault.NO_ACCESS))
                 continue
             }
@@ -228,9 +249,20 @@ internal class FileTransfer(
         }
         for (one in all.filter { it.to == null }) {
             if (one.from.list()?.isEmpty() != true) continue
-            if (!one.from.delete()) failed(one.from.path, FileFaultException(FileFault.NO_ACCESS)) else if (one.merged) merged += one.from
+            if (!synced && one.into?.let { flush(it, flushed) } == false || !one.from.delete()) failed(one.from.path, FileFaultException(FileFault.NO_ACCESS)) else if (one.merged) merged += one.from
         }
         changed()
+    }
+
+    /** A file on the disk is still lost when its name in the folder is not there as well. */
+    private fun flush(copy: File, done: MutableSet<File>): Boolean {
+        if (!force(copy)) return false
+        for (dir in generateSequence(copy.absoluteFile.parentFile) { it.parentFile }) {
+            if (dir !in done && !force(dir)) return false
+            done += dir
+            if (dir !in created) return true
+        }
+        return true
     }
 
     /** With the original still there, moving the copy back would only make a second one. */
@@ -301,9 +333,8 @@ internal class FileTransfer(
         }.getOrDefault(false)
 
         /** A link has no contents of its own, only its name in the folder. */
-        internal fun onDisk(file: File): Boolean = runCatching {
-            val link = FileOps.isSymlink(file)
-            FileChannel.open((if (link) file.absoluteFile.parentFile else file).toPath(), if (link) StandardOpenOption.READ else StandardOpenOption.WRITE).use { it.force(true) }
+        internal fun onDisk(file: File): Boolean = FileOps.isSymlink(file) || runCatching {
+            FileChannel.open(file.toPath(), if (file.isDirectory) StandardOpenOption.READ else StandardOpenOption.WRITE).use { it.force(true) }
         }.isSuccess
 
         fun same(a: File, b: File): Boolean = runCatching { a.canonicalPath == b.canonicalPath }.getOrDefault(a.absolutePath == b.absolutePath) ||

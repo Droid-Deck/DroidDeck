@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.files
 
 import android.content.Context
+import android.os.ParcelFileDescriptor
 import com.droiddeck.launcher.R
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -30,19 +31,21 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 /** One folder, offered to browsers on the same network behind a PIN for as long as it is switched on. */
 internal object LanShare {
-    data class Session(val root: File, val address: String, val pin: String)
+    data class Session(val root: File, val address: String, val pin: String, val id: Long = 0)
 
     private const val PORT = 8642
     private const val IDLE_MS = 30 * 60_000L
     private val state = MutableStateFlow<Session?>(null)
     val session: StateFlow<Session?> = state.asStateFlow()
     private var server: ShareServer? = null
+    private var count = 0L
 
     @Synchronized
     fun start(context: Context, root: File): Boolean {
@@ -50,16 +53,24 @@ internal object LanShare {
         val address = localAddress() ?: return false
         val pin = "%06d".format(Locale.ROOT, SecureRandom().nextInt(1_000_000))
         val app = context.applicationContext
+        // Whatever happens to its name, this stays the folder that was chosen.
+        val held = try { ParcelFileDescriptor.open(root, ParcelFileDescriptor.MODE_READ_ONLY) } catch (_: IOException) { return false }
+        val at = File("/proc/self/fd/" + held.fd)
         val made = try {
-            ShareServer(root.canonicalFile, address, PORT, pin, { app.resources.openRawResource(R.raw.share_page).use { it.readBytes() } }, labels(app), IDLE_MS, { FileTasks.touched() }, ::ended)
+            ShareServer(at.canonicalFile, address, PORT, pin, { app.resources.openRawResource(R.raw.share_page).use { it.readBytes() } }, labels(app), IDLE_MS, { FileTasks.touched() }, ::ended, at = at) { runCatching { held.close() } }
         } catch (_: IOException) {
+            runCatching { held.close() }
             return false
         }
         server = made
-        state.value = Session(root, "http://" + address.hostAddress + ":" + made.port, pin)
+        state.value = Session(root, "http://" + address.hostAddress + ":" + made.port, pin, ++count)
         FileTaskService.hold(app)
         return true
     }
+
+    /** For a button that may be pressed late: only the sharing it was made for. */
+    @Synchronized
+    fun stop(id: Long) { if (state.value?.id == id) stop() }
 
     @Synchronized
     fun stop() {
@@ -88,10 +99,11 @@ internal object LanShare {
         .put("faults", JSONObject().apply { for (fault in listOf(FileFault.EXISTS, FileFault.BAD_NAME, FileFault.NO_ACCESS)) put(fault.name, context.getString(fault.text)) })
 }
 
-/** Plain HTTP/1.1, one request per connection. */
+/** Plain HTTP/1.1, one request per connection. Everything is opened through [at], which leads to the folder itself and not to whatever has the name [root] by then. */
 internal class ShareServer(
     private val root: File, address: InetAddress, wantedPort: Int, private val pin: String, private val page: () -> ByteArray, private val labels: JSONObject,
     private val idleMs: Long, private val onChange: () -> Unit, private val onClosed: (ShareServer) -> Unit, private val setupMs: Long = 15_000,
+    private val at: File = root, private val release: () -> Unit = {},
 ) {
     /** Until [trusted], everything a visitor sends has to arrive within one deadline, or a few slow ones could hold every place. */
     private class Incoming(private val client: Socket, setupMs: Long) : java.io.FilterInputStream(client.getInputStream()) {
@@ -146,6 +158,8 @@ internal class ShareServer(
         runCatching { socket.close() }
         clients.forEach { runCatching { it.close() } }
         pool.shutdownNow()
+        // Another folder could get the same number while a visitor is still being answered.
+        Thread({ while (!pool.awaitTermination(1, TimeUnit.MINUTES)) Unit; release() }, "file-share-end").apply { isDaemon = true }.start()
     }
 
     private fun accept() {
@@ -236,7 +250,7 @@ internal class ShareServer(
             "GET /zip" -> zip(target, out)
             "PUT /file" -> receive(target, request, out)
             "POST /folder" -> {
-                val fault = FileNames.problem(target.name, target.parentFile) ?: when {
+                val fault = FileNames.problem(target.name, target.parentFile?.let(::named)) ?: when {
                     committing { target.mkdir() } -> null
                     FileNames.exists(target) -> FileFault.EXISTS
                     else -> FileFault.NO_ACCESS
@@ -268,8 +282,13 @@ internal class ShareServer(
     private fun same(a: String, b: String) = MessageDigest.isEqual(a.toByteArray(), b.toByteArray())
 
     /** Another folder that has taken the name was never offered. */
+    private fun rootStays(): Boolean = approved?.holds(root) == true && (at == root || runCatching { at.canonicalFile == root }.getOrDefault(false))
+
+    /** What the folder calls [file], which goes through [at]. */
+    private fun named(file: File) = File(root.path + file.path.removePrefix(at.path))
+
     private fun checkRoot() {
-        if (approved?.holds(root) == true) return
+        if (rootStays()) return
         runCatching { socket.close() }
         throw Refused(403)
     }
@@ -277,18 +296,18 @@ internal class ShareServer(
     private fun resolve(path: String): File {
         checkRoot()
         if ('\u0000' in path) throw Refused(400)
-        val file = File(root, path)
+        val file = File(at, path)
         // The last step may not exist yet, so its folder is what gets checked.
         val real = runCatching { if (file.exists()) file.canonicalFile else File(file.parentFile!!.canonicalFile, file.name) }.getOrElse { throw Refused(404) }
         if (real != root && !real.path.startsWith(root.path.trimEnd(File.separatorChar) + File.separator) || real.name == "..") throw Refused(403)
         // What is in the trash says where it goes back to, which is not for a visitor to write.
         if (real.path.removePrefix(root.path).split(File.separatorChar).any { it.equals(FileTrash.FOLDER, ignoreCase = true) }) throw Refused(403)
-        return real
+        return if (real == root) at else File(at, real.path.removePrefix(root.path))
     }
 
     private fun list(dir: File, out: OutputStream) {
         // A link that leads out of the shared folder would tell the size and date of what it leads to.
-        val entries = FileListing.read(dir)?.filter { it.link == null || runCatching { resolve(it.file.path.removePrefix(root.path)) }.isSuccess } ?: throw Refused(404)
+        val entries = FileListing.read(dir)?.filter { it.link == null || runCatching { resolve(it.file.path.removePrefix(at.path)) }.isSuccess } ?: throw Refused(404)
         val items = JSONArray()
         FileListing.arrange(entries, ListOptions(showHidden = false)).forEach { items.put(JSONObject().put("name", it.name).put("dir", it.isDirectory).put("size", it.size).put("time", it.modified)) }
         json(out, JSONObject().put("root", root.name.ifEmpty { "/" }).put("items", items))
@@ -320,9 +339,11 @@ internal class ShareServer(
 
     private fun zip(dir: File, out: OutputStream) {
         if (!dir.isDirectory) throw Refused(404)
-        head(out, 200, "application/zip", -1, listOf("Content-Disposition: attachment; filename*=UTF-8''" + quote(dir.name.ifEmpty { "files" } + ".zip")))
+        head(out, 200, "application/zip", -1, listOf("Content-Disposition: attachment; filename*=UTF-8''" + quote(named(dir).name.ifEmpty { "files" } + ".zip")))
         val zip = ZipOutputStream(out).apply { setLevel(1) }
         fun step(file: File, name: String) {
+            // Too late to refuse, so the download breaks off.
+            if (!rootStays()) throw IOException("the shared folder is gone")
             if (FileOps.isSymlink(file) || file.name == FileTrash.FOLDER) return
             if (file.isDirectory) {
                 zip.putNextEntry(ZipEntry("$name/"))
@@ -341,7 +362,7 @@ internal class ShareServer(
     private fun receive(target: File, request: Request, out: OutputStream) {
         val parent = target.parentFile ?: throw Refused(400)
         val length = request.length
-        if (target == root || FileNames.problem(target.name, parent) != null) throw Refused(400)
+        if (target == at || FileNames.problem(target.name, named(parent)) != null) throw Refused(400)
         if (length > parent.usableSpace) throw Refused(507)
         // Files from before 1970 have a negative date, which a file here cannot be given.
         val modified = request.query["time"]?.toLongOrNull()?.takeIf { it >= 0 }

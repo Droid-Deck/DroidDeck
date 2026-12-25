@@ -217,7 +217,7 @@ class FileTasksTest {
                 override fun onBytes(count: Long) = Unit
                 override fun place(target: File, size: Long, modified: Long) = target
                 override fun skipped(path: String, why: FileFault) = Unit
-            }, { path, _ -> failures += path }, {})
+            }, { path, _ -> failures += path }, {}, { true })
             mover.copyToMove(source, copy)
             // The same size and date, but not the same file.
             if (replaced) {
@@ -309,10 +309,10 @@ class FileTasksTest {
     }
 
     /** Starts the runner on a command that has a child, and gives back the runner and the child's process id. */
-    private fun startRunner(dir: File, before: String = ""): Pair<Process, String> {
+    private fun startRunner(dir: File, before: String = "", child: String = "sleep 60"): Pair<Process, String> {
         org.junit.Assume.assumeTrue("needs setsid", runCatching { ProcessBuilder("setsid", "true").start().waitFor() }.getOrNull() == 0)
         file(dir, "go", before + ProtectedFiles.RUNNER)
-        file(dir, "run", "(sleep 60; echo late >late) &\necho \$! >child\nwait\n")
+        file(dir, "run", "($child; echo late >late) &\necho \$! >child\nwait\n")
         file(dir, "keep")
         file(dir, "alive")
         val process = ProcessBuilder("sh", "go").directory(dir).start()
@@ -349,12 +349,40 @@ class FileTasksTest {
         assertTrue(File(dir, "keep").exists())
     }
 
+    @Test fun protectedWorkIsNotOverWhileAProcessRefusesToStop() {
+        val dir = tmp.newFolder("stubborn")
+        val (_, child) = startRunner(dir, "touch() { [ ! -e fixed ] && command touch \"\$@\"; }\n", "trap '' TERM; while :; do sleep 0.2; done")
+        file(dir, "fixed")
+        until { !File(dir, "alive").exists() }
+        assertFalse(alive(child))
+        assertTrue(File(dir, "keep").exists())
+    }
+
+    @Test fun protectedWorkEndsWhenTheAppIsGone() {
+        val dir = tmp.newFolder("abandoned")
+        val (_, child) = startRunner(dir, "sleep() { command sleep 0.05; }\n")
+        until { !File(dir, "alive").exists() }
+        assertFalse(alive(child))
+        assertTrue(File(dir, "keep").exists())
+    }
+
+    @Test fun whatAKilledAppLeftIsSweptUpUnlessItStillRuns() {
+        val home = tmp.newFolder("left")
+        file(home, "stage/in/a")
+        file(home, "old/beat").setLastModified(1_700_000_000_000)
+        file(home, "busy/beat")
+        file(home, OpenedCopies.HOME + "/x/a")
+        ProtectedFiles.sweep(home)
+        assertEquals(setOf("busy", OpenedCopies.HOME), home.list()!!.toSet())
+    }
+
     @Test fun cancellingWhileAProtectedCopyRunsLeavesTheOriginalAndNothingElse() {
         org.junit.Assume.assumeTrue("needs setsid", runCatching { ProcessBuilder("setsid", "true").start().waitFor() }.getOrNull() == 0)
         val kept = file(from, "save/a", "a")
         val home = tmp.newFolder("home")
         val halfway = File(tmp.root, "halfway")
-        val slow = "cp() { command cp \"\$@\"; : >'${halfway.path}'; sleep 60; }\n"
+        // Stuck in the middle of a file, with part of it written.
+        val slow = "cp() { for d; do :; done; mkdir \"\$d\"; { echo half; : >'${halfway.path}'; sleep 60; echo rest; } >\"\$d/a\"; }\n"
         val shell = ProtectedFiles.Shell { script, cancelled ->
             ProtectedFiles.run(home, if ("cp -R" in script) slow + script else script, cancelled) { ProcessBuilder("sh", "go").directory(it).start() }
         }
@@ -697,6 +725,51 @@ class FileTasksTest {
         assertTrue(host.mover.landed.isEmpty())
     }
 
+    @Test fun aMoveKeepsTheOriginalUntilTheNamesOfItsCopyAreOnTheDisk() {
+        val source = file(from, "a", "mine")
+        val empty = File(from, "empty").apply { mkdir() }
+        val host = Mover { !it.isDirectory }
+        host.mover.copyToMove(source, File(to, "a"))
+        host.mover.copyToMove(empty, File(to, "empty"))
+        host.mover.settle()
+        assertEquals("mine", source.readText())
+        assertTrue(empty.isDirectory)
+        assertEquals(listOf(source.path, empty.path), host.failures)
+        val forced = ArrayList<String>()
+        val other = Mover { forced += it.absoluteFile.relativeTo(to.absoluteFile).invariantSeparatorsPath; true }
+        other.mover.copyToMove(source, File(to, "new/deep/a"))
+        other.mover.settle()
+        assertEquals(listOf("new/deep/a", "new/deep", "new", ""), forced)
+        assertFalse(source.exists())
+    }
+
+    @Test fun anUndoLeavesWhatTookTheNameWhileItAsked() {
+        for (name in listOf("a", "in/a")) {
+            val done = run(TaskSpec.into(listOf(file(from, name, "mine").let { if (name == "a") it else it.parentFile!! }), to, move = true))
+            file(from, name, "in the way")
+            val end = run(done.undo!!) { _, id ->
+                File(to, name).apply { delete(); writeText("something else") }
+                FileTasks.resolve(id, ConflictChoice.KEEP_BOTH, false)
+            }
+            assertEquals(FileFault.CHANGED, end.failures.first().fault)
+            assertEquals("something else", File(to, name).readText())
+            assertEquals("in the way", File(from, name).readText())
+        }
+    }
+
+    @Test fun undoingARenameLeavesWhatTookTheNameAfterTheFirstLook() {
+        val new = file(from, "new", "mine")
+        val back = object : File(from, "old") {
+            var read = 0
+            override fun getName(): String = super.getName().also { if (++read == 2) { new.delete(); new.writeText("something else") } }
+        }
+        val task = FileTask(context, 900_021, TaskSpec.Rename(listOf(new to back), mapOf(new to FileMark.of(new)!!)), {}, {})
+        task.run()
+        assertEquals(FileFault.CHANGED, task.view().failures.single().fault)
+        assertEquals("something else", new.readText())
+        assertFalse(File(from, "old").exists())
+    }
+
     @Test fun aCopyReplacedTheMomentItIsNamedIsNotTakenForTheCopy() {
         val source = file(from, "a", "mine").apply { setLastModified(1_700_000_000_000) }
         val copy = File(to, "a")
@@ -779,6 +852,47 @@ class FileTasksTest {
         assertEquals(FileFault.CHANGED, FileFault.of(end.exceptionOrNull()!!))
         assertEquals("newer", kept.readText())
         assertEquals(emptyList<String>(), to.list()!!.toList())
+    }
+
+    @Test fun aProtectedMoveKeepsTheOriginalWhenItsCopyIsGoneAgain() {
+        for (lost in listOf(true, false)) {
+            val kept = file(from, "$lost/a", "a")
+            val copy = File(to, "$lost/a")
+            val end = runCatching { protectedMove(File(from, "$lost"), File(to, "$lost")) { if ("set -C" in it) { if (lost) copy.parentFile!!.deleteRecursively() else copy.writeText("theirs") } } }
+            assertEquals(FileFault.CHANGED, FileFault.of(end.exceptionOrNull()!!))
+            assertEquals("a", kept.readText())
+            if (!lost) assertEquals("theirs", copy.readText())
+        }
+    }
+
+    /** Larger than the two ends that a file on a card is usually told by. */
+    private fun big(middle: Char) = ByteArray(300_000) { if (it == 150_000) middle.code.toByte() else 1 }
+
+    @Test fun aMoveFromACardSeesAChangeInTheMiddleOfAFile() {
+        val save = File(from, "save").apply { writeBytes(big('a')); setLastModified(1_700_000_000_000) }
+        val card = object : File(save.path) { override fun getAbsolutePath() = "/storage/1234-5678/save" }
+        fun change() { save.writeBytes(big('b')); save.setLastModified(1_700_000_000_000) }
+        val before = FileMark.exact(card)
+        assertEquals(before, FileMark.exact(card))
+        change()
+        assertTrue(before != FileMark.exact(card))
+        save.writeBytes(big('a'))
+        save.setLastModified(1_700_000_000_000)
+        val end = runCatching { protectedMove(card, File(to, "save")) { if ("set -C" in it) change() } }
+        assertEquals(FileFault.CHANGED, FileFault.of(end.exceptionOrNull()!!))
+        assertTrue(big('b').contentEquals(save.readBytes()))
+        assertEquals(emptyList<String>(), to.list()!!.toList())
+    }
+
+    @Test fun anOriginalIsNotTakenForTheSameAfterAnyWrite() {
+        val save = file(from, "save/a", "old!").apply { setLastModified(1_700_000_000_000) }
+        org.junit.Assume.assumeTrue("needs change times", runCatching { Files.getAttribute(save.toPath(), "unix:ctime") }.isSuccess)
+        val before = FileMark.exact(File(from, "save"))
+        assertEquals(before, FileMark.exact(File(from, "save")))
+        Thread.sleep(20)
+        save.writeText("new!")
+        save.setLastModified(1_700_000_000_000)
+        assertTrue(before != FileMark.exact(File(from, "save")))
     }
 
     @Test fun aProtectedMarkSeesAChangeWithinOneSecond() {
