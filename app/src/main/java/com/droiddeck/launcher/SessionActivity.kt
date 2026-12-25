@@ -3740,6 +3740,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             applicationInfo.nativeLibraryDir, size.first, size.second, refreshHz(holder), compositorFpsLimit(), outputFpsLimit(),
             outputFrameRateVote(refreshHz(holder), holder),
         )
+        WaylandCompositor.nativeSetTickRate(tickRateHz())
         onOutputAttached(holder)
         if (SessionState.running && size != previous.size) {
             Log.i(TAG, "output resized: ${previous.size.first}x${previous.size.second} -> ${size.first}x${size.second} on a new surface")
@@ -4011,6 +4012,13 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         return SessionPrefs.hostFrameCap(display.refreshRate, display.mode.refreshRate)
     }
 
+    // Display.refreshRate is the rate Android ticks this window at, a per-app frame rate included.
+    private fun tickRateHz(): Float {
+        if (glassesScreen != null || bottomOutputActive) return 0f
+        val display = if (Build.VERSION.SDK_INT >= 30) display else @Suppress("DEPRECATION") windowManager.defaultDisplay
+        return display?.refreshRate ?: 0f
+    }
+
     private fun compositorFpsLimit(): Int = SessionPrefs.compositorFpsLimit(
         mirrorRefreshLimit(), if (noSteamSession()) SessionState.fpsLimit else 0, hostCap = hostFrameCap(),
     )
@@ -4079,6 +4087,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             )
             val hz = refreshHz()
             val changed = kotlin.math.abs(SessionState.refreshHz - hz) > 0.1f
+            WaylandCompositor.nativeSetTickRate(tickRateHz())
             CompositorHost.updatePacing(hz, compositorFpsLimit(), outputFpsLimit(), outputFrameRateVote(hz))
             pushCardboard(activeCardboard)
             if (changed && ::surfaceView.isInitialized) applyFrameGen()

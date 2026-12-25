@@ -38,6 +38,7 @@ static int64_t g_refresh_ns = 16666667;
 volatile int g_render_on_commit = 1;
 volatile int g_release_unpaced = 1;
 volatile int g_fps_limit;
+volatile int g_tick_mhz;
 static int64_t g_scene_due_ns;
 static atomic_int g_stream_on;
 static struct { unsigned ticks, ticks_late_2ms, commit_renders; int64_t tick_late_ns, tick_late_max_ns; } g_pace;
@@ -348,6 +349,50 @@ int main(void) {
     assert(!parked && idle_func);
     run_idle();
     assert(renders == r0 + 1);
+
+    /* a limit the ticks already hold to keeps drawing on arrival and holds no scene, though releases stay paced */
+    g_release_unpaced = 0;
+    for (int rate = 0; rate < 4; rate++) {
+        const int tick_mhz[] = { 60000, 59940, 30000, 60000 };
+        const int limit[] = { 60, 60, 30, 90 };
+        g_fps_limit = limit[rate];
+        g_tick_mhz = tick_mhz[rate];
+        g_scene_due_ns = clock_ns + 1000 * ms;
+        tick(clock_ns + 16 * ms);
+        r0 = renders;
+        arrive(2 * ms);
+        run_idle();
+        assert(renders == r0 + 1);
+        arrive(1 * ms);
+        g_tick_held = 0;
+        g_hold_missed_ns = clock_ns + 16 * ms;
+        tick(clock_ns + 16 * ms);
+        assert(renders == r0 + 2);
+    }
+
+    /* a limit below the tick rate, an unknown tick rate, streaming and frame generation pace on the tick as before */
+    for (int c = 0; c < 6; c++) {
+        g_fps_limit = c == 0 ? 60 : c == 1 ? 30 : c == 2 ? 58 : 60;
+        g_tick_mhz = c == 0 ? 120000 : c == 3 ? 0 : 60000;
+        atomic_store(&g_stream_on, c == 4);
+        framegen = c == 5;
+        tick(clock_ns + 16 * ms);
+        g_scene_due_ns = clock_ns + 1000 * ms;
+        const int idles_before = idles_added;
+        r0 = renders;
+        arrive(2 * ms);
+        assert(idles_added == idles_before);
+        tick(clock_ns + 16 * ms);
+        assert(renders == r0 && g_dirty);
+        g_scene_due_ns = 0;
+        tick(clock_ns + 16 * ms);
+        assert(renders == r0 + 1);
+    }
+    atomic_store(&g_stream_on, 0);
+    framegen = 0;
+    g_fps_limit = 0;
+    g_tick_mhz = 0;
+    g_release_unpaced = 1;
     puts("PASS");
     return 0;
 }
@@ -364,7 +409,7 @@ class RenderOnCommitTest(unittest.TestCase):
         render = extract_function(source, 'render_scene')
         self.assertIn('g_rendered_tick_ns = g_tick_vsync_ns;', render)
         self.assertIn('g_tick_held = 0;', render)
-        functions = ('nominal_refresh_ns', 'scene_held_for_limit', 'commit_renders_on', 'tick_takes_scene', 'render_on_commit', 'schedule_render', 'scene_waits_for_game', 'on_commit_idle',
+        functions = ('nominal_refresh_ns', 'scene_held_for_limit', 'limit_left_to_ticks', 'commit_renders_on', 'tick_takes_scene', 'render_on_commit', 'schedule_render', 'scene_waits_for_game', 'on_commit_idle',
                      'bfi_blocked', 'bfi_update', 'bfi_tick', 'on_vsync')
         self.assertIn('g_scene_due_ns = scene_next_due(scene_clock_ns, g_scene_due_ns, g_fps_limit);', render)
         harness = PREAMBLE + extract_timer(source, 'scene_next_due') + '\n'
