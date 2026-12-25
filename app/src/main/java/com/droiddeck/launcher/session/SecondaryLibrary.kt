@@ -93,8 +93,10 @@ object SecondaryLibrary {
         return guests.flatMap { guest -> listOf("${content.path}:$guest") + at(guest, overrides) }
     }
 
-    fun runtimeBinds(files: File, library: File, guests: List<String>): List<String> {
-        val missing = laterRuntimes - installedTools(File(library, "steamapps")).keys
+    fun runtimeBinds(files: File, library: File, guests: List<String>, room: Int = Int.MAX_VALUE): List<String>? {
+        val apps = File(library, "steamapps")
+        val missing = laterRuntimes.filterKeys { !File(apps, "appmanifest_$it.acf").exists() }
+        if (guests.size * missing.entries.sumOf { (id, dir) -> stagedPaths(id, dir).sumOf { it.size } } > room) return null
         val overrides = staged(library, privateRoot(files, library), missing)
         return guests.flatMap { at(it, overrides) }
     }
@@ -114,22 +116,23 @@ object SecondaryLibrary {
         return tools
     }
 
+    private fun stagedPaths(id: String, dir: String) =
+        listOf("steamapps/common/$dir", "steamapps/downloading/$id").map { listOf(it, it.lowercase(Locale.ROOT)).distinct() }
+
     private fun staged(library: File, private: File, tools: Map<String, String>): List<Pair<File, String>> {
         val overrides = ArrayList<Pair<File, String>>()
         for ((id, dir) in tools) {
-            for (relative in listOf("steamapps/common/$dir", "steamapps/downloading/$id")) {
-                val target = File(private, relative)
-                migrate(File(library, relative), target)
+            for (paths in stagedPaths(id, dir)) {
+                val target = File(private, paths.first())
+                migrate(File(library, paths.first()), target)
                 target.walkTopDown().filter { it.isFile }.forEach { it.setExecutable(true, true) }
-                overrides.add(target to relative)
-                val lower = relative.lowercase(Locale.ROOT)
-                if (lower != relative) overrides.add(target to lower)
+                paths.forEach { overrides.add(target to it) }
             }
         }
         return overrides
     }
 
-    private fun migrate(source: File, target: File) {
+    @Synchronized private fun migrate(source: File, target: File) {
         val migrated = File(target.parentFile, ".${target.name}.migrated")
         val offered = source.isDirectory && source.list()?.isEmpty() != true
         if (target.isDirectory) {

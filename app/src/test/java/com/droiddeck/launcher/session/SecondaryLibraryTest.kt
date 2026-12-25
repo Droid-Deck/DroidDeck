@@ -182,7 +182,7 @@ class SecondaryLibraryTest {
         val private = SecondaryLibrary.privateRoot(files, library)
         val guests = listOf("/mnt/droiddeck-sd")
         val required = SecondaryLibrary.binds(files, library, guests)
-        val binds = required + SecondaryLibrary.runtimeBinds(files, library, guests)
+        val binds = required + SecondaryLibrary.runtimeBinds(files, library, guests)!!
         assertFalse(required.any { "SteamLinuxRuntime_soldier" in it })
         for ((id, dir) in listOf(
             "4183110" to "SteamLinuxRuntime_4", "1628350" to "SteamLinuxRuntime_sniper",
@@ -203,11 +203,26 @@ class SecondaryLibraryTest {
         File(apps, "appmanifest_1070560.acf").writeText("\"AppState\" { \"appid\" \"1070560\" \"installdir\" \"Some Game\" }")
         val guests = listOf("/mnt/droiddeck-sd")
         val required = SecondaryLibrary.binds(files, library, guests)
-        val later = SecondaryLibrary.runtimeBinds(files, library, guests)
+        val later = SecondaryLibrary.runtimeBinds(files, library, guests)!!
         assertTrue(required.any { it.endsWith("common/SteamLinuxRuntime_soldier") })
         assertFalse(later.any { "SteamLinuxRuntime_soldier" in it })
-        assertFalse((required + later).any { "Some Game" in it })
-        assertTrue(later.any { it.endsWith("common/SteamLinuxRuntime") })
+        assertFalse((required + later).any { "Some Game" in it || "1070560" in it || it.endsWith("common/SteamLinuxRuntime") })
+        assertTrue(later.any { it.endsWith("common/SteamLinuxRuntime_4") })
+    }
+
+    @Test fun runtimesWithoutRoomAreNotCopiedUntilTheyFit() {
+        val files = tmp.newFolder("files")
+        val library = tmp.newFolder("shared")
+        val guests = listOf("/mnt/droiddeck-sd", "/mnt/bannerlator-sd")
+        val card = File(library, "steamapps/common/SteamLinuxRuntime_4").apply { mkdirs() }
+        File(card, "run").writeText("older")
+        val size = SecondaryLibrary.runtimeBinds(tmp.newFolder("other"), library, guests)!!.size
+        assertNull(SecondaryLibrary.runtimeBinds(files, library, guests, size - 1))
+        val target = File(SecondaryLibrary.privateRoot(files, library), "steamapps/common/SteamLinuxRuntime_4")
+        assertFalse(target.exists())
+        File(card, "run").writeText("newer")
+        assertEquals(size, SecondaryLibrary.runtimeBinds(files, library, guests, size)!!.size)
+        assertEquals("newer", File(target, "run").readText())
     }
 
     @Test fun anUnusedPlaceholderTakesWhatAnEarlierVersionLeftOnTheCard() {
