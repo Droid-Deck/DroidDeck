@@ -274,4 +274,44 @@ class StorageScanTest {
             privateLib.deleteRecursively()
         }
     }
+
+    @Test fun prefixDirsRejectsPrefixesBehindSymlinkedAncestors() {
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+        val arm = SessionPrefs.steamRoot(app, "arm64")
+        val realPrefix = File(arm, "steamapps/compatdata/10").apply { File(this, "pfx").mkdirs() }
+        val backupLib = tmp.newFolder("backup-library")
+        val backupPrefix = File(backupLib, "steamapps/compatdata/20").apply { File(this, "pfx").mkdirs() }
+        val steamLibs = File(app.filesDir, "steam-libraries").apply { mkdirs() }
+        val linkedLib = File(steamLibs, "linked-card")
+        java.nio.file.Files.createSymbolicLink(linkedLib.toPath(), backupLib.toPath())
+        val linkedPrefixThroughCard = File(linkedLib, "steamapps/compatdata/20")
+        val fakeReport = StorageReport(
+            at = 1L,
+            total = 1L,
+            free = 1L,
+            buckets = Bucket.entries.associateWith { 0L },
+            prefixes = 0L,
+            shaders = 0L,
+            workshop = 0L,
+            flatpak = 0L,
+            games = listOf(GameUsage(20, "Linked", null, "Card", false, 0L, 0L, 1L, 0L, 0L, emptyList(), prefixDir = linkedPrefixThroughCard)),
+            tools = emptyList(),
+            leftovers = listOf(Leftover(20L, linkedPrefixThroughCard, null, 1L, safe = true)),
+            logs = emptyList(),
+            logBytes = 0L,
+            components = emptyList(),
+            flatpakApps = emptyList(),
+            flatpakRuntimes = 0L,
+            kept = listOf(KeptPrefix(linkedPrefixThroughCard, PrefixOwner.GAME, "Linked", 1L, "Card", false)),
+            leftoversChecked = true,
+        )
+        try {
+            val found = StorageScan.prefixDirs(app, fakeReport).map { it.canonicalPath }.toSet()
+            assertTrue(realPrefix.canonicalPath in found)
+            assertFalse(backupPrefix.canonicalPath in found)
+        } finally {
+            java.nio.file.Files.deleteIfExists(linkedLib.toPath())
+            realPrefix.deleteRecursively()
+        }
+    }
 }

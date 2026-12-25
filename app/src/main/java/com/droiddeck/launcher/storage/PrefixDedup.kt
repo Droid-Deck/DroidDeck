@@ -40,10 +40,11 @@ object PrefixDedup {
         "libarm64ecfex.dll", "libwow64fex.dll",
         "d3d8.dll", "d3d9.dll", "d3d10.dll", "d3d10_1.dll", "d3d10core.dll", "d3d11.dll", "d3d12.dll", "d3d12core.dll",
         "dxgi.dll", "ddraw.dll", "ddraw_.dll", "opengl32.dll",
-        "nvapi.dll", "nvapi64.dll", "nvngx.dll", "_nvngx.dll", "libxess.dll", "openvr_api_dxvk.dll",
+        "nvapi.dll", "nvapi64.dll", "nvngx.dll", "_nvngx.dll", "nvngx_dlss.dll", "libxess.dll", "wl_xess_official.dll", "openvr_api_dxvk.dll",
         "xinput1_1.dll", "xinput1_2.dll", "xinput1_3.dll", "xinput1_4.dll", "xinput9_1_0.dll", "xinputuap.dll",
         "dinput.dll", "dinput8.dll", "ws2_32.dll", "winedirectaudio.drv",
         "steamclient.dll", "steamclient64.dll", "lsteamclient.dll", "vrclient.dll", "vrclient_x64.dll", "openxr_loader.dll",
+        "xgameruntime.dll", "windows.web.dll", "twinapi.appcore.dll", "wintypes.dll", "libnghttp2.dll",
         "version.dll", "winmm.dll", "winhttp.dll", "dbghelp.dll", "bink2w64.dll", "binkw32.dll", "dsound.dll",
     )
     private const val DENIED_SYSTEM_PREFIX = "dd-directcontroller-"

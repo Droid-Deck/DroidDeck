@@ -166,19 +166,51 @@ object StorageScan {
 
     fun steamRoot(context: Context) = SessionPrefs.steamRoot(context, "arm64")
 
+    private fun hasSymlinkComponent(base: File, target: File): Boolean {
+        val basePath = base.toPath().toAbsolutePath().normalize()
+        val targetPath = target.toPath().toAbsolutePath().normalize()
+        if (targetPath == basePath) return java.nio.file.Files.isSymbolicLink(targetPath)
+        if (!targetPath.startsWith(basePath)) return java.nio.file.Files.isSymbolicLink(targetPath)
+        var cur = basePath
+        for (part in basePath.relativize(targetPath)) {
+            cur = cur.resolve(part)
+            if (java.nio.file.Files.isSymbolicLink(cur)) return true
+        }
+        return false
+    }
+
     /** Every compatdata prefix directory across Steam clients, internal private library roots, and [report]. */
     internal fun prefixDirs(context: Context, report: StorageReport? = null): List<File> {
-        val roots = ArrayList<File>()
-        roots += File(steamRoot(context), "steamapps/compatdata")
-        SessionPrefs.steamRoot(context, "x86_64").takeIf { SteamStorage.x64ClientPresent(it) }?.let {
-            roots += File(it, "steamapps/compatdata")
+        val files = context.filesDir
+        val sdRoot = SessionPrefs.gameStorage(context).takeIf { it.isNotEmpty() }?.let(::File)
+        val filesPath = files.toPath().toAbsolutePath().normalize()
+        val sdPath = sdRoot?.toPath()?.toAbsolutePath()?.normalize()
+        fun hasSymlinkAncestor(dir: File): Boolean {
+            val path = dir.toPath().toAbsolutePath().normalize()
+            if (path.startsWith(filesPath)) return hasSymlinkComponent(files, dir)
+            if (sdPath != null && path.startsWith(sdPath)) return hasSymlinkComponent(sdRoot, dir)
+            return listOfNotNull(dir, dir.parentFile, dir.parentFile?.parentFile)
+                .any { java.nio.file.Files.isSymbolicLink(it.toPath()) }
         }
-        File(context.filesDir, "steam-libraries").listFiles().orEmpty()
-            .filter { it.isDirectory }
-            .forEach { roots += File(it, "steamapps/compatdata") }
+
+        val roots = ArrayList<File>()
+        fun addRoot(compat: File) {
+            if (hasSymlinkAncestor(compat) || !compat.isDirectory) return
+            roots += compat
+        }
+        addRoot(File(steamRoot(context), "steamapps/compatdata"))
+        SessionPrefs.steamRoot(context, "x86_64").takeIf { SteamStorage.x64ClientPresent(it) }?.let {
+            addRoot(File(it, "steamapps/compatdata"))
+        }
+        val privateLibraries = File(files, "steam-libraries")
+        if (!hasSymlinkComponent(files, privateLibraries) && privateLibraries.isDirectory) {
+            privateLibraries.listFiles().orEmpty()
+                .filter { !java.nio.file.Files.isSymbolicLink(it.toPath()) && it.isDirectory }
+                .forEach { addRoot(File(it, "steamapps/compatdata")) }
+        }
         val dirs = LinkedHashMap<String, File>()
         fun addPrefix(dir: File) {
-            if (!dir.isDirectory || java.nio.file.Files.isSymbolicLink(dir.toPath())) return
+            if (hasSymlinkAncestor(dir) || !dir.isDirectory) return
             val key = runCatching { dir.canonicalPath }.getOrDefault(dir.absolutePath)
             dirs.putIfAbsent(key, dir)
         }
