@@ -4302,6 +4302,14 @@
     <string name="gog_repair_action">फ़ाइलें रिपेयर करें</string>
     <string name="gog_refresh_action">इंस्टॉलेशन रिफ़्रेश करें</string>
     <string name="gog_select_patch">चुनें</string>
+    <string name="stores_install_build">संस्करण</string>
+    <string name="gog_mac_hint">Proton के बिना, Machlator से चलता है।</string>
+    <string name="gog_mac_unusable">इस गेम के macOS संस्करण को Intel Mac चाहिए और यह यहाँ नहीं चल सकता।</string>
+    <string name="gog_switch">%1$s संस्करण पर जाएँ</string>
+    <string name="gog_switch_saves">दोनों संस्करण इस डिवाइस पर अलग-अलग सेव रखते हैं।</string>
+    <string name="gog_switch_later">डाउनलोड पूरा होने पर %1$s संस्करण हटा दिया जाता है।</string>
+    <string name="gog_switch_first">डाउनलोड शुरू होने से पहले %1$s संस्करण हटा दिया जाता है।</string>
+    <string name="cloud_mac_local">GOG में macOS संस्करण के लिए क्लाउड सेव नहीं हैं। सेव इसी डिवाइस पर रहते हैं।</string>
     <string name="stores_gamejolt_not_owned">आपकी Game Jolt लाइब्रेरी में नहीं</string>
     <string name="stores_gamejolt_no_build">इस गेम के लिए Windows डाउनलोड नहीं है</string>
     <string name="stores_gamejolt_no_exe">डाउनलोड में कोई Windows गेम नहीं मिला</string>

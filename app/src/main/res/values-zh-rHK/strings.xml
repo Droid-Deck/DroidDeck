@@ -4268,6 +4268,14 @@
     <string name="gog_repair_action">修復檔案</string>
     <string name="gog_refresh_action">重新整理安裝</string>
     <string name="gog_select_patch">選擇</string>
+    <string name="stores_install_build">版本</string>
+    <string name="gog_mac_hint">透過 Machlator 執行，不使用 Proton。</string>
+    <string name="gog_mac_unusable">此遊戲的 macOS 版需要 Intel Mac，無法在此執行。</string>
+    <string name="gog_switch">切換至 %1$s 版</string>
+    <string name="gog_switch_saves">兩個版本在此裝置上的存檔各自獨立。</string>
+    <string name="gog_switch_later">下載完成後會移除 %1$s 版。</string>
+    <string name="gog_switch_first">開始下載前會移除 %1$s 版。</string>
+    <string name="cloud_mac_local">GOG 沒有為 macOS 版提供雲端存檔。存檔會留在此裝置上。</string>
     <string name="stores_gamejolt_not_owned">不在你的 Game Jolt 收藏庫中</string>
     <string name="stores_gamejolt_no_build">這個遊戲沒有 Windows 下載</string>
     <string name="stores_gamejolt_no_exe">下載內容中找不到 Windows 遊戲</string>

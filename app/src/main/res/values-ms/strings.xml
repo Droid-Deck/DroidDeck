@@ -4271,6 +4271,14 @@
     <string name="gog_repair_action">Baik pulih fail</string>
     <string name="gog_refresh_action">Segar semula pemasangan</string>
     <string name="gog_select_patch">Pilih</string>
+    <string name="stores_install_build">Versi</string>
+    <string name="gog_mac_hint">Berjalan melalui Machlator, tanpa Proton.</string>
+    <string name="gog_mac_unusable">Versi macOS permainan ini memerlukan Mac Intel dan tidak boleh berjalan di sini.</string>
+    <string name="gog_switch">Tukar ke versi %1$s</string>
+    <string name="gog_switch_saves">Kedua-dua versi menyimpan permainan secara berasingan pada peranti ini.</string>
+    <string name="gog_switch_later">Versi %1$s dibuang apabila muat turun selesai.</string>
+    <string name="gog_switch_first">Versi %1$s dibuang sebelum muat turun bermula.</string>
+    <string name="cloud_mac_local">GOG tiada simpanan awan untuk versi macOS. Simpanan kekal pada peranti ini.</string>
     <string name="stores_gamejolt_not_owned">Tiada dalam pustaka Game Jolt anda</string>
     <string name="stores_gamejolt_no_build">Tiada muat turun Windows untuk permainan ini</string>
     <string name="stores_gamejolt_no_exe">Tiada permainan Windows ditemui dalam muat turun</string>

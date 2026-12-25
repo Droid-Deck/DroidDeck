@@ -4302,6 +4302,14 @@
     <string name="gog_repair_action">Korjaa tiedostot</string>
     <string name="gog_refresh_action">Päivitä asennus</string>
     <string name="gog_select_patch">Valitse</string>
+    <string name="stores_install_build">Versio</string>
+    <string name="gog_mac_hint">Toimii Machlatorilla ilman Protonia.</string>
+    <string name="gog_mac_unusable">Tämän pelin macOS-versio vaatii Intel-Macin, eikä sitä voi käyttää tässä.</string>
+    <string name="gog_switch">Vaihda %1$s-versioon</string>
+    <string name="gog_switch_saves">Versioilla on tällä laitteella erilliset tallennukset.</string>
+    <string name="gog_switch_later">%1$s-versio poistetaan, kun lataus on valmis.</string>
+    <string name="gog_switch_first">%1$s-versio poistetaan ennen latauksen alkua.</string>
+    <string name="cloud_mac_local">GOGissa ei ole pilvitallennuksia macOS-versiolle. Tallennukset pysyvät tällä laitteella.</string>
     <string name="stores_gamejolt_not_owned">Ei Game Jolt-kirjastossasi</string>
     <string name="stores_gamejolt_no_build">Ei Windows-latausta tälle pelille</string>
     <string name="stores_gamejolt_no_exe">Latauksesta ei löytynyt Windows-peliä</string>

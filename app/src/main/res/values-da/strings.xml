@@ -4302,6 +4302,14 @@
     <string name="gog_repair_action">Reparer filer</string>
     <string name="gog_refresh_action">Opdater installationen</string>
     <string name="gog_select_patch">Vælg</string>
+    <string name="stores_install_build">Version</string>
+    <string name="gog_mac_hint">Kører gennem Machlator, uden Proton.</string>
+    <string name="gog_mac_unusable">macOS-versionen af dette spil kræver en Intel-Mac og kan ikke køre her.</string>
+    <string name="gog_switch">Skift til %1$s-versionen</string>
+    <string name="gog_switch_saves">De to versioner har hver deres gemte spil på denne enhed.</string>
+    <string name="gog_switch_later">%1$s-versionen fjernes, når overførslen er færdig.</string>
+    <string name="gog_switch_first">%1$s-versionen fjernes, før overførslen starter.</string>
+    <string name="cloud_mac_local">GOG har ingen cloudlagring til macOS-versionen. Gemte spil bliver på denne enhed.</string>
     <string name="stores_gamejolt_not_owned">Ikke i dit Game Jolt-bibliotek</string>
     <string name="stores_gamejolt_no_build">Ingen Windows-download til dette spil</string>
     <string name="stores_gamejolt_no_exe">Der blev ikke fundet et Windows-spil i downloaden</string>

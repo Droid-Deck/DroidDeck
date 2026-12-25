@@ -4302,6 +4302,14 @@
     <string name="gog_repair_action">Fájlok javítása</string>
     <string name="gog_refresh_action">Telepítés frissítése</string>
     <string name="gog_select_patch">Kiválasztás</string>
+    <string name="stores_install_build">Változat</string>
+    <string name="gog_mac_hint">Machlatorral fut, Proton nélkül.</string>
+    <string name="gog_mac_unusable">A játék macOS-változata Intel Macet igényel, itt nem futtatható.</string>
+    <string name="gog_switch">Váltás a(z) %1$s-változatra</string>
+    <string name="gog_switch_saves">A két változat külön mentéseket tart ezen az eszközön.</string>
+    <string name="gog_switch_later">A(z) %1$s-változat a letöltés befejeztével törlődik.</string>
+    <string name="gog_switch_first">A(z) %1$s-változat a letöltés előtt törlődik.</string>
+    <string name="cloud_mac_local">A GOG nem kínál felhőmentést a macOS-változathoz. A mentések ezen az eszközön maradnak.</string>
     <string name="stores_gamejolt_not_owned">Nincs a Game Jolt-könyvtáradban</string>
     <string name="stores_gamejolt_no_build">Ehhez a játékhoz nincs Windows-letöltés</string>
     <string name="stores_gamejolt_no_exe">A letöltésben nem található Windows-játék</string>

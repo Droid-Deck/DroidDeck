@@ -126,6 +126,12 @@ object Library {
             .firstOrNull { it.isDirectory }
     }
 
+    /** The folder Steam keeps for [appId], or where it will make it: the active client's own library. */
+    fun compatdata(context: Context, appId: Long): File? {
+        val roots = prefixRoots(context, steamLibraries(context).map { it.first }).map { File(it, "steamapps/compatdata/$appId") }
+        return roots.firstOrNull { it.isDirectory } ?: roots.firstOrNull()
+    }
+
     fun compatdataDirs(context: Context, libraries: List<File> = steamLibraries(context).map { it.first }): List<File> =
         prefixRoots(context, libraries).map { File(it, "steamapps/compatdata") }.filter { it.isDirectory }
 
