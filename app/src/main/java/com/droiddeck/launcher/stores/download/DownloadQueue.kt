@@ -276,6 +276,14 @@ object DownloadQueue {
         }.forEach { pause(it) }
     }
 
+    /** Pauses these when at least one waits for a connection and none is doing anything else; false otherwise. */
+    fun pauseWaiting(which: (DownloadEntry) -> Boolean): Boolean = synchronized(lock) {
+        val running = items.values.map { it.entry }.filter { which(it) && it.state == DownloadState.RUNNING }
+        if (running.isEmpty() || !running.all { it.waitingForNetwork }) return false
+        pauseAll(which)
+        true
+    }
+
     /** False for a paused job, which keeps its files. */
     internal fun isDiscarded(key: String): Boolean = synchronized(lock) { items[key]?.let { it.cancelled.get() && !it.pauseRequested } == true }
 

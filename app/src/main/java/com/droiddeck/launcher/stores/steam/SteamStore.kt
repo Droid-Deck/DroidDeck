@@ -169,15 +169,7 @@ internal object SteamStore {
      * Pauses the Steam downloads when all they do is wait for a connection, so that Steam can start offline.
      * False when there is none to pause, or one may be writing.
      */
-    fun pauseWaiting(): Boolean {
-        val active = StoresState.latestDownloads.filter {
-            it.store == Store.STEAM && (it.state == DownloadState.RUNNING || it.state == DownloadState.QUEUED)
-        }
-        if (active.none { it.waitingForNetwork } || active.any { it.state == DownloadState.RUNNING && !it.waitingForNetwork }) return false
-        val keys = active.map { it.key }
-        DownloadQueue.pauseAll { it.key in keys }
-        return true
-    }
+    fun pauseWaiting(): Boolean = DownloadQueue.pauseWaiting { it.store == Store.STEAM }
 
     /** A Steam store download holds every session that could start the Steam client. */
     fun blocksSession(intent: Intent?): Boolean {
