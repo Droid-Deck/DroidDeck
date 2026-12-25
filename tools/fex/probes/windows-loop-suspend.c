@@ -91,6 +91,12 @@ int main( int argc, char **argv )
     kind = argv[1];
     buf1 = calloc( 1, REP_SIZE );
     buf2 = calloc( 1, REP_SIZE );
+    if (!buf1 || !buf2)
+    {
+        fprintf( f, "%s out of memory\n", kind );
+        fclose( f );
+        return 2;
+    }
     buf2[REP_SIZE - 1] = 1;
     thread = CreateThread( NULL, 0, worker, NULL, 0, NULL );
     while (!finished && GetTickCount() - start < 60000)
