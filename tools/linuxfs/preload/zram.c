@@ -275,12 +275,31 @@ static int zr_open(const char *path) {
 }
 
 // Taken by whoever writes into another process, until the write is done. A mover holds it alone while it compares memory
-// and maps a file there, so such a write is over before the comparison or comes after the mapping.
-__attribute__((visibility("hidden"))) int dd_write_lock(void) {
+// and maps a file there, so such a write is over before the comparison or comes after the mapping. A mover holds it for
+// a few ms, so a writer that gets nothing for 2 s gives up. Returns 0, or the errno the write fails with: only a session
+// without the file, and so without a mover, is written to unlocked.
+__attribute__((visibility("hidden"))) int dd_write_lock(int *lock) {
+  *lock = -1;
   int fd = zr_open(zr_moving);
-  while (fd >= 0 && zr_sys(SYS_flock, fd, LOCK_SH) == -EINTR) {
+  if (fd < 0) return fd == -ENOENT ? 0 : -fd;
+  for (long waited = 0, step = 50;; step = step < 500 ? step * 2 : 1000) {
+    long got = zr_sys(SYS_flock, fd, LOCK_SH | LOCK_NB);
+    if (got == 0) {
+      *lock = fd;
+      return 0;
+    }
+    if (got != -EAGAIN && got != -EINTR) {
+      zr_sys(SYS_close, fd);
+      return (int)-got;
+    }
+    if (waited >= 2000000) {
+      zr_sys(SYS_close, fd);
+      return EAGAIN;
+    }
+    struct { long sec, nsec; } wait = {0, step * 1000};
+    zr_sys(SYS_nanosleep, &wait, 0);
+    waited += step;
   }
-  return fd;
 }
 
 // The number after a request's mode: kB to trim, or for a spill the resume count it was asked under.

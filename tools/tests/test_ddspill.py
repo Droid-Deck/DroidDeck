@@ -85,6 +85,9 @@ class DdspillTest(unittest.TestCase):
     def test_a_second_run_keeps_what_the_first_moved(self):
         self.check("again")
 
+    def test_a_write_that_cannot_take_the_lock_is_refused(self):
+        self.check("refused")
+
     def test_data_the_loader_wrote_to_is_moved_too(self):
         self.check("library")
 

@@ -378,7 +378,15 @@ static long vk_ask(pid_t pid, uint64_t control, const int32_t req[2]) {
   const char *root = getenv("DDNATV_ROOT");
   snprintf(path, sizeof(path), "%s/tmp/.dd-zram.move", root ? root : "");
   int lock = open(path, O_RDONLY | O_CLOEXEC);
-  while (lock >= 0 && flock(lock, LOCK_SH) != 0 && errno == EINTR) {
+  if (lock < 0 && errno != ENOENT) return -1;
+  for (int waited = 0; lock >= 0 && flock(lock, LOCK_SH | LOCK_NB) != 0; waited++) {
+    if ((errno != EWOULDBLOCK && errno != EINTR) || waited == 2000) {
+      int why = errno;
+      close(lock);
+      errno = why;
+      return -1;
+    }
+    usleep(1000);
   }
   struct iovec local = {(void *)req, 2 * sizeof(*req)}, remote = {(void *)(uintptr_t)control, 2 * sizeof(*req)};
   long wrote = rsys(SYS_process_vm_writev, pid, (long)&local, 1, (long)&remote, 1, 0);
@@ -391,7 +399,8 @@ static void vk_rebuild_asked(void) {
     // request 3: a rebuild in a process that was never stopped, with no broker; state 5: rebuilding, until
     // the shim reports 3 (or a failure)
     int32_t req[2] = {3, 5};
-    vk_ask(vk_asked_pid[i], vk_asked_ctl[i], req);
+    if (vk_ask(vk_asked_pid[i], vk_asked_ctl[i], req) != sizeof(req))
+      fprintf(stderr, "ddsnap: process %d could not be asked to rebuild: %s\n", vk_asked_pid[i], strerror(errno));
   }
 }
 

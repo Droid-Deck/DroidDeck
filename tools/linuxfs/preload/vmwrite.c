@@ -26,7 +26,7 @@ static int in_wineserver(void) {
 
 // Weak: this file is also built without the pid map.
 long dd_pid_arg(long pid) __attribute__((weak, visibility("hidden")));
-int dd_write_lock(void) __attribute__((weak, visibility("hidden")));  // zram.c
+int dd_write_lock(int *lock) __attribute__((weak, visibility("hidden")));  // zram.c
 
 static ssize_t write_to(pid_t pid, const struct iovec *local, unsigned long liovcnt, const struct iovec *remote,
                         unsigned long riovcnt, unsigned long flags) {
@@ -62,7 +62,11 @@ static ssize_t write_to(pid_t pid, const struct iovec *local, unsigned long liov
 
 ssize_t process_vm_writev(pid_t pid, const struct iovec *local, unsigned long liovcnt, const struct iovec *remote,
                           unsigned long riovcnt, unsigned long flags) {
-  int lock = dd_write_lock ? dd_write_lock() : -1;
+  int lock = -1, refused = dd_write_lock ? dd_write_lock(&lock) : 0;
+  if (refused) {
+    errno = refused;
+    return -1;
+  }
   ssize_t result = write_to(pid, local, liovcnt, remote, riovcnt, flags);
   int saved = errno;
   if (lock >= 0) close(lock);

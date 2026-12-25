@@ -12,6 +12,8 @@ static int between_stops = 1000;
 #undef main
 #include <dlfcn.h>
 #include <pthread.h>
+#include <sys/file.h>
+#include <sys/resource.h>
 #include <sched.h>
 #include <sys/prctl.h>
 #include <sys/ptrace.h>
@@ -553,6 +555,30 @@ static int on_itself(const char *mode) {
     }
     *stop = 1;
     CHECK(end(writer) == 0);
+  } else if (!strcmp(mode, "refused")) {
+    // A write that cannot take part in the lock is not made.
+    char path[512];
+    snprintf(path, sizeof path, "%s/tmp/.dd-zram.move", getenv("DDNATV_ROOT"));
+    uint64_t *word = mmap(NULL, PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0), value = 7;
+    struct iovec from = {&value, 8}, into = {word, 8};
+    int held = open(path, O_RDONLY | O_CLOEXEC);
+    CHECK(held >= 0 && !flock(held, LOCK_EX));
+    struct timespec a, b;
+    clock_gettime(CLOCK_MONOTONIC, &a);
+    CHECK(process_vm_writev(getpid(), &from, 1, &into, 1, 0) == -1 && errno == EAGAIN && !*word);
+    clock_gettime(CLOCK_MONOTONIC, &b);
+    CHECK(b.tv_sec - a.tv_sec >= 1 && b.tv_sec - a.tv_sec < 10);
+    close(held);
+    struct rlimit was, none;
+    CHECK(!getrlimit(RLIMIT_NOFILE, &was));
+    none = was, none.rlim_cur = 0;
+    CHECK(!setrlimit(RLIMIT_NOFILE, &none));
+    CHECK(process_vm_writev(getpid(), &from, 1, &into, 1, 0) == -1 && errno == EMFILE && !*word);
+    CHECK(!setrlimit(RLIMIT_NOFILE, &was));
+    CHECK(process_vm_writev(getpid(), &from, 1, &into, 1, 0) == 8 && *word == 7);
+    CHECK(!unlink(path));
+    value = 8;
+    CHECK(process_vm_writev(getpid(), &from, 1, &into, 1, 0) == 8 && *word == 8);
   } else if (!strcmp(mode, "late")) {
     // The program takes new memory all the time, so what the mover gave back is in use again when the tool goes on.
     enum { BLOCKS = 20000 };
