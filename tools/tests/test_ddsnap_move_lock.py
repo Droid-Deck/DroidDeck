@@ -19,8 +19,6 @@ PROGRAM = r"""
 
 static int32_t word[2];
 
-static int64_t now(void) { return clock_ns(CLOCK_MONOTONIC) / 1000000; }
-
 // Holds the move lock from another process: for `ms`, or until killed.
 static pid_t hold(const char *path, int ms) {
   int ready[2];
@@ -36,8 +34,9 @@ static pid_t hold(const char *path, int ms) {
     if (ms) usleep(ms * 1000); else pause();
     _exit(0);
   }
+  close(ready[1]);
   assert(read(ready[0], &c, 1) == 1);
-  close(ready[0]), close(ready[1]);
+  close(ready[0]);
   return child;
 }
 
@@ -46,27 +45,29 @@ static void release(pid_t holder) {
   waitpid(holder, NULL, 0);
 }
 
-static int64_t rebuild(void) {
+static void rebuild(void) {
   word[0] = word[1] = 0;
-  int64_t began = now();
   vk_rebuild_asked();
   assert(word[0] == 3 && word[1] == 5);
-  return now() - began;
 }
 
-// How ddsnap ends when the shim in this process cannot be asked for its GPU state.
-static int not_asked(int asked_before) {
+// How a save ends that finds the lock held by a mover.
+static int save_while_moving(void) {
   pid_t child = fork();
   if (!child) {
-    vk_nasked = asked_before;
-    word[0] = word[1] = 0;
-    assert(vk_request(getpid(), (uint64_t)(uintptr_t)word) != 0);
-    assert(!word[0]);
-    vk_not_asked(getpid());
+    vk_lock_for_save();
+    _exit(0);
   }
   int status;
   assert(waitpid(child, &status, 0) == child && WIFEXITED(status));
   return WEXITSTATUS(status);
+}
+
+static int mover_gets_it(const char *path) {
+  int fd = open(path, O_RDONLY);
+  int got = flock(fd, LOCK_EX | LOCK_NB) == 0;
+  close(fd);
+  return got;
 }
 
 int main(void) {
@@ -76,34 +77,40 @@ int main(void) {
   vk_asked_ctl[0] = (uint64_t)(uintptr_t)word;
 
   pid_t holder = hold(path, 0);
-  assert(not_asked(0) == EXIT_UNTOUCHED);
-  assert(not_asked(1) == 1);
+  assert(save_while_moving() == EXIT_UNTOUCHED);
+  release(holder);
+  // A mover holds it for a few ms.
+  holder = hold(path, 300);
+  assert(save_while_moving() == 0);
   release(holder);
 
+  assert(mover_gets_it(path));
+  vk_lock_for_save();
+  assert(vk_request(getpid(), (uint64_t)(uintptr_t)word) == 0 && word[0] == 1);
   vk_nasked = 1;
-  // Longer than a first request waits.
-  holder = hold(path, 2600);
-  assert(rebuild() >= 2400);
-  release(holder);
-  // Longer than a rebuild waits: asked all the same.
-  holder = hold(path, 0);
-  assert(rebuild() >= VK_REBUILD_LOCK_MS);
-  release(holder);
-  // No descriptor left to open the lock with.
+  // No mover comes between the first request and the last, and the rebuild needs no descriptor.
+  assert(!mover_gets_it(path));
   struct rlimit was, none;
   assert(!getrlimit(RLIMIT_NOFILE, &was));
   none = was, none.rlim_cur = 0;
   assert(!setrlimit(RLIMIT_NOFILE, &none));
-  assert(rebuild() < 2000);
-  close(vk_lock), vk_lock = -1;
-  assert(rebuild() < 2000);
+  vk_lock_for_save();
+  rebuild();
+  assert(!setrlimit(RLIMIT_NOFILE, &was));
+  assert(!mover_gets_it(path));
+  // A session without movers has no lock.
+  vk_nasked = 0, close(vk_lock), vk_lock = -1;
+  assert(!unlink(path));
+  vk_lock_for_save();
+  vk_nasked = 1;
+  rebuild();
   return 0;
 }
 """
 
 
 class DdsnapMoveLockTest(unittest.TestCase):
-    def test_a_refused_lock_leaves_the_session_alone_and_a_rebuild_is_still_asked_for(self):
+    def test_a_save_holds_the_move_lock_from_before_its_first_request(self):
         cc, prefix = runner()
         if cc is None:
             self.skipTest("no aarch64 compiler and runner")
@@ -112,7 +119,7 @@ class DdsnapMoveLockTest(unittest.TestCase):
             src.write_text(PROGRAM)
             Path(tmp, "tmp").mkdir()
             Path(tmp, "tmp/.dd-zram.move").touch()
-            subprocess.run([cc, "-O1", "-w", "-DVK_REBUILD_LOCK_MS=4000", "-I", SNAPSHOT, src, "-o", exe], check=True)
+            subprocess.run([cc, "-O1", "-w", "-I", SNAPSHOT, src, "-o", exe], check=True)
             subprocess.run([*prefix, exe], check=True, timeout=60, env={**os.environ, "DDNATV_ROOT": tmp})
 
 
