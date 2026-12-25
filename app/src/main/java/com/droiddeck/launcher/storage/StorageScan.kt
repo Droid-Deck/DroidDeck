@@ -83,11 +83,18 @@ class StorageReport(
     val storeGames: List<StoreGameUsage> = emptyList(),
     val systemCaches: List<SystemCacheUsage> = emptyList(),
     val checkouts: List<CheckoutUsage> = emptyList(),
+    val prefixCount: Int = -1,
 ) {
     fun withGames(games: List<GameUsage>) = StorageReport(
         at, total, free, buckets, prefixes, shaders, workshop, flatpak, games, tools, leftovers, logs, logBytes,
-        components, flatpakApps, flatpakRuntimes, kept, leftoversChecked, storeGames, systemCaches, checkouts,
+        components, flatpakApps, flatpakRuntimes, kept, leftoversChecked, storeGames, systemCaches, checkouts, prefixCount,
     )
+
+    val dedupPrefixCount: Int get() = if (prefixCount >= 0) prefixCount else buildSet {
+        games.mapNotNullTo(this) { it.prefixDir?.path }
+        kept.mapTo(this) { it.dir.path }
+        leftovers.mapNotNullTo(this) { it.prefix?.path }
+    }.size
 
     val systemCacheBytes: Long get() = systemCaches.sumOf { it.bytes }
     val otherPrefixes: Long get() = kept.sumOf { it.bytes }
@@ -553,7 +560,9 @@ object StorageScan {
         phase("totals")
         Log.i("StorageScan", "scan ms: " + phases.joinToString(", "))
         val stat = StatFs(files.path)
-        return StorageReport(
+        val sortedGames = games.sortedByDescending { it.total }
+        val toolList = tools.values.toList()
+        val report = StorageReport(
             System.currentTimeMillis(), stat.totalBytes, stat.availableBytes,
             mapOf(
                 Bucket.GAMES to (installs - toolsInApps).coerceAtLeast(0),
@@ -566,8 +575,14 @@ object StorageScan {
                 Bucket.DROIDDECK to droiddeck.coerceAtLeast(0),
             ),
             prefixes, shaders, workshop, flatpak,
-            games.sortedByDescending { it.total }, tools.values.toList(), leftovers, logs, logBytes,
+            sortedGames, toolList, leftovers, logs, logBytes,
             components, flatpakApps, flatpakRuntimes, kept, everyLibraryRead, storeGames, systemCaches, checkouts,
+        )
+        return StorageReport(
+            report.at, report.total, report.free, report.buckets, report.prefixes, report.shaders, report.workshop,
+            report.flatpak, report.games, report.tools, report.leftovers, report.logs, report.logBytes,
+            report.components, report.flatpakApps, report.flatpakRuntimes, report.kept, report.leftoversChecked,
+            report.storeGames, report.systemCaches, report.checkouts, prefixDirs(context, report).size,
         )
     }
 }

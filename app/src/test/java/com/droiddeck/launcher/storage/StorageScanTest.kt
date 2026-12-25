@@ -254,4 +254,24 @@ class StorageScanTest {
             StorageScan.diskBytes = blocks
         }
     }
+
+    @Test fun scanCountsDisconnectedPrivatePrefixesForDedup() {
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+        val arm = SessionPrefs.steamRoot(app, "arm64")
+        File(arm, "steamapps/appmanifest_10.acf").apply { parentFile!!.mkdirs(); writeText(manifest(10, "Alpha")) }
+        File(arm, "steamapps/common/Alpha/game.bin").apply { parentFile!!.mkdirs(); writeBytes(ByteArray(4096)) }
+        File(arm, "steamapps/compatdata/10/pfx").mkdirs()
+        val privateLib = File(app.filesDir, "steam-libraries/disconnected-sd")
+        File(privateLib, "steamapps/compatdata/20/pfx").mkdirs()
+        try {
+            val report = StorageScan.scan(app)
+            assertEquals(1, report.games.count { it.prefixDir != null })
+            assertTrue(report.kept.isEmpty())
+            assertTrue(report.leftovers.isEmpty())
+            assertEquals(2, report.dedupPrefixCount)
+            assertEquals(StorageScan.prefixDirs(app, report).size, report.dedupPrefixCount)
+        } finally {
+            privateLib.deleteRecursively()
+        }
+    }
 }

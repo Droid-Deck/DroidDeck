@@ -4234,6 +4234,10 @@
     <string name="storage_prefix_dedup_confirm">Hardlinks byte-identical runtime and font files across %1$d prefixes on the same drive so each copy takes space once. Registry files, saves, mods, and swapped graphics or FEX DLLs are left untouched.</string>
     <string name="storage_prefix_dedup_running">Deduplicating prefixes… %1$d%%</string>
     <string name="storage_prefix_dedup_already_shared">All eligible prefix files are already shared.</string>
+    <plurals name="storage_prefix_dedup_failed">
+        <item quantity="one">Could not deduplicate %1$d prefix file.</item>
+        <item quantity="other">Could not deduplicate %1$d prefix files.</item>
+    </plurals>
     <string name="storage_prefix_dedup_saved">A save state holds prefix files. Load or delete it before deduplicating.</string>
     <string name="storage_data_leftovers">Uninstalled games</string>
     <string name="storage_steam_app">Steam app %1$d</string>

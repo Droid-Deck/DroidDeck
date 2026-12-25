@@ -459,8 +459,9 @@ object StorageState {
                                 commit = { place -> synchronized(SessionState.startLock) { !SessionState.running && !held() && run { place(); true } } },
                                 onProgress = { pct -> main.post { progress = app.getString(R.string.storage_prefix_dedup_running, pct) } },
                             )
-                            Log.i(TAG, "prefix dedup: linked ${result.filesLinked} files across ${result.prefixesScanned} prefixes, reclaimed ${result.bytesReclaimed} bytes")
+                            Log.i(TAG, "prefix dedup: linked ${result.filesLinked} files across ${result.prefixesScanned} prefixes, reclaimed ${result.bytesReclaimed} bytes, failed ${result.filesFailed}")
                             if (result.filesLinked > 0) freed = result.bytesReclaimed
+                            else if (result.filesFailed > 0) main.post { lastError = app.resources.getQuantityString(R.plurals.storage_prefix_dedup_failed, result.filesFailed, result.filesFailed) }
                             else main.post { lastNote = app.getString(R.string.storage_prefix_dedup_already_shared) }
                         }
                     }

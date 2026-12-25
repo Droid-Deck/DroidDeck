@@ -246,4 +246,33 @@ class StorageStateTest {
             StorageScan.diskBytes = blocks
         }
     }
+
+    @Test fun deduplicatePrefixesReportsErrorInsteadOfAlreadySharedWhenReplacementsFail() {
+        val arm = com.droiddeck.launcher.session.SessionPrefs.steamRoot(app, "arm64")
+        val p1 = File(arm, "steamapps/compatdata/111")
+        val p2 = File(arm, "steamapps/compatdata/112")
+        val dir2 = File(p2, "pfx/drive_c/windows/Fonts")
+        val payload = ByteArray(16384) { (it * 13 and 0xff).toByte() }
+        try {
+            com.droiddeck.launcher.session.SessionPrefs.setGameStorage(app, com.droiddeck.launcher.session.SessionPrefs.GAME_STORAGE_OFF, "")
+            File(p1, "pfx/drive_c/windows/Fonts/Locked.ttf").apply { parentFile!!.mkdirs(); writeBytes(payload) }
+            File(dir2, "Locked.ttf").apply { parentFile!!.mkdirs(); writeBytes(payload) }
+            assertTrue(dir2.setWritable(false))
+
+            val done = AtomicBoolean(false)
+            var freed: Long? = -1L
+            StorageState.deduplicatePrefixes(app) { bytes ->
+                freed = bytes
+                done.set(true)
+            }
+            awaitMain { done.get() && !StorageState.cleaning }
+            assertNull(freed)
+            assertNull(StorageState.lastNote)
+            assertEquals(app.resources.getQuantityString(com.droiddeck.launcher.R.plurals.storage_prefix_dedup_failed, 1, 1), StorageState.lastError)
+        } finally {
+            dir2.setWritable(true)
+            p1.deleteRecursively()
+            p2.deleteRecursively()
+        }
+    }
 }

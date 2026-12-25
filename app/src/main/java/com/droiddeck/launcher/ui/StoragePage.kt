@@ -1084,11 +1084,7 @@ internal fun GameDataView(report: StorageReport, sessionRunning: Boolean, onClea
     val safe = leftovers.filter { it.safe }
     val unsure = leftovers.filter { !it.safe }
     val kept = report.kept.filter { it.bytes + it.shaderBytes >= ONE_MB }.sortedByDescending { it.bytes + it.shaderBytes }
-    val prefixCount = buildSet {
-        report.games.mapNotNullTo(this) { it.prefixDir?.path }
-        report.kept.mapTo(this) { it.dir.path }
-        report.leftovers.mapNotNullTo(this) { it.prefix?.path }
-    }.size
+    val prefixCount = report.dedupPrefixCount
     val safeLabel = pluralStringResource(R.plurals.storage_item_leftovers_detail, safe.size, safe.size)
     val gameNames = games.associate { gameKey(it) to gameName(it) }
     val unsureNames = unsure.associate { leftoverKey(it) to leftoverName(it) }

@@ -49,7 +49,7 @@ object PrefixDedup {
     private const val DENIED_SYSTEM_PREFIX = "dd-directcontroller-"
     private const val FOREIGN_ARCH_MARKER = ".foreign-arch"
 
-    data class Result(val filesLinked: Int, val bytesReclaimed: Long, val prefixesScanned: Int)
+    data class Result(val filesLinked: Int, val bytesReclaimed: Long, val prefixesScanned: Int, val filesFailed: Int = 0)
 
     internal data class FileStat(
         val dev: Long,
@@ -67,7 +67,7 @@ object PrefixDedup {
     private data class Inode(val dev: Long, val ino: Long)
     private data class GroupKey(val dev: Long, val size: Long, val mode: Int)
 
-    private class Candidate(val file: File, val stat: FileStat) {
+    private class Candidate(val prefix: String, val file: File, val stat: FileStat) {
         val inode: Inode = Inode(stat.dev, stat.ino)
         fun unchanged(now: FileStat): Boolean =
             now.regular && now.dev == stat.dev && now.ino == stat.ino && now.size == stat.size &&
@@ -83,24 +83,7 @@ object PrefixDedup {
         val path = file.toPath()
         if (Files.isSymbolicLink(path)) return null
         val st = runCatching { Os.lstat(file.path) }.getOrNull()
-        if (st != null && (st.st_ino != 0L || st.st_nlink != 0L)) {
-            val regular = OsConstants.S_ISREG(st.st_mode)
-            val directory = OsConstants.S_ISDIR(st.st_mode)
-            val blocks = StorageScan.diskBytes(st)
-            val bytes = if (blocks > 0L) blocks else if (regular) st.st_size else 0L
-            return FileStat(
-                dev = st.st_dev,
-                ino = st.st_ino,
-                size = st.st_size,
-                mode = st.st_mode and 0x1ff,
-                nlink = st.st_nlink,
-                mtimeSec = st.st_mtim.tv_sec,
-                mtimeNsec = st.st_mtim.tv_nsec,
-                regular = regular,
-                directory = directory,
-                diskBytes = bytes,
-            )
-        }
+        if (st != null && (st.st_ino != 0L || st.st_nlink != 0L)) return statFromPosix(st)
         // Fallback for JVM unit-test environments where Robolectric's ShadowOs omits POSIX inode/nlink fields.
         return runCatching {
             val attrs = Files.readAttributes(path, "unix:dev,ino,size,mode,nlink,lastModifiedTime,isRegularFile,isDirectory", LinkOption.NOFOLLOW_LINKS)
@@ -123,6 +106,23 @@ object PrefixDedup {
         }.getOrNull()
     }
 
+    internal fun statFromPosix(st: android.system.StructStat): FileStat {
+        val regular = OsConstants.S_ISREG(st.st_mode)
+        val directory = OsConstants.S_ISDIR(st.st_mode)
+        return FileStat(
+            dev = st.st_dev,
+            ino = st.st_ino,
+            size = st.st_size,
+            mode = st.st_mode and 0x1ff,
+            nlink = st.st_nlink,
+            mtimeSec = st.st_mtim.tv_sec,
+            mtimeNsec = st.st_mtim.tv_nsec,
+            regular = regular,
+            directory = directory,
+            diskBytes = if (regular) StorageScan.diskBytes(st) else 0L,
+        )
+    }
+
     /**
      * Deduplicates eligible files across [prefixDirs] (each a compatdata/<id> directory containing `pfx/`).
      * [commit] runs each atomic rename under the caller's session lock and returns false to abort cleanly.
@@ -143,14 +143,17 @@ object PrefixDedup {
         if (uniquePrefixes.size < 2) return Result(0, 0L, uniquePrefixes.size)
 
         val candidates = ArrayList<Candidate>()
-        for (prefix in uniquePrefixes.values) {
+        for ((prefixKey, prefix) in uniquePrefixes) {
             if (cancelled()) throw InterruptedIOException("cancelled")
-            collectPrefix(prefix, candidates, cancelled)
+            collectPrefix(prefixKey, prefix, candidates, cancelled)
         }
 
         val groups = candidates.groupBy { GroupKey(it.stat.dev, it.stat.size, it.stat.mode) }
             .values
-            .filter { group -> group.mapTo(HashSet()) { it.inode }.size >= 2 }
+            .filter { group ->
+                group.mapTo(HashSet()) { it.prefix }.size >= 2 &&
+                    group.mapTo(HashSet()) { it.inode }.size >= 2
+            }
         if (groups.isEmpty()) {
             onProgress(100)
             return Result(0, 0L, uniquePrefixes.size)
@@ -174,13 +177,14 @@ object PrefixDedup {
 
         val hashes = HashMap<Inode, String>(inodesToHash.size)
         val buf = ByteArray(1 shl 16)
+        var filesFailed = 0
         for ((inode, rep) in inodesToHash) {
             if (cancelled()) throw InterruptedIOException("cancelled")
             val digest = hashFile(rep.file, buf, cancelled) { read ->
                 hashedBytes += read
                 report((hashedBytes * 90 / totalBytes).toInt())
             }
-            if (digest != null) hashes[inode] = digest
+            if (digest != null) hashes[inode] = digest else filesFailed++
         }
 
         var filesLinked = 0
@@ -193,16 +197,20 @@ object PrefixDedup {
             if (cancelled()) throw InterruptedIOException("cancelled")
             val byHash = group.mapNotNull { c -> hashes[c.inode]?.let { it to c } }.groupBy({ it.first }, { it.second })
             for ((_, matches) in byHash) {
-                if (matches.mapTo(HashSet()) { it.inode }.size < 2) continue
+                if (matches.mapTo(HashSet()) { it.prefix }.size < 2 ||
+                    matches.mapTo(HashSet()) { it.inode }.size < 2
+                ) continue
                 val ordered = matches.sortedWith(compareByDescending<Candidate> { it.stat.nlink }.thenBy { it.file.path })
                 var canonical = ordered.first()
                 var canonicalLinks = canonical.stat.nlink
+                var canonicalPrefixes = matches.filter { it.inode == canonical.inode }.mapTo(HashSet()) { it.prefix }
                 for (dup in ordered.drop(1)) {
                     if (cancelled()) throw InterruptedIOException("cancelled")
-                    if (dup.inode == canonical.inode) continue
+                    if (dup.inode == canonical.inode || dup.prefix in canonicalPrefixes) continue
                     if (canonicalLinks >= maxLinksPerInode) {
                         canonical = dup
                         canonicalLinks = dup.stat.nlink
+                        canonicalPrefixes = matches.filter { it.inode == canonical.inode }.mapTo(HashSet()) { it.prefix }
                         continue
                     }
                     val canonNow = statOf(canonical.file)
@@ -220,7 +228,9 @@ object PrefixDedup {
                         if (isTooManyLinks(e)) {
                             canonical = dup
                             canonicalLinks = dup.stat.nlink
+                            canonicalPrefixes = matches.filter { it.inode == canonical.inode }.mapTo(HashSet()) { it.prefix }
                         } else {
+                            filesFailed++
                             Log.w(TAG, "skipping ${dup.file}: ${e.message}")
                         }
                         continue
@@ -237,6 +247,7 @@ object PrefixDedup {
                         if (!ok) throw InterruptedIOException("cancelled")
                         filesLinked++
                         canonicalLinks++
+                        canonicalPrefixes.add(dup.prefix)
                         val left = (remainingLinks[dup.inode] ?: dup.stat.nlink) - 1L
                         remainingLinks[dup.inode] = left
                         if (left <= 0L) bytesReclaimed += dup.stat.diskBytes
@@ -245,6 +256,7 @@ object PrefixDedup {
                     } catch (e: InterruptedIOException) {
                         throw e
                     } catch (e: Exception) {
+                        filesFailed++
                         Log.w(TAG, "could not replace ${dup.file}: ${e.message}")
                     } finally {
                         if (staged.exists()) staged.delete()
@@ -254,7 +266,7 @@ object PrefixDedup {
             report(90 + ((index + 1) * 10 / totalGroups))
         }
         report(100)
-        return Result(filesLinked, bytesReclaimed, uniquePrefixes.size)
+        return Result(filesLinked, bytesReclaimed, uniquePrefixes.size, filesFailed)
     }
 
     private fun isTooManyLinks(error: Throwable): Boolean {
@@ -267,7 +279,7 @@ object PrefixDedup {
         return false
     }
 
-    private fun collectPrefix(prefixDir: File, out: MutableList<Candidate>, cancelled: () -> Boolean) {
+    private fun collectPrefix(prefixKey: String, prefixDir: File, out: MutableList<Candidate>, cancelled: () -> Boolean) {
         val pfx = File(prefixDir, "pfx")
         if (statOf(pfx)?.directory != true) return
         val driveC = findChildDir(pfx, "drive_c") ?: return
@@ -278,14 +290,14 @@ object PrefixDedup {
             if (statOf(child)?.directory != true) continue
             val lower = child.name.lowercase(Locale.ROOT)
             when {
-                lower == "fonts" -> scanDir(child, out, FONT_EXTS, recursive = false, systemFilter = false, depth = 0, cancelled = cancelled)
+                lower == "fonts" -> scanDir(prefixKey, child, out, FONT_EXTS, recursive = false, systemFilter = false, depth = 0, cancelled = cancelled)
                 lower in SYSTEM_DIRS -> {
-                    scanDir(child, out, SYSTEM_EXTS, recursive = false, systemFilter = true, depth = 0, cancelled = cancelled)
+                    scanDir(prefixKey, child, out, SYSTEM_EXTS, recursive = false, systemFilter = true, depth = 0, cancelled = cancelled)
                     findChildDir(child, "gecko")?.let { gecko ->
-                        scanDir(gecko, out, RUNTIME_EXTS, recursive = true, systemFilter = false, depth = 0, cancelled = cancelled)
+                        scanDir(prefixKey, gecko, out, RUNTIME_EXTS, recursive = true, systemFilter = false, depth = 0, cancelled = cancelled)
                     }
                 }
-                lower in RUNTIME_DIRS -> scanDir(child, out, RUNTIME_EXTS, recursive = true, systemFilter = false, depth = 0, cancelled = cancelled)
+                lower in RUNTIME_DIRS -> scanDir(prefixKey, child, out, RUNTIME_EXTS, recursive = true, systemFilter = false, depth = 0, cancelled = cancelled)
             }
         }
     }
@@ -294,6 +306,7 @@ object PrefixDedup {
         parent.listFiles()?.firstOrNull { it.name.lowercase(Locale.ROOT) == wantedLower && statOf(it)?.directory == true }
 
     private fun scanDir(
+        prefixKey: String,
         dir: File,
         out: MutableList<Candidate>,
         extensions: Set<String>,
@@ -314,13 +327,13 @@ object PrefixDedup {
             }
             if (st.directory) {
                 if (recursive && name.lowercase(Locale.ROOT) !in SKIP_SUBDIRS) {
-                    scanDir(entry, out, extensions, recursive = true, systemFilter = false, depth = depth + 1, cancelled = cancelled)
+                    scanDir(prefixKey, entry, out, extensions, recursive = true, systemFilter = false, depth = depth + 1, cancelled = cancelled)
                 }
                 continue
             }
             if (!st.regular || st.size < MIN_FILE_BYTES) continue
             if (!eligibleFileName(name, extensions, systemFilter)) continue
-            out += Candidate(entry, st)
+            out += Candidate(prefixKey, entry, st)
         }
     }
 

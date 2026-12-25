@@ -1,6 +1,9 @@
 package com.droiddeck.launcher.storage
 
+import android.system.OsConstants
+import android.system.StructStat
 import java.io.File
+import java.io.IOException
 import java.io.InterruptedIOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -239,5 +242,64 @@ class PrefixDedupTest {
         assertEquals(inodeOf(a1), inodeOf(b1))
         assertEquals(inodeOf(a1), inodeOf(b2))
         assertEquals(5L, nlinkOf(a1))
+    }
+
+    @Test fun doesNotLinkIdenticalFilesWithinTheSamePrefix() {
+        val p1 = tmp.newFolder("compatdata", "sp1")
+        val p2 = tmp.newFolder("compatdata", "sp2")
+        val singlePrefixData = payload(31, 8192)
+        val crossPrefixData = payload(32, 8192)
+
+        val localA = writePrefixFile(p1, "drive_c/windows/Fonts/LocalA.ttf", singlePrefixData)
+        val localB = writePrefixFile(p1, "drive_c/windows/Fonts/LocalB.ttf", singlePrefixData)
+        val crossP1 = writePrefixFile(p1, "drive_c/windows/Fonts/CrossA.ttf", crossPrefixData)
+        val crossP2First = writePrefixFile(p2, "drive_c/windows/Fonts/CrossB.ttf", crossPrefixData)
+        val crossP2Second = writePrefixFile(p2, "drive_c/windows/Fonts/CrossC.ttf", crossPrefixData)
+
+        val result = PrefixDedup.deduplicate(listOf(p1, p2))
+        assertEquals(1, result.filesLinked)
+        assertEquals(0, result.filesFailed)
+        assertNotEquals(inodeOf(localA), inodeOf(localB))
+        assertEquals(inodeOf(crossP1), inodeOf(crossP2First))
+        assertNotEquals(inodeOf(crossP1), inodeOf(crossP2Second))
+        assertNotEquals(inodeOf(crossP2First), inodeOf(crossP2Second))
+    }
+
+    @Test fun preservesZeroAllocatedBytesForSparseFiles() {
+        val sparse = StructStat(
+            1L, 42L, OsConstants.S_IFREG or 0b110100100, 1L, 0, 0, 0L, 8192L, 0L, 0L, 0L, 4096L, 0L,
+        )
+        assertEquals(0L, PrefixDedup.statFromPosix(sparse).diskBytes)
+
+        val p1 = tmp.newFolder("compatdata", "z1")
+        val p2 = tmp.newFolder("compatdata", "z2")
+        val data = payload(33, 8192)
+        writePrefixFile(p1, "drive_c/windows/Fonts/Sparse.ttf", data)
+        writePrefixFile(p2, "drive_c/windows/Fonts/Sparse.ttf", data)
+
+        val realStat = PrefixDedup.statOf
+        PrefixDedup.statOf = { file -> realStat(file)?.let { if (it.regular) it.copy(diskBytes = 0L) else it } }
+        try {
+            val result = PrefixDedup.deduplicate(listOf(p1, p2))
+            assertEquals(1, result.filesLinked)
+            assertEquals(0L, result.bytesReclaimed)
+        } finally {
+            PrefixDedup.statOf = realStat
+        }
+    }
+
+    @Test fun countsFailedReplacementsWithoutReportingThemAsLinked() {
+        val p1 = tmp.newFolder("compatdata", "f1")
+        val p2 = tmp.newFolder("compatdata", "f2")
+        val data = payload(34, 8192)
+        val f1 = writePrefixFile(p1, "drive_c/windows/Fonts/Fail.ttf", data)
+        val f2 = writePrefixFile(p2, "drive_c/windows/Fonts/Fail.ttf", data)
+
+        val result = PrefixDedup.deduplicate(listOf(p1, p2), commit = { throw IOException("disk full") })
+        assertEquals(0, result.filesLinked)
+        assertEquals(1, result.filesFailed)
+        assertEquals(0L, result.bytesReclaimed)
+        assertNotEquals(inodeOf(f1), inodeOf(f2))
+        assertTrue(f2.parentFile!!.list().orEmpty().none { it.startsWith(PrefixDedup.TEMP_PREFIX) })
     }
 }

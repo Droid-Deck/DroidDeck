@@ -45,7 +45,7 @@ class StorageGameDataDedupViewTest {
         StorageState.resetForTest()
     }
 
-    private fun reportWithPrefixes(count: Int): StorageReport {
+    private fun reportWithPrefixes(count: Int, prefixCount: Int = -1): StorageReport {
         val games = (1..count).map { i ->
             GameUsage(
                 appId = 100 + i,
@@ -81,6 +81,7 @@ class StorageGameDataDedupViewTest {
             flatpakRuntimes = 0L,
             kept = emptyList(),
             leftoversChecked = true,
+            prefixCount = prefixCount,
         )
     }
 
@@ -126,5 +127,18 @@ class StorageGameDataDedupViewTest {
             }
         }
         compose.onNodeWithText(ctx.getString(R.string.storage_prefix_dedup_action)).assertIsNotEnabled()
+    }
+
+    @Test fun dedupCardUsesScannedPrefixCountWhenReportRowsHaveFewerPrefixes() {
+        val report = reportWithPrefixes(count = 1, prefixCount = 2)
+        compose.setContent {
+            DroidDeckTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    GameDataView(report, sessionRunning = false, onCleanUp = {}, onBack = {})
+                }
+            }
+        }
+        compose.onNodeWithText(ctx.getString(R.string.storage_prefix_dedup_title)).assertExists()
+        compose.onNodeWithText(ctx.getString(R.string.storage_prefix_dedup_detail, 2)).assertExists()
     }
 }
