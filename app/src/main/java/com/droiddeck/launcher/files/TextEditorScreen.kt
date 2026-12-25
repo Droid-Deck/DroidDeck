@@ -396,7 +396,7 @@ internal fun TextEditorScreen(
                             runCatching {
                                 Files.setPosixFilePermissions(tmp.toPath(), Files.getPosixFilePermissions(target.toPath()))
                             }
-                            if (!tmp.renameTo(target)) error("rename to ${target.name} failed")
+                            FileNames.move(tmp, target)
                         } finally {
                             tmp.delete()
                         }

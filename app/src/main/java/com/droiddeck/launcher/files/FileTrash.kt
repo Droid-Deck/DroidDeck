@@ -123,11 +123,15 @@ internal object FileNames {
     /** Gives [from] the name [wanted], or unless [over] is set the next free one if something has taken that by now. */
     fun put(from: File, wanted: File, over: Boolean): File = naming {
         val target = if (over) wanted else free(wanted)
-        // Shared storage goes on showing the date of the file that was replaced, until one is set.
-        val date = if (over && exists(target) && !FileOps.isSymlink(from)) runCatching { Files.getLastModifiedTime(from.toPath()) }.getOrNull() else null
+        move(from, target)
+        target
+    }
+
+    /** Takes the place of [target]. Shared storage goes on showing the date of a file that was replaced, until one is set. */
+    fun move(from: File, target: File) {
+        val date = if (exists(target) && !FileOps.isSymlink(from)) runCatching { Files.getLastModifiedTime(from.toPath()) }.getOrNull() else null
         Files.move(from.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
         date?.let { runCatching { Files.setLastModifiedTime(target.toPath(), it) } }
-        target
     }
 
     /** Null when [name] can be used in [dir]. Shared storage refuses more characters than Linux does. */

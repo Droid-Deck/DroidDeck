@@ -158,7 +158,7 @@ object FileOps {
                     }
                 }
                 if (isCancelled()) throw java.util.concurrent.CancellationException("Copy cancelled: $src")
-                Files.move(copied, target.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+                FileNames.move(copied.toFile(), target)
             }
             return true
         } catch (e: java.util.concurrent.CancellationException) {

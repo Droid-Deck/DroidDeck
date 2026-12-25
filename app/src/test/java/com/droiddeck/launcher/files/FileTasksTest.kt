@@ -961,6 +961,18 @@ class FileTasksTest {
         assertEquals(0, mover.landed.size)
     }
 
+    @Test fun aProtectedMoveIntoOrOutOfTheLinuxSideKeepsDates() {
+        for (into in listOf(true, false)) {
+            file(from, "$into/deep/a", "a").setLastModified(1_700_000_000_000)
+            val linux = if (into) to else from
+            val moved = protectedMove(File(from, "$into"), File(to, "$into"), guarded = { !it.startsWith(linux) }, hidden = { it.startsWith(linux) })
+            assertNull(moved.left)
+            assertEquals("a", File(to, "$into/deep/a").readText())
+            assertEquals(1_700_000_000_000, File(to, "$into/deep/a").lastModified())
+            assertFalse(File(from, "$into").exists())
+        }
+    }
+
     @Test fun aProtectedMoveTakesTheOriginalLast() {
         for (name in listOf("save", "item")) {
             file(from, "$name/deep/a", "a").setLastModified(1_700_000_000_000)

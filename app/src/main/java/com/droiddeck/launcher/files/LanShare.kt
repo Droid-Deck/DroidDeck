@@ -27,8 +27,6 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
 import java.net.URLEncoder
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Locale
@@ -459,7 +457,7 @@ internal class ShareServer(
             val free = FileNames.free(wanted)
             if (free.createNewFile()) {
                 try {
-                    Files.move(part.toPath(), free.toPath(), StandardCopyOption.ATOMIC_MOVE)
+                    FileNames.move(part, free)
                 } catch (e: IOException) {
                     free.delete()
                     throw e

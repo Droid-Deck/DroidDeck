@@ -222,6 +222,7 @@ internal object ProtectedFiles {
                 staging.mkdirs()
                 between = source
                 if (!FileOps.copyWithProgress(from, source, null, cancelled)) { stop(); throw FileFaultException(FileFault.NO_ACCESS, from.path) }
+                keepDates(from, source)
                 stop()
             }
             val placed = if (!guarded(to) && isPrivate(to)) {
@@ -230,6 +231,7 @@ internal object ProtectedFiles {
                 stop()
                 between = item
                 if (!FileOps.copyWithProgress(item, holder, null, cancelled)) { stop(); throw FileFaultException(FileFault.NO_ACCESS, to.path) }
+                keepDates(item, holder)
                 stop()
                 FileNames.naming {
                     val target = FileNames.put(holder, to, over = false)
@@ -264,6 +266,12 @@ internal object ProtectedFiles {
             FileOps.delete(staging)
             if (!guarded(to) && isPrivate(to)) FileOps.delete(holder)
         }
+    }
+
+    private fun keepDates(from: File, to: File) {
+        if (FileOps.isSymlink(from)) return
+        from.listFiles()?.forEach { keepDates(it, File(to, it.name)) }
+        to.setLastModified(from.lastModified())
     }
 
     /** Only there is a move always a rename. Anywhere else "mv" may copy, and it then deletes the original bit by bit. */
