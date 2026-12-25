@@ -905,7 +905,7 @@ class EaTest {
         val app = RuntimeEnvironment.getApplication()
         val saves = com.droiddeck.launcher.stores.CloudSaves
         val prefs = saves.prefs(app, Store.EA)
-        val baseline = com.droiddeck.launcher.stores.CloudPlan.toJson(mapOf("Save.sav" to com.droiddeck.launcher.stores.CloudPlan.Entry("aa", 5L)))
+        val baseline = com.droiddeck.launcher.stores.CloudPlan.toJson(mapOf("Save.sav" to com.droiddeck.launcher.stores.CloudPlan.Entry("aa", "aa", 5L)))
         prefs.edit().putString("cloud_baseline_game", baseline).apply()
         assertFalse(saves.ownsSteamSaves(app, "game", "one"))
         saves.ownSteamSaves(app, "game", "one")
