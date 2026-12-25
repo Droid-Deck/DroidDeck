@@ -62,26 +62,41 @@ class FlatpakHomeTest(unittest.TestCase):
     def test_its_own_grant_follows_the_host_permission(self):
         app = "org.gimp.GIMP"
         self.app(app, "host;")
-        self.run_once()
-        expected = ["override --user --filesystem=home " + app]
-        for filesystems, call in (("home;", None), ("host:ro;home;", "--filesystem=home:ro"),
-                                  ("!host;home:ro;", "--nofilesystem=home"), ("!host;!home;", None),
-                                  ("!home;", "--filesystem=home"), ("home;", None),
-                                  ("!home;", None), ("home:ro;", None)):
-            self.override(app, filesystems)
+        # what the override holds, what it holds after the run, what is granted in it
+        for before, after, grant in ((None, None, "home"), ("home;", "home;", None), ("host:ro;home;", "host:ro;home;", "home:ro"),
+                                     ("xdg-music;home:ro;!host;", "xdg-music;!host;", None), ("!host;", "!host;", None),
+                                     ("xdg-music;", "xdg-music;", "home"), ("home;!host", "!host", None),
+                                     ("host;", "host;", "home"), ("!host;home", "!host;", None)):
+            if before:
+                self.override(app, before)
+            self.log.unlink(missing_ok=True)
             self.run_once()
-            if call:
-                expected.append("override --user %s %s" % (call, app))
-            self.assertEqual(self.calls(), sorted(expected), filesystems)
+            self.assertEqual(self.calls(), ["override --user --filesystem=%s %s" % (grant, app)] if grant else [], before)
+            if after:
+                self.assertEqual((self.data / "overrides" / app).read_text(), "[Context]\nfilesystems=%s\n" % after)
 
-    def test_its_own_grant_goes_even_when_the_app_asks_for_home_itself(self):
+    def test_a_home_the_user_denies_stays_denied(self):
         app = "org.gimp.GIMP"
         self.app(app, "host;")
         self.run_once()
-        self.override(app, "!host;home;")
-        self.override("global", "home:ro;")
-        self.run_once()
-        self.assertEqual(self.calls()[-1], "override --user --nofilesystem=home " + app)
+        for filesystems in ("!home;", "!host;!home;", "!home;"):
+            self.override(app, filesystems)
+            self.run_once()
+            self.assertEqual((self.data / "overrides" / app).read_text(), "[Context]\nfilesystems=%s\n" % filesystems)
+        self.assertEqual(self.calls(), ["override --user --filesystem=home " + app])
+
+    def test_its_own_grant_goes_when_someone_else_decides_about_home(self):
+        app = "org.gimp.GIMP"
+        for host in ("host;", "!host;"):
+            for other in ("home:ro;", "!home;"):
+                self.setUp()
+                self.app(app, "host:ro;")
+                self.run_once()
+                self.override(app, host + "home:ro;")
+                self.override("global", other)
+                self.run_once()
+                self.assertEqual((self.data / "overrides" / app).read_text(), "[Context]\nfilesystems=%s\n" % host)
+                self.assertEqual(self.calls(), ["override --user --filesystem=home:ro " + app])
 
     def test_without_a_note_nothing_is_granted(self):
         self.app("org.gimp.GIMP", "host;")
