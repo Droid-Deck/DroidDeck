@@ -14,7 +14,7 @@
 #define BX Rbx
 #define CX Rcx
 #define IP Rip
-#define LEA_HEAD "lea 1f(%%rip),%%rax\n mov %%rax,%[head]\n"
+#define LEA_HEAD "lea 1f(%%rip),%%rax\n mov %%rax,%[head]\n xorl %%eax,%%eax\n"
 #else
 #define AX Eax
 #define BX Ebx
