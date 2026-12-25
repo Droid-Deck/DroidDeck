@@ -4004,11 +4004,18 @@ int vkp_framegen_wait_idle(void) {
     return 0;
 }
 
-static VkResult refuse_queue(void) {
+static void refuse_queue(void) {
     g_flights_state = -1;
-    const VkResult settled = queue_settle();
+    vkp_queue_settle();
     droiddeck_log("framegen", "frames are no longer queued on the GPU: it refused one");
-    return settled;
+}
+
+/* Refuses the queue and waits for the pass that was sent: -1 when it did not end well, and its picture must not be shown. */
+static int refuse_sent_pass(void) {
+    const VkResult settled = queue_settle();
+    refuse_queue();
+    if (settled == VK_ERROR_DEVICE_LOST) device_lost("queued layer pass");
+    return settled == VK_SUCCESS ? 0 : -1;
 }
 
 int vkp_queue_supported(void) {
@@ -4365,16 +4372,19 @@ int vkp_pass_take_finished(void) {
 }
 
 /* Makes vkp_queue_mark() cover what was sent last, so that client buffers it reads are not released before it ends. */
-static void mark_unwaited_pass(void) {
+static int mark_unwaited_pass(void) {
     const int k = (int)(g_flights_in % FLIGHTS);
     const VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO};
     if (flight_free(g_flight[k].in_done) != VK_SUCCESS ||
         g_vk.ResetFences(g_dev, 1, &g_flight[k].in_done) != VK_SUCCESS ||
         g_vk.QueueSubmit(g_queue, 1, &si, g_flight[k].in_done) != VK_SUCCESS) {
-        refuse_queue();   /* waits for the pass */
-        return;
+        if (refuse_sent_pass() == 0) return 0;
+        const int fd = vkp_pass_take_finished();
+        if (fd >= 0) close(fd);
+        return -1;
     }
     g_unwaited_pass = ++g_flights_in;
+    return 0;
 }
 
 static int send_queued_pass(VkCommandBuffer cmd, int gpu_wait) {
@@ -4410,9 +4420,7 @@ static int send_queued_pass(VkCommandBuffer cmd, int gpu_wait) {
                                         .handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT};
     if (g_export_sem_fd(g_dev, &gi, &g_pass.finished_fd) != VK_SUCCESS) {
         g_pass.finished_fd = -1;
-        const VkResult settled = refuse_queue();   /* waits for the pass */
-        if (settled == VK_ERROR_DEVICE_LOST) device_lost("queued layer pass");
-        if (settled != VK_SUCCESS) return -1;
+        return refuse_sent_pass();
     }
     return 0;
 }
@@ -4668,8 +4676,7 @@ static int pass_finish(const VkImage *srcs, VkImageLayout src_layout, struct vkp
     g_pass.direct_gens = 0;
     if (g_pass.unwaited && vkp_queue_supported()) {
         if (send_queued_pass(cmd, gpu_wait) != 0) return -1;
-        if (g_flights_state == 1) mark_unwaited_pass();
-        return 0;
+        return g_flights_state == 1 ? mark_unwaited_pass() : 0;
     }
     g_vk.EndCommandBuffer(cmd);
 

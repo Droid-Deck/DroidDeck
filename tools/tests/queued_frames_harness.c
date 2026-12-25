@@ -315,7 +315,7 @@ static struct { int signalled, pending; } fences[HANDLES];
 static struct { int signalled, pending, imported, fd; } sems[HANDLES];
 static struct { uintptr_t cmd, fence, sem; } subs[SUBMITS];
 static int next_cmd = 1, next_fence = 1, next_sem = 1, next_view = 1, next_t2_img = T2_IMG, next_mem = 1, submitted, completed;
-static int blocked, idles, exports, fail_export, fail_submit, fail_idle, lose_device, fail_end;
+static int blocked, idles, exports, fail_export, fail_submit, fail_marker, fail_idle, lose_device, fail_end;
 static int frozen;                            /* nothing may be recorded or submitted any more */
 static int tags[IMAGES], last_use[IMAGES];    /* what an image holds, and the submission that used it last */
 static int layer_blits, scene_blits, created_views, destroyed_views;
@@ -395,7 +395,7 @@ static VkResult submit(VkQueue q, uint32_t n, const VkSubmitInfo *s, VkFence f) 
     const uintptr_t c = s->commandBufferCount ? (uintptr_t)s->pCommandBuffers[0] : 0, fence = (uintptr_t)f;   /* 0: a fence alone */
     assert(n == 1 && s->commandBufferCount <= 1 && !cmds[c].recording && !cmds[c].pending && submitted < SUBMITS && !frozen);
     if (history_cmd == c) history_cmd = 0;
-    if (fail_submit) return VK_ERROR_OUT_OF_HOST_MEMORY;
+    if (fail_submit || (fail_marker && !c)) return VK_ERROR_OUT_OF_HOST_MEMORY;
     if (s->waitSemaphoreCount) { const uintptr_t w = (uintptr_t)s->pWaitSemaphores[0]; assert(sems[w].imported); sems[w].imported = 0; }
     if (fence) { assert(!fences[fence].signalled && !fences[fence].pending); fences[fence].pending = 1; }
     uintptr_t sem = 0;
@@ -516,21 +516,22 @@ static void drain_completions_now(void) {
         fn(ctx, NULL);
     }
 }
-static void note_shown(int tag) {
-    shown_at[nshown] = pending_ns + PERIOD / 2;
+static void note_shown_at(int tag, int64_t ns) {
+    shown_at[nshown] = ns + PERIOD / 2;
     shown_asked[nshown] = now;
     shown_waiting[nshown] = layer_waiting() - 1;
     shown[nshown++] = tag;
-    close_presents += pending_ns - last_ns < PERIOD * 3 / 4;
-    last_ns = pending_ns;
+    close_presents += ns - last_ns < PERIOD * 3 / 4;
+    last_ns = ns;
 }
+static void note_shown(int tag) { note_shown_at(tag, pending_ns); }
 static void show_fenced(void) {
     if (!nfenced) return;
     struct pollfd p = {.fd = fenced[0].fd, .events = POLLIN};
     if (poll(&p, 1, 0) != 1) return;
     close(fenced[0].fd);
     assert(last_use[fenced[0].img] <= completed && tags[fenced[0].img] == fenced[0].tag);
-    note_shown(fenced[0].tag);
+    note_shown_at(fenced[0].tag, fenced[0].ns ? fenced[0].ns : now);
     memmove(fenced, fenced + 1, sizeof(fenced[0]) * (size_t)--nfenced);
 }
 void display_apply(void) {
@@ -1259,7 +1260,7 @@ static void effects_pass(void) {
     refresh();
     assert(nshown == 1 && shown[0] == 19);
     refresh();
-    assert(nshown == 2 && shown[1] == 29);
+    assert(nshown == 2 && shown[1] == 29 && shown_at[1] - shown_at[0] == PERIOD);
     /* A GPU that keeps up is never waited for. */
     tags[SCENE] = 39;
     assert(sc_layer_present_pass(&draw, 1, 64, 64) == 0 && blocked == 1 && acquire_fences == 3);
@@ -1279,12 +1280,13 @@ static void effects_pass(void) {
 }
 
 /* The GPU is lost while a picture whose fence was refused is waited for: the display gets no picture. */
-static void effects_pass_lost(void) {
+static void effects_pass_lost(int marker) {
     engine_on = 0;
     tags[SCENE] = 19;
     assert(sc_layer_present_pass(&draw, 1, 64, 64) == 0 && nshown == 1);
     refresh();
-    fail_export = lose_device = 1;
+    lose_device = 1;
+    if (marker) fail_marker = 1; else fail_export = 1;
     tags[SCENE] = 29;
     assert(sc_layer_present_pass(&draw, 1, 64, 64) == -1);
     assert(nshown == 1 && nfenced == 0 && acquire_fences == 0);
@@ -1579,7 +1581,8 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "off")) off();
     else if (!strcmp(name, "marks")) marks();
     else if (!strcmp(name, "effects-pass")) effects_pass();
-    else if (!strcmp(name, "effects-pass-lost")) effects_pass_lost();
+    else if (!strcmp(name, "effects-pass-lost")) effects_pass_lost(0);
+    else if (!strcmp(name, "effects-marker-lost")) effects_pass_lost(1);
     else if (!strcmp(name, "ordinary-targets")) ordinary_targets();
     else if (!strcmp(name, "close-frames")) close_frames();
     else if (!strcmp(name, "uneven")) uneven();

@@ -293,7 +293,7 @@ static VkImage vkp_framegen_queued_image(int w, int h, VkFormat fmt) { return VK
 static int send_queued_pass(int cmd, int gpu_wait) { return 0; }
 static int g_flights_state;
 static int vkp_queue_supported(void) { return 0; }
-static void mark_unwaited_pass(void) {}
+static int mark_unwaited_pass(void) { return 0; }
 static int finish_unwaited_pass(void) { return 0; }
 static int pass_fail(VkCommandBuffer cmd, int from_queue) { return -1; }
 static int vkp_cardboard_active(void) { return cardboard; }
