@@ -101,15 +101,15 @@ class AgentGuestStartTest {
     @Test(timeout = 20_000) fun aModelListStopsWaitingForABusyRuntime() {
         patchedProot()
         val maintenance = LinuxRuntimeInstaller.beginMaintenance(app, "busy")!!
+        val clock = Thread { while (!Thread.interrupted()) { ShadowSystemClock.advanceBy(Duration.ofSeconds(1)); Thread.yield() } }.apply { isDaemon = true; start() }
         try {
-            val clock = Thread { while (!Thread.interrupted()) { ShadowSystemClock.advanceBy(Duration.ofSeconds(1)); Thread.yield() } }.apply { isDaemon = true; start() }
             val stopped = assertThrows(IOException::class.java) { AgentSetup.fetch(app, "http://localhost/v1/models", null) }
-            clock.interrupt()
-            clock.join()
             assertFalse(Thread.currentThread().isInterrupted)
             assertEquals("The command was stopped before it started.", stopped.message)
         } finally {
+            clock.interrupt()
             maintenance.run(null) { null }
+            clock.join()
         }
     }
 
