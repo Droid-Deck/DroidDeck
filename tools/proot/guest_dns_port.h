@@ -71,6 +71,14 @@ static inline ino_t guest_dns_socket_inode(pid_t pid, int fd)
 	return stat(link, &status) == 0 && S_ISSOCK(status.st_mode) ? status.st_ino : 0;
 }
 
+static inline void guest_dns_keep_unlisted(struct guest_dns_socket *sockets)
+{
+	if (errno == ENOENT || errno == ESRCH || errno == EACCES)
+		return;
+	for (; sockets != NULL; sockets = sockets->next)
+		sockets->open = true;
+}
+
 static inline void guest_dns_mark_open(struct guest_dns_socket *sockets, int pid, int task)
 {
 	struct guest_dns_socket *known;
@@ -80,10 +88,8 @@ static inline void guest_dns_mark_open(struct guest_dns_socket *sockets, int pid
 
 	snprintf(text, sizeof(text), "/proc/%d/task/%d/fd", pid, task);
 	files = opendir(text);
-	if (files == NULL && errno != ENOENT && errno != ESRCH && errno != EACCES) {
-		for (known = sockets; known != NULL; known = known->next)
-			known->open = true;
-	}
+	if (files == NULL)
+		guest_dns_keep_unlisted(sockets);
 	while (files != NULL && (file = readdir(files)) != NULL) {
 		const ssize_t length = readlinkat(dirfd(files), file->d_name, text, sizeof(text) - 1);
 		unsigned long inode;
@@ -116,6 +122,8 @@ static inline size_t guest_dns_drop_closed(struct guest_dns_socket **sockets)
 
 		snprintf(text, sizeof(text), "/proc/%d/task", pid);
 		threads = pid > 0 ? opendir(text) : NULL;
+		if (pid > 0 && threads == NULL)
+			guest_dns_keep_unlisted(*sockets);
 		while (threads != NULL && (thread = readdir(threads)) != NULL) {
 			const int task = atoi(thread->d_name);
 

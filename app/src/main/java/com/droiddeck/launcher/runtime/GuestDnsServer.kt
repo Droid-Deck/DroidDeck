@@ -315,14 +315,17 @@ internal class GuestDnsServer private constructor(
         private fun publish(root: File, port: Int) {
             val file = root.resolve(PORT_FILE)
             if (publishedPort(file) == port) return
-            val staged = File(file.path + ".staged").toPath()
-            Files.deleteIfExists(staged)
-            FileChannel.open(staged, StandardOpenOption.WRITE, StandardOpenOption.CREATE_NEW).use {
-                val text = ByteBuffer.wrap("$port\n".toByteArray())
-                while (text.hasRemaining()) it.write(text)
-                it.force(true)
+            val staged = Files.createTempFile(file.parentFile!!.toPath(), file.name, ".staged")
+            try {
+                FileChannel.open(staged, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS).use {
+                    val text = ByteBuffer.wrap("$port\n".toByteArray())
+                    while (text.hasRemaining()) it.write(text)
+                    it.force(true)
+                }
+                Files.move(staged, file.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            } finally {
+                Files.deleteIfExists(staged)
             }
-            Files.move(staged, file.toPath(), StandardCopyOption.ATOMIC_MOVE)
         }
 
         private fun withdraw(root: File, entry: Shared) {

@@ -12,6 +12,7 @@ PROGRAM = r"""
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include "guest_dns_port.h"
 
@@ -128,6 +129,19 @@ static void print_outlived(void) {
   waitpid(child, NULL, 0);
 }
 
+static void print_kept_without_descriptors(int spare) {
+  int full[4096], count = 0, fd;
+  struct rlimit limit = {2048, 2048};
+  ino_t inode = ask(&fd);
+  if (setrlimit(RLIMIT_NOFILE, &limit) != 0) return;
+  while (count < 4096 && (full[count] = dup(fd)) >= 0) count++;
+  for (int i = 0; i < spare; i++) close(full[--count]);
+  guest_dns_drop_closed(&sockets);
+  printf("%d", guest_dns_was_redirected(sockets, inode, 40123));
+  while (count > 0) close(full[--count]);
+  close(fd);
+}
+
 int main(int argc, char **argv) {
   printf("%d%d%d\n", redirected(AF_INET, "127.0.0.1", 0), redirected(AF_INET6, "::1", 0),
          redirected(AF_INET6, "::ffff:127.0.0.1", 0));
@@ -139,6 +153,8 @@ int main(int argc, char **argv) {
   print_sockets();
   print_reclaimed();
   print_outlived();
+  for (int spare = 0; spare < 4; spare++) print_kept_without_descriptors(spare);
+  printf("\n");
   for (int i = 1; i < argc; i++) printf("%d\n", ntohs(guest_dns_read_port(argv[i])));
   return 0;
 }
@@ -157,7 +173,7 @@ class ProotGuestDnsPortTest(unittest.TestCase):
                             "-o", str(program), str(source)], check=True)
             ports = ["40123", "", "70000", "40123junk", "0", "-1"]
             out = subprocess.run([str(program), *ports], check=True, capture_output=True, text=True, timeout=60)
-            self.assertEqual("111\n000\n00000\n100001111\n1011 600\n1\n40123\n0\n0\n0\n0\n0\n", out.stdout)
+            self.assertEqual("111\n000\n00000\n100001111\n1011 600\n1\n1111\n40123\n0\n0\n0\n0\n0\n", out.stdout)
 
 
 if __name__ == "__main__":

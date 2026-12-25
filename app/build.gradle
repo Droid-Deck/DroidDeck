@@ -121,7 +121,11 @@ def addonPacks = ['proot', 'directaudio', 'tracking', 'xbox', 'comet', 'butler',
         int n
         while ((n = input.read(buffer)) > 0) digest.update(buffer, 0, n)
     }
-    [(name): [sha256: digest.digest().encodeHex().toString(), size: pack.length()]]
+    def sha256 = digest.digest().encodeHex().toString()
+    if (name == 'proot' && !ciBuild && sha256 != prootPackPin.PROOT_PACK_SHA256) {
+        logger.warn("${pack} is not the pack pinned in tools/packs/proot/release.env: rebuild it, or delete it to use the pinned one")
+    }
+    [(name): [sha256: sha256, size: pack.length()]]
 }
 def desktopRemovalSources = new groovy.json.JsonSlurper().parse(file('src/main/assets/desktop-removal/sources.json'))
 if (desktopRemovalSources.archives[desktopKde.DESKTOP_KDE_TAG] != desktopKde.DESKTOP_KDE_SHA256) {

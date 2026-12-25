@@ -354,6 +354,7 @@ class GuestDnsServerTest {
             try {
                 assertTrue(file.isFile)
                 answersOn(file.readText().trim().toInt())
+                assertEquals(setOf(file.name, staged.name, ".droiddeck-dns-server"), file.parentFile!!.list()!!.toSet())
             } finally {
                 GuestDnsServer.release(temporary.root)
             }
