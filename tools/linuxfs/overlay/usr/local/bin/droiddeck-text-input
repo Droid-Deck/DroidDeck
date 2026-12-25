@@ -31,6 +31,7 @@ PROPERTY_WORDS = 1024
 PR_SET_PDEATHSIG = 1
 XKB_CORE_KEYBOARD = 0x100
 SHIFT_L = 0xffe1  # XK_Shift_L
+SHIFT_MASK = 1 << 0
 LOCK_MASK = 1 << 1
 NUM_LOCK_MASK = 1 << 4  # Mod2
 REUSE_GRACE = 0.5
@@ -128,6 +129,9 @@ class XBridge:
         lib.XQueryKeymap.restype = ctypes.c_int
         lib.XkbGetState.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p]
         lib.XkbGetState.restype = ctypes.c_int
+        lib.XkbLookupKeySym.argtypes = [ctypes.c_void_p, ctypes.c_ubyte, ctypes.c_uint,
+                                        ctypes.c_void_p, ctypes.c_void_p]
+        lib.XkbLookupKeySym.restype = ctypes.c_int
         lib.XGetModifierMapping.argtypes = [ctypes.c_void_p]
         lib.XGetModifierMapping.restype = ctypes.POINTER(XModifierKeymap)
         lib.XFreeModifiermap.argtypes = [ctypes.POINTER(XModifierKeymap)]
@@ -296,15 +300,14 @@ class XBridge:
         lowest, _, rows = keymap
         shift = next((lowest + index for index, row in enumerate(rows) if row[0] == SHIFT_L), 0)
         keys = {}
+        used, keysym = ctypes.c_uint(0), ctypes.c_ulong(0)
         for keycode, row in enumerate(rows, lowest):
-            if keycode in state.owned:
+            if keycode in state.owned or not any(row):
                 continue
-            # Caps Lock swaps the two levels of a letter.
-            swapped = bool(mods & LOCK_MASK and row[0] < 256 and chr(row[0]).isalpha())
-            for level, keysym in enumerate(row[:2]):
-                shifted = (level == 1) != swapped
-                if keysym and (shift or not shifted):
-                    keys.setdefault(keysym, (keycode, shift if shifted else 0))
+            for shifted in (0, SHIFT_MASK) if shift else (0,):
+                if self.lib.XkbLookupKeySym(state.handle, keycode, mods | shifted,
+                                            ctypes.byref(used), ctypes.byref(keysym)) and keysym.value:
+                    keys.setdefault(keysym.value, (keycode, shift if shifted else 0))
         return keys
 
     def reserve_text(self, state, text):
@@ -351,11 +354,8 @@ class XBridge:
                 return None
         return {keysym: keys.get(keysym) or (state.codes[keysym], 0) for keysym in needed}
 
-    def type_text(self, state, text, cancelled=None):
-        """Reserve all required mappings before injecting any part of a frame."""
-        keys = self.reserve_text(state, text)
-        if keys is None:
-            return False
+    def type_text(self, state, text, keys, cancelled=None):
+        """Type text with the keys reserve_text gave for the whole frame."""
         handle = state.handle
         for character in text:
             if _STOP:
@@ -627,7 +627,8 @@ def deliver(bridge, text, cancelled=None, input_method=None):
     # before it was split into runs. Non-ASCII runs the clipboard takes need
     # no keycodes.
     typed = ''.join(run for run in runs if run.isascii() or not can_paste)
-    if typed and bridge.reserve_text(state, typed) is None:
+    keys = bridge.reserve_text(state, typed) if typed else {}
+    if keys is None:
         return False
     deadline = time.monotonic() + DELIVERY_BUDGET
     for run in runs:
@@ -641,7 +642,11 @@ def deliver(bridge, text, cancelled=None, input_method=None):
         if not run.isascii() and can_paste:
             if paste(bridge, target, run, cancelled, deadline):
                 continue
-        if not bridge.type_text(state, run, cancelled):
+        if not run.isascii() and can_paste:
+            keys = bridge.reserve_text(state, typed + run)
+            if keys is None:
+                return False
+        if not bridge.type_text(state, run, keys, cancelled):
             return False
     return True
 

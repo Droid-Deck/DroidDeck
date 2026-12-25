@@ -22,6 +22,7 @@ from types import SimpleNamespace
 
 HELPER = Path(__file__).resolve().parents[1] / "linuxfs/overlay/usr/local/bin/droiddeck-text-input"
 XVFB = shutil.which("Xvfb")
+SHIFT_KEYCODES = (50, 62)
 FOCUS_PROPERTY = b"GAMESCOPE_KEYBOARD_FOCUS_DISPLAY"
 SAMPLE = "中文ABC123，。é😀"
 MAX_TEXT = 65536
@@ -240,16 +241,16 @@ class XTextConsumer:
     def wait_for(self, count, timeout=10):
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            with self.lock:
-                if len(self._presses) >= count and len(self._releases) >= count:
-                    return True
+            if min(self.counts()) >= count:
+                return True
             time.sleep(0.01)
-        with self.lock:
-            return len(self._presses) >= count and len(self._releases) >= count
+        return min(self.counts()) >= count
 
     def counts(self):
+        """Presses and releases, Shift not counted."""
         with self.lock:
-            return len(self._presses), len(self._releases)
+            return tuple(sum(code not in SHIFT_KEYCODES for code in codes)
+                         for codes in (self._presses, self._releases))
 
     def press_count(self):
         with self.lock:
@@ -784,14 +785,22 @@ class TextInputTest(unittest.TestCase):
         self.start_helper(socket_path, display)
         text = "Merry Christmas 09!?\"'/@#()<>_+~"
         self.assertEqual(ACK_OK, self.commit(socket_path, text))
-        shifts = sum(1 for character in text if character in 'MC!?"@#()<>_+~')
-        self.assertTrue(consumer.wait_for(len(text) + shifts))
+        self.assertTrue(consumer.wait_for(len(text)))
         self.assertEqual(text, consumer.text())
         self.assertEqual(consumer.snapshot, consumer.keymap(), "a key of the layout was not used")
         self.assertEqual([], consumer.pressed_keys(), "the bridge left Shift held")
 
     def test_caps_lock_does_not_change_the_typed_case(self):
+        self.check_caps_lock("Ab1!")
+
+    @unittest.skipUnless(shutil.which("setxkbmap"), "setxkbmap is not installed")
+    def test_caps_lock_on_a_german_layout(self):
+        self.check_caps_lock("".join(map(chr, range(32, 127))), "de")
+
+    def check_caps_lock(self, text, layout=None):
         display = self.start_display()
+        if layout:
+            subprocess.run(["setxkbmap", "-display", display, "-layout", layout], check=True)
         xtst = ctypes.CDLL(ctypes.util.find_library("Xtst") or "libXtst.so.6")
         xtst.XTestFakeKeyEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int,
                                            ctypes.c_ulong]
@@ -803,7 +812,6 @@ class TextInputTest(unittest.TestCase):
         consumer = self.consume(display)
         socket_path = self.dir / "text-input.sock"
         self.start_helper(socket_path, display)
-        text = "Ab1!"
         self.assertEqual(ACK_OK, self.commit(socket_path, text))
         self.assertTrue(consumer.wait_for(len(text)))
         self.assertEqual(text, consumer.text())
@@ -965,6 +973,34 @@ class TextInputTest(unittest.TestCase):
         worker.join(10)
         self.assertFalse(worker.is_alive(), "the connection thread did not finish")
         self.assertEqual([1], taps, "the bridge kept tapping after the client went away")
+
+    def test_a_frame_keeps_its_keys_when_a_modifier_is_pressed_on_the_way(self):
+        helper = runpy.run_path(str(HELPER))
+        bridge_type = helper["XBridge"]
+        taps = []
+
+        class FullKeymap:
+            type_text = bridge_type.type_text
+            reserve_text = bridge_type.reserve_text
+
+            def layout_keys(self, state):
+                return {} if taps else {ord("a"): (38, 0), KEYSYM_RETURN: (36, 0), ord("b"): (56, 0)}
+
+            def empty_rows(self, handle, used):
+                return []
+
+            def target_display(self):
+                return ":fake"
+
+            def state(self, name):
+                return SimpleNamespace(handle=None, codes={}, owned={}, typed_at=0.0)
+
+            def _tap(self, handle, keycode):
+                taps.append(keycode)
+                return True
+
+        self.assertTrue(helper["deliver"](FullKeymap(), "a\rb"))
+        self.assertEqual([38, 36, 56], taps)
 
     def test_a_stalled_client_does_not_block_the_service(self):
         display = self.start_display()
