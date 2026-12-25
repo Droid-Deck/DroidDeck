@@ -74,10 +74,13 @@ internal class PaneTab(place: Place, root: File, private val options: () -> List
     internal var searchJob: Job? = null
     internal var sizeJob: Job? = null
 
-    val shown: List<FileEntry> by derivedStateOf {
+    val shown: List<FileEntry> by derivedStateOf(::arranged)
+
+    /** What [shown] holds, for the loader, which can finish before the state it was made in is applied. */
+    internal fun arranged(): List<FileEntry> {
         val source = found ?: read
         val wanted = source.filter { (pick == null || pick.shows(it)) && (found != null || FileSearch.matches(it.name, query) || it.note?.let { note -> FileSearch.matches(note, query) } == true) }
-        if (this.place == Place.Trash) wanted else FileListing.arrange(wanted, options(), sizes)
+        return if (this.place == Place.Trash) wanted else FileListing.arrange(wanted, options(), sizes)
     }
     val chosen: List<FileEntry> get() = shown.filter { it.key in selected }
     val dir: File? get() = (place as? Place.Folder)?.dir
@@ -246,8 +249,9 @@ internal class ExplorerState(context: Context, private val scope: CoroutineScope
     private fun land(tab: PaneTab) {
         tab.landing = false
         val left = tab.focusKey
-        val way = left?.let { tab.shown.firstOrNull { entry -> left == entry.key || left.startsWith(entry.key + File.separator) } }
-        tab.focusKey = (way ?: tab.shown.firstOrNull())?.key
+        val shown = tab.arranged()
+        val way = left?.let { shown.firstOrNull { entry -> left == entry.key || left.startsWith(entry.key + File.separator) } }
+        tab.focusKey = (way ?: shown.firstOrNull())?.key
     }
 
     private fun hidesFiles(place: Place): Boolean = place is Place.Folder && AllFilesAccess.mayHideFilesIn(place.dir.path) &&
