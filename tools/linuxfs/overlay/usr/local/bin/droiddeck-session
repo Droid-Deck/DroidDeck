@@ -1738,7 +1738,7 @@ case $mode in
           local _p _name _steam=() _rest=()
           _helpers=() _dd_store_names=()
           dd_game_windows
-          for _p in "${_dd_client[@]}" "${_dd_others[@]}"; do
+          for _p in "${_dd_client[@]}" "${_dd_others[@]}" "${_dd_pids[@]:${#_dd_client[@]}}"; do
             ! dd_of_front "$_p" || continue
             { IFS= read -r _name < "/proc/$_p/comm"; } 2>/dev/null || continue
             case $_name in
@@ -1857,8 +1857,8 @@ case $mode in
                 _name=$(/usr/local/bin/ddspill "$_p" /var/tmp 512 $_ms 2>&1) || _st=$?
                 _name=${_name##*$'\n'}
                 step "memory: ${_dd_store_names[$_p]} $_p to storage: ${_name:-ended}"
-                # 5: ddspill could not work on it now. Over 128: it was killed.
-                case $_ms:$_st:${_name:-} in [0-9]*:5:*|[0-9]*:1[2-9][0-9]:*|[0-9]*:*moved*"stopped early"*) echo "$_p" >> /tmp/.dd-zram.store.again ;; esac
+                # 1: a step failed. 5: ddspill could not work on it now. Over 128: it was killed.
+                case $_ms:$_st:${_name:-} in [0-9]*:[15]:*|[0-9]*:1[2-9][0-9]:*|[0-9]*:*moved*"stopped early"*) echo "$_p" >> /tmp/.dd-zram.store.again ;; esac
               done
             ) &
             _dd_store_pid=$!

@@ -501,7 +501,11 @@ static int move_memory(const char *directory, uint64_t max) {
     }
     if (!table) build_table();
     a = order(DD_MOVE_HOLD, (uint64_t)wait, NULL, 0);
-    if (a.result == DD_MOVE_LATER && a.value) seen.holding += (double)a.value / 1e3, stopped(&seen, (double)a.value / 1e3);
+    if (a.result == DD_MOVE_LATER && a.value) {
+      seen.holding += (double)a.value / 1e3, stopped(&seen, (double)a.value / 1e3);
+      far += limit && (double)a.value / 1e3 > 2 * limit;
+      if (far >= 5 && far * 4 > seen.count) { ended = "; its stops take too long"; break; }
+    }
     if (a.result == DD_MOVE_LATER && ++waits < 100) { usleep(20000); continue; }
     if (a.result) {
       ended = a.result == DD_MOVE_LATER ? "; busy" : a.result == DD_MOVE_STUCK ? "; it did not stop in time" : "; the mover is gone";

@@ -311,14 +311,19 @@ available=4000 apps=" 413150" swap=64
                          self.store('run 0 200' + chr(10), zygotes=(12,)))
 
     def test_a_move_that_ended_early_is_taken_up_again(self):
-        # The second is ddspill's status for "later", whatever it says.
+        # The second is ddspill's status for "later", whatever it says, and the third its status for a failed step.
         for answer in ('echo "moved 1 MB in 5 stops; stopped early; its stops take too long"',
-                       '{ echo "no answer from the process"; exit 5; }', 'kill -9 $$'):
+                       '{ echo "no answer from the process"; exit 5; }', '{ echo "moved 1 MB in 5 stops"; exit 1; }', 'kill -9 $$'):
             with self.subTest(answer):
                 tool = self.MOVE + '[ "$1" != 20 ] || %s\n' % answer
                 self.assertEqual([self.ASKED] + self.MOVED + [f'move:{at} {rest}' for at in (780, 1380) for rest in
                                                               ('10 /var/tmp 512', '12 /var/tmp 512', '20 /var/tmp 512 3')],
                                  self.store('run 0 1400\n', tool=tool))
+
+    def test_a_program_found_behind_the_game_is_moved_too(self):
+        behind = ('dd_zram_scan() { _dd_game=$game _dd_pids=(10 11 12 20) _dd_client=(10 11 12) _dd_others=(21 22) _dd_apps=$apps; }\n'
+                  'dd_behind_game() { [ "$1" = 20 ]; }\n')
+        self.assertEqual([self.ASKED] + self.MOVED, self.store(behind + 'run 0 200\n'))
 
     def test_only_enough_swapped_memory_is_moved_again(self):
         self.assertEqual([self.ASKED] + self.MOVED + ['move:1380 10 /var/tmp 512', 'move:1380 12 /var/tmp 512'],
