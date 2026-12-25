@@ -4274,7 +4274,7 @@
     <string name="gog_switch">%1$s 빌드로 전환</string>
     <string name="gog_switch_saves">두 빌드의 세이브는 이 기기에 따로 저장됩니다.</string>
     <string name="gog_switch_later">다운로드가 끝나면 %1$s 빌드가 제거됩니다.</string>
-    <string name="gog_switch_first">두 빌드를 함께 둘 공간이 없습니다. 다운로드를 시작하기 전에 %1$s 빌드가 제거됩니다.</string>
+    <string name="gog_switch_first">다운로드를 시작하기 전에 %1$s 빌드가 제거됩니다.</string>
     <string name="cloud_mac_local">GOG는 macOS 빌드의 클라우드 세이브를 제공하지 않습니다. 세이브는 이 기기에 남습니다.</string>
     <string name="stores_gamejolt_not_owned">Game Jolt 라이브러리에 없습니다</string>
     <string name="stores_gamejolt_no_build">이 게임의 Windows 다운로드가 없습니다</string>

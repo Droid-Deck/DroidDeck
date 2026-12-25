@@ -4274,7 +4274,7 @@
     <string name="gog_switch">Chuyển sang bản %1$s</string>
     <string name="gog_switch_saves">Hai bản giữ các bản lưu riêng trên thiết bị này.</string>
     <string name="gog_switch_later">Bản %1$s bị xóa khi tải xuống xong.</string>
-    <string name="gog_switch_first">Không đủ chỗ cho cả hai bản. Bản %1$s bị xóa trước khi bắt đầu tải xuống.</string>
+    <string name="gog_switch_first">Bản %1$s bị xóa trước khi bắt đầu tải xuống.</string>
     <string name="cloud_mac_local">GOG không có bản lưu đám mây cho bản macOS. Bản lưu ở lại trên thiết bị này.</string>
     <string name="stores_gamejolt_not_owned">Không có trong thư viện Game Jolt của bạn</string>
     <string name="stores_gamejolt_no_build">Không có bản tải Windows cho game này</string>

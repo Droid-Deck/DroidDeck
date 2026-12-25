@@ -89,7 +89,7 @@ public final class GogDownloadManager {
 
     private static Result installMac(Context ctx, GogGame game, String token, File installPath, Callback cb, AtomicBoolean cancelled, String language) throws InstallException {
         try {
-            if (GogMac.INSTANCE.find(ctx, game.gameId) == null) throw new InstallerException(ctx.getString(com.droiddeck.launcher.R.string.gog_mac_unusable));
+            if (GogMac.INSTANCE.find(ctx, game.gameId, true) == null) throw new InstallerException(ctx.getString(com.droiddeck.launcher.R.string.gog_mac_unusable));
             Result result = GogMaintenance.installContent(ctx, game, installPath, GogContent.builds(game.gameId, token, GogMac.OS), language, cb, cancelled, GogMac.OS);
             if (result == null && !cancelled.get()) throw new InstallException("GOG has no public macOS build");
             return result;

@@ -105,7 +105,15 @@ object SteamLiveShortcuts {
 
     /** The game's build changed: its shortcut, still named by [previousExe] in the client, gets the new program and its tool. */
     fun switchBuild(context: Context, game: AddedGames.Game, previousExe: String) {
-        if (!clientRunning()) return
+        if (!clientRunning()) {
+            if (!SessionState.running || !SessionState.suspended) return
+            // A suspended client takes no calls, and nothing else would move the shortcut to the new program.
+            Thread({
+                while (SessionState.running && SessionState.suspended) Thread.sleep(1_000)
+                if (clientRunning()) switchBuild(context, game, previousExe)
+            }, "gog-switch-shortcut").start()
+            return
+        }
         val js = """
             (async () => {
               const id = await ${KNOWN}(${game.appId and 0xFFFFFFFFL}, ${JSONObject.quote(game.name)}, ${JSONObject.quote(previousExe)});

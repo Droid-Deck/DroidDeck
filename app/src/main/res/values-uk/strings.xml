@@ -4387,7 +4387,7 @@
     <string name="gog_switch">Перейти на версію для %1$s</string>
     <string name="gog_switch_saves">Кожна версія має на цьому пристрої свої збереження.</string>
     <string name="gog_switch_later">Версію для %1$s буде видалено після завершення завантаження.</string>
-    <string name="gog_switch_first">Дві версії не вміщуються разом. Версію для %1$s буде видалено до початку завантаження.</string>
+    <string name="gog_switch_first">Версію для %1$s буде видалено до початку завантаження.</string>
     <string name="cloud_mac_local">GOG не має хмарних збережень для версії macOS. Вони лишаються на цьому пристрої.</string>
     <string name="stores_gamejolt_not_owned">Немає у вашій бібліотеці Game Jolt</string>
     <string name="stores_gamejolt_no_build">Для цієї гри немає завантаження для Windows</string>

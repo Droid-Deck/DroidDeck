@@ -487,6 +487,8 @@ object CloudSaves {
                         dir == null -> Result("skipped", 0, 0, reason)
                         cloud == null && store == Store.EA && signedIn(context, store) -> Result("failed", 0, 0, "sign-in-unreachable")
                         cloud == null -> Result("skipped", 0, 0, "not-signed-in")
+                        // A change of build moves the folder and the cloud location together.
+                        store == Store.GOG && game(context, store, id)?.let { stateId(id, it.second) } != state -> Result("failed", 0, 0, "build-changed")
                         cloud is EaCloud && cloud.localDir?.canonicalPath != dir.canonicalPath -> Result("skipped", 0, 0, "rules-changed")
                         cloud is EaCloud && caseCollision(localFiles(dir).keys, cloud::wants) -> Result("failed", 0, 0, "case-collision")
                         else -> body(state, dir, cloud).also { if (it.result == "ok") markSynced(context, store, state) }
@@ -695,6 +697,20 @@ object CloudSaves {
         val r = sync(context, store, id, "up trigger=$trigger") { state, dir, cloud -> upWith(context, store, state, dir, cloud, force = false) }
         if (r.result == "ok" || (r.result == "skipped" && r.reason in FINAL_SKIPS)) marks(context).edit().remove(key).apply()
         r
+    }
+
+    /** A pending upload belongs to the build whose saves changed: what cannot go up now waits for that build to return. */
+    fun beforeBuildSwitch(context: Context, store: Store, id: String, from: String) {
+        runCatching { uploadDirty(context, store, id, "build-switch") }
+        moveMark(context, "dirty:${store.id}:$id", "held:$from:${store.id}:$id")
+    }
+
+    fun afterBuildSwitch(context: Context, store: Store, id: String, to: String) =
+        moveMark(context, "held:$to:${store.id}:$id", "dirty:${store.id}:$id")
+
+    private fun moveMark(context: Context, from: String, to: String) = synchronized(markLock) {
+        val marks = marks(context)
+        if (marks.contains(from)) marks.edit().putLong(to, marks.getLong(from, 0L)).remove(from).apply()
     }
 
     fun uploadAllDirty(context: Context, trigger: String, running: Boolean = com.droiddeck.launcher.session.SessionState.running) {

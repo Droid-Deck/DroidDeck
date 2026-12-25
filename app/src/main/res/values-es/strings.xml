@@ -4346,7 +4346,7 @@
     <string name="gog_switch">Cambiar a la versión para %1$s</string>
     <string name="gog_switch_saves">Las dos versiones guardan partidas separadas en este dispositivo.</string>
     <string name="gog_switch_later">La versión para %1$s se elimina cuando termina la descarga.</string>
-    <string name="gog_switch_first">Las dos versiones no caben juntas. La versión para %1$s se elimina antes de empezar la descarga.</string>
+    <string name="gog_switch_first">La versión para %1$s se elimina antes de empezar la descarga.</string>
     <string name="cloud_mac_local">GOG no ofrece guardado en la nube para la versión de macOS. Las partidas se quedan en este dispositivo.</string>
     <string name="stores_gamejolt_not_owned">No está en tu biblioteca de Game Jolt</string>
     <string name="stores_gamejolt_no_build">No hay descarga para Windows de este juego</string>

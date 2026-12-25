@@ -142,6 +142,7 @@ internal object GogContent {
                 val path = if (support) (if (build.generation == 1) "support/$relative" else "support/$product/$relative") else relative
                 if (support) supportPaths.add(path)
                 if (type == "DepotLink") { links[path] = entry.getString("target"); continue }
+                links.remove(path)
                 val directory = type == "DepotDirectory" || entry.has("directory")
                 val chunks = entry.optJSONArray("chunks") ?: JSONArray()
                 val size = if (build.generation == 2) chunks.objects().sumOf { it.optLong("size") } else entry.optLong("size")
@@ -159,6 +160,8 @@ internal object GogContent {
         }
         check(files.length() > 0) { "GOG build contains no matching files" }
         if (old.isMac) {
+            // A later depot's link takes the place of an earlier depot's file.
+            for (at in files.length() - 1 downTo 0) if (files.getJSONObject(at).getString("path") in links) files.remove(at)
             val bundle = GogMac.bundleFolder(files.objects().map { it.getString("path") }, manifest.optString("installDirectory"))
             if (bundle.isNotEmpty()) for (file in files.objects()) file.getString("path").let { if (it !in supportPaths) file.put("path", bundle + it) }
             GogMac.expandLinks(files, links.mapKeys { (path, _) -> if (path in supportPaths) path else bundle + path })

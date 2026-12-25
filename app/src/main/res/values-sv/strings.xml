@@ -4305,7 +4305,7 @@
     <string name="gog_switch">Byt till %1$s-versionen</string>
     <string name="gog_switch_saves">De två versionerna har separata sparfiler på den här enheten.</string>
     <string name="gog_switch_later">%1$s-versionen tas bort när nedladdningen är klar.</string>
-    <string name="gog_switch_first">De två versionerna får inte plats samtidigt. %1$s-versionen tas bort innan nedladdningen startar.</string>
+    <string name="gog_switch_first">%1$s-versionen tas bort innan nedladdningen startar.</string>
     <string name="cloud_mac_local">GOG har inga molnsparningar för macOS-versionen. Sparfilerna stannar på den här enheten.</string>
     <string name="stores_gamejolt_not_owned">Inte i ditt Game Jolt-bibliotek</string>
     <string name="stores_gamejolt_no_build">Ingen Windows-nedladdning för det här spelet</string>

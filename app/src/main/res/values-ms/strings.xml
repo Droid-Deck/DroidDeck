@@ -4274,7 +4274,7 @@
     <string name="gog_switch">Tukar ke versi %1$s</string>
     <string name="gog_switch_saves">Kedua-dua versi menyimpan permainan secara berasingan pada peranti ini.</string>
     <string name="gog_switch_later">Versi %1$s dibuang apabila muat turun selesai.</string>
-    <string name="gog_switch_first">Kedua-dua versi tidak muat serentak. Versi %1$s dibuang sebelum muat turun bermula.</string>
+    <string name="gog_switch_first">Versi %1$s dibuang sebelum muat turun bermula.</string>
     <string name="cloud_mac_local">GOG tiada simpanan awan untuk versi macOS. Simpanan kekal pada peranti ini.</string>
     <string name="stores_gamejolt_not_owned">Tiada dalam pustaka Game Jolt anda</string>
     <string name="stores_gamejolt_no_build">Tiada muat turun Windows untuk permainan ini</string>

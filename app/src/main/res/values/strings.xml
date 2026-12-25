@@ -25,7 +25,7 @@
     <string name="gog_switch">Switch to the %1$s build</string>
     <string name="gog_switch_saves">The two builds keep separate saves on this device.</string>
     <string name="gog_switch_later">The %1$s build is removed when the download is complete.</string>
-    <string name="gog_switch_first">The two builds do not fit side by side. The %1$s build is removed before the download starts.</string>
+    <string name="gog_switch_first">The %1$s build is removed before the download starts.</string>
     <string name="cloud_mac_local">GOG has no cloud saves for the macOS build. Saves stay on this device.</string>
     <string name="glasses_experimental">Luma Ultra cameras — Experimental</string>
     <string name="glasses_joycons">Joy-Con position tracking</string>

@@ -4305,7 +4305,7 @@
     <string name="gog_switch">Skift til %1$s-versionen</string>
     <string name="gog_switch_saves">De to versioner har hver deres gemte spil på denne enhed.</string>
     <string name="gog_switch_later">%1$s-versionen fjernes, når overførslen er færdig.</string>
-    <string name="gog_switch_first">De to versioner kan ikke være her samtidig. %1$s-versionen fjernes, før overførslen starter.</string>
+    <string name="gog_switch_first">%1$s-versionen fjernes, før overførslen starter.</string>
     <string name="cloud_mac_local">GOG har ingen cloudlagring til macOS-versionen. Gemte spil bliver på denne enhed.</string>
     <string name="stores_gamejolt_not_owned">Ikke i dit Game Jolt-bibliotek</string>
     <string name="stores_gamejolt_no_build">Ingen Windows-download til dette spil</string>

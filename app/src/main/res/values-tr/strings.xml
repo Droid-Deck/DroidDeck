@@ -4305,7 +4305,7 @@
     <string name="gog_switch">%1$s sürümüne geç</string>
     <string name="gog_switch_saves">İki sürümün kayıtları bu cihazda ayrı tutulur.</string>
     <string name="gog_switch_later">%1$s sürümü indirme tamamlanınca kaldırılır.</string>
-    <string name="gog_switch_first">İki sürüm yan yana sığmıyor. %1$s sürümü indirme başlamadan önce kaldırılır.</string>
+    <string name="gog_switch_first">%1$s sürümü indirme başlamadan önce kaldırılır.</string>
     <string name="cloud_mac_local">GOG\'da macOS sürümü için bulut kaydı yok. Kayıtlar bu cihazda kalır.</string>
     <string name="stores_gamejolt_not_owned">Game Jolt kütüphanenizde yok</string>
     <string name="stores_gamejolt_no_build">Bu oyunun Windows indirmesi yok</string>

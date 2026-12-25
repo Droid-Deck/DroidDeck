@@ -4359,7 +4359,7 @@
     <string name="gog_switch">Mudar para a versão %1$s</string>
     <string name="gog_switch_saves">As duas versões têm jogos guardados separados neste dispositivo.</string>
     <string name="gog_switch_later">A versão %1$s é removida quando a transferência terminar.</string>
-    <string name="gog_switch_first">As duas versões não cabem juntas. A versão %1$s é removida antes do início da transferência.</string>
+    <string name="gog_switch_first">A versão %1$s é removida antes do início da transferência.</string>
     <string name="cloud_mac_local">A GOG não tem jogos guardados na nuvem para a versão macOS. Ficam neste dispositivo.</string>
     <string name="stores_gamejolt_not_owned">Não está na sua biblioteca do Game Jolt</string>
     <string name="stores_gamejolt_no_build">Sem transferência para Windows deste jogo</string>

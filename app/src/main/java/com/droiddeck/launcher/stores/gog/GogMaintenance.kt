@@ -171,7 +171,7 @@ internal object GogMaintenance {
         require(old.verified && old.source == "depot") { "This installation came from an offline installer. Uninstall the game to choose another build." }
         require(journal != null || old.os != os) { "This build is already installed" }
         val token = GogContent.token(context)
-        if (os == GogMac.OS) checkNotNull(GogMac.find(context, old.id)) { context.getString(com.droiddeck.launcher.R.string.gog_mac_unusable) }
+        if (os == GogMac.OS) checkNotNull(GogMac.find(context, old.id, fresh = true)) { context.getString(com.droiddeck.launcher.R.string.gog_mac_unusable) }
         val builds = GogContent.builds(old.id, token, os)
         val pinned = listOfNotNull(interrupted, old).firstOrNull { it.os == os }?.build.orEmpty()
         val build = pinned.takeIf { it.isNotBlank() }?.let { GogBuild.select(builds, pinned = it, os = os) } ?: GogBuild.select(builds, os = os)
@@ -193,7 +193,7 @@ internal object GogMaintenance {
         val removeFirst = collides || StoreInstallRoot.insufficientSpace(size.required, free)
         var required = size.required
         if (removeFirst) {
-            val freed = removable(before.files, target.files).sumOf { file -> GogFiles.inside(folder, file.getString("path")).takeIf { it.isFile }?.length() ?: 0L }
+            val freed = removable(before.files, target.files).sumOf { file -> if (deletable(folder, file)) file.optLong("size") else 0L }
             required = (required - freed).coerceAtLeast(0L)
         } else GogFiles.validate(target.files, folder)
         return Proposal(folder, before, target, GogOperation.SWITCH, size.download, required, fullFiles = !native, removeFirst = removeFirst, credentials = credentials)
@@ -231,12 +231,19 @@ internal object GogMaintenance {
         }
     }
 
+    private fun deletable(folder: File, file: JSONObject): Boolean =
+        GogFiles.inside(folder, file.getString("path")).let { it.isFile && it.length() == file.optLong("size") }
+
     /** Folders of the old build that hold nothing any more. */
-    internal fun pruneFolders(folder: File, files: JSONArray) {
+    internal fun pruneFolders(folder: File, files: JSONArray, keep: JSONArray = JSONArray()) {
         val folders = HashSet<String>()
         for (file in files.objects()) {
             var path = file.getString("path").let { if (file.optBoolean("directory")) it else it.substringBeforeLast('/', "") }
             while (path.isNotEmpty() && folders.add(path)) path = path.substringBeforeLast('/', "")
+        }
+        for (file in keep.objects()) {
+            var path = file.getString("path").let { if (file.optBoolean("directory")) it else it.substringBeforeLast('/', "") }
+            while (path.isNotEmpty()) { folders.remove(path); path = path.substringBeforeLast('/', "") }
         }
         for (path in folders.sortedByDescending { it.length }) GogFiles.inside(folder, path).let { if (it.isDirectory) it.delete() }
     }
@@ -353,7 +360,7 @@ internal object GogMaintenance {
             for (file in removable(proposal.before.files, proposal.target.files)) {
                 if (cancelled.get()) return
                 val old = GogFiles.inside(proposal.folder, file.getString("path"))
-                if (old.isFile && old.length() == file.optLong("size")) check(old.delete()) { "Could not remove the old GOG build" }
+                if (deletable(proposal.folder, file)) check(old.delete()) { "Could not remove the old GOG build" }
             }
             pruneFolders(proposal.folder, proposal.before.files)
         }
@@ -363,7 +370,7 @@ internal object GogMaintenance {
             val journal = GogFiles.read(GogFiles.journal(folder)) ?: error("GOG operation journal is missing")
             val sidecar = StoreGameSidecar.parse(journal.getJSONObject("sidecar").toString()) ?: error("GOG previous installation is missing")
             if (proposal.operation == GogOperation.SWITCH) {
-                runCatching { CloudSaves.uploadDirty(app, Store.GOG, sidecar.id, "build-switch") }.onFailure { handle.log("gog: saves of the old build not uploaded: ${it.javaClass.simpleName}") }
+                runCatching { CloudSaves.beforeBuildSwitch(app, Store.GOG, sidecar.id, proposal.before.os) }.onFailure { handle.log("gog: saves of the old build not uploaded: ${it.javaClass.simpleName}") }
             }
             if (proposal.operation == GogOperation.PATCH) {
                 val result = GogOffline.apply(app, proposal, handle, cancelled, onApplying = { applyingPatch = true; handle.interruptible(false) })
@@ -384,7 +391,7 @@ internal object GogMaintenance {
                             transfer(app, proposal, handle, cancelled)
                         }
                         if (cancelled.get()) return null
-                        if (proposal.operation == GogOperation.SWITCH) pruneFolders(folder, proposal.before.files)
+                        if (proposal.operation == GogOperation.SWITCH) pruneFolders(folder, proposal.before.files, proposal.target.files)
                     }
                 }
             }
@@ -397,6 +404,7 @@ internal object GogMaintenance {
                 target.write(folder)
                 saveCredentials(app, target.id, proposal.credentials)
                 SessionPrefs.setAddedGameExe(app, folder.path, "")
+                CloudSaves.afterBuildSwitch(app, Store.GOG, sidecar.id, target.os)
                 val previous = AddedGames.guestPath(app, sidecar.launcherFile(folder) ?: sidecar.exeFile(folder))
                 StoreInstalls.complete(app, folder, sidecar.copy(exe = result.exeRelative, launcher = null, workdir = result.workDir, args = result.args,
                     installVersion = target.build, state = StoreGameSidecar.STATE_INSTALLED,

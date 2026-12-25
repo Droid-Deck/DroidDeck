@@ -32,7 +32,8 @@ object NoSteamLaunch {
         scope(game)?.let { GameEnvironment.gameNoSteam(config, it) } == true
 
     fun enabled(context: Context, game: Library.SteamGame): Boolean =
-        scope(game) != null && runCatching { enabled(GameEnvironmentStore.read(context), game) }.getOrDefault(false)
+        scope(game) != null && game.gameFiles?.let { com.droiddeck.launcher.stores.StoreGameSidecar.read(it)?.isMac } != true &&
+            runCatching { enabled(GameEnvironmentStore.read(context), game) }.getOrDefault(false)
 
     fun enabled(context: Context, appId: Long): Boolean = runCatching {
         GameEnvironment.gameNoSteam(GameEnvironmentStore.read(context), (appId and 0xFFFFFFFFL).toString())

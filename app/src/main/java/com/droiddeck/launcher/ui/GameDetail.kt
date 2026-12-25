@@ -1357,7 +1357,7 @@ private fun CloudRows(g: Library.SteamGame, mac: Boolean = false, onSynced: () -
         }, "cloud-manual").start()
     }
     MenuItem(stringResource(R.string.store_cloud_saves), checked = enabled && supported, enabled = supported,
-        detail = if (!supported) none else null) {
+        detail = if (!supported && st?.reason == "no-cloud-saves") none else null) {
         val f = folder ?: return@MenuItem
         val next = !enabled
         Thread({

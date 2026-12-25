@@ -4387,7 +4387,7 @@
     <string name="gog_switch">Przełącz na wersję %1$s</string>
     <string name="gog_switch_saves">Obie wersje mają osobne zapisy na tym urządzeniu.</string>
     <string name="gog_switch_later">Wersja %1$s zostanie usunięta po zakończeniu pobierania.</string>
-    <string name="gog_switch_first">Obie wersje nie zmieszczą się obok siebie. Wersja %1$s zostanie usunięta przed rozpoczęciem pobierania.</string>
+    <string name="gog_switch_first">Wersja %1$s zostanie usunięta przed rozpoczęciem pobierania.</string>
     <string name="cloud_mac_local">GOG nie ma zapisów w chmurze dla wersji na macOS. Zapisy zostają na tym urządzeniu.</string>
     <string name="stores_gamejolt_not_owned">Nie ma go w Twojej bibliotece Game Jolt</string>
     <string name="stores_gamejolt_no_build">Brak wersji na Windows dla tej gry</string>

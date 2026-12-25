@@ -4305,7 +4305,7 @@
     <string name="gog_switch">Bytt til %1$s-versjonen</string>
     <string name="gog_switch_saves">De to versjonene har hver sine lagringer på denne enheten.</string>
     <string name="gog_switch_later">%1$s-versjonen fjernes når nedlastingen er ferdig.</string>
-    <string name="gog_switch_first">De to versjonene får ikke plass samtidig. %1$s-versjonen fjernes før nedlastingen starter.</string>
+    <string name="gog_switch_first">%1$s-versjonen fjernes før nedlastingen starter.</string>
     <string name="cloud_mac_local">GOG har ingen skylagring for macOS-versjonen. Lagringene blir på denne enheten.</string>
     <string name="stores_gamejolt_not_owned">Ikke i Game Jolt-biblioteket ditt</string>
     <string name="stores_gamejolt_no_build">Ingen Windows-nedlasting for dette spillet</string>

@@ -45,13 +45,13 @@ internal object GogMac {
         GogPrefs.get(context).getString(CACHE + id, null)?.let { runCatching { JSONObject(it) }.getOrNull() }
 
     /** The game's macOS build when Machlator can run it, judged by its manifest and the first bytes of its program. */
-    fun find(context: Context, id: String): Build? {
+    fun find(context: Context, id: String, fresh: Boolean = false): Build? {
         if (!runsHere(context)) return null
         val last = cached(context, id)
-        if (last != null && System.currentTimeMillis() - last.optLong("at") in 0 until FRESH_MS) return usable(last)
+        if (!fresh && last != null && System.currentTimeMillis() - last.optLong("at") in 0 until FRESH_MS) return usable(last)
         val token = GogContent.token(context)
         val build = GogBuild.select(GogContent.builds(id, token, OS), os = OS)
-        val answer = if (build != null && last?.optString("build") == build.id) last else probe(id, build, token)
+        val answer = probe(id, build, token)
         GogPrefs.get(context).edit().putString(CACHE + id, answer.put("at", System.currentTimeMillis()).toString()).apply()
         return usable(answer)
     }
@@ -119,11 +119,22 @@ internal object GogMac {
         val info = (listOf("") + bundles.map { "$it/" }).firstNotNullOfOrNull { root ->
             File(folder, "${root}Contents/Resources/goggame-$id.info").takeIf { it.isFile }?.let { runCatching { JSONObject(it.readText()) }.getOrNull() }
         }
-        val bundle = mainBundle(bundles, info, title) ?: return null
+        val runnable = bundles.filter { runCatching { hasArm64(program(folder, it)!!) }.getOrDefault(false) }
+        val bundle = mainBundle(runnable.ifEmpty { bundles }, info, title) ?: return null
         val name = executableName(File(folder, "$bundle/Contents/Info.plist").readBytes()) ?: return null
         val program = "$bundle/Contents/MacOS/$name"
         if (!File(folder, program).isFile) return null
         return GogDownloadManager.GameTask(program, "", 1, EaPaths.splitArgs(gameTask(info)?.optString("arguments").orEmpty()))
+    }
+
+    private fun program(folder: File, bundle: String): ByteArray? {
+        val name = executableName(File(folder, "$bundle/Contents/Info.plist").readBytes()) ?: return null
+        return File(folder, "$bundle/Contents/MacOS/$name").inputStream().use { input ->
+            val head = ByteArray(HEAD_BYTES)
+            var filled = 0
+            while (filled < head.size) { val n = input.read(head, filled, head.size - filled); if (n < 0) break; filled += n }
+            head.copyOf(filled)
+        }
     }
 
     /** Where GOG's own files of the installed build lie: inside the bundle, or in the folder around it. */
@@ -159,7 +170,9 @@ internal object GogMac {
             }
             return path
         }
+        var steps = 0
         fun copy(from: String, to: String, depth: Int) {
+            check(++steps <= MAX_FILES) { "This GOG build contains unsupported file links" }
             val source = resolve(from)?.takeIf(String::isNotEmpty) ?: return
             if (depth > MAX_LINK_HOPS || "$to/".startsWith("$source/") || "$from/".startsWith("$source/")) return
             fun put(path: String, file: JSONObject) {

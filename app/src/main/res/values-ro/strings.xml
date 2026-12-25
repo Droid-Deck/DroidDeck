@@ -4346,7 +4346,7 @@
     <string name="gog_switch">Treci la versiunea %1$s</string>
     <string name="gog_switch_saves">Cele două versiuni au salvări separate pe acest dispozitiv.</string>
     <string name="gog_switch_later">Versiunea %1$s este eliminată când descărcarea se termină.</string>
-    <string name="gog_switch_first">Cele două versiuni nu încap împreună. Versiunea %1$s este eliminată înainte de descărcare.</string>
+    <string name="gog_switch_first">Versiunea %1$s este eliminată înainte de descărcare.</string>
     <string name="cloud_mac_local">GOG nu are salvări în cloud pentru versiunea macOS. Salvările rămân pe acest dispozitiv.</string>
     <string name="stores_gamejolt_not_owned">Nu este în biblioteca ta Game Jolt</string>
     <string name="stores_gamejolt_no_build">Nu există descărcare pentru Windows la acest joc</string>
