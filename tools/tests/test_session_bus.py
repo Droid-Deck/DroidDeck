@@ -72,6 +72,34 @@ class SessionBusTest(unittest.TestCase):
         self.assertIn("ADDRESS=unix:path=%s/bus-" % self.runtime, out)
         self.assertEqual([], list(self.runtime.iterdir()))
 
+    def test_a_stalled_bus_delays_steam_by_no_more_than_five_seconds(self):
+        for name, text in (("dbus-daemon", REMAPPED_DAEMON), ("dbus-send", "#!/bin/sh\nexec sleep 60\n")):
+            (self.bin / name).write_text(text)
+            (self.bin / name).chmod(0o755)
+        started = time.monotonic()
+        out = self.run_block()
+        self.assertLess(time.monotonic() - started, 6.5)
+        self.assertGreater(time.monotonic() - started, 4.5)
+        self.assertIn("session bus did not come up", out)
+
+    def test_a_failed_steam_setup_ends_the_bus_and_nothing_else(self):
+        functions = "".join(re.search(r"^%s\(\) \{\n.*?^\}\n" % name, SESSION.read_text(), re.M | re.S).group(0)
+                            for name in ("stop_session_bus", "steam_setup_failed"))
+        script = functions + """
+"$1" 30 & pid=$! session_bus_pid=$! _dd_bus=$2
+until read -r comm < /proc/$pid/comm && [ "$comm" = "${1##*/}" ]; do sleep 0.01; done
+trap 'sleep 0.1; jobs -pr | grep -qx $pid && echo alive || echo ended; kill -9 $pid' EXIT
+steam_setup_failed 3
+"""
+        for name, expected in (("dbus-daemon", "ended"), ("other", "alive")):
+            program, bus = self.bin / name, self.runtime / "bus-1"
+            shutil.copy(shutil.which("sleep"), program)
+            bus.touch()
+            result = subprocess.run(["bash", "-c", script, "x", str(program), str(bus)], capture_output=True, text=True,
+                                    env={"PATH": "/usr/bin:/bin"}, timeout=30)
+            self.assertEqual((3, expected), (result.returncode, result.stdout.split()[-1]), result.stderr)
+            self.assertFalse(bus.exists())
+
     def test_a_tegra_session_is_left_to_start_its_own_bus(self):
         block = re.search(r'^if \[ "\$mode" = steam \].*then\n(?=  if \[ -z "\$\{DBUS_SESSION_BUS_ADDRESS:-\}" \]; then\n)',
                           SESSION.read_text(), re.M)
