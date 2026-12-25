@@ -32,6 +32,35 @@ object SessionArtifacts {
 
     private const val DELETE_WAIT_MS = 10_000L
 
+    private const val RECOVERY_COPIED = ".recovery-copied"
+
+    private val backgroundThreads = HashSet<Int>()
+    private var hurried = false
+
+    /** Runs [block] on this thread at background priority, until [hurry] says something is waiting. */
+    fun inBackground(block: () -> Unit) {
+        val tid = android.os.Process.myTid()
+        synchronized(backgroundThreads) {
+            if (!hurried) {
+                backgroundThreads.add(tid)
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+            }
+        }
+        try {
+            block()
+        } finally {
+            synchronized(backgroundThreads) { backgroundThreads.remove(tid) }
+        }
+    }
+
+    /** Every recovery thread, not only the caller's: any of them may hold the lock the others wait for. */
+    fun hurry(): Unit = synchronized(backgroundThreads) {
+        hurried = true
+        backgroundThreads.forEach {
+            runCatching { android.os.Process.setThreadPriority(it, android.os.Process.THREAD_PRIORITY_DEFAULT) }
+        }
+    }
+
     private val collectingLock = java.util.concurrent.locks.ReentrantLock()
     private val collectingDone = collectingLock.newCondition()
     private val collecting = HashMap<String, Int>()
@@ -591,6 +620,10 @@ object SessionArtifacts {
         val copied = ArrayList<File>()
         var failed = false
         var deferred = false
+        // Only a copy this recovery recorded counts as done: other writers can leave a partial file.
+        val checkpoint = File(dir, RECOVERY_COPIED)
+        val done = if (resume && checkpoint.isFile) checkpoint.readLines().toHashSet() else emptySet<String>()
+        fun entry(f: File) = "${f.length()} ${f.lastModified()} ${f.name}"
         val sources = logs.listFiles { f -> f.isFile && accept(f) } ?: return CopyResult(copied, true, false)
         for (src in sources) {
             if (shouldStop()) {
@@ -602,8 +635,8 @@ object SessionArtifacts {
             val from = marks?.let { startOf(src, size, it) } ?: 0L
             if (marks != null && from == size || marks == null && size >= MAX_STEAM_LOG) continue
             val dst = File(out, src.name)
-            // An interrupted recovery resumes: a copy is moved into place whole, so one newer than its source is done.
-            if (resume && dst.isFile && dst.lastModified() >= src.lastModified()) continue
+            // An interrupted recovery resumes instead of copying every log again.
+            if (resume && dst.isFile && dst.lastModified() >= src.lastModified() && entry(dst) in done) continue
             val staging = File(out, ".${src.name}.copy")
             try {
                 val complete = openWriter(staging).use { scrubToLimit(src, from, size, staging, it, shouldStop) }
@@ -620,6 +653,7 @@ object SessionArtifacts {
                     StandardCopyOption.REPLACE_EXISTING,
                 )
                 copied += dst
+                if (resume) checkpoint.appendText(entry(dst) + "\n")
             } catch (e: Exception) {
                 staging.delete()
                 Log.w(TAG, "could not scrub ${src.name}", e)

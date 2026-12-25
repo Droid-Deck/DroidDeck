@@ -397,13 +397,15 @@ class SessionSteamLogsTest {
         val out = tmp.newFolder("out")
         val done = File(logs, "done.txt").apply { writeText("done\n"); setLastModified(1_000_000L) }
         val grown = File(logs, "grown.txt").apply { writeText("first\n"); setLastModified(1_000_000L) }
-        SessionArtifacts.copySessionLogs(logs, dir, out)
+        SessionArtifacts.copySessionLogs(logs, dir, out, resume = true)
+        File(logs, "partial.txt").apply { writeText("whole line\n"); setLastModified(1_000_000L) }
+        File(out, "partial.txt").writeText("who")
         grown.appendText("second\n")
         grown.setLastModified(System.currentTimeMillis() + 60_000L)
         File(logs, "missed.txt").writeText("missed\n")
 
         val copied = SessionArtifacts.copySessionLogs(logs, dir, out, resume = true)
-        assertEquals(listOf("grown.txt", "missed.txt"), names(copied))
+        assertEquals(listOf("grown.txt", "missed.txt", "partial.txt"), names(copied))
         assertEquals("first\nsecond\n", File(out, "grown.txt").readText())
         assertEquals("done\n", File(out, done.name).readText())
     }
