@@ -1515,7 +1515,11 @@ def can_skip_ea_install_script(env, install_paths=()):
         answer = store["ask"](Path(launch_dir) / "stores", {"op": "ea-signed-in"}, timeout=5.0)
         signed_in = answer.get("signedIn") if isinstance(answer, dict) else None
         if signed_in is True and manifest["exe"] is None:
-            store["steam_ea_manifest"](supported, compat_data, launch_dir)
+            named = store["steam_ea_manifest"](supported, compat_data, launch_dir)
+            if named is None or named["exe"] is None:
+                return False
+            if named.get("kept"):
+                return None
             kept = store["steam_ea_manifest"](supported, compat_data, "")
             return kept is not None and kept["exe"] is not None
     except OSError:

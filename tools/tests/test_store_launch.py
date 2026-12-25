@@ -696,7 +696,21 @@ class SteamEa(unittest.TestCase):
             for path in ('..\\Other\\Game.exe', 'Bin/../../Other/Game.exe', 'Linked\\Game.exe'):
                 with self.subTest(path=path):
                     self.assertIsNone(store.ea_program(folder, '[HKEY_LOCAL_MACHINE\\SOFTWARE\\EA\\Install Dir]' + path))
-            self.assertEqual(folder / 'Bin/Older.exe', store.ea_program(folder, 'bin\\OLDER.EXE'))
+            for path in ('bin\\OLDER.EXE', 'Bin\\..\\bin\\Older.exe'):
+                self.assertTrue(store.ea_program(folder, path).samefile(folder / 'Bin/Older.exe'))
+
+    def test_an_offer_file_in_another_case_gives_the_id_ea_uses(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder, _ = self.older_steam_copy(root)
+            for name in ('origin.ofr.50.0001456.dat', 'dr7.dat'):
+                (folder / '__Installer/LOC' / name).write_text('')
+            self.assertEqual({'OFB-EAST:12345', 'DR:7', 'Origin.OFR.50.0001456'}, set(store.steam_ea_offers(folder)))
+
+    def test_program_parameters_cannot_add_commands_to_the_launcher(self):
+        for given, written in (('-w 1 -name "a & b"', '-w 1 -name "a & b"'), ('-w & del x', '-w ^& del x'), ('-a|b>c<d^e', '-a^|b^>c^<d^^e'),
+                               ('-w\r\ndel %x%', '-w del %%x%%')):
+            with self.subTest(given=given):
+                self.assertEqual(written, store.batch_arguments(given))
 
     def test_a_manifest_with_its_own_program_does_not_ask_ea(self):
         with tempfile.TemporaryDirectory() as root:

@@ -1899,7 +1899,7 @@ def ea_manifest(folder):
 
 def ea_program(folder, launch_path):
     relative = re.sub(r"^\[[^\]]*\]", "", launch_path).replace("{installLocation}", "").lstrip("\\/")
-    exe = find_case(folder, relative) if relative and ".." not in re.split(r"[\\/]", relative) else None
+    exe = find_case(folder, relative) if relative else None
     try:
         inside = exe is not None and exe.is_file() and exe.resolve().is_relative_to(Path(folder).resolve())
     except (OSError, RuntimeError):
@@ -1928,7 +1928,7 @@ def ea_listed_launcher(offers, compat_data, launch_dir):
         if known["offers"] == offers and known["launcher"]["ok"]:
             if launch_dir:
                 log("steam ea: EA did not answer, using the launcher it named before")
-            return known["launcher"]
+            return dict(known["launcher"], kept=True)
     except (OSError, ValueError, KeyError, TypeError):
         pass
     return answer
@@ -1946,7 +1946,7 @@ def steam_ea_manifest(folder, compat_data, launch_dir):
         log("steam ea: no launcher from EA (%s)" % ((answer or {}).get("reason") or "no answer"))
         return manifest
     first = lambda chosen, known: [chosen] * (chosen in known) + [k for k in known if k != chosen]
-    return dict(manifest, launcher=True, exe=ea_program(folder, str(answer.get("path") or "")),
+    return dict(manifest, launcher=True, kept=answer.get("kept") is True, exe=ea_program(folder, str(answer.get("path") or "")),
                 parameters=str(answer.get("parameters") or ""), offers=first(str(answer.get("offerId") or ""), offers),
                 contentIds=first(str(answer.get("contentId") or ""), manifest["contentIds"]))
 
@@ -1957,7 +1957,7 @@ def steam_ea_offers(folder):
         names = sorted(p.name for p in loc.iterdir()) if loc is not None and loc.is_dir() else []
     except OSError:
         names = []
-    return [m.group(1) or "%s:%s" % (m.group(2).upper(), m.group(3)) for m in map(STEAM_EA_OFFER.match, names) if m]
+    return ["Origin.OFR" + m.group(1)[10:] if m.group(1) else "%s:%s" % (m.group(2).upper(), m.group(3)) for m in map(STEAM_EA_OFFER.match, names) if m]
 
 
 def steam_game_language(folder, appid):
@@ -1986,7 +1986,8 @@ def batch_text(value):
 
 
 def batch_arguments(value):
-    return re.sub(r"[\x00-\x1f]+", " ", value).replace("%", "%%")
+    line = re.sub(r"[\x00-\x1f]+", " ", value).replace("%", "%%")
+    return re.sub(r'"[^"]*"|[&|<>^]', lambda found: found[0] if found[0][0] == '"' else "^" + found[0], line)
 
 
 def steam_ea_launcher(folder, exe, parameters, compat_data):

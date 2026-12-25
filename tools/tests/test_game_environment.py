@@ -2421,6 +2421,29 @@ class GameEnvironmentTest(unittest.TestCase):
                     self.assertIs(expected, MODULE["can_skip_ea_install_script"](env))
                 self.assertEqual(["ea-signed-in"] + ["ea-launcher"] * signed_in, asked)
 
+    def test_a_kept_ea_program_neither_grants_nor_withdraws_the_install_skip(self):
+        def refuse(*args, **kwargs):
+            raise OSError(errno.EACCES, "refused")
+
+        for launcher, expected in ((None, None), ({"ok": False, "reason": "failed"}, None), ({"ok": False, "reason": "no-launcher"}, False)):
+            with self.subTest(launcher=launcher), tempfile.TemporaryDirectory() as tmp:
+                folder = Path(tmp) / "steamapps/common/Older"
+                (folder / "__Installer/LOC").mkdir(parents=True)
+                (folder / "Older.exe").write_bytes(b"MZ")
+                (folder / "__Installer/LOC/OFB-EAST12345.dat").write_bytes(b"")
+                (folder / "__Installer/installerdata.xml").write_text(
+                    '<game gameVersion="1.0" manifestVersion="2.1"><contentIDs><contentID>1</contentID></contentIDs></game>')
+                store = MODULE["load_store_launch"]()
+                (Path(tmp) / store["STEAM_EA_LISTED"]).write_text(
+                    json.dumps({"offers": ["OFB-EAST:12345"], "launcher": {"ok": True, "path": "Older.exe"}}))
+                ask = lambda channel, request, timeout=5.0: {"ok": True, "signedIn": True} if request["op"] == "ea-signed-in" else launcher
+                store["steam_ea_manifest"].__globals__["ask"] = ask
+                store["ask"] = ask
+                env = {"STEAM_COMPAT_DATA_PATH": tmp, "DD_LAUNCH_DIR": tmp, "STEAM_COMPAT_INSTALL_PATH": str(folder)}
+                with patch.dict(MODULE["can_skip_ea_install_script"].__globals__, {"load_store_launch": lambda: store}), \
+                     patch.object(Path, "unlink", refuse):
+                    self.assertIs(expected, MODULE["can_skip_ea_install_script"](env))
+
     def test_a_failed_read_of_the_ea_program_leaves_the_install_script_alone(self):
         def fail(*args):
             raise OSError(errno.EIO, "read failed")
