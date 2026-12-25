@@ -7,6 +7,29 @@ import tempfile
 import unittest
 
 PRELOAD = Path(__file__).resolve().parents[1] / "linuxfs/preload"
+HOOK = Path(__file__).resolve().parents[1] / "nativeguest/hook"
+
+# Starts a program the way one starts in a session loaded from a save: under the filter for the clocks.
+LOADED = r"""
+#define _GNU_SOURCE
+#include <errno.h>
+#include <signal.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <ucontext.h>
+#include <unistd.h>
+#include "clockshift.c"
+
+int main(int argc, char **argv) {
+  if (argc < 2 || ddh_clock_shift(-162000000000LL, 0) != 0) return 90;
+  execv(argv[1], argv + 1);
+  return 91;
+}
+"""
 
 PROGRAM = r"""
 #define _GNU_SOURCE
@@ -402,6 +425,9 @@ class ZramSpillPreloadTest(unittest.TestCase):
         subprocess.run(["cc", "-O2", "-shared", "-fPIC", f'-DZR_CTL="{cls.ctl}"', "-o", str(lib),
                         str(PRELOAD / "zram.c"), str(PRELOAD / "memspill.c"), "-ldl"], check=True)
         subprocess.run(["cc", "-O2", "-pthread", "-o", str(prog), str(cls.dir / "spill.c")], check=True)
+        (cls.dir / "loaded.c").write_text(LOADED)
+        subprocess.run(["cc", "-O2", "-w", "-I", str(HOOK), "-o", str(cls.dir / "loaded"), str(cls.dir / "loaded.c"), "-ldl"],
+                       check=True)
         cls.lib, cls.prog = lib, prog
         cls.can_trace = subprocess.run([str(prog), "probe"]).returncode == 0
         cls.can_page_out = subprocess.run([str(prog), "pageout"]).returncode == 0
@@ -414,11 +440,11 @@ class ZramSpillPreloadTest(unittest.TestCase):
     def tearDownClass(cls):
         shutil.rmtree(cls.dir, ignore_errors=True)
 
-    def run_spill(self, *extra):
+    def run_spill(self, *extra, start=()):
         self.ctl.write_text("0")
         env = dict(os.environ, LD_PRELOAD=str(self.lib))
         env.pop("DDNATV_ROOT", None)
-        out = subprocess.run([str(self.prog), str(self.ctl), "64", *extra], env=env, check=True,
+        out = subprocess.run([*start, str(self.prog), str(self.ctl), "64", *extra], env=env, check=True,
                              capture_output=True, text=True, timeout=90).stdout
         return _fields(out)
 
@@ -434,6 +460,15 @@ class ZramSpillPreloadTest(unittest.TestCase):
         self.assertLess(r["after"], r["before"] - 200 * 1024)
         self.assertEqual(r["frozen"], 0)
         self.assertGreaterEqual(r["restored"], 0)
+        self.assertGreater(r["resumed"], 0)
+        self.assertEqual(r["errors"], 0)
+
+    def test_a_program_started_in_a_loaded_session_spills_too(self):
+        self.need_tracing()
+        r = self.run_spill(start=[str(self.dir / "loaded")])
+        self.assertEqual(r["exit"], 0)
+        self.assertGreater(r["spilled"], 200 * 1024)
+        self.assertEqual(r["frozen"], 0)
         self.assertGreater(r["resumed"], 0)
         self.assertEqual(r["errors"], 0)
 

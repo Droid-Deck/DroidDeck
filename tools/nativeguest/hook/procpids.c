@@ -20,6 +20,7 @@ static int proc_pids_on(void) {
 #ifndef DDNATV_HOST_TEST
 // files.c: a status file's ids as the reader is shown them outside a restored session
 static void proc_status_as_root(char *text, size_t *len);
+static const char *rewrite_path(const char *path, char *buffer, size_t bufsize);
 // files.c: to the kernel past the hook's own syscall(), whose openat would take a real id for an old one
 static long call_orig_syscall(long number, unsigned long a1, unsigned long a2, unsigned long a3, unsigned long a4, unsigned long a5, unsigned long a6);
 #else
@@ -165,24 +166,58 @@ static size_t proc_pid_text(int kind, const char *in, size_t len, char *out, siz
     return used;
 }
 
+static int write_proc_copy(int fd, const char *text, size_t len) {
+    for (size_t written = 0; written < len;) {
+        ssize_t n = (ssize_t)syscall(SYS_write, fd, text + written, len - written);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) return -1;
+        written += (size_t)n;
+    }
+    return 0;
+}
+
+// Android's policy can refuse an app every open of a memfd: the copy is then a file removed at once.
+static int readonly_proc_file(const char *text, size_t len, int flags) {
+    static unsigned int count;
+    char name[64], real[PATH_MAX];
+    snprintf(name, sizeof(name), "/dev/shm/.ddnatv-proc-%d-%u", (int)syscall(SYS_getpid),
+             __atomic_fetch_add(&count, 1, __ATOMIC_RELAXED));
+    const char *path = rewrite_path(name, real, sizeof(real));
+    int wr = (int)call_orig_syscall(SYS_openat, (unsigned long)AT_FDCWD, (unsigned long)path,
+                                    O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600, 0, 0);
+    if (wr < 0) return -2;
+    int rd = (int)call_orig_syscall(SYS_openat, (unsigned long)AT_FDCWD, (unsigned long)path,
+                                    O_RDONLY | (flags & (O_CLOEXEC | O_NONBLOCK)), 0, 0, 0);
+    call_orig_syscall(SYS_unlinkat, (unsigned long)AT_FDCWD, (unsigned long)path, 0, 0, 0, 0);
+    int failed = write_proc_copy(wr, text, len);
+    syscall(SYS_close, wr);
+    if (rd >= 0 && failed) {
+        syscall(SYS_close, rd);
+        rd = -1;
+    }
+    return rd < 0 ? -2 : rd;
+}
+
 static int readonly_proc_copy(const char *name, const char *text, size_t len, int flags) {
+    static int refused;
+    if (__atomic_load_n(&refused, __ATOMIC_RELAXED)) return readonly_proc_file(text, len, flags);
     int mfd = (int)syscall(SYS_memfd_create, name, MFD_CLOEXEC);
     if (mfd < 0) return -2;
-    for (size_t written = 0; written < len;) {
-        ssize_t n = (ssize_t)syscall(SYS_write, mfd, text + written, len - written);
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) {
-            syscall(SYS_close, mfd);
-            return -2;
-        }
-        written += (size_t)n;
+    if (write_proc_copy(mfd, text, len) != 0) {
+        syscall(SYS_close, mfd);
+        return -2;
     }
     // Chromium checks O_ACCMODE on the copy before it shares a renderer's status over Mojo.
     char link[48];
     snprintf(link, sizeof(link), "/proc/thread-self/fd/%d", mfd);
     int rd = (int)call_orig_syscall(SYS_openat, (unsigned long)AT_FDCWD, (unsigned long)link,
                                     O_RDONLY | (flags & (O_CLOEXEC | O_NONBLOCK)), 0, 0, 0);
+    int denied = rd < 0 && errno == EACCES;
     syscall(SYS_close, mfd);
+    if (denied) {
+        __atomic_store_n(&refused, 1, __ATOMIC_RELAXED);
+        return readonly_proc_file(text, len, flags);
+    }
     return rd < 0 ? -2 : rd;
 }
 

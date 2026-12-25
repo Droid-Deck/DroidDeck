@@ -5,14 +5,28 @@ LIBRARIES=${DROIDDECK_LIBRARIES-/mnt/droiddeck /mnt/droiddeck-sd}
 
 redist="$steam_root/steamapps/common/Steamworks Shared/_CommonRedist"
 
-read_scripts() { xargs -0 -r awk -v want="${1:-redists}" '
+awk_hex='
+  function hex(text,   n, i) {
+    for (i = 1; i <= length(text); i++) n = n * 16 + index("0123456789abcdef", substr(text, i, 1)) - 1
+    return n + 0
+  }
+'
+
+read_scripts() { xargs -0 -r awk -v want="${1:-redists}" "$awk_hex"'
+  function minimum(text) {
+    text = tolower(text)
+    gsub(/[[:space:]]/, "", text)
+    if (text ~ /^0x[0-9a-f]+$/) text = hex(substr(text, 3))
+    else if (text !~ /^[0-9]+$/) return ""
+    return text + 0 > 1 && text + 0 <= 4294967295 ? sprintf("\t%.0f", text) : ""
+  }
   FNR == 1 { depth = 0; pending = ""; appid = "" }
-  /^[[:space:]]*\{/ { depth++; name[depth] = pending; key[depth] = ""; vulkan[depth] = 0; proc[depth] = 0; pending = ""; next }
+  /^[[:space:]]*\{/ { depth++; name[depth] = pending; key[depth] = ""; least[depth] = ""; vulkan[depth] = 0; proc[depth] = 0; pending = ""; next }
   /^[[:space:]]*\}/ {
     if (depth > 0 && key[depth] == "" && proc[depth] && appid != "" && name[depth] != "" && vulkan[depth] == (want == "vulkan"))
-      printf "HKEY_LOCAL_MACHINE\\\\Software\\\\Valve\\\\Steam\\\\Apps\\\\%s\t%s\n", appid, name[depth]
+      printf "HKEY_LOCAL_MACHINE\\\\Software\\\\Valve\\\\Steam\\\\Apps\\\\%s\t%s%s\n", appid, name[depth], least[depth]
     if (depth > 0 && key[depth] != "" && name[depth] != "" && vulkan[depth] == (want == "vulkan"))
-      printf "%s\t%s\n", key[depth], name[depth]
+      printf "%s\t%s%s\n", key[depth], name[depth], least[depth]
     if (depth > 0) depth--
     next
   }
@@ -20,6 +34,7 @@ read_scripts() { xargs -0 -r awk -v want="${1:-redists}" '
     n = split($0, part, "\"")
     if (n >= 5 && tolower(part[2]) == "appid" && part[4] ~ /^[0-9]+$/) { appid = part[4]; next }
     if (n >= 5 && tolower(part[2]) == "hasrunkey") { key[depth] = part[4]; next }
+    if (n >= 5 && tolower(part[2]) == "minimumhasrunvalue") { least[depth] = minimum(part[4]); next }
     if (n >= 5 && tolower(part[2]) ~ /^process [0-9]+$/) {
       proc[depth] = 1
       program = tolower(part[4])
@@ -130,7 +145,7 @@ game_pairs=$(game_scripts | read_scripts)
 declare -A vulkan=()
 while IFS= read -r line; do
   [[ $line == *$'\t'* ]] && vulkan[$line]=1
-done < <(game_scripts | read_scripts vulkan)
+done < <(game_scripts | read_scripts vulkan | cut -f1,2)
 
 VCRT_MAJOR=14 VCRT_MINOR=51 VCRT_BUILD=36247
 vcrt() {
@@ -153,18 +168,41 @@ done <<<"$pairs"
 want+=("vcrt"$'\t'"$VCRT_MAJOR.$VCRT_MINOR.$VCRT_BUILD")
 
 printf -v now '%(%s)T' -1
+# Drops each marker whose value the registry already holds at the same or a higher number.
+raises() { awk "$awk_hex"'
+  function dword(text) {
+    text = tolower(substr(text, index(text, "\"=") + 2))
+    return text ~ /^dword:[0-9a-f]+/ ? hex(substr(text, 7, 8)) : 0
+  }
+  /^\[/ { section = tolower(substr($0, 1, index($0, "]"))); header = $0; next }
+  /^"/ {
+    value = section SUBSEP tolower(substr($0, 2, index($0, "\"=") - 2))
+    if (reading == "registry") { held[value] = dword($0); next }
+    at[++n] = value; head[n] = header; line[n] = $0
+  }
+  END {
+    for (i = 1; i <= n; i++) {
+      if (held[at[i]] >= dword(line[i])) continue
+      held[at[i]] = dword(line[i])
+      printf "\n%s\n%s\n", head[i], line[i]
+    }
+  }
+' reading=markers - reading=registry "$reg"; }
+
 block_for() { printf '%s\n' "$@" | awk -F'\t' -v now="$now" -v hive="$hive" '
   {
     path = $1
     sub(/^HKEY_(LOCAL_MACHINE|CURRENT_USER)\\\\/, "", path)
     if (path == $1)
       next
-    printf "\n[%s] %d\n\"%s\"=dword:00000001\n", path, now, $2
-    if (hive != "HKEY_LOCAL_MACHINE" || substr(path, 1, 10) != "Software\\\\")
+    value = $3 > 1 ? $3 : 1
+    value = sprintf("%04x%04x", int(value / 65536), value % 65536)
+    printf "\n[%s] %d\n\"%s\"=dword:%s\n", path, now, $2, value
+    if (hive != "HKEY_LOCAL_MACHINE" || tolower(substr(path, 1, 10)) != "software\\\\")
       next
-    printf "\n[%s] %d\n\"%s\"=dword:00000001\n", "Software\\\\Wow6432Node\\\\" substr(path, 11), now, $2
+    printf "\n[%s] %d\n\"%s\"=dword:%s\n", "Software\\\\Wow6432Node\\\\" substr(path, 11), now, $2, value
   }
-'
+' | raises
   local line
   for line; do [[ $line == vcrt$'\t'* ]] && vcrt "$now"; done
 }
@@ -201,7 +239,7 @@ unseed() {
   return 1
 }
 
-present() { awk -F'\t' -v hive="$hive" '
+present() { awk -F'\t' -v hive="$hive" "$awk_hex"'
   NR == FNR {
     path = $1
     if (path != "vcrt") {
@@ -211,6 +249,7 @@ present() { awk -F'\t' -v hive="$hive" '
     }
     n++
     line[n] = $0
+    least[n] = $3 + 0
     need[n] = 0
     if (path == "vcrt") {
       for (a = split("x86 x64 arm64", arch, " "); a > 0; a--) {
@@ -219,8 +258,8 @@ present() { awk -F'\t' -v hive="$hive" '
         key[n, ++need[n]] = "[software\\\\wow6432node\\\\" runtime "]" SUBSEP "installed"
       }
     } else {
-      both = hive == "HKEY_LOCAL_MACHINE" && substr(path, 1, 10) == "Software\\\\"
       path = tolower(path)
+      both = hive == "HKEY_LOCAL_MACHINE" && substr(path, 1, 10) == "software\\\\"
       key[n, ++need[n]] = "[" path "]" SUBSEP tolower($2)
       if (both)
         key[n, ++need[n]] = "[software\\\\wow6432node\\\\" substr(path, 11) "]" SUBSEP tolower($2)
@@ -231,14 +270,15 @@ present() { awk -F'\t' -v hive="$hive" '
   /^\[/ { section = tolower(substr($0, 1, index($0, "]"))) }
   /^"/ {
     value = substr($0, 2)
+    data = tolower(substr(value, index(value, "\"=") + 2))
     value = tolower(substr(value, 1, index(value, "\"=") - 1))
     if ((section SUBSEP value) in wanted)
-      seen[section SUBSEP value] = 1
+      seen[section SUBSEP value] = data ~ /^dword:[0-9a-f]+/ ? hex(substr(data, 7, 8)) : 0
   }
   END {
     for (i = 1; i <= n; i++) {
       ok = 1
-      for (j = 1; j <= need[i]; j++) if (!(key[i, j] in seen)) ok = 0
+      for (j = 1; j <= need[i]; j++) if (!(key[i, j] in seen) || seen[key[i, j]] < least[i]) ok = 0
       if (ok) print line[i]
     }
   }
@@ -295,7 +335,8 @@ for system in "${regs[@]}"; do
     fi
     stale=() kept=()
     for line in "${!had[@]}"; do
-      if [ -n "${vulkan[$line]:-}" ]; then stale+=("$line"); else kept+=("$line"); fi
+      IFS=$'\t' read -r key name _ <<<"$line"
+      if [ -n "${vulkan[$key$'\t'$name]:-}" ]; then stale+=("$line"); else kept+=("$line"); fi
     done
     if [ ${#stale[@]} -gt 0 ] && unseed "$reg" "${stale[@]}"; then
       id=

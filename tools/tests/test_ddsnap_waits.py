@@ -53,6 +53,14 @@ int main(void) {
   assert(retargeted(&call, SYS_waitid, P_ALL, 100, 1) == 100);
   assert(retargeted(&call, SYS_read, 100, 100, 0) == 100);
   assert(retargeted(&other, SYS_wait4, 100, 0, 0) == 100);
+
+  // stopped in the vdso, which is moved to its saved address only later: nothing is mapped there
+  char *gone = mmap(NULL, 4096, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  assert(gone != MAP_FAILED && munmap(gone, 4096) == 0);
+  vmas[0].start = (uintptr_t)gone;
+  vmas[0].end = vmas[0].start + 4096;
+  vmas[0].kind = VMA_VDSO;
+  assert(retargeted((uint32_t *)(gone + 0x308), SYS_wait4, 100, 0, 0) == 100);
   return 0;
 }
 """
