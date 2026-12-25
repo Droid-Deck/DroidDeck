@@ -2738,11 +2738,9 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         }
         SessionState.limitedRetry?.let {
             SessionState.limitedRetry = null
+            queuedLaunch.queue(it, System.currentTimeMillis())
             refreshPhantomStatus()
-            if (PhantomProcessLimit.blocksSteam(phantomProcessStatus)) {
-                queuedLaunch.queue(it, System.currentTimeMillis())
-                showPhantomGate = true
-            } else startSession(it, steamSession = true)
+            showPhantomGate = PhantomProcessLimit.blocksSteam(phantomProcessStatus)
         }
         refreshPhantomStatus()
         syncLossless()
