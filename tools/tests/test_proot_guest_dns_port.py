@@ -10,6 +10,7 @@ PROOT = Path(__file__).resolve().parents[1] / "proot"
 PROGRAM = r"""
 #include <arpa/inet.h>
 #include <stdio.h>
+#include <sys/wait.h>
 #include "guest_dns_port.h"
 
 static int redirected(int family, const char *host, size_t size) {
@@ -36,8 +37,59 @@ static void print_sockets(void) {
   printf("%d", guest_dns_was_redirected(sockets, inode, 40124));
   guest_dns_remember(&sockets, other, 40123);
   printf("%d%d", guest_dns_was_redirected(sockets, inode, 40124), guest_dns_was_redirected(sockets, other, 40123));
-  guest_dns_forget(&sockets, other);
-  printf("%d\n", guest_dns_was_redirected(sockets, other, 40123));
+  printf("\n");
+}
+
+static int records(void) {
+  int count = 0;
+  for (const struct guest_dns_socket *entry = sockets; entry != NULL; entry = entry->next) count++;
+  return count;
+}
+
+static ino_t ask(int *fd) {
+  *fd = socket(AF_INET, SOCK_DGRAM, 0);
+  ino_t inode = guest_dns_socket_inode(getpid(), *fd);
+  guest_dns_remember(&sockets, inode, 40123);
+  return inode;
+}
+
+static void print_reclaimed(void) {
+  int fd, most = 0, held[600], ready[2], done[2];
+  char byte = 0;
+  ino_t closed = ask(&fd);
+  close(fd);
+  ino_t copied = ask(&fd);
+  int copy = dup(fd);
+  close(fd);
+  ino_t inherited = ask(&fd);
+  if (pipe(ready) != 0 || pipe(done) != 0) return;
+  pid_t child = fork();
+  if (child == 0) {
+    close(done[1]);
+    if (write(ready[1], &byte, 1) != 1 || read(done[0], &byte, 1) != 0) _exit(1);
+    _exit(0);
+  }
+  close(fd);
+  if (read(ready[0], &byte, 1) != 1) return;
+  for (int i = 0; i < 5000; i++) {
+    ask(&fd);
+    close(fd);
+    if (records() > most) most = records();
+  }
+  printf("%d%d%d%d", most < 600, guest_dns_was_redirected(sockets, closed, 40123),
+         guest_dns_was_redirected(sockets, copied, 40123), guest_dns_was_redirected(sockets, inherited, 40123));
+  close(done[1]);
+  waitpid(child, NULL, 0);
+  close(copy);
+  ino_t inodes[600];
+  int kept = 0;
+  for (int i = 0; i < 600; i++) inodes[i] = ask(&held[i]);
+  for (int i = 0; i < 2000; i++) {
+    ask(&fd);
+    close(fd);
+  }
+  for (int i = 0; i < 600; i++) kept += guest_dns_was_redirected(sockets, inodes[i], 40123);
+  printf(" %d\n", kept);
 }
 
 int main(int argc, char **argv) {
@@ -49,6 +101,7 @@ int main(int argc, char **argv) {
          redirected(AF_INET6, "::ffff:192.168.1.1", 0), redirected(AF_UNIX, "127.0.0.1", 0),
          redirected(AF_INET, "127.0.0.1", 4));
   print_sockets();
+  print_reclaimed();
   for (int i = 1; i < argc; i++) printf("%d\n", ntohs(guest_dns_read_port(argv[i])));
   return 0;
 }
@@ -67,7 +120,7 @@ class ProotGuestDnsPortTest(unittest.TestCase):
                             "-o", str(program), str(source)], check=True)
             ports = ["40123", "", "70000", "40123junk", "0", "-1"]
             out = subprocess.run([str(program), *ports], check=True, capture_output=True, text=True, timeout=10)
-            self.assertEqual("111\n000\n00000\n1000011110\n40123\n0\n0\n0\n0\n0\n", out.stdout)
+            self.assertEqual("111\n000\n00000\n100001111\n1011 600\n40123\n0\n0\n0\n0\n0\n", out.stdout)
 
 
 if __name__ == "__main__":

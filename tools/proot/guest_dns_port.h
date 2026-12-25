@@ -1,6 +1,7 @@
 #ifndef DROIDDECK_GUEST_DNS_PORT_H
 #define DROIDDECK_GUEST_DNS_PORT_H
 
+#include <dirent.h>
 #include <stdbool.h>
 #include <netinet/in.h>
 #include <stdint.h>
@@ -12,6 +13,7 @@
 #include <unistd.h>
 
 #define GUEST_DNS_PORT 53
+#define GUEST_DNS_SOCKETS_CHECKED 256
 
 union guest_dns_address {
 	struct sockaddr any;
@@ -23,6 +25,7 @@ union guest_dns_address {
 struct guest_dns_socket {
 	ino_t inode;
 	in_port_t port;
+	bool open;
 	struct guest_dns_socket *next;
 };
 
@@ -67,24 +70,57 @@ static inline ino_t guest_dns_socket_inode(pid_t pid, int fd)
 	return stat(link, &status) == 0 && S_ISSOCK(status.st_mode) ? status.st_ino : 0;
 }
 
-static inline void guest_dns_forget(struct guest_dns_socket **sockets, ino_t inode)
+static inline size_t guest_dns_drop_closed(struct guest_dns_socket **sockets)
 {
+	DIR *processes = opendir("/proc");
 	struct guest_dns_socket **entry = sockets;
+	struct guest_dns_socket *known;
+	struct dirent *process;
+	size_t kept = 0;
 
-	while (*entry != NULL) {
-		if ((*entry)->inode == inode) {
-			struct guest_dns_socket *old = *entry;
-			*entry = old->next;
-			free(old);
-			return;
+	for (known = *sockets; known != NULL; known = known->next)
+		known->open = processes == NULL;
+	while (processes != NULL && (process = readdir(processes)) != NULL) {
+		const int pid = atoi(process->d_name);
+		struct dirent *file;
+		char text[40];
+		DIR *files;
+
+		snprintf(text, sizeof(text), "/proc/%d/fd", pid);
+		files = pid > 0 ? opendir(text) : NULL;
+		while (files != NULL && (file = readdir(files)) != NULL) {
+			const ssize_t length = readlinkat(dirfd(files), file->d_name, text, sizeof(text) - 1);
+			unsigned long inode;
+
+			text[length > 0 ? length : 0] = '\0';
+			if (sscanf(text, "socket:[%lu]", &inode) != 1)
+				continue;
+			for (known = *sockets; known != NULL; known = known->next)
+				known->open |= known->inode == inode;
 		}
-		entry = &(*entry)->next;
+		if (files != NULL)
+			closedir(files);
 	}
+	if (processes != NULL)
+		closedir(processes);
+
+	while ((known = *entry) != NULL) {
+		if (known->open) {
+			entry = &known->next;
+			kept++;
+		} else {
+			*entry = known->next;
+			free(known);
+		}
+	}
+	return kept;
 }
 
 static inline int guest_dns_remember(struct guest_dns_socket **sockets, ino_t inode, in_port_t port)
 {
+	static size_t limit = GUEST_DNS_SOCKETS_CHECKED;
 	struct guest_dns_socket *entry;
+	size_t count = 0;
 
 	if (inode == 0)
 		return 0;
@@ -93,6 +129,11 @@ static inline int guest_dns_remember(struct guest_dns_socket **sockets, ino_t in
 			entry->port = port;
 			return 1;
 		}
+		count++;
+	}
+	if (count >= limit) {
+		count = guest_dns_drop_closed(sockets);
+		limit = count * 2 > GUEST_DNS_SOCKETS_CHECKED ? count * 2 : GUEST_DNS_SOCKETS_CHECKED;
 	}
 	entry = malloc(sizeof(*entry));
 	if (entry == NULL)
