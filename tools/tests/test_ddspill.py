@@ -79,6 +79,7 @@ class DdspillTest(unittest.TestCase):
         for name in ("steam", "wine", "wine-preloader", "crashpad_handler"):
             with self.subTest(name):
                 self.check("move", name=name)
+
     def test_a_program_others_wait_for_is_left_alone_when_its_stops_take_long(self):
         self.assertIn(" over 1e+03 ms", self.check("limit", LIMIT="1000"))
         self.assertIn("its stops take too long", self.check("limit", LIMIT="0.001"))
@@ -88,6 +89,26 @@ class DdspillTest(unittest.TestCase):
 
     def test_what_another_process_writes_during_a_move_is_not_lost(self):
         self.assertIn(" 0 of them lost", self.check("foreign"))
+
+    def test_a_program_started_in_a_loaded_session(self):
+        for mode in ("move", "again", "signals"):
+            with self.subTest(mode):
+                self.check(mode, LOADED="start")
+
+    def test_a_program_that_was_loaded_from_a_save(self):
+        for mode in ("move", "again", "signals"):
+            with self.subTest(mode):
+                self.check(mode, LOADED="restored")
+
+    def test_a_restore_counts_the_filters_after_it_set_the_clock(self):
+        source = (TOOLS / "snapshot/ddsnap.c").read_text()
+        wake = source[source.index("static void wake_program("):source.index("static void restore_zombie(")]
+        self.assertLess(wake.index("p->shift_addr)("), wake.index("p->arm_addr[a];"))
+        arm = (PRELOAD / "pidmap.c").read_text().split("int dd_pidmap_arm(int fd) {")[1].split("\n}")[0]
+        self.assertIn("dd_zram_restored()", arm)
+
+    def test_a_stop_the_mover_ended_is_not_counted_until_the_tool_goes_on(self):
+        self.assertLess(float(self.check("late").split("longest ")[1].split(" ms")[0]), 4000)
 
     def test_a_tool_that_falls_behind_writes_over_nothing(self):
         self.check("late")

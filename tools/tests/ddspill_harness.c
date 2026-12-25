@@ -18,6 +18,10 @@ static int between_stops = 1000;
 #include <sys/uio.h>
 #include <sys/vfs.h>
 #include <sys/wait.h>
+#include <linux/filter.h>
+#include <linux/seccomp.h>
+#include <stddef.h>
+#include <ucontext.h>
 
 #define CHECK(what) \
   do { \
@@ -686,6 +690,8 @@ static int on_itself(const char *mode) {
       CHECK(!order(DD_MOVE_HOLD, LONGEST_WAIT, NULL, 0).result);
       sleep(2 + DD_MOVE_HOLD_MS / 1000);
       CHECK(order(DD_MOVE_GO, 0, NULL, 0).result == -EPIPE);
+      printf("held for %.0f ms\n", let_go);
+      CHECK(let_go >= DD_MOVE_HOLD_MS && let_go < DD_MOVE_HOLD_MS + 1500);
       exit(0);
     }
     double worst = worst_nap(child, &st);
@@ -850,9 +856,51 @@ static int whole(const char *tool) {
   return 0;
 }
 
+// A session loaded from a save runs under a filter that traps each read of the monotonic clock without a mark
+// (tools/nativeguest/hook/clockshift.c, arm64 only). A program with every signal blocked dies of it.
+static void on_trap(int sig, siginfo_t *info, void *context) {
+  ucontext_t *uc = context;
+#if defined(__aarch64__)
+  uc->uc_mcontext.regs[0] = (unsigned long long)syscall(SYS_clock_gettime, uc->uc_mcontext.regs[0], uc->uc_mcontext.regs[1], 0, 0, 0,
+                                                        0x000044c55ca1ab1eULL);
+#else
+  uc->uc_mcontext.gregs[REG_RAX] = syscall(SYS_clock_gettime, uc->uc_mcontext.gregs[REG_RDI], uc->uc_mcontext.gregs[REG_RSI], 0, 0, 0,
+                                           0x000044c55ca1ab1eULL);
+#endif
+}
+
+static void as_loaded(char **argv) {
+  const char *how = getenv("LOADED");
+  if (!how) return;
+  struct sigaction act = {.sa_sigaction = on_trap, .sa_flags = SA_SIGINFO | SA_RESTART};
+  sigaction(SIGSYS, &act, NULL);
+  if (!strcmp(how, "started")) return;
+  struct sock_filter f[] = {
+      BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
+      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_clock_gettime, 0, 5),
+      BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args)),
+      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, CLOCK_MONOTONIC, 0, 3),
+      BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args) + 8 * 5),
+      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0x5ca1ab1e, 1, 0),
+      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP),
+      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+  };
+  struct sock_fprog program = {sizeof f / sizeof *f, f};
+  if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) || prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program)) exit(77);
+  if (!strcmp(how, "start")) {
+    // started after the load: the filter was there first
+    setenv("LOADED", "started", 1);
+    execv("/proc/self/exe", argv);
+    exit(78);
+  }
+  int (*restored)(void) = (int (*)(void))dlsym(RTLD_DEFAULT, "dd_zram_restored");
+  if (restored) restored();
+}
+
 int main(int argc, char **argv) {
   setvbuf(stdout, NULL, _IONBF, 0);
   if (argc < 3) return 2;
+  as_loaded(argv);
   const char *mode = argv[1];
   directory = argv[argc - 1];
   snprintf(end_file, sizeof end_file, "%s/end", directory);

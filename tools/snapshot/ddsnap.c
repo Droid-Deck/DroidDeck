@@ -4379,12 +4379,13 @@ static void place_deferred(void) {
 
 static void wake_program(const struct snap_proc *p, struct stack_room extra) {
   place_deferred();
+  // Before the session's library looks at the filters this process has.
+  if (p->shift_addr) ((int (*)(int64_t, int64_t))p->shift_addr)(clock_shift[0], clock_shift[1]);
   for (int a = 0; a < 4 && p->arm_addr[a]; a++) {
     int (*arm)(int) = (int (*)(int))p->arm_addr[a];
     if (arm(PIDMAP_FD) != 0) say("pid translation not armed in %d", p->vpid);
   }
   if (p->rewatch_addr) ((void (*)(void))p->rewatch_addr)();
-  if (p->shift_addr) ((int (*)(int64_t, int64_t))p->shift_addr)(clock_shift[0], clock_shift[1]);
   mark_own_memory(extra);
   // glibc's own idea of the break, made the kernel's (raised above the saved heap at the start, see
   // raise_break()): its heap then grows from there as from a foreign sbrk, and shrinks only what it grew.

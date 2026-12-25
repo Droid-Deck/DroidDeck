@@ -144,17 +144,25 @@ static int send_all(const void *from, size_t n) {
   return 0;
 }
 
-static struct dd_move_answer order(uint32_t what, uint64_t value, const struct dd_move_run *list, uint32_t count) {
+static double let_go;  // ms the threads were held when the mover ended the stop on its own
+
+// A mover that let go has ended, and may have left that answer behind before the order was sent.
+static struct dd_move_answer order_with(uint32_t what, uint64_t value, uint32_t count, const void *more, size_t n) {
   const struct dd_move_order head = {what, count, value};
-  struct dd_move_answer a = {-EPIPE, 0};
-  if (send_all(&head, sizeof head) || send_all(list, count * sizeof *list) || receive(&a, sizeof a, 5000)) a.result = -EPIPE;
-  return a;
+  struct dd_move_answer a;
+  if (!send_all(&head, sizeof head)) send_all(more, n);
+  if (receive(&a, sizeof a, 5000)) return (struct dd_move_answer){-EPIPE, 0};
+  if (a.result != DD_MOVE_LET_GO) return a;
+  let_go = (double)a.value / 1e3;
+  return (struct dd_move_answer){-EPIPE, 0};
+}
+
+static struct dd_move_answer order(uint32_t what, uint64_t value, const struct dd_move_run *list, uint32_t count) {
+  return order_with(what, value, count, list, count * sizeof *list);
 }
 
 static int use_table(const void *from, size_t n) {
-  const struct dd_move_order head = {DD_MOVE_TABLE, 0, n};
-  struct dd_move_answer a = {-EPIPE, 0};
-  return send_all(&head, sizeof head) || send_all(from, n) || receive(&a, sizeof a, 5000) || a.result ? -1 : 0;
+  return order_with(DD_MOVE_TABLE, n, 0, from, n).result ? -1 : 0;
 }
 
 // Starts the mover in the process. 0, 4: never, 5: come back later.
@@ -480,8 +488,8 @@ static int move_memory(const char *directory, uint64_t max) {
       bad = 1;
       break;
     }
-    double since = (double)a.value / 1e3;
-    holding += ms() - since;
+    double since = ms() - (double)a.value / 1e3;
+    holding += (double)a.value / 1e3;
     uint32_t count = 0;
     const int first = !installed;
     if (first) {
@@ -511,7 +519,7 @@ static int move_memory(const char *directory, uint64_t max) {
     }
     a = order(DD_MOVE_GO, 0, NULL, 0);
     // Without an answer the time is not known: no longer than until now.
-    double t = a.result ? ms() - since : (double)a.value / 1e3;
+    double t = !a.result ? (double)a.value / 1e3 : let_go ? let_go : ms() - since;
     together += t, stops++;
     if (t > longest) longest = t;
     if (a.result) { ended = "; the mover had let go"; bad = 1; break; }
