@@ -17,6 +17,7 @@ import java.io.DataOutputStream
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.atomic.AtomicBoolean
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33])
@@ -167,6 +168,16 @@ class GogMacTest {
         GogMaintenance.pruneFolders(folder, files("data/kept/old.bin" to "1", "empty/deep/a" to "2"))
         assertTrue(File(folder, "data/kept/player.sav").isFile)
         assertFalse(File(folder, "empty").exists())
+    }
+
+    @Test fun aFileThePlayerChangedOutlivesTheOldBuild() {
+        val folder = temporary.newFolder()
+        fun entry(name: String, shipped: String) = JSONObject().put("path", name).put("size", shipped.length)
+            .put("md5", java.security.MessageDigest.getInstance("MD5").digest(shipped.toByteArray()).joinToString("") { "%02x".format(it) })
+        File(folder, "game.exe").writeText("program"); File(folder, "settings.ini").writeText("volume=9")
+        GogMaintenance.removeOld(folder, JSONArray().put(entry("game.exe", "program")).put(entry("settings.ini", "volume=1")), JSONArray(), AtomicBoolean())
+        assertFalse(File(folder, "game.exe").exists())
+        assertEquals("volume=9", File(folder, "settings.ini").readText())
     }
 
     @Test fun anUnfinishedSwitchNamesTheBuildItHeadsFor() {

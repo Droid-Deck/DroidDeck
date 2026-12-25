@@ -171,11 +171,12 @@ internal object GogMaintenance {
         require(old.verified && old.source == "depot") { "This installation came from an offline installer. Uninstall the game to choose another build." }
         require(journal != null || old.os != os) { "This build is already installed" }
         val token = GogContent.token(context)
-        val checked = if (os != GogMac.OS) null else checkNotNull(GogMac.find(context, old.id, fresh = true)) { context.getString(com.droiddeck.launcher.R.string.gog_mac_unusable) }
         val builds = GogContent.builds(old.id, token, os)
+        val resumed = interrupted?.takeIf { it.os == os && it.build.isNotBlank() }?.let { GogBuild.select(builds, pinned = it.build, os = os) }
+        val checked = if (os != GogMac.OS || resumed != null) null else checkNotNull(GogMac.find(context, old.id, fresh = true)) { context.getString(com.droiddeck.launcher.R.string.gog_mac_unusable) }
         // A macOS build is only installed when its own program was looked at.
         val pinned = checked?.id ?: listOfNotNull(interrupted, old).firstOrNull { it.os == os }?.build.orEmpty()
-        val build = pinned.takeIf { it.isNotBlank() }?.let { GogBuild.select(builds, pinned = it, os = os) } ?: GogBuild.select(builds, os = os)
+        val build = resumed ?: pinned.takeIf { it.isNotBlank() }?.let { GogBuild.select(builds, pinned = it, os = os) } ?: GogBuild.select(builds, os = os)
             ?: error("The requested GOG build is no longer available")
         var credentials: Pair<String, String>? = null
         val target = GogContent.snapshot(GogInstallRecord(old.id, "depot", language = old.language, os = os), build, token,
@@ -238,6 +239,15 @@ internal object GogMaintenance {
 
     private fun deletable(folder: File, file: JSONObject): Boolean =
         GogFiles.inside(folder, file.getString("path")).let { it.isFile && it.length() == file.optLong("size") }
+
+    /** Deletes the old build's files the new one has no use for. A file the player changed stays. */
+    internal fun removeOld(folder: File, before: JSONArray, target: JSONArray, cancelled: AtomicBoolean) {
+        for (file in removable(before, target)) {
+            if (cancelled.get()) return
+            if (GogFiles.matches(folder, file, cancelled)) check(GogFiles.inside(folder, file.getString("path")).delete()) { "Could not remove the old GOG build" }
+        }
+        pruneFolders(folder, before)
+    }
 
     /** Folders of the old build that hold nothing any more. */
     internal fun pruneFolders(folder: File, files: JSONArray, keep: JSONArray = JSONArray()) {
@@ -361,22 +371,10 @@ internal object GogMaintenance {
             }
         }
 
-        private fun removeOld(proposal: Proposal, cancelled: AtomicBoolean) {
-            for (file in removable(proposal.before.files, proposal.target.files)) {
-                if (cancelled.get()) return
-                val old = GogFiles.inside(proposal.folder, file.getString("path"))
-                if (deletable(proposal.folder, file)) check(old.delete()) { "Could not remove the old GOG build" }
-            }
-            pruneFolders(proposal.folder, proposal.before.files)
-        }
-
         private fun perform(handle: DownloadQueue.JobHandle): String? {
             val folder = proposal.folder
             val journal = GogFiles.read(GogFiles.journal(folder)) ?: error("GOG operation journal is missing")
             val sidecar = StoreGameSidecar.parse(journal.getJSONObject("sidecar").toString()) ?: error("GOG previous installation is missing")
-            if (proposal.operation == GogOperation.SWITCH) {
-                runCatching { CloudSaves.beforeBuildSwitch(app, Store.GOG, sidecar.id, proposal.before.os) }.onFailure { handle.log("gog: saves of the old build not uploaded: ${it.javaClass.simpleName}") }
-            }
             if (proposal.operation == GogOperation.PATCH) {
                 val result = GogOffline.apply(app, proposal, handle, cancelled, onApplying = { applyingPatch = true; handle.interruptible(false) })
                 applyingPatch = false; handle.interruptible(true)
@@ -386,13 +384,17 @@ internal object GogMaintenance {
                     val lock = runCatching { lease.channel.tryLock() }.getOrNull() ?: error("Close the GOG game before updating it")
                     lock.use {
                         ensureIdle(app, folder)
+                        // Once the new build is published, a pending upload is the new build's own.
+                        if (proposal.operation == GogOperation.SWITCH && GogInstallRecord.read(folder)?.os != proposal.target.os) {
+                            runCatching { CloudSaves.beforeBuildSwitch(app, Store.GOG, sidecar.id, proposal.before.os) }.onFailure { handle.log("gog: saves of the old build not uploaded: ${it.javaClass.simpleName}") }
+                        }
                         sidecar.copy(state = StoreGameSidecar.STATE_UPDATING).write(folder)
                         GogFiles.write(GogFiles.journal(folder), journal.put("phase", "applying"))
                         if (proposal.operation == GogOperation.REFRESH) {
                             GogOffline.refresh(app, proposal, handle, cancelled)
                             if (!cancelled.get() && proposal.target.source == "depot") transfer(app, proposal, handle, cancelled)
                         } else {
-                            if (proposal.removeFirst) removeOld(proposal, cancelled)
+                            if (proposal.removeFirst) removeOld(folder, proposal.before.files, proposal.target.files, cancelled)
                             transfer(app, proposal, handle, cancelled)
                         }
                         if (cancelled.get()) return null
