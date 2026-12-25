@@ -1060,6 +1060,7 @@
     <string name="store_starting">Стартиране…</string>
     <string name="store_categories">Категории</string>
     <string name="store_unreachable">Flathub не можа да бъде достигнат. Проверете връзката си и опитайте отново.</string>
+    <string name="steam_store_unreachable">Steam не можа да бъде достигнат. Проверете връзката си и опитайте отново.</string>
     <string name="store_try_again">Опитайте отново</string>
     <string name="store_search_label">Търсене във Flathub</string>
     <string name="store_search_placeholder">Firefox, игри, емулатори…</string>
@@ -2987,6 +2988,7 @@
     <string name="stores_kv_steam_on">добавена в Steam при инсталацията (Deck UI + Steam Input)</string>
     <string name="stores_downloads_empty">Няма изтегляния</string>
     <string name="stores_dl_paused">На пауза</string>
+    <string name="stores_dl_waiting_network">Изчакване на мрежова връзка…</string>
     <string name="stores_dl_queued">На опашка</string>
     <string name="stores_dl_queued_at">На опашка · №%1$d</string>
     <string name="stores_dl_cancelled">Отказано</string>

@@ -107,7 +107,7 @@ pub fn run(session: &crate::steam::session::Session, req: &ExportRequest, cancel
     let log = |line: &str| events.log(line);
     let cancelled = || cancel.load(Ordering::Relaxed);
     events.progress(0, 0, PHASE_PREPARING);
-    let plan = match build_plan_for(session, req.app_id, &req.language, &req.os, &req.branch, true) {
+    let plan = match build_plan_for(session, req.app_id, &req.language, &req.os, &req.branch, true, &cancelled) {
         Ok(plan) => plan,
         Err(err) => return fail(err),
     };

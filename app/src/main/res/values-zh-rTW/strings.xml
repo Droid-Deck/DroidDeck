@@ -1052,6 +1052,7 @@
     <string name="store_starting">正在啟動…</string>
     <string name="store_categories">分類</string>
     <string name="store_unreachable">無法連線到 Flathub。請檢查網路連線後重試。</string>
+    <string name="steam_store_unreachable">無法連線到 Steam。請檢查網路連線後重試。</string>
     <string name="store_try_again">重試</string>
     <string name="store_search_label">搜尋 Flathub</string>
     <string name="store_search_placeholder">Firefox、遊戲、模擬器…</string>
@@ -2954,6 +2955,7 @@
     <string name="stores_kv_steam_on">安裝時加入 Steam（Deck 介面 + Steam Input）</string>
     <string name="stores_downloads_empty">沒有下載項目</string>
     <string name="stores_dl_paused">已暫停</string>
+    <string name="stores_dl_waiting_network">正在等待網路連線…</string>
     <string name="stores_dl_queued">排隊中</string>
     <string name="stores_dl_queued_at">排隊中 · #%1$d</string>
     <string name="stores_dl_cancelled">已取消</string>

@@ -1066,6 +1066,7 @@
     <string name="store_starting">Запуск…</string>
     <string name="store_categories">Категорії</string>
     <string name="store_unreachable">Не вдалося з’єднатися з Flathub. Перевірте з’єднання й спробуйте ще раз.</string>
+    <string name="steam_store_unreachable">Не вдалося з’єднатися з Steam. Перевірте з’єднання й спробуйте ще раз.</string>
     <string name="store_try_again">Спробувати ще раз</string>
     <string name="store_search_label">Пошук у Flathub</string>
     <string name="store_search_placeholder">Firefox, ігри, емулятори…</string>
@@ -3041,6 +3042,7 @@
     <string name="stores_kv_steam_on">додається до Steam під час встановлення (інтерфейс Deck + Steam Input)</string>
     <string name="stores_downloads_empty">Немає завантажень</string>
     <string name="stores_dl_paused">Призупинено</string>
+    <string name="stores_dl_waiting_network">Очікування з’єднання з мережею…</string>
     <string name="stores_dl_queued">У черзі</string>
     <string name="stores_dl_queued_at">У черзі · #%1$d</string>
     <string name="stores_dl_cancelled">Скасовано</string>

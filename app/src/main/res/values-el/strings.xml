@@ -1060,6 +1060,7 @@
     <string name="store_starting">Εκκίνηση…</string>
     <string name="store_categories">Κατηγορίες</string>
     <string name="store_unreachable">Δεν ήταν δυνατή η πρόσβαση στο Flathub. Ελέγξτε τη σύνδεσή σας και δοκιμάστε ξανά.</string>
+    <string name="steam_store_unreachable">Δεν ήταν δυνατή η πρόσβαση στο Steam. Ελέγξτε τη σύνδεσή σας και δοκιμάστε ξανά.</string>
     <string name="store_try_again">Δοκιμάστε ξανά</string>
     <string name="store_search_label">Αναζήτηση στο Flathub</string>
     <string name="store_search_placeholder">Firefox, παιχνίδια, προσομοιωτές…</string>
@@ -2987,6 +2988,7 @@
     <string name="stores_kv_steam_on">προστέθηκε στο Steam κατά την εγκατάσταση (Deck UI + Steam Input)</string>
     <string name="stores_downloads_empty">Καμία λήψη</string>
     <string name="stores_dl_paused">Σε παύση</string>
+    <string name="stores_dl_waiting_network">Αναμονή για σύνδεση δικτύου…</string>
     <string name="stores_dl_queued">Σε αναμονή</string>
     <string name="stores_dl_queued_at">Σε αναμονή · #%1$d</string>
     <string name="stores_dl_cancelled">Ακυρώθηκε</string>

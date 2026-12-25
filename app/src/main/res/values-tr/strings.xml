@@ -1052,6 +1052,7 @@
     <string name="store_starting">Başlatılıyor…</string>
     <string name="store_categories">Kategoriler</string>
     <string name="store_unreachable">Flathub\'a ulaşılamadı. Bağlantınızı kontrol edip tekrar deneyin.</string>
+    <string name="steam_store_unreachable">Steam\'e ulaşılamadı. Bağlantınızı kontrol edip tekrar deneyin.</string>
     <string name="store_try_again">Tekrar dene</string>
     <string name="store_search_label">Flathub\'da ara</string>
     <string name="store_search_placeholder">Firefox, oyunlar, emülatörler…</string>
@@ -2979,6 +2980,7 @@
     <string name="stores_kv_steam_on">yüklemede Steam\'e eklenir (Deck arayüzü + Steam Input)</string>
     <string name="stores_downloads_empty">İndirme yok</string>
     <string name="stores_dl_paused">Duraklatıldı</string>
+    <string name="stores_dl_waiting_network">Ağ bağlantısı bekleniyor…</string>
     <string name="stores_dl_queued">Kuyrukta</string>
     <string name="stores_dl_queued_at">Kuyrukta · #%1$d</string>
     <string name="stores_dl_cancelled">İptal edildi</string>

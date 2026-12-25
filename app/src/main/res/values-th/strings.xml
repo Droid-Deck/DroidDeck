@@ -1057,6 +1057,7 @@
     <string name="store_starting">กำลังเริ่ม…</string>
     <string name="store_categories">หมวดหมู่</string>
     <string name="store_unreachable">ไม่สามารถเชื่อมต่อ Flathub ได้ ตรวจสอบการเชื่อมต่อแล้วลองใหม่</string>
+    <string name="steam_store_unreachable">ไม่สามารถเชื่อมต่อ Steam ได้ ตรวจสอบการเชื่อมต่อแล้วลองใหม่</string>
     <string name="store_try_again">ลองใหม่</string>
     <string name="store_search_label">ค้นหาใน Flathub</string>
     <string name="store_search_placeholder">Firefox, เกม, โปรแกรมจำลอง…</string>
@@ -2961,6 +2962,7 @@
     <string name="stores_kv_steam_on">เพิ่มเข้า Steam เมื่อติดตั้ง (Deck UI + Steam Input)</string>
     <string name="stores_downloads_empty">ไม่มีการดาวน์โหลด</string>
     <string name="stores_dl_paused">หยุดชั่วคราว</string>
+    <string name="stores_dl_waiting_network">กำลังรอการเชื่อมต่อเครือข่าย…</string>
     <string name="stores_dl_queued">อยู่ในคิว</string>
     <string name="stores_dl_queued_at">อยู่ในคิว · #%1$d</string>
     <string name="stores_dl_cancelled">ยกเลิกแล้ว</string>

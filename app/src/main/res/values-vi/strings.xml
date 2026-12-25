@@ -1057,6 +1057,7 @@
     <string name="store_starting">Đang khởi động…</string>
     <string name="store_categories">Danh mục</string>
     <string name="store_unreachable">Không thể kết nối Flathub. Kiểm tra kết nối của bạn và thử lại.</string>
+    <string name="steam_store_unreachable">Không thể kết nối Steam. Kiểm tra kết nối của bạn và thử lại.</string>
     <string name="store_try_again">Thử lại</string>
     <string name="store_search_label">Tìm trên Flathub</string>
     <string name="store_search_placeholder">Firefox, game, trình giả lập…</string>
@@ -2961,6 +2962,7 @@
     <string name="stores_kv_steam_on">được thêm vào Steam khi cài (Deck UI + Steam Input)</string>
     <string name="stores_downloads_empty">Không có lượt tải</string>
     <string name="stores_dl_paused">Đã tạm dừng</string>
+    <string name="stores_dl_waiting_network">Đang chờ kết nối mạng…</string>
     <string name="stores_dl_queued">Đang chờ</string>
     <string name="stores_dl_queued_at">Đang chờ · #%1$d</string>
     <string name="stores_dl_cancelled">Đã hủy</string>

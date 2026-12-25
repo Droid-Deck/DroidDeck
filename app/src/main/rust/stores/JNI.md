@@ -303,10 +303,11 @@ is closed.
 package com.droiddeck.launcher.stores.steam
 
 object SteamNative {
-    @JvmStatic external fun nativeSignIn(steamRootsJson: String, registryVdfPath: String, caBundlePath: String): String
+    @JvmStatic external fun nativeSignIn(steamRootsJson: String, registryVdfPath: String, caBundlePath: String, stop: java.util.concurrent.atomic.AtomicBoolean?): String
     @JvmStatic external fun nativeSignOut()
+    @JvmStatic external fun nativeSignOutIfIdle(): Boolean
     @JvmStatic external fun nativeLibrary(): String
-    @JvmStatic external fun nativePlan(appId: Int, language: String): String
+    @JvmStatic external fun nativePlan(appId: Int, language: String, stop: java.util.concurrent.atomic.AtomicBoolean?): String
     @JvmStatic external fun nativeStart(appId: Int, language: String, steamRoot: String, gameLibraryHost: String, gameLibraryGuest: String, libraryRootsJson: String, journalDir: String, caBundlePath: String, maxWorkers: Int, processWorkers: Int, listener: Any): Long
     @JvmStatic external fun nativeCancel(handle: Long)
     @JvmStatic external fun nativeRelease(handle: Long)
@@ -316,10 +317,11 @@ object SteamNative {
 
 | Method | JNI signature | Symbol suffix |
 |---|---|---|
-| `nativeSignIn(steamRootsJson, registryVdfPath, caBundlePath): String` | `(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;` | `nativeSignIn` |
+| `nativeSignIn(steamRootsJson, registryVdfPath, caBundlePath, stop): String` | `(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/concurrent/atomic/AtomicBoolean;)Ljava/lang/String;` | `nativeSignIn` |
 | `nativeSignOut()` | `()V` | `nativeSignOut` |
+| `nativeSignOutIfIdle(): Boolean` | `()Z` | `nativeSignOutIfIdle` |
 | `nativeLibrary(): String` | `()Ljava/lang/String;` | `nativeLibrary` |
-| `nativePlan(appId, language): String` | `(ILjava/lang/String;)Ljava/lang/String;` | `nativePlan` |
+| `nativePlan(appId, language, stop): String` | `(ILjava/lang/String;Ljava/util/concurrent/atomic/AtomicBoolean;)Ljava/lang/String;` | `nativePlan` |
 | `nativeStart(...)`: Long | `(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IILjava/lang/Object;)J` | `nativeStart` |
 | `nativeCancel(handle: Long)` | `(J)V` | `nativeCancel` |
 | `nativeRelease(handle: Long)` | `(J)V` | `nativeRelease` |
@@ -362,6 +364,7 @@ a second call while it is logged on answers at once with the same account. After
 session sends no persona, friends or presence messages.
 
 `nativeSignOut()` logs off and drops the session; it never touches the client's files.
+`nativeSignOutIfIdle()` does so only while no install or export runs, and answers whether it did.
 
 ### `nativeLibrary`
 
@@ -372,6 +375,9 @@ PICS `common.type` is `game`, sorted by name. `free` = appinfo marks it free to 
 fetches PICS for every owned app and can take a while). `not_signed_in` without a session.
 
 ### `nativePlan`
+
+`stop` is an `AtomicBoolean` or null, read while the call waits for Steam; once true no more is asked and the
+answer is the error `cancelled`. `nativePlanFor` takes the same.
 
 What `nativeStart` would install for `appId` with `language` (Steam's language names, e.g.
 `english`):

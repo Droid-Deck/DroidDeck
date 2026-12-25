@@ -1072,6 +1072,7 @@
     <string name="store_starting">جارٍ البدء…</string>
     <string name="store_categories">الفئات</string>
     <string name="store_unreachable">تعذّر الوصول إلى Flathub. تحقّق من اتصالك وحاول مرة أخرى.</string>
+    <string name="steam_store_unreachable">تعذّر الوصول إلى Steam. تحقّق من اتصالك وحاول مرة أخرى.</string>
     <string name="store_try_again">إعادة المحاولة</string>
     <string name="store_search_label">البحث في Flathub</string>
     <string name="store_search_placeholder">Firefox، ألعاب، محاكيات…</string>
@@ -3095,6 +3096,7 @@
     <string name="stores_kv_steam_on">تُضاف إلى Steam عند التثبيت (واجهة Deck + Steam Input)</string>
     <string name="stores_downloads_empty">لا توجد تنزيلات</string>
     <string name="stores_dl_paused">متوقِّف مؤقتًا</string>
+    <string name="stores_dl_waiting_network">في انتظار الاتصال بالشبكة…</string>
     <string name="stores_dl_queued">قيد الانتظار</string>
     <string name="stores_dl_queued_at">قيد الانتظار · #%1$d</string>
     <string name="stores_dl_cancelled">ملغى</string>

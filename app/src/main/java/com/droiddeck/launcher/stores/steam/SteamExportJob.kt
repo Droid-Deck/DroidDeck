@@ -30,13 +30,15 @@ internal class SteamExportJob(
     override fun run(handle: DownloadQueue.JobHandle): String? {
         handle.stage(DownloadStage.MANIFEST)
         if (SteamClient.clientMayRun()) throw IllegalStateException(app.getString(R.string.steam_store_close_steam))
-        val signIn = SteamEngine.signIn(app)
+        val signIn = SteamEngine.signIn(app, cancelled)
+        if (cancelled.get()) return null
         if (!signIn.optBoolean("ok")) {
             SteamStore.signInFailed(app, signIn.optString("error"))
             throw IllegalStateException(SteamStore.errorText(app, signIn))
         }
         val language = SteamClient.language(app)
-        val plan = SteamEngine.planFor(app, appId, language, os, branch)
+        val plan = SteamEngine.planFor(app, appId, language, os, branch, cancelled)
+        if (cancelled.get()) return null
         if (!plan.optBoolean("ok")) throw IllegalStateException(SteamStore.errorText(app, plan))
         plan.optLong("installBytes").takeIf { it > 0 }?.let { handle.diskSize(it) }
         if (cancelled.get()) return null
@@ -65,13 +67,20 @@ internal class SteamExportJob(
                 done.countDown()
             }
         }
-        val native = try {
-            SteamNative.nativeExport(
-                appId, language, os, branch, target.absolutePath, journal.absolutePath, "",
-                tier.networkWindow.coerceIn(1, 128), tier.processWorkers, listener,
-            )
+        val (native, refused) = try {
+            SteamEngine.start(app, cancelled) {
+                SteamNative.nativeExport(
+                    appId, language, os, branch, target.absolutePath, journal.absolutePath, "",
+                    tier.networkWindow.coerceIn(1, 128), tier.processWorkers, listener,
+                )
+            }
         } catch (e: UnsatisfiedLinkError) {
             throw IllegalStateException(SteamEngine.MISSING_TEXT)
+        }
+        if (refused != null) {
+            if (cancelled.get()) return null
+            SteamStore.signInFailed(app, refused.optString("error"))
+            throw IllegalStateException(SteamStore.errorText(app, refused))
         }
         if (native == 0L && done.count > 0L) throw IllegalStateException(SteamStore.errorText(app, parse(answer.get())))
         if (native != 0L) {
