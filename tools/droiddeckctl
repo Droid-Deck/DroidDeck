@@ -106,8 +106,12 @@ def encode_request(request: dict) -> str:
 def receiver_call(adb: str, serial: str, method: str, arg: str | None, request: dict | None, timeout: float) -> dict:
     """The agent bridge through a broadcast, for shells without the `content` command."""
     # Its receiver is registered by the running app; a broadcast does not start the app the way `content call` does
-    running = run_adb(adb, serial, "shell", f"pidof {PACKAGE}", timeout=30)
-    if not running.stdout.decode(errors="replace").strip():
+    for _ in range(3):
+        running = run_adb(adb, serial, "shell", f"pidof {PACKAGE}; echo checked", timeout=30).stdout.decode(errors="replace").split()
+        if "checked" in running:
+            break
+        time.sleep(1)
+    if running == ["checked"]:
         # Opening the launcher is what a person would do; the receiver is registered once the app runs
         print(f"{PACKAGE} is not running; opening it", file=sys.stderr)
         run_adb(adb, serial, "shell", "am", "start", "-W", "-n", f"{PACKAGE}/com.droiddeck.launcher.FrontEndActivity", timeout=60)
@@ -1648,8 +1652,15 @@ def execute(args: argparse.Namespace, adb: str, serial: str) -> dict:
     if command == "save":
         saves = (get_state(adb, serial)["session"].get("snapshot") or {}).get("saves", 0)
         checked(provider_call(adb, serial, "save"), "SAVE_FAILED")
-        state = wait_for_phase(adb, serial, "IDLE", args.timeout)
-        # the session ends whether the save worked or not: the app says which (builds that report it)
+
+        # a save refused before it began (too little storage, say) leaves the session running
+        def over(state: dict) -> bool:
+            told = state.get("session", {}).get("snapshot") or {}
+            return state.get("session", {}).get("phase") == "IDLE" or (
+                told.get("saves", 0) > saves and bool(told.get("lastFailure")))
+
+        state = wait_until(adb, serial, "IDLE", over, args.timeout)
+        # the app says whether the save worked (builds that report it)
         snapshot = get_state(adb, serial)["session"].get("snapshot")
         if snapshot is None:
             return add_serial(wait_for_artifacts(adb, serial, state, args.artifact_timeout), serial)

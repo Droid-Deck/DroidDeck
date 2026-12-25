@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/python3 /usr/local/bin/droiddeck-helper
 import fcntl
 import hashlib
 import json
@@ -1671,6 +1671,11 @@ def drop_ea_install_guards(prefix, env=None):
         return False
 
 
+def template_registry(tool, env):
+    arm64 = env.get("PROTON_USE_ARM64", "1") == "1" and platform.machine() == "aarch64" and os.path.isdir(os.path.join(tool, "files/bin-arm64"))
+    return os.path.join(tool, "files/share", "default_pfx_arm64" if arm64 else "default_pfx", "system.reg")
+
+
 def mark_install_scripts(command, env):
     if not any(arg.lower().replace("\\", "/").endswith("iscriptevaluator.exe") for arg in command):
         return []
@@ -1697,10 +1702,7 @@ def mark_install_scripts(command, env):
         print("droiddeck-game-env: EA app install script offered again", file=sys.stderr)
     tool = os.path.dirname(command[0])
     new_prefix = data and not os.path.isfile(os.path.join(data, "pfx", "system.reg"))
-    template = "default_pfx"
-    if env.get("PROTON_USE_ARM64", "1") == "1" and platform.machine() == "aarch64" and os.path.isdir(os.path.join(tool, "files/bin-arm64")):
-        template = "default_pfx_arm64"
-    if new_prefix and (need_ea or not os.path.isfile(os.path.join(tool, "files/share", template, "system.reg"))):
+    if new_prefix and (need_ea or not os.path.isfile(template_registry(tool, env))):
         try:
             subprocess.run([command[0], "run", "cmd.exe", "/c", "exit", "0"], env=env,
                            stdout=sys.stderr, stderr=sys.stderr, timeout=120, check=False)
@@ -1789,19 +1791,21 @@ def ea_install_entries(items, appid="", install_path=""):
     return guards, paths
 
 
-def run_keys(items, appid=""):
-    # (key, value name, MinimumHasRunValue or HasRunStringValue) of each "run process" entry; Steam runs the
-    # process unless the guard DWORD is at least that minimum or the HasRunStringKey matches HasRunStringValue.
+def run_entries(items, appid=""):
     appid = next((value for name, value in items if name.lower() == "appid" and isinstance(value, str)), appid)
-    found = set()
     for name, value in items:
         if not isinstance(value, list):
             continue
         if any(isinstance(v, str) and re.fullmatch(r"process [0-9]+", n.lower()) for n, v in value):
-            for key, val_name, expected in _entry_guards(name, value, appid):
-                found.add((key.lower(), val_name.lower(), expected))
-        found |= run_keys(value, appid)
-    return found
+            yield name, value, _entry_guards(name, value, appid)
+        yield from run_entries(value, appid)
+
+
+def run_keys(items, appid=""):
+    # (key, value name, MinimumHasRunValue or HasRunStringValue) of each "run process" entry; Steam runs the
+    # process unless the guard DWORD is at least that minimum or the HasRunStringKey matches HasRunStringValue.
+    return {(key.lower(), val_name.lower(), expected)
+            for _, _, guards in run_entries(items, appid) for key, val_name, expected in guards}
 
 
 def registry_section(line):
@@ -1898,6 +1902,30 @@ def install_scripts_done(scripts, env):
     except OSError:
         pass
     return all(only_guarded_runs(items) for items in parsed)
+
+
+def pending_installers(scripts, env, proton):
+    registry = os.path.join(env.get("STEAM_COMPAT_DATA_PATH", "/nonexistent"), "pfx/system.reg")
+    if not os.path.isfile(registry):
+        registry = template_registry(os.path.dirname(proton), env)
+    try:
+        values = registry_values(registry)
+    except OSError:
+        values = {}
+    pending = []
+    for path in scripts:
+        try:
+            entries = list(run_entries(read_vdf(Path(path).read_text(encoding="utf-8", errors="replace"))))
+        except (OSError, ValueError):
+            continue
+        for name, value, guards in entries:
+            if all(has_run(key.lower(), val_name.lower(), values, expected) for key, val_name, expected in guards):
+                continue
+            fields = {n.lower(): v for n, v in value if isinstance(v, str)}
+            steps = [" ".join(part for part in (os.path.basename(v.replace("\\", "/")), fields.get(n.replace("process", "command"), "")) if part)
+                     for n, v in fields.items() if re.fullmatch(r"process [0-9]+", n)]
+            pending.append("%s (%s)" % (name, ", ".join(steps)))
+    return pending
 
 
 def record_install_scripts(digest, env):
@@ -3475,6 +3503,8 @@ def main():
     if scripts and install_scripts_done(scripts, env):
         print("droiddeck-game-env: install scripts already run in this prefix; evaluator skipped", file=sys.stderr)
         return 0
+    for installer in pending_installers(scripts, effective_env, command[0]) if scripts else ():
+        print("droiddeck-game-env: installer not marked as run: %s" % installer, file=sys.stderr)
     if scripts and not env.get("DBUS_SESSION_BUS_ADDRESS"):
         # libdbus would autolaunch a session bus under the evaluator's reaper, which then waits for it
         # forever: Steam keeps seeing the app as running and cannot move or update it

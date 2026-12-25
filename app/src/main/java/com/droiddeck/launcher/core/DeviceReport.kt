@@ -242,6 +242,7 @@ object DeviceReport {
         k("Driver mode", SessionPrefs.gpuDriverMode(context) +
             (com.droiddeck.launcher.gpu.DriverPairs.recommendedKey(gpu, com.droiddeck.launcher.gpu.DriverPairs.from(
                 com.droiddeck.launcher.gpu.TurnipReleases.cached(context)))?.let { " (recommended pair: $it)" } ?: ""))
+        com.droiddeck.launcher.DriverMenus.autoNote?.let { k("  automatic pair", it) }
         val turnip = TurnipDriver(context)
         val androidChoice = SessionPrefs.androidDriver(context)
         val displayId = androidChoice.ifEmpty { turnip.autoId() }

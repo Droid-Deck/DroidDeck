@@ -426,6 +426,14 @@ class ThreadSignals {
             }
             if (!Arrays.equals(original, getAffinity(0)))
                 throw new AssertionError("restored mask mismatch");
+
+            // A mask with every bit gives a bound thread all the cores the kernel lets it use.
+            byte[] every = new byte[original.length];
+            Arrays.fill(every, (byte) -1);
+            if (setAffinity(peerMask) != 0 || setAffinity(every) != 0) throw new AssertionError("full mask refused");
+            byte[] back = getAffinity(0);
+            for (int i = 0; i < original.length; i++)
+                if ((original[i] & ~back[i]) != 0) throw new AssertionError("cores missing after a full mask");
         } finally {
             peer.destroyForcibly();
             peer.waitFor();

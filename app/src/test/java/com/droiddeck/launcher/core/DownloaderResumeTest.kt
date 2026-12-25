@@ -31,7 +31,10 @@ class DownloaderResumeTest {
     private var bodyStarted = CountDownLatch(1)
     private var continueBody = CountDownLatch(1)
 
+    private val recoveryWaits = Downloader.recoveryWaitsMs
+
     @Before fun setUp() {
+        Downloader.recoveryWaitsMs = longArrayOf()
         dir = Files.createTempDirectory("downloader-resume").toFile()
         server = ServerSocket(0)
         thread = Thread {
@@ -46,6 +49,7 @@ class DownloaderResumeTest {
     }
 
     @After fun tearDown() {
+        Downloader.recoveryWaitsMs = recoveryWaits
         server.close()
         dir.deleteRecursively()
     }
@@ -140,16 +144,16 @@ class DownloaderResumeTest {
         assertEquals(listOf<String?>(null, null), requests.toList())
     }
 
-    @Test fun switchingCandidateDoesNotAppendToDifferentSource() {
+    @Test fun anotherSourceWithTheSameStrongETagContinuesTheFile() {
         val first = "http://127.0.0.1:${server.localPort}/first"
         val second = "http://127.0.0.1:${server.localPort}/second"
         val target = File(dir, "runtime.tar.zst")
         val sha256 = MessageDigest.getInstance("SHA-256").digest(data).joinToString("") { "%02x".format(it.toInt() and 0xff) }
         assertFalse(Downloader.downloadFile(first, target, true, sha256, null))
-        misbehave = true
+        val kept = target.length()
         assertTrue(Downloader.downloadFile(second, target, true, sha256, null))
         assertArrayEquals(data, target.readBytes())
-        assertEquals(listOf<String?>(null, null), requests.toList())
+        assertEquals(listOf<String?>(null, "bytes=$kept-"), requests.toList())
     }
 
     @Test fun corruptCandidateFallsBackAfterChecksumMismatch() {

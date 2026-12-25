@@ -2170,6 +2170,32 @@ class GameEnvironmentTest(unittest.TestCase):
                                                   '"registry" { "HKEY_LOCAL_MACHINE\\\\Software\\\\Game" { "string" { "Path" "x" } } } "run process" {'))
             self.assertFalse(done([str(script)], env))
 
+    def test_installers_steam_still_runs_are_named(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "evaluatorscript_1.vdf"
+            script.write_text(self.SCRIPT.replace(
+                '"Setup" { "process 1" "%INSTALLDIR%\\\\setup.exe"',
+                '"Setup" { "MinimumHasRunValue" "2" "process 1" "%INSTALLDIR%\\\\redist\\\\setup.exe" "command 1" "/quiet"'))
+            prefix = Path(tmp) / "compat/pfx"
+            prefix.mkdir(parents=True)
+            env = {"STEAM_COMPAT_DATA_PATH": str(prefix.parent)}
+            proton = Path(tmp) / "tool/proton"
+            template = proton.parent / "files/share/default_pfx/system.reg"
+            template.parent.mkdir(parents=True)
+
+            def pending(scripts, env):
+                return MODULE["pending_installers"](scripts, env, str(proton))
+
+            self.assertEqual(pending([str(script)], env), ["x64 14.28.29334.0 (x64.cmd)", "Setup (setup.exe /quiet)"])
+            template.write_text(self.REDIST + self.SETUP)
+            self.assertEqual(pending([str(script)], env), ["Setup (setup.exe /quiet)"])
+            (prefix / "system.reg").write_text(self.SETUP)
+            self.assertEqual(pending([str(script)], env), ["x64 14.28.29334.0 (x64.cmd)", "Setup (setup.exe /quiet)"])
+            (prefix / "system.reg").write_text(self.REDIST + self.SETUP.replace("dword:00000001", "dword:00000002"))
+            self.assertEqual(pending([str(script)], env), [])
+            script.write_text('"a" { "b" }')
+            self.assertEqual(pending([str(script), str(script) + ".gone"], env), [])
+
     def test_install_scripts_need_their_dword_guards_satisfied(self):
         with tempfile.TemporaryDirectory() as tmp:
             script = Path(tmp) / "evaluatorscript_1.vdf"
@@ -2890,6 +2916,61 @@ class GameEnvironmentTest(unittest.TestCase):
             run(glibc_tool, "42")
             self.assertEqual((root / glibc_tool / unix).read_text(), "glibc so")
             self.assertFalse((root / glibc_tool / other).exists())
+
+    def test_component_swaps_keep_droiddeck_bionic_windows_files_read_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            component_dir = root / ".local/share/droiddeck-components"
+            component_dir.mkdir(parents=True)
+            files = {
+                "dxvk": "files/lib/wine/dxvk/i386-windows/d3d11.dll",
+                "vkd3d": "files/lib/wine/vkd3d-proton/aarch64-windows/d3d12.dll",
+                "fex": "files/lib/wine/aarch64-windows/libarm64ecfex.dll",
+            }
+            unix = "files/lib/wine/aarch64-unix/libarm64ecfex.so"
+            tools = ("DroidDeck-Bionic-12.8-r24", "DroidDeck-Proton-11-12.8")
+            rows = []
+            for tool in tools:
+                for comp, rel in list(files.items()) + [("fex", unix)]:
+                    target = root / tool / rel
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_text("bundled")
+                    target.chmod(0o444)
+                    for scope in ("*", "42"):
+                        source = root / ("%s-bionic-%s-%s" % (comp, Path(rel).suffix[1:], "own" if scope == "*" else "game"))
+                        source.write_text(source.name)
+                        rows.append("%s\t%s\tbuild-1\t%s\t%s\t%s\t%s\n" % (
+                            scope, tool, comp, rel, hashlib.sha256(source.read_bytes()).hexdigest(), source))
+                (root / tool / "version").write_text("1 build-1\n")
+            (component_dir / "desired.tsv").write_text("".join(rows))
+            script = COMPAT["DD_COMPONENTS_SETUP"] + '\nverb=waitforexitandrun; dd_components "$1"\n'
+            for app, name in (("42", "game"), ("43", "own"), ("42", "game")):
+                for tool in tools:
+                    subprocess.run(["bash", "-c", script, "test", str(root / tool)], check=True, capture_output=True,
+                                   env=dict(os.environ, HOME=str(root), STEAM_COMPAT_DATA_PATH="/steam/compatdata/" + app))
+                    modes = {}
+                    for comp, rel in files.items():
+                        self.assertEqual("%s-bionic-dll-%s" % (comp, name), (root / tool / rel).read_text())
+                        modes[comp] = (root / tool / rel).stat().st_mode & 0o777
+                    kept = 0o444 if tool.startswith("DroidDeck-Bionic") else 0o644
+                    self.assertEqual({"dxvk": kept, "vkd3d": kept, "fex": 0o644}, modes)
+                    self.assertEqual(0o755, (root / tool / unix).stat().st_mode & 0o777)
+            bionic = root / tools[0]
+            for name in ("chmod", "mv"):
+                shims = root / ("bin-" + name)
+                shims.mkdir()
+                calls = shims / "calls"
+                (shims / name).write_text('#!/bin/sh\nfor f; do case "$f" in *.dll.dd-new) stat -c %%a "$f" >> "%s" ;; esac; done\nexit 1\n' % calls)
+                (shims / name).chmod(0o755)
+                subprocess.run(["bash", "-c", script, "test", str(bionic)], check=True, capture_output=True,
+                               env=dict(os.environ, HOME=str(root), STEAM_COMPAT_DATA_PATH="/steam/compatdata/43",
+                                        PATH="%s:%s" % (shims, os.environ["PATH"])))
+                self.assertEqual(3, len(calls.read_text().split()))
+                for comp, rel in files.items():
+                    self.assertEqual("%s-bionic-dll-game" % comp, (bionic / rel).read_text())
+                    self.assertEqual(0o644 if comp == "fex" else 0o444, (bionic / rel).stat().st_mode & 0o777)
+                self.assertEqual([], list(bionic.rglob("*.dd-new")))
+            self.assertEqual(["444", "444", "644"], sorted(calls.read_text().split()))
 
     def test_component_scope_matches_environment_scope_for_shortcut_ids(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -4340,7 +4421,7 @@ class GameEnvironmentTest(unittest.TestCase):
             config.write_text(json.dumps({"version": 1, "shared": {"CUSTOM": "shared"}, "games": {"42": {"CUSTOM": "specific"}}}))
             wrappers = (tools / COMPAT["TOOL"] / COMPAT["LAUNCHER"], extra / COMPAT["EXTRA_WRAPPER"])
             for wrapper in wrappers:
-                wrapper.write_text(wrapper.read_text().replace("/usr/local/bin/droiddeck-game-env", str(BIN / "droiddeck-game-env")))
+                wrapper.write_text(wrapper.read_text().replace("/usr/local/bin/droiddeck-game-env", "%s %s" % (BIN / "droiddeck-helper", BIN / "droiddeck-game-env")))
                 result = subprocess.run([str(wrapper), "waitforexitandrun", "game with spaces.exe"],
                     env={"PATH": os.defpath, "HOME": tmp, "STEAM_COMPAT_DATA_PATH": "/compatdata/42", "STEAM_COMPAT_CLIENT_INSTALL_PATH": str(steam)},
                     text=True, capture_output=True)

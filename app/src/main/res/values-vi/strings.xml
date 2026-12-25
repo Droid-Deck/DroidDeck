@@ -811,6 +811,15 @@
     <string name="drawer_fxaa">FXAA (làm mượt cạnh)</string>
     <string name="drawer_toon">Viền hoạt hình</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">Cổ điển</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">LCD cầm tay</string>
+    <string name="drawer_crt_curvature">Độ cong CRT</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">Lọc texture</string>
     <string name="drawer_texture_hint">Game DirectX 9–11, từ lần khởi chạy kế tiếp.</string>
@@ -1913,7 +1922,7 @@
     <string name="second_key_clear">Xóa</string>
     <string name="game_sync_err_runtime">Cài runtime trước</string>
     <string name="game_sync_err_steam_library">Thư viện Steam không khả dụng</string>
-    <string name="game_sync_err_previous_sd">Thư viện SD trước đó không khả dụng</string>
+    <string name="game_sync_skipped">Đã bỏ qua vì không tìm thấy bộ nhớ: %1$s. Tệp game của chúng được giữ lại.</string>
     <string name="game_sync_err_game_storage">Lưu trữ game không khả dụng</string>
     <string name="game_sync_err_manifests">Manifest của Steam không khả dụng</string>
     <string name="content_system_many">Nhiều hệ máy</string>
@@ -4077,8 +4086,6 @@
     <string name="setup_bg_limit">Ứng dụng nền trong phiên</string>
     <string name="setup_bg_limit_hint">Trong khi phiên chạy, Android chỉ giữ tối đa chừng này ứng dụng trong bộ nhớ đệm và đóng phần còn lại để game có bộ nhớ của chúng. DroidDeck đặt lại giới hạn như cũ khi phiên kết thúc. Phải bật Gỡ lỗi qua mạng không dây.</string>
     <string name="setup_bg_limit_4">Tối đa 4</string>
-    <string name="setup_bg_limit_1">Tối đa 1</string>
-    <string name="setup_bg_limit_0">Không có</string>
     <string name="setup_adb_pair">Gỡ lỗi qua mạng không dây</string>
     <string name="setup_adb_pair_hint">Ghép nối DroidDeck với Gỡ lỗi qua mạng không dây của Android cho các tùy chọn ở trên. Giới hạn tiến trình con vẫn tắt.</string>
     <string name="setup_adb_pair_button">Ghép nối</string>

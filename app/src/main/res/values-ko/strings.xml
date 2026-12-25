@@ -811,6 +811,15 @@
     <string name="drawer_fxaa">FXAA(가장자리 보정)</string>
     <string name="drawer_toon">툰 윤곽선</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">클래식</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">휴대용 LCD</string>
+    <string name="drawer_crt_curvature">CRT 곡률</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">텍스처 필터링</string>
     <string name="drawer_texture_hint">DirectX 9–11 게임, 다음 실행부터 적용.</string>
@@ -1913,7 +1922,7 @@
     <string name="second_key_clear">지우기</string>
     <string name="game_sync_err_runtime">먼저 런타임을 설치하세요</string>
     <string name="game_sync_err_steam_library">Steam 라이브러리를 사용할 수 없습니다</string>
-    <string name="game_sync_err_previous_sd">이전 SD 라이브러리를 사용할 수 없습니다</string>
+    <string name="game_sync_skipped">저장소를 찾을 수 없어 건너뜀: %1$s. 해당 게임 파일은 유지됩니다.</string>
     <string name="game_sync_err_game_storage">게임 저장 공간을 사용할 수 없습니다</string>
     <string name="game_sync_err_manifests">Steam 매니페스트를 사용할 수 없습니다</string>
     <string name="content_system_many">다양한 기종</string>
@@ -4078,8 +4087,6 @@
     <string name="setup_bg_limit">세션 중 백그라운드 앱</string>
     <string name="setup_bg_limit_hint">세션이 실행되는 동안 Android가 캐시에 두는 앱을 이 개수까지로 제한하고 나머지는 닫아 게임이 그 메모리를 쓰게 합니다. 세션이 끝나면 원래대로 돌아갑니다. 무선 디버깅이 켜져 있어야 합니다.</string>
     <string name="setup_bg_limit_4">최대 4개</string>
-    <string name="setup_bg_limit_1">최대 1개</string>
-    <string name="setup_bg_limit_0">없음</string>
     <string name="setup_adb_pair">무선 디버깅</string>
     <string name="setup_adb_pair_hint">위 옵션을 위해 DroidDeck을 Android 무선 디버깅과 페어링합니다. 하위 프로세스 제한은 꺼진 상태로 유지됩니다.</string>
     <string name="setup_adb_pair_button">페어링</string>

@@ -813,6 +813,15 @@
     <string name="drawer_fxaa">FXAA (kantutjevning)</string>
     <string name="drawer_toon">Tegnefilm-konturer</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">Klassisk</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">Håndholdt LCD</string>
+    <string name="drawer_crt_curvature">CRT-krumning</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">Teksturfiltrering</string>
     <string name="drawer_texture_hint">DirectX 9–11-spill, fra neste gang de starter.</string>
@@ -1932,7 +1941,7 @@
     <string name="second_key_clear">Tøm</string>
     <string name="game_sync_err_runtime">Installer kjøretiden først</string>
     <string name="game_sync_err_steam_library">Steam-biblioteket er ikke tilgjengelig</string>
-    <string name="game_sync_err_previous_sd">Det forrige SD-biblioteket er ikke tilgjengelig</string>
+    <string name="game_sync_skipped">Hoppet over, fant ikke lagringen: %1$s. Spillfilene beholdes.</string>
     <string name="game_sync_err_game_storage">Spillagringen er ikke tilgjengelig</string>
     <string name="game_sync_err_manifests">Steam-manifestene er ikke tilgjengelige</string>
     <string name="content_system_many">Mange systemer</string>
@@ -4108,8 +4117,6 @@
     <string name="setup_bg_limit">Bakgrunnsapper under en sesjon</string>
     <string name="setup_bg_limit_hint">Mens en sesjon kjører, holder Android høyst så mange apper i hurtiglageret og lukker resten, slik at spillet får minnet deres. DroidDeck setter grensen tilbake slik den var når sesjonen avsluttes. Trådløs feilsøking må være på.</string>
     <string name="setup_bg_limit_4">Høyst 4</string>
-    <string name="setup_bg_limit_1">Høyst 1</string>
-    <string name="setup_bg_limit_0">Ingen</string>
     <string name="setup_adb_pair">Trådløs feilsøking</string>
     <string name="setup_adb_pair_hint">Kobler DroidDeck sammen med trådløs feilsøking i Android for valgene ovenfor. Grensen for underprosesser forblir av.</string>
     <string name="setup_adb_pair_button">Koble sammen</string>

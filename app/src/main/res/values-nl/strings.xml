@@ -813,6 +813,15 @@
     <string name="drawer_fxaa">FXAA (vloeiende randen)</string>
     <string name="drawer_toon">Toon-contouren</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">Klassiek</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">Handheld-LCD</string>
+    <string name="drawer_crt_curvature">CRT-kromming</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">Textuurfiltering</string>
     <string name="drawer_texture_hint">DirectX 9–11-games, vanaf hun volgende start.</string>
@@ -1932,7 +1941,7 @@
     <string name="second_key_clear">Wissen</string>
     <string name="game_sync_err_runtime">Installeer eerst de runtime</string>
     <string name="game_sync_err_steam_library">Steam-bibliotheek is niet beschikbaar</string>
-    <string name="game_sync_err_previous_sd">Vorige SD-bibliotheek is niet beschikbaar</string>
+    <string name="game_sync_skipped">Overgeslagen, opslag niet gevonden: %1$s. De gamebestanden blijven bewaard.</string>
     <string name="game_sync_err_game_storage">Gameopslag is niet beschikbaar</string>
     <string name="game_sync_err_manifests">Steam-manifesten zijn niet beschikbaar</string>
     <string name="content_system_many">Veel systemen</string>
@@ -4106,8 +4115,6 @@
     <string name="setup_bg_limit">Achtergrond-apps tijdens een sessie</string>
     <string name="setup_bg_limit_hint">Tijdens een sessie houdt Android maximaal dit aantal apps in de cache en sluit de rest, zodat de game hun geheugen krijgt. DroidDeck zet de limiet terug zoals hij was als de sessie eindigt. Draadloos debuggen moet aanstaan.</string>
     <string name="setup_bg_limit_4">Maximaal 4</string>
-    <string name="setup_bg_limit_1">Maximaal 1</string>
-    <string name="setup_bg_limit_0">Geen</string>
     <string name="setup_adb_pair">Draadloos debuggen</string>
     <string name="setup_adb_pair_hint">Koppelt DroidDeck aan Draadloos debuggen van Android voor de opties hierboven. De limiet voor subprocessen blijft uit.</string>
     <string name="setup_adb_pair_button">Koppelen</string>

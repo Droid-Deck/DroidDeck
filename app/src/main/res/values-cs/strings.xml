@@ -817,6 +817,15 @@
     <string name="drawer_fxaa">FXAA (vyhlazení hran)</string>
     <string name="drawer_toon">Kreslené obrysy</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">Klasický</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">Kapesní LCD</string>
+    <string name="drawer_crt_curvature">Zakřivení CRT</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">Filtrování textur</string>
     <string name="drawer_texture_hint">Hry na DirectX 9–11, od jejich dalšího spuštění.</string>
@@ -1972,7 +1981,7 @@
     <string name="second_key_clear">Vymazat</string>
     <string name="game_sync_err_runtime">Nejprve nainstalujte runtime</string>
     <string name="game_sync_err_steam_library">Knihovna Steamu není dostupná</string>
-    <string name="game_sync_err_previous_sd">Předchozí knihovna na SD kartě není dostupná</string>
+    <string name="game_sync_skipped">Přeskočeno, úložiště nenalezeno: %1$s. Jejich herní soubory zůstávají.</string>
     <string name="game_sync_err_game_storage">Úložiště her není dostupné</string>
     <string name="game_sync_err_manifests">Manifesty Steamu nejsou dostupné</string>
     <string name="content_system_many">Mnoho systémů</string>
@@ -4188,8 +4197,6 @@
     <string name="setup_bg_limit">Aplikace na pozadí během relace</string>
     <string name="setup_bg_limit_hint">Během relace Android ponechá v mezipaměti nejvýše tolik aplikací a ostatní zavře, aby hra dostala jejich paměť. Po skončení relace DroidDeck vrátí limit na původní hodnotu. Musí být zapnuté Bezdrátové ladění.</string>
     <string name="setup_bg_limit_4">Nejvýše 4</string>
-    <string name="setup_bg_limit_1">Nejvýše 1</string>
-    <string name="setup_bg_limit_0">Žádné</string>
     <string name="setup_adb_pair">Bezdrátové ladění</string>
     <string name="setup_adb_pair_hint">Spáruje DroidDeck s Bezdrátovým laděním Androidu pro výše uvedené možnosti. Omezení pro dětské procesy zůstane vypnuté.</string>
     <string name="setup_adb_pair_button">Spárovat</string>

@@ -815,6 +815,15 @@
     <string name="drawer_fxaa">FXAA (suavizado de bordes)</string>
     <string name="drawer_toon">Contornos toon</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">Clásico</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">LCD portátil</string>
+    <string name="drawer_crt_curvature">Curvatura CRT</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">Filtrado de texturas</string>
     <string name="drawer_texture_hint">Juegos DirectX 9–11, desde su próximo inicio.</string>
@@ -1952,7 +1961,7 @@
     <string name="second_key_clear">Borrar</string>
     <string name="game_sync_err_runtime">Instala primero el runtime</string>
     <string name="game_sync_err_steam_library">La biblioteca de Steam no está disponible</string>
-    <string name="game_sync_err_previous_sd">La biblioteca anterior de la SD no está disponible</string>
+    <string name="game_sync_skipped">Omitidos porque no se ha encontrado su almacenamiento: %1$s. Sus archivos de juego se conservan.</string>
     <string name="game_sync_err_game_storage">El almacenamiento de juegos no está disponible</string>
     <string name="game_sync_err_manifests">Los manifiestos de Steam no están disponibles</string>
     <string name="content_system_many">Varios sistemas</string>
@@ -4148,8 +4157,6 @@
     <string name="setup_bg_limit">Apps en segundo plano durante una sesión</string>
     <string name="setup_bg_limit_hint">Mientras una sesión está en marcha, Android mantiene en caché como máximo este número de apps y cierra las demás, para que el juego tenga su memoria. Se restablece al terminar la sesión. La depuración inalámbrica debe estar activada.</string>
     <string name="setup_bg_limit_4">Como máximo 4</string>
-    <string name="setup_bg_limit_1">Como máximo 1</string>
-    <string name="setup_bg_limit_0">Ninguna</string>
     <string name="setup_adb_pair">Depuración inalámbrica</string>
     <string name="setup_adb_pair_hint">Vincula DroidDeck con la depuración inalámbrica de Android para las opciones de arriba. El límite de procesos secundarios sigue desactivado.</string>
     <string name="setup_adb_pair_button">Vincular</string>
