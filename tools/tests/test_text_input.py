@@ -833,6 +833,22 @@ class TextInputTest(unittest.TestCase):
                 bridge.xtst.XTestFakeKeyEvent(state.handle, pressed, 0, 0)
                 bridge.lib.XSync(state.handle, 0)
 
+    def test_a_state_that_lags_behind_the_last_key_takes_no_other_keycode(self):
+        display = self.start_display()
+        consumer = self.consume(display)
+        bridge = runpy.run_path(str(HELPER))["XBridge"]()
+        self.addCleanup(bridge.close)
+        state = bridge.state(display)
+        modifiers, held = bridge.lock_modifiers, bridge.held_keys
+        lagging = lambda: time.monotonic() < state.typed_at + 0.01
+        keys = bridge.reserve_text(state, "HeLLo")
+        bridge.lock_modifiers = lambda handle: None if lagging() else modifiers(handle)
+        bridge.held_keys = lambda handle: set(range(8, 256)) if lagging() else held(handle)
+        self.assertTrue(bridge.type_text(state, "HeLLo", keys))
+        self.assertEqual({}, state.owned)
+        self.assertTrue(consumer.wait_for(5))
+        self.assertEqual("HeLLo", consumer.text())
+
     def test_a_key_pressed_on_the_way_takes_no_row_of_the_same_frame(self):
         display = self.start_display()
         consumer = self.consume(display)
@@ -898,6 +914,24 @@ class TextInputTest(unittest.TestCase):
         self.stop_helper(process)
         self.assertEqual(consumer.snapshot, consumer.keymap(),
                          "the bridge did not restore the keyboard map")
+
+    def test_a_frame_cancelled_while_it_waits_takes_no_older_key(self):
+        display = self.start_display()
+        bridge = runpy.run_path(str(HELPER))["XBridge"]()
+        self.addCleanup(bridge.close)
+        state = bridge.state(display)
+        character = 0x4E00
+        while bridge.empty_rows(state.handle, set(state.codes.values())):
+            self.assertIsNotNone(bridge.reserve_text(state, chr(character)))
+            character += 1
+        before = dict(state.codes)
+        asked = []
+        self.assertIsNone(bridge.reserve_text(state, chr(character),
+                                              cancelled=lambda: not asked.append(1)))
+        self.assertEqual([1], asked)
+        self.assertEqual(before, state.codes)
+        self.assertIsNotNone(bridge.reserve_text(state, chr(character), cancelled=lambda: False))
+        self.assertNotEqual(before, state.codes)
 
     def test_two_displays_route_to_the_format8_property(self):
         self.assert_routing(lambda root, display: root.set_string(FOCUS_PROPERTY, display))
@@ -1053,7 +1087,7 @@ class TextInputTest(unittest.TestCase):
             def layout_keys(self, state):
                 return {} if taps else {ord("a"): (38, 0), KEYSYM_RETURN: (36, 0), ord("b"): (56, 0)}
 
-            def still_types(self, handle, keysym, keycode, shift):
+            def still_types(self, state, keysym, keycode, shift):
                 return not taps
 
             def empty_rows(self, handle, used):
