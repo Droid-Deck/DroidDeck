@@ -820,17 +820,20 @@ class TextInputTest(unittest.TestCase):
 
     def check_caps_lock(self, text, layout=None):
         display = self.start_display()
-        if layout:
-            subprocess.run(["setxkbmap", "-display", display, "-layout", layout], check=True)
         xtst = ctypes.CDLL(ctypes.util.find_library("Xtst") or "libXtst.so.6")
         xtst.XTestFakeKeyEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int,
                                            ctypes.c_ulong]
         handle = self.lib.XOpenDisplay(display.encode())
         self.addCleanup(self.lib.XCloseDisplay, handle)
+        if layout:
+            # The connection above keeps the X server from resetting to its own layout.
+            subprocess.run(["setxkbmap", "-display", display, "-layout", layout], check=True)
         for down in (1, 0):
             xtst.XTestFakeKeyEvent(handle, 66, down, 0)  # Caps Lock
         self.lib.XSync(handle, 0)
         consumer = self.consume(display)
+        if layout == "de":
+            self.assertIn(ord("\u00df"), consumer.snapshot[2], "the German layout is not in use")
         socket_path = self.dir / "text-input.sock"
         self.start_helper(socket_path, display)
         self.assertEqual(ACK_OK, self.commit(socket_path, text))
