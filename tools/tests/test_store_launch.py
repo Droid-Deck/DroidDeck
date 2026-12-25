@@ -698,6 +698,7 @@ class SteamEa(unittest.TestCase):
                     self.assertIsNone(store.ea_program(folder, '[HKEY_LOCAL_MACHINE\\SOFTWARE\\EA\\Install Dir]' + path))
             for path in ('bin\\OLDER.EXE', 'Bin\\..\\bin\\Older.exe'):
                 self.assertTrue(store.ea_program(folder, path).samefile(folder / 'Bin/Older.exe'))
+            self.assertEqual(folder / 'Bin/Older.exe', store.ea_program(folder, 'Bin\\..\\bin\\Older.exe'))
 
     def test_an_offer_file_in_another_case_gives_the_id_ea_uses(self):
         with tempfile.TemporaryDirectory() as root:

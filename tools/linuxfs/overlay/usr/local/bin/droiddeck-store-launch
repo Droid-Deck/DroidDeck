@@ -1902,6 +1902,8 @@ def ea_program(folder, launch_path):
     exe = find_case(folder, relative) if relative else None
     try:
         inside = exe is not None and exe.is_file() and exe.resolve().is_relative_to(Path(folder).resolve())
+        if inside and ".." in Path(relative.replace("\\", "/")).parts:
+            exe = Path(folder) / exe.resolve().relative_to(Path(folder).resolve())
     except (OSError, RuntimeError):
         inside = False
     return exe if inside else None

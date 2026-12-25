@@ -901,6 +901,24 @@ class EaTest {
         dir.deleteRecursively()
     }
 
+    @Test fun aSteamCopysSavesStayWithTheAccountThatStartedIt() {
+        val app = RuntimeEnvironment.getApplication()
+        val saves = com.droiddeck.launcher.stores.CloudSaves
+        val prefs = saves.prefs(app, Store.EA)
+        val baseline = com.droiddeck.launcher.stores.CloudPlan.toJson(mapOf("Save.sav" to com.droiddeck.launcher.stores.CloudPlan.Entry("aa", 5L)))
+        prefs.edit().putString("cloud_baseline_game", baseline).apply()
+        assertFalse(saves.ownsSteamSaves(app, "game", "one"))
+        saves.ownSteamSaves(app, "game", "one")
+        saves.ownSteamSaves(app, "game", "one")
+        assertEquals(setOf("Save.sav"), saves.baseline(app, Store.EA, "game")!!.keys)
+        assertTrue(saves.ownsSteamSaves(app, "game", "one"))
+        assertFalse(saves.ownsSteamSaves(app, "game", "two"))
+        saves.ownSteamSaves(app, "game", "two")
+        assertTrue(saves.baseline(app, Store.EA, "game")!!.isEmpty())
+        assertTrue(saves.ownsSteamSaves(app, "game", "two"))
+        assertFalse(saves.ownsSteamSaves(app, "game", "one"))
+    }
+
     @Test fun aFirstSyncWithAnEmptyBaselineKeepsDifferingLocalSaves() {
         val local = mapOf("SaveGame00.sav" to com.droiddeck.launcher.stores.CloudPlan.Local("aa"), "Same.sav" to com.droiddeck.launcher.stores.CloudPlan.Local("cc"))
         val remote = mapOf(

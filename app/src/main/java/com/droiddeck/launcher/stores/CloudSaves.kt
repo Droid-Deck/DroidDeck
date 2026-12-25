@@ -57,7 +57,7 @@ object CloudSaves {
         return Library.protonPrefix(context, appId and 0xFFFFFFFFL)
     }
 
-    private fun prefs(context: Context, store: Store) = when (store) {
+    internal fun prefs(context: Context, store: Store) = when (store) {
         Store.GOG -> GogPrefs.get(context)
         Store.EA -> EaPrefs.get(context)
         else -> EpicPrefs.get(context)
@@ -398,9 +398,10 @@ object CloudSaves {
      * catalogue, the prefix from Steam's compatdata for [steam]'s app id, the install folder from its guest path.
      */
     fun steamDownload(context: Context, id: String, steam: JSONObject, claim: () -> Boolean = { true }): Result =
-        steamSync(context, id, steam, "down") { dir, cloud ->
+        steamSync(context, id, steam, "down") { dir, cloud, uid ->
             val scoped = steamScope(id, dir)
             val key = scope(Store.EA, scoped, dir)
+            ownSteamSaves(context, key, uid)
             // A Steam copy may already hold saves when it first syncs: an empty baseline keeps a local file that
             // differs from the cloud as a conflict instead of replacing it, while missing files still come down.
             if (baseline(context, Store.EA, key) == null) saveBaseline(context, Store.EA, key, emptyMap())
@@ -408,7 +409,22 @@ object CloudSaves {
         }
 
     fun steamUpload(context: Context, id: String, steam: JSONObject): Result =
-        steamSync(context, id, steam, "up") { dir, cloud -> upWith(context, Store.EA, steamScope(id, dir), dir, cloud, false) }
+        steamSync(context, id, steam, "up") { dir, cloud, uid ->
+            val scoped = steamScope(id, dir)
+            if (!ownsSteamSaves(context, scope(Store.EA, scoped, dir), uid)) Result("skipped", 0, 0, "account-changed")
+            else upWith(context, Store.EA, scoped, dir, cloud, false)
+        }
+
+    internal fun ownSteamSaves(context: Context, key: String, uid: String) {
+        val prefs = prefs(context, Store.EA)
+        val owner = prefs.getString("cloud_owner_$key", null)
+        if (owner == uid) return
+        if (owner != null) saveBaseline(context, Store.EA, key, emptyMap())
+        prefs.edit().putString("cloud_owner_$key", uid).apply()
+    }
+
+    internal fun ownsSteamSaves(context: Context, key: String, uid: String): Boolean =
+        prefs(context, Store.EA).getString("cloud_owner_$key", null) == uid
 
     /** Sync state per save folder, so two prefixes of the same Steam copy never share a baseline. */
     internal fun steamScope(id: String, dir: File): String =
@@ -435,7 +451,7 @@ object CloudSaves {
         return dir to (if (dir == null) "unresolved" else "ok")
     }
 
-    private fun steamSync(context: Context, id: String, steam: JSONObject, way: String, body: (File, CloudTransport) -> Result): Result {
+    private fun steamSync(context: Context, id: String, steam: JSONObject, way: String, body: (File, CloudTransport, String) -> Result): Result {
         val app = context.applicationContext
         val result = try {
             val rootfs = com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(app)
@@ -460,7 +476,7 @@ object CloudSaves {
                         else {
                             val cloud = EaCloud(token, uid, EaCloud.keys(offer.masterTitleId, offer.multiplayerId), base, rules, dir)
                             if (caseCollision(localFiles(dir).keys, cloud::wants)) Result("failed", 0, 0, "case-collision")
-                            else body(dir, cloud).also { if (it.result == "ok") markSynced(app, Store.EA, id) }
+                            else body(dir, cloud, uid).also { if (it.result == "ok") markSynced(app, Store.EA, id) }
                         }
                     }
                 }
