@@ -30,6 +30,12 @@ object OrphanReaper {
     internal fun hasOtherProcesses(pids: List<Int>?, ownPid: Int, signalable: (Int) -> Boolean): Boolean =
         pids == null || pids.any { it > 1 && it != ownPid && signalable(it) }
 
+    internal fun programName(cmdline: String): String {
+        val args = cmdline.split('\u0000')
+        val first = args.firstOrNull().orEmpty().ifEmpty { "?" }
+        return if (first.endsWith("/linker64")) args.getOrElse(1) { first } else first
+    }
+
     fun reap(reason: String, matching: (String) -> Boolean = { true }): Int {
         val me = android.os.Process.myPid()
         val uid = android.os.Process.myUid()
@@ -39,7 +45,7 @@ object OrphanReaper {
             val pid = entry.name.toIntOrNull() ?: return@forEach
             if (pid == me || pid <= 1 || pid in spared) return@forEach
             if (uidOf(pid) != uid) return@forEach
-            val name = try { File(entry, "cmdline").readText().substringBefore('\u0000') } catch (e: Exception) { "?" }
+            val name = try { programName(File(entry, "cmdline").readText()) } catch (e: Exception) { "?" }
             if (!matching(name)) return@forEach
             try {
                 android.os.Process.killProcess(pid)

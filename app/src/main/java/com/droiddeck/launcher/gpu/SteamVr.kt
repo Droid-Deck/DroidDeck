@@ -2,6 +2,9 @@ package com.droiddeck.launcher.gpu
 
 import android.content.Context
 import com.droiddeck.launcher.agent.AgentGuest
+import com.droiddeck.launcher.core.AddonPack
+import com.droiddeck.launcher.runtime.LinuxRuntime
+import com.droiddeck.launcher.session.SessionFiles
 import org.json.JSONObject
 
 object SteamVr {
@@ -34,9 +37,17 @@ object SteamVr {
 
     data class Report(val status: Status, val percent: Int? = null)
 
+    private fun ensureDriverStaged(context: Context) {
+        if (AddonPack.VR.installed(context) || !AddonPack.VR.available) return
+        if (AddonPack.VR.await(context)) {
+            LinuxRuntime.rootDir(context).takeIf { it.isDirectory }?.let { SessionFiles.stageVr(context, it) }
+        }
+    }
+
     fun status(context: Context): Status = report(context).status
 
     fun report(context: Context): Report = runCatching {
+        ensureDriverStaged(context)
         report(AgentGuest.call(context, JSONObject().put("kind", "vr").put("action", "status"), STATUS_TIMEOUT_MS))
     }.getOrDefault(Report(Status.UNAVAILABLE))
 
@@ -50,6 +61,7 @@ object SteamVr {
 
     fun run(context: Context, action: String): Boolean = runCatching {
         require(action in setOf("install", "start", "stop"))
+        if (action == "install" || action == "start") ensureDriverStaged(context)
         succeeded(action, AgentGuest.call(context, JSONObject().put("kind", "vr").put("action", action), ACTION_TIMEOUT_MS))
     }.getOrDefault(false)
 

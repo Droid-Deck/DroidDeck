@@ -9,6 +9,7 @@ import org.apache.commons.compress.compressors.zstandard.ZstdCompressorInputStre
 
 import java.io.BufferedInputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -23,6 +24,15 @@ public final class TarZst {
             return extract(in, destination);
         } catch (Exception e) {
             Log.e(TAG, "extract " + assetPath, e);
+            return false;
+        }
+    }
+
+    public static boolean extractFile(File archive, File destination) {
+        try (InputStream in = new FileInputStream(archive)) {
+            return extract(in, destination);
+        } catch (Exception e) {
+            Log.e(TAG, "extract " + archive, e);
             return false;
         }
     }

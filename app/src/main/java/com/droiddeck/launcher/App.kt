@@ -99,9 +99,18 @@ class App : Application() {
         val app = this
         Thread({
             runCatching {
-                if (com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(app).isDirectory) {
+                val root = com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(app)
+                if (com.droiddeck.launcher.core.DeviceSupport.adreno()) com.droiddeck.launcher.core.AddonPack.TURNIP.ensure(app)
+                if (com.droiddeck.launcher.session.QuestExperimental.isSupported()) com.droiddeck.launcher.core.AddonPack.VR.ensure(app)
+                if (com.droiddeck.launcher.sync.SyncPrefs.enabled(app)) com.droiddeck.launcher.core.AddonPack.SYNCTHING.ensure(app)
+                if (root.isDirectory) {
                     if (!com.droiddeck.launcher.runtime.LinuxRuntime.patchedProot(app)) com.droiddeck.launcher.core.AddonPack.PROOT.ensure(app)
                     com.droiddeck.launcher.core.AddonPack.DIRECTAUDIO.ensure(app)
+                    com.droiddeck.launcher.core.AddonPack.IME.ensure(app)
+                    if (com.droiddeck.launcher.runtime.DesktopCatalog.desktopInstalled(root)
+                        && com.droiddeck.launcher.core.DeviceSupport.mali()) {
+                        com.droiddeck.launcher.core.AddonPack.MALI_XWAYLAND.ensure(app)
+                    }
                     com.droiddeck.launcher.session.SessionFiles.ensureDirtStandIn(app)
                 }
                 if (com.droiddeck.launcher.stores.gog.GogComet.enabled(app)) com.droiddeck.launcher.core.AddonPack.COMET.ensure(app)

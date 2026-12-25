@@ -83,7 +83,12 @@ def stage(target=OVERLAY.parents[2] / 'app/src/main', overlay=OVERLAY, *, helper
 def check(apk, overlay=OVERLAY):
     errors = check_extraction(overlay, SESSION_FILES.read_text()) if overlay == OVERLAY else []
     with ZipFile(apk) as package:
+        names = set(package.namelist())
         for source, asset in source_assets(overlay, materialize=True).items():
+            if generated(source, overlay):
+                if asset in names:
+                    errors.append('packed component still in APK: ' + asset)
+                continue
             try:
                 content = package.read(asset)
             except KeyError:

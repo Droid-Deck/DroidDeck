@@ -14,6 +14,7 @@ import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.droiddeck.launcher.core.AddonPack
 import com.droiddeck.launcher.core.HostProcess
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.session.OrphanReaper
@@ -82,7 +83,16 @@ object Syncthing {
     fun logFile(context: Context) = File(home(context), "syncthing.log")
     private fun config(context: Context) = File(home(context), "config.xml")
     private fun guiSocket(context: Context) = File(home(context), "gui.sock")
-    private fun binary(context: Context) = File(context.applicationInfo.nativeLibraryDir, "libsyncthingnative.so")
+    private fun bundledBinary(context: Context) = File(context.applicationInfo.nativeLibraryDir, "libsyncthingnative.so")
+    private fun binary(context: Context) = bundledBinary(context).takeIf { it.isFile }
+        ?: AddonPack.SYNCTHING.file(context, "libsyncthingnative.so")
+
+    private fun command(context: Context, vararg args: String): List<String> {
+        val bin = binary(context)
+        val prefix = if (bin.parentFile == File(context.applicationInfo.nativeLibraryDir)) listOf(bin.path)
+            else HostProcess.dataExecutable(bin.path)
+        return prefix + args
+    }
 
     fun storageRoots(context: Context): List<File> =
         listOf(context.dataDir) + context.getExternalFilesDirs(null).filterNotNull().mapNotNull { it.parentFile }
@@ -263,9 +273,17 @@ object Syncthing {
     private fun launch(gen: Int) {
         val context = app
         try {
-            if (!binary(context).isFile) throw SyncthingFailure(FAILURE_MISSING)
+            if (!bundledBinary(context).isFile && !AddonPack.SYNCTHING.installed(context)) {
+                if (!AddonPack.SYNCTHING.available) throw SyncthingFailure(FAILURE_MISSING)
+                if (!AddonPack.SYNCTHING.await(context, { gen == generation })) {
+                    if (gen != generation) return
+                    throw SyncthingFailure(AddonPack.SYNCTHING.failure ?: FAILURE_MISSING)
+                }
+            }
+            val bin = binary(context)
+            if (!bin.isFile) throw SyncthingFailure(FAILURE_MISSING)
             if (process != null) throw SyncthingFailure(FAILURE_STILL_RUNNING)
-            val name = binary(context).name
+            val name = bin.name
             OrphanReaper.reap("stale Syncthing") { it.substringAfterLast('/') == name }
             home(context).mkdirs()
             folderRoot(context).mkdirs()
@@ -278,7 +296,7 @@ object Syncthing {
             val key = SyncthingConfig.apiKey(config(context)) ?: throw SyncthingFailure("config.xml has no API key")
             if (gen != generation) return
             rotateLog(context)
-            val child = ProcessBuilder(binary(context).path, "serve", "--no-browser", "--no-restart")
+            val child = ProcessBuilder(command(context, "serve", "--no-browser", "--no-restart"))
                 .redirectErrorStream(true)
                 .also { environment(context, it.environment()) }
                 .start()
@@ -310,7 +328,7 @@ object Syncthing {
 
     private fun generate(context: Context) {
         val output = File(home(context), "generate.log")
-        val child = ProcessBuilder(binary(context).path, "generate", "--gui-user", SyncthingConfig.GUI_USER, "--gui-password", "-")
+        val child = ProcessBuilder(command(context, "generate", "--gui-user", SyncthingConfig.GUI_USER, "--gui-password", "-"))
             .redirectErrorStream(true)
             .redirectOutput(output)
             .also { environment(context, it.environment()) }

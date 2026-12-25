@@ -3,9 +3,11 @@ package com.droiddeck.launcher.gpu;
 import android.content.Context;
 import android.net.Uri;
 import android.os.Environment;
+import android.os.Looper;
 import android.util.Log;
 
 import com.droiddeck.launcher.R;
+import com.droiddeck.launcher.core.AddonPack;
 import com.droiddeck.launcher.core.FileUtils;
 import com.droiddeck.launcher.core.TarZst;
 import com.droiddeck.launcher.session.QuestExperimental;
@@ -266,7 +268,19 @@ public final class TurnipDriver {
         File dir = new File(contentDir, id);
         if (!new File(dir, "meta.json").isFile()) {
             FileUtils.delete(dir);
-            if (!TarZst.extractAsset(context, "graphics_driver/adrenotools-" + id + ".tzst", dir)) {
+            if (!AddonPack.TURNIP.installed(context)) {
+                if (Looper.myLooper() != Looper.getMainLooper()) {
+                    AddonPack.TURNIP.awaitNow(context, () -> true);
+                } else {
+                    AddonPack.TURNIP.ensure(context);
+                }
+            }
+            File packed = AddonPack.TURNIP.installed(context)
+                    ? AddonPack.TURNIP.file(context, "adrenotools-" + id + ".tzst") : null;
+            boolean unpacked = (packed != null && packed.isFile())
+                    ? TarZst.extractFile(packed, dir)
+                    : TarZst.extractAsset(context, "graphics_driver/adrenotools-" + id + ".tzst", dir);
+            if (!unpacked) {
                 Log.e(TAG, "could not unpack " + id);
                 DriverSetupLog.write(context, "install.unpack-failed driver=" + id);
                 FileUtils.delete(dir);

@@ -15,16 +15,33 @@ PACKS = Path('app/build/packs')
 PACKED = {'assets/linuxfs/usr/local/lib/droiddeck-xbox/': 'xbox', 'assets/linuxfs/usr/local/lib/droiddeck-comet/': 'comet',
           'assets/linuxfs/usr/local/lib/droiddeck-ubisoft/': 'ubisoft', 'assets/linuxfs/usr/local/lib/droiddeck-rockstar/': 'rockstar',
           'assets/linuxfs/usr/local/lib/droiddeck-dirt/': 'dirt', 'assets/linuxfs/usr/local/lib/droiddeck-epic/': 'epic',
-          'assets/linuxfs/usr/local/lib/droiddeck-upscale/': 'upscale',
-          'assets/directaudio/': 'directaudio', 'assets/hybris/': 'powervr'}
+          'assets/linuxfs/usr/local/lib/droiddeck-upscale/': 'upscale', 'assets/linuxfs/usr/local/lib/droiddeck-vr/': 'vr',
+          'assets/directaudio/': 'directaudio', 'assets/hybris/': 'powervr',
+          'assets/desktop-removal/': 'desktop-removal', 'assets/graphics_driver/': 'turnip'}
+IME_PREFIXES = (
+    'assets/linuxfs/usr/local/lib/droiddeck-ime/',
+    'assets/linuxfs/usr/share/pyzy/',
+    'assets/linuxfs/usr/share/ibus-pinyin/',
+    'assets/linuxfs/usr/share/ibus/',
+    'assets/linuxfs/usr/local/share/licenses/droiddeck-ime/',
+)
+IME_FILES = (
+    'assets/linuxfs/usr/local/share/droiddeck/ime-files.json',
+    'assets/linuxfs/usr/local/share/droiddeck/ibus.profile',
+)
 # DrWeb flags proot itself as Tool.Linux.Proot; the app runs the pack's copy through Android's linker.
 PACKED_FILES = {'lib/arm64-v8a/libproot.so': ('proot', 'libproot.so')}
 # The loader is execve'd, which targetSdk 29+ allows only from the APK's native library directory.
 PROOT_LOADER = {'lib/arm64-v8a/libproot-loader.so': 'libproot-loader.so'}
-PACKED_LIBRARIES = ['lib/arm64-v8a/libopencv_java4.so', 'lib/arm64-v8a/libmediapipe_tasks_jni.so']
+PACKED_LIBRARIES = {
+    'lib/arm64-v8a/libopencv_java4.so': 'tracking',
+    'lib/arm64-v8a/libmediapipe_tasks_jni.so': 'tracking',
+    'lib/arm64-v8a/libjingle_peerconnection_so.so': 'webrtc',
+    'lib/arm64-v8a/libsyncthingnative.so': 'syncthing',
+}
 TEGRA_LIBRARIES = ['libdroiddeck_tegra_vtest.so', 'libdroiddeck_tegra_virgl.so', 'libdroiddeck_tegra_epoxy.so']
 PACK_NAMES = ['proot', 'directaudio', 'tracking', 'xbox', 'comet', 'butler', 'powervr', 'ubisoft', 'rockstar', 'dirt', 'epic',
-              'upscale', 'machlator']
+              'upscale', 'machlator', 'syncthing', 'webrtc', 'turnip', 'mali-xwayland', 'desktop-removal', 'vr', 'ime']
 MALI_SOURCE_PATHS = ['tools/venus/layer', 'tools/venus/build-layer.sh']
 SOURCE_PATHS = ['app/build.gradle', 'app/src/main/cpp/fakeinput_steam.cpp', 'app/src/main/assets/pulseaudio.tzst',
                 'tools/linuxfs', 'tools/proot', 'tools/aaudio-sink', 'tools/directaudio', 'tools/packs',
@@ -292,6 +309,12 @@ def windows_binaries(package):
     return found
 
 
+def ime_packed_member(name):
+    if name in IME_FILES or name.startswith(IME_PREFIXES):
+        return name[len('assets/linuxfs/'):]
+    return None
+
+
 def check_apk(apk, root=ROOT):
     data = verify(root)
     packs = {name: pack_digests(root, name) for name in PACK_NAMES
@@ -305,11 +328,19 @@ def check_apk(apk, root=ROOT):
             prefix = next((p for p in PACKED if name.startswith(p)), None)
             if prefix:
                 raise ValueError('APK still carries ' + name + ', which the ' + PACKED[prefix] + ' pack provides')
-        for library in PACKED_LIBRARIES:
+            if ime_packed_member(name) is not None:
+                raise ValueError('APK still carries ' + name + ', which the ime pack provides')
+        for library, pack in PACKED_LIBRARIES.items():
             if library in names:
-                raise ValueError('APK still carries ' + library + ', which the tracking pack provides')
-            if library.rsplit('/', 1)[1] not in packs['tracking']:
-                raise ValueError('Tracking pack missing ' + library)
+                raise ValueError('APK still carries ' + library + ', which the ' + pack + ' pack provides')
+            if library.rsplit('/', 1)[1] not in packs[pack]:
+                raise ValueError(pack.capitalize() + ' pack missing ' + library)
+        for member in ('linuxfs/usr/local/lib/droiddeck-x11-mesa-26.0.8/libgallium-26.0.8.so',
+                       'linuxfs/usr/local/libexec/droiddeck-panvk-x11/Xwayland'):
+            if 'assets/' + member in names:
+                raise ValueError('APK still carries assets/' + member + ', which the mali-xwayland pack provides')
+            if member not in packs['mali-xwayland']:
+                raise ValueError('Add-on pack mali-xwayland is missing ' + member)
         for name, output in data['outputs'].items():
             if name in PACKED_FILES:
                 pack, rel = PACKED_FILES[name]
@@ -317,6 +348,13 @@ def check_apk(apk, root=ROOT):
                     raise ValueError('APK still carries ' + name + ', which the ' + pack + ' pack provides')
                 if packs[pack].get(rel) != output['sha256']:
                     raise ValueError('Add-on pack ' + pack + ' is missing or has a stale ' + name)
+                continue
+            ime_rel = ime_packed_member(name)
+            if ime_rel is not None:
+                if name in names:
+                    raise ValueError('APK still carries ' + name + ', which the ime pack provides')
+                if packs.get('ime', {}).get(ime_rel) != output['sha256']:
+                    raise ValueError('Add-on pack ime is missing or has a stale ' + name)
                 continue
             prefix = next((p for p in PACKED if name.startswith(p)), None)
             if prefix:

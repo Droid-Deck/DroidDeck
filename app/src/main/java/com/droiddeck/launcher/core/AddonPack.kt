@@ -70,6 +70,7 @@ internal class AddonPack(
             .also { mutableState.value = it }
     }
 
+    @JvmOverloads
     fun ensure(context: Context, onReady: (Context) -> Unit = {}) = ensure(context, true, onReady)
 
     private fun ensure(context: Context, wait: Boolean, onReady: (Context) -> Unit = {}) {
@@ -212,5 +213,25 @@ internal class AddonPack(
         /** The Machlator runtime for macOS arm64 games (tools/packs/machlator), staged by MacGames. */
         val MACHLATOR = AddonPack("machlator", BuildConfig.PACK_MACHLATOR_SHA256, BuildConfig.PACK_MACHLATOR_SIZE,
             listOf("version", "machlator"))
+        val SYNCTHING = AddonPack("syncthing", BuildConfig.PACK_SYNCTHING_SHA256, BuildConfig.PACK_SYNCTHING_SIZE,
+            listOf("libsyncthingnative.so"))
+        val WEBRTC = AddonPack("webrtc", BuildConfig.PACK_WEBRTC_SHA256, BuildConfig.PACK_WEBRTC_SIZE,
+            listOf("libjingle_peerconnection_so.so"))
+        @JvmField
+        val TURNIP = AddonPack("turnip", BuildConfig.PACK_TURNIP_SHA256, BuildConfig.PACK_TURNIP_SIZE, listOf(
+            "adrenotools-turnip25.1.0.tzst", "adrenotools-turnip-sdk36.tzst",
+            "adrenotools-turnip25.1.0-quest1.tzst", "adrenotools-turnip26.3.0-a6xx.tzst",
+            "adrenotools-turnip26.3.0-quest2.tzst"))
+        val MALI_XWAYLAND = AddonPack("mali-xwayland", BuildConfig.PACK_MALI_XWAYLAND_SHA256, BuildConfig.PACK_MALI_XWAYLAND_SIZE, listOf(
+            "linuxfs/usr/local/lib/droiddeck-x11-mesa-26.0.8/libgallium-26.0.8.so",
+            "linuxfs/usr/local/libexec/droiddeck-panvk-x11/Xwayland"))
+        val DESKTOP_REMOVAL = AddonPack("desktop-removal", BuildConfig.PACK_DESKTOP_REMOVAL_SHA256, BuildConfig.PACK_DESKTOP_REMOVAL_SIZE, listOf(
+            "lxqt-r1.tsv.gzip", "kde-remove.tsv.gzip", "kde-keep.txt.gzip", "emulators-keep.txt.gzip",
+            "versions.txt", "sources.json"))
+        val VR = AddonPack("vr", BuildConfig.PACK_VR_SHA256, BuildConfig.PACK_VR_SIZE, listOf(
+            "droiddeck/bin/linuxarm64/driver_droiddeck.so", "layer/libVkLayer_droiddeck_vr.so"))
+        @JvmField
+        val IME = AddonPack("ime", BuildConfig.PACK_IME_SHA256, BuildConfig.PACK_IME_SIZE, listOf(
+            "usr/local/share/droiddeck/ime-files.json", "usr/local/lib/droiddeck-ime/ibus-engine-pinyin"))
     }
 }

@@ -9,6 +9,8 @@ out=$(cd "$out" && pwd)
 linuxfs="$repo/app/src/main/assets/linuxfs/usr/local/lib"
 # shellcheck source=tracking/release.env
 source "$here/tracking/release.env"
+# shellcheck source=webrtc/release.env
+source "$here/webrtc/release.env"
 # shellcheck source=butler/release.env
 source "$here/butler/release.env"
 # shellcheck source=zstd/release.env
@@ -121,3 +123,73 @@ fetch "https://github.com/$MACHLATOR_REPO/releases/download/$MACHLATOR_VERSION/m
 tar -xzf "$work/machlator.tar.gz" -C "$work/machlator" --strip-components=1 machlator/machlator machlator/version \
     machlator/lib
 pack machlator "$work/machlator" version machlator
+
+mkdir "$work/syncthing"
+install -m755 "$repo/app/src/main/jniLibs/arm64-v8a/libsyncthingnative.so" "$work/syncthing/"
+pack syncthing "$work/syncthing" libsyncthingnative.so
+
+mkdir "$work/webrtc"
+webrtc_path="io/github/webrtc-sdk/android/${WEBRTC_VERSION}/android-${WEBRTC_VERSION}.aar"
+fetch "https://repo.maven.apache.org/maven2/$webrtc_path" "$WEBRTC_AAR_SHA256" "$work/webrtc.aar" \
+    "https://maven-central.storage-download.googleapis.com/maven2/$webrtc_path"
+unzip -q -j "$work/webrtc.aar" jni/arm64-v8a/libjingle_peerconnection_so.so -d "$work/webrtc"
+chmod 0644 "$work/webrtc/libjingle_peerconnection_so.so"
+pack webrtc "$work/webrtc" libjingle_peerconnection_so.so
+
+mkdir "$work/turnip"
+cp "$repo/app/src/main/assets/graphics_driver/"*.tzst "$work/turnip/"
+cp "$repo/app/build/prepared-assets/graphics_driver/"*.tzst "$work/turnip/"
+chmod 0644 "$work/turnip/"*.tzst
+pack turnip "$work/turnip" \
+    adrenotools-turnip25.1.0.tzst adrenotools-turnip-sdk36.tzst \
+    adrenotools-turnip25.1.0-quest1.tzst adrenotools-turnip26.3.0-a6xx.tzst adrenotools-turnip26.3.0-quest2.tzst
+
+mkdir "$work/mali-xwayland"
+python3 -I - "$repo" "$work/mali-xwayland" <<'EOF'
+import importlib.util, os, shutil, sys
+from pathlib import Path
+repo, dest = Path(sys.argv[1]), Path(sys.argv[2])
+spec = importlib.util.spec_from_file_location('mali_assets', repo / 'tools/mali-xwayland/assets.py')
+mali = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mali)
+pin = mali.read_release(repo)
+files = mali.assets(repo, pin, os.getenv('DROIDDECK_MALI_XWAYLAND_ARCHIVE'), materialize=True)
+for source, asset in files.items():
+    rel = asset.removeprefix('assets/')
+    target = dest / rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, target)
+    target.chmod(0o755 if rel.startswith('linuxfs/') else 0o644)
+EOF
+pack mali-xwayland "$work/mali-xwayland" \
+    linuxfs/usr/local/lib/droiddeck-x11-mesa-26.0.8/libgallium-26.0.8.so \
+    linuxfs/usr/local/libexec/droiddeck-panvk-x11/Xwayland
+
+pack desktop-removal "$repo/app/src/main/assets/desktop-removal" \
+    lxqt-r1.tsv.gzip kde-remove.tsv.gzip kde-keep.txt.gzip emulators-keep.txt.gzip versions.txt sources.json
+
+pack vr "$linuxfs/droiddeck-vr" \
+    droiddeck/bin/linuxarm64/driver_droiddeck.so layer/libVkLayer_droiddeck_vr.so
+
+mkdir "$work/ime"
+python3 -I - "$repo/app/src/main/assets/linuxfs" "$work/ime" <<'EOF'
+import json, shutil, sys
+from pathlib import Path
+src, dest = Path(sys.argv[1]), Path(sys.argv[2])
+manifest_rel = 'usr/local/share/droiddeck/ime-files.json'
+manifest = src / manifest_rel
+data = json.loads(manifest.read_text())
+entries = {manifest_rel: '644'}
+for rel, meta in data['files'].items():
+    entries[rel] = meta.get('mode', '644')
+for rel, mode_str in entries.items():
+    source = src / rel
+    if not source.is_file():
+        sys.exit(f"ime pack: {source} is missing")
+    target = dest / rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, target)
+    mode = int(mode_str, 8)
+    target.chmod(0o755 if (mode & 0o111) else 0o644)
+EOF
+pack ime "$work/ime" usr/local/share/droiddeck/ime-files.json usr/local/lib/droiddeck-ime/ibus-engine-pinyin

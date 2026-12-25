@@ -664,6 +664,20 @@ class SessionService : Service() {
         val directAudioPack = AddonPack.DIRECTAUDIO.awaitNow(this, stillStarting)
         val systemVulkan = SystemVulkanDriver.usesDefault(SessionPrefs.linuxDriver(this))
         val powerVrPack = !systemVulkan || (stillStarting() && AddonPack.POWERVR.awaitNow(this, stillStarting))
+        if (stillStarting() && com.droiddeck.launcher.core.DeviceSupport.adreno()) {
+            AddonPack.TURNIP.awaitNow(this, stillStarting)
+        }
+        if (stillStarting() && com.droiddeck.launcher.runtime.DesktopCatalog.desktopInstalled(root)
+            && com.droiddeck.launcher.core.DeviceSupport.mali()
+            && SessionPrefs.xwaylandRedraw(this) != SessionPrefs.XwaylandRedraw.OFF) {
+            AddonPack.MALI_XWAYLAND.awaitNow(this, stillStarting)
+        }
+        if (stillStarting() && (SessionState.steamVr || QuestExperimental.isSupported()
+            || com.droiddeck.launcher.glasses.Glasses.state.value.connected
+            || SessionPrefs.cardboard(this) != com.droiddeck.launcher.gpu.Cardboard.OFF)) {
+            AddonPack.VR.awaitNow(this, stillStarting)
+        }
+        if (stillStarting()) AddonPack.IME.awaitNow(this, stillStarting)
         if (!stillStarting()) {
             Log.i(TAG, "session stopped while add-on packs were downloading")
             return
