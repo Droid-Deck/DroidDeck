@@ -3,6 +3,7 @@ package com.droiddeck.launcher.agent
 import android.os.Looper
 import com.droiddeck.launcher.core.AddonPack
 import com.droiddeck.launcher.runtime.LinuxRuntime
+import com.droiddeck.launcher.runtime.LinuxRuntimeInstaller
 import java.io.File
 import java.io.IOException
 import org.junit.Assert.assertEquals
@@ -41,6 +42,24 @@ class AgentGuestStartTest {
             AgentHost.guest(app, listOf("true"), connectAdb = false, requirePatchedProot = true, stillRunning = { ++checks < 2 })
         }
         assertEquals(2, checks)
+    }
+
+    @Test(timeout = 20_000) fun aTurnWaitsForTheRuntimeToBeReady() {
+        patchedProot()
+        val maintenance = LinuxRuntimeInstaller.beginMaintenance(app, "busy")!!
+        var checks = 0
+        val stopped = assertThrows(IOException::class.java) {
+            AgentHost.guest(app, listOf("true"), connectAdb = false, requirePatchedProot = true, stillRunning = {
+                if (++checks == 3) {
+                    assertFalse(File(root, "etc/resolv.conf").exists())
+                    maintenance.run(null) { null }
+                }
+                checks < 5
+            })
+        }
+        assertEquals("The command was stopped before it started.", stopped.message)
+        assertTrue(File(root, "etc/resolv.conf").isFile)
+        assertFalse(LinuxRuntimeInstaller.isBusy())
     }
 
     @Test fun aTurnHoldsTheRuntimeUntilItIsStopped() {

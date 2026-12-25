@@ -9,6 +9,8 @@ PROOT = Path(__file__).resolve().parents[1] / "proot"
 
 PROGRAM = r"""
 #include <arpa/inet.h>
+#include <pthread.h>
+#include <signal.h>
 #include <stdio.h>
 #include <sys/wait.h>
 #include "guest_dns_port.h"
@@ -92,6 +94,39 @@ static void print_reclaimed(void) {
   printf(" %d\n", kept);
 }
 
+static int told[2];
+
+static void *hold_socket(void *unused) {
+  int fd;
+  ino_t inode = ask(&fd);
+  (void) unused;
+  usleep(200000);
+  if (write(told[1], &inode, sizeof(inode)) != sizeof(inode)) _exit(1);
+  pause();
+  return NULL;
+}
+
+static void print_outlived(void) {
+  ino_t inode = 0;
+  int fd;
+  if (pipe(told) != 0) return;
+  pid_t child = fork();
+  if (child == 0) {
+    pthread_t thread;
+    pthread_create(&thread, NULL, hold_socket, NULL);
+    pthread_exit(NULL);
+  }
+  if (read(told[0], &inode, sizeof(inode)) != sizeof(inode)) return;
+  guest_dns_remember(&sockets, inode, 40123);
+  for (int i = 0; i < 3000; i++) {
+    ask(&fd);
+    close(fd);
+  }
+  printf("%d\n", guest_dns_was_redirected(sockets, inode, 40123));
+  kill(child, SIGKILL);
+  waitpid(child, NULL, 0);
+}
+
 int main(int argc, char **argv) {
   printf("%d%d%d\n", redirected(AF_INET, "127.0.0.1", 0), redirected(AF_INET6, "::1", 0),
          redirected(AF_INET6, "::ffff:127.0.0.1", 0));
@@ -102,6 +137,7 @@ int main(int argc, char **argv) {
          redirected(AF_INET, "127.0.0.1", 4));
   print_sockets();
   print_reclaimed();
+  print_outlived();
   for (int i = 1; i < argc; i++) printf("%d\n", ntohs(guest_dns_read_port(argv[i])));
   return 0;
 }
@@ -116,11 +152,11 @@ class ProotGuestDnsPortTest(unittest.TestCase):
             source = root / "probe.c"
             source.write_text(PROGRAM)
             program = root / "probe"
-            subprocess.run(["cc", "-D_GNU_SOURCE", "-Wall", "-Wextra", "-Werror", "-I", str(PROOT),
+            subprocess.run(["cc", "-D_GNU_SOURCE", "-Wall", "-Wextra", "-Werror", "-pthread", "-I", str(PROOT),
                             "-o", str(program), str(source)], check=True)
             ports = ["40123", "", "70000", "40123junk", "0", "-1"]
             out = subprocess.run([str(program), *ports], check=True, capture_output=True, text=True, timeout=10)
-            self.assertEqual("111\n000\n00000\n100001111\n1011 600\n40123\n0\n0\n0\n0\n0\n", out.stdout)
+            self.assertEqual("111\n000\n00000\n100001111\n1011 600\n1\n40123\n0\n0\n0\n0\n0\n", out.stdout)
 
 
 if __name__ == "__main__":

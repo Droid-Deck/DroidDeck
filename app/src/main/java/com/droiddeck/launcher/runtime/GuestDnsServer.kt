@@ -284,7 +284,15 @@ internal class GuestDnsServer private constructor(
             Thread({
                 try {
                     channel.lock()
-                    synchronized(shared) { if (entry.channel === channel) serve(root, entry, ownedPort(channel)) }
+                    synchronized(shared) {
+                        if (entry.channel === channel) {
+                            if (ownerKey(root) == entry.owner) serve(root, entry, ownedPort(channel))
+                            else {
+                                withdraw(root, entry)
+                                claim(root, entry)
+                            }
+                        }
+                    }
                 } catch (e: IOException) {
                     synchronized(shared) {
                         if (entry.channel === channel) {

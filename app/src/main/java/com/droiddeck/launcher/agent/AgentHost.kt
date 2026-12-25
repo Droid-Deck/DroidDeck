@@ -15,6 +15,7 @@ import com.droiddeck.launcher.R
 import com.droiddeck.launcher.core.AddonPack
 import com.droiddeck.launcher.runtime.GuestDnsServer
 import com.droiddeck.launcher.runtime.LinuxRuntime
+import com.droiddeck.launcher.runtime.LinuxRuntimeInstaller
 import com.droiddeck.launcher.session.OrphanReaper
 import com.droiddeck.launcher.session.SessionPrefs
 import java.io.File
@@ -68,6 +69,7 @@ object AgentHost {
     internal const val GUEST_PATH = "/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
     private const val TICK_MS = 1_000L
     private const val IDLE_TICK_MS = 5_000L
+    private const val RUNTIME_POLL_MS = 200L
 
     /** Where the agent runs and what the user sees, which no file in the checkout tells it. */
     @VisibleForTesting
@@ -569,6 +571,7 @@ object AgentHost {
         app: Context, command: List<String>, workdir: String = "/root", connectAdb: Boolean = true,
         fakeRoot: Boolean = false, requirePatchedProot: Boolean = false, stillRunning: () -> Boolean = { true },
     ): ProcessBuilder {
+        while (requirePatchedProot && stillRunning() && LinuxRuntimeInstaller.isBusy()) Thread.sleep(RUNTIME_POLL_MS)
         if (requirePatchedProot && (!AddonPack.PROOT.await(app, stillRunning) || !LinuxRuntime.patchedProot(app))) throw IOException(
             "Couldn't install the pinned PRoot runtime with DNS redirection. Check your connection and try again. ${AddonPack.PROOT.failure.orEmpty()}")
         val adb = AgentAdb.prepare(app)

@@ -70,6 +70,29 @@ static inline ino_t guest_dns_socket_inode(pid_t pid, int fd)
 	return stat(link, &status) == 0 && S_ISSOCK(status.st_mode) ? status.st_ino : 0;
 }
 
+static inline void guest_dns_mark_open(struct guest_dns_socket *sockets, int pid, int task)
+{
+	struct guest_dns_socket *known;
+	struct dirent *file;
+	char text[64];
+	DIR *files;
+
+	snprintf(text, sizeof(text), "/proc/%d/task/%d/fd", pid, task);
+	files = opendir(text);
+	while (files != NULL && (file = readdir(files)) != NULL) {
+		const ssize_t length = readlinkat(dirfd(files), file->d_name, text, sizeof(text) - 1);
+		unsigned long inode;
+
+		text[length > 0 ? length : 0] = '\0';
+		if (sscanf(text, "socket:[%lu]", &inode) != 1)
+			continue;
+		for (known = sockets; known != NULL; known = known->next)
+			known->open |= known->inode == inode;
+	}
+	if (files != NULL)
+		closedir(files);
+}
+
 static inline size_t guest_dns_drop_closed(struct guest_dns_socket **sockets)
 {
 	DIR *processes = opendir("/proc");
@@ -82,24 +105,20 @@ static inline size_t guest_dns_drop_closed(struct guest_dns_socket **sockets)
 		known->open = processes == NULL;
 	while (processes != NULL && (process = readdir(processes)) != NULL) {
 		const int pid = atoi(process->d_name);
-		struct dirent *file;
+		struct dirent *thread;
 		char text[40];
-		DIR *files;
+		DIR *threads;
 
-		snprintf(text, sizeof(text), "/proc/%d/fd", pid);
-		files = pid > 0 ? opendir(text) : NULL;
-		while (files != NULL && (file = readdir(files)) != NULL) {
-			const ssize_t length = readlinkat(dirfd(files), file->d_name, text, sizeof(text) - 1);
-			unsigned long inode;
+		snprintf(text, sizeof(text), "/proc/%d/task", pid);
+		threads = pid > 0 ? opendir(text) : NULL;
+		while (threads != NULL && (thread = readdir(threads)) != NULL) {
+			const int task = atoi(thread->d_name);
 
-			text[length > 0 ? length : 0] = '\0';
-			if (sscanf(text, "socket:[%lu]", &inode) != 1)
-				continue;
-			for (known = *sockets; known != NULL; known = known->next)
-				known->open |= known->inode == inode;
+			if (task > 0)
+				guest_dns_mark_open(*sockets, pid, task);
 		}
-		if (files != NULL)
-			closedir(files);
+		if (threads != NULL)
+			closedir(threads);
 	}
 	if (processes != NULL)
 		closedir(processes);

@@ -388,6 +388,31 @@ class GuestDnsServerTest {
         assertFalse(file.exists())
     }
 
+    @Test(timeout = 30_000) fun aWaiterOnAReplacedTreeLeavesTheNewOwnersPortAlone() {
+        val file = temporary.root.resolve(GuestDnsServer.PORT_FILE)
+        val directory = file.parentFile!!.apply { mkdirs() }
+        val owner = file.resolveSibling(".droiddeck-dns-server")
+        val before = holder(owner)
+        var after: Process? = null
+        try {
+            GuestDnsServer.acquire(temporary.root)
+            assertTrue(directory.renameTo(temporary.root.resolve("replaced")))
+            directory.mkdirs()
+            after = holder(owner)
+            file.writeText("1\n")
+            before.destroyForcibly().waitFor()
+            Thread.sleep(500)
+            assertEquals("1", file.readText().trim())
+            assertTrue(after.isAlive)
+            after.destroyForcibly().waitFor()
+            assertTrue(within(5) { runCatching { answersOn(file.readText().trim().toInt()) }.isSuccess })
+        } finally {
+            GuestDnsServer.release(temporary.root)
+            before.destroyForcibly()
+            after?.destroyForcibly()
+        }
+    }
+
     @Test fun stoppingWhileAnotherProcessOwnsTheServerLeavesItAlone() {
         val before = dnsThreads()
         val file = temporary.root.resolve(GuestDnsServer.PORT_FILE).apply { parentFile!!.mkdirs(); writeText("1\n") }

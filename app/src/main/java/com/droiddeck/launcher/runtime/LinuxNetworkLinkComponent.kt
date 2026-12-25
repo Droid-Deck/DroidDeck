@@ -26,6 +26,10 @@ import java.io.IOException
 import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.file.Files
+import java.nio.file.StandardOpenOption
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -322,9 +326,11 @@ class LinuxNetworkLinkComponent(
             synchronized(WRITES) {
                 if (runCatching { file.isFile && file.readText() == text }.getOrDefault(false)) return
                 val staged = File(file.path + ".staged")
-                java.io.FileOutputStream(staged).use { out ->
-                    out.write(text.toByteArray())
-                    out.fd.sync()
+                Files.deleteIfExists(staged.toPath())
+                FileChannel.open(staged.toPath(), StandardOpenOption.WRITE, StandardOpenOption.CREATE_NEW).use { out ->
+                    val bytes = ByteBuffer.wrap(text.toByteArray())
+                    while (bytes.hasRemaining()) out.write(bytes)
+                    out.force(true)
                 }
                 if (!staged.renameTo(file)) throw IOException("Could not replace $file")
             }
