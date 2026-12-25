@@ -13,7 +13,12 @@ object SecondaryLibrary {
         "4185400" to "SteamLinuxRuntime_4-arm64",
         "4427310" to "Proton Experimental (ARM64)",
         "4628740" to "Proton 11.0 (ARM64)",
+        "4183110" to "SteamLinuxRuntime_4",
         "1628350" to "SteamLinuxRuntime_sniper",
+        "1391110" to "SteamLinuxRuntime_soldier",
+        "1070560" to "SteamLinuxRuntime",
+        "1826330" to "Proton EasyAntiCheat Runtime",
+        "1161040" to "Proton BattlEye Runtime",
         "3127680" to "FEX-Emu",
     )
 

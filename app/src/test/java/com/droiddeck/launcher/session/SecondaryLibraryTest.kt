@@ -176,6 +176,22 @@ class SecondaryLibraryTest {
         assertTrue(binds.contains("$private/steamapps/common/SteamLinuxRuntime_sniper:/mnt/droiddeck-sd/steamapps/common/SteamLinuxRuntime_sniper"))
     }
 
+    @Test fun runtimesNotInstalledYetAreStagedWhereTheirLinksCanBeMade() {
+        val files = tmp.newFolder("files")
+        val library = tmp.newFolder("shared")
+        val private = SecondaryLibrary.privateRoot(files, library)
+        val binds = SecondaryLibrary.binds(files, library, listOf("/mnt/droiddeck-sd"))
+        for ((id, dir) in listOf(
+            "4183110" to "SteamLinuxRuntime_4", "1628350" to "SteamLinuxRuntime_sniper",
+            "1391110" to "SteamLinuxRuntime_soldier", "1070560" to "SteamLinuxRuntime",
+            "1826330" to "Proton EasyAntiCheat Runtime", "1161040" to "Proton BattlEye Runtime",
+        )) for (path in listOf("steamapps/common/$dir", "steamapps/downloading/$id")) {
+            assertTrue(path, binds.contains("$private/$path:/mnt/droiddeck-sd/$path"))
+            assertTrue(path, File(private, path).isDirectory)
+        }
+        assertFalse(binds.any { "/steamapps/common/Some Game" in it })
+    }
+
     @Test fun deletingAStagedDepotDoesNotRestoreTheOldSharedDownload() {
         val files = tmp.newFolder("files")
         val library = tmp.newFolder("card")
