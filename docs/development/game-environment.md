@@ -140,12 +140,15 @@ prefix. The restore pass checks file metadata only for DLLs with a matching
 incompatible DLLs, including those without a backup.
 
 Before each launch, DroidDeck also keeps a compressed copy of the prefix's
-registry files in `pfx/.droiddeck-registry`, flushed to storage. Wine replaces
-these files without flushing them, so a power loss can leave them empty or filled
-with zeros, and Wine then refuses the whole prefix. An unreadable registry file is
-replaced with the last good copy, or with the one the selected Proton ships. In
-the second case the install records are cleared so that the game's installers run
-again. Game files and saves in the prefix are not touched.
+registry files in `pfx/.droiddeck-registry.zip`, together with the records of what
+was installed into them, and flushes it to storage. Wine replaces the registry
+files without flushing them, so a power loss can leave them empty, cut short or
+filled with zeros, and Wine refuses a prefix whose registry has no header. A damaged
+registry file is replaced with the last good copy, and its records go back with it.
+Without a copy, a file that lost its header is replaced with the one the selected
+Proton ships, and the records are cleared so that the game's installers run again.
+A damaged file is never copied, and what is left of it is kept as `<name>.damaged`.
+Game files and saves in the prefix are not touched.
 
 **Reset game profile** removes all overrides owned by the selected game: Proton,
 FEX preset, component packages, environment variables, texture filtering and

@@ -1,7 +1,8 @@
 #!/usr/bin/python3 /usr/local/bin/droiddeck-helper
 import fcntl
-import gzip
+import fnmatch
 import hashlib
+import io
 import json
 import mmap
 import os
@@ -20,6 +21,7 @@ import time
 import uuid
 from pathlib import Path
 import xml.etree.ElementTree as ElementTree
+import zipfile
 import zlib
 
 GAME_PREFIX = "DROIDDECK_GAME_"
@@ -1747,6 +1749,7 @@ def mark_install_scripts(command, env):
 
 
 INSTALL_STAMP = ".droiddeck-install-scripts"
+WINCOMPONENTS_STATE = ".droiddeck-wincomponents.json"
 VDF_TOKEN = re.compile(r'"((?:[^"\\]|\\.)*)"|([{}])')
 
 
@@ -2886,23 +2889,46 @@ def heal_steam_registry(prefix_path, env=None):
 
 HIVES = ("system.reg", "userdef.reg", "user.reg")
 HIVE_HEADER = re.compile(rb"WINE REGISTRY Version 2\r?\n")
-HIVE_COPIES = ".droiddeck-registry"
+HIVE_COPIES = ".droiddeck-registry.zip"
+HIVE_RECORDS = {
+    "winetricks.log": HIVES, ".droiddeck-bionic": HIVES,
+    ".droiddeck-gog-registry": HIVES, ".droiddeck-gog-support": HIVES,
+    INSTALL_STAMP: ("system.reg",), EA_GUARDS: ("system.reg",),
+    ".droiddeck-comet-service": ("system.reg",), ".droiddeck-ea-registry-*": ("system.reg",),
+}
+COMPONENT_HIVES = {"system.reg": "HKLM", "user.reg": "HKCU"}
 MACHINE_GUID = re.compile(rb'("MachineGuid"=)"[^"\r\n]*"')
 
 
-def readable_hive(path, opener=open):
+def read_or_none(path):
     try:
-        with opener(path, "rb") as hive:
-            return HIVE_HEADER.match(hive.read(64)) is not None
-    except (OSError, EOFError, zlib.error):
-        return False
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
 
 
-def hive_copy(pfx, name):
-    return pfx / HIVE_COPIES / (name + ".gz")
+def whole_hive(data):
+    return HIVE_HEADER.match(data) is not None and data.endswith(b"\n") and b"\0" not in data
 
 
-def write_synced(path, data, mode, times=None):
+def component_registry(data):
+    try:
+        state = json.loads(data)
+        registry = state.get("registry")
+    except (TypeError, ValueError, AttributeError):
+        return None, {}
+    return state, registry if isinstance(registry, dict) else {}
+
+
+def sync_folder(folder):
+    handle = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(handle)
+    finally:
+        os.close(handle)
+
+
+def write_synced(path, data, mode):
     handle, staged = tempfile.mkstemp(prefix=path.name + ".", suffix=".droiddeck-tmp", dir=str(path.parent))
     try:
         with os.fdopen(handle, "wb") as out:
@@ -2913,13 +2939,12 @@ def write_synced(path, data, mode, times=None):
             os.chmod(staged, mode)
         except OSError:
             pass
-        if times:
-            os.utime(staged, ns=times)
         os.replace(staged, path)
     except BaseException:
         if os.path.lexists(staged):
             os.unlink(staged)
         raise
+    sync_folder(path.parent)
 
 
 def template_hives(proton, env):
@@ -2927,68 +2952,128 @@ def template_hives(proton, env):
     return Path(template_registry(tool, env)).parent, Path(tool) / "files/default_pfx"
 
 
-def readable_copy(pfx, name):
+def template_hive(name, proton, env):
+    for folder in template_hives(proton, env):
+        data = read_or_none(folder / name)
+        if data and HIVE_HEADER.match(data):
+            return MACHINE_GUID.sub(rb'\1"%s"' % str(uuid.uuid4()).encode(), data)
+    return None
+
+
+def kept_registry(pfx):
     try:
-        data = gzip.decompress(hive_copy(pfx, name).read_bytes())
-    except (OSError, EOFError, zlib.error):
-        return None
-    return data if HIVE_HEADER.match(data) else None
+        with zipfile.ZipFile(pfx / HIVE_COPIES) as kept:
+            files = {name: kept.read(name) for name in kept.namelist()}
+    except (OSError, EOFError, ValueError, zipfile.BadZipFile, zlib.error):
+        return {}
+    return files if all(whole_hive(files.get(name, b"")) for name in HIVES) else {}
+
+
+def hive_records(pfx, kept=()):
+    names = {path.name for pattern in HIVE_RECORDS for path in pfx.glob(pattern)}
+    for name in sorted(names.union(kept)):
+        for pattern, hives in HIVE_RECORDS.items():
+            if fnmatch.fnmatchcase(name, pattern):
+                yield name, hives
+
+
+def restore_records(prefix_path, kept, replaced):
+    pfx = Path(prefix_path) / "pfx"
+    for record, hives in hive_records(pfx, kept):
+        copies = {(kept if from_copy else {}).get(record) for name, from_copy in replaced.items() if name in hives}
+        if not copies:
+            continue
+        data = None if None in copies else copies.pop()
+        if data is None:
+            (pfx / record).unlink(missing_ok=True)
+        elif data != read_or_none(pfx / record):
+            write_synced(pfx / record, data, 0o644)
+    path = Path(prefix_path) / WINCOMPONENTS_STATE
+    state, current = component_registry(read_or_none(path))
+    if state is not None:
+        earlier = component_registry(kept.get(WINCOMPONENTS_STATE))[1]
+        registry = dict(current)
+        for name, from_copy in replaced.items():
+            hive = COMPONENT_HIVES.get(name)
+            registry = {ident: value for ident, value in registry.items() if ident.split("\t")[0] != hive}
+            if from_copy:
+                registry.update({ident: value for ident, value in earlier.items() if ident.split("\t")[0] == hive})
+        if registry != current:
+            write_synced(path, json.dumps(dict(state, registry=registry), indent=1, sort_keys=True).encode(),
+                         stat.S_IMODE(path.stat().st_mode))
+    sync_folder(pfx)
 
 
 def restore_hives(prefix_path, proton, env):
     pfx = Path(prefix_path) / "pfx"
-    damaged = [name for name in HIVES if (pfx / name).is_file() and not readable_hive(pfx / name)]
-    restored, reset = [], []
+    damaged = {}
+    for name in HIVES:
+        data = read_or_none(pfx / name)
+        if data is not None and not whole_hive(data):
+            damaged[name] = data
     if not damaged or _wineserver_running(pfx, env):
-        return restored, reset
-    for name in damaged:
-        reg = pfx / name
-        data = readable_copy(pfx, name)
-        if data is None:
-            template = next((folder / name for folder in template_hives(proton, env) if readable_hive(folder / name)), None)
-            if template is None:
+        return {}
+    kept = kept_registry(pfx)
+    replaced, contents = {}, {}
+    for name, old in damaged.items():
+        data = kept.get(name)
+        if data is None and not HIVE_HEADER.match(old):
+            data = template_hive(name, proton, env)
+            if data is None:
                 print("droiddeck-game-env: %s is unreadable and has no replacement" % name, file=sys.stderr)
-                continue
-            data = MACHINE_GUID.sub(rb'\1"%s"' % str(uuid.uuid4()).encode(), template.read_bytes())
-            reset.append(name)
-        old, mode = reg.read_bytes(), stat.S_IMODE(reg.stat().st_mode)
-        if old.strip(b"\0"):
-            write_synced(reg.with_name(name + ".damaged"), old, mode)
+        if data is not None:
+            contents[name], replaced[name] = data, name in kept
+    if not contents:
+        return {}
+    restore_records(prefix_path, kept, replaced)
+    for name, data in contents.items():
+        reg = pfx / name
+        mode = stat.S_IMODE(reg.stat().st_mode)
+        if damaged[name].strip(b"\0"):
+            write_synced(reg.with_name(name + ".damaged"), damaged[name], mode)
         write_synced(reg, data, mode)
-        restored.append(name)
-    if reset:
-        for record in ("winetricks.log", INSTALL_STAMP, EA_GUARDS, ".droiddeck-bionic"):
-            (pfx / record).unlink(missing_ok=True)
-    return restored, reset
+    return replaced
 
 
 def keep_hives(prefix_path, env):
     pfx = Path(prefix_path) / "pfx"
-    changed = []
-    for name in HIVES:
-        reg, copy = pfx / name, hive_copy(pfx, name)
-        if not readable_hive(reg):
-            continue
-        written = reg.stat().st_mtime_ns
-        if not copy.is_file() or copy.stat().st_mtime_ns != written:
-            changed.append((reg, copy, written))
-    if not changed or _wineserver_running(pfx, env):
+    files = {name: read_or_none(pfx / name) for name in HIVES}
+    if not all(data and whole_hive(data) for data in files.values()):
         return
-    (pfx / HIVE_COPIES).mkdir(exist_ok=True)
-    for reg, copy, written in changed:
-        write_synced(copy, gzip.compress(reg.read_bytes(), 1), stat.S_IMODE(reg.stat().st_mode), (written, written))
+    for record, _ in hive_records(pfx):
+        files[record] = read_or_none(pfx / record)
+    files[WINCOMPONENTS_STATE] = read_or_none(Path(prefix_path) / WINCOMPONENTS_STATE)
+    files = {name: data for name, data in files.items() if data is not None}
+    copy = pfx / HIVE_COPIES
+    try:
+        with zipfile.ZipFile(copy) as kept:
+            if {(item.filename, item.file_size, item.CRC) for item in kept.infolist()} == \
+                    {(name, len(data), zlib.crc32(data)) for name, data in files.items()}:
+                return
+    except (OSError, ValueError, zipfile.BadZipFile):
+        pass
+    if _wineserver_running(pfx, env):
+        return
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as out:
+        for name, data in files.items():
+            out.writestr(zipfile.ZipInfo(name), data, zipfile.ZIP_DEFLATED, 1)
+    write_synced(copy, archive.getvalue(), stat.S_IMODE((pfx / "user.reg").stat().st_mode))
 
 
-def guard_registry(prefix_path, proton, env):
+def guard_registry(prefix_path, proton, env, keep=False):
     lock = prefix_lock(prefix_path)
     if lock is None:
         return
     try:
-        restored, reset = restore_hives(prefix_path, proton, env)
-        if restored:
-            print("droiddeck-game-env: unreadable registry files replaced: %s" % ", ".join(
-                "%s (%s)" % (name, "Proton's own" if name in reset else "last good copy") for name in restored), file=sys.stderr)
-        keep_hives(prefix_path, env)
+        if keep:
+            keep_hives(prefix_path, env)
+            return
+        replaced = restore_hives(prefix_path, proton, env)
+        if replaced:
+            print("droiddeck-game-env: damaged registry files replaced: %s" % ", ".join(
+                "%s (%s)" % (name, "last good copy" if from_copy else "Proton's own")
+                for name, from_copy in replaced.items()), file=sys.stderr)
     except OSError as error:
         print("droiddeck-game-env: registry check skipped (%s)" % error, file=sys.stderr)
     finally:
@@ -3654,6 +3739,8 @@ def main():
     if prefix_path and command:
         heal_prefix(prefix_path, command[0], effective_env)
     scripts = mark_install_scripts(command, game_locale(effective_env, configured, session_env) if configured else effective_env)
+    if prefix_path:
+        guard_registry(prefix_path, command[0], effective_env, keep=True)
     if scripts and install_scripts_done(scripts, env):
         print("droiddeck-game-env: install scripts already run in this prefix; evaluator skipped", file=sys.stderr)
         return 0

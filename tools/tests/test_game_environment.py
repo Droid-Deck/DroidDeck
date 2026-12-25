@@ -1,7 +1,6 @@
 import contextlib
 import fcntl
 import hashlib
-import gzip
 import io
 import json
 import os
@@ -18,6 +17,7 @@ import threading
 import time
 from unittest import mock
 import unittest
+import zipfile
 from unittest.mock import patch
 
 BIN = Path(__file__).resolve().parents[1] / "linuxfs/overlay/usr/local/bin"
@@ -6804,14 +6804,19 @@ class UnreadableRegistryTest(unittest.TestCase):
     def guard(self):
         with contextlib.redirect_stderr(io.StringIO()) as output:
             MODULE["guard_registry"](str(self.compat), str(self.tool / "proton"), self.env)
+            MODULE["guard_registry"](str(self.compat), str(self.tool / "proton"), self.env, keep=True)
         return output.getvalue()
+
+    def kept(self, name):
+        with zipfile.ZipFile(self.pfx / ".droiddeck-registry.zip") as copy:
+            return copy.read(name)
 
     def test_the_last_good_copy_comes_back_after_the_files_are_lost(self):
         self.template()
         for lost in (b"", b"\0" * 9000):
             self.hives(self.GOOD + b"[Game settings]\n")
-            self.assertEqual("", self.guard())
             (self.pfx / "winetricks.log").write_text("d3dx9\n")
+            self.assertEqual("", self.guard())
             self.hives(lost)
             self.assertIn("system.reg (last good copy)", self.guard())
             for name in self.HIVES:
@@ -6854,8 +6859,8 @@ class UnreadableRegistryTest(unittest.TestCase):
         self.template()
         self.hives(self.GOOD)
         self.guard()
-        for name in self.HIVES:
-            (self.pfx / ".droiddeck-registry" / (name + ".gz")).write_bytes(b"\0" * 300)
+        copy = self.pfx / ".droiddeck-registry.zip"
+        copy.write_bytes(b"\0" * copy.stat().st_size)
         self.hives(b"")
         self.assertIn("system.reg (Proton's own)", self.guard())
 
@@ -6874,19 +6879,105 @@ class UnreadableRegistryTest(unittest.TestCase):
         self.assertEqual(b"", (self.pfx / "system.reg").read_bytes())
         self.hives(self.GOOD)
         self.guard()
-        self.assertFalse((self.pfx / ".droiddeck-registry").exists())
+        self.assertFalse((self.pfx / ".droiddeck-registry.zip").exists())
 
     def test_the_copy_is_renewed_only_when_the_registry_changed(self):
         self.hives(self.GOOD)
         self.guard()
-        copy = self.pfx / ".droiddeck-registry/system.reg.gz"
+        copy = self.pfx / ".droiddeck-registry.zip"
         first = copy.stat().st_ino
         self.guard()
         self.assertEqual(first, copy.stat().st_ino)
-        (self.pfx / "system.reg").write_bytes(self.GOOD + b"[New]\n")
-        os.utime(self.pfx / "system.reg", ns=(1, 1))
+        reg = self.pfx / "system.reg"
+        before = reg.stat()
+        reg.write_bytes(self.GOOD.replace(b"win64", b"win32"))
+        os.utime(reg, ns=(before.st_atime_ns, before.st_mtime_ns))
         self.guard()
-        self.assertIn(b"[New]", gzip.decompress(copy.read_bytes()))
+        self.assertIn(b"win32", self.kept("system.reg"))
+
+    def test_a_file_damaged_inside_never_replaces_the_copy_and_comes_back_from_it(self):
+        self.template()
+        whole = self.GOOD + b'[Mine]\n"A"="1"\n[Last]\n"B"="2"\n'
+        for damaged in (whole[:-6], whole.replace(b'"A"="1"', b"\0" * 7)):
+            with self.subTest(damaged):
+                shutil.rmtree(self.pfx)
+                self.pfx.mkdir()
+                self.hives(damaged)
+                self.assertEqual("", self.guard())
+                self.assertEqual(damaged, (self.pfx / "user.reg").read_bytes())
+                self.assertFalse((self.pfx / ".droiddeck-registry.zip").exists())
+                self.hives(whole)
+                self.guard()
+                (self.pfx / "user.reg").write_bytes(damaged)
+                self.assertIn("user.reg (last good copy)", self.guard())
+                self.assertEqual(whole, (self.pfx / "user.reg").read_bytes())
+                self.assertEqual(damaged, (self.pfx / "user.reg.damaged").read_bytes())
+
+    def test_the_records_go_back_with_the_registry_they_describe(self):
+        self.template()
+        self.hives(self.GOOD)
+        guards, stamp = self.pfx / ".droiddeck-ea-guards", self.pfx / ".droiddeck-install-scripts"
+        guards.write_text("seeded")
+        self.guard()
+        guards.unlink()
+        stamp.write_text("done")
+        (self.pfx / "user.reg").write_bytes(b"")
+        self.guard()
+        self.assertFalse(guards.exists())
+        self.assertEqual("done", stamp.read_text())
+        (self.pfx / ".droiddeck-registry.zip").unlink()
+        guards.write_text("seeded")
+        stamp.unlink()
+        self.guard()
+        guards.unlink()
+        stamp.write_text("done")
+        (self.pfx / "system.reg").write_bytes(b"")
+        self.guard()
+        self.assertEqual("seeded", guards.read_text())
+        self.assertFalse(stamp.exists())
+
+    def test_a_components_registry_record_goes_back_and_its_file_record_stays(self):
+        self.template()
+        state = self.compat / ".droiddeck-wincomponents.json"
+        old = {"HKLM\ta\tx": {"prev": None, "hive": "HKLM"}, "HKCU\tb\ty": {"prev": None, "hive": "HKCU"}}
+        self.hives(self.GOOD)
+        state.write_text(json.dumps({"files": {"a.dll": "a"}, "registry": old}))
+        self.guard()
+        state.write_text(json.dumps({"files": {}, "registry": {}}))
+        (self.pfx / "system.reg").write_bytes(b"")
+        self.guard()
+        self.assertEqual({"files": {}, "registry": {"HKLM\ta\tx": old["HKLM\ta\tx"]}}, json.loads(state.read_text()))
+        (self.pfx / ".droiddeck-registry.zip").unlink()
+        (self.pfx / "system.reg").write_bytes(b"")
+        self.guard()
+        self.assertEqual({"files": {}, "registry": {}}, json.loads(state.read_text()))
+
+    def test_a_repair_cut_short_is_finished_on_the_next_launch(self):
+        self.template()
+        records = [self.pfx / name for name in (
+            "winetricks.log", ".droiddeck-install-scripts", ".droiddeck-ea-guards", ".droiddeck-gog-registry",
+            ".droiddeck-comet-service", ".droiddeck-ea-registry-game")]
+        real = MODULE["write_synced"]
+        for allowed in range(3):
+            with self.subTest(allowed):
+                self.hives(b"")
+                for record in records:
+                    record.write_text("done")
+                written = []
+
+                def cut_short(path, data, mode):
+                    if len(written) == allowed:
+                        raise OSError("no space")
+                    written.append(path)
+                    real(path, data, mode)
+
+                with mock.patch.dict(MODULE["restore_hives"].__globals__, write_synced=cut_short):
+                    self.assertIn("registry check skipped", self.guard())
+                self.assertFalse(any(record.exists() for record in records))
+                self.assertIn("user.reg (Proton's own)", self.guard())
+                for name in self.HIVES:
+                    self.assertIn(b"[Template]", (self.pfx / name).read_bytes())
+                (self.pfx / ".droiddeck-registry.zip").unlink()
 
 
 class SteamRegistryHealTest(unittest.TestCase):
