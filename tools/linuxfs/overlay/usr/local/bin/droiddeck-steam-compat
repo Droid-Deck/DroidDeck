@@ -1247,6 +1247,31 @@ class Page:
         self.ws = WebSocket(port, path, deadline)
         self.next_id = 0
         self.events = []
+        self.posted = {}
+
+    def keep(self, message):
+        if "method" in message:
+            self.events.append(message)
+        elif message.get("id") in self.posted:
+            self.posted[message["id"]] = message
+
+    def post(self, expression):
+        """Runs a script without waiting for it: a client that is slow to answer costs this connection nothing."""
+        self.next_id += 1
+        self.posted[self.next_id] = None
+        params = {"expression": expression, "awaitPromise": True, "returnByValue": True}
+        self.ws.send(json.dumps({"id": self.next_id, "method": "Runtime.evaluate", "params": params}), time.monotonic() + 30)
+        return self.next_id
+
+    def answer(self, posted):
+        """What a posted script returned, or None while its answer is not in."""
+        message = self.posted[posted]
+        if message is None:
+            return None
+        del self.posted[posted]
+        if "error" in message:
+            raise RuntimeError("Runtime.evaluate: %s" % message["error"].get("message"))
+        return self.returned(message.get("result", {}))
 
     def call(self, method, params=None, timeout=30):
         self.next_id += 1
@@ -1259,11 +1284,13 @@ class Page:
                 if "error" in message:
                     raise RuntimeError("%s: %s" % (method, message["error"].get("message")))
                 return message.get("result", {})
-            if "method" in message:
-                self.events.append(message)
+            self.keep(message)
 
     def evaluate(self, expression, timeout=30):
-        result = self.call("Runtime.evaluate", {"expression": expression, "awaitPromise": True, "returnByValue": True}, timeout)
+        return self.returned(self.call("Runtime.evaluate", {"expression": expression, "awaitPromise": True, "returnByValue": True}, timeout))
+
+    @staticmethod
+    def returned(result):
         if "exceptionDetails" in result:
             details = result["exceptionDetails"]
             raise RuntimeError((details.get("exception") or {}).get("description") or details.get("text") or "script failed")
@@ -1280,9 +1307,7 @@ class Page:
         while True:
             if not self.ws.pending() and not select.select([self.ws], [], [], 0)[0]:
                 break
-            message = json.loads(self.ws.recv(deadline))
-            if "method" in message:
-                self.events.append(message)
+            self.keep(json.loads(self.ws.recv(deadline)))
         events, self.events = self.events, []
         return events
 
@@ -1512,6 +1537,7 @@ class Helper:
         self.lite_pages = {}
         self.lite_retry = 0
         self.motion_installed = False
+        self.motion_posted = None
         self.motion_retry = 0
         self.download_pause = os.environ.get("DD_STEAM_DOWNLOAD_PAUSE", "auto")
         self.software_ui = None
@@ -1745,11 +1771,19 @@ class Helper:
         self.lite_pages = {}
 
     def sync_motion(self):
-        if self.motion_installed or time.monotonic() < self.motion_retry:
+        if self.motion_installed:
             return
-        self.motion_retry = time.monotonic() + 2
+        if self.motion_posted is None:
+            if time.monotonic() >= self.motion_retry:
+                self.motion_posted = self.page.post(MOTION_JS)
+            return
         try:
-            self.motion_installed = self.page.evaluate(MOTION_JS) != "unavailable"
+            answer = self.page.answer(self.motion_posted)
+            if answer is None:
+                return
+            self.motion_posted = None
+            self.motion_retry = time.monotonic() + 2
+            self.motion_installed = answer != "unavailable"
         except RuntimeError as e:
             self.motion_installed = True
             say("home screen motion: %s" % e)
@@ -1927,6 +1961,7 @@ class Helper:
                 self.controls_state = None
                 self.controls_installed = False
                 self.motion_installed = False
+                self.motion_posted = None
                 self.motion_retry = 0
                 self.sync_controls()
                 return True
@@ -1958,6 +1993,7 @@ class Helper:
         self.hdr_installed = False
         self.hdr_retry = 0
         self.motion_installed = False
+        self.motion_posted = None
         self.motion_retry = 0
         self.sync_controls()
         return True

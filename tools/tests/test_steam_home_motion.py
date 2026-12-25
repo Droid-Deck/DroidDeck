@@ -165,30 +165,70 @@ class MotionScriptTest(unittest.TestCase):
             self.assertEqual(self.run_script(scenario)["hidden"], "running", scenario)
 
 
+class Socket:
+    """The client's side of the connection: messages it has sent wait in `inbox`."""
+    def __init__(self):
+        self.sent, self.inbox = [], []
+
+    def send(self, text, deadline=None):
+        self.sent.append(json.loads(text))
+
+    def recv(self, deadline=None):
+        return json.dumps(self.inbox.pop(0))
+
+    def pending(self):
+        return bool(self.inbox)
+
+
 class MotionInstallTest(unittest.TestCase):
-    def helper(self, *answers):
-        helper = LIVE["Helper"]("/steam", 1)
-        helper.page = mock.Mock()
-        helper.page.evaluate.side_effect = answers
-        return helper
+    def setUp(self):
+        self.page = object.__new__(LIVE["Page"])
+        self.page.ws, self.page.next_id, self.page.events, self.page.posted = Socket(), 0, [], {}
+        self.helper = LIVE["Helper"]("/steam", 1)
+        self.helper.page = self.page
+        idle = mock.patch.object(LIVE["select"], "select", return_value=([], [], []))
+        idle.start()
+        self.addCleanup(idle.stop)
+
+    def answers(self, value=None, **result):
+        self.page.ws.inbox.append({"id": self.page.ws.sent[-1]["id"], "result": {"result": {"value": value}, **result}})
 
     def test_it_asks_again_until_steams_windows_exist(self):
-        helper = self.helper("unavailable", "installed")
-        helper.sync_motion()
-        self.assertFalse(helper.motion_installed)
-        helper.sync_motion()
-        self.assertEqual(helper.page.evaluate.call_count, 1)
-        helper.motion_retry = 0
-        helper.sync_motion()
-        helper.motion_retry = 0
-        helper.sync_motion()
-        self.assertTrue(helper.motion_installed)
-        self.assertEqual(helper.page.evaluate.call_count, 2)
+        for value, installed in (("unavailable", False), ("installed", True)):
+            self.helper.motion_retry = 0
+            self.helper.sync_motion()
+            self.answers(value)
+            self.helper.drain()
+            self.helper.sync_motion()
+            self.assertEqual(self.helper.motion_installed, installed)
+            self.helper.sync_motion()
+        self.assertEqual(len(self.page.ws.sent), 2)
+
+    def test_a_client_that_does_not_answer_holds_up_nothing(self):
+        for _ in range(3):
+            self.helper.motion_retry = 0
+            self.helper.sync_motion()
+        self.assertEqual(len(self.page.ws.sent), 1)
+        self.assertFalse(self.helper.motion_installed)
+        request = {"method": "Runtime.bindingCalled", "params": {"name": "other", "payload": "1"}}
+        self.page.ws.inbox.append(request)
+        self.assertEqual(self.helper.drain(), [request])
+
+    def test_an_answer_that_comes_in_during_another_call_is_kept(self):
+        self.helper.sync_motion()
+        self.answers("installed")
+        self.page.ws.inbox.append({"id": 2, "result": {"result": {"value": "other"}}})
+        self.assertEqual(self.page.evaluate("other"), "other")
+        self.helper.sync_motion()
+        self.assertTrue(self.helper.motion_installed)
 
     def test_a_script_error_does_not_stop_the_helper(self):
-        helper = self.helper(RuntimeError("changed"))
-        helper.sync_motion()
-        self.assertTrue(helper.motion_installed)
+        self.helper.sync_motion()
+        self.answers(exceptionDetails={"text": "changed"})
+        self.helper.drain()
+        self.helper.sync_motion()
+        self.assertTrue(self.helper.motion_installed)
+        self.assertEqual(self.page.posted, {})
 
 
 if __name__ == "__main__":
