@@ -10,6 +10,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <link.h>
+#include <pthread.h>
 #include <string.h>
 #include <sys/auxv.h>
 #include <sys/mman.h>
@@ -435,6 +436,9 @@ static uint64_t function(void *libc, const char *name, uint64_t *size) {
   return (uint64_t)(uintptr_t)at;
 }
 
+// The threads that were inside at a fork() are not in the child, and their counts would put off every move of it.
+static void spill_child(void) { __atomic_store_n(&dd_spill.busy, 0, __ATOMIC_RELEASE); }
+
 __attribute__((constructor)) static void spill_init(void) {
   if (strcmp(program_invocation_short_name, "steamwebhelper")) return;
   void *libc = dlopen("libc.so.6", RTLD_LAZY | RTLD_NOLOAD);
@@ -443,6 +447,7 @@ __attribute__((constructor)) static void spill_init(void) {
   dd_spill.entry[1] = function(libc, "mremap", &dd_spill.entry_len[1]);
   page = (uintptr_t)getauxval(AT_PAGESZ);
   errno_at = __errno_location;
+  pthread_atfork(NULL, NULL, spill_child);
   dd_spill.status = dd_spill.entry[0] && dd_spill.entry[1] ? DD_SPILL_IDLE : DD_SPILL_BAD_CODE;
 }
 
