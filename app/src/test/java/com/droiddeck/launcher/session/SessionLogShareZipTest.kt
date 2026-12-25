@@ -223,14 +223,19 @@ class SessionLogShareZipTest {
             val logs = File(game, "machlator/logs").apply { mkdirs() }
             File(logs, "last-run.txt").apply { writeText("an earlier start\n"); setLastModified(System.currentTimeMillis() - 60_000L) }
             File(logs, "windows-cloud.txt").writeText("a save's name\n")
-            File(game, "machlator-76561190000000000/logs").apply { mkdirs() }
-                .resolve("last-run.txt").writeText("unsupported load command\n")
+            val last = File(game, "machlator-76561190000000000/logs").apply { mkdirs() }.resolve("last-run.txt")
+            last.writeText("unsupported load command\n")
 
             val zip = EnhancedSessionLogShare.createLegacy(app, session, outputDirectory = out)!!
             ZipFile(zip).use { archive ->
                 val entry = archive.entries().toList().single { it.name.startsWith("machlator/") }
                 assertEquals("machlator/1145360/library1/last-run.txt", entry.name)
                 assertTrue(archive.getInputStream(entry).bufferedReader().readText().contains("unsupported load command"))
+                val manifest = JSONObject(
+                    archive.getInputStream(archive.getEntry("diagnostics-manifest.json")).bufferedReader().readText(),
+                ).getJSONArray("entries")
+                val record = (0 until manifest.length()).map(manifest::getJSONObject).single { it.getString("entry") == entry.name }
+                assertEquals(last.lastModified(), record.getLong("modifiedAtMillis"))
             }
         } finally {
             out.deleteRecursively()

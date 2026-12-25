@@ -90,6 +90,7 @@ internal object EnhancedSessionLogShare {
         val sourceBytes: Long = 0,
         val capturedBytes: Long = 0,
         val reason: String? = null,
+        val modifiedAtMillis: Long = 0,
     )
 
     private data class Snapshot(val file: File, val sourceBytes: Long, val truncated: Boolean)
@@ -332,6 +333,7 @@ internal object EnhancedSessionLogShare {
             return Record(candidate.entry, candidate.origin, "omitted", reason = "bundle-byte-limit")
         }
         if (!stage.isDirectory || !stage.canWrite()) throw StageUnavailableException(IOException("staging path is not writable"))
+        val modifiedAtMillis = candidate.file.lastModified()
         val snapshot = try {
             snapshot(candidate, stage, minOf(limits.maxBytesPerFile, budget.remaining))
         } catch (error: StageUnavailableException) {
@@ -365,6 +367,7 @@ internal object EnhancedSessionLogShare {
                 snapshot.sourceBytes,
                 snapshot.file.length(),
                 if (snapshot.truncated) "per-file-or-bundle-byte-limit" else null,
+                modifiedAtMillis,
             )
         } finally {
             snapshot.file.delete()
@@ -628,6 +631,8 @@ internal object EnhancedSessionLogShare {
                 put("sourceBytes", record.sourceBytes)
                 put("capturedBytes", record.capturedBytes)
                 record.reason?.let { put("reason", it) }
+                // Files from outside the session's folder may be from an earlier or a later session.
+                if (record.modifiedAtMillis > 0) put("modifiedAtMillis", record.modifiedAtMillis)
             })
         }
         if (records.size > MAX_MANIFEST_RECORDS) {
