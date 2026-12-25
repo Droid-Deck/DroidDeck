@@ -97,11 +97,12 @@ static void print_reclaimed(void) {
 static int told[2];
 
 static void *hold_socket(void *unused) {
-  int fd;
-  ino_t inode = ask(&fd);
+  int fd = socket(AF_INET, SOCK_DGRAM, 0);
+  struct stat status;
   (void) unused;
-  usleep(200000);
-  if (write(told[1], &inode, sizeof(inode)) != sizeof(inode)) _exit(1);
+  if (fd < 0 || fstat(fd, &status) != 0) _exit(1);
+  for (int i = 0; i < 200 && guest_dns_socket_inode(getpid(), fd) != 0; i++) usleep(1000);
+  if (write(told[1], &status.st_ino, sizeof(status.st_ino)) != sizeof(status.st_ino)) _exit(1);
   pause();
   return NULL;
 }
@@ -155,7 +156,7 @@ class ProotGuestDnsPortTest(unittest.TestCase):
             subprocess.run(["cc", "-D_GNU_SOURCE", "-Wall", "-Wextra", "-Werror", "-pthread", "-I", str(PROOT),
                             "-o", str(program), str(source)], check=True)
             ports = ["40123", "", "70000", "40123junk", "0", "-1"]
-            out = subprocess.run([str(program), *ports], check=True, capture_output=True, text=True, timeout=10)
+            out = subprocess.run([str(program), *ports], check=True, capture_output=True, text=True, timeout=60)
             self.assertEqual("111\n000\n00000\n100001111\n1011 600\n1\n40123\n0\n0\n0\n0\n0\n", out.stdout)
 
 

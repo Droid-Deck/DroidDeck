@@ -209,7 +209,7 @@ internal class GuestDnsServer private constructor(
             entry.users++
             try {
                 if (entry.channel != null && ownerKey(root) != entry.owner) withdraw(root, entry)
-                if (entry.channel == null) claim(root, entry) else publish(root, entry)
+                if (entry.channel == null) claim(root, entry) else entry.server?.let { publish(root, it.port) }
             } catch (e: IOException) {
                 Log.w(TAG, UNAVAILABLE, e)
             }
@@ -277,6 +277,7 @@ internal class GuestDnsServer private constructor(
             try {
                 entry.owner = ownerKey(root)
                 if (channel.tryLock() != null) return serve(root, entry, 0)
+                ownedPort(channel).takeIf { it != 0 && !root.resolve(PORT_FILE).exists() }?.let { publish(root, it) }
             } catch (e: IOException) {
                 withdraw(root, entry)
                 throw e
@@ -287,7 +288,7 @@ internal class GuestDnsServer private constructor(
                     synchronized(shared) {
                         if (entry.channel === channel) {
                             if (ownerKey(root) == entry.owner) serve(root, entry, ownedPort(channel))
-                            else {
+                            if (ownerKey(root) != entry.owner) {
                                 withdraw(root, entry)
                                 claim(root, entry)
                             }
@@ -308,17 +309,17 @@ internal class GuestDnsServer private constructor(
             val server = open(port) { androidAnswer(root, it) }
             entry.server = server
             entry.channel?.let { it.truncate(0).write(ByteBuffer.wrap("${server.port}\n".toByteArray()), 0) }
-            publish(root, entry)
+            publish(root, server.port)
         }
 
-        private fun publish(root: File, entry: Shared) {
-            val port = entry.server?.port ?: return
+        private fun publish(root: File, port: Int) {
             val file = root.resolve(PORT_FILE)
             if (publishedPort(file) == port) return
             val staged = File(file.path + ".staged").toPath()
             Files.deleteIfExists(staged)
             FileChannel.open(staged, StandardOpenOption.WRITE, StandardOpenOption.CREATE_NEW).use {
-                it.write(ByteBuffer.wrap("$port\n".toByteArray()))
+                val text = ByteBuffer.wrap("$port\n".toByteArray())
+                while (text.hasRemaining()) it.write(text)
                 it.force(true)
             }
             Files.move(staged, file.toPath(), StandardCopyOption.ATOMIC_MOVE)

@@ -413,6 +413,24 @@ class GuestDnsServerTest {
         }
     }
 
+    @Test fun aLivePortIsPublishedAgainOnlyWhenTheTreeLostIt() {
+        val file = temporary.root.resolve(GuestDnsServer.PORT_FILE).apply { parentFile!!.mkdirs() }
+        val holder = holder(file.resolveSibling(".droiddeck-dns-server"), 4242)
+        try {
+            holder.outputStream.apply { write(1); flush() }
+            assertTrue(within(3) { file.resolveSibling(".droiddeck-dns-server").readText().trim() == "4242" })
+            GuestDnsServer.acquire(temporary.root)
+            assertEquals("4242", file.readText().trim())
+            GuestDnsServer.release(temporary.root)
+            file.writeText("1\n")
+            GuestDnsServer.acquire(temporary.root)
+            assertEquals("1", file.readText().trim())
+        } finally {
+            GuestDnsServer.release(temporary.root)
+            holder.destroyForcibly()
+        }
+    }
+
     @Test fun stoppingWhileAnotherProcessOwnsTheServerLeavesItAlone() {
         val before = dnsThreads()
         val file = temporary.root.resolve(GuestDnsServer.PORT_FILE).apply { parentFile!!.mkdirs(); writeText("1\n") }

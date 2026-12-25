@@ -2,6 +2,7 @@
 #define DROIDDECK_GUEST_DNS_PORT_H
 
 #include <dirent.h>
+#include <errno.h>
 #include <stdbool.h>
 #include <netinet/in.h>
 #include <stdint.h>
@@ -79,6 +80,10 @@ static inline void guest_dns_mark_open(struct guest_dns_socket *sockets, int pid
 
 	snprintf(text, sizeof(text), "/proc/%d/task/%d/fd", pid, task);
 	files = opendir(text);
+	if (files == NULL && errno != ENOENT && errno != ESRCH && errno != EACCES) {
+		for (known = sockets; known != NULL; known = known->next)
+			known->open = true;
+	}
 	while (files != NULL && (file = readdir(files)) != NULL) {
 		const ssize_t length = readlinkat(dirfd(files), file->d_name, text, sizeof(text) - 1);
 		unsigned long inode;
