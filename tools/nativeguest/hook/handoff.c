@@ -742,7 +742,8 @@ static void ddh_linger(int flush) {
     pid_t member = ddh_find_cgroup_member(line, self);
     ddh_linger_note("cgroup member", member);
     // Not with other threads, which would go on running the program's code meanwhile.
-    if (member > 0 && !ddh_threads_ended()) return;
+    if (member <= 0 || !ddh_threads_ended()) return;
+    if (!ddh_cgroup_member(member, line)) member = ddh_find_cgroup_member(line, self);
     if (member <= 0) return;
     if (flush) fflush(NULL);
     ddh_mark_exited();
