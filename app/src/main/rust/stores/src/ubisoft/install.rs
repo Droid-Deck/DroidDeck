@@ -54,7 +54,7 @@ pub fn chunks_json(chunks: &[manifest::Chunk]) -> Json {
 pub fn setup_json(m: &manifest::Manifest) -> Json {
     json!({
         "installRuns": m.install_runs.iter().map(|(exe, args, what)| json!({ "exe": exe, "arguments": args, "description": what })).collect::<Vec<_>>(),
-        "registry": m.registry.iter().map(|(key, values)| json!({ "key": key, "values": values.iter().map(|(n, v)| json!({ "name": n, "value": v })).collect::<Vec<_>>() })).collect::<Vec<_>>(),
+        "registry": m.registry.iter().map(|r| json!({ "key": r.key, "number": r.number, "values": r.values.iter().map(|(n, v)| json!({ "name": n, "value": v })).collect::<Vec<_>>() })).collect::<Vec<_>>(),
     })
 }
 

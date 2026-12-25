@@ -213,4 +213,14 @@ class UbisoftTest {
         assertTrue(cache.drop("u-1", 109))
         root.deleteRecursively()
     }
+
+    @Test fun setupFetchedForAnInstallStaysWithThatInstall() {
+        fun install(version: String, at: Long, manifest: String, extra: Map<String, String> = emptyMap()) =
+            StoreGameSidecar(Store.UBISOFT, "109", "Game", exe = "Game.exe", installVersion = version, installedAt = at, extra = extra + ("manifest" to manifest))
+        val before = install("1", 5L, "AB")
+        assertTrue(UbisoftLaunch.sameInstall(install("1", 5L, "AB", mapOf("language" to "fr-FR")), before))
+        listOf(install("2", 5L, "AB"), install("1", 6L, "AB"), install("1", 5L, "CD")).forEach {
+            assertEquals(false, UbisoftLaunch.sameInstall(it, before))
+        }
+    }
 }

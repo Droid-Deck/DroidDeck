@@ -9,6 +9,7 @@ import re
 import runpy
 import shlex
 import shutil
+import signal
 import stat
 import sys
 import time
@@ -209,7 +210,7 @@ def reg_escape(value):
 def set_value(reg, key, name, value, now=None):
     if not reg.is_file():
         return False
-    line = '"%s"="%s"' % (name, reg_escape(value))
+    line = '"%s"=' % name + ("dword:%08x" % (value & 0xFFFFFFFF) if isinstance(value, int) else '"%s"' % reg_escape(value))
     inside, last = False, None
     for row in reg.read_text(errors="replace").splitlines():
         if row.startswith("["):
@@ -730,6 +731,7 @@ UBISOFT_LAUNCH = ".droiddeck-ubisoft.json"
 UBISOFT_SERVICE = Path("/usr/local/lib/droiddeck-ubisoft/droiddeck-upc.exe")
 UBISOFT_ASK_WAIT = 45.0
 UBISOFT_EXTRACT_WAIT = 300
+UBISOFT_SETUP_WAIT = 300.0
 # Ubisoft's own game-side runtime from the Connect installer, unmodified: the API and aux DLLs the
 # game's loader opens from InstallDir, the starter it re-executes into and its imports, and the overlay
 # DLLs uplay_r1.dll loads even with the overlay off (its startup fails without them).
@@ -846,23 +848,14 @@ def expand_install_dir(text, folder):
 
 
 def manifest_value(values, folder, language):
-    """The value Connect writes for a manifest registry entry: the install folder, the entry for the
-    language being played, or the only entry there is."""
-    entries = [v for v in values if isinstance(v, dict)]
+    entries = [(str(v.get("name") or ""), str(v.get("value") or "").lower()) for v in values or [] if isinstance(v, dict)]
     if not entries:
         return None
-    for v in entries:
-        name = str(v.get("name") or "")
-        if "$INSTALL_DIR" in name:
-            return expand_install_dir(name, folder)
-    for v in entries:
-        if str(v.get("value") or "").lower() == language.lower():
-            return str(v.get("value"))
-    prefix = language.split("-")[0].lower()
-    for v in entries:
-        if str(v.get("value") or "").lower().split("-")[0] == prefix:
-            return str(v.get("value"))
-    return expand_install_dir(str(entries[0].get("value") or entries[0].get("name") or ""), folder)
+    wanted = language.lower()
+    prefix = wanted.split("-")[0]
+    data = next((data for matches in (lambda tag: tag == wanted, lambda tag: tag.split("-")[0] == prefix, lambda tag: not tag)
+                 for data, tag in entries if matches(tag)), entries[0][0])
+    return expand_install_dir(data, folder)
 
 
 def apply_manifest_registry(compat_data, registry, folder, language):
@@ -879,6 +872,10 @@ def apply_manifest_registry(compat_data, registry, folder, language):
         value = manifest_value(item.get("values"), folder, language)
         if value is None or not name:
             continue
+        if item.get("number"):
+            if not value.isdigit():
+                continue
+            value = int(value)
         reg = Path(compat_data) / "pfx" / target
         parts = subkey.split("\\")
         views = [parts]
@@ -918,6 +915,40 @@ def ubisoft_launch(folder, sidecar, product, compat_data, answer):
     }
 
 
+def ubisoft_setup_scripts(folder, sidecar, runs, compat_data, proton, language, wait=UBISOFT_SETUP_WAIT):
+    """Runs the batch files a manifest lists as install steps, once per install, from the game folder."""
+    if not proton or not Path(proton).is_file():
+        return []
+    results, late, spent = [], [], False
+    stamp = setup_stamp(sidecar) + " " + language
+    for number, item in enumerate(runs or []):
+        if not isinstance(item, dict):
+            continue
+        relative = str(item.get("exe") or "").replace("$INSTALL_DIR", "").replace("\\", "/").lstrip("/")
+        if not relative.lower().endswith((".bat", ".cmd")):
+            continue
+        script = find_case(folder, relative)
+        if script is None or not script.is_file() or not gog_inside(script, folder):
+            results.append("missing")
+            continue
+        args = touchup_args(str(item.get("arguments") or "").replace("$INSTALL_DIR", windows_path(str(folder)).rstrip("\\")), language, "")
+        command = [proton, "run", "cmd.exe", "/d", "/c", str(script.relative_to(folder)).replace("/", "\\")] + args
+        marker = setup_marker(Path(compat_data) / "pfx", "ubisoft-setup-%d" % number, sidecar)
+        slow = marker.with_name(marker.name + ".slow")
+        late.append((stamped(slow, stamp), len(results), marker, slow, command))
+        results.append("")
+    deadline = time.monotonic() + wait
+    for slowed, place, marker, slow, command in sorted(late, key=lambda script: script[:2]):
+        left = max(0.0, deadline - time.monotonic())
+        accept = ("ok", "exit-", "timeout") if slowed and not spent else ("ok", "exit-")
+        result = run_setup_once(marker, stamp, command, folder, "setup", left, accept)
+        if result == "timeout" and not spent and not slowed:
+            write_stamp(slow, stamp)
+        spent = spent or result != "done"
+        results[place] = result
+    return results
+
+
 def prepare_ubisoft(folder, sidecar, compat_data, launch_dir, proton="", ask_app=None):
     launch = folder / UBISOFT_LAUNCH
     try:
@@ -945,13 +976,17 @@ def prepare_ubisoft(folder, sidecar, compat_data, launch_dir, proton="", ask_app
     if not isinstance(answer, dict) or not answer.get("ok") or not answer.get("ticket"):
         reason = "timeout" if answer is None else str(answer.get("reason") or "refused")
         return "runtime %s, %s, session %s" % (runtime, registry, reason)
-    written = 0
-    if answer.get("registry") and wait_for_server(Path(compat_data) / "pfx"):
-        written = apply_manifest_registry(compat_data, answer.get("registry"), folder, str(answer.get("language") or "en-US"))
+    written, scripts = 0, []
+    if (answer.get("registry") or answer.get("installRuns")) and wait_for_server(Path(compat_data) / "pfx"):
+        language = str(answer.get("language") or "en-US")
+        written = apply_manifest_registry(compat_data, answer.get("registry"), folder, language)
+        if (Path(compat_data) / "pfx/system.reg").is_file():
+            scripts = ubisoft_setup_scripts(folder, sidecar, answer.get("installRuns"), compat_data, proton, language)
     tmp = launch.with_name(launch.name + ".tmp")
     tmp.write_text(json.dumps(ubisoft_launch(folder, sidecar, product, compat_data, answer)))
     os.replace(tmp, launch)
-    return "runtime %s, %s, %d manifest value(s), session ready" % (runtime, registry, written)
+    return "runtime %s, %s, %d manifest value(s), %ssession ready" % (
+        runtime, registry, written, "setup %s, " % " ".join(scripts) if scripts else "")
 
 BATTLENET_OPTIONS = "[Software\\\\Blizzard Entertainment\\\\Battle.net\\\\Launch Options\\\\%s]"
 BATTLENET_ASK_WAIT = 45.0
@@ -1737,33 +1772,65 @@ def touchup_args(raw, locale, install):
         return raw.split()
 
 
-def ea_touchup(folder, sidecar, compat_data, proton, timeout=900):
-    extra = sidecar.get("extra") if isinstance(sidecar.get("extra"), dict) else {}
-    relative = str(extra.get("touchup") or "")
-    if not relative:
-        return "none"
-    exe = find_case(folder, relative)
-    if exe is None or not exe.is_file():
-        return "missing"
-    if not compat_data or not proton or not Path(proton).is_file():
-        return "no-proton"
-    pfx = Path(compat_data) / "pfx"
-    stamp = str(sidecar.get("installVersion") or "") + " " + str(sidecar.get("installedAt") or "")
-    marker = pfx / (".droiddeck-ea-touchup-" + re.sub(r"[^A-Za-z0-9._-]", "_", str(sidecar.get("id"))))
+def setup_stamp(sidecar):
+    return str(sidecar.get("installVersion") or "") + " " + str(sidecar.get("installedAt") or "")
+
+
+def setup_marker(pfx, name, sidecar):
+    return pfx / (".droiddeck-%s-%s" % (name, re.sub(r"[^A-Za-z0-9._-]", "_", str(sidecar.get("id")))))
+
+
+def end_group(leader):
     try:
-        if marker.is_file() and marker.read_text() == stamp:
-            return "done"
+        os.killpg(leader, signal.SIGKILL)
     except OSError:
         pass
-    args = touchup_args(str(extra.get("touchupArgs") or ""), str(extra.get("locale") or "en_US"), windows_path(str(folder)).rstrip("\\"))
+
+
+def run_in_group(command, cwd, output, timeout):
+    child = subprocess.Popen(command, cwd=str(cwd), stdin=subprocess.DEVNULL, stdout=output,
+                             stderr=subprocess.STDOUT, start_new_session=True)
+    try:
+        code = child.wait(timeout=timeout)
+    except BaseException:
+        end_group(child.pid)
+        child.wait()
+        raise
+    if code < 0:
+        end_group(child.pid)
+    return code
+
+
+def stamped(marker, stamp):
+    try:
+        return marker.is_file() and marker.read_text() == stamp
+    except OSError:
+        return False
+
+
+def write_stamp(marker, stamp):
+    try:
+        marker.write_text(stamp)
+    except OSError:
+        pass
+
+
+def run_setup_once(marker, stamp, command, cwd, name, timeout, accept=("ok",)):
+    if stamped(marker, stamp):
+        return "done"
+    if timeout <= 0:
+        return "timeout"
+    try:
+        marker.unlink()
+    except OSError:
+        pass
     try:
         sink = tempfile.TemporaryFile()
     except OSError:
         sink = None
     try:
-        run = subprocess.run([proton, "run", str(exe)] + args, cwd=str(exe.parent), stdin=subprocess.DEVNULL,
-                             stdout=sink or subprocess.DEVNULL, stderr=subprocess.STDOUT, timeout=timeout)
-        result = "ok" if run.returncode == 0 else "exit-%d" % run.returncode
+        code = run_in_group(command, cwd, sink or subprocess.DEVNULL, timeout)
+        result = "ok" if code == 0 else "exit-%d" % code if code > 0 else "signal-%d" % -code
     except subprocess.TimeoutExpired:
         result = "timeout"
     except OSError:
@@ -1779,14 +1846,27 @@ def ea_touchup(folder, sidecar, compat_data, proton, timeout=900):
                 pass
             sink.close()
     for line in output.decode("utf-8", "replace").splitlines()[-200:]:
-        log("touchup: " + line)
-    if result != "ok":
+        log("%s: %s" % (name, line))
+    if not result.startswith(accept):
         return result
-    try:
-        marker.write_text(stamp)
-    except OSError:
-        pass
+    write_stamp(marker, stamp)
     return result
+
+
+def ea_touchup(folder, sidecar, compat_data, proton, timeout=900):
+    extra = sidecar.get("extra") if isinstance(sidecar.get("extra"), dict) else {}
+    relative = str(extra.get("touchup") or "")
+    if not relative:
+        return "none"
+    exe = find_case(folder, relative)
+    if exe is None or not exe.is_file():
+        return "missing"
+    if not compat_data or not proton or not Path(proton).is_file():
+        return "no-proton"
+    pfx = Path(compat_data) / "pfx"
+    marker = setup_marker(pfx, "ea-touchup", sidecar)
+    args = touchup_args(str(extra.get("touchupArgs") or ""), str(extra.get("locale") or "en_US"), windows_path(str(folder)).rstrip("\\"))
+    return run_setup_once(marker, setup_stamp(sidecar), [proton, "run", str(exe)] + args, exe.parent, "touchup", timeout)
 
 
 def write_licenses(compat_data, licenses):

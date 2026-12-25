@@ -53,8 +53,8 @@ object UbisoftLaunch {
                     r.optJSONArray("chunks")
                 }?.also { c ->
                     runCatching {
-                        StoreGameSidecar.read(folder)?.let { sc ->
-                            sc.copy(extra = sc.extra + (CHUNKS to c.toString()) + listOfNotNull(setup?.let { SETUP to it.toString() }, kept?.let { LANGUAGE to it })).write(folder)
+                        StoreGameSidecar.update(folder) { sc ->
+                            sc.copy(extra = sc.extra + (CHUNKS to c.toString()) + listOfNotNull(setup?.let { SETUP to it.toString() }, kept?.let { LANGUAGE to it })).takeIf { sameInstall(sc, sidecar) }
                         }
                         com.droiddeck.launcher.stores.StoreLaunch.installedGame(app, Store.UBISOFT, id)
                             ?.let { com.droiddeck.launcher.frontend.AutoComponents.refreshLater(app, it) }
@@ -72,7 +72,12 @@ object UbisoftLaunch {
             .put("language", kept ?: language)
             .put("chunks", chunks ?: JSONArray())
             .put("registry", setup?.optJSONArray("registry") ?: JSONArray())
+            .put("installRuns", setup?.optJSONArray("installRuns") ?: JSONArray())
     }
+
+    internal fun sameInstall(now: StoreGameSidecar, before: StoreGameSidecar): Boolean =
+        now.id == before.id && now.installVersion == before.installVersion && now.installedAt == before.installedAt &&
+            now.extra["manifest"] == before.extra["manifest"]
 
     internal fun cdKeyKnown(native: JSONObject, product: Long): Boolean {
         val products = native.optJSONArray("products") ?: return false
