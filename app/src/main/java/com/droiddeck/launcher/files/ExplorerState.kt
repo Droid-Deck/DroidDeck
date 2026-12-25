@@ -514,6 +514,8 @@ internal class ExplorerState(context: Context, private val scope: CoroutineScope
     fun showHidden(on: Boolean) {
         options = options.copy(showHidden = on)
         hiddenPrefs.edit().putBoolean(hiddenKey, on).apply()
+        // A search through folders left out what was hidden, so there is nothing to show until it runs again.
+        sides.flatMap { it.tabs }.filter { it.found != null }.forEach { search(it, it.query, quiet = it.searchJob?.isActive != true) }
     }
 
     fun foldersFirst(on: Boolean) {
@@ -692,6 +694,11 @@ internal class ExplorerState(context: Context, private val scope: CoroutineScope
         }
     }
 
+    /** Runs [then] with what [read] finds in a file, which can take a while. */
+    fun <T> inspect(read: () -> T, then: (T) -> Unit) {
+        scope.launch { then(withContext(Dispatchers.IO) { read() }) }
+    }
+
     private fun unpackOne(entry: FileEntry): File {
         val inner = entry.inner!!
         val folder = OpenedCopies.folder(File(context.cacheDir, "opened"), OpenedCopies.name(entry.file))
@@ -738,8 +745,27 @@ internal object FileSearch {
         val wanted = query.trim()
         if (wanted.isEmpty()) return true
         if ('*' !in wanted && '?' !in wanted) return wanted.split(' ').all { name.contains(it, ignoreCase = true) }
-        val pattern = wanted.split('*').joinToString(".*") { part -> part.split('?').joinToString(".") { Regex.escape(it) } }
-        return Regex(pattern, setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)).matches(name)
+        return fits(folded(name), folded(wanted))
+    }
+
+    private fun folded(text: String): IntArray = text.codePoints().map { Character.toLowerCase(Character.toUpperCase(it)) }.toArray()
+
+    /** Goes back to the last * only, so many of them cost no more than the two lengths multiplied. */
+    private fun fits(name: IntArray, pattern: IntArray): Boolean {
+        var at = 0
+        var next = 0
+        var star = -1
+        var from = 0
+        while (at < name.size) {
+            when {
+                next < pattern.size && pattern[next] == '*'.code -> { star = next++; from = at }
+                next < pattern.size && (pattern[next] == '?'.code || pattern[next] == name[at]) -> { next++; at++ }
+                star >= 0 -> { next = star + 1; at = ++from }
+                else -> return false
+            }
+        }
+        while (next < pattern.size && pattern[next] == '*'.code) next++
+        return next == pattern.size
     }
 
     suspend fun walk(dir: File, query: String, hidden: Boolean, onFound: suspend (List<FileEntry>) -> Unit) = withContext(Dispatchers.IO) {

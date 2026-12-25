@@ -180,6 +180,45 @@ class ArchivesTest {
         assertTrue(outside.list()!!.isEmpty())
     }
 
+    @Test fun aFileInTheWayOfAFolderIsAskedAboutOnce() {
+        val archive = File(tmp.root, "way.zip")
+        Archives.pack(listOf(tree), archive, PackFormat.ZIP, PackLevel.FAST, null, Host())
+        for (keep in listOf(true, false)) {
+            val out = tmp.newFolder("way-$keep")
+            File(out, "game").writeText("mine")
+            var asked = 0
+            Archives.extract(context, archive, out, null, null, "", object : ArchiveHost by Host() {
+                override fun place(target: File, size: Long, modified: Long): File? {
+                    if (size >= 0) return target
+                    asked++
+                    return if (keep) File(out, "game (1)") else null
+                }
+            })
+            assertEquals(1, asked)
+            assertEquals("mine", File(out, "game").readText())
+            if (keep) assertTree(File(out, "game (1)")) else assertEquals(listOf("game"), out.list()!!.toList())
+        }
+    }
+
+    @Test fun aSecondNameInATarGetsTheSameContent() {
+        val archive = File(tmp.root, "twins.tar")
+        org.apache.commons.compress.archivers.tar.TarArchiveOutputStream(archive.outputStream()).use { tar ->
+            tar.putArchiveEntry(org.apache.commons.compress.archivers.tar.TarArchiveEntry("bin/tool").apply { size = 4 })
+            tar.write("tool".toByteArray())
+            tar.closeArchiveEntry()
+            for ((name, to) in listOf("bin/alias" to "bin/tool", "bin/lost" to "../outside")) {
+                tar.putArchiveEntry(org.apache.commons.compress.archivers.tar.TarArchiveEntry(name, org.apache.commons.compress.archivers.tar.TarConstants.LF_LINK).apply { linkName = to })
+                tar.closeArchiveEntry()
+            }
+        }
+        val out = tmp.newFolder("twins")
+        val host = Host()
+        Archives.extract(context, archive, out, null, null, "", host)
+        assertEquals("tool", File(out, "bin/alias").readText())
+        assertEquals(listOf("bin/lost" to FileFault.LINKS), host.skipped)
+        assertFalse(File(out, "bin/lost").exists())
+    }
+
     @Test fun foldersAreMadeUpFromThePaths() {
         val items = listOf(ArchiveItem("a/b/c.txt", false, 5, 1L), ArchiveItem("top.txt", false, 2, 1L), ArchiveItem("../bad", false, 1, 1L))
         val top = PlaceReader.children(File("x.zip"), items, "")

@@ -7,7 +7,6 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermission
 import java.util.UUID
 import java.util.concurrent.CancellationException
@@ -82,9 +81,10 @@ internal class FileTransfer(private val host: ArchiveHost, private val failed: (
             val fresh = !FileNames.exists(to)
             val target = host.place(to, if (from.isDirectory && !FileOps.isSymlink(from)) -1 else from.length(), from.lastModified()) ?: return null
             host.onItem(from.name)
-            Files.move(from.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
-            if (fresh || target != to) landed += from to target
-            target
+            val made = fresh || target != to
+            val placed = FileNames.put(from, target, over = !made)
+            if (made) landed += from to placed
+            placed
         } catch (e: AtomicMoveNotSupportedException) {
             copyTree(from, to, moving = true, record = true)
         } catch (e: CancellationException) {
@@ -125,18 +125,19 @@ internal class FileTransfer(private val host: ArchiveHost, private val failed: (
         val target = host.place(to, 0, from.lastModified()) ?: return null
         host.onItem(from.name)
         val points = Files.readSymbolicLink(from.toPath())
-        val part = File(target.absoluteFile.parentFile, ".droiddeck-${UUID.randomUUID()}.part").toPath()
-        try {
-            Files.createSymbolicLink(part, points)
-            Files.move(part, target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        val part = File(target.absoluteFile.parentFile, ".droiddeck-${UUID.randomUUID()}.part")
+        val made = fresh || target != to
+        val placed = try {
+            Files.createSymbolicLink(part.toPath(), points)
+            FileNames.put(part, target, over = !made)
         } catch (e: IOException) {
             throw FileFaultException(FileFault.LINKS, e.message)
         } finally {
-            Files.deleteIfExists(part)
+            Files.deleteIfExists(part.toPath())
         }
-        if (record && (fresh || target != to)) landed += from to target
-        if (moving) waiting += Copied(from, target, -1, 0)
-        return target
+        if (record && made) landed += from to placed
+        if (moving) waiting += Copied(from, placed, -1, 0)
+        return placed
     }
 
     private fun copyFile(from: File, to: File, moving: Boolean, record: Boolean): File? {
@@ -149,7 +150,8 @@ internal class FileTransfer(private val host: ArchiveHost, private val failed: (
         val target = host.place(to, size, modified) ?: return null
         host.onItem(from.name)
         val part = File.createTempFile(".droiddeck-", ".part", parent)
-        try {
+        val made = fresh || target != to
+        val placed = try {
             FileInputStream(from).channel.use { input ->
                 FileOutputStream(part).channel.use { output ->
                     var at = 0L
@@ -165,17 +167,17 @@ internal class FileTransfer(private val host: ArchiveHost, private val failed: (
             }
             copyMode(from, part)
             if (modified > 0) part.setLastModified(modified)
-            Files.move(part.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            FileNames.put(part, target, over = !made)
         } finally {
             part.delete()
         }
-        if (record && (fresh || target != to)) landed += from to target
+        if (record && made) landed += from to placed
         if (moving) {
-            waiting += Copied(from, target, size, modified, target.lastModified())
+            waiting += Copied(from, placed, size, modified, placed.lastModified())
             waitingBytes += size
             if (waiting.size >= SETTLE_FILES || waitingBytes >= SETTLE_BYTES) settle()
         }
-        return target
+        return placed
     }
 
     private fun copyMode(from: File, to: File) {

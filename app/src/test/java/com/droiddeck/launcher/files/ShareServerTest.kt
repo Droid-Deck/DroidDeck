@@ -122,6 +122,22 @@ class ShareServerTest {
         assertEquals((1..8).map { "from $it" }.toSet(), root.listFiles()!!.filter { it.name.startsWith("same") }.map { it.readText() }.toSet())
     }
 
+    @Test fun `files sent and copied at once under one name are all kept`() {
+        signIn()
+        val sources = (1..8).map { temp.newFolder("copy$it").resolve("same.txt").apply { writeText("copy $it") } }
+        val host = object : ArchiveHost {
+            override fun checkpoint() = Unit
+            override fun onItem(name: String) = Unit
+            override fun onBytes(count: Long) = Unit
+            override fun place(target: File, size: Long, modified: Long) = FileNames.free(target)
+            override fun skipped(path: String, why: FileFault) = Unit
+        }
+        val work = (1..8).map { n -> Thread { ask("PUT", "/file?path=same.txt", "from $n".toByteArray(), mine) } } +
+            sources.map { source -> Thread { FileTransfer(host, { _, _ -> }, {}).copy(source, File(root, "same.txt")) } }
+        work.shuffled().onEach { it.start() }.forEach { it.join() }
+        assertEquals((1..8).flatMap { listOf("from $it", "copy $it") }.toSet(), root.listFiles()!!.filter { it.name.startsWith("same") }.map { it.readText() }.toSet())
+    }
+
     @Test fun `an upload still going when sharing stops leaves nothing`() {
         signIn()
         Socket(InetAddress.getLoopbackAddress(), server.port).use { socket ->
@@ -130,6 +146,7 @@ class ShareServerTest {
             socket.getOutputStream().apply { write((head.joinToString("\r\n") + "\r\n\r\n12345").toByteArray()); flush() }
             val end = System.nanoTime() + 5_000_000_000L
             while (root.list()!!.none { it.endsWith(".part") } && System.nanoTime() < end) Thread.sleep(5)
+            assertTrue("the upload never started", root.list()!!.any { it.endsWith(".part") })
             server.close()
             runCatching { socket.getOutputStream().apply { write("67890".toByteArray()); flush() } }
             runCatching { socket.getInputStream().readBytes() }
@@ -147,6 +164,29 @@ class ShareServerTest {
     @Test fun `guessing the pin ends the sharing`() {
         repeat(8) { assertEquals(401, ask("POST", "/login", "999999".toByteArray()).code) }
         assertTrue(runCatching { ask("POST", "/login", PIN.toByteArray()).code }.getOrDefault(0) != 200)
+    }
+
+    @Test fun `tries sent at once count like tries one by one`() {
+        val waiting = (1..9).map {
+            Socket(InetAddress.getLoopbackAddress(), server.port).apply {
+                soTimeout = 10_000
+                getOutputStream().apply { write("POST /login HTTP/1.1\r\nHost: 127.0.0.1:${server.port}\r\nContent-Length: 6\r\n\r\n".toByteArray()); flush() }
+            }
+        }
+        val answers = waiting.mapIndexed { n, socket ->
+            socket.use {
+                runCatching { it.getOutputStream().apply { write((if (n < 8) "999999" else PIN).toByteArray()); flush() } }
+                runCatching { String(it.getInputStream().readBytes()).split(' ')[1] }.getOrDefault("closed")
+            }
+        }
+        assertEquals(List(7) { "401" }, answers.take(7))
+        assertTrue(answers.toString(), "200" !in answers)
+    }
+
+    @Test fun `a folder that cannot be made says why`() {
+        signIn()
+        assertEquals("EXISTS", ask("POST", "/folder?path=Saves", ByteArray(0), mine).also { assertEquals(409, it.code) }.text)
+        assertEquals(200, ask("POST", "/folder?path=New", ByteArray(0), mine).code)
     }
 
     @Test fun `a malformed request is refused and the server carries on`() {

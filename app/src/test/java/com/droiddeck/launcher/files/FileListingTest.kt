@@ -43,6 +43,21 @@ class FileListingTest {
         assertFalse(FileSearch.matches("save1.dat", "save??.dat"))
         assertTrue(FileSearch.matches("a+b (1).zip", "*(1).zip"))
         assertFalse(FileSearch.matches("notes.txt.bak", "*.txt"))
+        assertTrue(FileSearch.matches("ÉTÉ 2.PNG", "été*.png"))
+        assertTrue(FileSearch.matches("aXbXc", "a*b*c"))
+        assertTrue(FileSearch.matches("a", "a**"))
+    }
+
+    @Test(timeout = 2_000) fun manyStarsStayFast() {
+        assertFalse(FileSearch.matches("a".repeat(250), "*a".repeat(40) + "*b"))
+    }
+
+    @Test fun sameNamesFromDifferentFoldersKeepTheirPaths() {
+        val root = File("/d/games")
+        fun names(vararg paths: String) = Archives.named(paths.map { File(root, it) }).map { it.second }
+        assertEquals(listOf("a.dat", "b.dat"), names("x/a.dat", "y/b.dat"))
+        assertEquals(listOf("x/save.dat", "y/deep/SAVE.dat"), names("x/save.dat", "y/deep/SAVE.dat"))
+        assertEquals(listOf("x"), names("x", "x/save.dat"))
     }
 
     @Test fun manyNamesAtOnce() {

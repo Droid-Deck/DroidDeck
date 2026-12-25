@@ -15,6 +15,8 @@ internal object FileOpen {
             entry.trashId != null -> state.dialog = ExplorerDialog.Trashed(entry)
             entry.isDirectory && entry.inner != null -> state.go(Place.Archive(entry.file, entry.inner), tab)
             entry.isDirectory -> state.go(Place.Folder(entry.file), tab)
+            // Reading a pipe or a device can wait forever.
+            entry.inner == null && !ProtectedFiles.covers(entry.file) && !entry.file.isFile -> state.notice = if (entry.file.exists()) FileFault.UNSUPPORTED else FileFault.MISSING
             state.pick != null -> pick(state, entry)
             entry.kind == FileKind.ARCHIVE && entry.inner == null && !ProtectedFiles.covers(entry.file) -> state.go(Place.Archive(entry.file), tab)
             else -> state.withFile(entry) { file -> show(context, state, tab, entry, file) }
@@ -40,9 +42,12 @@ internal object FileOpen {
             FileKind.ANDROID_APP -> if (entry.extension == "apk") outside(context, state, file) else state.dialog = ExplorerDialog.OpenWith(file)
             FileKind.WINDOWS_APP, FileKind.LINUX_APP -> state.dialog = ExplorerDialog.OpenWith(file)
             else -> when {
-                entry.extension == "url" -> if (link(file)?.let { SharedFiles.start(context, Intent(Intent.ACTION_VIEW, it)) } != true) state.viewer = Viewer.Text(file)
-                looksLikeText(file) -> state.viewer = Viewer.Text(file)
-                else -> state.dialog = ExplorerDialog.OpenWith(file)
+                entry.extension == "url" -> state.inspect({ link(file) }) { address ->
+                    if (address?.let { SharedFiles.start(context, Intent(Intent.ACTION_VIEW, it)) } != true) state.viewer = Viewer.Text(file)
+                }
+                else -> state.inspect({ looksLikeText(file) }) { text ->
+                    if (text) state.viewer = Viewer.Text(file) else state.dialog = ExplorerDialog.OpenWith(file)
+                }
             }
         }
     }
@@ -60,7 +65,7 @@ internal object FileOpen {
     }.getOrNull()
 
     internal fun looksLikeText(file: File): Boolean {
-        if (file.length() > TEXT_LIMIT) return false
+        if (!file.isFile || file.length() > TEXT_LIMIT) return false
         val head = ByteArray(4096)
         val read = runCatching { FileInputStream(file).use { it.read(head) } }.getOrDefault(-1)
         if (read < 0) return file.length() == 0L && file.canRead()

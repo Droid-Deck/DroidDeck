@@ -26,6 +26,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.Semaphore
@@ -47,7 +48,7 @@ internal object LanShare {
     fun start(context: Context, root: File): Boolean {
         stop()
         val address = localAddress() ?: return false
-        val pin = "%06d".format(SecureRandom().nextInt(1_000_000))
+        val pin = "%06d".format(Locale.ROOT, SecureRandom().nextInt(1_000_000))
         val app = context.applicationContext
         val made = try {
             ShareServer(root.canonicalFile, address, PORT, pin, { app.resources.openRawResource(R.raw.share_page).use { it.readBytes() } }, labels(app), IDLE_MS, { FileTasks.touched() }, ::ended)
@@ -84,6 +85,7 @@ internal object LanShare {
         .put("folder", context.getString(R.string.fm_new_folder)).put("empty", context.getString(R.string.fm_empty_directory)).put("zip", context.getString(R.string.common_download))
         .put("failed", context.getString(R.string.fx_share_failed))
         .put("wrong", context.getString(R.string.fx_share_wrong))
+        .put("faults", JSONObject().apply { for (fault in listOf(FileFault.EXISTS, FileFault.BAD_NAME, FileFault.NO_ACCESS)) put(fault.name, context.getString(fault.text)) })
 }
 
 /** Plain HTTP/1.1, one request per connection. */
@@ -104,7 +106,8 @@ internal class ShareServer(
     val port: Int = socket.localPort
     private val host = address.hostAddress + ":" + port
     private val token = ByteArray(24).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
-    private val wrong = AtomicInteger()
+    private val attempts = Any()
+    private var wrong = 0
     private val room = Semaphore(MAX_CLIENTS)
     private val busy = AtomicInteger()
     private val pool = Executors.newCachedThreadPool { Thread(it, "file-share").apply { isDaemon = true } }
@@ -210,7 +213,12 @@ internal class ShareServer(
             "GET /zip" -> zip(target, out)
             "PUT /file" -> receive(target, request, out)
             "POST /folder" -> {
-                if (FileNames.problem(target.name, target.parentFile) != null || !committing { target.mkdir() }) throw Refused(409)
+                val fault = FileNames.problem(target.name, target.parentFile) ?: when {
+                    committing { target.mkdir() } -> null
+                    FileNames.exists(target) -> FileFault.EXISTS
+                    else -> FileFault.NO_ACCESS
+                }
+                if (fault != null) return reply(out, 409, "text/plain", fault.name.toByteArray())
                 onChange()
                 json(out, JSONObject().put("ok", true))
             }
@@ -219,16 +227,18 @@ internal class ShareServer(
     }
 
     private fun login(request: Request, out: OutputStream) {
-        if (wrong.get() >= MAX_WRONG) throw Refused(403)
         val length = request.length
         if (length > 64) throw Refused(413)
         val typed = String(request.body.readNBytesCompat(length.toInt()), Charsets.UTF_8).trim()
-        if (!same(typed, pin)) {
-            // A PIN this short is only safe while it cannot be tried many times.
-            if (wrong.incrementAndGet() >= MAX_WRONG) runCatching { socket.close() }
-            throw Refused(401)
+        // A PIN this short is only safe while it cannot be tried many times, nor many at once.
+        synchronized(attempts) {
+            if (wrong >= MAX_WRONG) throw Refused(403)
+            if (!same(typed, pin)) {
+                if (++wrong >= MAX_WRONG) runCatching { socket.close() }
+                throw Refused(401)
+            }
+            wrong = 0
         }
-        wrong.set(0)
         reply(out, 200, "application/json", "{}".toByteArray(), "Set-Cookie: files=$token; HttpOnly; SameSite=Strict; Path=/")
     }
 
@@ -328,18 +338,19 @@ internal class ShareServer(
         block()
     }
 
-    /** Claims a name by creating it, which fails when anything has it, and only then moves [part] over that claim. */
+    /** Creating the name first fails when another app has just taken it. This app's own files wait their turn. */
     private fun place(part: File, wanted: File): File {
-        while (true) {
+        while (true) FileNames.naming {
             val free = FileNames.free(wanted)
-            if (!free.createNewFile()) continue
-            try {
-                Files.move(part.toPath(), free.toPath(), StandardCopyOption.ATOMIC_MOVE)
-            } catch (e: IOException) {
-                free.delete()
-                throw e
+            if (free.createNewFile()) {
+                try {
+                    Files.move(part.toPath(), free.toPath(), StandardCopyOption.ATOMIC_MOVE)
+                } catch (e: IOException) {
+                    free.delete()
+                    throw e
+                }
+                return free
             }
-            return free
         }
     }
 

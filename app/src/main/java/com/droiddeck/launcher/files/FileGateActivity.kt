@@ -2,6 +2,7 @@ package com.droiddeck.launcher.files
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -96,7 +97,10 @@ internal object FileGate {
     private const val STORAGE_DOCUMENTS = "com.android.externalstorage.documents"
 
     /** A link into this app's own providers would be read with this app's access, and so hand its private files to the sender. */
-    private fun ours(context: Context, uri: Uri): Boolean = uri.authority.orEmpty().substringAfterLast('@').startsWith(context.packageName)
+    private fun ours(context: Context, uri: Uri): Boolean {
+        val authority = uri.authority.orEmpty().substringAfterLast('@')
+        return context.packageManager.resolveContentProvider(authority, PackageManager.MATCH_DISABLED_COMPONENTS)?.packageName == context.packageName
+    }
 
     fun incoming(context: Context, intent: Intent): List<Uri> {
         val sent = when (intent.action) {
@@ -112,10 +116,9 @@ internal object FileGate {
     fun resolve(context: Context, uri: Uri): File {
         path(uri)?.let(::File)?.takeIf { shared(it) && it.exists() }?.let { return it }
         if (uri.scheme != "content" || ours(context, uri)) throw FileFaultException(FileFault.NO_ACCESS)
-        context.contentResolver.openFileDescriptor(uri, "r")?.use { opened ->
-            val real = runCatching { File(Os.readlink("/proc/self/fd/" + opened.fd)) }.getOrNull()
-            if (real != null && shared(real) && real.canRead()) return real
-        }
+        // Some apps can only stream what they offer, and refuse this.
+        val real = runCatching { context.contentResolver.openFileDescriptor(uri, "r")?.use { File(Os.readlink("/proc/self/fd/" + it.fd)) } }.getOrNull()
+        if (real != null && shared(real) && real.canRead()) return real
         val about = SharedFiles.describe(context, uri)
         val copy = File(OpenedCopies.folder(File(context.cacheDir, "opened")), about.name)
         (context.contentResolver.openInputStream(uri) ?: throw FileFaultException(FileFault.MISSING)).use { input -> copy.outputStream().use { input.copyTo(it, 256 * 1024) } }

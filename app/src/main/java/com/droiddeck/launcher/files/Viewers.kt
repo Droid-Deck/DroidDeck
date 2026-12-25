@@ -49,6 +49,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -99,12 +100,15 @@ import java.io.RandomAccessFile
 
 @Composable
 internal fun ViewerScreen(viewer: Viewer, state: ExplorerState, modifier: Modifier = Modifier, onExit: () -> Unit) {
-    when (viewer) {
-        is Viewer.Text -> TextEditorScreen(viewer.file, onExit, modifier)
-        is Viewer.Images -> ImageViewer(viewer, state, modifier, onExit)
-        is Viewer.Media -> MediaViewer(viewer, state, modifier, onExit)
-        is Viewer.Pdf -> PdfViewer(viewer.file, state, modifier, onExit)
-        is Viewer.Hex -> HexViewer(viewer.file, state, modifier, onExit)
+    // One viewer can take the place of another, and must not start from its page or player.
+    key(viewer) {
+        when (viewer) {
+            is Viewer.Text -> TextEditorScreen(viewer.file, onExit, modifier)
+            is Viewer.Images -> ImageViewer(viewer, state, modifier, onExit)
+            is Viewer.Media -> MediaViewer(viewer, state, modifier, onExit)
+            is Viewer.Pdf -> PdfViewer(viewer.file, state, modifier, onExit)
+            is Viewer.Hex -> HexViewer(viewer.file, state, modifier, onExit)
+        }
     }
 }
 

@@ -81,7 +81,12 @@ object FileOps {
             }
             try {
                 var allOk = true
-                src.list()?.forEach { name ->
+                val names = src.list()
+                if (names == null) {
+                    Log.e(TAG, "Failed to read directory: $src")
+                    return false
+                }
+                names.forEach { name ->
                     if (!copyWithProgress(File(src, name), File(dst, name), done, total, progress, isCancelled)) {
                         Log.e(TAG, "Failed to copy: ${File(src, name)}")
                         allOk = false

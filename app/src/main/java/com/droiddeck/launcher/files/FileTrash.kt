@@ -6,6 +6,7 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.StandardCopyOption
 import java.util.UUID
 
 internal data class TrashedFile(val id: String, val slot: File, val file: File, val original: File, val deletedAt: Long)
@@ -45,7 +46,7 @@ internal object FileTrash {
                 File(bin, ".nomedia").apply { if (!exists()) createNewFile() }
                 File(slot, RECORD).writeText(JSONObject().put("path", file.absolutePath).put("at", now).toString())
                 val kept = File(content, file.name)
-                Files.move(file.toPath(), kept.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+                Files.move(file.toPath(), kept.toPath(), StandardCopyOption.ATOMIC_MOVE)
                 return TrashedFile(slot.name, slot, kept, file.absoluteFile, now)
             } catch (e: Exception) {
                 last = e
@@ -75,8 +76,7 @@ internal object FileTrash {
     fun restore(item: TrashedFile): File {
         val parent = item.original.parentFile ?: throw FileFaultException(FileFault.MISSING)
         if (!parent.isDirectory && !parent.mkdirs()) throw FileFaultException(FileFault.NO_ACCESS, parent.path)
-        val target = FileNames.free(item.original)
-        Files.move(item.file.toPath(), target.toPath())
+        val target = FileNames.put(item.file, item.original, over = false)
         FileOps.delete(item.slot)
         return target
     }
@@ -106,6 +106,18 @@ internal object FileNames {
         val (stem, end) = split(wanted.name, wanted.isDirectory)
         val base = NUMBERED.find(stem)?.groupValues?.get(1) ?: stem
         return generateSequence(1) { it + 1 }.map { File(wanted.parentFile, "$base ($it)$end") }.first { !taken(it) }
+    }
+
+    private val turn = Any()
+
+    /** Shared storage has no move that refuses to replace a file, so whatever gives a finished file its name takes turns. */
+    inline fun <T> naming(block: () -> T): T = synchronized(turn, block)
+
+    /** Gives [from] the name [wanted], or unless [over] is set the next free one if something has taken that by now. */
+    fun put(from: File, wanted: File, over: Boolean): File = naming {
+        val target = if (over) wanted else free(wanted)
+        Files.move(from.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
+        target
     }
 
     /** Null when [name] can be used in [dir]. Shared storage refuses more characters than Linux does. */

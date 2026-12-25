@@ -45,7 +45,6 @@ import java.nio.charset.CodingErrorAction
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Paths
-import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermission
 import java.util.Date
 import java.util.Locale
@@ -99,6 +98,8 @@ internal data class ArchiveItem(
     val link: String? = null,
     /** Who may run it, as the three execute bits of a Unix mode. */
     val execute: Int = 0,
+    /** The earlier entry this one is a second name of. */
+    val twin: String? = null,
 )
 
 internal class ArchiveException(val reason: Reason, detail: String? = null, cause: Throwable? = null) : IOException(detail ?: reason.name, cause) {
@@ -112,8 +113,7 @@ internal interface ArchiveHost {
     fun checkpoint()
     fun onItem(name: String)
     fun onBytes(count: Long)
-    /** The file to write, or null to leave the entry out. */
-    /** [size] is -1 for a folder. */
+    /** The file to write, or null to leave the entry out. [size] is -1 for a folder. */
     fun place(target: File, size: Long, modified: Long): File?
     fun skipped(path: String, why: FileFault)
 }
@@ -123,6 +123,35 @@ internal enum class PackFormat(val suffix: String, val passwords: Boolean) {
 }
 
 internal enum class PackLevel { STORE, FAST, NORMAL, BEST }
+
+/**
+ * Where what comes out of one archive goes. A file that already has a folder's name is asked about once, and everything
+ * inside that folder follows the answer.
+ */
+internal class UnpackPlaces(private val dest: File, private val host: ArchiveHost) {
+    private val folders = HashMap<String, File?>()
+    /** The file each entry became, for the entries that are only another name of it. */
+    val written = HashMap<String, File>()
+
+    /** [folder], or the one that stands in for it, made if it is not there. Null when it is left out. */
+    fun folder(folder: File): File? {
+        if (folder == dest) return dest
+        if (folder.path in folders) return folders[folder.path]
+        val wanted = file(folder)
+        val place = if (wanted == null || wanted.isDirectory || !FileNames.exists(wanted)) wanted else host.place(wanted, -1, 0)
+        if (place != null && !place.isDirectory && !place.mkdirs()) throw IOException("Could not create ${place.path}")
+        folders[folder.path] = place
+        return place
+    }
+
+    fun file(target: File): File? {
+        val above = folder(target.parentFile ?: return null) ?: return null
+        val place = File(above, target.name)
+        if (place == target || ArchivePaths.inside(dest, place.path.removePrefix(dest.path)) != null) return place
+        host.skipped(target.path, FileFault.OUTSIDE)
+        return null
+    }
+}
 
 internal object Archives {
     private const val BUFFER = 256 * 1024
@@ -154,10 +183,11 @@ internal object Archives {
         var wrote = false
         guarded(password) {
             try {
+                val places = UnpackPlaces(dest, host)
                 open(archive, format, password).use { reader ->
                     reader.each { item, content ->
                         host.checkpoint()
-                        if (picked(item.path, pick) && extractOne(item, content, dest, base, host)) wrote = true
+                        if (picked(item.path, pick) && extractOne(item, content, dest, base, host, places)) wrote = true
                     }
                 }
             } catch (e: IOException) {
@@ -169,26 +199,32 @@ internal object Archives {
         }
     }
 
-    private fun extractOne(item: ArchiveItem, content: () -> InputStream, dest: File, base: String, host: ArchiveHost): Boolean {
+    private fun extractOne(item: ArchiveItem, content: () -> InputStream, dest: File, base: String, host: ArchiveHost, places: UnpackPlaces): Boolean {
         val relative = item.path.removePrefix(base).trimStart('/')
         if (relative.isEmpty()) return false
-        val target = ArchivePaths.inside(dest, relative)
-        if (target == null) {
+        val asked = ArchivePaths.inside(dest, relative)
+        if (asked == null) {
             host.skipped(item.path, FileFault.OUTSIDE)
             return false
         }
         if (item.isDirectory) {
-            if (!target.isDirectory && !target.mkdirs()) throw IOException("Could not create ${target.path}")
+            places.folder(asked)
             return false
         }
-        host.onItem(target.name)
-        target.parentFile?.let { if (!it.isDirectory && !it.mkdirs()) throw IOException("Could not create ${it.path}") }
+        host.onItem(asked.name)
+        val wanted = places.file(asked) ?: return false
         if (item.link != null) {
-            makeLink(item.path, item.link, target, dest, host)
+            makeLink(item.path, item.link, wanted, dest, host)
             return false
         }
-        val place = host.place(target, item.size.coerceAtLeast(0), item.modified) ?: return false
-        content().use { input -> write(input, place, host, item.execute) }
+        val twin = item.twin?.let { places.written[it] }
+        if (item.twin != null && twin == null) {
+            host.skipped(item.path, FileFault.LINKS)
+            return false
+        }
+        val target = host.place(wanted, twin?.length() ?: item.size.coerceAtLeast(0), item.modified) ?: return false
+        val place = (if (twin != null) FileInputStream(twin) else content()).use { input -> write(input, target, host, item.execute) }
+        places.written[item.path] = place
         if (item.modified > 0) place.setLastModified(item.modified)
         return true
     }
@@ -216,8 +252,12 @@ internal object Archives {
         }
     }
 
-    /** Writes beside [target] first, so stopping part-way never leaves half a file under the real name. */
-    fun write(input: InputStream, target: File, host: ArchiveHost, execute: Int = 0) {
+    /**
+     * Writes beside [target] first, so stopping part-way never leaves half a file under the real name. What is there now is
+     * replaced, but not what comes meanwhile: the file then gets another name, which is returned.
+     */
+    fun write(input: InputStream, target: File, host: ArchiveHost, execute: Int = 0): File {
+        val over = FileNames.exists(target)
         val part = File.createTempFile(".droiddeck-", ".part", target.parentFile)
         try {
             FileOutputStream(part).use { out ->
@@ -231,7 +271,7 @@ internal object Archives {
                 }
             }
             if (execute != 0) allowRunning(part, execute)
-            Files.move(part.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            return FileNames.put(part, target, over)
         } finally {
             part.delete()
         }
@@ -415,9 +455,9 @@ internal object Archives {
         override fun each(visit: (ArchiveItem, () -> InputStream) -> Unit) {
             while (true) {
                 val entry = tar.nextEntry ?: break
-                if (entry.isCharacterDevice || entry.isBlockDevice || entry.isFIFO || entry.isLink) continue
+                if (entry.isCharacterDevice || entry.isBlockDevice || entry.isFIFO) continue
                 val link = entry.linkName.takeIf { entry.isSymbolicLink }
-                visit(ArchiveItem(clean(entry.name), entry.isDirectory, entry.size, entry.modTime.time, link = link, execute = entry.mode and ANY_EXECUTE)) { Unclosed(tar) }
+                visit(ArchiveItem(clean(entry.name), entry.isDirectory, entry.size, entry.modTime.time, link = link, execute = entry.mode and ANY_EXECUTE, twin = if (entry.isLink) clean(entry.linkName) else null)) { Unclosed(tar) }
             }
         }
 
@@ -543,7 +583,7 @@ internal object Archives {
         }
     }
 
-    internal fun publish(folder: File, staging: File, dest: File, base: String, host: ArchiveHost) {
+    internal fun publish(folder: File, staging: File, dest: File, base: String, host: ArchiveHost, places: UnpackPlaces = UnpackPlaces(dest, host)) {
         for (file in folder.listFiles().orEmpty()) {
             host.checkpoint()
             val path = file.relativeTo(staging).invariantSeparatorsPath
@@ -558,12 +598,12 @@ internal object Archives {
                 continue
             }
             if (file.isDirectory) {
-                if (!above && !target.isDirectory && !target.mkdirs()) throw IOException("Could not create ${target.path}")
-                publish(file, staging, dest, base, host)
+                if (above || places.folder(target) != null) publish(file, staging, dest, base, host, places)
                 continue
             }
             val size = file.length()
-            host.place(target, size, file.lastModified())?.let { Files.move(file.toPath(), it.toPath(), StandardCopyOption.REPLACE_EXISTING) }
+            val wanted = places.file(target) ?: continue
+            host.place(wanted, size, file.lastModified())?.let { FileNames.put(file, it, over = FileNames.exists(it)) }
             host.onBytes(size)
         }
     }
@@ -577,10 +617,22 @@ internal object Archives {
                 PackFormat.SEVEN_ZIP -> packSevenZip(sources, part, level, password, host)
                 else -> packTar(sources, part, format, level, host)
             }
-            Files.move(part.toPath(), target.toPath())
+            FileNames.naming { Files.move(part.toPath(), target.toPath()) }
         } finally {
             part.delete()
         }
+    }
+
+    /**
+     * What of [sources] goes into an archive, and under which path: the bare name, or the path below the folder they share
+     * when two have the same name. One inside another is left out, because it comes with that one.
+     */
+    internal fun named(sources: List<File>): List<Pair<File, String>> {
+        val all = sources.toSet()
+        val apart = all.filter { file -> generateSequence(file.parentFile) { it.parentFile }.none { it in all } }
+        if (apart.distinctBy { it.name.lowercase() }.size == apart.size) return apart.map { it to it.name }
+        val shared = generateSequence(apart.first().parentFile) { it.parentFile }.firstOrNull { root -> apart.all { it.startsWith(root) } }
+        return apart.map { it to if (shared == null) it.name else it.relativeTo(shared).invariantSeparatorsPath }
     }
 
     /** Visits every folder before its contents. Links are passed on, never followed. */
@@ -597,7 +649,7 @@ internal object Archives {
                 visit(file, name, false)
             }
         }
-        sources.forEach { step(it, it.name) }
+        named(sources).forEach { (file, name) -> step(file, name) }
     }
 
     private inline fun pour(file: File, host: ArchiveHost, sink: (ByteArray, Int) -> Unit) {
@@ -684,13 +736,26 @@ internal object Archives {
                 if (link) entry.linkName = Files.readSymbolicLink(file.toPath()).toString() else {
                     entry.setModTime(file.lastModified())
                     entry.size = if (folder) 0 else file.length()
-                    entry.mode = if (folder || file.canExecute()) EXECUTABLE else PLAIN
+                    entry.mode = if (folder) EXECUTABLE else PLAIN or executeBits(file)
                 }
                 tar.putArchiveEntry(entry)
                 if (!folder && !link) pour(file, host) { b, n -> tar.write(b, 0, n) }
                 tar.closeArchiveEntry()
             }
         }
+    }
+
+    private fun executeBits(file: File): Int = try {
+        Files.getPosixFilePermissions(file.toPath()).fold(0) { bits, permission ->
+            bits or when (permission) {
+                PosixFilePermission.OWNER_EXECUTE -> 0b001_000_000
+                PosixFilePermission.GROUP_EXECUTE -> 0b000_001_000
+                PosixFilePermission.OTHERS_EXECUTE -> 0b000_000_001
+                else -> 0
+            }
+        }
+    } catch (_: UnsupportedOperationException) {
+        if (file.canExecute()) ANY_EXECUTE else 0
     }
 
     private const val EXECUTABLE = 0b111_101_101
