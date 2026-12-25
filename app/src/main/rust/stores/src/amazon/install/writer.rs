@@ -62,7 +62,7 @@ struct Placer<'a> {
     base: Baseline,
     placed_bytes: AtomicU64,
     in_flight: AtomicU64,
-    shown: AtomicU64,
+    shown: Mutex<u64>,
     bytes_written: AtomicU64,
     files_placed: AtomicUsize,
     last_emit: AtomicU64,
@@ -95,12 +95,13 @@ impl Placer<'_> {
             return;
         }
         self.last_emit.store(now, Ordering::Relaxed);
+        let mut shown = self.shown.lock().unwrap_or_else(|e| e.into_inner());
         let value = self.base.done_bytes
             + self.placed_bytes.load(Ordering::Relaxed)
             + self.in_flight.load(Ordering::Relaxed);
-        let shown = self.shown.fetch_max(value, Ordering::Relaxed).max(value);
+        *shown = value.max(*shown);
         self.events.progress(
-            shown.min(self.base.total_bytes),
+            (*shown).min(self.base.total_bytes),
             self.base.total_bytes,
             self.base.done_files + self.files_placed.load(Ordering::Relaxed) as u32,
             self.base.total_files,
@@ -229,7 +230,7 @@ pub fn run(jobs: &[Job], settings: &Settings, base: Baseline, gate: &ReplaceGate
         base,
         placed_bytes: AtomicU64::new(0),
         in_flight: AtomicU64::new(0),
-        shown: AtomicU64::new(0),
+        shown: Mutex::new(0),
         bytes_written: AtomicU64::new(0),
         files_placed: AtomicUsize::new(0),
         last_emit: AtomicU64::new(0),
