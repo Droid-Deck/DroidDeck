@@ -79,6 +79,10 @@ internal object SteamStore {
 
     fun key(appId: Int): String = "${Store.STEAM.id}:$appId"
 
+    /** Whether the queued download of [key] signs in to Steam: an install, or a port's fetch of a Steam build. */
+    internal fun signsIn(key: String): Boolean =
+        key.removePrefix("${Store.STEAM.id}:").toIntOrNull() != null || key in com.droiddeck.launcher.ports.PortsState.steamFetches
+
     private fun validDir(dir: String) = dir.isNotBlank() && dir != "." && dir != ".." && '/' !in dir && '\\' !in dir
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -331,11 +335,12 @@ internal object SteamStore {
                 return@execute
             }
             StoresState.post {
-                // Signed out since this restore began: it waits for the user like the downloads paused then.
-                if (signOuts.get() != seen) DownloadQueue.holdPaused(key(appId))
                 SavedQueue.remember(app, item, null)
                 val entry = DownloadEntry(Store.STEAM, item.id, item.title, cover = item.imageUrl, location = item.extra[LIBRARY_LABEL].orEmpty())
                 DownloadQueue.enqueue(app, entry) { SteamInstallJob(app, appId, guest) }
+                // Signed out since this restore began: it waits for the user like the downloads paused then. Checked
+                // once it is queued, so a sign-out after this finds it there.
+                if (signOuts.get() != seen) DownloadQueue.pause(key(appId))
             }
         }
     }
@@ -506,7 +511,7 @@ internal object SteamBackend : StoreBackend {
     override fun signOut(context: Context) {
         // A waiting job would otherwise sign in again by itself with the Steam client's saved login.
         SteamStore.signOuts.incrementAndGet()
-        DownloadQueue.pauseAll(Store.STEAM)
+        DownloadQueue.pauseAll { SteamStore.signsIn(it.key) }
         SteamEngine.forget()
         SteamStore.forgetLibrary(context)
     }

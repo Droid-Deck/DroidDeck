@@ -269,9 +269,9 @@ object DownloadQueue {
     }
 
     /** The queued ones first, so that none starts in the place of a paused running one. */
-    fun pauseAll(store: com.droiddeck.launcher.stores.Store) {
+    fun pauseAll(which: (DownloadEntry) -> Boolean) {
         synchronized(lock) {
-            items.values.map { it.entry }.filter { it.store == store && it.isActive }
+            items.values.map { it.entry }.filter { it.isActive && which(it) }
                 .sortedBy { it.state != DownloadState.QUEUED }.map { it.key }
         }.forEach { pause(it) }
     }

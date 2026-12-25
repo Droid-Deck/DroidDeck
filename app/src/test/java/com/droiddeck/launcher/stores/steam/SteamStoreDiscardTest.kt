@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.stores.steam
 
 import com.droiddeck.launcher.runtime.LinuxRuntime
+import com.droiddeck.launcher.stores.CatalogItem
 import com.droiddeck.launcher.stores.Store
 import com.droiddeck.launcher.stores.download.DownloadEntry
 import com.droiddeck.launcher.stores.download.DownloadQueue
@@ -120,15 +121,14 @@ class SteamStoreDiscardTest {
 
     /** Jobs that run until cancelled, whether their worker had made them yet or not when the sign-out came. */
     @Test
-    fun signingOutPausesEverySteamDownload() {
-        val deletes = java.util.concurrent.atomic.AtomicBoolean(false)
-        val keys = (1..4).map { n ->
-            val entry = DownloadEntry(Store.STEAM, "signout$n", "Game $n")
+    fun signingOutPausesEveryDownloadThatSignsInToSteam() {
+        val deletes = AtomicBoolean(false)
+        fun enqueue(id: String, running: CountDownLatch, cancelled: CountDownLatch): String {
+            val entry = DownloadEntry(Store.STEAM, id, "Game $id")
             DownloadQueue.enqueue(context, entry) {
                 object : DownloadQueue.DownloadJob {
-                    private val cancelled = CountDownLatch(1)
-
                     override fun run(handle: DownloadQueue.JobHandle): String? {
+                        running.countDown()
                         cancelled.await(30, TimeUnit.SECONDS)
                         return null
                     }
@@ -139,16 +139,42 @@ class SteamStoreDiscardTest {
                     }
                 }
             }
-            entry.key
+            return entry.key
         }
+        // A port's local job carries the Steam label but never signs in; it is running when the sign-out comes.
+        val portRunning = CountDownLatch(1)
+        val portCancelled = CountDownLatch(1)
+        val port = enqueue("recomps-copy-signout", portRunning, portCancelled)
+        assertTrue(portRunning.await(5, TimeUnit.SECONDS))
+        val installs = (1..4).map { enqueue("$it", CountDownLatch(1), CountDownLatch(1)) }
         try {
             SteamBackend.signOut(context)
             val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-            while (keys.any { DownloadQueue.entry(it)?.state != DownloadState.PAUSED } && System.nanoTime() < until) Thread.sleep(10)
-            assertEquals(List(keys.size) { DownloadState.PAUSED }, keys.map { DownloadQueue.entry(it)?.state })
+            while (installs.any { DownloadQueue.entry(it)?.state != DownloadState.PAUSED } && System.nanoTime() < until) Thread.sleep(10)
+            assertEquals(List(installs.size) { DownloadState.PAUSED }, installs.map { DownloadQueue.entry(it)?.state })
+            assertEquals(1L, portCancelled.count)
+            assertEquals(DownloadState.RUNNING, DownloadQueue.entry(port)?.state)
             assertFalse(deletes.get())
         } finally {
-            keys.forEach { DownloadQueue.cancel(context, it) }
+            (installs + port).forEach { DownloadQueue.cancel(context, it) }
+        }
+    }
+
+    @Test
+    fun aRestoreThatASignOutOvertookIsQueuedPaused() {
+        val item = CatalogItem(Store.STEAM, "41", "Restored", imageUrl = null, extra = mapOf("library" to guest))
+        SteamStore.restore(context, item)
+        SteamBackend.signOut(context)
+        val key = SteamStore.key(41)
+        try {
+            val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+            while (DownloadQueue.entry(key) == null && System.nanoTime() < until) {
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                Thread.sleep(10)
+            }
+            assertEquals(DownloadState.PAUSED, DownloadQueue.entry(key)?.state)
+        } finally {
+            DownloadQueue.cancel(context, key)
         }
     }
 }

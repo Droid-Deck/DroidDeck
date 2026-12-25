@@ -205,9 +205,10 @@ internal class SteamInstallJob(
         runCatching { JSONObject(text) }.getOrElse { SteamEngine.failure(text.ifBlank { "install failed" }) }
 
     override fun cancel(deleteFiles: Boolean) {
+        // Before the stop is seen: a waiting run cleans up as soon as it sees it.
+        if (deleteFiles) discard = true
         cancelled.set(true)
         if (!deleteFiles) return
-        discard = true
         if (!started.get()) SteamStore.discardPartial(app, appId, libraryGuest)
     }
 
