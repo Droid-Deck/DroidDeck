@@ -240,8 +240,9 @@ static int descriptors(const char *mode, char **args) {
             int status = 0;
             if (child < 0 || waitpid(child, &status, 0) != child) return puts("failed"), 0;
             // qemu-user hangs a forked child now and then, also without the hook.
-            if (WIFSIGNALED(status) && WTERMSIG(status) == SIGALRM && ++stuck <= atoi(args[0])) continue;
-            if (status) return puts(stuck ? "stuck" : "failed"), 0;
+            int hung = WIFSIGNALED(status) && WTERMSIG(status) == SIGALRM;
+            if (hung && ++stuck <= atoi(args[0])) continue;
+            if (status) return puts(hung ? "stuck" : "failed"), 0;
         }
         __atomic_store_n(&stop, 1, __ATOMIC_RELEASE);
         pthread_join(worker, NULL);
