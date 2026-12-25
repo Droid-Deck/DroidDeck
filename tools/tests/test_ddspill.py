@@ -161,6 +161,9 @@ class DdspillTest(unittest.TestCase):
     def test_the_move_ends_when_the_session_asks(self):
         self.assertIn("stopped early", self.check("end"))
 
+    def test_no_move_starts_once_the_session_has_asked_for_its_end(self):
+        self.assertIn("not now", self.check("ended"))
+
     def test_an_x86_client_is_left_alone(self):
         self.check("x86")
 

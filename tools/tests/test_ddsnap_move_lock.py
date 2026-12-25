@@ -76,6 +76,13 @@ int main(void) {
   vk_asked_pid[0] = getpid();
   vk_asked_ctl[0] = (uint64_t)(uintptr_t)word;
 
+  // The session's loop starts no further mover once this file is there.
+  char end[PATH_LEN];
+  snprintf(end, sizeof(end), "%s/tmp/.dd-zram.store.end", getenv("DDNATV_ROOT"));
+  assert(access(end, F_OK));
+  end_spill_job();
+  assert(!access(end, F_OK));
+
   pid_t holder = hold(path, 0);
   assert(save_while_moving() == EXIT_UNTOUCHED);
   release(holder);

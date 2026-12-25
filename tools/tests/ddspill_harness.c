@@ -428,6 +428,10 @@ static int on_itself(const char *mode) {
     size_t moved = moved_pages(0, PAGES);
     CHECK(moved > 0 && moved <= 768);
     same_as_before();
+  } else if (!strcmp(mode, "ended")) {
+    close(open(end_file, O_CREAT | O_WRONLY, 0600));
+    CHECK(run() == 5 && !unlink(end_file));
+    untouched();
   } else if (!strcmp(mode, "changes")) {
     changes = (uint64_t)region + 205 * PAGE;
     CHECK(run() == 0);

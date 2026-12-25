@@ -2948,9 +2948,19 @@ static void refuse_unreachable_mappings(const pid_t *list, const uint64_t *vk, i
   }
 }
 
+// The session's loop would start the next one, which the save would then hold: the file keeps it from that.
+static void end_spill_job(void) {
+  char path[PATH_LEN];
+  const char *root = getenv("DDNATV_ROOT");
+  snprintf(path, sizeof(path), "%s/tmp/.dd-zram.store.end", root ? root : "");
+  int fd = open(path, O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
+  if (fd >= 0) close(fd);
+}
+
 // ddspill holds a web helper for milliseconds at a time, and only one tracer can: each one ends between two pieces.
 static void end_spills(void) {
   struct timespec wait = {0, 30 * 1000000};
+  end_spill_job();
   for (int tries = 0, quiet = 0; tries < 100 && quiet < 2; tries++) {
     int found = 0;
     DIR *d = opendir("/proc");

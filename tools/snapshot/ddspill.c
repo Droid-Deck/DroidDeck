@@ -439,6 +439,7 @@ static void stopped_at_go(struct stops *s, struct dd_move_answer g) {
 static int move_memory(const char *directory, uint64_t max) {
   char p[512];
   struct statvfs fs;
+  if (asked_to_end()) { puts("not now"); return 5; }
   if (statvfs(directory, &fs)) { perror("ddspill"); return 1; }
   remove_leftovers(directory);
   snprintf(p, sizeof p, "%s/" DD_SPILL_NAME "%d", directory, getpid());
