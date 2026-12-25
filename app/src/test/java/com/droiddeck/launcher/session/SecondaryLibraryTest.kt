@@ -182,7 +182,7 @@ class SecondaryLibraryTest {
         val private = SecondaryLibrary.privateRoot(files, library)
         val guests = listOf("/mnt/droiddeck-sd")
         val required = SecondaryLibrary.binds(files, library, guests)
-        val binds = required + SecondaryLibrary.runtimeBinds(files, library, guests)!!
+        val binds = required + SecondaryLibrary.runtimeBinds(files, library, guests)
         assertFalse(required.any { "SteamLinuxRuntime_soldier" in it })
         for ((id, dir) in listOf(
             "4183110" to "SteamLinuxRuntime_4", "1628350" to "SteamLinuxRuntime_sniper",
@@ -203,7 +203,7 @@ class SecondaryLibraryTest {
         File(apps, "appmanifest_1070560.acf").writeText("\"AppState\" { \"appid\" \"1070560\" \"installdir\" \"Some Game\" }")
         val guests = listOf("/mnt/droiddeck-sd")
         val required = SecondaryLibrary.binds(files, library, guests)
-        val later = SecondaryLibrary.runtimeBinds(files, library, guests)!!
+        val later = SecondaryLibrary.runtimeBinds(files, library, guests)
         assertTrue(required.any { it.endsWith("common/SteamLinuxRuntime_soldier") })
         assertFalse(later.any { "SteamLinuxRuntime_soldier" in it })
         assertFalse((required + later).any { "Some Game" in it || "1070560" in it || it.endsWith("common/SteamLinuxRuntime") })
@@ -216,13 +216,61 @@ class SecondaryLibraryTest {
         val guests = listOf("/mnt/droiddeck-sd", "/mnt/bannerlator-sd")
         val card = File(library, "steamapps/common/SteamLinuxRuntime_4").apply { mkdirs() }
         File(card, "run").writeText("older")
-        val size = SecondaryLibrary.runtimeBinds(tmp.newFolder("other"), library, guests)!!.size
-        assertNull(SecondaryLibrary.runtimeBinds(files, library, guests, size - 1))
+        val size = SecondaryLibrary.runtimeBinds(tmp.newFolder("other"), library, guests).size
+        assertTrue(SecondaryLibrary.runtimeBinds(files, library, guests, size - 1).isEmpty())
         val target = File(SecondaryLibrary.privateRoot(files, library), "steamapps/common/SteamLinuxRuntime_4")
         assertFalse(target.exists())
         File(card, "run").writeText("newer")
-        assertEquals(size, SecondaryLibrary.runtimeBinds(files, library, guests, size)!!.size)
+        assertEquals(size, SecondaryLibrary.runtimeBinds(files, library, guests, size).size)
         assertEquals("newer", File(target, "run").readText())
+    }
+
+    @Test fun aRuntimeWithPrivateDataStaysBoundWithoutRoom() {
+        val files = tmp.newFolder("files")
+        val library = tmp.newFolder("shared")
+        val guests = listOf("/mnt/droiddeck-sd")
+        SecondaryLibrary.runtimeBinds(files, library, guests)
+        val private = SecondaryLibrary.privateRoot(files, library)
+        File(private, "steamapps/downloading/1391110/part").writeText("half")
+        val problems = ArrayList<String>()
+        val binds = SecondaryLibrary.runtimeBinds(files, library, guests, -1) { problems.add(it) }
+        assertEquals(1, problems.size)
+        assertTrue(binds.contains("$private/steamapps/downloading/1391110:/mnt/droiddeck-sd/steamapps/downloading/1391110"))
+        assertTrue(binds.contains("$private/steamapps/common/SteamLinuxRuntime_soldier:/mnt/droiddeck-sd/steamapps/common/SteamLinuxRuntime_soldier"))
+        assertTrue(binds.all { "1391110" in it || "soldier" in it })
+    }
+
+    @Test fun oneRuntimePathThatFailsLeavesThePreparedOnesBound() {
+        val files = tmp.newFolder("files")
+        val library = tmp.newFolder("shared")
+        val guests = listOf("/mnt/droiddeck-sd")
+        val card = File(library, "steamapps/common/SteamLinuxRuntime_4").apply { mkdirs() }
+        File(card, "run").writeText("card")
+        val private = SecondaryLibrary.privateRoot(files, library)
+        val blocked = File(private, "steamapps/downloading/4183110")
+        blocked.parentFile!!.mkdirs()
+        blocked.writeText("in the way")
+        val problems = ArrayList<String>()
+        val binds = SecondaryLibrary.runtimeBinds(files, library, guests) { problems.add(it) }
+        assertEquals(1, problems.size)
+        assertEquals("card", File(private, "steamapps/common/SteamLinuxRuntime_4/run").readText())
+        assertTrue(binds.contains("$private/steamapps/common/SteamLinuxRuntime_4:/mnt/droiddeck-sd/steamapps/common/SteamLinuxRuntime_4"))
+        assertFalse(binds.any { "downloading/4183110" in it })
+        assertTrue(binds.any { it.endsWith("downloading/1391110") })
+    }
+
+    @Test fun aRuntimeWhoseMarkerCannotBeWrittenStaysOnItsPrivateCopy() {
+        val files = tmp.newFolder("files")
+        val library = tmp.newFolder("shared")
+        val guests = listOf("/mnt/droiddeck-sd")
+        SecondaryLibrary.runtimeBinds(files, library, guests)
+        val target = File(SecondaryLibrary.privateRoot(files, library), "steamapps/common/SteamLinuxRuntime_4")
+        File(target, "run").writeText("private")
+        assertTrue(File(target.parentFile, ".SteamLinuxRuntime_4.migrated").mkdir())
+        val problems = ArrayList<String>()
+        val binds = SecondaryLibrary.runtimeBinds(files, library, guests) { problems.add(it) }
+        assertEquals(1, problems.size)
+        assertTrue(binds.contains("$target:/mnt/droiddeck-sd/steamapps/common/SteamLinuxRuntime_4"))
     }
 
     @Test fun anUnusedPlaceholderTakesWhatAnEarlierVersionLeftOnTheCard() {

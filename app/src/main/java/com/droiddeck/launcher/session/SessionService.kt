@@ -1750,7 +1750,7 @@ class SessionService : Service() {
     ): ArrayList<String> {
         val binds = ArrayList<String>()
         fun bindRoom() = if (fastPath) {
-            ProotFastPath.MAX_BINDS - reservedBinds - LinuxRuntime.binds(this, sessionRoot, runtimeDir, sharedStorage, binds).size
+            ProotFastPath.MAX_BINDS - LinuxRuntime.binds(this, sessionRoot, runtimeDir, sharedStorage, binds).size
         } else Int.MAX_VALUE
         if (controllersOn) binds.add(fakeInputDir.path + ":/dev/input")
         if (controllersOn) binds.addAll(deckBinds)
@@ -2030,11 +2030,10 @@ class SessionService : Service() {
             }
         }
         for ((host, guests) in staged) {
-            val room = bindRoom()
             try {
-                val extra = SecondaryLibrary.runtimeBinds(filesDir, host, guests, room)
-                if (extra != null) binds.addAll(extra)
-                else Log.w(TAG, "steam library: $host has no room to keep runtimes off the card ($room left for the fast path)")
+                binds.addAll(SecondaryLibrary.runtimeBinds(filesDir, host, guests, bindRoom() - reservedBinds) {
+                    Log.w(TAG, "steam library: $host runtimes: $it")
+                })
             } catch (e: Exception) {
                 Log.w(TAG, "steam library: $host runtime directories could not be prepared", e)
             }

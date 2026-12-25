@@ -93,11 +93,24 @@ object SecondaryLibrary {
         return guests.flatMap { guest -> listOf("${content.path}:$guest") + at(guest, overrides) }
     }
 
-    fun runtimeBinds(files: File, library: File, guests: List<String>, room: Int = Int.MAX_VALUE): List<String>? {
+    fun runtimeBinds(
+        files: File, library: File, guests: List<String>, room: Int = Int.MAX_VALUE, problem: (String) -> Unit = {},
+    ): List<String> {
         val apps = File(library, "steamapps")
-        val missing = laterRuntimes.filterKeys { !File(apps, "appmanifest_$it.acf").exists() }
-        if (guests.size * missing.entries.sumOf { (id, dir) -> stagedPaths(id, dir).sumOf { it.size } } > room) return null
-        val overrides = staged(library, privateRoot(files, library), missing)
+        val private = privateRoot(files, library)
+        val runtimes = laterRuntimes.filterKeys { !File(apps, "appmanifest_$it.acf").exists() }.map { (id, dir) -> stagedPaths(id, dir) }
+        val (kept, unused) = runtimes.partition { runtime -> runtime.any { ownsData(File(private, it.first())) } }
+        val needed = guests.size * runtimes.sumOf { runtime -> runtime.sumOf { it.size } }
+        if (needed > room && unused.isNotEmpty()) problem("$needed binds needed, $room left; ${unused.size} runtimes stay on the card")
+        val overrides = (if (needed > room) kept else runtimes).flatten().flatMap { paths ->
+            val target = File(private, paths.first())
+            try {
+                stage(library, private, paths)
+            } catch (e: Exception) {
+                problem("$target could not be prepared: $e")
+                if (ownsData(target) && target.isDirectory) paths.map { target to it } else emptyList()
+            }
+        }
         return guests.flatMap { at(it, overrides) }
     }
 
@@ -119,21 +132,23 @@ object SecondaryLibrary {
     private fun stagedPaths(id: String, dir: String) =
         listOf("steamapps/common/$dir", "steamapps/downloading/$id").map { listOf(it, it.lowercase(Locale.ROOT)).distinct() }
 
-    private fun staged(library: File, private: File, tools: Map<String, String>): List<Pair<File, String>> {
-        val overrides = ArrayList<Pair<File, String>>()
-        for ((id, dir) in tools) {
-            for (paths in stagedPaths(id, dir)) {
-                val target = File(private, paths.first())
-                migrate(File(library, paths.first()), target)
-                target.walkTopDown().filter { it.isFile }.forEach { it.setExecutable(true, true) }
-                paths.forEach { overrides.add(target to it) }
-            }
-        }
-        return overrides
+    private fun staged(library: File, private: File, tools: Map<String, String>): List<Pair<File, String>> =
+        tools.flatMap { (id, dir) -> stagedPaths(id, dir) }.flatMap { stage(library, private, it) }
+
+    private fun stage(library: File, private: File, paths: List<String>): List<Pair<File, String>> {
+        val target = File(private, paths.first())
+        migrate(File(library, paths.first()), target)
+        target.walkTopDown().filter { it.isFile }.forEach { it.setExecutable(true, true) }
+        return paths.map { target to it }
     }
 
+    private fun marker(target: File) = File(target.parentFile, ".${target.name}.migrated")
+
+    private fun ownsData(target: File) =
+        marker(target).isFile || (target.isDirectory && target.list()?.isEmpty() != true)
+
     @Synchronized private fun migrate(source: File, target: File) {
-        val migrated = File(target.parentFile, ".${target.name}.migrated")
+        val migrated = marker(target)
         val offered = source.isDirectory && source.list()?.isEmpty() != true
         if (target.isDirectory) {
             if (migrated.isFile) return
