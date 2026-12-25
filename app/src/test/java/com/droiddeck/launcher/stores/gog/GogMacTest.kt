@@ -1,6 +1,9 @@
 package com.droiddeck.launcher.stores.gog
 
+import com.droiddeck.launcher.session.SessionService
+import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.stores.CloudSavePaths
+import com.droiddeck.launcher.stores.SteamLiveShortcuts
 import com.droiddeck.launcher.stores.Store
 import com.droiddeck.launcher.stores.StoreGameSidecar
 import org.json.JSONArray
@@ -260,9 +263,6 @@ class GogMacTest {
     @Test fun aFolderWhereTheNewBuildHasAFileGoesFirstOrStopsTheSwitch() {
         val folder = temporary.newFolder()
         // The new build reuses the old file's chunk; it is still in the way.
-        fun chunked(name: String, content: String) = shipped(name, content).let {
-            it.put("chunks", JSONArray().put(JSONObject().put("md5", it.getString("md5")).put("size", content.length)))
-        }
         val before = JSONArray().put(chunked("Data/sub/a.bin", "old"))
         val target = JSONArray().put(chunked("Data", "old"))
         assertTrue(GogMaintenance.rolesClash(before, target))
@@ -276,6 +276,50 @@ class GogMacTest {
         check()
         GogMaintenance.removeOld(folder, before, target, AtomicBoolean())
         assertFalse(File(folder, "Data").exists())
+    }
+
+    private fun chunked(name: String, content: String) = shipped(name, content).let {
+        it.put("chunks", JSONArray().put(JSONObject().put("md5", it.getString("md5")).put("size", content.length).put("compressedSize", content.length)))
+    }
+
+    @Test fun aRemoveFirstSwitchCountsOnlyWhatReallyGoes() {
+        val folder = temporary.newFolder()
+        fun record(file: JSONObject) = GogInstallRecord("1", "depot", files = JSONArray().put(file))
+        File(folder, "Data").mkdirs(); File(folder, "Data/a.bin").writeText("shared")
+        val before = record(chunked("Data/a.bin", "shared"))
+        val moved = record(chunked("Data", "shared"))
+        assertEquals(0L, GogEstimate.calculate(folder, before, moved, JSONArray()).download)
+        assertEquals(6L, GogMaintenance.removeFirstSize(folder, before, moved, true).download)
+
+        val old = record(chunked("game.exe", "program"))
+        val new = record(chunked("Game", "a longer program"))
+        File(folder, "game.exe").writeText("program")
+        val plain = GogEstimate.calculate(folder, old, new, JSONArray()).required
+        assertEquals(plain - "program".length, GogMaintenance.removeFirstSize(folder, old, new, true).required)
+        File(folder, "game.exe").writeText("changed")
+        assertEquals(plain, GogMaintenance.removeFirstSize(folder, old, new, true).required)
+    }
+
+    @Test fun onlyARunningSteamThatDoesNotAnswerLeavesTheShortcutUnconfirmed() {
+        val folder = temporary.newFolder()
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        val game = com.droiddeck.launcher.frontend.AddedGames.Game(folder, "Game", File(folder, "game.exe"), "/g/game.exe", "/g", 1L, 1L, emptyList())
+        val eval = SteamLiveShortcuts.steamEval
+        fun answered(answer: () -> JSONObject): Boolean {
+            SteamLiveShortcuts.steamEval = { _, _, _ -> answer() }
+            return SteamLiveShortcuts.switchBuild(app, game, "/g/old.exe")
+        }
+        try {
+            SessionState.running = false
+            assertTrue(answered { error("not asked") })
+            SessionState.running = true; SessionState.mode = SessionService.MODE_STEAM
+            assertFalse(answered { error("no agent") })
+            assertFalse(answered { JSONObject().put("ok", false) })
+            assertTrue(answered { JSONObject().put("ok", true).put("value", 0) })
+        } finally {
+            SessionState.running = false
+            SteamLiveShortcuts.steamEval = eval
+        }
     }
 
     @Test fun anUnfinishedSwitchNamesTheBuildItHeadsFor() {

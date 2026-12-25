@@ -1,5 +1,10 @@
 package com.droiddeck.launcher.stores
 
+import com.droiddeck.launcher.stores.download.DownloadQueue
+import com.droiddeck.launcher.stores.gog.GogFiles
+import com.droiddeck.launcher.stores.gog.GogInstallRecord
+import com.droiddeck.launcher.stores.gog.GogMaintenance
+import com.droiddeck.launcher.stores.gog.GogOperation
 import com.droiddeck.launcher.stores.ubisoft.MemorySlots
 import com.droiddeck.launcher.stores.ubisoft.UbisoftCloud
 import com.droiddeck.launcher.stores.ubisoft.UbisoftCloudTransport
@@ -423,6 +428,93 @@ class CloudSavesTest {
         assertTrue(CloudSaves.dirty(app).contains(Store.GOG to gameId))
         assertEquals("2", com.droiddeck.launcher.stores.gog.GogInstallRecord.read(folder)!!.build)
         folder.deleteRecursively()
+    }
+
+    private fun settle(done: () -> Boolean) {
+        val end = System.currentTimeMillis() + 20_000
+        while (!done() && System.currentTimeMillis() < end) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            Thread.sleep(20)
+        }
+    }
+
+    /** A switch of [gameId] from Windows to macOS as the queue gets it, with a program of the old build on disk. */
+    private fun switching(gameId: String, published: Boolean): Pair<File, CatalogItem> {
+        val folder = File(StoreInstallRoot.storeDir(StoreInstallRoot.internalRoot(app), Store.GOG), "Switch-$gameId").apply { mkdirs() }
+        val program = org.json.JSONObject().put("path", "game.exe").put("size", 2).put("md5", CloudSaves.md5("MZ".toByteArray()))
+        File(folder, "game.exe").writeText("MZ")
+        val before = GogInstallRecord(gameId, "depot", build = "1", files = org.json.JSONArray().put(program))
+        val target = GogInstallRecord(gameId, "depot", build = "2", os = "osx")
+        val mac = StoreGameSidecar(Store.GOG, gameId, "Switch", "game.exe", extra = mapOf(StoreGameSidecar.PLATFORM to StoreGameSidecar.MAC))
+        val sidecar = if (published) mac else mac.copy(extra = emptyMap())
+        sidecar.write(folder)
+        (if (published) target else before).write(folder)
+        GogFiles.write(GogFiles.journal(folder), org.json.JSONObject().put("schema", 1).put("folder", folder.canonicalPath)
+            .put("operation", "SWITCH").put("before", before.json()).put("target", target.json())
+            .put("sidecar", sidecar.copy(extra = emptyMap()).toJson()).put("phase", "download"))
+        return folder to CatalogItem(Store.GOG, gameId, "Switch", "", extra = mapOf(GogMaintenance.FOLDER to folder.canonicalPath))
+    }
+
+    /** The app with a disk that takes no more marks. */
+    private fun unwritableMarks() = object : android.content.ContextWrapper(app) {
+        override fun getApplicationContext() = this
+        override fun getSharedPreferences(name: String, mode: Int): android.content.SharedPreferences {
+            val real = super.getSharedPreferences(name, mode)
+            if (name != "stores.cloud") return real
+            return object : android.content.SharedPreferences by real {
+                override fun edit(): android.content.SharedPreferences.Editor = real.edit().let { editor ->
+                    object : android.content.SharedPreferences.Editor by editor {
+                        override fun commit() = false
+                        override fun apply() {}
+                    }
+                }
+            }
+        }
+    }
+
+    @Test fun aSwitchKeepsItsJournalUntilSteamConfirmsTheShortcut() {
+        val (folder, item) = switching("1207664648", published = true)
+        val journal = GogFiles.journal(folder)
+        val move = GogMaintenance.moveShortcut
+        try {
+            var asked = false
+            GogMaintenance.moveShortcut = { _, _, _ -> asked = true; false }
+            GogMaintenance.restore(app, item)
+            settle { asked && !DownloadQueue.isActive("gog:1207664648") }
+            assertTrue(journal.exists())
+            GogMaintenance.moveShortcut = { _, _, _ -> true }
+            GogMaintenance.restore(app, item)
+            settle { !journal.exists() }
+            assertFalse(journal.exists())
+        } finally {
+            GogMaintenance.moveShortcut = move
+            folder.deleteRecursively()
+        }
+    }
+
+    @Test fun aSwitchWhoseSavesCannotBeMovedOnDiskStopsWithItsJournal() {
+        val (folder, item) = switching("1207664649", published = true)
+        assertFalse(CloudSaves.afterBuildSwitch(unwritableMarks(), Store.GOG, item.id, "osx"))
+        GogMaintenance.restore(unwritableMarks(), item)
+        settle { !DownloadQueue.isActive("gog:1207664649") }
+        assertTrue(GogFiles.journal(folder).exists())
+        folder.deleteRecursively()
+    }
+
+    @Test fun nothingOfTheOldBuildIsRemovedWhenTheSavesCannotBeSetAsideOrTheNewOneCannotFit() {
+        for ((gameId, context, size) in listOf(Triple("1207664650", unwritableMarks(), 1L), Triple("1207664651", app, 1L shl 60))) {
+            val (folder, _) = switching(gameId, published = false)
+            val journal = GogFiles.read(GogFiles.journal(folder))!!
+            val target = GogInstallRecord.parse(journal.getJSONObject("target"))
+                .copy(files = org.json.JSONArray().put(org.json.JSONObject().put("path", "Game").put("size", size)))
+            val game = InstalledStoreGame(StoreGameSidecar.read(folder)!!, folder)
+            GogMaintenance.enqueue(context, game, GogMaintenance.Proposal(folder.canonicalFile,
+                GogInstallRecord.parse(journal.getJSONObject("before")), target, GogOperation.SWITCH, 0L, 0L, removeFirst = true))
+            settle { !DownloadQueue.isActive("gog:$gameId") }
+            assertTrue(File(folder, "game.exe").isFile)
+            assertTrue(GogFiles.journal(folder).exists())
+            folder.deleteRecursively()
+        }
     }
 
     @Test fun aNegativeCloudTemplateIsRetriedAfterADay() {

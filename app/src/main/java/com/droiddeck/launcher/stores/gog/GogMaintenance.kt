@@ -201,18 +201,21 @@ internal object GogMaintenance {
         if (interrupted != null) before = before.copy(files = withFilesOf(before.files, interrupted.files))
         val clash = rolesClash(before.files, target.files)
         val native = GogNative.isAvailable()
-        val size = GogEstimate.calculate(folder, before, target, JSONArray(), reuseChunks = native)
+        var size = GogEstimate.calculate(folder, before, target, JSONArray(), reuseChunks = native)
         val free = StoreInstallRoot.availableBytes(folder)
         val collides = differOnlyByCase(before.files, target.files) ||
             interrupted != null && differOnlyByCase(old.files, interrupted.files)
         val removeFirst = collides || clash || StoreInstallRoot.insufficientSpace(size.required, free)
-        var required = size.required
-        if (removeFirst) {
-            val freed = removable(before.files, target.files).filter { deletable(folder, it) }.distinctBy { it.getString("path") }.sumOf { it.optLong("size") }
-            required = (required - freed).coerceAtLeast(0L)
-        }
+        if (removeFirst) size = removeFirstSize(folder, before, target, native)
         GogFiles.validate(target.files, folder, leaving = if (removeFirst) leaving(folder, before.files, target.files) else emptySet())
-        return Proposal(folder, before, target, GogOperation.SWITCH, size.download, required, fullFiles = !native, removeFirst = removeFirst, credentials = credentials)
+        return Proposal(folder, before, target, GogOperation.SWITCH, size.download, size.required, fullFiles = !native, removeFirst = removeFirst, credentials = credentials)
+    }
+
+    /** Moves Steam's shortcut from the program [previous] names to the installed one; false while unconfirmed. */
+    internal var moveShortcut: (Context, File, StoreGameSidecar) -> Boolean = { context, folder, previous ->
+        val exe = AddedGames.guestPath(context, previous.launcherFile(folder) ?: previous.exeFile(folder))
+        val game = AddedGames.single(context, folder.path)
+        game == null || exe == null || SteamLiveShortcuts.switchBuild(context, game, exe)
     }
 
     private fun published(folder: File, journal: JSONObject, os: String): Proposal? {
@@ -273,8 +276,17 @@ internal object GogMaintenance {
         }
     }
 
-    private fun deletable(folder: File, file: JSONObject): Boolean =
-        GogFiles.inside(folder, file.getString("path")).let { it.isFile && it.length() == file.optLong("size") }
+    /**
+     * The sizes of a switch that removes first. Only the old build's unchanged files are deleted, so only they free
+     * space, and nothing can be copied out of them afterwards.
+     */
+    internal fun removeFirstSize(folder: File, before: GogInstallRecord, target: GogInstallRecord, reuseChunks: Boolean,
+        cancelled: AtomicBoolean? = null): GogEstimate.Size {
+        val gone = removable(before.files, target.files).filter { GogFiles.matches(folder, it, cancelled) }.associateBy { it.getString("path") }
+        val left = before.copy(files = JSONArray(before.files.objects().filter { it.getString("path") !in gone }))
+        val size = GogEstimate.calculate(folder, left, target, JSONArray(), reuseChunks = reuseChunks, cancelled = cancelled)
+        return size.copy(required = (size.required - gone.values.sumOf { it.optLong("size") }).coerceAtLeast(0L))
+    }
 
     /** Deletes the old build's files the new one has no use for. A file the player changed stays. */
     internal fun removeOld(folder: File, before: JSONArray, target: JSONArray, cancelled: AtomicBoolean) {
@@ -444,14 +456,19 @@ internal object GogMaintenance {
                     val lock = runCatching { lease.channel.tryLock() }.getOrNull() ?: error("Close the GOG game before updating it")
                     lock.use {
                         ensureIdle(app, folder)
-                        if (proposal.removeFirst) GogFiles.validate(proposal.target.files, folder, cancelled, leaving(folder, proposal.before.files, proposal.target.files, cancelled))
+                        if (proposal.removeFirst) {
+                            GogFiles.validate(proposal.target.files, folder, cancelled, leaving(folder, proposal.before.files, proposal.target.files, cancelled))
+                            val required = removeFirstSize(folder, proposal.before, proposal.target, GogNative.isAvailable(), cancelled).required
+                            if (cancelled.get()) return null
+                            check(!StoreInstallRoot.insufficientSpace(required, StoreInstallRoot.availableBytes(folder))) { "Not enough free space for GOG maintenance" }
+                        }
                         if (cancelled.get()) return null
                         // A pending upload is that of the build installed now, which after an unfinished switch can be either one.
                         val outgoing = if (proposal.operation == GogOperation.SWITCH) (GogInstallRecord.read(folder)?.os ?: proposal.before.os).takeIf { it != proposal.target.os } else null
                         if (outgoing != null) runCatching { CloudSaves.uploadDirty(app, Store.GOG, sidecar.id, "build-switch") }
                             .onFailure { handle.log("gog: saves of the old build not uploaded: ${it.javaClass.simpleName}") }
                         sidecar.copy(state = StoreGameSidecar.STATE_UPDATING).write(folder)
-                        if (outgoing != null) CloudSaves.beforeBuildSwitch(app, Store.GOG, sidecar.id, outgoing)
+                        if (outgoing != null) check(CloudSaves.beforeBuildSwitch(app, Store.GOG, sidecar.id, outgoing)) { "Could not set aside the pending cloud upload. Resume to try again." }
                         GogFiles.write(GogFiles.journal(folder), journal.put("phase", "applying"))
                         if (proposal.operation == GogOperation.REFRESH) {
                             GogOffline.refresh(app, proposal, handle, cancelled)
@@ -474,11 +491,10 @@ internal object GogMaintenance {
                 target.write(folder)
                 saveCredentials(app, target.id, proposal.credentials)
                 SessionPrefs.setAddedGameExe(app, folder.path, "")
-                val previous = AddedGames.guestPath(app, sidecar.launcherFile(folder) ?: sidecar.exeFile(folder))
                 StoreInstalls.complete(app, folder, sidecar.copy(exe = result.exeRelative, launcher = null, workdir = result.workDir, args = result.args,
                     installVersion = target.build, state = StoreGameSidecar.STATE_INSTALLED,
                     extra = sidecar.extra - StoreGameSidecar.PLATFORM + GogBackend.extraOf(folder, result, target.language, target.isMac)))
-                handOver(folder, sidecar, target, previous)
+                handOver(folder, sidecar, target)
             } else {
                 target.write(folder)
                 StoreInstalls.complete(app, folder, GogBackend.withPlayTask(folder, sidecar.copy(installVersion = target.build.ifBlank { target.version }, state = StoreGameSidecar.STATE_INSTALLED), replaceExe = true))
@@ -486,14 +502,10 @@ internal object GogMaintenance {
             return finish(handle, sidecar.id)
         }
 
-        private fun program(sidecar: StoreGameSidecar): String? =
-            AddedGames.guestPath(app, sidecar.launcherFile(proposal.folder) ?: sidecar.exeFile(proposal.folder))
-
-        /** The saves and Steam's shortcut follow a published switch. */
-        private fun handOver(folder: File, sidecar: StoreGameSidecar, target: GogInstallRecord, previous: String? = program(sidecar)) {
-            CloudSaves.afterBuildSwitch(app, Store.GOG, sidecar.id, target.os)
-            val game = AddedGames.single(app, folder.path)
-            if (game != null && previous != null) SteamLiveShortcuts.switchBuild(app, game, previous)
+        /** The saves and Steam's shortcut follow a published switch. The journal stays until both have. */
+        private fun handOver(folder: File, sidecar: StoreGameSidecar, target: GogInstallRecord) {
+            check(CloudSaves.afterBuildSwitch(app, Store.GOG, sidecar.id, target.os)) { "The build is installed, but its pending cloud upload is not. Resume to finish it." }
+            check(moveShortcut(app, folder, sidecar)) { "The build is installed, but Steam's shortcut did not take the change. Resume to finish it." }
         }
 
         private fun finish(handle: DownloadQueue.JobHandle, id: String): String {

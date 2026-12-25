@@ -105,19 +105,22 @@ object SteamLiveShortcuts {
 
     private val switching = Any()
 
-    /** The game's build changed: its shortcut, still named by [previousExe] in the client, gets the new program and its tool. */
-    fun switchBuild(context: Context, built: AddedGames.Game, previousExe: String) {
+    /**
+     * The game's build changed: its shortcut, still named by [previousExe] in the client, gets the new program and its tool.
+     * False when a running client did not confirm that.
+     */
+    fun switchBuild(context: Context, built: AddedGames.Game, previousExe: String): Boolean {
         if (!clientRunning()) {
-            if (!SessionState.running || !SessionState.suspended) return
+            if (!SessionState.running || !SessionState.suspended) return true
             // A suspended client takes no calls, and nothing else would move the shortcut to the new program.
             Thread({
                 while (SessionState.running && SessionState.suspended) Thread.sleep(1_000)
                 if (clientRunning()) switchBuild(context, built, previousExe)
             }, "gog-switch-shortcut").start()
-            return
+            return true
         }
         // One update at a time, each from what is installed now: a deferred one must not undo a later switch.
-        synchronized(switching) {
+        return synchronized(switching) {
             val game = AddedGames.single(context, built.folder.path) ?: built
             val tool = if (game.mac) MAC_TOOL else com.droiddeck.launcher.session.ProtonDefault.gameTool(context, (game.appId and 0xFFFFFFFFL).toString()) ?: compatTool(context)
             val js = """
@@ -131,7 +134,8 @@ object SteamLiveShortcuts {
                   return id;
                 })()
             """.trimIndent()
-            evaluate(context, js)?.let { Log.i(TAG, "live shortcuts: build changed for $it") }
+            // 0 means the client has no such shortcut; no answer at all means it may still have the old one.
+            evaluate(context, js)?.also { Log.i(TAG, "live shortcuts: build changed for $it") } != null
         }
     }
 
@@ -190,9 +194,11 @@ object SteamLiveShortcuts {
         return clientRunning()
     }
 
+    internal var steamEval: (Context, String, Long) -> JSONObject = AgentGuest::steamEval
+
     private fun evaluate(context: Context, expression: String): String? {
         val answer = try {
-            AgentGuest.steamEval(context, expression, EVAL_TIMEOUT_MS)
+            steamEval(context, expression, EVAL_TIMEOUT_MS)
         } catch (e: Exception) {
             Log.w(TAG, "cdp: ${e.javaClass.simpleName}: ${e.message}")
             return null

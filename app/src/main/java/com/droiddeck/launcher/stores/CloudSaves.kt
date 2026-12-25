@@ -708,15 +708,21 @@ object CloudSaves {
     }
 
     /** A pending upload belongs to the build whose saves changed: what could not go up waits for that build to return. */
-    fun beforeBuildSwitch(context: Context, store: Store, id: String, from: String) =
+    fun beforeBuildSwitch(context: Context, store: Store, id: String, from: String): Boolean =
         moveMark(context, "dirty:${store.id}:$id", "held:$from:${store.id}:$id")
 
-    fun afterBuildSwitch(context: Context, store: Store, id: String, to: String) =
+    fun afterBuildSwitch(context: Context, store: Store, id: String, to: String): Boolean =
         moveMark(context, "held:$to:${store.id}:$id", "dirty:${store.id}:$id")
 
-    private fun moveMark(context: Context, from: String, to: String) = synchronized(markLock) {
+    /** False when the marks are not on disk. An empty commit writes again what an earlier one could not. */
+    private fun moveMark(context: Context, from: String, to: String): Boolean = synchronized(markLock) {
         val marks = marks(context)
-        if (marks.contains(from)) marks.edit().putLong(to, marks.getLong(from, 0L)).remove(from).apply()
+        val edit = marks.edit()
+        if (marks.contains(from)) {
+            edit.putLong(to, marks.getLong(from, 0L))
+            edit.remove(from)
+        }
+        edit.commit()
     }
 
     fun uploadAllDirty(context: Context, trigger: String, running: Boolean = com.droiddeck.launcher.session.SessionState.running) {
