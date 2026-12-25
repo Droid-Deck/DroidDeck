@@ -44,6 +44,7 @@ AUTH_ENV = "prod"
 AUTO_SIGN_IN = os.path.join(STATE, "auto-sign-in")
 SIGNED_OUT = os.path.join(STATE, "signed-out")
 SIGN_IN_FAILED = os.path.join(STATE, "sign-in-failed.json")
+SIGN_IN_TRY = os.path.join(STATE, "sign-in-try.json")
 WEB_COOKIES = os.path.join(DATA, "cookies")
 A11Y_OFF = ("NO_AT_BRIDGE", "GTK_A11Y")
 A11Y_WEB_ROOT = "/org/a11y/webkit/accessible"
@@ -542,9 +543,20 @@ def signed_in():
     return isinstance(entry, dict) and isinstance(entry.get("refresh_token"), str) and bool(entry["refresh_token"])
 
 
-def note_failed_sign_in(version):
+def note_sign_in_try(version):
     with contextlib.suppress(OSError):
-        write_json(SIGN_IN_FAILED, {"at": time.time(), "version": version})
+        write_json(SIGN_IN_TRY, {"at": time.time(), "version": version})
+
+
+def note_failed_sign_in():
+    with contextlib.suppress(OSError):
+        os.replace(SIGN_IN_TRY, SIGN_IN_FAILED)
+
+
+def forget_failed_sign_in():
+    for path in (SIGN_IN_TRY, SIGN_IN_FAILED):
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(path)
 
 
 def sign_in_failed(version):
@@ -1369,7 +1381,7 @@ class Session:
             self.carried = False
             self.was_signed_in = True
             remove(AUTO_SIGN_IN)
-            remove(SIGN_IN_FAILED)
+            forget_failed_sign_in()
             say("the launcher is signed in")
             return
         if now < self.press_at or self.sign_in_pressed:
@@ -1497,7 +1509,7 @@ def retire_hidden():
 
 def serve(mode):
     if mode == "visible":
-        remove(SIGN_IN_FAILED)
+        forget_failed_sign_in()
         retire_hidden()
     with instance_guard() as free:
         if not free:
@@ -1610,12 +1622,14 @@ def launch(options):
         return answer(False, reason="no-fex")
     info = live_instance()
     if report["signedIn"]:
-        remove(SIGN_IN_FAILED)
+        forget_failed_sign_in()
     elif info is None and sign_in_failed(report["app"]):
         say("the launcher could not sign in before; starting %s without it" % app)
         return answer(False, reason="signed-out")
     elif not handoff_ready():
         return answer(False, reason="signed-out")
+    else:
+        info = live_instance()
     remove(os.path.join(folder, ARGS_FILE))
     spawned = None
     if info is None:
@@ -1623,6 +1637,7 @@ def launch(options):
         os.makedirs(LOGS, exist_ok=True)
         with contextlib.suppress(OSError):
             os.replace(log, log + ".1")
+        note_sign_in_try(report["app"])
         with open(log, "wb") as out:
             spawned = subprocess.Popen([sys.executable, SELF, "serve", "--mode", "hidden"], stdin=subprocess.DEVNULL,
                                        stdout=out, stderr=out, start_new_session=True)
@@ -1638,7 +1653,8 @@ def launch(options):
     if not reply.get("ok"):
         if spawned is not None and reply.get("reason") == "signed-out":
             say("the launcher did not sign in")
-            note_failed_sign_in(report["app"])
+            if reply.get("waited"):
+                note_failed_sign_in()
         stop_spawned(spawned, info)
         return answer(False, reason=reply.get("reason") or "no-launch")
     write_args(folder, sidecar, reply.get("args") or [])
@@ -1678,8 +1694,9 @@ def hand_off(info, spawned, app, namespace, item, owner, deadline):
             return {"ok": False, "reason": "client-exited" if gone() else "client-not-ready"}
         if not wait_for(lambda: gone() or installed(state["api"], app) is True, min(REGISTER_WAIT, left()), 1.0) or gone():
             return {"ok": False, "reason": "client-exited" if gone() else "not-registered"}
-        if not wait_for(lambda: gone() or signed_in(), min(SIGN_IN_WAIT, left()), 1.0) or gone():
-            return {"ok": False, "reason": "client-exited" if gone() else "signed-out"}
+        budget = left()
+        if not wait_for(lambda: gone() or signed_in(), min(SIGN_IN_WAIT, budget), 1.0) or gone():
+            return {"ok": False, "reason": "client-exited" if gone() else "signed-out", "waited": budget >= SIGN_IN_WAIT}
         url = deep_link(namespace, item, app)
         if not wait_for(lambda: gone() or forward(info["bus"], url), min(20.0, left()), 1.0) or gone():
             return {"ok": False, "reason": "client-exited" if gone() else "deep-link"}

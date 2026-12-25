@@ -78,6 +78,7 @@ class EpicTestCase(unittest.TestCase):
             "AUTO_SIGN_IN": str(state / "auto-sign-in"),
             "SIGNED_OUT": str(state / "signed-out"),
             "SIGN_IN_FAILED": str(state / "sign-in-failed.json"),
+            "SIGN_IN_TRY": str(state / "sign-in-try.json"),
             "WEB_COOKIES": str(data / "cookies"),
         }
         for name, value in patches.items():
@@ -1245,7 +1246,7 @@ class LaunchTest(EpicTestCase):
             self.assertEqual(1, G["launch"](dict(options)))
         self.assertEqual("not-installed", json.loads(out.getvalue())["reason"])
 
-    def launching(self, signed_in=False, reply=None, live=None):
+    def launching(self, signed_in=False, reply=None, live=None, ready=lambda: True):
         folder = self.tmp / "Fig"
         folder.mkdir(exist_ok=True)
         (folder / ".droiddeck-store.json").write_text(json.dumps({"store": "epic", "id": "Fig"}))
@@ -1261,10 +1262,10 @@ class LaunchTest(EpicTestCase):
         info = {"pid": 4321, "broker": "/run/x.sock", "mode": "hidden"}
         with mock.patch("sys.stdout", new_callable=io.StringIO) as out, \
                 mock.patch.object(subprocess, "Popen", spawn), \
-                mock.patch.dict(G, {"status": lambda: report, "handoff_ready": lambda: True,
-                                    "live_instance": lambda: live or (info if started else None),
+                mock.patch.dict(G, {"status": lambda: report, "handoff_ready": ready,
+                                    "live_instance": lambda: (live() if callable(live) else live) or (info if started else None),
                                     "stop_spawned": lambda *a: None, "write_args": lambda *a: None,
-                                    "hand_off": lambda *a: reply or {"ok": False, "reason": "signed-out"}}):
+                                    "hand_off": lambda *a: reply() if callable(reply) else reply or {"ok": False, "reason": "signed-out", "waited": True}}):
             G["launch"]({"app": "Fig", "namespace": "ns", "item": "it", "folder": str(folder)})
         return len(started), json.loads(out.getvalue()).get("reason")
 
@@ -1302,6 +1303,23 @@ class LaunchTest(EpicTestCase):
             self.assertTrue(Path(G["SIGN_IN_FAILED"]).exists())
             G["serve"]("visible")
         self.assertFalse(Path(G["SIGN_IN_FAILED"]).exists())
+
+    def test_a_reset_during_an_attempt_is_not_undone_when_it_fails(self):
+        def fail_after_reset():
+            G["forget_failed_sign_in"]()
+            return {"ok": False, "reason": "signed-out", "waited": True}
+        self.launching(reply=fail_after_reset)
+        self.assertFalse(Path(G["SIGN_IN_FAILED"]).exists())
+        self.assertEqual(1, self.launching()[0])
+
+    def test_a_launch_that_ran_out_of_time_does_not_skip_the_next_sign_in(self):
+        self.launching(reply={"ok": False, "reason": "signed-out", "waited": False})
+        self.assertEqual(1, self.launching()[0])
+
+    def test_a_launcher_that_closed_during_the_readiness_wait_is_started_again(self):
+        live = [{"pid": 1, "broker": "/run/x.sock", "mode": "visible"}]
+        self.assertEqual((1, None), self.launching(live=lambda: live[0] if live else None,
+                                                   ready=lambda: live.clear() or True, reply={"ok": True}))
 
     def test_an_unreadable_failed_sign_in_note_is_ignored(self):
         path = Path(G["SIGN_IN_FAILED"])
