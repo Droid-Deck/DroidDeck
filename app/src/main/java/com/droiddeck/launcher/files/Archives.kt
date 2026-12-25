@@ -46,6 +46,7 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.PosixFilePermission
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.CancellationException
@@ -96,7 +97,8 @@ internal data class ArchiveItem(
     val modified: Long,
     val encrypted: Boolean = false,
     val link: String? = null,
-    val executable: Boolean = false,
+    /** Who may run it, as the three execute bits of a Unix mode. */
+    val execute: Int = 0,
 )
 
 internal class ArchiveException(val reason: Reason, detail: String? = null, cause: Throwable? = null) : IOException(detail ?: reason.name, cause) {
@@ -186,9 +188,21 @@ internal object Archives {
             return false
         }
         val place = host.place(target, item.size.coerceAtLeast(0), item.modified) ?: return false
-        content().use { input -> write(input, place, host, item.executable) }
+        content().use { input -> write(input, place, host, item.execute) }
         if (item.modified > 0) place.setLastModified(item.modified)
         return true
+    }
+
+    private fun allowRunning(file: File, execute: Int) {
+        try {
+            val allowed = HashSet(Files.getPosixFilePermissions(file.toPath()))
+            if (execute and 0b001_000_000 != 0) allowed += PosixFilePermission.OWNER_EXECUTE
+            if (execute and 0b000_001_000 != 0) allowed += PosixFilePermission.GROUP_EXECUTE
+            if (execute and 0b000_000_001 != 0) allowed += PosixFilePermission.OTHERS_EXECUTE
+            Files.setPosixFilePermissions(file.toPath(), allowed)
+        } catch (_: Exception) {
+            // Shared storage has one fixed mode for everything.
+        }
     }
 
     private fun makeLink(path: String, to: String, target: File, dest: File, host: ArchiveHost) {
@@ -203,7 +217,7 @@ internal object Archives {
     }
 
     /** Writes beside [target] first, so stopping part-way never leaves half a file under the real name. */
-    fun write(input: InputStream, target: File, host: ArchiveHost, executable: Boolean = false) {
+    fun write(input: InputStream, target: File, host: ArchiveHost, execute: Int = 0) {
         val part = File.createTempFile(".droiddeck-", ".part", target.parentFile)
         try {
             FileOutputStream(part).use { out ->
@@ -216,7 +230,7 @@ internal object Archives {
                     host.onBytes(read.toLong())
                 }
             }
-            if (executable) part.setExecutable(true, false)
+            if (execute != 0) allowRunning(part, execute)
             Files.move(part.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
         } finally {
             part.delete()
@@ -403,7 +417,7 @@ internal object Archives {
                 val entry = tar.nextEntry ?: break
                 if (entry.isCharacterDevice || entry.isBlockDevice || entry.isFIFO || entry.isLink) continue
                 val link = entry.linkName.takeIf { entry.isSymbolicLink }
-                visit(ArchiveItem(clean(entry.name), entry.isDirectory, entry.size, entry.modTime.time, link = link, executable = entry.mode and ANY_EXECUTE != 0)) { Unclosed(tar) }
+                visit(ArchiveItem(clean(entry.name), entry.isDirectory, entry.size, entry.modTime.time, link = link, execute = entry.mode and ANY_EXECUTE)) { Unclosed(tar) }
             }
         }
 

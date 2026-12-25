@@ -150,16 +150,20 @@ class ArchivesTest {
     @Test fun programsStayRunnable() {
         val archive = File(tmp.root, "tool.tar")
         org.apache.commons.compress.archivers.tar.TarArchiveOutputStream(archive.outputStream()).use { tar ->
-            for ((name, mode) in listOf("run.sh" to 0b111_101_101, "notes" to 0b110_100_100)) {
+            for ((name, mode) in listOf("run.sh" to 0b111_101_101, "mine.sh" to 0b111_000_000, "notes" to 0b110_100_100)) {
                 tar.putArchiveEntry(org.apache.commons.compress.archivers.tar.TarArchiveEntry(name).apply { size = 1; this.mode = mode })
                 tar.write(1)
                 tar.closeArchiveEntry()
             }
         }
-        assertEquals(listOf(true, false), Archives.list(context, archive, null).map { it.executable })
+        assertEquals(listOf(0b001_001_001, 0b001_000_000, 0), Archives.list(context, archive, null).map { it.execute })
         val out = tmp.newFolder("tools")
         Archives.extract(context, archive, out, null, null, "", Host())
-        assertTrue(File(out, "run.sh").canExecute())
+        org.junit.Assume.assumeTrue("posix" in java.nio.file.FileSystems.getDefault().supportedFileAttributeViews())
+        fun runners(name: String) = java.nio.file.Files.getPosixFilePermissions(File(out, name).toPath()).map { it.name }.filter { it.endsWith("_EXECUTE") }.toSet()
+        assertEquals(setOf("OWNER_EXECUTE", "GROUP_EXECUTE", "OTHERS_EXECUTE"), runners("run.sh"))
+        assertEquals(setOf("OWNER_EXECUTE"), runners("mine.sh"))
+        assertEquals(emptySet<String>(), runners("notes"))
     }
 
     @Test fun whatTheLinuxToolUnpackedCannotLeaveThroughALink() {
