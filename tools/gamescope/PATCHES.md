@@ -646,6 +646,16 @@ again when it is the only layer, has four or more images, and that count times i
 80 ms, and composited again below 70 ms. Four images reach that at 50 fps. Faster games, the Steam UI, clients that
 report no swapchain and frames with an overlay are composited as before.
 
+## 0158 steamcompmgr: full screen gets the screen's own size back
+
+Cemu started with `-f` first shows a normal window with its menu bar, 29 rows taller than the screen. 0153 grows the
+screen for it. When the program then turns full screen, the window has the grown size, covers the screen and counts as
+larger than it for good, so the taller picture was scaled down to fit and left bars at the sides. A screen grown on one
+axis for a desktop window that was not a full screen yet now goes back to its own size when that window turns full
+screen, and the size the window still has from the grown screen does not grow it again. A window that asks for a full
+screen larger than the screen keeps the larger screen (0130), and Steam games are as before.
+`tests/screen-fit.cpp` covers these steps.
+
 ## 0998 Wayland backend: verified producer acquire fences for forwarded frames
 
 When the app opts in and the parent Wayland registry actually advertises
