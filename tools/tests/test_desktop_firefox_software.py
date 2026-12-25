@@ -5,6 +5,7 @@ import unittest
 
 
 DESKTOP = (Path(__file__).resolve().parents[1] / 'linuxfs/desktop/droiddeck-desktop').read_text()
+SESSION = (Path(__file__).resolve().parents[1] / 'linuxfs/overlay/usr/local/bin/droiddeck-session').read_text()
 START = 'if [ "$(cat /usr/share/droiddeck/kwin-compositor 2>/dev/null)" = opengl ]; then'
 LINE = '\n  [ "${DD_STEAM_GL_PRESENT:-}" = 1 ] && export MOZ_ACCELERATED=0\n'
 
@@ -35,13 +36,14 @@ class DesktopFirefoxSoftwareTest(unittest.TestCase):
     def test_override_is_set_before_plasma(self):
         self.assertLess(DESKTOP.index(LINE), DESKTOP.index('droiddeck-session-bus -- startplasma-wayland'))
 
-    def kpad_after_driver_selection(self, model="25079RPDCC", standin="1", driver="1", override=None):
+    def mali_after_driver_selection(self, standin="1", driver="1", bridge=None, release=None, override=None):
         start = DESKTOP.index('  export PATH=/run/droiddeck/kwin:$PATH')
         block = DESKTOP[start:DESKTOP.index('\nfi', start)]
-        env = dict(PATH=os.defpath, DD_DEVICE_NAME=model, DD_MALI_RENDER_STANDIN=standin,
-                   DD_OPEN_DRIVER=driver, MOZ_ENABLE_WAYLAND="1", KWIN_COMPOSE="O2")
-        if override is not None:
-            env["MOZ_ACCELERATED"] = override
+        env = dict(PATH=os.defpath, MOZ_ENABLE_WAYLAND="1", KWIN_COMPOSE="O2")
+        for name, value in (("DD_MALI_RENDER_STANDIN", standin), ("DD_OPEN_DRIVER", driver), ("DD_VKBRIDGE", bridge),
+                            ("DD_VKBRIDGE_MALI_RELEASE", release), ("MOZ_ACCELERATED", override)):
+            if value is not None:
+                env[name] = value
         result = subprocess.run(
             ["bash", "-eu", "-c", block + "\n/usr/bin/env"], env=env, check=True,
             text=True, capture_output=True, timeout=5,
@@ -52,14 +54,37 @@ class DesktopFirefoxSoftwareTest(unittest.TestCase):
         self.assertNotIn("LIBGL_ALWAYS_SOFTWARE", settings)
         return settings.get("MOZ_ACCELERATED")
 
-    def test_kpad_uses_software_webrender_on_the_open_mali_driver(self):
-        self.assertEqual("0", self.kpad_after_driver_selection())
+    def test_open_mali_driver_uses_software_webrender(self):
+        self.assertEqual("0", self.mali_after_driver_selection())
 
-    def test_keep_other_devices_drivers_and_explicit_firefox_choices(self):
-        self.assertIsNone(self.kpad_after_driver_selection(model="other"))
-        self.assertIsNone(self.kpad_after_driver_selection(standin=""))
-        self.assertIsNone(self.kpad_after_driver_selection(driver="0"))
-        self.assertEqual("1", self.kpad_after_driver_selection(override="1"))
+    def test_bridge_uses_software_webrender_before_dual_source_blending(self):
+        bridge = dict(bridge="1", driver=None)
+        self.assertEqual("0", self.mali_after_driver_selection(release="27", **bridge))
+        self.assertEqual("0", self.mali_after_driver_selection(release="44", **bridge))
+        self.assertIsNone(self.mali_after_driver_selection(release="49", **bridge))
+        self.assertIsNone(self.mali_after_driver_selection(release="54", **bridge))
+        self.assertIsNone(self.mali_after_driver_selection(**bridge))
+
+    def test_split_session_follows_the_applications_driver(self):
+        self.assertEqual("0", self.mali_after_driver_selection(bridge="0", release="54"))
+
+    def test_keep_other_drivers_and_explicit_firefox_choices(self):
+        self.assertIsNone(self.mali_after_driver_selection(standin=None))
+        self.assertIsNone(self.mali_after_driver_selection(driver="0"))
+        self.assertIsNone(self.mali_after_driver_selection(standin=None, driver=None))
+        self.assertEqual("1", self.mali_after_driver_selection(override="1"))
+        self.assertEqual("1", self.mali_after_driver_selection(bridge="1", release="27", override="1"))
+
+    def test_session_reads_the_arm_driver_release(self):
+        function = SESSION[SESSION.index("dd_vkbridge_mali_release() {"):]
+        function = function[:function.index("}") + 1]
+        def release(text):
+            return subprocess.run(["bash", "-c", function + "; dd_vkbridge_mali_release"], input=text, check=True,
+                                  text=True, capture_output=True, timeout=5).stdout.strip()
+        self.assertEqual("27", release("  driverName  = Mali-G52\n\tdriverInfo         = v1.r27p0-01eac0.0123 (vkbridge)\n"))
+        self.assertEqual("54", release("driverInfo = v1.r54p1-11eac0 (vkbridge)"))
+        self.assertEqual("", release("driverInfo = Mesa 26.0.8"))
+        self.assertEqual("", release(""))
 
 
 if __name__ == '__main__':
