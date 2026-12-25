@@ -397,18 +397,20 @@ cat /tmp/.dd-zram >> "$ROOT/log"
     LOAD = 'sleep 0.05; printf x > "$ROOT/shift"\n'
 
     def test_a_loaded_session_starts_the_sequence_again(self):
-        again = ['ask:261 10 12 control 1', 'move:381 10 /var/tmp 512', 'move:381 12 /var/tmp 512']
+        def at(ask, move):
+            return [self.ASKED.replace('ask:60', 'ask:%d' % ask)] + [m.replace('move:180', 'move:%d' % move) for m in self.MOVED]
+
+        again = at(261, 381)
         self.assertEqual([self.ASKED] + self.MOVED + again,
                          self.store('run 0 200\n' + self.LOAD + 'run 201 400\n'))
-        self.assertEqual([self.ASKED] + self.MOVED + again +
-                         ['ask:461 10 12 control 1', 'move:581 10 /var/tmp 512', 'move:581 12 /var/tmp 512'],
+        self.assertEqual([self.ASKED] + self.MOVED + again + at(461, 581),
                          self.store('run 0 200\n' + self.LOAD + 'run 201 400\n' + self.LOAD + 'run 401 600\n'))
 
     def test_a_move_that_a_save_cut_short_ends_before_the_loaded_session_starts_again(self):
         slow = self.MOVE + ('[ ! -e "$ROOT/go" ] || exit 0\nfor _ in $(seq 500); do [ ! -e "$ROOT/ctl.store.end" ] || '
                             '{ echo ended >> "$ROOT/log"; : > "$ROOT/go"; exit 0; }; sleep 0.01; done\n')
-        self.assertEqual([self.ASKED, 'move:180 10 /var/tmp 512', 'ended', 'ask:242 10 12 control 1',
-                          'move:362 10 /var/tmp 512', 'move:362 12 /var/tmp 512'],
+        self.assertEqual([self.ASKED, 'move:180 10 /var/tmp 512', 'ended', self.ASKED.replace('ask:60', 'ask:242')]
+                         + [m.replace('move:180', 'move:362') for m in self.MOVED],
                          self.store('beside=1; run 0 181; begun\n' + self.LOAD + 'run 182 182; wait; beside=; run 183 400\n',
                                     tool=slow))
 
