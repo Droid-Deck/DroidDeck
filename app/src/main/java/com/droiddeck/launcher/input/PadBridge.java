@@ -327,8 +327,7 @@ public final class PadBridge {
         long now = mirrorClock.getAsLong();
         Long nextCheck = mirrorChecks.get(deviceId);
         if (nextCheck != null && (nextCheck == Long.MAX_VALUE || now < nextCheck)) return nextCheck != Long.MAX_VALUE;
-        Boolean mirrored = appMirroring.get();
-        if (mirrored == null) return true;
+        boolean mirrored = !Boolean.FALSE.equals(appMirroring.get());
         mirrorChecks.put(deviceId, mirrored ? now + MIRROR_RECHECK_MS : Long.MAX_VALUE);
         return mirrored;
     }

@@ -144,6 +144,20 @@ class PadBridgeRoutingTest {
         assertTrue(PadBridge.isFromController(pad))
     }
 
+    @Test fun anUnreadableProcessListIsNotScannedAgainForEveryEvent() {
+        var now = 1000L
+        var checks = 0
+        PadBridge.mirrorClock = LongSupplier { now }
+        PadBridge.appMirroring = Supplier<Boolean?> { checks++; null }
+        val pad = device(InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK, InputDevice.KEYBOARD_TYPE_NONE,
+            name = "Microsoft X-Box 360 Pad", external = false, vendor = 0x045e, product = 0x028e)
+        repeat(5) { assertFalse(PadBridge.isFromController(pad)) }
+        assertEquals(1, checks)
+        PadBridge.appMirroring = Supplier<Boolean?> { false }
+        now += PadBridge.MIRROR_RECHECK_MS
+        assertTrue(PadBridge.isFromController(pad))
+    }
+
     @Test fun homeShortcutsIgnoreHomeFromSystemKeys() {
         val gpio = device(InputDevice.SOURCE_KEYBOARD, InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC, name = "gpio-keys")
         val pad = device(InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_KEYBOARD, InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC)
