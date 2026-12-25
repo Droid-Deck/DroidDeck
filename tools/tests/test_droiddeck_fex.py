@@ -1698,6 +1698,11 @@ class AppInfoTest(unittest.TestCase):
         self.assertEqual(mapping.get("2147483650", tool), tool)
         self.assertEqual(mapping.get("2147483651", tool), tool)
 
+    def test_a_macos_shortcut_goes_to_machlator_and_the_other_shortcuts_keep_the_default(self):
+        mapping, tool = self.linux_shortcut_mapping(linux=[], mac=["3141378902"], owned=["3141378902", "2147483650", "2147483651"])
+        self.assertEqual(mapping.get("3141378902"), "machlator")
+        self.assertEqual(mapping.get("2147483650", tool), tool)
+
     def test_a_linux_shortcut_goes_to_the_given_linux_tool_in_the_x64_client(self):
         mapping, tool = self.linux_shortcut_mapping(linux=["3141378902"], linux_tool="droiddeck-direct")
         self.assertEqual(mapping.get("3141378902"), "droiddeck-direct")

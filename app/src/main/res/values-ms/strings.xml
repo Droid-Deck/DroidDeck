@@ -811,6 +811,15 @@
     <string name="drawer_fxaa">FXAA (pelicinan tepi)</string>
     <string name="drawer_toon">Garis luar kartun</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">Klasik</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">LCD pegang tangan</string>
+    <string name="drawer_crt_curvature">Kelengkungan CRT</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">Penapisan tekstur</string>
     <string name="drawer_texture_hint">Permainan DirectX 9–11, bermula daripada pelancaran seterusnya.</string>
@@ -1048,6 +1057,7 @@
     <string name="store_starting">Memulakan…</string>
     <string name="store_categories">Kategori</string>
     <string name="store_unreachable">Tidak dapat menghubungi Flathub. Semak sambungan anda dan cuba lagi.</string>
+    <string name="steam_store_unreachable">Tidak dapat menghubungi Steam. Semak sambungan anda dan cuba lagi.</string>
     <string name="store_try_again">Cuba lagi</string>
     <string name="store_search_label">Cari di Flathub</string>
     <string name="store_search_placeholder">Firefox, permainan, emulator…</string>
@@ -1913,7 +1923,7 @@
     <string name="second_key_clear">Kosongkan</string>
     <string name="game_sync_err_runtime">Pasang masa jalan dahulu</string>
     <string name="game_sync_err_steam_library">Pustaka Steam tidak tersedia</string>
-    <string name="game_sync_err_previous_sd">Pustaka SD terdahulu tidak tersedia</string>
+    <string name="game_sync_skipped">Dilangkau, storan tidak ditemui: %1$s. Fail permainannya dikekalkan.</string>
     <string name="game_sync_err_game_storage">Storan permainan tidak tersedia</string>
     <string name="game_sync_err_manifests">Manifest Steam tidak tersedia</string>
     <string name="content_system_many">Banyak sistem</string>
@@ -2854,6 +2864,7 @@
     <string name="library_display_title">Paparkan tajuk</string>
     <string name="library_display_size">Paparkan saiz</string>
     <string name="library_display_ratings">Paparkan penilaian</string>
+    <string name="library_display_store_names">Paparkan nama kedai</string>
     <string name="stores_sort_last_played">Baru dimainkan</string>
     <string name="stores_sort_recently_installed">Baru dipasang</string>
     <string name="stores_sort_title_asc">Tajuk A–Z</string>
@@ -2951,6 +2962,7 @@
     <string name="stores_kv_steam_on">ditambah ke Steam semasa pemasangan (UI Deck + Steam Input)</string>
     <string name="stores_downloads_empty">Tiada muat turun</string>
     <string name="stores_dl_paused">Dijeda</string>
+    <string name="stores_dl_waiting_network">Menunggu sambungan rangkaian…</string>
     <string name="stores_dl_queued">Dalam baris gilir</string>
     <string name="stores_dl_queued_at">Dalam baris gilir · #%1$d</string>
     <string name="stores_dl_cancelled">Dibatalkan</string>
@@ -4074,8 +4086,6 @@
     <string name="setup_bg_limit">Apl latar belakang semasa sesi</string>
     <string name="setup_bg_limit_hint">Semasa sesi berjalan, Android menyimpan paling banyak bilangan apl ini dalam cache dan menutup selebihnya, supaya permainan mendapat memori apl tersebut. DroidDeck memulihkan had seperti asal apabila sesi tamat. Debugging Wayarles mesti dihidupkan.</string>
     <string name="setup_bg_limit_4">Paling banyak 4</string>
-    <string name="setup_bg_limit_1">Paling banyak 1</string>
-    <string name="setup_bg_limit_0">Tiada</string>
     <string name="setup_adb_pair">Debugging Wayarles</string>
     <string name="setup_adb_pair_hint">Menggandingkan DroidDeck dengan Debugging Wayarles Android untuk pilihan di atas. Had proses anak kekal dimatikan.</string>
     <string name="setup_adb_pair_button">Gandingkan</string>
@@ -4261,6 +4271,14 @@
     <string name="gog_repair_action">Baik pulih fail</string>
     <string name="gog_refresh_action">Segar semula pemasangan</string>
     <string name="gog_select_patch">Pilih</string>
+    <string name="stores_install_build">Versi</string>
+    <string name="gog_mac_hint">Berjalan melalui Machlator, tanpa Proton.</string>
+    <string name="gog_mac_unusable">Versi macOS permainan ini memerlukan Mac Intel dan tidak boleh berjalan di sini.</string>
+    <string name="gog_switch">Tukar ke versi %1$s</string>
+    <string name="gog_switch_saves">Kedua-dua versi menyimpan permainan secara berasingan pada peranti ini.</string>
+    <string name="gog_switch_later">Versi %1$s dibuang apabila muat turun selesai.</string>
+    <string name="gog_switch_first">Versi %1$s dibuang sebelum muat turun bermula.</string>
+    <string name="cloud_mac_local">GOG tiada simpanan awan untuk versi macOS. Simpanan kekal pada peranti ini.</string>
     <string name="stores_gamejolt_not_owned">Tiada dalam pustaka Game Jolt anda</string>
     <string name="stores_gamejolt_no_build">Tiada muat turun Windows untuk permainan ini</string>
     <string name="stores_gamejolt_no_exe">Tiada permainan Windows ditemui dalam muat turun</string>

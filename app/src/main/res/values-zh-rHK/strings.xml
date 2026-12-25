@@ -811,6 +811,15 @@
     <string name="drawer_fxaa">FXAA（邊緣平滑）</string>
     <string name="drawer_toon">卡通描邊</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">經典</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">掌機 LCD</string>
+    <string name="drawer_crt_curvature">CRT 曲率</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">紋理過濾</string>
     <string name="drawer_texture_hint">適用於 DirectX 9–11 遊戲，下次啟動時生效。</string>
@@ -1043,6 +1052,7 @@
     <string name="store_starting">正在啟動…</string>
     <string name="store_categories">類別</string>
     <string name="store_unreachable">無法連接 Flathub。請檢查網絡連線，然後再試一次。</string>
+    <string name="steam_store_unreachable">無法連接 Steam。請檢查網絡連線，然後再試一次。</string>
     <string name="store_try_again">重試</string>
     <string name="store_search_label">搜尋 Flathub</string>
     <string name="store_search_placeholder">Firefox、遊戲、模擬器…</string>
@@ -1908,7 +1918,7 @@
     <string name="second_key_clear">清除</string>
     <string name="game_sync_err_runtime">請先安裝運行環境</string>
     <string name="game_sync_err_steam_library">無法使用 Steam 收藏庫</string>
-    <string name="game_sync_err_previous_sd">無法使用先前的 SD 卡收藏庫</string>
+    <string name="game_sync_skipped">已略過，找不到儲存裝置：%1$s。這些遊戲的檔案已保留。</string>
     <string name="game_sync_err_game_storage">無法使用遊戲儲存位置</string>
     <string name="game_sync_err_manifests">無法使用 Steam 清單檔案</string>
     <string name="content_system_many">多個系統</string>
@@ -2847,6 +2857,7 @@
     <string name="library_display_title">顯示標題</string>
     <string name="library_display_size">顯示大小</string>
     <string name="library_display_ratings">顯示評分</string>
+    <string name="library_display_store_names">顯示商店名稱</string>
     <string name="stores_sort_last_played">最近遊玩</string>
     <string name="stores_sort_recently_installed">最近安裝</string>
     <string name="stores_sort_title_asc">標題 A–Z</string>
@@ -2944,6 +2955,7 @@
     <string name="stores_kv_steam_on">安裝時加入 Steam（Deck 介面 + Steam Input）</string>
     <string name="stores_downloads_empty">沒有下載項目</string>
     <string name="stores_dl_paused">已暫停</string>
+    <string name="stores_dl_waiting_network">正在等待網絡連線…</string>
     <string name="stores_dl_queued">排隊中</string>
     <string name="stores_dl_queued_at">排隊中 · 第 %1$d 位</string>
     <string name="stores_dl_cancelled">已取消</string>
@@ -4073,8 +4085,6 @@
     <string name="setup_bg_limit">工作階段期間的背景應用程式</string>
     <string name="setup_bg_limit_hint">工作階段執行期間，Android 最多快取這麼多個應用程式並關閉其餘的，讓遊戲使用它們的記憶體。工作階段結束後還原。需要開啟無線偵錯。</string>
     <string name="setup_bg_limit_4">最多 4 個</string>
-    <string name="setup_bg_limit_1">最多 1 個</string>
-    <string name="setup_bg_limit_0">無</string>
     <string name="setup_adb_pair">無線偵錯</string>
     <string name="setup_adb_pair_hint">為上面的選項將 DroidDeck 與 Android 無線偵錯配對。子進程限制保持關閉。</string>
     <string name="setup_adb_pair_button">配對</string>
@@ -4258,6 +4268,14 @@
     <string name="gog_repair_action">修復檔案</string>
     <string name="gog_refresh_action">重新整理安裝</string>
     <string name="gog_select_patch">選擇</string>
+    <string name="stores_install_build">版本</string>
+    <string name="gog_mac_hint">透過 Machlator 執行，不使用 Proton。</string>
+    <string name="gog_mac_unusable">此遊戲的 macOS 版需要 Intel Mac，無法在此執行。</string>
+    <string name="gog_switch">切換至 %1$s 版</string>
+    <string name="gog_switch_saves">兩個版本在此裝置上的存檔各自獨立。</string>
+    <string name="gog_switch_later">下載完成後會移除 %1$s 版。</string>
+    <string name="gog_switch_first">開始下載前會移除 %1$s 版。</string>
+    <string name="cloud_mac_local">GOG 沒有為 macOS 版提供雲端存檔。存檔會留在此裝置上。</string>
     <string name="stores_gamejolt_not_owned">不在你的 Game Jolt 收藏庫中</string>
     <string name="stores_gamejolt_no_build">這個遊戲沒有 Windows 下載</string>
     <string name="stores_gamejolt_no_exe">下載內容中找不到 Windows 遊戲</string>

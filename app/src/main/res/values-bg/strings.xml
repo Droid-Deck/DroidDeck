@@ -813,6 +813,15 @@
     <string name="drawer_fxaa">FXAA (изглаждане на ръбове)</string>
     <string name="drawer_toon">Карикатурни контури</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">Класически</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">Преносим LCD</string>
+    <string name="drawer_crt_curvature">Извивка на CRT</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">Филтриране на текстури</string>
     <string name="drawer_texture_hint">Игри с DirectX 9–11, от следващото им стартиране.</string>
@@ -1051,6 +1060,7 @@
     <string name="store_starting">Стартиране…</string>
     <string name="store_categories">Категории</string>
     <string name="store_unreachable">Flathub не можа да бъде достигнат. Проверете връзката си и опитайте отново.</string>
+    <string name="steam_store_unreachable">Steam не можа да бъде достигнат. Проверете връзката си и опитайте отново.</string>
     <string name="store_try_again">Опитайте отново</string>
     <string name="store_search_label">Търсене във Flathub</string>
     <string name="store_search_placeholder">Firefox, игри, емулатори…</string>
@@ -1932,7 +1942,7 @@
     <string name="second_key_clear">Изчисти</string>
     <string name="game_sync_err_runtime">Инсталирай средата първо</string>
     <string name="game_sync_err_steam_library">Библиотеката на Steam не е достъпна</string>
-    <string name="game_sync_err_previous_sd">Предишната SD библиотека не е достъпна</string>
+    <string name="game_sync_skipped">Пропуснати, хранилището не е намерено: %1$s. Файловете на тези игри са запазени.</string>
     <string name="game_sync_err_game_storage">Хранилището за игри не е достъпно</string>
     <string name="game_sync_err_manifests">Манифестите на Steam не са достъпни</string>
     <string name="content_system_many">Много системи</string>
@@ -2880,6 +2890,7 @@
     <string name="library_display_title">Показване на заглавието</string>
     <string name="library_display_size">Показване на размера</string>
     <string name="library_display_ratings">Показване на оценките</string>
+    <string name="library_display_store_names">Показване на имената на магазините</string>
     <string name="stores_sort_last_played">Играни наскоро</string>
     <string name="stores_sort_recently_installed">Инсталирани наскоро</string>
     <string name="stores_sort_title_asc">Заглавие А–Я</string>
@@ -2977,6 +2988,7 @@
     <string name="stores_kv_steam_on">добавена в Steam при инсталацията (Deck UI + Steam Input)</string>
     <string name="stores_downloads_empty">Няма изтегляния</string>
     <string name="stores_dl_paused">На пауза</string>
+    <string name="stores_dl_waiting_network">Изчакване на мрежова връзка…</string>
     <string name="stores_dl_queued">На опашка</string>
     <string name="stores_dl_queued_at">На опашка · №%1$d</string>
     <string name="stores_dl_cancelled">Отказано</string>
@@ -4106,8 +4118,6 @@
     <string name="setup_bg_limit">Фонови приложения по време на сесия</string>
     <string name="setup_bg_limit_hint">Докато сесията работи, Android държи в кеша най-много толкова приложения и затваря останалите, за да получи играта тяхната памет. DroidDeck връща предишното ограничение, когато сесията приключи. Безжичното отстраняване на грешки трябва да е включено.</string>
     <string name="setup_bg_limit_4">Най-много 4</string>
-    <string name="setup_bg_limit_1">Най-много 1</string>
-    <string name="setup_bg_limit_0">Нито едно</string>
     <string name="setup_adb_pair">Безжично отстраняване на грешки</string>
     <string name="setup_adb_pair_hint">Сдвоява DroidDeck с безжичното отстраняване на грешки на Android за опциите по-горе. Ограничението на дъщерните процеси остава изключено.</string>
     <string name="setup_adb_pair_button">Сдвояване</string>
@@ -4292,6 +4302,14 @@
     <string name="gog_repair_action">Поправка на файловете</string>
     <string name="gog_refresh_action">Обновяване на инсталацията</string>
     <string name="gog_select_patch">Избор</string>
+    <string name="stores_install_build">Версия</string>
+    <string name="gog_mac_hint">Работи чрез Machlator, без Proton.</string>
+    <string name="gog_mac_unusable">Версията за macOS на тази игра изисква Mac с Intel и не може да работи тук.</string>
+    <string name="gog_switch">Превключване към версията за %1$s</string>
+    <string name="gog_switch_saves">Двете версии пазят отделни записи на това устройство.</string>
+    <string name="gog_switch_later">Версията за %1$s се премахва, когато изтеглянето завърши.</string>
+    <string name="gog_switch_first">Версията за %1$s се премахва преди началото на изтеглянето.</string>
+    <string name="cloud_mac_local">GOG няма облачни записи за версията за macOS. Записите остават на това устройство.</string>
     <string name="stores_gamejolt_not_owned">Не е в библиотеката ви в Game Jolt</string>
     <string name="stores_gamejolt_no_build">Няма изтегляне за Windows за тази игра</string>
     <string name="stores_gamejolt_no_exe">В изтеглянето не е намерена игра за Windows</string>

@@ -9,6 +9,7 @@ import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -36,7 +37,7 @@ class SessionSuspendControllerTest {
         assertEquals(listOf(GAME), urgent.map { it.pid })
         assertTrue(fixture.signals.indexOfFirst { it.signal == URG } < fixture.signals.indexOfFirst { it.signal == STOP })
         assertEquals(listOf<String?>("1"), fixture.held)
-        assertEquals("0", fixture.control.readText())
+        assertEquals("2 0", fixture.control.readText())
         assertEquals(listOf(Triple(1, 1_000_000L, 3_000_000L)), fixture.pagedOut)
         assertEquals(0, fixture.unacknowledged)
         assertTrue(fixture.game.threads.all { it.state == 't' })
@@ -114,7 +115,7 @@ class SessionSuspendControllerTest {
         val resumed = fixture.signals.drop(before)
         assertEquals(listOf(GAME), resumed.filter { it.signal == URG }.map { it.pid })
         assertTrue(resumed.indexOfLast { it.signal == CONT } < resumed.indexOfFirst { it.signal == URG })
-        assertEquals("0", fixture.control.readText())
+        assertEquals("2 0", fixture.control.readText())
         assertEquals(listOf(Triple(1, 0L, 3_000_000L)), fixture.pagedIn)
         assertTrue(fixture.game.threads.all { it.state == 'S' })
         val again = fixture.signals.size
@@ -651,7 +652,7 @@ class SessionSuspendControllerTest {
         assertFalse(hold.exists())
         fixture.controller.resume { assertTrue(it) }
         assertFalse(hold.exists())
-        assertEquals(listOf<String?>("1", "0"), fixture.held)
+        assertEquals(listOf<String?>("1", "0 ${fixture.totalKb / 8}"), fixture.held)
     }
 
     @Test fun noReadBackAfterAFreezeWithoutPageOut() {
@@ -669,8 +670,8 @@ class SessionSuspendControllerTest {
         fixture.afterSleep = { fixture.control.writeText("2 4096\n") }
         fixture.controller.freeze(pageOut = true) { assertTrue(it) }
         fixture.controller.resume { assertTrue(it) }
-        assertEquals(listOf<String?>("1", "0"), fixture.held)
-        assertEquals("2 4096\n", fixture.control.readText())
+        assertEquals(listOf<String?>("1", "0 ${fixture.totalKb / 8}"), fixture.held)
+        assertEquals("2 0", fixture.control.readText())
         assertEquals(listOf(Triple(1, 1_000_000L, 3_000_000L)), fixture.pagedOut)
         assertEquals(listOf(Triple(1, 0L, 3_000_000L)), fixture.pagedIn)
     }
@@ -685,6 +686,113 @@ class SessionSuspendControllerTest {
         assertFalse(fixture.signals.drop(before).any { it.signal == URG })
         assertEquals(listOf<String?>("1"), fixture.held)
         assertEquals(listOf(Triple(0, 3_000_000L, 3_000_000L)), fixture.pagedIn)
+    }
+
+    @Test fun readBackTakesTheLargestProcessesThatFitTheAvailableMemory() {
+        val fixture = fixture(17)
+        fixture.addService(2_000_000L)
+        fixture.control.writeText("0")
+        fixture.availableKb = 7_000_000L
+        fixture.controller.freeze(pageOut = true) { assertTrue(it) }
+        assertEquals(2, fixture.pagedOut.single().first)
+        val before = fixture.signals.size
+        fixture.controller.resume { assertTrue(it) }
+        assertEquals(listOf(GAME), fixture.signals.drop(before).filter { it.signal == URG }.map { it.pid })
+        assertEquals(listOf(Triple(1, 1_000_000L, 4_000_000L)), fixture.pagedIn)
+        assertEquals(1_000_000L, fixture.service.swap)
+    }
+
+    @Test fun readBackAsksOnlyTheProcessesItChose() {
+        val fixture = fixture(17)
+        fixture.addService(2_000_000L)
+        fixture.control.writeText("0")
+        fixture.availableKb = 7_000_000L
+        fixture.controller.freeze(pageOut = true) { assertTrue(it) }
+        fixture.shared.clear()
+        fixture.controller.resume { assertTrue(it) }
+        assertEquals(listOf<String?>("2 0"), fixture.shared)
+        assertTrue(fixture.control.parentFile!!.listFiles()!!.none { it.name.startsWith(".dd-zram.hold") })
+    }
+
+    @Test fun aRequestDeliveredAfterTheReadBackAsksForNothing() {
+        val fixture = fixture(17)
+        fixture.addService(2_000_000L)
+        fixture.control.writeText("0")
+        fixture.availableKb = 7_000_000L
+        fixture.controller.freeze(pageOut = true) { assertTrue(it) }
+        fixture.controller.resume { assertTrue(it) }
+        assertEquals("2 0", fixture.requestSeenBy(SERVICE))
+    }
+
+    @Test fun aRequestDeliveredWhenNothingIsReadBackAsksForNothing() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.availableKb = 3_500_000L
+        fixture.controller.freeze(pageOut = true) { assertTrue(it) }
+        fixture.controller.resume { assertTrue(it) }
+        assertEquals("2 0", fixture.requestSeenBy(GAME))
+    }
+
+    @Test fun aControlThatCannotBeWrittenLeavesNoReadBackBehind() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.controller.freeze(pageOut = true) { assertTrue(it) }
+        fixture.control.writeText("0")
+        assertTrue(fixture.control.setReadOnly())
+        assumeFalse(fixture.control.canWrite())
+        fixture.controller.resume { assertTrue(it) }
+        assertEquals("0", fixture.control.readText())
+        assertEquals("2 0", fixture.requestSeenBy(GAME))
+    }
+
+    @Test fun aProcessTooLargeForTheBudgetDoesNotStopTheOthers() {
+        val fixture = fixture(17)
+        fixture.addService(2_000_000L)
+        fixture.control.writeText("0")
+        fixture.availableKb = 5_000_000L
+        fixture.controller.freeze(pageOut = true) { assertTrue(it) }
+        val before = fixture.signals.size
+        fixture.controller.resume { assertTrue(it) }
+        assertEquals(listOf(SERVICE), fixture.signals.drop(before).filter { it.signal == URG }.map { it.pid })
+        assertEquals(listOf(Triple(1, 3_000_000L, 4_000_000L)), fixture.pagedIn)
+        assertEquals(0L, fixture.service.swap)
+    }
+
+    @Test fun readBackTakesEveryProcessWhenMemoryAllows() {
+        val fixture = fixture(17)
+        fixture.addService(2_000_000L)
+        fixture.control.writeText("0")
+        fixture.controller.freeze(pageOut = true) { assertTrue(it) }
+        val before = fixture.signals.size
+        fixture.controller.resume { assertTrue(it) }
+        assertEquals(setOf(GAME, SERVICE), fixture.signals.drop(before).filter { it.signal == URG }.map { it.pid }.toSet())
+        assertEquals(listOf(Triple(2, 0L, 4_000_000L)), fixture.pagedIn)
+    }
+
+    @Test fun aSlowLargestProcessLeavesTimeForTheOthers() {
+        val fixture = fixture(17)
+        fixture.addService(2_000_000L)
+        fixture.control.writeText("0")
+        fixture.controller.freeze(pageOut = true) { assertTrue(it) }
+        fixture.readBackStepKb = 1_000L
+        val before = fixture.now
+        fixture.controller.resume { assertTrue(it) }
+        assertTrue(fixture.gameSwapAtServiceRequest!! > 0L)
+        assertTrue(fixture.serviceReadBackAt!! - before < 4_000L)
+        assertEquals(0L, fixture.service.swap)
+    }
+
+    @Test fun readBackFinishesTheLargestProcessBeforeTheOthers() {
+        val fixture = fixture(17)
+        fixture.addService(2_000_000L)
+        fixture.control.writeText("0")
+        fixture.controller.freeze(pageOut = true) { assertTrue(it) }
+        val before = fixture.signals.size
+        fixture.controller.resume { assertTrue(it) }
+        assertEquals(listOf(GAME, SERVICE), fixture.signals.drop(before).filter { it.signal == URG }.map { it.pid })
+        assertEquals(0L, fixture.gameSwapAtServiceRequest)
+        assertEquals("0 ${fixture.totalKb / 8}", fixture.readBackRequest)
+        assertEquals(listOf(Triple(2, 0L, 4_000_000L)), fixture.pagedIn)
     }
 
     @Test fun readBackNeedsTwiceTheSwapAvailable() {
@@ -717,7 +825,7 @@ class SessionSuspendControllerTest {
         fixture.controller.freeze(pageOut = true) { assertFalse(it) }
         assertFalse(fixture.signals.any { it.signal == STOP })
         assertEquals(2, fixture.signals.count { it.signal == URG })
-        assertEquals(listOf<String?>("1", "0"), fixture.held)
+        assertEquals(listOf<String?>("1", "0 ${fixture.totalKb / 8}"), fixture.held)
         assertEquals(1, fixture.pagedIn.single().first)
         assertEquals(0L, fixture.pagedIn.single().second)
         assertTrue(fixture.pagedIn.single().third > 0L)
@@ -730,7 +838,7 @@ class SessionSuspendControllerTest {
         fixture.afterSleep = { if (fixture.now >= 500) fixture.controller.cancelFreeze() }
         fixture.controller.freeze(pageOut = true) { assertFalse(it) }
         assertEquals(2, fixture.signals.count { it.signal == URG })
-        assertEquals(listOf<String?>("1", "0"), fixture.held)
+        assertEquals(listOf<String?>("1", "0 ${fixture.totalKb / 8}"), fixture.held)
         assertEquals(Triple(1, 0L, 0L), fixture.pagedIn.single())
     }
 
@@ -1010,6 +1118,8 @@ class SessionSuspendControllerTest {
     )
     private data class SentSignal(val pid: Int, val signal: Int)
 
+    private class Paging(var resident: Long = 0L, var swap: Long = 0L, var out: Boolean = false, var into: Boolean = false)
+
     private class Fixture(val proc: File, tmp: File, count: Int, executor: QueueExecutor) {
         val root = Group(ROOT, 9000, 0, mutableListOf(Task(ROOT, 1000, 'S')))
         val game = Group(GAME, ROOT, ROOT, MutableList(count) { Task(GAME + it, 2000L + it, 'S') })
@@ -1017,6 +1127,17 @@ class SessionSuspendControllerTest {
         val other = Group(OTHER, ROOT, ROOT, mutableListOf(Task(OTHER, 4000, 'S')))
         var otherHeld = false
         var otherSilent = false
+
+        val service = Paging()
+
+        fun requestSeenBy(pid: Int): String? =
+            listOf(".hold.$pid", ".hold", "").map { File(control.parentFile, "${control.name}$it") }.firstOrNull { it.isFile }?.readText()
+
+        fun addService(residentKb: Long) {
+            groups += Group(SERVICE, ROOT, 0, mutableListOf(Task(SERVICE, 3000, 'S')))
+            service.resident = residentKb
+            sync()
+        }
 
         fun addSecondSpiller() {
             groups += other
@@ -1032,6 +1153,7 @@ class SessionSuspendControllerTest {
         val helpers = mutableListOf<Int>()
         val signals = mutableListOf<SentSignal>()
         val held = mutableListOf<String?>()
+        val shared = mutableListOf<String?>()
         var rootPid = ROOT
         var now = 0L
         var audioSuspends = 0
@@ -1051,6 +1173,10 @@ class SessionSuspendControllerTest {
         val pagedOut = mutableListOf<Triple<Int, Long, Long>>()
         val pagedIn = mutableListOf<Triple<Int, Long, Long>>()
         var availableKb = 8_000_000L
+        var readBackRequest: String? = null
+        var readBackStepKb = 1_000_000L
+        var gameSwapAtServiceRequest: Long? = null
+        var serviceReadBackAt: Long? = null
         var totalKb = 16_000_000L
         private var gameResidentKb = 4_000_000L
         private var gameSwapKb = 0L
@@ -1104,7 +1230,9 @@ class SessionSuspendControllerTest {
         private fun signal(pid: Int, signal: Int) {
             signals += SentSignal(pid, signal)
             helperStep()
-            val request = if (signal == URG) File(control.parentFile, "${control.name}.hold").takeIf { it.isFile }?.readText() else null
+            val sharedRequest = File(control.parentFile, "${control.name}.hold").takeIf { it.isFile }?.readText()
+            val request = if (signal == URG) requestSeenBy(pid) else null
+            if (signal == URG) shared += sharedRequest
             if (signal == URG) held += request
             val group = groups.first { it.pid == pid }
             if (signal == STOP) {
@@ -1120,6 +1248,12 @@ class SessionSuspendControllerTest {
                     otherHeld = true
                     other.threads.forEach { it.state = 't' }
                 }
+            } else if (signal == URG && pid == SERVICE) {
+                if (request == "1") service.out = true
+                if (request?.substringBefore(' ') == "0") {
+                    service.into = true
+                    gameSwapAtServiceRequest = gameSwapKb
+                }
             } else if (signal == URG) {
                 if (request?.startsWith("4") == true) {
                     if (!handlerReplaced) {
@@ -1128,7 +1262,7 @@ class SessionSuspendControllerTest {
                     }
                     spilledBase = request.substringAfter(' ', "0").trim()
                 }
-                else if (request == "0") { pagingOut = false; pagingIn = true } else pagingOut = true
+                else if (request?.substringBefore(' ') == "0") { readBackRequest = request; pagingOut = false; pagingIn = true } else pagingOut = true
             } else if (signal == CONT) {
                 if (pid == GAME) resumeAtContinue += resume.takeIf { it.isFile }?.readText()
                 if (clockAtContinue == null && clock.isFile) {
@@ -1242,8 +1376,20 @@ class SessionSuspendControllerTest {
                     pagingOut = false
                 }
             }
+            if (service.out) {
+                service.resident -= 1_000_000L
+                service.swap += 1_000_000L
+                service.out = service.resident > 1_000_000L
+                if (!service.out) File(control.parentFile, "${control.name}.ack.$SERVICE").writeText("1")
+            }
+            if (service.into) {
+                serviceReadBackAt = now
+                service.resident += service.swap
+                service.swap = 0L
+                service.into = false
+            }
             if (pagingIn) {
-                val moved = minOf(gameSwapKb, 1_000_000L)
+                val moved = minOf(gameSwapKb, readBackStepKb)
                 gameSwapKb -= moved
                 gameResidentKb += moved
                 if (gameSwapKb == 0L) pagingIn = false
@@ -1266,9 +1412,13 @@ class SessionSuspendControllerTest {
                 else stat.writeText(stat(group, group.threads.first()))
                 File(dir, "status").writeText(
                     "TracerPid: ${group.tracer}\n" +
-                        if (group == game) "VmRSS:\t$gameResidentKb kB\nVmSwap:\t$gameSwapKb kB\n" else "",
+                        when (group.pid) {
+                            GAME -> "VmRSS:\t$gameResidentKb kB\nVmSwap:\t$gameSwapKb kB\n"
+                            SERVICE -> "VmRSS:\t${service.resident} kB\nVmSwap:\t${service.swap} kB\n"
+                            else -> ""
+                        },
                 )
-                if (group == game || group == other || group.comm != null) File(dir, "maps").writeText("7f00000000-7f00001000 r-xp 00000000 fe:05 42  /usr/local/lib/libddsession.so\n")
+                if (group == game || group == other || group.pid == SERVICE || group.comm != null) File(dir, "maps").writeText("7f00000000-7f00001000 r-xp 00000000 fe:05 42  /usr/local/lib/libddsession.so\n")
                 group.comm?.let { File(dir, "comm").writeText("$it\n") }
                 val taskDir = File(dir, "task")
                 if (group == game && missingGameTasks) { taskDir.deleteRecursively(); continue }
@@ -1323,5 +1473,6 @@ class SessionSuspendControllerTest {
         const val RESTORE_DELAY_MS = 300L
         const val HELPER = 300
         const val OTHER = 400
+        const val SERVICE = 500
     }
 }

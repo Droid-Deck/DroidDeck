@@ -813,6 +813,15 @@
     <string name="drawer_fxaa">FXAA (kantudjævning)</string>
     <string name="drawer_toon">Toon-konturer</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">Klassisk</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">Håndholdt LCD</string>
+    <string name="drawer_crt_curvature">CRT-krumning</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">Teksturfiltrering</string>
     <string name="drawer_texture_hint">DirectX 9–11-spil, fra deres næste start.</string>
@@ -1051,6 +1060,7 @@
     <string name="store_starting">Starter…</string>
     <string name="store_categories">Kategorier</string>
     <string name="store_unreachable">Kunne ikke nå Flathub. Kontroller din forbindelse, og prøv igen.</string>
+    <string name="steam_store_unreachable">Kunne ikke nå Steam. Kontroller din forbindelse, og prøv igen.</string>
     <string name="store_try_again">Prøv igen</string>
     <string name="store_search_label">Søg på Flathub</string>
     <string name="store_search_placeholder">Firefox, spil, emulatorer…</string>
@@ -1932,7 +1942,7 @@
     <string name="second_key_clear">Ryd</string>
     <string name="game_sync_err_runtime">Installer runtime først</string>
     <string name="game_sync_err_steam_library">Steam-biblioteket er ikke tilgængeligt</string>
-    <string name="game_sync_err_previous_sd">Det tidligere SD-bibliotek er ikke tilgængeligt</string>
+    <string name="game_sync_skipped">Sprunget over, lageret blev ikke fundet: %1$s. Deres spilfiler beholdes.</string>
     <string name="game_sync_err_game_storage">Spillagring er ikke tilgængelig</string>
     <string name="game_sync_err_manifests">Steam-manifester er ikke tilgængelige</string>
     <string name="content_system_many">Mange systemer</string>
@@ -2880,6 +2890,7 @@
     <string name="library_display_title">Vis titel</string>
     <string name="library_display_size">Vis størrelse</string>
     <string name="library_display_ratings">Vis bedømmelser</string>
+    <string name="library_display_store_names">Vis butiksnavne</string>
     <string name="stores_sort_last_played">Senest spillet</string>
     <string name="stores_sort_recently_installed">Senest installeret</string>
     <string name="stores_sort_title_asc">Titel A–Å</string>
@@ -2977,6 +2988,7 @@
     <string name="stores_kv_steam_on">tilføjet til Steam ved installation (Deck UI + Steam Input)</string>
     <string name="stores_downloads_empty">Ingen downloads</string>
     <string name="stores_dl_paused">Pause</string>
+    <string name="stores_dl_waiting_network">Venter på netværksforbindelse…</string>
     <string name="stores_dl_queued">I kø</string>
     <string name="stores_dl_queued_at">I kø · #%1$d</string>
     <string name="stores_dl_cancelled">Annulleret</string>
@@ -4106,8 +4118,6 @@
     <string name="setup_bg_limit">Baggrundsapps under en session</string>
     <string name="setup_bg_limit_hint">Mens en session kører, holder Android højst så mange apps i cache og lukker resten, så spillet får deres hukommelse. DroidDeck sætter grænsen tilbage, som den var, når sessionen slutter. Trådløs fejlretning skal være slået til.</string>
     <string name="setup_bg_limit_4">Højst 4</string>
-    <string name="setup_bg_limit_1">Højst 1</string>
-    <string name="setup_bg_limit_0">Ingen</string>
     <string name="setup_adb_pair">Trådløs fejlretning</string>
     <string name="setup_adb_pair_hint">Parrer DroidDeck med Androids Trådløs fejlretning til indstillingerne ovenfor. Grænsen for underprocesser forbliver slået fra.</string>
     <string name="setup_adb_pair_button">Par</string>
@@ -4292,6 +4302,14 @@
     <string name="gog_repair_action">Reparer filer</string>
     <string name="gog_refresh_action">Opdater installationen</string>
     <string name="gog_select_patch">Vælg</string>
+    <string name="stores_install_build">Version</string>
+    <string name="gog_mac_hint">Kører gennem Machlator, uden Proton.</string>
+    <string name="gog_mac_unusable">macOS-versionen af dette spil kræver en Intel-Mac og kan ikke køre her.</string>
+    <string name="gog_switch">Skift til %1$s-versionen</string>
+    <string name="gog_switch_saves">De to versioner har hver deres gemte spil på denne enhed.</string>
+    <string name="gog_switch_later">%1$s-versionen fjernes, når overførslen er færdig.</string>
+    <string name="gog_switch_first">%1$s-versionen fjernes, før overførslen starter.</string>
+    <string name="cloud_mac_local">GOG har ingen cloudlagring til macOS-versionen. Gemte spil bliver på denne enhed.</string>
     <string name="stores_gamejolt_not_owned">Ikke i dit Game Jolt-bibliotek</string>
     <string name="stores_gamejolt_no_build">Ingen Windows-download til dette spil</string>
     <string name="stores_gamejolt_no_exe">Der blev ikke fundet et Windows-spil i downloaden</string>

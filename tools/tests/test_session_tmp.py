@@ -84,9 +84,9 @@ class SessionTmpTest(unittest.TestCase):
 
     def test_steam_drops_rewritten_sockets_before_its_bus(self):
         text = SESSION.read_text()
-        bus = text.index('exec dbus-run-session -- "$0" "$mode" "$@"')
-        self.assertIn(".ctx_sock_*", text[:bus])
-        self.assertLess(bus, text.index('[ -z "${DD_INSIDE:-}" ] && clear_stale_tmp'))
+        # clear_stale_tmp removes .ctx_sock_* only while no session bus runs.
+        self.assertLess(text.index('[ -z "${DD_INSIDE:-}" ] && clear_stale_tmp'),
+                        text.index('dd_spawn dbus-daemon --session'))
 
     def test_the_system_bus_is_not_a_session_bus(self):
         self.kept_while("55 dbus-daemon --config-file=/usr/local/share/droiddeck/system-bus.conf --nofork\n", [])

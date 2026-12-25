@@ -35,7 +35,7 @@ class AgentBridgeProvider : ContentProvider() {
         val appContext = context?.applicationContext ?: return false
         Thread({
             try {
-                SessionArtifacts.finishAbandoned(appContext)
+                SessionArtifacts.inBackground { SessionArtifacts.finishAbandoned(appContext) }
             } finally {
                 recoveryComplete.countDown()
             }
@@ -300,6 +300,7 @@ class AgentBridgeProvider : ContentProvider() {
                 .put("focusedApp", snap.opt("focusedApp") ?: JSONObject.NULL)
                 .put("focusedWindow", snap.opt("focusedWindow") ?: JSONObject.NULL)
                 .put("focusableApps", snap.optJSONArray("focusableApps") ?: JSONArray())
+                .put("focusableWindows", snap.optJSONArray("focusableWindows") ?: JSONArray())
                 .put("baselayerAppIds", snap.optJSONArray("baselayerAppIds") ?: JSONArray())
                 .put("seq", snap.optInt("seq"))
                 .put("t", snap.optLong("t"))
@@ -430,7 +431,7 @@ class AgentBridgeProvider : ContentProvider() {
 
         fun awaitRecovery() {
             try {
-                if (!recoveryComplete.await(90, TimeUnit.SECONDS)) {
+                if (!SessionArtifacts.hurried { recoveryComplete.await(90, TimeUnit.SECONDS) }) {
                     throw IllegalStateException("Session artifact recovery did not finish")
                 }
             } catch (e: InterruptedException) {

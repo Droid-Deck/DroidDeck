@@ -19,6 +19,8 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermission
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -133,6 +135,35 @@ class ComponentsRepublishTest {
         assertTrue(File(protonDir("DroidDeck-Bionic-12.8-r24"), so).isFile)
         assertTrue(rows().none { it[1] == "DroidDeck-Bionic-12.8-r24" && it[3] == "fex" && it[6] == "-" })
     }
+
+    @Test fun aSwappedWindowsDllStaysReadOnlyInDroidDeckBionicOnly() {
+        val dxvk = "files/lib/wine/dxvk/aarch64-windows/d3d11.dll"
+        val tools = listOf("DroidDeck-Bionic-12.8-r24", "DroidDeck-Proton-11-12.8")
+        for (tool in tools) {
+            proton(tool, tool)
+            File(protonDir(tool), dxvk).apply { parentFile!!.mkdirs(); writeText("bundled DXVK"); setWritable(false, false) }
+        }
+        packageFile("dxvk-1.wcp", "DXVK-Linux", "first", path = dxvk)
+        packageFile("dxvk-2.wcp", "DXVK-Linux", "second", path = dxvk)
+        packageFile("FEXCore-2611.1-bionic.wcp", "FEXCore-Bionic", "android wow64")
+
+        for (tool in tools) {
+            val target = File(protonDir(tool), dxvk)
+            val writable = !ComponentsManager.bionicTool(tool)
+            for ((file, text) in listOf("dxvk-1.wcp" to "first", "dxvk-2.wcp" to "second", "dxvk-1.wcp" to "first")) {
+                ComponentsManager.swap(context, tool, file)
+                assertEquals(text, target.readText())
+                assertEquals(writable, ownerCanWrite(target))
+            }
+            ComponentsManager.restore(context, tool, "dxvk", tool)
+            assertEquals("bundled DXVK", target.readText())
+            assertEquals(writable, ownerCanWrite(target))
+        }
+        ComponentsManager.swap(context, tools[0], "FEXCore-2611.1-bionic.wcp")
+        assertTrue(ownerCanWrite(File(protonDir(tools[0]), dll)))
+    }
+
+    private fun ownerCanWrite(file: File) = PosixFilePermission.OWNER_WRITE in Files.getPosixFilePermissions(file.toPath())
 
     @Test fun nothingIsRewrittenWhileTheToolsAreUnchanged() {
         proton("DroidDeck-Proton 11-11.8", "DroidDeck-Proton-11-11.8")
@@ -595,6 +626,25 @@ class ComponentsRepublishTest {
         assertFalse(launchState().exists())
     }
 
+    @Test fun aDxvkWithoutD3d8LeavesProtonItsOwnAndBringsBackADeletedOne() {
+        val tool = "Proton Experimental (ARM64)"
+        val d3d8 = "files/lib/wine/dxvk/aarch64-windows/d3d8.dll"
+        val d3d9 = "files/lib/wine/dxvk/aarch64-windows/d3d9.dll"
+        proton(tool, "experimental-11.0")
+        for (path in listOf(d3d8, d3d9)) File(protonDir(tool), path).apply { parentFile!!.mkdirs(); writeText("Proton's own") }
+        packageFile("dxvk-1.10.3.wcp", "DXVK-Linux", "old", path = d3d9)
+        val id = ComponentsManager.protons(context).single().id
+
+        ComponentsManager.swap(context, id, "dxvk-1.10.3.wcp")
+
+        assertEquals("Proton's own", File(protonDir(tool), d3d8).readText())
+        assertEquals("old", File(protonDir(tool), d3d9).readText())
+        File(protonDir(tool), d3d8).delete()
+        ComponentsManager.republish(context)
+        val row = rows().single { it[0] == "*" && it[4] == d3d8 }
+        assertEquals("Proton's own", File(LinuxRuntime.rootDir(context), row[6].removePrefix("/")).readText())
+    }
+
     private fun scopedTools() = rows().filter { it[0] == scope }.map { it[1] }.toSet()
 
     @Test fun battleNetDropsAnOldPinnedFexOnceAndKeepsAnyOtherChoice() {
@@ -645,7 +695,7 @@ class ComponentsRepublishTest {
 
     private fun packageFile(
       name: String = fex, type: String = "FEXCore-Linux", text: String = "d2rfix28 wow64",
-      emptyFiles: List<String> = emptyList(),
+      emptyFiles: List<String> = emptyList(), path: String = dll,
     ) {
         val out = File(context.filesDir, "components/packages/$name").apply { parentFile!!.mkdirs() }
         val profile = JSONObject().put("type", type).put("versionName", name.removeSuffix(".wcp")).toString().toByteArray()
@@ -654,7 +704,7 @@ class ComponentsRepublishTest {
             tar.putArchiveEntry(TarArchiveEntry("profile.json").apply { size = profile.size.toLong() })
             tar.write(profile)
             tar.closeArchiveEntry()
-            tar.putArchiveEntry(TarArchiveEntry(dll).apply { size = body.size.toLong() })
+            tar.putArchiveEntry(TarArchiveEntry(path).apply { size = body.size.toLong() })
             tar.write(body)
             tar.closeArchiveEntry()
             for (file in emptyFiles) {

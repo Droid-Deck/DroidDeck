@@ -35,4 +35,23 @@ class SecretScrubTest {
         assertFalse(once.contains("AUTHCODE123"))
         assertEquals(once, share(once))
     }
+
+    @Test fun urlsTokensAndHeadersStillScrubWithFastPathGuards() {
+        assertEquals(
+            "fetch https://cdn.example.com/a/<redacted:token>/b",
+            share("fetch https://cdn.example.com/a/token=secret/b?sig=abc"),
+        )
+        assertEquals(
+            "fetch https://cdn.example.com/a/…",
+            SecretScrub.scrub("fetch https://cdn.example.com/a/b?sig=abc", SecretScrub.Urls.SHORT, "<x>"),
+        )
+        assertEquals("HDNTS=<redacted:token>", share("HDNTS=exp=123~hmac=abcd"))
+        assertEquals("Authorization: <redacted:token>", share("Authorization: Bearer secret-jwt"))
+        assertEquals("Set-Cookie: <redacted:token>", share("Set-Cookie: sid=12345; HttpOnly"))
+        assertEquals("plain log line without secrets", share("plain log line without secrets"))
+        assertEquals(
+            "lan <lan-address> host",
+            LogRedactor.redactForShare("lan 192.168.1.42 host"),
+        )
+    }
 }

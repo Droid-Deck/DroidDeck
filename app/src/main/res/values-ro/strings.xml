@@ -815,6 +815,15 @@
     <string name="drawer_fxaa">FXAA (netezirea marginilor)</string>
     <string name="drawer_toon">Contururi toon</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">Clasic</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">LCD portabil</string>
+    <string name="drawer_crt_curvature">Curbură CRT</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">Filtrare de texturi</string>
     <string name="drawer_texture_hint">Jocuri DirectX 9–11, de la următoarea lor lansare.</string>
@@ -1054,6 +1063,7 @@
     <string name="store_starting">Se pornește…</string>
     <string name="store_categories">Categorii</string>
     <string name="store_unreachable">Flathub nu a putut fi accesat. Verifică conexiunea și încearcă din nou.</string>
+    <string name="steam_store_unreachable">Steam nu a putut fi accesat. Verifică conexiunea și încearcă din nou.</string>
     <string name="store_try_again">Încearcă din nou</string>
     <string name="store_search_label">Caută pe Flathub</string>
     <string name="store_search_placeholder">Firefox, jocuri, emulatoare…</string>
@@ -1952,7 +1962,7 @@
     <string name="second_key_clear">Golește</string>
     <string name="game_sync_err_runtime">Instalează mai întâi mediul de execuție</string>
     <string name="game_sync_err_steam_library">Biblioteca Steam nu este disponibilă</string>
-    <string name="game_sync_err_previous_sd">Biblioteca SD anterioară nu este disponibilă</string>
+    <string name="game_sync_skipped">Omise, spațiul de stocare nu a fost găsit: %1$s. Fișierele lor de joc sunt păstrate.</string>
     <string name="game_sync_err_game_storage">Stocarea jocurilor nu este disponibilă</string>
     <string name="game_sync_err_manifests">Manifestele Steam nu sunt disponibile</string>
     <string name="content_system_many">Multe sisteme</string>
@@ -2907,6 +2917,7 @@
     <string name="library_display_title">Afișează titlul</string>
     <string name="library_display_size">Afișează dimensiunea</string>
     <string name="library_display_ratings">Afișează evaluările</string>
+    <string name="library_display_store_names">Afișează numele magazinelor</string>
     <string name="stores_sort_last_played">Jucate recent</string>
     <string name="stores_sort_recently_installed">Instalate recent</string>
     <string name="stores_sort_title_asc">Titlu A–Z</string>
@@ -3004,6 +3015,7 @@
     <string name="stores_kv_steam_on">adăugat la Steam la instalare (interfață Deck + Steam Input)</string>
     <string name="stores_downloads_empty">Nicio descărcare</string>
     <string name="stores_dl_paused">Pe pauză</string>
+    <string name="stores_dl_waiting_network">Se așteaptă conexiunea la rețea…</string>
     <string name="stores_dl_queued">În așteptare</string>
     <string name="stores_dl_queued_at">În așteptare · #%1$d</string>
     <string name="stores_dl_cancelled">Anulată</string>
@@ -4146,8 +4158,6 @@
     <string name="setup_bg_limit">Aplicații în fundal în timpul unei sesiuni</string>
     <string name="setup_bg_limit_hint">Cât timp rulează o sesiune, Android păstrează în cache cel mult atâtea aplicații și le închide pe celelalte, ca jocul să primească memoria lor. DroidDeck readuce limita la valoarea anterioară când se termină sesiunea. Depanarea wireless trebuie să fie activată.</string>
     <string name="setup_bg_limit_4">Cel mult 4</string>
-    <string name="setup_bg_limit_1">Cel mult 1</string>
-    <string name="setup_bg_limit_0">Niciuna</string>
     <string name="setup_adb_pair">Depanare wireless</string>
     <string name="setup_adb_pair_hint">Asociază DroidDeck cu Depanarea wireless din Android pentru opțiunile de mai sus. Limita proceselor-copil rămâne dezactivată.</string>
     <string name="setup_adb_pair_button">Asociază</string>
@@ -4333,6 +4343,14 @@
     <string name="gog_repair_action">Repară fișierele</string>
     <string name="gog_refresh_action">Reîmprospătează instalarea</string>
     <string name="gog_select_patch">Selectează</string>
+    <string name="stores_install_build">Versiune</string>
+    <string name="gog_mac_hint">Rulează prin Machlator, fără Proton.</string>
+    <string name="gog_mac_unusable">Versiunea macOS a acestui joc are nevoie de un Mac cu Intel și nu poate rula aici.</string>
+    <string name="gog_switch">Treci la versiunea %1$s</string>
+    <string name="gog_switch_saves">Cele două versiuni au salvări separate pe acest dispozitiv.</string>
+    <string name="gog_switch_later">Versiunea %1$s este eliminată când descărcarea se termină.</string>
+    <string name="gog_switch_first">Versiunea %1$s este eliminată înainte de descărcare.</string>
+    <string name="cloud_mac_local">GOG nu are salvări în cloud pentru versiunea macOS. Salvările rămân pe acest dispozitiv.</string>
     <string name="stores_gamejolt_not_owned">Nu este în biblioteca ta Game Jolt</string>
     <string name="stores_gamejolt_no_build">Nu există descărcare pentru Windows la acest joc</string>
     <string name="stores_gamejolt_no_exe">Nu s-a găsit niciun joc Windows în descărcare</string>

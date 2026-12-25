@@ -815,6 +815,15 @@
     <string name="drawer_fxaa">FXAA (suavizado de bordes)</string>
     <string name="drawer_toon">Contornos toon</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">Clásico</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">LCD portátil</string>
+    <string name="drawer_crt_curvature">Curvatura CRT</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">Filtrado de texturas</string>
     <string name="drawer_texture_hint">Juegos DirectX 9–11, desde su próximo inicio.</string>
@@ -1054,6 +1063,7 @@
     <string name="store_starting">Iniciando…</string>
     <string name="store_categories">Categorías</string>
     <string name="store_unreachable">No se pudo conectar con Flathub. Revisa tu conexión e inténtalo de nuevo.</string>
+    <string name="steam_store_unreachable">No se pudo conectar con Steam. Revisa tu conexión e inténtalo de nuevo.</string>
     <string name="store_try_again">Reintentar</string>
     <string name="store_search_label">Buscar en Flathub</string>
     <string name="store_search_placeholder">Firefox, juegos, emuladores…</string>
@@ -1952,7 +1962,7 @@
     <string name="second_key_clear">Borrar</string>
     <string name="game_sync_err_runtime">Instala primero el runtime</string>
     <string name="game_sync_err_steam_library">La biblioteca de Steam no está disponible</string>
-    <string name="game_sync_err_previous_sd">La biblioteca anterior de la SD no está disponible</string>
+    <string name="game_sync_skipped">Omitidos porque no se ha encontrado su almacenamiento: %1$s. Sus archivos de juego se conservan.</string>
     <string name="game_sync_err_game_storage">El almacenamiento de juegos no está disponible</string>
     <string name="game_sync_err_manifests">Los manifiestos de Steam no están disponibles</string>
     <string name="content_system_many">Varios sistemas</string>
@@ -2907,6 +2917,7 @@
     <string name="library_display_title">Mostrar título</string>
     <string name="library_display_size">Mostrar tamaño</string>
     <string name="library_display_ratings">Mostrar valoraciones</string>
+    <string name="library_display_store_names">Mostrar nombres de tiendas</string>
     <string name="stores_sort_last_played">Jugados recientemente</string>
     <string name="stores_sort_recently_installed">Instalados recientemente</string>
     <string name="stores_sort_title_asc">Título A–Z</string>
@@ -3004,6 +3015,7 @@
     <string name="stores_kv_steam_on">se añade a Steam al instalar (interfaz Deck + Steam Input)</string>
     <string name="stores_downloads_empty">No hay descargas</string>
     <string name="stores_dl_paused">En pausa</string>
+    <string name="stores_dl_waiting_network">Esperando conexión de red…</string>
     <string name="stores_dl_queued">En cola</string>
     <string name="stores_dl_queued_at">En cola · #%1$d</string>
     <string name="stores_dl_cancelled">Cancelada</string>
@@ -4146,8 +4158,6 @@
     <string name="setup_bg_limit">Apps en segundo plano durante una sesión</string>
     <string name="setup_bg_limit_hint">Mientras una sesión está en marcha, Android mantiene en caché como máximo este número de apps y cierra las demás, para que el juego tenga su memoria. Se restablece al terminar la sesión. La depuración inalámbrica debe estar activada.</string>
     <string name="setup_bg_limit_4">Como máximo 4</string>
-    <string name="setup_bg_limit_1">Como máximo 1</string>
-    <string name="setup_bg_limit_0">Ninguna</string>
     <string name="setup_adb_pair">Depuración inalámbrica</string>
     <string name="setup_adb_pair_hint">Vincula DroidDeck con la depuración inalámbrica de Android para las opciones de arriba. El límite de procesos secundarios sigue desactivado.</string>
     <string name="setup_adb_pair_button">Vincular</string>
@@ -4333,6 +4343,14 @@
     <string name="gog_repair_action">Reparar archivos</string>
     <string name="gog_refresh_action">Renovar la instalación</string>
     <string name="gog_select_patch">Seleccionar</string>
+    <string name="stores_install_build">Versión</string>
+    <string name="gog_mac_hint">Se ejecuta con Machlator, sin Proton.</string>
+    <string name="gog_mac_unusable">La versión para macOS de este juego necesita un Mac con Intel y no puede ejecutarse aquí.</string>
+    <string name="gog_switch">Cambiar a la versión para %1$s</string>
+    <string name="gog_switch_saves">Las dos versiones guardan partidas separadas en este dispositivo.</string>
+    <string name="gog_switch_later">La versión para %1$s se elimina cuando termina la descarga.</string>
+    <string name="gog_switch_first">La versión para %1$s se elimina antes de empezar la descarga.</string>
+    <string name="cloud_mac_local">GOG no ofrece guardado en la nube para la versión de macOS. Las partidas se quedan en este dispositivo.</string>
     <string name="stores_gamejolt_not_owned">No está en tu biblioteca de Game Jolt</string>
     <string name="stores_gamejolt_no_build">No hay descarga para Windows de este juego</string>
     <string name="stores_gamejolt_no_exe">No se ha encontrado un juego de Windows en la descarga</string>

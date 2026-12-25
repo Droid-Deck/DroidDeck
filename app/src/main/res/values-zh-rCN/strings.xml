@@ -811,6 +811,15 @@
     <string name="drawer_fxaa">FXAA（边缘平滑）</string>
     <string name="drawer_toon">卡通描边</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">经典</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">掌机 LCD</string>
+    <string name="drawer_crt_curvature">CRT 曲率</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">纹理过滤</string>
     <string name="drawer_texture_hint">DirectX 9–11 游戏，下次启动时生效。</string>
@@ -1144,6 +1153,7 @@
     <string name="store_starting">启动中…</string>
     <string name="store_categories">分类</string>
     <string name="store_unreachable">无法连接 Flathub。请检查网络连接后重试。</string>
+    <string name="steam_store_unreachable">无法连接 Steam。请检查网络连接后重试。</string>
     <string name="store_try_again">重试</string>
     <string name="store_search_label">搜索 Flathub</string>
     <string name="store_search_placeholder">Firefox、游戏、模拟器…</string>
@@ -2003,7 +2013,7 @@
     <string name="second_key_clear">清屏</string>
     <string name="game_sync_err_runtime">请先安装运行时</string>
     <string name="game_sync_err_steam_library">Steam 库不可用</string>
-    <string name="game_sync_err_previous_sd">之前的 SD 卡库不可用</string>
+    <string name="game_sync_skipped">已跳过，找不到存储设备：%1$s。这些游戏的文件已保留。</string>
     <string name="game_sync_err_game_storage">游戏存储不可用</string>
     <string name="game_sync_err_manifests">Steam 清单文件不可用</string>
     <string name="content_system_many">多种平台</string>
@@ -2944,6 +2954,7 @@
     <string name="library_display_title">显示标题</string>
     <string name="library_display_size">显示大小</string>
     <string name="library_display_ratings">显示评分</string>
+    <string name="library_display_store_names">显示商店名称</string>
     <string name="stores_sort_last_played">最近游玩</string>
     <string name="stores_sort_recently_installed">最近安装</string>
     <string name="stores_sort_title_asc">标题 A–Z</string>
@@ -3041,6 +3052,7 @@
     <string name="stores_kv_steam_on">安装时添加到 Steam（Deck 界面 + Steam 输入）</string>
     <string name="stores_downloads_empty">没有下载</string>
     <string name="stores_dl_paused">已暂停</string>
+    <string name="stores_dl_waiting_network">正在等待网络连接…</string>
     <string name="stores_dl_queued">排队中</string>
     <string name="stores_dl_queued_at">排队中 · 第 %1$d 位</string>
     <string name="stores_dl_cancelled">已取消</string>
@@ -4080,8 +4092,6 @@
     <string name="setup_bg_limit">会话期间的后台应用</string>
     <string name="setup_bg_limit_hint">会话运行期间，Android 最多缓存这么多个应用并关闭其余应用，让游戏使用它们的内存。会话结束后恢复原状。需要开启无线调试。</string>
     <string name="setup_bg_limit_4">最多 4 个</string>
-    <string name="setup_bg_limit_1">最多 1 个</string>
-    <string name="setup_bg_limit_0">无</string>
     <string name="setup_adb_pair">无线调试</string>
     <string name="setup_adb_pair_hint">为上面的选项将 DroidDeck 与 Android 无线调试配对。子进程限制保持关闭。</string>
     <string name="setup_adb_pair_button">配对</string>
@@ -4265,6 +4275,14 @@
     <string name="gog_repair_action">修复文件</string>
     <string name="gog_refresh_action">刷新安装</string>
     <string name="gog_select_patch">选择</string>
+    <string name="stores_install_build">版本</string>
+    <string name="gog_mac_hint">通过 Machlator 运行，不使用 Proton。</string>
+    <string name="gog_mac_unusable">此游戏的 macOS 版需要 Intel Mac，无法在此运行。</string>
+    <string name="gog_switch">切换到 %1$s 版</string>
+    <string name="gog_switch_saves">两个版本在此设备上的存档相互独立。</string>
+    <string name="gog_switch_later">下载完成后会移除 %1$s 版。</string>
+    <string name="gog_switch_first">开始下载前会移除 %1$s 版。</string>
+    <string name="cloud_mac_local">GOG 没有为 macOS 版提供云存档。存档保留在此设备上。</string>
     <string name="stores_gamejolt_not_owned">不在你的 Game Jolt 库中</string>
     <string name="stores_gamejolt_no_build">这个游戏没有 Windows 下载</string>
     <string name="stores_gamejolt_no_exe">下载内容中未找到 Windows 游戏</string>

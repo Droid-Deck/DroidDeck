@@ -340,8 +340,25 @@ internal class SessionSuspendController(
             if (spill) spill(control, records, root, helpers) else pageOut(control, records, root, helpers)
         } catch (_: IOException) {
         } finally {
-            hold.delete()
+            endRequest(control)
         }
+    }
+
+    private fun endRequest(control: File) {
+        val hold = holdFile(control)
+        if (write(control, NO_REQUEST)) hold.delete() else write(hold, NO_REQUEST)
+    }
+
+    private fun endScopedRequests(requests: List<File>) = requests.forEach {
+        write(it, "")
+        it.delete()
+    }
+
+    private fun write(file: File, request: String) = try {
+        file.writeText(request)
+        true
+    } catch (_: IOException) {
+        false
     }
 
     private fun holdFile(control: File) = File(control.parentFile, "${control.name}.hold")
@@ -616,42 +633,62 @@ internal class SessionSuspendController(
         pagedOutTargets = emptyList()
         val control = zramControl?.takeIf { it.isFile } ?: return
         if (targets.isEmpty() || closing) return
-        val before = memoryKb(targets).second
+        val swapKb = targets.associateWith { memoryKb(listOf(it)).second }
+        val before = swapKb.values.sum()
         val (total, available) = meminfoKb()
-        if (!canTake(before, total, available)) {
+        val chosen = readBackTargets(swapKb, total, available)
+        if (chosen.isEmpty()) {
             pagedIn(0, before, before, available, 0)
             return
         }
         val hold = holdFile(control)
+        val requests = chosen.map { File(control.parentFile, "${hold.name}.${it.pid}") }
         try {
-            hold.writeText(READ_BACK_REQUEST)
+            hold.writeText(NO_REQUEST)
+            requests.forEach { it.writeText("$READ_BACK_REQUEST ${total / READ_BACK_FREE_SHARE}") }
         } catch (_: IOException) {
-            hold.delete()
+            endScopedRequests(requests)
+            endRequest(control)
             return
         }
         val start = nowMillis()
-        for (record in targets) send(record, SIGURG)
-        var swap = before
-        var unchanged = 0
         try {
-            while (!closing && nowMillis() - start < READ_BACK_TIMEOUT_MS) {
-                sleep(READ_BACK_POLL_MS)
-                val current = memoryKb(targets).second
-                unchanged = if (current == swap) unchanged + 1 else 0
-                swap = current
-                if (swap == 0L || unchanged >= READ_BACK_STABLE_POLLS) break
+            // The largest one, the game, gets the free memory first, for at most half of the time.
+            for ((index, group) in listOf(chosen.take(1), chosen.drop(1)).withIndex()) {
+                val end = start + READ_BACK_TIMEOUT_MS * (index + 1) / 2
+                for (record in group) send(record, SIGURG)
+                var swap = memoryKb(group).second
+                var unchanged = 0
+                while (group.isNotEmpty() && !closing && nowMillis() < end) {
+                    sleep(READ_BACK_POLL_MS)
+                    val current = memoryKb(group).second
+                    unchanged = if (current == swap) unchanged + 1 else 0
+                    swap = current
+                    if (swap == 0L || unchanged >= READ_BACK_STABLE_POLLS) break
+                }
             }
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
         } finally {
-            hold.delete()
+            endScopedRequests(requests)
+            endRequest(control)
         }
-        pagedIn(targets.size, swap, before, available, nowMillis() - start)
+        pagedIn(chosen.size, memoryKb(targets).second, before, available, nowMillis() - start)
     }
 
-    private fun canTake(swapKb: Long, totalKb: Long, availableKb: Long): Boolean =
-        availableKb >= swapKb * READ_BACK_AVAILABLE_FACTOR &&
-            availableKb - swapKb >= maxOf(READ_BACK_HEADROOM_KB, totalKb / READ_BACK_TOTAL_SHARE)
+    private fun readBackTargets(swapKb: Map<ProcessRecord, Long>, totalKb: Long, availableKb: Long): List<ProcessRecord> {
+        var budget = minOf(
+            availableKb / READ_BACK_AVAILABLE_FACTOR,
+            availableKb - maxOf(READ_BACK_HEADROOM_KB, totalKb / READ_BACK_TOTAL_SHARE),
+        )
+        val chosen = ArrayList<ProcessRecord>()
+        for ((record, swap) in swapKb.entries.sortedByDescending { it.value }) {
+            if (swap > budget) continue
+            chosen += record
+            budget -= swap
+        }
+        return chosen
+    }
 
     private fun meminfoKb(): Pair<Long, Long> = try {
         val values = HashMap<String, Long>()
@@ -780,6 +817,7 @@ internal class SessionSuspendController(
         const val PAGE_OUT_ACK = "1"
         const val PAGE_OUT_REQUEST = "1"
         const val READ_BACK_REQUEST = "0"
+        const val NO_REQUEST = "2 0"
         const val SPILL_REQUEST = "4"
         const val SPILL_CANCELLED = -2L
         const val SPILL_HELPER_NAME = "zr-spill"
@@ -795,6 +833,7 @@ internal class SessionSuspendController(
         const val READ_BACK_HEADROOM_KB = 1_048_576L
         const val READ_BACK_AVAILABLE_FACTOR = 2L
         const val READ_BACK_TOTAL_SHARE = 10L
+        const val READ_BACK_FREE_SHARE = 8L
         const val RESTORE_CHECKS = 80
         const val FREEZE_TIMEOUT_MS = 8_000L
         const val FREEZE_MAX_PASSES = 256

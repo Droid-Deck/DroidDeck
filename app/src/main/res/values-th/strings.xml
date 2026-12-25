@@ -811,6 +811,15 @@
     <string name="drawer_fxaa">FXAA (ลบขอบหยัก)</string>
     <string name="drawer_toon">เส้นขอบแบบการ์ตูน</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">คลาสสิก</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">LCD พกพา</string>
+    <string name="drawer_crt_curvature">ความโค้ง CRT</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">การกรองพื้นผิว</string>
     <string name="drawer_texture_hint">เกม DirectX 9–11 มีผลตั้งแต่ครั้งถัดไปที่เปิดเกม</string>
@@ -1048,6 +1057,7 @@
     <string name="store_starting">กำลังเริ่ม…</string>
     <string name="store_categories">หมวดหมู่</string>
     <string name="store_unreachable">ไม่สามารถเชื่อมต่อ Flathub ได้ ตรวจสอบการเชื่อมต่อแล้วลองใหม่</string>
+    <string name="steam_store_unreachable">ไม่สามารถเชื่อมต่อ Steam ได้ ตรวจสอบการเชื่อมต่อแล้วลองใหม่</string>
     <string name="store_try_again">ลองใหม่</string>
     <string name="store_search_label">ค้นหาใน Flathub</string>
     <string name="store_search_placeholder">Firefox, เกม, โปรแกรมจำลอง…</string>
@@ -1913,7 +1923,7 @@
     <string name="second_key_clear">ล้าง</string>
     <string name="game_sync_err_runtime">ติดตั้งรันไทม์ก่อน</string>
     <string name="game_sync_err_steam_library">ไลบรารี Steam ไม่พร้อมใช้งาน</string>
-    <string name="game_sync_err_previous_sd">ไลบรารี SD ก่อนหน้าไม่พร้อมใช้งาน</string>
+    <string name="game_sync_skipped">ข้ามเพราะไม่พบที่เก็บข้อมูล: %1$s ไฟล์เกมยังถูกเก็บไว้</string>
     <string name="game_sync_err_game_storage">พื้นที่จัดเก็บเกมไม่พร้อมใช้งาน</string>
     <string name="game_sync_err_manifests">ไฟล์ manifest ของ Steam ไม่พร้อมใช้งาน</string>
     <string name="content_system_many">หลายระบบ</string>
@@ -2854,6 +2864,7 @@
     <string name="library_display_title">แสดงชื่อ</string>
     <string name="library_display_size">แสดงขนาด</string>
     <string name="library_display_ratings">แสดงคะแนน</string>
+    <string name="library_display_store_names">แสดงชื่อร้านค้า</string>
     <string name="stores_sort_last_played">เล่นล่าสุด</string>
     <string name="stores_sort_recently_installed">เพิ่งติดตั้ง</string>
     <string name="stores_sort_title_asc">ชื่อ A–Z</string>
@@ -2951,6 +2962,7 @@
     <string name="stores_kv_steam_on">เพิ่มเข้า Steam เมื่อติดตั้ง (Deck UI + Steam Input)</string>
     <string name="stores_downloads_empty">ไม่มีการดาวน์โหลด</string>
     <string name="stores_dl_paused">หยุดชั่วคราว</string>
+    <string name="stores_dl_waiting_network">กำลังรอการเชื่อมต่อเครือข่าย…</string>
     <string name="stores_dl_queued">อยู่ในคิว</string>
     <string name="stores_dl_queued_at">อยู่ในคิว · #%1$d</string>
     <string name="stores_dl_cancelled">ยกเลิกแล้ว</string>
@@ -4075,8 +4087,6 @@
     <string name="setup_bg_limit">แอปพื้นหลังระหว่างเซสชัน</string>
     <string name="setup_bg_limit_hint">ระหว่างที่เซสชันทำงาน Android จะเก็บแอปไว้ในแคชไม่เกินจำนวนนี้และปิดแอปที่เหลือ เพื่อให้เกมได้หน่วยความจำของแอปเหล่านั้น DroidDeck จะคืนค่าขีดจำกัดเดิมเมื่อเซสชันสิ้นสุด ต้องเปิด Wireless debugging ไว้</string>
     <string name="setup_bg_limit_4">ไม่เกิน 4</string>
-    <string name="setup_bg_limit_1">ไม่เกิน 1</string>
-    <string name="setup_bg_limit_0">ไม่มี</string>
     <string name="setup_adb_pair">การแก้ไขข้อบกพร่องแบบไร้สาย</string>
     <string name="setup_adb_pair_hint">จับคู่ DroidDeck กับ Wireless debugging ของ Android สำหรับตัวเลือกด้านบน ขีดจำกัดโพรเซสลูกยังคงปิดอยู่</string>
     <string name="setup_adb_pair_button">จับคู่</string>
@@ -4261,6 +4271,14 @@
     <string name="gog_repair_action">ซ่อมแซมไฟล์</string>
     <string name="gog_refresh_action">รีเฟรชการติดตั้ง</string>
     <string name="gog_select_patch">เลือก</string>
+    <string name="stores_install_build">เวอร์ชัน</string>
+    <string name="gog_mac_hint">ทำงานผ่าน Machlator โดยไม่ใช้ Proton</string>
+    <string name="gog_mac_unusable">เวอร์ชัน macOS ของเกมนี้ต้องใช้ Mac ที่เป็น Intel จึงเล่นที่นี่ไม่ได้</string>
+    <string name="gog_switch">เปลี่ยนเป็นเวอร์ชัน %1$s</string>
+    <string name="gog_switch_saves">ทั้งสองเวอร์ชันเก็บเซฟแยกกันในอุปกรณ์นี้</string>
+    <string name="gog_switch_later">เวอร์ชัน %1$s จะถูกลบเมื่อดาวน์โหลดเสร็จ</string>
+    <string name="gog_switch_first">เวอร์ชัน %1$s จะถูกลบก่อนเริ่มดาวน์โหลด</string>
+    <string name="cloud_mac_local">GOG ไม่มีเซฟบนคลาวด์สำหรับเวอร์ชัน macOS เซฟจะอยู่ในอุปกรณ์นี้</string>
     <string name="stores_gamejolt_not_owned">ไม่มีในคลัง Game Jolt ของคุณ</string>
     <string name="stores_gamejolt_no_build">เกมนี้ไม่มีการดาวน์โหลดสำหรับ Windows</string>
     <string name="stores_gamejolt_no_exe">ไม่พบเกม Windows ในไฟล์ที่ดาวน์โหลด</string>

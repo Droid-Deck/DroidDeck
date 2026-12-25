@@ -811,6 +811,15 @@
     <string name="drawer_fxaa">FXAA(가장자리 보정)</string>
     <string name="drawer_toon">툰 윤곽선</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">클래식</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">휴대용 LCD</string>
+    <string name="drawer_crt_curvature">CRT 곡률</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">텍스처 필터링</string>
     <string name="drawer_texture_hint">DirectX 9–11 게임, 다음 실행부터 적용.</string>
@@ -1048,6 +1057,7 @@
     <string name="store_starting">시작 중…</string>
     <string name="store_categories">카테고리</string>
     <string name="store_unreachable">Flathub에 연결할 수 없습니다. 네트워크 연결을 확인한 후 다시 시도하세요.</string>
+    <string name="steam_store_unreachable">Steam에 연결할 수 없습니다. 네트워크 연결을 확인한 후 다시 시도하세요.</string>
     <string name="store_try_again">다시 시도</string>
     <string name="store_search_label">Flathub 검색</string>
     <string name="store_search_placeholder">Firefox, 게임, 에뮬레이터…</string>
@@ -1913,7 +1923,7 @@
     <string name="second_key_clear">지우기</string>
     <string name="game_sync_err_runtime">먼저 런타임을 설치하세요</string>
     <string name="game_sync_err_steam_library">Steam 라이브러리를 사용할 수 없습니다</string>
-    <string name="game_sync_err_previous_sd">이전 SD 라이브러리를 사용할 수 없습니다</string>
+    <string name="game_sync_skipped">저장소를 찾을 수 없어 건너뜀: %1$s. 해당 게임 파일은 유지됩니다.</string>
     <string name="game_sync_err_game_storage">게임 저장 공간을 사용할 수 없습니다</string>
     <string name="game_sync_err_manifests">Steam 매니페스트를 사용할 수 없습니다</string>
     <string name="content_system_many">다양한 기종</string>
@@ -2854,6 +2864,7 @@
     <string name="library_display_title">제목 표시</string>
     <string name="library_display_size">크기 표시</string>
     <string name="library_display_ratings">평점 표시</string>
+    <string name="library_display_store_names">스토어 이름 표시</string>
     <string name="stores_sort_last_played">최근 플레이</string>
     <string name="stores_sort_recently_installed">최근 설치</string>
     <string name="stores_sort_title_asc">제목 A–Z</string>
@@ -2951,6 +2962,7 @@
     <string name="stores_kv_steam_on">설치 시 Steam에 추가됨(Deck UI + Steam Input)</string>
     <string name="stores_downloads_empty">다운로드 없음</string>
     <string name="stores_dl_paused">일시 중지됨</string>
+    <string name="stores_dl_waiting_network">네트워크 연결을 기다리는 중…</string>
     <string name="stores_dl_queued">대기 중</string>
     <string name="stores_dl_queued_at">대기 중 · #%1$d</string>
     <string name="stores_dl_cancelled">취소됨</string>
@@ -4076,8 +4088,6 @@
     <string name="setup_bg_limit">세션 중 백그라운드 앱</string>
     <string name="setup_bg_limit_hint">세션이 실행되는 동안 Android가 캐시에 두는 앱을 이 개수까지로 제한하고 나머지는 닫아 게임이 그 메모리를 쓰게 합니다. 세션이 끝나면 원래대로 돌아갑니다. 무선 디버깅이 켜져 있어야 합니다.</string>
     <string name="setup_bg_limit_4">최대 4개</string>
-    <string name="setup_bg_limit_1">최대 1개</string>
-    <string name="setup_bg_limit_0">없음</string>
     <string name="setup_adb_pair">무선 디버깅</string>
     <string name="setup_adb_pair_hint">위 옵션을 위해 DroidDeck을 Android 무선 디버깅과 페어링합니다. 하위 프로세스 제한은 꺼진 상태로 유지됩니다.</string>
     <string name="setup_adb_pair_button">페어링</string>
@@ -4261,6 +4271,14 @@
     <string name="gog_repair_action">파일 복구</string>
     <string name="gog_refresh_action">설치 새로 고침</string>
     <string name="gog_select_patch">선택</string>
+    <string name="stores_install_build">빌드</string>
+    <string name="gog_mac_hint">Proton 없이 Machlator로 실행됩니다.</string>
+    <string name="gog_mac_unusable">이 게임의 macOS 빌드는 Intel Mac이 필요하여 여기서 실행할 수 없습니다.</string>
+    <string name="gog_switch">%1$s 빌드로 전환</string>
+    <string name="gog_switch_saves">두 빌드의 세이브는 이 기기에 따로 저장됩니다.</string>
+    <string name="gog_switch_later">다운로드가 끝나면 %1$s 빌드가 제거됩니다.</string>
+    <string name="gog_switch_first">다운로드를 시작하기 전에 %1$s 빌드가 제거됩니다.</string>
+    <string name="cloud_mac_local">GOG는 macOS 빌드의 클라우드 세이브를 제공하지 않습니다. 세이브는 이 기기에 남습니다.</string>
     <string name="stores_gamejolt_not_owned">Game Jolt 라이브러리에 없습니다</string>
     <string name="stores_gamejolt_no_build">이 게임의 Windows 다운로드가 없습니다</string>
     <string name="stores_gamejolt_no_exe">다운로드에서 Windows 게임을 찾을 수 없습니다</string>

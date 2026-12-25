@@ -303,10 +303,11 @@ is closed.
 package com.droiddeck.launcher.stores.steam
 
 object SteamNative {
-    @JvmStatic external fun nativeSignIn(steamRootsJson: String, registryVdfPath: String, caBundlePath: String): String
+    @JvmStatic external fun nativeSignIn(steamRootsJson: String, registryVdfPath: String, caBundlePath: String, stop: java.util.concurrent.atomic.AtomicBoolean?): String
     @JvmStatic external fun nativeSignOut()
+    @JvmStatic external fun nativeSignOutIfIdle(): Boolean
     @JvmStatic external fun nativeLibrary(): String
-    @JvmStatic external fun nativePlan(appId: Int, language: String): String
+    @JvmStatic external fun nativePlan(appId: Int, language: String, stop: java.util.concurrent.atomic.AtomicBoolean?): String
     @JvmStatic external fun nativeStart(appId: Int, language: String, steamRoot: String, gameLibraryHost: String, gameLibraryGuest: String, libraryRootsJson: String, journalDir: String, caBundlePath: String, maxWorkers: Int, processWorkers: Int, listener: Any): Long
     @JvmStatic external fun nativeCancel(handle: Long)
     @JvmStatic external fun nativeRelease(handle: Long)
@@ -316,10 +317,11 @@ object SteamNative {
 
 | Method | JNI signature | Symbol suffix |
 |---|---|---|
-| `nativeSignIn(steamRootsJson, registryVdfPath, caBundlePath): String` | `(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;` | `nativeSignIn` |
+| `nativeSignIn(steamRootsJson, registryVdfPath, caBundlePath, stop): String` | `(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/concurrent/atomic/AtomicBoolean;)Ljava/lang/String;` | `nativeSignIn` |
 | `nativeSignOut()` | `()V` | `nativeSignOut` |
+| `nativeSignOutIfIdle(): Boolean` | `()Z` | `nativeSignOutIfIdle` |
 | `nativeLibrary(): String` | `()Ljava/lang/String;` | `nativeLibrary` |
-| `nativePlan(appId, language): String` | `(ILjava/lang/String;)Ljava/lang/String;` | `nativePlan` |
+| `nativePlan(appId, language, stop): String` | `(ILjava/lang/String;Ljava/util/concurrent/atomic/AtomicBoolean;)Ljava/lang/String;` | `nativePlan` |
 | `nativeStart(...)`: Long | `(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IILjava/lang/Object;)J` | `nativeStart` |
 | `nativeCancel(handle: Long)` | `(J)V` | `nativeCancel` |
 | `nativeRelease(handle: Long)` | `(J)V` | `nativeRelease` |
@@ -362,6 +364,7 @@ a second call while it is logged on answers at once with the same account. After
 session sends no persona, friends or presence messages.
 
 `nativeSignOut()` logs off and drops the session; it never touches the client's files.
+`nativeSignOutIfIdle()` does so only while no install or export runs, and answers whether it did.
 
 ### `nativeLibrary`
 
@@ -372,6 +375,9 @@ PICS `common.type` is `game`, sorted by name. `free` = appinfo marks it free to 
 fetches PICS for every owned app and can take a while). `not_signed_in` without a session.
 
 ### `nativePlan`
+
+`stop` is an `AtomicBoolean` or null, read while the call waits for Steam; once true no more is asked and the
+answer is the error `cancelled`. `nativePlanFor` takes the same.
 
 What `nativeStart` would install for `appId` with `language` (Steam's language names, e.g.
 `english`):
@@ -422,6 +428,7 @@ safe until `nativeRelease`; call `nativeRelease` exactly once per non-zero handl
 | Listener method | JNI signature | When |
 |---|---|---|
 | `onProgress(doneBytes: Long, totalBytes: Long, phase: String)` | `(JJLjava/lang/String;)V` | `phase` is `preparing` (sign-in check, plan, takeover, keys, manifests; `0`/`0`), `downloading` (the game's depots), `shared` (shared depots) or `registering`. `doneBytes`/`totalBytes` count the depot files (decompressed) of everything this run installs, shared depots included; chunks already correct on disk count as done. At most every 250 ms, plus at every phase change and depot end. |
+| `onLog(line: String)` | `(Ljava/lang/String;)V` | one line for the store log: the run's steps, the fetch core's lines and what each content host refused. Never a token. |
 | `onComplete(ok: Boolean, result: String)` | `(ZLjava/lang/String;)V` | `{"ok":true,"alreadyInstalled":false}` after a download, `{"ok":true,"alreadyInstalled":true}` when the game was already fully installed at the current build (nothing downloaded or written), or `{"ok":false,"error":"…"}`: `cancelled`, `not_signed_in`, `already_running` (a run for the same app is active), `not_owned`, `free_license_refused`, `library_not_in_libraryfolders` (no `libraryfolders.vdf` entry has the guest path), `not_enough_space: need … MiB, have … MiB`, `access_denied: depot <id>`, or a short message for network and disk failures. |
 
 What a run does, in order:
@@ -439,7 +446,11 @@ What a run does, in order:
    no temp files, no space reservation, each file trimmed to its exact size when its last chunk
    lands. A chunk used several times is fetched once. Files already on disk are read back chunk by
    chunk and only wrong or missing chunks are fetched (resume, update, taking over a client's
-   partial files).
+   partial files). A content host that answers HTTP 403 gets an access token for the app, depot and
+   host (`ContentServerDirectory.GetCDNAuthToken`), which its URLs then carry as the query until
+   shortly before it expires. A host that still refuses, or that Steam gives no token for, is left
+   out for the rest of the run, unless a depot it did not refuse has no other host; the run fails once
+   a depot was refused by every server of the directory.
 4. Shared depots go into the library that holds `appmanifest_<fromAppId>.acf` (else the Steam
    root's own library), folder `steamapps/common/<that app's installdir>`; a shared depot already
    installed at the planned manifest is skipped.
@@ -497,5 +508,15 @@ Lines go to logcat under `GogNative` and `EpicNative` (the Amazon module logs on
 (`fetch-start`, `fetch-window`, `throughput`, `fetch-end`, `summary`) is unchanged, so its tuning
 notes still read against a DroidDeck log.
 
-The Steam module logs under `DroidDeckSteam` and never logs a token; its chunk downloads go
-through the fetch core with the label `steam depot=<id>`.
+The Steam module logs its session under `DroidDeckSteam` and never logs a token. An install or
+export sends its lines through `onLog`; its chunk downloads go through the fetch core with the label
+`steam depot=<id>`. What content hosts refuse reads:
+
+| Line | Meaning |
+|---|---|
+| `cdn-servers count=<n> types=<type>:<n>,…` | the servers Steam's directory offers for the app |
+| `cdn-refused host= type= depot= status=403 signed=no next=ask-steam` | a host refused; a token is asked for |
+| `cdn-refused … signed=yes next=renew` | a token that had worked ran out |
+| `cdn-signed host= type= depot= valid_for=` | Steam gave a token |
+| `cdn-dropped host= type= depot= reason=` | the host is left out: `refused-while-signed`, `steam-refused-access eresult=…`, `steam-has-no-access-for-it` (an empty token) or `steam-did-not-answer` |
+| `manifest-error depot= host= type= attempt= msg=` | another failure of a manifest request; an expired request code is HTTP 401 |

@@ -409,6 +409,8 @@ static void ddh_find_parent_table(void) {
     int report = -1;
     const char *spec = getenv("DDH_TABLE");
     if (spec && getenv("DDH_WORKER_PID") && atoi(getenv("DDH_WORKER_PID")) == getpid()) report = atoi(spec);
+    // A snapshot's restorer (DDSNAP_COORD) carries the tables of the processes it restores across its execs.
+    int restorer = getenv("DDSNAP_COORD") != NULL;
     static int open_fds[DDH_LISTED_FDS];
     int count = ddh_list_fds(open_fds, DDH_LISTED_FDS);
     for (int i = 0; i < count; i++) {
@@ -417,6 +419,7 @@ static void ddh_find_parent_table(void) {
             ddh_keep(fd);
             continue;
         }
+        if (restorer) continue;
         int n = snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
         if (n <= 0) continue;
         long len = syscall(SYS_readlinkat, AT_FDCWD, path, target, sizeof(target) - 1);
@@ -2128,20 +2131,18 @@ static ddh_wait4_f ddh_libc_wait4;
 // libc's wait4, with the pids of a session restored from a snapshot translated around it (procpids.c):
 // the preload's translated call is a raw one, and a blocking wait must stay a cancellation point.
 static pid_t ddh_translated_wait4(pid_t pid, int *status, int options, struct rusage *ru) {
-    if (!proc_pids_on()) return ddh_libc_wait4(pid, status, options, ru);
-    pid_t real = pid > 0 ? g_pid_real(pid) : pid < -1 && pid != INT_MIN ? -g_pid_real(-pid) : pid;
+    pid_t real = !proc_pids_on() ? pid : pid > 0 ? g_pid_real(pid) : pid < -1 && pid != INT_MIN ? -g_pid_real(-pid) : pid;
     pid_t r = ddh_libc_wait4(real, status, options, ru);
-    return r > 0 ? g_pid_virtual(r) : r;
+    return r > 0 && proc_pids_on() ? g_pid_virtual(r) : r;
 }
 
 typedef int (*ddh_waitid_f)(idtype_t, id_t, siginfo_t *, int);
 
 // A libc waitid, translated as ddh_translated_wait4 is
 static int ddh_waitid_ids(ddh_waitid_f libc, idtype_t idtype, id_t id, siginfo_t *info, int options) {
-    if (!proc_pids_on()) return libc(idtype, id, info, options);
-    id_t real = (idtype == P_PID || idtype == P_PGID) && (int)id > 0 ? (id_t)g_pid_real((int)id) : id;
+    id_t real = proc_pids_on() && (idtype == P_PID || idtype == P_PGID) && (int)id > 0 ? (id_t)g_pid_real((int)id) : id;
     int r = libc(idtype, real, info, options);
-    if (r == 0 && info && info->si_pid > 0) info->si_pid = g_pid_virtual(info->si_pid);
+    if (r == 0 && info && info->si_pid > 0 && proc_pids_on()) info->si_pid = g_pid_virtual(info->si_pid);
     return r;
 }
 
@@ -2154,8 +2155,8 @@ static ddh_wait4_f ddh_real_wait4(void) {
 // The app's and the program's SIGCHLD are the usual ones.
 // Tests only ("IN OUT TID"): thread TID's wait, once its look has found a child, writes a byte to OUT
 // and waits for one on IN, as a waiter descheduled before it takes that child would.
-static void ddh_wait_gate(int code) {
-    const char *gate = getenv("DDH_TEST_WAIT_GATE");
+static void ddh_test_gate(const char *name, int code) {
+    const char *gate = getenv(name);
     int in, out, tid;
     if (!gate || sscanf(gate, "%d %d %d", &in, &out, &tid) != 3 || tid != (int)syscall(SYS_gettid)) return;
     int saved = errno;
@@ -2165,21 +2166,14 @@ static void ddh_wait_gate(int code) {
     errno = saved;
 }
 
+static void ddh_wait_gate(int code) { ddh_test_gate("DDH_TEST_WAIT_GATE", code); }
+
 // The forked child of an entry whose program has exited: 1 once reaped (or already gone), 0 when it is
 // still exiting and WNOHANG was asked for, or the wait was interrupted. Gone means another wait reaped
 // it, and that one never reports it (ddh_wait()).
 // Tests only ("IN OUT TID"): as ddh_wait_gate(), once thread TID's wait has reaped a forked child
 // that handed its program off and before it marks the entry.
-static void ddh_reap_gate(void) {
-    const char *gate = getenv("DDH_TEST_REAP_GATE");
-    int in, out, tid;
-    if (!gate || sscanf(gate, "%d %d %d", &in, &out, &tid) != 3 || tid != (int)syscall(SYS_gettid)) return;
-    int saved = errno;
-    char c = 1;
-    syscall(SYS_write, out, &c, 1);
-    while (syscall(SYS_read, in, &c, 1) < 0 && errno == EINTR) {}
-    errno = saved;
-}
+static void ddh_reap_gate(void) { ddh_test_gate("DDH_TEST_REAP_GATE", 1); }
 
 static int ddh_reap_shim(ddh_wait4_f real, struct ddh_entry *e, pid_t child, int options) {
     (void)e;
@@ -2213,6 +2207,38 @@ static pid_t ddh_reap_exited(ddh_wait4_f real, pid_t pid, int *status, int keep,
     return 0;
 }
 
+#define DDNATV_NAP_INTERVAL {1L << 30, 271828182}
+
+static __thread volatile unsigned t_interrupts;
+static __thread volatile int t_waiting;
+static __thread volatile int t_nap_fd = -1;
+
+struct ddh_waiting {
+    unsigned interrupts;
+    int outer;
+};
+
+static struct ddh_waiting ddh_begin_wait(void) {
+    struct ddh_waiting wait = {t_interrupts, t_waiting};
+    t_waiting = 1;
+    return wait;
+}
+
+static void ddh_end_wait(const struct ddh_waiting *wait) {
+    t_waiting = wait->outer;
+    t_interrupts = wait->interrupts;
+}
+
+__attribute__((unused)) static void ddnatv_interrupt_wait(void) {
+    int saved = errno, fd = t_nap_fd;
+    t_interrupts++;
+    struct itimerspec at_once = {DDNATV_NAP_INTERVAL, {0, 1}}, now;
+    if (fd >= 0 && syscall(SYS_timerfd_gettime, fd, &now) == 0 && now.it_interval.tv_sec == at_once.it_interval.tv_sec &&
+        now.it_interval.tv_nsec == at_once.it_interval.tv_nsec)
+        syscall(SYS_timerfd_settime, fd, 0, &at_once, NULL);
+    errno = saved;
+}
+
 // A pause between two looks of a wait, or -1 (EINTR) when a signal's handler interrupted it: 1 ms at
 // first, doubled every second pause up to 20 ms (*naps counts this wait's pauses). A shell that has one
 // handed-off child running waits for every other child here, and most of those end within a few
@@ -2221,23 +2247,34 @@ static pid_t ddh_reap_exited(ddh_wait4_f real, pid_t pid, int *status, int keep,
 // whole session, and at 20 ms each woke 50 times a second for nothing.
 // The read of a timerfd restarts, as a wait does, after a handler installed with SA_RESTART;
 // nanosleep() never does.
-static int ddh_nap(int *naps) {
+static int ddh_nap(int *naps, unsigned interrupts) {
     pthread_testcancel();  // as the wait it stands for would be: nothing is held here
+    ddh_test_gate("DDH_TEST_NAP_GATE", 1);
     int step = *naps / 2;
     long ns = *naps >= 60 ? 100L * 1000 * 1000 : step >= 5 ? 20L * 1000 * 1000 : (1L << step) * 1000 * 1000;
     if (*naps < 64) (*naps)++;
     int fd = (int)syscall(SYS_timerfd_create, CLOCK_MONOTONIC, O_CLOEXEC);
     if (fd < 0) {
         struct timespec ts = {0, ns};
-        nanosleep(&ts, NULL);
-        return 0;
+        if (t_interrupts == interrupts) nanosleep(&ts, NULL);
+        errno = EINTR;
+        return t_interrupts == interrupts ? 0 : -1;
     }
-    struct itimerspec when = {{0, 0}, {0, ns}};
+    struct itimerspec when = {DDNATV_NAP_INTERVAL, {0, ns}};
     uint64_t ticks;
-    long r = syscall(SYS_timerfd_settime, fd, 0, &when, NULL) == 0 ? syscall(SYS_read, fd, &ticks, sizeof(ticks)) : 0;
+    long r = 0;
+    int outer = t_nap_fd;
+    if (syscall(SYS_timerfd_settime, fd, 0, &when, NULL) == 0) {
+        t_nap_fd = fd;
+        if (t_interrupts == interrupts) {
+            ddh_test_gate("DDH_TEST_NAP_GATE", 2);
+            r = syscall(SYS_read, fd, &ticks, sizeof(ticks));
+        }
+    }
     int err = errno;
+    t_nap_fd = outer;
     syscall(SYS_close, fd);
-    if (r < 0 && err == EINTR) {
+    if ((r < 0 && err == EINTR) || t_interrupts != interrupts) {
         errno = EINTR;
         return -1;
     }
@@ -2259,6 +2296,7 @@ static pid_t ddh_wait(pid_t pid, int *status, int options, struct rusage *ru) {
     // After a nap a signal interrupted, one more look before EINTR: the signal may be the SIGCHLD
     // that reports an exit.
     int interrupted = 0, naps = 0;
+    __attribute__((cleanup(ddh_end_wait))) const struct ddh_waiting wait = ddh_begin_wait();
     for (;;) {
         ddh_check_gone();
         // with __WNOTHREAD, another thread's child is not one this wait may take (ddh_selects())
@@ -2284,7 +2322,7 @@ static pid_t ddh_wait(pid_t pid, int *status, int options, struct rusage *ru) {
                 errno = EINTR;
                 return -1;
             }
-            interrupted = ddh_nap(&naps) != 0;
+            interrupted = ddh_nap(&naps, wait.interrupts) != 0;
             continue;
         }
         pid_t done = pid <= 0 ? ddh_reap_exited(real, pid, status, 0, options & (__WALL | __WNOTHREAD)) : 0;
@@ -2363,7 +2401,7 @@ static pid_t ddh_wait(pid_t pid, int *status, int options, struct rusage *ru) {
             errno = EINTR;
             return -1;
         }
-        interrupted = ddh_nap(&naps) != 0;
+        interrupted = ddh_nap(&naps, wait.interrupts) != 0;
     }
 }
 
@@ -2419,6 +2457,7 @@ static int ddh_waitid(idtype_t idtype, id_t id, siginfo_t *info, int options) {
     // exits once the program has started, and that exit is reaped here and never reported. Any other
     // event is then taken from that child alone, so the caller gets the kernel's siginfo for it.
     int interrupted = 0, naps = 0;
+    __attribute__((cleanup(ddh_end_wait))) const struct ddh_waiting wait = ddh_begin_wait();
     for (;;) {
         ddh_check_gone();
         int status = 0;
@@ -2495,7 +2534,7 @@ static int ddh_waitid(idtype_t idtype, id_t id, siginfo_t *info, int options) {
             errno = EINTR;
             return -1;
         }
-        interrupted = ddh_nap(&naps) != 0;
+        interrupted = ddh_nap(&naps, wait.interrupts) != 0;
     }
 }
 

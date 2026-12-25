@@ -813,6 +813,15 @@
     <string name="drawer_fxaa">FXAA (élsimítás)</string>
     <string name="drawer_toon">Rajzfilmes körvonalak</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">Klasszikus</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">Kézi LCD</string>
+    <string name="drawer_crt_curvature">CRT-görbület</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">Textúraszűrés</string>
     <string name="drawer_texture_hint">DirectX 9–11 játékok, a következő indításuktól.</string>
@@ -1051,6 +1060,7 @@
     <string name="store_starting">Indítás…</string>
     <string name="store_categories">Kategóriák</string>
     <string name="store_unreachable">Nem sikerült elérni a Flathubot. Ellenőrizze a kapcsolatot, és próbálja újra.</string>
+    <string name="steam_store_unreachable">Nem sikerült elérni a Steamet. Ellenőrizze a kapcsolatot, és próbálja újra.</string>
     <string name="store_try_again">Próbálja újra</string>
     <string name="store_search_label">Keresés a Flathubon</string>
     <string name="store_search_placeholder">Firefox, játékok, emulátorok…</string>
@@ -1932,7 +1942,7 @@
     <string name="second_key_clear">Törlés</string>
     <string name="game_sync_err_runtime">Előbb telepítse a futtatókörnyezetet</string>
     <string name="game_sync_err_steam_library">A Steam-könyvtár nem elérhető</string>
-    <string name="game_sync_err_previous_sd">A korábbi SD-könyvtár nem elérhető</string>
+    <string name="game_sync_skipped">Kihagyva, a tárhely nem található: %1$s. A játékfájljaik megmaradnak.</string>
     <string name="game_sync_err_game_storage">A játéktárhely nem elérhető</string>
     <string name="game_sync_err_manifests">A Steam-manifesztek nem elérhetők</string>
     <string name="content_system_many">Sok rendszer</string>
@@ -2880,6 +2890,7 @@
     <string name="library_display_title">Cím megjelenítése</string>
     <string name="library_display_size">Méret megjelenítése</string>
     <string name="library_display_ratings">Értékelések megjelenítése</string>
+    <string name="library_display_store_names">Áruházak nevének megjelenítése</string>
     <string name="stores_sort_last_played">Nemrég játszott</string>
     <string name="stores_sort_recently_installed">Nemrég telepített</string>
     <string name="stores_sort_title_asc">Cím A–Z</string>
@@ -2977,6 +2988,7 @@
     <string name="stores_kv_steam_on">a Steamhez adva telepítéskor (Deck felhasználói felület + Steam Input)</string>
     <string name="stores_downloads_empty">Nincs letöltés</string>
     <string name="stores_dl_paused">Szüneteltetve</string>
+    <string name="stores_dl_waiting_network">Várakozás hálózati kapcsolatra…</string>
     <string name="stores_dl_queued">Sorban</string>
     <string name="stores_dl_queued_at">Sorban · #%1$d</string>
     <string name="stores_dl_cancelled">Megszakítva</string>
@@ -4104,8 +4116,6 @@
     <string name="setup_bg_limit">Háttéralkalmazások munkamenet közben</string>
     <string name="setup_bg_limit_hint">Munkamenet közben az Android legfeljebb ennyi alkalmazást tart a gyorsítótárban, a többit bezárja, így azok memóriája a játéké lesz. A munkamenet végén a DroidDeck visszaállítja a korábbi korlátot. A vezeték nélküli hibakeresésnek bekapcsolva kell lennie.</string>
     <string name="setup_bg_limit_4">Legfeljebb 4</string>
-    <string name="setup_bg_limit_1">Legfeljebb 1</string>
-    <string name="setup_bg_limit_0">Nincs</string>
     <string name="setup_adb_pair">Vezeték nélküli hibakeresés</string>
     <string name="setup_adb_pair_hint">Párosítja a DroidDecket az Android vezeték nélküli hibakeresésével a fenti beállításokhoz. A gyermekfolyamat-korlát kikapcsolva marad.</string>
     <string name="setup_adb_pair_button">Párosítás</string>
@@ -4292,6 +4302,14 @@
     <string name="gog_repair_action">Fájlok javítása</string>
     <string name="gog_refresh_action">Telepítés frissítése</string>
     <string name="gog_select_patch">Kiválasztás</string>
+    <string name="stores_install_build">Változat</string>
+    <string name="gog_mac_hint">Machlatorral fut, Proton nélkül.</string>
+    <string name="gog_mac_unusable">A játék macOS-változata Intel Macet igényel, itt nem futtatható.</string>
+    <string name="gog_switch">Váltás a(z) %1$s-változatra</string>
+    <string name="gog_switch_saves">A két változat külön mentéseket tart ezen az eszközön.</string>
+    <string name="gog_switch_later">A(z) %1$s-változat a letöltés befejeztével törlődik.</string>
+    <string name="gog_switch_first">A(z) %1$s-változat a letöltés előtt törlődik.</string>
+    <string name="cloud_mac_local">A GOG nem kínál felhőmentést a macOS-változathoz. A mentések ezen az eszközön maradnak.</string>
     <string name="stores_gamejolt_not_owned">Nincs a Game Jolt-könyvtáradban</string>
     <string name="stores_gamejolt_no_build">Ehhez a játékhoz nincs Windows-letöltés</string>
     <string name="stores_gamejolt_no_exe">A letöltésben nem található Windows-játék</string>

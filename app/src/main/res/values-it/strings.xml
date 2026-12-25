@@ -815,6 +815,15 @@
     <string name="drawer_fxaa">FXAA (smussatura dei bordi)</string>
     <string name="drawer_toon">Contorni cartoon</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">Classico</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">LCD portatile</string>
+    <string name="drawer_crt_curvature">Curvatura CRT</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">Filtro delle texture</string>
     <string name="drawer_texture_hint">Giochi DirectX 9–11, dal prossimo avvio.</string>
@@ -1046,6 +1055,7 @@
     <string name="store_starting">Avvio…</string>
     <string name="store_categories">Categorie</string>
     <string name="store_unreachable">Impossibile raggiungere Flathub. Controlla la connessione e riprova.</string>
+    <string name="steam_store_unreachable">Impossibile raggiungere Steam. Controlla la connessione e riprova.</string>
     <string name="store_try_again">Riprova</string>
     <string name="store_search_label">Cerca su Flathub</string>
     <string name="store_search_placeholder">Firefox, giochi, emulatori…</string>
@@ -1943,7 +1953,7 @@
     <string name="second_key_clear">Pulisci</string>
     <string name="game_sync_err_runtime">Installa prima il runtime</string>
     <string name="game_sync_err_steam_library">La libreria di Steam non è disponibile</string>
-    <string name="game_sync_err_previous_sd">La libreria SD precedente non è disponibile</string>
+    <string name="game_sync_skipped">Saltati, archiviazione non trovata: %1$s. I loro file di gioco vengono conservati.</string>
     <string name="game_sync_err_game_storage">L\'archivio dei giochi non è disponibile</string>
     <string name="game_sync_err_manifests">I manifest di Steam non sono disponibili</string>
     <string name="content_system_many">Molti sistemi</string>
@@ -2898,6 +2908,7 @@
     <string name="library_display_title">Mostra titolo</string>
     <string name="library_display_size">Mostra dimensione</string>
     <string name="library_display_ratings">Mostra valutazioni</string>
+    <string name="library_display_store_names">Mostra nomi degli store</string>
     <string name="stores_sort_last_played">Giocate di recente</string>
     <string name="stores_sort_recently_installed">Installate di recente</string>
     <string name="stores_sort_title_asc">Titolo A–Z</string>
@@ -2995,6 +3006,7 @@
     <string name="stores_kv_steam_on">aggiunto a Steam all\'installazione (interfaccia Deck + Steam Input)</string>
     <string name="stores_downloads_empty">Nessun download</string>
     <string name="stores_dl_paused">In pausa</string>
+    <string name="stores_dl_waiting_network">In attesa della connessione di rete…</string>
     <string name="stores_dl_queued">In coda</string>
     <string name="stores_dl_queued_at">In coda · #%1$d</string>
     <string name="stores_dl_cancelled">Annullato</string>
@@ -4143,8 +4155,6 @@
     <string name="setup_bg_limit">App in background durante una sessione</string>
     <string name="setup_bg_limit_hint">Durante una sessione, Android tiene in cache al massimo questo numero di app e chiude le altre, così il gioco ha la loro memoria. Al termine della sessione DroidDeck ripristina il limite precedente. Il Debug wireless deve essere attivo.</string>
     <string name="setup_bg_limit_4">Al massimo 4</string>
-    <string name="setup_bg_limit_1">Al massimo 1</string>
-    <string name="setup_bg_limit_0">Nessuna</string>
     <string name="setup_adb_pair">Debug wireless</string>
     <string name="setup_adb_pair_hint">Accoppia DroidDeck al Debug wireless di Android per le opzioni qui sopra. Il limite dei processi figlio resta disattivato.</string>
     <string name="setup_adb_pair_button">Accoppia</string>
@@ -4332,6 +4342,14 @@
     <string name="gog_repair_action">Ripara file</string>
     <string name="gog_refresh_action">Aggiorna installazione</string>
     <string name="gog_select_patch">Seleziona</string>
+    <string name="stores_install_build">Versione</string>
+    <string name="gog_mac_hint">Funziona con Machlator, senza Proton.</string>
+    <string name="gog_mac_unusable">La versione macOS di questo gioco richiede un Mac Intel e non può funzionare qui.</string>
+    <string name="gog_switch">Passa alla versione %1$s</string>
+    <string name="gog_switch_saves">Le due versioni hanno salvataggi separati su questo dispositivo.</string>
+    <string name="gog_switch_later">La versione %1$s viene rimossa al termine del download.</string>
+    <string name="gog_switch_first">La versione %1$s viene rimossa prima del download.</string>
+    <string name="cloud_mac_local">GOG non offre salvataggi cloud per la versione macOS. Restano su questo dispositivo.</string>
     <string name="stores_gamejolt_not_owned">Non è nella tua libreria Game Jolt</string>
     <string name="stores_gamejolt_no_build">Nessun download per Windows di questo gioco</string>
     <string name="stores_gamejolt_no_exe">Nessun gioco Windows trovato nel download</string>

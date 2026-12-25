@@ -151,6 +151,7 @@ python3 /usr/local/bin/droiddeck-pad-defaults --every 30 &
 python3 /usr/local/bin/droiddeck-desktop-gpu 2>&1 | sed 's/^/[gpu] /'
 /usr/local/bin/droiddeck-desktop-window-rules 2>&1 | sed 's/^/[rules] /'
 python3 /usr/local/bin/droiddeck-library-perms 2>&1 &
+bash /usr/local/bin/droiddeck-flatpak-home 2>&1 &
 mkdir -p /usr/local/share/applications
 cat > /usr/local/share/applications/droiddeck-ime.desktop <<'ENTRY'
 [Desktop Entry]
@@ -273,10 +274,14 @@ KWIN
   fi
   chmod 755 /run/droiddeck/kwin/kwin_wayland
   export PATH=/run/droiddeck/kwin:$PATH
-  # On the Redmi K Pad, Wayland Firefox loses glyphs with PanVK behind zink.
-  if [[ ${DD_DEVICE_NAME:-} == 25079RPDCC && ${DD_MALI_RENDER_STANDIN:-} == 1 &&
-        ${DD_OPEN_DRIVER:-} == 1 && ! -v MOZ_ACCELERATED ]]; then
-    export MOZ_ACCELERATED=0
+  # Firefox's GPU renderer loses text on Mali: with PanVK behind zink, and through MaliBridge on Arm drivers
+  # before r49, which have no dual-source blending (the bridge offers it and blends with the first source).
+  if [[ ! -v MOZ_ACCELERATED ]]; then
+    if [[ ${DD_VKBRIDGE:-0} == 1 ]]; then
+      (( ${DD_VKBRIDGE_MALI_RELEASE:-49} >= 49 )) || export MOZ_ACCELERATED=0
+    elif [[ ${DD_MALI_RENDER_STANDIN:-} == 1 && ${DD_OPEN_DRIVER:-} == 1 ]]; then
+      export MOZ_ACCELERATED=0
+    fi
   fi
 fi
 # Plasma uses the rootfs libpipewire; the bundle's module and plugin paths leave it without a shell.

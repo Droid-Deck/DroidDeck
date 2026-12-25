@@ -821,6 +821,15 @@
     <string name="drawer_fxaa">FXAA (تنعيم الحواف)</string>
     <string name="drawer_toon">الحدود الكرتونية</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">كلاسيكي</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">شاشة LCD محمولة</string>
+    <string name="drawer_crt_curvature">انحناء CRT</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">تصفية الملمس</string>
     <string name="drawer_texture_hint">ألعاب DirectX 9–11، من تشغيلها التالي.</string>
@@ -1063,6 +1072,7 @@
     <string name="store_starting">جارٍ البدء…</string>
     <string name="store_categories">الفئات</string>
     <string name="store_unreachable">تعذّر الوصول إلى Flathub. تحقّق من اتصالك وحاول مرة أخرى.</string>
+    <string name="steam_store_unreachable">تعذّر الوصول إلى Steam. تحقّق من اتصالك وحاول مرة أخرى.</string>
     <string name="store_try_again">إعادة المحاولة</string>
     <string name="store_search_label">البحث في Flathub</string>
     <string name="store_search_placeholder">Firefox، ألعاب، محاكيات…</string>
@@ -2012,7 +2022,7 @@
     <string name="second_key_clear">مسح</string>
     <string name="game_sync_err_runtime">ثبِّت بيئة التشغيل أولاً</string>
     <string name="game_sync_err_steam_library">مكتبة Steam غير متاحة</string>
-    <string name="game_sync_err_previous_sd">مكتبة SD السابقة غير متاحة</string>
+    <string name="game_sync_skipped">تم التخطي، وحدة التخزين غير موجودة: %1$s. تم الاحتفاظ بملفات ألعابها.</string>
     <string name="game_sync_err_game_storage">مساحة تخزين الألعاب غير متاحة</string>
     <string name="game_sync_err_manifests">ملفات البيان في Steam غير متاحة</string>
     <string name="content_system_many">أنظمة متعددة</string>
@@ -2988,6 +2998,7 @@
     <string name="library_display_title">إظهار العنوان</string>
     <string name="library_display_size">إظهار الحجم</string>
     <string name="library_display_ratings">إظهار التقييمات</string>
+    <string name="library_display_store_names">إظهار أسماء المتاجر</string>
     <string name="stores_sort_last_played">لُعب مؤخرًا</string>
     <string name="stores_sort_recently_installed">ثُبت مؤخرًا</string>
     <string name="stores_sort_title_asc">العنوان أ–ي</string>
@@ -3085,6 +3096,7 @@
     <string name="stores_kv_steam_on">تُضاف إلى Steam عند التثبيت (واجهة Deck + Steam Input)</string>
     <string name="stores_downloads_empty">لا توجد تنزيلات</string>
     <string name="stores_dl_paused">متوقِّف مؤقتًا</string>
+    <string name="stores_dl_waiting_network">في انتظار الاتصال بالشبكة…</string>
     <string name="stores_dl_queued">قيد الانتظار</string>
     <string name="stores_dl_queued_at">قيد الانتظار · #%1$d</string>
     <string name="stores_dl_cancelled">ملغى</string>
@@ -4266,8 +4278,6 @@
     <string name="setup_bg_limit">التطبيقات في الخلفية أثناء الجلسة</string>
     <string name="setup_bg_limit_hint">أثناء تشغيل الجلسة، يُبقي Android هذا العدد من التطبيقات كحد أقصى في الذاكرة المؤقتة ويُغلق الباقي، لتحصل اللعبة على ذاكرتها. يُعيد DroidDeck الحد إلى ما كان عليه عند انتهاء الجلسة. يجب تفعيل تصحيح الأخطاء اللاسلكي.</string>
     <string name="setup_bg_limit_4">4 كحد أقصى</string>
-    <string name="setup_bg_limit_1">1 كحد أقصى</string>
-    <string name="setup_bg_limit_0">لا شيء</string>
     <string name="setup_adb_pair">تصحيح الأخطاء اللاسلكي</string>
     <string name="setup_adb_pair_hint">يُقرن DroidDeck بتصحيح الأخطاء اللاسلكي في Android للخيارات أعلاه. يبقى حد العمليات الفرعية متوقفًا.</string>
     <string name="setup_adb_pair_button">إقران</string>
@@ -4456,6 +4466,14 @@
     <string name="gog_repair_action">إصلاح الملفات</string>
     <string name="gog_refresh_action">تحديث التثبيت</string>
     <string name="gog_select_patch">اختيار</string>
+    <string name="stores_install_build">الإصدار</string>
+    <string name="gog_mac_hint">يعمل عبر Machlator دون Proton.</string>
+    <string name="gog_mac_unusable">يتطلب إصدار macOS من هذه اللعبة جهاز Mac بمعالج Intel ولا يمكن تشغيله هنا.</string>
+    <string name="gog_switch">التبديل إلى إصدار %1$s</string>
+    <string name="gog_switch_saves">يحتفظ كل إصدار بحفظاته المنفصلة على هذا الجهاز.</string>
+    <string name="gog_switch_later">يُزال إصدار %1$s عند اكتمال التنزيل.</string>
+    <string name="gog_switch_first">يُزال إصدار %1$s قبل بدء التنزيل.</string>
+    <string name="cloud_mac_local">لا توفر GOG حفظًا سحابيًا لإصدار macOS. تبقى الحفظات على هذا الجهاز.</string>
     <string name="stores_gamejolt_not_owned">ليس في مكتبة Game Jolt الخاصة بك</string>
     <string name="stores_gamejolt_no_build">لا يوجد تنزيل لنظام Windows لهذه اللعبة</string>
     <string name="stores_gamejolt_no_exe">لم يتم العثور على لعبة Windows في التنزيل</string>
