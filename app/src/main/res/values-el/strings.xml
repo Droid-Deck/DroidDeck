@@ -1060,6 +1060,7 @@
     <string name="store_starting">Εκκίνηση…</string>
     <string name="store_categories">Κατηγορίες</string>
     <string name="store_unreachable">Δεν ήταν δυνατή η πρόσβαση στο Flathub. Ελέγξτε τη σύνδεσή σας και δοκιμάστε ξανά.</string>
+    <string name="steam_store_unreachable">Δεν ήταν δυνατή η πρόσβαση στο Steam. Ελέγξτε τη σύνδεσή σας και δοκιμάστε ξανά.</string>
     <string name="store_try_again">Δοκιμάστε ξανά</string>
     <string name="store_search_label">Αναζήτηση στο Flathub</string>
     <string name="store_search_placeholder">Firefox, παιχνίδια, προσομοιωτές…</string>
@@ -2928,6 +2929,7 @@
     <string name="stores_kv_steam_on">προστέθηκε στο Steam κατά την εγκατάσταση (Deck UI + Steam Input)</string>
     <string name="stores_downloads_empty">Καμία λήψη</string>
     <string name="stores_dl_paused">Σε παύση</string>
+    <string name="stores_dl_waiting_network">Αναμονή για σύνδεση δικτύου…</string>
     <string name="stores_dl_queued">Σε αναμονή</string>
     <string name="stores_dl_queued_at">Σε αναμονή · #%1$d</string>
     <string name="stores_dl_cancelled">Ακυρώθηκε</string>
@@ -4241,6 +4243,14 @@
     <string name="gog_repair_action">Επιδιόρθωση αρχείων</string>
     <string name="gog_refresh_action">Ανανέωση εγκατάστασης</string>
     <string name="gog_select_patch">Επιλογή</string>
+    <string name="stores_install_build">Έκδοση</string>
+    <string name="gog_mac_hint">Εκτελείται μέσω Machlator, χωρίς Proton.</string>
+    <string name="gog_mac_unusable">Η έκδοση macOS αυτού του παιχνιδιού χρειάζεται Mac με Intel και δεν μπορεί να εκτελεστεί εδώ.</string>
+    <string name="gog_switch">Αλλαγή στην έκδοση %1$s</string>
+    <string name="gog_switch_saves">Οι δύο εκδόσεις κρατούν ξεχωριστές αποθηκεύσεις σε αυτήν τη συσκευή.</string>
+    <string name="gog_switch_later">Η έκδοση %1$s αφαιρείται όταν ολοκληρωθεί η λήψη.</string>
+    <string name="gog_switch_first">Η έκδοση %1$s αφαιρείται πριν ξεκινήσει η λήψη.</string>
+    <string name="cloud_mac_local">Το GOG δεν έχει αποθηκεύσεις cloud για την έκδοση macOS. Μένουν σε αυτήν τη συσκευή.</string>
     <string name="stores_gamejolt_not_owned">Δεν είναι στη βιβλιοθήκη σας στο Game Jolt</string>
     <string name="stores_gamejolt_no_build">Δεν υπάρχει λήψη για Windows για αυτό το παιχνίδι</string>
     <string name="stores_gamejolt_no_exe">Δεν βρέθηκε παιχνίδι Windows στη λήψη</string>

@@ -1052,6 +1052,7 @@
     <string name="store_starting">正在啟動…</string>
     <string name="store_categories">分類</string>
     <string name="store_unreachable">無法連線到 Flathub。請檢查網路連線後重試。</string>
+    <string name="steam_store_unreachable">無法連線到 Steam。請檢查網路連線後重試。</string>
     <string name="store_try_again">重試</string>
     <string name="store_search_label">搜尋 Flathub</string>
     <string name="store_search_placeholder">Firefox、遊戲、模擬器…</string>
@@ -2898,6 +2899,7 @@
     <string name="stores_kv_steam_on">安裝時加入 Steam（Deck 介面 + Steam Input）</string>
     <string name="stores_downloads_empty">沒有下載項目</string>
     <string name="stores_dl_paused">已暫停</string>
+    <string name="stores_dl_waiting_network">正在等待網路連線…</string>
     <string name="stores_dl_queued">排隊中</string>
     <string name="stores_dl_queued_at">排隊中 · #%1$d</string>
     <string name="stores_dl_cancelled">已取消</string>
@@ -4210,6 +4212,14 @@
     <string name="gog_repair_action">修復檔案</string>
     <string name="gog_refresh_action">重新整理安裝</string>
     <string name="gog_select_patch">選取</string>
+    <string name="stores_install_build">版本</string>
+    <string name="gog_mac_hint">透過 Machlator 執行，不使用 Proton。</string>
+    <string name="gog_mac_unusable">此遊戲的 macOS 版需要 Intel Mac，無法在此執行。</string>
+    <string name="gog_switch">切換至 %1$s 版</string>
+    <string name="gog_switch_saves">兩個版本在此裝置上的存檔各自獨立。</string>
+    <string name="gog_switch_later">下載完成後會移除 %1$s 版。</string>
+    <string name="gog_switch_first">開始下載前會移除 %1$s 版。</string>
+    <string name="cloud_mac_local">GOG 沒有為 macOS 版提供雲端存檔。存檔會留在此裝置上。</string>
     <string name="stores_gamejolt_not_owned">不在你的 Game Jolt 收藏庫中</string>
     <string name="stores_gamejolt_no_build">這個遊戲沒有 Windows 下載</string>
     <string name="stores_gamejolt_no_exe">下載內容中找不到 Windows 遊戲</string>

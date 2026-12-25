@@ -1060,6 +1060,7 @@
     <string name="store_starting">Startar…</string>
     <string name="store_categories">Kategorier</string>
     <string name="store_unreachable">Kunde inte nå Flathub. Kontrollera din anslutning och försök igen.</string>
+    <string name="steam_store_unreachable">Kunde inte nå Steam. Kontrollera din anslutning och försök igen.</string>
     <string name="store_try_again">Försök igen</string>
     <string name="store_search_label">Sök på Flathub</string>
     <string name="store_search_placeholder">Firefox, spel, emulatorer…</string>
@@ -2928,6 +2929,7 @@
     <string name="stores_kv_steam_on">läggs till i Steam vid installation (Deck-gränssnitt + Steam Input)</string>
     <string name="stores_downloads_empty">Inga nedladdningar</string>
     <string name="stores_dl_paused">Pausad</string>
+    <string name="stores_dl_waiting_network">Väntar på nätverksanslutning…</string>
     <string name="stores_dl_queued">I kö</string>
     <string name="stores_dl_queued_at">I kö · #%1$d</string>
     <string name="stores_dl_cancelled">Avbruten</string>
@@ -4241,6 +4243,14 @@
     <string name="gog_repair_action">Reparera filer</string>
     <string name="gog_refresh_action">Uppdatera installationen</string>
     <string name="gog_select_patch">Välj</string>
+    <string name="stores_install_build">Version</string>
+    <string name="gog_mac_hint">Körs genom Machlator, utan Proton.</string>
+    <string name="gog_mac_unusable">macOS-versionen av spelet kräver en Intel-Mac och kan inte köras här.</string>
+    <string name="gog_switch">Byt till %1$s-versionen</string>
+    <string name="gog_switch_saves">De två versionerna har separata sparfiler på den här enheten.</string>
+    <string name="gog_switch_later">%1$s-versionen tas bort när nedladdningen är klar.</string>
+    <string name="gog_switch_first">%1$s-versionen tas bort innan nedladdningen startar.</string>
+    <string name="cloud_mac_local">GOG har inga molnsparningar för macOS-versionen. Sparfilerna stannar på den här enheten.</string>
     <string name="stores_gamejolt_not_owned">Inte i ditt Game Jolt-bibliotek</string>
     <string name="stores_gamejolt_no_build">Ingen Windows-nedladdning för det här spelet</string>
     <string name="stores_gamejolt_no_exe">Inget Windows-spel hittades i nedladdningen</string>

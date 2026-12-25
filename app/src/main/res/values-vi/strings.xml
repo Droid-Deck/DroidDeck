@@ -1057,6 +1057,7 @@
     <string name="store_starting">Đang khởi động…</string>
     <string name="store_categories">Danh mục</string>
     <string name="store_unreachable">Không thể kết nối Flathub. Kiểm tra kết nối của bạn và thử lại.</string>
+    <string name="steam_store_unreachable">Không thể kết nối Steam. Kiểm tra kết nối của bạn và thử lại.</string>
     <string name="store_try_again">Thử lại</string>
     <string name="store_search_label">Tìm trên Flathub</string>
     <string name="store_search_placeholder">Firefox, game, trình giả lập…</string>
@@ -2905,6 +2906,7 @@
     <string name="stores_kv_steam_on">được thêm vào Steam khi cài (Deck UI + Steam Input)</string>
     <string name="stores_downloads_empty">Không có lượt tải</string>
     <string name="stores_dl_paused">Đã tạm dừng</string>
+    <string name="stores_dl_waiting_network">Đang chờ kết nối mạng…</string>
     <string name="stores_dl_queued">Đang chờ</string>
     <string name="stores_dl_queued_at">Đang chờ · #%1$d</string>
     <string name="stores_dl_cancelled">Đã hủy</string>
@@ -4213,6 +4215,14 @@
     <string name="gog_repair_action">Sửa tệp</string>
     <string name="gog_refresh_action">Làm mới bản cài</string>
     <string name="gog_select_patch">Chọn</string>
+    <string name="stores_install_build">Phiên bản</string>
+    <string name="gog_mac_hint">Chạy qua Machlator, không dùng Proton.</string>
+    <string name="gog_mac_unusable">Bản macOS của trò chơi này cần máy Mac Intel và không chạy được ở đây.</string>
+    <string name="gog_switch">Chuyển sang bản %1$s</string>
+    <string name="gog_switch_saves">Hai bản giữ các bản lưu riêng trên thiết bị này.</string>
+    <string name="gog_switch_later">Bản %1$s bị xóa khi tải xuống xong.</string>
+    <string name="gog_switch_first">Bản %1$s bị xóa trước khi bắt đầu tải xuống.</string>
+    <string name="cloud_mac_local">GOG không có bản lưu đám mây cho bản macOS. Bản lưu ở lại trên thiết bị này.</string>
     <string name="stores_gamejolt_not_owned">Không có trong thư viện Game Jolt của bạn</string>
     <string name="stores_gamejolt_no_build">Không có bản tải Windows cho game này</string>
     <string name="stores_gamejolt_no_exe">Không tìm thấy trò chơi Windows trong bản tải xuống</string>

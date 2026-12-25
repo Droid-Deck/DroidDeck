@@ -1066,6 +1066,7 @@
     <string name="store_starting">Uruchamianie…</string>
     <string name="store_categories">Kategorie</string>
     <string name="store_unreachable">Nie udało się połączyć z Flathub. Sprawdź połączenie i spróbuj ponownie.</string>
+    <string name="steam_store_unreachable">Nie udało się połączyć ze Steam. Sprawdź połączenie i spróbuj ponownie.</string>
     <string name="store_try_again">Spróbuj ponownie</string>
     <string name="store_search_label">Szukaj w Flathub</string>
     <string name="store_search_placeholder">Firefox, gry, emulatory…</string>
@@ -2976,6 +2977,7 @@
     <string name="stores_kv_steam_on">dodawana do Steam przy instalacji (interfejs Deck + Steam Input)</string>
     <string name="stores_downloads_empty">Brak pobierań</string>
     <string name="stores_dl_paused">Wstrzymano</string>
+    <string name="stores_dl_waiting_network">Oczekiwanie na połączenie z siecią…</string>
     <string name="stores_dl_queued">W kolejce</string>
     <string name="stores_dl_queued_at">W kolejce · #%1$d</string>
     <string name="stores_dl_cancelled">Anulowano</string>
@@ -4317,6 +4319,14 @@
     <string name="gog_repair_action">Napraw pliki</string>
     <string name="gog_refresh_action">Odśwież instalację</string>
     <string name="gog_select_patch">Wybierz</string>
+    <string name="stores_install_build">Wersja</string>
+    <string name="gog_mac_hint">Działa przez Machlator, bez Protona.</string>
+    <string name="gog_mac_unusable">Wersja tej gry na macOS wymaga Maca z procesorem Intel i nie zadziała tutaj.</string>
+    <string name="gog_switch">Przełącz na wersję %1$s</string>
+    <string name="gog_switch_saves">Obie wersje mają osobne zapisy na tym urządzeniu.</string>
+    <string name="gog_switch_later">Wersja %1$s zostanie usunięta po zakończeniu pobierania.</string>
+    <string name="gog_switch_first">Wersja %1$s zostanie usunięta przed rozpoczęciem pobierania.</string>
+    <string name="cloud_mac_local">GOG nie ma zapisów w chmurze dla wersji na macOS. Zapisy zostają na tym urządzeniu.</string>
     <string name="stores_gamejolt_not_owned">Nie ma go w Twojej bibliotece Game Jolt</string>
     <string name="stores_gamejolt_no_build">Brak wersji na Windows dla tej gry</string>
     <string name="stores_gamejolt_no_exe">W pobranych plikach nie znaleziono gry na Windows</string>

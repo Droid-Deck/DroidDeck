@@ -1063,6 +1063,7 @@
     <string name="store_starting">Se pornește…</string>
     <string name="store_categories">Categorii</string>
     <string name="store_unreachable">Flathub nu a putut fi accesat. Verifică conexiunea și încearcă din nou.</string>
+    <string name="steam_store_unreachable">Steam nu a putut fi accesat. Verifică conexiunea și încearcă din nou.</string>
     <string name="store_try_again">Încearcă din nou</string>
     <string name="store_search_label">Caută pe Flathub</string>
     <string name="store_search_placeholder">Firefox, jocuri, emulatoare…</string>
@@ -2952,6 +2953,7 @@
     <string name="stores_kv_steam_on">adăugat la Steam la instalare (interfață Deck + Steam Input)</string>
     <string name="stores_downloads_empty">Nicio descărcare</string>
     <string name="stores_dl_paused">Pe pauză</string>
+    <string name="stores_dl_waiting_network">Se așteaptă conexiunea la rețea…</string>
     <string name="stores_dl_queued">În așteptare</string>
     <string name="stores_dl_queued_at">În așteptare · #%1$d</string>
     <string name="stores_dl_cancelled">Anulată</string>
@@ -4279,6 +4281,14 @@
     <string name="gog_repair_action">Repară fișierele</string>
     <string name="gog_refresh_action">Reîmprospătează instalarea</string>
     <string name="gog_select_patch">Selectează</string>
+    <string name="stores_install_build">Versiune</string>
+    <string name="gog_mac_hint">Rulează prin Machlator, fără Proton.</string>
+    <string name="gog_mac_unusable">Versiunea macOS a acestui joc are nevoie de un Mac cu Intel și nu poate rula aici.</string>
+    <string name="gog_switch">Treci la versiunea %1$s</string>
+    <string name="gog_switch_saves">Cele două versiuni au salvări separate pe acest dispozitiv.</string>
+    <string name="gog_switch_later">Versiunea %1$s este eliminată când descărcarea se termină.</string>
+    <string name="gog_switch_first">Versiunea %1$s este eliminată înainte de descărcare.</string>
+    <string name="cloud_mac_local">GOG nu are salvări în cloud pentru versiunea macOS. Salvările rămân pe acest dispozitiv.</string>
     <string name="stores_gamejolt_not_owned">Nu este în biblioteca ta Game Jolt</string>
     <string name="stores_gamejolt_no_build">Nu există descărcare pentru Windows la acest joc</string>
     <string name="stores_gamejolt_no_exe">Nu s-a găsit niciun joc Windows în descărcare</string>

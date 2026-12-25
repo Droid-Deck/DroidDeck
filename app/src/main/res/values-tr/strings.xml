@@ -1052,6 +1052,7 @@
     <string name="store_starting">Başlatılıyor…</string>
     <string name="store_categories">Kategoriler</string>
     <string name="store_unreachable">Flathub\'a ulaşılamadı. Bağlantınızı kontrol edip tekrar deneyin.</string>
+    <string name="steam_store_unreachable">Steam\'e ulaşılamadı. Bağlantınızı kontrol edip tekrar deneyin.</string>
     <string name="store_try_again">Tekrar dene</string>
     <string name="store_search_label">Flathub\'da ara</string>
     <string name="store_search_placeholder">Firefox, oyunlar, emülatörler…</string>
@@ -2920,6 +2921,7 @@
     <string name="stores_kv_steam_on">yüklemede Steam\'e eklenir (Deck arayüzü + Steam Input)</string>
     <string name="stores_downloads_empty">İndirme yok</string>
     <string name="stores_dl_paused">Duraklatıldı</string>
+    <string name="stores_dl_waiting_network">Ağ bağlantısı bekleniyor…</string>
     <string name="stores_dl_queued">Kuyrukta</string>
     <string name="stores_dl_queued_at">Kuyrukta · #%1$d</string>
     <string name="stores_dl_cancelled">İptal edildi</string>
@@ -4241,6 +4243,14 @@
     <string name="gog_repair_action">Dosyaları onar</string>
     <string name="gog_refresh_action">Kurulumu yenile</string>
     <string name="gog_select_patch">Seç</string>
+    <string name="stores_install_build">Sürüm</string>
+    <string name="gog_mac_hint">Proton olmadan Machlator ile çalışır.</string>
+    <string name="gog_mac_unusable">Bu oyunun macOS sürümü Intel işlemcili bir Mac gerektirir ve burada çalışamaz.</string>
+    <string name="gog_switch">%1$s sürümüne geç</string>
+    <string name="gog_switch_saves">İki sürümün kayıtları bu cihazda ayrı tutulur.</string>
+    <string name="gog_switch_later">%1$s sürümü indirme tamamlanınca kaldırılır.</string>
+    <string name="gog_switch_first">%1$s sürümü indirme başlamadan önce kaldırılır.</string>
+    <string name="cloud_mac_local">GOG\'da macOS sürümü için bulut kaydı yok. Kayıtlar bu cihazda kalır.</string>
     <string name="stores_gamejolt_not_owned">Game Jolt kütüphanenizde yok</string>
     <string name="stores_gamejolt_no_build">Bu oyunun Windows indirmesi yok</string>
     <string name="stores_gamejolt_no_exe">İndirmede Windows oyunu bulunamadı</string>
