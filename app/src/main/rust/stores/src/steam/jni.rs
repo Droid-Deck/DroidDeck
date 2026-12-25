@@ -326,6 +326,22 @@ impl Events for JniEvents {
             let _ = env.delete_local_ref(phase);
         });
     }
+
+    fn log(&self, line: &str) {
+        self.with_env(|env| {
+            let Ok(line) = env.new_string(line) else {
+                return;
+            };
+            let line = JObject::from(line);
+            let _ = env.call_method(
+                self.listener.as_obj(),
+                "onLog",
+                "(Ljava/lang/String;)V",
+                &[JValue::Object(&line)],
+            );
+            let _ = env.delete_local_ref(line);
+        });
+    }
 }
 
 fn claim(app_id: u32) -> bool {
@@ -463,10 +479,14 @@ fn shared_depot_files(
         }
     }
     let live = session::current()?;
-    let servers = live.cdn_servers()?;
+    // The caller holds the process-wide install locks and cannot be cancelled, so only a few hosts are asked.
+    let mut servers = crate::steam::cdn::usable_servers(&live.cdn_servers()?);
+    servers.truncate(crate::steam::cdn::MAX_MANIFEST_FETCH_ATTEMPTS);
     let ca = live.ca_bundle_path.clone();
+    let access = crate::steam::host_access::CdnAccess::new(&*live, &crate::steam::log);
     let prepared = crate::steam::depot_downloader::prepare_depot(
         &live,
+        &access,
         &servers,
         None,
         &ca,
@@ -474,6 +494,7 @@ fn shared_depot_files(
         depot_id,
         manifest_id,
         &AtomicBool::new(false),
+        &crate::steam::log,
     )
     .ok()?;
     Some(register::manifest_file_list(&prepared.manifest))
