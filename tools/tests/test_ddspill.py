@@ -79,6 +79,8 @@ class DdspillTest(unittest.TestCase):
         self.assertLess(wake.index("p->shift_addr)("), wake.index("p->arm_addr[a];"))
         arm = (PRELOAD / "pidmap.c").read_text().split("int dd_pidmap_arm(int fd) {")[1].split("\n}")[0]
         self.assertIn("dd_zram_restored()", arm)
+        body = (PRELOAD / "zram.c").read_text().split("void dd_zram_restored(void) {")[1].split("}")[0]
+        self.assertNotIn("zr_maps", body, "a thread the save stopped may be in the middle of it")
 
     def test_a_stop_the_mover_ended_is_not_counted_until_the_tool_goes_on(self):
         self.assertLess(float(self.check("late").split("longest ")[1].split(" ms")[0]), 4000)
