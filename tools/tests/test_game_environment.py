@@ -6978,7 +6978,7 @@ class UnreadableRegistryTest(unittest.TestCase):
                     "guard_registry": lambda *args, keep=False: kept.append(keep) if keep else None,
                     "start": lambda command, env, *args: 7,
                 })
-                environment = {"HOME": str(self.root), "SteamGameId": "42", "STEAM_COMPAT_DATA_PATH": str(self.compat)}
+                environment = {"HOME": str(self.root), "SteamGameId": "42", "STEAM_COMPAT_DATA_PATH": str(self.root / "compatdata/42")}
                 command = ["game-env", "/stock/proton", "waitforexitandrun", "/game/game.exe"]
                 with patch.dict(os.environ, environment, clear=True), patch.object(sys, "argv", command), \
                         patch.dict(MODULE["main"].__globals__, stubs):
