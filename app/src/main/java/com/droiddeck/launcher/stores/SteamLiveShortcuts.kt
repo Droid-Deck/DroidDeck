@@ -110,7 +110,8 @@ object SteamLiveShortcuts {
             // A suspended client takes no calls, and nothing else would move the shortcut to the new program.
             Thread({
                 while (SessionState.running && SessionState.suspended) Thread.sleep(1_000)
-                if (clientRunning()) switchBuild(context, game, previousExe)
+                // The game may have changed build again meanwhile.
+                if (clientRunning()) AddedGames.single(context, game.folder.path)?.let { switchBuild(context, it, previousExe) }
             }, "gog-switch-shortcut").start()
             return
         }

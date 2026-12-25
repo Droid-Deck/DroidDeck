@@ -162,7 +162,7 @@ internal object GogContent {
         if (old.isMac) {
             // A later depot's link takes the place of an earlier depot's file.
             for (at in files.length() - 1 downTo 0) if (files.getJSONObject(at).getString("path") in links) files.remove(at)
-            val bundle = GogMac.bundleFolder(files.objects().map { it.getString("path") }, manifest.optString("installDirectory"))
+            val bundle = GogMac.bundleFolder(files.objects().map { it.getString("path") } + links.keys, manifest.optString("installDirectory"))
             if (bundle.isNotEmpty()) for (file in files.objects()) file.getString("path").let { if (it !in supportPaths) file.put("path", bundle + it) }
             GogMac.expandLinks(files, links.mapKeys { (path, _) -> if (path in supportPaths) path else bundle + path })
         }

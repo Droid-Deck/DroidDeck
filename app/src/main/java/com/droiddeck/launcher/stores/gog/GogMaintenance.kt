@@ -189,7 +189,8 @@ internal object GogMaintenance {
         val native = GogNative.isAvailable()
         val size = GogEstimate.calculate(folder, before, target, JSONArray(), reuseChunks = native)
         val free = StoreInstallRoot.availableBytes(folder)
-        val collides = differOnlyByCase(before.files, target.files)
+        val collides = differOnlyByCase(before.files, target.files) ||
+            interrupted != null && differOnlyByCase(old.files, interrupted.files)
         val removeFirst = collides || StoreInstallRoot.insufficientSpace(size.required, free)
         var required = size.required
         if (removeFirst) {
@@ -404,11 +405,11 @@ internal object GogMaintenance {
                 target.write(folder)
                 saveCredentials(app, target.id, proposal.credentials)
                 SessionPrefs.setAddedGameExe(app, folder.path, "")
-                CloudSaves.afterBuildSwitch(app, Store.GOG, sidecar.id, target.os)
                 val previous = AddedGames.guestPath(app, sidecar.launcherFile(folder) ?: sidecar.exeFile(folder))
                 StoreInstalls.complete(app, folder, sidecar.copy(exe = result.exeRelative, launcher = null, workdir = result.workDir, args = result.args,
                     installVersion = target.build, state = StoreGameSidecar.STATE_INSTALLED,
                     extra = sidecar.extra - StoreGameSidecar.PLATFORM + GogBackend.extraOf(folder, result, target.language, target.isMac)))
+                CloudSaves.afterBuildSwitch(app, Store.GOG, sidecar.id, target.os)
                 val game = AddedGames.single(app, folder.path)
                 if (game != null && previous != null) SteamLiveShortcuts.switchBuild(app, game, previous)
             } else {
