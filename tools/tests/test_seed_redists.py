@@ -90,6 +90,22 @@ EA_SCRIPT = r'''"installscript"
 }
 '''
 
+PHYSX_SCRIPT = r"""'installscript'
+{
+	'run process'
+	{
+		'PhysX Version'
+		{
+			'HasRunKey'		'HKEY_LOCAL_MACHINE\\SOFTWARE\\AGEIA Technologies'
+			'process 1'		'%INSTALLDIR%\\PhysX\\PhysX_SystemSoftware.exe'
+			'NoCleanUp'		'1'
+			'MinimumHasRunValue'		'81017'
+		}
+	}
+}
+""".replace("'", '"')
+PHYSX_KEY = "HKEY_LOCAL_MACHINE\\\\SOFTWARE\\\\AGEIA Technologies\tPhysX Version"
+
 
 class SeedRedistsTest(unittest.TestCase):
     def setUp(self):
@@ -320,7 +336,7 @@ class SeedRedistsTest(unittest.TestCase):
         self.assertEqual(self.reg.read_text().count('"VCRedist2022"'), 1)
         self.run_seed()
         reg = self.reg.read_text()
-        self.assertEqual(reg.count('"VCRedist2022"'), 3, "the one left plus both views again")
+        self.assertEqual(reg.count('"VCRedist2022"'), 2, "the one left plus the lost one")
         self.assertTrue(any(b.startswith(wow) and '"VCRedist2022"' in b for b in reg.split("\n\n")))
 
     def test_a_vc_runtime_another_architecture_lost_is_seeded_again(self):
@@ -334,14 +350,68 @@ class SeedRedistsTest(unittest.TestCase):
         self.assertIn(arm64, reg)
         self.assertEqual(reg.count("[Software\\\\Microsoft\\\\VisualStudio\\\\14.0\\\\VC\\\\Runtimes\\\\x86]"), 2)
 
-    def test_a_marker_written_in_one_view_only_is_kept_as_it_is(self):
+    def test_a_marker_is_written_in_both_views_whatever_case_its_key_has(self):
         self.game(script=GAME_SCRIPT.replace("Software\\\\Valve\\\\Steam\\\\Apps\\\\CommonRedist\\\\vcredist\\\\2022", "SOFTWARE\\\\AGEIA Technologies").replace("VCRedist2022", "PhysX Version"))
         self.run_seed()
         once = self.reg.read_text()
-        self.assertEqual(once.count('"PhysX Version"=dword:00000001'), 1)
+        self.assertEqual(once.count('"PhysX Version"=dword:00000001'), 2)
+        self.assertIn("[Software\\\\Wow6432Node\\\\AGEIA Technologies]", once)
         result = self.run_seed()
         self.assertEqual(once, self.reg.read_text())
         self.assertNotIn("gone", result.stdout)
+
+    def physx(self):
+        values, section = {}, None
+        for line in self.reg.read_text().splitlines():
+            if line.startswith("["):
+                section = line[1:line.index("]")].lower()
+            elif line.startswith('"PhysX Version"='):
+                values[section] = int(line.rpartition(":")[2], 16)
+        return values
+
+    def physx_everywhere(self, value):
+        return {"software\\\\ageia technologies": value, "software\\\\wow6432node\\\\ageia technologies": value}
+
+    def test_a_marker_holds_the_minimum_its_script_asks_for(self):
+        self.game(script=PHYSX_SCRIPT)
+        self.run_seed()
+        self.assertEqual(self.physx(), self.physx_everywhere(81017))
+        once = self.reg.read_text()
+        self.run_seed()
+        self.assertEqual(once, self.reg.read_text())
+
+    def test_a_marker_seeded_below_the_minimum_is_raised(self):
+        self.reg.write_text('WINE REGISTRY Version 2\n\n[Software\\\\AGEIA Technologies] 1\n"PhysX Version"=dword:00000001\n')
+        (self.reg.parent / ".droiddeck-redists").write_text(PHYSX_KEY + "\n")
+        self.game(script=PHYSX_SCRIPT)
+        self.run_seed()
+        self.assertEqual(self.physx(), self.physx_everywhere(81017))
+
+    def test_a_lowered_marker_is_raised_again(self):
+        self.game(script=PHYSX_SCRIPT)
+        self.run_seed()
+        self.reg.write_text(self.reg.read_text().replace("dword:00013c79", "dword:00000001"))
+        self.run_seed()
+        self.assertEqual(self.physx(), self.physx_everywhere(81017))
+
+    def test_a_higher_value_an_installer_wrote_stays(self):
+        installed = '\n[Software\\\\%sAGEIA Technologies] 1\n"PhysX Version"=dword:00016345\n'
+        self.reg.write_text("WINE REGISTRY Version 2\n" + installed % "" + installed % "Wow6432Node\\\\")
+        for script in (PHYSX_SCRIPT, PHYSX_SCRIPT.replace("81017", "1")):
+            self.game(script=script)
+            self.run_seed()
+            self.assertEqual(self.physx(), self.physx_everywhere(0x16345))
+            self.assertEqual(self.reg.read_text().count('"PhysX Version"'), 2)
+
+    def test_the_highest_minimum_of_several_games_is_written(self):
+        self.game("A", PHYSX_SCRIPT.replace("81017", "0x16345"))
+        self.game("B", PHYSX_SCRIPT)
+        self.game("C", PHYSX_SCRIPT.replace("MinimumHasRunValue", "Other"))
+        self.run_seed()
+        self.assertEqual(self.physx(), self.physx_everywhere(0x16345))
+        once = self.reg.read_text()
+        self.run_seed()
+        self.assertEqual(once, self.reg.read_text())
 
     def test_an_evaluator_script_nested_deeper_is_read(self):
         script = self.tmp / "legacycompat/evaluatorscript_409710.vdf"

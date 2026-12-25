@@ -20,6 +20,9 @@ and reports every run.
   `droiddeck-session`). It runs commands with the session's own environment, publishes gamescope's
   focus, and talks to the Steam client's DevTools, which only accepts guest processes. The app and
   the agent exchange request and answer files under the session root (`files/session/agent`).
+  In a gaming session it also runs `droiddeck-login1`, `droiddeck-pace-cores`, `droiddeck-text-input` and
+  `droiddeck-documents` as threads, asked for by the session script; each runs as its own process when the
+  agent cannot take it.
 - **The UI dump** reads the app's Compose semantics from inside the app (`agent/AgentUi.kt`), so it
   works on every display and window. UI Automator, by contrast, dumps whichever window has focus,
   which on a dual-screen device is often another app's.
@@ -548,6 +551,10 @@ Each session writes `events.jsonl` beside its other artifacts: the lifecycle (`s
 `compositor.started`, `guest.exited`, ...) plus `agent.ready` (the guest agent is up),
 `focus.changed` (the focused app, focusable apps or base-layer order changed),
 `keyboard.changed` (Steam's on-screen keyboard opened or closed) and `agent.launch_requested`.
+On RedMagic phones, `redmagic.mode_set` and `redmagic.mode_put_back` mark the performance mode being
+set for the running game and put back; `redmagic.mode_not_set` and `redmagic.mode_not_put_back` carry
+the reason for the first failed try. `redmagic.mode_kept` means a mode picked in RedMagic's overlay
+between two tries was left alone.
 
 ## UI test tags
 

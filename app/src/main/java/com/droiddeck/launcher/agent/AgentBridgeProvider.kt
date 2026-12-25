@@ -300,6 +300,7 @@ class AgentBridgeProvider : ContentProvider() {
                 .put("focusedApp", snap.opt("focusedApp") ?: JSONObject.NULL)
                 .put("focusedWindow", snap.opt("focusedWindow") ?: JSONObject.NULL)
                 .put("focusableApps", snap.optJSONArray("focusableApps") ?: JSONArray())
+                .put("focusableWindows", snap.optJSONArray("focusableWindows") ?: JSONArray())
                 .put("baselayerAppIds", snap.optJSONArray("baselayerAppIds") ?: JSONArray())
                 .put("seq", snap.optInt("seq"))
                 .put("t", snap.optLong("t"))

@@ -48,7 +48,11 @@ internal fun GameFileFolderActions(s: FrontEndState, a: FrontEndActions, labeled
     Box {
         if (labeled) SecondaryButton(stringResource(R.string.game_frontend_files), compact = true) { open = !open }
         else HeaderIconButton(stringResource(R.string.game_frontend_files), androidx.compose.material.icons.Icons.Outlined.Sync, "frontend-files", Modifier.downToFirstTile()) { open = !open }
-        AnchoredMenu(open, onDismiss = { open = false }, title = s.gameSyncFolder ?: stringResource(R.string.game_frontend_files)) { first ->
+        val context = androidx.compose.ui.platform.LocalContext.current
+        val skipped = remember(open) {
+            com.droiddeck.launcher.frontend.GameFileSync.run { skippedMessage(context, skipped(context)) }
+        }
+        AnchoredMenu(open, onDismiss = { open = false }, title = s.gameSyncFolder ?: stringResource(R.string.game_frontend_files), note = skipped) { first ->
             MenuItem(stringResource(R.string.game_file_sync), checked = false, focusRequester = first) {
                 open = false; a.onSyncGameFiles()
             }

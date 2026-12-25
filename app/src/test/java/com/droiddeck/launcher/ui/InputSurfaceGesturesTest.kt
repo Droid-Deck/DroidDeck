@@ -25,17 +25,17 @@ class InputSurfaceGesturesTest {
     private val events = mutableListOf<String>()
     private val moves = mutableListOf<Pair<Float, Float>>()
     private val bridge = PadBridge(activity.cacheDir)
+    private var time = 1000L
     private val router = InputRouter(object : InputOutput {
         override fun key(code: Int, down: Boolean) { events += "key:$code:$down" }
         override fun button(code: Int, down: Boolean) { events += "button:$code:$down" }
         override fun pointer(dx: Float, dy: Float) { moves += dx to dy }
         override fun scroll(steps: Int) { events += "scroll:$steps" }
         override fun command(command: InputCommand) {}
-        override fun requestMotion() { error("Touchpad must not schedule stick frames") }
-    })
+        override fun requestMotion() { error("Unexpected touchpad motion frame") }
+    }, clockNanos = { time * 1_000_000L })
     private lateinit var panel: InputSurfaceView
     private lateinit var pad: View
-    private var time = 1000L
     private val element = InputSurfaceElement(InputControl.RIGHT_PAD, 0f, 0f, 1f, 1f, mouseGestures = true)
     private fun profile(action: InputAction = InputAction.Pointer()) = InputProfile("test",
         elements = mapOf(InputRole.SECONDARY to mapOf(element.id to action)),
@@ -164,6 +164,8 @@ class InputSurfaceGesturesTest {
             assertEquals(2, moves.size)
             assertEquals(90f, moves[1].first, 0.01f)
             assertEquals(90f, moves[1].second, 0.01f)
+            // End this sensitivity test with a stationary lift, not a trackball fling.
+            time += 100
             touchAt(rawPad, MotionEvent.ACTION_UP, 1245f to 745f)
             assertEquals(listOf("button:272:true", "button:272:false"), events)
         } finally {
