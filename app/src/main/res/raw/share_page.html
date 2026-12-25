@@ -45,11 +45,12 @@ const url=(p,path,more="")=>p+"?path="+encodeURIComponent(path)+more;
 const join=(a,b)=>a?a+"/"+b:b;
 const size=n=>{const u=["B","KB","MB","GB","TB"];let i=0;while(n>=1000&&i<4){n/=1000;i++}return(i?n.toFixed(1):n)+" "+u[i]};
 async function show(path){
-  want=path;const mine=++turn,r=await fetch(url("/list",path));
+  want=path;const mine=++turn,r=await fetch(url("/list",path)).catch(()=>null);
   if(mine!==turn)return;
+  const sorry=()=>{want=here;alert((path.split("/").pop()||"DroidDeck")+": "+L.faults.NO_ACCESS)};
+  if(!r)return sorry();
   if(r.status===401){$("login").hidden=false;$("files").hidden=true;$("pin").focus();return}
-  if(!r.ok)return;
-  const d=await r.json();if(mine!==turn)return;here=path;$("login").hidden=true;$("files").hidden=false;
+  const d=r.ok&&await r.json().catch(()=>null);if(mine!==turn)return;if(!d)return sorry();here=path;$("login").hidden=true;$("files").hidden=false;
   const trail=$("trail");trail.textContent="";let at="";
   [d.root,...path.split("/").filter(Boolean)].forEach((name,i)=>{
     if(i){at=join(at,name);trail.append("  ›  ")}

@@ -19,6 +19,7 @@ internal object ProtectedFiles {
     private const val WAIT_STEP_MS = 100L
     private const val START_NS = 5_000_000_000L
     private const val SILENT_NS = 30_000_000_000L
+    private const val STOP_NS = 5_000_000_000L
     private const val NAMES_TRIED = 20
     private const val GUARDED = -2L
     private val PATH = Regex("^(/storage/emulated/\\d+|/storage/[^/]+|/sdcard)/Android/(data|obb)(/([^/]+).*)?$")
@@ -61,11 +62,19 @@ internal object ProtectedFiles {
         return text.lineSequence().mapNotNull { parse(dir, it) }.toList()
     }
 
+    class Tree(val entries: List<FileEntry>, val unread: List<File>)
+
     /** Everything below [dir], in one go: starting the shell for each folder would take minutes. */
-    fun tree(context: Context, dir: File, cancelled: () -> Boolean): List<FileEntry>? {
-        if (!ready(context)) return null
-        val text = run(context, "cd ${quote(dir.path)} || exit 3\nfind . -mindepth 1 -exec stat -c '%F|%s|%Y|%n' {} + 2>/dev/null\n:", cancelled)
-        return text.lineSequence().mapNotNull { parse(dir, it) }.toList()
+    fun tree(context: Context, dir: File, cancelled: () -> Boolean): Tree? = if (ready(context)) tree(dir, run(context, treeOf(dir), cancelled)) else null
+
+    /** The folders the shell itself cannot read come first, marked with "!". */
+    internal fun treeOf(dir: File): String = "cd ${quote(dir.invariantSeparatorsPath)} || exit 3\n" +
+        "find . -type d -exec sh -c 'for d; do [ -r \"\$d\" ] && [ -x \"\$d\" ] || echo \"!|0|0|\$d\"; done' sh {} + 2>/dev/null\n" +
+        "find . -mindepth 1 -exec stat -c '%F|%s|%Y|%n' {} + 2>/dev/null\n:"
+
+    internal fun tree(dir: File, text: String): Tree {
+        val (shut, open) = text.lineSequence().filter { it.isNotEmpty() }.partition { it.startsWith("!|") }
+        return Tree(open.mapNotNull { parse(dir, it) }, shut.map { it.removePrefix("!|0|0|.").trimStart('/') }.map { if (it.isEmpty()) dir else File(dir, it) })
     }
 
     internal fun parse(dir: File, line: String): FileEntry? {
@@ -76,7 +85,9 @@ internal object ProtectedFiles {
     }
 
     fun exists(context: Context, file: File): Boolean =
-        if (covers(file)) run(context, quote(file.path).let { "{ [ -e $it ] || [ -L $it ]; } && echo yes || echo no" }).trim() == "yes" else FileNames.exists(file)
+        if (covers(file)) run(context, presence(file)).trim() == "yes" else FileNames.exists(file)
+
+    private fun presence(file: File): String = quote(file.invariantSeparatorsPath).let { "{ [ -e $it ] || [ -L $it ]; } && echo yes || echo no" }
 
     fun makeFolder(context: Context, dir: File) {
         run(context, "mkdir -p ${quote(dir.path)}")
@@ -92,9 +103,11 @@ internal object ProtectedFiles {
     /** With [mark], only what still is as it was then. */
     fun delete(context: Context, file: File, mark: FileMark? = null, cancelled: () -> Boolean = { false }) {
         check(covers(file))
-        val same = mark?.let { "[ \"\$(${marking(file)})\" = ${quote(it.id.orEmpty())} ] || { echo ${FileFault.CHANGED}; exit 1; }\n" }.orEmpty()
-        run(context, same + "rm -rf ${quote(file.path)}", cancelled)
+        run(context, deletion(file, mark), cancelled)
     }
+
+    private fun deletion(file: File, mark: FileMark?): String =
+        mark?.let { "[ \"\$(${marking(file)})\" = ${quote(it.id.orEmpty())} ] || { echo ${FileFault.CHANGED}; exit 1; }\n" }.orEmpty() + "rm -rf ${quote(file.invariantSeparatorsPath)}"
 
     /** A folder counts with all that is in it, because deleting it here is final. */
     fun mark(context: Context, file: File): FileMark = FileMark(run(context, marking(file)).trim(), GUARDED, 0)
@@ -108,72 +121,96 @@ internal object ProtectedFiles {
     fun size(context: Context, file: File): Long =
         run(context, "du -sk ${quote(file.path)}").trim().substringBefore('\t').substringBefore(' ').toLongOrNull()?.times(1024) ?: 0L
 
+    /** [left] is why the original of a move could not be taken away. */
+    class Transferred(val file: File, val mark: FileMark, val left: Throwable? = null)
+
+    /** Runs a script and gives back what it printed. */
+    internal fun interface Shell { fun run(script: String, cancelled: () -> Boolean): String }
+
+    fun transfer(context: Context, from: File, to: File, move: Boolean, cancelled: () -> Boolean = { false }): Transferred =
+        transfer({ script, stop -> run(context, script, stop) }, ::covers, cache(context), from, to, move, cancelled)
+
     /**
-     * Puts a copy of [from] at [to], or at the next free name, and returns where it went. It is whole before it gets that
-     * name, and nothing that has the name is replaced. The original of a move goes last.
+     * Puts a copy of [from] at [to], or at the next free name. It is whole before it gets that name, and nothing that has the
+     * name is replaced. The original of a move goes last, and only if it is still what was copied.
      *
-     * The app's private side is closed to the shell, so files going there or coming from there pass through the app's shared cache.
+     * The app's private side is closed to the shell, so files going there or coming from there pass through [cache].
      */
-    fun transfer(context: Context, from: File, to: File, move: Boolean, cancelled: () -> Boolean = { false }): Pair<File, FileMark> {
+    internal fun transfer(shell: Shell, guarded: (File) -> Boolean, cache: File, from: File, to: File, move: Boolean, cancelled: () -> Boolean): Transferred {
         if (to != from && isWithin(to, from)) throw FileFaultException(FileFault.ITSELF)
+        val never = { false }
         val id = UUID.randomUUID().toString()
-        val staging = File(cache(context), id)
+        val staging = File(cache, id)
         val holder = File(to.absoluteFile.parentFile, ".droiddeck-$id.part")
         var held = false
         fun stop() { if (cancelled()) throw CancellationException() }
-        try {
-            stop()
-            if (move && sameApp(from, to)) {
+        fun mark(file: File) = FileMark(shell.run(marking(file), never).trim(), GUARDED, 0)
+        fun remove(file: File, mark: FileMark) {
+            if (guarded(file)) shell.run(deletion(file, mark), never)
+            else if (!mark.holds(file)) throw FileFaultException(FileFault.CHANGED)
+            else if (!FileOps.delete(file)) throw FileFaultException(FileFault.NO_ACCESS, file.path)
+        }
+        fun publish(item: File): Transferred {
+            repeat(NAMES_TRIED) {
+                val target = FileNames.free(to) { if (guarded(it)) shell.run(presence(it), never).trim() == "yes" else FileNames.exists(it) }
                 try {
-                    return to to FileMark(run(context, commit(from, to)).trim().lines().last(), GUARDED, 0)
+                    val mark = shell.run(commit(item, target, held = true), never).trim().lines().last()
+                    return Transferred(target, if (guarded(target)) FileMark(mark, GUARDED, 0) else FileMark.whole(target) ?: throw FileFaultException(FileFault.MISSING, target.path))
                 } catch (e: FileFaultException) {
                     if (e.fault != FileFault.EXISTS) throw e
                 }
             }
+            throw FileFaultException(FileFault.EXISTS, to.path)
+        }
+        try {
+            stop()
+            if (move && sameApp(from, to)) {
+                try {
+                    return Transferred(to, FileMark(shell.run(commit(from, to), never).trim().lines().last(), GUARDED, 0))
+                } catch (e: FileFaultException) {
+                    if (e.fault != FileFault.EXISTS) throw e
+                }
+            }
+            val original = if (!move) null else if (guarded(from)) mark(from) else FileMark.whole(from) ?: throw FileFaultException(FileFault.MISSING, from.path)
             var source = from
-            if (!covers(from) && isPrivate(from)) {
+            if (!guarded(from) && isPrivate(from)) {
                 source = File(staging, "in")
                 staging.mkdirs()
                 if (!FileOps.copyWithProgress(from, source, null, cancelled)) { stop(); throw FileFaultException(FileFault.NO_ACCESS, from.path) }
                 stop()
             }
-            val placed = if (!covers(to) && isPrivate(to)) {
+            val placed = if (!guarded(to) && isPrivate(to)) {
                 val item = File(staging, "out")
-                run(context, copy(source, item), cancelled)
+                shell.run(copy(source, item), cancelled)
                 stop()
                 if (!FileOps.moveWithProgress(item, holder, null, cancelled)) { stop(); throw FileFaultException(FileFault.NO_ACCESS, to.path) }
                 stop()
-                FileNames.put(holder, to, over = false).let { it to (FileMark.of(it) ?: throw FileFaultException(FileFault.MISSING, it.path)) }
+                FileNames.put(holder, to, over = false).let { Transferred(it, FileMark.whole(it) ?: throw FileFaultException(FileFault.MISSING, it.path)) }
             } else {
                 held = true
                 val item = File(holder, "item")
-                run(context, copy(source, item), cancelled)
+                shell.run(copy(source, item), cancelled)
                 stop()
-                publish(context, item, to).also { held = false }
+                publish(item).also { held = false }
             }
+            if (original == null) return placed
             // From here the copy is whole and the original is only taken away, so stopping would leave half of it behind.
-            if (move) {
-                if (covers(from)) delete(context, from) else if (!FileOps.delete(from)) throw FileFaultException(FileFault.NO_ACCESS, from.path)
-            }
-            return placed
-        } finally {
-            if (held) runCatching { run(context, "rm -rf ${quote(holder.path)}") }
-            FileOps.delete(staging)
-            if (!covers(to) && isPrivate(to)) FileOps.delete(holder)
-        }
-    }
-
-    private fun publish(context: Context, item: File, wanted: File): Pair<File, FileMark> {
-        repeat(NAMES_TRIED) {
-            val target = FileNames.free(wanted) { exists(context, it) }
-            try {
-                val mark = run(context, commit(item, target, held = true)).trim().lines().last()
-                return target to if (covers(target)) FileMark(mark, GUARDED, 0) else FileMark.of(target) ?: throw FileFaultException(FileFault.MISSING, target.path)
+            return try {
+                remove(from, original)
+                placed
             } catch (e: FileFaultException) {
-                if (e.fault != FileFault.EXISTS) throw e
+                // Untouched, and newer than the copy: nothing has moved.
+                if (e.fault == FileFault.CHANGED) {
+                    runCatching { remove(placed.file, placed.mark) }
+                    throw e
+                }
+                Transferred(placed.file, placed.mark, e)
             }
+        } finally {
+            if (held) runCatching { shell.run("rm -rf ${quote(holder.invariantSeparatorsPath)}", never) }
+            FileOps.delete(staging)
+            if (!guarded(to) && isPrivate(to)) FileOps.delete(holder)
         }
-        throw FileFaultException(FileFault.EXISTS, wanted.path)
     }
 
     /** Only there is a move always a rename. Anywhere else "mv" may copy, and it then deletes the original bit by bit. */
@@ -192,8 +229,9 @@ internal object ProtectedFiles {
         "touch -r \"\$s\" \"\$i\" 2>/dev/null\n:"
 
     /**
-     * Gives [item] its name and prints its mark. A folder cannot be renamed onto one with something in it. A file could
-     * replace another, so an empty one is created first, which fails if the name is taken. [held] is for an item in a folder of its own.
+     * Gives [item] its name and prints its mark. The shell has no rename that refuses to replace, and shared storage no hard
+     * links, so an empty file or folder takes the name first, which fails if there is one. A folder can then only replace an
+     * empty one, and a file only goes over what is still empty. [held] is for an item in a folder of its own.
      */
     internal fun commit(item: File, target: File, held: Boolean = false): String = "i=${quote(item.invariantSeparatorsPath)}\n" +
         "t=${quote(target.invariantSeparatorsPath)}\n" +
@@ -201,11 +239,14 @@ internal object ProtectedFiles {
         "taken() { [ -e \"\$t\" ] || [ -L \"\$t\" ]; }\n" +
         "mkdir -p \"\${t%/*}\" || exit 1\n" +
         "if taken; then echo ${FileFault.EXISTS}; exit 1; fi\n" +
+        "lost() { if taken; then echo ${FileFault.EXISTS}; else echo ${FileFault.NO_ACCESS}; fi; exit 1; }\n" +
         "if [ -d \"\$i\" ] && [ ! -L \"\$i\" ]; then\n" +
-        (if (held) "  mv \"\$i\" \"\${i%/*}/\$n\" || exit 1\n" else "  [ \"\${i##*/}\" = \"\$n\" ] || { echo ${FileFault.EXISTS}; exit 1; }\n") +
-        "  mv \"\${i%/*}/\$n\" \"\${t%/*}/\" || { " + (if (held) "mv \"\${i%/*}/\$n\" \"\$i\"; " else "") + "taken && echo ${FileFault.EXISTS}; exit 1; }\n" +
+        "  h=\${i%/*}/\$n\n" +
+        (if (held) "  [ \"\$h\" = \"\$i\" ] || mv \"\$i\" \"\$h\" || exit 1\n" else "  [ \"\$h\" = \"\$i\" ] || { echo ${FileFault.EXISTS}; exit 1; }\n") +
+        "  { mkdir \"\$t\" && { mv \"\$h\" \"\${t%/*}/\" || { rmdir \"\$t\"; false; }; }; } 2>/dev/null || { [ \"\$h\" = \"\$i\" ] || mv \"\$h\" \"\$i\"; lost; }\n" +
         "else\n" +
-        "  (set -C; : >\"\$t\") 2>/dev/null || { if taken; then echo ${FileFault.EXISTS}; else echo ${FileFault.NO_ACCESS}; fi; exit 1; }\n" +
+        "  (set -C; : >\"\$t\") 2>/dev/null || lost\n" +
+        "  [ ! -s \"\$t\" ] && [ ! -L \"\$t\" ] || lost\n" +
         "  mv -f \"\$i\" \"\$t\" || { [ -s \"\$t\" ] || rm -f \"\$t\"; exit 1; }\n" +
         "fi\n" +
         (if (held) "rmdir \"\${i%/*}\"\n" else "") +
@@ -228,25 +269,27 @@ internal object ProtectedFiles {
 
     /**
      * Runs "run" on its own, so that neither the device service nor an ADB connection has to last as long as the work. The
-     * watcher counts in "beat" for as long as any of its processes is left, and ends them once there is a "stop" or this
-     * script itself is gone. The exit code goes to "done", after a stop only when nothing is running any more.
+     * watcher counts in "beat" for as long as any of its processes is left, and ends them once "keep" or this script itself is
+     * gone. The exit code goes to "done", and "alive" goes when nothing is running any more. Both signals take a file away,
+     * because on a full disk none can be made.
      */
     internal const val RUNNER = "mkdir started 2>/dev/null || exit\n" +
-        "[ -e stop ] && { echo 1 >done; exit; }\n" +
+        "[ -e keep ] || { rm -f alive; exit; }\n" +
         "setsid sh run >out 2>&1 &\n" +
         "p=\$!\n" +
         "(n=0; k=TERM\n" +
         "while kill -0 -\$p || kill -0 \$p; do\n" +
         "  n=\$((n+1)); echo \$n >beat\n" +
-        "  if [ -e stop ] || ! kill -0 \$\$; then kill -\$k -\$p || kill -\$k \$p; k=KILL; fi\n" +
+        "  if [ ! -e keep ] || ! kill -0 \$\$; then kill -\$k -\$p || kill -\$k \$p; k=KILL; fi\n" +
         "  sleep 0.5\n" +
-        "done) >/dev/null 2>&1 &\n" +
+        "done\n" +
+        "kill -0 \$\$ || rm -f alive) >/dev/null 2>&1 &\n" +
         "w=\$!\n" +
         "wait \$p\n" +
         "c=\$?\n" +
-        "[ -e stop ] && wait \$w\n" +
-        "echo \$c >part\n" +
-        "mv part done\n"
+        "[ -e keep ] || wait \$w\n" +
+        "echo \$c >done\n" +
+        "rm -f alive\n"
 
     /** The device service takes 240 characters, answers with one line and gives up after five seconds, so it only starts the work. */
     private fun start(context: Context, folder: File) {
@@ -265,19 +308,23 @@ internal object ProtectedFiles {
 
     private fun run(context: Context, script: String, cancelled: (() -> Boolean)? = null): String {
         val folder = File(cache(context), UUID.randomUUID().toString().take(8)).apply { mkdirs() }
+        val keep = File(folder, "keep")
+        val alive = File(folder, "alive")
+        var beats = ""
         try {
             File(folder, "run").writeText(script + "\n")
             File(folder, "go").writeText(RUNNER)
+            keep.createNewFile()
+            alive.createNewFile()
             val done = File(folder, "done")
             val beat = File(folder, "beat")
             start(context, folder)
-            var beats = ""
             var heard = System.nanoTime()
             var stopping = false
-            while (!done.exists()) {
+            while (alive.exists()) {
                 Thread.sleep(WAIT_STEP_MS)
                 if (!stopping && cancelled?.invoke() == true) {
-                    File(folder, "stop").createNewFile()
+                    keep.delete()
                     stopping = true
                 }
                 val now = runCatching { beat.readText() }.getOrDefault("")
@@ -290,16 +337,25 @@ internal object ProtectedFiles {
                 }
             }
             val text = File(folder, "out").takeIf { it.exists() }?.readText().orEmpty()
-            if (done.readText().trim() != "0") {
+            if (runCatching { done.readText().trim() }.getOrDefault("") != "0") {
                 if (stopping) throw CancellationException()
-                val last = text.lineSequence().lastOrNull { it.isNotBlank() }?.trim() ?: ""
-                FileFault.entries.firstOrNull { it.name == last }?.let { throw FileFaultException(it) }
-                val error = IOException(last)
-                throw FileFaultException(FileFault.of(error).takeIf { it != FileFault.OTHER } ?: FileFault.NO_ACCESS, error.message)
+                throw failure(text)
             }
             return text
         } finally {
+            // Whatever ended the wait, the work must have stopped before its folder goes.
+            keep.delete()
+            val end = System.nanoTime() + STOP_NS
+            while (beats.isNotEmpty() && alive.exists() && System.nanoTime() < end) Thread.sleep(WAIT_STEP_MS)
             FileOps.delete(folder)
         }
+    }
+
+    /** What went wrong, going by the last line a script printed. */
+    internal fun failure(text: String): FileFaultException {
+        val last = text.lineSequence().lastOrNull { it.isNotBlank() }?.trim() ?: ""
+        FileFault.entries.firstOrNull { it.name == last }?.let { return FileFaultException(it) }
+        val error = IOException(last)
+        return FileFaultException(FileFault.of(error).takeIf { it != FileFault.OTHER } ?: FileFault.NO_ACCESS, error.message)
     }
 }

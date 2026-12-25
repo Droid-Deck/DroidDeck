@@ -458,7 +458,10 @@ internal class ExplorerState(context: Context, private val scope: CoroutineScope
         if (side.tabs.size >= TAB_LIMIT) return
         side.tabs.add(side.index + 1, tabAt(place))
         val fresh = side.tabs[side.index + 1]
-        if (!inBackground) side.index++
+        if (!inBackground) {
+            side.index++
+            supersede()
+        }
         load(fresh)
         remember()
     }
@@ -518,7 +521,7 @@ internal class ExplorerState(context: Context, private val scope: CoroutineScope
         }
     }
 
-    private fun guarded(folder: File, cancelled: () -> Boolean): List<FileEntry>? =
+    private fun guarded(folder: File, cancelled: () -> Boolean): ProtectedFiles.Tree? =
         if (ProtectedFiles.covers(folder)) runCatching { ProtectedFiles.tree(context, folder, cancelled) }.getOrNull() else null
 
     fun stopSearch(tab: PaneTab) {
@@ -803,7 +806,7 @@ internal object FileSearch {
      * when it cannot tell either.
      */
     suspend fun walk(
-        dir: File, query: String, hidden: Boolean, guarded: (File, () -> Boolean) -> List<FileEntry>?, onFound: suspend (List<FileEntry>) -> Unit,
+        dir: File, query: String, hidden: Boolean, guarded: (File, () -> Boolean) -> ProtectedFiles.Tree?, onFound: suspend (List<FileEntry>) -> Unit,
     ): List<File> = withContext(Dispatchers.IO) {
         val unread = ArrayList<File>()
         val waiting = ArrayDeque(listOf(dir))
@@ -814,11 +817,13 @@ internal object FileSearch {
             ensureActive()
             val folder = waiting.removeFirst()
             val inside = folder.listFiles()
-            if (inside == null && folder.exists()) {
+            if (inside == null) {
                 val below = guarded(folder) { !isActive }
                 ensureActive()
-                if (below == null) unread += folder
-                else for (entry in below) {
+                // Some protected folders cannot even be seen, so only a folder below the first can be taken for deleted.
+                if (below == null && (folder == dir || folder.exists())) unread += folder
+                unread += below?.unread.orEmpty()
+                for (entry in below?.entries.orEmpty()) {
                     if (total >= LIMIT) break
                     if (!hidden && entry.file.path.removePrefix(folder.path).contains(File.separator + ".")) continue
                     if (matches(entry.name, query)) { batch += entry; total++ }

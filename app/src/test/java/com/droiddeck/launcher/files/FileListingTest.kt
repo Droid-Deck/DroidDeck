@@ -132,11 +132,11 @@ class FileListingTest {
             val unread = kotlinx.coroutines.runBlocking {
                 FileSearch.walk(top, "save", hidden = false, guarded = { folder, _ ->
                     if (folder != guarded) null
-                    else listOf("a/save.1", ".x/save.2", "other").map { File(folder, it).let { file -> FileEntry(file, file.name, false, 1, 1) } }
+                    else ProtectedFiles.Tree(listOf("a/save.1", ".x/save.2", "other").map { File(folder, it).let { file -> FileEntry(file, file.name, false, 1, 1) } }, listOf(File(folder, "deep")))
                 }) { batch -> found += batch.map { it.name } }
             }
             assertEquals(listOf("save.dat", "save.1"), found)
-            assertEquals(listOf<File>(closed), unread)
+            assertEquals(setOf<File>(closed, File(guarded, "deep")), unread.toSet())
         } finally {
             root.deleteRecursively()
         }
@@ -144,5 +144,14 @@ class FileListingTest {
 
     @Test fun aLinkIsOnlyReadFromAnOrdinaryFile() {
         assertNull(FileOpen.link(java.nio.file.Files.createTempDirectory("link").toFile().apply { deleteOnExit() }))
+    }
+
+    @Test fun aSearchReachesAFolderThisAppCannotEvenSee() {
+        val top = File("/nowhere/at/all")
+        val found = ArrayList<String>()
+        fun look(tree: ProtectedFiles.Tree?) = kotlinx.coroutines.runBlocking { FileSearch.walk(top, "save", hidden = false, guarded = { _, _ -> tree }) { batch -> found += batch.map { it.name } } }
+        assertEquals(emptyList<File>(), look(ProtectedFiles.Tree(listOf(FileEntry(File(top, "save"), "save", false, 1, 1)), emptyList())))
+        assertEquals(listOf("save"), found)
+        assertEquals(listOf(top), look(null))
     }
 }

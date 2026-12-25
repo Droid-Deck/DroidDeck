@@ -17,12 +17,17 @@ class ExplorerFileProvider : FileProvider()
 
 /** Copies made to open or hand on. Each has a folder of its own, since whoever was given one can come back to it later. */
 internal object OpenedCopies {
+    const val HOME = "opened"
     private const val KEEP_MS = 86_400_000L
 
     fun folder(home: File, name: String = UUID.randomUUID().toString()): File {
         home.listFiles()?.filter { it.name != name && System.currentTimeMillis() - it.lastModified() > KEEP_MS }?.forEach { FileOps.delete(it) }
         return File(home, name).apply { mkdirs() }
     }
+
+    /** Whether [file] only stands in for one in an archive, a protected folder or another app. */
+    fun isCopy(context: Context, file: File): Boolean =
+        listOfNotNull(context.cacheDir, context.externalCacheDir).any { file.path.startsWith(it.path + File.separator) } && generateSequence(file.parentFile) { it.parentFile }.any { it.name == HOME }
 
     /** The same name for the same file, until that file changes. */
     fun name(source: File): String = MessageDigest.getInstance("SHA-256")

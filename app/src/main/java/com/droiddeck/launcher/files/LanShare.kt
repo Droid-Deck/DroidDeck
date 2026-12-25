@@ -278,7 +278,8 @@ internal class ShareServer(
     }
 
     private fun list(dir: File, out: OutputStream) {
-        val entries = FileListing.read(dir) ?: throw Refused(404)
+        // A link that leads out of the shared folder would tell the size and date of what it leads to.
+        val entries = FileListing.read(dir)?.filter { it.link == null || runCatching { resolve(it.file.path.removePrefix(root.path)) }.isSuccess } ?: throw Refused(404)
         val items = JSONArray()
         FileListing.arrange(entries, ListOptions(showHidden = false)).forEach { items.put(JSONObject().put("name", it.name).put("dir", it.isDirectory).put("size", it.size).put("time", it.modified)) }
         json(out, JSONObject().put("root", root.name.ifEmpty { "/" }).put("items", items))
@@ -318,7 +319,7 @@ internal class ShareServer(
                 zip.putNextEntry(ZipEntry("$name/"))
                 zip.closeEntry()
                 file.listFiles().orEmpty().forEach { step(it, name + "/" + it.name) }
-            } else if (file.canRead()) {
+            } else if (file.isFile && file.canRead()) {
                 zip.putNextEntry(ZipEntry(name).apply { time = file.lastModified() })
                 file.inputStream().use { it.copyTo(zip, 256 * 1024) }
                 zip.closeEntry()
@@ -348,8 +349,8 @@ internal class ShareServer(
                 }
                 file.fd.sync()
             }
+            modified?.let { part.setLastModified(it) }
             val placed = committing { place(part, target) }
-            modified?.let { placed.setLastModified(it) }
             onChange()
             json(out, JSONObject().put("name", placed.name))
         } finally {

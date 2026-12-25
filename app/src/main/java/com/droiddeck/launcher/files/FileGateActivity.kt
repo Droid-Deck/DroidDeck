@@ -95,6 +95,8 @@ class FileGateActivity : ComponentActivity() {
 
 internal object FileGate {
     private const val STORAGE_DOCUMENTS = "com.android.externalstorage.documents"
+    private const val SPARE = 512L * 1024 * 1024
+    private const val CHECKED = 8L * 1024 * 1024
 
     /** A link into this app's own providers would be read with this app's access, and so hand its private files to the sender. */
     private fun ours(context: Context, uri: Uri): Boolean {
@@ -120,8 +122,32 @@ internal object FileGate {
         val real = runCatching { context.contentResolver.openFileDescriptor(uri, "r")?.use { File(Os.readlink("/proc/self/fd/" + it.fd)) } }.getOrNull()
         if (real != null && shared(real) && real.canRead()) return real
         val about = SharedFiles.describe(context, uri)
-        val copy = File(OpenedCopies.folder(File(context.cacheDir, "opened")), about.name)
-        (context.contentResolver.openInputStream(uri) ?: throw FileFaultException(FileFault.MISSING)).use { input -> copy.outputStream().use { input.copyTo(it, 256 * 1024) } }
+        val folder = OpenedCopies.folder(File(context.cacheDir, OpenedCopies.HOME))
+        try {
+            return (context.contentResolver.openInputStream(uri) ?: throw FileFaultException(FileFault.MISSING)).use { keep(it, File(folder, about.name), about.size) { folder.usableSpace } }
+        } catch (e: Throwable) {
+            FileOps.delete(folder)
+            throw e
+        }
+    }
+
+    /** Whoever sends this decides how much there is, so it stops while there is still room for everything else. */
+    internal fun keep(input: java.io.InputStream, copy: File, size: Long, free: () -> Long): File {
+        if (size > free() - SPARE) throw FileFaultException(FileFault.NO_SPACE)
+        copy.outputStream().use { output ->
+            val buffer = ByteArray(256 * 1024)
+            var unchecked = 0L
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                unchecked += read
+                if (unchecked >= CHECKED) {
+                    if (free() < SPARE) throw FileFaultException(FileFault.NO_SPACE)
+                    unchecked = 0
+                }
+                output.write(buffer, 0, read)
+            }
+        }
         return copy
     }
 

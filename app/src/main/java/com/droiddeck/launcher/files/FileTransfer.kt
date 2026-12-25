@@ -15,24 +15,21 @@ import kotlin.math.abs
 
 /** Copies, moves and removes trees for one task. A source is only removed once its copy is complete and on the disk. */
 internal class FileTransfer(private val host: ArchiveHost, private val failed: (String, Throwable) -> Unit, private val changed: () -> Unit) {
-    /** [mark] is what the copy was once it had its name. */
-    private class Copied(val from: File, val to: File?, val size: Long, val modified: Long, val mark: FileMark? = null, val merged: Boolean = false)
+    /** [source] is what the original was before it was read, and [mark] what the copy was when it got its name. Folders have no [to]. */
+    private class Copied(val from: File, val to: File? = null, val source: FileMark? = null, val mark: FileMark? = null, val merged: Boolean = false)
 
     /** Everything new this made, each with where it came from. A folder stands for all that is in it. */
     val landed = ArrayList<Pair<File, File>>()
-    /** What each of [landed] was when it got there. */
+    /** What was renamed into place, as it was then. */
     val marks = HashMap<File, FileMark>()
+    /** Every file, link and folder that was copied, also those inside the ones in [landed]. */
+    val made = HashMap<File, FileMark>()
     /** Folders whose contents went into one that was already there, and which are gone since. */
     val merged = ArrayList<File>()
 
     private val waiting = ArrayList<Copied>()
     private var waitingBytes = 0L
     private val limits = HashMap<String, Long>()
-
-    private fun land(from: File, to: File) {
-        landed += from to to
-        FileMark.of(to)?.let { marks[to] = it }
-    }
 
     fun measure(files: List<File>): Pair<Long, Int> {
         var bytes = 0L
@@ -80,8 +77,8 @@ internal class FileTransfer(private val host: ArchiveHost, private val failed: (
                 }
                 children.forEach { move(it, File(to, it.name)) }
                 if (from.list()?.isEmpty() == true) {
-                    if (from.delete()) merged += from
-                } else if (waiting.isNotEmpty()) waiting += Copied(from, null, 0, 0, merged = true)
+                    if (from.delete()) merged += from else failed(from.path, FileFaultException(FileFault.NO_ACCESS))
+                } else if (waiting.isNotEmpty()) waiting += Copied(from, merged = true)
                 return to
             }
         }
@@ -90,8 +87,11 @@ internal class FileTransfer(private val host: ArchiveHost, private val failed: (
             to.parentFile?.let { if (!it.isDirectory && !it.mkdirs()) throw FileFaultException(FileFault.NO_ACCESS, it.path) }
             val target = host.place(to, if (from.isDirectory && !FileOps.isSymlink(from)) -1 else from.length(), from.lastModified()) ?: return null
             host.onItem(from.name)
-            val (placed, over) = host.commit(from, target)
-            if (!over) land(from, placed)
+            val (placed, over, mark) = host.commit(from, target)
+            if (!over) {
+                landed += from to placed
+                marks[placed] = mark.renamed(placed)
+            }
             placed
         } catch (e: AtomicMoveNotSupportedException) {
             copyToMove(from, to)
@@ -114,11 +114,12 @@ internal class FileTransfer(private val host: ArchiveHost, private val failed: (
             val target = if (to.isDirectory) to else if (FileNames.exists(to)) host.place(to, -1, from.lastModified()) ?: return null else to
             val fresh = !target.isDirectory
             if (fresh && !target.mkdirs()) throw IOException("Could not create ${target.path}")
-            if (fresh && record) land(from, target)
+            if (fresh) FileMark.of(target)?.let { made[target] = it }
+            if (fresh && record) landed += from to target
             val modified = from.lastModified()
             children.forEach { copyTree(it, File(target, it.name), moving, record && !fresh) }
             if (modified > 0) target.setLastModified(modified)
-            if (moving) waiting += Copied(from, null, 0, 0, merged = record && !fresh)
+            if (moving) waiting += Copied(from, merged = record && !fresh)
             return target
         } catch (e: CancellationException) {
             throw e
@@ -131,9 +132,10 @@ internal class FileTransfer(private val host: ArchiveHost, private val failed: (
     private fun copyLink(from: File, to: File, moving: Boolean, record: Boolean): File? {
         val target = host.place(to, 0, from.lastModified()) ?: return null
         host.onItem(from.name)
+        val source = FileMark.of(from)
         val points = Files.readSymbolicLink(from.toPath())
         val part = File(target.absoluteFile.parentFile, ".droiddeck-${UUID.randomUUID()}.part")
-        val (placed, over) = try {
+        val (placed, over, mark) = try {
             Files.createSymbolicLink(part.toPath(), points)
             host.commit(part, target)
         } catch (e: IOException) {
@@ -141,21 +143,23 @@ internal class FileTransfer(private val host: ArchiveHost, private val failed: (
         } finally {
             Files.deleteIfExists(part.toPath())
         }
-        if (record && !over) land(from, placed)
-        if (moving) waiting += Copied(from, placed, -1, 0)
+        made[placed] = mark
+        if (record && !over) landed += from to placed
+        if (moving) waiting += Copied(from, placed, source, mark)
         return placed
     }
 
     private fun copyFile(from: File, to: File, moving: Boolean, record: Boolean): File? {
-        val size = from.length()
-        val modified = from.lastModified()
+        val source = FileMark.of(from) ?: throw FileFaultException(FileFault.MISSING)
+        val size = source.size
+        val modified = source.modified
         val parent = to.absoluteFile.parentFile ?: throw FileFaultException(FileFault.MISSING)
         if (!parent.isDirectory && !parent.mkdirs()) throw FileFaultException(FileFault.NO_ACCESS, parent.path)
         if (size > limits.getOrPut(parent.path) { sizeLimit(parent) }) throw FileFaultException(FileFault.TOO_BIG)
         val target = host.place(to, size, modified) ?: return null
         host.onItem(from.name)
         val part = File.createTempFile(".droiddeck-", ".part", parent)
-        val (placed, over) = try {
+        val (placed, over, mark) = try {
             FileInputStream(from).channel.use { input ->
                 FileOutputStream(part).channel.use { output ->
                     var at = 0L
@@ -175,9 +179,10 @@ internal class FileTransfer(private val host: ArchiveHost, private val failed: (
         } finally {
             part.delete()
         }
-        if (record && !over) land(from, placed)
+        made[placed] = mark
+        if (record && !over) landed += from to placed
         if (moving) {
-            waiting += Copied(from, placed, size, modified, FileMark.of(placed))
+            waiting += Copied(from, placed, source, mark)
             waitingBytes += size
             if (waiting.size >= SETTLE_FILES || waitingBytes >= SETTLE_BYTES) settle()
         }
@@ -204,23 +209,30 @@ internal class FileTransfer(private val host: ArchiveHost, private val failed: (
         runCatching { ProcessBuilder("/system/bin/sync").redirectErrorStream(true).start().waitFor(60, TimeUnit.SECONDS) }
         for (one in all.filter { it.to != null }) {
             val copy = FileMark.of(one.to!!)
-            val ours = copy != null && stillCopied(one, copy)
+            val source = FileMark.of(one.from)
+            val ours = copy != null && source != null && stillCopied(one, source, copy)
             // Nothing in this app can change either of the two between this look and the removal.
             FileNames.naming {
-                if (!ours || FileMark.of(one.to) != copy) failed(one.from.path, FileFaultException(FileFault.CHANGED))
+                if (!ours || FileMark.of(one.to) != copy || FileMark.of(one.from) != source) failed(one.from.path, FileFaultException(FileFault.CHANGED))
                 else runCatching { Files.deleteIfExists(one.from.toPath()) }.onFailure { failed(one.from.path, it) }
             }
         }
-        all.filter { it.to == null }.forEach { if (it.from.list()?.isEmpty() == true && it.from.delete() && it.merged) merged += it.from }
+        for (one in all.filter { it.to == null }) {
+            if (one.from.list()?.isEmpty() != true) continue
+            if (!one.from.delete()) failed(one.from.path, FileFaultException(FileFault.NO_ACCESS)) else if (one.merged) merged += one.from
+        }
         changed()
     }
 
-    private fun stillCopied(one: Copied, copy: FileMark): Boolean {
+    private fun stillCopied(one: Copied, source: FileMark, copy: FileMark): Boolean {
         val to = one.to!!
-        if (one.size < 0) return FileOps.isSymlink(to) && runCatching { Files.readSymbolicLink(to.toPath()) == Files.readSymbolicLink(one.from.toPath()) }.getOrDefault(false)
+        val read = one.source ?: return false
+        val put = one.mark ?: return false
+        if (FileOps.isSymlink(one.from)) return FileOps.isSymlink(to) && runCatching { Files.readSymbolicLink(to.toPath()) == Files.readSymbolicLink(one.from.toPath()) }.getOrDefault(false)
         // FAT keeps times to two seconds, and may only round them once the file has left memory.
-        if (copy.size != one.size || abs(copy.modified - (one.mark?.modified ?: 0)) > 2000 || one.from.length() != one.size || one.from.lastModified() != one.modified) return false
-        return (copy.id != null && copy.id == one.mark?.id) || runCatching { sameContent(one.from, to) }.getOrDefault(false)
+        if (source.size != read.size || abs(source.modified - read.modified) > 2000 || copy.size != put.size || abs(copy.modified - put.modified) > 2000) return false
+        val same = source.id != null && source.id == read.id && source.modified == read.modified && copy.id != null && copy.id == put.id
+        return same || runCatching { sameContent(one.from, to) }.getOrDefault(false)
     }
 
     private fun sameContent(a: File, b: File): Boolean = FileInputStream(a).use { one ->

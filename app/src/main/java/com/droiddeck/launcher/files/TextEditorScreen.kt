@@ -308,7 +308,7 @@ internal fun TextEditorScreen(
             editorIsBinary(bytes) -> EditorLock.BINARY
             decoded.lossy -> EditorLock.LOSSY
             bytes.size > EDITOR_MAX_EDIT_BYTES -> EditorLock.TOO_LARGE
-            !saveTarget.canWrite() -> EditorLock.PERMISSION
+            !saveTarget.canWrite() || OpenedCopies.isCopy(context, file) -> EditorLock.PERMISSION
             else -> EditorLock.NONE
         }
         selection = TextRange.Zero

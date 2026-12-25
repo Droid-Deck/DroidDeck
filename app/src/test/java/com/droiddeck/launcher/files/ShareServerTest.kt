@@ -95,6 +95,23 @@ class ShareServerTest {
         }
     }
 
+    @Test fun `a link that leads out of the folder is not listed`() {
+        val outside = java.nio.file.Files.createTempFile("outside", ".txt")
+        org.junit.Assume.assumeTrue(runCatching { java.nio.file.Files.createSymbolicLink(File(root, "way").toPath(), outside) }.isSuccess)
+        java.nio.file.Files.createSymbolicLink(File(root, "near").toPath(), File("notes.txt").toPath())
+        // Java on Windows does not follow links when it works out a path.
+        org.junit.Assume.assumeTrue(File(root, "way").canonicalPath == outside.toFile().canonicalPath)
+        signIn()
+        val items = JSONObject(ask("GET", "/list?path=").text).getJSONArray("items")
+        assertEquals(listOf("Saves", "near", "notes.txt"), (0 until items.length()).map { items.getJSONObject(it).getString("name") })
+    }
+
+    @Test fun `a folder with a pipe in it can still be downloaded`() {
+        org.junit.Assume.assumeTrue(runCatching { ProcessBuilder("mkfifo", File(root, "pipe").path).start().waitFor() }.getOrNull() == 0 && !File(root, "pipe").isFile)
+        signIn()
+        assertEquals(200, ask("GET", "/zip?path=").code)
+    }
+
     @Test fun `an upload with a date before 1970 still arrives`() {
         signIn()
         assertEquals(200, ask("PUT", "/file?path=old.txt&time=-1", "old".toByteArray(), mine).code)

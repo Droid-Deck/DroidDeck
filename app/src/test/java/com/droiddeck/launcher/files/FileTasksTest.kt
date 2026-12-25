@@ -313,6 +313,8 @@ class FileTasksTest {
         org.junit.Assume.assumeTrue("needs setsid", runCatching { ProcessBuilder("setsid", "true").start().waitFor() }.getOrNull() == 0)
         file(dir, "go", ProtectedFiles.RUNNER)
         file(dir, "run", "(sleep 60; echo late >late) &\necho \$! >child\nwait\n")
+        file(dir, "keep")
+        file(dir, "alive")
         val process = ProcessBuilder("sh", "go").directory(dir).start()
         until { File(dir, "child").exists() && File(dir, "child").readText().isNotBlank() }
         return process to File(dir, "child").readText().trim()
@@ -332,8 +334,8 @@ class FileTasksTest {
         val dir = tmp.newFolder("stopped")
         val (_, child) = startRunner(dir)
         assertTrue(alive(child))
-        file(dir, "stop")
-        until { File(dir, "done").exists() }
+        assertTrue(File(dir, "keep").delete())
+        until { !File(dir, "alive").exists() }
         assertFalse(alive(child))
         assertTrue(File(dir, "done").readText().trim() != "0")
     }
@@ -342,7 +344,7 @@ class FileTasksTest {
         val dir = tmp.newFolder("orphan")
         val (runner, child) = startRunner(dir)
         runner.destroyForcibly().waitFor()
-        until { !alive(child) }
+        until { !alive(child) && !File(dir, "alive").exists() }
         val beat = File(dir, "beat").readText()
         Thread.sleep(1200)
         assertEquals(beat, File(dir, "beat").readText())
@@ -375,9 +377,11 @@ class FileTasksTest {
             file(dir, "go", ProtectedFiles.RUNNER)
             file(dir, "run", "echo ran >>log\nexit 3\n")
             org.junit.Assume.assumeTrue("needs setsid", stopped || runCatching { ProcessBuilder("setsid", "true").start().waitFor() }.getOrNull() == 0)
-            if (stopped) file(dir, "stop")
+            file(dir, "alive")
+            if (!stopped) file(dir, "keep")
             repeat(2) { shell(dir, "go") }
-            assertEquals(if (stopped) "1" else "3", File(dir, "done").readText().trim())
+            assertFalse(File(dir, "alive").exists())
+            assertEquals(if (stopped) null else "3", File(dir, "done").takeIf { it.exists() }?.readText()?.trim())
             assertEquals(!stopped, File(dir, "log").exists())
             if (!stopped) assertEquals("ran", File(dir, "log").readText().trim())
         }
@@ -524,5 +528,204 @@ class FileTasksTest {
         assertEquals(TaskState.FAILED, end.state)
         assertEquals(FileFault.MISSING, end.failures.single().fault)
         assertNull(end.undo)
+    }
+
+    /** Undo needs a place that has a trash. */
+    private fun place(name: String) = File(context.filesDir, name).apply { deleteRecursively(); mkdirs() }
+
+    @Test fun anUndoLeavesAFolderThatSomethingCameInto() {
+        val to = place("grown")
+        file(from, "D/a", "a")
+        file(from, "D/in/b", "b")
+        val archive = zip("Z/a" to "a", "Z/in/b" to "b")
+        for ((spec, name) in listOf(TaskSpec.into(listOf(File(from, "D")), to, false) to "D", TaskSpec.Extract(archive, to) to "Z")) {
+            val undo = run(spec).undo!!
+            val late = file(to, "$name/in/late", "mine")
+            assertEquals(FileFault.CHANGED, run(undo).failures.single().fault)
+            assertEquals("mine", late.readText())
+            assertEquals("a", File(to, "$name/a").readText())
+            assertTrue(late.delete())
+            val end = run(undo)
+            assertEquals(end.failures.toString(), TaskState.DONE, end.state)
+            assertFalse(File(to, name).exists())
+        }
+    }
+
+    @Test fun aFolderOnACardIsToldByWhatIsInIt() {
+        fun card(dir: File) = object : File(dir.path) { override fun getAbsolutePath() = "/storage/1234-5678/x" }
+        val dir = File(to, "x").apply { mkdir() }
+        file(dir, "a", "a")
+        val mark = FileMark.of(dir)!!.copy(id = "from before the card was read again").renamed(card(dir))
+        assertTrue(mark.holds(card(dir)))
+        assertTrue(dir.deleteRecursively())
+        file(dir, "b", "b")
+        assertFalse(mark.holds(card(dir)))
+    }
+
+    @Test fun aFolderAndWhatIsInItCanBeRenamedTogether() {
+        file(from, "a/a.txt", "x")
+        file(from, "a/sub/s.txt", "s")
+        val items = listOf("a" to "a 01", "a/a.txt" to "a/b.txt", "a/sub" to "a/top", "a/sub/s.txt" to "a/sub/t.txt")
+        val done = run(TaskSpec.Rename(items.map { (old, new) -> File(from, old) to File(from, new) }))
+        assertEquals(done.failures.toString(), TaskState.DONE, done.state)
+        assertEquals("x", File(from, "a 01/b.txt").readText())
+        assertEquals("s", File(from, "a 01/top/t.txt").readText())
+        assertTrue(done.results.all { it.exists() })
+        val back = run(done.undo!!)
+        assertEquals(back.failures.toString(), TaskState.DONE, back.state)
+        assertEquals(listOf("a"), from.list()!!.toList())
+        assertEquals("x", File(from, "a/a.txt").readText())
+        assertEquals("s", File(from, "a/sub/s.txt").readText())
+    }
+
+    @Test fun cancellingARenamePutsBackWhatIsInARenamedFolder() {
+        file(from, "a/a.txt", "x")
+        file(from, "z", "z")
+        file(from, "w", "w")
+        lateinit var task: FileTask
+        val last = object : File(from, "y") {
+            var read = 0
+            override fun getName(): String = super.getName().also { if (++read == 2) task.cancel() }
+        }
+        task = FileTask(context, 900_011, TaskSpec.Rename(listOf(File(from, "a") to File(from, "b"), File(from, "z") to last, File(from, "w") to File(from, "v"), File(from, "a/a.txt") to File(from, "a/b.txt"))), {}, {})
+        task.run()
+        assertEquals(TaskState.CANCELLED, task.view().state)
+        assertEquals(emptyList<TaskFailure>(), task.view().failures)
+        assertEquals(setOf("a", "w", "z"), from.list()!!.toSet())
+        assertEquals("x", File(from, "a/a.txt").readText())
+    }
+
+    private open class Mover : ArchiveHost {
+        val failures = ArrayList<String>()
+        val mover = FileTransfer(this, { path, _ -> failures += path }, {})
+        override fun checkpoint() = Unit
+        override fun onItem(name: String) = Unit
+        override fun onBytes(count: Long) = Unit
+        override fun place(target: File, size: Long, modified: Long) = target
+        override fun skipped(path: String, why: FileFault) = Unit
+    }
+
+    /** Another file of the same size and date takes the name of [file]. */
+    private fun swap(file: File) {
+        val other = File(file.parentFile, "other").apply { writeText("his!"); setLastModified(file.lastModified()) }
+        Files.move(other.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+    }
+
+    @Test fun aMoveKeepsAnOriginalThatIsNotTheOneItCopied() {
+        val source = file(from, "a", "mine").apply { setLastModified(1_700_000_000_000) }
+        val host = Mover()
+        host.mover.copyToMove(source, File(to, "a"))
+        swap(source)
+        host.mover.settle()
+        assertEquals("his!", source.readText())
+        assertEquals(listOf(source.path), host.failures)
+    }
+
+    @Test fun aCopyReplacedTheMomentItIsNamedIsNotTakenForTheCopy() {
+        val source = file(from, "a", "mine").apply { setLastModified(1_700_000_000_000) }
+        val copy = File(to, "a")
+        lateinit var other: Thread
+        val host = object : Mover() {
+            override fun made(file: File, asked: File, replaced: Boolean) {
+                other = Thread { FileNames.naming { swap(copy) } }.apply { start() }
+            }
+        }
+        host.mover.copyToMove(source, copy)
+        other.join()
+        host.mover.settle()
+        assertEquals("mine", source.readText())
+        assertEquals(listOf(source.path), host.failures)
+    }
+
+    @Test fun aFolderThatCannotBeRemovedIsReported() {
+        val stuck = object : File(from, "stuck") { override fun delete() = false }.apply { mkdir() }
+        val host = Mover()
+        host.mover.copyToMove(stuck, File(to, "stuck"))
+        host.mover.settle()
+        assertEquals(listOf(stuck.path), host.failures)
+        assertTrue(host.mover.merged.isEmpty())
+    }
+
+    @Test fun aLaterLinkOfTheSameNameWins() {
+        org.junit.Assume.assumeTrue(runCatching { Files.createSymbolicLink(File(from, "try").toPath(), File("one").toPath()) }.isSuccess)
+        val archive = File(tmp.root, "links.tar")
+        org.apache.commons.compress.archivers.tar.TarArchiveOutputStream(archive.outputStream()).use { out ->
+            for (end in listOf("one", "two")) {
+                out.putArchiveEntry(org.apache.commons.compress.archivers.tar.TarArchiveEntry("alias", org.apache.commons.compress.archivers.tar.TarConstants.LF_SYMLINK).apply { linkName = end })
+                out.closeArchiveEntry()
+            }
+        }
+        val done = run(TaskSpec.Extract(archive, to))
+        assertEquals(done.failures.toString(), TaskState.DONE, done.state)
+        assertEquals("two", Files.readSymbolicLink(File(to, "alias").toPath()).toString())
+        Files.delete(File(to, "alias").toPath())
+        Files.createSymbolicLink(File(to, "alias").toPath(), File("mine").toPath())
+        assertEquals(FileFault.EXISTS, run(TaskSpec.Extract(archive, to)).failures.first().fault)
+        assertEquals("mine", Files.readSymbolicLink(File(to, "alias").toPath()).toString())
+    }
+
+    /** Runs the protected scripts in the shell of this computer. [after] sees each one once it has run. */
+    private fun protectedMove(source: File, target: File, cancelled: () -> Boolean = { false }, after: (String) -> Unit = {}): ProtectedFiles.Transferred {
+        val shell = ProtectedFiles.Shell { script, _ ->
+            val process = runCatching { ProcessBuilder("sh", file(tmp.root, "script", script).invariantSeparatorsPath).redirectErrorStream(true).start() }.getOrNull()
+            org.junit.Assume.assumeTrue("no shell here", process != null)
+            val text = process!!.inputStream.bufferedReader().readText()
+            if (process.waitFor() != 0) throw ProtectedFiles.failure(text)
+            after(script)
+            text
+        }
+        return ProtectedFiles.transfer(shell, { true }, tmp.newFolder(), source, target, true, cancelled)
+    }
+
+    @Test fun aProtectedMoveTakesTheOriginalLast() {
+        for (name in listOf("save", "item")) {
+            file(from, "$name/deep/a", "a")
+            val moved = protectedMove(File(from, name), File(to, name))
+            assertNull(moved.left)
+            assertEquals("a", File(to, "$name/deep/a").readText())
+            assertFalse(File(from, name).exists())
+        }
+        assertEquals(setOf("save", "item"), to.list()!!.toSet())
+    }
+
+    @Test fun cancellingAProtectedMoveLeavesTheOriginalAndNothingElse() {
+        val kept = file(from, "save/a", "a")
+        var stop = false
+        val end = runCatching { protectedMove(File(from, "save"), File(to, "save"), { stop }) { if ("cp -R" in it) stop = true } }
+        assertTrue(end.exceptionOrNull().toString(), end.exceptionOrNull() is java.util.concurrent.CancellationException)
+        assertEquals("a", kept.readText())
+        assertEquals(emptyList<String>(), to.list()!!.toList())
+    }
+
+    @Test fun aProtectedMoveKeepsAnOriginalThatChangedMeanwhile() {
+        val kept = file(from, "save/a", "a")
+        val end = runCatching { protectedMove(File(from, "save"), File(to, "save")) { if ("set -C" in it) kept.writeText("newer") } }
+        assertEquals(FileFault.CHANGED, FileFault.of(end.exceptionOrNull()!!))
+        assertEquals("newer", kept.readText())
+        assertEquals(emptyList<String>(), to.list()!!.toList())
+    }
+
+    @Test fun aProtectedFolderNeverTakesThePlaceOfOneThatJustCame() {
+        file(from, "hold/item/a", "a")
+        // Another one comes after the look and before the commit.
+        val late = "mkdir() { [ \"\$1\" = -p ] || command mkdir \"\$1\"; command mkdir \"\$@\"; }\n"
+        assertTrue(script(late + ProtectedFiles.commit(File(from, "hold/item"), File(to, "save"), held = true)) != 0)
+        assertEquals(emptyList<String>(), File(to, "save").list()!!.toList())
+        assertEquals("a", File(from, "hold/item/a").readText())
+    }
+
+    @Test fun theProtectedListingNamesWhatItCannotRead() {
+        file(from, "open/a", "a")
+        val shut = File(from, "open/shut").apply { mkdir() }
+        val out = File(tmp.root, "listing")
+        fun list() = script("{ " + ProtectedFiles.treeOf(from) + "\n} >'${out.invariantSeparatorsPath}'").let { ProtectedFiles.tree(from, out.readText()) }
+        assertEquals(setOf("open", "a", "shut"), list().entries.map { it.name }.toSet())
+        assertEquals(emptyList<File>(), list().unread)
+        org.junit.Assume.assumeTrue("needs a folder this user cannot read", runCatching { Files.setPosixFilePermissions(shut.toPath(), emptySet()) }.isSuccess && shut.list() == null)
+        try {
+            assertEquals(listOf(shut), list().unread)
+        } finally {
+            Files.setPosixFilePermissions(shut.toPath(), java.nio.file.attribute.PosixFilePermission.values().toSet())
+        }
     }
 }

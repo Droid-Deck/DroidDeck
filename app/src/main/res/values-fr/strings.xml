@@ -5338,7 +5338,7 @@
     <string name="fx_gate_open">Fichiers DroidDeck</string>
     <string name="fx_gate_save">Enregistrer dans DroidDeck</string>
     <string name="fx_go_to">Aller au chemin</string>
-    <string name="fx_level_best">Minimale</string>
+    <string name="fx_level_best">Taille minimale</string>
     <string name="fx_level_fast">Rapide</string>
     <string name="fx_level_normal">Normale</string>
     <string name="fx_level_store">Sans compression</string>

@@ -56,4 +56,24 @@ class FileGateTest {
         assertTrue(PickRequest(false, listOf("zip"), null) {}.accepts("mods.zip"))
         assertFalse(PickRequest(false, listOf("zip"), null) {}.accepts("mods.txt"))
     }
+
+    @Test fun `a file from another app stops before it fills the storage`() {
+        val copy = File(context.cacheDir, "copy")
+        val gigabyte = 1024L * 1024 * 1024
+        assertEquals("small", FileGate.keep("small".byteInputStream(), copy, -1) { gigabyte }.readText())
+        assertEquals(FileFault.NO_SPACE, FileFault.of(runCatching { FileGate.keep("x".byteInputStream(), copy, 2 * gigabyte) { gigabyte } }.exceptionOrNull()!!))
+        var left = gigabyte
+        val endless = object : java.io.InputStream() {
+            override fun read() = 0
+            override fun read(b: ByteArray, off: Int, len: Int): Int { left -= 64L * 1024 * 1024; return len }
+        }
+        assertEquals(FileFault.NO_SPACE, FileFault.of(runCatching { FileGate.keep(endless, copy, -1) { left } }.exceptionOrNull()!!))
+    }
+
+    @Test fun `copies of files kept elsewhere are told apart, so the editor does not save into them`() {
+        val opened = OpenedCopies.folder(File(context.cacheDir, OpenedCopies.HOME))
+        assertTrue(OpenedCopies.isCopy(context, File(opened, "deep/notes.txt")))
+        assertFalse(OpenedCopies.isCopy(context, File(context.filesDir, "opened/notes.txt")))
+        assertFalse(OpenedCopies.isCopy(context, File(context.cacheDir, "notes.txt")))
+    }
 }

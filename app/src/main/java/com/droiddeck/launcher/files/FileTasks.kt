@@ -313,7 +313,7 @@ internal class FileTask(
         if (!same) throw FileFaultException(FileFault.CHANGED)
     }
 
-    private fun marked(files: List<File>) = TaskSpec.Trash(files, marks = files.mapNotNull { file -> written[file]?.let { file to it } }.toMap())
+    private fun marked(files: List<File>) = TaskSpec.Trash(files, marks = FileMark.gather(files, written))
 
     private fun settled(target: File, size: Long, modified: Long): File? {
         if (!FileNames.exists(target)) return target
@@ -410,10 +410,11 @@ internal class FileTask(
                 try {
                     if (spec.move && from == to) continue
                     known(from, spec.marks)
-                    val (target, mark) = ProtectedFiles.transfer(context, from, to, spec.move) { cancelled }
-                    results += target
-                    passed += from to target
-                    marks[target] = mark
+                    val placed = ProtectedFiles.transfer(context, from, to, spec.move) { cancelled }
+                    results += placed.file
+                    passed += from to placed.file
+                    marks[placed.file] = placed.mark
+                    placed.left?.let { failed(from.path, it) }
                 } catch (e: Exception) {
                     failed(from.path, e)
                 }
@@ -423,6 +424,7 @@ internal class FileTask(
             mover.settle()
             val landed = mover.landed
             marks += mover.marks
+            if (spec.move) marks += FileMark.gather(landed.map { it.second }, mover.made)
             undo = when {
                 landed.isEmpty() && mover.merged.isEmpty() && passed.isEmpty() -> null
                 // Backwards, so what was merged into a folder leaves it before the folder itself goes.
@@ -430,7 +432,8 @@ internal class FileTask(
                 else -> landed.map { it.second }.let { all ->
                     val made = all.toHashSet()
                     val (locked, open) = passed.map { it.second }.partition(ProtectedFiles::covers)
-                    TaskSpec.Trash(all.filter { file -> generateSequence(file.parentFile) { it.parentFile }.none { it in made } } + open, locked, marks)
+                    val tops = all.filter { file -> generateSequence(file.parentFile) { it.parentFile }.none { it in made } }
+                    TaskSpec.Trash(tops + open, locked, marks + FileMark.gather(tops, mover.made))
                 }
             }
         }
@@ -487,72 +490,105 @@ internal class FileTask(
         }
     }
 
+    /** The deepest go first, so that every path still leads somewhere when its turn comes. */
     private fun rename(spec: TaskSpec.Rename) {
-        val items = spec.items
-        val sources = items.map { it.first.path.lowercase() }.toSet()
-        val targets = items.map { it.second.path.lowercase() }.toSet()
-        val done = ArrayList<Pair<File, File>>()
+        totalItems = spec.items.size
+        val known = spec.items.filter { (from, _) ->
+            checkpoint()
+            runCatching { known(from, spec.marks) }.onFailure { failed(from.path, it) }.isSuccess
+        }
+        val levels = known.groupBy { (from, _) -> generateSequence(from) { it.parentFile }.count() }.toSortedMap(reverseOrder()).values
+        val done = ArrayList<ArrayList<Pair<File, File>>>()
         val parked = LinkedHashMap<File, File>()
         val marks = HashMap<File, FileMark>()
-        totalItems = items.size
         try {
-            // Names that swap, shift along, or only change case need a step through a name nothing uses.
-            val ready = items.filterIndexed { index, (from, to) ->
-                checkpoint()
-                try {
-                    known(from, spec.marks)
-                    FileNames.problem(to.name, to.parentFile)?.let { throw FileFaultException(it) }
-                    if (to.path.lowercase() !in sources && FileNames.exists(to)) throw FileFaultException(FileFault.EXISTS)
-                    if (from.path.lowercase() in targets) {
-                        val via = File(from.parentFile, ".droiddeck-rename-$id-$index")
-                        java.nio.file.Files.move(from.toPath(), via.toPath())
-                        parked[from] = via
-                    }
-                    true
-                } catch (e: Exception) {
-                    failed(from.path, e)
-                    false
-                }
-            }
-            for ((from, to) in ready) {
-                checkpoint()
-                onItem(to.name)
-                try {
-                    if (FileNames.exists(to)) throw FileFaultException(FileFault.EXISTS)
-                    FileNames.naming { java.nio.file.Files.move((parked[from] ?: from).toPath(), to.toPath()) }
-                    parked.remove(from)
-                    done += from to to
-                    FileMark.of(to)?.let { marks[to] = it }
-                    results += to
-                } catch (e: Exception) {
-                    failed(from.path, e)
-                }
+            for (level in levels) {
+                done += ArrayList<Pair<File, File>>()
+                renameLevel(level, done.last(), parked, marks)
+                unpark(parked)
             }
         } catch (e: CancellationException) {
-            // All of them step aside first: a new name can be the old name of a file that has yet to go back.
-            done.toList().forEachIndexed { index, pair ->
-                val (from, to) = pair
-                val via = File(from.parentFile, ".droiddeck-rename-$id-back-$index")
-                try {
-                    java.nio.file.Files.move(to.toPath(), via.toPath())
-                    parked[from] = via
-                    done -= pair
-                    results -= to
-                } catch (e: Exception) {
-                    failures += TaskFailure(to.path, FileFault.of(e), e.message)
-                }
+            for (level in done.asReversed()) {
+                stepAside(level, parked)
+                unpark(parked)
             }
             throw e
         } finally {
-            for ((from, via) in parked) {
-                try {
-                    FileNames.put(via, from, over = false)
-                } catch (e: Exception) {
-                    failures += TaskFailure(via.path, FileFault.of(e), e.message)
-                }
+            val all = done.flatten()
+            val names = all.toMap()
+            // Where a path leads now that folders above it may have new names as well.
+            fun now(file: File): File {
+                val parent = file.parentFile?.let(::now)
+                val name = names[file]?.name ?: file.name
+                return if (parent == null || (parent == file.parentFile && name == file.name)) file else File(parent, name)
             }
-            if (done.isNotEmpty()) undo = TaskSpec.Rename(done.map { it.second to it.first }, marks)
+            val ends = all.map { (from, to) -> File(now(to.parentFile!!), to.name) to File(now(from.parentFile!!), from.name) }
+            results += ends.map { it.first }
+            if (all.isNotEmpty()) undo = TaskSpec.Rename(ends, all.zip(ends).mapNotNull { (old, new) -> marks[old.second]?.let { new.first to it } }.toMap())
         }
+    }
+
+    /** Names that swap, shift along, or only change case need a step through a name nothing uses, kept in [parked]. */
+    private fun renameLevel(items: List<Pair<File, File>>, done: MutableList<Pair<File, File>>, parked: MutableMap<File, File>, marks: MutableMap<File, FileMark>) {
+        val sources = items.map { it.first.path.lowercase() }.toSet()
+        val targets = items.map { it.second.path.lowercase() }.toSet()
+        val ready = items.filterIndexed { index, (from, to) ->
+            checkpoint()
+            try {
+                FileNames.problem(to.name, to.parentFile)?.let { throw FileFaultException(it) }
+                if (to.path.lowercase() !in sources && FileNames.exists(to)) throw FileFaultException(FileFault.EXISTS)
+                if (from.path.lowercase() in targets) {
+                    val via = File(from.parentFile, ".droiddeck-rename-$id-$index")
+                    java.nio.file.Files.move(from.toPath(), via.toPath())
+                    parked[from] = via
+                }
+                true
+            } catch (e: Exception) {
+                failed(from.path, e)
+                false
+            }
+        }
+        for ((from, to) in ready) {
+            checkpoint()
+            onItem(to.name)
+            try {
+                if (FileNames.exists(to)) throw FileFaultException(FileFault.EXISTS)
+                FileNames.naming {
+                    java.nio.file.Files.move((parked[from] ?: from).toPath(), to.toPath())
+                    FileMark.of(to)?.let { marks[to] = it.renamed(to) }
+                }
+                parked.remove(from)
+                done += from to to
+            } catch (e: Exception) {
+                failed(from.path, e)
+            }
+        }
+    }
+
+    /** All of them step aside first: a new name can be the old name of a file that has yet to go back. */
+    private fun stepAside(done: MutableList<Pair<File, File>>, parked: MutableMap<File, File>) {
+        done.toList().forEachIndexed { index, pair ->
+            val (from, to) = pair
+            val via = File(from.parentFile, ".droiddeck-rename-$id-back-$index")
+            try {
+                java.nio.file.Files.move(to.toPath(), via.toPath())
+                parked[from] = via
+                done -= pair
+            } catch (e: Exception) {
+                failures += TaskFailure(to.path, FileFault.of(e), e.message)
+            }
+        }
+    }
+
+    private fun unpark(parked: MutableMap<File, File>) {
+        for ((from, via) in parked) {
+            try {
+                FileNames.put(via, from, over = false)
+            } catch (e: Exception) {
+                failures += TaskFailure(via.path, FileFault.of(e), e.message)
+            }
+        }
+        parked.clear()
     }
 
     private fun extract(spec: TaskSpec.Extract) {

@@ -122,12 +122,16 @@ internal interface ArchiveHost {
     fun skipped(path: String, why: FileFault)
 }
 
+internal data class Placed(val file: File, val replaced: Boolean, val mark: FileMark)
+
 /** Gives the finished [part] its name. What came there without being asked about stays, and [part] gets another name. */
-internal fun ArchiveHost.commit(part: File, target: File): Pair<File, Boolean> = FileNames.naming {
+internal fun ArchiveHost.commit(part: File, target: File): Placed = FileNames.naming {
     val over = mayReplace(target)
+    // Taken while nothing else knows the file, so nothing else can have changed it.
+    val mark = FileMark.of(part) ?: throw FileFaultException(FileFault.MISSING, part.path)
     val placed = FileNames.put(part, target, over)
     made(placed, target, over)
-    placed to over
+    Placed(placed, over, mark)
 }
 
 internal enum class PackFormat(val suffix: String, val passwords: Boolean) {
@@ -260,7 +264,17 @@ internal object Archives {
         val end = File(target.parentFile, to).canonicalPath
         when {
             to.startsWith("/") || (end != root && !end.startsWith(root + File.separator)) -> host.skipped(path, FileFault.OUTSIDE)
-            Files.exists(target.toPath(), LinkOption.NOFOLLOW_LINKS) -> if (!FileOps.isSymlink(target) || !host.mayReplace(target)) host.skipped(path, FileFault.EXISTS)
+            FileNames.exists(target) -> if (!FileOps.isSymlink(target) || !host.mayReplace(target)) host.skipped(path, FileFault.EXISTS) else {
+                val part = File(target.parentFile, ".droiddeck-${java.util.UUID.randomUUID()}.part")
+                try {
+                    Files.createSymbolicLink(part.toPath(), Paths.get(to))
+                    host.commit(part, target)
+                } catch (_: IOException) {
+                    host.skipped(path, FileFault.LINKS)
+                } finally {
+                    Files.deleteIfExists(part.toPath())
+                }
+            }
             else -> runCatching { Files.createSymbolicLink(target.toPath(), Paths.get(to)) }
                 .onSuccess { host.made(target, target, replaced = false) }.onFailure { host.skipped(path, FileFault.LINKS) }
         }
@@ -282,7 +296,7 @@ internal object Archives {
             }
             if (execute != 0) allowRunning(part, execute)
             if (modified > 0) part.setLastModified(modified)
-            return host.commit(part, target).first
+            return host.commit(part, target).file
         } finally {
             part.delete()
         }
