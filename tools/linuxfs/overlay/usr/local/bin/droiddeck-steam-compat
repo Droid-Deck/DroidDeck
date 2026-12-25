@@ -1774,7 +1774,8 @@ class Helper:
         if self.motion_installed:
             return
         if self.motion_posted is None:
-            if time.monotonic() >= self.motion_retry:
+            # A send that cannot be written in time closes the connection file dialogs and save sync share.
+            if time.monotonic() >= self.motion_retry and select.select([], [self.page.ws], [], 0)[1]:
                 self.motion_posted = self.page.post(MOTION_JS)
             return
         try:

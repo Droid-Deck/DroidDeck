@@ -186,7 +186,8 @@ class MotionInstallTest(unittest.TestCase):
         self.page.ws, self.page.next_id, self.page.events, self.page.posted = Socket(), 0, [], {}
         self.helper = LIVE["Helper"]("/steam", 1)
         self.helper.page = self.page
-        idle = mock.patch.object(LIVE["select"], "select", return_value=([], [], []))
+        idle = mock.patch.object(LIVE["select"], "select", side_effect=lambda read, write, *_: ([], list(write) if self.writable else [], []))
+        self.writable = True
         idle.start()
         self.addCleanup(idle.stop)
 
@@ -221,6 +222,14 @@ class MotionInstallTest(unittest.TestCase):
         self.assertEqual(self.page.evaluate("other"), "other")
         self.helper.sync_motion()
         self.assertTrue(self.helper.motion_installed)
+
+    def test_nothing_is_sent_while_the_connection_cannot_take_it(self):
+        self.writable = False
+        self.helper.sync_motion()
+        self.assertEqual(self.page.ws.sent, [])
+        self.writable = True
+        self.helper.sync_motion()
+        self.assertEqual(len(self.page.ws.sent), 1)
 
     def test_a_script_error_does_not_stop_the_helper(self):
         self.helper.sync_motion()
