@@ -38,6 +38,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -360,6 +361,10 @@ internal fun TiltedWall(
         // A stopped window keeps what its last frame drew, so the wall leaves as a whole and not only its pictures.
         if (!pictures) return@BoxWithConstraints
         val looks = HashMap<Int, Pair<WallCapsule, Painter?>>(shown.size * 2)
+        // Compose can keep a removed node and its draw block for a long time, so the pictures leave the map with the wall.
+        val drawn = remember { arrayOfNulls<HashMap<Int, Pair<WallCapsule, Painter?>>>(1) }
+        drawn[0] = looks
+        DisposableEffect(Unit) { onDispose { drawn[0]?.clear() } }
         for (index in shown) key(index) {
             val look = capsule(index)
             looks[index] = look to (look.art?.let { rememberCapsuleArt(it, cap, radius) } ?: look.icon?.let { rememberIcon(it) })
