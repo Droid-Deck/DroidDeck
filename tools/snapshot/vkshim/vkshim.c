@@ -651,6 +651,8 @@ void *shim_rec_new(int cmd, size_t size, uint64_t owner) {
   return r;
 }
 
+static void layout_unneeded(uint64_t layout);
+
 static void rec_free(struct shim_rec *r) {
   if (!r) return;
   if (r->needed) {
@@ -661,6 +663,12 @@ static void rec_free(struct shim_rec *r) {
     if (r->modules[i] && !--r->modules[i]->needed && r->modules[i]->gone) rec_free(r->modules[i]);
   for (size_t i = 0; i < r->nlibraries; i++)
     if (r->libraries[i].rec && !--r->libraries[i].rec->needed && r->libraries[i].rec->gone) rec_free(r->libraries[i].rec);
+  for (size_t i = 0; i < r->ninputs; i++)
+    if (r->inputs[i].rec && !--r->inputs[i].rec->needed && r->inputs[i].rec->gone) rec_free(r->inputs[i].rec);
+  if (r->holds_sets) {
+    const VkPipelineLayoutCreateInfo *ci = ((struct rec_vkCreatePipelineLayout *)r)->pCreateInfo;
+    for (uint32_t i = 0; i < ci->setLayoutCount; i++) layout_unneeded((uint64_t)(uintptr_t)ci->pSetLayouts[i]);
+  }
   dc_free(&r->dc);
   free(r->made);
   free(r->steer);
@@ -781,6 +789,69 @@ static void modules_hold(struct shim_rec *r) {
     struct hent *e = hget((uint64_t)(uintptr_t)pipeline_stage(r, i)->module);
     r->modules[i] = e && e->rec->cmd == SHIM_vkCreateShaderModule ? e->rec : NULL;
     if (r->modules[i]) r->modules[i]->needed++;
+  }
+}
+
+// What one create info of a pipeline batch names, besides its shader stages and libraries.
+struct pipeline_fields {
+  VkPipelineLayout *layout;
+  VkRenderPass *pass;
+  VkPipelineCreateFlags *flags;
+  const void *chain;
+  VkPipeline *base;
+  int32_t *base_index;
+};
+
+#define PIPELINE_FIELDS(command)                                                \
+  do {                                                                          \
+    struct rec_##command *p = (struct rec_##command *)r;                        \
+    if (!p->pCreateInfos || index >= p->createInfoCount) return 0;              \
+    f->layout = (VkPipelineLayout *)&p->pCreateInfos[index].layout;             \
+    f->flags = (VkPipelineCreateFlags *)&p->pCreateInfos[index].flags;          \
+    f->chain = p->pCreateInfos[index].pNext;                                    \
+    f->base = (VkPipeline *)&p->pCreateInfos[index].basePipelineHandle;         \
+    f->base_index = (int32_t *)&p->pCreateInfos[index].basePipelineIndex;       \
+  } while (0)
+
+static int pipeline_fields(struct shim_rec *r, size_t index, struct pipeline_fields *f) {
+  f->pass = NULL;
+  if (r->cmd == SHIM_vkCreateComputePipelines) {
+    PIPELINE_FIELDS(vkCreateComputePipelines);
+  } else if (r->cmd == SHIM_vkCreateRayTracingPipelinesKHR) {
+    PIPELINE_FIELDS(vkCreateRayTracingPipelinesKHR);
+  } else if (r->cmd == SHIM_vkCreateGraphicsPipelines) {
+    PIPELINE_FIELDS(vkCreateGraphicsPipelines);
+    f->pass = (VkRenderPass *)&((struct rec_vkCreateGraphicsPipelines *)r)->pCreateInfos[index].renderPass;
+  } else {
+    return 0;
+  }
+  return 1;
+}
+
+// A program may destroy a pipeline layout or render pass as soon as the pipelines that name it are made.
+static void inputs_hold(struct shim_rec *r) {
+  struct pipeline_fields f;
+  size_t n = 0;
+  while (pipeline_fields(r, n, &f)) n++;
+  if (!n) return;
+  r->inputs = dc_alloc(&r->dc, 2 * n * sizeof(*r->inputs));
+  if (!r->inputs) {
+    recs_incomplete = 1;
+    return;
+  }
+  r->ninputs = 2 * n;
+  for (size_t i = 0; i < r->ninputs; i++) {
+    struct shim_input *in = &r->inputs[i];
+    pipeline_fields(r, i / 2, &f);
+    in->at = i % 2 ? (void *)f.pass : (void *)f.layout;
+    in->rec = NULL;
+    uint64_t h = 0;
+    if (in->at) memcpy(&h, in->at, sizeof(h));
+    struct hent *e = h ? hget(h) : NULL;
+    VkObjectType want = i % 2 ? VK_OBJECT_TYPE_RENDER_PASS : VK_OBJECT_TYPE_PIPELINE_LAYOUT;
+    if (!e || shim_cmd_objtype[e->rec->cmd] != want) continue;
+    in->rec = e->rec;
+    in->rec->needed++;
   }
 }
 
@@ -989,7 +1060,9 @@ void shim_created(struct shim_rec *r, VkResult res, const uint64_t *handles, siz
       struct obj_state *ls = ci->pSetLayouts[i] ? state_get((uint64_t)(uintptr_t)ci->pSetLayouts[i], 0) : NULL;
       if (ls) ls->needed++;
     }
+    r->holds_sets = 1;
   } else if (type == VK_OBJECT_TYPE_PIPELINE) {
+    inputs_hold(r);
     modules_hold(r);
     libraries_hold(r);
   }
@@ -2020,9 +2093,6 @@ static void handle_died_inner(uint64_t h, int may_prune) {
   VkObjectType type = shim_cmd_objtype[r->cmd];
   if (type == VK_OBJECT_TYPE_DESCRIPTOR_SET) {
     layout_unneeded(set_layout);
-  } else if (type == VK_OBJECT_TYPE_PIPELINE_LAYOUT) {
-    const VkPipelineLayoutCreateInfo *ci = ((struct rec_vkCreatePipelineLayout *)r)->pCreateInfo;
-    for (uint32_t i = 0; i < ci->setLayoutCount; i++) layout_unneeded((uint64_t)(uintptr_t)ci->pSetLayouts[i]);
   }
   for (size_t i = 0; i < r->nmade; i++)
     if (r->made[i].live && r->made[i].handle) return;
@@ -3490,6 +3560,69 @@ static int modules_make(struct shim_rec *r, VkShaderModule **made) {
   return 0;
 }
 
+static void inputs_drop(struct shim_rec *r, uint64_t *made) {
+  VkDevice dev = (VkDevice)(uintptr_t)r->owner;
+  for (size_t i = 0; made && i < r->ninputs; i++) {
+    if (!made[i]) continue;
+    if (i % 2)
+      down.vkDestroyRenderPass(dev, (VkRenderPass)(uintptr_t)made[i], &heap_callbacks);
+    else
+      down.vkDestroyPipelineLayout(dev, (VkPipelineLayout)(uintptr_t)made[i], &heap_callbacks);
+    memset(r->inputs[i].at, 0, sizeof(*made));
+  }
+  free(made);
+}
+
+static VkResult input_again(struct shim_rec *in, uint64_t *made) {
+  VkDevice dev = (VkDevice)(uintptr_t)in->owner;
+  if (in->cmd == SHIM_vkCreatePipelineLayout)
+    return down.vkCreatePipelineLayout(dev, ((struct rec_vkCreatePipelineLayout *)in)->pCreateInfo, &heap_callbacks,
+                                       (VkPipelineLayout *)made);
+  if (in->cmd == SHIM_vkCreateRenderPass)
+    return down.vkCreateRenderPass(dev, ((struct rec_vkCreateRenderPass *)in)->pCreateInfo, &heap_callbacks,
+                                   (VkRenderPass *)made);
+  return down.vkCreateRenderPass2(dev, ((struct rec_vkCreateRenderPass2 *)in)->pCreateInfo, &heap_callbacks,
+                                  (VkRenderPass *)made);
+}
+
+// The destroyed layouts and render passes of a pipeline, made for the length of its replay.
+static int inputs_make(struct shim_rec *r, uint64_t **made) {
+  *made = NULL;
+  size_t gone = 0;
+  for (size_t i = 0; i < r->ninputs; i++) gone += r->inputs[i].rec && r->inputs[i].rec->gone;
+  if (!gone) return 0;
+  *made = calloc(r->ninputs, sizeof(**made));
+  if (!*made) return -1;
+  for (size_t i = 0; i < r->ninputs; i++) {
+    if (!r->inputs[i].rec || !r->inputs[i].rec->gone) continue;
+    VkResult res = input_again(r->inputs[i].rec, &(*made)[i]);
+    if (res < 0) {
+      shim_log("restore: a destroyed pipeline layout or render pass was not made again: %d", res);
+      (*made)[i] = 0;
+      inputs_drop(r, *made);
+      *made = NULL;
+      return -1;
+    }
+    memcpy(r->inputs[i].at, &(*made)[i], sizeof(**made));
+  }
+  return 0;
+}
+
+// A derivative is only a hint: one that would name a pipeline this replay does not have is made on its own.
+static void derivation_drop(struct pipeline_fields *f) {
+  VkPipelineCreateFlags2CreateInfo *f2 = chain_find(f->chain, VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO);
+  if (f2) f2->flags &= ~VK_PIPELINE_CREATE_2_DERIVATIVE_BIT;
+  *f->flags &= ~VK_PIPELINE_CREATE_DERIVATIVE_BIT;
+  *f->base = VK_NULL_HANDLE;
+  *f->base_index = -1;
+}
+
+static void bases_check(struct shim_rec *r) {
+  struct pipeline_fields f;
+  for (size_t i = 0; pipeline_fields(r, i, &f); i++)
+    if (!made_before((uint64_t)(uintptr_t)*f.base, r)) derivation_drop(&f);
+}
+
 static void cache_check(struct shim_rec *r) {
   VkPipelineCache *cache = r->cmd == SHIM_vkCreateComputePipelines    ? &((struct rec_vkCreateComputePipelines *)r)->pipelineCache
                            : r->cmd == SHIM_vkCreateGraphicsPipelines ? &((struct rec_vkCreateGraphicsPipelines *)r)->pipelineCache
@@ -3513,11 +3646,25 @@ static int library_again(struct shim_rec *r, uint32_t index) {
   }
   if (r->again[index]) return 0;
   VkShaderModule *modules = NULL;
+  uint64_t *inputs = NULL;
   cache_check(r);
-  if (libraries_make(r) != 0 || modules_make(r, &modules) != 0) return -1;
+  if (libraries_make(r) != 0 || modules_make(r, &modules) != 0 || inputs_make(r, &inputs) != 0) {
+    modules_drop(r, modules);
+    return -1;
+  }
+  // Made alone, so an index into the recorded batch means nothing; the record stays as it was.
+  VkGraphicsPipelineCreateInfo one = g->pCreateInfos[index];
+  VkPipelineCreateFlags2CreateInfo *f2 = chain_find(one.pNext, VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO);
+  VkPipelineCreateFlags2 kept = f2 ? f2->flags : 0;
+  if (one.basePipelineIndex != -1 || !made_before((uint64_t)(uintptr_t)one.basePipelineHandle, r)) {
+    struct pipeline_fields f = {NULL, NULL, &one.flags, one.pNext, &one.basePipelineHandle, &one.basePipelineIndex};
+    derivation_drop(&f);
+  }
   VkPipeline made = VK_NULL_HANDLE;
-  VkResult res = down.vkCreateGraphicsPipelines((VkDevice)(uintptr_t)r->owner, g->pipelineCache, 1, &g->pCreateInfos[index],
-                                                &heap_callbacks, &made);
+  VkResult res = down.vkCreateGraphicsPipelines((VkDevice)(uintptr_t)r->owner, g->pipelineCache, 1, &one, &heap_callbacks,
+                                                &made);
+  if (f2) f2->flags = kept;
+  inputs_drop(r, inputs);
   modules_drop(r, modules);
   if (!made) {
     shim_log("restore: a destroyed pipeline library was not made again: %d", res);
@@ -3575,9 +3722,14 @@ static int replay_create(struct shim_rec *r) {
     if (!made_before((uint64_t)(uintptr_t)info->oldSwapchain, r)) info->oldSwapchain = VK_NULL_HANDLE;
   }
   VkShaderModule *modules = NULL;
+  uint64_t *inputs = NULL;
   if (t == VK_OBJECT_TYPE_PIPELINE) {
     cache_check(r);
-    if (libraries_make(r) != 0 || modules_make(r, &modules) != 0) return -1;
+    bases_check(r);
+    if (libraries_make(r) != 0 || modules_make(r, &modules) != 0 || inputs_make(r, &inputs) != 0) {
+      modules_drop(r, modules);
+      return -1;
+    }
   }
   // the loader's dispatch pointers, which a fresh object would not have
   size_t n = dispatchable(t) ? r->nmade : 0;
@@ -3594,6 +3746,7 @@ static int replay_create(struct shim_rec *r) {
   shim_replay(r);
   steer_plan = NULL;
   steer_count = 0;
+  inputs_drop(r, inputs);
   modules_drop(r, modules);
   if (r->replay_result < 0) {
     shim_log("replay of %s failed: %d", shim_cmd_names[r->cmd], r->replay_result);

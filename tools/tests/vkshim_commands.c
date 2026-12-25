@@ -291,6 +291,208 @@ static void pipelines_outlive_libraries(void) {
   assert(records() == before && !recs_incomplete);
 }
 
+// A driver that checks what it is handed: every object a create info names is one that lives.
+static uint8_t dep_live[10000];
+static uint64_t next_dep = 6000, next_part = 7000;
+static int fail_layout, deps_made;
+
+static VkResult create_checked_layout(VkDevice dev, const VkPipelineLayoutCreateInfo *info, const VkAllocationCallbacks *alloc,
+                                      VkPipelineLayout *out) {
+  if (fail_layout) return VK_ERROR_OUT_OF_HOST_MEMORY;
+  for (uint32_t i = 0; i < info->setLayoutCount; i++) assert(dep_live[(uintptr_t)info->pSetLayouts[i]]);
+  dep_live[next_dep] = 1;
+  *out = (VkPipelineLayout)next_dep++;
+  deps_made++;
+  return VK_SUCCESS;
+}
+
+static VkResult create_checked_set_layout(VkDevice dev, const VkDescriptorSetLayoutCreateInfo *info,
+                                          const VkAllocationCallbacks *alloc, VkDescriptorSetLayout *out) {
+  dep_live[next_dep] = 1;
+  *out = (VkDescriptorSetLayout)next_dep++;
+  return VK_SUCCESS;
+}
+
+static VkResult create_checked_pass(VkDevice dev, const VkRenderPassCreateInfo *info, const VkAllocationCallbacks *alloc,
+                                    VkRenderPass *out) {
+  dep_live[next_dep] = 1;
+  *out = (VkRenderPass)next_dep++;
+  deps_made++;
+  return VK_SUCCESS;
+}
+
+static VkResult create_checked_pass2(VkDevice dev, const VkRenderPassCreateInfo2 *info, const VkAllocationCallbacks *alloc,
+                                     VkRenderPass *out) {
+  dep_live[next_dep] = 1;
+  *out = (VkRenderPass)next_dep++;
+  deps_made++;
+  return VK_SUCCESS;
+}
+
+static void destroy_checked(uint64_t h) {
+  assert(dep_live[h]);
+  dep_live[h] = 0;
+}
+
+static void destroy_checked_layout(VkDevice dev, VkPipelineLayout h, const VkAllocationCallbacks *alloc) {
+  destroy_checked((uintptr_t)h);
+}
+static void destroy_checked_set_layout(VkDevice dev, VkDescriptorSetLayout h, const VkAllocationCallbacks *alloc) {
+  destroy_checked((uintptr_t)h);
+}
+static void destroy_checked_pass(VkDevice dev, VkRenderPass h, const VkAllocationCallbacks *alloc) {
+  destroy_checked((uintptr_t)h);
+}
+static void destroy_checked_pipeline(VkDevice dev, VkPipeline h, const VkAllocationCallbacks *alloc) {
+  destroy_checked((uintptr_t)h);
+}
+
+// Libraries get a new handle each time; any other pipeline is the one its subpass names.
+static VkResult create_checked(VkDevice dev, VkPipelineCache cache, uint32_t n, const VkGraphicsPipelineCreateInfo *info,
+                               const VkAllocationCallbacks *alloc, VkPipeline *out) {
+  for (uint32_t i = 0; i < n; i++) {
+    const VkPipelineCreateFlags2CreateInfo *f2 =
+        chain_find(info[i].pNext, VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO);
+    int derivative = f2 ? !!(f2->flags & VK_PIPELINE_CREATE_2_DERIVATIVE_BIT)
+                        : !!(info[i].flags & VK_PIPELINE_CREATE_DERIVATIVE_BIT);
+    if (derivative && info[i].basePipelineHandle)
+      assert(info[i].basePipelineIndex == -1 && dep_live[(uintptr_t)info[i].basePipelineHandle]);
+    else if (derivative)
+      assert(info[i].basePipelineIndex >= 0 && info[i].basePipelineIndex < (int32_t)i);
+    assert(!info[i].layout || dep_live[(uintptr_t)info[i].layout]);
+    assert(!info[i].renderPass || dep_live[(uintptr_t)info[i].renderPass]);
+    const VkPipelineLibraryCreateInfoKHR *l = chain_find(info[i].pNext, VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR);
+    for (uint32_t k = 0; l && k < l->libraryCount; k++) assert(dep_live[(uintptr_t)l->pLibraries[k]]);
+    uint64_t made = info[i].flags & VK_PIPELINE_CREATE_LIBRARY_BIT_KHR ? next_part++ : 8000 + info[i].subpass;
+    dep_live[made] = 1;
+    out[i] = (VkPipeline)made;
+  }
+  return VK_SUCCESS;
+}
+
+static size_t live_in(uint64_t from, uint64_t to) {
+  size_t n = 0;
+  for (uint64_t h = from; h < to; h++) n += dep_live[h];
+  return n;
+}
+
+static void checked_driver(void) {
+  down.vkCreatePipelineLayout = create_checked_layout;
+  down.vkDestroyPipelineLayout = destroy_checked_layout;
+  down.vkCreateDescriptorSetLayout = create_checked_set_layout;
+  down.vkDestroyDescriptorSetLayout = destroy_checked_set_layout;
+  down.vkCreateRenderPass = create_checked_pass;
+  down.vkCreateRenderPass2 = create_checked_pass2;
+  down.vkDestroyRenderPass = destroy_checked_pass;
+  down.vkCreateGraphicsPipelines = create_checked;
+  down.vkDestroyPipeline = destroy_checked_pipeline;
+}
+
+static void libraries_outlive_layouts_and_passes(void) {
+  VkDevice dev = (VkDevice)4;
+  size_t before = records();
+  checked_driver();
+  VkDescriptorSetLayoutCreateInfo sci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+  VkDescriptorSetLayout set;
+  assert(CALL(vkCreateDescriptorSetLayout)(dev, &sci, NULL, &set) == VK_SUCCESS);
+  VkPipelineLayoutCreateInfo lci = {
+      .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1, .pSetLayouts = &set};
+  VkPipelineLayout a, b;
+  assert(CALL(vkCreatePipelineLayout)(dev, &lci, NULL, &a) == VK_SUCCESS);
+  assert(CALL(vkCreatePipelineLayout)(dev, &lci, NULL, &b) == VK_SUCCESS);
+  VkRenderPassCreateInfo pci = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+  VkRenderPassCreateInfo2 pci2 = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO_2};
+  VkRenderPass pass, pass2;
+  assert(CALL(vkCreateRenderPass)(dev, &pci, NULL, &pass) == VK_SUCCESS);
+  assert(CALL(vkCreateRenderPass2)(dev, &pci2, NULL, &pass2) == VK_SUCCESS);
+  VkGraphicsPipelineCreateInfo part = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+                                       .flags = VK_PIPELINE_CREATE_LIBRARY_BIT_KHR,
+                                       .layout = a,
+                                       .renderPass = pass};
+  VkPipeline library, linked;
+  assert(CALL(vkCreateGraphicsPipelines)(dev, VK_NULL_HANDLE, 1, &part, NULL, &library) == VK_SUCCESS);
+  VkPipelineLibraryCreateInfoKHR from = {VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR, NULL, 1, &library};
+  VkGraphicsPipelineCreateInfo info = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+                                       .pNext = &from,
+                                       .layout = b,
+                                       .renderPass = pass2,
+                                       .subpass = 1};
+  assert(CALL(vkCreateGraphicsPipelines)(dev, VK_NULL_HANDLE, 1, &info, NULL, &linked) == VK_SUCCESS);
+  struct shim_rec *lr = hget((uintptr_t)linked)->rec;
+  deps_made = 0;
+  assert(!replay_create(lr) && !deps_made);
+  libraries_drop();
+
+  CALL(vkDestroyPipeline)(dev, library, NULL);
+  CALL(vkDestroyPipelineLayout)(dev, a, NULL);
+  CALL(vkDestroyPipelineLayout)(dev, b, NULL);
+  CALL(vkDestroyRenderPass)(dev, pass, NULL);
+  CALL(vkDestroyRenderPass)(dev, pass2, NULL);
+  CALL(vkDestroyDescriptorSetLayout)(dev, set, NULL);
+  assert(dep_live[(uintptr_t)set]);
+  for (int again = 0; again < 2; again++) {
+    assert(!replay_create(lr));
+    libraries_drop();
+    assert(live_in(6000, next_dep) == 1 && !live_in(7000, next_part));
+  }
+  fail_layout = 1;
+  assert(replay_create(lr) == -1);
+  fail_layout = 0;
+  libraries_drop();
+  assert(live_in(6000, next_dep) == 1 && !live_in(7000, next_part));
+  CALL(vkDestroyPipeline)(dev, linked, NULL);
+  assert(!dep_live[(uintptr_t)set] && records() == before && !recs_incomplete);
+}
+
+static void pipelines_made_again_do_not_name_gone_bases(void) {
+  VkDevice dev = (VkDevice)4;
+  size_t before = records();
+  checked_driver();
+  VkPipelineCreateFlags2CreateInfo flags2 = {
+      VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO, NULL,
+      VK_PIPELINE_CREATE_2_LIBRARY_BIT_KHR | VK_PIPELINE_CREATE_2_DERIVATIVE_BIT};
+  VkGraphicsPipelineCreateInfo part[2] = {
+      {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+       .flags = VK_PIPELINE_CREATE_ALLOW_DERIVATIVES_BIT,
+       .basePipelineIndex = -1,
+       .subpass = 2},
+      {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+       .pNext = &flags2,
+       .flags = VK_PIPELINE_CREATE_LIBRARY_BIT_KHR | VK_PIPELINE_CREATE_DERIVATIVE_BIT,
+       .basePipelineIndex = 0}};
+  VkPipeline made[2], library[2], linked, child;
+  assert(CALL(vkCreateGraphicsPipelines)(dev, VK_NULL_HANDLE, 2, part, NULL, made) == VK_SUCCESS);
+  VkGraphicsPipelineCreateInfo of = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+                                     .flags = VK_PIPELINE_CREATE_LIBRARY_BIT_KHR | VK_PIPELINE_CREATE_DERIVATIVE_BIT,
+                                     .basePipelineHandle = made[0],
+                                     .basePipelineIndex = -1};
+  library[0] = made[1];
+  assert(CALL(vkCreateGraphicsPipelines)(dev, VK_NULL_HANDLE, 1, &of, NULL, &library[1]) == VK_SUCCESS);
+  VkPipelineLibraryCreateInfoKHR from = {VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR, NULL, 2, library};
+  VkGraphicsPipelineCreateInfo info = {
+      .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext = &from, .basePipelineIndex = -1, .subpass = 3};
+  assert(CALL(vkCreateGraphicsPipelines)(dev, VK_NULL_HANDLE, 1, &info, NULL, &linked) == VK_SUCCESS);
+  of.flags = VK_PIPELINE_CREATE_DERIVATIVE_BIT;
+  of.subpass = 4;
+  assert(CALL(vkCreateGraphicsPipelines)(dev, VK_NULL_HANDLE, 1, &of, NULL, &child) == VK_SUCCESS);
+  struct shim_rec *lr = hget((uintptr_t)linked)->rec, *cr = hget((uintptr_t)child)->rec;
+  struct rec_vkCreateGraphicsPipelines *kept = (struct rec_vkCreateGraphicsPipelines *)hget((uintptr_t)made[1])->rec;
+  CALL(vkDestroyPipeline)(dev, made[0], NULL);
+  CALL(vkDestroyPipeline)(dev, made[1], NULL);
+  CALL(vkDestroyPipeline)(dev, library[1], NULL);
+  assert(!replay_create(lr));
+  libraries_drop();
+  const VkPipelineCreateFlags2CreateInfo *f2 = kept->pCreateInfos[1].pNext;
+  assert(kept->pCreateInfos[1].basePipelineIndex == 0 &&
+         kept->pCreateInfos[1].flags == (VK_PIPELINE_CREATE_LIBRARY_BIT_KHR | VK_PIPELINE_CREATE_DERIVATIVE_BIT) &&
+         f2->flags == flags2.flags);
+  // a pipeline whose base is gone is not handed the dead handle either
+  assert(!replay_create(cr));
+  CALL(vkDestroyPipeline)(dev, linked, NULL);
+  CALL(vkDestroyPipeline)(dev, child, NULL);
+  assert(records() == before && !recs_incomplete);
+}
+
 static VkSwapchainKHR expected_old, created;
 
 static VkResult create_swapchain(VkDevice dev, const VkSwapchainCreateInfoKHR *info, const VkAllocationCallbacks *alloc,
@@ -1752,6 +1954,8 @@ int main(void) {
   swapchain_replay(1);
   pipelines_outlive_modules();
   pipelines_outlive_libraries();
+  libraries_outlive_layouts_and_passes();
+  pipelines_made_again_do_not_name_gone_bases();
   descriptor_updates();
   descriptor_copy_and_mutable_updates();
   copies_from_immutable_samplers();
