@@ -73,6 +73,7 @@ the animation, not this task.
 Big Picture zooms the focused game's picture for 50 s with keyframes that also move
 `transform-origin`, which Chromium runs on the renderer's main thread. `droiddeck-steam-compat`
 rewrites such a zoom into plain transforms along the same path, which run on the compositor, and
-pauses it while its picture is faded out, resuming at the time it would have reached. On the
+ends it while its picture is faded out (Chromium keeps drawing for a paused compositor
+animation), restarting it at the time it would have reached. On the
 Retroid Pocket Duo, screenshots of both held at 6, 16 and 24.5 s differ by at most 2 of 255.
 The home screen's resting CPU is the same with and without it.

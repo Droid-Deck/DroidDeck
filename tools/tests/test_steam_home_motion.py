@@ -151,14 +151,15 @@ class MotionScriptTest(unittest.TestCase):
 
     def test_a_faded_out_picture_stops_and_returns_where_it_would_have_been(self):
         out = self.run_script("hides")
-        self.assertEqual((out["hidden"], out["shown"], out["at"], out["observers"]), ("paused", "running", 9000, 0))
+        # Chromium keeps drawing for a paused compositor animation, so a hidden picture's zoom must be neither paused nor running.
+        self.assertEqual((out["hidden"], out["shown"], out["at"], out["observers"]), ("finished", "running", 9000, 0))
 
     def test_a_render_that_shows_nothing_leaves_it_stopped(self):
-        self.assertEqual(self.run_script("hides")["rerender"], "paused")
+        self.assertEqual(self.run_script("hides")["rerender"], "finished")
 
     def test_a_picture_shown_after_its_zoom_would_have_ended_is_finished(self):
         out = self.run_script("late")
-        self.assertEqual((out["hidden"], out["shown"]), ("paused", "finished"))
+        self.assertEqual((out["hidden"], out["shown"]), ("finished", "finished"))
 
     def test_a_visible_picture_is_never_stopped(self):
         for scenario in ("fades-in", "sibling"):
