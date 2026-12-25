@@ -412,7 +412,7 @@ object ProtonExtras {
     }
 
     fun install(context: Context, tool: Tool, cancelled: java.util.function.BooleanSupplier? = null,
-                startingSession: Boolean = false, onSelected: (String) -> Unit = {},
+                startingSession: Boolean = false, onSelected: ((String) -> Unit)? = null,
                 onProgress: (String, Int) -> Unit): String? {
         if (!acquireProtonInstallLock(installLock, cancelled)) return context.getString(R.string.pextra_interrupted)
         var attempted = false
@@ -565,7 +565,7 @@ object ProtonExtras {
         context: Context,
         tool: Tool,
         cancelled: java.util.function.BooleanSupplier? = null,
-        onSelected: (String) -> Unit = {},
+        onSelected: ((String) -> Unit)? = null,
         onProgress: (String, Int) -> Unit,
     ): String? {
         if (!acquireProtonInstallLock(installLock, cancelled)) return context.getString(R.string.pextra_interrupted)
@@ -590,7 +590,7 @@ object ProtonExtras {
         context: Context,
         tool: Tool,
         cancelled: java.util.function.BooleanSupplier?,
-        onSelected: (String) -> Unit,
+        onSelected: ((String) -> Unit)?,
         onProgress: (String, Int) -> Unit,
     ): String? {
         archiveRejected = false
@@ -598,7 +598,7 @@ object ProtonExtras {
         val asset = newestAsset(context, tool) { releases(tool, cancelled) }
         if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
         if (asset == null) return context.getString(R.string.pextra_no_release, tool.name, tool.arch)
-        onSelected(asset.tag)
+        onSelected?.invoke(asset.tag)
         val downloads = File(context.filesDir, "proton-downloads").apply { mkdirs() }
         val archive = File(downloads, "${tool.id}-${asset.name}")
         removeSuperseded(downloads, tool, archive)
@@ -612,7 +612,7 @@ object ProtonExtras {
     }
 
     private fun installNow(context: Context, tool: Tool, cancelled: java.util.function.BooleanSupplier?,
-                           startingSession: Boolean, onSelected: (String) -> Unit,
+                           startingSession: Boolean, onSelected: ((String) -> Unit)?,
                            onProgress: (String, Int) -> Unit): String? {
         archiveRejected = false
         if (SessionState.running) return context.getString(R.string.pextra_stop_session)
@@ -623,7 +623,7 @@ object ProtonExtras {
         val asset = newestAsset(context, tool) { releases(tool, cancelled) }
         if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
         if (asset == null) return context.getString(R.string.pextra_no_release, tool.name, tool.arch)
-        onSelected(asset.tag)
+        onSelected?.invoke(asset.tag)
         val downloads = File(context.filesDir, "proton-downloads").apply { mkdirs() }
         val archive = File(downloads, "${tool.id}-${asset.name}")
         removeSuperseded(downloads, tool, archive)

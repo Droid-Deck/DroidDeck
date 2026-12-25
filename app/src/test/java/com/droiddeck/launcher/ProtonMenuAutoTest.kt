@@ -73,6 +73,7 @@ class ProtonMenuAutoTest {
         menu.protonStage = null
         menu.protonPercent = -1
         menu.protonCancellable = false
+        menu.resetPrefetchForTest()
         menu.experimentalRefresh = { emptyList() }
         menu.installer = { tool, _, progress ->
             progress("Installing ${tool.name}", 50)
@@ -87,6 +88,7 @@ class ProtonMenuAutoTest {
         menu.protonStage = null
         menu.protonPercent = -1
         menu.protonCancellable = false
+        menu.resetPrefetchForTest()
         SessionPrefs.setProtonAutoUpdates(activity, true)
         activity.getSharedPreferences("proton-auto-updates", android.content.Context.MODE_PRIVATE).edit().clear().commit()
         File(activity.filesDir, "proton-downloads").deleteRecursively()
@@ -869,7 +871,7 @@ class ProtonMenuAutoTest {
         SessionPrefs.setProtonAutoUpdates(activity, false)
         menu.setAutoUpdatesEnabled(false)
         assertTrue(autoCancelled.await(5, TimeUnit.SECONDS))
-        waitUntil { menu.protonRows.singleOrNull { it.id == "droiddeck" }?.paused == true }
+        waitUntil { !menu.isPrefetchActive() && menu.protonRows.singleOrNull { it.id == "droiddeck" }?.paused == true }
 
         val forcedEntered = CountDownLatch(1)
         val forcedFinish = CountDownLatch(1)
@@ -884,7 +886,7 @@ class ProtonMenuAutoTest {
         assertTrue(forcedEntered.await(5, TimeUnit.SECONDS))
         menu.setAutoUpdatesEnabled(false)
         forcedFinish.countDown()
-        waitUntil { !forcedSawCancel && menu.protonRows.singleOrNull { it.id == "droiddeck" }?.paused == false }
+        waitUntil { !menu.isPrefetchActive() && !forcedSawCancel && menu.protonRows.singleOrNull { it.id == "droiddeck" }?.paused == false }
         assertFalse(forcedSawCancel)
     }
 
@@ -908,7 +910,7 @@ class ProtonMenuAutoTest {
         assertTrue("partial archive must remain until prefetch stops", archive.isFile)
         assertTrue("resume metadata must remain until prefetch stops", resume.isFile)
         release.countDown()
-        waitUntil { !archive.exists() && !resume.exists() }
+        waitUntil { !archive.exists() && !resume.exists() && !menu.isPrefetchActive() }
         assertTrue(existedUntilExit)
     }
 }
