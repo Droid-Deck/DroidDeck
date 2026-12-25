@@ -602,6 +602,7 @@ class EaTest {
         assertEquals("[HKEY_LOCAL_MACHINE\\SOFTWARE\\EA\\Install Dir]two.exe", found.getString("path"))
         assertEquals("-w", found.getString("parameters"))
         assertEquals("22", found.getString("contentId"))
+        assertEquals("DR:2", found.getString("offerId"))
         assertEquals("no-launcher", EaLaunch.launcher(listOf("OFB-EAST:1"), offers).getString("reason"))
     }
 

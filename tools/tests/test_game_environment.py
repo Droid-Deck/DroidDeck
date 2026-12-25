@@ -2353,13 +2353,45 @@ class GameEnvironmentTest(unittest.TestCase):
             ]))
             self.assertEqual(reg.read_text(), text)
 
+    def test_the_ea_app_is_offered_again_once_ea_names_no_program(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / "steamapps/common/Older"
+            (folder / "__Installer/LOC").mkdir(parents=True)
+            (folder / "Older.exe").write_bytes(b"MZ")
+            (folder / "__Installer/LOC/OFB-EAST12345.dat").write_bytes(b"")
+            (folder / "__Installer/installerdata.xml").write_text(
+                '<game gameVersion="1.0" manifestVersion="2.1"><contentIDs><contentID>1</contentID></contentIDs></game>')
+            script = root / "legacycompat/evaluatorscript_1328660.vdf"
+            script.parent.mkdir(parents=True)
+            script.write_text(self.EA_SCRIPT % ("Z:" + str(folder).replace("/", "\\")).replace("\\", "\\\\"))
+            prefix = root / "compatdata/1328660/pfx"
+            prefix.mkdir(parents=True)
+            reg = prefix / "system.reg"
+            reg.write_text("WINE REGISTRY Version 2\n")
+            env = {"STEAM_COMPAT_CLIENT_INSTALL_PATH": str(root), "STEAM_COMPAT_DATA_PATH": str(prefix.parent),
+                   "DD_LAUNCH_DIR": str(root / "session")}
+            store = MODULE["load_store_launch"]()
+            launcher = {"ok": True, "path": "Older.exe"}
+            ask = lambda channel, request, timeout=5.0: {"ok": True, "signedIn": True} if request["op"] == "ea-signed-in" else launcher
+            store["steam_ea_manifest"].__globals__["ask"] = ask
+            store["ask"] = ask
+            evaluator = [str(root / "proton"), "run", str(root / "legacycompat/iscriptevaluator.exe"), "legacycompat\\evaluatorscript_1328660.vdf"]
+            with patch.dict(MODULE["mark_install_scripts"].__globals__, {"load_store_launch": lambda: store}), \
+                 patch.object(MODULE["mark_install_scripts"].__globals__["subprocess"], "run"):
+                for launcher, seeded in (({"ok": True, "path": "Older.exe"}, True), (None, True), ({"ok": False, "reason": "no-launcher"}, False)):
+                    with self.subTest(launcher=launcher):
+                        MODULE["mark_install_scripts"](evaluator, env)
+                        self.assertEqual(seeded, '"InstallSuccessful"="true"' in reg.read_text())
+                        self.assertEqual(seeded, (prefix / MODULE["EA_GUARDS"]).exists())
+
     def test_an_older_ea_title_skips_the_ea_app_only_with_a_program_from_ea(self):
         path = "[HKEY_LOCAL_MACHINE\\SOFTWARE\\EA\\Install Dir]Older.exe"
         cases = (
             (True, {"ok": True, "path": path}, True),
             (True, {"ok": True, "path": "Other.exe"}, False),
-            (True, {"ok": False, "reason": "no-launcher"}, None),
-            (True, None, None),
+            (True, {"ok": False, "reason": "no-launcher"}, False),
+            (True, None, False),
             (False, {"ok": True, "path": path}, False),
         )
         for signed_in, launcher, expected in cases:

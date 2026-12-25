@@ -110,7 +110,7 @@ object EaLaunch {
         val offer = wanted.firstNotNullOfOrNull { id -> found.firstOrNull { it.offerId == id && it.executePathOverride.isNotEmpty() } }
             ?: return JSONObject().put("ok", false).put("reason", "no-launcher")
         return JSONObject().put("ok", true).put("path", offer.executePathOverride)
-            .put("parameters", offer.executeParameters).put("contentId", offer.contentId)
+            .put("parameters", offer.executeParameters).put("contentId", offer.contentId).put("offerId", offer.offerId)
     }
 
     /** Steam's copy of an EA game, which Steam would hand to the EA app; the env comes back in the reply. */

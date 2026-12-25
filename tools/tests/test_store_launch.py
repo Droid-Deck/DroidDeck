@@ -661,13 +661,50 @@ class SteamEa(unittest.TestCase):
                 self.assertEqual((0, []), (result, prepared))
                 self.assertFalse((data / store.STEAM_EA_LAUNCHER).exists())
 
+    def test_the_offer_ea_names_the_program_for_is_the_one_that_starts(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder, data = self.older_steam_copy(root)
+            (folder / '__Installer/LOC/DR777.dat').write_text('')
+            answer = {'ok': True, 'path': 'Bin/Older.exe', 'parameters': '', 'contentId': '222', 'offerId': 'OFB-EAST:12345'}
+            with patch.object(store, 'ask', return_value=answer):
+                manifest = store.steam_ea_manifest(folder, str(data), str(Path(root) / 'session'))
+            self.assertEqual((['OFB-EAST:12345', 'DR:777'], ['222', '111']), (manifest['offers'], manifest['contentIds']))
+
+    def test_the_program_ea_named_before_is_used_when_ea_does_not_answer(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder, data = self.older_steam_copy(root)
+            named = {'ok': True, 'path': 'Bin/Older.exe', 'parameters': '-w', 'contentId': '222', 'offerId': 'OFB-EAST:12345'}
+            started = lambda answer: store.steam_ea_manifest(folder, str(data), str(Path(root) / 'session'))
+            for answer, exe in ((None, None), (named, 'Older.exe'), (None, 'Older.exe'), ({'ok': False, 'reason': 'failed'}, 'Older.exe'),
+                                ({'ok': False, 'reason': 'no-launcher'}, None), (None, None)):
+                with self.subTest(answer=answer), patch.object(store, 'ask', return_value=answer):
+                    found = started(answer)['exe']
+                    self.assertEqual(exe, found and found.name)
+            with patch.object(store, 'ask', return_value=named):
+                started(named)
+            (folder / '__Installer/LOC/DR777.dat').write_text('')
+            with patch.object(store, 'ask', side_effect=OSError):
+                self.assertIsNone(started(None)['exe'])
+
+    def test_a_program_outside_the_game_folder_is_not_started(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder, _ = self.older_steam_copy(root)
+            other = folder.parent / 'Other'
+            other.mkdir()
+            (other / 'Game.exe').write_text('')
+            (folder / 'Linked').symlink_to(other)
+            for path in ('..\\Other\\Game.exe', 'Bin/../../Other/Game.exe', 'Linked\\Game.exe'):
+                with self.subTest(path=path):
+                    self.assertIsNone(store.ea_program(folder, '[HKEY_LOCAL_MACHINE\\SOFTWARE\\EA\\Install Dir]' + path))
+            self.assertEqual(folder / 'Bin/Older.exe', store.ea_program(folder, 'bin\\OLDER.EXE'))
+
     def test_a_manifest_with_its_own_program_does_not_ask_ea(self):
         with tempfile.TemporaryDirectory() as root:
             folder, _ = self.steam_copy(root)
             with patch.object(store, 'ask') as ask:
-                self.assertEqual(folder / 'Titanfall2.exe', store.steam_ea_manifest(folder, str(Path(root) / 'session'))['exe'])
+                self.assertEqual(folder / 'Titanfall2.exe', store.steam_ea_manifest(folder, root, str(Path(root) / 'session'))['exe'])
                 (folder / 'Titanfall2.exe').unlink()
-                self.assertIsNone(store.steam_ea_manifest(folder, str(Path(root) / 'session'))['exe'])
+                self.assertIsNone(store.steam_ea_manifest(folder, root, str(Path(root) / 'session'))['exe'])
             ask.assert_not_called()
 
     def launch_locale(self, root, locales, appmanifest=None, steam_language=None):
