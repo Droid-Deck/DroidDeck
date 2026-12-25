@@ -1003,14 +1003,17 @@ dd_stretch_game_screen() {
   [ "$idx" = 1 ] && [ "${w}x${h}" = "$2" ] && [ "${super:-0}" = 0 ] || return 1
   xprop -root -f GAMESCOPE_XWAYLAND_MODE_CONTROL 32c -set GAMESCOPE_XWAYLAND_MODE_CONTROL "$idx, ${3%x*}, ${3#*x}, 1" 2>/dev/null
 }
-# Steam's default game size has the phone's shape. A user choice of exactly that size cannot be told apart.
+# gamescope deletes a mode request once it is applied, so the game screen's own size is the reliable one to check.
+# A user choice of exactly the seeded size cannot be told apart.
 dd_monitor_game_screen() {
-  local idx w h _ from to
-  IFS=', ' read -r idx w h _ <<<"$1"
+  local size from to
   read -r from to 2>/dev/null < "${DD_LAUNCH_DIR:-}/monitor-game-size" || return 1
-  [ "$idx" = 1 ] && [ "${w}x${h}" = "$from" ] && [ -n "$to" ] || return 1
-  xprop -root -f GAMESCOPE_XWAYLAND_MODE_CONTROL 32c -set GAMESCOPE_XWAYLAND_MODE_CONTROL "$idx, ${to%x*}, ${to#*x}, 0" 2>/dev/null \
-    && echo "== monitor: the default game size $from has the phone's shape, set to $to"
+  [ -n "$to" ] && [ "${STEAM_GAME_DISPLAY_0:-$DISPLAY}" != "$DISPLAY" ] || return 1
+  size=$(DISPLAY=$STEAM_GAME_DISPLAY_0 xwininfo -root 2>/dev/null | awk '$1 == "Width:" { w = $2 } $1 == "Height:" { print w "x" $2 }')
+  [ -n "$size" ] && [ "$size" != "$to" ] || return 1
+  [ "$size" = "$from" ] || grep -qsxF "$size" "$1"/userdata/*/config/droiddeck-game-resolution-initialized || return 1
+  xprop -root -f GAMESCOPE_XWAYLAND_MODE_CONTROL 32c -set GAMESCOPE_XWAYLAND_MODE_CONTROL "1, ${to%x*}, ${to#*x}, 0" 2>/dev/null \
+    && echo "== monitor: the game screen had the default size $size, set to $to"
 }
 export GDK_BACKEND=x11 QT_QPA_PLATFORM=xcb SDL_VIDEODRIVER=x11
 [ -z "${GAMESCOPE_WAYLAND_DISPLAY:-}" ] || export GTK3_MODULES="/usr/local/lib/libddsession.so${GTK3_MODULES:+:$GTK3_MODULES}"
@@ -2025,7 +2028,7 @@ case $mode in
             ;;
           GAMESCOPE_XWAYLAND_MODE_CONTROL*)
             prop_value "$line" ""
-            dd_monitor_game_screen "$pv" && continue
+            [ -n "$pv" ] || { dd_monitor_game_screen "${steam_root:-}"; continue; }
             [ "$stretch" = 1 ] && dd_stretch_game_screen "$pv" "$DD_STRETCH_OUTPUT" "$DD_STRETCH_GAME" \
               && echo "== stretch 16:9 to panel: the client sized the game screen to the output ($DD_STRETCH_OUTPUT), set to $DD_STRETCH_GAME"
             ;;

@@ -3886,7 +3886,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             if (sizes == null) file.delete()
             else {
                 file.parentFile?.mkdirs()
-                file.writeText(sizes + "\n")
+                val tmp = File(file.path + ".tmp")
+                tmp.writeText(sizes + "\n")
+                if (!tmp.renameTo(file)) tmp.delete()
             }
         }.onFailure { Log.w(TAG, "could not publish the monitor's game size", it) }
     }
@@ -8547,6 +8549,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (!com.droiddeck.launcher.input.DualScreen.builtIn(screen.display)) restoreAfterMonitor = true
         monitorResolution = null
         monitorPanelSize = null
+        publishMonitorGameSizes()
         if (::pip.isInitialized) pip.refresh(true)
         if (!started && startedScreens == 0) SessionService.setActivityVisible(this, false, sessionActivityDisplayId)
         updateOnScreenPad()

@@ -276,11 +276,13 @@ Duo check, 2026-12-16 (1920x1080 session): with the block written before start, 
 games Xwayland while the client's stayed at 1920x1080. Without the block it read `Native`.
 
 On an external monitor that seeded size still has the phone's shape. While a monitor shows the session,
-the app writes the seeded size and its equivalent in the monitor's shape to `monitor-game-size` in the
-session directory, and the session script rewrites a `GAMESCOPE_XWAYLAND_MODE_CONTROL` that sizes the
-game server (`1`) to exactly the first into the second. Steam's saved setting does not change, and any
-other size is kept. A size chosen in Steam that equals the seeded one cannot be told apart. A game
-already running keeps its size until it is launched again. Not yet checked on hardware.
+the app writes the size seeded for the phone and its equivalent for the monitor to `monitor-game-size`
+in the session directory (1280x800 on 16:10). gamescope deletes a `GAMESCOPE_XWAYLAND_MODE_CONTROL`
+request once it is applied; the session script then reads the game server's size and, if it is the
+seeded one, asks for the monitor's. The marker records the size it seeded; older markers hold `1`, so
+the phone's size is used for them. Steam's saved setting does not change, and any other size is kept.
+A size chosen in Steam that equals the seeded one cannot be told apart. A game already running keeps
+its size until it is launched again. Not yet checked on hardware.
 
 ## Upscaler input resolution with a native-size session
 

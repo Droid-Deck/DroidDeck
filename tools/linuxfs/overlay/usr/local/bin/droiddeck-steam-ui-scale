@@ -298,7 +298,7 @@ def initialize_game_resolution(steam_root, width, height):
     if changed:
         atomic_write(config, updated)
         print(f'== steam: Maximum Game Resolution {size} for a {width}x{height} session')
-    atomic_write(marker, '1\n')
+    atomic_write(marker, (size if changed else '1') + '\n')
     return changed
 
 
