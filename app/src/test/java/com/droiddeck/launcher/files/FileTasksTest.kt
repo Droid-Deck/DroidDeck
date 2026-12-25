@@ -115,6 +115,91 @@ class FileTasksTest {
         assertEquals("one", File(from, "2").readText())
     }
 
+    @Test fun namesCanShiftAlong() {
+        for (n in 0..3) file(from, "$n", "was $n")
+        val end = run(TaskSpec.Rename((0..3).map { File(from, "$it") to File(from, "${it + 1}") }))
+        assertEquals(end.failures.toString(), TaskState.DONE, end.state)
+        assertEquals((1..4).map { "$it" }, from.list()!!.sorted())
+        for (n in 0..3) assertEquals("was $n", File(from, "${n + 1}").readText())
+        run(end.undo!!)
+        assertEquals((0..3).map { "was $it" }, (0..3).map { File(from, "$it").readText() })
+    }
+
+    @Test fun aNameThatCannotBeTakenLeavesTheOthersWhole() {
+        for (n in 0..1) file(from, "$n", "was $n")
+        file(from, "taken", "mine")
+        val end = run(TaskSpec.Rename(listOf(File(from, "0") to File(from, "1"), File(from, "1") to File(from, "taken"))))
+        assertEquals(TaskState.FAILED, end.state)
+        assertEquals("mine", File(from, "taken").readText())
+        assertEquals("was 0", File(from, "0").readText())
+        assertEquals("was 1", File(from, "1").readText())
+        assertEquals(3, from.list()!!.size)
+    }
+
+    @Test fun undoingAMergeTakesOnlyWhatCameIn() {
+        file(from, "saves/new", "n")
+        file(from, "saves/deep/a", "a")
+        file(to, "saves/old", "o")
+        val done = run(TaskSpec.into(listOf(File(from, "saves")), to, move = true))
+        assertEquals(setOf("new", "deep", "old"), File(to, "saves").list()!!.toSet())
+        assertFalse(File(from, "saves").exists())
+        assertEquals(TaskState.DONE, run(done.undo!!).state)
+        assertEquals(listOf("old"), File(to, "saves").list()!!.toList())
+        assertEquals("n", File(from, "saves/new").readText())
+        assertEquals("a", File(from, "saves/deep/a").readText())
+    }
+
+    @Test fun undoingACopyIntoAFolderKeepsWhatWasThere() {
+        file(from, "saves/new", "n")
+        file(to, "saves/old", "o")
+        val done = run(TaskSpec.into(listOf(File(from, "saves")), to, move = false))
+        assertEquals(listOf(File(to, "saves/new")), (done.undo as TaskSpec.Trash).files)
+    }
+
+    @Test fun twoFilesOfOneNameAreNotOne() {
+        file(from, "a/x", "first")
+        file(from, "b/x", "other")
+        var asked = 0
+        run(TaskSpec.into(listOf(File(from, "a/x"), File(from, "b/x")), to, move = true)) { _, id -> asked++; FileTasks.resolve(id, ConflictChoice.KEEP_BOTH, false) }
+        assertEquals(1, asked)
+        assertEquals("first", File(to, "x").readText())
+        assertEquals("other", File(to, "x (1)").readText())
+    }
+
+    @Test fun aFolderNeverReplacesAFile() {
+        file(from, "x", "new")
+        file(from, "save/a", "a")
+        file(to, "x", "old")
+        file(to, "save", "a file")
+        val asked = ArrayList<Boolean>()
+        run(TaskSpec.into(listOf(File(from, "x"), File(from, "save")), to, move = true)) { question, id ->
+            asked += (question as TaskQuestion.Conflict).replaceable
+            FileTasks.resolve(id, if (question.replaceable) ConflictChoice.OVERWRITE else ConflictChoice.KEEP_BOTH, true)
+        }
+        assertEquals(listOf(true, false), asked)
+        assertEquals("new", File(to, "x").readText())
+        assertEquals("a file", File(to, "save").readText())
+        assertEquals("a", File(to, "save (1)/a").readText())
+    }
+
+    @Test fun anEmptyArchiveStillMakesItsFolder() {
+        val archive = File(tmp.root, "empty.zip")
+        java.util.zip.ZipOutputStream(archive.outputStream()).close()
+        val end = run(TaskSpec.Extract(archive, File(to, "empty")))
+        assertEquals(end.failures.toString(), TaskState.DONE, end.state)
+        assertTrue(File(to, "empty").isDirectory)
+    }
+
+    @Test fun trashOnlyGivesBackToItsOwnVolume() {
+        val bin = File(from, FileTrash.FOLDER)
+        val item = FileTrash.put(file(from, "a", "x"), listOf(bin), now = 5)
+        val record = item.slot.listFiles()!!.single { it.isFile }
+        record.writeText(org.json.JSONObject().put("path", File(to, "planted").path).put("at", 5).toString())
+        val restored = FileTrash.restore(FileTrash.list(listOf(bin)).single())
+        assertEquals(File(from, "a"), restored)
+        assertFalse(File(to, "planted").exists())
+    }
+
     @Test fun deletingALinkLeavesWhatItPointsTo() {
         val kept = file(to, "kept/a", "safe").parentFile!!
         val link = File(from, "link")

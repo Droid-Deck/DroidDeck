@@ -9,12 +9,20 @@ import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermission
+import java.util.UUID
 import java.util.concurrent.CancellationException
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 
 /** Copies, moves and removes trees for one task. A source is only removed once its copy is complete and on the disk. */
 internal class FileTransfer(private val host: ArchiveHost, private val failed: (String, Throwable) -> Unit, private val changed: () -> Unit) {
-    private class Copied(val from: File, val to: File?, val size: Long, val modified: Long)
+    /** [stamp] is the copy's own date, by which a file that has since taken its place shows. */
+    private class Copied(val from: File, val to: File?, val size: Long, val modified: Long, val stamp: Long = 0, val merged: Boolean = false)
+
+    /** Everything new this made, each with where it came from. A folder stands for all that is in it. */
+    val landed = ArrayList<Pair<File, File>>()
+    /** Folders whose contents went into one that was already there, and which are gone since. */
+    val merged = ArrayList<File>()
 
     private val waiting = ArrayList<Copied>()
     private var waitingBytes = 0L
@@ -45,7 +53,7 @@ internal class FileTransfer(private val host: ArchiveHost, private val failed: (
     }
 
     /** Where [from] ended up, or null when nothing of it was copied. */
-    fun copy(from: File, to: File): File? = copyTree(from, if (same(from, to)) FileNames.free(to) else to, moving = false)
+    fun copy(from: File, to: File): File? = copyTree(from, if (same(from, to)) FileNames.free(to) else to, moving = false, record = true)
 
     fun move(from: File, to: File): File? {
         host.checkpoint()
@@ -62,19 +70,23 @@ internal class FileTransfer(private val host: ArchiveHost, private val failed: (
                     return null
                 }
                 children.forEach { move(it, File(to, it.name)) }
-                if (from.list()?.isEmpty() == true) from.delete() else if (waiting.isNotEmpty()) waiting += Copied(from, null, 0, 0)
+                if (from.list()?.isEmpty() == true) {
+                    if (from.delete()) merged += from
+                } else if (waiting.isNotEmpty()) waiting += Copied(from, null, 0, 0, merged = true)
                 return to
             }
         }
-        if (!sameVolume(from, to)) return copyTree(from, to, moving = true)
+        if (!sameVolume(from, to)) return copyTree(from, to, moving = true, record = true)
         return try {
             to.parentFile?.let { if (!it.isDirectory && !it.mkdirs()) throw FileFaultException(FileFault.NO_ACCESS, it.path) }
-            val target = host.place(to, 0, from.lastModified()) ?: return null
+            val fresh = !FileNames.exists(to)
+            val target = host.place(to, if (from.isDirectory && !FileOps.isSymlink(from)) -1 else from.length(), from.lastModified()) ?: return null
             host.onItem(from.name)
             Files.move(from.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            if (fresh || target != to) landed += from to target
             target
         } catch (e: AtomicMoveNotSupportedException) {
-            copyTree(from, to, moving = true)
+            copyTree(from, to, moving = true, record = true)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -83,19 +95,22 @@ internal class FileTransfer(private val host: ArchiveHost, private val failed: (
         }
     }
 
-    private fun copyTree(from: File, to: File, moving: Boolean): File? {
+    /** [record] is off below a folder that is new itself, since that folder's own record covers them. */
+    private fun copyTree(from: File, to: File, moving: Boolean, record: Boolean): File? {
         host.checkpoint()
         try {
-            if (FileOps.isSymlink(from)) return copyLink(from, to, moving)
-            if (!from.isDirectory) return copyFile(from, to, moving)
+            if (FileOps.isSymlink(from)) return copyLink(from, to, moving, record)
+            if (!from.isDirectory) return copyFile(from, to, moving, record)
             if (within(to, from)) throw FileFaultException(FileFault.ITSELF)
             val children = from.listFiles() ?: throw FileFaultException(FileFault.NO_ACCESS)
             val target = if (to.isDirectory) to else if (FileNames.exists(to)) host.place(to, -1, from.lastModified()) ?: return null else to
-            if (!target.isDirectory && !target.mkdirs()) throw IOException("Could not create ${target.path}")
+            val fresh = !target.isDirectory
+            if (fresh && !target.mkdirs()) throw IOException("Could not create ${target.path}")
+            if (fresh && record) landed += from to target
             val modified = from.lastModified()
-            children.forEach { copyTree(it, File(target, it.name), moving) }
+            children.forEach { copyTree(it, File(target, it.name), moving, record && !fresh) }
             if (modified > 0) target.setLastModified(modified)
-            if (moving) waiting += Copied(from, null, 0, 0)
+            if (moving) waiting += Copied(from, null, 0, 0, merged = record && !fresh)
             return target
         } catch (e: CancellationException) {
             throw e
@@ -105,26 +120,32 @@ internal class FileTransfer(private val host: ArchiveHost, private val failed: (
         }
     }
 
-    private fun copyLink(from: File, to: File, moving: Boolean): File? {
+    private fun copyLink(from: File, to: File, moving: Boolean, record: Boolean): File? {
+        val fresh = !FileNames.exists(to)
         val target = host.place(to, 0, from.lastModified()) ?: return null
         host.onItem(from.name)
         val points = Files.readSymbolicLink(from.toPath())
+        val part = File(target.absoluteFile.parentFile, ".droiddeck-${UUID.randomUUID()}.part").toPath()
         try {
-            if (FileNames.exists(target)) Files.delete(target.toPath())
-            Files.createSymbolicLink(target.toPath(), points)
+            Files.createSymbolicLink(part, points)
+            Files.move(part, target.toPath(), StandardCopyOption.REPLACE_EXISTING)
         } catch (e: IOException) {
             throw FileFaultException(FileFault.LINKS, e.message)
+        } finally {
+            Files.deleteIfExists(part)
         }
+        if (record && (fresh || target != to)) landed += from to target
         if (moving) waiting += Copied(from, target, -1, 0)
         return target
     }
 
-    private fun copyFile(from: File, to: File, moving: Boolean): File? {
+    private fun copyFile(from: File, to: File, moving: Boolean, record: Boolean): File? {
         val size = from.length()
         val modified = from.lastModified()
         val parent = to.absoluteFile.parentFile ?: throw FileFaultException(FileFault.MISSING)
         if (!parent.isDirectory && !parent.mkdirs()) throw FileFaultException(FileFault.NO_ACCESS, parent.path)
         if (size > limits.getOrPut(parent.path) { sizeLimit(parent) }) throw FileFaultException(FileFault.TOO_BIG)
+        val fresh = !FileNames.exists(to)
         val target = host.place(to, size, modified) ?: return null
         host.onItem(from.name)
         val part = File.createTempFile(".droiddeck-", ".part", parent)
@@ -148,8 +169,9 @@ internal class FileTransfer(private val host: ArchiveHost, private val failed: (
         } finally {
             part.delete()
         }
+        if (record && (fresh || target != to)) landed += from to target
         if (moving) {
-            waiting += Copied(from, target, size, modified)
+            waiting += Copied(from, target, size, modified, target.lastModified())
             waitingBytes += size
             if (waiting.size >= SETTLE_FILES || waitingBytes >= SETTLE_BYTES) settle()
         }
@@ -175,10 +197,13 @@ internal class FileTransfer(private val host: ArchiveHost, private val failed: (
         waitingBytes = 0
         runCatching { ProcessBuilder("/system/bin/sync").redirectErrorStream(true).start().waitFor(60, TimeUnit.SECONDS) }
         for (one in all.filter { it.to != null }) {
-            val whole = if (one.size < 0) FileNames.exists(one.to!!) else one.to!!.length() == one.size && one.from.length() == one.size && one.from.lastModified() == one.modified
-            if (whole) runCatching { Files.deleteIfExists(one.from.toPath()) }.onFailure { failed(one.from.path, it) }
+            // FAT keeps times to two seconds, and may only round them once the file has left memory.
+            val whole = if (one.size < 0) FileNames.exists(one.to!!) else one.to!!.length() == one.size && abs(one.to.lastModified() - one.stamp) <= 2000 &&
+                one.from.length() == one.size && one.from.lastModified() == one.modified
+            if (!whole) failed(one.from.path, FileFaultException(FileFault.OTHER, "The file or its copy changed, so the original was kept"))
+            else runCatching { Files.deleteIfExists(one.from.toPath()) }.onFailure { failed(one.from.path, it) }
         }
-        all.filter { it.to == null }.forEach { if (it.from.list()?.isEmpty() == true) it.from.delete() }
+        all.filter { it.to == null }.forEach { if (it.from.list()?.isEmpty() == true && it.from.delete() && it.merged) merged += it.from }
         changed()
     }
 
@@ -187,7 +212,8 @@ internal class FileTransfer(private val host: ArchiveHost, private val failed: (
         if (file.isDirectory && !FileOps.isSymlink(file)) {
             // The Linux side keeps some folders read-only, which stops their contents being deleted.
             if (!file.canWrite()) file.setWritable(true, true)
-            file.listFiles()?.forEach(::remove)
+            val children = file.listFiles() ?: run { file.setReadable(true, true); file.listFiles() } ?: return failed(file.path, FileFaultException(FileFault.NO_ACCESS))
+            children.forEach(::remove)
         }
         host.onItem(file.name)
         try {

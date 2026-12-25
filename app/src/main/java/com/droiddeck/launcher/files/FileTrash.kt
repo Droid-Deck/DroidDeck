@@ -65,7 +65,9 @@ internal object FileTrash {
         val file = File(slot, CONTENT).listFiles()?.firstOrNull() ?: return null
         val record = runCatching { JSONObject(File(slot, RECORD).readText()) }.getOrNull()
         val at = record?.optLong("at") ?: slot.lastModified()
-        val original = record?.optString("path")?.takeIf { it.isNotEmpty() }?.let(::File) ?: File(slot.parentFile?.parentFile, file.name)
+        // The record lies on shared storage, where anything can write, so it may only name a place on the bin's own volume.
+        val home = slot.parentFile?.parentFile
+        val original = record?.optString("path")?.takeIf { it.isNotEmpty() }?.let(::File)?.takeIf { home != null && isWithin(it, home) } ?: File(home, file.name)
         return TrashedFile(slot.name, slot, file, original, at)
     }
 
