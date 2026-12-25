@@ -29,8 +29,6 @@ internal class SteamInstallJob(
     private val cancelled = AtomicBoolean(false)
     private val started = AtomicBoolean(false)
     @Volatile private var discard = false
-    @Volatile private var installDir: String? = null
-    @Volatile private var createdDir = false
     @Volatile private var furthest = 0L
 
     override fun run(handle: DownloadQueue.JobHandle): String? {
@@ -38,7 +36,7 @@ internal class SteamInstallJob(
         try {
             return waitingOutTrouble(handle)
         } finally {
-            if (discard) SteamStore.discardPartial(app, appId, libraryGuest, installDir, createdDir)
+            if (discard) SteamStore.discardPartial(app, appId, libraryGuest)
         }
     }
 
@@ -66,7 +64,7 @@ internal class SteamInstallJob(
                     if (retries == SteamTrouble.RETRY_DELAYS_MS.size) throw IllegalStateException(SteamStore.errorText(app, trouble.answer))
                     if (!pause(SteamTrouble.RETRY_DELAYS_MS[retries++])) return null
                 }
-                SteamEngine.reconnect()
+                SteamEngine.reconnect(cancelled)
             }
         }
     }
@@ -104,7 +102,8 @@ internal class SteamInstallJob(
             !it.first.sharedView && SteamClient.sameLibrary(app, it.first, libraryGuest) && SteamClient.writableLibrary(it.second)
         }
             ?: throw IllegalStateException(app.getString(R.string.game_sync_err_steam_library))
-        val signIn = SteamEngine.signIn(app)
+        val signIn = SteamEngine.signIn(app, cancelled)
+        if (cancelled.get()) return null
         if (!signIn.optBoolean("ok")) {
             SteamStore.signInFailed(app, signIn.optString("error"))
             failed(signIn)
@@ -113,8 +112,8 @@ internal class SteamInstallJob(
         val (plan, planned) = SteamStore.plan(app, appId, language, cancelled)
         if (cancelled.get()) return null
         if (plan == null) failed(planned)
-        installDir = plan.installDir
-        createdDir = SteamStore.claimFolder(app, appId, libraryGuest, File(target.second, "steamapps/common/${plan.installDir}"))
+        val folder = File(target.second, "steamapps/common/${plan.installDir}")
+        SteamStore.claimFolder(app, appId, libraryGuest, folder)
         if (plan.installBytes > 0) handle.diskSize(plan.installBytes)
         if (cancelled.get()) return null
         SteamStore.keepWindowsBuild(app, appId, plan, target.second)
@@ -157,7 +156,7 @@ internal class SteamInstallJob(
             }
         }
         val (native, refused) = try {
-            SteamEngine.start(app) {
+            SteamEngine.start(app, cancelled) {
                 SteamNative.nativeStart(
                     appId, language, SteamClient.root(app).absolutePath, target.second.absolutePath, target.first.guest, engine.json,
                     journal.absolutePath, "", tier.networkWindow.coerceIn(1, 128), tier.processWorkers, listener,
@@ -167,6 +166,7 @@ internal class SteamInstallJob(
             throw IllegalStateException(SteamEngine.MISSING_TEXT)
         }
         if (refused != null) {
+            if (cancelled.get()) return null
             SteamStore.signInFailed(app, refused.optString("error"))
             failed(refused)
         }
@@ -193,6 +193,7 @@ internal class SteamInstallJob(
         }
         val result = parse(answer.get())
         if (succeeded.get() && result.optBoolean("ok", true)) {
+            File(folder, SteamStore.CLAIM).delete()
             SteamStore.forgetJournal(app, appId, libraryGuest, target.first.guest)
             return File(target.first.host, "steamapps/common/${plan.installDir}").path
         }
@@ -207,7 +208,7 @@ internal class SteamInstallJob(
         cancelled.set(true)
         if (!deleteFiles) return
         discard = true
-        if (!started.get()) SteamStore.discardPartial(app, appId, libraryGuest, null, SteamStore.createdFolder(app, appId, libraryGuest))
+        if (!started.get()) SteamStore.discardPartial(app, appId, libraryGuest)
     }
 
     private companion object {

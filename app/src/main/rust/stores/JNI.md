@@ -303,11 +303,11 @@ is closed.
 package com.droiddeck.launcher.stores.steam
 
 object SteamNative {
-    @JvmStatic external fun nativeSignIn(steamRootsJson: String, registryVdfPath: String, caBundlePath: String): String
+    @JvmStatic external fun nativeSignIn(steamRootsJson: String, registryVdfPath: String, caBundlePath: String, stop: java.util.concurrent.atomic.AtomicBoolean?): String
     @JvmStatic external fun nativeSignOut()
     @JvmStatic external fun nativeSignOutIfIdle(): Boolean
     @JvmStatic external fun nativeLibrary(): String
-    @JvmStatic external fun nativePlan(appId: Int, language: String): String
+    @JvmStatic external fun nativePlan(appId: Int, language: String, stop: java.util.concurrent.atomic.AtomicBoolean?): String
     @JvmStatic external fun nativeStart(appId: Int, language: String, steamRoot: String, gameLibraryHost: String, gameLibraryGuest: String, libraryRootsJson: String, journalDir: String, caBundlePath: String, maxWorkers: Int, processWorkers: Int, listener: Any): Long
     @JvmStatic external fun nativeCancel(handle: Long)
     @JvmStatic external fun nativeRelease(handle: Long)
@@ -317,7 +317,7 @@ object SteamNative {
 
 | Method | JNI signature | Symbol suffix |
 |---|---|---|
-| `nativeSignIn(steamRootsJson, registryVdfPath, caBundlePath): String` | `(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;` | `nativeSignIn` |
+| `nativeSignIn(steamRootsJson, registryVdfPath, caBundlePath, stop): String` | `(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/concurrent/atomic/AtomicBoolean;)Ljava/lang/String;` | `nativeSignIn` |
 | `nativeSignOut()` | `()V` | `nativeSignOut` |
 | `nativeSignOutIfIdle(): Boolean` | `()Z` | `nativeSignOutIfIdle` |
 | `nativeLibrary(): String` | `()Ljava/lang/String;` | `nativeLibrary` |

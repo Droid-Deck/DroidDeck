@@ -658,6 +658,156 @@ mod tests {
         assert!(late < Duration::from_millis(500), "{late:?}");
     }
 
+    /// A logged-on session on the mock transport whose license list holds package 5; `answer` replies to what
+    /// `act` sends.
+    fn with_licensed_session<T>(
+        answer: impl Fn(EMsg) -> Option<(EMsg, Vec<u8>)> + Sync,
+        act: impl FnOnce(&crate::steam::session::Session) -> T,
+    ) -> T {
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        let shared = Arc::new(MockTransportState::default());
+        let runtime = runtime_with_shared_transport(Arc::clone(&shared));
+        assert!(runtime.connect("wss://cm.example.com:443/cmsocket/"));
+        shared.fire_connected();
+        runtime.core.set_state(ClientState::LoggedOn);
+        let mut license = Vec::new();
+        ProtoWriter::new(&mut license).uint32_field(1, 5);
+        let mut list = Vec::new();
+        {
+            let mut writer = ProtoWriter::new(&mut list);
+            writer.int32_field(1, 1);
+            writer.submessage_field(2, &license);
+        }
+        runtime.handle_channel_message(&encode_proto_envelope(
+            EMsg::CLIENT_LICENSE_LIST,
+            &CMsgProtoBufHeader::default(),
+            &list,
+        ));
+        let session = crate::steam::session::Session::for_test(Arc::clone(&runtime));
+        let done = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !done.load(SeqCst) {
+                    for wire in shared.take_sent() {
+                        let Some(sent) = decode_proto_envelope(&wire) else {
+                            continue;
+                        };
+                        let header = CMsgProtoBufHeader {
+                            jobid_target: sent.header.jobid_source,
+                            eresult: 1,
+                            ..Default::default()
+                        };
+                        if let Some((emsg, body)) = answer(sent.emsg) {
+                            runtime.handle_channel_message(&encode_proto_envelope(emsg, &header, &body));
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+            });
+            let out = act(&session);
+            done.store(true, SeqCst);
+            out
+        })
+    }
+
+    #[test]
+    fn a_cancel_ends_a_library_load_that_is_waiting() {
+        use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
+        let asked = AtomicU32::new(0);
+        let cancelled = AtomicBool::new(false);
+        let started = std::time::Instant::now();
+        let err = with_licensed_session(
+            |emsg| {
+                if emsg == EMsg::CLIENT_PICS_PRODUCT_INFO_REQUEST {
+                    asked.fetch_add(1, SeqCst);
+                    cancelled.store(true, SeqCst);
+                }
+                None
+            },
+            |session| session.library_until(&|| cancelled.load(SeqCst)).err(),
+        );
+        assert!(err.is_some());
+        assert_eq!(asked.load(SeqCst), 1);
+        assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+    }
+
+    #[test]
+    fn a_cancel_during_the_license_request_asks_nothing_more() {
+        use crate::steam::pb::cmsg_client_pics::PicsAppInfoResp;
+        use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
+        let product_asks = AtomicU32::new(0);
+        let cancelled = AtomicBool::new(false);
+        let result = with_licensed_session(
+            |emsg| {
+                if emsg == EMsg::CLIENT_PICS_ACCESS_TOKEN_REQUEST {
+                    Some((EMsg::CLIENT_PICS_ACCESS_TOKEN_RESPONSE, Vec::new()))
+                } else if emsg == EMsg::CLIENT_PICS_PRODUCT_INFO_REQUEST {
+                    // The app's appinfo first, then the package of the license list.
+                    let apps = if product_asks.fetch_add(1, SeqCst) == 0 {
+                        vec![PicsAppInfoResp {
+                            appid: 7,
+                            buffer: b"\"appinfo\" { \"common\" { \"freetogame\" \"1\" } }".to_vec(),
+                            ..Default::default()
+                        }]
+                    } else {
+                        Vec::new()
+                    };
+                    let response = CMsgClientPICSProductInfoResponse {
+                        apps,
+                        unknown_packageids: vec![5],
+                        ..Default::default()
+                    };
+                    Some((EMsg::CLIENT_PICS_PRODUCT_INFO_RESPONSE, response.serialize()))
+                } else if emsg == EMsg::CLIENT_REQUEST_FREE_LICENSE {
+                    cancelled.store(true, SeqCst);
+                    let mut body = Vec::new();
+                    {
+                        let mut writer = ProtoWriter::new(&mut body);
+                        writer.int32_field(1, 1);
+                        writer.uint32_field(3, 7);
+                    }
+                    Some((EMsg::CLIENT_REQUEST_FREE_LICENSE_RESPONSE, body))
+                } else {
+                    None
+                }
+            },
+            |session| {
+                crate::steam::install::build_plan(session, 7, "english", true, &|| cancelled.load(SeqCst))
+                    .err()
+            },
+        );
+        assert_eq!(result.as_deref(), Some("cancelled"));
+        assert_eq!(product_asks.load(SeqCst), 2);
+    }
+
+    #[test]
+    fn a_cancel_ends_a_sign_in_that_is_waiting_for_the_server() {
+        let started = std::time::Instant::now();
+        let connects = std::sync::atomic::AtomicU32::new(0);
+        let login = crate::steam::signin::SavedLogin {
+            account: "a".to_string(),
+            token: "t".to_string().into(),
+            steam_id: 1,
+            steam_root: Default::default(),
+        };
+        let urls: Vec<String> = (0..4).map(|n| format!("wss://cm{n}.example.com/")).collect();
+        let result = crate::steam::session::connect_and_logon(
+            &urls,
+            &login,
+            "",
+            &|| started.elapsed() > Duration::from_millis(200),
+            &|| {
+                connects.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Box::new(MockTransport {
+                    shared: Arc::new(MockTransportState::default()),
+                })
+            },
+        );
+        assert_eq!(result.err().as_deref(), Some("cancelled"));
+        assert_eq!(connects.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
     struct MockTransport {
         shared: Arc<MockTransportState>,
     }

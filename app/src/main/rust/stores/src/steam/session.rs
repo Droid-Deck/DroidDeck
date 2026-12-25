@@ -2,6 +2,7 @@
 //! refresh token, then answer the store's requests (PICS, depot keys, manifest request codes,
 //! CDN servers, free licenses) as blocking calls with timeouts.
 
+use crate::steam::transport::Transport;
 use crate::steam::cm_client::{
     CMClientCore, ClientState, OutboundProtoMessage, OutboundServiceCall,
 };
@@ -86,12 +87,18 @@ pub fn current() -> Option<Arc<Session>> {
 }
 
 /// Logs on with `login` unless a live session exists; returns the live session.
-pub fn sign_in(login: &SavedLogin, ca_bundle_path: &str) -> Result<Arc<Session>, String> {
+pub fn sign_in(
+    login: &SavedLogin,
+    ca_bundle_path: &str,
+    stop: &dyn Fn() -> bool,
+) -> Result<Arc<Session>, String> {
     if let Some(live) = current() {
         return Ok(live);
     }
     sign_out();
-    let runtime = connect_and_logon(login, ca_bundle_path)?;
+    let urls = cm_urls(ca_bundle_path);
+    let transport = || -> Box<dyn Transport> { Box::new(WsConnection::new()) };
+    let runtime = connect_and_logon(&urls, login, ca_bundle_path, stop, &transport)?;
     let steam_id = runtime.core().steam_id();
     let session = Arc::new(Session {
         runtime,
@@ -152,15 +159,21 @@ fn wait_until(timeout: Duration, mut done: impl FnMut() -> bool) -> bool {
     }
 }
 
-fn connect_and_logon(
+/// Logs on to the first of `urls` that takes it; `cancelled` once `stop` says so, between waits too.
+pub(crate) fn connect_and_logon(
+    urls: &[String],
     login: &SavedLogin,
     ca_bundle_path: &str,
+    stop: &dyn Fn() -> bool,
+    transport: &dyn Fn() -> Box<dyn Transport>,
 ) -> Result<Arc<CMClientRuntime>, String> {
-    let urls = cm_urls(ca_bundle_path);
     let mut last_error = "logon_failed: no CM server".to_string();
     for url in urls.iter().take(MAX_CM_ATTEMPTS) {
+        if stop() {
+            return Err("cancelled".to_string());
+        }
         let core = Arc::new(CMClientCore::default());
-        let runtime = CMClientRuntime::new(Arc::clone(&core), Box::new(WsConnection::new()));
+        let runtime = CMClientRuntime::new(Arc::clone(&core), transport());
         if !ca_bundle_path.is_empty() {
             runtime.set_ca_bundle_path(ca_bundle_path);
         }
@@ -168,7 +181,14 @@ fn connect_and_logon(
             last_error = "logon_failed: connect".to_string();
             continue;
         }
-        if !wait_until(CONNECT_TIMEOUT, || core.state() == ClientState::Connected) {
+        let connected = wait_until(CONNECT_TIMEOUT, || {
+            stop() || core.state() == ClientState::Connected
+        });
+        if stop() {
+            runtime.disconnect();
+            return Err("cancelled".to_string());
+        }
+        if !connected {
             runtime.disconnect();
             last_error = "logon_failed: CM did not answer".to_string();
             continue;
@@ -182,17 +202,22 @@ fn connect_and_logon(
         }
         runtime.flush_outbound();
         let settled = wait_until(LOGON_TIMEOUT, || {
-            core.state() == ClientState::LoggedOn
+            stop()
+                || core.state() == ClientState::LoggedOn
                 || core.last_logon_eresult() != 0
                 || core.state() == ClientState::Disconnected
         });
+        if stop() {
+            runtime.disconnect();
+            return Err("cancelled".to_string());
+        }
         if core.state() == ClientState::LoggedOn {
             crate::steam::log(&format!(
                 "logged on steam_id={} cell={}",
                 core.steam_id(),
                 core.cell_id()
             ));
-            wait_until(LICENSE_LIST_TIMEOUT, || core.license_list().is_some());
+            wait_until(LICENSE_LIST_TIMEOUT, || stop() || core.license_list().is_some());
             return Ok(runtime);
         }
         let eresult = core.last_logon_eresult();
@@ -214,6 +239,31 @@ fn connect_and_logon(
         }
     }
     Err(last_error)
+}
+
+/// Runs `fetch` for every target on a few threads; none is started once `stop` says so.
+fn fetch_each(
+    targets: Vec<usize>,
+    stop: &(dyn Fn() -> bool + Sync),
+    fetch: &(dyn Fn(usize) -> Option<Vec<u8>> + Sync),
+) -> Vec<(usize, Vec<u8>)> {
+    let workers = targets.len().clamp(1, 8);
+    let queue = Mutex::new(targets.into_iter());
+    let results: Mutex<Vec<(usize, Vec<u8>)>> = Mutex::new(Vec::new());
+    thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| loop {
+                let next = queue.lock().expect("queue poisoned").next();
+                let Some(idx) = next.filter(|_| !stop()) else {
+                    return;
+                };
+                if let Some(buffer) = fetch(idx) {
+                    results.lock().expect("results poisoned").push((idx, buffer));
+                }
+            });
+        }
+    });
+    results.into_inner().expect("results poisoned")
 }
 
 fn await_answer(
@@ -381,11 +431,11 @@ impl Session {
         self.pics_product_info_until(packages, apps, &|| false)
     }
 
-    fn pics_product_info_until(
+    pub(crate) fn pics_product_info_until(
         &self,
         packages: Vec<PicsPackageInfoReq>,
         apps: Vec<PicsAppInfoReq>,
-        stop: &dyn Fn() -> bool,
+        stop: &(dyn Fn() -> bool + Sync),
     ) -> Option<CMsgClientPICSProductInfoResponse> {
         let (eresult, body) = self.proto_response_until(Duration::from_secs(60), stop, |core, job| {
             core.build_pics_product_info(packages, apps, false, job)
@@ -397,11 +447,18 @@ impl Session {
         if stop() {
             return None;
         }
-        self.hydrate_http_appinfo(&mut response);
+        self.hydrate_http_appinfo(&mut response, stop);
+        if stop() {
+            return None;
+        }
         Some(response)
     }
 
-    fn hydrate_http_appinfo(&self, response: &mut CMsgClientPICSProductInfoResponse) {
+    fn hydrate_http_appinfo(
+        &self,
+        response: &mut CMsgClientPICSProductInfoResponse,
+        stop: &(dyn Fn() -> bool + Sync),
+    ) {
         if response.http_host.is_empty() {
             return;
         }
@@ -416,41 +473,25 @@ impl Session {
         if targets.is_empty() {
             return;
         }
-        let queue = Mutex::new(targets.into_iter());
-        let results: Mutex<Vec<(usize, Vec<u8>)>> = Mutex::new(Vec::new());
         let apps = &response.apps;
-        let workers = queue.lock().expect("queue poisoned").len().clamp(1, 8);
-        thread::scope(|scope| {
-            for _ in 0..workers {
-                scope.spawn(|| loop {
-                    let next = queue.lock().expect("queue poisoned").next();
-                    let Some(idx) = next else {
-                        return;
-                    };
-                    let app = &apps[idx];
-                    if let Some(buffer) = crate::steam::cdn::fetch_appinfo(
-                        &host,
-                        app.appid,
-                        &app.sha,
-                        &self.ca_bundle_path,
-                        REQUEST_TIMEOUT,
-                    ) {
-                        results
-                            .lock()
-                            .expect("results poisoned")
-                            .push((idx, buffer));
-                    }
-                });
-            }
+        let results = fetch_each(targets, stop, &|idx| {
+            let app = &apps[idx];
+            crate::steam::cdn::fetch_appinfo(
+                &host,
+                app.appid,
+                &app.sha,
+                &self.ca_bundle_path,
+                REQUEST_TIMEOUT,
+            )
         });
-        for (idx, buffer) in results.into_inner().expect("results poisoned") {
+        for (idx, buffer) in results {
             response.apps[idx].buffer = buffer;
         }
     }
 
     /// The app's appinfo (`appinfo` node), with its PICS access token. An answer that does not
     /// carry it is asked again, and why is logged. Nothing more is asked once `stop` says so.
-    pub fn app_info(&self, app_id: u32, stop: &dyn Fn() -> bool) -> Option<KVNode> {
+    pub fn app_info(&self, app_id: u32, stop: &(dyn Fn() -> bool + Sync)) -> Option<KVNode> {
         let started = Instant::now();
         for attempt in 1..=APP_INFO_ATTEMPTS {
             if stop() {
@@ -475,7 +516,7 @@ impl Session {
     fn app_info_once(
         &self,
         app_id: u32,
-        stop: &dyn Fn() -> bool,
+        stop: &(dyn Fn() -> bool + Sync),
     ) -> Result<KVNode, &'static str> {
         let tokens = self.pics_access_tokens_until(Vec::new(), vec![app_id], stop);
         let tokens_answered = tokens.is_some();
@@ -519,11 +560,16 @@ impl Session {
     }
 
     pub fn library(&self) -> Result<Arc<Library>, String> {
+        self.library_until(&|| false)
+    }
+
+    /// [`Self::library`], whose load is given up once `stop` says so.
+    pub fn library_until(&self, stop: &(dyn Fn() -> bool + Sync)) -> Result<Arc<Library>, String> {
         if let Some(lib) = self.library.lock().expect("library poisoned").as_ref() {
             return Ok(Arc::clone(lib));
         }
         let generation = self.library_generation.load(Ordering::Acquire);
-        let lib = Arc::new(Library::load(self)?);
+        let lib = Arc::new(Library::load(self, stop)?);
         self.publish_library(generation, &lib);
         Ok(lib)
     }
@@ -722,5 +768,24 @@ mod tests {
         assert!(asks_again(1, Duration::from_secs(1)));
         assert!(!asks_again(1, REQUEST_TIMEOUT));
         assert!(!asks_again(APP_INFO_ATTEMPTS, Duration::ZERO));
+    }
+}
+
+#[cfg(test)]
+mod fetch_tests {
+    use super::fetch_each;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+
+    #[test]
+    fn no_fetch_is_started_after_a_cancel() {
+        let cancelled = AtomicBool::new(false);
+        let fetched = AtomicUsize::new(0);
+        fetch_each((0..40).collect(), &|| cancelled.load(SeqCst), &|_| {
+            fetched.fetch_add(1, SeqCst);
+            cancelled.store(true, SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            None
+        });
+        assert!(fetched.load(SeqCst) <= 8, "{}", fetched.load(SeqCst));
     }
 }

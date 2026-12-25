@@ -268,6 +268,14 @@ object DownloadQueue {
         return true
     }
 
+    /** The queued ones first, so that none starts in the place of a paused running one. */
+    fun pauseAll(store: com.droiddeck.launcher.stores.Store) {
+        synchronized(lock) {
+            items.values.map { it.entry }.filter { it.store == store && it.isActive }
+                .sortedBy { it.state != DownloadState.QUEUED }.map { it.key }
+        }.forEach { pause(it) }
+    }
+
     /** False for a paused job, which keeps its files. */
     internal fun isDiscarded(key: String): Boolean = synchronized(lock) { items[key]?.let { it.cancelled.get() && !it.pauseRequested } == true }
 

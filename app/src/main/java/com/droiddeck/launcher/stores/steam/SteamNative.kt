@@ -1,7 +1,7 @@
 package com.droiddeck.launcher.stores.steam
 
 object SteamNative {
-    @JvmStatic external fun nativeSignIn(steamRootsJson: String, registryVdfPath: String, caBundlePath: String): String
+    @JvmStatic external fun nativeSignIn(steamRootsJson: String, registryVdfPath: String, caBundlePath: String, stop: java.util.concurrent.atomic.AtomicBoolean?): String
     @JvmStatic external fun nativeSignOut()
     @JvmStatic external fun nativeSignOutIfIdle(): Boolean
     @JvmStatic external fun nativeLibrary(): String

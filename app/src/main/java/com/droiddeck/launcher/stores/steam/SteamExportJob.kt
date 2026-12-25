@@ -30,7 +30,8 @@ internal class SteamExportJob(
     override fun run(handle: DownloadQueue.JobHandle): String? {
         handle.stage(DownloadStage.MANIFEST)
         if (SteamClient.clientMayRun()) throw IllegalStateException(app.getString(R.string.steam_store_close_steam))
-        val signIn = SteamEngine.signIn(app)
+        val signIn = SteamEngine.signIn(app, cancelled)
+        if (cancelled.get()) return null
         if (!signIn.optBoolean("ok")) {
             SteamStore.signInFailed(app, signIn.optString("error"))
             throw IllegalStateException(SteamStore.errorText(app, signIn))
@@ -67,7 +68,7 @@ internal class SteamExportJob(
             }
         }
         val (native, refused) = try {
-            SteamEngine.start(app) {
+            SteamEngine.start(app, cancelled) {
                 SteamNative.nativeExport(
                     appId, language, os, branch, target.absolutePath, journal.absolutePath, "",
                     tier.networkWindow.coerceIn(1, 128), tier.processWorkers, listener,
@@ -77,6 +78,7 @@ internal class SteamExportJob(
             throw IllegalStateException(SteamEngine.MISSING_TEXT)
         }
         if (refused != null) {
+            if (cancelled.get()) return null
             SteamStore.signInFailed(app, refused.optString("error"))
             throw IllegalStateException(SteamStore.errorText(app, refused))
         }

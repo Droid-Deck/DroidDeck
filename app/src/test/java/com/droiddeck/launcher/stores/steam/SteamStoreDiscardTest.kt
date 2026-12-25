@@ -1,7 +1,13 @@
 package com.droiddeck.launcher.stores.steam
 
 import com.droiddeck.launcher.runtime.LinuxRuntime
+import com.droiddeck.launcher.stores.Store
+import com.droiddeck.launcher.stores.download.DownloadEntry
+import com.droiddeck.launcher.stores.download.DownloadQueue
+import com.droiddeck.launcher.stores.download.DownloadState
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -9,6 +15,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 @RunWith(RobolectricTestRunner::class)
 class SteamStoreDiscardTest {
@@ -30,7 +39,7 @@ class SteamStoreDiscardTest {
         val folder = File(common, "Game")
         assertTrue(SteamStore.claimFolder(context, 7, guest, folder))
         game("Game")
-        SteamStore.discardPartial(context, 7, guest, "Game", true)
+        SteamStore.discardPartial(context, 7, guest)
         assertFalse(folder.exists())
     }
 
@@ -39,7 +48,7 @@ class SteamStoreDiscardTest {
         val folder = game("Game")
         val created = SteamStore.claimFolder(context, 7, guest, folder)
         assertFalse(created)
-        SteamStore.discardPartial(context, 7, guest, "Game", created)
+        SteamStore.discardPartial(context, 7, guest)
         assertTrue(File(folder, "game.exe").isFile)
     }
 
@@ -49,8 +58,90 @@ class SteamStoreDiscardTest {
         val made = game("Old name")
         val present = game("New name")
         val created = SteamStore.claimFolder(context, 7, guest, present)
-        SteamStore.discardPartial(context, 7, guest, "New name", created)
+        assertFalse(created)
+        SteamStore.discardPartial(context, 7, guest)
         assertTrue(File(present, "game.exe").isFile)
         assertFalse(made.exists())
+    }
+
+    @Test
+    fun aFolderThatReplacedTheDownloadsOwnStaysUnderTheSameName() {
+        val folder = File(common, "Game")
+        assertTrue(SteamStore.claimFolder(context, 7, guest, folder))
+        val staging = File(common.parentFile, "downloading/7").apply { mkdirs() }
+        folder.deleteRecursively()
+        game("Game")
+        assertFalse(SteamStore.claimFolder(context, 7, guest, folder))
+        SteamStore.discardPartial(context, 7, guest)
+        assertTrue(File(folder, "game.exe").isFile)
+        assertFalse(staging.exists())
+    }
+
+    @Test
+    fun aRecordWithoutTheFoldersIdentityKeepsTheFolder() {
+        val folder = File(common, "Game")
+        assertTrue(SteamStore.claimFolder(context, 7, guest, folder))
+        File(context.filesDir, "${SteamStore.JOURNAL}/7").listFiles()!!.single { it.name.startsWith("created-") }.writeText("Game")
+        SteamStore.discardPartial(context, 7, guest)
+        assertTrue(folder.isDirectory)
+    }
+
+    /** A resumed job cancelled before it has planned anything, while another job's sign-in holds the engine. */
+    @Test
+    fun aResumedDownloadCancelledBeforeItPlansStillRemovesItsFolder() {
+        val folder = File(common, "Game")
+        assertTrue(SteamStore.claimFolder(context, 7, guest, folder))
+        game("Game")
+        val job = SteamInstallJob(context, 7, guest)
+        val result = java.util.concurrent.atomic.AtomicReference<Result<String?>>()
+        SteamEngine.lock.lock()
+        try {
+            val worker = Thread { result.set(runCatching { job.run(DownloadQueue.JobHandle("steam:7", AtomicBoolean(false))) }) }
+            worker.start()
+            Thread.sleep(500)
+            assertTrue(worker.isAlive)
+            job.cancel(deleteFiles = true)
+            worker.join(5_000)
+            assertFalse(worker.isAlive)
+        } finally {
+            SteamEngine.lock.unlock()
+        }
+        assertNull(result.get().getOrThrow())
+        assertFalse(folder.exists())
+    }
+
+    @Test
+    fun signingOutPausesSteamDownloadsAndLeavesNoneToStart() {
+        val cancels = java.util.Collections.synchronizedList(mutableListOf<Boolean>())
+        val release = CountDownLatch(1)
+        val runs = java.util.concurrent.atomic.AtomicInteger()
+        val keys = (1..4).map { n ->
+            val entry = DownloadEntry(Store.STEAM, "signout$n", "Game $n")
+            DownloadQueue.enqueue(context, entry) {
+                object : DownloadQueue.DownloadJob {
+                    override fun run(handle: DownloadQueue.JobHandle): String? {
+                        runs.incrementAndGet()
+                        release.await(10, TimeUnit.SECONDS)
+                        return null
+                    }
+
+                    override fun cancel(deleteFiles: Boolean) { cancels.add(deleteFiles) }
+                }
+            }
+            entry.key
+        }
+        try {
+            SteamBackend.signOut(context)
+            val started = cancels.size
+            assertTrue(started > 0)
+            assertTrue(cancels.none { it })
+            release.countDown()
+            Thread.sleep(500)
+            keys.forEach { assertEquals(DownloadState.PAUSED, DownloadQueue.entry(it)?.state) }
+            assertTrue(runs.get() <= started)
+        } finally {
+            release.countDown()
+            keys.forEach { DownloadQueue.cancel(context, it) }
+        }
     }
 }

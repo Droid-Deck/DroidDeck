@@ -38,6 +38,8 @@ internal object SteamStore {
     private const val TAG = "SteamStore"
     private const val PREFS = "steam-store"
     internal const val JOURNAL = "steam-store/journal"
+    /** Kept in a game folder a download made, to tell it from one put there under the same name. */
+    internal const val CLAIM = ".droiddeck-claim"
     private const val CDN = "https://cdn.cloudflare.steamstatic.com/steam/apps/"
     private const val LIBRARY = "library"
     private const val LIBRARY_LABEL = "libraryLabel"
@@ -405,22 +407,40 @@ internal object SteamStore {
         app.delete()
     }
 
-    /** Whether this install made the game folder in that library: decided by its first attempt and kept for every resume. */
-    internal fun claimFolder(context: Context, appId: Int, guest: String, folder: File): Boolean {
-        val marker = createdMarker(context, appId, guest)
-        if (marker.isFile) return true
-        if (folder.exists()) return false
-        marker.parentFile?.mkdirs()
-        return runCatching { marker.writeText(folder.name); true }.getOrDefault(false)
+    /** The folder name and token a download recorded for the game folder it made. */
+    private fun claimRecord(context: Context, appId: Int, guest: String): Pair<String, String?>? =
+        runCatching { createdMarker(context, appId, guest).readText() }.getOrNull()
+            ?.let { it.substringBefore('\n') to it.substringAfter('\n', "").ifEmpty { null } }
+
+    /** False for a folder put there since, even under the recorded name. */
+    private fun holds(folder: File, token: String?): Boolean =
+        token != null && runCatching { File(folder, CLAIM).readText() == token }.getOrDefault(false)
+
+    private fun stamp(folder: File, token: String) {
+        folder.mkdirs()
+        File(folder, CLAIM).writeText(token)
     }
 
-    internal fun createdFolder(context: Context, appId: Int, guest: String): Boolean = createdMarker(context, appId, guest).isFile
+    /** Whether this download made [folder]: decided by its first attempt and kept for every resume. */
+    internal fun claimFolder(context: Context, appId: Int, guest: String, folder: File): Boolean {
+        val marker = createdMarker(context, appId, guest)
+        if (marker.isFile) {
+            val (name, token) = claimRecord(context, appId, guest) ?: return false
+            if (name != folder.name || token == null) return false
+            if (!folder.exists()) runCatching { stamp(folder, token) }
+            return holds(folder, token)
+        }
+        if (folder.exists()) return false
+        val token = java.util.UUID.randomUUID().toString()
+        marker.parentFile?.mkdirs()
+        return runCatching { marker.writeText("${folder.name}\n$token"); stamp(folder, token); true }.getOrDefault(false)
+    }
 
     /**
-     * Removes what a cancelled download left; a finished install stays. The game folder goes only when this download made it
-     * ([createdDir]) and no other installed game uses it.
+     * Removes what a cancelled download left; a finished install stays. The game folder goes only when it is still the one
+     * this download made and no other installed game uses it.
      */
-    internal fun discardPartial(context: Context, appId: Int, guest: String, installDir: String?, createdDir: Boolean) {
+    internal fun discardPartial(context: Context, appId: Int, guest: String) {
         // An unmounted library keeps its journal and ownership record, so a later cancel can still clean it up.
         val library = runCatching {
             SteamClient.engineLibraries(context).libraries.firstOrNull { SteamClient.sameLibrary(context, it.first, guest) }?.second
@@ -428,14 +448,21 @@ internal object SteamStore {
         val apps = File(library, "steamapps")
         val acf = File(apps, "appmanifest_$appId.acf")
         val manifest = acf.takeIf { it.isFile }?.let { f -> runCatching { SteamStorage.parseManifest(f, f.readText()) }.getOrNull() }
-        if (manifest?.installed == true) { forgetJournal(context, appId, guest); return }
-        val claimed = runCatching { createdMarker(context, appId, guest).readText() }.getOrNull()?.ifEmpty { null }
-        // The recorded folder first: a later plan can name another one, which this download did not make.
-        val dir = (claimed ?: installDir ?: manifest?.installDir ?: plans[appId]?.second?.installDir)?.takeIf { validDir(it) }
+        val record = claimRecord(context, appId, guest)
+        val dir = record?.first?.takeIf { validDir(it) }
+        val folder = dir?.let { File(apps, "common/$it") }
+        val ours = folder != null && holds(folder, record?.second)
+        if (manifest?.installed == true) {
+            if (ours) File(folder, CLAIM).delete()
+            forgetJournal(context, appId, guest)
+            return
+        }
         val shared = dir != null && apps.listFiles { f -> f.name.startsWith("appmanifest_") && f.name != acf.name }.orEmpty().any { f ->
             runCatching { SteamStorage.parseManifest(f, f.readText()) }.getOrNull()?.installDir == dir
         }
-        if (dir != null && createdDir && !shared) StoreInstalls.deleteTree(File(apps, "common/$dir"))
+        if (ours) {
+            if (shared) File(folder, CLAIM).delete() else StoreInstalls.deleteTree(folder!!)
+        }
         StoreInstalls.deleteTree(File(apps, "downloading/$appId"))
         File(apps, "downloading").listFiles { f -> f.name.startsWith("state_${appId}_") && f.name.endsWith(".patch") }?.forEach { it.delete() }
         if (manifest != null) acf.delete()
@@ -452,6 +479,8 @@ internal object SteamBackend : StoreBackend {
     }
 
     override fun signOut(context: Context) {
+        // A waiting job would otherwise sign in again by itself with the Steam client's saved login.
+        DownloadQueue.pauseAll(Store.STEAM)
         SteamEngine.forget()
         SteamStore.forgetLibrary(context)
     }

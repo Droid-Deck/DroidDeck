@@ -86,7 +86,9 @@ pub extern "system" fn Java_com_droiddeck_launcher_stores_steam_SteamNative_nati
     steam_roots_json: JString,
     registry_vdf_path: JString,
     ca_bundle_path: JString,
+    stop: JObject,
 ) -> jstring {
+    let stop = stop_flag(&mut env, &stop);
     let roots = parse_string_array(&jstring_to_string(&mut env, &steam_roots_json));
     let registry = jstring_to_string(&mut env, &registry_vdf_path);
     let ca = jstring_to_string(&mut env, &ca_bundle_path);
@@ -102,7 +104,7 @@ pub extern "system" fn Java_com_droiddeck_launcher_stores_steam_SteamNative_nati
                 return error(err.code());
             }
         };
-        match session::sign_in(&login, &ca) {
+        match session::sign_in(&login, &ca, &stop) {
             Ok(live) => {
                 json!({"ok": true, "account": live.account, "steamId": live.steam_id.to_string()})
             }
@@ -121,7 +123,7 @@ pub extern "system" fn Java_com_droiddeck_launcher_stores_steam_SteamNative_nati
 }
 
 /// Reads the caller's `AtomicBoolean` (or null) from the calling thread: true once it asks a plan to stop.
-fn stop_flag(env: &mut JNIEnv, flag: &JObject) -> impl Fn() -> bool {
+fn stop_flag(env: &mut JNIEnv, flag: &JObject) -> impl Fn() -> bool + Sync {
     let flag = (!flag.is_null())
         .then(|| env.new_global_ref(flag).ok().zip(env.get_java_vm().ok()))
         .flatten();
@@ -129,7 +131,7 @@ fn stop_flag(env: &mut JNIEnv, flag: &JObject) -> impl Fn() -> bool {
         let Some((flag, vm)) = flag.as_ref() else {
             return false;
         };
-        let Ok(mut env) = vm.attach_current_thread_as_daemon() else {
+        let Ok(mut env) = vm.attach_current_thread() else {
             return false;
         };
         env.call_method(flag.as_obj(), "get", "()Z", &[])
