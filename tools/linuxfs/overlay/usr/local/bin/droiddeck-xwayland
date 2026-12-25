@@ -1,4 +1,23 @@
 #!/bin/sh
+case " $* " in
+    *" -rootless "*)
+        now=$(date +%s)
+        if [ -n "${DD_XWAYLAND_STARTS:-}" ] && [ -z "${XWAYLAND_NO_GLAMOR+x}" ] &&
+            { echo "$now" >>"$DD_XWAYLAND_STARTS"; } 2>/dev/null; then
+            recent=0
+            {
+                read -r started
+                while read -r started; do
+                    [ $((now - started)) -ge 600 ] || recent=$((recent + 1))
+                done
+            } <"$DD_XWAYLAND_STARTS"
+            if [ "$recent" -gt 1 ]; then
+                export XWAYLAND_NO_GLAMOR=1
+                echo "== Xwayland: ended twice within ten minutes; started the stock server in software." >&2
+            fi
+        fi
+        ;;
+esac
 [ "${DD_XWAYLAND_PANVK_ROUTE:-}" = 1 ] && [ -z "${XWAYLAND_NO_GLAMOR+x}" ] ||
     exec /usr/bin/Xwayland "$@"
 rootless=false
