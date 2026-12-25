@@ -38,11 +38,19 @@ object AgentSetup {
     var server by mutableStateOf("")
 
     /** Saves a pasted key for a harness that signs in with one, then checks the sign-in again. */
-    fun saveKey(context: Context, provider: AgentHarness.Provider, key: String, endpoint: String? = null) = signInLocally(context) { harness, root ->
-        harness.saveKey(root, provider, key, endpoint) { url, token -> fetch(context.applicationContext, url, token) }
-    }
+    fun saveKey(context: Context, provider: AgentHarness.Provider, key: String, endpoint: String? = null) =
+        signInLocally(context, prepare = { harness ->
+            if (harness === OpenCode && provider.custom) {
+                val base = OpenCode.endpoint(endpoint ?: "")
+                fetch(context.applicationContext, "$base/models", key.trim().takeIf { it.isNotEmpty() })
+            } else null
+        }) { harness, root, prepared ->
+            harness.saveKey(root, provider, key, endpoint) { url, token ->
+                prepared ?: fetch(context.applicationContext, url, token)
+            }
+        }
 
-    fun removeKey(context: Context, provider: AgentHarness.Provider) = signInLocally(context) { harness, root -> harness.removeKey(root, provider) }
+    fun removeKey(context: Context, provider: AgentHarness.Provider) = signInLocally(context) { harness, root, _ -> harness.removeKey(root, provider) }
 
     /** A GET from the userland, which reaches the LAN servers the app's own cleartext policy does not. */
     private fun fetch(app: Context, url: String, token: String?): String {
@@ -54,17 +62,25 @@ object AgentSetup {
         return output
     }
 
-    fun useFree(context: Context) = signInLocally(context) { harness, root -> harness.useFree(root) }
+    fun useFree(context: Context) = signInLocally(context) { harness, root, _ -> harness.useFree(root) }
 
     private val signInLock = Any()
 
-    private fun signInLocally(context: Context, write: (AgentHarness, File) -> Unit) {
+    private fun signInLocally(
+        context: Context,
+        prepare: (AgentHarness) -> String? = { null },
+        write: (AgentHarness, File, String?) -> Unit,
+    ) {
         val app = context.applicationContext
         val harness = AgentHost.harness
         set(Step.SIGN_IN, Status.WORKING)
         Thread({
-            // Each write reads the files the one before it left, including across a save's model request.
-            val result = synchronized(signInLock) { runCatching { write(harness, LinuxRuntime.rootDir(app)) } }
+            // Network work (including PRoot installation) stays outside the write lock.
+            val prepared = runCatching { prepare(harness) }
+            val result = prepared.fold(
+                onSuccess = { value -> synchronized(signInLock) { runCatching { write(harness, LinuxRuntime.rootDir(app), value) } } },
+                onFailure = { Result.failure(it) },
+            )
             main.post {
                 // A failure stays on the row with the key field open, since the next check would clear it.
                 val error = result.exceptionOrNull()
