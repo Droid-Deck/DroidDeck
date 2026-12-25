@@ -55,6 +55,25 @@ class ClockLogComponentTest {
         assertTrue(log.readText(), log.readText().contains("| battery 41.2 C"))
     }
 
+    @Test fun aHeadroomUnansweredTwiceIsNotAskedAgainForALongTime() {
+        val reader = ClockLogComponent.HeadroomReader()
+        var asked = 0
+        var answer = Float.NaN
+        val ask = { at: Long -> reader.ask(at) { asked++; answer } }
+        for (at in 0L..60_000L step 2_000L) assertNull(ask(at))
+        assertEquals(2, asked)
+        val retry = 2_000L + ClockLogComponent.HEADROOM_RETRY_MS
+        assertNull(ask(retry))
+        assertNull(ask(retry + 2_000L))
+        assertEquals(3, asked)
+        answer = 0.5f
+        assertEquals(0.5f, ask(retry + ClockLogComponent.HEADROOM_RETRY_MS))
+        answer = Float.NaN
+        assertNull(ask(retry + ClockLogComponent.HEADROOM_RETRY_MS + 2_000L))
+        answer = 0.6f
+        assertEquals(0.6f, ask(retry + ClockLogComponent.HEADROOM_RETRY_MS + 4_000L))
+    }
+
     @Test fun stoppedComponentCannotStartFromAnEarlierSnapshot() {
         val context = RuntimeEnvironment.getApplication()
         val log = tmp.newFile("stopped-clocks.log")
