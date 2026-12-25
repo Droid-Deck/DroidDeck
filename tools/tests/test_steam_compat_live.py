@@ -110,8 +110,13 @@ const install = require("fs").readFileSync(process.argv[4], "utf8");
     throw new Error("reattachment overlapped or continued an abandoned page");
   if (await c.set(17, "missing-reply", "lost") !== false || c.pending.size || (await c.resume()).receipt !== "cleared")
     throw new Error("closed transport did not report an uncertain assignment");
+  if (!await c.offers(42, state.known[0]) || await c.offers(42, "missing") || await c.offers(128, state.known[0]) ||
+      await c.offers(16, state.known[0]).then(() => 0, (e) => e.eresult) !== 16)
+    throw new Error("wrong answer to whether a game lists a tool");
   delete c.resume;
-  if (eval(install) !== "present" || window.__droiddeckCompat !== c || (await c.resume()).selected !== state.mapping[0])
+  delete c.offers;
+  if (eval(install) !== "present" || window.__droiddeckCompat !== c || (await c.resume()).selected !== state.mapping[0] ||
+      !await c.offers(42, state.known[0]))
     throw new Error("could not reattach to the previous transport");
   await new Promise((r) => setTimeout(r, 10));
   console.log(JSON.stringify({ before, after, timedOut, log: state.log, notify: state.notify, url: state.socket.url }));
@@ -137,7 +142,9 @@ class FakePage:
             if args[0] and str(args[0]) in self.refused:
                 raise RuntimeError("GetCompatTools %s failed (128)" % args[0])
             return {"selected": self.mapping.get(str(args[0]), ""), "fallback": "proton_experimental",
-                    "tools": self.known + (self.own if args[0] else [])}
+                    "tools": self.known}
+        if name == "offers":
+            return str(args[0]) not in self.refused and args[1] in self.known + self.own
         if name == "many":
             return {app: self.mapping.get(app, "") for app in args[0] if app not in self.refused}
         if name == "set":

@@ -436,6 +436,7 @@ class CloudSavesTest {
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
             Thread.sleep(20)
         }
+        assertTrue(done())
     }
 
     /** A switch of [gameId] from Windows to macOS as the queue gets it, with a program of the old build on disk. */

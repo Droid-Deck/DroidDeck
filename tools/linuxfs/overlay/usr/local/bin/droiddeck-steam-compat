@@ -159,9 +159,14 @@ def hdr_request(payload, directory=CONTROLS_DIR):
 INSTALL_JS = r"""
 (() => {
   const existing = window.__droiddeckCompat;
+  const offers = (self) => (app, tool) => self.get(app).then((r) => r.tools.includes(tool), (e) => {
+    if (e.eresult !== 128) throw e;
+    return false;
+  });
   if (existing) {
     // An older transport in a surviving Steam context has only serial reads.
     existing.resume ??= () => existing.get(0);
+    existing.offers ??= offers(existing);
     return "present";
   }
   const enc = new TextEncoder(), dec = new TextDecoder();
@@ -297,6 +302,7 @@ INSTALL_JS = r"""
     }
     return out;
   };
+  self.offers = offers(self);
   window.__droiddeckCompat = self;
   return "installed";
 })()
@@ -1977,7 +1983,7 @@ class Helper:
                 # Steam lists a macOS tool only for the game itself, not among its general tools. One staged after this
                 # client started is unknown to it until the next start.
                 overrides.update({app: tool for app, tool in forced.items() if app not in refused and (
-                    tool is None or live_tools.get(app) == tool or tool in page.compat("get(%d)" % int(app))["tools"])})
+                    tool is None or live_tools.get(app) == tool or page.compat("offers(%d, %s)" % (int(app), json.dumps(tool))))})
             overrides = {app: tool for app, tool in overrides.items() if app not in refused}
             following = COMPAT["followers"](state, current)
             if recovered:

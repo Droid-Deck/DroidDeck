@@ -33,7 +33,8 @@ internal object GogEstimate {
     }
 
     fun calculate(folder: File, old: GogInstallRecord, target: GogInstallRecord, patches: JSONArray,
-        reuseChunks: Boolean = true, cancelled: AtomicBoolean? = null): Size {
+        reuseChunks: Boolean = true, cancelled: AtomicBoolean? = null, removedFirst: Collection<String> = emptyList()): Size {
+        val removed = removedFirst.mapTo(HashSet()) { it.lowercase(Locale.ROOT) }
         val base = folder.canonicalFile
         val listings = HashMap<File, Set<String>?>()
         val unlistedDirs = HashSet<File>()
@@ -92,7 +93,7 @@ internal object GogEstimate {
             if (cancelled?.get() == true) return Size(download, required)
             if (file.optBoolean("directory")) continue
             val path = file.getString("path")
-            if (pathExists(path) && GogFiles.matches(folder, file, cancelled)) { finish(file); continue }
+            if (path.lowercase(Locale.ROOT) !in removed && pathExists(path) && GogFiles.matches(folder, file, cancelled)) { finish(file); continue }
             if (cancelled?.get() == true) return Size(download, required)
             val chunks = file.optJSONArray("chunks")?.objects().orEmpty()
             var stage: File? = null

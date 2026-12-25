@@ -291,6 +291,10 @@ class GogMacTest {
         assertEquals(0L, GogEstimate.calculate(folder, before, moved, JSONArray()).download)
         assertEquals(6L, GogMaintenance.removeFirstSize(folder, before, moved, true).download)
 
+        // Where names differ only in case, the new build's file is the old one until that is removed.
+        val respelled = record(chunked("data/a.bin", "shared"))
+        assertEquals(6L, GogMaintenance.removeFirstSize(folder, before, respelled, true).download)
+
         val old = record(chunked("game.exe", "program"))
         val new = record(chunked("Game", "a longer program"))
         File(folder, "game.exe").writeText("program")

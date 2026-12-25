@@ -284,7 +284,7 @@ internal object GogMaintenance {
         cancelled: AtomicBoolean? = null): GogEstimate.Size {
         val gone = removable(before.files, target.files).filter { GogFiles.matches(folder, it, cancelled) }.associateBy { it.getString("path") }
         val left = before.copy(files = JSONArray(before.files.objects().filter { it.getString("path") !in gone }))
-        val size = GogEstimate.calculate(folder, left, target, JSONArray(), reuseChunks = reuseChunks, cancelled = cancelled)
+        val size = GogEstimate.calculate(folder, left, target, JSONArray(), reuseChunks = reuseChunks, cancelled = cancelled, removedFirst = gone.keys)
         return size.copy(required = (size.required - gone.values.sumOf { it.optLong("size") }).coerceAtLeast(0L))
     }
 
