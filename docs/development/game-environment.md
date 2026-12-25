@@ -148,7 +148,8 @@ registry file is replaced with the last good copy, and its records go back with 
 Without a copy, a file that lost its header is replaced with the one the selected
 Proton ships, and the records are cleared so that the game's installers run again.
 A damaged file is never copied, and what is left of it is kept as `<name>.damaged`.
-Game files and saves in the prefix are not touched.
+Game files and saves in the prefix are not touched, and neither is the record of files
+a store's install script copied.
 
 **Reset game profile** removes all overrides owned by the selected game: Proton,
 FEX preset, component packages, environment variables, texture filtering and

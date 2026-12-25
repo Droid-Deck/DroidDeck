@@ -1048,9 +1048,12 @@ def death_stranding_allocator(app_id, exe):
 def win_components(compat, app_id, proton=None, env=None, program=None):
     if not compat:
         return ""
+    lock = None
     try:
         module = runpy.run_path(str(Path(__file__).resolve().parent / "droiddeck-wincomponents"))
-        names, notes = module["apply"](compat.rstrip("/"), app_id, proton=proton, env=env or os.environ,
+        waited = module["wait_for_pending"](app_id)
+        lock = prefix_lock(compat)
+        names, notes = module["apply"](compat.rstrip("/"), app_id, wait=lambda *_: waited, proton=proton, env=env or os.environ,
                                          program=store_game_exe(program) if program else None)
         for note in notes:
             print("droiddeck-game-env: " + note, file=sys.stderr)
@@ -1058,6 +1061,9 @@ def win_components(compat, app_id, proton=None, env=None, program=None):
     except Exception as error:
         print("droiddeck-game-env: Windows components not applied (%s)" % error, file=sys.stderr)
         return ""
+    finally:
+        if lock is not None:
+            os.close(lock)
 
 
 def chromium_app(folder):
@@ -2892,9 +2898,9 @@ HIVE_HEADER = re.compile(rb"WINE REGISTRY Version 2\r?\n")
 HIVE_COPIES = ".droiddeck-registry.zip"
 HIVE_RECORDS = {
     "winetricks.log": HIVES, ".droiddeck-bionic": HIVES,
-    ".droiddeck-gog-registry": HIVES, ".droiddeck-gog-support": HIVES,
+    ".droiddeck-gog-registry": HIVES,
     INSTALL_STAMP: ("system.reg",), EA_GUARDS: ("system.reg",),
-    ".droiddeck-comet-service": ("system.reg",), ".droiddeck-ea-registry-*": ("system.reg",),
+    ".droiddeck-comet-service": ("system.reg",), ".droiddeck-ea-registry-*": ("system.reg", "user.reg"),
 }
 COMPONENT_HIVES = {"system.reg": "HKLM", "user.reg": "HKCU"}
 MACHINE_GUID = re.compile(rb'("MachineGuid"=)"[^"\r\n]*"')
@@ -2916,7 +2922,9 @@ def component_registry(data):
         state = json.loads(data)
         registry = state.get("registry")
     except (TypeError, ValueError, AttributeError):
-        return None, {}
+        return {"files": {}}, {}
+    if not isinstance(state.get("files"), dict):
+        state["files"] = {}
     return state, registry if isinstance(registry, dict) else {}
 
 
@@ -2990,17 +2998,15 @@ def restore_records(prefix_path, kept, replaced):
             write_synced(pfx / record, data, 0o644)
     path = Path(prefix_path) / WINCOMPONENTS_STATE
     state, current = component_registry(read_or_none(path))
-    if state is not None:
-        earlier = component_registry(kept.get(WINCOMPONENTS_STATE))[1]
-        registry = dict(current)
-        for name, from_copy in replaced.items():
-            hive = COMPONENT_HIVES.get(name)
-            registry = {ident: value for ident, value in registry.items() if ident.split("\t")[0] != hive}
-            if from_copy:
-                registry.update({ident: value for ident, value in earlier.items() if ident.split("\t")[0] == hive})
-        if registry != current:
-            write_synced(path, json.dumps(dict(state, registry=registry), indent=1, sort_keys=True).encode(),
-                         stat.S_IMODE(path.stat().st_mode))
+    earlier = component_registry(kept.get(WINCOMPONENTS_STATE))[1]
+    registry = dict(current)
+    for name, from_copy in replaced.items():
+        hive = COMPONENT_HIVES.get(name)
+        registry = {ident: value for ident, value in registry.items() if ident.split("\t")[0] != hive}
+        if from_copy:
+            registry.update({ident: value for ident, value in earlier.items() if ident.split("\t")[0] == hive})
+    if registry != current:
+        write_synced(path, json.dumps(dict(state, registry=registry), indent=1, sort_keys=True).encode(), 0o644)
     sync_folder(pfx)
 
 
@@ -3048,9 +3054,9 @@ def keep_hives(prefix_path, env):
     try:
         with zipfile.ZipFile(copy) as kept:
             if {(item.filename, item.file_size, item.CRC) for item in kept.infolist()} == \
-                    {(name, len(data), zlib.crc32(data)) for name, data in files.items()}:
+                    {(name, len(data), zlib.crc32(data)) for name, data in files.items()} and kept.testzip() is None:
                 return
-    except (OSError, ValueError, zipfile.BadZipFile):
+    except (OSError, EOFError, ValueError, zipfile.BadZipFile, zlib.error):
         pass
     if _wineserver_running(pfx, env):
         return

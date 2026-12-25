@@ -6952,6 +6952,83 @@ class UnreadableRegistryTest(unittest.TestCase):
         self.guard()
         self.assertEqual({"files": {}, "registry": {}}, json.loads(state.read_text()))
 
+    def test_a_lost_component_state_gets_the_ownership_of_the_restored_values_back(self):
+        state = self.compat / ".droiddeck-wincomponents.json"
+        machine = {"HKLM\ta\tx": {"prev": None, "hive": "HKLM"}}
+        for lost in (None, b"", b"[]", b'{"files": 1}'):
+            with self.subTest(lost):
+                self.hives(self.GOOD)
+                state.write_text(json.dumps({"files": {"a.dll": "a"}, "registry": dict(machine, **{"HKCU\tb\ty": {}})}))
+                self.guard()
+                state.unlink() if lost is None else state.write_bytes(lost)
+                (self.pfx / "system.reg").write_bytes(b"")
+                self.guard()
+                self.assertEqual({"files": {}, "registry": machine}, json.loads(state.read_text()))
+
+    def test_a_prefix_without_components_gets_no_component_state(self):
+        self.template()
+        self.hives(b"")
+        self.guard()
+        self.assertFalse((self.compat / ".droiddeck-wincomponents.json").exists())
+
+    def test_ea_values_are_written_again_when_either_registry_file_was_replaced(self):
+        marker = self.pfx / ".droiddeck-ea-registry-game"
+        self.template()
+        for name in ("system.reg", "user.reg"):
+            with self.subTest(name):
+                self.hives(self.GOOD)
+                marker.unlink(missing_ok=True)
+                self.guard()
+                marker.write_text("done")
+                (self.pfx / name).write_bytes(b"")
+                self.guard()
+                self.assertFalse(marker.exists())
+
+    def test_the_record_of_copied_game_files_is_left_alone(self):
+        self.template()
+        marker = self.pfx / ".droiddeck-gog-support"
+        self.hives(self.GOOD)
+        self.guard()
+        marker.write_text("done")
+        self.hives(b"")
+        self.guard()
+        self.assertEqual("done", marker.read_text())
+
+    def test_a_copy_that_went_bad_in_storage_is_written_again(self):
+        self.hives(self.GOOD + b'"A"="1"\n' * 50)
+        self.guard()
+        copy = self.pfx / ".droiddeck-registry.zip"
+        good = copy.read_bytes()
+        with zipfile.ZipFile(copy) as kept:
+            start = kept.infolist()[0].header_offset + 30 + len("system.reg")
+        copy.write_bytes(good[:start + 20] + bytes([good[start + 20] ^ 0xFF]) + good[start + 21:])
+        self.guard()
+        self.assertEqual(good, copy.read_bytes())
+
+    def test_components_are_applied_while_the_prefix_is_locked_and_waited_for_before(self):
+        seen = []
+
+        def locked():
+            handle = os.open(self.pfx, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return False
+            except BlockingIOError:
+                return True
+            finally:
+                os.close(handle)
+
+        def apply(compat, app_id, wait=None, **_):
+            seen.append(("apply", locked(), wait(app_id)))
+            return [], []
+
+        module = {"wait_for_pending": lambda app_id: seen.append(("wait", locked())) or "waited",
+                  "apply": apply, "overrides_value": lambda names: ""}
+        with mock.patch.object(MODULE["win_components"].__globals__["runpy"], "run_path", return_value=module):
+            MODULE["win_components"](str(self.compat), "1")
+        self.assertEqual([("wait", False), ("apply", True, "waited")], seen)
+        self.assertFalse(locked())
+
     def test_a_repair_cut_short_is_finished_on_the_next_launch(self):
         self.template()
         records = [self.pfx / name for name in (
