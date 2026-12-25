@@ -13,7 +13,7 @@ case " $* " in
             } <"$DD_XWAYLAND_STARTS"
             if [ "$recent" -gt 1 ]; then
                 export XWAYLAND_NO_GLAMOR=1
-                echo "== Xwayland: ended twice within ten minutes; the stock server now draws in software." >&2
+                echo "== Xwayland: ended twice within ten minutes; started the stock server in software." >&2
             fi
         fi
         ;;

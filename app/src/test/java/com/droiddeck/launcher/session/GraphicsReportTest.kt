@@ -120,7 +120,7 @@ class GraphicsReportTest {
         val route = "KWin uses MaliBridge; desktop applications use PanVK (/opt/panvk.json)"
         log.appendText("== droiddeck-desktop: $route\n")
         assertEquals(route, GraphicsReport.desktopDriverRoute(log))
-        val fallback = "Xwayland: ended twice within ten minutes; the stock server now draws in software."
+        val fallback = "Xwayland: ended twice within ten minutes; started the stock server in software."
         log.appendText("== $fallback\n== $fallback\n")
         assertEquals("$route\n$fallback", GraphicsReport.desktopDriverRoute(log))
         log.appendText("== Xwayland redraw fix: starting the PanVK server with DRI3.\n")
