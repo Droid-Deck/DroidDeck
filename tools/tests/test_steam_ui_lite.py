@@ -84,9 +84,10 @@ if (scenario === "unowned-marker-failure") {
   failRemove = true;
   const state = eval(require("fs").readFileSync(script, "utf8"));
   const unsafeAfterCleanup = !!window.__droiddeckDlPauseMarkerUnsafe;
+  const stoppedAfterCleanup = handler.stopped;
   delete window.__droiddeckDlPauseMarkerUnsafe;
   const reinstalled = eval(require("fs").readFileSync(prior, "utf8"));
-  console.log(JSON.stringify({ state, unsafeAfterCleanup, reinstalled, stopped: handler.stopped,
+  console.log(JSON.stringify({ state, unsafeAfterCleanup, stoppedAfterCleanup, reinstalled, stopped: handler.stopped,
     hasHandler: window.__droiddeckDlPause === handler, calls,
     unsafeAfterRollback: !!window.__droiddeckDlPauseMarkerUnsafe, flag: store.droiddeckDownloadsPaused ?? null }));
   return;
@@ -377,7 +378,8 @@ class ScriptTest(unittest.TestCase):
                           "unowned-marker-failure", "1", str(enabled))
         self.assertEqual(r["state"], "unavailable")
         self.assertEqual(r["reinstalled"], "present")
-        self.assertTrue(r["stopped"])
+        self.assertTrue(r["stoppedAfterCleanup"])
+        self.assertFalse(r["stopped"], "an enabled rollback must reactivate the callback")
         self.assertTrue(r["hasHandler"])
         self.assertEqual(r["calls"], [])
         self.assertTrue(r["unsafeAfterCleanup"])
