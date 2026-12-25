@@ -60,6 +60,8 @@ object ComponentsManager {
         "dxvk" to setOf("d3d8.dll", "d3d9.dll", "d3d10.dll", "d3d10_1.dll", "d3d10core.dll", "d3d11.dll", "dxgi.dll"),
         "vkd3d" to setOf("d3d12.dll", "d3d12core.dll"),
     )
+    // Valve's steampipe_fixups.json lists Proton's d3d8.dll and `proton` fails to start without it; DXVK before 2.4 has none.
+    private const val PROTON_D3D8 = "d3d8.dll"
     private const val PLUGIN_DATA = "root/homebrew/data/decky-components-manager"
 
     data class Proton(val id: String, val name: String, val dir: File, val guestPath: String, val version: String, val valve: Boolean)
@@ -488,7 +490,8 @@ object ComponentsManager {
                 for (arch in PE_ARCHES) {
                     val target = File(dir, "$compDir/$arch")
                     if (!File(staged, "$compDir/$arch").isDirectory || !target.isDirectory) continue
-                    target.listFiles()?.filter { it.name.lowercase() in COMP_DLLS.getValue(comp) }?.forEach { it.delete() }
+                    target.listFiles()?.filter { it.name.lowercase().let { dll -> dll != PROTON_D3D8 && dll in COMP_DLLS.getValue(comp) } }
+                        ?.forEach { it.delete() }
                 }
             }
             val hashes = LinkedHashMap<String, String>()
@@ -794,15 +797,21 @@ object ComponentsManager {
             val files = bundle.files
             // A bionic tool never loses a FEX file: its launch.sh would put the whole bundled FEX back.
             val removed = if (comp == "fex" && bionicTool(p.dir.name)) emptySet() else managed(comp) - files.keys
-            for (rel in removed) {
+            val (kept, dropped) = removed.partition { it.substringAfterLast('/') == PROTON_D3D8 }
+            // Publishing Proton's saved copy also brings back one an earlier version deleted.
+            val original = originalFile(context, p, comp).takeIf { kept.isNotEmpty() && it.isFile }
+                ?.let { unpack("original-${p.id}-${safeName(p.version)}-$comp", it, comp) }
+            for (rel in dropped) {
                 lines.append(scope).append('\t').append(p.dir.name).append('\t').append(p.version).append('\t').append(comp)
                     .append('\t').append(rel).append("\t-\t-\n")
             }
-            for ((rel, src) in files) {
+            fun publish(from: LaunchBundle, rel: String, src: File) {
                 val guestSrc = "/" + src.relativeTo(root(context)).invariantSeparatorsPath
                 lines.append(scope).append('\t').append(p.dir.name).append('\t').append(p.version).append('\t').append(comp)
-                    .append('\t').append(rel).append('\t').append(bundle.hashes.of(rel, src)).append('\t').append(guestSrc).append('\n')
+                    .append('\t').append(rel).append('\t').append(from.hashes.of(rel, src)).append('\t').append(guestSrc).append('\n')
             }
+            for (rel in kept) original?.let { own -> own.files[rel]?.let { publish(own, rel, it) } }
+            for ((rel, src) in files) publish(bundle, rel, src)
             return true
         }
 
