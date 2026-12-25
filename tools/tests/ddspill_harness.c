@@ -689,6 +689,20 @@ static int on_itself(const char *mode) {
     printf("killed %d times, moved %zu pages at most\n", died, most);
     CHECK(died > 30 && most > 0);
     CHECK(run() == 0 && moved_pages(0, PAGES) == PAGES);
+  } else if (!strcmp(mode, "armstop")) {
+    // The stop that only arms the mover is answered with LATER, and says how long it lasted.
+    static char pid[16];
+    snprintf(pid, sizeof pid, "%d", getpid());
+    pid_t child = fork();
+    if (!child) {
+      signal(SIGPIPE, SIG_IGN);
+      CHECK(!open_target(pid) && !find_state() && !connect_mover(open(directory, O_RDONLY | O_DIRECTORY)));
+      struct dd_move_answer h = order(DD_MOVE_HOLD, 1000, NULL, 0);
+      CHECK(h.result == DD_MOVE_LATER && h.value > 0);
+      _exit(0);
+    }
+    int st;
+    CHECK(waitpid(child, &st, 0) == child && WIFEXITED(st) && !WEXITSTATUS(st));
   } else if (!strcmp(mode, "stuck")) {
     // A thread that has called vfork() cannot be stopped before its child is done.
     net->busy = 1;

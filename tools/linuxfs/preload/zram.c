@@ -837,9 +837,11 @@ static void zr_mover(void) {
     if (got <= 0) break;
     long result = -EINVAL, value = 0;
     if (order.what == DD_MOVE_HOLD && !held) {
-      result = zr_sys(SYS_flock, lock, LOCK_EX | LOCK_NB) == 0 ? zr_hold_all((long)order.value) : DD_MOVE_LATER;
+      const int locked = zr_sys(SYS_flock, lock, LOCK_EX | LOCK_NB) == 0;
+      result = locked ? zr_hold_all((long)order.value) : DD_MOVE_LATER;
       held = result == DD_MOVE_DONE;
-      value = held ? zr_now_us() - zr_held_at : 0;
+      // LATER with the lock taken has stopped the threads and let them go again.
+      value = held || (locked && result == DD_MOVE_LATER && zr_held_at) ? zr_now_us() - zr_held_at : 0;
       if (!held && result != DD_MOVE_STUCK) zr_sys(SYS_flock, lock, LOCK_UN);
     } else if (order.what == DD_MOVE_TABLE && held) {
       long room = zr_sys(SYS_mmap, 0, order.value, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);

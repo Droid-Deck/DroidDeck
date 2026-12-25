@@ -448,6 +448,7 @@ static int move_memory(const char *directory, uint64_t max) {
     if (tries) usleep(100000);
     struct dd_move_answer h = order(DD_MOVE_HOLD, (uint64_t)wait, NULL, 0);
     why = (int)h.result;
+    if (why == DD_MOVE_LATER && h.value) seen.holding += (double)h.value / 1e3, stopped(&seen, (double)h.value / 1e3);
     if (why) continue;
     struct dd_move_answer g = order(DD_MOVE_GO, 0, NULL, 0);
     if (!g.result) seen.holding += (double)h.value / 1e3, stopped(&seen, (double)g.value / 1e3);
@@ -491,6 +492,7 @@ static int move_memory(const char *directory, uint64_t max) {
     }
     if (!table) build_table();
     a = order(DD_MOVE_HOLD, (uint64_t)wait, NULL, 0);
+    if (a.result == DD_MOVE_LATER && a.value) seen.holding += (double)a.value / 1e3, stopped(&seen, (double)a.value / 1e3);
     if (a.result == DD_MOVE_LATER && ++waits < 100) { usleep(20000); continue; }
     if (a.result) {
       ended = a.result == DD_MOVE_LATER ? "; busy" : a.result == DD_MOVE_STUCK ? "; it did not stop in time" : "; the mover is gone";

@@ -105,6 +105,9 @@ class DdspillTest(unittest.TestCase):
         self.assertIn(" over 1e+03 ms", self.check("limit", LIMIT="1000"))
         self.assertIn("its stops take too long", self.check("limit", LIMIT="0.001"))
 
+    def test_the_stop_that_arms_the_mover_says_how_long_it_lasted(self):
+        self.check("armstop")
+
     def test_stops_a_little_over_the_limit_do_not_end_a_move(self):
         self.assertNotIn(" 0 over 50 ms", self.check("limit", LIMIT="50", SLOW="70"))
 
