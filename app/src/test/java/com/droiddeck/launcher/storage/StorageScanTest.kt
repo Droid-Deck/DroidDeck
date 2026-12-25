@@ -222,4 +222,36 @@ class StorageScanTest {
         assertEquals(without.buckets.getValue(Bucket.TOOLS) + vr.bytes, with.buckets.getValue(Bucket.TOOLS))
         assertEquals(without.buckets.getValue(Bucket.SYSTEM), with.buckets.getValue(Bucket.SYSTEM))
     }
+
+    @Test fun hardlinkedPrefixFilesAreCountedOnceAndConserveBuckets() {
+        val blocks = StorageScan.diskBytes
+        StorageScan.diskBytes = { if (android.system.OsConstants.S_ISREG(it.st_mode)) it.st_size else 0 }
+        try {
+            SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+            val arm = SessionPrefs.steamRoot(app, "arm64")
+            File(arm, "steamapps/appmanifest_10.acf").apply { parentFile!!.mkdirs(); writeText(manifest(10, "Alpha")) }
+            File(arm, "steamapps/appmanifest_20.acf").writeText(manifest(20, "Beta"))
+            File(arm, "steamapps/common/Alpha/game.bin").apply { parentFile!!.mkdirs(); writeBytes(ByteArray(4096)) }
+            File(arm, "steamapps/common/Beta/game.bin").apply { parentFile!!.mkdirs(); writeBytes(ByteArray(4096)) }
+
+            val p1 = File(arm, "steamapps/compatdata/10")
+            val p2 = File(arm, "steamapps/compatdata/20")
+            val shared = ByteArray(32768) { (it and 0xff).toByte() }
+            File(p1, "pfx/drive_c/windows/Fonts/Shared.ttf").apply { parentFile!!.mkdirs(); writeBytes(shared) }
+            File(p2, "pfx/drive_c/windows/Fonts/Shared.ttf").apply { parentFile!!.mkdirs(); writeBytes(shared) }
+
+            val before = StorageScan.scan(app)
+            assertEquals(65536L, before.prefixes)
+
+            val result = PrefixDedup.deduplicate(StorageScan.prefixDirs(app, before))
+            assertEquals(1, result.filesLinked)
+
+            val after = StorageScan.scan(app)
+            assertEquals(32768L, after.prefixes)
+            assertEquals(after.prefixes, after.buckets.getValue(Bucket.GAME_DATA))
+            assertEquals(before.buckets.getValue(Bucket.SYSTEM), after.buckets.getValue(Bucket.SYSTEM))
+        } finally {
+            StorageScan.diskBytes = blocks
+        }
+    }
 }

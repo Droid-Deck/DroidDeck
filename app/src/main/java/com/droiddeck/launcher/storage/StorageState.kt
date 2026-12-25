@@ -62,6 +62,7 @@ object StorageState {
         cardSizes.clear()
         cardFailures.clear()
         lastFreed = null
+        lastNote = null
         progress = null
         lastError = null
         storeSizes.clear()
@@ -193,6 +194,7 @@ object StorageState {
         measureCardGames()
     }
     var lastFreed by mutableStateOf<Long?>(null)
+    var lastNote by mutableStateOf<String?>(null)
     var progress by mutableStateOf<String?>(null)
         private set
     var lastError by mutableStateOf<String?>(null)
@@ -308,6 +310,7 @@ object StorageState {
         appContext = app
         cleaning = true
         lastError = null
+        lastNote = null
         try {
             loadKeepGameFiles(app)
             val wanted = items.filterNot(::kept)
@@ -345,6 +348,7 @@ object StorageState {
         val app = context.applicationContext
         cleaning = true
         lastError = null
+        lastNote = null
         try {
             Thread({
                 var freed: Long? = null
@@ -383,6 +387,7 @@ object StorageState {
         appContext = app
         cleaning = true
         lastError = null
+        lastNote = null
         try {
             Thread({
                 var freed: Long? = null
@@ -426,6 +431,61 @@ object StorageState {
             false
         }
     }, onDone)
+
+    /** Hardlinks identical immutable Windows runtime and font files across Wine/Proton prefixes on the same volume. */
+    fun deduplicatePrefixes(context: Context, onDone: (Long?) -> Unit = {}) {
+        if (busy || SessionState.running) { onDone(null); return }
+        val app = context.applicationContext
+        appContext = app
+        cleaning = true
+        lastError = null
+        lastNote = null
+        try {
+            Thread({
+                var freed: Long? = null
+                try {
+                    val held = { ProtonExtras.heldBySave(app) }
+                    if (held()) {
+                        main.post { lastError = app.getString(R.string.storage_prefix_dedup_saved) }
+                    } else {
+                        val fresh = runCatching { scanner(app) }.onFailure {
+                            Log.w(TAG, "prefix dedup scan failed", it)
+                            main.post { lastError = errorMessage(it) }
+                        }.getOrNull()
+                        if (fresh != null && !SessionState.running && !held()) {
+                            val result = PrefixDedup.deduplicate(
+                                prefixDirs = StorageScan.prefixDirs(app, fresh),
+                                cancelled = { SessionState.running || held() },
+                                commit = { place -> synchronized(SessionState.startLock) { !SessionState.running && !held() && run { place(); true } } },
+                                onProgress = { pct -> main.post { progress = app.getString(R.string.storage_prefix_dedup_running, pct) } },
+                            )
+                            Log.i(TAG, "prefix dedup: linked ${result.filesLinked} files across ${result.prefixesScanned} prefixes, reclaimed ${result.bytesReclaimed} bytes")
+                            if (result.filesLinked > 0) freed = result.bytesReclaimed
+                            else main.post { lastNote = app.getString(R.string.storage_prefix_dedup_already_shared) }
+                        }
+                    }
+                } catch (e: java.io.InterruptedIOException) {
+                    Log.i(TAG, "prefix dedup stopped: ${e.message}")
+                    if (ProtonExtras.heldBySave(app)) {
+                        main.post { lastError = app.getString(R.string.storage_prefix_dedup_saved) }
+                    } else if (!SessionState.running) {
+                        main.post { lastError = errorMessage(e) }
+                    }
+                } catch (t: Throwable) {
+                    Log.w(TAG, "prefix dedup failed", t)
+                    main.post { lastError = errorMessage(t) }
+                } finally {
+                    main.post { progress = null }
+                    finish(app, freed, onDone)
+                }
+            }, "storage-prefix-dedup").start()
+        } catch (t: Throwable) {
+            Log.w(TAG, "could not start prefix dedup", t)
+            cleaning = false
+            lastError = errorMessage(t)
+            onDone(null)
+        }
+    }
 
     /**
      * The x86-64 client starts native games through droiddeck-direct, which cannot unpack them. Frame generation reads

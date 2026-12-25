@@ -189,4 +189,61 @@ class StorageStateTest {
         assertEquals(report, StorageState.report)
         assertEquals("rescan failed", StorageState.scanError)
     }
+
+    @Test fun deduplicatePrefixesFreesDuplicatesThenReportsAlreadySharedAndHonoursSaveGuard() {
+        val blocks = StorageScan.diskBytes
+        StorageScan.diskBytes = { if (android.system.OsConstants.S_ISREG(it.st_mode)) it.st_size else 0 }
+        val arm = com.droiddeck.launcher.session.SessionPrefs.steamRoot(app, "arm64")
+        val p1 = File(arm, "steamapps/compatdata/101")
+        val p2 = File(arm, "steamapps/compatdata/102")
+        val payload = ByteArray(16384) { (it * 7 and 0xff).toByte() }
+        try {
+            com.droiddeck.launcher.session.SessionPrefs.setGameStorage(app, com.droiddeck.launcher.session.SessionPrefs.GAME_STORAGE_OFF, "")
+            File(p1, "pfx/drive_c/windows/Fonts/Test.ttf").apply { parentFile!!.mkdirs(); writeBytes(payload) }
+            File(p2, "pfx/drive_c/windows/Fonts/Test.ttf").apply { parentFile!!.mkdirs(); writeBytes(payload) }
+
+            val done1 = AtomicBoolean(false)
+            var freed1: Long? = null
+            StorageState.deduplicatePrefixes(app) { freed ->
+                freed1 = freed
+                done1.set(true)
+            }
+            awaitMain { done1.get() && !StorageState.cleaning }
+            assertEquals(16384L, freed1)
+            assertEquals(16384L, StorageState.lastFreed)
+            assertNull(StorageState.lastNote)
+            assertNull(StorageState.lastError)
+
+            val done2 = AtomicBoolean(false)
+            var freed2: Long? = -1L
+            StorageState.deduplicatePrefixes(app) { freed ->
+                freed2 = freed
+                done2.set(true)
+            }
+            awaitMain { done2.get() && !StorageState.cleaning }
+            assertNull(freed2)
+            assertEquals(app.getString(com.droiddeck.launcher.R.string.storage_prefix_dedup_already_shared), StorageState.lastNote)
+            assertNull(StorageState.lastError)
+
+            // Guarded while a save state is active.
+            com.droiddeck.launcher.session.SessionState.savingSnapshot = true
+            try {
+                val done3 = AtomicBoolean(false)
+                var freed3: Long? = -1L
+                StorageState.deduplicatePrefixes(app) { freed ->
+                    freed3 = freed
+                    done3.set(true)
+                }
+                awaitMain { done3.get() && !StorageState.cleaning }
+                assertNull(freed3)
+                assertEquals(app.getString(com.droiddeck.launcher.R.string.storage_prefix_dedup_saved), StorageState.lastError)
+            } finally {
+                com.droiddeck.launcher.session.SessionState.savingSnapshot = false
+            }
+        } finally {
+            p1.deleteRecursively()
+            p2.deleteRecursively()
+            StorageScan.diskBytes = blocks
+        }
+    }
 }
