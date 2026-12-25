@@ -168,6 +168,13 @@ internal object ProtectedFiles {
                 erase(copy.file)
             }
         }
+        /** The original may have been another for as long as it was read. What only the app can open is compared with what was put [between]. */
+        fun compare(between: File?, copy: Transferred) {
+            val source = if (hidden(from)) between!! else from
+            val put = if (hidden(copy.file)) between!! else copy.file
+            if (source != from && !FileTransfer.alike(from, source) || put != copy.file && !FileTransfer.alike(put, copy.file)) throw FileFaultException(FileFault.CHANGED)
+            if (source != put) shell.run(alike(source, put), never)
+        }
         /** Only while both the original is still what was copied and so is the copy. */
         fun takeOriginal(was: String, copy: Transferred) {
             val check = intact(copy)
@@ -209,9 +216,11 @@ internal object ProtectedFiles {
             if (move && was != null && !guarded(from) && !was.holds(from)) throw FileFaultException(FileFault.CHANGED, from.path)
             stop()
             var source = from
+            var between: File? = null
             if (!guarded(from) && isPrivate(from)) {
                 source = File(staging, "in")
                 staging.mkdirs()
+                between = source
                 if (!FileOps.copyWithProgress(from, source, null, cancelled)) { stop(); throw FileFaultException(FileFault.NO_ACCESS, from.path) }
                 stop()
             }
@@ -219,7 +228,8 @@ internal object ProtectedFiles {
                 val item = File(staging, "out")
                 shell.run(copy(source, item), cancelled)
                 stop()
-                if (!FileOps.moveWithProgress(item, holder, null, cancelled)) { stop(); throw FileFaultException(FileFault.NO_ACCESS, to.path) }
+                between = item
+                if (!FileOps.copyWithProgress(item, holder, null, cancelled)) { stop(); throw FileFaultException(FileFault.NO_ACCESS, to.path) }
                 stop()
                 FileNames.naming {
                     val target = FileNames.put(holder, to, over = false)
@@ -238,6 +248,7 @@ internal object ProtectedFiles {
             // From here the copy is whole and the original is only taken away, so stopping would leave half of it behind.
             return try {
                 shell.run("sync", never)
+                compare(between, placed)
                 takeOriginal(original, placed)
                 placed
             } catch (e: FileFaultException) {
@@ -268,12 +279,23 @@ internal object ProtectedFiles {
         "mkdir -p \"\${i%/*}\" && cp -R \"\$s\" \"\$i\" || exit 1\n" +
         "sizes() { if [ -d \"\$1\" ]; then (cd \"\$1\" && find . ! -type d -exec stat -c '%s|%n' {} + | sort); else stat -c %s \"\$1\"; fi | cksum; }\n" +
         "[ \"\$(sizes \"\$s\")\" = \"\$(sizes \"\$i\")\" ] || { echo ${FileFault.CHANGED}; exit 1; }\n" +
-        "touch -r \"\$s\" \"\$i\" 2>/dev/null\n:"
+        "dates() { if [ -d \"\$s\" ]; then (cd \"\$s\" && find . ! -type l -exec sh -c 'd=\$0; for f; do touch -r \"\$f\" \"\$d/\$f\"; done' \"\$i\" {} +); else touch -r \"\$s\" \"\$i\"; fi; }\n" +
+        "dates 2>/dev/null\n:"
+
+    /** Fails unless both hold the same names, contents and links. */
+    internal fun alike(a: File, b: File): String = "a=${quote(a.invariantSeparatorsPath)}\n" +
+        "b=${quote(b.invariantSeparatorsPath)}\n" +
+        "names() { (cd \"\$1\" && find . | sort | cksum); }\n" +
+        "one() { if [ -L \"\$1\" ] || [ -L \"\$2\" ]; then [ \"\$(readlink \"\$1\")\" = \"\$(readlink \"\$2\")\" ]; else cmp -s \"\$1\" \"\$2\"; fi; }\n" +
+        "if [ -d \"\$a\" ] && [ ! -L \"\$a\" ]; then\n" +
+        "  [ \"\$(names \"\$a\")\" = \"\$(names \"\$b\")\" ] && [ -z \"\$(cd \"\$a\" && find . ! -type d -exec sh -c 'd=\$0; for f; do if [ -L \"\$f\" ]; then [ \"\$(readlink \"\$f\")\" = \"\$(readlink \"\$d/\$f\")\" ]; elif [ -f \"\$f\" ]; then cmp -s \"\$f\" \"\$d/\$f\"; fi || echo x; done' \"\$b\" {} +)\" ]\n" +
+        "else one \"\$a\" \"\$b\"; fi || { echo ${FileFault.CHANGED}; exit 1; }"
 
     /**
      * Gives [item] its name and prints its mark. The shell has no rename that refuses to replace, and shared storage no hard
      * links, so an empty file or folder takes the name first, which fails if there is one. A folder can then only replace an
-     * empty one, and a file only goes over what is still empty. [held] is for an item in a folder of its own.
+     * empty one, and a file only goes over what is still empty. That one gets the item's date first, because shared storage
+     * shows the date of what was replaced. [held] is for an item in a folder of its own.
      */
     internal fun commit(item: File, target: File, held: Boolean = false): String = "i=${quote(item.invariantSeparatorsPath)}\n" +
         "t=${quote(target.invariantSeparatorsPath)}\n" +
@@ -289,6 +311,7 @@ internal object ProtectedFiles {
         "else\n" +
         "  (set -C; : >\"\$t\") 2>/dev/null || lost\n" +
         "  [ ! -s \"\$t\" ] && [ ! -L \"\$t\" ] || lost\n" +
+        "  [ -L \"\$i\" ] || touch -r \"\$i\" \"\$t\" 2>/dev/null\n" +
         "  mv -f \"\$i\" \"\$t\" || { [ -s \"\$t\" ] || rm -f \"\$t\"; exit 1; }\n" +
         "fi\n" +
         (if (held) "rmdir \"\${i%/*}\"\n" else "") +

@@ -19,6 +19,14 @@ import java.io.File
 class FileGateTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
 
+    @Test fun `another app's closed folder is not opened for a sender`() {
+        val closed = object : File("closed") { override fun isDirectory() = true; override fun list(): Array<String>? = null }
+        val open = object : File("open") { override fun isDirectory() = true; override fun list(): Array<String> = emptyArray() }
+        assertEquals(FileFault.NO_ACCESS, FileFault.of(runCatching { FileGate.refuseClosed(closed) { true } }.exceptionOrNull()!!))
+        FileGate.refuseClosed(open) { true }
+        FileGate.refuseClosed(closed) { false }
+    }
+
     @Test fun `files sent as plain paths are ignored, because this app can read more than the sender`() {
         val own = Uri.fromFile(File(context.filesDir, "account.json"))
         val fine = Uri.parse("content://com.example.photos/1")

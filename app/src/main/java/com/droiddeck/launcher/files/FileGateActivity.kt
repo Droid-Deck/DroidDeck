@@ -135,7 +135,7 @@ internal object FileGate {
 
     /** The folder or archive behind [uri]: itself when this app can reach it, or a copy. */
     fun resolve(context: Context, uri: Uri, cancelled: () -> Boolean = { false }): File {
-        path(uri)?.let(::File)?.takeIf { shared(it) && it.exists() }?.let { return it }
+        path(uri)?.let(::File)?.takeIf { shared(it) && it.exists() }?.let { return it.also(::refuseClosed) }
         if (uri.scheme != "content" || ours(context, uri)) throw FileFaultException(FileFault.NO_ACCESS)
         // Some apps can only stream what they offer, and refuse this.
         val real = runCatching { context.contentResolver.openFileDescriptor(uri, "r")?.use { File(Os.readlink("/proc/self/fd/" + it.fd)) } }.getOrNull()
@@ -148,6 +148,11 @@ internal object FileGate {
             FileOps.delete(folder)
             throw e
         }
+    }
+
+    /** Another app's folder is only open to the shell this app may have, which is not for a sender to use. */
+    internal fun refuseClosed(file: File, guarded: (File) -> Boolean = ProtectedFiles::covers) {
+        if ((guarded(file) || guarded(file.canonicalFile)) && if (file.isDirectory) file.list() == null else !file.canRead()) throw FileFaultException(FileFault.NO_ACCESS, file.path)
     }
 
     /** An archive is told by its name, which the sender can keep apart from the file. */

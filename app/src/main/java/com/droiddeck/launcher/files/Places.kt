@@ -91,7 +91,10 @@ internal object PlaceReader {
         })
     }
 
-    private fun unfinished(entry: FileEntry) = entry.name.startsWith(".droiddeck-") && entry.name.endsWith(".part")
+    private val started = System.currentTimeMillis() - (android.os.SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime())
+
+    /** What is left from before this app was last started is nothing it still works on, and takes up space. */
+    internal fun unfinished(entry: FileEntry) = entry.name.startsWith(".droiddeck-") && entry.name.endsWith(".part") && entry.modified >= started - 2000
 
     private fun folder(context: Context, dir: File): Listing {
         if (ProtectedFiles.covers(dir) && dir.list() == null) {

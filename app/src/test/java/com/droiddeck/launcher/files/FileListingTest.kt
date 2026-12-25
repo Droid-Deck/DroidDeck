@@ -80,6 +80,10 @@ class FileListingTest {
             assertEquals(ArchiveFormat.of("x$end"), ArchiveFormat.of(name))
         }
         assertEquals(120, FileNames.clean(long).length)
+        for (name in listOf("a".repeat(251) + ".zip", "\u00e9".repeat(125) + "a.zip", "a".repeat(248) + ".7z.001", "a." + "b".repeat(253))) {
+            val next = FileNames.free(File(name)) { it.name == name }.name
+            assertTrue(next, next != name && next.toByteArray().size <= 255 && " (1)" in next)
+        }
         assertTrue(FileNames.clean("\uD83D\uDE00".repeat(70) + ".zip").let { it.toByteArray().size <= 200 && it.endsWith("\uDE00.zip") })
         assertNull(FileNames.problem("a:b", File("/data/x")))
         assertNotNull(FileNames.problem("a:b", File("/storage/emulated/0")))

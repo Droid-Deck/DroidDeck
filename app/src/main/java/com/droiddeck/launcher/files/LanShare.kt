@@ -291,7 +291,7 @@ internal class ShareServer(
             "PUT /file" -> receive(target, request, out)
             "POST /folder" -> {
                 val fault = FileNames.problem(target.name, target.parentFile?.let(::named)) ?: when {
-                    committing { target.mkdir() } -> null
+                    committing { target.parentFile?.let { dir -> held(dir).use { File(it.at, target.name).mkdir() } } == true } -> null
                     FileNames.exists(target) -> FileFault.EXISTS
                     else -> FileFault.NO_ACCESS
                 }
@@ -406,7 +406,7 @@ internal class ShareServer(
         // Files from before 1970 have a negative date, which a file here cannot be given.
         val modified = request.query["time"]?.toLongOrNull()?.takeIf { it >= 0 }
         // The folder can get another name meanwhile, and what is left of the upload still has to go.
-        val folder = try { hold(parent) } catch (_: IOException) { throw Refused(404) }
+        val folder = held(parent)
         folder.use {
             var left = length
             synchronized(promised) {
@@ -434,7 +434,7 @@ internal class ShareServer(
                     file.fd.sync()
                 }
                 modified?.let { made.setLastModified(it) }
-                val placed = committing { place(made, target) }
+                val placed = committing { place(made, File(folder.at, target.name)) }
                 onChange()
                 json(out, JSONObject().put("name", placed.name))
             } finally {
@@ -443,6 +443,9 @@ internal class ShareServer(
             }
         }
     }
+
+    /** Whatever takes the folder's name from here on is not what gets written to. */
+    private fun held(dir: File): HeldFolder = try { hold(dir) } catch (_: IOException) { throw Refused(404) }
 
     private inline fun <T> committing(block: () -> T): T = synchronized(commit) {
         if (stopped) throw IOException("sharing has stopped")

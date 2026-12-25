@@ -925,10 +925,47 @@ class FileTasksTest {
         }
     }
 
+    @Test fun aProtectedMoveKeepsAnOriginalThatWasAnotherWhileItWasRead() {
+        for (place in listOf("guarded", "outside", "private", "from private")) for (folder in listOf(true, false)) {
+            val name = "$place $folder"
+            val kept = file(from, if (folder) "$name/deep/a" else name, "mine")
+            val end = runCatching {
+                protectedMove(File(from, name), File(to, name), guarded = { place == "guarded" || it.startsWith(if (place == "from private") to else from) },
+                    hidden = { place == "private" && it.startsWith(to) || place == "from private" && it.startsWith(from) }) { script ->
+                    if ("cp -R" in script) {
+                        val item = File(Regex("(?m)^i='(.*)'$").find(script)!!.groupValues[1])
+                        (if (folder) File(item, "deep/a") else item).writeText("his!")
+                    }
+                }
+            }
+            assertEquals(name, FileFault.CHANGED, FileFault.of(end.exceptionOrNull()!!))
+            assertEquals("mine", kept.readText())
+            assertEquals(name, emptyList<String>(), to.list()!!.toList())
+        }
+    }
+
+    @Test fun cancellingTheLastLookAtABigMoveIsNotADoneOne() {
+        val big = file(from, "big", "more than ten bytes")
+        val mover = FileTransfer(object : ArchiveHost {
+            override val cancelled get() = true
+            override fun checkpoint() = Unit
+            override fun onItem(name: String) = Unit
+            override fun onBytes(count: Long) = Unit
+            override fun place(target: File, size: Long, modified: Long) = target
+            override fun skipped(path: String, why: FileFault) = Unit
+        }, { path, error -> throw AssertionError(path, error) }, {}, { true }, batch = 10)
+        mover.copyToMove(big, File(to, "big"))
+        mover.settle()
+        assertTrue(mover.interrupted)
+        assertEquals("more than ten bytes", big.readText())
+        assertEquals(0, mover.landed.size)
+    }
+
     @Test fun aProtectedMoveTakesTheOriginalLast() {
         for (name in listOf("save", "item")) {
-            file(from, "$name/deep/a", "a")
+            file(from, "$name/deep/a", "a").setLastModified(1_700_000_000_000)
             val moved = protectedMove(File(from, name), File(to, name))
+            assertEquals(1_700_000_000_000, File(to, "$name/deep/a").lastModified())
             assertNull(moved.left)
             assertEquals("a", File(to, "$name/deep/a").readText())
             assertFalse(File(from, name).exists())

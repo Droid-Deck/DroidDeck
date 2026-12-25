@@ -18,7 +18,7 @@ import kotlin.math.abs
 /** Copies, moves and removes trees for one task. A source is only removed once its copy is complete and on the disk. */
 internal class FileTransfer(
     private val host: ArchiveHost, private val failed: (String, Throwable) -> Unit, private val changed: () -> Unit,
-    private val force: (File) -> Boolean = ::onDisk,
+    private val force: (File) -> Boolean = ::onDisk, private val batch: Long = SETTLE_BYTES,
 ) {
     /** [source] is what the original was before it was read, and [mark] what the copy was when it got its name. Folders have no [to]. */
     private class Copied(val from: File, val to: File? = null, val source: FileMark? = null, val mark: FileMark? = null, val merged: Boolean = false, val into: File? = null)
@@ -35,6 +35,9 @@ internal class FileTransfer(
     val made = HashMap<File, FileMark>()
     /** Folders whose contents went into one that was already there, and which are gone since. */
     val merged = ArrayList<File>()
+    /** Cancelled before a copy was known to be whole, so its original stayed. */
+    var interrupted = false
+        private set
 
     private val waiting = ArrayList<Copied>()
     private var waitingBytes = 0L
@@ -219,7 +222,7 @@ internal class FileTransfer(
         if (moving) {
             waiting += Copied(from, placed, source, mark)
             waitingBytes += size
-            if (waiting.size >= SETTLE_FILES || waitingBytes >= SETTLE_BYTES) settle()
+            if (waiting.size >= SETTLE_FILES || waitingBytes >= batch) settle()
         }
         return placed
     }
@@ -255,11 +258,14 @@ internal class FileTransfer(
             } catch (_: CancellationException) {
                 // Not known to be whole, so both stay.
                 landed.removeAll { it.first == one.from }
+                interrupted = true
                 continue
             }
             // Nothing in this app can change either of the two between this look and the removal.
             FileNames.naming {
-                if (!ours || Look(one.to) != copy || Look(one.from) != source) keep(one.from, FileFaultException(FileFault.CHANGED))
+                // Without a stamp a write in between would not show.
+                val told = copy.stamp != null && source.stamp != null
+                if (!ours || Look(one.to) != copy || Look(one.from) != source || !told && !alike(one.from, one.to)) keep(one.from, FileFaultException(FileFault.CHANGED))
                 else runCatching { Files.deleteIfExists(one.from.toPath()) }.onFailure { keep(one.from, it) }
             }
         }
@@ -293,32 +299,12 @@ internal class FileTransfer(
         val put = one.mark ?: return false
         // The same contents do not make another file the one that was copied.
         if (FileMark.lasting(one.from) && source.id != read.id || FileMark.lasting(to) && copy.id != put.id) return false
-        if (FileOps.isSymlink(one.from)) return FileOps.isSymlink(to) && runCatching { Files.readSymbolicLink(to.toPath()) == Files.readSymbolicLink(one.from.toPath()) }.getOrDefault(false)
+        if (FileOps.isSymlink(one.from)) return alike(one.from, to)
         // FAT keeps times to two seconds, and may only round them once the file has left memory.
         if (source.size != read.size || abs(source.modified - read.modified) > 2000 || copy.size != put.size || abs(copy.modified - put.modified) > 2000) return false
         // No date proves that nothing was written, because whoever writes can put the old one back.
-        return try { sameContent(one.from, to) } catch (_: IOException) { false }
-    }
-
-    /** Stops when cancelled only where it takes long. */
-    private fun sameContent(a: File, b: File): Boolean = FileInputStream(a).use { one ->
-        FileInputStream(b).use { other ->
-            val left = java.io.DataInputStream(one)
-            val right = java.io.DataInputStream(other)
-            val mine = ByteArray(COMPARED)
-            val theirs = ByteArray(COMPARED)
-            var rest = a.length()
-            val long = rest > SETTLE_BYTES
-            while (rest > 0) {
-                if (long && host.cancelled) throw CancellationException()
-                val next = minOf(rest, COMPARED.toLong()).toInt()
-                left.readFully(mine, 0, next)
-                right.readFully(theirs, 0, next)
-                if (!mine.contentEquals(theirs)) return false
-                rest -= next
-            }
-            one.read() < 0 && other.read() < 0
-        }
+        // Stops when cancelled only where it takes long.
+        return alike(one.from, to) { source.size > batch && host.cancelled }
     }
 
     fun remove(file: File) {
@@ -340,6 +326,39 @@ internal class FileTransfer(
     }
 
     companion object {
+        /** Whether both hold the same: files by their contents, links by where they lead, and folders by all that is in them. */
+        fun alike(a: File, b: File, cancelled: () -> Boolean = { false }): Boolean = try {
+            when {
+                FileOps.isSymlink(a) || FileOps.isSymlink(b) -> Files.readSymbolicLink(a.toPath()) == Files.readSymbolicLink(b.toPath())
+                a.isDirectory -> {
+                    val names = a.list()?.toSet()
+                    names != null && names == b.list()?.toSet() && names.all { alike(File(a, it), File(b, it), cancelled) }
+                }
+                else -> sameContent(a, b, cancelled)
+            }
+        } catch (_: IOException) {
+            false
+        }
+
+        private fun sameContent(a: File, b: File, cancelled: () -> Boolean): Boolean = FileInputStream(a).use { one ->
+            FileInputStream(b).use { other ->
+                val left = java.io.DataInputStream(one)
+                val right = java.io.DataInputStream(other)
+                val mine = ByteArray(COMPARED)
+                val theirs = ByteArray(COMPARED)
+                var rest = a.length()
+                while (rest > 0) {
+                    if (cancelled()) throw CancellationException()
+                    val next = minOf(rest, COMPARED.toLong()).toInt()
+                    left.readFully(mine, 0, next)
+                    right.readFully(theirs, 0, next)
+                    if (!mine.contentEquals(theirs)) return false
+                    rest -= next
+                }
+                one.read() < 0 && other.read() < 0
+            }
+        }
+
         private const val CHUNK = 4L * 1024 * 1024
         private const val COMPARED = 256 * 1024
         private const val SETTLE_FILES = 1000

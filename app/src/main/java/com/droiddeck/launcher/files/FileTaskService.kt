@@ -55,7 +55,8 @@ class FileTaskService : Service() {
         val note = build()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) startForeground(ID, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) else startForeground(ID, note)
         val id = intent?.getLongExtra(EXTRA_ID, -1L) ?: -1L
-        when (intent?.action) {
+        // Numbers start over with the app, so a button from an earlier run may name something else by now.
+        if (intent?.data?.schemeSpecificPart == RUN) when (intent.action) {
             ACTION_PAUSE -> FileTasks.pause(id)
             ACTION_RESUME -> FileTasks.resume(id)
             ACTION_CANCEL -> FileTasks.cancel(id)
@@ -107,7 +108,7 @@ class FileTaskService : Service() {
     }
 
     private fun action(name: String, id: Long, text: Int): Notification.Action {
-        val intent = Intent(this, FileTaskService::class.java).setAction(name).putExtra(EXTRA_ID, id)
+        val intent = Intent(this, FileTaskService::class.java).setAction(name).setData(android.net.Uri.fromParts("run", RUN, null)).putExtra(EXTRA_ID, id)
         val pending = PendingIntent.getForegroundService(this, (id * 4 + name.length).toInt(), intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         return Notification.Action.Builder(null, getString(text), pending).build()
     }
@@ -118,6 +119,7 @@ class FileTaskService : Service() {
         private const val ID = 9140
         private const val WAKE_MS = 10 * 60_000L
         private const val EXTRA_ID = "id"
+        private val RUN = java.util.UUID.randomUUID().toString()
         private const val ACTION_PAUSE = "droiddeck.files.PAUSE"
         private const val ACTION_RESUME = "droiddeck.files.RESUME"
         private const val ACTION_STOP_SHARE = "droiddeck.files.STOP_SHARE"

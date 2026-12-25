@@ -91,6 +91,8 @@ internal object FileNames {
     private val PART = Regex("[.][0-9]{2,3}$")
     private const val MOST_CHARS = 120
     private const val MOST_BYTES = 200
+    /** What a file system takes. */
+    private const val MOST_NAME = 255
     private const val MOST_ENDING = 24
     private const val FORBIDDEN = "/\u0000"
     private const val FORBIDDEN_SHARED = "\\:*?\"<>|"
@@ -108,9 +110,9 @@ internal object FileNames {
     /** [wanted], or the first of "name (1)", "name (2)" that nothing has. */
     fun free(wanted: File, taken: (File) -> Boolean = ::exists): File {
         if (!taken(wanted)) return wanted
-        val (stem, end) = split(wanted.name, wanted.isDirectory)
+        val (stem, end) = split(wanted.name, wanted.isDirectory).let { if (it.second.toByteArray().size > MOST_NAME / 2) wanted.name to "" else it }
         val base = NUMBERED.find(stem)?.groupValues?.get(1) ?: stem
-        return generateSequence(1) { it + 1 }.map { File(wanted.parentFile, "$base ($it)$end") }.first { !taken(it) }
+        return generateSequence(1) { it + 1 }.map { File(wanted.parentFile, fit(base, " ($it)$end", MOST_NAME)) }.first { !taken(it) }
     }
 
     private val turn = Any()
@@ -121,14 +123,17 @@ internal object FileNames {
     /** Gives [from] the name [wanted], or unless [over] is set the next free one if something has taken that by now. */
     fun put(from: File, wanted: File, over: Boolean): File = naming {
         val target = if (over) wanted else free(wanted)
+        // Shared storage goes on showing the date of the file that was replaced, until one is set.
+        val date = if (over && exists(target) && !FileOps.isSymlink(from)) runCatching { Files.getLastModifiedTime(from.toPath()) }.getOrNull() else null
         Files.move(from.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
+        date?.let { runCatching { Files.setLastModifiedTime(target.toPath(), it) } }
         target
     }
 
     /** Null when [name] can be used in [dir]. Shared storage refuses more characters than Linux does. */
     fun problem(name: String, dir: File?): FileFault? = when {
         name.isBlank() || name == "." || name == ".." || name.any { it in FORBIDDEN } -> FileFault.BAD_NAME
-        name.toByteArray().size > 255 -> FileFault.BAD_NAME
+        name.toByteArray().size > MOST_NAME -> FileFault.BAD_NAME
         dir != null && isShared(dir) && name.any { it in FORBIDDEN_SHARED || it < ' ' } -> FileFault.BAD_NAME
         else -> null
     }
@@ -141,9 +146,14 @@ internal object FileNames {
         if (name.length <= MOST_CHARS && name.toByteArray().size <= MOST_BYTES) return name
         val part = PART.find(name)?.value.orEmpty()
         val end = (split(name.dropLast(part.length)).second + part).takeIf { it.toByteArray().size <= MOST_ENDING }.orEmpty()
-        var stem = name.dropLast(end.length).take(MOST_CHARS - end.length)
-        while ((stem + end).toByteArray().size > MOST_BYTES || stem.lastOrNull()?.isHighSurrogate() == true) stem = stem.dropLast(1)
-        return stem + end
+        return fit(name.dropLast(end.length).take(MOST_CHARS - end.length), end, MOST_BYTES)
+    }
+
+    /** [stem] and [end], with as much of the stem as [most] bytes leave room for. */
+    private fun fit(stem: String, end: String, most: Int): String {
+        var kept = stem
+        while ((kept + end).toByteArray().size > most || kept.lastOrNull()?.isHighSurrogate() == true) kept = kept.dropLast(1)
+        return kept + end
     }
 
     private fun isShared(dir: File) = dir.path.replace('\\', '/').let { it.startsWith("/storage/") || it.startsWith("/mnt/") || it.startsWith("/sdcard") }

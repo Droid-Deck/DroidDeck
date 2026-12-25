@@ -452,6 +452,7 @@ internal class FileTask(
                 }
             }
         }
+        if (mover.interrupted) throw CancellationException()
     }
 
     private inline fun <T> each(all: List<T>, name: (T) -> String, step: (T) -> Unit) {

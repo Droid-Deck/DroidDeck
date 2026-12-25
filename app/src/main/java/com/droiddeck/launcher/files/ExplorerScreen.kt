@@ -236,7 +236,7 @@ internal fun PaneFrame(state: ExplorerState, side: PaneSide, crumbs: Boolean, mo
 private fun FootLine(state: ExplorerState, tab: PaneTab) {
     val context = LocalContext.current
     val changes by FileTasks.changes.collectAsState()
-    val free by produceState<Long?>(null, tab.root, changes) { value = withContext(Dispatchers.IO) { runCatching { StatFs(tab.root.path).availableBytes }.getOrNull() } }
+    val free by produceState<Long?>(null, tab.root, changes, state.returns) { value = withContext(Dispatchers.IO) { runCatching { StatFs(tab.root.path).availableBytes }.getOrNull() } }
     Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) {
         val color = MaterialTheme.colorScheme.onSurfaceVariant
         Text(paneSummary(tab), color = color, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
