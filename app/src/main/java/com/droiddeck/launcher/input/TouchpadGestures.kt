@@ -17,6 +17,11 @@ class TouchpadGestures(
         private set
     var bounds: android.graphics.RectF = android.graphics.RectF(0f, 0f, 1f, 1f)
     var sensitivity = 1.15f
+    /** The finger's own travel behind the latest move, before acceleration. */
+    var stepX = 0f
+        private set
+    var stepY = 0f
+        private set
     var desktop = false
     var clicks = true
         set(value) {
@@ -116,6 +121,7 @@ class TouchpadGestures(
             val speed = abs(dx) + abs(dy)
             val gain = sensitivity * (1f + minOf(speed / 40f, 1.5f))
             place(x + dx * gain, y + dy * gain)
+            stepX = dx; stepY = dy
             listener.onMove(x, y)
         }
     }
@@ -185,6 +191,7 @@ class TouchpadGestures(
                         val speed = abs(dx) + abs(dy)
                         val gain = sensitivity * (1f + minOf(speed / 40f, 1.5f))
                         place(x + dx * gain, y + dy * gain)
+                        stepX = dx; stepY = dy
                         listener.onMove(x, y)
                         return true
                     }
