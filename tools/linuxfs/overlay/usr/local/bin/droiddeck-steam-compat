@@ -621,7 +621,16 @@ DOWNLOAD_PAUSE_UNDO_JS = r"""
     handler.stopped = true;
     return "owned";
   }
-  if ((markerReadFailed || !flag) && handler?.ours) {
+  if (!markerReadFailed && !flag && handler?.ours) {
+    // Without a durable marker, Off cannot prove a later paused overview belongs to this handler.
+    handler.stopped = true;
+    handler.ours = false;
+    handler.sawPaused = false;
+    if (window.__droiddeckDlPause === handler) delete window.__droiddeckDlPause;
+    if (window.__droiddeckDlPauseRecovery === handler) delete window.__droiddeckDlPauseRecovery;
+    return "unavailable";
+  }
+  if (markerReadFailed && handler?.ours) {
     // Stop new controller-triggered pauses before recovering or detaching this live owner.
     handler.stopped = true;
     handler.last = 0;
