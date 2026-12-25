@@ -88,7 +88,7 @@ class DdspillTest(unittest.TestCase):
     def test_a_write_that_cannot_take_the_lock_is_refused(self):
         self.check("refused")
 
-    def test_data_the_loader_wrote_to_is_moved_too(self):
+    def test_memory_of_a_file_is_left_where_it_is(self):
         self.check("library")
 
     def test_a_program_with_one_thread(self):

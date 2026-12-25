@@ -351,23 +351,6 @@ int main(int argc, char **argv) {
       int status_code;
       waitpid(child, &status_code, 0);
       printf("childack %d\n", WIFEXITED(status_code) && WEXITSTATUS(status_code) == 0);
-    } else if (!strcmp(argv[4], "library")) {
-      // Half of a mapped file is written to, as a loader does with a library's data.
-      size_t half = 16UL << 20;
-      char path[512];
-      snprintf(path, sizeof(path), "%s.file", ctl);
-      int fd = open(path, O_CREAT | O_RDWR | O_TRUNC, 0600);
-      if (fd < 0 || ftruncate(fd, 2 * half)) return 12;
-      unsigned char *file = mmap(NULL, 2 * half, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
-      memset(file, 0x5a, half);
-      for (size_t i = half; i < 2 * half; i += page) data[0] += file[i];
-      if (mprotect(file, 2 * half, PROT_READ)) return 12;
-      request('1');
-      printf("written %ld\n", resident((char *)file, half));
-      printf("clean %ld\n", resident((char *)file + half, half));
-      printf("same %d\n", file[0] == 0x5a && file[half - 1] == 0x5a);
-      unlink(path);
-      return 0;
     } else if (!strcmp(argv[4], "threads")) {
       stop = 1;
       for (int i = 0; i < 2; i++) pthread_join(t[i], NULL);
@@ -802,13 +785,6 @@ class ZramPreloadTest(unittest.TestCase):
         out = self.run_program(None, 32, 0, "read-only")
         self.assertGreater(out["elsewhere"][0], 16 * 1024)
         self.assertLess(out["back"][0], out["elsewhere"][0] // 4)
-
-    @unittest.skipUnless(swap_total_kb() > 256 * 1024, "needs swap")
-    def test_what_the_loader_wrote_goes_out_and_the_file_itself_stays(self):
-        out = self.run_program(None, 1, 0, "library")
-        self.assertLess(out["written"][0], 4 * 1024)
-        self.assertEqual([16 * 1024], out["clean"])
-        self.assertEqual([1], out["same"])
 
     def test_memory_stays_intact_under_writers(self):
         out = self.run_program(mb=32, cycles=6)

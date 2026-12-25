@@ -230,14 +230,9 @@ static int build_table(void) {
   return 0;
 }
 
-// Data of a library that the loader has written to: each process has its own copy. Not the library this tool works with.
-static int library(const char *name) {
-  const char *so = strstr(name, ".so");
-  return name[0] == '/' && so && (!so[3] || so[3] == '.' || so[3] == ' ') && !strstr(name, "/libddsession.so");
-}
-
-// Private memory without a file behind it or of a library, as mapped now, and all that is mapped to a file of this tool:
+// Private memory without a file behind it, as mapped now, and all that is mapped to a file of this tool:
 // a discard has to find that also when it could not be read at this moment.
+// Never memory of a file: a discard gives that the bytes of the file again, not the zeroes moved memory gets.
 // Only up to last, when it is given: the kernel takes a while for each mapping.
 static int read_maps_to(int flags, uint64_t last) {
   static char line[8192], all[1 << 16];
@@ -268,7 +263,7 @@ static int read_maps_to(int flags, uint64_t last) {
     ours = 0;
     seen++;
     int moved = name[0] == '/' && strstr(name, "/" DD_SPILL_NAME) != NULL, usable = perm[0] == 'r' && perm[2] != 'x' && perm[3] == 'p';
-    if (!moved && (!usable || (name[0] && strcmp(name, "[heap]") && strncmp(name, "[anon:", 6) && !library(name)))) continue;
+    if (!moved && (!usable || (name[0] && strcmp(name, "[heap]") && strncmp(name, "[anon:", 6)))) continue;
     ours = 1;
     if (nvmas == vroom) vmas = realloc(vmas, (vroom = vroom ? vroom * 2 : 4096) * sizeof *vmas);
     vmas[nvmas++] = (struct vma){a, b, usable ? PROT_READ | (perm[1] == 'w' ? PROT_WRITE : 0) : -1,

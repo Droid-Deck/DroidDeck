@@ -244,7 +244,7 @@ static int all_quiet(void) {
   return 0;
 }
 
-// Pages from..to as the data of a library which the loader wrote to.
+// Pages from..to as written pages of a private file mapping, as the data a loader relocated is.
 static void as_library(const char *name, size_t from, size_t to) {
   char path[4096];
   snprintf(path, sizeof path, "%s/%s", directory, name);
@@ -511,8 +511,9 @@ static int on_itself(const char *mode) {
     as_library("resources.pak", 2600, 2700);
     swap(1, 2000, 2700);
     CHECK(run() == 0);
-    CHECK(moved_pages(2000, 2100) == 100 && moved_pages(2200, 2300) == 100);
+    CHECK(moved_pages(2000, 2100) == 0 && moved_pages(2200, 2300) == 0);
     CHECK(moved_pages(2400, 2500) == 0 && moved_pages(2600, 2700) == 0);
+    CHECK(moved_pages(2100, 2200) == 100);
     for (size_t i = 0; i < PAGES; i++) CHECK(holds(i, value(i)));
   } else if (!strcmp(mode, "limit")) {
     const size_t some = getenv("SLOW") ? 512 : PAGES;
