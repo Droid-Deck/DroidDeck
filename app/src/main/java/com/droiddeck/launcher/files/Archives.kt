@@ -50,6 +50,8 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.CancellationException
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.zip.CRC32
+import java.util.zip.CheckedInputStream
 
 internal enum class ArchiveFormat(val suffixes: List<String>) {
     TAR_GZ(listOf("tar.gz", "tgz")),
@@ -94,6 +96,7 @@ internal data class ArchiveItem(
     val modified: Long,
     val encrypted: Boolean = false,
     val link: String? = null,
+    val executable: Boolean = false,
 )
 
 internal class ArchiveException(val reason: Reason, detail: String? = null, cause: Throwable? = null) : IOException(detail ?: reason.name, cause) {
@@ -102,11 +105,13 @@ internal class ArchiveException(val reason: Reason, detail: String? = null, caus
 
 /** What reading or writing an archive asks of the task running it. */
 internal interface ArchiveHost {
+    val cancelled: Boolean get() = false
     /** Waits while paused, and throws [CancellationException] once cancelled. */
     fun checkpoint()
     fun onItem(name: String)
     fun onBytes(count: Long)
     /** The file to write, or null to leave the entry out. */
+    /** [size] is -1 for a folder. */
     fun place(target: File, size: Long, modified: Long): File?
     fun skipped(path: String, why: FileFault)
 }
@@ -180,8 +185,8 @@ internal object Archives {
             makeLink(item.path, item.link, target, dest, host)
             return false
         }
-        val place = host.place(target, item.size, item.modified) ?: return false
-        content().use { input -> write(input, place, host) }
+        val place = host.place(target, item.size.coerceAtLeast(0), item.modified) ?: return false
+        content().use { input -> write(input, place, host, item.executable) }
         if (item.modified > 0) place.setLastModified(item.modified)
         return true
     }
@@ -198,7 +203,7 @@ internal object Archives {
     }
 
     /** Writes beside [target] first, so stopping part-way never leaves half a file under the real name. */
-    fun write(input: InputStream, target: File, host: ArchiveHost) {
+    fun write(input: InputStream, target: File, host: ArchiveHost, executable: Boolean = false) {
         val part = File.createTempFile(".droiddeck-", ".part", target.parentFile)
         try {
             FileOutputStream(part).use { out ->
@@ -211,6 +216,7 @@ internal object Archives {
                     host.onBytes(read.toLong())
                 }
             }
+            if (executable) part.setExecutable(true, false)
             Files.move(part.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
         } finally {
             part.delete()
@@ -295,7 +301,7 @@ internal object Archives {
                         // Both libraries keep the central directory's order, so the index names the same entry.
                         val headers = locked ?: throw ArchiveException(ArchiveException.Reason.PASSWORD_NEEDED)
                         headers.getInputStream(headers.fileHeaders[index])
-                    } else zip.getInputStream(entry) ?: throw ArchiveException(ArchiveException.Reason.UNSUPPORTED, "Compression method ${entry.method}")
+                    } else Checked(zip.getInputStream(entry) ?: throw ArchiveException(ArchiveException.Reason.UNSUPPORTED, "Compression method ${entry.method}"), entry)
                 }
             }
         }
@@ -308,6 +314,16 @@ internal object Archives {
         override fun close() {
             locked?.close()
             zip.close()
+        }
+    }
+
+    /** Commons Compress does not compare a zip entry with its checksum. */
+    private class Checked(stream: InputStream, private val entry: ZipArchiveEntry) : CheckedInputStream(stream, CRC32()) {
+        override fun read(): Int = super.read().also { if (it < 0) compare() }
+        override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { if (it < 0) compare() }
+
+        private fun compare() {
+            if (entry.crc >= 0 && entry.crc != checksum.value) throw ArchiveException(ArchiveException.Reason.DAMAGED, entry.name)
         }
     }
 
@@ -387,7 +403,7 @@ internal object Archives {
                 val entry = tar.nextEntry ?: break
                 if (entry.isCharacterDevice || entry.isBlockDevice || entry.isFIFO || entry.isLink) continue
                 val link = entry.linkName.takeIf { entry.isSymbolicLink }
-                visit(ArchiveItem(clean(entry.name), entry.isDirectory, entry.size, entry.modTime.time, link = link)) { Unclosed(tar) }
+                visit(ArchiveItem(clean(entry.name), entry.isDirectory, entry.size, entry.modTime.time, link = link, executable = entry.mode and ANY_EXECUTE != 0)) { Unclosed(tar) }
             }
         }
 
@@ -440,20 +456,35 @@ internal object Archives {
         return String(raw, Charsets.ISO_8859_1)
     }
 
-    private fun bsdtar(context: Context, args: List<String>, writable: File?, host: ArchiveHost?, onLine: (String) -> Unit): Int {
+    private fun bsdtar(context: Context, args: List<String>, archive: File, writable: File?, host: ArchiveHost?, onLine: (String) -> Unit): Int {
         if (!LinuxRuntime.isInstalled(context)) throw ArchiveException(ArchiveException.Reason.NEEDS_LINUX)
         val stop = AtomicBoolean(false)
-        val own = writable != null && listOf(context.filesDir, context.cacheDir).any { writable.absolutePath.startsWith(it.absolutePath + "/") }
-        val code = GuestCommand.run(
-            context, listOf("/usr/bin/bsdtar") + args, logName = "files-archive",
-            extraBinds = writable?.takeUnless { own }?.let { listOf(it.absolutePath) }, fastPath = true, cancelled = stop,
-        ) { line ->
-            try {
-                host?.checkpoint()
-            } catch (e: CancellationException) {
-                stop.set(true)
+        // The folder rather than the file, because an archive in parts reads its neighbours.
+        val binds = listOfNotNull(archive.absoluteFile.parentFile, writable)
+            .filterNot { dir -> listOf(context.filesDir, context.cacheDir).any { dir.absolutePath.startsWith(it.absolutePath + "/") } }.map { it.absolutePath }
+        val watcher = host?.let {
+            Thread({
+                try {
+                    while (!it.cancelled) Thread.sleep(200)
+                    stop.set(true)
+                } catch (_: InterruptedException) {
+                }
+            }, "archive-cancel").apply { isDaemon = true; start() }
+        }
+        val code = try {
+            GuestCommand.run(
+                context, listOf("/usr/bin/bsdtar") + args, logName = "files-archive",
+                extraBinds = binds.ifEmpty { null }, fastPath = true, cancelled = stop,
+            ) { line ->
+                try {
+                    host?.checkpoint()
+                } catch (e: CancellationException) {
+                    stop.set(true)
+                }
+                if (!stop.get() && !line.startsWith("proot ")) onLine(line)
             }
-            if (!stop.get() && !line.startsWith("proot ")) onLine(line)
+        } finally {
+            watcher?.interrupt()
         }
         host?.checkpoint()
         return code
@@ -469,7 +500,7 @@ internal object Archives {
     private fun guestList(context: Context, archive: File): List<ArchiveItem> {
         val out = ArrayList<ArchiveItem>()
         var last = ""
-        val code = bsdtar(context, listOf("-tvf", archive.absolutePath), null, null) { line ->
+        val code = bsdtar(context, listOf("-tvf", archive.absolutePath), archive, null, null) { line ->
             val item = parseListed(line)
             if (item != null) out += item else last = line
         }
@@ -488,7 +519,7 @@ internal object Archives {
             var last = ""
             val names = pick.orEmpty().map { path -> path.replace(PATTERN_CHARS) { "\\" + it.value } }
             val args = listOf("-xvf", archive.absolutePath, "-C", staging.absolutePath) + if (names.isEmpty()) emptyList() else listOf("--") + names
-            val code = bsdtar(context, args, staging, host) { line ->
+            val code = bsdtar(context, args, archive, staging, host) { line ->
                 if (line.startsWith("x ")) host.onItem(line.substringAfterLast('/').removePrefix("x ")) else last = line
             }
             if (code != 0) throw guestFailure(last)
@@ -498,7 +529,7 @@ internal object Archives {
         }
     }
 
-    private fun publish(folder: File, staging: File, dest: File, base: String, host: ArchiveHost) {
+    internal fun publish(folder: File, staging: File, dest: File, base: String, host: ArchiveHost) {
         for (file in folder.listFiles().orEmpty()) {
             host.checkpoint()
             val path = file.relativeTo(staging).invariantSeparatorsPath
@@ -507,7 +538,11 @@ internal object Archives {
                 continue
             }
             val above = base.isNotEmpty() && (base == path || base.startsWith("$path/"))
-            val target = File(dest, path.removePrefix(base).trimStart('/'))
+            val target = if (above) dest else ArchivePaths.inside(dest, path.removePrefix(base).trimStart('/'))
+            if (target == null) {
+                host.skipped(path, FileFault.OUTSIDE)
+                continue
+            }
             if (file.isDirectory) {
                 if (!above && !target.isDirectory && !target.mkdirs()) throw IOException("Could not create ${target.path}")
                 publish(file, staging, dest, base, host)
@@ -535,9 +570,11 @@ internal object Archives {
     }
 
     /** Visits every folder before its contents. Links are passed on, never followed. */
-    private fun walk(sources: List<File>, host: ArchiveHost, visit: (file: File, name: String, folder: Boolean) -> Unit) {
+    private fun walk(sources: List<File>, part: File, host: ArchiveHost, visit: (file: File, name: String, folder: Boolean) -> Unit) {
         fun step(file: File, name: String) {
             host.checkpoint()
+            // The archive being written can be inside what it packs. Its name is random, so nothing else has it.
+            if (file.name == part.name) return
             if (file.isDirectory && !FileOps.isSymlink(file)) {
                 visit(file, name, true)
                 (file.listFiles() ?: throw IOException("Could not read ${file.path}")).sortedBy { it.name }.forEach { step(it, "$name/${it.name}") }
@@ -564,7 +601,8 @@ internal object Archives {
 
     private fun packZip(sources: List<File>, part: File, level: PackLevel, password: String?, host: ArchiveHost) {
         ZipOutputStream(BufferedOutputStream(FileOutputStream(part), BUFFER), password?.toCharArray(), Charsets.UTF_8).use { zip ->
-            walk(sources, host) { file, name, folder ->
+            walk(sources, part, host) { file, name, folder ->
+                if (FileOps.isSymlink(file)) return@walk host.skipped(name, FileFault.LINKS)
                 if (!folder && !file.isFile) return@walk host.skipped(name, FileFault.MISSING)
                 zip.putNextEntry(ZipParameters().apply {
                     fileNameInZip = if (folder) "$name/" else name
@@ -599,7 +637,8 @@ internal object Archives {
             seven.setContentMethods(
                 listOf(if (level == PackLevel.STORE) SevenZMethodConfiguration(SevenZMethod.COPY) else SevenZMethodConfiguration(SevenZMethod.LZMA2, xzOptions(level))),
             )
-            walk(sources, host) { file, name, folder ->
+            walk(sources, part, host) { file, name, folder ->
+                if (FileOps.isSymlink(file)) return@walk host.skipped(name, FileFault.LINKS)
                 if (!folder && !file.isFile) return@walk host.skipped(name, FileFault.MISSING)
                 seven.putArchiveEntry(SevenZArchiveEntry().apply {
                     this.name = name
@@ -624,7 +663,7 @@ internal object Archives {
         TarArchiveOutputStream(packed, "UTF-8").use { tar ->
             tar.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX)
             tar.setBigNumberMode(TarArchiveOutputStream.BIGNUMBER_POSIX)
-            walk(sources, host) { file, name, folder ->
+            walk(sources, part, host) { file, name, folder ->
                 val link = FileOps.isSymlink(file)
                 if (!folder && !link && !file.isFile) return@walk host.skipped(name, FileFault.UNSUPPORTED)
                 val entry = if (link) TarArchiveEntry(name, TarArchiveEntry.LF_SYMLINK) else TarArchiveEntry(if (folder) "$name/" else name)
@@ -642,4 +681,5 @@ internal object Archives {
 
     private const val EXECUTABLE = 0b111_101_101
     private const val PLAIN = 0b110_100_100
+    private const val ANY_EXECUTE = 0b001_001_001
 }

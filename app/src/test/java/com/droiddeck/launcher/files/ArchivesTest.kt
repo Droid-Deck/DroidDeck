@@ -123,9 +123,57 @@ class ArchivesTest {
     }
 
     @Test fun packingDoesNotPutTheArchiveInItself() {
-        val archive = File(tree, "self.zip")
-        Archives.pack(listOf(tree), archive, PackFormat.ZIP, PackLevel.FAST, null, Host())
-        assertFalse(Archives.list(context, archive, null).any { it.path.endsWith("self.zip") })
+        for (format in PackFormat.entries) {
+            val archive = File(tree, "self." + format.suffix)
+            Archives.pack(listOf(tree), archive, format, PackLevel.FAST, null, Host())
+            val names = Archives.list(context, archive, null).map { it.path }
+            assertFalse("$format: $names", names.any { it.endsWith("self." + format.suffix) || ".droiddeck-" in it })
+            assertTrue(archive.delete())
+        }
+    }
+
+    @Test fun aFileThatDoesNotMatchItsChecksumReplacesNothing() {
+        val archive = File(tmp.root, "flipped.zip")
+        Archives.pack(listOf(File(tree, "readme.txt")), archive, PackFormat.ZIP, PackLevel.STORE, null, Host())
+        val bytes = archive.readBytes()
+        val at = String(bytes, Charsets.ISO_8859_1).indexOf("hello")
+        bytes[at] = 'j'.code.toByte()
+        archive.writeBytes(bytes)
+        val out = tmp.newFolder("kept")
+        File(out, "readme.txt").writeText("mine")
+        val error = runCatching { Archives.extract(context, archive, out, null, null, "", Host()) }.exceptionOrNull()
+        assertEquals(FileFault.DAMAGED, error?.let(FileFault::of))
+        assertEquals("mine", File(out, "readme.txt").readText())
+        assertEquals(1, out.list()!!.size)
+    }
+
+    @Test fun programsStayRunnable() {
+        val archive = File(tmp.root, "tool.tar")
+        org.apache.commons.compress.archivers.tar.TarArchiveOutputStream(archive.outputStream()).use { tar ->
+            for ((name, mode) in listOf("run.sh" to 0b111_101_101, "notes" to 0b110_100_100)) {
+                tar.putArchiveEntry(org.apache.commons.compress.archivers.tar.TarArchiveEntry(name).apply { size = 1; this.mode = mode })
+                tar.write(1)
+                tar.closeArchiveEntry()
+            }
+        }
+        assertEquals(listOf(true, false), Archives.list(context, archive, null).map { it.executable })
+        val out = tmp.newFolder("tools")
+        Archives.extract(context, archive, out, null, null, "", Host())
+        assertTrue(File(out, "run.sh").canExecute())
+    }
+
+    @Test fun whatTheLinuxToolUnpackedCannotLeaveThroughALink() {
+        val staging = tmp.newFolder("staging")
+        File(staging, "way/planted").apply { parentFile!!.mkdir(); writeText("x") }
+        val outside = tmp.newFolder("outside")
+        val out = tmp.newFolder("target")
+        org.junit.Assume.assumeTrue(runCatching { java.nio.file.Files.createSymbolicLink(File(out, "way").toPath(), outside.toPath()) }.isSuccess)
+        // Java on Windows does not follow links when it works out a path.
+        org.junit.Assume.assumeTrue(File(out, "way").canonicalPath == outside.canonicalPath)
+        val host = Host()
+        Archives.publish(staging, staging, out, "", host)
+        assertEquals(FileFault.OUTSIDE, host.skipped.single().second)
+        assertTrue(outside.list()!!.isEmpty())
     }
 
     @Test fun foldersAreMadeUpFromThePaths() {
