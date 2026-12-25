@@ -999,12 +999,14 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) {
+            noteDisplayRotation(displayId)
             notifyActivityDisplayStateChanged(displayId)
             refreshSecondScreenDisplays()
             updateBottomGame()
             updateOnScreenControls()
         }
         override fun onDisplayRemoved(displayId: Int) {
+            seenRotations.delete(displayId)
             if (refreshActivityDisplayId() && started) {
                 SessionService.setActivityDisplay(this@SessionActivity, sessionActivityDisplayId)
             }
@@ -1029,9 +1031,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (!started) return
         // Any display: the game may be shown on another one than this activity.
         val rotation = displayManager.getDisplay(displayId)?.rotation ?: return
-        if (rotation == seenRotations.get(displayId, -1)) return
+        val before = seenRotations.get(displayId, -1)
+        if (rotation == before) return
         seenRotations.put(displayId, rotation)
-        com.droiddeck.launcher.wayland.WaylandCompositor.nativeDisplayRotated()
+        if (before != -1) com.droiddeck.launcher.wayland.WaylandCompositor.nativeDisplayRotated()
     }
 
     @Suppress("DEPRECATION")
@@ -7823,7 +7826,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         started = true
         if (::hud.isInitialized) hud.setBackgrounded(false)
         refreshActivityDisplayId()
-        for (shown in displayManager.displays) seenRotations.put(shown.displayId, shown.rotation)
+        for (shown in displayManager.displays) noteDisplayRotation(shown.displayId)
         displayManager.registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
         com.droiddeck.launcher.input.DualScreen.watchTaken(bottomScreenListener)
         for (name in arrayOf("peak_refresh_rate", "min_refresh_rate")) {
