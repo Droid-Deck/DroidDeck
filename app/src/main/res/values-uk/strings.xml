@@ -2180,6 +2180,7 @@
     <string name="swap_game_screen_group">Ігровий екран</string>
     <string name="swap_game_screen">Показувати гру на</string>
     <string name="monitor_resolution">Роздільна здатність монітора</string>
+    <string name="monitor_resolution_hint">Ігри використовують роздільну здатність, задану в Steam.</string>
     <string name="swap_game_screen_top">Верхній екран</string>
     <string name="swap_game_screen_bottom">Нижній екран</string>
     <string name="bottom_page_downloads">Завантаження</string>

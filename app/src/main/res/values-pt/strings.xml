@@ -2168,6 +2168,7 @@
     <string name="swap_game_screen_group">Tela do jogo</string>
     <string name="swap_game_screen">Exibir o jogo em</string>
     <string name="monitor_resolution">Resolução do monitor</string>
+    <string name="monitor_resolution_hint">Os jogos usam a resolução definida no Steam.</string>
     <string name="swap_game_screen_top">Tela superior</string>
     <string name="swap_game_screen_bottom">Tela inferior</string>
     <string name="bottom_page_downloads">Downloads</string>

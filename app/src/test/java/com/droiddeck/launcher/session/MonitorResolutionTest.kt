@@ -67,6 +67,15 @@ class MonitorResolutionTest {
         assertEquals(live, SessionDisplay.attachedOutput(live, previous, true, true) { phone })
     }
 
+    @Test fun gamesLeftAtSteamsDefaultGetTheMonitorsShape() {
+        assertEquals("1608x720 1720x720", SessionDisplay.monitorGameSizes(2412 to 1080, ultrawide))
+        assertEquals("1584x720 1280x720", SessionDisplay.monitorGameSizes(3168 to 1440, 1920 to 1080))
+        assertEquals("1600x720 1280x720", SessionDisplay.monitorGameSizes(2400 to 1080, 1920 to 1200))
+        assertNull(SessionDisplay.monitorGameSizes(1920 to 1080, 3840 to 2160))
+        assertNull(SessionDisplay.monitorGameSizes(2412 to 1080, 1440 to 3440))
+        assertNull(SessionDisplay.monitorGameSizes(1280 to 720, ultrawide))
+    }
+
     @Test fun identicalFriendlyNamesDoNotCollapseDistinctProductsOrModeInventories() {
         val name = "HDMI Screen"
         val modes = listOf(3440 to 1440, 1920 to 1080)

@@ -2180,6 +2180,7 @@
     <string name="swap_game_screen_group">Herní obrazovka</string>
     <string name="swap_game_screen">Zobrazit hru na</string>
     <string name="monitor_resolution">Rozlišení monitoru</string>
+    <string name="monitor_resolution_hint">Hry používají rozlišení nastavené ve Steamu.</string>
     <string name="swap_game_screen_top">Horní obrazovka</string>
     <string name="swap_game_screen_bottom">Spodní obrazovka</string>
     <string name="bottom_page_downloads">Stahování</string>

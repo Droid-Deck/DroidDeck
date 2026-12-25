@@ -3685,6 +3685,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             glassesOutput() ?: resolvedOutput()
         }
         SessionState.output = output
+        publishMonitorGameSizes()
         val size = output.size
         if (!SessionState.running) SessionState.refreshHz = refreshHz(holder)
         val panel = panelBounds()
@@ -3869,12 +3870,25 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (!CompositorHost.isStarted) return
         val previous = SessionState.output.size
         SessionState.output = output
+        publishMonitorGameSizes()
         val size = output.size
         if (size == previous) return
         Log.i(TAG, "output resized: ${previous.first}x${previous.second} -> ${size.first}x${size.second}")
         val panel = panelBounds()
         SessionState.upscaleRatio = maxOf(panel.width(), panel.height()).toFloat() / maxOf(size.first, size.second).coerceAtLeast(1)
         WaylandCompositor.nativeResizeOutput(size.first, size.second)
+    }
+
+    private fun publishMonitorGameSizes() {
+        val file = File(LinuxRuntime.sessionRoot(this), "monitor-game-size")
+        val sizes = monitorPanelSize?.let { SessionDisplay.monitorGameSizes(SessionDisplay.panelSize(this), it) }
+        runCatching {
+            if (sizes == null) file.delete()
+            else {
+                file.parentFile?.mkdirs()
+                file.writeText(sizes + "\n")
+            }
+        }.onFailure { Log.w(TAG, "could not publish the monitor's game size", it) }
     }
 
     private fun followPortrait(): Boolean = glassesScreen == null && SessionPrefs.portrait(this, SessionState.mode)

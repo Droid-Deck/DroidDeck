@@ -2181,6 +2181,7 @@
     <string name="swap_game_screen_group">Экран игры</string>
     <string name="swap_game_screen">Где показывать игру</string>
     <string name="monitor_resolution">Разрешение монитора</string>
+    <string name="monitor_resolution_hint">Игры используют разрешение, заданное в Steam.</string>
     <string name="swap_game_screen_top">Верхний экран</string>
     <string name="swap_game_screen_bottom">Нижний экран</string>
     <string name="bottom_page_downloads">Загрузки</string>

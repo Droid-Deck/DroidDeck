@@ -2128,6 +2128,7 @@
     <string name="swap_game_screen_group">Pelinäyttö</string>
     <string name="swap_game_screen">Näytä peli</string>
     <string name="monitor_resolution">Näytön resoluutio</string>
+    <string name="monitor_resolution_hint">Pelit käyttävät Steamissa asetettua resoluutiota.</string>
     <string name="swap_game_screen_top">Ylänäyttö</string>
     <string name="swap_game_screen_bottom">Alanäyttö</string>
     <string name="bottom_page_downloads">Lataukset</string>

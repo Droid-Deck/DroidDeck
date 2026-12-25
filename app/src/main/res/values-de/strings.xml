@@ -2120,6 +2120,7 @@
     <string name="swap_game_screen_group">Spielbildschirm</string>
     <string name="swap_game_screen">Spiel anzeigen auf</string>
     <string name="monitor_resolution">Monitorauflösung</string>
+    <string name="monitor_resolution_hint">Spiele verwenden die in Steam eingestellte Auflösung.</string>
     <string name="swap_game_screen_top">Oberer Bildschirm</string>
     <string name="swap_game_screen_bottom">Unterer Bildschirm</string>
     <string name="bottom_page_downloads">Downloads</string>

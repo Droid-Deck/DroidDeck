@@ -2103,6 +2103,7 @@
     <string name="swap_game_screen_group">게임 화면</string>
     <string name="swap_game_screen">게임을 표시할 화면</string>
     <string name="monitor_resolution">모니터 해상도</string>
+    <string name="monitor_resolution_hint">게임은 Steam에서 설정한 해상도를 사용합니다.</string>
     <string name="swap_game_screen_top">상단 화면</string>
     <string name="swap_game_screen_bottom">하단 화면</string>
     <string name="bottom_page_downloads">다운로드</string>

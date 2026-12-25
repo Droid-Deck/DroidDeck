@@ -2027,7 +2027,8 @@ private fun SecondScreenGroup(host: MenuHost, a: DrawerActions, track: (String) 
         a.monitorSize?.let { monitor ->
             val choices = SessionDisplay.monitorChoices(monitor)
             val selected = SessionDisplay.monitorSelection(monitor, a.monitorResolution)
-            ChoiceRow(host, "monitor-resolution", stringResource(R.string.monitor_resolution), null,
+            ChoiceRow(host, "monitor-resolution", stringResource(R.string.monitor_resolution),
+                if (a.steam) stringResource(R.string.monitor_resolution_hint) else null,
                 choices.map {
                     val size = SessionDisplay.externalMonitorSize(monitor, it)
                     it to if (it == SessionDisplay.MONITOR_DEFAULT)

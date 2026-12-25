@@ -114,6 +114,16 @@ object SessionDisplay {
             portrait = monitor.second > monitor.first, shape = SessionPrefs.SHAPE_EXACT)
     }
 
+    /** Steam's default game size on the phone and its equivalent on [monitor], matching droiddeck-steam-ui-scale. */
+    internal fun monitorGameSizes(phone: Pair<Int, Int>, monitor: Pair<Int, Int>): String? {
+        fun gameSize(output: Pair<Int, Int>): String? =
+            if (output.first < output.second || output.second <= 720) null
+            else "${maxOf(Math.rint(720.0 * output.first / output.second / 2).toInt() * 2, 1280)}x720"
+        val from = gameSize(phone) ?: return null
+        val to = gameSize(monitor) ?: return null
+        return if (from == to) null else "$from $to"
+    }
+
     internal fun attachedOutput(
         live: Output?, previous: Output, running: Boolean, restoringAfterMonitor: Boolean, default: () -> Output,
     ): Output = live ?: if (running && !restoringAfterMonitor) previous else default()

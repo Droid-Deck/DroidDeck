@@ -2128,6 +2128,7 @@
     <string name="swap_game_screen_group">Spilskærm</string>
     <string name="swap_game_screen">Vis spillet på</string>
     <string name="monitor_resolution">Skærmopløsning</string>
+    <string name="monitor_resolution_hint">Spil bruger den opløsning, der er valgt i Steam.</string>
     <string name="swap_game_screen_top">Øverste skærm</string>
     <string name="swap_game_screen_bottom">Nederste skærm</string>
     <string name="bottom_page_downloads">Downloads</string>

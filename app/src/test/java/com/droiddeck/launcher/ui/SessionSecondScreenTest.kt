@@ -174,6 +174,7 @@ class SessionSecondScreenTest {
         }
         compose.openSection("display-second")
         compose.onNodeWithText(context.getString(R.string.monitor_resolution)).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.monitor_resolution_hint)).performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("setting-monitor-resolution").assert(hasText(context.getString(R.string.game_settings_default) + " (3440×1440)")).performClick()
         compose.onNodeWithText("2580×1080").performClick()
         assertEquals(listOf("1080p"), picked)

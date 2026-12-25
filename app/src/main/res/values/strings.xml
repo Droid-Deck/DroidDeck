@@ -2572,6 +2572,7 @@
     <string name="swap_game_screen_group">Game screen</string>
     <string name="swap_game_screen">Show the game on</string>
     <string name="monitor_resolution">Monitor resolution</string>
+    <string name="monitor_resolution_hint">Games use the resolution set in Steam.</string>
     <string name="swap_game_screen_top">Top screen</string>
     <string name="swap_game_screen_bottom">Bottom screen</string>
     <string name="bottom_page_downloads">Downloads</string>

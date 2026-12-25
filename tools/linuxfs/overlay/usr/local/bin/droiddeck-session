@@ -1003,6 +1003,15 @@ dd_stretch_game_screen() {
   [ "$idx" = 1 ] && [ "${w}x${h}" = "$2" ] && [ "${super:-0}" = 0 ] || return 1
   xprop -root -f GAMESCOPE_XWAYLAND_MODE_CONTROL 32c -set GAMESCOPE_XWAYLAND_MODE_CONTROL "$idx, ${3%x*}, ${3#*x}, 1" 2>/dev/null
 }
+# Steam's default game size has the phone's shape. A user choice of exactly that size cannot be told apart.
+dd_monitor_game_screen() {
+  local idx w h _ from to
+  IFS=', ' read -r idx w h _ <<<"$1"
+  read -r from to 2>/dev/null < "${DD_LAUNCH_DIR:-}/monitor-game-size" || return 1
+  [ "$idx" = 1 ] && [ "${w}x${h}" = "$from" ] && [ -n "$to" ] || return 1
+  xprop -root -f GAMESCOPE_XWAYLAND_MODE_CONTROL 32c -set GAMESCOPE_XWAYLAND_MODE_CONTROL "$idx, ${to%x*}, ${to#*x}, 0" 2>/dev/null \
+    && echo "== monitor: the default game size $from has the phone's shape, set to $to"
+}
 export GDK_BACKEND=x11 QT_QPA_PLATFORM=xcb SDL_VIDEODRIVER=x11
 [ -z "${GAMESCOPE_WAYLAND_DISPLAY:-}" ] || export GTK3_MODULES="/usr/local/lib/libddsession.so${GTK3_MODULES:+:$GTK3_MODULES}"
 reap_orphans() {
@@ -1915,8 +1924,8 @@ case $mode in
       stretch=0 restore=0
       [ "${DD_STRETCHED:-0}" = 1 ] && stretch=1
       [ "${DD_RESTORE_ON_RESUME:-1}" = 1 ] && restore=1
-      atoms=(STEAM_TOUCH_CLICK_MODE GAMESCOPE_FOCUSED_APP)
-      [ "$stretch" = 1 ] && atoms+=(GAMESCOPE_NEW_SCALING_SCALER GAMESCOPE_XWAYLAND_MODE_CONTROL)
+      atoms=(STEAM_TOUCH_CLICK_MODE GAMESCOPE_FOCUSED_APP GAMESCOPE_XWAYLAND_MODE_CONTROL)
+      [ "$stretch" = 1 ] && atoms+=(GAMESCOPE_NEW_SCALING_SCALER)
       prop_value() {
         case $1 in *'not found'*|*=) pv=$2; return ;; esac
         pv=${1#*=}
@@ -2016,7 +2025,8 @@ case $mode in
             ;;
           GAMESCOPE_XWAYLAND_MODE_CONTROL*)
             prop_value "$line" ""
-            dd_stretch_game_screen "$pv" "$DD_STRETCH_OUTPUT" "$DD_STRETCH_GAME" \
+            dd_monitor_game_screen "$pv" && continue
+            [ "$stretch" = 1 ] && dd_stretch_game_screen "$pv" "$DD_STRETCH_OUTPUT" "$DD_STRETCH_GAME" \
               && echo "== stretch 16:9 to panel: the client sized the game screen to the output ($DD_STRETCH_OUTPUT), set to $DD_STRETCH_GAME"
             ;;
         esac

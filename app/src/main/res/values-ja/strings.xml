@@ -2103,6 +2103,7 @@
     <string name="swap_game_screen_group">ゲーム画面</string>
     <string name="swap_game_screen">ゲームを表示する画面</string>
     <string name="monitor_resolution">モニターの解像度</string>
+    <string name="monitor_resolution_hint">ゲームはSteamで設定した解像度を使用します。</string>
     <string name="swap_game_screen_top">上部画面</string>
     <string name="swap_game_screen_bottom">下部画面</string>
     <string name="bottom_page_downloads">ダウンロード</string>

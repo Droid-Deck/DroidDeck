@@ -2104,6 +2104,7 @@
     <string name="swap_game_screen_group">Layar game</string>
     <string name="swap_game_screen">Tampilkan game di</string>
     <string name="monitor_resolution">Resolusi monitor</string>
+    <string name="monitor_resolution_hint">Game menggunakan resolusi yang diatur di Steam.</string>
     <string name="swap_game_screen_top">Layar atas</string>
     <string name="swap_game_screen_bottom">Layar bawah</string>
     <string name="bottom_page_downloads">Unduhan</string>
