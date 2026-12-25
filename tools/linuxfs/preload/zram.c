@@ -35,6 +35,7 @@
 #define ZR_PATH 256
 #define ZR_SWAPPED (1ULL << 62)
 #define ZR_PRESENT (1ULL << 63)
+#define ZR_FILE_PAGE (1ULL << 61)
 #define ZR_BATCH 512
 #define ZR_CHUNK (1UL << 20)
 #define ZR_SLOT_BITS 15
@@ -905,19 +906,32 @@ static int zr_flag(const char *flags, char a, char b) {
   return 0;
 }
 
-// Private anonymous memory that can be read, whatever else its protection allows now.
-static int zr_spillable(const char *line, unsigned long *start, unsigned long *end, int *writable) {
+// The pages of a file mapping that are a private copy by now: the engine's relocated data, and memory ddspill moved to a
+// file that was written again. No other file's, whose copies may be what this code runs on.
+static int zr_copied(const char *path) {
+  size_t n = 0;
+  while (path[n] && path[n] != '\n') n++;
+  if (n >= 10 && zr_prefix(path + n - 10, "/libcef.so")) return 1;
+  for (const char *p = path; *p; p++)
+    if (*p == '/' && zr_prefix(p + 1, DD_SPILL_NAME)) return 1;
+  return 0;
+}
+
+// Private anonymous memory that can be read, whatever else its protection allows now, and copies as above (*copies).
+static int zr_spillable(const char *line, unsigned long *start, unsigned long *end, int *writable, int *copies) {
   const char *p = line;
   *start = zr_hex(&p);
   if (*p++ != '-') return 0;
   *end = zr_hex(&p);
   if (*p++ != ' ' || p[0] != 'r' || p[3] != 'p') return 0;
   *writable = p[1] == 'w';
+  int code = p[2] == 'x';
   for (int field = 0; field < 4; field++) {
     while (*p && *p != ' ') p++;
     while (*p == ' ') p++;
   }
-  return *p == 0 || zr_prefix(p, "[heap]") || zr_prefix(p, "[stack]") || zr_prefix(p, "[anon:");
+  *copies = !code && *p == '/' && zr_copied(p);
+  return *copies || *p == 0 || zr_prefix(p, "[heap]") || zr_prefix(p, "[stack]") || zr_prefix(p, "[anon:");
 }
 
 static long zr_io(long call, int fd, unsigned long addr, unsigned long len, unsigned long off, int *direct) {
@@ -945,23 +959,41 @@ static long zr_io(long call, int fd, unsigned long addr, unsigned long len, unsi
   return 0;
 }
 
-// Pages that cannot be written in place go back through /proc/<pid>/mem, which the tracer may write.
-static int zr_restore_run(int fd, int mem, const struct zr_run *run, int *direct) {
-  if (run->writable) return (int)zr_io(SYS_pread64, fd, run->addr, run->len, run->off, direct);
-  for (unsigned long done = 0; done < run->len; done += ZR_SPILL_CHUNK) {
-    unsigned long step = run->len - done > ZR_SPILL_CHUNK ? ZR_SPILL_CHUNK : run->len - done;
-    if (mem < 0 || zr_io(SYS_pread64, fd, (unsigned long)zr_bounce, step, run->off + done, direct) < 0) return -1;
-    for (unsigned long put = 0; put < step;) {
-      long n = zr_sys(SYS_pwrite64, mem, zr_bounce + put, step - put, run->addr + done + put);
-      if (n == -EINTR) continue;
-      if (n <= 0) return -1;
-      put += (unsigned long)n;
+// The runs are in the file in order and without gaps, so it is read in whole chunks, which storage serves many times
+// faster than each run on its own. Pages that cannot be written in place go back through /proc/<pid>/mem, which the
+// tracer may write.
+static int zr_restore_runs(int fd, int mem, int *direct) {
+  unsigned long total = zr_run_count ? zr_runs[zr_run_count - 1].off + zr_runs[zr_run_count - 1].len : 0;
+  for (unsigned long at = 0, i = 0; at < total; at += ZR_SPILL_CHUNK) {
+    unsigned long step = total - at > ZR_SPILL_CHUNK ? ZR_SPILL_CHUNK : total - at;
+    if (zr_io(SYS_pread64, fd, (unsigned long)zr_bounce, step, at, direct) < 0) return -1;
+    for (; i < zr_run_count && zr_runs[i].off < at + step; i++) {
+      const struct zr_run *run = &zr_runs[i];
+      unsigned long from = run->off > at ? run->off : at;
+      unsigned long to = run->off + run->len < at + step ? run->off + run->len : at + step;
+      unsigned long addr = run->addr + (from - run->off);
+      if (run->writable) {
+        memcpy((void *)addr, zr_bounce + (from - at), to - from);
+      } else {
+        for (unsigned long put = 0; put < to - from;) {
+          long n = mem < 0 ? -1 : zr_sys(SYS_pwrite64, mem, zr_bounce + (from - at) + put, to - from - put, addr + put);
+          if (n == -EINTR) continue;
+          if (n <= 0) return -1;
+          put += (unsigned long)n;
+        }
+      }
+      // The rest of it is in the next chunk.
+      if (to < run->off + run->len) break;
     }
   }
   return 0;
 }
 
-static unsigned long zr_spill_range(int pagemap, int fd, unsigned long start, unsigned long end, int writable,
+static int zr_holds(uint64_t entry, int copies) {
+  return (entry & (ZR_PRESENT | ZR_SWAPPED)) && !(copies && (entry & ZR_FILE_PAGE));
+}
+
+static unsigned long zr_spill_range(int pagemap, int fd, unsigned long start, unsigned long end, int writable, int copies,
                                     unsigned long *off, int *direct, int *full) {
   unsigned long spilled = 0;
   for (unsigned long addr = start; addr < end && !*full;) {
@@ -972,12 +1004,12 @@ static unsigned long zr_spill_range(int pagemap, int fd, unsigned long start, un
     if (got < (long)sizeof(uint64_t)) return spilled;
     unsigned long pages = (unsigned long)got / sizeof(uint64_t);
     for (unsigned long i = 0; i < pages && !*full;) {
-      if (!(zr_entries[i] & (ZR_PRESENT | ZR_SWAPPED))) {
+      if (!zr_holds(zr_entries[i], copies)) {
         i++;
         continue;
       }
       unsigned long j = i;
-      while (j < pages && (zr_entries[j] & (ZR_PRESENT | ZR_SWAPPED))) j++;
+      while (j < pages && zr_holds(zr_entries[j], copies)) j++;
       unsigned long from = addr + i * zr_page, len = (j - i) * zr_page;
       if (zr_run_count == ZR_SPILL_RUNS || zr_io(SYS_pwrite64, fd, from, len, *off, direct) < 0) {
         *full = 1;
@@ -1000,7 +1032,7 @@ static unsigned long zr_spill_all(int fd, int *direct) {
   int smaps = zr_open("/proc/self/smaps");
   int pagemap = zr_open("/proc/self/pagemap");
   unsigned long spilled = 0, off = 0, s = 0, e = 0;
-  int take = 0, full = 0, writable = 0;
+  int take = 0, full = 0, writable = 0, copies = 0;
   size_t have = 0;
   while (smaps >= 0 && pagemap >= 0 && !full) {
     long n = zr_sys(SYS_read, smaps, zr_maps + have, sizeof(zr_maps) - 1 - have);
@@ -1012,13 +1044,13 @@ static unsigned long zr_spill_all(int fd, int *direct) {
     while (!full && (nl = zr_find(line, '\n', have - (size_t)(line - zr_maps))) != NULL) {
       *nl = 0;
       if ((line[0] >= '0' && line[0] <= '9') || (line[0] >= 'a' && line[0] <= 'f')) {
-        take = zr_spillable(line, &s, &e, &writable) && e > s && !zr_own(s, e);
+        take = zr_spillable(line, &s, &e, &writable, &copies) && e > s && !zr_own(s, e);
       } else if (take && zr_prefix(line, "VmFlags:")) {
         const char *flags = line + 8;
         // Tagged memory (mt) stays: dropping its pages drops the tags, which reading the bytes back cannot restore.
         if (!zr_flag(flags, 'u', 'm') && !zr_flag(flags, 'u', 'w') && !zr_flag(flags, 'l', 'o') &&
             !zr_flag(flags, 'i', 'o') && !zr_flag(flags, 'p', 'f') && !zr_flag(flags, 'm', 't'))
-          spilled += zr_spill_range(pagemap, fd, s, e, writable, &off, direct, &full);
+          spilled += zr_spill_range(pagemap, fd, s, e, writable, copies, &off, direct, &full);
         take = 0;
       }
       line = nl + 1;
@@ -1105,11 +1137,9 @@ static void zr_helper(void) {
     path[n] = 0;
     int mem = (int)zr_sys(SYS_openat, AT_FDCWD, path, O_RDWR | O_CLOEXEC, 0);
     int restored = 1;
-    for (unsigned long i = 0; i < zr_run_count; i++) {
-      if (zr_restore_run(fd, mem, &zr_runs[i], &direct) < 0) {
-        zr_sys(SYS_kill, zr_owner, SIGKILL);
-        restored = 0;
-      }
+    if (zr_restore_runs(fd, mem, &direct) < 0) {
+      zr_sys(SYS_kill, zr_owner, SIGKILL);
+      restored = 0;
     }
     if (mem >= 0) zr_sys(SYS_close, mem);
     zr_sys(SYS_close, fd);
