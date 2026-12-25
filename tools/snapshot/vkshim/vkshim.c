@@ -659,6 +659,8 @@ static void rec_free(struct shim_rec *r) {
   }
   for (size_t i = 0; i < r->nmodules; i++)
     if (r->modules[i] && !--r->modules[i]->needed && r->modules[i]->gone) rec_free(r->modules[i]);
+  for (size_t i = 0; i < r->nlibraries; i++)
+    if (r->libraries[i].rec && !--r->libraries[i].rec->needed && r->libraries[i].rec->gone) rec_free(r->libraries[i].rec);
   dc_free(&r->dc);
   free(r->made);
   free(r->steer);
@@ -779,6 +781,40 @@ static void modules_hold(struct shim_rec *r) {
     struct hent *e = hget((uint64_t)(uintptr_t)pipeline_stage(r, i)->module);
     r->modules[i] = e && e->rec->cmd == SHIM_vkCreateShaderModule ? e->rec : NULL;
     if (r->modules[i]) r->modules[i]->needed++;
+  }
+}
+
+static VkPipeline *pipeline_library(struct shim_rec *r, size_t index) {
+  if (r->cmd != SHIM_vkCreateGraphicsPipelines) return NULL;
+  struct rec_vkCreateGraphicsPipelines *g = (struct rec_vkCreateGraphicsPipelines *)r;
+  for (uint32_t i = 0; g->pCreateInfos && i < g->createInfoCount; i++) {
+    VkPipelineLibraryCreateInfoKHR *l = chain_find(g->pCreateInfos[i].pNext, VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR);
+    size_t count = l && l->pLibraries ? l->libraryCount : 0;
+    if (index < count) return (VkPipeline *)&l->pLibraries[index];
+    index -= count;
+  }
+  return NULL;
+}
+
+// A program may destroy a pipeline library as soon as the pipelines linked from it are made.
+static void libraries_hold(struct shim_rec *r) {
+  size_t n = 0;
+  while (pipeline_library(r, n)) n++;
+  if (!n) return;
+  r->libraries = dc_alloc(&r->dc, n * sizeof(*r->libraries));
+  if (!r->libraries) {
+    recs_incomplete = 1;
+    return;
+  }
+  r->nlibraries = n;
+  for (size_t i = 0; i < n; i++) {
+    struct shim_library *l = &r->libraries[i];
+    l->at = pipeline_library(r, i);
+    struct hent *e = hget((uint64_t)(uintptr_t)*l->at);
+    l->rec = e && e->rec->cmd == SHIM_vkCreateGraphicsPipelines ? e->rec : NULL;
+    if (!l->rec) continue;
+    l->index = e->index;
+    l->rec->needed++;
   }
 }
 
@@ -955,6 +991,7 @@ void shim_created(struct shim_rec *r, VkResult res, const uint64_t *handles, siz
     }
   } else if (type == VK_OBJECT_TYPE_PIPELINE) {
     modules_hold(r);
+    libraries_hold(r);
   }
   pthread_mutex_unlock(&recs_lock);
 }
@@ -3462,6 +3499,61 @@ static void cache_check(struct shim_rec *r) {
   if (cache && !made_before((uint64_t)(uintptr_t)*cache, r)) *cache = VK_NULL_HANDLE;
 }
 
+static struct shim_rec *again_head;
+
+static int libraries_make(struct shim_rec *r);
+
+static int library_again(struct shim_rec *r, uint32_t index) {
+  struct rec_vkCreateGraphicsPipelines *g = (struct rec_vkCreateGraphicsPipelines *)r;
+  if (!r->again) {
+    r->again = calloc(r->nmade, sizeof(*r->again));
+    if (!r->again) return -1;
+    r->again_next = again_head;
+    again_head = r;
+  }
+  if (r->again[index]) return 0;
+  VkShaderModule *modules = NULL;
+  cache_check(r);
+  if (libraries_make(r) != 0 || modules_make(r, &modules) != 0) return -1;
+  VkPipeline made = VK_NULL_HANDLE;
+  VkResult res = down.vkCreateGraphicsPipelines((VkDevice)(uintptr_t)r->owner, g->pipelineCache, 1, &g->pCreateInfos[index],
+                                                &heap_callbacks, &made);
+  modules_drop(r, modules);
+  if (!made) {
+    shim_log("restore: a destroyed pipeline library was not made again: %d", res);
+    return -1;
+  }
+  r->again[index] = (uint64_t)(uintptr_t)made;
+  return 0;
+}
+
+static int libraries_make(struct shim_rec *r) {
+  for (size_t i = 0; i < r->nlibraries; i++) {
+    struct shim_library *l = &r->libraries[i];
+    if (!l->rec || (!l->rec->gone && l->rec->made[l->index].live)) continue;
+    if (library_again(l->rec, l->index) != 0) return -1;
+    *l->at = (VkPipeline)(uintptr_t)l->rec->again[l->index];
+  }
+  return 0;
+}
+
+static void libraries_drop(void) {
+  size_t n = 0;
+  while (again_head) {
+    struct shim_rec *r = again_head;
+    again_head = r->again_next;
+    for (size_t i = 0; i < r->nmade; i++) {
+      if (!r->again[i]) continue;
+      down.vkDestroyPipeline((VkDevice)(uintptr_t)r->owner, (VkPipeline)(uintptr_t)r->again[i], &heap_callbacks);
+      n++;
+    }
+    free(r->again);
+    r->again = NULL;
+    r->again_next = NULL;
+  }
+  if (n) shim_log("restore: %zu destroyed pipeline libraries made again for the pipelines linked from them", n);
+}
+
 static int replay_create(struct shim_rec *r) {
   VkObjectType t = shim_cmd_objtype[r->cmd];
   if (t == VK_OBJECT_TYPE_QUEUE) {
@@ -3485,7 +3577,7 @@ static int replay_create(struct shim_rec *r) {
   VkShaderModule *modules = NULL;
   if (t == VK_OBJECT_TYPE_PIPELINE) {
     cache_check(r);
-    if (modules_make(r, &modules) != 0) return -1;
+    if (libraries_make(r) != 0 || modules_make(r, &modules) != 0) return -1;
   }
   // the loader's dispatch pointers, which a fresh object would not have
   size_t n = dispatchable(t) ? r->nmade : 0;
@@ -3770,6 +3862,7 @@ static int restore(int alone) {
       }
     }
   }
+  libraries_drop();
   // descriptor writes and command buffers once every object exists
   if (!failures) {
     updates_prune();

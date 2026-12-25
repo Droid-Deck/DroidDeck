@@ -218,6 +218,79 @@ static void pipelines_outlive_modules(void) {
   assert(!live_modules && records() == before && !recs_incomplete);
 }
 
+static uint32_t library_code[16], live_libraries, seen_libraries[2];
+static uint64_t next_library = 5000;
+static int fail_library;
+
+static VkResult create_linked(VkDevice dev, VkPipelineCache cache, uint32_t n, const VkGraphicsPipelineCreateInfo *info,
+                              const VkAllocationCallbacks *alloc, VkPipeline *out) {
+  for (uint32_t i = 0; i < n; i++) {
+    const VkPipelineLibraryCreateInfoKHR *l = info[i].pNext;
+    if (info[i].stageCount) {
+      if (fail_library) return VK_ERROR_OUT_OF_HOST_MEMORY;
+      out[i] = (VkPipeline)next_library;
+      library_code[next_library++ - 5000] = module_code[(uintptr_t)info[i].pStages[0].module];
+      live_libraries++;
+      continue;
+    }
+    for (uint32_t k = 0; k < l->libraryCount; k++) seen_libraries[k] = library_code[(uintptr_t)l->pLibraries[k] - 5000];
+    out[i] = (VkPipeline)next_pipeline;
+  }
+  return VK_SUCCESS;
+}
+
+static void destroy_linked(VkDevice dev, VkPipeline pipeline, const VkAllocationCallbacks *alloc) {
+  if ((uintptr_t)pipeline < 5000) return;
+  assert(library_code[(uintptr_t)pipeline - 5000]);
+  library_code[(uintptr_t)pipeline - 5000] = 0;
+  live_libraries--;
+}
+
+static void pipelines_outlive_libraries(void) {
+  VkDevice dev = (VkDevice)4;
+  size_t before = records();
+  down.vkCreateGraphicsPipelines = create_linked;
+  down.vkDestroyPipeline = destroy_linked;
+  VkShaderModule module[2] = {make_module(dev, 44), make_module(dev, 55)};
+  VkPipelineShaderStageCreateInfo stage[2];
+  VkGraphicsPipelineCreateInfo part[2];
+  for (int i = 0; i < 2; i++) {
+    stage[i] = (VkPipelineShaderStageCreateInfo){
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .module = module[i], .pName = "main"};
+    part[i] = (VkGraphicsPipelineCreateInfo){.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+                                             .flags = VK_PIPELINE_CREATE_LIBRARY_BIT_KHR,
+                                             .stageCount = 1,
+                                             .pStages = &stage[i]};
+  }
+  VkPipeline library[2], linked;
+  assert(CALL(vkCreateGraphicsPipelines)(dev, VK_NULL_HANDLE, 2, part, NULL, library) == VK_SUCCESS);
+  VkPipelineLibraryCreateInfoKHR from = {VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR, NULL, 2, library};
+  VkGraphicsPipelineCreateInfo info = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext = &from};
+  assert(CALL(vkCreateGraphicsPipelines)(dev, VK_NULL_HANDLE, 1, &info, NULL, &linked) == VK_SUCCESS);
+  struct shim_rec *lr = hget((uintptr_t)linked)->rec;
+  assert(!replay_create(lr) && seen_libraries[0] == 44 && seen_libraries[1] == 55 && live_libraries == 2);
+
+  CALL(vkDestroyPipeline)(dev, library[0], NULL);
+  assert(!replay_create(lr) && seen_libraries[0] == 44 && seen_libraries[1] == 55 && live_libraries == 2);
+  libraries_drop();
+  assert(live_libraries == 1);
+  CALL(vkDestroyPipeline)(dev, library[1], NULL);
+  CALL(vkDestroyShaderModule)(dev, module[0], NULL);
+  CALL(vkDestroyShaderModule)(dev, module[1], NULL);
+  for (int again = 0; again < 2; again++) {
+    assert(!replay_create(lr) && !replay_create(lr) && seen_libraries[0] == 44 && seen_libraries[1] == 55);
+    assert(live_libraries == 2 && !live_modules);
+    libraries_drop();
+    assert(!live_libraries);
+  }
+  fail_library = 1;
+  assert(replay_create(lr) == -1 && !live_modules);
+  fail_library = 0;
+  libraries_drop();
+  CALL(vkDestroyPipeline)(dev, linked, NULL);
+  assert(records() == before && !recs_incomplete);
+}
+
 static VkSwapchainKHR expected_old, created;
 
 static VkResult create_swapchain(VkDevice dev, const VkSwapchainCreateInfoKHR *info, const VkAllocationCallbacks *alloc,
@@ -1678,6 +1751,7 @@ int main(void) {
   swapchain_replay(0);
   swapchain_replay(1);
   pipelines_outlive_modules();
+  pipelines_outlive_libraries();
   descriptor_updates();
   descriptor_copy_and_mutable_updates();
   copies_from_immutable_samplers();
