@@ -430,6 +430,12 @@ static void stopped(struct stops *s, double t) {
   if (limit && t > limit) s->over++;
 }
 
+// The stop that ends with this answer to DD_MOVE_GO, also one the mover had already ended on its own.
+static void stopped_at_go(struct stops *s, struct dd_move_answer g) {
+  if (!g.result) stopped(s, (double)g.value / 1e3);
+  else if (let_go) stopped(s, let_go);
+}
+
 static int move_memory(const char *directory, uint64_t max) {
   char p[512];
   struct statvfs fs;
@@ -451,7 +457,9 @@ static int move_memory(const char *directory, uint64_t max) {
     if (why == DD_MOVE_LATER && h.value) seen.holding += (double)h.value / 1e3, stopped(&seen, (double)h.value / 1e3);
     if (why) continue;
     struct dd_move_answer g = order(DD_MOVE_GO, 0, NULL, 0);
-    if (!g.result) seen.holding += (double)h.value / 1e3, stopped(&seen, (double)g.value / 1e3);
+    if (!g.result) seen.holding += (double)h.value / 1e3;
+    stopped_at_go(&seen, g);
+    if (g.result) { puts("the mover had let go"); return 5; }
   }
   if (why == DD_MOVE_NEVER) { puts("cannot change how it gives memory back"); return 4; }
   if (why) { puts(why == DD_MOVE_LATER ? "busy" : "it does not stop"); return 5; }
@@ -507,8 +515,9 @@ static int move_memory(const char *directory, uint64_t max) {
       bad = read_maps(0);
       if (!bad && !table_covers()) {
         struct dd_move_answer g = order(DD_MOVE_GO, 0, NULL, 0);
-        if (!g.result) stopped(&seen, (double)g.value / 1e3);
+        stopped_at_go(&seen, g);
         free(table), table = NULL;
+        if (g.result) { ended = "; the mover had let go", bad = 1; break; }
         if (++waits == 100 || read_maps(0)) { ended = "; busy", bad = 1; break; }
         continue;
       }

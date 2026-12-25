@@ -734,6 +734,10 @@ static int on_itself(const char *mode) {
       CHECK(order(DD_MOVE_GO, 0, NULL, 0).result == -EPIPE);
       printf("held for %.0f ms\n", let_go);
       CHECK(let_go >= DD_MOVE_HOLD_MS && let_go < DD_MOVE_HOLD_MS + 1500);
+      // The stop the mover ended counts like any other.
+      struct stops seen = {0};
+      stopped_at_go(&seen, (struct dd_move_answer){-EPIPE, 0});
+      CHECK(seen.count == 1 && seen.longest >= DD_MOVE_HOLD_MS);
       exit(0);
     }
     double worst = worst_nap(child, &st);
