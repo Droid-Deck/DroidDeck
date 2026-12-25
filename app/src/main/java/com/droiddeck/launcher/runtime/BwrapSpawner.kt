@@ -309,6 +309,9 @@ object BwrapSpawner {
         return binds
     }
 
+    internal fun sessionPreloads(preload: String?): String =
+        preload.orEmpty().split(':').filter { it.startsWith("$PRELOAD_DIR/") }.distinct().joinToString(":")
+
     private fun preload(session: List<Bind>, rootfs: String, env: MutableMap<String, String>): List<Bind> {
         val configured = FileUtils.readString(File(rootfs, "etc/ld.so.preload"))?.lines()
             ?.map { it.trim() }?.filter { it.startsWith("/") && File(rootfs + it).isFile } ?: emptyList()
@@ -475,6 +478,7 @@ object BwrapSpawner {
             "DDNATV_BINDS" to plan.binds.joinToString("|") { "${it.host}:${it.guest}" },
             "DDNATV_HOSTNAME" to SessionPrefs.guestHostname(context),
             "LD_LIBRARY_PATH" to SANDBOX_LIB_DIRS.map(::host).filter { it.isDirectory }.joinToString(":") { it.path },
+            "DDNATV_PRELOAD" to sessionPreloads(plan.env["LD_PRELOAD"]),
             "LD_PRELOAD" to hook.path,
         ).filterValues { it.isNotEmpty() }
         return (NativeGuest.simulator(rootfs)?.let { it + launch } ?: (NativeGuest.execPrefix(loader.path) + launch)) to env

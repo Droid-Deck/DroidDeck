@@ -308,6 +308,14 @@ class BwrapSpawnerPlanTest {
         }
     }
 
+    @Test fun onlyTheSessionsLibrariesStayAheadOfTheHookInASandbox() {
+        val session = "/run/droiddeck-preload/libddsession.so:/run/droiddeck-preload/libfakeinput.so"
+        assertEquals(session, BwrapSpawner.sessionPreloads(session))
+        assertEquals(session, BwrapSpawner.sessionPreloads("$session:/app/lib/libown.so:$session"))
+        assertEquals("", BwrapSpawner.sessionPreloads("/app/lib/libown.so"))
+        assertEquals("", BwrapSpawner.sessionPreloads(null))
+    }
+
     @Test fun sandboxedAppsSeeTheSessionsNetworkLink() {
         val context = RuntimeEnvironment.getApplication()
         val rootfs = LinuxRuntime.rootDir(context)
