@@ -467,6 +467,7 @@ internal class ProtonMenu(
             var problem: String? = null
             var pauseSuperseded = false
             var userStopped = false
+            var recordedTag = targetTag
             try {
                 problem = runCatching {
                     prefetcher(tool, { Operation.prefetchStop != StopReason.NONE }) { label, value ->
@@ -481,29 +482,51 @@ internal class ProtonMenu(
                         }
                     }
                 }.getOrElse { it.message ?: it.javaClass.simpleName }
-                val stop = Operation.prefetchStop
+                recordedTag = Operation.prefetchSelectedTag ?: targetTag
                 val interrupted = problem == activity.getString(R.string.pextra_interrupted)
-                val paused = stop == StopReason.PAUSE && (interrupted || problem == null)
-                val cancelledByUser = stop == StopReason.CANCEL && (interrupted || problem == null)
-                userStopped = paused || cancelledByUser
-                val recordedTag = Operation.prefetchSelectedTag ?: targetTag
-                if (cancelledByUser) {
-                    if (ProtonExtras.clearPartialDownload(activity, tool)) {
-                        ProtonExtras.unqueue(activity, tool)
-                        markCancelled(tool.id, recordedTag)
-                    }
-                } else if (paused) {
-                    synchronized(Operation) {
-                        pauseSuperseded = Operation.autoToggleSeq.get() != Operation.prefetchPauseSeq &&
-                            SessionPrefs.protonAutoUpdates(activity)
-                        if (pauseSuperseded) {
-                            autoPrefs().edit().remove("${tool.id}.tag").remove("${tool.id}.at").apply()
+                var handledStop = StopReason.NONE
+                while (true) {
+                    val stop = synchronized(Operation) {
+                        val current = Operation.prefetchStop
+                        if ((handledStop != StopReason.NONE && current == handledStop) ||
+                            (current != StopReason.NONE && !interrupted && problem != null)) {
+                            Operation.prefetchActive = false
+                            Operation.prefetchAuto = false
+                            Operation.prefetchStop = StopReason.NONE
+                            Operation.prefetchSelectedTag = null
+                            null
+                        } else if (current == StopReason.NONE) {
+                            Operation.prefetchActive = false
+                            Operation.prefetchAuto = false
+                            Operation.prefetchStop = StopReason.NONE
+                            Operation.prefetchSelectedTag = null
+                            StopReason.NONE
                         } else {
-                            markPaused(tool.id, recordedTag)
+                            current
+                        }
+                    } ?: break
+                    if (stop == StopReason.NONE) {
+                        if (problem == null) clearPauseAndDismiss(tool.id)
+                        break
+                    }
+                    handledStop = stop
+                    userStopped = true
+                    if (stop == StopReason.CANCEL) {
+                        if (ProtonExtras.clearPartialDownload(activity, tool)) {
+                            ProtonExtras.unqueue(activity, tool)
+                            markCancelled(tool.id, recordedTag)
+                        }
+                    } else if (stop == StopReason.PAUSE) {
+                        synchronized(Operation) {
+                            pauseSuperseded = Operation.autoToggleSeq.get() != Operation.prefetchPauseSeq &&
+                                SessionPrefs.protonAutoUpdates(activity)
+                            if (pauseSuperseded) {
+                                autoPrefs().edit().remove("${tool.id}.tag").remove("${tool.id}.at").apply()
+                            } else {
+                                markPaused(tool.id, recordedTag)
+                            }
                         }
                     }
-                } else if (problem == null) {
-                    clearPauseAndDismiss(tool.id)
                 }
                 if (problem == null || userStopped) Onboarding.finish(Onboarding.Step.PROTON)
                 else Onboarding.fail(Onboarding.Step.PROTON, problem, again = !ProtonExtras.archiveRejected)
