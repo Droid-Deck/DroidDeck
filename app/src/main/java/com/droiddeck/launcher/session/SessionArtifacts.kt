@@ -49,7 +49,9 @@ object SessionArtifacts {
         try {
             block()
         } finally {
-            synchronized(backgroundThreads) { backgroundThreads.remove(tid) }
+            synchronized(backgroundThreads) {
+                if (backgroundThreads.remove(tid)) android.os.Process.setThreadPriority(tid, android.os.Process.THREAD_PRIORITY_DEFAULT)
+            }
         }
     }
 
