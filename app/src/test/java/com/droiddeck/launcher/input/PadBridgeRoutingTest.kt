@@ -22,6 +22,7 @@ import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.InputDeviceBuilder
 import org.robolectric.shadows.ShadowKeyEvent
 import org.robolectric.shadows.ShadowMotionEvent
+import java.util.function.LongSupplier
 import java.util.function.Supplier
 
 @RunWith(RobolectricTestRunner::class)
@@ -29,10 +30,11 @@ import java.util.function.Supplier
     PadBridgeRoutingTest.RegisteredMotionEvent::class])
 class PadBridgeRoutingTest {
     private val appMirroring = PadBridge.appMirroring
+    private val mirrorClock = PadBridge.mirrorClock
 
-    @Before fun noMirroredApp() { PadBridge.mirroredPads.clear(); PadBridge.appMirroring = Supplier<Boolean?> { false } }
+    @Before fun noMirroredApp() { PadBridge.mirrorChecks.clear(); PadBridge.appMirroring = Supplier<Boolean?> { false } }
 
-    @After fun restoreMirrorCheck() { PadBridge.mirroredPads.clear(); PadBridge.appMirroring = appMirroring }
+    @After fun restoreMirrorCheck() { PadBridge.mirrorChecks.clear(); PadBridge.appMirroring = appMirroring; PadBridge.mirrorClock = mirrorClock }
 
     @Test fun aCompositeKeyboardDoesNotCountAsAConnectedPad() {
         val keyboard = device(COMPOSITE, InputDevice.KEYBOARD_TYPE_ALPHABETIC)
@@ -120,6 +122,26 @@ class PadBridgeRoutingTest {
         assertTrue(PadBridge.isFromController(own))
         PadBridge.appMirroring = Supplier<Boolean?> { false }
         assertFalse(PadBridge.isFromController(mirrored))
+    }
+
+    @Test fun aGamepadFirstSeenBesideAMirroredAppWorksOnceThatAppIsClosed() {
+        var now = 1000L
+        var checks = 0
+        PadBridge.mirrorClock = LongSupplier { now }
+        PadBridge.appMirroring = Supplier<Boolean?> { checks++; true }
+        val pad = device(InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK, InputDevice.KEYBOARD_TYPE_NONE,
+            name = "Microsoft X-Box 360 Pad", external = false, vendor = 0x045e, product = 0x028e)
+        repeat(3) { assertFalse(PadBridge.isFromController(pad)) }
+        assertEquals(1, checks)
+        now += PadBridge.MIRROR_RECHECK_MS
+        assertFalse(PadBridge.isFromController(pad))
+        assertEquals(2, checks)
+        PadBridge.appMirroring = Supplier<Boolean?> { false }
+        now += PadBridge.MIRROR_RECHECK_MS
+        assertTrue(PadBridge.isFromController(pad))
+        PadBridge.appMirroring = Supplier<Boolean?> { true }
+        now += PadBridge.MIRROR_RECHECK_MS
+        assertTrue(PadBridge.isFromController(pad))
     }
 
     @Test fun homeShortcutsIgnoreHomeFromSystemKeys() {

@@ -18,6 +18,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicIntegerArray;
+import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
 public final class PadBridge {
@@ -47,7 +48,9 @@ public final class PadBridge {
     private static final long QAM_A_HOLD_MS = 200;
     static final long CONTROLLER_SETTLE_MS = 300;
     private static final long QAM_GUIDE_TAIL_MS = 200;
-    static final Map<Integer, Boolean> mirroredPads = new ConcurrentHashMap<>();
+    static final long MIRROR_RECHECK_MS = 5000;
+    static final Map<Integer, Long> mirrorChecks = new ConcurrentHashMap<>();
+    static LongSupplier mirrorClock = () -> System.nanoTime() / 1_000_000;
     static Supplier<Boolean> appMirroring = () -> AndroidSteamApps.INSTANCE.running(new File("/proc"));
     private static final Handler chordHandler;
     static {
@@ -317,7 +320,17 @@ public final class PadBridge {
                 || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !device.isExternal()
                 && device.getVendorId() == 0x045e && device.getProductId() == 0x028e
                 && "Microsoft X-Box 360 Pad".equals(device.getName())
-                && !Boolean.FALSE.equals(mirroredPads.computeIfAbsent(device.getId(), id -> appMirroring.get())));
+                && belongsToMirroredApp(device.getId()));
+    }
+
+    private static boolean belongsToMirroredApp(int deviceId) {
+        long now = mirrorClock.getAsLong();
+        Long nextCheck = mirrorChecks.get(deviceId);
+        if (nextCheck != null && (nextCheck == Long.MAX_VALUE || now < nextCheck)) return nextCheck != Long.MAX_VALUE;
+        Boolean mirrored = appMirroring.get();
+        if (mirrored == null) return true;
+        mirrorChecks.put(deviceId, mirrored ? now + MIRROR_RECHECK_MS : Long.MAX_VALUE);
+        return mirrored;
     }
 
     private static boolean isDigitizer(InputDevice device) {
