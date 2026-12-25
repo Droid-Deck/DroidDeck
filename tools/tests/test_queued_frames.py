@@ -143,6 +143,9 @@ class QueuedFramesTest(unittest.TestCase):
     def test_an_effects_pass_goes_out_with_a_fence_and_one_at_a_time(self):
         self.check('effects-pass')
 
+    def test_an_effects_pass_of_a_lost_gpu_is_not_shown(self):
+        self.check('effects-pass-lost')
+
     def test_a_client_picture_is_marked_until_the_gpu_has_read_it(self):
         self.check('marks')
 

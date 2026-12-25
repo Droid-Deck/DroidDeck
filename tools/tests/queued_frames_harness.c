@@ -315,7 +315,7 @@ static struct { int signalled, pending; } fences[HANDLES];
 static struct { int signalled, pending, imported, fd; } sems[HANDLES];
 static struct { uintptr_t cmd, fence, sem; } subs[SUBMITS];
 static int next_cmd = 1, next_fence = 1, next_sem = 1, next_view = 1, next_t2_img = T2_IMG, next_mem = 1, submitted, completed;
-static int blocked, idles, exports, fail_export, fail_submit, fail_idle, fail_end;
+static int blocked, idles, exports, fail_export, fail_submit, fail_idle, lose_device, fail_end;
 static int frozen;                            /* nothing may be recorded or submitted any more */
 static int tags[IMAGES], last_use[IMAGES];    /* what an image holds, and the submission that used it last */
 static int layer_blits, scene_blits, created_views, destroyed_views;
@@ -425,7 +425,9 @@ static VkResult reset_fence(VkDevice d, uint32_t n, const VkFence *f) {
     fences[(uintptr_t)*f].signalled = 0;
     return VK_SUCCESS;
 }
-static VkResult idle(VkDevice d) { idles++; if (fail_idle) return VK_ERROR_UNKNOWN; finish(SUBMITS); return VK_SUCCESS; }
+static VkResult idle(VkDevice d) { idles++; if (fail_idle) return VK_ERROR_UNKNOWN; if (lose_device) return VK_ERROR_DEVICE_LOST; finish(SUBMITS); return VK_SUCCESS; }
+static void destroy_swapchain(VkDevice d, VkSwapchainKHR s, const VkAllocationCallbacks *a) {}
+static void destroy_surface(VkInstance i, VkSurfaceKHR s, const VkAllocationCallbacks *a) {}
 static void destroy_image(VkDevice d, VkImage i, const VkAllocationCallbacks *a) {
     if ((uintptr_t)i < IMAGES) assert(last_use[(uintptr_t)i] <= completed);
 }
@@ -498,7 +500,7 @@ static void close_frames(void) {
     for (int i = 0; i < 20; i++) assert(time_asked_after(4));
 }
 void display_buffer(uintptr_t img, int t2_fd) { pending_img = img; pending_t2_fd = t2_fd; }
-/* Buffers that came with a fence: each is shown at the first refresh after its fence, in the order they were sent. */
+/* Buffers that came with a fence: one is shown a refresh, after its fence, in the order they were sent. */
 static struct { uintptr_t img; int fd, tag; int64_t ns; } fenced[8];
 static int nfenced, pending_fence = -1;
 void display_fence(int fd) { pending_fence = fd; }   /* the transaction owns it */
@@ -523,14 +525,13 @@ static void note_shown(int tag) {
     last_ns = pending_ns;
 }
 static void show_fenced(void) {
-    while (nfenced) {
-        struct pollfd p = {.fd = fenced[0].fd, .events = POLLIN};
-        if (poll(&p, 1, 0) != 1) return;
-        close(fenced[0].fd);
-        assert(last_use[fenced[0].img] <= completed && tags[fenced[0].img] == fenced[0].tag);
-        note_shown(fenced[0].tag);
-        memmove(fenced, fenced + 1, sizeof(fenced[0]) * (size_t)--nfenced);
-    }
+    if (!nfenced) return;
+    struct pollfd p = {.fd = fenced[0].fd, .events = POLLIN};
+    if (poll(&p, 1, 0) != 1) return;
+    close(fenced[0].fd);
+    assert(last_use[fenced[0].img] <= completed && tags[fenced[0].img] == fenced[0].tag);
+    note_shown(fenced[0].tag);
+    memmove(fenced, fenced + 1, sizeof(fenced[0]) * (size_t)--nfenced);
 }
 void display_apply(void) {
     if (pending_fence >= 0) {
@@ -1235,10 +1236,16 @@ static void marks(void) {
 /* An effects pass is not waited for: its buffer carries a fence, its source stays marked, and only one is on its way. */
 static void effects_pass(void) {
     engine_on = 0;
+    tags[SCENE] = 9;
+    assert(sc_layer_present_pass(&draw, 1, 64, 64) == 0);   /* the first picture is waited for */
+    assert(blocked == 1 && completed == submitted && exports == 0 && acquire_fences == 0 && nshown == 1 && shown[0] == 9);
+    blocked = nshown = 0;
+    const int before = completed;
+    refresh();
     tags[SCENE] = 19;
     assert(sc_layer_present_pass(&draw, 1, 64, 64) == 0);
     const uint64_t first = vkp_queue_mark();
-    assert(first && !vkp_queue_passed(first) && blocked == 0 && completed == 0 && exports == 1 && acquire_fences == 1);
+    assert(first && !vkp_queue_passed(first) && blocked == 0 && completed == before && exports == 1 && acquire_fences == 1);
     refresh();
     assert(nshown == 0);
     tags[SCENE] = 29;
@@ -1250,7 +1257,9 @@ static void effects_pass(void) {
     finish(2);
     assert(vkp_queue_passed(second) && vkp_queue_mark() == 0);
     refresh();
-    assert(nshown == 2 && shown[0] == 19 && shown[1] == 29);
+    assert(nshown == 1 && shown[0] == 19);
+    refresh();
+    assert(nshown == 2 && shown[1] == 29);
     /* A GPU that keeps up is never waited for. */
     tags[SCENE] = 39;
     assert(sc_layer_present_pass(&draw, 1, 64, 64) == 0 && blocked == 1 && acquire_fences == 3);
@@ -1267,6 +1276,18 @@ static void effects_pass(void) {
     assert(sc_layer_present_pass(&draw, 1, 64, 64) == 0);
     assert(blocked == waits + 1 && exports == 3 && acquire_fences == 3 && vkp_queue_mark() == 0);
     assert(nshown == 5 && in_order() == 5 && shown[4] == 59);
+}
+
+/* The GPU is lost while a picture whose fence was refused is waited for: the display gets no picture. */
+static void effects_pass_lost(void) {
+    engine_on = 0;
+    tags[SCENE] = 19;
+    assert(sc_layer_present_pass(&draw, 1, 64, 64) == 0 && nshown == 1);
+    refresh();
+    fail_export = lose_device = 1;
+    tags[SCENE] = 29;
+    assert(sc_layer_present_pass(&draw, 1, 64, 64) == -1);
+    assert(nshown == 1 && nfenced == 0 && acquire_fences == 0);
 }
 
 /* The GPU refuses a frame, the pass that shows one, or that pass's fence: frames are waited for from then on. */
@@ -1541,7 +1562,7 @@ int main(int argc, char **argv) {
         .WaitForFences = wait_fences, .ResetFences = reset_fence, .DeviceWaitIdle = idle, .DestroyImage = destroy_image,
         .FreeMemory = free_memory, .CreateImage = create_image, .GetImageMemoryRequirements = get_img_mem_req,
         .AllocateMemory = alloc_mem, .BindImageMemory = bind_img_mem, .CreateImageView = create_view,
-        .DestroyImageView = destroy_view};
+        .DestroyImageView = destroy_view, .DestroySwapchainKHR = destroy_swapchain, .DestroySurfaceKHR = destroy_surface};
     present_setup();
     layer_setup();
     draw = (struct vkp_draw){test_image(GAME, 1), 0, 0, 64, 64, 0, 0, 64, 64, 0};
@@ -1558,6 +1579,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "off")) off();
     else if (!strcmp(name, "marks")) marks();
     else if (!strcmp(name, "effects-pass")) effects_pass();
+    else if (!strcmp(name, "effects-pass-lost")) effects_pass_lost();
     else if (!strcmp(name, "ordinary-targets")) ordinary_targets();
     else if (!strcmp(name, "close-frames")) close_frames();
     else if (!strcmp(name, "uneven")) uneven();

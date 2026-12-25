@@ -268,6 +268,7 @@ VkImage vkp_effects_run(VkCommandBuffer cmd, VkImage scene, int sw, int sh, int 
 }
 
 static int finish_unwaited_pass(void) { return 0; }
+static int g_first_frame_done = 1;
 
 #include "present_functions.inc"
 
