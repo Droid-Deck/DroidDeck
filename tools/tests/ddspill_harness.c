@@ -12,9 +12,12 @@ static int between_stops = 1000;
 #undef main
 #include <dlfcn.h>
 #include <pthread.h>
+#include <sys/file.h>
+#include <sys/resource.h>
 #include <sched.h>
 #include <sys/prctl.h>
 #include <sys/ptrace.h>
+#include <sys/uio.h>
 #include <sys/vfs.h>
 #include <sys/wait.h>
 #include <linux/filter.h>
@@ -64,7 +67,7 @@ int __wrap_fallocate(int fd, int mode, off_t at, off_t len) {
 }
 
 // Where the tool passes its table on it falls behind for longer than the threads are held.
-static int late;
+static int late, slow_to_map;
 static void fall_behind(const void *from) {
   if (!late || !table || from != table) return;
   late = 0;
@@ -74,6 +77,7 @@ static void fall_behind(const void *from) {
 ssize_t __real_write(int fd, const void *from, size_t n);
 ssize_t __wrap_write(int fd, const void *from, size_t n) {
   fall_behind(from);
+  if (slow_to_map && n == sizeof(struct dd_move_order) && ((const struct dd_move_order *)from)->what == DD_MOVE_MAP) usleep((useconds_t)slow_to_map * 1000);
   return __real_write(fd, from, n);
 }
 
@@ -169,7 +173,7 @@ static size_t mapped_now(void) {
   return pages;
 }
 
-static int stop_all;
+static int stop_all, lone;
 static pthread_t idling;
 
 static void *idle(void *arg) {
@@ -184,7 +188,8 @@ static void prepare(void) {
   CHECK(net && net->status == DD_SPILL_IDLE);
   signal(SIGUSR1, count);
   prctl(PR_SET_PTRACER, PR_SET_PTRACER_ANY);
-  CHECK(!pthread_create(&idling, NULL, idle, NULL));  // zram.c starts no thread in a program that has none
+  lone = getenv("LONE") != NULL;
+  CHECK(lone || !pthread_create(&idling, NULL, idle, NULL));
   swap(0, 4, 20);
   swap(1, 100, 103);
   swap(2, 200, 1400);
@@ -192,12 +197,12 @@ static void prepare(void) {
 
 static pid_t begin(void) {
   static char pid[16];
-  char *argv[] = {"ddspill", pid, directory, NULL};
+  char *argv[] = {"ddspill", pid, directory, "1024", getenv("LIMIT"), NULL};
   snprintf(pid, sizeof pid, "%d", getpid());
   pid_t child = fork();
   if (child) return child;
   prctl(PR_SET_NAME, "ddspill");
-  exit(ddspill_main(3, argv));
+  exit(ddspill_main(argv[4] ? 5 : 4, argv));
 }
 
 static int end(pid_t child) {
@@ -233,10 +238,22 @@ static int all_quiet(void) {
     DIR *d = opendir("/proc/self/task");
     for (struct dirent *e; (e = readdir(d));) threads += atoi(e->d_name) > 0;
     closedir(d);
-    if (!net->tool && threads == 2 && !mover_now()) return 1;
+    if (!net->tool && threads == 2 - lone && !mover_now()) return 1;
     usleep(1000);
   }
   return 0;
+}
+
+// Pages from..to as written pages of a private file mapping, as the data a loader relocated is.
+static void as_library(const char *name, size_t from, size_t to) {
+  char path[4096];
+  snprintf(path, sizeof path, "%s/%s", directory, name);
+  int fd = open(path, O_CREAT | O_RDWR, 0600);
+  CHECK(fd >= 0 && !ftruncate(fd, (off_t)((to - from + 1) * PAGE)));
+  CHECK(mmap(region + from * PAGE, (to - from) * PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_FIXED, fd, PAGE) != MAP_FAILED);
+  for (size_t i = from; i < to; i++) memset(region + i * PAGE, value(i), PAGE);
+  CHECK(!mprotect(region + from * PAGE, (to - from) * PAGE, PROT_READ));
+  close(fd), unlink(path);
 }
 
 static void untouched(void) {
@@ -411,6 +428,10 @@ static int on_itself(const char *mode) {
     size_t moved = moved_pages(0, PAGES);
     CHECK(moved > 0 && moved <= 768);
     same_as_before();
+  } else if (!strcmp(mode, "ended")) {
+    close(open(end_file, O_CREAT | O_WRONLY, 0600));
+    CHECK(run() == 5 && !unlink(end_file));
+    untouched();
   } else if (!strcmp(mode, "changes")) {
     changes = (uint64_t)region + 205 * PAGE;
     CHECK(run() == 0);
@@ -487,6 +508,83 @@ static int on_itself(const char *mode) {
     CHECK(end(child) == 0);
     stop_all = 1;
     usleep(100000);
+  } else if (!strcmp(mode, "library")) {
+    as_library("libcef.so", 2000, 2100);
+    as_library("libz.so.1", 2200, 2300);
+    as_library("libddsession.so", 2400, 2500);
+    as_library("resources.pak", 2600, 2700);
+    swap(1, 2000, 2700);
+    CHECK(run() == 0);
+    CHECK(moved_pages(2000, 2100) == 0 && moved_pages(2200, 2300) == 0);
+    CHECK(moved_pages(2400, 2500) == 0 && moved_pages(2600, 2700) == 0);
+    CHECK(moved_pages(2100, 2200) == 100);
+    for (size_t i = 0; i < PAGES; i++) CHECK(holds(i, value(i)));
+  } else if (!strcmp(mode, "limit")) {
+    const size_t some = getenv("SLOW") ? 512 : PAGES;
+    slow_to_map = getenv("SLOW") ? atoi(getenv("SLOW")) : 0;
+    swap(0, 0, some);
+    CHECK(run() == 0);
+    CHECK(atof(getenv("LIMIT")) < 1 ? moved_pages(0, some) < some : moved_pages(0, some) == some);
+    same_as_before();
+  } else if (!strcmp(mode, "foreign")) {
+    // Wine's server writes like this into the memory of a program. Nothing else writes there, so each write can be read back.
+    // The tool takes its time between the comparison and the mapping.
+    slow_to_map = 20;
+    int *stop = mmap(NULL, PAGE, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    pid_t owner = getpid(), writer = fork();
+    if (!writer) {
+      uint64_t last[PAGES] = {0}, wrote = 0, lost = 0, state = 1;
+      const int raw = getenv("UNLOCKED") != NULL;
+      while (!*stop) {
+        state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+        size_t page = (state >> 40) % PAGES;
+        uint64_t value = state, there;
+        struct iovec from = {&value, 8}, into = {region + page * PAGE + 64, 8}, back = {&there, 8};
+        if (last[page] && (process_vm_readv(owner, &back, 1, &into, 1, 0) != 8 || there != last[page])) lost++;
+        ssize_t n = raw ? syscall(SYS_process_vm_writev, owner, &from, 1, &into, 1, 0) : process_vm_writev(owner, &from, 1, &into, 1, 0);
+        if (n == 8) last[page] = value, wrote++;
+        usleep(3000);
+      }
+      for (size_t page = 0; page < PAGES; page++) {
+        uint64_t there = 0;
+        struct iovec into = {region + page * PAGE + 64, 8}, back = {&there, 8};
+        if (last[page] && (process_vm_readv(owner, &back, 1, &into, 1, 0) != 8 || there != last[page])) lost++;
+      }
+      printf("%llu writes, %llu of them lost\n", (unsigned long long)wrote, (unsigned long long)lost);
+      exit(wrote > 50 ? 0 : 1);
+    }
+    swap(0, 0, PAGES);
+    for (int i = 0; i < 2; i++) {
+      CHECK(run() == 0);
+      CHECK(!mprotect(region, PAGES * PAGE, PROT_READ | PROT_WRITE));
+    }
+    *stop = 1;
+    CHECK(end(writer) == 0);
+    CHECK(moved_pages(0, PAGES) > 0);
+  } else if (!strcmp(mode, "refused")) {
+    // A write that cannot take part in the lock is not made.
+    char path[512];
+    snprintf(path, sizeof path, "%s/tmp/.dd-zram.move", getenv("DDNATV_ROOT"));
+    uint64_t *word = mmap(NULL, PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0), value = 7;
+    struct iovec from = {&value, 8}, into = {word, 8};
+    int held = open(path, O_RDONLY | O_CLOEXEC);
+    CHECK(held >= 0 && !flock(held, LOCK_EX));
+    struct timespec a, b;
+    clock_gettime(CLOCK_MONOTONIC, &a);
+    CHECK(process_vm_writev(getpid(), &from, 1, &into, 1, 0) == -1 && errno == EAGAIN && !*word);
+    clock_gettime(CLOCK_MONOTONIC, &b);
+    CHECK(b.tv_sec - a.tv_sec >= 1 && b.tv_sec - a.tv_sec < 10);
+    close(held);
+    struct rlimit was, none;
+    CHECK(!getrlimit(RLIMIT_NOFILE, &was));
+    none = was, none.rlim_cur = 0;
+    CHECK(!setrlimit(RLIMIT_NOFILE, &none));
+    CHECK(process_vm_writev(getpid(), &from, 1, &into, 1, 0) == -1 && errno == EMFILE && !*word);
+    CHECK(!setrlimit(RLIMIT_NOFILE, &was));
+    CHECK(process_vm_writev(getpid(), &from, 1, &into, 1, 0) == 8 && *word == 7);
+    CHECK(!unlink(path));
+    value = 8;
+    CHECK(process_vm_writev(getpid(), &from, 1, &into, 1, 0) == 8 && *word == 8);
   } else if (!strcmp(mode, "late")) {
     // The program takes new memory all the time, so what the mover gave back is in use again when the tool goes on.
     enum { BLOCKS = 20000 };
@@ -595,6 +693,20 @@ static int on_itself(const char *mode) {
     printf("killed %d times, moved %zu pages at most\n", died, most);
     CHECK(died > 30 && most > 0);
     CHECK(run() == 0 && moved_pages(0, PAGES) == PAGES);
+  } else if (!strcmp(mode, "armstop")) {
+    // The stop that only arms the mover is answered with LATER, and says how long it lasted.
+    static char pid[16];
+    snprintf(pid, sizeof pid, "%d", getpid());
+    pid_t child = fork();
+    if (!child) {
+      signal(SIGPIPE, SIG_IGN);
+      CHECK(!open_target(pid) && !find_state() && !connect_mover(open(directory, O_RDONLY | O_DIRECTORY)));
+      struct dd_move_answer h = order(DD_MOVE_HOLD, 1000, NULL, 0);
+      CHECK(h.result == DD_MOVE_LATER && h.value > 0);
+      _exit(0);
+    }
+    int st;
+    CHECK(waitpid(child, &st, 0) == child && WIFEXITED(st) && !WEXITSTATUS(st));
   } else if (!strcmp(mode, "stuck")) {
     // A thread that has called vfork() cannot be stopped before its child is done.
     net->busy = 1;
@@ -626,6 +738,10 @@ static int on_itself(const char *mode) {
       CHECK(order(DD_MOVE_GO, 0, NULL, 0).result == -EPIPE);
       printf("held for %.0f ms\n", let_go);
       CHECK(let_go >= DD_MOVE_HOLD_MS && let_go < DD_MOVE_HOLD_MS + 1500);
+      // The stop the mover ended counts like any other.
+      struct stops seen = {0};
+      stopped_at_go(&seen, (struct dd_move_answer){-EPIPE, 0});
+      CHECK(seen.count == 1 && seen.longest >= DD_MOVE_HOLD_MS);
       exit(0);
     }
     double worst = worst_nap(child, &st);
@@ -786,7 +902,7 @@ static int whole(const char *tool) {
   for (size_t i = 0; i < PAGES; i++) CHECK(holds(i, i >= 100 && i < 3100 ? 0 : value(i)));
   stop_all = 1;
   for (int i = 0; i < 3; i++) pthread_join(t[i], NULL);
-  pthread_join(idling, NULL);  // a thread that ends gives its stack back with madvise(), which counts in busy
+  if (!lone) pthread_join(idling, NULL);  // a thread that ends gives its stack back with madvise(), which counts in busy
   if (net->busy || !net->discarded) printf("busy %u, given back %llu, zeroed %llu, lookups %llu, moves %u, status %d", net->busy, (unsigned long long)net->discarded, (unsigned long long)net->zeroed, (unsigned long long)net->lookups, net->moves, net->status);
   CHECK(!net->busy && net->discarded);
   return 0;

@@ -35,7 +35,7 @@ class DdspillTest(unittest.TestCase):
         # On a busy machine the time limits would end a move that is fine.
         limits = ["-DDD_MOVE_HOLD_MS=3000", "-DLONGEST_WAIT=3000"]
         subprocess.run(["gcc", "-shared", "-fPIC", "-O2", "-Wall", *limits, "-o", str(cls.dir / "libddsession.so"),
-                        "-pthread", str(PRELOAD / "memspill.c"), str(PRELOAD / "zram.c"), "-ldl"], check=True)
+                        "-pthread", str(PRELOAD / "memspill.c"), str(PRELOAD / "zram.c"), str(PRELOAD / "vmwrite.c"), "-ldl"], check=True)
         # The program also runs its own copy of the tool, whose calls below it changes.
         subprocess.run(["gcc", "-O1", "-w", "-U_FORTIFY_SOURCE", "-pthread", *limits, *include,
                         *(f"-Wl,--wrap={name}" for name in WRAPPED.split()),
@@ -43,14 +43,18 @@ class DdspillTest(unittest.TestCase):
         subprocess.run(["gcc", "-O2", "-Wall", "-Wextra", *limits, *include, "-o", str(cls.dir / "ddspill"),
                         str(TOOLS / "snapshot/ddspill.c")], check=True)
 
-    def run_mode(self, mode, *args, **more):
+    def run_mode(self, mode, *args, name="steamwebhelper", **more):
         files = Path(tempfile.mkdtemp(prefix="with space ", dir=self.dir))
         # The library takes requests only where the session has its control file.
         root = Path(tempfile.mkdtemp(dir=self.dir))
         (root / "tmp").mkdir()
         (root / "tmp/.dd-zram").write_text("2 0\n")
+        (root / "tmp/.dd-zram.move").touch()
         env = {**os.environ, "LD_PRELOAD": str(self.dir / "libddsession.so"), "DDNATV_ROOT": str(root), **more}
-        out = subprocess.run([str(self.dir / "steamwebhelper"), mode, *args, str(files)], env=env, capture_output=True, text=True,
+        program = self.dir / name
+        if not program.exists():
+            shutil.copy(self.dir / "steamwebhelper", program)
+        out = subprocess.run([str(program), mode, *args, str(files)], env=env, capture_output=True, text=True,
                              timeout=120)
         self.assertEqual([], list(files.iterdir()), "a file was left behind")
         return out.returncode, out.stdout + out.stderr
@@ -80,6 +84,35 @@ class DdspillTest(unittest.TestCase):
 
     def test_a_second_run_keeps_what_the_first_moved(self):
         self.check("again")
+
+    def test_a_write_that_cannot_take_the_lock_is_refused(self):
+        self.check("refused")
+
+    def test_memory_of_a_file_is_left_where_it_is(self):
+        self.check("library")
+
+    def test_a_program_with_one_thread(self):
+        for mode in ("move", "again", "sleep", "signals", "silent", "tool-killed", "mover-killed"):
+            with self.subTest(mode):
+                self.check(mode, name="python3", LONE="1")
+
+    def test_the_other_programs_of_the_session(self):
+        for name in ("steam", "wine", "wine-preloader", "crashpad_handler"):
+            with self.subTest(name):
+                self.check("move", name=name)
+
+    def test_a_program_others_wait_for_is_left_alone_when_its_stops_take_long(self):
+        self.assertIn(" over 1e+03 ms", self.check("limit", LIMIT="1000"))
+        self.assertIn("its stops take too long", self.check("limit", LIMIT="0.001"))
+
+    def test_the_stop_that_arms_the_mover_says_how_long_it_lasted(self):
+        self.check("armstop")
+
+    def test_stops_a_little_over_the_limit_do_not_end_a_move(self):
+        self.assertNotIn(" 0 over 50 ms", self.check("limit", LIMIT="50", SLOW="70"))
+
+    def test_what_another_process_writes_during_a_move_is_not_lost(self):
+        self.assertIn(" 0 of them lost", self.check("foreign"))
 
     def test_a_program_started_in_a_loaded_session(self):
         for mode in ("move", "again", "signals"):
@@ -127,6 +160,9 @@ class DdspillTest(unittest.TestCase):
 
     def test_the_move_ends_when_the_session_asks(self):
         self.assertIn("stopped early", self.check("end"))
+
+    def test_no_move_starts_once_the_session_has_asked_for_its_end(self):
+        self.assertIn("not now", self.check("ended"))
 
     def test_an_x86_client_is_left_alone(self):
         self.check("x86")
