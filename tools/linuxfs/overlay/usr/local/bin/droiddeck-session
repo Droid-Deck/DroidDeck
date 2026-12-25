@@ -1717,13 +1717,19 @@ case $mode in
             _dd_store_names[$_p]=$_name
           done
           # Without knowing what is in front, any of the others may be the game.
-          dd_front_known || _rest=() _steam=()
+          _dd_store_left=()
+          if ! dd_front_known; then
+            [ "$_dd_store_step" = 2 ] || _dd_store_left=("${_rest[@]}" "${_steam[@]}")
+            _rest=() _steam=()
+          fi
           # Once per game is enough for all but the web pages, unless a move ended early.
           if [ "$_dd_store_step" != 2 ]; then
             [ "${#_helpers[@]}" = 0 ] || _helpers+=("${_rest[@]}" "${_steam[@]}")
           elif [ -e /tmp/.dd-zram.store.again ]; then
             local _again=" $(tr '\n' ' ' < /tmp/.dd-zram.store.again 2>/dev/null)"
             for _p in "${_rest[@]}" "${_steam[@]}"; do [[ $_again != *" $_p "* ]] || _helpers+=("$_p"); done
+            # What is left out of this pass stays listed.
+            for _p in $_again; do [[ " ${_helpers[*]} " == *" $_p "* ]] || _dd_store_left+=("$_p"); done
           fi
         }
         # While a game is in front, what Steam and the services around it do not use goes to a file: first they give their memory to
@@ -1792,6 +1798,7 @@ case $mode in
             _dd_store_step=2
             for _p in "${_helpers[@]}"; do rm -f "/tmp/.dd-zram.ack.$_p"; done
             rm -f /tmp/.dd-zram.store.end /tmp/.dd-zram.store.again
+            [ "${#_dd_store_left[@]}" = 0 ] || printf '%s\n' "${_dd_store_left[@]}" > /tmp/.dd-zram.store.again
             (
               _i=0
               for _p in "${_helpers[@]}"; do

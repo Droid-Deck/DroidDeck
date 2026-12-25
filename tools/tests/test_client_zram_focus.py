@@ -392,6 +392,20 @@ available=4000 apps=" 413150" swap=64
                 log = self.store('dd_game_windows() { %s; }\nrun 0 200\n' % unknown)
                 self.assertEqual(self.MOVED[:2], [line for line in log if line.startswith('move:')])
 
+    def test_what_an_unknown_front_leaves_out_is_moved_later(self):
+        front = 'dd_game_windows() { _dd_blind=0; if %s; then _dd_front=(); else _dd_front=([21]=1); fi; }\n'
+        move = 'move:%d %s'
+        helpers, services = ('10 /var/tmp 512', '12 /var/tmp 512'), ('20 /var/tmp 512 3', '11 /var/tmp 512 8')
+        # Unknown at the first pass: everything left out comes with the next one.
+        log = self.store(front % '[ "$NOW" -lt 600 ]' + 'run 0 800\n')
+        self.assertEqual([move % (180, m) for m in helpers] + [move % (780, m) for m in helpers + services],
+                         [line for line in log if line.startswith('move:')])
+        # Unknown at a later pass: a program waiting to be tried again keeps its place.
+        tool = self.MOVE + '[ "$1" != 20 ] || exit 5\n'
+        log = self.store(front % '[ "$NOW" -ge 600 ] && [ "$NOW" -lt 1200 ]' + 'run 0 1400\n', tool=tool)
+        self.assertEqual(self.MOVED + [move % (780, m) for m in helpers] + [move % (1380, m) for m in helpers + services[:1]],
+                         [line for line in log if line.startswith('move:')])
+
     def test_a_program_that_has_come_to_the_front_is_not_moved(self):
         # 20 comes to the front while the first helper is being moved.
         tool = self.MOVE + '[ "$1" != 10 ] || : > "$ROOT/switched"\n'
