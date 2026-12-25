@@ -812,24 +812,46 @@ class TextInputTest(unittest.TestCase):
         self.lib.XSync(handle, 0)
 
     def test_a_key_pressed_after_the_keys_were_chosen(self):
-        for pressed in (25, 50):  # W, Shift
+        for pressed, stays in ((25, True), (50, True), (66, False)):  # W, Shift, Caps Lock
             with self.subTest(pressed=pressed):
                 display = self.start_display()
                 consumer = self.consume(display)
                 bridge = runpy.run_path(str(HELPER))["XBridge"]()
                 self.addCleanup(bridge.close)
                 state = bridge.state(display)
-                keys = bridge.reserve_text(state, "now")
+                keys = bridge.reserve_text(state, "nowA")
                 bridge.xtst.XTestFakeKeyEvent(state.handle, pressed, 1, 0)
+                if not stays:
+                    bridge.xtst.XTestFakeKeyEvent(state.handle, pressed, 0, 0)
                 bridge.lib.XSync(state.handle, 0)
-                self.assertTrue(bridge.type_text(state, "now", keys))
+                self.assertTrue(bridge.type_text(state, "nowA", keys))
                 deadline = time.monotonic() + 10
-                while not consumer.text().endswith("now") and time.monotonic() < deadline:
+                while not consumer.text().endswith("nowA") and time.monotonic() < deadline:
                     time.sleep(0.01)
-                self.assertTrue(consumer.text().endswith("now"), consumer.text())
-                self.assertEqual([pressed], consumer.pressed_keys())
+                self.assertTrue(consumer.text().endswith("nowA"), consumer.text())
+                self.assertEqual([pressed] if stays else [], consumer.pressed_keys())
                 bridge.xtst.XTestFakeKeyEvent(state.handle, pressed, 0, 0)
                 bridge.lib.XSync(state.handle, 0)
+
+    def test_a_key_pressed_on_the_way_takes_no_row_of_the_same_frame(self):
+        display = self.start_display()
+        consumer = self.consume(display)
+        bridge = runpy.run_path(str(HELPER))["XBridge"]()
+        self.addCleanup(bridge.close)
+        state = bridge.state(display)
+        frame = bridge.reserve_text(state, "\u4e2dw")
+        bridge.empty_rows = lambda handle, used: []
+        bridge.xtst.XTestFakeKeyEvent(state.handle, 25, 1, 0)  # W
+        bridge.lib.XSync(state.handle, 0)
+        self.assertFalse(bridge.type_text(state, "w", frame))
+        self.assertIn(0x01004e2d, state.codes)
+        # The row of an earlier message is free to take.
+        keys = {ord("w"): frame[ord("w")]}
+        self.assertTrue(bridge.type_text(state, "w", keys))
+        self.assertTrue(consumer.wait_for(1))
+        self.assertEqual([25], consumer.pressed_keys())
+        bridge.xtst.XTestFakeKeyEvent(state.handle, 25, 0, 0)
+        bridge.lib.XSync(state.handle, 0)
 
     def test_caps_lock_does_not_change_the_typed_case(self):
         self.check_caps_lock("Ab1!")
@@ -1023,6 +1045,7 @@ class TextInputTest(unittest.TestCase):
         helper = runpy.run_path(str(HELPER))
         bridge_type = helper["XBridge"]
         taps = []
+        held = {37}
 
         class FullKeymap:
             type_text = bridge_type.type_text
@@ -1031,8 +1054,11 @@ class TextInputTest(unittest.TestCase):
             def layout_keys(self, state):
                 return {} if taps else {ord("a"): (38, 0), KEYSYM_RETURN: (36, 0), ord("b"): (56, 0)}
 
+            def still_types(self, handle, keysym, keycode, shift):
+                return not taps
+
             def held_keys(self, handle):
-                return {37} if taps else set()
+                return held if taps else set()
 
             def empty_rows(self, handle, used):
                 return []
@@ -1049,6 +1075,11 @@ class TextInputTest(unittest.TestCase):
 
         self.assertTrue(helper["deliver"](FullKeymap(), "a\rb"))
         self.assertEqual([38, 36, 56], taps)
+        # The key itself is held: typing with it would let go of it.
+        taps.clear()
+        held = {56}
+        self.assertFalse(helper["deliver"](FullKeymap(), "a\rb"))
+        self.assertEqual([38, 36], taps)
 
     def test_a_stalled_client_does_not_block_the_service(self):
         display = self.start_display()

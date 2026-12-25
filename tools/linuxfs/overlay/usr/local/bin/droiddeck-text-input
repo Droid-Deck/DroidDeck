@@ -290,30 +290,47 @@ class XBridge:
 
         Wine reads the keymap when a program starts, so only these keys are sure to type there.
         """
-        current = ctypes.create_string_buffer(32)
-        if self.lib.XkbGetState(state.handle, XKB_CORE_KEYBOARD, current) != 0:
-            return {}
-        group, mods = current.raw[0], current.raw[6]  # XkbStateRec
+        mods = self.lock_modifiers(state.handle)
         keymap = self.keymap(state.handle)
-        if keymap is None or group or mods & ~(LOCK_MASK | NUM_LOCK_MASK):
+        if keymap is None or mods is None:
             return {}
         lowest, _, rows = keymap
         shift = next((lowest + index for index, row in enumerate(rows) if row[0] == SHIFT_L), 0)
         # Typing with a key the player holds would let go of it.
         held = self.held_keys(state.handle)
         keys = {}
-        used, keysym = ctypes.c_uint(0), ctypes.c_ulong(0)
         for keycode, row in enumerate(rows, lowest):
             if keycode in state.owned or keycode in held or not any(row):
                 continue
             for shifted in (0, SHIFT_MASK) if shift else (0,):
-                if self.lib.XkbLookupKeySym(state.handle, keycode, mods | shifted,
-                                            ctypes.byref(used), ctypes.byref(keysym)) and keysym.value:
-                    keys.setdefault(keysym.value, (keycode, shift if shifted else 0))
+                keysym = self.typed_by(state.handle, keycode, mods | shifted)
+                if keysym:
+                    keys.setdefault(keysym, (keycode, shift if shifted else 0))
         return keys
 
-    def reserve_text(self, state, text, reuse=True):
-        """The key for every keysym text needs; None (and nothing typed) when no room is left."""
+    def lock_modifiers(self, handle):
+        """Caps Lock and Num Lock as they are now; None while another layout or modifier is on."""
+        current = ctypes.create_string_buffer(32)
+        if self.lib.XkbGetState(handle, XKB_CORE_KEYBOARD, current) != 0:
+            return None
+        group, mods = current.raw[0], current.raw[6]  # XkbStateRec
+        return None if group or mods & ~(LOCK_MASK | NUM_LOCK_MASK) else mods
+
+    def typed_by(self, handle, keycode, mods):
+        used, keysym = ctypes.c_uint(0), ctypes.c_ulong(0)
+        found = self.lib.XkbLookupKeySym(handle, keycode, mods, ctypes.byref(used), ctypes.byref(keysym))
+        return keysym.value if found else 0
+
+    def still_types(self, handle, keysym, keycode, shift):
+        mods = self.lock_modifiers(handle)
+        return (mods is not None and not self.held_keys(handle) & {keycode, shift}
+                and self.typed_by(handle, keycode, mods | (SHIFT_MASK if shift else 0)) == keysym)
+
+    def reserve_text(self, state, text, keep=()):
+        """The key for every keysym text needs; None (and nothing typed) when no room is left.
+
+        The keys of the keysyms in keep stay as they are.
+        """
         handle = state.handle
         needed = []
         seen = set()
@@ -332,9 +349,8 @@ class XBridge:
             available = self.empty_rows(handle, set(state.codes.values()))
             short = len(missing) - len(available)
             if short > 0:
-                if not reuse:
-                    return None
-                spare = [keysym for keysym in state.codes if keysym not in needed]
+                spare = [keysym for keysym in state.codes
+                         if keysym not in needed and keysym not in keep]
                 if len(spare) < short:
                     _log_capacity_exhausted()
                     return None
@@ -362,15 +378,18 @@ class XBridge:
         """Type text with the keys reserve_text gave for the whole frame."""
         handle = state.handle
         for character in text:
+            keysym = _character_keysym(character)
+            keycode, shift = keys[keysym]
+            # The player can press keys or Caps Lock after the frame's keys were chosen.
+            if keycode not in state.owned and not self.still_types(handle, keysym, keycode, shift):
+                fresh = self.reserve_text(state, character, keys)
+                if fresh is None and self.held_keys(handle) & {keycode, shift}:
+                    return False
+                keycode, shift = (fresh or keys)[keysym]
             if _STOP:
                 return False
             if cancelled is not None and cancelled():
                 return False
-            keysym = _character_keysym(character)
-            keycode, shift = keys[keysym]
-            if keycode not in state.owned and self.held_keys(handle):
-                # A key pressed since the frame's keys were chosen can be this one or a modifier.
-                keycode, shift = (self.reserve_text(state, character, reuse=False) or keys)[keysym]
             typed = self._tap_shifted(handle, shift, keycode) if shift else self._tap(handle, keycode)
             state.typed_at = time.monotonic()
             if not typed:
@@ -634,11 +653,11 @@ def deliver(bridge, text, cancelled=None, input_method=None):
     # anything: a frame that does not fit is refused as a whole, as it was
     # before it was split into runs. Non-ASCII runs the clipboard takes need
     # no keycodes.
+    deadline = time.monotonic() + DELIVERY_BUDGET
     typed = ''.join(run for run in runs if run.isascii() or not can_paste)
     keys = bridge.reserve_text(state, typed) if typed else {}
     if keys is None:
         return False
-    deadline = time.monotonic() + DELIVERY_BUDGET
     for run in runs:
         if cancelled is not None and cancelled():
             return False
@@ -651,9 +670,10 @@ def deliver(bridge, text, cancelled=None, input_method=None):
             if paste(bridge, target, run, cancelled, deadline):
                 continue
         if not run.isascii() and can_paste:
-            keys = bridge.reserve_text(state, typed + run)
-            if keys is None:
+            fallback = bridge.reserve_text(state, run, keys)
+            if fallback is None:
                 return False
+            keys.update(fallback)
         if not bridge.type_text(state, run, keys, cancelled):
             return False
     return True
