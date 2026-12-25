@@ -47,9 +47,13 @@ class SessionGuestCommandTest(unittest.TestCase):
         source = SERVICE.read_text()
         mounts = source.index("val binds = sessionBinds(")
         key = source.index("ProotFastPath.key(", mounts)
+        desktop = source.index("BottomDesktop.prepare(", key)
         self.assertIn("activeNpu?.let { binds.add(it.layerBind) } "
+                      "val desktopBinds = binds.toList() "
                       "SteamDeckIdentity.addToSession(this, sessionRoot, runtimeDir, sharedStorage, binds, fastPath)",
                       " ".join(source[mounts:key].split()))
+        self.assertIn("BottomDesktop.prepare(desktopGuest, desktopBinds,",
+                      " ".join(source[desktop:desktop + 120].split()))
         assembly = " ".join(SERVICE.with_name("SteamDeckIdentity.kt").read_text().split())
         self.assertIn("val room = if (enabled && fastPath) { ProotFastPath.MAX_BINDS - "
                       "LinuxRuntime.binds(context, sessionRoot, runtimeDir, sharedStorage, extraBinds).size", assembly)
