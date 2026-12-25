@@ -777,20 +777,24 @@ prepare_arm_library() {
 # Steam and its helpers share one session bus; an existing desktop bus is inherited. Without one
 # libdbus autolaunches a bus under the game, which never exits and Steam's reaper waits on it.
 # Started here, after DD_HANDOFF is set, so that the services it activates are handed off too.
-if [ "$mode" = steam ]; then
+# droiddeck-tegra-xwayland starts one for its own session.
+if [ "$mode" = steam ] && [ "${DD_TEGRA_XWAYLAND:-0}" != 1 ]; then
   if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
     _dd_bus=${XDG_RUNTIME_DIR:-/run/droiddeck}/bus-$$
     rm -f "$_dd_bus"
     dd_spawn dbus-daemon --session --address="unix:path=$_dd_bus" --nofork --nopidfile
     session_bus_pid=$dd_spawned
     for ((_i = 0; _i < 500; _i++)); do
-      [ -S "$_dd_bus" ] && break
+      # Where the install's path is long, the socket has another name on disk and only a connection finds it.
+      if [ -S "$_dd_bus" ] || { ((_i % 25 == 24)) && timeout 2 dbus-send --bus="unix:path=$_dd_bus" --print-reply \
+          --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.GetId >/dev/null 2>&1; }; then
+        export DBUS_SESSION_BUS_ADDRESS="unix:path=$_dd_bus"
+        echo "== session bus up at $_dd_bus"
+        break
+      fi
       nap 0.01
     done
-    if [ -S "$_dd_bus" ]; then
-      export DBUS_SESSION_BUS_ADDRESS="unix:path=$_dd_bus"
-      echo "== session bus up at $_dd_bus"
-    else
+    if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
       echo "== session bus did not come up; programs may start their own"
     fi
   fi

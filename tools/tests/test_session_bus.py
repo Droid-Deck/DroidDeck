@@ -63,6 +63,24 @@ class SessionBusTest(unittest.TestCase):
         self.assertIn("ADDRESS=unix:path=/somewhere/else", out)
         self.assertFalse((self.bin / "dbus-daemon.args").exists())
 
+    def test_steam_mode_finds_a_bus_whose_socket_has_another_name(self):
+        for name, text in (("dbus-daemon", REMAPPED_DAEMON), ("dbus-send", REMAPPED_DBUS_SEND)):
+            (self.bin / name).write_text(text)
+            (self.bin / name).chmod(0o755)
+        (self.root / "tmp").mkdir(exist_ok=True)
+        out = self.run_block()
+        self.assertIn("ADDRESS=unix:path=%s/bus-" % self.runtime, out)
+        self.assertEqual([], list(self.runtime.iterdir()))
+
+    def test_a_tegra_session_is_left_to_start_its_own_bus(self):
+        block = re.search(r'^if \[ "\$mode" = steam \].*then\n(?=  if \[ -z "\$\{DBUS_SESSION_BUS_ADDRESS:-\}" \]; then\n)',
+                          SESSION.read_text(), re.M)
+        self.assertIsNotNone(block)
+        for tegra, expected in (("0", "starts"), ("1", "")):
+            out = subprocess.run(["bash", "-c", "mode=steam\n" + block.group(0) + "echo starts\nfi"], text=True, capture_output=True,
+                                 env={"PATH": "/usr/bin:/bin", "DD_TEGRA_XWAYLAND": tegra}).stdout.strip()
+            self.assertEqual(expected, out)
+
 
 HANDED_OFF_DAEMON = """#!/usr/bin/env python3
 import os, signal, socket, sys, time
