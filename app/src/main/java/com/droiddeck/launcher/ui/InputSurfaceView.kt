@@ -595,7 +595,7 @@ class InputSurfaceView(
         private val source: InputSurfaceSource? = null) : Surface(context) {
         private var gestureX = 0f
         private var gestureY = 0f
-        private val mouse = TouchpadGestures(ViewConfiguration.get(context).scaledTouchSlop.toFloat(), object : PointerGestures.Listener {
+        private val mouse: TouchpadGestures = TouchpadGestures(ViewConfiguration.get(context).scaledTouchSlop.toFloat(), object : PointerGestures.Listener {
             override fun onMove(x: Float, y: Float) {
                 val span = min(width, height).coerceAtLeast(1)
                 val density = resources.displayMetrics.density
