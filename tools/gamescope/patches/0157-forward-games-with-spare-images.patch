@@ -16,7 +16,7 @@ diff --git a/src/Backends/WaylandBackend.cpp b/src/Backends/WaylandBackend.cpp
 -            bNeedsFullComposite |= m_pBackend->HostReleasesBeforeScanout();
 +            const wlserver_vk_swapchain_feedback *pSwapchain = steamcompmgr_get_base_layer_swapchain_feedback();
 +            const bool bOutlastsScanout = m_ForwardPace.Update( pFrameInfo->layers.get( 0 ).tex.get(),
-+                pSwapchain ? pSwapchain->image_count : 0, get_time_in_nanos() );
++                pSwapchain ? pSwapchain->image_count : 0, get_time_in_nanos(), mHzToRefreshCycle( g_nOutputRefresh ) );
 +            bNeedsFullComposite |= m_pBackend->HostReleasesBeforeScanout() &&
 +                !( bOutlastsScanout && pFrameInfo->layers.count() == 1 );
              bNeedsFullComposite |= cv_wayland_overlay_planes >= 0 && pFrameInfo->layers.count() > 1 + cv_wayland_overlay_planes;
@@ -25,18 +25,19 @@ diff --git a/src/Backends/WaylandBackend.cpp b/src/Backends/WaylandBackend.cpp
 diff --git a/src/output_image_pick.hpp b/src/output_image_pick.hpp
 --- a/src/output_image_pick.hpp
 +++ b/src/output_image_pick.hpp
-@@ -47,4 +47,40 @@
+@@ -47,4 +47,41 @@
      pollfd p = { .fd = fd, .events = POLLOUT, .revents = 0 };
      poll( &p, 1, timeoutMs );
  }
 +
-+// A forwarded image stays away from its client for about 50 ms, so the client's images have to last longer than that.
++// The display keeps a forwarded image for several refreshes, which can hold a client with four images at one frame every
++// two refreshes. Only a client slower than that is forwarded, or the hold would keep itself alive.
 +// With three, a client whose GPU is busy cannot start its next frame while one image is on the display.
 +struct ForwardPace
 +{
 +    static constexpr uint32_t k_uFewestImages = 4;
-+    static constexpr uint64_t k_ulStartNs = 80'000'000;
-+    static constexpr uint64_t k_ulStopNs = 70'000'000;
++    static constexpr uint64_t k_ulStartTenths = 24;
++    static constexpr uint64_t k_ulStopTenths = 22;
 +    static constexpr uint64_t k_ulLongestFrameNs = 100'000'000;
 +
 +    const void *pLastFrame = nullptr;
@@ -44,7 +45,7 @@ diff --git a/src/output_image_pick.hpp b/src/output_image_pick.hpp
 +    uint64_t ulFrameNs = 0;
 +    bool bForward = false;
 +
-+    bool Update( const void *pFrame, uint32_t uImages, uint64_t ulNowNs )
++    bool Update( const void *pFrame, uint32_t uImages, uint64_t ulNowNs, uint64_t ulRefreshNs )
 +    {
 +        if ( uImages < k_uFewestImages )
 +        {
@@ -61,7 +62,7 @@ diff --git a/src/output_image_pick.hpp b/src/output_image_pick.hpp
 +            pLastFrame = pFrame;
 +            ulLastNs = ulNowNs;
 +        }
-+        bForward = ulFrameNs * uImages >= ( bForward ? k_ulStopNs : k_ulStartNs );
++        bForward = ulFrameNs * 10 >= ulRefreshNs * ( bForward ? k_ulStopTenths : k_ulStartTenths );
 +        return bForward;
 +    }
 +};

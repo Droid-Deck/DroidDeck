@@ -639,12 +639,13 @@ filled. `tools/gamescope/tests/surface-format-list.cpp` covers both. The Bionic 
 0148 composites every frame, for every client, once the host releases buffers before scanout. On a GPU-bound game that
 costs far more than its own 2 ms: Adreno finishes a running job before it starts the next, so the composite waited
 behind the game's following frame. On an Adreno 722 every frame of a 21 fps game reached the host 30 to 49 ms late, and
-about one in eight arrived together with the one after it. A forwarded image stays away from its client for about 50 ms,
-so the client's images have to last longer than that. With three images a GPU-bound game also lost 10% of its frames,
-because it could not start its next frame while one image was on the display. The game's own buffer is now forwarded
-again when it is the only layer, has four or more images, and that count times its average frame time reaches
-80 ms, and composited again below 70 ms. Four images reach that at 50 fps. Faster games, the Steam UI, clients that
-report no swapchain and frames with an overlay are composited as before.
+about one in eight arrived together with the one after it. With three images a GPU-bound game also lost 10% of its
+frames, because it could not start its next frame while one image was on the display. The game's own buffer is now
+forwarded again when it is the only layer, has four or more images, and takes 2.4 screen refreshes per frame or more on
+average, and composited again below 2.2. The limit counts in refreshes because the display keeps a forwarded image for a
+number of them: with four images that can hold a game at exactly two refreshes per frame, 30 fps at 60 Hz, and a limit in
+milliseconds then took the held game for a slow one and never let go. Faster games, the Steam UI, clients that report no
+swapchain and frames with an overlay are composited as before.
 
 ## 0998 Wayland backend: verified producer acquire fences for forwarded frames
 
