@@ -439,6 +439,17 @@ Quitting the game (also from Steam), stopping the session (no worker is left) an
 again all work. Started from the front end with the limit on, Setup shows "Child-process limit
 handled by DroidDeck" and Steam starts.
 
+### The Steam session bus
+
+The session bus must start after `DD_HANDOFF` is exported: a `dbus-daemon` started before it, and
+every service it activates (the portals, at-spi, `plasma_waitforname`), stays in the count. It did
+for a while (a `dbus-run-session` re-exec at the top of the session script), and an idle session on
+a Retroid Pocket 6 (Android 13) counted 20. With the bus started through `dd_spawn` again, and
+IBus, `pw-metadata` and its follower moved out too, it counts 6: Steam and five web helper
+processes. A game on x86-64 Proton with its Wine programs then peaked at 23 to 24, where it had
+passed 32 and ended the session. The stubs of handed-off programs (zombies, gamescope has two for
+its Xwaylands) are not counted.
+
 ### The bionic runtime
 
 DroidDeck-Bionic runs Wine on Android's libc, outside the glibc root, so the native hook never sees
