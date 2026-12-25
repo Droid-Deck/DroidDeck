@@ -1052,7 +1052,7 @@
     <string name="store_starting">Başlatılıyor…</string>
     <string name="store_categories">Kategoriler</string>
     <string name="store_unreachable">Flathub\'a ulaşılamadı. Bağlantınızı kontrol edip tekrar deneyin.</string>
-    <string name="steam_store_unreachable">Steam\'a ulaşılamadı. Bağlantınızı kontrol edip tekrar deneyin.</string>
+    <string name="steam_store_unreachable">Steam\'e ulaşılamadı. Bağlantınızı kontrol edip tekrar deneyin.</string>
     <string name="store_try_again">Tekrar dene</string>
     <string name="store_search_label">Flathub\'da ara</string>
     <string name="store_search_placeholder">Firefox, oyunlar, emülatörler…</string>

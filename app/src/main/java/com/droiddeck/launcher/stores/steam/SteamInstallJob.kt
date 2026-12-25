@@ -49,6 +49,7 @@ internal class SteamInstallJob(
         var retries = 0
         var reached = 0L
         while (true) {
+            if (cancelled.get()) return null
             try {
                 return install(handle)
             } catch (trouble: Trouble) {

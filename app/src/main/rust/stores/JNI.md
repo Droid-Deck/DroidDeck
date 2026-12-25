@@ -305,6 +305,7 @@ package com.droiddeck.launcher.stores.steam
 object SteamNative {
     @JvmStatic external fun nativeSignIn(steamRootsJson: String, registryVdfPath: String, caBundlePath: String): String
     @JvmStatic external fun nativeSignOut()
+    @JvmStatic external fun nativeSignOutIfIdle(): Boolean
     @JvmStatic external fun nativeLibrary(): String
     @JvmStatic external fun nativePlan(appId: Int, language: String): String
     @JvmStatic external fun nativeStart(appId: Int, language: String, steamRoot: String, gameLibraryHost: String, gameLibraryGuest: String, libraryRootsJson: String, journalDir: String, caBundlePath: String, maxWorkers: Int, processWorkers: Int, listener: Any): Long
@@ -318,6 +319,7 @@ object SteamNative {
 |---|---|---|
 | `nativeSignIn(steamRootsJson, registryVdfPath, caBundlePath): String` | `(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;` | `nativeSignIn` |
 | `nativeSignOut()` | `()V` | `nativeSignOut` |
+| `nativeSignOutIfIdle(): Boolean` | `()Z` | `nativeSignOutIfIdle` |
 | `nativeLibrary(): String` | `()Ljava/lang/String;` | `nativeLibrary` |
 | `nativePlan(appId, language): String` | `(ILjava/lang/String;)Ljava/lang/String;` | `nativePlan` |
 | `nativeStart(...)`: Long | `(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IILjava/lang/Object;)J` | `nativeStart` |
@@ -362,6 +364,7 @@ a second call while it is logged on answers at once with the same account. After
 session sends no persona, friends or presence messages.
 
 `nativeSignOut()` logs off and drops the session; it never touches the client's files.
+`nativeSignOutIfIdle()` does so only while no install or export runs, and answers whether it did.
 
 ### `nativeLibrary`
 

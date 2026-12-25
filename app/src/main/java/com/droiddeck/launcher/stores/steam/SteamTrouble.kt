@@ -16,7 +16,11 @@ internal object SteamTrouble {
     private val DOWNLOAD = Regex("item \\d+ failed after \\d+ attempts")
     private val LOGON = Regex("logon_failed: (connect|CM did not answer|connection dropped|no logon response|eresult=(3|20|48)\\b).*")
 
-    fun isPassing(error: String): Boolean =
+    /** Every download server refused; it is only a connection's fault where Steam did not answer for access. */
+    private const val REFUSED = "refused these files (HTTP 403)"
+    private const val UNANSWERED = "Steam did not answer"
+
+    fun isPassing(error: String): Boolean = if (REFUSED in error) UNANSWERED in error else
         error == "not_signed_in" || LOGON.matches(error) || DOWNLOAD.containsMatchIn(error) || PASSING.any { it in error }
 
     /** Delays before the retries of an attempt that failed with a network present. */

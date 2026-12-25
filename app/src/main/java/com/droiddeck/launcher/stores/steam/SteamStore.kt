@@ -425,7 +425,8 @@ internal object SteamStore {
         val manifest = acf.takeIf { it.isFile }?.let { f -> runCatching { SteamStorage.parseManifest(f, f.readText()) }.getOrNull() }
         if (manifest?.installed == true) { forgetJournal(context, appId, guest); return }
         val claimed = runCatching { createdMarker(context, appId, guest).readText() }.getOrNull()?.ifEmpty { null }
-        val dir = (installDir ?: claimed ?: manifest?.installDir ?: plans[appId]?.second?.installDir)?.takeIf { validDir(it) }
+        // The recorded folder first: a later plan can name another one, which this download did not make.
+        val dir = (claimed ?: installDir ?: manifest?.installDir ?: plans[appId]?.second?.installDir)?.takeIf { validDir(it) }
         val shared = dir != null && apps.listFiles { f -> f.name.startsWith("appmanifest_") && f.name != acf.name }.orEmpty().any { f ->
             runCatching { SteamStorage.parseManifest(f, f.readText()) }.getOrNull()?.installDir == dir
         }

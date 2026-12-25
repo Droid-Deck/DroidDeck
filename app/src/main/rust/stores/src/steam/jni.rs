@@ -6,7 +6,7 @@ use crate::steam::register::{self, LibraryRoot};
 use crate::steam::session;
 use crate::steam::signin;
 use jni::objects::{GlobalRef, JClass, JObject, JString, JValue};
-use jni::sys::{jint, jlong, jstring, JNI_FALSE, JNI_TRUE};
+use jni::sys::{jboolean, jint, jlong, jstring, JNI_FALSE, JNI_TRUE};
 use jni::{JNIEnv, JavaVM};
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -118,6 +118,24 @@ pub extern "system" fn Java_com_droiddeck_launcher_stores_steam_SteamNative_nati
     _class: JClass,
 ) {
     let _ = catch_unwind(session::sign_out);
+}
+
+/// Whether the session was dropped: it stays while an install or export uses it.
+fn sign_out_if_idle() -> bool {
+    let running = RUNNING.lock().expect("running poisoned");
+    let idle = running.as_ref().map_or(true, |apps| apps.is_empty());
+    if idle {
+        session::sign_out();
+    }
+    idle
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_droiddeck_launcher_stores_steam_SteamNative_nativeSignOutIfIdle(
+    _env: JNIEnv,
+    _class: JClass,
+) -> jboolean {
+    catch_unwind(sign_out_if_idle).unwrap_or(false) as jboolean
 }
 
 #[no_mangle]
@@ -548,6 +566,14 @@ pub extern "system" fn Java_com_droiddeck_launcher_stores_steam_SteamNative_nati
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_session_stays_while_an_install_uses_it() {
+        assert!(claim(u32::MAX));
+        assert!(!sign_out_if_idle());
+        release_claim(u32::MAX);
+        assert!(sign_out_if_idle());
+    }
 
     #[test]
     fn parses_library_roots_and_keeps_the_game_library() {

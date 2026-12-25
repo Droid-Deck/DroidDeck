@@ -18,6 +18,7 @@ class SteamTroubleTest {
             "logon_failed: connection dropped",
             "logon_failed: eresult=20 ServiceUnavailable",
             "not_signed_in",
+            "manifest fetch failed for depot 1: Steam's download servers refused these files (HTTP 403). Servers tried: 2 (Steam did not answer: 2)",
         ).forEach { assertTrue(it, SteamTrouble.isPassing(it)) }
     }
 
@@ -31,6 +32,7 @@ class SteamTroubleTest {
             "depot 1: steam depot=1: item 3 failed: no space left on device",
             "depot 1: every host refused the download",
             "library_not_in_libraryfolders",
+            "manifest fetch failed for depot 1: Steam's download servers refused these files (HTTP 403). Servers tried: 2 (Steam gave no access: 2)",
             "",
         ).forEach { assertFalse(it, SteamTrouble.isPassing(it)) }
     }

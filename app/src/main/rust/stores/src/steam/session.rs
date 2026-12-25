@@ -36,6 +36,8 @@ const LICENSE_LIST_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_CM_ATTEMPTS: usize = 4;
 const APP_INFO_ATTEMPTS: u32 = 3;
 const APP_INFO_PAUSE: Duration = Duration::from_secs(1);
+/// A caller cannot be cancelled while it plans, so an answer that took longer is not asked for again.
+const APP_INFO_RETRY_WITHIN: Duration = Duration::from_secs(5);
 const MAX_RESOLVE_ATTEMPTS: u32 = 4;
 const ERESULT_OK: i32 = 1;
 /// EResults after which another CM is worth a try (the token itself was not refused).
@@ -52,6 +54,10 @@ pub struct Session {
 }
 
 static SESSION: Mutex<Option<Arc<Session>>> = Mutex::new(None);
+
+fn asks_again(attempt: u32, taken: Duration) -> bool {
+    attempt < APP_INFO_ATTEMPTS && taken < APP_INFO_RETRY_WITHIN
+}
 
 pub fn eresult_name(eresult: i32) -> &'static str {
     match eresult {
@@ -405,13 +411,14 @@ impl Session {
     /// The app's appinfo (`appinfo` node), with its PICS access token. An answer that does not
     /// carry it is asked again, and why is logged.
     pub fn app_info(&self, app_id: u32) -> Option<KVNode> {
+        let started = Instant::now();
         for attempt in 1..=APP_INFO_ATTEMPTS {
             let miss = match self.app_info_once(app_id) {
                 Ok(info) => return Some(info),
                 Err(miss) => miss,
             };
             crate::steam::log(&format!("appinfo app={app_id} attempt={attempt}: {miss}"));
-            if attempt == APP_INFO_ATTEMPTS || !self.is_logged_on() {
+            if !asks_again(attempt, started.elapsed()) || !self.is_logged_on() {
                 break;
             }
             thread::sleep(APP_INFO_PAUSE);
@@ -652,5 +659,17 @@ impl TokenSource for Session {
             token: answer.token,
             valid_for: Duration::from_secs(answer.expiration_time.into()).checked_sub(now).filter(|d| !d.is_zero()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn appinfo_is_only_asked_again_after_a_quick_miss() {
+        assert!(asks_again(1, Duration::from_secs(1)));
+        assert!(!asks_again(1, REQUEST_TIMEOUT));
+        assert!(!asks_again(APP_INFO_ATTEMPTS, Duration::ZERO));
     }
 }

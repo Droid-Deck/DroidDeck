@@ -65,10 +65,20 @@ internal object SteamEngine {
         return if ("RateLimitExceeded" in error || "Throttle" in error) THROTTLED_MS else RETRY_MS
     }
 
-    /** Drops the connection and a remembered connection failure; a throttled sign-in stays waited out. */
+    /**
+     * Drops a remembered connection failure, and the connection unless another install or export uses it: a connection
+     * the network dropped is replaced by the next sign-in anyway. A throttled sign-in stays waited out.
+     */
     fun reconnect() {
         synchronized(lock) {
-            if (failed?.let { waitAfter(it) == THROTTLED_MS } != true) forget()
+            if (failed?.let { waitAfter(it) == THROTTLED_MS } == true) return
+            failed = null
+            if (!signedIn) return
+            try {
+                if (SteamNative.nativeSignOutIfIdle()) signedIn = false
+            } catch (t: Throwable) {
+                Log.w(TAG, "sign-out: ${t.javaClass.simpleName}")
+            }
         }
     }
 
