@@ -372,36 +372,72 @@ static void release_seized(void) {
   nseized = 0;
 }
 
-// As vmwrite.c does: no write falls into a moment in which ddspill replaces memory of the process.
-static long vk_ask(pid_t pid, uint64_t control, const int32_t req[2]) {
+// How long a rebuild request waits for the move lock.
+#ifndef VK_REBUILD_LOCK_MS
+#define VK_REBUILD_LOCK_MS 30000
+#endif
+
+// Kept open from before the GPU is let go: a rebuild must not depend on a free descriptor then.
+static int vk_lock = -1;
+
+static int vk_lock_open(void) {
+  if (vk_lock >= 0) return 0;
   char path[PATH_LEN];
   const char *root = getenv("DDNATV_ROOT");
   snprintf(path, sizeof(path), "%s/tmp/.dd-zram.move", root ? root : "");
-  int lock = open(path, O_RDONLY | O_CLOEXEC);
-  if (lock < 0 && errno != ENOENT) return -1;
-  for (int waited = 0; lock >= 0 && flock(lock, LOCK_SH | LOCK_NB) != 0; waited++) {
-    if ((errno != EWOULDBLOCK && errno != EINTR) || waited == 2000) {
-      int why = errno;
-      close(lock);
-      errno = why;
-      return -1;
-    }
+  vk_lock = open(path, O_RDONLY | O_CLOEXEC);
+  return vk_lock >= 0 || errno == ENOENT ? 0 : -1;
+}
+
+// As vmwrite.c does: no write falls into a moment in which ddspill replaces memory of the process.
+static int vk_lock_take(int ms) {
+  if (vk_lock_open() != 0) return -1;
+  for (int waited = 0; vk_lock >= 0 && flock(vk_lock, LOCK_SH | LOCK_NB) != 0; waited++) {
+    if ((errno != EWOULDBLOCK && errno != EINTR) || waited >= ms) return -1;
     usleep(1000);
   }
+  return 0;
+}
+
+static void vk_lock_give(void) {
+  int why = errno;
+  if (vk_lock >= 0) flock(vk_lock, LOCK_UN);
+  errno = why;
+}
+
+// The tests run under an emulator that has no process_vm_writev.
+#ifndef VK_WRITEV
+#define VK_WRITEV(pid, local, remote) rsys(SYS_process_vm_writev, pid, (long)(local), 1, (long)(remote), 1, 0)
+#endif
+
+static long vk_write(pid_t pid, uint64_t control, const int32_t req[2]) {
   struct iovec local = {(void *)req, 2 * sizeof(*req)}, remote = {(void *)(uintptr_t)control, 2 * sizeof(*req)};
-  long wrote = rsys(SYS_process_vm_writev, pid, (long)&local, 1, (long)&remote, 1, 0);
-  if (lock >= 0) close(lock);
+  long wrote = VK_WRITEV(pid, &local, &remote);
   if (wrote != 2 * (long)sizeof(*req)) errno = wrote < 0 ? (int)-wrote : EIO;
   return wrote;
 }
 
+static long vk_ask(pid_t pid, uint64_t control, const int32_t req[2]) {
+  if (vk_lock_take(2000) != 0) return -1;
+  long wrote = vk_write(pid, control, req);
+  vk_lock_give();
+  return wrote;
+}
+
 static void vk_rebuild_asked(void) {
+  int wait = VK_REBUILD_LOCK_MS;
   for (int i = 0; i < vk_nasked; i++) {
     // request 3: a rebuild in a process that was never stopped, with no broker; state 5: rebuilding, until
     // the shim reports 3 (or a failure)
     int32_t req[2] = {3, 5};
-    if (vk_ask(vk_asked_pid[i], vk_asked_ctl[i], req) != sizeof(req))
+    // The one write made without the lock: a program not asked to rebuild hangs for sure, a collision only might happen.
+    if (vk_lock_take(wait) != 0) {
+      fprintf(stderr, "ddsnap: process %d is asked to rebuild without the move lock: %s\n", vk_asked_pid[i], strerror(errno));
+      wait = 0;
+    }
+    if (vk_write(vk_asked_pid[i], vk_asked_ctl[i], req) != sizeof(req))
       fprintf(stderr, "ddsnap: process %d could not be asked to rebuild: %s\n", vk_asked_pid[i], strerror(errno));
+    vk_lock_give();
   }
 }
 
@@ -2523,6 +2559,12 @@ static int vk_request(pid_t pid, uint64_t control) {
   return vk_ask(pid, control, req) == sizeof(req) ? 0 : -1;
 }
 
+// Nothing of the session has changed until the first shim has been asked.
+static void vk_not_asked(pid_t pid) {
+  if (!vk_nasked) give_up("process %d's GPU state could not be asked for: %s", pid, strerror(errno));
+  die("process %d's GPU state could not be asked for", pid);
+}
+
 static int32_t vk_state(pid_t pid, uint64_t control) {
   int32_t state = 0;
   struct iovec l = {&state, sizeof(state)}, r = {(void *)(uintptr_t)(control + 4), sizeof(state)};
@@ -2977,12 +3019,13 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
   end_without_gpu_state(list, vk_controls, count);
   refuse_unreachable_mappings(list, vk_controls, count);
   refuse_without_room(dir, save_size(list, vk_controls, count));
+  if (vk_lock_open() != 0) give_up("the move lock cannot be opened: %s", strerror(errno));
   for (int wave = 0; wave < 3; wave++) {
     uint64_t asked[MAX_PROCS] = {0};
     for (int i = 0; i < count; i++) {
       if (!vk_controls[i] || waves[i] != wave) continue;
       if (vk_request(list[i], vk_controls[i]) != 0) {
-        if (process_alive(list[i])) die("process %d's GPU state could not be asked for", list[i]);
+        if (process_alive(list[i])) vk_not_asked(list[i]);
         vk_controls[i] = 0;
         continue;
       }
