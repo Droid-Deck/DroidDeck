@@ -477,6 +477,7 @@ int test_clock(clockid_t id, struct timespec *t) {
 }
 static struct { void *ctx; void (*fn)(void *, void *); int64_t due; } completions[64];
 static int ncompletions;
+#define HELD INT64_MAX   /* the buffer waits for its fence */
 void sc_layer_frame_timeline(int64_t present_ns, int64_t deadline_ns, int64_t period_ns);
 static int last_of_group;
 static int time_asked_after(int quarters) {
@@ -531,7 +532,13 @@ static void show_fenced(void) {
     if (poll(&p, 1, 0) != 1) return;
     close(fenced[0].fd);
     assert(last_use[fenced[0].img] <= completed && tags[fenced[0].img] == fenced[0].tag);
-    note_shown_at(fenced[0].tag, fenced[0].ns ? fenced[0].ns : now);
+    const int64_t at = fenced[0].ns ? fenced[0].ns : now;
+    note_shown_at(fenced[0].tag, at);
+    for (int i = 0; i < ncompletions; i++) {
+        if (completions[i].due != HELD) continue;
+        completions[i].due = at + PERIOD / 2 + (timed > 0 ? timed : 0) * (int64_t)PERIOD;
+        break;
+    }
     memmove(fenced, fenced + 1, sizeof(fenced[0]) * (size_t)--nfenced);
 }
 void display_apply(void) {
@@ -543,6 +550,8 @@ void display_apply(void) {
         fenced[nfenced++].fd = pending_fence;
         pending_fence = -1;
         pending_img = 0;
+        assert(ncompletions && completions[ncompletions - 1].due < 0);
+        completions[ncompletions - 1].due = HELD;
     }
     if (ncompletions && completions[ncompletions - 1].due < 0)
         completions[ncompletions - 1].due = pending_ns + PERIOD / 2 + (timed > 0 ? timed : 0) * (int64_t)PERIOD;
@@ -562,7 +571,7 @@ static void refresh(void) {
     now += PERIOD;
     sc_layer_frame_timeline(now + 2 * PERIOD, now + PERIOD, PERIOD);
     if (deaf > 0) { deaf--; return; }
-    while (ncompletions && (timed < 0 || completions[0].due <= now)) {
+    while (ncompletions && completions[0].due != HELD && (timed < 0 || completions[0].due <= now)) {
         void *ctx = completions[0].ctx;
         void (*fn)(void *, void *) = completions[0].fn;
         memmove(completions, completions + 1, sizeof(completions[0]) * (size_t)--ncompletions);
@@ -1248,7 +1257,7 @@ static void effects_pass(void) {
     const uint64_t first = vkp_queue_mark();
     assert(first && !vkp_queue_passed(first) && blocked == 0 && completed == before && exports == 1 && acquire_fences == 1);
     refresh();
-    assert(nshown == 0);
+    assert(nshown == 0 && ncompletions == 1);   /* the picture before it is still on the screen */
     tags[SCENE] = 29;
     assert(sc_layer_present_pass(&draw, 1, 64, 64) == 0);
     assert(nfenced == 2 && fenced[1].ns == 0);   /* an unfinished picture asks for no time */
@@ -1280,12 +1289,12 @@ static void effects_pass(void) {
 }
 
 /* The GPU is lost while a picture whose fence was refused is waited for: the display gets no picture. */
-static void effects_pass_lost(int marker) {
+static void effects_pass_lost(int marker, int unknown) {
     engine_on = 0;
     tags[SCENE] = 19;
     assert(sc_layer_present_pass(&draw, 1, 64, 64) == 0 && nshown == 1);
     refresh();
-    lose_device = 1;
+    if (unknown) fail_idle = 1; else lose_device = 1;
     if (marker) fail_marker = 1; else fail_export = 1;
     tags[SCENE] = 29;
     assert(sc_layer_present_pass(&draw, 1, 64, 64) == -1);
@@ -1581,8 +1590,9 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "off")) off();
     else if (!strcmp(name, "marks")) marks();
     else if (!strcmp(name, "effects-pass")) effects_pass();
-    else if (!strcmp(name, "effects-pass-lost")) effects_pass_lost(0);
-    else if (!strcmp(name, "effects-marker-lost")) effects_pass_lost(1);
+    else if (!strcmp(name, "effects-pass-lost")) effects_pass_lost(0, 0);
+    else if (!strcmp(name, "effects-marker-lost")) effects_pass_lost(1, 0);
+    else if (!strcmp(name, "effects-marker-unknown")) effects_pass_lost(1, 1);
     else if (!strcmp(name, "ordinary-targets")) ordinary_targets();
     else if (!strcmp(name, "close-frames")) close_frames();
     else if (!strcmp(name, "uneven")) uneven();

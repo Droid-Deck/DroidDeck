@@ -4015,7 +4015,7 @@ static int refuse_sent_pass(void) {
     const VkResult settled = queue_settle();
     refuse_queue();
     if (settled == VK_ERROR_DEVICE_LOST) device_lost("queued layer pass");
-    return settled == VK_SUCCESS ? 0 : -1;
+    return settled == VK_SUCCESS && g_dev_state == 1 ? 0 : -1;
 }
 
 int vkp_queue_supported(void) {
