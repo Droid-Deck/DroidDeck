@@ -625,7 +625,7 @@ object SessionArtifacts {
         // Only a copy this recovery recorded counts as done: other writers can leave a partial file.
         val checkpoint = File(dir, RECOVERY_COPIED)
         val done = if (resume && checkpoint.isFile) checkpoint.readLines().toHashSet() else emptySet<String>()
-        fun entry(f: File) = "${f.length()} ${f.lastModified()} ${f.name}"
+        fun entry(size: Long, modified: Long, dst: File) = "$size $modified ${dst.length()} ${dst.lastModified()} ${dst.name}"
         val sources = logs.listFiles { f -> f.isFile && accept(f) } ?: return CopyResult(copied, true, false)
         for (src in sources) {
             if (shouldStop()) {
@@ -634,11 +634,12 @@ object SessionArtifacts {
                 break
             }
             val size = src.length()
+            val modified = src.lastModified()
             val from = marks?.let { startOf(src, size, it) } ?: 0L
             if (marks != null && from == size || marks == null && size >= MAX_STEAM_LOG) continue
             val dst = File(out, src.name)
             // An interrupted recovery resumes instead of copying every log again.
-            if (resume && dst.isFile && dst.lastModified() >= src.lastModified() && entry(dst) in done) continue
+            if (resume && dst.isFile && entry(size, modified, dst) in done) continue
             val staging = File(out, ".${src.name}.copy")
             try {
                 val complete = openWriter(staging).use { scrubToLimit(src, from, size, staging, it, shouldStop) }
@@ -655,7 +656,7 @@ object SessionArtifacts {
                     StandardCopyOption.REPLACE_EXISTING,
                 )
                 copied += dst
-                if (resume) checkpoint.appendText(entry(dst) + "\n")
+                if (resume) checkpoint.appendText(entry(size, modified, dst) + "\n")
             } catch (e: Exception) {
                 staging.delete()
                 Log.w(TAG, "could not scrub ${src.name}", e)

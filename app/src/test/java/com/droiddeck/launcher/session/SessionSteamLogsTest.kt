@@ -409,4 +409,19 @@ class SessionSteamLogsTest {
         assertEquals("first\nsecond\n", File(out, "grown.txt").readText())
         assertEquals("done\n", File(out, done.name).readText())
     }
+
+    @Test fun aLogThatGrewWhileItWasCopiedIsCopiedAgainOnResume() {
+        val logs = tmp.newFolder("logs")
+        val dir = tmp.newFolder("session")
+        val out = tmp.newFolder("out")
+        val src = File(logs, "live.txt").apply { writeText("first\n"); setLastModified(1_000_000L) }
+        SessionArtifacts.copySessionLogs(logs, dir, out, resume = true) { staging ->
+            src.appendText("second\n")
+            staging.bufferedWriter()
+        }
+        assertEquals("first\n", File(out, src.name).readText())
+
+        SessionArtifacts.copySessionLogs(logs, dir, out, resume = true)
+        assertEquals("first\nsecond\n", File(out, src.name).readText())
+    }
 }
