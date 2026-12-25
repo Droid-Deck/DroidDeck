@@ -312,7 +312,7 @@ class XBridge:
                     keys.setdefault(keysym.value, (keycode, shift if shifted else 0))
         return keys
 
-    def reserve_text(self, state, text):
+    def reserve_text(self, state, text, reuse=True):
         """The key for every keysym text needs; None (and nothing typed) when no room is left."""
         handle = state.handle
         needed = []
@@ -332,6 +332,8 @@ class XBridge:
             available = self.empty_rows(handle, set(state.codes.values()))
             short = len(missing) - len(available)
             if short > 0:
+                if not reuse:
+                    return None
                 spare = [keysym for keysym in state.codes if keysym not in needed]
                 if len(spare) < short:
                     _log_capacity_exhausted()
@@ -364,7 +366,11 @@ class XBridge:
                 return False
             if cancelled is not None and cancelled():
                 return False
-            keycode, shift = keys[_character_keysym(character)]
+            keysym = _character_keysym(character)
+            keycode, shift = keys[keysym]
+            if keycode not in state.owned and self.held_keys(handle):
+                # A key pressed since the frame's keys were chosen can be this one or a modifier.
+                keycode, shift = (self.reserve_text(state, character, reuse=False) or keys)[keysym]
             typed = self._tap_shifted(handle, shift, keycode) if shift else self._tap(handle, keycode)
             state.typed_at = time.monotonic()
             if not typed:

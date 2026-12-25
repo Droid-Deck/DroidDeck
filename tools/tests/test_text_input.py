@@ -811,6 +811,26 @@ class TextInputTest(unittest.TestCase):
         xtst.XTestFakeKeyEvent(handle, 25, 0, 0)
         self.lib.XSync(handle, 0)
 
+    def test_a_key_pressed_after_the_keys_were_chosen(self):
+        for pressed in (25, 50):  # W, Shift
+            with self.subTest(pressed=pressed):
+                display = self.start_display()
+                consumer = self.consume(display)
+                bridge = runpy.run_path(str(HELPER))["XBridge"]()
+                self.addCleanup(bridge.close)
+                state = bridge.state(display)
+                keys = bridge.reserve_text(state, "now")
+                bridge.xtst.XTestFakeKeyEvent(state.handle, pressed, 1, 0)
+                bridge.lib.XSync(state.handle, 0)
+                self.assertTrue(bridge.type_text(state, "now", keys))
+                deadline = time.monotonic() + 10
+                while not consumer.text().endswith("now") and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                self.assertTrue(consumer.text().endswith("now"), consumer.text())
+                self.assertEqual([pressed], consumer.pressed_keys())
+                bridge.xtst.XTestFakeKeyEvent(state.handle, pressed, 0, 0)
+                bridge.lib.XSync(state.handle, 0)
+
     def test_caps_lock_does_not_change_the_typed_case(self):
         self.check_caps_lock("Ab1!")
 
@@ -968,7 +988,8 @@ class TextInputTest(unittest.TestCase):
                 return ":fake"
 
             def state(self, name):
-                return SimpleNamespace(handle=None, codes={ord("a"): 1, ord("b"): 2})
+                return SimpleNamespace(handle=None, codes={ord("a"): 1, ord("b"): 2},
+                                       owned={1: None, 2: None})
 
             def _tap(self, handle, keycode):
                 taps.append(keycode)
@@ -1009,6 +1030,9 @@ class TextInputTest(unittest.TestCase):
 
             def layout_keys(self, state):
                 return {} if taps else {ord("a"): (38, 0), KEYSYM_RETURN: (36, 0), ord("b"): (56, 0)}
+
+            def held_keys(self, handle):
+                return {37} if taps else set()
 
             def empty_rows(self, handle, used):
                 return []
