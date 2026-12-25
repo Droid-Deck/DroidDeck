@@ -1154,7 +1154,7 @@ class LauncherTest(SyncTestCase):
         env = {"PATH": os.defpath, "HOME": str(self.home), "STEAM_COMPAT_DATA_PATH": "/compatdata/42",
                "STEAM_COMPAT_CLIENT_INSTALL_PATH": str(steam), "DD_SYNC_FALLBACK": "1", "DD_SYNC_MIN_NOFILE": "1"}
         for tool, wrapper in wrappers.items():
-            wrapper.write_text(wrapper.read_text().replace("/usr/local/bin/droiddeck-game-env", str(BIN / "droiddeck-game-env")))
+            wrapper.write_text(wrapper.read_text().replace("/usr/local/bin/droiddeck-game-env", "%s %s" % (BIN / "droiddeck-helper", BIN / "droiddeck-game-env")))
             dist = self.dist_of(packs[tool]["id"], tool)
             result = subprocess.run([str(wrapper), "waitforexitandrun", "game with spaces.exe"], env=env, text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)

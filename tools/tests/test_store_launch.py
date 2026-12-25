@@ -323,6 +323,23 @@ class CloudHooks(unittest.TestCase):
             self.assertEqual(store.CLOUD_TIMEOUT, asked[1][1])
             self.assertEqual('cloud-up', asked[2][0]['op'])
 
+    def test_a_macos_build_syncs_its_saves_without_a_proton_prefix(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = game(root, store_id='gog', ident='1207664643')
+            sc = json.loads((folder / '.droiddeck-store.json').read_text()); sc['extra'] = {'platform': 'mac'}
+            (folder / '.droiddeck-store.json').write_text(json.dumps(sc))
+            program = str(folder / 'Metalstorm.app/Contents/MacOS/Metalstorm')
+            asked = []
+            refuse = lambda *a, **k: self.fail('no Proton step belongs to a macOS build')
+            with patch.dict(os.environ, {'DD_LAUNCH_DIR': str(Path(root) / 'session'), 'STEAM_COMPAT_DATA_PATH': str(Path(root) / 'compat')}), \
+                    patch.object(store, 'ask', side_effect=lambda channel, request, timeout=5.0, claim=False: asked.append(request['op']) or {'ok': True}), \
+                    patch.object(store, 'create_prefix', side_effect=refuse), patch.object(store, 'prepare_gog', side_effect=refuse), \
+                    patch.object(store, 'apply_gog_registry', side_effect=refuse), patch.object(store, 'gog_support_data', side_effect=refuse), \
+                    patch.object(store, 'gog_save_paths', side_effect=refuse):
+                self.assertEqual(store.STORE_GAME, store.main([program]))
+                self.assertEqual(0, store.main(['--exited', '--code', '0', program]))
+            self.assertEqual(['cloud-down', 'cloud-up'], asked)
+
     def test_a_cloud_request_that_cannot_be_written_still_starts_the_game_and_uploads_on_exit(self):
         with tempfile.TemporaryDirectory() as root:
             folder = game(root, store_id='ubisoft', ident='space-1')
@@ -448,7 +465,7 @@ class BattleNet(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=False), patch.object(store.subprocess, 'call', return_value=0) as call:
             os.environ.pop('DD_BATTLENET', None)
             self.assertEqual(store.RAN, store.main([BNET_EXE, '--exec=launch Pro']))
-        call.assert_called_once_with([store.BATTLENET, 'launch', 'Pro'])
+        call.assert_called_once_with([store.BATTLENET, 'launch', 'Pro'], env=store.game_environment())
         with patch.dict(os.environ, {}, clear=False), patch.object(store.subprocess, 'call', return_value=1):
             os.environ.pop('DD_BATTLENET', None)
             self.assertEqual(store.RAN_FAILED, store.main([BNET_EXE, '--exec=launch Pro']))

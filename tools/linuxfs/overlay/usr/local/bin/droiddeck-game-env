@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/python3 /usr/local/bin/droiddeck-helper
 import fcntl
 import hashlib
 import json
@@ -162,7 +162,8 @@ def lacks_vulkan_loader(path):
 
 # OpenSSL 1.0.2 to 1.0.2h (fixed in 1.0.2i): the Win64 SHA-1 code for CPUs with SHA extensions restores the stack
 # pointer from a register its loop reuses, so the first SHA-1 hash returns to a garbage address. 1.0.2 reads those
-# features only on Intel vendor strings, which FEX reports along with SHA-NI.
+# features only on Intel vendor strings, which FEX reports along with SHA-NI. OPENSSL_ia32cap hides them from
+# OpenSSL alone: FEX_HOSTFEATURES=disablecrypto would also take SSE4.2, AES and PCLMULQDQ from the game.
 OPENSSL_SHA_NI_BUG = re.compile(rb"OpenSSL 1\.0\.2[a-h]? {1,2}[0-9]{1,2} [A-Z][a-z]{2} 20[0-9]{2}")
 OPENSSL_DLLS = {"libeay32.dll", "libeay64.dll"}
 OPENSSL_SCAN_CACHE = Path.home() / ".cache/droiddeck/openssl-sha-ni.json"
@@ -527,7 +528,7 @@ def inno_setup_stability(game):
 @fix
 def openssl_sha_ni(game):
     if sha_ni_openssl(game.exe):
-        return {"FEX_HOSTFEATURES": "disablecrypto"}, [], "OpenSSL 1.0.2 to 1.0.2h: FEX hides the CPU crypto extensions (its SHA-NI SHA-1 code crashes at the first HTTPS request)"
+        return {"OPENSSL_ia32cap": ":~0x20000000"}, [], "OpenSSL 1.0.2 to 1.0.2h: OpenSSL told not to use SHA-NI (that SHA-1 code crashes at the first HTTPS request)"
 
 
 @fix
@@ -1671,6 +1672,11 @@ def drop_ea_install_guards(prefix, env=None):
         return False
 
 
+def template_registry(tool, env):
+    arm64 = env.get("PROTON_USE_ARM64", "1") == "1" and platform.machine() == "aarch64" and os.path.isdir(os.path.join(tool, "files/bin-arm64"))
+    return os.path.join(tool, "files/share", "default_pfx_arm64" if arm64 else "default_pfx", "system.reg")
+
+
 def mark_install_scripts(command, env):
     if not any(arg.lower().replace("\\", "/").endswith("iscriptevaluator.exe") for arg in command):
         return []
@@ -1697,10 +1703,7 @@ def mark_install_scripts(command, env):
         print("droiddeck-game-env: EA app install script offered again", file=sys.stderr)
     tool = os.path.dirname(command[0])
     new_prefix = data and not os.path.isfile(os.path.join(data, "pfx", "system.reg"))
-    template = "default_pfx"
-    if env.get("PROTON_USE_ARM64", "1") == "1" and platform.machine() == "aarch64" and os.path.isdir(os.path.join(tool, "files/bin-arm64")):
-        template = "default_pfx_arm64"
-    if new_prefix and (need_ea or not os.path.isfile(os.path.join(tool, "files/share", template, "system.reg"))):
+    if new_prefix and (need_ea or not os.path.isfile(template_registry(tool, env))):
         try:
             subprocess.run([command[0], "run", "cmd.exe", "/c", "exit", "0"], env=env,
                            stdout=sys.stderr, stderr=sys.stderr, timeout=120, check=False)
@@ -1789,19 +1792,21 @@ def ea_install_entries(items, appid="", install_path=""):
     return guards, paths
 
 
-def run_keys(items, appid=""):
-    # (key, value name, MinimumHasRunValue or HasRunStringValue) of each "run process" entry; Steam runs the
-    # process unless the guard DWORD is at least that minimum or the HasRunStringKey matches HasRunStringValue.
+def run_entries(items, appid=""):
     appid = next((value for name, value in items if name.lower() == "appid" and isinstance(value, str)), appid)
-    found = set()
     for name, value in items:
         if not isinstance(value, list):
             continue
         if any(isinstance(v, str) and re.fullmatch(r"process [0-9]+", n.lower()) for n, v in value):
-            for key, val_name, expected in _entry_guards(name, value, appid):
-                found.add((key.lower(), val_name.lower(), expected))
-        found |= run_keys(value, appid)
-    return found
+            yield name, value, _entry_guards(name, value, appid)
+        yield from run_entries(value, appid)
+
+
+def run_keys(items, appid=""):
+    # (key, value name, MinimumHasRunValue or HasRunStringValue) of each "run process" entry; Steam runs the
+    # process unless the guard DWORD is at least that minimum or the HasRunStringKey matches HasRunStringValue.
+    return {(key.lower(), val_name.lower(), expected)
+            for _, _, guards in run_entries(items, appid) for key, val_name, expected in guards}
 
 
 def registry_section(line):
@@ -1898,6 +1903,30 @@ def install_scripts_done(scripts, env):
     except OSError:
         pass
     return all(only_guarded_runs(items) for items in parsed)
+
+
+def pending_installers(scripts, env, proton):
+    registry = os.path.join(env.get("STEAM_COMPAT_DATA_PATH", "/nonexistent"), "pfx/system.reg")
+    if not os.path.isfile(registry):
+        registry = template_registry(os.path.dirname(proton), env)
+    try:
+        values = registry_values(registry)
+    except OSError:
+        values = {}
+    pending = []
+    for path in scripts:
+        try:
+            entries = list(run_entries(read_vdf(Path(path).read_text(encoding="utf-8", errors="replace"))))
+        except (OSError, ValueError):
+            continue
+        for name, value, guards in entries:
+            if all(has_run(key.lower(), val_name.lower(), values, expected) for key, val_name, expected in guards):
+                continue
+            fields = {n.lower(): v for n, v in value if isinstance(v, str)}
+            steps = [" ".join(part for part in (os.path.basename(v.replace("\\", "/")), fields.get(n.replace("process", "command"), "")) if part)
+                     for n, v in fields.items() if re.fullmatch(r"process [0-9]+", n)]
+            pending.append("%s (%s)" % (name, ", ".join(steps)))
+    return pending
 
 
 def record_install_scripts(digest, env):
@@ -2149,12 +2178,11 @@ def upscale_scan(exe):
     deadline = time_now() + UPSCALE_SCAN_BUDGET
     try:
         for root, max_depth in upscale_scan_roots(exe_dir):
-            queue = [(root, 0)]
+            queue = [(root, 0, os.path.realpath(root))]
             while queue:
                 if dirs >= UPSCALE_SCAN_MAX_DIRS or time_now() > deadline:
                     return sorted(found)
-                folder, depth = queue.pop(0)
-                key = os.path.realpath(folder)
+                folder, depth, key = queue.pop(0)
                 if seen.get(key, -1) >= max_depth - depth:
                     continue
                 seen[key] = max_depth - depth
@@ -2167,11 +2195,12 @@ def upscale_scan(exe):
                     name = entry.name.lower()
                     try:
                         is_dir = entry.is_dir()
+                        real = os.path.realpath(entry.path) if entry.is_symlink() else os.path.join(key, entry.name)
                     except OSError:
                         continue
                     if is_dir:
                         if depth < max_depth and name not in UPSCALE_SCAN_SKIP:
-                            queue.append((entry.path, depth + 1))
+                            queue.append((entry.path, depth + 1, real))
                     elif name in wanted:
                         found.add(name)
     except Exception:
@@ -2179,20 +2208,56 @@ def upscale_scan(exe):
     return sorted(found)
 
 
-def upscale_scan_record(app_id, files, on, run=None, xess=False):
+def upscale_scan_record(app_id, files, on, run=None, xess=False, launch=None):
     """UPSCALE_RUN/game for the app's in-game menu: which game, the upscaler DLLs it has, whether it runs with it and
-    whether Intel's XeSS runtime is in the system32 of the prefix it started from."""
+    whether Intel's XeSS runtime is in the system32 of the prefix it started from. With launch, only while that is
+    still the latest launch."""
     if not app_id:
         return
     run = run or UPSCALE_RUN
     try:
         os.makedirs(run, exist_ok=True)
-        staged = os.path.join(run, "game.%d" % os.getpid())
-        with open(staged, "w") as f:
-            f.write("app=%s\nfiles=%s\nupscaler=%d\nxess=%d\n" % (app_id, ",".join(files), 1 if on else 0, 1 if xess else 0))
-        os.replace(staged, os.path.join(run, "game"))
+        with open(os.path.join(run, "launch"), "a+") as latest:
+            fcntl.flock(latest, fcntl.LOCK_EX)
+            latest.seek(0)
+            if launch is None:
+                latest.truncate()
+            elif latest.read() != launch:
+                return
+            staged = os.path.join(run, "game.%d" % os.getpid())
+            with open(staged, "w") as f:
+                f.write("app=%s\nfiles=%s\nupscaler=%d\nxess=%d\n" % (app_id, ",".join(files), 1 if on else 0, 1 if xess else 0))
+            os.replace(staged, os.path.join(run, "game"))
     except OSError:
         pass
+
+
+def upscale_scan_later(app_id, exe):
+    """The scan for the in-game menu alone, in a process of its own: it can take a second and the launch needs none of it."""
+    launch = os.urandom(8).hex()
+    try:
+        os.makedirs(UPSCALE_RUN, exist_ok=True)
+        with open(os.path.join(UPSCALE_RUN, "launch"), "a+") as latest:
+            fcntl.flock(latest, fcntl.LOCK_EX)
+            latest.truncate(0)
+            latest.write(launch)
+            latest.flush()
+            os.unlink(os.path.join(UPSCALE_RUN, "game"))
+    except OSError:
+        pass
+    try:
+        child = os.fork()
+    except (OSError, AttributeError):
+        upscale_scan_record(app_id, upscale_scan(exe), False, launch=launch)
+        return
+    if child:
+        os.waitpid(child, 0)
+        return
+    try:
+        if os.fork() == 0:
+            upscale_scan_record(app_id, upscale_scan(exe), False, launch=launch)
+    finally:
+        os._exit(0)
 
 
 def upscale_npu_now(env):
@@ -2210,7 +2275,8 @@ def upscale_settings(env, prefix, exe=None, app_id=None):
     stored = (env.get("DROIDDECK_UPSCALE_MODE") or "").strip().lower()
     # Opt-in: nothing stored is off; Auto (on when the game folder has upscaler DLLs) only when picked.
     auto = stored == "auto"
-    files = upscale_scan(exe) if exe else []
+    later = bool(app_id and exe) and not auto and stored not in UPSCALE_MODES
+    files = upscale_scan(exe) if exe and not later else []
     if auto:
         mode = ("dlss" if any(f in UPSCALE_SCAN_DLSS for f in files) else "fsr") if files else None
     else:
@@ -2223,7 +2289,10 @@ def upscale_settings(env, prefix, exe=None, app_id=None):
         auto_note = ("in-game upscaler auto: the game has %s%s" % (", ".join(files), "" if mode == "dlss" else " (no DLSS files: no NVIDIA spoof)")
                      if files else "in-game upscaler auto: off (no DLSS / XeSS / FSR files in the game folder)")
     if mode is None or not installed:
-        upscale_scan_record(app_id, files, False)
+        if later:
+            upscale_scan_later(app_id, exe)
+        else:
+            upscale_scan_record(app_id, files, False)
         if prefix:
             try:
                 upscale_ngx_files(prefix, bridges, False)
@@ -2390,6 +2459,47 @@ SHARED_DATA = "pfx/drive_c/ProgramData"
 MACHINE_ID = "/etc/machine-id"
 PE = runpy.run_path(str(Path(__file__).resolve().parent / "droiddeck-wine-pe"))
 pe_machine = PE["pe_machine"]
+SEEN_MACHINES = ".droiddeck-dll-machines.json"
+FEX_LOADERS = ("libarm64ecfex.dll", "libwow64fex.dll")
+
+
+class SeenMachines:
+    """pe_machine() for a prefix's DLLs, read again only for a file that changed since the last launch."""
+
+    def __init__(self, prefix):
+        self.path = os.path.join(prefix, SEEN_MACHINES)
+        self.now = {}
+        try:
+            with open(self.path, encoding="utf-8") as source:
+                self.before = json.load(source)
+        except (OSError, ValueError):
+            self.before = {}
+        if not isinstance(self.before, dict):
+            self.before = {}
+
+    def machine(self, name, path):
+        try:
+            st = os.stat(path)
+        except OSError:
+            return None
+        stamp = [st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns]
+        known = self.before.get(name)
+        same = isinstance(known, list) and len(known) == 5 and known[:4] == stamp and type(known[4]) is int
+        same = same and os.path.basename(path).lower() not in FEX_LOADERS
+        machine = known[4] if same else pe_machine(path)
+        self.now[name] = stamp + [machine]
+        return machine
+
+    def save(self):
+        if self.now == self.before:
+            return
+        staged = "%s.%d" % (self.path, os.getpid())
+        try:
+            with open(staged, "w", encoding="utf-8") as out:
+                json.dump(self.now, out)
+            os.replace(staged, self.path)
+        except OSError:
+            pass
 
 
 def prefix_system_dlls(prefix, proton, env=None, *, backups_only=False):
@@ -2475,7 +2585,7 @@ def relative_link_to(path, source):
 
 
 def zeroed_fex_copy(path, source, machines):
-  if path.name.lower() not in ("libarm64ecfex.dll", "libwow64fex.dll") or source.parent.name != "aarch64-windows":
+  if path.name.lower() not in FEX_LOADERS or source.parent.name != "aarch64-windows":
     return False
   if not PE["machine_compatible"](source, machines) or not path.stat().st_size:
     return False
@@ -2485,13 +2595,14 @@ def zeroed_fex_copy(path, source, machines):
 
 def repair_foreign_system_dlls(prefix, proton, env=None):
     repaired = []
+    seen = SeenMachines(prefix)
     for folder, name, path, source, machines, builtins, backups in prefix_system_dlls(prefix, proton, env):
         if path.is_symlink():
             if not relative_link_to(path, source):
                 continue
             reason = "relative link"
         elif path.is_file():
-            machine = pe_machine(path)
+            machine = seen.machine("%s/%s" % (folder, name), path)
             if machine is None:
               try:
                 if not zeroed_fex_copy(path, source, machines):
@@ -2534,6 +2645,7 @@ def repair_foreign_system_dlls(prefix, proton, env=None):
                 backup.unlink()
             continue
         repaired.append("%s/%s (%s)" % (folder, name, reason))
+    seen.save()
     return repaired
 
 
@@ -3335,11 +3447,22 @@ def exec_proton(command, env):
     os.execvpe(command[0], command, env)
 
 
+def full_env(env):
+    """What the Proton wrapper's dd_light() took away while it ran its own commands."""
+    env = dict(env)
+    for name, held in (("LD_PRELOAD", "DD_FULL_PRELOAD"), ("LD_LIBRARY_PATH", "DD_FULL_LIBRARY_PATH")):
+        value = env.pop(held, None)
+        os.environ.pop(held, None)
+        if value is not None:
+            env[name] = value
+    return env
+
+
 def main():
     command = sys.argv[1:]
     if not command:
         return 2
-    env = game_gpu(os.environ.copy())
+    env = game_gpu(full_env(os.environ))
     session_env = {name: env[name] for name in ("LANG", "LANGUAGE") if name in env}
     mic_enabled = env.get("DD_MIC_ENABLED")
     debug_dir = session_debug_dir(env)
@@ -3381,6 +3504,8 @@ def main():
     if scripts and install_scripts_done(scripts, env):
         print("droiddeck-game-env: install scripts already run in this prefix; evaluator skipped", file=sys.stderr)
         return 0
+    for installer in pending_installers(scripts, effective_env, command[0]) if scripts else ():
+        print("droiddeck-game-env: installer not marked as run: %s" % installer, file=sys.stderr)
     if scripts and not env.get("DBUS_SESSION_BUS_ADDRESS"):
         # libdbus would autolaunch a session bus under the evaluator's reaper, which then waits for it
         # forever: Steam keeps seeing the app as running and cannot move or update it

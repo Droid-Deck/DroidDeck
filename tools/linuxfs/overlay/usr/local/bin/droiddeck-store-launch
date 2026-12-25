@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/python3 /usr/local/bin/droiddeck-helper
 
 import base64
 import binascii
@@ -20,6 +20,7 @@ from pathlib import Path
 
 LAUNCHER = ".droiddeck-launch.bat"
 SIDECAR = ".droiddeck-store.json"
+MAC_PROGRAM = ".app/contents/macos/"
 EPIC_CODE = ".droiddeck-epic-code"
 EPIC_ARGS = ".droiddeck-epic-args"
 EPIC_CLIENT = "/usr/local/bin/droiddeck-epic"
@@ -55,7 +56,7 @@ def find_store_game(argv, depth=MAX_DEPTH):
     for raw in argv:
         arg = raw.strip().strip('"').strip("'").replace("\\", "/")
         low = arg.lower()
-        if not (low.endswith(LAUNCHER) or low.endswith(".exe") or low.endswith(".bat")) or "/" not in arg:
+        if not (low.endswith(LAUNCHER) or low.endswith(".exe") or low.endswith(".bat") or MAC_PROGRAM in low) or "/" not in arg:
             continue
         folder = Path(arg).parent
         for _ in range(depth):
@@ -336,6 +337,17 @@ def battlenet(argv, env=os.environ):
     if not exe:
         return None
     return [BATTLENET, "launch", code] if code else [BATTLENET, "open"]
+
+
+def game_environment(env=os.environ):
+    """What Steam gave the wrapper, for a program that starts a game: the wrapper runs its helpers without Steam's overlay."""
+    env = dict(env)
+    preload, libraries = env.pop("DD_FULL_PRELOAD", ""), env.pop("DD_FULL_LIBRARY_PATH", None)
+    if preload:
+        env["LD_PRELOAD"] = preload
+        if libraries is not None:
+            env["LD_LIBRARY_PATH"] = libraries
+    return env
 
 
 def cloud_on(sidecar):
@@ -2354,7 +2366,7 @@ def main(argv):
     command = battlenet(argv)
     if command is not None:
         log("battlenet " + " ".join(command[1:]))
-        return RAN if subprocess.call(command) == 0 else RAN_FAILED
+        return RAN if subprocess.call(command, env=game_environment()) == 0 else RAN_FAILED
     found = find_store_game(argv)
     if found is None:
         compat_data = os.environ.get("STEAM_COMPAT_DATA_PATH", "").rstrip("/")
@@ -2383,11 +2395,12 @@ def main(argv):
     compat_data = os.environ.get("STEAM_COMPAT_DATA_PATH", "").rstrip("/")
     prefix_id = os.path.basename(compat_data) if compat_data else ""
     launch_dir = os.environ.get("DD_LAUNCH_DIR", "")
-    if launch_dir and cloud_on(sidecar) and store != "ea":
+    mac = (sidecar.get("extra") or {}).get("platform") == "mac"
+    if launch_dir and cloud_on(sidecar) and store != "ea" and not mac:
         made = create_prefix(compat_data, os.environ.get("DD_STORE_PROTON", ""))
         if made != "present":
             log("cloud %s %s prefix=%s" % (store, game, made))
-    if store == "gog":
+    if store == "gog" and not mac:
         prepare_gog(sidecar, compat_data, launch_dir)
         log("gog registry: " + apply_gog_registry(folder, compat_data, os.environ.get("DD_STORE_PROTON", "")))
         log("gog support data: " + gog_support_data(folder, compat_data, os.environ.get("DD_STORE_PROTON", "")))

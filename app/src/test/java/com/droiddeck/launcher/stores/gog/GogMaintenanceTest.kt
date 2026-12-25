@@ -533,13 +533,13 @@ class GogMaintenanceTest {
             files.put(JSONObject()
                 .put("path", "SRHK_Data/StreamingAssets/ContentPacks/HongKong/data/props/item_$i.bytes")
                 .put("size", 100L)
-                .put("chunks", JSONArray().put(JSONObject().put("size", 100L).put("compressedSize", 40L).put("md5", "a".repeat(32)))))
+                .put("chunks", JSONArray().put(JSONObject().put("size", 100L).put("compressedSize", 40L).put("md5", "%032x".format(i)))))
         }
         GogFiles.validate(files, folder)
         val target = GogInstallRecord("1436866438", "depot", files = files)
         val size = GogEstimate.calculate(folder, GogInstallRecord("1436866438", "depot"), target, JSONArray(), reuseChunks = true)
         assertEquals(5000L * 40L, size.download)
-        assertEquals(5000L * 140L, size.required)
+        assertEquals(5000L * 100L + 40L, size.required)
 
         val cancelled = AtomicBoolean(true)
         val stopped = GogEstimate.calculate(folder, GogInstallRecord("1436866438", "depot"), target, JSONArray(), reuseChunks = true, cancelled = cancelled)
@@ -580,7 +580,16 @@ class GogMaintenanceTest {
 
         val size = GogEstimate.calculate(folder, old, target, patches, reuseChunks = true)
         assertEquals(5L + 2L, size.download)
-        assertEquals((8L - 4L + 5L) + (10L + 2L), size.required)
+        assertEquals((8L - 4L) + 10L + 5L, size.required)
+    }
+
+    @Test fun aRepeatedFileIsDownloadedOnceUnlessEveryFileIsFetchedWhole() {
+        val chunk = JSONObject().put("size", 10L).put("compressedSize", 6L).put("md5", "a".repeat(32))
+        fun file(path: String) = JSONObject().put("path", path).put("size", 10L).put("chunks", JSONArray().put(chunk))
+        val target = GogInstallRecord("1", "depot", files = JSONArray().put(file("Versions/A/Game")).put(file("Game")))
+        fun size(reuse: Boolean) = GogEstimate.calculate(temporary.newFolder(), GogInstallRecord("1", "depot"), target, JSONArray(), reuseChunks = reuse)
+        assertEquals(GogEstimate.Size(6L, 26L), size(true))
+        assertEquals(GogEstimate.Size(12L, 26L), size(false))
     }
 
     @Test fun snapshotAndLinksStopFetchingWhenCancelled() {

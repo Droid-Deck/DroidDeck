@@ -25,17 +25,17 @@ class InputSurfaceGesturesTest {
     private val events = mutableListOf<String>()
     private val moves = mutableListOf<Pair<Float, Float>>()
     private val bridge = PadBridge(activity.cacheDir)
+    private var time = 1000L
     private val router = InputRouter(object : InputOutput {
         override fun key(code: Int, down: Boolean) { events += "key:$code:$down" }
         override fun button(code: Int, down: Boolean) { events += "button:$code:$down" }
         override fun pointer(dx: Float, dy: Float) { moves += dx to dy }
         override fun scroll(steps: Int) { events += "scroll:$steps" }
         override fun command(command: InputCommand) {}
-        override fun requestMotion() { error("Touchpad must not schedule stick frames") }
-    })
+        override fun requestMotion() { error("Unexpected touchpad motion frame") }
+    }, clockNanos = { time * 1_000_000L })
     private lateinit var panel: InputSurfaceView
     private lateinit var pad: View
-    private var time = 1000L
     private val element = InputSurfaceElement(InputControl.RIGHT_PAD, 0f, 0f, 1f, 1f, mouseGestures = true)
     private fun profile(action: InputAction = InputAction.Pointer()) = InputProfile("test",
         elements = mapOf(InputRole.SECONDARY to mapOf(element.id to action)),
@@ -164,6 +164,8 @@ class InputSurfaceGesturesTest {
             assertEquals(2, moves.size)
             assertEquals(90f, moves[1].first, 0.01f)
             assertEquals(90f, moves[1].second, 0.01f)
+            // End this sensitivity test with a stationary lift, not a trackball fling.
+            time += 100
             touchAt(rawPad, MotionEvent.ACTION_UP, 1245f to 745f)
             assertEquals(listOf("button:272:true", "button:272:false"), events)
         } finally {
@@ -229,6 +231,51 @@ class InputSurfaceGesturesTest {
                 localBridge.stop()
             }
         }
+    }
+
+    @Test fun batchedSamplesCountTheFingersTravelOnce() {
+        fun coastsAt(dpPerSecond: Float): Boolean {
+            var nowMs = 1000L
+            var motionRequests = 0
+            val localRouter = InputRouter(object : InputOutput {
+                override fun key(code: Int, down: Boolean) {}
+                override fun button(code: Int, down: Boolean) {}
+                override fun pointer(dx: Float, dy: Float) {}
+                override fun scroll(steps: Int) {}
+                override fun command(command: InputCommand) {}
+                override fun requestMotion() { motionRequests++ }
+            }, clockNanos = { nowMs * 1_000_000L })
+            val localBridge = PadBridge(activity.cacheDir)
+            localBridge.setInputRouter(localRouter)
+            localBridge.setInputProfile(profile())
+            val localPanel = InputSurfaceView(activity, localBridge, listOf(element))
+            activity.setContentView(localPanel)
+            localPanel.measure(View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(600, View.MeasureSpec.EXACTLY))
+            localPanel.layout(0, 0, 1000, 600)
+            val trackpad = descendants(localPanel).first { it.javaClass.simpleName == "TrackpadView" }
+            val step = dpPerSecond * activity.resources.displayMetrics.density * 0.016f
+            var x = 100f
+            fun send(action: Int, vararg xs: Float) {
+                val event = MotionEvent.obtain(1000L, nowMs, action, xs[0], 300f, 0)
+                for (sample in xs.drop(1)) event.addBatch(nowMs, sample, 300f, 1f, 1f, 0)
+                try { assertTrue(trackpad.onTouchEvent(event)) } finally { event.recycle() }
+            }
+            try {
+                send(MotionEvent.ACTION_DOWN, x)
+                repeat(20) {
+                    nowMs += 16
+                    send(MotionEvent.ACTION_MOVE, x + step / 3, x + step * 2 / 3, x + step)
+                    x += step
+                }
+                send(MotionEvent.ACTION_UP, x)
+                return motionRequests > 0
+            } finally {
+                localPanel.releaseInputs()
+                localBridge.stop()
+            }
+        }
+        assertFalse("a steady 500 dp/s swipe must not coast", coastsAt(500f))
+        assertTrue("a 1000 dp/s flick must coast", coastsAt(1000f))
     }
 
     private fun touch(action: Int, y: Float = 200f, fingers: Int = 1, flags: Int = 0, viaPanel: Boolean = false) {

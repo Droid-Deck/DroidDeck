@@ -265,6 +265,7 @@ T="$WORK/tool/$NAME"
 mkdir -p "$T/files" "$T/bionic"
 tar --zstd -xf "$WORK/layer.wcp" -C "$T/files" bin lib share prefixPack.txz
 python3 "$HERE/ntdll-47bit.py" "$T/files/lib/wine/aarch64-unix/ntdll.so"
+python3 "$HERE/ntdll-cmdline.py" "$T/files/lib/wine/aarch64-unix/ntdll.so"
 mkdir -p "$WORK/pfx" && tar -xJf "$T/files/prefixPack.txz" -C "$WORK/pfx" && rm "$T/files/prefixPack.txz"
 mv "$WORK/pfx/.wine" "$T/files/default_pfx"
 # No drives in the template: its links point into Winlator, and a Z: -> / link here once let DroidDeck's tool delete
@@ -311,6 +312,7 @@ echo "$(date -u +%s) $NAME" > "$T/version"
   echo "vkd3d $VKD3D_URL sha256 $VKD3D_SHA256"
 } > "$T/SOURCES.txt"
 python3 "$HERE/check-needed.py" "$READELF" "$T/files" --available "$T/files/lib"
+find "$T/files/lib/wine" -type f -path '*-windows/*' ! -name 'lib*fex.dll' -exec chmod a-w {} +
 echo "== no link may point out of the tool (DroidDeck deletes old tool folders)"
 python3 - "$T" <<'PY'
 import os, sys

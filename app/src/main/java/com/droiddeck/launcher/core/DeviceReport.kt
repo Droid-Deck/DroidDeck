@@ -242,6 +242,7 @@ object DeviceReport {
         k("Driver mode", SessionPrefs.gpuDriverMode(context) +
             (com.droiddeck.launcher.gpu.DriverPairs.recommendedKey(gpu, com.droiddeck.launcher.gpu.DriverPairs.from(
                 com.droiddeck.launcher.gpu.TurnipReleases.cached(context)))?.let { " (recommended pair: $it)" } ?: ""))
+        com.droiddeck.launcher.DriverMenus.autoNote?.let { k("  automatic pair", it) }
         val turnip = TurnipDriver(context)
         val androidChoice = SessionPrefs.androidDriver(context)
         val displayId = androidChoice.ifEmpty { turnip.autoId() }
@@ -337,7 +338,8 @@ object DeviceReport {
         })
 
         h("Android process limits")
-        k("Phantom proc monitor", PhantomProcessLimit.reportValue(PhantomProcessLimit.read(context)))
+        k("Phantom proc monitor at start", PhantomProcessLimit.reportValue(PhantomProcessLimit.read(context)))
+        k("Phantom proc setting", PhantomProcessLimit.rawValues(context))
 
         h("Device switch files")
         SessionService.envSwitchFile(context)?.takeIf { it.isFile }?.let { f ->

@@ -33,7 +33,9 @@ internal object GogEstimate {
     }
 
     fun calculate(folder: File, old: GogInstallRecord, target: GogInstallRecord, patches: JSONArray,
-        reuseChunks: Boolean = true, cancelled: AtomicBoolean? = null, useStage: Boolean = true): Size {
+        reuseChunks: Boolean = true, cancelled: AtomicBoolean? = null, useStage: Boolean = true,
+        removedFirst: Collection<String> = emptyList()): Size {
+        val removed = removedFirst.mapTo(HashSet()) { it.lowercase(Locale.ROOT) }
         val base = folder.canonicalFile
         val listings = HashMap<File, Set<String>?>()
         val unlistedDirs = HashSet<File>()
@@ -82,12 +84,17 @@ internal object GogEstimate {
             val targetPath = patch.optString("path_target").replace('\\', '/')
             if (targetPath.isNotEmpty()) patchByTarget.putIfAbsent(targetPath, patch)
         }
-        var download = 0L; var required = 0L
+        var download = 0L; var required = 0L; var scratch = 0L
+        // The engine copies a chunk from a file it finished earlier in the same run.
+        val finished = HashSet<Pair<String, Long>>()
+        fun finish(file: JSONObject) {
+            if (reuseChunks) for (chunk in file.optJSONArray("chunks")?.objects().orEmpty()) finished.add(chunk.optString("md5").lowercase() to chunk.optLong("size"))
+        }
         for (file in target.files.objects()) {
             if (cancelled?.get() == true) return Size(download, required)
             if (file.optBoolean("directory")) continue
             val path = file.getString("path")
-            if (pathExists(path) && GogFiles.matches(folder, file, cancelled)) continue
+            if (path.lowercase(Locale.ROOT) !in removed && pathExists(path) && GogFiles.matches(folder, file, cancelled)) { finish(file); continue }
             if (cancelled?.get() == true) return Size(download, required)
             val chunks = file.optJSONArray("chunks")?.objects().orEmpty()
             var stage: File? = null
@@ -113,6 +120,8 @@ internal object GogEstimate {
                             exists = true
                         } else if (cancelled?.get() == true) {
                             return Size(download, required)
+                        } else if (hash.lowercase() to size in finished) {
+                            exists = true
                         } else if (reusable.isNotEmpty()) {
                             for (candidate in reusable[hash.lowercase() to size].orEmpty()) {
                                 if (cancelled?.get() == true) return Size(download, required)
@@ -131,6 +140,7 @@ internal object GogEstimate {
                 sum
             }
             val patch = if (reuseChunks) patchByTarget[path] else null
+            var patched = false
             if (patch != null) {
                 if (cancelled?.get() == true) return Size(download, required)
                 val sourcePath = patch.optString("path_source").replace('\\', '/')
@@ -140,14 +150,19 @@ internal object GogEstimate {
                     if (delta < cost && source.isFile) {
                         val sourceHash = GogFiles.hashOrNull(source, "MD5", cancelled)
                         if (cancelled?.get() == true) return Size(download, required)
-                        if (sourceHash != null && sourceHash.equals(patch.getString("md5_source"), true)) cost = delta
+                        if (sourceHash != null && sourceHash.equals(patch.getString("md5_source"), true)) { cost = delta; patched = true }
                     }
                 }
             }
+            finish(file)
             download = Math.addExact(download, cost)
             val stageLength = stage?.length() ?: 0L
-            required = Math.addExact(required, maxOf(0, file.getLong("size") - stageLength) + cost)
+            required = Math.addExact(required, maxOf(0, file.getLong("size") - stageLength))
+            // One download at a time lies beside the file it goes into: a chunk, a patch, or a whole file without chunks.
+            // A patch also lies there decoded while the target is written.
+            val decoded = if (patched && patch != null) patch.getJSONArray("chunks").objects().sumOf { it.optLong("size") } else 0L
+            scratch = maxOf(scratch, if (chunks.isEmpty() || patch != null) cost + decoded else chunks.maxOf { it.optLong("compressedSize") })
         }
-        return Size(download, required)
+        return Size(download, Math.addExact(required, scratch))
     }
 }

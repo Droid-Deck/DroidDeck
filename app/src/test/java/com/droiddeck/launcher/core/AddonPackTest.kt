@@ -100,6 +100,60 @@ class AddonPackTest {
         assertFalse(copy.exists())
     }
 
+    @Test fun aPartialDownloadOutlivesAMissingBundle() {
+        val partial = File(context.cacheDir, "partial.tar.zst").apply { writeText("half") }
+        val pack = AddonPack("sample", "a".repeat(64), 1L, listOf("tool"), bundle = { throw java.io.FileNotFoundException() })
+
+        assertFalse(pack.bundled(context, partial))
+        assertEquals("half", partial.readText())
+    }
+
+    @Test fun aSessionStartDoesNotWaitForALostNetwork() {
+        val digest = "a".repeat(64)
+        val url = "http://127.0.0.1:1/sample.tar.zst"
+        root.mkdirs()
+        val archive = File(root, "$digest.tar.zst").apply { writeText("half") }
+        File(archive.path + ".resume.properties").writeText("source=$url\netag=\"x\"\nsha256=$digest\ntotal=9\n".replace(":", "\\:"))
+        val pack = AddonPack("sample", digest, 9L, listOf("tool"), bundle = { throw java.io.FileNotFoundException() }, sources = listOf(url))
+
+        val started = System.nanoTime()
+        assertFalse(pack.awaitNow(context) { true })
+        assertTrue("took ${(System.nanoTime() - started) / 1_000_000} ms", System.nanoTime() - started < 1_900_000_000L)
+        assertEquals("half", archive.readText())
+        assertTrue("a lost network does not count as a failed pack", pack.cutOff)
+
+        pack.ensure(context)
+        Thread.sleep(500)
+        assertTrue("setup waits for the network", pack.state.value is AddonPack.State.Downloading)
+        val joined = System.nanoTime()
+        assertFalse(pack.awaitNow(context) { true })
+        assertTrue("took ${(System.nanoTime() - joined) / 1_000_000} ms", System.nanoTime() - joined < 1_000_000_000L)
+    }
+
+    @Test fun aPackThatCannotInstallIsNotCutOff() {
+        val archive = tarZst("other" to "x")
+        val pack = AddonPack("sample", Hashes.sha256(archive), archive.length(), listOf("tool"), bundle = { archive.inputStream() })
+        assertFalse(pack.await(context))
+        assertFalse(pack.cutOff)
+
+        val wrong = java.net.ServerSocket(0, 50, java.net.InetAddress.getLoopbackAddress())
+        Thread {
+            runCatching {
+                while (true) wrong.accept().use { s ->
+                    val input = s.getInputStream().bufferedReader()
+                    while (!input.readLine().isNullOrEmpty()) Unit
+                    s.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nbad".toByteArray())
+                }
+            }
+        }.apply { isDaemon = true }.start()
+        wrong.use {
+            val rejected = AddonPack("sample", "b".repeat(64), 3L, listOf("tool"), bundle = { throw java.io.FileNotFoundException() },
+                sources = listOf("http://127.0.0.1:${it.localPort}/sample.tar.zst"))
+            assertFalse(rejected.await(context))
+            assertFalse(rejected.failure, rejected.cutOff)
+        }
+    }
+
     private fun tarZst(vararg files: Pair<String, String>): File =
         File(context.cacheDir, "sample-${System.nanoTime()}.tar.zst").apply {
             TarArchiveOutputStream(ZstdOutputStream(outputStream())).use { tar ->

@@ -249,6 +249,19 @@ object AgentGuest {
         return null
     }
 
+    fun launch(context: Context, command: String, appId: Long?, dir: String?): JSONObject {
+        val request = JSONObject().put("kind", "launch").put("command", command)
+        if (appId != null) request.put("appId", appId.toString())
+        if (dir != null) request.put("dir", dir)
+        return call(context, request, 15_000)
+    }
+
+    fun switchWindow(context: Context, window: Int, display: String?): JSONObject {
+        val request = JSONObject().put("kind", "switch-window").put("window", window)
+        if (display != null) request.put("display", display)
+        return call(context, request, 15_000)
+    }
+
     fun steamEval(context: Context, expression: String, timeoutMs: Long): JSONObject =
         call(context, JSONObject().put("kind", "cdp").put("expression", expression).put("timeout", timeoutMs / 1000.0),
             timeoutMs + 2_000, trusted = true)

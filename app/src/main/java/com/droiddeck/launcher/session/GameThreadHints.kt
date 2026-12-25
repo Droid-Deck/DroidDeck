@@ -5,14 +5,13 @@ import android.os.Build
 import android.os.PerformanceHintManager
 import android.os.PowerManager
 import android.os.Process
-import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import android.util.Log
+import com.droiddeck.launcher.core.KernelFile
 import com.droiddeck.launcher.gpu.SocNames
 import com.droiddeck.launcher.wayland.WaylandCompositor
 import java.io.File
-import java.io.IOException
 import kotlin.math.abs
 
 object GameThreadHints {
@@ -27,6 +26,7 @@ object GameThreadHints {
     private const val PACE_WINDOW_S = 3
     private const val PACE_LEAVE_S = 10
     private const val PACE_TOLERANCE = 0.08
+    private const val PACED_SCAN_EVERY = 10
 
     private val NOT_GAMES = setOf("steam", "steamwebhelper")
     private const val MIN_PACED_FPS = 59.0
@@ -61,12 +61,12 @@ object GameThreadHints {
         var pacedFor = 0
         try {
             while (!Thread.currentThread().isInterrupted) {
-                val busy = scanner.sample()
                 frames.addLast(WaylandCompositor.gameFrameCount())
                 if (frames.size > PACE_WINDOW_S + 1) frames.removeFirst()
                 val fps = (frames.last() - frames.first()).toDouble() / (frames.size - 1).coerceAtLeast(1)
                 val paced = frames.size > PACE_WINDOW_S && holdsPace(fps, SessionState.refreshHz.toDouble(), frameLimit())
                 pacedFor = if (paced) pacedFor + 1 else 0
+                val busy = if (scanDue(pacedFor, boosted)) scanner.sample() else emptyMap()
                 val spare = pm.isPowerSaveMode || pm.currentThermalStatus >= PowerManager.THERMAL_STATUS_CRITICAL
                 val next = when {
                     spare || pacedFor >= PACE_LEAVE_S -> emptySet()
@@ -97,6 +97,7 @@ object GameThreadHints {
             Log.w(TAG, "stopped", t)
         } finally {
             session?.close()
+            scanner.close()
         }
     }
 
@@ -120,6 +121,10 @@ object GameThreadHints {
         return (1..4).any { k -> refreshHz / k >= MIN_PACED_FPS && near(fps, refreshHz / k) }
     }
 
+    /** While the game holds its pace nothing gets boosted; a rare scan keeps the share each thread is compared with. */
+    internal fun scanDue(pacedFor: Int, boosted: Set<Int>): Boolean =
+        pacedFor < PACE_LEAVE_S || boosted.isNotEmpty() || pacedFor % PACED_SCAN_EVERY == 0
+
     private fun frameLimit(): Int = SessionState.fpsLimit.takeIf { it > 0 && SessionState.noSteam }
         ?: WaylandCompositor.refreshTargetFrameRate().coerceAtLeast(0)
 
@@ -135,23 +140,30 @@ object GameThreadHints {
 
     private fun readName(path: String) = try { File(path).readText().trim() } catch (_: Exception) { "?" }
 
-    private class Scanner {
+    private class Scanner : AutoCloseable {
         private val self = Process.myPid()
         private val hz = Os.sysconf(OsConstants._SC_CLK_TCK).toDouble()
         private var lastNs = 0L
         private var lastProcess = HashMap<Int, Long>()
         private var lastThread = HashMap<Int, Long>()
         private var lastBusy = HashMap<Int, Double>()
+        private var processStats = HashMap<Int, KernelFile>()
+        private var threadStats = HashMap<Int, KernelFile>()
+        private val stat = ByteArray(2048)
 
         fun sample(): Map<Int, Double> {
             val now = System.nanoTime()
             val seconds = (now - lastNs) / 1e9
             lastNs = now
             val process = HashMap<Int, Long>()
+            val openProcesses = HashMap<Int, KernelFile>()
             File("/proc").list()?.forEach { entry ->
                 val pid = entry.toIntOrNull() ?: return@forEach
-                cpuTicks("/proc/$pid/stat")?.let { process[pid] = it }
+                val file = processStats.remove(pid) ?: KernelFile("/proc/$pid/stat")
+                cpuTicks(file)?.let { process[pid] = it; openProcesses[pid] = file }
             }
+            processStats.values.forEach { it.close() }
+            processStats = openProcesses
             val top = process.entries
                 .map { (pid, ticks) -> pid to ticks - (lastProcess[pid] ?: ticks) }
                 .filter { (pid, delta) -> delta > 0 && pid != self }
@@ -163,35 +175,29 @@ object GameThreadHints {
             lastProcess = process
             val thread = HashMap<Int, Long>()
             val busy = HashMap<Int, Double>()
+            val openThreads = HashMap<Int, KernelFile>()
             for ((pid, _) in top) {
                 File("/proc/$pid/task").list()?.forEach { entry ->
                     val tid = entry.toIntOrNull() ?: return@forEach
-                    val ticks = cpuTicks("/proc/$pid/task/$tid/stat") ?: return@forEach
+                    val file = threadStats.remove(tid) ?: KernelFile("/proc/$pid/task/$tid/stat")
+                    val ticks = cpuTicks(file) ?: return@forEach
+                    openThreads[tid] = file
                     thread[tid] = ticks
                     lastThread[tid]?.let { before -> busy[tid] = ((ticks - before) / hz / seconds + (lastBusy[tid] ?: 0.0)) / 2 }
                 }
             }
+            threadStats.values.forEach { it.close() }
+            threadStats = openThreads
             lastThread = thread
             lastBusy = busy
             return busy
         }
 
-        private val stat = ByteArray(2048)
+        private fun cpuTicks(file: KernelFile): Long? = parseCpuTicks(stat, file.read(stat)).also { if (it == null) file.close() }
 
-        private fun cpuTicks(path: String): Long? = try {
-            val fd = Os.open(path, OsConstants.O_RDONLY or OsConstants.O_CLOEXEC, 0)
-            val size = try {
-                Os.read(fd, stat, 0, stat.size)
-            } finally {
-                Os.close(fd)
-            }
-            parseCpuTicks(stat, size)
-        } catch (_: ErrnoException) {
-            null
-        } catch (_: IOException) {
-            null
-        } catch (_: SecurityException) {
-            null
+        override fun close() {
+            processStats.values.forEach { it.close() }
+            threadStats.values.forEach { it.close() }
         }
     }
 

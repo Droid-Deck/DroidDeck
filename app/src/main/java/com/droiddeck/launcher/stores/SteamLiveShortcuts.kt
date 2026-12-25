@@ -18,6 +18,7 @@ object SteamLiveShortcuts {
     private const val COMPAT_TOOL = "droiddeck-proton-arm64"
     private const val LINUX_TOOL = "droiddeck-fex"
     private const val LINUX_TOOL_X64 = "droiddeck-direct"
+    private const val MAC_TOOL = "machlator"
     private const val EVAL_TIMEOUT_MS = 20_000L
     private const val THAW_WAIT_MS = 15_000L
 
@@ -26,7 +27,7 @@ object SteamLiveShortcuts {
         if (wanted.isEmpty()) return true
         if (!clientRunning()) return false
         val list = JSONArray()
-        for (g in wanted) list.put(JSONObject().put("name", g.name).put("exe", g.guestExe).put("dir", g.guestDir).put("appid", g.appId and 0xFFFFFFFFL).put("launch", g.launchOptions).put("tool", if (g.linux) linuxTool() else ""))
+        for (g in wanted) list.put(JSONObject().put("name", g.name).put("exe", g.guestExe).put("dir", g.guestDir).put("appid", g.appId and 0xFFFFFFFFL).put("launch", g.launchOptions).put("tool", if (g.linux) linuxTool() else if (g.mac) MAC_TOOL else ""))
         val js = """
             (async () => {
               const want = ${list};
@@ -102,6 +103,42 @@ object SteamLiveShortcuts {
         if (evaluate(context, js) != null) Log.i(TAG, "live shortcuts: updated $id")
     }
 
+    private val switching = Any()
+
+    /**
+     * The game's build changed: its shortcut, still named by [previousExe] in the client, gets the new program and its tool.
+     * False when a running client did not confirm that.
+     */
+    fun switchBuild(context: Context, built: AddedGames.Game, previousExe: String): Boolean {
+        if (!clientRunning()) {
+            if (!SessionState.running || !SessionState.suspended) return true
+            // A suspended client takes no calls, and nothing else would move the shortcut to the new program.
+            Thread({
+                while (SessionState.running && SessionState.suspended) Thread.sleep(1_000)
+                if (clientRunning()) switchBuild(context, built, previousExe)
+            }, "gog-switch-shortcut").start()
+            return true
+        }
+        // One update at a time, each from what is installed now: a deferred one must not undo a later switch.
+        return synchronized(switching) {
+            val game = AddedGames.single(context, built.folder.path) ?: built
+            val tool = if (game.mac) MAC_TOOL else com.droiddeck.launcher.session.ProtonDefault.gameTool(context, (game.appId and 0xFFFFFFFFL).toString()) ?: compatTool(context)
+            val js = """
+                (async () => {
+                  const id = await ${KNOWN}(${game.appId and 0xFFFFFFFFL}, ${JSONObject.quote(game.name)}, ${JSONObject.quote(previousExe)});
+                  if (!id) return 0;
+                  SteamClient.Apps.SetShortcutExe(id, ${JSONObject.quote("\"" + game.guestExe + "\"")});
+                  SteamClient.Apps.SetShortcutStartDir(id, ${JSONObject.quote("\"" + game.guestDir + "\"")});
+                  SteamClient.Apps.SetShortcutLaunchOptions(id, ${JSONObject.quote(game.launchOptions)});
+                  SteamClient.Apps.SpecifyCompatTool(id, ${JSONObject.quote(tool)});
+                  return id;
+                })()
+            """.trimIndent()
+            // 0 means the client has no such shortcut; no answer at all means it may still have the old one.
+            evaluate(context, js)?.also { Log.i(TAG, "live shortcuts: build changed for $it") } != null
+        }
+    }
+
     fun launchOptions(context: Context, appId: Long): String? {
         if (!clientRunning()) return null
         val js = """
@@ -157,9 +194,11 @@ object SteamLiveShortcuts {
         return clientRunning()
     }
 
+    internal var steamEval: (Context, String, Long) -> JSONObject = AgentGuest::steamEval
+
     private fun evaluate(context: Context, expression: String): String? {
         val answer = try {
-            AgentGuest.steamEval(context, expression, EVAL_TIMEOUT_MS)
+            steamEval(context, expression, EVAL_TIMEOUT_MS)
         } catch (e: Exception) {
             Log.w(TAG, "cdp: ${e.javaClass.simpleName}: ${e.message}")
             return null

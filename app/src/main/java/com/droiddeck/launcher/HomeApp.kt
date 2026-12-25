@@ -184,15 +184,16 @@ object HomeApp {
             .getShortcutIconDrawable(info, context.resources.displayMetrics.densityDpi)?.toBitmap(px, px)
     }.getOrNull()
 
-    fun trackRecents(app: android.app.Application) {
+    fun trackActivities(app: android.app.Application) {
         app.registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {
-            override fun onActivityCreated(activity: android.app.Activity, savedInstanceState: android.os.Bundle?) = Unit
+            override fun onActivityCreated(activity: android.app.Activity, savedInstanceState: android.os.Bundle?) =
+                com.droiddeck.launcher.session.PipGuard.watch(activity, savedInstanceState)
             override fun onActivityStarted(activity: android.app.Activity) = Unit
             override fun onActivityResumed(activity: android.app.Activity) = syncRecents(activity)
             override fun onActivityPaused(activity: android.app.Activity) { if (activity is FrontEndActivity) syncRecents(activity) }
             override fun onActivityStopped(activity: android.app.Activity) = Unit
             override fun onActivitySaveInstanceState(activity: android.app.Activity, outState: android.os.Bundle) = Unit
-            override fun onActivityDestroyed(activity: android.app.Activity) = Unit
+            override fun onActivityDestroyed(activity: android.app.Activity) = com.droiddeck.launcher.session.PipGuard.destroyed(activity)
         })
     }
 
@@ -217,9 +218,6 @@ object HomeApp {
         val id = activity.taskId.toString()
         if (!hidden && id !in owned) return
         runCatching {
-            @Suppress("DEPRECATION")
-            fun idOf(task: android.app.ActivityManager.AppTask) =
-                if (Build.VERSION.SDK_INT >= 29) task.taskInfo.taskId else task.taskInfo.persistentId
             val tasks = activity.getSystemService(android.app.ActivityManager::class.java).appTasks
             val task = tasks.firstOrNull { idOf(it) == activity.taskId } ?: return
             val excluded = task.taskInfo.baseIntent.flags and Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS != 0
@@ -232,6 +230,10 @@ object HomeApp {
             prefs.edit().putStringSet("tasks", next).apply()
         }
     }
+
+    @Suppress("DEPRECATION")
+    private fun idOf(task: android.app.ActivityManager.AppTask) =
+        if (Build.VERSION.SDK_INT >= 29) task.taskInfo.taskId else task.taskInfo.persistentId
 
     fun startShortcut(context: Context, info: ShortcutInfo) {
         val task = generateSequence(context) { (it as? android.content.ContextWrapper)?.baseContext }
@@ -262,13 +264,24 @@ object HomeApp {
     fun isActiveSteamSession(): Boolean =
         SessionState.running && SessionState.mode == SessionService.MODE_STEAM
 
-    fun showFrontEnd(context: Context, intent: Intent = Intent(context, FrontEndActivity::class.java)) {
+    /** The front end's own task, never the caller's: a floating session can sit in a task the front end started. */
+    internal fun frontEndTask(context: Context, onTop: Boolean): android.app.ActivityManager.AppTask? {
         val frontEnd = FrontEndActivity::class.java.name
+        val callerTask = (context as? android.app.Activity)?.taskId
         val tasks = runCatching { context.getSystemService(android.app.ActivityManager::class.java)?.appTasks }.getOrNull().orEmpty()
-        val own = tasks.firstOrNull { task ->
-            runCatching { task.taskInfo.let { it.baseIntent.component?.className == frontEnd && it.topActivity?.className == frontEnd } }
-                .getOrDefault(false)
+        return tasks.firstOrNull { task ->
+            runCatching {
+                val base = task.taskInfo.baseIntent.component
+                idOf(task) != callerTask && base != null && (!onTop || task.taskInfo.topActivity?.className == frontEnd) &&
+                    // The launcher icon starts the front end by its alias, and the task keeps that name.
+                    context.packageManager.getActivityInfo(base, PackageManager.MATCH_DISABLED_COMPONENTS)
+                        .run { targetActivity ?: name } == frontEnd
+            }.getOrDefault(false)
         }
+    }
+
+    fun showFrontEnd(context: Context, intent: Intent = Intent(context, FrontEndActivity::class.java)) {
+        val own = frontEndTask(context, onTop = true)
         val launch = Intent(intent).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         if (own != null && runCatching { own.startActivity(context, launch, null) }.isSuccess) return
         // The session task shares the front end's affinity, so without MULTIPLE_TASK the front end lands inside the session's PiP window.

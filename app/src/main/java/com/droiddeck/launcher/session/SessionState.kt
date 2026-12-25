@@ -53,6 +53,14 @@ object SessionState {
     @Volatile
     var gameLaunchPending = false
 
+    /** Whether Android's child-process limit ended the last session. */
+    @Volatile
+    var endedByChildLimit = false
+
+    /** A Steam start asked for again under that limit: the launcher takes it through its fix page. */
+    @Volatile
+    var limitedRetry: android.content.Intent? = null
+
     val closing: Boolean
         get() = running && stopRequested
 

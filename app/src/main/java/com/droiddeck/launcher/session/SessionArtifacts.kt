@@ -7,6 +7,9 @@ import com.droiddeck.launcher.core.SessionLogCapture
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.wayland.WaylandCompositor
 import java.io.File
+import java.io.EOFException
+import java.io.InputStream
+import java.io.RandomAccessFile
 import java.io.Writer
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -28,6 +31,44 @@ object SessionArtifacts {
     const val SCRUBBED_TREE_MARKER = ".scrubbed-tree"
 
     private const val DELETE_WAIT_MS = 10_000L
+
+    const val RECOVERY_COPIED = ".recovery-copied"
+
+    private val backgroundThreads = HashSet<Int>()
+    private var hurryWaiters = 0
+
+    /** Runs [block] on this thread at background priority, except while [hurried] work waits for it. */
+    fun inBackground(block: () -> Unit) {
+        val tid = android.os.Process.myTid()
+        synchronized(backgroundThreads) {
+            backgroundThreads.add(tid)
+            if (hurryWaiters == 0) android.os.Process.setThreadPriority(tid, android.os.Process.THREAD_PRIORITY_BACKGROUND)
+        }
+        try {
+            block()
+        } finally {
+            synchronized(backgroundThreads) {
+                if (backgroundThreads.remove(tid)) android.os.Process.setThreadPriority(tid, android.os.Process.THREAD_PRIORITY_DEFAULT)
+            }
+        }
+    }
+
+    /** Every recovery thread, not only the caller's: any of them may hold the lock the others wait for. */
+    fun <T> hurried(wait: () -> T): T {
+        synchronized(backgroundThreads) {
+            if (hurryWaiters++ == 0) setRecoveryPriority(android.os.Process.THREAD_PRIORITY_DEFAULT)
+        }
+        try {
+            return wait()
+        } finally {
+            synchronized(backgroundThreads) {
+                if (--hurryWaiters == 0) setRecoveryPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+            }
+        }
+    }
+
+    private fun setRecoveryPriority(priority: Int) =
+        backgroundThreads.forEach { runCatching { android.os.Process.setThreadPriority(it, priority) } }
 
     private val collectingLock = java.util.concurrent.locks.ReentrantLock()
     private val collectingDone = collectingLock.newCondition()
@@ -142,7 +183,7 @@ object SessionArtifacts {
             var left = java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(timeoutMs)
             while (keys.any(::isActiveLocked) && left > 0) {
                 try {
-                    left = collectingDone.awaitNanos(left)
+                    left = hurried { collectingDone.awaitNanos(left) }
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                     break
@@ -529,13 +570,14 @@ object SessionArtifacts {
         dir: File,
         record: Record,
         steamArch: String? = null,
+        resume: Boolean = false,
         shouldStop: () -> Boolean = { false },
     ) {
         if (shouldStop()) return
         val logs = File(steamArch?.let { SessionPrefs.steamRoot(context, it) } ?: SessionPrefs.activeSteamRoot(context), "logs")
         if (!logs.isDirectory) return
         val out = File(dir, "steam").apply { mkdirs() }
-        addCopied(record, copySessionLogsResult(logs, dir, out, shouldStop = shouldStop))
+        addCopied(record, copySessionLogsResult(logs, dir, out, resume = resume, shouldStop = shouldStop))
         Log.i(TAG, "collected ${out.listFiles()?.size ?: 0} Steam log(s), scrubbed, into $out")
     }
 
@@ -568,8 +610,10 @@ object SessionArtifacts {
         logs: File,
         dir: File,
         out: File,
+        resume: Boolean = false,
+        shouldStop: () -> Boolean = { false },
         openWriter: (File) -> Writer = { it.bufferedWriter() },
-    ): List<File> = copySessionLogsResult(logs, dir, out, openWriter = openWriter) { false }.files
+    ): List<File> = copySessionLogsResult(logs, dir, out, openWriter = openWriter, resume = resume, shouldStop = shouldStop).files
 
     private fun copySessionLogsResult(
         logs: File,
@@ -578,12 +622,17 @@ object SessionArtifacts {
         marksName: String = LOG_MARKS,
         accept: (File) -> Boolean = { true },
         openWriter: (File) -> Writer = { it.bufferedWriter() },
+        resume: Boolean = false,
         shouldStop: () -> Boolean,
     ): CopyResult {
         val marks = logMarks(dir, marksName)
         val copied = ArrayList<File>()
         var failed = false
         var deferred = false
+        // Only a copy this recovery recorded counts as done: other writers can leave a partial file.
+        val checkpoint = File(dir, RECOVERY_COPIED)
+        val done = if (resume && checkpoint.isFile) runCatching { checkpoint.readLines().toHashSet() }.getOrDefault(hashSetOf()) else hashSetOf()
+        fun entry(from: Long, size: Long, modified: Long, dst: File) = "$from $size $modified ${dst.length()} ${dst.lastModified()} ${dst.name}"
         val sources = logs.listFiles { f -> f.isFile && accept(f) } ?: return CopyResult(copied, true, false)
         for (src in sources) {
             if (shouldStop()) {
@@ -592,30 +641,19 @@ object SessionArtifacts {
                 break
             }
             val size = src.length()
+            val modified = src.lastModified()
             val from = marks?.let { startOf(src, size, it) } ?: 0L
-            if (marks != null && from == size || size - from >= MAX_STEAM_LOG) continue
+            if (marks != null && from == size || marks == null && size >= MAX_STEAM_LOG) continue
             val dst = File(out, src.name)
+            // An interrupted recovery resumes instead of copying every log again.
+            if (resume && dst.isFile && entry(from, size, modified, dst) in done) continue
             val staging = File(out, ".${src.name}.copy")
             try {
-                src.inputStream().buffered().use { input ->
-                    var left = if (from > 0) from - 1 else 0L
-                    while (left > 0) {
-                        val skipped = input.skip(left)
-                        if (skipped <= 0) break
-                        left -= skipped
-                    }
-                    if (from > 0 && input.read() != '\n'.code) {
-                        while (true) {
-                            val c = input.read()
-                            if (c < 0 || c == '\n'.code) break
-                        }
-                    }
-                    val complete = openWriter(staging).use { w -> scrubSteamLog(input, w, shouldStop) }
-                    if (!complete) {
-                        staging.delete()
-                        failed = true
-                        deferred = true
-                    }
+                val complete = openWriter(staging).use { scrubToLimit(src, from, size, staging, it, shouldStop) }
+                if (!complete) {
+                    staging.delete()
+                    failed = true
+                    deferred = true
                 }
                 if (deferred) break
                 Files.move(
@@ -625,6 +663,8 @@ object SessionArtifacts {
                     StandardCopyOption.REPLACE_EXISTING,
                 )
                 copied += dst
+                // Without its line the copy is only made again on a resume.
+                if (resume) runCatching { checkpoint.appendText(entry(from, size, modified, dst) + "\n") }
             } catch (e: Exception) {
                 staging.delete()
                 Log.w(TAG, "could not scrub ${src.name}", e)
@@ -634,8 +674,87 @@ object SessionArtifacts {
         return CopyResult(copied, failed, deferred)
     }
 
+    private fun scrubToLimit(
+        src: File,
+        from: Long,
+        size: Long,
+        staging: File,
+        out: Writer,
+        shouldStop: () -> Boolean,
+    ): Boolean {
+        val marker = EnhancedSessionLogShare.TRUNCATION_MARKER.toByteArray()
+        val content = MAX_STEAM_LOG - marker.size
+        var cut: Long? = null
+        // Plan and read both ranges from one open file, even if Steam rotates the path.
+        RandomAccessFile(src, "r").use { input ->
+            if (input.length() < size) throw EOFException("log shrank before copy")
+            if (size - from <= MAX_STEAM_LOG) {
+                if (!scrubSteamLog(input, from, size, out, shouldStop)) return false
+            } else {
+                val (headEnd, tailStart) = GraphicsReport.headAndTail(input, from, size, content)
+                if (!scrubSteamLog(input, from, headEnd, out, shouldStop)) return false
+                out.flush()
+                cut = staging.length()
+                out.write(EnhancedSessionLogShare.TRUNCATION_MARKER)
+                if (!scrubSteamLog(input, tailStart, size, out, shouldStop)) return false
+            }
+            if (input.length() < size) throw EOFException("log shrank during copy")
+        }
+        out.flush()
+        if (size - from < MAX_STEAM_LOG) return true
+        RandomAccessFile(staging, "rw").use {
+            if (it.length() <= MAX_STEAM_LOG) return true
+            val (head, tail) = GraphicsReport.headAndTail(it, 0, it.length(), content)
+            GraphicsReport.cutMiddle(it, minOf(head, cut ?: head), maxOf(tail, cut?.plus(marker.size) ?: tail), marker)
+        }
+        return true
+    }
+
     private fun scrubSteamLog(
-        input: java.io.InputStream,
+        input: RandomAccessFile,
+        from: Long,
+        until: Long,
+        out: Writer,
+        shouldStop: () -> Boolean,
+    ): Boolean {
+        if (from >= until) return true
+        var at = if (from > 0) from - 1 else 0L
+        input.seek(at)
+        var aligned = from == 0L
+        while (!aligned && at < until) {
+            if (shouldStop()) return false
+            val c = input.readUnsignedByte()
+            at++
+            aligned = c == '\n'.code
+            if (c == '\r'.code && at < until) {
+                aligned = input.readUnsignedByte() != '\n'.code
+                input.seek(at)
+            }
+        }
+        return scrubSteamLog(WholeLines(input, until - at), out, shouldStop)
+    }
+
+    // Bound every read. A short source is an error, not a successful partial snapshot.
+    private class WholeLines(private val input: RandomAccessFile, private var remaining: Long) : InputStream() {
+        override fun read(): Int {
+            if (remaining == 0L) return -1
+            val byte = input.readUnsignedByte()
+            remaining--
+            return byte
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (len == 0) return 0
+            if (remaining == 0L) return -1
+            val count = minOf(len.toLong(), remaining).toInt()
+            input.readFully(b, off, count)
+            remaining -= count
+            return count
+        }
+    }
+
+    private fun scrubSteamLog(
+        input: WholeLines,
         out: java.io.Writer,
         shouldStop: () -> Boolean,
     ): Boolean {
@@ -643,7 +762,6 @@ object SessionArtifacts {
             val chunk = CharArray(8192)
             val line = StringBuilder(4096)
             var oversized = false
-            var pendingContent = false
             var pendingCarriageReturn = false
 
             fun emit() {
@@ -651,7 +769,6 @@ object SessionArtifacts {
                 out.write("\n")
                 line.setLength(0)
                 oversized = false
-                pendingContent = false
             }
 
             while (true) {
@@ -671,7 +788,6 @@ object SessionArtifacts {
                         '\r' -> pendingCarriageReturn = true
                         '\n' -> emit()
                         else -> {
-                            pendingContent = true
                             if (!oversized) {
                                 if (line.length < LogRedactor.MAX_LINE_LENGTH) line.append(char)
                                 else {
@@ -683,7 +799,7 @@ object SessionArtifacts {
                     }
                 }
             }
-            if (pendingCarriageReturn || pendingContent) {
+            if (pendingCarriageReturn) {
                 if (shouldStop()) return false
                 emit()
             }
@@ -738,7 +854,7 @@ object SessionArtifacts {
                             (if (newest) exitReasons(context) else "")
                     )
                     restartNote(File(dir, "device.txt").lastModified(), bootedAt())?.let { recoveryNote.appendText(it) }
-                    if (newest && lastExitForMemory(context)) killedForMemory = true
+                    if (newest && lastExitForMemory(context, dir)) killedForMemory = true
                 }
                 if (cancelled() || !dir.isDirectory) continue
                 if (recoveryPreviouslyAttempted && !runtimeCaptured.exists() &&
@@ -760,6 +876,7 @@ object SessionArtifacts {
                         dir,
                         record,
                         steamArch = recordedClient(dir),
+                        resume = true,
                         shouldStop = shouldStop,
                     )
                     copyRpcs3Log(context, dir, record, shouldStop = shouldStop)
@@ -784,6 +901,7 @@ object SessionArtifacts {
                     }
                 }
                 if (cancelled() || !dir.isDirectory) continue
+                if (runtimeCaptured.exists() || runtimeExpired.exists()) File(dir, RECOVERY_COPIED).delete()
                 if (record.deferred || stopWhenSessionStarts && SessionState.running) {
                     record.failed = true
                     record.deferred = true
@@ -813,6 +931,7 @@ object SessionArtifacts {
                 val marked = markScrubbed(scrubbed)
                 if (scrubbed.deferred) break
                 if (!marked || cancelled() || !dir.isDirectory) continue
+                File(dir, RECOVERY_COPIED).delete()
                 File(dir, COMPLETE_MARKER).writeText("collected: late, at next app start, ${now()}\n")
                 Log.i(TAG, "finished the abandoned session folder $dir")
             } catch (e: Exception) {
@@ -827,14 +946,20 @@ object SessionArtifacts {
         return killedForMemory
     }
 
-    /** Android's newest record for this app's main process says it was killed for memory. */
-    private fun lastExitForMemory(context: Context): Boolean {
+    /** Whether Android killed this app's main process for memory while it ran the session in [dir]. */
+    private fun lastExitForMemory(context: Context, dir: File): Boolean {
         if (android.os.Build.VERSION.SDK_INT < 30) return false
         return runCatching {
             val am = context.getSystemService(android.app.ActivityManager::class.java) ?: return false
-            am.getHistoricalProcessExitReasons(context.packageName, 0, 3)
-                .firstOrNull { it.processName == context.packageName }
-                ?.let { memoryKill(it.reason, it.description) } == true
+            val log = File(dir, "app.log")
+            val lastLine = log.lastModified()
+            val own = am.getHistoricalProcessExitReasons(context.packageName, 0, 0)
+                .firstOrNull { it.processName == context.packageName && it.timestamp >= lastLine - 60_000L }
+            if (own != null) return memoryKill(own.reason, own.description)
+            // Android keeps 16 records per app: the workers that die with the main process push its record out.
+            val processStart = System.currentTimeMillis() - android.os.SystemClock.elapsedRealtime() +
+                android.os.Process.getStartElapsedRealtime()
+            lastLine in 1 until processStart && log.useLines { MemoryLog.endsExhausted(it) }
         }.getOrDefault(false)
     }
 

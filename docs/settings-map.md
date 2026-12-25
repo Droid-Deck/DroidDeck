@@ -36,6 +36,7 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | Desktop runs as a user | Settings › Performance (`droiddeck://settings/performance`) | root, user, sudo, fakeroot |
 | Controller | Settings › Controller (`droiddeck://settings/controller`) | gamepad, buttons, mapping, profile, remap, default profile, desktop mode, game mode |
 | Double-tap the top-right corner to open the in-game menu | Settings › Controller (`droiddeck://settings/controller`) | double tap, corner, in-game menu, drawer, shortcut |
+| Trackpad momentum | Settings › Controller (`droiddeck://settings/controller`) | trackpad, trackball, inertia, pointer, mouse, cursor, fling |
 | Virtual controller haptics | Settings › Controller (`droiddeck://settings/controller`) | touch, on-screen, vibration, haptics |
 | Game vibration | Settings › Controller (`droiddeck://settings/controller`) | rumble, haptics |
 | Left motor minimum | Settings › Controller (`droiddeck://settings/controller`) | rumble, vibration, strength |

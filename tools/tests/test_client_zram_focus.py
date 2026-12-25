@@ -124,7 +124,8 @@ dd_game_focused() { return $focus; }
 dd_memory_read() {
     [ -z "${trace_sample:-}" ] || echo "sample:$NOW"
     _dd_available=$((available * 1024)) _dd_mem_total=$((7168 * 1024)) _dd_floor=$((896 * 1024))
-    _dd_target=$((target * 1024)) _dd_swap_room=$((4096 * 1024)) _dd_saving=500 _dd_rate=0 _dd_psi=0
+    _dd_target=$((target * 1024)) _dd_swap_room=$((${room:-4096} * 1024)) _dd_saving=500 _dd_rate=$((${rate:-0} * 1024)) _dd_psi=${psi:-0}
+    _dd_file=$((${file:-1000} * 1024))
 }
 dd_zram_trim() { echo "trim:$NOW"; _dd_trimmed=$((64 * 1024)); }
 dd_zram_usage() { _dd_swap=$((64 * 1024)) _dd_anon=0; }
@@ -137,7 +138,7 @@ run() { for NOW in $(seq "$1" "$2"); do dd_memory_tick; done; }
 
     def tick(self, body):
         functions = '\n'.join(function_source(name) for name in (
-            'dd_memory_need', 'dd_memory_relieve', 'dd_memory_note', 'dd_client_readback', 'dd_memory_scan_due', 'dd_memory_tick',
+            'dd_memory_need', 'dd_memory_relieve', 'dd_memory_note', 'dd_client_readback', 'dd_store_strained', 'dd_client_store', 'dd_memory_scan_due', 'dd_memory_tick',
             'dd_largest_first', 'dd_trim_group'))
         with tempfile.TemporaryDirectory() as tmp:
             script = (functions + self.TICK + body).replace('/tmp/.dd-zram', tmp + '/ctl')
@@ -253,6 +254,173 @@ available=4000
     def test_a_client_that_was_never_trimmed_reads_nothing_back(self):
         self.assertEqual([], self.tick('focus=1 available=4000; run 0 60\n'))
 
+    # Web helpers 10 and 12 and the client 11. The tool and the requests write to one log.
+    STORE = '''
+dd_zram_scan() { _dd_game=$game _dd_pids=(10 11 12) _dd_client=(10 11 12) _dd_others=() _dd_apps=$apps; }
+dd_zram_usage() { _dd_swap=$((swap * 1024)) _dd_anon=$((300 * 1024)); }
+nap() { :; }
+kill() {
+    [ "$1" != -0 ] || { builtin kill "$@"; return; }
+    echo "ask:$NOW ${*:2} control $(< /tmp/.dd-zram)" >> "$ROOT/log"
+    for _k in "${@:2}"; do : > "/tmp/.dd-zram.ack.$_k"; done
+}
+run() { for NOW in $(seq "$1" "$2"); do dd_memory_tick; [ -n "${beside:-}" ] || wait; done; }
+begun() { for _k in $(seq 1000); do ! grep -q '^move:' "$ROOT/log" || return 0; sleep 0.01; done; }
+export NOW ROOT
+available=4000 apps=" 413150" swap=64
+'''
+    MOVE = '#!/bin/bash\necho "move:$NOW $*" >> "$ROOT/log"\n'
+
+    def store(self, body, tool=MOVE, mode=0o755, helpers=(10, 12)):
+        functions = '\n'.join(function_source(name) for name in (
+            'dd_memory_need', 'dd_memory_relieve', 'dd_memory_note', 'dd_client_readback', 'dd_memory_scan_due', 'dd_memory_tick',
+            'dd_largest_first', 'dd_trim_group', 'dd_store_strained', 'dd_client_store'))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for pid in (10, 11, 12):
+                (root / 'proc' / str(pid)).mkdir(parents=True)
+                (root / 'proc' / str(pid) / 'comm').write_text('steamwebhelper\n' if pid in helpers else 'steam\n')
+            if tool is not None:
+                (root / 'ddspill').write_text(tool)
+                (root / 'ddspill').chmod(mode)
+            (root / 'log').touch()
+            script = (functions + self.TICK + self.STORE + body).replace('/tmp/.dd-zram', tmp + '/ctl')
+            script = script.replace('/tmp/.dd-clock-shift', tmp + '/shift')
+            script = script.replace('/usr/local/bin/ddspill', tmp + '/ddspill').replace('/proc/$_p/comm', tmp + '/proc/$_p/comm')
+            result = run_bash((f'NOW=0 ROOT={tmp}\nset -u\n' + STATE + script).replace('SECONDS', 'NOW'))
+            self.assertEqual((0, ''), (result.returncode, result.stderr))
+            return (root / 'log').read_text().splitlines()
+
+    ASKED = 'ask:60 10 12 control 1'
+    MOVED = ['move:180 10 /var/tmp 512', 'move:180 12 /var/tmp 512']
+
+    def test_unused_web_helper_memory_goes_to_storage_during_a_game(self):
+        self.assertEqual([self.ASKED, 'then 2 0'] + self.MOVED + ['move:780 10 /var/tmp 512', 'move:780 12 /var/tmp 512'],
+                         self.store('run 0 60; echo "then $(< /tmp/.dd-zram)" >> "$ROOT/log"; run 61 1379\n'))
+
+    def test_only_enough_swapped_memory_is_moved_again(self):
+        self.assertEqual([self.ASKED] + self.MOVED + ['move:1380 10 /var/tmp 512', 'move:1380 12 /var/tmp 512'],
+                         self.store('swap=63; run 0 1000; swap=64; run 1001 1400\n'))
+
+    def test_a_look_at_the_client_starts_the_wait_again(self):
+        # The focus is read every 5 seconds: away from 105, back at 115.
+        self.assertEqual([self.ASKED, self.READ_BACK % 110, 'ask:174 10 12 control 1', 'move:294 10 /var/tmp 512', 'move:294 12 /var/tmp 512'],
+                         self.store('run 0 100; focus=1; run 101 110; focus=0; run 111 300\n'))
+
+    READ_BACK = 'ask:%d 10 11 12 control 0'
+
+    def test_the_client_is_read_back_when_the_player_returns_before_the_move(self):
+        self.assertEqual([self.ASKED, self.READ_BACK % 70], self.store('run 0 61; focus=1; run 62 400\n'))
+        self.assertEqual([self.ASKED, self.READ_BACK % 65], self.store('run 0 61; game=0; run 62 400\n'))
+
+    def test_a_client_that_is_slow_to_go_to_zram_is_still_read_back(self):
+        self.assertEqual([self.ASKED, self.READ_BACK % 75], self.store('swap=0; run 0 61; focus=1; run 62 74; swap=64; run 75 400\n'))
+
+    def test_a_player_back_in_steam_ends_the_move(self):
+        slow = self.MOVE + 'for _ in $(seq 500); do [ ! -e "$ROOT/ctl.store.end" ] || { echo ended >> "$ROOT/log"; exit 0; }; sleep 0.01; done\n'
+        self.assertEqual([self.ASKED, 'move:180 10 /var/tmp 512', 'ended'],
+                         self.store('beside=1 swap=15; run 0 181; begun; focus=1; run 182 190; wait\n', tool=slow))
+
+    def test_nothing_goes_to_storage_while_programs_wait_for_memory(self):
+        self.assertEqual(['ask:91 10 12 control 1', 'move:221 10 /var/tmp 512', 'move:221 12 /var/tmp 512'], self.store(
+            'psi=500; run 0 90; psi=499; run 91 200; psi=500; run 201 220; psi=0; run 221 400\n'))
+
+    def test_nothing_goes_to_storage_while_very_little_memory_is_left(self):
+        self.assertEqual([], self.store('available=400; run 0 400\n'))
+
+    def test_nothing_goes_to_storage_while_the_file_cache_is_small(self):
+        # 1/20 of 7168 MB is 358.
+        self.assertEqual(['ask:91 10 12 control 1'], self.store('file=358; run 0 90; file=359; run 91 200; file=358; run 201 400\n'))
+
+    def test_web_helpers_are_not_paged_out_where_zram_has_no_room_for_them(self):
+        self.assertEqual(self.MOVED, self.store('room=299; run 0 400\n'))
+        self.assertEqual([self.ASKED] + self.MOVED, self.store('room=300; run 0 400\n'))
+
+    def test_without_stall_numbers_falling_memory_puts_a_move_off(self):
+        # Nothing measured is not the same as nothing stalled.
+        self.assertEqual(['ask:91 10 12 control 1'], self.store(
+            'psi=-1 available=6000; rate=32; run 0 90; rate=31; run 91 200; rate=32; run 201 400\n'))
+
+    def test_the_log_says_once_what_a_move_goes_by(self):
+        log = 'step() { echo "$1" >> "$ROOT/log"; }; swap=0; '
+        said = 'memory: moves to storage go by '
+        lines = lambda body: [line for line in self.store(log + body) if line.startswith(said)]
+        self.assertEqual([said + 'stalls and the file cache'], lines('run 0 1000\n'))
+        self.assertEqual([said + 'how fast memory falls and the file cache (stalls cannot be read)'], lines('psi=-1; run 0 1000\n'))
+
+    def test_a_move_ends_when_programs_wait_for_memory(self):
+        slow = self.MOVE + 'for _ in $(seq 500); do [ ! -e "$ROOT/ctl.store.end" ] || { echo ended >> "$ROOT/log"; exit 0; }; sleep 0.01; done\n'
+        for short in ('psi=2000', 'available=400', 'file=238', 'psi=-1 available=6000 rate=32'):
+            self.assertEqual([self.ASKED, 'move:180 10 /var/tmp 512', 'ended'], self.store(
+                'beside=1; run 0 181; begun; psi=1999 file=239; run 182 185; [ ! -e /tmp/.dd-zram.store.end ] || echo early >> "$ROOT/log"; '
+                f'{short}; run 186 187; wait\n', tool=slow))
+
+    def test_a_short_look_before_the_move_reads_nothing_back(self):
+        self.assertEqual([self.ASKED], self.store('run 0 61; focus=1; run 62 66; focus=0; run 67 120\n'))
+
+    def test_what_the_move_left_in_zram_is_read_back(self):
+        self.assertEqual([self.ASKED] + self.MOVED + [self.READ_BACK % 210], self.store('run 0 200; focus=1; run 201 400\n'))
+        self.assertEqual([self.ASKED] + self.MOVED, self.store('run 0 180; swap=15; run 181 200; focus=1; run 201 400\n'))
+
+    def test_another_game_starts_the_wait_again(self):
+        self.assertEqual([self.ASKED, 'ask:165 10 12 control 1', 'move:285 10 /var/tmp 512', 'move:285 12 /var/tmp 512'],
+                         self.store('run 0 100; apps=" 9"; run 101 300\n'))
+
+    def test_nothing_goes_to_storage_without_a_game(self):
+        self.assertEqual([], self.store('game=0; run 0 1000\n'))
+
+    def test_nothing_goes_to_storage_while_the_app_holds_the_control_file(self):
+        self.assertEqual(['ask:301 10 12 control 1'], self.store(
+            'run 0 59; : > /tmp/.dd-zram.hold; run 60 300\nNOW=300; dd_client_store\nrm /tmp/.dd-zram.hold; run 301 320\n'))
+
+    def test_a_hold_during_the_request_keeps_the_control_file(self):
+        self.assertEqual(['ask', 'app'], self.store('''
+kill() { echo ask >> "$ROOT/log"; : > /tmp/.dd-zram.hold; echo app > /tmp/.dd-zram; }
+run 0 60
+cat /tmp/.dd-zram >> "$ROOT/log"
+'''))
+
+    def test_storage_can_be_turned_off_or_missing(self):
+        self.assertEqual([], self.store('DD_CLIENT_STORE=0; run 0 1000\n'))
+        self.assertEqual([], self.store('run 0 1000\n', tool=None))
+        self.assertEqual([], self.store('run 0 1000\n', mode=0o644))
+        self.assertEqual([], self.store('run 0 1000\n', helpers=()))
+
+    # What a restore does: a new clock shift, later than anything the saved session had written.
+    LOAD = 'sleep 0.05; printf x > "$ROOT/shift"\n'
+
+    def test_a_loaded_session_starts_the_sequence_again(self):
+        again = ['ask:261 10 12 control 1', 'move:381 10 /var/tmp 512', 'move:381 12 /var/tmp 512']
+        self.assertEqual([self.ASKED] + self.MOVED + again,
+                         self.store('run 0 200\n' + self.LOAD + 'run 201 400\n'))
+        self.assertEqual([self.ASKED] + self.MOVED + again +
+                         ['ask:461 10 12 control 1', 'move:581 10 /var/tmp 512', 'move:581 12 /var/tmp 512'],
+                         self.store('run 0 200\n' + self.LOAD + 'run 201 400\n' + self.LOAD + 'run 401 600\n'))
+
+    def test_a_move_that_a_save_cut_short_ends_before_the_loaded_session_starts_again(self):
+        slow = self.MOVE + ('[ ! -e "$ROOT/go" ] || exit 0\nfor _ in $(seq 500); do [ ! -e "$ROOT/ctl.store.end" ] || '
+                            '{ echo ended >> "$ROOT/log"; : > "$ROOT/go"; exit 0; }; sleep 0.01; done\n')
+        self.assertEqual([self.ASKED, 'move:180 10 /var/tmp 512', 'ended', 'ask:242 10 12 control 1',
+                          'move:362 10 /var/tmp 512', 'move:362 12 /var/tmp 512'],
+                         self.store('beside=1; run 0 181; begun\n' + self.LOAD + 'run 182 182; wait; beside=; run 183 400\n',
+                                    tool=slow))
+
+    def test_a_loaded_session_does_not_wait_for_whatever_has_the_old_jobs_number(self):
+        again = ['ask:261 10 12 control 1', 'move:381 10 /var/tmp 512', 'move:381 12 /var/tmp 512']
+        # A thread of the loaded session may have the number: here the shell itself stands for it.
+        self.assertEqual([self.ASKED] + self.MOVED + again,
+                         self.store('run 0 200\n_dd_store_pid=$$\n' + self.LOAD + 'run 201 400\n'))
+
+    def test_the_number_of_an_ended_job_is_forgotten(self):
+        self.assertEqual([self.ASKED] + self.MOVED + ['pid '],
+                         self.store('run 0 200\necho "pid $_dd_store_pid" >> "$ROOT/log"\n'))
+
+    def test_storage_is_written_by_one_job_at_a_time(self):
+        slow = self.MOVE + 'for _ in $(seq 500); do [ ! -e "$ROOT/go" ] || exit 0; sleep 0.01; done\n'
+        # The other game ends it before the second helper.
+        self.assertEqual([self.ASKED, 'move:180 10 /var/tmp 512', 'ask:1501 10 12 control 1'],
+                         self.store('beside=1; run 0 1000; apps=" 9"; run 1001 1500\n: > "$ROOT/go"; wait; run 1501 1510\n', tool=slow))
+
     def test_scan_keeps_the_running_game_and_ignores_steams_own_reaper(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -266,6 +434,17 @@ available=4000
         result = run_bash('FAKE=%s\n%s\ndd_zram_scan\necho "game=$_dd_game"\necho "apps=${_dd_apps# }"\necho "pids=${_dd_pids[*]}"\necho "others=${_dd_others[*]}"' % (root, scan))
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual(['game=1', 'apps=1245620', 'pids=30 50', 'others=40'], result.stdout.splitlines())
+
+    def test_scan_leaves_out_the_process_that_moves_memory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for pid, comm in ((50, 'steamwebhelper'), (51, 'zr-move')):
+                self.write_cmd(root, pid, ['/usr/bin/steamwebhelper'])
+                (root / str(pid) / 'comm').write_text(comm + '\n')
+            scan = scan_source().replace('for _d in /proc/[0-9]*', 'for _d in "$FAKE"/[0-9]*')
+            for store, want in (('1', '50'), ('', '50 51')):
+                result = run_bash('FAKE=%s _dd_store_pid=%s\n%s\ndd_zram_scan\necho "${_dd_pids[*]}"' % (tmp, store, scan))
+                self.assertEqual((0, want + '\n'), (result.returncode, result.stdout), result.stderr)
 
     def test_focus_check_needs_no_external_helpers(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -429,11 +608,35 @@ check "" "" " 413150"
 
     def test_the_client_is_trimmed_largest_first(self):
         source = function_source('dd_largest_first')
-        result = run_bash('declare -A anon=([10]=300 [20]=900 [30]=300 [40]=0)\n'
-                          'dd_zram_usage() { _dd_anon=${anon[$1]}; }\n%s\n'
-                          'dd_largest_first 10 20 30 40; echo "${_dd_sorted[*]}"\ndd_largest_first; echo "[${_dd_sorted[*]}]"' % source)
+        with tempfile.TemporaryDirectory() as tmp:
+            shims = Path(tmp) / 'shims'
+            shims.mkdir()
+            sort_shim = shims / 'sort'
+            sort_shim.write_text('#!/bin/sh\necho sort-forked >&2\nexit 99\n')
+            sort_shim.chmod(0o755)
+            result = run_bash(
+                'declare -A anon=([10]=300 [20]=900 [30]=300 [40]=0 [50]=900)\n'
+                'dd_zram_usage() { _dd_anon=${anon[$1]}; }\n%s\n'
+                'dd_largest_first 10 20 30 40 50; echo "${_dd_sorted[*]}"\n'
+                'dd_largest_first 99; echo "${_dd_sorted[*]}"\n'
+                'dd_largest_first; echo "[${_dd_sorted[*]}]"' % source,
+                env={'PATH': f'{shims}:/usr/bin:/bin'},
+            )
+            proc = Path(tmp) / 'proc'
+            (proc / '101').mkdir(parents=True)
+            (proc / '102').mkdir(parents=True)
+            (proc / '102/status').write_text('RssAnon: 512 kB\nVmSwap: 0 kB\n')
+            usage_src = function_source('dd_zram_usage').replace('/proc/$_p/status', str(proc) + '/$_p/status')
+            real_result = run_bash(
+                f'{usage_src}\n{source}\n_dd_anon=999\ndd_largest_first 101 102; echo "${{_dd_sorted[*]}}|$_dd_anon"',
+                env={'PATH': f'{shims}:/usr/bin:/bin'},
+            )
         self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual(['20 10 30 40', '[]'], result.stdout.splitlines())
+        self.assertEqual('', result.stderr)
+        self.assertEqual(['20 50 10 30 40', '99', '[]'], result.stdout.splitlines())
+        self.assertEqual(0, real_result.returncode, real_result.stderr)
+        self.assertEqual('', real_result.stderr)
+        self.assertEqual('102 101|512', real_result.stdout.strip())
 
     def test_dd_zram_scan_checks_epic_hidden_environ_without_forking_grep(self):
         with tempfile.TemporaryDirectory() as tmp:
