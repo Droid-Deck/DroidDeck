@@ -138,7 +138,7 @@ run() { for NOW in $(seq "$1" "$2"); do dd_memory_tick; done; }
 
     def tick(self, body):
         functions = '\n'.join(function_source(name) for name in (
-            'dd_memory_need', 'dd_memory_relieve', 'dd_memory_note', 'dd_client_readback', 'dd_store_strained', 'dd_store_end', 'dd_store_list', 'dd_client_store', 'dd_memory_scan_due', 'dd_memory_tick',
+            'dd_memory_need', 'dd_memory_relieve', 'dd_memory_note', 'dd_client_readback', 'dd_store_strained', 'dd_store_end', 'dd_of_front', 'dd_store_list', 'dd_client_store', 'dd_memory_scan_due', 'dd_memory_tick',
             'dd_largest_first', 'dd_trim_group'))
         with tempfile.TemporaryDirectory() as tmp:
             script = (functions + self.TICK + body).replace('/tmp/.dd-zram', tmp + '/ctl')
@@ -259,6 +259,8 @@ available=4000
 dd_zram_scan() { _dd_game=$game _dd_pids=(10 11 12) _dd_client=(10 11 12) _dd_others=(20 21 22) _dd_apps=$apps; }
 dd_zram_usage() { _dd_swap=$((swap * 1024)) _dd_anon=$((300 * 1024)); }
 nap() { :; }
+declare -A _dd_front=() _dd_image=()
+dd_game_windows() { :; }
 kill() {
     [ "$1" != -0 ] || { builtin kill "$@"; return; }
     echo "ask:$NOW ${*:2} control $(< /tmp/.dd-zram)" >> "$ROOT/log"
@@ -271,15 +273,19 @@ available=4000 apps=" 413150" swap=64
 '''
     MOVE = '#!/bin/bash\necho "move:$NOW $*" >> "$ROOT/log"\n'
 
-    def store(self, body, tool=MOVE, mode=0o755, helpers=(10, 12), zygotes=()):
+    def store(self, body, tool=MOVE, mode=0o755, helpers=(10, 12), zygotes=(), others=()):
         functions = '\n'.join(function_source(name) for name in (
             'dd_memory_need', 'dd_memory_relieve', 'dd_memory_note', 'dd_client_readback', 'dd_memory_scan_due', 'dd_memory_tick',
-            'dd_largest_first', 'dd_trim_group', 'dd_store_strained', 'dd_store_end', 'dd_store_list', 'dd_client_store'))
+            'dd_largest_first', 'dd_trim_group', 'dd_store_strained', 'dd_store_end', 'dd_of_front', 'dd_store_list', 'dd_client_store'))
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             for pid, name in {10: 'steam', 11: 'steam', 12: 'steam', 20: 'services.exe', 21: 'Game.exe', 22: 'gamescope-wl'}.items():
                 (root / 'proc' / str(pid)).mkdir(parents=True)
                 (root / 'proc' / str(pid) / 'comm').write_text('steamwebhelper\n' if pid in helpers else name + '\n')
+            for pid, name, parent in others:
+                (root / 'proc' / str(pid)).mkdir()
+                (root / 'proc' / str(pid) / 'comm').write_text(name + '\n')
+                (root / 'proc' / str(pid) / 'stat').write_text(f'{pid} ({name}) S {parent} 1 1\n')
             for pid in zygotes:
                 (root / 'proc' / str(pid) / 'cmdline').write_text('steamwebhelper --type=zygote')
             if tool is not None:
@@ -288,7 +294,7 @@ available=4000 apps=" 413150" swap=64
             (root / 'log').touch()
             script = (functions + self.TICK + self.STORE + body).replace('/tmp/.dd-zram', tmp + '/ctl')
             script = script.replace('/tmp/.dd-clock-shift', tmp + '/shift')
-            script = script.replace('/usr/local/bin/ddspill', tmp + '/ddspill').replace('/proc/$_p/comm', tmp + '/proc/$_p/comm').replace('/proc/$_p/cmdline', tmp + '/proc/$_p/cmdline')
+            script = script.replace('/usr/local/bin/ddspill', tmp + '/ddspill').replace('/proc/$_p/comm', tmp + '/proc/$_p/comm').replace('/proc/$_q/', tmp + '/proc/$_q/').replace('/proc/$_p/cmdline', tmp + '/proc/$_p/cmdline')
             result = run_bash((f'NOW=0 ROOT={tmp}\nset -u\n' + STATE + script).replace('SECONDS', 'NOW'))
             self.assertEqual((0, ''), (result.returncode, result.stderr))
             return (root / 'log').read_text().splitlines()
@@ -367,6 +373,14 @@ available=4000 apps=" 413150" swap=64
             self.assertEqual([self.ASKED, 'move:180 10 /var/tmp 512', 'ended'], self.store(
                 'beside=1; run 0 181; begun; psi=1999 file=239; run 182 185; [ ! -e /tmp/.dd-zram.store.end ] || echo early >> "$ROOT/log"; '
                 f'{short}; run 186 187; wait\n', tool=slow))
+
+    def test_the_game_in_front_is_left_alone_whatever_its_name(self):
+        # 30 is a Python game in front, 31 what it started, 32 a helper beside it.
+        body = ('dd_zram_scan() { _dd_game=$game _dd_pids=(10 11 12) _dd_client=(10 11 12) _dd_others=(30 31 32) _dd_apps=$apps; }\n'
+                'dd_game_windows() { _dd_front=([30]=1); }\nrun 0 200\n')
+        log = self.store(body, others=((30, 'python3', 2), (31, 'python3', 30), (32, 'python3', 2)))
+        self.assertEqual(['move:180 10 /var/tmp 512', 'move:180 12 /var/tmp 512', 'move:180 32 /var/tmp 512 3',
+                          'move:180 11 /var/tmp 512 8'], [line for line in log if line.startswith('move:')])
 
     def test_programs_a_move_did_not_reach_are_tried_again(self):
         slow = self.MOVE + ('[ -e "$ROOT/go" ] && exit 0\nfor _ in $(seq 500); do [ ! -e "$ROOT/ctl.store.end" ] || '

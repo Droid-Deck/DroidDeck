@@ -1682,13 +1682,29 @@ case $mode in
           : > /tmp/.dd-zram.store.end
           step "memory: move to storage ends early: $1"
         }
+        # The program in front, and what it has started, whatever its name.
+        dd_of_front() {
+          local _q=$1 _s _n
+          [ "${#_dd_front[@]}" -gt 0 ] || return 1
+          [ -z "${_dd_image[$_q]:-}" ] || [ -z "${_dd_front[${_dd_image[$_q]}]:-}" ] || return 0
+          for ((_n = 0; _n < 32 && _q > 1; _n++)); do
+            [ -z "${_dd_front[$_q]:-}" ] || return 0
+            { IFS= read -r _s < "/proc/$_q/stat"; } 2>/dev/null || return 1
+            _s=${_s##*) }
+            _s=${_s#* }
+            _q=${_s%% *}
+          done
+          return 1
+        }
         # Which processes of the session have memory that a game leaves unused, by the first 15 letters of their names. Not
         # the game, gamescope or sound, nor Xwayland and wineserver, which a frame of the game waits for. Steam comes last:
         # it reads the controllers.
         dd_store_list() {
           local _p _name _steam=() _rest=()
           _helpers=() _dd_store_names=()
+          dd_game_windows
           for _p in "${_dd_client[@]}" "${_dd_others[@]}"; do
+            ! dd_of_front "$_p" || continue
             { IFS= read -r _name < "/proc/$_p/comm"; } 2>/dev/null || continue
             case $_name in
               steamwebhelper) _helpers+=("$_p") ;;
