@@ -24,7 +24,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [28], manifest = Config.NONE, shadows = [LinuxRuntimeRootPrefixTest.Uname::class])
 class AgentGuestStartTest {
     private val app = RuntimeEnvironment.getApplication()
-    private val root = LinuxRuntime.rootDir(app)
+    private val root = LinuxRuntime.rootDir(app).apply { mkdirs() }
 
     private fun patchedProot() {
         for (name in listOf("libproot.so", "libproot-loader.so")) AddonPack.PROOT.file(app, name).apply { parentFile!!.mkdirs(); writeText("") }

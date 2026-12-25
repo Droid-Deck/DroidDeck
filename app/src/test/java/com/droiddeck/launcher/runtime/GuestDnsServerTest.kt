@@ -478,6 +478,22 @@ class GuestDnsServerTest {
         }
     }
 
+    @Test fun aRuntimeRenamedAwayIsNotCreatedAgain() {
+        val root = temporary.newFolder("runtime")
+        val away = root.resolveSibling("runtime.old")
+        assertTrue(root.renameTo(away))
+        LinuxNetworkLinkComponent(ApplicationProvider.getApplicationContext(), root).publish(details = false)
+        GuestDnsServer.acquire(root)
+        assertFalse(root.exists())
+        assertTrue(away.renameTo(root))
+        GuestDnsServer.acquire(root)
+        try {
+            answersOn(root.resolve(GuestDnsServer.PORT_FILE).readText().trim().toInt())
+        } finally {
+            repeat(2) { GuestDnsServer.release(root) }
+        }
+    }
+
     @Test fun linksAreNeverFollowed() {
         val outside = temporary.newFolder("outside")
         val root = temporary.newFolder("root")

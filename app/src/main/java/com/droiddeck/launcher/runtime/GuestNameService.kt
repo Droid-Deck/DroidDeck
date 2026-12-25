@@ -75,6 +75,10 @@ internal object GuestNameService {
     }
 
     @Synchronized
+    internal fun directoryIn(root: File, path: String): File = path.split('/').fold(root) { parent, name ->
+        parent.resolve(name).also { if (!it.mkdir() && !it.isDirectory) throw IOException("No guest directory at $path") }
+    }
+
     fun ensureStarted(root: File) {
         val dir = root.resolve(DIR)
         val socketPath = dir.resolve("socket")
@@ -92,7 +96,7 @@ internal object GuestNameService {
         try {
             // Linux AF_UNIX allows at most 107 path bytes before its terminating NUL.
             if (path.toByteArray().size > 107) throw IOException("Guest resolver path is too long")
-            if (!dir.mkdirs() && !dir.isDirectory) throw IOException("Guest resolver directory is unavailable")
+            directoryIn(root, DIR)
             owner = RandomAccessFile(dir.resolve(".droiddeck-name-service"), "rw")
             lock = owner.channel.tryLock() ?: return // Another process in this app already serves it.
             if (socketPath.exists() && !socketPath.delete()) throw IOException("Could not clear the old guest resolver socket")

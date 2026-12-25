@@ -185,7 +185,7 @@ class LinuxNetworkLinkComponent(
     private fun writeLink(properties: LinkProperties?, capabilities: NetworkCapabilities?) {
         val file = File(rootDir, LINK_FILE)
         try {
-            file.parentFile?.mkdirs()
+            GuestNameService.directoryIn(rootDir, "etc")
             replace(file, describe(properties, capabilities))
         } catch (e: IOException) {
             Log.w(TAG, "Could not publish the network link", e)

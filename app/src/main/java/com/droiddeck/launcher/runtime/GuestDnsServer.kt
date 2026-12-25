@@ -262,8 +262,8 @@ internal class GuestDnsServer private constructor(
         }
 
         private fun claim(root: File, entry: Shared) {
-            val directory = root.resolve(GuestNameService.DIR)
-            if (!directory.mkdirs() && !directory.isDirectory || directory.canonicalFile != root.canonicalFile.resolve(GuestNameService.DIR)) {
+            val directory = GuestNameService.directoryIn(root, GuestNameService.DIR)
+            if (directory.canonicalFile != root.canonicalFile.resolve(GuestNameService.DIR)) {
                 throw IOException("No directory for the DNS port")
             }
             val (channel, owner) = openOwner(root)
