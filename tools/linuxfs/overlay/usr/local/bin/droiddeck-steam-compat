@@ -318,11 +318,15 @@ TOOLS_JS = r"""
   installs.RegisterForShowInstallWizard((state) => {
     const app = Number(state?.currentAppID);
     if (state?.eInstallState === 7 && Date.now() - (self.asked.get(app) || 0) < 120000) {
-      self.asked.delete(app);
+      self.asked.clear();
       installs.ContinueInstall();
     }
   });
-  self.install = (app) => { self.asked.set(app, Date.now()); installs.OpenInstallWizard([app], "0"); return true; };
+  self.install = (...apps) => {
+    self.asked = new Map(apps.map((app) => [app, Date.now()]));
+    installs.OpenInstallWizard(apps, "0");
+    return true;
+  };
   self.update = (app) => { downloads.QueueAppUpdate(app, "0"); return true; };
   window.__droiddeckTools = self;
   return "installed";
@@ -2252,15 +2256,20 @@ class Helper:
             release_memory()
             return
         needed = COMPAT["valve_proton_needed"](self.steam_root, None if refresh else self.valve_names)
-        for app, action in COMPAT["tool_downloads"](self.steam_root, needed):
-            if now - self.tools_asked.get(app, -TOOL_RETRY_SECONDS) < TOOL_RETRY_SECONDS:
-                continue
-            self.tools_asked[app] = now
+        due = [(app, action) for app, action in COMPAT["tool_downloads"](self.steam_root, needed)
+               if now - self.tools_asked.get(app, -TOOL_RETRY_SECONDS) >= TOOL_RETRY_SECONDS]
+        installs = [app for app, action in due if action == "install"]
+        requests = [("update", [app]) for app, action in due if action == "update"]
+        if installs:
+            requests.append(("install", installs))
+        for action, apps in requests:
+            self.tools_asked.update((app, now) for app in apps)
+            names = ", ".join(apps)
             try:
-                self.page.tools("%s(%d)" % (action, int(app)))
-                say("asked the client to %s %s" % (action, app))
+                self.page.tools("%s(%s)" % (action, ", ".join(str(int(app)) for app in apps)))
+                say("asked the client to %s %s" % (action, names))
             except Exception as e:
-                say("the client could not %s %s (%s)" % (action, app, e))
+                say("the client could not %s %s (%s)" % (action, names, e))
                 if action == "install":
                     for asked in COMPAT["request_fex"](self.steam_root, self.fex_asked):
                         say("asked the client to install %s through steam://install" % asked)
