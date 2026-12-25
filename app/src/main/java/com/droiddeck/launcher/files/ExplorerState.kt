@@ -170,6 +170,7 @@ internal class ExplorerState(context: Context, private val scope: CoroutineScope
         }
         val remembered = if (saved && start == null) prefs.getString(LAYOUT, null)?.let(::restore) else null
         sides = remembered ?: listOf(PaneSide(tabAt(first)), PaneSide(tabAt(Place.Folder(File(INTERNAL)))))
+        sides[0].tab.landing = pick != null || start != null
         load(sides[0].tab)
         if (split) load(sides[1].tab)
         scope.launch {

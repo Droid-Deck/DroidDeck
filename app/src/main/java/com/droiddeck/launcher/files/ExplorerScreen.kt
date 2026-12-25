@@ -326,7 +326,7 @@ private fun Toolbar(state: ExplorerState, wide: Boolean, sections: List<RailSect
         HeaderIconButton(stringResource(R.string.fm_back), Icons.AutoMirrored.Filled.ArrowBack, "files-back", button, state.canGoBack) { state.back() }
         HeaderIconButton(stringResource(R.string.fm_up_one_level), Icons.Filled.ArrowUpward, "files-up", button, Place.parent(tab.place, tab.root) != null) { state.up() }
         when {
-            pick?.title != null -> Text(pick.title, color = MaterialTheme.colorScheme.onBackground, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(horizontal = 8.dp))
+            pick?.title != null -> Text(pick.title.trimEnd(' ', ':', '：'), color = MaterialTheme.colorScheme.onBackground, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(horizontal = 8.dp))
             wide && !split -> Crumbs(state, tab, false, Modifier.weight(1f))
             else -> Text(stringResource(R.string.fm_rail_title), color = MaterialTheme.colorScheme.onBackground, fontSize = if (inTab) 22.sp else 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.weight(1f).padding(horizontal = 8.dp))
         }
