@@ -1,5 +1,10 @@
 package com.droiddeck.launcher.files
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
 import android.os.StatFs
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
@@ -148,10 +153,23 @@ internal fun ExplorerScreen(state: ExplorerState, modifier: Modifier = Modifier,
     ExplorerDialogs(state)
 }
 
-/** Access granted in the system's settings, or files changed in another app, show on coming back. */
+/** Access granted in the system's settings, or files changed in another app, show on coming back. A card shows as soon as it is there or gone. */
 @Composable
 private fun ReloadOnReturn(state: ExplorerState) {
     val owner = LocalLifecycleOwner.current
+    val app = LocalContext.current.applicationContext
+    androidx.compose.runtime.DisposableEffect(app, state) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) { state.returns++; state.refresh() }
+        }
+        val filter = IntentFilter(Intent.ACTION_MEDIA_MOUNTED).apply {
+            addAction(Intent.ACTION_MEDIA_UNMOUNTED)
+            addAction(Intent.ACTION_MEDIA_BAD_REMOVAL)
+            addDataScheme("file")
+        }
+        if (Build.VERSION.SDK_INT >= 33) app.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED) else app.registerReceiver(receiver, filter)
+        onDispose { app.unregisterReceiver(receiver) }
+    }
     androidx.compose.runtime.DisposableEffect(owner, state) {
         var left = false
         val watcher = LifecycleEventObserver { _, event ->
