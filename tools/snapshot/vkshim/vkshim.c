@@ -3560,6 +3560,8 @@ static int modules_make(struct shim_rec *r, VkShaderModule **made) {
   return 0;
 }
 
+static size_t inputs_made;  // during a restore
+
 static void inputs_drop(struct shim_rec *r, uint64_t *made) {
   VkDevice dev = (VkDevice)(uintptr_t)r->owner;
   for (size_t i = 0; made && i < r->ninputs; i++) {
@@ -3604,6 +3606,7 @@ static int inputs_make(struct shim_rec *r, uint64_t **made) {
       return -1;
     }
     memcpy(r->inputs[i].at, &(*made)[i], sizeof(**made));
+    inputs_made++;
   }
   return 0;
 }
@@ -3699,6 +3702,8 @@ static void libraries_drop(void) {
     r->again_next = NULL;
   }
   if (n) shim_log("restore: %zu destroyed pipeline libraries made again for the pipelines linked from them", n);
+  if (inputs_made) shim_log("restore: destroyed pipeline layouts and render passes made again %zu times", inputs_made);
+  inputs_made = 0;
 }
 
 static int replay_create(struct shim_rec *r) {
