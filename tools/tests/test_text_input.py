@@ -22,6 +22,7 @@ from types import SimpleNamespace
 
 HELPER = Path(__file__).resolve().parents[1] / "linuxfs/overlay/usr/local/bin/droiddeck-text-input"
 XVFB = shutil.which("Xvfb")
+SHIFT_KEYCODES = (50, 62)
 FOCUS_PROPERTY = b"GAMESCOPE_KEYBOARD_FOCUS_DISPLAY"
 SAMPLE = "中文ABC123，。é😀"
 MAX_TEXT = 65536
@@ -240,16 +241,16 @@ class XTextConsumer:
     def wait_for(self, count, timeout=10):
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            with self.lock:
-                if len(self._presses) >= count and len(self._releases) >= count:
-                    return True
+            if min(self.counts()) >= count:
+                return True
             time.sleep(0.01)
-        with self.lock:
-            return len(self._presses) >= count and len(self._releases) >= count
+        return min(self.counts()) >= count
 
     def counts(self):
+        """Presses and releases, Shift not counted."""
         with self.lock:
-            return len(self._presses), len(self._releases)
+            return tuple(sum(code not in SHIFT_KEYCODES for code in codes)
+                         for codes in (self._presses, self._releases))
 
     def press_count(self):
         with self.lock:
@@ -777,6 +778,169 @@ class TextInputTest(unittest.TestCase):
         time.sleep(0.3)
         self.assertEqual(0, main_consumer.press_count(), "the text went to both displays")
 
+    def test_the_layout_s_own_keys_type_without_changing_the_keymap(self):
+        display = self.start_display()
+        consumer = self.consume(display)
+        socket_path = self.dir / "text-input.sock"
+        self.start_helper(socket_path, display)
+        text = "Merry Christmas 09!?\"'/@#()<>_+~"
+        self.assertEqual(ACK_OK, self.commit(socket_path, text))
+        self.assertTrue(consumer.wait_for(len(text)))
+        self.assertEqual(text, consumer.text())
+        self.assertEqual(consumer.snapshot, consumer.keymap(), "a key of the layout was not used")
+        self.assertEqual([], consumer.pressed_keys(), "the bridge left Shift held")
+
+    def test_a_held_key_stays_held(self):
+        display = self.start_display()
+        xtst = ctypes.CDLL(ctypes.util.find_library("Xtst") or "libXtst.so.6")
+        xtst.XTestFakeKeyEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int,
+                                           ctypes.c_ulong]
+        handle = self.lib.XOpenDisplay(display.encode())
+        self.addCleanup(self.lib.XCloseDisplay, handle)
+        consumer = self.consume(display)
+        xtst.XTestFakeKeyEvent(handle, 25, 1, 0)  # W
+        self.lib.XSync(handle, 0)
+        socket_path = self.dir / "text-input.sock"
+        self.start_helper(socket_path, display)
+        self.assertEqual(ACK_OK, self.commit(socket_path, "now"))
+        deadline = time.monotonic() + 10
+        while not consumer.text().endswith("now") and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertTrue(consumer.text().endswith("now"), consumer.text())
+        self.assertEqual([25], consumer.pressed_keys())
+        xtst.XTestFakeKeyEvent(handle, 25, 0, 0)
+        self.lib.XSync(handle, 0)
+
+    def test_a_key_pressed_after_the_keys_were_chosen_ends_the_frame(self):
+        for pressed, stays in ((25, True), (50, True), (66, False)):  # W, Shift, Caps Lock
+            with self.subTest(pressed=pressed):
+                display = self.start_display()
+                consumer = self.consume(display)
+                bridge = runpy.run_path(str(HELPER))["XBridge"]()
+                self.addCleanup(bridge.close)
+                state = bridge.state(display)
+                keys = bridge.reserve_text(state, "nowA")
+                bridge.xtst.XTestFakeKeyEvent(state.handle, pressed, 1, 0)
+                if not stays:
+                    bridge.xtst.XTestFakeKeyEvent(state.handle, pressed, 0, 0)
+                bridge.lib.XSync(state.handle, 0)
+                self.assertFalse(bridge.type_text(state, "nowA", keys))
+                bridge.lib.XSync(state.handle, 0)
+                self.assertEqual({}, state.owned)
+                self.assertEqual([pressed] if stays else [], consumer.pressed_keys())
+                bridge.xtst.XTestFakeKeyEvent(state.handle, pressed, 0, 0)
+                bridge.lib.XSync(state.handle, 0)
+
+    def test_a_state_that_lags_behind_the_last_key_takes_no_other_keycode(self):
+        display = self.start_display()
+        consumer = self.consume(display)
+        bridge = runpy.run_path(str(HELPER))["XBridge"]()
+        self.addCleanup(bridge.close)
+        state = bridge.state(display)
+        modifiers, held = bridge.lock_modifiers, bridge.held_keys
+        lagging = lambda: time.monotonic() < state.typed_at + 0.01
+        keys = bridge.reserve_text(state, "HeLLo")
+        bridge.lock_modifiers = lambda handle: None if lagging() else modifiers(handle)
+        bridge.held_keys = lambda handle: set(range(8, 256)) if lagging() else held(handle)
+        self.assertTrue(bridge.type_text(state, "HeLLo", keys))
+        self.assertEqual({}, state.owned)
+        self.assertTrue(consumer.wait_for(5))
+        self.assertEqual("HeLLo", consumer.text())
+
+    def test_a_held_key_of_an_earlier_character_is_not_let_go(self):
+        display = self.start_display()
+        consumer = self.consume(display)
+        bridge = runpy.run_path(str(HELPER))["XBridge"]()
+        self.addCleanup(bridge.close)
+        state = bridge.state(display)
+        keys = bridge.reserve_text(state, chr(0x4E2D))
+        keycode = keys[0x1004E2D][0]
+        bridge.xtst.XTestFakeKeyEvent(state.handle, keycode, 1, 0)
+        bridge.lib.XSync(state.handle, 0)
+        self.assertFalse(bridge.type_text(state, chr(0x4E2D), keys))
+        self.assertEqual([keycode], consumer.pressed_keys())
+        bridge.xtst.XTestFakeKeyEvent(state.handle, keycode, 0, 0)
+        bridge.lib.XSync(state.handle, 0)
+        self.assertTrue(bridge.type_text(state, chr(0x4E2D), keys))
+
+    def test_caps_lock_does_not_change_the_typed_case(self):
+        self.check_caps_lock("Ab1!")
+
+    @unittest.skipUnless(shutil.which("setxkbmap"), "setxkbmap is not installed")
+    def test_caps_lock_on_a_german_layout(self):
+        self.check_caps_lock("".join(map(chr, range(32, 127))), "de")
+
+    def check_caps_lock(self, text, layout=None):
+        display = self.start_display()
+        xtst = ctypes.CDLL(ctypes.util.find_library("Xtst") or "libXtst.so.6")
+        xtst.XTestFakeKeyEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int,
+                                           ctypes.c_ulong]
+        handle = self.lib.XOpenDisplay(display.encode())
+        self.addCleanup(self.lib.XCloseDisplay, handle)
+        if layout:
+            # The connection above keeps the X server from resetting to its own layout.
+            subprocess.run(["setxkbmap", "-display", display, "-layout", layout], check=True)
+        for down in (1, 0):
+            xtst.XTestFakeKeyEvent(handle, 66, down, 0)  # Caps Lock
+        self.lib.XSync(handle, 0)
+        consumer = self.consume(display)
+        if layout == "de":
+            self.assertIn(ord("\u00df"), consumer.snapshot[2], "the German layout is not in use")
+        socket_path = self.dir / "text-input.sock"
+        self.start_helper(socket_path, display)
+        self.assertEqual(ACK_OK, self.commit(socket_path, text))
+        self.assertTrue(consumer.wait_for(len(text)))
+        self.assertEqual(text, consumer.text())
+
+    def test_the_longest_unused_keycodes_are_reused_when_none_are_empty(self):
+        display = self.start_display()
+        consumer = self.consume(display)
+        socket_path = self.dir / "text-input.sock"
+        process = self.start_helper(socket_path, display)
+        sent = ""
+        for start in range(0, 300, 10):
+            text = "".join(chr(0x4E00 + start + offset) for offset in range(10))
+            self.assertEqual(ACK_OK, self.commit(socket_path, text))
+            sent += text
+            # The client decodes each send before later ones can take its keys.
+            self.assertTrue(consumer.wait_for(len(sent)))
+        self.assertEqual(sent, consumer.text())
+        self.stop_helper(process)
+        self.assertEqual(consumer.snapshot, consumer.keymap(),
+                         "the bridge did not restore the keyboard map")
+
+    def test_a_frame_cancelled_while_it_waits_takes_no_older_key(self):
+        display = self.start_display()
+        bridge = runpy.run_path(str(HELPER))["XBridge"]()
+        self.addCleanup(bridge.close)
+        state = bridge.state(display)
+        character = 0x4E00
+        while bridge.empty_rows(state.handle, set(state.codes.values())):
+            self.assertIsNotNone(bridge.reserve_text(state, chr(character)))
+            character += 1
+        before = dict(state.codes)
+        grace = bridge.reserve_text.__globals__["REUSE_GRACE"]
+        asked = []
+        state.typed_at = started = time.monotonic()
+        self.assertIsNone(bridge.reserve_text(state, chr(character),
+                                              cancelled=lambda: not asked.append(time.monotonic())))
+        self.assertEqual(1, len(asked))
+        self.assertGreaterEqual(asked[0] - started, grace)
+        self.assertEqual(before, state.codes)
+        state.typed_at = started = time.monotonic()
+        self.assertIsNone(bridge.reserve_text(state, chr(character), deadline=started + grace / 2))
+        self.assertLess(time.monotonic() - started, grace / 2)
+        self.assertEqual(before, state.codes)
+        held, oldest = bridge.held_keys, list(before)[:3]
+        bridge.held_keys = lambda handle: held(handle) | {before[oldest[0]]}
+        # An empty row whose key went down during the wait is as unusable as an older key that did.
+        row = (before[oldest[0]],) + state.owned[before[oldest[0]]]
+        bridge.empty_rows = lambda handle, used: [row]
+        self.assertIsNotNone(bridge.reserve_text(state, chr(character) + chr(character + 1),
+                                                 cancelled=lambda: False))
+        self.assertIn(oldest[0], state.codes)
+        self.assertFalse(set(oldest[1:]) & set(state.codes))
+
     def test_two_displays_route_to_the_format8_property(self):
         self.assert_routing(lambda root, display: root.set_string(FOCUS_PROPERTY, display))
 
@@ -881,11 +1045,18 @@ class TextInputTest(unittest.TestCase):
             type_text = bridge_type.type_text
             reserve_text = bridge_type.reserve_text
 
+            def layout_keys(self, state):
+                return {}
+
             def target_display(self):
                 return ":fake"
 
             def state(self, name):
-                return SimpleNamespace(handle=None, codes={ord("a"): 1, ord("b"): 2})
+                return SimpleNamespace(handle=None, codes={ord("a"): 1, ord("b"): 2},
+                                       owned={1: None, 2: None})
+
+            def still_types(self, state, keysym, keycode, shift):
+                return True
 
             def _tap(self, handle, keycode):
                 taps.append(keycode)
@@ -914,6 +1085,53 @@ class TextInputTest(unittest.TestCase):
         worker.join(10)
         self.assertFalse(worker.is_alive(), "the connection thread did not finish")
         self.assertEqual([1], taps, "the bridge kept tapping after the client went away")
+
+    def test_a_frame_stops_when_its_keys_type_something_else_and_no_other_is_left(self):
+        helper = runpy.run_path(str(HELPER))
+        bridge_type = helper["XBridge"]
+        taps = []
+
+        class FullKeymap:
+            type_text = bridge_type.type_text
+            reserve_text = bridge_type.reserve_text
+
+            def layout_keys(self, state):
+                return {} if taps else {ord("a"): (38, 0), KEYSYM_RETURN: (36, 0), ord("b"): (56, 0)}
+
+            def still_types(self, state, keysym, keycode, shift):
+                return not taps
+
+            def empty_rows(self, handle, used):
+                return []
+
+            def target_display(self):
+                return ":fake"
+
+            def state(self, name):
+                return SimpleNamespace(handle=None, codes={}, owned={}, typed_at=0.0)
+
+            def _tap(self, handle, keycode):
+                taps.append(keycode)
+                return True
+
+        self.assertFalse(helper["deliver"](FullKeymap(), "a\rb"))
+        self.assertEqual([38], taps)
+
+    def test_a_paste_that_was_cancelled_takes_no_keycode(self):
+        deliver = runpy.run_path(str(HELPER))["deliver"]
+        gone = []
+        reserved = []
+
+        def paste(*_):
+            gone.append(True)
+            return False
+
+        deliver.__globals__.update(paste=paste, _on_path=lambda name: True)
+        bridge = SimpleNamespace(target_display=lambda: ":fake", state=lambda name: SimpleNamespace(),
+                                 reserve_text=lambda *args: reserved.append(args))
+        self.assertFalse(deliver(bridge, "\u4e2d", lambda: bool(gone)))
+        self.assertEqual([True], gone)
+        self.assertEqual([], reserved)
 
     def test_a_stalled_client_does_not_block_the_service(self):
         display = self.start_display()
@@ -1097,7 +1315,7 @@ class HostedByTheAgentTest(TextInputTest):
         keep = self.consume(display)
         before = keymap()
         process = self.start_helper(socket_path, display)
-        self.assertEqual(ACK_OK, self.commit(socket_path, "ab"))
+        self.assertEqual(ACK_OK, self.commit(socket_path, "中文"))
         self.assertTrue(keep.wait_for(2))
         self.assertNotEqual(before, keymap())
         process.terminate()

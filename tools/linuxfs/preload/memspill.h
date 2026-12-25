@@ -2,7 +2,7 @@
 
 #include <stdint.h>
 
-// Shared by libddsession.so, inside steamwebhelper, and the tool (ddspill) that moves its cold memory to a file.
+// Shared by libddsession.so, inside the programs memspill.c lists, and the tool (ddspill) that moves their cold memory to a file.
 //
 // No thread of the program is made to do anything: registers that are written back, or a system call made in a thread's
 // name, cost it vector state and restart the timeout it waits for. All that has to happen inside is done by the mover, a
@@ -22,6 +22,8 @@
 //     unmaps the old one. The tool does not write there itself: when it is late, the program may have that memory.
 //  4. Held: DD_MOVE_MAP sets the bits of count runs, which follow the order, and maps the file there. DD_MOVE_GO lets the
 //     threads go on.
+// A mover that holds the threads also holds <control file>.move alone, which a write into another process takes part in
+// (vmwrite.c), so no such write falls between the comparison and the mapping. Without that file nothing is moved.
 // The tool never moves the table, nor what is in own[]: the mover writes there while the threads are held.
 #define DD_SPILL_MAGIC 0x324c4c4950534444ULL  // "DDSPILL2"
 #define DD_SPILL_NAME ".dd-spill-"
@@ -34,7 +36,7 @@
 #endif
 
 enum {
-  DD_SPILL_OFF = 0,        // not steamwebhelper
+  DD_SPILL_OFF = 0,        // not a program memspill.c lists
   DD_SPILL_IDLE = 1,       // dd_spill_arm() can be called
   DD_SPILL_ARMED = 2,      // memory may be spilled
   DD_SPILL_WRITE = 3,      // only a tracer can write the code

@@ -17,6 +17,13 @@ class StoreLaunchRequestsTest {
         StoreAccounts.clear(app, Store.EA)
     }
 
+    @Test fun anEaLauncherNeedsAnOfferAndAnAccount() {
+        fun reason(offer: String) = StoreLaunchRequests.handle(app,
+            JSONObject().put("op", "ea-launcher").put("offers", org.json.JSONArray().put(offer))).getString("reason")
+        assertTrue(reason("../OFB-EAST:1") == "no-offer")
+        assertTrue(reason("OFB-EAST:12345") == "sign-in-expired")
+    }
+
     @Test fun eaSignedInReflectsAccountState() {
         val signedOut = StoreLaunchRequests.handle(app, JSONObject().put("op", "ea-signed-in"))
         assertTrue(signedOut.getBoolean("ok"))

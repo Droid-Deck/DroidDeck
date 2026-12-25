@@ -96,7 +96,7 @@ pub fn games_json(games: &[Game]) -> Value {
 impl Library {
     /// Licenses → package PICS → owned app ids. Package 0 (the basic Steam license every account
     /// has) is skipped.
-    pub fn load(session: &Session) -> Result<Library, String> {
+    pub fn load(session: &Session, stop: &(dyn Fn() -> bool + Sync)) -> Result<Library, String> {
         let licenses = session
             .core()
             .license_list()
@@ -121,6 +121,9 @@ impl Library {
         for attempt in 0..2 {
             let mut unanswered = Vec::new();
             for batch in pending.chunks(PACKAGE_BATCH) {
+                if stop() {
+                    return Err("cancelled".to_string());
+                }
                 let request = batch
                     .iter()
                     .map(|id| PicsPackageInfoReq {
@@ -129,7 +132,7 @@ impl Library {
                     })
                     .collect();
                 let response = session
-                    .pics_product_info(request, Vec::new())
+                    .pics_product_info_until(request, Vec::new(), stop)
                     .ok_or_else(|| "package info request failed".to_string())?;
                 let answered: HashSet<u32> = response
                     .packages

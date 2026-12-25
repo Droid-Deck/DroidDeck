@@ -189,13 +189,13 @@ class EaHook(unittest.TestCase):
             codes = iter([3, 124, 0])
             calls = []
 
-            def fake_run(cmd, **kwargs):
+            def fake_run(cmd, _cwd, output, _timeout):
                 calls.append(cmd)
-                kwargs['stdout'].write(b'PhysX failed\n')
-                return subprocess.CompletedProcess(cmd, next(codes))
+                output.write(b'PhysX failed\n')
+                return next(codes)
 
             logged = []
-            with patch.object(store.subprocess, 'run', fake_run), patch.object(store, 'log', logged.append):
+            with patch.object(store, 'run_in_group', fake_run), patch.object(store, 'log', logged.append):
                 self.assertEqual(store.ea_touchup(folder, sidecar, compat, proton), 'exit-3')
                 self.assertEqual(store.ea_touchup(folder, sidecar, compat, proton), 'exit-124')
                 self.assertEqual(store.ea_touchup(folder, sidecar, compat, proton), 'ok')
@@ -208,16 +208,16 @@ class EaHook(unittest.TestCase):
             folder, sidecar, compat, proton = self.touchup_setup(tmp)
             calls = []
 
-            def fake_run(cmd, **kwargs):
+            def fake_run(cmd, _cwd, output, _timeout):
                 calls.append(cmd)
-                kwargs['stdout'].write(b'still running\n')
+                output.write(b'still running\n')
                 if len(calls) == 1:
                     raise subprocess.TimeoutExpired(cmd, 1)
-                return subprocess.CompletedProcess(cmd, 0)
+                return 0
 
             logged = []
             marker = list((Path(compat) / 'pfx').glob('.droiddeck-ea-touchup-*'))
-            with patch.object(store.subprocess, 'run', fake_run), patch.object(store, 'log', logged.append):
+            with patch.object(store, 'run_in_group', fake_run), patch.object(store, 'log', logged.append):
                 self.assertEqual(store.ea_touchup(folder, sidecar, compat, proton), 'timeout')
                 self.assertIn('touchup: still running', logged)
                 self.assertEqual(list((Path(compat) / 'pfx').glob('.droiddeck-ea-touchup-*')), marker)
@@ -229,12 +229,12 @@ class EaHook(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             folder, sidecar, compat, proton = self.touchup_setup(tmp)
 
-            def fake_run(cmd, **kwargs):
-                kwargs['stdout'].write(b''.join(b'line %d\n' % i for i in range(100000)))
-                return subprocess.CompletedProcess(cmd, 0)
+            def fake_run(cmd, _cwd, output, _timeout):
+                output.write(b''.join(b'line %d\n' % i for i in range(100000)))
+                return 0
 
             logged = []
-            with patch.object(store.subprocess, 'run', fake_run), patch.object(store, 'log', logged.append):
+            with patch.object(store, 'run_in_group', fake_run), patch.object(store, 'log', logged.append):
                 self.assertEqual(store.ea_touchup(folder, sidecar, compat, proton), 'ok')
             self.assertEqual(len(logged), 200)
             self.assertEqual(logged[-1], 'touchup: line 99999')
@@ -244,14 +244,14 @@ class EaHook(unittest.TestCase):
             folder, sidecar, compat, proton = self.touchup_setup(tmp)
             seen = []
 
-            def fake_run(cmd, **kwargs):
-                seen.append(kwargs['stdout'])
-                return subprocess.CompletedProcess(cmd, 0)
+            def fake_run(cmd, _cwd, output, _timeout):
+                seen.append(output)
+                return 0
 
             def no_space(*a, **k):
                 raise OSError('no space')
 
-            with patch.object(store.subprocess, 'run', fake_run), patch.object(store.tempfile, 'TemporaryFile', no_space):
+            with patch.object(store, 'run_in_group', fake_run), patch.object(store.tempfile, 'TemporaryFile', no_space):
                 self.assertEqual(store.ea_touchup(folder, sidecar, compat, proton), 'ok')
                 self.assertEqual(store.ea_touchup(folder, sidecar, compat, proton), 'done')
             self.assertEqual(seen, [subprocess.DEVNULL])
@@ -267,7 +267,7 @@ class EaHook(unittest.TestCase):
                 def close(self):
                     pass
 
-            with patch.object(store.subprocess, 'run', lambda cmd, **k: subprocess.CompletedProcess(cmd, 0)), \
+            with patch.object(store, 'run_in_group', lambda *_args: 0), \
                     patch.object(store.tempfile, 'TemporaryFile', Broken):
                 self.assertEqual(store.ea_touchup(folder, sidecar, compat, proton), 'ok')
 

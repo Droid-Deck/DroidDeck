@@ -1,4 +1,5 @@
 import contextlib
+import errno
 import fcntl
 import hashlib
 import io
@@ -2288,31 +2289,104 @@ class GameEnvironmentTest(unittest.TestCase):
             loc.write_bytes(b"offer")
         return folder
 
-    def test_install_script_string_guards_are_checked(self):
+    EA_KEYS = ("EADesktopSetup", "Windows6.1-KB2670838-x64.msu")
+
+    def test_install_script_string_guards_do_not_count_as_run(self):
         with tempfile.TemporaryDirectory() as tmp:
             script = Path(tmp) / "evaluatorscript_1328660.vdf"
             script.write_text(self.EA_SCRIPT % tmp)
-            keys = MODULE["run_keys"](MODULE["read_vdf"](script.read_text()))
-            self.assertEqual(keys, {
-                ("hkey_local_machine\\software\\electronic arts\\ea desktop", "installsuccessful", "true"),
-                ("hkey_local_machine\\software\\valve\\steam\\apps\\1328660", "windows6.1-kb2670838-x64.msu", 1),
-            })
+            app = "hkey_local_machine\\software\\valve\\steam\\apps\\1328660"
+            self.assertEqual(MODULE["run_keys"](MODULE["read_vdf"](script.read_text())), {(app, name.lower(), 1) for name in self.EA_KEYS})
             prefix = Path(tmp) / "compat/pfx"
             prefix.mkdir(parents=True)
             env = {"STEAM_COMPAT_DATA_PATH": str(prefix.parent)}
             done = MODULE["install_scripts_done"]
-            msu = '[Software\\\\Valve\\\\Steam\\\\Apps\\\\1328660] 1\n"Windows6.1-KB2670838-x64.msu"=dword:00000001\n'
-            (prefix / "system.reg").write_text(msu)
+            string = '[Software\\\\Electronic Arts\\\\EA Desktop] 1\n"InstallSuccessful"="true"\n\n'
+            section = '[Software\\\\Wow6432Node\\\\Valve\\\\Steam\\\\Apps\\\\1328660] 1\n'
+            (prefix / "system.reg").write_text(string + section + '"%s"=dword:00000001\n' % self.EA_KEYS[1])
             self.assertFalse(done([str(script)], env))
-            (prefix / "system.reg").write_text(msu + '[Software\\\\Electronic Arts\\\\EA Desktop] 1\n"InstallSuccessful"=dword:00000001\n')
-            self.assertFalse(done([str(script)], env))
-            (prefix / "system.reg").write_text(msu + '[Software\\\\Electronic Arts\\\\EA Desktop] 1\n"InstallSuccessful"="false"\n')
-            self.assertFalse(done([str(script)], env))
-            (prefix / "system.reg").write_text(msu + '[Software\\\\Wow6432Node\\\\Electronic Arts\\\\EA Desktop] 1\n"InstallSuccessful"="True"\n')
+            self.assertEqual(MODULE["pending_installers"]([str(script)], env, "/x/proton"),
+                             ["EADesktopSetup (EAappInstaller.exe EAX_LAUNCH_CLIENT=0 IGNORE_INSTALLED=1)"])
+            (prefix / "system.reg").write_text(section + "".join('"%s"=dword:00000001\n' % name for name in self.EA_KEYS))
             self.assertTrue(done([str(script)], env))
-            broken = Path(tmp) / "evaluatorscript_1328661.vdf"
-            broken.write_text(script.read_text().replace('"HasRunStringValue" "true"', ''))
-            self.assertFalse(done([str(broken)], env))
+
+    def test_installers_with_a_satisfied_string_guard_get_the_mark_steam_reads(self):
+        script_text = self.EA_SCRIPT.replace("EAappInstaller.exe", "vendor.exe").replace("Electronic Arts", "Vendor")
+        for value, marked in (("True", True), ("false", False), (None, False)):
+            with self.subTest(value=value), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                script = root / "legacycompat/evaluatorscript_1328660.vdf"
+                script.parent.mkdir(parents=True)
+                script.write_text(script_text % "Z:")
+                prefix = root / "compatdata/1328660/pfx"
+                prefix.mkdir(parents=True)
+                reg = prefix / "system.reg"
+                section = '[Software\\\\Wow6432Node\\\\Vendor\\\\EA Desktop] 1\n'
+                reg.write_text("WINE REGISTRY Version 2\n\n" + section + ('"InstallSuccessful"="%s"\n' % value if value else ""))
+                before = reg.read_text()
+                env = {"STEAM_COMPAT_CLIENT_INSTALL_PATH": str(root), "STEAM_COMPAT_DATA_PATH": str(prefix.parent)}
+                evaluator = [str(root / "proton"), "run", str(root / "legacycompat/iscriptevaluator.exe"), "legacycompat\\evaluatorscript_1328660.vdf"]
+                with patch.object(MODULE["mark_install_scripts"].__globals__["subprocess"], "run"):
+                    MODULE["mark_install_scripts"](evaluator, env)
+                    first = reg.read_text()
+                    MODULE["mark_install_scripts"](evaluator, env)
+                self.assertEqual(reg.read_text(), first)
+                self.assertEqual(first.count('"EADesktopSetup"=dword:00000001'), 2 if marked else 0)
+                self.assertNotIn("KB2670838", first)
+                if not marked:
+                    self.assertEqual(first, before)
+
+    def test_vendor_marks_stay_when_ea_markers_are_removed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix = Path(tmp)
+            reg = prefix / "system.reg"
+            reg.write_text("WINE REGISTRY Version 2\n")
+            apps = "HKEY_LOCAL_MACHINE\\Software\\Valve\\Steam\\Apps\\1"
+            self.assertTrue(MODULE["seed_ea_install_guards"](prefix, [(apps, "EA", 1)]))
+            self.assertTrue(MODULE["seed_install_guards"](prefix, lambda values: [(apps, "Vendor", 1)]))
+            self.assertTrue(MODULE["drop_ea_install_guards"](prefix))
+            text = reg.read_text()
+            self.assertEqual((text.count('"Vendor"=dword:00000001'), text.count('"EA"=')), (2, 0))
+
+    def test_strings_droiddeck_wrote_are_not_proof_that_an_installer_ran(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix = Path(tmp)
+            (prefix / "system.reg").write_text("WINE REGISTRY Version 2\n")
+            parsed = [MODULE["read_vdf"](self.EA_SCRIPT % "Z:")]
+            seen = lambda: MODULE["registry_values"](prefix / "system.reg")
+            self.assertTrue(MODULE["seed_ea_install_guards"](prefix, [
+                ("HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\EA Desktop", "InstallSuccessful", "true")]))
+            self.assertEqual(MODULE["string_marked_guards"](parsed, seen(), MODULE["seeded_ea_guards"](prefix)), [])
+            MODULE["forget_ea_guards"](prefix)
+            self.assertFalse(MODULE["has_ea_client"](prefix))
+            self.assertEqual(MODULE["string_marked_guards"](parsed, seen()), [])
+            client = prefix / "drive_c/Program Files/Electronic Arts/EA Desktop/13.1/EA Desktop/EADesktop.exe"
+            client.parent.mkdir(parents=True)
+            client.touch()
+            self.assertTrue(MODULE["has_ea_client"](prefix))
+            self.assertEqual(len(MODULE["string_marked_guards"](parsed, seen(), ea_client=True)), 1)
+
+    def test_a_string_does_not_raise_a_mark_below_the_required_value(self):
+        script = self.EA_SCRIPT.replace("EAappInstaller.exe", "vendor.exe").replace("Electronic Arts", "Vendor") % "Z:"
+        parsed = [MODULE["read_vdf"](script)]
+        key, name, wanted = MODULE["_entry_string_guards"](next(MODULE["run_entries"](parsed[0]))[1])[0]
+        guard = next(MODULE["run_entries"](parsed[0]))[2]
+        view = lambda path, value: (MODULE["guard_views"](path)[-1].lower(), value.lower())
+        values = {view(key, name): wanted}
+        self.assertEqual(MODULE["string_marked_guards"](parsed, values), [guard])
+        values[view(*guard[:2])] = guard[2] - 1
+        self.assertEqual(MODULE["string_marked_guards"](parsed, values), [])
+
+    def test_a_mark_outside_a_dword_is_not_written(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            reg = Path(tmp) / "system.reg"
+            reg.write_text("WINE REGISTRY Version 2\n")
+            before = reg.read_text()
+            for minimum in (-5, 0x100000000):
+                self.assertFalse(MODULE["seed_install_guards"](tmp, lambda values: [("HKEY_LOCAL_MACHINE\\Software\\A", "B", minimum)]))
+            self.assertEqual(reg.read_text(), before)
+            self.assertTrue(MODULE["seed_install_guards"](tmp, lambda values: [("HKEY_LOCAL_MACHINE\\Software\\A", "B", 0xFFFFFFFF)]))
+            self.assertIn('"B"=dword:ffffffff', reg.read_text())
 
     def test_ea_install_script_is_seeded_for_supported_signed_in_steam_ea_title(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -2346,12 +2420,122 @@ class GameEnvironmentTest(unittest.TestCase):
             self.assertIn('[SOFTWARE\\\\Electronic Arts\\\\EA Desktop]', text)
             self.assertIn('[Software\\\\Wow6432Node\\\\Electronic Arts\\\\EA Desktop]', text)
             self.assertEqual(text.count('"InstallSuccessful"="true"'), 2)
+            self.assertEqual(text.count('"EADesktopSetup"=dword:00000001'), 2)
             self.assertEqual(int(reg.stat().st_mtime), 1_700_000_000)
             self.assertTrue(MODULE["install_scripts_done"](scripts, env))
             self.assertFalse(MODULE["seed_ea_install_guards"](prefix, [
                 ("HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\EA Desktop", "InstallSuccessful", "true"),
             ]))
             self.assertEqual(reg.read_text(), text)
+
+    def test_the_ea_app_is_offered_again_once_ea_names_no_program(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / "steamapps/common/Older"
+            (folder / "__Installer/LOC").mkdir(parents=True)
+            (folder / "Older.exe").write_bytes(b"MZ")
+            (folder / "__Installer/LOC/OFB-EAST12345.dat").write_bytes(b"")
+            (folder / "__Installer/installerdata.xml").write_text(
+                '<game gameVersion="1.0" manifestVersion="2.1"><contentIDs><contentID>1</contentID></contentIDs></game>')
+            script = root / "legacycompat/evaluatorscript_1328660.vdf"
+            script.parent.mkdir(parents=True)
+            script.write_text(self.EA_SCRIPT % ("Z:" + str(folder).replace("/", "\\")).replace("\\", "\\\\"))
+            prefix = root / "compatdata/1328660/pfx"
+            prefix.mkdir(parents=True)
+            reg = prefix / "system.reg"
+            reg.write_text("WINE REGISTRY Version 2\n")
+            env = {"STEAM_COMPAT_CLIENT_INSTALL_PATH": str(root), "STEAM_COMPAT_DATA_PATH": str(prefix.parent),
+                   "DD_LAUNCH_DIR": str(root / "session")}
+            store = MODULE["load_store_launch"]()
+            launcher = {"ok": True, "path": "Older.exe"}
+            ask = lambda channel, request, timeout=5.0: {"ok": True, "signedIn": True} if request["op"] == "ea-signed-in" else launcher
+            store["steam_ea_manifest"].__globals__["ask"] = ask
+            store["ask"] = ask
+            evaluator = [str(root / "proton"), "run", str(root / "legacycompat/iscriptevaluator.exe"), "legacycompat\\evaluatorscript_1328660.vdf"]
+            with patch.dict(MODULE["mark_install_scripts"].__globals__, {"load_store_launch": lambda: store}), \
+                 patch.object(MODULE["mark_install_scripts"].__globals__["subprocess"], "run"):
+                for launcher, seeded in (({"ok": True, "path": "Older.exe"}, True), (None, True), ({"ok": False, "reason": "no-launcher"}, False)):
+                    with self.subTest(launcher=launcher):
+                        MODULE["mark_install_scripts"](evaluator, env)
+                        self.assertEqual(seeded, '"InstallSuccessful"="true"' in reg.read_text())
+                        self.assertEqual(seeded, (prefix / MODULE["EA_GUARDS"]).exists())
+
+    def test_an_older_ea_title_skips_the_ea_app_only_with_a_program_from_ea(self):
+        path = "[HKEY_LOCAL_MACHINE\\SOFTWARE\\EA\\Install Dir]Older.exe"
+        cases = (
+            (True, {"ok": True, "path": path}, "new", True),
+            (True, {"ok": True, "path": path}, "unwritable", False),
+            (True, {"ok": True, "path": "Other.exe"}, "new", False),
+            (True, {"ok": False, "reason": "no-launcher"}, "new", False),
+            (True, None, "new", False),
+            (False, {"ok": True, "path": path}, "new", False),
+        )
+        for signed_in, launcher, data, expected in cases:
+            with self.subTest(signed_in=signed_in, launcher=launcher, data=data), tempfile.TemporaryDirectory() as tmp:
+                compat_data = Path(tmp) / data
+                if data == "unwritable":
+                    compat_data.write_bytes(b"")
+                folder = Path(tmp) / "steamapps/common/Older"
+                (folder / "__Installer/LOC").mkdir(parents=True)
+                (folder / "Older.exe").write_bytes(b"MZ")
+                (folder / "__Installer/LOC/OFB-EAST12345.dat").write_bytes(b"")
+                (folder / "__Installer/installerdata.xml").write_text(
+                    '<game gameVersion="1.0" manifestVersion="2.1"><contentIDs><contentID>1</contentID></contentIDs></game>')
+                store = MODULE["load_store_launch"]()
+                asked = []
+
+                def ask(channel, request, timeout=5.0):
+                    asked.append(request["op"])
+                    return {"ok": True, "signedIn": signed_in} if request["op"] == "ea-signed-in" else launcher
+
+                store["steam_ea_manifest"].__globals__["ask"] = ask
+                store["ask"] = ask
+                env = {"STEAM_COMPAT_DATA_PATH": str(compat_data), "DD_LAUNCH_DIR": tmp, "STEAM_COMPAT_INSTALL_PATH": str(folder)}
+                with patch.dict(MODULE["can_skip_ea_install_script"].__globals__, {"load_store_launch": lambda: store}):
+                    self.assertIs(expected, MODULE["can_skip_ea_install_script"](env))
+                self.assertEqual(["ea-signed-in"] + ["ea-launcher"] * signed_in, asked)
+
+    def test_a_kept_ea_program_neither_grants_nor_withdraws_the_install_skip(self):
+        def refuse(*args, **kwargs):
+            raise OSError(errno.EACCES, "refused")
+
+        for launcher, expected in ((None, None), ({"ok": False, "reason": "failed"}, None), ({"ok": False, "reason": "no-launcher"}, False)):
+            with self.subTest(launcher=launcher), tempfile.TemporaryDirectory() as tmp:
+                folder = Path(tmp) / "steamapps/common/Older"
+                (folder / "__Installer/LOC").mkdir(parents=True)
+                (folder / "Older.exe").write_bytes(b"MZ")
+                (folder / "__Installer/LOC/OFB-EAST12345.dat").write_bytes(b"")
+                (folder / "__Installer/installerdata.xml").write_text(
+                    '<game gameVersion="1.0" manifestVersion="2.1"><contentIDs><contentID>1</contentID></contentIDs></game>')
+                store = MODULE["load_store_launch"]()
+                (Path(tmp) / store["STEAM_EA_LISTED"]).write_text(
+                    json.dumps({"offers": ["OFB-EAST:12345"], "launcher": {"ok": True, "path": "Older.exe"}}))
+                ask = lambda channel, request, timeout=5.0: {"ok": True, "signedIn": True} if request["op"] == "ea-signed-in" else launcher
+                store["steam_ea_manifest"].__globals__["ask"] = ask
+                store["ask"] = ask
+                env = {"STEAM_COMPAT_DATA_PATH": tmp, "DD_LAUNCH_DIR": tmp, "STEAM_COMPAT_INSTALL_PATH": str(folder)}
+                with patch.dict(MODULE["can_skip_ea_install_script"].__globals__, {"load_store_launch": lambda: store}), \
+                     patch.object(Path, "unlink", refuse):
+                    self.assertIs(expected, MODULE["can_skip_ea_install_script"](env))
+
+    def test_a_failed_read_of_the_ea_program_leaves_the_install_script_alone(self):
+        def fail(*args):
+            raise OSError(errno.EIO, "read failed")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = {
+                "STEAM_EA_CLIENT": "EA/launcher.exe",
+                "ea_manifest": lambda folder: {"exe": None, "launcher": False, "contentIds": ["1"]},
+                "steam_ea_offers": lambda folder: ["OFB-EAST:12345"],
+                "steam_ea_manifest": fail,
+                "ask": lambda channel, request, timeout: {"signedIn": True},
+            }
+            env = {"STEAM_COMPAT_DATA_PATH": tmp, "DD_LAUNCH_DIR": tmp, "STEAM_COMPAT_INSTALL_PATH": tmp}
+            with patch.dict(MODULE["can_skip_ea_install_script"].__globals__, {"load_store_launch": lambda: store}):
+                self.assertIsNone(MODULE["can_skip_ea_install_script"](env))
+            store = MODULE["load_store_launch"]()
+            with patch.object(Path, "exists", fail):
+                self.assertIsNone(store["find_case"](tmp, "Older.exe"))
 
     def test_ea_install_script_initializes_new_prefix_without_touching_default_pfx(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -2429,9 +2613,11 @@ class GameEnvironmentTest(unittest.TestCase):
             'WINE REGISTRY Version 2\r\n\r\n[Software\\\\Electronic Arts\\\\EA Desktop] 2\r\n#time=1\r\n'
             '"InstallSuccessful"="true"\r\n"Kept"="caf\\xe9"\r\n\r\n'
             '[Software\\\\Wow6432Node\\\\Electronic Arts\\\\EA Desktop] 2\r\n"InstallSuccessful"="true"\r\n\r\n'
-            '[Software\\\\Electronic Arts\\\\Origin] 2\r\n"InstallSuccessful"="true"\r\n'
+            '[Software\\\\Electronic Arts\\\\Origin] 2\r\n"InstallSuccessful"="true"\r\n\r\n'
+            '[Software\\\\Valve\\\\Steam\\\\Apps\\\\1328660] 2\r\n"EADesktopSetup"=dword:00000001\r\n\r\n'
+            '[Software\\\\Wow6432Node\\\\Valve\\\\Steam\\\\Apps\\\\1328660] 2\r\n"EADesktopSetup"=dword:00000001\r\n'
         ).encode()
-        dropped = rewritten.replace(b'"InstallSuccessful"="true"\r\n', b"", 2)
+        dropped = rewritten.replace(b'"InstallSuccessful"="true"\r\n', b"", 2).replace(b'"EADesktopSetup"=dword:00000001\r\n', b"")
         cases = {
             "signed_out": ({"ok": True, "signedIn": False}, dropped),
             "unsupported": ({"ok": True, "signedIn": True}, dropped),
@@ -2502,7 +2688,7 @@ class GameEnvironmentTest(unittest.TestCase):
                         record.write_bytes(before)
 
                     def failing_open(path, mode="r", *args, **kwargs):
-                        if failure == "registry copy" and path.name == "system.reg.droiddeck-tmp":
+                        if failure == "registry copy" and path.name.endswith(".droiddeck-tmp"):
                             real_open(path, "wb").close()
                             raise OSError("disk full")
                         return real_open(path, mode, *args, **kwargs)
@@ -2520,7 +2706,7 @@ class GameEnvironmentTest(unittest.TestCase):
                     self.assertEqual(reg.read_bytes(), b"WINE REGISTRY Version 2\n")
                     self.assertEqual(int(reg.stat().st_mtime), 1_700_000_000)
                     self.assertEqual(record.read_bytes() if record.exists() else None, before)
-                    self.assertFalse((Path(tmp) / "system.reg.droiddeck-tmp").exists())
+                    self.assertEqual(list(Path(tmp).glob("*.droiddeck-tmp")), [])
 
     def test_ea_markers_do_not_replace_a_registry_that_was_written_meanwhile(self):
         guards = [("HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\EA Desktop", "InstallSuccessful", "true")]
@@ -2548,7 +2734,7 @@ class GameEnvironmentTest(unittest.TestCase):
                     self.assertIn("registry changed meanwhile", log.getvalue())
                     self.assertEqual(reg.read_bytes(), written)
                     self.assertEqual(record.read_bytes() if record.exists() else None, before)
-                    self.assertFalse((Path(tmp) / "system.reg.droiddeck-tmp").exists())
+                    self.assertEqual(list(Path(tmp).glob("*.droiddeck-tmp")), [])
 
     def test_ea_markers_leave_the_registry_to_a_running_wineserver(self):
         guards = [("HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\EA Desktop", "InstallSuccessful", "true")]
@@ -2571,7 +2757,7 @@ class GameEnvironmentTest(unittest.TestCase):
                         self.assertFalse(edit())
                     self.assertIn("wineserver is running", log.getvalue())
                     self.assertEqual((reg.read_bytes(), record.read_bytes() if record.exists() else None), before)
-                    self.assertFalse((pfx / "system.reg.droiddeck-tmp").exists())
+                    self.assertEqual(list(pfx.glob("*.droiddeck-tmp")), [])
                     server.unlink()
                     self.assertTrue(edit())
 

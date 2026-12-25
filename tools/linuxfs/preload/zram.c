@@ -9,6 +9,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
 #include <sys/syscall.h>
@@ -267,9 +268,38 @@ static char *zr_find(char *text, char c, size_t n) {
 static char zr_ctl[ZR_PATH] = ZR_CTL;
 static char zr_hold[ZR_PATH + sizeof(".hold")];
 static char zr_resume[ZR_PATH + sizeof(".resume")];
+static char zr_moving[ZR_PATH + sizeof(".move")];
 
 static int zr_open(const char *path) {
   return (int)zr_sys(SYS_openat, AT_FDCWD, path, O_RDONLY | O_CLOEXEC, 0);
+}
+
+// Taken by whoever writes into another process, until the write is done. A mover holds it alone while it compares memory
+// and maps a file there, so such a write is over before the comparison or comes after the mapping. A mover holds it for
+// a few ms, so a writer that gets nothing for 2 s gives up. Returns 0, or the errno the write fails with: only a session
+// without the file, and so without a mover, is written to unlocked.
+__attribute__((visibility("hidden"))) int dd_write_lock(int *lock) {
+  *lock = -1;
+  int fd = zr_open(zr_moving);
+  if (fd < 0) return fd == -ENOENT ? 0 : -fd;
+  for (long waited = 0, step = 50;; step = step < 500 ? step * 2 : 1000) {
+    long got = zr_sys(SYS_flock, fd, LOCK_SH | LOCK_NB);
+    if (got == 0) {
+      *lock = fd;
+      return 0;
+    }
+    if (got != -EAGAIN && got != -EINTR) {
+      zr_sys(SYS_close, fd);
+      return (int)-got;
+    }
+    if (waited >= 2000000) {
+      zr_sys(SYS_close, fd);
+      return EAGAIN;
+    }
+    struct { long sec, nsec; } wait = {0, step * 1000};
+    zr_sys(SYS_nanosleep, &wait, 0);
+    waited += step;
+  }
 }
 
 // The number after a request's mode: kB to trim, or for a spill the resume count it was asked under.
@@ -327,12 +357,13 @@ static int zr_eligible(const char *line, int compress, unsigned long *start, uns
   *end = zr_hex(&p);
   if (*p++ != ' ' || p[0] != 'r' || p[3] != 'p') return 0;
   if (!compress) return 1;
-  if (p[1] != 'w') return 0;
+  int writable = p[1] == 'w';
+  if (p[2] == 'x' && !writable) return 0;
   for (int field = 0; field < 4; field++) {
     while (*p && *p != ' ') p++;
     while (*p == ' ') p++;
   }
-  return *p == 0 || zr_prefix(p, "[heap]") || zr_prefix(p, "[anon:");
+  return (writable || compress == 1) && (*p == 0 || zr_prefix(p, "[heap]") || zr_prefix(p, "[anon:"));
 }
 
 static long zr_field(const char *text, const char *key);
@@ -485,7 +516,7 @@ static unsigned long zr_walk(int mode, unsigned long want, unsigned long lo, uns
     while (done < want && zr_visits > 0 && (nl = zr_find(line, '\n', have - (size_t)(line - zr_maps))) != NULL) {
       *nl = 0;
       unsigned long s, e;
-      if (zr_eligible(line, mode != 0, &s, &e) && e > s) {
+      if (zr_eligible(line, mode, &s, &e) && e > s) {
         if (mode == 0) zr_read_back(pagemap, s, e);
         else if (mode == 1) zr_sys(SYS_madvise, s, e - s, MADV_PAGEOUT);
         else done += zr_trim(pagemap, s, e, want - done, mode == 3, lo, hi);
@@ -796,7 +827,8 @@ static void zr_mover(void) {
   int orders = zr_open_of(zr_tool, dd_spill.orders, O_RDONLY);
   int answers = zr_open_of(zr_tool, dd_spill.answers, O_WRONLY);
   int file = zr_open_of(zr_tool, dd_spill.file, O_RDONLY);
-  if (orders < 0 || answers < 0 || file < 0 || !zr_answer(answers, DD_MOVE_DONE, zr_sys(SYS_getpid))) return;
+  int lock = zr_open(zr_moving);
+  if (orders < 0 || answers < 0 || file < 0 || lock < 0 || !zr_answer(answers, DD_MOVE_DONE, zr_sys(SYS_getpid))) return;
   int held = 0;
   for (;;) {
     struct dd_move_order order;
@@ -805,9 +837,12 @@ static void zr_mover(void) {
     if (got <= 0) break;
     long result = -EINVAL, value = 0;
     if (order.what == DD_MOVE_HOLD && !held) {
-      result = zr_hold_all((long)order.value);
+      const int locked = zr_sys(SYS_flock, lock, LOCK_EX | LOCK_NB) == 0;
+      result = locked ? zr_hold_all((long)order.value) : DD_MOVE_LATER;
       held = result == DD_MOVE_DONE;
-      value = held ? zr_now_us() - zr_held_at : 0;
+      // LATER with the lock taken has stopped the threads and let them go again.
+      value = held || (locked && result == DD_MOVE_LATER && zr_held_at) ? zr_now_us() - zr_held_at : 0;
+      if (!held && result != DD_MOVE_STUCK) zr_sys(SYS_flock, lock, LOCK_UN);
     } else if (order.what == DD_MOVE_TABLE && held) {
       long room = zr_sys(SYS_mmap, 0, order.value, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
       if (room <= 0) break;
@@ -827,6 +862,7 @@ static void zr_mover(void) {
       for (result = 0; value < order.count && (result = zr_put(file, &runs[value])) == 0;) value++;
     } else if (order.what == DD_MOVE_GO && held) {
       zr_detach_all();
+      zr_sys(SYS_flock, lock, LOCK_UN);
       held = 0;
       result = 0;
       value = zr_now_us() - zr_held_at;
@@ -1255,6 +1291,15 @@ static int zr_status(char *text, long size, long *threads, long *filters) {
   return have > 0;
 }
 
+// Some programs look for a second thread before they go into a sandbox, so one that has none gets it only for a move,
+// which would otherwise keep it in this signal handler until the end.
+static int zr_may_start(long threads) {
+#if defined(__aarch64__) || defined(__x86_64__)
+  if (__atomic_load_n(&dd_spill.tool, __ATOMIC_ACQUIRE) != 0) return 1;
+#endif
+  return threads >= 2;
+}
+
 // Called by a restore before the threads run: a loaded session has one filter more than the program started with. One
 // that the program sets up for itself later still counts. zr_maps may hold what a thread was reading at the save.
 __attribute__((visibility("default"))) void dd_zram_restored(void) {
@@ -1265,7 +1310,7 @@ __attribute__((visibility("default"))) void dd_zram_restored(void) {
 
 static int zr_start(void) {
   long threads, filters;
-  if (!zr_status(zr_maps, sizeof(zr_maps), &threads, &filters) || threads < 2 || filters > zr_filters) return 0;
+  if (!zr_status(zr_maps, sizeof(zr_maps), &threads, &filters) || !zr_may_start(threads) || filters > zr_filters) return 0;
   if (zr_stack == NULL) {
     long base = zr_sys(ZR_MMAP, 0, ZR_STACK, PROT_READ | PROT_WRITE,
                        MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK | MAP_NORESERVE, -1, 0);
@@ -1388,6 +1433,8 @@ static void zr_paths(void) {
   size_t n = strlen(zr_ctl);
   memcpy(zr_hold, zr_ctl, n);
   memcpy(zr_hold + n, ".hold", sizeof(".hold"));
+  memcpy(zr_moving, zr_ctl, n);
+  memcpy(zr_moving + n, ".move", sizeof(".move"));
   memcpy(zr_resume, zr_ctl, n);
   memcpy(zr_resume + n, ".resume", sizeof(".resume"));
 }

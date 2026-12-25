@@ -26,6 +26,10 @@ import java.io.IOException
 import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.file.Files
+import java.nio.file.StandardOpenOption
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -181,7 +185,7 @@ class LinuxNetworkLinkComponent(
     private fun writeLink(properties: LinkProperties?, capabilities: NetworkCapabilities?) {
         val file = File(rootDir, LINK_FILE)
         try {
-            file.parentFile?.mkdirs()
+            GuestNameService.directoryIn(rootDir, "etc")
             replace(file, describe(properties, capabilities))
         } catch (e: IOException) {
             Log.w(TAG, "Could not publish the network link", e)
@@ -322,9 +326,11 @@ class LinuxNetworkLinkComponent(
             synchronized(WRITES) {
                 if (runCatching { file.isFile && file.readText() == text }.getOrDefault(false)) return
                 val staged = File(file.path + ".staged")
-                java.io.FileOutputStream(staged).use { out ->
-                    out.write(text.toByteArray())
-                    out.fd.sync()
+                Files.deleteIfExists(staged.toPath())
+                FileChannel.open(staged.toPath(), StandardOpenOption.WRITE, StandardOpenOption.CREATE_NEW).use { out ->
+                    val bytes = ByteBuffer.wrap(text.toByteArray())
+                    while (bytes.hasRemaining()) out.write(bytes)
+                    out.force(true)
                 }
                 if (!staged.renameTo(file)) throw IOException("Could not replace $file")
             }

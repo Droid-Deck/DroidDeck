@@ -122,7 +122,7 @@ internal object AgentTools {
     }.getOrDefault(false)
 
     private fun run(context: Context, command: List<String>): Result {
-        val child = runCatching { AgentHost.guest(context.applicationContext, command, connectAdb = false).start() }
+        val child = runCatching { AgentHost.guest(context.applicationContext, command, connectAdb = false) }
             .getOrElse { return Result(false, it.message.orEmpty()) }
         val output = StringBuffer()
         // The CLI can hold its output open past the deadline, so it is read beside the wait rather than before it.

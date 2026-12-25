@@ -33,6 +33,7 @@ object AddedGames {
         val single: Boolean = false,
         val linux: Boolean = false,
         val steamProgram: Boolean = true,
+        val mac: Boolean = false,
     ) {
         fun folderName(): String = folder.name
     }
@@ -681,6 +682,7 @@ object AddedGames {
             val sidecar = StoreGameSidecar.read(folder)?.let { com.droiddeck.launcher.stores.StoreLaunch.adopt(folder, it) }
             if (sidecar?.store == Store.ROCKSTAR && sidecar.launcher != com.droiddeck.launcher.stores.StoreLaunch.LAUNCHER) return
             sidecar?.takeIf { it.id.isNotEmpty() }?.let { SessionPrefs.followStoreGame(context, "${it.store.id}:${it.id}", folder.path) { old -> !File(old).exists() } }
+            if (sidecar?.isMac == true) { macGame(context, folder, sidecar)?.let(out::add); return }
             val ranking = rank(folder, reuse)
             val candidates = ranking.exes
             val picked = SessionPrefs.addedGameExe(context, folder.path)
@@ -739,6 +741,20 @@ object AddedGames {
                 linux = sidecar?.extra?.get(com.droiddeck.launcher.stores.StoreGameSidecar.PLATFORM) == com.droiddeck.launcher.stores.StoreGameSidecar.LINUX))
         }
     }
+
+    /** A macOS build runs under Machlator only, so none of the searching and picking of Windows programs applies. */
+    private fun macGame(context: Context, folder: File, sidecar: StoreGameSidecar): Game? {
+        val exe = sidecar.exeFile(folder).takeIf { it.isFile } ?: return null
+        val guestExe = guestPath(context, exe) ?: return null
+        val guestDir = guestPath(context, sidecar.workdir?.takeIf { it.isNotEmpty() }?.let { File(folder, it) } ?: folder) ?: return null
+        val crc = CRC32().apply { update(("\"$guestExe\"" + sidecar.title).toByteArray()) }.value
+        val appId = SessionPrefs.addedGameAppId(context, folder.path, crc or 0x80000000L)
+        return Game(folder, sidecar.title, exe, guestExe, guestDir, appId, (appId shl 32) or 0x02000000L, listOf(exe),
+            source = sidecar.store.id, storeId = sidecar.id, launchOptions = sidecar.args.joinToString(" ", transform = ::shellQuote), mac = true)
+    }
+
+    private fun shellQuote(arg: String): String =
+        if (arg.isNotEmpty() && arg.none { it.isWhitespace() || it in "\"'\\$`&|;<>()*?" }) arg else "'" + arg.replace("'", "'\\''") + "'"
 
     private class LoginUser(val id: String, val mostRecent: Boolean, val autoLogin: Boolean, val timestamp: Long)
 
@@ -832,6 +848,7 @@ object AddedGames {
             if (g.launchOptions.isNotEmpty()) json.append(",\"launch\":").append(quote(g.launchOptions))
             if (g.source != Library.ADDED) json.append(",\"store\":").append(quote(g.source))
             if (g.linux) json.append(",\"linux\":true")
+            if (g.mac) json.append(",\"mac\":true")
             if (!g.steamProgram) json.append(",\"route\":false")
             val art = AddedGameArt.resolve(context, g)
             val pieces = listOf("p" to art.portrait, "header" to art.header, "hero" to art.hero, "logo" to art.logo, "icon" to art.icon)

@@ -1175,6 +1175,10 @@ class SessionService : Service() {
                 deferred = snapshotSaving && savingGen == gen
                 saved = snapshotSaved
             }
+            if (program == null && !deferred && !saved) synchronized(stopLock) {
+                if (gen == sessionGen && SessionState.running && !SessionState.stopRequested)
+                    SessionState.endedByChildLimit = com.droiddeck.launcher.core.PhantomProcessLimit.noteSessionEnd(this, code)
+            }
             if (deferred) {
                 mainHandler.post {
                     if (snapshotSaving && savingGen == gen) exitDuringSave = code

@@ -44,6 +44,7 @@ internal fun BottomSessionPanel(mode: SecondScreenMode, actions: BottomPageActio
         } else CompositionLocalProvider(LocalChipMinWidth provides 96.dp, LocalCompactSettings provides true) {
             when (mode) {
                 SecondScreenMode.GUIDES -> GuidesPanel(actions.runningGame)
+                SecondScreenMode.FILES -> com.droiddeck.launcher.files.SessionFilesPanel()
                 SecondScreenMode.MIRROR -> MirrorPanel(actions)
                 SecondScreenMode.COMPANION -> CompanionPanel(actions.runningGame)
                 SecondScreenMode.STEAM_QAM -> SteamQamPanel()

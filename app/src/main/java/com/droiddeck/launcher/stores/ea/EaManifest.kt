@@ -56,6 +56,7 @@ class EaManifest(
                         if (name.equals("gameVersion", true)) {
                             version = parser.getAttributeValue(null, "version") ?: version
                         }
+                        if (stack.size == 1) version = parser.getAttributeValue(null, "gameVersion") ?: version
                         if (name.equals("launcher", true)) { path = ""; params = ""; trial = false }
                         if (name.equals("localeInfo", true)) locale = parser.getAttributeValue(null, "locale").orEmpty()
                     }

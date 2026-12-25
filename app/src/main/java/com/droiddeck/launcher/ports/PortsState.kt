@@ -163,6 +163,9 @@ object PortsState {
 
     fun jobId(portId: String, kind: JobKind) = "recomps-${kind.name.lowercase()}-$portId"
 
+    /** The queue keys of the store downloads that fetch from Steam; the other port jobs only carry its label. */
+    internal val steamFetches: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
     fun entry(portId: String, kind: JobKind): DownloadEntry? = StoresState.download("${Store.STEAM.id}:${jobId(portId, kind)}")
 
     fun active(portId: String, kind: JobKind): DownloadEntry? = entry(portId, kind)?.takeIf { it.isActive }
@@ -591,7 +594,10 @@ object PortsState {
         val gog = job.optJSONObject("gog")?.let { com.droiddeck.launcher.stores.download.SavedQueue.itemOf(it) }
         val entryKey = "${Store.STEAM.id}:${jobId(portId, JobKind.STORE)}"
         enqueue(app, portId, job.optString("cover").ifEmpty { null }, JobKind.STORE, job.getString("label"), job.optLong("bytes"), listOf(target),
-            { com.droiddeck.launcher.stores.download.SavedQueue.rememberJob(app, entryKey, job) }) {
+            {
+                if (gog == null) steamFetches.add(entryKey) else steamFetches.remove(entryKey)
+                com.droiddeck.launcher.stores.download.SavedQueue.rememberJob(app, entryKey, job)
+            }) {
             val starting = { markPartial(app, target.path) }
             val inner = gog?.let { com.droiddeck.launcher.stores.gog.GogExportJob(app, it, target, starting) }
                 ?: com.droiddeck.launcher.stores.steam.SteamExportJob(app, job.getInt("appId"), job.getString("os"), job.getString("branch"), target, starting)

@@ -52,14 +52,6 @@ elif [ "${DD_SNAPSHOTS:-0}" = 1 ] && [ -z "${DD_INSIDE:-}" ] && [ -z "${DD_RELAY
   unset _dd_i
 fi
 
-# Steam and its helpers share one session bus per session; an existing desktop bus is inherited.
-if [ "$mode" = steam ] && [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
-  case $(pgrep -af 'dbus-run-session|dbus-daemon.*--session|dbus-launch' 2>/dev/null) in
-    '') find /tmp -mindepth 1 -maxdepth 1 -name '.ctx_sock_*' -exec rm -f {} + 2>/dev/null ;;
-  esac
-  exec dbus-run-session -- "$0" "$mode" "$@"
-fi
-
 step() {
   local LC_NUMERIC=C now=$EPOCHREALTIME
   TZ=UTC printf '== STEP %(%H:%M:%S)T.%.3s %s\n' "${now%[.,]*}" "${now#*[.,]}" "$*"
@@ -113,7 +105,7 @@ dd_job() {
 # window's app by walking its process's parents) or its utility processes (the client only accepts
 # its transport from its own children).
 if [ "${DD_SPAWN_DAEMONS:-1}" = 1 ] && [ -n "${DD_SPAWN:-}" ]; then
-  export DD_HANDOFF=${DD_HANDOFF-xdg-desktop-portal:xdg-permission-store:xdg-desktop-portal-gtk:at-spi-bus-launcher:at-spi2-registryd:plasma_waitforname:bash+dd-job:droiddeck-log-writer:gamescope:gamescopereaper:droiddeck-session+steam:Xwayland:dbus-launch:droiddeck-agent:droiddeck-launcher-cores:droiddeck-pace-cores:droiddeck-documents:droiddeck-steam-games+watch:droiddeck-steam-compat:dbus-daemon+--nofork:proton:pipewire:wireplumber:PluginLoader:PluginLoader.real:xprop+-spy:gnudd:steamwebhelper+--type=renderer:wine:wine-preloader:wine64:wine64-preloader:wineserver:droiddeck-login1:droiddeck-snapd:droiddeck-polkitd:droiddeck-root+/usr/libexec/packagekitd:droiddeck-desktop-clipboard:droiddeck-ime:droiddeck-pad-defaults+--every:droiddeck-library-perms:droiddeck-clipboard:dbus-run-session:droiddeck-session-bus:startplasma-wayland:plasma_session:kwin_wayland_wrapper:kwin_wayland:kded6:ksmserver:kglobalacceld:plasmashell:krunner:org_kde_powerdevil:xembedsniproxy:kaccess:xsettingsd:kdeconnectd:kunifiedpush-distributor:kactivitymanagerd:xdg-desktop-portal-kde:dconf-service:polkit-kde-authentication-agent-1:plasma-welcome:kioworker}
+  export DD_HANDOFF=${DD_HANDOFF-xdg-desktop-portal:xdg-permission-store:xdg-desktop-portal-gtk:at-spi-bus-launcher:at-spi2-registryd:plasma_waitforname:bash+dd-job:droiddeck-log-writer:gamescope:gamescopereaper:droiddeck-session+steam:Xwayland:dbus-launch:droiddeck-agent:droiddeck-launcher-cores:droiddeck-pace-cores:droiddeck-documents:droiddeck-steam-games+watch:droiddeck-steam-compat:dbus-daemon+--nofork:proton:pipewire:wireplumber:PluginLoader:PluginLoader.real:xprop+-spy:gnudd:steamwebhelper+--type=renderer:wine:wine-preloader:wine64:wine64-preloader:wineserver:droiddeck-login1:droiddeck-snapd:droiddeck-polkitd:droiddeck-root+/usr/libexec/packagekitd:droiddeck-desktop-clipboard:droiddeck-ime:ibus-daemon:ibus-memconf:ibus-engine-pinyin:droiddeck-pad-defaults+--every:droiddeck-library-perms:droiddeck-clipboard:dbus-run-session:droiddeck-session-bus:startplasma-wayland:plasma_session:kwin_wayland_wrapper:kwin_wayland:kded6:ksmserver:kglobalacceld:plasmashell:krunner:org_kde_powerdevil:xembedsniproxy:kaccess:xsettingsd:kdeconnectd:kunifiedpush-distributor:kactivitymanagerd:xdg-desktop-portal-kde:dconf-service:polkit-kde-authentication-agent-1:plasma-welcome:kioworker}
   # The programs these start for the user (an app from the panel, a file opened in Dolphin)
   export DD_HANDOFF_LAUNCHERS=${DD_HANDOFF_LAUNCHERS-plasmashell:krunner:dolphin}
   # Each process's first parent, so that a process can reap the zombies it adopts as a subreaper, and
@@ -124,9 +116,20 @@ if [ "${DD_SPAWN_DAEMONS:-1}" = 1 ] && [ -n "${DD_SPAWN:-}" ]; then
 else
   unset DD_HANDOFF DD_HANDOFF_LAUNCHERS DD_PARENTS DD_REAP_ADOPTED
 fi
+stop_session_bus() {
+  [ -n "${_dd_bus:-}" ] || return 0
+  # Once the bus has ended, its number may be another program's.
+  if [ -n "${session_bus_pid:-}" ] &&
+     grep -qzxF -- "--address=unix:path=$_dd_bus" "/proc/$session_bus_pid/cmdline" 2>/dev/null; then
+    kill "$session_bus_pid" 2>/dev/null || :
+  fi
+  rm -f "$_dd_bus"
+  session_bus_pid= _dd_bus=
+}
 steam_setup_failed() {
   echo "== steam: the Steam client could not be set up (status $1)"
   [ -z "${DD_STEAM_EXIT_FILE:-}" ] || printf '%s\n' "$1" > "$DD_STEAM_EXIT_FILE"
+  stop_session_bus
   exit "$1"
 }
 if [ -n "${DD_LOG:-}" ] && [ -z "${DD_INSIDE:-}" ]; then
@@ -261,6 +264,8 @@ clear_stale_tmp() {
 [ -z "${DD_INSIDE:-}" ] && clear_stale_tmp
 if [ -z "${DD_INSIDE:-}" ]; then
   if [ "${DD_ZRAM:-0}" = 1 ]; then printf 0 > /tmp/.dd-zram; else rm -f /tmp/.dd-zram; fi
+  # Without this file nothing moves memory, and no write into another process has to wait for a move.
+  if [ "${DD_CLIENT_STORE:-1}" = 0 ]; then rm -f /tmp/.dd-zram.move; else : >> /tmp/.dd-zram.move; fi
   rm -f /tmp/.dd-zram.hold /tmp/.dd-zram.hold.*
   dd if=/dev/zero of=/tmp/.dd-clock bs=8 count=1 conv=notrunc status=none
 fi
@@ -782,6 +787,35 @@ prepare_arm_library() {
   fi
 }
 
+# Steam and its helpers share one session bus; an existing desktop bus is inherited. Without one
+# libdbus autolaunches a bus under the game, which never exits and Steam's reaper waits on it.
+# Started here, after DD_HANDOFF is set, so that the services it activates are handed off too.
+# droiddeck-tegra-xwayland starts one for its own session.
+if [ "$mode" = steam ] && [ "${DD_TEGRA_XWAYLAND:-0}" != 1 ]; then
+  if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+    _dd_bus=${XDG_RUNTIME_DIR:-/run/droiddeck}/bus-$$
+    rm -f "$_dd_bus"
+    dd_spawn dbus-daemon --session --address="unix:path=$_dd_bus" --nofork --nopidfile
+    session_bus_pid=$dd_spawned
+    _dd_until=$((${EPOCHREALTIME//[!0-9]/} + 5000000))
+    for ((_i = 0; (_dd_left = _dd_until - ${EPOCHREALTIME//[!0-9]/}) > 0; _i++)); do
+      ((_dd_left < 1000000)) || _dd_left=1000000
+      printf -v _dd_left '%d.%06d' $((_dd_left / 1000000)) $((_dd_left % 1000000))
+      # Where the install's path is long, the socket has another name on disk and only a connection finds it.
+      if [ -S "$_dd_bus" ] || { ((_i % 25 == 24)) && timeout "$_dd_left" dbus-send --bus="unix:path=$_dd_bus" --print-reply \
+          --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.GetId >/dev/null 2>&1; }; then
+        export DBUS_SESSION_BUS_ADDRESS="unix:path=$_dd_bus"
+        echo "== session bus up at $_dd_bus"
+        break
+      fi
+      nap 0.01
+    done
+    if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+      echo "== session bus did not come up; programs may start their own"
+    fi
+  fi
+fi
+
 if [ -z "${DD_INSIDE:-}" ]; then
   unset DD_ARM_SETUP DD_ARM_WORKER
   if [ "$mode" = steam ] && [ "${DD_TEGRA_XWAYLAND:-0}" != 1 ] && [[ ${DD_GAMESCOPE_BACKEND:-wayland} = @(wayland|sdl) ]]; then
@@ -973,6 +1007,7 @@ if [ -z "${DD_INSIDE:-}" ]; then
       rm -f "$DD_ARM_SETUP"
     fi
     /usr/local/bin/droiddeck-pipewire stop
+    stop_session_bus
     exit $_dd_status
   fi
   exec gamescope "${args[@]}" -- "$0" "$mode" "$@"
@@ -1663,15 +1698,75 @@ case $mode in
             _dd_store_by=$_by
             step "memory: moves to storage go by $_by"
           fi
-          [ "$_dd_force" != 1 ] || return 0
-          [ "$_dd_file" -lt 0 ] || [ "$_dd_file" -ge $((_ram / $2)) ] || return 0
-          if [ "$_dd_psi" -ge 0 ]; then
-            [ "$_dd_psi" -ge "$1" ]
+          if [ "$_dd_force" = 1 ]; then
+            _dd_store_why="available $((_dd_available / 1024)) MB, under $((_dd_floor / 2048)) MB"
+          elif [ "$_dd_file" -ge 0 ] && [ "$_dd_file" -lt $((_ram / $2)) ]; then
+            _dd_store_why="file cache $((_dd_file / 1024)) MB, under $((_ram / $2 / 1024)) MB"
+          elif [ "$_dd_psi" -ge "$1" ]; then
+            _dd_store_why="stalls $_dd_psi, limit $1 (hundredths of a percent)"
+          elif [ "$_dd_psi" -lt 0 ] && [ "$_dd_rate" -ge $((32 * 1024)) ]; then
+            _dd_store_why="memory falling $((_dd_rate / 1024)) MB/s, limit 32"
           else
-            [ "$_dd_rate" -ge $((32 * 1024)) ]
+            return 1
           fi
         }
-        # While a game is in front, what Steam's web helpers do not use goes to a file: first they give their memory to
+        # ddspill and the job beside this loop stop once this file is there.
+        dd_store_end() {
+          [ -n "$_dd_store_pid" ] && [ ! -e /tmp/.dd-zram.store.end ] && kill -0 "$_dd_store_pid" 2>/dev/null || return 0
+          : > /tmp/.dd-zram.store.end
+          step "memory: move to storage ends early: $1"
+        }
+        dd_front_known() { [ "${#_dd_front[@]}" -gt 0 ] && [ "$_dd_blind" = 0 ]; }
+        # The program in front and what it is still the parent of, whatever their names. An orphan is not recognized.
+        dd_of_front() {
+          local _q=$1 _s _n
+          [ "${#_dd_front[@]}" -gt 0 ] || return 1
+          [ -z "${_dd_image[$_q]:-}" ] || [ -z "${_dd_front[${_dd_image[$_q]}]:-}" ] || return 0
+          for ((_n = 0; _n < 32 && _q > 1; _n++)); do
+            [ -z "${_dd_front[$_q]:-}" ] || return 0
+            { IFS= read -r _s < "/proc/$_q/stat"; } 2>/dev/null || return 1
+            _s=${_s##*) }
+            _s=${_s#* }
+            _q=${_s%% *}
+          done
+          return 1
+        }
+        # Which processes of the session have memory that a game leaves unused, by the first 15 letters of their names. Not
+        # the game, gamescope or sound, nor Xwayland and wineserver, which a frame of the game waits for. Steam comes last:
+        # it reads the controllers.
+        dd_store_list() {
+          local _p _name _steam=() _rest=()
+          _helpers=() _dd_store_names=()
+          dd_game_windows
+          for _p in "${_dd_client[@]}" "${_dd_others[@]}" "${_dd_pids[@]:${#_dd_client[@]}}"; do
+            ! dd_of_front "$_p" || continue
+            { IFS= read -r _name < "/proc/$_p/comm"; } 2>/dev/null || continue
+            case $_name in
+              steamwebhelper) _helpers+=("$_p") ;;
+              steam) _steam+=("$_p") ;;
+              steam.exe|explorer.exe|services.exe|winedevice.exe|plugplay.exe|svchost.exe|rpcss.exe|\
+              UnityCrashHandl|crashpad_handle|python3) _rest+=("$_p") ;;
+              *) continue ;;
+            esac
+            _dd_store_names[$_p]=$_name
+          done
+          # Without knowing what is in front, any of the others may be the game.
+          _dd_store_left=()
+          if ! dd_front_known; then
+            [ "$_dd_store_step" = 2 ] || _dd_store_left=("${_rest[@]}" "${_steam[@]}")
+            _rest=() _steam=()
+          fi
+          # Once per game is enough for all but the web pages, unless a move ended early.
+          if [ "$_dd_store_step" != 2 ]; then
+            [ "${#_helpers[@]}" = 0 ] || _helpers+=("${_rest[@]}" "${_steam[@]}")
+          elif [ -e /tmp/.dd-zram.store.again ]; then
+            local _again=" $(tr '\n' ' ' < /tmp/.dd-zram.store.again 2>/dev/null)"
+            for _p in "${_rest[@]}" "${_steam[@]}"; do [[ $_again != *" $_p "* ]] || _helpers+=("$_p"); done
+            # What is left out of this pass stays listed.
+            for _p in $_again; do [[ " ${_helpers[*]} " == *" $_p "* ]] || _dd_store_left+=("$_p"); done
+          fi
+        }
+        # While a game is in front, what Steam and the services around it do not use goes to a file: first they give their memory to
         # zram, and what they have not read back two minutes later is moved there. Runs beside this loop.
         dd_client_store() {
           [ -x /usr/local/bin/ddspill ] && [ "${DD_CLIENT_STORE:-1}" != 0 ] || return 0
@@ -1682,32 +1777,45 @@ case $mode in
           if [ /tmp/.dd-clock-shift -nt /tmp/.dd-zram.store.loaded ]; then
             printf 1 > /tmp/.dd-zram.store.loaded
             [ -z "$_dd_store_pid" ] || : > /tmp/.dd-zram.store.end
+            [ -z "$_dd_store_pid" ] || step "memory: move to storage ends early: the session was loaded"
             _dd_store_pid= _dd_store_from=$SECONDS _dd_store_step=0
           fi
           if [ "$_dd_game" != 1 ] || [ "$_dd_focus" != 0 ] || [ "$_dd_store_apps" != "$_dd_apps" ]; then
-            [ -z "$_dd_store_pid" ] || ! kill -0 "$_dd_store_pid" 2>/dev/null || : > /tmp/.dd-zram.store.end
+            dd_store_end "game $_dd_game, focus $_dd_focus, apps$_dd_apps"
             _dd_store_apps=$_dd_apps _dd_store_from=$SECONDS _dd_store_step=0
             return 0
           fi
           [ ! -e /tmp/.dd-zram.hold ] || return 0
           if [ -n "$_dd_store_pid" ] && kill -0 "$_dd_store_pid" 2>/dev/null; then
-            ! dd_store_strained 2000 30 || : > /tmp/.dd-zram.store.end
+            ! dd_store_strained 2000 30 || dd_store_end "$_dd_store_why"
             return 0
           fi
-          local _wait=60 _p _i _name _helpers=()
+          local _wait=60 _p _i _name _ms _room=$_dd_swap_room _helpers=() _ask=()
           case $_dd_store_step in 1) _wait=120 ;; 2) _wait=600 ;; esac
           [ $((SECONDS - _dd_store_from)) -ge "$_wait" ] || return 0
-          ! dd_store_strained 500 20 || return 0
-          for _p in "${_dd_client[@]}"; do
-            { IFS= read -r _name < "/proc/$_p/comm"; } 2>/dev/null && [ "$_name" = steamwebhelper ] && _helpers+=("$_p")
-          done
+          if dd_store_strained 500 20; then
+            [ "$_dd_store_off" = "$_dd_store_step" ] || step "memory: move to storage put off: $_dd_store_why"
+            _dd_store_off=$_dd_store_step
+            return 0
+          fi
+          _dd_store_off=
+          dd_store_list
           [ "${#_helpers[@]}" -gt 0 ] || return 0
           _dd_store_from=$SECONDS
           if [ "$_dd_store_step" = 0 ]; then
             _dd_store_step=1
             # They give up all they have. Where zram has no room for that, only what Android has put there already moves.
-            dd_zram_usage "${_helpers[@]}" > /dev/null
-            [ "$_dd_anon" -le "$_dd_swap_room" ] || return 0
+            for _p in "${_helpers[@]}"; do
+              dd_zram_usage "$_p" > /dev/null
+              [ "$_dd_anon" -le "$_room" ] || continue
+              _room=$((_room - _dd_anon))
+              _ask+=("$_p")
+            done
+            _helpers=("${_ask[@]}")
+            if [ "${#_helpers[@]}" = 0 ]; then
+              step "memory: nothing paged out before the move: zram room $((_dd_swap_room / 1024)) MB"
+              return 0
+            fi
             for _p in "${_helpers[@]}"; do rm -f "/tmp/.dd-zram.ack.$_p"; done
             printf 1 > /tmp/.dd-zram || return 0
             kill -URG "${_helpers[@]}" 2>/dev/null || :
@@ -1723,12 +1831,34 @@ case $mode in
             [ "$_dd_store_step" = 1 ] || [ "$_dd_swap" -ge $((64 * 1024)) ] || return 0
             _dd_store_step=2
             for _p in "${_helpers[@]}"; do rm -f "/tmp/.dd-zram.ack.$_p"; done
-            rm -f /tmp/.dd-zram.store.end
+            rm -f /tmp/.dd-zram.store.end /tmp/.dd-zram.store.again
+            [ "${#_dd_store_left[@]}" = 0 ] || printf '%s\n' "${_dd_store_left[@]}" > /tmp/.dd-zram.store.again
             (
+              _i=0
               for _p in "${_helpers[@]}"; do
-                [ ! -e /tmp/.dd-zram.store.end ] || break
-                _name=$(/usr/local/bin/ddspill "$_p" /var/tmp 512 2>&1 | tail -n 1)
-                step "memory: web helper $_p to storage: ${_name:-ended}"
+                # Those not reached are tried again as well.
+                [ ! -e /tmp/.dd-zram.store.end ] || { printf '%s\n' "${_helpers[@]:_i}" >> /tmp/.dd-zram.store.again; break; }
+                _i=$((_i + 1))
+                # It may have started another program since.
+                { IFS= read -r _name < "/proc/$_p/comm"; } 2>/dev/null && [ "$_name" = "${_dd_store_names[$_p]}" ] || continue
+                # Chromium's zygotes never answer, and each one asked costs seconds.
+                ! grep -qsa -e --type=zygote "/proc/$_p/cmdline" || continue
+                # How many ms a stop may take. Steam passes the controllers on, and has too many threads for less.
+                # The player may have switched to it since the list was made.
+                if [ "${_dd_store_names[$_p]}" != steamwebhelper ]; then
+                  dd_game_windows
+                  if ! dd_front_known || dd_of_front "$_p"; then
+                    echo "$_p" >> /tmp/.dd-zram.store.again
+                    continue
+                  fi
+                fi
+                case ${_dd_store_names[$_p]} in steamwebhelper) _ms= ;; steam) _ms=8 ;; *) _ms=3 ;; esac
+                _st=0
+                _name=$(/usr/local/bin/ddspill "$_p" /var/tmp 512 $_ms 2>&1) || _st=$?
+                _name=${_name##*$'\n'}
+                step "memory: ${_dd_store_names[$_p]} $_p to storage: ${_name:-ended}"
+                # 1: a step failed. 5: ddspill could not work on it now. Over 128: it was killed.
+                case $_ms:$_st:${_name:-} in [0-9]*:[15]:*|[0-9]*:1[2-9][0-9]:*|[0-9]*:*moved*"stopped early"*) echo "$_p" >> /tmp/.dd-zram.store.again ;; esac
               done
             ) &
             _dd_store_pid=$!
@@ -1809,6 +1939,7 @@ case $mode in
           [ "$_dd_need" -gt 0 ] || dd_client_readback
           dd_client_store
         }
+        declare -A _dd_store_names=()
         declare -A _dd_deaf=() _dd_preloaded=() _dd_added=()
         _dd_blind=0
         _dd_scan_at=-5 _dd_playing_at=-5 _dd_session_at=-1 _dd_session=() _dd_focus=1 _dd_away=
@@ -1817,7 +1948,7 @@ case $mode in
         _dd_trim_at=-30 _dd_back_at=-30 _dd_forced_at=-10 _dd_full_at=-60 _dd_noted_at=-5
         _dd_rest=0 _dd_rest_until=0 _dd_rest_available=0
         _dd_game=0 _dd_launch_poll_until=0
-        _dd_store_apps= _dd_store_from=0 _dd_store_step=0 _dd_store_pid= _dd_store_asked=-30 _dd_store_by= _dd_file=-1
+        _dd_store_apps= _dd_store_from=0 _dd_store_step=0 _dd_store_pid= _dd_store_asked=-30 _dd_store_by= _dd_store_why= _dd_store_off= _dd_file=-1
         while kill -0 "$dd_session_pid" 2>/dev/null; do
           dd_memory_tick
           dd_memory_poll_interval
@@ -2112,24 +2243,6 @@ case $mode in
       exit 69
     fi
     echo "== sleep: login1 ready, Android session pause/resume available"
-    # Without a session bus libdbus autolaunches one under the game; it never exits and Steam's
-    # reaper waits on it, so the launch or exit never finishes.
-    if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
-      _dd_bus=${XDG_RUNTIME_DIR:-/run/droiddeck}/bus
-      rm -f "$_dd_bus"
-      dd_spawn dbus-daemon --session --address="unix:path=$_dd_bus" --nofork --nopidfile
-      for ((_i = 0; _i < 500; _i++)); do
-        [ -S "$_dd_bus" ] && break
-        nap 0.01
-      done
-      if [ -S "$_dd_bus" ]; then
-        export DBUS_SESSION_BUS_ADDRESS="unix:path=$_dd_bus"
-        echo "== session bus up at $_dd_bus"
-      else
-        echo "== session bus did not come up; programs may start their own"
-      fi
-    fi
-
     # Finish registry writes before Steam or its compatibility watcher can launch Wine.
     if [ -n "${DD_ARM_WORKER:-}" ]; then
       while [ ! -s "$DD_ARM_SETUP" ] && kill -0 "$DD_ARM_WORKER" 2>/dev/null; do nap 0.01; done

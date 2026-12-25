@@ -2,6 +2,7 @@
 //! refresh token, then answer the store's requests (PICS, depot keys, manifest request codes,
 //! CDN servers, free licenses) as blocking calls with timeouts.
 
+use crate::steam::transport::Transport;
 use crate::steam::cm_client::{
     CMClientCore, ClientState, OutboundProtoMessage, OutboundServiceCall,
 };
@@ -34,6 +35,10 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const LOGON_TIMEOUT: Duration = Duration::from_secs(20);
 const LICENSE_LIST_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_CM_ATTEMPTS: usize = 4;
+const APP_INFO_ATTEMPTS: u32 = 3;
+const APP_INFO_PAUSE: Duration = Duration::from_secs(1);
+/// A caller cannot be cancelled while it plans, so an answer that took longer is not asked for again.
+const APP_INFO_RETRY_WITHIN: Duration = Duration::from_secs(5);
 const MAX_RESOLVE_ATTEMPTS: u32 = 4;
 const ERESULT_OK: i32 = 1;
 /// EResults after which another CM is worth a try (the token itself was not refused).
@@ -50,6 +55,10 @@ pub struct Session {
 }
 
 static SESSION: Mutex<Option<Arc<Session>>> = Mutex::new(None);
+
+fn asks_again(attempt: u32, taken: Duration) -> bool {
+    attempt < APP_INFO_ATTEMPTS && taken < APP_INFO_RETRY_WITHIN
+}
 
 pub fn eresult_name(eresult: i32) -> &'static str {
     match eresult {
@@ -78,12 +87,18 @@ pub fn current() -> Option<Arc<Session>> {
 }
 
 /// Logs on with `login` unless a live session exists; returns the live session.
-pub fn sign_in(login: &SavedLogin, ca_bundle_path: &str) -> Result<Arc<Session>, String> {
+pub fn sign_in(
+    login: &SavedLogin,
+    ca_bundle_path: &str,
+    stop: &dyn Fn() -> bool,
+) -> Result<Arc<Session>, String> {
     if let Some(live) = current() {
         return Ok(live);
     }
     sign_out();
-    let runtime = connect_and_logon(login, ca_bundle_path)?;
+    let urls = cm_urls(ca_bundle_path);
+    let transport = || -> Box<dyn Transport> { Box::new(WsConnection::new()) };
+    let runtime = connect_and_logon(&urls, login, ca_bundle_path, stop, &transport)?;
     let steam_id = runtime.core().steam_id();
     let session = Arc::new(Session {
         runtime,
@@ -144,15 +159,21 @@ fn wait_until(timeout: Duration, mut done: impl FnMut() -> bool) -> bool {
     }
 }
 
-fn connect_and_logon(
+/// Logs on to the first of `urls` that takes it; `cancelled` once `stop` says so, between waits too.
+pub(crate) fn connect_and_logon(
+    urls: &[String],
     login: &SavedLogin,
     ca_bundle_path: &str,
+    stop: &dyn Fn() -> bool,
+    transport: &dyn Fn() -> Box<dyn Transport>,
 ) -> Result<Arc<CMClientRuntime>, String> {
-    let urls = cm_urls(ca_bundle_path);
     let mut last_error = "logon_failed: no CM server".to_string();
     for url in urls.iter().take(MAX_CM_ATTEMPTS) {
+        if stop() {
+            return Err("cancelled".to_string());
+        }
         let core = Arc::new(CMClientCore::default());
-        let runtime = CMClientRuntime::new(Arc::clone(&core), Box::new(WsConnection::new()));
+        let runtime = CMClientRuntime::new(Arc::clone(&core), transport());
         if !ca_bundle_path.is_empty() {
             runtime.set_ca_bundle_path(ca_bundle_path);
         }
@@ -160,7 +181,14 @@ fn connect_and_logon(
             last_error = "logon_failed: connect".to_string();
             continue;
         }
-        if !wait_until(CONNECT_TIMEOUT, || core.state() == ClientState::Connected) {
+        let connected = wait_until(CONNECT_TIMEOUT, || {
+            stop() || core.state() == ClientState::Connected
+        });
+        if stop() {
+            runtime.disconnect();
+            return Err("cancelled".to_string());
+        }
+        if !connected {
             runtime.disconnect();
             last_error = "logon_failed: CM did not answer".to_string();
             continue;
@@ -174,17 +202,26 @@ fn connect_and_logon(
         }
         runtime.flush_outbound();
         let settled = wait_until(LOGON_TIMEOUT, || {
-            core.state() == ClientState::LoggedOn
+            stop()
+                || core.state() == ClientState::LoggedOn
                 || core.last_logon_eresult() != 0
                 || core.state() == ClientState::Disconnected
         });
+        if stop() {
+            runtime.disconnect();
+            return Err("cancelled".to_string());
+        }
         if core.state() == ClientState::LoggedOn {
             crate::steam::log(&format!(
                 "logged on steam_id={} cell={}",
                 core.steam_id(),
                 core.cell_id()
             ));
-            wait_until(LICENSE_LIST_TIMEOUT, || core.license_list().is_some());
+            wait_until(LICENSE_LIST_TIMEOUT, || stop() || core.license_list().is_some());
+            if stop() {
+                runtime.disconnect();
+                return Err("cancelled".to_string());
+            }
             return Ok(runtime);
         }
         let eresult = core.last_logon_eresult();
@@ -208,6 +245,46 @@ fn connect_and_logon(
     Err(last_error)
 }
 
+/// Runs `fetch` for every target on a few threads; none is started once `stop` says so.
+fn fetch_each(
+    targets: Vec<usize>,
+    stop: &(dyn Fn() -> bool + Sync),
+    fetch: &(dyn Fn(usize) -> Option<Vec<u8>> + Sync),
+) -> Vec<(usize, Vec<u8>)> {
+    let workers = targets.len().clamp(1, 8);
+    let queue = Mutex::new(targets.into_iter());
+    let results: Mutex<Vec<(usize, Vec<u8>)>> = Mutex::new(Vec::new());
+    thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| loop {
+                let next = queue.lock().expect("queue poisoned").next();
+                let Some(idx) = next.filter(|_| !stop()) else {
+                    return;
+                };
+                if let Some(buffer) = fetch(idx) {
+                    results.lock().expect("results poisoned").push((idx, buffer));
+                }
+            });
+        }
+    });
+    results.into_inner().expect("results poisoned")
+}
+
+fn await_answer(
+    rx: &mpsc::Receiver<Option<(i32, Vec<u8>)>>,
+    timeout: Duration,
+    stop: &dyn Fn() -> bool,
+) -> Option<(i32, Vec<u8>)> {
+    let deadline = Instant::now() + timeout + Duration::from_secs(1);
+    loop {
+        match rx.recv_timeout(STOP_POLL) {
+            Ok(answer) => return answer,
+            Err(mpsc::RecvTimeoutError::Timeout) if !stop() && Instant::now() < deadline => {}
+            Err(_) => return None,
+        }
+    }
+}
+
 pub enum KeyResolution {
     Granted(Vec<u8>),
     AccessDenied,
@@ -223,6 +300,18 @@ pub enum CodeResolution {
 }
 
 impl Session {
+    #[cfg(test)]
+    pub(crate) fn for_test(runtime: Arc<CMClientRuntime>) -> Session {
+        Session {
+            runtime,
+            account: String::new(),
+            steam_id: 0,
+            ca_bundle_path: String::new(),
+            library: Mutex::new(None),
+            library_generation: std::sync::atomic::AtomicU64::new(0),
+        }
+    }
+
     pub fn is_logged_on(&self) -> bool {
         self.runtime.core().state() == ClientState::LoggedOn
     }
@@ -244,7 +333,20 @@ impl Session {
     where
         F: FnOnce(&CMClientCore, u64) -> Option<OutboundProtoMessage>,
     {
-        if !self.is_logged_on() {
+        self.proto_response_until(timeout, &|| false, build)
+    }
+
+    /// [`Self::proto_response`], given up as soon as `stop` says so.
+    fn proto_response_until<F>(
+        &self,
+        timeout: Duration,
+        stop: &dyn Fn() -> bool,
+        build: F,
+    ) -> Option<(i32, Vec<u8>)>
+    where
+        F: FnOnce(&CMClientCore, u64) -> Option<OutboundProtoMessage>,
+    {
+        if !self.is_logged_on() || stop() {
             return None;
         }
         let job_id = self.runtime.next_job_id();
@@ -261,9 +363,7 @@ impl Session {
             return None;
         }
         self.runtime.flush_outbound();
-        rx.recv_timeout(timeout + Duration::from_secs(1))
-            .ok()
-            .flatten()
+        await_answer(&rx, timeout, stop)
     }
 
     fn service_response<F>(&self, timeout: Duration, build: F) -> Option<(i32, Vec<u8>)>
@@ -300,14 +400,7 @@ impl Session {
             return None;
         }
         self.runtime.flush_outbound();
-        let deadline = Instant::now() + timeout + Duration::from_secs(1);
-        loop {
-            match rx.recv_timeout(STOP_POLL) {
-                Ok(answer) => return answer,
-                Err(mpsc::RecvTimeoutError::Timeout) if !stop() && Instant::now() < deadline => {}
-                Err(_) => return None,
-            }
-        }
+        await_answer(&rx, timeout, stop)
     }
 
     pub fn pics_access_tokens(
@@ -315,7 +408,16 @@ impl Session {
         packages: Vec<u32>,
         apps: Vec<u32>,
     ) -> Option<CMsgClientPICSAccessTokenResponse> {
-        let (eresult, body) = self.proto_response(REQUEST_TIMEOUT, |core, job| {
+        self.pics_access_tokens_until(packages, apps, &|| false)
+    }
+
+    fn pics_access_tokens_until(
+        &self,
+        packages: Vec<u32>,
+        apps: Vec<u32>,
+        stop: &dyn Fn() -> bool,
+    ) -> Option<CMsgClientPICSAccessTokenResponse> {
+        let (eresult, body) = self.proto_response_until(REQUEST_TIMEOUT, stop, |core, job| {
             core.build_pics_access_tokens(packages, apps, job)
         })?;
         if eresult <= 0 {
@@ -330,18 +432,37 @@ impl Session {
         packages: Vec<PicsPackageInfoReq>,
         apps: Vec<PicsAppInfoReq>,
     ) -> Option<CMsgClientPICSProductInfoResponse> {
-        let (eresult, body) = self.proto_response(Duration::from_secs(60), |core, job| {
+        self.pics_product_info_until(packages, apps, &|| false)
+    }
+
+    pub(crate) fn pics_product_info_until(
+        &self,
+        packages: Vec<PicsPackageInfoReq>,
+        apps: Vec<PicsAppInfoReq>,
+        stop: &(dyn Fn() -> bool + Sync),
+    ) -> Option<CMsgClientPICSProductInfoResponse> {
+        let (eresult, body) = self.proto_response_until(Duration::from_secs(60), stop, |core, job| {
             core.build_pics_product_info(packages, apps, false, job)
         })?;
         if eresult <= 0 {
             return None;
         }
         let mut response = CMsgClientPICSProductInfoResponse::deserialize(&body)?;
-        self.hydrate_http_appinfo(&mut response);
+        if stop() {
+            return None;
+        }
+        self.hydrate_http_appinfo(&mut response, stop);
+        if stop() {
+            return None;
+        }
         Some(response)
     }
 
-    fn hydrate_http_appinfo(&self, response: &mut CMsgClientPICSProductInfoResponse) {
+    fn hydrate_http_appinfo(
+        &self,
+        response: &mut CMsgClientPICSProductInfoResponse,
+        stop: &(dyn Fn() -> bool + Sync),
+    ) {
         if response.http_host.is_empty() {
             return;
         }
@@ -356,42 +477,54 @@ impl Session {
         if targets.is_empty() {
             return;
         }
-        let queue = Mutex::new(targets.into_iter());
-        let results: Mutex<Vec<(usize, Vec<u8>)>> = Mutex::new(Vec::new());
         let apps = &response.apps;
-        let workers = queue.lock().expect("queue poisoned").len().clamp(1, 8);
-        thread::scope(|scope| {
-            for _ in 0..workers {
-                scope.spawn(|| loop {
-                    let next = queue.lock().expect("queue poisoned").next();
-                    let Some(idx) = next else {
-                        return;
-                    };
-                    let app = &apps[idx];
-                    if let Some(buffer) = crate::steam::cdn::fetch_appinfo(
-                        &host,
-                        app.appid,
-                        &app.sha,
-                        &self.ca_bundle_path,
-                        REQUEST_TIMEOUT,
-                    ) {
-                        results
-                            .lock()
-                            .expect("results poisoned")
-                            .push((idx, buffer));
-                    }
-                });
-            }
+        let results = fetch_each(targets, stop, &|idx| {
+            let app = &apps[idx];
+            crate::steam::cdn::fetch_appinfo(
+                &host,
+                app.appid,
+                &app.sha,
+                &self.ca_bundle_path,
+                REQUEST_TIMEOUT,
+            )
         });
-        for (idx, buffer) in results.into_inner().expect("results poisoned") {
+        for (idx, buffer) in results {
             response.apps[idx].buffer = buffer;
         }
     }
 
-    /// The app's appinfo (`appinfo` node), with its PICS access token.
-    pub fn app_info(&self, app_id: u32) -> Option<KVNode> {
-        let token = self
-            .pics_access_tokens(Vec::new(), vec![app_id])
+    /// The app's appinfo (`appinfo` node), with its PICS access token. An answer that does not
+    /// carry it is asked again, and why is logged. Nothing more is asked once `stop` says so.
+    pub fn app_info(&self, app_id: u32, stop: &(dyn Fn() -> bool + Sync)) -> Option<KVNode> {
+        let started = Instant::now();
+        for attempt in 1..=APP_INFO_ATTEMPTS {
+            if stop() {
+                break;
+            }
+            let miss = match self.app_info_once(app_id, stop) {
+                Ok(info) => return Some(info),
+                Err(miss) => miss,
+            };
+            crate::steam::log(&format!("appinfo app={app_id} attempt={attempt}: {miss}"));
+            if !asks_again(attempt, started.elapsed()) || !self.is_logged_on() {
+                break;
+            }
+            let resume = Instant::now() + APP_INFO_PAUSE;
+            while Instant::now() < resume && !stop() {
+                thread::sleep(STOP_POLL);
+            }
+        }
+        None
+    }
+
+    fn app_info_once(
+        &self,
+        app_id: u32,
+        stop: &(dyn Fn() -> bool + Sync),
+    ) -> Result<KVNode, &'static str> {
+        let tokens = self.pics_access_tokens_until(Vec::new(), vec![app_id], stop);
+        let tokens_answered = tokens.is_some();
+        let token = tokens
             .and_then(|r| {
                 r.app_access_tokens
                     .iter()
@@ -399,28 +532,48 @@ impl Session {
                     .map(|t| t.access_token)
             })
             .unwrap_or(0);
-        let response = self.pics_product_info(
-            Vec::new(),
-            vec![PicsAppInfoReq {
-                appid: app_id,
-                access_token: token,
-                only_public_obsolete: false,
-            }],
-        )?;
+        let response = self
+            .pics_product_info_until(
+                Vec::new(),
+                vec![PicsAppInfoReq {
+                    appid: app_id,
+                    access_token: token,
+                    only_public_obsolete: false,
+                }],
+                stop,
+            )
+            .ok_or("no product info answer")?;
         let app = response
             .apps
             .into_iter()
-            .find(|a| a.appid == app_id && !a.buffer.is_empty())?;
-        let root = crate::steam::vdf::parse_auto(&app.buffer)?;
-        Some(crate::steam::plan::appinfo_root(&root).clone())
+            .find(|a| a.appid == app_id)
+            .ok_or("not in the product info answer")?;
+        if app.buffer.is_empty() {
+            return Err(if app.missing_token && !tokens_answered {
+                "no access token answer"
+            } else if app.missing_token {
+                "access token missing"
+            } else if !app.sha.is_empty() {
+                "appinfo download over HTTP failed"
+            } else {
+                "empty appinfo"
+            });
+        }
+        let root = crate::steam::vdf::parse_auto(&app.buffer).ok_or("unreadable appinfo")?;
+        Ok(crate::steam::plan::appinfo_root(&root).clone())
     }
 
     pub fn library(&self) -> Result<Arc<Library>, String> {
+        self.library_until(&|| false)
+    }
+
+    /// [`Self::library`], whose load is given up once `stop` says so.
+    pub fn library_until(&self, stop: &(dyn Fn() -> bool + Sync)) -> Result<Arc<Library>, String> {
         if let Some(lib) = self.library.lock().expect("library poisoned").as_ref() {
             return Ok(Arc::clone(lib));
         }
         let generation = self.library_generation.load(Ordering::Acquire);
-        let lib = Arc::new(Library::load(self)?);
+        let lib = Arc::new(Library::load(self, stop)?);
         self.publish_library(generation, &lib);
         Ok(lib)
     }
@@ -607,5 +760,36 @@ impl TokenSource for Session {
             token: answer.token,
             valid_for: Duration::from_secs(answer.expiration_time.into()).checked_sub(now).filter(|d| !d.is_zero()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn appinfo_is_only_asked_again_after_a_quick_miss() {
+        assert!(asks_again(1, Duration::from_secs(1)));
+        assert!(!asks_again(1, REQUEST_TIMEOUT));
+        assert!(!asks_again(APP_INFO_ATTEMPTS, Duration::ZERO));
+    }
+}
+
+#[cfg(test)]
+mod fetch_tests {
+    use super::fetch_each;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+
+    #[test]
+    fn no_fetch_is_started_after_a_cancel() {
+        let cancelled = AtomicBool::new(false);
+        let fetched = AtomicUsize::new(0);
+        fetch_each((0..40).collect(), &|| cancelled.load(SeqCst), &|_| {
+            fetched.fetch_add(1, SeqCst);
+            cancelled.store(true, SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            None
+        });
+        assert!(fetched.load(SeqCst) <= 8, "{}", fetched.load(SeqCst));
     }
 }
