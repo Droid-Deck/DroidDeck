@@ -1,7 +1,6 @@
 #ifndef DROIDDECK_GUEST_DNS_PORT_H
 #define DROIDDECK_GUEST_DNS_PORT_H
 
-#include <fcntl.h>
 #include <stdbool.h>
 #include <netinet/in.h>
 #include <stdint.h>
@@ -27,27 +26,17 @@ struct guest_dns_socket {
 	struct guest_dns_socket *next;
 };
 
-static inline in_port_t guest_dns_read_port(const char *path)
+static inline in_port_t guest_dns_read_port(const char *text)
 {
-	char text[16];
-	ssize_t length;
+	char *end;
 	long port;
-	int fd;
 
-	if (path == NULL)
+	if (text == NULL || *text == '\0')
 		return 0;
-
-	fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-	if (fd < 0)
+	port = strtol(text, &end, 10);
+	if (end == text || (*end != '\0' && *end != '\n') || port <= 0 || port > UINT16_MAX)
 		return 0;
-	length = read(fd, text, sizeof(text) - 1);
-	close(fd);
-	if (length <= 0)
-		return 0;
-	text[length] = '\0';
-
-	port = strtol(text, NULL, 10);
-	return port > 0 && port <= UINT16_MAX ? htons(port) : 0;
+	return htons(port);
 }
 
 static inline in_port_t *guest_dns_loopback_port(union guest_dns_address *address, size_t size)
