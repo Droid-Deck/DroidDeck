@@ -1394,6 +1394,30 @@ static unsigned feedback_discard_all(struct wl_list *list) {
     return n;
 }
 
+#define DEFERRED_FEEDBACK_LIMIT 64
+
+static void feedback_bound_deferred(struct surface *s) {
+    if (!s->acquire_unwaited) return;
+    unsigned count = 0;
+    struct wl_resource *fb;
+    wl_resource_for_each(fb, &s->feedback) count++;
+    if (count <= DEFERRED_FEEDBACK_LIMIT) return;
+
+    /* Keep the first feedback for the deferred attachment and the newest commits. */
+    struct wl_list *link = s->feedback.next;
+    if (link == &s->feedback) return;
+    link = link->next;
+    while (count > DEFERRED_FEEDBACK_LIMIT && link != &s->feedback) {
+        struct wl_list *next = link->next;
+        fb = wl_resource_from_link(link);
+        wp_presentation_feedback_send_discarded(fb);
+        wl_resource_destroy(fb);
+        g_pace.undrawn++;
+        count--;
+        link = next;
+    }
+}
+
 static uint32_t nominal_refresh_ns(void) {
     int mhz = atomic_load(&g_output_refresh_mhz);
     if (mhz <= 0) mhz = 60000;
@@ -1873,6 +1897,7 @@ static void surface_commit(struct wl_client *c, struct wl_resource *r) {
             g_unwaited_since_ns = 0;
         }
     }
+    feedback_bound_deferred(s);
 }
 static void surface_set_buffer_transform(struct wl_client *c, struct wl_resource *r, int32_t t) {}
 static void surface_set_buffer_scale(struct wl_client *c, struct wl_resource *r, int32_t s) {}
