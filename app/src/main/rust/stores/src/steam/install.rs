@@ -5,6 +5,7 @@
 
 use crate::steam::depot_config::{app_journal_dir, DepotConfigStore};
 use crate::steam::depot_downloader::{download_prepared, prepare_depot, DepotError, PreparedDepot};
+use crate::steam::host_access::CdnAccess;
 use crate::steam::pb::ccontentserverdirectory::CContentServerDirectoryServerInfo;
 use crate::steam::plan::AppPlan;
 use crate::steam::register::{self, InstalledDepot, LibraryRoot, SharedInstall, Takeover};
@@ -44,6 +45,8 @@ pub fn default_process_workers() -> usize {
 
 pub trait Events: Sync {
     fn progress(&self, done: u64, total: u64, phase: &str);
+    /// A line for the store log. Never a token or any other secret.
+    fn log(&self, line: &str);
 }
 
 /// The resume journal of one app in one library: depots finished in another library are not on this one.
@@ -183,7 +186,7 @@ pub fn run(
 ) -> Value {
     let progress = Progress::new(events);
     progress.phase(PHASE_PREPARING);
-    let log = |line: &str| crate::steam::log(line);
+    let log = |line: &str| events.log(line);
     let cancelled = || cancel.load(Ordering::Relaxed);
 
     let plan = match build_plan(session, req.app_id, &req.language, true) {
@@ -244,11 +247,14 @@ pub fn run(
         return fail("CDN server request failed");
     };
     let game_servers = servers_for(&all_servers, req.app_id);
+    log(&crate::steam::cdn::describe_servers(&game_servers));
+    let access = CdnAccess::new(session, &log);
 
     let mut game_depots: Vec<(PreparedDepot, u32)> = Vec::new();
     for depot in &plan.depots {
         match prepare_depot(
             session,
+            &access,
             &game_servers,
             Some(&journal),
             &req.ca_bundle_path,
@@ -256,6 +262,7 @@ pub fn run(
             depot.depot_id,
             depot.manifest_id,
             cancel,
+            &log,
         ) {
             Ok(prepared) => game_depots.push((prepared, depot.dlc_app_id)),
             Err(DepotError::AccessDenied(id)) if depot.dlc_app_id != 0 => {
@@ -281,6 +288,7 @@ pub fn run(
         let servers = servers_for(&all_servers, shared.from_app_id);
         let prepared = match prepare_depot(
             session,
+            &access,
             &servers,
             Some(&journal),
             &req.ca_bundle_path,
@@ -288,6 +296,7 @@ pub fn run(
             shared.depot_id,
             shared.manifest_id,
             cancel,
+            &log,
         ) {
             Ok(p) => p,
             Err(DepotError::AccessDenied(id)) => {
@@ -346,6 +355,7 @@ pub fn run(
         journal.begin_depot(prepared.depot_id);
         let outcome = download_prepared(
             prepared,
+            &access,
             &game_servers,
             &game_dir,
             ca,
@@ -381,6 +391,7 @@ pub fn run(
             journal.begin_depot(prepared.depot_id);
             let outcome = download_prepared(
                 prepared,
+                &access,
                 &servers,
                 &target,
                 ca,
