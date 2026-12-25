@@ -894,6 +894,7 @@ object ComponentsManager {
         val waiting = state.optJSONObject("queued")?.optJSONObject(p.id)?.optJSONObject(info.comp)
         if (auto && manualQueued(waiting)) return "${LABEL[info.comp]}: ${p.name} keeps ${waiting?.optString("label")}"
         state.sub("selectedSha256").put(wcp.name, Hashes.sha256(wcp))
+        state.optJSONObject("chosen")?.optJSONObject(p.id)?.remove(info.comp)
         if (inUse(context, p)) {
             state.sub("queued").sub(p.id).put(info.comp, JSONObject().put("kind", "package").put("file", wcp.name).put("label", info.version)
                 .apply { if (auto) put("auto", true) })
@@ -927,6 +928,7 @@ object ComponentsManager {
         val wcp = File(originalsDir(context), "$protonId/${safeName(protonVersion)}/$comp.wcp")
         check(wcp.isFile) { context.getString(R.string.cmgr_original_missing) }
         val state = loadState(context)
+        state.optJSONObject("chosen")?.optJSONObject(p.id)?.remove(comp)
         if (inUse(context, p)) {
             state.sub("queued").sub(p.id).put(comp, JSONObject().put("kind", "original").put("protonVersion", protonVersion).put("label", "Original $protonVersion"))
             saveState(context, state)
@@ -986,6 +988,32 @@ object ComponentsManager {
         }
         saveState(context, state)
         done
+    }
+
+    internal fun <T> exclusively(block: () -> T): T = synchronized(lock, block)
+
+    fun chooseByHand(context: Context, protonId: String, comp: String, change: () -> String): String = synchronized(lock) {
+        change().also { markChosen(context, protonId, comp, true) }
+    }
+
+    fun chosenByHand(context: Context, protonId: String, comp: String): Boolean = synchronized(lock) {
+        loadState(context).optJSONObject("chosen")?.optJSONObject(protonId)?.optBoolean(comp) == true
+    }
+
+    fun unlessChosenByHand(context: Context, protonId: String, comp: String, change: () -> Boolean) = synchronized(lock) {
+        if (!chosenByHand(context, protonId, comp) && change()) markChosen(context, protonId, comp, true)
+    }
+
+    fun forgetChosen(context: Context, protonId: String, comp: String) = synchronized(lock) {
+        if (chosenByHand(context, protonId, comp)) markChosen(context, protonId, comp, false)
+    }
+
+    private fun markChosen(context: Context, protonId: String, comp: String, chosen: Boolean) {
+        val state = loadState(context)
+        val comps = state.sub("chosen").sub(protonId)
+        if (chosen) comps.put(comp, true) else comps.remove(comp)
+        if (comps.length() == 0) state.sub("chosen").remove(protonId)
+        saveState(context, state)
     }
 
     fun cancelQueued(context: Context, protonId: String, comp: String) = synchronized(lock) {
@@ -1166,7 +1194,7 @@ object ComponentsManager {
         val id = safeName(dirName)
         if (protons(context).any { it.id == id }) return true
         val state = loadState(context)
-        val selected = listOf("active", "queued").map { state.sub(it).remove(id) != null }.any { it }
+        val selected = listOf("active", "queued", "chosen").map { state.sub(it).remove(id) != null }.any { it }
         val published = File(launchDir(context), "desired.tsv")
         val listed = published.takeIf { it.isFile }
             ?.useLines { rows -> rows.any { it.split('\t').getOrNull(1) == dirName } } == true
@@ -1512,12 +1540,16 @@ object ComponentsManager {
 
     data class Choice(val file: String, val auto: Boolean, val protonVersion: String)
 
-    fun activeChoices(context: Context): Map<String, Map<String, Choice>> = synchronized(lock) {
-        val active = loadState(context).optJSONObject("active") ?: return emptyMap()
+    fun activeChoices(context: Context): Map<String, Map<String, Choice>> = choices(context, "active")
+
+    fun queuedChoices(context: Context): Map<String, Map<String, Choice>> = choices(context, "queued")
+
+    private fun choices(context: Context, key: String): Map<String, Map<String, Choice>> = synchronized(lock) {
+        val active = loadState(context).optJSONObject(key) ?: return emptyMap()
         active.keys().asSequence().toList().associateWith { pid ->
             val comps = active.optJSONObject(pid) ?: JSONObject()
             comps.keys().asSequence().toList().mapNotNull { c ->
-                comps.optJSONObject(c)?.let { c to Choice(it.optString("file"), it.optBoolean("auto"), it.optString("protonVersion")) }
+                comps.optJSONObject(c)?.let { c to Choice(it.optString("file").ifEmpty { "original ${it.optString("protonVersion")}" }, it.optBoolean("auto"), it.optString("protonVersion")) }
             }.toMap()
         }
     }
@@ -1552,11 +1584,11 @@ object ComponentsManager {
         else -> null
     }
 
-    internal const val DXVK_FOR_VULKAN_1_1 = "dxvk-1.10.3-linux.wcp"
+    internal const val DXVK_FOR_VULKAN_1_1 = "dxvk-1.10.3-1-linux.wcp"
     internal const val DXVK_FOR_VULKAN_1_3_NO_INT64 = "dxvk-2.6.2-linux.wcp"
 
     internal val FORCED_ASSETS = listOf(
-        nightlyAsset(DXVK_FOR_VULKAN_1_1, "Dxvk-Linux", 2820271, "sha256:215b8b9715f2d51b4c93c166d92e0b68afcdce41ec5c8cbac093f8cc86051a77"),
+        nightlyAsset(DXVK_FOR_VULKAN_1_1, "Dxvk-Linux", 3387186, "sha256:5fd63afa9cb842665f7649d60a682ee39fc67a90e933b16587530a0476f8bb88"),
         nightlyAsset(DXVK_FOR_VULKAN_1_3_NO_INT64, "Dxvk-Linux", 3880066, "sha256:62f3dcafafd94d1e28776dadb5589a55fb08660a24736200e5f0638f59a84845"),
         nightlyAsset("dxvk-gplasync-3.2.1-a6xx-1-linux.wcp", "Dxvk-gplasync-Linux", 8724379, "sha256:5cf0f3ddd5d48e704cf43ce0ea8233884f945ae2a6bb8adef2af2aae4cabfaaf"),
         nightlyAsset("dxvk-gplasync-arm64ec-3.2.1-a6xx-1-linux.wcp", "Dxvk-gplasync-Linux", 6551296, "sha256:6bcdc07c803cc51fee0599db00e40105a8aa13dc418d56c711d959b63080045d"),
@@ -1611,7 +1643,7 @@ object ComponentsManager {
         undoAuto = { id, comp -> undoAutoChoice(context, id, comp) },
         keepProtonDxvk = SessionPrefs.bridgeProtonDxvk(context),
         autoPossible = !com.droiddeck.launcher.core.DeviceSupport.adreno(),
-        dxvkAuto = pinnedAutoDxvk(context) != null,
+        dxvkAuto = pinnedAutoDxvk(context) != null && SessionPrefs.autoTakenOver(context, "dxvk"),
         updaterApplied = ComponentUpdater.appliedChoices(context),
     ) }
 

@@ -7,7 +7,8 @@ import com.droiddeck.launcher.core.SessionLogCapture
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.wayland.WaylandCompositor
 import java.io.File
-import java.io.FilterInputStream
+import java.io.EOFException
+import java.io.InputStream
 import java.io.RandomAccessFile
 import java.io.Writer
 import java.nio.file.Files
@@ -634,15 +635,20 @@ object SessionArtifacts {
         val marker = EnhancedSessionLogShare.TRUNCATION_MARKER.toByteArray()
         val content = MAX_STEAM_LOG - marker.size
         var cut: Long? = null
-        if (size - from <= MAX_STEAM_LOG) {
-            if (!scrubSteamLog(src, from, size, out, shouldStop)) return false
-        } else {
-            val (headEnd, tailStart) = RandomAccessFile(src, "r").use { GraphicsReport.headAndTail(it, from, size, content) }
-            if (!scrubSteamLog(src, from, headEnd, out, shouldStop)) return false
-            out.flush()
-            cut = staging.length()
-            out.write(EnhancedSessionLogShare.TRUNCATION_MARKER)
-            if (!scrubSteamLog(src, tailStart, size, out, shouldStop)) return false
+        // Plan and read both ranges from one open file, even if Steam rotates the path.
+        RandomAccessFile(src, "r").use { input ->
+            if (input.length() < size) throw EOFException("log shrank before copy")
+            if (size - from <= MAX_STEAM_LOG) {
+                if (!scrubSteamLog(input, from, size, out, shouldStop)) return false
+            } else {
+                val (headEnd, tailStart) = GraphicsReport.headAndTail(input, from, size, content)
+                if (!scrubSteamLog(input, from, headEnd, out, shouldStop)) return false
+                out.flush()
+                cut = staging.length()
+                out.write(EnhancedSessionLogShare.TRUNCATION_MARKER)
+                if (!scrubSteamLog(input, tailStart, size, out, shouldStop)) return false
+            }
+            if (input.length() < size) throw EOFException("log shrank during copy")
         }
         out.flush()
         if (size - from < MAX_STEAM_LOG) return true
@@ -655,62 +661,45 @@ object SessionArtifacts {
     }
 
     private fun scrubSteamLog(
-        src: File,
+        input: RandomAccessFile,
         from: Long,
         until: Long,
         out: Writer,
         shouldStop: () -> Boolean,
-    ): Boolean = src.inputStream().buffered().use { input ->
-        var left = if (from > 0) from - 1 else 0L
-        while (left > 0) {
-            val skipped = input.skip(left)
-            if (skipped <= 0) break
-            left -= skipped
-        }
+    ): Boolean {
+        if (from >= until) return true
         var at = if (from > 0) from - 1 else 0L
+        input.seek(at)
         var aligned = from == 0L
         while (!aligned && at < until) {
-            if (shouldStop()) return@use false
-            val c = input.read()
-            if (c < 0) break
+            if (shouldStop()) return false
+            val c = input.readUnsignedByte()
             at++
             aligned = c == '\n'.code
-            if (c == '\r'.code) {
-                input.mark(1)
-                aligned = input.read() != '\n'.code
-                input.reset()
+            if (c == '\r'.code && at < until) {
+                aligned = input.readUnsignedByte() != '\n'.code
+                input.seek(at)
             }
         }
-        scrubSteamLog(WholeLines(input, at, until), out, shouldStop)
+        return scrubSteamLog(WholeLines(input, until - at), out, shouldStop)
     }
 
-    private class WholeLines(input: java.io.InputStream, private var at: Long, private val until: Long) : FilterInputStream(input) {
-        private var last = '\n'.code
-        var unfinished = false
-            private set
+    // Bound every read. A short source is an error, not a successful partial snapshot.
+    private class WholeLines(private val input: RandomAccessFile, private var remaining: Long) : InputStream() {
+        override fun read(): Int {
+            if (remaining == 0L) return -1
+            val byte = input.readUnsignedByte()
+            remaining--
+            return byte
+        }
 
         override fun read(b: ByteArray, off: Int, len: Int): Int {
             if (len == 0) return 0
-            if (at < until) {
-                val count = super.read(b, off, minOf(len.toLong(), until - at).toInt())
-                if (count > 0) {
-                    at += count
-                    last = b[off + count - 1].toInt()
-                } else {
-                    unfinished = true
-                }
-                return count
-            }
-            if (last == '\n'.code || last == '\r'.code) return -1
-            val next = if (at - until < LogRedactor.MAX_LINE_LENGTH) super.read() else -1
-            if (next < 0) {
-                unfinished = at > until
-                return -1
-            }
-            b[off] = next.toByte()
-            last = next
-            at++
-            return 1
+            if (remaining == 0L) return -1
+            val count = minOf(len.toLong(), remaining).toInt()
+            input.readFully(b, off, count)
+            remaining -= count
+            return count
         }
     }
 
@@ -723,7 +712,6 @@ object SessionArtifacts {
             val chunk = CharArray(8192)
             val line = StringBuilder(4096)
             var oversized = false
-            var pendingContent = false
             var pendingCarriageReturn = false
 
             fun emit() {
@@ -731,7 +719,6 @@ object SessionArtifacts {
                 out.write("\n")
                 line.setLength(0)
                 oversized = false
-                pendingContent = false
             }
 
             while (true) {
@@ -751,7 +738,6 @@ object SessionArtifacts {
                         '\r' -> pendingCarriageReturn = true
                         '\n' -> emit()
                         else -> {
-                            pendingContent = true
                             if (!oversized) {
                                 if (line.length < LogRedactor.MAX_LINE_LENGTH) line.append(char)
                                 else {
@@ -763,7 +749,7 @@ object SessionArtifacts {
                     }
                 }
             }
-            if (pendingCarriageReturn || pendingContent && !input.unfinished) {
+            if (pendingCarriageReturn) {
                 if (shouldStop()) return false
                 emit()
             }
@@ -818,7 +804,7 @@ object SessionArtifacts {
                             (if (newest) exitReasons(context) else "")
                     )
                     restartNote(File(dir, "device.txt").lastModified(), bootedAt())?.let { recoveryNote.appendText(it) }
-                    if (newest && lastExitForMemory(context)) killedForMemory = true
+                    if (newest && lastExitForMemory(context, dir)) killedForMemory = true
                 }
                 if (cancelled() || !dir.isDirectory) continue
                 if (recoveryPreviouslyAttempted && !runtimeCaptured.exists() &&
@@ -907,14 +893,20 @@ object SessionArtifacts {
         return killedForMemory
     }
 
-    /** Android's newest record for this app's main process says it was killed for memory. */
-    private fun lastExitForMemory(context: Context): Boolean {
+    /** Whether Android killed this app's main process for memory while it ran the session in [dir]. */
+    private fun lastExitForMemory(context: Context, dir: File): Boolean {
         if (android.os.Build.VERSION.SDK_INT < 30) return false
         return runCatching {
             val am = context.getSystemService(android.app.ActivityManager::class.java) ?: return false
-            am.getHistoricalProcessExitReasons(context.packageName, 0, 3)
-                .firstOrNull { it.processName == context.packageName }
-                ?.let { memoryKill(it.reason, it.description) } == true
+            val log = File(dir, "app.log")
+            val lastLine = log.lastModified()
+            val own = am.getHistoricalProcessExitReasons(context.packageName, 0, 0)
+                .firstOrNull { it.processName == context.packageName && it.timestamp >= lastLine - 60_000L }
+            if (own != null) return memoryKill(own.reason, own.description)
+            // Android keeps 16 records per app: the workers that die with the main process push its record out.
+            val processStart = System.currentTimeMillis() - android.os.SystemClock.elapsedRealtime() +
+                android.os.Process.getStartElapsedRealtime()
+            lastLine in 1 until processStart && log.useLines { MemoryLog.endsExhausted(it) }
         }.getOrDefault(false)
     }
 

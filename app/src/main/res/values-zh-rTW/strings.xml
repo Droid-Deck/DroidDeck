@@ -1917,7 +1917,7 @@
     <string name="second_key_clear">清除</string>
     <string name="game_sync_err_runtime">請先安裝執行環境</string>
     <string name="game_sync_err_steam_library">無法使用 Steam 收藏庫</string>
-    <string name="game_sync_err_previous_sd">無法使用先前的 SD 卡收藏庫</string>
+    <string name="game_sync_skipped">已略過，找不到儲存裝置：%1$s。這些遊戲的檔案已保留。</string>
     <string name="game_sync_err_game_storage">無法使用遊戲儲存空間</string>
     <string name="game_sync_err_manifests">無法使用 Steam 資訊清單</string>
     <string name="content_system_many">多種主機</string>

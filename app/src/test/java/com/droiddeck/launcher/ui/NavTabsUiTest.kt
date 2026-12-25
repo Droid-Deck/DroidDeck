@@ -6,7 +6,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
@@ -146,6 +148,35 @@ class NavTabsUiTest : NavTabsFixture() {
         compose.onNode(hasTestTag("rail-desktop") and androidx.compose.ui.test.isSelected()).assertExists()
     }
 
+    @Test fun aPageRequestedAtStartupIsOpenInTheFirstFrame() {
+        var s by mutableStateOf(state(navigate = "downloads"))
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            DroidDeckTheme { FrontEndScreen(s, actions { s = state() }, page = null) }
+        }
+        compose.onNode(hasTestTag("rail-downloads") and androidx.compose.ui.test.isSelected()).assertExists()
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.onNode(hasTestTag("rail-downloads") and androidx.compose.ui.test.isSelected()).assertExists()
+    }
+
+    @Test fun aRestartedLauncherReturnsToItsSettingsSection() {
+        var s by mutableStateOf(state(navigate = "setup:launcher"))
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            DroidDeckTheme { FrontEndScreen(s, actions { s = state() }, page = null) }
+        }
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.onNode(hasText(ctx.getString(R.string.setup_launcher_orientation))).assertExists()
+    }
+
+    @Test fun pageRequestsStartOnTheTabThatHoldsThePage() {
+        assertEquals("downloads", tabForRequest("stores:downloads"))
+        assertEquals("setup", tabForRequest("setup:launcher"))
+        assertEquals("sync", tabForRequest(com.droiddeck.launcher.sync.SyncthingService.NAV))
+        assertEquals("updates", tabForRequest("updates"))
+        assertEquals(null, tabForRequest("components"))
+    }
+
     @Test fun setupListMovesATabAcrossTheMoreLineWithTheControllerAndHidesWithItsSwitch() {
         compose.setContent {
             DroidDeckTheme {
@@ -172,7 +203,8 @@ class NavTabsUiTest : NavTabsFixture() {
 
     private fun hasParentTag(tag: String) = androidx.compose.ui.test.hasAnyAncestor(hasTestTag(tag))
 
-    private fun actions() = FrontEndActions(
+    private fun actions(onNavigated: () -> Unit = {}) = FrontEndActions(
+        onNavigated = onNavigated,
         onPlay = {}, onPlayDesktopUi = {}, onSteamGame = {}, onDesktop = {}, onEmulator = {}, onRom = {}, onResume = {},
         onSteamSettings = {}, onDesktopSettings = {}, onInstallPackage = {}, onRemovePackage = {},
         onRuntime = {}, onFrameGenPick = {}, onProtons = {}, onComponents = {},

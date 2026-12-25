@@ -300,7 +300,6 @@ for t in struct_order:
 for t in struct_order:
     out_c.append(f'static void *dc_{t}(struct dc *a, const {t} *s, size_t n);')
     out_c.append(f'static void dcin_{t}(struct dc *a, {t} *d, const {t} *s);')
-out_c.append('static const void *dc_chain(struct dc *a, const void *p);')
 for t in struct_order:
     # dcin_: the copy of one structure already copied byte for byte (an array element, or a structure held
     # by value inside another) gets copies of what its pointers point to
@@ -321,7 +320,7 @@ for t in struct_order:
 
 # A struct's copier copies its own pNext through here, so this copies only the first known struct and
 # lets that copier continue down the chain; walking the chain here as well would copy every tail again.
-out_c.append('static const void *dc_chain(struct dc *a, const void *p) {')
+out_c.append('const void *dc_chain(struct dc *a, const void *p) {')
 out_c.append('  for (const VkBaseInStructure *in = p; in; in = in->pNext) {')
 out_c.append('    VkBaseOutStructure *n;')
 out_c.append('    switch ((int)in->sType) {')
@@ -395,7 +394,7 @@ MANUAL = {
     'vkGetInstanceProcAddr', 'vkGetDeviceProcAddr', 'vkCreateInstance', 'vkCreateDevice', 'vkCreateDescriptorPool', 'vkResetDescriptorPool', 'vkDestroyDescriptorSetLayout',
     'vkEnumerateInstanceExtensionProperties', 'vkEnumerateInstanceLayerProperties', 'vkEnumerateInstanceVersion',
     'vkDestroyInstance', 'vkDestroyDevice', 'vkAcquireNextImageKHR', 'vkAcquireNextImage2KHR', 'vkQueuePresentKHR',
-    'vkWaitForFences', 'vkWaitSemaphores', 'vkQueueWaitIdle', 'vkDeviceWaitIdle',
+    'vkWaitForFences', 'vkWaitSemaphores', 'vkQueueWaitIdle', 'vkDeviceWaitIdle', 'vkAllocateMemory',
 }
 
 # Commands whose arguments are deep-copied for replay.

@@ -44,7 +44,7 @@ internal object SteamEngine {
 
     fun signIn(context: Context): JSONObject {
         synchronized(lock) {
-            if (signedIn) return JSONObject().put("ok", true)
+            // Asked again each time: the engine keeps a live connection, and signs in anew when the network dropped it.
             failed?.takeIf { SystemClock.elapsedRealtime() - failedAt < waitAfter(it) }?.let { return it }
             val roots = JSONArray()
                 .put(SessionPrefs.steamRoot(context, "arm64").absolutePath)

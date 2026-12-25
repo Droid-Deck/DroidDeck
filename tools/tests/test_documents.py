@@ -1,5 +1,7 @@
+import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import time
@@ -54,8 +56,7 @@ class DocumentStoreTest(unittest.TestCase):
         self.share(self.alias / "private.iso", self.dir / "rootfs/alias/private.iso")
         env = dict(os.environ, DDNATV_ROOT=str(self.dir / "rootfs"),
                    DDNATV_BINDS="%s:%s|%s/rootfs/alias:%s" % (self.shared, self.alias, self.dir, self.alias))
-        self.process = subprocess.Popen(["/usr/bin/python3", str(SCRIPT), str(self.proc)], stdout=subprocess.DEVNULL,
-                                        env=env)
+        self.process = self.launch(env)
         self.session = self.dir / "session"
         (self.session / self.dir.relative_to("/")).mkdir(parents=True)
         (self.dir / "hidden.iso").write_text("data")
@@ -70,6 +71,9 @@ class DocumentStoreTest(unittest.TestCase):
             self.assertLess(time.monotonic(), deadline)
             time.sleep(0.05)
 
+    def launch(self, env):
+        return subprocess.Popen(["/usr/bin/python3", str(SCRIPT), str(self.proc)], stdout=subprocess.DEVNULL, env=env)
+
     def share(self, source, name=None):
         seen = self.sandbox / (name or source).relative_to("/")
         seen.parent.mkdir(parents=True, exist_ok=True)
@@ -82,9 +86,9 @@ class DocumentStoreTest(unittest.TestCase):
         self.bus.close_sync(None)
         self.directory.cleanup()
 
-    def owned(self):
+    def owned(self, name=NAME):
         reply = self.bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
-                                   "NameHasOwner", GLib.Variant("(s)", (NAME,)), None,
+                                   "NameHasOwner", GLib.Variant("(s)", (name,)), None,
                                    Gio.DBusCallFlags.NONE, -1, None)
         return reply.unpack()[0]
 
@@ -199,6 +203,126 @@ class DocumentStoreTest(unittest.TestCase):
         version = self.bus.call_sync(NAME, PATH, "org.freedesktop.DBus.Properties", "Get",
                                      GLib.Variant("(ss)", (NAME, "version")), None, Gio.DBusCallFlags.NONE, -1, None)
         self.assertEqual(5, version.unpack()[0])
+
+
+class HostedByTheAgentTest(DocumentStoreTest):
+
+    def launch(self, env):
+        self.agent = self.dir / "agent"
+        self.host("droiddeck-documents", str(self.proc))
+        return subprocess.Popen(["/usr/bin/python3", str(SCRIPT.with_name("droiddeck-agent")), "--no-focus"],
+                                env=dict(env, DD_LAUNCH_DIR=str(self.dir), DBUS_SYSTEM_BUS_ADDRESS=env["DBUS_SESSION_BUS_ADDRESS"]),
+                                stdout=subprocess.DEVNULL)
+
+    def request(self, name, **request):
+        (self.agent / "req").mkdir(parents=True, exist_ok=True)
+        (self.agent / "req/new.tmp").write_text(json.dumps(request))
+        (self.agent / "req/new.tmp").replace(self.agent / "req" / (name + ".json"))
+
+    def host(self, program, *argv):
+        self.request(program, kind="host", program=program, argv=argv)
+
+    def wait_until(self, condition):
+        deadline = time.monotonic() + 10
+        while not condition():
+            self.assertIsNone(self.process.poll())
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.02)
+
+    def assert_agent_answers(self):
+        answer = self.agent / "resp/ping.json"
+        answer.unlink(missing_ok=True)
+        self.request("ping", kind="ping")
+        self.wait_until(answer.exists)
+
+    def test_a_blocked_answer_holds_up_neither_the_agent_nor_login1(self):
+        self.host("droiddeck-login1")
+        self.wait_until(lambda: self.owned("org.freedesktop.login1"))
+        (self.proc / "77/root").mkdir(parents=True)
+        stuck = self.proc / "77/root/.flatpak-info"
+        os.mkfifo(stuck)
+        fds = Gio.UnixFDList.new()
+        fds.append(os.open(self.file, os.O_PATH | os.O_CLOEXEC))
+        message = Gio.DBusMessage.new_method_call(NAME, PATH, NAME, "AddFull")
+        message.set_unix_fd_list(fds)
+        message.set_body(GLib.Variant("(ahusas)", ([0], AS_NEEDED_BY_APP, "org.example.App", ["read"])))
+        self.bus.send_message(message, Gio.DBusSendMessageFlags.NONE)
+        self.bus.flush_sync(None)
+        writer = []
+
+        def reading():
+            try:
+                writer.append(os.open(stuck, os.O_WRONLY | os.O_NONBLOCK))
+            except OSError:
+                return False
+            return True
+        self.wait_until(reading)
+        try:
+            for _ in range(5):
+                started = time.monotonic()
+                can = self.bus.call_sync("org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager",
+                                         "CanSuspend", None, None, Gio.DBusCallFlags.NONE, 3000, None).unpack()
+                self.assertTrue(can)
+                self.assertLess(time.monotonic() - started, 1)
+            self.assert_agent_answers()
+            with self.assertRaises(GLib.Error):
+                self.bus.call_sync(NAME, PATH, NAME, "Lookup", GLib.Variant("(ay)", (b"/x\0",)), None,
+                                   Gio.DBusCallFlags.NONE, 200, None)
+        finally:
+            os.close(writer[0])
+        self.assertEqual(("",), self.call("Lookup", "(ay)", (b"/x\0",)))
+
+    def test_a_second_store_leaves_the_first_one_and_the_agent_running(self):
+        second = subprocess.run(["/usr/bin/python3", str(SCRIPT)], timeout=10)
+        self.assertEqual(second.returncode, 1)
+        self.assertTrue(self.owned())
+        self.assert_agent_answers()
+
+
+@unittest.skipUnless(Gio and shutil.which("dbus-daemon"), "requires dbus-daemon and PyGObject")
+class BusEndsTest(unittest.TestCase):
+
+    def test_the_agent_outlives_the_session_bus(self):
+        self.lose_the_bus("droiddeck-documents", NAME)
+
+    def test_the_agent_outlives_the_system_bus(self):
+        self.lose_the_bus("droiddeck-login1", "org.freedesktop.login1")
+
+    def lose_the_bus(self, program, name):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bus = subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--address=unix:path=%s/bus" % root],
+                                   stdout=subprocess.DEVNULL)
+            self.addCleanup(bus.wait)
+            self.addCleanup(bus.kill)
+            (root / "agent/req").mkdir(parents=True)
+            (root / "agent/req/host.json").write_text(json.dumps({"kind": "host", "program": program, "argv": []}))
+            deadline = time.monotonic() + 10
+            while not (root / "bus").exists():
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.02)
+            with (root / "log").open("w") as log:
+                agent = subprocess.Popen(["/usr/bin/python3", str(SCRIPT.with_name("droiddeck-agent")), "--no-focus"], stdout=log,
+                                         stderr=log, env=dict(os.environ, DD_LAUNCH_DIR=directory,
+                                                              DBUS_SYSTEM_BUS_ADDRESS="unix:path=%s/bus" % root,
+                                                              DBUS_SESSION_BUS_ADDRESS="unix:path=%s/bus" % root))
+            self.addCleanup(agent.wait)
+            self.addCleanup(agent.kill)
+            client = Gio.DBusConnection.new_for_address_sync(
+                "unix:path=%s/bus" % root,
+                Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
+            while not client.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner",
+                                       GLib.Variant("(s)", (name,)), None, Gio.DBusCallFlags.NONE, -1, None).unpack()[0]:
+                self.assertLess(time.monotonic(), deadline, (root / "log").read_text())
+                time.sleep(0.02)
+            bus.kill()
+            while program + " ended" not in (root / "log").read_text():
+                self.assertIsNone(agent.poll())
+                self.assertLess(time.monotonic(), deadline, (root / "log").read_text())
+                time.sleep(0.02)
+            # A signal raised in the helper's thread is handled when the main thread wakes, which can take two seconds.
+            time.sleep(2.5)
+            self.assertIsNone(agent.poll())
 
 
 if __name__ == "__main__":

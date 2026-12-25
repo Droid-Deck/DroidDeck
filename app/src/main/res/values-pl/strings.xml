@@ -1981,7 +1981,7 @@
     <string name="second_key_clear">Wyczyść</string>
     <string name="game_sync_err_runtime">Najpierw zainstaluj środowisko</string>
     <string name="game_sync_err_steam_library">Biblioteka Steam jest niedostępna</string>
-    <string name="game_sync_err_previous_sd">Poprzednia biblioteka na karcie SD jest niedostępna</string>
+    <string name="game_sync_skipped">Pominięto, nie znaleziono pamięci: %1$s. Pliki tych gier zostają.</string>
     <string name="game_sync_err_game_storage">Miejsce na gry jest niedostępne</string>
     <string name="game_sync_err_manifests">Manifesty Steam są niedostępne</string>
     <string name="content_system_many">Wiele systemów</string>

@@ -1,11 +1,9 @@
-#!/usr/bin/python3
+#!/usr/bin/python3 /usr/local/bin/droiddeck-helper
 """Deliver committed Android IME text to the focused X11 client."""
 import ctypes
-import ctypes.util
 import errno
 import os
 import select
-import shutil
 import signal
 import socket
 import stat
@@ -42,6 +40,10 @@ X11_SPECIAL_KEYSYMS = {
 
 _STOP = False
 
+ERROR_HANDLER = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)
+IO_ERROR_HANDLER = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p)
+EXIT_HANDLER = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p)
+
 
 class XModifierKeymap(ctypes.Structure):
     _fields_ = [('max_keypermod', ctypes.c_int),
@@ -59,17 +61,38 @@ class _DisplayState:
         self.owned = {}    # keycode -> (width, original row) for shutdown restore
 
 
+def _library(name, soname):
+    try:
+        return ctypes.CDLL(soname)
+    except OSError:
+        from ctypes.util import find_library
+        return ctypes.CDLL(find_library(name) or soname)
+
+
 class XBridge:
     def __init__(self):
-        self.lib = ctypes.CDLL(ctypes.util.find_library('X11') or 'libX11.so.6')
-        self.xtst = ctypes.CDLL(ctypes.util.find_library('Xtst') or 'libXtst.so.6')
+        self.lib = _library('X11', 'libX11.so.6')
+        self.xtst = _library('Xtst', 'libXtst.so.6')
         self._open_displays = {}
+        self._lost = set()  # handles whose server is gone
         self._declare()
+        # Xlib's own handlers end the process, and with it the agent and its other helpers.
+        self._on_error = ERROR_HANDLER(_log_x_error)
+        self._on_io_error = IO_ERROR_HANDLER(self._lose)
+        self._on_exit = EXIT_HANDLER(lambda display, data: None)
+        self.lib.XSetErrorHandler(self._on_error)
+        self.lib.XSetIOErrorHandler(self._on_io_error)
 
     def _declare(self):
         lib = self.lib
         lib.XOpenDisplay.argtypes = [ctypes.c_char_p]
         lib.XOpenDisplay.restype = ctypes.c_void_p
+        lib.XSetErrorHandler.argtypes = [ERROR_HANDLER]
+        lib.XSetErrorHandler.restype = ctypes.c_void_p
+        lib.XSetIOErrorHandler.argtypes = [IO_ERROR_HANDLER]
+        lib.XSetIOErrorHandler.restype = ctypes.c_void_p
+        lib.XSetIOErrorExitHandler.argtypes = [ctypes.c_void_p, EXIT_HANDLER, ctypes.c_void_p]
+        lib.XSetIOErrorExitHandler.restype = None
         lib.XCloseDisplay.argtypes = [ctypes.c_void_p]
         lib.XCloseDisplay.restype = ctypes.c_int
         lib.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
@@ -105,13 +128,26 @@ class XBridge:
                                                 ctypes.c_ulong]
         self.xtst.XTestFakeKeyEvent.restype = ctypes.c_int
 
+    def _lose(self, handle):
+        self._lost.add(handle)
+        print('droiddeck-text-input: lost an X server', file=sys.stderr, flush=True)
+        return 0
+
+    def alive(self, handle):
+        return handle not in self._lost
+
     def state(self, name):
         existing = self._open_displays.get(name)
         if existing is not None:
-            return existing
+            if self.alive(existing.handle):
+                return existing
+            del self._open_displays[name]
+            self._lost.remove(existing.handle)
+            self.lib.XCloseDisplay(existing.handle)
         handle = self.lib.XOpenDisplay(name.encode())
         if not handle:
             return None
+        self.lib.XSetIOErrorExitHandler(handle, self._on_exit, None)
         state = _DisplayState(handle)
         self._open_displays[name] = state
         return state
@@ -122,10 +158,11 @@ class XBridge:
 
     def close(self):
         for state in self._open_displays.values():
-            for keycode, (width, original) in state.owned.items():
-                row = (ctypes.c_ulong * width)(*original)
-                self.lib.XChangeKeyboardMapping(state.handle, keycode, width, row, 1)
-            self.lib.XSync(state.handle, 0)
+            if self.alive(state.handle):
+                for keycode, (width, original) in state.owned.items():
+                    row = (ctypes.c_ulong * width)(*original)
+                    self.lib.XChangeKeyboardMapping(state.handle, keycode, width, row, 1)
+                self.lib.XSync(state.handle, 0)
             self.lib.XCloseDisplay(state.handle)
         self._open_displays.clear()
 
@@ -263,7 +300,7 @@ class XBridge:
         # The client may not have read MappingNotify yet; typing at once
         # used to drop the first character of a run (Hi arrived as i).
         time.sleep(0.05)
-        return True
+        return self.alive(handle)
 
     def type_text(self, state, text, cancelled=None):
         """Reserve all required mappings before injecting any part of a frame."""
@@ -291,11 +328,11 @@ class XBridge:
                 return False
             pressed = False
             self.lib.XSync(handle, 0)
+            return self.alive(handle)
         finally:
-            if pressed:
+            if pressed and self.alive(handle):
                 self.xtst.XTestFakeKeyEvent(handle, keycode, 0, 0)
                 self.lib.XSync(handle, 0)
-        return True
 
 
 def _character_keysym(character):
@@ -304,6 +341,12 @@ def _character_keysym(character):
         return keysym
     codepoint = ord(character)
     return codepoint if codepoint < 256 else UNICODE_KEYSYM_FLAG | codepoint
+
+
+def _log_x_error(display, event):
+    # error_code, request_code and minor_code of XErrorEvent
+    print('droiddeck-text-input: X error %d (request %d.%d)' % tuple(ctypes.string_at(event + 32, 3)), file=sys.stderr, flush=True)
+    return 0
 
 
 def _log_capacity_exhausted():
@@ -445,6 +488,11 @@ def _pause(deadline, seconds):
         time.sleep(seconds)
 
 
+def _on_path(program):
+    paths = (os.path.join(directory, program) for directory in os.get_exec_path())
+    return any(os.path.isfile(path) and os.access(path, os.X_OK) for path in paths)
+
+
 def paste(bridge, name, text, cancelled=None, deadline=None):
     """Publish text on the CLIPBOARD selection and send Ctrl+V."""
     handle = bridge.display(name)
@@ -475,7 +523,7 @@ def paste(bridge, name, text, cancelled=None, deadline=None):
     # Let the target read the selection before acknowledging the frame, or
     # the next paste could replace this text before it is consumed.
     _pause(deadline, PASTE_DELAY)
-    return True
+    return bridge.alive(handle)
 
 
 def delivery_runs(text):
@@ -510,7 +558,7 @@ def deliver(bridge, text, cancelled=None, input_method=None):
     if target is None:
         return False
     runs = list(delivery_runs(text))
-    can_paste = shutil.which('xclip') is not None
+    can_paste = _on_path('xclip')
     state = bridge.state(target)
     if state is None:
         return False
@@ -576,12 +624,13 @@ def _release(path, owned):
             pass
 
 
-def serve(path, bridge, input_method=None):
+def serve(path, bridge, input_method=None, wake=None):
     if not _remove_stale(path):
         print("droiddeck-text-input: refusing to replace %s" % path, file=sys.stderr)
         return 1
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     owned = None
+    sources, timeout = ([server], 0.25) if wake is None else ([server, wake], None)
     try:
         server.bind(path)
         os.chmod(path, 0o600)
@@ -590,10 +639,10 @@ def serve(path, bridge, input_method=None):
         owned = _identity(path)
         while not _STOP:
             try:
-                ready, _, _ = select.select([server], [], [], 0.25)
+                ready, _, _ = select.select(sources, [], [], timeout)
             except OSError:
                 break
-            if not ready:
+            if server not in ready:
                 continue
             try:
                 connection, _ = server.accept()
@@ -655,19 +704,45 @@ def _adopt_parent_death():
     return os.getppid() == parent and parent > 1
 
 
-def main(argv):
-    if len(argv) not in (2, 3) or not argv[1]:
-        return 2
-    path = argv[2] if len(argv) == 3 else os.environ.get('DD_TEXT_INPUT_IME')
-    input_method = InputMethodRelay(path) if path else None
-    if not _adopt_parent_death():
-        return 0
-    os.umask(0o077)
-    for name in ('SIGTERM', 'SIGINT', 'SIGHUP'):
-        signal.signal(getattr(signal, name), _stop)
-    bridge = XBridge()
+def _trim_memory():
+    # Compiling this script leaves a megabyte of freed blocks that glibc keeps.
     try:
-        return serve(argv[1], bridge, input_method)
+        ctypes.CDLL(None).malloc_trim(0)
+    except (OSError, AttributeError):
+        pass
+
+
+def _stop_with_the_agent(stopping, alarm):
+    stopping.wait()
+    _stop(None, None)
+    alarm.send(b'\0')
+
+
+def main(argv, stopping=None):
+    """Ends with a signal, or in the agent once the event stopping is set. There the process's signals and umask are
+    the agent's."""
+    if len(argv) not in (1, 2) or not argv[0]:
+        return 2
+    path = argv[1] if len(argv) == 2 else os.environ.get('DD_TEXT_INPUT_IME')
+    input_method = InputMethodRelay(path) if path else None
+    # A byte in alarm ends the wait for a connection.
+    wake, alarm = socket.socketpair()
+    alarm.setblocking(False)
+    if stopping is None:
+        if not _adopt_parent_death():
+            return 0
+        os.umask(0o077)
+        for name in ('SIGTERM', 'SIGINT', 'SIGHUP'):
+            signal.signal(getattr(signal, name), _stop)
+        signal.set_wakeup_fd(alarm.fileno(), warn_on_full_buffer=False)
+    else:
+        import threading
+        threading.Thread(target=_stop_with_the_agent, args=(stopping, alarm), daemon=True, name='text-input-stop').start()
+    bridge = XBridge()
+    if stopping is None:
+        _trim_memory()
+    try:
+        return serve(argv[0], bridge, input_method, wake)
     finally:
         if input_method is not None:
             input_method.close()
@@ -675,4 +750,4 @@ def main(argv):
 
 
 if __name__ == '__main__':
-    sys.exit(main(sys.argv))
+    sys.exit(main(sys.argv[1:]))

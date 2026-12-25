@@ -10,7 +10,7 @@ class SessionDrawerPageTest {
         assertEquals(
             listOf(SessionDrawerPage.CONTROLLER, SessionDrawerPage.HUD, SessionDrawerPage.POWER, SessionDrawerPage.FRAMEGEN,
                 SessionDrawerPage.DISPLAY, SessionDrawerPage.EFFECTS, SessionDrawerPage.GAMES,
-                SessionDrawerPage.SESSION, SessionDrawerPage.MORE),
+                SessionDrawerPage.TASKS, SessionDrawerPage.SESSION, SessionDrawerPage.MORE),
             pages.strip(),
         )
         assertEquals(SessionDrawerPage.MORE, pages.strip().step(SessionDrawerPage.CONTROLLER, -1))
@@ -46,7 +46,11 @@ class SessionDrawerPageTest {
         val saved = listOf("CONTROLLER", "HUD", "VR", "FRAMEGEN", "DISPLAY", "EFFECTS",
             "GAMES", "SESSION", "MORE", "ACHIEVEMENTS", "AGENT")
         val out = DrawerPages.arrange(saved)
-        assertEquals(saved.take(2) + "POWER" + saved.drop(2), out.map { it.name })
+        assertEquals(
+            listOf("CONTROLLER", "HUD", "POWER", "VR", "FRAMEGEN", "DISPLAY", "EFFECTS", "GAMES",
+                "TASKS", "SESSION", "MORE", "ACHIEVEMENTS", "AGENT"),
+            out.map { it.name },
+        )
         assertEquals(SessionDrawerPage.VR, out.tabFor(SessionDrawerPage.VR))
     }
 

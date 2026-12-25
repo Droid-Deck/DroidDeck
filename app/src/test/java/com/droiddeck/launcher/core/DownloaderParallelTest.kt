@@ -399,7 +399,7 @@ class DownloaderParallelTest {
         val data = ByteArray(4 * chunkSize) { (it * 13 + 5).toByte() }
         val sha = sha256(data)
         val initialEntered = CountDownLatch(1)
-        val rangeEntered = CountDownLatch(1)
+        val rangesEntered = CountDownLatch(Downloader.parallelWorkers - 1)
         val releaseServer = CountDownLatch(1)
         val ranges = CopyOnWriteArrayList<String?>()
         val (srv, stop) = startServer(data, rangesLog = ranges) { socket, req ->
@@ -413,7 +413,7 @@ class DownloaderParallelTest {
                 out.write(headers.toByteArray())
                 out.write(data, start, minOf(4096, len))
                 out.flush()
-                rangeEntered.countDown()
+                rangesEntered.countDown()
                 var off = start + minOf(4096, len)
                 val deadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
                 while (off <= end && System.nanoTime() < deadlineNs && !releaseServer.await(25, TimeUnit.MILLISECONDS)) {
@@ -456,7 +456,9 @@ class DownloaderParallelTest {
         try {
             downloaderThread.start()
             assertTrue("initial worker did not start in time", initialEntered.await(5, TimeUnit.SECONDS))
-            assertTrue("range worker did not start in time", rangeEntered.await(5, TimeUnit.SECONDS))
+            // The server records requests on its own threads. Have every worker reach
+            // the server before interruption so a queued handler cannot look like a late request.
+            assertTrue("range workers did not all start in time", rangesEntered.await(5, TimeUnit.SECONDS))
             val markerBefore = if (marker.isFile) marker.readText() else null
             downloaderThread.interrupt()
             downloaderThread.join(10_000)

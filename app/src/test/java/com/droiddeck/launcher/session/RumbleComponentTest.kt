@@ -566,6 +566,28 @@ class RumbleComponentTest {
         assertFalse(shadowOf(vibrator).isVibrating)
     }
 
+    @Test fun aReseatedSteamVirtualPadRumblesTheControllerInUse() {
+        val idle = FakeMotors()
+        val inUse = FakeMotors()
+        rumble.controllerMotors = { id -> if (id == PAD_ID) idle else if (id == SECOND_PAD_ID) inUse else null }
+        activeController(PAD_ID)
+        activeController(SECOND_PAD_ID, slot = 1)
+        effect(strong = 100, weak = 0, slot = 16)
+        assertEquals(listOf(Triple(100, 0, 5000L)), inUse.played)
+        assertTrue("rumble went to the controller nobody is holding", idle.played.isEmpty())
+        assertFalse(shadowOf(vibrator).isVibrating)
+    }
+
+    @Test fun aSteamVirtualPadForAPlayerWithoutMotorsStillUsesTheActiveController() {
+        val external = FakeMotors()
+        rumble.controllerMotors = { id -> if (id == SECOND_PAD_ID) external else null }
+        activeController(PAD_ID)
+        activeController(SECOND_PAD_ID, slot = 1)
+        effect(strong = 100, weak = 0, slot = 16)
+        assertEquals(listOf(Triple(100, 0, 5000L)), external.played)
+        assertFalse(shadowOf(vibrator).isVibrating)
+    }
+
     @Test fun eachVrHandRumblesItsOwnJoyConAndNeverThePhone() {
         val left = FakeMotors()
         val right = FakeMotors()

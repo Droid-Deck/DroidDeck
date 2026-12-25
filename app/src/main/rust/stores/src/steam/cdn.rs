@@ -1,12 +1,14 @@
 //! SteamPipe CDN: URL formation, manifest + HTTP-delivered appinfo fetches, and the zip/gzip
 //! helpers they need. Chunk bodies are fetched by the shared fetch core (`crate::fetch_core`).
 
+use crate::fetch_core::{HostAccess, HostState};
+use crate::steam::host_access::CdnAccess;
 use crate::steam::pb::ccontentserverdirectory::CContentServerDirectoryServerInfo;
 use flate2::read::{DeflateDecoder, GzDecoder};
 use std::io::Read;
 use std::time::Duration;
 
-/// Distinct CDN hosts a depot run spreads over. Each chunk carries one URL per host, so this also
+/// Distinct CDN hosts a depot run spreads over at a time. Each chunk carries one URL per host, so this also
 /// bounds the per-chunk URL memory.
 pub const MAX_CDN_HOSTS: usize = 10;
 
@@ -40,15 +42,7 @@ pub fn build_manifest_url(
     manifest_id: u64,
     request_code: u64,
 ) -> Result<String, String> {
-    let host = preferred_host(server).ok_or_else(|| "cdn server has no host".to_string())?;
-    let mut url = format!(
-        "{}://{}:{}/depot/{}/manifest/{}/5",
-        if server.use_https() { "https" } else { "http" },
-        host,
-        server.port(),
-        depot_id,
-        manifest_id
-    );
+    let mut url = format!("{}/depot/{depot_id}/manifest/{manifest_id}/5", origin(server)?);
     if request_code != 0 {
         url.push('/');
         url.push_str(&request_code.to_string());
@@ -64,15 +58,17 @@ pub fn build_chunk_url(
     if chunk_sha.is_empty() {
         return Err("empty chunk sha".to_string());
     }
+    Ok(format!("{}/depot/{depot_id}/chunk/{}", origin(server)?, hex_encode(chunk_sha)))
+}
+
+fn origin(server: &CContentServerDirectoryServerInfo) -> Result<String, String> {
     let host = preferred_host(server).ok_or_else(|| "cdn server has no host".to_string())?;
-    Ok(format!(
-        "{}://{}:{}/depot/{}/chunk/{}",
-        if server.use_https() { "https" } else { "http" },
-        host,
-        server.port(),
-        depot_id,
-        hex_encode(chunk_sha)
-    ))
+    let scheme = if server.use_https() { "https" } else { "http" };
+    Ok(if host.contains(':') {
+        format!("{scheme}://{host}")
+    } else {
+        format!("{scheme}://{host}:{}", server.port())
+    })
 }
 
 /// The per-host key the fetch core caps concurrency on (vhost when present, as the URL uses it).
@@ -80,8 +76,7 @@ pub fn host_key(server: &CContentServerDirectoryServerInfo) -> String {
     preferred_host(server).unwrap_or_default().to_string()
 }
 
-/// Usable servers (not China-only, with a host), de-duplicated by host key, in directory order,
-/// at most [`MAX_CDN_HOSTS`].
+/// Usable servers (not China-only, with a host), de-duplicated by host key, in directory order.
 pub fn usable_servers(
     servers: &[CContentServerDirectoryServerInfo],
 ) -> Vec<CContentServerDirectoryServerInfo> {
@@ -95,9 +90,6 @@ pub fn usable_servers(
             continue;
         }
         out.push(server.clone());
-        if out.len() >= MAX_CDN_HOSTS {
-            break;
-        }
     }
     out
 }
@@ -107,11 +99,12 @@ pub fn fetch_manifest(
     depot_id: u32,
     manifest_id: u64,
     request_code: u64,
+    query: &str,
     ca_bundle_path: &str,
     timeout: Duration,
 ) -> CdnManifestResult {
     let url = match build_manifest_url(server, depot_id, manifest_id, request_code) {
-        Ok(url) => url,
+        Ok(url) => url + query,
         Err(error) => {
             return CdnManifestResult {
                 error,
@@ -132,49 +125,91 @@ pub fn fetch_manifest(
     }
 }
 
+/// The servers of a directory answer by type, for the log.
+pub fn describe_servers(servers: &[CContentServerDirectoryServerInfo]) -> String {
+    let mut types: Vec<(&str, usize)> = Vec::new();
+    for server in servers {
+        match types.iter_mut().find(|(t, _)| *t == server.server_type) {
+            Some((_, n)) => *n += 1,
+            None => types.push((&server.server_type, 1)),
+        }
+    }
+    let types = types.iter().map(|(t, n)| format!("{t}:{n}")).collect::<Vec<_>>();
+    format!("cdn-servers count={} types={}", servers.len(), types.join(","))
+}
+
 /// Tries the servers in order (wrapping) with the shared back-off, up to
-/// [`MAX_MANIFEST_FETCH_ATTEMPTS`] attempts.
+/// [`MAX_MANIFEST_FETCH_ATTEMPTS`] attempts. An HTTP 403 is `access`'s to deal with and costs none.
+#[allow(clippy::too_many_arguments)]
 pub fn fetch_manifest_with_retry(
     servers: &[CContentServerDirectoryServerInfo],
+    access: &CdnAccess<'_>,
+    app_id: u32,
     depot_id: u32,
     manifest_id: u64,
     request_code: u64,
     ca_bundle_path: &str,
     cancel: &std::sync::atomic::AtomicBool,
+    log: &(dyn Fn(&str) + Sync),
 ) -> CdnManifestResult {
+    let failed = |error: String| CdnManifestResult {
+        error,
+        ..Default::default()
+    };
     if servers.is_empty() {
-        return CdnManifestResult {
-            error: "no CDN servers available".to_string(),
-            ..Default::default()
-        };
+        return failed("no CDN servers available".to_string());
     }
-    let mut last = CdnManifestResult::default();
-    for attempt in 0..MAX_MANIFEST_FETCH_ATTEMPTS {
-        if attempt > 0 {
-            std::thread::sleep(Duration::from_millis(
-                crate::fetch_tuning::retry_backoff_millis(attempt as u32),
-            ));
+    let stopped = || cancel.load(std::sync::atomic::Ordering::Relaxed);
+    let depot = access.for_depot(app_id, depot_id, servers);
+    let mut attempt = 0usize;
+    loop {
+        if stopped() {
+            return failed("cancelled".to_string());
         }
-        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+        let open = access.open(app_id, depot_id, servers);
+        if open.is_empty() {
             return CdnManifestResult {
-                error: "cancelled".to_string(),
-                ..Default::default()
+                http_status: 403,
+                ..failed(access.refusal(app_id, depot_id))
             };
         }
-        let server = &servers[attempt % servers.len()];
-        last = fetch_manifest(
-            server,
+        let at = open[attempt % open.len()];
+        if depot.state(at) == HostState::Renew {
+            depot.renew(at, &stopped);
+            continue;
+        }
+        let (grant, query) = depot.grant(at);
+        let last = fetch_manifest(
+            &servers[at],
             depot_id,
             manifest_id,
             request_code,
+            &query,
             ca_bundle_path,
             default_timeout(),
         );
         if last.ok() {
+            depot.accepted(at, grant);
             return last;
         }
+        if last.http_status == 403 {
+            depot.refused(at, grant);
+            continue;
+        }
+        attempt += 1;
+        log(&format!(
+            "manifest-error depot={depot_id} host={} type={} attempt={attempt} msg={}",
+            host_key(&servers[at]),
+            servers[at].server_type,
+            last.error
+        ));
+        if attempt >= MAX_MANIFEST_FETCH_ATTEMPTS {
+            return last;
+        }
+        std::thread::sleep(Duration::from_millis(
+            crate::fetch_tuning::retry_backoff_millis(attempt as u32),
+        ));
     }
-    last
 }
 
 /// HTTP-delivered PICS appinfo URL (large appinfo the CM did not inline).
@@ -427,7 +462,7 @@ mod tests {
         let many: Vec<_> = (0..20)
             .map(|i| server(&format!("h{i}"), "", false))
             .collect();
-        assert_eq!(usable_servers(&many).len(), MAX_CDN_HOSTS);
+        assert_eq!(usable_servers(&many).len(), many.len());
     }
 
     #[test]
@@ -464,5 +499,45 @@ mod tests {
         out.extend_from_slice(b"x");
         out.extend_from_slice(data);
         out
+    }
+
+    #[test]
+    fn a_manifest_refused_without_a_token_is_fetched_with_one() {
+        use crate::steam::host_access::testing::{content_host, FakeSteam};
+        let zip = zip_with_entry(0, b"manifest bytes");
+        let body = zip.clone();
+        let signed = content_host(move |path, query| match (path, query) {
+            ("/depot/11/manifest/7/5/9", "t=secret1") => (200, body.clone()),
+            _ => (403, Vec::new()),
+        });
+        let refusing = content_host(|_, _| (403, Vec::new()));
+        let steam = FakeSteam::new(|_| true);
+        let lines = std::sync::Mutex::new(Vec::new());
+        let log = |l: &str| lines.lock().unwrap().push(l.to_string());
+        let access = CdnAccess::new(&steam, &log);
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+
+        let fetched = fetch_manifest_with_retry(&[signed.server()], &access, 10, 11, 7, 9, "", &cancel, &log);
+        assert!(fetched.ok(), "{}", fetched.error);
+        assert_eq!(*steam.asked.lock().unwrap(), [(10, 11, signed.host.clone())]);
+
+        let refused = fetch_manifest_with_retry(&[refusing.server()], &access, 10, 11, 7, 9, "", &cancel, &log);
+        assert_eq!(refused.http_status, 403);
+        assert!(refused.error.contains("HTTP 403"), "{}", refused.error);
+        assert_eq!(refusing.hits(), 2);
+        assert!(lines.lock().unwrap().iter().all(|l| !l.contains("secret")));
+    }
+
+    #[test]
+    fn a_directory_answer_is_described_by_type() {
+        let server = |kind: &str| CContentServerDirectoryServerInfo {
+            server_type: kind.into(),
+            host: "h".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            describe_servers(&[server("SteamCache"), server("CDN"), server("SteamCache")]),
+            "cdn-servers count=3 types=SteamCache:2,CDN:1"
+        );
     }
 }

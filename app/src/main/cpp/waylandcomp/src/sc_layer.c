@@ -247,6 +247,7 @@ static pthread_mutex_t g_timeline_lock = PTHREAD_MUTEX_INITIALIZER;
 static int64_t g_timeline_present_ns, g_timeline_deadline_ns, g_timeline_period_ns;
 static int g_timeline_late;
 static int64_t g_cadence_seen_ns, g_cadence_gap_ns, g_cadence_target_ns;
+static int64_t g_game_applied_ns;
 static int g_group_frames = 1, g_group_index;
 static int g_showing_queued;
 static int g_group_cut;        /* the group being shown left a generated image out */
@@ -403,6 +404,8 @@ static void apply_present_time(ASurfaceTransaction *tx, int game, int unfinished
     const int64_t present = g_timeline_present_ns, deadline = g_timeline_deadline_ns, period = g_timeline_period_ns;
     pthread_mutex_unlock(&g_timeline_lock);
     const int64_t now = now_ns();
+    const int64_t since_previous = now - g_game_applied_ns;
+    if (game) g_game_applied_ns = now;
     if (period <= 0 || now - deadline > 4 * period) return;
     int64_t ahead = now > deadline ? (now - deadline + period - 1) / period : -((deadline - now) / period);
     const int64_t slack = deadline + ahead * period - now;
@@ -440,6 +443,7 @@ static void apply_present_time(ASurfaceTransaction *tx, int game, int unfinished
     if (game)
         target = separate_present_target(target, period, g_cadence_gap_ns,
                                          !planned && !g_showing_queued && g_group_frames == 1);
+    const int alone = g_group_frames == 1;
     if (game && g_group_frames > 1 && ++g_group_index >= g_group_frames) { g_group_index = 0; g_group_frames = 1; }
     if (game && g_group_cut && g_group_index == 0) {
         /* A group that left an image out: the next one is to start one refresh before its even step from this group's
@@ -453,6 +457,12 @@ static void apply_present_time(ASurfaceTransaction *tx, int game, int unfinished
                !(even && g_cadence_gap_ns > period + period / 2)) {
         /* SurfaceFlinger's back pressure, one buffer a refresh and none dropped, ignores a transaction that asks for a
          * time. Two unfinished frames that finish before the same refresh would show as one. */
+        return;
+    }
+    if (game && !planned && !g_showing_queued && alone && g_cadence_gap_ns > period + period / 8 &&
+        since_previous < period + period / 2) {
+        /* The same loss for a slow game's frame close behind the one before it, whose time SurfaceFlinger may still be
+         * waiting for: with a time of its own this frame would replace that one. */
         return;
     }
     if (g_timeline_late) g_stat_aimed_later++; else g_stat_aimed_next++;

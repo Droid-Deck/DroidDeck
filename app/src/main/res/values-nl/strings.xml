@@ -1941,7 +1941,7 @@
     <string name="second_key_clear">Wissen</string>
     <string name="game_sync_err_runtime">Installeer eerst de runtime</string>
     <string name="game_sync_err_steam_library">Steam-bibliotheek is niet beschikbaar</string>
-    <string name="game_sync_err_previous_sd">Vorige SD-bibliotheek is niet beschikbaar</string>
+    <string name="game_sync_skipped">Overgeslagen, opslag niet gevonden: %1$s. De gamebestanden blijven bewaard.</string>
     <string name="game_sync_err_game_storage">Gameopslag is niet beschikbaar</string>
     <string name="game_sync_err_manifests">Steam-manifesten zijn niet beschikbaar</string>
     <string name="content_system_many">Veel systemen</string>
