@@ -308,6 +308,26 @@ class BwrapSpawnerPlanTest {
         }
     }
 
+    @Test fun onlyTheSessionsLibrariesStayAheadOfTheHookInASandbox() {
+        val context = RuntimeEnvironment.getApplication()
+        val rootfs = LinuxRuntime.rootDir(context)
+        val libs = listOf("libddsession.so", "libfakeinput.so").map { File(rootfs, "usr/local/lib/$it").apply { parentFile?.mkdirs(); writeText("") } }
+        val preload = File(rootfs, "etc/ld.so.preload").apply { parentFile?.mkdirs(); writeText(libs.joinToString("\n") { "/usr/local/lib/${it.name}" } + "\n") }
+        val own = "/run/droiddeck-preload/libown.so:/app/lib/libown.so"
+        fun plan(dir: File) = BwrapSpawner.plan(context, request(op("t" to "dir", "dest" to "/tmp"))
+            .apply { getJSONObject("env").put("LD_PRELOAD", own) }, dir)
+        try {
+            val with = plan(File(dir, "a"))
+            val session = libs.map { "/run/droiddeck-preload/${it.name}" }
+            assertEquals(session, with.sessionPreloads)
+            assertEquals(session.joinToString(":") + ":$own", with.env["LD_PRELOAD"])
+            preload.delete()
+            assertEquals(emptyList<String>(), plan(File(dir, "b")).sessionPreloads)
+        } finally {
+            (libs + preload).forEach { it.delete() }
+        }
+    }
+
     @Test fun sandboxedAppsSeeTheSessionsNetworkLink() {
         val context = RuntimeEnvironment.getApplication()
         val rootfs = LinuxRuntime.rootDir(context)

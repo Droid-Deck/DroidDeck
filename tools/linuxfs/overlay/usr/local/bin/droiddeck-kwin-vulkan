@@ -8,11 +8,16 @@ bridge=/usr/local/share/vkbridge/droidbridge_icd.json
 export VK_DRIVER_FILES="$client" VK_ICD_FILENAMES="$client"
 
 driver_is() {
-  info=$(LC_ALL=C timeout 8 /usr/bin/vulkaninfo --summary 2>/dev/null) || return 1
+  info=$(LC_ALL=C timeout 8 /usr/bin/vulkaninfo ${2---summary} 2>/dev/null) || return 1
   ids=$(printf '%s\n' "$info" | sed -n 's/^[[:space:]]*driverID[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' | sort -u)
   [ "$ids" = "$1" ]
 }
-driver_is DRIVER_ID_MESA_PANVK || exit 1
+driver_is DRIVER_ID_MESA_PANVK '' || exit 1
+# Desktop OpenGL is Zink, which does not start on a driver without nullDescriptor.
+if ! printf '%s\n' "$info" | grep -Eq '^[[:space:]]*nullDescriptor[[:space:]]*=[[:space:]]*true'; then
+  echo "== droiddeck-desktop: keeping the session driver because the selected PanVK driver has no nullDescriptor, which OpenGL needs" >&2
+  exit 1
+fi
 
 config=$XDG_RUNTIME_DIR/droiddeck-kwin-vulkan
 relative=vulkan/loader_settings.d/vk_loader_settings.json
