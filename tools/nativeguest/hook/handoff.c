@@ -614,11 +614,15 @@ static void ddh_parent_pidfd_unlock(int locked) {
     if (locked) ddh_pidfd_release();
 }
 
+static int ddh_open_listed(const char *path) {
+    return (int)call_orig_syscall(SYS_openat, (unsigned long)AT_FDCWD, (unsigned long)path, O_RDONLY | O_CLOEXEC, 0, 0, 0);
+}
+
 // The line of /proc/PID/cgroup that names the app's per-process cgroup ("...:/uid_U/pid_P").
 static int ddh_cgroup_line(pid_t pid, const char *want, char *out, size_t size) {
     char path[48], buf[512];
     snprintf(path, sizeof(path), "/proc/%d/cgroup", (int)pid);
-    int fd = (int)syscall(SYS_openat, AT_FDCWD, path, O_RDONLY | O_CLOEXEC);
+    int fd = want ? ddh_open_listed(path) : (int)syscall(SYS_openat, AT_FDCWD, path, O_RDONLY | O_CLOEXEC);
     if (fd < 0) return 0;
     long n = syscall(SYS_read, fd, buf, sizeof(buf) - 1);
     syscall(SYS_close, fd);
@@ -638,19 +642,23 @@ static int ddh_cgroup_line(pid_t pid, const char *want, char *out, size_t size) 
     return 1;
 }
 
-// A live process (not a zombie) in the cgroup that line names.
-static int ddh_cgroup_member(pid_t pid, const char *line) {
-    char path[48], stat[256];
-    snprintf(path, sizeof(path), "/proc/%d/stat", (int)pid);
-    int fd = (int)syscall(SYS_openat, AT_FDCWD, path, O_RDONLY | O_CLOEXEC);
+static int ddh_stat_alive(const char *path) {
+    char stat[256];
+    int fd = ddh_open_listed(path);
     if (fd < 0) return 0;
     long n = syscall(SYS_read, fd, stat, sizeof(stat) - 1);
     syscall(SYS_close, fd);
     if (n <= 0) return 0;
     stat[n] = 0;
     char *paren = strrchr(stat, ')');
-    if (!paren || paren[1] != ' ' || paren[2] == 'Z' || paren[2] == 'X') return 0;
-    return ddh_cgroup_line(pid, line, NULL, 0);
+    return paren && paren[1] == ' ' && paren[2] != 'Z' && paren[2] != 'X';
+}
+
+// A live process (not a zombie) in the cgroup that line names.
+static int ddh_cgroup_member(pid_t pid, const char *line) {
+    char path[48];
+    snprintf(path, sizeof(path), "/proc/%d/stat", (int)pid);
+    return ddh_stat_alive(path) && ddh_cgroup_line(pid, line, NULL, 0);
 }
 
 static pid_t ddh_find_cgroup_member(const char *line, pid_t self) {
@@ -674,6 +682,8 @@ static pid_t ddh_find_cgroup_member(const char *line, pid_t self) {
     return found;
 }
 
+static void ddh_mark_exited(void);
+
 static void ddh_linger_note(const char *what, long value) {
     const char *debug = getenv("DD_HANDOFF_DEBUG");
     if (!debug) return;
@@ -686,37 +696,58 @@ static void ddh_linger_note(const char *what, long value) {
 // what it waits for (the cgroup of its worker) is not what a restored session has.
 __attribute__((visibility("default"))) volatile int ddnatv_lingering;
 
+static int ddh_live_threads(void) {
+    int dir = (int)syscall(SYS_openat, AT_FDCWD, "/proc/self/task", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (dir < 0) return -1;
+    char entries[2048];
+    int threads = 0;
+    long n;
+    while ((n = syscall(SYS_getdents64, dir, entries, sizeof(entries))) > 0) {
+        for (long off = 0; off < n;) {
+            unsigned short reclen;
+            memcpy(&reclen, entries + off + 16, sizeof(reclen));
+            const char *name = entries + off + 19;
+            off += reclen ? reclen : n;
+            if (name[0] < '1' || name[0] > '9') continue;
+            char path[64];
+            snprintf(path, sizeof(path), "/proc/self/task/%s/stat", name);
+            errno = 0;
+            threads += ddh_stat_alive(path) || (errno && errno != ENOENT && errno != ESRCH);
+        }
+    }
+    syscall(SYS_close, dir);
+    return n < 0 ? -1 : threads;
+}
+
+static int ddh_threads_ended(void) {
+    int threads = ddh_live_threads();
+    for (int tries = 0; threads > 1 && tries < 100; tries++) {
+        struct timespec ts = {0, 10 * 1000 * 1000};
+        nanosleep(&ts, NULL);
+        threads = ddh_live_threads();
+    }
+    if (threads != 1) ddh_linger_note("threads", threads);
+    return threads == 1;
+}
+
 // Android kills every process in a worker's cgroup when the worker's own process ends: a program's
 // daemon (wineserver forks it and exits) or a job it left running would die with it. So the program's
 // process stays, as if it had exited (no fds but the worker's binder, no signals), until they are gone.
 static void ddh_linger(int flush) {
     char line[160];
     pid_t self = getpid();
-    // Not with other threads, which would go on running the program's code meanwhile.
-    int dir = (int)syscall(SYS_openat, AT_FDCWD, "/proc/self/task", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (dir < 0) return;
-    char entries[512];
-    int threads = 0;
-    long n = syscall(SYS_getdents64, dir, entries, sizeof(entries));
-    for (long off = 0; off < n;) {
-        unsigned short reclen;
-        memcpy(&reclen, entries + off + 16, sizeof(reclen));
-        threads += entries[off + 19] >= '1' && entries[off + 19] <= '9';
-        off += reclen ? reclen : n;
-    }
-    syscall(SYS_close, dir);
-    if (threads != 1) {
-        ddh_linger_note("threads", threads);
-        return;
-    }
     if (!ddh_cgroup_line(self, NULL, line, sizeof(line))) {
         ddh_linger_note("no cgroup line", 0);
         return;
     }
     pid_t member = ddh_find_cgroup_member(line, self);
     ddh_linger_note("cgroup member", member);
+    // Not with other threads, which would go on running the program's code meanwhile.
+    if (member <= 0 || !ddh_threads_ended()) return;
+    if (!ddh_cgroup_member(member, line)) member = ddh_find_cgroup_member(line, self);
     if (member <= 0) return;
     if (flush) fflush(NULL);
+    ddh_mark_exited();
     sigset_t all;
     sigfillset(&all);
     sigprocmask(SIG_SETMASK, &all, NULL);
@@ -2674,6 +2705,7 @@ pid_t getppid(void) {
     return ddh_parent_lives(parent, child) != 0 ? parent : 1;
 }
 
+static int g_ddh_exited_entry;
 static char g_ddh_group_entry[96];
 static int g_ddh_parent_entry;
 
@@ -2724,8 +2756,41 @@ static void ddh_register_group(void) {
     syscall(SYS_close, dir);
 }
 
+static void ddh_mark_exited(void) {
+    int dir = ddh_open_groups(1);
+    if (dir < 0) return;
+    char name[24], text[32];
+    snprintf(name, sizeof(name), "E%d", (int)getpid());
+    int len = snprintf(text, sizeof(text), "%ld\n", ddh_group_start(getpid()));
+    int fd = (int)call_orig_syscall(SYS_openat, (unsigned long)dir, (unsigned long)name,
+                                    O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0644, 0, 0);
+    if (fd >= 0) {
+        call_orig_syscall(SYS_write, (unsigned long)fd, (unsigned long)text, (unsigned long)len, 0, 0, 0);
+        syscall(SYS_close, fd);
+        g_ddh_exited_entry = 1;
+    }
+    syscall(SYS_close, dir);
+}
+
+static int ddh_marked_exited(pid_t pid) {
+    int dir = ddh_open_groups(0);
+    if (dir < 0) return 0;
+    char name[24], text[32];
+    snprintf(name, sizeof(name), "E%d", (int)pid);
+    int fd = (int)call_orig_syscall(SYS_openat, (unsigned long)dir, (unsigned long)name,
+                                    O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0, 0, 0);
+    syscall(SYS_close, dir);
+    if (fd < 0) return 0;
+    long n = call_orig_syscall(SYS_read, (unsigned long)fd, (unsigned long)text, sizeof(text) - 1, 0, 0, 0);
+    syscall(SYS_close, fd);
+    if (n <= 0) return 0;
+    text[n] = 0;
+    long start = atol(text);
+    return start > 0 && ddh_group_start(pid) == start;
+}
+
 static void ddh_unregister_group(void) {
-    if ((!g_ddh_group_entry[0] && !g_ddh_parent_entry) || getpid() != g_ddh_worker) return;
+    if ((!g_ddh_group_entry[0] && !g_ddh_parent_entry && !g_ddh_exited_entry) || getpid() != g_ddh_worker) return;
     int dir = ddh_open_groups(0);
     if (dir < 0) return;
     if (g_ddh_group_entry[0]) call_orig_syscall(SYS_unlinkat, (unsigned long)dir, (unsigned long)g_ddh_group_entry, 0, 0, 0, 0);
@@ -2734,9 +2799,15 @@ static void ddh_unregister_group(void) {
         snprintf(name, sizeof(name), "P%d", (int)getpid());
         call_orig_syscall(SYS_unlinkat, (unsigned long)dir, (unsigned long)name, 0, 0, 0, 0);
     }
+    if (g_ddh_exited_entry) {
+        char name[24];
+        snprintf(name, sizeof(name), "E%d", (int)getpid());
+        call_orig_syscall(SYS_unlinkat, (unsigned long)dir, (unsigned long)name, 0, 0, 0, 0);
+    }
     syscall(SYS_close, dir);
     g_ddh_group_entry[0] = 0;
     g_ddh_parent_entry = 0;
+    g_ddh_exited_entry = 0;
 }
 
 // The process that forked pid's child (or, gone, the worker's program it descended from), when pid
@@ -2908,6 +2979,11 @@ int kill(pid_t pid, int sig) {
             if (len > 0) ddh_log(getenv("DD_HANDOFF_DEBUG"), line, (size_t)len);
         }
         return ddh_kill_group(pid, sig);
+    }
+    if (pid > 1 && (sig == 0 || sig == SIGKILL) && strcmp(program_invocation_short_name, "wineserver") == 0 &&
+        ddh_marked_exited(pid)) {
+        errno = ESRCH;
+        return -1;
     }
     if (pid > 1 && (sig == SIGINT || sig == SIGTERM || sig == SIGKILL || sig == SIGHUP) && ddh_is_steam_reaper(pid))
         ddh_signal_reaper_tree(pid, sig);

@@ -2336,6 +2336,58 @@ class GameEnvironmentTest(unittest.TestCase):
                 if not marked:
                     self.assertEqual(first, before)
 
+    def test_vendor_marks_stay_when_ea_markers_are_removed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix = Path(tmp)
+            reg = prefix / "system.reg"
+            reg.write_text("WINE REGISTRY Version 2\n")
+            apps = "HKEY_LOCAL_MACHINE\\Software\\Valve\\Steam\\Apps\\1"
+            self.assertTrue(MODULE["seed_ea_install_guards"](prefix, [(apps, "EA", 1)]))
+            self.assertTrue(MODULE["seed_install_guards"](prefix, lambda values: [(apps, "Vendor", 1)]))
+            self.assertTrue(MODULE["drop_ea_install_guards"](prefix))
+            text = reg.read_text()
+            self.assertEqual((text.count('"Vendor"=dword:00000001'), text.count('"EA"=')), (2, 0))
+
+    def test_strings_droiddeck_wrote_are_not_proof_that_an_installer_ran(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix = Path(tmp)
+            (prefix / "system.reg").write_text("WINE REGISTRY Version 2\n")
+            parsed = [MODULE["read_vdf"](self.EA_SCRIPT % "Z:")]
+            seen = lambda: MODULE["registry_values"](prefix / "system.reg")
+            self.assertTrue(MODULE["seed_ea_install_guards"](prefix, [
+                ("HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\EA Desktop", "InstallSuccessful", "true")]))
+            self.assertEqual(MODULE["string_marked_guards"](parsed, seen(), MODULE["seeded_ea_guards"](prefix)), [])
+            MODULE["forget_ea_guards"](prefix)
+            self.assertFalse(MODULE["has_ea_client"](prefix))
+            self.assertEqual(MODULE["string_marked_guards"](parsed, seen()), [])
+            client = prefix / "drive_c/Program Files/Electronic Arts/EA Desktop/13.1/EA Desktop/EADesktop.exe"
+            client.parent.mkdir(parents=True)
+            client.touch()
+            self.assertTrue(MODULE["has_ea_client"](prefix))
+            self.assertEqual(len(MODULE["string_marked_guards"](parsed, seen(), ea_client=True)), 1)
+
+    def test_a_string_does_not_raise_a_mark_below_the_required_value(self):
+        script = self.EA_SCRIPT.replace("EAappInstaller.exe", "vendor.exe").replace("Electronic Arts", "Vendor") % "Z:"
+        parsed = [MODULE["read_vdf"](script)]
+        key, name, wanted = MODULE["_entry_string_guards"](next(MODULE["run_entries"](parsed[0]))[1])[0]
+        guard = next(MODULE["run_entries"](parsed[0]))[2]
+        view = lambda path, value: (MODULE["guard_views"](path)[-1].lower(), value.lower())
+        values = {view(key, name): wanted}
+        self.assertEqual(MODULE["string_marked_guards"](parsed, values), [guard])
+        values[view(*guard[:2])] = guard[2] - 1
+        self.assertEqual(MODULE["string_marked_guards"](parsed, values), [])
+
+    def test_a_mark_outside_a_dword_is_not_written(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            reg = Path(tmp) / "system.reg"
+            reg.write_text("WINE REGISTRY Version 2\n")
+            before = reg.read_text()
+            for minimum in (-5, 0x100000000):
+                self.assertFalse(MODULE["seed_install_guards"](tmp, lambda values: [("HKEY_LOCAL_MACHINE\\Software\\A", "B", minimum)]))
+            self.assertEqual(reg.read_text(), before)
+            self.assertTrue(MODULE["seed_install_guards"](tmp, lambda values: [("HKEY_LOCAL_MACHINE\\Software\\A", "B", 0xFFFFFFFF)]))
+            self.assertIn('"B"=dword:ffffffff', reg.read_text())
+
     def test_ea_install_script_is_seeded_for_supported_signed_in_steam_ea_title(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -2636,7 +2688,7 @@ class GameEnvironmentTest(unittest.TestCase):
                         record.write_bytes(before)
 
                     def failing_open(path, mode="r", *args, **kwargs):
-                        if failure == "registry copy" and path.name == "system.reg.droiddeck-tmp":
+                        if failure == "registry copy" and path.name.endswith(".droiddeck-tmp"):
                             real_open(path, "wb").close()
                             raise OSError("disk full")
                         return real_open(path, mode, *args, **kwargs)
@@ -2654,7 +2706,7 @@ class GameEnvironmentTest(unittest.TestCase):
                     self.assertEqual(reg.read_bytes(), b"WINE REGISTRY Version 2\n")
                     self.assertEqual(int(reg.stat().st_mtime), 1_700_000_000)
                     self.assertEqual(record.read_bytes() if record.exists() else None, before)
-                    self.assertFalse((Path(tmp) / "system.reg.droiddeck-tmp").exists())
+                    self.assertEqual(list(Path(tmp).glob("*.droiddeck-tmp")), [])
 
     def test_ea_markers_do_not_replace_a_registry_that_was_written_meanwhile(self):
         guards = [("HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\EA Desktop", "InstallSuccessful", "true")]
@@ -2682,7 +2734,7 @@ class GameEnvironmentTest(unittest.TestCase):
                     self.assertIn("registry changed meanwhile", log.getvalue())
                     self.assertEqual(reg.read_bytes(), written)
                     self.assertEqual(record.read_bytes() if record.exists() else None, before)
-                    self.assertFalse((Path(tmp) / "system.reg.droiddeck-tmp").exists())
+                    self.assertEqual(list(Path(tmp).glob("*.droiddeck-tmp")), [])
 
     def test_ea_markers_leave_the_registry_to_a_running_wineserver(self):
         guards = [("HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\EA Desktop", "InstallSuccessful", "true")]
@@ -2705,7 +2757,7 @@ class GameEnvironmentTest(unittest.TestCase):
                         self.assertFalse(edit())
                     self.assertIn("wineserver is running", log.getvalue())
                     self.assertEqual((reg.read_bytes(), record.read_bytes() if record.exists() else None), before)
-                    self.assertFalse((pfx / "system.reg.droiddeck-tmp").exists())
+                    self.assertEqual(list(pfx.glob("*.droiddeck-tmp")), [])
                     server.unlink()
                     self.assertTrue(edit())
 

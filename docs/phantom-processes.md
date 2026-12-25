@@ -409,9 +409,15 @@ lingers in its worker; see below).
   with `_exit(0)`, so the server died with it and Wine stopped with "the wine server failed to run".
   A handed-off program's process now reports its status and then stays, with no fds but the
   binder's and all signals blocked, until no other process is left in its cgroup (found through
-  `/proc/<pid>/cgroup`, as `cgroup.procs` is not readable). It does so only when it is
-  single-threaded at exit, and never for the processes the app starts itself (the session root),
-  whose exit the app waits for.
+  `/proc/<pid>/cgroup`, as `cgroup.procs` is not readable). It never does so for the processes the
+  app starts itself (the session root), whose exit the app waits for. Threads that are still ending
+  get up to a second; if the program keeps others running, its process ends at once.
+- **Starters that exit before what they started:** a launcher's `cmd.exe` is handed off, the game it
+  runs is not and lives in the worker's cgroup. Two things ended the game with the launcher. Wine's
+  server probes a program that has exited with `kill(pid, 0)` and sends SIGKILL when the process is
+  still there, which it is while it lingers: the process now leaves `E<pid>` with its start time in
+  `/run/droiddeck-handoff-groups`, and `kill()` from `wineserver` answers `ESRCH` for it. And a
+  program whose last extra thread was still ending did not linger at all.
 - **`reap_orphans`** in the session script killed every process whose parent was zygote (all the
   app's workers, the session root among them) when the inner `droiddeck-session` ended in a
   worker: the guest cannot see zygote in `/proc`. It now stands down when `DDH_WORKER_PID` is

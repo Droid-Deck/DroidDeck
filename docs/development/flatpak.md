@@ -54,7 +54,8 @@ The spawner also adds what the rootfs gives its own programs:
   (`MESA_LOADER_DRIVER_OVERRIDE=zink`). This is skipped for an app drawing into a window on the
   desktop, which KWin composites in software and where Zink cannot present.
 - **Controllers.** The libraries in the rootfs's `/etc/ld.so.preload` (the session shim and the
-  fake evdev reader) go in through `LD_PRELOAD`, with the session's `dev` directory.
+  fake evdev reader) go in through `LD_PRELOAD`, with the session's `dev` directory. The native
+  launch lists them in `DDNATV_PRELOAD` too, so the hook loads after them, as in the session.
 - **Browsers.** Firefox's child sandboxes are switched off (`MOZ_DISABLE_*_SANDBOX`), and
   Chromium and Electron apps use zypak's mimic strategy (`ZYPAK_ZYGOTE_STRATEGY_SPAWN=0`). The
   Flatpak portal's Spawn refuses a caller whose `/proc/<pid>/root` holds no `.flatpak-info`,

@@ -42,8 +42,15 @@ pub struct Manifest {
     pub skipped: Vec<String>,
     /// Prerequisite installers Connect runs after an install: exe, arguments, description.
     pub install_runs: Vec<(String, String, String)>,
-    /// Registry keys Connect writes for the game, with their string values as (name, value).
-    pub registry: Vec<(String, Vec<(String, String)>)>,
+    /// Registry keys Connect writes for the game, with their data as (data, language).
+    pub registry: Vec<RegistryValue>,
+}
+
+#[derive(Debug)]
+pub struct RegistryValue {
+    pub key: String,
+    pub number: bool,
+    pub values: Vec<(String, String)>,
 }
 
 fn file(b: &[u8]) -> Result<File, String> {
@@ -165,12 +172,14 @@ pub fn parse_owned(decoded: &[u8], language: &str, owned: &[u32]) -> Result<Mani
     let mut registry = Vec::new();
     for r in pb::subs(&m, 5) {
         let r = pb::fields(r)?;
+        let number = pb::num(&r, 2) == Some(1);
         let mut values = Vec::new();
-        for e in pb::subs(&r, 3) {
+        for e in pb::subs(&r, if number { 4 } else { 3 }) {
             let e = pb::fields(e)?;
-            values.push((pb::string(&e, 1).unwrap_or_default(), pb::string(&e, 2).unwrap_or_default()));
+            let data = if number { pb::num(&e, 1).map(|n| n.to_string()) } else { pb::string(&e, 1) };
+            values.push((data.unwrap_or_default(), pb::string(&e, 2).unwrap_or_default()));
         }
-        registry.push((pb::string(&r, 1).unwrap_or_default(), values));
+        registry.push(RegistryValue { key: pb::string(&r, 1).unwrap_or_default(), number, values });
     }
     Ok(Manifest {
         compression: pb::num(&m, 21).unwrap_or(0),
@@ -338,6 +347,24 @@ mod tests {
         assert_eq!(names, ["base.forge", "dlc_25/west.forge"]);
         assert_eq!(parsed.skipped, ["dlc_24/east.forge"]);
         assert_eq!(parsed.chunks.iter().map(|c| c.id).collect::<Vec<_>>(), [1, 3]);
+    }
+
+    #[test]
+    fn reads_registry_text_and_numbers_with_their_language() {
+        let entry = |data: Msg, language: &str| data.text(2, language);
+        let m = Msg::new()
+            .msg(5, Msg::new().text(1, "HKEY_LOCAL_MACHINE\\SOFTWARE\\Game\\Language").uint(2, 0)
+                .msg(3, entry(Msg::new().text(1, "9"), "en-US")).msg(3, entry(Msg::new().text(1, "1036"), "fr-FR")))
+            .msg(5, Msg::new().text(1, "HKEY_LOCAL_MACHINE\\SOFTWARE\\Game\\Installed").uint(2, 1)
+                .msg(4, Msg::new().uint(1, 7)));
+        let parsed = parse_owned(&m.0, "en-US", &[]).unwrap();
+        assert!(!parsed.registry[0].number);
+        assert_eq!(parsed.registry[0].values, vec![("9".to_string(), "en-US".to_string()), ("1036".to_string(), "fr-FR".to_string())]);
+        assert!(parsed.registry[1].number);
+        assert_eq!(parsed.registry[1].values, vec![("7".to_string(), String::new())]);
+        let setup = crate::ubisoft::install::setup_json(&parsed);
+        assert_eq!(setup["registry"][0]["number"], false);
+        assert_eq!(setup["registry"][1]["values"][0]["name"], "7");
     }
 
     #[test]

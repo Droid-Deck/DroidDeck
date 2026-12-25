@@ -604,6 +604,9 @@ class EaTest {
         assertEquals("22", found.getString("contentId"))
         assertEquals("DR:2", found.getString("offerId"))
         assertEquals("no-launcher", EaLaunch.launcher(listOf("OFB-EAST:1"), offers).getString("reason"))
+        val both = EaApi.parseOffers(JSONObject("""{"legacyOffers":[
+            {"offerId":"DR:2","contentId":"22","executePathOverride":"two.exe"},{"offerId":"DR:3","contentId":"33","executePathOverride":"three.exe"}]}"""))
+        assertEquals("DR:3", EaLaunch.launcher(listOf("DR:3", "DR:2"), both).getString("offerId"))
     }
 
     @Test fun aNumericTrialFlagKeepsTheTrialExeOut() {

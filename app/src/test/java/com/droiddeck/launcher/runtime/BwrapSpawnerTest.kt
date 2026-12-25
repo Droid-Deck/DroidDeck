@@ -66,6 +66,9 @@ class BwrapSpawnerTest {
         BwrapSpawner.withoutRootfsSettings(env, rootfs)
         assertEquals(mapOf("HOME" to "/root", "LD_PRELOAD" to "/run/droiddeck-preload/libddsession.so",
             "DROIDDECK_FDS" to "droiddeck-fds-1"), env)
+        val asUser = mutableMapOf("DDNATV_USER" to "app", "DDNATV_ROOT" to rootfs, "DDNATV_BINDS" to "/a:/b")
+        BwrapSpawner.withoutRootfsSettings(asUser, rootfs)
+        assertEquals(mapOf("DDNATV_USER" to "app"), asUser)
         val onlySession = mutableMapOf("LD_PRELOAD" to "$rootfs/usr/lib/libddnatv-hook.so")
         BwrapSpawner.withoutRootfsSettings(onlySession, rootfs)
         assertTrue(onlySession.isEmpty())
@@ -305,6 +308,26 @@ class BwrapSpawnerPlanTest {
             assertFalse(plan.binds.any { it.guest.startsWith("/run/droiddeck-preload") })
         } finally {
             listOf(lib, preload).forEach { it.delete() }
+        }
+    }
+
+    @Test fun onlyTheSessionsLibrariesStayAheadOfTheHookInASandbox() {
+        val context = RuntimeEnvironment.getApplication()
+        val rootfs = LinuxRuntime.rootDir(context)
+        val libs = listOf("libddsession.so", "libfakeinput.so").map { File(rootfs, "usr/local/lib/$it").apply { parentFile?.mkdirs(); writeText("") } }
+        val preload = File(rootfs, "etc/ld.so.preload").apply { parentFile?.mkdirs(); writeText(libs.joinToString("\n") { "/usr/local/lib/${it.name}" } + "\n") }
+        val own = "/run/droiddeck-preload/libown.so:/app/lib/libown.so"
+        fun plan(dir: File) = BwrapSpawner.plan(context, request(op("t" to "dir", "dest" to "/tmp"))
+            .apply { getJSONObject("env").put("LD_PRELOAD", own) }, dir)
+        try {
+            val with = plan(File(dir, "a"))
+            val session = libs.map { "/run/droiddeck-preload/${it.name}" }
+            assertEquals(session, with.sessionPreloads)
+            assertEquals(session.joinToString(":") + ":$own", with.env["LD_PRELOAD"])
+            preload.delete()
+            assertEquals(emptyList<String>(), plan(File(dir, "b")).sessionPreloads)
+        } finally {
+            (libs + preload).forEach { it.delete() }
         }
     }
 

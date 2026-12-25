@@ -198,6 +198,14 @@ assert.strictEqual(continued, 0);
 wizard({ eInstallState: 7, currentAppID: 4183110 });
 wizard({ eInstallState: 7, currentAppID: 4183110 });
 assert.strictEqual(continued, 1);
+tools.install(3127680, 1628350, 4183110);
+assert.deepStrictEqual(opened.slice(1), [[[3127680, 1628350, 4183110], '0']]);
+wizard({ eInstallState: 5, currentAppID: 3127680 });
+wizard({ eInstallState: 7, currentAppID: 3127680 });
+assert.strictEqual(continued, 2);
+wizard({ eInstallState: 7, currentAppID: 1628350 });
+wizard({ eInstallState: 7, currentAppID: 4183110 });
+assert.strictEqual(continued, 2);
 tools.update(4427310);
 assert.deepStrictEqual(queued, [[4427310, '0']]);
 """
@@ -1896,7 +1904,21 @@ class ToolDownloadTest(unittest.TestCase):
         self.running[0] = False
         self.now[0] += 60
         self.helper.ensure_tools()
-        self.assertEqual(len(page.calls), 4)
+        self.assertEqual(page.calls, ["install(4427310, 3127680, 1628350, 4183110)"])
+
+    def test_a_tool_missing_later_is_asked_for_without_the_ones_already_asked(self):
+        for app in ("4427310", "1628350"):
+            self.manifest(app, "4")
+        self.helper.page = page = ToolPage()
+        self.helper.ensure_tools()
+        self.assertEqual(page.calls, ["install(3127680, 4183110)"])
+        (self.steam / "steamapps/appmanifest_1628350.acf").unlink()
+        self.now[0] += 60
+        self.helper.ensure_tools()
+        self.assertEqual(page.calls[1:], ["install(1628350)"])
+        self.now[0] += 300
+        self.helper.ensure_tools()
+        self.assertEqual(page.calls[2:], ["install(3127680, 1628350, 4183110)"])
 
     def test_an_install_falls_back_to_the_steam_url(self):
         for app in ("4427310", "1628350", "4183110"):
