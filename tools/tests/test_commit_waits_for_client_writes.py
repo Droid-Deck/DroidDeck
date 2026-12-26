@@ -145,13 +145,15 @@ struct surface {
     struct damage_list pending_damage_buf, pending_damage_local;
     struct wl_list pending_frames, pending_feedback;
     struct surface_state *waiting;
+    struct wl_list unwaited_link;
     struct wl_event_source *waiting_source, *waiting_timer;
     int waiting_fd;
     int64_t waiting_since_ns;
 };
 static void send_toplevel_configure(struct surface *s) { (void)s; }
 struct wl_client;
-static struct surface surf;
+static struct surface surf, other;
+static struct surface *active_surface = &surf;
 
 STATE_STRUCT
 
@@ -179,22 +181,26 @@ static void surface_state_apply(struct surface *s, struct surface_state *st) {
 static struct wl_resource frame_res[16];
 static int n_frames;
 static void attach(struct wl_resource *b) {
-    if (surf.pending_buffer) wl_list_remove(&surf.pending_buffer_destroy.link);
-    wl_list_init(&surf.pending_buffer_destroy.link);
-    surf.pending_buffer = b; surf.pending_attach = 1;
+    if (active_surface->pending_buffer) wl_list_remove(&active_surface->pending_buffer_destroy.link);
+    wl_list_init(&active_surface->pending_buffer_destroy.link);
+    active_surface->pending_buffer = b; active_surface->pending_attach = 1;
 }
-static void frame(void) { struct wl_resource *f = &frame_res[n_frames++]; wl_list_insert(surf.pending_frames.prev, &f->link); }
-static void damage(int w) { surf.pending_damage_buf.r[surf.pending_damage_buf.n][2] = w;
-                            surf.pending_damage_buf.r[surf.pending_damage_buf.n][3] = 1; surf.pending_damage_buf.n++; }
+static void frame(void) { struct wl_resource *f = &frame_res[n_frames++]; wl_list_insert(active_surface->pending_frames.prev, &f->link); }
+static void damage(int w) { active_surface->pending_damage_buf.r[active_surface->pending_damage_buf.n][2] = w;
+                            active_surface->pending_damage_buf.r[active_surface->pending_damage_buf.n][3] = 1; active_surface->pending_damage_buf.n++; }
 static void commit(void) { surface_commit(NULL, NULL); }
 #define CHECK(c, what) do { if (!(c)) { printf("FAIL %s (line %d)\n", what, __LINE__); return 1; } } while (0)
 
 int main(void) {
+    wl_list_init(&g_unwaited);
     wl_list_init(&surf.pending_frames); wl_list_init(&surf.pending_feedback);
-    wl_list_init(&surf.pending_buffer_destroy.link);
+    wl_list_init(&surf.pending_buffer_destroy.link); wl_list_init(&surf.unwaited_link);
     surf.waiting_fd = -1;
-    struct dmabuf_buffer d1 = {{10, -1}, 1, 0}, d2 = {{11, -1}, 1, 0}, d3 = {{12, -1}, 1, 0}, dz = {{13, -1}, 1, 1}, d4 = {{16, -1}, 1, 0};
-    struct wl_resource b1 = {.db = &d1}, b2 = {.db = &d2}, b3 = {.db = &d3}, bz = {.db = &dz}, b4 = {.db = &d4};
+    wl_list_init(&other.pending_frames); wl_list_init(&other.pending_feedback);
+    wl_list_init(&other.pending_buffer_destroy.link); wl_list_init(&other.unwaited_link);
+    other.waiting_fd = -1;
+    struct dmabuf_buffer d1 = {{10, -1}, 1, 0}, d2 = {{11, -1}, 1, 0}, d3 = {{12, -1}, 1, 0}, dz = {{13, -1}, 1, 1}, d4 = {{16, -1}, 1, 0}, d5 = {{17, -1}, 1, 0};
+    struct wl_resource b1 = {.db = &d1}, b2 = {.db = &d2}, b3 = {.db = &d3}, bz = {.db = &dz}, b4 = {.db = &d4}, b5 = {.db = &d5};
 
     ready[10] = 1;
     attach(&b1); frame(); commit();
@@ -235,14 +241,14 @@ int main(void) {
 
     g_zero_copy_shown = &surf;
     attach(&bz); commit();
-    CHECK(applies == 5 && applied_buffer == &bz && !surf.waiting && g_unwaited == &surf, "zero-copy buffer");
+    CHECK(applies == 5 && applied_buffer == &bz && !surf.waiting && surface_is_unwaited(&surf), "zero-copy buffer");
     g_zero_copy_shown = NULL;
     ready[13] = 0;
     attach(&bz); commit();
     CHECK(applies == 5 && surf.waiting, "a droiddeck-ahb buffer not shown zero-copy waits");
     ready[13] = 1;
     dispatch(0);
-    CHECK(applies == 6 && !g_unwaited, "waited buffer clears the mark");
+    CHECK(applies == 6 && !surface_is_unwaited(&surf), "waited buffer clears the mark");
 
     ready[14] = 0;
     attach(&bz); surf.pending_frame_acquire.fd_plus_one = 15; commit();
@@ -260,7 +266,15 @@ int main(void) {
     attach(&b4); commit();
     CHECK(applies == 9 && applied_buffer == &b4 && !surf.waiting && g_unwaited == &surf,
           "allocation failure preserves deferred settling for the replacement");
-    g_unwaited = NULL;
+    active_surface = &other;
+    ready[17] = 0;
+    fail_next_state_malloc = 1;
+    attach(&b5); commit();
+    CHECK(applies == 10 && surface_is_unwaited(&surf) && surface_is_unwaited(&other),
+          "a second surface keeps its deferred check without replacing the first");
+    active_surface = &surf;
+    surface_unwaited_clear(&surf);
+    surface_unwaited_clear(&other);
     applies = 6;
     ready[13] = 0;
 
@@ -299,9 +313,100 @@ class CommitWaitsForClientWritesTest(unittest.TestCase):
             self.skipTest('A host C compiler is required')
         source = SOURCE.read_text()
         functions = '\n'.join(re.search(pattern, source, re.M).group(0) for pattern in
-                              (r'^#define COMMIT_WAIT_LIMIT_MS .*$', r'^static struct surface \*g_zero_copy_shown, \*g_unwaited;$')) + '\n' + '\n'.join(
+                              (r'^#define COMMIT_WAIT_LIMIT_MS .*
+             'surface_state_discard', 'surface_state_merge', 'surface_wait_stop', 'surface_wait_end', 'on_commit_ready',
+             'on_commit_wait_limit', 'surface_wait_start', 'surface_commit'))
+        probe = HARNESS.replace('STATE_STRUCT', block(source, 'struct surface_state {')).replace('FUNCTIONS', functions)
+        probe = probe.replace('struct surface *s = wl_resource_get_user_data(r);', 'struct surface *s = active_surface; (void)r;')
+        with tempfile.TemporaryDirectory(prefix='droiddeck-commit-wait-') as temp:
+            folder = Path(temp)
+            (folder / 'probe.c').write_text(probe)
+            built = subprocess.run([compiler, '-std=gnu11', '-Wall', '-Wextra', '-Wno-unused-parameter', '-Wno-unused-function',
+                                    str(folder / 'probe.c'), '-o', str(folder / 'probe')],
+                                   capture_output=True, text=True)
+            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            run = subprocess.run([str(folder / 'probe')], capture_output=True, text=True, timeout=10)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertEqual(run.stdout.strip(), 'PASS')
+
+    def test_scenes_settle_an_unwaited_buffer_before_copying_it(self):
+        body = function(SOURCE.read_text(), 'render_scene').splitlines()
+        copies = [i for i, line in enumerate(body) if 'vkp_render(w, h, dl.d, dl.n)' in line or
+                  'render_without_layers(w, h, dl.d, dl.n, NULL, NULL)' in line]
+        self.assertGreaterEqual(len(copies), 4)
+        for i in copies:
+            self.assertTrue(any('settle_unwaited();' in line for line in body[max(0, i - 3):i]), body[i])
+        text = '\n'.join(body)
+        self.assertIn('if (hdr_route == 1 || hdr_route == 2) settle_unwaited();', text)
+        self.assertIn('settle_unwaited();\n        render_stream();', text)
+        self.assertIn('if ((r == 0 || copy_chosen) && !fg_pass) g_zero_copy_shown = ls;\n        else settle_unwaited();', text)
+
+if __name__ == '__main__':
+    unittest.main()
+, r'^static struct surface \*g_zero_copy_shown;
+             'surface_state_discard', 'surface_state_merge', 'surface_wait_stop', 'surface_wait_end', 'on_commit_ready',
+             'on_commit_wait_limit', 'surface_wait_start', 'surface_commit'))
+        probe = HARNESS.replace('STATE_STRUCT', block(source, 'struct surface_state {')).replace('FUNCTIONS', functions)
+        probe = probe.replace('struct surface *s = wl_resource_get_user_data(r);', 'struct surface *s = &surf; (void)r;')
+        with tempfile.TemporaryDirectory(prefix='droiddeck-commit-wait-') as temp:
+            folder = Path(temp)
+            (folder / 'probe.c').write_text(probe)
+            built = subprocess.run([compiler, '-std=gnu11', '-Wall', '-Wextra', '-Wno-unused-parameter', '-Wno-unused-function',
+                                    str(folder / 'probe.c'), '-o', str(folder / 'probe')],
+                                   capture_output=True, text=True)
+            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            run = subprocess.run([str(folder / 'probe')], capture_output=True, text=True, timeout=10)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertEqual(run.stdout.strip(), 'PASS')
+
+    def test_scenes_settle_an_unwaited_buffer_before_copying_it(self):
+        body = function(SOURCE.read_text(), 'render_scene').splitlines()
+        copies = [i for i, line in enumerate(body) if 'vkp_render(w, h, dl.d, dl.n)' in line or
+                  'render_without_layers(w, h, dl.d, dl.n, NULL, NULL)' in line]
+        self.assertGreaterEqual(len(copies), 4)
+        for i in copies:
+            self.assertTrue(any('settle_unwaited();' in line for line in body[max(0, i - 3):i]), body[i])
+        text = '\n'.join(body)
+        self.assertIn('if (hdr_route == 1 || hdr_route == 2) settle_unwaited();', text)
+        self.assertIn('settle_unwaited();\n        render_stream();', text)
+        self.assertIn('if ((r == 0 || copy_chosen) && !fg_pass) g_zero_copy_shown = ls;\n        else settle_unwaited();', text)
+
+if __name__ == '__main__':
+    unittest.main()
+, r'^static struct wl_list g_unwaited;
+             'surface_state_discard', 'surface_state_merge', 'surface_wait_stop', 'surface_wait_end', 'on_commit_ready',
+             'on_commit_wait_limit', 'surface_wait_start', 'surface_commit'))
+        probe = HARNESS.replace('STATE_STRUCT', block(source, 'struct surface_state {')).replace('FUNCTIONS', functions)
+        probe = probe.replace('struct surface *s = wl_resource_get_user_data(r);', 'struct surface *s = &surf; (void)r;')
+        with tempfile.TemporaryDirectory(prefix='droiddeck-commit-wait-') as temp:
+            folder = Path(temp)
+            (folder / 'probe.c').write_text(probe)
+            built = subprocess.run([compiler, '-std=gnu11', '-Wall', '-Wextra', '-Wno-unused-parameter', '-Wno-unused-function',
+                                    str(folder / 'probe.c'), '-o', str(folder / 'probe')],
+                                   capture_output=True, text=True)
+            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            run = subprocess.run([str(folder / 'probe')], capture_output=True, text=True, timeout=10)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertEqual(run.stdout.strip(), 'PASS')
+
+    def test_scenes_settle_an_unwaited_buffer_before_copying_it(self):
+        body = function(SOURCE.read_text(), 'render_scene').splitlines()
+        copies = [i for i, line in enumerate(body) if 'vkp_render(w, h, dl.d, dl.n)' in line or
+                  'render_without_layers(w, h, dl.d, dl.n, NULL, NULL)' in line]
+        self.assertGreaterEqual(len(copies), 4)
+        for i in copies:
+            self.assertTrue(any('settle_unwaited();' in line for line in body[max(0, i - 3):i]), body[i])
+        text = '\n'.join(body)
+        self.assertIn('if (hdr_route == 1 || hdr_route == 2) settle_unwaited();', text)
+        self.assertIn('settle_unwaited();\n        render_stream();', text)
+        self.assertIn('if ((r == 0 || copy_chosen) && !fg_pass) g_zero_copy_shown = ls;\n        else settle_unwaited();', text)
+
+if __name__ == '__main__':
+    unittest.main()
+)) + '\n' + '\n'.join(
             function(source, name) for name in
-            ('note_damage', 'on_state_buffer_destroyed', 'surface_state_take', 'surface_state_move', 'state_unfinished_fd',
+            ('surface_unwaited_add', 'surface_unwaited_clear', 'surface_is_unwaited',
+             'note_damage', 'on_state_buffer_destroyed', 'surface_state_take', 'surface_state_move', 'state_unfinished_fd',
              'surface_state_discard', 'surface_state_merge', 'surface_wait_stop', 'surface_wait_end', 'on_commit_ready',
              'on_commit_wait_limit', 'surface_wait_start', 'surface_commit'))
         probe = HARNESS.replace('STATE_STRUCT', block(source, 'struct surface_state {')).replace('FUNCTIONS', functions)
