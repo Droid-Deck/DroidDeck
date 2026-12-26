@@ -472,6 +472,7 @@ internal fun StoreChips(
         Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             val shown = tabs.filter { it.shown }.map { it.store }
             BoxWithConstraints(Modifier.weight(1f)) {
+                val laidOut = maxWidth > 0.dp
                 if (sourceTabsAsMenu(maxWidth, shown.size)) TabMenu(
                     shown.map { it.shortLabel }, shown.indexOfFirst { it.id == selected }, { onStore(shown[it]) },
                     chipModifier = shown.fold(Modifier as Modifier) { m, st -> key(st) { m.paneItem("storechip:${st.id}") } },
@@ -492,7 +493,7 @@ internal fun StoreChips(
                                 val signedIn = StoresState.isSignedIn(store) && StoresState.expired[store] != true
                                 key(store) {
                                     val reveal = remember { BringIntoViewRequester() }
-                                    LaunchedEffect(selected) { if (selected == store.id) reveal.scrollIntoView() }
+                                    LaunchedEffect(selected, laidOut) { if (selected == store.id) reveal.scrollIntoView() }
                                     StoreChip(
                                         label = store.shortLabel, on = selected == store.id, under = fillShown && highlighted == store.id, key = store.id, mark = sourceColours(store.id).dot,
                                         modifier = Modifier.bringIntoViewRequester(reveal).onGloballyPositioned { bounds[store.id] = it.boundsInParent() },
