@@ -1,6 +1,9 @@
 #!/bin/bash
 tool=$1; shift
 x64_home=$HOME
+x64_loader=$x64_home/.local/share/Steam
+[ "${DD_COD4_X64_WRAPPER:-}" = "$x64_loader/compatibilitytools.d/$tool/run" ] || x64_loader=
+unset DD_COD4_X64_WRAPPER
 
 overlay=0
 case ${LD_PRELOAD:-} in *gameoverlayrenderer.so*) overlay=1 ;; esac
@@ -45,10 +48,10 @@ entry=${cmd%% *}
 case "${entry#/}:${2,,}" in
   droiddeck-proton:*/iw3sp.exe|droiddeck-proton-wrap:*/iw3sp.exe)
     # A wrapper adopted by a previous release may still require the verb first.
-    if [ -n "$x64_client" ] && grep -Fq -- '--dd-x64-client' "$dir/${entry#/}"; then
-      set -- --dd-x64-client "$x64_client" "$@"
+    if [ -n "$x64_loader" ] && grep -Fq -- '--dd-x64-client' "$dir/${entry#/}"; then
+      set -- --dd-x64-client "$x64_loader" "$@"
     else
-      export DD_COD4_CLIENT_V1=$x64_client DD_COD4_SKIP_STAGING=1
+      export DD_COD4_CLIENT_V1= DD_COD4_SKIP_STAGING=1
     fi ;;
 esac
 exec "$dir/${entry#/}" "$@"

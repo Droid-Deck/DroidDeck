@@ -177,9 +177,10 @@ from another launch or skip the check for a file left during cleanup.
 
 For direct launches, the client that selected Proton supplies the loader.
 Launch options can select another client for Proton itself. A wrapper that
-cannot pass both client paths skips staging. Steam launches use the native
-client or the original client saved by the x64 bridge. An inherited
-direct-launch marker or a game profile cannot change this choice. If the
+cannot pass both client paths skips staging. Steam launches identify the
+client from the selected wrapper in `compatibilitytools.d`. The x64 bridge
+checks the path of its generated launcher before switching to ARM. An override
+of Proton's client path or a game profile cannot change this choice. If the
 original client cannot verify the installation, a launch option can change
 Proton's client path but cannot enable a loader copy.
 Only a current wrapper can authorize staging. An older wrapper or an

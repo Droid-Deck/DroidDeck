@@ -1174,19 +1174,25 @@ class LegacySteamLoaderTest(unittest.TestCase):
   def test_both_generated_wrappers_discard_an_inherited_client_unless_the_bridge_passes_it(self):
     for script in (COMPAT["launcher_sh"](), COMPAT["extra_wrapper_sh"]("proton")):
       prologue = script.split("verb=$1; shift", 1)[0]
-      for bridge, old_root, expected in [
-        ([], "", "/native"), ([], "/old-bridge", ""),
-        (["--dd-x64-client", "/x64 client"], "/x64 client", "/x64 client"),
+      native = "/native client/compatibilitytools.d/Test/launcher"
+      for wrapper, bridge, old_root, expected in [
+        (native, [], "", "/native client"), (native, [], "/old-bridge", ""),
+        ("launcher", [], "", ""),
+        (native, ["--dd-x64-client", "/x64 client"], "/x64 client", "/x64 client"),
       ]:
         output = subprocess.check_output(
-          ["bash", "-c", prologue + 'echo "$DD_COD4_CLIENT_V1:$1"', "launcher", *bridge, *self.command[1:]],
+          ["bash", "-c", prologue + 'echo "$DD_COD4_CLIENT_V1:$1"', wrapper, *bridge, *self.command[1:]],
           env={"DD_COD4_CLIENT_V1": "/inherited", "DD_X64_STEAM_ROOT": old_root,
-               "STEAM_COMPAT_CLIENT_INSTALL_PATH": "/native"}, text=True)
+               "STEAM_COMPAT_CLIENT_INSTALL_PATH": "/overridden"}, text=True)
         self.assertEqual(expected + ":waitforexitandrun", output.strip())
 
   def test_bridge_hands_the_original_client_to_the_wrapper_without_changing_proton_arguments(self):
     home = self.client.parent
-    (home / "arm-session.env").write_text("export STEAM_COMPAT_CLIENT_INSTALL_PATH=/restored\n")
+    x64_home = home / "x64 home"
+    x64_client = x64_home / ".local/share/Steam"
+    generated = x64_client / "compatibilitytools.d/Test"
+    generated.mkdir(parents=True)
+    (x64_home / "arm-session.env").write_text(f'export HOME="{home}" STEAM_COMPAT_CLIENT_INSTALL_PATH=/restored\n')
     tool = home / ".local/share/Steam/compatibilitytools.d/Test"
     tool.mkdir(parents=True)
     (tool / "toolmanifest.vdf").write_text('"commandline" "/droiddeck-proton-wrap %verb%"\n')
@@ -1194,16 +1200,21 @@ class LegacySteamLoaderTest(unittest.TestCase):
     prologue = COMPAT["extra_wrapper_sh"]("proton").split("verb=$1; shift", 1)[0]
     wrapper.write_text(prologue + 'printf "%s\\n" "$DD_COD4_CLIENT_V1" "$@"\n')
     wrapper.chmod(0o755)
-    output = subprocess.check_output(
-      ["bash", BIN / "droiddeck-x64-arm-proton", tool.name, *self.command[1:]],
-      env={"HOME": str(home), "STEAM_COMPAT_CLIENT_INSTALL_PATH": str(self.client),
-           "DD_COD4_CLIENT_V1": "/inherited", "DD_X64_STEAM_ROOT": "/inherited"}, text=True, timeout=10)
-    self.assertEqual([str(self.client), *self.command[1:]], output.splitlines())
+    source = (BIN / "droiddeck-steam-x64").read_text()
+    generator = source[source.index("    printf '#!/bin/sh\\n# The arm64"):source.index('    chmod 755 "$dst/run"')]
+    generator = generator.replace("$X64_HOME/arm64/env", "/usr/bin/env").replace("/usr/local/bin/", str(BIN) + "/")
+    subprocess.run(["bash", "-c", generator], env={"name": tool.name, "dst": str(generated)}, check=True)
+    env = {"HOME": str(x64_home), "STEAM_COMPAT_CLIENT_INSTALL_PATH": "/overridden",
+           "DD_COD4_CLIENT_V1": "/inherited", "DD_COD4_X64_WRAPPER": "/inherited", "DD_X64_STEAM_ROOT": "/inherited"}
+    command = ["bash", generated / "run", *self.command[1:]]
+    output = subprocess.check_output(command, env=env, text=True, timeout=10)
+    self.assertEqual([str(x64_client), *self.command[1:]], output.splitlines())
+    old = ["bash", BIN / "droiddeck-x64-arm-proton", tool.name, *self.command[1:]]
+    output = subprocess.check_output(old, env=env, text=True, timeout=10)
+    self.assertEqual(["", *self.command[1:]], output.splitlines())
     wrapper.write_text('#!/bin/bash\nprintf "%s\\n" "$DD_COD4_CLIENT_V1" "$DD_COD4_SKIP_STAGING" "$@"\n')
-    output = subprocess.check_output(
-      ["bash", BIN / "droiddeck-x64-arm-proton", tool.name, *self.command[1:]],
-      env={"HOME": str(home), "STEAM_COMPAT_CLIENT_INSTALL_PATH": str(self.client)}, text=True, timeout=10)
-    self.assertEqual([str(self.client), "1", *self.command[1:]], output.splitlines())
+    output = subprocess.check_output(command, env=env, text=True, timeout=10)
+    self.assertEqual(["", "1", *self.command[1:]], output.splitlines())
 
   def test_bionic_only_forwards_client_arguments_to_a_compatible_fallback(self):
     home = self.client.parent

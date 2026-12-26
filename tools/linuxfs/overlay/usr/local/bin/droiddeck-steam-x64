@@ -628,7 +628,7 @@ PY
   "commandline" "/run %verb%"
 }
 VDF
-    printf '#!/bin/sh\n# The arm64 client'"'"'s %s, run natively (droiddeck-x64-arm-proton).\nexec "%s" /usr/local/bin/droiddeck-x64-arm-proton "%s" "$@"\n' \
+    printf '#!/bin/sh\n# The arm64 client'"'"'s %s, run natively (droiddeck-x64-arm-proton).\nexec "%s" DD_COD4_X64_WRAPPER="$0" /usr/local/bin/droiddeck-x64-arm-proton "%s" "$@"\n' \
       "$name" "$X64_HOME/arm64/env" "$name" > "$dst/run"
     chmod 755 "$dst/run"
   done
