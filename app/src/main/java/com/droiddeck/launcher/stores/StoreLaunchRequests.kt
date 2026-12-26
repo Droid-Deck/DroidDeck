@@ -84,6 +84,8 @@ object StoreLaunchRequests {
                 }
             "ea-prepare" -> runCatching { lastLaunched = Store.EA to request.optString("id"); com.droiddeck.launcher.stores.ea.EaLaunch.prepare(app, request) }
                 .getOrElse { JSONObject().put("ok", false).put("reason", "error-" + it.javaClass.simpleName) }
+            "ea-launcher" -> runCatching { com.droiddeck.launcher.stores.ea.EaLaunch.launcher(app, request) }
+                .getOrElse { JSONObject().put("ok", false).put("reason", "error-" + it.javaClass.simpleName) }
             "ea-signed-in" -> JSONObject().put("ok", true).put("signedIn", com.droiddeck.launcher.stores.ea.EaAuth.signedIn(app))
             "ea-exited" -> {
                 com.droiddeck.launcher.stores.ea.EaLsx.stop(request.optString("id"))
@@ -156,7 +158,9 @@ object StoreLaunchRequests {
                 val url = request.optString("url")
                 if (!(url.startsWith("https://") || url.startsWith("http://"))) JSONObject().put("ok", false).put("reason", "not-http")
                 else try {
-                    app.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                    com.droiddeck.launcher.session.SessionState.openPage(android.os.SystemClock.uptimeMillis()) {
+                        app.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
                     com.droiddeck.launcher.session.SessionService.holdForBrowserHandoff(app)
                     Log.i(TAG, "open-url: " + StoreLog.redactUrl(url))
                     JSONObject().put("ok", true)

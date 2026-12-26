@@ -21,6 +21,8 @@ object PhantomProcessLimit {
     private const val MAX_PHANTOM = "2147483647"
     private const val PREFS = "phantom-process-limit"
     private const val PREF_ANDROID_12_OFF = "android12-off"
+    private const val PREF_ENDED_INSTALL = "ended-session-install"
+    private const val SIGKILL_EXIT = 137
 
     fun usesDeviceConfig(sdk: Int = Build.VERSION.SDK_INT): Boolean = sdk == Build.VERSION_CODES.S
 
@@ -60,8 +62,44 @@ object PhantomProcessLimit {
     fun read(context: Context, sdk: Int = Build.VERSION.SDK_INT): PhantomProcessStatus {
         if (sdk < Build.VERSION_CODES.S) return PhantomProcessStatus.NOT_APPLICABLE
         val status = readSetting(context, sdk)
-        return if (status != PhantomProcessStatus.DISABLED && com.droiddeck.launcher.runtime.GuestWorkers.limitHandled(context))
+        return if (status != PhantomProcessStatus.DISABLED && !endedASession(context) &&
+            com.droiddeck.launcher.runtime.GuestWorkers.limitHandled(context))
             PhantomProcessStatus.UNCOUNTED else status
+    }
+
+    /**
+     * A session whose programs run in workers can still pass the limit: programs run by FEX (an x86-64
+     * Proton or Steam client) cannot be moved into workers. Android then SIGKILLs the oldest children and
+     * the session ends with their status, with no other word to the app, so such an end is remembered and
+     * the limit is no longer reported as handled. An app update forgets it.
+     */
+    fun noteSessionEnd(context: Context, exit: Int, sdk: Int = Build.VERSION.SDK_INT): Boolean {
+        if (sdk < Build.VERSION_CODES.S) return false
+        val memory = android.app.ActivityManager.MemoryInfo()
+        context.getSystemService(android.app.ActivityManager::class.java)?.getMemoryInfo(memory)
+        if (!endedByLimit(exit, readSetting(context, sdk),
+                com.droiddeck.launcher.runtime.GuestWorkers.sessionRootUncounted == true, memory.lowMemory)) return false
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putLong(PREF_ENDED_INSTALL, installedAt(context)).apply()
+        return true
+    }
+
+    fun endedByLimit(exit: Int, setting: PhantomProcessStatus, inWorkers: Boolean, lowMemory: Boolean): Boolean =
+        exit == SIGKILL_EXIT && setting != PhantomProcessStatus.DISABLED && inWorkers && !lowMemory
+
+    fun endedASession(context: Context): Boolean {
+        val at = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(PREF_ENDED_INSTALL, -1L)
+        return at >= 0 && at == installedAt(context)
+    }
+
+    private fun installedAt(context: Context): Long =
+        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime }.getOrDefault(0L)
+
+    /** What Android reads, in its order: the global setting, else the property the developer switch writes. */
+    fun rawValues(context: Context): String {
+        val global = runCatching { GlobalSettings.read(context, SETTING) ?: "unset" }.getOrDefault("unreadable")
+        val override = systemProperty(OVERRIDE_PROPERTY)?.ifEmpty { "unset" } ?: "unreadable"
+        return "global=$global, developer switch=$override"
     }
 
     private fun readSetting(context: Context, sdk: Int): PhantomProcessStatus {

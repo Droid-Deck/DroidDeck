@@ -223,6 +223,15 @@ object MemoryLog {
             "droiddeck ${split.droiddeckKb / 1024}, android ${MemoryReadout.androidKb(device, split) / 1024}, " +
             "gpu ${split.gpuKb?.div(1024) ?: "?"} MB"
 
+    private val STATE = Regex("""used \d+/(\d+) MB, available (\d+) MB, swap (\d+)/(\d+) MB \| game """)
+
+    /** Whether the last [line] in a log shows under a sixteenth of memory and a twentieth of swap left. */
+    internal fun endsExhausted(log: Sequence<String>): Boolean {
+        val (total, available, swapUsed, swapTotal) =
+            log.mapNotNull { STATE.find(it) }.lastOrNull()?.groupValues?.drop(1)?.map { it.toLong() } ?: return false
+        return available * 16 <= total && (swapTotal - swapUsed) * 20 <= swapTotal
+    }
+
     fun start() {
         val mapped = MemoryReadout.MappedGpu(MAPPED_GPU_KEEP_MS)
         start(

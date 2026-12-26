@@ -14,7 +14,8 @@ patch -d "$source_dir" -p1 < "$repo_root/tools/directaudio/microphone-toggle.pat
 # a restored game hands the relay back the ring an earlier one made for it (tools/snapshot/ddsnap.c)
 patch -d "$source_dir" -p1 < "$repo_root/tools/directaudio/relay-resume.patch"
 patch -d "$source_dir" -p1 < "$repo_root/tools/directaudio/output-pause.patch"
-"$toolchain/aarch64-linux-android28-clang" -O2 -Wl,-z,max-page-size=16384 \
+patch -d "$source_dir" -p1 < "$repo_root/tools/directaudio/android-8.patch"
+"$toolchain/aarch64-linux-android26-clang" -O2 -D__ANDROID_UNAVAILABLE_SYMBOLS_ARE_WEAK__ -Werror=unguarded-availability -Wl,-z,max-page-size=16384 \
   "$source_dir/directaudio-relay.c" -o "$repo_root/app/src/main/jniLibs/arm64-v8a/libdirectaudiorelay.so" \
   -laaudio -llog -pthread
 "$toolchain/llvm-strip" --strip-unneeded "$repo_root/app/src/main/jniLibs/arm64-v8a/libdirectaudiorelay.so"

@@ -23,6 +23,7 @@ data class DownloadEntry(
     val speedBps: Long = 0L,
     val etaSeconds: Long = -1L,
     val detail: String = "",
+    val waitingForNetwork: Boolean = false,
     val installPath: String? = null,
     val error: String? = null,
     val queuePosition: Int = 0,

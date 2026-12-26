@@ -100,6 +100,9 @@ class QueuedFramesTest(unittest.TestCase):
     def test_ordinary_frames_share_no_target_when_a_refresh_is_spare(self):
         self.check('ordinary-targets')
 
+    def test_a_slow_games_frame_close_behind_another_asks_for_no_time(self):
+        self.check('close-frames')
+
     def test_a_light_filter_upscales_every_picture_when_it_is_shown(self):
         self.check('upscale')
 

@@ -61,6 +61,7 @@ void ddnatv_test_fill(int busy) {
   for (int i = 0; i < DDNATV_LEFT_SLOTS; i++) g_left[i].busy = busy;
 }
 static void ddh_reap_unclaimed(void) {}
+static void ddnatv_interrupt_wait(void) {}
 static int ddh_listed(const char *list, const char *name, char *const argv[]) { (void)list; (void)name; (void)argv; return 0; }
 __attribute__((constructor)) static void start(void) {
   ddnatv_manage_sigchld();

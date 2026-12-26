@@ -32,6 +32,44 @@ object SessionArtifacts {
 
     private const val DELETE_WAIT_MS = 10_000L
 
+    const val RECOVERY_COPIED = ".recovery-copied"
+
+    private val backgroundThreads = HashSet<Int>()
+    private var hurryWaiters = 0
+
+    /** Runs [block] on this thread at background priority, except while [hurried] work waits for it. */
+    fun inBackground(block: () -> Unit) {
+        val tid = android.os.Process.myTid()
+        synchronized(backgroundThreads) {
+            backgroundThreads.add(tid)
+            if (hurryWaiters == 0) android.os.Process.setThreadPriority(tid, android.os.Process.THREAD_PRIORITY_BACKGROUND)
+        }
+        try {
+            block()
+        } finally {
+            synchronized(backgroundThreads) {
+                if (backgroundThreads.remove(tid)) android.os.Process.setThreadPriority(tid, android.os.Process.THREAD_PRIORITY_DEFAULT)
+            }
+        }
+    }
+
+    /** Every recovery thread, not only the caller's: any of them may hold the lock the others wait for. */
+    fun <T> hurried(wait: () -> T): T {
+        synchronized(backgroundThreads) {
+            if (hurryWaiters++ == 0) setRecoveryPriority(android.os.Process.THREAD_PRIORITY_DEFAULT)
+        }
+        try {
+            return wait()
+        } finally {
+            synchronized(backgroundThreads) {
+                if (--hurryWaiters == 0) setRecoveryPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+            }
+        }
+    }
+
+    private fun setRecoveryPriority(priority: Int) =
+        backgroundThreads.forEach { runCatching { android.os.Process.setThreadPriority(it, priority) } }
+
     private val collectingLock = java.util.concurrent.locks.ReentrantLock()
     private val collectingDone = collectingLock.newCondition()
     private val collecting = HashMap<String, Int>()
@@ -145,7 +183,7 @@ object SessionArtifacts {
             var left = java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(timeoutMs)
             while (keys.any(::isActiveLocked) && left > 0) {
                 try {
-                    left = collectingDone.awaitNanos(left)
+                    left = hurried { collectingDone.awaitNanos(left) }
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                     break
@@ -532,13 +570,14 @@ object SessionArtifacts {
         dir: File,
         record: Record,
         steamArch: String? = null,
+        resume: Boolean = false,
         shouldStop: () -> Boolean = { false },
     ) {
         if (shouldStop()) return
         val logs = File(steamArch?.let { SessionPrefs.steamRoot(context, it) } ?: SessionPrefs.activeSteamRoot(context), "logs")
         if (!logs.isDirectory) return
         val out = File(dir, "steam").apply { mkdirs() }
-        addCopied(record, copySessionLogsResult(logs, dir, out, shouldStop = shouldStop))
+        addCopied(record, copySessionLogsResult(logs, dir, out, resume = resume, shouldStop = shouldStop))
         Log.i(TAG, "collected ${out.listFiles()?.size ?: 0} Steam log(s), scrubbed, into $out")
     }
 
@@ -571,9 +610,10 @@ object SessionArtifacts {
         logs: File,
         dir: File,
         out: File,
+        resume: Boolean = false,
         shouldStop: () -> Boolean = { false },
         openWriter: (File) -> Writer = { it.bufferedWriter() },
-    ): List<File> = copySessionLogsResult(logs, dir, out, openWriter = openWriter, shouldStop = shouldStop).files
+    ): List<File> = copySessionLogsResult(logs, dir, out, openWriter = openWriter, resume = resume, shouldStop = shouldStop).files
 
     private fun copySessionLogsResult(
         logs: File,
@@ -582,12 +622,17 @@ object SessionArtifacts {
         marksName: String = LOG_MARKS,
         accept: (File) -> Boolean = { true },
         openWriter: (File) -> Writer = { it.bufferedWriter() },
+        resume: Boolean = false,
         shouldStop: () -> Boolean,
     ): CopyResult {
         val marks = logMarks(dir, marksName)
         val copied = ArrayList<File>()
         var failed = false
         var deferred = false
+        // Only a copy this recovery recorded counts as done: other writers can leave a partial file.
+        val checkpoint = File(dir, RECOVERY_COPIED)
+        val done = if (resume && checkpoint.isFile) runCatching { checkpoint.readLines().toHashSet() }.getOrDefault(hashSetOf()) else hashSetOf()
+        fun entry(from: Long, size: Long, modified: Long, dst: File) = "$from $size $modified ${dst.length()} ${dst.lastModified()} ${dst.name}"
         val sources = logs.listFiles { f -> f.isFile && accept(f) } ?: return CopyResult(copied, true, false)
         for (src in sources) {
             if (shouldStop()) {
@@ -596,9 +641,12 @@ object SessionArtifacts {
                 break
             }
             val size = src.length()
+            val modified = src.lastModified()
             val from = marks?.let { startOf(src, size, it) } ?: 0L
             if (marks != null && from == size || marks == null && size >= MAX_STEAM_LOG) continue
             val dst = File(out, src.name)
+            // An interrupted recovery resumes instead of copying every log again.
+            if (resume && dst.isFile && entry(from, size, modified, dst) in done) continue
             val staging = File(out, ".${src.name}.copy")
             try {
                 val complete = openWriter(staging).use { scrubToLimit(src, from, size, staging, it, shouldStop) }
@@ -615,6 +663,8 @@ object SessionArtifacts {
                     StandardCopyOption.REPLACE_EXISTING,
                 )
                 copied += dst
+                // Without its line the copy is only made again on a resume.
+                if (resume) runCatching { checkpoint.appendText(entry(from, size, modified, dst) + "\n") }
             } catch (e: Exception) {
                 staging.delete()
                 Log.w(TAG, "could not scrub ${src.name}", e)
@@ -804,7 +854,7 @@ object SessionArtifacts {
                             (if (newest) exitReasons(context) else "")
                     )
                     restartNote(File(dir, "device.txt").lastModified(), bootedAt())?.let { recoveryNote.appendText(it) }
-                    if (newest && lastExitForMemory(context)) killedForMemory = true
+                    if (newest && lastExitForMemory(context, dir)) killedForMemory = true
                 }
                 if (cancelled() || !dir.isDirectory) continue
                 if (recoveryPreviouslyAttempted && !runtimeCaptured.exists() &&
@@ -826,6 +876,7 @@ object SessionArtifacts {
                         dir,
                         record,
                         steamArch = recordedClient(dir),
+                        resume = true,
                         shouldStop = shouldStop,
                     )
                     copyRpcs3Log(context, dir, record, shouldStop = shouldStop)
@@ -850,6 +901,7 @@ object SessionArtifacts {
                     }
                 }
                 if (cancelled() || !dir.isDirectory) continue
+                if (runtimeCaptured.exists() || runtimeExpired.exists()) File(dir, RECOVERY_COPIED).delete()
                 if (record.deferred || stopWhenSessionStarts && SessionState.running) {
                     record.failed = true
                     record.deferred = true
@@ -879,6 +931,7 @@ object SessionArtifacts {
                 val marked = markScrubbed(scrubbed)
                 if (scrubbed.deferred) break
                 if (!marked || cancelled() || !dir.isDirectory) continue
+                File(dir, RECOVERY_COPIED).delete()
                 File(dir, COMPLETE_MARKER).writeText("collected: late, at next app start, ${now()}\n")
                 Log.i(TAG, "finished the abandoned session folder $dir")
             } catch (e: Exception) {
@@ -893,14 +946,20 @@ object SessionArtifacts {
         return killedForMemory
     }
 
-    /** Android's newest record for this app's main process says it was killed for memory. */
-    private fun lastExitForMemory(context: Context): Boolean {
+    /** Whether Android killed this app's main process for memory while it ran the session in [dir]. */
+    private fun lastExitForMemory(context: Context, dir: File): Boolean {
         if (android.os.Build.VERSION.SDK_INT < 30) return false
         return runCatching {
             val am = context.getSystemService(android.app.ActivityManager::class.java) ?: return false
-            am.getHistoricalProcessExitReasons(context.packageName, 0, 3)
-                .firstOrNull { it.processName == context.packageName }
-                ?.let { memoryKill(it.reason, it.description) } == true
+            val log = File(dir, "app.log")
+            val lastLine = log.lastModified()
+            val own = am.getHistoricalProcessExitReasons(context.packageName, 0, 0)
+                .firstOrNull { it.processName == context.packageName && it.timestamp >= lastLine - 60_000L }
+            if (own != null) return memoryKill(own.reason, own.description)
+            // Android keeps 16 records per app: the workers that die with the main process push its record out.
+            val processStart = System.currentTimeMillis() - android.os.SystemClock.elapsedRealtime() +
+                android.os.Process.getStartElapsedRealtime()
+            lastLine in 1 until processStart && log.useLines { MemoryLog.endsExhausted(it) }
         }.getOrDefault(false)
     }
 

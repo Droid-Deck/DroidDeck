@@ -634,14 +634,28 @@ of the driver's list and adds them only as the HDR entries it already offered. I
 wrote: before, a program that passed a larger array than needed got its own array size back and read entries nobody had
 filled. `tools/gamescope/tests/surface-format-list.cpp` covers both. The Bionic layer build applies this patch as well.
 
+## 0157 Wayland backend: forward a game whose images outlast scanout
 
-## 0157 Cursor scale follows the current output height
+0148 composites every frame, for every client, once the host releases buffers before scanout. On a GPU-bound game that
+costs far more than its own 2 ms: Adreno finishes a running job before it starts the next, so the composite waited
+behind the game's following frame. On an Adreno 722 every frame of a 21 fps game reached the host 30 to 49 ms late, and
+about one in eight arrived together with the one after it. A forwarded image stays away from its client for about 50 ms,
+so the client's images have to last longer than that. With three images a GPU-bound game also lost 10% of its frames,
+because it could not start its next frame while one image was on the display. The game's own buffer is now forwarded
+again when it is the only layer, has four or more images, and that count times its average frame time reaches
+80 ms, and composited again below 70 ms. Four images reach that at 50 fps. Faster games, the Steam UI, clients that
+report no swapchain and frames with an overlay are composited as before.
 
-`--cursor-scale-height` is derived from the launch output height. When the host output changes
-size during a follow-screen session, Gamescope now scales that threshold by the current output
-height relative to the requested launch height before calculating the cursor size. This preserves
-the configured cursor-scale ratio across output resizes; without a usable reference height, the
-original threshold is retained.
+## 0158 steamcompmgr: full screen gets the screen's own size back
+
+Cemu started with `-f` first shows a normal window with its menu bar, 29 rows taller than the screen. 0153 grows the
+screen for it. When the program then turns full screen, the window has the grown size, covers the screen and counts as
+larger than it for good, so the taller picture was scaled down to fit and left bars at the sides. A screen grown on one
+axis for a desktop window that was not a full screen yet now goes back to its own size when that window turns full
+screen, and the size the window still has from the grown screen does not grow it again. A window that asks for a full
+screen larger than the screen keeps the larger screen (0130), and Steam games are as before.
+`tests/screen-fit.cpp` covers these steps.
+
 
 ## 0998 Wayland backend: verified producer acquire fences for forwarded frames
 
@@ -663,3 +677,20 @@ after that. A game just short of the refresh rate missed that vblank nearly ever
 There a commit is ready at once, as it is without 0998 on these kernels, and the pending fence goes to the host with
 the frame. The host hands it to the display or lets its own copy wait for it on the GPU. A fence that already failed is
 still never shown, and a version 1 host still gets signaled fences only.
+
+## 0159 steamcompmgr: the drawn cursor keeps its hotspot when nested
+
+`MouseCursor::paint` moved the picture back by the cursor's hotspot only when Gamescope was not nested, on the
+assumption that a nested session leaves the cursor to the host. With `gamescope_cursor_composite=2` (0101) this app has
+Gamescope draw it, so a cursor whose hotspot is not its top left corner, such as a crosshair, a hand or a text beam,
+appeared down and to the right of where the click landed. The hotspot is now applied whenever the cursor is drawn.
+`tools/gamescope/tests/cursor-in-window.cpp` checks that the hotspot lands on the pointer.
+
+## 0160 Cursor scale follows the current output height
+
+`--cursor-scale-height` is derived from the launch output height. When the host output changes
+size during a follow-screen session, Gamescope now scales that threshold by the current output
+height relative to the requested launch height before calculating the cursor size. This preserves
+the configured cursor-scale ratio across output resizes; without a usable reference height, the
+original threshold is retained.
+

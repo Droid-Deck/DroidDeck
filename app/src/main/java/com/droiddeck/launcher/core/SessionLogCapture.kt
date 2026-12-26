@@ -56,11 +56,25 @@ object SessionLogCapture {
     }
 
     private fun startSyncing(dir: File): Thread = Thread({
+        val changed = ChangedFiles()
         while (true) {
             try { Thread.sleep(2000) } catch (e: InterruptedException) { break }
-            dir.listFiles()?.forEach { runCatching { FileOutputStream(it, true).use { s -> s.fd.sync() } } }
+            changed.forEach(dir) { FileOutputStream(it, true).use { s -> s.fd.sync() } }
         }
     }, "session-log-sync").apply { isDaemon = true; start() }
+
+    internal class ChangedFiles {
+        private var done = emptyMap<String, Pair<Long, Long>>()
+
+        fun forEach(dir: File, action: (File) -> Unit) {
+            val now = HashMap<String, Pair<Long, Long>>()
+            dir.listFiles()?.forEach { file ->
+                val state = file.length() to file.lastModified()
+                if (done[file.name] == state || runCatching { action(file) }.isSuccess) now[file.name] = state
+            }
+            done = now
+        }
+    }
 
     @Synchronized
     fun stop() {

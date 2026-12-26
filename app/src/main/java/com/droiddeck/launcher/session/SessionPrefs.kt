@@ -16,6 +16,7 @@ import com.droiddeck.launcher.input.SecondScreenMode
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.UUID
 
 private const val SCREEN_EFFECTS_PROFILE_UPSCALER_KEY = "upscaler"
 
@@ -443,6 +444,12 @@ object SessionPrefs {
 
     fun setLibraryShowRatings(context: Context, show: Boolean) {
         prefs(context).edit().putBoolean("libraryShowRatings", show).apply()
+    }
+
+    fun libraryShowStoreNames(context: Context): Boolean = prefs(context).getBoolean("libraryShowStoreNames", false)
+
+    fun setLibraryShowStoreNames(context: Context, show: Boolean) {
+        prefs(context).edit().putBoolean("libraryShowStoreNames", show).apply()
     }
 
     fun libraryShowHidden(context: Context): Boolean = prefs(context).getBoolean("libraryShowHidden", false)
@@ -974,10 +981,34 @@ object SessionPrefs {
 
     fun componentModeChosen(context: Context, comp: String): Boolean = prefs(context).contains("componentMode.$comp")
 
-    fun setComponentMode(context: Context, comp: String, mode: String) {
+    @Synchronized fun setComponentMode(context: Context, comp: String, mode: String) {
         require(mode == ComponentUpdates.AUTO || mode == ComponentUpdates.MANUAL)
-        prefs(context).edit().putString("componentMode.$comp", mode).commit()
+        val edit = prefs(context).edit().putString("componentMode.$comp", mode)
+        if (mode == ComponentUpdates.MANUAL) edit.remove("componentTakeOver.$comp")
+        edit.commit()
     }
+
+    @Synchronized fun startAutoTakeOver(context: Context, comp: String) {
+        prefs(context).edit().putString("componentMode.$comp", ComponentUpdates.AUTO)
+            .putString("componentTakeOver.$comp", UUID.randomUUID().toString()).commit()
+    }
+
+    fun takeOverRequest(context: Context, comp: String): String? = prefs(context).all["componentTakeOver.$comp"]?.toString()
+
+    fun takeOverPending(context: Context, comp: String): Boolean = prefs(context).contains("componentTakeOver.$comp")
+
+    @Synchronized fun endTakeOver(context: Context, comp: String, request: String) {
+        if (takeOverRequest(context, comp) == request) prefs(context).edit().remove("componentTakeOver.$comp").commit()
+    }
+
+    @Synchronized fun abandonTakeOver(context: Context, comp: String, request: String): Boolean {
+        if (takeOverRequest(context, comp) != request) return false
+        setComponentMode(context, comp, ComponentUpdates.MANUAL)
+        return true
+    }
+
+    fun autoTakenOver(context: Context, comp: String): Boolean =
+        componentMode(context, comp) == ComponentUpdates.AUTO && !takeOverPending(context, comp)
 
     fun fexChoice(context: Context): FexCatalog.Choice = prefs(context).let { p ->
         FexCatalog.Choice(
@@ -988,12 +1019,15 @@ object SessionPrefs {
         )
     }
 
-    fun setFexChoice(context: Context, choice: FexCatalog.Choice) {
+    @Synchronized fun setFexChoice(context: Context, choice: FexCatalog.Choice) {
         require(choice.mode in FexCatalog.MODES)
         val edit = prefs(context).edit()
-        if (choice != fexChoice(context)) {
+        val before = fexChoice(context)
+        if (choice != before) {
             edit.putLong("fexChoiceAt", System.currentTimeMillis())
         }
+        if (choice.mode != FexCatalog.AUTO) edit.remove("componentTakeOver.fex")
+        else if (before.mode != FexCatalog.AUTO) edit.putString("componentTakeOver.fex", UUID.randomUUID().toString())
         edit.putString("fexMode", choice.mode).putString("fexPair", choice.pair)
             .putString("fexMixLinux", choice.linux).putString("fexMixWindows", choice.windows).commit()
     }
@@ -1272,6 +1306,12 @@ object SessionPrefs {
 
     fun setSyncFallback(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("syncFallback", on).apply()
+    }
+
+    fun steamSleep(context: Context): Boolean = prefs(context).getBoolean("steamSleep", false)
+
+    fun setSteamSleep(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("steamSleep", on).apply()
     }
 
     fun paceCores(context: Context): Boolean = prefs(context).getBoolean("paceCores", true)

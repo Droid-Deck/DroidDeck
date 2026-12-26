@@ -102,8 +102,9 @@ user picked, which keeps it on Manual. In Auto, DroidDeck checks the
 DroidDeck-Components nightly release when DroidDeck is opened, at most hourly and
 never during a running session, and installs the newest build into DroidDeck-Proton.
 Valve's Proton, GE-Proton, proton-cachyos and any other tool keep their own components;
-builds an earlier Auto had placed in them go back to the original once. A build the user
-picks on a DroidDeck-Proton by hand stays until they restore the original. DXVK and
+builds an earlier Auto had placed in them go back to the original once. Choosing
+Auto replaces a build the user picked on a DroidDeck-Proton by hand with Auto's own, and choosing
+Manual again brings the picked build back. DXVK and
 VKD3D-Proton follow the flavour of each Proton's own files: ARM64EC/ARM64X builds get the
 `arm64ec` package, plain x64 builds the plain one. Where the Proton's own build is ARM64X, an
 `arm64ec` package is used only when every Direct3D and DXGI DLL in it is ARM64X, because native
@@ -115,8 +116,8 @@ Other flavours such as gplasync and packages selected on an installed Proton or 
 profile are never removed. Steam's process log tells it how long each game ran. A game that ran
 for at least a minute on the previous build and then exits within 30 seconds twice
 on the new one rolls back every component line that changed since that boot, and
-each failed build is skipped until a newer one is published. Games with their own component override are
-not counted. DXVK stays on Manual while the Vulkan bridge or the PowerVR runtime chooses DXVK.
+each failed build is skipped until a newer one is published or the user leaves Auto and chooses it again.
+Games with their own component override are not counted. DXVK stays on Manual while the Vulkan bridge or the PowerVR runtime chooses DXVK.
 On an Adreno 6xx, DXVK Auto keeps every DroidDeck-Proton build on DXVK-gplasync 2.7.1 instead of
 following the nightlies (see below). Manual keeps the existing download, import and restore lists.
 

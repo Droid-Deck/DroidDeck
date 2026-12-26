@@ -32,7 +32,8 @@ object NoSteamLaunch {
         scope(game)?.let { GameEnvironment.gameNoSteam(config, it) } == true
 
     fun enabled(context: Context, game: Library.SteamGame): Boolean =
-        scope(game) != null && runCatching { enabled(GameEnvironmentStore.read(context), game) }.getOrDefault(false)
+        scope(game) != null && game.gameFiles?.let { com.droiddeck.launcher.stores.StoreGameSidecar.read(it)?.isMac } != true &&
+            runCatching { enabled(GameEnvironmentStore.read(context), game) }.getOrDefault(false)
 
     fun enabled(context: Context, appId: Long): Boolean = runCatching {
         GameEnvironment.gameNoSteam(GameEnvironmentStore.read(context), (appId and 0xFFFFFFFFL).toString())
@@ -67,7 +68,7 @@ object NoSteamLaunch {
         viaBattleNet(game) ->
             game.storeId?.let(com.droiddeck.launcher.runtime.BattleNet::title)?.let { Command(BATTLENET, listOf("launch", it.code), game.name) }
         game.library == Library.STEAM_SHORTCUT -> shortcut?.takeIf { it.direct }?.let(::shortcutCommand)
-        game.library == Library.ADDED -> added?.takeUnless { it.linux }?.let { a -> a.steamAppId?.let { Command(PROTON_RUN, listOf("--app", it.toString()), a.name) } ?: addedCommand(a) }
+        game.library == Library.ADDED -> added?.takeUnless { it.linux || it.mac }?.let { a -> a.steamAppId?.let { Command(PROTON_RUN, listOf("--app", it.toString()), a.name) } ?: addedCommand(a) }
         game.appId > 0 -> Command(PROTON_RUN, listOf("--app", game.appId.toString()), game.name)
         else -> null
     }

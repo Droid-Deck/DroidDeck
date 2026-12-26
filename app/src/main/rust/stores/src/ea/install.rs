@@ -17,6 +17,7 @@ use super::net;
 use super::zip::{self, Entry};
 use crate::amazon::install::check::{free_bytes, space_problem};
 use crate::amazon::install::{Events, ReplaceGate, Stop};
+use crate::check_progress::CheckProgress;
 use crate::grow_write::{holes_supported, is_cancel, GrowFront};
 use crate::fetch_core::{distinct_host_count, run_fetch, FetchItem, FetchOptions, FetchSink, SinkError};
 
@@ -24,7 +25,6 @@ pub const LEDGER: &str = ".droiddeck-ea-files";
 pub const IN_PROGRESS_MARKER: &str = ".droiddeck-ea-downloading";
 const TEMP_SUFFIX: &str = ".ddpart";
 const PROGRESS_EVERY_MS: u64 = 50;
-const CHECK_REPORT_EVERY: Duration = Duration::from_millis(200);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 const INFLATE_BUFFER: usize = 256 * 1024;
 /// Records larger than this are fetched as parallel ranges into a scratch file, then inflated,
@@ -158,7 +158,7 @@ fn ledger_line(path: &str, k: Known) -> String {
     format!("{:08x}\t{}\t{}\t{path}\n", k.crc, k.size, k.modified)
 }
 
-fn crc_of(path: &Path, cancel: &AtomicBool) -> Result<Option<u32>, ()> {
+fn crc_of(path: &Path, cancel: &AtomicBool, on_read: &mut dyn FnMut(usize)) -> Result<Option<u32>, ()> {
     let Ok(mut f) = File::open(path) else { return Ok(None) };
     let mut crc = Crc::new();
     let mut buf = vec![0u8; 1024 * 1024];
@@ -168,7 +168,10 @@ fn crc_of(path: &Path, cancel: &AtomicBool) -> Result<Option<u32>, ()> {
         }
         match f.read(&mut buf) {
             Ok(0) => return Ok(Some(crc.sum())),
-            Ok(n) => crc.update(&buf[..n]),
+            Ok(n) => {
+                crc.update(&buf[..n]);
+                on_read(n);
+            }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(_) => return Ok(None),
         }
@@ -253,7 +256,7 @@ struct Placer<'a> {
     total_files: u32,
     placed_bytes: AtomicU64,
     in_flight: AtomicU64,
-    shown: AtomicU64,
+    shown: Mutex<u64>,
     bytes_written: AtomicU64,
     files_placed: AtomicUsize,
     last_emit: AtomicU64,
@@ -286,10 +289,11 @@ impl Placer<'_> {
             return;
         }
         self.last_emit.store(now, Ordering::Relaxed);
+        let mut shown = self.shown.lock().unwrap_or_else(|e| e.into_inner());
         let value = self.base_done + self.placed_bytes.load(Ordering::Relaxed) + self.in_flight.load(Ordering::Relaxed);
-        let shown = self.shown.fetch_max(value, Ordering::Relaxed).max(value);
+        *shown = value.max(*shown);
         self.events.progress(
-            shown.min(self.total),
+            (*shown).min(self.total),
             self.total,
             self.base_files + self.files_placed.load(Ordering::Relaxed) as u32,
             self.total_files,
@@ -635,9 +639,9 @@ pub fn run(req: &Request, cancel: &AtomicBool, ev: &dyn Events) -> Result<Finish
     let mut ledger = read_ledger(&req.game_dir);
     let mut pending: Vec<&Planned> = Vec::new();
     let mut kept: Vec<(String, Known)> = Vec::new();
-    let mut checked = 0u64;
-    let mut last_report = Instant::now();
-    for (n, p) in planned.iter().enumerate() {
+    let report = |done, total, files, files_total| ev.checking(done, total, files, files_total);
+    let mut progress = CheckProgress::start(total_size, planned.len() as u32, &report);
+    for p in &planned {
         let dest = req.game_dir.join(&p.path);
         let size_ok = fs::symlink_metadata(&dest).map(|m| m.is_file() && m.len() == p.entry.size).unwrap_or(false);
         let mut complete = false;
@@ -647,7 +651,7 @@ pub fn run(req: &Request, cancel: &AtomicBool, ev: &dyn Events) -> Result<Finish
             if known == Some(Known { crc: p.entry.crc32, size: p.entry.size, modified }) {
                 complete = true;
             } else {
-                match crc_of(&dest, cancel) {
+                match crc_of(&dest, cancel, &mut |n| progress.read(n)) {
                     Err(()) => return Err(Stop::Cancelled),
                     Ok(Some(crc)) if crc == p.entry.crc32 => {
                         complete = true;
@@ -660,11 +664,7 @@ pub fn run(req: &Request, cancel: &AtomicBool, ev: &dyn Events) -> Result<Finish
         if !complete {
             pending.push(p);
         }
-        checked += p.entry.size;
-        if last_report.elapsed() >= CHECK_REPORT_EVERY || n + 1 == planned.len() {
-            ev.checking(checked, total_size, (n + 1) as u32, planned.len() as u32);
-            last_report = Instant::now();
-        }
+        progress.file_done(p.entry.size);
         cancelled(cancel)?;
     }
     for (path, known) in kept {
@@ -743,7 +743,7 @@ pub fn run(req: &Request, cancel: &AtomicBool, ev: &dyn Events) -> Result<Finish
         total_files: planned.len() as u32,
         placed_bytes: AtomicU64::new(0),
         in_flight: AtomicU64::new(0),
-        shown: AtomicU64::new(0),
+        shown: Mutex::new(0),
         bytes_written: AtomicU64::new(0),
         files_placed: AtomicUsize::new(0),
         last_emit: AtomicU64::new(0),

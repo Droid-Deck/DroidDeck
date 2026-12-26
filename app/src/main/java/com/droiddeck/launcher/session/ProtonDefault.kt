@@ -111,6 +111,10 @@ object ProtonDefault {
     fun gameChoice(context: Context, scope: String): GameChoice? =
         parseGames(read(File(dir(context), GAMES)))[scope]
 
+    /** Steam's name for the Proton saved for the game, or null when it follows the default or the guest lists no such tool. */
+    fun gameTool(context: Context, scope: String): String? =
+        gameChoice(context, scope)?.let { choice -> state(context).tools.firstOrNull { it.valve == choice.valve && it.dir == choice.dir }?.name }
+
     /** A request to follow the default (a null choice) counts too. */
     fun hasGameRequest(context: Context, scope: String): Boolean =
         scope in parseGames(read(File(dir(context), GAMES)))

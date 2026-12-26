@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.session
 
 import com.droiddeck.launcher.session.PageCacheTrim.Scan
+import com.droiddeck.launcher.core.CpuCores
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -238,6 +239,58 @@ class PageCacheTrimTest {
       assertEquals(listOf("/new"), lists.takeLate().single().files.names())
       lists.finish(batch, batch.files)
       assertEquals(listOf("/kept"), lists.takeLate().single().files.names())
+    }
+
+    @Test fun onlyACardWithAListCanWait() {
+      val first = session()
+      assertFalse(first.canWait(card, 0))
+      first.publish(Scan(card, 0, emptyList())) { true }
+      assertFalse(first.canWait(card, 1))
+      first.publish(Scan(card, 1, paths("/game"))) { true }
+      assertTrue(first.canWait(card, 2 * PageCacheTrim.RESCAN_MS))
+      first.publish(Scan(local, 1, paths("/private"))) { true }
+      assertFalse(first.canWait(local, 2 * PageCacheTrim.RESCAN_MS))
+      assertFalse(session().canWait(card, 2 * PageCacheTrim.RESCAN_MS))
+    }
+
+    private val sizes = (0..7).associateWith { if (it < 3) 300 else 1024 }
+    private val everyCore = List(8) { -1 }
+
+    private fun walkCores(bound: ArrayList<List<Int>>, result: Int = 0, allowed: ByteArray? = byteArrayOf(-1, 0, 0, 0, 0, 0, 0, 0)) =
+      PageCacheTrim.WalkCores({ CpuCores.GameCores(setOf(3, 4, 5, 6, 7)) }, { sizes }, { allowed }) { bound += it.map(Byte::toInt); result }
+
+    @Test fun aWalkBesideTheGameIsBoundAndGetsEveryCoreBack() {
+      val bound = ArrayList<List<Int>>()
+      val smallCores = listOf(7, 0, 0, 0, 0, 0, 0, 0)
+      assertEquals("list", walkCores(bound).besideGames { assertEquals(listOf(smallCores), bound); "list" })
+      assertEquals(listOf(smallCores, everyCore), bound)
+
+      bound.clear()
+      val failure = IllegalStateException("walk")
+      assertEquals(failure, runCatching { walkCores(bound).besideGames { throw failure } }.exceptionOrNull())
+      assertEquals(listOf(smallCores, everyCore), bound)
+    }
+
+    @Test fun theCoresOfAWalkAreReadFromTheKernel() {
+      var mask: ByteArray? = byteArrayOf(-1, 0, 0, 0, 0, 0, 0, 0)
+      val cores = PageCacheTrim.WalkCores({ CpuCores.GameCores(setOf(3, 4, 5, 6, 7)) }, { sizes }, { mask }) { mask = it; 0 }
+      assertEquals("0,1,2,3,4,5,6,7", cores.current())
+      cores.besideGames { assertEquals("0,1,2", cores.current()) }
+      mask = null
+      assertEquals("unknown", cores.current())
+      assertEquals("unknown", PageCacheTrim.WalkCores({ error("") }, { sizes }, { error("") }) { 0 }.current())
+    }
+
+    @Test fun aWalkThatCannotBeBoundRunsAsBefore() {
+      val bound = ArrayList<List<Int>>()
+      var walks = 0
+      walkCores(bound, result = 22).besideGames { walks++ }
+      assertEquals(1, bound.size)
+      walkCores(bound, allowed = null).besideGames { walks++ }
+      walkCores(bound, allowed = byteArrayOf(0x78, 0, 0, 0, 0, 0, 0, 0)).besideGames { walks++ }
+      PageCacheTrim.WalkCores({ error("settings") }, { sizes }, { ByteArray(8) { -1 } }) { bound += everyCore; 0 }.besideGames { walks++ }
+      assertEquals(1, bound.size)
+      assertEquals(4, walks)
     }
 
     @Test fun bigFilesSkipLinksButEnterALinkedRoot() {

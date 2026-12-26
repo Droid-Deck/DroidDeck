@@ -677,17 +677,27 @@ class SteamInstallParallelTest(SteamInstallTest):
 
     def run_unzip_alone(self, archive, timeout, env=None):
         arguments = ['bash', '-c', self.unzip_alone_script(), 'bash', str(self.root / 'state'), str(self.steam), str(archive)]
-        try:
-            return subprocess.run(arguments, text=True, capture_output=True, timeout=timeout, env=env)
-        except subprocess.TimeoutExpired:
-            return None
+        # A worker left waiting would unpack while the test's folder is being deleted.
+        with subprocess.Popen(arguments, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
+                              start_new_session=True) as worker:
+            try:
+                out, err = worker.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                self.end_group(worker)
+                return None
+        return subprocess.CompletedProcess(arguments, worker.returncode, out, err)
+
+    def end_group(self, process):
+        if process.poll() is None:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.communicate()
 
     def hold_the_lock(self):
         """Starts a process that holds the unzip lock and returns once it says it has it."""
         ready = self.root / 'holder-ready'
         holder = subprocess.Popen(
             ['flock', str(self.root / 'state/unzip.lock'), 'sh', '-c', f'touch {ready}; sleep 60'], start_new_session=True)
-        self.addCleanup(lambda: os.killpg(holder.pid, signal.SIGKILL) if holder.poll() is None else None)
+        self.addCleanup(self.end_group, holder)
         deadline = time.monotonic() + 10
         while not ready.exists():
             self.assertLess(time.monotonic(), deadline, 'the holder never took the lock')
