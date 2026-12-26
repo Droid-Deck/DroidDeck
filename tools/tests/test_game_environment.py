@@ -1186,6 +1186,33 @@ class LegacySteamLoaderTest(unittest.TestCase):
                "STEAM_COMPAT_CLIENT_INSTALL_PATH": "/overridden"}, text=True)
         self.assertEqual(expected + ":waitforexitandrun", output.strip())
 
+  def test_desktop_gpu_restart_preserves_only_the_explicit_client_handoff(self):
+    gpu = self.client.parent / "gpu"
+    shutil.copyfile(BIN.parents[3] / "desktop/droiddeck-gpu", gpu)
+    gpu.chmod(0o755)
+    system = self.client.parent / "System Steam"
+    wrapper = system / "compatibilitytools.d/Test/launcher"
+    wrapper.parent.mkdir(parents=True)
+    handoff = 'dd_desktop_gpu "$@"\n'
+    clients = [("", "/direct client"), ("/x64", "/bridge client"), ("", "")]
+    for script, cases in [(COMPAT["launcher_sh"](), clients), (COMPAT["extra_wrapper_sh"]("proton"), clients),
+                          (COMPAT["FEX_LAUNCHER_SH"], [("", "")])]:
+      setup = script[:script.index(handoff) + len(handoff)]
+      wrapper.write_text(setup.replace("/usr/local/bin/droiddeck-gpu", shlex.quote(str(gpu)))
+                         + 'printf "%s\\n" "$DD_DESKTOP_GPU_CHILD" "$DD_COD4_CLIENT_V1" "$verb" "$@"\n')
+      wrapper.chmod(0o755)
+      for marker, client in cases:
+        with self.subTest(marker=marker, client=client):
+          env = dict(HOME=str(self.client.parent), PATH=os.defpath, DD_DESKTOP="1", GAMESCOPE_WAYLAND_DISPLAY="gamescope-test",
+                     DD_X64_STEAM_ROOT=marker)
+          if not client:
+            env["dd_client_args"] = "/stale"
+          args = ["--dd-x64-client", client] if client else []
+          result = subprocess.run([wrapper, *args, *self.command[1:]], env=env, capture_output=True,
+                                  text=True, timeout=10, check=True)
+          selected = "" if script == COMPAT["FEX_LAUNCHER_SH"] else client or str(system)
+          self.assertEqual(["1", selected, *self.command[1:]], result.stdout.splitlines()[1:])
+
   def test_bridge_hands_the_original_client_to_the_wrapper_without_changing_proton_arguments(self):
     home = self.client.parent
     x64_home = home / "x64 home"
