@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/python3 /usr/local/bin/droiddeck-helper
 import json
 import os
 import re
@@ -107,8 +107,9 @@ def adoptable(library, known):
             and os.path.isdir(os.path.join(common, n)) and populated(os.path.join(common, n))]
 
 
-def adopt(steam_root, library):
-    compat = runpy.run_path(os.path.join(BIN_DIR, "steam-compatibility"))
+def adopt(steam_root, library, compat=None):
+    if compat is None:
+        compat = runpy.run_path(os.path.join(BIN_DIR, "steam-compatibility"))
     known = compat["libraries"](steam_root)
     folders = adoptable(library, installdirs(known + [library]))
     if not folders:
@@ -254,9 +255,10 @@ def registered(steam_root):
         return []
 
 
-def main():
-    steam_root = sys.argv[1]
-    x64 = sys.argv[2:] == ["--x64"]
+def main(argv=None, compat=None):
+    args = sys.argv if argv is None else argv
+    steam_root = args[1]
+    x64 = args[2:] == ["--x64"]
     if not x64:
         for library in RETIRED:
             forget(steam_root, library)
@@ -267,7 +269,7 @@ def main():
     managed = libraries is not None
     for library, label in libraries if managed else LIBRARIES:
         if os.path.isdir(os.path.join(library, "steamapps")):
-            adopt(steam_root, library)
+            adopt(steam_root, library, compat=compat)
             register(steam_root, library, label)
             relabel(steam_root, library, label)
         else:

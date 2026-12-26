@@ -159,6 +159,24 @@ public class PulseAudioComponent extends SessionPart {
         this.micFifoPath = micFifoPath;
     }
 
+    private String apkIdentity() {
+        String sourceDir = app().getApplicationInfo().sourceDir;
+        if (sourceDir == null || sourceDir.isEmpty()) return null;
+        File apk = new File(sourceDir);
+        if (!apk.isFile()) return null;
+        return apk.getPath() + " " + apk.length() + " " + apk.lastModified();
+    }
+
+    static boolean matchesStamp(File stamp, String expected, File... required) {
+        if (expected == null || expected.isEmpty()) return false;
+        String have = FileUtils.readString(stamp);
+        if (have == null || !expected.equals(have.trim())) return false;
+        for (File file : required) {
+            if (!file.isFile()) return false;
+        }
+        return true;
+    }
+
     private String bundleChecksum() {
         java.util.zip.CRC32 crc = new java.util.zip.CRC32();
         byte[] buf = new byte[64 * 1024];
@@ -193,23 +211,33 @@ public class PulseAudioComponent extends SessionPart {
         }
         File modulesDir = new File(workingDir, "modules");
         File stamp = new File(modulesDir, ".bundle");
-        String have = FileUtils.readString(stamp);
-        String want = BUNDLE_STAMP + "-" + bundleChecksum();
-        if (!new File(modulesDir, "arm64/module-aaudio-sink.so").isFile()
-                || !new File(modulesDir, "arm64/module-directaudio-native-sink.so").isFile()
-                || !new File(workingDir, "pactl").isFile()
-                || have == null || !want.equals(have.trim())) {
-            Log.i(TAG, "unpacking pulseaudio.tzst (" + want + "; had " + have + ")");
-            FileUtils.delete(modulesDir);
-            if (TarZst.extractAsset(app(), "pulseaudio.tzst", workingDir)) {
-                FileUtils.writeString(stamp, want);
-            } else {
-                Log.e(TAG, "pulseaudio.tzst did not unpack");
-            }
-        }
+        File fastStamp = new File(modulesDir, ".bundle-apk");
+        File aaudioSink = new File(modulesDir, "arm64/module-aaudio-sink.so");
+        File directSink = new File(modulesDir, "arm64/module-directaudio-native-sink.so");
         File pactl = new File(workingDir, "pactl");
-        if (pactl.isFile()) FileUtils.chmod(pactl, 0771);
-        copyFromLibraryDir();
+        String apkId = apkIdentity();
+        String fastWant = apkId != null ? BUNDLE_STAMP + "\n" + apkId : null;
+        if (!matchesStamp(fastStamp, fastWant, aaudioSink, directSink, pactl)) {
+            String have = FileUtils.readString(stamp);
+            String want = BUNDLE_STAMP + "-" + bundleChecksum();
+            if (!aaudioSink.isFile()
+                    || !directSink.isFile()
+                    || !pactl.isFile()
+                    || have == null || !want.equals(have.trim())) {
+                Log.i(TAG, "unpacking pulseaudio.tzst (" + want + "; had " + have + ")");
+                FileUtils.delete(modulesDir);
+                if (TarZst.extractAsset(app(), "pulseaudio.tzst", workingDir)) {
+                    FileUtils.writeString(stamp, want);
+                    if (fastWant != null) FileUtils.writeString(fastStamp, fastWant);
+                } else {
+                    Log.e(TAG, "pulseaudio.tzst did not unpack");
+                }
+            } else if (fastWant != null) {
+                FileUtils.writeString(fastStamp, fastWant);
+            }
+            if (pactl.isFile()) FileUtils.chmod(pactl, 0771);
+        }
+        copyFromLibraryDir(apkId);
 
         socket().delete();
         if (micFifoPath != null && !micFifoPath.isEmpty()) {
@@ -507,17 +535,24 @@ public class PulseAudioComponent extends SessionPart {
         log = null;
     }
 
-    private void copyFromLibraryDir() {
+    private void copyFromLibraryDir(String apkId) {
         String[] libs = {"libltdl.so", "libpulseaudio.so", "libpulse.so",
                 "libpulsecommon-13.0.so", "libpulsecore-13.0.so", "libsndfile.so", "libffi.so"};
+        File libsStamp = new File(workingDir, ".libs-apk");
+        File[] targets = new File[libs.length];
+        for (int i = 0; i < libs.length; i++) targets[i] = new File(workingDir, libs[i]);
+        if (matchesStamp(libsStamp, apkId, targets)) return;
         ClassLoader loader = PulseAudioComponent.class.getClassLoader();
-        for (String lib : libs) {
+        boolean allOk = true;
+        for (int i = 0; i < libs.length; i++) {
+            String lib = libs[i];
             URL resource = loader != null ? loader.getResource("lib/arm64-v8a/" + lib) : null;
             if (resource == null) {
                 Log.w(TAG, lib + " missing from the apk");
+                allOk = false;
                 continue;
             }
-            File destination = new File(workingDir, lib);
+            File destination = targets[i];
             File temp = null;
             try (InputStream in = resource.openStream()) {
                 temp = File.createTempFile(lib + ".", ".tmp", workingDir);
@@ -531,10 +566,16 @@ public class PulseAudioComponent extends SessionPart {
                 }
                 temp = null;
             } catch (Exception e) {
+                allOk = false;
                 Log.w(TAG, "copy " + lib, e);
             } finally {
                 if (temp != null) temp.delete();
             }
+        }
+        if (allOk && apkId != null) {
+            FileUtils.writeString(libsStamp, apkId);
+        } else {
+            libsStamp.delete();
         }
     }
 }

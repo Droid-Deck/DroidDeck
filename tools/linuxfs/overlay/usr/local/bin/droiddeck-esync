@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/python3 /usr/local/bin/droiddeck-helper
 import contextlib
 import fcntl
 import hashlib
@@ -334,8 +334,11 @@ class HashCache:
         return row
 
     def save(self, prune=False):
-        if not self.root or not (self.changed or prune):
+        if not self.root:
             return
+        if not self.changed:
+            if not prune or all(os.path.exists(real) for real in self.rows):
+                return
         changed = {real: self.rows[real] for real in self.changed if real in self.rows}
 
         def merge(text):
@@ -1173,7 +1176,7 @@ def reconcile_store(root, steam_root, env):
     wanted = update_wanted(root, fresh, scanned, packs, cache)
     update_file(root, "tools.tsv", lambda text: tsv(sorted(rows)))
     cache.save(True)
-    gc(root)
+    gc(root, packs=packs, cache=cache)
     return "droiddeck-esync: %d pack(s) in use, %d wanted" % (used, wanted)
 
 
@@ -1230,14 +1233,16 @@ def stale(path, name, packs, cache):
         return False
 
 
-def collect(root):
+def collect(root, packs=None, cache=None):
     folder = os.path.join(root, "dist")
     try:
         names = sorted(os.listdir(folder))
     except FileNotFoundError:
         return 0
-    packs = {pack["id"]: pack for pack in load_packs(root)}
-    cache = HashCache(root)
+    if not names:
+        return 0
+    packs = {pack["id"]: pack for pack in (load_packs(root) if packs is None else packs)}
+    cache = HashCache(root) if cache is None else cache
     candidates = []
     for name in names:
         path = os.path.join(folder, name)
@@ -1276,11 +1281,11 @@ def collect(root):
     return removed
 
 
-def gc(root):
+def gc(root, packs=None, cache=None):
     try:
         if root is None:
             return 0
-        return collect(os.fspath(root))
+        return collect(os.fspath(root), packs=packs, cache=cache)
     except Exception as error:
         say("droiddeck-esync: gc failed (%s)" % error)
         return 0

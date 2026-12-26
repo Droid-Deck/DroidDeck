@@ -66,6 +66,7 @@ class SessionService : Service() {
         super.attachBaseContext(com.droiddeck.launcher.core.AppLanguage.wrap(newBase))
 
     private val components = java.util.concurrent.CopyOnWriteArrayList<SessionPart>()
+    private val pendingReports = java.util.concurrent.ConcurrentHashMap<File, java.util.concurrent.CountDownLatch>()
     private var deckBinds: List<String> = emptyList()
     private var inputSysfs: InputSysfsComponent? = null
     private val stopLock = Any()
@@ -554,8 +555,8 @@ class SessionService : Service() {
         }
         acquireLocks()
         val starter = Thread({
-            OrphanReaper.reap("session starting")
             ProtonExtras.awaitReplacement(120_000)
+            OrphanReaper.reap("session starting")
             runCatching { ProtonExtras.dropDeclinedRequests(this) }.onFailure { Log.w(TAG, "declined Proton requests", it) }
             if (SessionState.mode == MODE_STEAM) {
                 val appId = resolvedGameId?.removePrefix("steam://rungameid/")?.substringBefore('/')?.toIntOrNull()
@@ -570,6 +571,9 @@ class SessionService : Service() {
 
     private fun collectSessionArtifacts(dir: File, steamArch: String?) {
         var collected = false
+        pendingReports[dir]?.let { latch ->
+            runCatching { latch.await(5, java.util.concurrent.TimeUnit.SECONDS) }
+        }
         SessionLogCapture.stopFor(dir)
         try {
             GraphicsReport.recordBridgeFallback(this, dir)
@@ -662,7 +666,6 @@ class SessionService : Service() {
         val root = LinuxRuntime.rootDir(this)
         val sessionRoot = LinuxRuntime.sessionRoot(this).apply { mkdirs() }
         val runtimeDir = File(filesDir, ".wayland-rt").apply { mkdirs() }
-        killStragglers()
         val stillStarting = { gen == sessionGen && SessionState.running }
         val prootPack = LinuxRuntime.patchedProot(this) || AddonPack.PROOT.awaitNow(this, stillStarting)
         val directAudioPack = AddonPack.DIRECTAUDIO.awaitNow(this, stillStarting)
@@ -705,11 +708,13 @@ class SessionService : Service() {
         val agentEnvironment = nextAgentEnvironment.getOrDefault(emptyList())
         val customEnvironment = extraEnv()
         val lseEmu = (customEnvironment + agentEnvironment).lastOrNull { it.startsWith("LSE_EMU=") }?.substringAfter('=')
+        com.droiddeck.launcher.runtime.HostWatchdog.acquire(this, gen)
         try {
             if (systemVulkan) {
                 SystemVulkanDriver.prepare(this)
                 if (!stillStarting()) {
                     Log.i(TAG, "session stopped while the system graphics runtime was unpacking")
+                    com.droiddeck.launcher.runtime.HostWatchdog.release(gen)
                     return
                 }
                 pruneSystemVulkanRuntime()
@@ -719,15 +724,18 @@ class SessionService : Service() {
             Log.e(TAG, "Could not prepare the session graphics runtime", error)
             failSession(gen, "GRAPHICS_RUNTIME_FAILED", getString(R.string.session_graphics_runtime_failed), -1)
             stopSession(-1, gen)
+            com.droiddeck.launcher.runtime.HostWatchdog.release(gen)
             return
         }
         if (!stillStarting()) {
             Log.i(TAG, "session stopped while its files were staging")
+            com.droiddeck.launcher.runtime.HostWatchdog.release(gen)
             return
         }
         SessionArtifacts.hurried { SessionArtifacts.awaitCollections() }
         if (!stillStarting()) {
             Log.i(TAG, "session stopped while earlier session logs were being collected")
+            com.droiddeck.launcher.runtime.HostWatchdog.release(gen)
             return
         }
         SessionArtifacts.hurried { SessionArtifacts.finishAbandoned(this, beforeGuestStart = true) }
@@ -737,7 +745,6 @@ class SessionService : Service() {
         com.droiddeck.launcher.stores.StoreLaunchRequests.start(this)
         com.droiddeck.launcher.discord.DiscordPresence.start(this)
 
-        com.droiddeck.launcher.runtime.HostWatchdog.acquire(this, gen)
         val sessionDir = openSessionFolder()
         openedGen = gen
         try {
@@ -1218,7 +1225,7 @@ class SessionService : Service() {
                 com.droiddeck.launcher.runtime.GuestWorkers.sessionRootUncounted = uncounted
         }
         if (pid > 1) {
-            raiseTracer(pid, gen)
+            if (!nativeUserland) raiseTracer(pid, gen)
             SessionEvents.guestStarted(pid)
         } else {
             SessionEvents.record("guest.start_failed", mapOf("pid" to pid))
@@ -1368,8 +1375,22 @@ class SessionService : Service() {
         SessionEvents.record("session.logs_ready", mapOf("logDir" to sessionDir.path))
         if (EnhancedDiagnostics.isActive(this, sessionDir)) SessionEvents.record("diagnostics.enhanced", mapOf("schema" to 1))
         val active = synchronized(stopLock) { DeviceReport.ActiveSuspend(suspendPolicy, steamDownloadsInBackground) }
-        DeviceReport.write(this, File(sessionDir, "device.txt"), SessionState.mode, active)
-        NetworkReport.write(this, File(sessionDir, "network.txt"))
+        val mode = SessionState.mode
+        val appContext = applicationContext
+        val reportLatch = java.util.concurrent.CountDownLatch(1)
+        pendingReports[sessionDir] = reportLatch
+        Thread({
+            try {
+                DeviceReport.write(appContext, File(sessionDir, "device.txt"), mode, active)
+                NetworkReport.write(appContext, File(sessionDir, "network.txt"))
+            } finally {
+                reportLatch.countDown()
+                pendingReports.remove(sessionDir, reportLatch)
+            }
+        }, "session-reports").apply {
+            isDaemon = true
+            start()
+        }
         SessionLogCapture.start(File(sessionDir, "app.log"), SessionPaths.startedAt(sessionDir))
         MemoryLog.start()
         return sessionDir
@@ -1644,7 +1665,6 @@ class SessionService : Service() {
         pulse.setLogFile(audioLog)
         pulse.attach(this)
         guest.add("PULSE_SERVER=unix:" + pulse.socket().absolutePath)
-        components.add(pulse)
         if (wantsDirectAudio || wantsMic) {
             val relay = DirectAudioRelayComponent(relaySocket, micFifo)
             val gen = sessionGen
@@ -1658,8 +1678,10 @@ class SessionService : Service() {
             }
             relay.setLogFile(audioLog)
             relay.attach(this)
+            // Start the relay before PulseAudio and other components so its socket binds in parallel.
             components.add(relay)
         }
+        components.add(pulse)
         if (wantsDirectAudio) {
             guest.add("DD_DIRECTAUDIO=/" + SessionFiles.DIRECTAUDIO_DIR)
             guest.add("AUDIO_DIRECT_RELAY=" + relaySocket.absolutePath)
@@ -2607,26 +2629,6 @@ class SessionService : Service() {
         if (leftovers.isNotEmpty()) Log.w(TAG, "killed ${leftovers.size} guest process(es) proot no longer tracked")
     }
 
-    private fun killStragglers() {
-        val me = android.os.Process.myPid()
-        val procs = File("/proc").listFiles { f -> f.name.all { it.isDigit() } } ?: return
-        val spared = OrphanReaper.spared()
-        var killed = 0
-        for (proc in procs) {
-            val pid = proc.name.toIntOrNull() ?: continue
-            if (pid == me || pid in spared) continue
-            val cmdline = try {
-                File(proc, "cmdline").readBytes().toString(Charsets.UTF_8).replace('\u0000', ' ')
-            } catch (e: Exception) {
-                continue
-            }
-            if (STRAGGLERS.none { cmdline.contains(it) }) continue
-            android.os.Process.killProcess(pid)
-            killed++
-        }
-        if (killed > 0) Log.w(TAG, "killed $killed leftover process(es) of a previous session")
-    }
-
     private var launchWatcher: android.os.FileObserver? = null
 
     private fun programStatus(dir: File): Int? =
@@ -3036,8 +3038,20 @@ class SessionService : Service() {
 
     private fun raiseTracer(pid: Int, gen: Int) {
         Thread({
+            val children = File("/proc/$pid/task/$pid/children")
+            val deadline = SystemClock.elapsedRealtime() + 2_000L
+            var sawChild = false
             try {
-                Thread.sleep(2000)
+                while (SystemClock.elapsedRealtime() < deadline) {
+                    if (gen != sessionGen || sessionPid != pid) return@Thread
+                    val text = runCatching { children.readText() }.getOrNull()
+                    if (text != null && text.trim().isNotEmpty()) {
+                        sawChild = true
+                        break
+                    }
+                    Thread.sleep(50L)
+                    if (text == null && SystemClock.elapsedRealtime() >= deadline - 1_500L) break
+                }
             } catch (e: InterruptedException) {
                 return@Thread
             }
@@ -3048,7 +3062,7 @@ class SessionService : Service() {
                 Log.w(TAG, "tracer priority", t)
                 return@Thread
             }
-            Log.i(TAG, "proot tracer $pid: nice $nice (asked for $TRACER_NICE)")
+            Log.i(TAG, "proot tracer $pid: nice $nice (asked for $TRACER_NICE, childSeen=$sawChild)")
         }, "tracer-priority").start()
     }
 
@@ -3505,8 +3519,6 @@ class SessionService : Service() {
         private const val ACTION_STOP_AUXILIARY = "com.droiddeck.launcher.STOP_AUXILIARY"
         private const val ACTION_AUXILIARY_EXITED = "com.droiddeck.launcher.AUXILIARY_EXITED"
         private const val EXTRA_AUXILIARY_PID = "auxiliaryPid"
-        private val STRAGGLERS = listOf("droiddeck-session", "gamescope", "Xwayland", "steamrtarm64",
-            "steamwebhelper", "linuxfs/opt/android-host/proot", "/libproot.so", "pulseaudio/libpulseaudio.so")
         private const val GRACE_MS = 1200L
         private const val BRIDGE_NO_FRAME_MS = 60_000L
         private const val WINE_SAVE_MS = 3000L

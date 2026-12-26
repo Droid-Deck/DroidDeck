@@ -382,4 +382,21 @@ class GameEnvironmentStoreTest {
         assertEquals(1, JSONObject(guest.readText()).getInt("version"))
         aside.delete()
     }
+
+    @Test fun publishingUnchangedConfigAndCoresSkipsDiskRewrites() {
+        val cores = File(LinuxRuntime.rootDir(context), "root/.config/droiddeck/game-cores")
+        GameEnvironmentStore.publish(context)
+        val envStamp = 1_700_000_000_000L
+        val coresStamp = 1_700_000_001_000L
+        assertTrue(guest.setLastModified(envStamp))
+        assertTrue(cores.setLastModified(coresStamp))
+
+        GameEnvironmentStore.publish(context)
+
+        assertEquals(envStamp, guest.lastModified())
+        assertEquals(coresStamp, cores.lastModified())
+
+        SessionPrefs.setGameCpus(context, com.droiddeck.launcher.core.CpuCores.all.last().toString())
+        assertNotEquals(coresStamp, cores.lastModified())
+    }
 }

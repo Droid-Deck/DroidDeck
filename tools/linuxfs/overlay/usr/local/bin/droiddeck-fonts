@@ -15,20 +15,18 @@ if [ -d "$defaults_dir" ]; then
 fi
 
 owned_conf=$conf_dir/conf.d/65-droiddeck-default-fonts.conf
-{
-  echo '<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd"><fontconfig>'
-  for generic in sans-serif sans serif monospace mono cursive fantasy system-ui ui-sans-serif; do
-    case $generic in
-      serif) face="DejaVu Serif" ;;
-      mono*|ui-mono) face="DejaVu Sans Mono" ;;
-      *) face="DejaVu Sans" ;;
-    esac
-    printf '<alias binding="weak"><family>%s</family><prefer><family>%s</family></prefer></alias>\n' "$generic" "$face"
-  done
-  echo '</fontconfig>'
-} > "$owned_conf.new"
-if ! cmp -s "$owned_conf.new" "$owned_conf" 2>/dev/null; then
-  mv -f "$owned_conf.new" "$owned_conf"
+expected='<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd"><fontconfig>
+<alias binding="weak"><family>sans-serif</family><prefer><family>DejaVu Sans</family></prefer></alias>
+<alias binding="weak"><family>sans</family><prefer><family>DejaVu Sans</family></prefer></alias>
+<alias binding="weak"><family>serif</family><prefer><family>DejaVu Serif</family></prefer></alias>
+<alias binding="weak"><family>monospace</family><prefer><family>DejaVu Sans Mono</family></prefer></alias>
+<alias binding="weak"><family>mono</family><prefer><family>DejaVu Sans Mono</family></prefer></alias>
+<alias binding="weak"><family>cursive</family><prefer><family>DejaVu Sans</family></prefer></alias>
+<alias binding="weak"><family>fantasy</family><prefer><family>DejaVu Sans</family></prefer></alias>
+<alias binding="weak"><family>system-ui</family><prefer><family>DejaVu Sans</family></prefer></alias>
+<alias binding="weak"><family>ui-sans-serif</family><prefer><family>DejaVu Sans</family></prefer></alias>
+</fontconfig>'
+if [ ! -r "$owned_conf" ] || [ "$expected" != "$(< "$owned_conf")" ]; then
+  printf '%s\n' "$expected" > "$owned_conf.new" && mv -f "$owned_conf.new" "$owned_conf"
   echo "== fontconfig: wrote DejaVu defaults"
 fi
-rm -f "$owned_conf.new"

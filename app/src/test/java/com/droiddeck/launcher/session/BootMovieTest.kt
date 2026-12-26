@@ -97,4 +97,27 @@ class BootMovieTest {
         assertTrue(SettingsReset.isSessionSetting("bootMovieShuffle"))
         assertFalse(SettingsReset.isSessionSetting("bootMovieCustomName"))
     }
+
+    @Test fun oversizeProbeIsCachedUntilFileChanges() {
+        val sample = File(app.cacheDir, "probe-cache-${System.nanoTime()}.webm")
+        try {
+            sample.writeBytes(ByteArray(32))
+            var probes = 0
+            assertFalse(BootMovie.isOversized(sample) { probes++; false })
+            assertFalse(BootMovie.isOversized(sample) { probes++; true })
+            assertEquals(1, probes)
+
+            sample.writeBytes(ByteArray(64))
+            assertTrue(BootMovie.isOversized(sample) { probes++; true })
+            assertEquals(2, probes)
+            assertTrue(BootMovie.isOversized(sample) { probes++; false })
+            assertEquals(2, probes)
+
+            sample.setLastModified(sample.lastModified() + 5_000L)
+            assertFalse(BootMovie.isOversized(sample) { probes++; false })
+            assertEquals(3, probes)
+        } finally {
+            sample.delete()
+        }
+    }
 }

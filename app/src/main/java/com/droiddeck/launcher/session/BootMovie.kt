@@ -139,7 +139,22 @@ object BootMovie {
         format.containsKey(MediaFormat.KEY_WIDTH) && format.containsKey(MediaFormat.KEY_HEIGHT) &&
             oversized(format.getInteger(MediaFormat.KEY_WIDTH), format.getInteger(MediaFormat.KEY_HEIGHT))
 
-    private fun isOversized(source: File): Boolean = probe(source)?.first?.let { oversized(it) } == true
+    private data class OversizedEntry(val length: Long, val lastModified: Long, val oversized: Boolean)
+    private val oversizedCache = java.util.concurrent.ConcurrentHashMap<String, OversizedEntry>()
+
+    internal fun isOversized(source: File, probeOversized: (File) -> Boolean = { probe(it)?.first?.let(::oversized) == true }): Boolean {
+        val key = source.path
+        val length = source.length()
+        val lastModified = source.lastModified()
+        if (length > 0L) {
+            oversizedCache[key]?.takeIf { it.length == length && it.lastModified == lastModified }?.let { return it.oversized }
+        }
+        val result = probeOversized(source)
+        if (length > 0L && source.isFile) {
+            oversizedCache[key] = OversizedEntry(length, lastModified, result)
+        }
+        return result
+    }
 
     internal fun oversizedPlan(volume: Int): Plan =
         Plan(false, listOf(if (volume == 0) Step.TRANSCODE_SILENT else Step.TRANSCODE_AUDIO), false)

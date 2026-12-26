@@ -148,10 +148,28 @@ object SessionFiles {
 
     private val STAGE_LOCK = Any()
     @Volatile private var activeSessionLseEmu: String? = null
+    @Volatile private var cachedAssetDirs: Pair<String, java.util.concurrent.ConcurrentHashMap<String, Set<String>>>? = null
 
-    fun bundled(context: Context, asset: String): Boolean = runCatching {
-        context.assets.list("linuxfs/" + asset.substringBeforeLast('/'))?.contains(asset.substringAfterLast('/')) == true
-    }.getOrDefault(false)
+    private fun assetDirectoryMap(context: Context): java.util.concurrent.ConcurrentHashMap<String, Set<String>> {
+        val id = apkIdentity(context)
+        val apk = File(context.applicationInfo.sourceDir)
+        if (!apk.isFile) return java.util.concurrent.ConcurrentHashMap()
+        cachedAssetDirs?.takeIf { it.first == id }?.let { return it.second }
+        val fresh = java.util.concurrent.ConcurrentHashMap<String, Set<String>>()
+        cachedAssetDirs = id to fresh
+        return fresh
+    }
+
+    private fun bundledIn(context: Context, dirs: java.util.concurrent.ConcurrentHashMap<String, Set<String>>, asset: String): Boolean {
+        val dir = "linuxfs/" + asset.substringBeforeLast('/')
+        val name = asset.substringAfterLast('/')
+        val entries = dirs.computeIfAbsent(dir) {
+            runCatching { context.assets.list(it)?.toSet().orEmpty() }.getOrDefault(emptySet())
+        }
+        return name in entries
+    }
+
+    fun bundled(context: Context, asset: String): Boolean = bundledIn(context, assetDirectoryMap(context), asset)
 
     fun stage(context: Context, root: File, startsSession: Boolean = false) =
         stage(context, root, startsSession, lseEmu = null)
@@ -356,6 +374,7 @@ object SessionFiles {
             "usr/local/lib/droiddeck-mali/libVkLayer_droiddeck_mali_compat.so",
             "usr/local/share/vulkan/implicit_layer.d/VkLayer_droiddeck_mali_compat.json",
         ).map { it to it }
+        val assetDirs = assetDirectoryMap(context)
         val optional = (arrayOf(
             "usr/local/bin/gamescope" to "usr/local/bin/gamescope",
             "usr/local/bin/droiddeck-glprobe" to "usr/local/bin/droiddeck-glprobe",
@@ -376,7 +395,7 @@ object SessionFiles {
             "usr/local/lib/droiddeck-snapshot/libvkshim.so" to "usr/local/lib/droiddeck-snapshot/libvkshim.so",
             "usr/local/lib/droiddeck-snapshot/vkshim_icd.json" to "usr/local/lib/droiddeck-snapshot/vkshim_icd.json",
             LSE_EMU to LSE_EMU,
-        ) + mangoapp + xclipse.map { it to it } + maliCompat + msitools.map { it to it } + vr + gpuLoad + upscaleLayer + fexPreloads + shaderReplay).filter { (asset, _) -> bundled(context, asset) }
+        ) + mangoapp + xclipse.map { it to it } + maliCompat + msitools.map { it to it } + vr + gpuLoad + upscaleLayer + fexPreloads + shaderReplay).filter { (asset, _) -> bundledIn(context, assetDirs, asset) }
         val all = files + desktopAssets(DesktopCatalog.desktopInstalled(root)) + optional
         val ledger = StageLedger(File(root, STAGED_LEDGER), apkIdentity(context))
         for ((asset, relative) in all) {
@@ -447,31 +466,21 @@ object SessionFiles {
             if (startsSession && library != ProotFastPath.LIBRARY) Log.i(TAG, "fast path preload: $library (debugging override)")
         }
         val etc = File(root, "etc").apply { mkdirs() }
-        File(etc, "droiddeck").mkdirs()
-        FileUtils.writeString(File(etc, "droiddeck/native-preload"), nativePreload)
-        val staged = File(etc, "ld.so.preload.staged")
-        if (!FileUtils.writeString(staged, preload.toString())
-            || !staged.renameTo(File(etc, "ld.so.preload"))) {
-            staged.delete()
+        val droiddeckEtc = File(etc, "droiddeck").apply { mkdirs() }
+        writeTextIfChanged(File(droiddeckEtc, "native-preload"), nativePreload, staged = false)
+        if (!writeTextIfChanged(File(etc, "ld.so.preload"), preload.toString())) {
             Log.e(TAG, "could not write ld.so.preload")
         }
-        if (!FileUtils.writeString(File(etc, "steam-compatibility-label"), context.getString(R.string.steam_compat_label))) {
+        if (!writeTextIfChanged(File(etc, "steam-compatibility-label"), context.getString(R.string.steam_compat_label), staged = false)) {
             Log.e(TAG, "could not write steam-compatibility-label")
         }
         writeCjkFontConfig(root, etc)
         writeSessionBusPolicy(etc)
-        writeDesktopStrings(context, File(etc, "droiddeck").apply { mkdirs() })
-        val droiddeckEtc = File(etc, "droiddeck").apply { mkdirs() }
-        val stagedSocket = File(droiddeckEtc, "bwrap-socket.staged")
-        if (!FileUtils.writeString(stagedSocket, BwrapSpawner.socket(context) + "\n")
-            || !stagedSocket.renameTo(File(droiddeckEtc, "bwrap-socket"))) {
-            stagedSocket.delete()
+        writeDesktopStrings(context, droiddeckEtc)
+        if (!writeTextIfChanged(File(droiddeckEtc, "bwrap-socket"), BwrapSpawner.socket(context) + "\n")) {
             Log.e(TAG, "could not write bwrap-socket")
         }
-        val stagedRoot = File(droiddeckEtc, "root-socket.staged")
-        if (!FileUtils.writeString(stagedRoot, com.droiddeck.launcher.runtime.RootSpawner.socket(context) + "\n")
-            || !stagedRoot.renameTo(File(droiddeckEtc, "root-socket"))) {
-            stagedRoot.delete()
+        if (!writeTextIfChanged(File(droiddeckEtc, "root-socket"), com.droiddeck.launcher.runtime.RootSpawner.socket(context) + "\n")) {
             Log.e(TAG, "could not write root-socket")
         }
 
@@ -1022,6 +1031,18 @@ object SessionFiles {
      * A session bus admits only its owner, and with droiddeck-user (the native hook's ordinary
      * user) a root process and a user's share the bus while the kernel sees one Android uid.
      */
+    internal fun writeTextIfChanged(target: File, text: String, staged: Boolean = true): Boolean {
+        if (target.isFile && FileUtils.readString(target) == text) return true
+        target.parentFile?.mkdirs()
+        if (!staged) return FileUtils.writeString(target, text)
+        val temp = File(target.parentFile, target.name + ".staged")
+        if (!FileUtils.writeString(temp, text) || !temp.renameTo(target)) {
+            temp.delete()
+            return false
+        }
+        return true
+    }
+
     private fun writeSessionBusPolicy(etc: File) {
         val xml = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
  "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
@@ -1032,8 +1053,7 @@ object SessionFiles {
 </busconfig>
 """
         val conf = File(etc, "dbus-1/session.d/droiddeck-users.conf")
-        conf.parentFile?.mkdirs()
-        if (!FileUtils.writeString(conf, xml)) Log.e(TAG, "could not write the session bus policy")
+        if (!writeTextIfChanged(conf, xml, staged = false)) Log.e(TAG, "could not write the session bus policy")
     }
 
     private fun writeCjkFontConfig(root: File, etc: File) {

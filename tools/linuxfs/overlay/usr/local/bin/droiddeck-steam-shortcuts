@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/python3 /usr/local/bin/droiddeck-helper
 """Import added games while Steam is closed, preserving user-created shortcuts.
 
 Usage: droiddeck-steam-shortcuts <steam_root> <added-games.json>
@@ -8,10 +8,12 @@ import importlib.util
 import json
 import os
 import re
+import runpy
 import shlex
 import shutil
 import struct
 import sys
+import types
 
 TAG = "droiddeck-app"
 
@@ -369,9 +371,16 @@ def reconcile(existing, wanted, seen, record):
 
 
 def save_record(path, record):
+    text = json.dumps(record)
+    try:
+        with open(path, encoding="utf-8") as f:
+            if f.read() == text:
+                return
+    except OSError:
+        pass
     tmp = path + ".droiddeck"
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(record, f)
+        f.write(text)
     os.replace(tmp, path)
 
 
@@ -426,11 +435,12 @@ def install_art(acct, games):
         print("droiddeck-steam-shortcuts: %d piece(s) of art placed" % copied)
 
 
-def main():
-    if len(sys.argv) < 3:
+def main(argv=None, compat=None):
+    args = sys.argv if argv is None else argv
+    if len(args) < 3:
         print(__doc__)
         return 2
-    steam_root, listing = sys.argv[1], sys.argv[2]
+    steam_root, listing = args[1], args[2]
     try:
         with open(listing, encoding="utf-8") as f:
             games = json.load(f)
@@ -445,18 +455,17 @@ def main():
     os.makedirs(config, exist_ok=True)
     path = os.path.join(config, "shortcuts.vdf")
     existing = {}
+    existing_raw = None
     if os.path.isfile(path):
         try:
             with open(path, "rb") as f:
-                existing = parse(f.read()).get("shortcuts", {})
+                existing_raw = f.read()
+            existing = parse(existing_raw).get("shortcuts", {})
         except (ValueError, IndexError, struct.error) as e:
             print("droiddeck-steam-shortcuts: could not read the existing file (%s); keeping it unchanged" % e)
             return 1
     helper = os.path.join(os.path.dirname(os.path.abspath(__file__)), "droiddeck-steam-games")
-    loader = importlib.machinery.SourceFileLoader("steam_games", helper)
-    spec = importlib.util.spec_from_loader(loader.name, loader)
-    routing = importlib.util.module_from_spec(spec)
-    loader.exec_module(routing)
+    routing = types.SimpleNamespace(**runpy.run_path(helper, run_name="steam_games"))
     games, routes = routing.route(steam_root, acct, games)
     android_apps = os.environ.get("DD_ANDROID_APPS")
     if android_apps:
@@ -479,20 +488,21 @@ def main():
     record_path = os.path.join(config, RECORD)
     kept, ours, record = reconcile(existing, wanted, seen, read_record(record_path))
     entries = {str(i): v for i, v in enumerate(kept + ours)}
-    tmp = path + ".droiddeck"
-    with open(tmp, "wb") as f:
-        f.write(write({"shortcuts": entries}))
-    os.replace(tmp, path)
+    serialized = write({"shortcuts": entries})
+    if serialized != existing_raw:
+        tmp = path + ".droiddeck"
+        with open(tmp, "wb") as f:
+            f.write(serialized)
+        os.replace(tmp, path)
     save_record(record_path, record)
     print("droiddeck-steam-shortcuts: %d added game(s) written, %d of the client's own kept" % (len(ours), len(kept)))
     install_art(acct, [g for g in games if g.get("exe") and g.get("name")])
     try:
-        compat_path = "/usr/local/bin/steam-compatibility"
-        spec = importlib.util.spec_from_file_location("compat", compat_path, loader=importlib.machinery.SourceFileLoader("compat", compat_path))
-        compat = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(compat)
         cfg = os.path.join(steam_root, "config", "config.vdf")
         if os.path.isfile(cfg) and (ours or routes):
+            if compat is None:
+                compat_path = "/usr/local/bin/steam-compatibility"
+                compat = types.SimpleNamespace(**runpy.run_path(compat_path, run_name="compat"))
             tools = os.path.join(steam_root, "compatibilitytools.d")
             x64_tool = os.environ.get("DD_COMPAT_TOOL")
             own = {}

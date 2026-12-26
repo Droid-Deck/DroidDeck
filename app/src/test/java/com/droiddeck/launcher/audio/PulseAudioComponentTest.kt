@@ -240,4 +240,25 @@ class PulseAudioComponentTest {
         host.markLowLatencyFailed(host.token())
         assertTrue(host.preferStandardPerformanceMode())
     }
+
+    @Test
+    fun matchesStampRequiresMatchingIdentityAndPresentFiles() {
+        val dir = java.nio.file.Files.createTempDirectory("pulse-stamp-test").toFile()
+        try {
+            val stamp = java.io.File(dir, ".libs-apk")
+            val libA = java.io.File(dir, "libpulse.so").apply { writeText("a") }
+            val libB = java.io.File(dir, "libffi.so").apply { writeText("b") }
+            stamp.writeText("apk-id-1\n")
+
+            assertTrue(PulseAudioComponent.matchesStamp(stamp, "apk-id-1", libA, libB))
+            assertFalse(PulseAudioComponent.matchesStamp(stamp, "apk-id-2", libA, libB))
+            assertFalse(PulseAudioComponent.matchesStamp(stamp, null, libA, libB))
+            assertFalse(PulseAudioComponent.matchesStamp(stamp, "", libA, libB))
+
+            libB.delete()
+            assertFalse(PulseAudioComponent.matchesStamp(stamp, "apk-id-1", libA, libB))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }
