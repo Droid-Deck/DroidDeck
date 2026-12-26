@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.stores.xbox
 
 import androidx.compose.foundation.shape.CircleShape
+import com.droiddeck.launcher.R
 import com.droiddeck.launcher.ui.focusGlide
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -52,8 +53,12 @@ class XboxCloudSettingsActivity : ComponentActivity() {
                             color = MaterialTheme.colorScheme.onBackground, modifier = Modifier.padding(horizontal = 16.dp))
                     }
                     XboxCloudSettingsPanel(settings, regions, live = false) { changed ->
-                        settings = changed
-                        XboxCloudSettings.save(this@XboxCloudSettingsActivity, changed)
+                        val merged = XboxCloudSettings.load(this@XboxCloudSettingsActivity).withChangesFrom(settings, changed)
+                        if (XboxCloudSettings.save(this@XboxCloudSettingsActivity, merged)) {
+                            settings = merged
+                        } else {
+                            android.widget.Toast.makeText(this@XboxCloudSettingsActivity, R.string.xbox_cloud_settings_save_failed, android.widget.Toast.LENGTH_SHORT).show()
+                        }
                     }
                 }
             }

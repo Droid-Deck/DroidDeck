@@ -4114,6 +4114,7 @@
     <string name="stores_itch_update_replaced">A fejlesztő lecserélte ezt a buildet erre: %1$s. Frissít rá?</string>
     <string name="xbox_filter_cloud">Felhő</string>
     <string name="stores_xbox_cloud_settings">Felhőbeállítások</string>
+    <string name="xbox_cloud_settings_save_failed">Nem sikerült menteni az Xbox Cloud beállításait</string>
     <string name="integration_title">Steam-integráció</string>
     <string name="integration_count">%1$d / %2$d bekapcsolva</string>
     <string name="integration_set_up">Beállítás</string>

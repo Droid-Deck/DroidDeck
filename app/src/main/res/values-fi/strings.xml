@@ -4114,6 +4114,7 @@
     <string name="stores_itch_update_replaced">Kehittäjä korvasi tämän version tiedostolla %1$s. Päivitetäänkö siihen?</string>
     <string name="xbox_filter_cloud">Pilvi</string>
     <string name="stores_xbox_cloud_settings">Pilviasetukset</string>
+    <string name="xbox_cloud_settings_save_failed">Xbox Cloud -asetuksia ei voitu tallentaa</string>
     <string name="integration_title">Steam-integraatio</string>
     <string name="integration_count">%1$d/%2$d päällä</string>
     <string name="integration_set_up">Määritä</string>

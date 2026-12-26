@@ -4087,6 +4087,7 @@
     <string name="stores_itch_update_replaced">ผู้พัฒนาได้แทนที่บิลด์นี้ด้วย %1$s ต้องการอัปเดตเป็นบิลด์นั้นไหม</string>
     <string name="xbox_filter_cloud">คลาวด์</string>
     <string name="stores_xbox_cloud_settings">การตั้งค่าคลาวด์</string>
+    <string name="xbox_cloud_settings_save_failed">ไม่สามารถบันทึกการตั้งค่า Xbox Cloud ได้</string>
     <string name="integration_title">การผสานรวม Steam</string>
     <string name="integration_count">เปิด %1$d จาก %2$d</string>
     <string name="integration_set_up">ตั้งค่า</string>

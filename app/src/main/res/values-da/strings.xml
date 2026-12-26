@@ -4114,6 +4114,7 @@
     <string name="stores_itch_update_replaced">Udvikleren har erstattet denne version med %1$s. Opdater til den?</string>
     <string name="xbox_filter_cloud">Sky</string>
     <string name="stores_xbox_cloud_settings">Skyindstillinger</string>
+    <string name="xbox_cloud_settings_save_failed">Kunne ikke gemme indstillinger for Xbox Cloud</string>
     <string name="integration_title">Steam-integration</string>
     <string name="integration_count">%1$d af %2$d til</string>
     <string name="integration_set_up">Konfigurer</string>

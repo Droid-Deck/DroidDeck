@@ -1,7 +1,9 @@
 package com.droiddeck.launcher.stores.xbox
 
 import android.content.Context
+import android.util.Log
 import org.json.JSONObject
+import java.io.File
 
 data class XboxCloudSettings(
     val resolution: String = "1080p",
@@ -55,15 +57,59 @@ data class XboxCloudSettings(
     fun withoutEffects() = copy(brightness = 0, contrast = 0, gamma = 1f, saturation = 100, sharpen = 0, sharpenMode = "cas",
         deband = 0, fxaa = false, toon = false, crt = false, ntsc = false)
 
+    fun withChangesFrom(previous: XboxCloudSettings, updated: XboxCloudSettings): XboxCloudSettings = copy(
+        resolution = if (updated.resolution != previous.resolution) updated.resolution else resolution,
+        region = if (updated.region != previous.region) updated.region else region,
+        language = if (updated.language != previous.language) updated.language else language,
+        codec = if (updated.codec != previous.codec) updated.codec else codec,
+        bitrateMbps = if (updated.bitrateMbps != previous.bitrateMbps) updated.bitrateMbps else bitrateMbps,
+        preventDrops = if (updated.preventDrops != previous.preventDrops) updated.preventDrops else preventDrops,
+        statsLevel = if (updated.statsLevel != previous.statsLevel) updated.statsLevel else statsLevel,
+        statsLayout = if (updated.statsLayout != previous.statsLayout) updated.statsLayout else statsLayout,
+        statsCorner = if (updated.statsCorner != previous.statsCorner) updated.statsCorner else statsCorner,
+        volume = if (updated.volume != previous.volume) updated.volume else volume,
+        rumble = if (updated.rumble != previous.rumble) updated.rumble else rumble,
+        maxFps = if (updated.maxFps != previous.maxFps) updated.maxFps else maxFps,
+        brightness = if (updated.brightness != previous.brightness) updated.brightness else brightness,
+        contrast = if (updated.contrast != previous.contrast) updated.contrast else contrast,
+        gamma = if (updated.gamma != previous.gamma) updated.gamma else gamma,
+        saturation = if (updated.saturation != previous.saturation) updated.saturation else saturation,
+        sharpen = if (updated.sharpen != previous.sharpen) updated.sharpen else sharpen,
+        sharpenMode = if (updated.sharpenMode != previous.sharpenMode) updated.sharpenMode else sharpenMode,
+        deband = if (updated.deband != previous.deband) updated.deband else deband,
+        fxaa = if (updated.fxaa != previous.fxaa) updated.fxaa else fxaa,
+        toon = if (updated.toon != previous.toon) updated.toon else toon,
+        crt = if (updated.crt != previous.crt) updated.crt else crt,
+        ntsc = if (updated.ntsc != previous.ntsc) updated.ntsc else ntsc,
+        playerEngine = if (updated.playerEngine != previous.playerEngine) updated.playerEngine else playerEngine,
+        frameGen = if (updated.frameGen != previous.frameGen) updated.frameGen else frameGen,
+        fpsLimit = if (updated.fpsLimit != previous.fpsLimit) updated.fpsLimit else fpsLimit,
+        fpsCustomOn = if (updated.fpsCustomOn != previous.fpsCustomOn) updated.fpsCustomOn else fpsCustomOn,
+        fpsCustom = if (updated.fpsCustom != previous.fpsCustom) updated.fpsCustom else fpsCustom,
+        instantInput = if (updated.instantInput != previous.instantInput) updated.instantInput else instantInput,
+        smallBuffer = if (updated.smallBuffer != previous.smallBuffer) updated.smallBuffer else smallBuffer,
+        fastDecoder = if (updated.fastDecoder != previous.fastDecoder) updated.fastDecoder else fastDecoder,
+        zeroCopy = if (updated.zeroCopy != previous.zeroCopy) updated.zeroCopy else zeroCopy,
+    )
+
     companion object {
         private const val PREFS = "xbox_cloud"
         private const val KEY = "settings"
+        private const val FILE_NAME = "xbox_cloud_settings.json"
 
-        fun load(context: Context): XboxCloudSettings =
-            decode(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null))
+        private fun settingsFile(context: Context) = File(context.filesDir, FILE_NAME)
 
-        internal fun decode(text: String?): XboxCloudSettings = runCatching {
-            val json = JSONObject(text ?: return XboxCloudSettings())
+        fun load(context: Context): XboxCloudSettings {
+            val file = settingsFile(context)
+            val fromFile = runCatching { if (file.isFile) file.readText() else null }.getOrNull()?.let(::decodeOrNull)
+            if (fromFile != null) return fromFile
+            return decode(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null))
+        }
+
+        internal fun decode(text: String?): XboxCloudSettings = decodeOrNull(text) ?: XboxCloudSettings()
+
+        private fun decodeOrNull(text: String?): XboxCloudSettings? = runCatching {
+            val json = JSONObject(text ?: return null)
             val d = XboxCloudSettings()
             XboxCloudSettings(
                 resolution = json.optString("resolution", d.resolution).takeIf { it in setOf("720p", "1080p", "1080p_hq") } ?: d.resolution,
@@ -91,10 +137,36 @@ data class XboxCloudSettings(
                 instantInput = json.optBoolean("instantInput", d.instantInput), smallBuffer = json.optBoolean("smallBuffer", d.smallBuffer),
                 fastDecoder = json.optBoolean("fastDecoder", d.fastDecoder), zeroCopy = json.optBoolean("zeroCopy", d.zeroCopy),
             )
-        }.getOrDefault(XboxCloudSettings())
+        }.getOrNull()
 
-        fun save(context: Context, settings: XboxCloudSettings) {
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, settings.toJson()).apply()
+        fun save(context: Context, settings: XboxCloudSettings): Boolean =
+            save(context, settings, context.filesDir) { tmp, target -> tmp.renameTo(target) }
+
+        internal fun save(
+            context: Context,
+            settings: XboxCloudSettings,
+            dir: File,
+            rename: (File, File) -> Boolean,
+        ): Boolean {
+            val json = settings.toJson()
+            val target = File(dir, FILE_NAME)
+            val savedFile = runCatching {
+                dir.mkdirs()
+                val tmp = File.createTempFile("$FILE_NAME.", ".tmp", dir)
+                try {
+                    tmp.writeText(json)
+                    if (!rename(tmp, target)) throw java.io.IOException("renameTo ${target.path} failed")
+                } catch (e: Exception) {
+                    tmp.delete()
+                    throw e
+                }
+            }.isSuccess
+            if (!savedFile) {
+                Log.w("XboxCloudSettings", "could not write ${target.path}")
+                return false
+            }
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, json).apply()
+            return true
         }
 
         val LANGUAGES = listOf("" to "Device language", "en-US" to "English (US)", "en-GB" to "English (UK)", "de-DE" to "Deutsch",

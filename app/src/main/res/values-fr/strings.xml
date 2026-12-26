@@ -4149,6 +4149,7 @@
     <string name="stores_itch_update_replaced">Le développeur a remplacé cette version par %1$s. Mettre à jour vers celle-ci ?</string>
     <string name="xbox_filter_cloud">Cloud</string>
     <string name="stores_xbox_cloud_settings">Paramètres cloud</string>
+    <string name="xbox_cloud_settings_save_failed">Impossible d’enregistrer les paramètres Xbox Cloud</string>
     <string name="integration_title">Intégration Steam</string>
     <string name="integration_count">%1$d sur %2$d activés</string>
     <string name="integration_set_up">Configurer</string>

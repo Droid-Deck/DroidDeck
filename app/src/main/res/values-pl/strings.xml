@@ -4188,6 +4188,7 @@
     <string name="stores_itch_update_replaced">Deweloper zastąpił tę wersję plikiem %1$s. Zaktualizować do niej?</string>
     <string name="xbox_filter_cloud">Chmura</string>
     <string name="stores_xbox_cloud_settings">Ustawienia chmury</string>
+    <string name="xbox_cloud_settings_save_failed">Nie udało się zapisać ustawień Xbox Cloud</string>
     <string name="integration_title">Integracja ze Steam</string>
     <string name="integration_count">Włączone: %1$d z %2$d</string>
     <string name="integration_set_up">Skonfiguruj</string>

@@ -4114,6 +4114,7 @@
     <string name="stores_itch_update_replaced">Der Entwickler hat diesen Build durch %1$s ersetzt. Darauf aktualisieren?</string>
     <string name="xbox_filter_cloud">Cloud</string>
     <string name="stores_xbox_cloud_settings">Cloud-Einstellungen</string>
+    <string name="xbox_cloud_settings_save_failed">Xbox Cloud-Einstellungen konnten nicht gespeichert werden</string>
     <string name="integration_title">Steam-Integration</string>
     <string name="integration_count">%1$d von %2$d an</string>
     <string name="integration_set_up">Einrichten</string>

@@ -4150,6 +4150,7 @@
     <string name="stores_itch_update_replaced">Lo sviluppatore ha sostituito questa build con %1$s. Aggiornare a quella?</string>
     <string name="xbox_filter_cloud">Cloud</string>
     <string name="stores_xbox_cloud_settings">Impostazioni cloud</string>
+    <string name="xbox_cloud_settings_save_failed">Impossibile salvare le impostazioni di Xbox Cloud</string>
     <string name="integration_title">Integrazione con Steam</string>
     <string name="integration_count">%1$d di %2$d attive</string>
     <string name="integration_set_up">Configura</string>

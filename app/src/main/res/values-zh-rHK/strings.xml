@@ -4084,6 +4084,7 @@
     <string name="stores_itch_update_replaced">開發者已將此版本替換為 %1$s。要更新到該版本嗎？</string>
     <string name="xbox_filter_cloud">雲端</string>
     <string name="stores_xbox_cloud_settings">雲端設定</string>
+    <string name="xbox_cloud_settings_save_failed">無法儲存 Xbox Cloud 設定</string>
     <string name="integration_title">Steam 整合</string>
     <string name="integration_count">已開啟 %1$d/%2$d 項</string>
     <string name="integration_set_up">設定</string>
