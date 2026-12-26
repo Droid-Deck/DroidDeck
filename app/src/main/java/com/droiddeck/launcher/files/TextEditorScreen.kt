@@ -38,6 +38,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -70,7 +71,6 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -524,9 +524,10 @@ internal fun TextEditorScreen(
                         singleLine = true,
                         placeholder = { Text(stringResource(R.string.fm_edit_find), fontSize = 13.sp) },
                         textStyle = MaterialTheme.typography.bodySmall,
+                        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = MaterialTheme.colorScheme.outlineVariant),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = { gotoMatch(1) }),
-                        modifier = Modifier.weight(1f).heightIn(min = 44.dp).focusGlide(),
+                        modifier = Modifier.weight(1f).heightIn(min = 44.dp),
                     )
                     Text(
                         text = if (matches.isEmpty()) "0/${matches.size}" else "${matchIndex.coerceAtMost(matches.size - 1) + 1}/${matches.size}",
@@ -586,7 +587,8 @@ internal fun TextEditorScreen(
                         singleLine = true,
                         placeholder = { Text(stringResource(R.string.fm_edit_replace), fontSize = 13.sp) },
                         textStyle = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.weight(1f).heightIn(min = 44.dp).focusGlide(),
+                        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.weight(1f).heightIn(min = 44.dp),
                     )
                     TextButton(
                         onClick = { replaceCurrent() },
@@ -680,7 +682,6 @@ internal fun TextEditorScreen(
                             EditorGutter(
                                 scrollState = scrollState,
                                 viewportHeight = viewportHeight,
-                                lineHeightDp = lineHeightDp,
                                 layout = measured,
                                 cursorLine = cursorLine,
                                 style = gutterStyle,
@@ -721,7 +722,6 @@ internal fun TextEditorScreen(
 private fun EditorGutter(
     scrollState: ScrollState,
     viewportHeight: Int,
-    lineHeightDp: Dp,
     layout: TextLayoutResult,
     cursorLine: Int,
     style: TextStyle,
@@ -734,6 +734,7 @@ private fun EditorGutter(
     val lastRow = layout.getLineForVerticalPosition((scrollState.value + viewportHeight).toFloat())
         .coerceIn(firstRow, docRows - 1)
     val scrollPx = scrollState.value
+    val density = LocalDensity.current
     Box(
         modifier = modifier
             .fillMaxHeight()
@@ -753,12 +754,14 @@ private fun EditorGutter(
             val beginsLine = start == 0 || text[start - 1] == '\n'
             if (row > firstRow && beginsLine) line++
             val onCursorLine = line == cursorLine
+            val rowTop = (layout.getLineTop(row) - scrollPx).roundToInt()
+            val rowBottom = (layout.getLineBottom(row) - scrollPx).roundToInt()
             Box(
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .offset { IntOffset(0, (layout.getLineTop(row) - scrollPx).roundToInt()) }
+                    .offset { IntOffset(0, rowTop) }
                     .fillMaxWidth()
-                    .height(lineHeightDp)
+                    .height(with(density) { (rowBottom - rowTop).toFloat().toDp() })
                     .then(
                         if (onCursorLine) Modifier.background(EDITOR_HIGHLIGHT.copy(alpha = 0.10f))
                         else Modifier,
