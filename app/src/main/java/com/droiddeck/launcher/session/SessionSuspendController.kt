@@ -89,6 +89,8 @@ internal class SessionSuspendController(
         submit({
             guestLost = false
             lossWatch = emptyList()
+            // A held web helper answers neither a page-out nor a stop.
+            zramControl?.let { com.droiddeck.launcher.core.SteamSleep.wake(STEAM_WAKE_MS) }
             val records = frozen.associateByTo(LinkedHashMap()) { it.pid to it.started }
             var complete = false
             var interrupted = false
@@ -821,6 +823,7 @@ internal class SessionSuspendController(
         const val SPILL_REQUEST = "4"
         const val SPILL_CANCELLED = -2L
         const val SPILL_HELPER_NAME = "zr-spill"
+        private const val STEAM_WAKE_MS = 3_000L
         const val SPILL_TIMEOUT_MS = 30_000L
         const val RESTORE_TIMEOUT_MS = 30_000L
         const val MARKER_GRACE_MS = 1_000L

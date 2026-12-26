@@ -36,6 +36,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -241,7 +242,7 @@ private fun ArtOnlyEditor(
     val close = { shown.targetState = false }
     var version by remember { mutableIntStateOf(0) }
     var arts by remember { mutableStateOf<List<AddedGameArt.SlotState>>(emptyList()) }
-    var artSlot by remember { mutableStateOf<AddedGameArt.Slot?>(null) }
+    var artSlot by rememberSaveable { mutableStateOf<AddedGameArt.Slot?>(null) }
     var logoOpen by remember { mutableStateOf(false) }
     val position = rememberLogoPosition(target, version)
     LaunchedEffect(version, refresh) { if (target != null) arts = withContext(Dispatchers.IO) { describe(app) } }
@@ -490,14 +491,14 @@ internal fun AddedGameEditor(
     var trainers by remember { mutableStateOf(Trainers.load(app, folder)) }
     var trainerOpen by remember { mutableStateOf<String?>(null) }
     var trainerField by remember { mutableStateOf<String?>(null) }
-    var trainerAdd by remember { mutableStateOf(false) }
-    var replaceTarget by remember { mutableStateOf<String?>(null) }
+    var trainerAdd by rememberSaveable { mutableStateOf(false) }
+    var replaceTarget by rememberSaveable { mutableStateOf<String?>(null) }
     var ranked by remember { mutableStateOf<List<File>?>(null) }
     var targetOpen by remember { mutableStateOf(request.openTarget) }
     var armed by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<String?>(null) }
-    var otherExe by remember { mutableStateOf(false) }
-    var artSlot by remember { mutableStateOf<AddedGameArt.Slot?>(null) }
+    var otherExe by rememberSaveable { mutableStateOf(false) }
+    var artSlot by rememberSaveable { mutableStateOf<AddedGameArt.Slot?>(null) }
     var logoOpen by remember { mutableStateOf(false) }
     val artTarget = remember(game?.appId) { game?.let { ArtTarget.of(it) } }
     val position = rememberLogoPosition(artTarget, version)
@@ -807,7 +808,7 @@ private fun ArtChooserDialog(
     val back = { shown.targetState = false }
     var options by remember { mutableStateOf<List<AddedGameArt.Option>?>(null) }
     var sgdb by remember { mutableStateOf(SteamGridDb.Status.OK) }
-    var picking by remember { mutableStateOf(false) }
+    var picking by rememberSaveable { mutableStateOf(false) }
     var searching by remember { mutableStateOf(false) }
     val chosenRef = remember(current) { target.chosenRef(app, slot) }
     LaunchedEffect(slot) {

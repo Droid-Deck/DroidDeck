@@ -316,7 +316,8 @@ static aaudio_result_t open_output(struct userdata *u, AAudioStream **out) {
     AAudioStreamBuilder_setDirection(builder, AAUDIO_DIRECTION_OUTPUT);
     AAudioStreamBuilder_setSharingMode(builder, AAUDIO_SHARING_MODE_SHARED);
     AAudioStreamBuilder_setPerformanceMode(builder, u->perf);
-    AAudioStreamBuilder_setUsage(builder, AAUDIO_USAGE_GAME);
+    if (__builtin_available(android 28, *))
+        AAudioStreamBuilder_setUsage(builder, AAUDIO_USAGE_GAME);
     AAudioStreamBuilder_setFormat(builder, AAUDIO_FORMAT_PCM_FLOAT);
     AAudioStreamBuilder_setChannelCount(builder, DA_RING_CHANNELS);
     AAudioStreamBuilder_setSampleRate(builder, DA_RING_RATE);

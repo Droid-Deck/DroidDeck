@@ -6,7 +6,9 @@ import android.view.InputEvent
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.MotionEvent
+import org.junit.After
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -20,11 +22,20 @@ import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.InputDeviceBuilder
 import org.robolectric.shadows.ShadowKeyEvent
 import org.robolectric.shadows.ShadowMotionEvent
+import java.util.function.LongSupplier
+import java.util.function.Supplier
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE, shadows = [PadBridgeRoutingTest.RegisteredKeyEvent::class,
     PadBridgeRoutingTest.RegisteredMotionEvent::class])
 class PadBridgeRoutingTest {
+    private val appMirroring = PadBridge.appMirroring
+    private val mirrorClock = PadBridge.mirrorClock
+
+    @Before fun noMirroredApp() { PadBridge.mirrorChecks.clear(); PadBridge.appMirroring = Supplier<Boolean?> { false } }
+
+    @After fun restoreMirrorCheck() { PadBridge.mirrorChecks.clear(); PadBridge.appMirroring = appMirroring; PadBridge.mirrorClock = mirrorClock }
+
     @Test fun aCompositeKeyboardDoesNotCountAsAConnectedPad() {
         val keyboard = device(COMPOSITE, InputDevice.KEYBOARD_TYPE_ALPHABETIC)
         assertFalse(PadBridge.isFromController(keyboard))
@@ -89,11 +100,62 @@ class PadBridgeRoutingTest {
             InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK, InputDevice.KEYBOARD_TYPE_NONE,
             name = "Microsoft X-Box 360 Pad", external = external, vendor = 0x045e, product = 0x028e,
         )
+        PadBridge.appMirroring = Supplier<Boolean?> { true }
         val mirrored = xbox(external = false)
         assertFalse(PadBridge.anyControllerConnected())
         assertFalse(PadBridge.isControllerKeyEvent(key(mirrored, KeyEvent.KEYCODE_BUTTON_A, KeyEvent.ACTION_DOWN)))
         assertTrue(PadBridge.isFromController(xbox(external = true)))
         assertTrue(PadBridge.anyControllerConnected())
+    }
+
+    @Test fun aScrcpyGamepadFromAComputerWorksAlsoBesideAMirroredApp() {
+        fun pad() = device(InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK, InputDevice.KEYBOARD_TYPE_NONE,
+            name = "Microsoft X-Box 360 Pad", external = false, vendor = 0x045e, product = 0x028e)
+        val own = pad()
+        assertTrue(PadBridge.isFromController(own))
+        assertTrue(PadBridge.isControllerKeyEvent(key(own, KeyEvent.KEYCODE_BUTTON_A, KeyEvent.ACTION_DOWN)))
+        PadBridge.appMirroring = Supplier<Boolean?> { null }
+        val mirrored = pad()
+        assertFalse(PadBridge.isFromController(mirrored))
+        PadBridge.appMirroring = Supplier<Boolean?> { true }
+        assertFalse(PadBridge.isFromController(mirrored))
+        assertTrue(PadBridge.isFromController(own))
+        PadBridge.appMirroring = Supplier<Boolean?> { false }
+        assertFalse(PadBridge.isFromController(mirrored))
+    }
+
+    @Test fun aGamepadFirstSeenBesideAMirroredAppWorksOnceThatAppIsClosed() {
+        var now = 1000L
+        var checks = 0
+        PadBridge.mirrorClock = LongSupplier { now }
+        PadBridge.appMirroring = Supplier<Boolean?> { checks++; true }
+        val pad = device(InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK, InputDevice.KEYBOARD_TYPE_NONE,
+            name = "Microsoft X-Box 360 Pad", external = false, vendor = 0x045e, product = 0x028e)
+        repeat(3) { assertFalse(PadBridge.isFromController(pad)) }
+        assertEquals(1, checks)
+        now += PadBridge.MIRROR_RECHECK_MS
+        assertFalse(PadBridge.isFromController(pad))
+        assertEquals(2, checks)
+        PadBridge.appMirroring = Supplier<Boolean?> { false }
+        now += PadBridge.MIRROR_RECHECK_MS
+        assertTrue(PadBridge.isFromController(pad))
+        PadBridge.appMirroring = Supplier<Boolean?> { true }
+        now += PadBridge.MIRROR_RECHECK_MS
+        assertTrue(PadBridge.isFromController(pad))
+    }
+
+    @Test fun anUnreadableProcessListIsNotScannedAgainForEveryEvent() {
+        var now = 1000L
+        var checks = 0
+        PadBridge.mirrorClock = LongSupplier { now }
+        PadBridge.appMirroring = Supplier<Boolean?> { checks++; null }
+        val pad = device(InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK, InputDevice.KEYBOARD_TYPE_NONE,
+            name = "Microsoft X-Box 360 Pad", external = false, vendor = 0x045e, product = 0x028e)
+        repeat(5) { assertFalse(PadBridge.isFromController(pad)) }
+        assertEquals(1, checks)
+        PadBridge.appMirroring = Supplier<Boolean?> { false }
+        now += PadBridge.MIRROR_RECHECK_MS
+        assertTrue(PadBridge.isFromController(pad))
     }
 
     @Test fun homeShortcutsIgnoreHomeFromSystemKeys() {

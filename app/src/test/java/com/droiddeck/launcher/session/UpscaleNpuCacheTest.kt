@@ -78,6 +78,9 @@ class UpscaleNpuCacheTest {
     @Test fun aDeadPrepAndAFailureAreNotShownAsRunning() {
         val stale = mapOf("state" to "running", "graph" to "lite", "ts" to "0")
         assertNull(UpscaleNpuCache.prepState(true, emptySet(), stale, 11L * 60L * 1000L).running)
+        val died = UpscaleNpuCache.prepState(true, emptySet(), mapOf("state" to "running", "ts" to "5"), 10L, died = true)
+        assertNull(died.running)
+        assertEquals("", died.failed)
         val failed = UpscaleNpuCache.prepState(true, emptySet(), mapOf("state" to "failed", "error" to "qnn_dev_0x1", "ts" to "5"), 10L)
         assertEquals("qnn_dev_0x1", failed.failed)
         assertNull(npuPrepFill(failed))

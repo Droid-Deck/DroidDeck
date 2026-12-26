@@ -338,7 +338,8 @@ object DeviceReport {
         })
 
         h("Android process limits")
-        k("Phantom proc monitor", PhantomProcessLimit.reportValue(PhantomProcessLimit.read(context)))
+        k("Phantom proc monitor at start", PhantomProcessLimit.reportValue(PhantomProcessLimit.read(context)))
+        k("Phantom proc setting", PhantomProcessLimit.rawValues(context))
 
         h("Device switch files")
         SessionService.envSwitchFile(context)?.takeIf { it.isFile }?.let { f ->

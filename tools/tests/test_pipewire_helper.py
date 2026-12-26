@@ -52,6 +52,16 @@ sys.stdout.write(out)
 sys.exit(status)
 """
 
+SPAWN = r"""#!/bin/sh
+[ "$1" = --pid-file ] || exit 2
+file=$2
+shift 3
+echo "$*" >> "$SPAWN_LOG"
+exec 7<&0
+"$@" <&7 7<&- &
+echo $! > "$file"
+"""
+
 
 @unittest.skipIf(os.name == "nt", "the helper needs a POSIX shell, flock and Unix sockets")
 class PipeWireHelperTest(unittest.TestCase):
@@ -313,6 +323,23 @@ class PipeWireHelperTest(unittest.TestCase):
         self.assertEqual(['DirectAudio'], [s['name'] for s in state['sinks']])
         self.assertNotIn('module-null-sink', [m['name'] for m in state['modules']])
         self.assertEqual({sink for _, sink in state['inputs']}, {0})
+
+    def test_the_feed_and_its_follower_run_apart_in_a_session_with_workers(self):
+        # droiddeck-spawn stands in for the app: the pids listed must be ones `stop` can signal.
+        spawn = self.root / 'droiddeck-spawn'
+        spawn.write_text(SPAWN)
+        spawn.chmod(0o755)
+        self.helper.write_text(self.helper.read_text().replace('/usr/local/bin/droiddeck-spawn', str(spawn)))
+        log = self.root / 'spawned.log'
+        self.environment.update(DD_SPAWN='workers', SPAWN_LOG=str(log))
+        self.start_following()
+        metadata, follower = log.read_text().splitlines()
+        self.assertIn('pw-metadata -m 0 default.configured.audio.sink', metadata)
+        self.assertTrue(follower.endswith('droiddeck-pipewire follow'), follower)
+        self.send("update: id:0 key:'default.configured.audio.sink' value:'{\"name\": \"remote\"}' type:'Spa:String:JSON'")
+        self.pulse_when(lambda s: s['default'] == 'remote' and all(sink != 0 for _, sink in s['inputs']))
+        self.run_helper('stop')
+        self.assertEqual('DirectAudio', json.loads(self.pulse.read_text())['default'])
 
     def test_stop_ends_the_metadata_feed_too(self):
         self.start_following()

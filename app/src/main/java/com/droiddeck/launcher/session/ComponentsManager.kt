@@ -60,6 +60,8 @@ object ComponentsManager {
         "dxvk" to setOf("d3d8.dll", "d3d9.dll", "d3d10.dll", "d3d10_1.dll", "d3d10core.dll", "d3d11.dll", "dxgi.dll"),
         "vkd3d" to setOf("d3d12.dll", "d3d12core.dll"),
     )
+    // Valve's steampipe_fixups.json lists Proton's d3d8.dll and `proton` fails to start without it; DXVK before 2.4 has none.
+    private const val PROTON_D3D8 = "d3d8.dll"
     private const val PLUGIN_DATA = "root/homebrew/data/decky-components-manager"
 
     data class Proton(val id: String, val name: String, val dir: File, val guestPath: String, val version: String, val valve: Boolean)
@@ -468,7 +470,7 @@ object ComponentsManager {
         ?.sortedWith(newestFirst { it.version.ifEmpty { it.file } })
         ?: emptyList()
 
-    private fun installFiles(context: Context, dir: File, comp: String, wcp: File): Map<String, String> {
+    private fun installFiles(context: Context, dir: File, comp: String, wcp: File, original: Boolean = false): Map<String, String> {
         val staged = File(dataDir(context), "staging-${System.nanoTime()}")
         try {
             readWcp(wcp) { tar ->
@@ -488,7 +490,8 @@ object ComponentsManager {
                 for (arch in PE_ARCHES) {
                     val target = File(dir, "$compDir/$arch")
                     if (!File(staged, "$compDir/$arch").isDirectory || !target.isDirectory) continue
-                    target.listFiles()?.filter { it.name.lowercase() in COMP_DLLS.getValue(comp) }?.forEach { it.delete() }
+                    target.listFiles()?.filter { it.name.lowercase().let { dll -> (original || dll != PROTON_D3D8) && dll in COMP_DLLS.getValue(comp) } }
+                        ?.forEach { it.delete() }
                 }
             }
             val hashes = LinkedHashMap<String, String>()
@@ -794,15 +797,25 @@ object ComponentsManager {
             val files = bundle.files
             // A bionic tool never loses a FEX file: its launch.sh would put the whole bundled FEX back.
             val removed = if (comp == "fex" && bionicTool(p.dir.name)) emptySet() else managed(comp) - files.keys
-            for (rel in removed) {
+            val d3d8 = removed.filter { it.substringAfterLast('/') == PROTON_D3D8 }
+            // Publishing Proton's saved copy also brings back one an earlier version deleted.
+            val original = originalFile(context, p, comp).takeIf { d3d8.isNotEmpty() && it.isFile }
+                ?.let { saved ->
+                    runCatching { unpack("original-${p.id}-${safeName(p.version)}-$comp", saved, comp) }
+                        .onFailure { Log.w(TAG, "Cannot read Proton's saved $comp", it) }.getOrNull()
+                }
+            val kept = d3d8.filter { original == null || it in original.files }.toSet()
+            for (rel in removed - kept) {
                 lines.append(scope).append('\t').append(p.dir.name).append('\t').append(p.version).append('\t').append(comp)
                     .append('\t').append(rel).append("\t-\t-\n")
             }
-            for ((rel, src) in files) {
+            fun publish(from: LaunchBundle, rel: String, src: File) {
                 val guestSrc = "/" + src.relativeTo(root(context)).invariantSeparatorsPath
                 lines.append(scope).append('\t').append(p.dir.name).append('\t').append(p.version).append('\t').append(comp)
-                    .append('\t').append(rel).append('\t').append(bundle.hashes.of(rel, src)).append('\t').append(guestSrc).append('\n')
+                    .append('\t').append(rel).append('\t').append(from.hashes.of(rel, src)).append('\t').append(guestSrc).append('\n')
             }
+            for (rel in kept) original?.let { own -> own.files[rel]?.let { publish(own, rel, it) } }
+            for ((rel, src) in files) publish(bundle, rel, src)
             return true
         }
 
@@ -949,7 +962,7 @@ object ComponentsManager {
     private fun applyOriginal(context: Context, p: Proton, comp: String, protonVersion: String, wcp: File, state: JSONObject) {
         val current = protonVersion == safeName(p.version)
         if (!current) ensureOriginal(context, p, comp, state)
-        installFiles(context, p.dir, comp, wcp)
+        installFiles(context, p.dir, comp, wcp, original = true)
         val active = state.sub("active").sub(p.id)
         if (current) active.remove(comp)
         else active.put(comp, JSONObject().put("file", "original $protonVersion").put("label", "Original from $protonVersion")

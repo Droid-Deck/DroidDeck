@@ -180,7 +180,7 @@ internal object GogOffline {
         if (build.isNotBlank()) {
             record = runCatching {
                 val token = GogContent.token(context)
-                val target = GogBuild.select(GogContent.builds(record.id, token), pinned = build)
+                val target = GogBuild.select(GogContent.builds(record.id, token, record.os), pinned = build)
                 val snapshot = target?.let { GogContent.snapshot(record, it, token) }
                 snapshot?.takeIf { it.files.objects().all { f -> f.optBoolean("directory") || GogFiles.matches(proposal.folder, f) } } ?: record
             }.getOrDefault(record)

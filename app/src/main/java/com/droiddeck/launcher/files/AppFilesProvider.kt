@@ -124,7 +124,7 @@ class AppFilesProvider : DocumentsProvider() {
         val file = fileFor(documentId)
         if (holdsPrivate(file)) throw FileNotFoundException("$documentId holds the app's private files")
         val target = File(file.parentFile, displayName.substringAfterLast('/'))
-        if (target.exists() || isPrivate(target) || !file.renameTo(target)) throw FileNotFoundException("could not rename $documentId")
+        if (FileNames.naming { target.exists() || isPrivate(target) || !file.renameTo(target) }) throw FileNotFoundException("could not rename $documentId")
         return target.absolutePath
     }
 
@@ -134,7 +134,7 @@ class AppFilesProvider : DocumentsProvider() {
         val targetParent = fileFor(targetParentDocumentId)
         if (!targetParent.isDirectory) throw FileNotFoundException("$targetParentDocumentId is not a folder")
         val target = File(targetParent, source.name)
-        if (target.exists() || isPrivate(target) || !source.renameTo(target)) throw FileNotFoundException("could not move $sourceDocumentId")
+        if (FileNames.naming { target.exists() || isPrivate(target) || !source.renameTo(target) }) throw FileNotFoundException("could not move $sourceDocumentId")
         return target.absolutePath
     }
 

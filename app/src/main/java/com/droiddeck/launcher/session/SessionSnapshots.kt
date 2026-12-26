@@ -322,15 +322,16 @@ object SessionSnapshots {
 
     /**
      * A controller a program of the session made (the client's own virtual pad, which games read) is three
-     * files in the session's input directory. Its ring is memory of the saved processes and comes back
-     * with them; the node and its description are plain files a new session clears.
+     * files in the session's input directory, which a new session clears: the ring its state goes through, the
+     * node and its description. The ring has to be there before the first process is loaded: only one that maps it
+     * shared makes it again, and a game maps it for reading.
      */
     private const val INPUT = "input"
     private const val INPUT_SUFFIX = ".input"
-    private val VIRTUAL_PAD_FILE = Regex("""\.uinput-event\d+\.uevent|event(1[6-9]|[2-9]\d)""")
+    private val VIRTUAL_PAD_FILE = Regex("""\.uinput-event\d+(\.uevent)?|event(1[6-9]|[2-9]\d)""")
 
     /** Copies the virtual pads in [nodes] into [kept]; returns why it could not, else null. */
-    private fun keepInput(kept: File, nodes: File): String? {
+    internal fun keepInput(kept: File, nodes: File): String? {
         if (!kept.mkdirs() && !kept.isDirectory) return "the controllers could not be saved"
         nodes.listFiles()?.filter { it.isFile && VIRTUAL_PAD_FILE.matches(it.name) }?.forEach { file ->
             try {

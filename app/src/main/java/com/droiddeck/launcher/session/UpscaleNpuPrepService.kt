@@ -34,12 +34,16 @@ class UpscaleNpuPrepService : Service() {
         if (busy) return START_NOT_STICKY
         busy = true
         Thread({
+            val guard = UpscaleNpuCache.guardFile(applicationContext)
             try {
+                guard.parentFile?.mkdirs()
+                guard.writeText(android.os.Process.myPid().toString())
                 run(ids)
             } catch (t: Throwable) {
                 Log.e(TAG, "NPU prep failed", t)
                 UpscaleNpuCache.writeStatus(applicationContext, "failed", null, t.message ?: t.javaClass.simpleName)
             } finally {
+                guard.delete()
                 // Starts that came in meanwhile asked for the same graphs (every caller asks for all). stopSelf only
                 // stops with the newest start id, so this runs on the main thread like onStartCommand.
                 main.post {

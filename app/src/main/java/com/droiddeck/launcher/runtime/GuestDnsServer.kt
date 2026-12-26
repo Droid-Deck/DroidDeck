@@ -3,6 +3,7 @@ package com.droiddeck.launcher.runtime
 import android.net.DnsResolver
 import android.os.Build
 import android.os.CancellationSignal
+import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.RequiresApi
 import java.io.Closeable
@@ -20,7 +21,9 @@ import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
@@ -29,6 +32,7 @@ import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.random.Random
 
 internal class GuestDnsServer private constructor(
     private val datagrams: List<DatagramSocket>,
@@ -153,6 +157,9 @@ internal class GuestDnsServer private constructor(
         private const val RETRY_MS = 50L
         private const val STREAM_IDLE_MS = 5000
         private const val ANSWER_MS = 4000L
+        private const val PROBE_MS = 250
+        private const val OWNER_ATTEMPTS = 8
+        private const val PROBE_FLAGS: Byte = 0x10
 
         fun open(port: Int = 0, answer: (ByteArray) -> ByteArray?): GuestDnsServer {
             var failure: IOException? = null
@@ -160,9 +167,8 @@ internal class GuestDnsServer private constructor(
                 val wanted = if (attempt < BIND_ATTEMPTS / 2) port else 0
                 val opened = ArrayList<Closeable>()
                 try {
-                    val local = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
-                    val datagram = DatagramSocket(InetSocketAddress(local, wanted)).also(opened::add)
-                    val stream = ServerSocket(datagram.localPort, 16, local).also(opened::add)
+                    val datagram = DatagramSocket(InetSocketAddress(LOOPBACK, wanted)).also(opened::add)
+                    val stream = ServerSocket(datagram.localPort, 16, LOOPBACK).also(opened::add)
                     val datagrams = mutableListOf(datagram)
                     val streams = mutableListOf(stream)
                     if (hasIpv6Loopback()) {
@@ -179,6 +185,7 @@ internal class GuestDnsServer private constructor(
             throw failure ?: IOException("No loopback port")
         }
 
+        private val LOOPBACK = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
         private val IPV6_LOOPBACK = InetAddress.getByAddress(ByteArray(16).also { it[15] = 1 })
 
         private fun hasIpv6Loopback() = try {
@@ -191,6 +198,7 @@ internal class GuestDnsServer private constructor(
         private class Shared {
             var users = 0
             var channel: FileChannel? = null
+            var owner: Any? = null
             var server: GuestDnsServer? = null
         }
 
@@ -200,9 +208,49 @@ internal class GuestDnsServer private constructor(
             val entry = shared.getOrPut(root.absolutePath) { Shared() }
             entry.users++
             try {
-                if (entry.channel == null) claim(root, entry) else publish(root, entry)
+                if (entry.channel != null && ownerKey(root) != entry.owner) withdraw(root, entry)
+                if (entry.channel == null) claim(root, entry) else entry.server?.let { publish(root, it.port) }
             } catch (e: IOException) {
                 Log.w(TAG, UNAVAILABLE, e)
+            }
+        }
+
+        fun currentPort(root: File): Int? {
+            val published = synchronized(shared) {
+                val entry = shared[root.absolutePath] ?: return null
+                entry.server?.let { return it.port }
+                entry.channel?.let { runCatching { ownedPort(it) }.getOrNull() }
+            }
+            return published?.takeIf { it != 0 && answers(it) }
+        }
+
+        private fun answers(port: Int): Boolean = runCatching {
+            val query = ByteArray(DnsPackets.HEADER).also(Random::nextBytes)
+            query[2] = PROBE_FLAGS
+            val expected = DnsPackets.error(query, DnsPackets.NOT_IMPLEMENTED)
+            DatagramSocket().use { socket ->
+                socket.soTimeout = PROBE_MS
+                socket.connect(InetSocketAddress(LOOPBACK, port))
+                socket.send(DatagramPacket(query, query.size))
+                val reply = DatagramPacket(ByteArray(expected.size + 1), expected.size + 1)
+                socket.receive(reply)
+                reply.data.copyOf(reply.length).contentEquals(expected)
+            }
+        }.getOrDefault(false)
+
+        fun awaitPort(root: File, timeoutMs: Long = 5000, running: () -> Boolean = { true }): Int {
+            val deadline = SystemClock.elapsedRealtime() + timeoutMs
+            while (true) {
+                if (!running()) throw IOException("Stopped while waiting for DNS server")
+                currentPort(root)?.let { return it }
+                val remaining = deadline - SystemClock.elapsedRealtime()
+                if (remaining <= 0) throw IOException("DNS server is not ready")
+                try {
+                    Thread.sleep(minOf(remaining, 25L))
+                } catch (e: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw IOException("Interrupted while waiting for DNS server", e)
+                }
             }
         }
 
@@ -214,15 +262,16 @@ internal class GuestDnsServer private constructor(
         }
 
         private fun claim(root: File, entry: Shared) {
-            val directory = root.resolve(GuestNameService.DIR)
-            if (!directory.mkdirs() && !directory.isDirectory || directory.canonicalFile != root.canonicalFile.resolve(GuestNameService.DIR)) {
+            val directory = GuestNameService.directoryIn(root, GuestNameService.DIR)
+            if (directory.canonicalFile != root.canonicalFile.resolve(GuestNameService.DIR)) {
                 throw IOException("No directory for the DNS port")
             }
-            val channel = FileChannel.open(root.resolve(OWNER_FILE).toPath(),
-                StandardOpenOption.READ, StandardOpenOption.WRITE, StandardOpenOption.CREATE, LinkOption.NOFOLLOW_LINKS)
+            val (channel, owner) = openOwner(root)
             entry.channel = channel
+            entry.owner = owner
             try {
                 if (channel.tryLock() != null) return serve(root, entry, 0)
+                ownedPort(channel).takeIf { it != 0 && !root.resolve(PORT_FILE).exists() }?.let { publish(root, it) }
             } catch (e: IOException) {
                 withdraw(root, entry)
                 throw e
@@ -230,7 +279,15 @@ internal class GuestDnsServer private constructor(
             Thread({
                 try {
                     channel.lock()
-                    synchronized(shared) { if (entry.channel === channel) serve(root, entry, ownedPort(channel)) }
+                    synchronized(shared) {
+                        if (entry.channel === channel) {
+                            if (ownerKey(root) == entry.owner) serve(root, entry, ownedPort(channel))
+                            if (ownerKey(root) != entry.owner) {
+                                withdraw(root, entry)
+                                claim(root, entry)
+                            }
+                        }
+                    }
                 } catch (e: IOException) {
                     synchronized(shared) {
                         if (entry.channel === channel) {
@@ -246,15 +303,23 @@ internal class GuestDnsServer private constructor(
             val server = open(port) { androidAnswer(root, it) }
             entry.server = server
             entry.channel?.let { it.truncate(0).write(ByteBuffer.wrap("${server.port}\n".toByteArray()), 0) }
-            publish(root, entry)
+            publish(root, server.port)
         }
 
-        private fun publish(root: File, entry: Shared) {
-            val port = entry.server?.port ?: return
+        private fun publish(root: File, port: Int) {
             val file = root.resolve(PORT_FILE)
             if (publishedPort(file) == port) return
-            listOf(file, File(file.path + ".staged")).filter { Files.isSymbolicLink(it.toPath()) }.forEach { it.delete() }
-            LinuxNetworkLinkComponent.replace(file, "$port\n")
+            val staged = Files.createTempFile(file.parentFile!!.toPath(), file.name, ".staged")
+            try {
+                FileChannel.open(staged, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS).use {
+                    val text = ByteBuffer.wrap("$port\n".toByteArray())
+                    while (text.hasRemaining()) it.write(text)
+                    it.force(true)
+                }
+                Files.move(staged, file.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            } finally {
+                Files.deleteIfExists(staged)
+            }
         }
 
         private fun withdraw(root: File, entry: Shared) {
@@ -274,8 +339,27 @@ internal class GuestDnsServer private constructor(
             return String(text.array(), 0, text.position()).trim().toIntOrNull()?.takeIf { it in 1..65535 } ?: 0
         }
 
+        internal fun openOwner(root: File, open: () -> FileChannel = {
+            FileChannel.open(root.resolve(OWNER_FILE).toPath(),
+                StandardOpenOption.READ, StandardOpenOption.WRITE, StandardOpenOption.CREATE, LinkOption.NOFOLLOW_LINKS)
+        }): Pair<FileChannel, Any> {
+            repeat(OWNER_ATTEMPTS) {
+                val before = ownerKey(root)
+                val channel = open()
+                if (before != null && before == ownerKey(root)) return channel to before
+                channel.close()
+            }
+            throw IOException("The DNS owner file keeps changing")
+        }
+
+        private fun ownerKey(root: File) = runCatching {
+            Files.readAttributes(root.resolve(OWNER_FILE).toPath(), BasicFileAttributes::class.java,
+                LinkOption.NOFOLLOW_LINKS).fileKey()
+        }.getOrNull()
+
         private fun publishedPort(file: File) = runCatching {
-            Files.newInputStream(file.toPath(), LinkOption.NOFOLLOW_LINKS).use { it.readBytes() }.decodeToString().trim().toInt()
+            FileChannel.open(file.toPath(), StandardOpenOption.READ, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)
+                .use(::ownedPort).takeIf { it != 0 }
         }.getOrNull()
 
         private fun androidAnswer(root: File, query: ByteArray): ByteArray? {

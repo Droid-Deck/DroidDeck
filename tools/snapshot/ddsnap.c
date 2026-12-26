@@ -372,13 +372,44 @@ static void release_seized(void) {
   nseized = 0;
 }
 
+static int vk_lock = -1;
+
+// Keeps ddspill from replacing memory of a process until this one exits, so that no request to a Vulkan shim is lost to it.
+// A save takes it before its first request: from then on it can always ask for a rebuild.
+static int vk_lock_take(void) {
+  if (vk_lock < 0) {
+    char path[PATH_LEN];
+    const char *root = getenv("DDNATV_ROOT");
+    snprintf(path, sizeof(path), "%s/tmp/.dd-zram.move", root ? root : "");
+    vk_lock = open(path, O_RDONLY | O_CLOEXEC);
+    if (vk_lock < 0) return errno == ENOENT ? 0 : -1;
+  }
+  for (int waited = 0; flock(vk_lock, LOCK_SH | LOCK_NB) != 0; waited++) {
+    if ((errno != EWOULDBLOCK && errno != EINTR) || waited >= 2000) return -1;
+    usleep(1000);
+  }
+  return 0;
+}
+
+// The tests run under an emulator that has no process_vm_writev.
+#ifndef VK_WRITEV
+#define VK_WRITEV(pid, local, remote) rsys(SYS_process_vm_writev, pid, (long)(local), 1, (long)(remote), 1, 0)
+#endif
+
+static long vk_ask(pid_t pid, uint64_t control, const int32_t req[2]) {
+  struct iovec local = {(void *)req, 2 * sizeof(*req)}, remote = {(void *)(uintptr_t)control, 2 * sizeof(*req)};
+  long wrote = VK_WRITEV(pid, &local, &remote);
+  if (wrote != 2 * (long)sizeof(*req)) errno = wrote < 0 ? (int)-wrote : EIO;
+  return wrote;
+}
+
 static void vk_rebuild_asked(void) {
   for (int i = 0; i < vk_nasked; i++) {
     // request 3: a rebuild in a process that was never stopped, with no broker; state 5: rebuilding, until
     // the shim reports 3 (or a failure)
     int32_t req[2] = {3, 5};
-    struct iovec local = {req, sizeof(req)}, remote = {(void *)(uintptr_t)vk_asked_ctl[i], sizeof(req)};
-    rsys(SYS_process_vm_writev, vk_asked_pid[i], (long)&local, 1, (long)&remote, 1, 0);
+    if (vk_ask(vk_asked_pid[i], vk_asked_ctl[i], req) != sizeof(req))
+      fprintf(stderr, "ddsnap: process %d could not be asked to rebuild: %s\n", vk_asked_pid[i], strerror(errno));
   }
 }
 
@@ -2497,8 +2528,17 @@ static void end_without_gpu_state(const pid_t *list, const uint64_t *vk, int cou
 static int vk_request(pid_t pid, uint64_t control) {
   vk_settled(pid, control);
   int32_t req[2] = {1, 0};
-  struct iovec local = {req, sizeof(req)}, remote = {(void *)(uintptr_t)control, sizeof(req)};
-  return rsys(SYS_process_vm_writev, pid, (long)&local, 1, (long)&remote, 1, 0) == sizeof(req) ? 0 : -1;
+  return vk_ask(pid, control, req) == sizeof(req) ? 0 : -1;
+}
+
+static void vk_lock_for_save(void) {
+  if (!vk_nasked && vk_lock_take() != 0) give_up("the session's memory is being moved: %s", strerror(errno));
+}
+
+// Nothing of the session has changed until the first shim has been asked.
+static void vk_not_asked(pid_t pid) {
+  if (!vk_nasked) give_up("process %d's GPU state could not be asked for: %s", pid, strerror(errno));
+  die("process %d's GPU state could not be asked for", pid);
 }
 
 static int32_t vk_state(pid_t pid, uint64_t control) {
@@ -2908,6 +2948,36 @@ static void refuse_unreachable_mappings(const pid_t *list, const uint64_t *vk, i
   }
 }
 
+// The session's loop would start the next one, which the save would then hold: the file keeps it from that.
+static void end_spill_job(void) {
+  char path[PATH_LEN];
+  const char *root = getenv("DDNATV_ROOT");
+  snprintf(path, sizeof(path), "%s/tmp/.dd-zram.store.end", root ? root : "");
+  int fd = open(path, O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
+  if (fd >= 0) close(fd);
+}
+
+// ddspill holds a web helper for milliseconds at a time, and only one tracer can: each one ends between two pieces.
+static void end_spills(void) {
+  struct timespec wait = {0, 30 * 1000000};
+  end_spill_job();
+  for (int tries = 0, quiet = 0; tries < 100 && quiet < 2; tries++) {
+    int found = 0;
+    DIR *d = opendir("/proc");
+    struct dirent *e;
+    while (d && (e = readdir(d))) {
+      pid_t pid = (pid_t)atoi(e->d_name);
+      char path[64], name[32] = "";
+      snprintf(path, sizeof(path), "/proc/%d/comm", pid);
+      if (pid <= 0 || read_text(path, name, sizeof(name)) <= 0 || strcmp(name, "ddspill\n") || !process_alive(pid)) continue;
+      if (kill(pid, SIGTERM) == 0) found = 1;
+    }
+    if (d) closedir(d);
+    quiet = found ? 0 : quiet + 1;
+    nanosleep(&wait, NULL);
+  }
+}
+
 static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
   int64_t began = clock_ns(CLOCK_MONOTONIC), stopped = 0, written = 0;
   procs = xcalloc(MAX_PROCS, sizeof(*procs));
@@ -2917,6 +2987,7 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
   for (int i = 0; i < MAX_OBJS; i++) sock_dups[i] = anon_dups[i] = -1;
   long made = syscall(SYS_mkdirat, AT_FDCWD, dir, 0700);
   if (made != 0 && made != -EEXIST) die("mkdir %s: %ld", dir, made);
+  end_spills();
   pid_t list[MAX_PROCS];
   int count;
   collect_set(roots, nroots, list, &count);
@@ -2938,8 +3009,9 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
     uint64_t asked[MAX_PROCS] = {0};
     for (int i = 0; i < count; i++) {
       if (!vk_controls[i] || waves[i] != wave) continue;
+      vk_lock_for_save();
       if (vk_request(list[i], vk_controls[i]) != 0) {
-        if (process_alive(list[i])) die("process %d's GPU state could not be asked for", list[i]);
+        if (process_alive(list[i])) vk_not_asked(list[i]);
         vk_controls[i] = 0;
         continue;
       }
@@ -4388,12 +4460,13 @@ static void place_deferred(void) {
 
 static void wake_program(const struct snap_proc *p, struct stack_room extra) {
   place_deferred();
+  // Before the session's library looks at the filters this process has.
+  if (p->shift_addr) ((int (*)(int64_t, int64_t))p->shift_addr)(clock_shift[0], clock_shift[1]);
   for (int a = 0; a < 4 && p->arm_addr[a]; a++) {
     int (*arm)(int) = (int (*)(int))p->arm_addr[a];
     if (arm(PIDMAP_FD) != 0) say("pid translation not armed in %d", p->vpid);
   }
   if (p->rewatch_addr) ((void (*)(void))p->rewatch_addr)();
-  if (p->shift_addr) ((int (*)(int64_t, int64_t))p->shift_addr)(clock_shift[0], clock_shift[1]);
   mark_own_memory(extra);
   // glibc's own idea of the break, made the kernel's (raised above the saved heap at the start, see
   // raise_break()): its heap then grows from there as from a foreign sbrk, and shrinks only what it grew.
@@ -5666,8 +5739,8 @@ int main(int argc, char **argv) {
     if (!control) die("process %d has no Vulkan shim running", pid);
     int rebuild = !strcmp(argv[3], "rebuild");
     int32_t req[2] = {rebuild ? 3 : 1, 0};  // 3: the process was never stopped, and no broker runs
-    struct iovec local = {req, sizeof(req)}, remote = {(void *)(uintptr_t)control, sizeof(req)};
-    if (rsys(SYS_process_vm_writev, pid, (long)&local, 1, (long)&remote, 1, 0) != sizeof(req)) die("ask %d", pid);
+    if (vk_lock_take() != 0) die("the session's memory is being moved: %s", strerror(errno));
+    if (vk_ask(pid, control, req) != sizeof(req)) die("ask %d", pid);
     for (int waited = 0; waited < 60000; waited += 20) {
       int32_t s = vk_state(pid, control);
       if (s != 0) {
