@@ -23,6 +23,12 @@ static int counted_create(pthread_t *t, const pthread_attr_t *a, void *(*f)(void
     return pthread_create(t, a, f, arg);
 }
 #define pthread_create counted_create
+static _Atomic int timed_waits;
+static int counted_wait(pthread_cond_t *cv, pthread_mutex_t *mu, const struct timespec *until) {
+    timed_waits++;
+    return pthread_cond_timedwait(cv, mu, until);
+}
+#define pthread_cond_timedwait counted_wait
 #define RUN_RECOVERY_MS 400
 #define BUILD_RECOVERY_MS 1200
 #include "npu_sr.c"
@@ -454,6 +460,7 @@ int main(void) {
     build_stuck = 1;
     const int entered_stuck_build = build_entered;
     while (build_entered == entered_stuck_build) assert(!ready(640, 360));
+    const int waits_before_kill = timed_waits;
     pthread_mutex_lock(&g_mu);
     const struct timespec build_started = g_build_started;
     pthread_mutex_unlock(&g_mu);
@@ -461,6 +468,7 @@ int main(void) {
     npu_sr_set_dir(NULL);
     for (int i = 0; i < 800 && !kill_calls; i++) usleep(10000);
     assert(kill_calls == 1 && now_ms() - stuck_since > BUILD_RECOVERY_MS - 200);
+    assert(timed_waits - waits_before_kill < 4); /* the watchdog sleeps until its deadline */
     wait_let_go();
     assert(frees == frees_before_build_stuck + 1 && !npu_sr_in_use());
 
@@ -484,6 +492,18 @@ int main(void) {
     npu_sr_picked();
     wait_ready(640, 360);
     assert(npu_sr_execute() == 1);
+
+    /* A worker that frame generation keeps waiting asks less and less often. */
+    npu_sr_set_dir(NULL);
+    wait_let_go();
+    npu_sr_set_dir("/data");
+    room = 0;
+    while (!npu_sr_in_use()) assert(!ready(640, 360));
+    const int waits_before_room = timed_waits;
+    usleep(1000000);
+    assert(timed_waits - waits_before_room < 15);
+    room = 1;
+    wait_ready(640, 360);
     puts("PASS");
     return 0;
 }

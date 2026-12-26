@@ -30,7 +30,9 @@ extern int lsfg_npu_local_kill_stuck_session(unsigned expected_generation) __att
 /* A graph takes up to a few seconds to prepare the first time, so passing sizes (a splash screen) get none. */
 #define SETTLE_FRAMES 15
 #define IDLE_FREE_S 60
+/* LSFG's threads have no way to wake this file's worker: normally a wait or two, and rare ones if LSFG is stuck. */
 #define ROOM_POLL_MS 10
+#define ROOM_POLL_MAX_MS 320
 /* Half of what every supported Hexagon has. Frame generation on the NPU keeps its share from open to close, and a run
  * waits without a limit for the VTCM its graph was made for. */
 #define VTCM_MB 4
@@ -41,14 +43,14 @@ extern int lsfg_npu_local_kill_stuck_session(unsigned expected_generation) __att
 #ifndef BUILD_RECOVERY_MS
 #define BUILD_RECOVERY_MS 30000 /* a healthy one can take several seconds */
 #endif
-#define RUN_WATCH_MS 100
+#define RECOVERY_RETRY_MS 1000 /* after one that was put off */
 #define LATE_RUNS_MAX 3
 #define LATE_FORGIVEN_RUNS 3600 /* a minute of runs in time: a hiccup now and then is no broken NPU */
 #define STATS_FRAMES 3600
 
 /* Guarded by g_mu. */
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t g_cv, g_run_cv; /* set up with the worker */
+static pthread_cond_t g_cv, g_run_cv, g_watch_cv; /* set up with the worker; g_cv is only the worker's */
 static char g_dir[512];
 static int g_worker;
 static int g_want_w, g_want_h; /* asked for, not taken by the worker yet */
@@ -113,6 +115,19 @@ static void free_graph(wl_fsr4_qnn *q) {
     if (lsfg_npu_local_dsp_cleanup_end) lsfg_npu_local_dsp_cleanup_end();
 }
 
+/* g_mu held. */
+static void wait_ms(pthread_cond_t *cv, int ms) {
+    struct timespec until;
+    clock_gettime(CLOCK_MONOTONIC, &until);
+    until.tv_sec += ms / 1000;
+    until.tv_nsec += (ms % 1000) * 1000000L;
+    if (until.tv_nsec >= 1000000000L) {
+        until.tv_nsec -= 1000000000L;
+        until.tv_sec++;
+    }
+    pthread_cond_timedwait(cv, &g_mu, &until);
+}
+
 struct run_watchdog_args {
     unsigned run_id, dsp_generation;
 };
@@ -121,17 +136,17 @@ static void *run_watchdog(void *arg) {
     struct run_watchdog_args *watch = arg;
     const unsigned id = watch->run_id, generation = watch->dsp_generation;
     free(watch);
+    pthread_mutex_lock(&g_mu);
     for (;;) {
-        usleep(RUN_WATCH_MS * 1000);
         struct timespec now;
         clock_gettime(CLOCK_MONOTONIC, &now);
-        pthread_mutex_lock(&g_mu);
         if (g_run_id != id || g_run == RUN_NONE || g_run_returned) {
             pthread_mutex_unlock(&g_mu);
             return NULL;
         }
-        if (g_run != RUN_ACTIVE || ms_between(&g_run_started, &now) < RUN_RECOVERY_MS) {
-            pthread_mutex_unlock(&g_mu);
+        const double left = RUN_RECOVERY_MS - (g_run == RUN_ACTIVE ? ms_between(&g_run_started, &now) : 0);
+        if (left > 0) {
+            wait_ms(&g_watch_cv, (int)left + 1);
             continue;
         }
         g_run_recovery = 1;
@@ -151,6 +166,8 @@ static void *run_watchdog(void *arg) {
             droiddeck_log("error", "NPU upscaler: DSP session recovery was refused; keeping its resources reserved");
             return NULL;
         }
+        pthread_mutex_lock(&g_mu);
+        if (g_run_id == id && g_run != RUN_NONE && !g_run_returned) wait_ms(&g_watch_cv, RECOVERY_RETRY_MS);
     }
 }
 
@@ -177,17 +194,17 @@ static void *build_watchdog(void *arg) {
     struct build_watchdog_args *watch = arg;
     const unsigned id = watch->build_id, generation = watch->dsp_generation;
     free(watch);
+    pthread_mutex_lock(&g_mu);
     for (;;) {
-        usleep(RUN_WATCH_MS * 1000);
         struct timespec now;
         clock_gettime(CLOCK_MONOTONIC, &now);
-        pthread_mutex_lock(&g_mu);
         if (g_build_id != id || !g_building || g_build_returned) {
             pthread_mutex_unlock(&g_mu);
             return NULL;
         }
-        if (ms_between(&g_build_started, &now) < BUILD_RECOVERY_MS) {
-            pthread_mutex_unlock(&g_mu);
+        const double left = BUILD_RECOVERY_MS - ms_between(&g_build_started, &now);
+        if (left > 0) {
+            wait_ms(&g_watch_cv, (int)left + 1);
             continue;
         }
         g_build_recovery = 1;
@@ -208,6 +225,8 @@ static void *build_watchdog(void *arg) {
             droiddeck_log("error", "NPU upscaler: graph initialization is stuck and DSP recovery was refused; keeping its resources reserved");
             return NULL;
         }
+        pthread_mutex_lock(&g_mu);
+        if (g_build_id == id && !g_build_returned) wait_ms(&g_watch_cv, RECOVERY_RETRY_MS);
     }
 }
 
@@ -245,13 +264,7 @@ static wl_fsr4_qnn *build(const char *dir, int w, int h) {
 static void run_graph(void) {
     /* A process-wide DSP kill can begin after the compositor queued this run but before the worker starts it. Never
      * start QNN on a graph whose session was killed, and never free QNN contexts during the kill control call. */
-    while (dsp_kill_pending()) {
-        struct timespec until;
-        clock_gettime(CLOCK_MONOTONIC, &until);
-        until.tv_nsec += 10 * 1000000L;
-        if (until.tv_nsec >= 1000000000L) { until.tv_nsec -= 1000000000L; until.tv_sec++; }
-        pthread_cond_timedwait(&g_cv, &g_mu, &until);
-    }
+    while (dsp_kill_pending()) wait_ms(&g_cv, ROOM_POLL_MS);
     if (g_graph && g_graph_dsp_generation != dsp_generation()) {
         wl_fsr4_qnn *stale = g_graph;
         g_graph = NULL;
@@ -264,6 +277,7 @@ static void run_graph(void) {
         g_failed_w = g_failed_h = 0;
         g_run_ok = g_run_late = g_run_recovery = 0;
         g_run = RUN_NONE;
+        pthread_cond_broadcast(&g_watch_cv);
         pthread_cond_broadcast(&g_cv);
         pthread_cond_signal(&g_run_cv);
         droiddeck_log("effects", "NPU upscaler: discarded the queued graph from an ended DSP session");
@@ -285,16 +299,13 @@ static void run_graph(void) {
     const unsigned after_generation = dsp_generation();
     pthread_mutex_lock(&g_mu);
     g_run_returned = 1;
+    pthread_cond_broadcast(&g_watch_cv);
     /* If the execute returns while the kill request is in flight, do not tear down QNN or publish its result before the
      * session decision completes. On a refused kill the call remains authoritative and retains its graph. */
     while (g_run_id == id && g_run_recovery == 1) pthread_cond_wait(&g_cv, &g_mu);
     /* Another LSFG watchdog may be killing the same process-wide DSP session. Wait for its control call to finish before
      * freeing QNN contexts, even when that call eventually reports a refusal. */
-    while (g_run_id == id && dsp_kill_pending()) {
-        pthread_mutex_unlock(&g_mu);
-        usleep(1000);
-        pthread_mutex_lock(&g_mu);
-    }
+    while (g_run_id == id && dsp_kill_pending()) wait_ms(&g_cv, ROOM_POLL_MS);
     const unsigned settled_generation = dsp_generation();
     const int invalidated = g_run_id == id &&
                             (g_run_recovery == 2 || after_generation != graph_generation ||
@@ -336,6 +347,7 @@ static void run_graph(void) {
 static void *worker(void *arg) {
     (void)arg;
     pthread_setname_np(pthread_self(), "dd-npu-upscale");
+    int room_wait = ROOM_POLL_MS;
     pthread_mutex_lock(&g_mu);
     for (;;) {
         if (g_run == RUN_ASKED) {
@@ -343,6 +355,7 @@ static void *worker(void *arg) {
             continue;
         }
         if (!g_want_w) {
+            room_wait = ROOM_POLL_MS;
             struct timespec now, until = g_used;
             clock_gettime(CLOCK_MONOTONIC, &now);
             until.tv_sec += IDLE_FREE_S;
@@ -367,26 +380,14 @@ static void *worker(void *arg) {
         const unsigned build_generation = dsp_generation();
         /* After a session kill, LSFG retires each stale handle on its serving thread before any new DSP graph opens. */
         if (!dsp_can_open()) {
-            struct timespec until;
-            clock_gettime(CLOCK_MONOTONIC, &until);
-            until.tv_nsec += ROOM_POLL_MS * 1000000L;
-            if (until.tv_nsec >= 1000000000L) {
-                until.tv_nsec -= 1000000000L;
-                until.tv_sec++;
-            }
-            pthread_cond_timedwait(&g_cv, &g_mu, &until);
+            wait_ms(&g_cv, room_wait);
+            room_wait = room_wait * 2 < ROOM_POLL_MAX_MS ? room_wait * 2 : ROOM_POLL_MAX_MS;
             continue;
         }
         /* Frame generation makes room at its next frame, because the filter is in use by now. */
         if (!lsfg_npu_leaves_room()) {
-            struct timespec until;
-            clock_gettime(CLOCK_MONOTONIC, &until);
-            until.tv_nsec += ROOM_POLL_MS * 1000000L;
-            if (until.tv_nsec >= 1000000000L) {
-                until.tv_nsec -= 1000000000L;
-                until.tv_sec++;
-            }
-            pthread_cond_timedwait(&g_cv, &g_mu, &until);
+            wait_ms(&g_cv, room_wait);
+            room_wait = room_wait * 2 < ROOM_POLL_MAX_MS ? room_wait * 2 : ROOM_POLL_MAX_MS;
             continue;
         }
         char dir[sizeof(g_dir)];
@@ -395,6 +396,7 @@ static void *worker(void *arg) {
         wl_fsr4_qnn *old = g_graph;
         snprintf(dir, sizeof(dir), "%s", g_dir);
         g_want_w = g_want_h = 0;
+        room_wait = ROOM_POLL_MS;
         g_graph = NULL;
         g_building = 1;
         pthread_mutex_unlock(&g_mu);
@@ -412,12 +414,9 @@ static void *worker(void *arg) {
         clock_gettime(CLOCK_MONOTONIC, &t1);
         pthread_mutex_lock(&g_mu);
         g_build_returned = 1;
+        pthread_cond_broadcast(&g_watch_cv);
         while (g_build_id == build_id && g_build_recovery == 1) pthread_cond_wait(&g_cv, &g_mu);
-        while (g_build_id == build_id && dsp_kill_pending()) {
-            pthread_mutex_unlock(&g_mu);
-            usleep(1000);
-            pthread_mutex_lock(&g_mu);
-        }
+        while (g_build_id == build_id && dsp_kill_pending()) wait_ms(&g_cv, ROOM_POLL_MS);
         const int ended = g_build_recovery == 2;
         pthread_mutex_unlock(&g_mu);
         const unsigned completed_generation = dsp_generation();
@@ -603,6 +602,7 @@ static void ask(int w, int h) {
         pthread_condattr_setclock(&monotonic, CLOCK_MONOTONIC);
         pthread_cond_init(&g_cv, &monotonic);
         pthread_cond_init(&g_run_cv, &monotonic);
+        pthread_cond_init(&g_watch_cv, &monotonic);
         pthread_condattr_destroy(&monotonic);
         pthread_t t;
         if (pthread_create(&t, NULL, worker, NULL) != 0) return;
