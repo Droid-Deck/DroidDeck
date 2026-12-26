@@ -264,6 +264,8 @@ static int copied_w, copied_h, target_w, target_h;
 static int effects_w, effects_h, output_w, output_h, logical_w, logical_h;
 static VkImageBlit copied;
 static struct vkp_draw recorded_draws[16];
+static const struct vkp_draw *g_split_draws;
+static int g_split_draw_count;
 static VkImageBlit recorded_blits[16];
 static VkImage recorded_targets[16];
 static int recorded_after_effects[16], recorded_barrier_marks[16];
@@ -376,6 +378,7 @@ static void record_screen_blit(int cmd, int result, int w, int h, int sw, int sh
     screen_count++; logical_w = sw; logical_h = sh;
 }
 static void device_lost(const char *reason) {}
+static void vkp_framegen_split_failed(void) {}
 static int64_t perf_now(void) { return 0; }
 static void perf_add(int64_t *sum, int64_t *max, unsigned *count, int64_t duration) {}
 static VkResult timed_wait(int fence, uint64_t timeout) { return VK_SUCCESS; }
