@@ -180,6 +180,9 @@ class NativeHookGoExecTest(unittest.TestCase):
     def test_without_the_loader_a_long_argument_list_still_uses_the_linker(self):
         self.assertEqual(self.run_program(loader="other-loader", MANY="987")[2][0], f"self={self.ldso}")
 
+    def test_an_argument_list_too_long_for_the_loader_still_uses_the_linker(self):
+        self.assertEqual(self.run_program(MANY="987")[2][0], f"self={self.ldso}")
+
 
 if __name__ == "__main__":
     unittest.main()

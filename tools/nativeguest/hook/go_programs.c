@@ -293,6 +293,11 @@ static int go_undo(int fd, int wfd, const struct go_ph *ph, int n, int cave_seg,
         wr32(word, GO_PT_NULL);
         if (go_pwrite_all(wfd, word, 4, ph[cave_seg].pos) != 0) return -1;
     } else {
+        unsigned char *blank = (unsigned char *)calloc(1, tr->total_size);
+        if (!blank) return -1;
+        int blanked = go_pwrite_all(wfd, blank, tr->total_size, cave_off);
+        free(blank);
+        if (blanked != 0) return -1;
         unsigned char sz[16];
         go_wr64(sz, tr->text_orig_filesz);
         go_wr64(sz + 8, tr->text_orig_filesz);
@@ -305,8 +310,9 @@ static int go_undo(int fd, int wfd, const struct go_ph *ph, int n, int cave_seg,
         go_wr64(mem, tr->rw_orig_memsz);
         if (go_pwrite_all(wfd, mem, 8, ph[tr->rw_index].pos + 40) != 0) return -1;
     }
+    if (!tr->appended) return 0;
     struct stat now;
-    if (tr->appended && fstat(wfd, &now) == 0 && (uint64_t)now.st_size == end)
+    if (fstat(wfd, &now) == 0 && (uint64_t)now.st_size == end)
         return ftruncate(wfd, (off_t)size);
     unsigned char *zero = (unsigned char *)calloc(1, end - cave_off);
     if (!zero) return -1;

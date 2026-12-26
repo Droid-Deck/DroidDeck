@@ -580,8 +580,8 @@ static i64 with_execve(const struct gosys_hdr *h, u32 *held, i64 a0, i64 a1, i64
     while (argv && argv[argc]) argc++;
     char *loader_kv = slot + SLOT_LOADER;
     char *loader = loader_kv + 12;
-    int has_loader = find_exec_loader(loader, LOADER_CAP);
-    if (argc + (has_loader ? 14 : 12) > ARGV_CAP) return sc(NR_EXECVE, (i64)p, a1, a2, 0, 0, 0);
+    int has_loader = argc + 14 <= ARGV_CAP && find_exec_loader(loader, LOADER_CAP);
+    if (argc + 12 > ARGV_CAP) return sc(NR_EXECVE, (i64)p, a1, a2, 0, 0, 0);
     if (has_loader) {
         r = sc(NR_FACCESSAT, AT_FDCWD, (i64)h->ldso, 0, 0, 0, 0);
         if (r < 0) return r;
@@ -597,6 +597,7 @@ static i64 with_execve(const struct gosys_hdr *h, u32 *held, i64 a0, i64 a1, i64
         else if (starts_with(e, "DDNATV_EXEC=/")) add_loader = 0;
         envc++;
     }
+    if (add_loader && envc + (u32)add_root + 2 > ENV_CAP) has_loader = add_loader = 0;
     if (add_root || add_loader) {
         if (envc + (u32)(add_root + add_loader) + 1 > ENV_CAP) return sc(NR_EXECVE, (i64)p, a1, (i64)envp, 0, 0, 0);
         char **ne = (char **)(slot + SLOT_ENV);
