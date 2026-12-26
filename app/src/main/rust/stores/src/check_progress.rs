@@ -8,6 +8,7 @@ pub struct CheckProgress<'a> {
     files_total: u32,
     checked: u64,
     in_file: u64,
+    shown: u64,
     files: u32,
     last: Instant,
 }
@@ -15,7 +16,7 @@ pub struct CheckProgress<'a> {
 impl<'a> CheckProgress<'a> {
     pub fn start(total: u64, files_total: u32, report: &'a dyn Fn(u64, u64, u32, u32)) -> Self {
         report(0, total, 0, files_total);
-        Self { report, total, files_total, checked: 0, in_file: 0, files: 0, last: Instant::now() }
+        Self { report, total, files_total, checked: 0, in_file: 0, shown: 0, files: 0, last: Instant::now() }
     }
 
     pub fn read(&mut self, bytes: usize) {
@@ -32,7 +33,8 @@ impl<'a> CheckProgress<'a> {
 
     fn send(&mut self, always: bool) {
         if always || self.last.elapsed() >= REPORT_EVERY {
-            (self.report)((self.checked + self.in_file).min(self.total), self.total, self.files, self.files_total);
+            self.shown = (self.checked + self.in_file).min(self.total).max(self.shown);
+            (self.report)(self.shown, self.total, self.files, self.files_total);
             self.last = Instant::now();
         }
     }
@@ -67,5 +69,18 @@ mod tests {
         progress.file_done(10);
         progress.file_done(20);
         assert_eq!(seen.borrow().last(), Some(&(30, 30, 2, 2)));
+    }
+
+    #[test]
+    fn a_file_larger_than_listed_never_moves_the_progress_back() {
+        let seen = RefCell::new(Vec::new());
+        let report = |done, total, files, files_total| seen.borrow_mut().push((done, total, files, files_total));
+        let mut progress = CheckProgress::start(100, 2, &report);
+        std::thread::sleep(REPORT_EVERY);
+        progress.read(60);
+        std::thread::sleep(REPORT_EVERY);
+        progress.file_done(40);
+        progress.file_done(60);
+        assert_eq!(*seen.borrow(), [(0, 100, 0, 2), (60, 100, 0, 2), (60, 100, 1, 2), (100, 100, 2, 2)]);
     }
 }

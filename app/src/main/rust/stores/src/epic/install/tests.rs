@@ -424,8 +424,8 @@ fn fresh_install_then_rerun_then_repair() {
     assert_eq!(again.sizes.lock().unwrap().0, 0);
     assert_eq!(again.replaced.load(Ordering::SeqCst), 1);
     let checks = again.checks.lock().unwrap().clone();
-    assert_eq!(checks.first(), Some(&(0, 6196, 0, checks[0].3)), "the check shows before the first file is read");
-    assert_eq!(checks.last(), Some(&(6196, 6196, checks[0].3, checks[0].3)));
+    assert_eq!(checks.first(), Some(&(0, 6196, 0, 4)), "the check shows before the first file is read");
+    assert_eq!(checks.last(), Some(&(6196, 6196, 4, 4)));
 
     fs::write(game.join("b/c.bin"), b"damaged").unwrap();
     let repair = Recorder::default();
