@@ -1074,6 +1074,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var isHomeApp by mutableStateOf(false)
     private var androidApps by mutableStateOf<List<HomeApp.LaunchableApp>>(emptyList())
     private var besideApps by mutableStateOf<List<HomeApp.LaunchableApp>>(emptyList())
+    private var besideLoaded: List<HomeApp.LaunchableApp>? = null
+    private var besideSequence = 0
+    private var besideLoading = false
+    private var besideRequested = false
     private var padConnected by mutableStateOf(false)
 
     private val deviceListener = object : InputManager.InputDeviceListener {
@@ -1950,13 +1954,25 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
     }
 
+    private val besidePipCheck = Runnable {
+        if (resumed && !isInMultiWindowMode) pip.resumed()
+    }
+
     private fun openBeside(app: HomeApp.LaunchableApp) {
+        if (!splitScreenAvailable()) {
+            besideApps = emptyList()
+            return
+        }
         drawerOpen = false
         cancelFocusReclaim()
         menuAppLaunchedAt = SystemClock.uptimeMillis()
         // Android 12 and later would float the session as the other app comes up.
         pip.background()
-        runCatching { HomeApp.launchBeside(this, app) }.onFailure {
+        uiHandler.removeCallbacks(besidePipCheck)
+        runCatching { HomeApp.launchBeside(this, app) }.onSuccess {
+            // Android does not report a launch that opened no split screen.
+            uiHandler.postDelayed(besidePipCheck, BESIDE_PIP_CHECK_MS)
+        }.onFailure {
             Log.w(TAG, "could not open ${app.packageName} in split screen", it)
             menuAppLaunchedAt = 0L
             pip.resumed()
@@ -2456,6 +2472,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onLaunchAndroidApp = ::launchAndroidApp,
             besideApps = besideApps,
             onOpenBeside = ::openBeside,
+            onSessionPageShown = ::loadBesideApps,
             pipSupported = com.droiddeck.launcher.session.SessionPipController.supported(this@SessionActivity),
             pipAutoEnter = pipAutoEnter,
             onPip = { pip.enter() },
@@ -2674,20 +2691,30 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun refreshHomeApp() {
         isHomeApp = HomeApp.isDefault(this)
         androidApps = if (isHomeApp) HomeApp.launchableApps(this) else emptyList()
-        refreshBesideApps()
     }
 
-    private fun refreshBesideApps() {
-        if (!com.droiddeck.launcher.session.SplitScreen.available(gameOnMonitor())) {
-            besideApps = emptyList()
-            return
-        }
+    private fun splitScreenAvailable() = com.droiddeck.launcher.session.SplitScreen.available(gameOnMonitor())
+
+    private fun loadBesideApps() {
+        besideRequested = true
+        val available = splitScreenAvailable()
+        besideApps = if (available) besideLoaded.orEmpty() else emptyList()
+        if (!available || besideLoading) return
+        val changed = packageManager.getChangedPackages(besideSequence)
+        if (besideLoaded != null && changed == null) return
+        val sequence = changed?.sequenceNumber ?: besideSequence
         val known = androidApps
+        besideLoading = true
         Thread {
             // Another profile's app can only be started through LauncherApps, which takes no launch flags.
-            val apps = runCatching { known.ifEmpty { HomeApp.launchableApps(applicationContext) } }
-                .getOrDefault(emptyList()).filterNot { it.work }
-            runOnUiThread { if (!isDestroyed) besideApps = apps }
+            val apps = runCatching { known.ifEmpty { HomeApp.launchableApps(applicationContext) }.filterNot { it.work } }.getOrNull()
+            runOnUiThread {
+                besideLoading = false
+                if (isDestroyed || apps == null) return@runOnUiThread
+                besideLoaded = apps
+                besideSequence = sequence
+                besideApps = if (splitScreenAvailable()) apps else emptyList()
+            }
         }.start()
     }
 
@@ -8433,6 +8460,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         updatePointerCapture()
         if (bottomOutputActive) bottomRecoveries = 0
         if (::pip.isInitialized) pip.refresh(true)
+        if (besideRequested) loadBesideApps()
         if (CompositorHost.isStarted) WaylandCompositor.nativeSetCursorComposite(glassesOutputActive || bottomOutputActive)
         surfaceView.visibility = if (glassesOutputActive || bottomOutputActive) View.INVISIBLE else View.VISIBLE
         Log.i(TAG, "compositor output attached: " +
@@ -8554,6 +8582,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         bottomGame = null
         bottomOutputActive = false
         if (::pip.isInitialized) pip.refresh(true)
+        if (besideRequested) loadBesideApps()
         if (!started && startedScreens == 0) SessionService.setActivityVisible(this, false, sessionActivityDisplayId)
         updateOnScreenPad()
         surfaceW = 0
@@ -8893,6 +8922,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (drawerXr) com.droiddeck.launcher.session.xr.XrPanels.hideMenu()
         uiHandler.removeCallbacks(panelHeldCheck)
         uiHandler.removeCallbacks(panelHeldRetry)
+        uiHandler.removeCallbacks(besidePipCheck)
         synchronized(frameGenGlobalLock) {
             frameGenActivityActive = false
             frameGenRequests.incrementAndGet()
@@ -9058,6 +9088,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         // the freeze's composed-output hold when the card never covers the screen (no picture was taken)
         private const val FREEZE_HOLD_MS = 3000L
         private const val PAUSED_FRAME_REDRAW_MS = 150L
+        private const val BESIDE_PIP_CHECK_MS = 3_000L
         private const val BOTTOM_RECOVERY_MS = 1_000L
         private const val BOTTOM_RECOVERY_TRIES = 3
         private const val TAG = "SessionActivity"
