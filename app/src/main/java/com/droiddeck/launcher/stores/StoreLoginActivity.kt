@@ -427,7 +427,7 @@ class StoreLoginActivity : ComponentActivity() {
             pendingBrowserStep = url
             return true
         }
-        val opened = runCatching { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(url))) }
+        val opened = runCatching { startBrowser(url) }
             .onFailure { Log.w(TAG, "no browser took the sign-in step: ${it.javaClass.simpleName}") }
             .isSuccess
         if (!opened) return false
@@ -436,8 +436,13 @@ class StoreLoginActivity : ComponentActivity() {
         return true
     }
 
+    private fun startBrowser(url: String) =
+        com.droiddeck.launcher.session.SessionState.openPage(android.os.SystemClock.uptimeMillis()) {
+            startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(url)))
+        }
+
     private fun openInBrowser(url: String) {
-        val opened = runCatching { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(url))) }
+        val opened = runCatching { startBrowser(url) }
             .onFailure { Log.w(TAG, "no browser took the page: ${it.javaClass.simpleName}") }
             .isSuccess
         if (!opened) return

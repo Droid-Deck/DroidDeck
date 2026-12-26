@@ -94,6 +94,7 @@ class SessionService : Service() {
     private var activityDisplayId = Display.DEFAULT_DISPLAY
     private var xrActivityVisible = false
     private var signInHold = false
+    private var signInNeedsSession = false
     private val browserHandoff = BrowserHandoff(BROWSER_HANDOFF_TIMEOUT_MS)
     private val browserHandoffExpired = Runnable {
         suspendAttemptFailed = false
@@ -342,6 +343,7 @@ class SessionService : Service() {
                 val resumes = hold && intent?.getBooleanExtra(EXTRA_HOLD_RESUMES, true) != false
                 if (hold == signInHold && !resumes) return START_NOT_STICKY
                 signInHold = hold
+                signInNeedsSession = hold && (resumes || signInNeedsSession)
                 if (resumes) {
                     manualPauseRequested = false
                     manualHold = false
@@ -389,7 +391,7 @@ class SessionService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_PAUSE_NOW -> {
-                if (!SessionState.running || SessionState.suspended || signInHold) return START_NOT_STICKY
+                if (!SessionState.running || SessionState.suspended || signInNeedsSession) return START_NOT_STICKY
                 manualHold = true
                 SessionState.manualPause = true
                 suspendAttemptFailed = false
@@ -446,6 +448,7 @@ class SessionService : Service() {
         activityVisible = true
         xrActivityVisible = false
         signInHold = false
+        signInNeedsSession = false
         browserHandoff.clear()
         mainHandler.removeCallbacks(browserHandoffExpired)
         sessionDisplayId = intent?.getIntExtra(EXTRA_DISPLAY_ID, Display.DEFAULT_DISPLAY) ?: Display.DEFAULT_DISPLAY
