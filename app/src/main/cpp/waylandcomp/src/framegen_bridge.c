@@ -804,8 +804,10 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
         g_planned = shown = n_gen;
         for (uint32_t g = 0; g < n_gen; g++) gens[g] = g_ring[g].img;
     } else {
-        if (fge_process(cmd, scene, scene_view, (uint32_t)w, (uint32_t)h, fmt, planning_sequence, n_gen) != 0)
+        if (fge_process(cmd, scene, scene_view, (uint32_t)w, (uint32_t)h, fmt, planning_sequence, n_gen) != 0) {
+            vkp_take_split_failure();
             return -1;
+        }
         g_run_pending = 1;
         for (uint32_t g = 0; g < n_gen; g++) {
             if (!fge_generate(cmd, g, n_gen, g_ring[g].img, g_ring[g].view, (uint32_t)w, (uint32_t)h)

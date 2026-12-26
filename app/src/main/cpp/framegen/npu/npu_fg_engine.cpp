@@ -26,6 +26,7 @@
 
 extern "C" {
 int vkp_submit_recorded(VkCommandBuffer cmd);
+int vkp_can_split_frame(void);
 VkImageView vkp_effects_framegen_image_view(VkImage img, int w, int h, VkFormat fmt);
 void droiddeck_log(const char *tag, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 }
@@ -125,6 +126,9 @@ struct Engine {
     VkPipelineLayout plPack = VK_NULL_HANDLE, plDecode = VK_NULL_HANDLE, plWarp = VK_NULL_HANDLE;
     VkPipeline pPack = VK_NULL_HANDLE, pDecode = VK_NULL_HANDLE, pWarp = VK_NULL_HANDLE;
     VkDescriptorPool dpool = VK_NULL_HANDLE;
+    VkDescriptorSet packDs = VK_NULL_HANDLE, decodeDs = VK_NULL_HANDLE;
+    VkDescriptorSet warpDs[kMaxGens]{};
+    bool decodeDsValid = false;
     VkShaderModule smPack = VK_NULL_HANDLE, smDecode = VK_NULL_HANDLE, smWarp = VK_NULL_HANDLE;
 
     ImageRes hist[2];
@@ -324,6 +328,17 @@ struct Engine {
         dpci.poolSizeCount = 3;
         dpci.pPoolSizes = sizes;
         if (t->CreateDescriptorPool(dev, &dpci, nullptr, &dpool) != VK_SUCCESS) return false;
+        const VkDescriptorSetLayout layouts[2 + kMaxGens] = {dslPack, dslDecode, dslWarp, dslWarp, dslWarp};
+        VkDescriptorSet sets[2 + kMaxGens]{};
+        VkDescriptorSetAllocateInfo dsai{};
+        dsai.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+        dsai.descriptorPool = dpool;
+        dsai.descriptorSetCount = 2 + kMaxGens;
+        dsai.pSetLayouts = layouts;
+        if (t->AllocateDescriptorSets(dev, &dsai, sets) != VK_SUCCESS) return false;
+        packDs = sets[0];
+        decodeDs = sets[1];
+        for (uint32_t i = 0; i < kMaxGens; i++) warpDs[i] = sets[2 + i];
         return true;
     }
 
@@ -346,7 +361,8 @@ struct Engine {
                 bci.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
                 bci.pNext = &ext;
                 bci.size = size;
-                bci.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+                bci.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+                            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
                 bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
                 if (t->CreateBuffer(dev, &bci, nullptr, &npuBuf.buffer) == VK_SUCCESS) {
                     VkMemoryRequirements req{};
@@ -366,6 +382,7 @@ struct Engine {
                         t->BindBufferMemory(dev, npuBuf.buffer, npuBuf.mem, 0) == VK_SUCCESS) {
                         npuBuf.size = size;
                         npuBufReady = true;
+                        decodeDsValid = false;
                         return true;
                     }
                     if (npuBuf.mem) { t->FreeMemory(dev, npuBuf.mem, nullptr); npuBuf.mem = VK_NULL_HANDLE; }
@@ -385,7 +402,8 @@ struct Engine {
                 bci.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
                 bci.pNext = &ext;
                 bci.size = size;
-                bci.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+                bci.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+                            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
                 bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
                 if (t->CreateBuffer(dev, &bci, nullptr, &npuBuf.buffer) == VK_SUCCESS) {
                     VkMemoryRequirements req{};
@@ -393,7 +411,7 @@ struct Engine {
                     uint32_t bits = req.memoryTypeBits & fdp.memoryTypeBits;
                     int idx = findMemory(bits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
                     if (idx < 0) idx = findMemory(bits, 0);
-                    int dupfd = dup(fd);
+                    int dupfd = idx >= 0 ? dup(fd) : -1;
                     VkImportMemoryFdInfoKHR imp{};
                     imp.sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR;
                     imp.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
@@ -403,10 +421,15 @@ struct Engine {
                     mai.pNext = &imp;
                     mai.allocationSize = size;
                     mai.memoryTypeIndex = (uint32_t)idx;
-                    if (dupfd >= 0 && idx >= 0 && t->AllocateMemory(dev, &mai, nullptr, &npuBuf.mem) == VK_SUCCESS &&
+                    const VkResult ar = dupfd >= 0
+                        ? t->AllocateMemory(dev, &mai, nullptr, &npuBuf.mem)
+                        : VK_ERROR_OUT_OF_HOST_MEMORY;
+                    if (ar != VK_SUCCESS && dupfd >= 0) close(dupfd);
+                    if (ar == VK_SUCCESS &&
                         t->BindBufferMemory(dev, npuBuf.buffer, npuBuf.mem, 0) == VK_SUCCESS) {
                         npuBuf.size = size;
                         npuBufReady = true;
+                        decodeDsValid = false;
                         return true;
                     }
                     if (npuBuf.mem) { t->FreeMemory(dev, npuBuf.mem, nullptr); npuBuf.mem = VK_NULL_HANDLE; }
@@ -445,6 +468,7 @@ struct Engine {
         maskIdx = mi;
         graphReady.store(true);
         npuBufReady = false;
+        decodeDsValid = false;
         logf("RIFE graph ready (%ux%u, flow %u B, mask %u B)", kGridW, kGridH, l.out_bytes[fi], l.out_bytes[mi]);
     }
 
@@ -535,13 +559,22 @@ struct Engine {
         if (pending) wl_fsr4_qnn_multi_free(pending);
     }
 
-    void releaseVulkan(bool idle) {
+    void releaseImages(bool idle) {
         if (!t || !dev) return;
         if (idle && t->DeviceWaitIdle) t->DeviceWaitIdle(dev);
         destroyImage(hist[0]); destroyImage(hist[1]);
         destroyImage(flowImg); destroyImage(weightsImg);
+        decodeDsValid = false;
+        prepared = false;
+    }
+
+    void releaseVulkan(bool idle) {
+        if (!t || !dev) return;
+        releaseImages(idle);
         destroyBuffer(npuBuf);
         npuBufReady = false;
+        packDs = decodeDs = VK_NULL_HANDLE;
+        for (auto &ds : warpDs) ds = VK_NULL_HANDLE;
         if (pPack) { t->DestroyPipeline(dev, pPack, nullptr); pPack = VK_NULL_HANDLE; }
         if (pDecode) { t->DestroyPipeline(dev, pDecode, nullptr); pDecode = VK_NULL_HANDLE; }
         if (pWarp) { t->DestroyPipeline(dev, pWarp, nullptr); pWarp = VK_NULL_HANDLE; }
@@ -556,13 +589,12 @@ struct Engine {
         if (smDecode) { t->DestroyShaderModule(dev, smDecode, nullptr); smDecode = VK_NULL_HANDLE; }
         if (smWarp) { t->DestroyShaderModule(dev, smWarp, nullptr); smWarp = VK_NULL_HANDLE; }
         if (sampler) { t->DestroySampler(dev, sampler, nullptr); sampler = VK_NULL_HANDLE; }
-        prepared = false;
     }
 
     bool prepare(uint32_t w, uint32_t h, VkFormat format) {
         if (!started.load() || format != VK_FORMAT_R8G8B8A8_UNORM || w == 0 || h == 0) return false;
         if (prepared && width == w && height == h && fmt == format && hist[0].image) return true;
-        if (prepared) releaseVulkan(true);
+        if (prepared) releaseImages(true);
         width = w; height = h; fmt = format;
         if (!createImage(flowImg, kGridW, kGridH, VK_FORMAT_R16G16B16A16_SFLOAT,
                          VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT)) {
@@ -580,6 +612,7 @@ struct Engine {
             }
         }
         prevSlot = 0; havePrev = false; pairReady = false; pairSource = VK_NULL_HANDLE;
+        decodeDsValid = false;
         prepared = true;
         return true;
     }
@@ -652,24 +685,33 @@ struct Engine {
                 VkFormat format, uint32_t gens) {
         if (!prepared || w != width || h != height || format != fmt) return 0;
         pairReady = false;
-        if (gens == 0 || unavailable.load() || (!graphReady.load() && !unavailable.load())) {
-            if (!graphReady.load() && !unavailable.load()) takeGraph();
-            if (gens == 0 || unavailable.load() || !graphReady.load()) {
-                int dst = havePrev ? (prevSlot ^ 1) : 0;
-                copyHistoryOnly(cmd, source, dst);
-                prevSlot = dst; havePrev = true;
+        if (!graphReady.load()) {
+            if (!unavailable.load()) takeGraph();
+            if (!graphReady.load()) {
+                havePrev = false;
                 return 0;
             }
+        }
+        if (unavailable.load() || !vkp_can_split_frame()) {
+            havePrev = false;
+            return 0;
+        }
+        if (gens == 0) {
+            int dst = havePrev ? (prevSlot ^ 1) : 0;
+            copyHistoryOnly(cmd, source, dst);
+            prevSlot = dst;
+            havePrev = true;
+            return 0;
         }
         VkImageView curView = source_view;
         if (!curView) curView = vkp_effects_framegen_image_view(source, (int)w, (int)h, format);
         if (!havePrev || !curView || !importNpuBuffer()) {
             int dst = havePrev ? (prevSlot ^ 1) : 0;
             copyHistoryOnly(cmd, source, dst);
-            prevSlot = dst; havePrev = true;
+            prevSlot = dst;
+            havePrev = true;
             return 0;
         }
-        t->ResetDescriptorPool(dev, dpool, 0);
         int dstSlot = prevSlot ^ 1;
         ImageRes &prev = hist[prevSlot];
         ImageRes &dst = hist[dstSlot];
@@ -687,16 +729,6 @@ struct Engine {
                               0, 0, nullptr, 0, nullptr, 2, pre);
         dst.layout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
 
-        VkDescriptorSet packDs = VK_NULL_HANDLE;
-        VkDescriptorSetAllocateInfo dsai{};
-        dsai.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-        dsai.descriptorPool = dpool;
-        dsai.descriptorSetCount = 1;
-        dsai.pSetLayouts = &dslPack;
-        if (t->AllocateDescriptorSets(dev, &dsai, &packDs) != VK_SUCCESS) {
-            restoreSourceGeneral(cmd, source, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-            return 0;
-        }
         VkDescriptorImageInfo prevIi{sampler, prev.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         VkDescriptorImageInfo curIi{sampler, curView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         VkDescriptorBufferInfo inBi{npuBuf.buffer, layout.in_off, layout.in_bytes};
@@ -720,14 +752,11 @@ struct Engine {
         t->CmdPushConstants(cmd, plPack, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof packPc, &packPc);
         t->CmdDispatch(cmd, (kGridW / 4 + 15) / 16, (kGridH + 7) / 8, 1);
 
-        VkImageMemoryBarrier between[2] = {
-            imageBarrier(source, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                         VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_READ_BIT),
-            imageBarrier(dst.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                         0, VK_ACCESS_TRANSFER_WRITE_BIT),
-        };
+        VkImageMemoryBarrier between = imageBarrier(
+            source, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_READ_BIT);
         t->CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                              0, 0, nullptr, 0, nullptr, 2, between);
+                              0, 0, nullptr, 0, nullptr, 1, &between);
         VkImageCopy copy{};
         copy.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
         copy.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
@@ -747,7 +776,8 @@ struct Engine {
                               0, 0, nullptr, 1, &inBar, 0, nullptr);
         dst.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 
-        if (vkp_submit_recorded(cmd) != 0) { pairReady = false; return -1; }
+        pairReady = false;
+        if (vkp_submit_recorded(cmd) != 0) return -1;
         prevSlot = dstSlot;
         havePrev = true;
         double ms = 0;
@@ -783,34 +813,27 @@ struct Engine {
         flowImg.layout = VK_IMAGE_LAYOUT_GENERAL;
         weightsImg.layout = VK_IMAGE_LAYOUT_GENERAL;
 
-        VkDescriptorSet decDs = VK_NULL_HANDLE;
-        VkDescriptorSetAllocateInfo dda{};
-        dda.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-        dda.descriptorPool = dpool;
-        dda.descriptorSetCount = 1;
-        dda.pSetLayouts = &dslDecode;
-        if (t->AllocateDescriptorSets(dev, &dda, &decDs) != VK_SUCCESS) {
-            restoreSourceGeneral(cmd, source, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-            return 0;
+        if (!decodeDsValid) {
+            VkDescriptorBufferInfo flowBi{npuBuf.buffer, layout.out_offs[flowIdx], layout.out_bytes[flowIdx]};
+            VkDescriptorBufferInfo maskBi{npuBuf.buffer, layout.out_offs[maskIdx], layout.out_bytes[maskIdx]};
+            VkDescriptorImageInfo flowIi{VK_NULL_HANDLE, flowImg.view, VK_IMAGE_LAYOUT_GENERAL};
+            VkDescriptorImageInfo wtIi{VK_NULL_HANDLE, weightsImg.view, VK_IMAGE_LAYOUT_GENERAL};
+            VkWriteDescriptorSet dw[4]{};
+            for (int i = 0; i < 4; i++) {
+                dw[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+                dw[i].dstSet = decodeDs;
+                dw[i].dstBinding = (uint32_t)i;
+                dw[i].descriptorCount = 1;
+            }
+            dw[0].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; dw[0].pBufferInfo = &flowBi;
+            dw[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; dw[1].pBufferInfo = &maskBi;
+            dw[2].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE; dw[2].pImageInfo = &flowIi;
+            dw[3].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE; dw[3].pImageInfo = &wtIi;
+            t->UpdateDescriptorSets(dev, 4, dw, 0, nullptr);
+            decodeDsValid = true;
         }
-        VkDescriptorBufferInfo flowBi{npuBuf.buffer, layout.out_offs[flowIdx], layout.out_bytes[flowIdx]};
-        VkDescriptorBufferInfo maskBi{npuBuf.buffer, layout.out_offs[maskIdx], layout.out_bytes[maskIdx]};
-        VkDescriptorImageInfo flowIi{VK_NULL_HANDLE, flowImg.view, VK_IMAGE_LAYOUT_GENERAL};
-        VkDescriptorImageInfo wtIi{VK_NULL_HANDLE, weightsImg.view, VK_IMAGE_LAYOUT_GENERAL};
-        VkWriteDescriptorSet dw[4]{};
-        for (int i = 0; i < 4; i++) {
-            dw[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-            dw[i].dstSet = decDs;
-            dw[i].dstBinding = (uint32_t)i;
-            dw[i].descriptorCount = 1;
-        }
-        dw[0].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; dw[0].pBufferInfo = &flowBi;
-        dw[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; dw[1].pBufferInfo = &maskBi;
-        dw[2].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE; dw[2].pImageInfo = &flowIi;
-        dw[3].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE; dw[3].pImageInfo = &wtIi;
-        t->UpdateDescriptorSets(dev, 4, dw, 0, nullptr);
         t->CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pDecode);
-        t->CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, plDecode, 0, 1, &decDs, 0, nullptr);
+        t->CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, plDecode, 0, 1, &decodeDs, 0, nullptr);
         struct { int w, h; float maskK; int pad; } decPc{(int)kGridW, (int)kGridH, 1.733f, 0};
         t->CmdPushConstants(cmd, plDecode, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof decPc, &decPc);
         t->CmdDispatch(cmd, (kGridW / 4 + 15) / 16, (kGridH + 7) / 8, 1);
@@ -835,23 +858,13 @@ struct Engine {
     int generate(VkCommandBuffer cmd, uint32_t g, uint32_t count, VkImage target, VkImageView targetView,
                  uint32_t w, uint32_t h) {
         (void)target;
-        if (!pairReady || w != pairW || h != pairH || count == 0) return 0;
+        if (!pairReady || w != pairW || h != pairH || count == 0 || g >= kMaxGens) return 0;
         if (!targetView) {
             restoreSourceGeneral(cmd, pairSource, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             pairReady = false;
             return 0;
         }
-        VkDescriptorSet ds = VK_NULL_HANDLE;
-        VkDescriptorSetAllocateInfo dsai{};
-        dsai.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-        dsai.descriptorPool = dpool;
-        dsai.descriptorSetCount = 1;
-        dsai.pSetLayouts = &dslWarp;
-        if (t->AllocateDescriptorSets(dev, &dsai, &ds) != VK_SUCCESS) {
-            restoreSourceGeneral(cmd, pairSource, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-            pairReady = false;
-            return 0;
-        }
+        VkDescriptorSet ds = warpDs[g];
         VkDescriptorImageInfo i0{sampler, hist[pairPrevSlot].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         VkDescriptorImageInfo i1{sampler, pairSourceView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         VkDescriptorImageInfo fl{sampler, flowImg.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
@@ -876,7 +889,7 @@ struct Engine {
         float phase = (float)(g + 1) / (float)(count + 1);
         struct { int outW, outH; float t; int pad; } pc{(int)w, (int)h, phase, 0};
         t->CmdPushConstants(cmd, plWarp, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
-        t->CmdDispatch(cmd, (w + 15) / 16, (h + 7) / 16, 1);
+        t->CmdDispatch(cmd, (w + 15) / 16, (h + 7) / 8, 1);
         if (g + 1 >= count) {
             VkImageMemoryBarrier back = imageBarrier(pairSource, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                                                      VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_SHADER_READ_BIT,
@@ -890,7 +903,8 @@ struct Engine {
 };
 
 uint32_t planFor(Engine *e, uint32_t capacity) {
-    if (!e || !e->prepared || !e->graphReady.load() || e->unavailable.load() || !e->havePrev) return 0;
+    if (!e || !e->prepared || !e->graphReady.load() || e->unavailable.load() || !e->havePrev ||
+        !vkp_can_split_frame()) return 0;
     return capacity > kMaxGens ? kMaxGens : capacity;
 }
 
@@ -922,6 +936,7 @@ bool start(const VkTable *table, VkDevice dev, VkPhysicalDevice pd, VkQueue queu
     table->GetPhysicalDeviceMemoryProperties(pd, &e->mp);
     if (!e->initVulkan()) {
         logf("Vulkan setup failed");
+        e->releaseVulkan(false);
         delete e;
         return false;
     }

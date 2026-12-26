@@ -1,7 +1,6 @@
 package com.droiddeck.launcher.gpu
 
 import android.content.Context
-import android.os.Environment
 import android.util.Log
 import com.droiddeck.launcher.core.Downloader
 import com.droiddeck.launcher.core.TarZst
@@ -100,38 +99,17 @@ object NpuFgGraph {
         }, "npu-fg-model").start()
     }
 
-    @Suppress("DEPRECATION")
-    private fun copyLocal(context: Context, arch: String, part: File): Boolean {
-        val roots = context.getExternalFilesDirs(null).orEmpty().filterNotNull().map { File(it, "droiddeck-npu-fg") } +
-            File(Environment.getExternalStorageDirectory(), "Download/droiddeck-npu-fg")
-        return roots.any { root ->
-            val local = File(root, "$arch/$MODEL")
-            if (!local.isFile || !local.canRead() || local.length() != expectedSize(arch)) return@any false
-            runCatching {
-                local.inputStream().use { i -> part.outputStream().use { o -> i.copyTo(o, 1 shl 20) } }
-                true
-            }.getOrDefault(false)
-        }
-    }
-
     private fun install(context: Context): Boolean {
         val a = arch(context) ?: return false
         val target = modelFile(context) ?: return false
-        if (target.isFile && target.length() == expectedSize(a)) return true
         if (!UpscaleComponent.ensureNpuFiles(context) || !qnnReady(context)) {
             Log.w(TAG, "QNN files are not ready")
             return false
         }
+        if (target.isFile && target.length() == expectedSize(a)) return true
         val part = File(target.path + ".part")
         target.parentFile?.mkdirs()
         part.delete()
-        if (copyLocal(context, a, part)) {
-            if (part.renameTo(target)) {
-                mutableState.value = State.Downloading(1f)
-                return true
-            }
-            part.delete()
-        }
         val tar = File(context.cacheDir, TAR_NAME)
         var lastProgress = 0f
         val downloaded = Downloader.downloadFile(TAR_URL, tar, true, TAR_SHA) { p ->

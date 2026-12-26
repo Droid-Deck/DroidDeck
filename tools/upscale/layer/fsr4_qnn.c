@@ -2381,19 +2381,6 @@ static int set_tensor_mem_shared(wl_fsr4_qnn_multi *q, Qnn_Tensor_t *dst, uint32
     return 1;
 }
 
-static int set_tensor_mem_raw(wl_fsr4_qnn_multi *q, Qnn_Tensor_t *dst, uint64_t off, uint32_t bytes) {
-    if (!q->buf.mapped) return 0;
-    if (dst->version == QNN_TENSOR_VERSION_2) {
-        dst->v2.memType = QNN_TENSORMEMTYPE_RAW;
-        dst->v2.clientBuf.data = q->buf.mapped + off;
-        dst->v2.clientBuf.dataSize = bytes;
-    } else {
-        dst->v1.memType = QNN_TENSORMEMTYPE_RAW;
-        dst->v1.clientBuf.data = q->buf.mapped + off;
-        dst->v1.clientBuf.dataSize = bytes;
-    }
-    return 1;
-}
 
 wl_fsr4_qnn_multi *wl_fsr4_qnn_multi_load(const char *fsr4_dir, const char *graph_path, const char *power_mode,
                                           wl_fsr4_qnn_multi_layout *layout) {
@@ -2436,19 +2423,15 @@ wl_fsr4_qnn_multi *wl_fsr4_qnn_multi_load(const char *fsr4_dir, const char *grap
     get_graph_io(&graphs[0], &gname, &nin, &gin, &nout, &gout);
     if (!gname || nin < 1 || nout < 1 || nout > 8 || !gin || !gout) { set_qnn_err("qnn_ginfo"); goto fail; }
     snprintf(gname_copy, sizeof gname_copy, "%s", gname);
-    g_rt.S->systemContextFree(sys_ctx);
-    sys_ctx = NULL;
 
     q->nin = nin; q->nout = nout;
     q->layout.num_in = nin; q->layout.num_out = nout;
-    uint32_t total_outs[8];
     uint64_t in_bytes = (uint64_t)tensor_nbytes(&gin[0]);
     q->layout.in_bytes = (uint32_t)in_bytes;
     q->layout.in_off = 0;
     uint64_t off = multi_align(in_bytes, 4096u);
     for (uint32_t k = 0; k < nout; k++) {
         uint32_t nb = (uint32_t)tensor_nbytes(&gout[k]);
-        total_outs[k] = nb;
         q->layout.out_bytes[k] = nb;
         q->layout.out_offs[k] = off;
         off = multi_align(off + nb, 4096u);
@@ -2480,6 +2463,8 @@ wl_fsr4_qnn_multi *wl_fsr4_qnn_multi_load(const char *fsr4_dir, const char *grap
             set_qnn_err("qnn_clone"); goto fail;
         }
     }
+    g_rt.S->systemContextFree(sys_ctx);
+    sys_ctx = NULL;
 
     int shared = (q->buf.dmabuf_fd >= 0);
     uint32_t rank = 0, dtype = 0; uint32_t *dims = NULL;
@@ -2497,19 +2482,9 @@ wl_fsr4_qnn_multi *wl_fsr4_qnn_multi_load(const char *fsr4_dir, const char *grap
         }
     }
     if (!shared) {
-        if (q->in_mh && g_rt.Q->memDeRegister) { g_rt.Q->memDeRegister(&q->in_mh, 1); q->in_mh = NULL; }
-        for (uint32_t k = 0; k < nout; k++)
-            if (q->out_mh[k] && g_rt.Q->memDeRegister) { g_rt.Q->memDeRegister(&q->out_mh[k], 1); q->out_mh[k] = NULL; }
-        tensor_fields(q->in_t, &rank, &dims, &dtype, NULL, NULL, NULL);
-        if (!set_tensor_mem_raw(q, q->in_t, q->layout.in_off, q->layout.in_bytes)) {
-            set_qnn_err("qnn_inmem"); goto fail;
-        }
-        for (uint32_t k = 0; k < nout; k++) {
-            tensor_fields(&q->out_t[k], &rank, &dims, &dtype, NULL, NULL, NULL);
-            if (!set_tensor_mem_raw(q, &q->out_t[k], q->layout.out_offs[k], total_outs[k])) {
-                set_qnn_err("qnn_outmem"); goto fail;
-            }
-        }
+        set_qnn_err("qnn_shared_buffer");
+        F4_LOGE("multi-output graph %s needs a shared dma-buf buffer", graph_path);
+        goto fail;
     }
 
     if (layout) *layout = q->layout;

@@ -149,9 +149,6 @@ internal fun FrameGenMenu(
     LaunchedEffect(selectedEngine) {
         if (selectedEngine == FrameGen.ENGINE_NPU) NpuFgGraph.ensure(npuFgApp)
     }
-    LaunchedEffect(npuFgState) {
-        if (selectedEngine == FrameGen.ENGINE_NPU && npuFgState is NpuFgGraph.State.Ready) onPick(mode)
-    }
     val engines = buildList {
         add(FrameGen.ENGINE_LSFG to "LSFG")
         add(FrameGen.ENGINE_DDFG to "DDFG")

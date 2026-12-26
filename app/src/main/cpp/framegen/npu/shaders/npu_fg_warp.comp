@@ -48,7 +48,7 @@ void main() {
         float ws = w2 + w3 + w4;
         if (ws > 0.05) { w2 /= ws; w3 /= ws; w4 /= ws; } else { w2 = 0.0; w3 = 0.0; w4 = 1.0; }
         float p = (w2 + w3 > 0.05) ? w2 / (w2 + w3) : t;
-        vec3 direct = mix(texture(uImg0, uv).rgb, texture(uImg1, uv).rgb, t);
+        vec3 direct = mix(texelFetch(uImg0, gid, 0).rgb, texelFetch(uImg1, gid, 0).rgb, t);
         outRgb = mix(direct, mix(i1, i0, p), w2 + w3);
     }
     imageStore(uOut, gid, vec4(clamp(outRgb, 0.0, 1.0), 1.0));

@@ -212,9 +212,10 @@ int fge_prepare(uint32_t w, uint32_t h, VkFormat fmt) { (void)w; (void)h; (void)
 uint32_t fge_plan(uint32_t cap, uint64_t seq, float rate) {
     (void)seq; (void)rate; return plan_count < cap ? plan_count : cap;
 }
-void fge_process(VkCommandBuffer cmd, VkImage s, VkImageView sv, uint32_t w, uint32_t h,
-                 VkFormat fmt, uint64_t seq, uint32_t gens) {
+int fge_process(VkCommandBuffer cmd, VkImage s, VkImageView sv, uint32_t w, uint32_t h,
+                VkFormat fmt, uint64_t seq, uint32_t gens) {
     (void)cmd; (void)s; (void)sv; (void)w; (void)h; (void)fmt; (void)seq; (void)gens;
+    return 0;
 }
 int fge_generate(VkCommandBuffer cmd, uint32_t g, uint32_t count, VkImage img, VkImageView view,
                  uint32_t w, uint32_t h) {

@@ -13,6 +13,8 @@ import com.droiddeck.launcher.gpu.SocNames
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -289,14 +291,23 @@ object UpscaleComponent {
     /** Everything a game with [groups] needs: the data files and the bridge DLLs. */
     fun ready(context: Context, groups: Set<Group>): Boolean = filesReady(context, groups) && bridgesReady(context)
 
+    private fun systemNpuRuntime(): Boolean = runCatching { npu()?.systemLibs == true }.getOrDefault(false)
+
     /** The NPU runtime files only, without the game bridge DLLs: for the compositor's NPU frame generation. */
     fun ensureNpuFiles(context: Context): Boolean {
         val app = context.applicationContext
-        if (filesReady(app, setOf(Group.NPU)) || runCatching { npu()?.systemLibs == true }.getOrDefault(false)) return true
+        val groups = setOf(Group.NPU)
+        if (filesReady(app, groups) || systemNpuRuntime()) return true
+        val latch = CountDownLatch(1)
+        val done = booleanArrayOf(false)
+        ensure(app, groups) { ok ->
+            done[0] = ok || filesReady(app, groups) || systemNpuRuntime()
+            latch.countDown()
+        }
         return try {
-            download(app, setOf(Group.NPU))
-        } catch (e: Exception) {
-            Log.w(TAG, "NPU files not fetched", e)
+            latch.await(10, TimeUnit.MINUTES) && done[0]
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
             false
         }
     }
@@ -344,19 +355,30 @@ object UpscaleComponent {
         }, "upscale-files").start()
     }
 
-    private fun fetch(app: Context, groups: Set<Group>): Boolean = try {
-        val files = filesReady(app, groups) || download(app, groups)
-        // Staged DLLs are refreshed when the pack or local copy changed; a download only when none are staged.
-        val bridges = files && (if (bridgesReady(app)) stageBridges(app) else fetchBridges(app))
-        when {
-            bridges -> mutableState.value = State.Ready
-            files -> mutableState.value = State.Failed("upscaler DLLs not installed")
+    private fun fetch(app: Context, groups: Set<Group>): Boolean {
+        return try {
+            val files = filesReady(app, groups) || download(app, groups)
+            if (groups == setOf(Group.NPU)) {
+                mutableState.value = when {
+                    files && bridgesReady(app) -> State.Ready
+                    files -> State.Missing
+                    else -> mutableState.value
+                }
+                files
+            } else {
+                // Staged DLLs are refreshed when the pack or local copy changed; a download only when none are staged.
+                val bridges = files && (if (bridgesReady(app)) stageBridges(app) else fetchBridges(app))
+                when {
+                    bridges -> mutableState.value = State.Ready
+                    files -> mutableState.value = State.Failed("upscaler DLLs not installed")
+                }
+                bridges
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "upscaler files not fetched", e)
+            mutableState.value = State.Failed(e.message ?: e.javaClass.simpleName)
+            false
         }
-        bridges
-    } catch (e: Exception) {
-        Log.w(TAG, "upscaler files not fetched", e)
-        mutableState.value = State.Failed(e.message ?: e.javaClass.simpleName)
-        false
     }
 
     private fun download(context: Context, groups: Set<Group>): Boolean {

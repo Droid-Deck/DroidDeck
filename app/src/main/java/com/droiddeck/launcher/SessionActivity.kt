@@ -75,6 +75,7 @@ import com.droiddeck.launcher.gpu.ScreenEffectLooks
 import com.droiddeck.launcher.gpu.ScreenEffects
 import com.droiddeck.launcher.gpu.Lossless
 import com.droiddeck.launcher.gpu.LosslessInstall
+import com.droiddeck.launcher.gpu.NpuFgGraph
 import com.droiddeck.launcher.gpu.TurnipDriver
 import com.droiddeck.launcher.input.HomeGuideInput
 import com.droiddeck.launcher.input.InputSpace
@@ -967,6 +968,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     @Volatile private var frameGenActivityActive = true
     private val frameGenForcePending = java.util.concurrent.atomic.AtomicBoolean()
     @Volatile private var lsfgAwaitsInstall = false
+    @Volatile private var npuFgAwaiting = false
     private val losslessCheck = java.util.concurrent.atomic.AtomicBoolean()
     private var losslessTicks = 0
     @Volatile private var frameGenInventoryIds: Set<Long>? = null
@@ -4312,6 +4314,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     }
                 }
             }
+            npuFgAwaiting = mode.engine == FrameGen.ENGINE_NPU && problem != null
             val state = Lossless.state(this)
             runOnUiThread {
                 if (frameGenActivityGeneration != frameGenGlobalGeneration.get()) return@runOnUiThread
@@ -4380,6 +4383,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     if (ticks++ % 2 == 0) loading.tick()
                 }
                 if (++losslessTicks % LOSSLESS_CHECK_TICKS == 0) watchLosslessInstall()
+                if (npuFgAwaiting && SessionState.running && NpuFgGraph.state.value is NpuFgGraph.State.Ready) {
+                    npuFgAwaiting = false
+                    applyFrameGen(force = true)
+                }
                 handler.postDelayed(this, 500)
             }
         }
