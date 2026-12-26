@@ -5353,4 +5353,6 @@
     <string name="fx_trash_empty_ask">Kiüríti a Kukát?</string>
     <string name="fx_undo">Visszavonás</string>
     <string name="fx_view">Rendezés és nézet</string>
+    <string name="perf_cursor_size">Egérkurzor mérete</string>
+    <string name="perf_cursor_size_hint">A Gamescope kurzor méretét módosítja a Steam-munkamenetekben. Az asztali mód a Plasma kurzorméret-beállítását használja. Az új munkamenetekre érvényes.</string>
 </resources>

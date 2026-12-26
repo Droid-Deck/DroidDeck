@@ -5391,4 +5391,6 @@
     <string name="fx_trash_empty_ask">Esvaziar o lixo?</string>
     <string name="fx_undo">Anular</string>
     <string name="fx_view">Ordenar e ver</string>
+    <string name="perf_cursor_size">Tamanho do cursor do rato</string>
+    <string name="perf_cursor_size_hint">Ajusta o tamanho do cursor do Gamescope nas sessões Steam. O modo de ambiente de trabalho utiliza a definição de tamanho do cursor do Plasma. Aplica-se às novas sessões.</string>
 </resources>

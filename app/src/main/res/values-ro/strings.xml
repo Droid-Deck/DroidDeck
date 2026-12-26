@@ -5395,4 +5395,6 @@
     <string name="fx_trash_empty_ask">Golești coșul de gunoi?</string>
     <string name="fx_undo">Anulează</string>
     <string name="fx_view">Sortare și vizualizare</string>
+    <string name="perf_cursor_size">Dimensiunea cursorului mouse-ului</string>
+    <string name="perf_cursor_size_hint">Modifică dimensiunea cursorului Gamescope în sesiunile Steam. Modul desktop folosește setarea de dimensiune a cursorului din Plasma. Se aplică sesiunilor noi.</string>
 </resources>

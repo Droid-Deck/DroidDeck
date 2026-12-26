@@ -5353,4 +5353,6 @@
     <string name="fx_trash_empty_ask">Άδειασμα του κάδου;</string>
     <string name="fx_undo">Αναίρεση</string>
     <string name="fx_view">Ταξινόμηση και προβολή</string>
+    <string name="perf_cursor_size">Μέγεθος δείκτη ποντικιού</string>
+    <string name="perf_cursor_size_hint">Αλλάζει το μέγεθος του δείκτη Gamescope στις συνεδρίες Steam. Η λειτουργία επιφάνειας εργασίας χρησιμοποιεί τη ρύθμιση μεγέθους δείκτη του Plasma. Ισχύει για νέες συνεδρίες.</string>
 </resources>

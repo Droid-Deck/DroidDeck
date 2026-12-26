@@ -5321,4 +5321,6 @@
     <string name="fx_trash_empty_ask">ล้างถังขยะหรือไม่?</string>
     <string name="fx_undo">เลิกทำ</string>
     <string name="fx_view">จัดเรียงและมุมมอง</string>
+    <string name="perf_cursor_size">ขนาดเคอร์เซอร์เมาส์</string>
+    <string name="perf_cursor_size_hint">ปรับขนาดเคอร์เซอร์ Gamescope ในเซสชัน Steam โหมดเดสก์ท็อปจะใช้การตั้งค่าขนาดเคอร์เซอร์ของ Plasma มีผลกับเซสชันใหม่</string>
 </resources>

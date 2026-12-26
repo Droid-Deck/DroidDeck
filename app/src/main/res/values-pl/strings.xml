@@ -5437,4 +5437,6 @@
     <string name="fx_trash_empty_ask">Opróżnić kosz?</string>
     <string name="fx_undo">Cofnij</string>
     <string name="fx_view">Sortowanie i widok</string>
+    <string name="perf_cursor_size">Rozmiar kursora myszy</string>
+    <string name="perf_cursor_size_hint">Zmienia rozmiar kursora Gamescope w sesjach Steam. Tryb pulpitu używa ustawienia rozmiaru kursora w Plasma. Dotyczy nowych sesji.</string>
 </resources>

@@ -5353,4 +5353,6 @@
     <string name="fx_trash_empty_ask">Tøm papirkurven?</string>
     <string name="fx_undo">Fortryd</string>
     <string name="fx_view">Sortering og visning</string>
+    <string name="perf_cursor_size">Musemarkørens størrelse</string>
+    <string name="perf_cursor_size_hint">Ændrer størrelsen på Gamescope-markøren i Steam-sessioner. Skrivebordstilstand bruger Plasma-indstillingen for markørstørrelse. Gælder for nye sessioner.</string>
 </resources>

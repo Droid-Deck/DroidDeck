@@ -5353,4 +5353,6 @@
     <string name="fx_trash_empty_ask">Tyhjennetäänkö roskakori?</string>
     <string name="fx_undo">Kumoa</string>
     <string name="fx_view">Järjestys ja näkymä</string>
+    <string name="perf_cursor_size">Hiiren osoittimen koko</string>
+    <string name="perf_cursor_size_hint">Muuttaa Gamescope-osoittimen kokoa Steam-istunnoissa. Työpöytätila käyttää Plasman osoitinkoon asetusta. Koskee uusia istuntoja.</string>
 </resources>

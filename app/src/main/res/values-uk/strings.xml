@@ -5437,4 +5437,6 @@
     <string name="fx_trash_empty_ask">Очистити кошик?</string>
     <string name="fx_undo">Відмінити</string>
     <string name="fx_view">Сортування та вигляд</string>
+    <string name="perf_cursor_size">Розмір курсора миші</string>
+    <string name="perf_cursor_size_hint">Змінює розмір курсора Gamescope у сеансах Steam. У режимі робочого столу використовується налаштування розміру курсора Plasma. Застосовується до нових сеансів.</string>
 </resources>

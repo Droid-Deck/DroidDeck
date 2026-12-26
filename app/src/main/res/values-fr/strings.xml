@@ -5392,4 +5392,6 @@
     <string name="fx_trash_empty_ask">Vider la corbeille ?</string>
     <string name="fx_undo">Annuler</string>
     <string name="fx_view">Tri et affichage</string>
+    <string name="perf_cursor_size">Taille du curseur de la souris</string>
+    <string name="perf_cursor_size_hint">Modifie la taille du curseur Gamescope dans les sessions Steam. Le mode Bureau utilise le réglage de taille du curseur de Plasma. S’applique aux nouvelles sessions.</string>
 </resources>

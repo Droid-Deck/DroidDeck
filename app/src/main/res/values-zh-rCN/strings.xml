@@ -5321,4 +5321,6 @@
     <string name="fx_trash_empty_ask">清空回收站？</string>
     <string name="fx_undo">撤销</string>
     <string name="fx_view">排序和视图</string>
+    <string name="perf_cursor_size">鼠标光标大小</string>
+    <string name="perf_cursor_size_hint">调整 Steam 会话中 Gamescope 光标的大小。桌面模式使用 Plasma 的光标大小设置。对新会话生效。</string>
 </resources>

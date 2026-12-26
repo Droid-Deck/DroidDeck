@@ -5321,4 +5321,6 @@
     <string name="fx_trash_empty_ask">Dọn sạch thùng rác?</string>
     <string name="fx_undo">Hoàn tác</string>
     <string name="fx_view">Sắp xếp và hiển thị</string>
+    <string name="perf_cursor_size">Kích thước con trỏ chuột</string>
+    <string name="perf_cursor_size_hint">Điều chỉnh kích thước con trỏ Gamescope trong các phiên Steam. Chế độ máy tính để bàn sử dụng cài đặt kích thước con trỏ của Plasma. Áp dụng cho các phiên mới.</string>
 </resources>

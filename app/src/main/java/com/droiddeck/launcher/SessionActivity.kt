@@ -202,6 +202,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun picturePortrait(config: android.content.res.Configuration = resources.configuration): Boolean =
         config.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
     private var integerScaling by mutableStateOf(false)
+    private var cursorSizePercent by mutableIntStateOf(100)
     private var gameZoom by mutableStateOf(SessionState.gameZoom)
     private var avoidNotch = false
 
@@ -1128,6 +1129,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     override fun onCreate(savedInstanceState: Bundle?) {
         setTheme(R.style.SessionTheme)
         super.onCreate(savedInstanceState)
+        cursorSizePercent = SessionPrefs.cursorSizePercent(this)
         if (savedInstanceState == null) SessionState.inputForAllGames = false
         com.droiddeck.launcher.session.xr.XrPanels.setMenuHost(this)
         AgentGuest.readyListener = agentReadyListener
@@ -2391,6 +2393,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onAirTriggerScreenLight = menuOnAirTriggerScreenLight,
             onAirTriggerLed = menuOnAirTriggerLed,
             onControllerSize = menuOnControllerSize,
+            cursorSizePercent = cursorSizePercent,
+            cursorSizeAvailable = SessionPrefs.cursorSizeAvailable(this@SessionActivity),
+            onCursorSizePercent = { percent ->
+                SessionPrefs.setCursorSizePercent(this@SessionActivity, percent)
+                cursorSizePercent = percent
+            },
             onControllerOpacity = menuOnControllerOpacity,
             onRumble = menuOnRumble,
             onSteamMenu = if (SessionState.mode == SessionService.MODE_STEAM) ({ sendSteamGuide() }) else null,

@@ -372,6 +372,9 @@ class DrawerActions(
     val onOsc: (String) -> Unit,
     val controller: com.droiddeck.launcher.input.ControllerPrefs.Settings? = null,
     val onControllerSize: (Int) -> Unit = {},
+    val cursorSizePercent: Int = 100,
+    val cursorSizeAvailable: Boolean = true,
+    val onCursorSizePercent: (Int) -> Unit = {},
     val onControllerOpacity: (Int) -> Unit = {},
     val onRumble: (Boolean) -> Unit = {},
     val airTriggers: AirTriggerMenu? = null,
@@ -1041,6 +1044,18 @@ private fun DrawerPerformancePage(host: MenuHost, a: DrawerActions, track: (Stri
         ToggleRow(host, "low-latency", stringResource(R.string.drawer_low_latency),
             stringResource(R.string.drawer_low_latency_hint), a.lowLatency,
             chipModifier = track("low-latency"), onChange = a.onLowLatency)
+    }
+    if (a.cursorSizeAvailable) SettingsGroup(stringResource(R.string.drawer_section_mouse), key = "performance-mouse",
+        detail = summary("${a.cursorSizePercent}%")) {
+        SettingsRow(stringResource(R.string.perf_cursor_size), stringResource(R.string.perf_cursor_size_hint), stacked = true) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (percent in listOf(100, 150, 200, 300)) {
+                    DrawerOutlineButton("$percent%", modifier = Modifier.weight(1f)) {
+                        a.onCursorSizePercent(percent)
+                    }
+                }
+            }
+        }
     }
     DroidDeckHudSettings(host, a, track)
 }

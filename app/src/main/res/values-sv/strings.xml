@@ -5353,4 +5353,6 @@
     <string name="fx_trash_empty_ask">Töm papperskorgen?</string>
     <string name="fx_undo">Ångra</string>
     <string name="fx_view">Sortering och vy</string>
+    <string name="perf_cursor_size">Muspekarens storlek</string>
+    <string name="perf_cursor_size_hint">Ändrar storleken på Gamescope-pekaren i Steam-sessioner. Skrivbordsläget använder Plasmas inställning för pekarstorlek. Gäller nya sessioner.</string>
 </resources>

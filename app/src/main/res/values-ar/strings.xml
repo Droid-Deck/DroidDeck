@@ -5521,4 +5521,6 @@
     <string name="fx_trash_empty_ask">هل تريد إفراغ سلة المهملات؟</string>
     <string name="fx_undo">تراجع</string>
     <string name="fx_view">الترتيب والعرض</string>
+    <string name="perf_cursor_size">حجم مؤشر الفأرة</string>
+    <string name="perf_cursor_size_hint">تغيير حجم مؤشر Gamescope في جلسات Steam. يستخدم وضع سطح المكتب إعداد حجم المؤشر في Plasma. يُطبّق على الجلسات الجديدة.</string>
 </resources>

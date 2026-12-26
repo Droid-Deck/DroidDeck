@@ -5324,4 +5324,6 @@
     <string name="fx_trash_empty_ask">Kosongkan Sampah?</string>
     <string name="fx_undo">Urungkan</string>
     <string name="fx_view">Urutan dan tampilan</string>
+    <string name="perf_cursor_size">Ukuran kursor mouse</string>
+    <string name="perf_cursor_size_hint">Mengubah ukuran kursor Gamescope dalam sesi Steam. Mode desktop menggunakan pengaturan ukuran kursor Plasma. Berlaku untuk sesi baru.</string>
 </resources>

@@ -5472,4 +5472,6 @@
     <string name="tasks_run_title">Run program</string>
     <string name="tasks_switch">Switch to</string>
     <string name="tasks_switch_failed">Could not switch to that window</string>
+    <string name="perf_cursor_size">Mouse cursor size</string>
+    <string name="perf_cursor_size_hint">Scale the Gamescope cursor in Steam sessions. Desktop mode uses Plasma\'s cursor size. Applies to new sessions.</string>
 </resources>

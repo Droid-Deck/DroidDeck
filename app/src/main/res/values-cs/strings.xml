@@ -5437,4 +5437,6 @@
     <string name="fx_trash_empty_ask">Vysypat koš?</string>
     <string name="fx_undo">Zpět</string>
     <string name="fx_view">Řazení a zobrazení</string>
+    <string name="perf_cursor_size">Velikost kurzoru myši</string>
+    <string name="perf_cursor_size_hint">Mění velikost kurzoru Gamescope v relacích Steam. Režim plochy používá nastavení velikosti kurzoru v Plasma. Platí pro nové relace.</string>
 </resources>

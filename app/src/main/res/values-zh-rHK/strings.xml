@@ -5321,4 +5321,6 @@
     <string name="fx_trash_empty_ask">要清空垃圾桶嗎？</string>
     <string name="fx_undo">復原</string>
     <string name="fx_view">排序及檢視</string>
+    <string name="perf_cursor_size">滑鼠游標大小</string>
+    <string name="perf_cursor_size_hint">調整 Steam 工作階段中 Gamescope 游標的大小。桌面模式會使用 Plasma 的游標大小設定。只適用於新工作階段。</string>
 </resources>

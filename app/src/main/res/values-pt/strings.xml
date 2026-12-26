@@ -5393,4 +5393,6 @@
     <string name="fx_trash_empty_ask">Esvaziar a lixeira?</string>
     <string name="fx_undo">Desfazer</string>
     <string name="fx_view">Ordenar e exibir</string>
+    <string name="perf_cursor_size">Tamanho do cursor do mouse</string>
+    <string name="perf_cursor_size_hint">Ajusta o tamanho do cursor do Gamescope nas sessões Steam. O modo desktop usa a configuração de tamanho do cursor do Plasma. Aplica-se a novas sessões.</string>
 </resources>

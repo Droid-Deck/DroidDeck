@@ -5323,4 +5323,6 @@
     <string name="fx_trash_empty_ask">Kosongkan tong sampah?</string>
     <string name="fx_undo">Buat asal</string>
     <string name="fx_view">Isih dan paparan</string>
+    <string name="perf_cursor_size">Saiz kursor tetikus</string>
+    <string name="perf_cursor_size_hint">Mengubah saiz kursor Gamescope dalam sesi Steam. Mod desktop menggunakan tetapan saiz kursor Plasma. Digunakan untuk sesi baharu.</string>
 </resources>

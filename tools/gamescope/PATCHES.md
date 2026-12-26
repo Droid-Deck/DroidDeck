@@ -656,6 +656,7 @@ screen, and the size the window still has from the grown screen does not grow it
 screen larger than the screen keeps the larger screen (0130), and Steam games are as before.
 `tests/screen-fit.cpp` covers these steps.
 
+
 ## 0998 Wayland backend: verified producer acquire fences for forwarded frames
 
 When the app opts in and the parent Wayland registry actually advertises
@@ -684,3 +685,23 @@ assumption that a nested session leaves the cursor to the host. With `gamescope_
 Gamescope draw it, so a cursor whose hotspot is not its top left corner, such as a crosshair, a hand or a text beam,
 appeared down and to the right of where the click landed. The hotspot is now applied whenever the cursor is drawn.
 `tools/gamescope/tests/cursor-in-window.cpp` checks that the hotspot lands on the pointer.
+
+## 0160 Cursor scale follows the current output height
+
+This patch changes only the fractional calculation in upstream
+`src/steamcompmgr.cpp:2340-2347` (`MouseCursor::GetDesiredSize`): upstream floors
+`g_nOutputHeight / g_nCursorScaleHeight` before multiplying by the base cursor size. Keep the
+threshold passed by `--cursor-scale-height` fixed at launch; recalculating it on each output resize
+would keep the cursor's pixel size constant instead of preserving its size relative to the output.
+
+At a 1080-pixel output height, the 150% option passes a threshold of 720. Upstream's
+`36 * floor(1080 / 720)` yields 36 px, the same as 100%; this patch floors after multiplication,
+so `floor(36 * 1080 / 720)` yields 54 px. The cursor therefore scales with the current output
+height while retaining the selected ratio across resizes.
+
+The companion removal of `std::max(cursor_scale, 1.0f)` in
+`MouseCursor::paint` affects every `--cursor-scale-height` user, not just DroidDeck: it allows
+a cursor texture larger than the requested size (for example, `XCURSOR_SIZE=256`) to be scaled
+down to Gamescope's computed desired size. Without that removal, the lower bound of 1.0 prevents
+the source texture from shrinking.
+

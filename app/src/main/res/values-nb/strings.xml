@@ -5353,4 +5353,6 @@
     <string name="fx_trash_empty_ask">Tømme papirkurven?</string>
     <string name="fx_undo">Angre</string>
     <string name="fx_view">Sortering og visning</string>
+    <string name="perf_cursor_size">Størrelse på musepeker</string>
+    <string name="perf_cursor_size_hint">Endrer størrelsen på Gamescope-pekeren i Steam-økter. Skrivebordsmodus bruker Plasma-innstillingen for pekerstørrelse. Gjelder nye økter.</string>
 </resources>

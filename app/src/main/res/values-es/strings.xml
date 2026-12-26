@@ -5393,4 +5393,6 @@
     <string name="fx_trash_empty_ask">¿Vaciar la papelera?</string>
     <string name="fx_undo">Deshacer</string>
     <string name="fx_view">Orden y vista</string>
+    <string name="perf_cursor_size">Tamaño del cursor del ratón</string>
+    <string name="perf_cursor_size_hint">Ajusta el tamaño del cursor de Gamescope en las sesiones de Steam. El modo escritorio usa el ajuste de tamaño del cursor de Plasma. Se aplica a las sesiones nuevas.</string>
 </resources>

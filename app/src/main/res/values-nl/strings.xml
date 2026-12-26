@@ -5353,4 +5353,6 @@
     <string name="fx_trash_empty_ask">Prullenbak legen?</string>
     <string name="fx_undo">Ongedaan maken</string>
     <string name="fx_view">Sorteren en weergave</string>
+    <string name="perf_cursor_size">Grootte van de muiscursor</string>
+    <string name="perf_cursor_size_hint">Past de grootte van de Gamescope-cursor aan in Steam-sessies. De bureaubladmodus gebruikt de cursorinstelling van Plasma. Geldt voor nieuwe sessies.</string>
 </resources>

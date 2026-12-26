@@ -5353,4 +5353,6 @@
     <string name="fx_trash_empty_ask">Çöp kutusu boşaltılsın mı?</string>
     <string name="fx_undo">Geri al</string>
     <string name="fx_view">Sıralama ve görünüm</string>
+    <string name="perf_cursor_size">Fare imleci boyutu</string>
+    <string name="perf_cursor_size_hint">Steam oturumlarında Gamescope imlecinin boyutunu ayarlar. Masaüstü modu Plasma\'nın imleç boyutu ayarını kullanır. Yeni oturumlarda geçerlidir.</string>
 </resources>

@@ -5321,4 +5321,6 @@
     <string name="fx_trash_empty_ask">ゴミ箱を空にしますか？</string>
     <string name="fx_undo">元に戻す</string>
     <string name="fx_view">並べ替えと表示</string>
+    <string name="perf_cursor_size">マウスカーソルのサイズ</string>
+    <string name="perf_cursor_size_hint">Steam セッションで Gamescope のカーソルサイズを変更します。デスクトップモードでは Plasma のカーソルサイズ設定を使用します。新しいセッションに適用されます。</string>
 </resources>

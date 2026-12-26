@@ -5392,4 +5392,6 @@
     <string name="fx_trash_empty_ask">Svuotare il cestino?</string>
     <string name="fx_undo">Annulla</string>
     <string name="fx_view">Ordine e vista</string>
+    <string name="perf_cursor_size">Dimensione del cursore del mouse</string>
+    <string name="perf_cursor_size_hint">Modifica la dimensione del cursore Gamescope nelle sessioni Steam. La modalità desktop usa l\'impostazione della dimensione del cursore di Plasma. Si applica alle nuove sessioni.</string>
 </resources>
