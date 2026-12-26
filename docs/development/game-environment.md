@@ -170,9 +170,9 @@ directories. The direct FEX wrapper also checks the destination of each
 row, including rows from an older version of DroidDeck.
 
 Both `run` and `waitforexitandrun` select components for x86-64 Proton.
-For an unnumbered prefix, the wrapper uses the Steam app or shortcut ID
-from the launcher, even if an overlay uses a different game ID. A numbered
-game prefix still takes precedence.
+For an unnumbered or shared prefix, the wrapper uses the Steam app or
+shortcut ID from the launcher, even if an overlay uses a different game ID.
+A dedicated numbered game prefix still takes precedence.
 Android queues swaps and restores for these tools from guest startup through
 teardown. Android retains the previous table's files and blocks replacement
 of a cached package under its old name while a guest can still use it.
@@ -189,7 +189,9 @@ stays queued. Replacement is atomic per file, not per bundle. Apply or cancel th
 request before replacing an experimental tool with a build of the same
 name. This also applies when resuming an interrupted replacement.
 Launches can read the same x86-64 Proton tool concurrently. A launch that
-applies component selections needs exclusive access. If the tool is busy,
+applies component selections needs exclusive access. An attached command
+can join after the swap finishes. It blocks new swaps for its lifetime,
+even if it outlives the game. If the tool is busy,
 retry after the other launch exits. If installation stops partway through,
 retry with the full selection. The direct FEX route applies DXVK even if
 PowerVR is selected because it does not use the system graphics launcher.

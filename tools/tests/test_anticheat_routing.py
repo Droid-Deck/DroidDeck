@@ -1,4 +1,4 @@
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import hashlib
 import json
 import os
@@ -773,9 +773,16 @@ class AntiCheatRoutingTest(unittest.TestCase):
           self.assertEqual("101", (tool / component).read_text())
       self.assertEqual(0, launch(tool).returncode)
       self.assertEqual("202", (tool / component).read_text())
-      with running("101", "run"):
+      with ExitStack() as attachment:
+        with running("101", "run"):
+          attachment.enter_context(running("101", "runinprefix"))
+          self.assertEqual(0, launch(alias, app="101", verb="runinprefix").returncode)
+          assert_busy(launch(alias))
+        # The attached command still uses this selection after the game exits.
         self.assertEqual("101", (tool / component).read_text())
         assert_busy(launch(alias))
+      self.assertEqual(0, launch(alias).returncode)
+      self.assertEqual("202", (tool / component).read_text())
 
     def test_standalone_x86_selection_does_not_depend_on_a_numeric_directory_name(self):
       tool = self.tool("Proton x86_64")
@@ -788,7 +795,7 @@ class AntiCheatRoutingTest(unittest.TestCase):
       state.mkdir(parents=True)
       dll = "files/lib/wine/dxvk/x86_64-windows/dxgi.dll"
       with (state / "desired.tsv").open("w") as table:
-        for app in ("101", "2733369024", "*"):
+        for app in ("101", "2733369024", "2733369025", "*"):
           source = state / ("stock" if app == "*" else app)
           source.write_text(app)
           digest = hashlib.sha256(app.encode()).hexdigest()
@@ -796,12 +803,20 @@ class AntiCheatRoutingTest(unittest.TestCase):
       self.file("game.exe")
       program = str(self.game / "game.exe")
       base = {"PATH": os.environ["PATH"], "HOME": str(self.root), "DD_RECORD": str(self.record)}
+      other_shortcut = str(2733369025 << 32 | 0x02000000)
+      cases = (
+        ("custom prefix", "101", None, "101"),
+        ("custom prefix", "2733369024", None, "2733369024"),
+        ("custom prefix", "202", None, "*"),
+        ("custom prefix", "2733369024", "7", "2733369024"),
+        ("compatdata/2929927072", "2733369024", other_shortcut, "2733369024"),
+      )
       for verb in ("run", "waitforexitandrun"):
-        for app, game_id, expected in (("101", None, "101"), ("2733369024", None, "2733369024"),
-                                       ("202", None, "*"), ("2733369024", "7", "2733369024")):
-          with self.subTest(verb=verb, app=app, game_id=game_id):
-            target = runner["fixed"](program, str(self.steam), app, str(self.root / "custom prefix"))
+        for prefix, app, game_id, expected in cases:
+          with self.subTest(verb=verb, app=app, game_id=game_id, prefix=prefix):
+            target = runner["fixed"](program, str(self.steam), app, str(self.root / prefix))
             env = runner["environment"](base, target, str(tool), str(self.steam), game_id=game_id)
+            (tool / dll).unlink(missing_ok=True)
             if game_id:
               self.assertEqual(game_id, env["SteamGameId"])
             result = subprocess.run([wrapper, verb, program],
@@ -839,6 +854,12 @@ class AntiCheatRoutingTest(unittest.TestCase):
 
       self.assertNotEqual(0, launch("waitforexitandrun").returncode)
       self.assertNotEqual(0, launch("run").returncode)
+      pending, = state.glob("*.pending")
+      for contents in (b"", pending.read_bytes()):
+        pending.write_bytes(contents)
+        refused = launch("runinprefix")
+        self.assertNotEqual(0, refused.returncode)
+        self.assertIn(b"incomplete selection", refused.stderr)
       self.assertFalse(self.record.exists())
       second.rmdir()
       (state / "source").write_bytes(b"corrupt")
