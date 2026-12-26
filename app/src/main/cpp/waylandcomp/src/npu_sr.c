@@ -52,7 +52,7 @@ extern int lsfg_npu_local_kill_stuck_session(unsigned expected_generation) __att
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_cv, g_run_cv, g_watch_cv; /* set up with the worker; g_cv is only the worker's */
 static char g_dir[512];
-static int g_worker;
+static int g_worker, g_watchdog;
 static int g_want_w, g_want_h; /* asked for, not taken by the worker yet */
 static int g_building;
 static int g_failed_w, g_failed_h;
@@ -76,9 +76,9 @@ static unsigned g_run_id, g_run_dsp_generation;
 static struct timespec g_run_started; /* when it became RUN_ACTIVE */
 static int g_run_returned;            /* the NPU has answered, and the worker is not done with it */
 static int g_run_recovery; /* 0: none, 1: kill being attempted, 2: DSP session invalidated, -1: recovery refused */
-static unsigned g_build_id;
+static int g_build_active; /* in QNN */
+static unsigned g_build_dsp_generation;
 static struct timespec g_build_started;
-static int g_build_returned;
 static int g_build_recovery; /* 0: none, 1: kill being attempted, 2: session invalidated, -1: refused */
 
 /* The compositor thread's. */
@@ -128,123 +128,45 @@ static void wait_ms(pthread_cond_t *cv, int ms) {
     pthread_cond_timedwait(cv, &g_mu, &until);
 }
 
-struct run_watchdog_args {
-    unsigned run_id, dsp_generation;
-};
-
-static void *run_watchdog(void *arg) {
-    struct run_watchdog_args *watch = arg;
-    const unsigned id = watch->run_id, generation = watch->dsp_generation;
-    free(watch);
+/* Ends a build, or a run the compositor gave up on, that does not return. It is started before the worker, because one
+ * that could not be started when needed would leave the NPU taken for good. */
+static void *watchdog(void *arg) {
+    (void)arg;
+    pthread_setname_np(pthread_self(), "dd-npu-watch");
     pthread_mutex_lock(&g_mu);
     for (;;) {
+        const int build = g_build_active;
+        int *const recovery = build ? &g_build_recovery : &g_run_recovery;
+        if ((!build && (!g_run_late || g_run == RUN_NONE || g_run_returned)) || *recovery) {
+            pthread_cond_wait(&g_watch_cv, &g_mu);
+            continue;
+        }
         struct timespec now;
         clock_gettime(CLOCK_MONOTONIC, &now);
-        if (g_run_id != id || g_run == RUN_NONE || g_run_returned) {
-            pthread_mutex_unlock(&g_mu);
-            return NULL;
-        }
-        const double left = RUN_RECOVERY_MS - (g_run == RUN_ACTIVE ? ms_between(&g_run_started, &now) : 0);
+        const double left = build ? BUILD_RECOVERY_MS - ms_between(&g_build_started, &now)
+                                  : RUN_RECOVERY_MS - (g_run == RUN_ACTIVE ? ms_between(&g_run_started, &now) : 0);
         if (left > 0) {
             wait_ms(&g_watch_cv, (int)left + 1);
             continue;
         }
-        g_run_recovery = 1;
+        const unsigned generation = build ? g_build_dsp_generation : g_run_dsp_generation;
+        *recovery = 1; /* the worker waits while it is */
         pthread_mutex_unlock(&g_mu);
         const int rc = lsfg_npu_local_kill_stuck_session
                            ? lsfg_npu_local_kill_stuck_session(generation)
                            : wl_fsr4_qnn_kill_stuck_dsp_session();
         pthread_mutex_lock(&g_mu);
-        g_run_recovery = rc > 0 ? 2 : rc < 0 ? -1 : 0;
+        *recovery = rc > 0 ? 2 : rc < 0 ? -1 : 0;
         pthread_cond_broadcast(&g_cv);
-        pthread_mutex_unlock(&g_mu);
-        if (rc > 0) {
-            droiddeck_log("effects", "NPU upscaler: ended a stuck DSP session; waiting for QNN to return before releasing its graph");
-            return NULL;
-        }
-        if (rc < 0) {
-            droiddeck_log("error", "NPU upscaler: DSP session recovery was refused; keeping its resources reserved");
-            return NULL;
-        }
-        pthread_mutex_lock(&g_mu);
-        if (g_run_id == id && g_run != RUN_NONE && !g_run_returned) wait_ms(&g_watch_cv, RECOVERY_RETRY_MS);
+        if (rc > 0)
+            droiddeck_log("effects", "NPU upscaler: ended the DSP session of a stuck %s", build ? "build" : "run");
+        else if (rc < 0)
+            droiddeck_log("error", "NPU upscaler: a %s is stuck and ending its DSP session was refused; its resources stay reserved",
+                          build ? "build" : "run");
+        else
+            wait_ms(&g_watch_cv, RECOVERY_RETRY_MS);
     }
-}
-
-static void watch_run(unsigned run_id, unsigned generation) {
-    struct run_watchdog_args *args = malloc(sizeof *args);
-    if (!args) {
-        droiddeck_log("error", "NPU upscaler: cannot start DSP recovery monitor");
-        return;
-    }
-    args->run_id = run_id;
-    args->dsp_generation = generation;
-    pthread_t thread;
-    if (pthread_create(&thread, NULL, run_watchdog, args) != 0) {
-        free(args);
-        droiddeck_log("error", "NPU upscaler: cannot start DSP recovery monitor");
-        return;
-    }
-    pthread_detach(thread);
-}
-
-struct build_watchdog_args { unsigned build_id, dsp_generation; };
-
-static void *build_watchdog(void *arg) {
-    struct build_watchdog_args *watch = arg;
-    const unsigned id = watch->build_id, generation = watch->dsp_generation;
-    free(watch);
-    pthread_mutex_lock(&g_mu);
-    for (;;) {
-        struct timespec now;
-        clock_gettime(CLOCK_MONOTONIC, &now);
-        if (g_build_id != id || !g_building || g_build_returned) {
-            pthread_mutex_unlock(&g_mu);
-            return NULL;
-        }
-        const double left = BUILD_RECOVERY_MS - ms_between(&g_build_started, &now);
-        if (left > 0) {
-            wait_ms(&g_watch_cv, (int)left + 1);
-            continue;
-        }
-        g_build_recovery = 1;
-        pthread_mutex_unlock(&g_mu);
-        const int rc = lsfg_npu_local_kill_stuck_session
-                           ? lsfg_npu_local_kill_stuck_session(generation)
-                           : wl_fsr4_qnn_kill_stuck_dsp_session();
-        pthread_mutex_lock(&g_mu);
-        if (g_build_id == id)
-            g_build_recovery = rc > 0 ? 2 : rc < 0 ? -1 : 0;
-        pthread_cond_broadcast(&g_cv);
-        pthread_mutex_unlock(&g_mu);
-        if (rc > 0) {
-            droiddeck_log("effects", "NPU upscaler: ended a stuck DSP session during graph initialization");
-            return NULL;
-        }
-        if (rc < 0) {
-            droiddeck_log("error", "NPU upscaler: graph initialization is stuck and DSP recovery was refused; keeping its resources reserved");
-            return NULL;
-        }
-        pthread_mutex_lock(&g_mu);
-        if (g_build_id == id && !g_build_returned) wait_ms(&g_watch_cv, RECOVERY_RETRY_MS);
-    }
-}
-
-static void watch_build(unsigned id, unsigned generation) {
-    struct build_watchdog_args *args = malloc(sizeof *args);
-    if (!args) {
-        droiddeck_log("error", "NPU upscaler: cannot start graph initialization recovery monitor");
-        return;
-    }
-    args->build_id = id;
-    args->dsp_generation = generation;
-    pthread_t thread;
-    if (pthread_create(&thread, NULL, build_watchdog, args) != 0) {
-        free(args);
-        droiddeck_log("error", "NPU upscaler: cannot start graph initialization recovery monitor");
-        return;
-    }
-    pthread_detach(thread);
+    return NULL;
 }
 
 static wl_fsr4_qnn *build(const char *dir, int w, int h) {
@@ -277,7 +199,6 @@ static void run_graph(void) {
         g_failed_w = g_failed_h = 0;
         g_run_ok = g_run_late = g_run_recovery = 0;
         g_run = RUN_NONE;
-        pthread_cond_broadcast(&g_watch_cv);
         pthread_cond_broadcast(&g_cv);
         pthread_cond_signal(&g_run_cv);
         droiddeck_log("effects", "NPU upscaler: discarded the queued graph from an ended DSP session");
@@ -299,7 +220,6 @@ static void run_graph(void) {
     const unsigned after_generation = dsp_generation();
     pthread_mutex_lock(&g_mu);
     g_run_returned = 1;
-    pthread_cond_broadcast(&g_watch_cv);
     /* If the execute returns while the kill request is in flight, do not tear down QNN or publish its result before the
      * session decision completes. On a refused kill the call remains authoritative and retains its graph. */
     while (g_run_id == id && g_run_recovery == 1) pthread_cond_wait(&g_cv, &g_mu);
@@ -404,19 +324,18 @@ static void *worker(void *arg) {
         struct timespec t0, t1;
         clock_gettime(CLOCK_MONOTONIC, &t0);
         pthread_mutex_lock(&g_mu);
-        const unsigned build_id = ++g_build_id;
         g_build_started = t0;
-        g_build_returned = 0;
+        g_build_dsp_generation = build_generation;
         g_build_recovery = 0;
+        g_build_active = 1;
+        pthread_cond_signal(&g_watch_cv);
         pthread_mutex_unlock(&g_mu);
-        watch_build(build_id, build_generation);
         wl_fsr4_qnn *q = build(dir, w, h);
         clock_gettime(CLOCK_MONOTONIC, &t1);
         pthread_mutex_lock(&g_mu);
-        g_build_returned = 1;
-        pthread_cond_broadcast(&g_watch_cv);
-        while (g_build_id == build_id && g_build_recovery == 1) pthread_cond_wait(&g_cv, &g_mu);
-        while (g_build_id == build_id && dsp_kill_pending()) wait_ms(&g_cv, ROOM_POLL_MS);
+        g_build_active = 0;
+        while (g_build_recovery == 1) pthread_cond_wait(&g_cv, &g_mu);
+        while (dsp_kill_pending()) wait_ms(&g_cv, ROOM_POLL_MS);
         const int ended = g_build_recovery == 2;
         pthread_mutex_unlock(&g_mu);
         const unsigned completed_generation = dsp_generation();
@@ -596,7 +515,7 @@ static void ask(int w, int h) {
     }
     if (++g_seen < SETTLE_FRAMES) return;
     g_seen = 0;
-    if (!g_worker) {
+    if (!g_watchdog) {
         pthread_condattr_t monotonic;
         pthread_condattr_init(&monotonic);
         pthread_condattr_setclock(&monotonic, CLOCK_MONOTONIC);
@@ -604,6 +523,12 @@ static void ask(int w, int h) {
         pthread_cond_init(&g_run_cv, &monotonic);
         pthread_cond_init(&g_watch_cv, &monotonic);
         pthread_condattr_destroy(&monotonic);
+        pthread_t t;
+        if (pthread_create(&t, NULL, watchdog, NULL) != 0) return;
+        pthread_detach(t);
+        g_watchdog = 1;
+    }
+    if (!g_worker) {
         pthread_t t;
         if (pthread_create(&t, NULL, worker, NULL) != 0) return;
         pthread_detach(t);
@@ -669,7 +594,7 @@ int npu_sr_execute(void) {
             if (++g_runs_in_time == LATE_FORGIVEN_RUNS) g_late_runs = 0;
         } else {
             g_run_late = 1;
-            watch_run(g_run_id, g_run_dsp_generation);
+            pthread_cond_signal(&g_watch_cv);
             if (g_run_pick == g_pick) {
                 g_runs_in_time = 0;
                 g_late_runs++;

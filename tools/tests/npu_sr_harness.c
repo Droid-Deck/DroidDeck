@@ -17,8 +17,9 @@ static _Atomic int room = 1;
 int lsfg_npu_leaves_room(void) { return room; }
 
 #include <pthread.h>
-static _Atomic int threads;
+static _Atomic int threads, refuse_thread;
 static int counted_create(pthread_t *t, const pthread_attr_t *a, void *(*f)(void *), void *arg) {
+    if (refuse_thread && !--refuse_thread) return 1;
     threads++;
     return pthread_create(t, a, f, arg);
 }
@@ -286,6 +287,13 @@ int main(void) {
     for (int i = 0; i < 60; i++) assert(!ready(i & 1 ? 960 : 640, 540));
     assert(builds == 0 && !npu_sr_in_use());
 
+    /* Nor while one of the two threads cannot be started: nothing would end a build that gets stuck. */
+    for (int started = 0; started < 2; started++) {
+        refuse_thread = started + 1;
+        while (refuse_thread) assert(!ready(960, 540));
+        assert(threads == started && builds == 0 && !npu_sr_in_use());
+    }
+
     wait_ready(960, 540);
     assert(builds == 1 && vtcm == VTCM_MB && npu_sr_in_use());
     assert(npu_sr_execute() == 1 && runs == 1);
@@ -389,18 +397,17 @@ int main(void) {
     wait_ready(960, 540);
     assert(builds == had_then + 2);
 
-    /* A graph of a session that has ended goes at once and is built again. Runs in time start no thread. */
+    /* A graph of a session that has ended goes at once and is built again. Two threads do it all. */
     const int frees_before_end = frees;
     dsp_session++;
     wait_ready(960, 540);
     assert(builds == had_then + 3 && frees == frees_before_end + 1);
     wait_ready(640, 360);
-    const int threads_before = threads, late_before = late_lines;
     for (int i = 0; i < 20; i++) {
         wait_ready(640, 360);
         npu_sr_execute();
     }
-    assert(threads - threads_before == late_lines - late_before);
+    assert(threads == 3); /* one of them is this test's own */
 
     /* A kill that is put off is not made up for once the NPU has answered: the graph stays in use. */
     npu_sr_picked();
