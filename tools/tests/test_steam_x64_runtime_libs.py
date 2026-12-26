@@ -155,9 +155,10 @@ done
         add_proc(101, ['/usr/local/bin/FEX', '/x64/steamrt64/steam', '-silent'], ['0-7', '0-7'])
         add_proc(102, ['FEXInterpreter', '/x64/steamwebhelper', '--type=gpu'], ['0-7'])
         add_proc(103, ['/arm/steamrtarm64/steamwebhelper'], ['0-7'])
-        add_proc(104, ['/usr/local/bin/FEX', '/games/foo.exe'], ['0-7'])
-        add_proc(105, ['/usr/bin/python3', '/usr/local/bin/droiddeck-agent'], ['0-7'])
-        (proc / '106').mkdir()  # missing cmdline (exiting process)
+        add_proc(104, ['/arm/steamrtarm64/steamwebhelper --type=renderer --lang=en-US'], ['0-7'])
+        add_proc(105, ['/usr/local/bin/FEX', '/games/foo.exe'], ['0-7'])
+        add_proc(106, ['/usr/bin/python3', '/usr/local/bin/droiddeck-agent'], ['0-7'])
+        (proc / '107').mkdir()  # missing cmdline (exiting process)
 
         shell = (
             PIN_HELPERS + '\n'
@@ -178,8 +179,8 @@ done
         result = subprocess.run(['bash', '-eu', '-c', shell], env=env, capture_output=True, text=True, timeout=15)
         self.assertEqual(0, result.returncode, result.stderr)
         pinned = calls.read_text().splitlines()
-        # First pass pins 101, 102, 103 (ignores 104, 105, 106); second pass skips all; third pass re-pins only 101.
-        self.assertEqual(['101', '102', '103', '101'], pinned)
+        # First pass pins 101, 102, 103, 104 (ignores 105, 106, 107); second pass skips all; third pass re-pins only 101.
+        self.assertEqual(['101', '102', '103', '104', '101'], pinned)
 
 
 if __name__ == '__main__':

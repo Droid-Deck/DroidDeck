@@ -1224,10 +1224,10 @@ x64_pin_targets() {
     case "$a0" in
       FEX|FEXInterpreter|*/FEX|*/FEXInterpreter)
         case "$a1" in
-          *steamrt64/steam|*steamwebhelper) _x64_pin_pids+=("$pid") ;;
+          *steamrt64/steam|*steamrt64/steam\ *|*steamwebhelper|*steamwebhelper\ *) _x64_pin_pids+=("$pid") ;;
         esac
         ;;
-      *steamrtarm64/steamwebhelper)
+      *steamrtarm64/steamwebhelper|*steamrtarm64/steamwebhelper\ *)
         _x64_pin_pids+=("$pid")
         ;;
     esac
