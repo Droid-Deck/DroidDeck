@@ -316,7 +316,7 @@ class CommitWaitsForClientWritesTest(unittest.TestCase):
                               (r'^#define COMMIT_WAIT_LIMIT_MS .*$', r'^static struct surface \*g_zero_copy_shown;$',
                                r'^static struct wl_list g_unwaited;$')) + '\n' + '\n'.join(
             function(source, name) for name in
-            ('surface_unwaited_add', 'surface_unwaited_clear',
+            ('surface_unwaited_add', 'surface_unwaited_clear', 'settle_unwaited_except_main',
              'note_damage', 'on_state_buffer_destroyed', 'surface_state_take', 'surface_state_move', 'state_unfinished_fd',
              'surface_state_discard', 'surface_state_merge', 'surface_wait_stop', 'surface_wait_end', 'on_commit_ready',
              'on_commit_wait_limit', 'surface_wait_start', 'surface_commit'))
@@ -344,9 +344,9 @@ class CommitWaitsForClientWritesTest(unittest.TestCase):
         self.assertIn('if (hdr_route == 1 || hdr_route == 2) settle_unwaited();', text)
         self.assertNotIn('settle_unwaited();\n        render_stream();', text)
         settle_text = function(SOURCE.read_text(), 'settle_unwaited')
-        self.assertIn('if (!s->drawn) continue;\n        surface_unwaited_clear(s);', settle_text)
+        self.assertIn('if (s == skip || !s->drawn) continue;\n        surface_unwaited_clear(s);', settle_text)
         self.assertIn('if ((r == 0 || copy_chosen) && !fg_pass) g_zero_copy_shown = ls;\n        else settle_unwaited();', text)
-        self.assertIn('if (over == 1) settle_unwaited();\n                r = sc_layer_present(', text)
+        self.assertIn('if (over == 1) settle_unwaited_except_main(copy_chosen ? ls : NULL);\n                r = sc_layer_present(', text)
         self.assertIn('if (now.attach) {\n                surface_unwaited_clear(s);\n                if (fd >= 0) unwaited = 1;\n            }', function(SOURCE.read_text(), 'surface_commit'))
 
 if __name__ == '__main__':

@@ -1712,12 +1712,12 @@ static int state_unfinished_fd(const struct surface *s, const struct surface_sta
     return fd;
 }
 
-static void settle_unwaited(void) {
+static void settle_unwaited_except_main(const struct surface *skip) {
     if (g_unwaited.next == &g_unwaited) return;
     const int64_t deadline = now_ns() + 100000000LL;
     struct surface *s, *tmp;
     wl_list_for_each_safe(s, tmp, &g_unwaited, unwaited_link) {
-        if (!s->drawn) continue;
+        if (s == skip || !s->drawn) continue;
         surface_unwaited_clear(s);
         struct dmabuf_buffer *db = s->dmabuf_buf;
         for (int i = -1; db && i < db->n_planes; i++) {
@@ -1731,6 +1731,10 @@ static void settle_unwaited(void) {
             }
         }
     }
+}
+
+static void settle_unwaited(void) {
+    settle_unwaited_except_main(NULL);
 }
 
 static void surface_state_discard(struct surface_state *st) {
@@ -3642,7 +3646,7 @@ static void render_scene(int64_t scene_clock_ns) {
             if (fx_on) {
                 r = sc_layer_present_pass(&dl.d[li], 1, w, h);
             } else {
-                if (over == 1) settle_unwaited();
+                if (over == 1) settle_unwaited_except_main(copy_chosen ? ls : NULL);
                 r = sc_layer_present(dl.d[li].img, copy_chosen ? dd_frame_acquire_fd(&ls->frame_acquire) : -1, w, h, ld,
                                      ls ? droiddeck_surface_color(ls) : NULL,
                                      over == 1 ? &dl.d[li + 1] : NULL, &ov);
