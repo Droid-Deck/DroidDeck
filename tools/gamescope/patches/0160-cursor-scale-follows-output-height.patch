@@ -3,7 +3,7 @@ diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
 +++ b/src/steamcompmgr.cpp
 @@ -2340,8 +2340,8 @@ void MouseCursor::GetDesiredSize( int& nWidth, int &nHeight )
  {
-	int nSize = g_nBaseCursorScale;
+ 	int nSize = g_nBaseCursorScale;
  	if ( g_nCursorScaleHeight > 0 )
  	{
 -		nSize = nSize * floor(g_nOutputHeight / (float)g_nCursorScaleHeight);
