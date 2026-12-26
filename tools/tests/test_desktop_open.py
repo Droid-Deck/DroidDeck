@@ -5,6 +5,7 @@ import runpy
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -941,6 +942,35 @@ class ProtonRunTest(Temp):
           with mock.patch.dict(os.environ, DD_COD4_SKIP_STAGING="1"), self.assertRaises(game["SteamLoaderError"]):
             with loader(command, env):
               self.fail("a reader borrowed a live loader")
+
+    def test_unwrapped_cod4_proton_inherits_a_reader_lock_and_cannot_borrow_a_loader(self):
+      program = self.game("7940", "Call of Duty 4", "iw3sp.exe")
+      program.write_bytes(pe(0x14C))
+      self.write("Steam/legacycompat/Steam.dll", pe(0x14C))
+      self.write("Steam/config/config.vdf", CONFIG.replace("413150", "7940"))
+      self.depot()
+      tool = "Steam/compatibilitytools.d/droiddeck-proton-11-arm64"
+      self.write(tool + "/toolmanifest.vdf", '"manifest" { "commandline" "/proton %verb%" }')
+      self.write(tool + "/proton", """#!/bin/sh
+test ! -e "$STEAM_COMPAT_INSTALL_PATH/Steam.dll" || exit 80
+flock -n -x "$STEAM_COMPAT_INSTALL_PATH" true
+test "$?" = 1 || exit 81
+flock -n -s "$STEAM_COMPAT_INSTALL_PATH" true || exit 82
+exit 19
+""", 0o755)
+      game = runpy.run_path(str(BIN / "droiddeck-game-env"))
+      env = dict(HOME=str(self.tmp), PATH=os.defpath, STEAM_COMPAT_CLIENT_INSTALL_PATH=str(self.root),
+                 STEAM_COMPAT_INSTALL_PATH=str(program.parent), STEAM_COMPAT_DATA_PATH=str(self.tmp / "7940"))
+      writer = ["proton", "waitforexitandrun", str(program)]
+      for flags in ([], ["--verb", "run"], ["--attach", "7940"], ["--desktop", "1280x720"]):
+        command = [sys.executable, BIN / "droiddeck-proton-run", *flags, "--", program]
+        with self.subTest(flags=flags), mock.patch.dict(os.environ, DD_COD4_CLIENT_V1=str(self.root), DD_COD4_SKIP_STAGING=""):
+          with game["legacy_steam_dll"](writer, env):
+            result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=10)
+            self.assertEqual(1, result.returncode, result.stderr)
+            self.assertIn("already running", result.stderr)
+          result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=10)
+          self.assertEqual(19, result.returncode, result.stderr)
 
     def test_cod4_attachment_is_a_reader_even_for_the_original_prefix(self):
       program = self.game("7940", "Call of Duty 4", "iw3sp.exe")

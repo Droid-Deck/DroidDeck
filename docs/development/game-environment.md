@@ -173,6 +173,8 @@ If a second launch cannot get the lock, it stops. Try again after the
 first launch exits. The `run` verb, `--attach` (`runinprefix`), and launches
 with staging disabled take a shared lock. This includes virtual
 desktops, a different prefix or client, and x86-64 Proton through FEX.
+When a direct launch goes straight to an unwrapped Proton tool, the runner
+takes the shared lock before starting the tool. The tool inherits the lock.
 The FEX route never stages the loader. The FEX child inherits the install lock
 and any component `flock` held by the Proton wrapper. This does not transfer
 process-owned `lockf` locks. Readers cannot borrow a temporary DLL

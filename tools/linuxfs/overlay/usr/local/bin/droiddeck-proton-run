@@ -702,10 +702,11 @@ def main(argv):
     env.pop("DD_COD4_CLIENT", None)
     env.pop("DD_COD4_CLIENT_V1", None)
     env.pop("DD_COD4_DESKTOP_PROGRAM", None)
+    if cod4:
+      game_env = runpy.run_path(os.path.join(BIN_DIR, "droiddeck-game-env"))
     if cod4 and desktop:
       env["DD_COD4_DESKTOP_PROGRAM"] = program
     elif cod4 and verb == VERB:
-      game_env = runpy.run_path(os.path.join(BIN_DIR, "droiddeck-game-env"))
       if (target.appid == "7940" and game_env["legacy_steam_install"](program, env, root)
           and command in (compat()["LAUNCHER"], compat()["EXTRA_WRAPPER"])
           and "--dd-x64-client" in (read_text(os.path.join(folder, command)) or "")):
@@ -732,6 +733,16 @@ def main(argv):
     except OSError:
         os.chdir(os.path.dirname(program) if os.path.isfile(program) else target.install)
     entry, argv = launch_command(folder, command, verb, arguments(program, args, desktop, target.compatdata), client_args)
+    if cod4 and not client_args and entry != FEX:
+      # A manifest can dispatch straight to Proton without ever entering game-env.
+      try:
+        with game_env["legacy_steam_dll"]([entry, verb, program], env, allow_staging=False) as locks:
+          for lock in locks:
+            os.set_inheritable(lock, True)
+          return os.execve(entry, argv, env)
+      except game_env["SteamLoaderError"] as error:
+        say(str(error))
+        return 1
     os.execve(entry, argv, env)
 
 
