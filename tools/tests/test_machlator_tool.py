@@ -263,7 +263,7 @@ class MachlatorToolTest(unittest.TestCase):
     def overlapping_runs(self, staged=True):
         if shutil.which("bash") is None or os.name == "nt":
             self.skipTest("needs bash")
-        self.make_runtime('#!/bin/sh\nfor last; do :; done\necho "playing $last"\nwhile [ ! -e "$HOME/end-$last" ]; do sleep 0.05; done\n[ "$last" = one ] && exit 5\nexit 0\n')
+        self.make_runtime('#!/bin/sh\nfor last; do :; done\necho "playing $last"\ntouch "$HOME/began-$last"\nwhile [ ! -e "$HOME/end-$last" ]; do sleep 0.05; done\n[ "$last" = one ] && exit 5\nexit 0\n')
         launcher = self.tmp / "machlator-tool"
         launcher.write_text(COMPAT["MAC_LAUNCHER_SH"].replace(COMPAT["MAC_RUNTIME"], str(self.runtime)))
         launcher.chmod(0o755)
@@ -281,7 +281,7 @@ class MachlatorToolTest(unittest.TestCase):
             for name, tool in (("one", first), ("two", launcher)):
                 runs.append(subprocess.Popen([str(tool), "waitforexitandrun", name], env=env))
                 for _ in range(200):
-                    if log.is_file() and "playing " + name in log.read_text():
+                    if (self.tmp / ("began-" + name)).exists():
                         break
                     time.sleep(0.05)
             (self.tmp / "end-one").touch()
@@ -311,18 +311,20 @@ class MachlatorToolTest(unittest.TestCase):
         log.parent.mkdir(parents=True)
         log.write_text("an earlier run\n")
         def play():
-            self.assertEqual(3, subprocess.run([str(launcher), "waitforexitandrun", "Game.app"], env=env, timeout=30).returncode)
+            run = subprocess.run([str(launcher), "waitforexitandrun", "Game.app"], env=env, timeout=30, capture_output=True, text=True)
+            self.assertEqual(3, run.returncode)
             self.assertTrue((self.tmp / "played").is_file())
             (self.tmp / "played").unlink()
+            return run.stdout
 
         with self.subTest("replaced"), log.open() as earlier:
-            play()
+            self.assertEqual("", play())
             self.assertEqual("playing\n\nmachlator: the game ended with exit code 3\n", log.read_text())
             self.assertEqual("an earlier run\n", earlier.read())
         with self.subTest("a folder in the log's place"):
             log.unlink()
             log.mkdir()
-            play()
+            self.assertEqual("playing\n\nmachlator: the game ended with exit code 3\n", play())
             self.assertEqual([log], list(log.parent.iterdir()))
             self.assertEqual([], list(log.iterdir()))
             log.rmdir()
@@ -331,20 +333,20 @@ class MachlatorToolTest(unittest.TestCase):
             self.assertIn("exec 8>> \"$log\"", text)
             launcher.write_text(text.replace("exec 8>> \"$log\"", "exec 8>> /nonexistent/log"))
             log.write_text("an earlier run\n")
-            play()
-            self.assertEqual("playing\n\nmachlator: the game ended with exit code 3\n", log.read_text())
-            log.unlink()
-            log.mkdir()
-            play()
-            self.assertEqual([], list(log.iterdir()))
-            log.rmdir()
+            self.assertEqual("playing\n\nmachlator: the game ended with exit code 3\n", play())
+            self.assertEqual("an earlier run\n", log.read_text())
         with self.subTest("the log cannot be put in place"):
             self.assertIn("mv -fT", text)
             launcher.write_text(text.replace("mv -fT", "false"))
             log.write_text("an earlier run\n")
-            play()
-            self.assertEqual("playing\n", log.read_text())
+            self.assertEqual("playing\n\nmachlator: the game ended with exit code 3\n", play())
+            self.assertEqual("an earlier run\n", log.read_text())
             self.assertEqual([log], list(log.parent.iterdir()))
+        with self.subTest("the start cannot be reported"):
+            self.assertIn("exec 7<> <(:)", text)
+            launcher.write_text(text.replace("exec 7<> <(:)", "exec 7<> /nonexistent/pipe"))
+            self.assertEqual("", play())
+            self.assertEqual("playing\n\nmachlator: the game ended with exit code 3\n", log.read_text())
 
     STOP_THE_LAUNCHER = 'launcher=$(/bin/sed "s/.*) //" "/proc/$game/stat" | cut -d" " -f2)\n' \
                         'if grep -q machlator-tool "/proc/$launcher/cmdline"; then kill -TERM "$launcher"; sleep 0.3; fi\n'
