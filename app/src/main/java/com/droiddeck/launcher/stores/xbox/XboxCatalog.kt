@@ -149,9 +149,13 @@ internal object XboxCatalog {
         if (!productId.matches(id) || json.optString("ProductType") != "Game") return null.also { dropped("not-game") }
         val localized = objects(json.optJSONArray("LocalizedProperties")).firstOrNull() ?: return null.also { dropped("no-title") }
         val title = localized.optString("ProductTitle").takeIf { it.isNotBlank() } ?: return null.also { dropped("no-title") }
-        val skus = objects(json.optJSONArray("DisplaySkuAvailabilities"))
-            .mapNotNull { it.optJSONObject("Sku")?.optJSONObject("Properties") }
-            .filter { it.opt("IsTrial") != true && it.opt("IsPreOrder") != true }
+        val skuObjects = objects(json.optJSONArray("DisplaySkuAvailabilities"))
+            .mapNotNull { it.optJSONObject("Sku") }
+            .filter { sku ->
+                val props = sku.optJSONObject("Properties")
+                props != null && props.opt("IsTrial") != true && props.opt("IsPreOrder") != true
+            }
+        val skus = skuObjects.mapNotNull { it.optJSONObject("Properties") }
         val packages = skus.flatMap { objects(it.optJSONArray("Packages")) }
         val pc = packages.filter { pkg -> objects(pkg.optJSONArray("PlatformDependencies")).any { it.optString("PlatformName") == "Windows.Desktop" } }
         val installable = pc.any { installableFormat(it.optString("PackageFormat")) }
@@ -190,12 +194,27 @@ internal object XboxCatalog {
             owned = kind == "owned", subscription = kind == "gamepass", includedWith = includedWith,
             storeUrl = "https://www.xbox.com/games/store/$id",
             publisher = localized.optString("PublisherName"), developer = localized.optString("DeveloperName"),
+            releaseDate = releaseDate(json, skuObjects),
             description = localized.optString("ProductDescription"),
             sizeBytes = if (!installable) 0L else (if (backCompat) console.maxOfOrNull { it.optLong("MaxDownloadSizeInBytes") } else null)
                 ?.takeIf { it > 0 } ?: pc.maxOfOrNull { it.optLong("MaxDownloadSizeInBytes") } ?: 0L,
             extra = mapOf("market" to Xodus.market(), "access" to kind.orEmpty(), "pc" to flag(installable),
                 "cloud" to flag(streams), "format" to format),
         )
+    }
+
+    private fun releaseDate(json: JSONObject, skus: List<JSONObject>): String {
+        val marketDates = objects(json.optJSONArray("MarketProperties")).map { it.optString("OriginalReleaseDate") }
+        val skuDates = skus.flatMap { objects(it.optJSONArray("MarketProperties")) }.map { it.optString("FirstAvailableDate") }
+        return (marketDates + skuDates).firstNotNullOfOrNull(::isoDate).orEmpty()
+    }
+
+    // DisplayCatalog uses sentinel years like 0001 and 2799/9999 for undated or placeholder titles.
+    internal fun isoDate(raw: String): String? {
+        val day = raw.trim().take(10)
+        if (day.length != 10) return null
+        val date = runCatching { java.time.LocalDate.parse(day) }.getOrNull() ?: return null
+        return date.takeIf { it.year in 1970..2098 }?.toString()
     }
 
     private const val CLOUD_GAME_PASS = "29a81209-df6f-41fd-a528-2ae6b91f719c"
@@ -250,7 +269,10 @@ internal fun mergeEditions(games: List<CatalogItem>): List<CatalogItem> {
             console == null -> game
             else -> {
                 val cloudId = if (game.xboxCloud) game.extra["cloudId"].orEmpty() else console.id
-                val merged = game.copy(extra = game.extra + mapOf("cloud" to "1", "cloudId" to cloudId))
+                val merged = game.copy(
+                    releaseDate = game.releaseDate.ifBlank { console.releaseDate },
+                    extra = game.extra + mapOf("cloud" to "1", "cloudId" to cloudId),
+                )
                 if (console.owned && !game.owned) merged.copy(owned = true, subscription = false, extra = merged.extra + ("access" to "owned"))
                 else merged
             }

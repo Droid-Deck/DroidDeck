@@ -308,4 +308,51 @@ class XboxCatalogTest {
         val second = XboxCatalog.product(product(parent, "Xbox.One"), mapOf(parent to "gamepass"), cloud)!!.copy(title = "\uD840\uDC01 2")
         assertEquals(2, mergeEditions(listOf(first, second)).size)
     }
+
+    @Test fun productReadsReleaseDateAndIgnoresSentinelPlaceholders() {
+        fun withMarket(base: JSONObject, original: String?) = base.apply {
+            if (original != null) put("MarketProperties", JSONArray().put(JSONObject().put("OriginalReleaseDate", original)))
+        }
+        val owned = mapOf(game to "owned")
+        val dated = XboxCatalog.product(withMarket(product(game, "Windows.Desktop"), "2025-10-15T00:00:00.0000000Z"), owned)!!
+        assertEquals("2025-10-15", dated.releaseDate)
+
+        for (sentinel in listOf("0001-01-01T00:00:00.0000000Z", "2799-12-30T00:00:00.0000000Z", "9999-12-30T00:00:00.0000000Z", "TBA")) {
+            val item = XboxCatalog.product(withMarket(product(game, "Windows.Desktop"), sentinel), owned)!!
+            assertEquals("", item.releaseDate)
+        }
+
+        val fallbackOffer = withMarket(product(game, "Windows.Desktop"), "9999-12-30T00:00:00.0000000Z").apply {
+            val sku = getJSONArray("DisplaySkuAvailabilities").getJSONObject(0).getJSONObject("Sku")
+            sku.put("MarketProperties", JSONArray().put(JSONObject().put("FirstAvailableDate", "2024-03-19T16:00:00Z")))
+        }
+        assertEquals("2024-03-19", XboxCatalog.product(fallbackOffer, owned)!!.releaseDate)
+    }
+
+    @Test fun xboxCatalogItemsSortByReleaseDateNewestFirst() {
+        val third = "9CCCCCCCCCCC"
+        fun offer(id: String, title: String, released: String?) = product(id, "Windows.Desktop").apply {
+            getJSONArray("LocalizedProperties").getJSONObject(0).put("ProductTitle", title)
+            if (released != null) put("MarketProperties", JSONArray().put(JSONObject().put("OriginalReleaseDate", released)))
+        }
+        val access = mapOf(game to "gamepass", parent to "gamepass", third to "gamepass")
+        val items = listOf(
+            XboxCatalog.product(offer(game, "Alpha", "9999-12-30T00:00:00Z"), access)!!,
+            XboxCatalog.product(offer(parent, "Beta", "2023-04-01T00:00:00Z"), access)!!,
+            XboxCatalog.product(offer(third, "Gamma", "2025-10-15T00:00:00Z"), access)!!,
+        )
+        val sorted = com.droiddeck.launcher.stores.sortGames(items, "releaseDateDesc", { it.title }, { it.releaseDate })
+        assertEquals(listOf("Gamma", "Beta", "Alpha"), sorted.map { it.title })
+    }
+
+    @Test fun mergingEditionsKeepsCloudReleaseDateWhenPcEditionHasNone() {
+        val cloud = XboxCloudCatalog(gamePass = setOf(parent), all = emptySet())
+        val pc = XboxCatalog.product(product(game, "Windows.Desktop"), mapOf(game to "gamepass"), cloud)!!
+        val console = XboxCatalog.product(
+            product(parent, "Xbox.One").put("MarketProperties", JSONArray().put(JSONObject().put("OriginalReleaseDate", "2024-05-06T00:00:00Z"))),
+            mapOf(parent to "gamepass"), cloud,
+        )!!
+        assertEquals("2024-05-06", mergeEditions(listOf(pc, console)).single().releaseDate)
+        assertEquals("2025-01-10", mergeEditions(listOf(pc.copy(releaseDate = "2025-01-10"), console)).single().releaseDate)
+    }
 }
