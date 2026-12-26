@@ -35,7 +35,6 @@
 #include "display_buffers.h"
 #include "viewporter-server-protocol.h"
 #include "droiddeck-desktop-v1-server-protocol.h"
-#include "shell_identity.h"
 #include "droiddeck-refresh-v1-server-protocol.h"
 #include "presentation-time-server-protocol.h"
 #include "pointer-constraints-unstable-v1-server-protocol.h"
@@ -193,68 +192,33 @@ static void log_protocol_error(void *data, enum wl_protocol_logger_type type,
                   m->arguments[1].u, message ? message : "");
 }
 
-#define CMDLINE_LIMIT (4u << 20)
-
-/* The native loader places its computed --library-path before the Wine and desktop
- * arguments, so a fixed small prefix is not enough to authenticate the shell. */
-static char *read_proc_cmdline(pid_t pid, size_t *length) {
-    char path[64];
-    size_t cap = 4096, len = 0;
-    snprintf(path, sizeof(path), "/proc/%d/cmdline", (int)pid);
-    int fd = open(path, O_RDONLY | O_CLOEXEC);
-    if (fd < 0) return NULL;
-    char *buf = malloc(cap);
-    if (!buf) { close(fd); return NULL; }
-    for (;;) {
-        if (len + 1 >= cap) {
-            if (cap >= CMDLINE_LIMIT) break;
-            size_t next = cap * 2;
-            if (next > CMDLINE_LIMIT) next = CMDLINE_LIMIT;
-            char *grown = realloc(buf, next);
-            if (!grown) break;
-            buf = grown;
-            cap = next;
-        }
-        ssize_t got = read(fd, buf + len, cap - len - 1);
-        if (got > 0) { len += (size_t)got; continue; }
-        if (got < 0 && errno == EINTR) continue;
-        break;
-    }
-    close(fd);
-    if (!len) { free(buf); return NULL; }
-    buf[len] = 0;
-    *length = len;
-    return buf;
-}
-
 static void on_client_created(struct wl_listener *l, void *data) {
     struct wl_client *client = data;
     struct client_info *ci = calloc(1, sizeof(*ci));
-    char path[64], exe[256] = "";
+    char path[64], buf[256];
     uid_t uid; gid_t gid;
-    size_t n = 0;
+    int fd;
+    ssize_t n;
 
     if (!ci) return;
     ci->client = client;
     wl_client_get_credentials(client, &ci->pid, &uid, &gid);
     snprintf(ci->name, sizeof(ci->name), "pid %d", (int)ci->pid);
-    char *buf = read_proc_cmdline(ci->pid, &n);
-    snprintf(path, sizeof(path), "/proc/%d/exe", (int)ci->pid);
-    ssize_t en = readlink(path, exe, sizeof(exe) - 1);
-    if (en > 0) exe[en] = 0;
-    ci->trusted_shell = buf &&
-        droiddeck_shell_identity(exe, buf, n, ci->name, sizeof(ci->name));
-    const char *exe_base = strrchr(exe, '/');
-    exe_base = exe_base ? exe_base + 1 : exe;
-    ci->relay_peer = strcmp(exe_base, "ddwlrelay") == 0 ||
-        (buf && (strstr(buf, "/ddwlrelay") || strncmp(buf, "ddwlrelay", 9) == 0));
-    free(buf);
+    snprintf(path, sizeof(path), "/proc/%d/cmdline", (int)ci->pid);
+    if ((fd = open(path, O_RDONLY | O_CLOEXEC)) >= 0) {
+        if ((n = read(fd, buf, sizeof(buf) - 1)) > 0) {
+            char *base = buf, *p;
+            buf[n] = 0;
+            for (p = buf; *p; p++) if (*p == '\\' || *p == '/') base = p + 1;
+            if (*base) snprintf(ci->name, sizeof(ci->name), "%s", base);
+        }
+        close(fd);
+    }
     ci->destroy.notify = on_client_destroyed;
     wl_client_add_destroy_listener(client, &ci->destroy);
     ci->next = g_clients;
     g_clients = ci;
-    droiddeck_log("program", "connected over Wayland: %s (pid %d)%s", ci->name, (int)ci->pid,
-                  ci->trusted_shell ? " [desktop shell]" : "");
+    droiddeck_log("program", "connected over Wayland: %s (pid %d)", ci->name, (int)ci->pid);
 }
 
 
@@ -320,7 +284,6 @@ struct surface {
 
     int mapped;
     struct wl_list toplevel_link;
-    struct wl_list input_link;
     int keep_on_top;
     int x, y, placed;
     uint32_t hwnd;
@@ -342,12 +305,9 @@ struct surface {
 
 static struct wl_list g_surfaces;
 static struct wl_list g_toplevels;
-static struct wl_list g_input_toplevels;
 static struct surface *g_desktop;
 static uint32_t *g_zorder;
 static size_t g_zorder_count;
-static uint32_t *g_owner_zorder;
-static size_t g_owner_zorder_count;
 static struct wl_event_source *g_render_idle, *g_frame_timer;
 
 
@@ -948,21 +908,10 @@ static int is_steam_client_surface(const struct surface *s) {
 }
 
 static struct surface *toplevel_by_hwnd(uint32_t hwnd) {
-    struct surface *s, *found = NULL;
-    wl_list_for_each(s, &g_toplevels, toplevel_link) {
-        if (s->hwnd != hwnd) continue;
-        if (found) return NULL; /* ambiguous handle: never redirect an action to either surface */
-        found = s;
-    }
-    return found;
-}
-
-static int hwnd_claimed_elsewhere(const struct surface *s, uint32_t hwnd) {
-    if (!hwnd) return 0;
-    struct surface *other;
-    wl_list_for_each(other, &g_surfaces, link)
-        if (other != s && other->hwnd == hwnd) return 1;
-    return 0;
+    struct surface *s;
+    wl_list_for_each(s, &g_toplevels, toplevel_link)
+        if (s->hwnd == hwnd) return s;
+    return NULL;
 }
 
 static void raise_kept_on_top(void);
@@ -986,78 +935,6 @@ static void raise_kept_on_top(void) {
     for (int i = 0; i < n; i++) wl_list_insert(g_toplevels.prev, &kept[i]->toplevel_link);
 }
 
-/* Input targeting follows owner-authorized order; non-owner visual stacking cannot move it. */
-static void sync_input_toplevels(void) {
-    struct surface *s;
-    wl_list_for_each(s, &g_surfaces, link) {
-        wl_list_remove(&s->input_link);
-        wl_list_init(&s->input_link);
-    }
-    wl_list_for_each(s, &g_toplevels, toplevel_link)
-        wl_list_insert(g_input_toplevels.prev, &s->input_link);
-}
-
-static void clear_owner_zorder(void) {
-    free(g_owner_zorder);
-    g_owner_zorder = NULL;
-    g_owner_zorder_count = 0;
-    /* Until a successor reports, input follows the current visual stack as in the base. */
-    sync_input_toplevels();
-}
-
-static void revoke_owner_hwnd(uint32_t hwnd) {
-    if (!hwnd || !g_owner_zorder_count) return;
-    size_t kept = 0;
-    for (size_t i = 0; i < g_owner_zorder_count; i++)
-        if (g_owner_zorder[i] != hwnd) g_owner_zorder[kept++] = g_owner_zorder[i];
-    g_owner_zorder_count = kept;
-}
-
-static int zorder_rank(uint32_t hwnd, size_t *rank) {
-    if (!hwnd) return 0;
-    for (size_t i = 0; i < g_owner_zorder_count; i++) {
-        if (g_owner_zorder[i] != hwnd) continue;
-        *rank = i;
-        return 1;
-    }
-    return 0;
-}
-
-static void rebuild_input_order(void);
-
-/* A newly mapped window joins the owner-ranked order without outranking ranked peers. */
-static void insert_mapped_input(struct surface *s) {
-    wl_list_remove(&s->input_link);
-    wl_list_init(&s->input_link);
-    wl_list_insert(g_input_toplevels.prev, &s->input_link);
-    rebuild_input_order();
-}
-
-/* Rebuild input order from the owner snapshot, keeping unordered peers in prior order. */
-static void rebuild_input_order(void) {
-    struct wl_list unranked;
-    struct surface *s, *tmp;
-    wl_list_init(&unranked);
-    wl_list_for_each_safe(s, tmp, &g_input_toplevels, input_link) {
-        wl_list_remove(&s->input_link);
-        wl_list_init(&s->input_link);
-        size_t rank;
-        if (zorder_rank(s->hwnd, &rank) && toplevel_by_hwnd(s->hwnd) == s) continue;
-        wl_list_insert(unranked.prev, &s->input_link);
-    }
-    /* Unordered windows stay below owner-ranked windows, preserving their prior relative order. */
-    while (!wl_list_empty(&unranked)) {
-        s = wl_container_of(unranked.next, s, input_link);
-        wl_list_remove(&s->input_link);
-        wl_list_insert(g_input_toplevels.prev, &s->input_link);
-    }
-    for (size_t i = g_owner_zorder_count; i-- > 0;) {
-        s = toplevel_by_hwnd(g_owner_zorder[i]);
-        if (!s || !s->mapped || !wl_list_empty(&s->input_link)) continue;
-        wl_list_insert(g_input_toplevels.prev, &s->input_link);
-    }
-}
-
 static void map_toplevel(struct surface *s) {
     int w, h;
     if (s->mapped) return;
@@ -1073,7 +950,6 @@ static void map_toplevel(struct surface *s) {
     raise_kept_on_top();
     if (!g_desktop) g_key_target = s;
     apply_zorder();
-    insert_mapped_input(s);
     text_input_begin_state_transition();
     note_key_target();
     /* A new window changes the live raw target; the text recipient stays where it was. */
@@ -1090,16 +966,10 @@ static void unmap_toplevel(struct surface *s) {
         describe(s, name, sizeof(name));
         droiddeck_log("window", "closed %s", name);
     }
-    uint32_t released_hwnd = s->hwnd;
-    int unique_owner = released_hwnd && toplevel_by_hwnd(released_hwnd) == s;
-    if (unique_owner) revoke_owner_hwnd(released_hwnd);
     wl_list_remove(&s->toplevel_link);
     wl_list_init(&s->toplevel_link);
-    wl_list_remove(&s->input_link);
-    wl_list_init(&s->input_link);
     if (g_ime_click == s) g_ime_click = NULL;
     text_input_begin_state_transition();
-    rebuild_input_order();
     note_key_target();
     droiddeck_text_input_refocus();
     note_ime_target();
@@ -2258,7 +2128,6 @@ static void surface_resource_destroy(struct wl_resource *r) {
         text_input_begin_state_transition();
         desktop_handoff = 1;
         g_desktop = NULL;
-        clear_owner_zorder();
         note_key_target();
         droiddeck_log("desktop", "the desktop closed");
     }
@@ -2346,7 +2215,6 @@ static void compositor_create_surface(struct wl_client *c, struct wl_resource *r
     wl_list_init(&s->children);
     wl_list_init(&s->child_link);
     wl_list_init(&s->toplevel_link);
-    wl_list_init(&s->input_link);
     wl_list_init(&s->pending_buffer_destroy.link);
     s->waiting_fd = -1;
     wl_list_init(&s->idle_buffer_destroy.link);
@@ -2681,33 +2549,12 @@ static void bind_xdg_wm_base(struct wl_client *c, void *data, uint32_t ver, uint
 }
 
 
-static int caller_owns_desktop(struct wl_client *c) {
-    return g_desktop && wl_resource_get_client(g_desktop->resource) == c;
-}
-
-static int caller_owns_window(struct wl_client *c, const struct surface *s) {
-    return s && wl_resource_get_client(s->resource) == c;
-}
-
 static void desktop_destroy_req(struct wl_client *c, struct wl_resource *r) { wl_resource_destroy(r); }
-static int caller_is_designated_shell(struct wl_client *c) {
-    const struct client_info *ci = client_info_of(c);
-    if (!ci) return 0;
-    /* ddwlrelay forwards each guest client on its own upstream connection, so its PID is
-     * the relay's rather than Wine's; snapshot sessions still need the desktop shell role. */
-    if (ci->relay_peer) return 1;
-    return ci->trusted_shell && strcmp(ci->name, "explorer.exe") == 0;
-}
-
 static void desktop_set_desktop(struct wl_client *c, struct wl_resource *r, struct wl_resource *surface) {
     struct surface *s = wl_resource_get_user_data(surface);
     if (!s || (s->role != ROLE_NONE && s->role != ROLE_DESKTOP)) return;
-    if (!caller_owns_window(c, s)) return;
-    if (!g_desktop && !caller_is_designated_shell(c)) return;
-    if (g_desktop && g_desktop != s && !caller_owns_desktop(c)) return;
     s->role = ROLE_DESKTOP;
     text_input_begin_state_transition();
-    if (g_desktop != s) clear_owner_zorder();
     g_desktop = s;
     droiddeck_log("desktop", "Windows virtual desktop created by %s", client_name(c));
     note_key_target();
@@ -2719,19 +2566,12 @@ static void desktop_set_window(struct wl_client *c, struct wl_resource *r, struc
                                uint32_t hwnd, int32_t x, int32_t y) {
     struct surface *s = wl_resource_get_user_data(surface);
     if (!s) return;
-    if (!caller_owns_desktop(c) && !caller_owns_window(c, s)) return;
-    if (hwnd_claimed_elsewhere(s, hwnd)) {
-        droiddeck_log("window", "%s reported a conflicting HWND %#x; keeping it ambiguous",
-                   client_name(c), hwnd);
-    }
     if (s->placed && (s->x != x || s->y != y) && s->mapped && log_budget()) {
         char name[160];
         describe(s, name, sizeof(name));
         droiddeck_log("window", "moved %s to %d,%d", name, x, y);
     }
     uint32_t old_hwnd = s->hwnd;
-    if (old_hwnd && old_hwnd != hwnd && toplevel_by_hwnd(old_hwnd) == s)
-        revoke_owner_hwnd(old_hwnd);
     s->hwnd = hwnd;
     s->x = x;
     s->y = y;
@@ -2739,7 +2579,6 @@ static void desktop_set_window(struct wl_client *c, struct wl_resource *r, struc
     if (s->mapped) {
         apply_zorder();
         if (old_hwnd != hwnd) {
-            rebuild_input_order();
             text_input_begin_state_transition();
             note_key_target();
             text_input_refresh_live_target();
@@ -2756,35 +2595,15 @@ static void desktop_set_zorder(struct wl_client *c, struct wl_resource *r, struc
     uint32_t *copy = count ? malloc(count * sizeof(uint32_t)) : NULL;
     if (count && !copy) return;
     if (count) memcpy(copy, hwnds->data, count * sizeof(uint32_t));
-    int owns_desktop = caller_owns_desktop(c);
-    uint32_t *input_copy = NULL;
-    if (owns_desktop && count) {
-        input_copy = malloc(count * sizeof(uint32_t));
-        if (!input_copy) { free(copy); return; }
-        memcpy(input_copy, copy, count * sizeof(uint32_t));
-    }
     free(g_zorder);
     g_zorder = copy;
     g_zorder_count = count;
-    if (owns_desktop) {
-        free(g_owner_zorder);
-        g_owner_zorder = input_copy;
-        g_owner_zorder_count = count;
-        text_input_begin_state_transition();
-    }
     apply_zorder();
-    /* Only the desktop owner may redirect the text recipient through a global stack report. */
-    if (owns_desktop) {
-        rebuild_input_order();
-        note_key_target();
-        droiddeck_text_input_refocus();
-        note_ime_target();
-        text_input_end_state_transition();
-    } else {
-        note_ime_target();
-        text_input_refresh_live_target();
-        text_input_publish_state();
-    }
+    text_input_begin_state_transition();
+    note_key_target();
+    droiddeck_text_input_refocus();
+    note_ime_target();
+    text_input_end_state_transition();
     schedule_render();
 }
 static const struct droiddeck_desktop_v1_interface desktop_impl = {
@@ -5313,7 +5132,7 @@ static void key_event_on(struct wl_resource *forced_surface, uint32_t evdev, int
     if (!target) target = g_desktop;
     if (!target) {
         struct surface *s;
-        wl_list_for_each_reverse(s, &g_input_toplevels, input_link) { target = s; break; }
+        wl_list_for_each_reverse(s, &g_toplevels, toplevel_link) { target = s; break; }
     }
     if (!target) return;
     struct wl_client *client = wl_resource_get_client(target->resource);
@@ -5550,7 +5369,7 @@ struct wl_resource *droiddeck_ime_target(void) {
     struct surface *s;
     if (g_ime_click && g_ime_click->mapped) return g_ime_click->resource;
     struct wl_client *shell = g_desktop ? wl_resource_get_client(g_desktop->resource) : NULL;
-    wl_list_for_each_reverse(s, &g_input_toplevels, input_link)
+    wl_list_for_each_reverse(s, &g_toplevels, toplevel_link)
         if (!shell || wl_resource_get_client(s->resource) != shell) return s->resource;
     return NULL;
 }
@@ -5563,7 +5382,7 @@ static void note_key_target(void) {
     if (!t && g_desktop) t = g_desktop->resource;
     if (!t) {
         struct surface *s;
-        wl_list_for_each_reverse(s, &g_input_toplevels, input_link) { t = s->resource; break; }
+        wl_list_for_each_reverse(s, &g_toplevels, toplevel_link) { t = s->resource; break; }
     }
     if (t == g_key_target_seen) return;
     g_key_target_seen = t;
@@ -5801,7 +5620,6 @@ static struct wl_listener g_client_created = { .notify = on_client_created };
 int droiddeck_wayland_run(void) {
     wl_list_init(&g_surfaces);
     wl_list_init(&g_toplevels);
-    wl_list_init(&g_input_toplevels);
     wl_list_init(&g_outputs);
     wl_list_init(&g_refresh_clients);
     wl_list_init(&g_constraints);
