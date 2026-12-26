@@ -285,6 +285,38 @@ class MachlatorToolTest(unittest.TestCase):
             for run in runs:
                 run.wait(timeout=30)
 
+    def test_a_log_that_cannot_be_made_does_not_stop_the_game(self):
+        if shutil.which("bash") is None or os.name == "nt":
+            self.skipTest("needs bash")
+        tools = self.tmp / "tools"
+        tools.mkdir()
+        (tools / "mktemp").write_text("#!/bin/sh\nexit 1\n")
+        (tools / "mktemp").chmod(0o755)
+        self.make_runtime('#!/bin/sh\necho playing\ntouch "$HOME/played"\nexit 3\n')
+        launcher = self.tmp / "machlator-tool"
+        launcher.write_text(COMPAT["MAC_LAUNCHER_SH"].replace(COMPAT["MAC_RUNTIME"], str(self.runtime)))
+        launcher.chmod(0o755)
+        log = self.tmp / "compatdata/1562430/machlator/logs/last-run.txt"
+        env = dict(os.environ, STEAM_COMPAT_DATA_PATH=str(self.tmp / "compatdata/1562430"), SteamAppId="1562430",
+                   HOME=str(self.tmp), DD_MACHLATOR_APPS=str(self.tmp / "apps"), DD_MACHLATOR_CLOUD="/nonexistent",
+                   DD_STORE_LAUNCH="/nonexistent", PATH=str(tools) + ":" + os.environ["PATH"])
+        for blocked in (False, True):
+            with self.subTest(blocked=blocked):
+                if blocked:
+                    log.unlink()
+                    log.mkdir()
+                self.assertEqual(3, subprocess.run([str(launcher), "waitforexitandrun", "Game.app"], env=env, timeout=30).returncode)
+                self.assertTrue((self.tmp / "played").is_file())
+                (self.tmp / "played").unlink()
+                if not blocked:
+                    self.assertEqual("playing\n\nmachlator: the game ended with exit code 3\n", log.read_text())
+
+    def test_the_game_is_listed_for_touches_before_it_starts(self):
+        self.assertEqual(0, self.how_it_ended('cat "$HOME/apps" > "$HOME/seen"\necho $$ > "$HOME/pid"\n')[0])
+        app, pid, start = (self.tmp / "seen").read_text().split()
+        self.assertEqual(("1562430", (self.tmp / "pid").read_text().strip()), (app, pid))
+        self.assertTrue(start.isdigit())
+
     def test_a_stop_reaches_the_game_and_is_noted(self):
         self.assertEqual((143, ["playing", "\nmachlator: the game ended with exit code 143 (signal 15 if it was killed) after a stop request\n"]),
                          self.how_it_ended("exec sleep 30\n", stop=True))

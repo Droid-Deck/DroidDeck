@@ -952,17 +952,24 @@ reap() {
   child=
 }
 play() {
-  log=$(mktemp "$data/logs/.last-run.XXXXXX")
-  exec 8>> "$log"
-  mv -f "$log" "$data/logs/last-run.txt"
-  "${DD_TASKSET[@]}" @RUNTIME@ --data "$data" "$@" >&8 2>&1 8>&- 9>&- &
-  started $!
+  if log=$(mktemp "$data/logs/.last-run.XXXXXX" 2>/dev/null); then
+    exec 8>> "$log"
+    mv -f "$log" "$data/logs/last-run.txt"
+  elif : > "$data/logs/last-run.txt"; then
+    exec 8>> "$data/logs/last-run.txt"
+  else
+    exec 8> /dev/null
+  fi 2>/dev/null
   # droiddeck-session passes touches through to the games listed here while their process lives (Machlator makes a
   # finger the mouse). The game's pid and its start time (/proc/<pid>/stat field 22) tell it from a later process given
   # the same pid.
-  start=$(sed 's/.*) //' "/proc/$child/stat" 2>/dev/null | cut -d' ' -f20)
-  [ -z "$app" ] || [ -z "$start" ] ||
-    echo "$app $child $start" >> "${DD_MACHLATOR_APPS:-/tmp/droiddeck-machlator-apps}"
+  (
+    start=$(sed 's/.*) //' "/proc/$BASHPID/stat" 2>/dev/null | cut -d' ' -f20)
+    [ -z "$app" ] || [ -z "$start" ] ||
+      echo "$app $BASHPID $start" >> "${DD_MACHLATOR_APPS:-/tmp/droiddeck-machlator-apps}"
+    exec "${DD_TASKSET[@]}" @RUNTIME@ --data "$data" "$@" >&8 2>&1 8>&- 9>&-
+  ) &
+  started $!
   reap
   ended="exit code $rc"
   [ "$rc" -le 128 ] || ended="$ended (signal $((rc - 128)) if it was killed)"
