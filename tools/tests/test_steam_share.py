@@ -228,6 +228,72 @@ class SteamShareTest(unittest.TestCase):
         self.assertTrue((self.arm / 'steamapps/appmanifest_413150.acf').is_file())
         self.assertFalse(list(self.view('').glob('withdrawn_*')))
 
+    def test_an_uninstall_is_remembered_when_the_return_could_not_be_noted(self):
+        real = SHARE['write']
+        for allowed in range(4):
+            with self.subTest(allowed=allowed):
+                self.pick_stardew('machlator')
+                self.run_share('x86-64')
+                self.pick_stardew('droiddeck-fex')
+                self.install(self.arm, '413150', 'Stardew Valley', 200 + allowed)
+                done = []
+
+                def cut(path, text):
+                    if len(done) == allowed:
+                        raise OSError('full')
+                    done.append(path)
+                    real(path, text)
+
+                with mock.patch.dict(SHARE['sync'].__globals__, write=cut), contextlib.suppress(OSError):
+                    self.run_share('x86-64')
+                manifest = self.view('appmanifest_413150.acf')
+                if not manifest.exists():
+                    self.run_share('x86-64')
+                self.assertTrue(manifest.exists())
+                manifest.unlink()
+                self.run_share('x86-64')
+                self.assertFalse(manifest.exists())
+                self.assertFalse(list(self.view('').glob('offered_*')))
+
+    def test_a_return_cut_short_before_it_shows_is_not_an_uninstall(self):
+        with mock.patch('os.replace', side_effect=self.stop_at_offer(os.replace)), self.assertRaises(KeyboardInterrupt):
+            self.run_share('x86-64')
+        self.assertFalse(self.view('appmanifest_413150.acf').exists())
+        self.run_share('x86-64')
+        self.assertTrue(self.view('appmanifest_413150.acf').exists())
+        self.assertFalse(list(self.view('').glob('offered_*')))
+
+    @staticmethod
+    def stop_at_offer(real):
+        def cut(path, *rest, **named):
+            if os.path.basename(path).startswith('offered_'):
+                raise KeyboardInterrupt
+            return real(path, *rest, **named)
+        return cut
+
+    def test_an_update_that_cannot_go_back_keeps_its_game_and_lets_the_others_leave(self):
+        real = SHARE['write']
+        source = self.arm / 'steamapps/appmanifest_413150.acf'
+        self.install(self.arm, '620', 'Portal 2')
+        self.run_share('x86-64')
+        self.view('appmanifest_413150.acf').write_text(manifest('413150', 'Stardew Valley', updated=900))
+        (self.arm / 'config/config.vdf').write_text(
+            CONFIG % mapping(_0='droiddeck-proton-arm64', _413150='machlator', _620='machlator'))
+
+        def full(path, text):
+            if path == str(source):
+                raise OSError('full')
+            real(path, text)
+
+        with mock.patch.dict(SHARE['sync'].__globals__, write=full):
+            self.run_share('x86-64')
+        self.assertTrue(self.view('appmanifest_413150.acf').exists())
+        self.assertTrue(self.view('common/Stardew Valley').is_symlink())
+        self.assertFalse(self.view('appmanifest_620.acf').exists())
+        self.run_share('x86-64')
+        self.assertIn('"900"', source.read_text())
+        self.assertFalse(self.view('appmanifest_413150.acf').exists())
+
     def test_an_uninstall_is_remembered_while_the_game_runs_as_a_macos_build(self):
         self.run_share('x86-64')
         self.view('appmanifest_413150.acf').unlink()

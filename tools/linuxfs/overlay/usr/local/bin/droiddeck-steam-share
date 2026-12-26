@@ -110,10 +110,10 @@ def missing(path):
     return False
 
 
-def withdrawn(steamapps):
+def marked(steamapps, mark):
     found = {}
     for name in os.listdir(steamapps):
-        m = re.fullmatch(r"withdrawn_(\d+)\.acf", name)
+        m = re.fullmatch(mark + r"_(\d+)\.acf", name)
         if m:
             found[m.group(1)] = os.path.join(steamapps, name)
     return found
@@ -121,8 +121,8 @@ def withdrawn(steamapps):
 
 def withdraw(view, withheld, own, managed, hidden):
     steamapps = os.path.join(view, "steamapps")
-    back = []
-    for app in withdrawn(steamapps):
+    back, kept = [], {}
+    for app in marked(steamapps, "withdrawn"):
         if app in managed and not os.path.isfile(os.path.join(steamapps, "appmanifest_%s.acf" % app)):
             unlink(os.path.join(steamapps, "compatdata", app))
             unlink(os.path.join(steamapps, "common", managed.pop(app)[1]))
@@ -135,7 +135,12 @@ def withdraw(view, withheld, own, managed, hidden):
         mine = read(manifest)
         if os.path.isfile(manifest):
             if number(mine, "StateFlags") in WHOLE and number(mine, "LastUpdated") > number(text, "LastUpdated"):
-                write(os.path.join(src, "appmanifest_%s.acf" % app), mine)
+                try:
+                    write(os.path.join(src, "appmanifest_%s.acf" % app), mine)
+                except OSError as error:
+                    say("the finished update of %s could not go back (%s); it stays for now" % (app, error))
+                    kept[app] = managed.setdefault(app, (src, folder))
+                    continue
                 back.append(app)
             os.replace(manifest, os.path.join(steamapps, "withdrawn_%s.acf" % app))
         elif app in managed:
@@ -143,7 +148,7 @@ def withdraw(view, withheld, own, managed, hidden):
         unlink(os.path.join(steamapps, "compatdata", app))
         for name in {folder, managed.pop(app, (src, folder))[1]}:
             unlink(os.path.join(steamapps, "common", name))
-    return back
+    return back, kept
 
 
 def record(view, shared, hidden):
@@ -161,12 +166,18 @@ def sync(view, source, own, withheld):
         pass
     managed = {app: tuple(v) for app, v in state.get("shared", {}).items() if isinstance(v, list) and len(v) == 2}
     hidden = state.get("hidden", {})
-    shared, back = {}, withdraw(view, withheld, own, managed, hidden)
-    record(view, managed, hidden)
-    for path in withdrawn(steamapps).values():
+    for app, path in marked(steamapps, "offered").items():
+        if app in managed and not os.path.isfile(os.path.join(steamapps, "appmanifest_%s.acf" % app)):
+            unlink(os.path.join(steamapps, "compatdata", app))
+            unlink(os.path.join(steamapps, "common", managed.pop(app)[1]))
         os.unlink(path)
+    back, kept = withdraw(view, withheld, own, managed, hidden)
+    record(view, managed, hidden)
+    for path in marked(steamapps, "withdrawn").values():
+        os.unlink(path)
+    shared = {app: list(found) for app, found in kept.items()}
     for app, (src, folder) in managed.items():
-        if app in source and app not in own:
+        if app in kept or app in source and app not in own:
             continue
         manifest = os.path.join(steamapps, "appmanifest_%s.acf" % app)
         if app not in own and not os.path.isfile(manifest) and emptied(src, folder) and os.path.isfile(os.path.join(src, "appmanifest_%s.acf" % app)):
@@ -199,10 +210,14 @@ def sync(view, source, own, withheld):
         if mine is not None and number(mine, "LastUpdated") > stamp:
             write(os.path.join(src, "appmanifest_%s.acf" % app), mine)
             back.append(app)
+        elif mine is None:
+            write(os.path.join(steamapps, "offered_%s.acf" % app), text)
         elif mine != text:
             write(manifest, text)
         shared[app] = [src, folder]
     record(view, shared, hidden)
+    for app, path in marked(steamapps, "offered").items():
+        os.replace(path, os.path.join(steamapps, "appmanifest_%s.acf" % app))
     return shared, back
 
 
