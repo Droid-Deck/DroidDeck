@@ -158,7 +158,7 @@ SECONDS=103; dd_steam_sleep
 SECONDS=110; dd_steam_sleep
 ls -A "$DIR" | grep -c asleep || :
 '''
-        done = 'echo 9 > "$DIR/.dd-zram.ack.s101"; echo 9 > "$DIR/.dd-zram.ack.s102"; SECONDS=102; dd_steam_sleep'
+        done = 'echo 9 > "$DIR/.dd-zram.ack.s101"; echo 9 > "$DIR/.dd-zram.ack.s102"'
         self.assertEqual(self.run_shell(script % ("auto", "")), ['1', '0'])
         self.assertEqual(self.run_shell(script % ("auto", done)), ['1', '1'])
         self.assertEqual(self.run_shell(script % ("1", "")), ['1', '1'])
