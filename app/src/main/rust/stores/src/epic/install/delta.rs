@@ -13,7 +13,7 @@ pub enum Check {
     Cancelled,
 }
 
-fn hash_file(path: &Path, cancel: &AtomicBool) -> Option<Option<Hash>> {
+fn hash_file(path: &Path, cancel: &AtomicBool, on_read: &mut dyn FnMut(usize)) -> Option<Option<Hash>> {
     let Ok(mut f) = fs::File::open(path) else { return Some(None) };
     let mut h = Sha1::new();
     let mut buf = vec![0u8; 1024 * 1024];
@@ -23,14 +23,17 @@ fn hash_file(path: &Path, cancel: &AtomicBool) -> Option<Option<Hash>> {
         }
         match f.read(&mut buf) {
             Ok(0) => break,
-            Ok(n) => h.update(&buf[..n]),
+            Ok(n) => {
+                h.update(&buf[..n]);
+                on_read(n);
+            }
             Err(_) => return Some(None),
         }
     }
     Some(Some(h.finalize().into()))
 }
 
-pub fn check(dest: &Path, size: u64, sha1: Option<Hash>, cancel: &AtomicBool) -> Check {
+pub fn check(dest: &Path, size: u64, sha1: Option<Hash>, cancel: &AtomicBool, on_read: &mut dyn FnMut(usize)) -> Check {
     let old_size = match fs::metadata(dest) {
         Ok(m) if m.is_file() => m.len(),
         _ => return Check::Pending { old_size: 0 },
@@ -41,7 +44,7 @@ pub fn check(dest: &Path, size: u64, sha1: Option<Hash>, cancel: &AtomicBool) ->
     if old_size != size {
         return Check::Pending { old_size };
     }
-    match hash_file(dest, cancel) {
+    match hash_file(dest, cancel, on_read) {
         None => Check::Cancelled,
         Some(Some(got)) if got == expected => Check::UpToDate,
         Some(_) => Check::Pending { old_size },
@@ -60,13 +63,13 @@ mod tests {
         fs::write(&f, b"hello").unwrap();
         let good: Hash = Sha1::digest(b"hello").into();
         let cancel = AtomicBool::new(false);
-        assert!(matches!(check(&f, 5, Some(good), &cancel), Check::UpToDate));
-        assert!(matches!(check(&f, 5, None, &cancel), Check::Pending { old_size: 5 }));
-        assert!(matches!(check(&f, 6, Some(good), &cancel), Check::Pending { old_size: 5 }));
-        assert!(matches!(check(&f, 5, Some([0; 20]), &cancel), Check::Pending { .. }));
-        assert!(matches!(check(&dir.join("missing"), 5, Some(good), &cancel), Check::Pending { old_size: 0 }));
+        assert!(matches!(check(&f, 5, Some(good), &cancel, &mut |_| {}), Check::UpToDate));
+        assert!(matches!(check(&f, 5, None, &cancel, &mut |_| {}), Check::Pending { old_size: 5 }));
+        assert!(matches!(check(&f, 6, Some(good), &cancel, &mut |_| {}), Check::Pending { old_size: 5 }));
+        assert!(matches!(check(&f, 5, Some([0; 20]), &cancel, &mut |_| {}), Check::Pending { .. }));
+        assert!(matches!(check(&dir.join("missing"), 5, Some(good), &cancel, &mut |_| {}), Check::Pending { old_size: 0 }));
         cancel.store(true, Ordering::Relaxed);
-        assert!(matches!(check(&f, 5, Some(good), &cancel), Check::Cancelled));
+        assert!(matches!(check(&f, 5, Some(good), &cancel, &mut |_| {}), Check::Cancelled));
         let _ = fs::remove_dir_all(&dir);
     }
 }

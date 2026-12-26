@@ -4,6 +4,7 @@
 
 pub mod amazon;
 pub mod battlenet;
+pub mod check_progress;
 pub mod ubisoft;
 pub mod ea;
 pub mod epic;
