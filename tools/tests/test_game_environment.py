@@ -1,4 +1,5 @@
 import contextlib
+import errno
 import fcntl
 import hashlib
 import io
@@ -2427,6 +2428,115 @@ class GameEnvironmentTest(unittest.TestCase):
                 ("HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\EA Desktop", "InstallSuccessful", "true"),
             ]))
             self.assertEqual(reg.read_text(), text)
+
+    def test_the_ea_app_is_offered_again_once_ea_names_no_program(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / "steamapps/common/Older"
+            (folder / "__Installer/LOC").mkdir(parents=True)
+            (folder / "Older.exe").write_bytes(b"MZ")
+            (folder / "__Installer/LOC/OFB-EAST12345.dat").write_bytes(b"")
+            (folder / "__Installer/installerdata.xml").write_text(
+                '<game gameVersion="1.0" manifestVersion="2.1"><contentIDs><contentID>1</contentID></contentIDs></game>')
+            script = root / "legacycompat/evaluatorscript_1328660.vdf"
+            script.parent.mkdir(parents=True)
+            script.write_text(self.EA_SCRIPT % ("Z:" + str(folder).replace("/", "\\")).replace("\\", "\\\\"))
+            prefix = root / "compatdata/1328660/pfx"
+            prefix.mkdir(parents=True)
+            reg = prefix / "system.reg"
+            reg.write_text("WINE REGISTRY Version 2\n")
+            env = {"STEAM_COMPAT_CLIENT_INSTALL_PATH": str(root), "STEAM_COMPAT_DATA_PATH": str(prefix.parent),
+                   "DD_LAUNCH_DIR": str(root / "session")}
+            store = MODULE["load_store_launch"]()
+            launcher = {"ok": True, "path": "Older.exe"}
+            ask = lambda channel, request, timeout=5.0: {"ok": True, "signedIn": True} if request["op"] == "ea-signed-in" else launcher
+            store["steam_ea_manifest"].__globals__["ask"] = ask
+            store["ask"] = ask
+            evaluator = [str(root / "proton"), "run", str(root / "legacycompat/iscriptevaluator.exe"), "legacycompat\\evaluatorscript_1328660.vdf"]
+            with patch.dict(MODULE["mark_install_scripts"].__globals__, {"load_store_launch": lambda: store}), \
+                 patch.object(MODULE["mark_install_scripts"].__globals__["subprocess"], "run"):
+                for launcher, seeded in (({"ok": True, "path": "Older.exe"}, True), (None, True), ({"ok": False, "reason": "no-launcher"}, False)):
+                    with self.subTest(launcher=launcher):
+                        MODULE["mark_install_scripts"](evaluator, env)
+                        self.assertEqual(seeded, '"InstallSuccessful"="true"' in reg.read_text())
+                        self.assertEqual(seeded, (prefix / MODULE["EA_GUARDS"]).exists())
+
+    def test_an_older_ea_title_skips_the_ea_app_only_with_a_program_from_ea(self):
+        path = "[HKEY_LOCAL_MACHINE\\SOFTWARE\\EA\\Install Dir]Older.exe"
+        cases = (
+            (True, {"ok": True, "path": path}, "new", True),
+            (True, {"ok": True, "path": path}, "unwritable", False),
+            (True, {"ok": True, "path": "Other.exe"}, "new", False),
+            (True, {"ok": False, "reason": "no-launcher"}, "new", False),
+            (True, None, "new", False),
+            (False, {"ok": True, "path": path}, "new", False),
+        )
+        for signed_in, launcher, data, expected in cases:
+            with self.subTest(signed_in=signed_in, launcher=launcher, data=data), tempfile.TemporaryDirectory() as tmp:
+                compat_data = Path(tmp) / data
+                if data == "unwritable":
+                    compat_data.write_bytes(b"")
+                folder = Path(tmp) / "steamapps/common/Older"
+                (folder / "__Installer/LOC").mkdir(parents=True)
+                (folder / "Older.exe").write_bytes(b"MZ")
+                (folder / "__Installer/LOC/OFB-EAST12345.dat").write_bytes(b"")
+                (folder / "__Installer/installerdata.xml").write_text(
+                    '<game gameVersion="1.0" manifestVersion="2.1"><contentIDs><contentID>1</contentID></contentIDs></game>')
+                store = MODULE["load_store_launch"]()
+                asked = []
+
+                def ask(channel, request, timeout=5.0):
+                    asked.append(request["op"])
+                    return {"ok": True, "signedIn": signed_in} if request["op"] == "ea-signed-in" else launcher
+
+                store["steam_ea_manifest"].__globals__["ask"] = ask
+                store["ask"] = ask
+                env = {"STEAM_COMPAT_DATA_PATH": str(compat_data), "DD_LAUNCH_DIR": tmp, "STEAM_COMPAT_INSTALL_PATH": str(folder)}
+                with patch.dict(MODULE["can_skip_ea_install_script"].__globals__, {"load_store_launch": lambda: store}):
+                    self.assertIs(expected, MODULE["can_skip_ea_install_script"](env))
+                self.assertEqual(["ea-signed-in"] + ["ea-launcher"] * signed_in, asked)
+
+    def test_a_kept_ea_program_neither_grants_nor_withdraws_the_install_skip(self):
+        def refuse(*args, **kwargs):
+            raise OSError(errno.EACCES, "refused")
+
+        for launcher, expected in ((None, None), ({"ok": False, "reason": "failed"}, None), ({"ok": False, "reason": "no-launcher"}, False)):
+            with self.subTest(launcher=launcher), tempfile.TemporaryDirectory() as tmp:
+                folder = Path(tmp) / "steamapps/common/Older"
+                (folder / "__Installer/LOC").mkdir(parents=True)
+                (folder / "Older.exe").write_bytes(b"MZ")
+                (folder / "__Installer/LOC/OFB-EAST12345.dat").write_bytes(b"")
+                (folder / "__Installer/installerdata.xml").write_text(
+                    '<game gameVersion="1.0" manifestVersion="2.1"><contentIDs><contentID>1</contentID></contentIDs></game>')
+                store = MODULE["load_store_launch"]()
+                (Path(tmp) / store["STEAM_EA_LISTED"]).write_text(
+                    json.dumps({"offers": ["OFB-EAST:12345"], "launcher": {"ok": True, "path": "Older.exe"}}))
+                ask = lambda channel, request, timeout=5.0: {"ok": True, "signedIn": True} if request["op"] == "ea-signed-in" else launcher
+                store["steam_ea_manifest"].__globals__["ask"] = ask
+                store["ask"] = ask
+                env = {"STEAM_COMPAT_DATA_PATH": tmp, "DD_LAUNCH_DIR": tmp, "STEAM_COMPAT_INSTALL_PATH": str(folder)}
+                with patch.dict(MODULE["can_skip_ea_install_script"].__globals__, {"load_store_launch": lambda: store}), \
+                     patch.object(Path, "unlink", refuse):
+                    self.assertIs(expected, MODULE["can_skip_ea_install_script"](env))
+
+    def test_a_failed_read_of_the_ea_program_leaves_the_install_script_alone(self):
+        def fail(*args):
+            raise OSError(errno.EIO, "read failed")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = {
+                "STEAM_EA_CLIENT": "EA/launcher.exe",
+                "ea_manifest": lambda folder: {"exe": None, "launcher": False, "contentIds": ["1"]},
+                "steam_ea_offers": lambda folder: ["OFB-EAST:12345"],
+                "steam_ea_manifest": fail,
+                "ask": lambda channel, request, timeout: {"signedIn": True},
+            }
+            env = {"STEAM_COMPAT_DATA_PATH": tmp, "DD_LAUNCH_DIR": tmp, "STEAM_COMPAT_INSTALL_PATH": tmp}
+            with patch.dict(MODULE["can_skip_ea_install_script"].__globals__, {"load_store_launch": lambda: store}):
+                self.assertIsNone(MODULE["can_skip_ea_install_script"](env))
+            store = MODULE["load_store_launch"]()
+            with patch.object(Path, "exists", fail):
+                self.assertIsNone(store["find_case"](tmp, "Older.exe"))
 
     def test_ea_install_script_initializes_new_prefix_without_touching_default_pfx(self):
         with tempfile.TemporaryDirectory() as tmp:

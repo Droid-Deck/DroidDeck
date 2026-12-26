@@ -10,6 +10,9 @@ import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.Socket
 import java.net.SocketException
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.file.StandardOpenOption
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -194,6 +197,71 @@ class GuestDnsServerTest {
         }
     }
 
+    @Test fun anAgentCommandKeepsTheServerPastASessionAndNoLonger() {
+        val root = temporary.newFolder("command")
+        val file = root.resolve(GuestDnsServer.PORT_FILE)
+        GuestDnsServer.acquire(root)
+        val port = file.readText().trim().toInt()
+        try {
+            val session = LinuxNetworkLinkComponent(ApplicationProvider.getApplicationContext(), root)
+            session.start()
+            session.stop()
+            answersOn(port)
+            assertTrue(file.delete())
+            GuestDnsServer.acquire(root)
+            GuestDnsServer.release(root)
+            assertEquals(port, file.readText().trim().toInt())
+        } finally {
+            GuestDnsServer.release(root)
+        }
+        assertFalse(file.exists())
+        assertNull(GuestDnsServer.currentPort(root))
+    }
+
+    @Test fun anOwnerFileReplacedWhileItOpensIsOpenedAgain() {
+        val root = temporary.newFolder("swapped")
+        val owner = root.resolve(GuestDnsServer.PORT_FILE).resolveSibling(".droiddeck-dns-server")
+        owner.parentFile!!.mkdirs()
+        owner.writeText("old")
+        var opens = 0
+        val (channel, _) = GuestDnsServer.openOwner(root) {
+            FileChannel.open(owner.toPath(), StandardOpenOption.READ, StandardOpenOption.WRITE).also {
+                if (++opens == 1) {
+                    assertTrue(owner.renameTo(owner.resolveSibling("earlier")))
+                    owner.writeText("new")
+                }
+            }
+        }
+        channel.use {
+            val text = ByteBuffer.allocate(3)
+            it.read(text, 0)
+            assertEquals("new", String(text.array()))
+        }
+        assertEquals(2, opens)
+    }
+
+    @Test fun aReplacedTreeIsOwnedAgainBeforeItsPortIsPublished() {
+        val root = temporary.newFolder("repaired")
+        val file = root.resolve(GuestDnsServer.PORT_FILE)
+        val owner = file.resolveSibling(".droiddeck-dns-server")
+        GuestDnsServer.acquire(root)
+        try {
+            assertTrue(root.renameTo(temporary.root.resolve("replaced")))
+            assertTrue(root.mkdir())
+            GuestDnsServer.acquire(root)
+            try {
+                val port = file.readText().trim().toInt()
+                assertEquals(port, owner.readText().trim().toInt())
+                answersOn(port)
+            } finally {
+                GuestDnsServer.release(root)
+            }
+        } finally {
+            GuestDnsServer.release(root)
+        }
+        assertFalse(file.exists())
+    }
+
     private fun holder(owner: java.io.File, port: Int? = null): Process {
         val source = temporary.root.resolve("Holder.java")
         source.writeText("""
@@ -247,6 +315,85 @@ class GuestDnsServerTest {
         assertFalse(file.exists())
     }
 
+    @Test fun aLiveOwnerInAnotherProcessLendsItsPort() {
+        val file = temporary.root.resolve(GuestDnsServer.PORT_FILE).apply { parentFile!!.mkdirs() }
+        val server = GuestDnsServer.open(answer = ::addressAnswer)
+        val holder = holder(file.resolveSibling(".droiddeck-dns-server").apply { writeText("${server.port}\n") })
+        try {
+            assertNull(GuestDnsServer.currentPort(temporary.root))
+            GuestDnsServer.acquire(temporary.root)
+            assertEquals(server.port, GuestDnsServer.currentPort(temporary.root))
+            assertEquals(server.port, GuestDnsServer.awaitPort(temporary.root))
+            server.close()
+            assertNull(GuestDnsServer.currentPort(temporary.root))
+        } finally {
+            server.close()
+            GuestDnsServer.release(temporary.root)
+            holder.destroyForcibly()
+        }
+    }
+
+    @Test fun aPortSomethingElseTookIsNotLent() {
+        val file = temporary.root.resolve(GuestDnsServer.PORT_FILE).apply { parentFile!!.mkdirs() }
+        DatagramSocket(0, InetAddress.getByName("127.0.0.1")).use { other ->
+            val echo = Thread {
+                runCatching {
+                    while (true) {
+                        val packet = DatagramPacket(ByteArray(512), 512)
+                        other.receive(packet)
+                        other.send(packet)
+                    }
+                }
+            }.apply { isDaemon = true; start() }
+            val holder = holder(file.resolveSibling(".droiddeck-dns-server").apply { writeText("${other.localPort}\n") })
+            try {
+                GuestDnsServer.acquire(temporary.root)
+                assertTrue(echo.isAlive)
+                assertNull(GuestDnsServer.currentPort(temporary.root))
+            } finally {
+                GuestDnsServer.release(temporary.root)
+                holder.destroyForcibly()
+            }
+        }
+    }
+
+    @Test(timeout = 20_000) fun aStoppedCommandDoesNotWaitForThePort() {
+        fun stopped(running: () -> Boolean) = assertEquals(
+            "Stopped while waiting for DNS server",
+            assertThrows(java.io.IOException::class.java) { GuestDnsServer.awaitPort(temporary.root, running = running) }.message,
+        )
+        var checks = 0
+        stopped { ++checks < 3 }
+        GuestDnsServer.acquire(temporary.root)
+        try {
+            stopped { false }
+        } finally {
+            GuestDnsServer.release(temporary.root)
+        }
+    }
+
+    @Test(timeout = 20_000) fun aPipeOrAHugeFileInPlaceOfThePortNeverBlocks() {
+        val file = temporary.root.resolve(GuestDnsServer.PORT_FILE).apply { parentFile!!.mkdirs() }
+        val staged = java.io.File(file.path + ".staged")
+        fun pipe(at: java.io.File) = assertEquals(0, ProcessBuilder("mkfifo", at.path).start().waitFor())
+        fun check() {
+            GuestDnsServer.acquire(temporary.root)
+            try {
+                assertTrue(file.isFile)
+                answersOn(file.readText().trim().toInt())
+                assertEquals(setOf(file.name, staged.name, ".droiddeck-dns-server"), file.parentFile!!.list()!!.toSet())
+            } finally {
+                GuestDnsServer.release(temporary.root)
+            }
+            assertFalse(file.exists())
+        }
+        pipe(file)
+        pipe(staged)
+        check()
+        java.io.RandomAccessFile(file, "rw").use { it.setLength(1L shl 40) }
+        check()
+    }
+
     @Test fun aWaiterThatStartedBeforePublicationTakesOverTheSamePort() {
         val file = temporary.root.resolve(GuestDnsServer.PORT_FILE).apply { parentFile!!.mkdirs() }
         val port = GuestDnsServer.open(answer = ::addressAnswer).use { it.port }
@@ -269,6 +416,49 @@ class GuestDnsServerTest {
         assertFalse(file.exists())
     }
 
+    @Test(timeout = 30_000) fun aWaiterOnAReplacedTreeLeavesTheNewOwnersPortAlone() {
+        val file = temporary.root.resolve(GuestDnsServer.PORT_FILE)
+        val directory = file.parentFile!!.apply { mkdirs() }
+        val owner = file.resolveSibling(".droiddeck-dns-server")
+        val before = holder(owner)
+        var after: Process? = null
+        try {
+            GuestDnsServer.acquire(temporary.root)
+            assertTrue(directory.renameTo(temporary.root.resolve("replaced")))
+            directory.mkdirs()
+            after = holder(owner)
+            file.writeText("1\n")
+            before.destroyForcibly().waitFor()
+            Thread.sleep(500)
+            assertEquals("1", file.readText().trim())
+            assertTrue(after.isAlive)
+            after.destroyForcibly().waitFor()
+            assertTrue(within(5) { runCatching { answersOn(file.readText().trim().toInt()) }.isSuccess })
+        } finally {
+            GuestDnsServer.release(temporary.root)
+            before.destroyForcibly()
+            after?.destroyForcibly()
+        }
+    }
+
+    @Test fun aLivePortIsPublishedAgainOnlyWhenTheTreeLostIt() {
+        val file = temporary.root.resolve(GuestDnsServer.PORT_FILE).apply { parentFile!!.mkdirs() }
+        val holder = holder(file.resolveSibling(".droiddeck-dns-server"), 4242)
+        try {
+            holder.outputStream.apply { write(1); flush() }
+            assertTrue(within(3) { file.resolveSibling(".droiddeck-dns-server").readText().trim() == "4242" })
+            GuestDnsServer.acquire(temporary.root)
+            assertEquals("4242", file.readText().trim())
+            GuestDnsServer.release(temporary.root)
+            file.writeText("1\n")
+            GuestDnsServer.acquire(temporary.root)
+            assertEquals("1", file.readText().trim())
+        } finally {
+            GuestDnsServer.release(temporary.root)
+            holder.destroyForcibly()
+        }
+    }
+
     @Test fun stoppingWhileAnotherProcessOwnsTheServerLeavesItAlone() {
         val before = dnsThreads()
         val file = temporary.root.resolve(GuestDnsServer.PORT_FILE).apply { parentFile!!.mkdirs(); writeText("1\n") }
@@ -285,6 +475,22 @@ class GuestDnsServerTest {
             assertTrue(holder.isAlive)
         } finally {
             holder.destroyForcibly()
+        }
+    }
+
+    @Test fun aRuntimeRenamedAwayIsNotCreatedAgain() {
+        val root = temporary.newFolder("runtime")
+        val away = root.resolveSibling("runtime.old")
+        assertTrue(root.renameTo(away))
+        LinuxNetworkLinkComponent(ApplicationProvider.getApplicationContext(), root).publish(details = false)
+        GuestDnsServer.acquire(root)
+        assertFalse(root.exists())
+        assertTrue(away.renameTo(root))
+        GuestDnsServer.acquire(root)
+        try {
+            answersOn(root.resolve(GuestDnsServer.PORT_FILE).readText().trim().toInt())
+        } finally {
+            repeat(2) { GuestDnsServer.release(root) }
         }
     }
 

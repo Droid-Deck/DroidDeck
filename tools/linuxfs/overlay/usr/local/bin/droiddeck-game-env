@@ -1514,22 +1514,30 @@ def can_skip_ea_install_script(env, install_paths=()):
             raw = raw[2:].replace("\\", "/")
         if raw and raw not in candidates:
             candidates.append(raw)
-    supported = False
+    supported = None
     for raw in candidates:
         folder = Path(raw)
         if not folder.is_dir():
             continue
         manifest = store["ea_manifest"](folder)
-        if manifest is not None and manifest["exe"] is not None and manifest["contentIds"] and store["steam_ea_offers"](folder):
-            supported = True
+        if manifest is not None and (manifest["exe"] is not None or not manifest["launcher"]) and manifest["contentIds"] and store["steam_ea_offers"](folder):
+            supported = folder
             break
-    if not supported:
+    if supported is None:
         return False
     try:
         answer = store["ask"](Path(launch_dir) / "stores", {"op": "ea-signed-in"}, timeout=5.0)
+        signed_in = answer.get("signedIn") if isinstance(answer, dict) else None
+        if signed_in is True and manifest["exe"] is None:
+            named = store["steam_ea_manifest"](supported, compat_data, launch_dir)
+            if named is None or named["exe"] is None:
+                return False
+            if named.get("kept"):
+                return None
+            kept = store["steam_ea_manifest"](supported, compat_data, "")
+            return kept is not None and kept["exe"] is not None
     except OSError:
         return None
-    signed_in = answer.get("signedIn") if isinstance(answer, dict) else None
     return signed_in if isinstance(signed_in, bool) else None
 
 

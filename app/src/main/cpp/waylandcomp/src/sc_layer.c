@@ -58,6 +58,7 @@ static struct {
     void (*setVisibility)(ASurfaceTransaction *, ASurfaceControl *, int8_t);
     void (*setGeometry)(ASurfaceTransaction *, ASurfaceControl *, const ARect *, const ARect *, int32_t);
     void (*setBufferTransparency)(ASurfaceTransaction *, ASurfaceControl *, int8_t);
+    void (*setColor)(ASurfaceTransaction *, ASurfaceControl *, float, float, float, float, int32_t);
     void (*reparent)(ASurfaceTransaction *, ASurfaceControl *, ASurfaceControl *);
     void (*setOnComplete)(ASurfaceTransaction *, void *, sc_complete_fn);
     int (*prevReleaseFence)(ASurfaceTransactionStats *, ASurfaceControl *);
@@ -103,6 +104,7 @@ static int load_api(void) {
     SYM(setVisibility, "ASurfaceTransaction_setVisibility");
     SYM(setGeometry, "ASurfaceTransaction_setGeometry");
     SYM(setBufferTransparency, "ASurfaceTransaction_setBufferTransparency");
+    SYM(setColor, "ASurfaceTransaction_setColor");
     SYM(reparent, "ASurfaceTransaction_reparent");
     SYM(setOnComplete, "ASurfaceTransaction_setOnComplete");
     SYM(prevReleaseFence, "ASurfaceTransactionStats_getPreviousReleaseFenceFd");
@@ -592,8 +594,13 @@ static ASurfaceTransaction *take_hide(int i) {
 static int stage_cover(ASurfaceTransaction *tx, int width, int height, struct cover *cover) {
     if (width <= 0 || height <= 0 || prepare_cover() != 0) return -1;
     ARect src = {0, 0, 16, 16}, dst = {0, 0, width, height};
-    api.setBuffer(tx, g_base_sc, g_blank, -1);
-    api.setBufferTransparency(tx, g_base_sc, ASC_TRANSPARENCY_OPAQUE);
+    /* The 16x16 buffer stretched over the screen is beyond a display's scaling limit: the GPU would compose it every frame. */
+    if (api.setColor) {
+        api.setColor(tx, g_base_sc, 0.0f, 0.0f, 0.0f, 1.0f, DROIDDECK_ADATASPACE_SRGB);
+    } else {
+        api.setBuffer(tx, g_base_sc, g_blank, -1);
+        api.setBufferTransparency(tx, g_base_sc, ASC_TRANSPARENCY_OPAQUE);
+    }
     api.setZOrder(tx, g_base_sc, 0);
     api.setGeometry(tx, g_base_sc, &src, &dst, 0);
     api.setVisibility(tx, g_base_sc, ASC_VISIBILITY_SHOW);

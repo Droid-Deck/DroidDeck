@@ -585,11 +585,28 @@ class EaTest {
             <metadata><localeInfo locale="ru_RU"><title>RU</title></localeInfo><localeInfo locale="en_US"><title>Mass Effect 3</title></localeInfo></metadata>
             <executable><filePath>/__Installer/touchup.exe</filePath><parameters>install -locale {locale}</parameters></executable></game>"""
         val m = EaManifest.parse(xml)
+        assertEquals("1.05.0.0", m.version)
         assertEquals(listOf("71073", "71183"), m.contentIds)
         assertEquals("Mass Effect 3", m.title("en_US"))
         assertEquals("RU", m.title("ru_RU"))
         assertEquals("Mass Effect 3", m.title("de_DE"))
         assertEquals("/__Installer/touchup.exe", m.touchupPath)
+    }
+
+    @Test fun theLauncherComesFromTheFirstWantedOfferThatHasOne() {
+        val offers = EaApi.parseOffers(JSONObject("""{"legacyOffers":[
+            {"offerId":"DR:2","contentId":"22","executePathOverride":"[HKEY_LOCAL_MACHINE\\SOFTWARE\\EA\\Install Dir]two.exe","executeParameters":"-w"},
+            {"offerId":"OFB-EAST:1","contentId":"11","executePathOverride":null}]}"""))
+        val found = EaLaunch.launcher(listOf("OFB-EAST:1", "DR:2"), offers)
+        assertTrue(found.getBoolean("ok"))
+        assertEquals("[HKEY_LOCAL_MACHINE\\SOFTWARE\\EA\\Install Dir]two.exe", found.getString("path"))
+        assertEquals("-w", found.getString("parameters"))
+        assertEquals("22", found.getString("contentId"))
+        assertEquals("DR:2", found.getString("offerId"))
+        assertEquals("no-launcher", EaLaunch.launcher(listOf("OFB-EAST:1"), offers).getString("reason"))
+        val both = EaApi.parseOffers(JSONObject("""{"legacyOffers":[
+            {"offerId":"DR:2","contentId":"22","executePathOverride":"two.exe"},{"offerId":"DR:3","contentId":"33","executePathOverride":"three.exe"}]}"""))
+        assertEquals("DR:3", EaLaunch.launcher(listOf("DR:3", "DR:2"), both).getString("offerId"))
     }
 
     @Test fun aNumericTrialFlagKeepsTheTrialExeOut() {
