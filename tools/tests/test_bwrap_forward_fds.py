@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import resource
 import secrets
+import shutil
 import socket
 import struct
 import subprocess
@@ -166,13 +167,47 @@ class BwrapForwardsFdsTest(unittest.TestCase):
                 request, _ = self.run_shim(lambda request: (b"", 0), extra, ())
                 self.assertNotIn("DDNATV_USER", request["env"])
 
-    def test_deck_mounts_follow_the_caller_even_when_the_sandbox_replaces_its_environment(self):
+    def test_sandbox_mount_selection_is_separate_from_the_child_environment(self):
         key = "DD_STEAM_DECK_SESSION"
         for caller in (None, "current"):
-            for extra in (["--clearenv"], ["--setenv", key, "other"], ["--unsetenv", key]):
+            for extra in ([], ["--clearenv"], ["--setenv", key, "other"], ["--unsetenv", key]):
                 with self.subTest(caller=caller, extra=extra):
                     request, _ = self.run_shim(lambda request: (b"", 0), extra, (), deck_session=caller)
-                    self.assertEqual(caller, request["env"].get(key))
+                    self.assertEqual(caller, request.get("deckSession"))
+                    self.assertNotIn(key, request["env"])
+
+    def test_no_remap_respects_cleared_session_for_regular_programs(self):
+        key = "DD_STEAM_DECK_SESSION"
+        for extra in (["--clearenv"], ["--unsetenv", key], ["--setenv", key, "other"]):
+            with self.subTest(extra=extra):
+                out = subprocess.run([sys.executable, str(BWRAP), *extra, "--", "/usr/bin/env"],
+                                     env={key: "current"}, check=True, capture_output=True, timeout=10)
+                self.assertNotIn(key + "=", out.stdout.decode())
+
+    def test_no_remap_preserves_only_the_callers_deck_session_for_root(self):
+        key = "DD_STEAM_DECK_SESSION"
+        tools = tempfile.TemporaryDirectory()
+        self.addCleanup(tools.cleanup)
+        shim = Path(shutil.copy(BWRAP, tools.name))
+        root = Path(shutil.copy(BWRAP.with_name("droiddeck-root"), tools.name))
+        root.chmod(0o755)
+        other = Path(tools.name) / "other"
+        other.mkdir()
+        (other / root.name).symlink_to("/usr/bin/env")
+        out = subprocess.run([sys.executable, str(shim), "--clearenv", "--setenv", "PATH", str(other),
+                              "--", root.name], env={key: "current"}, check=True, capture_output=True, timeout=10)
+        self.assertNotIn(key + "=", out.stdout.decode())
+        for caller in (None, "current"):
+            for extra in ([], ["--clearenv"], ["--setenv", key, "other"], ["--unsetenv", key]):
+                with self.subTest(caller=caller, extra=extra):
+                    app = FakeApp(self, lambda request: (b"", 0))
+                    env = {key: caller} if caller else {}
+                    out = subprocess.run(
+                        [sys.executable, str(shim), *extra, "--setenv", "DROIDDECK_ROOT_SOCKET", app.name,
+                         "--setenv", "PATH", tools.name, "--", root.name if extra else str(root), "/bin/true"],
+                        env=env, capture_output=True, timeout=10)
+                    self.assertEqual(0, out.returncode, out.stderr)
+                    self.assertEqual(caller, app.request["env"].get(key))
 
 
 class NativeHookAdoptsFdsTest(unittest.TestCase):

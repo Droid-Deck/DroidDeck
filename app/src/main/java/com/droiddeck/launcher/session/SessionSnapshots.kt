@@ -4,9 +4,11 @@ import android.content.Context
 import android.util.Log
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.runtime.NativeGuest
+import com.droiddeck.launcher.runtime.SessionMounts
 import org.json.JSONObject
 import java.io.File
 import java.nio.file.Files
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 /**
@@ -209,6 +211,7 @@ object SessionSnapshots {
                 return false
             }
             File(base, "$id$USED").delete()
+            SessionMounts.forget(context, id)
             Log.i(TAG, "frozen session $id deleted")
             return true
         }
@@ -421,13 +424,13 @@ object SessionSnapshots {
     fun save(
         context: Context, id: String, root: Int, spawnSession: Int, gameId: String?, gameTitle: String?,
         inputDir: File?, onProgress: (Float) -> Unit = {}, frame: ByteArray? = null, keyboardLayout: String? = null,
-        again: Boolean = false,
+        again: Boolean = false, deckSession: UUID? = null,
     ): Failure? {
         val base = hostDir(context).apply { mkdirs() }
         val staged = beginSave(base, id, again)
         return try {
             if (synchronized(lock) { again && stageReplaced }) return Failure("another session has started", untouched = true, final = true)
-            dump(context, base, staged, id, root, spawnSession, gameId, gameTitle, inputDir, onProgress, frame, keyboardLayout)
+            dump(context, base, staged, id, root, spawnSession, gameId, gameTitle, inputDir, onProgress, frame, keyboardLayout, deckSession)
         } catch (e: Exception) {
             Log.w(TAG, "saving the session failed", e)
             File(base, "$id.new").deleteRecursively()
@@ -464,6 +467,7 @@ object SessionSnapshots {
     private fun dump(
         context: Context, base: File, staged: File, id: String, root: Int, spawnSession: Int, gameId: String?,
         gameTitle: String?, inputDir: File?, onProgress: (Float) -> Unit, frame: ByteArray?, keyboardLayout: String?,
+        deckSession: UUID?,
     ): Failure? {
         val rootfs = LinuxRuntime.rootDir(context)
         if (!NativeGuest.available(rootfs)) return Failure("the native userland is not available", untouched = true)
@@ -509,7 +513,9 @@ object SessionSnapshots {
             return failure
         }
         if (inputDir != null && input.isDirectory) refreshInput(input, inputDir)
-        val failure = place(base, staged, id, startedAt, spawnSession, gameId, gameTitle, input, frame, keyboardLayout)
+        val failure = place(base, staged, id, startedAt, spawnSession, gameId, gameTitle, input, frame, keyboardLayout) { savedAt ->
+            SessionMounts.remember(context, id, savedAt, deckSession)
+        }
         if (failure == null) Log.i(TAG, "session saved in $ms ms (slot $id)")
         return failure
     }
@@ -531,6 +537,7 @@ object SessionSnapshots {
     internal fun place(
         base: File, staged: File, id: String, startedAt: Long, spawnSession: Int, gameId: String?, gameTitle: String?,
         input: File, frame: ByteArray? = null, keyboardLayout: String? = null,
+        onPlaced: (Long) -> Unit = {},
     ): Failure? {
         val fresh = File(base, "$id.new")
         synchronized(lock) {
@@ -560,10 +567,11 @@ object SessionSnapshots {
             return Failure("the controllers could not be moved into slot $id", untouched = false)
         }
         val bytes = fresh.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        val savedAt = System.currentTimeMillis()
         File(fresh, "meta.json").writeText(
             JSONObject()
                 .put("build", com.droiddeck.launcher.BuildConfig.SOURCE_COMMIT)
-                .put("savedAt", System.currentTimeMillis())
+                .put("savedAt", savedAt)
                 .put("spawnSession", spawnSession)
                 .put("gameId", gameId ?: "")
                 .put("gameTitle", gameTitle ?: "")
@@ -578,6 +586,7 @@ object SessionSnapshots {
                 return Failure("the snapshot could not be put in place", untouched = false, final = true)
             }
             File(base, "$id$USED").delete()
+            onPlaced(savedAt)
             thawGen++
             if (held == id) replacedWhileHeld = id
         }

@@ -4,20 +4,39 @@ import android.content.Context
 import java.util.UUID
 import org.json.JSONObject
 
-internal class SessionMounts(private val full: List<String>, identity: List<String>) {
+internal class SessionMounts(private val full: List<String>, identity: List<String>, restored: UUID? = null) {
     val shared = if (identity.isEmpty()) full else full - identity.toSet()
-    private val deckSession = if (identity.isEmpty()) null else UUID.randomUUID().toString()
+    val deckSession = if (identity.isEmpty()) null else restored ?: UUID.randomUUID()
     val steamEnvironment = deckSession?.let { "$DECK_SESSION=$it" }
 
     companion object {
-        private const val DECK_SESSION = "DD_STEAM_DECK_SESSION"
+        const val DECK_SESSION = "DD_STEAM_DECK_SESSION"
 
         @Volatile @JvmField var current: SessionMounts? = null
 
-        fun forRequest(context: Context, request: JSONObject): List<String> {
+        // Snapshot metadata is guest-writable. Keep the caller token on the Android side.
+        private fun snapshots(context: Context) = context.getSharedPreferences("deck_sessions", Context.MODE_PRIVATE)
+
+        fun remember(context: Context, slot: String, savedAt: Long, token: UUID?) {
+            snapshots(context).edit().putString(slot, token?.let { "$savedAt:$it" }).apply()
+        }
+
+        fun forget(context: Context, slot: String) {
+            snapshots(context).edit().remove(slot).apply()
+        }
+
+        fun restore(context: Context, slot: String, savedAt: Long): UUID? {
+            val value = snapshots(context).getString(slot, null) ?: return null
+            if (value.substringBefore(':') != savedAt.toString()) return null
+            return runCatching { UUID.fromString(value.substringAfter(':')) }.getOrNull()
+        }
+
+        fun forRequest(context: Context, request: JSONObject) =
+            select(context, request.optJSONObject("env")?.optString(DECK_SESSION))
+
+        fun select(context: Context, session: String?): List<String> {
             val mounts = current ?: return LinuxRuntime.lastBinds(context)
-            val session = request.optJSONObject("env")?.optString(DECK_SESSION)
-            return if (session != null && session == mounts.deckSession) mounts.full else mounts.shared
+            return if (session != null && session == mounts.deckSession?.toString()) mounts.full else mounts.shared
         }
     }
 }

@@ -64,7 +64,8 @@ class SessionGuestCommandTest(unittest.TestCase):
         start = source.index("val desktopGuest = ArrayList(guest)")
         end = source.index("BottomDesktop.prepare(", start)
         launch = " ".join(source[start:end].split())
-        self.assertIn("SessionMounts(sessionBindSpecs, binds.drop(desktopBinds.size))", launch)
+        self.assertIn("restoring?.let { SessionMounts.restore(this, it.id, it.savedAt) }", launch)
+        self.assertIn("SessionMounts(sessionBindSpecs, binds.drop(desktopBinds.size), restoredDeck)", launch)
         self.assertIn("mounts.steamEnvironment?.let { entry -> guest.add(fastPathAt, entry) "
                       "shellGuest.add(fastPathAt, entry) }", launch)
         self.assertNotIn("desktopGuest.add", launch)

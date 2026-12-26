@@ -53,7 +53,12 @@ class SteamDeckIdentitySessionTest {
         assertEquals(expected, paths())
         assertEquals(shared, LinuxRuntime.lastBinds(context))
         request.put("env", steamEnv(mounts))
+        assertEquals(expected, paths())
+        assertFalse(BwrapSpawner.plan(context, request, File(session, "sandbox")).env.containsKey("DD_STEAM_DECK_SESSION"))
+        request.put("deckSession", steamEnv(mounts).getString("DD_STEAM_DECK_SESSION"))
+        request.put("env", JSONObject())
         assertEquals(expected + "/view/device-tree/model", paths())
+        assertFalse(BwrapSpawner.plan(context, request, File(session, "sandbox")).env.containsKey("DD_STEAM_DECK_SESSION"))
         SessionMounts.current = SessionMounts(steam, steam.drop(shared.size))
         assertEquals(expected, paths())
     }
@@ -81,6 +86,53 @@ class SteamDeckIdentitySessionTest {
             assertNull(disabled.steamEnvironment)
             assertEquals(shared, SessionMounts.forRequest(context, request))
         }
+    }
+
+    @Test fun identitySourcesAreOutsideEverySharedMount() {
+        SessionState.mode = SessionService.MODE_STEAM
+        SessionPrefs.setSteamDeckIdentity(context, true)
+        val shared = LinuxRuntime.binds(context, session, runtime, null, emptyList())
+            .map { File(it.substringBefore(":/")).canonicalFile.toPath() }
+        for (arch in listOf("arm64", "x86_64")) {
+            SessionState.steamClientArch = arch
+            val identity = mutableListOf<String>()
+            SteamDeckIdentity.addToSession(context, session, runtime, null, identity, fastPath = false)
+            assertEquals(2, identity.size)
+            for (bind in identity) {
+                val source = File(bind.substringBeforeLast(':')).canonicalFile.toPath()
+                assertFalse("$source is shared", shared.any { source.startsWith(it) })
+            }
+        }
+    }
+
+    @Test fun thawedProcessesKeepTheirOriginalMounts() {
+        val identity = listOf("/steam/model:/proc/device-tree/model")
+        val shared = listOf("/proc")
+        val original = SessionMounts(shared + identity, identity)
+        val request = JSONObject().put("env", steamEnv(original))
+        val base = SessionSnapshots.hostDir(context).apply { mkdirs() }
+        val slot = SessionSnapshots.newSlot()
+        val staged = SessionSnapshots.beginSave(base, slot)
+        try {
+            File(base, "$slot.new").mkdirs()
+            File(base, "$slot.new/set").writeText("frozen")
+            assertNull(SessionSnapshots.place(base, staged, slot, System.currentTimeMillis(), 1, null, null, File(base, "$slot.input")) {
+                SessionMounts.remember(context, slot, it, original.deckSession)
+            })
+        } finally {
+            SessionSnapshots.endSave(base, slot)
+        }
+        val saved = requireNotNull(SessionSnapshots.saved(context, slot))
+        assertFalse(File(base, "$slot/meta.json").readText().contains(original.deckSession.toString()))
+        assertNull(SessionMounts.restore(context, saved.id, saved.savedAt + 1))
+        assertNull(SessionMounts.restore(context, "another", saved.savedAt))
+        val restored = SessionMounts.restore(context, saved.id, saved.savedAt)
+        SessionMounts.current = SessionMounts(shared + identity, identity, restored)
+        assertEquals(shared + identity, SessionMounts.forRequest(context, request))
+        SessionMounts.current = SessionMounts(shared, emptyList(), restored)
+        assertEquals(shared, SessionMounts.forRequest(context, request))
+        SessionSnapshots.purge(context, slot)
+        assertNull(SessionMounts.restore(context, saved.id, saved.savedAt))
     }
 
     @Test fun outsideTheFastPathOnlyOptedInSteamSessionsAddIdentityEvenAtCapacity() {

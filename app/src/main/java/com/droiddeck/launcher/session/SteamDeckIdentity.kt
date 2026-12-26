@@ -5,6 +5,10 @@ import android.util.Log
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.runtime.ProotFastPath
 import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.StandardCopyOption
 
 internal object SteamDeckIdentity {
     fun addToSession(
@@ -23,11 +27,11 @@ internal object SteamDeckIdentity {
         } else Int.MAX_VALUE
         try {
             val identity = binds(
-                File(sessionRoot, "steam-deck-identity"), SessionState.steamClientArch, enabled, room,
+                File(context.noBackupFilesDir, "steam-deck-identity"), SessionState.steamClientArch, enabled, room,
             )
             if (enabled && identity.isEmpty()) Log.w("SessionService", "Steam Deck identity unavailable this session")
             extraBinds.addAll(identity)
-        } catch (e: java.io.IOException) {
+        } catch (e: IOException) {
             Log.w("SessionService", "Could not prepare Steam Deck identity", e)
         }
     }
@@ -47,11 +51,25 @@ internal object SteamDeckIdentity {
             else -> return emptyList()
         }
         if (properties.size > room) return emptyList()
-        dir.mkdirs()
+        Files.createDirectories(dir.toPath())
+        if (Files.isSymbolicLink(dir.toPath())) throw IOException("Linked Steam Deck identity directory")
         return properties.map { (path, value) ->
             val file = File(dir, path.substringAfterLast('/'))
-            file.writeText(value)
+            stage(file, value)
             "${file.path}:$path"
+        }
+    }
+
+    private fun stage(file: File, value: String) {
+        if (Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS) && !file.canWrite() &&
+            file.length() == value.length.toLong() && file.readText() == value) return
+        val tmp = File.createTempFile("deck", null, file.parentFile)
+        try {
+            tmp.writeText(value)
+            if (!tmp.setReadOnly()) throw IOException("Cannot protect Steam Deck identity")
+            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            tmp.delete()
         }
     }
 }
