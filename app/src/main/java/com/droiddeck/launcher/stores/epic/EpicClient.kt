@@ -361,16 +361,32 @@ object EpicClient {
 
     fun signIn(context: Context, url: String, auto: Boolean): Boolean {
         if (redirectOf(url) == null) return false
+        openPage(context, if (auto) withoutAccountPrompt(url) else url)
+        Log.i(TAG, "sign-in for the Epic Games Launcher: ${StoreLog.redactUrl(url)}")
+        return true
+    }
+
+    fun activate(context: Context, url: String): Boolean {
+        if (!isActivation(url)) return false
+        openPage(context, url)
+        Log.i(TAG, "activation for a running game: ${StoreLog.redactUrl(url)}")
+        return true
+    }
+
+    internal fun isActivation(url: String): Boolean {
+        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+        return uri.scheme == "https" && uri.host in SIGN_IN_HOSTS && uri.userInfo == null && uri.port == -1 && uri.path?.trimEnd('/') in ACTIVATION_PATHS
+    }
+
+    private fun openPage(context: Context, url: String) {
         com.droiddeck.launcher.session.SessionState.openPage(android.os.SystemClock.uptimeMillis()) {
             context.startActivity(
                 Intent(context, StoreLoginActivity::class.java)
                     .putExtra(StoreLoginActivity.EXTRA_STORE, Store.EPIC.id)
-                    .putExtra(StoreLoginActivity.EXTRA_CLIENT_URL, if (auto) withoutAccountPrompt(url) else url)
+                    .putExtra(StoreLoginActivity.EXTRA_CLIENT_URL, url)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
         }
-        Log.i(TAG, "sign-in for the Epic Games Launcher: ${StoreLog.redactUrl(url)}")
-        return true
     }
 
     internal fun withoutAccountPrompt(url: String): String {
@@ -403,6 +419,7 @@ object EpicClient {
     }
 
     internal fun loginFlow(url: String, browserAgent: String): StoreLoginActivity.Flow? {
+        if (isActivation(url)) return Activation(url, browserAgent)
         val redirect = redirectOf(url) ?: return null
         val agent = runCatching { EpicNative.call("auth.config")?.optString("webViewUserAgent") }.getOrNull()?.ifEmpty { null }
         return ClientLogin(url, redirect, agent ?: browserAgent)
@@ -420,6 +437,13 @@ object EpicClient {
             if (deliver(url)) null else activity.getString(R.string.epic_client_sign_in_failed)
     }
 
+    private class Activation(override val startUrl: String, override val userAgent: String) : StoreLoginActivity.Flow {
+        override val browserUrl: String get() = startUrl
+        override fun isRedirect(url: String): Boolean = false
+        override fun finish(activity: StoreLoginActivity, view: android.webkit.WebView, url: String): String? = null
+    }
+
+    private val ACTIVATION_PATHS = setOf("/activate", "/id/activate")
     private val SIGN_IN_HOSTS = setOf("www.epicgames.com", "epicgames.com")
     private val LOOPBACK = setOf("127.0.0.1", "localhost")
 }
