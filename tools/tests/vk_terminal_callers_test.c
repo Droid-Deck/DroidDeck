@@ -128,6 +128,7 @@ void vkp_framegen_completed(void) {}
 void vkp_framegen_timing_submitted(void) { record_timing(TIMING_SUBMITTED); }
 void vkp_framegen_timing_completed(void) { record_timing(TIMING_COMPLETED); }
 void vkp_framegen_timing_aborted(void) { record_timing(TIMING_ABORTED); }
+void vkp_framegen_forget_views(void) {}
 void zfg_discard_history_update(void) {}
 void zfg_commit_history_update(void) {}
 int vkp_framegen_lsfg_npu(void) { return 0; }

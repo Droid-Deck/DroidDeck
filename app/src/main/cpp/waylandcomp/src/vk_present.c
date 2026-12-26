@@ -2348,26 +2348,25 @@ void vkp_image_upload_shm(struct vkp_image *img, const void *data, int stride) {
                (const uint8_t *)data + (size_t)y * stride, rowbytes);
 }
 
+static void drop_storage_view(int i) {
+    if (g_storage_views[i].view && g_dev && g_vk.DestroyImageView) {
+        /* The driver may give the next view this handle: a binding the engine kept for it would draw into the freed image. */
+        vkp_framegen_forget_views();
+        g_vk.DestroyImageView(g_dev, g_storage_views[i].view, NULL);
+    }
+    g_storage_views[i].owner = NULL;
+    g_storage_views[i].image = VK_NULL_HANDLE;
+    g_storage_views[i].view = VK_NULL_HANDLE;
+}
+
 static void forget_storage_view(struct vkp_image *img) {
     if (!img || g_dev_state == -3) return;
-    for (int i = 0; i < VKP_STORAGE_VIEWS_MAX; i++) {
-        if (g_storage_views[i].owner != img) continue;
-        if (g_storage_views[i].view && g_dev && g_vk.DestroyImageView)
-            g_vk.DestroyImageView(g_dev, g_storage_views[i].view, NULL);
-        g_storage_views[i].owner = NULL;
-        g_storage_views[i].image = VK_NULL_HANDLE;
-        g_storage_views[i].view = VK_NULL_HANDLE;
-    }
+    for (int i = 0; i < VKP_STORAGE_VIEWS_MAX; i++)
+        if (g_storage_views[i].owner == img) drop_storage_view(i);
 }
 
 static void clear_storage_views(void) {
-    for (int i = 0; i < VKP_STORAGE_VIEWS_MAX; i++) {
-        if (g_storage_views[i].view && g_dev && g_vk.DestroyImageView)
-            g_vk.DestroyImageView(g_dev, g_storage_views[i].view, NULL);
-        g_storage_views[i].owner = NULL;
-        g_storage_views[i].image = VK_NULL_HANDLE;
-        g_storage_views[i].view = VK_NULL_HANDLE;
-    }
+    for (int i = 0; i < VKP_STORAGE_VIEWS_MAX; i++) drop_storage_view(i);
 }
 
 void vkp_image_forget_storage_view(struct vkp_image *img) {
@@ -2385,11 +2384,8 @@ VkImageView vkp_image_storage_view(struct vkp_image *img) {
         if (g_storage_views[i].owner == img) {
             if (g_storage_views[i].image == img->image && g_storage_views[i].view)
                 return g_storage_views[i].view;
-            if (g_storage_views[i].view && g_vk.DestroyImageView)
-                g_vk.DestroyImageView(g_dev, g_storage_views[i].view, NULL);
-            g_storage_views[i].owner = NULL;
-            g_storage_views[i].image = VK_NULL_HANDLE;
-            g_storage_views[i].view = VK_NULL_HANDLE;
+            vkp_queue_settle();
+            drop_storage_view(i);
         }
         if (empty < 0 && !g_storage_views[i].owner) empty = i;
     }
