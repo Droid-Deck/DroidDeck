@@ -433,7 +433,10 @@ alone would then read as an installed client.
   A directory or file access error keeps a compatible root. Without one,
   the launcher can publish a partial root and retry on the next start.
   If the replacement does not fit, the launcher keeps a compatible
-  Scout root and retries the build on the next start.
+  Scout root and retries the build on the next start. Without one, if
+  the Scout copies leave too little space to save the marker, the
+  launcher retries once with only the base and graphics provider.
+  The launch fails if that runtime does not fit.
   Each start checks the metadata of candidate files, including link
   targets, so an in-place repair can refresh the root even if the version
   did not change. An unchanged start does not read the Scout ELF headers.

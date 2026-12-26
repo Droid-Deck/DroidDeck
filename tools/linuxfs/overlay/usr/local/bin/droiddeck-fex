@@ -1,5 +1,6 @@
 #!/usr/bin/python3 -E
 import contextlib
+import errno
 import fcntl
 import filecmp
 import gzip
@@ -759,11 +760,6 @@ def build_rootfs(base, provider):
           remove_tree(tmp)
           say(retained + ": refresh failed or inputs changed")
           return False
-        if not verified:
-          remove_tree(tmp)
-          stage_base(tmp, base_files, provider_files)
-          scouts, sources = (), "\nscout unavailable"
-          say("discarded unverified Scout libraries; will retry")
         sources += "\nscout incomplete"
       elif not covered:
         # Reconsider a stable but incomplete fallback only when its inputs change.
@@ -774,7 +770,22 @@ def build_rootfs(base, provider):
           say("could not record deferred Scout refresh (%s)" % error)
         say(retained + ": replacement is missing libraries")
         return False
-      write_if_changed(os.path.join(tmp, MARKER), stamp + sources)
+      marker = os.path.join(tmp, MARKER)
+      retry_base = not verified
+      if verified:
+        try:
+          write_if_changed(marker, stamp + sources)
+        except OSError as error:
+          if keep_scout or not scouts or error.errno not in (errno.ENOSPC, errno.EDQUOT):
+            raise
+          say("not enough space for the Scout overlay (%s)" % error)
+          retry_base = True
+      if retry_base:
+        remove_tree(tmp)
+        stage_base(tmp, base_files, provider_files)
+        write_if_changed(marker, stamp + "\nscout unavailable\nscout incomplete")
+        scouts = ()
+        say("rebuilt the x86 runtime without Scout; will retry")
     except OSError as error:
       if not keep_scout:
         raise

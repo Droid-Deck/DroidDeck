@@ -1,4 +1,5 @@
 import contextlib
+import errno
 import gzip
 import io
 import json
@@ -1736,6 +1737,33 @@ class PrepareTest(FexTestCase):
       with mock.patch.dict(G, ROOTFS_LAYOUT=G["ROOTFS_LAYOUT"] + 1, clone=mock.Mock(side_effect=OSError("disk full"))):
         with self.assertRaisesRegex(OSError, "disk full"):
           self.quiet(FEX["prepare"])
+
+    def test_scout_marker_out_of_space_retries_base_only_on_first_build_and_upgrade(self):
+      self.fex_tool()
+      sniper = self.runtime()
+      FEX["materialize"](str(sniper))
+      self.graphics(sniper)
+      library = "lib/i386-linux-gnu/libpng12.so.0"
+      payload = elf_with_soname(3, "libpng12.so.0")
+      self.write(self.steam / "ubuntu12_32/steam-runtime" / library, payload)
+
+      def limited_space(path, *args):
+        marker = Path(path)
+        if marker.name == ".droiddeck-fex" and (marker.parent / library).exists():
+          raise OSError(code, os.strerror(code))
+        return FEX["write_if_changed"](path, *args)
+
+      for revision, code in enumerate((errno.ENOSPC, errno.EDQUOT), start=G["ROOTFS_LAYOUT"]):
+        with self.subTest(code=code), mock.patch.dict(G, ROOTFS_LAYOUT=revision):
+          with mock.patch.dict(G, write_if_changed=limited_space):
+            fex, status = self.quiet(FEX["prepare"])
+          root = Path(fex["rootfs"])
+          self.assertIn("without Scout", status)
+          self.assertFalse((root / library).exists())
+          self.assertIn("scout unavailable", (root / ".droiddeck-fex").read_text())
+          self.assertEqual(b"GLIBC_2.41", (root / "lib/i386-linux-gnu/libc.so.6").read_bytes())
+          self.quiet(FEX["prepare"])
+          self.assertEqual(payload, (root / library).read_bytes())
 
     def test_scout_rejected_after_copy_is_absent_on_first_build_and_upgrade(self):
       self.fex_tool()
