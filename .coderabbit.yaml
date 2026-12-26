@@ -145,11 +145,3 @@ knowledge_base:
       instructions: >-
         Our Proton builds with their Wine, DXVK and FEX parts. Check here before
         a workaround for a Windows game goes into the app or a preload.
-    - repository: Droid-Deck/DroidDeck-Components
-      instructions: >-
-        Builds of gamescope and other session programs that release.env files in
-        this repository pin.
-    - repository: Droid-Deck/Drivers
-      instructions: >-
-        Our Mesa Turnip builds. Check here before a driver fault is worked around
-        in the compositor or the session.
