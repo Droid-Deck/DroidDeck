@@ -2654,7 +2654,7 @@ def main(argv):
     launch_dir = os.environ.get("DD_LAUNCH_DIR", "")
     mac = (sidecar.get("extra") or {}).get("platform") == "mac"
     settled = mac or check_registry(compat_data, running_proton())
-    if launch_dir and cloud_on(sidecar) and store != "ea" and not mac:
+    if launch_dir and cloud_on(sidecar) and store != "ea" and not mac and settled:
         made = create_prefix(compat_data, os.environ.get("DD_STORE_PROTON", ""))
         if made != "present":
             log("cloud %s %s prefix=%s" % (store, game, made))

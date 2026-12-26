@@ -204,6 +204,14 @@ class Prefix(unittest.TestCase):
                 (pfx / "user.reg").write_text("WINE REGISTRY Version 2\n")
                 self.assertTrue(store.check_registry(tmp, "/proton"))
 
+    def test_a_damaged_registry_without_a_replacement_is_not_settled(self):
+        damaged = self.reg.parent / 'system.reg'
+        damaged.write_bytes(b'')
+        env = {'DD_WINE_SERVER_BASE': str(self.compat / 'wine')}
+        with patch.dict(os.environ, env), contextlib.redirect_stderr(io.StringIO()):
+            self.assertFalse(store.check_registry(str(self.compat), '/proton'))
+        self.assertEqual(b'', damaged.read_bytes())
+
     def test_wines_browser_is_the_hand_off_by_its_path(self):
         self.assertEqual('browser-set', store.provision_prefix(str(self.compat)))
         text = self.reg.read_text()
@@ -436,6 +444,21 @@ class CloudHooks(unittest.TestCase):
                 self.assertEqual(store.STORE_GAME, store.main([program]))
                 self.assertEqual(0, store.main(['--exited', '--code', '0', program]))
             self.assertEqual(['cloud-down', 'cloud-up'], asked)
+
+    def test_no_prefix_is_made_for_cloud_saves_while_the_registry_waits_for_a_repair(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = game(root, store_id='ubisoft', ident='space-1')
+            sc = json.loads((folder / '.droiddeck-store.json').read_text()); sc['extra'] = {'productId': '109'}
+            (folder / '.droiddeck-store.json').write_text(json.dumps(sc))
+            for settled in (False, True):
+                with self.subTest(settled), patch.dict(os.environ, {'DD_LAUNCH_DIR': str(Path(root) / 'session')}), \
+                        patch.object(store, 'check_registry', return_value=settled), \
+                        patch.object(store, 'ask', return_value={'ok': True}), \
+                        patch.object(store, 'prepare_ubisoft', return_value='ready'), \
+                        patch.object(store, 'log'), \
+                        patch.object(store, 'create_prefix', return_value='present') as create:
+                    store.main([str(folder / '.droiddeck-launch.bat')])
+                    self.assertEqual(settled, create.called)
 
     def test_a_cloud_request_that_cannot_be_written_still_starts_the_game_and_uploads_on_exit(self):
         with tempfile.TemporaryDirectory() as root:

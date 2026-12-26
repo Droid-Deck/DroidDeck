@@ -189,11 +189,11 @@ def start(folder, appid, installer, game):
         if journal.get("phase") != "patch-ready":
             raise ValueError("The patch must be selected again before it can run")
         idle(folder, appid, game)
-        journal["phase"] = "patch-starting"
-        write(root / "operation.json", journal)
+        journal.update(phase="patch-starting", attempt=os.urandom(16).hex())
         write(root / "patch-status.json", {"state": "starting", "startedAt": time.time()})
+        write(root / "operation.json", journal)
         with (root / "patch.log").open("ab") as log:
-            subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "run", folder, appid, installer, game],
+            subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "run", folder, appid, installer, game, journal["attempt"]],
                              stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, close_fds=True)
     return 0
 
@@ -225,7 +225,7 @@ def status(folder):
             result = read(path)
             if lost(result):
                 journal = read(root / "operation.json")
-                if journal.get("phase") == "patch-starting":
+                if journal.get("phase") in ("patch-ready", "patch-starting"):
                     result = not_applied(root, journal, "The patch helper ended before the installer started; the patch was not applied")
                 else:
                     result = {"state": "uncertain", "reason": "The patch helper ended without a confirmed result; verify recovery before retrying"}
@@ -236,12 +236,12 @@ def status(folder):
     return 0
 
 
-def run_patch(folder, appid, installer, game):
+def run_patch(folder, appid, installer, game, attempt=None):
     root = control(folder)
     with lock_file(root) as stream:
         fcntl.lockf(stream, fcntl.LOCK_EX)
         journal = read(root / "operation.json")
-        if journal.get("phase") != "patch-starting":
+        if journal.get("phase") != "patch-starting" or journal.get("attempt") != attempt:
             print("The patch is already running or needs recovery", file=sys.stderr)
             return 1
         try:
@@ -365,7 +365,7 @@ def main(argv):
         return status(argv[1])
     if len(argv) == 5 and argv[0] == "start":
         return start(*argv[1:])
-    if len(argv) == 5 and argv[0] == "run":
+    if len(argv) == 6 and argv[0] == "run":
         return run_patch(*argv[1:])
     raise ValueError("Invalid GOG maintenance command")
 

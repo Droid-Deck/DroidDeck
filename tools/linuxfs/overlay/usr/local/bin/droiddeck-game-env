@@ -3152,6 +3152,11 @@ def finish_repair(prefix_path, files):
     if replaced:
         write_component_registry(prefix_path, replaced, component_registry(kept.get(WINCOMPONENTS_STATE))[1])
         restore_records(pfx, kept, earlier, replaced, unfinished)
+    abandoned = plan.keys() - replaced.keys() - unfinished
+    for record, hives in hive_records(pfx, earlier):
+        if record in earlier and abandoned & set(hives) and not (replaced.keys() | unfinished) & set(hives) \
+                and not (pfx / record).exists():
+            write_synced(pfx / record, earlier[record], 0o644)
     if not unfinished:
         (pfx / HIVE_REPAIR).unlink()
         for name in plan:

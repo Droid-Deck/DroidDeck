@@ -9,6 +9,7 @@ import subprocess
 import sys
 import stat
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -235,6 +236,44 @@ class GogMaintenance(unittest.TestCase):
                 spawn.assert_not_called()
                 self.assertEqual({"state": state}, G["read"](self.control / "patch-status.json"))
                 self.assertEqual(phase, G["read"](self.control / "operation.json")["phase"])
+
+    def test_a_worker_of_an_earlier_start_leaves_the_next_one_alone(self):
+        G["write"](self.control / "operation.json", {"phase": "patch-starting", "attempt": "second"})
+        G["write"](self.control / "patch-status.json", {"state": "starting"})
+        checked = mock.Mock(side_effect=ValueError("no patch"))
+        with mock.patch.dict(G, {"validate_installer": checked}):
+            self.assertEqual(1, G["run_patch"](str(self.folder), "1", "old.exe", "game.exe", "first"))
+            checked.assert_not_called()
+            self.assertEqual("patch-starting", G["read"](self.control / "operation.json")["phase"])
+            G["run_patch"](str(self.folder), "1", "new.exe", "game.exe", "second")
+        checked.assert_called_once()
+
+    def test_a_start_hands_its_identity_to_the_worker(self):
+        G["write"](self.control / "operation.json", {"phase": "patch-ready", "attempt": "earlier"})
+        with mock.patch.dict(G, {"validate_installer": mock.Mock(), "idle": mock.Mock()}), \
+                mock.patch.object(G["subprocess"], "Popen") as spawn:
+            G["start"](str(self.folder), "1", "patch.exe", "game.exe")
+        attempt = G["read"](self.control / "operation.json")["attempt"]
+        self.assertNotEqual("earlier", attempt)
+        with mock.patch.dict(G, {"run_patch": mock.Mock(return_value=0)}):
+            G["main"](spawn.call_args.args[0][2:])
+            G["run_patch"].assert_called_once_with(str(self.folder), "1", "patch.exe", "game.exe", attempt)
+
+    def test_a_start_or_a_refusal_cut_short_stays_ready(self):
+        G["write"](self.control / "operation.json", {"phase": "patch-ready"})
+        real = G["write"]
+        def cut(path, value):
+            if path.name == "operation.json":
+                raise OSError("stopped")
+            real(path, value)
+        with mock.patch.dict(G, {"validate_installer": mock.Mock(), "idle": mock.Mock(), "write": cut}), \
+                mock.patch.object(G["subprocess"], "Popen") as spawn:
+            self.assertRaises(OSError, G["start"], str(self.folder), "1", "patch.exe", "game.exe")
+            spawn.assert_not_called()
+        with mock.patch.object(G["time"], "time", return_value=time.time() + 100):
+            G["status"](str(self.folder))
+        self.assertEqual("failed", G["read"](self.control / "patch-status.json")["state"])
+        self.assertEqual("patch-ready", G["read"](self.control / "operation.json")["phase"])
 
     def test_a_refusal_before_the_installer_lets_the_patch_be_tried_again(self):
         G["write"](self.control / "operation.json", {"phase": "patch-starting"})

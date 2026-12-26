@@ -7488,6 +7488,34 @@ class UnreadableRegistryTest(unittest.TestCase):
         self.assertTrue(MODULE["guard_registry"](*args))
         self.assertEqual({}, json.loads(state.read_text())["registry"])
 
+    def test_records_removed_for_a_file_wine_saved_again_come_back(self):
+        record, other = self.pfx / ".droiddeck-ea-registry-1", self.pfx / "winetricks.log"
+        real = MODULE["write_synced"]
+        args = (str(self.compat), str(self.tool / "proton"), self.env)
+        self.hives(self.GOOD)
+        self.guard()
+        for saved in (("system.reg", "user.reg", "userdef.reg"), ("user.reg",)):
+            with self.subTest(saved):
+                self.hives(b"")
+                record.write_bytes(b"live")
+                other.write_bytes(b"live")
+
+                def full(path, data, mode):
+                    if path.name in self.HIVES:
+                        raise OSError("no space")
+                    real(path, data, mode)
+
+                with mock.patch.dict(MODULE["restore_hives"].__globals__, write_synced=full), contextlib.redirect_stderr(io.StringIO()):
+                    self.assertFalse(MODULE["guard_registry"](*args))
+                self.assertFalse(record.exists())
+                for name in saved:
+                    (self.pfx / name).write_bytes(self.GOOD + b"[Saved by Wine]\n")
+                with contextlib.redirect_stderr(io.StringIO()):
+                    self.assertTrue(MODULE["guard_registry"](*args))
+                self.assertEqual(len(saved) == 3, record.exists())
+                self.assertEqual(len(saved) == 3, other.exists())
+                self.assertFalse((self.pfx / ".droiddeck-registry-repair.zip").exists())
+
     def test_a_copy_that_cannot_be_unpacked_is_passed_over(self):
         self.template()
         self.hives(self.GOOD)
