@@ -85,6 +85,7 @@ public final class Downloader {
     static final long ABANDONED_MS = 7L * 24 * 3600_000L;
     private static final ThreadLocal<String> LAST_FAILURE = new ThreadLocal<>();
     private static final ThreadLocal<Boolean> LAST_REJECTED = new ThreadLocal<>();
+    private static final ThreadLocal<Boolean> LAST_MISSING = new ThreadLocal<>();
 
     private Downloader() {}
 
@@ -98,8 +99,7 @@ public final class Downloader {
     }
 
     public static boolean lastMissing() {
-        String failure = LAST_FAILURE.get();
-        return lastRejected() && failure != null && (failure.endsWith(": HTTP 404") || failure.endsWith(": HTTP 410"));
+        return Boolean.TRUE.equals(LAST_MISSING.get());
     }
 
     /** Whether this thread's last download failed in a way that trying again can fix: not by a bad or missing file or a full disk. */
@@ -295,6 +295,7 @@ public final class Downloader {
     private static Transfer transfer(String original, List<String> sources, File destination, boolean resume,
                                      String expectedSha256, java.util.function.BooleanSupplier cancelled,
                                      MonotonicProgress progressReporter) {
+        LAST_MISSING.remove();
         ACTIVE_DOWNLOADS.incrementAndGet();
         try {
             if (resume && finishedEarlier(destination, expectedSha256)) {
@@ -364,6 +365,7 @@ public final class Downloader {
                         }
                         if (result.outcome == Outcome.FATAL && source.equals(original)) {
                             LAST_REJECTED.set(true);
+                            LAST_MISSING.set(true);
                             return Transfer.STOPPED;
                         }
                         if (result.outcome == Outcome.RETRY && sources.size() > 1 && resume

@@ -105,6 +105,17 @@ class DownloaderFailureTest {
         assertFalse(missingAfter("404 Not Found", "503 Service Unavailable"))
     }
 
+    @Test fun aMirrorWithoutTheFileIsNotReportedAsMissing() {
+        serve("200 OK", "wrong".toByteArray()).use { original ->
+            serve("404 Not Found").use { mirror ->
+                val urls = listOf(original, mirror).map { "http://127.0.0.1:${it.localPort}/pack.tar.zst" }
+                assertFalse(Downloader.downloadCandidates(urls.first(), urls, File(dir, "file"), false, "0".repeat(64), null))
+            }
+        }
+        assertTrue(Downloader.lastRejected())
+        assertFalse(Downloader.lastMissing())
+    }
+
     @Test fun aLaterSuccessIsNotMissing() {
         assertTrue(missingAfter("404 Not Found"))
         serve("200 OK", "data".toByteArray()).use { server ->
