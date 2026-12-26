@@ -98,12 +98,14 @@ class NativeHookGoExecTest(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def run_program(self, *child_env, loader="libddexec.so", real_exe=None, without_linker=False, **extra):
+    def run_program(self, *child_env, loader="libddexec.so", real_exe=None, without_linker=False, linker=None, **extra):
         with tempfile.TemporaryDirectory(dir=self.tmp.name) as folder:
             started = Path(folder) / loader
             shutil.copy2(self.built_loader, started)
             env = {k: v for k, v in os.environ.items() if not k.startswith(("DDNATV_", "LD_"))}
-            env.update(NOT_DDNATV_REAL_EXE="/wrong", DDNATV_REAL_EXE=str(real_exe or self.program), OWN="parent", **extra)
+            env.update(NOT_DDNATV_REAL_EXE="/wrong", OWN="parent", **extra)
+            if real_exe != "":
+                env["DDNATV_REAL_EXE"] = str(real_exe or self.program)
             running = subprocess.Popen([*self.prefix, str(started), str(self.program), "go-exec", *child_env],
                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                        text=True, env=env)
@@ -113,13 +115,18 @@ class NativeHookGoExecTest(unittest.TestCase):
             recorder.chmod(0o755)
             recorder.replace(started)
             hidden = self.ldso.with_name("hidden")
-            if without_linker:
+            if linker is None and loader == "libddexec.so" and "MANY" not in extra:
+                linker = self.built_loader.read_bytes()
+            replaced = without_linker or linker is not None
+            if replaced:
                 self.ldso.rename(hidden)
+                if not without_linker:
+                    self.ldso.write_bytes(linker)
             try:
                 out, _ = running.communicate("\n", timeout=120)
             finally:
-                if without_linker:
-                    hidden.rename(self.ldso)
+                if replaced:
+                    hidden.replace(self.ldso)
             return str(started), exe, out.splitlines()
 
     def started_through(self, loader, own):
@@ -164,6 +171,9 @@ class NativeHookGoExecTest(unittest.TestCase):
     def test_the_program_sees_itself_as_its_executable(self):
         self.assertEqual(self.run_program()[1], "/usr/bin/go-exec")
 
+    def test_the_loader_is_never_reported_as_the_executable(self):
+        self.assertEqual(self.run_program(real_exe="")[1], "")
+
     def test_the_executable_is_found_behind_a_long_environment(self):
         self.assertEqual(self.run_program(A_LONG="x" * 40000)[1], "/usr/bin/go-exec")
 
@@ -176,6 +186,13 @@ class NativeHookGoExecTest(unittest.TestCase):
 
     def test_a_missing_linker_is_reported_to_the_program(self):
         self.assertEqual(self.run_program(without_linker=True)[2], ["no such file or directory"])
+
+    def test_a_linker_that_is_not_a_program_is_reported_to_the_program(self):
+        whole = self.built_loader.read_bytes()
+        for name, linker in (("empty", b""), ("cut", whole[:40]), ("text", b"#!/bin/sh\n" * 20), ("zeros", bytes(4096)),
+                             ("another processor", whole[:18] + b"\x3e\0" + whole[20:])):
+            with self.subTest(name):
+                self.assertEqual(self.run_program(linker=linker)[2], ["exec format error"])
 
     def test_without_the_loader_a_long_argument_list_still_uses_the_linker(self):
         self.assertEqual(self.run_program(loader="other-loader", MANY="987")[2][0], f"self={self.ldso}")

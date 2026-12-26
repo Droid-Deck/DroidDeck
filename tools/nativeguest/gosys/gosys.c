@@ -19,6 +19,7 @@ typedef int64_t i64;
 typedef uint64_t u64;
 typedef uint32_t u32;
 typedef uint16_t u16;
+typedef uint8_t u8;
 
 #define AT_FDCWD (-100)
 #define SLOT_PATH_A 0u
@@ -484,6 +485,20 @@ static int find_exec_loader(char *buf, u64 cap) {
     return 1;
 }
 
+static i64 check_linker(const char *path, char *head) {
+    i64 fd = sc(NR_OPENAT, AT_FDCWD, (i64)path, 02000000, 0, 0, 0);
+    if (fd < 0) return fd;
+    i64 n;
+    do n = sc(NR_READ, fd, (i64)head, 64, 0, 0, 0); while (n == -4);
+    sc(NR_CLOSE, fd, 0, 0, 0, 0, 0);
+    if (n < 0) return n;
+    static const char elf64_le[] = "\177ELF\2\1\1";
+    if (n < 64) return -8;
+    for (u64 i = 0; i < sizeof(elf64_le) - 1; i++)
+        if (head[i] != elf64_le[i]) return -8;
+    return head[16] == 3 && !head[17] && (u8)head[18] == 183 && !head[19] ? 0 : -8;
+}
+
 static i64 own_env_value(const char *key, char *out, u64 cap, char *chunk) {
     i64 fd = sc(NR_OPENAT, AT_FDCWD, (i64) "/proc/self/environ", 02000000, 0, 0, 0);
     if (fd < 0) return 0;
@@ -583,7 +598,7 @@ static i64 with_execve(const struct gosys_hdr *h, u32 *held, i64 a0, i64 a1, i64
     int has_loader = argc + 14 <= ARGV_CAP && find_exec_loader(loader, LOADER_CAP);
     if (argc + 12 > ARGV_CAP) return sc(NR_EXECVE, (i64)p, a1, a2, 0, 0, 0);
     if (has_loader) {
-        r = sc(NR_FACCESSAT, AT_FDCWD, (i64)h->ldso, 0, 0, 0, 0);
+        r = check_linker(h->ldso, slot + SLOT_ENV);
         if (r < 0) return r;
     }
 
@@ -672,11 +687,10 @@ static i64 with_paths(const struct gosys_hdr *h, u32 *held, i64 nr, i64 *a, int 
         i64 n = sc(NR_READLINKAT, a[0], a[1], (i64)real, SLOT_PATH_CAP, 0, 0);
         if (n > 0 && is_exec_loader(real, n)) {
             n = own_env_value("DDNATV_REAL_EXE=", real, SLOT_PATH_CAP, slot + SLOT_ENV);
+            if (n <= 0) return -2;
             n = unmap_prefix(h, real, n, 0);
-            if (n > 0) {
-                r = n < a[3] ? n : a[3];
-                mcopy((char *)a[2], real, (u64)r);
-            }
+            r = n < a[3] ? n : a[3];
+            mcopy((char *)a[2], real, (u64)r);
             return r;
         }
     }

@@ -189,14 +189,18 @@ static int go_lock(int fd) {
     return 1;
 }
 
+static int go_same_file(int a, int b) {
+    struct stat x, y;
+    return syscall(SYS_fstat, a, &x) == 0 && syscall(SYS_fstat, b, &y) == 0 && x.st_dev == y.st_dev && x.st_ino == y.st_ino;
+}
+
 static int go_open_for_write(int fd, const struct stat *st, const char *path, int *made_writable) {
     int wfd = open(path, O_WRONLY | O_CLOEXEC);
     if (wfd < 0 && errno == EACCES && fchmod(fd, (st->st_mode | S_IWUSR) & 07777) == 0) {
         *made_writable = 1;
         wfd = open(path, O_WRONLY | O_CLOEXEC);
     }
-    struct stat now;
-    if (wfd >= 0 && (fstat(wfd, &now) != 0 || now.st_dev != st->st_dev || now.st_ino != st->st_ino)) {
+    if (wfd >= 0 && !go_same_file(fd, wfd)) {
         close(wfd);
         errno = ESTALE;
         return -1;
