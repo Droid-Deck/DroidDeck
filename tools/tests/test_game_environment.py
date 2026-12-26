@@ -7040,6 +7040,19 @@ class SharedDataHealTest(unittest.TestCase):
       self.assertEqual(0o444, self.mode(tool))
       self.assertNotIn("user.wine.sd", os.listxattr(tool))
 
+    def test_install_folder_cleanup_without_a_prefix_journal_never_borrows_permissions(self):
+      writable = self.root / "writable"
+      locked = self.root / "locked"
+      for entry in (writable, locked):
+        entry.touch()
+        self.own(entry, self.STALE)
+      locked.chmod(0o400)
+      with patch("os.chmod") as change:
+        self.assertEqual(([], ["writable"]), MODULE["heal_shared_data_locked"](self.root))
+        change.assert_not_called()
+      self.assertIn("user.wine.sd", os.listxattr(locked))
+      self.assertNotIn("user.wine.sd", os.listxattr(writable))
+
     def test_unrecordable_permission_grant_leaves_the_read_only_entry_alone(self):
       tool = self.root / "Tool.exe"
       tool.touch()

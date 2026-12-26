@@ -145,6 +145,8 @@ prefix. Repair copies a foreign DLL to a backup before replacing it with
 an absolute link, so an interruption does not remove the original name.
 When the user switches tools, a link to an earlier Proton build with a
 backup is checked even if the old build is still installed.
+Battle.net repairs install folder permissions before clearing stale Windows
+owners. That walk has no prefix journal and cannot grant temporary access.
 The prefix lock also protects pending links and temporary ProgramData
 permissions. Repair reserves a record before it grants a temporary permission.
 It then records the file's change time to confirm the grant. If confirmation

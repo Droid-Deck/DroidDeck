@@ -3063,6 +3063,8 @@ def heal_wine_entry(path, name, is_dir, user, journals, interrupted):
     def with_permission(bit, operation):
       if mode & bit:
         return operation()
+      if not journals:
+        raise PermissionError("cannot grant temporary access without a Wine mode journal")
       # A read-only entry cannot hold its own recovery marker before chmod.
       key = f"{WINE_MODE_PREFIX}{entry.st_dev}.{entry.st_ino}"
       identity = wine_entry_identity(path, entry)
@@ -3120,7 +3122,7 @@ def heal_shared_data(prefix):
         os.close(lock)
 
 
-def heal_shared_data_locked(root, journals):
+def heal_shared_data_locked(root, journals=()):
     interrupted = {}
     for journal in journals:
       try:
