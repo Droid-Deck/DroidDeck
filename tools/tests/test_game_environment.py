@@ -7096,6 +7096,37 @@ class UnreadableRegistryTest(unittest.TestCase):
                     self.assertEqual(7, MODULE["main"]())
                 self.assertEqual(renewed, kept)
 
+    def test_a_repair_another_launch_leaves_behind_is_finished_before_the_game_starts(self):
+        for repairs, starts in ((True, ["guard", "components", "guard", "components", "keep", "start"]),
+                                (False, ["guard", "components", "guard", "start"])):
+            with self.subTest(repairs=repairs):
+                steps = []
+                compat = self.root / ("compatdata/%d" % (41 + repairs))
+                (compat / "pfx").mkdir(parents=True)
+                journal = compat / "pfx" / MODULE["HIVE_REPAIR"]
+
+                def guard(*args, keep=False):
+                    steps.append("keep" if keep else "guard")
+                    if repairs:
+                        journal.unlink(missing_ok=True)
+                    return not journal.exists()
+
+                def components(*args):
+                    steps.append("components")
+                    if steps.count("components") > 1:
+                        return ""
+                    journal.write_bytes(b"left")
+                    return None
+
+                stubs = launch_stubs({"win_components": components, "guard_registry": guard,
+                                      "start": lambda *args: steps.append("start") or 7})
+                environment = {"HOME": str(self.root), "SteamGameId": "42", "STEAM_COMPAT_DATA_PATH": str(compat)}
+                command = ["game-env", "/stock/proton", "waitforexitandrun", "/game/game.exe"]
+                with patch.dict(os.environ, environment, clear=True), patch.object(sys, "argv", command), \
+                        patch.dict(MODULE["main"].__globals__, stubs):
+                    self.assertEqual(7, MODULE["main"]())
+                self.assertEqual(starts, steps)
+
     def test_the_records_go_back_with_the_registry_they_describe(self):
         self.template()
         self.hives(self.GOOD)
@@ -7305,6 +7336,19 @@ class UnreadableRegistryTest(unittest.TestCase):
             module["wait_for_pending"] = lambda _: True
             self.assertEqual("d3d9=n", MODULE["win_components"](str(self.compat), "1"))
         self.assertEqual(1, len(applied))
+
+    def test_components_leave_a_damaged_registry_alone_when_nothing_can_repair_it(self):
+        applied = []
+        module = {"wait_for_pending": lambda _: True, "apply": lambda *a, **k: applied.append(a) or ([], []),
+                  "overrides_value": lambda names: "d3d9=n"}
+        self.hives(self.GOOD)
+        damaged = self.GOOD[:-1] + b"[Cut"
+        (self.pfx / "system.reg").write_bytes(damaged)
+        with mock.patch.object(MODULE["win_components"].__globals__["runpy"], "run_path", return_value=module), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertIsNone(MODULE["win_components"](str(self.compat), "1"))
+        self.assertEqual([], applied)
+        self.assertEqual(damaged, (self.pfx / "system.reg").read_bytes())
 
     def test_components_wait_when_the_unfinished_mark_cannot_be_written(self):
         applied = []

@@ -1054,7 +1054,7 @@ def win_components(compat, app_id, proton=None, env=None, program=None):
         module = runpy.run_path(str(Path(__file__).resolve().parent / "droiddeck-wincomponents"))
         waited = module["wait_for_pending"](app_id)
         lock = prefix_lock(compat)
-        if not registry_settled(Path(compat) / "pfx", env or os.environ):
+        if not registry_settled(Path(compat) / "pfx"):
             raise OSError("registry waits for a repair")
         note_components(compat, False)
         names, notes = module["apply"](compat.rstrip("/"), app_id, wait=lambda *_: waited, proton=proton, env=env or os.environ,
@@ -3216,8 +3216,8 @@ def readable_hives(pfx):
     return all(data is None or whole_hive(data) for data in found)
 
 
-def registry_settled(pfx, env):
-    return not (pfx / HIVE_REPAIR).exists() and (readable_hives(pfx) or not _wineserver_running(pfx, env))
+def registry_settled(pfx):
+    return not (pfx / HIVE_REPAIR).exists() and readable_hives(pfx)
 
 
 def guard_registry(prefix_path, proton, env, keep=False):
@@ -3241,7 +3241,7 @@ def guard_registry(prefix_path, proton, env, keep=False):
             return False
     finally:
         os.close(lock)
-    return registry_settled(pfx, env)
+    return registry_settled(pfx)
 
 
 def heal_prefix(prefix_path, proton, env):
@@ -3896,11 +3896,14 @@ def main():
                 launch_config_valid = False
         if not launch_config_valid:
             print("droiddeck-game-env: invalid configuration; using inherited environment", file=sys.stderr)
-    settled = not prefix_path or guard_registry(prefix_path, command[0], effective_env)
-    if not settled:
-        components = None
-    elif waiting:
-        components = win_components(prefix_path, app_id, command[0], effective_env, command[2] if len(command) > 2 else None)
+    for _ in range(2):
+        settled = not prefix_path or guard_registry(prefix_path, command[0], effective_env)
+        if not settled:
+            components = None
+        elif waiting:
+            components = win_components(prefix_path, app_id, command[0], effective_env, command[2] if len(command) > 2 else None)
+        if not prefix_path or not (Path(prefix_path) / "pfx" / HIVE_REPAIR).exists():
+            break
     prepared = components is not None
     if prefix_path and command:
         heal_prefix(prefix_path, command[0], effective_env)
