@@ -225,10 +225,10 @@ class MachlatorToolTest(unittest.TestCase):
         # gamescope reports a shortcut by its compatdata folder's name, since Steam passes no app id.
         self.assertTrue((self.tmp / "apps").read_text().startswith("2968465441 "))
 
-    def how_it_ended(self, script, stop=False):
+    def how_it_ended(self, script, stop=False, marker="echo playing\n"):
         if shutil.which("bash") is None or os.name == "nt":
             self.skipTest("needs bash")
-        self.make_runtime("#!/bin/sh\necho playing\n" + script)
+        self.make_runtime("#!/bin/sh\n" + marker + script)
         launcher = self.tmp / "machlator-tool"
         launcher.write_text(COMPAT["MAC_LAUNCHER_SH"].replace(COMPAT["MAC_RUNTIME"], str(self.runtime)))
         launcher.chmod(0o755)
@@ -259,7 +259,7 @@ class MachlatorToolTest(unittest.TestCase):
 
     def test_a_game_that_ends_itself_on_a_stop_keeps_its_exit_code(self):
         self.assertEqual((3, ["playing", "\nmachlator: the game ended with exit code 3 after a stop request\n"]),
-                         self.how_it_ended("trap 'exit 3' TERM\nwhile :; do sleep 0.02; done\n", stop=True))
+                         self.how_it_ended("trap 'exit 3' TERM\necho playing\nwhile :; do sleep 0.02; done\n", stop=True, marker=""))
 
     def test_a_game_without_saves_to_sync_just_runs(self):
         self.assertEqual(self.store_launch(0), (3, ["Game.app", "game Game.app"]))
