@@ -97,6 +97,7 @@ class SessionService : Service() {
     private var activityDisplayId = Display.DEFAULT_DISPLAY
     private var xrActivityVisible = false
     private var signInHold = false
+    private var signInNeedsSession = false
     private val browserHandoff = BrowserHandoff(BROWSER_HANDOFF_TIMEOUT_MS)
     private val browserHandoffExpired = Runnable {
         suspendAttemptFailed = false
@@ -342,9 +343,11 @@ class SessionService : Service() {
             }
             ACTION_SIGN_IN_HOLD -> {
                 val hold = intent?.getBooleanExtra(EXTRA_HOLD, false) == true
-                if (hold == signInHold) return START_NOT_STICKY
+                val resumes = hold && intent?.getBooleanExtra(EXTRA_HOLD_RESUMES, true) != false
+                if (hold == signInHold && !resumes) return START_NOT_STICKY
                 signInHold = hold
-                if (hold) {
+                signInNeedsSession = hold && (resumes || signInNeedsSession)
+                if (resumes) {
                     manualPauseRequested = false
                     manualHold = false
                     SessionState.manualPause = false
@@ -391,7 +394,7 @@ class SessionService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_PAUSE_NOW -> {
-                if (!SessionState.running || SessionState.suspended || signInHold) return START_NOT_STICKY
+                if (!SessionState.running || SessionState.suspended || signInNeedsSession) return START_NOT_STICKY
                 manualHold = true
                 SessionState.manualPause = true
                 suspendAttemptFailed = false
@@ -448,6 +451,7 @@ class SessionService : Service() {
         activityVisible = true
         xrActivityVisible = false
         signInHold = false
+        signInNeedsSession = false
         browserHandoff.clear()
         mainHandler.removeCallbacks(browserHandoffExpired)
         sessionDisplayId = intent?.getIntExtra(EXTRA_DISPLAY_ID, Display.DEFAULT_DISPLAY) ?: Display.DEFAULT_DISPLAY
@@ -3507,6 +3511,7 @@ class SessionService : Service() {
         private const val ACTION_XR_ACTIVITY_HIDDEN = "com.droiddeck.launcher.XR_ACTIVITY_HIDDEN"
         private const val ACTION_SIGN_IN_HOLD = "com.droiddeck.launcher.SIGN_IN_HOLD"
         private const val EXTRA_HOLD = "hold"
+        private const val EXTRA_HOLD_RESUMES = "holdResumes"
         private const val ACTION_BROWSER_HANDOFF = "com.droiddeck.launcher.BROWSER_HANDOFF"
         private const val BROWSER_HANDOFF_TIMEOUT_MS = 10 * 60_000L
         private const val ACTION_TRACK_AUXILIARY = "com.droiddeck.launcher.TRACK_AUXILIARY"
@@ -3647,9 +3652,13 @@ class SessionService : Service() {
             context.startService(Intent(context, SessionService::class.java).setAction(action))
         }
 
-        fun holdForSignIn(context: Context, hold: Boolean) {
+        fun holdForSignIn(context: Context, hold: Boolean, resume: Boolean = true) {
             if (!SessionState.running) return
-            context.startService(Intent(context, SessionService::class.java).setAction(ACTION_SIGN_IN_HOLD).putExtra(EXTRA_HOLD, hold))
+            context.startService(
+                Intent(context, SessionService::class.java).setAction(ACTION_SIGN_IN_HOLD)
+                    .putExtra(EXTRA_HOLD, hold)
+                    .putExtra(EXTRA_HOLD_RESUMES, resume),
+            )
         }
 
         fun holdForBrowserHandoff(context: Context) {
