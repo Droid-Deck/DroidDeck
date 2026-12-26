@@ -442,7 +442,10 @@ object SessionPerformanceLog {
         val original = token.output
         val active = output
         var deletedCsvs = 0
-        if (active != null && active == original &&
+        // Clear Logs must not revoke benchmark consent or interrupt a recording that is
+        // still active. The active output is excluded from the captured deletion set below.
+        val preserveActiveRecording = active != null && active == original && executor != null
+        if (active != null && active == original && !preserveActiveRecording &&
             (generation == token.generation || executor == null)) {
             if (executor != null) stopLocked()
             if (active.isFile) {
@@ -473,8 +476,8 @@ object SessionPerformanceLog {
                 }.getOrNull() == token.outputFileKey
         }
         val candidates = LinkedHashSet<File>().apply {
-            addAll(token.standaloneFiles)
-            detachedRetainedOutput?.let(::add)
+            addAll(token.standaloneFiles.filterNot { preserveActiveRecording && it == active })
+            detachedRetainedOutput?.takeUnless { preserveActiveRecording && it == active }?.let(::add)
             capturedPublishedNames.forEach { base ->
                 directory.listFiles { file ->
                     file.isFile && file.extension == "csv" && file.name.startsWith("$base-")

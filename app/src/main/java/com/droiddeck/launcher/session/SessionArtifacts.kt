@@ -783,7 +783,9 @@ object SessionArtifacts {
             val newest = dir == latestPreviousSession
             val dirKey = folderKey(dir)
             if (!enterScrub(dirKey)) continue
-            val cancelled = { isCancelledKey(dirKey) }
+            // Clear Logs can race with the snapshot above. Treat its durable marker as
+            // cancellation so a collector that has not registered yet cannot repopulate the folder.
+            val cancelled = { isCancelledKey(dirKey) || File(dir, DIAGNOSTICS_CLEARED_MARKER).exists() }
             val shouldStop = { cancelled() || (stopWhenSessionStarts && SessionState.running) }
             try {
                 if (cancelled() || !dir.isDirectory) continue
