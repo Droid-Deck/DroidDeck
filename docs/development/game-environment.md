@@ -170,8 +170,8 @@ another program does not enable this workaround. A single-player launch locks
 that directory until Proton exits, even when the DLL is already installed.
 Proton inherits the lock so that it can keep it if the launcher stops first.
 If a second launch cannot get the lock, it stops. Try again after the
-first launch exits. The `run` verb and launches with staging disabled take
-a shared lock on the same verified installation. This includes virtual
+first launch exits. The `run` verb, `--attach` (`runinprefix`), and launches
+with staging disabled take a shared lock. This includes virtual
 desktops, a different prefix or client, and x86-64 Proton through FEX.
 The FEX route never stages the loader. The FEX child inherits both the install
 lock and any tool locks from the Proton wrapper. Readers cannot borrow a temporary DLL

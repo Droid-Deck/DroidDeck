@@ -925,6 +925,25 @@ class ProtonRunTest(Temp):
             with loader(command, env):
               self.fail("a reader borrowed a live loader")
 
+    def test_cod4_attachment_is_a_reader_even_for_the_original_prefix(self):
+      program = self.game("7940", "Call of Duty 4", "iw3sp.exe")
+      program.write_bytes(pe(0x14C))
+      self.write("Steam/legacycompat/Steam.dll", pe(0x14C))
+      _, calls, _ = self.run_main(["--attach", "7940", "--", str(program)])
+      _, command, env = calls[0]
+      self.assertEqual("runinprefix", command[1])
+      game = runpy.run_path(str(BIN / "droiddeck-game-env"))
+      loader = game["legacy_steam_dll"]
+      writer = [command[0], "waitforexitandrun", str(program)]
+      with mock.patch.dict(os.environ, dict(env, DD_COD4_CLIENT_V1=str(self.root)), clear=True):
+        with loader(command, env) as reader:
+          self.assertTrue(reader)
+          self.assertFalse((program.parent / "Steam.dll").exists())
+          with self.assertRaisesRegex(game["SteamLoaderError"], "already running"), loader(writer, env):
+            self.fail("a writer entered during an attachment")
+        with loader(writer, env), self.assertRaisesRegex(game["SteamLoaderError"], "already running"), loader(command, env):
+          self.fail("an attachment borrowed a staged loader")
+
     def test_cod4_virtual_desktop_is_an_install_reader_not_a_loader_writer(self):
       program = self.game("7940", "Call of Duty 4", "iw3sp.exe")
       program.write_bytes(pe(0x14C))
