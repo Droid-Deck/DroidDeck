@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 from unittest import mock
 
@@ -321,28 +322,65 @@ class MachlatorToolTest(unittest.TestCase):
             play()
             self.assertFalse(log.exists())
 
-    def test_a_stop_before_the_game_starts_keeps_it_from_starting(self):
-        if shutil.which("bash") is None or os.name == "nt":
-            self.skipTest("needs bash")
+    STOPPED_WHILE = {
+        "the log is made": ("rm", '#!/bin/sh\nkill -TERM $PPID\nexec /bin/rm "$@"\n'),
+        "the log is put in place": ("mv", '#!/bin/sh\n/bin/mv "$@" || exit\n[ "$3" != "%s" ] || kill -TERM $PPID\n'),
+    }
+
+    def stopped_before_the_game(self, logs, app, **extra):
         tools = self.tmp / "tools"
-        tools.mkdir()
-        (tools / "rm").write_text('#!/bin/sh\nkill -TERM $PPID\nexec /bin/rm "$@"\n')
-        (tools / "rm").chmod(0o755)
+        tools.mkdir(exist_ok=True)
         self.make_runtime('#!/bin/sh\ntouch "$HOME/played"\n')
-        logs = self.tmp / "compatdata/1562430/machlator/logs"
-        logs.mkdir(parents=True)
-        (logs / "last-run.txt").write_text("the run before\n")
+        logs.mkdir(parents=True, exist_ok=True)
         launcher = self.tmp / "machlator-tool"
         launcher.write_text(COMPAT["MAC_LAUNCHER_SH"].replace(COMPAT["MAC_RUNTIME"], str(self.runtime)))
         launcher.chmod(0o755)
-        env = dict(os.environ, STEAM_COMPAT_DATA_PATH=str(self.tmp / "compatdata/1562430"), SteamAppId="1562430",
-                   HOME=str(self.tmp), DD_MACHLATOR_APPS=str(self.tmp / "apps"), DD_MACHLATOR_CLOUD="/nonexistent",
-                   DD_STORE_LAUNCH="/nonexistent", PATH=str(tools) + ":" + os.environ["PATH"])
-        self.assertEqual(143, subprocess.run([str(launcher), "waitforexitandrun", "Game.app"], env=env, timeout=30).returncode)
-        self.assertFalse((self.tmp / "played").exists())
-        self.assertFalse((self.tmp / "apps").exists())
-        self.assertEqual(["last-run.txt"], [entry.name for entry in logs.iterdir()])
-        self.assertEqual("the run before\n", (logs / "last-run.txt").read_text())
+        env = dict(os.environ, STEAM_COMPAT_DATA_PATH=str(self.tmp / "compatdata" / app), SteamAppId=app,
+                   HOME=str(self.tmp), DD_MACHLATOR_APPS=str(self.tmp / "apps"), DD_STORE_LAUNCH="/nonexistent",
+                   PATH=str(tools) + ":" + os.environ["PATH"], **extra)
+        for when, (tool, body) in self.STOPPED_WHILE.items():
+            for before in ("the run before\n", None):
+                with self.subTest(when=when, before=before):
+                    log = logs / "last-run.txt"
+                    log.unlink(missing_ok=True)
+                    if before:
+                        log.write_text(before)
+                    shim = tools / tool
+                    shim.write_text(body.replace("%s", str(log)))
+                    shim.chmod(0o755)
+                    result = subprocess.run([str(launcher), "waitforexitandrun", "Game.app"], env=env, timeout=30)
+                    shim.unlink()
+                    self.assertEqual(143, result.returncode)
+                    self.assertFalse((self.tmp / "played").exists())
+                    self.assertFalse((self.tmp / "apps").exists())
+                    self.assertEqual(before, log.read_text() if log.exists() else None)
+                    self.assertEqual([], [entry.name for entry in logs.iterdir() if "last-run" in entry.name and entry != log])
+
+    def test_a_stop_before_the_game_starts_keeps_it_from_starting(self):
+        if shutil.which("bash") is None or os.name == "nt":
+            self.skipTest("needs bash")
+        self.stopped_before_the_game(self.tmp / "compatdata/1562430/machlator/logs", "1562430", DD_MACHLATOR_CLOUD="/nonexistent")
+
+    def test_a_stop_before_the_game_starts_leaves_no_saves_to_send(self):
+        if shutil.which("bash") is None or os.name == "nt":
+            self.skipTest("needs bash")
+        data = self.tmp / "compatdata/1091500/machlator-76561198000000001"
+        (data / "windows-cloud").mkdir(parents=True)
+        (data / "windows-cloud/account").write_text("76561198000000001")
+        cloud = self.tmp / "cloud"
+        cloud.write_text('#!/bin/sh\n[ "$1" != account ] || echo 76561198000000001\n')
+        cloud.chmod(0o755)
+        self.stopped_before_the_game(data / "logs", "1091500", DD_MACHLATOR_CLOUD=str(cloud), DD_LAUNCH_DIR=str(self.tmp))
+        self.assertEqual([], list((data / "logs").glob("windows-cloud.playing.*")))
+        self.assertFalse((self.tmp / "machlator-cloud-pending").exists())
+
+    def test_a_stop_after_the_game_ended_is_not_noted(self):
+        text = COMPAT["MAC_LAUNCHER_SH"]
+        ended = "    [ -n \"$woken\" ] || break\n"
+        self.assertIn(ended, text)
+        late = "    [ -z \"$woken\" ] || continue\n    kill -TERM $$\n    break\n"
+        with unittest.mock.patch.dict(COMPAT, MAC_LAUNCHER_SH=text.replace(ended, late)):
+            self.assertEqual((3, ["playing", "\nmachlator: the game ended with exit code 3\n"]), self.how_it_ended("exit 3\n"))
 
     def test_the_game_is_listed_for_touches_before_it_starts(self):
         self.assertEqual(0, self.how_it_ended('cat "$HOME/apps" > "$HOME/seen"\necho $$ > "$HOME/pid"\nsed "s/.*) //" /proc/$$/stat | cut -d" " -f20 > "$HOME/start"\n')[0])

@@ -938,7 +938,7 @@ fi
 child=
 stopped=
 asked=
-trap 'stopped=1; woken=1; [ -z "$child" ] || { asked=1; kill -TERM %% 2>/dev/null; }' TERM INT HUP
+trap 'stopped=1; woken=1; [ -z "$child" ] || ! kill -0 "$child" 2>/dev/null || { asked=1; kill -TERM %% 2>/dev/null; }' TERM INT HUP
 started() {
   child=$1
   asked=$stopped
@@ -953,25 +953,38 @@ reap() {
   done
   child=
 }
+launching() { :; }
 play() {
+  last="$data/logs/last-run.txt"
   log="$data/logs/.last-run.$$.$RANDOM"
+  before="$log.before"
   logged=
   if { rm -f "$log" && exec 8>> "$log"; } 2>/dev/null; then
     logged=1
   fi
+  if [ -n "$logged" ] && [ -z "$stopped" ]; then
+    [ ! -f "$last" ] || mv -fT "$last" "$before" 2>/dev/null
+    mv -fT "$log" "$last" 2>/dev/null || [ ! -f "$before" ] || mv -fT "$before" "$last" 2>/dev/null
+  fi
   if [ -n "$stopped" ]; then
     if [ -n "$logged" ]; then
+      if [ "$last" -ef /proc/self/fd/8 ]; then
+        rm -f "$last"
+        [ ! -f "$before" ] || mv -fT "$before" "$last"
+      fi
       exec 8>&-
-      rm -f "$log"
+      rm -f "$log" "$before"
     fi
     rc=143
     return
   fi
-  [ -z "$logged" ] || mv -fT "$log" "$data/logs/last-run.txt" 2>/dev/null || rm -f "$log"
+  [ -z "$logged" ] || rm -f "$log" "$before"
+  launching
   # droiddeck-session passes touches through to the games listed here while their process lives (Machlator makes a
   # finger the mouse). The game's pid and its start time (/proc/<pid>/stat field 22) tell it from a later process given
   # the same pid.
   (
+    [ -z "$stopped" ] || exit 143
     game=$BASHPID
     start=$(sed 's/.*) //' "/proc/$game/stat" 2>/dev/null | cut -d' ' -f20)
     [ -z "$app" ] || [ -z "$start" ] ||
@@ -1022,11 +1035,16 @@ fi
 [ -z "$stopped" ] || exit 143
 # This launcher's pid and start time (/proc/<pid>/stat field 22): while that process lives, the game is being played.
 playing=$(sed 's/.*) //' "/proc/$$/stat" 2>/dev/null | cut -d' ' -f20)
-[ -z "$playing" ] || [ -z "${SteamAppId:-}" ] || : > "$data/logs/windows-cloud.playing.$$.$playing"
-if [ -n "${DD_LAUNCH_DIR:-}" ] && [ -s "$data/windows-cloud/account" ]; then
-  printf %s "$data" > "$DD_LAUNCH_DIR/machlator-cloud-pending"
-fi
+launched=
+launching() {
+  launched=1
+  [ -z "$playing" ] || [ -z "${SteamAppId:-}" ] || : > "$data/logs/windows-cloud.playing.$$.$playing"
+  if [ -n "${DD_LAUNCH_DIR:-}" ] && [ -s "$data/windows-cloud/account" ]; then
+    printf %s "$data" > "$DD_LAUNCH_DIR/machlator-cloud-pending"
+  fi
+}
 play "$@"
+[ -n "$launched" ] || exit "$rc"
 game_rc=$rc
 # Steam stops this launcher together with the game, so the saves are not sent from here: the session's Steam helper
 # sees that the launcher a windows-cloud.playing file names is gone, however it ended, and runs the sync. That helper
