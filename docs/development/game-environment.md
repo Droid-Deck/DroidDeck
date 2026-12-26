@@ -179,8 +179,8 @@ experimental tool with a build of the same name.
 Launches can read the same x86-64 Proton tool concurrently. A launch that
 applies component selections needs exclusive access. If the tool is busy,
 retry after the other launch exits. If installation stops partway through,
-retry with the full selection. If the system PowerVR runtime skips a pending
-DXVK repair, switch back to a driver that applies DXVK first.
+retry with the full selection. The direct FEX route applies DXVK even if
+PowerVR is selected because it does not use the system graphics launcher.
 The wrapper checks the staged file hashes
 and does not start FEX with an incomplete batch.
 

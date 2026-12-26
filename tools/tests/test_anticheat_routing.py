@@ -869,7 +869,15 @@ class AntiCheatRoutingTest(unittest.TestCase):
                    STEAM_COMPAT_DATA_PATH="/compatdata/101")
         return subprocess.run(["bash", wrapper, verb, "game.exe"], env=env, capture_output=True, timeout=10)
 
-      self.assertEqual(0, launch("waitforexitandrun", DROIDDECK_POWERVR_RUNTIME="1").returncode)
+      (state / "dxvk").write_bytes(b"new")
+      for verb in ("run", "waitforexitandrun"):
+        target = tool / dxvk
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"previous")
+        self.assertEqual(0, launch(verb, DROIDDECK_POWERVR_RUNTIME="1").returncode)
+        self.assertEqual(b"new", target.read_bytes())
+      target.unlink()
+      (state / "dxvk").unlink()
       self.record.unlink()
       self.assertNotEqual(0, launch("waitforexitandrun").returncode)
       pending, = state.glob("*.pending")
@@ -879,12 +887,12 @@ class AntiCheatRoutingTest(unittest.TestCase):
         with self.subTest(verb=verb):
           blocked = launch(verb, DROIDDECK_POWERVR_RUNTIME="1")
           self.assertNotEqual(0, blocked.returncode)
-          self.assertIn(b"incomplete selection", blocked.stderr)
-          self.assertEqual([dxvk], pending.read_text().splitlines())
+          self.assertIn(b"dxvk source missing", blocked.stderr)
+          self.assertEqual({dxvk, vkd3d}, set(pending.read_text().splitlines()))
           self.assertFalse(self.record.exists())
           self.assertFalse((tool / vkd3d).exists())
       (state / "dxvk").write_bytes(b"new")
-      self.assertEqual(0, launch("waitforexitandrun").returncode)
+      self.assertEqual(0, launch("waitforexitandrun", DROIDDECK_POWERVR_RUNTIME="1").returncode)
       self.assertEqual(b"new", (tool / dxvk).read_bytes())
       self.assertEqual(b"new", (tool / vkd3d).read_bytes())
       self.assertFalse(pending.exists())

@@ -266,9 +266,8 @@ dd_component_rows() {
   ' "$cm_list") || return 1
   while IFS=$'\\t' read -r scope t want comp rel sum src; do
     [ -n "$scope" ] || continue
-    # The selected system PowerVR runtime supplies DXVK at launch. Keep saved selections
-    # for a later manual-driver session without rewriting this Proton's bundled files now.
-    [ "$comp" = dxvk ] && [ -n "${DROIDDECK_POWERVR_RUNTIME:-}" ] && continue
+    # The direct FEX route does not run the system graphics launcher.
+    [ "$comp" = dxvk ] && [ "${1:-}" != x86_64 ] && [ -n "${DROIDDECK_POWERVR_RUNTIME:-}" ] && continue
     # DroidDeck-Bionic loads only Android-built FEX unix libraries: -bionic packages or its own saved copy.
     # A row without such a source (a glibc package, or a removal) is skipped and the tool keeps its FEX files.
     if [ "$comp" = fex ] && [[ "$cm_tool" == DroidDeck-Bionic* ]] && [[ "${src,,}" != *bionic* ]]; then continue; fi
