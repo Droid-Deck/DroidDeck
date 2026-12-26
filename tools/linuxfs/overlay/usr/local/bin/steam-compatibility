@@ -962,12 +962,14 @@ play() {
   done 2>/dev/null
   log="$data/logs/.last-run.$$.$RANDOM"
   shared=
+  unlogged=
   if { rm -f "$log" && exec 8>> "$log"; } 2>/dev/null; then
     flock -n 8 2>/dev/null
   elif { exec 8>> "$last"; } 2>/dev/null && flock -n 8 2>/dev/null; then
     shared=1
   else
     { exec 8>&1; } 2>/dev/null || exec 8> /dev/null
+    unlogged=1
   fi
   notified=
   { exec 7<> <(:); } 2>/dev/null && notified=1
@@ -977,9 +979,10 @@ play() {
   (
     trap 'stopped=1' TERM INT HUP
     game=$BASHPID
+    wanted() { [ -z "$stopped" ] && grep -q "^PPid:[[:space:]]*$$\\$" "/proc/$game/status" 2>/dev/null; }
     read -r -a stat <<< "$(sed 's/.*) //' "/proc/$game/stat" 2>/dev/null)"
     start=${stat[19]}
-    [ -z "$stopped" ] && [ "${stat[1]:-$$}" = $$ ] || exit 143
+    wanted || exit 143
     [ -z "$notified" ] || echo started >&7
     launching
     mv -fT "$log" "$last" 2>/dev/null
@@ -987,7 +990,7 @@ play() {
     [ -z "$app" ] || [ -z "$start" ] ||
       echo "$app $game $start" >> "${DD_MACHLATOR_APPS:-/tmp/droiddeck-machlator-apps}"
     trap - TERM INT HUP
-    [ -z "$stopped" ] || kill -TERM "$game"
+    wanted || kill -TERM "$game"
     exec "${DD_TASKSET[@]}" @RUNTIME@ --data "$data" "$@" >&8 2>&1 7>&- 8>&- 9>&-
   ) &
   started $!
@@ -998,8 +1001,8 @@ play() {
   fi
   ended="exit code $rc"
   [ "$rc" -le 128 ] || ended="$ended (signal $((rc - 128)) if it was killed)"
-  printf '\\nmachlator: the game ended with %s%s\\n' "$ended" "${asked:+ after a stop request}" >&8
-  cat "$log" 2>/dev/null
+  [ -n "$unlogged" ] || printf '\\nmachlator: the game ended with %s%s\\n' "$ended" "${asked:+ after a stop request}" >&8
+  [ ! -s "$log" ] || timeout 5 cat "$log" 2>/dev/null
   rm -f "$log"
   exec 8>&-
 }

@@ -355,7 +355,7 @@ class MachlatorToolTest(unittest.TestCase):
             self.assertEqual("playing\n\nmachlator: the game ended with exit code 3\n", log.read_text())
             log.unlink()
             log.mkdir()
-            self.assertEqual("playing\n\nmachlator: the game ended with exit code 3\n", play())
+            self.assertEqual("playing\n", play())
             log.rmdir()
         with self.subTest("a later run puts its log in place first"):
             tools = self.tmp / "tools"
@@ -441,17 +441,32 @@ class MachlatorToolTest(unittest.TestCase):
     def test_a_launcher_killed_before_the_game_starts_starts_no_game(self):
         if shutil.which("bash") is None or os.name == "nt":
             self.skipTest("needs bash")
-        tools = self.tmp / "tools"
-        tools.mkdir()
         self.make_runtime('#!/bin/sh\ntouch "$HOME/played"\n')
         launcher = self.tmp / "machlator-tool"
         launcher.write_text(COMPAT["MAC_LAUNCHER_SH"].replace(COMPAT["MAC_RUNTIME"], str(self.runtime)))
         launcher.chmod(0o755)
-        shim = tools / "sed"
-        shim.write_text('#!/bin/sh\ngame=${2#/proc/}\ngame=${game%/stat}\n'
-                        'launcher=$(/bin/sed "s/.*) //" "/proc/$game/stat" | cut -d" " -f2)\n'
-                        'if [ "$game" = "$PPID" ] || grep -q machlator-tool "/proc/$launcher/cmdline"; then\n'
-                        '  kill -KILL "$launcher"; sleep 0.3; touch "$HOME/killed"\nfi\nexec /bin/sed "$@"\n')
+        for step in ("sed", "mv"):
+            with self.subTest(step):
+                self.launcher_killed_at(launcher, step)
+                self.assertFalse((self.tmp / "played").exists())
+                self.assertEqual(step == "mv", (self.tmp / "apps").exists())
+
+    def launcher_killed_at(self, launcher, step):
+        tools = self.tmp / ("tools-" + step)
+        tools.mkdir()
+        killed = self.tmp / ("killed-" + step)
+        real = shutil.which(step)
+        shim = tools / step
+        if step == "sed":
+            shim.write_text('#!/bin/sh\ngame=${2#/proc/}\ngame=${game%%/stat}\n'
+                            'launcher=$("%s" "s/.*) //" "/proc/$game/stat" | cut -d" " -f2)\n'
+                            'if [ "$game" = "$PPID" ] || grep -q machlator-tool "/proc/$launcher/cmdline"; then\n'
+                            '  kill -KILL "$launcher"; sleep 0.3; touch "%s"\nfi\nexec "%s" "$@"\n' % (real, killed, real))
+        else:
+            shim.write_text('#!/bin/sh\n"%s" "$@"\nrc=$?\n'
+                            'launcher=$(awk \'/^PPid:/ { print $2 }\' "/proc/$PPID/status")\n'
+                            'if grep -q machlator-tool "/proc/$launcher/cmdline"; then\n'
+                            '  kill -KILL "$launcher"; sleep 0.3; touch "%s"\nfi\nexit $rc\n' % (real, killed))
         shim.chmod(0o755)
         env = dict(os.environ, STEAM_COMPAT_DATA_PATH=str(self.tmp / "compatdata/1562430"), SteamAppId="1562430",
                    HOME=str(self.tmp), DD_MACHLATOR_APPS=str(self.tmp / "apps"), DD_STORE_LAUNCH="/nonexistent",
@@ -459,13 +474,11 @@ class MachlatorToolTest(unittest.TestCase):
         result = subprocess.run([str(launcher), "waitforexitandrun", "Game.app"], env=env, timeout=30)
         self.assertEqual(-9, result.returncode)
         for _ in range(100):
-            if (self.tmp / "killed").exists():
+            if killed.exists():
                 break
             time.sleep(0.05)
         time.sleep(0.7)
-        self.assertTrue((self.tmp / "killed").exists())
-        self.assertFalse((self.tmp / "played").exists())
-        self.assertFalse((self.tmp / "apps").exists())
+        self.assertTrue(killed.exists())
 
     def test_a_stop_before_the_game_starts_leaves_no_saves_to_send(self):
         if shutil.which("bash") is None or os.name == "nt":
