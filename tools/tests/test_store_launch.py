@@ -216,6 +216,40 @@ class Prefix(unittest.TestCase):
             self.reg.write_text(cut)
             self.assertTrue(store.set_value(self.reg, '[Key]', 'a', 'b', 3))
 
+    def test_nothing_is_written_while_a_repair_is_unfinished(self):
+        self.reg.write_text(self.reg.read_text() + '\n[Key] 2\n"old"="x"\n[' + r'Software\\Blizzard Entertainment\\Battle.net\\Launch Options\\S1' + '] 2\n"T"="x"\n')
+        before = self.reg.read_text()
+        note = self.reg.parent / store.game_env_module()['HIVE_REPAIR']
+        note.write_bytes(b'unfinished')
+        with patch.object(store, 'check_registry', return_value=False), contextlib.redirect_stderr(io.StringIO()):
+            self.assertFalse(store.set_value(self.reg, '[Key]', 'a', 'b'))
+            self.assertFalse(store.remove_value(self.reg, '[Key]', 'old'))
+            with self.assertRaises(OSError):
+                store.set_lines(self.reg, [('[Key]', [('a', '"a"="b"')])])
+            self.assertTrue(store.clear_or_stale(str(self.compat), 'sign-in refused').startswith(store.STALE_TOKEN))
+            self.assertEqual(before, self.reg.read_text())
+            note.unlink()
+            self.assertTrue(store.set_value(self.reg, '[Key]', 'a', 'b'))
+            self.assertTrue(store.remove_value(self.reg, '[Key]', 'old'))
+            self.assertTrue(store.clear_launch_options(self.reg))
+
+    def test_a_write_waits_for_the_repair_that_holds_the_prefix(self):
+        self.reg.write_text(self.reg.read_text() + '\n[Key] 2\n"old"="x"\n')
+        lock = store.game_env_module()['prefix_lock'](self.compat)
+        done = []
+        writer = threading.Thread(target=lambda: done.append(store.remove_value(self.reg, '[Key]', 'old')))
+        try:
+            writer.start()
+            writer.join(0.3)
+            self.assertEqual([], done)
+            self.reg.write_text(self.reg.read_text() + '\n[Repaired] 3\n"kept"="y"\n')
+        finally:
+            os.close(lock)
+        writer.join(5)
+        self.assertEqual([True], done)
+        self.assertNotIn('"old"', self.reg.read_text())
+        self.assertIn('"kept"="y"', self.reg.read_text())
+
     def test_a_registry_with_lost_blocks_is_left_alone_while_the_prefix_is_in_use(self):
         good = self.reg.read_text() + '\n[Software\\\\Epic Games\\\\EOS] 2\n"OverlayPath"="Z:\\\\x"\n'
         for damaged in (good + '\0' * 40 + '\n', good.partition('\n')[2]):
@@ -355,6 +389,19 @@ class CloudHooks(unittest.TestCase):
             self.assertEqual({'op': 'cloud-down', 'store': 'gog', 'id': '1207664643'}, asked[1][0])
             self.assertEqual(store.CLOUD_TIMEOUT, asked[1][1])
             self.assertEqual('cloud-up', asked[2][0]['op'])
+
+    def test_store_registry_values_wait_for_an_unfinished_repair_and_the_game_still_starts(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = game(root, store_id='gog', ident='1207664643')
+            for settled, ran in ((False, []), (True, ['achievements', 'registry'])):
+                calls = []
+                with self.subTest(settled=settled), patch.dict(os.environ, {'STEAM_COMPAT_DATA_PATH': str(Path(root) / 'compat')}), \
+                        patch.object(store, 'check_registry', return_value=settled), patch.object(store, 'cloud_on', return_value=False), \
+                        patch.object(store, 'prepare_gog', side_effect=lambda *a: calls.append('achievements')), \
+                        patch.object(store, 'apply_gog_registry', side_effect=lambda *a: calls.append('registry') or 'none'), \
+                        contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(0, store.main([str(folder / 'game.exe')]))
+                    self.assertEqual(ran, calls)
 
     def test_a_macos_build_syncs_its_saves_without_a_proton_prefix(self):
         with tempfile.TemporaryDirectory() as root:

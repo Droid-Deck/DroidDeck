@@ -226,6 +226,18 @@ def run_patch(folder, appid, installer, game):
             journal = read(root / "operation.json")
             if journal.get("phase") != "patch-starting":
                 raise ValueError("The patch is already running or needs recovery")
+            setup = runpy.run_path(str(BIN / "droiddeck-store-launch"))["main"].__globals__
+            previous = dict(os.environ)
+            try:
+                os.environ.update(env)
+                os.environ["DD_STORE_PROTON"] = command
+                settled = setup["check_registry"](prefix, command)
+            finally:
+                os.environ.clear(); os.environ.update(previous)
+            if not settled:
+                journal["phase"] = "patch-ready"
+                write(root / "operation.json", journal)
+                raise ValueError("The game's registry still needs a repair; the patch was not applied")
             journal["phase"] = "patch-applying"
             write(root / "operation.json", journal)
             sidecar_path = Path(folder) / ".droiddeck-store.json"
@@ -239,14 +251,10 @@ def run_patch(folder, appid, installer, game):
                 write(installed_path, installed)
             write(root / "patch-status.json", {"state": "running", "pid": os.getpid(), "generation": generation(os.getpid())})
             os.makedirs(prefix, exist_ok=True)
-            setup = runpy.run_path(str(BIN / "droiddeck-store-launch"))["main"].__globals__
-            previous = dict(os.environ)
             try:
                 os.environ.update(env)
                 os.environ["DD_STORE_PROTON"] = command
                 pfx = Path(prefix) / "pfx"
-                if not setup["check_registry"](prefix, command):
-                    raise ValueError("The game's registry still needs a repair; the patch was not applied")
                 if not (pfx / "system.reg").is_file() or not (pfx / "drive_c/windows/system32/reg.exe").is_file():
                     subprocess.run([command, "run", "wineboot.exe", "-u"], env=env, timeout=90, check=True)
                 if not (pfx / "drive_c/windows/system32/reg.exe").is_file():

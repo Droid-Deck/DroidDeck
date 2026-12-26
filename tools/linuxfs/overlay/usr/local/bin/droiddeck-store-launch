@@ -2,6 +2,7 @@
 
 import base64
 import binascii
+import contextlib
 import functools
 import json
 import os
@@ -207,6 +208,23 @@ def reg_escape(value):
     return value.replace("\\", "\\\\").replace('"', '\\"')
 
 
+class RegistryUnfinished(OSError):
+    pass
+
+
+@contextlib.contextmanager
+def registry_edit(reg):
+    module = game_env_module()
+    lock = module["prefix_lock"](reg.parent.parent)
+    try:
+        if (reg.parent / module["HIVE_REPAIR"]).exists():
+            raise RegistryUnfinished("registry repair unfinished")
+        yield
+    finally:
+        if lock is not None:
+            os.close(lock)
+
+
 def set_value(reg, key, name, value, now=None):
     if not reg.is_file():
         return False
@@ -214,35 +232,45 @@ def set_value(reg, key, name, value, now=None):
     if repair_waits(reg):
         log("%s is damaged, %s not written" % (reg.name, name))
         return False
-    inside, last = False, None
-    for row in reg.read_text(errors="replace").splitlines():
-        if row.startswith("["):
-            inside = row.startswith(key + " ") or row == key
-        elif inside and row.startswith('"%s"=' % name):
-            last = row
-    if last == line:
-        return True
-    with open(reg, "a") as out:
-        out.write("\n%s %d\n%s\n" % (key, int(now if now is not None else time.time()), line))
+    try:
+        with registry_edit(reg):
+            inside, last = False, None
+            for row in reg.read_text(errors="replace").splitlines():
+                if row.startswith("["):
+                    inside = row.startswith(key + " ") or row == key
+                elif inside and row.startswith('"%s"=' % name):
+                    last = row
+            if last == line:
+                return True
+            with open(reg, "a") as out:
+                out.write("\n%s %d\n%s\n" % (key, int(now if now is not None else time.time()), line))
+    except RegistryUnfinished:
+        log("%s is being repaired, %s not changed" % (reg.name, name))
+        return False
     return True
 
 
 def remove_value(reg, key, name):
     if not reg.is_file():
         return False
-    rows, inside, dropped = [], False, False
-    for row in reg.read_text(errors="replace").splitlines(keepends=True):
-        if row.startswith("["):
-            inside = row.startswith(key + " ") or row.rstrip("\n") == key
-        elif inside and row.startswith('"%s"=' % name):
-            dropped = True
-            continue
-        rows.append(row)
-    if dropped:
-        tmp = reg.with_name(reg.name + ".dd-new")
-        tmp.write_text("".join(rows))
-        os.replace(tmp, reg)
-    return dropped
+    try:
+        with registry_edit(reg):
+            rows, inside, dropped = [], False, False
+            for row in reg.read_text(errors="replace").splitlines(keepends=True):
+                if row.startswith("["):
+                    inside = row.startswith(key + " ") or row.rstrip("\n") == key
+                elif inside and row.startswith('"%s"=' % name):
+                    dropped = True
+                    continue
+                rows.append(row)
+            if dropped:
+                tmp = reg.with_name(reg.name + ".dd-new")
+                tmp.write_text("".join(rows))
+                os.replace(tmp, reg)
+            return dropped
+    except RegistryUnfinished:
+        log("%s is being repaired, %s not changed" % (reg.name, name))
+        return False
 
 
 def options(sidecar):
@@ -1100,20 +1128,21 @@ def set_lines(reg, entries, now=None):
     """Appends every changed value of every key in one write, so a reader sees all of a launch's options or none."""
     if repair_waits(reg):
         raise OSError("damaged registry in use")
-    current, inside = {}, None
-    for row in reg.read_text(errors="replace").splitlines():
-        if row.startswith("["):
-            inside = row.rsplit(" ", 1)[0] if row.rsplit(" ", 1)[-1].isdigit() else row
-        elif inside is not None and row.startswith('"') and "=" in row:
-            current[(inside, row.split("=", 1)[0])] = row
-    stamp = int(now if now is not None else time.time())
-    blob = ""
-    for key, lines in entries:
-        changed = [line for name, line in lines if current.get((key, '"%s"' % name)) != line]
-        if changed:
-            blob += "\n%s %d\n%s\n" % (key, stamp, "\n".join(changed))
-    if blob:
-        replace_registry(reg, reg.read_text(errors="replace") + blob)
+    with registry_edit(reg):
+        current, inside = {}, None
+        for row in reg.read_text(errors="replace").splitlines():
+            if row.startswith("["):
+                inside = row.rsplit(" ", 1)[0] if row.rsplit(" ", 1)[-1].isdigit() else row
+            elif inside is not None and row.startswith('"') and "=" in row:
+                current[(inside, row.split("=", 1)[0])] = row
+        stamp = int(now if now is not None else time.time())
+        blob = ""
+        for key, lines in entries:
+            changed = [line for name, line in lines if current.get((key, '"%s"' % name)) != line]
+            if changed:
+                blob += "\n%s %d\n%s\n" % (key, stamp, "\n".join(changed))
+        if blob:
+            replace_registry(reg, reg.read_text(errors="replace") + blob)
 
 
 def replace_registry(reg, text):
@@ -1137,17 +1166,20 @@ def replace_registry(reg, text):
 def clear_launch_options(reg):
     """Removes every Battle.net launch-options key, so a launch that cannot sign in starts with no earlier account's token."""
     prefix = BATTLENET_OPTIONS.split("%s")[0]
-    kept, skipping, removed = [], False, False
-    for row in reg.read_text(errors="replace").splitlines(keepends=True):
-        if row.startswith("["):
-            skipping = row.startswith(prefix)
-        if skipping:
-            removed = True
-        else:
-            kept.append(row)
-    if removed:
-        replace_registry(reg, "".join(kept))
-    return removed
+    if (reg.parent / game_env_module()["HIVE_REPAIR"]).exists():
+        check_registry(str(reg.parent.parent), running_proton())
+    with registry_edit(reg):
+        kept, skipping, removed = [], False, False
+        for row in reg.read_text(errors="replace").splitlines(keepends=True):
+            if row.startswith("["):
+                skipping = row.startswith(prefix)
+            if skipping:
+                removed = True
+            else:
+                kept.append(row)
+        if removed:
+            replace_registry(reg, "".join(kept))
+        return removed
 
 
 class prefix_lock:
@@ -2298,44 +2330,45 @@ def repair_ea_desktop_dir(compat_data):
     if not wait_for_server(pfx):
         return "server running, skipped registry repair"
     total = 0
-    for name in ("system.reg", "user.reg"):
-        reg = pfx / name
-        if not reg.is_file():
-            continue
-        try:
-            original = reg.read_text(encoding="utf-8", errors="surrogateescape")
-        except OSError:
-            continue
-        updated, count = EA_DESKTOP_REG_RE.subn(
-            lambda m: m.group(1) + version_dir.name + "\\\\" + inner_dir.name + m.group(2),
-            original,
-        )
-        if count > 0 and updated != original:
-            tmp = None
+    with contextlib.suppress(RegistryUnfinished), registry_edit(pfx / "user.reg"):
+        for name in ("system.reg", "user.reg"):
+            reg = pfx / name
+            if not reg.is_file():
+                continue
             try:
-                fd, tmp_name = tempfile.mkstemp(dir=reg.parent, prefix=reg.name + ".", suffix=".dd-new")
-                tmp = Path(tmp_name)
-                try:
-                    out = os.fdopen(fd, "w", encoding="utf-8", errors="surrogateescape")
-                except BaseException:
-                    os.close(fd)
-                    raise
-                with out:
-                    out.write(updated)
-                    out.flush()
-                    os.fsync(out.fileno())
-                try:
-                    shutil.copymode(reg, tmp)
-                except OSError:
-                    pass
-                os.replace(tmp, reg)
-                total += count
+                original = reg.read_text(encoding="utf-8", errors="surrogateescape")
             except OSError:
-                if tmp is not None:
+                continue
+            updated, count = EA_DESKTOP_REG_RE.subn(
+                lambda m: m.group(1) + version_dir.name + "\\\\" + inner_dir.name + m.group(2),
+                original,
+            )
+            if count > 0 and updated != original:
+                tmp = None
+                try:
+                    fd, tmp_name = tempfile.mkstemp(dir=reg.parent, prefix=reg.name + ".", suffix=".dd-new")
+                    tmp = Path(tmp_name)
                     try:
-                        tmp.unlink()
+                        out = os.fdopen(fd, "w", encoding="utf-8", errors="surrogateescape")
+                    except BaseException:
+                        os.close(fd)
+                        raise
+                    with out:
+                        out.write(updated)
+                        out.flush()
+                        os.fsync(out.fileno())
+                    try:
+                        shutil.copymode(reg, tmp)
                     except OSError:
                         pass
+                    os.replace(tmp, reg)
+                    total += count
+                except OSError:
+                    if tmp is not None:
+                        try:
+                            tmp.unlink()
+                        except OSError:
+                            pass
     return "rewrote %d registry reference(s) to %s" % (total, rel_target) if total else None
 
 
@@ -2574,15 +2607,17 @@ def main(argv):
     prefix_id = os.path.basename(compat_data) if compat_data else ""
     launch_dir = os.environ.get("DD_LAUNCH_DIR", "")
     mac = (sidecar.get("extra") or {}).get("platform") == "mac"
-    if not mac:
-        check_registry(compat_data, running_proton())
+    settled = mac or check_registry(compat_data, running_proton())
     if launch_dir and cloud_on(sidecar) and store != "ea" and not mac:
         made = create_prefix(compat_data, os.environ.get("DD_STORE_PROTON", ""))
         if made != "present":
             log("cloud %s %s prefix=%s" % (store, game, made))
     if store == "gog" and not mac:
-        prepare_gog(sidecar, compat_data, launch_dir)
-        log("gog registry: " + apply_gog_registry(folder, compat_data, os.environ.get("DD_STORE_PROTON", "")))
+        if settled:
+            prepare_gog(sidecar, compat_data, launch_dir)
+            log("gog registry: " + apply_gog_registry(folder, compat_data, os.environ.get("DD_STORE_PROTON", "")))
+        else:
+            log("gog registry: deferred, the registry still needs a repair")
         log("gog support data: " + gog_support_data(folder, compat_data, os.environ.get("DD_STORE_PROTON", "")))
         log("gog save paths: " + gog_save_paths(folder, compat_data, os.environ.get("DD_STORE_PROTON", "")))
     if store == "rockstar":

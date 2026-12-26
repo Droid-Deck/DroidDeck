@@ -85,6 +85,9 @@ class GogMaintenance(unittest.TestCase):
         patch = download / "patch.exe"; patch.write_bytes(b"MZtest")
         (self.folder / "prefix/pfx").mkdir(parents=True)
         G["write"](self.control / "operation.json", {"phase": "patch-starting", "before": {"id": "1"}})
+        installed = {"verified": True, "manifest": {"build": "1"}, "files": [{"path": "game.exe"}]}
+        G["write"](self.control / "installed.json", installed)
+        G["write"](self.folder / ".droiddeck-store.json", {"state": "installed"})
         checked = []
         def setup_main():
             pass
@@ -98,6 +101,9 @@ class GogMaintenance(unittest.TestCase):
         run.assert_not_called()
         spawn.assert_not_called()
         self.assertIn("still needs a repair", G["read"](self.control / "patch-status.json")["reason"])
+        self.assertEqual("patch-ready", G["read"](self.control / "operation.json")["phase"])
+        self.assertEqual(installed, G["read"](self.control / "installed.json"))
+        self.assertEqual("installed", G["read"](self.folder / ".droiddeck-store.json")["state"])
 
     def test_only_recognized_inno_installers_get_the_gog_ui_compatibility_argument(self):
         path = self.folder / "patch.exe"
