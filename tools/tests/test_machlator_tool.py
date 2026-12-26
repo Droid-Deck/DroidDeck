@@ -255,20 +255,31 @@ class MachlatorToolTest(unittest.TestCase):
                 self.assertEqual((code, ["playing", "\nmachlator: the game ended with %s\n" % line]), self.how_it_ended(script))
 
     def test_an_earlier_run_never_writes_into_the_log_of_a_later_one(self):
+        self.overlapping_runs()
+
+    def test_an_earlier_run_without_a_log_of_its_own_leaves_a_later_one_alone(self):
+        self.overlapping_runs(staged=False)
+
+    def overlapping_runs(self, staged=True):
         if shutil.which("bash") is None or os.name == "nt":
             self.skipTest("needs bash")
         self.make_runtime('#!/bin/sh\nfor last; do :; done\necho "playing $last"\nwhile [ ! -e "$HOME/end-$last" ]; do sleep 0.05; done\n[ "$last" = one ] && exit 5\nexit 0\n')
         launcher = self.tmp / "machlator-tool"
         launcher.write_text(COMPAT["MAC_LAUNCHER_SH"].replace(COMPAT["MAC_RUNTIME"], str(self.runtime)))
         launcher.chmod(0o755)
+        first = self.tmp / "first-machlator-tool"
+        text = launcher.read_text()
+        self.assertIn("exec 8>> \"$log\"", text)
+        first.write_text(text if staged else text.replace("exec 8>> \"$log\"", "exec 8>> /nonexistent/log"))
+        first.chmod(0o755)
         log = self.tmp / "compatdata/1562430/machlator/logs/last-run.txt"
         env = dict(os.environ, STEAM_COMPAT_DATA_PATH=str(self.tmp / "compatdata/1562430"), SteamAppId="1562430",
                    HOME=str(self.tmp), DD_MACHLATOR_APPS=str(self.tmp / "apps"), DD_MACHLATOR_CLOUD="/nonexistent",
                    DD_STORE_LAUNCH="/nonexistent")
         runs = []
         try:
-            for name in ("one", "two"):
-                runs.append(subprocess.Popen([str(launcher), "waitforexitandrun", name], env=env))
+            for name, tool in (("one", first), ("two", launcher)):
+                runs.append(subprocess.Popen([str(tool), "waitforexitandrun", name], env=env))
                 for _ in range(200):
                     if log.is_file() and "playing " + name in log.read_text():
                         break
@@ -332,7 +343,7 @@ class MachlatorToolTest(unittest.TestCase):
             launcher.write_text(text.replace("mv -fT", "false"))
             log.write_text("an earlier run\n")
             play()
-            self.assertEqual("playing\n\nmachlator: the game ended with exit code 3\n", log.read_text())
+            self.assertEqual("playing\n", log.read_text())
             self.assertEqual([log], list(log.parent.iterdir()))
 
     STOP_THE_LAUNCHER = 'launcher=$(/bin/sed "s/.*) //" "/proc/$game/stat" | cut -d" " -f2)\n' \
@@ -510,7 +521,20 @@ class MachlatorToolTest(unittest.TestCase):
             subprocess.run([str(launcher), "run", "/games/x.app"], env=dict(env, PATH=self.steam_helper(True)), check=True)
             self.assertTrue((self.tmp / "played").is_file())
             self.assertEqual(before + 2, len((self.tmp / "cloud.log").read_text().splitlines()))
-            self.assertFalse((self.tmp / "machlator-cloud-pending").exists())
+            self.assertEqual(str(data), (self.tmp / "machlator-cloud-pending").read_text())
+        with self.subTest("a stopped game whose files cannot be made"):
+            launcher.write_text(launcher.read_text().replace('exec 8>> "$log"', 'exec 8>> /nonexistent/log')
+                                .replace('exec 8>> "$last"', 'exec 8>> /nonexistent/log'))
+            self.make_runtime('#!/bin/sh\ntouch %s/played-again\nexec sleep 30\n' % self.tmp)
+            before = len((self.tmp / "cloud.log").read_text().splitlines())
+            run = subprocess.Popen([str(launcher), "run", "/games/x.app"], env=dict(env, PATH=self.steam_helper(True)))
+            for _ in range(200):
+                if (self.tmp / "played-again").exists():
+                    break
+                time.sleep(0.05)
+            run.terminate()
+            self.assertEqual(143, run.wait(timeout=30))
+            self.assertEqual(before + 2, len((self.tmp / "cloud.log").read_text().splitlines()))
 
     def test_launcher_ends_with_the_games_exit_code(self):
         if shutil.which("bash") is None or os.name == "nt":
