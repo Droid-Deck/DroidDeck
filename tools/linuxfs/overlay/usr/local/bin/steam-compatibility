@@ -516,8 +516,11 @@ if [ -f "$here/bionic/launch.sh" ] && [ -z "${DDNATV_ROOT:-}" ]; then
   done | sort -V | tail -n 1 | cut -f 2-)
   if [ -n "$dd_fallback" ]; then
     echo "droiddeck-proton: DroidDeck-Bionic needs Run without proot; this launch uses ${dd_fallback##*/}" >&2
-    if [ "${#dd_client_args[@]}" -gt 0 ] && ! grep -Fq -- '--dd-x64-client' "$dd_fallback/droiddeck-proton-wrap"; then
-      dd_client_args=()
+    dd_client_args=()
+    if [ -n "${DD_COD4_CLIENT_V1:-}" ] && grep -Fq -- '--dd-x64-client' "$dd_fallback/droiddeck-proton-wrap"; then
+      dd_client_args=(--dd-x64-client "$DD_COD4_CLIENT_V1")
+    elif [[ ${1,,} == */iw3sp.exe ]]; then
+      unset DD_COD4_CLIENT_V1
       export DD_COD4_SKIP_STAGING=1
     fi
     exec "$dd_fallback/droiddeck-proton-wrap" "${dd_client_args[@]}" "$verb" "$@"
@@ -618,10 +621,8 @@ dd_directaudio() {
 """
 
 PROTON_ENTRY = """#!/bin/bash
-dd_client_args=()
 unset DD_COD4_CLIENT_V1
 if [ "${1:-}" = --dd-x64-client ]; then
-  dd_client_args=("$1" "$2")
   export DD_COD4_CLIENT_V1=$2
   shift 2
 elif [[ ${2,,} == */iw3sp.exe && -z "${DD_X64_STEAM_ROOT:-}" && $0 == /*/compatibilitytools.d/*/* ]]; then

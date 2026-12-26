@@ -1217,9 +1217,9 @@ class LegacySteamLoaderTest(unittest.TestCase):
     self.assertEqual(["", "1", *self.command[1:]], output.splitlines())
 
   def test_bionic_only_forwards_client_arguments_to_a_compatible_fallback(self):
-    home = self.client.parent
-    bionic = home / "DroidDeck-Bionic-1/droiddeck-proton-wrap"
-    fallback = home / "DroidDeck-Proton-1/droiddeck-proton-wrap"
+    tools = self.client / "compatibilitytools.d"
+    bionic = tools / "DroidDeck-Bionic-1/droiddeck-proton-wrap"
+    fallback = tools / "DroidDeck-Proton-1/droiddeck-proton-wrap"
     (bionic.parent / "bionic").mkdir(parents=True)
     (bionic.parent / "bionic/launch.sh").touch()
     script = COMPAT["extra_wrapper_sh"]("proton")
@@ -1230,12 +1230,13 @@ class LegacySteamLoaderTest(unittest.TestCase):
       prologue = script.split("verb=$1; shift", 1)[0] if modern else "#!/bin/bash\n"
       fallback.write_text(prologue + 'printf "%s\\n" "$DD_COD4_CLIENT_V1" "$DD_COD4_SKIP_STAGING" "$@"\n')
       fallback.chmod(0o755)
-      output = subprocess.check_output(
-        # The native Android runner adds DDNATV_ROOT at exec even with a clean environment.
-        ["bash", "-c", 'unset DDNATV_ROOT; source "$0" "$@"', str(bionic),
-         "--dd-x64-client", str(self.client), *self.command[1:]],
-        env={"HOME": str(home), "PATH": os.defpath}, stderr=subprocess.PIPE, text=True, timeout=10)
-      self.assertEqual([str(self.client), "" if modern else "1", *self.command[1:]], output.splitlines())
+      for handoff, client in [([], str(self.client)), (["--dd-x64-client", "/x64 client"], "/x64 client")]:
+        with self.subTest(modern=modern, handoff=handoff):
+          output = subprocess.check_output(
+            # The native Android runner adds DDNATV_ROOT at exec even with a clean environment.
+            ["bash", "-c", 'unset DDNATV_ROOT; source "$0" "$@"', str(bionic), *handoff, *self.command[1:]],
+            env={"HOME": str(self.client.parent), "PATH": os.defpath}, stderr=subprocess.PIPE, text=True, timeout=10)
+          self.assertEqual([client if modern else "", "" if modern else "1", *self.command[1:]], output.splitlines())
 
   def test_explicit_program_with_the_game_prefix_cannot_authorize_staging(self):
     runner = runpy.run_path(str(BIN / "droiddeck-proton-run"))
