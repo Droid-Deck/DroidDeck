@@ -1043,9 +1043,9 @@ object ComponentsManager {
                         val wcp = File(packagesDir(context), q.optString("file"))
                         applyPackage(context, p, packageInfo(context, wcp), wcp, state, q.optBoolean("auto"))
                     }
+                    comps.remove(comp)
                     done += "${LABEL[comp]} ${q.optString("label")} → ${p.name}"
                 }.onFailure { Log.w(TAG, "queued $comp for ${p.name}", it) }
-                comps.remove(comp)
             }
             if (comps.length() == 0) queued.remove(pid)
         }

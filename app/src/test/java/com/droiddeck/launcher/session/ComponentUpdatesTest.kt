@@ -1513,6 +1513,13 @@ class ComponentUpdatesTest {
         assertEquals("original", dll.readText())
       }
       assertFalse(ComponentsManager.replaceUnlessQueued(context, tool.name) { error("discarded queued swap") })
+      val archive = File(context.filesDir, "components/packages/selected.wcp")
+      val saved = archive.readBytes()
+      archive.writeText("incomplete")
+      assertTrue(ComponentsManager.applyQueued(context).isEmpty())
+      assertEquals("original", dll.readText())
+      assertTrue(ComponentsManager.queuedChoices(context)[tool.name].orEmpty().containsKey("vkd3d"))
+      archive.writeBytes(saved)
       assertEquals(1, ComponentsManager.applyQueued(context).size)
       assertEquals("selected", dll.readText())
       assertTrue(ComponentsManager.replaceUnlessQueued(context, tool.name) { true })
@@ -1522,6 +1529,11 @@ class ComponentUpdatesTest {
         assertTrue(ComponentsManager.applyQueued(context).isEmpty())
       }
       assertFalse(ComponentsManager.replaceUnlessQueued(context, tool.name) { error("discarded queued restore") })
+      val incoming = File(tool.parentFile, ".droiddeck-experimental-new/${tool.name}")
+      check(incoming.mkdirs())
+      ExperimentalProtons.restoreInterrupted(context, tool.parentFile!!) { error("forgot queued restore") }
+      assertTrue(incoming.exists())
+      assertEquals("selected", dll.readText())
       assertEquals(1, ComponentsManager.applyQueued(context).size)
       assertEquals("original", dll.readText())
       ComponentsManager.setGameComponent(context, "581320", "vkd3d", "selected.wcp") { false }

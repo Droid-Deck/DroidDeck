@@ -451,7 +451,7 @@ class ExperimentalProtonsTest {
         build(File(tools, ".droiddeck-experimental-old/Experimental-D"), "old")
         build(File(tools, "Experimental-D"), "new")
         val forgotten = ArrayList<String>()
-        ExperimentalProtons.restoreInterrupted(tools) { forgotten.add(it) }
+        ExperimentalProtons.restoreInterrupted(activity, tools) { forgotten.add(it) }
         assertEquals(listOf("Experimental-A", "Experimental-B"), forgotten.sorted())
         assertEquals(listOf("new", "new", "old", "new"), listOf("A", "B", "C", "D").map { File(tools, "Experimental-$it/marker").readText() })
         assertTrue(File(tools, ".droiddeck-experimental-old").listFiles().isNullOrEmpty())
@@ -463,7 +463,7 @@ class ExperimentalProtonsTest {
         val tools = temp.newFolder("tools")
         build(File(tools, ".droiddeck-experimental-old/Experimental-A"), "old")
         build(File(tools, ".droiddeck-experimental-new/Experimental-A"), "new")
-        ExperimentalProtons.restoreInterrupted(tools) { false }
+        ExperimentalProtons.restoreInterrupted(activity, tools) { false }
         assertEquals("old", File(tools, "Experimental-A/marker").readText())
         assertTrue(File(tools, ".droiddeck-experimental-new").listFiles().isNullOrEmpty())
     }
