@@ -38,6 +38,11 @@ OWN_FEX_TAG = os.path.join(OWN_FEX, "share", "fex-emu", ".droiddeck-tag")
 SNIPER_APPID = "1628350"
 SLR4_APPID = "4183110"
 SCOUT_APPID = "1070560"
+FULLY_INSTALLED = 4
+UPDATE_RUNNING = 256
+UPDATE_PAUSED = 512
+UPDATE_STARTED = 1024
+UNINSTALLING = 2048
 INSTALL_DIRS = {FEX_APPID: "FEX-Emu", SNIPER_APPID: "SteamLinuxRuntime_sniper", SLR4_APPID: "SteamLinuxRuntime_4",
                 SCOUT_APPID: "Steam Linux Runtime 1.0 (scout)"}
 RUNTIMES = {SNIPER_APPID: ("sniper_platform_", "Steam Linux Runtime 3.0 (sniper"),
@@ -444,17 +449,41 @@ def elf_soname(path):
     return None
 
 
+def scout_install_ready():
+  manifest = os.path.join(STEAM_ROOT, "steamapps", f"appmanifest_{SCOUT_APPID}.acf")
+  try:
+    with open(manifest, encoding="utf-8", errors="replace") as source:
+      state = re.search(r'"StateFlags"\s*"([0-9]{1,10})"', source.read(), re.I)
+  except FileNotFoundError:
+    return True
+  except OSError as error:
+    say("could not inspect Scout install state (%s)" % error)
+    return False
+  if not state:
+    return True
+  flags = int(state[1])
+  return bool(flags & FULLY_INSTALLED) and not flags & (UPDATE_RUNNING | UPDATE_PAUSED | UPDATE_STARTED | UNINSTALLING)
+
+
 def scout_sources():
     # These libraries become part of the shared runtime, not just the game on a card.
     client = os.path.realpath(STEAM_ROOT) + os.sep
     candidates = []
+    excluded = set()
     tool = app_dir(SCOUT_APPID, (STEAM_ROOT,))
     if tool:
-        candidates.append(os.path.join(tool, "steam-runtime"))
+        installed = os.path.join(tool, "steam-runtime")
+        if scout_install_ready():
+            candidates.append(installed)
+        else:
+            # The client fallback can point back at the same unfinished install.
+            excluded.add(os.path.realpath(installed))
     candidates.append(os.path.join(STEAM_ROOT, "ubuntu12_32", "steam-runtime"))
     for path in candidates:
-        if not os.path.realpath(path).startswith(client):
+        real = os.path.realpath(path)
+        if not real.startswith(client) or real in excluded:
             continue
+        excluded.add(real)
         if any(os.path.isdir(os.path.join(path, top, arch)) for top in ("lib", "usr/lib") for arch in ARCH_DIRS):
             yield "dir", path
     archive = os.path.join(STEAM_ROOT, "ubuntu12_32", "steam-runtime.tar.xz")

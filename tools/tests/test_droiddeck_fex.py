@@ -1157,6 +1157,59 @@ class PrepareTest(FexTestCase):
         self.assertEqual(gtk + b"updated", (installed / "libgtk-x11-2.0.so.0").read_bytes())
         self.assertNotIn("built the x86 runtime", self.quiet(FEX["prepare"])[1])
 
+    def test_scout_waits_for_steam_to_finish_a_paused_in_place_repair(self):
+      self.fex_tool()
+      sniper = self.runtime()
+      FEX["materialize"](str(sniper))
+      self.graphics(sniper)
+      manifest = self.steam / "steamapps/appmanifest_1070560.acf"
+      installed = self.steam / "steamapps/common/SteamLinuxRuntime/steam-runtime"
+      arch = "lib/i386-linux-gnu"
+      libraries = ("libfirst.so.1", "libsecond.so.1")
+
+      def state(flags):
+        self.write(manifest, f'"AppState" {{ "installdir" "SteamLinuxRuntime" "StateFlags" "{flags}" }}')
+
+      state(4)
+      for name in libraries:
+        self.write(installed / arch / name, elf_with_soname(3, name) + b"old")
+      fex, _ = self.quiet(FEX["prepare"])
+      root = Path(fex["rootfs"]) / arch
+      client = self.steam / "ubuntu12_32/steam-runtime"
+      client.parent.mkdir()
+      client.symlink_to(installed)
+      first, second = libraries
+      self.write(installed / arch / first, elf_with_soname(3, first) + b"new")
+
+      def start_update(*args):
+        copied = FEX["overlay_scout"](*args)
+        state(4 | 256)
+        return copied
+
+      with mock.patch.dict(G, overlay_scout=start_update):
+        self.quiet(FEX["prepare"])
+      self.assertEqual([b"old", b"old"], [(root / name).read_bytes()[-3:] for name in libraries])
+      for flags in (2, 4 | 256, 4 | 512, 4 | 1024, 4 | 2048):
+        with self.subTest(flags=flags):
+          state(flags)
+          self.quiet(FEX["prepare"])
+          self.assertEqual([b"old", b"old"], [(root / name).read_bytes()[-3:] for name in libraries])
+      self.write(installed / arch / second, elf_with_soname(3, second) + b"new")
+      state(4)
+      self.quiet(FEX["prepare"])
+      self.assertEqual([b"new", b"new"], [(root / name).read_bytes()[-3:] for name in libraries])
+
+    def test_scout_pending_install_allows_an_independent_client_fallback(self):
+      installed = self.steam / "steamapps/common/SteamLinuxRuntime/steam-runtime"
+      client = self.steam / "ubuntu12_32/steam-runtime"
+      for source in (client, installed):
+        (source / "lib/i386-linux-gnu").mkdir(parents=True)
+      manifest = self.steam / "steamapps/appmanifest_1070560.acf"
+      self.write(manifest, '"AppState" { "installdir" "SteamLinuxRuntime" "StateFlags" "260" }')
+      self.assertEqual([("dir", str(client))], list(FEX["scout_sources"]()))
+      self.write(manifest, '"AppState" { "installdir" "SteamLinuxRuntime" "StateFlags" "6" }')
+      self.assertEqual([("dir", str(installed)), ("dir", str(client))], list(FEX["scout_sources"]()))
+
     def test_scout_in_place_repair_refreshes_a_link_target_without_reading_unchanged_elfs(self):
       self.fex_tool()
       sniper = self.runtime()

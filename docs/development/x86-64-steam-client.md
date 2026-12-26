@@ -435,6 +435,14 @@ alone would then read as an installed client.
   Each start checks the metadata of candidate files, including link
   targets, so an in-place repair can refresh the root even if the version
   did not change. An unchanged start does not read the Scout ELF headers.
+  When the primary Steam manifest for app 1070560 reports an incomplete
+  install, running or paused update, or uninstall, the launcher skips
+  that source, even if the client directory links to it. A separate
+  client copy remains eligible.
+  A pending update alone does not exclude a fully installed build.
+  Files without a manifest can still supply Scout. Finish manual repairs
+  before launch: stable file metadata cannot show that a writer paused
+  between files.
   A later source can supply the target of an earlier compatibility link,
   including through another compatibility link.
   Its own file at the link name wins only if the link cannot resolve.
