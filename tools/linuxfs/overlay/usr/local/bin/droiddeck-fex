@@ -838,6 +838,10 @@ def game_environment(env, command, proton=None):
             config = {"version": 1}
         env = game_env["apply_config"](env, config, str(app), fixes)
         if proton and len(proton) > 2 and proton[1] == "waitforexitandrun":
+            for helper in ("keyboard_helper_off", "nvapi_off"):
+                note = game_env[helper](env)
+                if note:
+                    say(note)
             note = game_env["mono_code_tracking"](game.exe, env)
             if note:
                 say(note)

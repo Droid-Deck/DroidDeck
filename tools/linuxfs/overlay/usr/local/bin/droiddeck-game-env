@@ -2592,13 +2592,25 @@ def newest_foreign_backup(backups):
     return backups[-1][1] if backups else None
 
 
+def previous_builtin(path, source, backups):
+  if not backups:
+    return False
+  try:
+    target = Path(os.readlink(path))
+    return (target.name.lower() == source.name.lower() and is_wine_dll_link(path)
+            and target.parent.parent.parts[-3:] == ("files", "lib", "wine")
+            and (not path.exists() or not path.samefile(source)))
+  except OSError:
+    return False
+
+
 def restore_compatible_system_dlls(prefix, proton, env=None):
     restored = []
     for folder, name, path, source, machines, builtins, backups in prefix_system_dlls(prefix, proton, env, backups_only=True):
-        if not path.is_symlink() or not path.is_file():
+        if not path.is_symlink():
             continue
         try:
-            if not os.path.samefile(path, source):
+            if not previous_builtin(path, source, backups) and not os.path.samefile(path, source):
                 continue
         except OSError:
             continue
@@ -2643,9 +2655,12 @@ def repair_foreign_system_dlls(prefix, proton, env=None):
     seen = SeenMachines(prefix)
     for folder, name, path, source, machines, builtins, backups in prefix_system_dlls(prefix, proton, env):
         if path.is_symlink():
-            if not relative_link_to(path, source):
+            if relative_link_to(path, source):
+                reason = "relative link"
+            elif previous_builtin(path, source, backups):
+                reason = "previous Proton link"
+            else:
                 continue
-            reason = "relative link"
         elif path.is_file():
             machine = seen.machine("%s/%s" % (folder, name), path)
             if machine is None:
@@ -2965,38 +2980,124 @@ def is_stale_owner(owner, user):
         and subs != user
 
 
-def heal_wine_entry(path, is_dir, user):
-    try:
-        mode = stat.S_IMODE(os.lstat(path).st_mode)
-    except OSError:
-        return None, False
-    readable = mode
-    if not mode & stat.S_IRUSR:
-        readable = mode | stat.S_IRUSR
+WINE_MODE_PREFIX = "user.droiddeck.wine-mode."
+WINE_MODE_RESTORED = b"restored"
+
+
+def wine_entry_identity(path, entry):
+  # Linux statx exposes birth time across renames; only temporary grants need this extra lookup.
+  import ctypes
+  statx = getattr(ctypes.CDLL(None), "statx", None)
+  at_fdcwd, at_symlink_nofollow = -100, 0x100
+  statx_ino, statx_btime = 0x100, 0x800
+  result = ctypes.create_string_buffer(256)
+  if statx and statx(at_fdcwd, os.fsencode(path), at_symlink_nofollow, statx_ino | statx_btime, result) == 0:
+    mask, = struct.unpack_from("=I", result)
+    if mask & statx_ino and struct.unpack_from("=Q", result, 0x20)[0] != entry.st_ino:
+      raise OSError("Wine entry changed during repair")
+    if mask & statx_btime:
+      seconds, nanos = struct.unpack_from("=qI", result, 0x50)
+      return f"birth:{seconds}:{nanos}".encode()
+  return f"file:{stat.S_IFMT(entry.st_mode)}:{entry.st_size}:{entry.st_mtime_ns}".encode()
+
+
+def retire_wine_mode(journal, key):
+  try:
+    os.removexattr(journal, key)
+  except OSError as error:
+    print(f"droiddeck-game-env: could not remove Wine mode marker: {error}", file=sys.stderr)
+
+
+def heal_wine_entry(path, name, is_dir, user, journals, interrupted):
+  try:
+    entry = os.lstat(path)
+    if stat.S_ISLNK(entry.st_mode):
+      return None, False
+    mode = stat.S_IMODE(entry.st_mode)
+
+    def record(original, bit):
+      return f"{entry.st_dev}:{entry.st_ino}:{original}:{bit}".encode()
+
+    def grant_checkpoint(original, bit, identity):
+      current = os.lstat(path)
+      if not os.path.samestat(entry, current) or stat.S_IMODE(current.st_mode) != (original | bit):
+        raise OSError("Wine entry changed during repair")
+      return b"\0".join((record(original, bit), os.fsencode(name), str(current.st_ctime_ns).encode(), identity))
+
+    def restore_mode(journal, key, original, bit, identity):
+      # Removing the security descriptor also changes ctime.
+      checkpoint = grant_checkpoint(original, bit, identity)
+      try:
+        os.setxattr(journal, key, checkpoint, os.XATTR_REPLACE)
+      except OSError as error:
+        print(f"droiddeck-game-env: could not update Wine mode marker: {error}", file=sys.stderr)
+      os.chmod(path, original, follow_symlinks=False)
+      # Cleanup can fail or be interrupted. A completed grant must not follow a rename.
+      try:
+        os.setxattr(journal, key, WINE_MODE_RESTORED, os.XATTR_REPLACE)
+      except OSError as error:
+        print(f"droiddeck-game-env: could not mark Wine mode restored: {error}", file=sys.stderr)
+
+    # The name can change before recovery. Only undo the recorded inode's exact grant.
+    for (journal, key), saved in tuple(interrupted.items()):
+      if not saved.startswith(f"{entry.st_dev}:{entry.st_ino}:".encode()):
+        continue
+      del interrupted[journal, key]
+      grant, _, checkpoint = saved.partition(b"\0")
+      previous_name, _, stamp = checkpoint.partition(b"\0")
+      changed_at, _, identity = stamp.partition(b"\0")
+      changed = bool(identity) and identity != wine_entry_identity(path, entry)
+      if not changed and changed_at and changed_at != str(entry.st_ctime_ns).encode():
+        changed = previous_name == os.fsencode(name) or not changed_at.isdigit() or len(changed_at) > 20
+        if not changed:
+          # A rename can advance ctime beyond a coarse directory timestamp. Require distinct events.
+          moved_at = os.stat(os.path.dirname(path)).st_mtime_ns
+          changed = int(changed_at) < moved_at < entry.st_ctime_ns
+      for bit in (stat.S_IRUSR, stat.S_IWUSR):
+        if not changed and mode & bit and grant == record(mode & ~bit, bit):
+          mode &= ~bit
+          restore_mode(journal, key, mode, bit, identity)
+          break
+      retire_wine_mode(journal, key)
+
+    def with_permission(bit, operation):
+      if mode & bit:
+        return operation()
+      if not journals:
+        raise PermissionError("cannot grant temporary access without a Wine mode journal")
+      # A read-only entry cannot hold its own recovery marker before chmod.
+      key = f"{WINE_MODE_PREFIX}{entry.st_dev}.{entry.st_ino}"
+      identity = wine_entry_identity(path, entry)
+      intent = b"\0".join((record(mode, bit), os.fsencode(name), b"", identity))
+      for journal in journals:
         try:
-            os.chmod(path, readable)
+          os.setxattr(journal, key, intent, os.XATTR_CREATE)
+          break
         except OSError:
-            return None, False
-    final = mode
-    stale = is_stale_owner(wine_sd_owner(path), user)
-    cleared = False
-    if stale and (not mode & stat.S_IRUSR or is_dir and not mode & stat.S_IXUSR):
-        final = mode | (stat.S_IRWXU if is_dir else stat.S_IRUSR | stat.S_IWUSR)
+          if journal == journals[-1]:
+            raise
+      os.chmod(path, mode | bit, follow_symlinks=False)
+      try:
+        os.setxattr(journal, key, grant_checkpoint(mode, bit, identity), os.XATTR_REPLACE)
+        return operation()
+      finally:
+        restore_mode(journal, key, mode, bit, identity)
+        retire_wine_mode(journal, key)
+
+    original = mode
+    owner = with_permission(stat.S_IRUSR, lambda: wine_sd_owner(path))
+    if not is_stale_owner(owner, user):
+      return (mode, mode), False
+    if not mode & stat.S_IRUSR or is_dir and not mode & stat.S_IXUSR:
+      mode |= stat.S_IRWXU if is_dir else stat.S_IRUSR | stat.S_IWUSR
+      os.chmod(path, mode, follow_symlinks=False)
     try:
-        if stale:
-            os.chmod(path, final | stat.S_IWUSR)
-            try:
-                os.removexattr(path, WINE_SD, follow_symlinks=False)
-                cleared = True
-            except OSError:
-                pass
-            if not final & stat.S_IWUSR:
-                os.chmod(path, final)
-        elif final != readable:
-            os.chmod(path, final)
+      with_permission(stat.S_IWUSR, lambda: os.removexattr(path, WINE_SD, follow_symlinks=False))
+      return (original, mode), True
     except OSError:
-        return None, cleared
-    return (mode, final), cleared
+      return (original, mode), False
+  except (OSError, NotImplementedError):
+    return None, False
 
 
 def heal_shared_data(prefix):
@@ -3009,20 +3110,46 @@ def heal_shared_data(prefix):
         return [], []
     try:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        return heal_shared_data_locked(root)
+        try:
+          parent = os.open(prefix, os.O_RDONLY | os.O_DIRECTORY)
+        except OSError:
+          return heal_shared_data_locked(root, (lock,))
+        try:
+          return heal_shared_data_locked(root, (lock, parent))
+        finally:
+          os.close(parent)
     finally:
         os.close(lock)
 
 
-def heal_shared_data_locked(root):
+def heal_shared_data_locked(root, journals=()):
+    interrupted = {}
+    for journal in journals:
+      try:
+        keys = os.listxattr(journal)
+      except OSError:
+        continue
+      for key in keys:
+        if not key.startswith(WINE_MODE_PREFIX):
+          continue
+        try:
+          marker = os.getxattr(journal, key)
+          # An empty checkpoint reserves space but does not prove chmod succeeded.
+          fields = marker.split(b"\0", 3)
+          if marker == WINE_MODE_RESTORED or (len(fields) == 4 and not fields[2]):
+            retire_wine_mode(journal, key)
+          else:
+            interrupted[journal, key] = marker
+        except OSError as error:
+          print(f"droiddeck-game-env: could not process Wine mode marker: {error}", file=sys.stderr)
     user = wine_user_sid()
     unlocked = []
     cleared = []
     pending = [(str(root), True)]
     while pending:
         path, is_dir = pending.pop()
-        modes, was_cleared = heal_wine_entry(path, is_dir, user)
         name = os.path.relpath(path, root)
+        modes, was_cleared = heal_wine_entry(path, name, is_dir, user, journals, interrupted)
         if was_cleared:
             cleared.append(name)
         if modes is None:

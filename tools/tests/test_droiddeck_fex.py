@@ -1974,6 +1974,28 @@ class AppInfoTest(unittest.TestCase):
                           '/usr/local/bin/droiddeck-fex steam "$verb" "$@"', self.COMPAT["FEX_LAUNCHER_SH"])
 
 
+class ProtonPrefixTest(FexTestCase):
+    def test_proton_waitforexitandrun_applies_nvapi_and_keyboard_helper_defaults(self):
+        config = self.write(self.tmp / "game-environment.json",
+                            json.dumps({"version": 1, "games": {"10": {"WINEDLLOVERRIDES": "version=n,b"},
+                                                                "11": {"PROTON_FORCE_NVAPI": "1",
+                                                                       "WINEDLLOVERRIDES": "tabtip.exe=b"},
+                                                                "12": {"DXVK_ENABLE_NVAPI": "1", "SteamDeck": "1"}}}))
+        proton = ["/tool/proton", "waitforexitandrun", "C:/game/game.exe"]
+        with mock.patch.dict(G, {"GAME_ENVIRONMENT": str(config)}), contextlib.redirect_stderr(io.StringIO()):
+            default = G["game_environment"]({"SteamAppId": "10"}, proton[2:], proton)
+            forced = G["game_environment"]({"SteamAppId": "11"}, proton[2:], proton)
+            deck = G["game_environment"]({"SteamAppId": "12"}, proton[2:], proton)
+            run_verb = G["game_environment"]({"SteamAppId": "10"}, proton[2:], proton[:1] + ["run"] + proton[2:])
+        self.assertEqual(default["PROTON_DISABLE_NVAPI"], "1")
+        self.assertEqual(default["WINEDLLOVERRIDES"], "version=n,b;tabtip.exe=d")
+        self.assertNotIn("PROTON_DISABLE_NVAPI", forced)
+        self.assertEqual(forced["WINEDLLOVERRIDES"], "tabtip.exe=b")
+        self.assertNotIn("PROTON_DISABLE_NVAPI", deck)
+        self.assertNotIn("PROTON_DISABLE_NVAPI", run_verb)
+        self.assertNotIn("tabtip.exe=d", run_verb.get("WINEDLLOVERRIDES", ""))
+
+
 class GameEnvironmentTest(FexTestCase):
     def test_a_mono_game_under_an_x86_64_proton_keeps_code_tracking(self):
         game = self.write(self.tmp / "ULTRAKILL/ULTRAKILL.exe")
@@ -2035,6 +2057,14 @@ class GameEnvironmentTest(FexTestCase):
         self.assertTrue(os.path.samefile(chosen_dll, builtin))
         self.assertFalse(dll.is_symlink())
         self.assertEqual(dll.read_bytes(), self.pe(0xAA64))
+
+    def test_an_unnumbered_prefix_is_repaired_at_fex_handoff(self):
+        proton, env, config, builtin, dll = self.x86_64_proton_and_prefix()
+        compat = Path(env["STEAM_COMPAT_DATA_PATH"])
+        custom = compat.rename(compat.with_name("custom"))
+        dll = custom / dll.relative_to(compat)
+        self.start_proton(proton, {"STEAM_COMPAT_DATA_PATH": str(custom)}, config)
+        self.assertTrue(dll.samefile(builtin))
 
     def test_unreadable_game_settings_still_repair_the_prefix(self):
         proton, env, config, builtin, dll = self.x86_64_proton_and_prefix()

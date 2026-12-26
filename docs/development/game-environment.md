@@ -139,6 +139,82 @@ prefix. The restore pass checks file metadata only for DLLs with a matching
 `.foreign-arch` or numbered backup. The separate repair pass still checks for
 incompatible DLLs, including those without a backup.
 
+For x86-64 Proton under FEX, these checks use the prefix selected after the
+game profile is applied. A launch without a Steam app ID uses the supplied
+prefix. Repair copies a foreign DLL to a backup before replacing it with
+an absolute link, so an interruption does not remove the original name.
+When the user switches tools, a link to an earlier Proton build with a
+backup is checked even if the old build is still installed.
+Battle.net repairs install folder permissions before clearing stale Windows
+owners. That walk has no prefix journal and cannot grant temporary access.
+The prefix lock also protects pending links and temporary ProgramData
+permissions. Repair reserves a record before it grants a temporary permission.
+It then records the file's change time to confirm the grant. If confirmation
+fails, repair skips the operation and tries to restore the original mode.
+On retry, repair discards unconfirmed records without changing permissions.
+A hard stop between the grant and confirmation can leave the permission set.
+
+For a confirmed grant, repair removes only the recorded permission from
+the matching file and mode, even if the file moved within ProgramData. New
+records check the file creation time, or its type, size and modification
+time if the volume does not report creation time. If the walk cannot
+inspect the original file, it keeps the record for a later retry.
+After restoring the mode, repair marks the grant complete before it removes
+the record. A completed record cannot revoke a later grant after a rename.
+If a record cannot be read or removed, repair continues with the other
+records. A hard stop between the mode change and the completion write is
+different: repair preserves a later change it can distinguish from a
+rename. Old records, identical file metadata, coarse timestamps or a
+change before a rename can make grants indistinguishable. Finish recovery
+before you rename or change permissions.
+
+The launch table selects DXVK and VKD3D-Proton DLLs from `x86_64-windows`
+for x86-64 Proton and `aarch64-windows` for ARM64 Proton. Both use
+`i386-windows` for 32-bit DLLs. A game package that omits an architecture
+uses the Default DLLs for that architecture. If Default also omits it,
+the wrapper restores the saved Proton build's files, not the previous game's.
+Each graphics package can supply files only in its own architecture
+directories. The direct FEX wrapper also checks the destination of each
+row, including rows from an older version of DroidDeck.
+
+Both `run` and `waitforexitandrun` select components for x86-64 Proton.
+For an unnumbered or shared prefix, the wrapper uses the Steam app or
+shortcut ID from the launcher, even if an overlay uses a different game ID.
+This includes a standalone launch with an explicit prefix ID and a
+directory such as `compatdata/0` or `compatdata/0-private`. Steam probes
+without that ID still skip selection. A dedicated numbered game prefix
+still takes precedence.
+Android queues swaps and restores for these tools from guest startup through
+teardown. Android retains the previous table's files and blocks replacement
+of a cached package under its old name while a guest can still use it.
+Restoring a tool-wide Default publishes rows for that tool and build even
+if no game profile selected it. The table tracks auxiliary DLLs separately
+for each build, even if two builds have the same tool name. If the next
+package omits an auxiliary DLL, the wrapper restores the saved copy or
+removes the package-only file. This also completes interrupted swaps.
+If a request is still queued, the next fresh session retries it before
+starting the guest. Android stages each file next to its destination,
+including directories on a memory card. It checks all destinations and
+hashes the staged files before it replaces any files. A failed attempt
+stays queued. Replacement is atomic per file, not per bundle. Before the
+first rename of a queued x86 swap, Android publishes the previous selection
+and its cleanup targets. It records the affected paths in the tool
+directory. An attachment or probe cannot use a partial installation,
+even after you cancel the request. A complete retry or a game launch
+that covers all recorded paths clears the record. A narrower retry
+leaves the record for the next complete selection.
+Apply or cancel the request before replacing an experimental tool with a build of the same
+name. This also applies when resuming an interrupted replacement.
+Launches can read the same x86-64 Proton tool concurrently. A launch that
+applies component selections needs exclusive access. An attached command
+can join after the swap finishes. It blocks new swaps for its lifetime,
+even if it outlives the game. If the tool is busy,
+retry after the other launch exits. If installation stops partway through,
+retry with the full selection. The direct FEX route applies DXVK even if
+PowerVR is selected because it does not use the system graphics launcher.
+The wrapper checks the staged file hashes
+and does not start FEX with an incomplete batch.
+
 **Reset game profile** removes all overrides owned by the selected game: Proton,
 FEX preset, component packages, environment variables, texture filtering and
 Windows components. The game then inherits the Default profile again.

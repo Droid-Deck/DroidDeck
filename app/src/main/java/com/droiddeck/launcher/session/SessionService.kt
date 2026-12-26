@@ -55,6 +55,7 @@ import com.droiddeck.launcher.runtime.NativeGuest
 import com.droiddeck.launcher.runtime.ProotFastPath
 import com.droiddeck.launcher.runtime.UserApps
 import com.droiddeck.launcher.wayland.WaylandCompositor
+import java.io.Closeable
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -72,7 +73,9 @@ class SessionService : Service() {
     private var npuBridge: NpuGuestBridge? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
-    private var sessionPid = -1
+    private data class GuestProcess(val pid: Int, val tools: Closeable)
+    private var sessionGuest: GuestProcess? = null
+    private val sessionPid get() = sessionGuest?.pid ?: -1
     private val auxiliaryProcesses = HashMap<Int, Long>()
     private val auxiliaryProcessesLock = Any()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -766,6 +769,9 @@ class SessionService : Service() {
         val size = output.size
         val guest = ArrayList<String>()
         val steamHere = SessionState.mode == MODE_STEAM || SessionState.mode == MODE_DESKTOP
+        // The frontend may have resumed before the previous guest released its tools.
+        if (restoreFrom == null) runCatching { ComponentsManager.applyQueued(this) }
+            .onFailure { Log.w(TAG, "queued component changes", it) }
         runCatching { SessionEvents.step("components-xbox") { XboxBackCompatComponents.ensure(this) } }
             .onSuccess { if (it != null) Log.i(TAG, it) }
             .onFailure { Log.w(TAG, "original Xbox components", it) }
@@ -1149,7 +1155,9 @@ class SessionService : Service() {
         watchLaunchRequests(sessionRoot)
         watchSyncWanted(root)
         EsyncPacks.fetchInBackground(this, root)
-        val pid = SessionEvents.step("guest-launch") { HostProcess.startUncounted(line, hostEnv.asArray(), root, { status ->
+        val guestTools = ComponentsManager.reserveGuestTools()
+        val pid = runCatching {
+          SessionEvents.step("guest-launch") { HostProcess.startUncounted(line, hostEnv.asArray(), root, { status ->
             if (gen != sessionGen) {
                 Log.i(TAG, "an earlier session's process ended ($status); the current one carries on")
                 return@startUncounted
@@ -1176,9 +1184,21 @@ class SessionService : Service() {
                     else stopSession(if (snapshotSaved) 0 else code, gen)
                 }
             } else stopSession(if (saved) 0 else code, gen)
-        }, null, sessionLog) }
+          }, null, sessionLog) }
+        }.onFailure { guestTools.close() }.getOrThrow()
         Log.i(TAG, "session pid $pid, log ${sessionLog.path}")
-        if (gen != sessionGen || !SessionState.running) {
+        if (pid <= 1) guestTools.close()
+        val uncounted = com.droiddeck.launcher.runtime.GuestWorkers.runsInWorker(pid)
+        // Transfer the reservation to Stop only if this guest is still current.
+        val current = synchronized(stopLock) {
+          stillStarting().also { active ->
+            if (active && pid > 1) {
+              sessionGuest = GuestProcess(pid, guestTools)
+              com.droiddeck.launcher.runtime.GuestWorkers.sessionRootUncounted = uncounted
+            }
+          }
+        }
+        if (!current) {
             Log.i(TAG, "session stopped while its guest was starting; taking it down")
             if (gen == sessionGen) {
                 launchWatcher?.stopWatching()
@@ -1193,7 +1213,7 @@ class SessionService : Service() {
             if (pid > 1) {
                 Thread({
                     try {
-                        teardown(pid, workerSession = workers)
+                        guestTools.use { teardown(pid, workerSession = workers) }
                         stopLast.forEach { runCatching { it.stop() } }
                     } finally {
                         com.droiddeck.launcher.runtime.HostWatchdog.release(gen)
@@ -1208,14 +1228,6 @@ class SessionService : Service() {
                 }
             }
             return
-        }
-        sessionPid = pid
-        // Under the lock Stop clears it with, and only while this session still runs: a Stop since the
-        // check above has cleared it already, and this would set it again for no running session.
-        val uncounted = com.droiddeck.launcher.runtime.GuestWorkers.runsInWorker(pid)
-        synchronized(stopLock) {
-            if (gen == sessionGen && SessionState.running)
-                com.droiddeck.launcher.runtime.GuestWorkers.sessionRootUncounted = uncounted
         }
         if (pid > 1) {
             raiseTracer(pid, gen)
@@ -3082,7 +3094,7 @@ class SessionService : Service() {
         val app = applicationContext
         Thread({ SessionSnapshots.sessionEnded(app, ranFrom) }, "snapshot-settle").start()
         var workers = 0
-        val (ended, endedArch) = synchronized(stopLock) {
+        val (ended, endedArch, guest) = synchronized(stopLock) {
             if (gen != null && gen != sessionGen) return
             // as it is when running is cleared: startup registers its workers under this lock too
             workers = guestWorkerSession
@@ -3112,7 +3124,7 @@ class SessionService : Service() {
             SessionState.running = false
             val ended = SessionPaths.take()
             if (ended != null) SessionArtifacts.collectionStarted(ended)
-            ended to SessionState.steamClientArch
+            Triple(ended, SessionState.steamClientArch, sessionGuest.also { sessionGuest = null })
         }
         SessionState.micAvailable = false
         SessionState.micEnabled = false
@@ -3135,8 +3147,7 @@ class SessionService : Service() {
         launchWatcher = null
         syncWatcher?.stopWatching()
         syncWatcher = null
-        val prootPid = sessionPid
-        sessionPid = -1
+        val prootPid = guest?.pid ?: -1
         // The kept shell goes through the same teardown, which reads its descendants before signalling it.
         val shell = SessionTerminal.detach(sessionGen)?.let { pid -> readStat(pid)?.second?.let { pid to it } }
         val auxiliary = synchronized(auxiliaryProcessesLock) {
@@ -3170,9 +3181,11 @@ class SessionService : Service() {
                     if (prootPid > 1 && steamClientMayRun) askSteamToExit(prootPid)
                     com.droiddeck.launcher.stores.gog.GogComet.end(stoppedSession)
                     auxiliary.forEach { (pid, started) -> teardown(pid, started) }
-                    if (prootPid > 1) teardown(prootPid, workerSession = workers)
-                    else com.droiddeck.launcher.runtime.GuestWorkers.stopGuests(workers)
-                    killGuestLeftovers(ended)
+                    guest?.tools.use {
+                      if (prootPid > 1) teardown(prootPid, workerSession = workers)
+                      else com.droiddeck.launcher.runtime.GuestWorkers.stopGuests(workers)
+                      killGuestLeftovers(ended)
+                    }
                     stopLast.forEach(::stopPart)
                     com.droiddeck.launcher.runtime.HostWatchdog.release(stoppedGen)
                     pruneSystemVulkanRuntime()

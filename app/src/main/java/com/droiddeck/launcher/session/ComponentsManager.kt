@@ -20,6 +20,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
+import java.io.Closeable
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -55,7 +56,10 @@ object ComponentsManager {
         "$WINE/aarch64-unix/libwow64fex.so",
     )
     private val COMP_DIR = mapOf("dxvk" to "$WINE/dxvk", "vkd3d" to "$WINE/vkd3d-proton")
-    private val PE_ARCHES = listOf("aarch64-windows", "i386-windows")
+    private const val I386 = "i386-windows"
+    private val ARM_ARCHES = setOf("aarch64-windows", I386)
+    private val X86_ARCHES = setOf("x86_64-windows", I386)
+    private val PE_ARCHES = ARM_ARCHES + X86_ARCHES
     private val COMP_DLLS = mapOf(
         "dxvk" to setOf("d3d8.dll", "d3d9.dll", "d3d10.dll", "d3d10_1.dll", "d3d10core.dll", "d3d11.dll", "dxgi.dll"),
         "vkd3d" to setOf("d3d12.dll", "d3d12core.dll"),
@@ -85,7 +89,14 @@ object ComponentsManager {
     data class Catalog(val items: List<CatalogItem>, val fetchedAt: Long)
 
     private val lock = Any()
+    private val guestTools = mutableSetOf<Any>()
 
+    // The wrapper can be staging x86 DLLs before Proton or Wine is visible in /proc.
+    internal fun reserveGuestTools(): Closeable = synchronized(lock) {
+      val owner = Any()
+      guestTools.add(owner)
+      Closeable { synchronized(lock) { guestTools.remove(owner) } }
+    }
 
     private fun root(context: Context) = LinuxRuntime.rootDir(context)
     private fun steam(context: Context) = File(root(context), "root/.local/share/Steam")
@@ -127,13 +138,12 @@ object ComponentsManager {
         }
     }
 
-    private fun writeStateFile(file: File, text: String) {
-        val tmp = File(file.parentFile, file.name + ".tmp")
+    private fun writeStateFile(file: File, text: String, staged: File = File(file.parentFile, file.name + ".tmp")) {
         try {
-            writeSynced(tmp, text)
-            check(tmp.renameTo(file)) { "Could not save component selections: ${file.name}" }
+            writeSynced(staged, text)
+            check(staged.renameTo(file)) { "Could not save component selections: ${file.name}" }
         } finally {
-            tmp.delete()
+            staged.delete()
         }
     }
 
@@ -392,6 +402,7 @@ object ComponentsManager {
     // in place.
     fun inUse(context: Context, proton: Proton): Boolean =
         SessionState.savingSnapshot || SessionSnapshots.any(context) ||
+            (synchronized(lock) { guestTools.isNotEmpty() } && ProtonExtras.x86_64Build(proton.dir)) ||
             anyProcess(context, proton) { paths, text -> processUsesProton(paths, text, gameOnly = false) }
 
     fun gameRunning(context: Context, proton: Proton): Boolean =
@@ -438,7 +449,14 @@ object ComponentsManager {
         return base.walkTopDown().filter { it.isFile }.map { it.relativeTo(dir).invariantSeparatorsPath }.sorted().toList()
     }
 
-    private fun owned(comp: String, rel: String) = comp == "fex" || PE_ARCHES.any { "/$it/" in rel }
+    private fun peArches(dir: File) = if (ProtonExtras.x86_64Build(dir)) X86_ARCHES else ARM_ARCHES
+
+    private fun owned(comp: String, rel: String, arches: Collection<String> = PE_ARCHES): Boolean {
+      if (comp == "fex") return rel in FEX_FILES
+      val directory = rel.substringBeforeLast('/')
+      return arches.any { directory == "${COMP_DIR.getValue(comp)}/$it" } &&
+        rel.substringAfterLast('/') !in listOf("", ".", "..") && rel.none(Char::isISOControl)
+    }
 
     private fun fingerprint(dir: File, comp: String): Map<String, String> =
         compFiles(dir, comp).filter { owned(comp, it) }.associateWith { Hashes.sha256(File(dir, it)) }
@@ -470,8 +488,11 @@ object ComponentsManager {
         ?.sortedWith(newestFirst { it.version.ifEmpty { it.file } })
         ?: emptyList()
 
-    private fun installFiles(context: Context, dir: File, comp: String, wcp: File, original: Boolean = false): Map<String, String> {
-        val staged = File(dataDir(context), "staging-${System.nanoTime()}")
+    private fun installFiles(context: Context, p: Proton, comp: String, wcp: File, state: JSONObject,
+                             original: Boolean = false): Map<String, String> {
+        val dir = p.dir
+        val payload = linkedMapOf<String, File>()
+        val arches = peArches(dir)
         try {
             readWcp(wcp) { tar ->
                 while (true) {
@@ -479,37 +500,59 @@ object ComponentsManager {
                     val rel = normalize(e.name)
                     if (e.isDirectory || !rel.startsWith("files/")) continue
                     require(rel.split('/').none { it == ".." }) { "unsafe path $rel" }
-                    val out = File(staged, rel)
-                    out.parentFile?.mkdirs()
+                    if (!owned(comp, rel, arches) && COMP_DIR[comp]?.let { "$it/version" } != rel) continue
+                    val destination = File(dir, rel)
+                    val parent = requireNotNull(destination.parentFile)
+                    check((parent.isDirectory || parent.mkdirs()) && !destination.isDirectory) { "could not place $rel" }
+                    // ProtonOnCard can put each component directory on a different volume.
+                    val out = payload.getOrPut(rel) { File.createTempFile(".dcm-", ".new", parent) }
                     FileOutputStream(out).use { tar.copyTo(it) }
                 }
             }
-            require(File(staged, "files").isDirectory) { "${wcp.name} has no files/" }
-            if (comp == "fex" && !bionicTool(dir.name)) FEX_FILES.filter { it.endsWith(".so") && !File(staged, it).isFile }.forEach { File(dir, it).delete() }
-            COMP_DIR[comp]?.let { compDir ->
-                for (arch in PE_ARCHES) {
-                    val target = File(dir, "$compDir/$arch")
-                    if (!File(staged, "$compDir/$arch").isDirectory || !target.isDirectory) continue
-                    target.listFiles()?.filter { it.name.lowercase().let { dll -> (original || dll != PROTON_D3D8) && dll in COMP_DLLS.getValue(comp) } }
-                        ?.forEach { it.delete() }
-                }
+            require(payload.isNotEmpty()) { "${wcp.name} has no applicable files" }
+            val hashes = payload.mapValues { (rel, src) ->
+                if (rel.endsWith(".so")) src.setExecutable(true, false)
+                src.setReadable(true, false)
+                if (bionicTool(dir.name) && comp != "fex" && owned(comp, rel)) src.setWritable(false, false)
+                Hashes.sha256(src)
             }
-            val hashes = LinkedHashMap<String, String>()
-            File(staged, "files").walkTopDown().filter { it.isFile }.forEach { src ->
-                val rel = src.relativeTo(staged).path
-                val dst = File(dir, rel)
-                dst.parentFile?.mkdirs()
-                val tmp = File(dst.parentFile, dst.name + ".dcm-new")
-                src.copyTo(tmp, overwrite = true)
-                if (rel.endsWith(".so")) tmp.setExecutable(true, false)
-                tmp.setReadable(true, false)
-                if (bionicTool(dir.name) && rel !in FEX_FILES && PE_ARCHES.any { "/$it/" in rel }) tmp.setWritable(false, false)
-                if (!tmp.renameTo(dst)) { dst.delete(); check(tmp.renameTo(dst)) { "could not place $rel" } }
-                hashes[rel] = Hashes.sha256(dst)
+            val removals = if (comp == "fex") {
+              FEX_FILES.filter { !bionicTool(dir.name) && it.endsWith(".so") && it !in payload && File(dir, it).exists() }
+            } else arches.flatMap { arch ->
+              val folder = "${COMP_DIR.getValue(comp)}/$arch"
+              if (payload.keys.none { it.startsWith("$folder/") }) emptyList()
+              else File(dir, folder).list().orEmpty().filter { name ->
+                val dll = name.lowercase()
+                (original || dll != PROTON_D3D8) && dll in COMP_DLLS.getValue(comp) && "$folder/$name" !in payload
+              }.map { "$folder/$it" }
+            }
+            val targets = payload.keys.filterTo(removals.toMutableSet()) { owned(comp, it, arches) }
+            val queued = targets.isNotEmpty() && ProtonExtras.x86_64Build(dir) &&
+              state.optJSONObject("queued")?.optJSONObject(p.id)?.has(comp) == true
+            val marker = File(dir, ".droiddeck-$comp.pending")
+            val previous = if (queued && marker.exists()) marker.readLines() else emptyList()
+            if (queued) {
+              // A failed drain does not stop session startup. Publish the previous selection before the first rename.
+              state.sub("restoredDefaults").sub(p.id).put(comp, p.version)
+              if (comp in COMP_DIR) {
+                val extras = state.sub("x86PackageTargets").sub(p.id).sub(comp).sub(p.version)
+                for (rel in payload.keys) {
+                  if (owned(comp, rel, arches) && rel.substringAfterLast('/') !in COMP_DLLS.getValue(comp)) extras.put(rel, true)
+                }
+              }
+              saveState(context, state)
+              // A probe or attachment has no selection rows with which to repair a partial batch.
+              writeStateFile(marker, (targets + previous).joinToString("\n", postfix = "\n"),
+                File.createTempFile(".dcm-", ".tmp", dir))
+            }
+            for ((rel, src) in payload) check(src.renameTo(File(dir, rel))) { "could not place $rel" }
+            for (rel in removals) check(File(dir, rel).delete()) { "could not remove $rel" }
+            if (queued && targets.containsAll(previous)) {
+              check(marker.delete()) { "could not finish $comp installation" }
             }
             return hashes
         } finally {
-            staged.deleteRecursively()
+            payload.values.forEach { if (it.exists() && !it.delete()) Log.w(TAG, "Cannot remove staged component $it") }
         }
     }
 
@@ -638,7 +681,7 @@ object ComponentsManager {
     private data class ArchiveRecovery(val destination: File, val verified: File)
 
     private fun hasLaunchReaders(context: Context, beforeGuest: Boolean = false): Boolean =
-      (!beforeGuest && SessionState.running) || SessionState.guestPid > 1 || SessionState.phase == SessionPhase.STOPPING ||
+      guestTools.isNotEmpty() || (!beforeGuest && SessionState.running) || SessionState.guestPid > 1 || SessionState.phase == SessionPhase.STOPPING ||
         SessionState.savingSnapshot || SessionSnapshots.any(context)
 
     private fun repairBlocked(context: Context) = context.getString(
@@ -788,34 +831,70 @@ object ComponentsManager {
             return (cached ?: LaunchBundle(unpacked, comp)).also { bundles[key] = it }
         }
 
-        fun managed(comp: String): Set<String> = if (comp == "fex") FEX_FILES.toSet() else buildSet {
-            for (arch in PE_ARCHES) for (dll in COMP_DLLS.getValue(comp)) add("${COMP_DIR.getValue(comp)}/$arch/$dll")
+        fun managed(comp: String, arches: Set<String>) = if (comp == "fex") FEX_FILES.toSet() else buildSet {
+            for (arch in arches) for (dll in COMP_DLLS.getValue(comp)) add("${COMP_DIR.getValue(comp)}/$arch/$dll")
         }
 
-        fun append(scope: String, p: Proton, comp: String, key: String, wcp: File): Boolean {
+        val auxiliaryRemovals = mutableListOf<() -> Unit>()
+        fun append(scope: String, p: Proton, comp: String, key: String, wcp: File, targets: Set<String> = peArches(p.dir)): Boolean {
             val bundle = unpack(key, wcp, comp) ?: return false
             val files = bundle.files
+            // The wrapper inherits whole architectures from Default. Default itself inherits from the saved build.
+            val arches = if (comp == "fex" || wcp == originalFile(context, p, comp)) targets else {
+              val supplied = targets.filterTo(mutableSetOf()) { arch -> files.keys.any { it.startsWith("${COMP_DIR.getValue(comp)}/$arch/") } }
+              if (scope == "*" && supplied != targets) {
+                val original = originalFile(context, p, comp)
+                check(original.isFile && append(scope, p, comp, "original-${p.id}-${safeName(p.version)}-$comp", original, targets - supplied)) {
+                  context.getString(R.string.cmgr_original_missing)
+                }
+              }
+              supplied
+            }
             // A bionic tool never loses a FEX file: its launch.sh would put the whole bundled FEX back.
-            val removed = if (comp == "fex" && bionicTool(p.dir.name)) emptySet() else managed(comp) - files.keys
+            val standard = if (comp == "fex" && bionicTool(p.dir.name)) emptySet() else managed(comp, arches)
+            fun remove(rel: String) {
+                lines.append(scope).append('\t').append(p.dir.name).append('\t').append(p.version).append('\t').append(comp)
+                    .append('\t').append(rel).append("\t-\t-\n")
+            }
+            val removed = standard - files.keys
             val d3d8 = removed.filter { it.substringAfterLast('/') == PROTON_D3D8 }
+            val x86Graphics = comp in COMP_DIR && ProtonExtras.x86_64Build(p.dir)
             // Publishing Proton's saved copy also brings back one an earlier version deleted.
-            val original = originalFile(context, p, comp).takeIf { d3d8.isNotEmpty() && it.isFile }
+            val original = originalFile(context, p, comp).takeIf { (x86Graphics || d3d8.isNotEmpty()) && it.isFile }
                 ?.let { saved ->
                     runCatching { unpack("original-${p.id}-${safeName(p.version)}-$comp", saved, comp) }
                         .onFailure { Log.w(TAG, "Cannot read Proton's saved $comp", it) }.getOrNull()
                 }
-            val kept = d3d8.filter { original == null || it in original.files }.toSet()
-            for (rel in removed - kept) {
-                lines.append(scope).append('\t').append(p.dir.name).append('\t').append(p.version).append('\t').append(comp)
-                    .append('\t').append(rel).append("\t-\t-\n")
+            val kept = d3d8.filterTo(mutableSetOf()) { original == null || it in original.files }
+            if (x86Graphics) {
+              // A pending batch can include an auxiliary DLL supplied only by the saved build.
+              original?.files?.keys?.filterTo(kept) { it !in standard && it !in files && owned(comp, it, arches) }
+              val history = state.sub("x86PackageTargets").sub(p.id).sub(comp)
+              val extras = history.sub(p.version)
+              for (rel in history.keys().asSequence().toList()) {
+                if (history.opt(rel) == p.version && owned(comp, rel)) {
+                  extras.put(rel, true)
+                  history.remove(rel)
+                }
+              }
+              if (wcp != originalFile(context, p, comp)) {
+                for (rel in files.keys) if (owned(comp, rel, arches) && rel !in standard) extras.put(rel, true)
+              }
+              // A later profile can introduce a package-only target that Default must also undo.
+              auxiliaryRemovals += {
+                for (rel in extras.keys()) {
+                  if (owned(comp, rel, arches) && rel !in files && rel !in standard && rel !in kept) remove(rel)
+                }
+              }
             }
+            (removed - kept).forEach(::remove)
             fun publish(from: LaunchBundle, rel: String, src: File) {
                 val guestSrc = "/" + src.relativeTo(root(context)).invariantSeparatorsPath
                 lines.append(scope).append('\t').append(p.dir.name).append('\t').append(p.version).append('\t').append(comp)
                     .append('\t').append(rel).append('\t').append(from.hashes.of(rel, src)).append('\t').append(guestSrc).append('\n')
             }
             for (rel in kept) original?.let { own -> own.files[rel]?.let { publish(own, rel, it) } }
-            for ((rel, src) in files) publish(bundle, rel, src)
+            for ((rel, src) in files) if (owned(comp, rel, arches)) publish(bundle, rel, src)
             return true
         }
 
@@ -843,6 +922,7 @@ object ComponentsManager {
             }
         }
         val active = state.sub("active")
+        val restored = state.optJSONObject("restoredDefaults")
         for (p in all) for (comp in COMPONENTS) {
             val entry = active.optJSONObject(p.id)?.optJSONObject(comp)
             val selected = entry?.takeIf { it.optString("protonVersion") == p.version }?.let { choice(p, comp, it) }
@@ -850,7 +930,7 @@ object ComponentsManager {
               if (append("*", p, comp, selected.first, selected.second)) continue
               fallbacks += p.dir.name to comp
               Log.w(TAG, "Falling back to ${p.name}'s original $comp")
-            } else if (comp !in profiledComponents) continue
+            } else if (comp !in profiledComponents && restored?.optJSONObject(p.id)?.optString(comp) != p.version) continue
             ensureOriginal(context, p, comp, state)
             val original = originalFile(context, p, comp)
             check(original.isFile && append("*", p, comp, "original-${p.id}-${safeName(p.version)}-$comp", original)) {
@@ -882,6 +962,7 @@ object ComponentsManager {
                 }
             }
         }
+        auxiliaryRemovals.forEach { it() }
         bundles.values.forEach { it.hashes.save() }
         ComponentUpdater.recordFallbacks(context, state, fallbacks, lines.takeIf { readers })
         return PreparedLaunchState(lines.toString(), bundles.keys, readers)
@@ -926,7 +1007,7 @@ object ComponentsManager {
     private fun applyPackage(context: Context, p: Proton, info: Package, wcp: File, state: JSONObject, auto: Boolean = false) {
         requireFits(p, info)
         ensureOriginal(context, p, info.comp, state)
-        val hashes = installFiles(context, p.dir, info.comp, wcp)
+        val hashes = installFiles(context, p, info.comp, wcp, state)
         state.sub("active").sub(p.id).put(info.comp, JSONObject()
             .put("file", wcp.name).put("label", info.version).put("protonVersion", p.version)
             .put("files", JSONObject(hashes.filterKeys { owned(info.comp, it) } as Map<*, *>))
@@ -962,10 +1043,13 @@ object ComponentsManager {
     private fun applyOriginal(context: Context, p: Proton, comp: String, protonVersion: String, wcp: File, state: JSONObject) {
         val current = protonVersion == safeName(p.version)
         if (!current) ensureOriginal(context, p, comp, state)
-        installFiles(context, p.dir, comp, wcp, original = true)
+        installFiles(context, p, comp, wcp, state, original = true)
         val active = state.sub("active").sub(p.id)
-        if (current) active.remove(comp)
-        else active.put(comp, JSONObject().put("file", "original $protonVersion").put("label", "Original from $protonVersion")
+        if (current) {
+          active.remove(comp)
+          // A failed x86 wrapper can still require rows for a tool-wide selection.
+          if (ProtonExtras.x86_64Build(p.dir)) state.sub("restoredDefaults").sub(p.id).put(comp, p.version)
+        } else active.put(comp, JSONObject().put("file", "original $protonVersion").put("label", "Original from $protonVersion")
             .put("protonVersion", p.version).put("files", JSONObject(fingerprint(p.dir, comp) as Map<*, *>)).put("at", System.currentTimeMillis() / 1000))
     }
 
@@ -993,9 +1077,9 @@ object ComponentsManager {
                         val wcp = File(packagesDir(context), q.optString("file"))
                         applyPackage(context, p, packageInfo(context, wcp), wcp, state, q.optBoolean("auto"))
                     }
+                    comps.remove(comp)
                     done += "${LABEL[comp]} ${q.optString("label")} → ${p.name}"
                 }.onFailure { Log.w(TAG, "queued $comp for ${p.name}", it) }
-                comps.remove(comp)
             }
             if (comps.length() == 0) queued.remove(pid)
         }
@@ -1203,11 +1287,17 @@ object ComponentsManager {
         }
     }
 
+    internal fun replaceUnlessQueued(context: Context, dirName: String, place: () -> Boolean): Boolean = synchronized(lock) {
+      // The old tree disappears briefly during replacement. A queue drain must not see that gap.
+      val queued = loadState(context).optJSONObject("queued")?.optJSONObject(safeName(dirName))
+      guestTools.isEmpty() && (queued?.length() ?: 0) == 0 && place()
+    }
+
     fun forgetProton(context: Context, dirName: String): Boolean = synchronized(lock) {
         val id = safeName(dirName)
         if (protons(context).any { it.id == id }) return true
         val state = loadState(context)
-        val selected = listOf("active", "queued", "chosen").map { state.sub(it).remove(id) != null }.any { it }
+        val selected = listOf("active", "queued", "chosen", "restoredDefaults", "x86PackageTargets").map { state.sub(it).remove(id) != null }.any { it }
         val published = File(launchDir(context), "desired.tsv")
         val listed = published.takeIf { it.isFile }
             ?.useLines { rows -> rows.any { it.split('\t').getOrNull(1) == dirName } } == true

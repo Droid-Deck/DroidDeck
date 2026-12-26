@@ -3340,6 +3340,18 @@ class GameEnvironmentTest(unittest.TestCase):
                                      {"DROIDDECK_ANTICHEAT_OFFLINE": "1"}),
                              ["proton", "run", command[2]])
 
+    def test_unrecognized_launchers_keep_the_original_command(self):
+      with tempfile.TemporaryDirectory() as directory:
+        game = Path(directory)
+        (game / "EasyAntiCheat").mkdir()
+        (game / "EasyAntiCheat/settings.json").write_text('{"executable": "game.exe"}')
+        (game / "game.exe").touch()
+        for name in ("InsurgencyEAC.exe", "start_protected_game_custom.exe"):
+          with self.subTest(name=name):
+            (game / name).touch()
+            command = ["proton", "waitforexitandrun", str(game / name), "-arg"]
+            self.assertEqual(command, MODULE["offline_without_anticheat"](command, {"DROIDDECK_ANTICHEAT_OFFLINE": "1"}))
+
     def test_renamed_easy_anti_cheat_bootstrapper_starts_the_game_offline(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp) / "Game/GameData"
@@ -6392,6 +6404,36 @@ class ForeignSystemDllTest(unittest.TestCase):
             self.assertEqual(0x8664, MODULE["pe_machine"](windows / "system32/ucrtbase.dll"))
             self.assertEqual([], self.run_repair(Path(tmp) / "missing", proton))
 
+    def test_switching_tools_repairs_a_link_even_while_the_previous_proton_exists(self):
+        with tempfile.TemporaryDirectory() as root:
+          proton, compat, windows = self.prefix(root)
+          other = Path(root) / "Other Proton/files/lib/wine/x86_64-windows"
+          other.mkdir(parents=True)
+          system = windows / "system32"
+          for name in ("ucrtbase.dll", "rpcrt4.dll"):
+            (other / name).write_bytes(pe_image(0x8664))
+            (system / name).symlink_to(other / name)
+          saved = pe_image(0xAA64) + b"original"
+          (system / "ucrtbase.dll.foreign-arch").write_bytes(saved)
+          (system / "rpcrt4.dll.foreign-arch").write_bytes(pe_image(0x8664))
+          MODULE["heal_prefix"](str(compat), str(proton), {})
+          self.assertEqual(saved, (system / "ucrtbase.dll").read_bytes())
+          self.assertTrue((system / "rpcrt4.dll").samefile(proton.parent / "files/lib/wine/aarch64-windows/rpcrt4.dll"))
+          self.assertTrue((system / "rpcrt4.dll.foreign-arch").is_file())
+
+    def test_an_interrupted_backup_never_removes_the_original_dll(self):
+        with tempfile.TemporaryDirectory() as root:
+          proton, compat, windows = self.prefix(root)
+          dll = windows / "system32/ucrtbase.dll"
+          original = pe_image(0x8664)
+          dll.write_bytes(original)
+          with patch("shutil.copystat", side_effect=SystemExit), self.assertRaises(SystemExit):
+            self.run_repair(compat, proton)
+          self.assertEqual(original, dll.read_bytes())
+          MODULE["heal_prefix"](str(compat), str(proton), {})
+          self.assertEqual(0xAA64, MODULE["pe_machine"](dll))
+          self.assertEqual(original, dll.with_suffix(".dll.foreign-arch").read_bytes())
+
 
 def wine_image(mark=b"Wine builtin DLL"):
     return pe_image(0xAA64)[:64] + mark + pe_image(0xAA64)[64 + len(mark):]
@@ -6654,6 +6696,372 @@ class SharedDataHealTest(unittest.TestCase):
         self.assertEqual(0o500, self.mode(outside))
         for path in (mine, mine / "settings.ini", admins, outside):
             self.assertIn("user.wine.sd", os.listxattr(path))
+
+    def interrupt_mode_restore(self, target, mode):
+      chmod = os.chmod
+
+      def stop_before_restore(path, permissions, **options):
+        if Path(path) == target and permissions == mode:
+          raise SystemExit("interrupted")
+        chmod(path, permissions, **options)
+
+      target.chmod(mode)
+      with patch("os.chmod", side_effect=stop_before_restore), self.assertRaisesRegex(SystemExit, "interrupted"):
+        self.heal()
+
+    def test_next_launch_recovers_temporary_permissions_even_after_removing_the_descriptor(self):
+      tool = self.root / "Tool.exe"
+      tool.touch()
+      self.own(tool, self.STALE)
+      self.interrupt_mode_restore(tool, 0o550)
+      self.assertNotIn("user.wine.sd", os.listxattr(tool))
+      self.assertEqual(0o750, self.mode(tool))
+      self.assertEqual(([], []), self.heal())
+      self.assertEqual(0o550, self.mode(tool))
+
+      locked = self.root / "Locked"
+      locked.touch()
+      self.own(locked, self.CURRENT)
+      self.interrupt_mode_restore(locked, 0)
+      self.assertEqual(0o400, self.mode(locked))
+      self.assertEqual(([], []), self.heal())
+      self.assertEqual(0, self.mode(locked))
+
+    def test_interrupted_repair_leaves_a_new_mode_or_replacement_file_alone(self):
+      tool = self.root / "Tool.exe"
+      tool.touch()
+      self.own(tool, self.STALE)
+      self.interrupt_mode_restore(tool, 0o550)
+      tool.chmod(0o600)
+      self.heal()
+      self.assertEqual(0o600, self.mode(tool))
+
+      self.own(tool, self.STALE)
+      self.interrupt_mode_restore(tool, 0o550)
+      replacement = self.root / "replacement"
+      replacement.touch()
+      replacement.chmod(0o750)
+      replacement.replace(tool)
+      self.heal()
+      self.assertEqual(0o750, self.mode(tool))
+      self.assertTrue(any(key.startswith(MODULE["WINE_MODE_PREFIX"]) for key in os.listxattr(self.compat / "pfx")))
+
+    def test_a_failed_stat_keeps_the_grant_until_its_inode_is_inspected(self):
+      tool = self.root / "Tool.exe"
+      tool.touch()
+      self.own(tool, self.STALE)
+      self.interrupt_mode_restore(tool, 0o550)
+      inspect = os.lstat
+
+      def skip_tool(path, *args, **kwargs):
+        if Path(path) == tool:
+          raise PermissionError
+        return inspect(path, *args, **kwargs)
+
+      with patch("os.lstat", side_effect=skip_tool):
+        self.heal()
+      self.assertEqual(0o750, self.mode(tool))
+      self.heal()
+      self.assertEqual(0o550, self.mode(tool))
+
+    def test_an_unconfirmed_grant_cannot_revoke_an_owner_change(self):
+      chmod = os.chmod
+
+      for applied in (False, True):
+        with self.subTest(applied=applied):
+          tool = self.root / ("After.exe" if applied else "Before.exe")
+          tool.touch()
+          self.own(tool, self.STALE)
+          tool.chmod(0o550)
+
+          def interrupt_grant(path, permissions, **options):
+            if applied:
+              chmod(path, permissions, **options)
+            raise SystemExit("interrupted")
+
+          with patch("os.chmod", side_effect=interrupt_grant), self.assertRaises(SystemExit):
+            self.heal()
+          self.assertEqual(0o750 if applied else 0o550, self.mode(tool))
+          tool.chmod(0o750)
+          self.heal()
+          self.assertEqual(0o750, self.mode(tool))
+          self.assertFalse(any(key.startswith(MODULE["WINE_MODE_PREFIX"]) for key in os.listxattr(self.compat / "pfx")))
+
+    def test_failed_grant_confirmation_restores_the_mode_before_changing_the_owner(self):
+      tool = self.root / "Tool.exe"
+      tool.touch()
+      self.own(tool, self.STALE)
+      tool.chmod(0o550)
+      save = os.setxattr
+
+      def refuse_confirmation(journal, key, value, flags):
+        if flags == os.XATTR_REPLACE:
+          raise PermissionError("journal is read-only")
+        save(journal, key, value, flags)
+
+      with patch("os.setxattr", side_effect=refuse_confirmation):
+        self.assertEqual(([], []), self.heal())
+      self.assertEqual(0o550, self.mode(tool))
+      self.assertIn("user.wine.sd", os.listxattr(tool))
+      self.assertEqual(([], ["Tool.exe"]), self.heal())
+
+    def test_a_confirmed_grant_cannot_revoke_access_on_a_reused_inode(self):
+      # Force the same inode and granted mode, with either a new birth time or new file data.
+      for birth_available in (True, False):
+        with self.subTest(birth_available=birth_available):
+          tool = self.root / ("Birth.exe" if birth_available else "Fallback.exe")
+          tool.touch()
+          self.own(tool, self.STALE)
+          birth = 1
+
+          def statx(directory, path, flags, mask, result):
+            struct.pack_into("=I", result, 0, mask if birth_available else 0)
+            struct.pack_into("=Q", result, 0x20, tool.stat().st_ino)
+            struct.pack_into("=qI", result, 0x50, birth, 0)
+            return 0
+
+          with patch("ctypes.CDLL") as library:
+            library.return_value.statx.side_effect = statx
+            self.interrupt_mode_restore(tool, 0o550)
+            self.assertEqual(0o750, self.mode(tool))
+            birth += 1
+            if not birth_available:
+              tool.write_bytes(b"replacement")
+              tool = tool.rename(self.root / "Moved.exe")
+            self.heal()
+          self.assertEqual(0o750, self.mode(tool))
+          self.assertFalse(any(key.startswith(MODULE["WINE_MODE_PREFIX"]) for key in os.listxattr(self.compat / "pfx")))
+
+    def test_a_replacement_cannot_retire_the_grant_of_a_skipped_original(self):
+      tool = self.root / "Tool.exe"
+      tool.touch()
+      self.own(tool, self.STALE)
+      self.interrupt_mode_restore(tool, 0o550)
+      hidden = self.root / "hidden"
+      hidden.mkdir()
+      moved = tool.rename(hidden / tool.name)
+      tool.touch(mode=0o750)
+      hidden.chmod(0o400)
+      self.heal()
+      hidden.chmod(0o700)
+      self.assertEqual(0o750, self.mode(moved))
+      self.heal()
+      self.assertEqual(0o550, self.mode(moved))
+      self.assertEqual(0o750, self.mode(tool))
+
+    def test_interrupted_grant_follows_the_inode_not_its_old_name(self):
+      tool = self.root / "Tool.exe"
+      tool.touch()
+      self.own(tool, self.STALE)
+      self.interrupt_mode_restore(tool, 0o550)
+      moved = tool.rename(self.root / "Moved.exe")
+      tool.touch(mode=0o750)
+      self.assertEqual(([], []), self.heal())
+      self.assertEqual(0o550, self.mode(moved))
+      self.assertEqual(0o750, self.mode(tool))
+      self.assertFalse(any(key.startswith(MODULE["WINE_MODE_PREFIX"]) for key in os.listxattr(self.compat / "pfx")))
+
+    def test_a_rename_alone_does_not_retire_an_interrupted_grant(self):
+      tool = self.root / "Tool.exe"
+      tool.touch()
+      self.own(tool, self.STALE)
+      self.interrupt_mode_restore(tool, 0o550)
+      moved = tool.rename(self.root / "Moved.exe")
+      self.heal()
+      self.assertEqual(0o550, self.mode(moved))
+
+    def test_legacy_path_key_still_restores_the_recorded_inode(self):
+      tool = self.root / "Moved.exe"
+      tool.touch()
+      tool.chmod(0o750)
+      entry = tool.stat()
+      key = MODULE["WINE_MODE_PREFIX"] + hashlib.sha256(b"Tool.exe").hexdigest()
+      record = f"{entry.st_dev}:{entry.st_ino}:{0o550}:{0o200}".encode()
+      os.setxattr(self.compat / "pfx", key, record)
+      self.heal()
+      self.assertEqual(0o550, self.mode(tool))
+      self.assertNotIn(key, os.listxattr(self.compat / "pfx"))
+
+    def test_a_later_owner_grant_survives_interrupted_journal_removal(self):
+      for rename in (False, True):
+        for completed in (False, True):
+          with self.subTest(rename=rename, completed=completed):
+            self.check_owner_grant_after_restore(rename, completed)
+
+    def check_owner_grant_after_restore(self, rename, completed):
+      tool = self.root / "Tool.exe"
+      tool.touch()
+      self.own(tool, self.STALE)
+      tool.chmod(0o550)
+      remove = os.removexattr
+      save = os.setxattr
+
+      def stop_before_completion(path, name, value, *args):
+        if value == MODULE["WINE_MODE_RESTORED"]:
+          raise SystemExit("interrupted")
+        save(path, name, value, *args)
+
+      def stop_after_restore(path, name, **options):
+        if name.startswith(MODULE["WINE_MODE_PREFIX"]):
+          raise SystemExit("interrupted")
+        remove(path, name, **options)
+
+      interrupt = (patch("os.removexattr", side_effect=stop_after_restore) if completed else
+                   patch("os.setxattr", side_effect=stop_before_completion))
+      with interrupt, self.assertRaises(SystemExit):
+        self.heal()
+      self.assertEqual(0o550, self.mode(tool))
+      if rename:
+        tool = tool.rename(self.root / "Moved.exe")
+        moved_at = tool.stat().st_ctime_ns + 1
+        os.utime(tool.parent, ns=(moved_at, moved_at))
+      tool.chmod(0o750)
+      inspect = os.lstat
+
+      def after_owner_change(path, *args, **options):
+        entry = inspect(path, *args, **options)
+        if Path(path) == tool:
+          return mock.Mock(st_dev=entry.st_dev, st_ino=entry.st_ino, st_mode=entry.st_mode,
+                           st_size=entry.st_size, st_mtime_ns=entry.st_mtime_ns,
+                           st_ctime_ns=max(entry.st_ctime_ns, tool.parent.stat().st_mtime_ns) + 1)
+        return entry
+
+      with patch("os.lstat", side_effect=after_owner_change):
+        self.heal()
+      self.assertEqual(0o750, self.mode(tool))
+      self.assertFalse(any(key.startswith(MODULE["WINE_MODE_PREFIX"]) for key in os.listxattr(self.compat / "pfx")))
+
+    def check_grant_after_marker_failure(self, failed):
+      prefix = self.compat / "pfx"
+      tool = self.root / "Tool.exe"
+      tool.touch()
+      self.own(tool, self.STALE)
+      self.interrupt_mode_restore(tool, 0o550)
+      pending, = [key for key in os.listxattr(prefix) if key.startswith(MODULE["WINE_MODE_PREFIX"]) and key != failed]
+      with patch("os.listxattr", side_effect=[[failed, pending], []]):
+        self.heal()
+      self.assertEqual(0o550, self.mode(tool))
+      self.assertNotIn(pending, os.listxattr(prefix))
+
+    def test_a_disappearing_marker_does_not_hide_later_grants(self):
+      self.check_grant_after_marker_failure(MODULE["WINE_MODE_PREFIX"] + "missing")
+
+    def test_a_completed_marker_that_cannot_be_removed_does_not_hide_later_grants(self):
+      prefix = self.compat / "pfx"
+      failed = MODULE["WINE_MODE_PREFIX"] + "first"
+      os.setxattr(prefix, failed, MODULE["WINE_MODE_RESTORED"])
+      remove = os.removexattr
+
+      def deny_cleanup(journal, key, **options):
+        if key == failed:
+          raise PermissionError("read-only journal")
+        remove(journal, key, **options)
+
+      with patch("os.removexattr", side_effect=deny_cleanup):
+        self.check_grant_after_marker_failure(failed)
+      self.assertEqual(MODULE["WINE_MODE_RESTORED"], os.getxattr(prefix, failed))
+      self.heal()
+      self.assertNotIn(failed, os.listxattr(prefix))
+
+    def test_completed_directory_grant_cleanup_does_not_hide_its_children(self):
+      folder = self.root / "Vendor"
+      folder.mkdir()
+      tool = folder / "Tool.exe"
+      tool.touch()
+      self.own(folder, self.STALE)
+      self.own(tool, self.STALE)
+      self.interrupt_mode_restore(folder, 0o550)
+      key, = [name for name in os.listxattr(self.compat / "pfx") if name.startswith(MODULE["WINE_MODE_PREFIX"])]
+      remove = os.removexattr
+
+      def deny_cleanup(journal, name, **options):
+        if name == key:
+          raise PermissionError("journal is read-only")
+        remove(journal, name, **options)
+
+      with patch("os.removexattr", side_effect=deny_cleanup):
+        self.assertEqual(([], ["Vendor/Tool.exe"]), self.heal())
+      self.assertEqual(0o550, self.mode(folder))
+      self.assertNotIn("user.wine.sd", os.listxattr(tool))
+      self.assertIn(key, os.listxattr(self.compat / "pfx"))
+      self.heal()
+      self.assertNotIn(key, os.listxattr(self.compat / "pfx"))
+
+    def test_failed_restore_keeps_its_record_for_a_later_retry(self):
+      tool = self.root / "Tool.exe"
+      tool.touch()
+      self.own(tool, self.STALE)
+      self.interrupt_mode_restore(tool, 0o550)
+      with patch("os.chmod", side_effect=PermissionError):
+        self.heal()
+      self.assertEqual(0o750, self.mode(tool))
+      self.heal()
+      self.assertEqual(0o550, self.mode(tool))
+
+    def test_read_only_prefix_uses_the_compat_directory_before_a_temporary_grant(self):
+      vendor = self.root / "Vendor"
+      vendor.mkdir()
+      tool = vendor / "Tool.exe"
+      tool.touch()
+      self.own(tool, self.STALE)
+      self.own(vendor, self.STALE)
+      tool.chmod(0o444)
+      vendor.chmod(0)
+      prefix = self.compat / "pfx"
+      prefix.chmod(0o555)
+      save = os.setxattr
+
+      def refuse_prefix(handle, *args):
+        if os.path.samestat(os.fstat(handle), prefix.stat()):
+          raise PermissionError("read-only prefix")
+        return save(handle, *args)
+
+      with patch("os.setxattr", side_effect=refuse_prefix):
+        self.assertEqual((["Vendor"], ["Vendor", "Vendor/Tool.exe"]), self.heal())
+      self.assertEqual(0o444, self.mode(tool))
+      self.assertNotIn("user.wine.sd", os.listxattr(tool))
+      tool.chmod(0o644)
+      self.own(tool, self.STALE)
+      with patch("os.setxattr", side_effect=refuse_prefix):
+        self.interrupt_mode_restore(tool, 0o444)
+      self.assertTrue(any(key.startswith(MODULE["WINE_MODE_PREFIX"]) for key in os.listxattr(self.compat)))
+      original = tool.rename(self.compat / "Outside.exe")
+      tool.touch()
+      self.own(tool, self.STALE)
+      tool.chmod(0o444)
+      with patch("os.setxattr", side_effect=refuse_prefix):
+        self.assertEqual(([], ["Vendor/Tool.exe"]), self.heal())
+      self.assertEqual(0o444, self.mode(tool))
+      self.assertNotIn("user.wine.sd", os.listxattr(tool))
+      tool = original.rename(vendor / "Moved.exe")
+      self.assertEqual(([], []), self.heal())
+      self.assertFalse(any(key.startswith(MODULE["WINE_MODE_PREFIX"]) for key in os.listxattr(self.compat)))
+      self.assertEqual(0o555, self.mode(prefix))
+      self.assertEqual(0o444, self.mode(tool))
+      self.assertNotIn("user.wine.sd", os.listxattr(tool))
+
+    def test_install_folder_cleanup_without_a_prefix_journal_never_borrows_permissions(self):
+      writable = self.root / "writable"
+      locked = self.root / "locked"
+      for entry in (writable, locked):
+        entry.touch()
+        self.own(entry, self.STALE)
+      locked.chmod(0o400)
+      with patch("os.chmod") as change:
+        self.assertEqual(([], ["writable"]), MODULE["heal_shared_data_locked"](self.root))
+        change.assert_not_called()
+      self.assertIn("user.wine.sd", os.listxattr(locked))
+      self.assertNotIn("user.wine.sd", os.listxattr(writable))
+
+    def test_unrecordable_permission_grant_leaves_the_read_only_entry_alone(self):
+      tool = self.root / "Tool.exe"
+      tool.touch()
+      self.own(tool, self.STALE)
+      tool.chmod(0o550)
+      with patch("os.setxattr", side_effect=PermissionError), patch("os.chmod") as change:
+        self.assertEqual(([], []), self.heal())
+        change.assert_not_called()
+      self.assertIn("user.wine.sd", os.listxattr(tool))
 
     def test_a_locked_program_data_folder_is_healed_before_its_entries(self):
         (self.root / "Vendor").mkdir()

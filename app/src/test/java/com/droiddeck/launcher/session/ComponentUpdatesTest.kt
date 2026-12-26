@@ -1304,9 +1304,374 @@ class ComponentUpdatesTest {
         assertFalse(ComponentUpdates.allArm64x(emptyMap(), owned))
     }
 
+    @Test fun theX86WrapperAppliesThePublishedGraphicsRowsAndRestoresTheOriginals() {
+      org.junit.Assume.assumeFalse(System.getProperty("os.name").startsWith("Windows"))
+      val context = ApplicationProvider.getApplicationContext<Context>()
+      val tool = fexTool(context, "Proton x86_64")
+      val arm = fexTool(context, "Proton ARM")
+      val steam = tool.parentFile!!.parentFile!!
+      val home = steam.parentFile!!.parentFile!!.parentFile!!
+      val table = File(home, ".local/share/droiddeck-components/desired.tsv")
+      val graphics = mapOf("dxvk" to "dxvk/x86_64-windows/dxgi.dll", "vkd3d" to "vkd3d-proton/x86_64-windows/d3d12.dll")
+      val app = "581320"
+      for (dir in listOf(tool, arm)) {
+        File(dir, "files/lib/wine").mkdirs()
+        File(dir, "proton").writeText("")
+        File(dir, "version").writeText("1 build\n")
+      }
+      File(tool, "files/lib/wine/x86_64-unix").mkdir()
+      File(tool, "toolmanifest.vdf").writeText(""""manifest" { "commandline" "/proton %verb%" }""")
+      for ((comp, relative) in graphics) {
+        val dll = "files/lib/wine/$relative"
+        File(tool, dll).apply { parentFile!!.mkdirs(); writeText("original $comp") }
+        val profile = JSONObject().put("type", "${comp.uppercase()}-Linux")
+        wcp(context, "$comp.wcp", mapOf(
+          "profile.json" to profile.toString().toByteArray(),
+          dll to "selected $comp".toByteArray(),
+          dll.replace("x86_64", "i386") to "32-bit $comp".toByteArray(),
+          dll.replace("x86_64", "aarch64") to "arm $comp".toByteArray(),
+        ))
+        ComponentsManager.setGameComponent(context, app, comp, "$comp.wcp") { false }
+      }
+      val rows = table.readLines().map { it.split('\t') }
+      assertFalse(rows.any { it[1] == tool.name && "/aarch64-windows/" in it[4] })
+      assertFalse(rows.any { it[1] == arm.name && "/x86_64-windows/" in it[4] })
+      assertTrue(rows.any { it[1] == arm.name && it[0] == app && "/aarch64-windows/" in it[4] && it[6] != "-" })
+
+      val generator = generateSequence(File("").absoluteFile) { it.parentFile }
+        .map { File(it, "tools/linuxfs/overlay/usr/local/bin/steam-compatibility") }.first { it.isFile }
+      fun runGuest(vararg command: String, game: String = app, success: Boolean = true) {
+        val log = File(home, "wrapper.log")
+        val process = ProcessBuilder(*command).redirectErrorStream(true).redirectOutput(log).apply {
+          environment().keys.retainAll(setOf("PATH", "LANG"))
+          environment()["HOME"] = home.absolutePath
+          environment()["STEAM_COMPAT_DATA_PATH"] = "/compatdata/$game"
+        }.start()
+        try {
+          assertTrue("Wrapper timed out", process.waitFor(30, java.util.concurrent.TimeUnit.SECONDS))
+          assertEquals(log.readText(), success, process.exitValue() == 0)
+        } finally {
+          if (process.isAlive) process.destroyForcibly()
+        }
+      }
+      runGuest(generator.path, steam.path)
+      val wrapper = File(tool, "droiddeck-proton-wrap")
+      wrapper.writeText(wrapper.readText().replace("/usr/local/bin/droiddeck-fex", "/bin/true"))
+      fun launch(game: String = app, success: Boolean = true) {
+        // The test host has no guest root mount.
+        table.writeText(table.readText().replace("\t/root/", "\t${home.absolutePath}/"))
+        runGuest("bash", wrapper.path, "waitforexitandrun", "game.exe", game = game, success = success)
+      }
+      launch()
+      for ((comp, relative) in graphics) {
+        assertEquals("selected $comp", File(tool, "files/lib/wine/$relative").readText())
+        assertEquals("32-bit $comp", File(tool, "files/lib/wine/${relative.replace("x86_64", "i386")}").readText())
+      }
+      wcp(context, "arm-only.wcp", mapOf(
+        "profile.json" to JSONObject().put("type", "DXVK-Linux").toString().toByteArray(),
+        "files/lib/wine/dxvk/aarch64-windows/dxgi.dll" to "ARM".toByteArray(),
+        "files/lib/wine/dxvk/i386-windows/dxgi.dll" to "shared".toByteArray(),
+      ))
+      val otherGame = "301"
+      ComponentsManager.setGameComponent(context, otherGame, "dxvk", "arm-only.wcp") { false }
+      launch(otherGame)
+      assertEquals("original dxvk", File(tool, "files/lib/wine/dxvk/x86_64-windows/dxgi.dll").readText())
+      assertEquals("shared", File(tool, "files/lib/wine/dxvk/i386-windows/dxgi.dll").readText())
+      launch()
+      for ((comp, relative) in graphics) {
+        assertEquals("selected $comp", File(tool, "files/lib/wine/$relative").readText())
+        ComponentsManager.setGameComponent(context, app, comp, null) { false }
+      }
+      launch()
+      for ((comp, relative) in graphics) {
+        assertEquals("original $comp", File(tool, "files/lib/wine/$relative").readText())
+        assertFalse(File(tool, "files/lib/wine/${relative.replace("x86_64", "i386")}").exists())
+      }
+      val toolId = ComponentsManager.protons(context).single { it.dir == tool }.id
+      ComponentsManager.swap(context, toolId, "dxvk.wcp")
+      launch(otherGame)
+      assertEquals("selected dxvk", File(tool, "files/lib/wine/dxvk/x86_64-windows/dxgi.dll").readText())
+      assertEquals("shared", File(tool, "files/lib/wine/dxvk/i386-windows/dxgi.dll").readText())
+      ComponentsManager.swap(context, toolId, "arm-only.wcp")
+      launch()
+      assertEquals("original dxvk", File(tool, "files/lib/wine/dxvk/x86_64-windows/dxgi.dll").readText())
+
+      val extra = "files/lib/wine/dxvk/x86_64-windows/openvr_api_dxvk.dll"
+      wcp(context, "with-vr.wcp", mapOf(
+        "profile.json" to JSONObject().put("type", "DXVK-Linux").toString().toByteArray(),
+        extra to "VR".toByteArray(),
+      ))
+      ComponentsManager.swap(context, toolId, "with-vr.wcp")
+      val unrelated = File(tool, extra).resolveSibling("user.dll").apply { writeText("user") }
+      val target = File(tool, extra)
+      check(target.delete() && target.mkdir())
+      launch(success = false)
+      val journal = table.parentFile!!.listFiles()!!.single { it.extension == "pending" }
+      assertTrue(extra in journal.readLines())
+      check(target.delete())
+      target.writeText("partial")
+      ComponentsManager.restore(context, toolId, "dxvk", "build")
+      launch()
+      assertFalse(journal.exists())
+      assertFalse(target.exists())
+      assertEquals("user", unrelated.readText())
+      assertEquals("original dxvk", File(tool, "files/lib/wine/dxvk/x86_64-windows/dxgi.dll").readText())
+
+      val core = "files/lib/wine/dxvk/x86_64-windows/dxgi.dll"
+      val overlong = core.replace("dxgi.dll", "x".repeat(256) + ".dll")
+      wcp(context, "interrupted.wcp", mapOf(
+        "profile.json" to JSONObject().put("type", "DXVK-Linux").toString().toByteArray(),
+        core to "partial".toByteArray(), overlong to "extra".toByteArray(),
+      ))
+      ComponentsManager.reserveGuestTools().use { ComponentsManager.swap(context, toolId, "interrupted.wcp") }
+      assertTrue(ComponentsManager.applyQueued(context) { false }.isEmpty())
+      assertEquals("partial", File(tool, core).readText())
+      ComponentsManager.cancelQueued(context, toolId, "dxvk")
+      runGuest("bash", wrapper.path, "runinprefix", "game.exe", success = false)
+      runGuest("bash", wrapper.path, "run", "game.exe", game = "0", success = false)
+      assertEquals("partial", File(tool, core).readText())
+      launch()
+      assertEquals("original dxvk", File(tool, core).readText())
+      runGuest("bash", wrapper.path, "runinprefix", "game.exe")
+    }
+
+    @Test fun aDirectGraphicsSwapDoesNotInstallOrRemoveTheOtherToolsDlls() {
+      org.junit.Assume.assumeFalse(System.getProperty("os.name").startsWith("Windows"))
+      val context = ApplicationProvider.getApplicationContext<Context>()
+      val tool = fexTool(context, "Proton-x86_64")
+      File(tool, "files/lib/wine/x86_64-unix").mkdirs()
+      File(tool, "proton").writeText("")
+      File(tool, "version").writeText("1 build\n")
+      val graphics = "files/lib/wine/vkd3d-proton"
+      val x64 = "$graphics/x86_64-windows/d3d12.dll"
+      val arm = "$graphics/aarch64-windows/d3d12.dll"
+      val unrelated = listOf("files/lib/wine/x86_64-windows/kernel32.dll",
+        "files/lib/wine/dxvk/i386-windows/dxgi.dll", "files/bin/wine", "$graphics/x86_64-windows/row\textra.dll")
+      File(tool, arm).apply { parentFile!!.mkdirs(); writeText("untouched") }
+      wcp(context, "mixed.wcp", mapOf(
+        "profile.json" to JSONObject().put("type", "VKD3D-Linux").toString().toByteArray(),
+        x64 to "x64".toByteArray(), arm to "ARM".toByteArray(),
+      ) + unrelated.associateWith { "unrelated".toByteArray() })
+      ComponentsManager.setGameComponent(context, "101", "vkd3d", "mixed.wcp") { false }
+      val table = File(tool.parentFile!!.parentFile!!.parentFile!!, "droiddeck-components/desired.tsv")
+      val rows = table.readText()
+      assertTrue(x64 in rows)
+      unrelated.forEach { assertFalse(it in rows) }
+      ComponentsManager.swap(context, tool.name, "mixed.wcp")
+      unrelated.forEach { assertFalse(File(tool, it).exists()) }
+      assertEquals("x64", File(tool, x64).readText())
+      assertEquals("untouched", File(tool, arm).readText())
+    }
+
+    @Test fun queuedSwapAndRestoreStageBesideTheDllWhenItsDirectoryIsOnAnotherVolume() {
+      val context = ApplicationProvider.getApplicationContext<Context>()
+      val tool = fexTool(context, "Proton-x86_64")
+      val wine = File(tool, "files/lib/wine")
+      File(wine, "x86_64-unix").mkdirs()
+      File(tool, "proton").writeText("")
+      File(tool, "version").writeText("1 build\n")
+      val volume = File("/dev/shm")
+      org.junit.Assume.assumeTrue(volume.isDirectory && volume.canWrite() &&
+        Files.getFileStore(volume.toPath()) != Files.getFileStore(tool.toPath()))
+      val card = Files.createTempDirectory(volume.toPath(), "dd-components-")
+      val link = File(wine, "dxvk").toPath()
+      try {
+        Files.createSymbolicLink(link, card)
+        val relative = "files/lib/wine/dxvk/x86_64-windows/dxgi.dll"
+        val dll = File(tool, relative).apply { parentFile!!.mkdirs(); writeText("stock") }
+        wcp(context, "selected.wcp", mapOf(
+          "profile.json" to JSONObject().put("type", "DXVK-Linux").toString().toByteArray(),
+          relative to "selected".toByteArray(),
+        ))
+        ComponentsManager.reserveGuestTools().use { ComponentsManager.swap(context, tool.name, "selected.wcp") }
+        assertEquals(1, ComponentsManager.applyQueued(context).size)
+        assertEquals("selected", dll.readText())
+        ComponentsManager.restore(context, tool.name, "dxvk", "build")
+        assertEquals("stock", dll.readText())
+        assertEquals(listOf(dll.name), dll.parentFile!!.list()!!.toList())
+      } finally {
+        Files.deleteIfExists(link)
+        card.toFile().deleteRecursively()
+      }
+    }
+
+    @Test fun aGuestReservationDoesNotQueueAnUnusedArmTool() {
+      val context = ApplicationProvider.getApplicationContext<Context>()
+      val tool = "DroidDeck-Proton-11-12.8"
+      fexProton(context, tool, "original")
+      fexPackage(context, "DD-FEXCore-2611+50-nightly.wcp", "selected")
+      ComponentsManager.reserveGuestTools().use {
+        ComponentsManager.swap(context, tool, "DD-FEXCore-2611+50-nightly.wcp")
+        assertEquals("selected", File(fexTool(context, tool), fexDll).readText())
+      }
+    }
+
+    @Test fun restoringAnX86DefaultKeepsThePendingTargetsCoveredOnlyForThatBuild() {
+      val context = ApplicationProvider.getApplicationContext<Context>()
+      val tool = fexTool(context, "Proton-x86_64")
+      val dll = "files/lib/wine/vkd3d-proton/x86_64-windows/d3d12.dll"
+      val shared = dll.replace("x86_64", "i386")
+      val extra = dll.replace("d3d12.dll", "vendor-addon.dll")
+      for (dir in listOf(tool, fexTool(context, "Other"))) {
+        File(dir, "files/lib/wine/x86_64-unix").mkdirs()
+        File(dir, "proton").writeText("")
+        File(dir, "version").writeText("1 build\n")
+        File(dir, dll).apply { parentFile!!.mkdirs(); writeText("stock") }
+      }
+      wcp(context, "default.wcp", mapOf(
+        "profile.json" to JSONObject().put("type", "VKD3D-Linux").toString().toByteArray(),
+        dll to "selected".toByteArray(), shared to "shared".toByteArray(),
+        extra to "auxiliary".toByteArray(),
+      ))
+      val root = com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(context)
+      val table = File(root, "root/.local/share/droiddeck-components/desired.tsv")
+      fun rows() = table.readLines().map { it.split('\t') }
+      ComponentsManager.swap(context, tool.name, "default.wcp")
+      val pending = rows().map { it[4] }.toSet()
+      assertTrue(pending.containsAll(listOf(dll, shared, extra)))
+
+      ComponentsManager.restore(context, tool.name, "vkd3d", "build")
+      assertNull(ComponentsManager.activeChoices(context)[tool.name]?.get("vkd3d"))
+      assertEquals(pending, rows().map { it[4] }.toSet())
+      assertTrue(table.delete())
+      assertTrue(ComponentsManager.republish(context))
+      val stock = rows()
+      assertTrue(stock.all { it[0] == "*" && it[1] == tool.name && it[2] == "build" })
+      assertEquals(pending, stock.map { it[4] }.toSet())
+      val source = stock.single { it[4] == dll }[6]
+      assertEquals("stock", File(root, source.removePrefix("/")).readText())
+      assertEquals("-", stock.single { it[4] == shared }[6])
+      assertEquals("-", stock.single { it[4] == extra }[6])
+
+      File(tool, "version").writeText("1 newer\n")
+      assertTrue(ComponentsManager.republish(context))
+      assertTrue(rows().isEmpty())
+    }
+
+    @Test fun sameNameBuildsKeepIndependentRollbackTargetsIncludingLegacyAndStockFiles() {
+      val context = ApplicationProvider.getApplicationContext<Context>()
+      val first = fexTool(context, "Proton-x86_64")
+      val steam = first.parentFile!!.parentFile!!
+      val second = File(steam, "steamapps/common/${first.name}")
+      val graphics = "files/lib/wine/dxvk/x86_64-windows"
+      val stock = "$graphics/stock.dll"
+      val extra = "$graphics/extra.dll"
+      val legacy = "$graphics/legacy.dll"
+      for ((tool, version) in listOf(first to "first", second to "second")) {
+        File(tool, "files/lib/wine/x86_64-unix").mkdirs()
+        File(tool, "proton").writeText("")
+        File(tool, "version").writeText("1 $version\n")
+        File(tool, stock).apply { parentFile!!.mkdirs(); writeText(version) }
+      }
+      wcp(context, "extra.wcp", mapOf(
+        "profile.json" to JSONObject().put("type", "DXVK-Linux").toString().toByteArray(),
+        extra to "selected".toByteArray(),
+      ))
+      val history = JSONObject().put(first.name, JSONObject().put("dxvk", JSONObject().put(legacy, "first")))
+      File(context.filesDir, "components/state.json").writeText(JSONObject().put("x86PackageTargets", history).toString())
+      ComponentsManager.setGameComponent(context, "101", "dxvk", "extra.wcp") { false }
+      val table = File(steam.parentFile, "droiddeck-components/desired.tsv")
+      val root = com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(context)
+      fun rows() = table.readLines().map { it.split('\t') }
+      for (version in listOf("first", "second")) {
+        val source = rows().single { it[0] == "101" && it[2] == version && it[4] == stock }[6]
+        assertEquals(version, File(root, source.removePrefix("/")).readText())
+      }
+      ComponentsManager.setGameComponent(context, "101", "dxvk", null) { false }
+      assertEquals(setOf("first", "second"), rows().filter { it[4] == extra && it[6] == "-" }.map { it[2] }.toSet())
+      assertEquals("first", rows().single { it[4] == legacy && it[6] == "-" }[2])
+    }
+
+    @Test fun x86ToolWritesWaitForAllGuestsIncludingOneStillStarting() {
+      org.junit.Assume.assumeFalse(System.getProperty("os.name").orEmpty().startsWith("Windows"))
+      val context = ApplicationProvider.getApplicationContext<Context>()
+      val tool = fexTool(context, "Proton-x86_64")
+      val relative = "files/lib/wine/vkd3d-proton/x86_64-windows/d3d12.dll"
+      val dll = File(tool, relative).apply { parentFile!!.mkdirs(); writeText("original") }
+      File(tool, "files/lib/wine/x86_64-unix").mkdirs()
+      File(tool, "proton").writeText("")
+      File(tool, "version").writeText("1 build\n")
+      wcp(context, "selected.wcp", mapOf(
+        "profile.json" to JSONObject().put("type", "VKD3D-Linux").toString().toByteArray(),
+        relative to "selected".toByteArray(),
+      ))
+      val first = ComponentsManager.reserveGuestTools()
+      ComponentsManager.reserveGuestTools().use {
+        first.close()
+        ComponentsManager.swap(context, tool.name, "selected.wcp")
+        assertEquals("original", dll.readText())
+        assertTrue(ComponentsManager.applyQueued(context).isEmpty())
+        assertEquals("original", dll.readText())
+      }
+      assertFalse(ComponentsManager.replaceUnlessQueued(context, tool.name) { error("discarded queued swap") })
+      val archive = File(context.filesDir, "components/packages/selected.wcp")
+      val saved = archive.readBytes()
+      archive.writeText("incomplete")
+      assertTrue(ComponentsManager.applyQueued(context).isEmpty())
+      assertEquals("original", dll.readText())
+      assertTrue(ComponentsManager.queuedChoices(context)[tool.name].orEmpty().containsKey("vkd3d"))
+      archive.writeBytes(saved)
+      val blocked = dll.resolveSibling("blocked.dll").apply { mkdir(); resolve("keep").writeText("user") }
+      wcp(context, "selected.wcp", mapOf(
+        "profile.json" to JSONObject().put("type", "VKD3D-Linux").toString().toByteArray(),
+        relative to "selected".toByteArray(),
+        relative.replace(dll.name, blocked.name) to "extra".toByteArray(),
+      ))
+      assertTrue(ComponentsManager.applyQueued(context).isEmpty())
+      assertEquals("original", dll.readText())
+      assertEquals("user", blocked.resolve("keep").readText())
+      // The first rename succeeds, then the filesystem refuses an overlong final name.
+      val overlong = relative.replace(dll.name, "x".repeat(256) + ".dll")
+      val unrelated = File(tool, ".droiddeck-vkd3d.pending.tmp").apply { writeText("keep") }
+      wcp(context, "selected.wcp", mapOf(
+        "profile.json" to JSONObject().put("type", "VKD3D-Linux").toString().toByteArray(),
+        relative to "partial".toByteArray(), overlong to "extra".toByteArray(),
+      ))
+      assertTrue(ComponentsManager.applyQueued(context).isEmpty())
+      assertEquals("partial", dll.readText())
+      val launch = File(tool.parentFile!!.parentFile!!.parentFile!!, "droiddeck-components")
+      val rollback = File(launch, "desired.tsv").readLines().map { it.split('\t') }
+      val original = rollback.single { it[0] == "*" && it[4] == relative }
+      assertEquals("original", File(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(context), original[6].removePrefix("/")).readText())
+      assertEquals("-", rollback.single { it[4] == overlong }[6])
+      val marker = File(tool, ".droiddeck-vkd3d.pending")
+      assertEquals("keep", unrelated.readText())
+      assertEquals(setOf(relative, overlong), marker.readLines().toSet())
+      archive.writeBytes(saved)
+      assertEquals(1, ComponentsManager.applyQueued(context).size)
+      // A narrower retry cannot confirm that an earlier auxiliary DLL was cleaned up.
+      assertEquals(setOf(relative, overlong), marker.readLines().toSet())
+      assertEquals("selected", dll.readText())
+      assertTrue(ComponentsManager.replaceUnlessQueued(context, tool.name) { true })
+      ComponentsManager.reserveGuestTools().use {
+        ComponentsManager.restore(context, tool.name, "vkd3d", "build")
+        assertEquals("selected", dll.readText())
+        assertTrue(ComponentsManager.applyQueued(context).isEmpty())
+      }
+      assertFalse(ComponentsManager.replaceUnlessQueued(context, tool.name) { error("discarded queued restore") })
+      val incoming = File(tool.parentFile, ".droiddeck-experimental-new/${tool.name}")
+      check(incoming.mkdirs())
+      ExperimentalProtons.restoreInterrupted(context, tool.parentFile!!) { error("forgot queued restore") }
+      assertTrue(incoming.exists())
+      assertEquals("selected", dll.readText())
+      assertEquals(1, ComponentsManager.applyQueued(context).size)
+      assertEquals("original", dll.readText())
+      ComponentsManager.setGameComponent(context, "581320", "vkd3d", "selected.wcp") { false }
+      val store = File(tool.parentFile!!.parentFile!!.parentFile!!, "droiddeck-components/store")
+      val source = File(store, "selected/$relative")
+      assertEquals("selected", source.readText())
+      ComponentsManager.reserveGuestTools().use {
+        ComponentsManager.setGameComponent(context, "581320", "vkd3d", null) { false }
+        assertEquals("selected", source.readText())
+      }
+      ComponentsManager.cancelQueued(context, tool.name, "vkd3d")
+      assertFalse(source.exists())
+    }
+
     private fun wcp(context: Context, name: String, dlls: Map<String, ByteArray>) {
         val out = File(context.filesDir, "components/packages/$name").apply { parentFile!!.mkdirs() }
         TarArchiveOutputStream(ZstdOutputStream(out.outputStream())).use { tar ->
+            tar.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX)
             for ((path, body) in dlls) {
                 tar.putArchiveEntry(TarArchiveEntry(path).apply { size = body.size.toLong() })
                 tar.write(body)

@@ -190,7 +190,7 @@ object ExperimentalProtons {
         val tools = toolsDir(context).apply { mkdirs() }
         val staging = File(tools, STAGING)
         val forget = { name: String -> ComponentsManager.forgetProton(context, name) }
-        restoreInterrupted(tools, forget)
+        restoreInterrupted(context, tools, forget)
         deleteTree(staging)
         staging.mkdirs()
         try {
@@ -236,7 +236,8 @@ object ExperimentalProtons {
             if (Files.isRegularFile(settings.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
                 settings.copyTo(ownFile(tree, USER_SETTINGS))
             }
-            if (!placeTree(tree, tools, name, forget)) return context.getString(R.string.xproton_place_failed)
+            val placed = ComponentsManager.replaceUnlessQueued(context, name) { placeTree(tree, tools, name, forget) }
+            if (!placed) return context.getString(R.string.xproton_place_failed)
 
             onProgress(context.getString(R.string.pextra_installing, name), -1)
             runGuest(context, listOf("steam-compatibility", "/root/.local/share/Steam"))
@@ -288,9 +289,11 @@ object ExperimentalProtons {
         return placed
     }
 
-    internal fun restoreInterrupted(tools: File, forget: (String) -> Boolean) {
+    internal fun restoreInterrupted(context: Context, tools: File, forget: (String) -> Boolean) {
         deleteTree(File(tools, REMOVED))
-        File(tools, INCOMING).listFiles()?.forEach { finishPlacing(tools, it.name, forget) }
+        File(tools, INCOMING).listFiles()?.forEach { incoming ->
+          ComponentsManager.replaceUnlessQueued(context, incoming.name) { finishPlacing(tools, incoming.name, forget) }
+        }
         File(tools, BACKUPS).listFiles()?.forEach { if (File(tools, it.name).exists()) deleteTree(it) else it.renameTo(File(tools, it.name)) }
     }
 
