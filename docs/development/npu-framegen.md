@@ -15,10 +15,16 @@ GPU's work to a small pack pass, a decode pass and the per-frame warp.
 - The first frame only fills history, and the graph loads on a background thread. Until both are ready the engine
   plans zero generated frames and the real frame is presented normally.
 
-The QNN libraries and HTP skel come from `UpscaleComponent` (or the phone's own QNN runtime). The RIFE graph is
-downloaded once from Vela's Package 38 NPU archive (`vela-npu-user-38.tar.zst`, pinned SHA-256) into
-`data/npu_fg/<htp>/rife415_lite_288x160_pyr_gs16_b23.bin`; the v73/v75 build uses the root `graphs/` copy and v79/v81
-use their matching folders. No QAIRT or graph binaries are committed to the repository.
+The QNN libraries come from `UpscaleComponent`'s pinned download or from the phone's own QNN runtime, matching the
+runtime `UpscaleComponent.npu()` selected. Bundled runtime files are copied and SHA-256 verified into the app's
+private `files/npu_fg/runtime/` tree before the compositor loads them; the phone's runtime is loaded from the vendor
+libraries. The RIFE graph is downloaded once from Vela's Package 38 NPU archive (`vela-npu-user-38.tar.zst`, pinned
+SHA-256) into the private `files/npu_fg/<htp>/rife415_lite_288x160_pyr_gs16_b23.bin`; the v73/v75 build uses the root
+`graphs/` copy and v79/v81 use their matching folders. No QAIRT or graph binaries are committed to the repository.
+
+The native loader uses the runtime chosen by the app first and retries the other runtime once if loading fails. Reapplying
+the NPU engine restarts it when it previously reported a problem, so a runtime or graph pairing that became usable later
+does not need a session restart.
 
 ## Limits
 
@@ -39,5 +45,5 @@ use their matching folders. No QAIRT or graph binaries are committed to the repo
 | `app/src/main/cpp/framegen/npu/shaders/*.comp` | GLSL sources of the three compute passes |
 | `app/src/main/cpp/framegen/npu/npu_fg_spv.hpp` | Generated SPIR-V headers (`tools/npu-fg/gen_spv.py`) |
 | `tools/upscale/layer/fsr4_qnn.c` | `wl_fsr4_qnn_multi_*` precompiled multi-output context loader |
-| `app/src/main/java/com/droiddeck/launcher/gpu/NpuFgGraph.kt` | Graph download/selection for the device's HTP |
+| `app/src/main/java/com/droiddeck/launcher/gpu/NpuFgGraph.kt` | Graph download/selection and verified private runtime staging |
 | `app/src/main/java/com/droiddeck/launcher/ui/FrameGenMenu.kt` | NPU engine option and download status |

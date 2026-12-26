@@ -5,7 +5,7 @@ struct VkTable;
 
 namespace npufg {
 
-void configure(const char *data_dir, const char *graph_path, const char *arch);
+void configure(const char *data_dir, const char *graph_path, const char *arch, bool system_runtime);
 bool start(const VkTable *table, VkDevice dev, VkPhysicalDevice pd, VkQueue queue, uint32_t qfam);
 void stop();
 void deviceLost();
@@ -21,5 +21,6 @@ int process(VkCommandBuffer cmd, VkImage source, VkImageView source_view, uint32
 int generate(VkCommandBuffer cmd, uint32_t g, uint32_t count, VkImage img, VkImageView view,
              uint32_t w, uint32_t h);
 void telemetry(float *accepted, float *source_rate, float *thermal);
+void timingAborted();
 
 }  // namespace npufg

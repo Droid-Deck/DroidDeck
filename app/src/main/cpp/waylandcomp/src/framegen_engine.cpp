@@ -487,6 +487,7 @@ void fge_timing_completed(void) {
 
 void fge_timing_aborted(void) {
     if (g_kind == 1 && g_ddfg) g_ddfg->timingAborted();
+    else if (g_kind == 3) npufg::timingAborted();
 }
 
 void fge_telemetry(float *accepted, float *source_rate, float *thermal) {
@@ -505,8 +506,8 @@ void fge_configure_lsfg_npu(int on, const char *dsp_dir, const char *params_dir)
     if (g_kind == 0 && g_lsfg) g_lsfg->configureNpu(on != 0, dsp_dir, params_dir);
 }
 
-void fge_configure_npu_fg(const char *data_dir, const char *graph_path, const char *arch) {
-    npufg::configure(data_dir, graph_path, arch);
+void fge_configure_npu_fg(const char *data_dir, const char *graph_path, const char *arch, int system_runtime) {
+    npufg::configure(data_dir, graph_path, arch, system_runtime != 0);
 }
 
 int fge_lsfg_npu_active(void) { return g_kind == 0 && g_lsfg && g_lsfg->npuActive() ? 1 : 0; }

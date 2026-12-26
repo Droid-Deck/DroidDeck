@@ -384,6 +384,8 @@ static int resolve_qnn_lib_path(const char *fsr4_dir, const char *soname, char *
 // (<dir>/adsp/libQnnHtpV<NN>Skel.so). Any other arch runs on the phone's own QNN runtime, loaded by name
 // (vendor libraries listed in public.libraries.txt). An arch not known yet keeps the bundled ones.
 static int use_bundled_qnn(const char *fsr4_dir) {
+    const char *force_system = dd_upscale_env("QNN_SYSTEM");
+    if (force_system && *force_system && strcmp(force_system, "0") != 0) return 0;
     char path[640];
     if (!resolve_qnn_lib_path(fsr4_dir, "libQnnHtp.so", path, sizeof path)) return 0;
     const char *arch = htp_arch_for_dir(fsr4_dir);

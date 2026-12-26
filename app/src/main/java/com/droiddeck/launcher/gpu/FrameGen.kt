@@ -253,7 +253,10 @@ object FrameGen {
                     NpuFgGraph.ensure(context)
                     return context.getString(R.string.npu_fg_not_ready)
                 }
-                WaylandCompositor.nativeSetNpuFg(NpuFgGraph.dataDir(context).absolutePath, model.absolutePath, arch)
+                WaylandCompositor.nativeSetNpuFg(
+                    NpuFgGraph.runtimeDir(context).absolutePath, model.absolutePath, arch,
+                    NpuFgGraph.systemRuntime(context),
+                )
                 WaylandCompositor.nativeSetFrameGenEngine(WaylandCompositor.FG_ENGINE_NPU)
                 WaylandCompositor.nativeSetFrameGenTuning(1.0f, refreshHz)
                 WaylandCompositor.nativeSetFrameGenArmed(true, mode.multiplier, 0)

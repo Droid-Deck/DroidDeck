@@ -56,8 +56,8 @@ void fge_pacer_reset(void) {}
 void fge_configure_lsfg_npu(int on, const char *dsp_dir, const char *params_dir) {
     (void)on; (void)dsp_dir; (void)params_dir;
 }
-void fge_configure_npu_fg(const char *data_dir, const char *graph_path, const char *arch) {
-    (void)data_dir; (void)graph_path; (void)arch;
+void fge_configure_npu_fg(const char *data_dir, const char *graph_path, const char *arch, int system_runtime) {
+    (void)data_dir; (void)graph_path; (void)arch; (void)system_runtime;
 }
 int fge_lsfg_npu_active(void) { return 0; }
 uint32_t fge_lsfg_npu_frame(VkCommandBuffer cmd, VkImage source, uint32_t planned, const VkImage *images,

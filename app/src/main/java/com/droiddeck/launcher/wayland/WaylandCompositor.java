@@ -511,7 +511,7 @@ public final class WaylandCompositor {
 
     public static native void nativeSetLsfgNpu(boolean on, String dspDir, String paramsDir);
 
-    public static native void nativeSetNpuFg(String dataDir, String graphPath, String arch);
+    public static native void nativeSetNpuFg(String dataDir, String graphPath, String arch, boolean systemRuntime);
 
     public static native void nativeSetLsfgNpuHudHold(boolean on);
 

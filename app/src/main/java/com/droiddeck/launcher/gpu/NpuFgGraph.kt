@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 import java.io.FileInputStream
+import java.security.MessageDigest
 
 /** The RIFE 4.15-lite graph used by the compositor's NPU frame generation, fetched from Vela's NPU package. */
 object NpuFgGraph {
@@ -28,10 +29,15 @@ object NpuFgGraph {
 
     private val lock = Any()
     @Volatile private var busy = false
+    @Volatile private var verifiedRuntime: String? = null
     private val mutableState = MutableStateFlow<State>(State.Missing)
     val state: StateFlow<State> = mutableState.asStateFlow()
 
-    fun dataDir(context: Context) = UpscaleComponent.dataDir(context)
+    private fun privateRoot(context: Context) = File(context.filesDir, "npu_fg")
+    fun runtimeDir(context: Context) = File(privateRoot(context), "runtime")
+    internal fun systemRuntime(context: Context): Boolean =
+        runCatching { UpscaleComponent.npu()?.systemLibs == true }.getOrDefault(false)
+    private fun runtimeKey(context: Context, arch: String) = runtimeDir(context).absolutePath + ":" + arch
     fun arch(context: Context): String? =
         runCatching { UpscaleComponent.npuArch() ?: UpscaleComponent.npuOffArch() }.getOrNull()
 
@@ -52,18 +58,21 @@ object NpuFgGraph {
     fun modelFile(context: Context): File? {
         val a = arch(context) ?: return null
         if (packagePath(a) == null) return null
-        return File(dataDir(context), "npu_fg/$a/$MODEL")
+        return File(privateRoot(context), "$a/$MODEL")
     }
 
     private fun qnnReady(context: Context): Boolean {
         val npu = runCatching { UpscaleComponent.npu() }.getOrNull() ?: return false
-        return npu.systemLibs || runCatching { UpscaleComponent.filesReady(context, setOf(UpscaleComponent.Group.NPU)) }.getOrDefault(false)
+        return npu.systemLibs ||
+            runCatching { UpscaleComponent.filesReady(context, setOf(UpscaleComponent.Group.NPU)) }.getOrDefault(false)
     }
 
     fun ready(context: Context): Boolean {
         val a = arch(context) ?: return false
-        val f = File(dataDir(context), "npu_fg/$a/$MODEL")
-        return f.isFile && f.length() == expectedSize(a) && qnnReady(context)
+        if (!qnnReady(context)) return false
+        val f = File(privateRoot(context), "$a/$MODEL")
+        if (!f.isFile || f.length() != expectedSize(a)) return false
+        return systemRuntime(context) || verifiedRuntime == runtimeKey(context, a)
     }
 
     fun refresh(context: Context) {
@@ -73,6 +82,61 @@ object NpuFgGraph {
             mutableState.value is State.Failed -> mutableState.value
             else -> State.Missing
         }
+    }
+
+    private fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(1 shl 20)
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                digest.update(buffer, 0, n)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun stageFile(src: File, dst: File, f: UpscaleComponent.DataFile): Boolean {
+        if (dst.isFile && dst.length() == f.size && sha256(dst) == f.sha256) {
+            dst.setReadable(true, false)
+            dst.setExecutable(true, false)
+            return true
+        }
+        if (!src.isFile || src.length() != f.size) return false
+        dst.parentFile?.mkdirs()
+        val part = File(dst.path + ".part")
+        part.delete()
+        val ok = runCatching {
+            src.inputStream().use { input -> part.outputStream().use { output -> input.copyTo(output, 1 shl 20) } }
+            part.length() == f.size && sha256(part) == f.sha256
+        }.getOrDefault(false)
+        if (!ok) {
+            part.delete()
+            return false
+        }
+        if (!part.renameTo(dst)) {
+            part.delete()
+            return false
+        }
+        dst.setReadable(true, false)
+        dst.setExecutable(true, false)
+        return true
+    }
+
+    private fun stageRuntime(context: Context, arch: String): Boolean {
+        verifiedRuntime = null
+        val srcRoot = UpscaleComponent.dataDir(context)
+        val dstRoot = runtimeDir(context)
+        val wanted = UpscaleComponent.wantedFiles(setOf(UpscaleComponent.Group.NPU), arch)
+        for (f in wanted) {
+            if (!stageFile(File(srcRoot, f.relative), File(dstRoot, f.relative), f)) {
+                dstRoot.deleteRecursively()
+                return false
+            }
+        }
+        verifiedRuntime = runtimeKey(context, arch)
+        return true
     }
 
     /** Fetches the QNN files and the RIFE graph once; safe to call repeatedly. */
@@ -105,6 +169,14 @@ object NpuFgGraph {
         if (!UpscaleComponent.ensureNpuFiles(context) || !qnnReady(context)) {
             Log.w(TAG, "QNN files are not ready")
             return false
+        }
+        if (!systemRuntime(context)) {
+            if (!stageRuntime(context, a)) {
+                Log.w(TAG, "could not stage a verified copy of the NPU runtime")
+                return false
+            }
+        } else if (UpscaleComponent.filesReady(context, setOf(UpscaleComponent.Group.NPU))) {
+            if (!stageRuntime(context, a)) Log.w(TAG, "could not stage the bundled QNN runtime fallback")
         }
         if (target.isFile && target.length() == expectedSize(a)) return true
         val part = File(target.path + ".part")

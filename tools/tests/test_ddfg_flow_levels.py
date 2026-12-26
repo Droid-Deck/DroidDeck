@@ -185,6 +185,7 @@ int vkp_completion_unknown(void) { return 0; }
 int vkp_framegen_wait_idle(void) { return 1; }
 int vkp_queue_supported(void) { return 0; }
 void vkp_effects_forget_image(VkImage img) { (void)img; }
+int vkp_take_split_failure(void) { return 0; }
 VkImageView vkp_effects_framegen_image_view(VkImage img, int w, int h, VkFormat fmt) {
     (void)img; (void)w; (void)h; (void)fmt; return VK_NULL_HANDLE;
 }
@@ -239,6 +240,7 @@ void fge_pacer_shown(int64_t planned, int64_t shown) { (void)planned; (void)show
 void fge_pacer_reset(void) {}
 void fge_pacer_last(uint32_t *skipped, int *held) { *skipped = 0; *held = 0; }
 void fge_telemetry(float *a, float *s, float *t) { *a = 0; *s = 0; *t = -1; }
+void fge_configure_npu_fg(const char *d, const char *g, const char *a, int sys) { (void)d; (void)g; (void)a; (void)sys; }
 void fge_configure_lsfg_npu(int on, const char *dsp, const char *params) { (void)on; (void)dsp; (void)params; }
 int fge_lsfg_npu_active(void) { return 0; }
 uint32_t fge_lsfg_npu_frame(VkCommandBuffer c, VkImage s, uint32_t p, const VkImage *i,
@@ -382,6 +384,7 @@ int main(void) {
                 "int vkp_completion_unknown(void);\n"
                 "int vkp_framegen_wait_idle(void);\n"
                 "int vkp_queue_supported(void);\n"
+                "int vkp_take_split_failure(void);\n"
             )
             (folder / "effects_chain.h").write_text(
                 "#include <vulkan/vulkan.h>\n"

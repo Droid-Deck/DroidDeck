@@ -179,6 +179,8 @@ object UpscaleComponent {
     /** Asked for while a fetch ran; the running worker fetches them next. Guarded by [lock]. */
     private var queued: Set<Group> = emptySet()
     private val queuedDone = mutableListOf<(Boolean) -> Unit>()
+    private var queuedNpu = false
+    private val queuedNpuDone = mutableListOf<(Boolean) -> Unit>()
 
     fun root(context: Context) = File(LinuxRuntime.rootDir(context), GUEST_ROOT.removePrefix("/"))
     fun dataDir(context: Context) = File(root(context), "data")
@@ -318,15 +320,21 @@ object UpscaleComponent {
      */
     fun ensure(context: Context, groups: Set<Group>, onDone: (Boolean) -> Unit = {}) {
         val app = context.applicationContext
-        if (ready(app, groups)) {
+        val readyNow = if (groups == setOf(Group.NPU)) ready(app, setOf(Group.CORE, Group.NPU)) else ready(app, groups)
+        if (readyNow) {
             mutableState.value = State.Ready
             onDone(true)
             return
         }
         synchronized(lock) {
             if (busy) {
-                queued = queued + groups
-                queuedDone += onDone
+                if (groups == setOf(Group.NPU)) {
+                    queuedNpu = true
+                    queuedNpuDone += onDone
+                } else {
+                    queued = queued + groups
+                    queuedDone += onDone
+                }
                 return
             }
             busy = true
@@ -337,13 +345,20 @@ object UpscaleComponent {
             while (true) {
                 val ok = fetch(app, wanted)
                 val next = synchronized(lock) {
-                    if (queued.isEmpty()) {
-                        busy = false
-                        null
-                    } else {
-                        (queued to queuedDone.toList()).also {
-                            queued = emptySet()
-                            queuedDone.clear()
+                    when {
+                        queuedNpu -> {
+                            queuedNpu = false
+                            (setOf(Group.NPU) to queuedNpuDone.toList()).also { queuedNpuDone.clear() }
+                        }
+                        queued.isNotEmpty() -> {
+                            (queued to queuedDone.toList()).also {
+                                queued = emptySet()
+                                queuedDone.clear()
+                            }
+                        }
+                        else -> {
+                            busy = false
+                            null
                         }
                     }
                 }
@@ -360,7 +375,7 @@ object UpscaleComponent {
             val files = filesReady(app, groups) || download(app, groups)
             if (groups == setOf(Group.NPU)) {
                 mutableState.value = when {
-                    files && bridgesReady(app) -> State.Ready
+                    files && ready(app, setOf(Group.CORE, Group.NPU)) -> State.Ready
                     files -> State.Missing
                     else -> mutableState.value
                 }

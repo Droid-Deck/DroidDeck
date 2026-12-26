@@ -46,7 +46,8 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetLsfgNpu(JNIEnv *e
 
 JNIEXPORT void JNICALL
 Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetNpuFg(JNIEnv *env, jclass clazz,
-                                                                   jstring dataDir, jstring graphPath, jstring arch) {
+                                                                   jstring dataDir, jstring graphPath, jstring arch,
+                                                                   jboolean systemRuntime) {
     (void)clazz;
     const char *dir = NULL, *graph = NULL, *archs = NULL;
     if (dataDir && !(dir = (*env)->GetStringUTFChars(env, dataDir, NULL))) return;
@@ -59,7 +60,7 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetNpuFg(JNIEnv *env
         if (graph) (*env)->ReleaseStringUTFChars(env, graphPath, graph);
         return;
     }
-    vkp_framegen_set_npu_fg(dir, graph, archs);
+    vkp_framegen_set_npu_fg(dir, graph, archs, systemRuntime ? 1 : 0);
     if (dir) (*env)->ReleaseStringUTFChars(env, dataDir, dir);
     if (graph) (*env)->ReleaseStringUTFChars(env, graphPath, graph);
     if (archs) (*env)->ReleaseStringUTFChars(env, arch, archs);

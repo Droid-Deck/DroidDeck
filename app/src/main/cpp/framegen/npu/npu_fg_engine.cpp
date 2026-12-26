@@ -99,6 +99,7 @@ struct Config {
     char dir[512] = "";
     char graph[512] = "";
     char arch[16] = "";
+    bool systemRuntime = false;
 };
 Config g_config;
 std::mutex g_config_mu;
@@ -438,6 +439,7 @@ struct Engine {
                 }
             }
         }
+        unavailable.store(true);
         logf("cannot import the NPU's shared buffer into the GPU; frame generation stays off");
         return false;
     }
@@ -475,15 +477,20 @@ struct Engine {
     void loadLoop() {
         for (;;) {
             char dir[512], graph[512], arch[16];
+            bool system_runtime;
             pthread_mutex_lock(&mu);
             while (!stopRequested && !wantLoad) pthread_cond_wait(&cv, &mu);
             if (stopRequested) { pthread_mutex_unlock(&mu); break; }
             wantLoad = false;
             loadBusy = true;
-            snprintf(dir, sizeof dir, "%s", g_config.dir);
-            snprintf(graph, sizeof graph, "%s", g_config.graph);
-            snprintf(arch, sizeof arch, "%s", g_config.arch);
             pthread_mutex_unlock(&mu);
+            {
+                std::lock_guard<std::mutex> lock(g_config_mu);
+                snprintf(dir, sizeof dir, "%s", g_config.dir);
+                snprintf(graph, sizeof graph, "%s", g_config.graph);
+                snprintf(arch, sizeof arch, "%s", g_config.arch);
+                system_runtime = g_config.systemRuntime;
+            }
 
             setenv("DROIDDECK_UPSCALE_HTP_ARCH", arch, 1);
             char nld[600];
@@ -498,6 +505,8 @@ struct Engine {
             char err[160] = "";
             for (int attempt = 0; attempt < 3 && !h; attempt++) {
                 if (attempt) usleep(300000);
+                const bool use_system = (attempt % 2 == 0) == system_runtime;
+                setenv("DROIDDECK_UPSCALE_QNN_SYSTEM", use_system ? "1" : "0", 1);
                 l = wl_fsr4_qnn_multi_layout{};
                 h = wl_fsr4_qnn_multi_load(qnn_dir, graph, "balanced", &l);
                 if (!h) snprintf(err, sizeof err, "%s", wl_fsr4_qnn_last_error());
@@ -559,18 +568,19 @@ struct Engine {
         if (pending) wl_fsr4_qnn_multi_free(pending);
     }
 
-    void releaseImages(bool idle) {
-        if (!t || !dev) return;
-        if (idle && t->DeviceWaitIdle) t->DeviceWaitIdle(dev);
+    bool releaseImages(bool idle) {
+        if (!t || !dev) return true;
+        if (idle && t->DeviceWaitIdle && t->DeviceWaitIdle(dev) != VK_SUCCESS) return false;
         destroyImage(hist[0]); destroyImage(hist[1]);
         destroyImage(flowImg); destroyImage(weightsImg);
         decodeDsValid = false;
         prepared = false;
+        return true;
     }
 
-    void releaseVulkan(bool idle) {
-        if (!t || !dev) return;
-        releaseImages(idle);
+    bool releaseVulkan(bool idle) {
+        if (!t || !dev) return true;
+        if (!releaseImages(idle)) return false;
         destroyBuffer(npuBuf);
         npuBufReady = false;
         packDs = decodeDs = VK_NULL_HANDLE;
@@ -589,12 +599,13 @@ struct Engine {
         if (smDecode) { t->DestroyShaderModule(dev, smDecode, nullptr); smDecode = VK_NULL_HANDLE; }
         if (smWarp) { t->DestroyShaderModule(dev, smWarp, nullptr); smWarp = VK_NULL_HANDLE; }
         if (sampler) { t->DestroySampler(dev, sampler, nullptr); sampler = VK_NULL_HANDLE; }
+        return true;
     }
 
     bool prepare(uint32_t w, uint32_t h, VkFormat format) {
         if (!started.load() || format != VK_FORMAT_R8G8B8A8_UNORM || w == 0 || h == 0) return false;
         if (prepared && width == w && height == h && fmt == format && hist[0].image) return true;
-        if (prepared) releaseImages(true);
+        if (prepared && !releaseImages(true)) return false;
         width = w; height = h; fmt = format;
         if (!createImage(flowImg, kGridW, kGridH, VK_FORMAT_R16G16B16A16_SFLOAT,
                          VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT)) {
@@ -764,8 +775,8 @@ struct Engine {
         t->CmdCopyImage(cmd, source, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                         dst.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
         VkImageMemoryBarrier post[2] = {
-            imageBarrier(source, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                         VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_READ_BIT),
+            imageBarrier(source, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
+                         VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT),
             imageBarrier(dst.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                          VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT),
         };
@@ -783,7 +794,6 @@ struct Engine {
         double ms = 0;
         if (!wl_fsr4_qnn_multi_exec(qnn, &ms)) {
             failRuns++;
-            restoreSourceGeneral(cmd, source, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             if (failRuns >= 3) {
                 logf("NPU execution failed %u times; frame generation off", failRuns);
                 unavailable.store(true);
@@ -837,14 +847,16 @@ struct Engine {
         struct { int w, h; float maskK; int pad; } decPc{(int)kGridW, (int)kGridH, 1.733f, 0};
         t->CmdPushConstants(cmd, plDecode, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof decPc, &decPc);
         t->CmdDispatch(cmd, (kGridW / 4 + 15) / 16, (kGridH + 7) / 8, 1);
-        VkImageMemoryBarrier decPost[2] = {
+        VkImageMemoryBarrier decPost[3] = {
             imageBarrier(flowImg.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                          VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT),
             imageBarrier(weightsImg.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                          VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT),
+            imageBarrier(source, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                         VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT),
         };
         t->CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                              0, 0, nullptr, 0, nullptr, 2, decPost);
+                              0, 0, nullptr, 0, nullptr, 3, decPost);
         flowImg.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         weightsImg.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         pairReady = true;
@@ -910,11 +922,24 @@ uint32_t planFor(Engine *e, uint32_t capacity) {
 
 }  // namespace
 
-void configure(const char *data_dir, const char *graph_path, const char *arch) {
+void timingAborted() {
+    Engine *e = g_engine;
+    if (!e) return;
+    e->havePrev = false;
+    e->pairReady = false;
+    e->pairSource = VK_NULL_HANDLE;
+    e->pairSourceView = VK_NULL_HANDLE;
+    for (auto &h : e->hist) h.layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    e->flowImg.layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    e->weightsImg.layout = VK_IMAGE_LAYOUT_UNDEFINED;
+}
+
+void configure(const char *data_dir, const char *graph_path, const char *arch, bool system_runtime) {
     std::lock_guard<std::mutex> lock(g_config_mu);
     snprintf(g_config.dir, sizeof g_config.dir, "%s", data_dir ? data_dir : "");
     snprintf(g_config.graph, sizeof g_config.graph, "%s", graph_path ? graph_path : "");
     snprintf(g_config.arch, sizeof g_config.arch, "%s", arch ? arch : "");
+    g_config.systemRuntime = system_runtime;
 }
 
 bool start(const VkTable *table, VkDevice dev, VkPhysicalDevice pd, VkQueue queue, uint32_t qfam) {
@@ -957,7 +982,11 @@ void stop() {
     g_engine = nullptr;
     e->started.store(false);
     e->joinWorker();
-    e->releaseVulkan(true);
+    if (!e->releaseVulkan(true)) {
+        logf("device wait failed; leaving NPU frame generation resources until device teardown");
+        delete e;
+        return;
+    }
     if (e->qnn) { wl_fsr4_qnn_multi_free(e->qnn); e->qnn = nullptr; }
     delete e;
 }
