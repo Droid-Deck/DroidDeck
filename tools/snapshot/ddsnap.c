@@ -362,6 +362,8 @@ static int vk_nasked, dump_committed;
 static volatile sig_atomic_t dump_cancelled;
 static int pending_slot = -1;
 static int queues_tainted;
+static int drained_outstanding;
+static const char *snapdir;
 static void check_dump_cancelled(void);
 
 static void cancel_dump(int sig) {
@@ -454,7 +456,7 @@ static void die(const char *fmt, ...) {
     __atomic_store_n(restore_failed_word, 1, __ATOMIC_RELEASE);
     syscall(SYS_futex, restore_ready_word, FUTEX_WAKE, 1, NULL, NULL, 0);
   }
-  syscall(SYS_exit_group, queues_tainted && !dump_committed ? EXIT_INCOMPLETE : 1);
+  syscall(SYS_exit_group, (queues_tainted || drained_outstanding) && !dump_committed ? EXIT_INCOMPLETE : 1);
   __builtin_unreachable();
 }
 
@@ -474,7 +476,7 @@ static void give_up_with(int code, const char *fmt, va_list ap) {
   syscall(SYS_write, 2, line, n);
   syscall(SYS_write, TRACE_FD, line, n);
   abandon_dump();
-  syscall(SYS_exit_group, queues_tainted ? EXIT_INCOMPLETE : code);
+  syscall(SYS_exit_group, (queues_tainted || drained_outstanding) ? EXIT_INCOMPLETE : code);
   __builtin_unreachable();
 }
 
@@ -696,6 +698,58 @@ static void heal_app_path(char *path, size_t cap) {
   static int told;
   if (told++ < 8) say("%s is seen without its directory: saved as %s", path, fixed);
   memcpy(path, fixed, (size_t)n + 1);
+}
+
+static int parent_dir(const char *path, char *out, size_t cap) {
+  if (!path || !*path) return 0;
+  size_t n = strlen(path);
+  while (n > 1 && path[n - 1] == '/') n--;
+  while (n > 0 && path[n - 1] != '/') n--;
+  while (n > 1 && path[n - 1] == '/') n--;
+  if (!n || n >= cap) return 0;
+  memcpy(out, path, n);
+  out[n] = 0;
+  return 1;
+}
+
+static int rewrite_stage_under(const char *path, const char *base, int require_vk_dir, char *out, size_t cap) {
+  size_t blen = base ? strlen(base) : 0;
+  if (!blen || strncmp(path, base, blen) != 0 || path[blen] != '/') return 0;
+  const char *rest = path + blen + 1;
+  const char *s1 = strchr(rest, '/');
+  if (!s1 || s1 == rest) return 0;
+  size_t seg = (size_t)(s1 - rest);
+  if ((seg == 1 && rest[0] == '.') || (seg == 2 && rest[0] == '.' && rest[1] == '.')) return 0;
+  const char *file = NULL;
+  int moved_aside = 0;
+  if (!strncmp(s1, "/vk/", 4)) file = s1 + 4;
+  else if (seg > 6 && !strncmp(s1 - 6, ".stage", 6)) {
+    file = s1 + 1;
+    moved_aside = 1;
+  }
+  if (!file || !*file || strchr(file, '/') || !strcmp(file, ".") || !strcmp(file, "..")) return 0;
+  if (require_vk_dir && !moved_aside) {
+    char vkdir[PATH_LEN], probe[2];
+    int vn = snprintf(vkdir, sizeof(vkdir), "%s/vk", base);
+    if (vn <= 0 || (size_t)vn >= sizeof(vkdir)) return 0;
+    if (syscall(SYS_readlinkat, AT_FDCWD, vkdir, probe, 1) <= 0 &&
+        syscall(SYS_faccessat, AT_FDCWD, vkdir, F_OK, 0) != 0)
+      return 0;
+  }
+  int n = snprintf(out, cap, "%s/vk/%s", base, file);
+  return n > 0 && (size_t)n < cap;
+}
+
+static int canonical_stage_path(const char *path, char *out, size_t cap) {
+  char base[PATH_LEN];
+  const char *root = getenv("DDNATV_ROOT");
+  size_t r = root ? strlen(root) : 0;
+  while (r > 1 && root[r - 1] == '/') r--;
+  int n = r > 1 ? snprintf(base, sizeof(base), "%.*s/var/lib/droiddeck-snapshots", (int)r, root)
+                : snprintf(base, sizeof(base), "/var/lib/droiddeck-snapshots");
+  if (n > 0 && (size_t)n < sizeof(base) && rewrite_stage_under(path, base, 0, out, cap)) return 1;
+  if (parent_dir(snapdir, base, sizeof(base)) && rewrite_stage_under(path, base, 1, out, cap)) return 1;
+  return 0;
 }
 
 // The native guest hook rewrites the links libc reads back into guest paths; the restore opens host paths.
@@ -1730,7 +1784,11 @@ static void dump_fds(struct snap_proc *p, int owner_index) {
     if (s->obj >= 0) s->kind = FD_OBJ;
     else if (s->path[0] == '/' && !strstr(s->path, "(deleted)")) s->kind = FD_FILE;
     else s->kind = FD_NULL;
-    if (s->kind == FD_FILE) file_used(s->path);
+    if (s->kind == FD_FILE) {
+      file_used(s->path);
+      char stage[PATH_LEN];
+      if (canonical_stage_path(s->path, stage, sizeof(stage))) memcpy(s->path, stage, strlen(stage) + 1);
+    }
     nfds++;
   }
   closedir(d);
@@ -2299,6 +2357,7 @@ static void pair_sockets(void) {
         free(q);
         break;
       }
+      drained_outstanding = 1;
       for (struct cmsghdr *c = CMSG_FIRSTHDR(&m); c; c = CMSG_NXTHDR(&m, c))
         if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS) {
           nfds = (int)((c->cmsg_len - CMSG_LEN(0)) / sizeof(int));
@@ -2337,6 +2396,7 @@ static void pair_sockets(void) {
     if (o->peer < 0) queues_tainted = 1;
   }
   put_back_messages(head);
+  drained_outstanding = 0;
   while (head) {
     struct queued_message *q = head;
     head = head->next;
@@ -3128,6 +3188,7 @@ static void finish_dump(const pid_t *list, int count, enum dump_mode mode) {
 }
 
 static int cmd_dump(const char *dir, enum dump_mode mode, pid_t *roots, int nroots) {
+  snapdir = dir;
   start_dump(mode);
   int kill_after = mode != DUMP_ONLY;
   int64_t began = clock_ns(CLOCK_MONOTONIC), stopped = 0, written = 0;
@@ -3398,7 +3459,6 @@ __asm__(".text\n"
         ".size ddsnap_clone, . - ddsnap_clone\n");
 
 static struct barrier *bar;
-static const char *snapdir;
 static char **self_argv;
 static char self_path[PATH_LEN];  // see main()
 
@@ -4069,6 +4129,11 @@ static void resume_directaudio(void) {
 // process maps.
 static long open_saved(const char *path, int flags) {
   long fd = syscall(SYS_openat, AT_FDCWD, path, flags, 0);
+  if (fd == -ENOENT) {
+    char stage[PATH_LEN];
+    if (canonical_stage_path(path, stage, sizeof(stage)) && strcmp(stage, path) != 0)
+      fd = syscall(SYS_openat, AT_FDCWD, stage, flags, 0);
+  }
   if (fd != -ENOENT || strncmp(path, "/data/app/", 10) != 0 || !strstr(path, "/lib/")) return fd;
   const char *exec = getenv("DDNATV_EXEC");
   const char *dir_end = exec ? strrchr(exec, '/') : NULL;

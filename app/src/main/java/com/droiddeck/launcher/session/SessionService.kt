@@ -120,6 +120,7 @@ class SessionService : Service() {
     private var suspendOperationPending = false
     private var pipTask = false
     private var suspendAttemptFailed = false
+    private var refreezeAudioOnly = false
     private val resumeRecovery = SuspendRecovery()
     private val retryResume = Runnable { updateSuspendPolicy() }
     private var freezePending = false
@@ -475,6 +476,7 @@ class SessionService : Service() {
         suspendOperationPending = false
         freezePending = false
         suspendAttemptFailed = false
+        refreezeAudioOnly = false
         resumeRecovery.reset()
         mainHandler.removeCallbacks(retryResume)
         suspendController = null
@@ -2946,6 +2948,7 @@ class SessionService : Service() {
                     suspendOperationPending = false
                     freezePending = false
                     if (success) {
+                        refreezeAudioOnly = false
                         SessionState.suspended = true
                         updateBridgeNoFramePauseState()
                         SessionState.resumeFailed = false
@@ -2967,6 +2970,7 @@ class SessionService : Service() {
                         }
                         // A hidden save also leaves the audio and microphone held until a normal resume.
                         if (rollbackPending || refreeze) {
+                            refreezeAudioOnly = refreeze && !rollbackPending
                             SessionState.suspended = true
                             updateBridgeNoFramePauseState()
                             SessionState.resumeFailed = rollbackPending
@@ -2996,6 +3000,7 @@ class SessionService : Service() {
                     SessionState.resuming = false
                     SessionState.resumeRequested = false
                     if (success) {
+                        refreezeAudioOnly = false
                         SessionState.suspended = false
                         updateBridgeNoFramePauseState()
                         SessionState.resumeFailed = false
@@ -3008,6 +3013,7 @@ class SessionService : Service() {
                     } else if (lost) {
                         // Everything was continued, but a game ended without its memory back: no retry restores
                         // it, and the failure stays reported.
+                        refreezeAudioOnly = false
                         SessionState.suspended = false
                         SessionState.resumeFailures++
                         SessionState.resumeFailed = true
@@ -3455,7 +3461,7 @@ class SessionService : Service() {
             .setContentText(getString(
                 when {
                     automaticSave != null -> R.string.snapshot_saving
-                    SessionState.suspended -> R.string.session_notification_paused
+                    SessionState.suspended && !refreezeAudioOnly -> R.string.session_notification_paused
                     downloadsKeepAwake() -> R.string.session_notification_downloads
                     else -> R.string.session_notification
                 }

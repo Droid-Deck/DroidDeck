@@ -26,7 +26,13 @@ long __wrap_ptrace(int request, pid_t tid, long addr, void *data) {
   return kill(tid, SIGCONT);
 }
 
-static int interrupt_poll, interrupt_read;
+static int interrupt_poll, interrupt_read, fail_calloc_after;
+void *__real_calloc(size_t, size_t);
+void *__wrap_calloc(size_t n, size_t size) {
+  if (fail_calloc_after > 0 && --fail_calloc_after == 0) return NULL;
+  return __real_calloc(n, size);
+}
+
 int __real_poll(struct pollfd *, nfds_t, int);
 int __wrap_poll(struct pollfd *fds, nfds_t n, int timeout) {
   int ready = __real_poll(fds, n, timeout);
@@ -63,12 +69,14 @@ static void queues(const char *mode) {
   struct msghdr m = {.msg_iov = &iov, .msg_iovlen = 1, .msg_control = &ctl, .msg_controllen = sizeof(ctl)};
   ctl.h = (struct cmsghdr){.cmsg_level = SOL_SOCKET, .cmsg_type = SCM_RIGHTS, .cmsg_len = CMSG_LEN(sizeof(int))};
   memcpy(CMSG_DATA(&ctl.h), &objdata, sizeof(int));
-  int external = !strcmp(mode, "external"), probe = !strcmp(mode, "probe"), half = !strcmp(mode, "half");
+  int external = !strcmp(mode, "external"), probe = !strcmp(mode, "probe"), half = !strcmp(mode, "half"),
+      oom = !strcmp(mode, "oom");
   if (!probe) assert(sendmsg(pair[0], &m, 0) == 5);
   if (external || probe) sock_dups[0] = -1;
   if (external) assert(!shutdown(pair[1], SHUT_WR));
   if (half) assert(!shutdown(pair[0], SHUT_WR));
   if (!external && !probe) assert(send(pair[1], "reply", 5, 0) == 5);
+  if (oom) fail_calloc_after = 2;
   pair_sockets();
   assert(queues_tainted == (external || probe || half));
   if (external || probe) {
@@ -86,9 +94,39 @@ static void queues(const char *mode) {
   assert(received != objdata && pread(received, data, 5, 0) == 5 && !memcmp(data, "reply", 5));
 }
 
+static void stage_paths(const char *base) {
+  char from_a[PATH_LEN], from_aside[PATH_LEN], want[PATH_LEN], dst_dir[PATH_LEN], got[PATH_LEN];
+  snprintf(from_a, sizeof(from_a), "%s/slotA/vk/42.bin", base);
+  snprintf(from_aside, sizeof(from_aside), "%s/slotB.stage/42.bin", base);
+  snprintf(want, sizeof(want), "%s/vk/42.bin", base);
+  snprintf(dst_dir, sizeof(dst_dir), "%s/slotB.new", base);
+  snapdir = dst_dir;
+  assert(canonical_stage_path(from_a, got, sizeof(got)) && !strcmp(got, want));
+  assert(canonical_stage_path(from_aside, got, sizeof(got)) && !strcmp(got, want));
+  assert(!canonical_stage_path("/tmp/unrelated/file.bin", got, sizeof(got)));
+  long fd1 = open_saved(want, O_RDONLY);
+  assert(fd1 >= 0);
+  char buf[16] = {0};
+  assert(read((int)fd1, buf, sizeof(buf)) == 8 && !memcmp(buf, "gpustate", 8));
+  close((int)fd1);
+  long fd2 = open_saved(from_a, O_RDONLY);
+  assert(fd2 >= 0);
+  memset(buf, 0, sizeof(buf));
+  assert(read((int)fd2, buf, sizeof(buf)) == 8 && !memcmp(buf, "gpustate", 8));
+  close((int)fd2);
+}
+
 int main(int argc, char **argv) {
   if (argc == 1) {
     queues("normal");
+    return 0;
+  }
+  if (argc == 2 && !strcmp(argv[1], "oom")) {
+    queues("oom");
+    return 0;
+  }
+  if (argc == 3 && !strcmp(argv[1], "stage")) {
+    stage_paths(argv[2]);
     return 0;
   }
   enum dump_mode mode = !strcmp(argv[2], "cli") ? KILL_AFTER : COMMIT_STDIN;
@@ -129,7 +167,7 @@ class DdsnapCommitTest(unittest.TestCase):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.tmp.cleanup)
         cls.exe = Path(cls.tmp.name, "dump")
-        subprocess.run([cc, "-O1", "-w", "-I", SNAPSHOT, "-Wl,--wrap=ptrace,--wrap=poll,--wrap=read", "-x", "c", "-", "-o", cls.exe],
+        subprocess.run([cc, "-O1", "-w", "-I", SNAPSHOT, "-Wl,--wrap=ptrace,--wrap=poll,--wrap=read,--wrap=calloc", "-x", "c", "-", "-o", cls.exe],
                        input=PROGRAM, text=True, check=True)
 
     def exercise(self, mode, command=None):
@@ -184,6 +222,26 @@ class DdsnapCommitTest(unittest.TestCase):
 
     def test_pairing_keeps_pending_data_and_descriptors_for_the_live_guest(self):
         subprocess.run([*self.prefix, self.exe], timeout=5, check=True)
+
+    def test_oom_after_draining_a_queue_exits_incomplete(self):
+        result = subprocess.run([*self.prefix, self.exe, "oom"], capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 77, result.stderr)
+
+    def test_cross_slot_stage_paths_normalize_and_restore_after_origin_purge(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            slot_a_vk = base / "slotA" / "vk"
+            slot_b_vk = base / "slotB" / "vk"
+            slot_a_vk.mkdir(parents=True)
+            slot_b_vk.mkdir(parents=True)
+            origin = slot_a_vk / "42.bin"
+            origin.write_bytes(b"gpustate")
+            os.link(origin, slot_b_vk / "42.bin")
+            (base / "vk").symlink_to(slot_b_vk)
+            origin.unlink()
+            slot_a_vk.rmdir()
+            (base / "slotA").rmdir()
+            subprocess.run([*self.prefix, self.exe, "stage", str(base)], timeout=5, check=True)
 
     def test_sigterm_during_dump_and_wait(self):
         for mode in ("during", "signal"):
