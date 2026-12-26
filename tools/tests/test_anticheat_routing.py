@@ -809,6 +809,11 @@ class AntiCheatRoutingTest(unittest.TestCase):
         ("custom prefix", "2733369024", None, "2733369024"),
         ("custom prefix", "202", None, "*"),
         ("custom prefix", "2733369024", "7", "2733369024"),
+        ("compatdata/0", "101", None, "101"),
+        ("compatdata/0-private", "202", None, "*"),
+        ("compatdata/0-private", "2733369024", "7", "2733369024"),
+        ("custom/0", "101", None, "101"),
+        ("compatdata/101", "202", None, "101"),
         ("compatdata/2929927072", "2733369024", other_shortcut, "2733369024"),
       )
       for verb in ("run", "waitforexitandrun"):
@@ -824,7 +829,7 @@ class AntiCheatRoutingTest(unittest.TestCase):
             self.assertEqual(0, result.returncode, result.stderr)
             self.assertTrue((tool / dll).is_file(), result.stderr)
             self.assertEqual(expected, (tool / dll).read_text())
-        for invalid in ("0", "4294967296"):
+        for invalid in ("0", "0-probe", "4294967296"):
           (tool / dll).write_text("*")
           env = dict(base, STEAM_COMPAT_DATA_PATH=f"/compatdata/{invalid}", SteamAppId="101")
           subprocess.run([wrapper, verb, program], env=env, check=True, capture_output=True, timeout=10)

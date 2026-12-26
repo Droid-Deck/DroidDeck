@@ -172,7 +172,10 @@ row, including rows from an older version of DroidDeck.
 Both `run` and `waitforexitandrun` select components for x86-64 Proton.
 For an unnumbered or shared prefix, the wrapper uses the Steam app or
 shortcut ID from the launcher, even if an overlay uses a different game ID.
-A dedicated numbered game prefix still takes precedence.
+This includes a standalone launch with an explicit prefix ID and a
+directory such as `compatdata/0` or `compatdata/0-private`. Steam probes
+without that ID still skip selection. A dedicated numbered game prefix
+still takes precedence.
 Android queues swaps and restores for these tools from guest startup through
 teardown. Android retains the previous table's files and blocks replacement
 of a cached package under its old name while a guest can still use it.
