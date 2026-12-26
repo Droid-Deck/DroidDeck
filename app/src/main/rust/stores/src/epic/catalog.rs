@@ -106,6 +106,23 @@ pub fn attribute(access_token: &str, namespace: &str, item_id: &str, name: &str)
     }
 }
 
+/// Fetches multiple custom attributes from one catalog response.
+/// Returns `None` when the lookup failed or the item entry is missing so callers can fail closed.
+pub fn attributes(access_token: &str, namespace: &str, item_id: &str, names: &[&str]) -> Option<Value> {
+    match fetch(access_token, namespace, item_id, false) {
+        Ok(Some(entry)) => Some(attributes_of(&entry, names)),
+        Ok(None) | Err(()) => None,
+    }
+}
+
+pub(crate) fn attributes_of(entry: &Value, names: &[&str]) -> Value {
+    let mut out = serde_json::Map::with_capacity(names.len());
+    for &name in names {
+        out.insert(name.to_string(), json!(attribute_of(entry, name).unwrap_or_default()));
+    }
+    Value::Object(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -155,5 +172,16 @@ mod tests {
         assert_eq!(ea["thirdPartyManagedApp"], "EA app");
         assert_eq!(ubisoft["thirdPartyManagedApp"], "Ubisoft Connect");
         assert_eq!(none["thirdPartyManagedApp"], "");
+    }
+
+    #[test]
+    fn attributes_reads_requested_keys_from_one_entry() {
+        let entry = json!({"customAttributes": {"CloudSaveFolder": {"value": "{AppData}/Save"}, "CloudExcludeList": {"value": "*.tmp"}}});
+        let got = attributes_of(&entry, &["CloudSaveFolder", "CloudIncludeList", "CloudExcludeList"]);
+        assert_eq!(got, json!({
+            "CloudSaveFolder": "{AppData}/Save",
+            "CloudIncludeList": "",
+            "CloudExcludeList": "*.tmp"
+        }));
     }
 }

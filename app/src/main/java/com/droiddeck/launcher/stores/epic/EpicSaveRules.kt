@@ -11,34 +11,48 @@ import java.util.regex.PatternSyntaxException
  * Every comparison is case-insensitive. Pure Kotlin so it tests without Android.
  */
 class EpicSaveRules(include: List<String>, exclude: List<String>) {
-    /** Patterns lowercased once; empty entries dropped. */
-    val include: List<String> = include.map { it.lowercase().trim() }.filter { it.isNotEmpty() }
-    val exclude: List<String> = exclude.map { it.lowercase().trim() }.filter { it.isNotEmpty() }
+    val include: List<String> = include.map { normalize(it.trim()) }.filter { it.isNotEmpty() }
+    val exclude: List<String> = exclude.map { normalize(it.trim()) }.filter { it.isNotEmpty() }
+    private val includeMatchers: List<Matcher> = this.include.map(::compile)
+    private val excludeMatchers: List<Matcher> = this.exclude.map(::compile)
 
     constructor(include: String, exclude: String) : this(parse(include), parse(exclude))
 
-    /** True when a save file named [name] may be synced: not excluded, and included (or nothing is). */
     fun allows(name: String): Boolean {
-        val n = name.lowercase()
-        if (exclude.any { matches(it, n) }) return false
-        if (include.isEmpty()) return true
-        return include.any { matches(it, n) }
+        val n = normalize(name)
+        if (excludeMatchers.any { it.matches(n) }) return false
+        if (includeMatchers.isEmpty()) return true
+        return includeMatchers.any { it.matches(n) }
     }
 
-    private fun matches(pattern: String, name: String): Boolean = when {
-        pattern.endsWith("/") -> name.startsWith(pattern)
-        name.endsWith(pattern) -> true
-        else -> fnmatch(pattern, name)
+    private class Matcher(private val pattern: String, private val regex: Regex?) {
+        fun matches(name: String): Boolean = when {
+            pattern.endsWith("/") -> name.startsWith(pattern)
+            name.endsWith(pattern) -> true
+            else -> regex?.matches(name) == true
+        }
     }
 
     companion object {
+        private fun normalize(value: String): String = value.replace('\\', '/').lowercase()
+
+        private fun compile(pattern: String): Matcher = Matcher(
+            pattern,
+            if (pattern.endsWith("/")) null
+            else try {
+                Regex(translate(pattern))
+            } catch (_: PatternSyntaxException) {
+                null
+            },
+        )
+
         /** Splits a comma-separated CloudIncludeList/CloudExcludeList attribute value. */
         fun parse(raw: String?): List<String> =
             raw.orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
 
         /** Python-fnmatch style glob; `*` and `?` also match `/`, so "*.json" reaches "Saves/a.json". */
         fun fnmatch(pattern: String, name: String): Boolean = try {
-            Regex(translate(pattern.lowercase())).matches(name.lowercase())
+            Regex(translate(normalize(pattern))).matches(normalize(name))
         } catch (_: PatternSyntaxException) {
             false
         }
@@ -48,7 +62,10 @@ class EpicSaveRules(include: List<String>, exclude: List<String>) {
             var i = 0
             while (i < pattern.length) {
                 when (val c = pattern[i++]) {
-                    '*' -> out.append(".*")
+                    '*' -> {
+                        while (i < pattern.length && pattern[i] == '*') i++
+                        out.append(".*")
+                    }
                     '?' -> out.append('.')
                     '[' -> {
                         var j = i

@@ -44,6 +44,13 @@ pub fn read_listing(answer: &Value, app_name: &str) -> Vec<Value> {
         .collect()
 }
 
+pub fn parse_listing(answer: &Value, app_name: &str) -> Result<Vec<Value>, String> {
+    if !answer.get("files").is_some_and(Value::is_object) {
+        return Err("Epic cloud list answer is missing files".into());
+    }
+    Ok(read_listing(answer, app_name))
+}
+
 pub fn list(access_token: &str, account_id: &str, app_name: &str) -> Result<Vec<Value>, String> {
     let url = base(account_id, app_name);
     let reply = net::send(Request::get(&url).bearer(access_token))?;
@@ -54,7 +61,7 @@ pub fn list(access_token: &str, account_id: &str, app_name: &str) -> Result<Vec<
         return Err(format!("Epic cloud list HTTP {}", reply.status));
     }
     let answer = reply.json().ok_or("Epic cloud list could not be read")?;
-    Ok(read_listing(&answer, app_name))
+    parse_listing(&answer, app_name)
 }
 
 pub fn write_links(access_token: &str, account_id: &str, app_name: &str, names: &[String]) -> Result<Value, String> {
@@ -95,21 +102,29 @@ fn raw_write_links_with(
     links_fn()
 }
 
+fn normalize_path(name: &str) -> String {
+    name.replace('\\', "/").to_ascii_lowercase()
+}
+
 pub fn latest_manifest<'a>(names: impl IntoIterator<Item = &'a str>) -> Option<String> {
     names
         .into_iter()
-        .filter(|name| name.starts_with("manifests/") && name.ends_with(".manifest"))
+        .filter(|name| {
+            let norm = normalize_path(name);
+            norm.starts_with("manifests/") && norm.ends_with(".manifest")
+        })
         .max()
         .map(str::to_string)
 }
 
 pub fn is_mechanical(name: &str) -> bool {
-    if name.starts_with("manifests/") || name.ends_with(".chunk") {
+    let norm = normalize_path(name);
+    if norm.starts_with("manifests/") || norm.ends_with(".chunk") {
         return true;
     }
-    ["Chunks/", "ChunksV2/", "ChunksV3/", "ChunksV4/", "ChunksV5/"]
+    ["chunks/", "chunksv2/", "chunksv3/", "chunksv4/", "chunksv5/"]
         .iter()
-        .any(|prefix| name.starts_with(prefix))
+        .any(|prefix| norm.starts_with(prefix))
 }
 
 pub fn plain_files(files: &[Value]) -> Vec<&Value> {
@@ -184,13 +199,26 @@ mod tests {
         assert!(is_mechanical("Chunks/00/x"));
         assert!(is_mechanical("ChunksV5/99/y.chunk"));
         assert!(is_mechanical("custom/foo.chunk"));
+        assert!(is_mechanical(r"Manifests\A.MANIFEST"));
+        assert!(is_mechanical(r"CHUNKSV4\01\abc"));
+        assert_eq!(cloud_mode(&[json!({"name": r"Manifests\A.MANIFEST"})]), "manifest");
+        assert_eq!(cloud_mode(&[json!({"name": "ChunksV4/01/abc.chunk"})]), "raw");
+        assert!(plain_files(&[json!({"name": "ChunksV4/01/abc.chunk"})]).is_empty());
         assert!(!is_mechanical("Saves/slot0.sav"));
+    }
+
+    #[test]
+    fn parse_listing_rejects_missing_or_invalid_files_map() {
+        assert!(parse_listing(&json!({}), "Fig").is_err());
+        assert!(parse_listing(&json!({"files": []}), "Fig").is_err());
+        assert!(parse_listing(&json!({"files": null}), "Fig").is_err());
+        assert!(parse_listing(&json!({"files": {}}), "Fig").unwrap().is_empty());
     }
 
     #[test]
     fn raw_write_links_refuses_manifest_cloud() {
         let manifest_err = raw_write_links_with(
-            || Ok(vec![json!({"name": "manifests/2026.01.01-00.00.00.manifest"})]),
+            || Ok(vec![json!({"name": r"Manifests\2026.01.01-00.00.00.MANIFEST"})]),
             || panic!("must not request write links in manifest mode"),
         )
         .unwrap_err();

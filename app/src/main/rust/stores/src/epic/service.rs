@@ -61,6 +61,17 @@ fn dispatch(op: &str, req: &Value) -> Value {
             Some(v) => json!({ "value": v }),
             None => json!({ "unknown": true }),
         },
+        "catalog.attributes" => {
+            let names: Vec<&str> = req
+                .get("names")
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|v| v.as_str()).collect())
+                .unwrap_or_default();
+            match catalog::attributes(token, str_of(req, "namespace"), str_of(req, "catalogItemId"), &names) {
+                Some(values) => json!({ "values": values }),
+                None => json!({ "unknown": true }),
+            }
+        }
         "build.info" => match build_info::fetch(
             token,
             str_of(req, "namespace"),

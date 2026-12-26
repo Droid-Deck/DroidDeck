@@ -88,17 +88,28 @@ class CloudSavesMigrationTest {
         assertNull(CloudSaves.migrateNested(dir, "saves/..", emptyMap()))
     }
 
-    private fun epicBaseline(vararg keys: Pair<String, String>): Map<String, CloudPlan.Entry> =
-        keys.associate { (k, v) -> k to entry(v.toByteArray()) }
+    private fun manifestBytes(tag: String): ByteArray =
+        byteArrayOf(0x0c, 0xc0.toByte(), 0xbe.toByte(), 0x44) + tag.toByteArray()
+
+    private fun chunkBytes(tag: String): ByteArray =
+        byteArrayOf(0xa2.toByte(), 0x3a, 0xfe.toByte(), 0xb1.toByte()) + tag.toByteArray()
+
+    private fun nestedBytes(name: String, path: String, bytes: ByteArray): File =
+        File(dir, "$name/$path").apply { parentFile?.mkdirs(); writeBytes(bytes) }
+
+    private fun epicBaselineBytes(vararg keys: Pair<String, ByteArray>): Map<String, CloudPlan.Entry> =
+        keys.associate { (k, v) -> k to entry(v) }
 
     @Test fun anEpicManifestLayoutIsDeletedFromTheSaveFolderAndTheBaseline() {
         val gameId = "g${System.nanoTime()}"
-        nested("manifests", "a.manifest", "m")
-        nested("ChunksV4", "ab/c0.chunk", "c")
+        val m = manifestBytes("m")
+        val c = chunkBytes("c")
+        nestedBytes("manifests", "a.manifest", m)
+        nestedBytes("ChunksV4", "ab/c0.chunk", c)
         File(dir, "slot0.sav").writeText("save")
-        val base = epicBaseline("manifests/a.manifest" to "m", "ChunksV4/ab/c0.chunk" to "c", "slot0.sav" to "save")
+        val base = epicBaselineBytes("manifests/a.manifest" to m, "ChunksV4/ab/c0.chunk" to c, "slot0.sav" to "save".toByteArray())
         EpicPrefs.get(app).edit().putString("cloud_baseline_$gameId", CloudPlan.toJson(base)).apply()
-        CloudSaves.migrateEpicManifest(app, Store.EPIC, gameId, dir, stubCloud())
+        assertNull(CloudSaves.migrateEpicManifest(app, Store.EPIC, gameId, dir, stubCloud()))
         assertFalse(File(dir, "manifests").exists())
         assertFalse(File(dir, "ChunksV4").exists())
         assertTrue(File(dir, "slot0.sav").isFile)
@@ -110,15 +121,19 @@ class CloudSavesMigrationTest {
 
     @Test fun aFolderThatCannotBeDeletedLeavesTheEpicMigrationForTheNextTry() {
         val gameId = "g${System.nanoTime()}"
-        nested("manifests", "a.manifest", "m")
-        nested("ChunksV4", "ab/c0.chunk", "c")
+        val m = manifestBytes("m")
+        val c = chunkBytes("c")
+        nestedBytes("manifests", "a.manifest", m)
+        nestedBytes("ChunksV4", "ab/c0.chunk", c)
         val chunks = File(dir, "ChunksV4")
-        val base = epicBaseline("ChunksV4/ab/c0.chunk" to "c", "keep.sav" to "k")
+        val base = epicBaselineBytes("ChunksV4/ab/c0.chunk" to c, "keep.sav" to "k".toByteArray())
         EpicPrefs.get(app).edit().putString("cloud_baseline_$gameId", CloudPlan.toJson(base)).apply()
         chunks.setWritable(false)
         Assume.assumeFalse(chunks.canWrite())
         try {
-            CloudSaves.migrateEpicManifest(app, Store.EPIC, gameId, dir, stubCloud())
+            val res = CloudSaves.migrateEpicManifest(app, Store.EPIC, gameId, dir, stubCloud())
+            assertEquals("failed", res?.result)
+            assertEquals("delete-failed", res?.reason)
             assertEquals(0, EpicPrefs.get(app).getInt("cloud_epic_layout_$gameId", 0))
             assertEquals(base, CloudSaves.baseline(app, Store.EPIC, gameId))
             assertTrue(chunks.isDirectory)
@@ -129,15 +144,42 @@ class CloudSavesMigrationTest {
 
     @Test fun epicMigrationKeepsGameFilesInTheSameDirectoryAsBookkeeping() {
         val gameId = "g${System.nanoTime()}"
-        nested("manifests", "launcher.manifest", "m")
+        val m = manifestBytes("m")
+        val fakeManifest = "not-an-egl-manifest".toByteArray()
+        val trackedSave = "tracked-save".toByteArray()
+        nestedBytes("manifests", "launcher.manifest", m)
+        val savedInManifestDir = nestedBytes("manifests", "game-tracked.sav", trackedSave)
+        val fake = nestedBytes("manifests", "fake.manifest", fakeManifest)
         val untracked = nested("manifests", "game.sav", "progress")
-        val edited = nested("manifests", "edited.manifest", "edited")
-        val base = epicBaseline("manifests/launcher.manifest" to "m", "manifests/edited.manifest" to "old")
+        val edited = nestedBytes("manifests", "edited.manifest", manifestBytes("edited"))
+        val base = epicBaselineBytes(
+            "manifests/launcher.manifest" to m,
+            "manifests/game-tracked.sav" to trackedSave,
+            "manifests/fake.manifest" to fakeManifest,
+            "manifests/edited.manifest" to manifestBytes("old"),
+        )
         EpicPrefs.get(app).edit().putString("cloud_baseline_$gameId", CloudPlan.toJson(base)).apply()
-        CloudSaves.migrateEpicManifest(app, Store.EPIC, gameId, dir, stubCloud())
+        assertNull(CloudSaves.migrateEpicManifest(app, Store.EPIC, gameId, dir, stubCloud()))
         assertFalse(File(dir, "manifests/launcher.manifest").exists())
+        assertEquals("tracked-save", savedInManifestDir.readText())
+        assertEquals("not-an-egl-manifest", fake.readText())
         assertEquals("progress", untracked.readText())
-        assertEquals("edited", edited.readText())
-        assertTrue(CloudSaves.baseline(app, Store.EPIC, gameId)!!.isEmpty())
+        assertTrue(edited.isFile)
+        val after = CloudSaves.baseline(app, Store.EPIC, gameId)!!
+        assertEquals(setOf("manifests/game-tracked.sav", "manifests/fake.manifest", "manifests/edited.manifest"), after.keys)
+    }
+
+    @Test fun epicMigrationRefusedByLaunchClaimLeavesFilesAndBaselineUntouched() {
+        val gameId = "g${System.nanoTime()}"
+        val m = manifestBytes("m")
+        val file = nestedBytes("manifests", "a.manifest", m)
+        val base = epicBaselineBytes("manifests/a.manifest" to m)
+        EpicPrefs.get(app).edit().putString("cloud_baseline_$gameId", CloudPlan.toJson(base)).apply()
+        val res = CloudSaves.migrateEpicManifest(app, Store.EPIC, gameId, dir, stubCloud(), claim = { false })
+        assertEquals("skipped", res?.result)
+        assertEquals("launch-moved-on", res?.reason)
+        assertTrue(file.isFile)
+        assertEquals(0, EpicPrefs.get(app).getInt("cloud_epic_layout_$gameId", 0))
+        assertEquals(base, CloudSaves.baseline(app, Store.EPIC, gameId))
     }
 }

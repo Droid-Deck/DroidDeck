@@ -94,4 +94,14 @@ class EpicSaveRulesTest {
         assertTrue(r.allows("y.json"))
         assertFalse(r.allows("z.txt"))
     }
+
+    @Test fun directoryPatternsNormalizeBackslashesAndCollapseStars() {
+        val r = EpicSaveRules("Saves\\", "Cache\\,*.**tmp")
+        assertTrue(r.allows("Saves/slot1.sav"))
+        assertTrue(r.allows("Saves\\slot2.sav"))
+        assertFalse(r.allows("Cache/a.sav"))
+        assertFalse(r.allows("Saves/x.tmp"))
+        assertTrue(EpicSaveRules.fnmatch("a****b", "axxxb"))
+        assertFalse(EpicSaveRules.fnmatch("a****b", "axxxc"))
+    }
 }
