@@ -5,6 +5,7 @@ import android.os.StatFs
 import android.system.Os
 import android.system.OsConstants
 import com.droiddeck.launcher.frontend.Library
+import com.droiddeck.launcher.runtime.DesktopCatalog
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import android.util.Log
 import com.droiddeck.launcher.runtime.FlatpakManager
@@ -83,10 +84,13 @@ class StorageReport(
     val storeGames: List<StoreGameUsage> = emptyList(),
     val systemCaches: List<SystemCacheUsage> = emptyList(),
     val checkouts: List<CheckoutUsage> = emptyList(),
+    val desktopPresent: Boolean = false,
+    val desktopBytes: Long = 0L,
 ) {
     fun withGames(games: List<GameUsage>) = StorageReport(
         at, total, free, buckets, prefixes, shaders, workshop, flatpak, games, tools, leftovers, logs, logBytes,
         components, flatpakApps, flatpakRuntimes, kept, leftoversChecked, storeGames, systemCaches, checkouts,
+        desktopPresent, desktopBytes,
     )
 
     val systemCacheBytes: Long get() = systemCaches.sumOf { it.bytes }
@@ -495,13 +499,25 @@ object StorageScan {
         val workshop = inApps("workshop")
         val stores = m(File(rootfs, "root/Games"))
         val flatpak = m(File(rootfs, "root/.local/share/flatpak"))
+        val desktopPresent = DesktopCatalog.desktopPresent(context)
+        val desktopMeasured = if (desktopPresent) {
+            val metaBytes = runCatching { DesktopCatalog.desktopMetaDir(context)?.let { walker.measure(it) } ?: 0L }.getOrDefault(0L)
+            val fileBytes = runCatching { DesktopCatalog.desktopFiles(context) }.getOrDefault(emptyList()).sumOf { file ->
+                if (java.nio.file.Files.isRegularFile(file.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                    walker.measure(file)
+                } else 0L
+            }
+            (metaBytes + fileBytes).coerceAtLeast(0L)
+        } else 0L
         val rootfsBytes = m(rootfs)
         val systemCaches = SystemCaches.find(rootfs, clientRoots, System.currentTimeMillis())
             .map { (kind, found) -> SystemCacheUsage(kind, found, found.sumOf { walker.measure(it) }) }.filter { it.bytes > 0 }
         val checkouts = SystemCaches.checkouts(rootfs).map { CheckoutUsage(it, walker.measure(it)) }.sortedByDescending { it.bytes }
         val privateBytes = privateRoots.sumOf { m(it) }
-        val system = rootfsBytes - installs - inApps("compatdata") - inApps("shadercache") - workshop -
-            compatTools - stores - flatpak - steamVrBytes
+        val systemBeforeDesktop = (rootfsBytes - installs - inApps("compatdata") - inApps("shadercache") - workshop -
+            compatTools - stores - flatpak - steamVrBytes).coerceAtLeast(0)
+        val desktopBytes = desktopMeasured.coerceAtMost(systemBeforeDesktop)
+        val system = systemBeforeDesktop - desktopBytes
         val componentBytes = m(componentsDir)
         val droiddeck = m(files) + m(context.cacheDir) - rootfsBytes - privateBytes - componentBytes +
             (privateBytes - toolsPrivate - privatePrefixes - privateShaders)
@@ -516,13 +532,14 @@ object StorageScan {
                 Bucket.TOOLS to toolsInApps + toolsPrivate + compatTools + steamVrBytes,
                 Bucket.COMPONENTS to componentBytes,
                 Bucket.STORES to stores,
-                Bucket.DESKTOP to flatpak,
-                Bucket.SYSTEM to system.coerceAtLeast(0),
+                Bucket.DESKTOP to (desktopBytes + flatpak),
+                Bucket.SYSTEM to system,
                 Bucket.DROIDDECK to droiddeck.coerceAtLeast(0),
             ),
             prefixes, shaders, workshop, flatpak,
             games.sortedByDescending { it.total }, tools.values.toList(), leftovers, logs, logBytes,
             components, flatpakApps, flatpakRuntimes, kept, everyLibraryRead, storeGames, systemCaches, checkouts,
+            desktopPresent, desktopBytes,
         )
     }
 }
