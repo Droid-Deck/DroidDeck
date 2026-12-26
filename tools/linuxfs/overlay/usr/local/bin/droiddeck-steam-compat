@@ -332,6 +332,39 @@ TOOLS_JS = r"""
   return "installed";
 })()
 """
+DOWNLOAD_FEEDS_JS = r"""
+(() => {
+  if (window.__droiddeckFeeds) return "present";
+  const downloads = SteamClient.Downloads, feeds = new Set();
+  const close = (feed) => { feed.handle?.unregister(); feed.handle = null; };
+  for (const name of ["RegisterForDownloadOverview", "RegisterForDownloadItems"]) {
+    const register = downloads[name];
+    if (typeof register !== "function") continue;
+    downloads[name] = (listener) => {
+      const feed = { open: () => { feed.handle = register.call(downloads, listener); } };
+      feed.open();
+      feeds.add(feed);
+      return { unregister: () => { feeds.delete(feed); close(feed); } };
+    };
+  }
+  const self = {
+    timer: 0,
+    // Timers stand still while the page is held, so one that is overdue runs as soon as it goes on.
+    pause: (ms) => {
+      feeds.forEach(close);
+      clearTimeout(self.timer);
+      self.timer = setTimeout(() => { for (const feed of feeds) if (!feed.handle) feed.open(); }, ms);
+      return feeds.size;
+    },
+  };
+  window.__droiddeckFeeds = self;
+  return "installed";
+})()
+"""
+HOLD = "/tmp/.dd-zram"
+FEED_PAUSE_MS = 15000
+RING_LIMIT = 4 << 20
+KEYBOARD_REQUEST = b"bEnterDismissesKeyboard"
 TOOL_CHECK_SECONDS = 60
 TOOL_RETRY_SECONDS = 300
 SWITCH_BINDING = "droiddeckSwitchToDesktop"
@@ -1353,6 +1386,47 @@ def shared_context(port):
     return None
 
 
+def message_rings(pids):
+    """The shared memory through which the client and its pages send each other messages."""
+    names = set()
+    for pid in pids:
+        try:
+            with open("/proc/%d/maps" % pid) as maps:
+                names.update(os.path.basename(line.split()[-1]) for line in maps if "-Shm_" in line)
+        except OSError:
+            pass
+    return [os.path.join("/dev/shm", name) for name in names]
+
+
+def ring_news(path, seen):
+    """(end, waiting, new bytes) of a ring, from an earlier end or from what its reader has not taken; None for other files."""
+    try:
+        with open(path, "rb") as ring:
+            start, end, size, waiting = struct.unpack("<4I", ring.read(16))
+            if size + 16 > os.fstat(ring.fileno()).st_size or max(start, end, waiting) > size or not size:
+                return None
+            start = start if seen is None else seen
+            if start == end or waiting > RING_LIMIT:
+                return end, waiting, b""
+            ring.seek(16 + start)
+            if start < end:
+                return end, waiting, ring.read(end - start)
+            news = ring.read(size - start)
+            ring.seek(16)
+            return end, waiting, news + ring.read(end)
+    except (OSError, struct.error):
+        return None
+
+
+def wake_steam():
+    with open(HOLD + ".resume") as f:
+        count = int(f.read())
+    with open(HOLD + ".resume.compat.new", "w") as f:
+        f.write(str(count + 1))
+    os.unlink(HOLD + ".asleep")
+    os.replace(HOLD + ".resume.compat.new", HOLD + ".resume")
+
+
 class Watcher:
     MASK = 0x00000008 | 0x00000080 | 0x00000100 | 0x00000200
 
@@ -1962,6 +2036,7 @@ class Helper:
         try:
             if page.evaluate("typeof SteamClient === 'object' && typeof SteamClient.WebUITransport === 'object'") is not True:
                 raise LookupError("SteamClient is not ready")
+            page.evaluate(DOWNLOAD_FEEDS_JS)
             if self.files_only:
                 page.call("Runtime.addBinding", {"name": FILE_BINDING})
                 page.evaluate(FILE_JS)
@@ -2304,9 +2379,46 @@ class Helper:
                     self.cloud_sync(*request)
         return events
 
+    def sync_hold(self):
+        """While the session holds Steam's pages nothing here can ask them, and what the client sends them piles up."""
+        if self.page is not None and os.path.exists(HOLD + ".quiet"):
+            self.page.evaluate("window.__droiddeckFeeds.pause(%d)" % FEED_PAUSE_MS)
+            os.unlink(HOLD + ".quiet")
+            # The session holds them within a tick. A question asked in between would wait for as long as they are held.
+            deadline = time.monotonic() + 8
+            while not os.path.exists(HOLD + ".asleep") and time.monotonic() < deadline:
+                time.sleep(0.1)
+        seen = {}
+        while True:
+            try:
+                with open(HOLD + ".asleep") as f:
+                    pids = [int(pid) for pid in f.read().split()]
+            except (OSError, ValueError):
+                return
+            if not seen:
+                seen = dict.fromkeys(message_rings(pids))
+            for path in seen:
+                ring = ring_news(path, seen[path])
+                if ring is None:
+                    continue
+                seen[path], waiting, news = ring
+                full = waiting > RING_LIMIT
+                if not full and KEYBOARD_REQUEST not in news:
+                    continue
+                say("waking Steam's pages: %s" % ("%d bytes wait for them" % waiting if full else "a keyboard is asked for"))
+                try:
+                    if full:
+                        open(HOLD + ".loud", "w").close()
+                    wake_steam()
+                except (OSError, ValueError):
+                    pass
+                return
+            time.sleep(0.25)
+
     def serve_files(self):
         say("attached to the client on port %d for its file dialogs" % self.port)
         while True:
+            self.sync_hold()
             self.sync_controls()
             self.sync_windows()
             self.sync_motion()
@@ -2333,6 +2445,7 @@ class Helper:
         self.ensure_tools(refresh=retry)
         trim_memory()
         while True:
+            self.sync_hold()
             self.sync_controls()
             self.sync_frame_limit()
             self.sync_hdr()
@@ -2409,6 +2522,7 @@ def main():
         failures = 0
         while True:
             try:
+                helper.sync_hold()
                 helper.attach()
                 failures = 0
                 helper.serve(None)
@@ -2419,7 +2533,7 @@ def main():
                     helper.page.ws.close()
                     helper.page = None
                 failures += 1
-            time.sleep(min(2 * max(failures, 1), 10))
+            time.sleep(min(0.5 * max(failures, 1), 1))
     os.makedirs(COMPAT["COMPAT_DIR"], exist_ok=True)
     watcher = Watcher([COMPAT["state_path"]("request.json"), COMPAT["state_path"]("games.json"),
                        os.path.join(steam_root, "appcache", "appinfo.vdf")] +
@@ -2430,6 +2544,7 @@ def main():
     last = None
     while True:
         try:
+            helper.sync_hold()
             helper.attach()
             failures = 0
             last = None
@@ -2445,7 +2560,8 @@ def main():
                 say("waiting for the client (%s)" % e)
             last = str(e)
             failures += 1
-        time.sleep(min(2 * max(failures, 1), 10))
+        # Steam's pages subscribe to the downloads about a second after they load, and must find our wrapper there.
+        time.sleep(min(0.5 * max(failures, 1), 1))
 
 
 if __name__ == "__main__":

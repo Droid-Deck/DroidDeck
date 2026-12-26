@@ -16,7 +16,7 @@ df() { printf 'header\n- - - %s\n' "${FREE:-9000000}"; }
 kill() { case $1 in -0) return "$GONE" ;; *) echo "$*" >> "$DIR/signals" ;; esac; }
 tr() { case $(command cat) in *) echo "--type=$TYPE" ;; esac; }
 DD_STEAM_SLEEP=1 DD_STEAM_CLIENT_ARCH= DD_STEAM_SLEEP_AFTER=0 FRONT=1 GONE=0 TYPE=renderer
-_dd_game=1 _dd_focus=0 _dd_reaper=7 _dd_store_pid= _dd_slept= _dd_sleep_from=
+_dd_game=1 _dd_focus=0 _dd_reaper=7 _dd_store_pid= _dd_slept= _dd_sleep_from=0 _dd_quiet=0
 '''
 
 
@@ -117,6 +117,29 @@ FREE=900000; dd_steam_sleep
 ls -A "$DIR" | grep -c asleep || :
 ''')
         self.assertEqual(out, ['0'])
+
+    def test_waits_for_the_helper_to_stop_the_messages_but_not_forever(self):
+        out = self.run_shell('''
+_dd_quiet=
+dd_steam_sleep
+dd_steam_sleep
+ls -A "$DIR"
+SECONDS=20
+dd_steam_sleep
+ls -A "$DIR" | grep -c hold || :
+''')
+        self.assertEqual(out, ['.dd-zram.quiet', '2'])
+
+    def test_stays_awake_for_this_game_when_too_much_arrives_for_them(self):
+        out = self.run_shell('''
+: > "$DIR/.dd-zram.loud"
+dd_steam_sleep
+ls -A "$DIR"
+_dd_game=0
+dd_steam_sleep
+ls -A "$DIR" | grep -c loud || :
+''')
+        self.assertEqual(out, ['.dd-zram.loud', '0'])
 
     def test_stays_out_of_the_way_without_the_setting_or_the_game(self):
         out = self.run_shell('''
