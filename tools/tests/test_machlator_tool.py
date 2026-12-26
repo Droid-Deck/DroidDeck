@@ -288,10 +288,6 @@ class MachlatorToolTest(unittest.TestCase):
     def test_a_log_that_cannot_be_made_does_not_stop_the_game(self):
         if shutil.which("bash") is None or os.name == "nt":
             self.skipTest("needs bash")
-        tools = self.tmp / "tools"
-        tools.mkdir()
-        (tools / "mktemp").write_text("#!/bin/sh\nexit 1\n")
-        (tools / "mktemp").chmod(0o755)
         self.make_runtime('#!/bin/sh\necho playing\ntouch "$HOME/played"\nexit 3\n')
         launcher = self.tmp / "machlator-tool"
         launcher.write_text(COMPAT["MAC_LAUNCHER_SH"].replace(COMPAT["MAC_RUNTIME"], str(self.runtime)))
@@ -299,20 +295,49 @@ class MachlatorToolTest(unittest.TestCase):
         log = self.tmp / "compatdata/1562430/machlator/logs/last-run.txt"
         env = dict(os.environ, STEAM_COMPAT_DATA_PATH=str(self.tmp / "compatdata/1562430"), SteamAppId="1562430",
                    HOME=str(self.tmp), DD_MACHLATOR_APPS=str(self.tmp / "apps"), DD_MACHLATOR_CLOUD="/nonexistent",
-                   DD_STORE_LAUNCH="/nonexistent", PATH=str(tools) + ":" + os.environ["PATH"])
+                   DD_STORE_LAUNCH="/nonexistent")
         log.parent.mkdir(parents=True)
         log.write_text("an earlier run\n")
-        for blocked in (False, True):
-            with self.subTest(blocked=blocked), (open(os.devnull) if blocked else log.open()) as earlier:
-                if blocked:
-                    log.unlink()
-                    log.mkdir()
-                self.assertEqual(3, subprocess.run([str(launcher), "waitforexitandrun", "Game.app"], env=env, timeout=30).returncode)
-                self.assertTrue((self.tmp / "played").is_file())
-                (self.tmp / "played").unlink()
-                if not blocked:
-                    self.assertEqual("playing\n\nmachlator: the game ended with exit code 3\n", log.read_text())
-                    self.assertEqual("an earlier run\n", earlier.read())
+        def play():
+            self.assertEqual(3, subprocess.run([str(launcher), "waitforexitandrun", "Game.app"], env=env, timeout=30).returncode)
+            self.assertTrue((self.tmp / "played").is_file())
+            (self.tmp / "played").unlink()
+
+        with self.subTest("replaced"), log.open() as earlier:
+            play()
+            self.assertEqual("playing\n\nmachlator: the game ended with exit code 3\n", log.read_text())
+            self.assertEqual("an earlier run\n", earlier.read())
+        with self.subTest("a folder in the log's place"):
+            log.unlink()
+            log.mkdir()
+            play()
+            self.assertEqual([log], list(log.parent.iterdir()))
+            self.assertEqual([], list(log.iterdir()))
+            log.rmdir()
+        with self.subTest("no log can be opened"):
+            text = launcher.read_text()
+            self.assertIn("exec 8>> \"$log\"", text)
+            launcher.write_text(text.replace("exec 8>> \"$log\"", "exec 8>> /nonexistent/log"))
+            play()
+            self.assertFalse(log.exists())
+
+    def test_a_stop_before_the_game_starts_keeps_it_from_starting(self):
+        if shutil.which("bash") is None or os.name == "nt":
+            self.skipTest("needs bash")
+        tools = self.tmp / "tools"
+        tools.mkdir()
+        (tools / "mv").write_text('#!/bin/sh\nkill -TERM $PPID\nexec /bin/mv "$@"\n')
+        (tools / "mv").chmod(0o755)
+        self.make_runtime('#!/bin/sh\ntouch "$HOME/played"\n')
+        launcher = self.tmp / "machlator-tool"
+        launcher.write_text(COMPAT["MAC_LAUNCHER_SH"].replace(COMPAT["MAC_RUNTIME"], str(self.runtime)))
+        launcher.chmod(0o755)
+        env = dict(os.environ, STEAM_COMPAT_DATA_PATH=str(self.tmp / "compatdata/1562430"), SteamAppId="1562430",
+                   HOME=str(self.tmp), DD_MACHLATOR_APPS=str(self.tmp / "apps"), DD_MACHLATOR_CLOUD="/nonexistent",
+                   DD_STORE_LAUNCH="/nonexistent", PATH=str(tools) + ":" + os.environ["PATH"])
+        self.assertEqual(143, subprocess.run([str(launcher), "waitforexitandrun", "Game.app"], env=env, timeout=30).returncode)
+        self.assertFalse((self.tmp / "played").exists())
+        self.assertFalse((self.tmp / "apps").exists())
 
     def test_the_game_is_listed_for_touches_before_it_starts(self):
         self.assertEqual(0, self.how_it_ended('cat "$HOME/apps" > "$HOME/seen"\necho $$ > "$HOME/pid"\nsed "s/.*) //" /proc/$$/stat | cut -d" " -f20 > "$HOME/start"\n')[0])
