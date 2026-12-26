@@ -361,13 +361,14 @@ object EpicClient {
 
     fun signIn(context: Context, url: String, auto: Boolean): Boolean {
         if (redirectOf(url) == null) return false
-        com.droiddeck.launcher.session.SessionState.pageOpenedAt = android.os.SystemClock.uptimeMillis()
-        context.startActivity(
-            Intent(context, StoreLoginActivity::class.java)
-                .putExtra(StoreLoginActivity.EXTRA_STORE, Store.EPIC.id)
-                .putExtra(StoreLoginActivity.EXTRA_CLIENT_URL, if (auto) withoutAccountPrompt(url) else url)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-        )
+        com.droiddeck.launcher.session.SessionState.openPage(android.os.SystemClock.uptimeMillis()) {
+            context.startActivity(
+                Intent(context, StoreLoginActivity::class.java)
+                    .putExtra(StoreLoginActivity.EXTRA_STORE, Store.EPIC.id)
+                    .putExtra(StoreLoginActivity.EXTRA_CLIENT_URL, if (auto) withoutAccountPrompt(url) else url)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }
         Log.i(TAG, "sign-in for the Epic Games Launcher: ${StoreLog.redactUrl(url)}")
         return true
     }

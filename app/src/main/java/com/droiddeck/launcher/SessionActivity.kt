@@ -8085,7 +8085,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     override fun onPause() {
         SessionState.freezeScreen = null
-        SessionState.pageOpenedAt = 0L
+        SessionState.pageClosed()
         uiHandler.removeCallbacks(questSteamVrRequest)
         uiHandler.removeCallbacks(topBackRetry)
         cancelFocusReclaim()

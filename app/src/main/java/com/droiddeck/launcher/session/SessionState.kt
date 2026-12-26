@@ -12,6 +12,24 @@ object SessionState {
 
     @Volatile
     var pageOpenedAt = 0L
+        private set
+
+    @Synchronized
+    private fun markPage(at: Long, replacing: Long? = null) {
+        if (replacing == null || replacing == pageOpenedAt) pageOpenedAt = at
+    }
+
+    fun pageClosed() = markPage(0L)
+
+    fun openPage(now: Long, open: () -> Unit) {
+        markPage(now)
+        try {
+            open()
+        } catch (e: Exception) {
+            markPage(0L, replacing = now)
+            throw e
+        }
+    }
 
     @Volatile
     var sessionId: String? = null
