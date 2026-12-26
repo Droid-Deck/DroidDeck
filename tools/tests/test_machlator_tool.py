@@ -317,6 +317,18 @@ class MachlatorToolTest(unittest.TestCase):
             (self.tmp / "played").unlink()
             return run.stdout
 
+        with self.subTest("left behind"):
+            gone = subprocess.Popen(["true"])
+            gone.wait()
+            left = log.parent / (".last-run.%d.7" % gone.pid)
+            running = log.parent / (".last-run.%d.7" % os.getpid())
+            left.write_text("a run that was killed\n")
+            running.write_text("a run that still plays\n")
+            play()
+            self.assertFalse(left.exists())
+            self.assertTrue(running.exists())
+            running.unlink()
+            log.write_text("an earlier run\n")
         with self.subTest("replaced"), log.open() as earlier:
             self.assertEqual("", play())
             self.assertEqual("playing\n\nmachlator: the game ended with exit code 3\n", log.read_text())

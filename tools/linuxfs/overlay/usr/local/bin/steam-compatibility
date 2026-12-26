@@ -956,6 +956,10 @@ reap() {
 launching() { :; }
 play() {
   last="$data/logs/last-run.txt"
+  for log in "$data"/logs/.last-run.*; do
+    left=${log##*/.last-run.}
+    [ -d "/proc/${left%%.*}" ] || rm -f "$log"
+  done 2>/dev/null
   log="$data/logs/.last-run.$$.$RANDOM"
   { rm -f "$log" && exec 8>> "$log"; } 2>/dev/null || { exec 8>&1; } 2>/dev/null || exec 8> /dev/null
   notified=
