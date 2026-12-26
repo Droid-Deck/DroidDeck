@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 import resource
+import runpy
 import secrets
 import shutil
 import socket
@@ -11,6 +12,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 from tools.tests.test_usr2_preload import runner
 
@@ -183,6 +185,16 @@ class BwrapForwardsFdsTest(unittest.TestCase):
                 out = subprocess.run([sys.executable, str(BWRAP), *extra, "--", "/usr/bin/env"],
                                      env={key: "current"}, check=True, capture_output=True, timeout=10)
                 self.assertNotIn(key + "=", out.stdout.decode())
+
+    def test_root_exception_executes_the_checked_path_without_a_second_path_search(self):
+        key = "DD_STEAM_DECK_SESSION"
+        shim = runpy.run_path(str(BWRAP))
+        root = str(BWRAP.with_name("droiddeck-root"))
+        with mock.patch.dict(os.environ, {key: "current"}), mock.patch("shutil.which", return_value=root), \
+                mock.patch("os.execvpe") as execute:
+            shim["run_here"](shim["parse"](["--clearenv", "--", "droiddeck-root", "/bin/true"]))
+        self.assertEqual(root, execute.call_args.args[0])
+        self.assertEqual("current", execute.call_args.args[2][key])
 
     def test_no_remap_preserves_only_the_callers_deck_session_for_root(self):
         key = "DD_STEAM_DECK_SESSION"

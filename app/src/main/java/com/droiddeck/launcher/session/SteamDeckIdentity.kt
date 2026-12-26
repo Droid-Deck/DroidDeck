@@ -19,16 +19,16 @@ internal object SteamDeckIdentity {
         extraBinds: MutableList<String>,
         fastPath: Boolean,
     ) {
-        if (SessionState.mode != SessionService.MODE_STEAM) return
         val enabled = SessionPrefs.steamDeckIdentity(context)
+        if (enabled && SessionState.mode != SessionService.MODE_STEAM) return
         // Steam unregisters managed libraries omitted from the session inventory.
         val room = if (enabled && fastPath) {
             ProotFastPath.MAX_BINDS - LinuxRuntime.binds(context, sessionRoot, runtimeDir, sharedStorage, extraBinds).size
         } else Int.MAX_VALUE
         try {
-            val identity = binds(
-                File(context.noBackupFilesDir, "steam-deck-identity"), SessionState.steamClientArch, enabled, room,
-            )
+            val dir = File(context.noBackupFilesDir, "steam-deck-identity")
+            val identity = binds(dir, SessionState.steamClientArch, enabled, room)
+            if (identity.isEmpty()) retire(dir)
             if (enabled && identity.isEmpty()) Log.w("SessionService", "Steam Deck identity unavailable this session")
             extraBinds.addAll(identity)
         } catch (e: IOException) {
@@ -57,6 +57,14 @@ internal object SteamDeckIdentity {
             val file = File(dir, path.substringAfterLast('/'))
             stage(file, value)
             "${file.path}:$path"
+        }
+    }
+
+    private fun retire(dir: File) {
+        // Restored native processes still have their saved bind paths.
+        if (!Files.isDirectory(dir.toPath(), LinkOption.NOFOLLOW_LINKS)) return
+        for (name in listOf("compatible", "model", "sys_vendor", "product_name")) {
+            Files.deleteIfExists(File(dir, name).toPath())
         }
     }
 

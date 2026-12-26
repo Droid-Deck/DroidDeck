@@ -448,7 +448,9 @@ def run_here(s):
     if s.env.get(DECK_SESSION) != os.environ.get(DECK_SESSION):
         s.env.pop(DECK_SESSION, None)
         target = shutil.which(program, path=os.pathsep.join(os.get_exec_path(s.env)))
-        if target and real(target) == os.path.join(os.path.dirname(real(__file__)), "droiddeck-root"):
+        helper = os.path.join(os.path.dirname(real(__file__)), "droiddeck-root")
+        if target and real(target) == helper:
+            program = helper
             keep_caller_value(s.env, DECK_SESSION)
     if s.argv0:
         argv[0] = s.argv0

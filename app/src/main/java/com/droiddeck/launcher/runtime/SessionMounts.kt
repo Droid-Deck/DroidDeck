@@ -18,17 +18,35 @@ internal class SessionMounts(private val full: List<String>, identity: List<Stri
         private fun snapshots(context: Context) = context.getSharedPreferences("deck_sessions", Context.MODE_PRIVATE)
 
         fun remember(context: Context, slot: String, savedAt: Long, token: UUID?) {
-            snapshots(context).edit().putString(slot, token?.let { "$savedAt:$it" }).apply()
+            if (token == null) return
+            if (!snapshots(context).edit().putString("$slot:$savedAt", token.toString()).commit()) {
+                android.util.Log.w("SessionMounts", "Could not persist the snapshot's Deck identity")
+            }
         }
 
         fun forget(context: Context, slot: String) {
-            snapshots(context).edit().remove(slot).apply()
+            removeWhere(context) { it.substringBeforeLast(':') == slot }
+        }
+
+        fun prune(context: Context, kept: Map<String, Long>, pending: Set<String>) {
+            removeWhere(context) { key ->
+                val slot = key.substringBeforeLast(':')
+                slot !in pending && kept[slot]?.toString() != key.substringAfterLast(':')
+            }
+        }
+
+        private fun removeWhere(context: Context, obsolete: (String) -> Boolean) {
+            val prefs = snapshots(context)
+            val keys = prefs.all.keys.filter(obsolete)
+            if (keys.isEmpty()) return
+            val editor = prefs.edit()
+            keys.forEach { editor.remove(it) }
+            editor.apply()
         }
 
         fun restore(context: Context, slot: String, savedAt: Long): UUID? {
-            val value = snapshots(context).getString(slot, null) ?: return null
-            if (value.substringBefore(':') != savedAt.toString()) return null
-            return runCatching { UUID.fromString(value.substringAfter(':')) }.getOrNull()
+            val value = snapshots(context).getString("$slot:$savedAt", null) ?: return null
+            return runCatching { UUID.fromString(value) }.getOrNull()
         }
 
         fun forRequest(context: Context, request: JSONObject) =

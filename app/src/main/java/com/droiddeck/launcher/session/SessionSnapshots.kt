@@ -236,7 +236,7 @@ object SessionSnapshots {
     /** Deletes what this build of the app cannot thaw: slots of other builds and saves that never finished. */
     fun sweep(context: Context) = synchronized(lock) {
         val waiting = settle(context)
-        val kept = all(context).map { it.id }.toSet()
+        val kept = all(context).associate { it.id to it.savedAt }
         val busy = saving
         val aside = stageAside?.name
         (hostDir(context).listFiles() ?: emptyArray()).filter {
@@ -247,6 +247,9 @@ object SessionSnapshots {
             it.deleteRecursively()
             Log.i(TAG, "leftover ${it.name} deleted")
         }
+        val pending = hostDir(context).listFiles().orEmpty().filter { it.isDirectory && !isSlot(it.name) }
+            .mapTo(mutableSetOf()) { slotId(it.name) }
+        SessionMounts.prune(context, kept, pending + listOfNotNull(busy, held))
         // the marks of slots that are gone
         (hostDir(context).listFiles() ?: emptyArray()).filter {
             it.isFile && it.name.endsWith(USED) && it.name.removeSuffix(USED).let { id ->
@@ -537,7 +540,7 @@ object SessionSnapshots {
     internal fun place(
         base: File, staged: File, id: String, startedAt: Long, spawnSession: Int, gameId: String?, gameTitle: String?,
         input: File, frame: ByteArray? = null, keyboardLayout: String? = null,
-        onPlaced: (Long) -> Unit = {},
+        beforeMetadata: (Long) -> Unit = {},
     ): Failure? {
         val fresh = File(base, "$id.new")
         synchronized(lock) {
@@ -568,6 +571,7 @@ object SessionSnapshots {
         }
         val bytes = fresh.walkTopDown().filter { it.isFile }.sumOf { it.length() }
         val savedAt = System.currentTimeMillis()
+        beforeMetadata(savedAt)
         File(fresh, "meta.json").writeText(
             JSONObject()
                 .put("build", com.droiddeck.launcher.BuildConfig.SOURCE_COMMIT)
@@ -586,7 +590,6 @@ object SessionSnapshots {
                 return Failure("the snapshot could not be put in place", untouched = false, final = true)
             }
             File(base, "$id$USED").delete()
-            onPlaced(savedAt)
             thawGen++
             if (held == id) replacedWhileHeld = id
         }

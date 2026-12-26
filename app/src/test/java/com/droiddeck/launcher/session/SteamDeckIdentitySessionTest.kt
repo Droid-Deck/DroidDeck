@@ -105,6 +105,29 @@ class SteamDeckIdentitySessionTest {
         }
     }
 
+    @Test fun optingOutRetiresTheFilesStillNamedByFrozenProcesses() {
+        for (mode in listOf(SessionService.MODE_STEAM, SessionService.MODE_DESKTOP, SessionService.MODE_RUN)) {
+            checkRetiredOnOptOut(mode)
+        }
+    }
+
+    private fun checkRetiredOnOptOut(mode: String) {
+        SessionState.mode = SessionService.MODE_STEAM
+        SessionPrefs.setSteamDeckIdentity(context, true)
+        val identity = mutableListOf<String>()
+        for (arch in listOf("arm64", "x86_64")) {
+            SessionState.steamClientArch = arch
+            SteamDeckIdentity.addToSession(context, session, runtime, null, identity, fastPath = false)
+        }
+        assertEquals(4, identity.size)
+        // Windows denies unlinking read-only files even in a writable directory.
+        if (File.separatorChar == '\\') identity.forEach { File(it.substringBeforeLast(':')).setWritable(true) }
+        SessionState.mode = mode
+        SessionPrefs.setSteamDeckIdentity(context, false)
+        SteamDeckIdentity.addToSession(context, session, runtime, null, mutableListOf(), fastPath = false)
+        for (bind in identity) assertFalse(mode, File(bind.substringBeforeLast(':')).isFile)
+    }
+
     @Test fun thawedProcessesKeepTheirOriginalMounts() {
         val identity = listOf("/steam/model:/proc/device-tree/model")
         val shared = listOf("/proc")
