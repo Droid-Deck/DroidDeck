@@ -255,22 +255,22 @@ int main(void) {
     CHECK(applies == 6 && surf.waiting && dup_of[surf.waiting_fd] == 14, "the game's own fence holds a frame not on the layer yet");
     ready[14] = 1;
     dispatch(0);
-    CHECK(applies == 7 && !surface_is_unwaited(&surf), "applied once the game's fence is done");
+    CHECK(applies == 7 && surf.unwaited_link.next == &surf.unwaited_link, "applied once the game's fence is done");
     ready[14] = 0;
     g_zero_copy_shown = &surf;
     attach(&bz); surf.pending_frame_acquire.fd_plus_one = 15; commit();
-    CHECK(applies == 8 && !surf.waiting && surface_is_unwaited(&surf), "a game on its layer is not held");
+    CHECK(applies == 8 && !surf.waiting && surf.unwaited_link.next != &surf.unwaited_link, "a game on its layer is not held");
     g_zero_copy_shown = NULL;
     ready[16] = 0;
     fail_next_state_malloc = 1;
     attach(&b4); commit();
-    CHECK(applies == 9 && applied_buffer == &b4 && !surf.waiting && surface_is_unwaited(&surf),
+    CHECK(applies == 9 && applied_buffer == &b4 && !surf.waiting && surf.unwaited_link.next != &surf.unwaited_link,
           "allocation failure preserves deferred settling for the replacement");
     active_surface = &other;
     ready[17] = 0;
     fail_next_state_malloc = 1;
     attach(&b5); commit();
-    CHECK(applies == 10 && surface_is_unwaited(&surf) && other.unwaited_link.next != &other.unwaited_link,
+    CHECK(applies == 10 && surf.unwaited_link.next != &surf.unwaited_link && other.unwaited_link.next != &other.unwaited_link,
           "a second surface keeps its deferred check without replacing the first");
     active_surface = &surf;
     surface_unwaited_clear(&surf);
