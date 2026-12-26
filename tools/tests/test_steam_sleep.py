@@ -130,16 +130,21 @@ ls -A "$DIR" | grep -c hold || :
 ''')
         self.assertEqual(out, ['.dd-zram.quiet', '2'])
 
-    def test_stays_awake_for_this_game_when_too_much_arrives_for_them(self):
+    def test_stays_awake_for_ten_minutes_when_too_much_arrives_for_them(self):
         out = self.run_shell('''
+SECONDS=0
 : > "$DIR/.dd-zram.loud"
 dd_steam_sleep
-ls -A "$DIR"
-_dd_game=0
+SECONDS=590
 dd_steam_sleep
-ls -A "$DIR" | grep -c loud || :
+ls -A "$DIR" | grep -cE "loud|quiet|asleep" || :
+SECONDS=601
+dd_steam_sleep
+rm "$DIR/.dd-zram.quiet"
+dd_steam_sleep
+ls -A "$DIR" | grep -c asleep || :
 ''')
-        self.assertEqual(out, ['.dd-zram.loud', '0'])
+        self.assertEqual(out, ['0', '1'])
 
     def test_stays_out_of_the_way_without_the_setting_or_the_game(self):
         out = self.run_shell('''

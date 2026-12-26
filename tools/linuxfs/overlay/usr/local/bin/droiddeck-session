@@ -1901,7 +1901,6 @@ case $mode in
             for _p in $_dd_slept; do rm -f "/tmp/.dd-zram.hold.s$_p" "/tmp/.dd-zram.ack.s$_p" "/tmp/.dd-zram.restored.s$_p"; done
             _dd_slept= _dd_sleep_from=
           fi
-          [ "$_dd_game" = 1 ] || rm -f /tmp/.dd-zram.loud
           if [ "$_dd_game" != 1 ] || [ "$_dd_focus" != 0 ] || [ -e /tmp/.dd-zram.hold ] || [ -e /tmp/.dd-zram.awake ] ||
              ! dd_game_focused 1; then
             _dd_sleep_from=
@@ -1922,8 +1921,12 @@ case $mode in
             _dd_sleep_from=
             return 0
           fi
-          # More arrives for them than they can catch up on: droiddeck-steam-compat says so.
-          [ ! -e /tmp/.dd-zram.loud ] || return 0
+          # droiddeck-steam-compat: so much arrives for them that they would soon wake again. Try again in ten minutes.
+          if [ -e /tmp/.dd-zram.loud ]; then
+            rm -f /tmp/.dd-zram.loud
+            _dd_sleep_from=$((SECONDS + 600 - ${DD_STEAM_SLEEP_AFTER:-60}))
+            return 0
+          fi
           # droiddeck-steam-compat first stops what the client would keep sending them, and removes the file.
           if [ "$_dd_quiet" != "$_dd_sleep_from" ]; then
             _dd_quiet=$_dd_sleep_from
