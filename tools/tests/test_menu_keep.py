@@ -1,5 +1,6 @@
 from pathlib import Path
 import runpy
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -36,6 +37,7 @@ assert.deepStrictEqual(got, [[2]], 'other input sources are left alone');
 
 
 class MenuKeepTest(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
     def test_a_repeated_b_does_not_close_the_menu(self):
         with tempfile.TemporaryDirectory() as directory:
             script = Path(directory) / "menu_keep.js"
