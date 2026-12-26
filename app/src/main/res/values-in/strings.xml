@@ -630,6 +630,8 @@
     <string name="perf_game_cores_group">Core gim</string>
     <string name="perf_game_cores">Core gim</string>
     <string name="perf_game_cores_hint">Core untuk gim. Dengan semua dipilih, Android menjadwalkan secara bebas.</string>
+    <string name="perf_steam_sleep">Kosongkan memori Steam saat bermain (eksperimental)</string>
+    <string name="perf_steam_sleep_hint">Menyimpan menu Steam setelah satu menit bermain. Menu Steam lalu terbuka sedikit lebih lambat.</string>
     <string name="perf_pace_cores">Hemat daya pada game yang stabil</string>
     <string name="perf_pace_cores_hint">Menjalankan game di core yang lebih lambat selama frame rate-nya stabil, dan mengembalikannya ke core biasanya begitu tertinggal.</string>
     <string name="perf_client_ui">Antarmuka klien</string>

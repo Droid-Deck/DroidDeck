@@ -4887,6 +4887,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 return true
             }
             val owner = if (event.deviceId <= 0) 16 else 8
+            // Steam's overlay shortcut.
+            if (down && event.isShiftPressed && event.keyCode == KeyEvent.KEYCODE_TAB) com.droiddeck.launcher.core.SteamSleep.wake()
             if (com.droiddeck.launcher.input.GuestKeys.send(event, sendText = WaylandCompositor::textInputCommit) { code, pressed -> sendGuestKey(code, pressed, owner, orderedImeKey) }) return true
         }
         return super.dispatchKeyEvent(event)

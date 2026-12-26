@@ -1308,6 +1308,12 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("syncFallback", on).apply()
     }
 
+    fun steamSleep(context: Context): Boolean = prefs(context).getBoolean("steamSleep", false)
+
+    fun setSteamSleep(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("steamSleep", on).apply()
+    }
+
     fun paceCores(context: Context): Boolean = prefs(context).getBoolean("paceCores", true)
 
     fun setPaceCores(context: Context, on: Boolean) {
