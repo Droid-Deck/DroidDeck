@@ -797,16 +797,20 @@ class AntiCheatRoutingTest(unittest.TestCase):
       program = str(self.game / "game.exe")
       base = {"PATH": os.environ["PATH"], "HOME": str(self.root), "DD_RECORD": str(self.record)}
       for verb in ("run", "waitforexitandrun"):
-        for app, expected in (("101", "101"), ("2733369024", "2733369024"), ("202", "*")):
-          with self.subTest(verb=verb, app=app):
+        for app, game_id, expected in (("101", None, "101"), ("2733369024", None, "2733369024"),
+                                       ("202", None, "*"), ("2733369024", "7", "2733369024")):
+          with self.subTest(verb=verb, app=app, game_id=game_id):
             target = runner["fixed"](program, str(self.steam), app, str(self.root / "custom prefix"))
-            env = runner["environment"](base, target, str(tool), str(self.steam))
+            env = runner["environment"](base, target, str(tool), str(self.steam), game_id=game_id)
+            if game_id:
+              self.assertEqual(game_id, env["SteamGameId"])
             result = subprocess.run([wrapper, verb, program],
                                     env=env, capture_output=True, text=True, timeout=10)
             self.assertEqual(0, result.returncode, result.stderr)
             self.assertTrue((tool / dll).is_file(), result.stderr)
             self.assertEqual(expected, (tool / dll).read_text())
         for invalid in ("0", "4294967296"):
+          (tool / dll).write_text("*")
           env = dict(base, STEAM_COMPAT_DATA_PATH=f"/compatdata/{invalid}", SteamAppId="101")
           subprocess.run([wrapper, verb, program], env=env, check=True, capture_output=True, timeout=10)
           self.assertEqual("*", (tool / dll).read_text())

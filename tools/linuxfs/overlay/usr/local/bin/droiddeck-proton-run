@@ -570,6 +570,7 @@ def environment(env, target, tool_folder, root, window=False, game_id=None):
         "STEAM_COMPAT_INSTALL_PATH": target.install,
         "STEAM_COMPAT_LIBRARY_PATHS": ":".join(steamapps),
         "STEAM_COMPAT_TOOL_PATHS": tool_folder,
+        "DD_COMPONENT_APP_ID": target.appid,
         "STEAM_COMPAT_SHADER_PATH": os.path.join(target.library, "steamapps", "shadercache", target.appid),
     })
     number = int(target.appid)

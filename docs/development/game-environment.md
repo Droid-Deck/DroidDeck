@@ -164,7 +164,8 @@ the wrapper restores the saved Proton build's files, not the previous game's.
 
 Both `run` and `waitforexitandrun` select components for x86-64 Proton.
 For an unnumbered prefix, the wrapper uses the Steam app or shortcut ID
-from the launcher. A numbered game prefix still takes precedence.
+from the launcher, even if an overlay uses a different game ID. A numbered
+game prefix still takes precedence.
 Android queues swaps and restores for these tools from guest startup through
 teardown. Android retains the previous table's files and blocks replacement
 of a cached package under its old name while a guest can still use it.

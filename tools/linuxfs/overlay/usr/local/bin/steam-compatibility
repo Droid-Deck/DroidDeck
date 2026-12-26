@@ -230,7 +230,10 @@ dd_component_rows() {
     unnumbered=1
   fi
   if [[ "$cm_app" == 2929927072 || ( -n "$unnumbered" && "${1:-}" == x86_64 ) ]]; then
-    if [[ "${SteamAppId:-}" =~ ^[0-9]{1,10}$ ]] && (( 10#$SteamAppId > 0 && 10#$SteamAppId <= 4294967295 )); then
+    # An explicit overlay game ID can replace Steam's encoded shortcut ID.
+    if [[ -n "$unnumbered" && "${DD_COMPONENT_APP_ID:-}" =~ ^[1-9][0-9]{0,9}$ ]] && (( DD_COMPONENT_APP_ID <= 4294967295 )); then
+      cm_app=$DD_COMPONENT_APP_ID
+    elif [[ "${SteamAppId:-}" =~ ^[0-9]{1,10}$ ]] && (( 10#$SteamAppId > 0 && 10#$SteamAppId <= 4294967295 )); then
       cm_app=$((10#$SteamAppId))
     elif [[ "${SteamGameId:-}" =~ ^[1-9][0-9]{9,19}$ ]] &&
          { [ ${#SteamGameId} -lt 20 ] || [[ ! "$SteamGameId" > 18446744073709551615 ]]; } &&
