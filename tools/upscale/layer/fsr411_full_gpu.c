@@ -568,7 +568,8 @@ static int f411_npu_settle_out(WlFsr411FullGpu *p, int s, uint32_t seq, uint32_t
         const int own = p->npu_ahb_staging && p->npu_out_ok[s] && p->npu_out_epoch[s] == epoch;
         const int other = p->npu_out_ok[o] && p->npu_out_epoch[o] == epoch &&
                           (!own || (int32_t)(p->npu_out_seq[o] - p->npu_out_seq[s]) > 0);
-        if (other && f411_copy_npu_out(p, s, o)) {
+        // A timed-out helper may still own the zero-copy dma-buf. Never repair that shared slot from the CPU.
+        if (other && p->npu_ahb_staging && f411_copy_npu_out(p, s, o)) {
             p->npu_out_seq[s] = p->npu_out_seq[o];
             p->npu_out_epoch[s] = epoch;
             p->npu_out_ok[s] = 1;
@@ -845,6 +846,19 @@ static void f411_ensure_npu_started(WlFsr411FullGpu *p) {
     }
 }
 
+// Undoes the NPU buffer import (AHB, dma-buf or staging) of a bind that does not complete.
+static void f411_release_npu_ahb(WlFsr411FullGpu *p) {
+    const WlVkDispatch *vk = &p->vk;
+    if (p->npu_ahb_staging && p->npu_ahb_mapped && p->npu_ahb_mem) vk->UnmapMemory(vk->device, p->npu_ahb_mem);
+    if (p->npu_ahb_buf) vk->DestroyBuffer(vk->device, p->npu_ahb_buf, NULL);
+    if (p->npu_ahb_mem) vk->FreeMemory(vk->device, p->npu_ahb_mem, NULL);
+    p->npu_ahb_buf = VK_NULL_HANDLE;
+    p->npu_ahb_mem = VK_NULL_HANDLE;
+    p->npu_ahb_addr = 0;
+    p->npu_ahb_mapped = NULL;
+    p->npu_ahb_staging = 0;
+}
+
 static int f411_bind_npu_vk_resources(WlFsr411FullGpu *p) {
     if (p->npu_vk_bound) return 1;
     if (!p->npu_qnn) return 0;
@@ -920,6 +934,56 @@ static int f411_bind_npu_vk_resources(WlFsr411FullGpu *p) {
         }
     }
 
+#ifdef DD_UPSCALE_NO_ANDROID
+    // 1b. DroidDeck-Proton (glibc): the NPU helper's shared buffer comes as a dma-buf fd. Same zero-copy layout.
+    const int dfd = wl_fsr4_qnn_dmabuf_fd(p->npu_qnn);
+    if (!zc_ok && dfd >= 0 && vk->has_ext_dmabuf && vk->GetBufferDeviceAddress) {
+        VkExternalMemoryBufferCreateInfo embci = {
+            .sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO,
+            .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT,
+        };
+        VkBufferCreateInfo bci = {
+            .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+            .pNext = &embci,
+            .size = WL_FSR411_FULL_AHB_BYTES,
+            .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+                     VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+            .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+        };
+        VkBuffer abuf = VK_NULL_HANDLE;
+        if (vk->CreateBuffer(vk->device, &bci, NULL, &abuf) == VK_SUCCESS) {
+            VkMemoryAllocateFlagsInfo afi = {
+                .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO,
+                .flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT,
+            };
+            VkMemoryDedicatedAllocateInfo dai = {
+                .sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO,
+                .pNext = &afi,
+                .buffer = abuf,
+            };
+            VkDeviceMemory amem = VK_NULL_HANDLE;
+            if (wl_vk_import_dmabuf(vk, dfd, WL_FSR411_FULL_AHB_BYTES, abuf, &dai, &amem) == VK_SUCCESS) {
+                if (vk->BindBufferMemory(vk->device, abuf, amem, 0) == VK_SUCCESS) {
+                    VkBufferDeviceAddressInfo bdi = { VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, NULL, abuf };
+                    p->npu_ahb_buf = abuf;
+                    p->npu_ahb_mem = amem;
+                    p->npu_ahb_addr = vk->GetBufferDeviceAddress(vk->device, &bdi);
+                    p->npu_ahb_staging = 0;
+                    zc_ok = 1;
+                    F411_LOGI("FSR 4.1.1 Full NPU bound ZERO-COPY dma-buf from DroidDeck's NPU helper (addr=0x%llx, %u B)",
+                              (unsigned long long)p->npu_ahb_addr, WL_FSR411_FULL_AHB_BYTES);
+                } else {
+                    vk->FreeMemory(vk->device, amem, NULL);
+                }
+            }
+            if (!zc_ok) {
+                vk->DestroyBuffer(vk->device, abuf, NULL);
+                F411_LOGW("FSR 4.1.1 Full NPU: the NPU helper's buffer did not import; copying through the CPU instead");
+            }
+        }
+    }
+#endif
+
     // 2. Fallback: HOST_VISIBLE | HOST_COHERENT Vulkan BDA staging buffer
     if (!zc_ok) {
         F411Buf tmp;
@@ -942,6 +1006,7 @@ static int f411_bind_npu_vk_resources(WlFsr411FullGpu *p) {
     if (!f411_make_buf(p, 16u, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                        0, 1, &p->npu_retire_buf)) {
+        f411_release_npu_ahb(p);
         return 0;
     }
     memset(p->npu_retire_buf.mapped, 0, 16u);
@@ -975,14 +1040,7 @@ static int f411_bind_npu_vk_resources(WlFsr411FullGpu *p) {
         }
         p->gpu_wait = 0;
         f411_free_buf(p, &p->npu_retire_buf);
-        if (p->npu_ahb_staging && p->npu_ahb_mapped && p->npu_ahb_mem) vk->UnmapMemory(vk->device, p->npu_ahb_mem);
-        if (p->npu_ahb_buf) vk->DestroyBuffer(vk->device, p->npu_ahb_buf, NULL);
-        if (p->npu_ahb_mem) vk->FreeMemory(vk->device, p->npu_ahb_mem, NULL);
-        p->npu_ahb_buf = VK_NULL_HANDLE;
-        p->npu_ahb_mem = VK_NULL_HANDLE;
-        p->npu_ahb_addr = 0;
-        p->npu_ahb_mapped = NULL;
-        p->npu_ahb_staging = 0;
+        f411_release_npu_ahb(p);
         snprintf(p->npu_fail_reason, sizeof p->npu_fail_reason, "npu_worker_thread_failed");
         F411_LOGW("FSR 4.1.1 Full NPU worker thread failed to start — GPU DP4a path remains active");
         __atomic_store_n(&p->npu_init_state, -1, __ATOMIC_RELEASE);
