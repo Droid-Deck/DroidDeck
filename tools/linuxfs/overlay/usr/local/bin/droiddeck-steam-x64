@@ -504,23 +504,47 @@ mkdir -p "$srt_libs"
 for d in "$STEAM_X64"/steamrt64/pv-runtime/steam-runtime-steamrt/steamrt3c_platform_*/files/lib/x86_64-linux-gnu \
          "$STEAM_X64"/steamrt64/pv-runtime/steam-runtime-steamrt/steamrt3c_platform_*/files/usr/lib/x86_64-linux-gnu; do
   [ -d "$d" ] || continue
+  _srt_batch=()
   for f in "$d"/*.so*; do
     [ -e "$f" ] || [ -L "$f" ] || continue
-    s="$srt_libs/$(basename "$f")"
-    { [ -e "$s" ] || [ -L "$s" ]; } || ln -s "$f" "$srt_libs/"
+    s="$srt_libs/${f##*/}"
+    { [ -e "$s" ] || [ -L "$s" ]; } && continue
+    _srt_batch+=("$f")
+    if (( ${#_srt_batch[@]} >= 256 )); then
+      ln -s -- "${_srt_batch[@]}" "$srt_libs/"
+      _srt_batch=()
+    fi
   done
+  if (( ${#_srt_batch[@]} > 0 )); then
+    ln -s -- "${_srt_batch[@]}" "$srt_libs/"
+  fi
 done
 FEX_ROOTFS=$ROOTFS /usr/local/bin/FEX "$ROOTFS/usr/sbin/ldconfig.real" -n "$srt_libs" >>"$LOG" 2>&1 || step "ldconfig on $srt_libs failed"
 sniper_compat=$X64_HOME/sniper-compat
 rm -rf "$sniper_compat"
 mkdir -p "$sniper_compat"
-hb=$(ls "$srt_libs"/libharfbuzz.so.0.* 2>/dev/null | head -n 1)
+hb=
+for f in "$srt_libs"/libharfbuzz.so.0.*; do
+  [ -e "$f" ] || [ -L "$f" ] || continue
+  hb=$f
+  break
+done
 if [ -n "$hb" ]; then ln -s "$hb" "$sniper_compat/libharfbuzz.so.0"; else step "warning: no HarfBuzz in Valve's runtime for the newer-runtime titles"; fi
+_srt_stale=()
 for f in "$srt_libs"/*; do
   [ -e "$f" ] || [ -L "$f" ] || continue
-  n=$(basename "$f")
-  if [ -e "$ROOTFS/usr/lib/x86_64-linux-gnu/$n" ] || [ -e "$ROOTFS/lib/x86_64-linux-gnu/$n" ]; then rm -f "$f"; fi
+  n=${f##*/}
+  if [ -e "$ROOTFS/usr/lib/x86_64-linux-gnu/$n" ] || [ -e "$ROOTFS/lib/x86_64-linux-gnu/$n" ]; then
+    _srt_stale+=("$f")
+    if (( ${#_srt_stale[@]} >= 256 )); then
+      rm -f -- "${_srt_stale[@]}"
+      _srt_stale=()
+    fi
+  fi
 done
+if (( ${#_srt_stale[@]} > 0 )); then
+  rm -f -- "${_srt_stale[@]}"
+fi
   tool=$STEAM_X64/compatibilitytools.d/droiddeck-direct
   mkdir -p "$tool"
   rm -f "$tool/droiddeck-proton-wrap" "$tool/toolmanifest.vdf.droiddeck-orig"
@@ -1154,12 +1178,88 @@ if ! pgrep -f 'steamrt64/steam( |$)' >/dev/null 2>&1; then
     { [ -e "$f" ] || [ -L "$f" ]; } && rm -f "$f"
   done
 fi
+x64_cpus_allowed() {
+  local line
+  _x64_allowed=
+  while IFS= read -r line; do
+    case "$line" in
+      Cpus_allowed_list:*)
+        _x64_allowed=${line#Cpus_allowed_list:}
+        _x64_allowed=${_x64_allowed#"${_x64_allowed%%[! $'\t']*}"}
+        _x64_allowed=${_x64_allowed%"${_x64_allowed##*[! $'\t']}"}
+        return 0
+        ;;
+    esac
+  done 2>/dev/null < "$1" || return 1
+  return 1
+}
+
+x64_pid_needs_pin() {
+  local proc=$1 pid=$2 tdir seen=0
+  [ -n "${_x64_target_mask:-}" ] || return 0
+  if [ -d "$proc/$pid/task" ]; then
+    for tdir in "$proc/$pid/task"/[0-9]*; do
+      [ -d "$tdir" ] || continue
+      seen=1
+      x64_cpus_allowed "$tdir/status" || return 0
+      [ "$_x64_allowed" = "$_x64_target_mask" ] || return 0
+    done
+    (( seen > 0 )) && return 1
+  fi
+  if x64_cpus_allowed "$proc/$pid/status"; then
+    [ "$_x64_allowed" = "$_x64_target_mask" ] && return 1
+  fi
+  return 0
+}
+
+x64_pin_targets() {
+  local proc=${DD_PROC:-/proc} dir pid a0 a1
+  _x64_pin_pids=()
+  for dir in "$proc"/[0-9]*; do
+    pid=${dir##*/}
+    [[ $pid =~ ^[0-9]+$ ]] || continue
+    a0= a1=
+    { IFS= read -r -d '' a0 || [ -n "$a0" ]; IFS= read -r -d '' a1 || true; } 2>/dev/null < "$dir/cmdline" || continue
+    [ -n "$a0" ] || continue
+    case "$a0" in
+      FEX|FEXInterpreter|*/FEX|*/FEXInterpreter)
+        case "$a1" in
+          *steamrt64/steam|*steamwebhelper) _x64_pin_pids+=("$pid") ;;
+        esac
+        ;;
+      *steamrtarm64/steamwebhelper)
+        _x64_pin_pids+=("$pid")
+        ;;
+    esac
+  done
+}
+
+x64_pin_once() {
+  local proc=${DD_PROC:-/proc} pid
+  x64_pin_targets
+  (( ${#_x64_pin_pids[@]} > 0 )) || return 0
+  for pid in "${_x64_pin_pids[@]}"; do
+    x64_pid_needs_pin "$proc" "$pid" || continue
+    if taskset -a -p -c "$DD_CLIENT_CPUS" "$pid" >/dev/null 2>&1; then
+      if [ -z "${_x64_target_mask:-}" ] && x64_cpus_allowed "$proc/$pid/status"; then
+        _x64_target_mask=$_x64_allowed
+      fi
+    fi
+  done
+}
+
 if [ -n "${DD_CLIENT_CPUS:-}" ] && command -v taskset >/dev/null 2>&1; then
   (
-    while sleep 5; do
-      for pid in $(ps -A -o PID,ARGS | awk '($2 ~ /^(.*\/)?FEX(Interpreter)?$/) && ($3 ~ /steamrt64\/steam$/ || $3 ~ /steamwebhelper$/) {print $1} $2 ~ /steamrtarm64\/steamwebhelper$/ {print $1}'); do
-        taskset -a -p -c "$DD_CLIENT_CPUS" "$pid" >/dev/null 2>&1
-      done
+    pin_nap_fd=
+    exec {pin_nap_fd}<> <(:) 2>/dev/null || pin_nap_fd=
+    _x64_target_mask=
+    while :; do
+      if [ -n "$pin_nap_fd" ]; then
+        read -r -t 5 -u "$pin_nap_fd" _ 2>/dev/null || :
+      else
+        sleep 5
+      fi
+      x64_pin_once
     done
   ) &
   x64_pin=$!
