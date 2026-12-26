@@ -324,11 +324,20 @@ static long zr_read_text(const char *path, char *text, size_t size) {
   return n;
 }
 
+// In a loaded session its programs know this one by the number it was saved with, and the app by the kernel's.
+int dd_pid_virtual(int real) __attribute__((weak));
+static long zr_saved_pid(long pid) { return dd_pid_virtual ? dd_pid_virtual((int)pid) : pid; }
+
 static int zr_mode(unsigned long *want) {
   char text[24];
   char own[sizeof(zr_ctl) + sizeof(".hold.") + 20];
-  zr_path(own, ".hold.", zr_sys(SYS_getpid));
+  long pid = zr_sys(SYS_getpid), saved = zr_saved_pid(pid);
+  zr_path(own, ".hold.", pid);
   long n = zr_read_text(own, text, sizeof(text));
+  if (n < 1 && saved != pid) {
+    zr_path(own, ".hold.", saved);
+    n = zr_read_text(own, text, sizeof(text));
+  }
   if (n < 1) n = zr_read_text(zr_hold, text, sizeof(text));
   if (n < 1) n = zr_read_text(zr_ctl, text, sizeof(text));
   if (n < 1 || text[0] < '0' || text[0] > '4') return -1;
@@ -533,12 +542,10 @@ static unsigned long zr_walk(int mode, unsigned long want, unsigned long lo, uns
   return done;
 }
 
-static void zr_ack(long value, const char *suffix) {
+static void zr_ack_as(long pid, long value, const char *suffix) {
   char path[sizeof(zr_ctl) + sizeof(".restored.") + 20];
   char digits[20];
   size_t n = 0, d;
-  long pid = __atomic_load_n(&zr_owner, __ATOMIC_ACQUIRE);
-  if (pid == 0) pid = zr_sys(SYS_getpid);
   zr_path(path, suffix, pid);
   int fd = (int)zr_sys(SYS_openat, AT_FDCWD, path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
   if (fd < 0) return;
@@ -550,6 +557,14 @@ static void zr_ack(long value, const char *suffix) {
   while (d > 0) path[n++] = digits[--d];
   if (n > 0) zr_sys(SYS_write, fd, path, n);
   zr_sys(SYS_close, fd);
+}
+
+static void zr_ack(long value, const char *suffix) {
+  long pid = __atomic_load_n(&zr_owner, __ATOMIC_ACQUIRE);
+  if (pid == 0) pid = zr_sys(SYS_getpid);
+  long saved = zr_saved_pid(pid);
+  zr_ack_as(pid, value, suffix);
+  if (saved != pid) zr_ack_as(saved, value, suffix);
 }
 
 #if defined(__aarch64__) || defined(__x86_64__)
