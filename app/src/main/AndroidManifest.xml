@@ -432,6 +432,7 @@
             android:excludeFromRecents="true"
             android:noHistory="true"
             android:taskAffinity="${applicationId}.keeptop"
+            android:hardwareAccelerated="false"
             android:theme="@android:style/Theme.Translucent.NoTitleBar.Fullscreen"
             android:resizeableActivity="true"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density" />
