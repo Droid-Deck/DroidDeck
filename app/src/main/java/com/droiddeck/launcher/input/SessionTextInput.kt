@@ -62,6 +62,8 @@ private class SessionTextDelivery(private val appContext: Context) {
     private var runningToken = 0
     private var failedToken = 0
     private val guestListener = object : WaylandCompositor.TextInputFallbackListener {
+        override fun onTextInputFallback(text: String, token: Int): Boolean = false
+
         override fun onTextInputFallback(text: String, token: Int, generation: Int, hardware: Boolean): Boolean {
             val recipient = generation
             synchronized(lock) {
