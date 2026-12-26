@@ -217,6 +217,27 @@ class Prefix(unittest.TestCase):
             damaged.unlink()
             self.assertTrue(store.check_registry(str(self.compat), '/proton'))
 
+    def test_a_damaged_registry_comes_back_from_its_copy_without_a_known_proton(self):
+        module = store.game_env_module()
+        env = {'DD_WINE_SERVER_BASE': str(self.compat / 'wine')}
+        whole = b'WINE REGISTRY Version 2\n;; All keys relative to \\\\Machine\n\n#arch=win64\n\n[Software] 1\n"Kept"="yes"\n'
+        for name in module['HIVES']:
+            (self.reg.parent / name).write_bytes(whole)
+        self.assertTrue(module['guard_registry'](str(self.compat), '', env, keep=True))
+        damaged = self.reg.parent / 'system.reg'
+        for proton in ('', '/proton'):
+            damaged.write_bytes(b'')
+            with self.subTest(proton=proton), patch.dict(os.environ, env), contextlib.redirect_stderr(io.StringIO()):
+                self.assertTrue(store.check_registry(str(self.compat), proton))
+                self.assertEqual(whole, damaged.read_bytes())
+
+    def test_a_damaged_registry_without_copy_or_proton_is_not_settled(self):
+        damaged = self.reg.parent / 'system.reg'
+        damaged.write_bytes(b'')
+        with patch.dict(os.environ, {'DD_WINE_SERVER_BASE': str(self.compat / 'wine')}), contextlib.redirect_stderr(io.StringIO()):
+            self.assertFalse(store.check_registry(str(self.compat), ''))
+        self.assertEqual(b'', damaged.read_bytes())
+
     def test_wines_browser_is_the_hand_off_by_its_path(self):
         self.assertEqual('browser-set', store.provision_prefix(str(self.compat)))
         text = self.reg.read_text()

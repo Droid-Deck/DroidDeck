@@ -3017,7 +3017,7 @@ def template_hives(proton, env):
 
 
 def template_hive(name, proton, env):
-    for folder in template_hives(proton, env):
+    for folder in template_hives(proton, env) if proton else ():
         data = read_or_none(folder / name)
         if data and HIVE_HEADER.match(data):
             return MACHINE_GUID.sub(rb'\1"%s"' % str(uuid.uuid4()).encode(), data)

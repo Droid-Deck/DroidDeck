@@ -347,8 +347,8 @@ def check_registry(compat_data, proton):
     if not compat_data:
         return True
     repair = Path(compat_data) / "pfx" / REGISTRY_REPAIR
-    if not proton or not any(repair.parent.glob("*.reg")) and not repair.exists():
-        return not repair.exists()
+    if not any(repair.parent.glob("*.reg")) and not repair.exists():
+        return True
     try:
         module = game_env_module()
         env = dict(os.environ)
