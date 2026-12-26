@@ -180,7 +180,7 @@ static PFN_vkVoidFunction VKAPI_CALL cached_gdpa(VkDevice device, const char *na
     PFN_vkVoidFunction fn = d->real(device, name);
     pthread_mutex_lock(&g_lock);
     while (i < NEXT_CACHE && d->next[i].name[0] && strcmp(d->next[i].name, name)) i++;
-    if (i < NEXT_CACHE && strlen(name) < sizeof(d->next[i].name)) {
+    if (fn && i < NEXT_CACHE && strlen(name) < sizeof(d->next[i].name)) {
         d->next[i].fn = fn;
         strcpy(d->next[i].name, name);
     }
