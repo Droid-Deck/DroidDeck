@@ -286,6 +286,39 @@ class EpicClientTest {
         assertTrue(EpicClientSources.GLES_FILE !in packages.map { it.file })
     }
 
+    private fun opened(app: android.app.Application, url: String): android.content.Intent? {
+        val reply = com.droiddeck.launcher.stores.StoreLaunchRequests.handle(app, org.json.JSONObject().put("op", "open-url").put("url", url))
+        assertTrue(reply.toString(), reply.getBoolean("ok"))
+        val shadow = org.robolectric.Shadows.shadowOf(app)
+        return generateSequence { shadow.nextStartedActivity }.lastOrNull()
+    }
+
+    @Test fun anActivationPageOpensInsideTheApp() = inSteamSession { app ->
+        for (url in listOf("https://www.epicgames.com/activate", "https://www.epicgames.com/activate?userCode=AB12", "https://epicgames.com/id/activate/")) {
+            val intent = opened(app, url)!!
+            assertEquals(com.droiddeck.launcher.stores.StoreLoginActivity::class.java.name, intent.component?.className)
+            assertEquals(url, intent.getStringExtra(com.droiddeck.launcher.stores.StoreLoginActivity.EXTRA_CLIENT_URL))
+            val flow = EpicClient.loginFlow(url, "agent")!!
+            assertEquals(url, flow.startUrl)
+            assertEquals(url, flow.browserUrl)
+            assertEquals("agent", flow.userAgent)
+            assertFalse(flow.isRedirect(url))
+        }
+    }
+
+    @Test fun everyOtherPageStaysInTheBrowser() = inSteamSession { app ->
+        for (url in listOf(
+            "https://www.epicgames.com/", "https://www.epicgames.com/store/activate", "http://www.epicgames.com/activate",
+            "https://www.epicgames.com.example.org/activate", "https://user@www.epicgames.com/activate", "https://www.epicgames.com:8443/activate",
+            "https://example.org/activate",
+        )) {
+            val intent = opened(app, url)!!
+            assertEquals(android.content.Intent.ACTION_VIEW, intent.action)
+            assertEquals(url, intent.dataString)
+            assertNull(EpicClient.loginFlow(url, "agent"))
+        }
+    }
+
     @Test fun signInUrlsMustRedirectToLoopback() {
         val good = "https://www.epicgames.com/id/authorize?client_id=c85f4c6238b04d3399bc0080e83b83fd&response_type=code&redirect_uri=http%3A%2F%2F127.0.0.1%3A41234%2Flauncher%2Fauthorized&state=x"
         assertEquals("http://127.0.0.1:41234/launcher/authorized", EpicClient.redirectOf(good))
