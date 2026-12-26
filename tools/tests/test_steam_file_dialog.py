@@ -93,9 +93,9 @@ class FileDialogBridgeTest(unittest.TestCase):
         self.assertEqual(command[-1], "--choose-file")
         self.assertEqual(json.loads(proc.stdin.getvalue()), {"strTitle": "Pick"})
         self.assertEqual(self.helper.chooser, (3, proc))
-        env = popen.call_args.kwargs["env"]
-        self.assertNotIn("DD_HANDOFF", env)
-        self.assertEqual(env["DISPLAY"], ":0")
+        self.assertNotIn("env", popen.call_args.kwargs)
+        self.assertEqual(os.environ["DD_HANDOFF"], "droiddeck-steam-compat")
+        self.assertEqual(os.environ["DISPLAY"], ":0")
 
     def test_a_second_request_while_one_is_open_is_cancelled(self):
         first = mock.Mock()
