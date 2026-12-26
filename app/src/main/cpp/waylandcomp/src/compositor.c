@@ -1881,6 +1881,7 @@ static void surface_commit(struct wl_client *c, struct wl_resource *r) {
                 st = heap;
             } else {
                 fd = -1;
+                unwaited = 1;
             }
         }
         if (fd >= 0 && surface_wait_start(s, fd, (int)left_ms) == 0) {

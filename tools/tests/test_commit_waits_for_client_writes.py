@@ -261,11 +261,12 @@ int main(void) {
     attach(&bz); surf.pending_frame_acquire.fd_plus_one = 15; commit();
     CHECK(applies == 8 && !surf.waiting && surf.unwaited_link.next != &surf.unwaited_link, "a game on its layer is not held");
     g_zero_copy_shown = NULL;
+    surface_unwaited_clear(&surf);
     ready[16] = 0;
     fail_next_state_malloc = 1;
     attach(&b4); commit();
     CHECK(applies == 9 && applied_buffer == &b4 && !surf.waiting && surf.unwaited_link.next != &surf.unwaited_link,
-          "allocation failure preserves deferred settling for the replacement");
+          "allocation failure marks the replacement for deferred settling from its own fence");
     active_surface = &other;
     ready[17] = 0;
     fail_next_state_malloc = 1;
