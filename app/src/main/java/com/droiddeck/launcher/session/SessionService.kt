@@ -341,7 +341,7 @@ class SessionService : Service() {
                 val hold = intent?.getBooleanExtra(EXTRA_HOLD, false) == true
                 if (hold == signInHold) return START_NOT_STICKY
                 signInHold = hold
-                if (hold) {
+                if (hold && intent?.getBooleanExtra(EXTRA_HOLD_RESUMES, true) != false) {
                     manualPauseRequested = false
                     manualHold = false
                     SessionState.manualPause = false
@@ -3473,6 +3473,7 @@ class SessionService : Service() {
         private const val ACTION_XR_ACTIVITY_HIDDEN = "com.droiddeck.launcher.XR_ACTIVITY_HIDDEN"
         private const val ACTION_SIGN_IN_HOLD = "com.droiddeck.launcher.SIGN_IN_HOLD"
         private const val EXTRA_HOLD = "hold"
+        private const val EXTRA_HOLD_RESUMES = "holdResumes"
         private const val ACTION_BROWSER_HANDOFF = "com.droiddeck.launcher.BROWSER_HANDOFF"
         private const val BROWSER_HANDOFF_TIMEOUT_MS = 10 * 60_000L
         private const val ACTION_TRACK_AUXILIARY = "com.droiddeck.launcher.TRACK_AUXILIARY"
@@ -3613,9 +3614,13 @@ class SessionService : Service() {
             context.startService(Intent(context, SessionService::class.java).setAction(action))
         }
 
-        fun holdForSignIn(context: Context, hold: Boolean) {
+        fun holdForSignIn(context: Context, hold: Boolean, resume: Boolean = true) {
             if (!SessionState.running) return
-            context.startService(Intent(context, SessionService::class.java).setAction(ACTION_SIGN_IN_HOLD).putExtra(EXTRA_HOLD, hold))
+            context.startService(
+                Intent(context, SessionService::class.java).setAction(ACTION_SIGN_IN_HOLD)
+                    .putExtra(EXTRA_HOLD, hold)
+                    .putExtra(EXTRA_HOLD_RESUMES, resume),
+            )
         }
 
         fun holdForBrowserHandoff(context: Context) {

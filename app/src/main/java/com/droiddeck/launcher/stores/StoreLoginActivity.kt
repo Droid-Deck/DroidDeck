@@ -36,6 +36,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 class StoreLoginActivity : ComponentActivity() {
     companion object {
+        private var sessionHolds = 0
+
         /** What a flow's `finish` returns when [commitIfCurrent] refused to keep the sign-in: nothing was saved. */
         internal const val NOT_KEPT = "\u0000not-kept"
 
@@ -82,6 +84,7 @@ class StoreLoginActivity : ComponentActivity() {
 
     private var store: Store? = null
     private var clientUrl: String? = null
+    private var holdsSession = false
     @Volatile private var flow: Flow? = null
     private val attemptLock = Any()
     @Volatile private var closed = false
@@ -474,11 +477,19 @@ class StoreLoginActivity : ComponentActivity() {
             pendingBrowserStep = null
             if (!continueInBrowser(step)) reloadLogin()
         }
-        if (clientUrl != null && !isFinishing) com.droiddeck.launcher.session.SessionService.holdForSignIn(this, true)
+        if (clientUrl != null && !isFinishing && !holdsSession) {
+            holdsSession = true
+            sessionHolds++
+            com.droiddeck.launcher.session.SessionService.holdForSignIn(this, true, resume = flow?.browserUrl == null)
+        }
     }
 
     override fun onStop() {
-        if (clientUrl != null && !isChangingConfigurations) com.droiddeck.launcher.session.SessionService.holdForSignIn(this, false)
+        if (holdsSession) {
+            holdsSession = false
+            sessionHolds--
+            if (sessionHolds == 0 && !isChangingConfigurations) com.droiddeck.launcher.session.SessionService.holdForSignIn(this, false)
+        }
         super.onStop()
     }
 

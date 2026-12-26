@@ -305,7 +305,7 @@ A game's web links reach Android: `droiddeck-store-launch` sets the prefix's
 Android's browser. EOS uses this when a sign-in needs a one-time step ("corrective action"): it
 falls back to a browser, the user approves on the phone, and the game signs in. Epic's own
 `/activate` page is the exception: it opens in the app's Epic sign-in screen, so the app stays in
-front and Android does not end the game when memory is short; "In browser" there moves it to
+front and Android does not end the game when memory is short; "Browser" there moves it to
 Android's browser. `DD_DEBUG_BROWSER=1`
 in droiddeck-env adds `WINEDEBUG=+shell,+winebrowser`. Epic's EOS overlay is not provisioned (with
 it games exited while loading); an `OverlayPath` an earlier build wrote is removed at launch. The
