@@ -1473,6 +1473,11 @@ object SessionPrefs {
     fun steamGpuDrawingShown(context: Context, systemDriverPath: Boolean = systemDriverSteamPath(context)): Boolean =
         steamGpuCompositing(context) && (!systemDriverPath || prefs(context).contains("steamGpuCompositing"))
 
+    fun steamSoftwareCompositingChosen(context: Context): Boolean =
+        softwareCompositingChosen(steamGpuCompositingAllowed(), steamGpuCompositing(context))
+
+    internal fun softwareCompositingChosen(switchShown: Boolean, gpuDrawing: Boolean): Boolean = switchShown && !gpuDrawing
+
     fun steamGpuCompositingChosen(context: Context, mode: String): Boolean =
         mode == SessionService.MODE_STEAM && steamGpuDrawingShown(context, true)
 

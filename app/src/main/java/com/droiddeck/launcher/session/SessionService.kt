@@ -1499,6 +1499,10 @@ class SessionService : Service() {
             }
             guest.add("DD_OPEN_DRIVER=1")
         }
+        if (venus && !bridge && SessionPrefs.steamSoftwareCompositingChosen(this)) {
+            guest.add("DD_STEAM_SOFT_COMPOSITING=1")
+            Log.i(TAG, "steam: software web compositing over Venus (Setup's \"Steam interface: GPU drawing\" is off)")
+        }
         if (!bridge) LinuxRuntime.gpuStandIn(this)?.takeIf { it == LinuxRuntime.MALI_DEVICE }?.let { guest.add("DD_DRM_STANDIN=$it") }
         val tuOverride = tuDebugOverride()
         val tuDriver = sysmemDriver(linuxDriverId)
