@@ -255,6 +255,22 @@ class PerfModeTest {
     }
 
     @Test
+    fun aPanelRaisedAboveTheTargetAgainAndAgainKeepsTheRaisedRate() {
+        val hold = PerfMode.PanelHold(retryDelayMs = 60_000L, maxRetries = 1)
+        val rates = intArrayOf(60, 120)
+        hold.noteHeld(120f, rates, targetHz = 60f)
+        assertTrue(hold.updateRunning(60f))
+        assertFalse(hold.isHeld)
+        hold.noteAccepted(60f)
+        hold.noteHeld(120f, rates, targetHz = 60f)
+        assertFalse(hold.updateRunning(60f))
+        assertEquals(120f, hold.heldHz, 0f)
+        assertTrue(hold.reset())
+        hold.noteHeld(120f, rates, targetHz = 60f)
+        assertTrue(hold.updateRunning(60f))
+    }
+
+    @Test
     fun availableRateChangesClearHoldWithoutResumingPollingForUnchangedPanel() {
         val hold = PerfMode.PanelHold(retryDelayMs = 60_000L, maxRetries = 1)
         val initial = intArrayOf(60, 120)

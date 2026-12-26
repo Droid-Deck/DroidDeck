@@ -19,7 +19,8 @@ object PerfMode {
         parts += try {
             val display = display(a)
             if (display == null || Build.VERSION.SDK_INT < 23) "display mode unchanged" else if (held) {
-                if (a.window.attributes.preferredDisplayModeId != 0) {
+                // A panel held above the request may still come down, as after a touch; dropping the request would keep it up.
+                if (a.window.attributes.preferredDisplayModeId != 0 && preferredModeRefreshHz(a) > display.mode.refreshRate - 0.5f) {
                     a.window.attributes = a.window.attributes.apply { preferredDisplayModeId = 0 }
                 }
                 "display ${display.mode.refreshRate.toInt()} Hz (set by the system)"
@@ -127,10 +128,12 @@ object PerfMode {
         private var heldTargetHz: Float = 0f
         private var seenTargetHz: Float = 0f
         private var retryArmed = false
+        private var raised = 0
 
         fun noteHeld(activeHz: Float, availableRates: IntArray = IntArray(0), targetHz: Float = 0f): Long? {
             if (activeHz <= 1f) return null
             heldHz = activeHz
+            if (targetHz > 1f && activeHz > targetHz + 0.5f) raised++
             if (availableRates.isNotEmpty()) {
                 val previous = heldAvailableRates
                 if (previous != null && !previous.contentEquals(availableRates)) refusals.clear()
@@ -170,6 +173,8 @@ object PerfMode {
         fun updateRunning(runningHz: Float): Boolean {
             if (!isHeld || runningHz <= 1f) return false
             if (heldTargetHz > 1f && !panelHeld(heldTargetHz, runningHz)) {
+                // A system that raises the panel again and again must not change the game's refresh rate every time.
+                if (heldHz > heldTargetHz + 0.5f && raised > maxRetries) return false
                 noteAccepted(heldTargetHz)
                 return true
             }
@@ -222,6 +227,7 @@ object PerfMode {
             heldTargetHz = 0f
             seenTargetHz = 0f
             retryArmed = false
+            raised = 0
             return hadState
         }
     }
