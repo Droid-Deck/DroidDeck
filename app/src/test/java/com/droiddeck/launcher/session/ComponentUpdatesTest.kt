@@ -1446,6 +1446,38 @@ class ComponentUpdatesTest {
       assertEquals("untouched", File(tool, arm).readText())
     }
 
+    @Test fun queuedSwapAndRestoreStageBesideTheDllWhenItsDirectoryIsOnAnotherVolume() {
+      val context = ApplicationProvider.getApplicationContext<Context>()
+      val tool = fexTool(context, "Proton-x86_64")
+      val wine = File(tool, "files/lib/wine")
+      File(wine, "x86_64-unix").mkdirs()
+      File(tool, "proton").writeText("")
+      File(tool, "version").writeText("1 build\n")
+      val volume = File("/dev/shm")
+      org.junit.Assume.assumeTrue(volume.isDirectory && volume.canWrite() &&
+        Files.getFileStore(volume.toPath()) != Files.getFileStore(tool.toPath()))
+      val card = Files.createTempDirectory(volume.toPath(), "dd-components-")
+      val link = File(wine, "dxvk").toPath()
+      try {
+        Files.createSymbolicLink(link, card)
+        val relative = "files/lib/wine/dxvk/x86_64-windows/dxgi.dll"
+        val dll = File(tool, relative).apply { parentFile!!.mkdirs(); writeText("stock") }
+        wcp(context, "selected.wcp", mapOf(
+          "profile.json" to JSONObject().put("type", "DXVK-Linux").toString().toByteArray(),
+          relative to "selected".toByteArray(),
+        ))
+        ComponentsManager.reserveGuestTools().use { ComponentsManager.swap(context, tool.name, "selected.wcp") }
+        assertEquals(1, ComponentsManager.applyQueued(context).size)
+        assertEquals("selected", dll.readText())
+        ComponentsManager.restore(context, tool.name, "dxvk", "build")
+        assertEquals("stock", dll.readText())
+        assertEquals(listOf(dll.name), dll.parentFile!!.list()!!.toList())
+      } finally {
+        Files.deleteIfExists(link)
+        card.toFile().deleteRecursively()
+      }
+    }
+
     @Test fun aGuestReservationDoesNotQueueAnUnusedArmTool() {
       val context = ApplicationProvider.getApplicationContext<Context>()
       val tool = "DroidDeck-Proton-11-12.8"

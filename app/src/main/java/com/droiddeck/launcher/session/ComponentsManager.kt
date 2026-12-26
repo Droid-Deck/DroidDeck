@@ -24,7 +24,6 @@ import java.io.Closeable
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
-import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
 
 object ComponentsManager {
@@ -491,8 +490,7 @@ object ComponentsManager {
         ?: emptyList()
 
     private fun installFiles(dir: File, comp: String, wcp: File, original: Boolean = false): Map<String, String> {
-        // Extract on the target volume: a full disk must not cost the user the installed DLLs.
-        val staged = Files.createTempDirectory(dir.toPath(), ".dcm-").toFile()
+        val payload = linkedMapOf<String, File>()
         val arches = peArches(dir)
         try {
             readWcp(wcp) { tar ->
@@ -502,17 +500,16 @@ object ComponentsManager {
                     if (e.isDirectory || !rel.startsWith("files/")) continue
                     require(rel.split('/').none { it == ".." }) { "unsafe path $rel" }
                     if (!owned(comp, rel, arches) && COMP_DIR[comp]?.let { "$it/version" } != rel) continue
-                    val out = File(staged, rel)
-                    out.parentFile?.mkdirs()
+                    val destination = File(dir, rel)
+                    val parent = requireNotNull(destination.parentFile)
+                    check((parent.isDirectory || parent.mkdirs()) && !destination.isDirectory) { "could not place $rel" }
+                    // ProtonOnCard can put each component directory on a different volume.
+                    val out = payload.getOrPut(rel) { File.createTempFile(".dcm-", ".new", parent) }
                     FileOutputStream(out).use { tar.copyTo(it) }
                 }
             }
-            require(File(staged, "files").isDirectory) { "${wcp.name} has no files/" }
-            val payload = File(staged, "files").walkTopDown().filter { it.isFile }.associateBy { it.relativeTo(staged).path }
+            require(payload.isNotEmpty()) { "${wcp.name} has no applicable files" }
             val hashes = payload.mapValues { (rel, src) ->
-                val dst = File(dir, rel)
-                val parent = requireNotNull(dst.parentFile)
-                check((parent.isDirectory || parent.mkdirs()) && !dst.isDirectory) { "could not place $rel" }
                 if (rel.endsWith(".so")) src.setExecutable(true, false)
                 src.setReadable(true, false)
                 if (bionicTool(dir.name) && comp != "fex" && owned(comp, rel)) src.setWritable(false, false)
@@ -523,7 +520,7 @@ object ComponentsManager {
             COMP_DIR[comp]?.let { compDir ->
                 for (arch in arches) {
                     val target = File(dir, "$compDir/$arch")
-                    if (!File(staged, "$compDir/$arch").isDirectory || !target.isDirectory) continue
+                    if (payload.keys.none { it.startsWith("$compDir/$arch/") }) continue
                     target.listFiles()?.filter { it.relativeTo(dir).path !in payload &&
                         it.name.lowercase().let { dll -> (original || dll != PROTON_D3D8) && dll in COMP_DLLS.getValue(comp) } }
                         ?.forEach { it.delete() }
@@ -531,7 +528,7 @@ object ComponentsManager {
             }
             return hashes
         } finally {
-            staged.deleteRecursively()
+            payload.values.forEach { if (it.exists() && !it.delete()) Log.w(TAG, "Cannot remove staged component $it") }
         }
     }
 

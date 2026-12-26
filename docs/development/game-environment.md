@@ -182,8 +182,9 @@ for each build, even if two builds have the same tool name. If the next
 package omits an auxiliary DLL, the wrapper restores the saved copy or
 removes the package-only file. This also completes interrupted swaps.
 If a request is still queued, the next fresh session retries it before
-starting the guest. Android extracts the bundle on the target volume and
-checks each destination before it replaces any files. A failed attempt
+starting the guest. Android stages each file next to its destination,
+including directories on a memory card. It checks all destinations and
+hashes the staged files before it replaces any files. A failed attempt
 stays queued. Replacement is atomic per file, not per bundle. Apply or cancel the
 request before replacing an experimental tool with a build of the same
 name. This also applies when resuming an interrupted replacement.
