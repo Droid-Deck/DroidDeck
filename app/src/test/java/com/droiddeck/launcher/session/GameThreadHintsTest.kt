@@ -92,4 +92,68 @@ class GameThreadHintsTest {
         assertEquals(listOf(10, 20, 30), (10..35).filter { GameThreadHints.scanDue(it, emptySet()) })
         assertTrue(GameThreadHints.scanDue(13, setOf(42)))
     }
+
+    private fun frameNs(rate: Double) = (1_000_000_000L / rate).toLong()
+
+    @Test fun `a game on its target never reports an overrun`() {
+        for ((rate, limit) in listOf(30 to 30, 40 to 40, 60 to 0, 60 to 60, 120 to 0, 120 to 120)) {
+            for (jitter in listOf(0.99, 1.0, 1.01)) {
+                val measured = rate * jitter
+                assertTrue(GameThreadHints.holdsPace(measured, 120.0, limit))
+                val timing = GameThreadHints.timing(measured, 120.0, limit)
+                assertEquals(frameNs(rate.toDouble()), timing.targetNs)
+                assertTrue("$measured fps, limit $limit", timing.actualNs <= timing.targetNs)
+            }
+        }
+    }
+
+    @Test fun `a game short of its limit reports its real frame time`() {
+        val slow = GameThreadHints.timing(48.0, 120.0, limit = 120)
+        assertEquals(frameNs(120.0), slow.targetNs)
+        assertEquals(frameNs(48.0), slow.actualNs)
+        val half = GameThreadHints.timing(20.0, 120.0, limit = 40)
+        assertEquals(frameNs(40.0), half.targetNs)
+        assertEquals(frameNs(20.0), half.actualNs)
+    }
+
+    @Test fun `a game below 59 fps without a limit reports an overrun`() {
+        for ((rate, refresh) in listOf(56.0 to 60.0, 40.0 to 120.0, 30.0 to 60.0, 58.0 to 120.0)) {
+            val timing = GameThreadHints.timing(rate, refresh)
+            assertEquals(frameNs(60.0), timing.targetNs)
+            assertEquals(frameNs(rate), timing.actualNs)
+            assertTrue(timing.actualNs > timing.targetNs)
+        }
+    }
+
+    @Test fun `the target is the limit, or the next rate the panel can hold`() {
+        fun target(rate: Double, refresh: Double, limit: Int = 0) = GameThreadHints.timing(rate, refresh, limit).targetNs
+        assertEquals(frameNs(45.0), target(30.0, 120.0, 45))
+        assertEquals(frameNs(60.0), target(45.0, 120.0))
+        assertEquals(frameNs(120.0), target(92.0, 120.0))
+        assertEquals(frameNs(72.0), target(60.0, 144.0))
+        assertEquals(frameNs(60.0), target(45.0, 60.0, 90))
+        assertEquals(frameNs(48.0), target(40.0, 48.0))
+    }
+
+    @Test fun `a game faster than its limit reports its real frame time`() {
+        val timing = GameThreadHints.timing(90.0, 120.0, limit = 60)
+        assertEquals(frameNs(60.0), timing.targetNs)
+        assertEquals(frameNs(90.0), timing.actualNs)
+    }
+
+    @Test fun `without usable frame times the fixed overrun stays`() {
+        for (timing in listOf(GameThreadHints.timing(0.0, 120.0), GameThreadHints.timing(9.9, 120.0, limit = 30),
+            GameThreadHints.timing(Double.NaN, 120.0), GameThreadHints.timing(60.0, 0.0))) {
+            assertEquals(10_000_000L, timing.targetNs)
+            assertEquals(15_000_000L, timing.actualNs)
+        }
+    }
+
+    @Test fun `the frame rate uses the time that really passed`() {
+        val second = 1_000_000_000L
+        assertEquals(60.0, GameThreadHints.measuredFps(100, 5 * second, 289, 5 * second + 3_150_000_000L), 0.001)
+        assertEquals(0.0, GameThreadHints.measuredFps(100, second, 100, second), 0.0)
+        assertEquals(0.0, GameThreadHints.measuredFps(100, second, 160, second), 0.0)
+        assertEquals(0.0, GameThreadHints.measuredFps(100, second, 40, 2 * second), 0.0)
+    }
 }
