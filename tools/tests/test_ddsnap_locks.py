@@ -147,6 +147,16 @@ int main(void) {
   assert(threads[1].ctid == other_word && threads[1].cleartid == (uintptr_t)state);
   assert(threads[0].cleartid == threads[0].tls - 0x2f8 && !threads[2].ctid && !threads[2].cleartid);
   *state = was;
+
+  // Nothing mapped before the page the block is in.
+  threads[0].tid = target;
+  threads[0].tls = (uintptr_t)bare + CTID_WINDOW + 1024;
+  *(int32_t *)(threads[0].tls - 512) = target;
+  munmap(bare, CTID_WINDOW);
+  nthreads = 1;
+  threads[0].ctid = 0;
+  assign_ctids();
+  assert(threads[0].ctid == threads[0].tls - 512);
   threads[1].tid = 0;
   pthread_join(p, NULL);
   return 0;

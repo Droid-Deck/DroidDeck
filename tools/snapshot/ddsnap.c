@@ -1006,8 +1006,16 @@ static uint64_t status_hex(const char *path, const char *key) { return status_fi
 static void assign_ctids(void) {
   static int32_t words[MAX_THREADS][CTID_WINDOW / 4];
   static int usable[MAX_THREADS];
-  for (int t = 0; t < nthreads; t++)
-    usable[t] = threads[t].tls > CTID_WINDOW && peek_mem(threads[t].tls - CTID_WINDOW, words[t], CTID_WINDOW) == CTID_WINDOW;
+  for (int t = 0; t < nthreads; t++) {
+    // A main thread's block can lie in the first page of its mapping: what is before that page is not there.
+    size_t before = threads[t].tls > CTID_WINDOW ? CTID_WINDOW - threads[t].tls % CTID_WINDOW : CTID_WINDOW;
+    memset(words[t], 0, CTID_WINDOW);
+    if (before < CTID_WINDOW) peek_mem(threads[t].tls - CTID_WINDOW, words[t], before);
+    usable[t] = threads[t].tls > CTID_WINDOW && (before == CTID_WINDOW
+                    ? peek_mem(threads[t].tls - CTID_WINDOW, words[t], CTID_WINDOW) == CTID_WINDOW
+                    : peek_mem(threads[t].tls - CTID_WINDOW + before, (char *)words[t] + before, CTID_WINDOW - before) ==
+                          (long)(CTID_WINDOW - before));
+  }
   int found = -1, best = 0, known = 0;
   for (int i = CTID_WINDOW / 4 - 1; i >= 0; i--) {
     int votes = 0;
