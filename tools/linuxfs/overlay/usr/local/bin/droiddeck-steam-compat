@@ -364,6 +364,7 @@ DOWNLOAD_FEEDS_JS = r"""
 HOLD = "/tmp/.dd-zram"
 FEED_PAUSE_MS = 15000
 RING_LIMIT = 4 << 20
+RING_LOUD_SECONDS = 600
 KEYBOARD_REQUEST = b"bEnterDismissesKeyboard"
 TOOL_CHECK_SECONDS = 60
 TOOL_RETRY_SECONDS = 300
@@ -2388,7 +2389,7 @@ class Helper:
             deadline = time.monotonic() + 8
             while not os.path.exists(HOLD + ".asleep") and time.monotonic() < deadline:
                 time.sleep(0.1)
-        seen = {}
+        seen, since = {}, time.monotonic()
         while True:
             try:
                 with open(HOLD + ".asleep") as f:
@@ -2407,7 +2408,7 @@ class Helper:
                     continue
                 say("waking Steam's pages: %s" % ("%d bytes wait for them" % waiting if full else "a keyboard is asked for"))
                 try:
-                    if full:
+                    if full and time.monotonic() - since < RING_LOUD_SECONDS:
                         open(HOLD + ".loud", "w").close()
                     wake_steam()
                 except (OSError, ValueError):
