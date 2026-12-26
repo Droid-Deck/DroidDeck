@@ -184,6 +184,7 @@ internal class ProtonMenu(
 
     fun checkUpdates(force: Boolean = false) {
         if (!Operation.checking.compareAndSet(false, true)) {
+            if (activity.isFinishing || activity.isDestroyed) return
             if (force) Operation.waiting = this
             Operation.joined = this
             return
@@ -192,16 +193,16 @@ internal class ProtonMenu(
             val asked = runCatching { latestCheck(force) }.getOrDefault(false)
             val experimental = runCatching { experimentalRefresh() }.getOrNull()
             val published = ui.post {
+                val screen = Operation.joined ?: this
+                Operation.joined = null
                 try {
                     val before = experimentalDirs
                     Operation.fetchedReleases = experimental ?: emptyList()
                     if (asked) refreshProtons() else refreshExperimental()
-                    if (!experimentalDirs.containsAll(before)) onRemoved()
+                    if (!experimentalDirs.containsAll(before)) screen.onRemoved()
                 } finally {
                     Operation.checking.set(false)
                 }
-                val screen = Operation.joined ?: this
-                Operation.joined = null
                 Operation.waiting?.let { next ->
                     Operation.waiting = null
                     next.checkUpdates(force = true)

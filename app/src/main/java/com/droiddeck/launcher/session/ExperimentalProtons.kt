@@ -54,7 +54,14 @@ object ExperimentalProtons {
             ?.sortedBy { it.dir }
             ?: emptyList()
 
-    fun remove(context: Context, dir: String): Boolean = remove(context, dir) { false }
+    fun remove(context: Context, dir: String): Boolean {
+        filesLock.lock()
+        return try {
+            remove(context, dir) { false }
+        } finally {
+            filesLock.unlock()
+        }
+    }
 
     private fun removeRetired(context: Context, build: Installed): Boolean {
         if (!filesLock.tryLock()) return false
@@ -73,11 +80,23 @@ object ExperimentalProtons {
         if (!deleteTree(doomed)) return false
         val detached = synchronized(SessionState.startLock) { !SessionState.running && !keep() && target.renameTo(doomed) }
         if (!detached) return false
-        ComponentsManager.forgetProton(context, dir)
-        deleteTree(doomed)
+        finishRemovals(tools) { ComponentsManager.forgetProton(context, it) }
         deleteTree(File(File(tools, BACKUPS), dir))
         deleteTree(File(File(tools, INCOMING), dir))
         return true
+    }
+
+    private fun finishRemovals(tools: File, forget: (String) -> Boolean) {
+        File(tools, REMOVED).listFiles()?.forEach { if (forget(it.name)) deleteTree(it) }
+    }
+
+    private fun finishInterruptedRemovals(context: Context) {
+        if (!filesLock.tryLock()) return
+        try {
+            finishRemovals(toolsDir(context)) { ComponentsManager.forgetProton(context, it) }
+        } finally {
+            filesLock.unlock()
+        }
     }
 
     internal fun dirName(tree: String, label: String?): String {
@@ -129,6 +148,7 @@ object ExperimentalProtons {
         fetched: ProtonExtras.ReleaseFetch,
         gone: (String) -> Boolean = { tag -> ProtonExtras.releaseGone(ProtonExtras.tools.first { it.id == ProtonExtras.OWN }, tag) },
     ) {
+        finishInterruptedRemovals(context)
         for (build in installed(context)) {
             if (SessionState.running) return
             if (shouldRemove(build.releaseTag, fetched, gone)) removeRetired(context, build)
@@ -212,9 +232,9 @@ object ExperimentalProtons {
         deleteTree(staging)
         staging.mkdirs()
         try {
+            onProgress(context.getString(R.string.xproton_unpacking), -1)
             LinuxRuntime.writeAccounts(context)
             SessionFiles.stage(context, LinuxRuntime.rootDir(context))
-            onProgress(context.getString(R.string.xproton_unpacking), -1)
             val unpacked = File(staging, "unpacked").apply { mkdirs() }
             val type = archiveType(archive)
             if (SessionState.running) return context.getString(R.string.pextra_session_started)
@@ -307,7 +327,7 @@ object ExperimentalProtons {
     }
 
     internal fun restoreInterrupted(tools: File, forget: (String) -> Boolean) {
-        deleteTree(File(tools, REMOVED))
+        finishRemovals(tools, forget)
         File(tools, INCOMING).listFiles()?.forEach { finishPlacing(tools, it.name, forget) }
         File(tools, BACKUPS).listFiles()?.forEach { if (File(tools, it.name).exists()) deleteTree(it) else it.renameTo(File(tools, it.name)) }
     }

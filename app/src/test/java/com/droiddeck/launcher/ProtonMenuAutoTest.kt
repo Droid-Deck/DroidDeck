@@ -225,6 +225,63 @@ class ProtonMenuAutoTest {
     }
 
     @Test
+    fun aClosedScreenDoesNotTakeOverARunningRefresh() {
+        idle = false
+        val started = CountDownLatch(1)
+        val gate = CountDownLatch(1)
+        val asked = java.util.concurrent.LinkedBlockingQueue<String>()
+        menu.latestCheck = { force -> asked.add("open $force"); false }
+        menu.experimentalRefresh = {
+            started.countDown()
+            gate.await(5, TimeUnit.SECONDS)
+            listOf(prerelease("found"))
+        }
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val closed = ProtonMenu(controller.get(), Handler(Looper.getMainLooper())) { idle }
+        closed.latestCheck = { force -> asked.add("closed $force"); false }
+        closed.experimentalRefresh = { emptyList() }
+        menu.checkUpdates()
+        assertTrue(started.await(5, TimeUnit.SECONDS))
+        controller.pause().stop().destroy()
+        closed.checkUpdates(force = true)
+        gate.countDown()
+        waitUntil { menu.experimentalReleases.map { it.tag } == listOf("found") }
+        menu.checkUpdates()
+        waitUntil { asked.size == 2 }
+        assertEquals(listOf("open false", "open false"), asked.toList())
+    }
+
+    @Test
+    fun theOpenScreenHearsOfABuildRemovedByAClosedOne() {
+        idle = false
+        val started = CountDownLatch(1)
+        val gate = CountDownLatch(1)
+        val told = java.util.concurrent.LinkedBlockingQueue<String>()
+        val retired = File(root, "root/.local/share/Steam/compatibilitytools.d/Experimental-retired").apply {
+            mkdirs()
+            File(this, ".droiddeck-experimental.json").writeText("{}")
+        }
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val closed = ProtonMenu(controller.get(), Handler(Looper.getMainLooper()), onRemoved = { told.add("closed") }) { idle }
+        closed.refreshProtons()
+        closed.latestCheck = { false }
+        closed.experimentalRefresh = {
+            started.countDown()
+            gate.await(5, TimeUnit.SECONDS)
+            retired.deleteRecursively()
+            emptyList()
+        }
+        val open = ProtonMenu(activity, Handler(Looper.getMainLooper()), onRemoved = { told.add("open") }) { idle }
+        closed.checkUpdates()
+        assertTrue(started.await(5, TimeUnit.SECONDS))
+        controller.pause().stop().destroy()
+        open.checkUpdates()
+        gate.countDown()
+        waitUntil { told.isNotEmpty() }
+        assertEquals(listOf("open"), told.toList())
+    }
+
+    @Test
     fun aFinishedRefreshIsPublishedBeforeTheNextOneStarts() {
         idle = false
         val finished = CountDownLatch(1)
