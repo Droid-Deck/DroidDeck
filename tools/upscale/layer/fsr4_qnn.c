@@ -326,12 +326,11 @@ static struct android_namespace_t *get_sphal_ns(void) {
     static struct android_namespace_t *ns = NULL;
     if (probed) return ns;
     probed = 1;
-    pfn_get_exported_ns fn = (pfn_get_exported_ns)dlsym(RTLD_DEFAULT, "android_get_exported_namespace");
-    if (!fn) {
-        void *h = dlopen("libdl_android.so", RTLD_NOW | RTLD_LOCAL);
-        if (!h) h = dlopen("/system/lib64/libdl_android.so", RTLD_NOW | RTLD_LOCAL);
-        if (h) fn = (pfn_get_exported_ns)dlsym(h, "android_get_exported_namespace");
-    }
+    void *h = dlopen("libdl_android.so", RTLD_NOW | RTLD_LOCAL);
+    if (!h) h = dlopen("/system/lib64/libdl_android.so", RTLD_NOW | RTLD_LOCAL);
+    if (!h) h = dlopen("/apex/com.android.runtime/lib64/bionic/libdl_android.so", RTLD_NOW | RTLD_LOCAL);
+    pfn_get_exported_ns fn = h ? (pfn_get_exported_ns)dlsym(h, "android_get_exported_namespace") : NULL;
+    if (!fn && h) fn = (pfn_get_exported_ns)dlsym(h, "__loader_android_get_exported_namespace");
     if (fn) {
         ns = fn("sphal");
         if (ns) F4_LOGI("Acquired Android 'sphal' linker namespace for Hexagon FastRPC/QNN");
