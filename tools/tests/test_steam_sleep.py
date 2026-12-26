@@ -39,18 +39,18 @@ class SteamSleepTest(unittest.TestCase):
     def test_holds_both_and_wakes_once_when_the_game_leaves_the_front(self):
         out = self.run_shell('''
 dd_steam_sleep
-cat "$DIR/.dd-zram.hold.101" "$DIR/.dd-zram.hold.102" "$DIR/signals"
+cat "$DIR/.dd-zram.hold.s101" "$DIR/.dd-zram.hold.s102" "$DIR/signals"
 FRONT=0
 dd_steam_sleep
 cat "$DIR/.dd-zram.resume"
 ls -A "$DIR" | grep -c hold || :
-: > "$DIR/.dd-zram.ack.102"
+: > "$DIR/.dd-zram.ack.s102"
 dd_steam_sleep
 ls -A "$DIR" | grep -c hold || :
-echo 4096 > "$DIR/.dd-zram.ack.102"
+echo 4096 > "$DIR/.dd-zram.ack.s102"
 dd_steam_sleep
 ls -A "$DIR" | grep -c hold || :
-echo 0 > "$DIR/.dd-zram.restored.102"
+echo 0 > "$DIR/.dd-zram.restored.s102"
 FRONT=0
 dd_steam_sleep
 ls -A "$DIR" | grep -c hold || :
@@ -63,12 +63,13 @@ dd_steam_sleep
 rm "$DIR/.dd-zram.asleep"
 echo "0 1" > "$DIR/.dd-zram.hold.101"
 echo 0 > "$DIR/.dd-zram.ack.101"
-echo 0 > "$DIR/.dd-zram.ack.102"
+echo 0 > "$DIR/.dd-zram.ack.s102"
 FRONT=0
 dd_steam_sleep
-ls -A "$DIR" | grep "hold\\|ack"
+ls -A "$DIR" | grep "hold" || :
+ls -A "$DIR" | grep "ack" || :
 ''')
-        self.assertEqual(out, ['.dd-zram.ack.101', '.dd-zram.ack.102', '.dd-zram.hold.101'])
+        self.assertEqual(out, ['.dd-zram.hold.101', '.dd-zram.ack.101'])
 
     def test_stays_awake_while_the_app_shows_steam_beside_the_game(self):
         out = self.run_shell('''
@@ -84,7 +85,7 @@ ls -A "$DIR" | grep -c asleep || :
     def test_a_wake_while_the_helpers_are_being_asked_cancels_the_request(self):
         out = self.run_shell('''
 echo 3 > "$DIR/.dd-zram.resume"
-rm() { command rm "$@"; case $* in *ack.102*) command rm -f "$DIR/.dd-zram.asleep" ;; esac; }
+rm() { command rm "$@"; case $* in *ack.s102*) command rm -f "$DIR/.dd-zram.asleep" ;; esac; }
 dd_steam_sleep
 [ -e "$DIR/signals" ] && echo signalled || echo cancelled
 ''')
@@ -92,12 +93,13 @@ dd_steam_sleep
 
     def test_the_app_wanting_steam_while_the_helpers_are_being_asked_cancels_the_request(self):
         out = self.run_shell('''
-rm() { command rm "$@"; case $* in *ack.102*) : > "$DIR/.dd-zram.awake" ;; esac; }
+rm() { command rm "$@"; case $* in *ack.s102*) : > "$DIR/.dd-zram.awake" ;; esac; }
 dd_steam_sleep
 [ -e "$DIR/signals" ] && echo signalled || echo cancelled
 ls -A "$DIR" | grep -c asleep || :
+cat "$DIR/.dd-zram.resume"
 ''')
-        self.assertEqual(out, ['cancelled', '0'])
+        self.assertEqual(out, ['cancelled', '0', '1'])
 
     def test_leaves_the_helpers_in_memory_when_storage_is_nearly_full(self):
         out = self.run_shell('''

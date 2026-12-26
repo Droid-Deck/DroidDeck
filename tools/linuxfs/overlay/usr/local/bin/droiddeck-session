@@ -267,6 +267,8 @@ if [ -z "${DD_INSIDE:-}" ]; then
   # Without this file nothing moves memory, and no write into another process has to wait for a move.
   if [ "${DD_CLIENT_STORE:-1}" = 0 ]; then rm -f /tmp/.dd-zram.move; else : >> /tmp/.dd-zram.move; fi
   rm -f /tmp/.dd-zram.hold /tmp/.dd-zram.hold.* /tmp/.dd-zram.awake
+  # A device that lost power can leave it full of zeros, and nobody asks or wakes without a count.
+  [ ! -e /tmp/.dd-zram.resume ] || grep -qxE '[0-9]+' /tmp/.dd-zram.resume || echo 0 > /tmp/.dd-zram.resume
   dd if=/dev/zero of=/tmp/.dd-clock bs=8 count=1 conv=notrunc status=none
 fi
 
@@ -1890,19 +1892,13 @@ case $mode in
             # Woken, by the app or above, but one that wrote its memory may still be reading it back.
             for _p in $_dd_slept; do
               _type=none
-              [ ! -e "/tmp/.dd-zram.ack.$_p" ] || { read -r _type < "/tmp/.dd-zram.ack.$_p"; } 2>/dev/null || :
+              [ ! -e "/tmp/.dd-zram.ack.s$_p" ] || { read -r _type < "/tmp/.dd-zram.ack.s$_p"; } 2>/dev/null || :
               case $_type in
                 # Empty: still writing.
-                ''|[1-9]*) [ -e "/tmp/.dd-zram.restored.$_p" ] || ! kill -0 "$_p" 2>/dev/null || return 0 ;;
+                ''|[1-9]*) [ -e "/tmp/.dd-zram.restored.s$_p" ] || ! kill -0 "$_p" 2>/dev/null || return 0 ;;
               esac
             done
-            # A helper's own request file would outrank the next suspend's. A suspend that has begun may have put its own
-            # request there, and the answers are its by now.
-            for _p in $_dd_slept; do
-              _type=
-              { read -r _type _ < "/tmp/.dd-zram.hold.$_p"; } 2>/dev/null || :
-              [ "$_type" != 4 ] || rm -f "/tmp/.dd-zram.hold.$_p"
-            done
+            for _p in $_dd_slept; do rm -f "/tmp/.dd-zram.hold.s$_p" "/tmp/.dd-zram.ack.s$_p" "/tmp/.dd-zram.restored.s$_p"; done
             _dd_slept= _dd_sleep_from=
           fi
           if [ "$_dd_game" != 1 ] || [ "$_dd_focus" != 0 ] || [ -e /tmp/.dd-zram.hold ] || [ -e /tmp/.dd-zram.awake ] ||
@@ -1934,12 +1930,13 @@ case $mode in
             return 0
           fi
           for _p in "${_ask[@]}"; do
-            rm -f "/tmp/.dd-zram.ack.$_p" "/tmp/.dd-zram.restored.$_p"
-            echo "4 $_count" > "/tmp/.dd-zram.hold.$_p"
+            rm -f "/tmp/.dd-zram.ack.s$_p" "/tmp/.dd-zram.restored.s$_p"
+            echo "4 $_count" > "/tmp/.dd-zram.hold.s$_p"
           done
           [ -e /tmp/.dd-zram.asleep ] || return 0
           if [ -e /tmp/.dd-zram.awake ]; then
-            rm -f /tmp/.dd-zram.asleep
+            # The count moves on as well: another request may already have made one of them read this one.
+            dd_steam_wake
             return 0
           fi
           kill -URG "${_ask[@]}" 2>/dev/null || :

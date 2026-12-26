@@ -16,38 +16,42 @@ PROGRAM = r"""
 static int offset;
 int dd_pid_virtual(int real) { return real + offset; }
 
-static void put(const char *suffix, long pid, const char *text) {
+static void put(const char *suffix, int session, long pid, const char *text) {
     char path[ZR_PATH + 40];
-    zr_path(path, suffix, pid);
+    zr_path(path, suffix, session, pid);
     FILE *f = fopen(path, "w");
     assert(f && fputs(text, f) >= 0 && fclose(f) == 0);
 }
 
-static long get(const char *suffix, long pid) {
+static long get(const char *suffix, int session, long pid) {
     char path[ZR_PATH + 40], text[24] = "";
-    zr_path(path, suffix, pid);
+    zr_path(path, suffix, session, pid);
     return zr_read_text(path, text, sizeof(text) - 1) > 0 ? atol(text) : -1;
 }
 
 int main(int argc, char **argv) {
     unsigned long want;
-    long pid = getpid();
+    long pid = getpid(), saved = pid + 1000;
     (void)argc;
     snprintf(zr_ctl, sizeof(zr_ctl), "%s/.dd-zram", argv[1]);
     zr_page = 4096;
 
     offset = 0;
-    put(".hold.", pid + 1000, "4 7");
+    put(".hold.", 1, saved, "4 7");
     assert(zr_mode(&want) == -1);
-    zr_ack(5, ".ack.");
-    assert(get(".ack.", pid) == 5 && get(".ack.", pid + 1000) == -1);
 
+    // The app's request for the program that has this one's saved number by now is not this one's.
     offset = 1000;
+    put(".hold.", 0, saved, "1");
     assert(zr_mode(&want) == 4 && zr_request_arg == 7);
     zr_ack(9, ".ack.");
-    assert(get(".ack.", pid) == 9 && get(".ack.", pid + 1000) == 9);
-    put(".hold.", pid, "1");
+    assert(get(".ack.", 1, saved) == 9);
+    assert(get(".ack.", 0, pid) == -1 && get(".ack.", 0, saved) == -1 && get(".ack.", 1, pid) == -1);
+
+    put(".hold.", 0, pid, "1");
     assert(zr_mode(&want) == 1);
+    zr_ack(5, ".ack.");
+    assert(get(".ack.", 0, pid) == 5 && get(".ack.", 1, saved) == 9);
     return 0;
 }
 """
@@ -55,7 +59,7 @@ int main(int argc, char **argv) {
 
 @unittest.skipUnless(sys.platform == "linux" and shutil.which("cc"), "needs Linux preload headers and cc")
 class ZramSavedPidTest(unittest.TestCase):
-    def test_a_loaded_program_is_reached_by_its_saved_and_its_own_number(self):
+    def test_a_loaded_program_answers_the_session_and_the_app_apart(self):
         with tempfile.TemporaryDirectory() as tmp:
             binary = Path(tmp) / "pids"
             subprocess.run(["cc", "-O2", "-pthread", "-I", str(PRELOAD), "-x", "c", "-",

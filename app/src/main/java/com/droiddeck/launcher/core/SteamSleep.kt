@@ -62,8 +62,7 @@ object SteamSleep {
             if (System.nanoTime() >= deadline) return false
             Thread.sleep(20)
         }
-        // A helper's own request would outrank the suspend that may follow.
-        pids.forEach { sibling(control, "hold.$it").delete() }
+        pids.forEach { sibling(control, "hold.s$it").delete() }
         return true
     }
 
@@ -74,22 +73,15 @@ object SteamSleep {
         return synchronized(this) { asked(control).isEmpty() && !sibling(control, "asleep").isFile }
     }
 
-    // Helpers with a request to be held. A suspend's requests for single processes have another mode.
-    private fun asked(control: File): List<Int> = control.parentFile?.listFiles().orEmpty().mapNotNull { file ->
-        val pid = file.name.substringAfter("${control.name}.hold.", "").toIntOrNull() ?: return@mapNotNull null
-        val request = try {
-            file.readText()
-        } catch (_: IOException) {
-            return@mapNotNull null
-        }
-        pid.takeIf { request.startsWith("4 ") }
-    }
+    // Helpers the session asked to be held; a suspend asks under names without the "s".
+    private fun asked(control: File): List<Int> = control.parentFile?.listFiles().orEmpty()
+        .mapNotNull { it.name.substringAfter("${control.name}.hold.s", "").toIntOrNull() }
 
     // Writing (an empty answer) or written (the size), and not read back yet. Any other answer, or none, holds nothing.
     private fun held(control: File, pid: Int): Boolean {
-        if (!sibling(control, "hold.$pid").isFile || sibling(control, "restored.$pid").isFile) return false
+        if (!sibling(control, "hold.s$pid").isFile || sibling(control, "restored.s$pid").isFile) return false
         val answer = try {
-            sibling(control, "ack.$pid").readText().trim()
+            sibling(control, "ack.s$pid").readText().trim()
         } catch (_: IOException) {
             return false
         }
