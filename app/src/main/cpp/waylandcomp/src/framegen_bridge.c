@@ -150,10 +150,11 @@ void vkp_framegen_set_pacer(int on) {
 static int pacer_wanted(void) { return atomic_load(&g_pacer_on); }
 
 int vkp_framegen_pacer_needs_pass(void) {
-    /* The compositor uses this to decide whether the upcoming frame must compose.
-     * The selected route is checked separately before applying the pacing plan. */
-    return pacer_wanted() && (g_engine_kind == VKP_FG_ENGINE_ZEROFG ||
-        g_engine_kind == VKP_FG_ENGINE_DDFG);
+    /* Pacing needs the composed layer timeline to plan generated-frame phases.
+     * The direct route presents real frames independently, so forcing a pass there
+     * adds composition work without giving the pacer control of presentation. */
+    return pacer_wanted() && g_layer_path && g_paced_route &&
+        (g_engine_kind == VKP_FG_ENGINE_ZEROFG || g_engine_kind == VKP_FG_ENGINE_DDFG);
 }
 
 void vkp_framegen_pacer_abort(void) {
