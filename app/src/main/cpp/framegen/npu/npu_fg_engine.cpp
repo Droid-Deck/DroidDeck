@@ -982,12 +982,12 @@ void stop() {
     g_engine = nullptr;
     e->started.store(false);
     e->joinWorker();
+    if (e->qnn) { wl_fsr4_qnn_multi_free(e->qnn); e->qnn = nullptr; }
     if (!e->releaseVulkan(true)) {
         logf("device wait failed; leaving NPU frame generation resources until device teardown");
         delete e;
         return;
     }
-    if (e->qnn) { wl_fsr4_qnn_multi_free(e->qnn); e->qnn = nullptr; }
     delete e;
 }
 

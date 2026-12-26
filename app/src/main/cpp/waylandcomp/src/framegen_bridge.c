@@ -407,6 +407,18 @@ static int framegen_count_loss(void) {
     return failed;
 }
 
+void vkp_framegen_split_failed(void) {
+    int kind = atomic_load(&g_kind);
+    if (kind != VKP_FG_ENGINE_NPU) return;
+    int cache_gen = g_engine_ok ? g_engine_cache_gen : atomic_load(&g_cache_gen);
+    int flow_gen = atomic_load(&g_engine_flow_gen);
+    if (flow_gen < 0) flow_gen = atomic_load(&g_flow_gen);
+    atomic_store(&g_npu_fg_failed, 1);
+    mark_failed(kind, cache_gen, flow_gen);
+    g_run_pending = 0;
+    FGLOG("NPU frame generation split submit failed; showing game frames until it is set again");
+}
+
 void vkp_framegen_device_lost(void) {
     if (framegen_count_loss()) {
         int kind = atomic_load(&g_kind);
@@ -820,8 +832,12 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
         for (uint32_t g = 0; g < n_gen; g++) gens[g] = g_ring[g].img;
     } else {
         if (fge_process(cmd, scene, scene_view, (uint32_t)w, (uint32_t)h, fmt, planning_sequence, n_gen) != 0) {
-            vkp_take_split_failure();
-            return -1;
+            const int split = vkp_take_split_failure();
+            if (split != 2) return -1;
+            fge_timing_aborted();
+            n_gen = 0;
+            shown = 0;
+            g_planned = 0;
         }
         g_run_pending = 1;
         for (uint32_t g = 0; g < n_gen; g++) {

@@ -182,6 +182,7 @@ static VkSemaphore g_acqs[MAX_PRESENTS];
 static VkSemaphore *g_rnds;
 static uint32_t g_rnd_count;
 static VkFence g_fence, g_split_fence;
+enum { SPLIT_FAILURE_NONE = 0, SPLIT_FAILURE_DROP = 1, SPLIT_FAILURE_LOST = 2, SPLIT_FAILURE_REAL = 3 };
 static int g_split_failure;
 static const struct vkp_draw *g_split_draws;
 static int g_split_draw_count;
@@ -2849,30 +2850,53 @@ int vkp_can_split_frame(void) { return g_split_fence != VK_NULL_HANDLE; }
  * The caller has already returned the frame's client images to their owners; the remaining work only uses
  * the compositor's own images and the swapchain. */
 int vkp_submit_recorded(VkCommandBuffer cmd) {
-    if (!g_split_fence) { g_split_failure = 1; return -1; }
     const VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1,
                              .pCommandBuffers = &cmd};
     const VkCommandBufferBeginInfo bi = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
                                          .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
-    if (g_vk.EndCommandBuffer(cmd) != VK_SUCCESS) { g_split_failure = 1; return -1; }
+    if (!g_split_fence) { g_split_failure = SPLIT_FAILURE_DROP; return -1; }
+    VkResult r = g_vk.EndCommandBuffer(cmd);
+    if (r != VK_SUCCESS) {
+        g_split_failure = r == VK_ERROR_DEVICE_LOST ? SPLIT_FAILURE_LOST : SPLIT_FAILURE_DROP;
+        return -1;
+    }
     g_vk.ResetFences(g_dev, 1, &g_split_fence);
-    VkResult r = g_vk.QueueSubmit(g_queue, 1, &si, g_split_fence);
+    r = g_vk.QueueSubmit(g_queue, 1, &si, g_split_fence);
     if (r == VK_SUCCESS) r = timed_wait(g_split_fence, 1000000000ULL);
-    if (r != VK_SUCCESS) { g_split_failure = 1; return -1; }
+    if (r != VK_SUCCESS) {
+        g_split_failure = r == VK_ERROR_DEVICE_LOST ? SPLIT_FAILURE_LOST : SPLIT_FAILURE_DROP;
+        return -1;
+    }
     for (int i = 0; i < g_split_draw_count; i++) {
         struct vkp_image *im = g_split_draws[i].img;
         if (im && !im->blit_dst && !foreign_image(im)) im->in_general = 1;
     }
-    g_vk.ResetCommandBuffer(cmd, 0);
-    if (g_vk.BeginCommandBuffer(cmd, &bi) != VK_SUCCESS) { g_split_failure = 1; return -1; }
+    r = g_vk.ResetCommandBuffer(cmd, 0);
+    if (r == VK_SUCCESS) r = g_vk.BeginCommandBuffer(cmd, &bi);
+    if (r != VK_SUCCESS) {
+        if (r == VK_ERROR_DEVICE_LOST) {
+            g_split_failure = SPLIT_FAILURE_LOST;
+        } else {
+            VkResult rr = g_vk.ResetCommandBuffer(cmd, 0);
+            if (rr == VK_SUCCESS) rr = g_vk.BeginCommandBuffer(cmd, &bi);
+            g_split_failure = rr == VK_SUCCESS ? SPLIT_FAILURE_REAL
+                            : rr == VK_ERROR_DEVICE_LOST ? SPLIT_FAILURE_LOST : SPLIT_FAILURE_DROP;
+        }
+        return -1;
+    }
     return 0;
 }
 
 int vkp_take_split_failure(void) {
-    if (!g_split_failure) return 0;
-    g_split_failure = 0;
-    device_lost("split frame");
-    return 1;
+    const int failure = g_split_failure;
+    g_split_failure = SPLIT_FAILURE_NONE;
+    if (failure == SPLIT_FAILURE_NONE) return 0;
+    if (failure == SPLIT_FAILURE_LOST) {
+        device_lost("split frame");
+        return 1;
+    }
+    vkp_framegen_split_failed();
+    return failure == SPLIT_FAILURE_REAL ? 2 : 1;
 }
 
 static void record_screen_blit(VkCommandBuffer cmd, VkImage src, int src_w, int src_h,
@@ -3375,7 +3399,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
             g_split_draws = NULL;
             g_split_draw_count = 0;
             if (g_dev_state != 1) { zfg_discard_history_update(); return -1; }
-            if (ngen < 0) ngen = 0;
+            if (ngen < 0) { vkp_framegen_timing_aborted(); zfg_discard_history_update(); return -1; }
             if (ngen > VKP_FG_MAX_GENERATIONS) ngen = VKP_FG_MAX_GENERATIONS;
         }
 
@@ -4597,7 +4621,7 @@ static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draw
         g_split_draws = NULL;
         g_split_draw_count = 0;
         if (g_dev_state != 1) { zfg_discard_history_update(); return -1; }
-        if (ngen < 0) ngen = 0;
+        if (ngen < 0) { vkp_framegen_timing_aborted(); zfg_discard_history_update(); return -1; }
         g_pass.ngen = ngen > VKP_FG_MAX_GENERATIONS ? VKP_FG_MAX_GENERATIONS : ngen;
     }
     g_pass.active = 1;
