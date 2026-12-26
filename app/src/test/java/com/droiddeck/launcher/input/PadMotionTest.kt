@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.input
 
+import android.view.Surface
 import com.droiddeck.launcher.session.SessionService
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -159,5 +160,36 @@ class PadMotionTest {
             hasAccel = true,
         )
         assertEquals(PadMotion.MotionPlan.OFF, plan)
+    }
+
+    private fun deck(turn: Int, vararg values: Float) =
+        ShortArray(3).also { PadMotion.deckAxes(floatArrayOf(*values), turn, 100f, it) }.toList()
+
+    private fun counts(vararg values: Int) = values.map { it.toShort() }
+
+    @Test fun turningAroundTheScreenNormalIsTheDecksThirdAxisInEveryRotation() {
+        for (turn in Surface.ROTATION_0..Surface.ROTATION_270) assertEquals(counts(0, 0, 300), deck(turn, 0f, 0f, 3f))
+    }
+
+    @Test fun gravityOfADeviceLyingFaceUpIsOnTheDecksThirdAxis() {
+        assertEquals(counts(0, 0, 981), deck(Surface.ROTATION_90, 0f, 0f, 9.81f))
+    }
+
+    @Test fun gravityOfAnUprightDeviceIsOnTheDecksSecondAxisWhicheverSideIsUp() {
+        assertEquals(counts(0, 981, 0), deck(Surface.ROTATION_0, 0f, 9.81f, 0f))
+        assertEquals(counts(0, 981, 0), deck(Surface.ROTATION_90, 9.81f, 0f, 0f))
+        assertEquals(counts(0, 981, 0), deck(Surface.ROTATION_180, 0f, -9.81f, 0f))
+        assertEquals(counts(0, 981, 0), deck(Surface.ROTATION_270, -9.81f, 0f, 0f))
+    }
+
+    @Test fun pitchStaysOnTheFirstAxis() {
+        assertEquals(counts(200, 0, 0), deck(Surface.ROTATION_0, 2f, 0f, 0f))
+        assertEquals(counts(200, 0, 0), deck(Surface.ROTATION_90, 0f, -2f, 0f))
+        assertEquals(counts(200, 0, 0), deck(Surface.ROTATION_180, -2f, 0f, 0f))
+        assertEquals(counts(200, 0, 0), deck(Surface.ROTATION_270, 0f, 2f, 0f))
+    }
+
+    @Test fun valuesOutsideTheReportRangeAreHeldAtItsEnds() {
+        assertEquals(counts(32767, -32768, 0), deck(Surface.ROTATION_0, 1000f, -1000f, 0f))
     }
 }
