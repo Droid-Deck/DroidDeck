@@ -524,18 +524,20 @@ class SupergiantDotnetReporterTest(unittest.TestCase):
 
 class DeathStrandingAllocatorTest(unittest.TestCase):
     def make_exe(self, name="ds.exe", size=None, window=None, tail=None):
+        expected, offset = MODULE["DS_BUILDS"].get(name.lower(), MODULE["DS_BUILDS"]["ds.exe"])
         folder = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, folder, True)
         path = os.path.join(folder, name)
         with open(path, "wb") as game:
-            game.truncate(MODULE["DS_SIZE"] if size is None else size)
-            game.seek(MODULE["DS_WINDOW_OFFSET"] - 1)
+            game.truncate(expected if size is None else size)
+            game.seek(offset - 1)
             game.write(b"<" + (MODULE["DS_WINDOW"] if window is None else window) + (MODULE["DS_ORIGINAL"] if tail is None else tail) + b">")
         return path
 
     def read_tail(self, path):
+        offset = MODULE["DS_BUILDS"].get(os.path.basename(path).lower(), MODULE["DS_BUILDS"]["ds.exe"])[1]
         with open(path, "rb") as game:
-            game.seek(MODULE["DS_WINDOW_OFFSET"] - 1)
+            game.seek(offset - 1)
             return game.read(len(MODULE["DS_WINDOW"]) + len(MODULE["DS_ORIGINAL"]) + 2)
 
     def run_fix(self, path, app_id="1850570"):
@@ -547,7 +549,7 @@ class DeathStrandingAllocatorTest(unittest.TestCase):
         self.assertEqual(41, len(MODULE["DS_WINDOW"]))
         self.assertEqual(6, len(MODULE["DS_ORIGINAL"]))
         self.assertEqual(6, len(MODULE["DS_FIXED"]))
-        self.assertEqual(0x38FE1B9, MODULE["DS_WINDOW_OFFSET"] + len(MODULE["DS_WINDOW"]))
+        self.assertEqual([0x38FE1B9, 0x357BF29], [offset + len(MODULE["DS_WINDOW"]) for _, offset in MODULE["DS_BUILDS"].values()])
 
     def test_replaces_only_the_jump_in_the_original_build(self):
         path = self.make_exe()
@@ -555,7 +557,7 @@ class DeathStrandingAllocatorTest(unittest.TestCase):
         self.assertTrue(patched)
         self.assertIn("Death Stranding", message)
         self.assertEqual(b"<" + MODULE["DS_WINDOW"] + MODULE["DS_FIXED"] + b">", self.read_tail(path))
-        self.assertEqual(MODULE["DS_SIZE"], os.path.getsize(path))
+        self.assertEqual(MODULE["DS_BUILDS"]["ds.exe"][0], os.path.getsize(path))
 
     def test_an_already_patched_game_is_left_alone(self):
         path = self.make_exe(tail=MODULE["DS_FIXED"])
@@ -572,7 +574,7 @@ class DeathStrandingAllocatorTest(unittest.TestCase):
         self.assertEqual(after_first, self.read_tail(path))
 
     def test_other_builds_of_the_game_are_not_touched(self):
-        for size, window in ((MODULE["DS_SIZE"] + 1, None), (None, bytes(len(MODULE["DS_WINDOW"])))):
+        for size, window in ((MODULE["DS_BUILDS"]["ds.exe"][0] + 1, None), (None, bytes(len(MODULE["DS_WINDOW"])))):
             path = self.make_exe(size=size, window=window)
             before = self.read_tail(path)
             self.assertEqual((False, ""), self.run_fix(path))
@@ -600,6 +602,30 @@ class DeathStrandingAllocatorTest(unittest.TestCase):
     def test_both_death_stranding_app_ids_are_patched(self):
         for app_id in ("1850570", "1190460"):
             self.assertTrue(self.run_fix(self.make_exe(), app_id)[0])
+
+    def test_the_other_stores_build_is_patched_without_a_steam_app_id(self):
+        path = self.make_exe(name="DeathStranding.exe")
+        self.assertTrue(self.run_fix(path, "3703311242")[0])
+        self.assertEqual(b"<" + MODULE["DS_WINDOW"] + MODULE["DS_FIXED"] + b">", self.read_tail(path))
+        self.assertEqual((False, ""), self.run_fix(path, "3703311242"))
+
+    def test_the_other_stores_build_is_found_through_its_launcher(self):
+        path = self.make_exe(name="DeathStranding.exe")
+        folder = os.path.dirname(path)
+        launcher = os.path.join(folder, MODULE["STORE_LAUNCHER"])
+        for name, text in ((launcher, "@echo off"), (os.path.join(folder, MODULE["STORE_SIDECAR"]), json.dumps({"exe": "DeathStranding.exe"}))):
+            with open(name, "w", encoding="utf-8") as out:
+                out.write(text)
+        self.assertTrue(self.run_fix(launcher, "3703311242")[0])
+        self.assertEqual(b"<" + MODULE["DS_WINDOW"] + MODULE["DS_FIXED"] + b">", self.read_tail(path))
+
+    def test_the_other_stores_build_needs_its_own_size_and_code(self):
+        size = MODULE["DS_BUILDS"]["ds.exe"][0]
+        for changes in ({"size": size}, {"window": bytes(len(MODULE["DS_WINDOW"]))}, {"tail": bytes.fromhex("0f85a6000000")}):
+            path = self.make_exe(name="DeathStranding.exe", **changes)
+            before = self.read_tail(path)
+            self.assertEqual((False, ""), self.run_fix(path, "3703311242"))
+            self.assertEqual(before, self.read_tail(path))
 
     def test_the_file_name_check_ignores_case(self):
         self.assertTrue(self.run_fix(self.make_exe(name="DS.EXE"))[0])
