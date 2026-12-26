@@ -264,7 +264,7 @@ int main(void) {
     ready[16] = 0;
     fail_next_state_malloc = 1;
     attach(&b4); commit();
-    CHECK(applies == 9 && applied_buffer == &b4 && !surf.waiting && g_unwaited == &surf,
+    CHECK(applies == 9 && applied_buffer == &b4 && !surf.waiting && surface_is_unwaited(&surf),
           "allocation failure preserves deferred settling for the replacement");
     active_surface = &other;
     ready[17] = 0;
