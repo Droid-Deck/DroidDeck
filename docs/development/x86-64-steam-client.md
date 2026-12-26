@@ -435,7 +435,8 @@ alone would then read as an installed client.
   Each start checks the metadata of candidate files, including link
   targets, so an in-place repair can refresh the root even if the version
   did not change. An unchanged start does not read the Scout ELF headers.
-  A later source can supply the target of an earlier compatibility link.
+  A later source can supply the target of an earlier compatibility link,
+  including through another compatibility link.
   Its own file at the link name wins only if the link cannot resolve.
   Scout never replaces a base library. A rebuild checks the source stamps
   again before it publishes the root. While the layout, base and graphics

@@ -1226,6 +1226,46 @@ class PrepareTest(FexTestCase):
       self.assertEqual(b"base", (installed / "libexisting.so.0").read_bytes())
       self.assertNotIn("built the x86 runtime", self.quiet(FEX["prepare"])[1])
 
+    def test_scout_alias_chain_beats_a_lower_priority_direct_alias(self):
+      self.fex_tool()
+      sniper = self.runtime()
+      FEX["materialize"](str(sniper))
+      self.graphics(sniper)
+      arch = "lib/i386-linux-gnu"
+      primary = self.steam / "steamapps/common/Steam Linux Runtime 1.0 (scout)/steam-runtime" / arch
+      client = self.steam / "ubuntu12_32/steam-runtime" / arch
+      self.write(primary / "libmiddle.so.1.2", elf_with_soname(3, "libmiddle.so.1"))
+      (primary / "libfirst.so.1").symlink_to("libmiddle.so.1.2")
+      (primary / "libcompat.so.1").symlink_to("libmiddle.so.1.2")
+      preferred = elf_with_soname(3, "libcurrent.so.1")
+      self.write(client / "libcurrent.so.1", preferred)
+      (client / "libmiddle.so.1").symlink_to("libcurrent.so.1")
+      self.write(client / "libother.so.1", elf_with_soname(3, "libother.so.1"))
+      (client / "libcompat.so.1").symlink_to("libother.so.1")
+
+      fex, _ = self.quiet(FEX["prepare"])
+      folder = Path(fex["rootfs"]) / arch
+      self.assertEqual(preferred, (folder / "libfirst.so.1").read_bytes())
+      self.assertEqual(preferred, (folder / "libcompat.so.1").read_bytes())
+
+    def test_scout_cyclic_aliases_preserve_the_only_canonical_fallback(self):
+      self.fex_tool()
+      sniper = self.runtime()
+      FEX["materialize"](str(sniper))
+      self.graphics(sniper)
+      arch = "lib/i386-linux-gnu"
+      primary = self.steam / "steamapps/common/Steam Linux Runtime 1.0 (scout)/steam-runtime" / arch
+      client = self.steam / "ubuntu12_32/steam-runtime" / arch
+      self.write(primary / "libold.so.1.2", elf_with_soname(3, "libnew.so.1"))
+      (primary / "libold.so.1").symlink_to("libold.so.1.2")
+      library = elf_with_soname(3, "libold.so.1")
+      self.write(client / "libold.so.1", library)
+      (client / "libnew.so.1").symlink_to("libold.so.1")
+      fex, _ = self.quiet(FEX["prepare"])
+      folder = Path(fex["rootfs"]) / arch
+      self.assertEqual(library, (folder / "libold.so.1").read_bytes())
+      self.assertEqual(library, (folder / "libnew.so.1").read_bytes())
+
     def test_shared_scout_overlay_uses_client_files_not_secondary_library_files(self):
       self.fex_tool()
       sniper = self.runtime()
