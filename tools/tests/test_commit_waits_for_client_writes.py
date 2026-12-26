@@ -385,6 +385,13 @@ class CommitWaitsForClientWritesTest(unittest.TestCase):
         self.assertIn('struct surface *target = g_touch_points[id].surface;', function(source, 'touch_motion'))
         self.assertIn('struct surface *target = g_touch_points[id].surface;', function(source, 'touch_up'))
         self.assertIn('schedule_render();', settle)
+        self.assertIn('s->redraw_pending = 1;', function(source, 'surface_acquire_ready'))
+        self.assertIn('s->redraw_pending = 1;', settle)
+        apply = function(source, 'surface_state_apply')
+        self.assertIn('s->redraw_pending = 0;', apply)
+        self.assertIn('wl_list_for_each(s, &g_surfaces, link) s->redraw_pending = 0;', scene)
+        self.assertIn('if (s->redraw_pending) {', scene)
+        self.assertIn('g_dirty = 1;', scene)
         self.assertIn('settle_unwaited();\n            rendered = (fifo_result', scene)
 
         compiler = shutil.which(os.environ.get('CC', 'cc'))
@@ -398,7 +405,7 @@ class CommitWaitsForClientWritesTest(unittest.TestCase):
 struct pollfd { int fd; short events, revents; };
 struct dmabuf_buffer { int fd[2]; int n_planes; };
 struct dd_frame_acquire { int fd; };
-struct surface { struct dmabuf_buffer *dmabuf_buf; struct dd_frame_acquire frame_acquire; int acquire_unwaited; int64_t acquire_unwaited_since_ns; };
+struct surface { struct dmabuf_buffer *dmabuf_buf; struct dd_frame_acquire frame_acquire; int acquire_unwaited; int redraw_pending; int64_t acquire_unwaited_since_ns; };
 static struct surface *g_unwaited, *g_unwaited_omitted;
 static int64_t g_unwaited_since_ns = 1;
 static void schedule_render(void) {}

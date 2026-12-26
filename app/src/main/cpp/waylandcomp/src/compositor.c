@@ -306,6 +306,7 @@ struct surface {
     struct wl_list feedback;
     int drawn;
     int acquire_unwaited;
+    int redraw_pending;
     int64_t acquire_unwaited_since_ns;
     int64_t next_release_ns;
     int releases_pending;
@@ -1592,6 +1593,8 @@ static void surface_state_apply(struct surface *s, struct surface_state *st) {
     s->damage_buf = st->damage_buf;
     s->damage_local = st->damage_local;
     if (st->attach) {
+        /* A newer attachment supersedes the readiness redraw for the old buffer. */
+        s->redraw_pending = 0;
         struct wl_resource *buffer = st->buffer;
         struct dmabuf_buffer *db = get_dmabuf(buffer);
         struct wl_shm_buffer *shm = buffer && !db ? wl_shm_buffer_get(buffer) : NULL;
@@ -1697,6 +1700,7 @@ static int surface_acquire_ready(struct surface *s) {
         if (r <= 0 || !(p.revents & POLLIN)) return 0;
     }
     s->acquire_unwaited = 0;
+    s->redraw_pending = 1;
     s->acquire_unwaited_since_ns = 0;
     if (g_unwaited == s) {
         g_unwaited = NULL;
@@ -1719,6 +1723,7 @@ static int settle_unwaited(void) {
         if (r <= 0 || !(p.revents & POLLIN)) return 0;
     }
     s->acquire_unwaited = 0;
+    s->redraw_pending = 1;
     s->acquire_unwaited_since_ns = 0;
     g_unwaited = NULL;
     g_unwaited_since_ns = 0;
@@ -3694,6 +3699,7 @@ static void render_scene(int64_t scene_clock_ns) {
     watch_queued_frames();
     if (hdr_copy && rendered && droiddeck_color_hdr_open()) hdr_count_copied(&dl, hdr_copy);
     if (rendered) {
+        wl_list_for_each(s, &g_surfaces, link) s->redraw_pending = 0;
         int64_t t = presented_ns(t_scene);
         g_stat_frames++;
         if (g_hud_new) {
@@ -3708,6 +3714,13 @@ static void render_scene(int64_t scene_clock_ns) {
         fire_all_frames();
     } else {
         pace_without_output();
+        wl_list_for_each(s, &g_surfaces, link) {
+            if (s->redraw_pending) {
+                /* Keep the readiness-triggered redraw dirty until output succeeds. */
+                g_dirty = 1;
+                break;
+            }
+        }
         if (!g_frame_timer)
             g_frame_timer = wl_event_loop_add_timer(wl_display_get_event_loop(g_display),
                                                     on_frame_timer, NULL);
