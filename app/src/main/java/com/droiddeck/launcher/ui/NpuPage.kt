@@ -382,23 +382,35 @@ private fun FilesRows(engine: GameUpscaler.Engine, npu: NpuState) {
 }
 
 @Composable
-private fun RifeModelRow() {
+private fun RifeModelRow(npu: NpuState) {
     val appContext = LocalContext.current.applicationContext
     val state by NpuFgGraph.state.collectAsState()
-    LaunchedEffect(Unit) { NpuFgGraph.refresh(appContext) }
-    SettingsRow(stringResource(R.string.npu_fg_model), null) {
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { NpuFgGraph.revalidate(appContext) } }
+    val installed by produceState(false, state) {
+        value = withContext(Dispatchers.IO) { NpuFgGraph.modelInstalled(appContext) }
+    }
+    val canFetch = npu == NpuState.READY
+    val hint = if (npu == NpuState.OFF) stringResource(R.string.game_upscaler_npu_off) else null
+    SettingsRow(stringResource(R.string.npu_fg_model), hint) {
         when (val s = state) {
             is NpuFgGraph.State.Downloading -> SecondaryButton(
                 stringResource(R.string.npu_fg_downloading, (s.progress * 100).toInt()), enabled = false, fillLevel = s.progress,
             ) {}
-            NpuFgGraph.State.Ready -> Row(
+            else -> Row(
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                TagPill(stringResource(R.string.npu_state_ready), LocalPalette.current.good)
-                SecondaryButton(stringResource(R.string.common_delete), compact = true) { NpuFgGraph.delete(appContext) }
+                if (installed) TagPill(stringResource(R.string.npu_state_ready), LocalPalette.current.good)
+                if (!installed || s !is NpuFgGraph.State.Ready) {
+                    SecondaryButton(
+                        if (s is NpuFgGraph.State.Failed) stringResource(R.string.npu_fg_failed)
+                        else stringResource(R.string.common_download),
+                        enabled = canFetch,
+                    ) { NpuFgGraph.ensure(appContext) }
+                }
+                if (installed) {
+                    SecondaryButton(stringResource(R.string.common_delete), compact = true) { NpuFgGraph.delete(appContext) }
+                }
             }
-            is NpuFgGraph.State.Failed -> SecondaryButton(stringResource(R.string.npu_fg_failed)) { NpuFgGraph.ensure(appContext) }
-            NpuFgGraph.State.Missing -> SecondaryButton(stringResource(R.string.common_download)) { NpuFgGraph.ensure(appContext) }
         }
     }
 }
@@ -442,7 +454,7 @@ private fun NpuOverview(
             }
             npu?.arch?.takeIf { NpuFgGraph.packagePath(it) != null }?.let {
                 SettingsGroup(stringResource(R.string.frame_gen_title)) {
-                    RifeModelRow()
+                    RifeModelRow(state)
                 }
             }
         },

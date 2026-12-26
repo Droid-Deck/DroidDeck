@@ -183,7 +183,8 @@ object FrameGen {
     fun prepareApply(context: Context, mode: Mode): PreparedApply {
         if (mode.engine == ENGINE_NPU) {
             NpuFgGraph.refresh(context)
-            if (!NpuFgGraph.ready(context)) NpuFgGraph.ensure(context)
+            if (NpuFgGraph.ready(context)) NpuFgGraph.ensureFallback(context)
+            else NpuFgGraph.ensure(context)
             return PreparedApply(mode)
         }
         if (mode.engine != ENGINE_LSFG) return PreparedApply(mode)

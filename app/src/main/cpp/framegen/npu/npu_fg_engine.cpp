@@ -5,6 +5,8 @@
 
 #include <android/hardware_buffer.h>
 #include <android/log.h>
+#include <cerrno>
+#include <ctime>
 #include <fcntl.h>
 #include <pthread.h>
 #include <sys/mman.h>
@@ -40,6 +42,7 @@ constexpr uint32_t kGridInBytes = kGridW * kGridH * 7;
 constexpr uint32_t kGridFlowBytes = kGridW * kGridH * 4 * 2;
 constexpr uint32_t kGridMaskBytes = kGridW * kGridH;
 constexpr uint32_t kMaxGens = 3;
+constexpr int kExecTimeoutMs = 250;
 
 void logf(const char *fmt, ...) {
     char buf[512];
@@ -106,6 +109,7 @@ std::mutex g_config_mu;
 
 struct Engine;
 Engine *g_engine = nullptr;
+std::atomic<bool> g_execHungAny{false};
 
 struct Engine {
     const VkTable *t = nullptr;
@@ -153,6 +157,13 @@ struct Engine {
     wl_fsr4_qnn_multi *pendingHandle = nullptr;
     wl_fsr4_qnn_multi_layout pendingLayout{};
     char loadError[160] = "";
+
+    pthread_t execThread{};
+    bool execStarted = false;
+    pthread_mutex_t execMu = PTHREAD_MUTEX_INITIALIZER;
+    pthread_cond_t execCv = PTHREAD_COND_INITIALIZER;
+    bool execQuit = false, execRequest = false, execDone = false, execOk = false, execHung = false;
+    double execMs = 0;
 
     bool pairReady = false;
     int pairPrevSlot = 0;
@@ -568,6 +579,94 @@ struct Engine {
         if (pending) wl_fsr4_qnn_multi_free(pending);
     }
 
+    void execLoop() {
+        for (;;) {
+            pthread_mutex_lock(&execMu);
+            while (!execRequest && !execQuit) pthread_cond_wait(&execCv, &execMu);
+            if (execQuit && !execRequest) {
+                pthread_mutex_unlock(&execMu);
+                return;
+            }
+            execRequest = false;
+            wl_fsr4_qnn_multi *h = qnn;
+            pthread_mutex_unlock(&execMu);
+            double ms = 0;
+            const bool ok = h && wl_fsr4_qnn_multi_exec(h, &ms);
+            pthread_mutex_lock(&execMu);
+            execOk = ok;
+            execMs = ms;
+            execDone = true;
+            pthread_cond_broadcast(&execCv);
+            pthread_mutex_unlock(&execMu);
+        }
+    }
+
+    static void *execEntry(void *arg) {
+        ((Engine *)arg)->execLoop();
+        return nullptr;
+    }
+
+    bool startExecWorker() {
+        if (pthread_create(&execThread, nullptr, execEntry, this) != 0) return false;
+        execStarted = true;
+        return true;
+    }
+
+    bool stopExecWorker() {
+        pthread_mutex_lock(&execMu);
+        execQuit = true;
+        const bool hung = execHung;
+        const bool started = execStarted;
+        pthread_cond_broadcast(&execCv);
+        pthread_mutex_unlock(&execMu);
+        if (started) {
+            if (hung) pthread_detach(execThread);
+            else pthread_join(execThread, nullptr);
+            execStarted = false;
+        }
+        return hung;
+    }
+
+    int runExec(double *ms) {
+        pthread_mutex_lock(&execMu);
+        if (!execStarted || execHung) {
+            pthread_mutex_unlock(&execMu);
+            return 0;
+        }
+        execRequest = true;
+        execDone = false;
+        pthread_cond_broadcast(&execCv);
+        struct timespec ts{};
+        clock_gettime(CLOCK_REALTIME, &ts);
+        ts.tv_nsec += (long)kExecTimeoutMs * 1000000L;
+        if (ts.tv_nsec >= 1000000000L) {
+            ts.tv_sec += ts.tv_nsec / 1000000000L;
+            ts.tv_nsec %= 1000000000L;
+        }
+        while (!execDone) {
+            if (pthread_cond_timedwait(&execCv, &execMu, &ts) == ETIMEDOUT) break;
+        }
+        const bool done = execDone;
+        const bool ok = execOk;
+        const double elapsed = execMs;
+        if (!done) {
+            execHung = true;
+            execQuit = true;
+            const bool started = execStarted;
+            execStarted = false;
+            pthread_cond_broadcast(&execCv);
+            pthread_mutex_unlock(&execMu);
+            if (started) pthread_detach(execThread);
+            g_execHungAny.store(true);
+            unavailable.store(true);
+            logf("NPU execution exceeded %d ms; frame generation off", kExecTimeoutMs);
+            return -1;
+        }
+        pthread_mutex_unlock(&execMu);
+        if (ms) *ms = elapsed;
+        return ok ? 1 : 0;
+    }
+
     bool releaseImages(bool idle) {
         if (!t || !dev) return true;
         if (idle && t->DeviceWaitIdle && t->DeviceWaitIdle(dev) != VK_SUCCESS) return false;
@@ -792,11 +891,14 @@ struct Engine {
         prevSlot = dstSlot;
         havePrev = true;
         double ms = 0;
-        if (!wl_fsr4_qnn_multi_exec(qnn, &ms)) {
-            failRuns++;
-            if (failRuns >= 3) {
-                logf("NPU execution failed %u times; frame generation off", failRuns);
-                unavailable.store(true);
+        const int exec = runExec(&ms);
+        if (exec != 1) {
+            if (exec == 0) {
+                failRuns++;
+                if (failRuns >= 3) {
+                    logf("NPU execution failed %u times; frame generation off", failRuns);
+                    unavailable.store(true);
+                }
             }
             return 0;
         }
@@ -945,6 +1047,10 @@ void configure(const char *data_dir, const char *graph_path, const char *arch, b
 bool start(const VkTable *table, VkDevice dev, VkPhysicalDevice pd, VkQueue queue, uint32_t qfam) {
     stop();
     if (!table || !dev || !pd || !queue) return false;
+    if (g_execHungAny.load()) {
+        logf("a previous NPU execution stalled; restart DroidDeck to use it again");
+        return false;
+    }
     {
         std::lock_guard<std::mutex> lock(g_config_mu);
         if (!g_config.dir[0] || !g_config.graph[0]) {
@@ -966,8 +1072,15 @@ bool start(const VkTable *table, VkDevice dev, VkPhysicalDevice pd, VkQueue queu
         return false;
     }
     e->started.store(true);
+    if (!e->startExecWorker()) {
+        logf("cannot start the NPU executor");
+        e->releaseVulkan(false);
+        delete e;
+        return false;
+    }
     if (!e->startWorker()) {
         logf("cannot start the RIFE loader");
+        e->stopExecWorker();
         e->releaseVulkan(false);
         delete e;
         return false;
@@ -982,6 +1095,10 @@ void stop() {
     g_engine = nullptr;
     e->started.store(false);
     e->joinWorker();
+    if (e->stopExecWorker()) {
+        logf("NPU execution did not return; keeping its runtime until the app exits");
+        return;
+    }
     if (e->qnn) { wl_fsr4_qnn_multi_free(e->qnn); e->qnn = nullptr; }
     if (!e->releaseVulkan(true)) {
         logf("device wait failed; leaving NPU frame generation resources until device teardown");
@@ -997,6 +1114,10 @@ void deviceLost() {
     g_engine = nullptr;
     e->started.store(false);
     e->joinWorker();
+    if (e->stopExecWorker()) {
+        logf("NPU execution did not return; keeping its runtime until the app exits");
+        return;
+    }
     if (e->qnn) { wl_fsr4_qnn_multi_free(e->qnn); e->qnn = nullptr; }
     // Vulkan resources belong to the lost device; leave them for the device teardown.
     delete e;

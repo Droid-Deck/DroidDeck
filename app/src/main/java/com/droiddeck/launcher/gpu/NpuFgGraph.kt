@@ -30,6 +30,7 @@ object NpuFgGraph {
     private val lock = Any()
     @Volatile private var busy = false
     @Volatile private var verifiedRuntime: String? = null
+    @Volatile private var fallbackBusy = false
     private val mutableState = MutableStateFlow<State>(State.Missing)
     val state: StateFlow<State> = mutableState.asStateFlow()
 
@@ -38,6 +39,7 @@ object NpuFgGraph {
     internal fun systemRuntime(context: Context): Boolean =
         runCatching { UpscaleComponent.npu()?.systemLibs == true }.getOrDefault(false)
     private fun runtimeKey(context: Context, arch: String) = runtimeDir(context).absolutePath + ":" + arch
+    private fun markerFile(context: Context, arch: String) = File(runtimeDir(context), ".verified-$arch")
     fun arch(context: Context): String? =
         runCatching { UpscaleComponent.npuArch() ?: UpscaleComponent.npuOffArch() }.getOrNull()
 
@@ -61,10 +63,57 @@ object NpuFgGraph {
         return File(privateRoot(context), "$a/$MODEL")
     }
 
+    fun modelInstalled(context: Context): Boolean {
+        val a = arch(context) ?: return false
+        val f = File(privateRoot(context), "$a/$MODEL")
+        return f.isFile && f.length() == expectedSize(a)
+    }
+
     private fun qnnReady(context: Context): Boolean {
         val npu = runCatching { UpscaleComponent.npu() }.getOrNull() ?: return false
         return npu.systemLibs ||
             runCatching { UpscaleComponent.filesReady(context, setOf(UpscaleComponent.Group.NPU)) }.getOrDefault(false)
+    }
+
+    private fun markerValid(context: Context, arch: String): Boolean {
+        val wanted = UpscaleComponent.wantedFiles(setOf(UpscaleComponent.Group.NPU), arch)
+        val lines = runCatching { markerFile(context, arch).readLines() }.getOrNull() ?: return false
+        if (lines.firstOrNull() != "v1|$arch") return false
+        val entries = HashMap<String, Pair<Long, Long>>()
+        for (line in lines.drop(1)) {
+            val p = line.split('|')
+            if (p.size != 3) return false
+            val size = p[1].toLongOrNull() ?: return false
+            val mtime = p[2].toLongOrNull() ?: return false
+            entries[p[0]] = size to mtime
+        }
+        if (entries.size != wanted.size) return false
+        return wanted.all { f ->
+            val dst = File(runtimeDir(context), f.relative)
+            val e = entries[f.relative] ?: return false
+            dst.isFile && dst.length() == e.first && dst.lastModified() == e.second
+        }
+    }
+
+    private fun runtimeVerified(context: Context, arch: String): Boolean {
+        val key = runtimeKey(context, arch)
+        if (verifiedRuntime == key) return true
+        if (!markerValid(context, arch)) return false
+        verifiedRuntime = key
+        return true
+    }
+
+    private fun writeMarker(context: Context, arch: String) {
+        val dstRoot = runtimeDir(context)
+        val wanted = UpscaleComponent.wantedFiles(setOf(UpscaleComponent.Group.NPU), arch)
+        val text = buildString {
+            append("v1|").append(arch).append('\n')
+            for (f in wanted) {
+                val dst = File(dstRoot, f.relative)
+                append(f.relative).append('|').append(dst.length()).append('|').append(dst.lastModified()).append('\n')
+            }
+        }
+        runCatching { markerFile(context, arch).apply { parentFile?.mkdirs() }.writeText(text) }
     }
 
     fun ready(context: Context): Boolean {
@@ -72,7 +121,7 @@ object NpuFgGraph {
         if (!qnnReady(context)) return false
         val f = File(privateRoot(context), "$a/$MODEL")
         if (!f.isFile || f.length() != expectedSize(a)) return false
-        return systemRuntime(context) || verifiedRuntime == runtimeKey(context, a)
+        return systemRuntime(context) || runtimeVerified(context, a)
     }
 
     fun refresh(context: Context) {
@@ -125,18 +174,82 @@ object NpuFgGraph {
     }
 
     private fun stageRuntime(context: Context, arch: String): Boolean {
+        if (markerValid(context, arch)) {
+            verifiedRuntime = runtimeKey(context, arch)
+            return true
+        }
         verifiedRuntime = null
         val srcRoot = UpscaleComponent.dataDir(context)
         val dstRoot = runtimeDir(context)
         val wanted = UpscaleComponent.wantedFiles(setOf(UpscaleComponent.Group.NPU), arch)
         for (f in wanted) {
-            if (!stageFile(File(srcRoot, f.relative), File(dstRoot, f.relative), f)) {
-                dstRoot.deleteRecursively()
+            val src = File(srcRoot, f.relative)
+            if (!stageFile(src, File(dstRoot, f.relative), f)) {
+                if (src.isFile) src.delete()
                 return false
             }
         }
+        writeMarker(context, arch)
         verifiedRuntime = runtimeKey(context, arch)
         return true
+    }
+
+    private fun verifyRuntime(context: Context, arch: String): Boolean {
+        if (runtimeVerified(context, arch)) return true
+        val dstRoot = runtimeDir(context)
+        val wanted = UpscaleComponent.wantedFiles(setOf(UpscaleComponent.Group.NPU), arch)
+        for (f in wanted) {
+            val dst = File(dstRoot, f.relative)
+            if (!dst.isFile || dst.length() != f.size || sha256(dst) != f.sha256) return false
+        }
+        writeMarker(context, arch)
+        verifiedRuntime = runtimeKey(context, arch)
+        return true
+    }
+
+    private fun fallbackNeeded(context: Context, arch: String): Boolean =
+        systemRuntime(context) && UpscaleComponent.filesReady(context, setOf(UpscaleComponent.Group.NPU)) &&
+            !runtimeVerified(context, arch)
+
+    fun ensureFallback(context: Context): Boolean {
+        val app = context.applicationContext
+        val a = arch(app) ?: return false
+        if (!fallbackNeeded(app, a)) return true
+        synchronized(lock) {
+            if (busy || fallbackBusy) return false
+            fallbackBusy = true
+        }
+        return try {
+            stageRuntime(app, a)
+        } finally {
+            fallbackBusy = false
+        }
+    }
+
+    private fun startFallback(context: Context) {
+        synchronized(lock) {
+            if (busy || fallbackBusy) return
+            fallbackBusy = true
+        }
+        Thread({
+            try {
+                val a = arch(context)
+                if (a != null && fallbackNeeded(context, a)) stageRuntime(context, a)
+            } finally {
+                fallbackBusy = false
+            }
+        }, "npu-fg-fallback").start()
+    }
+
+    /** Verifies an existing private runtime copy and stages a bundled fallback when one is available. */
+    fun revalidate(context: Context) {
+        val app = context.applicationContext
+        val a = arch(app)
+        if (a != null) {
+            if (!systemRuntime(app)) verifyRuntime(app, a)
+            else if (UpscaleComponent.filesReady(app, setOf(UpscaleComponent.Group.NPU))) stageRuntime(app, a)
+        }
+        refresh(app)
     }
 
     fun delete(context: Context): Boolean {
@@ -154,7 +267,13 @@ object NpuFgGraph {
     /** Fetches the QNN files and the RIFE graph once; safe to call repeatedly. */
     fun ensure(context: Context) {
         val app = context.applicationContext
+        if (UpscaleComponent.npuArch() == null) {
+            if (mutableState.value !is State.Downloading) mutableState.value = State.Missing
+            return
+        }
         if (ready(app)) {
+            val a = arch(app)
+            if (a != null && fallbackNeeded(app, a)) startFallback(app)
             mutableState.value = State.Ready
             return
         }
@@ -178,19 +297,25 @@ object NpuFgGraph {
     private fun install(context: Context): Boolean {
         val a = arch(context) ?: return false
         val target = modelFile(context) ?: return false
+        val modelPresent = target.isFile && target.length() == expectedSize(a)
         if (!UpscaleComponent.ensureNpuFiles(context) || !qnnReady(context)) {
             Log.w(TAG, "QNN files are not ready")
             return false
         }
         if (!systemRuntime(context)) {
-            if (!stageRuntime(context, a)) {
+            var staged = stageRuntime(context, a)
+            if (!staged) {
+                val repaired = UpscaleComponent.ensureNpuFiles(context)
+                if (repaired) staged = stageRuntime(context, a)
+            }
+            if (!staged) {
                 Log.w(TAG, "could not stage a verified copy of the NPU runtime")
                 return false
             }
         } else if (UpscaleComponent.filesReady(context, setOf(UpscaleComponent.Group.NPU))) {
             if (!stageRuntime(context, a)) Log.w(TAG, "could not stage the bundled QNN runtime fallback")
         }
-        if (target.isFile && target.length() == expectedSize(a)) return true
+        if (modelPresent) return true
         val part = File(target.path + ".part")
         target.parentFile?.mkdirs()
         part.delete()
