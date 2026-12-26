@@ -253,6 +253,37 @@ class MachlatorToolTest(unittest.TestCase):
             with self.subTest(line):
                 self.assertEqual((code, ["playing", "\nmachlator: the game ended with %s\n" % line]), self.how_it_ended(script))
 
+    def test_an_earlier_run_never_writes_into_the_log_of_a_later_one(self):
+        if shutil.which("bash") is None or os.name == "nt":
+            self.skipTest("needs bash")
+        self.make_runtime('#!/bin/sh\nfor last; do :; done\necho "playing $last"\nwhile [ ! -e "$HOME/end-$last" ]; do sleep 0.05; done\n[ "$last" = one ] && exit 5\nexit 0\n')
+        launcher = self.tmp / "machlator-tool"
+        launcher.write_text(COMPAT["MAC_LAUNCHER_SH"].replace(COMPAT["MAC_RUNTIME"], str(self.runtime)))
+        launcher.chmod(0o755)
+        log = self.tmp / "compatdata/1562430/machlator/logs/last-run.txt"
+        env = dict(os.environ, STEAM_COMPAT_DATA_PATH=str(self.tmp / "compatdata/1562430"), SteamAppId="1562430",
+                   HOME=str(self.tmp), DD_MACHLATOR_APPS=str(self.tmp / "apps"), DD_MACHLATOR_CLOUD="/nonexistent",
+                   DD_STORE_LAUNCH="/nonexistent")
+        runs = []
+        try:
+            for name in ("one", "two"):
+                runs.append(subprocess.Popen([str(launcher), "waitforexitandrun", name], env=env))
+                for _ in range(200):
+                    if log.is_file() and "playing " + name in log.read_text():
+                        break
+                    time.sleep(0.05)
+            (self.tmp / "end-one").touch()
+            self.assertEqual(5, runs[0].wait(timeout=30))
+            self.assertEqual("playing two\n", log.read_text())
+            (self.tmp / "end-two").touch()
+            self.assertEqual(0, runs[1].wait(timeout=30))
+            self.assertEqual("playing two\n\nmachlator: the game ended with exit code 0\n", log.read_text())
+        finally:
+            for name in ("one", "two"):
+                (self.tmp / ("end-" + name)).touch()
+            for run in runs:
+                run.wait(timeout=30)
+
     def test_a_stop_reaches_the_game_and_is_noted(self):
         self.assertEqual((143, ["playing", "\nmachlator: the game ended with exit code 143 (signal 15 if it was killed) after a stop request\n"]),
                          self.how_it_ended("exec sleep 30\n", stop=True))
