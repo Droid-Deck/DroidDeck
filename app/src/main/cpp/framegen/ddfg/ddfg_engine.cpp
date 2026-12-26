@@ -278,6 +278,11 @@ void Engine::process(VkCommandBuffer cmd, VkImage source, uint32_t w, uint32_t h
     frames_++;
 }
 
+void Engine::setPhases(const float* phases, uint32_t count) {
+    phaseCount_ = phases ? std::min<uint32_t>(count, kMaxGenerations) : 0;
+    for (uint32_t i = 0; i < phaseCount_; ++i) phases_[i] = phases[i];
+}
+
 bool Engine::generateInto(VkCommandBuffer cmd, uint32_t generation, uint32_t count,
                           VkImage targetImage, VkImageView targetView, uint32_t w, uint32_t h) {
     const Slot& curr = ring_[curr_];
@@ -335,7 +340,9 @@ bool Engine::generateInto(VkCommandBuffer cmd, uint32_t generation, uint32_t cou
     dd_.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &toWrite);
 
-    if (!fg_.record(cmd, prev.view, curr.view, targetView, alphaFor(generation, count), gmSlot_,
+    const float alpha = phaseCount_ == count && generation < phaseCount_
+        ? std::clamp(phases_[generation], 0.01f, 0.99f) : alphaFor(generation, count);
+    if (!fg_.record(cmd, prev.view, curr.view, targetView, alpha, gmSlot_,
                     generation, generation > 0, prev.frameId, curr.frameId)) {
         const bool copied = fallbackCopy();
         finishGeneration();

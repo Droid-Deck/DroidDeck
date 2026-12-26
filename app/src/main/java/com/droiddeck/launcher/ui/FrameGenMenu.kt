@@ -308,23 +308,36 @@ internal fun FrameGenMenu(
             }
         }
 
-        if (selectedEngine == FrameGen.ENGINE_ZEROFG) {
+        if (selectedEngine == FrameGen.ENGINE_ZEROFG || selectedEngine == FrameGen.ENGINE_DDFG) {
+            val pacerCanEdit = gameProfileId == null || liveProfile?.gameId == gameProfileId
             val togglePacer = {
-                val enabled = !pacerEnabled
-                FrameGen.setPacer(context, enabled)
-                pacerEnabled = enabled
+                if (pacerCanEdit) {
+                    val enabled = !pacerEnabled
+                    FrameGen.setPacer(context, enabled)
+                    pacerEnabled = enabled
+                }
             }
             OutlinedButton(
                 onClick = togglePacer,
+                enabled = pacerCanEdit,
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
-                    .controllerConfirm(onClick = togglePacer).frameGenFocus(sessionHost),
+                    .controllerConfirm(enabled = pacerCanEdit, onClick = togglePacer).frameGenFocus(sessionHost),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 colors = ButtonDefaults.outlinedButtonColors(
                     containerColor = if (pacerEnabled) colors.primary.copy(alpha = 0.16f) else colors.surface,
                     contentColor = if (pacerEnabled) colors.primary else colors.onSurface,
+                    disabledContentColor = colors.onSurfaceVariant,
                 ),
             ) {
-                Text("ZeroPacer" + if (pacerEnabled) " ✓" else "")
+                Text("ZeroPacer (global)" + if (pacerEnabled) " ✓" else "")
+            }
+            if (!pacerCanEdit) {
+                Text(
+                    "Global setting; unavailable while editing another game's profile.",
+                    color = colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
             }
         }
 

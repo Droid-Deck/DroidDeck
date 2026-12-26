@@ -2028,7 +2028,14 @@ static int place_generated(struct layer *l, int n, int rw, int rh, const struct 
         if (!mapped) { vkp_pass_abort(); hide_clipped_game(); return 0; }
         idx[VKP_FG_MAX_GENERATIONS] = deep ? take_hdr_slot(l, rw, rh, &first_fd)
                                            : take_free_slot(l, rw, rh, AHB_RGBA8, &first_fd);
-        if (idx[VKP_FG_MAX_GENERATIONS] < 0) { vkp_pass_abort(); vkp_framegen_pacer_abort(); log_drop(l); return g_alloc_failed ? -1 : 0; }
+        if (idx[VKP_FG_MAX_GENERATIONS] < 0) {
+            vkp_pass_abort();
+            vkp_framegen_pacer_abort();
+            log_drop(l);
+            /* A paced composed frame has no real-frame slot to present. Tell the compositor
+             * to fall back to the scene instead of treating the skipped frame as success. */
+            return (g_alloc_failed || composed) ? -1 : 0;
+        }
         pthread_mutex_lock(&g_lock);
         l->slots[idx[VKP_FG_MAX_GENERATIONS]].busy = 1;
         pthread_mutex_unlock(&g_lock);

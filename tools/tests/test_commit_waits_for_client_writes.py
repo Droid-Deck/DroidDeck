@@ -54,6 +54,9 @@ static void wl_list_insert_list(struct wl_list *list, struct wl_list *other) {
     other->next->prev = list; other->prev->next = list->next; list->next->prev = other->prev; list->next = other->next;
 }
 static int wl_list_length(const struct wl_list *l) { int n = 0; for (struct wl_list *e = l->next; e != l; e = e->next) n++; return n; }
+#define wl_list_for_each(pos, head, member) \
+    for (pos = wl_container_of((head)->next, pos, member); &pos->member != (head); \
+         pos = wl_container_of(pos->member.next, pos, member))
 #define wl_container_of(ptr, sample, member) (__typeof__(sample))((char *)(ptr) - offsetof(__typeof__(*sample), member))
 
 struct dmabuf_buffer { int fd[4]; int n_planes; int ahb; };
@@ -67,9 +70,11 @@ static void client_destroys(struct wl_resource *r) {
     if (r->listener) { struct wl_listener *l = r->listener; r->listener = NULL; l->notify(l, r); }
 }
 
-static int ready[64], dup_of[64], next_dup = 40, closed[64];
+static int ready[64], dup_of[64], next_dup = 40, closed[64], eintr_once[64];
 static int poll(struct pollfd *p, unsigned n, int timeout) {
     if (n != 1 || timeout != 0 || p->events != POLLIN) { puts("FAIL poll args"); exit(1); }
+    if (eintr_once[p->fd] > 0) { eintr_once[p->fd]--; errno = EINTR; return -1; }
+    p->revents = ready[p->fd] ? POLLIN : 0;
     return ready[p->fd] ? 1 : 0;
 }
 static int fcntl(int fd, int cmd, int arg) { (void)cmd; (void)arg; dup_of[next_dup] = fd; return next_dup++; }
@@ -139,10 +144,20 @@ struct surface {
     struct wl_event_source *waiting_source, *waiting_timer;
     int waiting_fd;
     int64_t waiting_since_ns;
+    struct dmabuf_buffer *dmabuf_buf;
+    struct dd_frame_acquire frame_acquire;
+    int acquire_unwaited;
+    int64_t acquire_unwaited_since_ns;
+    struct wl_list link;
 };
 static void send_toplevel_configure(struct surface *s) { (void)s; }
 struct wl_client;
 static struct surface surf;
+static struct wl_list g_surfaces;
+static void feedback_bound_deferred(struct surface *s) { (void)s; }
+static void schedule_render(void) {}
+static int surface_acquire_ready(struct surface *s);
+static int on_unwaited_timer(void *data);
 
 STATE_STRUCT
 
@@ -181,6 +196,9 @@ static void commit(void) { surface_commit(NULL, NULL); }
 #define CHECK(c, what) do { if (!(c)) { printf("FAIL %s (line %d)\n", what, __LINE__); return 1; } } while (0)
 
 int main(void) {
+    wl_list_init(&g_surfaces);
+    wl_list_init(&surf.link);
+    wl_list_insert(&g_surfaces, &surf.link);
     wl_list_init(&surf.pending_frames); wl_list_init(&surf.pending_feedback);
     wl_list_init(&surf.pending_buffer_destroy.link);
     surf.waiting_fd = -1;
@@ -188,6 +206,14 @@ int main(void) {
     struct wl_resource b1 = {.db = &d1}, b2 = {.db = &d2}, b3 = {.db = &d3}, bz = {.db = &dz};
 
     ready[10] = 1;
+    struct surface acquire_probe = {.dmabuf_buf = &d1, .acquire_unwaited = 1,
+                                    .acquire_unwaited_since_ns = 1};
+    g_unwaited = &acquire_probe;
+    g_unwaited_since_ns = 1;
+    eintr_once[10] = 1;
+    CHECK(surface_acquire_ready(&acquire_probe) && !acquire_probe.acquire_unwaited &&
+          !acquire_probe.acquire_unwaited_since_ns && !g_unwaited && !g_unwaited_since_ns,
+          "production acquire readiness retries EINTR and clears the global mark");
     attach(&b1); frame(); commit();
     CHECK(applies == 1 && applied_buffer == &b1 && applied_frames == 1 && !surf.waiting && n_sources == 0, "ready buffer");
 
@@ -269,6 +295,21 @@ int main(void) {
     clock_ns += 500000000;
     attach(&b2); commit();
     CHECK(applies == 9 && applied_buffer == &b2 && g_perf.commit_wait_limits == 2 && !surf.waiting, "commits past the deadline are applied at once");
+
+    surf.dmabuf_buf = &d3;
+    surf.acquire_unwaited = 1;
+    surf.acquire_unwaited_since_ns = clock_ns;
+    g_unwaited = &surf;
+    g_unwaited_since_ns = clock_ns;
+    ready[12] = 0;
+    g_unwaited_timer = wl_event_loop_add_timer(NULL, on_unwaited_timer, NULL);
+    wl_event_source_timer_update(g_unwaited_timer, 100);
+    CHECK(on_unwaited_timer(NULL) == 0 && g_unwaited == &surf && surf.acquire_unwaited &&
+          g_unwaited_timer->armed_ms == 8 && !g_unwaited_timer->removed,
+          "pending fence keeps the surface unsettled and timer scheduled");
+    ready[12] = 1;
+    CHECK(on_unwaited_timer(NULL) == 0 && !g_unwaited && !surf.acquire_unwaited,
+          "ready fence clears the deferred acquire");
     puts("PASS");
     return 0;
 }
@@ -281,18 +322,125 @@ class CommitWaitsForClientWritesTest(unittest.TestCase):
         if not compiler:
             self.skipTest('A host C compiler is required')
         source = SOURCE.read_text()
+        hit_test = function(source, 'toplevel_at')
+        self.assertIn('if (s == g_unwaited_omitted) continue;', hit_test)
         functions = '\n'.join(re.search(pattern, source, re.M).group(0) for pattern in
-                              (r'^#define COMMIT_WAIT_LIMIT_MS .*$', r'^static struct surface \*g_zero_copy_shown, \*g_unwaited;$')) + '\n' + '\n'.join(
+                              (r'^#define COMMIT_WAIT_LIMIT_MS .*$', r'^static struct surface \*g_zero_copy_shown, \*g_unwaited, \*g_unwaited_omitted;$',
+                               r'^static int64_t g_unwaited_since_ns;$',
+                               r'^static int64_t g_scene_hold_since_ns;$',
+                               r'^#define UNWAITED_BUFFER_LIMIT_NS .*$', r'^static struct wl_event_source \*g_fallback_timer, \*g_unwaited_timer;$')) + '\n' + '\n'.join(
             function(source, name) for name in
             ('note_damage', 'on_state_buffer_destroyed', 'surface_state_take', 'state_unfinished_fd',
              'surface_state_discard', 'surface_state_merge', 'surface_wait_stop', 'surface_wait_end', 'on_commit_ready',
-             'on_commit_wait_limit', 'surface_wait_start', 'surface_commit'))
+             'on_commit_wait_limit', 'surface_wait_start', 'surface_commit', 'settle_unwaited',
+             'surface_acquire_ready', 'on_unwaited_timer'))
         probe = HARNESS.replace('STATE_STRUCT', block(source, 'struct surface_state {')).replace('FUNCTIONS', functions)
         probe = probe.replace('struct surface *s = wl_resource_get_user_data(r);', 'struct surface *s = &surf; (void)r;')
         with tempfile.TemporaryDirectory(prefix='droiddeck-commit-wait-') as temp:
             folder = Path(temp)
             (folder / 'probe.c').write_text(probe)
             built = subprocess.run([compiler, '-std=gnu11', '-Wall', '-Wextra', '-Wno-unused-parameter', '-Wno-unused-function',
+                                    str(folder / 'probe.c'), '-o', str(folder / 'probe')],
+                                   capture_output=True, text=True)
+            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            run = subprocess.run([str(folder / 'probe')], capture_output=True, text=True, timeout=10)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertEqual(run.stdout.strip(), 'PASS')
+
+    def test_unwaited_buffer_never_blocks_or_reads_before_fence_signal(self):
+        source = SOURCE.read_text()
+        settle = function(source, 'settle_unwaited')
+        self.assertIn('poll(&p, 1, 0)', settle)
+        self.assertNotIn('poll(&p, 1, -1)', settle)
+        scene = function(source, 'render_scene')
+        self.assertIn('if (!settle_unwaited() && g_scene_hold_since_ns > 0 &&', scene)
+        self.assertIn('now_ns() - g_scene_hold_since_ns < UNWAITED_BUFFER_LIMIT_NS)', scene)
+        self.assertIn('g_scene_hold_since_ns = 0;', scene)
+        commit_body = function(source, 'surface_commit')
+        self.assertIn('if (g_scene_hold_since_ns <= 0) g_scene_hold_since_ns = now_ns();', commit_body)
+        self.assertIn('g_dirty = 1;', scene)
+        self.assertIn('g_fallback_armed = 1;', scene)
+        self.assertIn('wl_event_source_timer_update(g_fallback_timer, 8);', scene)
+        self.assertIn('if (framegen && li >= 0) settle_unwaited();', scene)
+        settle = function(source, 'settle_unwaited')
+        self.assertIn('poll(&p, 1, 0)', settle)
+        self.assertNotIn('poll(&p, 1, -1)', settle)
+        add_surface = function(source, 'add_surface')
+        self.assertIn('s->acquire_unwaited && !surface_acquire_ready(s)', add_surface)
+        self.assertIn('g_unwaited_omitted = s;', add_surface)
+        self.assertIn('return;', add_surface)
+        commit = function(source, 'surface_commit')
+        self.assertIn('if (g_unwaited != s || g_unwaited_since_ns <= 0)', commit)
+        self.assertIn('else if (!s->acquire_unwaited)', source)
+        self.assertIn('g_pace.undrawn += feedback_discard_all(&s->feedback);', source)
+        bound_feedback = function(source, 'feedback_bound_deferred')
+        self.assertIn('#define DEFERRED_FEEDBACK_LIMIT 64', source)
+        self.assertIn('g_pace.undrawn += feedback_discard_all(&s->feedback);', bound_feedback)
+        self.assertNotIn('wp_presentation_feedback_send_discarded(fb);', bound_feedback)
+        self.assertIn('feedback_bound_deferred(s);', commit)
+        touch_target = function(source, 'touch_target_at')
+        self.assertIn('g_desktop != g_unwaited_omitted', touch_target)
+        self.assertIn('g_grab != g_unwaited_omitted', touch_target)
+        self.assertIn('g_key_target != g_unwaited_omitted ? g_key_target : NULL', touch_target)
+        self.assertIn('struct surface *target = g_touch_points[id].surface;', function(source, 'touch_motion'))
+        self.assertIn('struct surface *target = g_touch_points[id].surface;', function(source, 'touch_up'))
+        self.assertIn('schedule_render();', settle)
+        self.assertIn('s->redraw_pending = 1;', function(source, 'surface_acquire_ready'))
+        self.assertIn('s->redraw_pending = 1;', settle)
+        apply = function(source, 'surface_state_apply')
+        self.assertIn('s->redraw_pending = 0;', apply)
+        self.assertIn('wl_list_for_each(s, &g_surfaces, link) s->redraw_pending = 0;', scene)
+        self.assertIn('if (s->redraw_pending) {', scene)
+        self.assertIn('g_dirty = 1;', scene)
+        self.assertIn('settle_unwaited();\n            rendered = (fifo_result', scene)
+
+        compiler = shutil.which(os.environ.get('CC', 'cc'))
+        if not compiler:
+            self.skipTest('A host C compiler is required')
+        harness = r'''
+#include <errno.h>
+#include <stdint.h>
+#include <stdio.h>
+#define POLLIN 1
+struct pollfd { int fd; short events, revents; };
+struct dmabuf_buffer { int fd[2]; int n_planes; };
+struct dd_frame_acquire { int fd; };
+struct surface { struct dmabuf_buffer *dmabuf_buf; struct dd_frame_acquire frame_acquire; int acquire_unwaited; int redraw_pending; int64_t acquire_unwaited_since_ns; };
+static struct surface *g_unwaited, *g_unwaited_omitted;
+static int64_t g_unwaited_since_ns = 1;
+static void schedule_render(void) {}
+#define UNWAITED_BUFFER_LIMIT_NS 100000000LL
+static int ready[16];
+static int64_t elapsed_ms;
+static int64_t now_ns(void) { return elapsed_ms * 1000000; }
+static int dd_frame_acquire_fd(const struct dd_frame_acquire *f) { return f->fd; }
+static int poll(struct pollfd *p, unsigned long n, int timeout) {
+    if (n != 1 || timeout != 0) return -1;
+    if (ready[p->fd]) { p->revents = POLLIN; return 1; }
+    elapsed_ms += 101;
+    p->revents = 0;
+    return 0;
+}
+SETTLE
+int main(void) {
+    struct dmabuf_buffer db = {{10, 11}, 2};
+    struct surface s = {&db, {12}};
+    g_unwaited = &s;
+    if (settle_unwaited() || g_unwaited != &s || elapsed_ms < 101) return 1;
+    ready[12] = ready[10] = 1;
+    ready[11] = 0;
+    if (settle_unwaited() || g_unwaited != &s) return 2;
+    ready[11] = 1;
+    if (!settle_unwaited() || g_unwaited != NULL) return 3;
+    puts("PASS");
+    return 0;
+}
+'''
+        probe = harness.replace('SETTLE', settle)
+        with tempfile.TemporaryDirectory(prefix='droiddeck-unwaited-fence-') as temp:
+            folder = Path(temp)
+            (folder / 'probe.c').write_text(probe)
+            built = subprocess.run([compiler, '-std=gnu11', '-Wall', '-Wextra', '-Wno-unused-parameter',
                                     str(folder / 'probe.c'), '-o', str(folder / 'probe')],
                                    capture_output=True, text=True)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
@@ -310,7 +458,7 @@ class CommitWaitsForClientWritesTest(unittest.TestCase):
         text = '\n'.join(body)
         self.assertIn('if (hdr_route == 1 || hdr_route == 2) settle_unwaited();', text)
         self.assertIn('settle_unwaited();\n        render_stream();', text)
-        self.assertIn('if ((r == 0 || copy_chosen) && !fg_pass) g_zero_copy_shown = ls;\n        else settle_unwaited();', text)
+        self.assertIn('if (r == 0 && !copy_chosen && (!fg_pass || generated < 0)) g_zero_copy_shown = ls;\n        else settle_unwaited();', text)
 
 if __name__ == '__main__':
     unittest.main()

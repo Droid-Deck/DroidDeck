@@ -153,6 +153,7 @@ class SessionControlDesignTest {
                         onPick = {},
                         gameProfileId = "8400",
                         hasGameOverride = true,
+                        liveProfile = FrameGen.Profile("8400", FrameGen.Mode(FrameGen.ENGINE_ZEROFG, 2)),
                         sessionHost = rememberMenuHost(),
                     )
                 }
@@ -173,7 +174,23 @@ class SessionControlDesignTest {
     }
 
     @Test
-    fun adaptiveSwitchSwapsMultipliersForTargetsAndZeroPacerOnlyShowsForZeroFg() {
+    fun globalPacerCannotBeChangedWhileEditingAnotherGameProfile() {
+        compose.setContent {
+            DroidDeckTheme {
+                FrameGenMenu(
+                    mode = FrameGen.Mode(FrameGen.ENGINE_DDFG, 2),
+                    lossless = Lossless.State.NONE,
+                    onPick = {},
+                    gameProfileId = "8400",
+                )
+            }
+        }
+        compose.onNodeWithText("ZeroPacer (global)", substring = true).assertIsNotEnabled()
+        compose.onNodeWithText("unavailable while editing another game's profile", substring = true).assertExists()
+    }
+
+    @Test
+    fun adaptiveSwitchSwapsTargetsAndShowsThePacerForSupportedEngines() {
         val mode = mutableStateOf(FrameGen.Mode(FrameGen.ENGINE_LSFG, 3))
         compose.setContent {
             DroidDeckTheme {
@@ -197,6 +214,9 @@ class SessionControlDesignTest {
         mode.value = FrameGen.Mode(FrameGen.ENGINE_ZEROFG, 2)
         compose.onNodeWithText("ZeroPacer", substring = true).assertExists()
         compose.onNodeWithTag("framegen-adaptive").assertDoesNotExist()
+
+        mode.value = FrameGen.Mode(FrameGen.ENGINE_DDFG, 2)
+        compose.onNodeWithText("ZeroPacer", substring = true).assertExists()
     }
 
     @Test
