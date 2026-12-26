@@ -673,19 +673,6 @@ jobs:
           name: xbox-arm64
           path: app/src/main/assets/linuxfs/usr/local/lib/droiddeck-xbox
 
-      - name: Cache checksum-pinned pack inputs
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cache/droiddeck-pack-inputs
-            ~/.cache/droiddeck-build
-          key: pack-inputs-v2-${{ hashFiles('tools/packs/build.sh', 'tools/packs/fetch-verified.sh', 'tools/packs/tracking/release.env', 'tools/packs/zstd/release.env', 'tools/powervr/release.json') }}
-          restore-keys: pack-inputs-v2-
-      - name: Build the add-on packs
-        run: |
-          python3 tools/powervr/fetch.py
-          bash tools/packs/build.sh app/build/packs
-
       - name: Pin the Syncthing source
         id: syncthing-src
         run: |
@@ -709,6 +696,19 @@ jobs:
           set -euo pipefail
           export NDK="$ANDROID_HOME/ndk/$NDK_VERSION"
           tools/syncthing/build.sh app/src/main/jniLibs/arm64-v8a
+
+      - name: Cache checksum-pinned pack inputs
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/droiddeck-pack-inputs
+            ~/.cache/droiddeck-build
+          key: pack-inputs-v3-${{ hashFiles('tools/packs/build.sh', 'tools/packs/fetch-verified.sh', 'tools/packs/tracking/release.env', 'tools/packs/webrtc/release.env', 'tools/packs/zstd/release.env', 'tools/powervr/release.json', 'tools/mali-xwayland/release.json') }}
+          restore-keys: pack-inputs-v3-
+      - name: Build the add-on packs
+        run: |
+          python3 tools/powervr/fetch.py
+          bash tools/packs/build.sh app/build/packs
 
       - name: Check the proot pack pin against this build
         run: |

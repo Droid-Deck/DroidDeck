@@ -55,7 +55,23 @@ object SessionFiles {
         "etc/xdg/fastfetch/config.jsonc" to "etc/xdg/fastfetch/config.jsonc",
     )
 
-    private val maliXwaylandFiles = (listOf(
+    private val vrEntries = (listOf(
+        "droiddeck/bin/linuxarm64/driver_droiddeck.so",
+        "droiddeck/bin/linuxarm64/xr-display-mode",
+        "droiddeck/driver.vrdrivermanifest",
+        "droiddeck/resources/settings/default.vrsettings",
+        "layer/libVkLayer_droiddeck_vr.so",
+        "layer/libdroiddeck_vr_scheduling.so",
+        "layer/VK_LAYER_DROIDDECK_vr.json",
+    ) + listOf("left", "right").flatMap { side ->
+        val name = "droiddeck_hand_$side"
+        listOf("$name.json", "hand.mtl", "hand.png", "hand_open.obj", "hand_fist.obj", "thumb_index_open.obj",
+            "thumb_index_pinch.obj").map { "droiddeck/resources/rendermodels/$name/$it" } +
+            "droiddeck/resources/rendermodels/${name}_xr/${name}_xr.json"
+    }).map { it to "usr/local/lib/droiddeck-vr/$it" } +
+        listOf("layer/VK_LAYER_DROIDDECK_vr_implicit.json" to "usr/share/vulkan/implicit_layer.d/droiddeck_vr.json")
+
+    internal val maliXwaylandFiles = (listOf(
         "libgallium-26.0.8.so", "libgbm.so.1", "libEGL_mesa.so.0", "libGLX_mesa.so.0",
         "dri/zink_dri.so", "gbm/dri_gbm.so", "libdroiddeck-server-env.so",
     ).map { "usr/local/lib/droiddeck-x11-mesa-26.0.8/$it" } +
@@ -313,23 +329,6 @@ object SessionFiles {
         val msitools = listOf("msiinfo", "cabextract", "7z", "7z.so", "libmsi-1.0.so.0", "libgsf-1.so.114", "libgcab-1.0.so.0")
             .map { "usr/local/lib/droiddeck-msitools/$it" } +
             listOf("NOTICE", "GPL-2", "GPL-3", "LGPL-2.1", "7zip-License", "7zip-unRarLicense").map { "usr/local/share/licenses/droiddeck-msitools/$it" }
-        val handModels = listOf("left", "right").flatMap { side ->
-            val name = "droiddeck_hand_$side"
-            listOf("$name.json", "hand.mtl", "hand.png", "hand_open.obj", "hand_fist.obj", "thumb_index_open.obj",
-                "thumb_index_pinch.obj").map { "droiddeck/resources/rendermodels/$name/$it" } +
-                "droiddeck/resources/rendermodels/${name}_xr/${name}_xr.json"
-        }
-        val vr = (listOf(
-            "droiddeck/bin/linuxarm64/driver_droiddeck.so",
-            "droiddeck/bin/linuxarm64/xr-display-mode",
-            "droiddeck/driver.vrdrivermanifest",
-            "droiddeck/resources/settings/default.vrsettings",
-            "layer/libVkLayer_droiddeck_vr.so",
-            "layer/libdroiddeck_vr_scheduling.so",
-            "layer/VK_LAYER_DROIDDECK_vr.json",
-        ) + handModels).map { "usr/local/lib/droiddeck-vr/$it" to "usr/local/lib/droiddeck-vr/$it" } +
-            listOf("usr/local/lib/droiddeck-vr/layer/VK_LAYER_DROIDDECK_vr_implicit.json" to
-                "usr/share/vulkan/implicit_layer.d/droiddeck_vr.json")
         // HUD GPU load where Android hides it (GpuStatsComponent.guestEnv turns the layer on).
         val gpuLoad = listOf(
             "usr/local/lib/droiddeck-gpuload/libVkLayer_droiddeck_gpuload.so" to "usr/local/lib/droiddeck-gpuload/libVkLayer_droiddeck_gpuload.so",
@@ -376,8 +375,9 @@ object SessionFiles {
             "usr/local/lib/droiddeck-snapshot/libvkshim.so" to "usr/local/lib/droiddeck-snapshot/libvkshim.so",
             "usr/local/lib/droiddeck-snapshot/vkshim_icd.json" to "usr/local/lib/droiddeck-snapshot/vkshim_icd.json",
             LSE_EMU to LSE_EMU,
-        ) + mangoapp + xclipse.map { it to it } + maliCompat + msitools.map { it to it } + vr + gpuLoad + upscaleLayer + fexPreloads + shaderReplay).filter { (asset, _) -> bundled(context, asset) }
-        val all = files + desktopAssets(DesktopCatalog.desktopInstalled(root)) + optional
+        ) + mangoapp + xclipse.map { it to it } + maliCompat + msitools.map { it to it } + gpuLoad + upscaleLayer + fexPreloads + shaderReplay).filter { (asset, _) -> bundled(context, asset) }
+        val desktopInstalled = DesktopCatalog.desktopInstalled(root)
+        val all = files + (if (desktopInstalled) DESKTOP_FILES.asList() else emptyList()) + optional
         val ledger = StageLedger(File(root, STAGED_LEDGER), apkIdentity(context))
         for ((asset, relative) in all) {
             val target = File(root, relative)
@@ -397,6 +397,8 @@ object SessionFiles {
             }
             if (installed) ledger.staged(relative, target) else Log.e(TAG, "$relative NOT staged")
         }
+        if (desktopInstalled && DeviceSupport.mali()) stageMaliXwaylandFiles(context, root, ledger)
+        stageVrEntries(context, root, vrEntries, ledger)
         File(root, "usr/local/bin/bannerlator-steam-compat").delete()
         LegacyNames.migrateRootfs(root)
         ComponentsManager.migrateLaunchDir(context)
@@ -519,10 +521,68 @@ object SessionFiles {
         seen?.let { SessionPrefs.setBootMovieSteamSeen(context, it) }
     }
 
+    fun stageVr(context: Context, root: File) = synchronized(STAGE_LOCK) {
+        val ledger = StageLedger(File(root, STAGED_LEDGER), apkIdentity(context), partial = true)
+        stageVrEntries(context, root, vrEntries, ledger)
+        ledger.save()
+    }
+
+    private fun stageMaliXwaylandFiles(context: Context, root: File, ledger: StageLedger) {
+        val packDir = AddonPack.MALI_XWAYLAND.takeIf { it.installed(context) }?.dir(context)
+        for ((asset, relative) in maliXwaylandFiles) {
+            val target = File(root, relative)
+            if (ledger.current(relative, target)) continue
+            val packed = packDir?.let { File(it, "linuxfs/$asset") }?.takeIf { it.isFile }
+            if (packed == null && !bundled(context, asset)) continue
+            val staged = File(target.parentFile, target.name + ".staged")
+            var installed = false
+            try {
+                target.parentFile?.mkdirs()
+                (packed?.inputStream() ?: context.assets.open("linuxfs/$asset")).use { input ->
+                    staged.outputStream().use { output -> FileUtils.copy(input, output) }
+                }
+                installed = staged.setExecutable(true, false) && staged.renameTo(target)
+            } catch (e: Exception) {
+                Log.w(TAG, "could not stage $relative", e)
+            } finally {
+                if (!installed) staged.delete()
+            }
+            if (installed) ledger.staged(relative, target) else Log.e(TAG, "$relative NOT staged")
+        }
+    }
+
+    private fun stageVrEntries(context: Context, root: File, entries: List<Pair<String, String>>, ledger: StageLedger) {
+        val packDir = AddonPack.VR.takeIf { it.installed(context) }?.dir(context)
+        for ((packRel, relative) in entries) {
+            val target = File(root, relative)
+            if (ledger.current(relative, target)) continue
+            val packed = packDir?.let { File(it, packRel) }?.takeIf { it.isFile }
+            val assetRel = "usr/local/lib/droiddeck-vr/$packRel"
+            if (packed == null && !bundled(context, assetRel)) continue
+            val staged = File(target.parentFile, target.name + ".staged")
+            var installed = false
+            try {
+                target.parentFile?.mkdirs()
+                (packed?.inputStream() ?: context.assets.open("linuxfs/$assetRel")).use { input ->
+                    staged.outputStream().use { output -> FileUtils.copy(input, output) }
+                }
+                installed = staged.setExecutable(true, false) && staged.renameTo(target)
+            } catch (e: Exception) {
+                Log.w(TAG, "could not stage $relative", e)
+            } finally {
+                if (!installed) staged.delete()
+            }
+            if (installed) ledger.staged(relative, target) else Log.e(TAG, "$relative NOT staged")
+        }
+    }
+
     private fun stageImeFiles(context: Context, root: File, ledger: StageLedger) {
+        val packDir = AddonPack.IME.takeIf { it.installed(context) }?.dir(context)
+        if (packDir == null && AddonPack.IME.available) return
         val entries = LinkedHashMap<String, Int>()
         try {
-            val text = context.assets.open("linuxfs/$IME_MANIFEST").bufferedReader().use { it.readText() }
+            val text = packDir?.let { File(it, IME_MANIFEST) }?.takeIf { it.isFile }?.readText()
+                ?: context.assets.open("linuxfs/$IME_MANIFEST").bufferedReader().use { it.readText() }
             val files = JSONObject(text).getJSONObject("files")
             for (name in files.keys()) {
                 entries[name] = files.optJSONObject(name)?.optString("mode").orEmpty().toIntOrNull(8) ?: IME_DEFAULT_MODE
@@ -535,11 +595,12 @@ object SessionFiles {
         for ((relative, mode) in entries) {
             val target = File(root, relative)
             if (ledger.current(relative, target)) continue
+            val packed = packDir?.let { File(it, relative) }?.takeIf { it.isFile }
             val staged = File(target.parentFile, target.name + ".staged")
             var installed = false
             try {
                 target.parentFile?.mkdirs()
-                context.assets.open("linuxfs/$relative").use { input ->
+                (packed?.inputStream() ?: context.assets.open("linuxfs/$relative")).use { input ->
                     staged.outputStream().use { output -> FileUtils.copy(input, output) }
                 }
                 installed = staged.setReadable(true, false) &&
@@ -588,12 +649,12 @@ object SessionFiles {
         return "${apk.path} ${apk.length()} ${apk.lastModified()}"
     }
 
-    private class StageLedger(private val file: File, private val identity: String) {
+    private class StageLedger(private val file: File, private val identity: String, partial: Boolean = false) {
         private val before: Map<String, String> = FileUtils.readString(file)?.lines()
             ?.takeIf { it.firstOrNull() == identity }
             ?.drop(1)?.mapNotNull { line -> line.split('\t').takeIf { it.size == 2 }?.let { it[0] to it[1] } }?.toMap()
             .orEmpty()
-        private val after = LinkedHashMap<String, String>()
+        private val after = if (partial) LinkedHashMap(before) else LinkedHashMap()
 
         fun current(relative: String, target: File): Boolean {
             val mark = mark(target) ?: return false

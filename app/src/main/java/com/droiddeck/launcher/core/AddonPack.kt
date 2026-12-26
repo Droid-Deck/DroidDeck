@@ -70,6 +70,7 @@ internal class AddonPack(
             .also { mutableState.value = it }
     }
 
+    @JvmOverloads
     fun ensure(context: Context, onReady: (Context) -> Unit = {}) = ensure(context, true, onReady)
 
     private fun ensure(context: Context, wait: Boolean, onReady: (Context) -> Unit = {}) {
@@ -129,6 +130,25 @@ internal class AddonPack(
             return false
         }
         val root = root(context).apply { mkdirs() }
+        // The bottom desktop runs in a separate process. Keep its lock outside pack cleanup.
+        return synchronized(installLocks.computeIfAbsent(name) { Any() }) {
+            File(root.parentFile, ".$name.lock").outputStream().channel.use { channel ->
+                var remaining = 120
+                var held = channel.tryLock()
+                while (held == null) {
+                    if (!patient && --remaining == 0) {
+                        failure = "timed out waiting for another installer"
+                        return false
+                    }
+                    Thread.sleep(250)
+                    held = channel.tryLock()
+                }
+                held.use { installed(context) || installLocked(context, root) }
+            }
+        }
+    }
+
+    private fun installLocked(context: Context, root: File): Boolean {
         val archive = File(root, "$sha256.tar.zst")
         val problems = mutableListOf<String>()
         val downloaded = bundled(context, archive) || urls.any { url ->
@@ -180,6 +200,7 @@ internal class AddonPack(
         private const val REPO = "Droid-Deck/DroidDeck-Components"
         private const val PR_REPO = "Droid-Deck/DroidDeck-CI"
         const val COMPLETE = ".complete"
+        private val installLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
         @JvmField
@@ -212,5 +233,25 @@ internal class AddonPack(
         /** The Machlator runtime for macOS arm64 games (tools/packs/machlator), staged by MacGames. */
         val MACHLATOR = AddonPack("machlator", BuildConfig.PACK_MACHLATOR_SHA256, BuildConfig.PACK_MACHLATOR_SIZE,
             listOf("version", "machlator"))
+        val SYNCTHING = AddonPack("syncthing", BuildConfig.PACK_SYNCTHING_SHA256, BuildConfig.PACK_SYNCTHING_SIZE,
+            listOf("libsyncthingnative.so"))
+        val WEBRTC = AddonPack("webrtc", BuildConfig.PACK_WEBRTC_SHA256, BuildConfig.PACK_WEBRTC_SIZE,
+            listOf("libjingle_peerconnection_so.so"))
+        @JvmField
+        val TURNIP = AddonPack("turnip", BuildConfig.PACK_TURNIP_SHA256, BuildConfig.PACK_TURNIP_SIZE, listOf(
+            "adrenotools-turnip25.1.0.tzst", "adrenotools-turnip-sdk36.tzst",
+            "adrenotools-turnip25.1.0-quest1.tzst", "adrenotools-turnip26.3.0-a6xx.tzst",
+            "adrenotools-turnip26.3.0-quest2.tzst"))
+        val MALI_XWAYLAND = AddonPack("mali-xwayland", BuildConfig.PACK_MALI_XWAYLAND_SHA256, BuildConfig.PACK_MALI_XWAYLAND_SIZE, listOf(
+            "linuxfs/usr/local/lib/droiddeck-x11-mesa-26.0.8/libgallium-26.0.8.so",
+            "linuxfs/usr/local/libexec/droiddeck-panvk-x11/Xwayland"))
+        val DESKTOP_REMOVAL = AddonPack("desktop-removal", BuildConfig.PACK_DESKTOP_REMOVAL_SHA256, BuildConfig.PACK_DESKTOP_REMOVAL_SIZE, listOf(
+            "lxqt-r1.tsv.gzip", "kde-remove.tsv.gzip", "kde-keep.txt.gzip", "emulators-keep.txt.gzip",
+            "versions.txt", "sources.json"))
+        val VR = AddonPack("vr", BuildConfig.PACK_VR_SHA256, BuildConfig.PACK_VR_SIZE, listOf(
+            "droiddeck/bin/linuxarm64/driver_droiddeck.so", "layer/libVkLayer_droiddeck_vr.so"))
+        @JvmField
+        val IME = AddonPack("ime", BuildConfig.PACK_IME_SHA256, BuildConfig.PACK_IME_SIZE, listOf(
+            "usr/local/share/droiddeck/ime-files.json", "usr/local/lib/droiddeck-ime/ibus-engine-pinyin"))
     }
 }

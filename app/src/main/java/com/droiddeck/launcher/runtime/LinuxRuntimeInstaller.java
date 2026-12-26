@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.runtime;
 
 import com.droiddeck.launcher.core.AddonPack;
+import com.droiddeck.launcher.core.Pinyin;
 import android.content.Context;
 import android.util.Log;
 
@@ -405,9 +406,20 @@ public final class LinuxRuntimeInstaller {
         }
         String downloading = context.getString(R.string.rtinst_downloading);
         if (listener != null) listener.onProgress(Step.DOWNLOADING, downloading, 0);
-        return AddonPack.PROOT.await(context, () -> true, packProgress(listener, downloading))
-                && AddonPack.DIRECTAUDIO.await(context, () -> true, packProgress(listener, downloading))
-                && LinuxRuntime.isInstalled(context);
+        boolean adreno = com.droiddeck.launcher.core.DeviceSupport.INSTANCE.adreno();
+        if (!AddonPack.PROOT.await(context, () -> true, packProgress(listener, downloading))
+                || !AddonPack.DIRECTAUDIO.await(context, () -> true, packProgress(listener, downloading))) {
+            return false;
+        }
+        if (adreno && AddonPack.TURNIP.getAvailable() && !AddonPack.TURNIP.installed(context)
+                && !AddonPack.TURNIP.await(context, () -> true, packProgress(listener, downloading))) {
+            Log.w(TAG, "Turnip pack unavailable during packs-only repair: " + AddonPack.TURNIP.getFailure());
+        }
+        if (Pinyin.needsDownload(context)
+                && !AddonPack.IME.await(context, () -> true, packProgress(listener, downloading))) {
+            Log.w(TAG, "IME pack unavailable during packs-only repair: " + AddonPack.IME.getFailure());
+        }
+        return LinuxRuntime.isInstalled(context);
     }
 
     private static boolean installOnce(Context context, Release release, ProgressListener listener) {
@@ -421,9 +433,14 @@ public final class LinuxRuntimeInstaller {
             emptyTrash(LinuxRuntime.rootDir(context).getParentFile());
             String downloading = context.getString(R.string.rtinst_downloading);
             RuntimeAutoUpdate.downloading(context, release.version, true);
+            boolean needTurnip = com.droiddeck.launcher.core.DeviceSupport.INSTANCE.adreno()
+                    && AddonPack.TURNIP.getAvailable() && !AddonPack.TURNIP.installed(context);
+            boolean needIme = Pinyin.needsDownload(context);
             long prootSize = LinuxRuntime.patchedProot(context) || AddonPack.PROOT.installed(context) ? 0L : AddonPack.PROOT.getSize();
             long audioSize = AddonPack.DIRECTAUDIO.installed(context) ? 0L : AddonPack.DIRECTAUDIO.getSize();
-            CombinedDownload download = new CombinedDownload(listener, downloading, prootSize + audioSize + release.size,
+            long turnipSize = needTurnip ? AddonPack.TURNIP.getSize() : 0L;
+            long imeSize = needIme ? AddonPack.IME.getSize() : 0L;
+            CombinedDownload download = new CombinedDownload(listener, downloading, prootSize + audioSize + turnipSize + imeSize + release.size,
                     Downloader.completedBytes(archive, release.sha256));
             download.part(0L, 0f);
             if (!LinuxRuntime.patchedProot(context) && !AddonPack.PROOT.await(context, () -> true, download.pack(prootSize))
@@ -437,6 +454,18 @@ public final class LinuxRuntimeInstaller {
                 return fail("Cannot download DirectAudio", AddonPack.DIRECTAUDIO.getFailure());
             }
             download.done(audioSize);
+            if (needTurnip) {
+                if (!AddonPack.TURNIP.await(context, () -> true, download.pack(turnipSize))) {
+                    Log.w(TAG, "Turnip pack unavailable during runtime install: " + AddonPack.TURNIP.getFailure());
+                }
+                download.done(turnipSize);
+            }
+            if (needIme) {
+                if (!AddonPack.IME.await(context, () -> true, download.pack(imeSize))) {
+                    Log.w(TAG, "IME pack unavailable during runtime install: " + AddonPack.IME.getFailure());
+                }
+                download.done(imeSize);
+            }
             boolean ok = Downloader.downloadFile(release.url, archive, true, release.sha256, (fraction) -> {
                 if (fraction >= 0) download.lastPart(release.size, fraction);
             });

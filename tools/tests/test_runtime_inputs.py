@@ -27,6 +27,15 @@ class RuntimeInputsTest(unittest.TestCase):
         component_check = patch.object(runtime, 'verify_powervr')
         component_check.start()
         self.addCleanup(component_check.stop)
+        self.mali_fixture = {
+            'linuxfs/usr/local/lib/droiddeck-x11-mesa-26.0.8/libgallium-26.0.8.so': b'mesa',
+            'linuxfs/usr/local/libexec/droiddeck-panvk-x11/Xwayland': b'xwayland',
+            'linuxfs/usr/local/lib/droiddeck-x11-mesa-26.0.8/libEGL_mesa.so.0': b'egl',
+        }
+        mali_digests = {k: hashlib.sha256(v).hexdigest() for k, v in self.mali_fixture.items()}
+        mali_check = patch.object(runtime, 'mali_expected_digests', return_value=mali_digests)
+        mali_check.start()
+        self.addCleanup(mali_check.stop)
         paths = runtime.outputs(self.root)
         for name in runtime.required():
             path = self.root / paths.get(name, 'app/src/main/' + name)
@@ -57,7 +66,11 @@ class RuntimeInputsTest(unittest.TestCase):
         path.write_bytes(subprocess.run(['zstd', '-q', '-c'], input=stream.getvalue(), capture_output=True, check=True).stdout)
 
     def packs(self):
-        self.pack('tracking', {library.rsplit('/', 1)[1]: b'library' for library in runtime.PACKED_LIBRARIES})
+        by_pack = {}
+        for library, pack_name in runtime.PACKED_LIBRARIES.items():
+            by_pack.setdefault(pack_name, {})[library.rsplit('/', 1)[1]] = b'library'
+        for pack_name, files in by_pack.items():
+            self.pack(pack_name, files)
         proot = {}
         for name, (pack, rel) in runtime.PACKED_FILES.items():
             proot[rel] = (self.root / runtime.outputs(self.root)[name]).read_bytes()
@@ -66,13 +79,23 @@ class RuntimeInputsTest(unittest.TestCase):
         self.pack('proot', proot)
         self.pack('butler', {'butler': b'butler', '7z.so': b'7z', 'libc7zip.so': b'c7zip', 'version': b'15.32.0'})
         self.pack('machlator', {'machlator': b'machlator', 'version': b'linux-0.3.58-1'})
+        self.pack('mali-xwayland', self.mali_fixture)
+        out = runtime.outputs(self.root)
+        ime_files = {}
+        for name, rel_path in out.items():
+            ime_rel = runtime.ime_packed_member(name)
+            if ime_rel is not None:
+                ime_files[ime_rel] = (self.root / rel_path).read_bytes()
+        self.pack('ime', ime_files)
         for prefix, name in runtime.PACKED.items():
-            base = self.root / 'app/src/main' / prefix
-            self.pack(name, {path.relative_to(base).as_posix(): path.read_bytes() for path in base.rglob('*') if path.is_file()})
+            files = {k[len(prefix):]: (self.root / v).read_bytes() for k, v in out.items() if k.startswith(prefix)}
+            self.pack(name, files)
 
     @staticmethod
     def in_apk(name):
-        return name not in runtime.PACKED_FILES and not any(name.startswith(prefix) for prefix in runtime.PACKED)
+        return (name not in runtime.PACKED_FILES
+                and runtime.ime_packed_member(name) is None
+                and not any(name.startswith(prefix) for prefix in runtime.PACKED))
 
     def audio(self, names):
         stream = io.BytesIO()
@@ -432,9 +455,25 @@ class RuntimeInputsTest(unittest.TestCase):
             runtime.check_apk(apk, self.root)
 
     def test_an_apk_still_carrying_tracking_libraries_is_rejected(self):
-        apk = self.current_apk(self.root / 'bundled.apk', {runtime.PACKED_LIBRARIES[0]: b'library'})
-        with self.assertRaisesRegex(ValueError, 'tracking pack provides'):
-            runtime.check_apk(apk, self.root)
+        for library, pack in runtime.PACKED_LIBRARIES.items():
+            with self.subTest(library=library):
+                apk = self.current_apk(self.root / 'bundled.apk', {library: b'library'})
+                with self.assertRaisesRegex(ValueError, f'{pack} pack provides'):
+                    runtime.check_apk(apk, self.root)
+
+    def test_an_apk_still_carrying_newly_packed_assets_is_rejected(self):
+        cases = [
+            ('assets/graphics_driver/adrenotools-turnip25.1.0.tzst', 'turnip'),
+            ('assets/desktop-removal/kde-remove.tsv.gzip', 'desktop-removal'),
+            ('assets/linuxfs/usr/local/lib/droiddeck-vr/droiddeck/bin/linuxarm64/driver_droiddeck.so', 'vr'),
+            ('assets/linuxfs/usr/local/lib/droiddeck-ime/ibus-engine-pinyin', 'ime'),
+            ('assets/linuxfs/usr/local/lib/droiddeck-x11-mesa-26.0.8/libgallium-26.0.8.so', 'mali-xwayland'),
+        ]
+        for name, pack in cases:
+            with self.subTest(name=name):
+                apk = self.current_apk(self.root / 'bundled.apk', {name: b'payload'})
+                with self.assertRaisesRegex(ValueError, f'{pack} pack provides'):
+                    runtime.check_apk(apk, self.root)
 
     def test_a_stale_pack_is_rejected(self):
         apk = self.current_apk(self.root / 'current.apk')
@@ -492,19 +531,8 @@ class RuntimeInputsTest(unittest.TestCase):
         runtime.check_apk(apk, self.root)
 
     def test_android_expanding_or_renaming_a_compressed_inventory_is_rejected(self):
-        runtime.record(self.root)
-        data = runtime.verify(self.root)
-        apk = self.root / 'expanded.apk'
-        with ZipFile(apk, 'w') as package:
-            for name, output in data['outputs'].items():
-                if not self.in_apk(name):
-                    continue
-                content = (self.root / output['path']).read_bytes()
-                if name.endswith('.gzip'):
-                    name = name.removesuffix('.gzip')
-                    content = gzip.decompress(content)
-                package.writestr(name, content)
-        with self.assertRaisesRegex(ValueError, 'APK missing assets/desktop-removal/'):
+        apk = self.current_apk(self.root / 'expanded.apk', {'assets/desktop-removal/kde-remove.tsv': b'inventory'})
+        with self.assertRaisesRegex(ValueError, 'desktop-removal pack provides'):
             runtime.check_apk(apk, self.root)
 
     def test_malformed_removal_inventory_cannot_be_attested(self):
@@ -512,3 +540,18 @@ class RuntimeInputsTest(unittest.TestCase):
         path.write_bytes(b'not a gzip stream')
         with self.assertRaisesRegex(ValueError, 'Invalid desktop removal inventory'):
             runtime.record(self.root)
+
+    def test_incomplete_stale_or_extra_mali_pack_is_rejected(self):
+        apk = self.current_apk(self.root / 'current.apk')
+        missing = {k: v for k, v in self.mali_fixture.items() if not k.endswith('libEGL_mesa.so.0')}
+        self.pack('mali-xwayland', missing)
+        with self.assertRaisesRegex(ValueError, 'mali-xwayland mismatch'):
+            runtime.check_apk(apk, self.root)
+        stale = dict(self.mali_fixture, **{'linuxfs/usr/local/libexec/droiddeck-panvk-x11/Xwayland': b'older'})
+        self.pack('mali-xwayland', stale)
+        with self.assertRaisesRegex(ValueError, 'mali-xwayland mismatch'):
+            runtime.check_apk(apk, self.root)
+        extra = dict(self.mali_fixture, **{'linuxfs/usr/local/lib/droiddeck-x11-mesa-26.0.8/extra.so': b'unexpected'})
+        self.pack('mali-xwayland', extra)
+        with self.assertRaisesRegex(ValueError, 'mali-xwayland mismatch'):
+            runtime.check_apk(apk, self.root)

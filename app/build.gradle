@@ -101,10 +101,14 @@ def desktopKde = rootProject.file('tools/desktop-kde/release.env').readLines()
 def trackingPack = rootProject.file('tools/packs/tracking/release.env').readLines()
     .findAll { it.contains('=') && !it.startsWith('#') }
     .collectEntries { def kv = it.split('=', 2); [(kv[0].trim()): kv[1].trim()] }
+def webrtcPack = rootProject.file('tools/packs/webrtc/release.env').readLines()
+    .findAll { it.contains('=') && !it.startsWith('#') }
+    .collectEntries { def kv = it.split('=', 2); [(kv[0].trim()): kv[1].trim()] }
 def prootPackPin = rootProject.file('tools/packs/proot/release.env').readLines()
     .findAll { it.contains('=') && !it.startsWith('#') }
     .collectEntries { def kv = it.split('=', 2); [(kv[0].trim()): kv[1].trim()] }
-def addonPacks = ['proot', 'directaudio', 'tracking', 'xbox', 'comet', 'butler', 'powervr', 'ubisoft', 'rockstar', 'dirt', 'epic', 'upscale', 'machlator'].collectEntries { name ->
+def addonPacks = ['proot', 'directaudio', 'tracking', 'xbox', 'comet', 'butler', 'powervr', 'ubisoft', 'rockstar', 'dirt', 'epic', 'upscale', 'machlator',
+                  'syncthing', 'webrtc', 'turnip', 'mali-xwayland', 'desktop-removal', 'vr', 'ime'].collectEntries { name ->
     def pack = file("build/packs/${name}.tar.zst")
     if (!pack.isFile()) {
         if (ciBuild && !unitTestsOnly) throw new GradleException("Add-on pack ${pack} is missing: run tools/packs/build.sh app/build/packs")
@@ -139,6 +143,14 @@ def variantSuffixes = rootProject.file('tools/release/variants.txt').readLines()
     .collect { def f = it.trim().split(/\s+/); "${f[1]}=${f[2] == '-' ? '' : f[2]}" }
     .join(';')
 
+def packBuilt = { String name -> ciBuild || file("build/packs/${name}.tar.zst").isFile() }
+def ignoredAssetDirs = ['droiddeck-xbox', 'droiddeck-comet', 'droiddeck-ubisoft', 'droiddeck-rockstar',
+                        'droiddeck-dirt', 'droiddeck-epic', 'droiddeck-upscale', 'directaudio', 'hybris']
+if (packBuilt('vr')) ignoredAssetDirs += ['droiddeck-vr']
+if (packBuilt('ime')) ignoredAssetDirs += ['droiddeck-ime', 'pyzy', 'ibus-pinyin', 'ibus']
+if (packBuilt('turnip')) ignoredAssetDirs += ['graphics_driver']
+if (packBuilt('desktop-removal')) ignoredAssetDirs += ['desktop-removal']
+
 android {
     namespace 'com.droiddeck.launcher'
     compileSdk 34
@@ -171,8 +183,9 @@ android {
         buildConfigField "String", "DESKTOP_KDE_SHA256", "\"${desktopKde.DESKTOP_KDE_SHA256}\""
         buildConfigField "long", "DESKTOP_KDE_SIZE", "${desktopKde.DESKTOP_KDE_SIZE}L"
         addonPacks.each { name, pack ->
-            buildConfigField "String", "PACK_${name.toUpperCase()}_SHA256", "\"${pack.sha256}\""
-            buildConfigField "long", "PACK_${name.toUpperCase()}_SIZE", "${pack.size}L"
+            def key = name.toUpperCase().replace('-', '_')
+            buildConfigField "String", "PACK_${key}_SHA256", "\"${pack.sha256}\""
+            buildConfigField "long", "PACK_${key}_SIZE", "${pack.size}L"
         }
 
         ndk {
@@ -219,7 +232,9 @@ android {
             }
         }
         release {
-            minifyEnabled false
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             signingConfig signingConfigs.testkey
         }
     }
@@ -227,18 +242,21 @@ android {
     if (velaNpuDir && qairtJniLibs) sourceSets.main.jniLibs.srcDir(rootProject.file(qairtJniLibs))
 
     androidResources {
-        ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:<dir>_*:!CVS:!thumbs.db:!picasa.ini:!*~:<dir>droiddeck-xbox:<dir>droiddeck-comet:<dir>droiddeck-ubisoft:<dir>droiddeck-rockstar:<dir>droiddeck-dirt:<dir>droiddeck-epic:<dir>droiddeck-upscale:<dir>directaudio:<dir>hybris'
+        ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:<dir>_*:!CVS:!thumbs.db:!picasa.ini:!*~:' +
+            ignoredAssetDirs.collect { "<dir>${it}" }.join(':')
     }
 
     packagingOptions {
         resources {
-            excludes += ['META-INF/versions/9/OSGI-INF/MANIFEST.MF']
+            excludes += ['META-INF/versions/9/OSGI-INF/MANIFEST.MF', 'org/bouncycastle/pqc/**', 'DebugProbesKt.bin']
         }
         jniLibs {
             useLegacyPackaging = true
             keepDebugSymbols += ['**/libdroiddeck_tegra_*.so']
             pickFirsts += ['**/libtermux.so']
             excludes += ['**/libproot.so', '**/libopencv_java4.so', '**/libmediapipe_tasks_jni.so']
+            if (packBuilt('syncthing')) excludes += ['**/libsyncthingnative.so']
+            if (packBuilt('webrtc')) excludes += ['**/libjingle_peerconnection_so.so']
         }
     }
 
@@ -304,15 +322,28 @@ def maliXwaylandZip = rootProject.layout.buildDirectory.file("mali-xwayland/${ma
 def runtimeAssetsDir = layout.buildDirectory.dir('runtimeAssets')
 def stageRuntimeAssets = tasks.register('stageRuntimeAssets', Sync) {
     dependsOn(stageSessionScripts)
-    from(layout.projectDirectory.dir('src/main/assets')) { exclude 'pulseaudio.tzst' }
+    from(layout.projectDirectory.dir('src/main/assets')) {
+        exclude 'pulseaudio.tzst'
+        if (packBuilt('turnip')) exclude 'graphics_driver/**'
+        if (packBuilt('desktop-removal')) exclude 'desktop-removal/**'
+        if (packBuilt('vr')) exclude 'linuxfs/usr/local/lib/droiddeck-vr/**'
+        if (packBuilt('ime')) {
+            exclude 'linuxfs/usr/local/lib/droiddeck-ime/**'
+            exclude 'linuxfs/usr/share/pyzy/**'
+            exclude 'linuxfs/usr/share/ibus-pinyin/**'
+            exclude 'linuxfs/usr/share/ibus/**'
+            exclude 'linuxfs/usr/local/share/droiddeck/ime-files.json'
+            exclude 'linuxfs/usr/local/share/droiddeck/ibus.profile'
+            exclude 'linuxfs/usr/local/share/licenses/droiddeck-ime/**'
+        }
+    }
     from(rootProject.file('tools/linuxfs/innoextract'))
     from(rootProject.file('tools')) { include 'droiddeckctl', 'droiddeck-scenario', 'adb_device.py', 'device_reservation.py', 'proot_profile.py'; into('agent/ctl') }
     from(rootProject.file('tools/agent/AGENTS.md')) { into('agent/ctl') }
     from(rootProject.file('docs/agent-control.md')) { into('agent/ctl') }
     from(rootProject.file('tools/agent/skills')) { into('agent/skills') }
-    from(layout.buildDirectory.dir('prepared-assets'))
-    // stageSessionScripts verifies the archive before this sync. A checkout without the pin cannot pick it up.
-    from(zipTree(maliXwaylandZip))
+    from(layout.buildDirectory.dir('prepared-assets')) { if (packBuilt('turnip')) exclude 'graphics_driver/**' }
+    if (!packBuilt('mali-xwayland')) from(zipTree(maliXwaylandZip))
     into(runtimeAssetsDir)
 }
 android.sourceSets.main.assets.setSrcDirs([runtimeAssetsDir])
@@ -456,7 +487,7 @@ dependencies {
     implementation 'androidx.camera:camera-lifecycle:1.4.2'
     implementation 'androidx.webkit:webkit:1.12.1'
     implementation 'androidx.palette:palette:1.0.0'
-    implementation 'io.github.webrtc-sdk:android:125.6422.07'
+    implementation "io.github.webrtc-sdk:android:${webrtcPack.WEBRTC_VERSION}"
     implementation("com.google.mediapipe:tasks-vision:${trackingPack.MEDIAPIPE_VERSION}") {
         exclude group: 'com.google.auto.value', module: 'auto-value'
     }

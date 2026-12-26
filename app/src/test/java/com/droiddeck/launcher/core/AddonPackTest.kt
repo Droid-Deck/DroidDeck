@@ -6,6 +6,9 @@ import com.github.luben.zstd.ZstdOutputStream
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -97,6 +100,57 @@ class AddonPackTest {
 
         assertTrue(pack.await(context))
         assertEquals("x", pack.file(context, "tool").readText())
+    }
+
+    @Test(timeout = 15000) fun concurrentInstallersShareOneExtractionAndRecoverStaleStaging() {
+        val archive = tarZst("tool" to "x")
+        val digest = Hashes.sha256(archive)
+        File(root, "$digest.partial").mkdirs()
+        val started = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        val reads = AtomicInteger()
+        fun installer() = AddonPack("sample", digest, archive.length(), listOf("tool"), bundle = {
+            reads.incrementAndGet()
+            started.countDown()
+            check(resume.await(5, TimeUnit.SECONDS))
+            archive.inputStream()
+        })
+        val first = installer()
+        val second = installer()
+        first.ensure(context)
+        assertTrue(started.await(5, TimeUnit.SECONDS))
+        val completed = CountDownLatch(1)
+        second.ensure(context) { completed.countDown() }
+        resume.countDown()
+        assertTrue(first.await(context))
+        assertTrue(completed.await(5, TimeUnit.SECONDS))
+        assertTrue(second.installed(context))
+        assertEquals(1, reads.get())
+        assertEquals("x", second.file(context, "tool").readText())
+        assertFalse(File(root, "$digest.partial").exists())
+    }
+
+    @Test(timeout = 15000) fun anotherProcessCannotTakeTheLockDuringInstallation() {
+        org.junit.Assume.assumeTrue(runCatching {
+            ProcessBuilder("python3", "-c", "import fcntl").start().waitFor() == 0
+        }.getOrDefault(false))
+        val probe = """
+            import fcntl, sys
+            with open(sys.argv[1], 'a') as f:
+                try:
+                    fcntl.lockf(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    sys.exit(23)
+        """.trimIndent()
+        fun tryLock() = ProcessBuilder("python3", "-c", probe, File(root.parentFile, ".sample.lock").path)
+            .start().waitFor()
+        val archive = tarZst("tool" to "x")
+        val pack = AddonPack("sample", Hashes.sha256(archive), archive.length(), listOf("tool"), bundle = {
+            check(tryLock() == 23)
+            archive.inputStream()
+        }, sources = emptyList())
+        assertTrue(pack.await(context))
+        assertEquals(0, tryLock())
     }
 
     @Test fun bundledPackWithTheWrongDigestIsRejected() {

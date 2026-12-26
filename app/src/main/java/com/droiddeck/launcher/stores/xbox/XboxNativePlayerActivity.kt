@@ -268,9 +268,24 @@ class XboxNativePlayerActivity : ComponentActivity() {
         }
         if (closed) return
 
+        val webrtcLib = java.io.File(applicationInfo.nativeLibraryDir, "libjingle_peerconnection_so.so").takeIf { it.isFile } ?: run {
+            check(com.droiddeck.launcher.core.AddonPack.WEBRTC.await(applicationContext, { !closed }) { state ->
+                if (state is com.droiddeck.launcher.core.AddonPack.State.Downloading) {
+                    show("Downloading streaming components… ${(state.progress * 100).toInt()}%")
+                }
+            }) { "Couldn't download streaming components. Check your connection and try again." }
+            com.droiddeck.launcher.core.AddonPack.WEBRTC.file(applicationContext, "libjingle_peerconnection_so.so")
+        }
+        if (closed) return
+
         show("Connecting…")
         val trials = if (settings.smallBuffer) "WebRTC-ForcePlayoutDelay/min_ms:0,max_ms:0/WebRTC-ZeroPlayoutDelay/min_pacing:0ms,max_decode_queue_size:8/" else ""
         PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(applicationContext)
+            .setNativeLibraryLoader {
+                runCatching { System.load(webrtcLib.absolutePath) }
+                    .onFailure { log("webrtc load failed: $it") }
+                    .isSuccess
+            }
             .setFieldTrials(trials).createInitializationOptions())
         val egl = eglBase!!
         val zeroSurface = if (zeroCopyWanted(settings)) {

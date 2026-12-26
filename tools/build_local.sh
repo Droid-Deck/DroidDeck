@@ -602,9 +602,9 @@ if [[ "${DROIDDECK_SKIP_RUST:-0}" != 1 ]]; then
     fi
 fi
 python3 tools/powervr/fetch.py
-bash tools/packs/build.sh app/build/packs
 mkdir -p "${cache_dir}/ime"
 python3 "${repo_root}/tools/ime/prepare.py" --packages "${cache_dir}/ime" --download --output "${linuxfs_dir}"
+bash tools/packs/build.sh app/build/packs
 python3 tools/release/runtime_inputs.py record "${staging_dir}/mali-sources.json"
 ./gradlew "${gradle_task}" --console=plain -PndkVersion="${ndk_version}" ${gradle_rust_arg}
 python3 tools/release/check_session_assets.py "app/build/outputs/apk/${build_variant}/app-${build_variant}.apk"

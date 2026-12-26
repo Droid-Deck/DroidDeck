@@ -3456,7 +3456,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
 
     private var localInstalling = false
-    private val installingRuntime get() = localInstalling || SessionState.installing != null
+    private var awaitingTurnipPack = false
+    private var turnipPackAttempted = false
+    private val installingRuntime get() = localInstalling || awaitingTurnipPack || SessionState.installing != null
     private var repairOffered by mutableStateOf(false)
     private var appInfoOffered by mutableStateOf(false)
 
@@ -3672,6 +3674,22 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         com.droiddeck.launcher.session.QuestSteamVrLaunch.publish(this)
 
         val turnip = TurnipDriver(this)
+        if (!CompositorHost.isStarted && !turnipPackAttempted && turnip.needsTurnipPack()) {
+            turnipPackAttempted = true
+            awaitingTurnipPack = true
+            Thread({
+                val ready = com.droiddeck.launcher.core.AddonPack.TURNIP.awaitNow(this) { !SessionState.stopRequested && !ended }
+                if (!ready) {
+                    Log.w(TAG, "Turnip pack unavailable before compositor start; falling back to system driver")
+                }
+                uiHandler.post {
+                    awaitingTurnipPack = false
+                    if (SessionState.stopRequested || ended) return@post
+                    outputHolder().let { if (it.surface?.isValid == true) surfaceCreated(it) }
+                }
+            }, "turnip-pack").start()
+            return
+        }
         com.droiddeck.launcher.gpu.DriverSetupLog.write(this, "surface.driver-setup")
         if (!CompositorHost.isStarted) {
             CompositorHost.displayChoice = SessionPrefs.androidDriver(this)

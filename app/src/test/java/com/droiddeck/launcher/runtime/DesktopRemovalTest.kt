@@ -2,6 +2,7 @@ package com.droiddeck.launcher.runtime
 
 import android.content.ContextWrapper
 import com.droiddeck.launcher.BuildConfig
+import com.droiddeck.launcher.core.AddonPack
 import com.droiddeck.launcher.session.SessionFiles
 import java.io.File
 import java.nio.file.Files
@@ -9,6 +10,7 @@ import java.nio.file.Paths
 import java.util.zip.GZIPInputStream
 import org.junit.After
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -26,6 +28,22 @@ class DesktopRemovalTest {
     private val journal = File(root, marker.name + ".installing")
     private val pending = File(root, DesktopRemoval.PENDING)
     private val listener = LinuxRuntimeInstaller.ProgressListener { _, _ -> }
+
+    @Before fun seedPacks() {
+        val removalVersion = BuildConfig.PACK_DESKTOP_REMOVAL_SHA256.ifEmpty { "test" }
+        val removalDir = File(context.filesDir, "addons/desktop-removal/$removalVersion").apply { mkdirs() }
+        val repoAssets = listOf(File("src/main/assets/desktop-removal"), File("app/src/main/assets/desktop-removal"))
+            .first { it.isDirectory }
+        repoAssets.listFiles().orEmpty().filter { it.isFile }.forEach { it.copyTo(File(removalDir, it.name), overwrite = true) }
+        File(removalDir, AddonPack.COMPLETE).writeText(removalVersion)
+
+        val maliVersion = BuildConfig.PACK_MALI_XWAYLAND_SHA256.ifEmpty { "test" }
+        val maliDir = File(context.filesDir, "addons/mali-xwayland/$maliVersion").apply { mkdirs() }
+        SessionFiles.desktopAssets(installed = true, mali = true).drop(SessionFiles.DESKTOP_FILES.size).forEach { (asset, _) ->
+            File(maliDir, "linuxfs/$asset").apply { parentFile!!.mkdirs(); writeText("mali-fixture:$asset") }
+        }
+        File(maliDir, AddonPack.COMPLETE).writeText(maliVersion)
+    }
 
     @After fun cleanup() { dir.deleteRecursively() }
 
@@ -47,7 +65,9 @@ class DesktopRemovalTest {
         fun stage(name: String): File {
             val (asset, path) = paths.single { it.second.endsWith("/$name") }
             val target = file(path, "")
-            context.assets.open("linuxfs/$asset").use { input -> target.outputStream().use { input.copyTo(it) } }
+            AddonPack.MALI_XWAYLAND.file(context, "linuxfs/$asset").inputStream().use { input ->
+                target.outputStream().use { input.copyTo(it) }
+            }
             return target
         }
         val staged = stage("libEGL_mesa.so.0")
@@ -62,6 +82,19 @@ class DesktopRemovalTest {
         assertArrayEquals(changed, edited.readBytes())
         assertTrue(Files.isSymbolicLink(symlink.toPath()))
         assertEquals("keep", linked.readText())
+    }
+
+    @Test fun legacyRemovalFailsBeforeDeletingWhenMaliComparisonSourceIsMissing() {
+        val desktop = desktopFiles()
+        marker.writeText(BuildConfig.DESKTOP_KDE_TAG)
+        val (_, path) = SessionFiles.maliXwaylandFiles.first()
+        val maliFile = file(path, "staged-mali")
+        File(context.filesDir, "addons/mali-xwayland").deleteRecursively()
+
+        assertNotNull(DesktopRemoval.remove(context, listener))
+        assertTrue(maliFile.exists())
+        assertEquals(BuildConfig.DESKTOP_KDE_TAG, marker.readText())
+        assertTrue(Files.isSymbolicLink(desktop.toPath()))
     }
 
     @Test fun removesTheDesktopWhileKeepingRuntimeAppsGamesAndSettings() {
@@ -147,7 +180,7 @@ class DesktopRemovalTest {
 
     private fun desktopFiles(): File {
         file("var/lib/pacman/local/base-1/files", "%FILES%\nusr/lib/shared.so\n")
-        val entry = GZIPInputStream(context.assets.open("desktop-removal/kde-remove.tsv.gzip")).bufferedReader().use { reader ->
+        val entry = GZIPInputStream(AddonPack.DESKTOP_REMOVAL.file(context, "kde-remove.tsv.gzip").inputStream()).bufferedReader().use { reader ->
             reader.lineSequence().map(DesktopFileRemoval.Entry::parse).first { it.kind == "L" && it.path.startsWith("usr/") }
         }
         return File(root, entry.path).apply {

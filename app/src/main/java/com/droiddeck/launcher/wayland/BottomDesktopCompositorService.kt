@@ -2,6 +2,7 @@ package com.droiddeck.launcher.wayland
 
 import android.app.Service
 import android.content.Intent
+import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -20,14 +21,25 @@ class BottomDesktopCompositorService : Service() {
     private var client: Messenger? = null
     /** Echoed in every reply, so the session process can tell replies to an earlier attach apart. */
     @Volatile private var attachTag = 0
+    @Volatile private var attachSeq = 0
+    @Volatile private var destroyed = false
+    private val pending = PendingBottomAttach()
+    private var turnipPackFailed = false
     private var outputWidth = 0
     private var outputHeight = 0
 
     private val handler = object : Handler(Looper.getMainLooper()) {
         override fun handleMessage(msg: Message) {
             when (msg.what) {
-                MSG_ATTACH -> attach(msg)
-                MSG_DETACH -> CompositorHost.detach(null)
+                MSG_ATTACH -> {
+                    pending.clear()
+                    attach(msg, ++attachSeq)
+                }
+                MSG_DETACH -> {
+                    pending.clear()
+                    attachSeq++
+                    CompositorHost.detach(null)
+                }
                 MSG_RESIZE -> resize(msg.arg1, msg.arg2)
                 MSG_TOUCH -> WaylandCompositor.nativeSendTouch(msg.arg1 and 0xff, msg.arg1 shr 8,
                     msg.arg2 ushr 16, msg.arg2 and 0xffff)
@@ -38,6 +50,9 @@ class BottomDesktopCompositorService : Service() {
                 MSG_NEW_GUEST -> WaylandCompositor.nativeResetFirstFrame()
                 MSG_TEXT -> msg.data?.getString(KEY_TEXT)?.let { WaylandCompositor.textInputCommit(it) }
                 MSG_STOP -> {
+                    destroyed = true
+                    pending.clear()
+                    attachSeq++
                     Log.i(TAG, "bottom-screen desktop closed; ending its compositor process")
                     // A producer that dies still connected keeps the panel's surface from taking another one.
                     CompositorHost.detach(null)
@@ -53,12 +68,20 @@ class BottomDesktopCompositorService : Service() {
     override fun onBind(intent: Intent?): IBinder = messenger.binder
 
     override fun onUnbind(intent: Intent?): Boolean {
+        destroyed = true
+        attachSeq++
         // The session process went away without saying so; nothing is left to draw for.
         android.os.Process.killProcess(android.os.Process.myPid())
         return false
     }
 
-    private fun attach(msg: Message) {
+    override fun onDestroy() {
+        destroyed = true
+        attachSeq++
+        super.onDestroy()
+    }
+
+    private fun attach(msg: Message, seq: Int, awaitedTurnip: Boolean = false) {
         val surface = msg.obj as? Surface ?: return
         val data = msg.data ?: return
         client = msg.replyTo
@@ -77,6 +100,28 @@ class BottomDesktopCompositorService : Service() {
             WaylandCompositor.nativeSetScaleMode(SCALE_FIT, ALIGN_CENTER)
         }
         val turnip = com.droiddeck.launcher.gpu.TurnipDriver(this)
+        if (!CompositorHost.isStarted && !awaitedTurnip && !turnipPackFailed && turnip.needsTurnipPack()) {
+            val retry = Message.obtain(msg)
+            pending.set(retry.data)
+            Thread({
+                val ready = com.droiddeck.launcher.core.AddonPack.TURNIP.awaitNow(this) { !destroyed && attachSeq == seq }
+                if (!ready && !destroyed && attachSeq == seq) {
+                    Log.w(TAG, "Turnip pack unavailable before bottom desktop compositor start; falling back to system driver")
+                }
+                handler.post {
+                    try {
+                        if (!destroyed && attachSeq == seq) {
+                            if (!ready) turnipPackFailed = true
+                            pending.clear()
+                            attach(retry, seq, awaitedTurnip = true)
+                        }
+                    } finally {
+                        retry.recycle()
+                    }
+                }
+            }, "turnip-pack-bottom").start()
+            return
+        }
         val driverId = if (CompositorHost.isStarted) null else turnip.install()
         val resized = CompositorHost.isStarted && (width != outputWidth || height != outputHeight)
         val started = CompositorHost.startOrAttach(
@@ -92,7 +137,12 @@ class BottomDesktopCompositorService : Service() {
     }
 
     private fun resize(width: Int, height: Int) {
-        if (width <= 0 || height <= 0 || !CompositorHost.isStarted || (width == outputWidth && height == outputHeight)) return
+        if (width <= 0 || height <= 0) return
+        if (!CompositorHost.isStarted) {
+            pending.resize(width, height)
+            return
+        }
+        if (width == outputWidth && height == outputHeight) return
         outputWidth = width
         outputHeight = height
         WaylandCompositor.nativeResizeOutput(width, height)
@@ -128,5 +178,19 @@ class BottomDesktopCompositorService : Service() {
         const val KEY_B = "b"
         private const val SCALE_FIT = 1
         private const val ALIGN_CENTER = 0
+    }
+}
+
+internal class PendingBottomAttach {
+    private var data: Bundle? = null
+
+    fun set(bundle: Bundle) { data = bundle }
+    fun clear() { data = null }
+
+    fun resize(width: Int, height: Int) {
+        data?.apply {
+            putInt(BottomDesktopCompositorService.KEY_WIDTH, width)
+            putInt(BottomDesktopCompositorService.KEY_HEIGHT, height)
+        }
     }
 }
