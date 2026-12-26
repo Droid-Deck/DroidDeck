@@ -152,6 +152,7 @@ class NativeHookStaticPathsTest(unittest.TestCase):
         cls.preloader = tmp / "preloader"
         subprocess.run([cls.cc, "-O2", "-static", "-nostdlib", "-ffreestanding", "-o", str(cls.preloader),
                         str(tmp / "preloader.c")], check=True)
+        cls.child_exec = subprocess.run([*cls.prefix, str(cls.launcher), str(cls.preloader)]).returncode == 1
 
     @classmethod
     def tearDownClass(cls):
@@ -179,9 +180,13 @@ class NativeHookStaticPathsTest(unittest.TestCase):
     def start(self, program, *args, **extra):
         env = {k: v for k, v in os.environ.items() if not k.startswith(("DDNATV_", "LD_"))}
         guest = {"DDNATV_ROOT": str(self.root), "LD_PRELOAD": str(self.hook), **extra}
-        return subprocess.run([*self.prefix, *(part for k, v in guest.items() for part in ("-E", f"{k}={v}")),
-                               str(self.launcher), str(program), *args], stdin=subprocess.DEVNULL, text=True,
-                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, timeout=120)
+        emulator = [*self.prefix, *(part for k, v in guest.items() for part in ("-E", f"{k}={v}"))]
+        for command in ([str(self.launcher), str(program), *args], [str(program), *args]):
+            ran = subprocess.run([*emulator, *command], stdin=subprocess.DEVNULL, text=True,
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, timeout=120)
+            if self.child_exec:
+                break
+        return ran
 
     def each_kind(self):
         return [self.install(source, name=kind) for kind, source in self.built.items()]
