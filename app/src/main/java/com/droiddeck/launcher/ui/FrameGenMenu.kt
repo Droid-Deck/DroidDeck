@@ -360,14 +360,22 @@ internal fun FrameGenMenu(
     }
 }
 
+/** How often the shader cache was built or replaced since the menu opened. */
+@Composable
+private fun rememberLosslessChanges(): Int {
+    val app = LocalContext.current.applicationContext
+    var changes by remember { mutableIntStateOf(0) }
+    DisposableEffect(app) {
+        val stop = Lossless.watchCache(app) { changes++ }
+        onDispose { stop() }
+    }
+    return changes
+}
+
 @Composable
 private fun LsfgModelRow(model: Int, losslessReady: Boolean, onPick: (Int) -> Unit) {
     val context = LocalContext.current
-    var cacheChanges by remember { mutableIntStateOf(0) }
-    DisposableEffect(Unit) {
-        val stop = Lossless.watchCache(context.applicationContext) { cacheChanges++ }
-        onDispose { stop() }
-    }
+    val cacheChanges = rememberLosslessChanges()
     var available by remember(losslessReady) { mutableStateOf<Boolean?>(null) }
     LaunchedEffect(losslessReady, cacheChanges) {
         available = withContext(Dispatchers.IO) { Lossless.hasLsfg4(context.applicationContext) }
@@ -387,8 +395,10 @@ private fun LsfgModelRow(model: Int, losslessReady: Boolean, onPick: (Int) -> Un
 private fun rememberLsfgNpuState(on: Boolean, percent: Int, game: String?, live: Boolean, model: Int): LsfgNpu.State {
     val app = LocalContext.current.applicationContext
     val liveFlow = if (live && on) percent else 0
-    var current by remember(on, liveFlow, game, model) { mutableStateOf(LsfgNpu.State.NONE) }
-    LaunchedEffect(on, liveFlow, game, model) {
+    // A refused Lossless.dll that is replaced while the menu is open is checked again.
+    val cacheChanges = rememberLosslessChanges()
+    var current by remember(on, liveFlow, game, model, cacheChanges) { mutableStateOf(LsfgNpu.State.NONE) }
+    LaunchedEffect(on, liveFlow, game, model, cacheChanges) {
         var poll = LsfgNpu.Poll(liveFlow)
         while (true) {
             poll.next(app) { flow ->

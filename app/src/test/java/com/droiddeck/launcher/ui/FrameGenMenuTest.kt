@@ -26,6 +26,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], qualifiers = "w800dp-h600dp")
@@ -214,6 +216,45 @@ class FrameGenMenuTest {
             assertEquals(FrameGen.LSFG_MODEL_31, FrameGen.lsfgModel(context))
             assertEquals(60, FrameGen.lsfgFlowPercent(context))
         }
+    }
+
+    @Implements(className = "com.droiddeck.launcher.gpu.LsfgNative", isInAndroidSdk = false)
+    class ShadowLsfg {
+        companion object {
+            @Volatile var status = LsfgNpu.OK
+            @JvmStatic @Implementation fun __staticInitializer__() = Unit
+            @JvmStatic @Implementation fun nativeNpuStatus(
+                dspDir: String, paramsDir: String, detail: Array<String?>, liveFlow: Int, lsfg4: Boolean,
+            ) = status
+        }
+    }
+
+    @Config(shadows = [ShadowLsfg::class])
+    @Test fun replacingARefusedDllInAnOpenMenuChecksItAgain() {
+        ShadowLsfg.status = LsfgNpu.DLL_REFUSED
+        compose.setContent {
+            DroidDeckTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    FrameGenMenu(
+                        mode = FrameGen.Mode(FrameGen.ENGINE_LSFG),
+                        lossless = Lossless.State(owned = true, ready = true), onPick = {},
+                    )
+                }
+            }
+        }
+        val npu = compose.onNodeWithTag("setting-lsfg-npu")
+        val refused = context.getString(R.string.lsfg_npu_dll)
+        compose.waitUntil(10_000) { LsfgNpu.report(context) == "status ${LsfgNpu.DLL_REFUSED}" }
+        compose.onNodeWithText(refused).assertExists()
+        npu.assertIsNotEnabled()
+
+        ShadowLsfg.status = LsfgNpu.OK
+        compose.runOnIdle {
+            context.getSharedPreferences("lossless", Context.MODE_PRIVATE).edit().putInt("cacheBuilds", 1).commit()
+        }
+        compose.waitUntil(10_000) { LsfgNpu.report(context) == "status ${LsfgNpu.OK}" }
+        compose.onNodeWithText(refused).assertDoesNotExist()
+        npu.assertIsEnabled()
     }
 
     @Test fun flowScaleButtonsAreDisabledWhenLosslessIsNotReady() {
