@@ -501,10 +501,15 @@ object SteamAppInfo {
 
     private fun readMapWithKeys(b: ByteBuffer, keyAt: ((Int) -> String)?, strict: Boolean = false): Map<String, Any> {
         val out = LinkedHashMap<String, Any>()
+        var hasAppId = false
         while (b.hasRemaining()) {
             val type = b.get().toInt() and 0xFF
             if (type == 0x08) return out
             val key = if (keyAt != null) keyAt(b.int) else cstring(b)
+            if (key.equals("appid", ignoreCase = true)) {
+                require(!hasAppId) { "duplicate VDF appid" }
+                hasAppId = true
+            }
             when (type) {
                 0x00 -> out[key] = readMapWithKeys(b, keyAt, strict)
                 0x01 -> out[key] = cstring(b)

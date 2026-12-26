@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
+import com.droiddeck.launcher.frontend.GameContextHints
 import com.droiddeck.launcher.wayland.WaylandCompositor
 
 internal object SessionHealthRecorder {
@@ -46,21 +47,25 @@ internal object SessionHealthRecorder {
 
     class Tracker(private val context: Context) {
         @Volatile var current: Run? = null
-            private set
+            private set(value) {
+                GameContextHints.setActive(value?.scope)
+                field = value
+            }
 
         @Volatile private var watchToken = 0
 
         fun watching(run: Run?, token: Int) = run != null && run === current && token == watchToken
 
-        fun begin(scope: String, now: Long, previousRunning: Boolean = false, resume: Boolean = false, token: Int = 0): Run {
+        fun reattach(scope: String, token: Int): Run? {
+            val run = current?.takeIf { it.scope == scope } ?: return null
             watchToken = token
-            current?.let { previous ->
-                if (resume && previous.scope == scope) {
-                    previous.missingSince = 0
-                    return previous
-                }
-                end(previous, null, previousRunning, now)
-            }
+            run.missingSince = 0
+            return run
+        }
+
+        fun begin(scope: String, now: Long, previousRunning: Boolean = false, token: Int = 0): Run {
+            watchToken = token
+            end(current, null, previousRunning, now)
             return start(context, scope, now).also { current = it }
         }
 

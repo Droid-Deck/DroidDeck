@@ -108,6 +108,30 @@ class GameContextHintsTest {
         assertNull(SessionHealthRecorder.last(app, b.hintKey))
     }
 
+    @Test fun abandonedLaunchesCannotEvictTheActiveGuardUntilHandoverOrExit() {
+        shadowOf(app.getSystemService(ActivityManager::class.java)).setMemoryInfo(
+            ActivityManager.MemoryInfo().apply { totalMem = 8 * gib },
+        )
+        fun prepare(id: Int) {
+            val folder = File(app.filesDir, "install-$id")
+            GameContextHints.prepare(app, Library.SteamGame(id, "Game", null, "internal", gameFiles = folder))
+            FolderSizes.known[folder.path] = 30 * gib
+        }
+        val tracker = SessionHealthRecorder.Tracker(app)
+        prepare(100)
+        tracker.begin("100", 0)
+        for (id in 101..112) prepare(id)
+        assertTrue(GameContextHints.guarded("100"))
+        assertFalse(GameContextHints.guarded("101"))
+        val next = tracker.begin("112", 45_000, previousRunning = true)
+        for (id in 113..125) prepare(id)
+        assertFalse(GameContextHints.guarded("100"))
+        assertTrue(GameContextHints.guarded("112"))
+        tracker.end(next, 0, false, 120_000)
+        for (id in 126..135) prepare(id)
+        assertFalse(GameContextHints.guarded("112"))
+    }
+
     @Test fun guardTrimsEarlierWithoutChangingTheSteamSleepChoice() {
         val mem = PageCacheTrim.Mem(2000 * 1024, 128 * 1024)
         assertFalse(PageCacheTrim.shouldTrim(mem, 0))

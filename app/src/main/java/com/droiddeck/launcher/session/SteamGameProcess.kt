@@ -115,6 +115,19 @@ object SteamGameProcess {
     private fun runs(process: File, gameId: String): Boolean =
         runCatching { File(process, "cmdline").readBytes() }.getOrNull()?.let { matches(it, gameId) } == true
 
+    internal enum class LaunchAction { LAUNCH, RESUME, RESTORE }
+
+    internal fun launchAction(
+        requested: String, selected: String?, activeScope: String?, queued: Boolean,
+        proc: File = File("/proc"), focus: () -> JSONObject?,
+    ): LaunchAction {
+        val id = steamAppIdForGameId(requested) ?: return LaunchAction.LAUNCH
+        val active = id == activeScope
+        if (queued && !active) return LaunchAction.LAUNCH
+        if (!alreadyRunning(requested, if (active) activeScope else selected, proc, focus)) return LaunchAction.LAUNCH
+        return if (queued || id != steamAppIdForGameId(selected.orEmpty())) LaunchAction.RESTORE else LaunchAction.RESUME
+    }
+
     // A front end that resumes a player by launching the same game again would otherwise have Steam
     // start it a second time, which Steam answers with "Game already running".
     fun alreadyRunning(

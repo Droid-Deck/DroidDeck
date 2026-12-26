@@ -71,7 +71,7 @@ class SessionHealthRecorderTest {
         val first = tracker.begin("42", 0, token = 1)
         assertTrue(tracker.watching(first, 1))
         assertFalse(tracker.watching(first, 2))
-        assertEquals(first, tracker.begin("42", 10_000, resume = true, token = 2))
+        assertEquals(first, tracker.reattach("42", token = 2))
         assertFalse(tracker.watching(first, 1))
         assertTrue(tracker.watching(first, 2))
         first.missingSince = 15_000

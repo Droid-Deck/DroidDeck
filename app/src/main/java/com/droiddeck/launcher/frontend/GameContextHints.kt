@@ -48,6 +48,11 @@ internal object GameContextHints {
 
     // A new game can be queued while the previous one is still playing.
     private val launches = LinkedHashMap<String, Install>()
+    private var activeScope: String? = null
+
+    fun setActive(scope: String?) {
+        synchronized(launches) { activeScope = scope }
+    }
 
     fun prepare(context: Context, game: Library.SteamGame) {
         val ram = totalMemory(context)
@@ -61,8 +66,9 @@ internal object GameContextHints {
         }
         val install = Install(ram, folder.path, installed?.key)
         synchronized(launches) {
+            launches.remove(game.hintKey)
             launches[game.hintKey] = install
-            if (launches.size > 8) launches.remove(launches.keys.first())
+            if (launches.size > 8) launches.remove(launches.keys.first { it != activeScope })
         }
     }
 

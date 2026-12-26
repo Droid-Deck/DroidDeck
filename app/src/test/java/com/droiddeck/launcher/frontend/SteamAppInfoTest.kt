@@ -24,12 +24,18 @@ class SteamAppInfoTest {
 
     private fun le(size: Int) = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN)
 
-    private fun writeV28(file: File, appId: Int, name: String, controller: String? = null, embedded: Int? = null) {
+    private fun writeV28(
+        file: File, appId: Int, name: String, controller: String? = null, embedded: Int? = null,
+        duplicate: Pair<String, Int>? = null,
+    ) {
         val kv = ByteArrayOutputStream().apply {
             fun cstring(s: String) { write(s.toByteArray()); write(0) }
             write(0x00); cstring("appinfo")
             if (embedded != null) {
                 write(0x02); cstring("AppID"); write(le(4).putInt(embedded).array())
+            }
+            if (duplicate != null) {
+                write(0x01); cstring(duplicate.first); cstring(duplicate.second.toString())
             }
             write(0x00); cstring("common")
             write(0x01); cstring("name"); cstring(name)
@@ -72,6 +78,17 @@ class SteamAppInfoTest {
         assertNull(SteamAppInfo.read(file, 42))
         writeV28(file, 42, "Matching", "full", embedded = 42)
         assertEquals(SteamAppInfo.ControllerSupport.FULL, SteamAppInfo.controllerSupport(file, 42))
+    }
+
+    @Test fun duplicateBinaryAppIdsCannotHideAConflictInEitherOrder() {
+        for (key in listOf("AppID", "appid", "APPID")) {
+            for ((first, second) in listOf(43 to 42, 42 to 43, 42 to 42)) {
+                val file = file()
+                writeV28(file, 42, "Game", "full", embedded = first, duplicate = key to second)
+                assertNull(SteamAppInfo.controllerSupport(file, 42))
+                assertNull(SteamAppInfo.read(file, 42))
+            }
+        }
     }
 
     @Test fun mixedCaseBinaryKeysAreRecognised() {

@@ -2315,10 +2315,18 @@ class SessionService : Service() {
             return
         }
         val accepted = gameId!!
-        val resume = pendingSteamGameId == null && SteamGameProcess.alreadyRunning(accepted, SessionState.gameId) {
-            com.droiddeck.launcher.agent.AgentGuest.focus(this)
-        }
-        if (resume) {
+        val action = SteamGameProcess.launchAction(
+            accepted, SessionState.gameId, health.current?.scope, pendingSteamGameId != null,
+        ) { com.droiddeck.launcher.agent.AgentGuest.focus(this) }
+        if (action != SteamGameProcess.LaunchAction.LAUNCH) {
+            if (action == SteamGameProcess.LaunchAction.RESTORE) {
+                synchronized(stopLock) {
+                    if (!SessionState.running || SessionState.stopRequested) return
+                    cancelQueuedSteamGame()
+                    selectSteamGame(accepted)
+                    watchGameExit(accepted, sessionGen, gameExitWatchToken, restoring = true)
+                }
+            }
             Log.i(TAG, "game $accepted is already running; resuming it instead of launching it again")
             if (SessionState.suspended || SessionState.suspending) resumeSession()
             return
@@ -2333,16 +2341,20 @@ class SessionService : Service() {
         pendingSteamTrainers = trainers?.takeIf { it.isNotEmpty() }
         pendingSteamTrainerGame = trainerGame?.takeIf { it.isNotEmpty() }
         pendingSteamGameExitWatchToken = ++gameExitWatchToken
-        SessionState.gameId = accepted
-        val effectsProfileId = SessionPrefs.screenEffectsProfileId(MODE_STEAM, accepted, null)
-        SessionPrefs.setActiveScreenEffectsProfile(this, effectsProfileId)
-        SessionPrefs.screenEffects(this, effectsProfileId)
-            .push(SessionPrefs.screenEffectsUpscaler(this, effectsProfileId))
+        selectSteamGame(accepted)
         pendingSteamGameId = accepted
         pendingSteamGameGeneration = sessionGen
         if (SessionState.suspended) resumeSession()
         mainHandler.removeCallbacks(flushSteamGame)
         mainHandler.post(flushSteamGame)
+    }
+
+    private fun selectSteamGame(gameId: String) {
+        SessionState.gameId = gameId
+        val effectsProfileId = SessionPrefs.screenEffectsProfileId(MODE_STEAM, gameId, null)
+        SessionPrefs.setActiveScreenEffectsProfile(this, effectsProfileId)
+        SessionPrefs.screenEffects(this, effectsProfileId)
+            .push(SessionPrefs.screenEffectsUpscaler(this, effectsProfileId))
     }
 
     private fun flushQueuedSteamGame() {
@@ -2450,9 +2462,9 @@ class SessionService : Service() {
     }
 
     private fun startHealth(
-        scope: String, now: Long, previousRunning: Boolean = false, resume: Boolean = false, token: Int = 0,
+        scope: String, now: Long, previousRunning: Boolean = false, token: Int = 0,
     ): SessionHealthRecorder.Run {
-        val run = health.begin(scope, now, previousRunning, resume, token)
+        val run = health.begin(scope, now, previousRunning, token)
         mainHandler.removeCallbacks(sampleHealth)
         mainHandler.postDelayed(sampleHealth, 5_000)
         return run
@@ -2472,14 +2484,19 @@ class SessionService : Service() {
         previousGameId: String? = null,
         restoring: Boolean = false,
     ) {
+        val scope = SteamGameProcess.steamAppIdForGameId(gameId) ?: return
+        val retained = if (restoring) synchronized(stopLock) {
+            if (token != gameExitWatchToken || gen != sessionGen || !SessionState.running) return
+            health.reattach(scope, token)
+        } else null
         Thread({
             var startupRemaining = GAME_START_TIMEOUT_MS
             var lastStartupCheck = android.os.SystemClock.elapsedRealtime()
             var startupWasSuspended = false
-            var seen = false
+            var seen = retained != null
             var goneSince = 0L
             var gamePid: String? = null
-            var observed: SessionHealthRecorder.Run? = null
+            var observed = retained
             // A pending launch owns navigation, but the previous game can still exit while it waits.
             while ((token == gameExitWatchToken || health.watching(observed, token)) &&
                 gen == sessionGen && SessionState.running && !SessionState.stopRequested) {
@@ -2502,12 +2519,11 @@ class SessionService : Service() {
                 if (seen && !health.watching(observed, token)) return@Thread
                 if (running) {
                     if (!seen) {
-                        val scope = SteamGameProcess.steamAppIdForGameId(gameId) ?: return@Thread
                         val previous = health.current
                         val previousRunning = previous != null && previous.scope != scope && steamGameRunning(previous.scope)
                         synchronized(stopLock) {
                             if (token != gameExitWatchToken || gen != sessionGen || !SessionState.running) return@Thread
-                            observed = startHealth(scope, now, previousRunning, restoring, token)
+                            observed = startHealth(scope, now, previousRunning, token)
                         }
                         Log.i(TAG, "game $gameId started; tracking its exit")
                         mainHandler.post {
