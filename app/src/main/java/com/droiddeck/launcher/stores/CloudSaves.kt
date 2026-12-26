@@ -417,26 +417,28 @@ object CloudSaves {
                 check(file.canonicalPath.startsWith(base))
                 val target = File(dest, file.relativeTo(root).path)
                 if (target.isFile && md5(target) == expectedMd5) continue
-                target.parentFile?.mkdirs()
-                val tmp = File(target.parentFile, "${target.name}.tmp")
-                file.copyTo(tmp, overwrite = true)
-                if (md5(tmp) != expectedMd5) {
-                    tmp.delete()
-                    return false
-                }
+                val parent = target.parentFile ?: return false
+                parent.mkdirs()
+                val tmp = Files.createTempFile(parent.toPath(), ".epic-migrate-", ".tmp").toFile()
                 try {
-                    Files.move(
-                        tmp.toPath(),
-                        target.toPath(),
-                        java.nio.file.StandardCopyOption.ATOMIC_MOVE,
-                        java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                    )
-                } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
-                    Files.move(
-                        tmp.toPath(),
-                        target.toPath(),
-                        java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                    )
+                    file.copyTo(tmp, overwrite = true)
+                    if (md5(tmp) != expectedMd5) return false
+                    try {
+                        Files.move(
+                            tmp.toPath(),
+                            target.toPath(),
+                            java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                        )
+                    } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                        Files.move(
+                            tmp.toPath(),
+                            target.toPath(),
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                        )
+                    }
+                } finally {
+                    if (tmp.exists()) tmp.delete()
                 }
             }
         }.isSuccess
@@ -463,6 +465,7 @@ object CloudSaves {
         val obsolete = tracked.filter { (name, file, entry) ->
             file.isFile && isConfirmedEpicMechanical(name, file) && md5(file) == entry.localMd5
         }
+        val alreadyGone = tracked.filter { (_, file, _) -> !file.exists() }
         if (obsolete.isNotEmpty()) {
             if (!claim()) return Result("skipped", 0, 0, "launch-moved-on")
             if (!backupEpicMigration(context, store, id, root, obsolete.map { it.second to it.third.localMd5 })) {
@@ -477,7 +480,7 @@ object CloudSaves {
                     if (Files.deleteIfExists(file.toPath())) deleted += name
                 }
             }
-            val parents = obsolete.flatMap { (_, file, _) ->
+            val parents = (obsolete + alreadyGone).flatMap { (_, file, _) ->
                 generateSequence(file.parentFile) { it.parentFile }.takeWhile { it != root }.toList()
             }.distinct().sortedByDescending { it.path.length }
             for (parent in parents) {
@@ -492,7 +495,8 @@ object CloudSaves {
             StoresState.logLine("cloud epic $id migrate result=failed reason=delete-failed detail=${cloudFailureDetail(e)}")
             return Result("failed", 0, 0, "delete-failed", detail = cloudFailureDetail(e))
         }
-        if (deleted.isNotEmpty()) saveBaseline(context, store, id, base - deleted)
+        val removedKeys = deleted + alreadyGone.map { it.first }
+        if (removedKeys.isNotEmpty()) saveBaseline(context, store, id, base - removedKeys)
         p.edit().putInt("cloud_epic_layout_$id", EPIC_MANIFEST_LAYOUT).apply()
         if (deleted.isNotEmpty()) StoresState.logLine("cloud epic $id migrate result=ok tracked=${deleted.size}")
         return null
@@ -734,7 +738,15 @@ object CloudSaves {
         migrate: ((() -> Boolean) -> Result?)? = null,
     ): Result {
         val files = localFiles(dir).filterKeys(cloud::wants)
-        val remote = remote(cloud) { it in files }.live.let { if (cloud is EpicCloud) it.filterKeys(cloud::wants) else it }
+        val remote = try {
+            remote(cloud) { it in files }.live.let { if (cloud is EpicCloud) it.filterKeys(cloud::wants) else it }
+        } catch (e: com.droiddeck.launcher.stores.epic.ManifestModeException) {
+            if (migrate != null) {
+                val migrated = migrate(claim)
+                if (migrated != null) return migrated
+            }
+            throw e
+        }
         val local = files.mapValues { CloudPlan.Local(md5(it.value)) }
         val key = scope(store, id, dir)
         val base = baseline(context, store, key)

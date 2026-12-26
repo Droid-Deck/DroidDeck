@@ -140,6 +140,10 @@ class CloudSavesMigrationTest {
         } finally {
             chunks.setWritable(true)
         }
+        assertNull(CloudSaves.migrateEpicManifest(app, Store.EPIC, gameId, dir, stubCloud()))
+        assertFalse(chunks.exists())
+        assertEquals(1, EpicPrefs.get(app).getInt("cloud_epic_layout_$gameId", 0))
+        assertEquals(setOf("keep.sav"), CloudSaves.baseline(app, Store.EPIC, gameId)?.keys)
     }
 
     @Test fun epicMigrationKeepsGameFilesInTheSameDirectoryAsBookkeeping() {
@@ -209,5 +213,50 @@ class CloudSavesMigrationTest {
         assertEquals("backup-failed", res?.reason)
         assertTrue(changed.isFile)
         assertEquals(base2, CloudSaves.baseline(app, Store.EPIC, gameId2))
+    }
+
+    @Test fun epicMigrationBacksUpTmpAndBaseNamesWithoutCollision() {
+        val gameId = "g${System.nanoTime()}"
+        val tmpChunk = chunkBytes("from-tmp")
+        val baseChunk = chunkBytes("from-base")
+        val tmpFile = nestedBytes("Chunks", "a.tmp", tmpChunk)
+        val baseFile = nestedBytes("Chunks", "a", baseChunk)
+        val base = epicBaselineBytes("Chunks/a.tmp" to tmpChunk, "Chunks/a" to baseChunk)
+        EpicPrefs.get(app).edit().putString("cloud_baseline_$gameId", CloudPlan.toJson(base)).apply()
+        assertNull(CloudSaves.migrateEpicManifest(app, Store.EPIC, gameId, dir, stubCloud()))
+        assertFalse(tmpFile.exists())
+        assertFalse(baseFile.exists())
+        val backupDir = File(app.filesDir, "stores/cloud-backups/epic-$gameId/epic-migrate/Chunks")
+        assertTrue(File(backupDir, "a.tmp").readBytes().contentEquals(tmpChunk))
+        assertTrue(File(backupDir, "a").readBytes().contentEquals(baseChunk))
+        assertTrue(CloudSaves.baseline(app, Store.EPIC, gameId)!!.isEmpty())
+    }
+
+    @Test fun downWithMigratesBeforeRethrowingManifestModeException() {
+        val gameId = "g${System.nanoTime()}"
+        val m = manifestBytes("manifest-mode")
+        val file = nestedBytes("manifests", "a.manifest", m)
+        val base = epicBaselineBytes("manifests/a.manifest" to m)
+        EpicPrefs.get(app).edit().putString("cloud_baseline_$gameId", CloudPlan.toJson(base)).apply()
+        val manifestCloud = object : CloudTransport {
+            override fun list(): List<CloudFile> = throw com.droiddeck.launcher.stores.epic.ManifestModeException()
+            override fun get(file: CloudFile): Pair<ByteArray, Long> = error("unused")
+            override fun put(files: Map<String, ByteArray>, modifiedMs: Map<String, Long>): Map<String, Long> = error("unused")
+        }
+        var migrated = false
+        val caught = runCatching {
+            CloudSaves.downWith(
+                app, Store.EPIC, gameId, dir, manifestCloud, force = false,
+                migrate = { check ->
+                    migrated = true
+                    CloudSaves.migrateEpicManifest(app, Store.EPIC, gameId, dir, manifestCloud, check)
+                },
+            )
+        }.exceptionOrNull()
+        assertTrue(caught is com.droiddeck.launcher.stores.epic.ManifestModeException)
+        assertTrue(migrated)
+        assertFalse(file.exists())
+        assertEquals(1, EpicPrefs.get(app).getInt("cloud_epic_layout_$gameId", 0))
+        assertTrue(CloudSaves.baseline(app, Store.EPIC, gameId)!!.isEmpty())
     }
 }

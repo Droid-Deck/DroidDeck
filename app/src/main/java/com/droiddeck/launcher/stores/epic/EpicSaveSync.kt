@@ -5,6 +5,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 
+class ManifestModeException(message: String = "Epic cloud changed to manifest mode") : IOException(message)
+
 object EpicSaveSync {
     private fun base(token: String, accountId: String, appName: String) =
         JSONObject().put("accessToken", token).put("accountId", accountId).put("appName", appName)
@@ -12,7 +14,7 @@ object EpicSaveSync {
     fun list(token: String, accountId: String, appName: String): List<CloudFile> {
         val answer = EpicNative.call("cloud.list", base(token, accountId, appName)) ?: throw IOException("Epic cloud is unavailable")
         if (answer.has("error")) throw IOException(answer.optString("error"))
-        if (answer.optString("mode") != "raw") throw IOException("Epic cloud changed to manifest mode")
+        if (answer.optString("mode") != "raw") throw ManifestModeException()
         val files = answer.optJSONArray("files") ?: return emptyList()
         return (0 until files.length()).mapNotNull { files.optJSONObject(it) }.map { f ->
             CloudFile(
