@@ -296,6 +296,33 @@ def provision_prefix(compat_data, wait=SERVER_WAIT):
     return state + (" server-running" if busy else "")
 
 
+def game_env_module():
+    return runpy.run_path(str(Path(__file__).resolve().with_name("droiddeck-game-env")))
+
+
+def configured_env(module, env):
+    try:
+        config = json.loads((Path(env.get("HOME") or "/root") / ".config/droiddeck/game-environment.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        config = {"version": 1}
+    return module["apply_config"](env, config, module["game_id"](env))
+
+
+def check_registry(compat_data, proton):
+    if not proton or not compat_data or not (Path(compat_data) / "pfx/user.reg").is_file():
+        return
+    try:
+        module = game_env_module()
+        env = dict(os.environ)
+        try:
+            env = configured_env(module, env)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            pass
+        module["guard_registry"](compat_data, proton, env)
+    except Exception as error:
+        log("registry check skipped (%s)" % type(error).__name__)
+
+
 def create_prefix(compat_data, proton, timeout=120):
     if not compat_data or not proton or not Path(proton).is_file():
         return "no-proton"
@@ -581,12 +608,7 @@ def epic_parent_switch(sidecar, env=None):
         return str(own[EPIC_PARENT_SWITCH]).replace('"', "")
     env = os.environ if env is None else env
     try:
-        game_env = runpy.run_path(str(Path(__file__).resolve().with_name("droiddeck-game-env")))
-        try:
-            config = json.loads((Path(env.get("HOME") or "/root") / ".config/droiddeck/game-environment.json").read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            config = {"version": 1}
-        env = game_env["apply_config"](env, config, game_env["game_id"](env))
+        env = configured_env(game_env_module(), env)
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         pass
     return env.get(EPIC_PARENT_SWITCH, "")
@@ -2451,6 +2473,7 @@ def main(argv):
     if found is None:
         compat_data = os.environ.get("STEAM_COMPAT_DATA_PATH", "").rstrip("/")
         if steam_ea_link(argv):
+            check_registry(compat_data, os.environ.get("DD_STORE_PROTON", ""))
             rc = prepare_steam_ea(argv, compat_data, os.environ.get("DD_LAUNCH_DIR", ""))
             if rc == 0:
                 status = repair_ea_desktop_dir(compat_data)
@@ -2476,6 +2499,8 @@ def main(argv):
     prefix_id = os.path.basename(compat_data) if compat_data else ""
     launch_dir = os.environ.get("DD_LAUNCH_DIR", "")
     mac = (sidecar.get("extra") or {}).get("platform") == "mac"
+    if not mac:
+        check_registry(compat_data, os.environ.get("DD_STORE_PROTON", ""))
     if launch_dir and cloud_on(sidecar) and store != "ea" and not mac:
         made = create_prefix(compat_data, os.environ.get("DD_STORE_PROTON", ""))
         if made != "present":

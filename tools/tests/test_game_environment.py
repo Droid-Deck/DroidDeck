@@ -7056,6 +7056,43 @@ class UnreadableRegistryTest(unittest.TestCase):
                 self.guard()
                 self.assertFalse(marker.exists())
 
+    def test_a_record_of_both_files_survives_one_loss_only_when_the_other_file_agrees(self):
+        self.template()
+        marker = self.pfx / ".droiddeck-ea-registry-game"
+        for kept, current, expected in (("a", "a", "a"), ("a", "ab", "a"), ("a", "b", None), ("a", None, None)):
+            with self.subTest(kept=kept, current=current):
+                (self.pfx / ".droiddeck-registry.zip").unlink(missing_ok=True)
+                self.hives(self.GOOD)
+                marker.write_text(kept)
+                self.guard()
+                marker.unlink()
+                if current is not None:
+                    marker.write_text(current)
+                (self.pfx / "user.reg").write_bytes(b"")
+                self.guard()
+                self.assertEqual(expected, marker.read_text() if marker.exists() else None)
+
+    def test_the_set_aside_file_holds_no_sign_in(self):
+        secret = b'[Software\\\\Blizzard Entertainment\\\\Battle.net\\\\Launch Options\\\\Game] 1\n"WEB_TOKEN"="secret"\n'
+        self.hives(self.GOOD)
+        self.guard()
+        (self.pfx / "user.reg").write_bytes(self.GOOD + secret + b"[Rest]\n\"cut")
+        self.guard()
+        aside = (self.pfx / "user.reg.damaged").read_bytes()
+        self.assertNotIn(b"secret", aside)
+        self.assertIn(b"[Rest]", aside)
+
+    def test_unfinished_components_hold_the_copy_back_until_they_are_done(self):
+        self.hives(self.GOOD)
+        self.guard()
+        self.hives(self.GOOD + b"[Changed]\n")
+        MODULE["note_components"](str(self.compat), False)
+        self.guard()
+        self.assertEqual(self.GOOD, self.kept("system.reg"))
+        MODULE["note_components"](str(self.compat), True)
+        self.guard()
+        self.assertEqual(self.GOOD + b"[Changed]\n", self.kept("system.reg"))
+
     def test_the_record_of_copied_game_files_is_left_alone(self):
         self.template()
         marker = self.pfx / ".droiddeck-gog-support"

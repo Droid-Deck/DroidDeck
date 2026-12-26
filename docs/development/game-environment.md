@@ -150,8 +150,11 @@ Proton ships, and the records are cleared so that the game's installers run agai
 A damaged file is never copied, and what is left of it is kept as `<name>.damaged`.
 A file cut exactly at the end of a line looks complete to Wine and to this check, so
 it is not recognised as damaged. The copy is not renewed when the registry changes
-while it is read or when the game's Windows components could not be prepared, and it
-never holds the sign-in that a store launcher hands to a single launch.
+while it is read, or from the launch where the game's Windows components could not be
+prepared until one where they could. Neither the copy nor a `.damaged` file holds the
+sign-in that a store launcher hands to a single launch. For a store game the check runs
+before the store launcher writes anything into the registry. A record that describes two
+registry files goes back only when the file that was not lost agrees with it.
 Game files and saves in the prefix are not touched, and neither is the record of files
 a store's install script copied.
 

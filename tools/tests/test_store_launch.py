@@ -1,3 +1,5 @@
+import contextlib
+import io
 import importlib.machinery
 import importlib.util
 import json
@@ -1731,6 +1733,27 @@ class BattleNetLaunchOptions(unittest.TestCase):
         self.assertIn('"ACCOUNT"=hex:' + ','.join(['02'] * 40), reg)
         self.assertIn('"WEB_TOKEN"=hex:' + ','.join(['01'] * 120), reg)
         self.assertIn(r'[Software\\Blizzard Entertainment\\Battle.net\\Launch Options\\BNA]', reg)
+
+    def test_a_damaged_registry_is_replaced_before_the_sign_in_is_written(self):
+        pfx, good = self.compat_data / 'pfx', 'WINE REGISTRY Version 2\n\n[Game settings]\n'
+        for name in ('system.reg', 'userdef.reg', 'user.reg'):
+            (pfx / name).write_text(good)
+        folder = game(self.root, 'battlenet', 's1')
+        env = {'HOME': str(self.root), 'STEAM_COMPAT_DATA_PATH': str(self.compat_data), 'DD_STORE_PROTON': '/proton',
+               'DD_LAUNCH_DIR': str(self.root / 'launch'), 'DD_WINE_SERVER_BASE': str(self.root / 'wine')}
+        seen = []
+
+        def prepare(*_):
+            seen.append((pfx / 'user.reg').read_text())
+            return 'ready'
+        with patch.dict(os.environ, env, clear=True):
+            store.game_env_module()['guard_registry'](str(self.compat_data), '/proton', dict(env), keep=True)
+            (pfx / 'user.reg').write_text(good + '"cut')
+            with patch.object(store, 'find_store_game', return_value=(folder, dict(self.sidecar))), \
+                    patch.object(store, 'prepare_battlenet', prepare), patch.object(store, 'cloud_on', return_value=False), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(0, store.main(['/game.exe']))
+        self.assertEqual([good], seen)
 
     def test_every_key_is_published_in_one_replacement_and_an_unchanged_launch_adds_nothing(self):
         answer = {'ok': True, 'code': 'S1', 'values': self.VALUES, 'keys': [{'code': 'BNA', 'values': [['REGION', 'sz', 'EU']]}]}
