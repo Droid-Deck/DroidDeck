@@ -53,9 +53,25 @@ class SteamSleepTest {
         session()
         file("asleep").writeText("12")
         file("hold.12").writeText("4 0")
+        file("ack.12").writeText("4096")
         file("restored.12").writeText("0")
         val start = System.nanoTime()
         assertTrue(SteamSleep.wake(5_000))
         assertTrue((System.nanoTime() - start) / 1_000_000 < 4_000)
+        assertFalse(file("hold.12").exists())
+    }
+
+    @Test fun `a wait also covers a wake that did not wait, and says when it ran out`() {
+        session()
+        file("asleep").writeText("12")
+        file("hold.12").writeText("4 0")
+        file("ack.12").writeText("4096")
+        assertTrue(SteamSleep.wake())
+        assertFalse(SteamSleep.wake(60))
+        assertTrue(file("hold.12").exists())
+        file("restored.12").writeText("0")
+        assertTrue(SteamSleep.wake(60))
+        assertFalse(file("hold.12").exists())
+        assertFalse(SteamSleep.wake(60))
     }
 }

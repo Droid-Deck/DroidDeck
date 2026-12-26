@@ -3040,12 +3040,12 @@ class SessionService : Service() {
     }
 
     private fun stopSession(status: Int, gen: Int? = null, relaunch: Boolean = false) {
-        // Held processes cannot answer the request to exit.
-        com.droiddeck.launcher.core.SteamSleep.wake()
         if (gen != null && gen != sessionGen) {
             Log.i(TAG, "ignoring a stop from session $gen; session $sessionGen is current")
             return
         }
+        // Held processes cannot answer the request to exit.
+        com.droiddeck.launcher.core.SteamSleep.wake()
         completeNativeSleep()
         // The clock shift of a thawed session is for its own programs: what the app runs in the guest afterwards
         // reads the kernel's clocks.

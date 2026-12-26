@@ -284,7 +284,7 @@ object AgentGuest {
         if (!trusted && request.optString("kind") in setOf("exec", "cdp")) AgentAccess.requireCommands(context)
         if (!SessionState.running) throw AgentException("NO_ACTIVE_SESSION", "There is no running session")
         // These are answered by Steam's web helpers, which may be held while a game is in front.
-        if (request.optString("kind") in setOf("cdp", "launch", "quit")) com.droiddeck.launcher.core.SteamSleep.wake(3_000)
+        if (request.optString("kind") in setOf("cdp", "launch", "quit", "steam-selection")) com.droiddeck.launcher.core.SteamSleep.wake(3_000)
         hello(context) ?: throw AgentException("AGENT_UNAVAILABLE", "The guest agent is not running in this session (yet)")
         val dir = dir(context)
         val requests = File(dir, "req").apply { mkdirs() }

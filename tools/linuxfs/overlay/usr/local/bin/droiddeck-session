@@ -1887,7 +1887,15 @@ case $mode in
             return 0
           fi
           if [ -n "$_dd_slept" ]; then
-            # Woken, by the app or above. A helper's own request file would outrank the next suspend's.
+            # Woken, by the app or above, but one that wrote its memory may still be reading it back.
+            for _p in $_dd_slept; do
+              _type=
+              { read -r _type < "/tmp/.dd-zram.ack.$_p"; } 2>/dev/null || :
+              case $_type in
+                -1|[1-9]*) [ -e "/tmp/.dd-zram.restored.$_p" ] || ! kill -0 "$_p" 2>/dev/null || return 0 ;;
+              esac
+            done
+            # A helper's own request file would outrank the next suspend's.
             for _p in $_dd_slept; do rm -f "/tmp/.dd-zram.hold.$_p" "/tmp/.dd-zram.ack.$_p" "/tmp/.dd-zram.restored.$_p"; done
             _dd_slept= _dd_sleep_from=
           fi
@@ -1911,14 +1919,19 @@ case $mode in
             _dd_sleep_from=
             return 0
           fi
-          { read -r _count < /tmp/.dd-zram.resume; } 2>/dev/null || :
-          [[ $_count =~ ^[0-9]+$ ]] || return 0
+          # In this order, a wake while they are being asked either takes the marker away or moves the count on.
           _dd_slept="${_ask[*]}"
           echo "$_dd_slept" > /tmp/.dd-zram.asleep || return 0
+          { read -r _count < /tmp/.dd-zram.resume; } 2>/dev/null || :
+          if ! [[ $_count =~ ^[0-9]+$ ]]; then
+            rm -f /tmp/.dd-zram.asleep
+            return 0
+          fi
           for _p in "${_ask[@]}"; do
             rm -f "/tmp/.dd-zram.ack.$_p" "/tmp/.dd-zram.restored.$_p"
             echo "4 $_count" > "/tmp/.dd-zram.hold.$_p"
           done
+          [ -e /tmp/.dd-zram.asleep ] || return 0
           kill -URG "${_ask[@]}" 2>/dev/null || :
           step "memory: Steam's web helpers $_dd_slept to storage while the game is in front"
         }
