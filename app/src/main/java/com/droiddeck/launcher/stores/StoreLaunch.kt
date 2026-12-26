@@ -170,7 +170,13 @@ object StoreLaunch {
         val exe = metadataExe ?: if (wrongExe) StoreExe.pick(folder, null, sidecar.title).ifEmpty { sidecar.exe } else sidecar.exe
         if (exe == sidecar.exe && sidecar.launcher == LAUNCHER &&
             runCatching { File(folder, LAUNCHER).readText() }.getOrNull() == launcherText(sidecar)) return sidecar
-        return runCatching { writeLauncher(folder, sidecar.copy(exe = exe)).also { it.write(folder) } }.getOrDefault(sidecar)
+        return runCatching {
+            StoreGameSidecar.withoutUpdates {
+                val now = StoreGameSidecar.read(folder)
+                if (now != null && now.toJson().toString() != sidecar.toJson().toString()) now
+                else writeLauncher(folder, sidecar.copy(exe = exe)).also { it.write(folder) }
+            }
+        }.getOrDefault(sidecar)
     }
 
     private val SESSION_LAUNCHERS = setOf(Store.EA)

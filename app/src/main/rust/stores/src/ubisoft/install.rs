@@ -11,9 +11,9 @@ use sha1::{Digest, Sha1};
 use super::demux::Demux;
 use super::manifest::{self, File};
 use super::service::{Downloads, Ownership};
-use crate::amazon::install::{cancelled, until_cancelled, Events, Stop};
+use crate::amazon::install::{cancelled, until_cancelled, Events, ReplaceGate, Stop};
 use crate::grow_write::{is_cancel, probe_holes, GrowFront};
-use crate::steam::depot_writer::available_space_bytes;
+use crate::steam::depot_writer::{allocation_unit, available_space_bytes};
 
 const SIGN_BATCH: usize = 200;
 const WINDOW: usize = 16;
@@ -287,11 +287,22 @@ fn needs_room(probed: Option<bool>) -> bool {
 
 fn room_for(needed: u64, available: Option<u64>) -> Result<(), String> {
     match available {
-        Some(free) if free > 0 && free < needed => {
+        Some(free) if free < needed => {
             Err(format!("Not enough space: need {} MiB, have {} MiB", needed.div_ceil(1024 * 1024), free / (1024 * 1024)))
         }
         _ => Ok(()),
     }
+}
+
+fn on_disk(sizes: impl Iterator<Item = u64>, unit: u64) -> u64 {
+    sizes.fold(0, |sum, size| sum.saturating_add(size.div_ceil(unit.max(1)).saturating_mul(unit.max(1))))
+}
+
+fn put_in_place(part: &Path, path: &Path, name: &str, gate: &ReplaceGate, events: &dyn Events) -> Result<(), Stop> {
+    if path.exists() && !gate.allow(events) {
+        return Err(Stop::Failed(format!("Could not finish {name}: the install record could not be updated")));
+    }
+    std::fs::rename(part, path).map_err(|e| Stop::Failed(format!("Could not finish {name}: {e}")))
 }
 
 fn unwritten(name: &str, e: std::io::Error) -> Stop {
@@ -401,9 +412,11 @@ async fn install(req: &Request, cancel: &AtomicBool, events: &dyn Events) -> Res
     }
 
     if needs_room(probed) {
-        room_for(pending_bytes, available_space_bytes(&req.folder)).map_err(fail)?;
+        let needed = on_disk(pending.iter().map(|&i| m.files[i].size), allocation_unit(&req.folder));
+        room_for(needed, available_space_bytes(&req.folder)).map_err(fail)?;
     }
 
+    let gate = ReplaceGate::new();
     let progress = AtomicU64::new(done_bytes);
     let mut finished_files = done_files;
     let mut last_report = Instant::now();
@@ -436,7 +449,7 @@ async fn install(req: &Request, cancel: &AtomicBool, events: &dyn Events) -> Res
                 parts.remove(&fi).unwrap().finish(m.files[fi].size, cancel).map_err(|e| unwritten(&m.files[fi].name, e))?;
                 let path = safe_path(&req.folder, &m.files[fi].name).map_err(fail)?;
                 let part = path.with_extension(format!("{}part", path.extension().map(|e| format!("{}.", e.to_string_lossy())).unwrap_or_default()));
-                std::fs::rename(&part, &path).map_err(|e| Stop::Failed(format!("Could not finish {}: {e}", m.files[fi].name)))?;
+                put_in_place(&part, &path, &m.files[fi].name, &gate, events)?;
                 finished_files += 1;
             }
             if last_report.elapsed() > Duration::from_millis(250) {
@@ -449,7 +462,7 @@ async fn install(req: &Request, cancel: &AtomicBool, events: &dyn Events) -> Res
         let path = safe_path(&req.folder, &m.files[i].name).map_err(fail)?;
         parts.remove(&i).unwrap().finish(m.files[i].size, cancel).map_err(|e| unwritten(&m.files[i].name, e))?;
         let part = path.with_extension(format!("{}part", path.extension().map(|e| format!("{}.", e.to_string_lossy())).unwrap_or_default()));
-        std::fs::rename(&part, &path).map_err(|e| Stop::Failed(e.to_string()))?;
+        put_in_place(&part, &path, &m.files[i].name, &gate, events)?;
         finished_files += 1;
     }
     events.progress(total, total, finished_files, files_total);
@@ -581,8 +594,59 @@ mod tests {
         const MIB: u64 = 1024 * 1024;
         assert_eq!(Err("Not enough space: need 3 MiB, have 2 MiB".to_string()), room_for(3 * MIB, Some(2 * MIB)));
         assert_eq!(Ok(()), room_for(3 * MIB, Some(3 * MIB)));
-        assert_eq!(Ok(()), room_for(3 * MIB, Some(0)));
+        assert_eq!(Err("Not enough space: need 3 MiB, have 0 MiB".to_string()), room_for(3 * MIB, Some(0)));
         assert_eq!(Ok(()), room_for(3 * MIB, None));
+    }
+
+    #[test]
+    fn small_files_count_as_the_space_they_take() {
+        assert_eq!(on_disk([1, 131072, 131073, 0].into_iter(), 131072), 4 * 131072);
+        assert_eq!(on_disk([5, 7].into_iter(), 0), 12);
+        assert!(allocation_unit(&std::env::temp_dir()) > 1);
+        assert_eq!(allocation_unit(Path::new("/nonexistent-droiddeck-card")), 1);
+    }
+
+    #[test]
+    fn the_record_changes_before_the_first_file_is_replaced() {
+        struct Record(AtomicU64, bool);
+        impl Events for Record {
+            fn log(&self, _: &str) {}
+            fn status(&self, _: &str) {}
+            fn checking(&self, _: u64, _: u64, _: u32, _: u32) {}
+            fn sizes(&self, _: u64, _: u64) {}
+            fn progress(&self, _: u64, _: u64, _: u32, _: u32) {}
+            fn before_replace(&self) -> bool {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                self.1
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("dd-ubi-replace-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (part, old, new) = (dir.join("part"), dir.join("old"), dir.join("new"));
+        let mut seen = Vec::new();
+        for allowed in [false, true] {
+            let events = Record(AtomicU64::new(0), allowed);
+            let gate = ReplaceGate::new();
+            for target in [&new, &old, &old] {
+                std::fs::write(&part, "next").unwrap();
+                if target == &old {
+                    std::fs::write(&old, "last").unwrap();
+                } else {
+                    let _ = std::fs::remove_file(&new);
+                }
+                let ok = put_in_place(&part, target, "data", &gate, &events).is_ok();
+                seen.push((ok, std::fs::read_to_string(target).unwrap(), events.0.load(Ordering::SeqCst)));
+            }
+        }
+        for f in [&part, &old, &new] {
+            let _ = std::fs::remove_file(f);
+        }
+        std::fs::remove_dir(&dir).unwrap();
+        let (next, last) = ("next".to_string(), "last".to_string());
+        assert_eq!(seen, [
+            (true, next.clone(), 0), (false, last.clone(), 1), (false, last, 1),
+            (true, next.clone(), 0), (true, next.clone(), 1), (true, next, 1),
+        ]);
     }
 
     #[test]

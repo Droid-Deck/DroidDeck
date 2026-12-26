@@ -57,7 +57,13 @@ internal class UbisoftInstaller(
                 handle.progress(done, total, "Downloading ($files/$filesTotal files)")
             }
             override fun onLog(line: String) { handle.log(line) }
-            override fun beforeReplace(): Boolean = true
+            override fun beforeReplace(): Boolean = try {
+                StoreInstalls.markUpdating(folder)
+                true
+            } catch (e: Exception) {
+                handle.log("ubisoft: the install record could not be switched to updating (${e.javaClass.simpleName})")
+                false
+            }
             override fun onComplete(success: Boolean, cancelled: Boolean, error: String, result: String) = Unit
         }
         val outcome = UbisoftNative.install(request, listener, cancelled)

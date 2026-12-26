@@ -101,22 +101,40 @@ internal object RockstarManifest {
     fun inOrder(pending: List<Pair<RockstarFile, RockstarChunk>>): List<RockstarChunk> =
         pending.map { it.second }.groupBy { it.fileEntryId }.values.flatMap { chunks -> chunks.sortedBy { it.offset } }
 
-    fun prepare(folder: File, files: List<RockstarFile>, changes: Boolean, cancelled: () -> Boolean): Map<String, RockstarGrowth> {
-        if (changes) StoreInstalls.markUpdating(folder)
-        return files.associate { f ->
+    fun prepare(folder: File, files: List<RockstarFile>, cancelled: () -> Boolean): Map<String, RockstarGrowth>? {
+        val change = RockstarChange(folder)
+        val growths = HashMap<String, RockstarGrowth>()
+        for (f in files) {
+            if (cancelled()) return null
             val target = inside(folder, f.path)
-            open(target, f)
-            f.entryId to RockstarGrowth(target, cancelled)
+            open(target, f, change)
+            growths[f.entryId] = RockstarGrowth(target, change, cancelled)
         }
+        return growths
     }
 
-    fun open(target: File, file: RockstarFile) =
-        RandomAccessFile(target, "rw").use { if (it.length() > file.size) it.setLength(file.size) }
+    fun open(target: File, file: RockstarFile, change: RockstarChange) =
+        RandomAccessFile(target, "rw").use {
+            if (it.length() > file.size) {
+                change.begin()
+                it.setLength(file.size)
+            }
+        }
 
     fun key(file: RockstarFile, chunk: RockstarChunk) = "${file.versionId}:${chunk.chunkId}"
 }
 
-internal class RockstarGrowth(target: File, private val cancelled: () -> Boolean) {
+internal class RockstarChange(private val folder: File) {
+    private var begun = false
+
+    @Synchronized fun begin() {
+        if (begun) return
+        StoreInstalls.markUpdating(folder)
+        begun = true
+    }
+}
+
+internal class RockstarGrowth(target: File, private val change: RockstarChange, private val cancelled: () -> Boolean) {
     @Volatile private var size = target.length()
 
     fun write(out: RandomAccessFile, offset: Long, data: ByteArray, count: Int): Boolean {
@@ -144,6 +162,7 @@ internal class RockstarGrowth(target: File, private val cancelled: () -> Boolean
     }
 
     private fun put(out: RandomAccessFile, offset: Long, data: ByteArray, count: Int) {
+        change.begin()
         out.seek(offset)
         out.write(data, 0, count)
     }
@@ -195,7 +214,7 @@ internal class RockstarInstaller(
             }
         }
         if (cancelled.get()) return null
-        val growths = RockstarManifest.prepare(folder, build.files, pending.isNotEmpty(), cancelled::get)
+        val growths = RockstarManifest.prepare(folder, build.files, cancelled::get) ?: return null
         val fileOf = pending.associate { (f, c) -> "${c.fileEntryId}:${c.chunkId}" to f }
         val total = build.bytes
         val progress = AtomicLong(have)
