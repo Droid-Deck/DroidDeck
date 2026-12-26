@@ -11,6 +11,9 @@ object SessionState {
     var phase = SessionPhase.IDLE
 
     @Volatile
+    var pageOpenedAt = 0L
+
+    @Volatile
     var sessionId: String? = null
         set(value) {
             field = value

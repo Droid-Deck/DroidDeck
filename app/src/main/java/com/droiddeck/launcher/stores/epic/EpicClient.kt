@@ -361,6 +361,7 @@ object EpicClient {
 
     fun signIn(context: Context, url: String, auto: Boolean): Boolean {
         if (redirectOf(url) == null) return false
+        com.droiddeck.launcher.session.SessionState.pageOpenedAt = android.os.SystemClock.uptimeMillis()
         context.startActivity(
             Intent(context, StoreLoginActivity::class.java)
                 .putExtra(StoreLoginActivity.EXTRA_STORE, Store.EPIC.id)

@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.session
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -38,5 +39,27 @@ class SessionVisibilityPolicyTest {
     @Test fun stoppedActivityIsHiddenButVisibleXrKeepsSessionVisible() {
         assertTrue(SessionVisibilityPolicy.isHidden(false, true, true, true))
         assertFalse(SessionVisibilityPolicy.isHidden(false, false, true, false, xrActivityVisible = true))
+    }
+
+    private fun wait(now: Long, lostAt: Long = 10_000, takenBackAt: Long = 0, pageOpenedAt: Long = 0) =
+        SessionVisibilityPolicy.topTakeBackDelayMs(now, lostAt, takenBackAt, pageOpenedAt)
+
+    @Test fun focusIsOnlyTakenBackOnceAPageOverTheSessionWouldHavePausedIt() {
+        assertTrue(wait(now = 10_000) in 1..50)
+        assertEquals(0, wait(now = 10_050))
+    }
+
+    @Test fun aPageTheSessionOpenedGetsLongerToCoverIt() {
+        assertTrue(wait(now = 10_050, pageOpenedAt = 9_990) > 0)
+        assertEquals(0, wait(now = 10_500, pageOpenedAt = 9_990))
+    }
+
+    @Test fun anEarlierPageDoesNotSlowALaterTakeBack() {
+        assertEquals(0, wait(now = 10_050, pageOpenedAt = 8_000))
+        assertEquals(0, wait(now = 10_050, pageOpenedAt = 10_020))
+    }
+
+    @Test fun takeBacksStayApart() {
+        assertEquals(200, wait(now = 10_050, takenBackAt = 10_000))
     }
 }
