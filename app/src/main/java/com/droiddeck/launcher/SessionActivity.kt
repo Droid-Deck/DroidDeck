@@ -731,7 +731,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
      * it sits at adj 50, which the Thor's lmkd kills on any critical event, and runs at about half its frame rate.
      * So it takes the focus back after a few seconds; touches on that app keep working, as each one moves the focus
      * there again. A touch within [OTHER_APP_BACKOFF_MS] of taking it back means the app is in use (a keyboard
-     * open there closes when the focus leaves), so then it keeps the focus until the session is next in front.
+     * open there closes when the focus leaves), so then it keeps the focus until the session is next in front or
+     * memory stalls.
      */
     private fun otherAppTookFocus() {
         uiHandler.removeCallbacks(otherAppReclaim)
@@ -744,17 +745,24 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (now - otherAppReclaimedAt < OTHER_APP_BACKOFF_MS) {
             Log.i(TAG, "the app on the other display was touched again; leaving it the focus")
             otherAppBackedOff = true
+            uiHandler.postDelayed(otherAppReclaim, OTHER_APP_STALL_CHECK_MS)
             return
         }
         uiHandler.postDelayed(otherAppReclaim, OTHER_APP_RECLAIM_MS)
     }
 
-    private val otherAppReclaim = Runnable {
+    private val otherAppReclaim: Runnable = Runnable {
         if (topResumed || !resumed || !started || isFinishing || drawerOpenState || pipUi || isInPictureInPictureMode ||
             isInMultiWindowMode || !SessionState.running || com.droiddeck.launcher.ui.SessionTyping.focused ||
             android.os.Build.VERSION.SDK_INT < 29) return@Runnable
         // A page opened there since (the terminal) answers its own focus, typing included.
         if (secondScreenPresentation?.isShowing == true) return@Runnable
+        if (otherAppBackedOff) {
+            if (com.droiddeck.launcher.input.DualScreen.sessionDisplay(this, displayManager, shownOnDisplayId) == null) return@Runnable
+            takeTopBack()
+            uiHandler.postDelayed(otherAppReclaim, OTHER_APP_STALL_CHECK_MS)
+            return@Runnable
+        }
         Log.i(TAG, "an app on the other display has held the focus for ${OTHER_APP_RECLAIM_MS / 1000} s; taking it back")
         otherAppReclaimedAt = SystemClock.uptimeMillis()
         com.droiddeck.launcher.ui.DualScreenPanel.moveTaskToFront(this, taskId)
@@ -9014,6 +9022,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         private const val KEEP_TOP_START_MS = 2_000L
         private const val OTHER_APP_RECLAIM_MS = 5_000L
         private const val OTHER_APP_BACKOFF_MS = 10_000L
+        private const val OTHER_APP_STALL_CHECK_MS = 1_000L
         @Volatile private var localeSaveInFlight = false
         @Volatile private var localeSaveResult: String? = null
         @Volatile private var liveInstance: java.lang.ref.WeakReference<SessionActivity>? = null
