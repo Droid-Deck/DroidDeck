@@ -405,10 +405,21 @@ object AutoComponents {
         val key = appKey(game) ?: return emptyList()
         val sig = signature(context, game)
         val all = readFindings(context)
-        all.optJSONObject(key)?.takeIf { it.optString("sig") == sig }?.let { return decode(it.optJSONArray("findings")) }
+        val old = all.optJSONObject(key)
+        old?.takeIf { it.optString("sig") == sig }?.let { return decode(it.optJSONArray("findings")) }
         val fresh = WinCompSources.forGame(context, game)
+        if (old != null && old.optString("sig").substringBefore('|') != DETECTORS) keepFrameworkOff(context, key, decode(old.optJSONArray("findings")), fresh)
         writeFindings(context, all.put(key, JSONObject().put("sig", sig).put("findings", encode(fresh))))
         return fresh
+    }
+
+    private fun keepFrameworkOff(context: Context, key: String, old: List<WinCompSources.Finding>, fresh: List<WinCompSources.Finding>) {
+        fun frameworks(list: List<WinCompSources.Finding>) = list.filter { it.auto && it.component in DependencyDetector.NET_FRAMEWORKS }
+        val before = frameworks(old).groupBy({ it.original }, { it.component!! })
+        val replaced = frameworks(fresh).groupBy({ it.component!! }, { before[it.original].orEmpty() })
+            .filterValues { installers -> installers.all { it.isNotEmpty() } }
+            .mapValues { it.value.flatten().toSet() }
+        if (replaced.isNotEmpty()) WinComponents.carryOff(context, key, replaced)
     }
 
     fun cachedFindings(context: Context, appKey: String): List<WinCompSources.Finding>? =

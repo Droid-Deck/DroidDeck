@@ -47,6 +47,8 @@ object DependencyDetector {
         "dotnetcoredesktop8" to ".NET Desktop 8",
     )
 
+    internal val NET_FRAMEWORKS = setOf("dotnet35", "dotnet40", "dotnet45", "dotnet452", "dotnet46", "dotnet472", "dotnet48")
+
     private val INSTALL_ORDER = listOf(
         "vcredist2005", "vcredist2008", "vcredist2010", "vcredist2012", "vcredist2013",
         "vcredist2015", "vcredist2019", "vcredist2022",

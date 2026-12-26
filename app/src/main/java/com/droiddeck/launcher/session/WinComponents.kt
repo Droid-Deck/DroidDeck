@@ -615,6 +615,16 @@ object WinComponents {
     fun selection(context: Context, appKey: String): Selection = selections(context)[appKey] ?: Selection(emptyMap(), emptyMap())
 
     @Synchronized
+    fun carryOff(context: Context, appKey: String, replaced: Map<String, Set<String>>) {
+        val all = selections(context).toMutableMap()
+        val now = all[appKey] ?: return
+        val carried = replaced.filter { (to, was) -> to !in now.user && was.all { now.user[it] == false } }.keys
+        if (carried.isEmpty()) return
+        all[appKey] = Selection(now.auto, now.user + carried.associateWith { false })
+        save(context, all)
+    }
+
+    @Synchronized
     fun setUser(context: Context, appKey: String, id: String, on: Boolean) {
         require(validId(id))
         val all = selections(context).toMutableMap()

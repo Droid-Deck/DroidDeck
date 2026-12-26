@@ -731,6 +731,86 @@ class WinCompSourcesTest {
         assertTrue(downloaded.isEmpty())
     }
 
+    private fun net3Game(name: String, vararg installers: String = arrayOf("DotNet/4.0/dotnetfx35setup.exe")): Library.SteamGame {
+        val folder = File(tmp.newFolder(name), "Net3").apply { mkdirs() }
+        sidecar(folder, Store.AMAZON, emptyMap())
+        File(folder, "fuel.json").writeText("""{"PostInstall":[${installers.joinToString(",") { """{"Command":"$it"}""" }}]}""")
+        return game(folder, Store.AMAZON.id)
+    }
+
+    private fun scannedBefore(key: String, vararg picks: Pair<String, String>) = File(app.filesDir, "wincomp-findings.json").writeText(
+        """{"$key":{"sig":"d4|1","findings":[${picks.joinToString(",") { (component, original) ->
+            """{"component":"$component","original":"$original","origin":"AMAZON","auto":true,"args":[]}"""
+        }}]}}""",
+    )
+
+    @Test fun aFrameworkSwitchedOffStaysOffWhenTheSameInstallerIsReadAsAnotherVersion() = withFakeWorker {
+        AutoComponents.catalogOf = { _, _ -> catalog3 + ready("dotnet40") + ready("dotnet35") }
+        val game = net3Game("off")
+        val key = AutoComponents.appKey(game)!!
+        scannedBefore(key, "dotnet40" to "dotnetfx35setup.exe")
+        WinComponents.setUser(app, key, "dotnet40", false)
+        WinComponents.setUser(app, key, "d3dx9", true)
+
+        assertTrue(AutoComponents.prepareLaunch(app, game))
+        assertEquals(mapOf("dotnet40" to false, "d3dx9" to true, "dotnet35" to false), WinComponents.selection(app, key).user)
+        assertFalse("dotnet35" in downloaded)
+
+        WinComponents.setUser(app, key, "dotnet35", true)
+        assertTrue(AutoComponents.prepareLaunch(app, game))
+        assertTrue("dotnet35" in WinComponents.picks(app, key))
+    }
+
+    @Test fun aSwitchedOffFrameworkIsNotCarriedToADifferentInstaller() = withFakeWorker {
+        AutoComponents.catalogOf = { _, _ -> catalog3 + ready("dotnet48") + ready("dotnet35") }
+        val game = net3Game("other")
+        val key = AutoComponents.appKey(game)!!
+        scannedBefore(key, "dotnet48" to "ndp48.exe")
+        WinComponents.setUser(app, key, "dotnet48", false)
+
+        assertTrue(AutoComponents.prepareLaunch(app, game))
+        assertEquals(mapOf("dotnet48" to false), WinComponents.selection(app, key).user)
+        assertTrue("dotnet35" in WinComponents.picks(app, key))
+    }
+
+    @Test fun aFrameworkLeftOnIsReplacedByTheOneTheInstallerNames() = withFakeWorker {
+        AutoComponents.catalogOf = { _, _ -> catalog3 + ready("dotnet40") + ready("dotnet35") }
+        installedNow.addAll(listOf("dotnet40", "dotnet35"))
+        val game = net3Game("on")
+        val key = AutoComponents.appKey(game)!!
+        scannedBefore(key, "dotnet40" to "dotnetfx35setup.exe")
+        WinComponents.setAuto(app, key, mapOf("dotnet40" to WinComponents.AutoReason("AMAZON", listOf("old"))))
+
+        assertTrue(AutoComponents.prepareLaunch(app, game))
+        assertEquals(emptyMap<String, Boolean>(), WinComponents.selection(app, key).user)
+        assertEquals(listOf("dotnet35"), WinComponents.picks(app, key))
+    }
+
+    @Test fun aFrameworkLeftOnForAnotherInstallerIsNotSwitchedOff() = withFakeWorker {
+        AutoComponents.catalogOf = { _, _ -> catalog3 + ready("dotnet45") + ready("dotnet452") }
+        val game = net3Game("kept", "DotNet/ndp451.exe", "DotNet/ndp452.exe")
+        val key = AutoComponents.appKey(game)!!
+        scannedBefore(key, "dotnet45" to "ndp451.exe", "dotnet452" to "ndp452.exe")
+        WinComponents.setUser(app, key, "dotnet45", false)
+
+        assertTrue(AutoComponents.prepareLaunch(app, game))
+        assertEquals(mapOf("dotnet45" to false), WinComponents.selection(app, key).user)
+        assertTrue("dotnet452" in WinComponents.picks(app, key))
+    }
+
+    @Test fun installersSharingAFileNameMustAllHaveBeenSwitchedOff() = withFakeWorker {
+        AutoComponents.catalogOf = { _, _ -> catalog3 + ready("dotnet40") + ready("dotnet35") }
+        val installers = arrayOf("DotNet/3.5/dotnetfx35setup.exe", "DotNet/4.0/dotnetfx35setup.exe")
+        val game = net3Game("twins", *installers)
+        val key = AutoComponents.appKey(game)!!
+        scannedBefore(key, "dotnet35" to "dotnetfx35setup.exe", "dotnet40" to "dotnetfx35setup.exe")
+        WinComponents.setUser(app, key, "dotnet40", false)
+
+        assertTrue(AutoComponents.prepareLaunch(app, game))
+        assertEquals(mapOf("dotnet40" to false), WinComponents.selection(app, key).user)
+        assertTrue("dotnet35" in WinComponents.picks(app, key))
+    }
+
     @Test fun aLaunchWithUnchangedPicksRepairsAStaleGuestCopy() = withFakeWorker {
         AutoComponents.catalogOf = { _, _ -> catalog3 }
         installedNow.addAll(catalog3.map { it.name })
