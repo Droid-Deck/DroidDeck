@@ -300,8 +300,10 @@ class MachlatorToolTest(unittest.TestCase):
         env = dict(os.environ, STEAM_COMPAT_DATA_PATH=str(self.tmp / "compatdata/1562430"), SteamAppId="1562430",
                    HOME=str(self.tmp), DD_MACHLATOR_APPS=str(self.tmp / "apps"), DD_MACHLATOR_CLOUD="/nonexistent",
                    DD_STORE_LAUNCH="/nonexistent", PATH=str(tools) + ":" + os.environ["PATH"])
+        log.parent.mkdir(parents=True)
+        log.write_text("an earlier run\n")
         for blocked in (False, True):
-            with self.subTest(blocked=blocked):
+            with self.subTest(blocked=blocked), (open(os.devnull) if blocked else log.open()) as earlier:
                 if blocked:
                     log.unlink()
                     log.mkdir()
@@ -310,12 +312,13 @@ class MachlatorToolTest(unittest.TestCase):
                 (self.tmp / "played").unlink()
                 if not blocked:
                     self.assertEqual("playing\n\nmachlator: the game ended with exit code 3\n", log.read_text())
+                    self.assertEqual("an earlier run\n", earlier.read())
 
     def test_the_game_is_listed_for_touches_before_it_starts(self):
-        self.assertEqual(0, self.how_it_ended('cat "$HOME/apps" > "$HOME/seen"\necho $$ > "$HOME/pid"\n')[0])
+        self.assertEqual(0, self.how_it_ended('cat "$HOME/apps" > "$HOME/seen"\necho $$ > "$HOME/pid"\nsed "s/.*) //" /proc/$$/stat | cut -d" " -f20 > "$HOME/start"\n')[0])
         app, pid, start = (self.tmp / "seen").read_text().split()
         self.assertEqual(("1562430", (self.tmp / "pid").read_text().strip()), (app, pid))
-        self.assertTrue(start.isdigit())
+        self.assertEqual((self.tmp / "start").read_text().strip(), start)
 
     def test_a_stop_reaches_the_game_and_is_noted(self):
         self.assertEqual((143, ["playing", "\nmachlator: the game ended with exit code 143 (signal 15 if it was killed) after a stop request\n"]),
