@@ -187,6 +187,23 @@ class Prefix(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def test_a_kept_registry_repair_is_never_taken_for_settled(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(io.StringIO()):
+            pfx = Path(tmp) / "pfx"
+            pfx.mkdir()
+            self.assertTrue(store.check_registry(tmp, "/proton"))
+            repair = pfx / ".droiddeck-registry-repair.zip"
+            repair.write_bytes(b"kept")
+            module = {"guard_registry": lambda *a: False}
+            with patch.object(store, "game_env_module", return_value=module), patch.object(store, "configured_env", side_effect=lambda m, e: e):
+                self.assertFalse(store.check_registry(tmp, "/proton"))
+            with patch.object(store, "game_env_module", side_effect=RuntimeError):
+                self.assertFalse(store.check_registry(tmp, "/proton"))
+                self.assertFalse(store.check_registry(tmp, ""))
+                repair.unlink()
+                (pfx / "user.reg").write_text("WINE REGISTRY Version 2\n")
+                self.assertTrue(store.check_registry(tmp, "/proton"))
+
     def test_wines_browser_is_the_hand_off_by_its_path(self):
         self.assertEqual('browser-set', store.provision_prefix(str(self.compat)))
         text = self.reg.read_text()

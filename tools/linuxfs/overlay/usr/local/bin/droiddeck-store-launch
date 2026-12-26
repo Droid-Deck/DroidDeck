@@ -340,9 +340,15 @@ def configured_env(module, env):
     return module["apply_config"](env, config, module["game_id"](env))
 
 
+REGISTRY_REPAIR = ".droiddeck-registry-repair.zip"
+
+
 def check_registry(compat_data, proton):
-    if not proton or not compat_data or not (Path(compat_data) / "pfx/user.reg").is_file():
+    if not compat_data:
         return True
+    repair = Path(compat_data) / "pfx" / REGISTRY_REPAIR
+    if not proton or not (repair.parent / "user.reg").is_file() and not repair.exists():
+        return not repair.exists()
     try:
         module = game_env_module()
         env = dict(os.environ)
@@ -353,7 +359,7 @@ def check_registry(compat_data, proton):
         return module["guard_registry"](compat_data, proton, env)
     except Exception as error:
         log("registry check skipped (%s)" % type(error).__name__)
-        return True
+        return not repair.exists()
 
 
 def running_proton():

@@ -204,7 +204,8 @@ class GogMaintenance(unittest.TestCase):
         G["write"](self.control / "patch-status.json", {"state": "starting", "startedAt": 10})
         with mock.patch.object(G["time"], "time", return_value=100):
             G["status"](str(self.folder))
-        self.assertEqual("uncertain", G["read"](self.control / "patch-status.json")["state"])
+        self.assertEqual("failed", G["read"](self.control / "patch-status.json")["state"])
+        self.assertEqual("patch-ready", G["read"](self.control / "operation.json")["phase"])
         G["write"](self.control / "patch-status.json", {"state": "done", "exitCode": 0})
         G["status"](str(self.folder))
         self.assertEqual({"state": "done", "exitCode": 0}, G["read"](self.control / "patch-status.json"))
@@ -222,7 +223,33 @@ class GogMaintenance(unittest.TestCase):
         finally:
             worker.communicate()
         G["status"](str(self.folder))
-        self.assertEqual("uncertain", G["read"](self.control / "patch-status.json")["state"])
+        self.assertEqual("failed", G["read"](self.control / "patch-status.json")["state"])
+        self.assertEqual("patch-ready", G["read"](self.control / "operation.json")["phase"])
+
+    def test_a_worker_that_wakes_after_its_start_was_given_up_touches_nothing(self):
+        for phase, state in (("patch-ready", "failed"), ("patch-uncertain", "done")):
+            with self.subTest(phase), mock.patch.object(G["subprocess"], "Popen") as spawn:
+                G["write"](self.control / "operation.json", {"phase": phase})
+                G["write"](self.control / "patch-status.json", {"state": state})
+                self.assertEqual(1, G["run_patch"](str(self.folder), "1", "patch.exe", "game.exe"))
+                spawn.assert_not_called()
+                self.assertEqual({"state": state}, G["read"](self.control / "patch-status.json"))
+                self.assertEqual(phase, G["read"](self.control / "operation.json")["phase"])
+
+    def test_a_refusal_before_the_installer_lets_the_patch_be_tried_again(self):
+        G["write"](self.control / "operation.json", {"phase": "patch-starting"})
+        held = []
+        def refuse(*args):
+            other = subprocess.run([sys.executable, "-c", "import fcntl,sys; f=open(sys.argv[1],'a+'); fcntl.lockf(f,fcntl.LOCK_EX|fcntl.LOCK_NB)",
+                                    str(self.control / "lease")], stderr=subprocess.DEVNULL)
+            held.append(other.returncode != 0)
+            return real(*args)
+        real = G["not_applied"]
+        with mock.patch.dict(G, {"validate_installer": mock.Mock(side_effect=ValueError("no patch")), "not_applied": refuse}):
+            self.assertEqual(1, G["run_patch"](str(self.folder), "1", "patch.exe", "game.exe"))
+        self.assertEqual([True], held)
+        self.assertEqual({"state": "failed", "reason": "no patch"}, G["read"](self.control / "patch-status.json"))
+        self.assertEqual("patch-ready", G["read"](self.control / "operation.json")["phase"])
 
     def test_registry_and_installer_use_same_prefix_without_cloud_launch(self):
         download = self.control / "downloads"; download.mkdir()

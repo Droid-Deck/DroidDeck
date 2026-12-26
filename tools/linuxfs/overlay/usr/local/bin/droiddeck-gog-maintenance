@@ -203,6 +203,14 @@ def lost(result):
             or result.get("state") == "starting" and time.time() - result.get("startedAt", 0) > 60)
 
 
+def not_applied(root, journal, reason):
+    journal["phase"] = "patch-ready"
+    write(root / "operation.json", journal)
+    result = {"state": "failed", "reason": reason}
+    write(root / "patch-status.json", result)
+    return result
+
+
 def status(folder):
     root = control(folder)
     path = root / "patch-status.json"
@@ -216,27 +224,31 @@ def status(folder):
                 return 0
             result = read(path)
             if lost(result):
-                result = {"state": "uncertain", "reason": "The patch helper ended without a confirmed result; verify recovery before retrying"}
-                write(path, result)
                 journal = read(root / "operation.json")
-                journal["phase"] = "patch-uncertain"
-                write(root / "operation.json", journal)
+                if journal.get("phase") == "patch-starting":
+                    result = not_applied(root, journal, "The patch helper ended before the installer started; the patch was not applied")
+                else:
+                    result = {"state": "uncertain", "reason": "The patch helper ended without a confirmed result; verify recovery before retrying"}
+                    write(path, result)
+                    journal["phase"] = "patch-uncertain"
+                    write(root / "operation.json", journal)
     print(json.dumps(result), flush=True)
     return 0
 
 
 def run_patch(folder, appid, installer, game):
     root = control(folder)
-    try:
-        with lock_file(root) as stream:
-            fcntl.lockf(stream, fcntl.LOCK_EX)
+    with lock_file(root) as stream:
+        fcntl.lockf(stream, fcntl.LOCK_EX)
+        journal = read(root / "operation.json")
+        if journal.get("phase") != "patch-starting":
+            print("The patch is already running or needs recovery", file=sys.stderr)
+            return 1
+        try:
             path = validate_installer(folder, installer)
             command, env, prefix = runner(folder, appid, game, True)
             if active(prefix):
                 raise ValueError("Close the GOG game before applying the patch")
-            journal = read(root / "operation.json")
-            if journal.get("phase") != "patch-starting":
-                raise ValueError("The patch is already running or needs recovery")
             setup = runpy.run_path(str(BIN / "droiddeck-store-launch"))["main"].__globals__
             previous = dict(os.environ)
             try:
@@ -246,8 +258,6 @@ def run_patch(folder, appid, installer, game):
             finally:
                 os.environ.clear(); os.environ.update(previous)
             if not settled:
-                journal["phase"] = "patch-ready"
-                write(root / "operation.json", journal)
                 raise ValueError("The game's registry still needs a repair; the patch was not applied")
             journal["phase"] = "patch-applying"
             write(root / "operation.json", journal)
@@ -290,10 +300,14 @@ def run_patch(folder, appid, installer, game):
             if code:
                 raise ValueError("GOG patch installer exited with code %d; inspect patch.log" % code)
             write(root / "patch-status.json", {"state": "done", "exitCode": code})
-        return 0
-    except Exception as error:
-        write(root / "patch-status.json", {"state": "failed", "reason": str(error)})
-        return 1
+            return 0
+        except Exception as error:
+            journal = read(root / "operation.json")
+            if journal.get("phase") == "patch-starting":
+                not_applied(root, journal, str(error))
+            else:
+                write(root / "patch-status.json", {"state": "failed", "reason": str(error)})
+            return 1
 
 
 def prepare_setup(folder, command, env):
