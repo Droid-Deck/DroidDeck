@@ -1,5 +1,7 @@
 package com.droiddeck.launcher.stores.rockstar
 
+import com.droiddeck.launcher.stores.StoreGameSidecar
+import com.droiddeck.launcher.stores.Store
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -342,6 +344,25 @@ class RockstarTest {
             target.writeBytes(ByteArray(40))
             RockstarManifest.open(target, file)
             assertEquals(12L, target.length())
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
+
+    @Test fun anInstalledGameIsUnfinishedBeforeItsFilesChange() {
+        val folder = java.nio.file.Files.createTempDirectory("rockstar-over").toFile()
+        try {
+            val file = RockstarFile("1", "9", "x64a.rpf", 4, "", emptyList())
+            java.io.File(folder, "x64a.rpf").writeText("older")
+            StoreGameSidecar(Store.ROCKSTAR, "gta5", "Game", exe = "game.exe", installVersion = "1").write(folder)
+            RockstarManifest.prepare(folder, listOf(file.copy(size = 5)), false) { false }
+            assertTrue(StoreGameSidecar.read(folder)!!.isInstalled)
+            RockstarManifest.prepare(folder, listOf(file), true) { false }
+            val now = StoreGameSidecar.read(folder)!!
+            assertEquals(StoreGameSidecar.STATE_UPDATING, now.state)
+            assertEquals("", now.installVersion)
+            assertEquals("game.exe", now.exe)
+            assertEquals("olde", java.io.File(folder, "x64a.rpf").readText())
         } finally {
             folder.deleteRecursively()
         }

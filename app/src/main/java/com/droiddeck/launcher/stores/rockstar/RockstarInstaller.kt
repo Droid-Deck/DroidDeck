@@ -101,6 +101,15 @@ internal object RockstarManifest {
     fun inOrder(pending: List<Pair<RockstarFile, RockstarChunk>>): List<RockstarChunk> =
         pending.map { it.second }.groupBy { it.fileEntryId }.values.flatMap { chunks -> chunks.sortedBy { it.offset } }
 
+    fun prepare(folder: File, files: List<RockstarFile>, changes: Boolean, cancelled: () -> Boolean): Map<String, RockstarGrowth> {
+        if (changes) StoreInstalls.markUpdating(folder)
+        return files.associate { f ->
+            val target = inside(folder, f.path)
+            open(target, f)
+            f.entryId to RockstarGrowth(target, cancelled)
+        }
+    }
+
     fun open(target: File, file: RockstarFile) =
         RandomAccessFile(target, "rw").use { if (it.length() > file.size) it.setLength(file.size) }
 
@@ -175,7 +184,6 @@ internal class RockstarInstaller(
         val ledger = RockstarManifest.inside(folder, LEDGER)
         val done = HashSet<String>().apply { if (ledger.isFile) ledger.readLines().filterTo(this) { it.isNotBlank() } }
         val pending = ArrayList<Pair<RockstarFile, RockstarChunk>>()
-        val growths = HashMap<String, RockstarGrowth>()
         var have = 0L
         for (f in build.files) {
             if (cancelled.get()) return null
@@ -185,10 +193,9 @@ internal class RockstarInstaller(
                 if (cancelled.get()) return null
                 if (RockstarManifest.key(f, c) in done && RockstarManifest.verified(target, c, cancelled::get)) have += c.size else pending += f to c
             }
-            if (cancelled.get()) return null
-            RockstarManifest.open(target, f)
-            growths[f.entryId] = RockstarGrowth(target, cancelled::get)
         }
+        if (cancelled.get()) return null
+        val growths = RockstarManifest.prepare(folder, build.files, pending.isNotEmpty(), cancelled::get)
         val fileOf = pending.associate { (f, c) -> "${c.fileEntryId}:${c.chunkId}" to f }
         val total = build.bytes
         val progress = AtomicLong(have)

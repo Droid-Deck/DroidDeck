@@ -12,7 +12,7 @@ use super::demux::Demux;
 use super::manifest::{self, File};
 use super::service::{Downloads, Ownership};
 use crate::amazon::install::{cancelled, until_cancelled, Events, Stop};
-use crate::grow_write::{holes_supported, is_cancel, GrowFront};
+use crate::grow_write::{is_cancel, probe_holes, GrowFront};
 use crate::steam::depot_writer::available_space_bytes;
 
 const SIGN_BATCH: usize = 200;
@@ -281,6 +281,10 @@ impl Part {
     }
 }
 
+fn needs_room(probed: Option<bool>) -> bool {
+    probed != Some(true)
+}
+
 fn room_for(needed: u64, available: Option<u64>) -> Result<(), String> {
     match available {
         Some(free) if free > 0 && free < needed => {
@@ -376,7 +380,8 @@ async fn install(req: &Request, cancel: &AtomicBool, events: &dyn Events) -> Res
         }
     };
 
-    let holes = holes_supported(&req.folder);
+    let probed = probe_holes(&req.folder);
+    let holes = probed.unwrap_or(true);
     let mut parts: HashMap<usize, Part> = HashMap::new();
     let mut remaining: HashMap<usize, usize> = HashMap::new();
     let mut jobs = Vec::new();
@@ -395,7 +400,7 @@ async fn install(req: &Request, cancel: &AtomicBool, events: &dyn Events) -> Res
         }
     }
 
-    if !holes {
+    if needs_room(probed) {
         room_for(pending_bytes, available_space_bytes(&req.folder)).map_err(fail)?;
     }
 
@@ -578,6 +583,13 @@ mod tests {
         assert_eq!(Ok(()), room_for(3 * MIB, Some(3 * MIB)));
         assert_eq!(Ok(()), room_for(3 * MIB, Some(0)));
         assert_eq!(Ok(()), room_for(3 * MIB, None));
+    }
+
+    #[test]
+    fn space_is_checked_unless_the_card_is_known_to_hold_gaps_for_free() {
+        assert!(needs_room(Some(false)));
+        assert!(needs_room(probe_holes(std::path::Path::new("/nonexistent-droiddeck-card"))));
+        assert!(!needs_room(Some(true)));
     }
 
     #[test]
