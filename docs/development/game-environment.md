@@ -196,9 +196,12 @@ including directories on a memory card. It checks all destinations and
 hashes the staged files before it replaces any files. A failed attempt
 stays queued. Replacement is atomic per file, not per bundle. Before the
 first rename of a queued x86 swap, Android publishes the previous selection
-and its cleanup targets. The next game launch can repair a partial swap.
-Apply or cancel the
-request before replacing an experimental tool with a build of the same
+and its cleanup targets. It records the affected paths in the tool
+directory. An attachment or probe cannot use a partial installation,
+even after you cancel the request. A complete retry or a game launch
+that covers all recorded paths clears the record. A narrower retry
+leaves the record for the next complete selection.
+Apply or cancel the request before replacing an experimental tool with a build of the same
 name. This also applies when resuming an interrupted replacement.
 Launches can read the same x86-64 Proton tool concurrently. A launch that
 applies component selections needs exclusive access. An attached command

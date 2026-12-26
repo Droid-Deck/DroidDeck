@@ -877,6 +877,17 @@ class AntiCheatRoutingTest(unittest.TestCase):
       self.assertEqual(b"new", (tool / graphics / "first.dll").read_bytes())
       self.assertEqual(0, launch("run").returncode)
 
+      android = tool / ".droiddeck-dxvk.pending"
+      android.write_text(f"{graphics}/first.dll\n{graphics}/aux.dll\n")
+      self.assertIn(b"incomplete selection", launch("runinprefix").stderr)
+      self.assertIn(b"incomplete selection", launch("run").stderr)
+      self.assertTrue(android.exists())
+      with (state / "desired.tsv").open("a") as selections:
+        selections.write(f"101\t{tool.name}\tbuild\tdxvk\t{graphics}/aux.dll\t-\t-\n")
+      self.assertEqual(0, launch("run").returncode)
+      self.assertFalse(android.exists())
+      self.assertEqual(0, launch("runinprefix").returncode)
+
       for unrelated in ("files/lib/wine/x86_64-windows/kernel32.dll",
                         "files/lib/wine/vkd3d-proton/i386-windows/d3d12.dll", f"{graphics}/../other.dll"):
         with self.subTest(unrelated=unrelated):

@@ -139,7 +139,7 @@ object ComponentsManager {
     }
 
     private fun writeStateFile(file: File, text: String) {
-        val tmp = File(file.parentFile, file.name + ".tmp")
+        val tmp = File.createTempFile(".dcm-", ".tmp", file.parentFile)
         try {
             writeSynced(tmp, text)
             check(tmp.renameTo(file)) { "Could not save component selections: ${file.name}" }
@@ -517,7 +517,22 @@ object ComponentsManager {
                 if (bionicTool(dir.name) && comp != "fex" && owned(comp, rel)) src.setWritable(false, false)
                 Hashes.sha256(src)
             }
-            if (ProtonExtras.x86_64Build(dir) && state.optJSONObject("queued")?.optJSONObject(p.id)?.has(comp) == true) {
+            val removals = if (comp == "fex") {
+              FEX_FILES.filter { !bionicTool(dir.name) && it.endsWith(".so") && it !in payload && File(dir, it).exists() }
+            } else arches.flatMap { arch ->
+              val folder = "${COMP_DIR.getValue(comp)}/$arch"
+              if (payload.keys.none { it.startsWith("$folder/") }) emptyList()
+              else File(dir, folder).list().orEmpty().filter { name ->
+                val dll = name.lowercase()
+                (original || dll != PROTON_D3D8) && dll in COMP_DLLS.getValue(comp) && "$folder/$name" !in payload
+              }.map { "$folder/$it" }
+            }
+            val targets = payload.keys.filterTo(removals.toMutableSet()) { owned(comp, it, arches) }
+            val queued = targets.isNotEmpty() && ProtonExtras.x86_64Build(dir) &&
+              state.optJSONObject("queued")?.optJSONObject(p.id)?.has(comp) == true
+            val marker = File(dir, ".droiddeck-$comp.pending")
+            val previous = if (queued && marker.exists()) marker.readLines() else emptyList()
+            if (queued) {
               // A failed drain does not stop session startup. Publish the previous selection before the first rename.
               state.sub("restoredDefaults").sub(p.id).put(comp, p.version)
               if (comp in COMP_DIR) {
@@ -527,17 +542,13 @@ object ComponentsManager {
                 }
               }
               saveState(context, state)
+              // A probe or attachment has no selection rows with which to repair a partial batch.
+              writeStateFile(marker, (targets + previous).joinToString("\n", postfix = "\n"))
             }
             for ((rel, src) in payload) check(src.renameTo(File(dir, rel))) { "could not place $rel" }
-            if (comp == "fex" && !bionicTool(dir.name)) FEX_FILES.filter { it.endsWith(".so") && it !in payload }.forEach { File(dir, it).delete() }
-            COMP_DIR[comp]?.let { compDir ->
-                for (arch in arches) {
-                    val target = File(dir, "$compDir/$arch")
-                    if (payload.keys.none { it.startsWith("$compDir/$arch/") }) continue
-                    target.listFiles()?.filter { it.relativeTo(dir).path !in payload &&
-                        it.name.lowercase().let { dll -> (original || dll != PROTON_D3D8) && dll in COMP_DLLS.getValue(comp) } }
-                        ?.forEach { it.delete() }
-                }
+            for (rel in removals) check(File(dir, rel).delete()) { "could not remove $rel" }
+            if (queued && targets.containsAll(previous)) {
+              check(marker.delete()) { "could not finish $comp installation" }
             }
             return hashes
         } finally {

@@ -325,13 +325,15 @@ dd_components() {
       flock -n -x "$cm_attach_fd" || { echo "$busy" >&2; exit 1; }
     fi
     # A failed or interrupted batch must be fully covered by the next selection before FEX can run.
-    if [ -e "$cm_pending" ]; then
-      local retry="droiddeck-proton: components: retry the incomplete selection for $cm_tool"
+    local journal cm_android=() retry="droiddeck-proton: components: retry the incomplete selection for $cm_tool"
+    for journal in "$cm_pending" "$base"/.droiddeck-{dxvk,vkd3d,fex}.pending; do
+      [ -e "$journal" ] || continue
       [ "$lock_mode" = -x ] || { echo "$retry" >&2; exit 1; }
       while IFS= read -r rel; do
         [ -n "${cm_targets[$rel]:-}" ] || { echo "$retry" >&2; exit 1; }
-      done < "$cm_pending" || exit 1
-    fi
+      done < "$journal" || exit 1
+      [ "$journal" = "$cm_pending" ] || cm_android+=("$journal")
+    done
     [ ${#cm_rows[@]} -gt 0 ] || return 0
     printf '%s\\n' "${!cm_targets[@]}" >"$cm_pending.tmp" && mv -fT "$cm_pending.tmp" "$cm_pending" || exit 1
   else
@@ -378,7 +380,7 @@ dd_components() {
     cm_fixed=$((cm_fixed + 1))
   done
   if [ -n "$cm_pending" ]; then
-    rm -- "$cm_pending" || exit 1
+    rm -- "$cm_pending" "${cm_android[@]}" || exit 1
     exec {cm_attach_fd}>&- || exit 1
   fi
   [ "$cm_checked" -gt 0 ] && echo "droiddeck-proton: components: checked $cm_checked file(s) in $cm_tool for app $cm_app" >&2

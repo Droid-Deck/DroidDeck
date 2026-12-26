@@ -1416,6 +1416,23 @@ class ComponentUpdatesTest {
       assertFalse(target.exists())
       assertEquals("user", unrelated.readText())
       assertEquals("original dxvk", File(tool, "files/lib/wine/dxvk/x86_64-windows/dxgi.dll").readText())
+
+      val core = "files/lib/wine/dxvk/x86_64-windows/dxgi.dll"
+      val overlong = core.replace("dxgi.dll", "x".repeat(256) + ".dll")
+      wcp(context, "interrupted.wcp", mapOf(
+        "profile.json" to JSONObject().put("type", "DXVK-Linux").toString().toByteArray(),
+        core to "partial".toByteArray(), overlong to "extra".toByteArray(),
+      ))
+      ComponentsManager.reserveGuestTools().use { ComponentsManager.swap(context, toolId, "interrupted.wcp") }
+      assertTrue(ComponentsManager.applyQueued(context) { false }.isEmpty())
+      assertEquals("partial", File(tool, core).readText())
+      ComponentsManager.cancelQueued(context, toolId, "dxvk")
+      runGuest("bash", wrapper.path, "runinprefix", "game.exe", success = false)
+      runGuest("bash", wrapper.path, "run", "game.exe", game = "0", success = false)
+      assertEquals("partial", File(tool, core).readText())
+      launch()
+      assertEquals("original dxvk", File(tool, core).readText())
+      runGuest("bash", wrapper.path, "runinprefix", "game.exe")
     }
 
     @Test fun aDirectGraphicsSwapDoesNotInstallOrRemoveTheOtherToolsDlls() {
@@ -1616,8 +1633,12 @@ class ComponentUpdatesTest {
       val original = rollback.single { it[0] == "*" && it[4] == relative }
       assertEquals("original", File(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(context), original[6].removePrefix("/")).readText())
       assertEquals("-", rollback.single { it[4] == overlong }[6])
+      val marker = File(tool, ".droiddeck-vkd3d.pending")
+      assertEquals(setOf(relative, overlong), marker.readLines().toSet())
       archive.writeBytes(saved)
       assertEquals(1, ComponentsManager.applyQueued(context).size)
+      // A narrower retry cannot confirm that an earlier auxiliary DLL was cleaned up.
+      assertEquals(setOf(relative, overlong), marker.readLines().toSet())
       assertEquals("selected", dll.readText())
       assertTrue(ComponentsManager.replaceUnlessQueued(context, tool.name) { true })
       ComponentsManager.reserveGuestTools().use {
