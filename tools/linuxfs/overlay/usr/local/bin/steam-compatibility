@@ -600,8 +600,15 @@ dd_directaudio() {
     if [ "$(readlink "$pfx/drive_c/windows/system32/winedirectaudio.drv" 2>/dev/null)" != "$da/lib/wine/aarch64-windows/winedirectaudio.drv" ]; then
       echo "droiddeck-proton: DirectAudio could not be placed in the prefix; Proton's own audio stays" >&2
     elif ! DD_KEY="$key" awk 'index($0, "[") == 1 { inside = index($0, ENVIRON["DD_KEY"] " ") == 1 } inside && index($0, "\\"Audio\\"=") == 1 { last = $0 } END { exit last != "\\"Audio\\"=\\"directaudio,pulse\\"" }' "$reg" 2>/dev/null; then
-      printf '\\n%s %s\\n"Audio"="directaudio,pulse"\\n' "$key" "$(date +%s)" >> "$reg"
-      echo "droiddeck-proton: DirectAudio selected in the prefix" >&2
+      {
+        flock 7 2>/dev/null
+        if [ -e "$pfx/.droiddeck-registry-repair.zip" ] || [ -n "$(tail -c 1 "$reg" 2>/dev/null)" ]; then
+          echo "droiddeck-proton: DirectAudio waits for the registry to be repaired; it is selected at the next launch" >&2
+        else
+          printf '\\n%s %s\\n"Audio"="directaudio,pulse"\\n' "$key" "$(date +%s)" >> "$reg"
+          echo "droiddeck-proton: DirectAudio selected in the prefix" >&2
+        fi
+      } 7< "$pfx"
       srv="${DD_WINE_SERVER_BASE:-/tmp/.wine-$(id -u)}/server-$(printf '%x-%x' $(stat -c '%d %i' "$pfx" 2>/dev/null || echo 0 0))/socket"
       if [ -S "$srv" ]; then
         echo "droiddeck-proton: a wineserver is already running for this prefix; DirectAudio may only engage on the next launch" >&2

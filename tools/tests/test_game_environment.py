@@ -5559,6 +5559,22 @@ class DirectAudioPrefixTest(unittest.TestCase):
         self.assertIn("DirectAudio selected", result.stderr)
         self.assertEqual(self.link("system32"), str(self.audio / "lib/wine/aarch64-windows/winedirectaudio.drv"))
         self.assertEqual(self.audio_values(), [("[Software\\\\Wine\\\\Drivers]", '"Audio"="directaudio,pulse"')])
+
+    def test_a_damaged_registry_is_not_written_before_its_repair(self):
+        repair = self.compat / "pfx/.droiddeck-registry-repair.zip"
+        whole = "WINE REGISTRY Version 2\n\n#arch=win64\n"
+        for text, waiting in ((whole + '\n[Software\\\\Exam', False), (whole, True)):
+            with self.subTest(waiting=waiting):
+                self.reg.write_text(text)
+                if waiting:
+                    repair.write_bytes(b"")
+                result = self.run_setup()
+                self.assertEqual(text, self.reg.read_text())
+                self.assertIn("DirectAudio waits for the registry to be repaired", result.stderr)
+                self.assertNotIn("DirectAudio selected", result.stderr)
+        repair.unlink()
+        self.assertIn("DirectAudio selected", self.run_setup().stderr)
+
     def test_audio_direct_settings_reach_the_driver_under_its_own_names(self):
         self.reg.write_text("WINE REGISTRY Version 2\n\n#arch=win64\n")
         result = self.run_setup(extra={"AUDIO_DIRECT_MS": "60", "AUDIO_DIRECT_PERIOD_MS": "20",
