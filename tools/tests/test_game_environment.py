@@ -1484,6 +1484,25 @@ class LegacySteamLoaderTest(unittest.TestCase):
       self.assertTrue(locked)
       self.assertFalse(self.target.exists())
 
+  def test_an_identical_replacement_cannot_reuse_the_staged_inode_until_cleanup_finishes(self):
+    original = Path.open
+    handles = []
+
+    def track_incoming(path, *args, **kwargs):
+      stream = original(path, *args, **kwargs)
+      if path.name == "incoming":
+        handles.append(stream)
+      return stream
+
+    with patch.object(Path, "open", track_incoming), MODULE["legacy_steam_dll"](self.command, self.env):
+      staged = self.target.stat()
+      self.target.unlink()
+      self.target.write_bytes(self.source.read_bytes())
+      self.target.chmod(0o444)
+      self.assertTrue(any(not stream.closed and os.path.samestat(staged, os.fstat(stream.fileno())) for stream in handles))
+    self.assertTrue(all(stream.closed for stream in handles))
+    self.assertEqual(self.source.read_bytes(), self.target.read_bytes())
+
   def test_another_file_swapped_in_during_cleanup_is_not_removed(self):
     read = Path.read_bytes
 
@@ -1498,6 +1517,21 @@ class LegacySteamLoaderTest(unittest.TestCase):
     with patch.object(Path, "read_bytes", swap_after_read), MODULE["legacy_steam_dll"](self.command, self.env) as locked:
       self.assertTrue(locked)
     self.assertEqual(b"replacement", self.target.read_bytes())
+
+  def test_a_replacement_before_pinning_is_neither_published_nor_removed(self):
+    original = Path.open
+
+    def replace_incoming(path, mode="r", *args, **kwargs):
+      if path.name == "incoming" and mode == "rb":
+        path.unlink()
+        path.write_bytes(b"replacement")
+      return original(path, mode, *args, **kwargs)
+
+    with patch.object(Path, "open", replace_incoming):
+      self.assert_launch_refused("changed before publication")
+    self.assertFalse(self.target.exists())
+    saved, = self.target.parent.glob(".droiddeck-steam-*/incoming")
+    self.assertEqual(b"replacement", saved.read_bytes())
 
   def test_replacement_at_capture_is_restored_without_overwriting_a_newer_dll(self):
     move = MODULE["move_steam_dll_if_absent"]

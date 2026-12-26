@@ -3409,6 +3409,7 @@ def staged_steam_dll(target, client):
     return
   scratch = None
   owned = None
+  pin = None
   try:
     scratch = Path(tempfile.mkdtemp(prefix=STEAM_DLL_SCRATCH, dir=target.parent)) / "incoming"
     with scratch.open("xb") as output:
@@ -3420,8 +3421,15 @@ def staged_steam_dll(target, client):
       owned = os.fstat(output.fileno())
       if owned.st_mode & 0o222:
         raise PermissionError("cannot make Steam.dll read-only on this volume")
+      # Do not let an identical replacement reuse our inode before cleanup.
+      pin = scratch.open("rb")
+      if not os.path.samestat(owned, os.fstat(pin.fileno())):
+        owned = None
+        raise OSError("Steam.dll changed before publication")
     move_steam_dll_if_absent(scratch, target)
   except OSError as error:
+    if pin is not None:
+      pin.close()
     if scratch is not None:
       try:
         if owned is not None:
@@ -3451,6 +3459,8 @@ def staged_steam_dll(target, client):
       pass
     except OSError as error:
       print(f"droiddeck-game-env: could not remove staged Steam.dll: {error}", file=sys.stderr)
+    finally:
+      pin.close()
 
 
 def start(launch, launch_env, digest, after=None, diagnostic_app_id=None):
