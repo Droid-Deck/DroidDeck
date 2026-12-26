@@ -13,10 +13,14 @@
 #include <unistd.h>
 
 #define MAX_HANDLES 4096
+#define HANDLE_BUCKETS 8192
 #ifndef F_DUPFD_QUERY
 #define F_DUPFD_QUERY 1027
 #endif
 #define PVR_HANDLE_BIT UINT32_C(0x80000000)
+
+_Static_assert((HANDLE_BUCKETS & (HANDLE_BUCKETS - 1)) == 0, "HANDLE_BUCKETS must be a power of two");
+_Static_assert(MAX_HANDLES < UINT16_MAX, "1-based handle slot index must fit in uint16_t");
 
 struct gem_close {
   uint32_t handle;
@@ -34,20 +38,33 @@ struct handle_entry {
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static struct handle_entry handle_entries[MAX_HANDLES];
+static uint16_t handle_buckets[HANDLE_BUCKETS];
+static uint16_t handle_next[MAX_HANDLES];
+static uint16_t free_next[MAX_HANDLES];
+static uint16_t free_head;
+static int high_water;
+static unsigned int active_handles;
 static uint32_t next_handle = 1;
 static uint32_t next_pvr_handle = PVR_HANDLE_BIT;
 static dev_t kgsl_dev;
 static int kgsl_state;
 
+static inline uint32_t handle_bucket(uint32_t handle) {
+  return (handle ^ (handle >> 19)) & (HANDLE_BUCKETS - 1);
+}
+
 static int is_kgsl(int fd) {
   struct stat st;
+  int state = __atomic_load_n(&kgsl_state, __ATOMIC_ACQUIRE);
+  if (state < 0) return 0;
   pthread_mutex_lock(&lock);
-  if (kgsl_state == 0) {
+  state = __atomic_load_n(&kgsl_state, __ATOMIC_RELAXED);
+  if (state == 0) {
     const char *standin = getenv("DD_DRM_STANDIN");
-    kgsl_state = stat("/dev/kgsl-3d0", &st) == 0 || (standin && *standin && stat(standin, &st) == 0) ? 1 : -1;
-    if (kgsl_state > 0) kgsl_dev = st.st_rdev;
+    state = stat("/dev/kgsl-3d0", &st) == 0 || (standin && *standin && stat(standin, &st) == 0) ? 1 : -1;
+    if (state > 0) kgsl_dev = st.st_rdev;
+    __atomic_store_n(&kgsl_state, state, __ATOMIC_RELEASE);
   }
-  int state = kgsl_state;
   dev_t dev = kgsl_dev;
   pthread_mutex_unlock(&lock);
   if (state <= 0 || fstat(fd, &st) != 0 || !S_ISCHR(st.st_mode)) return 0;
@@ -196,13 +213,39 @@ static int same_owned_description(int owned, int fd) {
 }
 
 static int find_handle_locked(int fd, uint32_t handle) {
-  for (int i = 0; i < MAX_HANDLES; i++) {
+  if (handle == 0 || active_handles == 0) {
+    return -1;
+  }
+  for (uint16_t cur = handle_buckets[handle_bucket(handle)]; cur; cur = handle_next[cur - 1]) {
+    int i = (int)(cur - 1);
     if (handle_entries[i].handle == handle &&
         (handle_entries[i].powervr
           ? same_owned_description(handle_entries[i].owned_drm_fd, fd)
           : same_file_description(handle_entries[i].drm_fd, fd))) {
       return i;
     }
+  }
+  return -1;
+}
+
+static int handle_in_use_locked(uint32_t candidate) {
+  for (uint16_t cur = handle_buckets[handle_bucket(candidate)]; cur; cur = handle_next[cur - 1]) {
+    if (handle_entries[cur - 1].handle == candidate) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static int alloc_slot_locked(void) {
+  if (free_head) {
+    int slot = (int)(free_head - 1);
+    free_head = free_next[slot];
+    free_next[slot] = 0;
+    return slot;
+  }
+  if (high_water < MAX_HANDLES) {
+    return high_water++;
   }
   return -1;
 }
@@ -220,14 +263,7 @@ static uint32_t alloc_handle_locked(int powervr) {
     if (candidate == 0) {
       continue;
     }
-    int used = 0;
-    for (int i = 0; i < MAX_HANDLES; i++) {
-      if (handle_entries[i].handle == candidate) {
-        used = 1;
-        break;
-      }
-    }
-    if (!used) {
+    if (!handle_in_use_locked(candidate)) {
       return candidate;
     }
   }
@@ -267,20 +303,24 @@ int drmPrimeFDToHandle(int fd, int prime_fd, uint32_t *handle) {
   }
   int ret = -ENOMEM;
   pthread_mutex_lock(&lock);
-  for (int i = 0; i < MAX_HANDLES; i++) {
-    if (handle_entries[i].handle == 0) {
-      uint32_t token = alloc_handle_locked(powervr);
-      if (!token) {
-        break;
-      }
-      handle_entries[i].handle = token;
-      handle_entries[i].dma_fd = dup_fd;
-      handle_entries[i].drm_fd = fd;
-      handle_entries[i].owned_drm_fd = owner;
-      handle_entries[i].powervr = powervr;
+  int slot = alloc_slot_locked();
+  if (slot >= 0) {
+    uint32_t token = alloc_handle_locked(powervr);
+    if (token) {
+      uint32_t bucket = handle_bucket(token);
+      handle_entries[slot].handle = token;
+      handle_entries[slot].dma_fd = dup_fd;
+      handle_entries[slot].drm_fd = fd;
+      handle_entries[slot].owned_drm_fd = owner;
+      handle_entries[slot].powervr = powervr;
+      handle_next[slot] = handle_buckets[bucket];
+      handle_buckets[bucket] = (uint16_t)(slot + 1);
+      __atomic_store_n(&active_handles, active_handles + 1, __ATOMIC_RELEASE);
       *handle = token;
       ret = 0;
-      break;
+    } else {
+      free_next[slot] = free_head;
+      free_head = (uint16_t)(slot + 1);
     }
   }
   pthread_mutex_unlock(&lock);
@@ -295,18 +335,21 @@ int drmPrimeFDToHandle(int fd, int prime_fd, uint32_t *handle) {
 int drmPrimeHandleToFD(int fd, uint32_t handle, uint32_t flags, int *prime_fd) {
   int kgsl = is_kgsl(fd);
   int ret = -EINVAL;
-  pthread_mutex_lock(&lock);
-  int index = find_handle_locked(fd, handle);
-  if (index >= 0) {
-    if (!prime_fd || (handle_entries[index].powervr && (flags & ~(O_CLOEXEC | O_RDWR)))) {
-      errno = EINVAL;
-    } else {
-      int command = handle_entries[index].powervr && !(flags & O_CLOEXEC) ? F_DUPFD : F_DUPFD_CLOEXEC;
-      *prime_fd = fcntl(handle_entries[index].dma_fd, command, 0);
-      ret = *prime_fd < 0 ? -errno : 0;
+  int index = -1;
+  if (handle != 0 && __atomic_load_n(&active_handles, __ATOMIC_ACQUIRE) != 0) {
+    pthread_mutex_lock(&lock);
+    index = find_handle_locked(fd, handle);
+    if (index >= 0) {
+      if (!prime_fd || (handle_entries[index].powervr && (flags & ~(O_CLOEXEC | O_RDWR)))) {
+        errno = EINVAL;
+      } else {
+        int command = handle_entries[index].powervr && !(flags & O_CLOEXEC) ? F_DUPFD : F_DUPFD_CLOEXEC;
+        *prime_fd = fcntl(handle_entries[index].dma_fd, command, 0);
+        ret = *prime_fd < 0 ? -errno : 0;
+      }
     }
+    pthread_mutex_unlock(&lock);
   }
-  pthread_mutex_unlock(&lock);
   if (index >= 0 || kgsl) return ret;
   /* Unknown handles (including real PowerVR GEM handles) retain kernel semantics. */
   int (*fn)(int, uint32_t, uint32_t, int *) =
@@ -315,14 +358,30 @@ int drmPrimeHandleToFD(int fd, uint32_t handle, uint32_t flags, int *prime_fd) {
 }
 
 static int release_handle(int fd, uint32_t handle) {
+  if (handle == 0 || __atomic_load_n(&active_handles, __ATOMIC_ACQUIRE) == 0) {
+    return 0;
+  }
   int found = 0;
   pthread_mutex_lock(&lock);
-  int index = find_handle_locked(fd, handle);
-  if (index >= 0) {
-    close(handle_entries[index].dma_fd);
-    if (handle_entries[index].powervr) close(handle_entries[index].owned_drm_fd);
-    handle_entries[index] = (struct handle_entry){0};
-    found = 1;
+  uint16_t *prev = &handle_buckets[handle_bucket(handle)];
+  while (*prev) {
+    int i = (int)(*prev - 1);
+    if (handle_entries[i].handle == handle &&
+        (handle_entries[i].powervr
+          ? same_owned_description(handle_entries[i].owned_drm_fd, fd)
+          : same_file_description(handle_entries[i].drm_fd, fd))) {
+      *prev = handle_next[i];
+      handle_next[i] = 0;
+      close(handle_entries[i].dma_fd);
+      if (handle_entries[i].powervr) close(handle_entries[i].owned_drm_fd);
+      handle_entries[i] = (struct handle_entry){0};
+      free_next[i] = free_head;
+      free_head = (uint16_t)(i + 1);
+      __atomic_store_n(&active_handles, active_handles - 1, __ATOMIC_RELEASE);
+      found = 1;
+      break;
+    }
+    prev = &handle_next[i];
   }
   pthread_mutex_unlock(&lock);
   return found;
