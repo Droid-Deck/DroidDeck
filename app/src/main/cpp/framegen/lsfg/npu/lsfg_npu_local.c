@@ -387,25 +387,52 @@ static void stats_reset(server *s) {
 // closing: it would find no VTCM, or settle for less than it could have.
 static pthread_mutex_t vtcm_mu = PTHREAD_MUTEX_INITIALIZER;
 static int vtcm_held[2];
+static pthread_cond_t vtcm_cv;   // one of them was closed
+static pthread_once_t vtcm_once = PTHREAD_ONCE_INIT;
+static void vtcm_init(void) {
+    pthread_condattr_t at;
+    pthread_condattr_init(&at);
+    pthread_condattr_setclock(&at, CLOCK_MONOTONIC);
+    pthread_cond_init(&vtcm_cv, &at);
+    pthread_condattr_destroy(&at);
+}
 static int vtcm_take(server *s) {
     const int kind = s->vtcm_bytes != 0;
-    for (int waited = 0;; waited += 10) {
+    const long long since = now_ms();
+    int told = 0;
+    pthread_once(&vtcm_once, vtcm_init);
+    pthread_mutex_lock(&vtcm_mu);
+    while (vtcm_held[!kind]) {
+        if (!told) {
+            told = 1;
+            pthread_mutex_unlock(&vtcm_mu);
+            say(s, "waiting for the engine before this one to close");
+            pthread_mutex_lock(&vtcm_mu);
+            continue;
+        }
+        struct timespec until;
+        clock_gettime(CLOCK_MONOTONIC, &until);
+        until.tv_nsec += 100000000L;   // how often it looks whether the client is still there
+        if (until.tv_nsec >= 1000000000L) { until.tv_nsec -= 1000000000L; until.tv_sec++; }
+        pthread_cond_timedwait(&vtcm_cv, &vtcm_mu, &until);
         char b;
-        if (waited && s->sock >= 0 && recv(s->sock, &b, 1, MSG_PEEK | MSG_DONTWAIT) == 0) { say(s, "the client left while the engine before its own was closing"); return 0; }
-        pthread_mutex_lock(&vtcm_mu);
-        const int ok = !vtcm_held[!kind];
-        if (ok) { vtcm_held[kind]++; s->holds_vtcm = 1; }
-        pthread_mutex_unlock(&vtcm_mu);
-        if (ok) return 1;
-        if (waited >= LSFG_NPU_LOCAL_STUCK_MS + LSFG_NPU_LOCAL_REOPEN_WAIT_MS) { say(s, "the engine before this one is still closing: not opened"); return 0; }
-        if (!waited) say(s, "waiting for the engine before this one to close");
-        sleep_us(10000);
+        const int left = s->sock >= 0 && recv(s->sock, &b, 1, MSG_PEEK | MSG_DONTWAIT) == 0;
+        if (left || (vtcm_held[!kind] && now_ms() - since >= LSFG_NPU_LOCAL_STUCK_MS + LSFG_NPU_LOCAL_REOPEN_WAIT_MS)) {
+            pthread_mutex_unlock(&vtcm_mu);
+            say(s, left ? "the client left while the engine before its own was closing" : "the engine before this one is still closing: not opened");
+            return 0;
+        }
     }
+    vtcm_held[kind]++;
+    s->holds_vtcm = 1;
+    pthread_mutex_unlock(&vtcm_mu);
+    return 1;
 }
 static void vtcm_give(server *s) {
     if (!s->holds_vtcm) return;
     pthread_mutex_lock(&vtcm_mu);
     vtcm_held[s->vtcm_bytes != 0]--;
+    pthread_cond_broadcast(&vtcm_cv);
     pthread_mutex_unlock(&vtcm_mu);
     s->holds_vtcm = 0;
 }
