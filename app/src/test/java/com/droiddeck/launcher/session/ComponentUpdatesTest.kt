@@ -1499,6 +1499,40 @@ class ComponentUpdatesTest {
       assertTrue(rows().isEmpty())
     }
 
+    @Test fun sameNameBuildsKeepIndependentRollbackTargetsIncludingLegacyAndStockFiles() {
+      val context = ApplicationProvider.getApplicationContext<Context>()
+      val first = fexTool(context, "Proton-x86_64")
+      val steam = first.parentFile!!.parentFile!!
+      val second = File(steam, "steamapps/common/${first.name}")
+      val graphics = "files/lib/wine/dxvk/x86_64-windows"
+      val stock = "$graphics/stock.dll"
+      val extra = "$graphics/extra.dll"
+      val legacy = "$graphics/legacy.dll"
+      for ((tool, version) in listOf(first to "first", second to "second")) {
+        File(tool, "files/lib/wine/x86_64-unix").mkdirs()
+        File(tool, "proton").writeText("")
+        File(tool, "version").writeText("1 $version\n")
+        File(tool, stock).apply { parentFile!!.mkdirs(); writeText(version) }
+      }
+      wcp(context, "extra.wcp", mapOf(
+        "profile.json" to JSONObject().put("type", "DXVK-Linux").toString().toByteArray(),
+        extra to "selected".toByteArray(),
+      ))
+      val history = JSONObject().put(first.name, JSONObject().put("dxvk", JSONObject().put(legacy, "first")))
+      File(context.filesDir, "components/state.json").writeText(JSONObject().put("x86PackageTargets", history).toString())
+      ComponentsManager.setGameComponent(context, "101", "dxvk", "extra.wcp") { false }
+      val table = File(steam.parentFile, "droiddeck-components/desired.tsv")
+      val root = com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(context)
+      fun rows() = table.readLines().map { it.split('\t') }
+      for (version in listOf("first", "second")) {
+        val source = rows().single { it[0] == "101" && it[2] == version && it[4] == stock }[6]
+        assertEquals(version, File(root, source.removePrefix("/")).readText())
+      }
+      ComponentsManager.setGameComponent(context, "101", "dxvk", null) { false }
+      assertEquals(setOf("first", "second"), rows().filter { it[4] == extra && it[6] == "-" }.map { it[2] }.toSet())
+      assertEquals("first", rows().single { it[4] == legacy && it[6] == "-" }[2])
+    }
+
     @Test fun x86ToolWritesWaitForAllGuestsIncludingOneStillStarting() {
       org.junit.Assume.assumeFalse(System.getProperty("os.name").orEmpty().startsWith("Windows"))
       val context = ApplicationProvider.getApplicationContext<Context>()

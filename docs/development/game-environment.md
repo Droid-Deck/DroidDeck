@@ -177,9 +177,10 @@ Android queues swaps and restores for these tools from guest startup through
 teardown. Android retains the previous table's files and blocks replacement
 of a cached package under its old name while a guest can still use it.
 Restoring a tool-wide Default publishes rows for that tool and build even
-if no game profile selected it. The table also covers auxiliary files that
-an x86 graphics package supplied for that build. Restore can thus finish an
-interrupted swap without removing unrelated files.
+if no game profile selected it. The table tracks auxiliary DLLs separately
+for each build, even if two builds have the same tool name. If the next
+package omits an auxiliary DLL, the wrapper restores the saved copy or
+removes the package-only file. This also completes interrupted swaps.
 If a request is still queued, the next fresh session retries it before
 starting the guest. A failed attempt stays queued. Apply or cancel the
 request before replacing an experimental tool with a build of the same

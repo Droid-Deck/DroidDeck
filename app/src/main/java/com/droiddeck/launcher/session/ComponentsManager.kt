@@ -836,27 +836,36 @@ object ComponentsManager {
             }
             val removed = standard - files.keys
             val d3d8 = removed.filter { it.substringAfterLast('/') == PROTON_D3D8 }
+            val x86Graphics = comp in COMP_DIR && ProtonExtras.x86_64Build(p.dir)
             // Publishing Proton's saved copy also brings back one an earlier version deleted.
-            val original = originalFile(context, p, comp).takeIf { d3d8.isNotEmpty() && it.isFile }
+            val original = originalFile(context, p, comp).takeIf { (x86Graphics || d3d8.isNotEmpty()) && it.isFile }
                 ?.let { saved ->
                     runCatching { unpack("original-${p.id}-${safeName(p.version)}-$comp", saved, comp) }
                         .onFailure { Log.w(TAG, "Cannot read Proton's saved $comp", it) }.getOrNull()
                 }
-            val kept = d3d8.filter { original == null || it in original.files }.toSet()
-            (removed - kept).forEach(::remove)
-            if (comp in COMP_DIR && ProtonExtras.x86_64Build(p.dir)) {
-              val extras = state.sub("x86PackageTargets").sub(p.id).sub(comp)
-              fun inScope(rel: String) = owned(comp, rel, arches)
+            val kept = d3d8.filterTo(mutableSetOf()) { original == null || it in original.files }
+            if (x86Graphics) {
+              // A pending batch can include an auxiliary DLL supplied only by the saved build.
+              original?.files?.keys?.filterTo(kept) { it !in standard && it !in files && owned(comp, it, arches) }
+              val history = state.sub("x86PackageTargets").sub(p.id).sub(comp)
+              val extras = history.sub(p.version)
+              for (rel in history.keys().asSequence().toList()) {
+                if (history.opt(rel) == p.version && owned(comp, rel)) {
+                  extras.put(rel, true)
+                  history.remove(rel)
+                }
+              }
               if (wcp != originalFile(context, p, comp)) {
-                for (rel in files.keys) if (inScope(rel) && rel !in standard) extras.put(rel, p.version)
+                for (rel in files.keys) if (owned(comp, rel, arches) && rel !in standard) extras.put(rel, true)
               }
               // A later profile can introduce a package-only target that Default must also undo.
               auxiliaryRemovals += {
                 for (rel in extras.keys()) {
-                  if (extras.optString(rel) == p.version && inScope(rel) && rel !in files && rel !in standard) remove(rel)
+                  if (owned(comp, rel, arches) && rel !in files && rel !in standard && rel !in kept) remove(rel)
                 }
               }
             }
+            (removed - kept).forEach(::remove)
             fun publish(from: LaunchBundle, rel: String, src: File) {
                 val guestSrc = "/" + src.relativeTo(root(context)).invariantSeparatorsPath
                 lines.append(scope).append('\t').append(p.dir.name).append('\t').append(p.version).append('\t').append(comp)
