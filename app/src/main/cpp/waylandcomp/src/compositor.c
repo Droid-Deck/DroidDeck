@@ -1879,7 +1879,14 @@ static void surface_commit(struct wl_client *c, struct wl_resource *r) {
     if (!st) {
         struct surface_state now = {0};
         surface_state_take(s, &now);
+        if (s->waiting) {
+            surface_wait_stop(s);
+            surface_state_merge(s->waiting, &now);
+            s->waiting = NULL;
+        }
+        const int attaches = now.attach;
         surface_state_apply(s, &now);
+        if (attaches && g_unwaited == s) g_unwaited = NULL;
         return;
     }
     surface_state_take(s, st);

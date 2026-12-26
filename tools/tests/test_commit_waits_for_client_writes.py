@@ -214,7 +214,16 @@ static void constraints_state_merge(struct wl_list *older, struct wl_list *newer
 static void constraints_state_apply(struct surface *s, struct wl_list *list);
 static void surface_state_apply(struct surface *s, struct surface_state *st);
 
+static int fail_state_alloc;
+static void *test_calloc(size_t n, size_t sz) {
+    if (fail_state_alloc) { fail_state_alloc = 0; return NULL; }
+    return calloc(n, sz);
+}
+#define calloc(n, sz) test_calloc((n), (sz))
+
 FUNCTIONS
+
+#undef calloc
 
 static void surface_state_apply(struct surface *s, struct surface_state *st) {
     dd_frame_acquire_clear(&st->frame_acquire);
@@ -439,6 +448,27 @@ int main(void) {
     ready[12] = 1;
     dispatch(0);
     CHECK(applies == 16 && color_current == &c2, "newer color description applied");
+
+    /* Allocation failure on commit B while commit A is waiting must stop A's wait and merge A into B. */
+    ready[11] = 0; ready[12] = 0;
+    clock_ns = 50000000000;
+    color_pending = &c1; color_pending_dirty = 1;
+    child.sub_pending_x = 77; child.sub_pending_y = 88; child.sub_pending = 1;
+    lock_k.pending_hint_set = 1; lock_k.pending_hint_x = 123; lock_k.pending_hint_y = 234;
+    conf_k.pending_region_set = 1; conf_k.pending_region = (struct region){.set = 1, .x = 0, .y = 0, .w = 456, .h = 456};
+    attach(&b2); commit();
+    CHECK(applies == 16 && surf.waiting != NULL, "A waiting before OOM commit B");
+    lock_k.pending_hint_set = 1; lock_k.pending_hint_x = 789; lock_k.pending_hint_y = 890;
+    attach(&b3);
+    fail_state_alloc = 1;
+    commit();
+    CHECK(applies == 17 && applied_buffer == &b3 && surf.waiting == NULL, "OOM B stops wait and applies merged state");
+    CHECK(color_current == &c1 && child.sub_x == 77 && child.sub_y == 88 && conf_k.region.w == 456,
+          "OOM merge preserves A non-overridden updates");
+    CHECK(lock_k.hint_x == 789 && lock_k.hint_y == 890, "OOM merge keeps B overrides");
+    ready[11] = 1;
+    dispatch(1);
+    CHECK(applies == 17 && applied_buffer == &b3 && lock_k.hint_x == 789, "A cannot apply over B after OOM fallback");
     puts("PASS");
     return 0;
 }
