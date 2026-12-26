@@ -245,6 +245,16 @@ class SteamShortcutsTest {
         assertEquals("Other", SteamShortcuts.scan(context, emptyList(), listOf(added)).single().name)
     }
 
+    @Test fun aShortcutWithAWindowsClientsIdIsNotListedBesideItsLauncher() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val clients = com.droiddeck.launcher.runtime.WindowsClient.all.map { client ->
+            client.store.id to shortcut(client.appId, client.store.label, "/root/Tools/${client.store.id}.exe")
+        }
+        val other = "other" to shortcut(3000000008L, "Other", "/root/Tools/other.sh")
+        shortcutsFile(*(clients + other).toTypedArray())
+        assertEquals("Other", SteamShortcuts.scan(context, emptyList(), emptyList()).single().name)
+    }
+
     @Test fun onlyASingleVisibleEntryIsLaunched() {
         val context = org.robolectric.RuntimeEnvironment.getApplication()
         val game = Library.SteamGame(3000000004L.toInt(), "Tool", null, Library.STEAM_SHORTCUT, SteamShortcuts.gameId(3000000004L))

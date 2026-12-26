@@ -22,7 +22,7 @@ object NoSteamLaunch {
 
     fun scope(game: Library.SteamGame): String? = when {
         game.library == Library.EPIC_LAUNCHER -> EpicClient.shortcutAppId.toString()
-        game.library == Library.BATTLENET_LAUNCHER -> com.droiddeck.launcher.runtime.BattleNet.APP_ID.toString()
+        com.droiddeck.launcher.runtime.WindowsClient.byLibrary(game.library) != null -> com.droiddeck.launcher.runtime.WindowsClient.byLibrary(game.library)?.appId?.toString()
         game.library == Library.STEAM_SHORTCUT -> game.profileKey.takeIf { game.shortcutDirect }
         game.library == Library.ADDED || game.appId > 0 -> game.profileKey
         else -> null
@@ -65,6 +65,7 @@ object NoSteamLaunch {
 
     fun command(game: Library.SteamGame, added: AddedGames.Game?, shortcut: SteamShortcuts.Resolved? = null): Command? = when {
         game.library == Library.EPIC_LAUNCHER -> Command(EPIC, listOf("run"), game.name)
+        game.library == Library.NEXON_LAUNCHER -> com.droiddeck.launcher.runtime.Nexon.command(game)
         viaBattleNet(game) ->
             game.storeId?.let(com.droiddeck.launcher.runtime.BattleNet::title)?.let { Command(BATTLENET, listOf("launch", it.code), game.name) }
         game.library == Library.STEAM_SHORTCUT -> shortcut?.takeIf { it.direct }?.let(::shortcutCommand)

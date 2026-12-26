@@ -31,8 +31,7 @@ object Library {
 
         val gameIdString: String get() = java.lang.Long.toUnsignedString(gameId)
         val launchKey: String get() = if (storeId != null) "$source:$storeId" else gameIdString
-        val profileKey: String get() = when {
-            source == com.droiddeck.launcher.stores.Store.BATTLENET.id -> com.droiddeck.launcher.runtime.BattleNet.APP_ID.toString()
+        val profileKey: String get() = com.droiddeck.launcher.runtime.WindowsClient.all.firstOrNull { it.store.id == source }?.appId?.toString() ?: when {
             library == ADDED || library == STEAM_SHORTCUT -> java.lang.Integer.toUnsignedString(appId)
             else -> appId.toString()
         }
@@ -43,6 +42,7 @@ object Library {
     const val EPIC_LAUNCHER = "epic-launcher"
     const val EPIC_LAUNCHER_NAME = "Epic Games Launcher"
     const val BATTLENET_LAUNCHER = "battlenet-launcher"
+    const val NEXON_LAUNCHER = "nexon-launcher"
     const val XBOX_CLOUD = "xbox-cloud"
     const val SOURCE_STEAM = "steam"
     const val SOURCE_COLLECTION = "collection"

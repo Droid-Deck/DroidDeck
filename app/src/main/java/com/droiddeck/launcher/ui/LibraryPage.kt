@@ -193,7 +193,7 @@ internal fun collectionEntries(all: List<LibraryEntry>, items: List<CatalogItem>
 internal fun installedFirst(entries: List<LibraryEntry>): List<LibraryEntry> = entries.partition { it.installed }.let { (on, off) -> on + off }
 
 internal fun randomGameEntries(entries: List<LibraryEntry>, hidden: (LibraryEntry) -> Boolean = LibraryHidden::isHidden): List<LibraryEntry> =
-    entries.filter { !hidden(it) && it.game?.soundtrack != true && it.game?.library != Library.BATTLENET_LAUNCHER &&
+    entries.filter { !hidden(it) && it.game?.soundtrack != true && it.game?.let { game -> com.droiddeck.launcher.runtime.WindowsClient.byLibrary(game.library) } == null &&
         (it.installed || it.item?.accessible == true) }
 
 internal const val LIBRARY_ALL = "all"
@@ -997,10 +997,11 @@ private fun LibraryHeader(
         clearSearchFocus = searchCleared, inlineWhenStacked = true,
         lead = soundLead,
     ) {
-        if (!soundMode && !s.shortcutPicker && source == Store.BATTLENET.id) {
+        val client = if (!soundMode && !s.shortcutPicker) com.droiddeck.launcher.runtime.WindowsClient.byStore(Store.byId(source)) else null
+        if (client != null) {
             SecondaryButton(
-                stringResource(R.string.bnet_open), enabled = !s.busy && DevPreview.library == LibraryPreview.OFF,
-                compact = true, modifier = Modifier.testTag("library-battlenet-open"), onClick = a.onBattleNet,
+                clientOpenLabel(client), enabled = !s.busy && DevPreview.library == LibraryPreview.OFF,
+                compact = true, modifier = Modifier.testTag("library-${client.store.id}-open"), onClick = { a.onClient(client.store) },
             )
         }
         if (soundMode) HeaderIconButton(stringResource(R.string.soundtracks_saved), Icons.Filled.BookmarkBorder, "collections", onClick = onCollections)

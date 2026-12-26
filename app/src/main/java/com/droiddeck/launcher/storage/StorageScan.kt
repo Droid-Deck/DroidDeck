@@ -424,8 +424,7 @@ object StorageScan {
         val folders = SessionPrefs.addedGameFolders(context)
         val removedFolders = SessionPrefs.removedAddedGames(context).toSet()
         folders.forEach { (id, path) -> if (id !in live && path !in removedFolders && File(path).exists()) live[id] = File(path).name }
-        val launchers = mapOf(
-            com.droiddeck.launcher.runtime.BattleNet.APP_ID to com.droiddeck.launcher.stores.Store.BATTLENET.label,
+        val launchers = com.droiddeck.launcher.runtime.WindowsClient.all.associate { it.appId to it.store.label } + mapOf(
             com.droiddeck.launcher.stores.ubisoft.UbisoftConnect.APP_ID to com.droiddeck.launcher.stores.Store.UBISOFT.label,
             com.droiddeck.launcher.stores.epic.EpicClient.shortcutAppId to Library.EPIC_LAUNCHER_NAME,
         )

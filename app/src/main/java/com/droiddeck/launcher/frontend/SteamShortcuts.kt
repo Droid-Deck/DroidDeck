@@ -2,7 +2,7 @@ package com.droiddeck.launcher.frontend
 
 import android.content.Context
 import android.util.Log
-import com.droiddeck.launcher.runtime.BattleNet
+import com.droiddeck.launcher.runtime.WindowsClient
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.stores.epic.EpicClient
 import org.json.JSONObject
@@ -125,7 +125,7 @@ object SteamShortcuts {
         val (config, parsed) = read(context, arch) ?: return emptyList()
         val known = Known(
             ids = steam.map { it.appId.toLong() and 0xFFFFFFFFL }.toSet() + added.flatMap { listOfNotNull(it.appId and 0xFFFFFFFFL, it.steamAppId?.toLong()) } +
-                routeIds(config) + EpicClient.shortcutAppId + BattleNet.APP_ID,
+                routeIds(config) + EpicClient.shortcutAppId + WindowsClient.all.map { it.appId },
             addedExes = added.map { it.guestExe to it.name }.toSet(),
             addedFolders = added.mapNotNull { AddedGames.guestPath(context, it.folder) }.toSet(),
         )

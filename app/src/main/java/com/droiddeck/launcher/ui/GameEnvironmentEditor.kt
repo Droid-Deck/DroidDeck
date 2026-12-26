@@ -102,7 +102,7 @@ internal fun GameEnvironmentEditor(byPad: Boolean, initialScope: String = "", on
         runCatching {
             withContext(Dispatchers.IO) {
                 GameEnvironmentStore.read(context) to Library.steamGames(context).map { it.appId.toString() to it.name } +
-                    listOfNotNull(com.droiddeck.launcher.runtime.BattleNet.profile(context))
+                    com.droiddeck.launcher.runtime.WindowsClient.all.mapNotNull { it.profile(context) }
             }
         }.onSuccess { (settings, installed) -> config = settings; games = installed }
             .onFailure { error = true }

@@ -648,7 +648,7 @@ internal fun GameActions(
                             }
                         }
                         if (installed?.sidecar?.extra?.containsKey(com.droiddeck.launcher.stores.battlenet.BattleNetDownload.PRODUCT) != true) {
-                            SecondaryButton(stringResource(R.string.bnet_open)) { a.onBattleNet() }
+                            SecondaryButton(stringResource(R.string.bnet_open)) { a.onClient(Store.BATTLENET) }
                         }
                     }
                     if (game != null && !compactMenu) {

@@ -577,7 +577,7 @@ object ShaderPrecompManager {
     val Library.SteamGame.shaderKey: String get() = shaderKey(appId, gameId)
 
     private fun candidates(games: List<Library.SteamGame>) =
-        games.filter { !it.soundtrack && it.library != Library.EPIC_LAUNCHER && it.library != Library.BATTLENET_LAUNCHER }
+        games.filter { !it.soundtrack && it.library != Library.EPIC_LAUNCHER && com.droiddeck.launcher.runtime.WindowsClient.byLibrary(it.library) == null }
             .distinctBy { it.shaderKey }
 
     internal fun scan(context: Context, games: List<Library.SteamGame>, driver: Driver = driver(context)): UiState {
