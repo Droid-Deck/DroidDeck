@@ -4948,6 +4948,7 @@
     <string name="ports_copied_pick">Откройте %1$s и выберите это в его окне выбора файлов.</string>
     <string name="ports_cancelled">Остановлено.</string>
     <string name="ports_download_failed">Не удалось скачать.</string>
+    <string name="ports_gone">Этот порт больше недоступен для скачивания.</string>
     <string name="ports_copy_failed">Не удалось скопировать: %1$s</string>
     <string name="ports_library_button">Порт Android</string>
     <string name="ports_allow_installs">Разрешите DroidDeck устанавливать приложения и нажмите «Установить» снова.</string>

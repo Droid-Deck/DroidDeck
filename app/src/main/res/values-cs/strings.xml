@@ -4948,6 +4948,7 @@
     <string name="ports_copied_pick">Otevřete %1$s a vyberte to v jeho výběru souborů.</string>
     <string name="ports_cancelled">Zastaveno.</string>
     <string name="ports_download_failed">Stahování selhalo.</string>
+    <string name="ports_gone">Tento port už není ke stažení.</string>
     <string name="ports_copy_failed">Kopírování selhalo: %1$s</string>
     <string name="ports_library_button">Android port</string>
     <string name="ports_allow_installs">Povolte DroidDecku instalovat aplikace a pak znovu stiskněte Instalovat.</string>

@@ -4872,6 +4872,7 @@
     <string name="ports_copied_pick">Öppna %1$s och välj det i dess filväljare.</string>
     <string name="ports_cancelled">Stoppat.</string>
     <string name="ports_download_failed">Nedladdningen misslyckades.</string>
+    <string name="ports_gone">Den här porten går inte längre att ladda ner.</string>
     <string name="ports_copy_failed">Kopieringen misslyckades: %1$s</string>
     <string name="ports_library_button">Android-port</string>
     <string name="ports_allow_installs">Tillåt DroidDeck att installera appar och tryck sedan på Installera igen.</string>

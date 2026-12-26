@@ -5024,6 +5024,7 @@
     <string name="ports_copied_pick">افتح %1$s واختر ذلك في منتقي الملفات فيه.</string>
     <string name="ports_cancelled">تم الإيقاف.</string>
     <string name="ports_download_failed">فشل التنزيل.</string>
+    <string name="ports_gone">لم تعد هذه النسخة متاحة للتنزيل.</string>
     <string name="ports_copy_failed">فشل النسخ: %1$s</string>
     <string name="ports_library_button">نسخة Android</string>
     <string name="ports_allow_installs">اسمح لـ DroidDeck بتثبيت التطبيقات، ثم اضغط «تثبيت» مجددًا.</string>

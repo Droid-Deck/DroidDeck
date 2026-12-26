@@ -4909,6 +4909,7 @@
     <string name="ports_copied_pick">Apri %1$s e scegli quella nel suo selettore di file.</string>
     <string name="ports_cancelled">Interrotto.</string>
     <string name="ports_download_failed">Download non riuscito.</string>
+    <string name="ports_gone">Questo port non è più disponibile per il download.</string>
     <string name="ports_copy_failed">Copia non riuscita: %1$s</string>
     <string name="ports_library_button">Port Android</string>
     <string name="ports_allow_installs">Consenti a DroidDeck di installare app, poi premi di nuovo Installa.</string>

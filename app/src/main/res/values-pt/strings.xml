@@ -4910,6 +4910,7 @@
     <string name="ports_copied_pick">Abra %1$s e escolha essa pasta no seletor de arquivos dele.</string>
     <string name="ports_cancelled">Interrompido.</string>
     <string name="ports_download_failed">O download falhou.</string>
+    <string name="ports_gone">Este porte não está mais disponível para download.</string>
     <string name="ports_copy_failed">A cópia falhou: %1$s</string>
     <string name="ports_library_button">Porte de Android</string>
     <string name="ports_allow_installs">Permita que o DroidDeck instale apps e toque em Instalar de novo.</string>

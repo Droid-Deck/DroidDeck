@@ -5165,6 +5165,7 @@
     <string name="ports_copied_pick">Open %1$s and choose that in its file picker.</string>
     <string name="ports_cancelled">Stopped.</string>
     <string name="ports_download_failed">The download failed.</string>
+    <string name="ports_gone">This port is no longer available for download.</string>
     <string name="ports_copy_failed">The copy failed: %1$s</string>
     <string name="ports_library_button">Android port</string>
     <string name="ports_allow_installs">Allow DroidDeck to install apps, then press Install again.</string>

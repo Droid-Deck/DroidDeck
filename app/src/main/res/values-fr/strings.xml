@@ -4908,6 +4908,7 @@
     <string name="ports_copied_pick">Ouvrez %1$s et choisissez ce dossier dans son sélecteur de fichiers.</string>
     <string name="ports_cancelled">Arrêté.</string>
     <string name="ports_download_failed">Le téléchargement a échoué.</string>
+    <string name="ports_gone">Ce portage n’est plus disponible au téléchargement.</string>
     <string name="ports_copy_failed">La copie a échoué : %1$s</string>
     <string name="ports_library_button">Portage Android</string>
     <string name="ports_allow_installs">Autorisez DroidDeck à installer des applications, puis touchez de nouveau Installer.</string>

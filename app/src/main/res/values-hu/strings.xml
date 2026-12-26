@@ -4872,6 +4872,7 @@
     <string name="ports_copied_pick">Nyisd meg ezt: %1$s, és válaszd ki a fájlválasztójában.</string>
     <string name="ports_cancelled">Leállítva.</string>
     <string name="ports_download_failed">A letöltés sikertelen.</string>
+    <string name="ports_gone">Ez a port már nem tölthető le.</string>
     <string name="ports_copy_failed">A másolás sikertelen: %1$s</string>
     <string name="ports_library_button">Android-port</string>
     <string name="ports_allow_installs">Engedélyezd a DroidDecknek az alkalmazások telepítését, majd nyomd meg újra a Telepítés gombot.</string>
