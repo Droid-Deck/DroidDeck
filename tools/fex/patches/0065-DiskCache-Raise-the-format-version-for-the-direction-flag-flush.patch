@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maxjivi05 <maxjividen@gmail.com>
+Date: Tue, 22 Dec 2026 21:10:27 -0500
+Subject: [PATCH] DiskCache: Raise the format version for the direction flag
+ flush
+
+Code cached before the change still leaves the direction flag out of the guest
+state until the end of a block. Entries of the old version are removed at the
+next start and compiled again.
+---
+ FEXCore/Source/Interface/Core/DiskCache.h | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/FEXCore/Source/Interface/Core/DiskCache.h b/FEXCore/Source/Interface/Core/DiskCache.h
+index 138467b..ffe8829 100644
+--- a/FEXCore/Source/Interface/Core/DiskCache.h
++++ b/FEXCore/Source/Interface/Core/DiskCache.h
+@@ -254,7 +254,7 @@ namespace DiskCache {
+   // The current version of the diskcache.
+   // This must be changed any time codegen changes occur!
+   // Be aware of the impact of changing this frequently!
+-  static constexpr uint16_t FormatVersion = 0x8000 | (1 << 8) | 52;
++  static constexpr uint16_t FormatVersion = 0x8000 | (2 << 8) | 52;
+ 
+   static constexpr uint32_t LOOKUP_KEY_MAX_BUCKET_DEPTH = 500;
+ 
+-- 
+2.43.0
+

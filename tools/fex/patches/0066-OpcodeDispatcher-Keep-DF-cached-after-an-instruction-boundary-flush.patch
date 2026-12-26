@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maxjivi05 <maxjividen@gmail.com>
+Date: Tue, 22 Dec 2026 23:12:35 -0500
+Subject: [PATCH] OpcodeDispatcher: Keep DF cached after an instruction
+ boundary flush
+
+The flush at an instruction boundary has to store DF so that state
+reconstruction finds it in the context. It also dropped the cached value,
+so every following string instruction in the block loaded DF from memory
+again and constant directions were no longer folded.
+
+Only clear the written bit. What is left of the cost is one byte store per
+instruction that changes DF.
+---
+ FEXCore/Source/Interface/Core/OpcodeDispatcher.h | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/FEXCore/Source/Interface/Core/OpcodeDispatcher.h b/FEXCore/Source/Interface/Core/OpcodeDispatcher.h
+index 6f314a9..ba3ee39 100644
+--- a/FEXCore/Source/Interface/Core/OpcodeDispatcher.h
++++ b/FEXCore/Source/Interface/Core/OpcodeDispatcher.h
+@@ -1368,7 +1368,7 @@ public:
+     }
+ 
+     RegCache.Written &= ~Mask;
+-    RegCache.Cached &= ~Mask;
++    RegCache.Cached &= ~(SRAOnly ? Mask & ~(1ull << DFIndex) : Mask);
+     RegCache.Partial &= ~Mask;
+   }
+ 
+-- 
+2.43.0
+
