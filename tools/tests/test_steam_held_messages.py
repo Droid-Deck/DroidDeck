@@ -13,7 +13,7 @@ from unittest import mock
 
 BIN = Path(__file__).resolve().parents[1] / "linuxfs/overlay/usr/local/bin"
 LIVE = runpy.run_path(str(BIN / "droiddeck-steam-compat"))
-KEYBOARD = LIVE["KEYBOARD_REQUEST"]
+KEYBOARD, *OTHERS = LIVE["GAME_REQUESTS"]
 
 
 def ring(path, start, data, size=256, waiting=None):
@@ -75,6 +75,13 @@ class HoldTest(unittest.TestCase):
         self.assertEqual(self.file(".resume").read_text(), "5")
         self.assertFalse(self.file(".asleep").exists() or self.file(".loud").exists())
         self.helper.page.evaluate.assert_not_called()
+
+    def test_so_does_everything_else_a_game_asks_for(self):
+        for request in OTHERS:
+            self.held()
+            ring(self.path, 0, b"x" + request)
+            self.helper.sync_hold()
+            self.assertFalse(self.file(".asleep").exists(), request)
 
     def test_a_backlog_wakes_them_and_says_so(self):
         self.held()

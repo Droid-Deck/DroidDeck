@@ -365,7 +365,8 @@ HOLD = "/tmp/.dd-zram"
 FEED_PAUSE_MS = 15000
 RING_LIMIT = 4 << 20
 RING_LOUD_SECONDS = 600
-KEYBOARD_REQUEST = b"bEnterDismissesKeyboard"
+# What only a game's request carries: a floating keyboard, a full-screen one, an overlay page, a purchase to approve.
+GAME_REQUESTS = (b"bEnterDismissesKeyboard", b"m_pchExistingText", b"unRequestingAppID", b"checkout.steampowered.com")
 TOOL_CHECK_SECONDS = 60
 TOOL_RETRY_SECONDS = 300
 SWITCH_BINDING = "droiddeckSwitchToDesktop"
@@ -2404,9 +2405,9 @@ class Helper:
                     continue
                 seen[path], waiting, news = ring
                 full = waiting > RING_LIMIT
-                if not full and KEYBOARD_REQUEST not in news:
+                if not full and not any(request in news for request in GAME_REQUESTS):
                     continue
-                say("waking Steam's pages: %s" % ("%d bytes wait for them" % waiting if full else "a keyboard is asked for"))
+                say("waking Steam's pages: %s" % ("%d bytes wait for them" % waiting if full else "the game asks for them"))
                 try:
                     if full and time.monotonic() - since < RING_LOUD_SECONDS:
                         open(HOLD + ".loud", "w").close()
