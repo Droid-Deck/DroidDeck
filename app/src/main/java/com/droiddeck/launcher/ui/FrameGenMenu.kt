@@ -409,6 +409,7 @@ private fun rememberLsfgNpuState(on: Boolean, percent: Int, game: String?, live:
             if (poll.generation != LsfgNpu.reportGeneration) poll = LsfgNpu.Poll(liveFlow)
             current = poll.current
             if (poll.finished) break
+            // A clock and not an event: an engine that has not opened for ten seconds is one of the answers.
             delay(1000)
         }
     }
