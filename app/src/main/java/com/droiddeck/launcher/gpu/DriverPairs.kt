@@ -38,6 +38,11 @@ object DriverPairs {
     fun isNonAdreno(keyOrBundleId: String?): Boolean = keyOrBundleId != null &&
         (keyOrBundleId.startsWith("$NON_ADRENO:") || Regex("""^(?i)(RADV-Xclipse|PanVK-[A-Za-z0-9]+)(-[A-Za-z0-9]+)*$""").matches(keyOrBundleId))
 
+    fun isXclipseRadv(keyOrBundleId: String?): Boolean = keyOrBundleId != null &&
+        (keyOrBundleId == NAD_RADV_XCLIPSE || keyOrBundleId == NAD_RADV_XCLIPSE_UPSTREAM ||
+            keyOrBundleId.startsWith("$NAD_RADV_XCLIPSE-") || keyOrBundleId.startsWith("$NAD_RADV_XCLIPSE_UPSTREAM-") ||
+            Regex("""^(?i)RADV[-_]Xclipse(?:[-_A-Za-z0-9.]+)*$""").matches(keyOrBundleId))
+
     fun nonAdrenoName(key: String): String = describeNonAdreno(key).first
 
     private fun describeNonAdreno(key: String): Pair<String, Set<Family>> = when (key) {
