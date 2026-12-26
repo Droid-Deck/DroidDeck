@@ -95,6 +95,7 @@ import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -156,18 +157,14 @@ internal fun StoresPage(s: FrontEndState, a: FrontEndActions, modifier: Modifier
     val padH = if (narrow) 14.dp else 22.dp
     remember { StoreTabsState.load(ctx) }
     val tabs = StoreTabsState.tabs
-    var chip by rememberSaveable { mutableStateOf(tabs.firstOrNull { it.shown }?.store?.id ?: Store.GOG.id) }
+    var chip by rememberSaveable { mutableStateOf(tabs.firstOrNull { it.shown }?.store?.id.orEmpty()) }
     val shownStores = tabs.filter { it.shown }.map { it.store }
-    LaunchedEffect(tabs.map { it.store to it.shown }, chip) {
-        val picked = Store.byId(chip) ?: return@LaunchedEffect
-        if (tabs.none { it.store == picked && it.shown }) chip = tabs.firstOrNull { it.shown }?.store?.id ?: chip
-    }
     var query by rememberSaveable { mutableStateOf("") }
     var openGame by rememberSaveable { mutableStateOf<String?>(null) }
     val liveState = androidx.compose.runtime.rememberUpdatedState(s)
     val store = Store.byId(chip)
-    LaunchedEffect(tabs.toList()) {
-        if (Store.byId(chip) !in shownStores) chip = shownStores.firstOrNull()?.id ?: chip
+    LaunchedEffect(tabs.toList(), chip) {
+        if (Store.byId(chip) !in shownStores) chip = shownStores.firstOrNull()?.id.orEmpty()
     }
     val pane = PaneKey(
         chip,
@@ -230,9 +227,17 @@ internal fun StoresPage(s: FrontEndState, a: FrontEndActions, modifier: Modifier
     fun openModes(st: Store) {
         if (chip != st.id) pickChip(st.id) else move("first")
     }
+    var managing by remember { mutableStateOf(false) }
+    fun manageStores() {
+        managing = true
+        ManageStores.returnTo = null; ManageStores.custom = false; ManageStores.open = true
+    }
+    LaunchedEffect(ManageStores.open) {
+        if (managing && !ManageStores.open) { managing = false; move("first") }
+    }
     BackHandler(enabled = openGame != null) { closeGame() }
     var contentFocused by remember { mutableStateOf(false) }
-    BackHandler(enabled = contentFocused && openGame == null) { move("item:storechip:$chip") }
+    BackHandler(enabled = contentFocused && openGame == null && store != null) { move("item:storechip:$chip") }
     val scroll = rememberScrollState()
     val detailScroll = rememberScrollState()
     LaunchedEffect(chip) { scroll.scrollTo(0); grid.scrollToItem(0) }
@@ -285,7 +290,7 @@ internal fun StoresPage(s: FrontEndState, a: FrontEndActions, modifier: Modifier
                         chip, focusedChip, tabs,
                         onStore = { st -> openModes(st) },
                         onFocusChip = { focusedChip = it },
-                        onSettings = { at -> if (at != null) StoresMotion.ask(storesSettingsStep(at, liveState, a, pal.signal) { ManageStores.custom = false; ManageStores.open = true }) },
+                        onSettings = { at -> if (at != null) StoresMotion.ask(storesSettingsStep(at, liveState, a, pal.signal) { manageStores() }) },
                     )
                 }
             }
@@ -323,7 +328,9 @@ internal fun StoresPage(s: FrontEndState, a: FrontEndActions, modifier: Modifier
                                   .focusGroup(),
                           ) {
                             when {
-                                st == null -> {}
+                                st == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    PrimaryButton(stringResource(R.string.library_manage_stores), main = true, large = true, icon = Icons.Filled.Tune) { manageStores() }
+                                }
                                 !k.accountsLoaded -> Box(Modifier.fillMaxWidth().padding(top = 16.dp)) {
                                     androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth().height(3.dp))
                                 }
