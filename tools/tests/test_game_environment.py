@@ -3458,10 +3458,12 @@ class GameEnvironmentTest(unittest.TestCase):
             (root / "bin/libdxvk_d3d9.so").unlink()
             self.assertEqual(fixes(hl2_sh, ["-game", "left4dead2"], "550"), ({}, [], []))
         with tempfile.TemporaryDirectory() as tmp:
-            other = Path(tmp) / "Half-Life 2"
+            other = Path(tmp) / "Source Game"
             (other / "bin").mkdir(parents=True)
             (other / "bin/libdxvk_d3d9.so").write_bytes(b"")
             self.assertEqual(fixes(str(other / "hl2.sh"), ["-game", "hl2"], "220"), ({}, [], []))
+            self.assertEqual(fixes(str(other / "hl2.sh"), [], "550"),
+                             ({}, ["-vulkan"], ["Left 4 Dead 2: Vulkan renderer"]))
 
     def test_dragon_quest_monsters_4_writes_full_detail_mesh_settings(self):
         apply = MODULE["dragon_quest_monsters_4_mesh_detail"]
