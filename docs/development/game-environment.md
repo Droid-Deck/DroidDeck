@@ -152,6 +152,75 @@ environment entries and is intentionally narrower than **Reset game profile**.
 Values are literal strings, with no shell expansion; quotes are only needed when
 the consuming program expects them.
 
+## Call of Duty 4 single player
+
+The Steam release of Call of Duty 4 (7940) searches for `Steam.dll` beside
+`iw3sp.exe` and in its parent folders. It does not find the copy in Proton's
+Windows Steam folder. This can stop startup with "Application load error (0x02)".
+
+This workaround applies to the ARM64 Proton launcher, including launches
+from x64 Steam through the ARM bridge. If the wrapper predates the bridge's
+client argument, the bridge keeps the original arguments and skips staging.
+The Bionic fallback also checks the selected Proton wrapper before it forwards
+the client argument.
+The launcher checks that the 32-bit executable is in the install directory
+listed in the game's manifest in the client's own or registered library.
+Automatic SD discovery alone is not registration. Selecting prefix 7940 for
+another program does not enable this workaround. A single-player launch locks
+that directory until Proton exits, even when the DLL is already installed.
+Proton inherits the lock so that it can keep it if the launcher stops first.
+If a second launch cannot get the lock, it stops. Try again after the
+first launch exits. The `run` verb, `--attach` (`runinprefix`), and launches
+with staging disabled take a shared lock. This includes virtual
+desktops, a different prefix or client, and x86-64 Proton through FEX.
+When a direct launch goes straight to an unwrapped Proton tool, the runner
+takes the shared lock before starting the tool. The tool inherits the lock.
+The FEX route never stages the loader. The FEX child inherits the install lock
+and any component `flock` held by the Proton wrapper. This does not transfer
+process-owned `lockf` locks. Readers cannot borrow a temporary DLL
+from another launch or skip the check for a file left during cleanup.
+
+For direct launches, the client that selected Proton supplies the loader,
+even when Proton is a system-wide installation.
+Launch options can select another client for Proton itself. A wrapper that
+cannot pass both client paths skips staging. Steam launches identify the
+client from the selected wrapper in `compatibilitytools.d`. The x64 bridge
+checks the path of its generated launcher before switching to ARM. An override
+of Proton's client path or a game profile cannot change this choice. If the
+original client cannot verify the installation, a launch option can change
+Proton's client path but cannot enable a loader copy.
+Only a current wrapper can authorize staging. An older wrapper or an
+ambiguous bridge handoff keeps the install lock but does not copy a DLL.
+The desktop GPU restart passes the same explicit client argument back to the
+wrapper. Update the wrapper and bridge together. A volume that rejects the directory
+lock cannot safely share the installation, so the launch stops.
+
+For a verified launch, DroidDeck copies the Steam client's own 32-bit
+`legacycompat/Steam.dll` to a private folder in the game directory. It checks
+the header before reading the whole file, then checks the exact bytes it
+writes in case the client updated the file during the read. It moves
+the complete file next to the executable only if the name is free. A full disk
+cannot leave a partial DLL there. DroidDeck keeps a read handle open so that
+an identical replacement cannot reuse the staged file's identity. After Proton
+exits, DroidDeck reuses the private folder to remove only its own unchanged copy.
+An interrupted session can leave a copy behind. If both the DLL and a
+staging folder remain, the launcher logs a warning and keeps the DLL. It
+cannot tell a user-installed file from a temporary copy after a restart.
+Inspect both before you change clients or roll back. If the game has no `Steam.dll`
+and cleanup left one in a private folder, the next launch stops and logs its
+path. Inspect that file manually. Recover a known installation or verify the
+game files in Steam. Do not install an unknown DLL. The launcher never replaces
+an existing copy. Multiplayer and other games do not use this workaround.
+
+The launcher checks for other spellings such as `STEAM.DLL` before it moves
+a file and again before it starts Proton. The no-replace rename is atomic
+only for the exact name. Do not update the game during launch.
+
+The temporary copy must be read-only before publication. If the volume ignores
+mode changes (possible on NTFS or FUSE mounts), the launch stops. The launcher
+keeps a file if its permissions change. This does not prevent a privileged
+writer from changing and then restoring the permissions.
+
 ## Saved compatibility mappings
 
 The file-backed `steam-compatibility` writer applies planned changes in a batch,

@@ -1,6 +1,7 @@
 #!/usr/bin/python3 /usr/local/bin/droiddeck-helper
 import fcntl
 import hashlib
+import io
 import json
 import mmap
 import os
@@ -16,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 import xml.etree.ElementTree as ElementTree
 
@@ -3248,9 +3250,232 @@ def diagnostic_game_exit(app_id, raw_code, source=None, wrapper_status=None):
     diagnostic_game_event("game_exit", app_id, values)
 
 
+COD4_APP_ID = "7940"
+COD4_MACHINE = 0x14C
+
+
+def legacy_steam_program(program):
+  folder = program.parent
+  common = folder.parent
+  if (program.name.lower() != "iw3sp.exe" or not program.is_absolute() or ".." in program.parts
+      or common.name.lower() != "common" or common.parent.name.lower() != "steamapps"
+      or program.is_symlink() or not program.is_file() or folder.is_symlink() or pe_machine(program) != COD4_MACHINE):
+    return False
+  try:
+    manifest = common.parent / f"appmanifest_{COD4_APP_ID}.acf"
+    (name, fields), = read_vdf(manifest.read_text(encoding="utf-8"))
+    return (name.lower() == "appstate" and isinstance(fields, list)
+            and [value for key, value in fields if key.lower() == "appid"] == [COD4_APP_ID]
+            and [value for key, value in fields if key.lower() == "installdir"] == [folder.name])
+  except (OSError, ValueError, RecursionError) as error:
+    print(f"droiddeck-game-env: cannot verify Steam install: {error}", file=sys.stderr)
+    return False
+
+
+def registered_loader_client(program, env, client):
+  install = env.get("STEAM_COMPAT_INSTALL_PATH")
+  if not client or not install or game_id(env) != COD4_APP_ID:
+    return False
+  try:
+    if not program.parent.samefile(install):
+      return False
+    steam = runpy.run_path(str(Path(__file__).with_name("steam-compatibility")))
+    installed = program.parent.parent
+    for library in steam["registered_libraries"](client):
+      common = Path(library) / "steamapps/common"
+      if common.is_dir() and common.samefile(installed) and common.parent.samefile(installed.parent):
+        return True
+  except OSError as error:
+    print(f"droiddeck-game-env: cannot verify Steam library: {error}", file=sys.stderr)
+  return False
+
+
+def legacy_steam_install(program, env, client):
+  program = Path(program)
+  return legacy_steam_program(program) and registered_loader_client(program, env, client)
+
+
+def other_steam_dll_spelling(target):
+  return any(name != target.name and name.lower() == target.name.lower() for name in os.listdir(target.parent))
+
+
+def move_steam_dll_if_absent(source, target):
+  # Guest hard links can be emulated with a copy, so use an atomic no-clobber move.
+  import ctypes
+  if other_steam_dll_spelling(target):
+    raise FileExistsError(f"another spelling of {target} is installed")
+  at_fdcwd, rename_noreplace = -100, 1
+  libc = ctypes.CDLL(None, use_errno=True)
+  if not hasattr(libc, "renameat2"):
+    raise OSError("renameat2 unavailable")
+  if libc.renameat2(at_fdcwd, os.fsencode(source), at_fdcwd, os.fsencode(target), rename_noreplace) != 0:
+    error = ctypes.get_errno()
+    raise OSError(error, os.strerror(error), target)
+
+
+def remove_staged_steam_dll(target, captured, owned, expected):
+  def unchanged(path):
+    current = path.lstat()
+    return (os.path.samestat(owned, current) and current.st_mode == owned.st_mode and current.st_size == len(expected)
+            and path.read_bytes() == expected)
+
+  # The public name can change between the check and removal. Only unlink a private name.
+  try:
+    if not unchanged(target):
+      return
+    move_steam_dll_if_absent(target, captured)
+    if unchanged(captured):
+      captured.unlink()
+    else:
+      move_steam_dll_if_absent(captured, target)
+  finally:
+    if os.path.lexists(captured):
+      print(f"droiddeck-game-env: preserved Steam.dll at {captured}", file=sys.stderr)
+    else:
+      captured.parent.rmdir()
+
+
+class SteamLoaderError(RuntimeError):
+  pass
+
+
+STEAM_DLL_SCRATCH = ".droiddeck-steam-"
+
+
+def steam_loader_slot_free(target):
+  names = os.listdir(target.parent)
+  if any(name.lower() == target.name.lower() for name in names):
+    for name in names:
+      if name.startswith(STEAM_DLL_SCRATCH):
+        print(f"droiddeck-game-env: keeping existing Steam.dll after possible interruption; "
+              f"inspect {target.parent / name} and the installed DLL", file=sys.stderr)
+        break
+    return False
+  # A killed wrapper can strand another writer's file. Never load it automatically.
+  for name in names:
+    if name.startswith(STEAM_DLL_SCRATCH):
+      captured = target.parent / name / target.name
+      try:
+        captured.lstat()
+      except (FileNotFoundError, NotADirectoryError):
+        continue
+      raise SteamLoaderError(f"interrupted Steam.dll cleanup: inspect {captured} manually before retrying")
+  return True
+
+
+@contextmanager
+def legacy_steam_dll(launch, env, *, allow_staging=True):
+  # COD4 SP searches the executable's ancestors, never Proton's Program Files (x86)/Steam.
+  if len(launch) < 3 or launch[1] not in ("waitforexitandrun", "run", "runinprefix"):
+    yield ()
+    return
+  client = os.environ.get("DD_COD4_CLIENT_V1")
+  desktop = len(launch) >= 5 and launch[2] == "explorer.exe" and launch[3].startswith("/desktop=droiddeck,")
+  program = Path(os.environ.get("DD_COD4_DESKTOP_PROGRAM", "") if desktop else launch[2])
+  if not legacy_steam_program(program):
+    yield ()
+    return
+  target = program.parent / "Steam.dll"
+  # A different prefix or client can still see the same executable-side DLL.
+  reader = (not allow_staging or desktop or launch[1] != "waitforexitandrun" or bool(os.environ.get("DD_COD4_SKIP_STAGING"))
+            or not registered_loader_client(program, env, client))
+  lock = None
+  try:
+    try:
+      lock = os.open(program.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+      fcntl.flock(lock, (fcntl.LOCK_SH if reader else fcntl.LOCK_EX) | fcntl.LOCK_NB)
+      free = steam_loader_slot_free(target)
+    except BlockingIOError as error:
+      raise SteamLoaderError("another Call of Duty 4 launch is already running") from error
+    except OSError as error:
+      raise SteamLoaderError(f"cannot lock or inspect {program.parent}: {error}") from error
+    # Proton must retain the lock if the wrapper dies before the game exits.
+    with staged_steam_dll(target, client) if free and not reader else nullcontext():
+      yield (lock,)
+  finally:
+    if lock is not None:
+      os.close(lock)
+
+
+@contextmanager
+def staged_steam_dll(target, client):
+  source = Path(client) / "legacycompat/Steam.dll"
+  try:
+    with source.open("rb", buffering=0) as image:
+      machine = PE["read_pe_machine"](image)
+      image.seek(0)
+      data = image.read() if machine == COD4_MACHINE else b""
+  except OSError as error:
+    print(f"droiddeck-game-env: could not read Steam.dll: {error}", file=sys.stderr)
+    yield
+    return
+  if not data or PE["read_pe_machine"](io.BytesIO(data)) != COD4_MACHINE:
+    yield
+    return
+  scratch = None
+  owned = None
+  pin = None
+  try:
+    scratch = Path(tempfile.mkdtemp(prefix=STEAM_DLL_SCRATCH, dir=target.parent)) / "incoming"
+    with scratch.open("xb") as output:
+      owned = os.fstat(output.fileno())
+      output.write(data)
+      output.flush()
+      # The guest can report chmod success even if the backing volume ignored it.
+      os.fchmod(output.fileno(), 0o444)
+      owned = os.fstat(output.fileno())
+      if owned.st_mode & 0o222:
+        raise PermissionError("cannot make Steam.dll read-only on this volume")
+      # Do not let an identical replacement reuse our inode before cleanup.
+      pin = scratch.open("rb")
+      if not os.path.samestat(owned, os.fstat(pin.fileno())):
+        owned = None
+        raise OSError("Steam.dll changed before publication")
+    move_steam_dll_if_absent(scratch, target)
+  except OSError as error:
+    if pin is not None:
+      pin.close()
+    if scratch is not None:
+      try:
+        if owned is not None:
+          scratch.unlink()
+        scratch.parent.rmdir()
+      except OSError as cleanup:
+        raise SteamLoaderError(f"cannot clean up {scratch} after {error}: {cleanup}") from cleanup
+    if owned is not None and not isinstance(error, FileExistsError):
+      raise SteamLoaderError(f"could not stage Steam.dll: {error}") from error
+    print(f"droiddeck-game-env: could not stage Steam.dll: {error}", file=sys.stderr)
+    yield
+    return
+  try:
+    try:
+      if other_steam_dll_spelling(target):
+        raise SteamLoaderError("another Steam.dll appeared during launch; retry after the update")
+      current = target.lstat()
+      if not os.path.samestat(owned, current) or current.st_mode != owned.st_mode:
+        raise SteamLoaderError("Steam.dll changed during launch; retry after the update")
+    except OSError as error:
+      raise SteamLoaderError(f"cannot verify {target}: {error}") from error
+    yield
+  finally:
+    try:
+      remove_staged_steam_dll(target, scratch.with_name(target.name), owned, data)
+    except FileNotFoundError:
+      pass
+    except OSError as error:
+      print(f"droiddeck-game-env: could not remove staged Steam.dll: {error}", file=sys.stderr)
+    finally:
+      pin.close()
+
+
 def start(launch, launch_env, digest, after=None, diagnostic_app_id=None):
     with GAME_DEBUG["desktop_program_logs"](launch_env) as (env, output):
-        code = start_process(launch, env, digest, after, diagnostic_app_id, output)
+        try:
+          with legacy_steam_dll(launch, env) as loader_fds:
+            code = start_process(launch, env, digest, after, diagnostic_app_id, output, loader_fds)
+        except SteamLoaderError as error:
+          print(f"droiddeck-game-env: {error}", file=sys.stderr)
+          return 1
         if output is not None:
             try:
                 print("droiddeck-game-env: desktop program exited with status %d" % code, file=sys.stderr, flush=True)
@@ -3259,7 +3484,7 @@ def start(launch, launch_env, digest, after=None, diagnostic_app_id=None):
         return code
 
 
-def start_process(launch, launch_env, digest, after=None, diagnostic_app_id=None, output=None):
+def start_process(launch, launch_env, digest, after=None, diagnostic_app_id=None, output=None, loader_fds=()):
     if len(launch) > 1 and launch[1] == "waitforexitandrun":
         ubisoft_composition_off(launch[0], launch_env)
     launch, launch_env = system_graphics_launch(launch, launch_env)
@@ -3268,12 +3493,16 @@ def start_process(launch, launch_env, digest, after=None, diagnostic_app_id=None
         record_replay_env(cache_env, own_only=cache_env is not launch_env)
         if compiled:
             launch_env = cache_env
-    if after or diagnostic_app_id is not None or output is not None:
-        process = subprocess.Popen(launch, env=launch_env, stderr=output)
-        if diagnostic_app_id is not None:
-            diagnostic_game_event("game_start", diagnostic_app_id)
+    if loader_fds or after or diagnostic_app_id is not None or output is not None:
+        process = subprocess.Popen(launch, env=launch_env, stderr=output, pass_fds=loader_fds)
         try:
+            if diagnostic_app_id is not None:
+                diagnostic_game_event("game_start", diagnostic_app_id)
             raw_code = wait_forwarding_signals_raw(process)
+        except BaseException:
+            # A failed diagnostic or signal handler must not release files still in use.
+            process.wait()
+            raise
         finally:
             if after:
                 try:

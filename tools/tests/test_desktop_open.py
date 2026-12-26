@@ -4,6 +4,8 @@ from pathlib import Path
 import runpy
 import shutil
 import struct
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -21,6 +23,10 @@ def elf(machine, extra=b""):
     head[0:4], head[4], head[5], head[18] = b"\x7fELF", 2, 1, machine
     head[8:8 + len(extra)] = extra
     return bytes(head)
+
+
+def pe(machine):
+  return struct.pack("<2s58xI4sH", b"MZ", 64, b"PE\0\0", machine)
 
 
 class Temp(unittest.TestCase):
@@ -840,6 +846,201 @@ class ProtonRunTest(Temp):
                 mock.patch.object(RUN["os"], "chdir", dirs.append), mock.patch.dict(RUN, {"say": lambda message: None}):
             code = RUN["main"](argv)
         return code, calls, dirs
+
+    def test_direct_cod4_preserves_proton_client_overrides(self):
+      x86 = pe(0x14C)
+      player = self.game("7940", "Call of Duty 4", "iw3sp.exe")
+      multiplayer = self.game("7940", "Call of Duty 4", "iw3mp.exe")
+      other = self.game("42", "Other game", "iw3sp.exe")
+      unregistered = self.write("Downloads/iw3sp.exe", x86)
+      for program in (player, multiplayer, other):
+        program.write_bytes(x86)
+      options = ("DD_X64_STEAM_ROOT=/alternate STEAM_COMPAT_CLIENT_INSTALL_PATH=/alternate "
+                 "DD_PROTON_RUN_STEAM_ROOT=/alternate STEAM_COMPAT_DATA_PATH=/library/7940 DXVK_HUD=1 %command%")
+      for appid, program, flags in [
+        ("7940", player, []),
+        ("42", other, []),
+        ("42", player, []),
+        ("7940", unregistered, []),
+        ("7940", multiplayer, []),
+        ("7940", player, ["--verb", "run"]),
+        ("7940", player, ["--desktop", "1280x720"]),
+      ]:
+        with self.subTest(appid=appid, program=program, flags=flags):
+          _, calls, _ = self.run_main(["--prefix", appid, *flags, "--options", options, "--", str(program)])
+          env = calls[0][2]
+          self.assertEqual("1", env["DXVK_HUD"])
+          self.assertEqual("/library/7940", env["STEAM_COMPAT_DATA_PATH"])
+          self.assertEqual("/alternate", env["STEAM_COMPAT_CLIENT_INSTALL_PATH"])
+          self.assertEqual("/alternate", env["DD_X64_STEAM_ROOT"])
+
+    def test_direct_override_changes_proton_client_but_not_the_loader_source(self):
+      program = self.game("7940", "Call of Duty 4", "iw3sp.exe")
+      program.write_bytes(pe(0x14C))
+      options = "STEAM_COMPAT_CLIENT_INSTALL_PATH=/alternate %command%"
+      for modern in (False, True):
+        with self.subTest(modern=modern):
+          prologue = RUN["compat"]()["PROTON_ENTRY"] if modern else "#!/bin/bash\n"
+          for wrapper in self.root.glob("compatibilitytools.d/*/droiddeck-proton"):
+            wrapper.write_text(prologue + 'printf "%s\\n" "$STEAM_COMPAT_CLIENT_INSTALL_PATH" "$DD_COD4_CLIENT_V1" "$DD_COD4_SKIP_STAGING" "$@"\n')
+          _, calls, _ = self.run_main(["--options", options, "--", str(program)])
+          _, command, env = calls[0]
+          output = subprocess.check_output(command, env=env, text=True, timeout=10)
+          self.assertEqual(["/alternate", str(self.root) if modern else "", "" if modern else "1",
+                            "waitforexitandrun", str(program)], output.splitlines())
+
+    def test_cod4_system_tool_does_not_replace_the_selecting_client(self):
+      program = self.game("7940", "Call of Duty 4", "iw3sp.exe")
+      program.write_bytes(pe(0x14C))
+      self.write("Steam/config/config.vdf", CONFIG.replace("413150", "7940"))
+      system = self.tmp / "System/compatibilitytools.d"
+      system.mkdir(parents=True)
+      folder = system / "droiddeck-proton-11-arm64"
+      (self.root / "compatibilitytools.d" / folder.name).rename(folder)
+      wrapper = folder / "droiddeck-proton"
+      wrapper.write_text(RUN["compat"]()["PROTON_ENTRY"] + 'printf "%s\\n" "$DD_COD4_CLIENT_V1" "$@"\n')
+      with mock.patch.dict(RUN, SYSTEM_TOOLS=(str(system),)):
+        _, calls, _ = self.run_main([str(program)])
+      entry, command, env = calls[0]
+      self.assertEqual(str(wrapper), entry)
+      output = subprocess.check_output(command, env=env, text=True, timeout=10)
+      self.assertEqual([str(self.root), "waitforexitandrun", str(program)], output.splitlines())
+
+    def test_a_client_override_cannot_enable_staging_for_an_unregistered_game(self):
+      alternate = self.root.parent / "alternate"
+      program = self.write("alternate/steamapps/common/COD4/iw3sp.exe", pe(0x14C))
+      self.write("alternate/steamapps/appmanifest_7940.acf", '"AppState" { "appid" "7940" "installdir" "COD4" }')
+      self.write("alternate/legacycompat/Steam.dll", pe(0x14C))
+      options = f'STEAM_COMPAT_CLIENT_INSTALL_PATH="{alternate}" %command%'
+      _, calls, _ = self.run_main(["--prefix", "7940", "--options", options, "--", str(program)])
+      _, command, env = calls[0]
+      self.assertEqual(str(alternate), env["STEAM_COMPAT_CLIENT_INSTALL_PATH"])
+      game = runpy.run_path(str(BIN / "droiddeck-game-env"))
+      self.assertTrue(game["legacy_steam_install"](program, env, str(alternate)))
+      with mock.patch.dict(os.environ, env, clear=True), game["legacy_steam_dll"](command, env) as locked:
+        self.assertTrue(locked)
+        self.assertFalse((program.parent / "Steam.dll").exists())
+
+    def test_redirected_cod4_without_staging_must_still_take_the_install_lock(self):
+      program = self.game("7940", "Call of Duty 4", "iw3sp.exe")
+      program.write_bytes(pe(0x14C))
+      source = self.write("Steam/legacycompat/Steam.dll", pe(0x14C))
+      options = "STEAM_COMPAT_DATA_PATH=/library/7940 %command%"
+      _, calls, _ = self.run_main(["--prefix", "42", "--options", options, "--", str(program)])
+      _, command, env = calls[0]
+      game = runpy.run_path(str(BIN / "droiddeck-game-env"))
+      loader = game["legacy_steam_dll"]
+      with mock.patch.dict(os.environ, dict(env, DD_COD4_CLIENT_V1=str(self.root)), clear=True):
+        with loader(command, env) as locked:
+          self.assertTrue(locked)
+          self.assertFalse((program.parent / "Steam.dll").exists())
+          with mock.patch.dict(os.environ, DD_COD4_SKIP_STAGING=""), self.assertRaises(game["SteamLoaderError"]):
+            with loader(command, env):
+              self.fail("a writer entered while a reader held the install")
+        with mock.patch.dict(os.environ, DD_COD4_SKIP_STAGING=""), loader(command, env):
+          self.assertEqual(source.read_bytes(), (program.parent / "Steam.dll").read_bytes())
+          with mock.patch.dict(os.environ, DD_COD4_SKIP_STAGING="1"), self.assertRaises(game["SteamLoaderError"]):
+            with loader(command, env):
+              self.fail("a reader borrowed a live loader")
+
+    def test_unwrapped_cod4_proton_inherits_a_reader_lock_and_cannot_borrow_a_loader(self):
+      program = self.game("7940", "Call of Duty 4", "iw3sp.exe")
+      program.write_bytes(pe(0x14C))
+      self.write("Steam/legacycompat/Steam.dll", pe(0x14C))
+      self.write("Steam/config/config.vdf", CONFIG.replace("413150", "7940"))
+      self.depot()
+      tool = "Steam/compatibilitytools.d/droiddeck-proton-11-arm64"
+      self.write(tool + "/toolmanifest.vdf", '"manifest" { "commandline" "/proton %verb%" }')
+      self.write(tool + "/proton", """#!/bin/sh
+test ! -e "$STEAM_COMPAT_INSTALL_PATH/Steam.dll" || exit 80
+flock -n -x "$STEAM_COMPAT_INSTALL_PATH" true
+test "$?" = 1 || exit 81
+flock -n -s "$STEAM_COMPAT_INSTALL_PATH" true || exit 82
+exit 19
+""", 0o755)
+      game = runpy.run_path(str(BIN / "droiddeck-game-env"))
+      env = dict(HOME=str(self.tmp), PATH=os.defpath, STEAM_COMPAT_CLIENT_INSTALL_PATH=str(self.root),
+                 STEAM_COMPAT_INSTALL_PATH=str(program.parent), STEAM_COMPAT_DATA_PATH=str(self.tmp / "7940"))
+      writer = ["proton", "waitforexitandrun", str(program)]
+      for flags in ([], ["--verb", "run"], ["--attach", "7940"], ["--desktop", "1280x720"]):
+        command = [sys.executable, BIN / "droiddeck-proton-run", *flags, "--", program]
+        with self.subTest(flags=flags), mock.patch.dict(os.environ, DD_COD4_CLIENT_V1=str(self.root), DD_COD4_SKIP_STAGING=""):
+          with game["legacy_steam_dll"](writer, env):
+            result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=10)
+            self.assertEqual(1, result.returncode, result.stderr)
+            self.assertIn("already running", result.stderr)
+          result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=10)
+          self.assertEqual(19, result.returncode, result.stderr)
+
+    def test_cod4_attachment_is_a_reader_even_for_the_original_prefix(self):
+      program = self.game("7940", "Call of Duty 4", "iw3sp.exe")
+      program.write_bytes(pe(0x14C))
+      self.write("Steam/legacycompat/Steam.dll", pe(0x14C))
+      _, calls, _ = self.run_main(["--attach", "7940", "--", str(program)])
+      _, command, env = calls[0]
+      self.assertEqual("runinprefix", command[1])
+      game = runpy.run_path(str(BIN / "droiddeck-game-env"))
+      loader = game["legacy_steam_dll"]
+      writer = [command[0], "waitforexitandrun", str(program)]
+      with mock.patch.dict(os.environ, dict(env, DD_COD4_CLIENT_V1=str(self.root)), clear=True):
+        with loader(command, env) as reader:
+          self.assertTrue(reader)
+          self.assertFalse((program.parent / "Steam.dll").exists())
+          with self.assertRaisesRegex(game["SteamLoaderError"], "already running"), loader(writer, env):
+            self.fail("a writer entered during an attachment")
+        with loader(writer, env), self.assertRaisesRegex(game["SteamLoaderError"], "already running"), loader(command, env):
+          self.fail("an attachment borrowed a staged loader")
+
+    def test_cod4_virtual_desktop_is_an_install_reader_not_a_loader_writer(self):
+      program = self.game("7940", "Call of Duty 4", "iw3sp.exe")
+      program.write_bytes(pe(0x14C))
+      self.write("Steam/legacycompat/Steam.dll", pe(0x14C))
+      game = runpy.run_path(str(BIN / "droiddeck-game-env"))
+      loader = game["legacy_steam_dll"]
+      target = program.parent / "Steam.dll"
+      for verb in ("waitforexitandrun", "run"):
+        with self.subTest(verb=verb):
+          _, calls, _ = self.run_main(["--verb", verb, "--desktop", "1280x720", "--", str(program)])
+          _, command, env = calls[0]
+          self.assertEqual("explorer.exe", command[2])
+          writer = [command[0], "waitforexitandrun", str(program)]
+          with mock.patch.dict(os.environ, dict(env, DD_COD4_CLIENT_V1=str(self.root)), clear=True):
+            with loader(command, env) as reader:
+              self.assertTrue(reader)
+              self.assertFalse(target.exists())
+            with loader(writer, env):
+              self.assertTrue(target.exists())
+              with self.assertRaisesRegex(game["SteamLoaderError"], "already running"), loader(command, env):
+                self.fail("virtual desktop borrowed a staged loader")
+            captured = program.parent / (game["STEAM_DLL_SCRATCH"] + "old") / target.name
+            captured.parent.mkdir()
+            captured.write_bytes(b"installer")
+            with self.assertRaisesRegex(game["SteamLoaderError"], "interrupted"), loader(command, env):
+              self.fail("virtual desktop skipped the interrupted capture")
+            captured.unlink()
+            captured.parent.rmdir()
+
+    def test_launch_options_cannot_set_the_private_loader_handoff_for_an_old_wrapper(self):
+      program = self.game("7940", "Call of Duty 4", "iw3sp.exe")
+      program.write_bytes(pe(0x14C))
+      options = "DD_COD4_CLIENT=/other DD_COD4_CLIENT_V1=/other %command%"
+      _, calls, _ = self.run_main(["--options", options, "--", str(program)])
+      env = calls[0][2]
+      self.assertNotIn("DD_COD4_CLIENT", env)
+      self.assertNotIn("DD_COD4_CLIENT_V1", env)
+
+    def test_cod4_client_overrides_survive_an_ineligible_prefix_or_executable(self):
+      program = self.game("7940", "Call of Duty 4", "iw3sp.exe")
+      for appid, machine in [("42", 0x14C), ("7940", 0x8664)]:
+        with self.subTest(appid=appid, machine=machine):
+          program.write_bytes(pe(machine))
+          options = ("DD_X64_STEAM_ROOT=/bridge STEAM_COMPAT_CLIENT_INSTALL_PATH=/alternate "
+                     f"STEAM_COMPAT_DATA_PATH=/library/{appid} %command%")
+          _, calls, _ = self.run_main(["--options", options, "--", str(program)])
+          env = calls[0][2]
+          self.assertEqual("7940", env["SteamAppId"])
+          self.assertEqual("/alternate", env["STEAM_COMPAT_CLIENT_INSTALL_PATH"])
+          self.assertEqual("/bridge", env["DD_X64_STEAM_ROOT"])
 
     def test_without_steam_a_steam_game_starts_its_default_windows_launch(self):
         info = {"common": {"type": "Game", "oslist": "windows,linux"}, "config": {"launch": {

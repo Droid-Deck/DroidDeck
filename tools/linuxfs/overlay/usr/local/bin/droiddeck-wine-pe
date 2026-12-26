@@ -26,13 +26,17 @@ def wine_builtin_image(path):
 def pe_machine(path):
     try:
         with open(path, "rb") as image:
-            head = image.read(64)
-            if head[:2] != b"MZ" or len(head) < 64:
-                return None
-            image.seek(int.from_bytes(head[60:64], "little"))
-            header = image.read(6)
+            return read_pe_machine(image)
     except OSError:
         return None
+
+
+def read_pe_machine(image):
+    head = image.read(64)
+    if head[:2] != b"MZ" or len(head) < 64:
+        return None
+    image.seek(int.from_bytes(head[60:64], "little"))
+    header = image.read(6)
     if header[:4] != b"PE\0\0" or len(header) < 6:
         return None
     return int.from_bytes(header[4:6], "little")
