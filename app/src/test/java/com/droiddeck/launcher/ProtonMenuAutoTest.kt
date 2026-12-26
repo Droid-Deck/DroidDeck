@@ -128,6 +128,27 @@ class ProtonMenuAutoTest {
     }
 
     @Test
+    fun aRefreshPressedDuringACheckRunsAfterIt() {
+        idle = false
+        val asked = java.util.concurrent.LinkedBlockingQueue<Boolean>()
+        val started = CountDownLatch(1)
+        val gate = CountDownLatch(1)
+        menu.latestCheck = { force -> asked.add(force); false }
+        menu.experimentalRefresh = {
+            started.countDown()
+            gate.await(5, TimeUnit.SECONDS)
+            listOf(prerelease("check-${asked.size}"))
+        }
+        menu.checkUpdates()
+        assertTrue(started.await(5, TimeUnit.SECONDS))
+        menu.checkUpdates(force = true)
+        menu.checkUpdates(force = true)
+        gate.countDown()
+        waitUntil { menu.experimentalReleases.map { it.tag } == listOf("check-2") }
+        assertEquals(listOf(false, true), asked.toList())
+    }
+
+    @Test
     fun aRecreatedMenuJoinsTheRunningRefresh() {
         idle = false
         val started = CountDownLatch(1)
