@@ -105,7 +105,6 @@ private val LAUNCHER_TAB = SettingsSection.LAUNCHER.ordinal
 private val DEVELOPER_TAB = SettingsSection.DEVELOPER.ordinal
 
 internal object SetupTabs {
-    var openLauncher = false
     var focusTabs = false
     var openOverview = false
     var openSection by mutableStateOf<SettingsSection?>(null)
@@ -231,12 +230,11 @@ internal fun SetupPanel(
     val tabs = SettingsSection.entries.map { stringResource(it.title) }
     val launcherTabLayout = rememberLauncherTabLayout()
     val orientation = androidx.compose.ui.platform.LocalConfiguration.current.orientation
-    var tab by rememberSaveable { mutableStateOf(SetupTabs.openSection?.ordinal ?: if (SetupTabs.openLauncher) LAUNCHER_TAB else OVERVIEW_TAB) }
+    var tab by rememberSaveable { mutableStateOf(SetupTabs.openSection?.ordinal ?: OVERVIEW_TAB) }
     var query by rememberSaveable { mutableStateOf("") }
     var searching by rememberSaveable { mutableStateOf(false) }
     var logsRefresh by remember { mutableStateOf(0) }
     var deleteSessionLogs by remember { mutableStateOf<java.io.File?>(null) }
-    SetupTabs.openLauncher = false
     if (SetupTabs.openOverview) { tab = OVERVIEW_TAB; SetupTabs.openOverview = false }
     LaunchedEffect(SetupTabs.openSection) {
         SetupTabs.openSection?.let { tab = it.ordinal; searching = false; query = "" }

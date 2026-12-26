@@ -229,12 +229,15 @@ internal object LibraryDisplay {
         private set
     var ratings by mutableStateOf(false)
         private set
+    var storeNames by mutableStateOf(false)
+        private set
 
     fun load(context: android.content.Context) {
         level = SessionPrefs.libraryCardLevel(context).coerceIn(0, scales.lastIndex)
         title = SessionPrefs.libraryShowTitle(context)
         size = SessionPrefs.libraryShowSize(context)
         ratings = SessionPrefs.libraryShowRatings(context)
+        storeNames = SessionPrefs.libraryShowStoreNames(context)
     }
 
     fun step(context: android.content.Context, by: Int) {
@@ -256,12 +259,19 @@ internal object LibraryDisplay {
         ratings = !ratings
         SessionPrefs.setLibraryShowRatings(context, ratings)
     }
+
+    fun toggleStoreNames(context: android.content.Context) {
+        storeNames = !storeNames
+        SessionPrefs.setLibraryShowStoreNames(context, storeNames)
+    }
 }
 
 private enum class ToggleAt { NONE, TOP, SPLIT, BOTTOM }
 
 private const val NOT_INSTALLED_ROW = "library-not-installed"
 private const val NON_STEAM_ROW = "library-non-steam"
+
+private fun showsStoreBadges(source: String) = source == LIBRARY_ALL || source == LIBRARY_FAVORITES || source == LIBRARY_HIDDEN
 
 internal fun isNonSteamShortcut(e: LibraryEntry): Boolean = e.game?.library == Library.STEAM_SHORTCUT
 
@@ -801,7 +811,7 @@ private fun LibraryGrid(
             enter.animateTo(1f, Motion.tw(320))
         }
         Box(Modifier.graphicsLayer { alpha = enter.value; translationY = (1f - enter.value) * 18.dp.toPx() }) {
-            if (listMode) LibraryRow(e, first, navigation, choose, onOpen, menu) else LibraryTile(e, capsules, first, navigation, choose, onOpen, showSource = source == LIBRARY_ALL || source == LIBRARY_FAVORITES || source == LIBRARY_HIDDEN, menu = menu)
+            if (listMode) LibraryRow(e, first, navigation, choose, onOpen, menu) else LibraryTile(e, capsules, first, navigation, choose, onOpen, showSource = showsStoreBadges(source), menu = menu)
         }
     }
     var rowFocused by remember { mutableStateOf(false) }
@@ -998,7 +1008,7 @@ private fun LibraryHeader(
         if (!soundMode && !s.shortcutPicker && DevPreview.library == LibraryPreview.OFF) HeaderIconButton(
             stringResource(R.string.library_random), Icons.Filled.Shuffle, "library-random", enabled = canRandom, onClick = onRandom,
         )
-        DisplayButton(ratings = !soundMode)
+        DisplayButton(ratings = !soundMode, storeNames = s.storesView != "list" && showsStoreBadges(source))
         if (!soundMode && xbox) LibraryFilterButton(null, onShowUninstalled, xbox)
         if (collections != null) CollectionsButton(collections)
         SortButton(s, a, ratings = !soundMode)
@@ -1035,6 +1045,7 @@ internal fun LibraryFilters(sources: List<String>, source: String, onSource: (St
             modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp),
         ) {
             BoxWithConstraints(Modifier.weight(1f)) {
+                val laidOut = maxWidth > 0.dp
                 if (sourceTabsAsMenu(maxWidth, keys.size)) {
                     TabMenu(
                         keys.map { librarySourceChipLabel(it) }, keys.indexOf(source), { onSource(keys[it]) },
@@ -1047,7 +1058,7 @@ internal fun LibraryFilters(sources: List<String>, source: String, onSource: (St
                             val dot = sourceDot(id)
                             androidx.compose.runtime.key(id) {
                                 val reveal = remember { BringIntoViewRequester() }
-                                LaunchedEffect(source) { if (source == id) reveal.bringIntoView() }
+                                LaunchedEffect(source, laidOut) { if (source == id) reveal.scrollIntoView() }
                                 StoreChip(
                                     label = librarySourceChipLabel(id), on = source == id, under = fillShown && highlighted == id, key = id, mark = dot ?: pal.signal,
                                     modifier = Modifier.bringIntoViewRequester(reveal).testTag("library-source-$id")
@@ -1221,13 +1232,17 @@ private fun LibraryArt(e: LibraryEntry, wide: Any?, tall: Any?, download: Downlo
     ArtCard(
         e.title, wide, tall, download, hot, capsule, chip,
         badge = if (showSource) ({
-            val label = favoritesBadge(e) ?: sourceLabel(e.source)
-            val color = (favoritesColours(e) ?: sourceColours(e.source)).dot
-            Spacer(
-                Modifier.align(Alignment.TopStart).size(24.dp)
-                    .background(color, RoundedCornerShape(bottomEnd = 24.dp))
-                    .semantics { contentDescription = label },
-            )
+            if (LibraryDisplay.storeNames) {
+                SourceChip(e.source, small = true, modifier = Modifier.align(Alignment.TopStart).padding(6.dp), label = favoritesBadge(e), colours = favoritesColours(e))
+            } else {
+                val label = favoritesBadge(e) ?: sourceLabel(e.source)
+                val color = (favoritesColours(e) ?: sourceColours(e.source)).dot
+                Spacer(
+                    Modifier.align(Alignment.TopStart).size(24.dp)
+                        .background(color, RoundedCornerShape(bottomEnd = 24.dp))
+                        .semantics { contentDescription = label },
+                )
+            }
         }) else null,
         showDetail = LibraryDisplay.size || LibraryDisplay.ratings || hot,
         inset = e.app != null,
@@ -1546,7 +1561,7 @@ private fun CollectionsButton(store: Store) {
 }
 
 @Composable
-internal fun DisplayButton(ratings: Boolean = false) {
+internal fun DisplayButton(ratings: Boolean = false, storeNames: Boolean = false) {
     val pal = LocalPalette.current
     val ctx = LocalContext.current
     val title = stringResource(R.string.library_display)
@@ -1555,7 +1570,7 @@ internal fun DisplayButton(ratings: Boolean = false) {
         HeaderIconButton(title, Icons.Filled.Visibility, "display") {
             val from = at ?: return@HeaderIconButton
             Steps.ask(StepAsk(
-                anchor = from, side = StepSide.Left, accent = pal.signal, pillCorner = 8.dp, items = if (ratings) 5 else 4,
+                anchor = from, side = StepSide.Left, accent = pal.signal, pillCorner = 8.dp, items = 4 + (if (ratings) 1 else 0) + (if (storeNames) 1 else 0),
                 handle = { Icon(Icons.Filled.Visibility, null, tint = pal.signal, modifier = Modifier.size(18.dp)) },
             ) {
                 StepTitle(title)
@@ -1582,6 +1597,10 @@ internal fun DisplayButton(ratings: Boolean = false) {
                         stringResource(R.string.library_display_ratings), selected = LibraryDisplay.ratings, enabled = open,
                         modifier = Modifier.fillMaxWidth().stepItem(4),
                     ) { LibraryDisplay.toggleRatings(ctx) }
+                    if (storeNames) StepChoice(
+                        stringResource(R.string.library_display_store_names), selected = LibraryDisplay.storeNames, enabled = open,
+                        modifier = Modifier.fillMaxWidth().stepItem(if (ratings) 5 else 4),
+                    ) { LibraryDisplay.toggleStoreNames(ctx) }
                 }
             })
         }

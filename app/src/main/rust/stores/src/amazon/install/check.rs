@@ -14,7 +14,7 @@ pub enum State {
     Cancelled,
 }
 
-pub fn sha256_of(path: &Path, cancel: &AtomicBool) -> Result<Option<[u8; 32]>, ()> {
+pub fn sha256_of(path: &Path, cancel: &AtomicBool, on_read: &mut dyn FnMut(usize)) -> Result<Option<[u8; 32]>, ()> {
     let Ok(mut f) = fs::File::open(path) else { return Ok(None) };
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 1024 * 1024];
@@ -24,20 +24,23 @@ pub fn sha256_of(path: &Path, cancel: &AtomicBool) -> Result<Option<[u8; 32]>, (
         }
         match f.read(&mut buf) {
             Ok(0) => return Ok(Some(hasher.finalize().into())),
-            Ok(n) => hasher.update(&buf[..n]),
+            Ok(n) => {
+                hasher.update(&buf[..n]);
+                on_read(n);
+            }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(_) => return Ok(None),
         }
     }
 }
 
-pub fn state(dest: &Path, file: &GameFile, cancel: &AtomicBool) -> State {
+pub fn state(dest: &Path, file: &GameFile, cancel: &AtomicBool, on_read: &mut dyn FnMut(usize)) -> State {
     match fs::symlink_metadata(dest) {
         Ok(m) if m.is_file() && m.len() == file.size => {}
         _ => return State::Pending,
     }
     let Some(expected) = file.sha256() else { return State::Complete };
-    match sha256_of(dest, cancel) {
+    match sha256_of(dest, cancel, on_read) {
         Err(()) => State::Cancelled,
         Ok(Some(got)) if got == expected => State::Complete,
         Ok(_) => State::Pending,
@@ -123,15 +126,15 @@ mod tests {
         fs::write(&p, b"hello").unwrap();
         let good = Sha256::digest(b"hello").to_vec();
         let cancel = AtomicBool::new(false);
-        assert_eq!(state(&p, &file("a.bin", 5, good.clone()), &cancel), State::Complete);
-        assert_eq!(state(&p, &file("a.bin", 5, Sha256::digest(b"HELLO").to_vec()), &cancel), State::Pending);
-        assert_eq!(state(&p, &file("a.bin", 6, good.clone()), &cancel), State::Pending);
+        assert_eq!(state(&p, &file("a.bin", 5, good.clone()), &cancel, &mut |_| {}), State::Complete);
+        assert_eq!(state(&p, &file("a.bin", 5, Sha256::digest(b"HELLO").to_vec()), &cancel, &mut |_| {}), State::Pending);
+        assert_eq!(state(&p, &file("a.bin", 6, good.clone()), &cancel, &mut |_| {}), State::Pending);
         let other = GameFile { path: "a.bin".into(), size: 5, algorithm: 3, digest: vec![1, 2] };
-        assert_eq!(state(&p, &other, &cancel), State::Complete, "no SHA-256: size decides");
-        assert_eq!(state(&dir, &file("x", 0, vec![]), &cancel), State::Pending, "a directory is not a file");
-        assert_eq!(state(&dir.join("missing"), &file("m", 0, vec![]), &cancel), State::Pending);
+        assert_eq!(state(&p, &other, &cancel, &mut |_| {}), State::Complete, "no SHA-256: size decides");
+        assert_eq!(state(&dir, &file("x", 0, vec![]), &cancel, &mut |_| {}), State::Pending, "a directory is not a file");
+        assert_eq!(state(&dir.join("missing"), &file("m", 0, vec![]), &cancel, &mut |_| {}), State::Pending);
         cancel.store(true, Ordering::Relaxed);
-        assert_eq!(state(&p, &file("a.bin", 5, good), &cancel), State::Cancelled);
+        assert_eq!(state(&p, &file("a.bin", 5, good), &cancel, &mut |_| {}), State::Cancelled);
         let _ = fs::remove_dir_all(&dir);
     }
 

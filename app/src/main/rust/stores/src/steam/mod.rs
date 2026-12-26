@@ -19,6 +19,7 @@ pub mod emsg;
 pub mod encrypted_channel;
 pub mod handshake_messages;
 pub mod heartbeat;
+pub mod host_access;
 pub mod http;
 pub mod install;
 pub mod export;

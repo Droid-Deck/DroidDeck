@@ -3,6 +3,8 @@
     <string name="shortcuts_title">Genveje til fysiske knapper</string>
     <string name="shortcuts_dd_menu">DroidDeck-menu</string>
     <string name="input_corner_tap">Tryk to gange i øverste højre hjørne for at åbne menuen i spillet</string>
+    <string name="input_trackpad_momentum">Træghed på pegefeltet</string>
+    <string name="input_trackpad_momentum_hint">Et hurtigt strøg får markøren til at fortsætte, når du løfter fingeren</string>
     <string name="shortcuts_capture">Tildel: %1$s</string>
     <string name="shortcuts_press">Tryk på en knap, og slip den. Tildelingen gemmes automatisk.</string>
     <string name="shortcuts_release">Slip knappen for at fortsætte.</string>

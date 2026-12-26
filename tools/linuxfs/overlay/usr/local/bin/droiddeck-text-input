@@ -1,11 +1,9 @@
-#!/usr/bin/python3
+#!/usr/bin/python3 /usr/local/bin/droiddeck-helper
 """Deliver committed Android IME text to the focused X11 client."""
 import ctypes
-import ctypes.util
 import errno
 import os
 import select
-import shutil
 import signal
 import socket
 import stat
@@ -31,6 +29,13 @@ FOCUS_PROPERTY = b'GAMESCOPE_KEYBOARD_FOCUS_DISPLAY'
 ANY_PROPERTY_TYPE = 0
 PROPERTY_WORDS = 1024
 PR_SET_PDEATHSIG = 1
+XKB_CORE_KEYBOARD = 0x100
+SHIFT_L = 0xffe1  # XK_Shift_L
+SHIFT_MASK = 1 << 0
+LOCK_MASK = 1 << 1
+NUM_LOCK_MASK = 1 << 4  # Mod2
+REUSE_GRACE = 0.5
+SETTLE = 0.03  # seconds in which Xwayland can still report the key typed last as down
 UNICODE_KEYSYM_FLAG = 0x01000000
 X11_SPECIAL_KEYSYMS = {
     '\r': 0xff0d,  # XK_Return
@@ -42,6 +47,10 @@ X11_SPECIAL_KEYSYMS = {
 
 _STOP = False
 
+ERROR_HANDLER = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)
+IO_ERROR_HANDLER = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p)
+EXIT_HANDLER = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p)
+
 
 class XModifierKeymap(ctypes.Structure):
     _fields_ = [('max_keypermod', ctypes.c_int),
@@ -49,27 +58,49 @@ class XModifierKeymap(ctypes.Structure):
 
 
 class _DisplayState:
-    """Keep mappings stable until shutdown because clients may decode key events later."""
+    """Keep mappings stable while there is room, because clients may decode key events later."""
 
-    __slots__ = ('handle', 'codes', 'owned')
+    __slots__ = ('handle', 'codes', 'owned', 'typed_at')
 
     def __init__(self, handle):
         self.handle = handle
-        self.codes = {}    # keysym -> keycode, stable for the session
+        self.codes = {}    # keysym -> keycode, least recently used first
+        self.typed_at = 0.0
         self.owned = {}    # keycode -> (width, original row) for shutdown restore
+
+
+def _library(name, soname):
+    try:
+        return ctypes.CDLL(soname)
+    except OSError:
+        from ctypes.util import find_library
+        return ctypes.CDLL(find_library(name) or soname)
 
 
 class XBridge:
     def __init__(self):
-        self.lib = ctypes.CDLL(ctypes.util.find_library('X11') or 'libX11.so.6')
-        self.xtst = ctypes.CDLL(ctypes.util.find_library('Xtst') or 'libXtst.so.6')
+        self.lib = _library('X11', 'libX11.so.6')
+        self.xtst = _library('Xtst', 'libXtst.so.6')
         self._open_displays = {}
+        self._lost = set()  # handles whose server is gone
         self._declare()
+        # Xlib's own handlers end the process, and with it the agent and its other helpers.
+        self._on_error = ERROR_HANDLER(_log_x_error)
+        self._on_io_error = IO_ERROR_HANDLER(self._lose)
+        self._on_exit = EXIT_HANDLER(lambda display, data: None)
+        self.lib.XSetErrorHandler(self._on_error)
+        self.lib.XSetIOErrorHandler(self._on_io_error)
 
     def _declare(self):
         lib = self.lib
         lib.XOpenDisplay.argtypes = [ctypes.c_char_p]
         lib.XOpenDisplay.restype = ctypes.c_void_p
+        lib.XSetErrorHandler.argtypes = [ERROR_HANDLER]
+        lib.XSetErrorHandler.restype = ctypes.c_void_p
+        lib.XSetIOErrorHandler.argtypes = [IO_ERROR_HANDLER]
+        lib.XSetIOErrorHandler.restype = ctypes.c_void_p
+        lib.XSetIOErrorExitHandler.argtypes = [ctypes.c_void_p, EXIT_HANDLER, ctypes.c_void_p]
+        lib.XSetIOErrorExitHandler.restype = None
         lib.XCloseDisplay.argtypes = [ctypes.c_void_p]
         lib.XCloseDisplay.restype = ctypes.c_int
         lib.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
@@ -97,6 +128,11 @@ class XBridge:
         lib.XSync.restype = ctypes.c_int
         lib.XQueryKeymap.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
         lib.XQueryKeymap.restype = ctypes.c_int
+        lib.XkbGetState.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p]
+        lib.XkbGetState.restype = ctypes.c_int
+        lib.XkbLookupKeySym.argtypes = [ctypes.c_void_p, ctypes.c_ubyte, ctypes.c_uint,
+                                        ctypes.c_void_p, ctypes.c_void_p]
+        lib.XkbLookupKeySym.restype = ctypes.c_int
         lib.XGetModifierMapping.argtypes = [ctypes.c_void_p]
         lib.XGetModifierMapping.restype = ctypes.POINTER(XModifierKeymap)
         lib.XFreeModifiermap.argtypes = [ctypes.POINTER(XModifierKeymap)]
@@ -105,13 +141,26 @@ class XBridge:
                                                 ctypes.c_ulong]
         self.xtst.XTestFakeKeyEvent.restype = ctypes.c_int
 
+    def _lose(self, handle):
+        self._lost.add(handle)
+        print('droiddeck-text-input: lost an X server', file=sys.stderr, flush=True)
+        return 0
+
+    def alive(self, handle):
+        return handle not in self._lost
+
     def state(self, name):
         existing = self._open_displays.get(name)
         if existing is not None:
-            return existing
+            if self.alive(existing.handle):
+                return existing
+            del self._open_displays[name]
+            self._lost.remove(existing.handle)
+            self.lib.XCloseDisplay(existing.handle)
         handle = self.lib.XOpenDisplay(name.encode())
         if not handle:
             return None
+        self.lib.XSetIOErrorExitHandler(handle, self._on_exit, None)
         state = _DisplayState(handle)
         self._open_displays[name] = state
         return state
@@ -122,10 +171,11 @@ class XBridge:
 
     def close(self):
         for state in self._open_displays.values():
-            for keycode, (width, original) in state.owned.items():
-                row = (ctypes.c_ulong * width)(*original)
-                self.lib.XChangeKeyboardMapping(state.handle, keycode, width, row, 1)
-            self.lib.XSync(state.handle, 0)
+            if self.alive(state.handle):
+                for keycode, (width, original) in state.owned.items():
+                    row = (ctypes.c_ulong * width)(*original)
+                    self.lib.XChangeKeyboardMapping(state.handle, keycode, width, row, 1)
+                self.lib.XSync(state.handle, 0)
             self.lib.XCloseDisplay(state.handle)
         self._open_displays.clear()
 
@@ -236,8 +286,63 @@ class XBridge:
             available.append((keycode, width, tuple(row)))
         return available
 
-    def reserve_text(self, state, text):
-        """Allocate every keysym text needs; False (and nothing typed) when no room is left."""
+    def layout_keys(self, state):
+        """keysym -> (keycode, Shift keycode or 0) for what the layout's own keys type right now.
+
+        Wine reads the keymap when a program starts, so only these keys are sure to type there.
+        """
+        mods = self.lock_modifiers(state.handle)
+        keymap = self.keymap(state.handle)
+        if keymap is None or mods is None:
+            return {}
+        lowest, _, rows = keymap
+        shift = next((lowest + index for index, row in enumerate(rows) if row[0] == SHIFT_L), 0)
+        # Typing with a key the player holds would let go of it.
+        held = self.held_keys(state.handle)
+        keys = {}
+        for keycode, row in enumerate(rows, lowest):
+            if keycode in state.owned or keycode in held or not any(row):
+                continue
+            for shifted in (0, SHIFT_MASK) if shift else (0,):
+                keysym = self.typed_by(state.handle, keycode, mods | shifted)
+                if keysym:
+                    keys.setdefault(keysym, (keycode, shift if shifted else 0))
+        return keys
+
+    def lock_modifiers(self, handle):
+        """Caps Lock and Num Lock as they are now; None while another layout or modifier is on."""
+        current = ctypes.create_string_buffer(32)
+        if self.lib.XkbGetState(handle, XKB_CORE_KEYBOARD, current) != 0:
+            return None
+        group, mods = current.raw[0], current.raw[6]  # XkbStateRec
+        return None if group or mods & ~(LOCK_MASK | NUM_LOCK_MASK) else mods
+
+    def typed_by(self, handle, keycode, mods):
+        used, keysym = ctypes.c_uint(0), ctypes.c_ulong(0)
+        found = self.lib.XkbLookupKeySym(handle, keycode, mods, ctypes.byref(used), ctypes.byref(keysym))
+        return keysym.value if found else 0
+
+    def still_types(self, state, keysym, keycode, shift):
+        handle = state.handle
+        while True:
+            late = time.monotonic() >= state.typed_at + SETTLE
+            if not self.held_keys(handle) & {keycode, shift}:
+                if keycode in state.owned:
+                    return True
+                mods = self.lock_modifiers(handle)
+                if (mods is not None
+                        and self.typed_by(handle, keycode, mods | (SHIFT_MASK if shift else 0)) == keysym):
+                    return True
+            if late or not self.alive(handle):
+                return False
+            time.sleep(0.002)
+
+    def reserve_text(self, state, text, keep=(), cancelled=None, deadline=None):
+        """The key for every keysym text needs; None (and nothing typed) when no room is left.
+
+        The keys of the keysyms in keep stay as they are. A frame cancelled by the time it
+        would take over older keys takes none, and so does one with no time left to wait.
+        """
         handle = state.handle
         needed = []
         seen = set()
@@ -246,39 +351,79 @@ class XBridge:
             if keysym not in seen:
                 seen.add(keysym)
                 needed.append(keysym)
-        missing = [keysym for keysym in needed if keysym not in state.codes]
-        if not missing:
-            return True
-        available = self.empty_rows(handle, set(state.codes.values()))
-        if len(available) < len(missing):
-            _log_capacity_exhausted()
-            return False
+        keys = self.layout_keys(state)
+        for keysym in needed:
+            if keysym in state.codes:
+                state.codes[keysym] = state.codes.pop(keysym)
+        missing = [keysym for keysym in needed if keysym not in keys and keysym not in state.codes]
+        available = []
+        if missing:
+            available = self.empty_rows(handle, set(state.codes.values()))
+            short = len(missing) - len(available)
+            if short > 0:
+                spare = [keysym for keysym in state.codes
+                         if keysym not in needed and keysym not in keep]
+                if len(spare) < short:
+                    _log_capacity_exhausted()
+                    return None
+                # Give the client time to decode what was typed before its keys change.
+                ready = state.typed_at + REUSE_GRACE
+                if deadline is not None and ready > deadline:
+                    return None
+                time.sleep(max(0.0, ready - time.monotonic()))
+                if cancelled is not None and cancelled():
+                    return None
+                held = self.held_keys(handle)
+                available = [row for row in available if row[0] not in held]
+                short = len(missing) - len(available)
+                spare = [keysym for keysym in spare if state.codes[keysym] not in held]
+                if len(spare) < short:
+                    _log_capacity_exhausted()
+                    return None
+                for keysym in spare[:short]:
+                    keycode = state.codes.pop(keysym)
+                    available.append((keycode,) + state.owned[keycode])
         for keysym, (keycode, width, original) in zip(missing, available):
             row = (ctypes.c_ulong * width)(*[keysym] * width)
             # XChangeKeyboardMapping queues the request and returns 0.
             self.lib.XChangeKeyboardMapping(handle, keycode, width, row, 1)
             state.codes[keysym] = keycode
-            state.owned[keycode] = (width, original)
-        self.lib.XSync(handle, 0)
-        # The client may not have read MappingNotify yet; typing at once
-        # used to drop the first character of a run (Hi arrived as i).
-        time.sleep(0.05)
-        return True
+            state.owned.setdefault(keycode, (width, original))
+        if missing:
+            self.lib.XSync(handle, 0)
+            # The client may not have read MappingNotify yet; typing at once
+            # used to drop the first character of a run (Hi arrived as i).
+            time.sleep(0.05)
+            if not self.alive(handle):
+                return None
+        return {keysym: keys.get(keysym) or (state.codes[keysym], 0) for keysym in needed}
 
-    def type_text(self, state, text, cancelled=None):
-        """Reserve all required mappings before injecting any part of a frame."""
-        if not self.reserve_text(state, text):
-            return False
+    def type_text(self, state, text, keys, cancelled=None):
+        """Type text with the keys reserve_text gave for the whole frame."""
         handle = state.handle
         for character in text:
+            keysym = _character_keysym(character)
+            keycode, shift = keys[keysym]
+            # The player pressed keys or Caps Lock after the frame's keys were chosen.
+            if not self.still_types(state, keysym, keycode, shift):
+                return False
             if _STOP:
                 return False
             if cancelled is not None and cancelled():
                 return False
-            keycode = state.codes[_character_keysym(character)]
-            if not self._tap(handle, keycode):
+            typed = self._tap_shifted(handle, shift, keycode) if shift else self._tap(handle, keycode)
+            state.typed_at = time.monotonic()
+            if not typed:
                 return False
         return True
+
+    def _tap_shifted(self, handle, shift, keycode):
+        try:
+            return bool(self.xtst.XTestFakeKeyEvent(handle, shift, 1, 0)) and self._tap(handle, keycode)
+        finally:
+            if self.alive(handle):
+                self.xtst.XTestFakeKeyEvent(handle, shift, 0, 0)
+                self.lib.XSync(handle, 0)
 
     def _tap(self, handle, keycode):
         pressed = False
@@ -291,11 +436,11 @@ class XBridge:
                 return False
             pressed = False
             self.lib.XSync(handle, 0)
+            return self.alive(handle)
         finally:
-            if pressed:
+            if pressed and self.alive(handle):
                 self.xtst.XTestFakeKeyEvent(handle, keycode, 0, 0)
                 self.lib.XSync(handle, 0)
-        return True
 
 
 def _character_keysym(character):
@@ -304,6 +449,12 @@ def _character_keysym(character):
         return keysym
     codepoint = ord(character)
     return codepoint if codepoint < 256 else UNICODE_KEYSYM_FLAG | codepoint
+
+
+def _log_x_error(display, event):
+    # error_code, request_code and minor_code of XErrorEvent
+    print('droiddeck-text-input: X error %d (request %d.%d)' % tuple(ctypes.string_at(event + 32, 3)), file=sys.stderr, flush=True)
+    return 0
 
 
 def _log_capacity_exhausted():
@@ -445,6 +596,11 @@ def _pause(deadline, seconds):
         time.sleep(seconds)
 
 
+def _on_path(program):
+    paths = (os.path.join(directory, program) for directory in os.get_exec_path())
+    return any(os.path.isfile(path) and os.access(path, os.X_OK) for path in paths)
+
+
 def paste(bridge, name, text, cancelled=None, deadline=None):
     """Publish text on the CLIPBOARD selection and send Ctrl+V."""
     handle = bridge.display(name)
@@ -475,7 +631,7 @@ def paste(bridge, name, text, cancelled=None, deadline=None):
     # Let the target read the selection before acknowledging the frame, or
     # the next paste could replace this text before it is consumed.
     _pause(deadline, PASTE_DELAY)
-    return True
+    return bridge.alive(handle)
 
 
 def delivery_runs(text):
@@ -510,7 +666,7 @@ def deliver(bridge, text, cancelled=None, input_method=None):
     if target is None:
         return False
     runs = list(delivery_runs(text))
-    can_paste = shutil.which('xclip') is not None
+    can_paste = _on_path('xclip')
     state = bridge.state(target)
     if state is None:
         return False
@@ -518,10 +674,11 @@ def deliver(bridge, text, cancelled=None, input_method=None):
     # anything: a frame that does not fit is refused as a whole, as it was
     # before it was split into runs. Non-ASCII runs the clipboard takes need
     # no keycodes.
-    typed = ''.join(run for run in runs if run.isascii() or not can_paste)
-    if typed and not bridge.reserve_text(state, typed):
-        return False
     deadline = time.monotonic() + DELIVERY_BUDGET
+    typed = ''.join(run for run in runs if run.isascii() or not can_paste)
+    keys = bridge.reserve_text(state, typed, (), cancelled, deadline) if typed else {}
+    if keys is None:
+        return False
     for run in runs:
         if cancelled is not None and cancelled():
             return False
@@ -533,7 +690,14 @@ def deliver(bridge, text, cancelled=None, input_method=None):
         if not run.isascii() and can_paste:
             if paste(bridge, target, run, cancelled, deadline):
                 continue
-        if not bridge.type_text(state, run, cancelled):
+        if not run.isascii() and can_paste:
+            if cancelled is not None and cancelled():
+                return False
+            fallback = bridge.reserve_text(state, run, keys, cancelled, deadline)
+            if fallback is None:
+                return False
+            keys.update(fallback)
+        if not bridge.type_text(state, run, keys, cancelled):
             return False
     return True
 
@@ -576,12 +740,13 @@ def _release(path, owned):
             pass
 
 
-def serve(path, bridge, input_method=None):
+def serve(path, bridge, input_method=None, wake=None):
     if not _remove_stale(path):
         print("droiddeck-text-input: refusing to replace %s" % path, file=sys.stderr)
         return 1
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     owned = None
+    sources, timeout = ([server], 0.25) if wake is None else ([server, wake], None)
     try:
         server.bind(path)
         os.chmod(path, 0o600)
@@ -590,10 +755,10 @@ def serve(path, bridge, input_method=None):
         owned = _identity(path)
         while not _STOP:
             try:
-                ready, _, _ = select.select([server], [], [], 0.25)
+                ready, _, _ = select.select(sources, [], [], timeout)
             except OSError:
                 break
-            if not ready:
+            if server not in ready:
                 continue
             try:
                 connection, _ = server.accept()
@@ -655,19 +820,45 @@ def _adopt_parent_death():
     return os.getppid() == parent and parent > 1
 
 
-def main(argv):
-    if len(argv) not in (2, 3) or not argv[1]:
-        return 2
-    path = argv[2] if len(argv) == 3 else os.environ.get('DD_TEXT_INPUT_IME')
-    input_method = InputMethodRelay(path) if path else None
-    if not _adopt_parent_death():
-        return 0
-    os.umask(0o077)
-    for name in ('SIGTERM', 'SIGINT', 'SIGHUP'):
-        signal.signal(getattr(signal, name), _stop)
-    bridge = XBridge()
+def _trim_memory():
+    # Compiling this script leaves a megabyte of freed blocks that glibc keeps.
     try:
-        return serve(argv[1], bridge, input_method)
+        ctypes.CDLL(None).malloc_trim(0)
+    except (OSError, AttributeError):
+        pass
+
+
+def _stop_with_the_agent(stopping, alarm):
+    stopping.wait()
+    _stop(None, None)
+    alarm.send(b'\0')
+
+
+def main(argv, stopping=None):
+    """Ends with a signal, or in the agent once the event stopping is set. There the process's signals and umask are
+    the agent's."""
+    if len(argv) not in (1, 2) or not argv[0]:
+        return 2
+    path = argv[1] if len(argv) == 2 else os.environ.get('DD_TEXT_INPUT_IME')
+    input_method = InputMethodRelay(path) if path else None
+    # A byte in alarm ends the wait for a connection.
+    wake, alarm = socket.socketpair()
+    alarm.setblocking(False)
+    if stopping is None:
+        if not _adopt_parent_death():
+            return 0
+        os.umask(0o077)
+        for name in ('SIGTERM', 'SIGINT', 'SIGHUP'):
+            signal.signal(getattr(signal, name), _stop)
+        signal.set_wakeup_fd(alarm.fileno(), warn_on_full_buffer=False)
+    else:
+        import threading
+        threading.Thread(target=_stop_with_the_agent, args=(stopping, alarm), daemon=True, name='text-input-stop').start()
+    bridge = XBridge()
+    if stopping is None:
+        _trim_memory()
+    try:
+        return serve(argv[0], bridge, input_method, wake)
     finally:
         if input_method is not None:
             input_method.close()
@@ -675,4 +866,4 @@ def main(argv):
 
 
 if __name__ == '__main__':
-    sys.exit(main(sys.argv))
+    sys.exit(main(sys.argv[1:]))

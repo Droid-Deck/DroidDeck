@@ -976,6 +976,10 @@ void vkp_framegen_t2_forget_fd(int fd) {
     fge_lsfg_npu_t2_forget_fd(fd);
 }
 
+void vkp_framegen_forget_views(void) {
+    if (g_engine_ok && g_engine_kind == VKP_FG_ENGINE_LSFG) fge_forget_targets();
+}
+
 void vkp_framegen_queue_drop(void) {
     g_t2_active = 0;
     g_direct_lent_img = VK_NULL_HANDLE;

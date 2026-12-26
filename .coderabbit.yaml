@@ -1,9 +1,10 @@
 language: en-US
 early_access: false
 tone_instructions: >-
-  Prioritize actionable correctness, security, and runtime regressions. Keep
-  feedback concise. Do not request explanatory code comments; preserve license
-  headers and compiler-consumed annotations.
+  Be strict about correctness, security, divergence from upstream and runtime
+  cost (memory, CPU, wakeups, processes, I/O). Name the failing case and the
+  cheaper or upstream fix. Be concise. No style nits or requests for code
+  comments.
 reviews:
   profile: chill
   request_changes_workflow: false
@@ -26,6 +27,42 @@ reviews:
       mode: "off"
     description:
       mode: "off"
+    custom_checks:
+      - name: "Upstream comparison"
+        mode: warning
+        uses_linked_issues: false
+        instructions: >-
+          Applies when the PR adds or changes a patch, preload, wrapper, hook,
+          version pin, launch script or compositor code whose job an upstream
+          project also does: gamescope, SteamOS (including its Arm builds), the
+          Steam client and Steam Runtime, Proton, Wine, FEX, DXVK, vkd3d-proton,
+          Mesa, Fossilize, Wayland and its protocols, Xwayland, KWin, PipeWire,
+          bubblewrap, proot. Pass when it does not apply. Otherwise find the
+          upstream code at the version this repository pins, and its newest
+          version, and compare. Fail when upstream already has the fix, a
+          setting, a protocol or an API that does the same and the PR neither
+          uses it nor says why it cannot (for example Android has no such kernel
+          feature), or when the PR changes upstream behaviour beyond the stated
+          problem. Cite the upstream file, commit or release. If upstream could
+          not be read, say so and give no verdict on it instead of guessing.
+      - name: "Runtime cost"
+        mode: warning
+        uses_linked_issues: false
+        instructions: >-
+          Applies to code that runs during a session, in the launcher's idle
+          state or while the device sleeps. Pass for tests, documentation, CI and
+          code that runs once on request. Fail when the PR adds any of these
+          without a measurement in its description or a reason why there is no
+          cheaper way: a poll, timer or sleep loop where an event, a file watch
+          or a blocking wait exists; work per frame, per input event, per system
+          call or per process scan that could be cached or skipped when nothing
+          changed; an extra process, thread or wake lock (Android ends the
+          session's programs above 32 child processes on many devices); a cache,
+          buffer, bitmap or thread stack without a bound or never released during
+          a game; a buffer copy, an extra composition pass or a layer the display
+          hardware cannot show directly; repeated reading, writing or syncing of
+          unchanged files; subprocesses in a shell loop. Name the line, how often
+          it runs and the cheaper way that keeps the behaviour.
   finishing_touches:
     docstrings:
       enabled: false
@@ -42,11 +79,29 @@ reviews:
   path_instructions:
     - path: "**/*"
       instructions: >-
+        Report a defect only with a sequence of events that can really happen
+        and what the user then sees; put the most severe first. For a race, name
+        both sides and the window. Do not report purely theoretical cases, and do
+        not repeat a finding that was answered with a reason. Check that a fix
+        treats the cause and not one game, device or symptom, and that the same
+        fault does not remain in sibling code. Look for the existing helper in
+        this repository before accepting a second implementation, and prefer the
+        smallest change that works. A claim of better speed, memory or power
+        needs numbers from before and after.
         For cleanup changes, compare executable behavior against the PR merge
         base. Check for removed guards, changed return values, weakened compiler
         flags, and deleted regression tests. A passing APK build alone does not
         establish behavior preservation. Avoid style-only or comment-coverage
         requests.
+    - path: "app/src/main/cpp/waylandcomp/**"
+      instructions: >-
+        Compare protocol handling with the Wayland specifications and with how
+        gamescope, wlroots or KWin implement the same request: buffer release,
+        frame callbacks, explicit sync, presentation feedback, damage, scaling.
+        Per-frame code must not allocate, log, read files, wait on the GPU or
+        block on another thread without need. Prefer passing a client's buffer
+        to a display layer over drawing it, and check that nothing keeps the
+        screen composing or ticking while the picture does not change.
     - path: "app/src/main/**"
       instructions: >-
         Review Android lifecycle, external-display visibility, input cancellation,
@@ -60,8 +115,33 @@ reviews:
         Python helper behavior. Preserve MSI same-file protection and strict
         compiler checks. Verify downstream patches apply to their pinned sources
         and retain intended executable behavior, including embedded scripts.
+    - path: "tools/**/patches/**"
+      instructions: >-
+        Compare each patch with the pinned upstream source and with upstream's
+        main branch. Say when upstream has fixed the same problem since (then
+        prefer the version bump or the backported commit), when a setting or
+        environment variable of upstream does the job, and when a patch could be
+        smaller or could be sent upstream. Keep upstream's defaults unless the
+        PR shows why they fail on Android.
+    - path: "tools/linuxfs/**"
+      instructions: >-
+        SteamOS is the reference for how the session, Steam's services and their
+        environment behave: point out where a script or preload differs without
+        an Android reason. Preloads run in every program of the session, so work
+        in constructors and in wrapped calls must be short, safe to call again
+        and free of allocation where the original call is. Loops in session
+        scripts must not start subprocesses when bash or one read of /proc is
+        enough, and must slow down or stop when nothing changes.
     - path: ".github/workflows/**"
       instructions: >-
         Check job permissions, triggers, merge validation, build variants,
         signing, artifact paths, and release conditions. Verify checks apply to
         the current PR head and keep review configuration advisory.
+knowledge_base:
+  web_search:
+    enabled: true
+  linked_repositories:
+    - repository: Droid-Deck/DroidDeck-Proton
+      instructions: >-
+        Our Proton builds with their Wine, DXVK and FEX parts. Check here before
+        a workaround for a Windows game goes into the app or a preload.

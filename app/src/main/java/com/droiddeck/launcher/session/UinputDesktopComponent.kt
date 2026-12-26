@@ -46,7 +46,7 @@ class UinputDesktopComponent : SessionPart() {
     override fun stop() {
         val s = server
         server = null
-        runCatching { s?.close() }
+        s?.stopListening()
         synchronized(clients) {
             clients.keys.forEach { runCatching { it.close() } }
             clients.clear()

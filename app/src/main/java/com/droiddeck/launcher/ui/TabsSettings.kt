@@ -79,7 +79,7 @@ internal fun TabsSettingsGroup(host: MenuHost, s: FrontEndState, a: FrontEndActi
         if (!SetupTabs.focusTabs) return@LaunchedEffect
         SetupTabs.focusTabs = false
         androidx.compose.runtime.withFrameNanos { }
-        reveal.bringIntoView()
+        reveal.scrollIntoView()
     }
     val state by rememberUpdatedState(s)
     val rows = {
@@ -170,7 +170,7 @@ internal fun SortableRows(
                 if (!movable(item)) row(item, false, 0f, null, Modifier) {}
                 else {
                     val bring = remember { BringIntoViewRequester() }
-                    LaunchedEffect(index, grabbed) { if (grabbed == item) bring.bringIntoView() }
+                    LaunchedEffect(index, grabbed) { if (grabbed == item) bring.scrollIntoView() }
                     row(
                         item, item == dragging || item == grabbed, if (item == dragging) dragOffset else 0f,
                         if (pad && focused == item) stringResource(if (grabbed == item) R.string.hud_hint_drop else R.string.hud_hint_grab) else null,

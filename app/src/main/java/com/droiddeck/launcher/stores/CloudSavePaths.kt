@@ -40,6 +40,20 @@ object CloudSavePaths {
         return walk(base, boundary, norm.substring(match.value.length), fuzzy = false)
     }
 
+    /** The folder a macOS build saves to, in the [home] Machlator gives the game. */
+    fun gogMac(template: String, home: File, install: File): File? {
+        val norm = template.replace('\\', '/').trim().trimStart('/')
+        val match = Regex("^<\\?([^?>]+)\\?>").find(norm) ?: return null
+        val (base, boundary) = when (match.groupValues[1].uppercase()) {
+            "INSTALL" -> install to install
+            "APPLICATION_SUPPORT" -> File(home, "Library/Application Support") to home
+            "DOCUMENTS" -> File(home, "Documents") to home
+            "HOME" -> home to home
+            else -> return null
+        }
+        return walk(base, boundary, norm.substring(match.value.length), fuzzy = false)
+    }
+
     fun epic(template: String, prefix: File, install: File, accountId: String, appName: String): File? {
         val parsed = com.droiddeck.launcher.stores.epic.EpicSaveTemplate.parse(template, accountId, appName) ?: return null
         val profile = profile(prefix)

@@ -121,7 +121,7 @@ private fun IntegrationRow(
     var flash by remember { mutableStateOf(false) }
     val reveal = remember { BringIntoViewRequester() }
     LaunchedEffect(focus) {
-        if (focus != null) try { flash = true; reveal.bringIntoView(); kotlinx.coroutines.delay(1600) } finally { flash = false }
+        if (focus != null) try { flash = true; reveal.scrollIntoView(); kotlinx.coroutines.delay(1600) } finally { flash = false }
     }
     val bg by animateColorAsState(if (flash) pal.signal.copy(alpha = 0.12f) else Color.Transparent, Motion.tw(400), label = "integrationFlash")
     val wifiLocationOff = feature == Feature.WIFI && state.wifi && state.locationPermission && !state.locationOn

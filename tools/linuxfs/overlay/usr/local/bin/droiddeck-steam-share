@@ -12,6 +12,8 @@ NOT_GAMES = frozenset((
 TOOL_DIR = re.compile(r"(steam ?linux ?runtime.*|proton.*|steamworks shared|fex|steamvr)", re.I)
 AUTOMATIC = ("", "droiddeck-direct", "droiddeck-fex", "droiddeck-proton-arm64", "droiddeck-proton-11-arm64")
 LINUX_TOOLS = ("droiddeck-direct", "droiddeck-fex")
+MAC_TOOLS = ("machlator",)
+WHOLE = (4, 6)
 STATE = ".droiddeck-shared.json"
 LABELS = {"arm64": "ARM64 client games", "x86-64": "x86-64 client games"}
 
@@ -98,7 +100,62 @@ def emptied(src, folder):
     return not os.path.isdir(path) or not os.listdir(path)
 
 
-def sync(view, source, own):
+def missing(path):
+    try:
+        os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:
+        pass
+    return False
+
+
+def marked(steamapps, mark):
+    found = {}
+    for name in os.listdir(steamapps):
+        m = re.fullmatch(mark + r"_(\d+)\.acf", name)
+        if m:
+            found[m.group(1)] = os.path.join(steamapps, name)
+    return found
+
+
+def withdraw(view, withheld, own, managed, hidden):
+    steamapps = os.path.join(view, "steamapps")
+    back, kept = [], {}
+    for app in marked(steamapps, "withdrawn"):
+        if app in managed and not os.path.isfile(os.path.join(steamapps, "appmanifest_%s.acf" % app)):
+            unlink(os.path.join(steamapps, "compatdata", app))
+            unlink(os.path.join(steamapps, "common", managed.pop(app)[1]))
+    for app, (src, text, folder) in withheld.items():
+        path = os.path.join(steamapps, "common", folder)
+        linked = os.path.islink(path) and os.readlink(path) == os.path.join(src, "common", folder)
+        if app in own or not (app in managed or linked):
+            continue
+        manifest = os.path.join(steamapps, "appmanifest_%s.acf" % app)
+        mine = read(manifest)
+        if os.path.isfile(manifest):
+            if number(mine, "StateFlags") in WHOLE and number(mine, "LastUpdated") > number(text, "LastUpdated"):
+                try:
+                    write(os.path.join(src, "appmanifest_%s.acf" % app), mine)
+                except OSError as error:
+                    say("the finished update of %s could not go back (%s); it stays for now" % (app, error))
+                    kept[app] = managed.setdefault(app, (src, folder))
+                    continue
+                back.append(app)
+            os.replace(manifest, os.path.join(steamapps, "withdrawn_%s.acf" % app))
+        elif app in managed:
+            hidden[app] = number(text, "LastUpdated")
+        unlink(os.path.join(steamapps, "compatdata", app))
+        for name in {folder, managed.pop(app, (src, folder))[1]}:
+            unlink(os.path.join(steamapps, "common", name))
+    return back, kept
+
+
+def record(view, shared, hidden):
+    write(os.path.join(view, STATE), json.dumps({"shared": shared, "hidden": hidden}, indent=1, sort_keys=True) + "\n")
+
+
+def sync(view, source, own, withheld):
     steamapps = os.path.join(view, "steamapps")
     for sub in ("common", "compatdata"):
         os.makedirs(os.path.join(steamapps, sub), exist_ok=True)
@@ -109,9 +166,18 @@ def sync(view, source, own):
         pass
     managed = {app: tuple(v) for app, v in state.get("shared", {}).items() if isinstance(v, list) and len(v) == 2}
     hidden = state.get("hidden", {})
-    shared, back = {}, []
+    for app in marked(steamapps, "offered"):
+        if app in managed and not os.path.isfile(os.path.join(steamapps, "appmanifest_%s.acf" % app)):
+            unlink(os.path.join(steamapps, "compatdata", app))
+            unlink(os.path.join(steamapps, "common", managed.pop(app)[1]))
+    back, kept = withdraw(view, withheld, own, managed, hidden)
+    record(view, managed, hidden)
+    for mark in ("offered", "withdrawn"):
+        for path in marked(steamapps, mark).values():
+            os.unlink(path)
+    shared = {app: list(found) for app, found in kept.items()}
     for app, (src, folder) in managed.items():
-        if app in source and app not in own:
+        if app in kept or app in source and app not in own:
             continue
         manifest = os.path.join(steamapps, "appmanifest_%s.acf" % app)
         if app not in own and not os.path.isfile(manifest) and emptied(src, folder) and os.path.isfile(os.path.join(src, "appmanifest_%s.acf" % app)):
@@ -144,11 +210,14 @@ def sync(view, source, own):
         if mine is not None and number(mine, "LastUpdated") > stamp:
             write(os.path.join(src, "appmanifest_%s.acf" % app), mine)
             back.append(app)
+        elif mine is None:
+            write(os.path.join(steamapps, "offered_%s.acf" % app), text)
         elif mine != text:
             write(manifest, text)
         shared[app] = [src, folder]
-    state = {"shared": shared, "hidden": hidden}
-    write(os.path.join(view, STATE), json.dumps(state, indent=1, sort_keys=True) + "\n")
+    record(view, shared, hidden)
+    for app, path in marked(steamapps, "offered").items():
+        os.replace(path, os.path.join(steamapps, "appmanifest_%s.acf" % app))
     return shared, back
 
 
@@ -246,15 +315,21 @@ def main(argv):
     arm_libs = libraries(arm, skip)
     x64_libs = [x64] + [p for p in libraries(x64, list(views.values()) + [arm]) if not same(p, x64)]
     games = {"arm64": installs(arm_libs), "x86-64": installs(x64_libs)}
+    config = os.path.join(roots[other], "config", "config.vdf")
+    picked = read(config)
+    unknown = picked is None and not missing(config)
+    picks = entries(picked or "")
     view = views[other]
-    shared, back = sync(view, games[other], games[here])
+    withheld = {app: found for app, found in games[other].items()
+                if unknown or (picks.get(app) or picks.get("0", "")) in MAC_TOOLS}
+    source = {app: found for app, found in games[other].items() if app not in withheld}
+    shared, back = sync(view, source, games[here], withheld)
     helper = library_helper()
     if not any(re.fullmatch(r"appmanifest_\d+\.acf", n) for n in os.listdir(os.path.join(view, "steamapps"))):
         helper["forget"](roots[here], view)
         return 0
     helper["register"](roots[here], view, LABELS[other])
     helper["relabel"](roots[here], view, LABELS[other])
-    picks = entries(read(os.path.join(roots[other], "config", "config.vdf")) or "")
     available = tools(roots[here]) | {"droiddeck-direct" if here == "x86-64" else "droiddeck-fex"}
     wanted = {}
     for app in shared:

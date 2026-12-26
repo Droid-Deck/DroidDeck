@@ -36,6 +36,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 class StoreLoginActivity : ComponentActivity() {
     companion object {
+        private var sessionHolds = 0
+
         /** What a flow's `finish` returns when [commitIfCurrent] refused to keep the sign-in: nothing was saved. */
         internal const val NOT_KEPT = "\u0000not-kept"
 
@@ -72,6 +74,7 @@ class StoreLoginActivity : ComponentActivity() {
         fun isRedirect(url: String): Boolean
         fun finish(activity: StoreLoginActivity, view: WebView, url: String): String?
         val readsPage: Boolean get() = false
+        val browserUrl: String? get() = null
         val pageScript: String get() = "(function(){ try { return document.body.innerText; } catch(e){ return ''; } })()"
         fun pageReady(result: String): Boolean = true
         fun browserStep(page: String): String? = null
@@ -81,6 +84,7 @@ class StoreLoginActivity : ComponentActivity() {
 
     private var store: Store? = null
     private var clientUrl: String? = null
+    private var holdsSession = false
     @Volatile private var flow: Flow? = null
     private val attemptLock = Any()
     @Volatile private var closed = false
@@ -195,12 +199,14 @@ class StoreLoginActivity : ComponentActivity() {
         }
         val browser = Button(this, null, android.R.attr.borderlessButtonStyle).apply {
             text = getString(R.string.stores_login_in_browser); setTextColor(0xFFF2F4F7.toInt()); isAllCaps = false
-            visibility = if (store == Store.EPIC && clientUrl == null) View.VISIBLE else View.GONE
+            visibility = if (store == Store.EPIC && (clientUrl == null || flow?.browserUrl != null)) View.VISIBLE else View.GONE
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48))
             setOnClickListener {
                 // The in-app login stays until the browser is up, so a failed start leaves it usable.
                 isEnabled = false
-                com.droiddeck.launcher.stores.epic.EpicCodeLogin.begin(this@StoreLoginActivity) { finish() }
+                val page = flow?.browserUrl
+                if (page != null) openInBrowser(page)
+                else com.droiddeck.launcher.stores.epic.EpicCodeLogin.begin(this@StoreLoginActivity) { finish() }
                 postDelayed({ isEnabled = true }, 3000)
             }
         }
@@ -421,13 +427,27 @@ class StoreLoginActivity : ComponentActivity() {
             pendingBrowserStep = url
             return true
         }
-        val opened = runCatching { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(url))) }
+        val opened = runCatching { startBrowser(url) }
             .onFailure { Log.w(TAG, "no browser took the sign-in step: ${it.javaClass.simpleName}") }
             .isSuccess
         if (!opened) return false
         titleText.text = getString(R.string.stores_login_title, store?.label ?: "")
         showError(getString(R.string.stores_login_continue_in_browser, store?.label ?: ""))
         return true
+    }
+
+    private fun startBrowser(url: String) =
+        com.droiddeck.launcher.session.SessionState.openPage(android.os.SystemClock.uptimeMillis()) {
+            startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(url)))
+        }
+
+    private fun openInBrowser(url: String) {
+        val opened = runCatching { startBrowser(url) }
+            .onFailure { Log.w(TAG, "no browser took the page: ${it.javaClass.simpleName}") }
+            .isSuccess
+        if (!opened) return
+        com.droiddeck.launcher.session.SessionService.holdForBrowserHandoff(this)
+        finish()
     }
 
     private fun settle(attempt: Flow, problem: String?) {
@@ -462,11 +482,19 @@ class StoreLoginActivity : ComponentActivity() {
             pendingBrowserStep = null
             if (!continueInBrowser(step)) reloadLogin()
         }
-        if (clientUrl != null && !isFinishing) com.droiddeck.launcher.session.SessionService.holdForSignIn(this, true)
+        if (clientUrl != null && !isFinishing && !holdsSession) {
+            holdsSession = true
+            sessionHolds++
+            com.droiddeck.launcher.session.SessionService.holdForSignIn(this, true, resume = flow?.browserUrl == null)
+        }
     }
 
     override fun onStop() {
-        if (clientUrl != null && !isChangingConfigurations) com.droiddeck.launcher.session.SessionService.holdForSignIn(this, false)
+        if (holdsSession) {
+            holdsSession = false
+            sessionHolds--
+            if (sessionHolds == 0 && !isChangingConfigurations) com.droiddeck.launcher.session.SessionService.holdForSignIn(this, false)
+        }
         super.onStop()
     }
 

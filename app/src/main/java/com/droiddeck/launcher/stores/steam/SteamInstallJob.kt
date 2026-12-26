@@ -1,6 +1,8 @@
 package com.droiddeck.launcher.stores.steam
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.stores.download.DownloadQueue
 import com.droiddeck.launcher.stores.download.DownloadStage
@@ -15,6 +17,7 @@ import java.util.concurrent.atomic.AtomicReference
 /** Called by the engine on its own threads. */
 interface SteamInstallListener {
     fun onProgress(doneBytes: Long, totalBytes: Long, phase: String?)
+    fun onLog(line: String)
     fun onComplete(ok: Boolean, result: String?)
 }
 
@@ -26,16 +29,69 @@ internal class SteamInstallJob(
     private val cancelled = AtomicBoolean(false)
     private val started = AtomicBoolean(false)
     @Volatile private var discard = false
-    @Volatile private var installDir: String? = null
-    @Volatile private var createdDir = false
+    @Volatile private var furthest = 0L
 
     override fun run(handle: DownloadQueue.JobHandle): String? {
         started.set(true)
         try {
-            return install(handle)
+            return waitingOutTrouble(handle)
         } finally {
-            if (discard) SteamStore.discardPartial(app, appId, libraryGuest, installDir, createdDir)
+            if (discard) SteamStore.discardPartial(app, appId, libraryGuest)
         }
+    }
+
+    private class Trouble(val answer: JSONObject) : Exception()
+
+    /** Runs the install again while it only fails for want of a connection; what is on disk is kept. */
+    private fun waitingOutTrouble(handle: DownloadQueue.JobHandle): String? {
+        var retries = 0
+        var reached = 0L
+        while (true) {
+            if (cancelled.get()) return null
+            try {
+                return install(handle)
+            } catch (trouble: Trouble) {
+                if (cancelled.get()) return null
+                handle.log("steam: $appId ${trouble.answer.optString("error")}")
+                if (furthest > reached) retries = 0
+                reached = furthest
+                if (!online()) {
+                    handle.waitingForNetwork()
+                    handle.log("steam: $appId waiting for the network")
+                    while (!online()) if (!pause(CANCEL_POLL_MS)) return null
+                    retries = 0
+                } else {
+                    if (retries == SteamTrouble.RETRY_DELAYS_MS.size) throw IllegalStateException(SteamStore.errorText(app, trouble.answer))
+                    if (!pause(SteamTrouble.RETRY_DELAYS_MS[retries++])) return null
+                }
+                SteamEngine.reconnect(cancelled)
+            }
+        }
+    }
+
+    /** False when the job was cancelled or paused meanwhile. */
+    private fun pause(ms: Long): Boolean {
+        var left = ms
+        while (left > 0 && !cancelled.get()) {
+            try {
+                Thread.sleep(minOf(left, CANCEL_POLL_MS))
+            } catch (e: InterruptedException) {
+                cancelled.set(true)
+            }
+            left -= CANCEL_POLL_MS
+        }
+        return !cancelled.get()
+    }
+
+    private fun online(): Boolean {
+        val connectivity = app.getSystemService(ConnectivityManager::class.java) ?: return true
+        val network = connectivity.activeNetwork ?: return false
+        return connectivity.getNetworkCapabilities(network)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+    }
+
+    private fun failed(answer: JSONObject): Nothing {
+        if (SteamTrouble.isPassing(answer.optString("error"))) throw Trouble(answer)
+        throw IllegalStateException(SteamStore.errorText(app, answer))
     }
 
     private fun install(handle: DownloadQueue.JobHandle): String? {
@@ -46,16 +102,18 @@ internal class SteamInstallJob(
             !it.first.sharedView && SteamClient.sameLibrary(app, it.first, libraryGuest) && SteamClient.writableLibrary(it.second)
         }
             ?: throw IllegalStateException(app.getString(R.string.game_sync_err_steam_library))
-        val signIn = SteamEngine.signIn(app)
+        val signIn = SteamEngine.signIn(app, cancelled)
+        if (cancelled.get()) return null
         if (!signIn.optBoolean("ok")) {
             SteamStore.signInFailed(app, signIn.optString("error"))
-            throw IllegalStateException(SteamStore.errorText(app, signIn))
+            failed(signIn)
         }
         val language = SteamClient.language(app)
-        val (plan, planned) = SteamStore.plan(app, appId, language)
-        if (plan == null) throw IllegalStateException(SteamStore.errorText(app, planned))
-        installDir = plan.installDir
-        createdDir = SteamStore.claimFolder(app, appId, libraryGuest, File(target.second, "steamapps/common/${plan.installDir}"))
+        val (plan, planned) = SteamStore.plan(app, appId, language, cancelled)
+        if (cancelled.get()) return null
+        if (plan == null) failed(planned)
+        val folder = File(target.second, "steamapps/common/${plan.installDir}")
+        SteamStore.claimFolder(app, appId, libraryGuest, folder)
         if (plan.installBytes > 0) handle.diskSize(plan.installBytes)
         if (cancelled.get()) return null
         SteamStore.keepWindowsBuild(app, appId, plan, target.second)
@@ -79,13 +137,17 @@ internal class SteamInstallJob(
                     }
                     if (doneBytes < shown) return
                     shown = doneBytes
-                    if (now == DownloadStage.DOWNLOAD) handle.progress(doneBytes, totalBytes)
-                    else {
+                    if (now == DownloadStage.DOWNLOAD) {
+                        furthest = maxOf(furthest, doneBytes)
+                        handle.progress(doneBytes, totalBytes)
+                    } else {
                         handle.stage(now)
                         if (totalBytes > 0) handle.stageProgress(doneBytes, totalBytes, bytes = true)
                     }
                 }
             }
+
+            override fun onLog(line: String) { handle.log("steam: $line") }
 
             override fun onComplete(ok: Boolean, result: String?) {
                 answer.set(result.orEmpty())
@@ -93,15 +155,22 @@ internal class SteamInstallJob(
                 done.countDown()
             }
         }
-        val native = try {
-            SteamNative.nativeStart(
-                appId, language, SteamClient.root(app).absolutePath, target.second.absolutePath, target.first.guest, engine.json,
-                journal.absolutePath, "", tier.networkWindow.coerceIn(1, 128), tier.processWorkers, listener,
-            )
+        val (native, refused) = try {
+            SteamEngine.start(app, cancelled) {
+                SteamNative.nativeStart(
+                    appId, language, SteamClient.root(app).absolutePath, target.second.absolutePath, target.first.guest, engine.json,
+                    journal.absolutePath, "", tier.networkWindow.coerceIn(1, 128), tier.processWorkers, listener,
+                )
+            }
         } catch (e: UnsatisfiedLinkError) {
             throw IllegalStateException(SteamEngine.MISSING_TEXT)
         }
-        if (native == 0L && done.count > 0L) throw IllegalStateException(SteamStore.errorText(app, parse(answer.get())))
+        if (refused != null) {
+            if (cancelled.get()) return null
+            SteamStore.signInFailed(app, refused.optString("error"))
+            failed(refused)
+        }
+        if (native == 0L && done.count > 0L) failed(parse(answer.get()))
         if (native != 0L) {
             try {
                 var forwarded = false
@@ -124,21 +193,23 @@ internal class SteamInstallJob(
         }
         val result = parse(answer.get())
         if (succeeded.get() && result.optBoolean("ok", true)) {
+            File(folder, SteamStore.CLAIM).delete()
             SteamStore.forgetJournal(app, appId, libraryGuest, target.first.guest)
             return File(target.first.host, "steamapps/common/${plan.installDir}").path
         }
         if (cancelled.get() || result.optString("error") == "cancelled") return null
-        throw IllegalStateException(SteamStore.errorText(app, result))
+        failed(result)
     }
 
     private fun parse(text: String): JSONObject =
         runCatching { JSONObject(text) }.getOrElse { SteamEngine.failure(text.ifBlank { "install failed" }) }
 
     override fun cancel(deleteFiles: Boolean) {
+        // Before the stop is seen: a waiting run cleans up as soon as it sees it.
+        if (deleteFiles) discard = true
         cancelled.set(true)
         if (!deleteFiles) return
-        discard = true
-        if (!started.get()) SteamStore.discardPartial(app, appId, libraryGuest, null, SteamStore.createdFolder(app, appId, libraryGuest))
+        if (!started.get()) SteamStore.discardPartial(app, appId, libraryGuest)
     }
 
     private companion object {

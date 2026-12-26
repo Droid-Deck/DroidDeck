@@ -68,6 +68,10 @@ DXVK_SHA256=379b5dcde331de45a5f0ac7775d2c657c9c1510616afb9143ab8cdfbfa8e5342
 # VKD3D-Proton from DroidDeck-Components' stable release: the linux-nightly files are replaced as nightlies land.
 VKD3D_URL=https://github.com/Droid-Deck/DroidDeck-Components/releases/download/linux-stable/DD-vkd3d-proton-arm64ec-3.1.wcp
 VKD3D_SHA256=bd458d8adb08631d7d5da93c51ad02ce224178127d3408ca693b2947bf85bdd0
+# Wine Mono, which .NET programs (many launchers) need: the release the layer's mscoree.dll looks for.
+WINEMONO=wine-mono-10.4.1
+WINEMONO_URL=https://github.com/wine-mono/wine-mono/releases/download/$WINEMONO/$WINEMONO-x86.tar.xz
+WINEMONO_SHA256=a16606ef0724202e6a6848ece6e0cbba64d11e2f11aefe744af1d93c6d9f99bb
 # D7VK's 32-bit ddraw.dll (PROTON_USE_D7VK): the same file DroidDeck-Proton 11-12.8 ships, built there from
 # WinterSnowfall/d7vk; only that file is taken out of the release archive.
 D7VK_FROM=https://github.com/Droid-Deck/DroidDeck-Proton/releases/download/DroidDeck-Proton-11-12.8/DroidDeck-Proton-11-12.8-aarch64.tar.gz
@@ -265,8 +269,15 @@ T="$WORK/tool/$NAME"
 mkdir -p "$T/files" "$T/bionic"
 tar --zstd -xf "$WORK/layer.wcp" -C "$T/files" bin lib share prefixPack.txz
 python3 "$HERE/ntdll-47bit.py" "$T/files/lib/wine/aarch64-unix/ntdll.so"
+python3 "$HERE/ntdll-cmdline.py" "$T/files/lib/wine/aarch64-unix/ntdll.so"
 mkdir -p "$WORK/pfx" && tar -xJf "$T/files/prefixPack.txz" -C "$WORK/pfx" && rm "$T/files/prefixPack.txz"
 mv "$WORK/pfx/.wine" "$T/files/default_pfx"
+for d in aarch64-windows i386-windows; do
+  python3 -c 'import sys; sys.exit(sys.argv[2].encode("utf-16-le") not in open(sys.argv[1], "rb").read())' \
+    "$T/files/lib/wine/$d/mscoree.dll" "$WINEMONO" || { echo "the layer's $d mscoree.dll wants another release than $WINEMONO" >&2; exit 1; }
+done
+fetch "$WINEMONO_URL" "$WINEMONO_SHA256" "$WORK/wine-mono.tar.xz"
+mkdir -p "$T/files/share/wine/mono" && tar -xJf "$WORK/wine-mono.tar.xz" -C "$T/files/share/wine/mono"
 # No drives in the template: its links point into Winlator, and a Z: -> / link here once let DroidDeck's tool delete
 # walk the whole device. launch.sh makes C: and Z: in each game's own prefix.
 rm -rf "$T/files/default_pfx/dosdevices"
@@ -309,6 +320,7 @@ echo "$(date -u +%s) $NAME" > "$T/version"
   echo "fex $FEX_URL sha256 $FEX_SHA256"
   echo "dxvk $DXVK_URL sha256 $DXVK_SHA256"
   echo "vkd3d $VKD3D_URL sha256 $VKD3D_SHA256"
+  echo "wine-mono $WINEMONO_URL sha256 $WINEMONO_SHA256 (files/share/wine/mono; sources and licences: https://github.com/wine-mono/wine-mono)"
 } > "$T/SOURCES.txt"
 python3 "$HERE/check-needed.py" "$READELF" "$T/files" --available "$T/files/lib"
 find "$T/files/lib/wine" -type f -path '*-windows/*' ! -name 'lib*fex.dll' -exec chmod a-w {} +

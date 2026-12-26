@@ -28,6 +28,8 @@ class StoreGameSidecar(
 ) {
     val isInstalled: Boolean get() = state == STATE_INSTALLED
 
+    val isMac: Boolean get() = extra[PLATFORM] == MAC
+
     fun exeFile(folder: File): File = File(folder, exe)
     fun launcherFile(folder: File): File? = launcher?.takeIf { it.isNotEmpty() }?.let { File(folder, it) }
 
@@ -80,6 +82,7 @@ class StoreGameSidecar(
         /** In [extra]: the build's platform; absent means Windows. */
         const val PLATFORM = "platform"
         const val LINUX = "linux"
+        const val MAC = "mac"
 
         fun file(folder: File): File = File(folder, FILE_NAME)
 

@@ -17,6 +17,7 @@ interface InputOutput {
 
 class InputRouter @JvmOverloads constructor(
     private val output: InputOutput,
+    private val momentum: () -> Boolean = { true },
     private val clockNanos: () -> Long = System::nanoTime,
 ) {
     private val keys = IntArray(256)
@@ -160,6 +161,10 @@ class InputRouter @JvmOverloads constructor(
         private var trackballPendingDx = 0f
         private var trackballPendingDy = 0f
         private var trackballSamples = 0
+        private var fingerPendingDx = 0f
+        private var fingerPendingDy = 0f
+        private var fingerVx = 0f
+        private var fingerVy = 0f
 
         internal fun actionFrom(profile: InputProfile) = element?.let { if (elementClick) profile.elementClickAction(role, it) else profile.elementAction(role, it.id, control) }
             ?: profile.action(role, control)
@@ -198,13 +203,14 @@ class InputRouter @JvmOverloads constructor(
 
         fun acceptsPointerGesture() = synchronized(this@InputRouter) { enabled && !blocked && contact && action is InputAction.Pointer }
 
-        fun pointerDelta(dx: Float, dy: Float) = synchronized(this@InputRouter) {
+        /** [dx] and [dy] move the pointer; [fingerDx] and [fingerDy] are the finger's own travel in dp, before any acceleration. */
+        fun pointerDelta(dx: Float, dy: Float, fingerDx: Float = dx * DEFAULT_PAD_SPAN_DP / 2f, fingerDy: Float = dy * DEFAULT_PAD_SPAN_DP / 2f) = synchronized(this@InputRouter) {
             val pointer = action as? InputAction.Pointer
             if (enabled && !blocked && contact && pointer != null && dx.isFinite() && dy.isFinite()) {
                 val px = dx * pointer.speed
                 val py = dy * pointer.speed
                 output.pointer(px, py)
-                recordTrackballMove(px, py, pointer.speed)
+                recordTrackballMove(px, py, fingerDx, fingerDy)
             }
         }
 
@@ -241,7 +247,7 @@ class InputRouter @JvmOverloads constructor(
                                 val dx = (x - oldX) * a.speed
                                 val dy = -(y - oldY) * a.speed
                                 output.pointer(dx, dy)
-                                recordTrackballMove(dx, dy, a.speed)
+                                recordTrackballMove(dx, dy, (x - oldX) * DEFAULT_PAD_SPAN_DP / 2f, (oldY - y) * DEFAULT_PAD_SPAN_DP / 2f)
                             }
                         } else if (oldContact) {
                             releaseTrackball()
@@ -305,6 +311,10 @@ class InputRouter @JvmOverloads constructor(
             trackballPendingDx = 0f
             trackballPendingDy = 0f
             trackballSamples = 0
+            fingerPendingDx = 0f
+            fingerPendingDy = 0f
+            fingerVx = 0f
+            fingerVy = 0f
         }
 
         private fun beginTrackball() {
@@ -312,7 +322,7 @@ class InputRouter @JvmOverloads constructor(
             trackballLastNanos = clockNanos()
         }
 
-        private fun recordTrackballMove(dx: Float, dy: Float, speed: Float) {
+        private fun recordTrackballMove(dx: Float, dy: Float, fingerDx: Float, fingerDy: Float) {
             if (!control.isTrackpad || (dx == 0f && dy == 0f)) return
             val now = clockNanos()
             val prev = trackballLastNanos
@@ -327,41 +337,54 @@ class InputRouter @JvmOverloads constructor(
                 trackballPendingDx = 0f
                 trackballPendingDy = 0f
                 trackballSamples = 0
+                fingerPendingDx = 0f
+                fingerPendingDy = 0f
+                fingerVx = 0f
+                fingerVy = 0f
                 trackballLastNanos = now
                 return
             }
             trackballPendingDx += dx
             trackballPendingDy += dy
+            fingerPendingDx += fingerDx
+            fingerPendingDy += fingerDy
             if (elapsedNs < TRACKBALL_MIN_SAMPLE_NS) return
             val dt = elapsedNs / 1_000_000_000f
             val instVx = trackballPendingDx / dt
             val instVy = trackballPendingDy / dt
+            val instFingerVx = fingerPendingDx / dt
+            val instFingerVy = fingerPendingDy / dt
             trackballPendingDx = 0f
             trackballPendingDy = 0f
+            fingerPendingDx = 0f
+            fingerPendingDy = 0f
             trackballLastNanos = now
             if (trackballSamples == 0) {
                 coastVx = instVx
                 coastVy = instVy
+                fingerVx = instFingerVx
+                fingerVy = instFingerVy
             } else {
                 val alpha = 1f - exp(-dt / TRACKBALL_SMOOTHING_TAU)
                 coastVx += (instVx - coastVx) * alpha
                 coastVy += (instVy - coastVy) * alpha
+                fingerVx += (instFingerVx - fingerVx) * alpha
+                fingerVy += (instFingerVy - fingerVy) * alpha
             }
             trackballSamples++
-            val maxSpeed = maxOf(TRACKBALL_MAX_SPEED, speed * 10f)
-            val magnitude = hypot(coastVx, coastVy)
-            if (magnitude > maxSpeed) {
-                val scale = maxSpeed / magnitude
-                coastVx *= scale
-                coastVy *= scale
-            }
         }
 
         private fun releaseTrackball() {
             if (!control.isTrackpad) return
             val now = clockNanos()
             val fresh = trackballLastNanos != 0L && now - trackballLastNanos <= TRACKBALL_STALE_NS
-            if (fresh && trackballSamples >= 2 && hypot(coastVx, coastVy) >= TRACKBALL_LAUNCH_SPEED) {
+            val speed = (action as? InputAction.Pointer)?.speed
+            val magnitude = hypot(coastVx, coastVy)
+            val flick = hypot(fingerVx, fingerVy) >= TRACKBALL_LAUNCH_DP_PER_SECOND
+            if (speed != null && flick && fresh && trackballSamples >= 2 && momentum()) {
+                val scale = minOf(1f, maxOf(TRACKBALL_MAX_SPEED, speed * 10f) / magnitude)
+                coastVx *= scale
+                coastVy *= scale
                 coasting = true
                 trackballPendingDx = 0f
                 trackballPendingDy = 0f
@@ -449,7 +472,9 @@ class InputRouter @JvmOverloads constructor(
     companion object {
         private const val TRACKBALL_FRICTION = 5f
         private const val TRACKBALL_SMOOTHING_TAU = 0.025f
-        private const val TRACKBALL_LAUNCH_SPEED = 180f
+        // Assumed width of a pad that reports positions only, such as a physical controller's.
+        const val DEFAULT_PAD_SPAN_DP = 220f
+        private const val TRACKBALL_LAUNCH_DP_PER_SECOND = 700f
         private const val TRACKBALL_STOP_SPEED = 25f
         private const val TRACKBALL_MAX_SPEED = 8000f
         private const val TRACKBALL_MIN_SAMPLE_NS = 2_000_000L

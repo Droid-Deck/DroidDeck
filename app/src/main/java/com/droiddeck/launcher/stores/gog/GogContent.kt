@@ -17,10 +17,11 @@ internal object GogContent {
 
     fun token(context: Context) = GogAuth.validToken(context) ?: error("Sign in to GOG and retry")
 
+    /** Only Windows falls back to the first generation: its macOS builds are all for Intel. */
     @JvmStatic
-    fun builds(id: String, token: String): JSONObject {
-        val result = json("$SYSTEM/products/$id/os/windows/builds?generation=2", token)
-        if (result.optJSONArray("items")?.length() != 0) return result
+    fun builds(id: String, token: String, os: String): JSONObject {
+        val result = json("$SYSTEM/products/$id/os/$os/builds?generation=2", token)
+        if (os != GogInstallRecord.WINDOWS || result.optJSONArray("items")?.length() != 0) return result
         return json("$SYSTEM/products/$id/os/windows/builds?generation=1", token)
     }
 
@@ -105,6 +106,8 @@ internal object GogContent {
         onManifest(manifest)
         val files = JSONArray()
         val overlayPositions = HashMap<String, Int>()
+        val links = HashMap<String, String>()
+        val supportPaths = HashSet<String>()
         val depots = if (build.generation == 1) manifest.optJSONObject("product")?.optJSONArray("depots") ?: manifest.optJSONArray("depot") else manifest.optJSONArray("depots")
         check(depots != null) { "GOG build has no depot list" }
         val resolvedLanguage = StoreLanguage.pick(StoreLanguage.codesFromDepots(depots), old.language)
@@ -133,10 +136,13 @@ internal object GogContent {
             for (entry in entries.objects()) {
                 if (cancelled?.get() == true) return old
                 val type = entry.optString("type")
-                check(type != "DepotLink") { "This GOG build contains unsupported file links" }
+                check(type != "DepotLink" || old.isMac) { "This GOG build contains unsupported file links" }
                 val support = depot.optBoolean("support") || entry.optBoolean("support") || entry.optJSONArray("flags")?.strings()?.contains("support") == true
                 val relative = entry.getString("path").replace('\\', '/').trimEnd('/').let { if (build.generation == 1) it.trimStart('/') else it }
                 val path = if (support) (if (build.generation == 1) "support/$relative" else "support/$product/$relative") else relative
+                if (support) supportPaths.add(path)
+                if (type == "DepotLink") { links[path] = entry.getString("target"); continue }
+                links.remove(path)
                 val directory = type == "DepotDirectory" || entry.has("directory")
                 val chunks = entry.optJSONArray("chunks") ?: JSONArray()
                 val size = if (build.generation == 2) chunks.objects().sumOf { it.optLong("size") } else entry.optLong("size")
@@ -144,6 +150,7 @@ internal object GogContent {
                     .put("md5", entry.optString("md5").ifBlank { entry.optString("hash") }.takeIf(GogFiles::isMd5Hex).orEmpty())
                     .put("sha256", entry.optString("sha256")).put("chunks", chunks).put("product", product)
                     .put("offset", entry.optLong("offset")).put("remotePath", remotePath(entry.optString("url"), build.generation))
+                if (entry.optJSONArray("flags")?.strings()?.contains("executable") == true) file.put("executable", true)
                 val position = if (build.generation == 2) overlayPositions.putIfAbsent(path, files.length()) else null
                 if (position == null) files.put(file) else {
                     require(files.getJSONObject(position).getBoolean("directory") == directory)
@@ -152,6 +159,13 @@ internal object GogContent {
             }
         }
         check(files.length() > 0) { "GOG build contains no matching files" }
+        if (old.isMac) {
+            // A later depot's link takes the place of an earlier depot's file.
+            for (at in files.length() - 1 downTo 0) if (files.getJSONObject(at).getString("path") in links) files.remove(at)
+            val bundle = GogMac.bundleFolder(files.objects().map { it.getString("path") } + links.keys, manifest.optString("installDirectory"))
+            if (bundle.isNotEmpty()) for (file in files.objects()) file.getString("path").let { if (it !in supportPaths) file.put("path", bundle + it) }
+            GogMac.expandLinks(files, links.mapKeys { (path, _) -> if (path in supportPaths) path else bundle + path })
+        }
         return old.copy(source = "depot", generation = build.generation, build = build.id, version = build.version,
             branch = build.branch, language = resolvedLanguage, manifest = sanitize(manifest), files = files, products = products.toList(), verified = true)
     }
@@ -187,7 +201,7 @@ internal object GogContent {
     }
 
     fun patches(old: GogInstallRecord, target: GogInstallRecord, token: String): JSONArray {
-        if (old.generation != 2 || target.generation != 2 || old.build.isBlank() || old.build == target.build) return JSONArray()
+        if (target.isMac || old.os != target.os || old.generation != 2 || target.generation != 2 || old.build.isBlank() || old.build == target.build) return JSONArray()
         return runCatching {
             val index = json("$SYSTEM/products/${old.id}/patches?_version=4&from_build_id=${old.build}&to_build_id=${target.build}", token)
             val meta = json(index.getString("link"), token)
@@ -204,7 +218,7 @@ internal object GogContent {
     }
 
     fun setupFiles(record: GogInstallRecord, token: String): Pair<JSONArray, JSONObject>? {
-        if (!record.manifest.optBoolean("scriptInterpreter")) return null
+        if (record.isMac || !record.manifest.optBoolean("scriptInterpreter")) return null
         if (record.files.objects().none { file -> record.products.any { file.optString("path").substringAfterLast('/') == "goggame-$it.script" } }) return null
         val index = json("$SYSTEM/dependencies/repository?generation=2")
         val repository = json(index.getString("repository_manifest"))

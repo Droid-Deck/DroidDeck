@@ -7,7 +7,10 @@ import subprocess
 import tempfile
 import unittest
 
-from test_vk_terminal_callers import vulkan_include
+if __package__:
+    from .test_vk_terminal_callers import vulkan_include
+else:
+    from test_vk_terminal_callers import vulkan_include
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / 'app/src/main/cpp/waylandcomp/src'
@@ -100,11 +103,17 @@ class QueuedFramesTest(unittest.TestCase):
     def test_ordinary_frames_share_no_target_when_a_refresh_is_spare(self):
         self.check('ordinary-targets')
 
+    def test_a_slow_games_frame_close_behind_another_asks_for_no_time(self):
+        self.check('close-frames')
+
     def test_a_light_filter_upscales_every_picture_when_it_is_shown(self):
         self.check('upscale')
 
     def test_tier1_direct_compose_and_direct_generate_skip_redundant_blits(self):
         self.check('direct-tier1')
+
+    def test_direct_generate_lands_in_the_new_buffers_after_a_pause(self):
+        self.check('direct-after-a-pause')
 
     def test_tier2_presents_directly_with_zero_second_gpu_pass(self):
         self.check('tier2')
