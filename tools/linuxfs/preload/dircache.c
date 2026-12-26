@@ -418,23 +418,38 @@ static char *store_name(struct listing *l, const char *name, size_t namelen) {
 
 static int compact_names(struct listing *l) {
   if (l->names_used <= l->name_bytes * 2 + NAME_BLOCK_SIZE) return 0;
-  struct listing fresh = {0};
-  char **names = malloc(l->n * sizeof(*names));
-  if (l->n && names == NULL) return -1;
-  for (size_t i = 0; i < l->n; i++) {
-    names[i] = store_name(&fresh, l->e[i].name, l->e[i].namelen);
-    if (names[i] == NULL) {
-      free(names);
-      free_name_blocks(fresh.names);
-      return -1;
+
+  struct name_block **link = &l->names;
+  struct name_block *tail = NULL;
+  size_t i = 0, used = 0;
+  while (*link) {
+    struct name_block *block = *link;
+    size_t write = 0;
+    uintptr_t start = (uintptr_t)block->data;
+    uintptr_t end = start + block->cap;
+
+    while (i < l->n) {
+      uintptr_t name = (uintptr_t)l->e[i].name;
+      if (name < start || name >= end) break;
+      size_t need = (size_t)l->e[i].namelen + 1;
+      memmove(block->data + write, l->e[i].name, need);
+      l->e[i].name = block->data + write;
+      write += need;
+      i++;
     }
+
+    block->used = write;
+    if (write == 0) {
+      *link = block->next;
+      free(block);
+      continue;
+    }
+    used += write;
+    tail = block;
+    link = &block->next;
   }
-  for (size_t i = 0; i < l->n; i++) l->e[i].name = names[i];
-  free(names);
-  free_name_blocks(l->names);
-  l->names = fresh.names;
-  l->names_tail = fresh.names_tail;
-  l->names_used = fresh.names_used;
+  l->names_tail = tail;
+  l->names_used = used;
   return 0;
 }
 
