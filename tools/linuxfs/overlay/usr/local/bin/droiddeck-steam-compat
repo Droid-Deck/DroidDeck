@@ -631,14 +631,17 @@ DOWNLOAD_PAUSE_UNDO_JS = r"""
     return "unavailable";
   }
   if (markerReadFailed && handler?.ours) {
-    // Stop new controller-triggered pauses before recovering or detaching this live owner.
+    // An unreadable marker cannot prove that a paused overview still belongs to this owner.
     handler.stopped = true;
+    const current = overview();
+    if (current?.paused && current.update_appid && handler.appid &&
+        current.update_appid !== handler.appid) {
+      window.__droiddeckDlPauseMarkerUnsafe = true;
+      return "unavailable";
+    }
     handler.last = 0;
     const state = handler.tick();
-    if (handler.ours) {
-      handler.stopped = false;
-      return "owned:" + state;
-    }
+    if (handler.ours) return "owned:" + state;
     if (markerReadFailed) window.__droiddeckDlPauseMarkerUnsafe = true;
     if (window.__droiddeckDlPause === handler) delete window.__droiddeckDlPause;
     if (window.__droiddeckDlPauseRecovery === handler) delete window.__droiddeckDlPauseRecovery;
@@ -2189,6 +2192,7 @@ class Helper:
             return
         self.tools_checked = now
         if COMPAT["game_running"]():
+            COMPAT["APPINFO_CACHE"].clear()
             return
         needed = COMPAT["valve_proton_needed"](self.steam_root, None if refresh else self.valve_names)
         for app, action in COMPAT["tool_downloads"](self.steam_root, needed):
