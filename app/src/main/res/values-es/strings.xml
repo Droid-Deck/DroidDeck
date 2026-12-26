@@ -634,6 +634,8 @@
     <string name="perf_game_cores_group">Núcleos de juegos</string>
     <string name="perf_game_cores">Núcleos de juegos</string>
     <string name="perf_game_cores_hint">Núcleos para los juegos. Con todos seleccionados, Android los asigna libremente.</string>
+    <string name="perf_steam_sleep">Liberar la memoria de Steam al jugar (experimental)</string>
+    <string name="perf_steam_sleep_hint">Guarda los menús de Steam al minuto de empezar un juego. El menú de Steam tarda entonces un poco más en abrirse.</string>
     <string name="perf_pace_cores">Ahorrar energía en juegos estables</string>
     <string name="perf_pace_cores_hint">Ejecuta un juego en los núcleos más lentos mientras mantiene una tasa de fotogramas estable, y lo devuelve a sus núcleos habituales cuando se queda atrás.</string>
     <string name="perf_client_ui">Interfaz del cliente</string>

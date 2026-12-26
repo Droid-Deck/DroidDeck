@@ -1526,6 +1526,7 @@ class SessionService : Service() {
         guest.add("DD_PACE_CORES=" + (if (SessionPrefs.paceCores(this)) "1" else "0"))
         if (SessionState.mode == MODE_STEAM && SessionPrefs.steamSleep(this)) guest.add("DD_STEAM_SLEEP=1")
         com.droiddeck.launcher.core.SteamSleep.control = File(filesDir, "${LinuxRuntime.DIR}/tmp/.dd-zram")
+        File(filesDir, "${LinuxRuntime.DIR}/tmp/.dd-zram.awake").delete()
         guest.add("DD_GAMESCOPE_REALTIME=" + (if (SessionPrefs.gamescopeRealtime(this)) "1" else "0"))
         if (SessionPrefs.cursorComposite(this)) guest.add("DD_CURSOR_COMPOSITE=1")
         relativeMouseForSession().takeIf { it != 0 }?.let { guest.add("gamescope_relative_mouse=$it") }

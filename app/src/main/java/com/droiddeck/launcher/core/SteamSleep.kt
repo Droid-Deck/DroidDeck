@@ -10,6 +10,18 @@ object SteamSleep {
     // The session's zRAM control file; the other files are named after it.
     @Volatile var control: File? = null
 
+    // Something on screen is showing Steam's own pages beside the game, so they stay awake until it is gone.
+    fun keepAwake(on: Boolean) {
+        val control = control ?: return
+        val awake = sibling(control, "awake")
+        try {
+            if (on) awake.createNewFile() else awake.delete()
+        } catch (_: IOException) {
+            return
+        }
+        if (on) wake()
+    }
+
     // Lets held helpers go. True when there were any; with a wait, only once they all have their memory back.
     fun wake(waitMs: Long = 0): Boolean {
         val control = control ?: return false

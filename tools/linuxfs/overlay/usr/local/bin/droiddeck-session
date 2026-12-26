@@ -1879,7 +1879,8 @@ case $mode in
           [ "${DD_STEAM_SLEEP:-}" = 1 ] && [ "${DD_STEAM_CLIENT_ARCH:-}" != x86_64 ] || return 0
           local _p _type _count=0 _ask=()
           if [ -e /tmp/.dd-zram.asleep ]; then
-            if [ "$_dd_game" != 1 ] || [ -e /tmp/.dd-zram.hold ] || ! kill -0 "${_dd_reaper:-0}" 2>/dev/null || ! dd_game_focused 1; then
+            if [ "$_dd_game" != 1 ] || [ -e /tmp/.dd-zram.hold ] || [ -e /tmp/.dd-zram.awake ] ||
+               ! kill -0 "${_dd_reaper:-0}" 2>/dev/null || ! dd_game_focused 1; then
               step "memory: Steam's web helpers wake: the game is not in front"
               dd_steam_wake
             fi
@@ -1890,7 +1891,8 @@ case $mode in
             for _p in $_dd_slept; do rm -f "/tmp/.dd-zram.hold.$_p" "/tmp/.dd-zram.ack.$_p" "/tmp/.dd-zram.restored.$_p"; done
             _dd_slept= _dd_sleep_from=
           fi
-          if [ "$_dd_game" != 1 ] || [ "$_dd_focus" != 0 ] || [ -e /tmp/.dd-zram.hold ] || ! dd_game_focused 1; then
+          if [ "$_dd_game" != 1 ] || [ "$_dd_focus" != 0 ] || [ -e /tmp/.dd-zram.hold ] || [ -e /tmp/.dd-zram.awake ] ||
+             ! dd_game_focused 1; then
             _dd_sleep_from=
             return 0
           fi

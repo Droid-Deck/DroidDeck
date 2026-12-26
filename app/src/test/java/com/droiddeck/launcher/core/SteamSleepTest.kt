@@ -28,6 +28,16 @@ class SteamSleepTest {
         assertFalse(file("resume").exists())
     }
 
+    @Test fun `showing Steam beside the game wakes it and marks it wanted until released`() {
+        session()
+        file("asleep").writeText("12")
+        SteamSleep.keepAwake(true)
+        assertTrue(file("awake").isFile)
+        assertFalse(file("asleep").exists())
+        SteamSleep.keepAwake(false)
+        assertFalse(file("awake").exists())
+    }
+
     @Test fun `a wake moves the resume count on once`() {
         session()
         file("resume").writeText("4\n")

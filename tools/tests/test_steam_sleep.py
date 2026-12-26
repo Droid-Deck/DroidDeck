@@ -47,6 +47,16 @@ ls "$DIR" | grep -c hold || :
 ''')
         self.assertEqual(out, ['4', '0', '4', '0', '-URG', '101', '102', '1', '0'])
 
+    def test_stays_awake_while_the_app_shows_steam_beside_the_game(self):
+        out = self.run_shell('''
+: > "$DIR/.dd-zram.awake"; dd_steam_sleep
+ls "$DIR" | grep -c asleep || :
+rm "$DIR/.dd-zram.awake"; dd_steam_sleep
+: > "$DIR/.dd-zram.awake"; dd_steam_sleep
+ls "$DIR" | grep -c asleep || :
+''')
+        self.assertEqual(out, ['0', '0'])
+
     def test_stays_out_of_the_way_without_the_setting_or_the_game(self):
         out = self.run_shell('''
 DD_STEAM_SLEEP=0; dd_steam_sleep

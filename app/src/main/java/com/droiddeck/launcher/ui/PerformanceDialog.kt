@@ -44,7 +44,7 @@ fun PerformancePage(
     clientCores: Set<Int>,
     gameCores: Set<Int>,
     paceCores: Boolean,
-    steamSleep: Boolean,
+    steamSleep: Boolean?,
     tuSysmem: Boolean,
     zinkLazy: Boolean,
     glThread: Boolean,
@@ -125,7 +125,7 @@ fun PerformancePage(
                 stringResource(R.string.perf_pace_cores_hint),
                 paceCores, sideBySide = true, onChange = onPaceCores,
             )
-            ToggleRow(
+            if (steamSleep != null) ToggleRow(
                 host, "steamSleep", stringResource(R.string.perf_steam_sleep),
                 stringResource(R.string.perf_steam_sleep_hint),
                 steamSleep, sideBySide = true, onChange = onSteamSleep,
