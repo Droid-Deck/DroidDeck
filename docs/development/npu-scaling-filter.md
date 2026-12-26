@@ -31,7 +31,8 @@ scaled down linearly.
 - after the NPU failed;
 - while the NPU has not answered. A run gets 50 ms, on a thread of its own, so a stuck NPU delays one frame and never
   holds up the compositor or the app. After three late runs FSR stays until the filter is
-  picked again; a minute of runs in time clears the count.
+  picked again; a minute of runs in time clears the count;
+- after a graph build that had to be ended (below), for every size, until the filter is picked again.
 
 The session log says when a graph is being built, is ready or failed, and gives the average time every 3600 frames.
 
@@ -43,3 +44,15 @@ A run waits, without a limit, until the VTCM its graph was made for is free. LSF
 close, 8 MB where it can, which is all of it on a Snapdragon 8 Elite. So the filter's graph is made for 4 MB, and while
 the filter is in use LSFG's engine is opened with 4 MB (`NpuHost::shareVtcm`). At 540p and 720p a run is as fast with
 4 MB as with 8; a 1080p picture takes 9.7 ms instead of 6.1 on that chip.
+
+## A stuck NPU
+
+One thread (`watchdog` in `npu_sr.c`) ends the process's DSP session when a run has not returned after 5 s or a graph
+build after 30 s. The graph is then dropped, because it belongs to that session. LSFG's engines share the session, so
+nothing is ended while one is open; the watchdog tries again every second.
+
+## When it wakes up
+
+With a graph ready, or none wanted, the worker and the watchdog sleep until they are signalled, except once for a graph
+unused for 60 s and once at a deadline that has passed. The worker looks again on a timer only while it waits for LSFG to
+give up its VTCM (10 ms, doubling up to 320 ms) and while a DSP session is being ended (10 ms).

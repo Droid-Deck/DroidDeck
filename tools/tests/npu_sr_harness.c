@@ -409,6 +409,15 @@ int main(void) {
     }
     assert(threads == 3); /* one of them is this test's own */
 
+    /* Neither looks at anything on a timer while the graph waits for frames, nor once it is gone. */
+    for (int gone = 0; gone < 2; gone++) {
+        if (gone) npu_sr_unused();
+        usleep(50000);
+        const int waits_before = timed_waits;
+        usleep(300000);
+        assert(timed_waits == waits_before && npu_sr_in_use() == !gone);
+    }
+
     /* A kill that is put off is not made up for once the NPU has answered: the graph stays in use. */
     npu_sr_picked();
     wait_ready(640, 360);

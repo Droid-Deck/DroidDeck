@@ -30,7 +30,7 @@ extern int lsfg_npu_local_kill_stuck_session(unsigned expected_generation) __att
 /* A graph takes up to a few seconds to prepare the first time, so passing sizes (a splash screen) get none. */
 #define SETTLE_FRAMES 15
 #define IDLE_FREE_S 60
-/* LSFG's threads have no way to wake this file's worker: normally a wait or two, and rare ones if LSFG is stuck. */
+/* Only while the NPU changes hands or a DSP session is ended, so LSFG's threads do not signal it. */
 #define ROOM_POLL_MS 10
 #define ROOM_POLL_MAX_MS 320
 /* Half of what every supported Hexagon has. Frame generation on the NPU keeps its share from open to close, and a run
