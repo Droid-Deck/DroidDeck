@@ -144,29 +144,40 @@ static struct inst *inst_for(const void *obj) {
 }
 // A session snapshot destroys the device under a running program and makes it again at the same address.
 // In between, the object's first word is not the dispatch pointer and nothing below this layer can be looked
-// up through it, so devices and queues already seen are found by their address alone.
-static struct { const void *obj; struct dev *dev; } g_seen[MAX_OBJS * 2];
+// up through it, so queues and command buffers already seen are found by their address alone.
+struct seen {
+    struct { const void *obj; struct dev *dev; } at[MAX_OBJS];
+    unsigned next;
+};
+static struct seen g_seen_queues, g_seen_buffers;
+// What a driver puts there until the loader sets the dispatch pointer (ICD_LOADER_MAGIC).
+#define NO_DISPATCH ((void *)0x01CDC0DE)
 
-static struct dev *dev_for(const void *obj) {
+static struct dev *dev_of(const void *obj, struct seen *seen) {
     struct dev *r = NULL;
-    size_t seen = sizeof(g_seen) / sizeof(*g_seen);
+    int at = 0;
     pthread_mutex_lock(&g_lock);
     for (int i = 0; i < MAX_OBJS && !r; i++)
         if (g_dev[i].handle && g_dev[i].handle == (VkDevice)obj) r = &g_dev[i];
-    for (size_t i = 0; i < seen && !r; i++)
-        if (g_seen[i].obj == obj) r = g_seen[i].dev;
-    for (int i = 0; i < MAX_OBJS && !r; i++)
-        if (g_dev[i].handle && key(g_dev[i].handle) == key(obj)) {
-            r = &g_dev[i];
-            for (size_t j = 0; j < seen; j++)
-                if (!g_seen[j].obj) { g_seen[j].obj = obj; g_seen[j].dev = r; break; }
-        }
+    if (!r) {
+        void *dispatch = key(obj);
+        while (at < MAX_OBJS && seen->at[at].obj != obj) at++;
+        for (int i = 0; i < MAX_OBJS && !r && dispatch && dispatch != NO_DISPATCH; i++)
+            if (g_dev[i].handle && key(g_dev[i].handle) == dispatch) r = &g_dev[i];
+        if (r) {
+            if (at == MAX_OBJS) at = (int)(seen->next++ % MAX_OBJS);
+            seen->at[at].obj = obj;
+            seen->at[at].dev = r;
+        } else if (at < MAX_OBJS) r = seen->at[at].dev;
+    }
     pthread_mutex_unlock(&g_lock);
     return r;
 }
+static struct dev *dev_for(const void *obj) { return dev_of(obj, &g_seen_queues); }
+static struct dev *dev_for_buffer(VkCommandBuffer cb) { return dev_of(cb, &g_seen_buffers); }
 
-// The next layer's functions, asked for once while the device is whole.
-static PFN_vkVoidFunction VKAPI_CALL cached_gdpa(VkDevice device, const char *name) {
+// The next layer's functions, asked for once while the device is whole. Only then is an empty answer worth keeping.
+static PFN_vkVoidFunction next_function(VkDevice device, const char *name, int whole) {
     struct dev *d = dev_for(device);
     int i = 0;
     pthread_mutex_lock(&g_lock);
@@ -180,12 +191,16 @@ static PFN_vkVoidFunction VKAPI_CALL cached_gdpa(VkDevice device, const char *na
     PFN_vkVoidFunction fn = d->real(device, name);
     pthread_mutex_lock(&g_lock);
     while (i < NEXT_CACHE && d->next[i].name[0] && strcmp(d->next[i].name, name)) i++;
-    if (fn && i < NEXT_CACHE && strlen(name) < sizeof(d->next[i].name)) {
+    if ((fn || whole) && i < NEXT_CACHE && strlen(name) < sizeof(d->next[i].name)) {
         d->next[i].fn = fn;
         strcpy(d->next[i].name, name);
     }
     pthread_mutex_unlock(&g_lock);
     return fn;
+}
+
+static PFN_vkVoidFunction VKAPI_CALL cached_gdpa(VkDevice device, const char *name) {
+    return next_function(device, name, 0);
 }
 
 // What a program's own threads may call at any moment, under either of its names.
@@ -194,7 +209,7 @@ static void cache_waits_and_submits(VkDevice device) {
         "vkWaitSemaphores", "vkWaitSemaphoresKHR", "vkGetSemaphoreCounterValue", "vkGetSemaphoreCounterValueKHR",
         "vkQueueSubmit", "vkQueueSubmit2", "vkQueueSubmit2KHR", "vkQueueWaitIdle", "vkDeviceWaitIdle",
     };
-    for (size_t i = 0; i < sizeof(names) / sizeof(*names); i++) cached_gdpa(device, names[i]);
+    for (size_t i = 0; i < sizeof(names) / sizeof(*names); i++) next_function(device, names[i], 1);
 }
 
 #define NEXT(dev, fn) ((PFN_vk##fn)dev_for(dev)->gdpa(dev, "vk" #fn))
@@ -361,8 +376,10 @@ static void VKAPI_CALL DestroyDevice(VkDevice device, const VkAllocationCallback
     track_forget_device(device);
     PFN_vkDestroyDevice f = d->destroy;
     pthread_mutex_lock(&g_lock);
-    for (size_t i = 0; i < sizeof(g_seen) / sizeof(*g_seen); i++)
-        if (g_seen[i].dev == d) g_seen[i].obj = NULL;
+    for (int i = 0; i < MAX_OBJS; i++) {
+        if (g_seen_queues.at[i].dev == d) g_seen_queues.at[i].obj = NULL;
+        if (g_seen_buffers.at[i].dev == d) g_seen_buffers.at[i].obj = NULL;
+    }
     memset(d, 0, sizeof(*d));
     pthread_mutex_unlock(&g_lock);
     if (f) f(device, alloc);
@@ -1521,7 +1538,7 @@ static VkResult VKAPI_CALL CreateRenderPass2(VkDevice d, const VkRenderPassCreat
 
 static void warp_barrier(VkCommandBuffer cb, VkRenderPass pass) {
     if (!warp_pass(pass)) return;
-    struct dev *d = dev_for(cb);
+    struct dev *d = dev_for_buffer(cb);
     VkMemoryBarrier all = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, NULL, VK_ACCESS_MEMORY_WRITE_BIT,
                            VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT};
     ((PFN_vkCmdPipelineBarrier)d->gdpa(d->handle, "vkCmdPipelineBarrier"))(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
@@ -1530,13 +1547,13 @@ static void warp_barrier(VkCommandBuffer cb, VkRenderPass pass) {
 
 static void VKAPI_CALL CmdBeginRenderPass(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi, VkSubpassContents contents) {
     warp_barrier(cb, bi->renderPass);
-    struct dev *d = dev_for(cb);
+    struct dev *d = dev_for_buffer(cb);
     ((PFN_vkCmdBeginRenderPass)d->gdpa(d->handle, "vkCmdBeginRenderPass"))(cb, bi, contents);
 }
 
 static void VKAPI_CALL CmdBeginRenderPass2(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi, const VkSubpassBeginInfo *si) {
     warp_barrier(cb, bi->renderPass);
-    struct dev *d = dev_for(cb);
+    struct dev *d = dev_for_buffer(cb);
     PFN_vkCmdBeginRenderPass2 next = (PFN_vkCmdBeginRenderPass2)d->gdpa(d->handle, "vkCmdBeginRenderPass2");
     if (!next) next = (PFN_vkCmdBeginRenderPass2)d->gdpa(d->handle, "vkCmdBeginRenderPass2KHR");
     next(cb, bi, si);

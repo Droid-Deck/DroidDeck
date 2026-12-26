@@ -181,27 +181,56 @@ static VkResult VKAPI_CALL wait_next(VkDevice device, const VkSemaphoreWaitInfo 
     return VK_SUCCESS;
 }
 static int rebuilding;
+static const char *wait_name;
 static PFN_vkVoidFunction VKAPI_CALL gone_proc(VkDevice device, const char *name) {
     (void)device;
     // the layers below cannot find a device whose first word is gone
-    return !rebuilding && !strcmp(name, "vkWaitSemaphores") ? (PFN_vkVoidFunction)wait_next : NULL;
+    assert(!rebuilding || strncmp(name, "vkWaitSemaphores", 16));
+    return !rebuilding && !strcmp(name, wait_name) ? (PFN_vkVoidFunction)wait_next : NULL;
 }
 
-static void check_wait_while_the_device_is_rebuilt(void) {
+static void check_wait_while_the_device_is_rebuilt(const char *name) {
     static void *object;
     object = &object;
+    wait_name = name;
     VkDevice device = (VkDevice)&object;
     g_dev[1] = (struct dev){.handle = device, .gdpa = cached_gdpa, .active = 1, .real = gone_proc};
     cache_waits_and_submits(device);
     PFN_vkWaitSemaphores wait = (PFN_vkWaitSemaphores)semaphore_hook("vkWaitSemaphores");
     object = NULL;
     rebuilding = 1;
+    wait_device_seen = NULL;
     assert(wait(device, NULL, 0) == VK_SUCCESS && wait_device_seen == device);
+    rebuilding = 0;
     memset(&g_dev[1], 0, sizeof(g_dev[1]));
 }
 
+static void check_objects_are_found_while_the_device_is_rebuilt(void) {
+    static void *one, *two, *queue, *buffers[MAX_OBJS * 3];
+    one = queue = &one;
+    two = &two;
+    g_dev[1] = (struct dev){.handle = (VkDevice)&one};
+    g_dev[2] = (struct dev){.handle = (VkDevice)&two};
+    assert(dev_for(&queue) == &g_dev[1]);
+    for (int i = 0; i < MAX_OBJS * 3; i++) {
+        buffers[i] = &one;
+        assert(dev_for_buffer((VkCommandBuffer)&buffers[i]) == &g_dev[1]);
+    }
+    // an address the other device uses now
+    buffers[MAX_OBJS * 3 - 1] = &two;
+    assert(dev_for_buffer((VkCommandBuffer)&buffers[MAX_OBJS * 3 - 1]) == &g_dev[2]);
+    one = two = queue = buffers[MAX_OBJS * 3 - 1] = NO_DISPATCH;
+    assert(dev_for(&queue) == &g_dev[1]);
+    assert(dev_for_buffer((VkCommandBuffer)&buffers[MAX_OBJS * 3 - 1]) == &g_dev[2]);
+    memset(&g_dev[1], 0, 2 * sizeof(g_dev[1]));
+    memset(&g_seen_queues, 0, sizeof(g_seen_queues));
+    memset(&g_seen_buffers, 0, sizeof(g_seen_buffers));
+}
+
 int main(void) {
-    check_wait_while_the_device_is_rebuilt();
+    check_wait_while_the_device_is_rebuilt("vkWaitSemaphores");
+    check_wait_while_the_device_is_rebuilt("vkWaitSemaphoresKHR");
+    check_objects_are_found_while_the_device_is_rebuilt();
     setenv("DROIDDECK_VR_LAYER_QUIET", "1", 1);
     void *dispatch = &dispatch;
     VkDevice device = (VkDevice)&dispatch;
@@ -209,7 +238,7 @@ int main(void) {
     void *other_dispatch = dispatch;
     other_queue = (VkQueue)&other_dispatch;
     g_producer_retry_at = INT64_MAX;
-    g_dev[0] = (struct dev){device, mock_proc, NULL, 1, 0, 0, 0};
+    g_dev[0] = (struct dev){.handle = device, .gdpa = mock_proc, .active = 1};
     check_shared_images(device);
     g_poller_started = 1;
     PFN_vkQueueWaitIdle queue_idle = (PFN_vkQueueWaitIdle)semaphore_hook("vkQueueWaitIdle");
