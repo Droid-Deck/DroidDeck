@@ -370,6 +370,18 @@ int main(void) {
         assert(renders == r0 + 2);
     }
 
+    /* scenes drawn faster than such a limit leave no deadline behind for a lower one to wait for */
+    g_fps_limit = 60;
+    g_tick_mhz = 60000;
+    for (int i = 0; i < 600; i++) scene_set_due(clock_ns += 8 * ms);
+    g_fps_limit = 30;
+    g_dirty = 1;
+    r0 = renders;
+    tick(clock_ns + 16 * ms);
+    assert(renders == r0 + 1);
+    scene_set_due(clock_ns);
+    assert(g_scene_due_ns > clock_ns && g_scene_due_ns <= clock_ns + 34 * ms);
+
     /* a limit below the tick rate, an unknown tick rate, streaming and frame generation pace on the tick as before */
     for (int c = 0; c < 6; c++) {
         g_fps_limit = c == 0 ? 60 : c == 1 ? 30 : c == 2 ? 58 : 60;
@@ -409,9 +421,9 @@ class RenderOnCommitTest(unittest.TestCase):
         render = extract_function(source, 'render_scene')
         self.assertIn('g_rendered_tick_ns = g_tick_vsync_ns;', render)
         self.assertIn('g_tick_held = 0;', render)
-        functions = ('nominal_refresh_ns', 'scene_held_for_limit', 'limit_left_to_ticks', 'commit_renders_on', 'tick_takes_scene', 'render_on_commit', 'schedule_render', 'scene_waits_for_game', 'on_commit_idle',
+        functions = ('nominal_refresh_ns', 'scene_held_for_limit', 'limit_left_to_ticks', 'scene_set_due', 'commit_renders_on', 'tick_takes_scene', 'render_on_commit', 'schedule_render', 'scene_waits_for_game', 'on_commit_idle',
                      'bfi_blocked', 'bfi_update', 'bfi_tick', 'on_vsync')
-        self.assertIn('g_scene_due_ns = scene_next_due(scene_clock_ns, g_scene_due_ns, g_fps_limit);', render)
+        self.assertIn('scene_set_due(scene_clock_ns);', render)
         harness = PREAMBLE + extract_timer(source, 'scene_next_due') + '\n'
         harness += '\n'.join(extract_function(source, name) for name in functions) + CHECKS
         with tempfile.TemporaryDirectory(prefix='droiddeck-render-on-commit-') as folder:

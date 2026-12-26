@@ -3740,8 +3740,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             applicationInfo.nativeLibraryDir, size.first, size.second, refreshHz(holder), compositorFpsLimit(), outputFpsLimit(),
             outputFrameRateVote(refreshHz(holder), holder),
         )
-        WaylandCompositor.nativeSetTickRate(tickRateHz())
         onOutputAttached(holder)
+        CompositorHost.setTickRate(tickRateHz())
         if (SessionState.running && size != previous.size) {
             Log.i(TAG, "output resized: ${previous.size.first}x${previous.size.second} -> ${size.first}x${size.second} on a new surface")
             WaylandCompositor.nativeResizeOutput(size.first, size.second)
@@ -4087,7 +4087,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             )
             val hz = refreshHz()
             val changed = kotlin.math.abs(SessionState.refreshHz - hz) > 0.1f
-            WaylandCompositor.nativeSetTickRate(tickRateHz())
+            CompositorHost.setTickRate(tickRateHz())
             CompositorHost.updatePacing(hz, compositorFpsLimit(), outputFpsLimit(), outputFrameRateVote(hz))
             pushCardboard(activeCardboard)
             if (changed && ::surfaceView.isInitialized) applyFrameGen()

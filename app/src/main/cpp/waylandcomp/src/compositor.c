@@ -3304,6 +3304,11 @@ static int limit_left_to_ticks(void) {
            !vkp_framegen_active() && !g_bfi_running;
 }
 
+/* Scenes that are not held would push the deadline ahead, and a lower limit would then wait for it. */
+static void scene_set_due(int64_t now) {
+    g_scene_due_ns = limit_left_to_ticks() ? 0 : scene_next_due(now, g_scene_due_ns, g_fps_limit);
+}
+
 static struct wl_event_source *g_answer_source, *g_pictures_source;
 static int on_engine_answer(int fd, uint32_t mask, void *data);
 static int on_pictures_finished(int fd, uint32_t mask, void *data);
@@ -3339,7 +3344,7 @@ static int on_pictures_finished(int fd, uint32_t mask, void *data) {
 static void render_scene(int64_t scene_clock_ns) {
     sc_layer_begin_scene();
     vkp_framegen_pace();
-    g_scene_due_ns = scene_next_due(scene_clock_ns, g_scene_due_ns, g_fps_limit);
+    scene_set_due(scene_clock_ns);
     if (atomic_load(&g_stream_on)) {
         g_dirty_since_ns = 0;
         g_zero_copy_shown = NULL;
