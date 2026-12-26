@@ -659,12 +659,23 @@ static i64 exec_host(const struct gosys_hdr *h, char *slot, const char *p, i64 a
     return sc(NR_EXECVE, (i64)p, a1, (i64)ne, 0, 0, 0);
 }
 
+static i64 proc_program(const struct gosys_hdr *h, char *slot, const char *path) {
+    char *real = slot + SLOT_PATH_A;
+    i64 n = sc(NR_READLINKAT, AT_FDCWD, (i64)path, (i64)real, SLOT_PATH_CAP - 1, 0, 0);
+    if (n > 0 && is_exec_loader(real, n)) n = own_env_value("DDNATV_REAL_EXE=", real, SLOT_PATH_CAP, slot + SLOT_ENV);
+    if (n <= 0) return 0;
+    real[n] = '\0';
+    if (!in_root(h, real)) return real[0] == '/' && is_host_path(real) ? -1 : 0;
+    return sc(NR_FACCESSAT, AT_FDCWD, (i64)real, 1, 0, 0, 0) == 0;
+}
+
 // execve(): a program of the rootfs is started as
 //   <ld.so> --preload <hook> --library-path <dirs> <bash> -c 'exec -a "$0" "$@"' <argv0> <path> <args>...
 // so that bash, a program of the rootfs with the hook loaded, starts it the way every program of
 // The native userland is started (Ubuntu's dynamic programs through ld.so, scripts through their interpreter,
 // static programs patched first), with the argv[0] the caller chose. Without bash it is env,
-// which cannot set argv[0]. The path is passed as the caller wrote it.
+// which cannot set argv[0]. The path is passed as the caller wrote it,
+// except that a bare name gets "./" and a link in /proc its target.
 static i64 with_execve(const struct gosys_hdr *h, u64 *held, i64 a0, i64 a1, i64 a2) {
     const char *path = (const char *)a0;
     char *const *argv = (char *const *)a1;
@@ -674,7 +685,23 @@ static i64 with_execve(const struct gosys_hdr *h, u64 *held, i64 a0, i64 a1, i64
     char *slot = take_slot(h, held);
     if (!slot) return ERR_AGAIN;
     own_for_exec(h, held);
-    const char *p = path[0] == '/' ? rw_path(h, path, slot + SLOT_PATH_A, SLOT_PATH_CAP) : path;
+    const char *p = path;
+    if (pre(path, "/proc", 5)) {
+        i64 found = proc_program(h, slot, path);
+        if (found == 0) return sc(NR_EXECVE, a0, a1, a2, 0, 0, 0);
+        if (found > 0) p = path = slot + SLOT_PATH_A;
+    } else if (path[0] == '/') {
+        p = rw_path(h, path, slot + SLOT_PATH_A, SLOT_PATH_CAP);
+    } else {
+        u64 len = slen(path), i = 0;
+        while (i < len && path[i] != '/') i++;
+        if (i == len && len + 3 <= SLOT_PATH_CAP) {
+            char *here = slot + SLOT_PATH_A;
+            mcopy(here, "./", 2);
+            mcopy(here + 2, path, len + 1);
+            p = here;
+        }
+    }
     int wrap = h->ldso_len != 0 && h->runner_len != 0 && (path[0] != '/' || in_root(h, p));
     if (!wrap) {
         if (path[0] == '/' && !in_root(h, p)) return exec_host(h, slot, p, a1, envp);
@@ -746,12 +773,12 @@ static i64 with_execve(const struct gosys_hdr *h, u64 *held, i64 a0, i64 a1, i64
     if (h->flags & GOSYS_FLAG_RUNNER_IS_BASH) {
         v[n++] = (char *)"-c";
         v[n++] = (char *)"exec -a \"$0\" \"$@\"";
-        v[n++] = (argc > 0 && argv[0]) ? argv[0] : (char *)path;
+        v[n++] = (argc > 0 && argv[0]) ? argv[0] : (char *)a0;
     } else {
         v[n++] = (char *)"--";
     }
     // Pass the same rooted file we checked, not the suffix of an Android alias.
-    v[n++] = (char *)(ddnatv_root_alias_suffix(path, h->root) ? p : path);
+    v[n++] = (char *)(path[0] != '/' || ddnatv_root_alias_suffix(path, h->root) ? p : path);
     for (u32 i = 1; i < argc; i++) v[n++] = argv[i];
     v[n] = 0;
     return sc(NR_EXECVE, (i64)(has_loader ? loader : h->ldso), (i64)v, (i64)env, 0, 0, 0);

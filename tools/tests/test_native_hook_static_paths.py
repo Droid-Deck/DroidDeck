@@ -153,6 +153,14 @@ int main(int argc, char **argv) {
     execve("/usr/bin/tool", args, environ);
     printf("exec=%d\n", errno);
   }
+  if (!strcmp(mode, "exec-here")) {
+    if (chdir("/usr/bin") == 0) execve("tool", args, environ);
+    printf("exec=%d\n", errno);
+  }
+  if (!strcmp(mode, "exec-self")) {
+    execve("/proc/self/exe", args, environ);
+    printf("exec=%d\n", errno);
+  }
   if (!strcmp(mode, "exec-missing")) {
     execve("/usr/bin/not-there", args, environ);
     printf("exec=%d stat=%d\n", errno, found());
@@ -346,6 +354,20 @@ class NativeHookStaticPathsTest(unittest.TestCase):
                 self.assertEqual(lines[0], f"self={self.ldso}")
                 self.assertEqual(lines[-3:], ["arg=called-as", "arg=/usr/bin/tool", "arg=a b"])
 
+    def test_a_name_without_a_folder_is_the_file_in_the_current_one(self):
+        for program in self.each_kind():
+            with self.subTest(program.name):
+                lines = self.start(program, "exec-here").stdout.splitlines()
+                self.assertEqual(lines[0], f"self={self.ldso}")
+                self.assertEqual(lines[-3:], ["arg=called-as", "arg=./tool", "arg=a b"])
+
+    def test_a_program_that_starts_itself_again_goes_through_the_linker(self):
+        for program in self.each_kind():
+            with self.subTest(program.name):
+                lines = self.start(program, "exec-self").stdout.splitlines()
+                self.assertEqual(lines[0], f"self={self.ldso}")
+                self.assertEqual(lines[-3:], ["arg=called-as", f"arg={program}", "arg=a b"])
+
     def test_a_missing_program_is_reported(self):
         for program in self.each_kind():
             with self.subTest(program.name):
@@ -390,6 +412,17 @@ class NativeHookStaticPathsTest(unittest.TestCase):
                     self.assertEqual(ran.stdout, "5\n")
                     self.assertNotEqual(program.read_bytes(), before)
                     self.assertIn("open=inside", self.start(program, "files").stdout)
+
+    def test_a_program_left_half_restored_is_repaired(self):
+        for program in self.each_kind():
+            with self.subTest(program.name):
+                self.assertIn("open=inside", self.start(program, "files").stdout)
+                env = {"DDNATV_ROOT": str(self.root), "LD_PRELOAD": f"{self.failing}:{self.hook}", "DDNATV_NO_GOSYS": "1"}
+                emulator = [*self.prefix, *(part for k, v in env.items() for part in ("-E", f"{k}={v}"))]
+                ran = subprocess.run([*emulator, str(self.spawner), "exec", str(program), "files"], text=True,
+                                     capture_output=True, timeout=60)
+                self.assertEqual(ran.stdout, "5\n")
+                self.assertIn("open=inside", self.start(program, "files").stdout)
 
     def test_a_signal_during_a_start_keeps_its_path(self):
         denied = self.root / "usr/bin/denied"
