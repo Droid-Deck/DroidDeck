@@ -26,6 +26,8 @@ constexpr size_t LSFG_HISTORY_SLOTS = 3;
 constexpr size_t LSFG_MAX_TARGETS = 7;
 constexpr size_t LSFG_MAX_GENERATIONS = 3;
 constexpr size_t LSFG_MIP_LEVELS = 7;
+// The images LSFG 4's generate pass reads besides the two frames.
+constexpr size_t LSFG4_MOTION_IMAGES = 11;
 
 constexpr size_t LSFG_GENERATION_SLOTS = LSFG_MAX_GENERATIONS * (LSFG_MAX_GENERATIONS + 1) / 2;
 constexpr size_t LSFG_BARRIER_CAPACITY = 32;
@@ -56,6 +58,23 @@ constexpr std::array<uint32_t, 10> LSFG_DELTA_SHADERS{280, 286, 287, 288, 289,
 [[nodiscard]] constexpr float LsfgSlotTimestamp(size_t slot) {
     const size_t count = LsfgSlotCount(slot);
     return LsfgTimestamp(slot - LsfgGenerationSlot(count, 0), count);
+}
+
+// The constant buffer every LSFG 4 shader declares.
+struct Lsfg4Constants {
+    std::array<uint32_t, 2> input_offset;
+    uint32_t advanced_color_kind;
+    uint32_t hdr_support;
+    float resolution_inv_scale;
+    float timestamp;
+    std::array<uint32_t, 2> padding;
+};
+static_assert(sizeof(Lsfg4Constants) == 32);
+
+// The size of LSFG 4's pyramid level `shift`: rounded up, where LSFG 3.1 rounds down.
+[[nodiscard]] constexpr uint32_t Lsfg4LevelSize(uint32_t value, uint32_t shift) {
+    const uint32_t size = static_cast<uint32_t>((uint64_t{value} + (uint64_t{1} << shift) - 1) >> shift);
+    return size ? size : 1;
 }
 
 class Device {
@@ -184,8 +203,9 @@ using LsfgImageHistory = std::array<LsfgImagePair, LSFG_HISTORY_SLOTS>;
 class LsfgResources {
 public:
     LsfgResources() = default;
-    LsfgResources(const Device& device_, float flow_scale_)
-        : device{&device_}, flow_scale{flow_scale_} {}
+    // With lsfg4 the buffers hold LSFG 4's constants, which know only the timestamp.
+    LsfgResources(const Device& device_, float flow_scale_, bool lsfg4_ = false, bool hdr_ = false)
+        : device{&device_}, flow_scale{flow_scale_}, lsfg4{lsfg4_}, hdr{hdr_} {}
 
     ~LsfgResources();
 
@@ -208,6 +228,8 @@ public:
 private:
     const Device* device{};
     float flow_scale{1.0f};
+    bool lsfg4{};
+    bool hdr{};
 
     std::map<uint64_t, VkSampler> samplers;
     std::map<uint64_t, Buffer> buffers;
@@ -333,7 +355,8 @@ private:
     uint32_t descriptor_count{};
 };
 
-[[nodiscard]] VkDescriptorPool CreateLsfgDescriptorPool(const Device& device, uint32_t max_sets);
+[[nodiscard]] VkDescriptorPool CreateLsfgDescriptorPool(const Device& device, uint32_t max_sets,
+                                                        uint32_t descriptors_per_type = 4096);
 
 [[nodiscard]] std::vector<VkDescriptorSet> AllocateLsfgDescriptorSets(
     const Device& device, VkDescriptorPool pool, VkDescriptorSetLayout layout, uint32_t count);

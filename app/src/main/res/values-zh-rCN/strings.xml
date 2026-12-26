@@ -70,7 +70,7 @@
     <string name="lsfg_npu_hud_hold_hint">使用 NPU 上的 BacterIA 神经网络模型保护静态 HUD 元素免受扭曲。</string>
     <string name="lsfg_flow_scale">光流比例 %1$d%%</string>
     <string name="lsfg_flow_scale_hint">适用于所有游戏。数值越高，伪影越少，GPU 占用越高</string>
-    <string name="lsfg_model_hint">Lossless Scaling 较新的帧生成模型，快速运动时重影更少。适用于所有游戏。仅在 GPU 上运行。</string>
+    <string name="lsfg_model_hint">Lossless Scaling 较新的帧生成模型，快速运动时重影更少。适用于所有游戏。</string>
     <string name="lsfg_model_needs_update">需要 Lossless Scaling 3.3 或更高版本。请在 Steam 中更新。</string>
     <string name="hud_fg_unsupported">%1$s：不支持</string>
     <string name="hud_fg_failed">%1$s：引擎失败</string>

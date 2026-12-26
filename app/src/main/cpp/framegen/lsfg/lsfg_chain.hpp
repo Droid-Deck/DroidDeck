@@ -7,6 +7,7 @@
 #pragma once
 
 #include <array>
+#include <vector>
 
 #include "lsfg_alpha.hpp"
 #include "lsfg_beta.hpp"
@@ -26,8 +27,11 @@ constexpr size_t LSFG_DELTA_INSTANCES = LSFG_LAST_DELTA_LEVEL + 1 - LSFG_FIRST_D
 
 class LsfgChain {
 public:
+    // npu_only: the pyramid and the generate pass alone, with the motion images between them for the
+    // compute DSP to fill. Only there can the two passes be LSFG 4's (Lsfg4Chain is all of it).
     LsfgChain(const Device& device, const LsfgShaders& shaders, VkExtent2D extent, VkFormat format,
-              float flow_scale, VkExtent2D flow_override = {}, bool npu_only = false);
+              float flow_scale, VkExtent2D flow_override = {}, bool npu_only = false,
+              bool lsfg4 = false);
     ~LsfgChain();
 
     LsfgChain(const LsfgChain&) = delete;
@@ -70,7 +74,16 @@ public:
         return valid;
     }
 
-    // The three images the generate pass reads: gamma's finest motion and delta's two outputs.
+    [[nodiscard]] bool IsLsfg4() const {
+        return lsfg4_;
+    }
+
+    [[nodiscard]] size_t MotionImages() const {
+        return npu_only_ ? npu_motion.size() : 3;
+    }
+
+    // The images the generate pass reads. LSFG 3.1: gamma's finest motion and delta's two outputs.
+    // LSFG 4: the LSFG4_MOTION_IMAGES of npu/lsfg_npu.h (LSFG_NPU_L4_FLOW_A ..).
     [[nodiscard]] LsfgImage& Motion(size_t index) {
         if (npu_only_) return npu_motion[index];
         return index == 0 ? gamma[LSFG_MIP_LEVELS - 1].Output()
@@ -120,12 +133,13 @@ private:
     LsfgBeta beta;
     std::array<LsfgGamma, LSFG_MIP_LEVELS> gamma;
     std::array<LsfgDelta, LSFG_DELTA_INSTANCES> delta;
-    std::array<LsfgImage, 3> npu_motion;
+    std::vector<LsfgImage> npu_motion;
     LsfgGenerate generate;
     VkDescriptorPool queue_pool{VK_NULL_HANDLE};
     std::array<LsfgImagePair, 3> queue_frames;
     std::array<LsfgMipmaps, 3> queue_mipmaps;
     bool npu_only_{};
+    bool lsfg4_{};
     bool valid{};
 };
 

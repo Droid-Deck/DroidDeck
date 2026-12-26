@@ -7,6 +7,7 @@
 #pragma once
 
 #include <array>
+#include <vector>
 
 #include "lsfg_common.hpp"
 
@@ -18,8 +19,8 @@ class LsfgGenerate {
 public:
     LsfgGenerate() = default;
     LsfgGenerate(const Device& device, const LsfgShaders& shaders, LsfgResources& resources,
-                 VkDescriptorPool descriptor_pool, LsfgImagePair& frames, LsfgImage& motion,
-                 LsfgImage& detail1, LsfgImage& detail2);
+                 VkDescriptorPool descriptor_pool, LsfgImagePair& frames,
+                 std::vector<LsfgImage*> motion, bool lsfg4 = false);
 
     void SetTarget(const Device& device, size_t slot, uint32_t target, VkImageView view);
 
@@ -62,9 +63,7 @@ private:
 
     LsfgImagePair* frames{};
     std::array<LsfgImage*, kQueueFlights> queue_imgs{};
-    LsfgImage* motion{};
-    LsfgImage* detail1{};
-    LsfgImage* detail2{};
+    std::vector<LsfgImage*> motion;   // what the pass reads besides the two frames, in its order
     VkSampler sampler{VK_NULL_HANDLE};
     VkSampler edge_sampler{VK_NULL_HANDLE};
 

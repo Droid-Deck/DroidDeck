@@ -178,13 +178,11 @@ class LsfgNpuTest {
             FrameGen.setLsfgModel(context, FrameGen.LSFG_MODEL_4)
             LsfgNpu.State(LsfgNpu.OK)
         }
-        assertNull(LsfgNpu.check(context, 80))
-        assertNull(LsfgNpu.check(context, 0))
         assertEquals(LsfgNpu.report(LsfgNpu.State.NONE, last), LsfgNpu.report(context))
-        val gpuGeneration = LsfgNpu.reportGeneration
+        val lsfg4Generation = LsfgNpu.reportGeneration
         FrameGen.setLsfgModel(context, FrameGen.LSFG_MODEL_31)
         assertFalse(LsfgNpu.record(context, failure, poll.generation))
-        assertFalse(LsfgNpu.record(context, failure, gpuGeneration))
+        assertFalse(LsfgNpu.record(context, failure, lsfg4Generation))
         assertEquals(last, LsfgNpu.lastCheck(context))
         val fresh = LsfgNpu.Poll(80)
         fresh.next(context) { null }

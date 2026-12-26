@@ -70,7 +70,7 @@
     <string name="lsfg_npu_hud_hold_hint">ป้องกันองค์ประกอบ HUD แบบคงที่จากการบิดเบี้ยวด้วยโมเดลประสาทเทียม BacterIA บน NPU</string>
     <string name="lsfg_flow_scale">สเกลโฟลว์ %1$d%%</string>
     <string name="lsfg_flow_scale_hint">ใช้กับทุกเกม ค่าที่สูงขึ้นแสดงสิ่งแปลกปลอมน้อยลงและใช้ GPU มากขึ้น</string>
-    <string name="lsfg_model_hint">โมเดลสร้างเฟรมรุ่นใหม่ของ Lossless Scaling ที่มีภาพซ้อนน้อยลงเมื่อเคลื่อนไหวเร็ว ใช้กับทุกเกม ทำงานบน GPU เท่านั้น</string>
+    <string name="lsfg_model_hint">โมเดลสร้างเฟรมรุ่นใหม่ของ Lossless Scaling ที่มีภาพซ้อนน้อยลงเมื่อเคลื่อนไหวเร็ว ใช้กับทุกเกม</string>
     <string name="lsfg_model_needs_update">ต้องใช้ Lossless Scaling 3.3 ขึ้นไป อัปเดตได้ใน Steam</string>
     <string name="hud_fg_unsupported">%1$s: ไม่รองรับ</string>
     <string name="hud_fg_failed">%1$s: เอนจินล้มเหลว</string>

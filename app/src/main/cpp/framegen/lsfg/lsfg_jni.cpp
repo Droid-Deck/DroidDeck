@@ -60,10 +60,11 @@ Java_com_droiddeck_launcher_gpu_LsfgNative_nativeNpuGameChanged(JNIEnv*, jclass)
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_droiddeck_launcher_gpu_LsfgNative_nativeNpuStatus(JNIEnv* env, jclass, jstring dspDir,
-                                                       jstring paramsDir, jobjectArray detail, jint liveFlow) {
+                                                       jstring paramsDir, jobjectArray detail, jint liveFlow,
+                                                       jboolean lsfg4) {
     char reason[192];
     const int state = lsfg::NpuHost::probe(toStdString(env, dspDir).c_str(), toStdString(env, paramsDir).c_str(), reason,
-                                           sizeof reason, liveFlow);
+                                           sizeof reason, liveFlow, lsfg4 == JNI_TRUE);
     if (detail && env->GetArrayLength(detail) > 0) {
         if (jstring text = env->NewStringUTF(reason)) env->SetObjectArrayElement(detail, 0, text);
     }

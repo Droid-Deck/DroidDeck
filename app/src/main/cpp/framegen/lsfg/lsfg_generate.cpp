@@ -8,6 +8,7 @@
 #include "lsfg_dll.h"
 #include "lsfg_shaders.hpp"
 
+#include <utility>
 #include <vector>
 
 namespace lsfg {
@@ -41,13 +42,12 @@ VkImageMemoryBarrier MakeTargetBarrier(VkImage image, VkAccessFlags src_access,
 
 LsfgGenerate::LsfgGenerate(const Device& device, const LsfgShaders& shaders,
                            LsfgResources& resources, VkDescriptorPool descriptor_pool,
-                           LsfgImagePair& frames_, LsfgImage& motion_, LsfgImage& detail1_,
-                           LsfgImage& detail2_)
-    : frames{&frames_}, motion{&motion_}, detail1{&detail1_}, detail2{&detail2_} {
-    pass = LsfgPass(device, shaders, LSFG_SHADER_GENERATE,
+                           LsfgImagePair& frames_, std::vector<LsfgImage*> motion_, bool lsfg4)
+    : frames{&frames_}, motion{std::move(motion_)} {
+    pass = LsfgPass(device, shaders, lsfg4 ? LSFG4_SHADER_GENERATE : LSFG_SHADER_GENERATE,
                     {{1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
                      {2, VK_DESCRIPTOR_TYPE_SAMPLER},
-                     {5, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+                     {static_cast<uint32_t>(2 + motion.size()), VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
                      {1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}});
     if (!pass.Valid()) return;
 
@@ -88,9 +88,7 @@ void LsfgGenerate::SetTarget(const Device& device, size_t slot, uint32_t target,
             .AddSampler(edge_sampler)
             .AddSampledImage((*frames)[1 - i])
             .AddSampledImage((*frames)[i])
-            .AddSampledImage(*motion)
-            .AddSampledImage(*detail1)
-            .AddSampledImage(*detail2)
+            .AddSampledImages(motion)
             .AddStorageView(view)
             .Build(device);
     }
@@ -185,9 +183,7 @@ void LsfgGenerate::DispatchQueued(const Device& device, VkCommandBuffer cmdbuf, 
             .AddSampler(edge_sampler)
             .AddSampledImage(*queue_imgs[prev_k])
             .AddSampledImage(*queue_imgs[cur_k])
-            .AddSampledImage(*motion)
-            .AddSampledImage(*detail1)
-            .AddSampledImage(*detail2)
+            .AddSampledImages(motion)
             .AddStorageView(view)
             .Build(device);
     }
@@ -196,9 +192,7 @@ void LsfgGenerate::DispatchQueued(const Device& device, VkCommandBuffer cmdbuf, 
     LsfgBarriers(cmdbuf)
         .WriteToRead(*queue_imgs[prev_k])
         .WriteToRead(*queue_imgs[cur_k])
-        .WriteToRead(*motion)
-        .WriteToRead(*detail1)
-        .WriteToRead(*detail2)
+        .WriteToReadAll(motion)
         .DiscardToWrite(image)
         .Build();
 
@@ -221,9 +215,7 @@ void LsfgGenerate::Dispatch(VkCommandBuffer cmdbuf, uint64_t frame_count, size_t
 
     LsfgBarriers(cmdbuf)
         .WriteToReadAll(*frames)
-        .WriteToRead(*motion)
-        .WriteToRead(*detail1)
-        .WriteToRead(*detail2)
+        .WriteToReadAll(motion)
         .DiscardToWrite(image)
         .Build();
 

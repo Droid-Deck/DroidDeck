@@ -41,37 +41,32 @@ static void feat_size(int W, int H, int level, int shift, int* w, int* h) {
 
 /* a grid code of the texel centres x = (2 j + 1) / n - 1, less 32768 */
 static int64_t grid_code(int j, int n) {
-    double g = (2.0 * ((double)j + 0.0 + 0) + 1.0) / (double)n - 1.0, q = floor(g / lnp_f32(1.0 / 16384.0) + 0.5) + 32768;
-    return (int64_t)(q < 0 ? 0 : q > 65535 ? 65535 : q) - 32768;
+    double g = (2.0 * j + 1.0) / (double)n - 1.0, q = floor(g / lnp_f32(1.0 / 16384.0) + 0.5) + 32768;
+    return (int64_t)q - 32768;
 }
 
-/* fc::MotionParams of a motion pass at level L: k the mask lookup coefficients (xy, zw) as float32 values */
+/* fc::MotionParams of a motion pass at level L: k the mask lookup coefficients (xy, zw) as float32 values, both above 0 */
 static int motion_params(uint8_t out[LNP_MOTION_BYTES], int W, int H, int L, int skip, const double k[2], lnp_err* e) {
     int w, h, wm, hm;
     feat_size(W, H, L, 0, &w, &h);
     feat_size(W, H, 0, L < 5 ? L : 5, &wm, &hm);
-    double K[4], mult[4];
+    double K[4];
     for (int half = 0; half < 2; half++) {   /* the gplane: k * 2 / size, coded at the larger magnitude / 16384 */
         double v[2] = {k[half] * 2.0 / w, k[half] * 2.0 / h};
-        double mx = fabs(v[0]) > fabs(v[1]) ? fabs(v[0]) : fabs(v[1]);
-        double scale = lnp_f32((mx > 1e-12 ? mx : 1e-12) / 16384.0);
+        double scale = lnp_f32((v[0] > v[1] ? v[0] : v[1]) / 16384.0);
         for (int c = 0; c < 2; c++) {
             double q = floor(v[c] / scale + 0.5) + 32768;
-            q = q < 0 ? 0 : q > 65535 ? 65535 : q;
             K[2 * half + c] = scale * (q - 32768) * 64.0;
         }
     }
-    K[0] = fabs(K[0]);   /* the shader's sign of the xy lookup */
-    K[1] = fabs(K[1]);
-    for (int c = 0; c < 4; c++) mult[c] = fabs(K[c]) > 0 ? fabs(K[c]) : 1e-30;
     lnp_rq g, s;
     double one = lnp_f32(1.0 / 65280.0);
-    int rc = lnp_requant(mult, 4, 32768, 17, &g, e);
+    int rc = lnp_requant(K, 4, 32768, 17, &g, e);
     if (rc || (rc = lnp_requant(&one, 1, 32768, 31, &s, e))) return rc;
     if (g.pre < 0 || g.pre > 14 || s.pre || g.S - 32 < 1 || g.S - 32 > 15 || s.S - 32 < 1 || s.S - 32 > 15)
         return lnp_fail(e, LSFG_NPU_PARAMS_ERANGE, "motion level %d: shifts outside the kernel's range", L);
     int64_t vals[16] = {w, h, wm, hm, skip, g.S - 32, s.S - 32, s.M[0], 0, 0, 0, 0, g.pre, 0, 0, 0};
-    for (int c = 0; c < 4; c++) vals[8 + c] = K[c] > 0 ? g.M[c] : K[c] < 0 ? -g.M[c] : 0;
+    for (int c = 0; c < 4; c++) vals[8 + c] = g.M[c];
     for (int c = 0; c < 16; c++) lnp_wr32(out + 4 * c, vals[c]);
     return 0;
 }

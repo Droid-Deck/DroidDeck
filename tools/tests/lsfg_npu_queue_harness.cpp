@@ -90,25 +90,56 @@ static VkResult waitFences(VkDevice, uint32_t, const VkFence* f, VkBool32, uint6
     waiting[i]--;
     return signalled[i] ? VK_SUCCESS : VK_TIMEOUT;
 }
+struct Buffer { VkDeviceSize size; uint8_t* mem; };
+static Buffer* of(VkBuffer b) { return reinterpret_cast<Buffer*>(b); }
 static VkResult createBuffer(VkDevice, const VkBufferCreateInfo* i, const VkAllocationCallbacks*, VkBuffer* b) {
-    *b = (VkBuffer)(uintptr_t)(i->size + 1);
+    *b = reinterpret_cast<VkBuffer>(new Buffer{i->size + 1, nullptr});
     return VK_SUCCESS;
 }
-static void destroyBuffer(VkDevice, VkBuffer, const VkAllocationCallbacks*) {}
-static void requirements(VkDevice, VkBuffer b, VkMemoryRequirements* r) { *r = {(VkDeviceSize)(uintptr_t)b, 1, 1}; }
+static void destroyBuffer(VkDevice, VkBuffer b, const VkAllocationCallbacks*) { delete of(b); }
+static void requirements(VkDevice, VkBuffer b, VkMemoryRequirements* r) { *r = {of(b)->size, 1, 1}; }
 static VkResult allocate(VkDevice, const VkMemoryAllocateInfo* i, const VkAllocationCallbacks*, VkDeviceMemory* m) {
     *m = (VkDeviceMemory)std::malloc(i->allocationSize);
     return VK_SUCCESS;
 }
 static void freeMemory(VkDevice, VkDeviceMemory m, const VkAllocationCallbacks*) { std::free((void*)m); }
-static VkResult bind(VkDevice, VkBuffer, VkDeviceMemory, VkDeviceSize) { return VK_SUCCESS; }
+static VkResult bind(VkDevice, VkBuffer b, VkDeviceMemory m, VkDeviceSize) {
+    of(b)->mem = reinterpret_cast<uint8_t*>(m);
+    return VK_SUCCESS;
+}
 static VkResult map(VkDevice, VkDeviceMemory m, VkDeviceSize, VkDeviceSize, VkMemoryMapFlags, void** p) { *p = (void*)m; return VK_SUCCESS; }
 static void unmap(VkDevice, VkDeviceMemory) {}
 static void barrier(VkCommandBuffer, VkPipelineStageFlags, VkPipelineStageFlags, VkDependencyFlags, uint32_t,
                     const VkMemoryBarrier*, uint32_t, const VkBufferMemoryBarrier*, uint32_t, const VkImageMemoryBarrier*) {}
 static void copyImage(VkCommandBuffer, VkImage, VkImageLayout, VkImage, VkImageLayout, uint32_t, const VkImageCopy*) { copyImageCalls++; }
-static void toBuffer(VkCommandBuffer, VkImage, VkImageLayout, VkBuffer, uint32_t, const VkBufferImageCopy*) { toBufferCalls++; }
-static void toImage(VkCommandBuffer, VkBuffer, VkImage, VkImageLayout, uint32_t, const VkBufferImageCopy*) {}
+/* LSFG 4's pyramid images (ids 1000 and 2000 on) read as their level's byte, and a copy into one of the generate pass's (3000 on)
+ * notes the byte that fills it: -1 for a copy of anything else. */
+static int pictured[LSFG_NPU_L4_OUTS], pictures;
+static uint8_t mipByte(uint32_t level) { return (uint8_t)(0x20 + level); }
+static void toBuffer(VkCommandBuffer, VkImage from, VkImageLayout, VkBuffer b, uint32_t, const VkBufferImageCopy* r) {
+    toBufferCalls++;
+    const uintptr_t id = (uintptr_t)from;
+    if (id < 1000 || id >= 3000) return;
+    const uint32_t pitch = (r->bufferRowLength ? r->bufferRowLength : r->imageExtent.width) * 4;
+    assert(r->bufferOffset + (VkDeviceSize)pitch * r->imageExtent.height <= of(b)->size);
+    for (uint32_t y = 0; y < r->imageExtent.height; y++)
+        std::memset(of(b)->mem + r->bufferOffset + (size_t)y * pitch, mipByte((uint32_t)(id % 10)), r->imageExtent.width * 4u);
+}
+static void toImage(VkCommandBuffer, VkBuffer b, VkImage to, VkImageLayout, uint32_t, const VkBufferImageCopy* r) {
+    const uintptr_t id = (uintptr_t)to;
+    if (id < 3000 || id >= 3000 + LSFG_NPU_L4_OUTS) return;
+    const int k = (int)(id - 3000);
+    int level = 0;
+    uint32_t ch = 0, bytes = 0;
+    lsfg_npu_l4_form(k, &level, &ch, &bytes);
+    assert(r->bufferOffset % 4 == 0 && r->bufferOffset % (ch * bytes) == 0 && r->bufferRowLength >= r->imageExtent.width);
+    const uint8_t* at = of(b)->mem + r->bufferOffset;
+    pictures++;
+    pictured[k] = at[0];
+    for (uint32_t y = 0; y < r->imageExtent.height; y++)
+        for (uint32_t x = 0; x < r->imageExtent.width * ch * bytes; x++)
+            if (at[(size_t)y * r->bufferRowLength * ch * bytes + x] != at[0]) pictured[k] = -1;
+}
 static VkResult createShaderModule(VkDevice, const VkShaderModuleCreateInfo*, const VkAllocationCallbacks*, VkShaderModule* m) {
     shaderModulesCreated++;
     *m = (VkShaderModule)(++nextVkHandle);
@@ -158,7 +189,12 @@ struct lsfg_npu {
     uint8_t* mem;
     uint32_t ts;
     int t2_last_gen;
+    uint32_t model;
 };
+/* What LSFG 4's service answers a frame's number with, in image k. */
+static uint8_t answerByte(uint32_t number, int k) { return (uint8_t)(number * 11 + (uint32_t)k); }
+static std::atomic<int> mipBase{-1};   // the byte of level 0 in the frames' pyramids; -1: mipByte's, a byte a level
+static std::vector<uint32_t> models;   // the engines asked for
 static std::atomic<int> failNext, opened, openable{1};
 static std::atomic<int> advertiseF16{0}, advertiseTier2{0}, advertiseBacteria{0}, refuseT2Map{0}, timeoutT2Map{0}, goneT2Map{0}, advertiseThreads{4};
 static std::atomic<int> t2Maps{0}, t2Unmaps{0}, t2Runs{0}, nextT2Slot{1};
@@ -172,11 +208,35 @@ int lsfg_npu_local_probe(const lsfg_npu_local_config*, lsfg_npu_local_status* s)
     return s->state = LSFG_NPU_LOCAL_OK;
 }
 int lsfg_npu_local_check_dll(const lsfg_npu_local_config*, char*, size_t) { return 0; }   // every Lossless.dll is refused
-lsfg_npu* lsfg_npu_local_open(void*, uint32_t w, uint32_t h) {
+int lsfg_npu_local_check_dll_l4(const lsfg_npu_local_config*, char*, size_t) { return 1; }
+lsfg_npu* lsfg_npu_local_open(void*, uint32_t w, uint32_t h, uint32_t model) {
     if (!openable) return nullptr;
     auto* n = new lsfg_npu{};
+    n->model = model;
+    models.push_back(model);
+    history = 0;   // an engine knows only the frames it was given itself
     lsfg_npu_msg& l = n->layout;
     uint32_t off = 0;
+    if (model == LSFG_NPU_MODEL_4) {
+        const auto region = [&](int level, uint32_t ch, uint32_t bytes) {
+            const lsfg_npu_region r{off, lsfg_npu_l4_size(w, level), lsfg_npu_l4_size(h, level), ch, bytes, 0, 1.0f, {}};
+            off += lsfg_npu_l4_pitch(r.w, ch * bytes) * r.h;
+            return r;
+        };
+        for (int i = 0; i < lsfg_npu_l4_levels(w, h); i++) l.l4_mip[i] = region(i, 4, 1);
+        for (int i = 0; i < LSFG_NPU_L4_OUTS; i++) {
+            int level = 0;
+            uint32_t ch = 0, bytes = 0;
+            lsfg_npu_l4_form(i, &level, &ch, &bytes);
+            l.l4_out[i] = region(level, ch, bytes);
+        }
+        l.plan = 1u << LSFG_NPU_PLAN_L4;
+        l.status = 4 | 8 | 16;
+        l.mem_size = off;
+        n->mem = new uint8_t[off]();
+        opened++;
+        return n;
+    }
     for (int i = 0; i < LSFG_NPU_LEVELS; i++) {
         l.mip[i].off = off;
         off += std::max(1u, w >> i) * std::max(1u, h >> i);
@@ -260,6 +320,23 @@ int lsfg_npu_send_ts(lsfg_npu* n, uint32_t plan, uint32_t frame, uint32_t ts, ui
     assert(numbers.empty() || frame > numbers.back());
     history = !numbers.empty() && frame == numbers.back() + 1 ? history + 1 : 1;
     numbers.push_back(frame);
+    if (n->model == LSFG_NPU_MODEL_4) {
+        assert(plan == LSFG_NPU_PLAN_L4 && ts == 0);
+        for (int l = 0; n->layout.l4_mip[l].w; l++) {
+            const lsfg_npu_region& r = n->layout.l4_mip[l];
+            const uint8_t want = mipBase >= 0 ? n->mem[n->layout.l4_mip[0].off] : mipByte((uint32_t)l);
+            assert(mipBase < 0 || (want >= mipBase && want < mipBase + kPlaces));
+            for (uint32_t y = 0; y < r.h; y++)
+                for (uint32_t x = 0; x < r.w * 4; x++) assert(n->mem[r.off + y * lsfg_npu_l4_pitch(r.w, 4) + x] == want);
+        }
+        for (int k = 0; k < LSFG_NPU_L4_OUTS; k++) {
+            const lsfg_npu_region& r = n->layout.l4_out[k];
+            const uint32_t pitch = lsfg_npu_l4_pitch(r.w, r.ch * r.bytes);
+            std::memset(n->mem + r.off, 0xee, (size_t)pitch * r.h);
+            for (uint32_t y = 0; y < r.h; y++) std::memset(n->mem + r.off + y * pitch, answerByte(frame, k), r.w * r.ch * r.bytes);
+        }
+        return 1;
+    }
     const uint16_t val = advertiseF16 ? lsfg_npu_half_of((float)frame) : (uint16_t)frame;
     for (int i = 0; i < 3; i++) {   /* as early as a run can rewrite them */
         const lsfg_npu_region& r = n->layout.motion[i];
@@ -424,6 +501,128 @@ static void motion() {
     for (uint16_t v : images[1][0]) assert(lsfg_npu_half_to(v) == 301.0f);
     lsfg_npu_pipe_mot_release(p, 0);
     lsfg_npu_pipe_close(p);
+}
+
+/* LSFG 4: the host starts again with its chain, for a flow whose levels round up. */
+static void lsfg4Chain(bool linear = false) {
+    host.detach();
+    chain.UseLsfg4(66, 38);
+    if (linear) {
+        chain.EnableLinearQueued();
+        mipBase = 0x40;
+    }
+    host.ensure(&chain, extent, shaders, VK_FORMAT_R8G8B8A8_UNORM);
+    assert(host.queues());
+}
+/* Shows `frames` more frames: each generated pair is made from its own frame's 11 images, copied once. */
+static void lsfg4Run(int frames) {
+    const size_t first = out.size();
+    for (int i = 0; i < frames; i++) {
+        assert(frame());
+        gpu(1);
+        for (int t = 0; t < 2000 && !host.queueReady(false); t++) usleep(200);
+        uint32_t offered = 0;
+        assert(host.queuePeek(false, nullptr, &offered));
+        const int before = pictures, passes = chain.queuedGenCalls;
+        take(false);
+        assert(out.size() == first + (size_t)i + 1 && offered == generated.back());
+        assert(generated.back() == (i == 0 ? 0u : planned));
+        assert(chain.queuedGenCalls == passes + (int)generated.back());
+        assert(pictures == before + (generated.back() ? LSFG_NPU_L4_OUTS : 0));
+        for (int k = 0; generated.back() && k < LSFG_NPU_L4_OUTS; k++) assert(pictured[k] == answerByte(numbers.back(), k));
+    }
+}
+static void lsfg4() {
+    lsfg4Chain();
+    lsfg4Run(20);
+    planned = 1;
+    clockMs += 300;   // a pause: the history begins anew
+    lsfg4Run(20);
+    planned = 3;
+    clockMs += 300;
+    lsfg4Run(20);
+    assert(toBufferCalls == 60 * lsfg_npu_l4_levels(66, 38));
+    assert(models == std::vector<uint32_t>{LSFG_NPU_MODEL_4});
+    planned = 2;
+    run(100);   // several on their way at once
+    drain();
+    assert(generated.back() == 2);
+}
+static void lsfg4_linear() {
+    lsfg4Chain(true);
+    lsfg4Run(20);
+    assert(toBufferCalls == 0);
+}
+static void lsfg4_waited() {
+    const VkImage images[3]{};
+    const VkImageView views[3]{};
+    lsfg4Chain();
+    canQueue = 0;
+    for (int i = 0; i < 20; i++) {
+        const int before = pictures;
+        const uint32_t ng = 1 + (uint32_t)i % 3;   // the number each frame asked for, not the next one's
+        const uint32_t shown = host.frame(VK_NULL_HANDLE, VK_NULL_HANDLE, count++, ng, true, false, images, views, 3, ++serial);
+        assert(shown == (i < 3 ? shown : 1 + (uint32_t)(i - 1) % 3));
+        assert(pictures == before + (shown ? LSFG_NPU_L4_OUTS : 0));
+        for (int k = 0; shown && k < LSFG_NPU_L4_OUTS; k++) assert(pictured[k] == answerByte(numbers.back(), k));
+        host.frameDone();
+        clockMs += 16;
+    }
+    host.release();
+}
+static void lsfg4_switch() {
+    run(10);
+    drain();
+    assert(generated.back() == 2 && pictures == 0);
+    lsfg4Chain();
+    chain.shown = in.size();
+    lsfg4Run(10);
+    assert((models == std::vector<uint32_t>{LSFG_NPU_MODEL_3, LSFG_NPU_MODEL_4}));
+}
+static void lsfg4_refused() {
+    char why[192];
+    host.setFlowPercent(80);
+    helloResult = LSFG_NPU_READY_FLOW_MEMORY;
+    assert(!frame());
+    assert(NpuHost::probe("/dsp", "/params", why, sizeof why, 80, false) == LSFG_NPU_FAIL_FLOW_MEMORY);
+    lsfg4Chain();
+    assert(NpuHost::probe("/dsp", "/params", why, sizeof why, 80, true) == NpuHost::kIdle);
+    helloResult = 1;
+    chain.shown = in.size();
+    run(10);
+    assert(NpuHost::probe("/dsp", "/params", why, sizeof why, 80, true) == LSFG_NPU_LOCAL_OK);
+    drain();
+    assert(generated.back() == 2);
+}
+static void lsfg4_tier1() {
+    advertiseTier2 = 1;
+    advertiseBacteria = 1;
+    host.setHudHold(true);
+    lsfg4Chain();
+    lsfg4Run(10);
+    assert(!host.t2Supported(extent) && t2Runs == 0 && bacT1Calls == 0 && computeDispatches == 0);
+}
+static void lsfg4_shape() {
+    host.detach();
+    chain.UseLsfg4(66, 38);
+    chain.motion[10].extent.width++;
+    host.ensure(&chain, extent, shaders, VK_FORMAT_R8G8B8A8_UNORM);
+    assert(!host.queues() && !frame());
+    assert(said("the motion images have another size") == 1);
+}
+static void lsfg4_dll() {
+    char why[192];
+    char dir[] = "/tmp/lsfg-npu-dll-XXXXXX";
+    assert(mkdtemp(dir));
+    const std::string lsfg = std::string(dir) + "/lsfg", dll = lsfg + "/Lossless.dll", params = lsfg + "/npu/params";
+    assert(mkdir(lsfg.c_str(), 0700) == 0);
+    FILE* f = std::fopen(dll.c_str(), "w");
+    assert(f && std::fclose(f) == 0);
+    assert(NpuHost::probe("/dsp", params.c_str(), why, sizeof why, 0, false) == NpuHost::kDllRefused);
+    assert(NpuHost::probe("/dsp", params.c_str(), why, sizeof why, 0, true) == LSFG_NPU_LOCAL_OK);
+    unlink(dll.c_str());
+    rmdir(lsfg.c_str());
+    rmdir(dir);
 }
 
 /* The game stood still: what it showed last is old, and the engine's history begins anew. */
@@ -1321,6 +1520,14 @@ int main(int argc, char** argv) {
     else if (name == "fit") fit();
     else if (name == "unopened") unopened();
     else if (name == "nodll") nodll();
+    else if (name == "lsfg4") lsfg4();
+    else if (name == "lsfg4_linear") lsfg4_linear();
+    else if (name == "lsfg4_waited") lsfg4_waited();
+    else if (name == "lsfg4_switch") lsfg4_switch();
+    else if (name == "lsfg4_refused") lsfg4_refused();
+    else if (name == "lsfg4_tier1") lsfg4_tier1();
+    else if (name == "lsfg4_shape") lsfg4_shape();
+    else if (name == "lsfg4_dll") lsfg4_dll();
     else if (name == "t1_direct") t1_direct();
     else if (name == "linear_mips") linear_mips();
     else if (name == "tier2") tier2();

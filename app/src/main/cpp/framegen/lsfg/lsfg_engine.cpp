@@ -27,6 +27,9 @@ constexpr float kFlowScaleSteps = 20.0f;
 // On an Adreno 740 at 348 MHz LSFG 4's analysis takes 15.2 ms per real frame at 60% motion and
 // 6.7 ms at 30% with the coarsest level dropped.
 constexpr float kLsfg4FlowScaleMax = 0.30f;
+// On the NPU its working memory is the limit: 8 MB hold LSFG 4 up to a flow of 1280 across and 1280x720 pixels.
+constexpr float kLsfg4NpuFlowWidth  = 1280.0f;
+constexpr float kLsfg4NpuFlowPixels = 1280.0f * 720.0f;
 
 VkImageMemoryBarrier makeTransition(VkImage image, VkAccessFlags srcAccess,
                                     VkAccessFlags dstAccess, VkImageLayout oldLayout,
@@ -167,12 +170,19 @@ void Engine::setGuestExtent(uint32_t width, uint32_t height) {
     peakGuestExtent_.height = std::max(peakGuestExtent_.height, height);
 }
 
-float Engine::effectiveFlowScale(uint32_t width) const {
-    const float preset = wantLsfg4() ? std::min(flowScale_, kLsfg4FlowScaleMax) : flowScale_;
+float Engine::effectiveFlowScale(uint32_t width, uint32_t height) const {
+    float preset = flowScale_;
+    if (wantLsfg4() && !npuOn_) {
+        preset = std::min(preset, kLsfg4FlowScaleMax);
+    } else if (wantLsfg4() && width && height) {
+        preset = std::min({preset, kLsfg4NpuFlowWidth / (float)width,
+                           std::sqrt(kLsfg4NpuFlowPixels / ((float)width * (float)height))});
+    }
     if (width == 0 || peakGuestExtent_.width == 0) return preset;
     const float ratio = (float)peakGuestExtent_.width / (float)width;
     const float stepped = std::ceil(ratio * kFlowScaleSteps) / kFlowScaleSteps;
-    return std::clamp(std::min(stepped, preset), kFlowScaleMin, kFlowScaleMax);
+    // What the NPU's memory holds comes before the least scale.
+    return std::clamp(std::min(stepped, preset), std::min(preset, kFlowScaleMin), kFlowScaleMax);
 }
 
 bool Engine::needsRebuild(uint32_t width, uint32_t height, VkFormat format) const {
@@ -181,7 +191,7 @@ bool Engine::needsRebuild(uint32_t width, uint32_t height, VkFormat format) cons
         || built4_ != wantLsfg4()
         || builtExtent_.width != width || builtExtent_.height != height
         || builtFormat_ != format
-        || builtFlowScale_ != effectiveFlowScale(width)
+        || builtFlowScale_ != effectiveFlowScale(width, height)
         || builtNpu_ != npuOn_
         || builtFit_.width != fitNow_.width || builtFit_.height != fitNow_.height;
 }
@@ -190,12 +200,11 @@ bool Engine::prepare(uint32_t width, uint32_t height, VkFormat format) {
     if (unavailable_ || !shaders_) return false;
     if (width == 0 || height == 0 || format == VK_FORMAT_UNDEFINED) return false;
     const bool lsfg4 = wantLsfg4();
-    // As the bridge decides Tier 2 and lending: no NPU while LSFG 4 is selected, also when 3.1 stands in for it.
-    npuOn_ = model_ != kModelLsfg4 && npu_.enabled();
+    npuOn_ = npu_.enabled();
     fitNow_ = VkExtent2D{};
     if (npuOn_) {
         // The engine may have offered another flow size than the one this chain would ask for.
-        const float asked = effectiveFlowScale(width);
+        const float asked = effectiveFlowScale(width, height);
         fitNow_ = npu_.fit(VkExtent2D{width, height},
                            VkExtent2D{std::max(1u, (uint32_t)((float)width * asked)),
                                       std::max(1u, (uint32_t)((float)height * asked))});
@@ -210,7 +219,7 @@ bool Engine::prepare(uint32_t width, uint32_t height, VkFormat format) {
         return chain_ && chain_->Valid();
     }
 
-    float scale = effectiveFlowScale(width);
+    float scale = effectiveFlowScale(width, height);
 
     if (!npu_.detach()) {
         (void)chain_.release();
@@ -220,24 +229,29 @@ bool Engine::prepare(uint32_t width, uint32_t height, VkFormat format) {
     chain_.reset();
     chain4_.reset();
     built4_ = false;
-    if (lsfg4) {
-        chain4_ = std::make_unique<Lsfg4Chain>(device_, *shaders_, VkExtent2D{width, height}, format,
-                                               scale);
-        if (chain4_->Valid()) {
-            built4_ = true;
-        } else {
-            LSFG_LOGW("LSFG 4 chain build failed at %ux%u; running LSFG 3.1", width, height);
-            chain4_.reset();
-            lsfg4Failed_ = true;
-            scale = effectiveFlowScale(width);
-        }
-    }
-    if (!built4_) {
+    const auto makeChain = [&](bool model4) {
         chain_ = std::make_unique<LsfgChain>(device_, *shaders_, VkExtent2D{width, height}, format,
                                              fitNow_.width ? (float)fitNow_.width / (float)width : scale,
-                                             fitNow_, npuOn_);
+                                             fitNow_, npuOn_, model4);
+        return chain_->Valid();
+    };
+    if (lsfg4) {
+        if (npuOn_) {
+            built4_ = makeChain(true);
+        } else {
+            chain4_ = std::make_unique<Lsfg4Chain>(device_, *shaders_, VkExtent2D{width, height}, format,
+                                                   scale);
+            built4_ = chain4_->Valid();
+        }
+        if (!built4_) {
+            LSFG_LOGW("LSFG 4 chain build failed at %ux%u; running LSFG 3.1", width, height);
+            chain_.reset();
+            chain4_.reset();
+            lsfg4Failed_ = true;
+            scale = effectiveFlowScale(width, height);
+        }
     }
-    if (!built4_ && !chain_->Valid()) {
+    if (!built4_ && !makeChain(false)) {
         LSFG_LOGW("chain build failed at %ux%u; frame generation unavailable", width, height);
         chain_.reset();
         unavailable_ = true;
@@ -260,7 +274,7 @@ bool Engine::prepare(uint32_t width, uint32_t height, VkFormat format) {
     generating_ = false;
     pacer_.Reset();
     governor_.reset();
-    const VkExtent2D flow = built4_ ? chain4_->FlowExtent() : chain_->FlowLevel(0).Extent();
+    const VkExtent2D flow = chain4_ ? chain4_->FlowExtent() : chain_->FlowLevel(0).Extent();
     LSFG_LOGI("%s chain built at %ux%u, flow %ux%u scale %.2f (preset %.2f, guest %ux%u)",
               built4_ ? "LSFG 4" : "LSFG 3.1", width, height, flow.width, flow.height,
               (double)scale, (double)flowScale_,

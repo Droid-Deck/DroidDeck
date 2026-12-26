@@ -23,7 +23,7 @@ int lnp_grow(void** p, int* cap, int need, size_t elem);
 enum {
     OP_CONST, OP_GID, OP_LID, OP_WG, OP_UFIELD, OP_SIZE, OP_SAMPLE, OP_UNDEF,     /* leaves */
     OP_ADD, OP_SUB, OP_MUL, OP_DIV, OP_IADD, OP_ISUB, OP_IMUL, OP_NEG, OP_EXP, OP_STEP, OP_CLAMP,
-    OP_CVT, OP_U2F, OP_EQ, OP_NE, OP_BITCAST, OP_NOPS
+    OP_CVT, OP_U2F, OP_EQ, OP_NE, OP_BITCAST, OP_ABS, OP_NOPS
 };
 enum { DT_F16, DT_F32, DT_U32, DT_I32, DT_B };
 
@@ -47,7 +47,7 @@ typedef struct { int32_t var, binding, storage; } lnp_image;
 typedef struct lnp_spv {
     lnp_node* node; int nnode, cnode;
     int32_t* hash; int hcap;                        /* node table, open addressing, id + 1 */
-    lnp_poly* poly; int cpoly;
+    lnp_poly* poly;
     lnp_term* term; int nterm, cterm;
     int32_t* pair; int npair, cpair;                /* monomials: (leaf, power) pairs */
     int32_t* moff; int32_t* mlen; int nmono, cmono, cmlen;
@@ -76,7 +76,7 @@ int lnp_spv_analyse_dxbc(const uint8_t* bytes, size_t n, const lnp_cbuf* cb, con
                          int stop_after_store, lnp_spv* s, lnp_err* e);
 void lnp_spv_free(lnp_spv* s);
 int lnp_poly_of(lnp_spv* s, int node, lnp_err* e);   /* fills s->poly[node] */
-int lnp_cone(const lnp_spv* s, const int32_t* roots, int n, uint8_t* mark);
+void lnp_cone(const lnp_spv* s, const int32_t* roots, int n, uint8_t* mark);
 const char* lnp_str(const lnp_spv* s, int64_t id);
 int lnp_image_index(const lnp_spv* s, int64_t var);  /* index into s->img, or -1 */
 int lnp_by_binding(const lnp_spv* s, int storage, int32_t* vars, int max);
@@ -105,6 +105,10 @@ typedef struct { int64_t wq[9 * 8 * 8], bq[8]; double ws[8]; } lnp_q8;
 /* chooses the rounding directions of q (nearest on entry) on npics W x H pictures, every step-th window */
 int lnp_fit_alpha(const lnp_conv cv[4], lnp_q8 q[4], uint8_t* const* pics, int npics, int W, int H, int step, lnp_err* e);
 void lnp_fit_picture(uint8_t* img, int W, int H, uint32_t seed);
+
+/* ---- the user's DLL: RCDATA resource id's bytes, and a 64-bit hash to recognise a file and notice a damaged one */
+int lnp_pe_resource(const uint8_t* d, size_t n, uint32_t id, const uint8_t** out, size_t* len, lnp_err* e);
+uint64_t lnp_hash64(const void* data, size_t n, uint64_t h);
 
 /* ---- shared integer helpers */
 typedef struct { int64_t M[16]; int n, S, pre, offset, exact; } lnp_rq;

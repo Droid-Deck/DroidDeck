@@ -7,13 +7,20 @@ instead. It is off by default.
 
 ## Using it
 
-In the frame generation menu, pick LSFG, leave **LSFG 4** off and turn on
-**Use the NPU**. The choice is saved with the frame generation mode, so each
-game can have its own. Selecting LSFG 4 hides the NPU and flow scale controls
-and uses the GPU even if the engine falls back to 3.1. Switch LSFG 4 off
-to use your saved settings again.
+In the frame generation menu, pick LSFG and turn on **Use the NPU**. The choice
+is saved with the frame generation mode, so each game can have its own. It
+applies to LSFG 3.1 and to LSFG 4. When LSFG 4 is picked but cannot run, because
+the DLL is older than 3.3 or its chain cannot be built, LSFG 3.1 takes its place,
+on the DSP too while the switch is on. That uses Tier 1 and the saved *HUD hold*
+setting, whose toggle shows only with LSFG 3.1 picked. With the switch off,
+either model runs on the GPU.
 
-While **Use the NPU** is on, a second contextual toggle appears underneath it:
+LSFG 4 has a flow scale on the NPU only. The GPU runs it at 30 % of the picture
+at most. The NPU takes the scale from the menu, up to a flow of 1280 across and
+1280x720 pixels: 8 MB of the DSP's own memory hold every shape of that size.
+
+While **Use the NPU** is on with LSFG 3.1, a second contextual toggle appears
+underneath it:
 **HUD hold (BacterIA)**. It is off by default, is saved globally and per game,
 and can be toggled live in-game without tearing down the NPU session. It runs
 the BacterIA neural HUD-hold model
@@ -299,7 +306,14 @@ the first time. Up to Lossless Scaling 3.2 it reads the SPIR-V copies of the
 shaders that the DLL ships. From 3.3 the DLL ships only DXBC, so it reads the
 same DXVK translation of the DXBC that the GPU path runs. For 3.1's DLL both
 give the same weights, byte for byte, as its FP32 copies. 3.3 keeps 3.1's
-network, so the NPU runs LSFG 3.1 with either DLL. LSFG 4 runs on the GPU only.
+network, so the NPU runs LSFG 3.1 with either DLL. LSFG 4 needs the DLL from 3.3
+or later.
+
+With LSFG 4 the GPU runs the pyramid and the generated frame, and the DSP
+everything between: features, coarse-to-fine matching, blend images and the menu
+mask, 11 images in all. One answer serves every frame generated between the same
+two game frames, so 3x and 4x cost the DSP no more than 2x. Tier 2 and the HUD
+hold are LSFG 3.1's.
 
 ## Where it works
 

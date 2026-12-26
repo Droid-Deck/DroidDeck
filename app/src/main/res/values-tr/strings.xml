@@ -70,7 +70,7 @@
     <string name="lsfg_npu_hud_hold_hint">NPU üzerindeki BacterIA sinir ağı modelini kullanarak sabit HUD öğelerini bozulmadan korur.</string>
     <string name="lsfg_flow_scale">Akış ölçeği %%%1$d</string>
     <string name="lsfg_flow_scale_hint">Tüm oyunlar için geçerlidir. Daha yüksek değer daha az bozulma gösterir ve daha fazla GPU kullanır</string>
-    <string name="lsfg_model_hint">Lossless Scaling’in daha yeni kare oluşturma modeli; hızlı harekette daha az gölgelenme. Tüm oyunlara uygulanır. Yalnızca GPU’da çalışır.</string>
+    <string name="lsfg_model_hint">Lossless Scaling’in daha yeni kare oluşturma modeli; hızlı harekette daha az gölgelenme. Tüm oyunlara uygulanır.</string>
     <string name="lsfg_model_needs_update">Lossless Scaling 3.3 veya daha yenisi gerekir. Steam’de güncelleyin.</string>
     <string name="hud_fg_unsupported">%1$s: desteklenmiyor</string>
     <string name="hud_fg_failed">%1$s: motor hatası</string>

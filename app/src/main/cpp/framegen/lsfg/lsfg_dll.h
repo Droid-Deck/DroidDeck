@@ -42,6 +42,8 @@ constexpr uint32_t kLsfg4Count = kLsfg4Last - kLsfg4First + 1u;
 
 constexpr uint32_t LSFG_SHADER_MIPMAPS  = kShaderMipmaps;
 constexpr uint32_t LSFG_SHADER_GENERATE = kShaderGenerate;
+constexpr uint32_t LSFG4_SHADER_MIPMAPS  = 401u;
+constexpr uint32_t LSFG4_SHADER_GENERATE = 404u;
 
 struct Module {
     uint32_t              id = 0;

@@ -14,8 +14,6 @@ namespace lsfg {
 
 namespace {
 
-constexpr uint32_t DESCRIPTORS_PER_TYPE = 4096;
-
 struct LsfgConstants {
     std::array<uint32_t, 2> input_offset;
     uint32_t first_iter;
@@ -240,8 +238,9 @@ LsfgImage LsfgImage::CreateLinearHost(const Device& device_, VkExtent2D extent_,
     sub.arrayLayer = 0;
     VkSubresourceLayout sub_layout{};
     vkd.GetImageSubresourceLayout(out.device, out.image, &sub, &sub_layout);
-    if (sub_layout.rowPitch < out.extent.width ||
-        sub_layout.offset + sub_layout.rowPitch * (out.extent.height - 1) + out.extent.width >
+    const VkDeviceSize row = VkDeviceSize{out.extent.width} * (format_ == VK_FORMAT_R8_UNORM ? 1 : 4);
+    if (sub_layout.rowPitch < row ||
+        sub_layout.offset + sub_layout.rowPitch * (out.extent.height - 1) + row >
             requirements.size) {
         out.Release();
         return out;
@@ -368,13 +367,21 @@ VkBuffer LsfgResources::GetBuffer(float timestamp, bool first_iter, bool first_i
     Buffer buffer{*device, sizeof(LsfgConstants)};
     if (!buffer.Valid()) return VK_NULL_HANDLE;
 
-    LsfgConstants constants{};
-    constants.first_iter = first_iter ? 1u : 0u;
-    constants.first_iter_s = first_iter_s ? 1u : 0u;
-    constants.resolution_inv_scale = 1.0f / flow_scale;
-    constants.timestamp = timestamp;
-    constants.ui_threshold = 0.5f;
-    buffer.Upload(&constants, sizeof(constants));
+    if (lsfg4) {
+        Lsfg4Constants constants{};
+        constants.hdr_support = hdr ? 1u : 0u;
+        constants.resolution_inv_scale = 1.0f / flow_scale;
+        constants.timestamp = timestamp;
+        buffer.Upload(&constants, sizeof(constants));
+    } else {
+        LsfgConstants constants{};
+        constants.first_iter = first_iter ? 1u : 0u;
+        constants.first_iter_s = first_iter_s ? 1u : 0u;
+        constants.resolution_inv_scale = 1.0f / flow_scale;
+        constants.timestamp = timestamp;
+        constants.ui_threshold = 0.5f;
+        buffer.Upload(&constants, sizeof(constants));
+    }
 
     const auto [entry, inserted] = buffers.emplace(key, std::move(buffer));
     return entry->second.Handle();
@@ -651,7 +658,8 @@ void LsfgPass::BindSet(VkCommandBuffer cmdbuf, VkDescriptorSet set) const {
                             nullptr);
 }
 
-VkDescriptorPool CreateLsfgDescriptorPool(const Device& device, uint32_t max_sets) {
+VkDescriptorPool CreateLsfgDescriptorPool(const Device& device, uint32_t max_sets,
+                                          uint32_t descriptors_per_type) {
     const VkDescriptorType types[] = {
         VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
         VK_DESCRIPTOR_TYPE_SAMPLER,
@@ -663,7 +671,7 @@ VkDescriptorPool CreateLsfgDescriptorPool(const Device& device, uint32_t max_set
     for (const VkDescriptorType type : types) {
         VkDescriptorPoolSize size{};
         size.type = type;
-        size.descriptorCount = DESCRIPTORS_PER_TYPE;
+        size.descriptorCount = descriptors_per_type;
         sizes.push_back(size);
     }
 

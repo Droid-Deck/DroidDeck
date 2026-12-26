@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// lsfg_npu_local.c: the service's per-frame mode on a thread of the app (lsfg_npu_local.h). Per client, as the external
-// service serves it:
+// lsfg_npu_local.c: the service's per-frame mode on a thread of the app (lsfg_npu_local.h). Per client:
 //   HELLO (w, h)   the engine is prepared for that flow size: the shared block (rpcmem; the seven flow inputs from offset 0 in
 //                  128-byte slots, then on their own page the three motion images, the fourteen alpha halves and beta's six
 //                  masks), the engine opened with the size's parameter file. READY carries the layout and, as SCM_RIGHTS, the
@@ -11,6 +10,8 @@
 //   RUN            plan PRE, FULL or MOTION: one engine call for the game frame (MOTION leaves alpha and beta unwritten);
 //                  with RUN.status a timestamp (x3, x4) when READY offered plan AGAIN. AGAIN: gamma and delta again on the
 //                  frame's pair. DONE (history, has_motion, exec_us, status = the timestamp) or FAIL 3.
+// LSFG 4 (HELLO's model): the block holds the RGBA8 pyramid, then the images pass 404 reads; the parameters are one file for every
+// size (lsfg4_params.bin, made from the DLL in a fraction of a second); a RUN is plan L4 and one engine call a game frame.
 // The history counts consecutive frames: a frame number that does not follow the last one starts it again (and resets the
 // engine's). Any failed call drops it.
 #ifndef _GNU_SOURCE
@@ -38,6 +39,7 @@
 
 enum { LSFG_NPU_LOCAL_FLOW_MIN = 256 };
 enum { LSFG_NPU_LOCAL_FLOW_MAX = 4096 };      // the largest flow size served (a size, not a page)
+enum { LSFG_NPU_LOCAL_L4_FLOW_MIN = 64 };     // LSFG 4's smallest
 #define LSFG_NPU_LOCAL_MEM_MAX ((size_t)64 << 20)   // the client refuses a larger block
 #define LSFG_NPU_LOCAL_SLOT 128                     // every image starts on a 128-byte boundary
 #define LSFG_NPU_LOCAL_ROOM 512                     // bytes past the last input before the page ends (the engine's vector loads)
@@ -114,7 +116,7 @@ static void env_once(const char *dsp_dir) {
 typedef struct { size_t off, bytes; uint32_t h, w, ch, bpv; float scale; int32_t zero; char name[12]; } region_t;
 typedef struct {
     // the configuration (own copies)
-    char *dsp_dir, *params_dir, *dll_path; int corner, map_static, allow_sleep; const lsfg_npu_rpc *rpc;
+    char *dsp_dir, *params_dir, *dll_path; int corner, map_static, allow_sleep, matrix_unit; const lsfg_npu_rpc *rpc;
     lsfg_npu_rpc rpc_copy;                      // optional injected transport; survives worker timeout
     void (*log)(void *ctx, const char *line); void *log_ctx;
     char *report; size_t report_n, report_len;   // the self-test also gathers its lines here
@@ -131,7 +133,8 @@ typedef struct {
     size_t bac_in_off, bac_out_off, bac_in_cap, bac_out_cap;
     int t2_fds[TF_FD_SLOTS];
     region_t mip[LSFG_NPU_LEVELS], alpha[LSFG_NPU_LEVELS][2], beta[LSFG_NPU_BETAS], motion[3]; uint32_t nmotion;
-    lsfg_npu_msg lay; uint32_t w, h; int made;
+    region_t l4_mip[LSFG_NPU_L4_LEVELS], l4_out[LSFG_NPU_L4_OUTS]; int l4_levels, l4_unit;   // LSFG 4's (bytes: with the rows' padding; unit: TFL_UNIT_*)
+    lsfg_npu_msg lay; uint32_t w, h, model; int made;
     int counted; unsigned gen;                   // this server's DSP handle is counted (handle_begin), opened after the gen-th kill
     int opening;                                 // its open is the one under way (open_begin to open_done)
     _Atomic long long hello_until;               // HELLO deadline; -1 once the watcher has cancelled this connection
@@ -140,10 +143,11 @@ typedef struct {
     int killed, put_off;                         // the watchdog asked for the kill; it put the kill off for an open (its thread only)
     uint32_t history, last_frame;
     uint32_t mult_bits; run_state rs;
-    // since the last statistics line
+    // since the size was prepared
     uint64_t pre_runs; double pre_s, pre_max;
     uint64_t flow_runs; double flow_s, flow_max, flow_dsp_s, frame_s, frame_max;
     uint64_t again_runs; double again_s, again_max;
+    // since the last statistics line
     double word_wait_ms, word_idle_ms; uint64_t word_n; double word_wait_s, word_idle_s, word_least_ms;
 } server;
 
@@ -268,7 +272,7 @@ static server *server_new(const lsfg_npu_local_config *c) {
     s->dsp_dir = dup_or_null(c->dsp_dir); s->params_dir = dup_or_null(c->params_dir ? c->params_dir : ".");
     s->dll_path = dup_or_null(c->dll_path);
     if ((c->dsp_dir && !s->dsp_dir) || !s->params_dir || (c->dll_path && !s->dll_path)) { free(s->dsp_dir); free(s->params_dir); free(s->dll_path); free(s); errno = ENOMEM; return NULL; }
-    s->corner = c->corner; s->map_static = c->map_static; s->allow_sleep = c->allow_sleep;
+    s->corner = c->corner; s->map_static = c->map_static; s->allow_sleep = c->allow_sleep; s->matrix_unit = c->matrix_unit;
     if (c->rpc) { s->rpc_copy = *c->rpc; s->rpc = &s->rpc_copy; }
     s->log = c->log; s->log_ctx = c->log_ctx;
     s->sock = -1; s->fd = -1; s->wake = -1; s->page = (size_t)pg;
@@ -304,7 +308,8 @@ static void net_free(server *s) {
     s->slot0_mapped = s->frun_fd_ok = s->t2_ok = 0;
     s->cur_corner = 0; s->corner_cool = 0; s->corner_t2_active = 0;
     memset(s->mip, 0, sizeof s->mip); memset(s->alpha, 0, sizeof s->alpha); memset(s->beta, 0, sizeof s->beta); memset(s->motion, 0, sizeof s->motion);
-    s->nmotion = 0; memset(&s->lay, 0, sizeof s->lay); s->w = s->h = 0; s->made = 0;
+    memset(s->l4_mip, 0, sizeof s->l4_mip); memset(s->l4_out, 0, sizeof s->l4_out); s->l4_levels = 0;
+    s->nmotion = 0; memset(&s->lay, 0, sizeof s->lay); s->w = s->h = s->model = 0; s->made = 0;
     s->history = s->last_frame = 0; s->mult_bits = 0; memset(&s->rs, 0, sizeof s->rs);
     stats_reset(s);
     s->word_wait_ms = s->word_idle_ms = -1; s->word_n = 0; s->word_wait_s = s->word_idle_s = 0; s->word_least_ms = 1e9;
@@ -386,21 +391,74 @@ static int dll_dir(const char *dll_path, const char *base, char *out, size_t n, 
     if (snprintf(out, n, "%s/%016llx", base, (unsigned long long)h) >= (int)n) { snprintf(why, wn, "the parameter folder's path is too long"); return 0; }
     return 1;
 }
+// The DLL, for making what is kept in its folder dir (dll_dir). NULL with the reason
+static unsigned char *dll_read(const char *dll_path, const char *dir, size_t *dll_len, char *why, size_t n) {
+    // (the folder first: seconds of decoding are not spent on what cannot be written)
+    if ((mkdir(dir, 0700) && errno != EEXIST) || access(dir, W_OK | X_OK)) { snprintf(why, n, "the parameter folder cannot be written (%s)", strerror(errno)); return NULL; }
+    unsigned char *dll = read_file(dll_path, dll_len);
+    if (!dll) { snprintf(why, n, "the DLL cannot be read (%s)", strerror(errno)); return NULL; }
+    // (the folder was named before: what is made from another DLL must not go into it)
+    char key[20];
+    snprintf(key, sizeof key, "/%016llx", (unsigned long long)dll_hash(dll, *dll_len));
+    const char *last = strrchr(dir, '/');
+    if (!last || strcmp(last, key)) { free(dll); snprintf(why, n, "the DLL was replaced while it was read"); return NULL; }
+    return dll;
+}
+// The last DLL whose LSFG 4 was refused, by the name of its folder (its contents), and why. A host asks again every few seconds, and a
+// refusal can take as long as making the parameters. The same DLL is read again after a minute: the reason may have been want of memory.
+#define L4_REFUSED_S 60.0
+static pthread_mutex_t l4_refused_mu = PTHREAD_MUTEX_INITIALIZER;
+static struct { char dll[20], why[200]; double until; } l4_refused;
+static const char *dll_name(const char *dir) { const char *last = strrchr(dir, '/'); return last ? last + 1 : dir; }
+static int l4_was_refused(const char *dir, char *why, size_t n) {
+    pthread_mutex_lock(&l4_refused_mu);
+    const int was = now_s() < l4_refused.until && !strcmp(l4_refused.dll, dll_name(dir));
+    if (was) snprintf(why, n, "%s", l4_refused.why);
+    pthread_mutex_unlock(&l4_refused_mu);
+    return was;
+}
+static void l4_refuse(const char *dir, const char *why) {
+    pthread_mutex_lock(&l4_refused_mu);
+    snprintf(l4_refused.dll, sizeof l4_refused.dll, "%s", dll_name(dir));
+    snprintf(l4_refused.why, sizeof l4_refused.why, "%s", why);
+    l4_refused.until = now_s() + L4_REFUSED_S;
+    pthread_mutex_unlock(&l4_refused_mu);
+}
+// LSFG 4's parameters: the file kept in the folder, else made from the DLL and kept. Without a DLL: the file (the engine checks it). NULL with the reason
+static uint8_t *l4_params(const char *dll_path, const char *dir, size_t *len, int *kept, char *why, size_t n) {
+    static const char name[] = "lsfg4_params.bin";
+    char path[PATH_MAX];
+    *kept = 0;
+    if (snprintf(path, sizeof path, "%s/%s", dir, name) >= (int)sizeof path) { snprintf(why, n, "the parameter folder's path is too long"); return NULL; }
+    if (!dll_path) {
+        uint8_t *b = read_file(path, len);
+        if (!b) snprintf(why, n, "no %s in the parameter folder (%s)", name, strerror(errno));
+        *kept = b != NULL;
+        return b;
+    }
+    if (l4_was_refused(dir, why, n)) return NULL;
+    size_t dll_len = 0;
+    unsigned char *dll = dll_read(dll_path, dir, &dll_len, why, n);
+    if (!dll) return NULL;
+    uint8_t *b = read_file(path, len);
+    if (b && !lsfg_npu_l4_check(b, *len, dll, dll_len)) *kept = 1;
+    else {
+        free(b); b = NULL;
+        if (!lsfg_npu_l4_present(dll, dll_len)) snprintf(why, n, "the DLL has no LSFG 4 (Lossless Scaling 3.3 or newer has it)");
+        else if (!lsfg_npu_l4_build(dll, dll_len, &b, len, why, n)) write_file(dir, name, b, *len);   // (not kept: made again next time)
+        if (!b) l4_refuse(dir, why);
+    }
+    free(dll);
+    return b;
+}
 // The DLL's decoded model: the one kept in the folder when it is this DLL's, else decoded and kept. NULL with the reason
 static lsfg_npu_model *dll_model(const char *dll_path, const char *dir, int *kept, char *why, size_t n) {
     static const char name[] = "lsfg_npu_model.bin";
     lsfg_npu_model *m = NULL;
     *kept = 0;
-    // (the folder first: seconds of decoding are not spent on what cannot be written)
-    if ((mkdir(dir, 0700) && errno != EEXIST) || access(dir, W_OK | X_OK)) { snprintf(why, n, "the parameter folder cannot be written (%s)", strerror(errno)); return NULL; }
     size_t dll_len = 0, len = 0;
-    unsigned char *dll = read_file(dll_path, &dll_len);
-    if (!dll) { snprintf(why, n, "the DLL cannot be read (%s)", strerror(errno)); return NULL; }
-    // (the folder was named before: what is made from another DLL must not go into it)
-    char key[20];
-    snprintf(key, sizeof key, "/%016llx", (unsigned long long)dll_hash(dll, dll_len));
-    const char *last = strrchr(dir, '/');
-    if (!last || strcmp(last, key)) { free(dll); snprintf(why, n, "the DLL was replaced while it was read"); return NULL; }
+    unsigned char *dll = dll_read(dll_path, dir, &dll_len, why, n);
+    if (!dll) return NULL;
     char path[PATH_MAX];
     unsigned char *saved = snprintf(path, sizeof path, "%s/%s", dir, name) < (int)sizeof path ? read_file(path, &len) : NULL;
     if (saved && !lsfg_npu_model_load(saved, len, dll, dll_len, 0, &m, why, n)) *kept = 1;
@@ -444,18 +502,27 @@ static int make_params(server *s, uint32_t w, uint32_t h) {
     else say(s, "no parameters for a %ux%u flow: %s", w, h, why);
     return ok;
 }
-int lsfg_npu_local_check_dll(const lsfg_npu_local_config *cfg, char *why, size_t n) {
+static int check_dll(const lsfg_npu_local_config *cfg, uint32_t model, char *why, size_t n) {
     char text[200] = "";
-    int kept = 0;
-    lsfg_npu_model *m = NULL;
+    int kept = 0, ok = 0;
     char dir[PATH_MAX];
-    if (cfg && cfg->dll_path && cfg->params_dir) { if (dll_dir(cfg->dll_path, cfg->params_dir, dir, sizeof dir, text, sizeof text)) m = dll_model(cfg->dll_path, dir, &kept, text, sizeof text); }
-    else snprintf(text, sizeof text, "no DLL or no parameter folder was given");
-    const int ok = m != NULL;
+    if (!cfg || !cfg->dll_path || !cfg->params_dir) snprintf(text, sizeof text, "no DLL or no parameter folder was given");
+    else if (!dll_dir(cfg->dll_path, cfg->params_dir, dir, sizeof dir, text, sizeof text)) ok = 0;
+    else if (model == LSFG_NPU_MODEL_4) {
+        size_t len = 0;
+        uint8_t *b = l4_params(cfg->dll_path, dir, &len, &kept, text, sizeof text);
+        ok = b != NULL;
+        free(b);
+    } else {
+        lsfg_npu_model *m = dll_model(cfg->dll_path, dir, &kept, text, sizeof text);
+        ok = m != NULL;
+        lsfg_npu_model_free(m);
+    }
     if (why && n) snprintf(why, n, "%s", ok ? "" : text);
-    lsfg_npu_model_free(m);
     return ok;
 }
+int lsfg_npu_local_check_dll(const lsfg_npu_local_config *cfg, char *why, size_t n) { return check_dll(cfg, LSFG_NPU_MODEL_3, why, n); }
+int lsfg_npu_local_check_dll_l4(const lsfg_npu_local_config *cfg, char *why, size_t n) { return check_dll(cfg, LSFG_NPU_MODEL_4, why, n); }
 
 // The engine's open, once its parameter file is read and just before its session: admitted (open_begin) and timed from
 // there; and once the unsigned process domain is granted, no handle's open if a kill went ahead meanwhile
@@ -472,16 +539,76 @@ static int net_open_gate(void *ctx, int at) {
     return 0;
 }
 
-// Prepares w x h: the block, the engine, READY's layout
-static int net_make(server *s, uint32_t w, uint32_t h) {
-    const double t0 = now_s();
-    s->w = w; s->h = h; s->no_params = s->flow_memory = 0;
+// params_dir becomes the DLL's own folder. 0: a line was said
+static int own_folder(server *s, uint32_t w, uint32_t h) {
     if (s->dll_path && !s->keyed) {   // (once per connection: the DLL may have been replaced since the last one)
         char dir[PATH_MAX], why[200] = "";
         char *d = s->dll_bad[0] ? NULL : dll_dir(s->dll_path, s->params_dir, dir, sizeof dir, why, sizeof why) ? strdup(dir) : NULL;
         if (!d) { if (why[0]) snprintf(s->dll_bad, sizeof s->dll_bad, "%s", why); say(s, "no parameters for a %ux%u flow: %s", w, h, s->dll_bad[0] ? s->dll_bad : "out of memory"); s->no_params = 1; return 0; }
         free(s->params_dir); s->params_dir = d; s->keyed = 1;
     }
+    return 1;
+}
+// The shared block of s->mem_size bytes, and the count of the DSP handle that will be opened for it. 0: a line was said
+static int block_make(server *s, uint32_t w, uint32_t h) {
+    if (s->mem_size > LSFG_NPU_LOCAL_MEM_MAX) { say(s, "%ux%u needs %zu bytes of shared memory: too much", w, h, s->mem_size); s->mem_size = 0; return 0; }
+    if (!handle_begin(&s->gen)) { say(s, "the DSP session killed after a call that did not return still has handles open: %ux%u not prepared", w, h); return 0; }
+    s->counted = 1;
+    // Omit TRY_MAP_STATIC when fastrpc_mmap is available: persistent slot 0 maps the fd once for the session
+    // directly via fastrpc_mmap + HAP_mmap_get (TRY_MAP_STATIC causes fastrpc_mmap to return AEE_EFAILED).
+    const int use_static = s->map_static && !(s->rpc->fastrpc_mmap && s->rpc->fastrpc_munmap);
+    s->mem = s->rpc->mem_alloc(LSFG_NPU_RPCMEM_HEAP_SYSTEM,
+                               LSFG_NPU_RPCMEM_DEFAULT_FLAGS | (use_static ? LSFG_NPU_RPCMEM_TRY_MAP_STATIC : 0u),
+                               (int)s->mem_size);
+    s->fd = s->mem ? s->rpc->mem_to_fd(s->mem) : -1;
+    if (!s->mem || s->fd < 0) { say(s, "rpcmem refused %zu bytes", s->mem_size); if (s->mem) s->rpc->mem_free(s->mem); s->mem = NULL; s->fd = -1; return 0; }
+    memset(s->mem, 0, s->mem_size);
+    return 1;
+}
+// The engine: LSFG 3.1's from its parameter file, or LSFG 4's from its parameters. 0: a line was said
+static int engine_make(server *s, uint32_t w, uint32_t h, const char *params, const uint8_t *blob, size_t blob_len) {
+    lsfg_npu_engine_options fo;
+    lsfg_npu_engine_default_options(&fo);
+    fo.threads = 0;      // auto-scale from TFB_INFO hvx128 (up to 6 HVX threads)
+    fo.out_f16 = 1;      // convert motion outputs to IEEE FP16 directly on HVX
+    s->cur_corner = s->corner >= 0 ? s->corner : 2;   // auto starts at NOM_PLUS (2)
+    s->corner_cool = 0; s->corner_t2_active = 0;
+    fo.corner = s->cur_corner; fo.allow_sleep = s->allow_sleep;
+    fo.matrix_unit = s->matrix_unit;
+    char err[200] = {0};
+    open_gate g = {s, 2, 0};
+    int pipeline_rc = 0;
+    const int rc = blob ? lsfg_npu_engine_open_l4(s->rpc, &s->eng, (int)w, (int)h, blob, blob_len, &fo, net_open_gate, &g, &pipeline_rc, err, sizeof err)
+                        : lsfg_npu_engine_open_frame_gated(s->rpc, &s->eng, (int)w, (int)h, params, &fo, net_open_gate, &g, &pipeline_rc, err, sizeof err);
+    if (g.entered == 1) { call_end(s); open_done(&s->opening); }
+    if (g.entered == 0 || g.entered == -1) {
+        say(s, g.entered ? "another DSP open is still under way: %ux%u not prepared" : "the DSP session was killed while %ux%u was being prepared: not opened", w, h);
+        return 0;
+    }
+    if (g.killed || (g.entered == 1 && handle_dead(s->gen))) { say(s, "the DSP session was killed while %ux%u was being opened: not opened", w, h); return 0; }
+    if (rc) {
+        say(s, "the engine's frame pipeline did not open for %ux%u (%d: %s)", w, h, rc, err);
+        s->flow_memory = pipeline_rc == LSFG_NPU_FAIL_FLOW_MEMORY;
+        s->eng = NULL;
+        return 0;
+    }
+    return 1;
+}
+// The block mapped into the DSP session once, where that is wanted and works (else it goes with every call)
+static void block_map(server *s) {
+    s->slot0_mapped = 0; s->frun_fd_ok = 0; s->t2_ok = 0;
+    if (!s->map_static || !lsfg_npu_engine_supports_fd(s->eng)) return;
+    call_begin(s);
+    const int mrc = lsfg_npu_engine_fd_map(s->eng, 0, s->fd, s->mem, s->mem_size, NULL, NULL);
+    call_end(s);
+    if (mrc == 0) { s->slot0_mapped = 1; s->frun_fd_ok = 1; }
+}
+
+// Prepares w x h: the block, the engine, READY's layout
+static int net_make(server *s, uint32_t w, uint32_t h) {
+    const double t0 = now_s();
+    s->w = w; s->h = h; s->no_params = s->flow_memory = 0;
+    if (!own_folder(s, w, h)) return 0;
     char params[PATH_MAX];
     if (snprintf(params, sizeof params, "%s/frame_params_%ux%u.bin", s->params_dir, w, h) >= (int)sizeof params) { say(s, "the parameter folder's path is too long"); return 0; }
     const int have = !access(params, R_OK);
@@ -527,57 +654,16 @@ static int net_make(server *s, uint32_t w, uint32_t h) {
     s->bac_out_cap = (size_t)512 * 1024;
     off += s->bac_out_cap;
     s->mem_size = round_up(off + s->page, s->page);   // (a page past the last output: the engine's vector stores may run past a row's end)
-    if (s->mem_size > LSFG_NPU_LOCAL_MEM_MAX) { say(s, "%ux%u needs %zu bytes of shared memory: too much", w, h, s->mem_size); s->mem_size = 0; return 0; }
-    if (!handle_begin(&s->gen)) { say(s, "the DSP session killed after a call that did not return still has handles open: %ux%u not prepared", w, h); return 0; }
-    s->counted = 1;
-    // Omit TRY_MAP_STATIC when fastrpc_mmap is available: persistent slot 0 maps the fd once for the session
-    // directly via fastrpc_mmap + HAP_mmap_get (TRY_MAP_STATIC causes fastrpc_mmap to return AEE_EFAILED).
-    const int use_static = s->map_static && !(s->rpc->fastrpc_mmap && s->rpc->fastrpc_munmap);
-    s->mem = s->rpc->mem_alloc(LSFG_NPU_RPCMEM_HEAP_SYSTEM,
-                               LSFG_NPU_RPCMEM_DEFAULT_FLAGS | (use_static ? LSFG_NPU_RPCMEM_TRY_MAP_STATIC : 0u),
-                               (int)s->mem_size);
-    s->fd = s->mem ? s->rpc->mem_to_fd(s->mem) : -1;
-    if (!s->mem || s->fd < 0) { say(s, "rpcmem refused %zu bytes", s->mem_size); if (s->mem) s->rpc->mem_free(s->mem); s->mem = NULL; s->fd = -1; return 0; }
-    memset(s->mem, 0, s->mem_size);
-    lsfg_npu_engine_options fo;
-    lsfg_npu_engine_default_options(&fo);
-    fo.threads = 0;      // auto-scale from TFB_INFO hvx128 (up to 6 HVX threads)
-    fo.out_f16 = 1;      // convert motion outputs to IEEE FP16 directly on HVX
-    s->cur_corner = s->corner >= 0 ? s->corner : 2;   // auto starts at NOM_PLUS (2)
-    s->corner_cool = 0; s->corner_t2_active = 0;
-    fo.corner = s->cur_corner; fo.allow_sleep = s->allow_sleep;
-    fo.sleep_latency = 0; fo.duty_active_ms = 0; fo.duty_period_ms = 0;
-    char err[200] = {0};
-    open_gate g = {s, 2, 0};
-    int pipeline_rc = 0;
-    int rc = lsfg_npu_engine_open_frame_gated(s->rpc, &s->eng, (int)w, (int)h, params, &fo, net_open_gate, &g, &pipeline_rc, err, sizeof err);
-    if (g.entered == 1) { call_end(s); open_done(&s->opening); }
-    if (g.entered == 0 || g.entered == -1) {
-        say(s, g.entered ? "another DSP open is still under way: %ux%u not prepared" : "the DSP session was killed while %ux%u was being prepared: not opened", w, h);
-        return 0;
-    }
-    if (g.killed || (g.entered == 1 && handle_dead(s->gen))) { say(s, "the DSP session was killed while %ux%u was being opened: not opened", w, h); return 0; }
-    if (rc) {
-        say(s, "the engine's frame pipeline did not open for %ux%u (%d: %s)", w, h, rc, err);
-        s->flow_memory = pipeline_rc == LSFG_NPU_FAIL_FLOW_MEMORY;
-        s->eng = NULL;
-        return 0;
-    }
+    if (!block_make(s, w, h)) return 0;
+    if (!engine_make(s, w, h, params, NULL, 0)) return 0;
     int fw[7], fh[7], bw[6], bh[6];
     lsfg_npu_engine_sizes(s->eng, fw, fh, bw, bh);
     int fits = 1;
     for (int l = 0; l < LSFG_NPU_LEVELS; l++) fits = fits && (uint32_t)fw[l] == ow[l] && (uint32_t)fh[l] == oh[l];
     for (int k = 0; k < LSFG_NPU_BETAS; k++) fits = fits && (uint32_t)bw[k] == s->beta[k].w && (uint32_t)bh[k] == s->beta[k].h;
     if (!fits) { say(s, "the engine's level sizes for %ux%u are not the protocol's", w, h); return 0; }
-    // Persistent rpcmem DMA-BUF slot 0 (only when map_static is enabled) and Tier 2 capability probe.
-    s->slot0_mapped = 0; s->frun_fd_ok = 0; s->t2_ok = 0;
+    block_map(s);
     if (lsfg_npu_engine_supports_fd(s->eng)) {
-        if (s->map_static) {
-            call_begin(s);
-            const int mrc = lsfg_npu_engine_fd_map(s->eng, 0, s->fd, s->mem, s->mem_size, NULL, NULL);
-            call_end(s);
-            if (mrc == 0) { s->slot0_mapped = 1; s->frun_fd_ok = 1; }
-        }
         call_begin(s);
         s->t2_ok = lsfg_npu_engine_probe_tier2(s->eng);
         call_end(s);
@@ -607,11 +693,60 @@ static int net_make(server *s, uint32_t w, uint32_t h) {
     if (s->mult_bits)
         say(s, "the parameter file has the timestamps of%s%s%s: a game frame there is the frame call and one more call for each further generated frame",
             (s->mult_bits >> 3) & 1 ? " x3" : "", (s->mult_bits >> 4) & 1 ? " x4" : "", s->mult_bits >> 5 ? " (and higher)" : "");
-    say(s, "prepared %ux%u in %.0f ms: %d HVX threads, %u MB VTCM, out_f16 %d, fd_slot0 %d, tier2 %d, %zu bytes shared (rpcmem, mapped %s); corner %d%s, sleep between calls %s",
+    say(s, "prepared %ux%u in %.0f ms: %d HVX threads, %u MB VTCM, out_f16 %d, fd_slot0 %d, tier2 %d, %zu bytes shared (rpcmem, mapped %s); corner %d%s%s, sleep between calls %s",
         w, h, (now_s() - t0) * 1e3, lsfg_npu_engine_threads(s->eng), (unsigned)(lsfg_npu_engine_vtcm_bytes(s->eng) >> 20),
         lsfg_npu_engine_out_f16(s->eng), s->slot0_mapped, s->t2_ok,
         s->mem_size, s->map_static ? "once for the session if FastRPC can" : "by the call", s->cur_corner, s->corner < 0 ? " (auto)" : "",
-        s->allow_sleep ? "allowed" : "off");
+        lsfg_npu_engine_power_rc(s->eng) ? " refused (the DSP chooses its clocks)" : "", s->allow_sleep ? "allowed" : "off");
+    s->made = 1;
+    return 1;
+}
+
+// LSFG 4's next image in the block, and its region in READY
+static int l4_image(server *s, region_t *b, lsfg_npu_region *r, size_t *off, const char *name, int level, uint32_t ch, uint32_t bytes) {
+    shape(b, name, lsfg_npu_l4_size(s->h, level), lsfg_npu_l4_size(s->w, level), ch, bytes, bytes == 1 ? 1.0f / 255.0f : 1.0f, 0);
+    b->bytes = (size_t)lsfg_npu_l4_pitch(b->w, ch * bytes) * b->h;
+    b->off = *off; *off += b->bytes;
+    return region(b, r, ch, bytes);
+}
+// Prepares w x h for LSFG 4
+static int net_make_l4(server *s, uint32_t w, uint32_t h) {
+    const double t0 = now_s();
+    s->w = w; s->h = h; s->model = LSFG_NPU_MODEL_4; s->no_params = s->flow_memory = 0;
+    if (!own_folder(s, w, h)) return 0;
+    env_once(s->dsp_dir);   // (before the transport library is loaded: a library may read the path then)
+    if (!provider(s)) return 0;
+    char why[200] = "";
+    size_t len = 0; int kept = 0;
+    uint8_t *blob = l4_params(s->dll_path, s->params_dir, &len, &kept, why, sizeof why);
+    if (!blob) { say(s, "no parameters for LSFG 4: %s", why); s->no_params = 1; return 0; }
+    lsfg_npu_msg *L = &s->lay;
+    memset(L, 0, sizeof *L);
+    size_t off = 0;
+    s->l4_levels = lsfg_npu_l4_levels(w, h);
+    int ok = 1;
+    for (int l = 0; l < s->l4_levels; l++) ok = ok && l4_image(s, &s->l4_mip[l], &L->l4_mip[l], &off, "mip", l, 4, 1);
+    off = round_up(off + LSFG_NPU_LOCAL_ROOM, s->page);   // (the outputs on their own page: the two regions are mapped separately when the block is not)
+    static const char *const names[LSFG_NPU_L4_OUTS] = {"flowAf", "flowAb", "flowBf", "flowBb", "blend1f", "blend1b", "blend2f", "blend2b", "movedf", "movedb", "mask"};
+    for (int k = 0; k < LSFG_NPU_L4_OUTS; k++) {
+        int l; uint32_t ch, bytes;
+        lsfg_npu_l4_form(k, &l, &ch, &bytes);
+        ok = ok && l4_image(s, &s->l4_out[k], &L->l4_out[k], &off, names[k], l, ch, bytes);
+    }
+    s->mem_size = round_up(off, s->page);
+    ok = ok && block_make(s, w, h) && engine_make(s, w, h, NULL, blob, len);
+    free(blob);
+    if (!ok) return 0;
+    if (lsfg_npu_engine_levels(s->eng) != s->l4_levels) { say(s, "the engine's pyramid for %ux%u has %d levels, not %d", w, h, lsfg_npu_engine_levels(s->eng), s->l4_levels); return 0; }
+    block_map(s);
+    L->magic = LSFG_NPU_MAGIC; L->version = LSFG_NPU_VERSION; L->type = LSFG_NPU_READY; L->w = w; L->h = h; L->mem_size = s->mem_size;
+    L->plan = 1u << LSFG_NPU_PLAN_L4;
+    L->t2[0] = lsfg_npu_engine_threads(s->eng);
+    s->l4_unit = lsfg_npu_engine_matrix_unit(s->eng);
+    say(s, "prepared LSFG 4 at %ux%u in %.0f ms: parameters %s, %d HVX threads, matrix unit %s, %u MB VTCM, fd_slot0 %d, %zu bytes shared (rpcmem, mapped %s); corner %d%s%s, sleep between calls %s", w, h,
+        (now_s() - t0) * 1e3, kept ? "as kept" : "made from the DLL", lsfg_npu_engine_threads(s->eng), lsfg_npu_engine_matrix_unit_text(s->l4_unit), (unsigned)(lsfg_npu_engine_vtcm_bytes(s->eng) >> 20), s->slot0_mapped, s->mem_size,
+        s->map_static ? "once for the session if FastRPC can" : "by the call", s->cur_corner, s->corner < 0 ? " (auto)" : "",
+        lsfg_npu_engine_power_rc(s->eng) ? " refused (the DSP chooses its clocks)" : "", s->allow_sleep ? "allowed" : "off");
     s->made = 1;
     return 1;
 }
@@ -687,10 +822,55 @@ static int run_frame_fd(server *s, int lean, int flags, int gen_only, int64_t *s
     return lsfg_npu_engine_frame_fd(s->eng, in_slot, in_off, in_len, out_slot, out_off, out_len, offs, flags, st, TFF_ST_N);
 }
 
-// One game frame (its flow inputs are in the block); ts: the generated frame's timestamp (0 or 1/2: the plain call)
-static int net_run_frame(server *s, uint32_t plan, uint32_t frame, lsfg_npu_msg *d, uint32_t ts) {
+// The frame's place in the run of consecutive ones; 1: it starts one
+static uint32_t history_next(server *s, uint32_t frame) {
     s->history = s->history && frame == s->last_frame + 1 ? (s->history < 1000000 ? s->history + 1 : s->history) : 1;
     s->last_frame = frame;
+    return s->history;
+}
+// The host's word about its room, once a frame that gave motion
+static void word_count(server *s) {
+    if (s->word_wait_ms < 0 || s->word_idle_ms < 0) return;
+    const double left = s->word_wait_ms + s->word_idle_ms;
+    s->word_n++; s->word_wait_s += s->word_wait_ms; s->word_idle_s += s->word_idle_ms; if (left < s->word_least_ms) s->word_least_ms = left;
+}
+// One game frame of LSFG 4 (its pyramid is in the block). stats: TFF_ST_N, may be NULL
+static int net_run_l4(server *s, uint32_t frame, lsfg_npu_msg *d, int64_t *stats) {
+    const int flags = history_next(s, frame) == 1 ? TFR_RESET : 0;
+    const region_t *lm = &s->l4_mip[s->l4_levels - 1], *lo = &s->l4_out[LSFG_NPU_L4_OUTS - 1];
+    const size_t ilo = s->l4_mip[0].off, in_len = lm->off + lm->bytes - ilo, olo = s->l4_out[0].off, out_len = lo->off + lo->bytes - olo;
+    int offs[TFL_OFFS_N];
+    for (int i = 0; i < TFL_OFFS_N; i++) offs[i] = -1;
+    for (int l = 0; l < s->l4_levels; l++) offs[TFL_OFF_MIP0 + l] = (int)(s->l4_mip[l].off - ilo);
+    for (int k = 0; k < LSFG_NPU_L4_OUTS; k++) offs[TFL_OFF_OUT0 + k] = (int)(s->l4_out[k].off - olo);
+    int64_t st0[TFF_ST_N], *st = stats ? stats : st0;
+    memset(st, 0, TFF_ST_N * sizeof *st);
+    const double t0 = now_s();
+    call_begin(s);
+    int rc = LSFG_NPU_AEE_EUNSUPPORTED;
+    if (s->slot0_mapped && s->frun_fd_ok) {
+        rc = lsfg_npu_engine_frame_fd(s->eng, 0, (int)ilo, (int)in_len, 0, (int)olo, (int)out_len, offs, flags, st, TFF_ST_N);
+        if (rc == LSFG_NPU_AEE_EUNSUPPORTED) s->frun_fd_ok = 0;
+    }
+    if (!s->slot0_mapped || !s->frun_fd_ok) rc = lsfg_npu_engine_l4(s->eng, s->mem + ilo, in_len, s->mem + olo, out_len, offs, flags, st);
+    call_end(s);
+    const double dt = now_s() - t0;
+    if (rc) { say(s, "LSFG 4's frame call failed (0x%x)", (unsigned)rc); s->history = 0; return 0; }
+    s->pre_runs++;
+    if (st[TFL_ST_UNIT] != s->l4_unit) { s->l4_unit = (int)st[TFL_ST_UNIT]; say(s, "from frame %u on the matrix unit is %s: the vector units do its work", frame, lsfg_npu_engine_matrix_unit_text(s->l4_unit)); }
+    if (!st[TFR_ST_RAN]) s->history = 1;   // (also where the engine started afresh by itself)
+    d->history = s->history; d->has_motion = st[TFR_ST_RAN] ? 1 : 0;
+    d->exec_us[1] = (uint32_t)(dt * 1e6);
+    if (d->has_motion) {
+        s->flow_runs++; s->frame_s += dt; if (dt > s->frame_max) s->frame_max = dt; s->flow_dsp_s += (double)st[TFF_ST_TOTAL] / 19.2e6;
+        word_count(s);
+        adapt_corner(s, 0, dt * 1e3);
+    }
+    return 1;
+}
+// One game frame (its flow inputs are in the block); ts: the generated frame's timestamp (0 or 1/2: the plain call)
+static int net_run_frame(server *s, uint32_t plan, uint32_t frame, lsfg_npu_msg *d, uint32_t ts) {
+    history_next(s, frame);
     const uint8_t *mips[LSFG_NPU_LEVELS]; uint8_t *outs[3]; uint8_t *halves[2 * LSFG_NPU_LEVELS]; uint8_t *masks[LSFG_NPU_BETAS];
     for (int l = 0; l < LSFG_NPU_LEVELS; l++) { mips[l] = s->mem + s->mip[l].off; halves[2 * l] = s->mem + s->alpha[l][0].off; halves[2 * l + 1] = s->mem + s->alpha[l][1].off; }
     for (int i = 0; i < 3; i++) outs[i] = s->mem + s->motion[i].off;
@@ -727,11 +907,7 @@ static int net_run_frame(server *s, uint32_t plan, uint32_t frame, lsfg_npu_msg 
     }
     d->has_motion = st[TFR_ST_RAN] ? 1 : 0;
     d->history = s->history;
-    if (st[TFR_ST_RAN] && s->word_wait_ms >= 0 && s->word_idle_ms >= 0) {
-        const double left = s->word_wait_ms + s->word_idle_ms;
-        s->word_n++; s->word_wait_s += s->word_wait_ms; s->word_idle_s += s->word_idle_ms; if (left < s->word_least_ms) s->word_least_ms = left;
-    }
-    if (st[TFR_ST_RAN]) adapt_corner(s, 0, dt * 1e3);
+    if (st[TFR_ST_RAN]) { word_count(s); adapt_corner(s, 0, dt * 1e3); }
     return 1;
 }
 // An AGAIN RUN (run_kind_of has checked it): gamma and delta again on the frame call's pair at ts. At 1/2 without a
@@ -788,6 +964,7 @@ static int net_run_t2(server *s, const lsfg_npu_msg *m, lsfg_npu_msg *d) {
     if (real_rot_slot != -1 && !t2_slot_ok(s, real_rot_slot)) return 0;
     const int req_bits = args[TFG_ARG_FLAGS] & (TFG_DO_MIPMAPS | TFG_DO_GENERATE | TFG_CACHE_INV_CUR | TFG_CACHE_INV_PREV | TFG_CACHE_FLUSH_OUT | TFG_DO_BACTERIA);
     int flags = req_bits;
+    if (cur_slot < 0) return 0;   // (before the history moves: a frame the engine never sees is not a neighbour of the next)
     if (!again) {
         s->history = s->history && m->frame == s->last_frame + 1 ? (s->history < 1000000 ? s->history + 1 : s->history) : 1;
         s->last_frame = m->frame;
@@ -797,9 +974,8 @@ static int net_run_t2(server *s, const lsfg_npu_msg *m, lsfg_npu_msg *d) {
             args[TFG_ARG_PREV_SLOT] = -1;
             args[TFG_ARG_OUT_SLOT] = -1;
         }
-        if (cur_slot < 0) return 0;
     } else {
-        if (prev_slot < 0 || cur_slot < 0 || out_slot < 0) return 0;
+        if (prev_slot < 0 || out_slot < 0) return 0;
         flags = (flags & (TFG_DO_GENERATE | TFG_CACHE_FLUSH_OUT | TFG_DO_BACTERIA)) | TFR_GEN_ONLY | TFG_DO_GENERATE;
         args[TFG_ARG_REAL_ROT_SLOT] = -1;
         args[TFG_ARG_REAL_ROT_STRIDE] = 0;
@@ -857,6 +1033,7 @@ static void stats(server *s, const char *what) {
         snprintf(eng, sizeof eng, " (one engine call a frame: mean %.2f ms, worst %.2f, %.2f on the DSP%s)", s->frame_s / (double)s->flow_runs * 1e3, s->frame_max * 1e3,
                  s->flow_dsp_s / (double)s->flow_runs * 1e3, word);
     }
+    if (s->model == LSFG_NPU_MODEL_4) { say(s, "%s after %llu frames of LSFG 4%s", what, (unsigned long long)s->pre_runs, eng); return; }
     say(s, "%s after %llu frames: alpha and beta mean %.2f ms, worst %.2f ms; gamma and delta%s %llu times, mean %.2f ms, worst %.2f ms", what, (unsigned long long)s->pre_runs,
         s->pre_s / (double)s->pre_runs * 1e3, s->pre_max * 1e3, eng, (unsigned long long)s->flow_runs, s->flow_runs ? s->flow_s / (double)s->flow_runs * 1e3 : 0.0, s->flow_max * 1e3);
     if (s->again_runs)
@@ -1007,13 +1184,15 @@ static void *serve(void *arg) {
         }
         if (m.type != LSFG_NPU_T2_MAP && in_fd >= 0) { close(in_fd); in_fd = -1; }
         if (m.type == LSFG_NPU_HELLO) {
-            if (m.w < LSFG_NPU_LOCAL_FLOW_MIN || m.h < LSFG_NPU_LOCAL_FLOW_MIN || m.w > LSFG_NPU_LOCAL_FLOW_MAX || m.h > LSFG_NPU_LOCAL_FLOW_MAX) { fail(fd, 0, 1, 0, 0); continue; }
+            const int l4 = m.plan == LSFG_NPU_MODEL_4;
+            const uint32_t least = l4 ? LSFG_NPU_LOCAL_L4_FLOW_MIN : LSFG_NPU_LOCAL_FLOW_MIN;
+            if ((!l4 && m.plan != LSFG_NPU_MODEL_3) || m.w < least || m.h < least || m.w > LSFG_NPU_LOCAL_FLOW_MAX || m.h > LSFG_NPU_LOCAL_FLOW_MAX) { fail(fd, 0, 1, 0, 0); continue; }
             atomic_store(&s->hello_until, now_ms() + LSFG_NPU_HELLO_TIMEOUT_MS);
-            if (s->made && (s->w != m.w || s->h != m.h || (s->counted && handle_dead(s->gen)))) net_free(s);
-            if (!s->made && !net_make(s, m.w, m.h)) {
+            if (s->made && (s->w != m.w || s->h != m.h || s->model != m.plan || (s->counted && handle_dead(s->gen)))) net_free(s);
+            if (!s->made && !(l4 ? net_make_l4(s, m.w, m.h) : net_make(s, m.w, m.h))) {
                 net_free(s);
                 uint32_t ow = 0, oh = 0;
-                if (s->no_params) frame_offer(s, m.w, m.h, &ow, &oh);
+                if (s->no_params && !l4) frame_offer(s, m.w, m.h, &ow, &oh);
                 if (ow && (ow != m.w || oh != m.h)) say(s, "offered a %ux%u flow instead of %ux%u", ow, oh, m.w, m.h); else ow = oh = 0;
                 if (atomic_exchange(&s->hello_until, 0) < 0) break;
                 fail(fd, 0, s->flow_memory ? LSFG_NPU_FAIL_FLOW_MEMORY : 2, ow, oh);
@@ -1038,9 +1217,11 @@ static void *serve(void *arg) {
             // an engine from before a kill is dead: closed now (FAIL 3), and opened again by the next HELLO
             if (s->made && s->counted && handle_dead(s->gen)) { say(s, "the DSP session was killed: the engine is closed until the next HELLO"); net_free(s); }
             // what it asks for, decided before anything changes: a timestamp not offered, an AGAIN on another pair, an unknown plan are refused
-            const enum run_kind kind = s->made ? run_kind_of(m.plan, m.frame, m.status, &s->rs) : RUN_REFUSE;
+            const int l4 = s->made && s->model == LSFG_NPU_MODEL_4;
+            const enum run_kind kind = s->made && !l4 ? run_kind_of(m.plan, m.frame, m.status, &s->rs) : RUN_REFUSE;
             int ran = 0;
-            if (kind == RUN_FRAME || kind == RUN_FRAME_TS) ran = net_run_frame(s, m.plan, m.frame, &d, m.status);
+            if (l4) ran = m.plan == LSFG_NPU_PLAN_L4 && !m.status && net_run_l4(s, m.frame, &d, NULL);
+            else if (kind == RUN_FRAME || kind == RUN_FRAME_TS) ran = net_run_frame(s, m.plan, m.frame, &d, m.status);
             else if (kind == RUN_AGAIN_HALF || kind == RUN_AGAIN_TS) ran = net_run_again(s, m.status, &d);
             if (!ran) { fail(fd, m.seq, 3, 0, 0); continue; }
             send_msg(fd, &d, -1);
@@ -1175,7 +1356,7 @@ static void *serve(void *arg) {
 
 void lsfg_npu_local_config_init(lsfg_npu_local_config *c) {
     memset(c, 0, sizeof *c);
-    c->corner = -1; c->map_static = 1; c->allow_sleep = 0;
+    c->corner = -1; c->map_static = 1; c->allow_sleep = 0; c->matrix_unit = 1;
 }
 
 int lsfg_npu_local_connect(const lsfg_npu_local_config *cfg) {
@@ -1183,7 +1364,7 @@ int lsfg_npu_local_connect(const lsfg_npu_local_config *cfg) {
     if (!s) return -1;
     int sv[2];
     if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv)) { const int e = errno; server_free(s); errno = e; return -1; }
-    // the client's end does not block, as a connection to the external service does not
+    // the client's end does not block
     const int fl = fcntl(sv[0], F_GETFL);
     if (fl < 0 || fcntl(sv[0], F_SETFL, fl | O_NONBLOCK)) { const int e = errno; close(sv[0]); close(sv[1]); server_free(s); errno = e; return -1; }
     s->sock = sv[1];
@@ -1200,9 +1381,9 @@ int lsfg_npu_local_connect(const lsfg_npu_local_config *cfg) {
     return sv[0];
 }
 
-lsfg_npu *lsfg_npu_local_open(void *ctx, uint32_t w, uint32_t h) {
+lsfg_npu *lsfg_npu_local_open(void *ctx, uint32_t w, uint32_t h, uint32_t model) {
     const int fd = lsfg_npu_local_connect((const lsfg_npu_local_config *)ctx);
-    return fd < 0 ? NULL : lsfg_npu_open_fd(fd, w, h);
+    return fd < 0 ? NULL : lsfg_npu_open_fd(fd, w, h, model);
 }
 
 // ---------- The probe ----------
@@ -1416,6 +1597,7 @@ int lsfg_npu_local_selftest(const lsfg_npu_local_config *cfg, uint32_t w, uint32
         lsfg_npu_msg d;
         memset(&d, 0, sizeof d);
         ok = net_run_frame(s, (uint32_t)plan, (uint32_t)i, &d, ts1);
+        if (ok && i > 0 && plan != LSFG_NPU_PLAN_PRE && !d.has_motion) { say(s, "frame %d: the engine generated no motion", i); ok = 0; }
         if (ok && mult > 2) {
             ntsums = 0;
             if (d.has_motion) {
@@ -1445,8 +1627,78 @@ int lsfg_npu_local_selftest(const lsfg_npu_local_config *cfg, uint32_t w, uint32
         say(s, "frame pipeline (plan %d): the whole frame in one call, mean %.2f ms, worst %.2f ms over %llu frames (%.2f ms of it on the DSP)", plan, s->frame_s / (double)s->flow_runs * 1e3,
             s->frame_max * 1e3, (unsigned long long)s->flow_runs, s->flow_dsp_s / (double)s->flow_runs * 1e3);
     say(s, "self-test %ux%u: %s; alpha and beta mean %.2f ms, best %.2f, worst %.2f over %d frames; gamma and delta mean %.2f ms, best %.2f, worst %.2f over %d; sums %08x %08x", w, h,
-        ok ? "ok" : "FAILED", cnt[0] ? sum[0] / cnt[0] / 1e3 : 0.0, best[0] / 1e3, s->pre_max * 1e3, cnt[0], cnt[1] ? sum[1] / cnt[1] / 1e3 : 0.0, cnt[1] ? best[1] / 1e3 : 0.0,
+        ok ? "ok" : "FAILED", cnt[0] ? sum[0] / cnt[0] / 1e3 : 0.0, cnt[0] ? best[0] / 1e3 : 0.0, s->pre_max * 1e3, cnt[0], cnt[1] ? sum[1] / cnt[1] / 1e3 : 0.0, cnt[1] ? best[1] / 1e3 : 0.0,
         s->flow_max * 1e3, cnt[1], sa, sm);
+    server_free(s);
+    return ok ? 0 : 1;
+}
+
+static void pattern_l4(server *s, uint32_t frame) {   // the same picture in colour; each level the average of the one before it
+    for (int l = 0; l < s->l4_levels; l++) {
+        const region_t *r = &s->l4_mip[l];
+        const size_t pitch = lsfg_npu_l4_pitch(r->w, 4), up = l ? lsfg_npu_l4_pitch(s->l4_mip[l - 1].w, 4) : 0;
+        uint8_t *p = s->mem + r->off; const uint8_t *q = l ? s->mem + s->l4_mip[l - 1].off : NULL;
+        const uint32_t qw = l ? s->l4_mip[l - 1].w - 1 : 0, qh = l ? s->l4_mip[l - 1].h - 1 : 0;
+        for (uint32_t y = 0; y < r->h; y++)
+            for (uint32_t x = 0; x < r->w; x++)
+                for (uint32_t c = 0; c < 4; c++) {
+                    if (!l) {
+                        const uint32_t u = (x + frame * 3) >> 2, v = y >> 2;
+                        p[y * pitch + 4 * x + c] = c == 3 ? 255 : (uint8_t)(((u * 7) ^ (v * 13)) + (u >> 3) * (v >> 4) + 40 * c);
+                    } else {
+                        const uint32_t x0 = 2 * x, x1 = x0 < qw ? x0 + 1 : qw, y0 = 2 * y, y1 = y0 < qh ? y0 + 1 : qh;
+                        p[y * pitch + 4 * x + c] = (uint8_t)((q[y0 * up + 4 * x0 + c] + q[y0 * up + 4 * x1 + c] + q[y1 * up + 4 * x0 + c] + q[y1 * up + 4 * x1 + c] + 2) >> 2);
+                    }
+                }
+    }
+}
+int lsfg_npu_local_selftest_l4(const lsfg_npu_local_config *cfg, uint32_t w, uint32_t h, int runs, char *report, size_t n) {
+    static const char *const names[TFL_PASSES] = TFL_PASS_NAMES;
+    if (report && n) report[0] = 0;
+    server *s = server_new(cfg);
+    if (!s) {
+        if (report && n) snprintf(report, n, "self-test: the configuration is not usable (%s)\n", strerror(errno));
+        return 2;
+    }
+    s->report = report; s->report_n = report ? n : 0;
+    if (w < LSFG_NPU_LOCAL_L4_FLOW_MIN || h < LSFG_NPU_LOCAL_L4_FLOW_MIN || w > LSFG_NPU_LOCAL_FLOW_MAX || h > LSFG_NPU_LOCAL_FLOW_MAX || runs < 1) { say(s, "%ux%u is not a flow size this service takes, or no runs were asked for", w, h); server_free(s); return 2; }
+    if (!net_make_l4(s, w, h)) { server_free(s); return 1; }
+    int ok = 1, cnt = 0, on_unit = 0, left = 0; double sum = 0, dsp = 0, best = 1e9, worst = 0, idle = 0, unit = 0, lock = 0, pass[TFL_PASSES] = {0};
+    for (int i = 0; i < runs && ok; i++) {
+        pattern_l4(s, (uint32_t)i);
+        lsfg_npu_msg d;
+        int64_t st[TFF_ST_N];
+        memset(&d, 0, sizeof d);
+        const int had = s->l4_unit;
+        ok = net_run_l4(s, (uint32_t)i, &d, st) && d.has_motion == (i > 0 && s->l4_unit == had);
+        if (ok && st[TFL_ST_UNIT] == TFL_UNIT_USED) { on_unit++; unit += (double)st[TFL_ST_UNIT_TICKS] / 19200.0; lock += (double)st[TFL_ST_UNIT_LOCK] / 19.2; }
+        if (ok) left = (int)st[TFL_ST_UNIT_LEFT];
+        if (ok && i >= (runs > 20 ? 10 : 1)) {
+            const double ms = d.exec_us[1] / 1e3;
+            cnt++; sum += ms; if (ms < best) best = ms; if (ms > worst) worst = ms;
+            dsp += (double)st[TFF_ST_TOTAL] / 19200.0; idle += (double)st[TFR_ST_IDLE] / 19200.0;
+            for (int k = 0; k < TFL_PASSES; k++) pass[k] += (double)st[TFL_ST_PASS0 + k] / 19200.0;
+        }
+        sleep_us(2000);   // the gap a game leaves before the next frame
+    }
+    // FNV-1a of each image's pixels, without the rows' padding
+    char sums[LSFG_NPU_L4_OUTS * 9 + 1] = "", line[512] = "";
+    for (int k = 0; k < LSFG_NPU_L4_OUTS; k++) {
+        const region_t *r = &s->l4_out[k];
+        uint32_t v = 2166136261u;
+        for (uint32_t y = 0; y < r->h; y++) { const uint8_t *q = s->mem + r->off + (size_t)y * lsfg_npu_l4_pitch(r->w, r->ch * r->bpv); for (uint32_t x = 0; x < r->w * r->ch * r->bpv; x++) v = (v ^ q[x]) * 16777619u; }
+        snprintf(sums + 9 * k, sizeof sums - 9 * (size_t)k, " %08x", v);
+    }
+    if (cnt) {
+        size_t at = 0;
+        for (int k = 0; k < TFL_PASSES; k++) at += (size_t)snprintf(line + at, sizeof line - at, " %s %.2f", names[k], pass[k] / cnt);
+        say(s, "LSFG 4, worker ms a frame by pass:%s; waiting for work %.2f", line, idle / cnt);
+    }
+    char with[160];
+    if (on_unit) snprintf(with, sizeof with, "in %d of %d frames, busy %.2f ms of one, there after %.0f us, given up %d times", on_unit, runs, unit / on_unit, lock / on_unit, left);
+    else snprintf(with, sizeof with, "%s", lsfg_npu_engine_matrix_unit_text(s->l4_unit));
+    say(s, "self-test LSFG 4 %ux%u: %s; a frame's call mean %.2f ms, best %.2f, worst %.2f over %d, %.2f of it on the DSP; matrix unit %s; sums%s", w, h, ok ? "ok" : "FAILED", cnt ? sum / cnt : 0.0,
+        cnt ? best : 0.0, worst, cnt, cnt ? dsp / cnt : 0.0, with, sums);
     server_free(s);
     return ok ? 0 : 1;
 }

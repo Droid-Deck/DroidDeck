@@ -70,7 +70,7 @@
     <string name="lsfg_npu_hud_hold_hint">Chroni statyczne elementy HUD przed zniekształceniami za pomocą modelu neuronowego BacterIA na NPU.</string>
     <string name="lsfg_flow_scale">Skala przepływu %1$d%%</string>
     <string name="lsfg_flow_scale_hint">Dotyczy wszystkich gier. Wyższa wartość daje mniej artefaktów i bardziej obciąża GPU</string>
-    <string name="lsfg_model_hint">Nowszy model generowania klatek z Lossless Scaling, z mniejszym efektem smużenia przy szybkim ruchu. Dotyczy wszystkich gier. Działa tylko na GPU.</string>
+    <string name="lsfg_model_hint">Nowszy model generowania klatek z Lossless Scaling, z mniejszym efektem smużenia przy szybkim ruchu. Dotyczy wszystkich gier.</string>
     <string name="lsfg_model_needs_update">Wymaga Lossless Scaling 3.3 lub nowszego. Zaktualizuj go w Steam.</string>
     <string name="hud_fg_unsupported">%1$s: nieobsługiwane</string>
     <string name="hud_fg_failed">%1$s: błąd silnika</string>

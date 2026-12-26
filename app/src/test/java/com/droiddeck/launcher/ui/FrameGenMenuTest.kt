@@ -26,6 +26,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], qualifiers = "w800dp-h600dp")
@@ -150,14 +152,15 @@ class FrameGenMenuTest {
         }
     }
 
-    @Test fun lsfg4HidesFlowAndNpuEvenWithoutTheNewShadersInBothLayouts() {
+    @Test fun lsfg4ShowsFlowOnlyOnTheNpuAndNeverTheHudHoldInBothLayouts() {
         FrameGen.setLsfgModel(context, FrameGen.LSFG_MODEL_4)
         val legacy = mutableStateOf(false)
+        val onNpu = mutableStateOf(false)
         compose.setContent {
             DroidDeckTheme {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     FrameGenMenu(
-                        mode = FrameGen.Mode(FrameGen.ENGINE_LSFG, 2, npu = true, npuHudHold = true),
+                        mode = FrameGen.Mode(FrameGen.ENGINE_LSFG, 2, npu = onNpu.value, npuHudHold = true),
                         lossless = Lossless.State(owned = true, ready = true),
                         onPick = {},
                         legacyButtons = legacy.value,
@@ -167,13 +170,14 @@ class FrameGenMenuTest {
         }
 
         val hint = context.getString(R.string.lsfg_flow_scale_hint)
-        listOf(false, true).forEach { legacyButtons ->
-            compose.runOnIdle { legacy.value = legacyButtons }
-            FrameGen.LSFG_FLOW_PERCENTS.forEach { percent ->
-                compose.onNodeWithText(context.getString(R.string.lsfg_flow_scale, percent)).assertDoesNotExist()
+        for (legacyButtons in listOf(false, true)) for (npu in listOf(false, true)) {
+            compose.runOnIdle {
+                legacy.value = legacyButtons
+                onNpu.value = npu
             }
-            compose.onNodeWithText(hint).assertDoesNotExist()
-            compose.onNodeWithTag("setting-lsfg-npu").assertDoesNotExist()
+            val flow = FrameGen.LSFG_FLOW_PERCENTS.map { context.getString(R.string.lsfg_flow_scale, it) } + hint
+            flow.forEach { compose.onNodeWithText(it).run { if (npu) assertExists() else assertDoesNotExist() } }
+            compose.onNodeWithTag("setting-lsfg-npu").assertExists()
             compose.onNodeWithTag("setting-lsfg-npu-hud-hold").assertDoesNotExist()
             compose.onNodeWithText(context.getString(R.string.lsfg_model_title)).assertExists()
         }
@@ -198,9 +202,12 @@ class FrameGenMenuTest {
         val hud = compose.onNodeWithTag("setting-lsfg-npu-hud-hold")
         npu.assertExists()
         hud.assertExists()
+        val answered = "status ${LsfgNpu.NO_TRANSPORT}"
+        compose.waitUntil(10_000) { LsfgNpu.report(context) == answered }
         compose.runOnIdle { FrameGen.setLsfgModel(context, FrameGen.LSFG_MODEL_4) }
-        npu.assertDoesNotExist()
+        npu.assertExists()
         hud.assertDoesNotExist()
+        compose.waitUntil(10_000) { LsfgNpu.report(context) == answered }
         compose.onNodeWithTag("setting-lsfg-model").performScrollTo().performClick()
         npu.assertExists()
         hud.assertExists()
@@ -209,6 +216,45 @@ class FrameGenMenuTest {
             assertEquals(FrameGen.LSFG_MODEL_31, FrameGen.lsfgModel(context))
             assertEquals(60, FrameGen.lsfgFlowPercent(context))
         }
+    }
+
+    @Implements(className = "com.droiddeck.launcher.gpu.LsfgNative", isInAndroidSdk = false)
+    class ShadowLsfg {
+        companion object {
+            @Volatile var status = LsfgNpu.OK
+            @JvmStatic @Implementation fun __staticInitializer__() = Unit
+            @JvmStatic @Implementation fun nativeNpuStatus(
+                dspDir: String, paramsDir: String, detail: Array<String?>, liveFlow: Int, lsfg4: Boolean,
+            ) = status
+        }
+    }
+
+    @Config(shadows = [ShadowLsfg::class])
+    @Test fun replacingARefusedDllInAnOpenMenuChecksItAgain() {
+        ShadowLsfg.status = LsfgNpu.DLL_REFUSED
+        compose.setContent {
+            DroidDeckTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    FrameGenMenu(
+                        mode = FrameGen.Mode(FrameGen.ENGINE_LSFG),
+                        lossless = Lossless.State(owned = true, ready = true), onPick = {},
+                    )
+                }
+            }
+        }
+        val npu = compose.onNodeWithTag("setting-lsfg-npu")
+        val refused = context.getString(R.string.lsfg_npu_dll)
+        compose.waitUntil(10_000) { LsfgNpu.report(context) == "status ${LsfgNpu.DLL_REFUSED}" }
+        compose.onNodeWithText(refused).assertExists()
+        npu.assertIsNotEnabled()
+
+        ShadowLsfg.status = LsfgNpu.OK
+        compose.runOnIdle {
+            context.getSharedPreferences("lossless", Context.MODE_PRIVATE).edit().putInt("cacheBuilds", 1).commit()
+        }
+        compose.waitUntil(10_000) { LsfgNpu.report(context) == "status ${LsfgNpu.OK}" }
+        compose.onNodeWithText(refused).assertDoesNotExist()
+        npu.assertIsEnabled()
     }
 
     @Test fun flowScaleButtonsAreDisabledWhenLosslessIsNotReady() {

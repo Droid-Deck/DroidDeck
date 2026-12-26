@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// lsfg_npu_rpc.c: the FastRPC seam (lsfg_npu_rpc.h). The provider is looked up once per process; the four remote calls are
+// lsfg_npu_rpc.c: the FastRPC seam (lsfg_npu_rpc.h). The provider is looked up once per process; the remote calls are
 // marshalled by hand as the interface compiler does for the "thorflow" interface:
 //   bench   prim {id, argsLen, resLen}                      args: prim, args (4 x argsLen), res (8 x resLen)        2 in, 1 out
 //   eopen   prim {cfgLen, blobLen, infoLen}                 args: prim, cfg (4 x), blob (1 x), info (8 x)           3 in, 1 out
 //   eclose  no prim, no arguments                                                                                   0 in, 0 out
 //   frun    prim {inpLen, outpLen, offsLen, part, statsLen} args: prim, inp (1 x), offs (4 x), outp (1 x), stats (8 x)  3 in, 2 out
+//   fdop    prim {op, slot, fd, len, arg, resLen}           args: prim, res (8 x resLen)                            1 in, 1 out
+//   frun_fd prim {inSlot, inOff, inLen, outSlot, outOff, outLen, offsLen, part, statsLen}
+//                                                           args: prim, offs (4 x), stats (8 x)                     2 in, 1 out
+//   frame_gen_fd prim {argsLen, statsLen}                   args: prim, args (4 x), stats (8 x)                     2 in, 1 out
 // The scalar block is always the first input buffer; the input buffers come before the output buffers.
 #include "lsfg_npu_rpc.h"
 #include <stdio.h>
@@ -23,7 +27,7 @@ static void reason(char *why, size_t n, const char *text) {
 
 // ---------- Providers ----------
 #if LSFG_NPU_RPC_DLOPEN
-// Provider 1: the vendor's library through this process's linker namespace
+// The vendor's library through this process's linker namespace
 static pthread_once_t vendor_once = PTHREAD_ONCE_INIT;
 static lsfg_npu_rpc vendor;
 static int vendor_ok;
@@ -61,10 +65,6 @@ static void vendor_load(void) {
     vendor = v;   // (the library stays loaded for the life of the process)
     vendor_ok = 1;
 }
-
-// Provider 2 (a place, not implemented): a descriptor of the DSP device brokered by the vendor's DSP service, for a
-// process that the linker namespace does not let load the vendor's library. It would fill the same table with its own
-// session, handle and shared-memory functions and be tried here, after provider 1, under its own once-guard.
 #endif
 
 const lsfg_npu_rpc *lsfg_npu_rpc_get(char *why, size_t n) {

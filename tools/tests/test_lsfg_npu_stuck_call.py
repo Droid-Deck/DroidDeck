@@ -15,7 +15,8 @@ import unittest
 
 NPU = Path(__file__).resolve().parents[2] / 'app/src/main/cpp/framegen/lsfg/npu'
 SOURCES = ('lsfg_npu_local.c', 'lsfg_npu_engine.c', 'lsfg_npu_rpc.c', 'lsfg_npu_client.c', 'lsfg_npu_pipe.c',
-           'lsfg_npu_params_fit.c', 'lsfg_npu_params_model.c', 'lsfg_npu_params_pack.c', 'lsfg_npu_params_spv.c')
+           'lsfg_npu_params_fit.c', 'lsfg_npu_params_l4.c', 'lsfg_npu_params_model.c', 'lsfg_npu_params_pack.c',
+           'lsfg_npu_params_spv.c')
 STUCK_MS = 300   # the watchdog's limit in this build (the app's is seconds)
 OPEN_STUCK_MS = 2000   # how long an open under way holds a due kill off in this build
 HELLO_TIMEOUT_MS = 4000
@@ -211,7 +212,7 @@ static void put(int fd, uint32_t type, uint32_t seq, uint32_t frame) {
     lsfg_npu_msg m;
     memset(&m, 0, sizeof m);
     m.magic = LSFG_NPU_MAGIC; m.version = LSFG_NPU_VERSION; m.type = type; m.seq = seq; m.w = 256; m.h = 256;
-    m.plan = LSFG_NPU_PLAN_FULL; m.frame = frame;
+    m.plan = type == LSFG_NPU_HELLO ? (uint32_t)LSFG_NPU_MODEL_3 : (uint32_t)LSFG_NPU_PLAN_FULL; m.frame = frame;
     assert(send(fd, &m, sizeof m, MSG_NOSIGNAL) == (ssize_t)sizeof m);
 }
 /* A connection for a scenario's client. The serving thread of the last scenario's client gives its slot back a little
@@ -537,7 +538,7 @@ int main(int argc, char **argv) {
         pipeline_rc = cases[i].pipeline;
         unsigned_rc = cases[i].session;
         pthread_mutex_unlock(&mu);
-        lsfg_npu *n = lsfg_npu_open_fd(connect_slot(), 256, 256);
+        lsfg_npu *n = lsfg_npu_open_fd(connect_slot(), 256, 256, LSFG_NPU_MODEL_3);
         assert(n);
         const long long end = ms() + 3000;
         int ready;

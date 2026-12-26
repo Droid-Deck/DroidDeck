@@ -19,7 +19,7 @@ public:
     LsfgMipmaps() = default;
     LsfgMipmaps(const Device& device, const LsfgShaders& shaders, LsfgResources& resources,
                 VkDescriptorPool descriptor_pool, LsfgImagePair& frames, float flow_scale,
-                VkExtent2D flow_override = {}, bool allow_linear_host = false);
+                VkExtent2D flow_override = {}, bool allow_linear_host = false, bool lsfg4 = false);
 
     void Dispatch(VkCommandBuffer cmdbuf, uint64_t frame_count);
 
@@ -44,6 +44,9 @@ private:
 
     LsfgPass pass;
     std::array<VkDescriptorSet, 2> descriptor_sets{};
+    // LSFG 4's first pass also copies the frame. Nothing reads that copy: its stores go here (Vulkan
+    // discards the ones outside the image).
+    LsfgImage sink;
 
     VkExtent2D flow_extent{};
     std::array<std::array<LsfgImage, LSFG_MIP_LEVELS>, 2> out_images;
