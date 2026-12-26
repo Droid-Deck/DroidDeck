@@ -624,6 +624,43 @@ class AgentTest(unittest.TestCase):
         with self.assertRaises(agent.AgentError):
             agent.steam_clear_pending_interstitial(self.dir, "0")
 
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_only_a_waiting_interstitial_of_the_requested_app_is_continued(self):
+        cgameid = str((413150 << 32) | 0x02000000)
+        answered = [[7, "ShowInterstitials"]]
+        cases = [
+            ({}, answered),
+            ({"gameid": cgameid}, answered),
+            ({"gameid": "invalid"}, []),
+            ({"gameid": "123"}, []),
+            ({"bWaitingForUI": False}, []),
+            ({"strActionName": "VerifyApp"}, []),
+        ]
+        for task, option in (("ShowLaunchOption", -1), ("ShowLaunchOption", 0), ("ShowLaunchOption", 2),
+                             ("CreatingProcess", 0), ("SynchronizingCloud", 0), ("ShowEula", 0),
+                             ("DownloadingDepots", 0)):
+            cases.append(({"strTaskName": task, "nLaunchOption": option}, []))
+        with patch.object(agent, "cdp_eval", return_value={"value": False}) as evaluate:
+            agent.steam_clear_pending_interstitial(self.dir, "413150")
+        for changes, expected in cases:
+            action = dict(nGameActionID=7, gameid="413150", strActionName="LaunchApp",
+                          strTaskName="ShowInterstitials", bWaitingForUI=True)
+            action.update(changes)
+            harness = """
+                const calls = [];
+                globalThis.SteamClient = {Apps: {
+                    GetActiveGameActions: async () => %s,
+                    ContinueGameAction: (...args) => calls.push(args)
+                }};
+                (async () => {
+                    const result = await %s;
+                    process.stdout.write(JSON.stringify({result, calls}));
+                })().catch(error => { console.error(error); process.exit(1); });
+            """ % (json.dumps([action]), evaluate.call_args.args[1])
+            with self.subTest(changes=changes):
+                result = subprocess.run(["node", "-e", harness], text=True, capture_output=True, check=True, timeout=5)
+                self.assertEqual({"result": bool(expected), "calls": expected}, json.loads(result.stdout))
+
     def test_asleep_command_reports_steams_own_sleep_state(self):
         with patch.dict(os.environ, {"DD_LAUNCH_DIR": str(self.dir.parent)}):
             for value, code in (("yes", 0), ("no", 5), ("unknown", 1), (None, 1)):
