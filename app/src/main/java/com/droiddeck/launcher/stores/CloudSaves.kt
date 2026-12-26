@@ -13,6 +13,7 @@ import com.droiddeck.launcher.stores.ea.EaSaveRules
 import com.droiddeck.launcher.stores.epic.EpicApiClient
 import com.droiddeck.launcher.stores.epic.EpicCredentialStore
 import com.droiddeck.launcher.stores.epic.EpicPrefs
+import com.droiddeck.launcher.stores.epic.EpicSaveRules
 import com.droiddeck.launcher.stores.gog.GogAuth
 import com.droiddeck.launcher.stores.gog.GogPrefs
 import com.droiddeck.launcher.stores.ubisoft.UbisoftAuth
@@ -20,19 +21,69 @@ import com.droiddeck.launcher.stores.ubisoft.UbisoftCloud
 import com.droiddeck.launcher.stores.ubisoft.UbisoftCloudTransport
 import com.droiddeck.launcher.stores.ubisoft.UbisoftConnect
 import java.io.File
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
 import org.json.JSONObject
+import org.json.JSONTokener
 
 object CloudSaves {
     private const val TAG = "CloudSaves"
     private const val BACKUPS = 3
     private const val PARALLEL = 6
     private const val CLOUD_LAYOUT = 2
+    internal const val MANIFEST_MODE_REASON = "manifest-mode"
+    private const val MAX_JSON_MANIFEST_PROBE = 4 * 1024 * 1024
+
+    private val EPIC_CLOUD_ATTRS = listOf("CloudSaveFolder", "CloudIncludeList", "CloudExcludeList")
+    private val EPIC_FILTER_ATTRS = listOf("CloudIncludeList", "CloudExcludeList")
+    private val EPIC_MANIFEST_MAGIC = byteArrayOf(0x0c, 0xc0.toByte(), 0xbe.toByte(), 0x44)
+    private val EPIC_CHUNK_MAGIC = byteArrayOf(0xa2.toByte(), 0x3a, 0xfe.toByte(), 0xb1.toByte())
+    private val syncLocks = ConcurrentHashMap<String, ReentrantLock>()
+    private val activeLaunchSessions = ConcurrentHashMap<String, String>()
+    private val notifiedManifestSessions = ConcurrentHashMap<String, String>()
+
+    internal var manifestToast: (Context, String) -> Unit = { ctx, text ->
+        StoresState.post { android.widget.Toast.makeText(ctx, text, android.widget.Toast.LENGTH_LONG).show() }
+    }
+
+    internal fun syncLock(store: Store, id: String): ReentrantLock = syncLocks.computeIfAbsent("${store.id}:$id") { ReentrantLock() }
+
+    internal fun epicManifestScope(id: String, accountId: String, dir: File): String {
+        val canon = runCatching { dir.canonicalPath }.getOrDefault(dir.absolutePath)
+        return "$id:${md5("$accountId\n$canon".toByteArray()).take(12)}"
+    }
+
+    private fun epicManifestKey(id: String, accountId: String, dir: File): String =
+        "cloud_epic_manifest_${epicManifestScope(id, accountId, dir)}"
+
+    internal fun isEpicManifestMode(context: Context, id: String, accountId: String, dir: File): Boolean =
+        prefs(context, Store.EPIC).getBoolean(epicManifestKey(id, accountId, dir), false)
+
+    internal fun setEpicManifestMode(context: Context, id: String, accountId: String, dir: File, active: Boolean) {
+        if (accountId.isEmpty()) return
+        val editor = prefs(context, Store.EPIC).edit()
+        val key = epicManifestKey(id, accountId, dir)
+        if (active) editor.putBoolean(key, true) else editor.remove(key)
+        editor.apply()
+    }
+
+    internal fun resetManifestNotificationsForTest() {
+        activeLaunchSessions.clear()
+        notifiedManifestSessions.clear()
+    }
+
+    private fun notifyManifestMode(context: Context, store: Store, id: String, session: String) {
+        val key = "${store.id}:$id"
+        if (notifiedManifestSessions.put(key, session) == session) return
+        manifestToast(context.applicationContext, context.getString(com.droiddeck.launcher.R.string.cloud_manifest_mode))
+    }
 
     class Result(val result: String, val files: Int, val bytes: Long, val reason: String, val conflicts: Int = 0, val detail: String = "") {
         val ok: Boolean get() = result != "failed"
@@ -101,7 +152,10 @@ object CloudSaves {
             if (cached == TEMPLATE_NONE) {
                 if (noneTemplateIsCurrent(p.getLong("cloud_template_at_$id", 0L), System.currentTimeMillis())) return ""
                 retryNone = true
-            } else if (cached.isNotEmpty()) return cached
+            } else if (cached.isNotEmpty()) {
+                if (store == Store.EPIC) refreshEpicFilters(context, p, id, sidecar)
+                return cached
+            }
         }
         var gogLocation = ""
         val fetched = when (store) {
@@ -118,7 +172,17 @@ object CloudSaves {
                 val token = EpicCredentialStore.getValidAccessToken(context) ?: return null
                 val ns = sidecar.extra["namespace"].orEmpty()
                 val item = sidecar.extra["catalogItemId"].orEmpty()
-                if (ns.isEmpty() || item.isEmpty()) "" else EpicApiClient.getCustomAttribute(token, ns, item, "CloudSaveFolder")
+                if (ns.isEmpty() || item.isEmpty()) "" else {
+                    val attrs = EpicApiClient.getCustomAttributes(token, ns, item, EPIC_CLOUD_ATTRS) ?: return null
+                    val folder = attrs["CloudSaveFolder"].orEmpty()
+                    if (folder.isNotEmpty()) {
+                        p.edit()
+                            .putString("cloud_include_$id", attrs["CloudIncludeList"].orEmpty())
+                            .putString("cloud_exclude_$id", attrs["CloudExcludeList"].orEmpty())
+                            .apply()
+                    }
+                    folder
+                }
             }
             Store.UBISOFT -> UBISOFT_TEMPLATE
             Store.EA -> eaRules(context, id) ?: return null
@@ -134,6 +198,22 @@ object CloudSaves {
             .apply()
         Log.i(TAG, "cloud ${store.id} $id template ${if (fetched.isEmpty()) "none" else "found"}")
         return fetched
+    }
+
+    private fun refreshEpicFilters(context: Context, p: SharedPreferences, id: String, sidecar: StoreGameSidecar) {
+        if (p.contains("cloud_include_$id") && p.contains("cloud_exclude_$id")) return
+        val token = EpicCredentialStore.getValidAccessToken(context) ?: return
+        val ns = sidecar.extra["namespace"].orEmpty()
+        val item = sidecar.extra["catalogItemId"].orEmpty()
+        if (ns.isEmpty() || item.isEmpty()) return
+        val attrs = runCatching { EpicApiClient.getCustomAttributes(token, ns, item, EPIC_FILTER_ATTRS) }.getOrNull() ?: return
+        val include = attrs["CloudIncludeList"].orEmpty()
+        val exclude = attrs["CloudExcludeList"].orEmpty()
+        p.edit()
+            .putString("cloud_include_$id", include)
+            .putString("cloud_exclude_$id", exclude)
+            .apply()
+        Log.i(TAG, "cloud epic $id filters $include / $exclude")
     }
 
     private fun gogClientId(context: Context, id: String, folder: File): String? =
@@ -206,7 +286,11 @@ object CloudSaves {
     fun status(context: Context, store: Store, id: String): Status {
         val (dir, reason) = saveFolder(context, store, id)
         val state = stateId(id, game(context, store, id)?.second)
-        return Status(reason != "no-cloud-saves" && reason != "not-installed", dir, lastSync(context, store, state), reason, conflicts(context, store, state, dir), signedIn(context, store))
+        val effectiveReason = if (store == Store.EPIC && dir != null && reason == "ok") {
+            val account = EpicCredentialStore.load(context)?.accountId.orEmpty()
+            if (account.isNotEmpty() && isEpicManifestMode(context, id, account, dir)) MANIFEST_MODE_REASON else reason
+        } else reason
+        return Status(reason != "no-cloud-saves" && reason != "not-installed", dir, lastSync(context, store, state), effectiveReason, conflicts(context, store, state, dir), signedIn(context, store))
     }
 
 
@@ -221,8 +305,15 @@ object CloudSaves {
         }
         Store.EPIC -> {
             val token = EpicCredentialStore.getValidAccessToken(context)
-            val account = EpicCredentialStore.load(context)?.accountId.orEmpty()
-            if (token == null || account.isEmpty()) null else EpicCloud(account, id, token)
+            val account = EpicCredentialStore.load(context)?.takeIf { it.accessToken == token }?.accountId.orEmpty()
+            if (token == null || account.isEmpty()) null else {
+                val p = prefs(context, store)
+                if (!p.contains("cloud_include_$id") || !p.contains("cloud_exclude_$id")) {
+                    throw IOException("Epic cloud save filters are not available yet")
+                }
+                val rules = EpicSaveRules(p.getString("cloud_include_$id", "").orEmpty(), p.getString("cloud_exclude_$id", "").orEmpty())
+                EpicCloud(account, id, token, rules)
+            }
         }
         Store.UBISOFT -> {
             val session = UbisoftAuth.current(context)
@@ -267,6 +358,12 @@ object CloudSaves {
 
     private fun saveBaseline(context: Context, store: Store, key: String, b: Map<String, CloudPlan.Entry>) =
         prefs(context, store).edit().putString("cloud_baseline_$key", CloudPlan.toJson(b)).apply()
+
+    private fun saveState(context: Context, store: Store, key: String, b: Map<String, CloudPlan.Entry>, conflicts: Collection<String>) =
+        prefs(context, store).edit()
+            .putString("cloud_baseline_$key", CloudPlan.toJson(b))
+            .putString("cloud_conflicts_$key", conflicts.joinToString("\n"))
+            .apply()
 
     internal class Migration(val baseline: Map<String, CloudPlan.Entry>, val moved: Int, val cleaned: Int, val failed: Int)
 
@@ -338,6 +435,71 @@ object CloudSaves {
         if (result == null || result.failed == 0) p.edit().putInt("cloud_layout_$id", CLOUD_LAYOUT).apply()
     }
 
+    private fun isAsciiWhitespace(b: Byte): Boolean =
+        b == 0x20.toByte() || b == 0x09.toByte() || b == 0x0a.toByte() || b == 0x0d.toByte() || b == 0x0c.toByte()
+
+    private fun startsWithMagic(bytes: ByteArray, magic: ByteArray): Boolean {
+        if (bytes.size < magic.size) return false
+        for (i in magic.indices) if (bytes[i] != magic[i]) return false
+        return true
+    }
+
+    private fun readHead(file: File, count: Int): ByteArray = file.inputStream().use { input ->
+        val head = ByteArray(count)
+        var read = 0
+        while (read < head.size) {
+            val n = input.read(head, read, head.size - read)
+            if (n <= 0) break
+            read += n
+        }
+        if (read == head.size) head else head.copyOf(read)
+    }
+
+    private fun looksLikeJsonManifest(bytes: ByteArray): Boolean {
+        var start = 0
+        while (start < bytes.size && isAsciiWhitespace(bytes[start])) start++
+        if (start >= bytes.size || bytes[start] != '{'.code.toByte()) return false
+        val text = String(bytes, start, bytes.size - start, Charsets.UTF_8)
+        return runCatching {
+            val tokener = JSONTokener(text)
+            val value = tokener.nextValue() as? JSONObject ?: return@runCatching false
+            if (tokener.nextClean() != '\u0000') return@runCatching false
+            value.optJSONObject("ChunkHashList") != null && value.optJSONArray("FileManifestList") != null
+        }.getOrDefault(false)
+    }
+
+    private fun isEpicMechanicalHead(name: String, head: ByteArray): Boolean? {
+        if (!EpicCloud.mechanical(name)) return false
+        val norm = EpicCloud.normalizeMechanicalPath(name)
+        val isManifest = norm.startsWith("manifests/") && norm.endsWith(".manifest")
+        val isChunk = norm.startsWith("chunks/") || norm.startsWith("chunksv2/") || norm.startsWith("chunksv3/") ||
+            norm.startsWith("chunksv4/") || norm.startsWith("chunksv5/") || norm.endsWith(".chunk")
+        if (!isManifest && !isChunk) return false
+        if (isChunk) return startsWithMagic(head, EPIC_CHUNK_MAGIC)
+        if (startsWithMagic(head, EPIC_MANIFEST_MAGIC)) return true
+        if (head.isEmpty() || (head[0] != '{'.code.toByte() && !isAsciiWhitespace(head[0]))) return false
+        return null
+    }
+
+    internal fun isEpicMechanicalFile(name: String, file: File): Boolean {
+        if (!EpicCloud.mechanical(name)) return false
+        val head = readHead(file, 4)
+        isEpicMechanicalHead(name, head)?.let { return it }
+        if (file.length() > MAX_JSON_MANIFEST_PROBE) {
+            throw IOException("Epic manifest probe exceeded size limit for $name")
+        }
+        return looksLikeJsonManifest(file.readBytes())
+    }
+
+    internal fun isEpicMechanicalData(name: String, data: ByteArray): Boolean {
+        if (!EpicCloud.mechanical(name)) return false
+        isEpicMechanicalHead(name, data)?.let { return it }
+        if (data.size > MAX_JSON_MANIFEST_PROBE) {
+            throw IOException("Epic manifest probe exceeded size limit for $name")
+        }
+        return looksLikeJsonManifest(data)
+    }
+
     fun conflicts(context: Context, store: Store, id: String, dir: File? = null): List<String> =
         if (store == Store.UBISOFT && dir == null) emptyList() else savedConflicts(context, store, dir?.let { scope(store, id, it) } ?: id)
 
@@ -359,14 +521,17 @@ object CloudSaves {
         if (alike.isEmpty()) plan else CloudPlan.Plan(plan.transfer, plan.conflicts - alike.toSet(), plan.same + alike, plan.refused)
 
     fun download(context: Context, store: Store, id: String, force: Boolean = false, claim: () -> Boolean = { true }): Result =
-        sync(context, store, id, "down") { state, dir, cloud ->
-            // The first sync may meet saves made on this device: an empty baseline makes one that differs from the cloud a conflict.
+        downloadInternal(context, store, id, force, claim)
+
+    private fun downloadInternal(context: Context, store: Store, id: String, force: Boolean, claim: () -> Boolean, launch: Boolean = false): Result =
+        sync(context, store, id, "down", claim, launch = launch) { state, dir, cloud, claimFn ->
+            // A first macOS sync must not overwrite existing local saves.
             if (state != id && baseline(context, store, scope(store, state, dir)) == null) saveBaseline(context, store, scope(store, state, dir), emptyMap())
-            downWith(context, store, state, dir, cloud, force, claim)
+            downWith(context, store, state, dir, cloud, force, claimFn)
         }
 
     fun upload(context: Context, store: Store, id: String, force: Boolean = false): Result =
-        sync(context, store, id, "up") { state, dir, cloud -> upWith(context, store, state, dir, cloud, force) }
+        sync(context, store, id, "up") { state, dir, cloud, _ -> upWith(context, store, state, dir, cloud, force) }
 
     fun downloadOrDefer(context: Context, store: Store, id: String, claim: () -> Boolean): Result =
         downloadOrDefer(context, store, id, Executor { Thread(it, "cloud-deferred").start() }, claim)
@@ -375,18 +540,34 @@ object CloudSaves {
         val app = context.applicationContext
         val g = game(app, store, id) ?: return done(store, id, "down", Result("skipped", 0, 0, "not-installed"))
         if (!g.second.cloud) return done(store, id, "down", Result("skipped", 0, 0, "off"))
+        val session = java.util.UUID.randomUUID().toString()
+        activeLaunchSessions["${store.id}:$id"] = session
         val ready = { g.second.isMac || (if (store == Store.UBISOFT) File(UbisoftConnect.prefix(app), "pfx") else prefix(app, g.first))?.let { CloudSavePaths.profile(it).isDirectory } == true }
-        if (ready()) return download(app, store, id, claim = claim)
         val state = stateId(id, g.second)
         val sameBuild = { stateId(id, game(app, store, id)?.second) == state }
+        fun launchDownload(accept: () -> Boolean): Result =
+            downloadInternal(app, store, id, false, accept, launch = true).also {
+                if (it.reason == MANIFEST_MODE_REASON) notifyManifestMode(app, store, id, session)
+            }
+        if (ready()) {
+            val accept = { sameBuild() && claim() }
+            val first = launchDownload(accept)
+            // Keep the lock wait below the guest's cloud-down timeout.
+            return if (first.reason == "busy" && sameBuild()) launchDownload(accept) else first
+        }
         executor.execute {
+            var last: Result? = null
             val end = System.currentTimeMillis() + PREFIX_WAIT_MS
             while (System.currentTimeMillis() < end) {
                 if (!sameBuild()) { done(store, id, "down", Result("skipped", 0, 0, "build-changed")); return@execute }
-                if (ready()) { download(app, store, id, claim = sameBuild); return@execute }
+                if (ready()) {
+                    val res = launchDownload(sameBuild)
+                    if (res.reason != "busy") return@execute
+                    last = res
+                }
                 Thread.sleep(2000)
             }
-            done(store, id, "down", Result("skipped", 0, 0, "no-prefix"))
+            done(store, id, "down", last ?: Result("skipped", 0, 0, "no-prefix"))
         }
         return done(store, id, "down", Result("deferred", 0, 0, "no-prefix"))
     }
@@ -473,10 +654,29 @@ object CloudSaves {
         return done(Store.EA, id, "$way steam", result)
     }
 
-    private fun sync(context: Context, store: Store, id: String, way: String, body: (String, File, CloudTransport) -> Result): Result {
-        val g = game(context, store, id)
-        val state = stateId(id, g?.second)
+    private fun sync(
+        context: Context,
+        store: Store,
+        id: String,
+        way: String,
+        claim: () -> Boolean = { true },
+        launch: Boolean = false,
+        body: (String, File, CloudTransport, () -> Boolean) -> Result,
+    ): Result {
+        val lock = syncLock(store, id)
+        val acquired = try {
+            if (launch) lock.tryLock(5, TimeUnit.SECONDS) else lock.tryLock()
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return done(store, id, way, Result("skipped", 0, 0, "interrupted"))
+        }
+        if (!acquired) return done(store, id, way, Result("skipped", 0, 0, "busy"))
+        var epicAccount: String? = null
+        var epicDir: File? = null
+        var state = id
         val result = try {
+            val g = game(context, store, id)
+            state = stateId(id, g?.second)
             when {
                 g == null -> Result("skipped", 0, 0, "not-installed")
                 !g.second.cloud -> Result("skipped", 0, 0, "off")
@@ -486,6 +686,10 @@ object CloudSaves {
                     fun changed() = store == Store.GOG && game(context, store, id)?.let { stateId(id, it.second) } != state
                     if (dir != null && store == Store.GOG && !g.second.isMac && !changed()) migrateGogNested(context, id, g.first, g.second, dir)
                     val cloud = if (dir != null) transport(context, store, id, g.first, g.second) else null
+                    if (dir != null && cloud is EpicCloud) {
+                        epicAccount = cloud.accountId
+                        epicDir = dir
+                    }
                     when {
                         cloud is UbisoftCloudTransport && dir?.parentFile?.name != cloud.user -> Result("skipped", 0, 0, "account-changed")
                         dir == null -> Result("skipped", 0, 0, reason)
@@ -495,15 +699,22 @@ object CloudSaves {
                         changed() -> Result("failed", 0, 0, "build-changed")
                         cloud is EaCloud && cloud.localDir?.canonicalPath != dir.canonicalPath -> Result("skipped", 0, 0, "rules-changed")
                         cloud is EaCloud && caseCollision(localFiles(dir).keys, cloud::wants) -> Result("failed", 0, 0, "case-collision")
-                        else -> body(state, dir, cloud).also { if (it.result == "ok") markSynced(context, store, state) }
+                        else -> body(state, dir, cloud, claim).also { if (it.result == "ok") markSynced(context, store, state) }
                     }
                 }
             }
         } catch (e: NoCloudSaves) {
             rememberNoCloud(prefs(context, store), state)
             Result("skipped", 0, 0, "no-cloud-saves")
+        } catch (_: com.droiddeck.launcher.stores.epic.ManifestModeException) {
+            val account = epicAccount
+            val dir = epicDir
+            if (account != null && dir != null) setEpicManifestMode(context, id, account, dir, true)
+            Result("failed", 0, 0, MANIFEST_MODE_REASON)
         } catch (e: Exception) {
             Result("failed", 0, 0, e.javaClass.simpleName, detail = cloudFailureDetail(e))
+        } finally {
+            lock.unlock()
         }
         return done(store, id, way, result)
     }
@@ -550,9 +761,24 @@ object CloudSaves {
         return Listing(live.associateBy { it.name }, gone.mapTo(HashSet()) { it.name })
     }
 
-    internal fun downWith(context: Context, store: Store, id: String, dir: File, cloud: CloudTransport, force: Boolean, claim: () -> Boolean = { true }): Result {
+    internal fun downWith(
+        context: Context,
+        store: Store,
+        id: String,
+        dir: File,
+        cloud: CloudTransport,
+        force: Boolean,
+        claim: () -> Boolean = { true },
+    ): Result {
         val files = localFiles(dir).filterKeys(cloud::wants)
-        val remote = remote(cloud) { it in files }.live
+            .let { all -> if (cloud is EpicCloud) all.filterNot { (name, file) -> isEpicMechanicalFile(name, file) } else all }
+        val remote = try {
+            remote(cloud) { it in files }.live.let { if (cloud is EpicCloud) it.filterKeys(cloud::wants) else it }
+        } catch (e: com.droiddeck.launcher.stores.epic.ManifestModeException) {
+            if (cloud is EpicCloud) setEpicManifestMode(context, id, cloud.accountId, dir, true)
+            throw e
+        }
+        if (cloud is EpicCloud) setEpicManifestMode(context, id, cloud.accountId, dir, false)
         val local = files.mapValues { CloudPlan.Local(md5(it.value)) }
         val key = scope(store, id, dir)
         val base = baseline(context, store, key)
@@ -573,7 +799,7 @@ object CloudSaves {
             fetched[name] = f to cloud.get(f)
         }
         if (fetched.isNotEmpty() && !claim()) return Result("skipped", 0, 0, "launch-moved-on")
-        val replaced = fetched.keys.mapNotNull { name -> files[name] ?: File(dir, name).takeIf { it.isFile } }
+        val replaced = fetched.keys.mapNotNull { name -> (files[name] ?: File(dir, name)).takeIf { it.isFile } }
         if (!backupReplaced(context, store, id, dir, replaced)) return Result("failed", 0, 0, "backup-failed")
         for ((name, got) in fetched) {
             val (f, content) = got
@@ -588,10 +814,9 @@ object CloudSaves {
             next[name] = CloudPlan.Entry(md5(data), f.md5, if (modified > 0) modified else f.modifiedMs)
         }
         for (name in plan.same) remote[name]?.let { r -> next[name] = CloudPlan.Entry(local.getValue(name).md5, r.md5, r.modifiedMs) }
-        saveBaseline(context, store, key, next)
         val left = (if (force) take.filter { it !in written } else plan.conflicts + saved.filter { it !in written } + changed)
             .filter { it !in blocked }.distinct()
-        saveConflicts(context, store, key, left)
+        saveState(context, store, key, next, left)
         val reason = when {
             take.isEmpty() -> "up-to-date"
             changed.isNotEmpty() -> "changed-locally"
@@ -607,10 +832,25 @@ object CloudSaves {
 
     internal fun upWith(context: Context, store: Store, id: String, dir: File, cloud: CloudTransport, force: Boolean): Result {
         val key = scope(store, id, dir)
-        val base = baseline(context, store, key) ?: return Result("skipped", 0, 0, "no-baseline")
-        val files = localFiles(dir).filterKeys(cloud::wants).let { all -> if (cloud is UbisoftCloudTransport) all.filterValues(::markUbisoftSave) else all }
-        if (files.isEmpty()) return Result("skipped", 0, 0, "nothing-local")
+        fun confirmIfManifestMode() {
+            if (cloud is EpicCloud && isEpicManifestMode(context, id, cloud.accountId, dir)) {
+                remote(cloud) { false }
+                setEpicManifestMode(context, id, cloud.accountId, dir, false)
+            }
+        }
+        val base = baseline(context, store, key) ?: run {
+            confirmIfManifestMode()
+            return Result("skipped", 0, 0, "no-baseline")
+        }
+        val files = localFiles(dir).filterKeys(cloud::wants)
+            .let { all -> if (cloud is UbisoftCloudTransport) all.filterValues(::markUbisoftSave) else all }
+            .let { all -> if (cloud is EpicCloud) all.filterNot { (name, file) -> isEpicMechanicalFile(name, file) } else all }
+        if (files.isEmpty()) {
+            confirmIfManifestMode()
+            return Result("skipped", 0, 0, "nothing-local")
+        }
         val listing = remote(cloud) { it in files }
+        if (cloud is EpicCloud) setEpicManifestMode(context, id, cloud.accountId, dir, false)
         val remote = listing.live
         val local = files.mapValues { CloudPlan.Local(md5(it.value)) }
         val planned = CloudPlan.up(local, remote.mapValues { CloudPlan.Remote(it.value.md5, it.value.modifiedMs) }, base, listing.deleted)
@@ -642,6 +882,10 @@ object CloudSaves {
                 }
             } else {
                 val data = send.associateWith { files.getValue(it).readBytes() }
+                if (cloud is EpicCloud) {
+                    val bad = data.entries.firstOrNull { (name, bytes) -> isEpicMechanicalData(name, bytes) }
+                    if (bad != null) throw IOException("local file changed into Epic manifest or chunk: ${bad.key}")
+                }
                 for ((name, bytes) in data) sentMd5[name] = md5(bytes)
                 stamped += try {
                     cloud.put(data, send.associateWith { files.getValue(it).lastModified() })
@@ -666,10 +910,9 @@ object CloudSaves {
                 next[name] = CloudPlan.Entry(sentMd5.getValue(name), r?.md5, r?.modifiedMs ?: stamped[name] ?: -1L)
             }
         }
-        saveBaseline(context, store, key, next)
         val left = (if (force) (plan.conflicts + saved).filter { it !in send } + raced
             else plan.conflicts + drifted + raced + saved.filter { it !in send && it in files }).distinct()
-        saveConflicts(context, store, key, left)
+        saveState(context, store, key, next, left)
         val reason = when {
             raced.isNotEmpty() -> "changed-in-cloud"
             send.isEmpty() -> "up-to-date"
@@ -700,10 +943,14 @@ object CloudSaves {
         if (!marks(context).contains(key)) return null
         // A game with an install record in any state is not gone, so "not-installed" does not end its upload.
         val recorded = game(context, store, id, anyState = true) != null
-        val r = sync(context, store, id, "up trigger=$trigger") { state, dir, cloud -> upWith(context, store, state, dir, cloud, force = false) }
+        val r = sync(context, store, id, "up trigger=$trigger") { state, dir, cloud, _ -> upWith(context, store, state, dir, cloud, force = false) }
         val final = r.result == "ok" || r.result == "skipped" && r.reason in FINAL_SKIPS &&
             !(r.reason == "not-installed" && (recorded || game(context, store, id, anyState = true) != null))
         if (final) marks(context).edit().remove(key).apply()
+        if (trigger == "exit" && r.reason == MANIFEST_MODE_REASON) {
+            val session = activeLaunchSessions["${store.id}:$id"] ?: java.util.UUID.randomUUID().toString()
+            notifyManifestMode(context, store, id, session)
+        }
         r
     }
 

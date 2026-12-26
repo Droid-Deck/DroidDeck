@@ -106,6 +106,44 @@ pub fn attribute(access_token: &str, namespace: &str, item_id: &str, name: &str)
     }
 }
 
+fn fetch_exact(access_token: &str, namespace: &str, item_id: &str) -> Result<Option<Value>, ()> {
+    let url = items_url(namespace, item_id, false);
+    let reply = net::send(Request::get(&url).bearer(access_token)).map_err(|_| ())?;
+    if !reply.ok() {
+        return Err(());
+    }
+    let answer = reply.json().ok_or(())?;
+    Ok(answer.as_object().and_then(|map| map.get(item_id)).cloned())
+}
+
+/// Fetches multiple custom attributes from one catalog response.
+/// Returns `None` when the lookup failed, the item entry is missing, or any requested attribute is malformed.
+pub fn attributes(access_token: &str, namespace: &str, item_id: &str, names: &[&str]) -> Option<Value> {
+    match fetch_exact(access_token, namespace, item_id) {
+        Ok(Some(entry)) => attributes_of(&entry, names),
+        Ok(None) | Err(()) => None,
+    }
+}
+
+pub(crate) fn attributes_of(entry: &Value, names: &[&str]) -> Option<Value> {
+    if !entry.is_object() {
+        return None;
+    }
+    let attrs = match entry.get("customAttributes") {
+        None => None,
+        Some(v) => Some(v.as_object()?),
+    };
+    let mut out = serde_json::Map::with_capacity(names.len());
+    for &name in names {
+        let value = match attrs.and_then(|map| map.get(name)) {
+            None => "",
+            Some(attr) => attr.get("value").and_then(Value::as_str)?,
+        };
+        out.insert(name.to_string(), json!(value));
+    }
+    Some(Value::Object(out))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -155,5 +193,21 @@ mod tests {
         assert_eq!(ea["thirdPartyManagedApp"], "EA app");
         assert_eq!(ubisoft["thirdPartyManagedApp"], "Ubisoft Connect");
         assert_eq!(none["thirdPartyManagedApp"], "");
+    }
+
+    #[test]
+    fn attributes_reads_requested_keys_from_one_entry() {
+        let entry = json!({"customAttributes": {"CloudSaveFolder": {"value": "{AppData}/Save"}, "CloudExcludeList": {"value": "*.tmp"}}});
+        let got = attributes_of(&entry, &["CloudSaveFolder", "CloudIncludeList", "CloudExcludeList"]).unwrap();
+        assert_eq!(got, json!({
+            "CloudSaveFolder": "{AppData}/Save",
+            "CloudIncludeList": "",
+            "CloudExcludeList": "*.tmp"
+        }));
+        let bad = json!({"customAttributes": {"CloudIncludeList": {"value": null}}});
+        assert!(attributes_of(&bad, &["CloudIncludeList"]).is_none());
+        let non_obj = json!({"customAttributes": []});
+        assert!(attributes_of(&non_obj, &["CloudIncludeList"]).is_none());
+        assert!(attributes_of(&json!({}), &["CloudIncludeList"]).is_some());
     }
 }

@@ -18,6 +18,16 @@ object EpicApiClient {
         return answer.optString("value", "")
     }
 
+    fun getCustomAttributes(token: String, namespace: String, catalogItemId: String, names: List<String>): Map<String, String>? {
+        val answer = EpicNative.call(
+            "catalog.attributes",
+            request(token, namespace, catalogItemId).put("names", org.json.JSONArray(names)),
+        ) ?: return null
+        if (answer.optBoolean("unknown", false)) return null
+        val values = answer.optJSONObject("values") ?: return null
+        return names.associateWith { values.optString(it, "") }
+    }
+
     fun requiresOwnershipToken(token: String, namespace: String, catalogItemId: String): Boolean? =
         getCustomAttribute(token, namespace, catalogItemId, "OwnershipToken")?.trim()?.lowercase()?.let { it == "true" }
 

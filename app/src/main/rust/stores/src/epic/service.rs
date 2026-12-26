@@ -61,6 +61,17 @@ fn dispatch(op: &str, req: &Value) -> Value {
             Some(v) => json!({ "value": v }),
             None => json!({ "unknown": true }),
         },
+        "catalog.attributes" => {
+            let names: Vec<&str> = req
+                .get("names")
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|v| v.as_str()).collect())
+                .unwrap_or_default();
+            match catalog::attributes(token, str_of(req, "namespace"), str_of(req, "catalogItemId"), &names) {
+                Some(values) => json!({ "values": values }),
+                None => json!({ "unknown": true }),
+            }
+        }
         "build.info" => match build_info::fetch(
             token,
             str_of(req, "namespace"),
@@ -91,8 +102,10 @@ fn dispatch(op: &str, req: &Value) -> Value {
             Some(list) => json!({ "list": list }),
             None => error("unreachable"),
         },
-        "cloud.list" => match savesync::list(token, str_of(req, "accountId"), str_of(req, "appName")) {
-            Ok(files) => json!({ "files": files }),
+        "cloud.list" => match savesync::list(token, str_of(req, "accountId"), str_of(req, "appName"))
+            .and_then(|files| savesync::classify_listing(&files))
+        {
+            Ok(classified) => json!({ "mode": classified.mode, "files": classified.plain_files }),
             Err(e) => error(e),
         },
         "cloud.writeLinks" => {
@@ -101,8 +114,9 @@ fn dispatch(op: &str, req: &Value) -> Value {
                 .and_then(|n| n.as_array())
                 .map(|a| a.iter().filter_map(|n| n.as_str()).map(str::to_string).collect())
                 .unwrap_or_default();
-            match savesync::write_links(token, str_of(req, "accountId"), str_of(req, "appName"), &names) {
-                Ok(links) => json!({ "links": links }),
+            match savesync::raw_write_links(token, str_of(req, "accountId"), str_of(req, "appName"), &names) {
+                Ok(savesync::WriteLinksResult::Links(links)) => json!({ "mode": "raw", "links": links }),
+                Ok(savesync::WriteLinksResult::ManifestMode) => json!({ "mode": "manifest" }),
                 Err(e) => error(e),
             }
         }
