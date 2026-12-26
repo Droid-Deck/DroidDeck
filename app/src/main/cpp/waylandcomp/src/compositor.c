@@ -1801,14 +1801,24 @@ static void surface_commit(struct wl_client *c, struct wl_resource *r) {
         return;
     }
     surface_state_take(s, st);
+    int unwaited = 0;
+    int fd = st->attach ? state_unfinished_fd(s, st, &unwaited) : -1;
+    /* If the held commit finished its GPU writes while the compositor was busy,
+     * apply it before waiting on a newer unfinished buffer so rapid commits do not
+     * discard completed frames until the 1 s wait limit expires. */
+    if (s->waiting && st->attach && fd >= 0 &&
+        s->waiting->attach && s->waiting->buffer != st->buffer) {
+        int older_unwaited = 0;
+        if (state_unfinished_fd(s, s->waiting, &older_unwaited) < 0 && !older_unwaited)
+            surface_wait_end(s, 0);
+    }
     const int was_waiting = s->waiting != NULL;
     if (was_waiting) {
         surface_wait_stop(s);
         surface_state_merge(s->waiting, st);
         s->waiting = NULL;
+        fd = state_unfinished_fd(s, st, &unwaited);
     }
-    int unwaited;
-    const int fd = state_unfinished_fd(s, st, &unwaited);
     if (!was_waiting) s->waiting_since_ns = now_ns();
     const int64_t left_ms = COMMIT_WAIT_LIMIT_MS - (now_ns() - s->waiting_since_ns) / 1000000;
     if (fd >= 0 && left_ms > 0 && surface_wait_start(s, fd, (int)left_ms) == 0) {

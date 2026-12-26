@@ -269,6 +269,32 @@ int main(void) {
     clock_ns += 500000000;
     attach(&b2); commit();
     CHECK(applies == 9 && applied_buffer == &b2 && g_perf.commit_wait_limits == 2 && !surf.waiting, "commits past the deadline are applied at once");
+
+    /* Finished waiting commit must apply when an unfinished commit arrives before epoll dispatches ready. */
+    ready[11] = 0; ready[12] = 0;
+    const unsigned replaced_before = g_pace.replaced;
+    const unsigned limits_before = g_perf.commit_wait_limits;
+    clock_ns = 20000000000;
+    attach(&b2); frame(); commit();
+    CHECK(applies == 9 && surf.waiting && dup_of[surf.waiting_fd] == 11, "b2 held before finishing");
+    clock_ns += 26000000;
+    ready[11] = 1;
+    attach(&b3); frame(); commit();
+    CHECK(applies == 10 && applied_buffer == &b2 && applied_frames == 1, "finished b2 applied instead of discarded");
+    CHECK(surf.waiting && dup_of[surf.waiting_fd] == 12, "unfinished b3 now waiting");
+    CHECK(sources[n_sources - 1].armed_ms == 1000, "b3 gets a fresh wait deadline");
+    CHECK(g_pace.replaced == replaced_before && g_perf.commit_wait_limits == limits_before, "no dropped feedback or timeout");
+    clock_ns += 26000000;
+    ready[12] = 1;
+    ready[11] = 0;
+    attach(&b2); frame(); commit();
+    CHECK(applies == 11 && applied_buffer == &b3 && applied_frames == 1, "finished b3 applied before waiting on new b2");
+    CHECK(surf.waiting && dup_of[surf.waiting_fd] == 11 && sources[n_sources - 1].armed_ms == 1000, "new b2 waits with fresh deadline");
+    clock_ns += 26000000;
+    ready[11] = 1;
+    dispatch(0);
+    CHECK(applies == 12 && applied_buffer == &b2 && !surf.waiting, "final b2 applied once ready");
+    CHECK(g_pace.replaced == replaced_before && g_perf.commit_wait_limits == limits_before, "no livelock timeouts");
     puts("PASS");
     return 0;
 }
