@@ -72,6 +72,7 @@ class StoreLoginActivity : ComponentActivity() {
         fun isRedirect(url: String): Boolean
         fun finish(activity: StoreLoginActivity, view: WebView, url: String): String?
         val readsPage: Boolean get() = false
+        val browserUrl: String? get() = null
         val pageScript: String get() = "(function(){ try { return document.body.innerText; } catch(e){ return ''; } })()"
         fun pageReady(result: String): Boolean = true
         fun browserStep(page: String): String? = null
@@ -195,12 +196,14 @@ class StoreLoginActivity : ComponentActivity() {
         }
         val browser = Button(this, null, android.R.attr.borderlessButtonStyle).apply {
             text = getString(R.string.stores_login_in_browser); setTextColor(0xFFF2F4F7.toInt()); isAllCaps = false
-            visibility = if (store == Store.EPIC && clientUrl == null) View.VISIBLE else View.GONE
+            visibility = if (store == Store.EPIC && (clientUrl == null || flow?.browserUrl != null)) View.VISIBLE else View.GONE
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48))
             setOnClickListener {
                 // The in-app login stays until the browser is up, so a failed start leaves it usable.
                 isEnabled = false
-                com.droiddeck.launcher.stores.epic.EpicCodeLogin.begin(this@StoreLoginActivity) { finish() }
+                val page = flow?.browserUrl
+                if (page != null) openInBrowser(page)
+                else com.droiddeck.launcher.stores.epic.EpicCodeLogin.begin(this@StoreLoginActivity) { finish() }
                 postDelayed({ isEnabled = true }, 3000)
             }
         }
@@ -428,6 +431,15 @@ class StoreLoginActivity : ComponentActivity() {
         titleText.text = getString(R.string.stores_login_title, store?.label ?: "")
         showError(getString(R.string.stores_login_continue_in_browser, store?.label ?: ""))
         return true
+    }
+
+    private fun openInBrowser(url: String) {
+        val opened = runCatching { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(url))) }
+            .onFailure { Log.w(TAG, "no browser took the page: ${it.javaClass.simpleName}") }
+            .isSuccess
+        if (!opened) return
+        com.droiddeck.launcher.session.SessionService.holdForBrowserHandoff(this)
+        finish()
     }
 
     private fun settle(attempt: Flow, problem: String?) {
