@@ -108,16 +108,18 @@ internal fun ShaderPrecompRows(host: MenuHost, games: List<Library.SteamGame>) {
     }
     val running = state.running
     val auto = remember(games) { games.filter { Library.fromSteamClient(it) }.mapTo(HashSet()) { it.shaderKey } }
-    val pending = state.ready.any { !it.prepared && it.key in auto }
+    val requested = ShaderPrecompManager.requested
+    val pending = state.ready.any { it.compilable && it.key in auto }
     val status = when {
         running != null -> runningLabel(running, state)
+        requested && pending -> stringResource(R.string.shader_prep_waiting)
         state.failed != null -> stringResource(R.string.shader_prep_failed, state.failed)
         state.ready.none { it.key in auto } -> null
         !pending -> stringResource(R.string.shader_prep_complete)
         manual -> null
         else -> stringResource(R.string.shader_prep_waiting)
     }
-    val canStart = manual && running == null && pending && !state.clearing
+    val canStart = manual && !requested && running == null && pending && !state.clearing
     if (status != null || canStart) SettingsRow(stringResource(R.string.shader_prep_title), status, sideBySide = canStart) {
         if (canStart) SecondaryButton(stringResource(R.string.shader_prep_start)) { ShaderPrecompManager.request(context, manual = true) }
     }
@@ -130,7 +132,7 @@ internal fun ShaderPrecompRows(host: MenuHost, games: List<Library.SteamGame>) {
         Formatter.formatShortFileSize(context, state.cacheBytes),
         sideBySide = true,
     ) {
-        SecondaryButton(stringResource(R.string.second_key_clear), enabled = running == null && !state.clearing && state.cacheBytes > 0L) {
+        SecondaryButton(stringResource(R.string.second_key_clear), enabled = running == null && !state.clearing && (state.cacheBytes > 0L || state.ready.any { it.refused })) {
             ShaderPrecompManager.clear(context, games)
         }
     }

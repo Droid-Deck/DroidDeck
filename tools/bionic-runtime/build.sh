@@ -30,13 +30,23 @@ ADAPTER_JSON_SHA256=f037b843c4c75ca1d4c6a2b0e62090dbf24af8763ee7e0e860e0403d4161
 # fixes (Banners-Turnip fix/fastgl-zink-readback e07e94d0, run 44232301491); Bannerlator's copy is the 7cda7850 build.
 FASTGL_URL=https://github.com/The412Banner/Banners-Turnip/releases/download/fastgl-x11egl-mesa-d8cfbe8-r1
 FFMPEG8_SHA256=34ca9076b6b69bc96ee0d53fcb7b9d0d8df869b9f1255dd686bf89cc590b1b08   # ffmpeg8.tzst
+GST_LIBAV_VERSION=1.26.11
+GST_LIBAV_SHA256=9bb3d2681ef0de92d1b1a9d955186236ee22e64f372db9bfc0d22e2d0df19865
+GST_LIBAV_DEB_POOL=https://snapshot.debian.org/archive/debian/20261206T000000Z/pool/main
+GST_LIBAV_HEADER_DEBS="g/glib2.0/libgio-2.0-dev_2.84.4-3~deb13u5_arm64.deb:1fe9975a28332e4606eab301902e8ab445365ee0ad7c3ddeba56cd0f658fadad
+g/gstreamer1.0/libgstreamer1.0-dev_1.26.2-2_arm64.deb:e890c136ee723461aca05c839d78c4ac3fd0256fe3107102ab1b5c7b3245db0c
+g/gst-plugins-base1.0/libgstreamer-plugins-base1.0-dev_1.26.2-1+deb13u2_arm64.deb:f833a80427fd21688676a63f5ae0e8628ad85bb4efcea79c1167fe028007c8f3
+f/ffmpeg/libavcodec-dev_7.1.5-0+deb13u1_arm64.deb:95838ff81565adbb91ba649c51ed77de071438c9a30096c16854d390c32a0d97
+f/ffmpeg/libavformat-dev_7.1.5-0+deb13u1_arm64.deb:2a01ef135054378c818eb150268cb0677c67d983675a63283b0283672e42b34e
+f/ffmpeg/libavfilter-dev_7.1.5-0+deb13u1_arm64.deb:8080e5657d17aa24cb8df7e8c763dd2e73ade772d3224b60a631941293158d6f
+f/ffmpeg/libavutil-dev_7.1.5-0+deb13u1_arm64.deb:928be2dbec3dedb339769622f0600315d6cd51583f08d3480057050a3b4ea25b"
 # GnuTLS 3.8.9 with aarch64 acceleration (Bannerlator tools/gnutls-accel): the imagefs copy is a Termux build without it,
 # and its CBC code aborts the game when Wine's bcrypt gives no IV (every A Plague Tale: Requiem save load).
 GNUTLS_COMMIT=f56f75cb6beca9dbfa165b87313d723ea4e462ed                              # The412Banner/Bannerlator
 GNUTLS_SHA256=da74237147c68996712a394645e4a1362577ba5ac5be9ae9c26858a918df97cd   # gnutls-accel.tzst (libgnutls.so 22817f98)
 GAMESCOPE_TAG=3.16.29
 GAMESCOPE_COMMIT=8f212644c46460549035971ab914421180f61a7c
-GAMESCOPE_PATCHES="0117-wsi-cache-present-bypass-check.patch 0119-wsi-default-images-under-limiter.patch"
+GAMESCOPE_PATCHES="0117-wsi-cache-present-bypass-check.patch 0119-wsi-default-images-under-limiter.patch 0156-wsi-list-hdr-formats-only-with-their-colour-space.patch"
 VULKAN_HEADERS_TAG=v1.4.341
 # The bionic DroidDeck-Proton layer the pack is made for: linked against (libwayland-client) and checked against, not packed.
 # Layer 19.1: DroidDeck-Proton 11.0-19.1 (Valve Wine 7f082c6b, as GE-Proton11-19). It is the 14.1 layer's Bionic branch
@@ -44,10 +54,11 @@ VULKAN_HEADERS_TAG=v1.4.341
 # merged onto that Valve base, plus CachyOS's wineserver memory-view tree, FSR fullscreen fixes and ARM spin-lock series.
 LAYER_URL=https://github.com/The412Banner/proton-wine/releases/download/build-bionic-layers-20261215-ge1119/DroidDeck-Proton-11.0-19.1-arm64ec.wcp
 LAYER_SHA256=8a65241ff3ebf08d3b82dda6bf02a0ae82da4acba9111470efcddd3d1f4ec44a   # proton-wine cab24cd7 (run 49541584989), GE-Proton11-19 Valve base
-LAYER_VERSION=19.1
+# The DroidDeck-Bionic release version, on DroidDeck-Proton's numbering; it can move ahead of the layer file's own.
+LAYER_VERSION=19.6
 # Builds count r1, r2, ... per layer version: the pack run number before the first build of this LAYER_VERSION.
 # Set it again when LAYER_VERSION changes.
-LAYER_REV_BASE=423
+LAYER_REV_BASE=535
 # Packed into the DroidDeck-Bionic tool next to the layer: FEX with Android-built unix libraries, and default
 # DXVK / VKD3D-Proton (DroidDeck components can swap these in files/lib/wine/{dxvk,vkd3d-proton} later).
 FEX_URL=https://github.com/Droid-Deck/DroidDeck-Components/releases/download/FEXCore-2611.1/FEXCore-2611.1-unix.wcp
@@ -57,6 +68,10 @@ DXVK_SHA256=379b5dcde331de45a5f0ac7775d2c657c9c1510616afb9143ab8cdfbfa8e5342
 # VKD3D-Proton from DroidDeck-Components' stable release: the linux-nightly files are replaced as nightlies land.
 VKD3D_URL=https://github.com/Droid-Deck/DroidDeck-Components/releases/download/linux-stable/DD-vkd3d-proton-arm64ec-3.1.wcp
 VKD3D_SHA256=bd458d8adb08631d7d5da93c51ad02ce224178127d3408ca693b2947bf85bdd0
+# Wine Mono, which .NET programs (many launchers) need: the release the layer's mscoree.dll looks for.
+WINEMONO=wine-mono-10.4.1
+WINEMONO_URL=https://github.com/wine-mono/wine-mono/releases/download/$WINEMONO/$WINEMONO-x86.tar.xz
+WINEMONO_SHA256=a16606ef0724202e6a6848ece6e0cbba64d11e2f11aefe744af1d93c6d9f99bb
 # D7VK's 32-bit ddraw.dll (PROTON_USE_D7VK): the same file DroidDeck-Proton 11-12.8 ships, built there from
 # WinterSnowfall/d7vk; only that file is taken out of the release archive.
 D7VK_FROM=https://github.com/Droid-Deck/DroidDeck-Proton/releases/download/DroidDeck-Proton-11-12.8/DroidDeck-Proton-11-12.8-aarch64.tar.gz
@@ -149,6 +164,25 @@ for f in "$PACK"/lib/libav*.so.* "$PACK"/lib/libsw*.so.*; do  # soname links for
   so=$("$READELF" -d "$f" | sed -n 's/.*(SONAME).*\[\(.*\)\]/\1/p')
   [[ -n "$so" && ! -e "$PACK/lib/$so" ]] && ln -s "$(basename "$f")" "$PACK/lib/$so"
 done
+echo "== gst-libav $GST_LIBAV_VERSION from source, against the imagefs's GStreamer and FFmpeg 7.1 libraries"
+GL="$WORK/gst-libav"; GLU="$GL/sysroot/usr"
+mkdir -p "$GL/sysroot"
+fetch "https://gstreamer.freedesktop.org/src/gst-libav/gst-libav-$GST_LIBAV_VERSION.tar.xz" "$GST_LIBAV_SHA256" "$GL/src.tar.xz"
+tar -xJf "$GL/src.tar.xz" -C "$GL"
+for d in $GST_LIBAV_HEADER_DEBS; do
+  fetch "$GST_LIBAV_DEB_POOL/${d%%:*}" "${d#*:}" "$GL/pkg.deb"
+  (cd "$GL" && ar x pkg.deb data.tar.xz && tar -xJf data.tar.xz -C sysroot && rm pkg.deb data.tar.xz)
+done
+printf '#define %s\n' 'PACKAGE "gst-libav"' "PACKAGE_VERSION \"$GST_LIBAV_VERSION\"" \
+  'GST_PACKAGE_NAME "GStreamer FFMPEG Plug-ins source release"' 'GST_PACKAGE_ORIGIN "https://github.com/Droid-Deck/DroidDeck"' \
+  'LIBAV_SOURCE "system install"' 'HAVE_UNISTD_H 1' > "$GL/config.h"
+"$CC" -std=gnu99 -O2 -fPIC -shared -fvisibility=hidden -fno-strict-aliasing -Wno-deprecated-declarations -DHAVE_CONFIG_H \
+  -I"$GL" -I"$GLU/include/glib-2.0" -I"$GLU/lib/aarch64-linux-gnu/glib-2.0/include" -I"$GLU/include/gstreamer-1.0" \
+  -I"$GLU/include/aarch64-linux-gnu" "$GL/gst-libav-$GST_LIBAV_VERSION"/ext/libav/*.c -L"$IMG" -Wl,-rpath-link,"$IMG" \
+  -lgstpbutils-1.0 -lgstaudio-1.0 -lgstvideo-1.0 -lgstbase-1.0 -lgstreamer-1.0 -lgobject-2.0 -lglib-2.0 \
+  -lavfilter -lavformat -lavcodec -lavutil -Wl,-z,nodelete -Wl,--no-undefined -o "$PACK/lib/gstreamer-1.0/libgstlibav.so"
+"$STRIP" --strip-unneeded "$PACK/lib/gstreamer-1.0/libgstlibav.so"
+"$READELF" -d "$PACK/lib/gstreamer-1.0/libgstlibav.so" | grep -q 'NEEDED.*\[libavcodec\.so\.61\]'
 # GStreamer plugins: add the libraries they need from the imagefs; drop plugins needing something it lacks
 python3 "$HERE/check-needed.py" "$READELF" "$PACK" --available "$LAYERLIB" --fill "$IMG" --prune lib/gstreamer-1.0
 cp -a "$WORK/imagefs/usr/share/X11" "$PACK/share/"
@@ -178,13 +212,13 @@ LINK=(-L"$PACK/lib" -Wl,-rpath-link,"$PACK/lib" -L"$LAYERLIB" -Wl,-rpath-link,"$
   -o "$PACK/layer/libVkLayer_FROG_gamescope_wsi_aarch64.so"
 cp "$HERE/VkLayer_FROG_gamescope_wsi.aarch64.json" "$PACK/layer/"
 
-echo "== DroidDeck GPU-load layer (tools/gpuload), off unless its DroidDeck variables are set"
-for l in gpuload; do
+echo "== DroidDeck GPU-load and VRAM-cap layers (tools/gpuload), off unless their DroidDeck variables are set"
+for l in gpuload vramcap; do
   "$CC" -std=c11 -shared -fPIC -O2 -Wall -Wno-unused-parameter -Wno-missing-field-initializers -fvisibility=hidden \
     -pthread -Wl,-z,defs -include "$HERE/bionic_compat.h" -I"$INC" -I"$ROOT/tools/gpuload/src" \
     "$ROOT/tools/gpuload/src/vk_layer_droiddeck_$l.c" -o "$PACK/layer/libVkLayer_droiddeck_$l.so"
 done
-for j in gpu_load:gpuload; do
+for j in gpu_load:gpuload vram_cap:vramcap; do
   sed 's#"library_path": *"[^"]*"#"library_path": "./libVkLayer_droiddeck_'"${j#*:}"'.so"#' \
     "$ROOT/tools/gpuload/layer/VK_LAYER_DROIDDECK_${j%%:*}.json" > "$PACK/layer/VK_LAYER_DROIDDECK_${j%%:*}.json"
   grep -q '"library_path": "./libVkLayer_droiddeck_' "$PACK/layer/VK_LAYER_DROIDDECK_${j%%:*}.json"
@@ -196,6 +230,7 @@ echo "== DroidDeck fake input (app/src/main/cpp/fakeinput_steam.cpp), heap-taggi
 "$CC" -shared -fPIC -O2 -Wall "$HERE/notag.c" -ldl -o "$PACK/preload/libnotag.so"
 "$CC" -shared -fPIC -O2 -Wall "$HERE/execshim.c" "$HERE/handoff.c" -ldl -o "$PACK/preload/libexecshim.so"
 "$CC" -shared -fPIC -O2 -Wall -Wextra -fvisibility=hidden "$HERE/steamshm.c" -ldl -o "$PACK/preload/libsteamshm.so"
+"$CC" -shared -fPIC -O2 -Wall "$HERE/hnavstub.c" -Wl,-soname,libhnavenhancements.so -o "$PACK/preload/libhnavenhancements.so"
 "$CC" -std=c11 -shared -fPIC -O2 -Wall -Wextra -fvisibility=hidden -pthread \
   "$ROOT/tools/linuxfs/preload/sempool.c" "$HERE/sempool_helpers.c" -ldl -o "$PACK/preload/libsempool.so"
 "$CC" -O2 -Wall "$HERE/gstag.c" -o "$PACK/bin/gstag"
@@ -211,6 +246,8 @@ cp "$HERE/NOTICE" "$PACK/NOTICE"
   echo "droiddeck-bionic-runtime $REV ($(date -u +%Y-%m-%dT%H:%M:%SZ), Android API $API, NDK $(basename "$NDK"))"
   echo "imagefs $IMAGEFS_URL sha256 $IMAGEFS_SHA256"
   echo "bannerlator $BL_COMMIT (ffmpeg8.tzst)"
+  echo "gst-libav $GST_LIBAV_VERSION sha256 $GST_LIBAV_SHA256 (lib/gstreamer-1.0/libgstlibav.so); headers: $GST_LIBAV_DEB_POOL" \
+    $GST_LIBAV_HEADER_DEBS
   echo "gnutls bannerlator $GNUTLS_COMMIT (gnutls-accel.tzst: GnuTLS 3.8.9 with aarch64 acceleration)"
   echo "fastgl $FASTGL_URL (egl/: Mesa EGL + GLX + Zink, Mesa main d8cfbe82766)"
   echo "adapter $ADAPTER_URL (libvulkan_wrapper.so sha256 $ADAPTER_SHA256)"
@@ -232,8 +269,15 @@ T="$WORK/tool/$NAME"
 mkdir -p "$T/files" "$T/bionic"
 tar --zstd -xf "$WORK/layer.wcp" -C "$T/files" bin lib share prefixPack.txz
 python3 "$HERE/ntdll-47bit.py" "$T/files/lib/wine/aarch64-unix/ntdll.so"
+python3 "$HERE/ntdll-cmdline.py" "$T/files/lib/wine/aarch64-unix/ntdll.so"
 mkdir -p "$WORK/pfx" && tar -xJf "$T/files/prefixPack.txz" -C "$WORK/pfx" && rm "$T/files/prefixPack.txz"
 mv "$WORK/pfx/.wine" "$T/files/default_pfx"
+for d in aarch64-windows i386-windows; do
+  python3 -c 'import sys; sys.exit(sys.argv[2].encode("utf-16-le") not in open(sys.argv[1], "rb").read())' \
+    "$T/files/lib/wine/$d/mscoree.dll" "$WINEMONO" || { echo "the layer's $d mscoree.dll wants another release than $WINEMONO" >&2; exit 1; }
+done
+fetch "$WINEMONO_URL" "$WINEMONO_SHA256" "$WORK/wine-mono.tar.xz"
+mkdir -p "$T/files/share/wine/mono" && tar -xJf "$WORK/wine-mono.tar.xz" -C "$T/files/share/wine/mono"
 # No drives in the template: its links point into Winlator, and a Z: -> / link here once let DroidDeck's tool delete
 # walk the whole device. launch.sh makes C: and Z: in each game's own prefix.
 rm -rf "$T/files/default_pfx/dosdevices"
@@ -276,8 +320,10 @@ echo "$(date -u +%s) $NAME" > "$T/version"
   echo "fex $FEX_URL sha256 $FEX_SHA256"
   echo "dxvk $DXVK_URL sha256 $DXVK_SHA256"
   echo "vkd3d $VKD3D_URL sha256 $VKD3D_SHA256"
+  echo "wine-mono $WINEMONO_URL sha256 $WINEMONO_SHA256 (files/share/wine/mono; sources and licences: https://github.com/wine-mono/wine-mono)"
 } > "$T/SOURCES.txt"
 python3 "$HERE/check-needed.py" "$READELF" "$T/files" --available "$T/files/lib"
+find "$T/files/lib/wine" -type f -path '*-windows/*' ! -name 'lib*fex.dll' -exec chmod a-w {} +
 echo "== no link may point out of the tool (DroidDeck deletes old tool folders)"
 python3 - "$T" <<'PY'
 import os, sys

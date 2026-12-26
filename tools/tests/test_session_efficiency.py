@@ -212,6 +212,35 @@ class SessionEfficiencyTest(unittest.TestCase):
                              [["reservation"], ["--new-work-seconds", "60", "state"],
                               ["--new-work-seconds", "60", "adb"]])
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "requires Linux shell")
+    def test_native_layer_reader(self):
+        probe = b"""#!/bin/sh
+if [ "$1" != --layers ]; then echo sample; exit 0; fi
+[ "$#" = 4 ] && [ "$3" = "game's layer" ] && [ "$4" = 'view $1' ] || exit 2
+echo "layers $2"
+[ "$2" = 0 ] || [ "$FAIL" = no ]
+"""
+        demo = """stat() { echo 1021994; }
+settings() { echo 57; }
+dumpsys() {
+    if [ "${2:-}" = --latency ]; then echo endpoint; fi
+}
+"""
+        script = meter.script_for(probe, 10001, 8, ["game's layer", "view $1"]).replace("/dev/ddscan.", "./ddscan.")
+        with tempfile.TemporaryDirectory() as folder:
+            for fail in ("no", "yes"):
+                result = subprocess.run(["sh", "-c", f"export FAIL={fail}\n" + demo + script], cwd=folder,
+                                        timeout=4, capture_output=True, text=True)
+                self.assertIn("READER binder", result.stdout)
+                if fail == "no":
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn("layers 0\nlayers 9\n", result.stdout)
+                    self.assertEqual(result.stdout.count("endpoint"), 2)
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertNotIn("DONE", result.stdout)
+                self.assertFalse(list(Path(folder).glob("ddscan.*")))
+
     @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("cc"), "requires Linux C compiler")
     def test_display_failure_reaps_running_meter(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -239,6 +268,7 @@ dumpsys() {
             self.assertFalse(list(path.glob("ddscan.*")))
             result = subprocess.run(["sh", "-c", demo + script], cwd=path, timeout=4, capture_output=True)
             self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"READER dumpsys", result.stdout)
             self.assertFalse(list(path.glob("ddscan.*")))
             self.assertFalse((Path("/proc") / (path / "pid").read_text().strip()).exists())
 

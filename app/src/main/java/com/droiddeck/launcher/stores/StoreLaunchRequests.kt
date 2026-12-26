@@ -58,7 +58,20 @@ object StoreLaunchRequests {
             return
         }
         val claim = { taken.renameTo(writing) }
-        val reply = when (request.optString("op")) {
+        val reply = handle(app, request, claim)
+        try {
+            val tmp = File(resp, file.name + ".tmp")
+            tmp.writeText(reply.toString())
+            tmp.renameTo(File(resp, file.name))
+        } catch (e: Exception) {
+            Log.w(TAG, "could not answer ${file.name}: ${e.message}")
+        } finally {
+            taken.delete()
+            writing.delete()
+        }
+    }
+
+    internal fun handle(app: Context, request: JSONObject, claim: () -> Boolean = { true }): JSONObject = when (request.optString("op")) {
             "xbox-released" -> {
                 com.droiddeck.launcher.stores.xbox.XboxRuntime.released(request.optString("lease"))
                 JSONObject().put("ok", true)
@@ -71,6 +84,9 @@ object StoreLaunchRequests {
                 }
             "ea-prepare" -> runCatching { lastLaunched = Store.EA to request.optString("id"); com.droiddeck.launcher.stores.ea.EaLaunch.prepare(app, request) }
                 .getOrElse { JSONObject().put("ok", false).put("reason", "error-" + it.javaClass.simpleName) }
+            "ea-launcher" -> runCatching { com.droiddeck.launcher.stores.ea.EaLaunch.launcher(app, request) }
+                .getOrElse { JSONObject().put("ok", false).put("reason", "error-" + it.javaClass.simpleName) }
+            "ea-signed-in" -> JSONObject().put("ok", true).put("signedIn", com.droiddeck.launcher.stores.ea.EaAuth.signedIn(app))
             "ea-exited" -> {
                 com.droiddeck.launcher.stores.ea.EaLsx.stop(request.optString("id"))
                 JSONObject().put("ok", true)
@@ -82,7 +98,7 @@ object StoreLaunchRequests {
                 if (id.isEmpty()) JSONObject().put("ok", false).put("reason", "no-id")
                 else {
                     lastLaunched = Store.EPIC to id
-                    val code = StoreLaunch.epicCode(app, id)
+                    val code = StoreLaunch.epicCode(app, id, claim = claim)
                     JSONObject().put("ok", true).put("code", code.written).put("reason", code.reason)
                 }
             }
@@ -142,7 +158,9 @@ object StoreLaunchRequests {
                 val url = request.optString("url")
                 if (!(url.startsWith("https://") || url.startsWith("http://"))) JSONObject().put("ok", false).put("reason", "not-http")
                 else try {
-                    app.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                    com.droiddeck.launcher.session.SessionState.openPage(android.os.SystemClock.uptimeMillis()) {
+                        app.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
                     com.droiddeck.launcher.session.SessionService.holdForBrowserHandoff(app)
                     Log.i(TAG, "open-url: " + StoreLog.redactUrl(url))
                     JSONObject().put("ok", true)
@@ -187,17 +205,6 @@ object StoreLaunchRequests {
             }
             else -> JSONObject().put("ok", false).put("reason", "unknown-op")
         }
-        try {
-            val tmp = File(resp, file.name + ".tmp")
-            tmp.writeText(reply.toString())
-            tmp.renameTo(File(resp, file.name))
-        } catch (e: Exception) {
-            Log.w(TAG, "could not answer ${file.name}: ${e.message}")
-        } finally {
-            taken.delete()
-            writing.delete()
-        }
-    }
 
     /// What the guest prints when a launch is refused.
     ///

@@ -53,7 +53,7 @@ class SecondScreenPresentation(
     private val panel: (SecondScreenMode) -> (@androidx.compose.runtime.Composable () -> Unit)? = { null },
 ) : Presentation(sessionActivity, display) {
     private val usePanelDimmer = BottomLightOutput.usePanelDimmer(Build.MODEL, DualScreen.builtIn(display))
-    private val frame = FrameLayout(context)
+    private val frame = FrameLayout(context).apply { defaultFocusHighlightEnabled = false }
     private var menuView: androidx.compose.ui.platform.ComposeView? = null
     private var panelView: androidx.compose.ui.platform.ComposeView? = null
     private var panelGate: PanelGate? = null
@@ -65,6 +65,7 @@ class SecondScreenPresentation(
         orientation = LinearLayout.VERTICAL
         setBackgroundColor(Color.BLACK)
         isFocusableInTouchMode = true
+        defaultFocusHighlightEnabled = false
     }
     private var currentMode = SecondScreenMode.NONE
     private var keyboardHost: KeyboardHost? = null
@@ -81,6 +82,7 @@ class SecondScreenPresentation(
     private val brightness = androidx.compose.runtime.mutableIntStateOf(BottomBrightness.MIN)
     private val brightnessView by lazy {
         androidx.compose.ui.platform.ComposeView(context).apply {
+            defaultFocusHighlightEnabled = false
             setContent {
                 DroidDeckTheme {
                     if (!BottomChrome.barShown && currentMode.hasBar) PullTab()
@@ -105,6 +107,7 @@ class SecondScreenPresentation(
         created = true
         window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        window?.decorView?.defaultFocusHighlightEnabled = false
         frame.addView(root, FrameLayout.LayoutParams(-1, -1))
         frame.addView(brightnessView, FrameLayout.LayoutParams(-1, -1))
         frame.addView(sleepView, FrameLayout.LayoutParams(-1, -1))
@@ -178,6 +181,7 @@ class SecondScreenPresentation(
         val view = androidx.compose.ui.platform.ComposeView(context).apply {
             isFocusable = true
             isFocusableInTouchMode = true
+            defaultFocusHighlightEnabled = false
             setContent { PresentationWindows(content) }
         }
         chatView = view
@@ -259,6 +263,8 @@ class SecondScreenPresentation(
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_BACK && !menuShown && currentMode == SecondScreenMode.FILES &&
+            com.droiddeck.launcher.files.SessionFilesBack.take(event)) return true
         val ownKeys = currentMode == SecondScreenMode.TERMINAL || currentMode.sessionPanel ||
             currentMode == SecondScreenMode.DESKTOP
         val back = event.keyCode == KeyEvent.KEYCODE_BACK && currentMode.dashboardPanel
@@ -286,6 +292,7 @@ class SecondScreenPresentation(
     private val sleepView = View(context).apply {
         setBackgroundColor(Color.BLACK)
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        defaultFocusHighlightEnabled = false
         visibility = View.GONE
     }
     private var screen = BottomScreenLight.ON
@@ -395,7 +402,7 @@ class SecondScreenPresentation(
             }
             SecondScreenMode.IN_GAME_STATS, SecondScreenMode.DOWNLOADS, SecondScreenMode.SCREENSHOTS,
             SecondScreenMode.CHAT_VOICE, SecondScreenMode.GUIDES, SecondScreenMode.MIRROR, SecondScreenMode.COMPANION,
-            SecondScreenMode.STEAM_QAM, SecondScreenMode.ART -> renderPanel(mode)
+            SecondScreenMode.STEAM_QAM, SecondScreenMode.ART, SecondScreenMode.FILES -> renderPanel(mode)
             SecondScreenMode.DESKTOP -> {
                 root.addView(BottomDesktopPanel(context, onClose, onMenu,
                     (onSteamMenu to onQam).takeIf { SessionState.mode == SessionService.MODE_STEAM }, onSwap,
@@ -411,6 +418,7 @@ class SecondScreenPresentation(
     private fun bar(mode: SecondScreenMode) {
         val first = barModel(mode) ?: return
         root.addView(androidx.compose.ui.platform.ComposeView(context).apply {
+            defaultFocusHighlightEnabled = false
             setContent {
                 DroidDeckTheme {
                     androidx.compose.animation.AnimatedVisibility(BottomChrome.barShown,
@@ -454,7 +462,7 @@ class SecondScreenPresentation(
                 CompanionUi.libraryOpen.value = !CompanionUi.libraryOpen.value
             }) + extras)
             SecondScreenMode.CHAT_VOICE, SecondScreenMode.CUSTOM_CONTROLS, SecondScreenMode.GUIDES,
-            SecondScreenMode.ART -> model(extras)
+            SecondScreenMode.ART, SecondScreenMode.FILES -> model(extras)
             SecondScreenMode.TERMINAL -> model(listOf(BarExtra(context.getString(R.string.drawer_keyboard), icon = R.drawable.ic_bottom_keyboard,
                 tag = "bottom-keyboard") { terminalPanel?.showKeyboard() }) + extras)
             else -> null
@@ -471,11 +479,20 @@ class SecondScreenPresentation(
     private fun renderPanel(mode: SecondScreenMode) {
         val content = panel(mode) ?: return
         bar(mode)
-        val view = androidx.compose.ui.platform.ComposeView(context)
+        val view = androidx.compose.ui.platform.ComposeView(context).apply {
+            defaultFocusHighlightEnabled = false
+        }
         panelGate = view.gateComposition(sessionActivity.lifecycle, menuShown)
         view.setContent { PresentationWindows(content) }
         panelView = view
         root.addView(view, weightParams())
+    }
+
+    /** The second-screen keyboard host only while its Android keyboard is actually visible. */
+    fun visibleKeyboardHost(): KeyboardHost? = keyboardHost?.takeIf { it.visible }
+
+    fun cancelHardwareTyping() {
+        keyboardHost?.cancelHardwareTyping()
     }
 
     private fun closePanel() {

@@ -14,10 +14,14 @@ void vkp_framegen_set_armed(int armed, int multiplier, int target_fps);
 void vkp_framegen_set_lsfg_cache_path(const char *path);
 void vkp_framegen_set_lsfg_npu(int on, const char *dsp_dir, const char *params_dir);
 void vkp_framegen_set_lsfg_npu_hud_hold(int on);
+void vkp_framegen_set_lsfg_game(unsigned generation);
+unsigned vkp_framegen_applied_lsfg_game(void);
 /* 1 with LSFG's motion estimation on the NPU. */
 int vkp_framegen_lsfg_npu(void);
 void vkp_framegen_set_tuning(float flow_scale, float refresh_hz);
 void vkp_framegen_set_ddfg_tuning(int model, int perf_preset);
+/* 3 = LSFG 3.1, 4 = LSFG 4 (needs a Lossless.dll from Lossless Scaling 3.3 or later). */
+void vkp_framegen_set_lsfg_model(int model);
 int vkp_framegen_problem(void);
 const char *vkp_framegen_caps_reason(void);
 void vkp_framegen_stats(float out[6]);
@@ -28,7 +32,10 @@ const void *vkp_framegen_device_features(VkInstance inst, PFN_vkGetInstanceProcA
 void vkp_framegen_device_ready(VkDevice dev, VkQueue queue, uint32_t qfam, int features_enabled);
 void vkp_framegen_device_lost(void);
 
+int vkp_framegen_armed(void);
 int vkp_framegen_active(void);
+/* Render thread, once per scene: holds a fixed multiplier back while the game alone fills the panel. */
+void vkp_framegen_pace(void);
 int vkp_framegen_extra_images(void);
 /* 1 when the next run's frames are shown through the scene layer's timed group, 0 through the swapchain's FIFO. */
 void vkp_framegen_set_layer_timing(int layer);

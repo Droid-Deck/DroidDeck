@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Speed
@@ -248,6 +249,7 @@ internal val SecondScreenMode.icon: ImageVector get() = when (this) {
     SecondScreenMode.SCREENSHOTS -> Icons.Filled.Image
     SecondScreenMode.CHAT_VOICE -> Icons.Filled.People
     SecondScreenMode.GUIDES -> Icons.Outlined.MenuBook
+    SecondScreenMode.FILES -> Icons.Filled.Folder
     SecondScreenMode.MIRROR -> Icons.Outlined.CropFree
     SecondScreenMode.COMPANION -> Icons.Outlined.Extension
     SecondScreenMode.STEAM_QAM -> Icons.Outlined.ViewSidebar
@@ -348,6 +350,7 @@ internal fun deckPanelTabs(context: Context, selected: DeckPanel, onSelect: (Dec
 internal fun padKeysView(
     context: Context, steam: Boolean, onMenu: () -> Unit, onSteam: () -> Unit, onQam: () -> Unit,
 ): ComposeView = ComposeView(context).apply {
+    defaultFocusHighlightEnabled = false
     setContent { DroidDeckTheme { PadKeys(steam, onMenu, onSteam, onQam) } }
 }
 
@@ -364,5 +367,6 @@ internal fun PadKeys(steam: Boolean, onMenu: () -> Unit, onSteam: () -> Unit, on
 }
 
 internal fun bottomScreenBarView(context: Context, model: () -> BottomBarModel): ComposeView = ComposeView(context).apply {
+    defaultFocusHighlightEnabled = false
     setContent { DroidDeckTheme { BottomScreenBar(model()) } }
 }

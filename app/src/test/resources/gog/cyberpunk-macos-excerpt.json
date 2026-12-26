@@ -1,0 +1,351 @@
+{
+ "windows": [
+  {
+   "build_id": "60276269017283646",
+   "product_id": "1423049311",
+   "os": "windows",
+   "branch": null,
+   "version_name": "2.51",
+   "tags": [
+    "receiver_v2",
+    "csb_10_6_7_w_15"
+   ],
+   "public": true,
+   "date_published": "2026-12-04T09:09:05+0000",
+   "generation": 2,
+   "link": "https://gog-cdn-fastly-cp77.gog.com/content-system/v2/meta/ac/38/ac383da4d47a6f218bb110d9103e9a9d"
+  }
+ ],
+ "osx": [
+  {
+   "build_id": "60267961628079134",
+   "product_id": "1423049311",
+   "os": "osx",
+   "branch": null,
+   "version_name": "2.51_macOS",
+   "tags": [
+    "receiver_v2",
+    "csb_11_0_0_o_19",
+    "11_0_0_19"
+   ],
+   "public": true,
+   "date_published": "2026-12-01T12:09:52+0000",
+   "generation": 2,
+   "link": "https://gog-cdn-fastly-cp77.gog.com/content-system/v2/meta/88/32/8832b44a858706e92db1362252aabfdd"
+  }
+ ],
+ "manifest": {
+  "baseProductId": "1423049311",
+  "buildId": "60267961628079134",
+  "depots": [
+   {
+    "compressedSize": 5014641562,
+    "languages": [
+     "de-DE"
+    ],
+    "manifest": "f60c735a52af592790a521a2bdf95768",
+    "productId": "1423049311",
+    "size": 5234630656,
+    "osBitness": [
+     "64"
+    ]
+   },
+   {
+    "compressedSize": 63681946060,
+    "languages": [
+     "de-DE",
+     "en-US",
+     "es-ES",
+     "fr-FR",
+     "it-IT",
+     "ja-JP",
+     "ko-KR",
+     "pl-PL",
+     "pt-BR",
+     "ru-RU",
+     "zh-Hans"
+    ],
+    "manifest": "a9e6c74dd90c466ee0a9538a85ae6639",
+    "productId": "1423049311",
+    "size": 65681717152,
+    "osBitness": [
+     "64"
+    ]
+   },
+   {
+    "compressedSize": 13898943755,
+    "languages": [
+     "de-DE",
+     "en-US",
+     "es-ES",
+     "fr-FR",
+     "it-IT",
+     "ja-JP",
+     "ko-KR",
+     "pl-PL",
+     "pt-BR",
+     "ru-RU",
+     "zh-Hans"
+    ],
+    "manifest": "163e0f29c465b9d48a1cffd8481dbba0",
+    "productId": "1256837418",
+    "size": 14194855852,
+    "osBitness": [
+     "64"
+    ]
+   },
+   {
+    "compressedSize": 3012,
+    "isGogDepot": true,
+    "languages": [
+     "en-US"
+    ],
+    "manifest": "1c3e8f7c95b1d531b09e0195ae853373",
+    "productId": "1423049311",
+    "size": 3596,
+    "osBitness": [
+     "64"
+    ]
+   },
+   {
+    "compressedSize": 3050,
+    "isGogDepot": true,
+    "languages": [
+     "de-DE"
+    ],
+    "manifest": "5ae88a51f79ef2365a28afdd2e06c8a5",
+    "productId": "1423049311",
+    "size": 3628,
+    "osBitness": [
+     "64"
+    ]
+   },
+   {
+    "compressedSize": 1222,
+    "isGogDepot": true,
+    "languages": [
+     "en-US"
+    ],
+    "manifest": "8462f9dfeb4291ad333a8c1793d851f3",
+    "productId": "1256837418",
+    "size": 1333,
+    "osBitness": [
+     "64"
+    ]
+   }
+  ],
+  "installDirectory": "Cyberpunk 2077",
+  "platform": "osx",
+  "products": [
+   {
+    "name": "Cyberpunk 2077",
+    "productId": "1423049311",
+    "temp_arguments": "",
+    "temp_executable": ""
+   },
+   {
+    "name": "Cyberpunk 2077: Phantom Liberty",
+    "productId": "1256837418",
+    "temp_arguments": "",
+    "temp_executable": ""
+   }
+  ],
+  "tags": [
+   "csb_11_0_0_o_19",
+   "11_0_0_19"
+  ],
+  "version": 2
+ },
+ "depots": {
+  "a9e6c74dd90c466ee0a9538a85ae6639": {
+   "depot": {
+    "items": [
+     {
+      "chunks": [
+       {
+        "compressedMd5": "4f4a499b44115aa81dac0ebda0d5b2df",
+        "compressedSize": 585,
+        "md5": "daf70af56c15f1750560650d0c20e788",
+        "size": 1630
+       }
+      ],
+      "path": "Cyberpunk2077.app/Contents/Info.plist",
+      "sfcRef": {
+       "offset": 6347,
+       "size": 1630
+      },
+      "type": "DepotFile"
+     },
+     {
+      "chunks": [
+       {
+        "compressedMd5": "77f850a6e0e2efd5db20398e6d8070d3",
+        "compressedSize": 4258003,
+        "md5": "0f307eb5f2af5e1f10bdd7568cb0a718",
+        "size": 10485760
+       }
+      ],
+      "flags": [
+       "executable"
+      ],
+      "md5": "fa166be42ed493e6731425d91a975aa6",
+      "path": "Cyberpunk2077.app/Contents/MacOS/Cyberpunk2077",
+      "sha256": "21055f9e4c28a4c45e5d7787004db10bd92851e73e3a51a5535b391b503b1bda",
+      "type": "DepotFile"
+     }
+    ]
+   }
+  },
+  "f60c735a52af592790a521a2bdf95768": {
+   "depot": {
+    "items": [
+     {
+      "chunks": [
+       {
+        "compressedMd5": "62e0d92ea0767a6423af982fd5da7907",
+        "compressedSize": 6063633,
+        "md5": "17c40f7aa68cc53910ea1dfbd038d83c",
+        "size": 10485760
+       }
+      ],
+      "md5": "faa7a2a020eab63f96192b37e8a25303",
+      "path": "archive/Mac/content/lang_de_voice.archive",
+      "type": "DepotFile"
+     }
+    ]
+   }
+  },
+  "1c3e8f7c95b1d531b09e0195ae853373": {
+   "depot": {
+    "items": [
+     {
+      "chunks": [
+       {
+        "compressedMd5": "4e8924b7547fa3f05839f0349b430968",
+        "compressedSize": 2684,
+        "md5": "41046945feb0155c3f6ad1569bb3e506",
+        "size": 2690
+       }
+      ],
+      "path": "Contents/Resources/goggame-1423049311.hashdb",
+      "sfcRef": {
+       "offset": 906,
+       "size": 2690
+      },
+      "type": "DepotFile"
+     },
+     {
+      "chunks": [
+       {
+        "compressedMd5": "43ef9281ff044be75e661695afd1428a",
+        "compressedSize": 328,
+        "md5": "bee41ce165650349d864ddb89366cf23",
+        "size": 906
+       }
+      ],
+      "path": "Contents/Resources/goggame-1423049311.info",
+      "sfcRef": {
+       "offset": 0,
+       "size": 906
+      },
+      "type": "DepotFile"
+     }
+    ]
+   }
+  },
+  "5ae88a51f79ef2365a28afdd2e06c8a5": {
+   "depot": {
+    "items": [
+     {
+      "chunks": [
+       {
+        "compressedMd5": "c1f221374e68263567544ccd0f4e2f30",
+        "compressedSize": 2724,
+        "md5": "adf5e135930defb0791ffbc47d122ec4",
+        "size": 2723
+       }
+      ],
+      "path": "Contents/Resources/goggame-1423049311.hashdb",
+      "sfcRef": {
+       "offset": 905,
+       "size": 2723
+      },
+      "type": "DepotFile"
+     },
+     {
+      "chunks": [
+       {
+        "compressedMd5": "1dbf425f6d28eb091b04cacbb59c7a75",
+        "compressedSize": 326,
+        "md5": "7dec1ab35b494d782abe5b2d40032215",
+        "size": 905
+       }
+      ],
+      "path": "Contents/Resources/goggame-1423049311.info",
+      "sfcRef": {
+       "offset": 0,
+       "size": 905
+      },
+      "type": "DepotFile"
+     }
+    ]
+   }
+  },
+  "163e0f29c465b9d48a1cffd8481dbba0": {
+   "depot": {
+    "items": [
+     {
+      "chunks": [
+       {
+        "compressedMd5": "41af8fc15bb4a577fa66157c379fb9a2",
+        "compressedSize": 8404881,
+        "md5": "70216bd9551c0918cc2e4f6c4eb2d523",
+        "size": 8720384
+       }
+      ],
+      "path": "archive/Mac/ep1/audio_1_general.archive",
+      "type": "DepotFile"
+     }
+    ]
+   }
+  },
+  "8462f9dfeb4291ad333a8c1793d851f3": {
+   "depot": {
+    "items": [
+     {
+      "chunks": [
+       {
+        "compressedMd5": "b27004183e630f10e9feffccf30962a1",
+        "compressedSize": 1026,
+        "md5": "273900d551b0d41c2f135154a59cb473",
+        "size": 1041
+       }
+      ],
+      "path": "Contents/Resources/goggame-1256837418.hashdb",
+      "sfcRef": {
+       "offset": 292,
+       "size": 1041
+      },
+      "type": "DepotFile"
+     },
+     {
+      "chunks": [
+       {
+        "compressedMd5": "33fc920e0b2a2a1d43e7508d63db891c",
+        "compressedSize": 196,
+        "md5": "3177114c80b4e18128d92746cf5b92ae",
+        "size": 292
+       }
+      ],
+      "path": "Contents/Resources/goggame-1256837418.info",
+      "sfcRef": {
+       "offset": 0,
+       "size": 292
+      },
+      "type": "DepotFile"
+     }
+    ]
+   }
+  }
+ }
+}

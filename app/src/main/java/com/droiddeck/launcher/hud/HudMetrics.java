@@ -49,30 +49,19 @@ public class HudMetrics {
     public Integer getCpuUsagePercent() {
         String line = readFirstLine("/proc/stat");
         if (line != null) {
-            String[] parts = line.trim().split("\\s+");
-            if (parts.length >= 5 && "cpu".equals(parts[0])) {
-                long total = 0, idle = 0, iowait = 0;
-                boolean ok = true;
-                for (int i = 1; i < parts.length; i++) {
-                    try {
-                        long v = Long.parseLong(parts[i]);
-                        total += v;
-                        if (i == 4) idle = v;
-                        else if (i == 5) iowait = v;
-                    } catch (NumberFormatException e) { ok = false; break; }
-                }
-                if (ok) {
-                    long idleTotal = idle + iowait;
-                    Long prevTotal = lastCpuTotal, prevIdle = lastCpuIdle;
-                    lastCpuTotal = total;
-                    lastCpuIdle = idleTotal;
-                    if (prevTotal != null && prevIdle != null) {
-                        long dTotal = total - prevTotal;
-                        long dIdle = idleTotal - prevIdle;
-                        if (dTotal > 0) {
-                            long usage = (Math.max(0, dTotal - dIdle) * 100L) / dTotal;
-                            return clampPercent((int) usage);
-                        }
+            long[] totals = new long[2];
+            if (parseProcStatAggregate(line, totals)) {
+                long total = totals[0];
+                long idleTotal = totals[1];
+                Long prevTotal = lastCpuTotal, prevIdle = lastCpuIdle;
+                lastCpuTotal = total;
+                lastCpuIdle = idleTotal;
+                if (prevTotal != null && prevIdle != null) {
+                    long dTotal = total - prevTotal;
+                    long dIdle = idleTotal - prevIdle;
+                    if (dTotal > 0) {
+                        long usage = (Math.max(0, dTotal - dIdle) * 100L) / dTotal;
+                        return clampPercent((int) usage);
                     }
                 }
             }
@@ -195,9 +184,7 @@ public class HudMetrics {
     public static boolean isGpuUsagePathSupported(String path) {
         if (!path.endsWith("/gpuinfo")) return true;
         String line = readNthLine(path, 1);
-        if (line == null) return false;
-        String[] tokens = line.trim().split("\\s+");
-        return tokens.length > 0 && parseLong(tokens[tokens.length - 1]) != null;
+        return line != null && parseLastLong(line) != null;
     }
 
     private Integer readGpuUsageSample(String path) {
@@ -206,18 +193,14 @@ public class HudMetrics {
             case "gpubusy": {
                 String raw = readFirstLine(path);
                 if (raw == null) return null;
-                String[] parts = raw.trim().split("\\s+");
-                if (parts.length < 2) return null;
-                Long busy = parseLong(parts[0]);
-                Long total = parseLong(parts[1]);
-                if (busy == null || total == null || total <= 0L) return null;
-                return clampPercent((int) ((busy * 100L) / total));
+                long[] pair = new long[2];
+                if (!parsePairOfLongs(raw, pair) || pair[1] <= 0L) return null;
+                return clampPercent((int) ((pair[0] * 100L) / pair[1]));
             }
             case "gpuinfo": {
                 String line = readNthLine(path, 1);
                 if (line == null) return null;
-                String[] toks = line.trim().split("\\s+");
-                Long gpuMs = parseLong(toks[toks.length - 1]);
+                Long gpuMs = parseLastLong(line);
                 if (gpuMs == null) return null;
                 long now = SystemClock.elapsedRealtime();
                 Long prevMs = lastMaliGpuInfoMs;
@@ -236,65 +219,91 @@ public class HudMetrics {
     }
 
     private Integer readPercentFromLine(String path) {
-        String raw = readFirstLine(path);
+        return parsePercentFromLine(readFirstLine(path));
+    }
+
+    static Integer parsePercentFromLine(String raw) {
         if (raw == null) return null;
-        for (String tok : raw.trim().split("\\s+")) {
-            String digits = tok.replaceAll("[^0-9]", "");
-            if (!digits.isEmpty()) {
-                Integer v = parseInt(digits);
-                return v == null ? null : clampPercent(v);
+        int n = raw.length();
+        int i = 0;
+        while (i < n) {
+            while (i < n && Character.isWhitespace(raw.charAt(i))) i++;
+            if (i >= n) break;
+            long value = 0L;
+            boolean hasDigits = false;
+            boolean overflow = false;
+            while (i < n && !Character.isWhitespace(raw.charAt(i))) {
+                char c = raw.charAt(i++);
+                if (c >= '0' && c <= '9') {
+                    hasDigits = true;
+                    value = value * 10L + (c - '0');
+                    if (value > Integer.MAX_VALUE) overflow = true;
+                }
             }
+            if (hasDigits) return overflow ? null : clampPercent((int) value);
         }
         return null;
     }
 
     private List<String[]> thermalZonesCache = null;
+    private List<String> prioritizedCpuTempPathsCache = null;
+    private List<String> prioritizedGpuTempPathsCache = null;
+    private List<String> gpuTempPathsCache = null;
 
     public Integer getCpuTempC() {
         return readTemperatureC(discoverPrioritizedCpuTempPaths());
     }
 
     public Integer getGpuTempC() {
-        ArrayList<String> paths = new ArrayList<>();
-        paths.add("/sys/class/kgsl/kgsl-3d0/temp");
-        paths.add("/sys/class/kgsl/kgsl-3d0/devfreq/temp");
-        paths.add("/sys/class/misc/mali0/device/temp");
-        paths.add("/sys/kernel/gpu/temp");
-        paths.addAll(discoverPrioritizedGpuTempPaths());
-        return readTemperatureC(paths);
+        if (gpuTempPathsCache == null) {
+            LinkedHashSet<String> paths = new LinkedHashSet<>();
+            paths.add("/sys/class/kgsl/kgsl-3d0/temp");
+            paths.add("/sys/class/kgsl/kgsl-3d0/devfreq/temp");
+            paths.add("/sys/class/misc/mali0/device/temp");
+            paths.add("/sys/kernel/gpu/temp");
+            paths.addAll(discoverPrioritizedGpuTempPaths());
+            gpuTempPathsCache = new ArrayList<>(paths);
+        }
+        return readTemperatureC(gpuTempPathsCache);
     }
 
     private List<String> discoverPrioritizedCpuTempPaths() {
-        return prioritizePaths(type -> {
-            if (type.contains("gpu")) return null;
-            if (type.contains("cpu-silicon")) return 0;
-            if (type.contains("cpu-0")) return 1;
-            if (type.contains("cpuss")) return 2;
-            if (type.contains("mtktscpu")) return 2;
-            if (type.contains("cpu")) return 2;
-            if (type.contains("s5p-tmu")) return 3;
-            if (type.contains("soc")) return 4;
-            if (type.contains("cputop")) return 5;
-            if (type.contains("tsens")) return 6;
-            if (type.contains("cluster")) return 7;
-            if (type.contains("big") || type.contains("little")) return 8;
-            return null;
-        });
+        if (prioritizedCpuTempPathsCache == null) {
+            prioritizedCpuTempPathsCache = prioritizePaths(type -> {
+                if (type.contains("gpu")) return null;
+                if (type.contains("cpu-silicon")) return 0;
+                if (type.contains("cpu-0")) return 1;
+                if (type.contains("cpuss")) return 2;
+                if (type.contains("mtktscpu")) return 2;
+                if (type.contains("cpu")) return 2;
+                if (type.contains("s5p-tmu")) return 3;
+                if (type.contains("soc")) return 4;
+                if (type.contains("cputop")) return 5;
+                if (type.contains("tsens")) return 6;
+                if (type.contains("cluster")) return 7;
+                if (type.contains("big") || type.contains("little")) return 8;
+                return null;
+            });
+        }
+        return prioritizedCpuTempPathsCache;
     }
 
     private List<String> discoverPrioritizedGpuTempPaths() {
-        return prioritizePaths(type -> {
-            if (type.contains("gpu-silicon")) return 0;
-            if (type.contains("gpuss")) return 1;
-            if (type.contains("mtktsgpu")) return 1;
-            if (type.contains("gpu-virt")) return 2;
-            if (type.contains("gpu")) return 2;
-            if (type.contains("g3d")) return 3;
-            if (type.contains("kgsl")) return 4;
-            if (type.contains("mali")) return 5;
-            if (type.contains("xclipse") || type.contains("sgpu")) return 6;
-            return null;
-        });
+        if (prioritizedGpuTempPathsCache == null) {
+            prioritizedGpuTempPathsCache = prioritizePaths(type -> {
+                if (type.contains("gpu-silicon")) return 0;
+                if (type.contains("gpuss")) return 1;
+                if (type.contains("mtktsgpu")) return 1;
+                if (type.contains("gpu-virt")) return 2;
+                if (type.contains("gpu")) return 2;
+                if (type.contains("g3d")) return 3;
+                if (type.contains("kgsl")) return 4;
+                if (type.contains("mali")) return 5;
+                if (type.contains("xclipse") || type.contains("sgpu")) return 6;
+                return null;
+            });
+        }
+        return prioritizedGpuTempPathsCache;
     }
 
     private interface Ranker { Integer rank(String type); }
@@ -340,9 +349,7 @@ public class HudMetrics {
     }
 
     private Integer readTemperatureC(List<String> paths) {
-        LinkedHashSet<String> seen = new LinkedHashSet<>();
         for (String path : paths) {
-            if (!seen.add(path)) continue;
             Integer raw = readIntFromLine(path);
             if (raw == null) continue;
             int celsius = raw > 1000 ? (raw + 500) / 1000 : raw;
@@ -352,9 +359,7 @@ public class HudMetrics {
     }
 
     private String resolveTempPath(List<String> paths) {
-        LinkedHashSet<String> seen = new LinkedHashSet<>();
         for (String path : paths) {
-            if (!seen.add(path)) continue;
             Integer raw = readIntFromLine(path);
             if (raw == null) continue;
             int celsius = raw > 1000 ? (raw + 500) / 1000 : raw;
@@ -610,7 +615,8 @@ public class HudMetrics {
             batteryRuntimeEstimator.reset();
         }
         lastBatteryCharging = charging;
-        long currentMicroAmps = BatteryRuntimeEstimator.toMicroamps(bm.getLongProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW));
+        long rawCurrent = bm.getLongProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW);
+        long currentMicroAmps = BatteryRuntimeEstimator.toMicroamps(rawCurrent);
         long chargeCounter = bm.getLongProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER);
         int voltageMv = status.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0);
 
@@ -622,7 +628,7 @@ public class HudMetrics {
             Long uv = readLongFromChannels(VOLTAGE_CHANNELS);
             if (uv != null && uv > 0) voltageMv = (int) (Math.abs(uv) / 1000L);
         }
-        float amps = batteryCurrentAmps(bm);
+        float amps = batteryCurrentAmps(rawCurrent);
         float watts = 0f;
         if (amps > 0f && voltageMv > 0) {
             watts = (voltageMv / 1000f) * amps;
@@ -647,8 +653,7 @@ public class HudMetrics {
         return a < 20000L ? a / 1000f : a / 1_000_000f;
     }
 
-    private float batteryCurrentAmps(BatteryManager bm) {
-        long raw = (bm != null) ? bm.getLongProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW) : 0L;
+    private float batteryCurrentAmps(long raw) {
         if (raw == 0L || raw == Long.MIN_VALUE) {
             Long sys = readLongFromChannels(CURRENT_CHANNELS);
             raw = (sys != null) ? sys : 0L;
@@ -912,23 +917,32 @@ public class HudMetrics {
         return time > 0L ? weighted / time : -1L;
     }
 
-    private static long[][] readTimeInState(String path) {
-        List<long[]> rows = new ArrayList<>();
-        try (BufferedReader r = new BufferedReader(new FileReader(path))) {
+    static long[][] readTimeInState(String path) {
+        long[] freqs = new long[16];
+        long[] times = new long[16];
+        int count = 0;
+        long[] pair = new long[2];
+        try (BufferedReader r = new BufferedReader(new FileReader(path), 512)) {
             String line;
             while ((line = r.readLine()) != null) {
-                String[] parts = line.trim().split("\\s+");
-                if (parts.length < 2) continue;
-                try { rows.add(new long[] { Long.parseLong(parts[0]), Long.parseLong(parts[1]) }); }
-                catch (NumberFormatException ignored) {}
+                if (!parsePairOfLongs(line, pair)) continue;
+                if (count == freqs.length) {
+                    freqs = java.util.Arrays.copyOf(freqs, count * 2);
+                    times = java.util.Arrays.copyOf(times, count * 2);
+                }
+                freqs[count] = pair[0];
+                times[count] = pair[1];
+                count++;
             }
         } catch (Exception e) {
             return null;
         }
-        if (rows.isEmpty()) return null;
-        long[][] table = new long[2][rows.size()];
-        for (int i = 0; i < rows.size(); i++) { table[0][i] = rows.get(i)[0]; table[1][i] = rows.get(i)[1]; }
-        return table;
+        if (count == 0) return null;
+        if (count != freqs.length) {
+            freqs = java.util.Arrays.copyOf(freqs, count);
+            times = java.util.Arrays.copyOf(times, count);
+        }
+        return new long[][] { freqs, times };
     }
 
     private long[] lastCoreTotal = null;
@@ -946,26 +960,14 @@ public class HudMetrics {
             lastCoreIdle = new long[cores];
             java.util.Arrays.fill(lastCoreTotal, -1L);
         }
+        long[] totals = new long[2];
         try (BufferedReader r = new BufferedReader(new FileReader("/proc/stat"))) {
             String line;
             while ((line = r.readLine()) != null) {
                 if (!line.startsWith("cpu")) break;
-                if (line.length() < 4 || !Character.isDigit(line.charAt(3))) continue;
-                String[] parts = line.trim().split("\\s+");
-                int core;
-                try { core = Integer.parseInt(parts[0].substring(3)); } catch (Exception e) { continue; }
+                int core = parseProcStatPerCore(line, totals);
                 if (core < 0 || core >= cores) continue;
-                long total = 0, idle = 0;
-                boolean ok = true;
-                for (int i = 1; i < parts.length; i++) {
-                    try {
-                        long v = Long.parseLong(parts[i]);
-                        total += v;
-                        if (i == 4) idle = v;
-                        else if (i == 5) idle += v;
-                    } catch (NumberFormatException e) { ok = false; break; }
-                }
-                if (!ok) continue;
+                long total = totals[0], idle = totals[1];
                 long prevTotal = lastCoreTotal[core], prevIdle = lastCoreIdle[core];
                 lastCoreTotal[core] = total;
                 lastCoreIdle[core] = idle;
@@ -1006,10 +1008,16 @@ public class HudMetrics {
         return new long[]{used, totalKb * 1024L};
     }
 
-    private static long parseMeminfoKb(String line) {
-        String[] parts = line.trim().split("\\s+");
-        if (parts.length < 2) return -1;
-        Long v = parseLong(parts[1]);
+    static long parseMeminfoKb(String line) {
+        int n = line.length();
+        int i = 0;
+        while (i < n && Character.isWhitespace(line.charAt(i))) i++;
+        while (i < n && !Character.isWhitespace(line.charAt(i))) i++;
+        while (i < n && Character.isWhitespace(line.charAt(i))) i++;
+        if (i >= n) return -1;
+        int start = i;
+        while (i < n && !Character.isWhitespace(line.charAt(i))) i++;
+        Long v = parseLongRange(line, start, i);
         return v == null ? -1 : v;
     }
 
@@ -1018,19 +1026,12 @@ public class HudMetrics {
     public long[] readNetRateBps() {
         long rx = 0, tx = 0;
         boolean any = false;
+        long[] rxTx = new long[2];
         try (BufferedReader r = new BufferedReader(new FileReader("/proc/net/dev"))) {
             String line;
             while ((line = r.readLine()) != null) {
-                int colon = line.indexOf(':');
-                if (colon < 0) continue;
-                String iface = line.substring(0, colon).trim();
-                if (iface.equals("lo") || iface.isEmpty()) continue;
-                String[] f = line.substring(colon + 1).trim().split("\\s+");
-                if (f.length < 9) continue;
-                Long rxB = parseLong(f[0]);
-                Long txB = parseLong(f[8]);
-                if (rxB == null || txB == null) continue;
-                rx += rxB; tx += txB; any = true;
+                if (!parseNetDevLine(line, rxTx)) continue;
+                rx += rxTx[0]; tx += rxTx[1]; any = true;
             }
         } catch (Exception e) { return null; }
         if (!any) return null;
@@ -1352,7 +1353,7 @@ public class HudMetrics {
     private static int clampPercent(int v) { return v < 0 ? 0 : (v > 100 ? 100 : v); }
 
     private static String readFirstLine(String path) {
-        try (BufferedReader r = new BufferedReader(new FileReader(path))) {
+        try (BufferedReader r = new BufferedReader(new FileReader(path), 256)) {
             return r.readLine();
         } catch (Exception e) {
             return null;
@@ -1360,7 +1361,7 @@ public class HudMetrics {
     }
 
     private static String readNthLine(String path, int lineIndex) {
-        try (BufferedReader r = new BufferedReader(new FileReader(path))) {
+        try (BufferedReader r = new BufferedReader(new FileReader(path), 256)) {
             String line = null;
             for (int i = 0; i <= lineIndex; i++) {
                 line = r.readLine();
@@ -1370,6 +1371,140 @@ public class HudMetrics {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    static boolean parseProcStatAggregate(String line, long[] out) {
+        int n = line.length();
+        int i = 0;
+        while (i < n && Character.isWhitespace(line.charAt(i))) i++;
+        int labelStart = i;
+        while (i < n && !Character.isWhitespace(line.charAt(i))) i++;
+        if (i - labelStart != 3 || !line.regionMatches(labelStart, "cpu", 0, 3)) return false;
+        return parseProcStatFields(line, i, out) >= 4;
+    }
+
+    static int parseProcStatPerCore(String line, long[] out) {
+        int n = line.length();
+        if (n < 4 || !line.startsWith("cpu") || !Character.isDigit(line.charAt(3))) return -1;
+        int i = 3;
+        while (i < n && !Character.isWhitespace(line.charAt(i))) i++;
+        Long coreLong = parseLongRange(line, 3, i);
+        if (coreLong == null || coreLong < 0L || coreLong > Integer.MAX_VALUE) return -1;
+        if (parseProcStatFields(line, i, out) < 0) return -1;
+        return coreLong.intValue();
+    }
+
+    private static int parseProcStatFields(String line, int start, long[] out) {
+        int n = line.length();
+        int i = start;
+        int field = 0;
+        long total = 0L, idle = 0L;
+        while (i < n) {
+            while (i < n && Character.isWhitespace(line.charAt(i))) i++;
+            if (i >= n) break;
+            int tokStart = i;
+            while (i < n && !Character.isWhitespace(line.charAt(i))) i++;
+            Long v = parseLongRange(line, tokStart, i);
+            if (v == null) return -1;
+            field++;
+            total += v;
+            if (field == 4) idle = v;
+            else if (field == 5) idle += v;
+        }
+        out[0] = total;
+        out[1] = idle;
+        return field;
+    }
+
+    static boolean parsePairOfLongs(String line, long[] out) {
+        int n = line.length();
+        int i = 0;
+        while (i < n && Character.isWhitespace(line.charAt(i))) i++;
+        if (i >= n) return false;
+        int s1 = i;
+        while (i < n && !Character.isWhitespace(line.charAt(i))) i++;
+        Long v1 = parseLongRange(line, s1, i);
+        if (v1 == null) return false;
+        while (i < n && Character.isWhitespace(line.charAt(i))) i++;
+        if (i >= n) return false;
+        int s2 = i;
+        while (i < n && !Character.isWhitespace(line.charAt(i))) i++;
+        Long v2 = parseLongRange(line, s2, i);
+        if (v2 == null) return false;
+        out[0] = v1;
+        out[1] = v2;
+        return true;
+    }
+
+    static Long parseLastLong(String line) {
+        int end = line.length();
+        while (end > 0 && Character.isWhitespace(line.charAt(end - 1))) end--;
+        if (end == 0) return null;
+        int start = end;
+        while (start > 0 && !Character.isWhitespace(line.charAt(start - 1))) start--;
+        return parseLongRange(line, start, end);
+    }
+
+    static boolean parseNetDevLine(String line, long[] out) {
+        int colon = line.indexOf(':');
+        if (colon < 0) return false;
+        int nameStart = 0;
+        while (nameStart < colon && line.charAt(nameStart) <= ' ') nameStart++;
+        int nameEnd = colon;
+        while (nameEnd > nameStart && line.charAt(nameEnd - 1) <= ' ') nameEnd--;
+        int nameLen = nameEnd - nameStart;
+        if (nameLen == 0 || (nameLen == 2 && line.charAt(nameStart) == 'l' && line.charAt(nameStart + 1) == 'o')) {
+            return false;
+        }
+        int n = line.length();
+        int i = colon + 1;
+        int field = 0;
+        Long rx = null, tx = null;
+        while (i < n && field <= 8) {
+            while (i < n && Character.isWhitespace(line.charAt(i))) i++;
+            if (i >= n) break;
+            int tokStart = i;
+            while (i < n && !Character.isWhitespace(line.charAt(i))) i++;
+            if (field == 0) {
+                rx = parseLongRange(line, tokStart, i);
+                if (rx == null) return false;
+            } else if (field == 8) {
+                tx = parseLongRange(line, tokStart, i);
+                if (tx == null) return false;
+            }
+            field++;
+        }
+        if (rx == null || tx == null) return false;
+        out[0] = rx;
+        out[1] = tx;
+        return true;
+    }
+
+    private static Long parseLongRange(String s, int start, int end) {
+        if (start >= end) return null;
+        int i = start;
+        boolean negative = false;
+        char first = s.charAt(i);
+        if (first == '-') {
+            negative = true;
+            i++;
+        } else if (first == '+') {
+            i++;
+        }
+        if (i >= end) return null;
+        long limit = negative ? Long.MIN_VALUE : -Long.MAX_VALUE;
+        long multmin = limit / 10L;
+        long result = 0L;
+        while (i < end) {
+            char c = s.charAt(i++);
+            if (c < '0' || c > '9') return null;
+            int digit = c - '0';
+            if (result < multmin) return null;
+            result *= 10L;
+            if (result < limit + digit) return null;
+            result -= digit;
+        }
+        return negative ? result : -result;
     }
 
     private static Long readLongFromLine(String path) {

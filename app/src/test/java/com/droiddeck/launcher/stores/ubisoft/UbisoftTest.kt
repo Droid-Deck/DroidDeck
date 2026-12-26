@@ -101,6 +101,16 @@ class UbisoftTest {
         assertNull(UbisoftLaunch.applicationId(body, 1651))
     }
 
+    @Test fun onlyTheGamesOwnCdKeyCountsAsFound() {
+        val native = JSONObject().put("products", JSONArray()
+            .put(JSONObject().put("id", 82).put("type", 1).put("cdKey", "ADDON"))
+            .put(JSONObject().put("id", 46).put("type", 0).put("cdKey", "GAME")))
+        assertTrue(UbisoftLaunch.cdKeyKnown(native, 46))
+        assertTrue(!UbisoftLaunch.cdKeyKnown(native, 109))
+        assertTrue(!UbisoftLaunch.cdKeyKnown(JSONObject().put("products", JSONArray().put(JSONObject().put("id", 109).put("type", 0))), 109))
+        assertTrue(!UbisoftLaunch.cdKeyKnown(JSONObject(), 46))
+    }
+
     @Test fun theLauncherStartsTheServiceOnlyWithAFreshLaunchFile() {
         val text = StoreLaunch.launcherText(StoreGameSidecar(Store.UBISOFT, "space-sc", "Splinter Cell", "system/SplinterCell.exe"))
         val lines = text.trimEnd().split("\r\n")
@@ -202,5 +212,15 @@ class UbisoftTest {
         assertNull(cache.get("u-1", 109))
         assertTrue(cache.drop("u-1", 109))
         root.deleteRecursively()
+    }
+
+    @Test fun setupFetchedForAnInstallStaysWithThatInstall() {
+        fun install(version: String, at: Long, manifest: String, extra: Map<String, String> = emptyMap()) =
+            StoreGameSidecar(Store.UBISOFT, "109", "Game", exe = "Game.exe", installVersion = version, installedAt = at, extra = extra + ("manifest" to manifest))
+        val before = install("1", 5L, "AB")
+        assertTrue(UbisoftLaunch.sameInstall(install("1", 5L, "AB", mapOf("language" to "fr-FR")), before))
+        listOf(install("2", 5L, "AB"), install("1", 6L, "AB"), install("1", 5L, "CD")).forEach {
+            assertEquals(false, UbisoftLaunch.sameInstall(it, before))
+        }
     }
 }

@@ -1,13 +1,16 @@
-#!/usr/bin/python3
+#!/usr/bin/python3 /usr/local/bin/droiddeck-helper
 
 import base64
 import ctypes
+import importlib.machinery
+import importlib.util
 import json
 import math
 import re
 import os
 import select
 import selectors
+import shlex
 import signal
 import socket
 import struct
@@ -15,7 +18,6 @@ import subprocess
 import sys
 import threading
 import time
-import urllib.request
 import urllib.parse
 from pathlib import Path
 
@@ -26,11 +28,11 @@ REQUEST_CAP = 256 * 1024
 RESPONSE_CAP = 1024 * 1024
 FOCUS_PROPS = (
     "GAMESCOPE_FOCUSED_APP", "GAMESCOPE_FOCUSED_WINDOW", "GAMESCOPE_FOCUSABLE_APPS",
-    "GAMESCOPE_FOCUSABLE_WINDOWS", "GAMESCOPECTRL_BASELAYER_APPID",
+    "GAMESCOPE_FOCUSABLE_WINDOWS", "GAMESCOPECTRL_BASELAYER_APPID", "GAMESCOPECTRL_BASELAYER_WINDOW",
 )
 WINDOW_PROPS = (
     "STEAM_GAME", "WM_STATE", "_NET_WM_PID", "WM_CLASS", "_NET_WM_WINDOW_OPACITY", "STEAM_OVERLAY",
-    "GAMESCOPE_EXTERNAL_OVERLAY", "STEAM_INPUT_FOCUS", "_NET_WM_STATE",
+    "GAMESCOPE_EXTERNAL_OVERLAY", "STEAM_INPUT_FOCUS", "_NET_WM_STATE", "_NET_WM_NAME", "WM_NAME",
 )
 MAP_STATE = ("unmapped", "unviewable", "viewable")
 WM_STATES = {0: "withdrawn", 1: "normal", 3: "iconic"}
@@ -151,6 +153,23 @@ class X:
         r = self.request(struct.pack("<BxHI", 14, 2, window))
         return struct.unpack_from("<hhHH", r, 12) if r else None
 
+    def client_message(self, window, type_atom, data):
+        # A ClientMessage event (type 33) carried by SendEvent (opcode 25) to the root: how a client
+        # asks a window manager, gamescope's included, to act on a window it owns.
+        event = struct.pack("<BBHII", 33, 32, 0, window, type_atom) + struct.pack("<5I", *data)
+        self.s.sendall(struct.pack("<BBHII", 25, 0, 11, self.root, (1 << 19) | (1 << 20)) + event)
+
+    def bring_forward(self, window):
+        """Maps the window (MapWindow, opcode 8) if it is not and asks gamescope to raise it."""
+        self.s.sendall(struct.pack("<BxHI", 8, 2, window))
+        atom = self.atom("_NET_ACTIVE_WINDOW")
+        if atom:
+            # source 2: the user asked for this window; 0: CurrentTime
+            self.client_message(window, atom, [2, 0, 0, 0, 0])
+
+    def prop(self, window, name):
+        return self.properties(window, (name,))[name]
+
     def properties(self, window, names):
         # Resolve atoms before pipelining GetProperty so no InternAtom consumes a pending reply.
         atoms = {name: self.atom(name) for name in names}
@@ -214,6 +233,8 @@ def windows(x):
         geo = x.geometry(win) or (0, 0, 0, 0)
         cls = props["WM_CLASS"]
         state = props["WM_STATE"]
+        name = props["_NET_WM_NAME"] or props["WM_NAME"]
+        title = name.decode(errors="replace").replace("\0", " ").strip() if isinstance(name, (bytes, bytearray)) else None
         entry = {
             "window": win,
             "map": MAP_STATE[attrs[0]] if attrs[0] < 3 else attrs[0],
@@ -227,6 +248,8 @@ def windows(x):
         }
         if props["_NET_WM_WINDOW_OPACITY"]:
             entry["opacity"] = props["_NET_WM_WINDOW_OPACITY"][0]
+        if title:
+            entry["title"] = title
         for key, name in (("overlay", "STEAM_OVERLAY"), ("externalOverlay", "GAMESCOPE_EXTERNAL_OVERLAY"),
                           ("inputFocus", "STEAM_INPUT_FOCUS")):
             if props[name]:
@@ -263,6 +286,7 @@ def focus_snapshot():
                     {"window": trip[k], "appId": trip[k + 1], "pid": trip[k + 2]} for k in range(0, len(trip) - 2, 3)
                 ]
                 snap["baselayerAppIds"] = values["GAMESCOPECTRL_BASELAYER_APPID"] or []
+                snap["baselayerWindow"] = (values["GAMESCOPECTRL_BASELAYER_WINDOW"] or [None])[0]
             snap["displays"][d] = windows(x)
         finally:
             x.close()
@@ -398,6 +422,122 @@ class VrSceneFocus:
         return self.written
 
 
+class WindowPin:
+    """The window the user switched to. A game and its trainers are one app to gamescope, which shows the one of an
+    app's windows that opened last, so another one has to be asked for: with Steam through
+    GAMESCOPECTRL_BASELAYER_WINDOW, which gamescope only follows there; without it by taking the app from the
+    others. It ends when a new window opens (a dialog, the next trainer) or this one closes, and rests while Steam
+    shows something else."""
+
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.window = None
+
+    @staticmethod
+    def ordinary(win):
+        return win.get("map") == "viewable" and not win.get("overrideRedirect") and not win.get("inputOnly") \
+            and not win.get("overlay") and not win.get("externalOverlay") and min(win["geometry"][2:]) >= 32
+
+    @staticmethod
+    def viewable(shown):
+        return {(d, w["window"]) for d, wins in shown.items() for w in wins if w.get("map") == "viewable"}
+
+    def take(self, window, display):
+        with self.lock:
+            self.end()
+            snap = focus_snapshot()
+            shown = snap["displays"]
+            display = display or next((d for d, wins in shown.items() if any(w["window"] == window for w in wins)), None)
+            if not any(w["window"] == window for w in shown.get(display, ())):
+                raise AgentError("NOT_FOUND", "the window is gone")
+            self.window, self.display = window, display
+            self.known = self.viewable(shown) | {(display, window)}
+            self.seen = (display, window) in self.viewable(shown)
+            order = snap.get("baselayerAppIds")
+            self.front = order[0] if order else None
+            self.taken = {}
+            self.written = None
+            self.over = False
+            try:
+                if self.front is not None:
+                    self.steer(window)
+                else:
+                    # Without Steam gamescope knows a window without an app by its own number.
+                    self.taken = {w["window"]: w.get("appId") or w["window"] for w in shown[display]
+                                  if w["window"] != window and self.ordinary(w)}
+                    self.tag({other: 0 for other in self.taken})
+                x = X(display)
+                try:
+                    x.bring_forward(window)
+                    x.attributes(window)
+                finally:
+                    x.close()
+            except OSError:
+                self.over = True  # follow() tries again if this fails too
+                self.end()
+                raise
+
+    def steer(self, window):
+        # The first display's decides what is shown, the window's own where its input goes. None: not known, as after
+        # a display that did not answer.
+        self.written = None
+        for display in dict.fromkeys((displays()[0], self.display)):
+            x = X(display)
+            try:
+                x.cardinals(x.root, "GAMESCOPECTRL_BASELAYER_WINDOW", [window])
+                x.attributes(x.root)
+            finally:
+                x.close()
+        self.written = window
+
+    def tag(self, apps):
+        if not apps:
+            return
+        x = X(self.display)
+        try:
+            for window, app in apps.items():
+                x.cardinals(window, "STEAM_GAME", [app])
+            x.attributes(x.root)
+        finally:
+            x.close()
+
+    def end(self, present=None):
+        if self.window is None:
+            return
+        if self.front is not None:
+            self.steer(0)
+        self.tag({window: app for window, app in self.taken.items() if present is None or window in present})
+        self.window = None  # last: a display that did not answer is tried again with the next state
+
+    def follow(self, snap):
+        """Called with every new state of the session's windows."""
+        with self.lock:
+            if self.window is None:
+                return
+            shown = snap.get("displays", {})
+            here = {w["window"]: w for w in shown.get(self.display, ())}
+            before, self.known = self.known, self.viewable(shown) | {(self.display, self.window)}
+            self.seen = self.seen or here.get(self.window, {}).get("map") == "viewable"
+            opened = any((d, w["window"]) not in before and self.ordinary(w) for d, wins in shown.items() for w in wins)
+            closed = self.window not in here or self.seen and here[self.window].get("map") != "viewable"
+            self.over = self.over or opened or closed
+            if self.over:
+                self.end(here)
+                return
+            if self.front is None:
+                return
+            if self.written is not None and (snap.get("baselayerWindow") or 0) != self.written:
+                self.window = None  # Steam chose a window itself
+                return
+            order = snap.get("baselayerAppIds")
+            wanted = self.window if order and order[0] == self.front else 0
+            if wanted != self.written:
+                self.steer(wanted)
+
+
+PIN = WindowPin()
+
+
 class FocusWatcher(threading.Thread):
 
     def __init__(self, path):
@@ -420,7 +560,9 @@ class FocusWatcher(threading.Thread):
             last_app, last_snapshot = app, time.monotonic()
             time.sleep(0.2)
             try:
-                snap = focus_snapshot()
+                with PIN.lock:
+                    snap = focus_snapshot()
+                    PIN.follow(snap)
                 order = self.vr_focus.order(snap.get('baselayerAppIds', []), snap.get('focusableApps', []), app)
                 if order is not None:
                     x = X(os.environ['DISPLAY'])
@@ -586,16 +728,37 @@ def cdp_port(agent_dir):
     return int(port)
 
 
-def cdp_targets(agent_dir, timeout=5):
-    url = "http://127.0.0.1:%d/json" % cdp_port(agent_dir)
-    try:
-        with urllib.request.urlopen(url, timeout=timeout) as r:
-            data = r.read(RESPONSE_CAP + 1)
+def http_get(port, path, timeout):
+    """The body of a DevTools answer. urllib would keep 4 MB (http, email, ssl) loaded for it."""
+    with socket.create_connection(("127.0.0.1", port), timeout=timeout) as s:
+        s.sendall(("GET %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nConnection: close\r\n\r\n" % (path, port)).encode())
+        data, length = b"", None
+        while length is None or len(data) < length:
+            chunk = s.recv(65536)
+            if not chunk:
+                break
+            data += chunk
+            if length is None and b"\r\n\r\n" in data:
+                head, data = data.split(b"\r\n\r\n", 1)
+                status, *headers = head.split(b"\r\n")
+                if status.split(b" ")[1:2] != [b"200"]:
+                    raise OSError("DevTools answered " + status.decode(errors="replace"))
+                sizes = [value for name, _, value in (line.partition(b":") for line in headers)
+                         if name.strip().lower() == b"content-length"]
+                length = int(sizes[0]) if sizes else math.inf
             if len(data) > RESPONSE_CAP:
                 raise AgentError("RESPONSE_TOO_LARGE", "The DevTools response exceeds 1 MiB")
-            return json.loads(data.decode())
+    if length is None or len(data) < length < math.inf:
+        raise OSError("DevTools closed the connection")
+    return data
+
+
+def cdp_targets(agent_dir, timeout=5):
+    port = cdp_port(agent_dir)
+    try:
+        return json.loads(http_get(port, "/json", timeout).decode())
     except OSError as e:
-        raise AgentError("DEVTOOLS_UNREACHABLE", "Could not reach the client's DevTools at %s: %s" % (url, e))
+        raise AgentError("DEVTOOLS_UNREACHABLE", "Could not reach the client's DevTools at http://127.0.0.1:%d/json: %s" % (port, e))
 
 
 INSPECTOR_URL = re.compile(r"ws://127\.0\.0\.1:([0-9]{4,5})/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
@@ -1191,6 +1354,8 @@ def steamvr(req):
             key, _, value = part.partition("=")
             if key in ("installed", "running", "installing", "driver"):
                 result[key] = value == "1"
+            elif key in ("downloaded", "size") and value.isdigit():
+                result[key] = int(value)
     return result
 
 
@@ -1280,6 +1445,147 @@ def run_exec(req):
             "seconds": round(time.monotonic() - started, 3), "stdout": text("stdout"), "stderr": text("stderr")}
 
 
+DRIVE_C_CANDIDATES = ("dosdevices/c", "drive_c")
+
+
+def steam_libraries(steam):
+    """Every Steam library the client knows, the default root first."""
+    found = [steam]
+    try:
+        text = Path(steam, "steamapps", "libraryfolders.vdf").read_text(errors="replace")
+    except OSError:
+        text = ""
+    for path in re.findall(r'"path"\s+"((?:[^"\\]|\\.)*)"', text):
+        found.append(re.sub(r"\\(.)", r"\1", path))
+    seen, out = set(), []
+    for library in found:
+        key = os.path.realpath(library)
+        if key not in seen:
+            seen.add(key)
+            out.append(library)
+    return out
+
+
+def prefix_roots(app):
+    """The Proton prefixes an attached program runs in, so a bare name like taskmgr.exe resolves in the
+    game's own prefix: the runner looks the same folders up when it joins the app id's prefix."""
+    steam = os.environ.get("STEAM_COMPAT_CLIENT_INSTALL_PATH") or os.path.join(
+        os.environ.get("HOME") or "/root", ".local", "share", "Steam")
+    number = int(app)
+    # A game installed in a second library keeps its compatdata there; a shortcut id may be named
+    # with its signed 32-bit value.
+    names = [str(number)]
+    signed = number - 2 ** 32 if number >= 2 ** 31 else number
+    if str(signed) != names[0]:
+        names.append(str(signed))
+    # The one prefix the runner attaches to: of the library the game is installed in, then one that is set up.
+    def installed(library):
+        try:
+            manifest = Path(library, "steamapps", "appmanifest_%d.acf" % number).read_text(errors="replace")
+        except OSError:
+            return False
+        return re.search(r'"installdir"\s+"[^"]+"', manifest) is not None
+
+    libraries = steam_libraries(steam)
+    home = next((library for library in libraries if installed(library)), None)
+    found = [(library != home, not os.path.isdir(os.path.join(library, "steamapps", "compatdata", name, "pfx")), at,
+              os.path.join(library, "steamapps", "compatdata", name))
+             for library in libraries for at, name in enumerate(names)
+             if os.path.isdir(os.path.join(library, "steamapps", "compatdata", name))]
+    if not found:
+        return []
+    base = min(found, key=lambda item: item[:3])[3]
+    return [os.path.join(base, "pfx"), base]
+
+
+def resolve_exe(words, start, app=None):
+    """A bare Windows program name (taskmgr.exe, wfm.exe) is not a path on the host: turn it into one
+    by looking it up in the prefix's emulated C: drive, before the runner turns it into a cwd path."""
+    program = words[0]
+    if os.sep in program or not program.lower().endswith((".exe", ".msi", ".bat", ".cmd")):
+        return words
+    roots = [start] if isinstance(start, str) and start else []
+    if app:
+        try:
+            roots.extend(prefix_roots(app))
+        except (TypeError, ValueError):
+            pass
+    roots.append(os.getcwd())
+    for root in roots:
+        if not root:
+            continue
+        for candidate in DRIVE_C_CANDIDATES:
+            base = os.path.join(root, candidate, "windows")
+            for leaf in ("system32", "syswow64"):
+                found = os.path.join(base, leaf, program)
+                if os.path.isfile(found):
+                    return [found] + words[1:]
+        drive = os.path.join(root, DRIVE_C_CANDIDATES[0])
+        for base in (drive, root):
+            found = os.path.join(base, program)
+            if os.path.isfile(found):
+                return [found] + words[1:]
+    return words
+
+
+def run_launch(req):
+    """The task manager's Run program: one command line, no shell, detached so it outlives the answer."""
+    command = req.get("command")
+    if not isinstance(command, str) or not command.strip() or "\0" in command:
+        raise AgentError("INVALID_REQUEST", "launch needs a command line")
+    try:
+        words = shlex.split(command)
+    except ValueError as error:
+        raise AgentError("INVALID_REQUEST", "the command line could not be split: %s" % error)
+    if not words:
+        raise AgentError("INVALID_REQUEST", "launch needs a command line")
+    app = str(req.get("appId") or "")
+    start = req.get("dir")
+    if app and not (app.isdigit() and 0 < int(app) < 2 ** 32):
+        raise AgentError("INVALID_REQUEST", "appId must be a decimal app id")
+    if start is not None and (not isinstance(start, str) or not os.path.isabs(start)):
+        raise AgentError("INVALID_REQUEST", "dir must be an absolute path")
+    words = resolve_exe(words, start, app)
+    runner = None
+    if words[0].lower().endswith((".exe", ".msi", ".bat", ".cmd")):
+        runner = "/usr/local/bin/droiddeck-proton-run"
+        if not os.access(runner, os.X_OK):
+            raise AgentError("UNAVAILABLE", "this runtime cannot start Windows programs")
+        if not os.path.isfile(os.path.join(start or os.getcwd(), words[0])):
+            raise AgentError("NOT_FOUND", "%s was not found" % words[0])
+        argv = [runner]
+        if app:
+            argv += ["--attach", app]
+        if isinstance(start, str) and start:
+            argv += ["--dir", start]
+        argv += ["--"] + words
+    else:
+        argv = words
+    log_path = os.path.join(os.environ.get("DD_LAUNCH_DIR") or "/tmp", "launch.log")
+    # The runner says here why it could not start the program (droiddeck-proton-run, reported).
+    status, told = os.pipe()
+    try:
+        with open(log_path, "ab") as log_file:
+            os.fchmod(log_file.fileno(), 0o600)
+            proc = subprocess.Popen(argv, cwd=start or None, stdin=subprocess.DEVNULL,
+                                    stdout=log_file, stderr=subprocess.STDOUT, start_new_session=True,
+                                    pass_fds=(told,) if runner else (),
+                                    env={**os.environ, "DD_RUNNER_STATUS_FD": str(told)} if runner else None)
+    except OSError as error:
+        os.close(status)
+        raise AgentError("EXEC_FAILED", "%s: %s" % (argv[0], error))
+    finally:
+        os.close(told)
+    try:
+        reason = os.read(status, 1024) if select.select([status], [], [], 10)[0] else b""
+    finally:
+        os.close(status)
+    if reason:
+        raise AgentError("EXEC_FAILED", "%s (%s)" % (reason.decode("utf-8", "replace"), log_path))
+    log("launch %s (pid %d)" % (argv[0], proc.pid))
+    return {"pid": proc.pid, "program": argv[0]}
+
+
 def request_timeout(req, default):
     try:
         timeout = float(req.get("timeout", default))
@@ -1290,14 +1596,135 @@ def request_timeout(req, default):
     return timeout
 
 
+def switch_window(agent_dir, req):
+    window = req.get("window")
+    if not isinstance(window, int) or window <= 0:
+        raise AgentError("INVALID_REQUEST", "switch-window needs a positive integer window id")
+    shown = displays()
+    if not shown:
+        raise AgentError("NO_DISPLAY", "This session has no X display")
+    display = req.get("display")
+    if display is not None and display not in shown:
+        raise AgentError("INVALID_REQUEST", "display is not one of this session's")
+    PIN.take(window, display)
+    # gamescope names the window it shows on its first display.
+    x = X(shown[0])
+    try:
+        for _ in range(30):
+            if x.prop(x.root, "GAMESCOPE_FOCUSED_WINDOW") == [window]:
+                return {"window": window, "switched": True}
+            time.sleep(0.05)
+    finally:
+        x.close()
+    return {"window": window, "switched": False}
+
+
+# Whether the helper has to clean up (give threads their cores back, or keys their meaning) before the agent exits.
+HOSTED = {"droiddeck-login1": False, "droiddeck-documents": False, "droiddeck-pace-cores": True, "droiddeck-text-input": True}
+HOST_STOP_SECONDS = 2
+TRIM_SECONDS = 20
+
+
+def share_one_heap():
+    # glibc gives every thread a heap of its own, and a kernel with huge pages always on fills each with a 2 MB page.
+    m_arena_max = -8
+    try:
+        ctypes.CDLL(None).mallopt(m_arena_max, 1)
+    except (OSError, AttributeError):
+        pass
+
+
+def trim_memory():
+    # Compiling the scripts leaves megabytes of freed blocks that glibc keeps.
+    try:
+        ctypes.CDLL(None).malloc_trim(0)
+    except (OSError, AttributeError):
+        pass
+
+
+def trim_memory_later():
+    timer = threading.Timer(TRIM_SECONDS, trim_memory)
+    timer.daemon = True
+    timer.start()
+
+
+class HostedHelper(threading.Thread):
+    """A session helper that runs as a thread here, without a Python of its own (6 to 10 MB). Its failure ends only it."""
+    running = {}
+    lock = threading.Lock()
+
+    def __init__(self, program, argv):
+        super().__init__(daemon=True, name=program[len("droiddeck-"):])
+        self.program = program
+        self.argv = argv
+        self.stopping = threading.Event()
+
+    @classmethod
+    def launch(cls, program, argv):
+        with cls.lock:
+            current = cls.running.get(program)
+            if current is not None and current.is_alive():
+                raise AgentError("ALREADY_RUNNING", "%s is running" % program)
+            helper = cls(program, argv)
+            helper.start()
+            # After start(): stop_all() runs in a signal handler and can only join a started thread.
+            cls.running[program] = helper
+        trim_memory_later()
+
+    @classmethod
+    def stop_all(cls):
+        helpers = [helper for program, helper in cls.running.items() if HOSTED[program]]
+        for helper in helpers:
+            helper.stopping.set()
+        deadline = time.monotonic() + HOST_STOP_SECONDS
+        for helper in helpers:
+            helper.join(max(0, deadline - time.monotonic()))
+
+    def run(self):
+        try:
+            path = Path(__file__).resolve().with_name(self.program)
+            loader = importlib.machinery.SourceFileLoader(self.program.replace("-", "_"), str(path))
+            module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+            loader.exec_module(module)
+            status = module.main(self.argv, self.stopping) if HOSTED[self.program] else module.main(self.argv)
+        except SystemExit as e:
+            status = e.code
+        except BaseException:
+            import traceback
+            traceback.print_exc()
+            status = "an error"
+        log("%s ended (%s)" % (self.program, status))
+
+
+def host_helper(req):
+    program, argv = req.get("program"), req.get("argv")
+    if program not in HOSTED:
+        raise AgentError("INVALID_REQUEST", "host needs one of: " + ", ".join(HOSTED))
+    if not isinstance(argv, list) or not all(isinstance(a, str) for a in argv):
+        raise AgentError("INVALID_REQUEST", "host needs argv, a list of strings")
+    HostedHelper.launch(program, argv)
+    return {"pid": real_pid()}
+
+
+def stop_hosted(signum, _frame):
+    HostedHelper.stop_all()
+    os._exit(128 + signum)
+
+
 def handle(agent_dir, req):
     kind = req.get("kind")
+    if kind == "host":
+        return host_helper(req)
     if kind == "ping":
         return {"pid": os.getpid(), "version": VERSION, "displays": displays()}
     if kind == "exec":
         return run_exec(req)
+    if kind == "launch":
+        return run_launch(req)
     if kind == "focus":
         return focus_snapshot()
+    if kind == "switch-window":
+        return switch_window(agent_dir, req)
     if kind == "cdp":
         if req.get("op") == "targets":
             return {"targets": [{k: t.get(k) for k in ("title", "url", "type")} for t in cdp_targets(agent_dir)]}
@@ -1334,14 +1761,19 @@ def answer(agent_dir, path):
         req = json.loads(data)
         if not isinstance(req, dict):
             raise ValueError("The request must be a JSON object")
+    except FileNotFoundError:
+        # A scan can list a request that another thread answers before this one opens it.
+        return
     except (OSError, ValueError) as e:
         req = None
         result = {"ok": False, "error": {"code": "INVALID_REQUEST", "message": str(e)}}
-    finally:
-        try:
-            path.unlink()
-        except OSError:
-            pass
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        # Whoever asked took it back, and may do it another way by now.
+        return
+    except OSError:
+        pass
     if req is not None:
         result = reply(agent_dir, req)
     write_json(agent_dir / "resp" / (rid + ".json"), result)
@@ -1498,6 +1930,12 @@ def serve(agent_dir, focus=True, poll=0.1):
                              daemon=True, name="req").start()
 
 
+def clean_up_on_signals():
+    for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        if signal.getsignal(signum) != signal.SIG_IGN:
+            signal.signal(signum, stop_hosted)
+
+
 def ignore_profiler_signal():
     try:
         signal.signal(36, signal.SIG_IGN)
@@ -1622,6 +2060,9 @@ def main(argv):
             return 0 if steam_clear_pending_interstitial(Path(base) / "agent", argv[1]) else 1
         except (AgentError, OSError, ValueError):
             return 1
+    share_one_heap()
+    clean_up_on_signals()
+    trim_memory_later()
     serve(Path(base) / "agent", focus="--no-focus" not in argv)
     return 0
 

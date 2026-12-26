@@ -86,9 +86,11 @@ def fetch(name):
 
 
 class BwrapForwardsFdsTest(unittest.TestCase):
-    def run_shim(self, launch, extra, pass_fds):
+    def run_shim(self, launch, extra, pass_fds, user=None):
         app = FakeApp(self, launch)
         env = {k: v for k, v in os.environ.items() if not k.startswith("DDNATV_")}
+        if user:
+            env["DDNATV_USER"] = user
         env["DROIDDECK_BWRAP_SOCKET"] = app.name
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
@@ -148,6 +150,18 @@ class BwrapForwardsFdsTest(unittest.TestCase):
     def test_nothing_is_offered_without_inherited_fds(self):
         request, _ = self.run_shim(lambda request: (b"", 0), [], ())
         self.assertNotIn("DROIDDECK_FDS", request["env"])
+
+    def test_the_sandbox_runs_as_the_session_user(self):
+        for extra in ([], ["--clearenv"], ["--setenv", "DDNATV_USER", "root"], ["--unsetenv", "DDNATV_USER"]):
+            with self.subTest(extra=extra):
+                request, _ = self.run_shim(lambda request: (b"", 0), extra, (), user="app")
+                self.assertEqual("app", request["env"]["DDNATV_USER"])
+
+    def test_a_root_session_starts_the_sandbox_as_root(self):
+        for extra in ([], ["--setenv", "DDNATV_USER", "app"]):
+            with self.subTest(extra=extra):
+                request, _ = self.run_shim(lambda request: (b"", 0), extra, ())
+                self.assertNotIn("DDNATV_USER", request["env"])
 
 
 class NativeHookAdoptsFdsTest(unittest.TestCase):

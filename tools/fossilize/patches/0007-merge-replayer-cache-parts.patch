@@ -1,0 +1,161 @@
+diff --git a/cli/fossilize_replay.cpp b/cli/fossilize_replay.cpp
+index 4134e9b..cdb0255 100644
+--- a/cli/fossilize_replay.cpp
++++ b/cli/fossilize_replay.cpp
+@@ -55,6 +55,9 @@
+ #include <utility>
+ #include <map>
+ #include <assert.h>
++#include <dirent.h>
++#include <errno.h>
++#include <stdio.h>
+ 
+ #ifdef FOSSILIZE_REPLAYER_SPIRV_VAL
+ #include "spirv-tools/libspirv.hpp"
+@@ -3814,6 +3817,136 @@ static void log_faulty_pipelines(ExternalReplayer &replayer)
+ 	                     &ExternalReplayer::get_faulty_raytracing_pipelines, "raytracing");
+ }
+ 
++static bool copy_file_contents(const std::string &from, const std::string &to)
++{
++	std::ifstream in(from, std::ios::binary);
++	std::ofstream out(to, std::ios::binary | std::ios::trunc);
++	if (!in || !out)
++		return false;
++	if (in.peek() != std::char_traits<char>::eof())
++		out << in.rdbuf();
++	out.close();
++	return !in.bad() && !out.fail();
++}
++
++static bool is_hex_name(const std::string &text)
++{
++	return text.size() == 2 * VK_UUID_SIZE &&
++	       std::all_of(text.begin(), text.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
++}
++
++static bool archive_holds(DatabaseInterface &merged, const std::string &path)
++{
++	auto source = std::unique_ptr<DatabaseInterface>(create_stream_archive_database(path.c_str(), DatabaseMode::ReadOnly));
++	if (!source || !source->prepare())
++		return false;
++	for (unsigned i = 0; i < RESOURCE_COUNT; i++)
++	{
++		auto tag = static_cast<ResourceTag>(i);
++		size_t count = 0;
++		if (!source->get_hash_list_for_resource_tag(tag, &count, nullptr))
++			return false;
++		std::vector<Hash> hashes(count);
++		if (count && !source->get_hash_list_for_resource_tag(tag, &count, hashes.data()))
++			return false;
++		for (auto hash : hashes)
++			if (!merged.has_entry(tag, hash))
++				return false;
++	}
++	return true;
++}
++
++static bool merge_parts_into(const std::string &target, const std::vector<std::string> &paths)
++{
++	std::string staged = target + ".merge";
++	remove(staged.c_str());
++	errno = 0;
++	FILE *existing = fopen(target.c_str(), "rb");
++	bool had_base = existing && fseek(existing, 0, SEEK_END) == 0 && ftell(existing) > 0;
++	if (existing)
++	{
++		fclose(existing);
++		if (!copy_file_contents(target, staged))
++		{
++			remove(staged.c_str());
++			return false;
++		}
++	}
++	else if (errno != ENOENT)
++		return false;
++	std::vector<const char *> sources;
++	for (auto &path : paths)
++		sources.push_back(path.c_str());
++	bool merged = merge_concurrent_databases(staged.c_str(), sources.data(), sources.size(), false);
++	if (merged)
++	{
++		auto result = std::unique_ptr<DatabaseInterface>(create_stream_archive_database(staged.c_str(), DatabaseMode::ReadOnly));
++		merged = result && result->prepare() && (!had_base || archive_holds(*result, target));
++		for (auto &path : paths)
++			merged = merged && archive_holds(*result, path);
++	}
++	if (!merged || rename(staged.c_str(), target.c_str()) != 0)
++	{
++		remove(staged.c_str());
++		return false;
++	}
++	for (auto &path : paths)
++		remove(path.c_str());
++	return true;
++}
++
++static void merge_replayer_cache(const std::string &base)
++{
++	std::string dir = Path::basedir(base);
++	std::string prefix = Path::basename(base) + ".";
++	DIR *handle = opendir(dir.empty() ? "." : dir.c_str());
++	if (!handle)
++		return;
++	std::map<std::string, std::vector<std::string>> parts;
++	while (auto *entry = readdir(handle))
++	{
++		std::string name = entry->d_name;
++		if (name.compare(0, prefix.size(), prefix) != 0 || name.size() < prefix.size() + 2 * VK_UUID_SIZE + 6)
++			continue;
++		std::string rest = name.substr(prefix.size());
++		std::string uuid = rest.substr(0, 2 * VK_UUID_SIZE);
++		std::string index = rest.substr(2 * VK_UUID_SIZE);
++		if (!is_hex_name(uuid) || index.size() < 6 || index[0] != '.' || index.compare(index.size() - 4, 4, ".foz") != 0)
++			continue;
++		std::string digits = index.substr(1, index.size() - 5);
++		if (digits.empty() || !std::all_of(digits.begin(), digits.end(), [](char c) { return c >= '0' && c <= '9'; }))
++			continue;
++		parts[uuid].push_back(Path::join(dir, name));
++	}
++	closedir(handle);
++
++	for (auto &group : parts)
++	{
++		std::string target = base + "." + group.first + ".foz";
++		std::vector<std::string> usable;
++		for (auto &path : group.second)
++		{
++			FILE *part = fopen(path.c_str(), "rb");
++			if (!part)
++				continue;
++			bool empty = fseek(part, 0, SEEK_END) == 0 && ftell(part) == 0;
++			fclose(part);
++			if (empty)
++			{
++				remove(path.c_str());
++				continue;
++			}
++			auto db = std::unique_ptr<DatabaseInterface>(create_stream_archive_database(path.c_str(), DatabaseMode::ReadOnly));
++			if (db && db->prepare())
++				usable.push_back(path);
++		}
++		if (usable.size() > 1 && merge_parts_into(target, usable))
++			continue;
++		for (auto &path : usable)
++			merge_parts_into(target, { path });
++	}
++}
++
+ static int run_progress_process(const VulkanDevice::Options &device_opts,
+                                 const ThreadedReplayer::Options &replayer_opts,
+                                 const vector<const char *> &databases,
+@@ -4796,6 +4929,9 @@ int main(int argc, char *argv[])
+ 
+ 	int ret;
+ #ifndef NO_ROBUST_REPLAYER
++	if (!replayer_opts.replayer_cache_path.empty() && !master_process && !slave_process)
++		merge_replayer_cache(replayer_opts.replayer_cache_path);
++
+ 	if (progress)
+ 	{
+ 		ret = run_progress_process(opts, replayer_opts, databases, whitelist_path, whitelist_mask, log_memory);

@@ -12,7 +12,7 @@ use sha1::{Digest, Sha1};
 use super::demux::Demux;
 use super::manifest::{self, File};
 use super::service::{Downloads, Ownership};
-use crate::amazon::install::{Events, Stop};
+use crate::amazon::install::{cancelled, until_cancelled, Events, Stop};
 
 const SIGN_BATCH: usize = 200;
 const WINDOW: usize = 16;
@@ -44,6 +44,7 @@ pub struct Done {
     pub bytes: u64,
     pub chunks: Vec<manifest::Chunk>,
     pub setup: Json,
+    pub language: String,
 }
 
 pub fn chunks_json(chunks: &[manifest::Chunk]) -> Json {
@@ -53,22 +54,34 @@ pub fn chunks_json(chunks: &[manifest::Chunk]) -> Json {
 pub fn setup_json(m: &manifest::Manifest) -> Json {
     json!({
         "installRuns": m.install_runs.iter().map(|(exe, args, what)| json!({ "exe": exe, "arguments": args, "description": what })).collect::<Vec<_>>(),
-        "registry": m.registry.iter().map(|(key, values)| json!({ "key": key, "values": values.iter().map(|(n, v)| json!({ "name": n, "value": v })).collect::<Vec<_>>() })).collect::<Vec<_>>(),
+        "registry": m.registry.iter().map(|r| json!({ "key": r.key, "number": r.number, "values": r.values.iter().map(|(n, v)| json!({ "name": n, "value": v })).collect::<Vec<_>>() })).collect::<Vec<_>>(),
     })
 }
 
 impl Done {
     pub fn to_json(&self) -> Json {
-        json!({ "files": self.files, "bytes": self.bytes, "chunks": chunks_json(&self.chunks), "setup": self.setup.clone() })
+        json!({ "files": self.files, "bytes": self.bytes, "chunks": chunks_json(&self.chunks), "setup": self.setup.clone(), "language": self.language })
     }
 }
 
 pub fn safe_path(root: &Path, name: &str) -> Result<PathBuf, String> {
-    let rel = Path::new(name.trim_start_matches('/'));
-    if rel.components().any(|c| !matches!(c, Component::Normal(_))) {
-        return Err(format!("The manifest names an unsafe path: {name}"));
+    let unsafe_path = || format!("The manifest names an unsafe path: {name}");
+    let mut out = root.to_path_buf();
+    for component in Path::new(name.trim_start_matches('/')).components() {
+        match component {
+            Component::Normal(part) => out.push(part),
+            Component::CurDir => {}
+            _ => return Err(unsafe_path()),
+        }
     }
-    Ok(root.join(rel))
+    if out == root {
+        return Err(unsafe_path());
+    }
+    Ok(out)
+}
+
+fn names_the_folder(name: &str) -> bool {
+    Path::new(name.trim_start_matches('/')).components().all(|c| c == Component::CurDir)
 }
 
 fn sha1(b: &[u8]) -> Vec<u8> {
@@ -96,16 +109,20 @@ pub fn checked(method: u64, raw: &[u8], s: &manifest::Slice) -> Result<Vec<u8>, 
 }
 
 /// Whether a file of the right size already holds every slice the manifest lists for it; a file that cannot be checked is fetched again.
-fn already_installed(path: &Path, f: &File) -> bool {
+fn already_installed(path: &Path, f: &File, cancel: &AtomicBool) -> Result<bool, Stop> {
     if f.slices.iter().any(|s| s.content_sha1.len() != 20 || s.size == 0) {
-        return false;
+        return Ok(false);
     }
-    let Ok(mut file) = std::fs::File::open(path) else { return false };
+    let Ok(mut file) = std::fs::File::open(path) else { return Ok(false) };
     let mut buf = Vec::new();
-    f.slices.iter().all(|s| {
+    for s in &f.slices {
+        cancelled(cancel)?;
         buf.resize(s.size as usize, 0);
-        file.seek(SeekFrom::Start(s.offset)).is_ok() && file.read_exact(&mut buf).is_ok() && sha1(&buf) == s.content_sha1
-    })
+        if file.seek(SeekFrom::Start(s.offset)).is_err() || file.read_exact(&mut buf).is_err() || sha1(&buf) != s.content_sha1 {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn slice_hash(s: &manifest::Slice) -> String {
@@ -116,6 +133,15 @@ struct Job {
     file: usize,
     slice: usize,
     path: String,
+}
+
+fn client() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(20))
+        .read_timeout(Duration::from_secs(30))
+        .timeout(Duration::from_secs(120))
+        .build()
+        .map_err(|e| e.to_string())
 }
 
 async fn fetch(client: &reqwest::Client, urls: &[String]) -> Result<Vec<u8>, String> {
@@ -206,7 +232,7 @@ pub fn chunks(req: &Request) -> Result<manifest::Manifest, String> {
         if manifest_id.is_empty() {
             return Err("Ubisoft lists no download for this game".to_string());
         }
-        let client = reqwest::Client::builder().timeout(Duration::from_secs(120)).build().map_err(|e| e.to_string())?;
+        let client = client()?;
         struct Quiet;
         impl Events for Quiet {
             fn log(&self, _: &str) {}
@@ -227,7 +253,9 @@ pub fn chunks(req: &Request) -> Result<manifest::Manifest, String> {
 
 pub fn run(req: &Request, cancel: &AtomicBool, events: &dyn Events) -> Result<Done, Stop> {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| Stop::Failed(e.to_string()))?;
-    rt.block_on(install(req, cancel, events))
+    let done = rt.block_on(until_cancelled(cancel, install(req, cancel, events)));
+    rt.shutdown_background();
+    done
 }
 
 async fn install(req: &Request, cancel: &AtomicBool, events: &dyn Events) -> Result<Done, Stop> {
@@ -242,7 +270,7 @@ async fn install(req: &Request, cancel: &AtomicBool, events: &dyn Events) -> Res
     if manifest_id.is_empty() {
         return Err(Stop::Failed("Ubisoft lists no download for this game".into()));
     }
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(120)).build().map_err(|e| Stop::Failed(e.to_string()))?;
+    let client = client().map_err(fail)?;
 
     events.status("Reading the game's file list");
     let urls = sess.sign(req, &[format!("manifests/{manifest_id}.manifest")], events).await.map_err(fail)?;
@@ -268,13 +296,18 @@ async fn install(req: &Request, cancel: &AtomicBool, events: &dyn Events) -> Res
     let mut done_bytes = 0u64;
     let mut done_files = 0u32;
     for (i, f) in m.files.iter().enumerate() {
+        cancelled(cancel)?;
+        if f.dir && names_the_folder(&f.name) {
+            done_files += 1;
+            continue;
+        }
         let path = safe_path(&req.folder, &f.name).map_err(fail)?;
         if f.dir {
             std::fs::create_dir_all(&path).map_err(|e| Stop::Failed(e.to_string()))?;
             done_files += 1;
             continue;
         }
-        if std::fs::metadata(&path).map(|md| md.len() == f.size).unwrap_or(false) && already_installed(&path, f) {
+        if std::fs::metadata(&path).map(|md| md.len() == f.size).unwrap_or(false) && already_installed(&path, f, cancel)? {
             done_bytes += f.size;
             done_files += 1;
             continue;
@@ -327,9 +360,7 @@ async fn install(req: &Request, cancel: &AtomicBool, events: &dyn Events) -> Res
     let mut last_report = Instant::now();
     events.status("Downloading");
     for batch in jobs.chunks(SIGN_BATCH) {
-        if cancel.load(Ordering::SeqCst) {
-            return Err(Stop::Cancelled);
-        }
+        cancelled(cancel)?;
         let paths: Vec<String> = batch.iter().map(|j| j.path.clone()).collect();
         let signed = sess.sign(req, &paths, events).await.map_err(fail)?;
         let mut slices = stream::iter(batch.iter().zip(signed.into_iter()))
@@ -345,9 +376,7 @@ async fn install(req: &Request, cancel: &AtomicBool, events: &dyn Events) -> Res
             })
             .buffer_unordered(WINDOW);
         while let Some(r) = slices.next().await {
-            if cancel.load(Ordering::SeqCst) {
-                return Err(Stop::Cancelled);
-            }
+            cancelled(cancel)?;
             let (fi, si, data) = r.map_err(fail)?;
             let s = &m.files[fi].slices[si];
             {
@@ -380,7 +409,7 @@ async fn install(req: &Request, cancel: &AtomicBool, events: &dyn Events) -> Res
         finished_files += 1;
     }
     events.progress(total, total, finished_files, files_total);
-    Ok(Done { files: m.files.len(), bytes: total, chunks: m.chunks.clone(), setup: setup_json(&m) })
+    Ok(Done { files: m.files.len(), bytes: total, chunks: m.chunks.clone(), setup: setup_json(&m), language: m.language.clone() })
 }
 
 #[cfg(test)]
@@ -393,6 +422,83 @@ mod tests {
         assert!(safe_path(root, "../evil").is_err());
         assert!(safe_path(root, "a/../../evil").is_err());
         assert_eq!(safe_path(root, "/bin/game.exe").unwrap(), root.join("bin/game.exe"));
+        assert!(safe_path(root, "./../evil").is_err());
+    }
+
+    #[test]
+    fn accepts_names_that_start_in_the_current_folder() {
+        let root = Path::new("/games/x");
+        assert_eq!(safe_path(root, "./alut.dll").unwrap(), root.join("alut.dll"));
+        assert_eq!(safe_path(root, "./bin/./game.exe").unwrap(), root.join("bin/game.exe"));
+        assert_eq!(safe_path(root, "alut.dll").unwrap(), root.join("alut.dll"));
+    }
+
+    #[test]
+    fn refuses_names_without_a_file_name() {
+        let root = Path::new("/games/x");
+        for name in [".", "./", "/./", "", "/"] {
+            assert!(safe_path(root, name).is_err(), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn a_directory_entry_may_name_the_game_folder_itself() {
+        for name in ["", "/", ".", "./", "/./"] {
+            assert!(names_the_folder(name), "{name:?}");
+        }
+        for name in ["bin", "./bin", "..", "./..", "a/.."] {
+            assert!(!names_the_folder(name), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn a_cancel_stops_a_download_that_stopped_moving() {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/slice", server.local_addr().unwrap());
+        let cancel = AtomicBool::new(false);
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let started = Instant::now();
+        let result = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let _quiet = server.accept().unwrap();
+                cancel.store(true, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_secs(2));
+            });
+            let http = client().unwrap();
+            rt.block_on(until_cancelled(&cancel, async { fetch(&http, &[url]).await.map_err(Stop::Failed) })).map(|_| started.elapsed())
+                .map_err(|stop| (stop, started.elapsed()))
+        });
+        let (stop, took) = result.unwrap_err();
+        assert_eq!(stop, Stop::Cancelled);
+        assert!(took < Duration::from_secs(2), "{took:?}");
+    }
+
+    #[test]
+    fn work_that_finishes_is_not_reported_as_cancelled() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let cancel = AtomicBool::new(false);
+        assert_eq!(rt.block_on(until_cancelled(&cancel, async { Ok(7) })), Ok(7));
+        assert_eq!(rt.block_on(until_cancelled::<u8>(&cancel, async { Err(Stop::Failed("x".into())) })), Err(Stop::Failed("x".into())));
+    }
+
+    #[test]
+    fn a_cancel_stops_the_check_of_a_file_on_disk() {
+        let data = b"slice".to_vec();
+        let dir = std::env::temp_dir().join(format!("ubisoft-check-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("game.exe");
+        std::fs::write(&path, &data).unwrap();
+        let slice = manifest::Slice { size: 5, download_size: None, download_sha1: Vec::new(), content_sha1: sha1(&data), offset: 0 };
+        let whole = File { name: "game.exe".into(), size: 5, dir: false, slices: vec![slice.clone()] };
+        let changed = File { slices: vec![manifest::Slice { content_sha1: vec![0; 20], ..slice }], ..whole.clone() };
+        let cancel = AtomicBool::new(false);
+        let before = (already_installed(&path, &whole, &cancel), already_installed(&path, &changed, &cancel));
+        cancel.store(true, Ordering::SeqCst);
+        let after = already_installed(&path, &whole, &cancel);
+        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_dir(&dir).unwrap();
+        assert_eq!(before, (Ok(true), Ok(false)));
+        assert_eq!(after, Err(Stop::Cancelled));
     }
 
     #[test]

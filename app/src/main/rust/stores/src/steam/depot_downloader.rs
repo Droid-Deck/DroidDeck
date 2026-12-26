@@ -5,6 +5,7 @@ use crate::steam::cdn;
 use crate::steam::content_manifest::ContentManifest;
 use crate::steam::depot_config::DepotConfigStore;
 use crate::steam::depot_writer::{write_depot, DepotWriteOutcome, DepotWriteRequest};
+use crate::steam::host_access::CdnAccess;
 use crate::steam::pb::ccontentserverdirectory::CContentServerDirectoryServerInfo;
 use crate::steam::session::{CodeResolution, KeyResolution, Session};
 use std::path::Path;
@@ -28,6 +29,8 @@ impl DepotError {
 }
 
 pub struct PreparedDepot {
+    /// The app the key, request code and content access are asked for.
+    pub app_id: u32,
     pub depot_id: u32,
     pub manifest_id: u64,
     pub key: Vec<u8>,
@@ -45,6 +48,7 @@ impl Drop for PreparedDepot {
 #[allow(clippy::too_many_arguments)]
 pub fn prepare_depot(
     session: &Session,
+    access: &CdnAccess<'_>,
     servers: &[CContentServerDirectoryServerInfo],
     journal: Option<&DepotConfigStore>,
     ca_bundle_path: &str,
@@ -52,14 +56,16 @@ pub fn prepare_depot(
     depot_id: u32,
     manifest_id: u64,
     cancel: &AtomicBool,
+    log: &(dyn Fn(&str) + Sync),
 ) -> Result<PreparedDepot, DepotError> {
-    prepare_depot_on_branch(session, servers, journal, ca_bundle_path, app_id, depot_id, manifest_id, "public", cancel)
+    prepare_depot_on_branch(session, access, servers, journal, ca_bundle_path, app_id, depot_id, manifest_id, "public", cancel, log)
 }
 
 /// [`prepare_depot`] for a manifest of another unencrypted branch: its request code is asked for that branch.
 #[allow(clippy::too_many_arguments)]
 pub fn prepare_depot_on_branch(
     session: &Session,
+    access: &CdnAccess<'_>,
     servers: &[CContentServerDirectoryServerInfo],
     journal: Option<&DepotConfigStore>,
     ca_bundle_path: &str,
@@ -68,6 +74,7 @@ pub fn prepare_depot_on_branch(
     manifest_id: u64,
     branch: &str,
     cancel: &AtomicBool,
+    log: &(dyn Fn(&str) + Sync),
 ) -> Result<PreparedDepot, DepotError> {
     let key = match session.depot_key(app_id, depot_id, cancel) {
         KeyResolution::Granted(key) => key,
@@ -94,20 +101,15 @@ pub fn prepare_depot_on_branch(
                 }
             };
             let ca = ca_bundle_path;
-            let mut fetched =
-                cdn::fetch_manifest_with_retry(&servers, depot_id, manifest_id, code, ca, cancel);
+            let fetch = |code: u64| {
+                cdn::fetch_manifest_with_retry(&servers, access, app_id, depot_id, manifest_id, code, ca, cancel, log)
+            };
+            let mut fetched = fetch(code);
             if !fetched.ok() && fetched.error != "cancelled" {
                 // Request codes rotate every few minutes: one more pass with a fresh one.
                 match session.manifest_code_on_branch(app_id, depot_id, manifest_id, branch, cancel) {
                     CodeResolution::Code(fresh) if fresh != code => {
-                        fetched = cdn::fetch_manifest_with_retry(
-                            &servers,
-                            depot_id,
-                            manifest_id,
-                            fresh,
-                            ca,
-                            cancel,
-                        );
+                        fetched = fetch(fresh);
                     }
                     CodeResolution::Cancelled => return Err(DepotError::Cancelled),
                     _ => {}
@@ -146,6 +148,7 @@ pub fn prepare_depot_on_branch(
         )));
     }
     Ok(PreparedDepot {
+        app_id,
         depot_id,
         manifest_id,
         key,
@@ -156,6 +159,7 @@ pub fn prepare_depot_on_branch(
 #[allow(clippy::too_many_arguments)]
 pub fn download_prepared(
     prepared: &PreparedDepot,
+    access: &CdnAccess<'_>,
     servers: &[CContentServerDirectoryServerInfo],
     target_dir: &Path,
     ca_bundle_path: &str,
@@ -165,7 +169,7 @@ pub fn download_prepared(
     progress: &(dyn Fn(u64) + Sync),
     log: &(dyn Fn(&str) + Sync),
 ) -> DepotWriteOutcome {
-    download_prepared_with(prepared, servers, target_dir, ca_bundle_path, max_workers, process_workers, false, cancel, progress, log)
+    download_prepared_with(prepared, access, servers, target_dir, ca_bundle_path, max_workers, process_workers, false, cancel, progress, log)
 }
 
 /// [`download_prepared`], leaving the manifest's symlinks out when `skip_symlinks` (shared storage
@@ -173,6 +177,7 @@ pub fn download_prepared(
 #[allow(clippy::too_many_arguments)]
 pub fn download_prepared_with(
     prepared: &PreparedDepot,
+    access: &CdnAccess<'_>,
     servers: &[CContentServerDirectoryServerInfo],
     target_dir: &Path,
     ca_bundle_path: &str,
@@ -186,6 +191,8 @@ pub fn download_prepared_with(
     let request = DepotWriteRequest {
         manifest: &prepared.manifest,
         depot_key: &prepared.key,
+        app_id: prepared.app_id,
+        access,
         servers,
         target_dir,
         ca_bundle_path,

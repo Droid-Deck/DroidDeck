@@ -6,6 +6,7 @@ import android.util.Log;
 import com.droiddeck.launcher.frontend.AddedGames;
 import com.droiddeck.launcher.stores.StoreLanguage;
 import com.droiddeck.launcher.stores.StoreLog;
+import com.droiddeck.launcher.stores.ea.EaPaths;
 import com.droiddeck.launcher.stores.download.StoreDownloadTier;
 
 import org.json.JSONArray;
@@ -68,6 +69,7 @@ public final class GogDownloadManager {
         public String language;
         /** GOG's working directory for the exe: "" is the install root, null when no task declared it. */
         public String workDir;
+        public List<String> args = new ArrayList<>();
         Result(String exeRelative, String buildId, long bytes) { this.exeRelative = exeRelative; this.buildId = buildId; this.bytes = bytes; }
     }
 
@@ -82,10 +84,24 @@ public final class GogDownloadManager {
     private GogDownloadManager() {}
 
     public static Result install(Context ctx, GogGame game, File installPath, Callback cb, AtomicBoolean cancelled) throws InstallException {
-        return install(ctx, game, installPath, cb, cancelled, null);
+        return install(ctx, game, installPath, cb, cancelled, null, GogInstallRecord.WINDOWS);
     }
 
-    public static Result install(Context ctx, GogGame game, File installPath, Callback cb, AtomicBoolean cancelled, String language) throws InstallException {
+    private static Result installMac(Context ctx, GogGame game, String token, File installPath, Callback cb, AtomicBoolean cancelled, String language) throws InstallException {
+        try {
+            GogMac.Build checked = GogMac.INSTANCE.find(ctx, game.gameId, true);
+            if (checked == null) throw new InstallerException(ctx.getString(com.droiddeck.launcher.R.string.gog_mac_unusable));
+            Result result = GogMaintenance.installContent(ctx, game, installPath, GogContent.builds(game.gameId, token, GogMac.OS), language, cb, cancelled, GogMac.OS, checked.getId());
+            if (result == null && !cancelled.get()) throw new InstallException("GOG has no public macOS build");
+            return result;
+        } catch (InstallException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new InstallException("Download failed: " + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()));
+        }
+    }
+
+    public static Result install(Context ctx, GogGame game, File installPath, Callback cb, AtomicBoolean cancelled, String language, String os) throws InstallException {
         cb.onProgress("Checking sign-in…", 0);
         String token = GogAuth.validToken(ctx);
         if (token == null) throw new InstallException("Not signed in to GOG");
@@ -93,10 +109,13 @@ public final class GogDownloadManager {
         String lang = (language == null || language.isEmpty()) ? StoreLanguage.preferredCode(ctx) : language;
         cb.onLog("gog: installing language " + lang);
         cb.onProgress("Fetching builds…", 2);
+        if (GogMac.OS.equals(os)) return installMac(ctx, game, token, installPath, cb, cancelled, lang);
 
         String buildsUrl = "https://content-system.gog.com/products/" + game.gameId + "/os/windows/builds?generation=2";
         String buildsJson = httpGet(buildsUrl, null);
+        if (cancelled.get()) return null;
         if (buildsJson == null) buildsJson = httpGet(buildsUrl, token);
+        if (cancelled.get()) return null;
         if (buildsJson != null) {
             Gen2Outcome out = runGen2(ctx, game, token, buildsJson, installPath, cb, cancelled, lang);
             if (out.result != null || cancelled.get()) return out.result;
@@ -107,7 +126,9 @@ public final class GogDownloadManager {
         cb.onProgress("Trying the older build format…", 10);
         String builds1Url = "https://content-system.gog.com/products/" + game.gameId + "/os/windows/builds?generation=1";
         String builds1Json = httpGet(builds1Url, null);
+        if (cancelled.get()) return null;
         if (builds1Json == null) builds1Json = httpGet(builds1Url, token);
+        if (cancelled.get()) return null;
         if (builds1Json == null) throw new InstallException("No builds available for this game");
         Gen1Outcome one = runGen1(ctx, game, token, builds1Json, installPath, cb, cancelled, lang);
         if (one.result != null || cancelled.get()) return one.result;
@@ -124,7 +145,7 @@ public final class GogDownloadManager {
     private static Gen2Outcome runGen2(Context ctx, GogGame game, String token, String buildsJson, File installPath, Callback cb, AtomicBoolean cancelled, String language) {
         Gen2Outcome out = new Gen2Outcome();
         try {
-            out.result = GogMaintenance.installContent(ctx, game, installPath, new JSONObject(buildsJson), language, cb, cancelled);
+            out.result = GogMaintenance.installContent(ctx, game, installPath, new JSONObject(buildsJson), language, cb, cancelled, GogInstallRecord.WINDOWS);
             if (out.result == null && !cancelled.get()) out.error = "no usable public Windows build";
         } catch (Exception e) {
             out.error = "exception: " + e.getClass().getSimpleName() + (e.getMessage() != null ? ": " + e.getMessage() : "");
@@ -136,8 +157,8 @@ public final class GogDownloadManager {
     public static List<String> listLanguages(Context ctx, String gameId) {
         try {
             String token = GogAuth.validToken(ctx);
-            JSONObject builds = GogContent.builds(gameId, token);
-            GogBuild build = GogBuild.Companion.select(builds, "", "");
+            JSONObject builds = GogContent.builds(gameId, token, GogInstallRecord.WINDOWS);
+            GogBuild build = GogBuild.Companion.select(builds, "", "", GogInstallRecord.WINDOWS);
             if (build == null || build.getGeneration() != 2) return Collections.emptyList();
             return StoreLanguage.codesFromDepots(GogContent.json(build.getLink(), token).optJSONArray("depots"));
         } catch (Exception e) {
@@ -162,13 +183,14 @@ public final class GogDownloadManager {
             if (manifestUrl == null || manifestUrl.isEmpty()) { out.error = "no windows manifest"; return out; }
             cb.onProgress("Fetching manifest…", 12);
             byte[] raw = fetchBytes(manifestUrl, token);
+            if (cancelled.get()) return out;
             if (raw == null) { out.error = "manifest fetch failed"; return out; }
             String manifestStr = decompressBytes(raw);
             if (manifestStr == null) { out.error = "manifest decompress failed"; return out; }
             JSONObject manifest = new JSONObject(manifestStr);
             if (manifest.has("product")) {
                 try {
-                    out.result = GogMaintenance.installContent(ctx, game, installPath, builds, language, cb, cancelled);
+                    out.result = GogMaintenance.installContent(ctx, game, installPath, builds, language, cb, cancelled, GogInstallRecord.WINDOWS);
                     if (out.result == null && !cancelled.get()) out.error = "no usable public Windows build";
                 } catch (Exception e) {
                     out.error = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
@@ -250,7 +272,7 @@ public final class GogDownloadManager {
             writeFile(new File(installPath, MARKER), ("{\"gameId\":\"" + game.gameId + "\",\"generation\":1}").getBytes("UTF-8"));
             GameTask task = pickTask(installPath, game.gameId, null, game.title);
             out.result = new Result(task == null ? "" : task.path, "", planned);
-            if (task != null) out.result.workDir = task.workDir;
+            if (task != null) { out.result.workDir = task.workDir; out.result.args = task.args; }
             return out;
         } catch (Exception e) {
             out.error = "exception: " + e.getClass().getSimpleName();
@@ -306,6 +328,7 @@ public final class GogDownloadManager {
             GogMaintenance.captureOffline(game.gameId, installPath, downloads);
             Result result = new Result(exe, "", total);
             result.workDir = task.workDir;
+            result.args = task.args;
             return result;
         } catch (InstallerException e) {
             throw e;
@@ -756,7 +779,7 @@ public final class GogDownloadManager {
      * one; any other {@code goggame-*.info} in the folder is only the fallback. Builds without a
      * manifest fall through to the hint and search below.
      */
-    private static GameTask declaredGameTask(File installPath, String gameId) {
+    static GameTask declaredGameTask(File installPath, String gameId) {
         File own = gameId == null || gameId.isEmpty() ? null : new File(installPath, "goggame-" + gameId + ".info");
         if (own != null && !own.isFile()) own = null;
         List<File> others = new ArrayList<>();
@@ -780,12 +803,28 @@ public final class GogDownloadManager {
         return best;
     }
 
-    static final class GameTask {
+    static boolean manifestsReadable(File installPath) {
+        File[] files = installPath.listFiles();
+        if (files == null) return false;
+        for (File f : files) {
+            if (!f.isFile() || !f.getName().startsWith("goggame-") || !f.getName().endsWith(".info")) continue;
+            try {
+                new JSONObject(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8));
+            } catch (Exception e) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    public static final class GameTask {
         final String path;
         /** GOG's working directory for the task: "" is the install root, null when no task declared it. */
         final String workDir;
         final int rank;
-        GameTask(String path, String workDir, int rank) { this.path = path; this.workDir = workDir; this.rank = rank; }
+        final List<String> args;
+        GameTask(String path, String workDir, int rank) { this(path, workDir, rank, Collections.<String>emptyList()); }
+        GameTask(String path, String workDir, int rank, List<String> args) { this.path = path; this.workDir = workDir; this.rank = rank; this.args = args; }
     }
 
     /** The task this manifest would be played from, or null when it names none that exists. */
@@ -806,9 +845,11 @@ public final class GogDownloadManager {
             if (rank == 0 || (best != null && rank <= best.rank)) continue;
             String path = task.optString("path", "").replace('\\', '/').replaceAll("/+", "/").replaceFirst("^(\\.?/)+", "");
             if (path.isEmpty()) continue;
+            if (!new File(installPath, path).isFile()) path = EaPaths.INSTANCE.relativeOnDisk(installPath, path);
+            if (path == null) continue;
             File exe = new File(installPath, path);
             if (!exe.isFile() || gogSupportExe(exe.getName()) || !inside(installPath, exe)) continue;
-            best = new GameTask(path, taskWorkDir(installPath, task), rank);
+            best = new GameTask(path, taskWorkDir(installPath, task), rank, EaPaths.INSTANCE.splitArgs(task.optString("arguments", "")));
         }
         return best;
     }
@@ -825,6 +866,10 @@ public final class GogDownloadManager {
         while (dir.startsWith("./")) dir = dir.substring(2);
         dir = dir.replaceAll("^/+", "").replaceAll("/+$", "");
         if (dir.isEmpty() || dir.equals(".")) return "";
+        if (!new File(installPath, dir).isDirectory()) {
+            dir = EaPaths.INSTANCE.relativeOnDisk(installPath, dir);
+            if (dir == null) return "";
+        }
         File folder = new File(installPath, dir);
         return folder.isDirectory() && inside(installPath, folder) ? dir : "";
     }

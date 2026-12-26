@@ -15,6 +15,7 @@ internal enum class SessionDrawerPage(val firstControl: String) {
     DISPLAY("section-display"),
     EFFECTS("section-effects-look"),
     GAMES("section-game-profile"),
+    TASKS("run"),
     VR("section-vr-steamvr"),
     SESSION("pause"),
     MORE("more-edit"),

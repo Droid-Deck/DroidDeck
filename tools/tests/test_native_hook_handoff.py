@@ -2,6 +2,7 @@ import errno
 import fcntl
 import json
 import os
+import re
 import select
 import shutil
 import signal
@@ -41,6 +42,60 @@ int main(int argc, char **argv) {
 }
 """
 
+RESTORED_WAIT = r"""
+#define _GNU_SOURCE
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#define SHIFT 100000000
+
+static atomic_int translating, waiting, started;
+static int may_end[2];
+
+__attribute__((visibility("default"))) int dd_pid_translating(void) {
+  int now = translating;
+  if (waiting) started = 1;
+  return now;
+}
+__attribute__((visibility("default"))) int dd_pid_virtual(int real) { return real > 0 && real < SHIFT ? real + SHIFT : real; }
+__attribute__((visibility("default"))) int dd_pid_real(int virt) { return virt > SHIFT ? virt - SHIFT : virt; }
+
+static void *restored(void *arg) {
+  while (!started) usleep(1000);
+  translating = 1;
+  return write(may_end[1], "", 1) == 1 ? arg : NULL;
+}
+
+int main(int argc, char **argv) {
+  if (pipe(may_end) != 0) return 1;
+  pid_t child = fork();
+  if (child == 0) {
+    char end;
+    _exit(read(may_end[0], &end, 1) == 1 ? 5 : 6);
+  }
+  pthread_t thread;
+  pthread_create(&thread, NULL, restored, NULL);
+  int status = -1;
+  siginfo_t info;
+  memset(&info, 0, sizeof(info));
+  pid_t got;
+  waiting = 1;
+  if (argc > 1 && !strcmp(argv[1], "waitid")) {
+    got = waitid(P_ALL, 0, &info, WEXITED) == 0 ? info.si_pid : -1;
+    status = info.si_status;
+  } else {
+    got = wait(&status);
+    status = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+  }
+  printf("same\t%d\nexit\t%d\n", got == dd_pid_virtual(child), status);
+  return 0;
+}
+"""
+
 PARENT = r"""
 #define _GNU_SOURCE
 #include <dirent.h>
@@ -48,18 +103,31 @@ PARENT = r"""
 #include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
+#include <setjmp.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/syscall.h>
+#include <sys/timerfd.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
 extern char **environ;
+
+// longwait: the program runs eight seconds before another thread ends it, as a game under a shell runs
+static pid_t long_child;
+
+static void *long_ender(void *unused) {
+  (void)unused;
+  usleep(8000000);
+  kill(long_child, SIGTERM);
+  return NULL;
+}
 
 static int gate[2] = {-1, -1};
 
@@ -235,6 +303,174 @@ static void nested_wait(int sig) {
   int saved = errno;
   waitpid(4194303, &status, WNOHANG);  // no such child: takes nothing
   errno = saved;
+}
+
+static int nap_in[2], nap_out[2], nap_stage;
+static pid_t nap_child;
+static pthread_t nap_waiter;
+static volatile sig_atomic_t nap_handled;
+static sigjmp_buf nap_jump;
+
+static void nap_plain(int sig) {
+  nap_handled += sig == SIGALRM;
+}
+static void kernel_action(int sig, unsigned long *out) {
+  register long x8 __asm__("x8") = SYS_rt_sigaction;
+  register long x0 __asm__("x0") = sig;
+  register long x1 __asm__("x1") = 0;
+  register long x2 __asm__("x2") = (long)out;
+  register long x3 __asm__("x3") = 8;
+  __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2), "r"(x3) : "memory");
+}
+
+static void nap_info(int sig, siginfo_t *info, void *ctx) {
+  nap_handled += sig == SIGALRM && info->si_signo == SIGALRM && ctx != NULL;
+}
+
+static void nap_nested(int sig) {
+  int status = 0;
+  nap_plain(sig);
+  waitpid(4194303, &status, WNOHANG);
+}
+
+static volatile sig_atomic_t nap_inner, nap_inner_left, nap_inner_ended, nap_quiet;
+
+static void nap_inner_signal(int sig) { (void)sig; }
+
+static void nap_waits(int sig) {
+  int status = 0;
+  char gate[48];
+  snprintf(gate, sizeof(gate), "%s", getenv("DDH_TEST_NAP_GATE"));
+  unsetenv("DDH_TEST_NAP_GATE");
+  nap_inner = 1;
+  nap_inner_ended = waitpid(nap_child, &status, 0) == -1 && errno == EINTR;
+  nap_inner_left = 1;
+  while (!nap_quiet) usleep(1000);
+  usleep(1000);
+  setenv("DDH_TEST_NAP_GATE", gate, 1);
+  nap_plain(sig);
+}
+
+static void nap_busy(int sig) {
+  raise(SIGUSR1);
+  usleep(1000);
+  nap_plain(sig);
+}
+
+static void nap_leaves(int sig) {
+  nap_plain(sig);
+  siglongjmp(nap_jump, 1);
+}
+
+static void *nap_interrupter(void *unused) {
+  (void)unused;
+  char at;
+  int sent = 0;
+  while (read(nap_out[0], &at, 1) == 1) {
+    if (sent == 0 && at == nap_stage) {
+      pthread_kill(nap_waiter, SIGALRM);
+      while (!nap_handled) {
+        usleep(1000);
+        if (nap_inner && !nap_inner_left) {
+          usleep(300000);
+          if (!nap_inner_left) pthread_kill(nap_waiter, SIGUSR1);
+        }
+        nap_quiet = nap_inner_left;
+      }
+      sent = 1;
+    } else if (sent && ++sent == 8) {
+      kill(nap_child, SIGKILL);
+    }
+    if (write(nap_in[1], &at, 1) != 1) break;
+  }
+  return NULL;
+}
+
+static void *nap_bystander(void *unused) {
+  (void)unused;
+  for (;;) pause();
+  return NULL;
+}
+
+static int nap_set(const char *how) {
+  struct sigaction sa;
+  memset(&sa, 0, sizeof(sa));
+  sa.sa_handler = strcmp(how, "nested") == 0 ? nap_nested : strcmp(how, "leaves") == 0 ? nap_leaves : nap_plain;
+  if (strcmp(how, "inner") == 0 || strcmp(how, "busy") == 0) {
+    sa.sa_handler = nap_inner_signal;
+    sigaction(SIGUSR1, &sa, NULL);
+    sa.sa_handler = strcmp(how, "busy") == 0 ? nap_busy : nap_waits;
+    sa.sa_flags = SA_RESTART;
+  }
+  if (strcmp(how, "restart") == 0) sa.sa_flags = SA_RESTART;
+  if (strcmp(how, "once") == 0) sa.sa_flags = SA_RESETHAND;
+  if (strcmp(how, "info") == 0) {
+    sa.sa_flags = SA_SIGINFO;
+    sa.sa_sigaction = nap_info;
+  }
+  if (strcmp(how, "sysv") == 0) return sysv_signal(SIGALRM, nap_plain) != SIG_ERR;
+  if (strcmp(how, "bsd") == 0) return signal(SIGALRM, nap_plain) != SIG_ERR;
+  if (strcmp(how, "siginterrupt") == 0) return signal(SIGALRM, nap_plain) != SIG_ERR && siginterrupt(SIGALRM, 1) == 0;
+  if (strcmp(how, "unsiginterrupt") == 0) return sigaction(SIGALRM, &sa, NULL) == 0 && siginterrupt(SIGALRM, 0) == 0;
+  return sigaction(SIGALRM, &sa, NULL) == 0;
+}
+
+static pthread_barrier_t mixed;
+
+static void *nap_sets_nested(void *unused) {
+  struct sigaction sa;
+  memset(&sa, 0, sizeof(sa));
+  sa.sa_handler = nap_nested;
+  sa.sa_flags = SA_NODEFER;
+  for (int i = 0; i < 3000; i++) {
+    pthread_barrier_wait(&mixed);
+    sigaction(SIGALRM, &sa, NULL);
+    pthread_barrier_wait(&mixed);
+  }
+  return unused;
+}
+
+static int nap_mixed(void) {
+  pthread_t other;
+  struct sigaction sa, old;
+  int wrong = 0;
+  memset(&sa, 0, sizeof(sa));
+  sa.sa_handler = nap_plain;
+  pthread_barrier_init(&mixed, NULL, 2);
+  pthread_create(&other, NULL, nap_sets_nested, NULL);
+  for (int i = 0; i < 3000; i++) {
+    pthread_barrier_wait(&mixed);
+    sigaction(SIGALRM, &sa, NULL);
+    pthread_barrier_wait(&mixed);
+    sigaction(SIGALRM, NULL, &old);
+    wrong += !((old.sa_handler == nap_nested && old.sa_flags == SA_NODEFER) || (old.sa_handler == nap_plain && old.sa_flags == 0));
+  }
+  pthread_join(other, NULL);
+  return wrong;
+}
+
+static int nap_wait(int by_id) {
+  int status = 0;
+  siginfo_t info;
+  if (by_id) return waitid(P_PID, nap_child, &info, WEXITED);
+  return waitpid(nap_child, &status, 0) == nap_child ? 0 : -1;
+}
+
+static void nap_own_timers(void) {
+  struct itimerspec hour = {{0, 0}, {3600, 0}}, left;
+  char link[64], name[64];
+  int own = timerfd_create(CLOCK_MONOTONIC, 0), replaced = 0, kept = 0;
+  timerfd_settime(own, 0, &hour, NULL);
+  for (int fd = 3; fd < 256; fd++) {
+    snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
+    ssize_t n = readlink(link, name, sizeof(name) - 1);
+    name[n > 0 ? n : 0] = 0;
+    if (fd != own && strstr(name, "timerfd")) replaced += dup2(own, fd) == fd;
+  }
+  nap_set("plain");
+  raise(SIGALRM);
+  kept = timerfd_gettime(own, &left) == 0 && left.it_value.tv_sec > 3000;
+  printf("replaced\t%d\nkept\t%d\n", replaced > 0, kept);
 }
 
 // prepclose: another thread's close_range(799, 801) has looked at the kept fds, none of them the
@@ -709,6 +945,102 @@ int main(int argc, char **argv) {
     if (WIFEXITED(status)) printf("exit\t%d\n", WEXITSTATUS(status));
     return 0;
   }
+  if (strcmp(argv[1], "napsignal") == 0) {
+    pthread_t interrupter, bystander;
+    nap_stage = atoi(argv[2]);
+    int by_id = strcmp(argv[4], "waitid") == 0;
+    if (pipe(nap_in) != 0 || pipe(nap_out) != 0 || !nap_set(argv[3])) return 1;
+    nap_waiter = pthread_self();
+    nap_child = fork();
+    if (nap_child == 0) {
+      execl("/bin/target", "target", "sleep", (char *)NULL);
+      _exit(127);
+    }
+    usleep(500000);
+    char gate[48];
+    snprintf(gate, sizeof(gate), "%d %d %d", nap_in[0], nap_out[1], (int)syscall(SYS_gettid));
+    setenv("DDH_TEST_NAP_GATE", gate, 1);
+    pthread_create(&interrupter, NULL, nap_interrupter, NULL);
+    pthread_create(&bystander, NULL, nap_bystander, NULL);
+    errno = 0;
+    int left = sigsetjmp(nap_jump, 1);
+    int waited = left ? 0 : nap_wait(by_id);
+    printf("left\t%d\n", left);
+    printf("eintr\t%d\n", waited == -1 && errno == EINTR);
+    printf("waited\t%d\n", !left && waited == 0);
+    printf("handled\t%d\n", (int)nap_handled);
+    printf("inner\t%d\n", (int)nap_inner_ended);
+    if (left) nap_own_timers();
+    if (left || waited == -1) printf("again\t%d\n", nap_wait(by_id));
+    return 0;
+  }
+  if (strcmp(argv[1], "sigqueries") == 0) {
+    struct sigaction sa, old;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = nap_plain;
+    sa.sa_flags = SA_NODEFER;
+    sigaddset(&sa.sa_mask, SIGUSR2);
+    sigaction(SIGALRM, &sa, NULL);
+    sigaction(SIGALRM, NULL, &old);
+    printf("plain\t%d\n", old.sa_handler == nap_plain && old.sa_flags == SA_NODEFER && sigismember(&old.sa_mask, SIGUSR2) == 1);
+    sa.sa_flags = SA_SIGINFO | SA_RESETHAND;
+    sa.sa_sigaction = nap_info;
+    sigaction(SIGALRM, &sa, &old);
+    printf("replaced\t%d\n", old.sa_handler == nap_plain && old.sa_flags == SA_NODEFER);
+    sigaction(SIGALRM, NULL, &old);
+    printf("info\t%d\n", old.sa_sigaction == nap_info && old.sa_flags == (int)(SA_SIGINFO | SA_RESETHAND));
+    raise(SIGALRM);
+    sigaction(SIGALRM, &old, &sa);
+    printf("reset\t%d\n", sa.sa_handler == SIG_DFL && nap_handled == 1);
+    raise(SIGALRM);
+    printf("restored\t%d\n", nap_handled == 2);
+    nap_set("plain");
+    printf("signal\t%d\n", signal(SIGALRM, nap_nested) == nap_plain && signal(SIGALRM, SIG_DFL) == nap_nested);
+    errno = 0;
+    printf("refused\t%d\n", signal(SIGKILL, nap_plain) == SIG_ERR && errno == EINVAL && signal(0, nap_plain) == SIG_ERR);
+    errno = 0;
+    printf("sysv\t%d\n", sysv_signal(SIGALRM, SIG_ERR) == SIG_ERR && errno == EINVAL);
+    printf("mixed\t%d\n", nap_mixed());
+    nap_set("plain");
+    pid_t borrower = vfork();
+    if (borrower == 0) {
+      sa.sa_handler = nap_nested;
+      sa.sa_flags = 0;
+      sigaction(SIGALRM, &sa, NULL);
+      _exit(0);
+    }
+    int status = 0;
+    waitpid(borrower, &status, 0);
+    sigaction(SIGALRM, NULL, &old);
+    printf("borrowed\t%d\n", old.sa_handler == nap_plain);
+    unsigned long kernel[8] = {0};
+    int failed = 0;
+    sa.sa_flags = 0;
+    for (long at = 301; at <= 500; at++) {
+      sa.sa_handler = (void (*)(int))(at * 4096);
+      failed += sigaction(SIGKILL, &sa, NULL) == -1 && sigaction(32, &sa, NULL) == -1 && sigaction(0, &sa, NULL) == -1;
+    }
+    sa.sa_handler = (void (*)(int))(600 * 4096L);
+    sigaction(SIGUSR1, &sa, NULL);
+    kernel_action(SIGUSR1, kernel);
+    printf("rejected\t%d\n", failed == 200 && kernel[0] && kernel[0] != 600 * 4096UL);
+    bsd_signal(SIGSYS, SIG_IGN);
+    raise(SIGSYS);
+    printf("ignoredsys\t%d\n", 1);
+    int kept = 0;
+    sa.sa_flags = 0;
+    for (long at = 1; at <= 200; at++) {
+      sa.sa_handler = (void (*)(int))(at * 4096);
+      sigaction(SIGUSR1, &sa, NULL);
+      kept += sigaction(SIGUSR1, NULL, &old) == 0 && old.sa_handler == sa.sa_handler;
+    }
+    printf("many\t%d\n", kept);
+    nap_handled = 0;
+    nap_set("info");
+    raise(SIGALRM);
+    printf("still\t%d\n", nap_handled == 1);
+    return 0;
+  }
   if (strcmp(argv[1], "nothreadnested") == 0) {
     // the main thread's own program runs on; the other thread's has exited by the time it waits
     pid_t own = fork();
@@ -947,6 +1279,16 @@ int main(int argc, char **argv) {
     int err = posix_spawn(&pid, argc > 3 ? argv[3] : "/bin/target", &actions, NULL, args, environ);
     printf("spawned\t%d\n", err);
     if (err) return 0;
+  } else if (strcmp(argv[1], "spawnchdir") == 0) {
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_addchdir_np(&actions, argv[2]);
+    posix_spawn_file_actions_addopen(&actions, 1, argv[3], O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    char *args[] = {"target", argc > 4 ? argv[4] : "cwd", NULL};
+    int err = posix_spawn(&pid, "/bin/target", &actions, NULL, args, environ);
+    posix_spawn_file_actions_destroy(&actions);
+    printf("spawned\t%d\n", err);
+    if (err) return 0;
   } else if ((pid = fork()) == 0) {
     if (strcmp(argv[1], "closefds") == 0) {
       // as Python's subprocess does before exec; an ordinary fd shows that it closed them
@@ -1161,6 +1503,20 @@ int main(int argc, char **argv) {
     usleep(300000);
     printf("kill\t%d\n", kill(pid, SIGTERM));
   }
+  if (strcmp(argv[1], "longwait") == 0) {
+    pthread_t ender;
+    long_child = pid;
+    pthread_create(&ender, NULL, long_ender, NULL);
+    struct rusage before, after;
+    getrusage(RUSAGE_THREAD, &before);
+    pid_t r = waitpid(pid, &status, 0);
+    getrusage(RUSAGE_THREAD, &after);
+    pthread_join(ender, NULL);
+    printf("same\t%d\n", r == pid);
+    if (WIFSIGNALED(status)) printf("signal\t%d\n", WTERMSIG(status));
+    printf("switches\t%ld\n", after.ru_nvcsw - before.ru_nvcsw);
+    return 0;
+  }
   pid_t r = waitpid(group ? -pid : pid, &status, 0);
   printf("same\t%d\n", r == pid);
   if (WIFEXITED(status)) printf("exit\t%d\n", WEXITSTATUS(status));
@@ -1177,6 +1533,13 @@ TARGET = r"""
 
 int main(int argc, char **argv) {
   if (strcmp(argv[1], "sleep") == 0) for (;;) pause();
+  if (strcmp(argv[1], "cwd") == 0) {
+    char buf[4096];
+    if (!getcwd(buf, sizeof(buf) - 1)) return 2;
+    size_t len = strlen(buf);
+    buf[len++] = '\n';
+    return write(1, buf, len) == (ssize_t)len ? 0 : 3;
+  }
   return atoi(argv[1]);
 }
 """
@@ -1507,6 +1870,67 @@ int main(void) {
 }
 """
 
+EXITED_KILL = r"""
+#define _GNU_SOURCE
+#include <errno.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+static long started(pid_t pid) {
+  char path[48], text[512];
+  snprintf(path, sizeof(path), "/proc/%d/stat", (int)pid);
+  FILE *f = fopen(path, "r");
+  size_t n = f ? fread(text, 1, sizeof(text) - 1, f) : 0;
+  if (f) fclose(f);
+  text[n] = 0;
+  char *at = strrchr(text, ')');
+  for (int field = 2; at && field < 22; field++) at = strchr(at + 1, ' ');
+  return at ? atol(at + 1) : 0;
+}
+
+int main(int argc, char **argv) {
+  pid_t pid = fork();
+  if (pid == 0) for (;;) pause();
+  char path[4096];
+  snprintf(path, sizeof(path), "%s/E%d", argv[1], (int)pid);
+  int fifo = argc > 2 && strcmp(argv[2], "fifo") == 0;
+  if (fifo) mkfifo(path, 0644);
+  FILE *f = argc > 2 && !fifo ? fopen(path, "w") : NULL;
+  if (f) {
+    fprintf(f, "%ld\n", started(pid) + atol(argv[2]));
+    fclose(f);
+  }
+  int probe = kill(pid, 0);
+  printf("probe\t%d\n", probe == 0 ? 0 : errno);
+  int sent = kill(pid, SIGKILL);
+  printf("sent\t%d\n", sent == 0 ? 0 : errno);
+  usleep(200000);
+  int status = 0;
+  printf("ended\t%d\n", waitpid(pid, &status, WNOHANG) == pid);
+  kill(pid, SIGTERM);
+  return 0;
+}
+"""
+
+THREADS_ENDED = r"""
+int main(int argc, char **argv) {
+  pthread_t thread;
+  if (argc > 1) pthread_create(&thread, NULL, wait_for, argv[1]);
+  struct timespec from, to;
+  clock_gettime(CLOCK_MONOTONIC, &from);
+  int ended = ddh_threads_ended();
+  clock_gettime(CLOCK_MONOTONIC, &to);
+  printf("%d %ld\n", ended, (to.tv_sec - from.tv_sec) * 1000 + (to.tv_nsec - from.tv_nsec) / 1000000);
+  fflush(stdout);
+  _exit(0);
+}
+"""
+
 # An unlisted program that execs the next one, as env and shell wrappers do
 WRAP = r"""
 #include <unistd.h>
@@ -1652,6 +2076,9 @@ class NativeHookHandoffTest(unittest.TestCase):
         (tmp / "parent.c").write_text(PARENT)
         cls.parent = tmp / "parent"
         subprocess.run([cls.cc, "-O1", "-pthread", "-o", str(cls.parent), str(tmp / "parent.c")], check=True)
+        (tmp / "restored.c").write_text(RESTORED_WAIT)
+        cls.restored = tmp / "restored"
+        subprocess.run([cls.cc, "-O1", "-pthread", "-rdynamic", "-o", str(cls.restored), str(tmp / "restored.c")], check=True)
         cls.root = tmp / "root"
         (cls.root / "bin").mkdir(parents=True)
         (tmp / "target.c").write_text(TARGET)
@@ -1691,7 +2118,7 @@ class NativeHookHandoffTest(unittest.TestCase):
             raise RuntimeError("workers that may still run: %s" % failed)
 
     def run_parent(self, *argv, handoff="target", hook=True, reports=True, pressure=None, as_shell=False, terminal=False,
-                   delay=0, extra_env=None, parent_name=None):
+                   delay=0, extra_env=None, parent_name=None, program=None):
         name = "dd-handoff-test-%d-%s-%s-%d" % (os.getpid(), self.id().rsplit(".", 1)[-1], handoff, hook)
         self.runs = getattr(self, "runs", 0) + 1  # subtests run the fixture again under the same test id
         if self.runs > 1:
@@ -1709,7 +2136,7 @@ class NativeHookHandoffTest(unittest.TestCase):
             # a dynamic program a child execs runs through binfmt_misc, whose qemu-user takes its sysroot from here
             hook_env["QEMU_LD_PREFIX"] = self.prefix[self.prefix.index("-L") + 1]
         env = {k: v for k, v in os.environ.items() if k not in hook_env}
-        prefix, parent = list(self.prefix or []), str(self.parent)
+        prefix, parent = list(self.prefix or []), str(program or self.parent)
         if as_shell or parent_name:
             # the hook tells a shell's or a launcher's child by its parent's name (qemu-user takes the program's)
             shell = Path(self.tmp.name) / ("shell-%s" % self.id().rsplit(".", 1)[-1]) / (parent_name or "bash")
@@ -1854,6 +2281,23 @@ class NativeHookHandoffTest(unittest.TestCase):
         self.assertEqual([], requests)
         self.assertEqual(str(errno.ENOENT), result.get("spawned"), out.stdout)
 
+    def test_posix_spawn_addchdir_and_addopen_translate_guest_paths(self):
+        work = self.root / "root/spawn-work"
+        work.mkdir(parents=True, exist_ok=True)
+        if self.child_status == "3":
+            result, requests, out = self.run_parent("spawnchdir", "/root/spawn-work", "/root/spawn-work/direct.txt", handoff="other")
+            self.assertEqual("0", result.get("spawned"), out.stdout + out.stderr)
+            self.assertEqual("0", result.get("exit"), out.stdout + out.stderr)
+            self.assertEqual([], requests)
+            self.assertEqual(str(work), (work / "direct.txt").read_text().strip())
+
+        result, requests, out = self.run_parent("spawnchdir", "/root/spawn-work", "handoff.txt", "0", handoff="target")
+        self.assertEqual("0", result.get("spawned"), out.stdout + out.stderr)
+        self.assertEqual("0", result.get("exit"), out.stdout + out.stderr)
+        self.assertEqual(1, len(requests), out.stderr)
+        self.assertEqual(str(work), requests[0].get("cwd"))
+        self.assertTrue((work / "handoff.txt").is_file())
+
     def test_a_wait_for_a_group_takes_only_that_groups_children(self):
         result, requests, out = self.run_parent("group", "4")
         self.assertEqual(1, len(requests), out.stderr)
@@ -1867,6 +2311,55 @@ class NativeHookHandoffTest(unittest.TestCase):
         self.assertEqual("0", result.get("nohang"), out.stdout)
         self.assertEqual("0", result.get("kill"), out.stdout)
         self.assertEqual(str(int(signal.SIGTERM)), result.get("signal"), out.stdout)
+
+    def test_wineserver_finds_a_program_gone_once_it_has_exited(self):
+        source = Path(self.tmp.name) / "exited.c"
+        source.write_text(EXITED_KILL)
+        program = Path(self.tmp.name) / "exited"
+        subprocess.run([self.cc, "-O1", "-o", str(program), str(source)], check=True)
+        groups = self.root / "run/droiddeck-handoff-groups"
+        groups.mkdir(parents=True, exist_ok=True)
+        gone, killed = (str(errno.ESRCH), str(errno.ESRCH), "0"), ("0", "0", "1")
+        for sender, marker, expected in (("wineserver", ["0"], gone), ("wineserver", ["1"], killed), ("wineserver", ["fifo"], killed),
+                                         ("wineserver", [], killed), ("bash", ["0"], killed)):
+            with self.subTest(sender=sender, marker=marker):
+                result, _, out = self.run_parent(str(groups), *marker, program=program, parent_name=sender)
+                self.assertEqual(expected, tuple(result.get(key) for key in ("probe", "sent", "ended")), out.stdout + out.stderr)
+
+    def test_an_exiting_program_waits_only_shortly_for_its_other_threads(self):
+        cc = shutil.which("cc")
+        if cc is None:
+            self.skipTest("no host compiler")
+        hook = HOOK_BUILD.with_name("hook").joinpath("handoff.c").read_text()
+        functions = "".join(re.search(r"^static int %s\(.*?^}\n" % name, hook, re.S | re.M).group(0)
+                            for name in ("ddh_open_listed", "ddh_stat_alive", "ddh_live_threads", "ddh_threads_ended"))
+        source = Path(self.tmp.name) / "threads.c"
+        source.write_text("#define _GNU_SOURCE\n" + "".join("#include <%s>\n" % name for name in (
+            "errno.h", "fcntl.h", "pthread.h", "stdio.h", "stdlib.h", "string.h", "sys/syscall.h", "time.h", "unistd.h")) +
+            "static void ddh_linger_note(const char *what, long value) { (void)what; (void)value; }\n"
+            "static long call_orig_syscall(long number, long a, long b, long c, long d, long e, long f) {\n"
+            "  static int opened;\n"
+            "  if (getenv(\"REFUSE\") && opened++ % 2) { errno = EACCES; return -1; }\n"
+            "  return syscall(number, a, b, c, d, e, f);\n}\n"
+            "#define syscall(number, ...) ((number) == SYS_openat && translated(__VA_ARGS__, 0) ? -1 : syscall(number, __VA_ARGS__))\n"
+            "static int translated(int dir, const char *path, ...) { (void)dir; return strstr(path, \"/stat\") != NULL; }\n" + functions +
+            "static void *wait_for(void *ms) { usleep(atoi(ms) * 1000); return NULL; }\n" + THREADS_ENDED)
+        program = Path(self.tmp.name) / "threads"
+        subprocess.run([cc, "-O1", "-pthread", "-o", str(program), str(source)], check=True)
+        for args, refuse, ended, least, most in (([], {}, 1, 0, 100), (["200"], {}, 1, 150, 900), (["60000"], {}, 0, 900, 5000),
+                                                 (["60000"], {"REFUSE": "1"}, 0, 900, 5000)):
+            with self.subTest(args=args, refuse=refuse):
+                result, took = map(int, subprocess.run([str(program), *args], env={**os.environ, **refuse}, capture_output=True, text=True, check=True, timeout=30).stdout.split())
+                self.assertEqual(ended, result)
+                self.assertTrue(least <= took <= most, took)
+
+    def test_a_long_wait_for_a_handed_off_program_wakes_rarely(self):
+        # 20 ms pauses for eight seconds would be 400 wakeups; past the first second they are 100 ms
+        result, requests, out = self.run_parent("longwait", "sleep")
+        self.assertEqual(1, len(requests), out.stderr)
+        self.assertEqual("1", result.get("same"), out.stdout)
+        self.assertEqual(str(int(signal.SIGTERM)), result.get("signal"), out.stdout)
+        self.assertLess(int(result.get("switches", "100000")), 280, out.stdout)
 
     def test_waitid_for_exits_and_stops_reports_the_program(self):
         result, requests, out = self.run_parent("waitid", "7")
@@ -1893,6 +2386,12 @@ class NativeHookHandoffTest(unittest.TestCase):
         self.assertEqual(str(CLD_EXITED), result.get("code"), out.stdout)
         self.assertEqual(self.child_status, result.get("exit"), out.stdout)
         self.assertEqual(str(os.getuid()), result.get("uid"), out.stdout)
+
+    def test_a_wait_that_a_restore_interrupts_reports_the_childs_old_pid(self):
+        for call in ("wait", "waitid"):
+            with self.subTest(call=call):
+                result, _, out = self.run_parent(call, program=self.restored)
+                self.assertEqual({"same": "1", "exit": "5"}, result, out.stderr)
 
     def test_near_the_limit_a_shells_child_is_handed_off(self):
         result, requests, out = self.run_parent("wait", "7", handoff="other", pressure=0, as_shell=True)
@@ -2128,6 +2627,58 @@ class NativeHookHandoffTest(unittest.TestCase):
         self.assertEqual("1", result.get("own"), out.stdout)
         self.assertEqual("7", result.get("exit"), out.stdout)
 
+    def test_a_handler_without_restart_ends_a_wait_wherever_it_runs(self):
+        for how in ("plain", "info", "once", "nested", "sysv", "siginterrupt"):
+            for stage in "1", "2":
+                for call in "waitpid", "waitid":
+                    with self.subTest(how=how, stage=stage, call=call):
+                        result, _, out = self.run_parent("napsignal", stage, how, call)
+                        self.assertEqual("1", result.get("handled"), out.stdout + out.stderr)
+                        self.assertEqual("1", result.get("eintr"), out.stdout)
+                        self.assertEqual("0", result.get("again"), out.stdout)
+
+    def test_a_handler_with_restart_leaves_a_wait_going(self):
+        for how in "restart", "bsd", "unsiginterrupt":
+            for stage in "1", "2":
+                with self.subTest(how=how, stage=stage):
+                    result, _, out = self.run_parent("napsignal", stage, how, "waitpid")
+                    self.assertEqual("1", result.get("handled"), out.stdout + out.stderr)
+                    self.assertEqual("0", result.get("eintr"), out.stdout)
+                    self.assertEqual("1", result.get("waited"), out.stdout)
+
+    def test_a_wait_outlives_one_ended_in_a_handler(self):
+        for stage in "1", "2":
+            for call in "waitpid", "waitid":
+                with self.subTest(stage=stage, call=call):
+                    result, _, out = self.run_parent("napsignal", stage, "inner", call)
+                    self.assertEqual("1", result.get("inner"), out.stdout + out.stderr)
+                    self.assertEqual("0", result.get("eintr"), out.stdout)
+                    self.assertEqual("1", result.get("waited"), out.stdout)
+
+    def test_a_wait_outlives_a_signal_that_only_interrupted_its_handler(self):
+        for stage in "1", "2":
+            for call in "waitpid", "waitid":
+                with self.subTest(stage=stage, call=call):
+                    result, _, out = self.run_parent("napsignal", stage, "busy", call)
+                    self.assertEqual("1", result.get("handled"), out.stdout + out.stderr)
+                    self.assertEqual("0", result.get("eintr"), out.stdout)
+                    self.assertEqual("1", result.get("waited"), out.stdout)
+
+    def test_a_handler_that_jumps_out_of_a_wait(self):
+        result, _, out = self.run_parent("napsignal", "2", "leaves", "waitpid")
+        self.assertEqual("1", result.get("left"), out.stdout + out.stderr)
+        self.assertEqual("1", result.get("replaced"), out.stdout)
+        self.assertEqual("1", result.get("kept"), out.stdout)
+        self.assertEqual("0", result.get("again"), out.stdout)
+
+    def test_a_program_reads_back_the_signal_actions_it_set(self):
+        result, _, out = self.run_parent("sigqueries")
+        for name in "plain", "replaced", "info", "reset", "restored", "signal", "refused", "sysv", "borrowed", "rejected", "ignoredsys":
+            self.assertEqual("1", result.get(name), "%s: %s%s" % (name, out.stdout, out.stderr))
+        self.assertEqual("0", result.get("mixed"), out.stdout)
+        self.assertEqual("200", result.get("many"), out.stdout)
+        self.assertEqual("1", result.get("still"), out.stdout)
+
     def test_a_wait_with_options_wait4_refuses_or_clone_only_leaves_the_exit(self):
         result, requests, out = self.run_parent("badopts", "5")
         self.assertEqual(1, len(requests), out.stderr)
@@ -2302,6 +2853,17 @@ class NativeHookHandoffTest(unittest.TestCase):
         self.addCleanup(forker.wait)
         self.addCleanup(forker.kill)
         self.assertEqual(str(forker.pid), self.ppid_in_worker(forker.pid))
+
+    def test_a_restored_parent_from_a_longer_boot_keeps_its_new_child(self):
+        # The saved identity exceeds this boot's child_start. Only the live times are ordered.
+        source = PIDFDPPID + """
+long dd_pid_start(int pid, long live) {
+  return pid == getpid() ? live : (1L << 62) + 1;
+}
+"""
+        parent, result, out = self.run_worker_program("restoredparent", source, cflags=("-rdynamic",))
+        self.assertEqual(str(parent), result.get("parent"), out.stdout + out.stderr)
+        self.assertEqual("1", result.get("pidfd"), out.stdout + out.stderr)
 
     def test_a_handed_off_program_whose_forking_process_is_gone_has_init_as_parent(self):
         self.assertEqual("1", self.ppid_in_worker(4194303))
@@ -2539,14 +3101,14 @@ class NativeHookHandoffTest(unittest.TestCase):
     def test_any_other_program_has_its_real_parent(self):
         self.assertEqual(str(os.getpid()), self.ppid_in_worker(None))
 
-    def run_worker_program(self, name, source, table_fd=None, parent=None):
+    def run_worker_program(self, name, source, table_fd=None, parent=None, cflags=()):
         # As a worker's program with a table of its own: slot 0 for a child that started after any
         # parent, which is a live process here. Returns the parent's pid, what the program printed
         # and the run.
         tmp = Path(self.tmp.name)
         probe = tmp / name
         (tmp / (name + ".c")).write_text(source)
-        subprocess.run([self.cc, "-O1", "-pthread", "-o", str(probe), str(tmp / (name + ".c"))], check=True)
+        subprocess.run([self.cc, "-O1", "-pthread", *cflags, "-o", str(probe), str(tmp / (name + ".c"))], check=True)
         table = os.memfd_create("ddh-test-table", 0)
         self.addCleanup(os.close, table)
         os.ftruncate(table, 64 + 1024 * 64)

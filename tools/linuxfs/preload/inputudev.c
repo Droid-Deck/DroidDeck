@@ -38,6 +38,7 @@
 
 #define STEAM_VIRTUAL_VENDOR 0x28de
 #define STEAM_VIRTUAL_PRODUCT 0x11ff
+#define STEAM_VIRTUAL_NAME_FORMAT "Microsoft X-Box 360 pad %d"
 
 #define PARENT_NAME "droiddeck-input"
 #define PARENT_SYSPATH_FORMAT "/sys/devices/droiddeck%d/" PARENT_NAME "%d"
@@ -449,6 +450,8 @@ static void *next_symbol(const char *name) {
 
 char *dd_cached_realpath(const char *path, char *resolved, char *(*real)(const char *, char *))
     __attribute__((visibility("hidden")));
+char *dd_winelookup_realpath(const char *path, char *resolved, char *(*real)(const char *, char *))
+    __attribute__((weak, visibility("hidden")));
 
 static int caller_in_library(void *caller, const char *library) {
   Dl_info info;
@@ -475,14 +478,14 @@ static int winebus_reads_udev(void) {
   return loaded;
 }
 
-static int ring_pad_fd(int fd) {
+static int ring_pad_slot(int fd) {
   const char *spec = getenv("FAKE_EVDEV_MEMFD_PATHS");
   const char *entry;
   struct stat opened;
   struct stat ring;
   char path[PATH_MAX];
 
-  if (spec == NULL || fstat(fd, &opened) != 0) return 0;
+  if (spec == NULL || fstat(fd, &opened) != 0) return -1;
   for (entry = spec; *entry != '\0';) {
     char *end;
     long slot = strtol(entry, &end, 10);
@@ -494,23 +497,36 @@ static int ring_pad_fd(int fd) {
       if (length < sizeof(path)) {
         memcpy(path, end + 1, length);
         path[length] = '\0';
-        if (stat(path, &ring) == 0 && ring.st_dev == opened.st_dev && ring.st_ino == opened.st_ino) return 1;
+        if (stat(path, &ring) == 0 && ring.st_dev == opened.st_dev && ring.st_ino == opened.st_ino) return (int)slot;
       }
     }
     if (next == NULL) break;
     entry = next + 1;
   }
-  return 0;
+  return -1;
 }
 
-__attribute__((visibility("hidden"))) void dd_ring_pad_sdl_id(int fd, unsigned long request, void *arg,
-                                                               void *caller, int rc) {
-  struct input_id *id = arg;
-
-  if (rc != 0 || request != EVIOCGID || id == NULL) return;
-  if (!caller_in_library(caller, "libSDL") || !winebus_reads_udev() || !ring_pad_fd(fd)) return;
+static void ring_pad_sdl_id(int fd, struct input_id *id, void *caller) {
+  if (!caller_in_library(caller, "libSDL") || !winebus_reads_udev() || ring_pad_slot(fd) < 0) return;
   id->vendor = STEAM_VIRTUAL_VENDOR;
   id->product = STEAM_VIRTUAL_PRODUCT;
+}
+
+/* Wine registers a 28de:11ff pad under the path that SDL's raw input opens only when the pad has Steam's name. */
+static void ring_pad_winebus_name(int fd, char *name, size_t size, void *caller) {
+  int slot;
+
+  if (!caller_is_winebus(caller) || !winebus_reads_udev() || (slot = ring_pad_slot(fd)) < 0) return;
+  snprintf(name, size, STEAM_VIRTUAL_NAME_FORMAT, slot);
+}
+
+__attribute__((visibility("hidden"))) void dd_ring_pad_identity(int fd, unsigned long request, void *arg,
+                                                                 void *caller, int rc) {
+  size_t size = _IOC_SIZE(request);
+
+  if (rc < 0 || arg == NULL) return;
+  if (request == EVIOCGID) ring_pad_sdl_id(fd, arg, caller);
+  else if (size > 0 && (request & 0xffffffffUL) == EVIOCGNAME(size)) ring_pad_winebus_name(fd, arg, size, caller);
 }
 
 typedef int (*sdl_rumble_fn)(void *, uint16_t, uint16_t, uint32_t);
@@ -574,6 +590,8 @@ char *realpath(const char *path, char *resolved) {
   }
   if (real_realpath == NULL) real_realpath = next_symbol("realpath");
   if (real_realpath == NULL) return NULL;
+  if (dd_winelookup_realpath && path && strstr(path, "/dosdevices/"))
+    return dd_winelookup_realpath(path, resolved, real_realpath);
   return dd_cached_realpath(path, resolved, real_realpath);
 }
 

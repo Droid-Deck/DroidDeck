@@ -121,7 +121,11 @@ def addonPacks = ['proot', 'directaudio', 'tracking', 'xbox', 'comet', 'butler',
         int n
         while ((n = input.read(buffer)) > 0) digest.update(buffer, 0, n)
     }
-    [(name): [sha256: digest.digest().encodeHex().toString(), size: pack.length()]]
+    def sha256 = digest.digest().encodeHex().toString()
+    if (name == 'proot' && !ciBuild && sha256 != prootPackPin.PROOT_PACK_SHA256) {
+        logger.warn("${pack} is not the pack pinned in tools/packs/proot/release.env: rebuild it, or delete it to use the pinned one")
+    }
+    [(name): [sha256: sha256, size: pack.length()]]
 }
 def desktopRemovalSources = new groovy.json.JsonSlurper().parse(file('src/main/assets/desktop-removal/sources.json'))
 if (desktopRemovalSources.archives[desktopKde.DESKTOP_KDE_TAG] != desktopKde.DESKTOP_KDE_SHA256) {
@@ -145,8 +149,8 @@ android {
         applicationId "com.droiddeck.launcher"
         minSdkVersion 26
         targetSdkVersion 34
-        versionCode 22
-        versionName "0.8.0085"
+        versionCode 23
+        versionName "0.9.0"
         buildConfigField "String", "BUILD_LABEL", "\"${escapedBuildLabel}\""
         buildConfigField "String", "SOURCE_COMMIT", "\"${sourceCommit}\""
         buildConfigField "int", "PR_NUMBER", "${prNumber}"
@@ -295,16 +299,20 @@ def stageSessionScripts = tasks.register('stageSessionScripts', Exec) {
 }
 tasks.named('preBuild').configure { dependsOn(stageSessionScripts) }
 
+def maliXwaylandPin = new groovy.json.JsonSlurper().parse(rootProject.file('tools/mali-xwayland/release.json')).sha256
+def maliXwaylandZip = rootProject.layout.buildDirectory.file("mali-xwayland/${maliXwaylandPin}/mali-xwayland-arm64.zip")
 def runtimeAssetsDir = layout.buildDirectory.dir('runtimeAssets')
 def stageRuntimeAssets = tasks.register('stageRuntimeAssets', Sync) {
     dependsOn(stageSessionScripts)
     from(layout.projectDirectory.dir('src/main/assets')) { exclude 'pulseaudio.tzst' }
     from(rootProject.file('tools/linuxfs/innoextract'))
-    from(rootProject.file('tools')) { include 'droiddeckctl', 'droiddeck-scenario', 'adb_device.py', 'proot_profile.py'; into('agent/ctl') }
+    from(rootProject.file('tools')) { include 'droiddeckctl', 'droiddeck-scenario', 'adb_device.py', 'device_reservation.py', 'proot_profile.py'; into('agent/ctl') }
     from(rootProject.file('tools/agent/AGENTS.md')) { into('agent/ctl') }
     from(rootProject.file('docs/agent-control.md')) { into('agent/ctl') }
     from(rootProject.file('tools/agent/skills')) { into('agent/skills') }
     from(layout.buildDirectory.dir('prepared-assets'))
+    // stageSessionScripts verifies the archive before this sync. A checkout without the pin cannot pick it up.
+    from(zipTree(maliXwaylandZip))
     into(runtimeAssetsDir)
 }
 android.sourceSets.main.assets.setSrcDirs([runtimeAssetsDir])
@@ -416,6 +424,7 @@ dependencies {
     implementation 'com.github.luben:zstd-jni:1.5.7-4@aar'
     implementation 'org.apache.commons:commons-compress:1.27.1'
     implementation 'org.tukaani:xz:1.10'
+    implementation 'net.lingala.zip4j:zip4j:2.11.5'
     implementation platform('androidx.compose:compose-bom:2025.02.00')
     implementation 'androidx.compose.ui:ui'
     // Preserve the File Manager's pull-to-refresh API while updating Compose's lint detectors.
