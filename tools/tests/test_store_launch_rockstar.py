@@ -394,16 +394,16 @@ class EpicRockstarLaunch(unittest.TestCase):
     def test_a_title_that_needs_the_parent_fetches_the_stand_in_before_its_code(self):
         bat = '@echo off\r\nsetlocal\r\nset "DD_P=1"\r\n'
         calls = self.launch(bat, self.root / 'missing/EpicGamesLauncher.exe')
-        self.assertEqual([('store-service', store.EPIC_SERVICE_WAIT), 'epic-code', 'cloud-down'],
+        self.assertEqual([('store-service', store.EPIC_SERVICE_WAIT), 'cloud-down', 'epic-code'],
                          [calls[0]] + [op for op, _ in calls[1:]])
         staged = self.root / 'EpicGamesLauncher.exe'
         staged.write_bytes(b'MZ')
-        self.assertEqual(['epic-code', 'cloud-down'], [op for op, _ in self.launch(bat, staged)])
+        self.assertEqual(['cloud-down', 'epic-code'], [op for op, _ in self.launch(bat, staged)])
 
     def test_other_epic_games_do_not_fetch_the_stand_in(self):
         bat = '@echo off\r\nsetlocal\r\nset "DD_P="\r\nif "%DD_EPIC_PARENT%"=="1" set "DD_P=1"\r\n'
         calls = self.launch(bat, self.root / 'missing/EpicGamesLauncher.exe')
-        self.assertEqual(['epic-code', 'cloud-down'], [op for op, _ in calls])
+        self.assertEqual(['cloud-down', 'epic-code'], [op for op, _ in calls])
 
     def test_the_games_own_switch_decides_whether_the_stand_in_is_fetched(self):
         compat_data = str(self.root / 'compatdata/4089453117')
@@ -411,7 +411,7 @@ class EpicRockstarLaunch(unittest.TestCase):
         self.game_environment(games={'4089453117': {'DD_EPIC_PARENT': '1'}})
         self.assertEqual('store-service', self.launch('@echo off\r\nset "DD_P="\r\n', missing, compat_data)[0][0])
         self.game_environment(games={'4089453117': {'DD_EPIC_PARENT': '0'}})
-        self.assertEqual(['epic-code', 'cloud-down'], [op for op, _ in self.launch('@echo off\r\nset "DD_P=1"\r\n', missing, compat_data)])
+        self.assertEqual(['cloud-down', 'epic-code'], [op for op, _ in self.launch('@echo off\r\nset "DD_P=1"\r\n', missing, compat_data)])
         self.game_environment(games={'4089453117': {'DD_EPIC_PARENT': None}}, shared={'DD_EPIC_PARENT': '0'})
         self.assertEqual('store-service', self.launch('@echo off\r\nset "DD_P=1"\r\n', missing, compat_data)[0][0])
 
@@ -423,7 +423,7 @@ class EpicRockstarLaunch(unittest.TestCase):
         self.assertEqual('store-service', self.launch('@echo off\r\nset "DD_P="\r\n', missing, compat_data)[0][0])
         self.game_environment(games={'4089453117': {'DD_EPIC_PARENT': '1'}})
         sidecar.write_text(json.dumps(dict(self.sidecar, env={'DD_EPIC_PARENT': '"0"'})))
-        self.assertEqual(['epic-code', 'cloud-down'], [op for op, _ in self.launch('@echo off\r\nset "DD_P=1"\r\n', missing, compat_data)])
+        self.assertEqual(['cloud-down', 'epic-code'], [op for op, _ in self.launch('@echo off\r\nset "DD_P=1"\r\n', missing, compat_data)])
 
     def test_the_switch_is_read_the_way_the_game_will_see_it(self):
         env = {'HOME': str(self.root / 'home'), 'STEAM_COMPAT_DATA_PATH': str(self.root / 'compatdata/4089453117')}
