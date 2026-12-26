@@ -405,6 +405,18 @@ class EpicRockstarLaunch(unittest.TestCase):
         calls = self.launch(bat, self.root / 'missing/EpicGamesLauncher.exe')
         self.assertEqual(['cloud-down', 'epic-code'], [op for op, _ in calls])
 
+    def test_a_failed_code_request_keeps_the_upload_after_the_game(self):
+        (self.folder / '.droiddeck-launch.bat').write_text('@echo off\r\n')
+
+        def ask(channel, request, timeout=0, claim=False):
+            if request['op'] == 'epic-code':
+                raise OSError(28, 'No space left on device')
+            return {'ok': True, 'result': 'done'}
+        env = {'DD_LAUNCH_DIR': str(self.root / 'launch'), 'STEAM_COMPAT_DATA_PATH': '', 'HOME': str(self.root / 'home'), 'DD_EPIC_PARENT': '0'}
+        with patch.dict(os.environ, env), patch.object(store, 'client_wanted', return_value=False), \
+                patch.object(store, 'cloud_on', return_value=True), patch.object(store, 'ask', side_effect=ask):
+            self.assertEqual(store.STORE_GAME, store.main([str(self.folder / '.droiddeck-launch.bat')]))
+
     def test_the_games_own_switch_decides_whether_the_stand_in_is_fetched(self):
         compat_data = str(self.root / 'compatdata/4089453117')
         missing = self.root / 'missing/EpicGamesLauncher.exe'

@@ -2508,7 +2508,11 @@ def cloud_down(store, game, sidecar, launch_dir):
 
 
 def epic_code(game, launch_dir, prefix_id):
-    answer = ask(Path(launch_dir) / "stores", {"op": "epic-code", "store": "epic", "id": game, "prefix": prefix_id}, claim=True)
+    try:
+        answer = ask(Path(launch_dir) / "stores", {"op": "epic-code", "store": "epic", "id": game, "prefix": prefix_id}, claim=True)
+    except OSError as error:
+        log("epic launch id=%s code=no reason=%s" % (game, type(error).__name__))
+        return
     if answer is None:
         log("epic launch id=%s code=no reason=timeout" % game)
     else:
