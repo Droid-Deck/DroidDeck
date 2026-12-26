@@ -1896,8 +1896,13 @@ case $mode in
                 ''|[1-9]*) [ -e "/tmp/.dd-zram.restored.$_p" ] || ! kill -0 "$_p" 2>/dev/null || return 0 ;;
               esac
             done
-            # A helper's own request file would outrank the next suspend's.
-            for _p in $_dd_slept; do rm -f "/tmp/.dd-zram.hold.$_p" "/tmp/.dd-zram.ack.$_p" "/tmp/.dd-zram.restored.$_p"; done
+            # A helper's own request file would outrank the next suspend's. A suspend that has begun may have put its own
+            # request there, and the answers are its by now.
+            for _p in $_dd_slept; do
+              _type=
+              { read -r _type _ < "/tmp/.dd-zram.hold.$_p"; } 2>/dev/null || :
+              [ "$_type" != 4 ] || rm -f "/tmp/.dd-zram.hold.$_p"
+            done
             _dd_slept= _dd_sleep_from=
           fi
           if [ "$_dd_game" != 1 ] || [ "$_dd_focus" != 0 ] || [ -e /tmp/.dd-zram.hold ] || [ -e /tmp/.dd-zram.awake ] ||

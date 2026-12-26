@@ -57,6 +57,19 @@ ls -A "$DIR" | grep -c hold || :
 ''')
         self.assertEqual(out, ['4', '0', '4', '0', '-URG', '101', '102', '1', '2', '2', '2', '0'])
 
+    def test_leaves_a_suspend_its_request_and_its_answers(self):
+        out = self.run_shell('''
+dd_steam_sleep
+rm "$DIR/.dd-zram.asleep"
+echo "0 1" > "$DIR/.dd-zram.hold.101"
+echo 0 > "$DIR/.dd-zram.ack.101"
+echo 0 > "$DIR/.dd-zram.ack.102"
+FRONT=0
+dd_steam_sleep
+ls -A "$DIR" | grep "hold\\|ack"
+''')
+        self.assertEqual(out, ['.dd-zram.ack.101', '.dd-zram.ack.102', '.dd-zram.hold.101'])
+
     def test_stays_awake_while_the_app_shows_steam_beside_the_game(self):
         out = self.run_shell('''
 : > "$DIR/.dd-zram.awake"; dd_steam_sleep
