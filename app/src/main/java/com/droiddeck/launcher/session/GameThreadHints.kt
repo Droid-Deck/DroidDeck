@@ -31,7 +31,7 @@ object GameThreadHints {
     private val NOT_GAMES = setOf("steam", "steamwebhelper")
     private const val MIN_PACED_FPS = 59.0
 
-    private val SOCS = setOf("CQ8725S", "SM8750", "SM8750P", "SM8550", "QCS8550")
+    private val SOCS = setOf("CQ8725S", "SM8750", "SM8750P", "SM8550", "QCS8550", "SG8275")
 
     private var worker: Thread? = null
 
