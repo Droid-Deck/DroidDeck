@@ -832,6 +832,119 @@ class ProtonExtrasTest {
     }
 
     @Test
+    fun stalePrefetchedAssetIsRejectedWhenCachedLatestIsNewer() {
+        val context = RuntimeEnvironment.getApplication()
+        val droiddeck = tool("droiddeck")
+        val downloads = File(context.filesDir, "proton-downloads").apply { mkdirs() }
+        val sha = "ab".repeat(32)
+        val oldArchive = File(downloads, "${droiddeck.id}-DroidDeck-Proton-11-7.5-aarch64.tar.gz").apply {
+            writeText("cached-tarball")
+        }
+        val oldAsset = ProtonExtras.Asset(
+            tag = "DroidDeck-Proton-11-7.5",
+            name = "DroidDeck-Proton-11-7.5-aarch64.tar.gz",
+            url = "https://example.test/old.tar.gz",
+            sha512 = null,
+            size = oldArchive.length(),
+            sha256 = sha,
+        )
+        try {
+            File(context.filesDir, "proton-latest.json").writeText(
+                """{"droiddeck":{"tag":"DroidDeck-Proton-11-7.5","at":1}}""",
+            )
+            ProtonExtras.rememberPrefetch(droiddeck.id, oldAsset, oldArchive)
+            assertEquals(oldAsset, ProtonExtras.usablePrefetch(context, droiddeck, downloads))
+
+            File(context.filesDir, "proton-latest.json").writeText(
+                """{"droiddeck":{"tag":"DroidDeck-Proton-11-7.6","at":2}}""",
+            )
+            assertNull(ProtonExtras.usablePrefetch(context, droiddeck, downloads))
+        } finally {
+            ProtonExtras.clearPrefetch()
+            oldArchive.delete()
+        }
+    }
+
+    @Test
+    fun withdrawnPrefetchedBuildIsRejectedAfterLowerOrEmptyDiscovery() {
+        val context = RuntimeEnvironment.getApplication()
+        val own = tool("droiddeck")
+        val downloads = File(context.filesDir, "proton-downloads").apply { mkdirs() }
+        val sha8 = "a".repeat(64)
+        val sha7 = "b".repeat(64)
+        val name8 = "DroidDeck-Proton-11-8-aarch64.tar.gz"
+        val name7 = "DroidDeck-Proton-11-7-aarch64.tar.gz"
+        val archive8 = File(downloads, "${own.id}-$name8").apply { writeText("tar-8") }
+        fun rel(tag: String, name: String, sha: String) =
+            JSONArray().put(release(tag, asset(name, "sha256:$sha").put("size", archive8.length())))
+        try {
+            val picked8 = ProtonExtras.newestAsset(context, own) { rel("DroidDeck-Proton-11-8", name8, sha8) }!!
+            File(context.filesDir, "proton-latest.json").writeText("""{"droiddeck":{"tag":"DroidDeck-Proton-11-8","at":1}}""")
+            ProtonExtras.rememberPrefetch(own.id, picked8, archive8)
+            assertEquals(picked8, ProtonExtras.usablePrefetch(context, own, downloads))
+
+            ProtonExtras.newestAsset(context, own) { rel("DroidDeck-Proton-11-7", name7, sha7) }
+            assertNull(ProtonExtras.usablePrefetch(context, own, downloads))
+
+            ProtonExtras.newestAsset(context, own) { rel("DroidDeck-Proton-11-8", name8, sha8) }
+            ProtonExtras.rememberPrefetch(own.id, picked8, archive8)
+            assertEquals(picked8, ProtonExtras.usablePrefetch(context, own, downloads))
+
+            ProtonExtras.newestAsset(context, own) { JSONArray() }
+            assertNull(ProtonExtras.usablePrefetch(context, own, downloads))
+        } finally {
+            ProtonExtras.clearPrefetch()
+            archive8.delete()
+            File(context.filesDir, "proton-assets.json").delete()
+            File(context.filesDir, "proton-latest.json").delete()
+        }
+    }
+
+    @Test
+    fun checkLatestInvalidatesWithdrawnPrefetchEvenWhenTagChangedDuringCheck() {
+        val context = RuntimeEnvironment.getApplication()
+        val own = tool("droiddeck")
+        val downloads = File(context.filesDir, "proton-downloads").apply { mkdirs() }
+        val sha8 = "c".repeat(64)
+        val name8 = "DroidDeck-Proton-11-8-aarch64.tar.gz"
+        val archive8 = File(downloads, "${own.id}-$name8").apply { writeText("tar-8") }
+        val rel8 = JSONArray().put(release("DroidDeck-Proton-11-8", asset(name8, "sha256:$sha8").put("size", archive8.length())))
+        try {
+            File(context.filesDir, "proton-latest.json").writeText("""{"droiddeck":{"tag":"DroidDeck-Proton-11-7","at":1}}""")
+            var prefetched = false
+            assertTrue(ProtonExtras.checkLatest(context, force = true, now = 10_000_000L) { t ->
+                if (!prefetched) {
+                    prefetched = true
+                    val picked8 = ProtonExtras.newestAsset(context, own) { rel8 }!!
+                    File(context.filesDir, "proton-latest.json").writeText("""{"droiddeck":{"tag":"DroidDeck-Proton-11-8","at":2}}""")
+                    ProtonExtras.rememberPrefetch(own.id, picked8, archive8)
+                }
+                if (t.id == own.id) JSONArray() else null
+            })
+            assertNull(ProtonExtras.usablePrefetch(context, own, downloads))
+
+            File(context.filesDir, "proton-latest.json").writeText("""{"droiddeck":{"tag":"DroidDeck-Proton-11-7","at":1}}""")
+            assertTrue(ProtonExtras.checkLatest(context, force = true, now = 20_000_000L) { t ->
+                if (t.id == own.id) {
+                    val picked8 = ProtonExtras.newestAsset(context, own) { rel8 }!!
+                    File(context.filesDir, "proton-latest.json").writeText("""{"droiddeck":{"tag":"DroidDeck-Proton-11-8","at":3}}""")
+                    ProtonExtras.rememberPrefetch(own.id, picked8, archive8)
+                    JSONArray()
+                } else {
+                    null
+                }
+            })
+            assertEquals("DroidDeck-Proton-11-8", ProtonExtras.cachedLatest(context, own))
+            assertNull(ProtonExtras.usablePrefetch(context, own, downloads))
+        } finally {
+            ProtonExtras.clearPrefetch()
+            archive8.delete()
+            File(context.filesDir, "proton-assets.json").delete()
+            File(context.filesDir, "proton-latest.json").delete()
+        }
+    }
+
+    @Test
     fun theLastKnownBuildIsUsedWhileGitHubRefusesToAnswer() {
         val context = RuntimeEnvironment.getApplication()
         val digest = "sha256:" + "a".repeat(64)

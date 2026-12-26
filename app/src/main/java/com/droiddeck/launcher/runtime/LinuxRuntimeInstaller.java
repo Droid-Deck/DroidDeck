@@ -423,9 +423,29 @@ public final class LinuxRuntimeInstaller {
             RuntimeAutoUpdate.downloading(context, release.version, true);
             long prootSize = LinuxRuntime.patchedProot(context) || AddonPack.PROOT.installed(context) ? 0L : AddonPack.PROOT.getSize();
             long audioSize = AddonPack.DIRECTAUDIO.installed(context) ? 0L : AddonPack.DIRECTAUDIO.getSize();
-            CombinedDownload download = new CombinedDownload(listener, downloading, prootSize + audioSize + release.size,
-                    Downloader.completedBytes(archive, release.sha256));
-            download.part(0L, 0f);
+            if (!LinuxRuntime.patchedProot(context)) AddonPack.PROOT.ensure(context, ignored -> kotlin.Unit.INSTANCE);
+            AddonPack.DIRECTAUDIO.ensure(context, ignored -> kotlin.Unit.INSTANCE);
+            boolean verifiedArchive = false;
+            if (archive.isFile() && archive.length() > 0 && (release.size <= 0 || archive.length() == release.size)) {
+                if (listener != null) listener.onProgress(Step.VERIFYING, context.getString(R.string.rtinst_verifying), -1);
+                verifiedArchive = release.sha256.equalsIgnoreCase(Hashes.sha256(archive));
+            }
+            CombinedDownload download = new CombinedDownload(listener, downloading, prootSize + audioSize + release.size, 0L);
+            if (verifiedArchive) {
+                download.done(release.size);
+                download.part(0L, 0f);
+            } else {
+                long saved = Downloader.completedBytes(archive, release.sha256);
+                download.lastPart(release.size, release.size > 0 ? (float) saved / release.size : 0f);
+                boolean ok = Downloader.downloadFile(release.url, archive, true, release.sha256, (fraction) -> {
+                    if (fraction >= 0) download.lastPart(release.size, fraction);
+                });
+                if (!ok) {
+                    RuntimeAutoUpdate.downloading(context, release.version, Downloader.canContinue(archive, release.size, release.sha256));
+                    return fail("Cannot download the runtime", Downloader.lastFailure());
+                }
+                download.done(release.size);
+            }
             if (!LinuxRuntime.patchedProot(context) && !AddonPack.PROOT.await(context, () -> true, download.pack(prootSize))
                     && !LinuxRuntime.stockProotAllowed(context)) {
                 RuntimeAutoUpdate.downloading(context, release.version, AddonPack.PROOT.getCutOff());
@@ -437,20 +457,16 @@ public final class LinuxRuntimeInstaller {
                 return fail("Cannot download DirectAudio", AddonPack.DIRECTAUDIO.getFailure());
             }
             download.done(audioSize);
-            boolean ok = Downloader.downloadFile(release.url, archive, true, release.sha256, (fraction) -> {
-                if (fraction >= 0) download.lastPart(release.size, fraction);
-            });
-            if (!ok) {
-                RuntimeAutoUpdate.downloading(context, release.version, Downloader.canContinue(archive, release.size, release.sha256));
-                return fail("Cannot download the runtime", Downloader.lastFailure());
-            }
+            download.part(0L, 0f);
 
             keepPartial = false;
             RuntimeAutoUpdate.downloading(context, release.version, false);
-            if (listener != null) listener.onProgress(Step.VERIFYING, context.getString(R.string.rtinst_verifying), -1);
-            String actual = Hashes.sha256(archive);
-            if (!release.sha256.equalsIgnoreCase(actual))
-                return fail("Runtime checksum mismatch", "wanted " + release.sha256 + ", got " + actual);
+            if (!verifiedArchive) {
+                if (listener != null) listener.onProgress(Step.VERIFYING, context.getString(R.string.rtinst_verifying), -1);
+                String actual = Hashes.sha256(archive);
+                if (!release.sha256.equalsIgnoreCase(actual))
+                    return fail("Runtime checksum mismatch", "wanted " + release.sha256 + ", got " + actual);
+            }
 
             File root = LinuxRuntime.rootDir(context);
             File staging = new File(root.getParentFile(), LinuxRuntime.DIR + ".new");
@@ -458,7 +474,7 @@ public final class LinuxRuntimeInstaller {
             recoverInterruptedSwap(root, staging, old);
             if (!discard(staging, null) || !staging.mkdirs()) return fail("Cannot prepare " + staging.getName(), null);
             if (listener != null) listener.onProgress(context.getString(R.string.rtinst_extracting), -1);
-            if (!extract(context, archive, staging, root, listener)) {
+            if (!extract(context, archive, staging, root, true, listener)) {
                 RuntimeFileTree.delete(staging, null);
                 return fail("Cannot unpack the runtime", null);
             }
@@ -681,19 +697,29 @@ public final class LinuxRuntimeInstaller {
     }
 
     public static boolean extract(Context context, File archive, File destination, ProgressListener listener) {
-        return extract(context, archive, destination, destination, listener);
+        return extract(context, archive, destination, destination, false, listener);
     }
 
     static boolean extract(Context context, File archive, File destination, File linkRoot, ProgressListener listener) {
+        return extract(context, archive, destination, linkRoot, false, listener);
+    }
+
+    static boolean extract(Context context, File archive, File destination, File linkRoot, boolean freshStaging, ProgressListener listener) {
         long entries = 0;
         String extracting = context.getString(R.string.rtinst_extracting);
         java.util.LinkedHashMap<File, String> links = new java.util.LinkedHashMap<>();
+        destination.mkdirs();
         try (InputStream in = new ZstdCompressorInputStream(
-                new BufferedInputStream(new FileInputStream(archive), 1 << 16));
+                new BufferedInputStream(new FileInputStream(archive), 1 << 18));
              TarArchiveInputStream tar = new TarArchiveInputStream(in)) {
+            java.nio.file.Path basePath = destination.getCanonicalFile().toPath();
+            java.nio.file.Path destPath = destination.toPath().toAbsolutePath().normalize();
+            byte[] buffer = new byte[1 << 16];
             TarArchiveEntry entry;
             while ((entry = tar.getNextTarEntry()) != null) {
-                File file = ArchivePaths.inside(destination, entry.getName());
+                File file = freshStaging
+                        ? safeEntryFile(basePath, entry.getName())
+                        : ArchivePaths.inside(destination, entry.getName());
                 if (file == null) {
                     Log.w(TAG, "skipping entry outside the rootfs: " + entry.getName());
                     continue;
@@ -702,6 +728,8 @@ public final class LinuxRuntimeInstaller {
                     file.mkdirs();
                     continue;
                 }
+                java.nio.file.Path fileNorm = file.toPath().toAbsolutePath().normalize();
+                if (fileNorm.equals(basePath) || fileNorm.equals(destPath)) continue;
                 File parent = file.getParentFile();
                 if (parent != null && !parent.isDirectory()) parent.mkdirs();
 
@@ -727,14 +755,22 @@ public final class LinuxRuntimeInstaller {
                     if (Files.exists(part.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) place(part, file);
                 } else if (entry.isFile()) {
                     links.remove(file);
-                    File part = partFile(file);
-                    try (OutputStream out = new FileOutputStream(part)) {
-                        byte[] buffer = new byte[1 << 16];
-                        int read;
-                        while ((read = tar.read(buffer)) != -1) out.write(buffer, 0, read);
+                    java.nio.file.Path targetPath = file.toPath();
+                    if (freshStaging && !Files.exists(targetPath, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                        try (OutputStream out = new FileOutputStream(file)) {
+                            int read;
+                            while ((read = tar.read(buffer)) != -1) out.write(buffer, 0, read);
+                        }
+                        if ((entry.getMode() & 0111) != 0) file.setExecutable(true, false);
+                    } else {
+                        File part = partFile(file);
+                        try (OutputStream out = new FileOutputStream(part)) {
+                            int read;
+                            while ((read = tar.read(buffer)) != -1) out.write(buffer, 0, read);
+                        }
+                        if ((entry.getMode() & 0111) != 0) part.setExecutable(true, false);
+                        place(part, file);
                     }
-                    if ((entry.getMode() & 0111) != 0) part.setExecutable(true, false);
-                    place(part, file);
                 } else {
                     continue;
                 }
@@ -744,14 +780,25 @@ public final class LinuxRuntimeInstaller {
             }
             for (java.util.Map.Entry<File, String> link : links.entrySet()) {
                 File file = link.getKey();
-                File part = partFile(file);
+                File parent = file.getParentFile();
+                if (parent == null || !parent.getCanonicalFile().toPath().startsWith(basePath)) {
+                    Log.w(TAG, "skipping symlink outside the rootfs: " + file);
+                    continue;
+                }
+                java.nio.file.Path linkPath = file.toPath();
+                File part = null;
                 try {
-                    Files.deleteIfExists(part.toPath());
-                    Files.createSymbolicLink(part.toPath(), java.nio.file.Paths.get(link.getValue()));
-                    place(part, file);
+                    if (freshStaging && !Files.exists(linkPath, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                        Files.createSymbolicLink(linkPath, java.nio.file.Paths.get(link.getValue()));
+                    } else {
+                        part = partFile(file);
+                        Files.deleteIfExists(part.toPath());
+                        Files.createSymbolicLink(part.toPath(), java.nio.file.Paths.get(link.getValue()));
+                        place(part, file);
+                    }
                 } catch (IOException e) {
                     Log.w(TAG, "symlink " + file + " -> " + link.getValue() + ": " + e);
-                    part.delete();
+                    if (part != null) part.delete();
                 }
             }
             return true;
@@ -759,6 +806,16 @@ public final class LinuxRuntimeInstaller {
             Log.e(TAG, "extract", e);
             return false;
         }
+    }
+
+    private static File safeEntryFile(java.nio.file.Path basePath, String name) {
+        if (name == null || name.isEmpty()) return null;
+        String clean = name;
+        while (clean.startsWith("/")) clean = clean.substring(1);
+        if (clean.isEmpty()) return basePath.toFile();
+        java.nio.file.Path resolved = basePath.resolve(clean).normalize();
+        if (!resolved.startsWith(basePath)) return null;
+        return resolved.toFile();
     }
 
     static File hardLinkTarget(File destination, String name) throws IOException {

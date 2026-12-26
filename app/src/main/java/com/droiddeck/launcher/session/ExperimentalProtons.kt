@@ -326,6 +326,20 @@ object ExperimentalProtons {
 
     internal class UnsafeArchiveException : Exception()
 
+    internal fun applyMode(file: File, mode: Int) {
+        val permissions = mutableSetOf<PosixFilePermission>()
+        if (mode and 0x100 != 0) permissions += PosixFilePermission.OWNER_READ
+        if (mode and 0x80 != 0) permissions += PosixFilePermission.OWNER_WRITE
+        if (mode and 0x40 != 0) permissions += PosixFilePermission.OWNER_EXECUTE
+        if (mode and 0x20 != 0) permissions += PosixFilePermission.GROUP_READ
+        if (mode and 0x10 != 0) permissions += PosixFilePermission.GROUP_WRITE
+        if (mode and 0x08 != 0) permissions += PosixFilePermission.GROUP_EXECUTE
+        if (mode and 0x04 != 0) permissions += PosixFilePermission.OTHERS_READ
+        if (mode and 0x02 != 0) permissions += PosixFilePermission.OTHERS_WRITE
+        if (mode and 0x01 != 0) permissions += PosixFilePermission.OTHERS_EXECUTE
+        if (permissions.isNotEmpty()) Files.setPosixFilePermissions(file.toPath(), permissions)
+    }
+
     internal fun extractDirect(archive: File, into: File, type: ArchiveType) {
         val root = into.toPath().toAbsolutePath().normalize()
         fun target(name: String): File {
@@ -340,19 +354,6 @@ object ExperimentalProtons {
                 parent = parent.parent
             }
             return path.toFile()
-        }
-        fun applyMode(file: File, mode: Int) {
-            val permissions = mutableSetOf<PosixFilePermission>()
-            if (mode and 0x100 != 0) permissions += PosixFilePermission.OWNER_READ
-            if (mode and 0x80 != 0) permissions += PosixFilePermission.OWNER_WRITE
-            if (mode and 0x40 != 0) permissions += PosixFilePermission.OWNER_EXECUTE
-            if (mode and 0x20 != 0) permissions += PosixFilePermission.GROUP_READ
-            if (mode and 0x10 != 0) permissions += PosixFilePermission.GROUP_WRITE
-            if (mode and 0x08 != 0) permissions += PosixFilePermission.GROUP_EXECUTE
-            if (mode and 0x04 != 0) permissions += PosixFilePermission.OTHERS_READ
-            if (mode and 0x02 != 0) permissions += PosixFilePermission.OTHERS_WRITE
-            if (mode and 0x01 != 0) permissions += PosixFilePermission.OTHERS_EXECUTE
-            if (permissions.isNotEmpty()) Files.setPosixFilePermissions(file.toPath(), permissions)
         }
         val directoryModes = mutableListOf<Pair<File, Int>>()
         fun place(name: String, mode: Int, directory: Boolean, content: () -> InputStream) {

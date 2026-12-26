@@ -322,11 +322,10 @@ public final class Downloader {
                         // A fallback that took a partial over must keep up: the source that began it has the same file and may be back.
                         boolean tookOver = resume && expectedSha256 != null && strongETag(identity.etag) && !source.equals(sources.get(0))
                                 && sources.contains(identity.begunBy) && !source.equals(identity.begunBy);
-                        boolean enforceCrawl = pass == 0 && (tookOver || i < passSources.size() - 1 && !holdsPartial
-                                && ACTIVE_DOWNLOADS.get() <= 1);
+                        boolean enforceCrawl = pass == 0 && (tookOver || i < passSources.size() - 1 && !holdsPartial);
                         boolean whole = !resume || destination.length() == 0L;
                         AttemptResult result = attempt(source, destination, resume, identity, expectedSha256,
-                                enforceCrawl, cancelled, progressReporter);
+                                enforceCrawl, tookOver, cancelled, progressReporter);
                         if (result.outcome == Outcome.CANCELLED) return Transfer.STOPPED;
                         if (result.outcome == Outcome.DONE) {
                             if (expectedSha256 != null) {
@@ -684,6 +683,7 @@ public final class Downloader {
         private long windowStartNs;
         private long windowStartBytes;
         private boolean warmed;
+        private boolean suspended;
         private boolean passed;
 
         private final boolean shared;
@@ -699,7 +699,14 @@ public final class Downloader {
             if (!enabled || passed) return false;
             long now = System.nanoTime();
             if (ACTIVE_DOWNLOADS.get() > 1 && !shared) {
+                suspended = true;
                 warmed = true;
+                windowStartNs = now;
+                windowStartBytes = totalBytes;
+                return false;
+            }
+            if (suspended) {
+                suspended = false;
                 windowStartNs = now;
                 windowStartBytes = totalBytes;
                 return false;
@@ -723,7 +730,7 @@ public final class Downloader {
     }
 
     private static AttemptResult attempt(String url, File destination, boolean resume, Identity identity,
-                                         String expectedSha256, boolean enforceCrawl,
+                                         String expectedSha256, boolean enforceCrawl, boolean sharedCrawl,
                                          java.util.function.BooleanSupplier cancelled,
                                          MonotonicProgress progress) {
         if (isCancelled(cancelled)) return new AttemptResult(Outcome.CANCELLED);
@@ -741,7 +748,7 @@ public final class Downloader {
                 if (!discardPartial(destination, identity)) return new AttemptResult(Outcome.RETRY);
             } else {
                 AttemptResult parallelResult = downloadParallel(url, url, destination, identity, expectedSha256,
-                        null, null, enforceCrawl, cancelled, progress);
+                        null, null, enforceCrawl, sharedCrawl, cancelled, progress);
                 if (parallelResult != null) return parallelResult;
                 if (!discardPartial(destination, identity)) return new AttemptResult(Outcome.RETRY);
                 return attemptSingleStreamOnly(url, destination, identity, expectedSha256,
@@ -778,7 +785,7 @@ public final class Downloader {
                     }
                 }
                 if (!discardPartial(destination, identity)) return new AttemptResult(Outcome.RETRY);
-                return attempt(url, destination, false, identity, expectedSha256, enforceCrawl, cancelled, progress);
+                return attempt(url, destination, false, identity, expectedSha256, enforceCrawl, false, cancelled, progress);
             }
             if (code / 100 != 2) {
                 Log.w(TAG, url + " -> HTTP " + code);
@@ -796,14 +803,14 @@ public final class Downloader {
                 disconnectQuietly(connection, cancelled);
                 connection = null;
                 if (!discardPartial(destination, identity)) return new AttemptResult(Outcome.RETRY);
-                return attempt(url, destination, false, identity, expectedSha256, enforceCrawl, cancelled, progress);
+                return attempt(url, destination, false, identity, expectedSha256, enforceCrawl, false, cancelled, progress);
             }
             String etag = connection.getHeaderField("ETag");
             if (appending && (!strongETag(etag) || !etag.equals(identity.etag))) {
                 disconnectQuietly(connection, cancelled);
                 connection = null;
                 if (!discardPartial(destination, identity)) return new AttemptResult(Outcome.RETRY);
-                return attempt(url, destination, false, identity, expectedSha256, enforceCrawl, cancelled, progress);
+                return attempt(url, destination, false, identity, expectedSha256, enforceCrawl, false, cancelled, progress);
             }
             if (!appending) {
                 if (destination.isFile() || resumeFile(destination).exists() || resumeTmpFile(destination).exists()) {
@@ -836,7 +843,7 @@ public final class Downloader {
                     HttpURLConnection initialConn = connection;
                     connection = null;
                     AttemptResult parallelResult = downloadParallel(url, finalUrl, destination, identity,
-                            expectedSha256, initialConn, initialStream, enforceCrawl, cancelled, progress);
+                            expectedSha256, initialConn, initialStream, enforceCrawl, false, cancelled, progress);
                     if (parallelResult != null) return parallelResult;
                     if (!discardPartial(destination, identity)) return new AttemptResult(Outcome.RETRY);
                     return attemptSingleStreamOnly(url, destination, identity, expectedSha256,
@@ -854,7 +861,7 @@ public final class Downloader {
             saveIdentity(destination, identity, expectedSha256);
 
             return streamBody(url, connection, destination, have, total, appending, expectedSha256,
-                    enforceCrawl, cancelled, progress);
+                    enforceCrawl, sharedCrawl && appending, cancelled, progress);
         } catch (Exception e) {
             if (isCancelled(cancelled)) return new AttemptResult(Outcome.CANCELLED);
             Log.w(TAG, "download " + url, e);
@@ -901,7 +908,7 @@ public final class Downloader {
             identity.partialChunks = null;
             saveIdentity(destination, identity, expectedSha256);
             return streamBody(url, connection, destination, 0L, total, false, expectedSha256,
-                    enforceCrawl, cancelled, progress);
+                    enforceCrawl, false, cancelled, progress);
         } catch (Exception e) {
             if (isCancelled(cancelled)) return new AttemptResult(Outcome.CANCELLED);
             Log.w(TAG, "download " + url, e);
@@ -917,12 +924,13 @@ public final class Downloader {
 
     private static AttemptResult streamBody(String url, HttpURLConnection connection, File destination,
                                             long have, long total, boolean appending, String expectedSha256,
-                                            boolean enforceCrawl, java.util.function.BooleanSupplier cancelled,
+                                            boolean enforceCrawl, boolean sharedCrawl,
+                                            java.util.function.BooleanSupplier cancelled,
                                             MonotonicProgress progress) throws IOException {
         long written = have;
         if (have > 0 && total > 0) progress.report(have / (float) total, null);
         MessageDigest digest = (!appending && expectedSha256 != null) ? sha256Digest() : null;
-        CrawlWatch crawl = new CrawlWatch(enforceCrawl, appending);
+        CrawlWatch crawl = new CrawlWatch(enforceCrawl, sharedCrawl);
         InputStream input = connection.getInputStream();
         if (cancelled instanceof Cancellation) ((Cancellation) cancelled).attach(input);
         try (InputStream in = new BufferedInputStream(input, BUFFER_SIZE);
@@ -964,7 +972,7 @@ public final class Downloader {
     private static AttemptResult downloadParallel(String sourceUrl, String initialFinalUrl, File destination,
                                                   Identity identity, String expectedSha256,
                                                   HttpURLConnection initialConn, InputStream initialStream,
-                                                  boolean enforceCrawl,
+                                                  boolean enforceCrawl, boolean sharedCrawl,
                                                   java.util.function.BooleanSupplier cancelled,
                                                   MonotonicProgress progress) {
         long total = identity.total;
@@ -1009,7 +1017,7 @@ public final class Downloader {
         final AtomicBoolean sourceGone = new AtomicBoolean(false);
         final AtomicBoolean crawling = new AtomicBoolean(false);
         final AtomicReference<String> firstError = new AtomicReference<>();
-        final CrawlWatch crawl = new CrawlWatch(enforceCrawl, initialDoneBytes > 0L);
+        final CrawlWatch crawl = new CrawlWatch(enforceCrawl, sharedCrawl && initialDoneBytes > 0L);
         final Set<HttpURLConnection> activeConns = ConcurrentHashMap.newKeySet();
         final Set<InputStream> activeStreams = ConcurrentHashMap.newKeySet();
         final CountDownLatch abortLatch = new CountDownLatch(1);
