@@ -1798,6 +1798,13 @@ class PrepareTest(FexTestCase):
         _, steady = self.quiet(FEX["prepare"])
         self.assertNotIn("built the x86 runtime", steady)
 
+    def test_scout_truncated_section_table_identifies_the_skipped_library(self):
+      source = self.write(self.tmp / "libbroken.so.1", elf_with_soname(3, "libbroken.so.1")[:-1])
+      soname, diagnostic = self.quiet(FEX["elf_soname"], source)
+      self.assertIsNone(soname)
+      self.assertIn("truncated section table", diagnostic)
+      self.assertIn(source.name, diagnostic)
+
     def test_scout_unreadable_library_marks_rootfs_incomplete_and_retries(self):
         self.fex_tool()
         sniper = self.runtime()

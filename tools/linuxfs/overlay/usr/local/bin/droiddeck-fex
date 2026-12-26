@@ -425,6 +425,7 @@ def elf_soname(path):
             f.seek(shoff)
             raw_sh = f.read(shentsize * shnum)
             if len(raw_sh) < shentsize * shnum:
+                say("skipping Scout library %s: truncated section table" % path)
                 return None
             shdrs = [struct.unpack_from(sh_fmt, raw_sh, i * shentsize) for i in range(shnum)]
             dyn = next((s for s in shdrs if s[1] == 6), None)
