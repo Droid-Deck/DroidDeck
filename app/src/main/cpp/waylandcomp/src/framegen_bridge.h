@@ -121,6 +121,8 @@ int  vkp_framegen_t2_supported(int w, int h);
 int  vkp_framegen_t2_submit(const fge_t2_buf *in, VkFence gpu_fence, int w, int h);
 int  vkp_framegen_t2_take(int make_room, fge_t2_done *out);
 void vkp_framegen_t2_forget_fd(int fd);
+/* Call with the GPU idle, before a view that vkp_framegen_queue_out_direct drew into is destroyed. */
+void vkp_framegen_forget_views(void);
 
 /* vk_present.c, for an engine while vkp_framegen_run records a frame. A frame for the display layer can leave on its own:
  * all that is recorded of it goes to the GPU, nothing of it is shown yet and nothing waits for it. The fence returned is
