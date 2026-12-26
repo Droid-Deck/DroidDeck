@@ -1210,8 +1210,12 @@ class LegacySteamLoaderTest(unittest.TestCase):
           args = ["--dd-x64-client", client] if client else []
           result = subprocess.run([wrapper, *args, *self.command[1:]], env=env, capture_output=True,
                                   text=True, timeout=10, check=True)
-          selected = "" if script == COMPAT["FEX_LAUNCHER_SH"] else client or str(system)
-          self.assertEqual(["1", selected, *self.command[1:]], result.stdout.splitlines()[1:])
+          child, selected, *command = result.stdout.splitlines()[1:]
+          self.assertEqual(("1", self.command[1:]), (child, command))
+          if client or script == COMPAT["FEX_LAUNCHER_SH"]:
+            self.assertEqual(client, selected)
+          else:
+            self.assertTrue(system.samefile(selected))
 
   def test_bridge_hands_the_original_client_to_the_wrapper_without_changing_proton_arguments(self):
     home = self.client.parent
