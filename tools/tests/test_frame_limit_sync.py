@@ -18,7 +18,8 @@ globalThis.clearTimeout = id => timers.delete(id);
 globalThis.setInterval = () => 0;
 const kept = new Map();
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
-  getItem: key => kept.has(key) ? kept.get(key) : null, setItem: (key, value) => kept.set(key, String(value)) } });
+  getItem: key => kept.has(key) ? kept.get(key) : null, setItem: (key, value) => kept.set(key, String(value)),
+  removeItem: key => kept.delete(key) } });
 const fire = async () => {
   const pending = [...timers.values()]; timers = new Map();
   for (const callback of pending) await callback();
@@ -157,6 +158,20 @@ const change = async next => { rates = next; notify.forEach(callback => callback
   assert.strictEqual(eval(script), 'installed');
   await fire();
   assert.strictEqual(settingsStore.clientSettings.gamescope_app_target_framerate, 40, 'a limit chosen since then is kept');
+  settingsStore.clientSettings.gamescope_app_target_framerate = 120;
+  await change([36, 48, 72, 144]);
+  await fire();
+  assert.strictEqual(settingsStore.clientSettings.gamescope_app_target_framerate, 72);
+  for (const chosen of [48, 72]) {
+    settingsStore.clientSettings.gamescope_app_target_framerate = chosen;
+    await change([36, 48, 72, 144]);
+    await fire();
+  }
+  delete window.__droiddeckFrameLimit; notify.length = 0; timers.clear();
+  assert.strictEqual(eval(script), 'installed');
+  await change([24, 30, 40, 60, 120]);
+  await fire();
+  assert.strictEqual(settingsStore.clientSettings.gamescope_app_target_framerate, 60, 'a 72 the player chose stands for itself, not for the 120 before');
   delete window.__droiddeckFrameLimit; notify.length = 0; timers.clear();
   webpackChunksteamui.push = ([, , callback]) => callback(webpack({ 1: modules[1], 2: modules[2] }));
   assert.strictEqual(eval(script), 'unavailable');

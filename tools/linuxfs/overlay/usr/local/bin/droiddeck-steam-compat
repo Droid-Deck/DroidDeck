@@ -498,6 +498,7 @@ FRAME_LIMIT_JS = r"""
     if (value !== self.written) {
       self.wanted = value > 0 ? value : Infinity;
       self.written = null;
+      try { window.localStorage.removeItem(KEY); } catch (e) { }
     }
     if (!current.gamescope_enable_app_target_framerate) return;
     // Below 60, a panel at 144 Hz offers 48: a game made for 60 would lose every fifth frame, so 72 is closer to what
