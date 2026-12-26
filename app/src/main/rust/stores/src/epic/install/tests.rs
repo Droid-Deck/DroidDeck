@@ -84,6 +84,7 @@ struct Recorder {
     last_progress: Mutex<(u64, u64)>,
     first_progress: Mutex<Option<(u64, u64)>>,
     sizes: Mutex<(u64, u64)>,
+    checks: Mutex<Vec<(u64, u64, u32, u32)>>,
 }
 
 impl Events for Recorder {
@@ -91,7 +92,9 @@ impl Events for Recorder {
         self.logs.lock().unwrap().push(line.to_string());
     }
     fn status(&self, _text: &str) {}
-    fn checking(&self, _d: u64, _t: u64, _f: u32, _ft: u32) {}
+    fn checking(&self, done: u64, total: u64, files: u32, files_total: u32) {
+        self.checks.lock().unwrap().push((done, total, files, files_total));
+    }
     fn sizes(&self, pending: u64, disk: u64) {
         *self.sizes.lock().unwrap() = (pending, disk);
     }
@@ -420,6 +423,9 @@ fn fresh_install_then_rerun_then_repair() {
     assert_eq!(fx.hits.load(Ordering::Relaxed) - hits_before, 1, "only the manifest is fetched");
     assert_eq!(again.sizes.lock().unwrap().0, 0);
     assert_eq!(again.replaced.load(Ordering::SeqCst), 1);
+    let checks = again.checks.lock().unwrap().clone();
+    assert_eq!(checks.first(), Some(&(0, 6196, 0, 4)), "the check shows before the first file is read");
+    assert_eq!(checks.last(), Some(&(6196, 6196, 4, 4)));
 
     fs::write(game.join("b/c.bin"), b"damaged").unwrap();
     let repair = Recorder::default();
