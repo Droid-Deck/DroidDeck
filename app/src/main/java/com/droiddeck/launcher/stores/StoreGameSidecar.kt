@@ -30,6 +30,8 @@ class StoreGameSidecar(
 
     val isMac: Boolean get() = extra[PLATFORM] == MAC
 
+    fun belongsTo(store: Store, id: String): Boolean = this.store == store && this.id == id
+
     fun exeFile(folder: File): File = File(folder, exe)
     fun launcherFile(folder: File): File? = launcher?.takeIf { it.isNotEmpty() }?.let { File(folder, it) }
 

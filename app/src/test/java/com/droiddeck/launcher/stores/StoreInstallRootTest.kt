@@ -219,6 +219,149 @@ class StoreInstallRootTest {
         assertTrue(StoreInstallRoot.unfinished(app).none { it.folder.absolutePath == half.absolutePath })
     }
 
+    @Test fun twoGamesWithOneTitleNeverShareAFolder() {
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+        val root = StoreInstallRoot.internalRoot(app)
+        for (state in listOf(StoreGameSidecar.STATE_INSTALLED, StoreGameSidecar.STATE_UPDATING)) {
+            val first = File(StoreInstallRoot.storeDir(root, Store.UBISOFT), "Twin")
+            StoreGameSidecar(Store.UBISOFT, "1", "Twin", "twin.exe", state = state).write(first)
+            assertEquals(first.absolutePath, StoreInstallRoot.folderFor(app, Store.UBISOFT, "1", "Twin", root).absolutePath)
+            val second = StoreInstallRoot.folderFor(app, Store.UBISOFT, "2", "Twin", root)
+            assertEquals(File(first.parentFile, "Twin 2").absolutePath, second.absolutePath)
+            StoreInstalls.begin(second, Store.UBISOFT, "2", "Twin", null, null)
+            assertEquals(second.absolutePath, StoreInstallRoot.folderFor(app, Store.UBISOFT, "2", "Twin", root).absolutePath)
+            assertEquals("1", StoreGameSidecar.read(first)!!.id)
+        }
+    }
+
+    @Test fun aFolderNamedAfterAnotherGameIsNeverReused() {
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+        val root = StoreInstallRoot.internalRoot(app)
+        val dir = StoreInstallRoot.storeDir(root, Store.ROCKSTAR)
+        StoreGameSidecar(Store.ROCKSTAR, "1", "Pair", "pair.exe").write(File(dir, "Pair"))
+        StoreInstalls.begin(File(dir, "Pair 2"), Store.ROCKSTAR, "3", "Pair 2", null, null)
+        assertEquals(File(dir, "Pair 2 (2)").absolutePath, StoreInstallRoot.folderFor(app, Store.ROCKSTAR, "2", "Pair", root).absolutePath)
+        assertEquals(File(dir, "Pair 2").absolutePath, StoreInstallRoot.folderFor(app, Store.ROCKSTAR, "3", "Pair 2", root).absolutePath)
+    }
+
+    @Test fun aJobNeverTakesOverTheRecordOfAnotherGame() {
+        val folder = File(app.filesDir, "taken").apply { mkdirs() }
+        for (state in listOf(StoreGameSidecar.STATE_INSTALLED, StoreGameSidecar.STATE_UPDATING, StoreGameSidecar.STATE_INSTALLING)) {
+            StoreGameSidecar(Store.UBISOFT, "1", "Twin", "twin.exe", state = state).write(folder)
+            org.junit.Assert.assertThrows(java.io.IOException::class.java) { StoreInstalls.beginOwn(folder, Store.UBISOFT, "2", "Twin", null, null) }
+            org.junit.Assert.assertThrows(java.io.IOException::class.java) { StoreInstalls.markOwnUpdating(folder, Store.UBISOFT, "2") }
+            assertFalse(StoreInstalls.isOwn(folder, Store.UBISOFT, "2"))
+            assertEquals("1", StoreGameSidecar.read(folder)!!.id)
+            assertEquals(state, StoreGameSidecar.read(folder)!!.state)
+        }
+        StoreInstalls.beginOwn(folder, Store.UBISOFT, "1", "Twin", null, null)
+        StoreInstalls.markOwnUpdating(folder, Store.UBISOFT, "1")
+        assertTrue(StoreInstalls.isOwn(folder, Store.UBISOFT, "1"))
+    }
+
+    @Test fun twoJobsWithOneTitleClaimTheirOwnFoldersAndDiscardOnlyThose() {
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+        val root = StoreInstallRoot.internalRoot(app)
+        val dir = StoreInstallRoot.storeDir(root, Store.UBISOFT)
+        fun job(id: String) = StoreJobFolder(app, CatalogItem(Store.UBISOFT, id, "Double", imageUrl = null), root)
+        fun discarded(job: StoreJobFolder) = StoreInstalls.collectingDiscards { job.discard() }.onEach { it.join() }.size
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+        val jobs = listOf(job("1"), job("2"))
+        val folders = try {
+            jobs.map { pool.submit<File?> { it.claim { false } } }.map { it.get()!! }
+        } finally {
+            pool.shutdown()
+        }
+        assertEquals(2, folders.map { it.absolutePath }.toSet().size)
+        assertEquals(listOf("1", "2"), folders.map { StoreGameSidecar.read(it)!!.id })
+
+        val stranger = File(dir, "Double 3").apply { mkdirs() }
+        assertEquals(null, job("3").claim { true })
+        assertEquals(0, discarded(job("3")))
+        assertTrue(stranger.isDirectory)
+
+        assertEquals(1, discarded(job("1")))
+        assertFalse(folders[0].exists())
+        assertTrue(folders[1].isDirectory)
+        assertEquals(1, discarded(jobs[1]))
+        assertFalse(folders[1].exists())
+    }
+
+    @Test fun aCancelledJobIsCleanedUpOnceItsWritersAreDoneAndItsFolderStaysTakenUntilThen() {
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+        val root = StoreInstallRoot.internalRoot(app)
+        fun job(id: String) = StoreJobFolder(app, CatalogItem(Store.ROCKSTAR, id, "Busy", imageUrl = null), root)
+        val first = job("1")
+        lateinit var folder: File
+        lateinit var cleanup: List<Thread>
+        first.whileWriting {
+            folder = first.claim { false }!!
+            cleanup = StoreInstalls.collectingDiscards { first.discard() }
+            cleanup.single().join(200)
+            assertTrue(cleanup.single().isAlive)
+            assertTrue(folder.isDirectory)
+            assertTrue(StoreGameSidecar.file(folder).delete())
+            assertEquals("Busy 2", job("2").claim { false }!!.name)
+            StoreInstalls.beginOwn(folder, Store.ROCKSTAR, "1", "Busy", null, null)
+            File(folder, "late").writeText("x")
+        }
+        cleanup.single().join()
+        assertFalse(folder.exists())
+    }
+
+    @Test fun aJobFindsItsFolderUnderTheRootItWasGiven() {
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+        val earlier = File(app.filesDir, "earlier-root")
+        val folder = File(StoreInstallRoot.storeDir(earlier, Store.UBISOFT), "Moved").apply { mkdirs() }
+        StoreInstalls.beginOwn(folder, Store.UBISOFT, "9", "Moved", null, null)
+        val job = StoreJobFolder(app, CatalogItem(Store.UBISOFT, "9", "Moved", imageUrl = null), earlier)
+        StoreInstalls.collectingDiscards { job.discard() }.single().join()
+        assertFalse(folder.exists())
+    }
+
+    @Test fun clearingAJobLeavesAnotherCopyOfItsGameAlone() {
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+        val item = CatalogItem(Store.ROCKSTAR, "7", "Copied", imageUrl = null)
+        val chosen = File(app.filesDir, "chosen-root")
+        fun copy(root: File) = File(StoreInstallRoot.storeDir(root, Store.ROCKSTAR), "Copied").apply { mkdirs(); StoreInstalls.beginOwn(this, item.store, item.id, item.title, null, null) }
+        fun clear(place: StoreJobFolder) = StoreInstalls.collectingDiscards {
+            com.droiddeck.launcher.stores.rockstar.RockstarInstaller(app, item, place).cancel(deleteFiles = true)
+        }.single().join()
+
+        val place = StoreJobFolder(app, item, chosen)
+        val claimed = place.claim { false }!!
+        val other = copy(if (claimed.startsWith(chosen)) StoreInstallRoot.internalRoot(app) else chosen)
+        clear(place)
+        assertFalse(claimed.exists())
+        assertTrue(other.isDirectory)
+
+        val (own, elsewhere) = copy(chosen) to copy(StoreInstallRoot.internalRoot(app))
+        clear(StoreJobFolder(app, item, chosen))
+        assertFalse(own.exists())
+        assertTrue(elsewhere.isDirectory)
+    }
+
+    @Test fun aFolderWithAnUnreadableRecordIsLeftAlone() {
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+        val root = StoreInstallRoot.internalRoot(app)
+        val folder = File(StoreInstallRoot.storeDir(root, Store.UBISOFT), "Torn").apply { mkdirs() }
+        val record = StoreGameSidecar.file(folder).apply { writeText("{") }
+        assertFalse(StoreInstalls.isOwn(folder, Store.UBISOFT, "1"))
+        org.junit.Assert.assertThrows(java.io.IOException::class.java) { StoreInstalls.beginOwn(folder, Store.UBISOFT, "1", "Torn", null, null) }
+        val job = StoreJobFolder(app, CatalogItem(Store.UBISOFT, "1", "Torn", imageUrl = null), root)
+        assertEquals(File(folder.parentFile, "Torn 1").absolutePath, job.claim { false }!!.absolutePath)
+        assertEquals("{", record.readText())
+    }
+
+    @Test fun anUpdateStopsWhenTheInstallRecordCannotBeRead() {
+        val folder = File(app.filesDir, "unreadable").apply { mkdirs() }
+        StoreInstalls.markUpdating(folder)
+        assertFalse(StoreGameSidecar.file(folder).exists())
+        StoreGameSidecar.file(folder).writeText("{")
+        org.junit.Assert.assertThrows(java.io.IOException::class.java) { StoreInstalls.markUpdating(folder) }
+        assertEquals("{", StoreGameSidecar.file(folder).readText())
+    }
+
     @Test fun aGameBeingUpdatedIsNotAnUnfinishedInstallForAnyStore() {
         SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
         for (store in listOf(Store.EPIC, Store.ITCH, Store.XBOX, Store.AMAZON)) {
