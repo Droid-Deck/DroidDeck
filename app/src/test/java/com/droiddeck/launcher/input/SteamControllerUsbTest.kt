@@ -46,6 +46,7 @@ class SteamControllerUsbTest {
 
     @After fun tearDown() {
         usb?.stop()
+        shadowOf(RuntimeEnvironment.getApplication().mainLooper).idle()
         handler?.looper?.let { looper ->
             runCatching { shadowOf(looper).idle() }
             looper.quit()
@@ -143,6 +144,7 @@ class SteamControllerUsbTest {
     @Test fun retriesFeatureReadAcrossEpipeAndStaleCommand() {
         val transport = FakeTransport(productId = 0x1304, slots = listOf(2))
         var attempts = 0
+        var now = 1_000L
         transport.featureReplyProvider = { _, reportId ->
             assertEquals(0x01, reportId)
             when (attempts++) {
@@ -151,10 +153,48 @@ class SteamControllerUsbTest {
                 else -> ByteArray(64).apply { this[0] = 0x01; this[1] = 0x83.toByte(); this[2] = 0x05; this[3] = 0x01 }
             }
         }
-        val reply = SteamControllerUsb.readFeatureWithRetries(transport, 2, 0x83, sleep = {})
+        val reply = SteamControllerUsb.readFeatureWithRetries(
+            transport,
+            2,
+            0x83,
+            nowMs = { now },
+            sleep = { now += it },
+        )
         assertNotNull(reply)
         assertEquals(0x83, reply!![1].toInt() and 0xFF)
         assertEquals(4, attempts)
+    }
+
+    @Test fun featureReadRejectsMismatchedCommandAndRespectsGuestBudget() {
+        val transport = FakeTransport(productId = 0x1304, slots = listOf(2))
+        var now = 5_000L
+        val timeouts = mutableListOf<Int>()
+        transport.featureReplyProvider = { _, _ ->
+            ByteArray(64).apply { this[0] = 0x01; this[1] = 0x87.toByte(); this[2] = 0x03 }
+        }
+        transport.onGetFeatureTimeout = { timeoutMs ->
+            timeouts += timeoutMs
+            now += 200L
+        }
+        val reply = SteamControllerUsb.readFeatureWithRetries(
+            transport,
+            2,
+            0x83,
+            budgetMs = 500L,
+            nowMs = { now },
+            sleep = { now += it },
+        )
+        assertNull(reply)
+        assertEquals(listOf(250, 250, 70), timeouts)
+    }
+
+    @Test fun startCreatesNoWorkerThreadWhenNoUsbDeviceAttached() {
+        val controller = SteamControllerUsb(RuntimeEnvironment.getApplication(), router, routeActive = { true })
+        usb = controller
+        controller.start()
+        shadowOf(RuntimeEnvironment.getApplication().mainLooper).idle()
+        assertNull(ReflectionHelpers.getField<Any?>(controller, "thread"))
+        assertNull(ReflectionHelpers.getField<Any?>(controller, "handler"))
     }
 
     @Test fun puckSessionConnectsActiveSlotBridgesInputFeaturesHapticsAndSwitchesOnReconnect() {
@@ -180,10 +220,10 @@ class SteamControllerUsbTest {
 
         val controller = SteamControllerUsb(RuntimeEnvironment.getApplication(), router, routeActive = { true })
         usb = controller
-        handler = ReflectionHelpers.getField(controller, "handler")
-        shadowOf(handler!!.looper).pause()
         controller.start()
-        shadowOf(handler!!.looper).idle()
+        shadowOf(RuntimeEnvironment.getApplication().mainLooper).idle()
+        handler = ReflectionHelpers.callInstanceMethod(controller, "ensureWorker")
+        shadowOf(handler!!.looper).pause()
         controller.openTransport(transport)
 
         assertTrue(SteamControllerUsb.connected)
@@ -318,6 +358,7 @@ class SteamControllerUsbTest {
         val sentFeatures = CopyOnWriteArrayList<Pair<Int, ByteArray>>()
         val sentOutputs = CopyOnWriteArrayList<Pair<Int, ByteArray>>()
         var featureReplyProvider: ((Int, Int) -> ByteArray?)? = null
+        var onGetFeatureTimeout: ((Int) -> Unit)? = null
         private val queues = slots.associateWith { LinkedBlockingQueue<ByteArray>() }
         @Volatile var closed = false
 
@@ -342,6 +383,7 @@ class SteamControllerUsbTest {
         }
 
         override fun getFeature(slotId: Int, reportId: Int, buffer: ByteArray, timeoutMs: Int): Int {
+            onGetFeatureTimeout?.invoke(timeoutMs)
             val reply = featureReplyProvider?.invoke(slotId, reportId) ?: return -1
             val len = minOf(reply.size, buffer.size)
             System.arraycopy(reply, 0, buffer, 0, len)

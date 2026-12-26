@@ -212,7 +212,7 @@ class SteamControllerBle(private val context: Context, router: InputRouter? = nu
                 connected = status == BluetoothGatt.GATT_SUCCESS
                 activeModel = if (connected) model else null
                 if (connected) {
-                    if (TritonSlot.acquire(this@SteamControllerBle, TritonSlot.Transport.BLE)) {
+                    if (TritonSlot.acquire(this@SteamControllerBle, TritonSlot.Transport.BLE) { handler.post(::release) }) {
                         FakeInputWriter.setTritonConnected(SLOT, true)
                     }
                 } else {
@@ -414,7 +414,7 @@ class SteamControllerBle(private val context: Context, router: InputRouter? = nu
     private fun onState(data: ByteArray) = withSlot {
         if (data.size < STATE_BYTES) return@withSlot
         if (TritonSlot.hasOtherActiveOwner(this)) return@withSlot
-        if (connected && !TritonSlot.isOwnedBy(this) && TritonSlot.acquire(this, TritonSlot.Transport.BLE)) {
+        if (connected && !TritonSlot.isOwnedBy(this) && TritonSlot.acquire(this, TritonSlot.Transport.BLE) { handler.post(::release) }) {
             FakeInputWriter.setTritonConnected(SLOT, true)
         }
         val timing = InputTiming.begin()
