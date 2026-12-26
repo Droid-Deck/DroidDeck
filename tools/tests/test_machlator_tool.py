@@ -319,8 +319,21 @@ class MachlatorToolTest(unittest.TestCase):
             text = launcher.read_text()
             self.assertIn("exec 8>> \"$log\"", text)
             launcher.write_text(text.replace("exec 8>> \"$log\"", "exec 8>> /nonexistent/log"))
+            log.write_text("an earlier run\n")
             play()
-            self.assertFalse(log.exists())
+            self.assertEqual("playing\n\nmachlator: the game ended with exit code 3\n", log.read_text())
+            log.unlink()
+            log.mkdir()
+            play()
+            self.assertEqual([], list(log.iterdir()))
+            log.rmdir()
+        with self.subTest("the log cannot be put in place"):
+            self.assertIn("mv -fT", text)
+            launcher.write_text(text.replace("mv -fT", "false"))
+            log.write_text("an earlier run\n")
+            play()
+            self.assertEqual("playing\n\nmachlator: the game ended with exit code 3\n", log.read_text())
+            self.assertEqual([log], list(log.parent.iterdir()))
 
     STOP_THE_LAUNCHER = 'launcher=$(/bin/sed "s/.*) //" "/proc/$game/stat" | cut -d" " -f2)\n' \
                         'if grep -q machlator-tool "/proc/$launcher/cmdline"; then kill -TERM "$launcher"; sleep 0.3; fi\n'
@@ -379,11 +392,12 @@ class MachlatorToolTest(unittest.TestCase):
         (data / "windows-cloud").mkdir(parents=True)
         (data / "windows-cloud/account").write_text("76561198000000001")
         cloud = self.tmp / "cloud"
-        cloud.write_text('#!/bin/sh\n[ "$1" != account ] || echo 76561198000000001\n')
+        cloud.write_text('#!/bin/sh\n[ "$1" != account ] || echo 76561198000000001\n[ "$1" != sync ] || echo sync >> "$HOME/syncs"\n')
         cloud.chmod(0o755)
         self.stopped_before_the_game(data / "logs", "1091500", DD_MACHLATOR_CLOUD=str(cloud), DD_LAUNCH_DIR=str(self.tmp))
         self.assertEqual([], list((data / "logs").glob("windows-cloud.playing.*")))
         self.assertFalse((self.tmp / "machlator-cloud-pending").exists())
+        self.assertEqual(["sync"] * 2, (self.tmp / "syncs").read_text().split())
 
     def test_a_stop_after_the_game_ended_is_not_noted(self):
         text = COMPAT["MAC_LAUNCHER_SH"]

@@ -938,6 +938,7 @@ fi
 child=
 stopped=
 asked=
+marker=
 trap 'stopped=1; woken=1; [ -z "$child" ] || ! kill -0 "$child" 2>/dev/null || { asked=1; kill -TERM %% 2>/dev/null; }' TERM INT HUP
 started() {
   child=$1
@@ -955,6 +956,7 @@ reap() {
 }
 launching() { :; }
 play() {
+  last="$data/logs/last-run.txt"
   log="$data/logs/.last-run.$$.$RANDOM"
   logged=
   if { rm -f "$log" && exec 8>> "$log"; } 2>/dev/null; then
@@ -969,22 +971,26 @@ play() {
     start=$(sed 's/.*) //' "/proc/$game/stat" 2>/dev/null | cut -d' ' -f20)
     [ -z "$stopped" ] || exit 143
     launching
-    [ -z "$logged" ] || mv -fT "$log" "$data/logs/last-run.txt" 2>/dev/null
+    [ -z "$logged" ] || mv -fT "$log" "$last" 2>/dev/null || logged=
     [ -z "$app" ] || [ -z "$start" ] ||
       echo "$app $game $start" >> "${DD_MACHLATOR_APPS:-/tmp/droiddeck-machlator-apps}"
     trap - TERM INT HUP
     [ -z "$stopped" ] || kill -TERM "$game"
     if [ -n "$logged" ]; then
       exec >&8 2>&1 8>&-
+    elif { : > "$last" && exec >> "$last"; } 2>/dev/null; then
+      exec 2>&1 8>&-
     else
-      { exec > /dev/null; } 2>/dev/null && exec 2>&1
+      { exec > /dev/null; } 2>/dev/null && exec 2>&1 8>&-
     fi
     exec "${DD_TASKSET[@]}" @RUNTIME@ --data "$data" "$@" 9>&-
   ) &
   started $!
   reap
+  [ ! -e "$log" ] || logged=
   rm -f "$log"
-  [ -n "$logged" ] || return 0
+  [ "$rc" != 143 ] || [ -z "$asked" ] || [ -n "$logged" ] || [ -e "$marker" ] || exit 143
+  [ -n "$logged" ] || { exec 8>> "$last"; } 2>/dev/null || return 0
   ended="exit code $rc"
   [ "$rc" -le 128 ] || ended="$ended (signal $((rc - 128)) if it was killed)"
   printf '\\nmachlator: the game ended with %s%s\\n' "$ended" "${asked:+ after a stop request}" >&8
