@@ -251,7 +251,8 @@ static int libc_undo(int fd, int wfd, const struct gosys_libc_trailer *t) {
         ok = go_pwrite_all(wfd, word, 4, sites[i].file_off) == 0;
     }
     free(sites);
-    if (!ok || go_pwrite_all(wfd, table, t->table_len, t->table_off) != 0) return -1;
+    if (!ok) return -1;
+    if (go_pwrite_all(wfd, table, t->table_len, t->table_off) != 0) return DDNATV_STATIC_UNSAFE;
     return ftruncate(wfd, (off_t)t->file_size);
 }
 
@@ -285,14 +286,14 @@ static int libc_write_all(int fd, int wfd, const struct libc_scan *scan, const u
     unsigned char word[4];
     int written = go_pwrite_all(wfd, image, t->total_size, t->cave_off) == 0;
     if (!written || go_pwrite_all(wfd, table, t->table_len, t->table_off) != 0) {
-        if (written && go_pwrite_all(wfd, saved, t->table_len, t->table_off) != 0) return -1;
-        return ftruncate(wfd, (off_t)t->file_size) == 0 ? -1 : -2;
+        if (written && go_pwrite_all(wfd, saved, t->table_len, t->table_off) != 0) return DDNATV_STATIC_UNSAFE;
+        (void)!ftruncate(wfd, (off_t)t->file_size);
+        return -1;
     }
     for (uint32_t i = 0; i < scan->count; i++) {
         wr32(word, scan->sites[i].saved.branch);
         if (go_pwrite_all(wfd, word, 4, scan->sites[i].saved.file_off) != 0) {
-            libc_undo(fd, wfd, t);
-            return -1;
+            return libc_undo(fd, wfd, t) == DDNATV_STATIC_UNSAFE ? DDNATV_STATIC_UNSAFE : -1;
         }
     }
     return 1;
@@ -364,7 +365,8 @@ static int prepare_libc_program(int fd, const char *path, const struct stat *st)
     if (libc_read_trailer(fd, (uint64_t)now.st_size, &t)) {
         if (!go_disabled() && libc_is_current(fd, &t)) return 0;
         wfd = go_open_for_write(fd, st, path, &made_writable);
-        rc = wfd < 0 || libc_undo(fd, wfd, &t) != 0 || fstat(fd, &now) != 0 ? -1 : 1;
+        rc = wfd < 0 ? -1 : libc_undo(fd, wfd, &t);
+        if (rc == 0) rc = fstat(fd, &now) != 0 ? -1 : 1;
     }
 
     struct go_ph ph[GO_MAX_PH];

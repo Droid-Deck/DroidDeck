@@ -93,6 +93,49 @@ static void threads(void) {
   printf("fork=%d\n", WEXITSTATUS(status));
 }
 
+static int opening;
+
+static void *open_waits(void *arg) {
+  (void)arg;
+  __atomic_fetch_add(&opening, 1, __ATOMIC_SEQ_CST);
+  int fd = open("/tmp/pipe", O_RDONLY);
+  return (void *)(long)(fd >= 0);
+}
+
+static int spawned(char **args) {
+  pid_t child;
+  int status = 1;
+  if (posix_spawn(&child, "/usr/bin/tool", NULL, NULL, args, environ) != 0) return 0;
+  waitpid(child, &status, 0);
+  return status == 0;
+}
+
+static void waiting(char **args) {
+  enum { WAITING = 70 };
+  pthread_t t[WAITING];
+  int spawns = 0, opened = 0, status = 0;
+  alarm(60);
+  if (mkfifo("/tmp/pipe", 0600) != 0) return;
+  for (int i = 0; i < WAITING; i++) pthread_create(&t[i], NULL, open_waits, NULL);
+  while (__atomic_load_n(&opening, __ATOMIC_SEQ_CST) < WAITING) usleep(1000);
+  usleep(300000);
+  fprintf(stderr, "stat=%d\n", found());
+  for (int i = 0; i < 70; i++) spawns += spawned(args);
+  fprintf(stderr, "spawns=%d\n", spawns);
+  pid_t child = fork();
+  if (child == 0) _exit(found() && spawned(args) ? 5 : 6);
+  waitpid(child, &status, 0);
+  fprintf(stderr, "fork=%d\n", WEXITSTATUS(status));
+  int fd = open("/tmp/pipe", O_RDWR);
+  for (int i = 0; i < WAITING; i++) {
+    void *r;
+    pthread_join(t[i], &r);
+    opened += (int)(long)r;
+  }
+  close(fd);
+  fprintf(stderr, "opened=%d stat=%d\n", opened, found());
+}
+
 static void on_timer(int sig) {
   int kept = errno;
   (void)sig;
@@ -118,6 +161,13 @@ int main(int argc, char **argv) {
     execve("/usr/bin/denied", args, environ);
     printf("exec=%d stat=%d\n", errno, found());
   }
+  if (!strcmp(mode, "exec-data")) {
+    execve("/usr/bin/data", args, environ);
+    printf("data=%d\n", errno);
+    execve("/usr/bin", args, environ);
+    printf("folder=%d stat=%d\n", errno, found());
+  }
+  if (!strcmp(mode, "waiting")) waiting(args);
   if (!strcmp(mode, "exec-signals")) {
     struct sigaction sa = {.sa_handler = on_timer, .sa_flags = SA_RESTART};
     struct itimerval every = {{0, 100}, {0, 100}};
@@ -164,6 +214,42 @@ void _start(void) {
 }
 """
 
+FAILING_WRITES = r"""
+#define _GNU_SOURCE
+#include <errno.h>
+#include <stdlib.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+
+ssize_t pwrite(int fd, const void *buf, size_t len, off_t off) {
+  if (off == 64 && len >= 56) {
+    syscall(SYS_pwrite64, fd, buf, len / 112 * 56, off);
+    errno = EIO;
+    return -1;
+  }
+  return syscall(SYS_pwrite64, fd, buf, len, off);
+}
+ssize_t pwrite64(int fd, const void *buf, size_t len, off_t off) { return pwrite(fd, buf, len, off); }
+"""
+
+SPAWNER = r"""
+#include <errno.h>
+#include <spawn.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+extern char **environ;
+int main(int argc, char **argv) {
+  pid_t child;
+  if (argc > 2 && !strcmp(argv[1], "spawn")) printf("%d\n", posix_spawn(&child, argv[2], NULL, NULL, argv + 2, environ));
+  else {
+    execve(argv[2], argv + 2, environ);
+    printf("%d\n", errno);
+  }
+  return 0;
+}
+"""
+
 RECORDER = """#!/bin/sh
 echo "self=$0"
 for a in "$@"; do echo "arg=$a"; done
@@ -185,6 +271,10 @@ class NativeHookStaticPathsTest(unittest.TestCase):
         (tmp / "preloader.c").write_text(PRELOADER)
         cls.launcher = tmp / "launcher"
         subprocess.run([cls.cc, "-O1", "-o", str(cls.launcher), str(tmp / "launcher.c")], check=True)
+        for name, source, flags in (("spawner", SPAWNER, []), ("failing.so", FAILING_WRITES, ["-shared", "-fPIC"])):
+            (tmp / f"{name}.c").write_text(source)
+            subprocess.run([cls.cc, "-O1", *flags, "-o", str(tmp / name), str(tmp / f"{name}.c")], check=True)
+        cls.spawner, cls.failing = tmp / "spawner", tmp / "failing.so"
         cls.built = {}
         for kind, flag in (("static", "-static"), ("static-pie", "-static-pie")):
             cls.built[kind] = tmp / f"built-{kind}"
@@ -217,15 +307,16 @@ class NativeHookStaticPathsTest(unittest.TestCase):
         program.chmod(0o755)
         return program
 
-    def start(self, program, *args, **extra):
+    def start(self, program, *args, errors=subprocess.DEVNULL, **extra):
         env = {k: v for k, v in os.environ.items() if not k.startswith(("DDNATV_", "LD_"))}
         guest = {"DDNATV_ROOT": str(self.root), "LD_PRELOAD": str(self.hook), **extra}
         emulator = [*self.prefix, *(part for k, v in guest.items() for part in ("-E", f"{k}={v}"))]
         for command in ([str(self.launcher), str(program), *args], [str(program), *args]):
             ran = subprocess.run([*emulator, *command], stdin=subprocess.DEVNULL, text=True,
-                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, timeout=120)
+                                 stdout=subprocess.PIPE, stderr=errors, env=env, timeout=120)
             if self.child_exec:
                 break
+        self.last = ran.stdout
         return ran
 
     def each_kind(self):
@@ -267,6 +358,38 @@ class NativeHookStaticPathsTest(unittest.TestCase):
         for program in self.each_kind():
             with self.subTest(program.name):
                 self.assertEqual(self.start(program, "exec-denied").stdout.splitlines(), ["exec=13 stat=1"])
+
+    def test_a_file_that_is_no_program_is_reported(self):
+        data = self.root / "usr/bin/data"
+        data.write_text("echo hello\n")
+        data.chmod(0o755)
+        for program in self.each_kind():
+            with self.subTest(program.name):
+                self.assertEqual(self.start(program, "exec-data").stdout.splitlines(), ["data=8", "folder=13 stat=1"])
+
+    def test_calls_go_on_while_many_threads_wait_in_theirs(self):
+        for program in self.each_kind():
+            with self.subTest(program.name):
+                pipe = self.root / "tmp/pipe"
+                if pipe.exists():
+                    pipe.unlink()
+                self.assertEqual(self.start(program, "waiting", errors=subprocess.STDOUT).stdout.splitlines()[-1:],
+                                 ["opened=70 stat=1"])
+                lines = [line for line in self.last.splitlines() if line.startswith(("stat=", "spawns=", "fork="))]
+                self.assertEqual(lines, ["stat=1", "spawns=70", "fork=5"])
+
+    def test_a_program_left_half_changed_is_not_started(self):
+        for way in ("exec", "spawn"):
+            for program in self.each_kind():
+                with self.subTest(way=way, kind=program.name):
+                    before = program.read_bytes()
+                    env = {"DDNATV_ROOT": str(self.root), "LD_PRELOAD": f"{self.failing}:{self.hook}"}
+                    emulator = [*self.prefix, *(part for k, v in env.items() for part in ("-E", f"{k}={v}"))]
+                    ran = subprocess.run([*emulator, str(self.spawner), way, str(program), "files"], text=True,
+                                         capture_output=True, timeout=60)
+                    self.assertEqual(ran.stdout, "5\n")
+                    self.assertNotEqual(program.read_bytes(), before)
+                    self.assertIn("open=inside", self.start(program, "files").stdout)
 
     def test_a_signal_during_a_start_keeps_its_path(self):
         denied = self.root / "usr/bin/denied"

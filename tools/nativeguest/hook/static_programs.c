@@ -285,10 +285,12 @@ static void static_marker(const struct stat *st, char *buf, size_t size) {
 // already handled (marked by an extended attribute that holds its size and modification time) costs
 // one fstat and one getxattr; without extended attributes it is scanned again each time. Returns the
 // number of patched calls, 0 when there was nothing to do, -1 when the file could not be handled
-// (it is then started as it is).
+// (it is then started as it is), DDNATV_STATIC_UNSAFE when it was left half changed.
 // go_only: leave the file alone unless it is an AArch64 Go program. That is for a program that asks for
 // Android's linker (GOOS=android): it is started like the dynamic ones, but it makes its own system
 // calls, so it gets the code of the static Go programs (#42).
+#define DDNATV_STATIC_UNSAFE (-2)
+
 static int static_marker_matches(int fd, const char *marker) {
     char seen[PATH_MAX + 96];
     ssize_t len = fgetxattr(fd, DDNATV_STATIC_XATTR, seen, sizeof(seen) - 1);
@@ -391,7 +393,8 @@ static int prepare_static_program_ex(const char *path, int go_only) {
     if (made_writable) fchmod(fd, st.st_mode & 07777);
 #ifdef DDNATV_HAVE_GOSYS
     if (total >= 0 && machine == EM_AARCH64) {
-        if (fstat(fd, &st) != 0 || prepare_libc_program(fd, path, &st) < 0) total = -1;
+        int added = fstat(fd, &st) != 0 ? -1 : prepare_libc_program(fd, path, &st);
+        if (added < 0) total = added;
     }
 #endif
     if (total >= 0) {
