@@ -24,6 +24,7 @@
 #define MAX_HANDLES 64
 #define MAX_UP 32
 #define MAX_ALIASES 4
+#define NAME_BLOCK_SIZE 4096
 #define FUSE_MAGIC 0x65735546
 #define WATCHED (IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO | IN_DELETE_SELF | IN_MOVE_SELF | IN_ATTRIB | IN_ONLYDIR)
 #define ABOVE (IN_DELETE_SELF | IN_MOVE_SELF | IN_ATTRIB | IN_ONLYDIR | IN_MASK_ADD)
@@ -50,6 +51,12 @@ struct entry {
   char *name;
 };
 
+struct name_block {
+  struct name_block *next;
+  size_t used, cap;
+  char data[];
+};
+
 struct listing {
   dev_t dev;
   ino_t ino;
@@ -65,6 +72,8 @@ struct listing {
   int blind;
   size_t n, cap;
   struct entry *e;
+  struct name_block *names, *names_tail;
+  size_t names_used, name_bytes;
   uint32_t *idx;
   size_t idx_mask;
   size_t non_ascii_count;
@@ -197,9 +206,17 @@ static void idx_reset(struct listing *l) {
   l->idx_non_ascii = 0;
 }
 
+static void free_name_blocks(struct name_block *block) {
+  while (block) {
+    struct name_block *next = block->next;
+    free(block);
+    block = next;
+  }
+}
+
 static void destroy(struct listing *l) {
-  for (size_t i = 0; i < l->n; i++) free(l->e[i].name);
   free(l->e);
+  free_name_blocks(l->names);
   free(l->idx);
   free(l->recs);
   free(l->where);
@@ -377,6 +394,65 @@ static int idx_ensure(struct listing *l) {
   return 1;
 }
 
+static char *store_name(struct listing *l, const char *name, size_t namelen) {
+  size_t need = namelen + 1;
+  struct name_block *block = l->names_tail;
+  if (block == NULL || block->cap - block->used < need) {
+    size_t cap = need > NAME_BLOCK_SIZE ? need : NAME_BLOCK_SIZE;
+    if (cap > SIZE_MAX - sizeof(*block)) return NULL;
+    block = malloc(sizeof(*block) + cap);
+    if (block == NULL) return NULL;
+    block->next = NULL;
+    block->used = 0;
+    block->cap = cap;
+    if (l->names_tail) l->names_tail->next = block;
+    else l->names = block;
+    l->names_tail = block;
+  }
+  char *copy = block->data + block->used;
+  memcpy(copy, name, need);
+  block->used += need;
+  l->names_used += need;
+  return copy;
+}
+
+static int compact_names(struct listing *l) {
+  if (l->names_used <= l->name_bytes * 2 + NAME_BLOCK_SIZE) return 0;
+
+  struct name_block **link = &l->names;
+  struct name_block *tail = NULL;
+  size_t i = 0, used = 0;
+  while (*link) {
+    struct name_block *block = *link;
+    size_t write = 0;
+    uintptr_t start = (uintptr_t)block->data;
+    uintptr_t end = start + block->cap;
+
+    while (i < l->n) {
+      uintptr_t name = (uintptr_t)l->e[i].name;
+      if (name < start || name >= end) break;
+      size_t need = (size_t)l->e[i].namelen + 1;
+      memmove(block->data + write, l->e[i].name, need);
+      l->e[i].name = block->data + write;
+      write += need;
+      i++;
+    }
+
+    block->used = write;
+    if (write == 0) {
+      *link = block->next;
+      free(block);
+      continue;
+    }
+    used += write;
+    tail = block;
+    link = &block->next;
+  }
+  l->names_tail = tail;
+  l->names_used = used;
+  return 0;
+}
+
 static int push(struct listing *l, ino_t ino, unsigned char type, const char *name) {
   size_t namelen;
   int ascii;
@@ -384,15 +460,16 @@ static int push(struct listing *l, ino_t ino, unsigned char type, const char *na
   if (namelen > UINT16_MAX) return -1;
   if (l->n == l->cap) {
     size_t cap = l->cap ? l->cap * 2 : 256;
+    if (cap > SIZE_MAX / sizeof(*l->e)) return -1;
     struct entry *e = realloc(l->e, cap * sizeof(*e));
     if (e == NULL) return -1;
     l->e = e;
     l->cap = cap;
   }
-  char *copy = malloc(namelen + 1);
+  char *copy = store_name(l, name, namelen);
   if (copy == NULL) return -1;
-  memcpy(copy, name, namelen + 1);
   l->e[l->n++] = (struct entry){ino, h, (uint16_t)namelen, type, (unsigned char)ascii, copy};
+  l->name_bytes += namelen + 1;
   if (!ascii) l->non_ascii_count++;
   return 0;
 }
@@ -1087,9 +1164,13 @@ static int patch(struct side *s, int what, uint32_t event, int ok, int error, co
   } else if (exact < l->n) {
     *m = (struct made){1, l->e[exact].ino, l->e[exact].type};
     if (!l->e[exact].ascii) l->non_ascii_count--;
-    free(l->e[exact].name);
+    l->name_bytes -= (size_t)l->e[exact].namelen + 1;
     memmove(&l->e[exact], &l->e[exact + 1], (l->n - exact - 1) * sizeof(l->e[0]));
     l->n--;
+    if (compact_names(l) != 0) {
+      drop(slot);
+      return 0;
+    }
     idx_reset(l);
     l->idx_disabled = 0;
   } else {

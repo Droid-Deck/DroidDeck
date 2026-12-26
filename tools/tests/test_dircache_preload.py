@@ -1044,7 +1044,7 @@ int main(void) {
   /* Verify removal invalidates idx and subsequent lookup rebuilds cleanly */
   find_entry(l, "Shader_0250.bin", 0, &exact, &folded);
   assert(exact < l->n);
-  free(l->e[exact].name);
+  l->name_bytes -= (size_t)l->e[exact].namelen + 1;
   memmove(&l->e[exact], &l->e[exact + 1], (l->n - exact - 1) * sizeof(l->e[0]));
   l->n--;
   idx_reset(l);
@@ -1068,6 +1068,26 @@ int main(void) {
   h = folded_hash_len("zzzzzzz", &nl, &asc);
   assert(named(clustered, "zzzzzzz", nl, h) == 0);
   destroy(clustered);
+
+  /* Reclaim stale arena storage after many removals without invalidating live names. */
+  struct listing *arena = calloc(1, sizeof(*arena));
+  assert(arena != NULL);
+  for (int i = 0; i < 400; i++) {
+    char name[48];
+    snprintf(name, sizeof(name), "arena_name_with_padding_%04d.bin", i);
+    assert(push(arena, (ino_t)(30000 + i), DT_REG, name) == 0);
+  }
+  for (int i = 0; i < 300; i++) arena->name_bytes -= (size_t)arena->e[i].namelen + 1;
+  memmove(arena->e, arena->e + 300, (arena->n - 300) * sizeof(arena->e[0]));
+  arena->n -= 300;
+  assert(compact_names(arena) == 0);
+  assert(arena->names_used <= arena->name_bytes * 2 + NAME_BLOCK_SIZE);
+  for (size_t i = 0; i < arena->n; i++) {
+    char expected[48];
+    snprintf(expected, sizeof(expected), "arena_name_with_padding_%04zu.bin", i + 300);
+    assert(strcmp(arena->e[i].name, expected) == 0);
+  }
+  destroy(arena);
 
   destroy(l);
   return 0;
