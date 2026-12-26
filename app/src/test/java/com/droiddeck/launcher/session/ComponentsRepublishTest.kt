@@ -498,7 +498,7 @@ class ComponentsRepublishTest {
           assertEquals(log.readText(), 0, process.exitValue())
         } finally { if (process.isAlive) process.destroyForcibly() }
       }
-      run(generator.path, steam.path)
+      run("python3", generator.path, steam.path)
       val wrapper = File(tool, "droiddeck-proton-wrap")
       wrapper.writeText(wrapper.readText().replace("/usr/local/bin/droiddeck-game-env", "/bin/true"))
       val console = File(ComponentsManager.steamLogs(context), "console_log.txt")
