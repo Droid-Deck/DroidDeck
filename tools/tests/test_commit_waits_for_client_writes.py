@@ -115,9 +115,13 @@ static struct { unsigned replaced; } g_pace;
 static struct { unsigned commit_waits, commit_wait_limits; int64_t commit_wait_ns, commit_wait_max_ns; } g_perf;
 static int logged;
 static void droiddeck_log(const char *tag, const char *fmt, ...) { (void)tag; (void)fmt; logged++; }
-static int state_allocations;
+static int state_allocations, fail_next_state_malloc;
 static void *test_calloc(size_t n, size_t size) { state_allocations++; return calloc(n, size); }
-static void *test_malloc(size_t size) { state_allocations++; return malloc(size); }
+static void *test_malloc(size_t size) {
+    state_allocations++;
+    if (fail_next_state_malloc) { fail_next_state_malloc = 0; return NULL; }
+    return malloc(size);
+}
 #define calloc test_calloc
 #define malloc test_malloc
 static void send_buffer_release(struct wl_resource *r) { r->released++; }
@@ -189,8 +193,8 @@ int main(void) {
     wl_list_init(&surf.pending_frames); wl_list_init(&surf.pending_feedback);
     wl_list_init(&surf.pending_buffer_destroy.link);
     surf.waiting_fd = -1;
-    struct dmabuf_buffer d1 = {{10, -1}, 1, 0}, d2 = {{11, -1}, 1, 0}, d3 = {{12, -1}, 1, 0}, dz = {{13, -1}, 1, 1};
-    struct wl_resource b1 = {.db = &d1}, b2 = {.db = &d2}, b3 = {.db = &d3}, bz = {.db = &dz};
+    struct dmabuf_buffer d1 = {{10, -1}, 1, 0}, d2 = {{11, -1}, 1, 0}, d3 = {{12, -1}, 1, 0}, dz = {{13, -1}, 1, 1}, d4 = {{16, -1}, 1, 0};
+    struct wl_resource b1 = {.db = &d1}, b2 = {.db = &d2}, b3 = {.db = &d3}, bz = {.db = &dz}, b4 = {.db = &d4};
 
     ready[10] = 1;
     attach(&b1); frame(); commit();
@@ -250,7 +254,13 @@ int main(void) {
     g_zero_copy_shown = &surf;
     attach(&bz); surf.pending_frame_acquire.fd_plus_one = 15; commit();
     CHECK(applies == 8 && !surf.waiting && g_unwaited == &surf, "a game on its layer is not held");
-    g_zero_copy_shown = g_unwaited = NULL;
+    g_zero_copy_shown = NULL;
+    ready[16] = 0;
+    fail_next_state_malloc = 1;
+    attach(&b4); commit();
+    CHECK(applies == 9 && applied_buffer == &b4 && !surf.waiting && g_unwaited == &surf,
+          "allocation failure preserves deferred settling for the replacement");
+    g_unwaited = NULL;
     applies = 6;
     ready[13] = 0;
 
