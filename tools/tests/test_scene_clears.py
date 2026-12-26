@@ -141,6 +141,7 @@ def build_harness(source, folder, compiler, headers, sanitize=False):
         declarations.append(queued.group())
     for name in ("SCENE_FMT", "HDR_FMT", "FG_HDR_FMT", "BLACK_DIM"):
         declarations.append(re.search(r"^#define " + name + r" .+$", source, re.MULTILINE).group())
+    declarations.append("static const struct vkp_draw *g_split_draws;\nstatic int g_split_draw_count;")
     (folder / "present_types.inc").write_text("\n".join(declarations))
     names = ["static int foreign_image(", "int vkp_image_is_dmabuf(", "static int record_bars_clear(", "static void release_external_client_image(",
              "static void release_external_client_draws(", "static int map_draw(",

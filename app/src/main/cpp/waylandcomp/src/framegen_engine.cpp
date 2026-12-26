@@ -15,6 +15,7 @@
 #include "lsfg/lsfg_vkd.h"
 #include "ddfg/ddfg_engine.h"
 #include "framegen_zerofg.h"
+#include "npu/npu_fg_engine.h"
 
 #include <zerofg/inline_pacer.h>
 extern "C" {
@@ -125,7 +126,7 @@ void applyT2CallbacksToLsfg() {
     X(CreateCommandPool) X(DestroyCommandPool) X(AllocateCommandBuffers)                    \
     X(FreeCommandBuffers) X(BeginCommandBuffer) X(EndCommandBuffer) X(ResetCommandBuffer)   \
     X(CmdBlitImage) X(CmdCopyBufferToImage) X(CmdCopyImageToBuffer) X(FreeDescriptorSets)   \
-    X(FlushMappedMemoryRanges)                                                              \
+    X(FlushMappedMemoryRanges) X(CmdPushConstants) X(GetAndroidHardwareBufferPropertiesANDROID) \
     X(GetDeviceQueue) X(CreateQueryPool) X(DestroyQueryPool) X(CmdResetQueryPool)           \
     X(CmdWriteTimestamp) X(GetQueryPoolResults)
 
@@ -235,6 +236,7 @@ void fge_device_ready(PFN_vkGetInstanceProcAddr gipa, VkInstance inst, VkPhysica
 }
 
 void fge_device_lost(void) {
+    npufg::deviceLost();
     g_lsfg.reset();
     if (g_ddfg) {
         if (g_ddfg->destroy()) g_ddfg.reset();
@@ -262,6 +264,7 @@ void fge_device_lost(void) {
 
 int fge_caps_ok(int kind) {
     if (!g_ready) return 0;
+    if (kind == 3) return npufg::capsOk() ? 1 : 0;
     if (kind == 2) return g_zero_enabled && zfg_caps_ok();
     if (kind == 1) return g_caps.storageOnSwapchainFormat ? 1 : 0;
     return g_caps.supported() ? 1 : 0;
@@ -270,6 +273,7 @@ int fge_caps_ok(int kind) {
 int fge_engine_available(int kind) { return fge_caps_ok(kind); }
 
 const char *fge_caps_reason(int kind) {
+    if (kind == 3) return npufg::capsReason();
     if (kind == 2 && !g_zero_enabled)
         return "ZeroFG requires Vulkan 1.3, synchronization2 and extended storage-image formats";
     if (kind == 2) return zfg_caps_reason();
@@ -277,6 +281,7 @@ const char *fge_caps_reason(int kind) {
 }
 
 int fge_format_ok(int kind, VkFormat fmt) {
+    if (kind == 3) return npufg::formatOk(fmt) ? 1 : 0;
     if (kind == 2) return zfg_format_ok(fmt);
     if (!g_ready || !g_table.GetPhysicalDeviceFormatProperties || fmt == VK_FORMAT_UNDEFINED) return 0;
     return lsfg::probeStorageFormat(g_table, g_pd, fmt) && lsfg::probeLinearBlit(g_table, g_pd, fmt) ? 1 : 0;
@@ -286,6 +291,12 @@ int fge_start(int kind, const char *cache_path) {
     fge_stop();
     fge_pacer_reset();
     if (!g_ready) return -1;
+    if (kind == 3) {
+        if (!npufg::start(&g_table, g_dev, g_pd, g_queue, g_qfam)) return -1;
+        g_kind = 3;
+        std::snprintf(g_build, sizeof(g_build), "RIFE 4.15-lite 288x160 on Hexagon");
+        return 0;
+    }
     if (kind == 2) {
         if (!g_zero_enabled || !zfg_start()) {
             ELOGE("ZeroFG engine init failed");
@@ -330,6 +341,7 @@ int fge_start(int kind, const char *cache_path) {
 }
 
 void fge_stop(void) {
+    if (g_kind == 3) npufg::stop();
     if ((g_kind == 0 || g_kind == 2) && g_table.DeviceWaitIdle && g_dev)
         g_table.DeviceWaitIdle(g_dev);
 
@@ -353,6 +365,7 @@ void fge_stop(void) {
 }
 
 int fge_unavailable(void) {
+    if (g_kind == 3) return npufg::unavailable() ? 1 : 0;
     if (g_kind == 2) return zfg_unavailable();
     if (g_kind == 1) return g_ddfg && g_ddfg->unavailable() ? 1 : 0;
     return g_lsfg && g_lsfg->unavailable() ? 1 : 0;
@@ -361,6 +374,7 @@ int fge_unavailable(void) {
 int fge_configure(uint32_t multiplier, uint32_t target_fps, float flow_scale, float refresh_hz,
                   int model, int perf_preset) {
     if (multiplier < 2) multiplier = 2;
+    if (g_kind == 3) return npufg::configure(multiplier, target_fps, refresh_hz) ? 1 : 0;
     if (g_kind == 2) { zfg_configure(multiplier, refresh_hz); return 1; }
     if (g_kind == 1) return g_ddfg && g_ddfg->configure(multiplier, target_fps, refresh_hz, model, perf_preset, flow_scale) ? 1 : 0;
     if (!g_lsfg) return 0;
@@ -370,6 +384,7 @@ int fge_configure(uint32_t multiplier, uint32_t target_fps, float flow_scale, fl
 }
 
 int fge_prepare(uint32_t w, uint32_t h, VkFormat fmt) {
+    if (g_kind == 3) return npufg::prepare(w, h, fmt) ? 1 : 0;
     if (g_kind == 2) return zfg_prepare(w, h, fmt);
     if (g_kind == 1) return g_ddfg && g_ddfg->prepare(w, h, fmt) ? 1 : 0;
     if (!g_lsfg) return 0;
@@ -378,6 +393,7 @@ int fge_prepare(uint32_t w, uint32_t h, VkFormat fmt) {
 }
 
 uint32_t fge_plan(uint32_t capacity, uint64_t source_frames, float presented_rate) {
+    if (g_kind == 3) return npufg::plan(capacity);
     if (g_kind == 2) return zfg_plan(capacity, source_frames);
     if (g_kind == 1) return g_ddfg ? g_ddfg->plan(capacity) : 0;
     if (!g_lsfg) return 0;
@@ -385,18 +401,21 @@ uint32_t fge_plan(uint32_t capacity, uint64_t source_frames, float presented_rat
     return g_lsfg->plan(capacity, source_frames);
 }
 
-void fge_process(VkCommandBuffer cmd, VkImage source, VkImageView source_view,
-                 uint32_t w, uint32_t h, VkFormat fmt, uint64_t sequence, uint32_t gens) {
+int fge_process(VkCommandBuffer cmd, VkImage source, VkImageView source_view,
+                uint32_t w, uint32_t h, VkFormat fmt, uint64_t sequence, uint32_t gens) {
+    if (g_kind == 3) return npufg::process(cmd, source, source_view, w, h, fmt, sequence, gens);
     if (g_kind == 2) {
         zfg_process(cmd, source, source_view, w, h, fmt, sequence, gens);
-        return;
+        return 0;
     }
-    if (g_kind == 1) { if (g_ddfg) g_ddfg->process(cmd, source, w, h, gens); return; }
+    if (g_kind == 1) { if (g_ddfg) g_ddfg->process(cmd, source, w, h, gens); return 0; }
     if (g_lsfg) g_lsfg->process(cmd, source, w, h, gens);
+    return 0;
 }
 
 int fge_generate(VkCommandBuffer cmd, uint32_t g, uint32_t count, VkImage img, VkImageView view,
                  uint32_t w, uint32_t h) {
+    if (g_kind == 3) return npufg::generate(cmd, g, count, img, view, w, h);
     // ZeroFG copies the real frame into the target itself when it cannot interpolate.
     if (g_kind == 2) { zfg_generate(cmd, g, count, img, view, w, h); return 1; }
     if (g_kind == 1) return g_ddfg && g_ddfg->generateInto(cmd, g, count, img, view, w, h);
@@ -468,10 +487,12 @@ void fge_timing_completed(void) {
 
 void fge_timing_aborted(void) {
     if (g_kind == 1 && g_ddfg) g_ddfg->timingAborted();
+    else if (g_kind == 3) npufg::timingAborted();
 }
 
 void fge_telemetry(float *accepted, float *source_rate, float *thermal) {
     *accepted = 0.0f; *source_rate = 0.0f; *thermal = -1.0f;
+    if (g_kind == 3) { npufg::telemetry(accepted, source_rate, thermal); return; }
     if (g_kind == 0 && g_lsfg) {
         *accepted = (float)g_lsfg->acceptedGenerations();
         *source_rate = g_lsfg->sourceRate();
@@ -483,6 +504,10 @@ void fge_telemetry(float *accepted, float *source_rate, float *thermal) {
 
 void fge_configure_lsfg_npu(int on, const char *dsp_dir, const char *params_dir) {
     if (g_kind == 0 && g_lsfg) g_lsfg->configureNpu(on != 0, dsp_dir, params_dir);
+}
+
+void fge_configure_npu_fg(const char *data_dir, const char *graph_path, const char *arch, int system_runtime) {
+    npufg::configure(data_dir, graph_path, arch, system_runtime != 0);
 }
 
 int fge_lsfg_npu_active(void) { return g_kind == 0 && g_lsfg && g_lsfg->npuActive() ? 1 : 0; }
@@ -583,7 +608,7 @@ void fge_frame_done(void) { if (g_kind == 0 && g_lsfg) g_lsfg->frameDone(); }
 void fge_idle(void) { if (g_kind == 0 && g_lsfg) g_lsfg->idle(); }
 
 const char *fge_engine_name(int kind) {
-    return kind == 2 ? "ZeroFG" : kind == 1 ? "DD-FG Native" : "LSFG Native";
+    return kind == 3 ? "NPU FrameGen" : kind == 2 ? "ZeroFG" : kind == 1 ? "DD-FG Native" : "LSFG Native";
 }
 const char *fge_build_info(void) {
     /* ZeroFG can move from Auto to Compat after start (a failed Resize), so its label is read when shown. */

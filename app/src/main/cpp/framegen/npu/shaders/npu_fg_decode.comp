@@ -1,0 +1,56 @@
+#version 450
+// Decodes RIFE's 288x160 FP16 bidirectional flow and uint8 blend mask into a pair of sampled textures.
+// Adapted from Vela's decode_rife.comp / decode_mlfi_s1.comp (GPL-3.0).
+
+layout(local_size_x = 16, local_size_y = 8) in;
+layout(set = 0, binding = 0, std430) readonly buffer FlowRaw {
+    uvec4 data[];
+} uFlowIn;
+layout(set = 0, binding = 1, std430) readonly buffer MaskRaw {
+    uint data[];
+} uMask;
+layout(set = 0, binding = 2, rgba16f) writeonly uniform image2D uFlowTex;
+layout(set = 0, binding = 3, rgba8) writeonly uniform image2D uWeightsTex;
+
+layout(push_constant) uniform PC {
+    int gridW;
+    int gridH;
+    float maskK;
+    int pad;
+} pc;
+
+vec4 decodeFlow(uvec2 raw, vec2 inv) {
+    vec2 f0 = unpackHalf2x16(raw.x);
+    vec2 f1 = unpackHalf2x16(raw.y);
+    if (any(isnan(f0)) || any(isinf(f0))) f0 = vec2(0.0);
+    if (any(isnan(f1)) || any(isinf(f1))) f1 = vec2(0.0);
+    return vec4(f0 * inv, f1 * inv);
+}
+
+vec4 decodeWeight(float m) {
+    if (isnan(m) || isinf(m)) return vec4(0.0);
+    float mc = clamp(m, 0.0, 1.0);
+    float k = pc.maskK > 0.0 ? pc.maskK : 1.0;
+    mc = (mc * k) / (1.0 + mc * (k - 1.0));
+    return vec4(0.0, 0.0, mc, 1.0 - mc);
+}
+
+void main() {
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    int quadW = pc.gridW >> 2;
+    if (gid.x >= quadW || gid.y >= pc.gridH) return;
+    uint q = uint(gid.y) * uint(quadW) + uint(gid.x);
+    vec4 m = unpackUnorm4x8(uMask.data[q]);
+    uvec4 f01 = uFlowIn.data[q * 2u + 0u];
+    uvec4 f23 = uFlowIn.data[q * 2u + 1u];
+    vec2 inv = vec2(1.0 / float(pc.gridW), 1.0 / float(pc.gridH));
+    int x0 = gid.x * 4;
+    imageStore(uWeightsTex, ivec2(x0 + 0, gid.y), decodeWeight(m.x));
+    imageStore(uWeightsTex, ivec2(x0 + 1, gid.y), decodeWeight(m.y));
+    imageStore(uWeightsTex, ivec2(x0 + 2, gid.y), decodeWeight(m.z));
+    imageStore(uWeightsTex, ivec2(x0 + 3, gid.y), decodeWeight(m.w));
+    imageStore(uFlowTex, ivec2(x0 + 0, gid.y), decodeFlow(f01.xy, inv));
+    imageStore(uFlowTex, ivec2(x0 + 1, gid.y), decodeFlow(f01.zw, inv));
+    imageStore(uFlowTex, ivec2(x0 + 2, gid.y), decodeFlow(f23.xy, inv));
+    imageStore(uFlowTex, ivec2(x0 + 3, gid.y), decodeFlow(f23.zw, inv));
+}

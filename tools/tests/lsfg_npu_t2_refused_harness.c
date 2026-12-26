@@ -64,8 +64,9 @@ uint32_t fge_plan(uint32_t capacity, uint64_t source_frames, float presented_rat
     (void)source_frames; (void)presented_rate; n.engine++;
     return capacity < eng_mult - 1 ? capacity : eng_mult - 1;
 }
-void fge_process(VkCommandBuffer c, VkImage s, VkImageView v, uint32_t w, uint32_t h, VkFormat f, uint64_t q, uint32_t g) {
+int fge_process(VkCommandBuffer c, VkImage s, VkImageView v, uint32_t w, uint32_t h, VkFormat f, uint64_t q, uint32_t g) {
     (void)c; (void)s; (void)v; (void)w; (void)h; (void)f; (void)q; (void)g; assert(!"the NPU path does not draw here");
+    return 0;
 }
 int fge_generate(VkCommandBuffer c, uint32_t g, uint32_t k, VkImage i, VkImageView v, uint32_t w, uint32_t h) {
     (void)c; (void)g; (void)k; (void)i; (void)v; (void)w; (void)h; assert(!"the NPU path does not draw here");
@@ -86,6 +87,9 @@ void fge_pacer_last(uint32_t *skipped, int *held) { *skipped = 0; *held = 0; }
 void fge_pacer_shown(int64_t planned_ns, int64_t shown_ns) { (void)planned_ns; (void)shown_ns; n.engine++; }
 void fge_pacer_reset(void) { n.engine++; }
 void fge_telemetry(float *a, float *s, float *t) { (void)a; (void)s; (void)t; n.engine++; }
+void fge_configure_npu_fg(const char *data_dir, const char *graph_path, const char *arch, int system_runtime) {
+    (void)data_dir; (void)graph_path; (void)arch; (void)system_runtime; n.engine++;
+}
 void fge_configure_lsfg_npu(int on, const char *dsp_dir, const char *params_dir) {
     assert(!on || (dsp_dir && params_dir));
     n.engine++; eng_npu = on;
@@ -143,6 +147,7 @@ int vkp_queue_supported(void) { return 1; }
 int vkp_completion_unknown(void) { return 0; }
 int vkp_framegen_wait_idle(void) { return 1; }
 void vkp_effects_forget_image(VkImage img) { (void)img; }
+int vkp_take_split_failure(void) { return 0; }
 VkImageView vkp_effects_framegen_image_view(VkImage img, int w, int h, VkFormat fmt) {
     (void)img; (void)w; (void)h; (void)fmt; return VK_NULL_HANDLE;
 }

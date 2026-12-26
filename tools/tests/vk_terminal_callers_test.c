@@ -114,6 +114,7 @@ VkImage vkp_effects_run(VkCommandBuffer c, VkImage i, int w, int h, int ow, int 
 const void *vkp_framegen_device_features(VkInstance i, PFN_vkGetInstanceProcAddr p, VkPhysicalDevice d) { return NULL; }
 void vkp_framegen_device_ready(VkDevice d, VkQueue q, uint32_t f, int e) {}
 void vkp_framegen_device_lost(void) { ++lost_notifications; }
+void vkp_framegen_split_failed(void) {}
 int vkp_framegen_active(void) { return generated != 0; }
 int vkp_framegen_extra_images(void) { return generated; }
 int vkp_framegen_format_ok(VkFormat f) { return 0; }

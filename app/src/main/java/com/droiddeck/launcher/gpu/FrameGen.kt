@@ -12,6 +12,7 @@ object FrameGen {
     private const val LEGACY_ENGINE_WINFG = "winfg"
     const val ENGINE_LSFG = "lsfg"
     const val ENGINE_ZEROFG = "zerofg"
+    const val ENGINE_NPU = "npu"
 
     private const val DDFG_PERF_PRESET = 3
     private const val DDFG_MODEL = 4
@@ -164,6 +165,7 @@ object FrameGen {
             context.getString(R.string.frame_gen_lsfg_adaptive, mode.target) + npuTag(context, mode)
         mode.engine == ENGINE_LSFG -> context.getString(R.string.frame_gen_lsfg, mode.multiplier) + npuTag(context, mode)
         mode.engine == ENGINE_ZEROFG -> context.getString(R.string.frame_gen_zerofg, mode.multiplier)
+        mode.engine == ENGINE_NPU -> context.getString(R.string.frame_gen_npu, mode.multiplier)
         else -> context.getString(R.string.frame_gen_off)
     }
 
@@ -179,6 +181,12 @@ object FrameGen {
     }
 
     fun prepareApply(context: Context, mode: Mode): PreparedApply {
+        if (mode.engine == ENGINE_NPU) {
+            NpuFgGraph.refresh(context)
+            if (NpuFgGraph.ready(context)) NpuFgGraph.ensureFallback(context)
+            else NpuFgGraph.ensure(context)
+            return PreparedApply(mode)
+        }
         if (mode.engine != ENGINE_LSFG) return PreparedApply(mode)
         val status = Lossless.sync(context)
         val cachePath = Lossless.cacheFile(context)?.absolutePath
@@ -236,6 +244,22 @@ object FrameGen {
             ENGINE_ZEROFG -> {
                 WaylandCompositor.nativeSetFrameGenEngine(WaylandCompositor.FG_ENGINE_ZEROFG)
                 WaylandCompositor.nativeSetFrameGenTuning(FLOW_SCALE_ZEROFG, refreshHz)
+                WaylandCompositor.nativeSetFrameGenArmed(true, mode.multiplier, 0)
+            }
+            ENGINE_NPU -> {
+                val arch = NpuFgGraph.arch(context)
+                val model = NpuFgGraph.modelFile(context)
+                if (!NpuFgGraph.ready(context) || arch == null || model == null) {
+                    WaylandCompositor.nativeSetFrameGenArmed(false, 0, 0)
+                    NpuFgGraph.ensure(context)
+                    return context.getString(R.string.npu_fg_not_ready)
+                }
+                WaylandCompositor.nativeSetNpuFg(
+                    NpuFgGraph.runtimeDir(context).absolutePath, model.absolutePath, arch,
+                    NpuFgGraph.systemRuntime(context),
+                )
+                WaylandCompositor.nativeSetFrameGenEngine(WaylandCompositor.FG_ENGINE_NPU)
+                WaylandCompositor.nativeSetFrameGenTuning(1.0f, refreshHz)
                 WaylandCompositor.nativeSetFrameGenArmed(true, mode.multiplier, 0)
             }
             else -> WaylandCompositor.nativeSetFrameGenArmed(false, 0, 0)

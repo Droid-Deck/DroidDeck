@@ -83,6 +83,11 @@ int vkp_device_lost(void);
  * buffer references and withhold DMA-BUF releases until the app process exits.
  * This terminal state is distinct from genuine device loss. */
 int vkp_completion_unknown(void);
+/* Sends what cmd has recorded, waits for the GPU, and keeps recording into it. 0 = done. */
+int vkp_submit_recorded(VkCommandBuffer cmd);
+int vkp_can_split_frame(void);
+/* Processes a split failure after the caller that saw it has returned. 2: recording resumed for the real frame. */
+int vkp_take_split_failure(void);
 int vkp_device_unusable(void);
 /* Only release or replace frame generation resources after confirmed completion. */
 int vkp_framegen_wait_idle(void);

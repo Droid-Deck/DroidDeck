@@ -67,6 +67,11 @@ class FrameGenTest {
         assertEquals(FrameGen.Mode(FrameGen.ENGINE_LSFG, target = 90), FrameGen.mode(context))
     }
 
+    @Test fun npuEngineRoundTrips() {
+        FrameGen.set(context, FrameGen.Mode(FrameGen.ENGINE_NPU, 3))
+        assertEquals(FrameGen.Mode(FrameGen.ENGINE_NPU, 3), FrameGen.mode(context))
+    }
+
     @Test fun zeroFgModeRoundTrips() {
         FrameGen.set(context, FrameGen.Mode(FrameGen.ENGINE_ZEROFG, 3))
         assertEquals(FrameGen.Mode(FrameGen.ENGINE_ZEROFG, 3), FrameGen.mode(context))

@@ -58,6 +58,7 @@ import com.droiddeck.launcher.core.GameEnvironment
 import com.droiddeck.launcher.core.GameUpscaler
 import com.droiddeck.launcher.core.UpscalerDllScan
 import com.droiddeck.launcher.frontend.Library
+import com.droiddeck.launcher.gpu.NpuFgGraph
 import com.droiddeck.launcher.session.GameEnvironmentStore
 import com.droiddeck.launcher.session.ProtonDefault
 import com.droiddeck.launcher.session.UpscaleComponent
@@ -381,6 +382,40 @@ private fun FilesRows(engine: GameUpscaler.Engine, npu: NpuState) {
 }
 
 @Composable
+private fun RifeModelRow(npu: NpuState) {
+    val appContext = LocalContext.current.applicationContext
+    val state by NpuFgGraph.state.collectAsState()
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { NpuFgGraph.revalidate(appContext) } }
+    val installed by produceState(false, state) {
+        value = withContext(Dispatchers.IO) { NpuFgGraph.modelInstalled(appContext) }
+    }
+    val canFetch = npu == NpuState.READY
+    val hint = if (npu == NpuState.OFF) stringResource(R.string.game_upscaler_npu_off) else null
+    SettingsRow(stringResource(R.string.npu_fg_model), hint) {
+        when (val s = state) {
+            is NpuFgGraph.State.Downloading -> SecondaryButton(
+                stringResource(R.string.npu_fg_downloading, (s.progress * 100).toInt()), enabled = false, fillLevel = s.progress,
+            ) {}
+            else -> Row(
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (installed) TagPill(stringResource(R.string.npu_state_ready), LocalPalette.current.good)
+                if (!installed || s !is NpuFgGraph.State.Ready) {
+                    SecondaryButton(
+                        if (s is NpuFgGraph.State.Failed) stringResource(R.string.npu_fg_failed)
+                        else stringResource(R.string.common_download),
+                        enabled = canFetch,
+                    ) { NpuFgGraph.ensure(appContext) }
+                }
+                if (installed) {
+                    SecondaryButton(stringResource(R.string.common_delete), compact = true) { NpuFgGraph.delete(appContext) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun NpuOverview(
     npu: NpuInfo?, games: List<Library.SteamGame>, choices: Map<String, GameUpscaler.Choice?>, live: NpuLive?,
     onOpen: (String) -> Unit, onGames: () -> Unit,
@@ -416,6 +451,11 @@ private fun NpuOverview(
                 Box(Modifier.fillMaxWidth().height(1.dp).background(pal.line))
                 SettingsRow(stringResource(R.string.npu_status), null) { NpuStatePill(state) }
                 FilesRows(defaultEngine, state)
+            }
+            npu?.arch?.takeIf { NpuFgGraph.packagePath(it) != null }?.let {
+                SettingsGroup(stringResource(R.string.frame_gen_title)) {
+                    RifeModelRow(state)
+                }
             }
         },
         second = {

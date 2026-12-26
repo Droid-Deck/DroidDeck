@@ -1,0 +1,45 @@
+#version 450
+// Packs two RGBA8 frames into the RIFE 4.15-lite fused graph's 288x160 x 7 NHWC uint8 input.
+// Adapted from Vela's pack_rife.comp (GPL-3.0) for DroidDeck's compositor engine.
+
+layout(local_size_x = 16, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D uImg0;
+layout(set = 0, binding = 1) uniform sampler2D uImg1;
+layout(set = 0, binding = 2, std430) writeonly buffer PackOut {
+    uint data[];
+} uOut;
+
+layout(push_constant) uniform PC {
+    int inW;
+    int inH;
+    float t;
+    int pad;
+} pc;
+
+uint pack4(float a, float b, float c, float d) {
+    uvec4 v = uvec4(clamp(vec4(a, b, c, d), 0.0, 1.0) * 255.0 + 0.5);
+    return v.x | (v.y << 8) | (v.z << 16) | (v.w << 24);
+}
+
+void main() {
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    int quadW = pc.inW >> 2;
+    if (gid.x >= quadW || gid.y >= pc.inH) return;
+    uint base = (uint(gid.y) * uint(quadW) + uint(gid.x)) * 7u;
+    vec2 inv = vec2(1.0 / float(pc.inW), 1.0 / float(pc.inH));
+    float t = clamp(pc.t, 0.0, 1.0);
+    vec3 a[4];
+    vec3 b[4];
+    for (int k = 0; k < 4; k++) {
+        vec2 uv = vec2((float(gid.x * 4 + k) + 0.5) * inv.x, (float(gid.y) + 0.5) * inv.y);
+        a[k] = clamp(texture(uImg0, uv).rgb, 0.0, 1.0);
+        b[k] = clamp(texture(uImg1, uv).rgb, 0.0, 1.0);
+    }
+    uOut.data[base + 0u] = pack4(a[0].r, a[0].g, a[0].b, b[0].r);
+    uOut.data[base + 1u] = pack4(b[0].g, b[0].b, t, a[1].r);
+    uOut.data[base + 2u] = pack4(a[1].g, a[1].b, b[1].r, b[1].g);
+    uOut.data[base + 3u] = pack4(b[1].b, t, a[2].r, a[2].g);
+    uOut.data[base + 4u] = pack4(a[2].b, b[2].r, b[2].g, b[2].b);
+    uOut.data[base + 5u] = pack4(t, a[3].r, a[3].g, a[3].b);
+    uOut.data[base + 6u] = pack4(b[3].r, b[3].g, b[3].b, t);
+}

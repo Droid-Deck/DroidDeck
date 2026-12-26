@@ -181,7 +181,11 @@ static VkCommandBuffer g_cmds[MAX_PRESENTS];
 static VkSemaphore g_acqs[MAX_PRESENTS];
 static VkSemaphore *g_rnds;
 static uint32_t g_rnd_count;
-static VkFence g_fence;
+static VkFence g_fence, g_split_fence;
+enum { SPLIT_FAILURE_NONE = 0, SPLIT_FAILURE_DROP = 1, SPLIT_FAILURE_LOST = 2, SPLIT_FAILURE_REAL = 3 };
+static int g_split_failure;
+static const struct vkp_draw *g_split_draws;
+static int g_split_draw_count;
 static int g_swap_extra;
 #define SCENE_FMT VK_FORMAT_R8G8B8A8_UNORM
 static VkPhysicalDeviceMemoryProperties g_memprops;
@@ -1092,6 +1096,7 @@ static int dev_init_once(void) {
     g_vk.AllocateCommandBuffers(g_dev, &cai, g_cmds);
     VkFenceCreateInfo fci = {.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
     g_vk.CreateFence(g_dev, &fci, NULL, &g_fence);
+    if (g_vk.CreateFence(g_dev, &fci, NULL, &g_split_fence) != VK_SUCCESS) g_split_fence = VK_NULL_HANDLE;
 
     vkp_effects_bind_device(g_dev, g_pd, &g_memprops);
     vkp_cardboard_bind_device(g_dev, &g_memprops);
@@ -1227,7 +1232,8 @@ static void release_lost_device(void) {
     memset(g_flight, 0, sizeof(g_flight));
     g_flights_state = g_unsettled = 0;
     if (g_fence) g_vk.DestroyFence(g_dev, g_fence, NULL);
-    g_fence = VK_NULL_HANDLE;
+    if (g_split_fence) g_vk.DestroyFence(g_dev, g_split_fence, NULL);
+    g_fence = g_split_fence = VK_NULL_HANDLE;
     if (g_pool) g_vk.DestroyCommandPool(g_dev, g_pool, NULL);
     g_pool = VK_NULL_HANDLE;
     memset(g_cmds, 0, sizeof(g_cmds));
@@ -2838,6 +2844,61 @@ static const char *vk_result_name(VkResult r) {
 }
 
 
+int vkp_can_split_frame(void) { return g_split_fence != VK_NULL_HANDLE; }
+
+/* Sends what cmd has recorded, waits for the GPU to finish it, and goes on recording into the same cmd.
+ * The caller has already returned the frame's client images to their owners; the remaining work only uses
+ * the compositor's own images and the swapchain. */
+int vkp_submit_recorded(VkCommandBuffer cmd) {
+    const VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1,
+                             .pCommandBuffers = &cmd};
+    const VkCommandBufferBeginInfo bi = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+                                         .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+    if (!g_split_fence) { g_split_failure = SPLIT_FAILURE_DROP; return -1; }
+    VkResult r = g_vk.EndCommandBuffer(cmd);
+    if (r != VK_SUCCESS) {
+        g_split_failure = r == VK_ERROR_DEVICE_LOST ? SPLIT_FAILURE_LOST : SPLIT_FAILURE_DROP;
+        return -1;
+    }
+    g_vk.ResetFences(g_dev, 1, &g_split_fence);
+    r = g_vk.QueueSubmit(g_queue, 1, &si, g_split_fence);
+    if (r == VK_SUCCESS) r = timed_wait(g_split_fence, 1000000000ULL);
+    if (r != VK_SUCCESS) {
+        g_split_failure = r == VK_ERROR_DEVICE_LOST ? SPLIT_FAILURE_LOST : SPLIT_FAILURE_DROP;
+        return -1;
+    }
+    for (int i = 0; i < g_split_draw_count; i++) {
+        struct vkp_image *im = g_split_draws[i].img;
+        if (im && !im->blit_dst && !foreign_image(im)) im->in_general = 1;
+    }
+    r = g_vk.ResetCommandBuffer(cmd, 0);
+    if (r == VK_SUCCESS) r = g_vk.BeginCommandBuffer(cmd, &bi);
+    if (r != VK_SUCCESS) {
+        if (r == VK_ERROR_DEVICE_LOST) {
+            g_split_failure = SPLIT_FAILURE_LOST;
+        } else {
+            VkResult rr = g_vk.ResetCommandBuffer(cmd, 0);
+            if (rr == VK_SUCCESS) rr = g_vk.BeginCommandBuffer(cmd, &bi);
+            g_split_failure = rr == VK_SUCCESS ? SPLIT_FAILURE_REAL
+                            : rr == VK_ERROR_DEVICE_LOST ? SPLIT_FAILURE_LOST : SPLIT_FAILURE_DROP;
+        }
+        return -1;
+    }
+    return 0;
+}
+
+int vkp_take_split_failure(void) {
+    const int failure = g_split_failure;
+    g_split_failure = SPLIT_FAILURE_NONE;
+    if (failure == SPLIT_FAILURE_NONE) return 0;
+    if (failure == SPLIT_FAILURE_LOST) {
+        device_lost("split frame");
+        return 1;
+    }
+    vkp_framegen_split_failed();
+    return failure == SPLIT_FAILURE_REAL ? 2 : 1;
+}
+
 static void record_screen_blit(VkCommandBuffer cmd, VkImage src, int src_w, int src_h,
                                int scene_w, int scene_h, uint32_t img, VkFilter filter, int cardboard) {
     VkImageSubresourceRange range = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
@@ -3330,11 +3391,15 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
                                 0, 0, NULL, 0, NULL, 1, &b_general);
 
         if (fg) {
+            g_split_draws = draws;
+            g_split_draw_count = n;
             vkp_framegen_set_layer_timing(0);
             history_staged = 1;
             ngen = vkp_framegen_run(cmd, result, VK_NULL_HANDLE, rw, rh, scene_fmt, gens);
+            g_split_draws = NULL;
+            g_split_draw_count = 0;
             if (g_dev_state != 1) { zfg_discard_history_update(); return -1; }
-            if (ngen < 0) ngen = 0;
+            if (ngen < 0) { vkp_framegen_timing_aborted(); zfg_discard_history_update(); return -1; }
             if (ngen > VKP_FG_MAX_GENERATIONS) ngen = VKP_FG_MAX_GENERATIONS;
         }
 
@@ -4550,9 +4615,13 @@ static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draw
                                 VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                                 0, 0, NULL, 0, NULL, 1, &b);
         vkp_framegen_set_layer_timing(1);
+        g_split_draws = draws;
+        g_split_draw_count = n;
         int ngen = vkp_framegen_run(cmd, g_pass.result, VK_NULL_HANDLE, g_pass.rw, g_pass.rh, scene_fmt, g_pass.gens);
+        g_split_draws = NULL;
+        g_split_draw_count = 0;
         if (g_dev_state != 1) { zfg_discard_history_update(); return -1; }
-        if (ngen < 0) ngen = 0;
+        if (ngen < 0) { vkp_framegen_timing_aborted(); zfg_discard_history_update(); return -1; }
         g_pass.ngen = ngen > VKP_FG_MAX_GENERATIONS ? VKP_FG_MAX_GENERATIONS : ngen;
     }
     g_pass.active = 1;

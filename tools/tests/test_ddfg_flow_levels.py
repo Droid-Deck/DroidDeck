@@ -185,6 +185,7 @@ int vkp_completion_unknown(void) { return 0; }
 int vkp_framegen_wait_idle(void) { return 1; }
 int vkp_queue_supported(void) { return 0; }
 void vkp_effects_forget_image(VkImage img) { (void)img; }
+int vkp_take_split_failure(void) { return 0; }
 VkImageView vkp_effects_framegen_image_view(VkImage img, int w, int h, VkFormat fmt) {
     (void)img; (void)w; (void)h; (void)fmt; return VK_NULL_HANDLE;
 }
@@ -212,9 +213,10 @@ int fge_prepare(uint32_t w, uint32_t h, VkFormat fmt) { (void)w; (void)h; (void)
 uint32_t fge_plan(uint32_t cap, uint64_t seq, float rate) {
     (void)seq; (void)rate; return plan_count < cap ? plan_count : cap;
 }
-void fge_process(VkCommandBuffer cmd, VkImage s, VkImageView sv, uint32_t w, uint32_t h,
-                 VkFormat fmt, uint64_t seq, uint32_t gens) {
+int fge_process(VkCommandBuffer cmd, VkImage s, VkImageView sv, uint32_t w, uint32_t h,
+                VkFormat fmt, uint64_t seq, uint32_t gens) {
     (void)cmd; (void)s; (void)sv; (void)w; (void)h; (void)fmt; (void)seq; (void)gens;
+    return 0;
 }
 int fge_generate(VkCommandBuffer cmd, uint32_t g, uint32_t count, VkImage img, VkImageView view,
                  uint32_t w, uint32_t h) {
@@ -238,6 +240,7 @@ void fge_pacer_shown(int64_t planned, int64_t shown) { (void)planned; (void)show
 void fge_pacer_reset(void) {}
 void fge_pacer_last(uint32_t *skipped, int *held) { *skipped = 0; *held = 0; }
 void fge_telemetry(float *a, float *s, float *t) { *a = 0; *s = 0; *t = -1; }
+void fge_configure_npu_fg(const char *d, const char *g, const char *a, int sys) { (void)d; (void)g; (void)a; (void)sys; }
 void fge_configure_lsfg_npu(int on, const char *dsp, const char *params) { (void)on; (void)dsp; (void)params; }
 int fge_lsfg_npu_active(void) { return 0; }
 uint32_t fge_lsfg_npu_frame(VkCommandBuffer c, VkImage s, uint32_t p, const VkImage *i,
@@ -381,6 +384,7 @@ int main(void) {
                 "int vkp_completion_unknown(void);\n"
                 "int vkp_framegen_wait_idle(void);\n"
                 "int vkp_queue_supported(void);\n"
+                "int vkp_take_split_failure(void);\n"
             )
             (folder / "effects_chain.h").write_text(
                 "#include <vulkan/vulkan.h>\n"

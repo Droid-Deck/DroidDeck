@@ -13,6 +13,8 @@ import com.droiddeck.launcher.gpu.SocNames
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -177,6 +179,8 @@ object UpscaleComponent {
     /** Asked for while a fetch ran; the running worker fetches them next. Guarded by [lock]. */
     private var queued: Set<Group> = emptySet()
     private val queuedDone = mutableListOf<(Boolean) -> Unit>()
+    private var queuedNpu = false
+    private val queuedNpuDone = mutableListOf<(Boolean) -> Unit>()
 
     fun root(context: Context) = File(LinuxRuntime.rootDir(context), GUEST_ROOT.removePrefix("/"))
     fun dataDir(context: Context) = File(root(context), "data")
@@ -289,21 +293,48 @@ object UpscaleComponent {
     /** Everything a game with [groups] needs: the data files and the bridge DLLs. */
     fun ready(context: Context, groups: Set<Group>): Boolean = filesReady(context, groups) && bridgesReady(context)
 
+    private fun systemNpuRuntime(): Boolean = runCatching { npu()?.systemLibs == true }.getOrDefault(false)
+
+    /** The NPU runtime files only, without the game bridge DLLs: for the compositor's NPU frame generation. */
+    fun ensureNpuFiles(context: Context): Boolean {
+        val app = context.applicationContext
+        val groups = setOf(Group.NPU)
+        if (filesReady(app, groups) || systemNpuRuntime()) return true
+        val latch = CountDownLatch(1)
+        val done = booleanArrayOf(false)
+        ensure(app, groups) { ok ->
+            done[0] = ok || filesReady(app, groups) || systemNpuRuntime()
+            latch.countDown()
+        }
+        return try {
+            latch.await(10, TimeUnit.MINUTES) && done[0]
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        }
+    }
+
     /**
      * Fetches what [groups] still lack (data files, then the bridge DLLs) in the background. Asked for while another
      * fetch runs, [groups] are fetched right after it.
      */
     fun ensure(context: Context, groups: Set<Group>, onDone: (Boolean) -> Unit = {}) {
         val app = context.applicationContext
-        if (ready(app, groups)) {
+        val readyNow = if (groups == setOf(Group.NPU)) ready(app, setOf(Group.CORE, Group.NPU)) else ready(app, groups)
+        if (readyNow) {
             mutableState.value = State.Ready
             onDone(true)
             return
         }
         synchronized(lock) {
             if (busy) {
-                queued = queued + groups
-                queuedDone += onDone
+                if (groups == setOf(Group.NPU)) {
+                    queuedNpu = true
+                    queuedNpuDone += onDone
+                } else {
+                    queued = queued + groups
+                    queuedDone += onDone
+                }
                 return
             }
             busy = true
@@ -314,13 +345,20 @@ object UpscaleComponent {
             while (true) {
                 val ok = fetch(app, wanted)
                 val next = synchronized(lock) {
-                    if (queued.isEmpty()) {
-                        busy = false
-                        null
-                    } else {
-                        (queued to queuedDone.toList()).also {
-                            queued = emptySet()
-                            queuedDone.clear()
+                    when {
+                        queuedNpu -> {
+                            queuedNpu = false
+                            (setOf(Group.NPU) to queuedNpuDone.toList()).also { queuedNpuDone.clear() }
+                        }
+                        queued.isNotEmpty() -> {
+                            (queued to queuedDone.toList()).also {
+                                queued = emptySet()
+                                queuedDone.clear()
+                            }
+                        }
+                        else -> {
+                            busy = false
+                            null
                         }
                     }
                 }
@@ -332,19 +370,30 @@ object UpscaleComponent {
         }, "upscale-files").start()
     }
 
-    private fun fetch(app: Context, groups: Set<Group>): Boolean = try {
-        val files = filesReady(app, groups) || download(app, groups)
-        // Staged DLLs are refreshed when the pack or local copy changed; a download only when none are staged.
-        val bridges = files && (if (bridgesReady(app)) stageBridges(app) else fetchBridges(app))
-        when {
-            bridges -> mutableState.value = State.Ready
-            files -> mutableState.value = State.Failed("upscaler DLLs not installed")
+    private fun fetch(app: Context, groups: Set<Group>): Boolean {
+        return try {
+            val files = filesReady(app, groups) || download(app, groups)
+            if (groups == setOf(Group.NPU)) {
+                mutableState.value = when {
+                    files && ready(app, setOf(Group.CORE, Group.NPU)) -> State.Ready
+                    files -> State.Missing
+                    else -> mutableState.value
+                }
+                files
+            } else {
+                // Staged DLLs are refreshed when the pack or local copy changed; a download only when none are staged.
+                val bridges = files && (if (bridgesReady(app)) stageBridges(app) else fetchBridges(app))
+                when {
+                    bridges -> mutableState.value = State.Ready
+                    files -> mutableState.value = State.Failed("upscaler DLLs not installed")
+                }
+                bridges
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "upscaler files not fetched", e)
+            mutableState.value = State.Failed(e.message ?: e.javaClass.simpleName)
+            false
         }
-        bridges
-    } catch (e: Exception) {
-        Log.w(TAG, "upscaler files not fetched", e)
-        mutableState.value = State.Failed(e.message ?: e.javaClass.simpleName)
-        false
     }
 
     private fun download(context: Context, groups: Set<Group>): Boolean {

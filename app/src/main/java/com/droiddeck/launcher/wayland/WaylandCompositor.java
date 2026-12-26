@@ -499,7 +499,7 @@ public final class WaylandCompositor {
         SCENE_POINTER_SCALED = 18;
     public static final int WHEEL_STEP_UNITS = 120, POINTER_DELTA_SCALE = 256;
 
-    public static final int FG_ENGINE_LSFG = 0, FG_ENGINE_DDFG = 1, FG_ENGINE_ZEROFG = 2;
+    public static final int FG_ENGINE_LSFG = 0, FG_ENGINE_DDFG = 1, FG_ENGINE_ZEROFG = 2, FG_ENGINE_NPU = 3;
 
     public static native void nativeSetFrameGenEngine(int kind);
 
@@ -510,6 +510,8 @@ public final class WaylandCompositor {
     public static native void nativeSetLsfgCachePath(String path);
 
     public static native void nativeSetLsfgNpu(boolean on, String dspDir, String paramsDir);
+
+    public static native void nativeSetNpuFg(String dataDir, String graphPath, String arch, boolean systemRuntime);
 
     public static native void nativeSetLsfgNpuHudHold(boolean on);
 
