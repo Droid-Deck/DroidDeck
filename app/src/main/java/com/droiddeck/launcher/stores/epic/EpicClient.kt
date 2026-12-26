@@ -57,7 +57,8 @@ object EpicClient {
     private const val AUTH = "auth/auth.json"
     private const val SIGNED_OUT = "signed-out"
     private const val AUTO_SIGN_IN = "auto-sign-in"
-    private val UNINSTALL_PATHS = listOf("current.json", "app", "runtime", "downloads", "bin", "fex", "run", "logs", "status.json", "instance.json")
+    private const val SIGN_IN_NOTES = "sign-in"
+    private val UNINSTALL_PATHS = listOf("current.json", "app", "runtime", "downloads", "bin", "fex", "run", "logs", "status.json", "instance.json", SIGN_IN_NOTES)
     private const val COOKIE_DOMAIN = ".epicgames.com"
     private val COOKIE_PATHS = listOf("/", "/id")
     private val COOKIE_URLS = listOf(
@@ -90,6 +91,10 @@ object EpicClient {
 
     private fun ready(dir: File): Boolean = File(dir, ".droiddeck-ready").isFile
 
+    internal fun forgetFailedSignIn(context: Context) {
+        File(stateDir(context.applicationContext), SIGN_IN_NOTES).listFiles()?.forEach { it.delete() }
+    }
+
     internal fun canHandOff(context: Context): Boolean = EpicCredentialStore.isLoggedIn(context.applicationContext)
 
     fun signOut(context: Context): Boolean {
@@ -99,6 +104,7 @@ object EpicClient {
         if (signedIn) runCatching { File(stateDir(app), SIGNED_OUT).writeText("${System.currentTimeMillis() / 1000}\n") }
         auth.delete()
         File(stateDir(app), AUTO_SIGN_IN).delete()
+        forgetFailedSignIn(app)
         Log.i(TAG, if (signedIn) "signed the Epic Games Launcher out too" else "the Epic Games Launcher was already signed out")
         return signedIn
     }
