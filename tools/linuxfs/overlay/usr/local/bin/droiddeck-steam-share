@@ -99,7 +99,41 @@ def emptied(src, folder):
     return not os.path.isdir(path) or not os.listdir(path)
 
 
-def sync(view, source, own):
+def save(view, shared, hidden):
+    write(os.path.join(view, STATE), json.dumps({"shared": shared, "hidden": hidden}, indent=1, sort_keys=True) + "\n")
+
+
+def withdraw(view, withheld, own, managed, hidden):
+    steamapps = os.path.join(view, "steamapps")
+    leaving, back = [], []
+    for app, (src, text, folder) in withheld.items():
+        path = os.path.join(steamapps, "common", folder)
+        linked = os.path.islink(path) and os.readlink(path) == os.path.join(src, "common", folder)
+        if app in own or not (app in managed or linked):
+            continue
+        manifest = os.path.join(steamapps, "appmanifest_%s.acf" % app)
+        mine, owner = read(manifest), os.path.join(src, "appmanifest_%s.acf" % app)
+        if app in managed and mine is None:
+            if emptied(src, folder):
+                os.unlink(owner)
+            else:
+                hidden[app] = number(text, "LastUpdated")
+        elif number(mine, "StateFlags") == 4 and number(mine, "LastUpdated") > number(text, "LastUpdated"):
+            write(owner, mine)
+            back.append(app)
+        leaving.append((app, manifest, {folder, managed.pop(app, (src, folder))[1]}))
+    if leaving:
+        save(view, managed, hidden)
+    for app, manifest, folders in leaving:
+        if os.path.isfile(manifest):
+            os.unlink(manifest)
+        unlink(os.path.join(steamapps, "compatdata", app))
+        for folder in folders:
+            unlink(os.path.join(steamapps, "common", folder))
+    return back
+
+
+def sync(view, source, own, withheld):
     steamapps = os.path.join(view, "steamapps")
     for sub in ("common", "compatdata"):
         os.makedirs(os.path.join(steamapps, sub), exist_ok=True)
@@ -110,7 +144,7 @@ def sync(view, source, own):
         pass
     managed = {app: tuple(v) for app, v in state.get("shared", {}).items() if isinstance(v, list) and len(v) == 2}
     hidden = state.get("hidden", {})
-    shared, back = {}, []
+    shared, back = {}, withdraw(view, withheld, own, managed, hidden)
     for app, (src, folder) in managed.items():
         if app in source and app not in own:
             continue
@@ -148,8 +182,7 @@ def sync(view, source, own):
         elif mine != text:
             write(manifest, text)
         shared[app] = [src, folder]
-    state = {"shared": shared, "hidden": hidden}
-    write(os.path.join(view, STATE), json.dumps(state, indent=1, sort_keys=True) + "\n")
+    save(view, shared, hidden)
     return shared, back
 
 
@@ -249,9 +282,10 @@ def main(argv):
     games = {"arm64": installs(arm_libs), "x86-64": installs(x64_libs)}
     picks = entries(read(os.path.join(roots[other], "config", "config.vdf")) or "")
     view = views[other]
-    source = {app: found for app, found in games[other].items()
-              if (picks.get(app) or picks.get("0", "")) not in MAC_TOOLS}
-    shared, back = sync(view, source, games[here])
+    withheld = {app: found for app, found in games[other].items()
+                if (picks.get(app) or picks.get("0", "")) in MAC_TOOLS}
+    source = {app: found for app, found in games[other].items() if app not in withheld}
+    shared, back = sync(view, source, games[here], withheld)
     helper = library_helper()
     if not any(re.fullmatch(r"appmanifest_\d+\.acf", n) for n in os.listdir(os.path.join(view, "steamapps"))):
         helper["forget"](roots[here], view)

@@ -6,6 +6,7 @@ import os
 import runpy
 import tempfile
 import unittest
+from unittest import mock
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'linuxfs/overlay/usr/local/bin/droiddeck-steam-share'
@@ -123,6 +124,59 @@ class SteamShareTest(unittest.TestCase):
         (self.arm / 'config/config.vdf').write_text(CONFIG % mapping(_0='droiddeck-proton-arm64', _413150='droiddeck-fex'))
         self.run_share('x86-64')
         self.assertTrue(self.view('appmanifest_413150.acf').is_file())
+
+    def pick_stardew(self, tool):
+        (self.arm / 'config/config.vdf').write_text(CONFIG % mapping(_0='droiddeck-proton-arm64', _413150=tool))
+
+    def test_a_finished_update_is_handed_back_before_a_macos_build_leaves(self):
+        self.run_share('x86-64')
+        updated = manifest('413150', 'Stardew Valley', 200)
+        self.view('appmanifest_413150.acf').write_text(updated)
+        self.pick_stardew('machlator')
+        self.run_share('x86-64')
+        self.assertEqual((self.arm / 'steamapps/appmanifest_413150.acf').read_text(), updated)
+        self.assertFalse(self.view('appmanifest_413150.acf').exists())
+
+    def test_an_uninstall_is_remembered_while_the_game_runs_as_a_macos_build(self):
+        self.run_share('x86-64')
+        self.view('appmanifest_413150.acf').unlink()
+        self.pick_stardew('machlator')
+        self.run_share('x86-64')
+        self.run_share('x86-64')
+        self.pick_stardew('droiddeck-fex')
+        self.run_share('x86-64')
+        self.assertFalse(self.view('appmanifest_413150.acf').exists())
+        self.assertTrue((self.arm / 'steamapps/appmanifest_413150.acf').is_file())
+
+    def test_a_macos_build_leaves_safely_when_the_run_is_cut_short(self):
+        real = os.unlink
+        for stop in range(1, 4):
+            with self.subTest(stop=stop):
+                self.pick_stardew('droiddeck-fex')
+                self.run_share('x86-64')
+                self.assertTrue(self.view('appmanifest_413150.acf').is_file())
+                calls = []
+
+                def cut(path, *rest, **named):
+                    calls.append(path)
+                    if len(calls) == stop:
+                        raise KeyboardInterrupt
+                    return real(path, *rest, **named)
+
+                self.pick_stardew('machlator')
+                with mock.patch('os.unlink', cut):
+                    try:
+                        self.run_share('x86-64')
+                    except KeyboardInterrupt:
+                        pass
+                game = self.arm / 'steamapps/common/Stardew Valley/game.bin'
+                kept = game.read_bytes()
+                game.unlink()
+                self.run_share('x86-64')
+                self.assertTrue((self.arm / 'steamapps/appmanifest_413150.acf').is_file())
+                self.assertFalse(self.view('appmanifest_413150.acf').exists())
+                self.assertFalse(os.path.lexists(self.view('common/Stardew Valley')))
+                game.write_bytes(kept)
 
     def test_own_install_wins(self):
         self.install(self.x64, '413150', 'Stardew Valley')
