@@ -401,11 +401,12 @@ class RockstarTest {
             java.io.File(folder, "longer").writeBytes(ByteArray(40))
             val files = listOf("part", "longer", "new").map { RockstarFile(it, "9", it, 10, "", emptyList()) }
             assertEquals(16L, RockstarManifest.bytesToAdd(folder, files))
-            assertEquals(30L, RockstarManifest.bytesToCut(folder, files))
+            assertEquals(30L, RockstarManifest.bytesToCut(folder, files, 1L))
+            assertEquals(30L + 4095L, RockstarManifest.bytesToCut(folder, files, 4096L))
             RockstarManifest.prepare(folder, "gta5", files) { false }
             assertEquals(10L, java.io.File(folder, "longer").length())
             assertEquals(16L, RockstarManifest.bytesToAdd(folder, files))
-            assertEquals(0L, RockstarManifest.bytesToCut(folder, files))
+            assertEquals(0L, RockstarManifest.bytesToCut(folder, files, 4096L))
         } finally {
             folder.deleteRecursively()
         }

@@ -59,7 +59,7 @@ object RockstarBackend : StoreBackend {
         val folder = StoreInstallRoot.folderFor(app, store, item.id, item.title, root)
         val entry = DownloadEntry(store, item.id, item.title, cover = item.tallImageUrl ?: item.imageUrl,
             bytesTotal = item.sizeBytes, location = StoreInstallRoot.labelFor(app, folder))
-        DownloadQueue.enqueue(app, entry) { RockstarInstaller(app, item, StoreInstallRoot.folderFor(app, store, item.id, item.title, root)) }
+        DownloadQueue.enqueue(app, entry) { RockstarInstaller(app, item, root) }
     }
 
     override fun uninstall(context: Context, game: InstalledStoreGame) {}

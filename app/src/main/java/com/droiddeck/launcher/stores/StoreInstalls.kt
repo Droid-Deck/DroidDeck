@@ -29,16 +29,19 @@ object StoreInstalls {
         markUpdating(folder)
     }
 
-    fun isOwn(folder: File, store: Store, id: String): Boolean = StoreGameSidecar.read(folder)?.belongsTo(store, id) != false
+    fun isOwn(folder: File, store: Store, id: String): Boolean = StoreGameSidecar.read(folder)?.belongsTo(store, id) == true
 
     private fun requireOwn(folder: File, record: StoreGameSidecar?, store: Store, id: String) {
+        if (record == null && StoreGameSidecar.file(folder).exists()) throw unreadable(folder)
         if (record?.belongsTo(store, id) == false) throw java.io.IOException("${folder.name} belongs to ${record.title}")
     }
+
+    private fun unreadable(folder: File) = java.io.IOException("the install record in ${folder.name} could not be read")
 
     @JvmStatic
     fun markUpdating(folder: File) = StoreGameSidecar.withoutUpdates {
         val before = StoreGameSidecar.read(folder)
-        if (before == null && StoreGameSidecar.file(folder).exists()) throw java.io.IOException("the install record in ${folder.name} could not be read")
+        if (before == null && StoreGameSidecar.file(folder).exists()) throw unreadable(folder)
         if (before?.isInstalled == true) writeUpdating(folder, before)
     }
 

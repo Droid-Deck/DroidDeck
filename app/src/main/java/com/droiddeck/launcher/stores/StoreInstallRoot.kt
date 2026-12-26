@@ -32,6 +32,8 @@ object StoreInstallRoot {
     @JvmStatic
     fun availableBytes(file: File): Long = probeAvailableBytes(file, { StatFs(it.path).availableBytes }, { it.usableSpace })
 
+    fun allocationUnit(folder: File): Long = runCatching { StatFs(folder.path).blockSizeLong }.getOrDefault(0L).coerceAtLeast(1L)
+
     internal fun probeAvailableBytes(file: File, statBytes: (File) -> Long, usableBytes: (File) -> Long): Long {
         var dir: File? = if (file.isDirectory) file else file.parentFile
         if (dir == null) dir = file
@@ -276,12 +278,25 @@ object StoreInstallRoot {
             (sequenceOf(folder, File(own)) + generateSequence(2) { it + 1 }.map { File("$own ($it)") }).first { !heldByAnother(it, store, id) }
         }
 
-    private fun heldByAnother(folder: File, store: Store, id: String): Boolean =
-        store != Store.BATTLENET && StoreGameSidecar.read(folder)?.belongsTo(store, id) == false
+    private val CLAIMED = setOf(Store.ROCKSTAR, Store.UBISOFT)
+
+    private fun heldByAnother(folder: File, store: Store, id: String): Boolean {
+        if (store == Store.BATTLENET) return false
+        val record = StoreGameSidecar.read(folder) ?: return store in CLAIMED && StoreGameSidecar.file(folder).exists()
+        return !record.belongsTo(store, id)
+    }
+
+    fun recordedFolder(context: Context, store: Store, id: String): File? = recorded(storeFolders(context, store), store, id)
+
+    private fun storeFolders(context: Context, store: Store): List<File> =
+        roots(context).flatMap { r -> storeDir(r, store).listFiles { f -> f.isDirectory }?.toList().orEmpty() }
+
+    private fun recorded(folders: List<File>, store: Store, id: String): File? =
+        folders.firstOrNull { StoreGameSidecar.read(it)?.belongsTo(store, id) == true }
 
     fun existingFolder(context: Context, store: Store, id: String, title: String): File? {
-        val all = roots(context).flatMap { r -> storeDir(r, store).listFiles { f -> f.isDirectory }?.toList().orEmpty() }
-        all.firstOrNull { folder -> StoreGameSidecar.read(folder)?.let { it.store == store && it.id == id } == true }?.let { return it }
+        val all = storeFolders(context, store)
+        recorded(all, store, id)?.let { return it }
         val name = folderName(title, id)
         return all.firstOrNull { it.name == name && StoreGameSidecar.read(it)?.isInstalled != true && !heldByAnother(it, store, id) }
     }

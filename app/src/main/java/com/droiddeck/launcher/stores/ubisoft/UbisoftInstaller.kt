@@ -7,6 +7,7 @@ import com.droiddeck.launcher.stores.Store
 import com.droiddeck.launcher.stores.StoreExe
 import com.droiddeck.launcher.stores.StoreGameSidecar
 import com.droiddeck.launcher.stores.StoreInstalls
+import com.droiddeck.launcher.stores.StoreJobFolder
 import com.droiddeck.launcher.stores.StoreLanguage
 import com.droiddeck.launcher.stores.amazon.AmazonNative
 import com.droiddeck.launcher.stores.download.DownloadQueue
@@ -19,9 +20,10 @@ import java.util.concurrent.atomic.AtomicLong
 internal class UbisoftInstaller(
     private val app: Context,
     private val item: CatalogItem,
-    private val folder: File,
+    root: File,
 ) : DownloadQueue.DownloadJob {
     private val cancelled = AtomicBoolean(false)
+    private val place = StoreJobFolder(app, item, root)
 
     override fun run(handle: DownloadQueue.JobHandle): String? {
         if (cancelled.get() || handle.isCancelled) return null
@@ -29,8 +31,7 @@ internal class UbisoftInstaller(
         val s = UbisoftAuth.current(app) ?: throw IllegalStateException("Not signed in to Ubisoft")
         val product = item.extra["productId"]?.toLongOrNull() ?: throw IllegalStateException("Ubisoft lists no download for ${item.title} on this account")
         val cover = item.tallImageUrl ?: item.imageUrl
-        if (cancelled.get() || handle.isCancelled) return null
-        StoreInstalls.beginOwn(folder, Store.UBISOFT, item.id, item.title, cover, item.imageUrl)
+        val folder = place.claim { cancelled.get() || handle.isCancelled } ?: return null
         if (cancelled.get()) return null
         val request = JSONObject()
             .put("ticket", s.ticket)
@@ -90,7 +91,7 @@ internal class UbisoftInstaller(
 
     override fun cancel(deleteFiles: Boolean) {
         cancelled.set(true)
-        if (deleteFiles) StoreInstalls.discard(app, folder, emptyList()) { StoreInstalls.isOwn(folder, Store.UBISOFT, item.id) }
+        if (deleteFiles) place.discard()
     }
 
     internal companion object {

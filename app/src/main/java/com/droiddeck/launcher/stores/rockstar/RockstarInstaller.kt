@@ -8,6 +8,7 @@ import com.droiddeck.launcher.stores.StoreExe
 import com.droiddeck.launcher.stores.StoreGameSidecar
 import com.droiddeck.launcher.stores.StoreInstallRoot
 import com.droiddeck.launcher.stores.StoreInstalls
+import com.droiddeck.launcher.stores.StoreJobFolder
 import com.droiddeck.launcher.stores.download.DownloadQueue
 import com.droiddeck.launcher.stores.download.DownloadStage
 import com.droiddeck.launcher.stores.formatBytes
@@ -106,8 +107,8 @@ internal object RockstarManifest {
     fun bytesToAdd(folder: File, files: List<RockstarFile>): Long =
         files.sumOf { (it.size - inside(folder, it.path).length()).coerceAtLeast(0L) }
 
-    fun bytesToCut(folder: File, files: List<RockstarFile>): Long =
-        files.sumOf { (inside(folder, it.path).length() - it.size).coerceAtLeast(0L) }
+    fun bytesToCut(folder: File, files: List<RockstarFile>, unit: Long): Long =
+        files.sumOf { f -> (inside(folder, f.path).length() - f.size).takeIf { it > 0L }?.plus(unit - 1L) ?: 0L }
 
     fun prepare(folder: File, id: String, files: List<RockstarFile>, cancelled: () -> Boolean): Map<String, RockstarGrowth>? {
         val change = RockstarChange(folder, id)
@@ -184,9 +185,10 @@ internal class RockstarGrowth(target: File, private val change: RockstarChange, 
 internal class RockstarInstaller(
     private val app: Context,
     private val item: CatalogItem,
-    private val folder: File,
+    root: File,
 ) : DownloadQueue.DownloadJob {
     private val cancelled = AtomicBoolean(false)
+    private val place = StoreJobFolder(app, item, root)
 
     override fun run(handle: DownloadQueue.JobHandle): String? {
         if (cancelled.get() || handle.isCancelled) return null
@@ -204,8 +206,7 @@ internal class RockstarInstaller(
         handle.log("rockstar: build ${build.buildId} ${build.version}, ${build.files.size} files, ${build.bytes} bytes")
         handle.diskSize(build.bytes)
         val cover = item.tallImageUrl ?: item.imageUrl
-        if (cancelled.get() || handle.isCancelled) return null
-        StoreInstalls.beginOwn(folder, Store.ROCKSTAR, item.id, item.title, cover, item.imageUrl)
+        val folder = place.claim { cancelled.get() || handle.isCancelled } ?: return null
         if (cancelled.get()) return null
 
         val ledger = RockstarManifest.inside(folder, LEDGER)
@@ -222,9 +223,9 @@ internal class RockstarInstaller(
             }
         }
         if (cancelled.get()) return null
-        requireSpace(build, RockstarManifest.bytesToCut(folder, build.files))
+        requireSpace(folder, build, RockstarManifest.bytesToCut(folder, build.files, StoreInstallRoot.allocationUnit(folder)))
         val growths = RockstarManifest.prepare(folder, item.id, build.files, cancelled::get) ?: return null
-        requireSpace(build, 0L)
+        requireSpace(folder, build, 0L)
         val fileOf = pending.associate { (f, c) -> "${c.fileEntryId}:${c.chunkId}" to f }
         val total = build.bytes
         val progress = AtomicLong(have)
@@ -279,7 +280,7 @@ internal class RockstarInstaller(
         return folder.path
     }
 
-    private fun requireSpace(build: RockstarBuild, released: Long) {
+    private fun requireSpace(folder: File, build: RockstarBuild, released: Long) {
         val needed = RockstarManifest.bytesToAdd(folder, build.files)
         val free = StoreInstallRoot.availableBytes(folder)
         if (StoreInstallRoot.insufficientSpace(needed - released, free)) {
@@ -340,7 +341,7 @@ internal class RockstarInstaller(
 
     override fun cancel(deleteFiles: Boolean) {
         cancelled.set(true)
-        if (deleteFiles) StoreInstalls.discard(app, folder, emptyList()) { StoreInstalls.isOwn(folder, Store.ROCKSTAR, item.id) }
+        if (deleteFiles) place.discard()
     }
 
     internal companion object {

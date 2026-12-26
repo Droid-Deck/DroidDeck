@@ -259,6 +259,46 @@ class StoreInstallRootTest {
         assertTrue(StoreInstalls.isOwn(folder, Store.UBISOFT, "1"))
     }
 
+    @Test fun twoJobsWithOneTitleClaimTheirOwnFoldersAndDiscardOnlyThose() {
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+        val root = StoreInstallRoot.internalRoot(app)
+        val dir = StoreInstallRoot.storeDir(root, Store.UBISOFT)
+        fun job(id: String) = StoreJobFolder(app, CatalogItem(Store.UBISOFT, id, "Double", imageUrl = null), root)
+        fun discarded(job: StoreJobFolder) = StoreInstalls.collectingDiscards { job.discard() }.onEach { it.join() }.size
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+        val jobs = listOf(job("1"), job("2"))
+        val folders = try {
+            jobs.map { pool.submit<File?> { it.claim { false } } }.map { it.get()!! }
+        } finally {
+            pool.shutdown()
+        }
+        assertEquals(2, folders.map { it.absolutePath }.toSet().size)
+        assertEquals(listOf("1", "2"), folders.map { StoreGameSidecar.read(it)!!.id })
+
+        val stranger = File(dir, "Double 3").apply { mkdirs() }
+        assertEquals(null, job("3").claim { true })
+        assertEquals(0, discarded(job("3")))
+        assertTrue(stranger.isDirectory)
+
+        assertEquals(1, discarded(job("1")))
+        assertFalse(folders[0].exists())
+        assertTrue(folders[1].isDirectory)
+        assertEquals(1, discarded(jobs[1]))
+        assertFalse(folders[1].exists())
+    }
+
+    @Test fun aFolderWithAnUnreadableRecordIsLeftAlone() {
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+        val root = StoreInstallRoot.internalRoot(app)
+        val folder = File(StoreInstallRoot.storeDir(root, Store.UBISOFT), "Torn").apply { mkdirs() }
+        val record = StoreGameSidecar.file(folder).apply { writeText("{") }
+        assertFalse(StoreInstalls.isOwn(folder, Store.UBISOFT, "1"))
+        org.junit.Assert.assertThrows(java.io.IOException::class.java) { StoreInstalls.beginOwn(folder, Store.UBISOFT, "1", "Torn", null, null) }
+        val job = StoreJobFolder(app, CatalogItem(Store.UBISOFT, "1", "Torn", imageUrl = null), root)
+        assertEquals(File(folder.parentFile, "Torn 1").absolutePath, job.claim { false }!!.absolutePath)
+        assertEquals("{", record.readText())
+    }
+
     @Test fun anUpdateStopsWhenTheInstallRecordCannotBeRead() {
         val folder = File(app.filesDir, "unreadable").apply { mkdirs() }
         StoreInstalls.markUpdating(folder)
