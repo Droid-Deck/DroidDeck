@@ -4751,6 +4751,16 @@
     <string name="game_resource_search">Web search</string>
     <string name="game_tab_achievements_count" translatable="false">%1$s %2$d/%3$d</string>
     <string name="game_tab_launch">Launch</string>
+    <string name="game_hint_trackpad">Try a mouse or trackpad</string>
+    <string name="game_hint_partial">Partial gamepad support</string>
+    <string name="game_hint_gamepad">Gamepad supported</string>
+    <string name="game_hint_large">Large game for this device’s RAM. DroidDeck will free cached memory sooner.</string>
+    <string name="game_hint_early">Last run ended early</string>
+    <string name="game_hint_abnormal">Last run ended unexpectedly</string>
+    <string name="game_hint_killed">Last run was stopped. Memory may have run low.</string>
+    <string name="game_hint_slow">Last run had a low frame rate</string>
+    <string name="game_hint_hot">The device ran hot last time</string>
+    <string name="game_hint_dismiss">Dismiss game hint</string>
     <string name="game_tab_addons">Addons</string>
     <string name="game_tab_saves_cloud">Saves &amp; cloud</string>
     <string name="game_tab_install">Install</string>

@@ -46,6 +46,14 @@ class StoreSizesTest {
         assertEquals(9L, retried.get())
     }
 
+    @Test fun cancellingASharedWalkStopsTheSourceAndAllowsRetry() {
+        val requests = ConcurrentHashMap<String, CompletableFuture<Long?>>()
+        val pending = CompletableFuture<Long?>()
+        StoreSizes.shared(requests, ea.key) { pending }.cancel(false)
+        assertTrue(pending.isCancelled)
+        assertEquals(4L, StoreSizes.shared(requests, ea.key) { CompletableFuture.completedFuture(4L) }.get())
+    }
+
     @Test fun aResolvedLookupIsSharedAndKept() {
         val requests = ConcurrentHashMap<String, CompletableFuture<Long?>>()
         val first = StoreSizes.shared(requests, ea.key) { CompletableFuture.completedFuture(5L) }

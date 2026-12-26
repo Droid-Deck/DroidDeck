@@ -44,6 +44,7 @@ import com.droiddeck.launcher.core.NetworkReport
 import com.droiddeck.launcher.core.SessionPart
 import com.droiddeck.launcher.core.FileUtils
 import com.droiddeck.launcher.core.HostProcess
+import com.droiddeck.launcher.frontend.GameContextHints
 import com.droiddeck.launcher.frontend.GameLaunchLink
 import com.droiddeck.launcher.input.FakeInputWriter
 import com.droiddeck.launcher.input.SteamControllerBle
@@ -60,6 +61,11 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 class SessionService : Service() {
     override fun attachBaseContext(newBase: android.content.Context) =
@@ -227,6 +233,12 @@ class SessionService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
+            ACTION_BATTLENET_TITLE -> {
+                val key = intent.getStringExtra(EXTRA_HINT_KEY)?.takeIf(GameLaunchLink::validId)
+                val uid = intent.getStringExtra(EXTRA_BATTLENET_UID)
+                if (key != null && uid != null) watchBattleNetTitle(key, uid)
+                return START_NOT_STICKY
+            }
             ACTION_LAUNCH_GAME -> {
                 queueSteamGame(
                     intent.getStringExtra(EXTRA_GAME_ID),
@@ -536,6 +548,7 @@ class SessionService : Service() {
                 val single = GameEnvironmentStore.read(applicationContext).run { games.values + shared }
                 CpuCores.gameCores(SessionPrefs.gameCpus(applicationContext), single.mapNotNull { it["DROIDDECK_GAME_CORES"] })
             },
+            largeGame = { GameContextHints.guarded(health.current?.scope) },
             alive = { SessionState.running && sessionGen == trimGen },
         )
         if (SessionState.stopRequested) {
@@ -559,6 +572,7 @@ class SessionService : Service() {
             resolvedGameId?.let { watchGameExit(it, gen, ++gameExitWatchToken) }
         }
         acquireLocks()
+        val hintKey = intent?.getStringExtra(EXTRA_HINT_KEY)?.takeIf(GameLaunchLink::validId) ?: resolvedGameId
         val starter = Thread({
             OrphanReaper.reap("session starting")
             ProtonExtras.awaitReplacement(120_000)
@@ -567,7 +581,7 @@ class SessionService : Service() {
                 val appId = resolvedGameId?.removePrefix("steam://rungameid/")?.substringBefore('/')?.toIntOrNull()
                 if (appId != null) SteamInputOverride.clearEmptyGamepadOverrides(this, appId)
             }
-            runSession(gen, launchSteamUrl, frontendSteamGame)
+            runSession(gen, launchSteamUrl, frontendSteamGame, hintKey)
         }, "session-start")
         starter.start()
         StartStallWatch.watch(starter, { gen != sessionGen || openedGen == gen })
@@ -628,7 +642,7 @@ class SessionService : Service() {
     }
 
 
-    private fun runSession(gen: Int, launchSteamUrl: String?, frontendSteamGame: Boolean) {
+    private fun runSession(gen: Int, launchSteamUrl: String?, frontendSteamGame: Boolean, hintKey: String?) {
         if (restoreMissing) {
             Log.w(TAG, "the frozen session to thaw is not there")
             failSession(gen, "SNAPSHOT_MISSING", "The frozen session is no longer available", -1)
@@ -1155,6 +1169,11 @@ class SessionService : Service() {
         watchLaunchRequests(sessionRoot)
         watchSyncWanted(root)
         EsyncPacks.fetchInBackground(this, root)
+        synchronized(stopLock) {
+            if (stillStarting() && SessionState.mode == MODE_RUN) {
+                if (hintKey != null && health.current == null) startHealth(hintKey, SystemClock.elapsedRealtime())
+            }
+        }
         val pid = SessionEvents.step("guest-launch") { HostProcess.startUncounted(line, hostEnv.asArray(), root, { status ->
             if (gen != sessionGen) {
                 Log.i(TAG, "an earlier session's process ended ($status); the current one carries on")
@@ -2296,7 +2315,18 @@ class SessionService : Service() {
             return
         }
         val accepted = gameId!!
-        if (pendingSteamGameId == null && SteamGameProcess.alreadyRunning(accepted, SessionState.gameId)) {
+        val action = SteamGameProcess.launchAction(
+            accepted, SessionState.gameId, health.current?.scope, pendingSteamGameId != null,
+        ) { com.droiddeck.launcher.agent.AgentGuest.focus(this) }
+        if (action != SteamGameProcess.LaunchAction.LAUNCH) {
+            if (action == SteamGameProcess.LaunchAction.RESTORE) {
+                synchronized(stopLock) {
+                    if (!SessionState.running || SessionState.stopRequested) return
+                    cancelQueuedSteamGame()
+                    selectSteamGame(accepted)
+                    watchGameExit(accepted, sessionGen, gameExitWatchToken, restoring = true)
+                }
+            }
             Log.i(TAG, "game $accepted is already running; resuming it instead of launching it again")
             if (SessionState.suspended || SessionState.suspending) resumeSession()
             return
@@ -2311,16 +2341,20 @@ class SessionService : Service() {
         pendingSteamTrainers = trainers?.takeIf { it.isNotEmpty() }
         pendingSteamTrainerGame = trainerGame?.takeIf { it.isNotEmpty() }
         pendingSteamGameExitWatchToken = ++gameExitWatchToken
-        SessionState.gameId = accepted
-        val effectsProfileId = SessionPrefs.screenEffectsProfileId(MODE_STEAM, accepted, null)
-        SessionPrefs.setActiveScreenEffectsProfile(this, effectsProfileId)
-        SessionPrefs.screenEffects(this, effectsProfileId)
-            .push(SessionPrefs.screenEffectsUpscaler(this, effectsProfileId))
+        selectSteamGame(accepted)
         pendingSteamGameId = accepted
         pendingSteamGameGeneration = sessionGen
         if (SessionState.suspended) resumeSession()
         mainHandler.removeCallbacks(flushSteamGame)
         mainHandler.post(flushSteamGame)
+    }
+
+    private fun selectSteamGame(gameId: String) {
+        SessionState.gameId = gameId
+        val effectsProfileId = SessionPrefs.screenEffectsProfileId(MODE_STEAM, gameId, null)
+        SessionPrefs.setActiveScreenEffectsProfile(this, effectsProfileId)
+        SessionPrefs.screenEffects(this, effectsProfileId)
+            .push(SessionPrefs.screenEffectsUpscaler(this, effectsProfileId))
     }
 
     private fun flushQueuedSteamGame() {
@@ -2395,20 +2429,77 @@ class SessionService : Service() {
         com.droiddeck.launcher.runtime.GuestWorkers.expectLaunch(this)
     }
 
+    private var battleNetHandover: Job? = null
+
+    private fun watchBattleNetTitle(key: String, uid: String) {
+        synchronized(stopLock) {
+            if (!SessionState.running || SessionState.stopRequested || SessionState.mode != MODE_RUN ||
+                SessionState.program != NoSteamLaunch.BATTLENET) return
+            battleNetHandover?.cancel()
+            if (health.current?.scope == key) return
+            val gen = sessionGen
+            battleNetHandover = CoroutineScope(Dispatchers.IO).launch {
+                BattleNetHandover.whenRunning(uid) {
+                    synchronized(stopLock) {
+                        if (isActive && gen == sessionGen && SessionState.running && !SessionState.stopRequested) {
+                            startHealth(key, SystemClock.elapsedRealtime(), previousRunning = true)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private val health = SessionHealthRecorder.Tracker(this)
+    private val sampleHealth = object : Runnable {
+        override fun run() {
+            synchronized(stopLock) {
+                val run = health.current ?: return
+                SessionHealthRecorder.sample(this@SessionService, run)
+                mainHandler.postDelayed(this, 5_000)
+            }
+        }
+    }
+
+    private fun startHealth(
+        scope: String, now: Long, previousRunning: Boolean = false, token: Int = 0,
+    ): SessionHealthRecorder.Run {
+        val run = health.begin(scope, now, previousRunning, token)
+        mainHandler.removeCallbacks(sampleHealth)
+        mainHandler.postDelayed(sampleHealth, 5_000)
+        return run
+    }
+
+    private fun finishHealth(
+        status: Int?, stopped: Boolean, now: Long = SystemClock.elapsedRealtime(), run: SessionHealthRecorder.Run? = health.current,
+    ) {
+        health.end(run, status, stopped, now)
+        if (health.current == null) mainHandler.removeCallbacks(sampleHealth)
+    }
+
     private fun watchGameExit(
         gameId: String,
         gen: Int,
         token: Int,
-        previousGameId: String? = null
+        previousGameId: String? = null,
+        restoring: Boolean = false,
     ) {
+        val scope = SteamGameProcess.steamAppIdForGameId(gameId) ?: return
+        val retained = if (restoring) synchronized(stopLock) {
+            if (token != gameExitWatchToken || gen != sessionGen || !SessionState.running) return
+            health.reattach(scope, token)
+        } else null
         Thread({
             var startupRemaining = GAME_START_TIMEOUT_MS
             var lastStartupCheck = android.os.SystemClock.elapsedRealtime()
             var startupWasSuspended = false
-            var seen = false
+            var seen = retained != null
             var goneSince = 0L
             var gamePid: String? = null
-            while (token == gameExitWatchToken && gen == sessionGen && SessionState.running && !SessionState.stopRequested) {
+            var observed = retained
+            // A pending launch owns navigation, but the previous game can still exit while it waits.
+            while ((token == gameExitWatchToken || health.watching(observed, token)) &&
+                gen == sessionGen && SessionState.running && !SessionState.stopRequested) {
                 val now = android.os.SystemClock.elapsedRealtime()
                 val startupSuspended = SessionState.suspended || SessionState.suspending || SessionState.phase != SessionPhase.READY
                 if (!seen) {
@@ -2424,8 +2515,16 @@ class SessionService : Service() {
                     }
                 }
                 gamePid = SteamGameProcess.runningPid(gameId, gamePid)
-                if (gamePid != null || gameWindowOpen(gameId)) {
+                val running = gamePid != null || gameWindowOpen(gameId)
+                if (seen && !health.watching(observed, token)) return@Thread
+                if (running) {
                     if (!seen) {
+                        val previous = health.current
+                        val previousRunning = previous != null && previous.scope != scope && steamGameRunning(previous.scope)
+                        synchronized(stopLock) {
+                            if (token != gameExitWatchToken || gen != sessionGen || !SessionState.running) return@Thread
+                            observed = startHealth(scope, now, previousRunning, token)
+                        }
                         Log.i(TAG, "game $gameId started; tracking its exit")
                         mainHandler.post {
                             if (token == gameExitWatchToken && gen == sessionGen &&
@@ -2437,6 +2536,7 @@ class SessionService : Service() {
                         }
                     }
                     seen = true
+                    observed?.missingSince = 0L
                     goneSince = 0L
                 } else if (!seen) {
                     if (!startupSuspended && startupRemaining <= 0L) {
@@ -2460,8 +2560,13 @@ class SessionService : Service() {
                                 }
                                 pendingSteamPreviousGameId = null
                                 pendingSteamPreviousGamePending = false
-                                watchGameExit(previousGameId, gen, token)
+                                watchGameExit(previousGameId, gen, token, restoring = true)
                             } else {
+                                synchronized(stopLock) {
+                                    if (gen == sessionGen && token == gameExitWatchToken) {
+                                        finishHealth(null, SessionState.stopRequested || snapshotSaving)
+                                    }
+                                }
                                 Log.i(TAG, "game $gameId did not start; clearing its screen effects profile")
                                 pendingSteamPreviousGameId = null
                                 pendingSteamPreviousGamePending = false
@@ -2472,7 +2577,14 @@ class SessionService : Service() {
                     }
                 } else if (goneSince == 0L) {
                     goneSince = now
+                    observed?.missingSince = now
                 } else if (now - goneSince >= GAME_EXIT_GRACE_MS) {
+                    synchronized(stopLock) {
+                        if (gen == sessionGen && SessionState.running && health.watching(observed, token)) {
+                            finishHealth(null, SessionState.stopRequested || snapshotSaving, goneSince, observed)
+                        }
+                    }
+                    if (token != gameExitWatchToken) return@Thread
                     mainHandler.post {
                         if (SessionPrefs.returnAfterGame(this@SessionService)) {
                             returnAfterGame(gameId, gen, token)
@@ -3096,6 +3208,8 @@ class SessionService : Service() {
             if (gen != null && gen != sessionGen) return
             // as it is when running is cleared: startup registers its workers under this lock too
             workers = guestWorkerSession
+            battleNetHandover?.cancel()
+            battleNetHandover = null
             cancelQueuedSteamGame()
             gameExitWatchToken++
             npuBridge?.close()
@@ -3104,6 +3218,8 @@ class SessionService : Service() {
             com.droiddeck.launcher.runtime.NativeGuest.sessionMode = null
             com.droiddeck.launcher.runtime.GuestWorkers.sessionRootUncounted = null
             if (!SessionState.running) return
+            val gameStatus = status.takeUnless { it == 0 && SessionState.mode == MODE_STEAM }
+            finishHealth(gameStatus, gen == null || SessionState.stopRequested || snapshotSaved || relaunch)
             if (relaunch) SessionState.confirmRelaunchStop()
             synchronized(bridgeNoFrameLock) {
                 if (bridgeStartedAt > 0L) {
@@ -3496,6 +3612,7 @@ class SessionService : Service() {
         const val ACTION_SUSPEND_NOW = "com.droiddeck.launcher.SUSPEND_NOW"
         private const val ACTION_PAUSE_NOW = "com.droiddeck.launcher.PAUSE_NOW"
         private const val ACTION_PIP_BEGIN = "com.droiddeck.launcher.PIP_BEGIN"
+        internal const val ACTION_BATTLENET_TITLE = "com.droiddeck.launcher.BATTLENET_TITLE"
         const val ACTION_LAUNCH_GAME = "com.droiddeck.launcher.LAUNCH_STEAM_GAME"
         const val ACTION_HOME_GUIDE = "com.droiddeck.launcher.HOME_GUIDE"
         const val ACTION_AGENT_START = "com.droiddeck.launcher.AGENT_START"
@@ -3555,6 +3672,8 @@ class SessionService : Service() {
         // Set by the first-party Library play action on the private SessionActivity/Service path.
         // Never copied from an exported intent or Agent command.
         internal const val EXTRA_FRONTEND_STEAM_GAME = "com.droiddeck.launcher.FRONTEND_STEAM_GAME"
+        internal const val EXTRA_BATTLENET_UID = "battleNetUid"
+        internal const val EXTRA_HINT_KEY = "hintKey"
         const val EXTRA_GAME_ID = "gameId"
         // The added game's trainers, written by the frontend when it launches the game: the session
         // cannot look the game up again, and an empty list must mean "no trainers", not "not found".
@@ -3571,6 +3690,7 @@ class SessionService : Service() {
             restoreSlot: String? = null,
             trainers: String? = null,
             trainerGame: String? = null,
+            hintKey: String? = null,
         ) {
             SteamClientPrefetch.cancel()
             SessionState.activityDisplayId = displayId
@@ -3585,6 +3705,7 @@ class SessionService : Service() {
             if (steamUrl != null) intent.putExtra(EXTRA_STEAM_URL, steamUrl)
             if (frontendSteamGame) intent.putExtra(EXTRA_FRONTEND_STEAM_GAME, true)
             if (gameId != null) intent.putExtra(EXTRA_GAME_ID, gameId)
+            if (hintKey != null) intent.putExtra(EXTRA_HINT_KEY, hintKey)
             if (trainers != null) intent.putExtra(EXTRA_TRAINERS, trainers)
             if (trainerGame != null) intent.putExtra(EXTRA_TRAINER_GAME, trainerGame)
             if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent)

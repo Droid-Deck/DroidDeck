@@ -55,7 +55,7 @@ object SteamGameProcess {
                     .getOrNull()?.let(::playing) == true
         } == true
 
-    private fun steamAppIdForGameId(gameId: String): String? {
+    internal fun steamAppIdForGameId(gameId: String): String? {
         if (gameId.isEmpty() || !gameId.all(Char::isDigit)) return null
 
         val numericId = gameId.toULongOrNull() ?: return null
@@ -115,10 +115,26 @@ object SteamGameProcess {
     private fun runs(process: File, gameId: String): Boolean =
         runCatching { File(process, "cmdline").readBytes() }.getOrNull()?.let { matches(it, gameId) } == true
 
+    internal enum class LaunchAction { LAUNCH, RESUME, RESTORE }
+
+    internal fun launchAction(
+        requested: String, selected: String?, activeScope: String?, queued: Boolean,
+        proc: File = File("/proc"), focus: () -> JSONObject?,
+    ): LaunchAction {
+        val id = steamAppIdForGameId(requested) ?: return LaunchAction.LAUNCH
+        val active = id == activeScope
+        if (queued && !active) return LaunchAction.LAUNCH
+        if (!alreadyRunning(requested, if (active) activeScope else selected, proc, focus)) return LaunchAction.LAUNCH
+        return if (queued || id != steamAppIdForGameId(selected.orEmpty())) LaunchAction.RESTORE else LaunchAction.RESUME
+    }
+
     // A front end that resumes a player by launching the same game again would otherwise have Steam
     // start it a second time, which Steam answers with "Game already running".
-    fun alreadyRunning(requested: String, current: String?, proc: File = File("/proc")): Boolean {
+    fun alreadyRunning(
+        requested: String, current: String?, proc: File = File("/proc"), focus: () -> JSONObject? = { null },
+    ): Boolean {
         val appId = steamAppIdForGameId(requested) ?: return false
-        return appId == steamAppIdForGameId(current.orEmpty()) && running(requested, proc)
+        return appId == steamAppIdForGameId(current.orEmpty()) &&
+            (running(requested, proc) || windowOpen(requested, focus(), proc))
     }
 }

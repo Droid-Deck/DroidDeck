@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.input.SecondScreenMode
+import com.droiddeck.launcher.session.SessionHealthRecorder.Outcome
 import com.droiddeck.launcher.session.SessionPrefs
 
 /** The launcher as a whole: rail and page, opened on each tab through FrontEndState.navigate. */
@@ -46,6 +47,17 @@ private fun NpuFlow(percent: Int) = PreviewHost {
                 FrameGen.Mode(FrameGen.ENGINE_LSFG, 2, npu = true), {}, percent, {}, true,
                 LsfgNpu.State(LsfgNpu.FLOW_MEMORY), FrameGen.LSFG_MODEL_31, {},
             )
+        }
+    }
+}
+
+@DroidDeckPreviews @Composable private fun GameHintsPreview() = PreviewHost {
+    GameBackdrop(null, null, 215f, fadeTop = false, modifier = Modifier.fillMaxSize()) {
+        Column(Modifier.padding(24.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
+            GameStatusChips("steam", "Internal storage", 31L shl 30, com.droiddeck.launcher.frontend.SteamAppInfo.ControllerSupport.NONE)
+            GameHintBanner(Outcome.KILLED, {}, {})
+            GameHintBanner(Outcome.SLOW, {}, {})
+            GameHintBanner(null, {}, {})
         }
     }
 }
@@ -373,6 +385,7 @@ internal val previewCases: List<PreviewCase> = com.droiddeck.launcher.files.expl
     PreviewCase("steam-tab-signed-in") {
         PreviewHost { FrontEndScreen(sampleState(navigate = "steam", offlineAccount = ""), sampleActions) }
     },
+    PreviewCase("game-hints") { GameHintsPreview() },
     PreviewCase("library", storesLoaded) { Launcher("games") },
     PreviewCase("library-empty", storesLoaded) { Launcher("games", games = emptyList()) },
     PreviewCase("library-ratings", storesLoaded) { RatedLibrary() },

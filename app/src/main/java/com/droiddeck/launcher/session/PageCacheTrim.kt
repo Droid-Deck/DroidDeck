@@ -83,9 +83,9 @@ internal object PageCacheTrim {
     // On some Qualcomm devices file pages live only in the Normal zone and lmkd judges free memory by
     // that zone alone, so every MB of cache read after a trim uses up the headroom the trim made
     // there, while MemFree still counts the Movable zone's gigabytes. A game's load reads 1 GB/s.
-    fun shouldTrim(mem: Mem, baselineFileKb: Long): Boolean {
+    fun shouldTrim(mem: Mem, baselineFileKb: Long, largeGame: Boolean = false): Boolean {
         val built = mem.fileKb - baselineFileKb
-        return built >= 256 * 1024 || (mem.freeKb < 1024 * 1024 && built >= 128 * 1024)
+        return built >= 256 * 1024 || ((largeGame || mem.freeKb < 1024 * 1024) && built >= 128 * 1024)
     }
 
     internal fun stale(listedAt: Long, now: Long) = now - listedAt >= RESCAN_MS
@@ -207,7 +207,7 @@ internal object PageCacheTrim {
       } while (active.asBoolean && refresh.poll(1, TimeUnit.SECONDS) == null)
     }
 
-    fun start(localRoot: File, libraryRoot: () -> File?, gameCores: () -> CpuCores.GameCores, alive: () -> Boolean) {
+    fun start(localRoot: File, libraryRoot: () -> File?, gameCores: () -> CpuCores.GameCores, largeGame: () -> Boolean, alive: () -> Boolean) {
         fun roots() = listOfNotNull(localRoot, libraryRoot()).filter(File::isDirectory)
         // A new service instance can start while the previous instance is still scanning.
         val id = synchronized(library) {
@@ -286,14 +286,15 @@ internal object PageCacheTrim {
                             Log.i(TAG, "advised $advised files listed after a trim needed them")
                         }
                         val mem = readMem()
-                        if (mem != null && shouldTrim(mem, baseline)) {
+                        val guarded = largeGame()
+                        if (mem != null && shouldTrim(mem, baseline, guarded)) {
                             val began = System.nanoTime()
                             var count = 0
                             var after: Mem? = mem
                             // Reclaim local files before those behind Android's SD card provider.
                             for (root in roots()) {
                                 if (!active.asBoolean) return@Thread
-                                if (!shouldTrim(after ?: mem, baseline)) break
+                                if (!shouldTrim(after ?: mem, baseline, guarded)) break
                                 val batch = lists.forTrim(root, SystemClock.elapsedRealtime()) ?: continue
                                 count += advise(batch) ?: return@Thread
                                 after = readMem()

@@ -78,6 +78,7 @@ import com.droiddeck.launcher.ui.FrontEndScreen
 import com.droiddeck.launcher.ui.FrontEndState
 import com.droiddeck.launcher.ui.FrontEndActions
 import com.droiddeck.launcher.frontend.CoverArt
+import com.droiddeck.launcher.frontend.GameContextHints
 import com.droiddeck.launcher.frontend.Library
 import com.droiddeck.launcher.frontend.GameFiles
 import com.droiddeck.launcher.frontend.GameFileSync
@@ -1142,6 +1143,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             onHandled()
             return
         }
+        GameContextHints.prepare(this, game)
         val files = game.gameFiles?.takeIf { game.source == com.droiddeck.launcher.stores.Store.XBOX.id }
         val steamClient = Library.fromSteamClient(game)
         if (files == null && !steamClient) {
@@ -1306,6 +1308,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                     .putExtra(SessionService.EXTRA_PROGRAM, command.program)
                     .putExtra(SessionService.EXTRA_PROGRAM_ARGS, command.args.toTypedArray())
                     .putExtra(SessionService.EXTRA_GAME_ID, com.droiddeck.launcher.session.NoSteamLaunch.scope(game))
+                    .putExtra(SessionService.EXTRA_HINT_KEY, game.hintKey)
+                    .putExtra(SessionService.EXTRA_BATTLENET_UID, game.storeId)
                     .putExtra(SessionService.EXTRA_TRAINERS, trainers)
                     .putExtra(SessionService.EXTRA_TRAINER_GAME, trainerGame)
                     .playing(game)
@@ -3243,6 +3247,11 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 if (isDestroyed || !launchCoordinator.isCurrent(ticket)) return@post
                 if (!handed) pendingSwitch = next
                 else {
+                    if ("launch" in request) next.getStringExtra(SessionService.EXTRA_HINT_KEY)?.let { key ->
+                        startService(Intent(this, SessionService::class.java).setAction(SessionService.ACTION_BATTLENET_TITLE)
+                            .putExtra(SessionService.EXTRA_HINT_KEY, key)
+                            .putExtra(SessionService.EXTRA_BATTLENET_UID, next.getStringExtra(SessionService.EXTRA_BATTLENET_UID)))
+                    }
                     recordPlayed(next)
                     startActivity(Intent(this, SessionActivity::class.java).setAction(SessionService.ACTION_RESUME)
                         .returnTo(returnHome)

@@ -353,7 +353,7 @@ fun ComponentsPage(
         coroutine.launch {
             runCatching {
                 withContext(Dispatchers.IO) {
-                    val resetFailure = runCatching { GameProfileManager.reset(ctx, game.profileKey) }.exceptionOrNull()
+                    val resetFailure = runCatching { GameProfileManager.reset(ctx, game.profileKey, game.hintKey) }.exceptionOrNull()
                     val config = GameEnvironmentStore.read(ctx)
                     val choice = ProtonDefault.gameChoice(ctx, game.profileKey)
                     val id = ProtonDefault.gameSelectedId(
