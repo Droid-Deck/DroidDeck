@@ -22,6 +22,7 @@ import com.droiddeck.launcher.FrontEndActivity
 import com.droiddeck.launcher.R
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import java.util.ArrayDeque
 import java.util.UUID
 
 class WirelessAdbPairingService : Service() {
@@ -40,12 +41,14 @@ class WirelessAdbPairingService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private var nsd: NsdManager? = null
     private var discovery: NsdManager.DiscoveryListener? = null
+    private var pairingServiceName: String? = null
     private var pairingHost: String? = null
     private var pairingPort: Int? = null
     private val keypad = WirelessPairingKeypad()
     private var keypadToken = UUID.randomUUID().toString()
     @Volatile private var working = false
     @Volatile private var limitEnabled = false
+    @Volatile private var applyLimit = true
     @Volatile private var session = 0
     private val timeout = Runnable {
         Log.w(TAG, "Pairing timed out in ${current.value.javaClass.simpleName}")
@@ -80,17 +83,23 @@ class WirelessAdbPairingService : Service() {
                 }
             }
             ACTION_CANCEL -> finish(Stage.Idle)
-            null -> begin(intent?.getBooleanExtra(EXTRA_ENABLE_LIMIT, false) == true)
+            null -> begin(
+                enableLimit = intent?.getBooleanExtra(EXTRA_ENABLE_LIMIT, false) == true,
+                shouldApplyLimit = intent?.getBooleanExtra(EXTRA_APPLY_LIMIT, true) != false,
+            )
             else -> if (discovery == null && !working) stopSelf(startId)
         }
         return START_NOT_STICKY
     }
 
-    private fun begin(enableLimit: Boolean) {
+    private fun begin(enableLimit: Boolean, shouldApplyLimit: Boolean) {
         if (working) return
+        activeInstance = this
         session++
         resetKeypad()
         limitEnabled = enableLimit
+        applyLimit = shouldApplyLimit
+        pairingServiceName = null
         pairingHost = null
         pairingPort = null
         working = false
@@ -102,16 +111,57 @@ class WirelessAdbPairingService : Service() {
         main.postDelayed(timeout, TIMEOUT_MS)
     }
 
+    internal class SerialServiceResolver(
+        private val isActive: () -> Boolean,
+        private val resolve: (NsdServiceInfo, onComplete: () -> Unit) -> Unit,
+    ) {
+        private val queue = ArrayDeque<NsdServiceInfo>()
+        private var resolving = false
+        private val lock = Any()
+
+        fun enqueue(serviceInfo: NsdServiceInfo) {
+            synchronized(lock) {
+                if (queue.none { it.serviceName == serviceInfo.serviceName }) queue.addLast(serviceInfo)
+            }
+            drain()
+        }
+
+        private fun drain() {
+            val next = synchronized(lock) {
+                if (!isActive() || resolving || queue.isEmpty()) null
+                else queue.removeFirst().also { resolving = true }
+            } ?: return
+            var completed = false
+            val complete = {
+                val shouldDrain = synchronized(lock) {
+                    if (completed) false else {
+                        completed = true
+                        resolving = false
+                        true
+                    }
+                }
+                if (shouldDrain) drain()
+            }
+            runCatching { resolve(next, complete) }.onFailure { complete() }
+        }
+    }
+
     private fun startDiscovery() {
         stopDiscovery()
         val owner = session
         val manager = getSystemService(Context.NSD_SERVICE) as NsdManager
+        val resolver = SerialServiceResolver(isActive = { owner == session }) { info, complete ->
+            runCatching { manager.resolveService(info, resolveListener(owner, complete)) }.onFailure {
+                Log.w(TAG, "Could not start pairing service resolution")
+                complete()
+            }
+        }
+
         val listener = object : NsdManager.DiscoveryListener {
             override fun onDiscoveryStarted(serviceType: String) { Log.i(TAG, "Pairing discovery started") }
             override fun onServiceFound(serviceInfo: NsdServiceInfo) {
                 if (serviceInfo.serviceType?.contains(PAIRING_TYPE) != true) return
-                runCatching { manager.resolveService(serviceInfo, resolveListener(owner)) }
-                    .onFailure { Log.w(TAG, "Could not start pairing service resolution") }
+                resolver.enqueue(serviceInfo)
             }
             override fun onServiceLost(serviceInfo: NsdServiceInfo) = Unit
             override fun onDiscoveryStopped(serviceType: String) = Unit
@@ -129,19 +179,24 @@ class WirelessAdbPairingService : Service() {
             }
     }
 
-    private fun resolveListener(owner: Int): NsdManager.ResolveListener {
+    private fun resolveListener(owner: Int, onComplete: () -> Unit): NsdManager.ResolveListener {
         return object : NsdManager.ResolveListener {
         override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
             Log.w(TAG, "Pairing service resolution failed: $errorCode")
+            onComplete()
         }
         override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
-            val address = serviceInfo.host ?: return
-            if (!WirelessAdbFix.isLocalAddress(address)) return
+            val address = serviceInfo.host
+            val port = serviceInfo.port
+            val serviceName = serviceInfo.serviceName
+            onComplete()
+            if (address == null || port !in 1..65535 || !WirelessAdbFix.isLocalAddress(address)) return
             main.post {
                 if (owner != session || working || current.value == Stage.Done) return@post
-                val endpointChanged = pairingHost != address.hostAddress || pairingPort != serviceInfo.port
+                val endpointChanged = pairingServiceName != serviceName || pairingHost != address.hostAddress || pairingPort != port
+                pairingServiceName = serviceName
                 pairingHost = address.hostAddress
-                pairingPort = serviceInfo.port
+                pairingPort = port
                 if (endpointChanged) {
                     Log.i(TAG, "Local pairing service resolved; entering CodeNeeded")
                     resetKeypad()
@@ -168,6 +223,7 @@ class WirelessAdbPairingService : Service() {
         resetKeypad()
         val owner = session
         val enable = limitEnabled
+        val shouldApplyLimit = applyLimit
         show(Stage.Working(getString(R.string.adbpair_pairing)))
         Thread({
             val paired = runCatching { kotlinx.coroutines.runBlocking { WirelessAdbFix.pair(this@WirelessAdbPairingService, WirelessAdbFix.LOOPBACK, port, code) } }
@@ -188,8 +244,12 @@ class WirelessAdbPairingService : Service() {
             val result = runCatching {
                 val connectPort = WirelessAdbFix.localConnectPort(this)
                     ?: error(getString(R.string.adbpair_port_not_found))
-                main.post { if (owner == session) show(Stage.Working(getString(R.string.adbpair_applying))) }
-                WirelessAdbFix.setChildProcessLimit(this, WirelessAdbFix.LOOPBACK, connectPort, enable)
+                if (shouldApplyLimit) {
+                    main.post { if (owner == session) show(Stage.Working(getString(R.string.adbpair_applying))) }
+                    WirelessAdbFix.setChildProcessLimit(this, WirelessAdbFix.LOOPBACK, connectPort, enable)
+                } else {
+                    WirelessAdbFix.verifyConnection(this, WirelessAdbFix.LOOPBACK, connectPort)
+                }
             }
             main.post {
                 working = false
@@ -225,6 +285,7 @@ class WirelessAdbPairingService : Service() {
     }
 
     private fun finish(stage: Stage) {
+        if (activeInstance === this) activeInstance = null
         session++
         resetKeypad()
         main.removeCallbacks(timeout)
@@ -249,10 +310,12 @@ class WirelessAdbPairingService : Service() {
     }
 
     override fun onDestroy() {
+        val owned = activeInstance === this
+        if (owned) activeInstance = null
         getSystemService(NotificationManager::class.java)?.cancel(KEYPAD_NOTIFICATION_ID)
         main.removeCallbacks(timeout)
         stopDiscovery()
-        if (current.value.let { it is Stage.Waiting || it is Stage.CodeNeeded || it is Stage.Working }) publish(Stage.Idle)
+        if (owned && current.value.let { it is Stage.Waiting || it is Stage.CodeNeeded || it is Stage.Working }) publish(Stage.Idle)
         super.onDestroy()
     }
 
@@ -396,17 +459,22 @@ class WirelessAdbPairingService : Service() {
         private const val KEY_REPLY = "pairing_code"
         private const val ACTION_CANCEL = "com.droiddeck.launcher.action.WIRELESS_ADB_CANCEL"
         private const val EXTRA_ENABLE_LIMIT = "enable_limit"
+        internal const val EXTRA_APPLY_LIMIT = "apply_limit"
         private const val TIMEOUT_MS = 5 * 60_000L
 
+        @Volatile private var activeInstance: WirelessAdbPairingService? = null
         private val current = MutableStateFlow<Stage>(Stage.Idle)
         val stage: StateFlow<Stage> = current
 
         private fun publish(stage: Stage) { current.value = stage }
 
-        fun start(context: Context, enableLimit: Boolean = false) {
+        fun start(context: Context, enableLimit: Boolean? = false) {
+            activeInstance = null
             context.getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
             publish(Stage.Waiting)
-            val intent = Intent(context, WirelessAdbPairingService::class.java).putExtra(EXTRA_ENABLE_LIMIT, enableLimit)
+            val intent = Intent(context, WirelessAdbPairingService::class.java)
+                .putExtra(EXTRA_APPLY_LIMIT, enableLimit != null)
+                .putExtra(EXTRA_ENABLE_LIMIT, enableLimit == true)
             if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
         }
 

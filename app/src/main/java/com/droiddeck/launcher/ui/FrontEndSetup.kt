@@ -897,7 +897,7 @@ internal fun SetupPanel(
 }
 
 @Composable
-private fun MemoryGroup(s: FrontEndState, a: FrontEndActions, host: MenuHost, onPairWirelessDebugging: () -> Unit) {
+internal fun MemoryGroup(s: FrontEndState, a: FrontEndActions, host: MenuHost, onPairWirelessDebugging: () -> Unit) {
     SettingsGroup(stringResource(R.string.setup_group_memory)) {
         ToggleRow(
             host, "clear-cached-apps", stringResource(R.string.setup_clear_cached),
@@ -914,9 +914,11 @@ private fun MemoryGroup(s: FrontEndState, a: FrontEndActions, host: MenuHost, on
             s.backgroundAppLimit, enabled = s.adbPaired || s.backgroundAppLimit != com.droiddeck.launcher.core.BackgroundAppLimit.OFF,
             onPick = a.onBackgroundAppLimit, sideBySide = true,
         )
-        if (!s.adbPaired) ActionRow(
-            stringResource(R.string.setup_adb_pair), stringResource(R.string.setup_adb_pair_hint),
-            stringResource(R.string.setup_adb_pair_button), onPairWirelessDebugging,
+        ActionRow(
+            stringResource(R.string.setup_adb_pair),
+            stringResource(if (s.adbPaired) R.string.setup_adb_pair_paired_hint else R.string.setup_adb_pair_hint),
+            stringResource(if (s.adbPaired) R.string.setup_adb_pair_again_button else R.string.setup_adb_pair_button),
+            onPairWirelessDebugging,
         )
     }
 }

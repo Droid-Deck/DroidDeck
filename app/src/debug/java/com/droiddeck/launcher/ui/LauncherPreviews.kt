@@ -347,12 +347,19 @@ private fun BottomCompanionPackages(game: String?, allTab: Boolean = false) = Pr
     }
 }
 
+@Composable private fun MemoryPaired() = PreviewHost {
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).verticalScroll(rememberScrollState()).padding(18.dp)) {
+        MemoryGroup(sampleState(adbPaired = true, clearCachedApps = true), sampleActions, rememberMenuHost()) {}
+    }
+}
+@DroidDeckPreviews @Composable private fun MemoryPairedPreview() = MemoryPaired()
+
 @Composable private fun SessionEndedInetBlocked() = PreviewHost {
     LoadingOverlay(
         step = androidx.compose.ui.res.stringResource(R.string.session_end_inet_blocked),
         percent = -1, elapsed = "", hint = "", ended = true,
         topic = com.droiddeck.launcher.session.LoadingState.Topic.STEAM_STARTING, readable = true,
-        endedDetail = "Exit status -1 · /data/user/0/com.droiddeck.launcher/files/logs/2026-12-18-01-steam/session.log",
+        endedDetail = "Exit status -1 · /data/user/0/com.droiddeck/files/logs/2026-12-18-01-steam/session.log",
         onRetry = {}, onAppInfo = {}, onShareLogs = {}, onClose = {},
     )
 }
@@ -410,6 +417,7 @@ internal val previewCases: List<PreviewCase> = com.droiddeck.launcher.files.expl
     PreviewCase("frost-frozen") { FrostMoment(1f, 1f) },
     PreviewCase("frost-breaking") { FrostMoment(0.5f, 0.62f, 0.45f) },
     PreviewCase("performance") { Performance() },
+    PreviewCase("memory-paired") { MemoryPaired() },
     PreviewCase("session-ended-inet-blocked") { SessionEndedInetBlocked() },
     PreviewCase("bottom-companion-game") { BottomCompanionPackages("Stardew Valley") },
     PreviewCase("bottom-companion-all") { BottomCompanionPackages(null, allTab = true) },
