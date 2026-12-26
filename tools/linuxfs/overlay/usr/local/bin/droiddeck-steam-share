@@ -12,6 +12,7 @@ NOT_GAMES = frozenset((
 TOOL_DIR = re.compile(r"(steam ?linux ?runtime.*|proton.*|steamworks shared|fex|steamvr)", re.I)
 AUTOMATIC = ("", "droiddeck-direct", "droiddeck-fex", "droiddeck-proton-arm64", "droiddeck-proton-11-arm64")
 LINUX_TOOLS = ("droiddeck-direct", "droiddeck-fex")
+MAC_TOOLS = ("machlator",)
 STATE = ".droiddeck-shared.json"
 LABELS = {"arm64": "ARM64 client games", "x86-64": "x86-64 client games"}
 
@@ -246,15 +247,17 @@ def main(argv):
     arm_libs = libraries(arm, skip)
     x64_libs = [x64] + [p for p in libraries(x64, list(views.values()) + [arm]) if not same(p, x64)]
     games = {"arm64": installs(arm_libs), "x86-64": installs(x64_libs)}
+    picks = entries(read(os.path.join(roots[other], "config", "config.vdf")) or "")
     view = views[other]
-    shared, back = sync(view, games[other], games[here])
+    source = {app: found for app, found in games[other].items()
+              if (picks.get(app) or picks.get("0", "")) not in MAC_TOOLS}
+    shared, back = sync(view, source, games[here])
     helper = library_helper()
     if not any(re.fullmatch(r"appmanifest_\d+\.acf", n) for n in os.listdir(os.path.join(view, "steamapps"))):
         helper["forget"](roots[here], view)
         return 0
     helper["register"](roots[here], view, LABELS[other])
     helper["relabel"](roots[here], view, LABELS[other])
-    picks = entries(read(os.path.join(roots[other], "config", "config.vdf")) or "")
     available = tools(roots[here]) | {"droiddeck-direct" if here == "x86-64" else "droiddeck-fex"}
     wanted = {}
     for app in shared:

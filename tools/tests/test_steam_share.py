@@ -98,6 +98,32 @@ class SteamShareTest(unittest.TestCase):
         self.run_share('x86-64')
         self.assertEqual(SHARE['entries']((self.x64 / 'config/config.vdf').read_text())['13210'], 'my-proton')
 
+    def test_a_macos_build_is_not_offered_to_the_x64_client(self):
+        for picks in ({'_0': 'droiddeck-proton-arm64', '_413150': 'machlator'},
+                      {'_0': 'machlator', '_13210': 'droiddeck-proton-arm64'}):
+            with self.subTest(picks=picks):
+                (self.arm / 'config/config.vdf').write_text(CONFIG % mapping(**picks))
+                self.assertEqual(self.run_share('x86-64'), 0)
+                self.assertFalse(self.view('appmanifest_413150.acf').exists())
+                self.assertFalse(os.path.lexists(self.view('common/Stardew Valley')))
+                self.assertTrue(self.view('appmanifest_13210.acf').is_file())
+
+    def test_switching_to_a_macos_build_takes_the_game_out_of_the_view(self):
+        self.run_share('x86-64')
+        self.assertTrue(self.view('appmanifest_413150.acf').is_file())
+        source = self.arm / 'steamapps/appmanifest_413150.acf'
+        before = source.read_text()
+        self.view('appmanifest_413150.acf').write_text(manifest('413150', 'Stardew Valley', 200, 1062))
+        (self.arm / 'config/config.vdf').write_text(CONFIG % mapping(_0='droiddeck-proton-arm64', _413150='machlator'))
+        self.run_share('x86-64')
+        self.assertFalse(self.view('appmanifest_413150.acf').exists())
+        self.assertFalse(os.path.lexists(self.view('common/Stardew Valley')))
+        self.assertEqual(source.read_text(), before)
+        self.assertTrue((self.arm / 'steamapps/common/Stardew Valley/game.bin').is_file())
+        (self.arm / 'config/config.vdf').write_text(CONFIG % mapping(_0='droiddeck-proton-arm64', _413150='droiddeck-fex'))
+        self.run_share('x86-64')
+        self.assertTrue(self.view('appmanifest_413150.acf').is_file())
+
     def test_own_install_wins(self):
         self.install(self.x64, '413150', 'Stardew Valley')
         self.run_share('x86-64')
