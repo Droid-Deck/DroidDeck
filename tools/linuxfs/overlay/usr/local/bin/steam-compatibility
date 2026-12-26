@@ -961,7 +961,14 @@ play() {
     [ -d "/proc/${left%%.*}" ] || rm -f "$log"
   done 2>/dev/null
   log="$data/logs/.last-run.$$.$RANDOM"
-  { rm -f "$log" && exec 8>> "$log"; } 2>/dev/null || { exec 8> "$last"; } 2>/dev/null || { exec 8>&1; } 2>/dev/null || exec 8> /dev/null
+  shared=
+  if { rm -f "$log" && exec 8>> "$log"; } 2>/dev/null; then
+    flock -n 8 2>/dev/null
+  elif { exec 8>> "$last"; } 2>/dev/null && flock -n 8 2>/dev/null; then
+    shared=1
+  else
+    { exec 8>&1; } 2>/dev/null || exec 8> /dev/null
+  fi
   notified=
   { exec 7<> <(:); } 2>/dev/null && notified=1
   # droiddeck-session passes touches through to the games listed here while their process lives (Machlator makes a
@@ -975,6 +982,7 @@ play() {
     [ -z "$notified" ] || echo started >&7
     launching
     mv -fT "$log" "$last" 2>/dev/null
+    [ -z "$shared" ] || : > "$last"
     [ -z "$app" ] || [ -z "$start" ] ||
       echo "$app $game $start" >> "${DD_MACHLATOR_APPS:-/tmp/droiddeck-machlator-apps}"
     trap - TERM INT HUP
