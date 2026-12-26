@@ -648,7 +648,8 @@ def overlay_scout(scout, root, pending):
 
 
 def compatible_scout_root(marker, stamp):
-  return marker.startswith(stamp + "\nscout ") and marker != stamp + "\nscout missing"
+  # Only a source record starts with a JSON array. Missing and unavailable are base-only roots.
+  return marker.startswith(stamp + "\nscout [")
 
 
 def scout_names(root):
@@ -700,7 +701,7 @@ def build_rootfs(base, provider):
         if keep_scout:
             say(retained)
             return False
-        sources, complete = "\nscout unavailable", False
+        scouts, sources, complete = (), "\nscout unavailable", False
     if previous == stamp + sources:
         return False
     deferred = os.path.join(rootfs, MARKER + ".deferred")

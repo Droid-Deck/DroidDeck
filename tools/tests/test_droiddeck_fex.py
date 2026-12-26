@@ -1650,6 +1650,22 @@ class PrepareTest(FexTestCase):
                 self.assertIn(expected, said)
                 self.assertIn("scout incomplete", (Path(fex["rootfs"]) / ".droiddeck-fex").read_text())
 
+    def test_scout_unavailable_marker_is_not_a_retained_overlay(self):
+      self.fex_tool()
+      sniper = self.runtime()
+      FEX["materialize"](str(sniper))
+      self.graphics(sniper)
+      scout = self.steam / "ubuntu12_32/steam-runtime"
+      library = "lib/i386-linux-gnu/libpng12.so.0"
+      self.write(scout / library, elf_with_soname(3, "libpng12.so.0"))
+      with mock.patch.dict(G, scout_stamps=mock.Mock(side_effect=PermissionError("no stat"))):
+        fex, _ = self.quiet(FEX["prepare"])
+      root = Path(fex["rootfs"])
+      self.assertFalse((root / library).exists())
+      self.assertIn("scout unavailable", (root / ".droiddeck-fex").read_text())
+      scout.rename(scout.with_name("offline"))
+      self.assertNotIn("retained the previous Scout", self.quiet(FEX["prepare"])[1])
+
     def test_scout_child_stat_failure_preserves_the_root_and_retries_without_another_update(self):
       self.fex_tool()
       sniper = self.runtime()
