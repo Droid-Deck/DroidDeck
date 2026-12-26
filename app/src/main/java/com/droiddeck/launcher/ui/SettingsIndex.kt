@@ -21,6 +21,7 @@ internal enum class SettingsSection(val key: String, @StringRes val title: Int) 
 
 internal object RailRequest {
     var key by androidx.compose.runtime.mutableStateOf<String?>(null)
+    var subtab: String? = null
 }
 
 internal enum class SettingsPlace(@StringRes val title: Int) {
@@ -39,6 +40,7 @@ internal class SettingsEntry(
     val words: List<String> = emptyList(),
     val developer: Boolean = false,
     val tab: String? = null,
+    val subtab: String? = null,
     val frost: Boolean = false,
     val gameSpaceFan: Boolean = false,
     val discordPresence: Boolean = false,
@@ -129,6 +131,7 @@ internal object SettingsIndex {
         SettingsEntry(SettingsPlace.TAB, R.string.fm_rail_title, tab = "files", words = listOf("file manager", "explorer", "folder", "zip", "extract", "copy", "trash")),
         SettingsEntry(SettingsPlace.TAB, R.string.rail_storage, tab = "storage", words = listOf("sd card", "space", "uninstall", "disk")),
         SettingsEntry(SettingsPlace.TAB, R.string.storage_shared_mount, tab = "storage", words = listOf("sdcard", "mount", "privacy", "files")),
+        SettingsEntry(SettingsPlace.TAB, R.string.proton_auto_updates_title, tab = "components", subtab = PROTON_TAB, words = listOf("proton", "update", "updates", "automatic", "manual", "download", "pause")),
         SettingsEntry(SettingsPlace.TAB, R.string.rail_sync, tab = "sync", words = listOf("syncthing", "saves")),
         SettingsEntry(SettingsPlace.TAB, R.string.rail_decky, tab = "decky", words = listOf("plugins", "plugin store", "homebrew", "loader")),
         SettingsEntry(SettingsPlace.TAB, R.string.rail_companions, tab = COMPANIONS_TAB, words = listOf("dual screen", "bottom screen", "companion", "ddcompanion", "mods")),

@@ -557,7 +557,7 @@ fun ComponentsPage(
     }
     val availableTitle: @Composable (String) -> String = { l ->
         when (l) {
-            PROTON_TAB -> stringResource(R.string.comp_available_count, protons.rows.count(ProtonRow::available))
+            PROTON_TAB -> stringResource(R.string.comp_available_count, protons.rows.count { it.available || protons.busyId == it.id })
             else -> stringResource(R.string.comp_nightlies_count, availableRows(l, catalog, snapshot, view?.proton?.dir?.name).size)
         }
     }
@@ -626,22 +626,45 @@ fun ComponentsPage(
     val availableRows: @Composable ColumnScope.(String) -> Unit = { l ->
         when (l) {
             PROTON_TAB -> {
-                val rows = protons.rows.filter(ProtonRow::available)
+                val rows = protons.rows.filter { it.available || protons.busyId == it.id }
                 if (rows.isEmpty()) EmptyLine(stringResource(R.string.comp_nothing_new))
                 for (row in rows) {
+                    val active = protons.busyId == row.id
                     val idle = protons.busyId == null && protons.runtimeReady && !protons.sessionRunning
+                    val pausedDetail = when {
+                        row.partialPercent != null && row.partialPercent >= 0 && row.update != null ->
+                            stringResource(R.string.proton_paused_percent_update, row.partialPercent, row.update)
+                        row.partialPercent != null && row.partialPercent >= 0 ->
+                            stringResource(R.string.proton_paused_percent, row.partialPercent)
+                        row.update != null ->
+                            stringResource(R.string.proton_paused_update, row.update)
+                        else -> stringResource(R.string.proton_paused)
+                    }
                     GetLine(
                         row.name,
                         when {
+                            row.paused -> pausedDetail
                             row.update != null -> stringResource(R.string.proton_update_available, row.update)
                             row.queued -> stringResource(R.string.proton_queued)
                             else -> stringResource(R.string.proton_not_installed)
                         },
-                        progress = if (protons.busyId == row.id) protons.percent else null,
-                        stage = if (protons.busyId == row.id) protons.stage else null,
+                        progress = if (active) protons.percent else null,
+                        stage = if (active) protons.stage else null,
                         enabled = idle,
-                        onCancel = if (row.queued && protons.busyId == null && !protons.sessionRunning) ({ protonActions.onCancel(row.id) }) else null,
-                        action = if (row.update != null) stringResource(R.string.common_update) else null,
+                        onPause = if (active && protons.cancellable) ({ protonActions.onPause(row.id) }) else null,
+                        onCancel = when {
+                            active && protons.cancellable -> ({ protonActions.onCancel(row.id) })
+                            (row.paused || row.queued) && protons.busyId == null && !protons.sessionRunning -> ({ protonActions.onCancel(row.id) })
+                            else -> null
+                        },
+                        cancelLabel = if (row.queued && !row.paused && !active) stringResource(R.string.proton_cancel_queued)
+                        else stringResource(R.string.common_cancel),
+                        cancelColor = if (row.paused || active) colors.error else pal.signal,
+                        action = when {
+                            row.paused -> stringResource(R.string.stores_dl_resume)
+                            row.update != null -> stringResource(R.string.common_update)
+                            else -> null
+                        },
                     ) { protonActions.onInstall(row.id) }
                 }
             }
@@ -1694,24 +1717,39 @@ internal fun DeleteButton(name: String, modifier: Modifier = Modifier, enabled: 
 @Composable
 private fun GetLine(
     name: String, detail: String, progress: Int?, enabled: Boolean,
-    badge: String? = null, stage: String? = null, onCancel: (() -> Unit)? = null, action: String? = null,
+    badge: String? = null, stage: String? = null,
+    onPause: (() -> Unit)? = null, onCancel: (() -> Unit)? = null, cancelLabel: String? = null,
+    cancelColor: Color? = null,
+    action: String? = null,
     channel: (@Composable () -> Unit)? = null, onGet: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
-    Row(
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 14.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            DetailLine(stage ?: detail, badge)
+    Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 10.dp, top = 8.dp, bottom = 8.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                DetailLine(stage ?: detail, badge)
+            }
+            if (progress != null) ProgressBit(progress)
+            else {
+                if (onCancel != null) FocusText(cancelLabel ?: stringResource(R.string.proton_cancel_queued), cancelColor ?: pal.signal, onClick = onCancel)
+                channel?.invoke()
+                SmallButton(action ?: stringResource(R.string.comp_get), enabled = enabled, accent = true, onClick = onGet)
+            }
         }
-        if (progress != null) ProgressBit(progress)
-        else {
-            if (onCancel != null) FocusText(stringResource(R.string.proton_cancel_queued), pal.signal, onClick = onCancel)
-            channel?.invoke()
-            SmallButton(action ?: stringResource(R.string.comp_get), enabled = enabled, accent = true, onClick = onGet)
+        if (progress != null && (onPause != null || onCancel != null)) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.offset(x = (-12).dp).padding(top = 2.dp),
+            ) {
+                if (onPause != null) FocusText(stringResource(R.string.stores_dl_pause), pal.signal, onClick = onPause)
+                if (onCancel != null) FocusText(cancelLabel ?: stringResource(R.string.common_cancel), cancelColor ?: colors.error, onClick = onCancel)
+            }
         }
     }
     Box(Modifier.fillMaxWidth().height(1.dp).background(pal.line))
@@ -1841,10 +1879,12 @@ class ProtonsState(
     val sessionRunning: Boolean = false,
     val experimental: List<String> = emptyList(),
     val experimentalReleases: List<ExperimentalProtons.Release> = emptyList(),
+    val cancellable: Boolean = false,
 )
 
 class ProtonsActions(
     val onInstall: (String) -> Unit = {},
+    val onPause: (String) -> Unit = {},
     val onCancel: (String) -> Unit = {},
     val onRemove: (String, String) -> Unit = { _, _ -> },
     val onRemoveOlder: (String) -> Unit = {},
@@ -1856,8 +1896,9 @@ class ProtonsActions(
 class ProtonRow(
     val id: String, val name: String, val installed: String?, val queued: Boolean,
     val installedAll: List<String> = listOfNotNull(installed), val update: String? = null,
+    val paused: Boolean = false, val partialPercent: Int? = null,
 ) {
-    val available: Boolean get() = installed == null || update != null
+    val available: Boolean get() = installed == null || update != null || paused
 }
 
 @Composable

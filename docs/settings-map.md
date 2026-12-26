@@ -89,6 +89,7 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | Files | Tabs › Files | file manager, explorer, folder, zip, extract, copy, trash |
 | Storage | Tabs › Storage | sd card, space, uninstall, disk |
 | Phone storage in Linux | Tabs › Storage | sdcard, mount, privacy, files |
+| Automatic Proton updates | Tabs › Components | proton, update, updates, automatic, manual, download, pause |
 | Syncthing | Tabs › Syncthing | syncthing, saves |
 | Decky | Tabs › Decky | plugins, plugin store, homebrew, loader |
 | Companions | Tabs › Companions | dual screen, bottom screen, companion, ddcompanion, mods |

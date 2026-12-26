@@ -130,6 +130,7 @@ internal fun SettingsSearchResults(query: String, frost: Boolean, focusFirst: Bo
                             SettingsJump.to(title)
                             if (tab == NavTabs.MORE) MoreTabs.editing = true
                             if (tab == "downloads") DownloadsNav.showSettings = true
+                            RailRequest.subtab = entry.subtab
                             RailRequest.key = tab
                         })
                     } else {

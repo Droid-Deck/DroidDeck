@@ -901,4 +901,38 @@ class ProtonExtrasTest {
         ProtonExtras.removeSuperseded(downloads, tool("cachyos"), File(downloads, "cachyos-proton-cachyos-12-arm64.tar.xz"))
         assertEquals(kept.dropLast(2).map { it.name }.toSet(), downloads.list()?.toSet())
     }
+
+    @Test
+    fun partialDownloadProgressAndCleanupOnlyTouchTheRequestedTool() {
+        val context = RuntimeEnvironment.getApplication()
+        val own = tool("droiddeck")
+        val ge = tool("ge")
+        val name = "DroidDeck-Proton-11-8-aarch64.tar.gz"
+        ProtonExtras.newestAsset(context, own) {
+            JSONArray().put(release("DroidDeck-Proton-11-8", asset(name, "sha256:" + "a".repeat(64)).put("size", 1000L)))
+        }
+        val downloads = File(context.filesDir, "proton-downloads").apply { mkdirs() }
+        downloads.listFiles()?.forEach { it.delete() }
+        assertFalse(ProtonExtras.hasPartialDownload(context, own))
+        assertNull(ProtonExtras.partialDownloadPercent(context, own))
+
+        val ownArchive = File(downloads, "droiddeck-$name").apply { writeBytes(ByteArray(350)) }
+        val ownResume = File(downloads, "droiddeck-$name.resume.properties").apply { writeText("sha256=${"a".repeat(64)}\n") }
+        val expArchive = File(downloads, "droiddeck-DroidDeck-Proton-exp-1-DroidDeck-Proton-exp-1-aarch64.tar.gz").apply { writeBytes(ByteArray(150)) }
+        val expResume = File(downloads, "droiddeck-DroidDeck-Proton-exp-1-DroidDeck-Proton-exp-1-aarch64.tar.gz.resume.properties").apply { writeText("x\n") }
+        val wineTestArchive = File(downloads, "droiddeck-wine-test-DroidDeck-Proton-11-19.7-aarch64.tar.gz").apply { writeBytes(ByteArray(120)) }
+        val geArchive = File(downloads, "ge-GE-Proton11-10-aarch64.tar.gz").apply { writeBytes(ByteArray(200)) }
+        assertTrue(ProtonExtras.hasPartialDownload(context, own))
+        assertEquals(35, ProtonExtras.partialDownloadPercent(context, own))
+
+        assertTrue(ProtonExtras.clearPartialDownload(context, own))
+        assertFalse(ownArchive.exists())
+        assertFalse(ownResume.exists())
+        assertTrue("experimental archive stays untouched", expArchive.isFile)
+        assertTrue("experimental resume stays untouched", expResume.isFile)
+        assertTrue("non-standard prefixed archive stays untouched", wineTestArchive.isFile)
+        assertTrue("other tool's download stays untouched", geArchive.isFile)
+        assertFalse(ProtonExtras.hasPartialDownload(context, own))
+        assertNull(ProtonExtras.partialDownloadPercent(context, own))
+    }
 }

@@ -412,7 +412,8 @@ object ProtonExtras {
     }
 
     fun install(context: Context, tool: Tool, cancelled: java.util.function.BooleanSupplier? = null,
-                startingSession: Boolean = false, onProgress: (String, Int) -> Unit): String? {
+                startingSession: Boolean = false, onSelected: ((String) -> Unit)? = null,
+                onProgress: (String, Int) -> Unit): String? {
         if (!acquireProtonInstallLock(installLock, cancelled)) return context.getString(R.string.pextra_interrupted)
         var attempted = false
         try {
@@ -421,7 +422,7 @@ object ProtonExtras {
                 if (startingSession && installed(context, tool) != null) return null
                 installInProgress = true
                 attempted = true
-                try { installNow(context, tool, cancelled, startingSession, onProgress) } finally { installInProgress = false }
+                try { installNow(context, tool, cancelled, startingSession, onSelected, onProgress) } finally { installInProgress = false }
             } finally {
                 installLock.unlock()
             }
@@ -467,6 +468,66 @@ object ProtonExtras {
         lastKnown(context, tool)?.takeIf { it.tag == tag }
             ?.let { File(context.filesDir, "proton-downloads/${tool.id}-${it.name}.resume.properties").isFile } == true
 
+    /** Whether a kept partial or paused download for [tool] is sitting on disk ready to resume. */
+    fun hasPartialDownload(context: Context, tool: Tool): Boolean {
+        val asset = lastKnown(context, tool) ?: return false
+        if (installedAlready(context, tool, asset.tag)) return false
+        val archive = File(context.filesDir, "proton-downloads/${tool.id}-${asset.name}")
+        return File(archive.path + ".resume.properties").isFile || (archive.isFile && archive.length() > 0L)
+    }
+
+    /** Completed percentage (0..100, or -1 if size is unknown) for a kept partial download of [tool], or null if none exists. */
+    fun partialDownloadPercent(context: Context, tool: Tool): Int? {
+        val asset = lastKnown(context, tool) ?: return null
+        if (installedAlready(context, tool, asset.tag)) return null
+        val archive = File(context.filesDir, "proton-downloads/${tool.id}-${asset.name}")
+        val hasMarker = File(archive.path + ".resume.properties").isFile
+        if (!hasMarker && (!archive.isFile || archive.length() <= 0L)) return null
+        if (asset.size <= 0L) return -1
+        val completed = Downloader.completedBytes(archive, asset.sha256)
+        return (completed * 100 / asset.size).toInt().coerceIn(0, 100)
+    }
+
+    internal fun isStandardArchive(tool: Tool, fileName: String): Boolean {
+        val archive = fileName.removeSuffix(".tmp").removeSuffix(".resume.properties")
+        val asset = archive.removePrefix("${tool.id}-")
+        return asset != archive && tool.assetPattern.containsMatchIn(asset) &&
+            asset.startsWith(tool.prefix) && asset.lastIndexOf(tool.prefix) == 0
+    }
+
+    /** Removes any kept partial archive and resume markers for [tool]. Call only when no install holds the file. */
+    fun clearPartialDownload(context: Context, tool: Tool): Boolean {
+        if (!installLock.tryLock()) return false
+        return try {
+            if (installInProgress || prefetching) return false
+            val downloads = File(context.filesDir, "proton-downloads")
+            if (!downloads.isDirectory) return true
+            val asset = lastKnown(context, tool)
+            val targets = buildSet {
+                if (asset != null) add("${tool.id}-${asset.name}")
+                downloads.listFiles().orEmpty().forEach { file ->
+                    val base = file.name.removeSuffix(".tmp").removeSuffix(".resume.properties")
+                    if (file.isFile && isStandardArchive(tool, file.name)) add(base)
+                }
+            }
+            var clearedChecked = false
+            for (base in targets) {
+                val archive = File(downloads, base)
+                if (checkedArchive?.first == archive.path) clearedChecked = true
+                archive.delete()
+                File(downloads, "$base.resume.properties").delete()
+                File(downloads, "$base.resume.properties.tmp").delete()
+            }
+            if (clearedChecked) {
+                checkedArchive = null
+                checkedDigest = null
+            }
+            true
+        } finally {
+            installLock.unlock()
+        }
+    }
+
     private fun assetsFile(context: Context) = File(context.filesDir, "proton-assets.json")
 
     /** The newest build, or the last one GitHub named when it does not answer, as when its hourly request limit is used up. */
@@ -500,12 +561,18 @@ object ProtonExtras {
     }
 
     /** Downloads the newest build of [tool] ahead of the runtime it installs into; [install] verifies and unpacks it later. */
-    fun prefetch(context: Context, tool: Tool, onProgress: (String, Int) -> Unit): String? {
-        installLock.lock()
+    fun prefetch(
+        context: Context,
+        tool: Tool,
+        cancelled: java.util.function.BooleanSupplier? = null,
+        onSelected: ((String) -> Unit)? = null,
+        onProgress: (String, Int) -> Unit,
+    ): String? {
+        if (!acquireProtonInstallLock(installLock, cancelled)) return context.getString(R.string.pextra_interrupted)
         return try {
             if (installInProgress || prefetching) return context.getString(R.string.pextra_busy)
             prefetching = true
-            try { prefetchNow(context, tool, onProgress) } finally { prefetching = false }
+            try { prefetchNow(context, tool, cancelled, onSelected, onProgress) } finally { prefetching = false }
         } finally {
             installLock.unlock()
         }
@@ -514,30 +581,40 @@ object ProtonExtras {
     internal fun removeSuperseded(downloads: File, tool: Tool, current: File) {
         downloads.listFiles().orEmpty().forEach { file ->
             val archive = file.name.removeSuffix(".tmp").removeSuffix(".resume.properties")
-            val asset = archive.removePrefix("${tool.id}-")
-            if (file.isFile && archive != current.name && asset != archive && tool.assetPattern.containsMatchIn(asset) &&
-                asset.startsWith(tool.prefix) && asset.lastIndexOf(tool.prefix) == 0 &&
+            if (file.isFile && archive != current.name && isStandardArchive(tool, file.name) &&
                 compareVersions(archive, current.name) < 0) file.delete()
         }
     }
 
-    private fun prefetchNow(context: Context, tool: Tool, onProgress: (String, Int) -> Unit): String? {
+    private fun prefetchNow(
+        context: Context,
+        tool: Tool,
+        cancelled: java.util.function.BooleanSupplier?,
+        onSelected: ((String) -> Unit)?,
+        onProgress: (String, Int) -> Unit,
+    ): String? {
         archiveRejected = false
-        val asset = newestAsset(context, tool) ?: return context.getString(R.string.pextra_no_release, tool.name, tool.arch)
+        if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
+        val asset = newestAsset(context, tool) { releases(tool, cancelled) }
+        if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
+        if (asset == null) return context.getString(R.string.pextra_no_release, tool.name, tool.arch)
+        onSelected?.invoke(asset.tag)
         val downloads = File(context.filesDir, "proton-downloads").apply { mkdirs() }
         val archive = File(downloads, "${tool.id}-${asset.name}")
         removeSuperseded(downloads, tool, archive)
         if (asset.size > 0 && archive.length() > asset.size) archive.delete()
         val missing = (asset.size - Downloader.completedBytes(archive, asset.sha256)).coerceAtLeast(0L)
         if (StatFs(context.filesDir.path).availableBytes < NEED_BYTES + missing) return context.getString(R.string.pextra_no_space, tool.name)
-        val problem = fetchArchive(context, tool, asset, archive, onProgress)
+        val problem = fetchArchive(context, tool, asset, archive, onProgress, cancelled)
+        if (problem == null && cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
         checkedArchive = if (problem == null && asset.sha256 != null && asset.size > 0 && archive.length() == asset.size) fingerprint(archive) else null
         checkedDigest = if (checkedArchive != null) asset.sha256 else null
         return problem
     }
 
     private fun installNow(context: Context, tool: Tool, cancelled: java.util.function.BooleanSupplier?,
-                           startingSession: Boolean, onProgress: (String, Int) -> Unit): String? {
+                           startingSession: Boolean, onSelected: ((String) -> Unit)?,
+                           onProgress: (String, Int) -> Unit): String? {
         archiveRejected = false
         if (SessionState.running) return context.getString(R.string.pextra_stop_session)
         if (!LinuxRuntime.isInstalled(context)) return context.getString(R.string.user_apps_runtime_required)
@@ -547,6 +624,7 @@ object ProtonExtras {
         val asset = newestAsset(context, tool) { releases(tool, cancelled) }
         if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
         if (asset == null) return context.getString(R.string.pextra_no_release, tool.name, tool.arch)
+        onSelected?.invoke(asset.tag)
         val downloads = File(context.filesDir, "proton-downloads").apply { mkdirs() }
         val archive = File(downloads, "${tool.id}-${asset.name}")
         removeSuperseded(downloads, tool, archive)

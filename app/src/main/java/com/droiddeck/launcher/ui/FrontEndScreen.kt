@@ -785,7 +785,17 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
         }
     }
     LaunchedEffect(RailRequest.key) {
-        RailRequest.key?.let { showRailPage(it, true) }
+        val subtab = RailRequest.subtab
+        RailRequest.subtab = null
+        RailRequest.key?.let { key ->
+            if (key == "components" && subtab != null) {
+                railComponents = true
+                ComponentsEntry.asks++
+                a.onComponentsTab(subtab)
+            } else {
+                showRailPage(key, true)
+            }
+        }
         RailRequest.key = null
     }
     LaunchedEffect(SetupTabs.openSection) {

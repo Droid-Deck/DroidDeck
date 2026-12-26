@@ -66,4 +66,11 @@ class SettingsMapTest {
     fun sectionKeysRoundTrip() {
         SettingsSection.entries.forEach { assertEquals(it, SettingsSection.of(it.key)) }
     }
+
+    @Test
+    fun protonAutoUpdatesSearchResultTargetsProtonSubtab() {
+        val entry = SettingsIndex.entries.single { it.title == R.string.proton_auto_updates_title }
+        assertEquals("components", entry.tab)
+        assertEquals(PROTON_TAB, entry.subtab)
+    }
 }
