@@ -1882,11 +1882,13 @@ case $mode in
         dd_steam_sleep() {
           case ${DD_STEAM_SLEEP:-} in 1|auto) ;; *) return 0 ;; esac
           [ "${DD_STEAM_CLIENT_ARCH:-}" != x86_64 ] || return 0
-          local _p _type _count=0 _ask=()
+          local _p _type= _count=0 _ask=()
           if [ -e /tmp/.dd-zram.asleep ]; then
             if [ "$_dd_game" != 1 ] || [ -e /tmp/.dd-zram.hold ] || [ -e /tmp/.dd-zram.awake ] ||
                ! kill -0 "${_dd_reaper:-0}" 2>/dev/null || ! dd_game_focused 1; then
               step "memory: Steam's web helpers wake: the game is not in front"
+              dd_steam_wake
+            elif [ -n "$_dd_slow" ]; then
               dd_steam_wake
             elif [ "$DD_STEAM_SLEEP" = auto ] && [ -z "$_dd_held" ]; then
               # Reading back would keep the Steam menu waiting as well. Whoever turned the setting on has it regardless.
