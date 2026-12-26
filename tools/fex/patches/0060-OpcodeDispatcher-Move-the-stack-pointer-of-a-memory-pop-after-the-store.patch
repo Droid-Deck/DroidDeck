@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maxjivi05 <maxjividen@gmail.com>
+Date: Mon, 21 Dec 2026 23:35:11 -0500
+Subject: [PATCH 1/2] OpcodeDispatcher: Move the stack pointer of a memory pop
+ after the store
+
+A pop to memory moved the stack pointer before the store. When the store
+faults on a page with translated code, the instruction runs again and popped
+the next value.
+
+Load the value, store it, and write the stack pointer once at the end. A
+destination based on the stack pointer uses its incremented value, so add the
+increment to that base instead.
+---
+ .../Interface/Core/OpcodeDispatcher.cpp       | 26 +++++++++++++++++--
+ 1 file changed, 24 insertions(+), 2 deletions(-)
+
+diff --git a/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp b/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp
+index 518992f..2cc5acc 100644
+--- a/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp
++++ b/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp
+@@ -426,8 +426,30 @@ void OpDispatchBuilder::PUSHSegmentOp(OpcodeArgs, uint32_t SegmentReg) {
+ }
+ 
+ void OpDispatchBuilder::POPOp(OpcodeArgs) {
+-  Ref Value = Pop(OpSizeFromSrc(Op));
+-  StoreResultGPR(Op, Value);
++  const auto Size = OpSizeFromSrc(Op);
++
++  if (Op->Dest.IsGPR()) {
++    StoreResultGPR(Op, Pop(Size));
++    return;
++  }
++
++  const auto& Dest = Op->Dest;
++  const bool BaseIsSP = (Dest.IsGPRDirect() && Dest.Data.GPR.GPR == X86State::REG_RSP) ||
++                        ((Dest.IsGPRIndirect() || Dest.IsGPRIndirectRelocation()) && Dest.Data.GPRIndirect.GPR == X86State::REG_RSP) ||
++                        ((Dest.IsSIB() || Dest.IsSIBRelocation()) && Dest.Data.SIB.Base == X86State::REG_RSP);
++
++  const auto GPRSize = GetGPROpSize();
++  const auto Increment = IR::OpSizeToSize(Size);
++  Ref SP = LoadGPRRegister(X86State::REG_RSP);
++  Ref Value = _LoadMem(RegClass::GPR, Size, SP, Invalid(), OpSize::i8Bit, MemOffsetType::SXTX, 1);
++
++  AddressMode Address = DecodeAddress(Op, Dest, MemoryAccessType::DEFAULT, false);
++  if (BaseIsSP) {
++    Address.Base = Add(GPRSize, Address.Base, Increment);
++  }
++
++  _StoreMemGPRAutoTSO(Size, Address, Value, Size);
++  StoreGPRRegister(X86State::REG_RSP, Add(GPRSize, SP, Increment));
+ }
+ 
+ void OpDispatchBuilder::POPAOp(OpcodeArgs) {
