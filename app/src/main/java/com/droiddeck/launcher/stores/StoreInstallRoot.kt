@@ -288,7 +288,7 @@ object StoreInstallRoot {
     }
 
     fun recordedFolder(context: Context, store: Store, id: String, root: File): File? =
-        recorded(storeFolders(context, store) + foldersIn(root, store), store, id)
+        recorded(foldersIn(root, store) + storeFolders(context, store), store, id)
 
     private fun storeFolders(context: Context, store: Store): List<File> =
         roots(context).flatMap { foldersIn(it, store) }

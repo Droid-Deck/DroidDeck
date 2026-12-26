@@ -437,16 +437,19 @@ async fn install(req: &Request, cancel: &AtomicBool, events: &dyn Events) -> Res
         }
     }
 
+    let unit = allocation_unit(&req.folder);
+    let needed = on_disk(pending.iter().map(|&i| m.files[i].size), unit);
+    let freed = on_disk(left_out.iter().map(|f| f.size), unit);
     if needs_room(probed) {
-        let unit = allocation_unit(&req.folder);
-        let needed = on_disk(pending.iter().map(|&i| m.files[i].size), unit);
-        let freed = on_disk(left_out.iter().map(|f| f.size), unit);
         room_for(needed.saturating_sub(freed), available_space_bytes(&req.folder)).map_err(fail)?;
     }
 
     let gate = ReplaceGate::new();
     cancelled(cancel)?;
     remove_left_out(&left_out, &gate, events)?;
+    if needs_room(probed) && !left_out.is_empty() {
+        room_for(needed, available_space_bytes(&req.folder)).map_err(fail)?;
+    }
     let progress = AtomicU64::new(done_bytes);
     let mut finished_files = done_files;
     let mut last_report = Instant::now();

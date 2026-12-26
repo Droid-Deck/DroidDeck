@@ -20,10 +20,9 @@ import java.util.concurrent.atomic.AtomicLong
 internal class UbisoftInstaller(
     private val app: Context,
     private val item: CatalogItem,
-    root: File,
+    private val place: StoreJobFolder,
 ) : DownloadQueue.DownloadJob {
     private val cancelled = AtomicBoolean(false)
-    private val place = StoreJobFolder(app, item, root)
 
     override fun run(handle: DownloadQueue.JobHandle): String? = place.whileWriting { install(handle) }
 

@@ -319,6 +319,28 @@ class StoreInstallRootTest {
         assertFalse(folder.exists())
     }
 
+    @Test fun clearingAJobLeavesAnotherCopyOfItsGameAlone() {
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+        val item = CatalogItem(Store.ROCKSTAR, "7", "Copied", imageUrl = null)
+        val chosen = File(app.filesDir, "chosen-root")
+        fun copy(root: File) = File(StoreInstallRoot.storeDir(root, Store.ROCKSTAR), "Copied").apply { mkdirs(); StoreInstalls.beginOwn(this, item.store, item.id, item.title, null, null) }
+        fun clear(place: StoreJobFolder) = StoreInstalls.collectingDiscards {
+            com.droiddeck.launcher.stores.rockstar.RockstarInstaller(app, item, place).cancel(deleteFiles = true)
+        }.single().join()
+
+        val place = StoreJobFolder(app, item, chosen)
+        val claimed = place.claim { false }!!
+        val other = copy(if (claimed.startsWith(chosen)) StoreInstallRoot.internalRoot(app) else chosen)
+        clear(place)
+        assertFalse(claimed.exists())
+        assertTrue(other.isDirectory)
+
+        val (own, elsewhere) = copy(chosen) to copy(StoreInstallRoot.internalRoot(app))
+        clear(StoreJobFolder(app, item, chosen))
+        assertFalse(own.exists())
+        assertTrue(elsewhere.isDirectory)
+    }
+
     @Test fun aFolderWithAnUnreadableRecordIsLeftAlone() {
         SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
         val root = StoreInstallRoot.internalRoot(app)
