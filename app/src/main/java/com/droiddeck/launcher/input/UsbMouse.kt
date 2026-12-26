@@ -92,7 +92,9 @@ class UsbMouse(private val context: Context, private val listener: Listener) {
         val androidMice = InputDevice.getDeviceIds().asList().mapNotNull { InputDevice.getDevice(it) }
             .filter { !it.isVirtual && it.supportsSource(InputDevice.SOURCE_MOUSE) }
             .map { it.vendorId to it.productId }.toSet()
-        return usb.deviceList.values.filter { (it.vendorId to it.productId) in androidMice }.firstNotNullOfOrNull { device ->
+        return usb.deviceList.values.filter {
+            !SteamControllerUsb.isSupportedDevice(it) && (it.vendorId to it.productId) in androidMice
+        }.firstNotNullOfOrNull { device ->
             (0 until device.interfaceCount).map(device::getInterface).firstOrNull(::isBootMouse)?.let { device to it }
         }
     }
@@ -246,7 +248,7 @@ class UsbMouse(private val context: Context, private val listener: Listener) {
                 runCatching {
                     val usb = context.getSystemService(Context.USB_SERVICE) as UsbManager
                     for (device in usb.deviceList.values) {
-                        if (!usb.hasPermission(device)) continue
+                        if (SteamControllerUsb.isSupportedDevice(device) || !usb.hasPermission(device)) continue
                         val mouse = (0 until device.interfaceCount).map(device::getInterface).firstOrNull(::isBootMouse) ?: continue
                         val connection = usb.openDevice(device) ?: continue
                         if (connection.claimInterface(mouse, false)) {

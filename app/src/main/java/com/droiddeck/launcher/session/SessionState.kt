@@ -188,6 +188,17 @@ object SessionState {
 
     @Volatile var deckPadListener: (() -> Unit)? = null
 
+    @Volatile private var tritonPadValue = false
+    @JvmStatic var tritonPad: Boolean
+        get() = tritonPadValue
+        set(value) {
+            if (tritonPadValue == value) return
+            tritonPadValue = value
+            tritonPadListener?.invoke()
+        }
+
+    @Volatile var tritonPadListener: (() -> Unit)? = null
+
     @Volatile var padBridge: com.droiddeck.launcher.input.PadBridge? = null
 
     @Volatile var secondScreenMode = com.droiddeck.launcher.input.SecondScreenMode.NONE

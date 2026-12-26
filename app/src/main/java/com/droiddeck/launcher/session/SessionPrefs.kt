@@ -2724,7 +2724,8 @@ object SessionPrefs {
             enabled = unfoldedControls(context),
             foldable = SessionDisplay.foldable(context),
             controllerConnected = com.droiddeck.launcher.input.PadBridge.anyControllerConnected() ||
-                com.droiddeck.launcher.input.SteamControllerBle.connected,
+                com.droiddeck.launcher.input.SteamControllerBle.connected ||
+                com.droiddeck.launcher.input.SteamControllerUsb.connected,
             keepWithController = unfoldedControlsWithController(context),
             gamepadAvailable = mode == SessionService.MODE_STEAM && builtinPad(context),
             pip = pip, width = width, height = height,

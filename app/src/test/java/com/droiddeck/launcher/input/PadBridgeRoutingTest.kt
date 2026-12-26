@@ -158,6 +158,30 @@ class PadBridgeRoutingTest {
         assertTrue(PadBridge.isFromController(pad))
     }
 
+    @Test fun tritonControllersIgnoredOnlyWhenNativeTritonActive() {
+        val puck = device(
+            InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK, InputDevice.KEYBOARD_TYPE_NONE,
+            name = "Steam Controller", external = true, vendor = 0x28de, product = 0x1304,
+        )
+        val xbox = device(
+            InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK, InputDevice.KEYBOARD_TYPE_NONE,
+            name = "Xbox Controller", external = true, vendor = 0x045e, product = 0x028e,
+        )
+        assertTrue(PadBridge.isTritonController(puck))
+        assertFalse(PadBridge.isTritonController(xbox))
+        PadBridge.setIgnoreTriton(false)
+        try {
+            assertTrue(PadBridge.isFromController(puck))
+            assertTrue(PadBridge.isControllerKeyEvent(key(puck, KeyEvent.KEYCODE_BUTTON_A, KeyEvent.ACTION_DOWN)))
+            PadBridge.setIgnoreTriton(true)
+            assertFalse(PadBridge.isFromController(puck))
+            assertFalse(PadBridge.isControllerKeyEvent(key(puck, KeyEvent.KEYCODE_BUTTON_A, KeyEvent.ACTION_DOWN)))
+            assertTrue(PadBridge.isFromController(xbox))
+        } finally {
+            PadBridge.setIgnoreTriton(false)
+        }
+    }
+
     @Test fun homeShortcutsIgnoreHomeFromSystemKeys() {
         val gpio = device(InputDevice.SOURCE_KEYBOARD, InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC, name = "gpio-keys")
         val pad = device(InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_KEYBOARD, InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC)
