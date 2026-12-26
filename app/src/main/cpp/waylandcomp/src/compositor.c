@@ -1403,19 +1403,8 @@ static void feedback_bound_deferred(struct surface *s) {
     wl_resource_for_each(fb, &s->feedback) count++;
     if (count <= DEFERRED_FEEDBACK_LIMIT) return;
 
-    /* Keep the first feedback for the deferred attachment and the newest commits. */
-    struct wl_list *link = s->feedback.next;
-    if (link == &s->feedback) return;
-    link = link->next;
-    while (count > DEFERRED_FEEDBACK_LIMIT && link != &s->feedback) {
-        struct wl_list *next = link->next;
-        fb = wl_resource_from_link(link);
-        wp_presentation_feedback_send_discarded(fb);
-        wl_resource_destroy(fb);
-        g_pace.undrawn++;
-        count--;
-        link = next;
-    }
+    /* Feedback objects for one submission must share the same outcome. */
+    g_pace.undrawn += feedback_discard_all(&s->feedback);
 }
 
 static uint32_t nominal_refresh_ns(void) {
@@ -4761,8 +4750,9 @@ static void touch_cancel_surface(struct surface *surface) {
 static struct surface *touch_target_at(double x, double y) {
     struct surface *target = toplevel_at(x, y);
     if (target) return target;
-    if (g_desktop) return g_desktop;
-    return g_grab ? g_grab : g_key_target;
+    if (g_desktop && g_desktop != g_unwaited_omitted) return g_desktop;
+    if (g_grab && g_grab != g_unwaited_omitted) return g_grab;
+    return g_key_target != g_unwaited_omitted ? g_key_target : NULL;
 }
 
 static pthread_mutex_t g_query_lock = PTHREAD_MUTEX_INITIALIZER;
