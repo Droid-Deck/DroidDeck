@@ -473,7 +473,14 @@ FRAME_LIMIT_JS = r"""
     service = null;
   }
   if (!service || !settings?.clientSettings || typeof SteamClient.Settings?.SetSetting !== "function") return "unavailable";
+  // Steam saves the replacement as its own setting, so the limit it stands for has to outlive the session.
+  const KEY = "droiddeck-frame-limit";
   const self = { timer: null, wanted: null, written: null };
+  try {
+    const [wanted, written] = JSON.parse(window.localStorage.getItem(KEY));
+    Object.assign(self, { wanted: wanted || Infinity, written });
+  } catch (e) {
+  }
   const write = value => (__SET_SETTING__)(21002, value);
   self.check = async () => {
     if (!settings.clientSettings.gamescope_enable_app_target_framerate) return;
@@ -491,14 +498,19 @@ FRAME_LIMIT_JS = r"""
     if (value !== self.written) {
       self.wanted = value > 0 ? value : Infinity;
       self.written = null;
+      try { window.localStorage.removeItem(KEY); } catch (e) { }
     }
     if (!current.gamescope_enable_app_target_framerate) return;
-    const fitting = rates.filter(rate => rate <= self.wanted);
+    // Below 60, a panel at 144 Hz offers 48: a game made for 60 would lose every fifth frame, so 72 is closer to what
+    // was asked for. The panel's own rate would be no limit at all.
+    const most = rates.includes(self.wanted) ? self.wanted : Math.min(self.wanted * 1.2, Math.max(self.wanted, Math.max(...rates) - 1));
+    const fitting = rates.filter(rate => rate <= most);
     const next = fitting.length ? Math.max(...fitting) : Math.min(...rates);
     if (next === value) return;
     try {
       await write(next);
       self.written = next;
+      window.localStorage.setItem(KEY, JSON.stringify([Number.isFinite(self.wanted) ? self.wanted : 0, next]));
     } catch (e) {
     }
   };
