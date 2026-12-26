@@ -7150,6 +7150,26 @@ class UnreadableRegistryTest(unittest.TestCase):
                     self.assertEqual(7, MODULE["main"]())
                 self.assertEqual(renewed, kept)
 
+    def test_a_prefix_set_in_the_game_profile_is_checked_and_kept_too(self):
+        own, inherited = str(self.root / "own"), str(self.root / "compatdata/42")
+        profile = self.root / ".config/droiddeck/game-environment.json"
+        profile.parent.mkdir(parents=True)
+        profile.write_text(json.dumps({"version": 1, "games": {"42": {"STEAM_COMPAT_DATA_PATH": own + "/"}}}))
+        for damaged, kept in ((None, [inherited, own]), (own, [])):
+            with self.subTest(damaged=damaged):
+                seen = {False: [], True: []}
+                stubs = launch_stubs({
+                    "win_components": lambda *args: "",
+                    "guard_registry": lambda path, *args, keep=False: seen[keep].append(path) or path != damaged,
+                    "start": lambda *args: 7,
+                })
+                environment = {"HOME": str(self.root), "SteamGameId": "42", "STEAM_COMPAT_DATA_PATH": inherited}
+                command = ["game-env", "/stock/proton", "waitforexitandrun", "/game/game.exe"]
+                with patch.dict(os.environ, environment, clear=True), patch.object(sys, "argv", command), \
+                        patch.dict(MODULE["main"].__globals__, stubs):
+                    self.assertEqual(7, MODULE["main"]())
+                self.assertEqual({False: [inherited, own], True: kept}, seen)
+
     def test_a_repair_another_launch_leaves_behind_is_finished_before_the_game_starts(self):
         for repairs, starts in ((True, ["guard", "components", "guard", "components", "keep", "start"]),
                                 (False, ["guard", "components", "guard", "start"])):
@@ -7515,6 +7535,29 @@ class UnreadableRegistryTest(unittest.TestCase):
                 self.assertEqual(len(saved) == 3, record.exists())
                 self.assertEqual(len(saved) == 3, other.exists())
                 self.assertFalse((self.pfx / ".droiddeck-registry-repair.zip").exists())
+
+    def test_a_record_does_not_return_when_wine_saved_one_of_its_files_again(self):
+        record = self.pfx / ".droiddeck-ea-registry-1"
+        real = MODULE["write_synced"]
+        args = (str(self.compat), str(self.tool / "proton"), self.env)
+        self.hives(self.GOOD)
+        record.write_bytes(b"done")
+        self.guard()
+        self.hives(b"")
+
+        def only_system(path, data, mode):
+            if path.name in ("user.reg", "userdef.reg"):
+                raise OSError("no space")
+            real(path, data, mode)
+
+        with mock.patch.dict(MODULE["restore_hives"].__globals__, write_synced=only_system), contextlib.redirect_stderr(io.StringIO()):
+            self.assertFalse(MODULE["guard_registry"](*args))
+        self.assertEqual(self.GOOD, (self.pfx / "system.reg").read_bytes())
+        self.assertFalse(record.exists())
+        (self.pfx / "user.reg").write_bytes(self.GOOD + b"[Saved by Wine]\n")
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertTrue(MODULE["guard_registry"](*args))
+        self.assertFalse(record.exists())
 
     def test_a_copy_that_cannot_be_unpacked_is_passed_over(self):
         self.template()

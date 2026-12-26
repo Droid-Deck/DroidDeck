@@ -3056,13 +3056,13 @@ def hive_records(pfx, kept=()):
                 yield name, hives
 
 
-def restore_records(pfx, kept, earlier, replaced, unfinished=()):
+def restore_records(pfx, kept, earlier, replaced, unfinished=(), abandoned=()):
     restored = {}
     for record, hives in hive_records(pfx, kept):
         copies = {(kept if from_copy else {}).get(record) for name, from_copy in replaced.items() if name in hives}
         if not copies or set(unfinished) & set(hives):
             continue
-        data = None if None in copies else copies.pop()
+        data = None if None in copies or set(abandoned) & set(hives) else copies.pop()
         current = earlier.get(record)
         if data is not None and not replaced.keys() >= set(hives) and not (current or b"").startswith(data):
             data = None
@@ -3149,10 +3149,10 @@ def finish_repair(prefix_path, files):
         if current == data or not waiting.exists():
             waiting.unlink(missing_ok=True)
             replaced[name] = from_copy
+    abandoned = plan.keys() - replaced.keys() - unfinished
     if replaced:
         write_component_registry(prefix_path, replaced, component_registry(kept.get(WINCOMPONENTS_STATE))[1])
-        restore_records(pfx, kept, earlier, replaced, unfinished)
-    abandoned = plan.keys() - replaced.keys() - unfinished
+        restore_records(pfx, kept, earlier, replaced, unfinished, abandoned)
     for record, hives in hive_records(pfx, earlier):
         if record in earlier and abandoned & set(hives) and not (replaced.keys() | unfinished) & set(hives) \
                 and not (pfx / record).exists():
@@ -3920,13 +3920,14 @@ def main():
                 launch_config_valid = False
         if not launch_config_valid:
             print("droiddeck-game-env: invalid configuration; using inherited environment", file=sys.stderr)
+    prefixes = {path for path in (prefix_path, (effective_env.get("STEAM_COMPAT_DATA_PATH") or "").rstrip("/")) if path}
     for _ in range(2):
-        settled = not prefix_path or guard_registry(prefix_path, command[0], effective_env)
+        settled = all([guard_registry(path, command[0], effective_env) for path in sorted(prefixes)])
         if not settled:
             components = None
         elif waiting:
             components = win_components(prefix_path, app_id, command[0], effective_env, command[2] if len(command) > 2 else None)
-        if not prefix_path or not (Path(prefix_path) / "pfx" / HIVE_REPAIR).exists():
+        if not any((Path(path) / "pfx" / HIVE_REPAIR).exists() for path in prefixes):
             break
     if not settled:
         print("droiddeck-game-env: Windows components skipped, the registry still waits for a repair", file=sys.stderr)
@@ -3934,8 +3935,8 @@ def main():
     if prefix_path and command:
         heal_prefix(prefix_path, command[0], effective_env)
     scripts = mark_install_scripts(command, game_locale(effective_env, configured, session_env) if configured else effective_env)
-    if prefix_path and prepared:
-        guard_registry(prefix_path, command[0], effective_env, keep=True)
+    for path in sorted(prefixes) if prepared else ():
+        guard_registry(path, command[0], effective_env, keep=True)
     if scripts and install_scripts_done(scripts, env):
         print("droiddeck-game-env: install scripts already run in this prefix; evaluator skipped", file=sys.stderr)
         return 0

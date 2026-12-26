@@ -211,6 +211,11 @@ class Prefix(unittest.TestCase):
         with patch.dict(os.environ, env), contextlib.redirect_stderr(io.StringIO()):
             self.assertFalse(store.check_registry(str(self.compat), '/proton'))
         self.assertEqual(b'', damaged.read_bytes())
+        self.reg.unlink()
+        with patch.dict(os.environ, env), contextlib.redirect_stderr(io.StringIO()):
+            self.assertFalse(store.check_registry(str(self.compat), '/proton'))
+            damaged.unlink()
+            self.assertTrue(store.check_registry(str(self.compat), '/proton'))
 
     def test_wines_browser_is_the_hand_off_by_its_path(self):
         self.assertEqual('browser-set', store.provision_prefix(str(self.compat)))
