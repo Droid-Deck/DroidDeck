@@ -398,6 +398,13 @@ AFTER = {
     'vkGetMemoryFdKHR': 'shim_exported(pGetFdInfo->memory, pFd)',
 }
 
+AFTER_REQUIRES = {
+    'vkMapMemory': 'ppData',
+    'vkMapMemory2': 'pMemoryMapInfo && ppData',
+    'vkUnmapMemory2': 'pMemoryUnmapInfo',
+    'vkGetMemoryFdKHR': 'pGetFdInfo',
+}
+
 # Calls that hand out handles of objects the driver made in another call; they are logged like creates.
 HANDS_OUT = {'vkEnumeratePhysicalDevices', 'vkGetDeviceQueue', 'vkGetDeviceQueue2', 'vkGetSwapchainImagesKHR'}
 
@@ -584,7 +591,7 @@ for n in core_names:
     res = 'res' if c.ret == 'VkResult' else 'VK_SUCCESS'
     if n == 'vkBeginCommandBuffer':
         out_c.append(f'  {invoke};')
-        out_c.append(f'  if (res != VK_SUCCESS || shim_transient_begin({owner}, pBeginInfo)) {{')
+        out_c.append(f'  if (!shim_begin_needs_record({owner}, pBeginInfo, res)) {{')
         out_c.append('    shim_leave();')
         out_c.append('    return res;')
         out_c.append('  }')
@@ -611,8 +618,11 @@ for n in core_names:
     if n != 'vkBeginCommandBuffer':
         out_c.append(f'  {invoke};')
     if n in AFTER:
-        success = 'if (res == VK_SUCCESS) ' if c.ret == 'VkResult' else ''
-        out_c.append(f'  {success}{AFTER[n]};')
+        checks = ['res == VK_SUCCESS'] if c.ret == 'VkResult' else []
+        if n in AFTER_REQUIRES:
+            checks.append(AFTER_REQUIRES[n])
+        guard = f'if ({" && ".join(checks)}) ' if checks else ''
+        out_c.append(f'  {guard}{AFTER[n]};')
     if copies(c):
         for p in c.params:
             oc = out_copy(c, p)
@@ -643,6 +653,8 @@ for n in core_names:
     elif k == 'CMD':
         out_c.append(f'  shim_cmd_recorded(commands, record, {res});')
     elif k == 'STATE':
+        if n == 'vkBeginCommandBuffer':
+            out_c.append('  if (!r || r->base.dc.failed) shim_cb_reset(commandBuffer);')
         out_c.append(f'  shim_recorded(r ? &r->base : NULL, {res});')
     if n in HANDS_OUT:
         out_c[-1] = out_c[-1]  # recorded through shim_created above

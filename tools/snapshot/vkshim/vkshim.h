@@ -90,7 +90,7 @@ static inline int shim_transient_cached(uint64_t owner) {
   return owner == tls_unrecorded_cb && tls_cb_epoch == __atomic_load_n(&cb_epoch, __ATOMIC_RELAXED);
 }
 
-int shim_transient_begin(uint64_t owner, const VkCommandBufferBeginInfo *info);
+int shim_begin_needs_record(uint64_t owner, const VkCommandBufferBeginInfo *info, VkResult res);
 void shim_cb_end(VkCommandBuffer cb);
 void shim_cb_reset(VkCommandBuffer cb);
 void shim_pool_reset(VkCommandPool pool);

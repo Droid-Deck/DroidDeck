@@ -135,7 +135,7 @@ static int gate_barrier(void) {
 static void gate_register(void) {
 #ifdef SYS_membarrier
   int enabled = syscall(SYS_membarrier, MEMBARRIER_CMD_REGISTER_PRIVATE_EXPEDITED, 0, 0) == 0 && gate_barrier() == 0;
-  __atomic_store_n(&gate_expedited, enabled, __ATOMIC_RELAXED);
+  __atomic_store_n(&gate_expedited, enabled, __ATOMIC_RELEASE);
 #endif
 }
 
@@ -172,8 +172,8 @@ void shim_enter(void) {
     __atomic_store_n(&g->active, 1, __ATOMIC_RELAXED);
     // An expedited barrier at gate close orders this store against the stop check on every CPU.
     __asm__ volatile("" ::: "memory");
-    if (__atomic_load_n(&gate_expedited, __ATOMIC_RELAXED)) {
-      if (__builtin_expect(!__atomic_load_n(&gate_stop, __ATOMIC_RELAXED), 1)) return;
+    if (__atomic_load_n(&gate_expedited, __ATOMIC_ACQUIRE)) {
+      if (__builtin_expect(!__atomic_load_n(&gate_stop, __ATOMIC_ACQUIRE), 1)) return;
     } else {
       __atomic_thread_fence(__ATOMIC_SEQ_CST);
       if (!__atomic_load_n(&gate_stop, __ATOMIC_SEQ_CST)) return;
@@ -205,7 +205,7 @@ void shim_enter_cmd(int cmd) {
 
 static int gate_close(long timeout_ms) {
   __atomic_store_n(&gate_stop, 1, __ATOMIC_SEQ_CST);
-  if (__atomic_load_n(&gate_expedited, __ATOMIC_RELAXED) && gate_barrier() != 0) {
+  if (__atomic_load_n(&gate_expedited, __ATOMIC_ACQUIRE) && gate_barrier() != 0) {
     shim_log("checkpoint: membarrier failed: %s", strerror(errno));
     return -1;
   }
@@ -463,6 +463,7 @@ struct obj_state {
   struct shim_rec *begin;
   int ended;
   int transient_open;
+  struct gate *transient_owner;
   int unrecorded;          // command buffers: the last restore left it so, it names destroyed objects
   uint64_t pool;           // command buffers and descriptor sets: their pool
   uint64_t pool_prev, pool_next;
@@ -626,7 +627,7 @@ static void saved_drop(struct obj_state *st) {
   st->saved_at = 0;
 }
 
-static void cb_clear(struct obj_state *st);
+static void cb_clear(uint64_t h, struct obj_state *st);
 struct ddsnap_vk_control {
   volatile int32_t request, state, generation, failures;
   volatile uint64_t memory;
@@ -642,39 +643,40 @@ static struct obj_state state_sink;
 
 static struct obj_state *sink_state(void) {
   recs_incomplete = 1;
-  cb_clear(&state_sink);
+  cb_clear(0, &state_sink);
   free(state_sink.saved);
   memset(&state_sink, 0, sizeof(state_sink));
   return &state_sink;
 }
 
+static size_t state_slot(uint64_t h) {
+  size_t i = (size_t)((h * 0x9e3779b97f4a7c15ULL) >> 20) & (scap - 1);
+  while (stab[i].handle && stab[i].handle != h) i = (i + 1) & (scap - 1);
+  return i;
+}
+
 static struct obj_state *state_get(uint64_t h, int create) {
   if (!h) return create ? sink_state() : NULL;
-  struct sent *grown = create && (scount + 1) * 2 > scap ? calloc(scap ? scap * 2 : 4096, sizeof(*stab)) : NULL;
-  if (create && (scount + 1) * 2 > scap && !grown) recs_incomplete = 1;
-  if (grown) {
-    struct sent *old = stab;
-    size_t n = scap;
-    scap = scap ? scap * 2 : 4096;
-    stab = grown;
-    scount = 0;
-    for (size_t i = 0; i < n; i++)
-      if (old[i].handle) {
-        size_t j = (size_t)((old[i].handle * 0x9e3779b97f4a7c15ULL) >> 20) & (scap - 1);
-        while (stab[j].handle) j = (j + 1) & (scap - 1);
-        stab[j] = old[i];
-        scount++;
-      }
-    free(old);
-  }
-  if (!scap) return create ? sink_state() : NULL;
-  size_t i = (size_t)((h * 0x9e3779b97f4a7c15ULL) >> 20) & (scap - 1);
-  while (stab[i].handle) {
-    if (stab[i].handle == h) return &stab[i].st;
-    i = (i + 1) & (scap - 1);
-  }
+  size_t i = scap ? state_slot(h) : 0;
+  if (scap && stab[i].handle) return &stab[i].st;
   if (!create) return NULL;
-  if (scount + 1 >= scap) return sink_state();
+  if ((scount + 1) * 2 > scap) {
+    size_t cap = scap ? scap * 2 : 4096;
+    struct sent *grown = calloc(cap, sizeof(*stab));
+    if (grown) {
+      struct sent *old = stab;
+      size_t n = scap;
+      scap = cap;
+      stab = grown;
+      for (size_t j = 0; j < n; j++)
+        if (old[j].handle) stab[state_slot(old[j].handle)] = old[j];
+      free(old);
+      i = state_slot(h);
+    } else {
+      recs_incomplete = 1;
+      if (scount + 1 >= scap) return sink_state();
+    }
+  }
   stab[i].handle = h;
   memset(&stab[i].st, 0, sizeof(stab[i].st));
   scount++;
@@ -1118,14 +1120,12 @@ static uint64_t create_info_pool(struct shim_rec *r);
 static void pool_died(uint64_t pool);
 
 VKAPI_ATTR VkResult VKAPI_CALL shim_vkResetDescriptorPool(VkDevice device, VkDescriptorPool pool, VkDescriptorPoolResetFlags flags) {
-  // The pool's sets leave the records before the driver frees them: once it has, a set another thread
-  // allocates from another pool may be given one of their addresses. Both inside one call through the
-  // gate: a checkpoint between them would save records without sets the driver still holds.
+  // A concurrent allocation can reuse a set's address as soon as the driver resets the pool.
   shim_enter_cmd(SHIM_vkResetDescriptorPool);
   pthread_mutex_lock(&recs_lock);
-  pool_died((uint64_t)(uintptr_t)pool);
-  pthread_mutex_unlock(&recs_lock);
   VkResult res = down.vkResetDescriptorPool(device, pool, flags);
+  if (res == VK_SUCCESS) pool_died((uintptr_t)pool);
+  pthread_mutex_unlock(&recs_lock);
   shim_leave();
   return res;
 }
@@ -1138,32 +1138,38 @@ static uint64_t create_info_pool(struct shim_rec *r) {
   return 0;
 }
 
-static _Atomic unsigned open_transient_cbs;
+// Every draw reads the epoch. Keep it off the counter's cache line.
+_Alignas(64) static _Atomic unsigned open_transient_cbs;
 static _Atomic int draining_cbs;
 __thread uint64_t tls_unrecorded_cb, tls_cb_epoch;
-uint64_t cb_epoch;
+_Alignas(64) uint64_t cb_epoch;
 
-static void cache_transient(uint64_t h) {
+static struct gate shared_owner;
+
+static void cache_transient(struct obj_state *st, uint64_t h) {
+  if (!st->transient_owner) st->transient_owner = my_gate;
+  else if (st->transient_owner != my_gate) st->transient_owner = &shared_owner;
   tls_unrecorded_cb = h;
   tls_cb_epoch = __atomic_load_n(&cb_epoch, __ATOMIC_RELAXED);
 }
 
-static void invalidate_transient(void) {
-  // A buffer can change recording threads or have its address reused on another thread.
-  tls_unrecorded_cb = 0;
-  __atomic_store_n(&cb_epoch, __atomic_load_n(&cb_epoch, __ATOMIC_RELAXED) + 1, __ATOMIC_RELAXED);
+static void invalidate_transient(struct obj_state *st, uint64_t h) {
+  if (tls_unrecorded_cb == h) tls_unrecorded_cb = 0;
+  if (st->transient_owner && st->transient_owner != my_gate)
+    __atomic_add_fetch(&cb_epoch, 1, __ATOMIC_RELAXED);
+  st->transient_owner = NULL;
 }
 
-static void transient_done(struct obj_state *st) {
+static void transient_done(uint64_t h, struct obj_state *st) {
   if (!st || !st->transient_open) return;
-  if (!st->ended) invalidate_transient();
+  invalidate_transient(st, h);
   st->transient_open = 0;
   open_transient_cbs--;
 }
 
-int shim_transient_begin(uint64_t owner, const VkCommandBufferBeginInfo *info) {
-  tls_unrecorded_cb = 0;
-  if (!(info->flags & VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT) || draining_cbs) return 0;
+static int shim_transient_begin(uint64_t owner, const VkCommandBufferBeginInfo *info) {
+  if (tls_unrecorded_cb == owner) tls_unrecorded_cb = 0;
+  if (!info || !(info->flags & VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT) || draining_cbs) return 0;
   pthread_mutex_lock(&recs_lock);
   struct hent *e = hget(owner);
   struct obj_state *st = state_get(owner, 0);
@@ -1176,26 +1182,38 @@ int shim_transient_begin(uint64_t owner, const VkCommandBufferBeginInfo *info) {
       open_transient_cbs--;
       transient = 0;
     } else {
-      cb_clear(st);
+      cb_clear(owner, st);
       st->transient_open = 1;
-      cache_transient(owner);
+      cache_transient(st, owner);
     }
   }
   pthread_mutex_unlock(&recs_lock);
   return transient;
 }
 
+int shim_begin_needs_record(uint64_t owner, const VkCommandBufferBeginInfo *info, VkResult res) {
+  if (res == VK_SUCCESS && info) return !shim_transient_begin(owner, info);
+  pthread_mutex_lock(&recs_lock);
+  struct obj_state *st = state_get(owner, 0);
+  if (st && st->transient_open) cb_clear(owner, st);
+  pthread_mutex_unlock(&recs_lock);
+  return 0;
+}
+
 void shim_cb_end(VkCommandBuffer cb) {
   pthread_mutex_lock(&recs_lock);
-  struct obj_state *st = state_get((uintptr_t)cb, 1);
-  if (st->transient_open) invalidate_transient();
-  st->ended = 1;
+  struct obj_state *st = state_get((uintptr_t)cb, 0);
+  if (st) {
+    if (st->transient_open) invalidate_transient(st, (uintptr_t)cb);
+    st->ended = 1;
+  }
   pthread_mutex_unlock(&recs_lock);
 }
 
 void shim_cb_reset(VkCommandBuffer cb) {
   pthread_mutex_lock(&recs_lock);
-  cb_clear(state_get((uintptr_t)cb, 1));
+  struct obj_state *st = state_get((uintptr_t)cb, 0);
+  if (st) cb_clear((uintptr_t)cb, st);
   pthread_mutex_unlock(&recs_lock);
 }
 
@@ -1205,7 +1223,7 @@ void shim_pool_reset(VkCommandPool pool) {
   for (uint64_t m = ps ? ps->members : 0; m;) {
     struct obj_state *ms = state_get(m, 0);
     if (!ms) break;
-    cb_clear(ms);
+    cb_clear(m, ms);
     m = ms->pool_next;
   }
   pthread_mutex_unlock(&recs_lock);
@@ -1217,7 +1235,7 @@ int shim_cmd_new(int cmd, size_t size, uint64_t owner, struct shim_commands **co
   pthread_mutex_lock(&recs_lock);
   struct obj_state *st = state_get(owner, 0);
   if (st && st->transient_open && !st->ended) {
-    cache_transient(owner);
+    cache_transient(st, owner);
     pthread_mutex_unlock(&recs_lock);
     return 0;
   }
@@ -1244,8 +1262,8 @@ void shim_cmd_recorded(struct shim_commands *commands, struct shim_command *r, V
   commands->last = r;
 }
 
-static void cb_clear(struct obj_state *st) {
-  transient_done(st);
+static void cb_clear(uint64_t h, struct obj_state *st) {
+  transient_done(h, st);
   st->commands = NULL;
   rec_free(st->begin);
   st->begin = NULL;
@@ -1289,7 +1307,7 @@ static void pool_release(struct obj_state *ps) {
 }
 
 static void state_drop(uint64_t h, struct obj_state *st) {
-  cb_clear(st);
+  cb_clear(h, st);
   pool_leave(h);
   pool_release(st);
   free(st->saved);
@@ -2367,6 +2385,7 @@ static void binds_prune(void) {
 }
 
 static void pending_signal(VkSemaphore semaphore, uint64_t value) {
+  if (!semaphore || !value) return;
   struct obj_state *st = state_get((uintptr_t)semaphore, 1);
   if (value > st->pending_max) st->pending_max = value;
 }
@@ -2374,12 +2393,15 @@ static void pending_signal(VkSemaphore semaphore, uint64_t value) {
 void shim_submitted(uint32_t count, const VkSubmitInfo *submits, VkFence fence) {
   pthread_mutex_lock(&recs_lock);
   if (fence) state_get((uintptr_t)fence, 1)->in_flight = 1;
-  for (uint32_t i = 0; i < count; i++) {
+  for (uint32_t i = 0; submits && i < count; i++) {
     const VkSubmitInfo *s = &submits[i];
-    for (uint32_t j = 0; j < s->commandBufferCount; j++)
-      transient_done(state_get((uintptr_t)s->pCommandBuffers[j], 0));
+    for (uint32_t j = 0; s->pCommandBuffers && j < s->commandBufferCount; j++) {
+      uint64_t h = (uintptr_t)s->pCommandBuffers[j];
+      transient_done(h, state_get(h, 0));
+    }
     const VkTimelineSemaphoreSubmitInfo *t = chain_find(s->pNext, VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO);
-    for (uint32_t j = 0; t && j < t->signalSemaphoreValueCount && j < s->signalSemaphoreCount; j++)
+    if (!t || !t->pSignalSemaphoreValues || !s->pSignalSemaphores) continue;
+    for (uint32_t j = 0; j < t->signalSemaphoreValueCount && j < s->signalSemaphoreCount; j++)
       pending_signal(s->pSignalSemaphores[j], t->pSignalSemaphoreValues[j]);
   }
   pthread_mutex_unlock(&recs_lock);
@@ -2388,11 +2410,13 @@ void shim_submitted(uint32_t count, const VkSubmitInfo *submits, VkFence fence) 
 void shim_submitted2(uint32_t count, const VkSubmitInfo2 *submits, VkFence fence) {
   pthread_mutex_lock(&recs_lock);
   if (fence) state_get((uintptr_t)fence, 1)->in_flight = 1;
-  for (uint32_t i = 0; i < count; i++) {
+  for (uint32_t i = 0; submits && i < count; i++) {
     const VkSubmitInfo2 *s = &submits[i];
-    for (uint32_t j = 0; j < s->commandBufferInfoCount; j++)
-      transient_done(state_get((uintptr_t)s->pCommandBufferInfos[j].commandBuffer, 0));
-    for (uint32_t j = 0; j < s->signalSemaphoreInfoCount; j++) {
+    for (uint32_t j = 0; s->pCommandBufferInfos && j < s->commandBufferInfoCount; j++) {
+      uint64_t h = (uintptr_t)s->pCommandBufferInfos[j].commandBuffer;
+      transient_done(h, state_get(h, 0));
+    }
+    for (uint32_t j = 0; s->pSignalSemaphoreInfos && j < s->signalSemaphoreInfoCount; j++) {
       const VkSemaphoreSubmitInfo *si = &s->pSignalSemaphoreInfos[j];
       pending_signal(si->semaphore, si->value);
     }
@@ -2402,7 +2426,7 @@ void shim_submitted2(uint32_t count, const VkSubmitInfo2 *submits, VkFence fence
 
 void shim_fences_reset(uint32_t count, const VkFence *fences) {
   pthread_mutex_lock(&recs_lock);
-  for (uint32_t i = 0; i < count; i++) {
+  for (uint32_t i = 0; fences && i < count; i++) {
     struct obj_state *st = state_get((uintptr_t)fences[i], 0);
     if (st) st->in_flight = 0;
   }
@@ -2420,7 +2444,8 @@ void shim_mapped(VkDeviceMemory memory, void *data, VkDeviceSize offset, VkDevic
 
 void shim_unmapped(VkDeviceMemory memory) {
   pthread_mutex_lock(&recs_lock);
-  state_get((uintptr_t)memory, 1)->mapped = NULL;
+  struct obj_state *st = state_get((uintptr_t)memory, 0);
+  if (st) st->mapped = NULL;
   pthread_mutex_unlock(&recs_lock);
 }
 
@@ -2448,7 +2473,7 @@ void shim_recorded(struct shim_rec *r, VkResult res) {
   switch (r->cmd) {
     case SHIM_vkBeginCommandBuffer: {
       struct obj_state *st = state_get(r->owner, 1);
-      cb_clear(st);
+      cb_clear(r->owner, st);
       st->begin = r;
       st->commands = dc_alloc(&r->dc, sizeof(*st->commands));
       if (st->commands) *st->commands = (struct shim_commands){.arena = &r->dc};
@@ -3006,9 +3031,13 @@ static int place_clear(struct obj_state *st, int alone) {
 }
 
 static int checkpoint(void) {
+  if (recs_incomplete) {
+    shim_log("checkpoint: incomplete records; not saving");
+    return -1;
+  }
   uint64_t began = now_ns();
   draining_cbs = 1;
-  while (open_transient_cbs) {
+  while (!recs_incomplete && open_transient_cbs) {
     if (now_ns() - began >= 2000000000ULL) {
       shim_log("checkpoint: one-time command buffers still await submission");
       draining_cbs = 0;
