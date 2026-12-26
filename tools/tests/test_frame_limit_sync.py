@@ -16,6 +16,9 @@ let timers = new Map(), nextTimer = 0;
 globalThis.setTimeout = (callback, ms) => { timers.set(++nextTimer, callback); return nextTimer; };
 globalThis.clearTimeout = id => timers.delete(id);
 globalThis.setInterval = () => 0;
+const kept = new Map();
+Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+  getItem: key => kept.has(key) ? kept.get(key) : null, setItem: (key, value) => kept.set(key, String(value)) } });
 const fire = async () => {
   const pending = [...timers.values()]; timers = new Map();
   for (const callback of pending) await callback();
@@ -140,7 +143,21 @@ const change = async next => { rates = next; notify.forEach(callback => callback
     await fire();
     assert.strictEqual(settingsStore.clientSettings.gamescope_app_target_framerate, expected, `${wanted} at ${offered}`);
   }
-  delete window.__droiddeckFrameLimit;
+  settingsStore.clientSettings.gamescope_app_target_framerate = 60;
+  await change([30, 45, 90]);
+  await fire();
+  assert.strictEqual(settingsStore.clientSettings.gamescope_app_target_framerate, 45);
+  delete window.__droiddeckFrameLimit; notify.length = 0; timers.clear();
+  assert.strictEqual(eval(script), 'installed');
+  await change([24, 30, 40, 60, 120]);
+  await fire();
+  assert.strictEqual(settingsStore.clientSettings.gamescope_app_target_framerate, 60, 'the chosen limit returns in the next session');
+  delete window.__droiddeckFrameLimit; notify.length = 0; timers.clear();
+  settingsStore.clientSettings.gamescope_app_target_framerate = 40;
+  assert.strictEqual(eval(script), 'installed');
+  await fire();
+  assert.strictEqual(settingsStore.clientSettings.gamescope_app_target_framerate, 40, 'a limit chosen since then is kept');
+  delete window.__droiddeckFrameLimit; notify.length = 0; timers.clear();
   webpackChunksteamui.push = ([, , callback]) => callback(webpack({ 1: modules[1], 2: modules[2] }));
   assert.strictEqual(eval(script), 'unavailable');
 })().catch(error => { console.error(error); process.exit(1); });
