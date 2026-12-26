@@ -82,15 +82,92 @@ int main(void) {
 }
 """
 
+OWN_TIDS = r"""
+#define _GNU_SOURCE
+#define main ddsnap_main
+#include "ddsnap.c"
+#undef main
+#undef NDEBUG
+#include <assert.h>
+#include <fcntl.h>
+#include <sys/mman.h>
+
+static int gate[2];
+
+static void *thread(void *at) {
+  struct snap_thread *t = at;
+  t->tls = (uintptr_t)__builtin_thread_pointer();
+  t->tid = (int32_t)syscall(SYS_gettid);
+  char c;
+  write(gate[1], "x", 1);
+  while (t->tid) usleep(1000);
+  return NULL;
+}
+
+int main(void) {
+  target = getpid();
+  mem_fd = open("/proc/self/mem", O_RDONLY);
+  assert(mem_fd >= 0 && pipe(gate) == 0);
+  threads[0].tls = (uintptr_t)__builtin_thread_pointer();
+  threads[0].tid = target;
+  pthread_t p;
+  assert(pthread_create(&p, NULL, thread, &threads[1]) == 0);
+  char c;
+  assert(read(gate[0], &c, 1) == 1);
+  nthreads = 2;
+  assign_ctids();
+  uint64_t main_word = threads[0].ctid, other_word = threads[1].ctid;
+  assert(main_word && *(int32_t *)main_word == target);
+  assert(other_word && *(int32_t *)other_word == threads[1].tid);
+
+  // A thread made without glibc has its id nowhere near its thread pointer.
+  char *bare = mmap(NULL, 2 * CTID_WINDOW, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  threads[0].ctid = threads[1].ctid = 0;
+  threads[2].tid = target + 100;
+  threads[2].tls = (uintptr_t)bare + 2 * CTID_WINDOW - 16;
+  nthreads = 3;
+  assign_ctids();
+  assert(threads[0].ctid == main_word && threads[1].ctid == other_word && !threads[2].ctid);
+
+  // Alone with the main thread, a word that looks like its id does not win.
+  ((int32_t *)(threads[2].tls))[-1] = threads[2].tid;
+  threads[0].ctid = threads[2].ctid = 0;
+  int32_t other = threads[1].tid;
+  threads[1].tid = other + 1;
+  assign_ctids();
+  assert(threads[0].ctid == main_word && !threads[2].ctid);
+
+  // A glibc thread whose block names another thread is still joined; a bare one has no join state.
+  threads[0].ctid = threads[1].ctid = 0;
+  assign_ctids();
+  assert(!threads[1].ctid);
+  int32_t *state = (int32_t *)(threads[1].tls - 0x2f8), was = *state;
+  *state = 2;
+  assign_cleartids(0x2f8);
+  assert(threads[1].ctid == other_word && threads[1].cleartid == (uintptr_t)state);
+  assert(threads[0].cleartid == threads[0].tls - 0x2f8 && !threads[2].ctid && !threads[2].cleartid);
+  *state = was;
+  threads[1].tid = 0;
+  pthread_join(p, NULL);
+  return 0;
+}
+"""
+
 
 class DdsnapLocksTest(unittest.TestCase):
     def test_a_lock_held_across_a_save_still_belongs_to_its_thread(self):
+        self.check(PROGRAM)
+
+    def test_a_thread_without_glibc_does_not_hide_where_the_others_keep_their_ids(self):
+        self.check(OWN_TIDS)
+
+    def check(self, program):
         cc, prefix = runner()
         if cc is None:
             self.skipTest("no aarch64 compiler and runner")
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "locks.c"
-            src.write_text(PROGRAM)
+            src.write_text(program)
             exe = Path(tmp) / "locks"
             subprocess.run([cc, "-O1", "-w", "-pthread", "-I", SNAPSHOT, src, "-o", exe], check=True)
             subprocess.run([*prefix, exe], check=True, timeout=30)
