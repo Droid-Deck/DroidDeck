@@ -36,12 +36,15 @@ class SessionSnapshotsTest {
         base.deleteRecursively()
     }
 
-    private fun slot(id: String, savedAt: Long, marker: String = "old", gameId: String? = null) = File(base, id).apply {
+    private fun slot(id: String, savedAt: Long, marker: String = "old", gameId: String? = null, auto: Boolean = false) = File(base, id).apply {
         mkdirs()
         File(this, "set").writeText(marker)
         File(this, "meta.json").writeText(
             JSONObject().put("build", com.droiddeck.launcher.BuildConfig.SOURCE_COMMIT).put("savedAt", savedAt)
-                .apply { if (gameId != null) put("gameId", gameId) }.toString(),
+                .apply {
+                    if (gameId != null) put("gameId", gameId)
+                    if (auto) put("auto", true)
+                }.toString(),
         )
     }
 
@@ -115,6 +118,36 @@ class SessionSnapshotsTest {
         assertNull(place("fA"))
         assertEquals("new", File(base, "fA/set").readText())
         assertEquals(listOf("fA"), base.list()!!.toList())
+    }
+
+    @Test fun rollingSavesKeepManualHeldAndInProgressSlots() {
+        slot("manual", 1L)
+        slot("older", 2L, auto = true)
+        slot("held", 3L, auto = true)
+        slot("writing", 4L, auto = true)
+        slot("latest", 5L, auto = true)
+        SessionSnapshots.held = "held"
+        SessionSnapshots.beginSave(base, "writing")
+        SessionSnapshots.pruneAutomatic(app, "missing")
+        SessionSnapshots.pruneAutomatic(app, "manual")
+        assertTrue(File(base, "older").exists())
+        SessionSnapshots.pruneAutomatic(app, "latest")
+        assertEquals(setOf("held", "manual", "writing", "latest"), base.list()!!.toSet())
+        SessionSnapshots.endSave(base, "writing")
+        SessionSnapshots.held = null
+        SessionSnapshots.pruneAutomatic(app, "latest")
+        assertEquals(listOf("latest", "manual"), SessionSnapshots.all(app).map { it.id })
+    }
+
+    @Test fun endingAThawedAutomaticSessionConsumesItsSlot() {
+        slot("manual", 1L)
+        slot("auto", 2L, auto = true)
+        val thawed = SessionSnapshots.reserve(app, "auto")
+        assertTrue(thawed!!.auto)
+        SessionSnapshots.markUsed(app)
+        SessionSnapshots.held = null
+        SessionSnapshots.sessionEnded(app, thawed)
+        assertEquals(listOf("manual"), base.list()!!.toList())
     }
 
     @Test fun anAutomaticSaveCannotOverwriteAManualSlot() {

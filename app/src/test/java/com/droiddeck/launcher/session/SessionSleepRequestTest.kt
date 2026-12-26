@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.session
 
+import android.content.ComponentCallbacks2
 import android.os.Looper
 import java.util.concurrent.AbstractExecutorService
 import java.util.concurrent.TimeUnit
@@ -62,6 +63,10 @@ class SessionSleepRequestTest {
         SessionState.suspended = true
         SessionState.snapshotsOn = true
         service.saveSnapshot(automatic = true)
+        finishHiddenSave()
+    }
+
+    private fun finishHiddenSave() {
         assertTrue(SessionState.savingSnapshot)
         work.removeFirst().run()
         val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
@@ -70,6 +75,58 @@ class SessionSleepRequestTest {
             shadowOf(Looper.getMainLooper()).idle()
             Thread.yield()
         }
+    }
+
+    private fun armHibernation() {
+        SessionPaths.beginOrCurrent(service)
+        check(SessionPaths.file(SessionSnapshots.NO_RELAY)!!.createNewFile())
+        SessionPrefs.setAdaptiveSuspendDelaySeconds(service, 60)
+        SessionState.mode = SessionService.MODE_STEAM
+        SessionState.suspended = true
+        SessionState.snapshotsOn = true
+        ReflectionHelpers.setField(service, "activityVisible", false)
+        ReflectionHelpers.setField(service, "nativeSleepReady", true)
+        ReflectionHelpers.setField(service, "suspendPolicy", SessionPrefs.SUSPEND_MANUAL)
+        ReflectionHelpers.callInstanceMethod<Void>(service, "updateSuspendPolicy")
+    }
+
+    private fun completeRefusal() {
+        finishHiddenSave()
+        work.removeFirst().run()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(service.autoSaveBlockedThisSession)
+        assertTrue(SessionState.suspended)
+        service.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
+        shadowOf(Looper.getMainLooper()).idleFor(90, TimeUnit.SECONDS)
+        assertTrue(work.isEmpty())
+    }
+
+    @Test fun screenOffCancelsAndPollingDoesNotPostponeTheNewDeadline() {
+        armHibernation()
+        val clock = shadowOf(Looper.getMainLooper())
+        clock.idleFor(30, TimeUnit.SECONDS)
+        ReflectionHelpers.setField(service, "screenOn", false)
+        ReflectionHelpers.callInstanceMethod<Void>(service, "updateSuspendPolicy")
+        service.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
+        clock.idleFor(90, TimeUnit.SECONDS)
+        assertTrue(work.isEmpty())
+        ReflectionHelpers.setField(service, "screenOn", true)
+        ReflectionHelpers.callInstanceMethod<Void>(service, "updateSuspendPolicy")
+        clock.idleFor(59, TimeUnit.SECONDS)
+        ReflectionHelpers.callInstanceMethod<Void>(service, "updateSuspendPolicy")
+        assertTrue(work.isEmpty())
+        clock.idleFor(1, TimeUnit.SECONDS)
+        completeRefusal()
+    }
+
+    @Test fun criticalPressureStartsOneSaveBeforeTheTimer() {
+        armHibernation()
+        service.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
+        assertTrue(work.isEmpty())
+        service.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL)
+        service.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
+        assertEquals(1, work.size)
+        completeRefusal()
     }
 
     @Test fun theSaveLockCoversTheRefreezeAndItsMainThreadCompletion() {

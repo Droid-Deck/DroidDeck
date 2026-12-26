@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.session
 
 import android.content.Context
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -17,6 +18,24 @@ class SessionSnapshotsPrefsTest {
     private val saved get() = app.getSharedPreferences("session", Context.MODE_PRIVATE)
 
     @Before fun clear() { saved.edit().clear().commit() }
+
+    @Test fun adaptiveSuspendIsOptInAndUnknownDelaysStayOff() {
+        assertEquals(0, SessionPrefs.adaptiveSuspendDelaySeconds(app))
+        assertTrue(SessionPrefs.adaptiveSuspendOnLowMemory(app))
+        for (seconds in listOf(60, 120, 300, 600, 0)) {
+            SessionPrefs.setAdaptiveSuspendDelaySeconds(app, seconds)
+            assertEquals(seconds, SessionPrefs.adaptiveSuspendDelaySeconds(app))
+        }
+        SessionPrefs.setAdaptiveSuspendOnLowMemory(app, false)
+        assertFalse(SessionPrefs.adaptiveSuspendOnLowMemory(app))
+        saved.edit().putInt("adaptiveSuspendDelaySeconds", 90).commit()
+        assertEquals(0, SessionPrefs.adaptiveSuspendDelaySeconds(app))
+        SessionPrefs.setAdaptiveSuspendDelaySeconds(app, -1)
+        assertEquals(0, saved.getInt("adaptiveSuspendDelaySeconds", -1))
+        assertTrue(SessionPrefs.isSuspendKey("adaptiveSuspendDelaySeconds"))
+        assertTrue(SessionPrefs.isSuspendKey("adaptiveSuspendOnLowMemory"))
+        assertFalse(SessionPrefs.sessionSnapshots(app))
+    }
 
     @Test fun snapshotsStayOffUntilTurnedOn() {
         assertFalse(SessionPrefs.sessionSnapshots(app))

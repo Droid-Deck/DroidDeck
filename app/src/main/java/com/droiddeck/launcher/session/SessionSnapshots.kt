@@ -199,6 +199,17 @@ object SessionSnapshots {
         saved(context, id).also { held = it?.id }
     }
 
+    internal fun pruneAutomatic(context: Context, keep: String) = synchronized(lock) {
+        val slots = all(context)
+        if (slots.none { it.id == keep && it.auto }) return@synchronized
+        slots.filter { it.auto && it.id != keep && it.id != held && it.id != saving }
+            .forEach { purge(context, it.id) }
+    }
+
+    internal fun notifyHibernated(context: Context, id: String) = synchronized(lock) {
+        saved(context, id)?.takeIf { it.auto && it.id != held }?.let { HibernationNotification.show(context, it) }
+    }
+
     fun any(context: Context): Boolean = all(context).isNotEmpty()
 
     /**
@@ -222,6 +233,7 @@ object SessionSnapshots {
                 return false
             }
             File(base, "$id$USED").delete()
+            HibernationNotification.cancel(context, id)
             Log.i(TAG, "frozen session $id deleted")
             return true
         }
@@ -452,7 +464,10 @@ object SessionSnapshots {
             if (auto && read(File(base, id))?.auto == false)
                 return Failure("the slot holds a manual save", untouched = true, final = true)
             if (synchronized(lock) { again && stageReplaced }) return Failure("another session has started", untouched = true, final = true)
-            dump(context, base, staged, id, root, spawnSession, gameId, gameTitle, inputDir, onProgress, frame, keyboardLayout, auto, control)
+            val failure = dump(context, base, staged, id, root, spawnSession, gameId, gameTitle, inputDir, onProgress, frame, keyboardLayout, auto, control)
+            if (auto && failure == null) runCatching { pruneAutomatic(context, id) }
+                .onFailure { Log.w(TAG, "could not remove older automatic saves", it) }
+            failure
         } catch (e: Exception) {
             Log.w(TAG, "saving the session failed", e)
             File(base, "$id.new").deleteRecursively()

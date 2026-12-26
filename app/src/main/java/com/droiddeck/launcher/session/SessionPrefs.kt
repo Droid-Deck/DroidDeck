@@ -28,6 +28,9 @@ object SessionPrefs {
     const val SUSPEND_MANUAL = "manual"
     const val SUSPEND_NEVER = "never"
     private const val LEGACY_SUSPEND_DOWNLOADS = "downloads"
+    private const val ADAPTIVE_DELAY = "adaptiveSuspendDelaySeconds"
+    private const val ADAPTIVE_LOW_MEMORY = "adaptiveSuspendOnLowMemory"
+    val adaptiveSuspendDelays = listOf(0, 60, 120, 300, 600)
     private const val STEAM_DOWNLOADS_IN_BACKGROUND = "steamDownloadsInBackground"
     private const val DECKY_ZIP_WARNING_SEEN = "deckyZipWarningSeen"
     private const val LOW_STORAGE_WARNING = "lowStorageWarning"
@@ -1139,6 +1142,23 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("sessionSnapshots", on).apply()
     }
 
+    private fun adaptiveDelay(seconds: Int) = seconds.takeIf { it in adaptiveSuspendDelays } ?: 0
+
+    fun adaptiveSuspendDelaySeconds(context: Context): Int =
+        adaptiveDelay(prefs(context).getInt(ADAPTIVE_DELAY, 0))
+
+    fun setAdaptiveSuspendDelaySeconds(context: Context, seconds: Int) {
+        prefs(context).edit().putInt(ADAPTIVE_DELAY, adaptiveDelay(seconds)).apply()
+        SessionService.suspendPolicyChanged(context)
+    }
+
+    fun adaptiveSuspendOnLowMemory(context: Context): Boolean = prefs(context).getBoolean(ADAPTIVE_LOW_MEMORY, true)
+
+    fun setAdaptiveSuspendOnLowMemory(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(ADAPTIVE_LOW_MEMORY, enabled).apply()
+        SessionService.suspendPolicyChanged(context)
+    }
+
     fun valveProtonOnDemand(context: Context): Boolean = prefs(context).getBoolean("valveProtonOnDemand", true)
 
     fun setValveProtonOnDemand(context: Context, on: Boolean) {
@@ -2146,7 +2166,8 @@ object SessionPrefs {
 
     fun hdrKey(mode: String): String = "hdr.$mode"
 
-    fun isSuspendKey(key: String?): Boolean = key?.startsWith("suspendPolicy.") == true || key == STEAM_DOWNLOADS_IN_BACKGROUND
+    fun isSuspendKey(key: String?): Boolean = key?.startsWith("suspendPolicy.") == true ||
+        key == STEAM_DOWNLOADS_IN_BACKGROUND || key == ADAPTIVE_DELAY || key == ADAPTIVE_LOW_MEMORY
 
     fun hdr(context: Context, mode: String): Boolean = prefs(context).getBoolean(hdrKey(mode), false)
 

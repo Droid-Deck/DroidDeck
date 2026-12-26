@@ -379,6 +379,16 @@
     <string name="mode_suspend_never_confirm">Use Never</string>
     <string name="mode_background_downloads">Keep downloads running</string>
     <string name="mode_background_downloads_hint">Delay background suspension while Steam is actively downloading.</string>
+    <string name="mode_hibernate">Hibernate in background</string>
+    <string name="mode_hibernate_hint">Save the paused game to storage after switching apps so you can resume if Android closes it. Turning off the screen cancels the timer.</string>
+    <string name="mode_hibernate_requires_states">Open Save states, turn it on in Settings, then start a new Steam session.</string>
+    <string name="mode_hibernate_note">Only the latest automatic save is kept. Manual save states are separate.</string>
+    <string name="mode_hibernate_minutes">%1$d min</string>
+    <string name="mode_hibernate_low_memory">Hibernate early on low memory</string>
+    <string name="mode_hibernate_low_memory_hint">Save sooner if Android runs low on memory while you use another app.</string>
+    <string name="hibernated_title">%1$s suspended to storage</string>
+    <string name="hibernated_resume">Tap to resume where you left off</string>
+    <string name="frozen_hibernated">Auto-suspended</string>
     <string name="session_snapshots">Save states</string>
     <string name="session_snapshots_hint">Adds Save state and quit to the session menu. The whole session, game included, waits in Save states until you load it, even after a restart. Takes effect at the next start.</string>
     <string name="drawer_save_quit">Save state and quit</string>
