@@ -345,8 +345,12 @@ class MachlatorToolTest(unittest.TestCase):
             self.assertIn("exec 8>> \"$log\"", text)
             launcher.write_text(text.replace("exec 8>> \"$log\"", "exec 8>> /nonexistent/log"))
             log.write_text("an earlier run\n")
+            self.assertEqual("", play())
+            self.assertEqual("playing\n\nmachlator: the game ended with exit code 3\n", log.read_text())
+            log.unlink()
+            log.mkdir()
             self.assertEqual("playing\n\nmachlator: the game ended with exit code 3\n", play())
-            self.assertEqual("an earlier run\n", log.read_text())
+            log.rmdir()
         with self.subTest("the log cannot be put in place"):
             self.assertIn("mv -fT", text)
             launcher.write_text(text.replace("mv -fT", "false"))

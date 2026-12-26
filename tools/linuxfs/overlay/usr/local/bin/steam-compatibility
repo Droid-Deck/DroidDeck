@@ -961,7 +961,7 @@ play() {
     [ -d "/proc/${left%%.*}" ] || rm -f "$log"
   done 2>/dev/null
   log="$data/logs/.last-run.$$.$RANDOM"
-  { rm -f "$log" && exec 8>> "$log"; } 2>/dev/null || { exec 8>&1; } 2>/dev/null || exec 8> /dev/null
+  { rm -f "$log" && exec 8>> "$log"; } 2>/dev/null || { exec 8> "$last"; } 2>/dev/null || { exec 8>&1; } 2>/dev/null || exec 8> /dev/null
   notified=
   { exec 7<> <(:); } 2>/dev/null && notified=1
   # droiddeck-session passes touches through to the games listed here while their process lives (Machlator makes a
