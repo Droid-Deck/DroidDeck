@@ -9,8 +9,6 @@
 #define LIBC_NR_NONE (-1)
 #define LIBC_NR_ANY (-2)
 #define LIBC_PT_DYNAMIC 2u
-#define LIBC_PT_GNU_PROPERTY 0x6474e553u
-#define LIBC_PT_GNU_RELRO 0x6474e552u
 #define LIBC_DT_SONAME 14u
 #define LIBC_DT_FLAGS_1 0x6ffffffbu
 #define LIBC_DF_1_PIE 0x08000000u
@@ -162,7 +160,7 @@ static int libc_is_program(int fd, const struct go_ph *ph, int n, uint16_t etype
 }
 
 static int libc_spare_header(const struct go_ph *ph, int n) {
-    static const uint32_t spare[] = { GO_PT_NULL, LIBC_PT_GNU_PROPERTY, GO_PT_NOTE, LIBC_PT_GNU_RELRO };
+    static const uint32_t spare[] = { GO_PT_NULL, GO_PT_NOTE };
     for (size_t k = 0; k < sizeof(spare) / sizeof(spare[0]); k++)
         for (int i = 0; i < n; i++)
             if (ph[i].type == spare[k]) return i;
@@ -244,7 +242,11 @@ static int libc_undo(int fd, int wfd, const struct gosys_libc_trailer *t) {
              pread(fd, table, t->table_len, (off_t)t->saved_off) == (ssize_t)t->table_len;
     for (uint32_t i = t->sites; ok && i-- > 0;) {
         if (sites[i].file_off + 4 > t->file_size || pread(fd, word, 4, (off_t)sites[i].file_off) != 4) ok = 0;
-        if (!ok || rd32(word) != sites[i].branch) continue;
+        if (ok && rd32(word) == sites[i].original) continue;
+        if (!ok || rd32(word) != sites[i].branch) {
+            ok = 0;
+            break;
+        }
         wr32(word, sites[i].original);
         ok = go_pwrite_all(wfd, word, 4, sites[i].file_off) == 0;
     }
@@ -278,7 +280,7 @@ static int libc_new_table(int fd, const struct go_ph *ph, int n, int rw, uint64_
     return 1;
 }
 
-static int libc_write_all(int wfd, const struct libc_scan *scan, const unsigned char *image,
+static int libc_write_all(int fd, int wfd, const struct libc_scan *scan, const unsigned char *image,
                           const struct gosys_libc_trailer *t, const unsigned char *saved, const unsigned char *table) {
     unsigned char word[4];
     int written = go_pwrite_all(wfd, image, t->total_size, t->cave_off) == 0;
@@ -288,7 +290,10 @@ static int libc_write_all(int wfd, const struct libc_scan *scan, const unsigned 
     }
     for (uint32_t i = 0; i < scan->count; i++) {
         wr32(word, scan->sites[i].saved.branch);
-        if (go_pwrite_all(wfd, word, 4, scan->sites[i].saved.file_off) != 0) return -1;
+        if (go_pwrite_all(wfd, word, 4, scan->sites[i].saved.file_off) != 0) {
+            libc_undo(fd, wfd, t);
+            return -1;
+        }
     }
     return 1;
 }
@@ -346,7 +351,7 @@ static int libc_add_code(int fd, int *wfd, const char *path, const struct stat *
     int rc = 0;
     if (linked) {
         if (*wfd < 0) *wfd = go_open_for_write(fd, st, path, made_writable);
-        rc = *wfd < 0 ? -1 : libc_write_all(*wfd, scan, image, &t, saved, table);
+        rc = *wfd < 0 ? -1 : libc_write_all(fd, *wfd, scan, image, &t, saved, table);
     }
     free(image);
     return rc;

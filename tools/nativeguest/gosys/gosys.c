@@ -185,6 +185,10 @@ static int rewriting(const struct gosys_hdr *h) {
 
 #define NO_SLOT 0xffffffffu
 #define NR_SCHED_YIELD 124
+#define NR_GETTID 178
+#define NESTED_TRIES 1000u
+#define ERR_AGAIN (-11)
+#define ERR_RANGE (-34)
 
 // Who is making the call: the goroutine (x28 holds it, and the code is built not to touch x28). A
 // goroutine makes one call at a time, and the vfork child that a goroutine makes runs with the same
@@ -211,6 +215,10 @@ static inline u32 *execs_on_their_way(const struct gosys_hdr *h) {
     return (u32 *)((char *)h + h->scratch_rel + 8);
 }
 
+static inline u32 *exec_threads(const struct gosys_hdr *h) {
+    return (u32 *)((char *)h + h->scratch_rel + 64 + 8 * GOSYS_SLOTS);
+}
+
 static void count_down(u32 *count) {
     u32 n = __atomic_load_n(count, __ATOMIC_RELAXED);
     while (n != 0 && !__atomic_compare_exchange_n(count, &n, n - 1, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
@@ -224,8 +232,11 @@ static void reclaim_left_slots(const struct gosys_hdr *h) {
     if (__atomic_load_n(count, __ATOMIC_RELAXED) == 0) return;
     u64 *owner = (u64 *)((char *)h + h->scratch_rel + 64);
     u64 me = exec_tag(h);
+    int libc = (h->flags & GOSYS_FLAG_LIBC) != 0;
+    u32 thread = libc ? (u32)sc(NR_GETTID, 0, 0, 0, 0, 0, 0) : 0;
     for (u32 i = 0; i < GOSYS_SLOTS; i++) {
-        if (__atomic_load_n(&owner[i], __ATOMIC_RELAXED) != me) continue;
+        if (__atomic_load_n(&owner[i], __ATOMIC_ACQUIRE) != me) continue;
+        if (libc && exec_threads(h)[i] == thread) continue;
         __atomic_store_n(&owner[i], 0, __ATOMIC_RELEASE);
         count_down(count);
     }
@@ -249,15 +260,15 @@ static char *take_slot(const struct gosys_hdr *h, u32 *held) {
         else
             __atomic_store_n(&owner[i], 0, __ATOMIC_RELEASE);
     }
-    while (mine == NO_SLOT) {
+    for (u32 tries = 0; mine == NO_SLOT; tries++) {
         for (u32 i = 0; i < GOSYS_SLOTS && mine == NO_SLOT; i++) {
             u64 none = 0;
             if (__atomic_load_n(&owner[i], __ATOMIC_RELAXED) == 0 &&
                 __atomic_compare_exchange_n(&owner[i], &none, me, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
                 mine = i;
         }
-        for (u32 i = 0; i < GOSYS_SLOTS && mine == NO_SLOT && nested; i++)
-            if (__atomic_load_n(&owner[i], __ATOMIC_RELAXED) == me) mine = i;
+        for (u32 i = 0; i < GOSYS_SLOTS && mine == NO_SLOT && nested && tries >= NESTED_TRIES; i++)
+            if ((__atomic_load_n(&owner[i], __ATOMIC_RELAXED) | 2) == (me | 2)) return 0;
         if (mine == NO_SLOT) sc(NR_SCHED_YIELD, 0, 0, 0, 0, 0, 0); // all taken: the others finish soon
     }
     *held = mine;
@@ -425,6 +436,7 @@ static i64 with_sockaddr(const struct gosys_hdr *h, u32 *held, i64 nr, i64 a0, i
     if (!sa || a2 < 4 || a2 > 128 || sa[0] != 1 /* AF_UNIX */ || sa[1] != 0 || sa[2] != '/')
         return sc(nr, a0, a1, a2, 0, 0, 0);
     char *slot = take_slot(h, held);
+    if (!slot) return ERR_AGAIN;
     char *orig = slot + SLOT_PATH_A;
     u64 max = (u64)a2 - 2;
     if (max > 108) max = 108;
@@ -462,7 +474,9 @@ static i64 unix_path_alias(const unsigned char *sa, i64 addrlen, u64 *hash) {
 static i64 with_sendto(const struct gosys_hdr *h, u32 *held, i64 a0, i64 a1, i64 a2, i64 a3, i64 a4, i64 a5) {
     u64 hash = 0;
     if (!unix_path_alias((const unsigned char *)a4, a5, &hash)) return sc(NR_SENDTO, a0, a1, a2, a3, a4, a5);
-    return call_rehomed(h, take_slot(h, held), hash, NR_SENDTO, a0, a1, a2, a3, a4, a5, 0);
+    char *slot = take_slot(h, held);
+    if (!slot) return ERR_AGAIN;
+    return call_rehomed(h, slot, hash, NR_SENDTO, a0, a1, a2, a3, a4, a5, 0);
 }
 
 static i64 with_sendmsg(const struct gosys_hdr *h, u32 *held, i64 a0, i64 a1, i64 a2) {
@@ -474,7 +488,9 @@ static i64 with_sendmsg(const struct gosys_hdr *h, u32 *held, i64 a0, i64 a1, i6
     mcopy((char *)&namelen, (const char *)msg + 8, 4);
     u64 hash = 0;
     if (!unix_path_alias((const unsigned char *)name, namelen, &hash)) return sc(NR_SENDMSG, a0, a1, a2, 0, 0, 0);
-    return call_rehomed(h, take_slot(h, held), hash, NR_SENDMSG, a0, a1, a2, 0, 0, 0, 1);
+    char *slot = take_slot(h, held);
+    if (!slot) return ERR_AGAIN;
+    return call_rehomed(h, slot, hash, NR_SENDMSG, a0, a1, a2, 0, 0, 0, 1);
 }
 
 // ---- Starting programs -------------------------------------------------------------------
@@ -590,7 +606,9 @@ static i64 with_execve(const struct gosys_hdr *h, u32 *held, i64 a0, i64 a1, i64
     if (!path || path[0] == '\0') return sc(NR_EXECVE, a0, a1, a2, 0, 0, 0);
 
     char *slot = take_slot(h, held);
-    __atomic_store_n((u64 *)((char *)h + h->scratch_rel + 64) + *held, exec_tag(h), __ATOMIC_RELAXED);
+    if (!slot) return ERR_AGAIN;
+    if (h->flags & GOSYS_FLAG_LIBC) exec_threads(h)[*held] = (u32)sc(NR_GETTID, 0, 0, 0, 0, 0, 0);
+    __atomic_store_n((u64 *)((char *)h + h->scratch_rel + 64) + *held, exec_tag(h), __ATOMIC_RELEASE);
     const char *p = path[0] == '/' ? rw_path(h, path, slot + SLOT_PATH_A, SLOT_PATH_CAP) : path;
     int wrap = h->ldso_len != 0 && h->runner_len != 0 && (path[0] != '/' || in_root(h, p));
     if (!wrap) {
@@ -600,6 +618,7 @@ static i64 with_execve(const struct gosys_hdr *h, u32 *held, i64 a0, i64 a1, i64
 
     // A program that is not there is reported to the caller, as execve() does
     i64 r = sc(NR_FACCESSAT, AT_FDCWD, (i64)p, 0, 0, 0, 0);
+    if (r == 0) r = sc(NR_FACCESSAT, AT_FDCWD, (i64)p, 1, 0, 0, 0);
     if (r < 0) return r;
 
     u32 argc = 0;
@@ -686,6 +705,7 @@ static i64 with_paths(const struct gosys_hdr *h, u32 *held, i64 nr, i64 *a, int 
         const char *p = (const char *)a[i];
         if (!p || p[0] != '/') continue;
         if (!slot) slot = take_slot(h, held);
+        if (!slot) return ERR_AGAIN;
         if (nr == NR_READLINKAT && k == 0 && pre(p, "/proc", 5)) {
             proc_link = 1;
             own_exe = pre(p, "/proc/self/exe", 14) || pre(p, "/proc/thread-self/exe", 21);
@@ -740,7 +760,9 @@ static i64 handle(const struct gosys_hdr *h, u32 *held, i64 nr, i64 a0, i64 a1, 
         const char *p = (const char *)a1;
         u64 hash = 0;
         if (p && p[0] == '/' && ctx_alias(p, &hash)) {
-            char *stable = take_slot(h, held) + SLOT_PATH_A;
+            char *slot = take_slot(h, held);
+            if (!slot) return ERR_AGAIN;
+            char *stable = slot + SLOT_PATH_A;
             stable_ctx_sock(h, stable, hash);
             return sc(NR_UNLINKAT, AT_FDCWD, (i64)stable, a2, 0, 0, 0);
         }
@@ -756,7 +778,15 @@ static i64 handle(const struct gosys_hdr *h, u32 *held, i64 nr, i64 a0, i64 a1, 
         return with_paths(h, held, nr, a, 2, -1);
     case NR_GETCWD: {
         i64 r = sc(nr, a0, a1, 0, 0, 0, 0);
-        return r > 0 ? unmap_prefix(h, (char *)a0, r, 1) : r;
+        if (r != ERR_RANGE || !a0 || a1 <= 0) return r > 0 ? unmap_prefix(h, (char *)a0, r, 1) : r;
+        char *slot = take_slot(h, held);
+        if (!slot) return ERR_AGAIN;
+        r = sc(nr, (i64)slot, SLOT_PATH_CAP, 0, 0, 0, 0);
+        if (r <= 0) return r;
+        r = unmap_prefix(h, slot, r, 1);
+        if (r > a1) return ERR_RANGE;
+        mcopy((char *)a0, slot, (u64)r);
+        return r;
     }
     case NR_GETUID: case NR_GETEUID: case NR_GETGID: case NR_GETEGID: case NR_SETUID: case NR_SETGID:
     case NR_SETREUID: case NR_SETREGID: case NR_SETRESUID: case NR_SETRESGID: case NR_SETGROUPS:

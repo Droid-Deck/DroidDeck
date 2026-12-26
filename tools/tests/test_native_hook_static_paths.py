@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import shutil
@@ -21,6 +22,7 @@ PROGRAM = r"""
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/time.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -53,7 +55,8 @@ static void files(void) {
   close(fd);
   printf("stat=%d\n", found());
   printf("access=%d\n", access("/etc/only-in-root", R_OK));
-  printf("missing=%d,%d\n", access("/etc/not-there", F_OK), errno);
+  int missing = access("/etc/not-there", F_OK), error = errno;
+  printf("missing=%d,%d\n", missing, error);
   n = readlink("/etc/link", link, sizeof(link) - 1);
   printf("readlink=%.*s\n", (int)(n > 0 ? n : 0), link);
   printf("chdir=%d\n", chdir("/etc"));
@@ -61,6 +64,10 @@ static void files(void) {
   fd = syscall(SYS_openat, AT_FDCWD, "/etc/only-in-root", O_RDONLY);
   printf("syscall=%d\n", fd >= 0);
   close(fd);
+  if (chdir("/") != 0) return;
+  printf("short=%d\n", getcwd(cwd, 2) ? !strcmp(cwd, "/") : -errno);
+  if (chdir("/etc") != 0) return;
+  printf("shorter=%d\n", getcwd(cwd, 4) ? 1 : -errno);
   printf("getpid=%d\n", syscall(SYS_getpid) == getpid());
   printf("mkdir=%d\n", mkdir("/tmp/made", 0755));
 }
@@ -86,6 +93,13 @@ static void threads(void) {
   printf("fork=%d\n", WEXITSTATUS(status));
 }
 
+static void on_timer(int sig) {
+  int kept = errno;
+  (void)sig;
+  handled += access("/etc/not-there", F_OK) != 0;
+  errno = kept;
+}
+
 int main(int argc, char **argv) {
   char *args[] = {"called-as", "a b", NULL};
   const char *mode = argc > 1 ? argv[1] : "";
@@ -99,6 +113,32 @@ int main(int argc, char **argv) {
   if (!strcmp(mode, "exec-missing")) {
     execve("/usr/bin/not-there", args, environ);
     printf("exec=%d stat=%d\n", errno, found());
+  }
+  if (!strcmp(mode, "exec-denied")) {
+    execve("/usr/bin/denied", args, environ);
+    printf("exec=%d stat=%d\n", errno, found());
+  }
+  if (!strcmp(mode, "exec-signals")) {
+    struct sigaction sa = {.sa_handler = on_timer, .sa_flags = SA_RESTART};
+    struct itimerval every = {{0, 100}, {0, 100}};
+    int wrong = 0;
+    sigaction(SIGALRM, &sa, NULL);
+    setitimer(ITIMER_REAL, &every, NULL);
+    for (int i = 0; i < 20000; i++) wrong += execve("/usr/bin/denied", args, environ) != -1 || errno != EACCES;
+    memset(&every, 0, sizeof(every));
+    setitimer(ITIMER_REAL, &every, NULL);
+    printf("wrong=%d signals=%d\n", wrong, handled > 20);
+  }
+  if (!strcmp(mode, "spawn-many")) {
+    int good = 0;
+    for (int i = 0; i < 80; i++) {
+      pid_t child;
+      int status = 1;
+      if (posix_spawn(&child, "/usr/bin/tool", NULL, NULL, args, environ) == 0) waitpid(child, &status, 0);
+      good += status == 0 && found();
+    }
+    fprintf(stderr, "many=%d\n", good);
+    return good == 80 ? 0 : 1;
   }
   if (!strcmp(mode, "spawn")) {
     pid_t child;
@@ -200,7 +240,7 @@ class NativeHookStaticPathsTest(unittest.TestCase):
                 ran = self.start(program, "files")
                 self.assertEqual(ran.stdout.splitlines(), [
                     "open=inside", "stat=1", "access=0", "missing=-1,2", "readlink=/etc/only-in-root", "chdir=0",
-                    "getcwd=/etc", "syscall=1", "getpid=1", "mkdir=0"])
+                    "getcwd=/etc", "syscall=1", "short=1", "shorter=-34", "getpid=1", "mkdir=0"])
                 self.assertTrue(made.is_dir())
 
     def test_threads_signals_and_forks_see_the_root(self):
@@ -219,6 +259,62 @@ class NativeHookStaticPathsTest(unittest.TestCase):
         for program in self.each_kind():
             with self.subTest(program.name):
                 self.assertEqual(self.start(program, "exec-missing").stdout.splitlines(), ["exec=2 stat=1"])
+
+    def test_a_program_that_may_not_be_run_is_reported(self):
+        denied = self.root / "usr/bin/denied"
+        denied.write_text(RECORDER)
+        denied.chmod(0o644)
+        for program in self.each_kind():
+            with self.subTest(program.name):
+                self.assertEqual(self.start(program, "exec-denied").stdout.splitlines(), ["exec=13 stat=1"])
+
+    def test_a_signal_during_a_start_keeps_its_path(self):
+        denied = self.root / "usr/bin/denied"
+        denied.write_text(RECORDER)
+        denied.chmod(0o644)
+        for program in self.each_kind():
+            with self.subTest(program.name):
+                self.assertEqual(self.start(program, "exec-signals").stdout.splitlines(), ["wrong=0 signals=1"])
+
+    def test_more_programs_than_slots_can_be_spawned(self):
+        for program in self.each_kind():
+            with self.subTest(program.name):
+                self.assertEqual(self.start(program, "spawn-many").returncode, 0)
+
+    def headers(self, data):
+        table, = struct.unpack_from("<Q", data, 32)
+        count, = struct.unpack_from("<H", data, 56)
+        return table, [struct.unpack_from("<I", data, table + 56 * i)[0] for i in range(count)]
+
+    def test_headers_that_protect_the_program_are_kept(self):
+        protecting = (0x6474E551, 0x6474E552, 0x6474E553)
+        for program in self.each_kind():
+            with self.subTest(program.name):
+                before = [kind for kind in self.headers(program.read_bytes())[1] if kind in protecting]
+                self.start(program, "files")
+                self.assertIn(b"CXLIBEND", program.read_bytes())
+                after = [kind for kind in self.headers(program.read_bytes())[1] if kind in protecting]
+                self.assertEqual(after, before)
+
+    def test_a_program_without_a_spare_header_is_left_alone(self):
+        for program in self.each_kind():
+            with self.subTest(program.name):
+                data = bytearray(program.read_bytes())
+                table, kinds = self.headers(data)
+                for i, kind in enumerate(kinds):
+                    if kind in (0, 4):
+                        struct.pack_into("<I", data, table + 56 * i, 0x6474E553)
+                program.write_bytes(data)
+                self.start(program, "files")
+                self.assertNotIn(b"CXLIBEND", program.read_bytes())
+
+    def test_programs_started_together_are_patched_once(self):
+        for program in self.each_kind():
+            with self.subTest(program.name):
+                with ThreadPoolExecutor(8) as pool:
+                    ran = list(pool.map(lambda _: self.start(program, "files").stdout, range(8)))
+                self.assertTrue(all("open=inside" in out for out in ran), ran)
+                self.assertEqual(program.read_bytes().count(b"CXLIBEND"), 1)
 
     def test_spawned_programs_are_started_through_the_linker(self):
         for program in self.each_kind():
