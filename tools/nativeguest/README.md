@@ -32,7 +32,8 @@ Performance > "Desktop runs as a user" starts the whole Plasma session as `deck`
 Go programs are patched once on disk and still see root. Other statically linked programs (C, Rust,
 musl) are patched the same way so that their file calls reach the guest's root folder. Programs with
 data after their last section, such as AppImages, and programs whose header table has no entry to
-spare are started unchanged, and their file calls may not reach that folder.
+spare do not get that change, and their file calls may not reach that folder. In a static musl
+program that got it, `pthread_cancel` does not end an `open` that waits for the other end of a FIFO.
 
 ## Testing under Android's seccomp filter
 
