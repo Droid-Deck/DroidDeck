@@ -1621,7 +1621,7 @@ def registry_state(reg):
     return st.st_ino, st.st_size, st.st_mtime_ns
 
 
-def swap_registry(reg, staged, seen, env=None, seeded=()):
+def swap_registry(reg, staged, seen, env=None, seeded=(), forget=False):
     lock = prefix_lock(reg.parent.parent)
     try:
         if _wineserver_running(reg.parent, env):
@@ -1634,9 +1634,21 @@ def swap_registry(reg, staged, seen, env=None, seeded=()):
             replace_with_guards(reg, staged, seeded)
         else:
             staged.replace(reg)
+        if forget:
+            forget_ea_guards(reg.parent)
     except OSError:
         staged.unlink(missing_ok=True)
         raise
+    finally:
+        if lock is not None:
+            os.close(lock)
+
+
+def forget_unused_guards(reg, seen):
+    lock = prefix_lock(reg.parent.parent)
+    try:
+        if not (reg.parent / HIVE_REPAIR).exists() and registry_state(reg) == seen:
+            forget_ea_guards(reg.parent)
     finally:
         if lock is not None:
             os.close(lock)
@@ -1688,13 +1700,16 @@ def seeded_ea_guards(prefix):
 
 
 def drop_ea_install_guards(prefix, env=None):
+    reg = Path(prefix) / "system.reg"
+    try:
+        seen = registry_state(reg)
+    except OSError:
+        return False
     seeded = {(key, name): value for key, name, value in seeded_ea_guards(prefix)}
     if not seeded:
         return False
-    reg = Path(prefix) / "system.reg"
     try:
         kept, section, dropped = [], None, False
-        seen = registry_state(reg)
         with reg.open(encoding="utf-8", errors="surrogateescape", newline="") as source:
             lines = source.readlines()
         for line in lines:
@@ -1707,10 +1722,9 @@ def drop_ea_install_guards(prefix, env=None):
                     continue
             kept.append(line)
         if not dropped:
-            forget_ea_guards(prefix)
+            forget_unused_guards(reg, seen)
             return False
-        swap_registry(reg, stage_registry(reg, kept), seen, env)
-        forget_ea_guards(prefix)
+        swap_registry(reg, stage_registry(reg, kept), seen, env, forget=True)
         return True
     except OSError as error:
         print("droiddeck-game-env: EA install script markers not removed (%s)" % error, file=sys.stderr)
@@ -2946,7 +2960,7 @@ def whole_hive(data):
 
 
 def without_sign_in(data):
-    if not any(trace in data for trace in SIGN_IN_TRACES):
+    if b"\0" not in data and not any(trace in data for trace in SIGN_IN_TRACES):
         return data
     rows, skipping = [], False
     for row in data.splitlines(keepends=True):

@@ -2735,6 +2735,30 @@ class GameEnvironmentTest(unittest.TestCase):
                 self.assertEqual(repaired, reg.read_bytes())
                 self.assertEqual(restored, record.read_bytes())
 
+    def test_removing_ea_markers_keeps_the_record_a_repair_put_back_meanwhile(self):
+        marker = ["software\\ea", "installed", '"true"']
+        restored = json.dumps([marker, ["software\\other", "value", '"1"']]).encode()
+        repaired = b'WINE REGISTRY Version 2\n\n[Software\\\\EA] 1\n"Installed"="true"\n"x"="1"\n'
+        scan = MODULE["registry_value"]
+        for found in (False, True):
+            with self.subTest(found=found), tempfile.TemporaryDirectory() as tmp:
+                reg = Path(tmp) / "system.reg"
+                record = Path(tmp) / MODULE["EA_GUARDS"]
+                value = b"true" if found else b"false"
+                reg.write_bytes(b'WINE REGISTRY Version 2\n\n[Software\\\\EA] 1\n"Installed"="' + value + b'"\n')
+                record.write_text(json.dumps([marker]))
+
+                def repaired_meanwhile(line):
+                    reg.write_bytes(repaired)
+                    record.write_bytes(restored)
+                    return scan(line)
+
+                with patch.dict(MODULE["drop_ea_install_guards"].__globals__, registry_value=repaired_meanwhile), \
+                        contextlib.redirect_stderr(io.StringIO()):
+                    self.assertFalse(MODULE["drop_ea_install_guards"](tmp))
+                self.assertEqual(repaired, reg.read_bytes())
+                self.assertEqual(restored, record.read_bytes())
+
     def test_ea_markers_do_not_replace_a_registry_that_was_written_meanwhile(self):
         guards = [("HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\EA Desktop", "InstallSuccessful", "true")]
         stage = MODULE["stage_registry"]
@@ -6985,11 +7009,16 @@ class UnreadableRegistryTest(unittest.TestCase):
     def test_only_the_unreadable_file_is_replaced_and_its_remains_are_kept(self):
         self.template()
         self.hives(self.GOOD + b"[Mine]\n")
-        (self.pfx / "user.reg").write_bytes(b"\0" * 4096 + b"[Rest]\n")
+        (self.pfx / "user.reg").write_bytes(b"\0" * 4096 + b"\n[Rest]\n")
         self.guard()
         self.assertIn(b"[Mine]", (self.pfx / "system.reg").read_bytes())
         self.assertIn(b"[Template]", (self.pfx / "user.reg").read_bytes())
         self.assertIn(b"[Rest]", (self.pfx / "user.reg.damaged").read_bytes())
+
+    def test_a_file_that_lost_its_names_does_not_leave_nameless_values_aside(self):
+        rows = b'WINE REGISTRY Version 2\n\n' + b"\0" * 40 + b'"=hex:01,02\n"Next"="kept nowhere"\n\n[Rest] 1\n"A"="1"\n'
+        aside = MODULE["without_sign_in"](rows)
+        self.assertEqual(b'WINE REGISTRY Version 2\n\n[Rest] 1\n"A"="1"\n', aside)
 
     def test_a_damaged_copy_is_never_used(self):
         self.template()
@@ -7047,7 +7076,7 @@ class UnreadableRegistryTest(unittest.TestCase):
                 (self.pfx / "user.reg").write_bytes(damaged)
                 self.assertIn("user.reg (last good copy)", self.guard())
                 self.assertEqual(whole, (self.pfx / "user.reg").read_bytes())
-                self.assertEqual(damaged, (self.pfx / "user.reg.damaged").read_bytes())
+                self.assertEqual(damaged.replace(b"\0" * 7 + b"\n", b""), (self.pfx / "user.reg.damaged").read_bytes())
 
     def test_a_registry_written_while_it_is_copied_does_not_replace_the_copy(self):
         self.hives(self.GOOD)
