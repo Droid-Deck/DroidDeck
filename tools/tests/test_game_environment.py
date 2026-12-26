@@ -7481,6 +7481,47 @@ class UnreadableRegistryTest(unittest.TestCase):
                 self.assertEqual(self.GOOD, (self.pfx / "user.reg").read_bytes())
                 self.assertEqual(b"done", record.read_bytes())
 
+    def test_a_record_over_several_files_waits_until_every_one_of_them_is_repaired(self):
+        note = self.pfx / ".droiddeck-registry-repair.zip"
+        record = self.pfx / ".droiddeck-ea-registry-1"
+        real = MODULE["write_synced"]
+        args = (str(self.compat), str(self.tool / "proton"), self.env)
+        self.hives(self.GOOD)
+        record.write_bytes(b"done")
+        self.guard()
+        self.hives(b"")
+
+        def full(path, data, mode):
+            if path.name == "user.reg":
+                raise OSError("no space")
+            real(path, data, mode)
+
+        with contextlib.redirect_stderr(io.StringIO()):
+            with mock.patch.dict(MODULE["restore_hives"].__globals__, write_synced=full):
+                for _ in range(2):
+                    self.assertFalse(MODULE["guard_registry"](*args))
+                    self.assertEqual(self.GOOD, (self.pfx / "system.reg").read_bytes())
+                    self.assertFalse(record.exists())
+                    self.assertTrue(note.exists())
+            self.assertTrue(MODULE["guard_registry"](*args))
+        self.assertFalse(note.exists())
+        self.assertEqual(b"done", record.read_bytes())
+
+    def test_install_markers_are_not_added_to_a_registry_that_waits_for_a_repair(self):
+        note = self.pfx / ".droiddeck-registry-repair.zip"
+        guards = lambda _: [("HKEY_LOCAL_MACHINE\\Software\\Vendor", "Installed", 1)]
+        reg = self.pfx / "system.reg"
+        for content, noted in ((self.GOOD, True), (self.GOOD + b'"Cut"="val', False)):
+            with self.subTest(noted):
+                self.hives(content)
+                note.write_bytes(b"") if noted else note.unlink(missing_ok=True)
+                with contextlib.redirect_stderr(io.StringIO()):
+                    self.assertFalse(MODULE["seed_install_guards"](self.pfx, guards, self.env))
+                self.assertEqual(content, reg.read_bytes())
+        self.hives(self.GOOD)
+        self.assertTrue(MODULE["seed_install_guards"](self.pfx, guards, self.env))
+        self.assertTrue(reg.read_bytes().startswith(self.GOOD))
+
     def test_a_file_that_cannot_be_read_holds_the_components_back_without_stopping_the_launch(self):
         self.hives(self.GOOD)
         real = MODULE["read_or_none"]

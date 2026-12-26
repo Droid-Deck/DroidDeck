@@ -1638,6 +1638,8 @@ def swap_registry(reg, staged, seen, env=None):
     try:
         if _wineserver_running(reg.parent, env):
             raise OSError("wineserver is running")
+        if (reg.parent / HIVE_REPAIR).exists() or not whole_hive(reg.read_bytes()):
+            raise OSError("registry waits for a repair")
         if registry_state(reg) != seen:
             raise OSError("registry changed meanwhile")
         staged.replace(reg)
@@ -3031,11 +3033,11 @@ def hive_records(pfx, kept=()):
                 yield name, hives
 
 
-def restore_records(pfx, kept, earlier, replaced):
+def restore_records(pfx, kept, earlier, replaced, unfinished=()):
     restored = {}
     for record, hives in hive_records(pfx, kept):
         copies = {(kept if from_copy else {}).get(record) for name, from_copy in replaced.items() if name in hives}
-        if not copies:
+        if not copies or set(unfinished) & set(hives):
             continue
         data = None if None in copies else copies.pop()
         current = earlier.get(record)
@@ -3092,11 +3094,22 @@ def plan_repair(pfx, proton, env):
 
 def finish_repair(prefix_path, files):
     pfx = Path(prefix_path) / "pfx"
-    replaced, finished = {}, True
-    for name, (from_copy, damaged) in json.loads(files[REPAIR_PLAN]).items():
-        reg, data = pfx / name, files["new/" + name]
-        current = read_or_none(reg)
+    kept, earlier = ({name[len(part):]: data for name, data in files.items() if name.startswith(part)}
+                     for part in ("kept/", "earlier/"))
+    plan, broken = json.loads(files[REPAIR_PLAN]), {}
+    for name, (_, damaged) in plan.items():
+        current = read_or_none(pfx / name)
         if current is not None and hashlib.sha256(current).hexdigest() == damaged:
+            broken[name] = current
+    for record, hives in list(hive_records(pfx)):
+        if broken.keys() & set(hives):
+            (pfx / record).unlink(missing_ok=True)
+    sync_folder(pfx)
+    replaced, unfinished = {}, set()
+    for name, (from_copy, _) in plan.items():
+        reg, data = pfx / name, files["new/" + name]
+        current = broken[name] if name in broken else read_or_none(reg)
+        if name in broken:
             try:
                 mode = stat.S_IMODE(reg.stat().st_mode)
                 if current.strip(b"\0"):
@@ -3105,15 +3118,14 @@ def finish_repair(prefix_path, files):
             except OSError as error:
                 print("droiddeck-game-env: %s not replaced (%s)" % (name, error), file=sys.stderr)
             current = read_or_none(reg)
-            finished = finished and current == data
+            if current != data:
+                unfinished.add(name)
         if current == data:
             replaced[name] = from_copy
     if replaced:
-        kept, earlier = ({name[len(part):]: data for name, data in files.items() if name.startswith(part)}
-                         for part in ("kept/", "earlier/"))
         write_component_registry(prefix_path, replaced, component_registry(kept.get(WINCOMPONENTS_STATE))[1])
-        restore_records(pfx, kept, earlier, replaced)
-    if finished:
+        restore_records(pfx, kept, earlier, replaced, unfinished)
+    if not unfinished:
         (pfx / HIVE_REPAIR).unlink()
         sync_folder(pfx)
     return replaced
@@ -3129,6 +3141,8 @@ def restore_hives(prefix_path, proton, env):
         files = unpacked(io.BytesIO(pending))
         if REPAIR_PLAN in files:
             replaced = finish_repair(prefix_path, files)
+            if (pfx / HIVE_REPAIR).exists():
+                return replaced
         else:
             (pfx / HIVE_REPAIR).unlink()
     files = plan_repair(pfx, proton, env)
