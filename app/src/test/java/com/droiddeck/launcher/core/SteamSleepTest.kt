@@ -61,7 +61,6 @@ class SteamSleepTest {
         val start = System.nanoTime()
         assertTrue(SteamSleep.wake(5_000))
         assertTrue((System.nanoTime() - start) / 1_000_000 < 4_000)
-        assertFalse(file("hold.s12").exists())
     }
 
     @Test fun `a wait also covers a wake that did not wait, and says when it ran out`() {
@@ -71,11 +70,9 @@ class SteamSleepTest {
         file("ack.s12").writeText("4096")
         assertTrue(SteamSleep.wake())
         assertFalse(SteamSleep.wake(60))
-        assertTrue(file("hold.s12").exists())
         file("restored.s12").writeText("0")
-        assertTrue(SteamSleep.wake(60))
-        assertFalse(file("hold.s12").exists())
         assertFalse(SteamSleep.wake(60))
+        assertTrue(SteamSleep.awake(60))
     }
 
     @Test fun `a wait also covers a wake by the session, but not a suspend's own requests`() {
@@ -87,8 +84,6 @@ class SteamSleepTest {
         assertFalse(SteamSleep.awake(60))
         file("restored.s12").writeText("0")
         assertTrue(SteamSleep.awake(60))
-        assertFalse(file("hold.s12").exists())
-        assertTrue(file("hold.13").exists())
     }
 
     @Test fun `a helper that is still writing is held`() {
@@ -97,7 +92,6 @@ class SteamSleepTest {
         file("hold.s12").writeText("4 0")
         file("ack.s12").writeText("")
         assertFalse(SteamSleep.awake(60))
-        assertTrue(file("hold.s12").exists())
         file("ack.s12").writeText("-2")
         assertTrue(SteamSleep.awake(60))
         assertTrue(SteamSleep.awake(60))

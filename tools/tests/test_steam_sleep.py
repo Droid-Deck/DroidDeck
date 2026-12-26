@@ -91,6 +91,16 @@ dd_steam_sleep
 ''')
         self.assertEqual(out, ['cancelled'])
 
+    def test_a_wake_right_after_the_marker_leaves_only_requests_that_are_out_of_date(self):
+        out = self.run_shell('''
+echo 3 > "$DIR/.dd-zram.resume"
+echo() { builtin echo "$@"; case $1 in "101 102") command rm -f "$DIR/.dd-zram.asleep"; builtin echo 4 > "$DIR/.dd-zram.resume" ;; esac; }
+dd_steam_sleep
+[ -e "$DIR/signals" ] && echo signalled || echo cancelled
+cat "$DIR/.dd-zram.hold.s101" "$DIR/.dd-zram.resume"
+''')
+        self.assertEqual(out, ['cancelled', '4', '3', '4'])
+
     def test_the_app_wanting_steam_while_the_helpers_are_being_asked_cancels_the_request(self):
         out = self.run_shell('''
 rm() { command rm "$@"; case $* in *ack.s102*) : > "$DIR/.dd-zram.awake" ;; esac; }

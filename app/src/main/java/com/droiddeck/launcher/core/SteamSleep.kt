@@ -34,12 +34,13 @@ object SteamSleep {
         val control = control ?: return false
         val pids = synchronized(this) {
             val marker = sibling(control, "asleep")
-            if (!marker.isFile) return@synchronized asked(control).also { if (it.isEmpty() || waitMs <= 0) return false }
+            if (!marker.isFile) return@synchronized stillHeld(control).also { if (it.isEmpty() || waitMs <= 0) return false }
             try {
                 val asked = marker.readText().split(' ', '\n').mapNotNull { it.trim().toIntOrNull() }
                 val resume = sibling(control, "resume")
                 val count = if (resume.isFile) resume.readText().trim().toLong() else 0L
-                val fresh = sibling(control, "resume.new")
+                // Not the session's own name for it, which may be writing one at the same time.
+                val fresh = sibling(control, "resume.app.new")
                 fresh.writeText((count + 1).toString())
                 // The marker goes first: the session either sees it gone and asks nobody, or asked with the old count.
                 marker.delete()
@@ -62,7 +63,6 @@ object SteamSleep {
             if (System.nanoTime() >= deadline) return false
             Thread.sleep(20)
         }
-        pids.forEach { sibling(control, "hold.s$it").delete() }
         return true
     }
 
@@ -70,12 +70,13 @@ object SteamSleep {
     fun awake(waitMs: Long): Boolean {
         wake(waitMs)
         val control = control ?: return true
-        return synchronized(this) { asked(control).isEmpty() && !sibling(control, "asleep").isFile }
+        return synchronized(this) { stillHeld(control).isEmpty() && !sibling(control, "asleep").isFile }
     }
 
-    // Helpers the session asked to be held; a suspend asks under names without the "s".
-    private fun asked(control: File): List<Int> = control.parentFile?.listFiles().orEmpty()
+    // Of the helpers the session asked, whose files it also removes; a suspend asks under names without the "s".
+    private fun stillHeld(control: File): List<Int> = control.parentFile?.listFiles().orEmpty()
         .mapNotNull { it.name.substringAfter("${control.name}.hold.s", "").toIntOrNull() }
+        .filter { held(control, it) }
 
     // Writing (an empty answer) or written (the size), and not read back yet. Any other answer, or none, holds nothing.
     private fun held(control: File, pid: Int): Boolean {

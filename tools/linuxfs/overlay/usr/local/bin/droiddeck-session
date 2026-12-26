@@ -1921,14 +1921,11 @@ case $mode in
             _dd_sleep_from=
             return 0
           fi
-          # In this order, a wake while they are being asked either takes the marker away or moves the count on.
+          # The count comes first: a wake from the marker on moves it, and what is asked below is then out of date.
+          { read -r _count < /tmp/.dd-zram.resume; } 2>/dev/null || :
+          [[ $_count =~ ^[0-9]+$ ]] || return 0
           _dd_slept="${_ask[*]}"
           echo "$_dd_slept" > /tmp/.dd-zram.asleep || return 0
-          { read -r _count < /tmp/.dd-zram.resume; } 2>/dev/null || :
-          if ! [[ $_count =~ ^[0-9]+$ ]]; then
-            rm -f /tmp/.dd-zram.asleep
-            return 0
-          fi
           for _p in "${_ask[@]}"; do
             rm -f "/tmp/.dd-zram.ack.s$_p" "/tmp/.dd-zram.restored.s$_p"
             echo "4 $_count" > "/tmp/.dd-zram.hold.s$_p"
