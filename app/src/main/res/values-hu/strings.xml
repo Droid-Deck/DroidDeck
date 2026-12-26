@@ -632,7 +632,7 @@
     <string name="perf_game_cores_group">Játékmagok</string>
     <string name="perf_game_cores">Játékmagok</string>
     <string name="perf_game_cores_hint">Magok a játékokhoz. Ha mind kiválasztva van, az Android szabadon ütemez.</string>
-    <string name="perf_steam_sleep">Steam memóriájának felszabadítása játék közben (kísérleti)</string>
+    <string name="perf_steam_sleep">Steam memóriájának felszabadítása játék közben</string>
     <string name="perf_steam_sleep_hint">A játék kezdete után egy perccel félreteszi a Steam menüit. A Steam menü ilyenkor kicsit később nyílik meg.</string>
     <string name="perf_pace_cores">Energiatakarékosság stabil játékoknál</string>
     <string name="perf_pace_cores_hint">A játékot a lassabb magokon futtatja, amíg stabil képkockasebességet tart, és visszaadja a szokásos magjait, amint lemarad.</string>

@@ -16,7 +16,7 @@ df() { printf 'header\n- - - %s\n' "${FREE:-9000000}"; }
 kill() { case $1 in -0) return "$GONE" ;; *) echo "$*" >> "$DIR/signals" ;; esac; }
 tr() { case $(command cat) in *) echo "--type=$TYPE" ;; esac; }
 DD_STEAM_SLEEP=1 DD_STEAM_CLIENT_ARCH= DD_STEAM_SLEEP_AFTER=0 FRONT=1 GONE=0 TYPE=renderer
-_dd_game=1 _dd_focus=0 _dd_reaper=7 _dd_store_pid= _dd_slept= _dd_sleep_from=0 _dd_quiet=0
+_dd_game=1 _dd_focus=0 _dd_reaper=7 _dd_store_pid= _dd_slept= _dd_sleep_from=0 _dd_quiet=0 _dd_slow=
 '''
 
 
@@ -145,6 +145,23 @@ dd_steam_sleep
 ls -A "$DIR" | grep -c asleep || :
 ''')
         self.assertEqual(out, ['0', '1'])
+
+    def test_by_default_leaves_them_in_memory_on_slow_storage(self):
+        script = '''
+DD_STEAM_SLEEP=%s SECONDS=100
+dd_steam_sleep
+: > "$DIR/.dd-zram.ack.s101"; : > "$DIR/.dd-zram.ack.s102"
+SECONDS=101; dd_steam_sleep
+ls -A "$DIR" | grep -c asleep || :
+%s
+SECONDS=103; dd_steam_sleep
+SECONDS=110; dd_steam_sleep
+ls -A "$DIR" | grep -c asleep || :
+'''
+        done = 'echo 9 > "$DIR/.dd-zram.ack.s101"; echo 9 > "$DIR/.dd-zram.ack.s102"; SECONDS=102; dd_steam_sleep'
+        self.assertEqual(self.run_shell(script % ("auto", "")), ['1', '0'])
+        self.assertEqual(self.run_shell(script % ("auto", done)), ['1', '1'])
+        self.assertEqual(self.run_shell(script % ("1", "")), ['1', '1'])
 
     def test_stays_out_of_the_way_without_the_setting_or_the_game(self):
         out = self.run_shell('''

@@ -630,7 +630,7 @@
     <string name="perf_game_cores_group">ゲームコア</string>
     <string name="perf_game_cores">ゲームコア</string>
     <string name="perf_game_cores_hint">ゲームが使用するコア。すべて選択するとAndroidが自由にスケジュールします。</string>
-    <string name="perf_steam_sleep">プレイ中に Steam のメモリを解放（試験的）</string>
+    <string name="perf_steam_sleep">プレイ中に Steam のメモリを解放</string>
     <string name="perf_steam_sleep_hint">ゲーム開始から1分後に Steam のメニューを退避します。その後、Steam メニューは少し遅れて開きます。</string>
     <string name="perf_pace_cores">安定したゲームで省電力</string>
     <string name="perf_pace_cores_hint">フレームレートが安定している間はゲームを低速コアで動かし、遅れ始めたら元のコアに戻します。</string>
