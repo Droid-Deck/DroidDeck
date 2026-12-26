@@ -76,35 +76,97 @@ void *map_get(const struct handle_map *map, uint64_t key)
     }
 }
 
-static void map_grow(struct handle_map *map)
+static void map_insert_unchecked(struct handle_map *map, uint64_t key, void *value)
 {
-    struct handle_map bigger = {
-        .capacity = map->capacity ? map->capacity * 2 : 64,
-    };
-    bigger.keys = calloc(bigger.capacity, sizeof(*bigger.keys));
-    bigger.values = calloc(bigger.capacity, sizeof(*bigger.values));
-    for (uint32_t i = 0; i < map->capacity; i++) {
-        if (map->keys[i])
-            map_put(&bigger, map->keys[i], map->values[i]);
-    }
-    free(map->keys);
-    free(map->values);
-    *map = bigger;
-}
-
-void map_put(struct handle_map *map, uint64_t key, void *value)
-{
-    if (!key)
-        return;
-    if ((map->count + 1) * 4 > map->capacity * 3)
-        map_grow(map);
-    uint32_t i = hash(key) & (map->capacity - 1);
+    uint32_t mask = map->capacity - 1;
+    uint32_t i = hash(key) & mask;
     while (map->keys[i] && map->keys[i] != key)
-        i = (i + 1) & (map->capacity - 1);
+        i = (i + 1) & mask;
     if (!map->keys[i])
         map->count++;
     map->keys[i] = key;
     map->values[i] = value;
+}
+
+static bool map_grow(struct handle_map *map)
+{
+    if (map->capacity >= (1u << 28))
+        return false;
+    uint32_t next_cap = map->capacity ? map->capacity * 2 : 64;
+    struct handle_map bigger = {
+        .capacity = next_cap,
+        .reserved = map->reserved,
+        .keys = calloc(next_cap, sizeof(*map->keys)),
+        .values = calloc(next_cap, sizeof(*map->values)),
+    };
+    if (!bigger.keys || !bigger.values) {
+        free(bigger.keys);
+        free(bigger.values);
+        return false;
+    }
+    for (uint32_t i = 0; i < map->capacity; i++) {
+        if (map->keys[i])
+            map_insert_unchecked(&bigger, map->keys[i], map->values[i]);
+    }
+    free(map->keys);
+    free(map->values);
+    *map = bigger;
+    return true;
+}
+
+bool map_reserve(struct handle_map *map, uint32_t extra)
+{
+    if ((uint64_t)map->count + map->reserved + extra > UINT32_MAX)
+        return false;
+    uint64_t needed = (uint64_t)map->count + map->reserved + extra;
+    while (needed * 4 > (uint64_t)map->capacity * 3) {
+        if (!map_grow(map))
+            return false;
+    }
+    map->reserved += extra;
+    return true;
+}
+
+void map_unreserve(struct handle_map *map, uint32_t extra)
+{
+    map->reserved = map->reserved >= extra ? map->reserved - extra : 0;
+}
+
+void map_put_reserved(struct handle_map *map, uint64_t key, void *value)
+{
+    if (map->reserved)
+        map->reserved--;
+    if (!key || !map->capacity)
+        return;
+    uint32_t mask = map->capacity - 1;
+    for (uint32_t i = hash(key) & mask; map->keys[i]; i = (i + 1) & mask) {
+        if (map->keys[i] == key) {
+            map->values[i] = value;
+            return;
+        }
+    }
+    map_insert_unchecked(map, key, value);
+}
+
+bool map_put(struct handle_map *map, uint64_t key, void *value)
+{
+    if (!key)
+        return false;
+    if (map->capacity) {
+        uint32_t mask = map->capacity - 1;
+        for (uint32_t i = hash(key) & mask; map->keys[i]; i = (i + 1) & mask) {
+            if (map->keys[i] == key) {
+                map->values[i] = value;
+                return true;
+            }
+        }
+    }
+    if (((uint64_t)map->count + map->reserved + 1) * 4 > (uint64_t)map->capacity * 3) {
+        if (!map_grow(map))
+            return false;
+    }
+    map_insert_unchecked(map, key, value);
+    return true;
 }
 
 void *map_remove(struct handle_map *map, uint64_t key)
@@ -157,6 +219,15 @@ static bool wanted(void)
     return getenv("WINEPREFIX") != NULL;
 }
 
+/* Clamping vertex attribute divisors != 1 to 1 is lossy for games that actually depend on
+ * divisor > 1 or 0, so it is opt-in via DROIDDECK_MALI_COMPAT_CLAMP_DIVISOR=1 (set per-game
+ * for games like Mewgenics that require VK_EXT_vertex_attribute_divisor on Mali/Venus). */
+static bool clamp_divisor_wanted(void)
+{
+    const char *setting = getenv("DROIDDECK_MALI_COMPAT_CLAMP_DIVISOR");
+    return setting && strcmp(setting, "1") == 0;
+}
+
 /* DROIDDECK_MALI_COMPAT_TRACE=1: what an application asks before it creates a device (Zink on a
  * Mali-G615 through Venus gave up before vkCreateDevice without a word). */
 static bool tracing(void)
@@ -169,17 +240,15 @@ static bool tracing(void)
     return on;
 }
 
-static bool has_extension(struct instance *inst, VkPhysicalDevice physical_device, const char *name)
+static bool ext_list_has(const VkExtensionProperties *extensions, uint32_t count, const char *name)
 {
-    uint32_t count = 0;
-    inst->EnumerateDeviceExtensionProperties(physical_device, NULL, &count, NULL);
-    VkExtensionProperties *extensions = calloc(count, sizeof(*extensions));
-    inst->EnumerateDeviceExtensionProperties(physical_device, NULL, &count, extensions);
-    bool found = false;
-    for (uint32_t i = 0; i < count && !found; i++)
-        found = strcmp(extensions[i].extensionName, name) == 0;
-    free(extensions);
-    return found;
+    if (!extensions)
+        return false;
+    for (uint32_t i = 0; i < count; i++) {
+        if (strcmp(extensions[i].extensionName, name) == 0)
+            return true;
+    }
+    return false;
 }
 
 uint32_t physical_device_gaps(struct instance *inst, VkPhysicalDevice physical_device)
@@ -194,7 +263,22 @@ uint32_t physical_device_gaps(struct instance *inst, VkPhysicalDevice physical_d
     }
     pthread_mutex_unlock(&inst->lock);
 
-    bool robustness2 = has_extension(inst, physical_device, "VK_EXT_robustness2");
+    uint32_t ext_count = 0;
+    VkResult ext_res = inst->EnumerateDeviceExtensionProperties(physical_device, NULL, &ext_count, NULL);
+    VkExtensionProperties *extensions = NULL;
+    bool ext_ok = (ext_res == VK_SUCCESS);
+    if (ext_ok && ext_count) {
+        extensions = calloc(ext_count, sizeof(*extensions));
+        if (!extensions) {
+            ext_ok = false;
+        } else {
+            ext_res = inst->EnumerateDeviceExtensionProperties(physical_device, NULL, &ext_count, extensions);
+            if (ext_res != VK_SUCCESS)
+                ext_ok = false;
+        }
+    }
+
+    bool robustness2 = ext_ok && ext_list_has(extensions, ext_count, "VK_EXT_robustness2");
     VkPhysicalDeviceRobustness2FeaturesEXT robust = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT,
     };
@@ -220,19 +304,44 @@ uint32_t physical_device_gaps(struct instance *inst, VkPhysicalDevice physical_d
         gaps |= GAP_MULTI_DRAW;
     if (!features.features.dualSrcBlend)
         gaps |= GAP_DUAL_SRC_BLEND;
-    if (!has_extension(inst, physical_device, VK_EXT_DEPTH_CLIP_ENABLE_EXTENSION_NAME))
-        gaps |= GAP_DEPTH_CLIP;
-    /* No robustness2 at all: the extension is offered with robustBufferAccess2 (as robustBufferAccess)
-     * and nullDescriptor (stand-ins, draw.c). */
-    if (!robustness2)
-        gaps |= GAP_ROBUSTNESS2 | GAP_NULL_DESCRIPTOR;
-
-    pthread_mutex_lock(&inst->lock);
-    if (inst->physical_device_count < sizeof(inst->physical_devices) / sizeof(inst->physical_devices[0])) {
-        inst->physical_devices[inst->physical_device_count++] =
-            (struct physical_device){.handle = physical_device, .gaps = gaps};
+    if (ext_ok) {
+        if (!ext_list_has(extensions, ext_count, VK_EXT_DEPTH_CLIP_ENABLE_EXTENSION_NAME))
+            gaps |= GAP_DEPTH_CLIP;
+        /* No robustness2 at all: the extension is offered with robustBufferAccess2 (as robustBufferAccess)
+         * and nullDescriptor (stand-ins, draw.c). */
+        if (!robustness2)
+            gaps |= GAP_ROBUSTNESS2 | GAP_NULL_DESCRIPTOR;
+        if (clamp_divisor_wanted() &&
+            !ext_list_has(extensions, ext_count, VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME) &&
+            !ext_list_has(extensions, ext_count, VK_KHR_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME))
+            gaps |= GAP_VERTEX_DIVISOR;
     }
-    pthread_mutex_unlock(&inst->lock);
+    free(extensions);
+    if (inst->GetPhysicalDeviceFormatProperties) {
+        VkFormatProperties a2r_snorm = {0}, a2b_snorm = {0};
+        inst->GetPhysicalDeviceFormatProperties(physical_device, VK_FORMAT_A2R10G10B10_SNORM_PACK32, &a2r_snorm);
+        inst->GetPhysicalDeviceFormatProperties(physical_device, VK_FORMAT_A2B10G10R10_SNORM_PACK32, &a2b_snorm);
+        if (!(a2r_snorm.bufferFeatures & VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT) &&
+            (a2b_snorm.bufferFeatures & VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT))
+            gaps |= GAP_A2R10G10B10_SNORM;
+    }
+
+    if (ext_ok) {
+        pthread_mutex_lock(&inst->lock);
+        bool cached = false;
+        for (uint32_t i = 0; i < inst->physical_device_count; i++) {
+            if (inst->physical_devices[i].handle == physical_device) {
+                cached = true;
+                break;
+            }
+        }
+        if (!cached &&
+            inst->physical_device_count < sizeof(inst->physical_devices) / sizeof(inst->physical_devices[0])) {
+            inst->physical_devices[inst->physical_device_count++] =
+                (struct physical_device){.handle = physical_device, .gaps = gaps};
+        }
+        pthread_mutex_unlock(&inst->lock);
+    }
     return gaps;
 }
 
@@ -275,6 +384,8 @@ static uint32_t foreign_types(uint32_t gaps, VkStructureType *types)
         types[n++] = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_CLIP_ENABLE_FEATURES_EXT;
     if (gaps & GAP_NULL_DESCRIPTOR)
         types[n++] = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT;
+    if (gaps & GAP_VERTEX_DIVISOR)
+        types[n++] = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_ATTRIBUTE_DIVISOR_FEATURES_EXT;
     return n;
 }
 
@@ -407,6 +518,13 @@ static VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceFeatures2(VkPhysicalDevice ph
         }
         if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_CLIP_ENABLE_FEATURES_EXT && (gaps & GAP_DEPTH_CLIP))
             ((VkPhysicalDeviceDepthClipEnableFeaturesEXT *)s)->depthClipEnable = VK_TRUE;
+        if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_ATTRIBUTE_DIVISOR_FEATURES_EXT &&
+            (gaps & GAP_VERTEX_DIVISOR)) {
+            VkPhysicalDeviceVertexAttributeDivisorFeaturesEXT *vdiv =
+                (VkPhysicalDeviceVertexAttributeDivisorFeaturesEXT *)s;
+            vdiv->vertexAttributeInstanceRateDivisor = VK_TRUE;
+            vdiv->vertexAttributeInstanceRateZeroDivisor = VK_FALSE;
+        }
     }
 }
 
@@ -438,9 +556,31 @@ static VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceProperties2(VkPhysicalDevice 
                                                                VkPhysicalDeviceProperties2 *properties)
 {
     struct instance *inst = instance_from_handle(physical_device);
+    uint32_t gaps = physical_device_gaps(inst, physical_device);
+    VkStructureType prop_types[2];
+    uint32_t prop_type_count = 0;
+    if (gaps & GAP_VERTEX_DIVISOR) {
+        prop_types[prop_type_count++] = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_ATTRIBUTE_DIVISOR_PROPERTIES_EXT;
+        prop_types[prop_type_count++] = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_ATTRIBUTE_DIVISOR_PROPERTIES_KHR;
+    }
+    struct unlinked dropped[4];
+    uint32_t dropped_count = unlink_types(properties, prop_types, prop_type_count, dropped, 4);
     inst->GetPhysicalDeviceProperties2(physical_device, properties);
-    report_limits(&properties->properties, physical_device_gaps(inst, physical_device));
+    relink(dropped, dropped_count);
+    report_limits(&properties->properties, gaps);
     report_render_node(properties);
+    if (gaps & GAP_VERTEX_DIVISOR) {
+        for (VkBaseOutStructure *s = properties->pNext; s; s = s->pNext) {
+            if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_ATTRIBUTE_DIVISOR_PROPERTIES_EXT) {
+                ((VkPhysicalDeviceVertexAttributeDivisorPropertiesEXT *)s)->maxVertexAttribDivisor = 1;
+            } else if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_ATTRIBUTE_DIVISOR_PROPERTIES_KHR) {
+                VkPhysicalDeviceVertexAttributeDivisorPropertiesKHR *p =
+                    (VkPhysicalDeviceVertexAttributeDivisorPropertiesKHR *)s;
+                p->maxVertexAttribDivisor = 1;
+                p->supportsNonZeroFirstInstance = VK_TRUE;
+            }
+        }
+    }
     if (tracing())
         layer_log("trace: vkGetPhysicalDeviceProperties2: %s, Vulkan %u.%u.%u, type %d", properties->properties.deviceName,
                   VK_API_VERSION_MAJOR(properties->properties.apiVersion), VK_API_VERSION_MINOR(properties->properties.apiVersion),
@@ -456,24 +596,42 @@ static VKAPI_ATTR VkResult VKAPI_CALL EnumerateDeviceExtensionProperties(VkPhysi
     if (layer_name)
         return inst->EnumerateDeviceExtensionProperties(physical_device, layer_name, count, properties);
     uint32_t gaps = physical_device_gaps(inst, physical_device);
-    VkExtensionProperties extra[2];
+    VkExtensionProperties extra[4];
     uint32_t extra_count = 0;
     if (gaps & GAP_DEPTH_CLIP)
         extra[extra_count++] = (VkExtensionProperties){VK_EXT_DEPTH_CLIP_ENABLE_EXTENSION_NAME, 1};
     if (gaps & GAP_NULL_DESCRIPTOR)
         extra[extra_count++] = (VkExtensionProperties){VK_EXT_ROBUSTNESS_2_EXTENSION_NAME, 1};
+    if (gaps & GAP_VERTEX_DIVISOR)
+        extra[extra_count++] = (VkExtensionProperties){VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME, 3};
     uint32_t own = 0;
     VkResult result = inst->EnumerateDeviceExtensionProperties(physical_device, NULL, &own, NULL);
     if (result != VK_SUCCESS)
         return result;
+    uint32_t total = own + extra_count;
     if (!properties) {
-        *count = own + extra_count;
+        *count = total;
         return VK_SUCCESS;
     }
-    VkExtensionProperties *all = calloc(own + extra_count, sizeof(*all));
-    inst->EnumerateDeviceExtensionProperties(physical_device, NULL, &own, all);
+    if (!total) {
+        *count = 0;
+        return VK_SUCCESS;
+    }
+    VkExtensionProperties *all = calloc(total, sizeof(*all));
+    if (!all) {
+        *count = 0;
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+    }
+    if (own) {
+        result = inst->EnumerateDeviceExtensionProperties(physical_device, NULL, &own, all);
+        if (result != VK_SUCCESS && result != VK_INCOMPLETE) {
+            free(all);
+            *count = 0;
+            return result;
+        }
+    }
     memcpy(all + own, extra, extra_count * sizeof(*extra));
-    uint32_t total = own + extra_count;
+    total = own + extra_count;
     if (tracing()) {
         layer_log("trace: vkEnumerateDeviceExtensionProperties: %u from the driver, %u added by the layer", own, extra_count);
         trace_extension_names(all, total);
@@ -496,19 +654,27 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo 
     PFN_vkGetInstanceProcAddr gipa = link->u.pLayerInfo->pfnNextGetInstanceProcAddr;
     link->u.pLayerInfo = link->u.pLayerInfo->pNext;
 
+    bool active = wanted();
     PFN_vkCreateInstance create = (PFN_vkCreateInstance)gipa(VK_NULL_HANDLE, "vkCreateInstance");
     VkResult result = create(info, allocator, instance);
     if (tracing())
         layer_log("trace: vkCreateInstance for %s (API %u.%u): %d, layer %s", info->pApplicationInfo && info->pApplicationInfo->pApplicationName ?
                   info->pApplicationInfo->pApplicationName : "?", info->pApplicationInfo ? VK_API_VERSION_MAJOR(info->pApplicationInfo->apiVersion) : 0,
-                  info->pApplicationInfo ? VK_API_VERSION_MINOR(info->pApplicationInfo->apiVersion) : 0, (int)result, wanted() ? "active" : "idle");
+                  info->pApplicationInfo ? VK_API_VERSION_MINOR(info->pApplicationInfo->apiVersion) : 0, (int)result, active ? "active" : "idle");
     if (result != VK_SUCCESS)
         return result;
 
     struct instance *inst = calloc(1, sizeof(*inst));
+    if (!inst) {
+        PFN_vkDestroyInstance destroy = (PFN_vkDestroyInstance)gipa(*instance, "vkDestroyInstance");
+        if (destroy)
+            destroy(*instance, allocator);
+        *instance = VK_NULL_HANDLE;
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+    }
     inst->key = dispatch_key(*instance);
     inst->handle = *instance;
-    inst->active = wanted();
+    inst->active = active;
     const char *engine = info->pApplicationInfo ? info->pApplicationInfo->pEngineName : NULL;
     inst->zink = engine && strcmp(engine, "mesa zink") == 0;
     inst->gipa = gipa;
@@ -526,6 +692,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo 
     LOAD(GetPhysicalDeviceProperties2)
     LOAD_KHR(GetPhysicalDeviceProperties2)
     LOAD(GetPhysicalDeviceMemoryProperties)
+    LOAD(GetPhysicalDeviceQueueFamilyProperties)
     LOAD(GetPhysicalDeviceFormatProperties)
     LOAD(GetPhysicalDeviceFormatProperties2)
     LOAD_KHR(GetPhysicalDeviceFormatProperties2)
@@ -548,8 +715,26 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo 
     return VK_SUCCESS;
 }
 
+static void finalize_device_host(struct device *dev)
+{
+    for (uint32_t i = 0; i < dev->shader_modules.capacity; i++) {
+        struct spirv_code *code = dev->shader_modules.values[i];
+        if (code) {
+            free(code->words);
+            free(code);
+        }
+    }
+    map_free(&dev->shader_modules);
+    map_free(&dev->depth_states);
+    map_free(&dev->depth_pipelines);
+    pthread_mutex_destroy(&dev->lock);
+    free(dev);
+}
+
 static VKAPI_ATTR void VKAPI_CALL DestroyInstance(VkInstance instance, const VkAllocationCallbacks *allocator)
 {
+    if (!instance)
+        return;
     void *key = dispatch_key(instance);
     pthread_mutex_lock(&global_lock);
     struct instance **link = &instances;
@@ -561,7 +746,8 @@ static VKAPI_ATTR void VKAPI_CALL DestroyInstance(VkInstance instance, const VkA
     pthread_mutex_unlock(&global_lock);
     if (!inst)
         return;
-    inst->DestroyInstance(instance, allocator);
+    if (inst->DestroyInstance)
+        inst->DestroyInstance(instance, allocator);
     pthread_mutex_destroy(&inst->lock);
     free(inst);
 }
@@ -574,6 +760,14 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_dev
         link = (VkLayerDeviceCreateInfo *)link->pNext;
     if (!link)
         return VK_ERROR_INITIALIZATION_FAILED;
+    PFN_vkSetDeviceLoaderData set_device_loader_data = NULL;
+    for (const VkLayerDeviceCreateInfo *cb = (const VkLayerDeviceCreateInfo *)info->pNext; cb;
+         cb = (const VkLayerDeviceCreateInfo *)cb->pNext) {
+        if (cb->sType == VK_STRUCTURE_TYPE_LOADER_DEVICE_CREATE_INFO && cb->function == VK_LOADER_DATA_CALLBACK) {
+            set_device_loader_data = cb->u.pfnSetDeviceLoaderData;
+            break;
+        }
+    }
     PFN_vkGetInstanceProcAddr gipa = link->u.pLayerInfo->pfnNextGetInstanceProcAddr;
     PFN_vkGetDeviceProcAddr gdpa = link->u.pLayerInfo->pfnNextGetDeviceProcAddr;
     link->u.pLayerInfo = link->u.pLayerInfo->pNext;
@@ -606,18 +800,29 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_dev
     }
     uint32_t requested = enabled ? take_features(enabled, gaps) : 0;
     VkBool32 saved_robust = robust ? robust->robustBufferAccess2 : VK_FALSE;
-    if (robust && (gaps & GAP_ROBUSTNESS2) && robust->robustBufferAccess2) {
-        requested |= GAP_ROBUSTNESS2;
-        robust->robustBufferAccess2 = VK_FALSE;
+    if (robust && robust->robustBufferAccess2) {
+        if (gaps & GAP_ROBUSTNESS2) {
+            requested |= GAP_ROBUSTNESS2;
+            robust->robustBufferAccess2 = VK_FALSE;
+        }
         /* The first version of robust buffer access is the nearest the driver has. */
-        if (enabled)
+        if ((gaps & (GAP_ROBUSTNESS2 | GAP_NULL_DESCRIPTOR)) && enabled)
             enabled->robustBufferAccess = VK_TRUE;
     }
+    if ((gaps & GAP_NULL_DESCRIPTOR) && robust && robust->nullDescriptor == VK_TRUE)
+        requested |= GAP_NULL_DESCRIPTOR;
 
     /* The extensions the layer stands in for leave the list, and their structures the chain. */
     const char **names = NULL;
-    if (gaps & (GAP_DEPTH_CLIP | GAP_NULL_DESCRIPTOR)) {
-        names = malloc((info->enabledExtensionCount ? info->enabledExtensionCount : 1) * sizeof(*names));
+    if (gaps & (GAP_DEPTH_CLIP | GAP_NULL_DESCRIPTOR | GAP_VERTEX_DIVISOR)) {
+        names = calloc(info->enabledExtensionCount ? info->enabledExtensionCount : 1, sizeof(*names));
+        if (!names) {
+            if (features2 && !info->pEnabledFeatures)
+                features2->features = saved_features;
+            if (robust)
+                robust->robustBufferAccess2 = saved_robust;
+            return VK_ERROR_OUT_OF_HOST_MEMORY;
+        }
         copy.enabledExtensionCount = 0;
         for (uint32_t i = 0; i < info->enabledExtensionCount; i++) {
             const char *name = info->ppEnabledExtensionNames[i];
@@ -625,10 +830,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_dev
                 requested |= GAP_DEPTH_CLIP;
                 continue;
             }
-            if ((gaps & GAP_NULL_DESCRIPTOR) && !strcmp(name, VK_EXT_ROBUSTNESS_2_EXTENSION_NAME)) {
-                requested |= GAP_NULL_DESCRIPTOR;
-                if (enabled)
-                    enabled->robustBufferAccess = VK_TRUE;
+            if ((gaps & GAP_NULL_DESCRIPTOR) && !strcmp(name, VK_EXT_ROBUSTNESS_2_EXTENSION_NAME))
+                continue;
+            if ((gaps & GAP_VERTEX_DIVISOR) && !strcmp(name, VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME)) {
+                requested |= GAP_VERTEX_DIVISOR;
                 continue;
             }
             names[copy.enabledExtensionCount++] = name;
@@ -651,10 +856,18 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_dev
         return result;
 
     struct device *dev = calloc(1, sizeof(*dev));
+    if (!dev) {
+        PFN_vkDestroyDevice destroy = (PFN_vkDestroyDevice)gdpa(*device, "vkDestroyDevice");
+        if (destroy)
+            destroy(*device, allocator);
+        *device = VK_NULL_HANDLE;
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+    }
     dev->key = dispatch_key(*device);
     dev->handle = *device;
     dev->gdpa = gdpa;
-    dev->emulated = requested | (gaps ? GAP_DEPTH_OP | GAP_EMPTY_PASS : 0);
+    dev->set_device_loader_data = set_device_loader_data;
+    dev->emulated = requested | (gaps ? GAP_DEPTH_OP | GAP_EMPTY_PASS : 0) | (gaps & GAP_A2R10G10B10_SNORM);
     pthread_mutex_init(&dev->lock, NULL);
 #define LOAD(name) \
     dev->name = (PFN_vk##name)gdpa(*device, "vk" #name); \
@@ -665,9 +878,149 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_dev
     DEVICE_FUNCTIONS(LOAD)
 #undef LOAD
     inst->GetPhysicalDeviceMemoryProperties(physical_device, &dev->memory_properties);
+    if (dev->emulated & GAP_NULL_DESCRIPTOR) {
+        uint32_t *families = NULL;
+        uint32_t family_count = 0;
+        if (info->queueCreateInfoCount && info->pQueueCreateInfos) {
+            families = calloc(info->queueCreateInfoCount, sizeof(*families));
+            if (!families) {
+                pthread_mutex_destroy(&dev->lock);
+                free(dev);
+                PFN_vkDestroyDevice destroy = (PFN_vkDestroyDevice)gdpa(*device, "vkDestroyDevice");
+                if (destroy)
+                    destroy(*device, allocator);
+                *device = VK_NULL_HANDLE;
+                return VK_ERROR_OUT_OF_HOST_MEMORY;
+            }
+            for (uint32_t i = 0; i < info->queueCreateInfoCount; i++) {
+                const VkDeviceQueueCreateInfo *qci = &info->pQueueCreateInfos[i];
+                if (!qci->queueCount)
+                    continue;
+                bool seen = false;
+                for (uint32_t j = 0; j < family_count; j++) {
+                    if (families[j] == qci->queueFamilyIndex) {
+                        seen = true;
+                        break;
+                    }
+                }
+                if (!seen)
+                    families[family_count++] = qci->queueFamilyIndex;
+            }
+        }
+        struct null_queue *null_queues = NULL;
+        uint32_t null_queue_count = 0;
+        bool has_graphics_or_compute = false;
+        if (inst->GetPhysicalDeviceQueueFamilyProperties && info->queueCreateInfoCount && info->pQueueCreateInfos) {
+            uint32_t qf_count = 0;
+            inst->GetPhysicalDeviceQueueFamilyProperties(physical_device, &qf_count, NULL);
+            VkQueueFamilyProperties *qf_props = qf_count ? calloc(qf_count, sizeof(*qf_props)) : NULL;
+            if (qf_count && !qf_props) {
+                free(families);
+                pthread_mutex_destroy(&dev->lock);
+                free(dev);
+                PFN_vkDestroyDevice destroy = (PFN_vkDestroyDevice)gdpa(*device, "vkDestroyDevice");
+                if (destroy)
+                    destroy(*device, allocator);
+                *device = VK_NULL_HANDLE;
+                return VK_ERROR_OUT_OF_HOST_MEMORY;
+            }
+            if (qf_props) {
+                inst->GetPhysicalDeviceQueueFamilyProperties(physical_device, &qf_count, qf_props);
+                bool unhandled_queue = false;
+                uint32_t total_null_queues = 0;
+                for (uint32_t i = 0; i < info->queueCreateInfoCount; i++) {
+                    const VkDeviceQueueCreateInfo *qci = &info->pQueueCreateInfos[i];
+                    if (!qci->queueCount || qci->queueFamilyIndex >= qf_count)
+                        continue;
+                    VkQueueFlags qflags = qf_props[qci->queueFamilyIndex].queueFlags;
+                    if (!(qflags & (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)))
+                        continue;
+                    has_graphics_or_compute = true;
+                    /* Protected-capable or unfetchable graphics/compute queues cannot join the
+                     * unprotected semaphore handoff, so withhold the device-wide null image. */
+                    if ((qci->flags & VK_DEVICE_QUEUE_CREATE_PROTECTED_BIT) ||
+                        (qci->flags && !dev->GetDeviceQueue2)) {
+                        unhandled_queue = true;
+                        continue;
+                    }
+                    if (qci->queueCount > UINT32_MAX - total_null_queues) {
+                        free(qf_props);
+                        free(families);
+                        pthread_mutex_destroy(&dev->lock);
+                        free(dev);
+                        PFN_vkDestroyDevice destroy = (PFN_vkDestroyDevice)gdpa(*device, "vkDestroyDevice");
+                        if (destroy)
+                            destroy(*device, allocator);
+                        *device = VK_NULL_HANDLE;
+                        return VK_ERROR_OUT_OF_HOST_MEMORY;
+                    }
+                    total_null_queues += qci->queueCount;
+                }
+                if (!unhandled_queue && total_null_queues) {
+                    null_queues = calloc(total_null_queues, sizeof(*null_queues));
+                    if (!null_queues) {
+                        free(qf_props);
+                        free(families);
+                        pthread_mutex_destroy(&dev->lock);
+                        free(dev);
+                        PFN_vkDestroyDevice destroy = (PFN_vkDestroyDevice)gdpa(*device, "vkDestroyDevice");
+                        if (destroy)
+                            destroy(*device, allocator);
+                        *device = VK_NULL_HANDLE;
+                        return VK_ERROR_OUT_OF_HOST_MEMORY;
+                    }
+                    int best_score = 0;
+                    uint32_t best_idx = 0;
+                    for (uint32_t i = 0; i < info->queueCreateInfoCount; i++) {
+                        const VkDeviceQueueCreateInfo *qci = &info->pQueueCreateInfos[i];
+                        if (!qci->queueCount || qci->queueFamilyIndex >= qf_count)
+                            continue;
+                        VkQueueFlags qflags = qf_props[qci->queueFamilyIndex].queueFlags;
+                        if (!(qflags & (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)))
+                            continue;
+                        int score = (qflags & VK_QUEUE_GRAPHICS_BIT) ? 2 : 1;
+                        if (!qci->flags)
+                            score += 2;
+                        for (uint32_t qi = 0; qi < qci->queueCount; qi++) {
+                            uint32_t slot = null_queue_count++;
+                            null_queues[slot] = (struct null_queue){
+                                .family = qci->queueFamilyIndex,
+                                .index = qi,
+                                .caps = qflags,
+                                .flags = qci->flags,
+                            };
+                            if (score > best_score) {
+                                best_score = score;
+                                best_idx = slot;
+                            }
+                        }
+                    }
+                    if (best_idx > 0 && best_idx < null_queue_count) {
+                        struct null_queue tmp = null_queues[0];
+                        null_queues[0] = null_queues[best_idx];
+                        null_queues[best_idx] = tmp;
+                    }
+                }
+                free(qf_props);
+            }
+        }
+        VkResult null_res = null_resources_init(dev, families, family_count, null_queues, null_queue_count,
+                                                has_graphics_or_compute);
+        free(null_queues);
+        free(families);
+        if (null_res != VK_SUCCESS) {
+            bool safe_to_destroy = null_resources_destroy(dev);
+            if (safe_to_destroy && dev->DestroyDevice)
+                dev->DestroyDevice(*device, allocator);
+            finalize_device_host(dev);
+            *device = VK_NULL_HANDLE;
+            return null_res;
+        }
+    }
     VkPhysicalDeviceProperties properties;
     inst->GetPhysicalDeviceProperties(physical_device, &properties);
-    dev->active = inst->active && (requested != 0 || properties.apiVersion >= VK_API_VERSION_1_2);
+    dev->active = inst->active && (requested != 0 || (dev->emulated & GAP_A2R10G10B10_SNORM) != 0 ||
+                                   properties.apiVersion >= VK_API_VERSION_1_2);
     uint32_t components = properties.limits.maxVertexOutputComponents;
     if (properties.limits.maxFragmentInputComponents < components)
         components = properties.limits.maxFragmentInputComponents;
@@ -682,7 +1035,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_dev
     pthread_mutex_unlock(&global_lock);
 
     if (requested) {
-        layer_log("emulating%s%s%s%s%s%s%s%s%s%s for %s", (requested & GAP_FILL_MODE) ? " fillModeNonSolid" : "",
+        layer_log("emulating%s%s%s%s%s%s%s%s%s%s%s for %s", (requested & GAP_FILL_MODE) ? " fillModeNonSolid" : "",
                   (requested & GAP_MULTI_VIEWPORT) ? " multiViewport" : "",
                   (requested & GAP_CLIP_DISTANCE) ? " shaderClipDistance" : "",
                   (requested & GAP_CULL_DISTANCE) ? " shaderCullDistance" : "",
@@ -691,7 +1044,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_dev
                   (requested & GAP_MULTI_DRAW) ? " multiDrawIndirect" : "",
                   (requested & GAP_DEPTH_CLIP) ? " depthClipEnable" : "",
                   (requested & GAP_NULL_DESCRIPTOR) ? " nullDescriptor" : "",
-                  (requested & GAP_DUAL_SRC_BLEND) ? " dualSrcBlend" : "", properties.deviceName);
+                  (requested & GAP_DUAL_SRC_BLEND) ? " dualSrcBlend" : "",
+                  (requested & GAP_VERTEX_DIVISOR) ? " vertexAttributeDivisor" : "", properties.deviceName);
     }
     if (dev->emulated & GAP_DEPTH_OP)
         layer_log("depthCompareOp becomes ALWAYS while the depth test is off");
@@ -702,6 +1056,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_dev
 
 static VKAPI_ATTR void VKAPI_CALL DestroyDevice(VkDevice device, const VkAllocationCallbacks *allocator)
 {
+    if (!device)
+        return;
     void *key = dispatch_key(device);
     pthread_mutex_lock(&global_lock);
     struct device **link = &devices;
@@ -714,20 +1070,11 @@ static VKAPI_ATTR void VKAPI_CALL DestroyDevice(VkDevice device, const VkAllocat
     if (!dev)
         return;
     bc_destroy_device(dev);
-    null_resources_destroy(dev);
-    dev->DestroyDevice(device, allocator);
-    for (uint32_t i = 0; i < dev->shader_modules.capacity; i++) {
-        struct spirv_code *code = dev->shader_modules.values[i];
-        if (code) {
-            free(code->words);
-            free(code);
-        }
-    }
-    map_free(&dev->shader_modules);
-    map_free(&dev->depth_states);
-    map_free(&dev->depth_pipelines);
-    pthread_mutex_destroy(&dev->lock);
-    free(dev);
+    pipeline_destroy_device(dev);
+    bool safe_to_destroy = null_resources_destroy(dev);
+    if (safe_to_destroy && dev->DestroyDevice)
+        dev->DestroyDevice(device, allocator);
+    finalize_device_host(dev);
 }
 
 struct hook {
@@ -758,7 +1105,13 @@ static const struct hook device_hooks[] = {
     HOOK(CmdSetDepthCompareOp, GAP_DEPTH_OP),
     HOOK_ALIAS(CmdSetDepthCompareOp, CmdSetDepthCompareOpEXT, GAP_DEPTH_OP),
     HOOK(CmdBindPipeline, GAP_DEPTH_OP),
-    HOOK(DestroyPipeline, GAP_DEPTH_OP),
+    HOOK(DestroyPipeline, GAP_DEPTH_OP | GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM),
+    HOOK(CreatePipelineLayout, GAP_A2R10G10B10_SNORM),
+    HOOK(DestroyPipelineLayout, GAP_A2R10G10B10_SNORM),
+    HOOK(CreateRenderPass, GAP_A2R10G10B10_SNORM),
+    HOOK(CreateRenderPass2, GAP_A2R10G10B10_SNORM),
+    HOOK_ALIAS(CreateRenderPass2, CreateRenderPass2KHR, GAP_A2R10G10B10_SNORM),
+    HOOK(DestroyRenderPass, GAP_A2R10G10B10_SNORM),
     HOOK(CreateImage, GAP_BC),
     HOOK(DestroyImage, GAP_BC),
     HOOK(CreateImageView, GAP_BC),
@@ -788,16 +1141,23 @@ static const struct hook device_hooks[] = {
     HOOK(UnmapMemory, GAP_BC),
     HOOK(UnmapMemory2, GAP_BC),
     HOOK_ALIAS(UnmapMemory2, UnmapMemory2KHR, GAP_BC),
-    HOOK(AllocateCommandBuffers, GAP_BC),
-    HOOK(FreeCommandBuffers, GAP_BC),
-    HOOK(BeginCommandBuffer, GAP_BC | GAP_DEPTH_OP),
-    HOOK(ResetCommandBuffer, GAP_BC),
-    HOOK(ResetCommandPool, GAP_BC),
-    HOOK(DestroyCommandPool, GAP_BC),
+    HOOK(AllocateCommandBuffers, GAP_BC | GAP_DEPTH_OP | GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM | GAP_NULL_DESCRIPTOR),
+    HOOK(FreeCommandBuffers, GAP_BC | GAP_DEPTH_OP | GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM | GAP_NULL_DESCRIPTOR),
+    HOOK(BeginCommandBuffer, GAP_BC | GAP_DEPTH_OP | GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM | GAP_NULL_DESCRIPTOR),
+    HOOK(EndCommandBuffer, GAP_BC | GAP_DEPTH_OP | GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM | GAP_NULL_DESCRIPTOR),
+    HOOK(ResetCommandBuffer, GAP_BC | GAP_DEPTH_OP | GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM | GAP_NULL_DESCRIPTOR),
+    HOOK(ResetCommandPool, GAP_BC | GAP_DEPTH_OP | GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM | GAP_NULL_DESCRIPTOR),
+    HOOK(DestroyCommandPool, GAP_BC | GAP_DEPTH_OP | GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM | GAP_NULL_DESCRIPTOR),
     HOOK(CmdDrawIndirect, GAP_MULTI_DRAW),
     HOOK(CmdDrawIndexedIndirect, GAP_MULTI_DRAW),
     HOOK(CmdBeginRendering, GAP_EMPTY_PASS),
     HOOK_ALIAS(CmdBeginRendering, CmdBeginRenderingKHR, GAP_EMPTY_PASS),
+    HOOK(CreateDescriptorSetLayout, GAP_NULL_DESCRIPTOR),
+    HOOK(DestroyDescriptorSetLayout, GAP_NULL_DESCRIPTOR),
+    HOOK(AllocateDescriptorSets, GAP_NULL_DESCRIPTOR),
+    HOOK(FreeDescriptorSets, GAP_NULL_DESCRIPTOR),
+    HOOK(ResetDescriptorPool, GAP_NULL_DESCRIPTOR),
+    HOOK(DestroyDescriptorPool, GAP_NULL_DESCRIPTOR),
     HOOK(UpdateDescriptorSets, GAP_NULL_DESCRIPTOR),
     HOOK(CmdPushDescriptorSet, GAP_NULL_DESCRIPTOR),
     HOOK_ALIAS(CmdPushDescriptorSet, CmdPushDescriptorSetKHR, GAP_NULL_DESCRIPTOR),
@@ -812,6 +1172,7 @@ static const struct hook device_hooks[] = {
     HOOK(CmdBindVertexBuffers, GAP_NULL_DESCRIPTOR),
     HOOK(CmdBindVertexBuffers2, GAP_NULL_DESCRIPTOR),
     HOOK_ALIAS(CmdBindVertexBuffers2, CmdBindVertexBuffers2EXT, GAP_NULL_DESCRIPTOR),
+    HOOK(CmdSetVertexInputEXT, GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM),
 };
 
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetDeviceProcAddr(VkDevice device, const char *name);

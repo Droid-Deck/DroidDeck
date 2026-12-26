@@ -76,10 +76,14 @@ VkFormat bc_substitute(VkFormat format)
      VK_FORMAT_FEATURE_TRANSFER_DST_BIT | VK_FORMAT_FEATURE_BLIT_SRC_BIT)
 #define BC_USAGE (VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)
 
-static const struct bc_format *physical_bc(VkPhysicalDevice physical_device, VkFormat format, struct instance **inst)
+static const struct bc_format *physical_bc(VkPhysicalDevice physical_device, VkFormat format, struct instance **inst,
+                                           uint32_t *out_gaps)
 {
     *inst = instance_from_handle(physical_device);
-    if (!(physical_device_gaps(*inst, physical_device) & GAP_BC))
+    uint32_t gaps = physical_device_gaps(*inst, physical_device);
+    if (out_gaps)
+        *out_gaps = gaps;
+    if (!(gaps & GAP_BC))
         return NULL;
     return find_bc(format);
 }
@@ -88,12 +92,15 @@ VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceFormatProperties(VkPhysicalDevice ph
                                                              VkFormatProperties *properties)
 {
     struct instance *inst;
-    const struct bc_format *bc = physical_bc(physical_device, format, &inst);
+    uint32_t gaps;
+    const struct bc_format *bc = physical_bc(physical_device, format, &inst, &gaps);
     inst->GetPhysicalDeviceFormatProperties(physical_device, bc ? bc->substitute : format, properties);
     if (bc) {
         properties->optimalTilingFeatures &= BC_FEATURES;
         properties->linearTilingFeatures = 0;
         properties->bufferFeatures = 0;
+    } else if (format == VK_FORMAT_A2R10G10B10_SNORM_PACK32 && (gaps & GAP_A2R10G10B10_SNORM)) {
+        properties->bufferFeatures |= VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT;
     }
 }
 
@@ -101,10 +108,19 @@ VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceFormatProperties2(VkPhysicalDevice p
                                                               VkFormatProperties2 *properties)
 {
     struct instance *inst;
-    const struct bc_format *bc = physical_bc(physical_device, format, &inst);
+    uint32_t gaps;
+    const struct bc_format *bc = physical_bc(physical_device, format, &inst, &gaps);
     inst->GetPhysicalDeviceFormatProperties2(physical_device, bc ? bc->substitute : format, properties);
-    if (!bc)
+    if (!bc) {
+        if (format == VK_FORMAT_A2R10G10B10_SNORM_PACK32 && (gaps & GAP_A2R10G10B10_SNORM)) {
+            properties->formatProperties.bufferFeatures |= VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT;
+            for (VkBaseOutStructure *s = properties->pNext; s; s = s->pNext) {
+                if (s->sType == VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_3)
+                    ((VkFormatProperties3 *)s)->bufferFeatures |= VK_FORMAT_FEATURE_2_VERTEX_BUFFER_BIT;
+            }
+        }
         return;
+    }
     properties->formatProperties.optimalTilingFeatures &= BC_FEATURES;
     properties->formatProperties.linearTilingFeatures = 0;
     properties->formatProperties.bufferFeatures = 0;
@@ -127,7 +143,7 @@ VKAPI_ATTR VkResult VKAPI_CALL GetPhysicalDeviceImageFormatProperties(
     VkImageUsageFlags usage, VkImageCreateFlags flags, VkImageFormatProperties *properties)
 {
     struct instance *inst;
-    const struct bc_format *bc = physical_bc(physical_device, format, &inst);
+    const struct bc_format *bc = physical_bc(physical_device, format, &inst, NULL);
     if (!bc)
         return inst->GetPhysicalDeviceImageFormatProperties(physical_device, format, type, tiling, usage, flags,
                                                            properties);
@@ -195,7 +211,7 @@ VKAPI_ATTR VkResult VKAPI_CALL GetPhysicalDeviceImageFormatProperties2(
     VkImageFormatProperties2 *properties)
 {
     struct instance *inst;
-    const struct bc_format *bc = physical_bc(physical_device, info->format, &inst);
+    const struct bc_format *bc = physical_bc(physical_device, info->format, &inst, NULL);
     if (!bc)
         return inst->GetPhysicalDeviceImageFormatProperties2(physical_device, info, properties);
     if (info->tiling != VK_IMAGE_TILING_OPTIMAL || (info->usage & ~BC_USAGE))
@@ -242,11 +258,22 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateImage(VkDevice device, const VkImageCreateI
         return result;
 
     struct bc_image *tracked = malloc(sizeof(*tracked));
+    if (!tracked) {
+        dev->DestroyImage(device, *image, allocator);
+        *image = VK_NULL_HANDLE;
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+    }
     tracked->format = bc;
     tracked->array_layers = info->arrayLayers;
     pthread_mutex_lock(&dev->lock);
-    map_put(&dev->images, HANDLE(*image), tracked);
+    bool stored = map_put(&dev->images, HANDLE(*image), tracked);
     pthread_mutex_unlock(&dev->lock);
+    if (!stored) {
+        free(tracked);
+        dev->DestroyImage(device, *image, allocator);
+        *image = VK_NULL_HANDLE;
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+    }
     return VK_SUCCESS;
 }
 
@@ -336,35 +363,125 @@ struct bound_buffer {
     VkDeviceSize offset;
 };
 
-static void track_binding(struct device *dev, VkBuffer buffer, VkDeviceMemory memory, VkDeviceSize offset)
+struct pending_binding {
+    struct bound_buffer *bound;
+    struct bound_buffer *prev;
+};
+
+static void rollback_bindings(struct device *dev, uint32_t count, const VkBindBufferMemoryInfo *infos,
+                              struct pending_binding *entries)
 {
-    struct bound_buffer *bound = malloc(sizeof(*bound));
-    bound->memory = memory;
-    bound->offset = offset;
     pthread_mutex_lock(&dev->lock);
-    free(map_remove(&dev->buffers, HANDLE(buffer)));
-    map_put(&dev->buffers, HANDLE(buffer), bound);
+    for (uint32_t j = count; j > 0; j--) {
+        uint32_t idx = j - 1;
+        uint64_t key = HANDLE(infos[idx].buffer);
+        if (entries[idx].prev)
+            map_put(&dev->buffers, key, entries[idx].prev);
+        else
+            map_remove(&dev->buffers, key);
+    }
     pthread_mutex_unlock(&dev->lock);
+}
+
+static bool pretrack_bindings(struct device *dev, uint32_t count, const VkBindBufferMemoryInfo *infos,
+                              struct pending_binding *entries)
+{
+    for (uint32_t i = 0; i < count; i++) {
+        entries[i].bound = calloc(1, sizeof(*entries[i].bound));
+        if (!entries[i].bound) {
+            for (uint32_t j = 0; j < i; j++)
+                free(entries[j].bound);
+            return false;
+        }
+        entries[i].bound->memory = infos[i].memory;
+        entries[i].bound->offset = infos[i].memoryOffset;
+        entries[i].prev = NULL;
+    }
+
+    pthread_mutex_lock(&dev->lock);
+    for (uint32_t i = 0; i < count; i++) {
+        uint64_t key = HANDLE(infos[i].buffer);
+        entries[i].prev = map_get(&dev->buffers, key);
+        if (!map_put(&dev->buffers, key, entries[i].bound)) {
+            for (uint32_t j = i; j > 0; j--) {
+                uint32_t idx = j - 1;
+                uint64_t prev_key = HANDLE(infos[idx].buffer);
+                if (entries[idx].prev)
+                    map_put(&dev->buffers, prev_key, entries[idx].prev);
+                else
+                    map_remove(&dev->buffers, prev_key);
+            }
+            pthread_mutex_unlock(&dev->lock);
+            for (uint32_t j = 0; j < count; j++)
+                free(entries[j].bound);
+            return false;
+        }
+    }
+    pthread_mutex_unlock(&dev->lock);
+    return true;
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL BindBufferMemory(VkDevice device, VkBuffer buffer, VkDeviceMemory memory,
                                                 VkDeviceSize offset)
 {
     struct device *dev = device_from_handle(device);
+    VkBindBufferMemoryInfo info = {
+        .sType = VK_STRUCTURE_TYPE_BIND_BUFFER_MEMORY_INFO,
+        .buffer = buffer,
+        .memory = memory,
+        .memoryOffset = offset,
+    };
+    struct pending_binding entry;
+    if (!pretrack_bindings(dev, 1, &info, &entry))
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+
     VkResult result = dev->BindBufferMemory(device, buffer, memory, offset);
-    if (result == VK_SUCCESS)
-        track_binding(dev, buffer, memory, offset);
+    if (result == VK_SUCCESS) {
+        free(entry.prev);
+        return VK_SUCCESS;
+    }
+
+    rollback_bindings(dev, 1, &info, &entry);
+    free(entry.bound);
     return result;
 }
+
+#define BIND_STACK_COUNT 16
 
 VKAPI_ATTR VkResult VKAPI_CALL BindBufferMemory2(VkDevice device, uint32_t count, const VkBindBufferMemoryInfo *infos)
 {
     struct device *dev = device_from_handle(device);
+    if (!count)
+        return dev->BindBufferMemory2(device, count, infos);
+
+    struct pending_binding stack_entries[BIND_STACK_COUNT];
+    struct pending_binding *entries = stack_entries;
+    if (count > BIND_STACK_COUNT) {
+        entries = calloc(count, sizeof(*entries));
+        if (!entries)
+            return VK_ERROR_OUT_OF_HOST_MEMORY;
+    }
+
+    if (!pretrack_bindings(dev, count, infos, entries)) {
+        if (entries != stack_entries)
+            free(entries);
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+    }
+
     VkResult result = dev->BindBufferMemory2(device, count, infos);
     if (result == VK_SUCCESS) {
         for (uint32_t i = 0; i < count; i++)
-            track_binding(dev, infos[i].buffer, infos[i].memory, infos[i].memoryOffset);
+            free(entries[i].prev);
+        if (entries != stack_entries)
+            free(entries);
+        return VK_SUCCESS;
     }
+
+    rollback_bindings(dev, count, infos, entries);
+    for (uint32_t i = 0; i < count; i++)
+        free(entries[i].bound);
+    if (entries != stack_entries)
+        free(entries);
     return result;
 }
 
@@ -378,10 +495,29 @@ VKAPI_ATTR void VKAPI_CALL DestroyBuffer(VkDevice device, VkBuffer buffer, const
 }
 
 /* The memory's start as the application sees it mapped. */
-static void track_mapping(struct device *dev, VkDeviceMemory memory, VkDeviceSize offset, void *data)
+static bool reserve_mapping(struct device *dev, VkDeviceMemory memory, bool *existed)
 {
     pthread_mutex_lock(&dev->lock);
-    map_put(&dev->memories, HANDLE(memory), (uint8_t *)data - offset);
+    void *prev = map_get(&dev->memories, HANDLE(memory));
+    if (prev != NULL) {
+        *existed = true;
+        pthread_mutex_unlock(&dev->lock);
+        return true;
+    }
+    *existed = false;
+    bool ok = map_put(&dev->memories, HANDLE(memory), NULL);
+    pthread_mutex_unlock(&dev->lock);
+    return ok;
+}
+
+static void finish_mapping(struct device *dev, VkDeviceMemory memory, VkDeviceSize offset, void *data, bool ok,
+                           bool existed)
+{
+    pthread_mutex_lock(&dev->lock);
+    if (ok)
+        map_put(&dev->memories, HANDLE(memory), (uint8_t *)data - offset);
+    else if (!existed)
+        map_remove(&dev->memories, HANDLE(memory));
     pthread_mutex_unlock(&dev->lock);
 }
 
@@ -396,18 +532,29 @@ VKAPI_ATTR VkResult VKAPI_CALL MapMemory(VkDevice device, VkDeviceMemory memory,
                                          VkDeviceSize size, VkMemoryMapFlags flags, void **data)
 {
     struct device *dev = device_from_handle(device);
+    bool existed = false;
+    if (!reserve_mapping(dev, memory, &existed)) {
+        if (data)
+            *data = NULL;
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+    }
     VkResult result = dev->MapMemory(device, memory, offset, size, flags, data);
-    if (result == VK_SUCCESS)
-        track_mapping(dev, memory, offset, *data);
+    finish_mapping(dev, memory, offset, (result == VK_SUCCESS && data) ? *data : NULL, result == VK_SUCCESS, existed);
     return result;
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL MapMemory2(VkDevice device, const VkMemoryMapInfo *info, void **data)
 {
     struct device *dev = device_from_handle(device);
+    bool existed = false;
+    if (!reserve_mapping(dev, info->memory, &existed)) {
+        if (data)
+            *data = NULL;
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+    }
     VkResult result = dev->MapMemory2(device, info, data);
-    if (result == VK_SUCCESS)
-        track_mapping(dev, info->memory, info->offset, *data);
+    finish_mapping(dev, info->memory, info->offset, (result == VK_SUCCESS && data) ? *data : NULL,
+                   result == VK_SUCCESS, existed);
     return result;
 }
 
@@ -441,11 +588,6 @@ struct staging_block {
     struct staging_block *next;
 };
 
-struct command_buffer {
-    VkCommandPool pool;
-    struct staging_block *staging;
-};
-
 static void destroy_block(struct device *dev, struct staging_block *block)
 {
     dev->DestroyBuffer(dev->handle, block->buffer, NULL);
@@ -456,6 +598,8 @@ static void destroy_block(struct device *dev, struct staging_block *block)
 static struct staging_block *create_block(struct device *dev, VkDeviceSize size)
 {
     struct staging_block *block = calloc(1, sizeof(*block));
+    if (!block)
+        return NULL;
     block->size = size;
     VkBufferCreateInfo buffer_info = {
         .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
@@ -524,7 +668,12 @@ static struct staging_block *staging_for(struct device *dev, VkCommandBuffer cmd
     struct command_buffer *state = map_get(&dev->command_buffers, HANDLE(cmd));
     if (!state) {
         state = calloc(1, sizeof(*state));
-        map_put(&dev->command_buffers, HANDLE(cmd), state);
+        if (!state || !map_put(&dev->command_buffers, HANDLE(cmd), state)) {
+            free(state);
+            pthread_mutex_unlock(&dev->lock);
+            *offset = 0;
+            return NULL;
+        }
     }
     struct staging_block *block = state->staging;
     VkDeviceSize start = block ? (block->used + 63) & ~(VkDeviceSize)63 : 0;
@@ -913,6 +1062,7 @@ static void upload_region(struct device *dev, VkCommandBuffer cmd, const struct 
     VkDeviceSize offset;
     struct staging_block *block = staging_for(dev, cmd, size, &offset);
     if (!block) {
+        cmd_recording_oom_mark(dev, cmd);
         warn_once(1u << 0, "out of staging memory for BC texture uploads; textures left empty");
         return;
     }
@@ -1071,10 +1221,24 @@ VKAPI_ATTR VkResult VKAPI_CALL AllocateCommandBuffers(VkDevice device, const VkC
     if (result != VK_SUCCESS)
         return result;
     pthread_mutex_lock(&dev->lock);
+    uint32_t tracked = 0;
     for (uint32_t i = 0; i < info->commandBufferCount; i++) {
         struct command_buffer *state = calloc(1, sizeof(*state));
-        state->pool = info->commandPool;
-        map_put(&dev->command_buffers, HANDLE(buffers[i]), state);
+        if (state)
+            state->pool = info->commandPool;
+        if (!state || !map_put(&dev->command_buffers, HANDLE(buffers[i]), state)) {
+            free(state);
+            for (uint32_t j = 0; j < tracked; j++)
+                free(map_remove(&dev->command_buffers, HANDLE(buffers[j])));
+            pthread_mutex_unlock(&dev->lock);
+            if (info->commandBufferCount) {
+                dev->FreeCommandBuffers(device, info->commandPool, info->commandBufferCount, buffers);
+                for (uint32_t j = 0; j < info->commandBufferCount; j++)
+                    buffers[j] = VK_NULL_HANDLE;
+            }
+            return VK_ERROR_OUT_OF_HOST_MEMORY;
+        }
+        tracked++;
     }
     pthread_mutex_unlock(&dev->lock);
     return result;
@@ -1086,11 +1250,15 @@ VKAPI_ATTR void VKAPI_CALL FreeCommandBuffers(VkDevice device, VkCommandPool poo
     struct device *dev = device_from_handle(device);
     pthread_mutex_lock(&dev->lock);
     for (uint32_t i = 0; i < count; i++) {
-        struct command_buffer *state = buffers[i] ? map_remove(&dev->command_buffers, HANDLE(buffers[i])) : NULL;
+        if (!buffers[i])
+            continue;
+        struct command_buffer *state = map_remove(&dev->command_buffers, HANDLE(buffers[i]));
         if (state) {
             recycle_staging(dev, state);
             free(state);
         }
+        if (dev->emulated & GAP_DEPTH_OP)
+            map_remove(&dev->depth_states, HANDLE(buffers[i]));
     }
     pthread_mutex_unlock(&dev->lock);
     dev->FreeCommandBuffers(device, pool, count, buffers);
@@ -1100,19 +1268,21 @@ static void recycle_command_buffer(struct device *dev, VkCommandBuffer cmd)
 {
     pthread_mutex_lock(&dev->lock);
     struct command_buffer *state = map_get(&dev->command_buffers, HANDLE(cmd));
-    if (state)
+    if (state) {
         recycle_staging(dev, state);
+        state->recording_error = VK_SUCCESS;
+    }
+    /* Dynamic state does not carry over from one recording to the next. */
+    if (dev->emulated & GAP_DEPTH_OP)
+        map_remove(&dev->depth_states, HANDLE(cmd));
     pthread_mutex_unlock(&dev->lock);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL BeginCommandBuffer(VkCommandBuffer cmd, const VkCommandBufferBeginInfo *info)
 {
     struct device *dev = device_from_handle(cmd);
-    if (dev->emulated & GAP_BC)
+    if (dev->emulated & (GAP_BC | GAP_DEPTH_OP | GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM | GAP_NULL_DESCRIPTOR))
         recycle_command_buffer(dev, cmd);
-    /* Dynamic state does not carry over from one recording to the next. */
-    if (dev->emulated & GAP_DEPTH_OP)
-        depth_state_forget(dev, cmd);
     return dev->BeginCommandBuffer(cmd, info);
 }
 
@@ -1135,6 +1305,9 @@ static void recycle_pool(struct device *dev, VkCommandPool pool, bool forget)
             continue;
         }
         recycle_staging(dev, state);
+        state->recording_error = VK_SUCCESS;
+        if (dev->emulated & GAP_DEPTH_OP)
+            map_remove(&dev->depth_states, map->keys[i]);
         if (forget) {
             /* Removal shifts a later entry into this slot, so look at it again. */
             free(map_remove(map, map->keys[i]));

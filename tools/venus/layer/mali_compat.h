@@ -35,6 +35,8 @@ enum gap {
      * gaps; ALWAYS for a disabled test changes nothing on a driver that follows the spec. */
     GAP_DEPTH_OP = 1u << 10,
     GAP_EMPTY_PASS = 1u << 11,
+    GAP_VERTEX_DIVISOR = 1u << 12,      /* VK_EXT_vertex_attribute_divisor: divisor=1 is core Vulkan */
+    GAP_A2R10G10B10_SNORM = 1u << 13,   /* VK_FORMAT_A2R10G10B10_SNORM_PACK32 vertex buffer bit */
 };
 
 #define GAPS_SHADER (GAP_CLIP_DISTANCE | GAP_CULL_DISTANCE)
@@ -48,10 +50,14 @@ struct handle_map {
     void **values;
     uint32_t capacity;
     uint32_t count;
+    uint32_t reserved;
 };
 
 void *map_get(const struct handle_map *map, uint64_t key);
-void map_put(struct handle_map *map, uint64_t key, void *value);
+bool map_put(struct handle_map *map, uint64_t key, void *value);
+bool map_reserve(struct handle_map *map, uint32_t extra);
+void map_unreserve(struct handle_map *map, uint32_t extra);
+void map_put_reserved(struct handle_map *map, uint64_t key, void *value);
 void *map_remove(struct handle_map *map, uint64_t key);
 void map_free(struct handle_map *map);
 
@@ -59,6 +65,8 @@ struct physical_device {
     VkPhysicalDevice handle;
     uint32_t gaps;
 };
+
+struct device;
 
 struct instance {
     void *key;
@@ -137,6 +145,12 @@ struct instance {
     X(DestroyImageView) \
     X(CreateBufferView) \
     X(DestroyBufferView) \
+    X(CreateDescriptorSetLayout) \
+    X(DestroyDescriptorSetLayout) \
+    X(AllocateDescriptorSets) \
+    X(FreeDescriptorSets) \
+    X(ResetDescriptorPool) \
+    X(DestroyDescriptorPool) \
     X(UpdateDescriptorSets) \
     X(CmdPushDescriptorSet) \
     X(CreateDescriptorUpdateTemplate) \
@@ -149,9 +163,43 @@ struct instance {
     X(CmdSetDepthTestEnable) \
     X(CmdSetDepthCompareOp) \
     X(CmdBindPipeline) \
-    X(DestroyPipeline)
+    X(DestroyPipeline) \
+    X(CreatePipelineLayout) \
+    X(DestroyPipelineLayout) \
+    X(CreateRenderPass) \
+    X(CreateRenderPass2) \
+    X(DestroyRenderPass) \
+    X(CmdSetVertexInputEXT) \
+    X(GetDeviceQueue) \
+    X(GetDeviceQueue2) \
+    X(CreateCommandPool) \
+    X(EndCommandBuffer) \
+    X(QueueSubmit) \
+    X(QueueWaitIdle) \
+    X(DeviceWaitIdle) \
+    X(CreateFence) \
+    X(WaitForFences) \
+    X(GetFenceStatus) \
+    X(DestroyFence) \
+    X(CreateSemaphore) \
+    X(DestroySemaphore) \
+    X(CmdClearColorImage) \
+    X(CmdPipelineBarrier)
 
 struct staging_block;
+
+struct command_buffer {
+    VkCommandPool pool;
+    struct staging_block *staging;
+    VkResult recording_error;
+};
+
+struct null_queue {
+    uint32_t family;
+    uint32_t index;
+    VkQueueFlags caps;
+    VkDeviceQueueCreateFlags flags;
+};
 
 struct device {
     void *key;
@@ -175,10 +223,26 @@ struct device {
     struct staging_block *free_staging;
     struct bc_pool *bc_pool;
     struct handle_map templates;       /* VkDescriptorUpdateTemplate -> struct template_info (draw.c) */
+    struct handle_map descriptor_set_layouts; /* VkDescriptorSetLayout -> struct desc_layout_info (draw.c) */
+    struct handle_map descriptor_sets;        /* VkDescriptorSet -> struct desc_set_info (draw.c) */
     struct handle_map depth_states;    /* VkCommandBuffer -> packed depth test state (draw.c) */
     struct handle_map depth_pipelines; /* VkPipeline -> packed depth dynamic-state flags (draw.c) */
+    struct handle_map pipeline_libraries; /* VkPipeline -> struct pipeline_library_info * (pipeline.c) */
+    struct handle_map owned_temp_libs;    /* VkPipeline -> struct owned_pipeline_deps * (pipeline.c) */
+    struct handle_map held_pipelines;     /* VkPipeline -> struct held_dep * (pipeline.c) */
+    struct handle_map null_alloc_pipelines; /* VkPipeline -> non-NULL if created with NULL allocator (pipeline.c) */
+    struct handle_map pipeline_layouts;   /* VkPipelineLayout -> struct held_dep * (pipeline.c) */
+    struct handle_map render_passes;      /* VkRenderPass -> struct held_dep * (pipeline.c) */
     /* nullDescriptor stand-ins (draw.c): 0 not made yet, 1 ready, -1 failed. */
     int null_ready;
+    PFN_vkSetDeviceLoaderData set_device_loader_data;
+    bool null_pending;
+    VkCommandPool null_pending_pool;
+    VkFence *null_pending_fences;
+    VkQueue *null_pending_queues;
+    uint32_t null_pending_fence_count;
+    VkSemaphore *null_pending_sems;
+    uint32_t null_pending_sem_count;
     VkBuffer null_buffer;
     VkDeviceMemory null_buffer_memory;
     VkImage null_image;
@@ -195,6 +259,7 @@ struct device *device_from_handle(const void *dispatchable);
 struct spirv_code {
     uint32_t *words;
     size_t count;
+    bool stripped;
 };
 
 /* spirv.c */
@@ -205,6 +270,16 @@ uint32_t spirv_version(const uint32_t *words, size_t count);
 bool spirv_cap_version(const uint32_t *words, size_t count, struct spirv_code *out);
 bool spirv_uses_dual_source(const uint32_t *words, size_t count);
 bool spirv_strip_dual_source(const uint32_t *words, size_t count, struct spirv_code *out);
+bool spirv_fix_component_inputs(const uint32_t *words, size_t count, struct spirv_code *out);
+bool spirv_has_vertex_stage(const uint32_t *words, size_t count);
+enum spirv_rb_result {
+    SPIRV_RB_NONE = 0,
+    SPIRV_RB_REWRITTEN,
+    SPIRV_RB_UNSUPPORTED,
+    SPIRV_RB_OOM,
+};
+enum spirv_rb_result spirv_swap_vertex_rb(const uint32_t *words, size_t count, uint64_t location_mask,
+                                          struct spirv_code *out);
 
 enum clip_role { CLIP_STRIP, CLIP_PRODUCER, CLIP_CONSUMER };
 
@@ -243,6 +318,33 @@ VKAPI_ATTR void VKAPI_CALL CmdSetViewportWithCount(VkCommandBuffer cmd, uint32_t
 VKAPI_ATTR void VKAPI_CALL CmdSetScissorWithCount(VkCommandBuffer cmd, uint32_t count, const VkRect2D *scissors);
 VKAPI_ATTR void VKAPI_CALL CmdSetColorBlendEquationEXT(VkCommandBuffer cmd, uint32_t first, uint32_t count,
                                                        const VkColorBlendEquationEXT *equations);
+VKAPI_ATTR void VKAPI_CALL CmdSetVertexInputEXT(
+    VkCommandBuffer cmd, uint32_t binding_count, const VkVertexInputBindingDescription2EXT *bindings,
+    uint32_t attribute_count, const VkVertexInputAttributeDescription2EXT *attributes);
+VKAPI_ATTR VkResult VKAPI_CALL EndCommandBuffer(VkCommandBuffer cmd);
+VKAPI_ATTR VkResult VKAPI_CALL CreatePipelineLayout(VkDevice device, const VkPipelineLayoutCreateInfo *info,
+                                                    const VkAllocationCallbacks *allocator, VkPipelineLayout *layout);
+VKAPI_ATTR void VKAPI_CALL DestroyPipelineLayout(VkDevice device, VkPipelineLayout layout,
+                                                 const VkAllocationCallbacks *allocator);
+VKAPI_ATTR VkResult VKAPI_CALL CreateRenderPass(VkDevice device, const VkRenderPassCreateInfo *info,
+                                                const VkAllocationCallbacks *allocator, VkRenderPass *render_pass);
+VKAPI_ATTR VkResult VKAPI_CALL CreateRenderPass2(VkDevice device, const VkRenderPassCreateInfo2 *info,
+                                                 const VkAllocationCallbacks *allocator, VkRenderPass *render_pass);
+VKAPI_ATTR void VKAPI_CALL DestroyRenderPass(VkDevice device, VkRenderPass render_pass,
+                                             const VkAllocationCallbacks *allocator);
+void cmd_recording_error_mark(struct device *dev, VkCommandBuffer cmd, VkResult error);
+void cmd_recording_oom_mark(struct device *dev, VkCommandBuffer cmd);
+struct pipeline_library_info;
+struct owned_pipeline_deps;
+struct detached_pipeline {
+    struct owned_pipeline_deps *owned_deps;
+    struct pipeline_library_info *entry;
+    bool use_null_alloc;
+};
+bool pipeline_detach(struct device *dev, VkPipeline pipeline, struct detached_pipeline *out);
+void pipeline_release_detached(struct device *dev, struct detached_pipeline *detached);
+void pipeline_destroy_device(struct device *dev);
+VkPipelineCreateFlags2 pipeline_create_flags(const VkGraphicsPipelineCreateInfo *info);
 
 /* bc.c */
 VkFormat bc_substitute(VkFormat format);
@@ -317,6 +419,12 @@ void trace_extension_names(const VkExtensionProperties *ext, uint32_t n);
 VKAPI_ATTR void VKAPI_CALL CmdDrawIndirect(VkCommandBuffer cmd, VkBuffer buffer, VkDeviceSize offset, uint32_t draw_count, uint32_t stride);
 VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirect(VkCommandBuffer cmd, VkBuffer buffer, VkDeviceSize offset, uint32_t draw_count, uint32_t stride);
 VKAPI_ATTR void VKAPI_CALL CmdBeginRendering(VkCommandBuffer cmd, const VkRenderingInfo *info);
+VKAPI_ATTR VkResult VKAPI_CALL CreateDescriptorSetLayout(VkDevice device, const VkDescriptorSetLayoutCreateInfo *info, const VkAllocationCallbacks *allocator, VkDescriptorSetLayout *layout);
+VKAPI_ATTR void VKAPI_CALL DestroyDescriptorSetLayout(VkDevice device, VkDescriptorSetLayout layout, const VkAllocationCallbacks *allocator);
+VKAPI_ATTR VkResult VKAPI_CALL AllocateDescriptorSets(VkDevice device, const VkDescriptorSetAllocateInfo *info, VkDescriptorSet *sets);
+VKAPI_ATTR VkResult VKAPI_CALL FreeDescriptorSets(VkDevice device, VkDescriptorPool pool, uint32_t count, const VkDescriptorSet *sets);
+VKAPI_ATTR VkResult VKAPI_CALL ResetDescriptorPool(VkDevice device, VkDescriptorPool pool, VkDescriptorPoolResetFlags flags);
+VKAPI_ATTR void VKAPI_CALL DestroyDescriptorPool(VkDevice device, VkDescriptorPool pool, const VkAllocationCallbacks *allocator);
 VKAPI_ATTR void VKAPI_CALL UpdateDescriptorSets(VkDevice device, uint32_t write_count, const VkWriteDescriptorSet *writes, uint32_t copy_count, const VkCopyDescriptorSet *copies);
 VKAPI_ATTR void VKAPI_CALL CmdPushDescriptorSet(VkCommandBuffer cmd, VkPipelineBindPoint bind_point, VkPipelineLayout layout, uint32_t set, uint32_t write_count, const VkWriteDescriptorSet *writes);
 VKAPI_ATTR VkResult VKAPI_CALL CreateDescriptorUpdateTemplate(VkDevice device, const VkDescriptorUpdateTemplateCreateInfo *info, const VkAllocationCallbacks *allocator, VkDescriptorUpdateTemplate *tmpl);
@@ -325,11 +433,13 @@ VKAPI_ATTR void VKAPI_CALL UpdateDescriptorSetWithTemplate(VkDevice device, VkDe
 VKAPI_ATTR void VKAPI_CALL CmdPushDescriptorSetWithTemplate(VkCommandBuffer cmd, VkDescriptorUpdateTemplate tmpl, VkPipelineLayout layout, uint32_t set, const void *data);
 VKAPI_ATTR void VKAPI_CALL CmdBindVertexBuffers(VkCommandBuffer cmd, uint32_t first, uint32_t count, const VkBuffer *buffers, const VkDeviceSize *offsets);
 VKAPI_ATTR void VKAPI_CALL CmdBindVertexBuffers2(VkCommandBuffer cmd, uint32_t first, uint32_t count, const VkBuffer *buffers, const VkDeviceSize *offsets, const VkDeviceSize *sizes, const VkDeviceSize *strides);
-void null_resources_destroy(struct device *dev);
+VkResult null_resources_init(struct device *dev, const uint32_t *families, uint32_t family_count,
+                             const struct null_queue *null_queues, uint32_t null_queue_count, bool image_required);
+bool null_resources_destroy(struct device *dev);
 VKAPI_ATTR void VKAPI_CALL CmdSetDepthTestEnable(VkCommandBuffer cmd, VkBool32 enable);
 VKAPI_ATTR void VKAPI_CALL CmdSetDepthCompareOp(VkCommandBuffer cmd, VkCompareOp op);
 VKAPI_ATTR void VKAPI_CALL CmdBindPipeline(VkCommandBuffer cmd, VkPipelineBindPoint point, VkPipeline pipeline);
 VKAPI_ATTR void VKAPI_CALL DestroyPipeline(VkDevice device, VkPipeline pipeline, const VkAllocationCallbacks *allocator);
 void depth_state_forget(struct device *dev, VkCommandBuffer cmd);
-void depth_pipeline_record(struct device *dev, VkPipeline pipeline, const VkGraphicsPipelineCreateInfo *info);
+bool depth_pipeline_record(struct device *dev, VkPipeline pipeline, const VkGraphicsPipelineCreateInfo *info);
 #endif

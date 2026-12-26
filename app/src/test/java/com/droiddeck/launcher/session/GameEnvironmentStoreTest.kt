@@ -213,6 +213,7 @@ class GameEnvironmentStoreTest {
         val published = GameEnvironmentStore.decode(JSONObject(guest.readText()))
         assertEquals(GameEnvironment.knownGames, published.games)
         assertEquals("0", published.entries("12100")["FEX_X87REDUCEDPRECISION"])
+        assertEquals("1", published.entries("686060")["DROIDDECK_MALI_COMPAT_CLAMP_DIVISOR"])
     }
 
     @Test fun publishingPreservesExplicitSharedGraphicsCapabilities() {
