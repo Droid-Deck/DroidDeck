@@ -112,11 +112,15 @@ internal object HumbleApi {
     }
 
     /** Runs a server action, finding its id again once when the cached one is refused (a site update renames them). */
-    private fun <T> withAction(context: Context, name: String, page: () -> String, call: (String) -> T?): T {
-        call(actionId(context, name, page))?.let { return it }
+    private fun withAction(context: Context, name: String, page: () -> String, call: (String) -> Answer, read: (Answer) -> JSONObject?): JSONObject {
+        read(call(actionId(context, name, page)))?.let { return it }
         forget(context, name)
-        return call(actionId(context, name, page)) ?: throw IllegalStateException("Humble action $name failed")
+        val answer = call(actionId(context, name, page))
+        return read(answer) ?: throw actionFailed(name, answer)
     }
+
+    internal fun actionFailed(name: String, answer: Answer) =
+        IllegalStateException("Humble action $name failed" + if (answer.ok || answer.code == 0) "" else " (${answer.described})")
 
     private fun multipart(fields: List<Pair<String, String>>): Pair<ByteArray, String> {
         val boundary = "----DroidDeck" + UUID.randomUUID().toString().replace("-", "")
@@ -149,8 +153,7 @@ internal object HumbleApi {
                 "requestId" to page.toString(), "query" to "", "sort" to "mostRecent", "cursor" to ((page - 1) * PAGE_SIZE).toString(),
                 "page" to page.toString(), "limit" to PAGE_SIZE.toString(), "hideRevealed" to "false", "hideExpired" to "false", "dateExpires" to "",
             )
-            val payload = withAction(context, FILTER_ACTION, { text(context, LIBRARY) }) { id ->
-                val answer = formAction(context, LIBRARY, id, state, fields)
+            val payload = withAction(context, FILTER_ACTION, { text(context, LIBRARY) }, { id -> formAction(context, LIBRARY, id, state, fields) }) { answer ->
                 requireAccepted(answer, "the library") { signedOut(context) }
                 (HumbleFlight.payload(answer.text) as? JSONObject)?.takeIf { it.has("results") }
             }
@@ -179,9 +182,10 @@ internal object HumbleApi {
     /** Signed links for an entry's files: product, then variant key, then the file's web path. */
     fun signedUrls(context: Context, itemId: String): JSONObject {
         val url = "$LIBRARY/content/$itemId"
-        val payload = withAction(context, SIGNED_ACTION, { text(context, url) }) { id ->
-            val answer = request(context, url, "POST", JSONArray().put(JSONArray().put(itemId)).toString().toByteArray(), "text/plain;charset=UTF-8",
+        val payload = withAction(context, SIGNED_ACTION, { text(context, url) }, { id ->
+            request(context, url, "POST", JSONArray().put(JSONArray().put(itemId)).toString().toByteArray(), "text/plain;charset=UTF-8",
                 mapOf("Next-Action" to id, "Accept" to "text/x-component"))
+        }) { answer ->
             requireAccepted(answer, "download links") { signedOut(context) }
             (HumbleFlight.payload(answer.text) as? JSONObject)?.takeIf { it.has("ok") || it.has("code") }
         }
@@ -213,8 +217,7 @@ internal object HumbleApi {
             .put("deliveryMethods", JSONArray().put("download")).put("platforms", JSONArray().put("windows").put("linux"))).toString()
         if (sort != null && sort != "bestselling") fields += "sort" to sort
         val payload = runCatching {
-            withAction(context, SEARCH_ACTION, { text(null, STORE) }) { id ->
-                val answer = formAction(null, STORE, id, JSONObject().put("success", false), fields)
+            withAction(context, SEARCH_ACTION, { text(null, STORE) }, { id -> formAction(null, STORE, id, JSONObject().put("success", false), fields) }) { answer ->
                 requireAccepted(answer, "the store search") { false }
                 (HumbleFlight.payload(answer.text) as? JSONObject)?.takeIf { it.optBoolean("success") }
             }

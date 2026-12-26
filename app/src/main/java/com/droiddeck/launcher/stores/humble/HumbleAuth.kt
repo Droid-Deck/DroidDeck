@@ -135,8 +135,7 @@ internal object HumbleAuth {
     }
 
     internal fun read(answer: HumbleApi.Answer): Check {
-        if (answer.code == 0 || answer.code >= 500 || answer.challenged) return Check(null, false)
-        if (!answer.ok) return Check(null, true)
+        if (!answer.ok) return Check(null, answer.code == 401)
         val o = runCatching { JSONObject(answer.text) }.getOrNull() ?: return Check(null, false)
         if (o.has("active") && !o.optBoolean("active")) return Check(null, true)
         return Check(o.optJSONObject("identity")?.optJSONObject("traits")?.optString("email")?.takeIf { it.isNotBlank() }, true)

@@ -271,7 +271,7 @@ internal object HumbleLibrary {
                     expired.set(true)
                 } catch (x: Exception) {
                     failed.add(e.itemId)
-                    StoresState.logLine("Humble: could not read the downloads of ${e.title}: ${x.javaClass.simpleName}")
+                    StoresState.logLine("Humble: could not read the downloads of ${e.title}: ${x.javaClass.simpleName} ${x.message.orEmpty().take(120)}")
                 }
                 val n = done.incrementAndGet()
                 if ((n % 10 == 0 || n == stale.size) && usable()) {
@@ -310,6 +310,7 @@ internal object HumbleLibrary {
             HumbleAuth.markExpired(session)
             return null
         } catch (e: Exception) {
+            StoresState.logLine("Humble: could not reread an item's downloads: ${e.javaClass.simpleName} ${e.message.orEmpty().take(120)}")
             return null
         }
         if (session != HumbleAuth.generation) return null

@@ -34,6 +34,20 @@ class HumbleRefusalTest {
         HumbleApi.requireAccepted(HumbleApi.Answer(500, ""), "the library") { throw AssertionError() }
     }
 
+    @Test fun anotherRefusalKeepsItsStatusForTheFinalError() {
+        assertEquals("Humble action search failed (500)", HumbleApi.actionFailed("search", HumbleApi.Answer(500, "")).message)
+        assertEquals("Humble action search failed (429 (browser check))", HumbleApi.actionFailed("search", HumbleApi.Answer(429, "", challenged = true)).message)
+        assertEquals("Humble action search failed", HumbleApi.actionFailed("search", HumbleApi.Answer(200, "")).message)
+        assertEquals("Humble action search failed", HumbleApi.actionFailed("search", HumbleApi.Answer(0, "")).message)
+    }
+
+    @Test fun onlyARealSignOutCountsAsSignedOut() {
+        for (code in listOf(0, 403, 404, 429, 500, 503)) assertFalse(HumbleAuth.read(HumbleApi.Answer(code, "")).reached)
+        val inactive = HumbleAuth.read(HumbleApi.Answer(200, """{"active":false}"""))
+        assertTrue(inactive.reached)
+        assertEquals(null, inactive.email)
+    }
+
     @Test fun aChallengedSessionCheckSaysNothingAboutTheSignIn() {
         assertFalse(HumbleAuth.read(HumbleApi.Answer(403, "", challenged = true)).reached)
         assertTrue(HumbleAuth.read(HumbleApi.Answer(401, "")).reached)
