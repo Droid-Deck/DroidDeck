@@ -13,6 +13,7 @@ TOOL_DIR = re.compile(r"(steam ?linux ?runtime.*|proton.*|steamworks shared|fex|
 AUTOMATIC = ("", "droiddeck-direct", "droiddeck-fex", "droiddeck-proton-arm64", "droiddeck-proton-11-arm64")
 LINUX_TOOLS = ("droiddeck-direct", "droiddeck-fex")
 MAC_TOOLS = ("machlator",)
+WHOLE = (4, 6)
 STATE = ".droiddeck-shared.json"
 LABELS = {"arm64": "ARM64 client games", "x86-64": "x86-64 client games"}
 
@@ -99,13 +100,16 @@ def emptied(src, folder):
     return not os.path.isdir(path) or not os.listdir(path)
 
 
-def save(view, shared, hidden):
-    write(os.path.join(view, STATE), json.dumps({"shared": shared, "hidden": hidden}, indent=1, sort_keys=True) + "\n")
+def save(view, shared, hidden, leaving=None):
+    state = {"shared": shared, "hidden": hidden}
+    if leaving:
+        state["leaving"] = leaving
+    write(os.path.join(view, STATE), json.dumps(state, indent=1, sort_keys=True) + "\n")
 
 
-def withdraw(view, withheld, own, managed, hidden):
+def withdraw(view, withheld, own, managed, hidden, leaving):
     steamapps = os.path.join(view, "steamapps")
-    leaving, back = [], []
+    back = []
     for app, (src, text, folder) in withheld.items():
         path = os.path.join(steamapps, "common", folder)
         linked = os.path.islink(path) and os.readlink(path) == os.path.join(src, "common", folder)
@@ -114,17 +118,18 @@ def withdraw(view, withheld, own, managed, hidden):
         manifest = os.path.join(steamapps, "appmanifest_%s.acf" % app)
         mine, owner = read(manifest), os.path.join(src, "appmanifest_%s.acf" % app)
         if app in managed and mine is None:
-            if emptied(src, folder):
-                os.unlink(owner)
-            else:
-                hidden[app] = number(text, "LastUpdated")
-        elif number(mine, "StateFlags") == 4 and number(mine, "LastUpdated") > number(text, "LastUpdated"):
+            hidden[app] = number(text, "LastUpdated")
+        elif number(mine, "StateFlags") in WHOLE and number(mine, "LastUpdated") > number(text, "LastUpdated"):
             write(owner, mine)
             back.append(app)
-        leaving.append((app, manifest, {folder, managed.pop(app, (src, folder))[1]}))
+        leaving[app] = sorted({folder, managed.pop(app, (src, folder))[1], *leaving.get(app, ())})
     if leaving:
-        save(view, managed, hidden)
-    for app, manifest, folders in leaving:
+        try:
+            save(view, managed, hidden, leaving)
+        except OSError as e:
+            say("could not note the games that leave: %s" % e)
+    for app, folders in leaving.items():
+        manifest = os.path.join(steamapps, "appmanifest_%s.acf" % app)
         if os.path.isfile(manifest):
             os.unlink(manifest)
         unlink(os.path.join(steamapps, "compatdata", app))
@@ -144,7 +149,8 @@ def sync(view, source, own, withheld):
         pass
     managed = {app: tuple(v) for app, v in state.get("shared", {}).items() if isinstance(v, list) and len(v) == 2}
     hidden = state.get("hidden", {})
-    shared, back = {}, withdraw(view, withheld, own, managed, hidden)
+    leaving = {app: folders for app, folders in state.get("leaving", {}).items() if isinstance(folders, list)}
+    shared, back = {}, withdraw(view, withheld, own, managed, hidden, leaving)
     for app, (src, folder) in managed.items():
         if app in source and app not in own:
             continue
@@ -280,10 +286,13 @@ def main(argv):
     arm_libs = libraries(arm, skip)
     x64_libs = [x64] + [p for p in libraries(x64, list(views.values()) + [arm]) if not same(p, x64)]
     games = {"arm64": installs(arm_libs), "x86-64": installs(x64_libs)}
-    picks = entries(read(os.path.join(roots[other], "config", "config.vdf")) or "")
+    config = os.path.join(roots[other], "config", "config.vdf")
+    picked = read(config)
+    unknown = picked is None and os.path.lexists(config)
+    picks = entries(picked or "")
     view = views[other]
     withheld = {app: found for app, found in games[other].items()
-                if (picks.get(app) or picks.get("0", "")) in MAC_TOOLS}
+                if unknown or (picks.get(app) or picks.get("0", "")) in MAC_TOOLS}
     source = {app: found for app, found in games[other].items() if app not in withheld}
     shared, back = sync(view, source, games[here], withheld)
     helper = library_helper()

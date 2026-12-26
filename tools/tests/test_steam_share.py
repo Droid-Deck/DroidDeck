@@ -130,12 +130,50 @@ class SteamShareTest(unittest.TestCase):
 
     def test_a_finished_update_is_handed_back_before_a_macos_build_leaves(self):
         self.run_share('x86-64')
-        updated = manifest('413150', 'Stardew Valley', 200)
-        self.view('appmanifest_413150.acf').write_text(updated)
+        for stamp, flags in ((200, 4), (300, 6)):
+            with self.subTest(flags=flags):
+                self.pick_stardew('droiddeck-fex')
+                self.run_share('x86-64')
+                updated = manifest('413150', 'Stardew Valley', stamp, flags)
+                self.view('appmanifest_413150.acf').write_text(updated)
+                self.pick_stardew('machlator')
+                self.run_share('x86-64')
+                self.assertEqual((self.arm / 'steamapps/appmanifest_413150.acf').read_text(), updated)
+                self.assertFalse(self.view('appmanifest_413150.acf').exists())
+
+    def test_a_macos_build_keeps_its_record_when_its_folder_is_empty(self):
+        self.run_share('x86-64')
+        self.view('appmanifest_413150.acf').unlink()
+        (self.arm / 'steamapps/common/Stardew Valley/game.bin').unlink()
         self.pick_stardew('machlator')
         self.run_share('x86-64')
-        self.assertEqual((self.arm / 'steamapps/appmanifest_413150.acf').read_text(), updated)
+        self.assertTrue((self.arm / 'steamapps/appmanifest_413150.acf').is_file())
+        self.assertFalse(os.path.lexists(self.view('common/Stardew Valley')))
+
+    def test_no_game_is_offered_while_the_tools_of_the_other_client_cannot_be_read(self):
+        self.run_share('x86-64')
+        config = self.arm / 'config/config.vdf'
+        text = config.read_text()
+        config.unlink()
+        config.mkdir()
+        self.run_share('x86-64')
         self.assertFalse(self.view('appmanifest_413150.acf').exists())
+        self.assertFalse(self.view('appmanifest_13210.acf').exists())
+        self.assertTrue((self.arm / 'steamapps/common/Stardew Valley/game.bin').is_file())
+        config.rmdir()
+        config.write_text(text)
+        self.run_share('x86-64')
+        self.assertTrue(self.view('appmanifest_413150.acf').is_file())
+        self.assertTrue(self.view('appmanifest_13210.acf').is_file())
+
+    def test_a_macos_build_leaves_even_when_the_state_cannot_be_written(self):
+        self.run_share('x86-64')
+        self.pick_stardew('machlator')
+        with mock.patch.dict(SHARE['save'].__globals__, write=mock.Mock(side_effect=OSError('full'))):
+            with self.assertRaises(OSError):
+                self.run_share('x86-64')
+        self.assertFalse(self.view('appmanifest_413150.acf').exists())
+        self.assertFalse(os.path.lexists(self.view('common/Stardew Valley')))
 
     def test_an_uninstall_is_remembered_while_the_game_runs_as_a_macos_build(self):
         self.run_share('x86-64')
@@ -150,11 +188,18 @@ class SteamShareTest(unittest.TestCase):
 
     def test_a_macos_build_leaves_safely_when_the_run_is_cut_short(self):
         real = os.unlink
+        (self.arm / 'steamapps/compatdata/413150').mkdir(parents=True)
+        source = self.arm / 'steamapps/appmanifest_413150.acf'
         for stop in range(1, 4):
             with self.subTest(stop=stop):
+                moved = self.arm / 'steamapps/common/Moved'
+                if moved.exists():
+                    moved.rename(moved.with_name('Stardew Valley'))
+                self.install(self.arm, '413150', 'Stardew Valley')
                 self.pick_stardew('droiddeck-fex')
                 self.run_share('x86-64')
                 self.assertTrue(self.view('appmanifest_413150.acf').is_file())
+                self.assertTrue(os.path.islink(self.view('compatdata/413150')))
                 calls = []
 
                 def cut(path, *rest, **named):
@@ -164,19 +209,17 @@ class SteamShareTest(unittest.TestCase):
                     return real(path, *rest, **named)
 
                 self.pick_stardew('machlator')
-                with mock.patch('os.unlink', cut):
-                    try:
-                        self.run_share('x86-64')
-                    except KeyboardInterrupt:
-                        pass
-                game = self.arm / 'steamapps/common/Stardew Valley/game.bin'
-                kept = game.read_bytes()
-                game.unlink()
+                with mock.patch('os.unlink', cut), self.assertRaises(KeyboardInterrupt):
+                    self.run_share('x86-64')
+                moved.with_name('Stardew Valley').rename(moved)
+                source.write_text(manifest('413150', 'Moved'))
                 self.run_share('x86-64')
-                self.assertTrue((self.arm / 'steamapps/appmanifest_413150.acf').is_file())
+                self.assertTrue(source.is_file())
                 self.assertFalse(self.view('appmanifest_413150.acf').exists())
-                self.assertFalse(os.path.lexists(self.view('common/Stardew Valley')))
-                game.write_bytes(kept)
+                for left in ('common/Stardew Valley', 'common/Moved', 'compatdata/413150'):
+                    self.assertFalse(os.path.lexists(self.view(left)), left)
+                state = json.loads((self.shared / 'arm64/.droiddeck-shared.json').read_text())
+                self.assertNotIn('leaving', state)
 
     def test_own_install_wins(self):
         self.install(self.x64, '413150', 'Stardew Valley')
