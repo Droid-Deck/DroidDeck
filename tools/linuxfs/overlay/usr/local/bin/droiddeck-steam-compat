@@ -1,10 +1,11 @@
-#!/usr/bin/python3
+#!/usr/bin/python3 /usr/local/bin/droiddeck-helper
 import base64
 import ctypes
+import importlib.machinery
+import importlib.util
 import json
 import math
 import os
-import runpy
 import select
 import signal
 import socket
@@ -15,7 +16,16 @@ import threading
 import time
 
 HERE = os.path.dirname(os.path.realpath(__file__))
-COMPAT = runpy.run_path(os.path.join(HERE, "steam-compatibility"))
+
+
+def load_compat():
+    loader = importlib.machinery.SourceFileLoader("steam_compatibility", os.path.join(HERE, "steam-compatibility"))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return dict(vars(module))
+
+
+COMPAT = load_compat()
 BINDING = "droiddeckCompatChanged"
 BRIGHTNESS_BINDING = "droiddeckBrightnessChanged"
 CONTROLS_DIR = "/etc/droiddeck-device-controls"
@@ -611,6 +621,10 @@ DOWNLOAD_PAUSE_JS = r"""
 DOWNLOAD_PAUSE_TICK_JS = "window.__droiddeckDlPause ? window.__droiddeckDlPause.tick() : 'missing'"
 DOWNLOAD_PAUSE_UNDO_JS = r"""
 (() => {
+  const overview = () => {
+    const store = typeof downloadsStore === "object" ? downloadsStore.m_DownloadOverview : null;
+    return store && store.get ? store.get("0") : null;
+  };
   const deferOwned = false;
   let flag = null, markerReadFailed = false;
   try { flag = localStorage.getItem("droiddeckDownloadsPaused"); } catch (e) { markerReadFailed = true; }
@@ -1483,6 +1497,20 @@ def window_action(action):
         x11.XCloseDisplay(display)
 
 
+def trim_memory():
+    try:
+        ctypes.CDLL(None).malloc_trim(0)
+    except (OSError, AttributeError):
+        pass
+
+
+def release_memory():
+    """While a game runs: the app metadata of the whole library, which the next use reads back from its cache file."""
+    if COMPAT["APPINFO_CACHE"]:
+        COMPAT["APPINFO_CACHE"].clear()
+        trim_memory()
+
+
 class Helper:
     def __init__(self, steam_root, port, steamos=False, files_only=False):
         self.steam_root = steam_root
@@ -2192,7 +2220,7 @@ class Helper:
             return
         self.tools_checked = now
         if COMPAT["game_running"]():
-            COMPAT["APPINFO_CACHE"].clear()
+            release_memory()
             return
         needed = COMPAT["valve_proton_needed"](self.steam_root, None if refresh else self.valve_names)
         for app, action in COMPAT["tool_downloads"](self.steam_root, needed):
@@ -2272,6 +2300,7 @@ class Helper:
         retry = not self.reconcile()
         retry_at, delay = 0, 1
         self.ensure_tools(refresh=retry)
+        trim_memory()
         while True:
             self.sync_controls()
             self.sync_frame_limit()
