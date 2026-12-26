@@ -2670,7 +2670,8 @@ def register_default(config_path, apps=(), protect=(), default=None, catalog=Non
             current.update(moved)
         steam_root = os.path.dirname(os.path.dirname(os.path.abspath(config_path)))
         removed = removed_tools(state, catalog, os.path.join(steam_root, "compatibilitytools.d"))
-        requests = settled_game_requests(state, current, catalog, not steam_running(), directory, removed, mac)
+        requests = settled_game_requests(state, current, catalog, not steam_running(), directory, removed,
+                                         mac_shortcuts() if mac is None else mac)
         overrides = requested_games(requests or {}, catalog)
         managed = state.get("auto", {}).keys() if isinstance(state.get("auto"), dict) else ()
         native_choices = state.get("native_choices", ())
