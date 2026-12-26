@@ -209,6 +209,7 @@
     <string name="session_powervr_missing">L\'environnement graphique PowerVR n\'a pas pu être téléchargé. Vérifiez la connexion et réessayez.</string>
     <string name="session_graphics_runtime_failed">L\'environnement graphique n\'a pas pu être préparé, la session n\'a donc pas été lancée.</string>
     <string name="session_game_environment_failed">L\'environnement de jeu n\'a pas pu être configuré, la session n\'a donc pas été lancée.</string>
+    <string name="session_steam_prefetch_busy">La préparation du client Steam est encore en cours d\'arrêt ; veuillez réessayer</string>
     <string name="session_directaudio_missing">Impossible de télécharger DirectAudio ; l\'audio des jeux utilise le chemin plus lent pour cette session.</string>
     <string name="session_end_program">Ce programme</string>
     <string name="session_end_present_fault">La session n\'a pas pu dessiner à l\'écran : %1$s. Cet écran affiche la raison au lieu d\'un écran noir ; les journaux de la session contiennent les détails.</string>
@@ -2396,6 +2397,7 @@
     <string name="rtinst_channel_description">Affiché pendant l\'installation ou la suppression de l\'environnement d\'exécution Linux</string>
     <string name="rtinst_title_installing">Installation de l\'environnement d\'exécution Linux</string>
     <string name="rtinst_title_removing">Suppression de l\'environnement d\'exécution Linux</string>
+    <string name="rtinst_busy_steam_setup">Environnement occupé : configuration de Steam en cours</string>
     <string name="deskpkg_runtime_missing">L\'environnement d\'exécution Linux n\'est pas installé</string>
     <string name="deskpkg_no_checksum">Le catalogue n\'a pas de somme de contrôle pour %1$s</string>
     <string name="deskpkg_checksum_mismatch">Somme de contrôle incorrecte - rien n\'a été modifié</string>
@@ -4770,6 +4772,7 @@
     <string name="onboarding_steam_downloading">Téléchargement du client Steam</string>
     <string name="onboarding_steam_downloading_mb">Téléchargement du client Steam (%1$d Mo)</string>
     <string name="onboarding_steam_failed">Le téléchargement du client Steam va réessayer</string>
+    <string name="onboarding_steam_no_space">Espace de stockage libre insuffisant pour télécharger et préparer le client Steam</string>
     <string name="onboarding_limit_reason">Android peut fermer les processus auxiliaires de Steam. Désactivez ça maintenant, pendant les téléchargements, et Play sera prêt dès qu\'ils seront terminés.</string>
     <string name="onboarding_limit_action">Faites-le pour moi</string>
     <string name="onboarding_limit_while_waiting">Configurez pendant l\'attente</string>

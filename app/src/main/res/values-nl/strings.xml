@@ -209,6 +209,7 @@
     <string name="session_powervr_missing">De PowerVR-grafische omgeving kon niet worden gedownload. Controleer de verbinding en probeer het opnieuw.</string>
     <string name="session_graphics_runtime_failed">De grafische omgeving kon niet worden voorbereid, dus de sessie is niet gestart.</string>
     <string name="session_game_environment_failed">De spelomgeving kon niet worden ingesteld, dus de sessie is niet gestart.</string>
+    <string name="session_steam_prefetch_busy">De voorbereiding van de Steam-client wordt nog gestopt; probeer het opnieuw</string>
     <string name="session_directaudio_missing">DirectAudio kon niet worden gedownload, dus gamegeluid gebruikt deze sessie de tragere route.</string>
     <string name="session_end_program">Dit programma</string>
     <string name="session_end_present_fault">De sessie kon niet op het scherm tekenen: %1$s. Dit scherm laat zien waarom, in plaats van een zwart scherm; de details staan in de sessielogboeken.</string>
@@ -2373,6 +2374,7 @@
     <string name="rtinst_channel_description">Verschijnt tijdens het installeren of verwijderen van de Linux-runtime</string>
     <string name="rtinst_title_installing">Linux-runtime installeren</string>
     <string name="rtinst_title_removing">Linux-runtime verwijderen</string>
+    <string name="rtinst_busy_steam_setup">Runtime bezet: Steam-configuratie bezig</string>
     <string name="deskpkg_runtime_missing">De Linux-runtime is niet geïnstalleerd</string>
     <string name="deskpkg_no_checksum">De catalogus heeft geen checksum voor %1$s</string>
     <string name="deskpkg_checksum_mismatch">Checksum komt niet overeen - er is niets gewijzigd</string>
@@ -4734,6 +4736,7 @@
     <string name="onboarding_steam_downloading">Steam-client wordt gedownload</string>
     <string name="onboarding_steam_downloading_mb">Steam-client wordt gedownload (%1$d MB)</string>
     <string name="onboarding_steam_failed">Het downloaden van de Steam-client wordt opnieuw geprobeerd</string>
+    <string name="onboarding_steam_no_space">Onvoldoende vrije opslagruimte om de Steam-client te downloaden en voor te bereiden</string>
     <string name="onboarding_limit_reason">Android kan Steams helperprocessen beëindigen. Zet dat nu uit, terwijl de downloads lopen, en Play staat klaar zodra ze klaar zijn.</string>
     <string name="onboarding_limit_action">Doe het voor mij</string>
     <string name="onboarding_limit_while_waiting">Instellen terwijl je wacht</string>

@@ -209,6 +209,7 @@
     <string name="session_powervr_missing">Δεν ήταν δυνατή η λήψη του γραφικού περιβάλλοντος PowerVR. Ελέγξτε τη σύνδεση και δοκιμάστε ξανά.</string>
     <string name="session_graphics_runtime_failed">Δεν ήταν δυνατή η προετοιμασία του γραφικού περιβάλλοντος, οπότε η συνεδρία δεν ξεκίνησε.</string>
     <string name="session_game_environment_failed">Δεν ήταν δυνατή η ρύθμιση του περιβάλλοντος του παιχνιδιού, οπότε η συνεδρία δεν ξεκίνησε.</string>
+    <string name="session_steam_prefetch_busy">Η προετοιμασία του πελάτη Steam σταματά ακόμη· δοκιμάστε ξανά</string>
     <string name="session_directaudio_missing">Δεν ήταν δυνατή η λήψη του DirectAudio, οπότε ο ήχος των παιχνιδιών χρησιμοποιεί την πιο αργή διαδρομή σε αυτή τη συνεδρία.</string>
     <string name="session_end_program">Αυτό το πρόγραμμα</string>
     <string name="session_end_present_fault">Η συνεδρία δεν μπόρεσε να σχεδιάσει στην οθόνη: %1$s. Αυτή η οθόνη δείχνει τον λόγο αντί να είναι μαύρη· οι λεπτομέρειες βρίσκονται στα αρχεία καταγραφής της συνεδρίας.</string>
@@ -2373,6 +2374,7 @@
     <string name="rtinst_channel_description">Εμφανίζεται όσο το Linux runtime εγκαθίσταται ή καταργείται</string>
     <string name="rtinst_title_installing">Εγκατάσταση του Linux runtime</string>
     <string name="rtinst_title_removing">Κατάργηση του Linux runtime</string>
+    <string name="rtinst_busy_steam_setup">Το περιβάλλον εκτέλεσης είναι απασχολημένο: η ρύθμιση του Steam βρίσκεται σε εξέλιξη</string>
     <string name="deskpkg_runtime_missing">Το Linux runtime δεν είναι εγκατεστημένο</string>
     <string name="deskpkg_no_checksum">Ο κατάλογος δεν έχει checksum για το %1$s</string>
     <string name="deskpkg_checksum_mismatch">Αναντιστοιχία checksum - τίποτα δεν άλλαξε</string>
@@ -4734,6 +4736,7 @@
     <string name="onboarding_steam_downloading">Λήψη του πελάτη Steam</string>
     <string name="onboarding_steam_downloading_mb">Λήψη του πελάτη Steam (%1$d MB)</string>
     <string name="onboarding_steam_failed">Η λήψη του πελάτη Steam θα ξαναδοκιμαστεί</string>
+    <string name="onboarding_steam_no_space">Δεν υπάρχει αρκετός ελεύθερος χώρος για τη λήψη και προετοιμασία του πελάτη Steam</string>
     <string name="onboarding_limit_reason">Το Android μπορεί να κλείσει τις βοηθητικές διαδικασίες του Steam. Απενεργοποιήστε το τώρα, όσο τρέχουν οι λήψεις, ώστε το Play να είναι έτοιμο μόλις τελειώσουν.</string>
     <string name="onboarding_limit_action">Κάνε το για μένα</string>
     <string name="onboarding_limit_while_waiting">Ρύθμιση όσο περιμένετε</string>

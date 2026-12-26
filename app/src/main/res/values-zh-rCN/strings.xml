@@ -209,6 +209,7 @@
     <string name="session_powervr_missing">无法下载 PowerVR 图形环境。请检查网络连接后重试。</string>
     <string name="session_graphics_runtime_failed">无法准备图形环境，因此未启动会话。</string>
     <string name="session_game_environment_failed">无法设置游戏环境，因此未启动会话。</string>
+    <string name="session_steam_prefetch_busy">Steam 客户端准备仍在停止中，请重试</string>
     <string name="session_directaudio_missing">无法下载 DirectAudio，本次会话的游戏音频将使用较慢的路径。</string>
     <string name="session_end_program">此程序</string>
     <string name="session_end_present_fault">会话无法向屏幕绘制画面：%1$s。此界面显示原因而非黑屏；详情见会话日志。</string>
@@ -2440,6 +2441,7 @@
     <string name="rtinst_channel_description">在安装或移除 Linux 运行时期间显示</string>
     <string name="rtinst_title_installing">正在安装 Linux 运行时</string>
     <string name="rtinst_title_removing">正在移除 Linux 运行时</string>
+    <string name="rtinst_busy_steam_setup">运行环境正忙：正在配置 Steam</string>
     <string name="deskpkg_runtime_missing">未安装 Linux 运行时</string>
     <string name="deskpkg_no_checksum">目录中没有 %1$s 的校验和</string>
     <string name="deskpkg_checksum_mismatch">校验和不匹配 — 未做任何更改</string>
@@ -4710,6 +4712,7 @@
     <string name="onboarding_steam_downloading">正在下载 Steam 客户端</string>
     <string name="onboarding_steam_downloading_mb">正在下载 Steam 客户端（%1$d MB）</string>
     <string name="onboarding_steam_failed">Steam 客户端下载将重试</string>
+    <string name="onboarding_steam_no_space">可用存储空间不足，无法下载并准备 Steam 客户端</string>
     <string name="onboarding_limit_reason">Android 会关闭 Steam 的辅助进程。趁下载还在进行时关掉这个限制，下载一完成就能立刻开玩。</string>
     <string name="onboarding_limit_action">帮我处理</string>
     <string name="onboarding_limit_while_waiting">趁等待时完成设置</string>

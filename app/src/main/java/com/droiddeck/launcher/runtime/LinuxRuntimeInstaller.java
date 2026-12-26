@@ -30,6 +30,7 @@ import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class LinuxRuntimeInstaller {
     private static final String TAG = "LinuxRuntimeInstaller";
@@ -78,6 +79,7 @@ public final class LinuxRuntimeInstaller {
 
     private static final Object JOB_LOCK = new Object();
     private static Job running;
+    private static int externalUsers;
     private static volatile String removalError;
     private static final ThreadLocal<Job> LAST_INSTALL = new ThreadLocal<>();
     private static final ThreadLocal<Job> CURRENT_INSTALL = new ThreadLocal<>();
@@ -148,6 +150,13 @@ public final class LinuxRuntimeInstaller {
             if (running != null && (running.removal || running.maintenance)) {
                 Job rejected = new Job(false, null);
                 rejected.failure = running.removal ? "Runtime busy: removal in progress" : "Runtime busy: maintenance in progress";
+                Log.w(TAG, rejected.failure);
+                LAST_INSTALL.set(rejected);
+                return false;
+            }
+            if (running == null && externalUsers > 0) {
+                Job rejected = new Job(false, null);
+                rejected.failure = text(context, R.string.rtinst_busy_steam_setup);
                 Log.w(TAG, rejected.failure);
                 LAST_INSTALL.set(rejected);
                 return false;
@@ -240,12 +249,27 @@ public final class LinuxRuntimeInstaller {
         synchronized (JOB_LOCK) { return running != null && running.maintenance; }
     }
 
+    public static AutoCloseable reserveForUse(Context context) {
+        synchronized (JOB_LOCK) {
+            if (running != null || !LinuxRuntime.isInstalled(context)) return null;
+            externalUsers++;
+        }
+        AtomicBoolean released = new AtomicBoolean(false);
+        return () -> {
+            if (released.compareAndSet(false, true)) {
+                synchronized (JOB_LOCK) {
+                    if (externalUsers > 0) externalUsers--;
+                }
+            }
+        };
+    }
+
     public static Maintenance beginMaintenance(Context context, String stage) {
         if (com.droiddeck.launcher.session.SessionState.INSTANCE.getRunning()) return null;
         com.droiddeck.launcher.session.SessionPhase phase = com.droiddeck.launcher.session.SessionState.INSTANCE.getPhase();
         if (phase != com.droiddeck.launcher.session.SessionPhase.IDLE && phase != com.droiddeck.launcher.session.SessionPhase.FAILED) return null;
         synchronized (JOB_LOCK) {
-            if (running != null) return null;
+            if (running != null || externalUsers > 0) return null;
             removalError = null;
             running = new Job(false, stage);
             running.maintenance = true;
@@ -604,7 +628,7 @@ public final class LinuxRuntimeInstaller {
 
     static Removal beginUninstall(Context app, File root) {
         synchronized (JOB_LOCK) {
-            if (running != null) return null;
+            if (running != null || externalUsers > 0) return null;
             removalError = null;
             running = new Job(true, text(app, R.string.rtinst_removing));
             return new Removal(app, root, running);

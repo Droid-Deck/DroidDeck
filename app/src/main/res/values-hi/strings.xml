@@ -209,6 +209,7 @@
     <string name="session_powervr_missing">PowerVR ग्राफ़िक्स एनवायरमेंट डाउनलोड नहीं हो सका। कनेक्शन जाँचें और फिर कोशिश करें।</string>
     <string name="session_graphics_runtime_failed">ग्राफ़िक्स एनवायरमेंट तैयार नहीं हो सका, इसलिए सेशन शुरू नहीं हुआ।</string>
     <string name="session_game_environment_failed">गेम एनवायरमेंट सेट अप नहीं हो सका, इसलिए सेशन शुरू नहीं हुआ।</string>
+    <string name="session_steam_prefetch_busy">Steam क्लाइंट की तैयारी अभी भी रुक रही है; कृपया फिर से प्रयास करें</string>
     <string name="session_directaudio_missing">DirectAudio डाउनलोड नहीं हो सका, इसलिए इस सेशन में गेम ऑडियो धीमा पाथ इस्तेमाल करता है।</string>
     <string name="session_end_program">यह प्रोग्राम</string>
     <string name="session_end_present_fault">सत्र स्क्रीन पर ड्रॉ नहीं कर सका: %1$s। काली स्क्रीन के बजाय यह स्क्रीन कारण दिखाती है; पूरा विवरण सत्र लॉग में है।</string>
@@ -2373,6 +2374,7 @@
     <string name="rtinst_channel_description">Linux रनटाइम इंस्टॉल या हटाए जाते समय दिखता है</string>
     <string name="rtinst_title_installing">Linux रनटाइम इंस्टॉल हो रहा है</string>
     <string name="rtinst_title_removing">Linux रनटाइम हटाया जा रहा है</string>
+    <string name="rtinst_busy_steam_setup">रनटाइम व्यस्त है: Steam सेटअप जारी है</string>
     <string name="deskpkg_runtime_missing">Linux रनटाइम इंस्टॉल नहीं है</string>
     <string name="deskpkg_no_checksum">कैटलॉग में %1$s के लिए कोई चेकसम नहीं है</string>
     <string name="deskpkg_checksum_mismatch">चेकसम मेल नहीं खाया - कुछ नहीं बदला गया</string>
@@ -4734,6 +4736,7 @@
     <string name="onboarding_steam_downloading">Steam क्लाइंट डाउनलोड हो रहा है</string>
     <string name="onboarding_steam_downloading_mb">Steam क्लाइंट डाउनलोड हो रहा है (%1$d MB)</string>
     <string name="onboarding_steam_failed">Steam क्लाइंट डाउनलोड फिर कोशिश करेगा</string>
+    <string name="onboarding_steam_no_space">Steam क्लाइंट डाउनलोड और तैयार करने के लिए पर्याप्त खाली स्टोरेज नहीं है</string>
     <string name="onboarding_limit_reason">Android Steam की हेल्पर प्रोसेस बंद कर सकता है। अभी, जब तक डाउनलोड चल रहे हैं, यह बंद कर दें — डाउनलोड पूरे होते ही खेलने के लिए तैयार।</string>
     <string name="onboarding_limit_action">मेरे लिए कर दें</string>
     <string name="onboarding_limit_while_waiting">इंतज़ार के दौरान सेट अप करें</string>

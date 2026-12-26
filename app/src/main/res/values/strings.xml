@@ -247,6 +247,7 @@
     <string name="session_powervr_missing">The PowerVR graphics runtime could not be downloaded. Check the connection and try again.</string>
     <string name="session_graphics_runtime_failed">The graphics runtime could not be prepared, so the session was not started.</string>
     <string name="session_game_environment_failed">The game environment could not be set up, so the session was not started.</string>
+    <string name="session_steam_prefetch_busy">Steam client preparation is still stopping; please try again</string>
     <string name="session_directaudio_missing">DirectAudio could not be downloaded, so game audio uses the slower path this session.</string>
     <string name="session_end_program">This program</string>
     <string name="session_end_present_fault">The session could not draw to the screen: %1$s. This screen shows why instead of a black one; the session logs have the details.</string>
@@ -2960,6 +2961,7 @@
     <string name="rtinst_channel_description">Shows while the Linux runtime is installed or removed</string>
     <string name="rtinst_title_installing">Installing the Linux runtime</string>
     <string name="rtinst_title_removing">Removing the Linux runtime</string>
+    <string name="rtinst_busy_steam_setup">Runtime busy: Steam setup in progress</string>
 
     <string name="deskpkg_runtime_missing">The Linux runtime is not installed</string>
     <string name="deskpkg_no_checksum">The catalog has no checksum for %1$s</string>
@@ -5071,6 +5073,7 @@
     <string name="onboarding_steam_downloading">Downloading the Steam client</string>
     <string name="onboarding_steam_downloading_mb">Downloading the Steam client (%1$d MB)</string>
     <string name="onboarding_steam_failed">The Steam client download will retry</string>
+    <string name="onboarding_steam_no_space">Not enough free storage to download and prepare the Steam client</string>
     <string name="onboarding_limit_reason">Android can close Steam’s helper processes. Turn that off now, while the downloads run, and Play is ready the moment they finish.</string>
     <string name="onboarding_limit_action">Do it for me</string>
     <string name="onboarding_limit_while_waiting">Set up while you wait</string>

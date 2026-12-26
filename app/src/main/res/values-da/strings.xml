@@ -209,6 +209,7 @@
     <string name="session_powervr_missing">PowerVR-grafikmiljøet kunne ikke hentes. Tjek forbindelsen, og prøv igen.</string>
     <string name="session_graphics_runtime_failed">Grafikmiljøet kunne ikke klargøres, så sessionen blev ikke startet.</string>
     <string name="session_game_environment_failed">Spilmiljøet kunne ikke sættes op, så sessionen blev ikke startet.</string>
+    <string name="session_steam_prefetch_busy">Forberedelsen af Steam-klienten stopper stadig; prøv igen</string>
     <string name="session_directaudio_missing">DirectAudio kunne ikke downloades, så spillyd bruger den langsommere vej i denne session.</string>
     <string name="session_end_program">Dette program</string>
     <string name="session_end_present_fault">Sessionen kunne ikke tegne på skærmen: %1$s. Denne skærm viser hvorfor i stedet for en sort skærm; sessionens logfiler indeholder detaljerne.</string>
@@ -2373,6 +2374,7 @@
     <string name="rtinst_channel_description">Vises, mens Linux-runtime installeres eller fjernes</string>
     <string name="rtinst_title_installing">Installerer Linux-runtime</string>
     <string name="rtinst_title_removing">Fjerner Linux-runtime</string>
+    <string name="rtinst_busy_steam_setup">Runtime er optaget: Steam-opsætning er i gang</string>
     <string name="deskpkg_runtime_missing">Linux-runtime er ikke installeret</string>
     <string name="deskpkg_no_checksum">Kataloget har ingen tjeksum for %1$s</string>
     <string name="deskpkg_checksum_mismatch">Tjeksum stemmer ikke - intet blev ændret</string>
@@ -4734,6 +4736,7 @@
     <string name="onboarding_steam_downloading">Downloader Steam-klienten</string>
     <string name="onboarding_steam_downloading_mb">Downloader Steam-klienten (%1$d MB)</string>
     <string name="onboarding_steam_failed">Downloaden af Steam-klienten prøves igen</string>
+    <string name="onboarding_steam_no_space">Ikke nok ledig lagerplads til at downloade og forberede Steam-klienten</string>
     <string name="onboarding_limit_reason">Android kan lukke Steams hjælpeprocesser. Slå det fra nu, mens der downloades, så er Play klar i det øjeblik, de er færdige.</string>
     <string name="onboarding_limit_action">Gør det for mig</string>
     <string name="onboarding_limit_while_waiting">Opsæt, mens du venter</string>

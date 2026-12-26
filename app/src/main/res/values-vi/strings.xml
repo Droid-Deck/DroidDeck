@@ -209,6 +209,7 @@
     <string name="session_powervr_missing">Không thể tải môi trường đồ họa PowerVR. Hãy kiểm tra kết nối rồi thử lại.</string>
     <string name="session_graphics_runtime_failed">Không thể chuẩn bị môi trường đồ họa nên phiên chưa được khởi động.</string>
     <string name="session_game_environment_failed">Không thể thiết lập môi trường trò chơi nên phiên chưa được khởi động.</string>
+    <string name="session_steam_prefetch_busy">Quá trình chuẩn bị ứng dụng khách Steam vẫn đang dừng; vui lòng thử lại</string>
     <string name="session_directaudio_missing">Không thể tải DirectAudio, nên âm thanh game dùng đường chậm hơn trong phiên này.</string>
     <string name="session_end_program">Chương trình này</string>
     <string name="session_end_present_fault">Phiên không thể vẽ lên màn hình: %1$s. Màn hình này cho biết lý do thay vì màn hình đen; chi tiết nằm trong nhật ký phiên.</string>
@@ -2350,6 +2351,7 @@
     <string name="rtinst_channel_description">Hiển thị khi runtime Linux đang được cài hoặc gỡ</string>
     <string name="rtinst_title_installing">Đang cài runtime Linux</string>
     <string name="rtinst_title_removing">Đang gỡ runtime Linux</string>
+    <string name="rtinst_busy_steam_setup">Môi trường chạy đang bận: đang thiết lập Steam</string>
     <string name="deskpkg_runtime_missing">Runtime Linux chưa được cài</string>
     <string name="deskpkg_no_checksum">Danh mục không có checksum cho %1$s</string>
     <string name="deskpkg_checksum_mismatch">Checksum không khớp - không có gì bị thay đổi</string>
@@ -4706,6 +4708,7 @@
     <string name="onboarding_steam_downloading">Đang tải ứng dụng Steam</string>
     <string name="onboarding_steam_downloading_mb">Đang tải ứng dụng Steam (%1$d MB)</string>
     <string name="onboarding_steam_failed">Bản tải ứng dụng Steam sẽ thử lại</string>
+    <string name="onboarding_steam_no_space">Không đủ dung lượng trống để tải xuống và chuẩn bị ứng dụng khách Steam</string>
     <string name="onboarding_limit_reason">Android có thể đóng các tiến trình phụ của Steam. Hãy tắt giới hạn đó ngay bây giờ, khi đang tải, để Play sẵn sàng ngay khi tải xong.</string>
     <string name="onboarding_limit_action">Làm giúp tôi</string>
     <string name="onboarding_limit_while_waiting">Thiết lập trong lúc chờ</string>

@@ -209,6 +209,7 @@
     <string name="session_powervr_missing">Mediul grafic PowerVR nu a putut fi descărcat. Verifică conexiunea și încearcă din nou.</string>
     <string name="session_graphics_runtime_failed">Mediul grafic nu a putut fi pregătit, așa că sesiunea nu a pornit.</string>
     <string name="session_game_environment_failed">Mediul jocului nu a putut fi configurat, așa că sesiunea nu a pornit.</string>
+    <string name="session_steam_prefetch_busy">Pregătirea clientului Steam încă se oprește; încercați din nou</string>
     <string name="session_directaudio_missing">DirectAudio nu a putut fi descărcat, așa că sunetul jocurilor folosește calea mai lentă în această sesiune.</string>
     <string name="session_end_program">Acest program</string>
     <string name="session_end_present_fault">Sesiunea nu a putut reda pe ecran: %1$s. Acest ecran arată motivul în locul unui ecran negru; detaliile sunt în jurnalele sesiunii.</string>
@@ -2397,6 +2398,7 @@
     <string name="rtinst_channel_description">Apare cât timp mediul de execuție Linux este instalat sau eliminat</string>
     <string name="rtinst_title_installing">Se instalează mediul de execuție Linux</string>
     <string name="rtinst_title_removing">Se elimină mediul de execuție Linux</string>
+    <string name="rtinst_busy_steam_setup">Mediul de execuție este ocupat: configurarea Steam este în curs</string>
     <string name="deskpkg_runtime_missing">Mediul de execuție Linux nu este instalat</string>
     <string name="deskpkg_no_checksum">Catalogul nu are o sumă de control pentru %1$s</string>
     <string name="deskpkg_checksum_mismatch">Sumă de control incorectă - nimic nu a fost modificat</string>
@@ -4772,6 +4774,7 @@
     <string name="onboarding_steam_downloading">Se descarcă clientul Steam</string>
     <string name="onboarding_steam_downloading_mb">Se descarcă clientul Steam (%1$d MB)</string>
     <string name="onboarding_steam_failed">Descărcarea clientului Steam se va reîncerca</string>
+    <string name="onboarding_steam_no_space">Spațiu liber insuficient pentru a descărca și pregăti clientul Steam</string>
     <string name="onboarding_limit_reason">Android poate opri procesele ajutătoare ale Steam. Dezactivează asta acum, cât rulează descărcările, și Play va fi gata imediat ce se termină.</string>
     <string name="onboarding_limit_action">Fă-o pentru mine</string>
     <string name="onboarding_limit_while_waiting">Configurează cât aștepți</string>

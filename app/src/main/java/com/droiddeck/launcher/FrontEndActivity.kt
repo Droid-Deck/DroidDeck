@@ -1598,6 +1598,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         updates.start()
         setContent {
             val prootPack by com.droiddeck.launcher.core.AddonPack.PROOT.state.collectAsState()
+            val steamPreapplying by com.droiddeck.launcher.session.SteamClientPrefetch.applyingFlow.collectAsState()
             androidx.compose.runtime.LaunchedEffect(prootPack) {
                 if (prootPack == com.droiddeck.launcher.core.AddonPack.State.Ready && installed == null) refresh()
             }
@@ -1628,9 +1629,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                     else -> null
                 }
                 com.droiddeck.launcher.ui.FloodBehind({ floodProgress }) {
+                val runtimeBlocked = steamPreapplying || runtimeChangesBlocked()
                 FrontEndScreen(
                     FrontEndState(
-                        installed = installed, ready = ready, available = available?.version, removalPending = removalPending, runtimeActionsBlocked = runtimeChangesBlocked(),
+                        installed = installed, ready = ready, available = available?.version, removalPending = removalPending, runtimeActionsBlocked = runtimeBlocked,
                         vkBridge = vkBridge, venus = venus, venusHostVulkan = venusHostVulkan, vkBridgeSafe = vkBridgeSafe, bridgeProtonDxvk = bridgeProtonDxvk, adreno = adrenoGpu,
                         shortcutPicker = shortcutPicker,
                         preparingGames = preparingLaunches.keys,
@@ -1646,7 +1648,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                         graphicsLogs = graphicsLogs, steamGpuDrawing = steamGpuDrawing, bridgeFellBack = bridgeFellBack, bridgeFellBackMemory = bridgeFellBackMemory,
                         buildWatermark = buildWatermark,
                         clearCachedApps = clearCachedApps, adbPaired = adbPaired, backgroundAppLimit = backgroundAppLimit,
-                        tpUbwcMode = drivers.tpUbwcModeForDevice(), tpUbwcRestartRequired = drivers.tpUbwcRestartRequired(), canRestartApp = !appRestartBlocked(),
+                        tpUbwcMode = drivers.tpUbwcModeForDevice(), tpUbwcRestartRequired = drivers.tpUbwcRestartRequired(), canRestartApp = !steamPreapplying && !appRestartBlocked(),
                         steamGames = steamGames, steamGamesX64 = steamGamesX64, emulators = emulatorList, running = runningLabel,
                         frozenSessions = frozenSessions.map {
                             com.droiddeck.launcher.ui.FrozenEntry(
@@ -2676,7 +2678,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             com.droiddeck.launcher.session.Onboarding.Step.RUNTIME ->
                 if (catalogFresh) autoUpdateRuntime(again = true) else if (!busy) Thread({ checkCatalog() }, "catalog").start()
             com.droiddeck.launcher.session.Onboarding.Step.PROTON -> protons.retryOwn()
-            com.droiddeck.launcher.session.Onboarding.Step.STEAM -> protons.ensureSteamClient()
+            com.droiddeck.launcher.session.Onboarding.Step.STEAM ->
+                if (LinuxRuntime.isInstalled(this)) protons.ensureSteamClient() else protons.prefetchSteam()
         }
     }
 
@@ -4347,7 +4350,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         busy || LinuxRuntimeInstaller.isBusy() || SessionState.running ||
             SessionState.phase !in setOf(SessionPhase.IDLE, SessionPhase.FAILED) ||
             protons.protonBusyId != null || ProtonExtras.installInProgress || pkgStage != null || componentsQueueBusy ||
-            components.compBusy != null || saveBusy != null || com.droiddeck.launcher.store.UserAppsState.working != null
+            components.compBusy != null || saveBusy != null || com.droiddeck.launcher.store.UserAppsState.working != null ||
+            com.droiddeck.launcher.session.SteamClientPrefetch.applying()
 
     private fun removeDesktop() {
         if (runtimeChangesBlocked()) return
@@ -4430,7 +4434,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 !com.droiddeck.launcher.frontend.AutoComponents.online(this) || com.droiddeck.launcher.frontend.AutoComponents.firstRunHeldBack(this))) return
         if (com.droiddeck.launcher.runtime.RuntimeAutoUpdate.claim(this, installed, release.version, downloadGapMs = if (again) 0L else com.droiddeck.launcher.runtime.RuntimeAutoUpdate.DOWNLOAD_RETRY_MS)) {
             Log.i(TAG, "runtime: installing ${release.version} over ${installed ?: "nothing"} by itself")
-            if (installed == null) protons.prefetchOwn()
+            if (installed == null) {
+                protons.prefetchOwn()
+                protons.prefetchSteam()
+            }
             install(release)
         }
     }

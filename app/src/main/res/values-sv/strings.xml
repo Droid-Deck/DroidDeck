@@ -209,6 +209,7 @@
     <string name="session_powervr_missing">PowerVR-grafikmiljön kunde inte laddas ned. Kontrollera anslutningen och försök igen.</string>
     <string name="session_graphics_runtime_failed">Grafikmiljön kunde inte förberedas, så sessionen startades inte.</string>
     <string name="session_game_environment_failed">Spelmiljön kunde inte konfigureras, så sessionen startades inte.</string>
+    <string name="session_steam_prefetch_busy">Förberedelsen av Steam-klienten stoppas fortfarande; försök igen</string>
     <string name="session_directaudio_missing">Det gick inte att ladda ned DirectAudio, så spelljudet använder den långsammare vägen den här sessionen.</string>
     <string name="session_end_program">Det här programmet</string>
     <string name="session_end_present_fault">Sessionen kunde inte rita på skärmen: %1$s. Den här skärmen visar orsaken i stället för att vara svart; detaljerna finns i sessionsloggarna.</string>
@@ -2373,6 +2374,7 @@
     <string name="rtinst_channel_description">Visas medan Linux-körmiljön installeras eller tas bort</string>
     <string name="rtinst_title_installing">Installerar Linux-körmiljön</string>
     <string name="rtinst_title_removing">Tar bort Linux-körmiljön</string>
+    <string name="rtinst_busy_steam_setup">Körtidsmiljön är upptagen: Steam-installation pågår</string>
     <string name="deskpkg_runtime_missing">Linux-körmiljön är inte installerad</string>
     <string name="deskpkg_no_checksum">Katalogen har ingen kontrollsumma för %1$s</string>
     <string name="deskpkg_checksum_mismatch">Kontrollsumman stämmer inte - ingenting ändrades</string>
@@ -4734,6 +4736,7 @@
     <string name="onboarding_steam_downloading">Laddar ned Steam-klienten</string>
     <string name="onboarding_steam_downloading_mb">Laddar ned Steam-klienten (%1$d MB)</string>
     <string name="onboarding_steam_failed">Nedladdningen av Steam-klienten görs om</string>
+    <string name="onboarding_steam_no_space">Inte tillräckligt med ledigt lagringsutrymme för att ladda ner och förbereda Steam-klienten</string>
     <string name="onboarding_limit_reason">Android kan stänga Steams hjälpprocesser. Stäng av det nu, medan nedladdningarna pågår, så är Spela klart så snart de är färdiga.</string>
     <string name="onboarding_limit_action">Gör det åt mig</string>
     <string name="onboarding_limit_while_waiting">Konfigurera medan du väntar</string>

@@ -561,7 +561,32 @@ class SessionService : Service() {
         acquireLocks()
         val starter = Thread({
             OrphanReaper.reap("session starting")
+            if (synchronized(stopLock) {
+                    if (gen != sessionGen || !SessionState.running) {
+                        true
+                    } else {
+                        SteamClientPrefetch.cancel()
+                        false
+                    }
+                }
+            ) return@Thread
+            val prefetchStopped = SteamClientPrefetch.awaitStopped(15_000L)
+            if (!prefetchStopped) {
+                val stillActive = synchronized(stopLock) {
+                    if (gen == sessionGen && SessionState.running) {
+                        Log.w(TAG, "SteamClientPrefetch did not stop within 15s before session start")
+                        failSession(gen, "STEAM_PREFETCH_BUSY", getString(R.string.session_steam_prefetch_busy), -1)
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (stillActive) stopSession(-1, gen)
+                return@Thread
+            }
+            if (synchronized(stopLock) { gen != sessionGen || !SessionState.running }) return@Thread
             ProtonExtras.awaitReplacement(120_000)
+            if (synchronized(stopLock) { gen != sessionGen || !SessionState.running }) return@Thread
             runCatching { ProtonExtras.dropDeclinedRequests(this) }.onFailure { Log.w(TAG, "declined Proton requests", it) }
             if (SessionState.mode == MODE_STEAM) {
                 val appId = resolvedGameId?.removePrefix("steam://rungameid/")?.substringBefore('/')?.toIntOrNull()

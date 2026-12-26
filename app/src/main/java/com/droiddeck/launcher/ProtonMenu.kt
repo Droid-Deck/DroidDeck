@@ -216,6 +216,18 @@ internal class ProtonMenu(
         }, "proton-prefetch").start()
     }
 
+    fun prefetchSteam() {
+        if (activity.isFinishing || activity.isDestroyed || SessionState.running ||
+            SessionState.phase !in setOf(SessionPhase.IDLE, SessionPhase.FAILED) ||
+            !AutoComponents.online(activity) || AutoComponents.firstRunHeldBack(activity) || SteamClientPrefetch.running()) return
+        val app = activity.applicationContext
+        SteamClientPrefetch.start(
+            app,
+            { mb -> app.getString(if (mb > 0) R.string.onboarding_steam_downloading_mb else R.string.onboarding_steam_downloading, mb) },
+            app.getString(R.string.onboarding_steam_failed),
+        )
+    }
+
     /** Tries the DroidDeck Proton again without the usual wait between automatic installs. */
     fun retryOwn() {
         if (!LinuxRuntime.isInstalled(activity)) {
@@ -232,10 +244,11 @@ internal class ProtonMenu(
         if (activity.isFinishing || activity.isDestroyed || !idle() || SessionState.running || LinuxRuntimeInstaller.isBusy() ||
             SessionState.phase !in setOf(SessionPhase.IDLE, SessionPhase.FAILED) || !LinuxRuntime.isInstalled(activity) ||
             !AutoComponents.online(activity) || AutoComponents.firstRunHeldBack(activity) || SteamClientPrefetch.running()) return
+        val app = activity.applicationContext
         SteamClientPrefetch.start(
-            activity,
-            { mb -> activity.getString(if (mb > 0) R.string.onboarding_steam_downloading_mb else R.string.onboarding_steam_downloading, mb) },
-            activity.getString(R.string.onboarding_steam_failed),
+            app,
+            { mb -> app.getString(if (mb > 0) R.string.onboarding_steam_downloading_mb else R.string.onboarding_steam_downloading, mb) },
+            app.getString(R.string.onboarding_steam_failed),
         )
     }
 

@@ -209,6 +209,7 @@
     <string name="session_powervr_missing">Grafické prostředí PowerVR se nepodařilo stáhnout. Zkontrolujte připojení a zkuste to znovu.</string>
     <string name="session_graphics_runtime_failed">Grafické prostředí se nepodařilo připravit, a proto relace nebyla spuštěna.</string>
     <string name="session_game_environment_failed">Herní prostředí se nepodařilo nastavit, a proto relace nebyla spuštěna.</string>
+    <string name="session_steam_prefetch_busy">Příprava klienta Steam se stále zastavuje; zkuste to prosím znovu</string>
     <string name="session_directaudio_missing">DirectAudio se nepodařilo stáhnout, takže zvuk her v této relaci používá pomalejší cestu.</string>
     <string name="session_end_program">Tento program</string>
     <string name="session_end_present_fault">Relaci se nepodařilo vykreslit na obrazovku: %1$s. Místo černé obrazovky je zde důvod; podrobnosti jsou v protokolech relace.</string>
@@ -2421,6 +2422,7 @@
     <string name="rtinst_channel_description">Zobrazuje se při instalaci nebo odstraňování runtime Linuxu</string>
     <string name="rtinst_title_installing">Instalace runtime Linuxu</string>
     <string name="rtinst_title_removing">Odstraňování runtime Linuxu</string>
+    <string name="rtinst_busy_steam_setup">Runtime je zaneprázdněn: probíhá nastavení služby Steam</string>
     <string name="deskpkg_runtime_missing">Runtime Linuxu není nainstalován</string>
     <string name="deskpkg_no_checksum">Katalog neobsahuje kontrolní součet pro %1$s</string>
     <string name="deskpkg_checksum_mismatch">Neshoda kontrolního součtu - nic se nezměnilo</string>
@@ -4810,6 +4812,7 @@
     <string name="onboarding_steam_downloading">Stahuje se klient Steamu</string>
     <string name="onboarding_steam_downloading_mb">Stahuje se klient Steamu (%1$d MB)</string>
     <string name="onboarding_steam_failed">Stahování klienta Steamu se zopakuje</string>
+    <string name="onboarding_steam_no_space">Nedostatek volného místa pro stažení a přípravu klienta Steam</string>
     <string name="onboarding_limit_reason">Android může ukončit pomocné procesy Steamu. Vypněte to teď, zatímco probíhají stahování, a Play bude připraven, jakmile skončí.</string>
     <string name="onboarding_limit_action">Udělej to za mě</string>
     <string name="onboarding_limit_while_waiting">Nastavujte, dokud čekáte</string>

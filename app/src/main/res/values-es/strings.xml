@@ -209,6 +209,7 @@
     <string name="session_powervr_missing">No se pudo descargar el entorno gráfico de PowerVR. Comprueba la conexión e inténtalo de nuevo.</string>
     <string name="session_graphics_runtime_failed">No se pudo preparar el entorno gráfico, así que la sesión no se inició.</string>
     <string name="session_game_environment_failed">No se pudo configurar el entorno del juego, así que la sesión no se inició.</string>
+    <string name="session_steam_prefetch_busy">La preparación del cliente de Steam aún se está deteniendo; inténtalo de nuevo</string>
     <string name="session_directaudio_missing">No se ha podido descargar DirectAudio, así que el audio de los juegos usa la ruta más lenta en esta sesión.</string>
     <string name="session_end_program">Este programa</string>
     <string name="session_end_present_fault">La sesión no pudo dibujar en la pantalla: %1$s. En lugar de mostrarse una pantalla negra, esta pantalla explica el motivo; los registros de la sesión contienen los detalles.</string>
@@ -2397,6 +2398,7 @@
     <string name="rtinst_channel_description">Se muestra mientras se instala o elimina el runtime de Linux</string>
     <string name="rtinst_title_installing">Instalando el runtime de Linux</string>
     <string name="rtinst_title_removing">Eliminando el runtime de Linux</string>
+    <string name="rtinst_busy_steam_setup">Entorno ocupado: configuración de Steam en curso</string>
     <string name="deskpkg_runtime_missing">El runtime de Linux no está instalado</string>
     <string name="deskpkg_no_checksum">El catálogo no tiene suma de verificación para %1$s</string>
     <string name="deskpkg_checksum_mismatch">La suma de verificación no coincide - no se cambió nada</string>
@@ -4772,6 +4774,7 @@
     <string name="onboarding_steam_downloading">Descargando el cliente de Steam</string>
     <string name="onboarding_steam_downloading_mb">Descargando el cliente de Steam (%1$d MB)</string>
     <string name="onboarding_steam_failed">La descarga del cliente de Steam se reintentará</string>
+    <string name="onboarding_steam_no_space">No hay suficiente espacio libre para descargar y preparar el cliente de Steam</string>
     <string name="onboarding_limit_reason">Android puede cerrar los procesos auxiliares de Steam. Desactívalo ahora, mientras duran las descargas, y Play estará listo en cuanto terminen.</string>
     <string name="onboarding_limit_action">Hazlo por mí</string>
     <string name="onboarding_limit_while_waiting">Configura mientras esperas</string>

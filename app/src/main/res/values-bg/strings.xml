@@ -209,6 +209,7 @@
     <string name="session_powervr_missing">Графичната среда за PowerVR не можа да бъде изтеглена. Проверете връзката и опитайте отново.</string>
     <string name="session_graphics_runtime_failed">Графичната среда не можа да бъде подготвена, затова сесията не беше стартирана.</string>
     <string name="session_game_environment_failed">Средата на играта не можа да бъде настроена, затова сесията не беше стартирана.</string>
+    <string name="session_steam_prefetch_busy">Подготовката на клиента на Steam все още спира; моля, опитайте отново</string>
     <string name="session_directaudio_missing">DirectAudio не можа да бъде изтеглен, затова звукът на игрите използва по-бавния път в тази сесия.</string>
     <string name="session_end_program">Тази програма</string>
     <string name="session_end_present_fault">Сесията не успя да изобрази съдържание на екрана: %1$s. Вместо черен екран тук е показана причината; подробностите са в дневниците на сесията.</string>
@@ -2373,6 +2374,7 @@
     <string name="rtinst_channel_description">Показва се, докато средата на Linux се инсталира или премахва</string>
     <string name="rtinst_title_installing">Инсталиране на средата на Linux</string>
     <string name="rtinst_title_removing">Премахване на средата на Linux</string>
+    <string name="rtinst_busy_steam_setup">Средата е заета: настройката на Steam е в ход</string>
     <string name="deskpkg_runtime_missing">Средата на Linux не е инсталирана</string>
     <string name="deskpkg_no_checksum">Каталогът няма контролна сума за %1$s</string>
     <string name="deskpkg_checksum_mismatch">Несъответствие в контролната сума - нищо не е променено</string>
@@ -4734,6 +4736,7 @@
     <string name="onboarding_steam_downloading">Изтегляне на клиента на Steam</string>
     <string name="onboarding_steam_downloading_mb">Изтегляне на клиента на Steam (%1$d MB)</string>
     <string name="onboarding_steam_failed">Изтеглянето на клиента на Steam ще опита пак</string>
+    <string name="onboarding_steam_no_space">Няма достатъчно свободно място за изтегляне и подготовка на клиента на Steam</string>
     <string name="onboarding_limit_reason">Android може да спре помощните процеси на Steam. Изключете това сега, докато текат изтеглянията, и Play е готов, щом приключат.</string>
     <string name="onboarding_limit_action">Направи го за мен</string>
     <string name="onboarding_limit_while_waiting">Настройвайте, докато чакате</string>

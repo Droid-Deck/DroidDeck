@@ -209,6 +209,7 @@
     <string name="session_powervr_missing">PowerVRのグラフィックス環境をダウンロードできませんでした。接続を確認して、もう一度お試しください。</string>
     <string name="session_graphics_runtime_failed">グラフィックス環境を準備できなかったため、セッションを開始しませんでした。</string>
     <string name="session_game_environment_failed">ゲーム環境を設定できなかったため、セッションを開始しませんでした。</string>
+    <string name="session_steam_prefetch_busy">Steamクライアントの準備をまだ停止しています。もう一度お試しください</string>
     <string name="session_directaudio_missing">DirectAudioをダウンロードできなかったため、このセッションではゲーム音声に低速な経路を使用します。</string>
     <string name="session_end_program">このプログラム</string>
     <string name="session_end_present_fault">セッションが画面に描画できませんでした: %1$s。黒い画面の代わりに、この画面で理由を表示しています。詳細はセッションログにあります。</string>
@@ -2350,6 +2351,7 @@
     <string name="rtinst_channel_description">Linux実行環境のインストール中または削除中に表示</string>
     <string name="rtinst_title_installing">Linux実行環境をインストール中</string>
     <string name="rtinst_title_removing">Linux実行環境を削除中</string>
+    <string name="rtinst_busy_steam_setup">ランタイムが使用中です: Steamのセットアップを実行中</string>
     <string name="deskpkg_runtime_missing">Linux実行環境がインストールされていません</string>
     <string name="deskpkg_no_checksum">カタログに%1$sのチェックサムがありません</string>
     <string name="deskpkg_checksum_mismatch">チェックサムが一致しません - 何も変更されていません</string>
@@ -4706,6 +4708,7 @@
     <string name="onboarding_steam_downloading">Steamクライアントをダウンロード中</string>
     <string name="onboarding_steam_downloading_mb">Steamクライアントをダウンロード中（%1$d MB）</string>
     <string name="onboarding_steam_failed">Steamクライアントのダウンロードを再試行します</string>
+    <string name="onboarding_steam_no_space">Steamクライアントをダウンロードして準備するための空き容量が不足しています</string>
     <string name="onboarding_limit_reason">Android は Steam の補助プロセスを終了させることがあります。ダウンロード中にこの制限を切っておけば、終わった瞬間にすぐ遊べます。</string>
     <string name="onboarding_limit_action">自動で行う</string>
     <string name="onboarding_limit_while_waiting">待つ間にセットアップ</string>

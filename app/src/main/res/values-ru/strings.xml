@@ -209,6 +209,7 @@
     <string name="session_powervr_missing">Не удалось скачать графическую среду PowerVR. Проверьте подключение и повторите попытку.</string>
     <string name="session_graphics_runtime_failed">Не удалось подготовить графическую среду, поэтому сеанс не запущен.</string>
     <string name="session_game_environment_failed">Не удалось настроить игровую среду, поэтому сеанс не запущен.</string>
+    <string name="session_steam_prefetch_busy">Подготовка клиента Steam всё ещё останавливается; попробуйте снова</string>
     <string name="session_directaudio_missing">Не удалось скачать DirectAudio, поэтому в этой сессии звук игр идёт по более медленному пути.</string>
     <string name="session_end_program">Эта программа</string>
     <string name="session_end_present_fault">Сеансу не удалось вывести изображение на экран: %1$s. Вместо чёрного экрана здесь показана причина; подробности в журналах сеанса.</string>
@@ -2422,6 +2423,7 @@
     <string name="rtinst_channel_description">Отображается во время установки или удаления среды выполнения Linux</string>
     <string name="rtinst_title_installing">Установка среды выполнения Linux</string>
     <string name="rtinst_title_removing">Удаление среды выполнения Linux</string>
+    <string name="rtinst_busy_steam_setup">Среда занята: выполняется настройка Steam</string>
     <string name="deskpkg_runtime_missing">Среда выполнения Linux не установлена</string>
     <string name="deskpkg_no_checksum">В каталоге нет контрольной суммы для %1$s</string>
     <string name="deskpkg_checksum_mismatch">Контрольная сумма не совпадает — ничего не изменено</string>
@@ -4810,6 +4812,7 @@
     <string name="onboarding_steam_downloading">Скачивание клиента Steam</string>
     <string name="onboarding_steam_downloading_mb">Скачивание клиента Steam (%1$d МБ)</string>
     <string name="onboarding_steam_failed">Загрузка клиента Steam будет повторена</string>
+    <string name="onboarding_steam_no_space">Недостаточно свободного места для загрузки и подготовки клиента Steam</string>
     <string name="onboarding_limit_reason">Android может закрыть вспомогательные процессы Steam. Отключите это сейчас, пока идут загрузки, и Play будет готов сразу, как они закончатся.</string>
     <string name="onboarding_limit_action">Сделать это за меня</string>
     <string name="onboarding_limit_while_waiting">Настроить, пока вы ждёте</string>

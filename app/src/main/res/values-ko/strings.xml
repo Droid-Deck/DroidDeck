@@ -209,6 +209,7 @@
     <string name="session_powervr_missing">PowerVR 그래픽 환경을 다운로드하지 못했습니다. 연결을 확인하고 다시 시도하세요.</string>
     <string name="session_graphics_runtime_failed">그래픽 환경을 준비하지 못해 세션을 시작하지 않았습니다.</string>
     <string name="session_game_environment_failed">게임 환경을 설정하지 못해 세션을 시작하지 않았습니다.</string>
+    <string name="session_steam_prefetch_busy">Steam 클라이언트 준비가 아직 중단되는 중입니다. 다시 시도해 주세요</string>
     <string name="session_directaudio_missing">DirectAudio를 다운로드할 수 없어 이번 세션에서는 게임 오디오가 더 느린 경로를 사용합니다.</string>
     <string name="session_end_program">이 프로그램</string>
     <string name="session_end_present_fault">세션이 화면을 그리지 못했습니다: %1$s. 검은 화면 대신 이 화면에 이유를 표시합니다. 자세한 내용은 세션 로그에 있습니다.</string>
@@ -2350,6 +2351,7 @@
     <string name="rtinst_channel_description">Linux 런타임을 설치하거나 제거하는 동안 표시</string>
     <string name="rtinst_title_installing">Linux 런타임 설치 중</string>
     <string name="rtinst_title_removing">Linux 런타임 제거 중</string>
+    <string name="rtinst_busy_steam_setup">런타임 사용 중: Steam 설정 진행 중</string>
     <string name="deskpkg_runtime_missing">Linux 런타임이 설치되지 않았습니다</string>
     <string name="deskpkg_no_checksum">카탈로그에 %1$s의 체크섬이 없습니다</string>
     <string name="deskpkg_checksum_mismatch">체크섬이 일치하지 않습니다. 변경된 내용은 없습니다</string>
@@ -4706,6 +4708,7 @@
     <string name="onboarding_steam_downloading">Steam 클라이언트 다운로드 중</string>
     <string name="onboarding_steam_downloading_mb">Steam 클라이언트 다운로드 중 (%1$d MB)</string>
     <string name="onboarding_steam_failed">Steam 클라이언트 다운로드를 다시 시도합니다</string>
+    <string name="onboarding_steam_no_space">Steam 클라이언트를 다운로드하고 준비할 여유 저장 공간이 부족합니다</string>
     <string name="onboarding_limit_reason">Android가 Steam의 보조 프로세스를 종료할 수 있습니다. 다운로드가 진행되는 지금 이 제한을 꺼 두면, 끝나는 순간 바로 플레이할 수 있습니다.</string>
     <string name="onboarding_limit_action">대신 처리</string>
     <string name="onboarding_limit_while_waiting">기다리는 동안 설정</string>

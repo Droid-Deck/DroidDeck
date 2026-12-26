@@ -209,6 +209,7 @@
     <string name="session_powervr_missing">PowerVR-grafikkmiljøet kunne ikke lastes ned. Sjekk tilkoblingen og prøv igjen.</string>
     <string name="session_graphics_runtime_failed">Grafikkmiljøet kunne ikke klargjøres, så økten ble ikke startet.</string>
     <string name="session_game_environment_failed">Spillmiljøet kunne ikke settes opp, så økten ble ikke startet.</string>
+    <string name="session_steam_prefetch_busy">Klargjøringen av Steam-klienten stopper fortsatt; prøv igjen</string>
     <string name="session_directaudio_missing">Kunne ikke laste ned DirectAudio, så spillyd bruker den tregere veien i denne sesjonen.</string>
     <string name="session_end_program">Dette programmet</string>
     <string name="session_end_present_fault">Økten kunne ikke tegne på skjermen: %1$s. Denne skjermen viser hvorfor i stedet for en svart skjerm; detaljene finnes i loggene for økten.</string>
@@ -2373,6 +2374,7 @@
     <string name="rtinst_channel_description">Vises mens Linux-kjøretiden installeres eller fjernes</string>
     <string name="rtinst_title_installing">Installerer Linux-kjøretiden</string>
     <string name="rtinst_title_removing">Fjerner Linux-kjøretiden</string>
+    <string name="rtinst_busy_steam_setup">Kjøretidsmiljøet er opptatt: Steam-oppsett pågår</string>
     <string name="deskpkg_runtime_missing">Linux-kjøretiden er ikke installert</string>
     <string name="deskpkg_no_checksum">Katalogen har ingen sjekksum for %1$s</string>
     <string name="deskpkg_checksum_mismatch">Sjekksum stemmer ikke – ingenting ble endret</string>
@@ -4734,6 +4736,7 @@
     <string name="onboarding_steam_downloading">Laster ned Steam-klienten</string>
     <string name="onboarding_steam_downloading_mb">Laster ned Steam-klienten (%1$d MB)</string>
     <string name="onboarding_steam_failed">Nedlastingen av Steam-klienten prøves på nytt</string>
+    <string name="onboarding_steam_no_space">Ikke nok ledig lagringsplass til å laste ned og klargjøre Steam-klienten</string>
     <string name="onboarding_limit_reason">Android kan avslutte Steams hjelpeprosesser. Slå det av nå, mens nedlastingen pågår, så er Spill klart så snart de er ferdige.</string>
     <string name="onboarding_limit_action">Gjør det for meg</string>
     <string name="onboarding_limit_while_waiting">Sett opp mens du venter</string>

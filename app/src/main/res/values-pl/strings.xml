@@ -209,6 +209,7 @@
     <string name="session_powervr_missing">Nie udało się pobrać środowiska graficznego PowerVR. Sprawdź połączenie i spróbuj ponownie.</string>
     <string name="session_graphics_runtime_failed">Nie udało się przygotować środowiska graficznego, więc sesja nie została uruchomiona.</string>
     <string name="session_game_environment_failed">Nie udało się skonfigurować środowiska gry, więc sesja nie została uruchomiona.</string>
+    <string name="session_steam_prefetch_busy">Przygotowywanie klienta Steam nadal się zatrzymuje; spróbuj ponownie</string>
     <string name="session_directaudio_missing">Nie udało się pobrać DirectAudio, więc w tej sesji dźwięk gier używa wolniejszej ścieżki.</string>
     <string name="session_end_program">Ten program</string>
     <string name="session_end_present_fault">Sesja nie mogła wyświetlić obrazu na ekranie: %1$s. Ten ekran pokazuje przyczynę zamiast czarnego obrazu; szczegóły znajdują się w logach sesji.</string>
@@ -2421,6 +2422,7 @@
     <string name="rtinst_channel_description">Wyświetlane podczas instalowania lub usuwania środowiska Linux</string>
     <string name="rtinst_title_installing">Instalowanie środowiska Linux</string>
     <string name="rtinst_title_removing">Usuwanie środowiska Linux</string>
+    <string name="rtinst_busy_steam_setup">Środowisko zajęte: trwa konfiguracja Steam</string>
     <string name="deskpkg_runtime_missing">Środowisko Linux nie jest zainstalowane</string>
     <string name="deskpkg_no_checksum">Katalog nie zawiera sumy kontrolnej dla %1$s</string>
     <string name="deskpkg_checksum_mismatch">Niezgodna suma kontrolna – niczego nie zmieniono</string>
@@ -4810,6 +4812,7 @@
     <string name="onboarding_steam_downloading">Pobieranie klienta Steam</string>
     <string name="onboarding_steam_downloading_mb">Pobieranie klienta Steam (%1$d MB)</string>
     <string name="onboarding_steam_failed">Pobieranie klienta Steam zostanie ponowione</string>
+    <string name="onboarding_steam_no_space">Za mało wolnego miejsca, aby pobrać i przygotować klienta Steam</string>
     <string name="onboarding_limit_reason">Android może zamykać procesy pomocnicze Steam. Wyłącz to teraz, podczas pobierania, a Play będzie gotowy, gdy tylko się skończą.</string>
     <string name="onboarding_limit_action">Zrób to za mnie</string>
     <string name="onboarding_limit_while_waiting">Skonfiguruj podczas czekania</string>
