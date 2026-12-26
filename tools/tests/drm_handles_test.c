@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
@@ -369,18 +370,37 @@ int main(void) {
   empty_table();
 
   static uint32_t full_handles[MAX_HANDLES];
-  int filled = 0;
-  for (; filled < MAX_HANDLES; ++filled) {
-    int r = drmPrimeFDToHandle(dma, drm, &full_handles[filled]);
-    if (r == -EMFILE || r == -ENFILE) break;
-    assert(r == 0);
+  struct rlimit rl;
+  int full_capacity = 0;
+  int target_fill = 0;
+  if (getrlimit(RLIMIT_NOFILE, &rl) == 0) {
+    const rlim_t need = (rlim_t)(MAX_HANDLES + 128);
+    if (rl.rlim_cur != RLIM_INFINITY && rl.rlim_cur < need &&
+        (rl.rlim_max == RLIM_INFINITY || rl.rlim_max >= need)) {
+      rl.rlim_cur = need;
+      (void)setrlimit(RLIMIT_NOFILE, &rl);
+    }
+    if (getrlimit(RLIMIT_NOFILE, &rl) == 0) {
+      if (rl.rlim_cur == RLIM_INFINITY || rl.rlim_cur >= need) {
+        full_capacity = 1;
+        target_fill = MAX_HANDLES;
+      } else if (rl.rlim_cur > 64) {
+        target_fill = (int)(rl.rlim_cur - 64);
+        if (target_fill > 128) target_fill = 128;
+      }
+    }
   }
-  assert(filled > 0);
-  if (filled == MAX_HANDLES) {
+  if (!full_capacity) {
+    fprintf(stderr, "skipping full-table MAX_HANDLES exhaustion test: insufficient RLIMIT_NOFILE\n");
+  }
+  for (int i = 0; i < target_fill; ++i) {
+    assert(drmPrimeFDToHandle(dma, drm, &full_handles[i]) == 0);
+  }
+  if (full_capacity) {
     uint32_t overflow = 0;
     assert(drmPrimeFDToHandle(dma, drm, &overflow) == -ENOMEM && errno == ENOMEM);
   }
-  for (int i = filled - 1; i >= 0; --i) {
+  for (int i = target_fill - 1; i >= 0; --i) {
     assert(drmPrimeHandleToFD(dma, full_handles[i], O_CLOEXEC, &out) == 0);
     fixture_close(out);
     assert(drmCloseBufferHandle(dma, full_handles[i]) == 0);
