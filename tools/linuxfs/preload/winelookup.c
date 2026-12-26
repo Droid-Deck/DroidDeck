@@ -16,6 +16,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "own_descriptor.h"
+
 /*
  * Wine looks for a file on a Windows drive by asking for the full path, then for each parent, opening it to
  * learn whether it folds case, then for the name with a '?' appended. On Android's shared storage each question
@@ -41,8 +43,6 @@
 #define WD_BUCKETS 1024
 #define MAX_NAMES 8192
 #define MAX_ALL_NAMES 262144
-#define FOLDER_SIGNAL 63
-#define WATCH_SIGNAL 62
 #define MAX_OPEN 128
 #define MOUNT_DEPTH 4
 #define MAX_MOUNTS 16
@@ -181,9 +181,6 @@ static void forget_names(struct dir *d) {
   d->listed = 0;
 }
 
-/* A program may close descriptors it did not open, and the number then names something else. */
-static int still(int fd, int mark) { return fcntl(fd, F_GETSIG) == mark && fcntl(fd, F_GETOWN) == 0; }
-
 static int still_folder(const struct dir *d) {
   struct statx x;
   if (!still(d->fd, FOLDER_SIGNAL)) return 0;
@@ -192,20 +189,6 @@ static int still_folder(const struct dir *d) {
     return errno != EBADF && fstat(d->fd, &st) == 0 && st.st_ino == d->st.st_ino && st.st_dev == d->st.st_dev;
   }
   return x.stx_ino == d->st.st_ino && makedev(x.stx_dev_major, x.stx_dev_minor) == d->st.st_dev;
-}
-
-/* The next file a program opens gets the lowest free number, so a number up here is not soon its own. */
-static int out_of_the_way(int fd, int mark) {
-  int high = fd < 0 ? -1 : fcntl(fd, F_DUPFD_CLOEXEC, 512);
-  if (high >= 0) {
-    close(fd);
-    fd = high;
-  }
-  if (fd >= 0 && fcntl(fd, F_SETSIG, mark) != 0) {
-    close(fd);
-    return -1;
-  }
-  return fd;
 }
 
 static void reset(void) {

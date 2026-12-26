@@ -169,6 +169,8 @@ PROGRAM = r"""
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/inotify.h>
+#include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
@@ -210,6 +212,7 @@ static void raw(const char *dir) {
 
 static const char *stress_dir;
 static int stop;
+static int taken = -1;
 
 static void *reader(void *arg) {
   (void)arg;
@@ -350,6 +353,28 @@ int main(int argc, char **argv) {
         if (!strcmp(e->d_name, argv[i + 2])) printf("%llu\n", (unsigned long long)e->d_ino);
       if (d) closedir(d);
       i += 2;
+    }
+    else if (!strcmp(op, "takeover") || !strcmp(op, "drivewatch")) {
+      int ends[2], drives = !strcmp(op, "drivewatch");
+      char link[64], target[64];
+      for (int fd = 3; fd < 1024; fd++) {
+        snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
+        ssize_t n = readlink(link, target, sizeof(target) - 1);
+        if (n <= 0) continue;
+        target[n] = 0;
+        if (!strstr(target, "inotify")) continue;
+        if (drives) {
+          ends[0] = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+          if (dup2(ends[0], fd) != fd || fcntl(fd, F_SETSIG, 62)) return 1;
+        } else if (pipe(ends) || write(ends[1], "mine", 4) != 4 || dup2(ends[0], fd) != fd) return 1;
+        taken = fd;
+      }
+      printf("%s\n", taken < 0 ? "no watch" : "taken");
+    }
+    else if (!strcmp(op, "waiting")) {
+      int waiting = -1;
+      ioctl(taken, FIONREAD, &waiting);
+      printf("%d\n", waiting);
     }
     else if (!strcmp(op, "stats")) printf("%d\n", stats ? *stats : -1);
     else if (!strcmp(op, "accesses")) printf("%d\n", accesses ? *accesses : -1);
@@ -909,6 +934,19 @@ class DirCachePreloadTest(unittest.TestCase):
         out = self.run_program("list", s, "remove", s / "a.bundle", "list", s, "raw", s, "opens",
                                env={"NESTED": "1"}, timeout=20)
         self.assertEqual(["a.bundle,b.bundle", "b.bundle", "b.bundle", "1"], out)
+
+    def test_a_program_reusing_the_watch_number_keeps_its_data_and_sees_new_files(self):
+        s = self.staging
+        out = self.run_program("list", s, "takeover", "sneak", s / "c.bundle", "access", s / "c.bundle", "list", s,
+                               "waiting", env={"COARSE": "1"}, timeout=20)
+        self.assertEqual(["a.bundle,b.bundle", "taken", "0 0", "a.bundle,b.bundle,c.bundle", "4"],
+                         [line for line in out if line])
+
+    def test_the_drive_lookup_taking_the_watch_number_does_not_hide_new_files(self):
+        s = self.staging
+        out = self.run_program("list", s, "drivewatch", "sneak", s / "c.bundle", "list", s,
+                               env={"COARSE": "1"}, timeout=20)
+        self.assertEqual(["a.bundle,b.bundle", "taken", "a.bundle,b.bundle,c.bundle"], [line for line in out if line])
 
     def test_can_be_turned_off(self):
         out = self.run_program("list", self.staging, "list", self.staging, "opens", env={"DD_NO_DIR_CACHE": "1"})
