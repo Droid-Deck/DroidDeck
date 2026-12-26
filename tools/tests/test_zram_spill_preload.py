@@ -110,24 +110,6 @@ static void *work(void *arg) {
   return NULL;
 }
 
-// A private file mapping as the engine's relocated data and ddspill's files are: the first half written, so a private
-// copy, and the second half only read, so still the file's pages.
-static unsigned char *copied(const char *name, size_t n, unsigned seed) {
-  char path[512];
-  snprintf(path, sizeof(path), "%s", ctl);
-  char *slash = strrchr(path, '/');
-  snprintf(slash, sizeof(path) - (size_t)(slash - path), "/%s", name);
-  int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0600);
-  if (fd < 0 || ftruncate(fd, (off_t)(2 * n)) != 0) _exit(5);
-  unsigned char *p = mmap(NULL, 2 * n, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
-  close(fd);
-  if (p == MAP_FAILED) _exit(6);
-  fill(p, n, seed);
-  volatile unsigned char sink = 0;
-  for (size_t i = n; i < 2 * n; i += 4096) sink ^= p[i];
-  return p;
-}
-
 static void put(const char *suffix, const char *text) {
   char path[512];
   snprintf(path, sizeof(path), "%s%s", ctl, suffix);
@@ -245,7 +227,6 @@ int main(int argc, char **argv) {
   size = (size_t)atol(argv[2]) << 20;
   block_urg = argc > 3 && !strcmp(argv[3], "block");
   int undumpable = argc > 3 && !strcmp(argv[3], "undumpable");
-  int copies = argc > 3 && !strcmp(argv[3], "copies");
   if (undumpable) prctl(PR_SET_DUMPABLE, 0);
   shared = mmap(NULL, sizeof(*shared), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
   if (shared == MAP_FAILED) return 2;
@@ -257,10 +238,6 @@ int main(int argc, char **argv) {
   if (child == 0) {
     // the blocks are the child's alone: a page-out skips pages another process still maps
     for (int i = 0; i < THREADS; i++) {
-      if (copies && (i == 0 || i == 2)) {
-        blocks[i] = copied(i ? ".dd-spill-test" : "libcef.so", size, (unsigned)i * 77u + 1u);
-        continue;
-      }
       blocks[i] = i % 2 ? malloc(size) : mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
       if (!blocks[i] || blocks[i] == MAP_FAILED) _exit(3);
       fill(blocks[i], size, (unsigned)i * 77u + 1u);
@@ -493,15 +470,6 @@ class ZramSpillPreloadTest(unittest.TestCase):
         self.assertGreater(r["spilled"], 200 * 1024)
         self.assertEqual(r["frozen"], 0)
         self.assertGreater(r["resumed"], 0)
-        self.assertEqual(r["errors"], 0)
-
-    def test_private_copies_in_libcef_and_spill_files_go_and_come_back(self):
-        self.need_tracing()
-        r = self.run_spill("copies")
-        self.assertEqual(r["exit"], 0)
-        # All four blocks, two of them in file mappings (one read-only by then), and none of the unwritten halves.
-        self.assertGreater(r["spilled"], 200 * 1024)
-        self.assertLess(r["spilled"], 320 * 1024)
         self.assertEqual(r["errors"], 0)
 
     def test_a_thread_that_blocks_every_signal_is_held_too(self):
