@@ -2941,6 +2941,7 @@ HIVE_RECORDS = {
     ".droiddeck-gog-registry": HIVES,
     INSTALL_STAMP: ("system.reg",), EA_GUARDS: ("system.reg",),
     ".droiddeck-comet-service": ("system.reg",), ".droiddeck-ea-registry-*": ("system.reg", "user.reg"),
+    ".droiddeck-ea-touchup-*": ("system.reg", "user.reg"), ".droiddeck-ubisoft-setup-*": ("system.reg", "user.reg"),
 }
 COMPONENT_HIVES = {"system.reg": "HKLM", "user.reg": "HKCU"}
 SIGN_IN_KEYS = rb"[Software\\Blizzard Entertainment\\Battle.net\\Launch Options\\"

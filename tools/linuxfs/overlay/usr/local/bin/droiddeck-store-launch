@@ -362,6 +362,12 @@ def check_registry(compat_data, proton):
         return not repair.exists()
 
 
+def settle_registry(compat_data, proton):
+    if check_registry(compat_data, proton):
+        return True
+    return wait_for_server(Path(compat_data) / "pfx") and check_registry(compat_data, proton)
+
+
 def running_proton():
     return os.environ.get("DD_RUN_PROTON") or os.environ.get("DD_STORE_PROTON", "")
 
@@ -2627,7 +2633,7 @@ def main(argv):
     if found is None:
         compat_data = os.environ.get("STEAM_COMPAT_DATA_PATH", "").rstrip("/")
         if steam_ea_link(argv):
-            settled = check_registry(compat_data, running_proton())
+            settled = settle_registry(compat_data, running_proton())
             rc = prepare_steam_ea(argv, compat_data, os.environ.get("DD_LAUNCH_DIR", ""), settled)
             if rc == 0:
                 status = repair_ea_desktop_dir(compat_data)
@@ -2653,7 +2659,7 @@ def main(argv):
     prefix_id = os.path.basename(compat_data) if compat_data else ""
     launch_dir = os.environ.get("DD_LAUNCH_DIR", "")
     mac = (sidecar.get("extra") or {}).get("platform") == "mac"
-    settled = mac or check_registry(compat_data, running_proton())
+    settled = mac or settle_registry(compat_data, running_proton())
     if launch_dir and cloud_on(sidecar) and store != "ea" and not mac and settled:
         made = create_prefix(compat_data, os.environ.get("DD_STORE_PROTON", ""))
         if made != "present":

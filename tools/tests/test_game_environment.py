@@ -7275,11 +7275,13 @@ class UnreadableRegistryTest(unittest.TestCase):
         self.guard()
         self.assertFalse((self.compat / ".droiddeck-wincomponents.json").exists())
 
-    def test_ea_values_are_written_again_when_either_registry_file_was_replaced(self):
-        marker = self.pfx / ".droiddeck-ea-registry-game"
+    def test_store_setup_runs_again_when_either_registry_file_was_replaced(self):
         self.template()
-        for name in ("system.reg", "user.reg"):
-            with self.subTest(name):
+        cases = [(name, record) for name in ("system.reg", "user.reg")
+                 for record in ("ea-registry-game", "ea-touchup-game", "ubisoft-setup-0-game")]
+        for name, record in cases:
+            marker = self.pfx / (".droiddeck-" + record)
+            with self.subTest(name, record=record):
                 self.hives(self.GOOD)
                 marker.unlink(missing_ok=True)
                 self.guard()

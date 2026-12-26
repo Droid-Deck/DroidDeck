@@ -454,6 +454,19 @@ class CloudHooks(unittest.TestCase):
                     self.assertEqual(0, store.main([str(folder / 'game.exe')]))
                     self.assertEqual(ran, calls)
 
+    def test_a_repair_that_only_waits_for_wine_to_leave_is_finished_before_the_store_registry(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = game(root, store_id='gog', ident='1207664643')
+            for left, checks, ran in ((True, [False, True], ['registry']), (True, [False, False], []), (False, [False], [])):
+                calls = []
+                with self.subTest(left=left, checks=checks), patch.dict(os.environ, {'STEAM_COMPAT_DATA_PATH': str(Path(root) / 'compat')}), \
+                        patch.object(store, 'check_registry', side_effect=checks), patch.object(store, 'cloud_on', return_value=False), \
+                        patch.object(store, 'wait_for_server', return_value=left), patch.object(store, 'prepare_gog'), \
+                        patch.object(store, 'apply_gog_registry', side_effect=lambda *a: calls.append('registry') or 'none'), \
+                        contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(0, store.main([str(folder / 'game.exe')]))
+                    self.assertEqual(ran, calls)
+
     def test_a_macos_build_syncs_its_saves_without_a_proton_prefix(self):
         with tempfile.TemporaryDirectory() as root:
             folder = game(root, store_id='gog', ident='1207664643')
