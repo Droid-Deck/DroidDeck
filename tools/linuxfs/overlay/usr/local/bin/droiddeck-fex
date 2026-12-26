@@ -729,7 +729,6 @@ def build_rootfs(base, provider):
     if keep_scout and (not scouts or read_text(deferred) == sources):
         say(retained + ": no complete replacement")
         return False
-    stamp += sources
     tmp = "%s.%d.tmp" % (rootfs, os.getpid())
     try:
       for entry in os.listdir(STATE):
@@ -743,16 +742,21 @@ def build_rootfs(base, provider):
       try:
         resolve_scout_aliases(tmp, pending)
         covered = not keep_scout or scout_names(rootfs) <= scout_names(tmp)
-        complete = complete and scout_stamps(scout_sources()) == sources
+        verified = not scouts or scout_stamps(scout_sources()) == sources
       except OSError as error:
         say("could not verify Scout libraries (%s)" % error)
-        complete = False
-      if not complete:
+        verified = False
+      if not complete or not verified:
         if keep_scout:
           remove_tree(tmp)
           say(retained + ": refresh failed or inputs changed")
           return False
-        stamp += "\nscout incomplete"
+        if not verified:
+          remove_tree(tmp)
+          stage_base(tmp, base_files, provider_files)
+          scouts, sources = (), "\nscout unavailable"
+          say("discarded unverified Scout libraries; will retry")
+        sources += "\nscout incomplete"
       elif not covered:
         # Reconsider a stable but incomplete fallback only when its inputs change.
         remove_tree(tmp)
@@ -762,7 +766,7 @@ def build_rootfs(base, provider):
           say("could not record deferred Scout refresh (%s)" % error)
         say(retained + ": replacement is missing libraries")
         return False
-      write_if_changed(os.path.join(tmp, MARKER), stamp)
+      write_if_changed(os.path.join(tmp, MARKER), stamp + sources)
     except OSError as error:
       if not keep_scout:
         raise

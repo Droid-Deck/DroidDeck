@@ -449,7 +449,10 @@ alone would then read as an installed client.
   including through another compatibility link.
   Its own file at the link name wins only if the link cannot resolve.
   Scout never replaces a base library. A rebuild checks the source stamps
-  again before it publishes the root. While the layout, base and graphics
+  again before it publishes the root. If the stamps change or cannot be
+  checked, the launcher discards the candidate. With no compatible root,
+  it builds from the base and graphics provider alone and retries Scout
+  on the next start. While the layout, base and graphics
   provider match, a refresh must keep the previous library names for each
   architecture, including names from a partial build. The client copy can
   replace a removed installation if it supplies those names. Removing

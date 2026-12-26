@@ -1681,6 +1681,43 @@ class PrepareTest(FexTestCase):
         with self.assertRaisesRegex(OSError, "disk full"):
           self.quiet(FEX["prepare"])
 
+    def test_scout_rejected_after_copy_is_absent_on_first_build_and_upgrade(self):
+      self.fex_tool()
+      sniper = self.runtime()
+      FEX["materialize"](str(sniper))
+      self.graphics(sniper)
+      installed = self.steam / "steamapps/common/SteamLinuxRuntime/steam-runtime"
+      manifest = self.steam / "steamapps/appmanifest_1070560.acf"
+      arch = "lib/i386-linux-gnu"
+      library = "libpng12.so.0"
+      alias = "libpng12.so.1"
+      payload = elf_with_soname(3, library)
+      source = self.write(installed / arch / library, payload)
+      (source.parent / alias).symlink_to(library)
+      ready = '"AppState" { "installdir" "SteamLinuxRuntime" "StateFlags" "4" }'
+
+      def invalidate(*args):
+        self.assertTrue(FEX["overlay_scout"](*args))
+        if upgrade:
+          source.write_bytes(payload + b"changed")
+          return False
+        self.write(manifest, ready.replace('"4"', '"260"'))
+        return True
+
+      for upgrade in (False, True):
+        with self.subTest(upgrade=upgrade), mock.patch.dict(G, ROOTFS_LAYOUT=G["ROOTFS_LAYOUT"] + int(upgrade)):
+          self.write(manifest, ready)
+          with mock.patch.dict(G, overlay_scout=invalidate):
+            fex, _ = self.quiet(FEX["prepare"])
+          root = Path(fex["rootfs"])
+          self.assertFalse(os.path.lexists(root / arch / library))
+          self.assertFalse(os.path.lexists(root / arch / alias))
+          self.assertEqual(b"GLIBC_2.41", (root / arch / "libc.so.6").read_bytes())
+          self.assertIn("scout unavailable", (root / ".droiddeck-fex").read_text())
+          self.write(manifest, ready)
+          self.quiet(FEX["prepare"])
+          self.assertEqual(source.read_bytes(), (root / arch / alias).read_bytes())
+
     def test_scout_unavailable_marker_is_not_a_retained_overlay(self):
       self.fex_tool()
       sniper = self.runtime()
