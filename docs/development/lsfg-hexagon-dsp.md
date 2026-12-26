@@ -9,7 +9,11 @@ instead. It is off by default.
 
 In the frame generation menu, pick LSFG and turn on **Use the NPU**. The choice
 is saved with the frame generation mode, so each game can have its own. It
-applies to LSFG 3.1 and to LSFG 4.
+applies to LSFG 3.1 and to LSFG 4. When LSFG 4 is picked but cannot run, because
+the DLL is older than 3.3 or its chain cannot be built, LSFG 3.1 takes its place,
+on the DSP too while the switch is on. That uses Tier 1 and the saved *HUD hold*
+setting, whose toggle shows only with LSFG 3.1 picked. With the switch off,
+either model runs on the GPU.
 
 LSFG 4 has a flow scale on the NPU only. The GPU runs it at 30 % of the picture
 at most. The NPU takes the scale from the menu, up to a flow of 1280 across and
