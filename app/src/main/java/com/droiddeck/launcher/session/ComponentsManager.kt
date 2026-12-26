@@ -138,13 +138,12 @@ object ComponentsManager {
         }
     }
 
-    private fun writeStateFile(file: File, text: String) {
-        val tmp = File.createTempFile(".dcm-", ".tmp", file.parentFile)
+    private fun writeStateFile(file: File, text: String, staged: File = File(file.parentFile, file.name + ".tmp")) {
         try {
-            writeSynced(tmp, text)
-            check(tmp.renameTo(file)) { "Could not save component selections: ${file.name}" }
+            writeSynced(staged, text)
+            check(staged.renameTo(file)) { "Could not save component selections: ${file.name}" }
         } finally {
-            tmp.delete()
+            staged.delete()
         }
     }
 
@@ -543,7 +542,8 @@ object ComponentsManager {
               }
               saveState(context, state)
               // A probe or attachment has no selection rows with which to repair a partial batch.
-              writeStateFile(marker, (targets + previous).joinToString("\n", postfix = "\n"))
+              writeStateFile(marker, (targets + previous).joinToString("\n", postfix = "\n"),
+                File.createTempFile(".dcm-", ".tmp", dir))
             }
             for ((rel, src) in payload) check(src.renameTo(File(dir, rel))) { "could not place $rel" }
             for (rel in removals) check(File(dir, rel).delete()) { "could not remove $rel" }

@@ -1622,6 +1622,7 @@ class ComponentUpdatesTest {
       assertEquals("user", blocked.resolve("keep").readText())
       // The first rename succeeds, then the filesystem refuses an overlong final name.
       val overlong = relative.replace(dll.name, "x".repeat(256) + ".dll")
+      val unrelated = File(tool, ".droiddeck-vkd3d.pending.tmp").apply { writeText("keep") }
       wcp(context, "selected.wcp", mapOf(
         "profile.json" to JSONObject().put("type", "VKD3D-Linux").toString().toByteArray(),
         relative to "partial".toByteArray(), overlong to "extra".toByteArray(),
@@ -1634,6 +1635,7 @@ class ComponentUpdatesTest {
       assertEquals("original", File(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(context), original[6].removePrefix("/")).readText())
       assertEquals("-", rollback.single { it[4] == overlong }[6])
       val marker = File(tool, ".droiddeck-vkd3d.pending")
+      assertEquals("keep", unrelated.readText())
       assertEquals(setOf(relative, overlong), marker.readLines().toSet())
       archive.writeBytes(saved)
       assertEquals(1, ComponentsManager.applyQueued(context).size)
