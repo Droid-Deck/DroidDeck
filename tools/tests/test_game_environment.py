@@ -348,6 +348,23 @@ class UpscalerSettingsTest(unittest.TestCase):
         staged = set(re.findall(r'"([A-Za-z0-9_]+\.dll)"', kotlin[kotlin.index("BRIDGE_NAMES"):kotlin.index("BRIDGE_FILES")]))
         self.assertEqual(built, staged)
 
+    def test_ngx_registry_entries_wait_for_a_settled_registry(self):
+        whole = "WINE REGISTRY Version 2\n\n[Software\\\\Wine] 1\n"
+        with tempfile.TemporaryDirectory() as prefix:
+            pfx = Path(prefix, "pfx")
+            pfx.mkdir()
+            reg = pfx / "system.reg"
+            reg.write_text(whole)
+            (pfx / MODULE["HIVE_REPAIR"]).write_bytes(b"")
+            self.assertFalse(MODULE["upscale_registry"](prefix))
+            self.assertEqual(whole, reg.read_text())
+            (pfx / MODULE["HIVE_REPAIR"]).unlink()
+            reg.write_bytes(b"\0" * 64)
+            self.assertFalse(MODULE["upscale_registry"](prefix))
+            self.assertEqual(b"\0" * 64, reg.read_bytes())
+            reg.write_text(whole)
+            self.assertTrue(MODULE["upscale_registry"](prefix))
+
     def test_ngx_registry_entries_are_added_once(self):
         prefix = tempfile.mkdtemp()
         try:

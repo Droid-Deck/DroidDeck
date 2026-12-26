@@ -137,7 +137,7 @@ def runner(folder, appid, game, graphical=False):
     return str(Path(tool) / command), env, target.compatdata
 
 
-def active(prefix, proc=Path("/proc")):
+def active(prefix, proc=Path("/proc"), idle=IDLE):
     result = []
     prefix = os.path.realpath(os.path.join(prefix, "pfx"))
     for entry in proc.iterdir():
@@ -149,7 +149,7 @@ def active(prefix, proc=Path("/proc")):
                 continue
             args = (entry / "cmdline").read_bytes().split(b"\0")
             name = os.fsdecode(args[0]).replace("\\", "/").rsplit("/", 1)[-1].lower()
-            if name not in IDLE:
+            if name not in idle:
                 result.append(int(entry.name))
         except (OSError, ValueError):
             continue
@@ -205,6 +205,7 @@ def lost(result):
 
 def not_applied(root, journal, reason):
     journal["phase"] = "patch-ready"
+    journal.pop("prefix", None)
     write(root / "operation.json", journal)
     result = {"state": "failed", "reason": reason}
     write(root / "patch-status.json", result)
@@ -225,6 +226,9 @@ def status(folder):
             result = read(path)
             if lost(result):
                 journal = read(root / "operation.json")
+                if journal.get("phase") == "patch-starting" and journal.get("prefix") and active(journal["prefix"], idle=IDLE - {"wineboot.exe"}):
+                    print(json.dumps(result), flush=True)
+                    return 0
                 if journal.get("phase") in ("patch-ready", "patch-starting"):
                     result = not_applied(root, journal, "The patch helper ended before the installer started; the patch was not applied")
                 else:
@@ -259,6 +263,8 @@ def run_patch(folder, appid, installer, game, attempt=None):
                 os.environ.clear(); os.environ.update(previous)
             if not settled:
                 raise ValueError("The game's registry still needs a repair; the patch was not applied")
+            journal["prefix"] = str(prefix)
+            write(root / "operation.json", journal)
             write(root / "patch-status.json", {"state": "running", "pid": os.getpid(), "generation": generation(os.getpid())})
             os.makedirs(prefix, exist_ok=True)
             try:

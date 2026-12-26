@@ -2059,7 +2059,16 @@ NGX_SIGNATURE_KEYS = ("Software\\NVIDIA Corporation\\Global",
 
 def upscale_registry(prefix):
     """NVIDIA's NGX core location and its signature override, which DLSS games read to load nvngx.dll (DLSS mode only)."""
-    path = os.path.join(prefix, "pfx", "system.reg")
+    lock = prefix_lock(prefix)
+    if lock is None:
+        return False
+    try:
+        return registry_settled(Path(prefix) / "pfx") and add_ngx_keys(os.path.join(prefix, "pfx", "system.reg"))
+    finally:
+        os.close(lock)
+
+
+def add_ngx_keys(path):
     if not os.path.isfile(path):
         return False
     with open(path, encoding="utf-8", errors="replace") as reg:

@@ -238,6 +238,24 @@ class GogMaintenance(unittest.TestCase):
         self.assertEqual("failed", G["read"](self.control / "patch-status.json")["state"])
         self.assertEqual("patch-ready", G["read"](self.control / "operation.json")["phase"])
 
+    def test_preparation_that_outlives_its_helper_keeps_the_patch_starting(self):
+        prefix = self.folder / "prefix"
+        (prefix / "pfx").mkdir(parents=True)
+        G["write"](self.control / "operation.json", {"phase": "patch-starting", "prefix": str(prefix)})
+        G["write"](self.control / "patch-status.json", {"state": "running", "pid": 99999999, "generation": "123"})
+        left = subprocess.Popen(["C:\\windows\\system32\\wineboot.exe", "-c", "import sys; print('up', flush=True); sys.stdin.read()"], executable=sys.executable,
+                                env=dict(os.environ, WINEPREFIX=str(prefix / "pfx")), stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        try:
+            self.assertEqual(b"up\n", left.stdout.readline())
+            G["status"](str(self.folder))
+            self.assertEqual("running", G["read"](self.control / "patch-status.json")["state"])
+            self.assertEqual("patch-starting", G["read"](self.control / "operation.json")["phase"])
+        finally:
+            left.communicate()
+        G["status"](str(self.folder))
+        self.assertEqual("failed", G["read"](self.control / "patch-status.json")["state"])
+        self.assertEqual({"phase": "patch-ready"}, G["read"](self.control / "operation.json"))
+
     def test_a_worker_that_wakes_after_its_start_was_given_up_touches_nothing(self):
         for phase, state in (("patch-ready", "failed"), ("patch-uncertain", "done")):
             with self.subTest(phase), mock.patch.object(G["subprocess"], "Popen") as spawn:
