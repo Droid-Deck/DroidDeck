@@ -15,7 +15,8 @@ patch -d "$source_dir" -p1 < "$repo_root/tools/directaudio/microphone-toggle.pat
 patch -d "$source_dir" -p1 < "$repo_root/tools/directaudio/relay-resume.patch"
 patch -d "$source_dir" -p1 < "$repo_root/tools/directaudio/output-pause.patch"
 patch -d "$source_dir" -p1 < "$repo_root/tools/directaudio/android-8.patch"
+patch -d "$source_dir" -p1 < "$repo_root/tools/directaudio/output-path.patch"
 "$toolchain/aarch64-linux-android26-clang" -O2 -D__ANDROID_UNAVAILABLE_SYMBOLS_ARE_WEAK__ -Werror=unguarded-availability -Wl,-z,max-page-size=16384 \
-  "$source_dir/directaudio-relay.c" -o "$repo_root/app/src/main/jniLibs/arm64-v8a/libdirectaudiorelay.so" \
+  -I"$repo_root/tools/directaudio" "$source_dir/directaudio-relay.c" -o "$repo_root/app/src/main/jniLibs/arm64-v8a/libdirectaudiorelay.so" \
   -laaudio -llog -pthread
 "$toolchain/llvm-strip" --strip-unneeded "$repo_root/app/src/main/jniLibs/arm64-v8a/libdirectaudiorelay.so"
