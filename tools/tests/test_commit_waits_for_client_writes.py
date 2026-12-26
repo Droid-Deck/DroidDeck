@@ -241,14 +241,14 @@ int main(void) {
 
     g_zero_copy_shown = &surf;
     attach(&bz); commit();
-    CHECK(applies == 5 && applied_buffer == &bz && !surf.waiting && surface_is_unwaited(&surf), "zero-copy buffer");
+    CHECK(applies == 5 && applied_buffer == &bz && !surf.waiting && surf.unwaited_link.next != &surf.unwaited_link, "zero-copy buffer");
     g_zero_copy_shown = NULL;
     ready[13] = 0;
     attach(&bz); commit();
     CHECK(applies == 5 && surf.waiting, "a droiddeck-ahb buffer not shown zero-copy waits");
     ready[13] = 1;
     dispatch(0);
-    CHECK(applies == 6 && !surface_is_unwaited(&surf), "waited buffer clears the mark");
+    CHECK(applies == 6 && surf.unwaited_link.next == &surf.unwaited_link, "waited buffer clears the mark");
 
     ready[14] = 0;
     attach(&bz); surf.pending_frame_acquire.fd_plus_one = 15; commit();
@@ -270,7 +270,7 @@ int main(void) {
     ready[17] = 0;
     fail_next_state_malloc = 1;
     attach(&b5); commit();
-    CHECK(applies == 10 && surface_is_unwaited(&surf) && surface_is_unwaited(&other),
+    CHECK(applies == 10 && surface_is_unwaited(&surf) && other.unwaited_link.next != &other.unwaited_link,
           "a second surface keeps its deferred check without replacing the first");
     active_surface = &surf;
     surface_unwaited_clear(&surf);
@@ -316,7 +316,7 @@ class CommitWaitsForClientWritesTest(unittest.TestCase):
                               (r'^#define COMMIT_WAIT_LIMIT_MS .*$', r'^static struct surface \*g_zero_copy_shown;$',
                                r'^static struct wl_list g_unwaited;$')) + '\n' + '\n'.join(
             function(source, name) for name in
-            ('surface_unwaited_add', 'surface_unwaited_clear', 'surface_is_unwaited',
+            ('surface_unwaited_add', 'surface_unwaited_clear',
              'note_damage', 'on_state_buffer_destroyed', 'surface_state_take', 'surface_state_move', 'state_unfinished_fd',
              'surface_state_discard', 'surface_state_merge', 'surface_wait_stop', 'surface_wait_end', 'on_commit_ready',
              'on_commit_wait_limit', 'surface_wait_start', 'surface_commit'))

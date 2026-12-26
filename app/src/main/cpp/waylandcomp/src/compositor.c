@@ -1692,9 +1692,6 @@ static void surface_unwaited_clear(struct surface *s) {
     }
 }
 
-static int surface_is_unwaited(const struct surface *s) {
-    return s->unwaited_link.next != &s->unwaited_link;
-}
 
 static int state_unfinished_fd(const struct surface *s, const struct surface_state *st, int *unwaited) {
     struct dmabuf_buffer *db = st->attach ? get_dmabuf(st->buffer) : NULL;
