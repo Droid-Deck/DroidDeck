@@ -1152,7 +1152,10 @@ static int patch(struct side *s, int what, uint32_t event, int ok, int error, co
     l->name_bytes -= (size_t)l->e[exact].namelen + 1;
     memmove(&l->e[exact], &l->e[exact + 1], (l->n - exact - 1) * sizeof(l->e[0]));
     l->n--;
-    compact_names(l);
+    if (compact_names(l) != 0) {
+      drop(slot);
+      return 0;
+    }
     idx_reset(l);
     l->idx_disabled = 0;
   } else {
