@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
@@ -160,7 +161,12 @@ static int count_fds(void) {
   return count;
 }
 static void empty_table(void) {
-  for (int i = 0; i < MAX_HANDLES; ++i) assert(!handle_entries[i].handle);
+  assert(active_handles == 0);
+  for (int i = 0; i < MAX_HANDLES; ++i) {
+    assert(!handle_entries[i].handle);
+    assert(!handle_next[i]);
+  }
+  for (int i = 0; i < HANDLE_BUCKETS; ++i) assert(!handle_buckets[i]);
 }
 
 struct fallback_stress {
@@ -335,6 +341,73 @@ int main(void) {
   close_request.handle = handle;
   assert(dd_drm_gem_close(dma, GEM_CLOSE, &close_request, &rc) == 1 && rc == 0);
   assert(drmCloseBufferHandle(dma, handle) == -EINVAL);
+  empty_table();
+
+  /* Hash bucket collisions, handle wraparound past PVR_HANDLE_BIT, and full-table ENOMEM/reuse. */
+  next_handle = 1;
+  uint32_t collided[3];
+  assert(drmPrimeFDToHandle(dma, drm, &collided[0]) == 0 && collided[0] == 1);
+  next_handle = 1 + HANDLE_BUCKETS;
+  assert(drmPrimeFDToHandle(dma, drm, &collided[1]) == 0 && collided[1] == 1 + HANDLE_BUCKETS);
+  next_handle = 1 + 2 * HANDLE_BUCKETS;
+  assert(drmPrimeFDToHandle(dma, drm, &collided[2]) == 0 && collided[2] == 1 + 2 * HANDLE_BUCKETS);
+  assert(handle_bucket(collided[0]) == handle_bucket(collided[1]) &&
+         handle_bucket(collided[1]) == handle_bucket(collided[2]));
+  assert(drmCloseBufferHandle(dma, collided[1]) == 0);
+  assert(drmPrimeHandleToFD(dma, collided[1], O_CLOEXEC, &out) == -EINVAL);
+  assert(drmPrimeHandleToFD(dma, collided[0], O_CLOEXEC, &out) == 0);
+  fixture_close(out);
+  assert(drmPrimeHandleToFD(dma, collided[2], O_CLOEXEC, &out) == 0);
+  fixture_close(out);
+  next_handle = PVR_HANDLE_BIT - 1;
+  uint32_t wrap_a = 0, wrap_b = 0;
+  assert(drmPrimeFDToHandle(dma, drm, &wrap_a) == 0 && wrap_a == PVR_HANDLE_BIT - 1);
+  assert(drmPrimeFDToHandle(dma, drm, &wrap_b) == 0 && wrap_b == 2);
+  assert(drmCloseBufferHandle(dma, wrap_a) == 0);
+  assert(drmCloseBufferHandle(dma, wrap_b) == 0);
+  assert(drmCloseBufferHandle(dma, collided[2]) == 0);
+  assert(drmCloseBufferHandle(dma, collided[0]) == 0);
+  empty_table();
+
+  static uint32_t full_handles[MAX_HANDLES];
+  struct rlimit rl;
+  int full_capacity = 0;
+  int target_fill = 0;
+  if (getrlimit(RLIMIT_NOFILE, &rl) == 0) {
+    const rlim_t need = (rlim_t)(MAX_HANDLES + 128);
+    if (rl.rlim_cur != RLIM_INFINITY && rl.rlim_cur < need &&
+        (rl.rlim_max == RLIM_INFINITY || rl.rlim_max >= need)) {
+      rl.rlim_cur = need;
+      (void)setrlimit(RLIMIT_NOFILE, &rl);
+    }
+    if (getrlimit(RLIMIT_NOFILE, &rl) == 0) {
+      if (rl.rlim_cur == RLIM_INFINITY || rl.rlim_cur >= need) {
+        full_capacity = 1;
+        target_fill = MAX_HANDLES;
+      } else if (rl.rlim_cur > 64) {
+        target_fill = (int)(rl.rlim_cur - 64);
+        if (target_fill > 128) target_fill = 128;
+      }
+    }
+  }
+  if (!full_capacity) {
+    fprintf(stderr, "skipping full-table MAX_HANDLES exhaustion test: insufficient RLIMIT_NOFILE\n");
+  }
+  for (int i = 0; i < target_fill; ++i) {
+    assert(drmPrimeFDToHandle(dma, drm, &full_handles[i]) == 0);
+  }
+  if (full_capacity) {
+    uint32_t overflow = 0;
+    assert(drmPrimeFDToHandle(dma, drm, &overflow) == -ENOMEM && errno == ENOMEM);
+  }
+  for (int i = target_fill - 1; i >= 0; --i) {
+    assert(drmPrimeHandleToFD(dma, full_handles[i], O_CLOEXEC, &out) == 0);
+    fixture_close(out);
+    assert(drmCloseBufferHandle(dma, full_handles[i]) == 0);
+  }
+  empty_table();
+  assert(drmPrimeFDToHandle(dma, drm, &handle) == 0);
+  assert(drmCloseBufferHandle(dma, handle) == 0);
   empty_table();
   assert(count_fds() == baseline);
   fixture_close(drm);
