@@ -83,6 +83,14 @@ class HoldTest(unittest.TestCase):
             self.helper.sync_hold()
             self.assertFalse(self.file(".asleep").exists(), request)
 
+    def test_the_first_wake_of_a_session_has_no_count_yet(self):
+        self.held()
+        self.file(".resume").unlink()
+        ring(self.path, 0, KEYBOARD)
+        self.helper.sync_hold()
+        self.assertFalse(self.file(".asleep").exists())
+        self.assertEqual(self.file(".resume").read_text(), "1")
+
     def test_a_backlog_wakes_them_and_says_so(self):
         self.held()
         ring(self.path, 0, b"x" * 101)

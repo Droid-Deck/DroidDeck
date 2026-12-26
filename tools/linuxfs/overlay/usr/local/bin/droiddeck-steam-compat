@@ -1421,8 +1421,11 @@ def ring_news(path, seen):
 
 
 def wake_steam():
-    with open(HOLD + ".resume") as f:
-        count = int(f.read())
+    try:
+        with open(HOLD + ".resume") as f:
+            count = int(f.read())
+    except FileNotFoundError:
+        count = 0
     with open(HOLD + ".resume.compat.new", "w") as f:
         f.write(str(count + 1))
     os.unlink(HOLD + ".asleep")
