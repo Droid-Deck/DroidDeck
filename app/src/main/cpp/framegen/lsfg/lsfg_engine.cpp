@@ -181,7 +181,8 @@ float Engine::effectiveFlowScale(uint32_t width, uint32_t height) const {
     if (width == 0 || peakGuestExtent_.width == 0) return preset;
     const float ratio = (float)peakGuestExtent_.width / (float)width;
     const float stepped = std::ceil(ratio * kFlowScaleSteps) / kFlowScaleSteps;
-    return std::clamp(std::min(stepped, preset), kFlowScaleMin, kFlowScaleMax);
+    // What the NPU's memory holds comes before the least scale.
+    return std::clamp(std::min(stepped, preset), std::min(preset, kFlowScaleMin), kFlowScaleMax);
 }
 
 bool Engine::needsRebuild(uint32_t width, uint32_t height, VkFormat format) const {
@@ -244,6 +245,7 @@ bool Engine::prepare(uint32_t width, uint32_t height, VkFormat format) {
         }
         if (!built4_) {
             LSFG_LOGW("LSFG 4 chain build failed at %ux%u; running LSFG 3.1", width, height);
+            chain_.reset();
             chain4_.reset();
             lsfg4Failed_ = true;
             scale = effectiveFlowScale(width, height);
