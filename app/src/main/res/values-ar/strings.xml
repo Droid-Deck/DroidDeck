@@ -70,7 +70,7 @@
     <string name="lsfg_npu_hud_hold_hint">يحمي عناصر HUD الثابتة من التشوّه باستخدام نموذج BacterIA العصبي على وحدة NPU.</string>
     <string name="lsfg_flow_scale">مقياس التدفق %1$d%%</string>
     <string name="lsfg_flow_scale_hint">ينطبق على جميع الألعاب. القيمة الأعلى تعرض تشوهات أقل وتستهلك المزيد من وحدة معالجة الرسومات</string>
-    <string name="lsfg_model_hint">نموذج توليد الإطارات الأحدث من Lossless Scaling، مع تشويش أقل في الحركة السريعة. ينطبق على جميع الألعاب. يعمل على وحدة معالجة الرسومات فقط.</string>
+    <string name="lsfg_model_hint">نموذج توليد الإطارات الأحدث من Lossless Scaling، مع تشويش أقل في الحركة السريعة. ينطبق على جميع الألعاب.</string>
     <string name="lsfg_model_needs_update">يتطلب Lossless Scaling 3.3 أو أحدث. حدّثه في Steam.</string>
     <string name="hud_fg_unsupported">%1$s: غير مدعوم</string>
     <string name="hud_fg_failed">%1$s: فشل المحرك</string>

@@ -22,22 +22,43 @@
 //   RUN.status    the timestamp, LSFG_NPU_TS(k, N), not reduced (k == N - 1 is the game frame's last RUN); 0: 1/2, as always
 //   DONE.status   the timestamp the motion regions were computed at, as asked (an older service answers 0, which only ever means 1/2)
 //   READY.status  with the AGAIN bit: bit N set when multiplier N can be asked for (every k / N has the engine's parameters); bit 2 always
+// LSFG 4 (HELLO.plan = LSFG_NPU_MODEL_4). READY.plan has the L4 bit and no other, and the images are l4_mip and l4_out; every row there is padded to a multiple of
+// 128 bytes (lsfg_npu_l4_pitch). One RUN (plan L4, status 0) a game frame, whatever the multiplier: what the engine gives does not depend on a timestamp, so there
+// is no AGAIN. DONE.has_motion: the images other than the menu mask were written, from the second consecutive frame on; the mask is written for every frame.
 // AGAIN: gamma and delta again on the pair the frame's own RUN generated for (the same frame number, after its DONE with has_motion); only the motion regions are
 // written and the history does not change.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 #ifndef LSFG_NPU_HELLO_TIMEOUT_MS
 #define LSFG_NPU_HELLO_TIMEOUT_MS 12000
 #endif
 
 #define LSFG_NPU_MAGIC 0x55504e54u        // "TNPU"
-#define LSFG_NPU_VERSION 2u
+#define LSFG_NPU_VERSION 3u               // 3: HELLO names the model, READY has LSFG 4's regions
 enum { LSFG_NPU_LEVELS = 7, LSFG_NPU_BETAS = 6, LSFG_NPU_MOTIONS = 8 };
 enum { LSFG_NPU_HELLO = 1, LSFG_NPU_READY, LSFG_NPU_RUN, LSFG_NPU_DONE, LSFG_NPU_FAIL, LSFG_NPU_T2_MAP = 6, LSFG_NPU_T2_UNMAP = 7, LSFG_NPU_T2_RUN = 8, LSFG_NPU_BAC_T1 = 9 };
 enum { LSFG_NPU_PLAN_PRE = 1, LSFG_NPU_PLAN_FULL = 2, LSFG_NPU_PLAN_MOTION = 3 };   // MOTION: as FULL, and the alpha and beta regions may be left unwritten (asked only of a service whose READY.plan has its bit)
-enum { LSFG_NPU_PLAN_AGAIN = 4, LSFG_NPU_PLAN_F16 = 5, LSFG_NPU_PLAN_TIER2 = 6, LSFG_NPU_PLAN_BACTERIA = 7 };   // AGAIN: other timestamps; F16: motion regions already IEEE FP16; TIER2: CALL 12 direct linear AHB mipmaps+flow+generate; BACTERIA: V2.1 HVX HUD hold
+enum { LSFG_NPU_PLAN_AGAIN = 4, LSFG_NPU_PLAN_F16 = 5, LSFG_NPU_PLAN_TIER2 = 6, LSFG_NPU_PLAN_BACTERIA = 7, LSFG_NPU_PLAN_L4 = 8 };   // AGAIN: other timestamps; F16: motion regions already IEEE FP16; TIER2: CALL 12 direct linear AHB mipmaps+flow+generate; BACTERIA: V2.1 HVX HUD hold
+enum { LSFG_NPU_MODEL_3 = 0, LSFG_NPU_MODEL_4 = 4 };   // HELLO.plan: LSFG 3.1, LSFG 4
+enum { LSFG_NPU_L4_LEVELS = 10, LSFG_NPU_L4_OUTS = 11 };   // the most pyramid levels; the images pass 404 reads, in the order it reads them:
+enum { LSFG_NPU_L4_FLOW_A = 0, LSFG_NPU_L4_FLOW_B = 2, LSFG_NPU_L4_BLEND_1 = 4, LSFG_NPU_L4_BLEND_2 = 6, LSFG_NPU_L4_MOVED = 8, LSFG_NPU_L4_MASK = 10 };   // each but the mask: forwards, then backwards
+static inline uint32_t lsfg_npu_l4_size(uint32_t v, int k) { const uint32_t r = (uint32_t)(((uint64_t)v + ((uint64_t)1 << k) - 1) >> k); return r ? r : 1; }   // of level k
+static inline int lsfg_npu_l4_levels(uint32_t w, uint32_t h) {   // of a w x h flow
+    const uint32_t s = w < h ? w : h;
+    int n = LSFG_NPU_L4_LEVELS;
+    while (n > 1 && lsfg_npu_l4_size(s, n + 1) < 2) n--;
+    return n > 2 ? n - 1 : n;
+}
+static inline uint32_t lsfg_npu_l4_pitch(uint32_t w, uint32_t texel) { return (w * texel + 127) & ~127u; }
+// Image k of the outputs: level *level of the flow's size; two half floats a texel (flows), one, or one byte (the mask, 0..255 for 0..1)
+static inline void lsfg_npu_l4_form(int k, int *level, uint32_t *ch, uint32_t *bytes) {
+    *level = k == LSFG_NPU_L4_MASK ? 1 : 2; *ch = k < LSFG_NPU_L4_BLEND_1 ? 2 : 1; *bytes = k == LSFG_NPU_L4_MASK ? 1 : 2;
+}
 enum { LSFG_NPU_FAIL_FLOW_MEMORY = 0x7f02 };   // FAIL.status only in reply to HELLO
 enum { LSFG_NPU_FAIL_SESSION_GONE = 5 };   // FAIL.status when the DSP session was retired/killed and the client must reconnect
 #define LSFG_NPU_TS(k, n) ((uint32_t)(k) << 8 | (uint32_t)(n))   // RUN.status, DONE.status: generated frame k of a multiplier n (0 < k < n <= 8)
@@ -52,7 +73,7 @@ typedef struct {
     uint32_t magic, version, type, seq;
     uint32_t w, h;          // HELLO, READY: the size of flow level 0 (level l is (w >> l) x (h >> l), at least 1)
                             // FAIL to a HELLO: the flow size the service can prepare instead of the one asked for (0: none)
-    uint32_t plan;          // RUN: the plan. READY: the plans the service can run, as bits (1 << plan)
+    uint32_t plan;          // HELLO: the model. RUN: the plan. READY: the plans the service can run, as bits (1 << plan)
     uint32_t frame;         // RUN: the game frame's number
     uint32_t status;        // FAIL: why (the service's own code). RUN, DONE: the timestamp; READY: the multipliers (other timestamps, above)
     uint32_t history;       // DONE: consecutive frames behind the outputs, this one included
@@ -66,11 +87,13 @@ typedef struct {
     lsfg_npu_region alpha[LSFG_NPU_LEVELS][2];     // READY: alpha output l, images a and b: RGBA8
     lsfg_npu_region beta[LSFG_NPU_BETAS];          // READY: beta's masks: R8
     lsfg_npu_region motion[LSFG_NPU_MOTIONS];      // READY: gamma's and delta's outputs for the generate pass: 16-bit codes or FP16
+    lsfg_npu_region l4_mip[LSFG_NPU_L4_LEVELS];    // READY for LSFG 4: pyramid level l, RGBA8, S(l) = lsfg_npu_l4_size (lsfg_npu_l4_levels of them)
+    lsfg_npu_region l4_out[LSFG_NPU_L4_OUTS];      // READY for LSFG 4: what pass 404 reads (LSFG_NPU_L4_FLOW_A ..)
     int32_t t2[16];                                // T2_RUN: TFG_ARGS_N arguments (slots, offsets, strides, img_w/h, ris_f32)
 } lsfg_npu_msg;
 
 typedef struct lsfg_npu lsfg_npu;
-lsfg_npu *lsfg_npu_open_fd(int fd, uint32_t w, uint32_t h);   // takes over a connected socket (lsfg_npu_local_connect) and asks for the size; NULL: not connected
+lsfg_npu *lsfg_npu_open_fd(int fd, uint32_t w, uint32_t h, uint32_t model);   // takes over a connected socket (lsfg_npu_local_connect) and asks for the size and model; NULL: not connected
 enum { LSFG_NPU_READY_FLOW_MEMORY = -2 };
 int lsfg_npu_ready(lsfg_npu *n);                    // 1 ready, 0 preparing, negative failed (-1 generic, -2 flow memory)
 void lsfg_npu_offer(const lsfg_npu *n, uint32_t *w, uint32_t *h);   // after failure: the flow size the service offered instead (0: none)
@@ -90,3 +113,6 @@ int lsfg_npu_t2_send(lsfg_npu *n, uint32_t plan, uint32_t frame, uint32_t ts, co
 // Tier 1 BacterIA V2.1 HUD hold (single-RPC w4 via slot 0 rpcmem): 1 ok, 0 clean FAIL refusal, -1 timeout/transport error
 int lsfg_npu_bac_t1(lsfg_npu *n, uint32_t img_w, uint32_t img_h, int reset, int timeout_ms, lsfg_npu_msg *done);
 void lsfg_npu_close(lsfg_npu *n);
+#ifdef __cplusplus
+}
+#endif

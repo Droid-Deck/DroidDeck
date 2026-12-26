@@ -22,5 +22,5 @@ final class LsfgNative {
     static native String nativeStatusName(int status);
     static native String nativeVariantName(int variant);
     static native void nativeNpuGameChanged();
-    static native int nativeNpuStatus(String dspDir, String paramsDir, String[] detail, int liveFlow);
+    static native int nativeNpuStatus(String dspDir, String paramsDir, String[] detail, int liveFlow, boolean lsfg4);
 }

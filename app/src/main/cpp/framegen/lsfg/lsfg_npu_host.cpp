@@ -134,9 +134,9 @@ lsfg_npu_pipe* pipe() {
             return nullptr;
         }
         g_answerFd = fd;
-        lsfg_npu_pipe_set_connect(g_pipe, [](void* ctx, uint32_t w, uint32_t h) {
+        lsfg_npu_pipe_set_connect(g_pipe, [](void* ctx, uint32_t w, uint32_t h, uint32_t model) {
             g_connectGeneration = vkp_framegen_applied_lsfg_game();
-            return lsfg_npu_local_open(ctx, w, h);
+            return lsfg_npu_local_open(ctx, w, h, model);
         }, &g_config);
     }
     return g_pipe;
@@ -204,7 +204,7 @@ void NpuHost::setFlowPercent(int percent) {
     flowPercent_ = percent;
 }
 
-int NpuHost::probe(const char* dspDir, const char* paramsDir, char* reason, size_t n, int liveFlow) {
+int NpuHost::probe(const char* dspDir, const char* paramsDir, char* reason, size_t n, int liveFlow, bool lsfg4) {
     if (reason && n) reason[0] = 0;
     std::unique_lock<std::mutex> lock(g_gate, std::try_to_lock);
     if (!lock.owns_lock()) return kBusy;
@@ -236,7 +236,8 @@ int NpuHost::probe(const char* dspDir, const char* paramsDir, char* reason, size
     if (access(dll.c_str(), F_OK) != 0) return (int)status.state;
     config.params_dir = paramsDir;
     config.dll_path = dll.c_str();
-    return lsfg_npu_local_check_dll(&config, reason, n) ? (int)status.state : kDllRefused;
+    const int readable = lsfg4 ? lsfg_npu_local_check_dll_l4(&config, reason, n) : lsfg_npu_local_check_dll(&config, reason, n);
+    return readable ? (int)status.state : kDllRefused;
 }
 
 void NpuHost::configure(bool on, const char* dspDir, const char* paramsDir) {
@@ -424,30 +425,65 @@ bool NpuHost::hasInputs() const {
     return chain_ && (chain_->HasLinearMips() || in_.map != nullptr);
 }
 
+void NpuHost::setMip(lsfg_npu_xfer& x, int level, const uint8_t* data, uint32_t stride) const {
+    (lsfg4() ? x.l4_mip : x.mip)[level] = data;
+    (lsfg4() ? x.l4_mip_stride : x.mip_stride)[level] = stride;
+}
+
+void NpuHost::setMotion(lsfg_npu_xfer& x, uint8_t* out) const {
+    if (lsfg4()) {
+        for (int i = 0; i < images_; i++) x.l4_out[i] = out + motOff_[0][i];   // rows as in the service's memory
+        return;
+    }
+    for (int g = 0; g < LSFG_NPU_GENS; g++)
+        for (int i = 0; i < images_; i++) x.mot[g][i] = reinterpret_cast<uint16_t*>(out + motOff_[g][i]);
+}
+
+uint32_t NpuHost::generated(const lsfg_npu_answer& a, int asked) const {
+    return a.sets > 0 ? (uint32_t)(lsfg4() ? asked : a.sets) : 0;
+}
+
 bool NpuHost::attach(LsfgChain* chain, VkExtent2D extent) {
     detach();
     if (!device_ || !chain || !enabled()) return false;
     VkDeviceSize in = 0, out = 0;
+    x_.model = chain->IsLsfg4() ? LSFG_NPU_MODEL_4 : LSFG_NPU_MODEL_3;
+    const VkExtent2D flow = chain->FlowLevel(0).Extent();
+    levels_ = lsfg4() ? lsfg_npu_l4_levels(flow.width, flow.height) : LSFG_NPU_LEVELS;
+    images_ = (int)chain->MotionImages();
+    bool shape = levels_ <= LSFG_NPU_LEVELS && images_ == (lsfg4() ? (int)LSFG_NPU_L4_OUTS : (int)LSFG_NPU_IMAGES);
+    const uint32_t mipTexel = lsfg4() ? 4 : 1;
     for (int l = 0; l < LSFG_NPU_LEVELS; l++) {
         const VkExtent2D e = chain->FlowLevel((size_t)l).Extent();
         x_.w[l] = e.width;
         x_.h[l] = e.height;
-        mipStride_[l] = (e.width + 63u) & ~63u;
+        mipRow_[l] = lsfg4() ? lsfg_npu_l4_pitch(e.width, mipTexel) / mipTexel : (e.width + 63u) & ~63u;
         mipOff_[l] = in;
-        in += align64((VkDeviceSize)mipStride_[l] * e.height);
+        if (l < levels_) in += align64((VkDeviceSize)mipRow_[l] * mipTexel * e.height);
+        if (lsfg4()) shape = shape && e.width == lsfg_npu_l4_size(flow.width, l) && e.height == lsfg_npu_l4_size(flow.height, l);
     }
     inSize_ = in;
-    const VkExtent2D m = chain->Motion(0).Extent();
-    x_.ow = m.width;
-    x_.oh = m.height;
-    const VkDeviceSize image = align64((VkDeviceSize)m.width * m.height * 8);
-    for (int g = 0; g < LSFG_NPU_GENS; g++)
-        for (int i = 0; i < LSFG_NPU_IMAGES; i++) {
+    // An image of another size than the engine's cannot be filled. LSFG 3.1's are ((w + 1) / 2 + 1) / 2 a side.
+    x_.ow = ((x_.w[0] + 1) / 2 + 1) / 2;
+    x_.oh = ((x_.h[0] + 1) / 2 + 1) / 2;
+    for (int g = 0; shape && g < (lsfg4() ? 1 : LSFG_NPU_GENS); g++)
+        for (int i = 0; i < images_; i++) {
+            uint32_t w = x_.ow, h = x_.oh, texel = 8, row = w * texel;
+            if (lsfg4()) {
+                int level = 0;
+                uint32_t ch = 0, bytes = 0;
+                lsfg_npu_l4_form(i, &level, &ch, &bytes);
+                w = lsfg_npu_l4_size(flow.width, level);
+                h = lsfg_npu_l4_size(flow.height, level);
+                texel = ch * bytes;
+                row = lsfg_npu_l4_pitch(w, texel);
+            }
+            const VkExtent2D e = chain->Motion((size_t)i).Extent();
+            shape = shape && e.width == w && e.height == h;
+            motRow_[i] = row / texel;
             motOff_[g][i] = out;
-            out += image;
+            out += align64((VkDeviceSize)row * h);
         }
-    // The engine's motion images are ((w + 1) / 2 + 1) / 2 a side; a chain whose images differ cannot be fed.
-    const bool shape = m.width == ((x_.w[0] + 1) / 2 + 1) / 2 && m.height == ((x_.h[0] + 1) / 2 + 1) / 2;
     const bool needIn = !chain->HasLinearMips();
     if (!shape || (needIn && !makeMem(in_, in, VK_BUFFER_USAGE_TRANSFER_DST_BIT))
         || !makeMem(out_, out, VK_BUFFER_USAGE_TRANSFER_SRC_BIT)) {
@@ -457,14 +493,12 @@ bool NpuHost::attach(LsfgChain* chain, VkExtent2D extent) {
         freeMem(out_);
         return false;
     }
-    for (int l = 0; l < LSFG_NPU_LEVELS; l++) {
+    for (int l = 0; l < levels_; l++) {
         if (chain->HasLinearMips()) {
             const LsfgImage& img = chain->FlowLevel((size_t)l, 0);
-            x_.mip[l] = img.LinearHostData();
-            x_.mip_stride[l] = img.LinearRowPitch();
+            setMip(x_, l, img.LinearHostData(), img.LinearRowPitch());
         } else {
-            x_.mip[l] = in_.map + mipOff_[l];
-            x_.mip_stride[l] = mipStride_[l];
+            setMip(x_, l, in_.map + mipOff_[l], mipRow_[l] * mipTexel);
         }
     }
     x_.mip_direct = 0;
@@ -478,9 +512,7 @@ bool NpuHost::attach(LsfgChain* chain, VkExtent2D extent) {
     bacTried_ = false;
     bacWasOn_ = false;
     bacSkipLogged_ = false;
-    for (int g = 0; g < LSFG_NPU_GENS; g++)
-        for (int i = 0; i < LSFG_NPU_IMAGES; i++)
-            x_.mot[g][i] = reinterpret_cast<uint16_t*>(out_.map + motOff_[g][i]);
+    setMotion(x_, out_.map);
     chain_ = chain;
     extent_ = extent;
     if (g_pipe) lsfg_npu_pipe_set_bacteria(g_pipe, hudHold_ ? 1 : 0);
@@ -591,7 +623,8 @@ bool NpuHost::engineReady() {
         const int mfd = lsfg_npu_pipe_mem_fd(g_pipe);
         const uint64_t connId = lsfg_npu_pipe_conn_id(g_pipe);
         const lsfg_npu_msg* L = lsfg_npu_pipe_layout(g_pipe);
-        if (connId != 0 && (!rpcMem_.tried || rpcMem_.connId != connId || rpcMem_.srcFd != mfd)) {
+        // Only LSFG 3.1's frames that are not queued read and write the service's memory from the GPU.
+        if (!lsfg4() && connId != 0 && (!rpcMem_.tried || rpcMem_.connId != connId || rpcMem_.srcFd != mfd)) {
             tryImportRpcmem(mfd, connId, L ? (VkDeviceSize)L->mem_size : 0);
         }
     }
@@ -682,18 +715,18 @@ void NpuHost::readMips(VkCommandBuffer cmd, int flight) {
     const lsfg_npu_msg* L = (flight < 0 && rpcMem_.ok && g_pipe) ? lsfg_npu_pipe_layout(g_pipe) : nullptr;
     const bool directRpc = (L != nullptr);
     const VkBuffer to = flight < 0 ? (directRpc ? rpcMem_.buffer : in_.buffer) : flight_[flight].in.buffer;
-    for (int l = 0; l < LSFG_NPU_LEVELS; l++)
+    for (int l = 0; l < levels_; l++)
         b[l] = bar(level(l), VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT, VK_IMAGE_LAYOUT_GENERAL,
                    VK_IMAGE_LAYOUT_GENERAL);
     vkd.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr,
-                           0, nullptr, LSFG_NPU_LEVELS, b);
-    for (int l = 0; l < LSFG_NPU_LEVELS; l++) {
+                           0, nullptr, (uint32_t)levels_, b);
+    for (int l = 0; l < levels_; l++) {
         const VkDeviceSize off = directRpc ? (VkDeviceSize)L->mip[l].off : mipOff_[l];
-        const uint32_t rowLen = directRpc ? 0u : mipStride_[l];
+        const uint32_t rowLen = directRpc ? 0u : mipRow_[l];
         const VkBufferImageCopy r = whole(off, VkExtent2D{x_.w[l], x_.h[l]}, rowLen);
         vkd.CmdCopyImageToBuffer(cmd, level(l), VK_IMAGE_LAYOUT_GENERAL, to, 1, &r);
     }
-    for (int l = 0; l < LSFG_NPU_LEVELS; l++) {
+    for (int l = 0; l < levels_; l++) {
         b[l].srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
         b[l].dstAccessMask = kShader;
     }
@@ -703,29 +736,31 @@ void NpuHost::readMips(VkCommandBuffer cmd, int flight) {
     host.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
     vkd.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
                            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &host, 0, nullptr,
-                           LSFG_NPU_LEVELS, b);
+                           (uint32_t)levels_, b);
 }
 
 void NpuHost::writeMotion(VkCommandBuffer cmd, uint32_t generation, VkBuffer from) {
-    VkImageMemoryBarrier b[LSFG_NPU_IMAGES];
-    for (int i = 0; i < LSFG_NPU_IMAGES; i++) {
+    if (lsfg4() && generation > 0) return;   // the first generated frame's images serve the others
+    VkImageMemoryBarrier b[LSFG_NPU_L4_OUTS];
+    for (int i = 0; i < images_; i++) {
         LsfgImage& im = chain_->Motion((size_t)i);
         b[i] = bar(im.Handle(), im.Layout() == VK_IMAGE_LAYOUT_UNDEFINED ? 0 : kShader, VK_ACCESS_TRANSFER_WRITE_BIT,
                    im.Layout(), VK_IMAGE_LAYOUT_GENERAL);
         im.SetLayout(VK_IMAGE_LAYOUT_GENERAL);
     }
-    vkd.CmdPipelineBarrier(cmd, kAll, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, LSFG_NPU_IMAGES, b);
-    for (int i = 0; i < LSFG_NPU_IMAGES; i++) {
-        const VkBufferImageCopy r = whole(motOff_[generation][i], VkExtent2D{x_.ow, x_.oh});
-        vkd.CmdCopyBufferToImage(cmd, from, chain_->Motion((size_t)i).Handle(), VK_IMAGE_LAYOUT_GENERAL, 1, &r);
+    vkd.CmdPipelineBarrier(cmd, kAll, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, (uint32_t)images_, b);
+    for (int i = 0; i < images_; i++) {
+        const LsfgImage& im = chain_->Motion((size_t)i);
+        const VkBufferImageCopy r = whole(motOff_[generation][i], im.Extent(), motRow_[i]);
+        vkd.CmdCopyBufferToImage(cmd, from, im.Handle(), VK_IMAGE_LAYOUT_GENERAL, 1, &r);
     }
-    for (int i = 0; i < LSFG_NPU_IMAGES; i++) {
+    for (int i = 0; i < images_; i++) {
         b[i].srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
         b[i].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
         b[i].oldLayout = VK_IMAGE_LAYOUT_GENERAL;
     }
     vkd.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr,
-                           0, nullptr, LSFG_NPU_IMAGES, b);
+                           0, nullptr, (uint32_t)images_, b);
 }
 
 void NpuHost::writeMotionDirect(VkCommandBuffer cmd, VkBuffer from, const lsfg_npu_msg* layout) {
@@ -829,19 +864,15 @@ bool NpuHost::makeQueue() {
         f.x = x_;
         f.x.mip_direct = 0;
         f.x.mot_direct = 0;
-        for (int l = 0; l < LSFG_NPU_LEVELS; l++) {
+        for (int l = 0; l < levels_; l++) {
             if (linearMips) {
                 const LsfgImage& img = chain_->QueuedLevel((size_t)k, (size_t)l);
-                f.x.mip[l] = img.LinearHostData();
-                f.x.mip_stride[l] = img.LinearRowPitch();
+                setMip(f.x, l, img.LinearHostData(), img.LinearRowPitch());
             } else {
-                f.x.mip[l] = f.in.map + mipOff_[l];
-                f.x.mip_stride[l] = mipStride_[l];
+                setMip(f.x, l, f.in.map + mipOff_[l], mipRow_[l] * (lsfg4() ? 4u : 1u));
             }
         }
-        for (int g = 0; g < LSFG_NPU_GENS; g++)
-            for (int i = 0; i < LSFG_NPU_IMAGES; i++)
-                f.x.mot[g][i] = reinterpret_cast<uint16_t*>(f.out.map + motOff_[g][i]);
+        setMotion(f.x, f.out.map);
         f.x.bac_in = nullptr;
         f.x.bac_out = nullptr;
         f.x.bac_w = 0;
@@ -860,7 +891,7 @@ bool NpuHost::makeQueue() {
     }
     queueMade_ = ok;
     queueRefused_ = !ok;
-    NLOG(ok ? (linearMips ? "LSFG Native: frames are queued on the GPU for the compute DSP (linear R8 mipmaps)"
+    NLOG(ok ? (linearMips ? "LSFG Native: frames are queued on the GPU for the compute DSP (linear mipmaps)"
                           : "LSFG Native: frames are queued on the GPU for the compute DSP")
             : "LSFG Native: no memory to queue frames for the compute DSP: each one is waited for");
     return ok;
@@ -979,7 +1010,7 @@ bool NpuHost::queuePeek(bool makeRoom, VkExtent2D* extent, uint32_t* ngen) {
         lsfg_npu_pipe_peek_wait(g_pipe, &a);
     }
     if (extent) *extent = extent_;
-    if (ngen) *ngen = (a.ok && !failed_ && f.asked && a.sets > 0) ? (uint32_t)a.sets : 0;
+    if (ngen) *ngen = (a.ok && !failed_ && f.asked) ? generated(a, f.generations) : 0;
     return true;
 }
 
@@ -1004,7 +1035,7 @@ uint32_t NpuHost::queueOut(VkCommandBuffer cmd, const VkImage* images, const VkI
     queueFeed();
     LsfgImage& picture = chain_->Queued(k);
     picture.SetLayout(VK_IMAGE_LAYOUT_GENERAL);
-    uint32_t gn = ok && f.asked && a.sets > 0 ? (uint32_t)a.sets : 0;
+    uint32_t gn = ok && f.asked ? generated(a, f.generations) : 0;
     if (gn > capacity) gn = 0;
     const bool bacBlend = a.bac_ok && hudHold_ && bacVk_.queueReady();
     for (uint32_t g = 0; g < gn; g++) {
@@ -1096,7 +1127,7 @@ uint32_t NpuHost::frame(VkCommandBuffer cmd, VkImage source, uint64_t count, uin
         ok = lsfg_npu_pipe_join(p, &a) != 0;
         const double joinMs = nowMs() - t0;
         inside_ = false;
-        uint32_t gn = ok && keep && insideAsked_ && a.sets > 0 ? (uint32_t)a.sets : 0;
+        uint32_t gn = ok && keep && insideAsked_ ? generated(a, insideNg_) : 0;
         if (gn > capacity) gn = 0;
         const bool bacBlend = a.bac_ok && hudHold_ && bacVk_.nonQueueReady();
         for (uint32_t g = 0; g < gn; g++) {
@@ -1165,10 +1196,9 @@ void NpuHost::frameDone() {
     pending_ = false;
     lsfg_npu_pipe* p = g_pipe;
     if (chain_ && chain_->HasLinearMips()) {
-        for (int l = 0; l < LSFG_NPU_LEVELS; l++) {
+        for (int l = 0; l < levels_; l++) {
             const LsfgImage& img = chain_->FlowLevel((size_t)l, (size_t)(pendingCount_ % 2));
-            x_.mip[l] = img.LinearHostData();
-            x_.mip_stride[l] = img.LinearRowPitch();
+            setMip(x_, l, img.LinearHostData(), img.LinearRowPitch());
         }
         x_.mip_direct = 0;
     } else {
@@ -1180,6 +1210,7 @@ void NpuHost::frameDone() {
     postMs_ = nowMs();
     inside_ = true;
     insideAsked_ = pendingAsked_;
+    insideNg_ = pendingNg_;
 }
 
 // ---------- Tier 2: unified DSP mipmaps + flow + generate -> direct linear AHB ----------
@@ -1196,7 +1227,7 @@ void NpuHost::setT2Rot(int rot) {
 }
 
 bool NpuHost::t2Supported(VkExtent2D extent) {
-    if (!enabled() || !chain_ || !device_ || !vkd.WaitForFences) return false;
+    if (!enabled() || !chain_ || lsfg4() || !device_ || !vkd.WaitForFences) return false;
     if (extent_.width != extent.width || extent_.height != extent.height) return false;
     if (!t2Cb_.acquire_out || t2Failed_ || failed_) return false;
     if (t2CooldownUntilMs_ > 0.0 && nowMs() < t2CooldownUntilMs_) return false;

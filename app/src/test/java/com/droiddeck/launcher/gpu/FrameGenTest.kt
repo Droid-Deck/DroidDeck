@@ -128,11 +128,12 @@ class FrameGenTest {
         assertEquals(FrameGen.LSFG_MODEL_31, FrameGen.lsfgModel(context))
     }
 
-    @Test fun lsfg4HidesTheNpuTag() {
+    @Test fun theNpuTagShowsForBothModels() {
         val mode = FrameGen.Mode(FrameGen.ENGINE_LSFG, 2, npu = true)
         assertTrue(FrameGen.label(context, mode).endsWith(" · NPU"))
         FrameGen.setLsfgModel(context, FrameGen.LSFG_MODEL_4)
-        assertFalse(FrameGen.label(context, mode).contains("NPU"))
+        assertTrue(FrameGen.label(context, mode).endsWith(" · NPU"))
+        assertFalse(FrameGen.label(context, mode.copy(npu = false)).contains("NPU"))
     }
 
     @Test fun aSavedWinFgChoiceBecomesDdFg() {

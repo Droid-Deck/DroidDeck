@@ -12,7 +12,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
-struct lsfg_npu { int fd, mem_fd, ready; uint32_t w, h, seq, offer_w, offer_h; lsfg_npu_msg lay; uint8_t *mem; };
+struct lsfg_npu { int fd, mem_fd, ready; uint32_t w, h, model, seq, offer_w, offer_h; lsfg_npu_msg lay; uint8_t *mem; };
 
 static uint32_t dim(uint32_t v, int l) { v >>= l; return v ? v : 1; }
 
@@ -58,12 +58,27 @@ static int layout_ok(const lsfg_npu *n, const lsfg_npu_msg *m) {
     return 1;
 }
 
+static int l4_region_ok(const lsfg_npu_region *r, uint64_t mem, uint32_t w, uint32_t h, uint32_t ch, uint32_t bytes) {
+    return r->w == w && r->h == h && r->ch == ch && r->bytes == bytes && !(r->off & 127u) && (uint64_t)r->off + (uint64_t)lsfg_npu_l4_pitch(w, ch * bytes) * h <= mem;
+}
+static int l4_layout_ok(const lsfg_npu *n, const lsfg_npu_msg *m) {
+    if (m->w != n->w || m->h != n->h || m->mem_size == 0 || m->mem_size > (64u << 20) || m->plan != 1u << LSFG_NPU_PLAN_L4) return 0;
+    for (int l = 0; l < lsfg_npu_l4_levels(n->w, n->h); l++)
+        if (!l4_region_ok(&m->l4_mip[l], m->mem_size, lsfg_npu_l4_size(n->w, l), lsfg_npu_l4_size(n->h, l), 4, 1)) return 0;
+    for (int k = 0; k < LSFG_NPU_L4_OUTS; k++) {
+        int l; uint32_t ch, bytes;
+        lsfg_npu_l4_form(k, &l, &ch, &bytes);
+        if (!l4_region_ok(&m->l4_out[k], m->mem_size, lsfg_npu_l4_size(n->w, l), lsfg_npu_l4_size(n->h, l), ch, bytes)) return 0;
+    }
+    return 1;
+}
+
 int lsfg_npu_ready(lsfg_npu *n) {
     if (n->ready) return n->ready;
     lsfg_npu_msg m; int fd = -1;
     int r = take(n, &m, &fd, 0);
     if (r == -1) return 0;
-    if (r == 0 && m.type == LSFG_NPU_READY && fd >= 0 && layout_ok(n, &m)) {
+    if (r == 0 && m.type == LSFG_NPU_READY && fd >= 0 && (n->model == LSFG_NPU_MODEL_4 ? l4_layout_ok(n, &m) : layout_ok(n, &m))) {
         void *p = mmap(NULL, (size_t)m.mem_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
         if (p != MAP_FAILED) { n->mem = p; n->mem_fd = fd; n->lay = m; return n->ready = 1; }
         close(fd);
@@ -184,12 +199,12 @@ void lsfg_npu_close(lsfg_npu *n) {
 
 #if defined(__ANDROID__) || defined(__linux__)
 // Sends HELLO on fd and takes it over: lsfg_npu_close closes it, and so does a failure here (NULL)
-lsfg_npu *lsfg_npu_open_fd(int fd, uint32_t w, uint32_t h) {
+lsfg_npu *lsfg_npu_open_fd(int fd, uint32_t w, uint32_t h, uint32_t model) {
     if (fd < 0) return NULL;
-    lsfg_npu_msg m = {.magic = LSFG_NPU_MAGIC, .version = LSFG_NPU_VERSION, .type = LSFG_NPU_HELLO, .w = w, .h = h};
+    lsfg_npu_msg m = {.magic = LSFG_NPU_MAGIC, .version = LSFG_NPU_VERSION, .type = LSFG_NPU_HELLO, .w = w, .h = h, .plan = model};
     lsfg_npu *n = calloc(1, sizeof *n);
     if (!n || send(fd, &m, sizeof m, MSG_NOSIGNAL | MSG_DONTWAIT) != (ssize_t)sizeof m) { close(fd); free(n); return NULL; }
-    n->fd = fd; n->mem_fd = -1; n->w = w; n->h = h;
+    n->fd = fd; n->mem_fd = -1; n->w = w; n->h = h; n->model = model;
     return n;
 }
 #endif

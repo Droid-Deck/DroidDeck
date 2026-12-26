@@ -20,17 +20,6 @@
 namespace lsfg {
 namespace {
 
-// The constant buffer every LSFG 4 shader declares: 32 bytes.
-struct Lsfg4Constants {
-    uint32_t input_offset[2];
-    uint32_t advanced_color_kind;
-    uint32_t hdr_support;
-    float resolution_inv_scale;
-    float timestamp;
-    uint32_t padding[2];
-};
-static_assert(sizeof(Lsfg4Constants) == 32);
-
 constexpr VkFormat FORMAT_RGBA8 = VK_FORMAT_R8G8B8A8_UNORM;
 constexpr VkFormat FORMAT_RGBA16F = VK_FORMAT_R16G16B16A16_SFLOAT;
 constexpr VkFormat FORMAT_RG16F = VK_FORMAT_R16G16_SFLOAT;

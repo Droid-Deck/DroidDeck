@@ -70,7 +70,7 @@
     <string name="lsfg_npu_hud_hold_hint">Защищает статичные элементы HUD от искажений с помощью нейросетевой модели BacterIA на NPU.</string>
     <string name="lsfg_flow_scale">Масштаб потока %1$d%%</string>
     <string name="lsfg_flow_scale_hint">Действует для всех игр. Чем выше, тем меньше артефактов и больше нагрузка на GPU</string>
-    <string name="lsfg_model_hint">Новая модель генерации кадров Lossless Scaling с меньшим количеством шлейфов при быстром движении. Применяется ко всем играм. Работает только на GPU.</string>
+    <string name="lsfg_model_hint">Новая модель генерации кадров Lossless Scaling с меньшим количеством шлейфов при быстром движении. Применяется ко всем играм.</string>
     <string name="lsfg_model_needs_update">Требуется Lossless Scaling 3.3 или новее. Обновите его в Steam.</string>
     <string name="hud_fg_unsupported">%1$s: не поддерживается</string>
     <string name="hud_fg_failed">%1$s: сбой движка</string>

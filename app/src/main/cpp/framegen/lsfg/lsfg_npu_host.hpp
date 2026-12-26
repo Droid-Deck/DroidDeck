@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The LSFG chain with its motion estimation (alpha, beta, gamma, delta) on the Hexagon compute DSP. Only the flow inputs
-// (mipmaps) and the generate pass stay on the GPU. The engine runs on a thread of this process (npu/lsfg_npu_local.h) and
+// The LSFG chain with its motion estimation on the Hexagon compute DSP: LSFG 3.1's alpha, beta, gamma and delta, or all of
+// LSFG 4 between its pyramid and its generated frame. Only the flow inputs (mipmaps, the pyramid) and the generate pass stay
+// on the GPU. The engine runs on a thread of this process (npu/lsfg_npu_local.h) and
 // is reached through the worker of npu/lsfg_npu_pipe.h; this class owns the buffers between the GPU and plain memory and
 // the order of the frames. All of it runs on the compositor's thread.
 //
@@ -14,6 +15,9 @@
 // A frame that cannot be queued (HDR, the swapchain path, no memory for the queue) goes through frame(), one game frame
 // late: its flow inputs go to the engine when the compositor's wait for its GPU work ends, and when the next frame arrives
 // the frames generated before it are shown, then the frame itself.
+//
+// LSFG 3.1 answers with a set of images for each generated frame. LSFG 4's one set serves every frame generated between the
+// same two game frames.
 //
 // A frame the engine has no answer for is shown without a generated one; the GPU's own flow passes never run in its place.
 #pragma once
@@ -51,7 +55,7 @@ public:
     static constexpr int kIdle = -4;
     // The pipeline may engage between a live idle answer and the drawer's capability probe.
     static constexpr int kCapabilityOnly = -1;
-    static int probe(const char* dspDir, const char* paramsDir, char* reason, size_t n, int liveFlow = 0);
+    static int probe(const char* dspDir, const char* paramsDir, char* reason, size_t n, int liveFlow = 0, bool lsfg4 = false);
     static void gameChanged();
     void setFlowPercent(int percent);
 
@@ -163,6 +167,11 @@ private:
     bool t2Full() const { return t2In_ - t2Out_ >= kFlights - 1; }
     void t2Feed();
     void t2Bare();
+    bool lsfg4() const { return x_.model == LSFG_NPU_MODEL_4; }
+    void setMip(lsfg_npu_xfer& x, int level, const uint8_t* data, uint32_t stride) const;
+    void setMotion(lsfg_npu_xfer& x, uint8_t* out) const;
+    // The frames that can be generated from an answer to a frame that asked for `asked`.
+    uint32_t generated(const lsfg_npu_answer& a, int asked) const;
     void readMips(VkCommandBuffer cmd, int flight = -1);
     void writeMotion(VkCommandBuffer cmd, uint32_t generation, VkBuffer from);
     void writeMotionDirect(VkCommandBuffer cmd, VkBuffer from, const lsfg_npu_msg* layout);
@@ -185,8 +194,10 @@ private:
     bool bacWasOn_{};
     bool bacSkipLogged_{};
     VkDeviceSize inSize_{};
-    uint32_t mipStride_[LSFG_NPU_LEVELS]{};
-    VkDeviceSize mipOff_[LSFG_NPU_LEVELS]{}, motOff_[LSFG_NPU_GENS][LSFG_NPU_IMAGES]{};
+    // The exchange buffers' images: the flow inputs and a set of what the engine answers with; rows in texels.
+    int levels_{}, images_{};
+    uint32_t mipRow_[LSFG_NPU_LEVELS]{}, motRow_[LSFG_NPU_L4_OUTS]{};
+    VkDeviceSize mipOff_[LSFG_NPU_LEVELS]{}, motOff_[LSFG_NPU_GENS][LSFG_NPU_L4_OUTS]{};
     lsfg_npu_xfer x_{};
 
     VkExtent2D fit_{}, fitFor_{}, fitAsked_{};
@@ -194,7 +205,7 @@ private:
     bool inside_{}, insideAsked_{};
     bool pending_{}, pendingAsked_{};
     uint64_t pendingCount_{};
-    int pendingNg_{1};
+    int pendingNg_{1}, insideNg_{1};
     int idle_{}, idleTold_{};
 
     uint32_t lastSerial_{}, skip_{};

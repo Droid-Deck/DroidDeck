@@ -6,7 +6,10 @@ import subprocess
 import tempfile
 import unittest
 
-from test_vk_pending_completion import function
+if __package__:
+    from .test_vk_pending_completion import function
+else:
+    from test_vk_pending_completion import function
 
 SOURCE = Path(__file__).resolve().parents[2] / 'app/src/main/cpp/waylandcomp/src/framegen_bridge.c'
 HOST = Path(__file__).resolve().parents[2] / 'app/src/main/cpp/framegen/lsfg/lsfg_npu_host.cpp'
@@ -87,7 +90,7 @@ struct lsfg_npu_local_config {
     void (*log)(void *, const char *);
     void *log_ctx;
 };
-typedef lsfg_npu *(*lsfg_npu_connect_fn)(void *, uint32_t, uint32_t);
+typedef lsfg_npu *(*lsfg_npu_connect_fn)(void *, uint32_t, uint32_t, uint32_t);
 static int pipes, releases;
 static lsfg_npu_pipe the_pipe;
 static unsigned appliedGame;
@@ -96,8 +99,8 @@ static unsigned g_connectGeneration;
 static lsfg_npu_connect_fn connector;
 static void *connect_ctx, *opened_ctx;
 static void lsfg_npu_local_config_init(lsfg_npu_local_config *c) { std::memset(c, 0, sizeof *c); c->corner = 3; c->map_static = 1; }
-static lsfg_npu *lsfg_npu_local_open(void *ctx, uint32_t w, uint32_t h) {
-    assert(w == 640 && h == 360);
+static lsfg_npu *lsfg_npu_local_open(void *ctx, uint32_t w, uint32_t h, uint32_t model) {
+    assert(w == 640 && h == 360 && model == 4);
     opened_ctx = ctx;
     return nullptr;
 }
@@ -120,7 +123,7 @@ static void expect(const char *dsp, const char *params) {
     opened_ctx = nullptr;
     ++appliedGame;
     assert(connector && connect_ctx == &g_config);
-    connector(connect_ctx, 640, 360);
+    connector(connect_ctx, 640, 360, 4);
     assert(g_connectGeneration == appliedGame);
     const lsfg_npu_local_config *c = static_cast<const lsfg_npu_local_config *>(opened_ctx);
     assert(c == &g_config && c->log == logLine && c->corner == 3 && c->map_static == 1);

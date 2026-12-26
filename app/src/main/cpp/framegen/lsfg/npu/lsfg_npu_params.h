@@ -67,6 +67,14 @@ int lsfg_npu_model_save(const lsfg_npu_model* m, uint8_t** out, size_t* out_len)
 int lsfg_npu_model_load(const void* saved, size_t len, const void* dll, size_t dll_len, unsigned flags,
                         lsfg_npu_model** out, char* why, size_t why_len);
 
+/* LSFG 4 (Lossless Scaling 3.3 on): the parameter blob of its analysis ("TFL4"), the same for every flow size. build reads
+ * and checks every pass, which takes a fraction of a second; the blob may be saved and checked at the next start instead:
+ * check returns 0 for one that is undamaged and was made from this DLL by this version of the code. The blob derives from
+ * the user's DLL: keep it in the app's private files and nowhere else. present: whether the DLL has LSFG 4's shaders. */
+int lsfg_npu_l4_build(const void* dll, size_t dll_len, uint8_t** out, size_t* out_len, char* why, size_t why_len);
+int lsfg_npu_l4_check(const void* saved, size_t len, const void* dll, size_t dll_len);
+int lsfg_npu_l4_present(const void* dll, size_t dll_len);
+
 #ifdef __cplusplus
 }
 #endif

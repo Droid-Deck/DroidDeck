@@ -70,7 +70,7 @@
     <string name="lsfg_npu_hud_hold_hint">Skyddar statiska HUD-element från förvrängning med den neurala BacterIA-modellen på NPU:n.</string>
     <string name="lsfg_flow_scale">Flödesskala %1$d%%</string>
     <string name="lsfg_flow_scale_hint">Gäller alla spel. Högre ger färre artefakter och använder mer GPU</string>
-    <string name="lsfg_model_hint">Lossless Scalings nyare modell för bildgenerering, med mindre ghosting vid snabba rörelser. Gäller alla spel. Körs bara på GPU:n.</string>
+    <string name="lsfg_model_hint">Lossless Scalings nyare modell för bildgenerering, med mindre ghosting vid snabba rörelser. Gäller alla spel.</string>
     <string name="lsfg_model_needs_update">Kräver Lossless Scaling 3.3 eller senare. Uppdatera det i Steam.</string>
     <string name="hud_fg_unsupported">%1$s: stöds inte</string>
     <string name="hud_fg_failed">%1$s: motorn misslyckades</string>

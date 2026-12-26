@@ -18,9 +18,9 @@
 
 /* Budgets, so that no file can make the evaluator run away (the real modules need about 23 KB, an id bound of 1200,
    2200 nodes and 16000 polynomial terms). */
-#define MAX_BYTES (1 << 17)
-#define MAX_BOUND (1 << 14)
-#define MAX_NODES (1 << 13)
+#define MAX_BYTES (1 << 19)   /* LSFG 4's 16-channel passes are 330 to 350 KB once translated */
+#define MAX_BOUND (1 << 15)
+#define MAX_NODES (1 << 14)
 #define MAX_WORK (1 << 24)
 #define MAX_DEPTH 6
 
@@ -164,10 +164,12 @@ static int mk_op(lnp_spv* s, int op, int dt, int na, int x, int y, int z) {
 static int un(lnp_spv* s, int op, int x, int dt) {
     if (s->node[x].dt != dt || !is_float(dt)) return -2;
     if (is_const(s, x)) {
-        double v = s->node[x].fv, r = op == OP_NEG ? -v : exp(v);
+        double v = s->node[x].fv, r = op == OP_NEG ? -v : op == OP_ABS ? fabs(v) : exp(v);
         if (!isinf(r) || isinf(v)) return mk_const(s, dt, r, 0, 0);   /* an overflowing exp is not folded */
     }
     if (op == OP_NEG && s->node[x].op == OP_NEG) return s->node[x].a[0];
+    if (op == OP_ABS && s->node[x].op == OP_ABS) return x;
+    if (op == OP_ABS && s->node[x].op == OP_NEG) return un(s, op, s->node[x].a[0], dt);
     return mk_op(s, op, dt, 1, x, 0, 0);
 }
 
@@ -758,7 +760,8 @@ static int cb_load(ctx* c, int id, sv p) {
     for (int k = 0; k < p.n; k++) if (!is_const(c->s, idx[k])) return FAIL("a pointer with a variable index");
     int64_t m = c->s->node[idx[0]].iv[0], reg = c->s->node[idx[1]].iv[0];
     const ty* st = &c->t[c->ubo_ty];
-    if (m != 0 || st->b != 1 || c->t[c->ip[st->a]].k != T_ARR || sdt(c, c->ip[st->a], 0) != DT_F32 || reg < 0 || reg >= 4096)
+    /* (sdt first: it is what checks the member's type id) */
+    if (m != 0 || st->b != 1 || sdt(c, c->ip[st->a], 0) != DT_F32 || c->t[c->ip[st->a]].k != T_ARR || reg < 0 || reg >= 4096)
         return FAIL("a constant buffer that is not an array of float vectors");
     int nodes[4];
     if (p.n == 3) {
@@ -1198,6 +1201,22 @@ static int interpret(ctx* c, const uint32_t* body, int nbody, int stop_after) {
             if ((r = ew2(c, (int)a[1], o, (int)a[2], (int)a[3], dt))) return r;
             break;
         }
+        case 194: case 195: case 196: {                                    /* shifts by a constant: a power of two */
+            NEED(4);
+            if (!c->cb || (r = get(c, (int)a[2], &x, 0)) || (r = get(c, (int)a[3], &y, 0))) return r ? r : FAIL("opcode %d", op);
+            int cnt = comps(c, x, xs, 16), ny = comps(c, y, ys, 16);
+            if (cnt < 1 || (ny != cnt && ny != 1)) return FAIL("an unsupported shift");
+            for (int k = 0; k < cnt; k++) {
+                int by = ys[ny == 1 ? 0 : k];
+                if (!is_const(s, by)) return FAIL("a shift by a variable");
+                int64_t n = s->node[by].iv[0] & 31;                        /* D3D reads the low five bits */
+                if (op == 196) nodes[k] = bin(s, OP_IMUL, xs[k], mk_const(s, dt, 0, (int64_t)1 << n, 1), dt);
+                else if (is_const(s, xs[k])) nodes[k] = mk_const(s, dt, 0, op == 194 ? (int64_t)((uint32_t)s->node[xs[k]].iv[0] >> n) : (int64_t)((int32_t)s->node[xs[k]].iv[0] >> n), 1);
+                else return FAIL("a right shift that does not fold");
+            }
+            if ((r = set_nodes(c, (int)a[1], nodes, cnt, x.k == V_COMP))) return r;
+            break;
+        }
         case 127: {                                                        /* FNegate */
             NEED(3);
             if ((r = get(c, (int)a[2], &x, 0))) return r;
@@ -1336,6 +1355,10 @@ static int interpret(ctx* c, const uint32_t* body, int nbody, int stop_after) {
                 for (int j = 0; j < cnt; j++) {
                     int v = xs[nx == 1 ? 0 : j], b = ys[ny == 1 ? 0 : j];
                     if (is_const(s, v) && !is_const(s, b)) { int t = v; v = b; b = t; }
+                    if (!hi && ((s->node[b].op == OP_NEG && s->node[b].a[0] == v) || (s->node[v].op == OP_NEG && s->node[v].a[0] == b))) {
+                        nodes[j] = un(s, OP_ABS, s->node[b].op == OP_NEG && s->node[b].a[0] == v ? v : b, dt);   /* max(x, -x) */
+                        continue;
+                    }
                     if (!is_const(s, b) || s->node[b].dt != dt || s->node[v].dt != dt) return FAIL("a min or max against a variable");
                     double bv = cval(s, b);
                     if (is_const(s, v)) {
@@ -1353,6 +1376,13 @@ static int interpret(ctx* c, const uint32_t* body, int nbody, int stop_after) {
                     }
                     nodes[j] = mk_op(s, OP_CLAMP, dt, 3, v, hi ? lo_n : b, hi ? b : hi_n);
                 }
+                if ((r = set_nodes(c, (int)a[1], nodes, cnt, vecn > 0))) return r;
+            } else if (c->cb && fn == 4) {                                /* FAbs */
+                NEED(5);
+                if ((r = get(c, (int)a[4], &x, 0))) return r;
+                int cnt = comps(c, x, xs, 16);
+                if (cnt < 1) return FAIL("an unsupported absolute value");
+                for (int j = 0; j < cnt; j++) nodes[j] = un(s, OP_ABS, xs[j], dt);
                 if ((r = set_nodes(c, (int)a[1], nodes, cnt, vecn > 0))) return r;
             } else if (c->cb && fn == 29) {                               /* Exp2(x) = exp(x ln 2) */
                 NEED(5);

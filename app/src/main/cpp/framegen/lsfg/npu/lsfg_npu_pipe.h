@@ -33,6 +33,14 @@ typedef struct {
     uint8_t *bac_out;
     uint32_t bac_w, bac_h;
     int bac_on, bac_reset;
+    // LSFG 4 (model = LSFG_NPU_MODEL_4; 0: LSFG 3.1): w[0] and h[0] are the flow's size, and these take the place of mip and mot. One set of
+    // results serves every generated frame between the two game frames, so ng does not matter to the service and an answer has one set.
+    // Strides: 0: rows padded as in the service's memory (lsfg_npu_l4_pitch). mip_direct and mot_direct mean the same as above
+    uint32_t model;
+    const uint8_t *l4_mip[LSFG_NPU_L4_LEVELS];         // pyramid level l (lsfg_npu_l4_levels of them), RGBA8, S(l)
+    uint32_t l4_mip_stride[LSFG_NPU_L4_LEVELS];
+    uint8_t *l4_out[LSFG_NPU_L4_OUTS];                 // the images pass 404 reads (LSFG_NPU_L4_FLOW_A ..); NULL: not wanted
+    uint32_t l4_out_stride[LSFG_NPU_L4_OUTS];
 } lsfg_npu_xfer;
 
 typedef struct {
@@ -70,9 +78,9 @@ const lsfg_npu_msg *lsfg_npu_pipe_layout(const lsfg_npu_pipe *p);   // READY lay
 size_t lsfg_npu_pipe_gen_cap(const lsfg_npu_pipe *p);   // generated frames a game frame it can give: 1, or more with a service that offers the timestamps (AGAIN)
 void lsfg_npu_pipe_drop(lsfg_npu_pipe *p, const char *why, int only);   // after a late or failed answer: closed, asked again later
 void lsfg_npu_pipe_close(lsfg_npu_pipe *p);                             // quietly (the chain goes away, the mode is switched off): asked again at once
-// How the engine is reached: fn(ctx, w, h) gives a connected client (lsfg_npu_local_open), or NULL: not now. Set from the present thread before the first
+// How the engine is reached: fn(ctx, w, h, model) gives a connected client (lsfg_npu_local_open), or NULL: not now. Set from the present thread before the first
 // lsfg_npu_pipe_service; without it no engine is ever found.
-typedef lsfg_npu *(*lsfg_npu_connect_fn)(void *ctx, uint32_t w, uint32_t h);
+typedef lsfg_npu *(*lsfg_npu_connect_fn)(void *ctx, uint32_t w, uint32_t h, uint32_t model);
 void lsfg_npu_pipe_set_connect(lsfg_npu_pipe *p, lsfg_npu_connect_fn fn, void *ctx);
 
 // The worker

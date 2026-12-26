@@ -8,6 +8,7 @@
 #include "lsfg_shaders.hpp"
 
 #include <algorithm>
+#include <utility>
 
 namespace lsfg {
 
@@ -19,11 +20,24 @@ constexpr uint32_t DESCRIPTOR_SETS_PER_SLOT = 112;
     return i >= LSFG_FIRST_DELTA_LEVEL && i <= LSFG_LAST_DELTA_LEVEL;
 }
 
+// Four flows, six blend images and the menu mask, in the order LSFG 4's generate pass reads them.
+[[nodiscard]] constexpr VkFormat Lsfg4MotionFormat(size_t i) {
+    return i < 4 ? VK_FORMAT_R16G16_SFLOAT
+         : i < LSFG4_MOTION_IMAGES - 1 ? VK_FORMAT_R16_SFLOAT
+                                       : VK_FORMAT_R8_UNORM;
+}
+[[nodiscard]] constexpr uint32_t Lsfg4MotionShift(size_t i) {
+    return i < LSFG4_MOTION_IMAGES - 1 ? 2 : 1;
+}
+
 }
 
 LsfgChain::LsfgChain(const Device& device, const LsfgShaders& shaders, VkExtent2D extent,
-                     VkFormat format, float flow_scale, VkExtent2D flow_override, bool npu_only)
-    : resources{device, flow_scale}, owner{device.Handle()}, npu_only_{npu_only} {
+                     VkFormat format, float flow_scale, VkExtent2D flow_override, bool npu_only,
+                     bool lsfg4)
+    : resources{device, flow_scale, lsfg4, format == VK_FORMAT_R16G16B16A16_SFLOAT},
+      owner{device.Handle()}, npu_only_{npu_only}, lsfg4_{lsfg4} {
+    if (lsfg4 && !npu_only) return;
     descriptor_pool = CreateLsfgDescriptorPool(
         device, FIXED_DESCRIPTOR_SETS +
                     DESCRIPTOR_SETS_PER_SLOT * static_cast<uint32_t>(LSFG_GENERATION_SLOTS));
@@ -35,7 +49,7 @@ LsfgChain::LsfgChain(const Device& device, const LsfgShaders& shaders, VkExtent2
     }
 
     mipmaps = LsfgMipmaps(device, shaders, resources, descriptor_pool, frames, flow_scale,
-                          flow_override, npu_only);
+                          flow_override, npu_only, lsfg4);
     if (!mipmaps.Valid()) return;
 
     if (npu_only) {
@@ -44,12 +58,20 @@ LsfgChain::LsfgChain(const Device& device, const LsfgShaders& shaders, VkExtent2
             ((flow.width + 1u) / 2u + 1u) / 2u,
             ((flow.height + 1u) / 2u + 1u) / 2u,
         };
-        for (auto& img : npu_motion) {
-            img = LsfgImage(device, mot_extent, LSFG_MOTION_FORMAT);
-            if (!img.Valid()) return;
+        const size_t images = lsfg4 ? LSFG4_MOTION_IMAGES : 3;
+        std::vector<LsfgImage*> motion;
+        npu_motion.reserve(images);
+        for (size_t i = 0; i < images; ++i) {
+            const VkExtent2D size = lsfg4
+                ? VkExtent2D{Lsfg4LevelSize(flow.width, Lsfg4MotionShift(i)),
+                             Lsfg4LevelSize(flow.height, Lsfg4MotionShift(i))}
+                : mot_extent;
+            motion.push_back(&npu_motion.emplace_back(
+                device, size, lsfg4 ? Lsfg4MotionFormat(i) : LSFG_MOTION_FORMAT));
+            if (!npu_motion.back().Valid()) return;
         }
         generate = LsfgGenerate(device, shaders, resources, descriptor_pool, frames,
-                                npu_motion[0], npu_motion[1], npu_motion[2]);
+                                std::move(motion), lsfg4);
         if (!generate.Valid()) return;
         valid = true;
         return;
@@ -88,9 +110,9 @@ LsfgChain::LsfgChain(const Device& device, const LsfgShaders& shaders, VkExtent2
     }
 
     generate = LsfgGenerate(device, shaders, resources, descriptor_pool, frames,
-                            gamma[LSFG_MIP_LEVELS - 1].Output(),
-                            delta[LSFG_DELTA_INSTANCES - 1].Output1(),
-                            delta[LSFG_DELTA_INSTANCES - 1].Output2());
+                            {&gamma[LSFG_MIP_LEVELS - 1].Output(),
+                             &delta[LSFG_DELTA_INSTANCES - 1].Output1(),
+                             &delta[LSFG_DELTA_INSTANCES - 1].Output2()});
     if (!generate.Valid()) return;
 
     valid = true;
@@ -102,7 +124,8 @@ bool LsfgChain::MakeQueue(const Device& device, const LsfgShaders& shaders, VkFo
         const uint32_t queue_sets = static_cast<uint32_t>(
             queue_frames.size() * 2 +
             LSFG_GENERATION_SLOTS * LsfgGenerate::kQueueFlights * LsfgGenerate::kQueueTargets);
-        queue_pool = CreateLsfgDescriptorPool(device, queue_sets);
+        queue_pool = CreateLsfgDescriptorPool(
+            device, queue_sets, queue_sets * static_cast<uint32_t>(2 + MotionImages()));
         if (!queue_pool) return false;
         bool ok = true;
         for (size_t pair = 0; pair < queue_frames.size() && ok; ++pair) {
@@ -113,7 +136,7 @@ bool LsfgChain::MakeQueue(const Device& device, const LsfgShaders& shaders, VkFo
             if (!ok) break;
             queue_mipmaps[pair] = LsfgMipmaps(device, shaders, resources, queue_pool,
                                               queue_frames[pair], 1.0f, mipmaps.Output(0).Extent(),
-                                              allow_linear);
+                                              allow_linear, lsfg4_);
             if (!queue_mipmaps[pair].Valid()) ok = false;
         }
         if (!ok) {

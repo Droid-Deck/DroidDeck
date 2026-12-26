@@ -6,7 +6,10 @@ import subprocess
 import tempfile
 import unittest
 
-from test_vk_terminal_callers import vulkan_include
+if __package__:
+    from .test_vk_terminal_callers import vulkan_include
+else:
+    from test_vk_terminal_callers import vulkan_include
 
 LSFG = Path(__file__).resolve().parents[2] / 'app/src/main/cpp/framegen/lsfg'
 
@@ -75,7 +78,8 @@ namespace lsfg {
 class LsfgShaders;
 class LsfgChain {
 public:
-    LsfgImage flow[2][7], motion[3], input[2], queued[6], levels[6][7];
+    LsfgImage flow[2][7], motion[11], input[2], queued[6], levels[6][7];
+    bool lsfg4{};
     uint64_t shown{};
     uint32_t queueDrops{};
     bool linearMips{}, linearQueuedMips{};
@@ -93,12 +97,32 @@ public:
         linearQueuedMips = true;
         for (int i = 0; i < 6; i++)
             for (int l = 0; l < 7; l++) {
-                uint32_t w = levels[i][l].extent.width, h = levels[i][l].extent.height;
+                uint32_t w = levels[i][l].extent.width * (lsfg4 ? 4 : 1), h = levels[i][l].extent.height;
                 levels[i][l].linearHost = true;
                 levels[i][l].rowPitch = (w + 63u) & ~63u;
                 levels[i][l].linearBuf.assign((size_t)levels[i][l].rowPitch * h, (uint8_t)(0x40 + i));
             }
     }
+    // LSFG 4's images for a flow of w x h: levels rounded up, and the 11 the generate pass reads.
+    void UseLsfg4(uint32_t w, uint32_t h) {
+        lsfg4 = true;
+        const auto up = [](uint32_t v, int l) { return std::max(1u, (v + (1u << l) - 1) >> l); };
+        for (int l = 0; l < 7; l++) {
+            const VkExtent2D size{up(w, l), up(h, l)};
+            for (int s = 0; s < 2; s++) flow[s][l].extent = size;
+            flow[0][l].id = 1000 + l;
+            for (int i = 0; i < 6; i++) {
+                levels[i][l].extent = size;
+                levels[i][l].id = 2000 + 10 * i + l;
+            }
+        }
+        for (int i = 0; i < 11; i++) {
+            motion[i].extent = {up(w, i < 10 ? 2 : 1), up(h, i < 10 ? 2 : 1)};
+            motion[i].id = 3000 + i;
+        }
+    }
+    bool IsLsfg4() const { return lsfg4; }
+    size_t MotionImages() const { return lsfg4 ? 11 : 3; }
     LsfgImage& FlowLevel(size_t l, size_t s = 0) { return flow[linearMips ? (s % 2) : 0][l]; }
     bool HasLinearMips() const { return linearMips; }
     bool HasLinearQueuedMips() const { return linearQueuedMips; }
@@ -191,6 +215,30 @@ class LsfgNpuQueueTest(unittest.TestCase):
 
     def test_tier1_linear_r8_mipmaps_skip_copy_to_buffer(self):
         self.check('linear_mips')
+
+    def test_lsfg4_images_reach_the_service_and_its_answer_every_generated_frame(self):
+        self.check('lsfg4')
+
+    def test_lsfg4_reads_linear_mipmaps_in_place(self):
+        self.check('lsfg4_linear')
+
+    def test_lsfg4_frames_that_are_not_queued(self):
+        self.check('lsfg4_waited')
+
+    def test_lsfg4_and_lsfg31_never_share_an_engine(self):
+        self.check('lsfg4_switch')
+
+    def test_lsfg4_does_not_inherit_a_refusal_of_lsfg31(self):
+        self.check('lsfg4_refused')
+
+    def test_lsfg4_has_no_tier2_and_no_hud_hold(self):
+        self.check('lsfg4_tier1')
+
+    def test_lsfg4_images_of_another_size_are_refused(self):
+        self.check('lsfg4_shape')
+
+    def test_the_dll_is_checked_for_the_model_in_use(self):
+        self.check('lsfg4_dll')
 
     def test_tier2_submit_take_and_forget_fd(self):
         self.check('tier2')

@@ -150,14 +150,15 @@ class FrameGenMenuTest {
         }
     }
 
-    @Test fun lsfg4HidesFlowAndNpuEvenWithoutTheNewShadersInBothLayouts() {
+    @Test fun lsfg4ShowsFlowOnlyOnTheNpuAndNeverTheHudHoldInBothLayouts() {
         FrameGen.setLsfgModel(context, FrameGen.LSFG_MODEL_4)
         val legacy = mutableStateOf(false)
+        val onNpu = mutableStateOf(false)
         compose.setContent {
             DroidDeckTheme {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     FrameGenMenu(
-                        mode = FrameGen.Mode(FrameGen.ENGINE_LSFG, 2, npu = true, npuHudHold = true),
+                        mode = FrameGen.Mode(FrameGen.ENGINE_LSFG, 2, npu = onNpu.value, npuHudHold = true),
                         lossless = Lossless.State(owned = true, ready = true),
                         onPick = {},
                         legacyButtons = legacy.value,
@@ -167,13 +168,14 @@ class FrameGenMenuTest {
         }
 
         val hint = context.getString(R.string.lsfg_flow_scale_hint)
-        listOf(false, true).forEach { legacyButtons ->
-            compose.runOnIdle { legacy.value = legacyButtons }
-            FrameGen.LSFG_FLOW_PERCENTS.forEach { percent ->
-                compose.onNodeWithText(context.getString(R.string.lsfg_flow_scale, percent)).assertDoesNotExist()
+        for (legacyButtons in listOf(false, true)) for (npu in listOf(false, true)) {
+            compose.runOnIdle {
+                legacy.value = legacyButtons
+                onNpu.value = npu
             }
-            compose.onNodeWithText(hint).assertDoesNotExist()
-            compose.onNodeWithTag("setting-lsfg-npu").assertDoesNotExist()
+            val flow = FrameGen.LSFG_FLOW_PERCENTS.map { context.getString(R.string.lsfg_flow_scale, it) } + hint
+            flow.forEach { compose.onNodeWithText(it).run { if (npu) assertExists() else assertDoesNotExist() } }
+            compose.onNodeWithTag("setting-lsfg-npu").assertExists()
             compose.onNodeWithTag("setting-lsfg-npu-hud-hold").assertDoesNotExist()
             compose.onNodeWithText(context.getString(R.string.lsfg_model_title)).assertExists()
         }
@@ -198,9 +200,12 @@ class FrameGenMenuTest {
         val hud = compose.onNodeWithTag("setting-lsfg-npu-hud-hold")
         npu.assertExists()
         hud.assertExists()
+        val answered = "status ${LsfgNpu.NO_TRANSPORT}"
+        compose.waitUntil(10_000) { LsfgNpu.report(context) == answered }
         compose.runOnIdle { FrameGen.setLsfgModel(context, FrameGen.LSFG_MODEL_4) }
-        npu.assertDoesNotExist()
+        npu.assertExists()
         hud.assertDoesNotExist()
+        compose.waitUntil(10_000) { LsfgNpu.report(context) == answered }
         compose.onNodeWithTag("setting-lsfg-model").performScrollTo().performClick()
         npu.assertExists()
         hud.assertExists()

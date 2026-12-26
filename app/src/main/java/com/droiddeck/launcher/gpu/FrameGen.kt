@@ -161,14 +161,13 @@ object FrameGen {
     fun label(context: Context, mode: Mode): String = when {
         mode.engine == ENGINE_DDFG -> context.getString(R.string.frame_gen_ddfg, mode.multiplier)
         mode.engine == ENGINE_LSFG && mode.target > 0 ->
-            context.getString(R.string.frame_gen_lsfg_adaptive, mode.target) + npuTag(context, mode)
-        mode.engine == ENGINE_LSFG -> context.getString(R.string.frame_gen_lsfg, mode.multiplier) + npuTag(context, mode)
+            context.getString(R.string.frame_gen_lsfg_adaptive, mode.target) + npuTag(mode)
+        mode.engine == ENGINE_LSFG -> context.getString(R.string.frame_gen_lsfg, mode.multiplier) + npuTag(mode)
         mode.engine == ENGINE_ZEROFG -> context.getString(R.string.frame_gen_zerofg, mode.multiplier)
         else -> context.getString(R.string.frame_gen_off)
     }
 
-    private fun npuTag(context: Context, mode: Mode) =
-        if (mode.npu && lsfgModel(context) != LSFG_MODEL_4) " · NPU" else ""
+    private fun npuTag(mode: Mode) = if (mode.npu) " · NPU" else ""
 
     data class PreparedApply internal constructor(
         val mode: Mode,

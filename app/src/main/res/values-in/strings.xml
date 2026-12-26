@@ -70,7 +70,7 @@
     <string name="lsfg_npu_hud_hold_hint">Melindungi elemen HUD statis dari distorsi menggunakan model neural BacterIA di NPU.</string>
     <string name="lsfg_flow_scale">Skala aliran %1$d%%</string>
     <string name="lsfg_flow_scale_hint">Berlaku untuk semua game. Nilai lebih tinggi menampilkan lebih sedikit artefak dan memakai lebih banyak GPU</string>
-    <string name="lsfg_model_hint">Model pembuatan frame terbaru dari Lossless Scaling, dengan ghosting lebih sedikit pada gerakan cepat. Berlaku untuk semua game. Hanya berjalan di GPU.</string>
+    <string name="lsfg_model_hint">Model pembuatan frame terbaru dari Lossless Scaling, dengan ghosting lebih sedikit pada gerakan cepat. Berlaku untuk semua game.</string>
     <string name="lsfg_model_needs_update">Memerlukan Lossless Scaling 3.3 atau yang lebih baru. Perbarui di Steam.</string>
     <string name="hud_fg_unsupported">%1$s: tidak didukung</string>
     <string name="hud_fg_failed">%1$s: mesin gagal</string>
