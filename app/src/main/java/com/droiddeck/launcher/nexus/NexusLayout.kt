@@ -119,11 +119,17 @@ object NexusLayout {
         val manifests = files.filter { it.substringAfterLast('/').lowercase() in layout.manifests }
         if (manifests.isEmpty()) return null
         // A folder with a manifest inside another mod's folder is part of that mod (content packs bundled with it).
-        val roots = manifests.map { it.substringBeforeLast('/', "") }.sortedBy { it.length }
+        val roots = manifests.map { it.substringBeforeLast('/', "") }.distinct().sortedBy { it.length }
             .fold(emptyList<String>()) { kept, dir -> if (kept.any { it.isEmpty() || dir.startsWith("$it/") }) kept else kept + dir }
+        val shared = roots.groupingBy { it.substringAfterLast('/').lowercase() }.eachCount().filterValues { it > 1 }.keys
         return files.mapNotNull { path ->
             val root = roots.firstOrNull { it.isEmpty() || path.startsWith("$it/") } ?: return@mapNotNull null
-            val name = if (root.isEmpty()) archiveName.substringBeforeLast('.').substringBefore('-').trim().ifEmpty { "Mod" } else root.substringAfterLast('/')
+            val last = root.substringAfterLast('/')
+            val name = when {
+                root.isEmpty() -> archiveName.substringBeforeLast('.').substringBefore('-').trim().ifEmpty { "Mod" }
+                last.lowercase() in shared -> root.replace('/', '-')
+                else -> last
+            }
             path to "${layout.dir}/$name/" + if (root.isEmpty()) path else path.removePrefix("$root/")
         }.toMap()
     }

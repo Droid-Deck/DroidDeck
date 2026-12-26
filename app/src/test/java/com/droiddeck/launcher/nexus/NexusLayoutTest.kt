@@ -68,6 +68,24 @@ class NexusLayoutTest {
     }
 
     @Test
+    fun modsWithTheSameFolderNameStayApart() {
+        for ((domain, dir) in listOf("fieldsofmistria" to "mods", "stardewvalley" to "Mods")) {
+            val placed = files(domain, "Day/Lamp/manifest.json", "Night/lamp/manifest.json", "Night/lamp/a.png", "Night/Chair/manifest.json")
+            assertEquals(
+                mapOf(
+                    "Day/Lamp/manifest.json" to "$dir/Day-Lamp/manifest.json",
+                    "Night/lamp/manifest.json" to "$dir/Night-lamp/manifest.json",
+                    "Night/lamp/a.png" to "$dir/Night-lamp/a.png",
+                    "Night/Chair/manifest.json" to "$dir/Chair/manifest.json",
+                ),
+                placed,
+            )
+        }
+        val both = files("fieldsofmistria", "Pack/Lamp/manifest.toml", "Pack/Lamp/manifest.json")
+        assertEquals(setOf("mods/Lamp/manifest.toml", "mods/Lamp/manifest.json"), both.values.toSet())
+    }
+
+    @Test
     fun aProgramWithoutAManifestStaysInTheGameFolder() {
         assertEquals("Installer.exe", files("fieldsofmistria", "Installer.exe", archive = "Installer-12-1.zip")["Installer.exe"])
         assertEquals("manifest.toml", files("stardewvalley", "manifest.toml")["manifest.toml"])
