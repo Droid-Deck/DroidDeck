@@ -378,6 +378,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var desktopKeyboardButton: com.droiddeck.launcher.input.DesktopKeyboardButton? = null
     private var lastUserPressMs = 0L
     private var topTakenBackAt = 0L
+    private var topLostAt = 0L
     private var keepTopShownAt = 0L
     private var topResumed = true
     private val topBackRetry = Runnable { takeTopBack() }
@@ -6434,7 +6435,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val focused = secondScreenPresentation?.window?.decorView?.hasWindowFocus() == true
         secondScreenPresentation?.closeControls()
         secondScreenPresentation = null
-        if (focused && started) com.droiddeck.launcher.ui.SessionTyping.returnFocus(this, taskId)
+        if (focused && started && !pipUi) com.droiddeck.launcher.ui.SessionTyping.returnFocus(this, taskId)
         else com.droiddeck.launcher.ui.SessionTyping.close()
         // Focus leaves the other display only after the panel is gone, too late for the call above to bring it back.
         dockedMenuClosedAt = SystemClock.uptimeMillis()
@@ -8017,6 +8018,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
         super.onTopResumedActivityChanged(isTopResumedActivity)
         topResumed = isTopResumedActivity
+        if (!isTopResumedActivity) topLostAt = SystemClock.uptimeMillis()
         uiHandler.removeCallbacks(topBackRetry)
         takeTopBack()
         if (!isTopResumedActivity) focusLeftForOtherDisplay()
@@ -8054,7 +8056,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun takeTopBack() {
         if (topResumed || !resumed || pipUi || (!SessionState.running && !com.droiddeck.launcher.session.KeepTopActivity.up) ||
             com.droiddeck.launcher.ui.SessionTyping.focused) return
-        val wait = topTakenBackAt + 250L - SystemClock.uptimeMillis()
+        val wait = com.droiddeck.launcher.session.SessionVisibilityPolicy.topTakeBackDelayMs(
+            SystemClock.uptimeMillis(), topLostAt, topTakenBackAt, SessionState.pageOpenedAt)
         if (wait > 0) {
             uiHandler.postDelayed(topBackRetry, wait)
             return
@@ -8091,6 +8094,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     override fun onPause() {
         SessionState.freezeScreen = null
+        SessionState.pageClosed()
         uiHandler.removeCallbacks(questSteamVrRequest)
         uiHandler.removeCallbacks(topBackRetry)
         cancelFocusReclaim()
