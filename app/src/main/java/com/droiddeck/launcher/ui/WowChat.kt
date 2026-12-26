@@ -47,6 +47,7 @@ class WowChat(
     private val onCancel: () -> Unit,
     private val readField: ((String?) -> Unit) -> Unit = {},
     private val returnField: () -> Unit = {},
+    private val moveDraft: (String, Boolean) -> Unit = { _, _ -> },
 ) {
     var request by mutableStateOf<TypingRequest?>(null)
         private set
@@ -61,6 +62,8 @@ class WowChat(
     private var recognizer: SpeechRecognizer? = null
     private var spokenBase = ""
     private var fieldRead = false
+    private var fieldText = ""
+    private var readingField = false
 
     val open: Boolean get() = request != null || asking
 
@@ -90,9 +93,13 @@ class WowChat(
         SessionPrefs.setWowChatInput(context, mode)
         remembered = SessionPrefs.wowChatInput(context)
         if (mode != SessionPrefs.WOW_CHAT_GAME) return
-        val wasOpen = request != null
+        val draft = request?.value?.text ?: return
+        val edited = draft != fieldText
+        val replace = fieldRead
+        val reading = readingField
         finish()
-        if (wasOpen) returnField()
+        // The guest types a line break as Enter, which would send the draft.
+        if (edited) moveDraft(draft.replace(LINE_BREAKS, " "), replace) else if (reading) returnField()
     }
 
     fun dismissChoice() {
@@ -117,10 +124,14 @@ class WowChat(
         if (mode == SessionPrefs.WOW_CHAT_VOICE && !voice) Toast.makeText(context, R.string.wow_chat_voice_unavailable, Toast.LENGTH_SHORT).show()
         val opened = TypingRequest(TextFieldValue(""), ImeOptions(singleLine = true, imeAction = ImeAction.Send), {}, {})
         fieldRead = false
+        fieldText = ""
+        readingField = true
         request = opened
         readField { text ->
+            if (request === opened) readingField = false
             if (request === opened && !text.isNullOrEmpty() && opened.value.text.isEmpty()) {
                 fieldRead = true
+                fieldText = text
                 opened.value = TextFieldValue(text, TextRange(text.length))
                 if (recognizer != null) spokenBase = "${text.trimEnd()} "
             }
@@ -176,6 +187,7 @@ class WowChat(
     }
 
     companion object {
+        private val LINE_BREAKS = Regex("[\\r\\n]+")
         private val PROGRAM = Regex("wow[\\w-]*\\.exe", RegexOption.IGNORE_CASE)
 
         fun isWow(program: String?): Boolean = program != null && PROGRAM.matches(program)
