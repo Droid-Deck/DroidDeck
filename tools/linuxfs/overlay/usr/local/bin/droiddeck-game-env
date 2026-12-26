@@ -1020,6 +1020,7 @@ DS_FIXED = bytes.fromhex("e9a600000090")
 def death_stranding_allocator(app_id, exe):
     # The game's bundled mimalloc tries one random address between 4 and 8 TiB and never falls back,
     # but a 39-bit kernel cannot map anything above 512 GiB. Jumping straight to its aligned path avoids it.
+    exe = store_game_exe(exe)
     name = os.path.basename(exe).lower()
     if name not in DS_BUILDS or name == "ds.exe" and app_id not in DS_APP_IDS:
         return False

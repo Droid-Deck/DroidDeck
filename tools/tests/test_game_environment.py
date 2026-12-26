@@ -609,6 +609,16 @@ class DeathStrandingAllocatorTest(unittest.TestCase):
         self.assertEqual(b"<" + MODULE["DS_WINDOW"] + MODULE["DS_FIXED"] + b">", self.read_tail(path))
         self.assertEqual((False, ""), self.run_fix(path, "3703311242"))
 
+    def test_the_other_stores_build_is_found_through_its_launcher(self):
+        path = self.make_exe(name="DeathStranding.exe")
+        folder = os.path.dirname(path)
+        launcher = os.path.join(folder, MODULE["STORE_LAUNCHER"])
+        for name, text in ((launcher, "@echo off"), (os.path.join(folder, MODULE["STORE_SIDECAR"]), json.dumps({"exe": "DeathStranding.exe"}))):
+            with open(name, "w", encoding="utf-8") as out:
+                out.write(text)
+        self.assertTrue(self.run_fix(launcher, "3703311242")[0])
+        self.assertEqual(b"<" + MODULE["DS_WINDOW"] + MODULE["DS_FIXED"] + b">", self.read_tail(path))
+
     def test_the_other_stores_build_needs_its_own_size_and_code(self):
         size = MODULE["DS_BUILDS"]["ds.exe"][0]
         for changes in ({"size": size}, {"window": bytes(len(MODULE["DS_WINDOW"]))}, {"tail": bytes.fromhex("0f85a6000000")}):
