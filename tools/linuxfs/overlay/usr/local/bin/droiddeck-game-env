@@ -1054,6 +1054,8 @@ def win_components(compat, app_id, proton=None, env=None, program=None):
         module = runpy.run_path(str(Path(__file__).resolve().parent / "droiddeck-wincomponents"))
         waited = module["wait_for_pending"](app_id)
         lock = prefix_lock(compat)
+        if not registry_settled(Path(compat) / "pfx", env or os.environ):
+            raise OSError("registry waits for a repair")
         note_components(compat, False)
         names, notes = module["apply"](compat.rstrip("/"), app_id, wait=lambda *_: waited, proton=proton, env=env or os.environ,
                                          program=store_game_exe(program) if program else None)
@@ -3214,6 +3216,10 @@ def readable_hives(pfx):
     return all(data is None or whole_hive(data) for data in found)
 
 
+def registry_settled(pfx, env):
+    return not (pfx / HIVE_REPAIR).exists() and (readable_hives(pfx) or not _wineserver_running(pfx, env))
+
+
 def guard_registry(prefix_path, proton, env, keep=False):
     lock = prefix_lock(prefix_path)
     if lock is None:
@@ -3235,7 +3241,7 @@ def guard_registry(prefix_path, proton, env, keep=False):
             return False
     finally:
         os.close(lock)
-    return not (pfx / HIVE_REPAIR).exists() and (readable_hives(pfx) or not _wineserver_running(pfx, env))
+    return registry_settled(pfx, env)
 
 
 def heal_prefix(prefix_path, proton, env):

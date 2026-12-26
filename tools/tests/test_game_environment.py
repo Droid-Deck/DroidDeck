@@ -7289,6 +7289,23 @@ class UnreadableRegistryTest(unittest.TestCase):
         self.assertEqual([("wait", False), ("apply", True, "waited")], seen)
         self.assertFalse(locked())
 
+    def test_components_wait_when_another_launch_leaves_a_repair_behind_before_the_prefix_is_locked(self):
+        applied = []
+        journal = self.pfx / MODULE["HIVE_REPAIR"]
+        module = {"wait_for_pending": lambda _: journal.write_bytes(b"left") and True,
+                  "apply": lambda *a, **k: applied.append(a) or ([], []), "overrides_value": lambda names: "d3d9=n"}
+        self.hives(self.GOOD)
+        with mock.patch.object(MODULE["win_components"].__globals__["runpy"], "run_path", return_value=module), \
+                contextlib.redirect_stderr(io.StringIO()) as said:
+            self.assertIsNone(MODULE["win_components"](str(self.compat), "1"))
+            self.assertIn("registry waits for a repair", said.getvalue())
+            self.assertFalse((self.pfx / MODULE["COMPONENTS_UNFINISHED"]).exists())
+            self.assertEqual([], applied)
+            journal.unlink()
+            module["wait_for_pending"] = lambda _: True
+            self.assertEqual("d3d9=n", MODULE["win_components"](str(self.compat), "1"))
+        self.assertEqual(1, len(applied))
+
     def test_components_wait_when_the_unfinished_mark_cannot_be_written(self):
         applied = []
         module = {"wait_for_pending": lambda _: True, "apply": lambda *a, **k: applied.append(a) or ([], []),
