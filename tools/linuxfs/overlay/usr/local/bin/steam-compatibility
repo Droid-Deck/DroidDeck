@@ -1021,25 +1021,25 @@ fi
 [ -z "$stopped" ] || exit 143
 # This launcher's pid and start time (/proc/<pid>/stat field 22): while that process lives, the game is being played.
 playing=$(sed 's/.*) //' "/proc/$$/stat" 2>/dev/null | cut -d' ' -f20)
+marker="$data/logs/windows-cloud.playing.$$.$playing"
 launching() {
-  [ -z "$playing" ] || [ -z "${SteamAppId:-}" ] || : > "$data/logs/windows-cloud.playing.$$.$playing"
+  { [ -n "$playing" ] && [ -n "${SteamAppId:-}" ] && : > "$marker"; } 2>/dev/null || return 0
   if [ -n "${DD_LAUNCH_DIR:-}" ] && [ -s "$data/windows-cloud/account" ]; then
     printf %s "$data" > "$DD_LAUNCH_DIR/machlator-cloud-pending"
   fi
 }
 play "$@"
-[ -z "$playing" ] || [ -f "$data/logs/windows-cloud.playing.$$.$playing" ] || exit "$rc"
 game_rc=$rc
 # Steam stops this launcher together with the game, so the saves are not sent from here: the session's Steam helper
 # sees that the launcher a windows-cloud.playing file names is gone, however it ended, and runs the sync. That helper
 # follows only folders whose account a sync has written down; without it, or for another folder, the sync runs here,
 # and a stop can end it.
 stopped=
-if [ -s "$data/windows-cloud/account" ] && pgrep -f droiddeck-steam-compat > /dev/null 2>&1; then
+if [ -f "$marker" ] && [ -s "$data/windows-cloud/account" ] && pgrep -f droiddeck-steam-compat > /dev/null 2>&1; then
   exit "$game_rc"
 fi
 windows_cloud
-[ "$rc" != 0 ] || rm -f "$data/logs/windows-cloud.playing.$$.$playing"
+[ "$rc" != 0 ] || rm -f "$marker"
 exit "$game_rc"
 """.replace("@RUNTIME@", MAC_RUNTIME)
 

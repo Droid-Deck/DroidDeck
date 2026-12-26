@@ -486,6 +486,17 @@ class MachlatorToolTest(unittest.TestCase):
         (data / "windows-cloud" / "account").write_text("76561198000000001")
         self.assertEqual(play(True), (True, 5), "only the sync before the game; the file is the helper's to act on")
         self.assertEqual((self.tmp / "machlator-cloud-pending").read_text(), str(data))
+        with self.subTest("the file cannot be made"):
+            (self.tmp / "machlator-cloud-pending").unlink()
+            text = launcher.read_text()
+            self.assertIn('marker="$data/logs/', text)
+            launcher.write_text(text.replace('marker="$data/logs/', 'marker="/nonexistent/'))
+            self.make_runtime('#!/bin/sh\ntouch %s/played\n' % self.tmp)
+            before = len((self.tmp / "cloud.log").read_text().splitlines())
+            subprocess.run([str(launcher), "run", "/games/x.app"], env=dict(env, PATH=self.steam_helper(True)), check=True)
+            self.assertTrue((self.tmp / "played").is_file())
+            self.assertEqual(before + 2, len((self.tmp / "cloud.log").read_text().splitlines()))
+            self.assertFalse((self.tmp / "machlator-cloud-pending").exists())
 
     def test_launcher_ends_with_the_games_exit_code(self):
         if shutil.which("bash") is None or os.name == "nt":
