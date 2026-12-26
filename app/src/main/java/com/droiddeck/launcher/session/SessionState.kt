@@ -5,6 +5,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 
 object SessionState {
     @Volatile
@@ -88,8 +92,35 @@ object SessionState {
     val startLock = Any()
     val launchLock = Any()
 
-    @Volatile
-    var running = false
+    private data class ThawState(
+        val running: Boolean = false,
+        val endListener: ((Int) -> Unit)? = null,
+        val slot: String? = null,
+    ) {
+        val launcherSlot get() = slot?.takeUnless { running || endListener != null }
+    }
+
+    private val thawState = MutableStateFlow(ThawState())
+    internal val launcherThawSlot = thawState.map { it.launcherSlot }
+
+    var running: Boolean
+        get() = thawState.value.running
+        set(value) { thawState.update { it.copy(running = value) } }
+
+    var endListener: ((Int) -> Unit)?
+        get() = thawState.value.endListener
+        set(value) { thawState.update { it.copy(endListener = value) } }
+
+    var autoThawSlot: String?
+        get() = thawState.value.slot
+        set(value) { thawState.update { it.copy(slot = value) } }
+
+    fun consumeAutoThawSlot(): String? = thawState.getAndUpdate { it.copy(slot = null) }.slot
+
+    internal fun consumeLauncherThawSlot(): String? = thawState.getAndUpdate {
+        if (it.launcherSlot == null) it else it.copy(slot = null)
+    }.launcherSlot
+
     /** Zoom level retained across activity recreation for the active session. */
     @Volatile
     var gameZoom = 1.0f
@@ -109,6 +140,8 @@ object SessionState {
     var manualPause by mutableStateOf(false)
     /** The session is being saved to storage (SessionSnapshots). */
     var savingSnapshot by mutableStateOf(false)
+    var automaticSnapshot by mutableStateOf(false)
+
     /** How far the save has got, 0..1, and whether it finished (until the session it ended is gone). */
     var snapshotProgress by mutableStateOf(0f)
     var snapshotSealed by mutableStateOf(false)
@@ -243,9 +276,6 @@ object SessionState {
 
     @Volatile
     var fakeInputDir: File? = null
-
-    @Volatile
-    var endListener: ((Int) -> Unit)? = null
 
     var closeEndedScreen: (() -> Unit)? = null
 

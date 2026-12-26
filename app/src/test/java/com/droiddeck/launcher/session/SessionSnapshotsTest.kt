@@ -14,6 +14,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.File
+import java.io.OutputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33])
@@ -26,17 +29,22 @@ class SessionSnapshotsTest {
     }
 
     @After fun tearDown() {
+        SessionSnapshots.clearFrames()
+        SessionSnapshots.held = null
         SessionSnapshots.rename = { from, to -> from.renameTo(to) }
         SessionSnapshots.endSave(base, "fA")
         base.deleteRecursively()
     }
 
-    private fun slot(id: String, savedAt: Long, marker: String = "old", gameId: String? = null) = File(base, id).apply {
+    private fun slot(id: String, savedAt: Long, marker: String = "old", gameId: String? = null, auto: Boolean = false) = File(base, id).apply {
         mkdirs()
         File(this, "set").writeText(marker)
         File(this, "meta.json").writeText(
             JSONObject().put("build", com.droiddeck.launcher.BuildConfig.SOURCE_COMMIT).put("savedAt", savedAt)
-                .apply { if (gameId != null) put("gameId", gameId) }.toString(),
+                .apply {
+                    if (gameId != null) put("gameId", gameId)
+                    if (auto) put("auto", true)
+                }.toString(),
         )
     }
 
@@ -95,12 +103,12 @@ class SessionSnapshotsTest {
     @Test fun aSaveThatCannotBePutInPlaceKeepsTheOneItWasToReplace() {
         slot("fA", 1L)
         SessionSnapshots.rename = { from, to -> from.name != "fA.new" && from.renameTo(to) }
-        assertFalse(place("fA")!!.untouched)
+        assertTrue(place("fA")!!.untouched)
         assertEquals("old", File(base, "fA/set").readText())
         assertEquals(1L, SessionSnapshots.saved(app, "fA")?.savedAt)
         assertEquals(listOf("fA"), base.list()!!.toList())
         SessionSnapshots.rename = { from, to -> from.name != "fA" && from.renameTo(to) }
-        assertFalse(place("fA")!!.untouched)
+        assertTrue(place("fA")!!.untouched)
         assertEquals("old", File(base, "fA/set").readText())
         assertEquals(listOf("fA"), base.list()!!.toList())
     }
@@ -110,6 +118,51 @@ class SessionSnapshotsTest {
         assertNull(place("fA"))
         assertEquals("new", File(base, "fA/set").readText())
         assertEquals(listOf("fA"), base.list()!!.toList())
+    }
+
+    @Test fun rollingSavesKeepManualHeldAndInProgressSlots() {
+        slot("manual", 1L)
+        slot("older", 2L, auto = true)
+        slot("held", 3L, auto = true)
+        slot("writing", 4L, auto = true)
+        slot("latest", 5L, auto = true)
+        SessionSnapshots.held = "held"
+        SessionSnapshots.beginSave(base, "writing")
+        SessionSnapshots.pruneAutomatic(app, "missing")
+        SessionSnapshots.pruneAutomatic(app, "manual")
+        assertTrue(File(base, "older").exists())
+        SessionSnapshots.pruneAutomatic(app, "latest")
+        assertEquals(setOf("held", "manual", "writing", "latest"), base.list()!!.toSet())
+        SessionSnapshots.endSave(base, "writing")
+        SessionSnapshots.held = null
+        SessionSnapshots.pruneAutomatic(app, "latest")
+        assertEquals(listOf("latest", "manual"), SessionSnapshots.all(app).map { it.id })
+    }
+
+    @Test fun endingAThawedAutomaticSessionConsumesItsSlot() {
+        slot("manual", 1L)
+        slot("auto", 2L, auto = true)
+        val thawed = SessionSnapshots.reserve(app, "auto")
+        assertTrue(thawed!!.auto)
+        SessionSnapshots.markUsed(app)
+        SessionSnapshots.held = null
+        SessionSnapshots.sessionEnded(app, thawed)
+        assertEquals(listOf("manual"), base.list()!!.toList())
+    }
+
+    @Test fun anAutomaticSaveCannotOverwriteAManualSlot() {
+        slot("fA", 1L)
+        val failure = SessionSnapshots.save(app, "fA", 1, 1, null, null, null, auto = true)
+        assertTrue(failure!!.untouched && failure.final)
+        assertEquals(1L, SessionSnapshots.saved(app, "fA")?.savedAt)
+    }
+
+    @Test fun aParentExitAfterRenameLeavesTheEarlierSlotRecoverable() {
+        slot("fA.old", 1L)
+        File(slot("fA", 2L, "new"), "set").delete()
+        SessionSnapshots.sweep(app)
+        assertEquals(1L, SessionSnapshots.saved(app, "fA")?.savedAt)
+        assertEquals("old", File(base, "fA/set").readText())
     }
 
     @Test fun aSlotSetAsideWhenTheAppWasKilledComesBackAtTheNextStart() {
@@ -171,37 +224,68 @@ class SessionSnapshotsTest {
         assertFalse(File(base, "fA.new").exists())
     }
 
-    @Test fun aFinishedSaveOfAFreshSessionIsInPlaceOnceTheSessionEnds() {
+    @Test fun anAbortedSaveCannotBePublishedByALaterSweep() {
+        File(base, "vk").apply { mkdirs(); File(this, "buffer").writeText("gpu") }
         SessionSnapshots.rename = { from, to -> from.name != "fA.new" && from.renameTo(to) }
-        assertFalse(place("fA")!!.untouched)
-        assertNull(SessionSnapshots.saved(app, "fA"))
+        assertTrue(place("fA")!!.untouched)
         SessionSnapshots.rename = { from, to -> from.renameTo(to) }
         SessionSnapshots.sessionEnded(app, null)
-        assertNotNull(SessionSnapshots.saved(app, "fA"))
+        SessionSnapshots.sweep(app)
+        assertNull(SessionSnapshots.saved(app, "fA"))
         assertFalse(File(base, "fA.new").exists())
+        assertEquals("gpu", File(base, "vk/buffer").readText())
     }
 
-    @Test fun aFinishedSaveOfAThawedSessionOutlivesTheSessionsEnd() {
-        for (renamesAgain in listOf(true, false)) {
-            File(slot("fA", 1L), "vk").apply { mkdirs(); File(this, "buffer").writeText("gpu") }
-            val thawed = SessionSnapshots.reserve(app, "fA")
-            java.nio.file.Files.createSymbolicLink(File(base, "vk").toPath(), File(base, "fA/vk").toPath())
-            SessionSnapshots.markUsed(app)
-            SessionSnapshots.rename = { from, to -> from.name != "fA.new" && from.renameTo(to) }
-            assertFalse(place("fA")!!.untouched)
-            if (renamesAgain) SessionSnapshots.rename = { from, to -> from.renameTo(to) }
-            SessionSnapshots.held = null
-            SessionSnapshots.sessionEnded(app, thawed)
-            assertEquals(!renamesAgain, File(base, "fA.new/set").exists())
-            SessionSnapshots.rename = { from, to -> from.renameTo(to) }
-            SessionSnapshots.sweep(app)
-            assertEquals("new", File(base, "fA/set").readText())
-            assertEquals("gpu", File(base, "fA/vk/buffer").readText())
-            assertTrue(SessionSnapshots.saved(app, "fA")!!.savedAt > 1L)
-            SessionSnapshots.sessionEnded(app, thawed)
-            assertNotNull(SessionSnapshots.saved(app, "fA"))
-            assertTrue(SessionSnapshots.purge(app, "fA"))
+    @Test fun cancellingAtCommitRollsBackTheThawedSlotAndKeepsItsGpuPath() {
+        val stage = File(slot("fA", 1L), "vk").apply { mkdirs(); File(this, "buffer").writeText("gpu") }
+        java.nio.file.Files.createSymbolicLink(File(base, "vk").toPath(), stage.toPath())
+        SessionSnapshots.reserve(app, "fA")
+        SessionSnapshots.markUsed(app)
+        val staged = SessionSnapshots.beginSave(base, "fA")
+        dumped("fA")
+        var published = false
+        val failure = SessionSnapshots.place(base, staged, "fA", System.currentTimeMillis(), 1, "42", null, File(base, "fA.input")) {
+            published = File(base, "fA/set").readText() == "new" && File(base, "fA/vk/buffer").readText() == "gpu"
+            false
         }
+        SessionSnapshots.endSave(base, "fA")
+        assertTrue(published)
+        assertTrue(failure!!.untouched)
+        assertEquals("gpu", File(base, "vk/buffer").readText())
+        assertEquals("old", File(base, "fA/set").readText())
+        assertTrue(File(base, "fA.used").exists())
+        assertFalse(File(base, "fA.new").exists())
+        assertFalse(File(base, "fA.old").exists())
+    }
+
+    @Test fun onlyCommittingADifferentSlotRetiresTheThawedOrigin() {
+        val stage = File(slot("fA", 1L), "vk").apply { mkdirs(); File(this, "buffer").writeText("gpu") }
+        File(stage, "subdirectory").mkdir()
+        java.nio.file.Files.createSymbolicLink(File(base, "vk").toPath(), stage.toPath())
+        val origin = SessionSnapshots.reserve(app, "fA")
+        val used = File(base, "fA.used")
+        for (commit in listOf(false, true)) {
+            val staged = SessionSnapshots.beginSave(base, "fB")
+            dumped("fB")
+            val failure = SessionSnapshots.place(base, staged, "fB", System.currentTimeMillis(), 1, "42", null,
+                File(base, "fB.input"), auto = true) {
+                assertFalse(used.exists())
+                commit
+            }
+            SessionSnapshots.endSave(base, "fB")
+            assertEquals(commit, failure == null)
+            assertEquals(commit, used.exists())
+            if (!commit) {
+                assertEquals(origin, SessionSnapshots.saved(app, "fA"))
+                assertEquals("gpu", File(base, "vk/buffer").readText())
+                assertFalse(File(base, "fB").exists())
+            }
+        }
+        SessionSnapshots.held = null
+        SessionSnapshots.sessionEnded(app, origin)
+        assertFalse(File(base, "fA").exists())
+        assertFalse(used.exists())
+        assertEquals("gpu", File(base, "fB/vk/buffer").readText())
     }
 
     @Test fun aThawedSessionThatEndsWithoutASaveTakesItsSlotAndNoOther() {
@@ -224,21 +308,112 @@ class SessionSnapshotsTest {
         assertFalse(File(base, "fA.new").exists())
     }
 
-    @Test fun aSlotWhoseGpuMemoryAFailedSaveTookIsNotOffered() {
-        val slot = slot("fA", 1L)
-        val stage = File(slot, "vk").apply { mkdirs(); File(this, "buffer").writeText("gpu") }
+    @Test fun aFailedRenameLeavesTheLiveSymlinkAndStageIntactForARetry() {
+        val stage = File(slot("fA", 1L), "vk").apply { mkdirs(); File(this, "buffer").writeText("gpu") }
         java.nio.file.Files.createSymbolicLink(File(base, "vk").toPath(), stage.toPath())
         SessionSnapshots.rename = { from, to -> from.name != "fA.new" && from.renameTo(to) }
-        assertFalse(place("fA")!!.untouched)
-        assertTrue(File(base, "fA/set").exists())
-        assertNull(SessionSnapshots.saved(app, "fA"))
-        assertEquals("gpu", File(base, "fA.new/vk/buffer").readText())
+        assertTrue(place("fA")!!.untouched)
+        assertTrue(java.nio.file.Files.isSymbolicLink(File(base, "vk").toPath()))
+        assertEquals("gpu", File(base, "vk/buffer").readText())
         SessionSnapshots.rename = { from, to -> from.renameTo(to) }
-        SessionSnapshots.sweep(app)
+        assertNull(place("fA"))
         assertEquals("gpu", File(base, "fA/vk/buffer").readText())
         assertNotNull(SessionSnapshots.saved(app, "fA"))
-        assertNull(place("fA"))
-        assertNotNull(SessionSnapshots.saved(app, "fA"))
+    }
+
+    @Test fun theAutomaticFlagAndPausedPictureSurvivePublication() {
+        slot("fA", 1L)
+        assertFalse(SessionSnapshots.saved(app, "fA")!!.auto)
+        SessionSnapshots.lastPausedFrame = byteArrayOf(1)
+        SessionSnapshots.pendingFrame = byteArrayOf(2)
+        assertEquals(2, SessionSnapshots.takeFrame()!!.single().toInt())
+        val staged = SessionSnapshots.beginSave(base, "fB")
+        dumped("fB")
+        assertNull(SessionSnapshots.place(base, staged, "fB", System.currentTimeMillis(), 1, "42", null,
+            File(base, "fB.input"), frame = SessionSnapshots.takeFrame(), auto = true))
+        SessionSnapshots.endSave(base, "fB")
+        val saved = SessionSnapshots.saved(app, "fB")!!
+        assertTrue(saved.auto)
+        assertEquals(1, saved.frame!!.readBytes().single().toInt())
+        SessionSnapshots.clearFrames()
+        assertNull(SessionSnapshots.takeFrame())
+        assertNull(place("fB"))
+        assertFalse(SessionSnapshots.saved(app, "fB")!!.auto)
+    }
+
+    @Test fun theDumperGetsCommitOnlyAfterPublicationAndAbortOnFailure() {
+        for (success in listOf(true, false)) {
+            val process = ProcessBuilder("sh", "-c", """
+                echo 'ddsnap: ready'
+                dd bs=1 count=1 of=reply 2>/dev/null
+                test "$(cat reply)" = K || exit 75
+                test -f fA/meta.json
+            """.trimIndent()).directory(base).start()
+            val staged = SessionSnapshots.beginSave(base, "fA")
+            val fresh = dumped("fA")
+            SessionSnapshots.rename = { from, to -> success && from.renameTo(to) }
+            val failure = SessionSnapshots.awaitDump(process, SessionSnapshots.SaveControl(), StringBuilder(), fresh, {}) { commit ->
+                SessionSnapshots.place(base, staged, "fA", System.currentTimeMillis(), 1, "42", null, File(base, "fA.input"), commit = commit)
+            }
+            SessionSnapshots.endSave(base, "fA")
+            assertEquals(if (success) "K" else "A", File(base, "reply").readText())
+            if (success) assertNull(failure) else assertTrue(failure!!.untouched)
+        }
+    }
+
+    @Test fun cancellationDuringPlacementSendsAbort() {
+        val process = ProcessBuilder("sh", "-c", """
+            echo 'ddsnap: ready'
+            dd bs=1 count=1 of=reply 2>/dev/null
+            exit 75
+        """.trimIndent()).directory(base).start()
+        val control = SessionSnapshots.SaveControl()
+        val failure = SessionSnapshots.awaitDump(process, control, StringBuilder(), dumped("fA"), {}) { commit ->
+            control.cancelActiveSave()
+            assertFalse(commit())
+            null
+        }
+        assertEquals("A", File(base, "reply").readText())
+        assertEquals("save cancelled", failure?.why)
+        assertTrue(failure!!.untouched)
+    }
+
+    @Test fun aBrokenAbortPipePreservesThePlacementFailure() {
+        val process = ProcessBuilder("sh", "-c", "exec 0<&-; echo 'ddsnap: ready'; exit 75").start()
+        val expected = SessionSnapshots.noRoomFailure(0)
+        val failure = SessionSnapshots.awaitDump(process, SessionSnapshots.SaveControl(), StringBuilder(), dumped("fA"), {}) {
+            expected
+        }
+        assertEquals(expected, failure)
+    }
+
+    @Test fun aHungDumperIsTerminatedEvenAfterCommit() {
+        val committed = CountDownLatch(1)
+        val process = object : Process() {
+            var killed = false
+            override fun getInputStream() = "ddsnap: ready\n".byteInputStream()
+            override fun getErrorStream() = "".byteInputStream()
+            override fun getOutputStream() = object : OutputStream() {
+                override fun write(b: Int) { check(b == 'K'.code) }
+            }
+            override fun waitFor(): Int = error("unbounded wait")
+            override fun waitFor(timeout: Long, unit: TimeUnit): Boolean {
+                check(committed.await(5, TimeUnit.SECONDS))
+                return killed
+            }
+            override fun exitValue(): Int = if (killed) 137 else throw IllegalThreadStateException()
+            override fun destroy() { killed = true }
+            override fun destroyForcibly() = apply { destroy() }
+        }
+        val control = SessionSnapshots.SaveControl()
+        val failure = SessionSnapshots.awaitDump(process, control, StringBuilder(), dumped("fA"), {}) { commit ->
+            check(commit())
+            committed.countDown()
+            null
+        }
+        assertTrue(control.committed)
+        assertTrue(process.killed)
+        assertFalse(failure!!.untouched)
     }
 
     @Test fun aSetAsideOrUnfinishedSlotCannotBeAskedForByName() {

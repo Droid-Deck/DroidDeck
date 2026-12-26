@@ -57,7 +57,10 @@ import com.droiddeck.launcher.R
 import kotlin.math.roundToInt
 
 /** A session saved to storage, as the Frozen tab lists it. */
-data class FrozenEntry(val id: String, val name: String, val savedAt: Long, val bytes: Long, val picture: ImageBitmap?, val gameId: String? = null, val held: Boolean = false)
+data class FrozenEntry(
+    val id: String, val name: String, val savedAt: Long, val bytes: Long, val picture: ImageBitmap?,
+    val gameId: String? = null, val held: Boolean = false, val auto: Boolean = false,
+)
 
 /** The frozen sessions: each with its last picture, when it was frozen and what it takes, to thaw or discard. */
 @Composable
@@ -121,7 +124,6 @@ private fun FrozenRow(
     val shatter = remember { Animatable(0f) }
     val fold = remember { Animatable(1f) }
     val done by rememberUpdatedState(onShattered)
-    // the first tap on Discard arms it and says what it frees; a second one breaks the ice
     var armed by remember { mutableStateOf(false) }
     LaunchedEffect(armed) {
         if (!armed) return@LaunchedEffect
@@ -182,6 +184,10 @@ private fun FrozenRow(
             }
             val info: @Composable (Modifier) -> Unit = { infoModifier ->
                 Column(infoModifier) {
+                    if (entry.auto) Text(
+                        stringResource(R.string.frozen_hibernated), fontSize = 12.sp, fontWeight = FontWeight.Medium,
+                        color = colors.primary, modifier = Modifier.testTag("hibernated-${entry.id}"),
+                    )
                     Text(entry.name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground, maxLines = if (stacked) 2 else 1, overflow = TextOverflow.Ellipsis)
                     Text(
                         stringResource(

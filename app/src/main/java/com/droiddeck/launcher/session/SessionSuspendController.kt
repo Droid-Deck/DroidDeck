@@ -85,7 +85,10 @@ internal class SessionSuspendController(
     @Volatile var rollbackPending = false
         private set
 
-    fun freeze(pageOut: Boolean = false, spill: Boolean = false, completion: (Boolean) -> Unit) {
+    fun freeze(
+        pageOut: Boolean = false, spill: Boolean = false, resumeAudioOnFailure: Boolean = true,
+        completion: (Boolean) -> Unit,
+    ) {
         cancelled = false
         submit({
             guestLost = false
@@ -146,13 +149,13 @@ internal class SessionSuspendController(
                     answeredLate = emptyList()
                     val running = watchLosses()
                     if (restoreSafely(frozen) && awaitRestored(running)) frozen = emptyList()
-                    runAudio(resumeAudio)
+                    if (resumeAudioOnFailure) runAudio(resumeAudio)
                 }
                 rollbackPending = !complete && frozen.isNotEmpty()
                 if (interrupted) Thread.currentThread().interrupt()
             }
             completion(complete)
-            if (!complete && frozen.isEmpty() && !interrupted) readBack()
+            if (!complete && frozen.isEmpty() && !interrupted && resumeAudioOnFailure) readBack()
         }, { completion(false) })
     }
 
@@ -160,14 +163,14 @@ internal class SessionSuspendController(
         cancelled = true
     }
 
-    fun resume(completion: (Boolean) -> Unit) {
+    fun resume(readBack: Boolean = true, resumeAudioOnWake: Boolean = true, completion: (Boolean) -> Unit) {
         submit({
             val records = frozen
             val advancedTo = advanceClock()
             adopted = emptyList()
             answeredLate = emptyList()
             val running = watchLosses()
-            runAudio(resumeAudio)
+            if (resumeAudioOnWake) runAudio(resumeAudio)
             val resumed = restoreSafely(records)
             if (resumed) {
                 frozen = emptyList()
@@ -179,7 +182,7 @@ internal class SessionSuspendController(
             val restoredAll = resumed && awaitRestored(running)
             restoreOutstanding = frozen.isNotEmpty() || spilledTargets.isNotEmpty()
             completion(restoredAll && !guestLost)
-            if (resumed) readBack(waitForRestore = false)
+            if (resumed && readBack) readBack(waitForRestore = false)
         }, { completion(false) })
     }
 

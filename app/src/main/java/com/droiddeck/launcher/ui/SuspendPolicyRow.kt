@@ -68,3 +68,25 @@ internal fun SuspendPolicyRow(
     }
     Box(Modifier.fillMaxWidth().height(1.dp).background(pal.line))
 }
+
+@Composable
+internal fun AdaptiveSuspendRows(
+    host: MenuHost, snapshotsOn: Boolean, delaySeconds: Int, lowMemory: Boolean,
+    onDelay: (Int) -> Unit, onLowMemory: (Boolean) -> Unit, track: (String) -> Modifier = { Modifier },
+) {
+    ChoiceRow(
+        host, "adaptive-suspend", stringResource(R.string.mode_hibernate),
+        stringResource(if (snapshotsOn) R.string.mode_hibernate_hint else R.string.mode_hibernate_requires_states),
+        SessionPrefs.adaptiveSuspendDelays.map { seconds ->
+            seconds to if (seconds == 0) stringResource(R.string.widgets_off)
+                else stringResource(R.string.mode_hibernate_minutes, seconds / 60)
+        },
+        delaySeconds, enabled = snapshotsOn, note = stringResource(R.string.mode_hibernate_note),
+        chipModifier = track("adaptive-suspend"), onPick = onDelay,
+    )
+    if (snapshotsOn && delaySeconds > 0) ToggleRow(
+        host, "adaptive-low-memory", stringResource(R.string.mode_hibernate_low_memory),
+        stringResource(R.string.mode_hibernate_low_memory_hint), lowMemory,
+        chipModifier = track("adaptive-low-memory"), onChange = onLowMemory,
+    )
+}

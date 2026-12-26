@@ -278,6 +278,8 @@ class DrawerActions(
     val oscMode: String,
     val suspendPolicy: String,
     val steamDownloadsInBackground: Boolean = false,
+    val adaptiveDelay: Int = 0,
+    val adaptiveLowMemory: Boolean = true,
     val diskSpill: Boolean = false,
     val micAvailable: Boolean = false,
     val micEnabled: Boolean = false,
@@ -384,6 +386,8 @@ class DrawerActions(
     val onAirTriggerLed: (AirTriggerLed) -> Unit = {},
     val onSuspendPolicy: (String) -> Unit,
     val onSteamDownloadsInBackground: (Boolean) -> Unit = {},
+    val onAdaptiveDelay: (Int) -> Unit = {},
+    val onAdaptiveLowMemory: (Boolean) -> Unit = {},
     val onDiskSpill: (Boolean) -> Unit = {},
     val onBackActionsInverted: (Boolean) -> Unit,
     val lowLatency: Boolean = SessionPrefs.LOW_LATENCY_DEFAULT,
@@ -1282,6 +1286,9 @@ private fun DrawerSessionPage(host: MenuHost, a: DrawerActions, track: (String) 
             host, "background-downloads", stringResource(R.string.mode_background_downloads),
             stringResource(R.string.mode_background_downloads_hint), a.steamDownloadsInBackground,
             chipModifier = track("background-downloads"), onChange = a.onSteamDownloadsInBackground,
+        )
+        if (a.steam) AdaptiveSuspendRows(
+            host, a.snapshotsOn, a.adaptiveDelay, a.adaptiveLowMemory, a.onAdaptiveDelay, a.onAdaptiveLowMemory, track,
         )
         if (SessionPrefs.DISK_SPILL_AVAILABLE && (a.suspendPolicy != SessionPrefs.SUSPEND_NEVER || a.diskSpill)) ToggleRow(
             host, "disk-spill", stringResource(R.string.mode_disk_spill),

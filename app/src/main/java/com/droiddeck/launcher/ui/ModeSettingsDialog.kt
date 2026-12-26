@@ -97,6 +97,9 @@ class ModeSettings(
     val pen: SessionPrefs.Pen? = null,
     val suspendPolicy: String,
     val steamDownloadsInBackground: Boolean = false,
+    val adaptiveDelay: Int = 0,
+    val adaptiveLowMemory: Boolean = true,
+    val snapshotsOn: Boolean = false,
     val diskSpill: Boolean = false,
     val pipSupported: Boolean = false,
     val pipAutoEnter: Boolean = false,
@@ -167,6 +170,8 @@ class ModeSettingsActions(
     val onPenPalm: (Boolean) -> Unit = {},
     val onSuspendPolicy: (String) -> Unit,
     val onSteamDownloadsInBackground: (Boolean) -> Unit = {},
+    val onAdaptiveDelay: (Int) -> Unit = {},
+    val onAdaptiveLowMemory: (Boolean) -> Unit = {},
     val onDiskSpill: (Boolean) -> Unit = {},
     val onPipAutoEnter: (Boolean) -> Unit = {},
     val onOsc: (String) -> Unit,
@@ -486,6 +491,9 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
                 host, "background-downloads", stringResource(R.string.mode_background_downloads),
                 stringResource(R.string.mode_background_downloads_hint),
                 s.steamDownloadsInBackground, onChange = a.onSteamDownloadsInBackground,
+            )
+            if (steam) AdaptiveSuspendRows(
+                host, s.snapshotsOn, s.adaptiveDelay, s.adaptiveLowMemory, a.onAdaptiveDelay, a.onAdaptiveLowMemory,
             )
             if (SessionPrefs.DISK_SPILL_AVAILABLE && (s.suspendPolicy != SessionPrefs.SUSPEND_NEVER || s.diskSpill)) ToggleRow(
                 host, "disk-spill", stringResource(R.string.mode_disk_spill),

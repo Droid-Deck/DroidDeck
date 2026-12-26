@@ -26,6 +26,7 @@ object SettingsReset {
         "noXalia", "fastSync", "fsyncFirst", "syncFallback", "prootNoSeccomp", "prootFastPath", "nativeUserland", "cursorComposite", "mountSharedStorage",
         "guestHostname", "fexPreset", "forceSsbs", "logs", "gameDebugLogsEnabled", "enhancedDiagnosticsNext", "storageDiagnostics", "buildWatermark",
         "upscaler", "upscaleSharpness", "upscaleFrameGenOrder", "screenEffects", "blackFrameInsertion", "textureAnisotropy", "textureLodBias",
+        "adaptiveSuspendDelaySeconds", "adaptiveSuspendOnLowMemory",
         "steamDownloadsInBackground", "diskSpill", "steam_offline_mode", "steam_offline", "steam_offline_auto", "steam_offline_by_network", "bootMovie", "bootMovieSound", "bootMovieVolume", "bootMovieSeconds", "skipBootMovie",
         "bootMovieApplyNext", "bootMovieSteamSeen", "bootMovieShuffle",
         "questDefaultsV1", "telemetryAuto", "telemetryOff", "statsStrip", "statsHud", "bottomHud", "bottomStripMetrics", "bottomStripTabs", "statsDash", "statsSpeedUnit",
@@ -44,6 +45,7 @@ object SettingsReset {
         var ok = true
         val session = context.getSharedPreferences("session", Context.MODE_PRIVATE)
         session.edit().apply { session.all.keys.filter { isSessionSetting(it) }.forEach { remove(it) } }.commit()
+        SessionService.suspendPolicyChanged(context)
         BuildWatermarkSetting.setEnabled(context, true)
         com.droiddeck.launcher.power.GameSpaceFan.setEnabled(context, true)
         ControllerPrefs.resetAll(context)

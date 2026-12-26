@@ -1,11 +1,13 @@
 package com.droiddeck.launcher.ui
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -45,6 +47,37 @@ class SuspendPolicyRowTest {
         compose.onNodeWithTag("setting-suspend").performClick()
         compose.onNodeWithText(label).performClick()
         compose.waitForIdle()
+    }
+
+    @Test fun hibernationRequiresSaveStates() {
+        compose.setContent {
+            DroidDeckTheme {
+                AdaptiveSuspendRows(remember { MenuHost() }, false, 120, true, {}, {})
+            }
+        }
+        compose.onNodeWithTag("setting-adaptive-suspend").assertIsNotEnabled()
+        compose.onAllNodesWithTag("setting-adaptive-low-memory").assertCountEquals(0)
+    }
+
+    @Test fun hibernationExposesTheMemorySwitchOnlyWithADelay() {
+        var memory = true
+        compose.setContent {
+            DroidDeckTheme {
+                var seconds by remember { mutableStateOf(0) }
+                Column {
+                    AdaptiveSuspendRows(remember { MenuHost() }, true, seconds, memory, { seconds = it }, { memory = it })
+                }
+            }
+        }
+        compose.onAllNodesWithTag("setting-adaptive-low-memory").assertCountEquals(0)
+        compose.onNodeWithTag("setting-adaptive-suspend").requestFocus().assertIsFocused().performClick()
+        for (value in listOf("1 min", "2 min", "5 min", "10 min")) compose.onNodeWithText(value).assertExists()
+        compose.onNodeWithText("5 min").performClick()
+        compose.onNodeWithTag("setting-adaptive-low-memory").requestFocus().assertIsFocused().performClick()
+        assertEquals(false, memory)
+        compose.onNodeWithTag("setting-adaptive-suspend").performClick()
+        compose.onNodeWithText("Off").performClick()
+        compose.onAllNodesWithTag("setting-adaptive-low-memory").assertCountEquals(0)
     }
 
     @Test fun neverWaitsForConfirmation() {

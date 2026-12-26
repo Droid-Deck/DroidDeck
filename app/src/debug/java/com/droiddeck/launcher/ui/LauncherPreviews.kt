@@ -204,6 +204,8 @@ private fun FrostedStepOut() = Frosted(cards = true) {
 /** The in-game menu on one page, as a session shows it. */
 @Composable
 private fun SessionMenu(page: SessionDrawerPage, steam: Boolean = true, desktop: Boolean = false, saveStates: Boolean = false) = PreviewHost {
+    val context = LocalContext.current
+    if (saveStates) remember { DrawerSectionState.openForPreview(context, listOf("session-behavior")) }
     SessionDrawer(true, page, controllerActive = true, onPageChange = {}, a = sampleDrawerActions(steam, desktop, snapshotsOn = saveStates))
 }
 
