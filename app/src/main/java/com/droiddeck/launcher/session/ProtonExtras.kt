@@ -143,7 +143,8 @@ object ProtonExtras {
 
     internal fun missing(context: Context, tool: Tool, antiCheat: () -> Boolean): String? = when {
         declined(context, tool.id) || installedAll(context, tool).isNotEmpty() -> null
-        tool.id == OWN || tool.id == ANTICHEAT && (queued(context, tool) || antiCheat()) -> cachedLatest(context, tool)
+        tool.id == OWN || tool.id == ANTICHEAT && (queued(context, tool) || antiCheat()) ->
+            cachedLatest(context, tool) ?: readJson(assetCacheFile(context)).optJSONObject(tool.id)?.optString("tag")?.ifEmpty { null }
         else -> null
     }
 
@@ -527,9 +528,9 @@ object ProtonExtras {
         val downloads = File(context.filesDir, "proton-downloads").apply { mkdirs() }
         val archive = File(downloads, "${tool.id}-${asset.name}")
         if (asset.size > 0 && archive.length() > asset.size) archive.delete()
+        removeSuperseded(downloads, tool, archive)
         val missing = (asset.size - Downloader.completedBytes(archive, asset.sha256)).coerceAtLeast(0L)
         if (StatFs(context.filesDir.path).availableBytes < NEED_BYTES + missing) return context.getString(R.string.pextra_no_space, tool.name)
-        removeSuperseded(downloads, tool, archive)
         val problem = fetchArchive(context, tool, asset, archive, onProgress)
         checkedArchive = if (problem == null && asset.sha256 != null && asset.size > 0 && archive.length() == asset.size) fingerprint(archive) else null
         checkedDigest = if (checkedArchive != null) asset.sha256 else null
