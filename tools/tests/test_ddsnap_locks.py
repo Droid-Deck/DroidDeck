@@ -138,17 +138,6 @@ int main(void) {
   assign_ctids();
   assert(threads[0].ctid == main_word && !threads[2].ctid);
 
-  // A glibc thread whose block names another thread is still joined; a bare one has no join state.
-  threads[0].ctid = threads[1].ctid = 0;
-  assign_ctids();
-  assert(!threads[1].ctid);
-  int32_t *state = (int32_t *)(threads[1].tls - 0x2f8), was = *state;
-  *state = 2;
-  assign_cleartids(0x2f8);
-  assert(threads[1].ctid == other_word && threads[1].cleartid == (uintptr_t)state);
-  assert(threads[0].cleartid == threads[0].tls - 0x2f8 && !threads[2].ctid && !threads[2].cleartid);
-  *state = was;
-
   // Nothing mapped before the page the block is in.
   threads[0].tid = target;
   threads[0].tls = (uintptr_t)bare + page + 1024;

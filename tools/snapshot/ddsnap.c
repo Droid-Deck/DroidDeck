@@ -1032,26 +1032,6 @@ static void assign_ctids(void) {
   if (known < nthreads) say("glibc's own tid is known for %d of %d threads", known, nthreads);
 }
 
-// A thread that has started a program can be left with an outdated tid in glibc's block, and is joined like any
-// other: the block is glibc's if it is the thread's own and holds a join state (1 to 3, 0 once it has ended).
-static void assign_cleartids(uint64_t clear) {
-  uint64_t delta = 0;
-  for (int t = 0; t < nthreads && !delta; t++)
-    if (threads[t].ctid) delta = threads[t].tls - threads[t].ctid;
-  for (int t = 0; t < nthreads && delta; t++) {
-    struct snap_thread *at = &threads[t];
-    int32_t held = 0, state = 0;
-    int own = 1;
-    for (int o = 0; o < nthreads; o++) own &= o == t || threads[o].tls != at->tls;
-    if (!at->ctid && own && clear != delta && at->tls > CTID_WINDOW && peek_mem(at->tls - clear, &state, 4) == 4 &&
-        state >= 1 && state <= 3 && peek_mem(at->tls - delta, &held, 4) == 4) {
-      say("thread %d (%s) has the tid %d in glibc's block", at->tid, at->comm, held);
-      at->ctid = at->tls - delta;
-    }
-    if (at->ctid) at->cleartid = at->tls - clear;
-  }
-}
-
 // glibc has the kernel clear a word of its own when a thread ends, which need not be the one holding the tid
 // (2.43 keeps a join state there): the distance from the thread pointer, read off the clone call of a thread a
 // traced child of ours creates with the same libc. 0 when unknown.
@@ -1236,7 +1216,8 @@ static void dump_threads(struct snap_proc *p) {
   libc_of(target, its_libc);
   uint64_t clear = own_libc[0] && !strcmp(own_libc, its_libc) ? cleartid_distance() : 0;
   if (!clear) say("which word glibc clears when a thread ends is unknown (libc %s, ours %s)", its_libc, own_libc);
-  if (clear) assign_cleartids(clear);
+  for (int i = 0; i < nthreads && clear; i++)
+    if (threads[i].ctid) threads[i].cleartid = threads[i].tls - clear;
   p->nthreads = nthreads;
 }
 
