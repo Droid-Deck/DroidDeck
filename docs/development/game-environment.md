@@ -147,14 +147,18 @@ When the user switches tools, a link to an earlier Proton build with a
 backup is checked even if the old build is still installed.
 The prefix lock also protects pending links and temporary ProgramData
 permissions. On retry, repair removes only the recorded permission from the
-matching file and mode, even if the file moved within ProgramData. If the
-walk cannot inspect the original file, it keeps the record for a later retry.
+matching file and mode, even if the file moved within ProgramData. New
+records check the file creation time, or its type, size and modification
+time if the volume does not report creation time. If the walk cannot
+inspect the original file, it keeps the record for a later retry.
 After restoring the mode, repair marks the grant complete before it removes
 the record. A completed record cannot revoke a later grant after a rename.
 If a record cannot be read or removed, repair continues with the other
 records. A hard stop between the mode change and the completion write is
-different: after a rename, a new grant of the same bit can look like the
-temporary grant. Finish recovery before you rename or change permissions.
+different: repair preserves a later change it can distinguish from a
+rename. Old records, identical file metadata, coarse timestamps or a
+change before a rename can make grants indistinguishable. Finish recovery
+before you rename or change permissions.
 
 The launch table selects DXVK and VKD3D-Proton DLLs from `x86_64-windows`
 for x86-64 Proton and `aarch64-windows` for ARM64 Proton. Both use

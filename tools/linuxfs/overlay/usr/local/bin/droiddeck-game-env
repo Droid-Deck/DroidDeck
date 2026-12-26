@@ -2984,6 +2984,23 @@ WINE_MODE_PREFIX = "user.droiddeck.wine-mode."
 WINE_MODE_RESTORED = b"restored"
 
 
+def wine_entry_identity(path, entry):
+  # Linux statx exposes birth time across renames; only temporary grants need this extra lookup.
+  import ctypes
+  statx = getattr(ctypes.CDLL(None), "statx", None)
+  at_fdcwd, at_symlink_nofollow = -100, 0x100
+  statx_ino, statx_btime = 0x100, 0x800
+  result = ctypes.create_string_buffer(256)
+  if statx and statx(at_fdcwd, os.fsencode(path), at_symlink_nofollow, statx_ino | statx_btime, result) == 0:
+    mask, = struct.unpack_from("=I", result)
+    if mask & statx_ino and struct.unpack_from("=Q", result, 0x20)[0] != entry.st_ino:
+      raise OSError("Wine entry changed during repair")
+    if mask & statx_btime:
+      seconds, nanos = struct.unpack_from("=qI", result, 0x50)
+      return f"birth:{seconds}:{nanos}".encode()
+  return f"file:{stat.S_IFMT(entry.st_mode)}:{entry.st_size}:{entry.st_mtime_ns}".encode()
+
+
 def retire_wine_mode(journal, key):
   try:
     os.removexattr(journal, key)
@@ -3001,11 +3018,11 @@ def heal_wine_entry(path, name, is_dir, user, journals, interrupted):
     def record(original, bit):
       return f"{entry.st_dev}:{entry.st_ino}:{original}:{bit}".encode()
 
-    def restore_mode(journal, key, original, bit):
+    def restore_mode(journal, key, original, bit, identity):
       current = os.lstat(path)
       if not os.path.samestat(entry, current) or stat.S_IMODE(current.st_mode) != (original | bit):
         raise OSError("Wine entry changed during repair")
-      checkpoint = b"\0".join((record(original, bit), os.fsencode(name), str(current.st_ctime_ns).encode()))
+      checkpoint = b"\0".join((record(original, bit), os.fsencode(name), str(current.st_ctime_ns).encode(), identity))
       try:
         os.setxattr(journal, key, checkpoint, os.XATTR_REPLACE)
       except OSError as error:
@@ -3023,13 +3040,19 @@ def heal_wine_entry(path, name, is_dir, user, journals, interrupted):
         continue
       del interrupted[journal, key]
       grant, _, checkpoint = saved.partition(b"\0")
-      previous_name, _, changed_at = checkpoint.partition(b"\0")
-      # A rename also changes ctime. At the same name, a new grant can look identical to ours.
-      changed = previous_name == os.fsencode(name) and changed_at != str(entry.st_ctime_ns).encode()
+      previous_name, _, stamp = checkpoint.partition(b"\0")
+      changed_at, _, identity = stamp.partition(b"\0")
+      changed = bool(identity) and identity != wine_entry_identity(path, entry)
+      if not changed and changed_at and changed_at != str(entry.st_ctime_ns).encode():
+        changed = previous_name == os.fsencode(name) or not changed_at.isdigit() or len(changed_at) > 20
+        if not changed:
+          # A rename can advance ctime beyond a coarse directory timestamp. Require distinct events.
+          moved_at = os.stat(os.path.dirname(path)).st_mtime_ns
+          changed = int(changed_at) < moved_at < entry.st_ctime_ns
       for bit in (stat.S_IRUSR, stat.S_IWUSR):
         if not changed and mode & bit and grant == record(mode & ~bit, bit):
           mode &= ~bit
-          restore_mode(journal, key, mode, bit)
+          restore_mode(journal, key, mode, bit, identity)
           break
       retire_wine_mode(journal, key)
 
@@ -3038,9 +3061,11 @@ def heal_wine_entry(path, name, is_dir, user, journals, interrupted):
         return operation()
       # A read-only entry cannot hold its own recovery marker before chmod.
       key = f"{WINE_MODE_PREFIX}{entry.st_dev}.{entry.st_ino}"
+      identity = wine_entry_identity(path, entry)
+      intent = b"\0".join((record(mode, bit), os.fsencode(name), b"", identity))
       for journal in journals:
         try:
-          os.setxattr(journal, key, record(mode, bit), os.XATTR_CREATE)
+          os.setxattr(journal, key, intent, os.XATTR_CREATE)
           break
         except OSError:
           if journal == journals[-1]:
@@ -3049,7 +3074,7 @@ def heal_wine_entry(path, name, is_dir, user, journals, interrupted):
       try:
         return operation()
       finally:
-        restore_mode(journal, key, mode, bit)
+        restore_mode(journal, key, mode, bit, identity)
         retire_wine_mode(journal, key)
 
     original = mode

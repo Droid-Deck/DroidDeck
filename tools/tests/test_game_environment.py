@@ -6764,6 +6764,40 @@ class SharedDataHealTest(unittest.TestCase):
       self.heal()
       self.assertEqual(0o550, self.mode(tool))
 
+    def test_an_initial_grant_cannot_revoke_access_on_a_reused_inode(self):
+      chmod = os.chmod
+
+      def stop_after_grant(path, permissions, **options):
+        chmod(path, permissions, **options)
+        raise SystemExit("interrupted")
+
+      # Force the same inode and granted mode, with either a new birth time or new file data.
+      for birth_available in (True, False):
+        with self.subTest(birth_available=birth_available):
+          tool = self.root / ("Birth.exe" if birth_available else "Fallback.exe")
+          tool.touch()
+          self.own(tool, self.STALE)
+          tool.chmod(0o550)
+          birth = 1
+
+          def statx(directory, path, flags, mask, result):
+            struct.pack_into("=I", result, 0, mask if birth_available else 0)
+            struct.pack_into("=Q", result, 0x20, tool.stat().st_ino)
+            struct.pack_into("=qI", result, 0x50, birth, 0)
+            return 0
+
+          with patch("ctypes.CDLL") as library:
+            library.return_value.statx.side_effect = statx
+            with patch("os.chmod", side_effect=stop_after_grant), self.assertRaises(SystemExit):
+              self.heal()
+            self.assertEqual(0o750, self.mode(tool))
+            birth += 1
+            if not birth_available:
+              tool.write_bytes(b"replacement")
+            self.heal()
+          self.assertEqual(0o750, self.mode(tool))
+          self.assertFalse(any(key.startswith(MODULE["WINE_MODE_PREFIX"]) for key in os.listxattr(self.compat / "pfx")))
+
     def test_a_replacement_cannot_retire_the_grant_of_a_skipped_original(self):
       tool = self.root / "Tool.exe"
       tool.touch()
@@ -6793,6 +6827,15 @@ class SharedDataHealTest(unittest.TestCase):
       self.assertEqual(0o750, self.mode(tool))
       self.assertFalse(any(key.startswith(MODULE["WINE_MODE_PREFIX"]) for key in os.listxattr(self.compat / "pfx")))
 
+    def test_a_rename_alone_does_not_retire_an_interrupted_grant(self):
+      tool = self.root / "Tool.exe"
+      tool.touch()
+      self.own(tool, self.STALE)
+      self.interrupt_mode_restore(tool, 0o550)
+      moved = tool.rename(self.root / "Moved.exe")
+      self.heal()
+      self.assertEqual(0o550, self.mode(moved))
+
     def test_legacy_path_key_still_restores_the_recorded_inode(self):
       tool = self.root / "Moved.exe"
       tool.touch()
@@ -6807,26 +6850,37 @@ class SharedDataHealTest(unittest.TestCase):
 
     def test_a_later_owner_grant_survives_interrupted_journal_removal(self):
       for rename in (False, True):
-        with self.subTest(rename=rename):
-          self.check_owner_grant_after_restore(rename)
+        for completed in (False, True):
+          with self.subTest(rename=rename, completed=completed):
+            self.check_owner_grant_after_restore(rename, completed)
 
-    def check_owner_grant_after_restore(self, rename):
+    def check_owner_grant_after_restore(self, rename, completed):
       tool = self.root / "Tool.exe"
       tool.touch()
       self.own(tool, self.STALE)
       tool.chmod(0o550)
       remove = os.removexattr
+      save = os.setxattr
+
+      def stop_before_completion(path, name, value, *args):
+        if value == MODULE["WINE_MODE_RESTORED"]:
+          raise SystemExit("interrupted")
+        save(path, name, value, *args)
 
       def stop_after_restore(path, name, **options):
         if name.startswith(MODULE["WINE_MODE_PREFIX"]):
           raise SystemExit("interrupted")
         remove(path, name, **options)
 
-      with patch("os.removexattr", side_effect=stop_after_restore), self.assertRaises(SystemExit):
+      interrupt = (patch("os.removexattr", side_effect=stop_after_restore) if completed else
+                   patch("os.setxattr", side_effect=stop_before_completion))
+      with interrupt, self.assertRaises(SystemExit):
         self.heal()
       self.assertEqual(0o550, self.mode(tool))
       if rename:
         tool = tool.rename(self.root / "Moved.exe")
+        moved_at = tool.stat().st_ctime_ns + 1
+        os.utime(tool.parent, ns=(moved_at, moved_at))
       tool.chmod(0o750)
       inspect = os.lstat
 
@@ -6834,7 +6888,8 @@ class SharedDataHealTest(unittest.TestCase):
         entry = inspect(path, *args, **options)
         if Path(path) == tool:
           return mock.Mock(st_dev=entry.st_dev, st_ino=entry.st_ino, st_mode=entry.st_mode,
-                           st_ctime_ns=entry.st_ctime_ns + 1)
+                           st_size=entry.st_size, st_mtime_ns=entry.st_mtime_ns,
+                           st_ctime_ns=max(entry.st_ctime_ns, tool.parent.stat().st_mtime_ns) + 1)
         return entry
 
       with patch("os.lstat", side_effect=after_owner_change):
