@@ -121,7 +121,8 @@ int main(void) {
   assert(other_word && *(int32_t *)other_word == threads[1].tid);
 
   // A thread made without glibc has its id nowhere near its thread pointer.
-  char *bare = mmap(NULL, 2 * CTID_WINDOW, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  long page = sysconf(_SC_PAGESIZE);
+  char *bare = mmap(NULL, 2 * page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
   threads[0].ctid = threads[1].ctid = 0;
   threads[2].tid = target + 100;
   threads[2].tls = (uintptr_t)bare + 2 * CTID_WINDOW - 16;
@@ -150,9 +151,9 @@ int main(void) {
 
   // Nothing mapped before the page the block is in.
   threads[0].tid = target;
-  threads[0].tls = (uintptr_t)bare + CTID_WINDOW + 1024;
+  threads[0].tls = (uintptr_t)bare + page + 1024;
   *(int32_t *)(threads[0].tls - 512) = target;
-  munmap(bare, CTID_WINDOW);
+  munmap(bare, page);
   nthreads = 1;
   threads[0].ctid = 0;
   assign_ctids();

@@ -1065,7 +1065,9 @@ static void libc_of(pid_t pid, char out[64]) {
   snprintf(path, sizeof(path), "/proc/%d/maps", pid);
   FILE *f = fopen(path, "r");
   while (f && !out[0] && fgets(line, sizeof(line), f)) {
-    if (strstr(line, "/libc.so.6")) sscanf(line, "%*s %*s %*s %63[^/]", out);
+    char device[24], inode[24];
+    if (strstr(line, "/libc.so.6") && sscanf(line, "%*s %*s %*s %23s %23s", device, inode) == 2)
+      snprintf(out, 64, "%s %s", device, inode);
   }
   if (f) fclose(f);
 }
