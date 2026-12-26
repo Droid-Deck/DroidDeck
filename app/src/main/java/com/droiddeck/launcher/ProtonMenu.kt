@@ -34,7 +34,7 @@ internal class ProtonMenu(
         val experimentalReleases = mutableStateOf<List<ExperimentalProtons.Release>>(emptyList())
         var fetchedReleases = emptyList<ExperimentalProtons.Release>()
         val checking = java.util.concurrent.atomic.AtomicBoolean(false)
-        val forced = java.util.concurrent.atomic.AtomicBoolean(false)
+        @Volatile var waiting: ProtonMenu? = null
         @Volatile var yielding = false
         var automaticId: String? = null
     }
@@ -182,10 +182,12 @@ internal class ProtonMenu(
     }
 
     fun checkUpdates(force: Boolean = false) {
-        if (force) Operation.forced.set(true)
-        if (!Operation.checking.compareAndSet(false, true)) return
+        if (!Operation.checking.compareAndSet(false, true)) {
+            if (force) Operation.waiting = this
+            return
+        }
         Thread({
-            val asked = runCatching { latestCheck(Operation.forced.getAndSet(false)) }.getOrDefault(false)
+            val asked = runCatching { latestCheck(force) }.getOrDefault(false)
             val experimental = runCatching { experimentalRefresh() }.getOrNull()
             val published = ui.post {
                 try {
@@ -196,7 +198,10 @@ internal class ProtonMenu(
                 } finally {
                     Operation.checking.set(false)
                 }
-                if (Operation.forced.get()) checkUpdates()
+                Operation.waiting?.let { next ->
+                    Operation.waiting = null
+                    next.checkUpdates(force = true)
+                }
                 ensureAutoUpdates()
                 ensureSteamClient()
             }

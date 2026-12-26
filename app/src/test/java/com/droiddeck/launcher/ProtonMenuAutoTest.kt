@@ -149,6 +149,29 @@ class ProtonMenuAutoTest {
     }
 
     @Test
+    fun aRefreshPressedInARecreatedMenuIsFinishedByThatMenu() {
+        idle = false
+        val started = CountDownLatch(1)
+        val gate = CountDownLatch(1)
+        val asked = java.util.concurrent.LinkedBlockingQueue<String>()
+        menu.latestCheck = { force -> asked.add("old $force"); false }
+        menu.experimentalRefresh = {
+            started.countDown()
+            gate.await(5, TimeUnit.SECONDS)
+            emptyList()
+        }
+        menu.checkUpdates()
+        assertTrue(started.await(5, TimeUnit.SECONDS))
+        val recreated = ProtonMenu(Robolectric.buildActivity(Activity::class.java).setup().get(), Handler(Looper.getMainLooper())) { false }
+        recreated.latestCheck = { force -> asked.add("new $force"); false }
+        recreated.experimentalRefresh = { listOf(prerelease("found")) }
+        recreated.checkUpdates(force = true)
+        gate.countDown()
+        waitUntil { recreated.experimentalReleases.map { it.tag } == listOf("found") }
+        assertEquals(listOf("old false", "new true"), asked.toList())
+    }
+
+    @Test
     fun aRecreatedMenuJoinsTheRunningRefresh() {
         idle = false
         val started = CountDownLatch(1)

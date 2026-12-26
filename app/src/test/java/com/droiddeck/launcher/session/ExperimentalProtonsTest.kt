@@ -292,6 +292,30 @@ class ExperimentalProtonsTest {
     }
 
     @Test
+    fun reconcileKeepsBuildsWhileASessionIsSaved() {
+        val tools = File(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(activity), "root/.local/share/Steam/compatibilitytools.d")
+        val dir = File(tools, "Experimental-saved").apply {
+            mkdirs()
+            File(this, ".droiddeck-experimental.json").writeText(JSONObject().put("label", "saved").put("source", "saved").put("releaseTag", "saved").toString())
+        }
+        val complete = ProtonExtras.ReleaseFetch(JSONArray(), true)
+        val slot = File(SessionSnapshots.hostDir(activity), "fA")
+        try {
+            ExperimentalProtons.reconcile(activity, complete) {
+                slot.mkdirs()
+                File(slot, "set").writeText("saved")
+                File(slot, "meta.json").writeText(JSONObject().put("build", com.droiddeck.launcher.BuildConfig.SOURCE_COMMIT).put("savedAt", 1L).toString())
+                true
+            }
+            assertTrue(dir.isDirectory)
+        } finally {
+            slot.deleteRecursively()
+        }
+        ExperimentalProtons.reconcile(activity, complete) { true }
+        assertFalse(dir.exists())
+    }
+
+    @Test
     fun removeWaitsForAStartingSessionAndThenKeepsTheBuild() {
         val tools = File(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(activity), "root/.local/share/Steam/compatibilitytools.d")
         val dir = File(tools, "Experimental-starting").apply {

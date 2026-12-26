@@ -119,7 +119,7 @@ object ExperimentalProtons {
     ) {
         for (build in installed(context)) {
             if (SessionState.running) return
-            if (shouldRemove(build.releaseTag, fetched, gone)) remove(context, build.dir)
+            if (shouldRemove(build.releaseTag, fetched, gone) && !ProtonExtras.heldBySave(context)) remove(context, build.dir)
         }
     }
 
