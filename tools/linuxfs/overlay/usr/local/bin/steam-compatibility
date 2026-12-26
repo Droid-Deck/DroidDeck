@@ -913,25 +913,6 @@ mkdir -p "$data/logs"
 if [ -z "${MACHLATOR_STEAM_LIBDIR:-}" ] && [ -f "${STEAM_COMPAT_CLIENT_INSTALL_PATH:-$HOME/.local/share/Steam}/linuxarm64/steamclient.so" ]; then
   export MACHLATOR_STEAM_LIBDIR=${STEAM_COMPAT_CLIENT_INSTALL_PATH:-$HOME/.local/share/Steam}/linuxarm64
 fi
-if [ -z "$account" ]; then
-  # A game from another store: its saves come down first and go up after it, as with Proton.
-  store=${DD_STORE_LAUNCH:-/usr/local/bin/droiddeck-store-launch}
-  synced=
-  if [ "$verb" = waitforexitandrun ] && [ -x "$store" ]; then
-    "$store" "$@"
-    case $? in 10) synced=1 ;; 11) exit 0 ;; 12) exit 1 ;; esac
-  fi
-  [ -z "$app" ] ||
-    echo "$app $$ $(sed 's/.*) //' /proc/$$/stat | cut -d' ' -f20)" >> "${DD_MACHLATOR_APPS:-/tmp/droiddeck-machlator-apps}"
-  if [ -n "$synced" ]; then
-    trap : TERM INT HUP
-    "${DD_TASKSET[@]}" @RUNTIME@ --data "$data" "$@" > "$data/logs/last-run.txt" 2>&1
-    rc=$?
-    "$store" --exited --code "$rc" "$@" || true
-    exit "$rc"
-  fi
-  exec "${DD_TASKSET[@]}" @RUNTIME@ --data "$data" "$@" > "$data/logs/last-run.txt" 2>&1
-fi
 # A stop reaches whichever of the sync, the game or the sync after it is running.
 child=
 stopped=
@@ -948,6 +929,35 @@ reap() {
   done
   child=
 }
+play() {
+  # droiddeck-session passes touches through to the games listed here while their process lives (Machlator makes a
+  # finger the mouse). The game's pid and its start time (/proc/<pid>/stat field 22) tell it from a later process given
+  # the same pid.
+  (
+    pid=$BASHPID
+    [ -z "$app" ] ||
+      echo "$app $pid $(sed 's/.*) //' "/proc/$pid/stat" | cut -d' ' -f20)" >> "${DD_MACHLATOR_APPS:-/tmp/droiddeck-machlator-apps}"
+    exec "${DD_TASKSET[@]}" @RUNTIME@ --data "$data" "$@" > "$data/logs/last-run.txt" 2>&1 9>&-
+  ) &
+  started $!
+  reap
+  ended="exit code $rc"
+  [ "$rc" -le 128 ] || ended="signal $((rc - 128))"
+  printf '\\nmachlator: the game ended with %s%s\\n' "$ended" "${stopped:+ after a stop request}" >> "$data/logs/last-run.txt"
+}
+if [ -z "$account" ]; then
+  # A game from another store: its saves come down first and go up after it, as with Proton.
+  store=${DD_STORE_LAUNCH:-/usr/local/bin/droiddeck-store-launch}
+  synced=
+  if [ "$verb" = waitforexitandrun ] && [ -x "$store" ]; then
+    "$store" "$@"
+    case $? in 10) synced=1 ;; 11) exit 0 ;; 12) exit 1 ;; esac
+  fi
+  [ -z "$stopped" ] || [ -n "$synced" ] || exit 143
+  play "$@"
+  [ -z "$synced" ] || "$store" --exited --code "$rc" "$@" || true
+  exit "$rc"
+fi
 windows_cloud() {
   [ -n "${SteamAppId:-}" ] && [ -x "$cloud" ] || return 0
   env LD_PRELOAD= "$cloud" sync "$@" "$data" "$SteamAppId" >> "$data/logs/windows-cloud.txt" 2>&1 9>&- &
@@ -979,15 +989,7 @@ playing=$(sed 's/.*) //' "/proc/$$/stat" 2>/dev/null | cut -d' ' -f20)
 if [ -n "${DD_LAUNCH_DIR:-}" ] && [ -s "$data/windows-cloud/account" ]; then
   printf %s "$data" > "$DD_LAUNCH_DIR/machlator-cloud-pending"
 fi
-"${DD_TASKSET[@]}" @RUNTIME@ --data "$data" "$@" > "$data/logs/last-run.txt" 2>&1 9>&- &
-started $!
-# droiddeck-session passes touches through to the games listed here while their process lives (Machlator makes a
-# finger the mouse). The game's pid and its start time (/proc/<pid>/stat field 22) tell it from a later process given
-# the same pid.
-start=$(sed 's/.*) //' "/proc/$child/stat" 2>/dev/null | cut -d' ' -f20)
-[ -z "${SteamAppId:-}" ] || [ -z "$start" ] ||
-  echo "$SteamAppId $child $start" >> "${DD_MACHLATOR_APPS:-/tmp/droiddeck-machlator-apps}"
-reap
+play "$@"
 game_rc=$rc
 # Steam stops this launcher together with the game, so the saves are not sent from here: the session's Steam helper
 # sees that the launcher a windows-cloud.playing file names is gone, however it ended, and runs the sync. That helper

@@ -225,6 +225,38 @@ class MachlatorToolTest(unittest.TestCase):
         # gamescope reports a shortcut by its compatdata folder's name, since Steam passes no app id.
         self.assertTrue((self.tmp / "apps").read_text().startswith("2968465441 "))
 
+    def how_it_ended(self, script, stop=False):
+        if shutil.which("bash") is None or os.name == "nt":
+            self.skipTest("needs bash")
+        self.make_runtime("#!/bin/sh\necho playing\n" + script)
+        launcher = self.tmp / "machlator-tool"
+        launcher.write_text(COMPAT["MAC_LAUNCHER_SH"].replace(COMPAT["MAC_RUNTIME"], str(self.runtime)))
+        launcher.chmod(0o755)
+        log = self.tmp / "compatdata/1562430/machlator/logs/last-run.txt"
+        log.unlink(missing_ok=True)
+        env = dict(os.environ, STEAM_COMPAT_DATA_PATH=str(self.tmp / "compatdata/1562430"), SteamAppId="1562430",
+                   HOME=str(self.tmp), DD_MACHLATOR_APPS=str(self.tmp / "apps"), DD_MACHLATOR_CLOUD="/nonexistent",
+                   DD_STORE_LAUNCH="/nonexistent")
+        run = subprocess.Popen([str(launcher), "waitforexitandrun", "Game.app"], env=env)
+        if stop:
+            for _ in range(200):
+                if log.is_file() and "playing" in log.read_text():
+                    break
+                time.sleep(0.05)
+            run.terminate()
+        code = run.wait(timeout=30)
+        return code, log.read_text().split("\n", 1)
+
+    def test_the_run_log_says_how_the_game_ended(self):
+        for script, code, line in (("exit 0\n", 0, "exit code 0"), ("exit 3\n", 3, "exit code 3"),
+                                   ("kill -KILL $$\n", 137, "signal 9")):
+            with self.subTest(line):
+                self.assertEqual((code, ["playing", "\nmachlator: the game ended with %s\n" % line]), self.how_it_ended(script))
+
+    def test_a_stop_reaches_the_game_and_is_noted(self):
+        self.assertEqual((143, ["playing", "\nmachlator: the game ended with signal 15 after a stop request\n"]),
+                         self.how_it_ended("exec sleep 30\n", stop=True))
+
     def test_a_game_without_saves_to_sync_just_runs(self):
         self.assertEqual(self.store_launch(0), (3, ["Game.app", "game Game.app"]))
         self.assertEqual(self.store_launch(10, verb="run"), (3, ["game Game.app"]))
