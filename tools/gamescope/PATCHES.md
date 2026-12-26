@@ -676,3 +676,11 @@ after that. A game just short of the refresh rate missed that vblank nearly ever
 There a commit is ready at once, as it is without 0998 on these kernels, and the pending fence goes to the host with
 the frame. The host hands it to the display or lets its own copy wait for it on the GPU. A fence that already failed is
 still never shown, and a version 1 host still gets signaled fences only.
+
+## 0159 steamcompmgr: the drawn cursor keeps its hotspot when nested
+
+`MouseCursor::paint` moved the picture back by the cursor's hotspot only when Gamescope was not nested, on the
+assumption that a nested session leaves the cursor to the host. With `gamescope_cursor_composite=2` (0101) this app has
+Gamescope draw it, so a cursor whose hotspot is not its top left corner, such as a crosshair, a hand or a text beam,
+appeared down and to the right of where the click landed. The hotspot is now applied whenever the cursor is drawn.
+`tools/gamescope/tests/cursor-in-window.cpp` checks that the hotspot lands on the pointer.
