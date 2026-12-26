@@ -461,8 +461,11 @@ alone would then read as an installed client.
   replacement, check the source paths on the `scout` lines in
   `~/.local/share/droiddeck-fex/rootfs/.droiddeck-fex`. If a stable
   fallback lacks names, the launcher waits for an input change before it
-  rebuilds again. If a swap stops between the two renames,
-  the next launch restores the compatible saved root before it removes staging files.
+  rebuilds again. If the install rename fails, the launcher restores
+  the saved root immediately. It can use a compatible root for that launch.
+  If the swap stops between renames or the restore fails, the next launch
+  tries to restore the saved compatible root. A cleanup error after a
+  successful swap does not prevent the new runtime from starting.
 
 ## Libraries, SD card and sharing between clients
 

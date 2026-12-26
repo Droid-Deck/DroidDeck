@@ -1585,6 +1585,62 @@ class PrepareTest(FexTestCase):
         self.assertIn("scout incomplete", marker.read_text())
         self.assertFalse((rootfs / library).exists())
 
+    def scout_refresh(self):
+      self.fex_tool()
+      sniper = self.runtime()
+      FEX["materialize"](str(sniper))
+      self.graphics(sniper)
+      library = "lib/i386-linux-gnu/libpng12.so.0"
+      payload = elf_with_soname(3, "libpng12.so.0")
+      source = self.write(self.steam / "ubuntu12_32/steam-runtime" / library, payload)
+      fex, _ = self.quiet(FEX["prepare"])
+      source.write_bytes(payload + b"updated")
+      return Path(fex["rootfs"]), library, payload
+
+    def test_scout_rename_failure_restores_the_current_launch_and_retries(self):
+      root, library, payload = self.scout_refresh()
+      rename = os.rename
+      for failed_step in ("backup", "install"):
+        def fail_step(source, target):
+          if (Path(source) == root and failed_step == "backup") or (
+              str(source).endswith(".tmp") and Path(target) == root and failed_step == "install"):
+            raise OSError("cannot promote")
+          rename(source, target)
+
+        with self.subTest(step=failed_step), mock.patch("os.rename", side_effect=fail_step):
+          self.assertIn("retained the previous Scout", self.quiet(FEX["prepare"])[1])
+          self.assertEqual(payload, (root / library).read_bytes())
+          self.assertFalse(list(root.parent.glob("rootfs.*")))
+      self.quiet(FEX["prepare"])
+      self.assertEqual(payload + b"updated", (root / library).read_bytes())
+
+    def test_scout_failed_rollback_does_not_claim_a_missing_root_is_live(self):
+      root, library, payload = self.scout_refresh()
+      rename = os.rename
+
+      def fail_restore(source, target):
+        if Path(target) == root:
+          raise OSError("cannot restore")
+        rename(source, target)
+
+      with mock.patch("os.rename", side_effect=fail_restore), self.assertRaisesRegex(OSError, "cannot restore"):
+        self.quiet(FEX["prepare"])
+      self.assertFalse(root.exists())
+      (self.steam / "ubuntu12_32/steam-runtime").rename(self.steam / "offline")
+      self.quiet(FEX["prepare"])
+      self.assertEqual(payload, (root / library).read_bytes())
+
+    def test_scout_old_cleanup_error_does_not_abort_the_new_launch(self):
+      root, library, payload = self.scout_refresh()
+      def fail_cleanup(path):
+        if str(path).endswith(".old"):
+          raise PermissionError("old tree busy")
+        FEX["remove_tree"](path)
+
+      with mock.patch.dict(G, remove_tree=fail_cleanup):
+        self.assertIn("old tree busy", self.quiet(FEX["prepare"])[1])
+      self.assertEqual(payload + b"updated", (root / library).read_bytes())
+
     def test_interrupted_scout_promotion_recovers_the_last_compatible_root_before_cleanup(self):
       self.fex_tool()
       sniper = self.runtime()

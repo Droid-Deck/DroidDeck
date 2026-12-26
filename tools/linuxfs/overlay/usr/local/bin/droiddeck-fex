@@ -686,6 +686,13 @@ def stage_base(tmp, base_files, provider_files):
                 mirror(source, None, entry, os.path.join(tmp, top), tmp, copies)
 
 
+def discard_rootfs(path):
+  try:
+    remove_tree(path)
+  except OSError as error:
+    say("could not remove the unused x86 runtime at %s (%s)" % (path, error))
+
+
 def build_rootfs(base, provider):
     base_files, provider_files = os.path.join(base, "files"), os.path.join(provider, "files")
     rootfs = os.path.join(STATE, "rootfs")
@@ -709,7 +716,7 @@ def build_rootfs(base, provider):
             saved = os.path.join(STATE, entry)
             if not os.path.islink(saved) and compatible_scout_root(read_text(os.path.join(saved, MARKER)) or "", stamp):
                 os.rename(saved, rootfs)
-                remove_tree(saved.removesuffix(".old") + ".tmp")
+                discard_rootfs(saved.removesuffix(".old") + ".tmp")
                 break
     previous = read_text(os.path.join(rootfs, MARKER)) or ""
     keep_scout = compatible_scout_root(previous, stamp)
@@ -734,7 +741,7 @@ def build_rootfs(base, provider):
     try:
       for entry in os.listdir(STATE):
         if entry.startswith("rootfs."):
-          remove_tree(os.path.join(STATE, entry))
+          discard_rootfs(os.path.join(STATE, entry))
       stage_base(tmp, base_files, provider_files)
       pending = {}
       for scout in scouts:
@@ -771,17 +778,26 @@ def build_rootfs(base, provider):
     except OSError as error:
       if not keep_scout:
         raise
-      try:
-        remove_tree(tmp)
-      except OSError as cleanup_error:
-        say("could not remove the unfinished x86 runtime (%s)" % cleanup_error)
+      discard_rootfs(tmp)
       say(retained + ": could not stage the x86 runtime (%s)" % error)
       return False
     old = "%s.%d.old" % (rootfs, os.getpid())
-    if os.path.lexists(rootfs):
+    backed_up = False
+    try:
+      if os.path.lexists(rootfs):
         os.rename(rootfs, old)
-    os.rename(tmp, rootfs)
-    remove_tree(old)
+        backed_up = True
+      os.rename(tmp, rootfs)
+    except OSError as error:
+      if backed_up:
+        os.rename(old, rootfs)
+      discard_rootfs(tmp)
+      if not keep_scout or not os.path.isdir(rootfs):
+        raise
+      say(retained + ": could not install the x86 runtime (%s)" % error)
+      return False
+    if backed_up:
+      discard_rootfs(old)
     if scouts:
         say("refreshed the Scout overlay" if complete else "built a partial Scout overlay; will retry")
     return True
