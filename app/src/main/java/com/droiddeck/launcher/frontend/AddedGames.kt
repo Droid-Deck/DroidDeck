@@ -682,7 +682,7 @@ object AddedGames {
             val sidecar = StoreGameSidecar.read(folder)?.let { com.droiddeck.launcher.stores.StoreLaunch.adopt(folder, it) }
             if (sidecar?.store == Store.ROCKSTAR && sidecar.launcher != com.droiddeck.launcher.stores.StoreLaunch.LAUNCHER) return
             sidecar?.takeIf { it.id.isNotEmpty() }?.let { SessionPrefs.followStoreGame(context, "${it.store.id}:${it.id}", folder.path) { old -> !File(old).exists() } }
-            if (sidecar?.isMac == true) { macGame(context, folder, sidecar)?.let(out::add); return }
+            if (sidecar?.isMac == true) { macGame(context, folder, sidecar)?.takeUnless { filesChanging(folder, sidecar) }?.let(out::add); return }
             val ranking = rank(folder, reuse)
             val candidates = ranking.exes
             val picked = SessionPrefs.addedGameExe(context, folder.path)
@@ -727,6 +727,7 @@ object AddedGames {
             val steamProgram = candidates.firstOrNull()?.let { canonical(it) == canonical(exe) } ?: true ||
                 SessionPrefs.addedGameAdopted(context, folder.path, "Exe")?.let { canonical(File(it)) == canonical(exe) } == true
             val steamId = config?.takeIf { steamProgram }?.let { steamRoute(it, appId) }
+            if (sidecar != null && filesChanging(folder, sidecar)) return
             out.add(Game(folder, name, exe, guestExe, guestDir, appId,
                 steamId?.toLong() ?: ((appId shl 32) or 0x02000000L), candidates, steamId,
                 source = sidecar?.store?.id ?: Library.ADDED, storeId = sidecar?.id,
@@ -740,6 +741,12 @@ object AddedGames {
                 single = single != null, steamProgram = steamProgram,
                 linux = sidecar?.extra?.get(com.droiddeck.launcher.stores.StoreGameSidecar.PLATFORM) == com.droiddeck.launcher.stores.StoreGameSidecar.LINUX))
         }
+    }
+
+    private fun filesChanging(folder: File, scanned: StoreGameSidecar): Boolean = when (StoreGameSidecar.read(folder)?.state) {
+        StoreGameSidecar.STATE_UPDATING -> true
+        StoreGameSidecar.STATE_INSTALLED -> false
+        else -> scanned.isInstalled
     }
 
     /** A macOS build runs under Machlator only, so none of the searching and picking of Windows programs applies. */

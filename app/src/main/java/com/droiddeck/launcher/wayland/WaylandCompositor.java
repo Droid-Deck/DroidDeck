@@ -480,6 +480,9 @@ public final class WaylandCompositor {
 
     public static native void nativeSetFpsLimit(int fps);
 
+    /** The rate of this window's screen ticks, or 0 when the game is shown on another screen. */
+    public static native void nativeSetTickRate(float hz);
+
     public static native void nativeSetBlackFrameInsertion(boolean on);
 
     public static native void nativeSetPictureHold(boolean on);

@@ -7,7 +7,10 @@ import subprocess
 import tempfile
 import unittest
 
-from test_vk_terminal_callers import vulkan_include
+if __package__:
+    from .test_vk_terminal_callers import vulkan_include
+else:
+    from test_vk_terminal_callers import vulkan_include
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / 'app/src/main/cpp/waylandcomp/src'
@@ -108,6 +111,9 @@ class QueuedFramesTest(unittest.TestCase):
 
     def test_tier1_direct_compose_and_direct_generate_skip_redundant_blits(self):
         self.check('direct-tier1')
+
+    def test_direct_generate_lands_in_the_new_buffers_after_a_pause(self):
+        self.check('direct-after-a-pause')
 
     def test_tier2_presents_directly_with_zero_second_gpu_pass(self):
         self.check('tier2')

@@ -12,6 +12,7 @@ import com.droiddeck.launcher.stores.Store
 import com.droiddeck.launcher.stores.StoreBackend
 import com.droiddeck.launcher.stores.StoreFront
 import com.droiddeck.launcher.stores.StoreInstallRoot
+import com.droiddeck.launcher.stores.StoreJobFolder
 import com.droiddeck.launcher.stores.StoreLoginActivity
 import com.droiddeck.launcher.stores.StoreShelves
 import com.droiddeck.launcher.stores.StoreLibraryCache
@@ -59,7 +60,8 @@ object RockstarBackend : StoreBackend {
         val folder = StoreInstallRoot.folderFor(app, store, item.id, item.title, root)
         val entry = DownloadEntry(store, item.id, item.title, cover = item.tallImageUrl ?: item.imageUrl,
             bytesTotal = item.sizeBytes, location = StoreInstallRoot.labelFor(app, folder))
-        DownloadQueue.enqueue(app, entry) { RockstarInstaller(app, item, folder) }
+        val place = StoreJobFolder(app, item, root)
+        DownloadQueue.enqueue(app, entry) { RockstarInstaller(app, item, place) }
     }
 
     override fun uninstall(context: Context, game: InstalledStoreGame) {}

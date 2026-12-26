@@ -100,12 +100,9 @@ internal object StoreTabsState {
         }
     }
 
-    // The Stores tab needs at least one shown store to open on.
-    fun setShown(context: android.content.Context, store: Store, show: Boolean): Boolean {
-        if (!show && tabs.count { it.shown } <= 1) return false
+    fun setShown(context: android.content.Context, store: Store, show: Boolean) {
         tabs = tabs.map { if (it.store == store) it.copy(shown = show) else it }
         save(context, arranged = false)
-        return true
     }
 
     fun setLibraryShown(context: android.content.Context, id: String, show: Boolean) {

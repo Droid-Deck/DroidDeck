@@ -1,3 +1,5 @@
+import contextlib
+import io
 import importlib.machinery
 import importlib.util
 import json
@@ -185,6 +187,57 @@ class Prefix(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def test_a_kept_registry_repair_is_never_taken_for_settled(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(io.StringIO()):
+            pfx = Path(tmp) / "pfx"
+            pfx.mkdir()
+            self.assertTrue(store.check_registry(tmp, "/proton"))
+            repair = pfx / ".droiddeck-registry-repair.zip"
+            repair.write_bytes(b"kept")
+            module = {"guard_registry": lambda *a: False}
+            with patch.object(store, "game_env_module", return_value=module), patch.object(store, "configured_env", side_effect=lambda m, e: e):
+                self.assertFalse(store.check_registry(tmp, "/proton"))
+            with patch.object(store, "game_env_module", side_effect=RuntimeError):
+                self.assertFalse(store.check_registry(tmp, "/proton"))
+                self.assertFalse(store.check_registry(tmp, ""))
+                repair.unlink()
+                (pfx / "user.reg").write_text("WINE REGISTRY Version 2\n")
+                self.assertTrue(store.check_registry(tmp, "/proton"))
+
+    def test_a_damaged_registry_without_a_replacement_is_not_settled(self):
+        damaged = self.reg.parent / 'system.reg'
+        damaged.write_bytes(b'')
+        env = {'DD_WINE_SERVER_BASE': str(self.compat / 'wine')}
+        with patch.dict(os.environ, env), contextlib.redirect_stderr(io.StringIO()):
+            self.assertFalse(store.check_registry(str(self.compat), '/proton'))
+        self.assertEqual(b'', damaged.read_bytes())
+        self.reg.unlink()
+        with patch.dict(os.environ, env), contextlib.redirect_stderr(io.StringIO()):
+            self.assertFalse(store.check_registry(str(self.compat), '/proton'))
+            damaged.unlink()
+            self.assertTrue(store.check_registry(str(self.compat), '/proton'))
+
+    def test_a_damaged_registry_comes_back_from_its_copy_without_a_known_proton(self):
+        module = store.game_env_module()
+        env = {'DD_WINE_SERVER_BASE': str(self.compat / 'wine')}
+        whole = b'WINE REGISTRY Version 2\n;; All keys relative to \\\\Machine\n\n#arch=win64\n\n[Software] 1\n"Kept"="yes"\n'
+        for name in module['HIVES']:
+            (self.reg.parent / name).write_bytes(whole)
+        self.assertTrue(module['guard_registry'](str(self.compat), '', env, keep=True))
+        damaged = self.reg.parent / 'system.reg'
+        for proton in ('', '/proton'):
+            damaged.write_bytes(b'')
+            with self.subTest(proton=proton), patch.dict(os.environ, env), contextlib.redirect_stderr(io.StringIO()):
+                self.assertTrue(store.check_registry(str(self.compat), proton))
+                self.assertEqual(whole, damaged.read_bytes())
+
+    def test_a_damaged_registry_without_copy_or_proton_is_not_settled(self):
+        damaged = self.reg.parent / 'system.reg'
+        damaged.write_bytes(b'')
+        with patch.dict(os.environ, {'DD_WINE_SERVER_BASE': str(self.compat / 'wine')}), contextlib.redirect_stderr(io.StringIO()):
+            self.assertFalse(store.check_registry(str(self.compat), ''))
+        self.assertEqual(b'', damaged.read_bytes())
+
     def test_wines_browser_is_the_hand_off_by_its_path(self):
         self.assertEqual('browser-set', store.provision_prefix(str(self.compat)))
         text = self.reg.read_text()
@@ -192,6 +245,71 @@ class Prefix(unittest.TestCase):
         self.assertIn('"Browsers"="/usr/local/bin/droiddeck-open-url,xdg-open"', text)
         store.provision_prefix(str(self.compat))
         self.assertEqual(text, self.reg.read_text())
+
+    def test_a_cut_registry_is_repaired_or_left_alone_while_the_prefix_is_in_use(self):
+        good = self.reg.read_text()
+        for name in ('system.reg', 'userdef.reg'):
+            (self.reg.parent / name).write_text(good)
+        env = {'DD_WINE_SERVER_BASE': str(self.compat / 'wine'), 'DD_STORE_PROTON': '/proton'}
+        module = store.game_env_module()
+        with patch.dict(os.environ, env), contextlib.redirect_stderr(io.StringIO()):
+            module['guard_registry'](str(self.compat), '/proton', dict(env), keep=True)
+            cut = good + '[Software\\\\Game] 2\n"cut'
+            self.reg.write_text(cut)
+            with patch.object(store, 'check_registry'), patch.object(store, 'wait_for_server', return_value=False):
+                self.assertFalse(store.set_value(self.reg, '[Key]', 'a', 'b'))
+                with self.assertRaises(OSError):
+                    store.set_lines(self.reg, [('[Key]', [('a', '"a"="b"')])])
+            self.assertEqual(cut, self.reg.read_text())
+            self.assertTrue(store.set_value(self.reg, '[Key]', 'a', 'b', 3))
+            self.assertEqual(good + '\n[Key] 3\n"a"="b"\n', self.reg.read_text())
+            (self.reg.parent / '.droiddeck-registry.zip').unlink()
+            self.reg.write_text(cut)
+            self.assertTrue(store.set_value(self.reg, '[Key]', 'a', 'b', 3))
+
+    def test_nothing_is_written_while_a_repair_is_unfinished(self):
+        self.reg.write_text(self.reg.read_text() + '\n[Key] 2\n"old"="x"\n[' + r'Software\\Blizzard Entertainment\\Battle.net\\Launch Options\\S1' + '] 2\n"T"="x"\n')
+        before = self.reg.read_text()
+        note = self.reg.parent / store.game_env_module()['HIVE_REPAIR']
+        note.write_bytes(b'unfinished')
+        with patch.object(store, 'check_registry', return_value=False), contextlib.redirect_stderr(io.StringIO()):
+            self.assertFalse(store.set_value(self.reg, '[Key]', 'a', 'b'))
+            self.assertFalse(store.remove_value(self.reg, '[Key]', 'old'))
+            with self.assertRaises(OSError):
+                store.set_lines(self.reg, [('[Key]', [('a', '"a"="b"')])])
+            self.assertTrue(store.clear_or_stale(str(self.compat), 'sign-in refused').startswith(store.STALE_TOKEN))
+            self.assertEqual(before, self.reg.read_text())
+            note.unlink()
+            self.assertTrue(store.set_value(self.reg, '[Key]', 'a', 'b'))
+            self.assertTrue(store.remove_value(self.reg, '[Key]', 'old'))
+            self.assertTrue(store.clear_launch_options(self.reg))
+
+    def test_a_write_waits_for_the_repair_that_holds_the_prefix(self):
+        self.reg.write_text(self.reg.read_text() + '\n[Key] 2\n"old"="x"\n')
+        lock = store.game_env_module()['prefix_lock'](self.compat)
+        done = []
+        writer = threading.Thread(target=lambda: done.append(store.remove_value(self.reg, '[Key]', 'old')))
+        try:
+            writer.start()
+            writer.join(0.3)
+            self.assertEqual([], done)
+            self.reg.write_text(self.reg.read_text() + '\n[Repaired] 3\n"kept"="y"\n')
+        finally:
+            os.close(lock)
+        writer.join(5)
+        self.assertEqual([True], done)
+        self.assertNotIn('"old"', self.reg.read_text())
+        self.assertIn('"kept"="y"', self.reg.read_text())
+
+    def test_a_registry_with_lost_blocks_is_left_alone_while_the_prefix_is_in_use(self):
+        good = self.reg.read_text() + '\n[Software\\\\Epic Games\\\\EOS] 2\n"OverlayPath"="Z:\\\\x"\n'
+        for damaged in (good + '\0' * 40 + '\n', good.partition('\n')[2]):
+            with self.subTest(damaged[:20]), patch.object(store, 'check_registry'), \
+                    patch.object(store, 'wait_for_server', return_value=False), contextlib.redirect_stderr(io.StringIO()):
+                self.reg.write_text(damaged)
+                self.assertFalse(store.set_value(self.reg, '[Key]', 'a', 'b'))
+                self.assertNotIn('old-overlay-removed', store.provision_prefix(str(self.compat)))
+                self.assertEqual(damaged, self.reg.read_text())
 
     def test_an_earlier_builds_overlay_pointer_is_removed(self):
         self.reg.write_text(self.reg.read_text() + '\n[Software\\\\Epic Games\\\\EOS] 2\n"OverlayPath"="Z:\\\\x"\n"Other"="kept"\n')
@@ -323,6 +441,37 @@ class CloudHooks(unittest.TestCase):
             self.assertEqual(store.CLOUD_TIMEOUT, asked[1][1])
             self.assertEqual('cloud-up', asked[2][0]['op'])
 
+    def test_store_registry_values_wait_for_an_unfinished_repair_and_the_game_still_starts(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = game(root, store_id='gog', ident='1207664643')
+            everything = ['achievements', 'registry', 'support', 'saves']
+            for user, settled, ran in ((False, False, []), (False, True, everything), (True, False, ['support', 'saves']), (True, True, everything)):
+                if user:
+                    (Path(root) / 'compat/pfx/drive_c/users/steamuser').mkdir(parents=True, exist_ok=True)
+                calls = []
+                with self.subTest(settled=settled, user=user), patch.dict(os.environ, {'STEAM_COMPAT_DATA_PATH': str(Path(root) / 'compat')}), \
+                        patch.object(store, 'check_registry', return_value=settled), patch.object(store, 'cloud_on', return_value=False), \
+                        patch.object(store, 'prepare_gog', side_effect=lambda *a: calls.append('achievements')), \
+                        patch.object(store, 'apply_gog_registry', side_effect=lambda *a: calls.append('registry') or 'none'), \
+                        patch.object(store, 'gog_support_data', side_effect=lambda *a: calls.append('support') or 'none'), \
+                        patch.object(store, 'gog_save_paths', side_effect=lambda *a: calls.append('saves') or 'none'), \
+                        contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(0, store.main([str(folder / 'game.exe')]))
+                    self.assertEqual(ran, calls)
+
+    def test_a_repair_that_only_waits_for_wine_to_leave_is_finished_before_the_store_registry(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = game(root, store_id='gog', ident='1207664643')
+            for left, checks, ran in ((True, [False, True], ['registry']), (True, [False, False], []), (False, [False], [])):
+                calls = []
+                with self.subTest(left=left, checks=checks), patch.dict(os.environ, {'STEAM_COMPAT_DATA_PATH': str(Path(root) / 'compat')}), \
+                        patch.object(store, 'check_registry', side_effect=checks), patch.object(store, 'cloud_on', return_value=False), \
+                        patch.object(store, 'wait_for_server', return_value=left), patch.object(store, 'prepare_gog'), \
+                        patch.object(store, 'apply_gog_registry', side_effect=lambda *a: calls.append('registry') or 'none'), \
+                        contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(0, store.main([str(folder / 'game.exe')]))
+                    self.assertEqual(ran, calls)
+
     def test_a_macos_build_syncs_its_saves_without_a_proton_prefix(self):
         with tempfile.TemporaryDirectory() as root:
             folder = game(root, store_id='gog', ident='1207664643')
@@ -339,6 +488,21 @@ class CloudHooks(unittest.TestCase):
                 self.assertEqual(store.STORE_GAME, store.main([program]))
                 self.assertEqual(0, store.main(['--exited', '--code', '0', program]))
             self.assertEqual(['cloud-down', 'cloud-up'], asked)
+
+    def test_no_prefix_is_made_for_cloud_saves_while_the_registry_waits_for_a_repair(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = game(root, store_id='ubisoft', ident='space-1')
+            sc = json.loads((folder / '.droiddeck-store.json').read_text()); sc['extra'] = {'productId': '109'}
+            (folder / '.droiddeck-store.json').write_text(json.dumps(sc))
+            for settled in (False, True):
+                with self.subTest(settled), patch.dict(os.environ, {'DD_LAUNCH_DIR': str(Path(root) / 'session')}), \
+                        patch.object(store, 'check_registry', return_value=settled), \
+                        patch.object(store, 'ask', return_value={'ok': True}), \
+                        patch.object(store, 'prepare_ubisoft', return_value='ready'), \
+                        patch.object(store, 'log'), \
+                        patch.object(store, 'create_prefix', return_value='present') as create:
+                    store.main([str(folder / '.droiddeck-launch.bat')])
+                    self.assertEqual(settled, create.called)
 
     def test_a_cloud_request_that_cannot_be_written_still_starts_the_game_and_uploads_on_exit(self):
         with tempfile.TemporaryDirectory() as root:
@@ -370,7 +534,7 @@ class CloudHooks(unittest.TestCase):
             env = {'DD_LAUNCH_DIR': str(Path(root) / 'session')}
             record = lambda channel, request, timeout=5.0, claim=False: asked.append(request) or {'result': 'ok'}
             with patch.dict(os.environ, env), \
-                    patch.object(store, 'prepare_ea', side_effect=lambda *a: asked.append({'op': 'prepared'})), \
+                    patch.object(store, 'prepare_ea', side_effect=lambda *a, **k: asked.append({'op': 'prepared'})), \
                     patch.object(store, 'create_prefix', side_effect=AssertionError('EA prepares its own prefix')), \
                     patch.object(store, 'ask', side_effect=record):
                 self.assertEqual(store.STORE_GAME, store.main([bat]))
@@ -541,6 +705,18 @@ MANIFEST = """<?xml version='1.0' encoding='utf-8'?>
 """
 
 
+OLDER_MANIFEST = """<?xml version="1.0" encoding="utf-8"?>
+<game gameVersion="1.5.0.0" manifestVersion="2.1">
+  <contentIDs><contentID>111</contentID><contentID>222</contentID></contentIDs>
+  <metadata>
+    <localeInfo locale="en_US"><title>Older Game</title></localeInfo>
+    <localeInfo locale="de_DE"><title>Altes Spiel</title></localeInfo>
+  </metadata>
+  <executable><filePath>/__Installer/touchup.exe</filePath></executable>
+</game>
+"""
+
+
 class SteamEa(unittest.TestCase):
     def steam_copy(self, root):
         folder = Path(root) / 'steamapps/common/Titanfall2'
@@ -596,6 +772,120 @@ class SteamEa(unittest.TestCase):
                 self.assertEqual(0, store.main(['--exited', 'steam2ea://launchgame/1237970']))
             self.assertEqual([{'op': 'ea-exited', 'store': 'ea', 'id': 'Origin.OFR.50.0001452'},
                               {'op': 'cloud-up', 'store': 'ea', 'id': 'Origin.OFR.50.0001452', 'steam': cloud}], asked)
+
+    def older_steam_copy(self, root):
+        folder = Path(root) / 'steamapps/common/Older Game'
+        (folder / '__Installer/LOC').mkdir(parents=True)
+        (folder / '__Installer/installerdata.xml').write_text(OLDER_MANIFEST, encoding='utf-8')
+        (folder / '__Installer/LOC/OFB-EAST12345.dat').write_text('')
+        (folder / 'Bin').mkdir()
+        (folder / 'Bin/Older.exe').write_text('')
+        data = Path(root) / 'compatdata/1000'
+        (data / 'pfx').mkdir(parents=True)
+        return folder, data
+
+    def test_older_offer_files_name_the_offer_with_its_colon(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder, _ = self.older_steam_copy(root)
+            for name in ('DR105641400.dat', 'Origin.OFR.50.0001456.dat', 'en_US.dat', 'OFB-EAST.dat'):
+                (folder / '__Installer/LOC' / name).write_text('')
+            self.assertEqual(['DR:105641400', 'OFB-EAST:12345', 'Origin.OFR.50.0001456'], store.steam_ea_offers(folder))
+
+    def test_an_older_manifest_gives_its_version_title_and_locales_but_no_program(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder, _ = self.older_steam_copy(root)
+            manifest = store.ea_manifest(folder)
+            self.assertEqual(('1.5.0.0', 'Older Game', ['en_US', 'de_DE']), tuple(manifest[k] for k in ('version', 'title', 'locales')))
+            self.assertEqual((None, False), (manifest['exe'], manifest['launcher']))
+
+    def older_launch(self, root, answer):
+        folder, data = self.older_steam_copy(root)
+        prepared, asked = [], []
+        env = {'STEAM_COMPAT_INSTALL_PATH': str(folder), 'STEAM_COMPAT_DATA_PATH': str(data), 'DD_LAUNCH_DIR': str(Path(root) / 'session')}
+        ask = lambda channel, request, timeout=5.0, claim=False: asked.append(request) or answer
+        prepare = lambda *a: prepared.append(a[4]) or {'ok': True, 'id': 'OFB-EAST:12345', 'env': {'ContentId': '222'}}
+        with patch.dict(os.environ, env), patch.object(store, 'ask', side_effect=ask), patch.object(store, 'prepare_ea', side_effect=prepare):
+            result = store.main(['steam2ea://launchgame/1000?platform=steam'])
+        return folder, data, result, asked, prepared
+
+    def test_an_older_game_starts_with_the_program_ea_lists_for_its_offer(self):
+        with tempfile.TemporaryDirectory() as root:
+            answer = {'ok': True, 'path': '[HKEY_LOCAL_MACHINE\\SOFTWARE\\EA Games\\Older\\Install Dir]bin\\older.exe',
+                      'parameters': '-windowed', 'contentId': '222'}
+            folder, data, result, asked, prepared = self.older_launch(root, answer)
+            self.assertEqual(store.REPLACED, result)
+            self.assertEqual({'op': 'ea-launcher', 'store': 'ea', 'offers': ['OFB-EAST:12345']}, asked[0])
+            self.assertEqual((['222', '111'], 'Bin/Older.exe', '1.5.0.0'), tuple(prepared[0][k] for k in ('contentIds', 'exe', 'version')))
+            self.assertIn('"%s" -windowed %%*' % store.windows_path(str(folder / 'Bin/Older.exe')), (data / store.STEAM_EA_LAUNCHER).read_text())
+
+    def test_an_older_game_without_a_program_from_ea_is_left_to_the_ea_app(self):
+        for answer in (None, {'ok': False, 'reason': 'no-launcher'}, {'ok': True, 'path': ''}, {'ok': True, 'path': '..\\..\\missing.exe'}):
+            with self.subTest(answer=answer), tempfile.TemporaryDirectory() as root:
+                _, data, result, _, prepared = self.older_launch(root, answer)
+                self.assertEqual((0, []), (result, prepared))
+                self.assertFalse((data / store.STEAM_EA_LAUNCHER).exists())
+
+    def test_the_offer_ea_names_the_program_for_is_the_one_that_starts(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder, data = self.older_steam_copy(root)
+            (folder / '__Installer/LOC/DR777.dat').write_text('')
+            answer = {'ok': True, 'path': 'Bin/Older.exe', 'parameters': '', 'contentId': '222', 'offerId': 'OFB-EAST:12345'}
+            with patch.object(store, 'ask', return_value=answer):
+                manifest = store.steam_ea_manifest(folder, str(data), str(Path(root) / 'session'))
+            self.assertEqual((['OFB-EAST:12345', 'DR:777'], ['222', '111']), (manifest['offers'], manifest['contentIds']))
+
+    def test_the_program_ea_named_before_is_used_when_ea_does_not_answer(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder, data = self.older_steam_copy(root)
+            named = {'ok': True, 'path': 'Bin/Older.exe', 'parameters': '-w', 'contentId': '222', 'offerId': 'OFB-EAST:12345'}
+            started = lambda answer: store.steam_ea_manifest(folder, str(data), str(Path(root) / 'session'))
+            for answer, exe in ((None, None), (named, 'Older.exe'), (None, 'Older.exe'), ({'ok': False, 'reason': 'failed'}, 'Older.exe'),
+                                ({'ok': False, 'reason': 'no-launcher'}, None), (None, None)):
+                with self.subTest(answer=answer), patch.object(store, 'ask', return_value=answer):
+                    found = started(answer)['exe']
+                    self.assertEqual(exe, found and found.name)
+            with patch.object(store, 'ask', return_value=named):
+                started(named)
+            (folder / '__Installer/LOC/DR777.dat').write_text('')
+            with patch.object(store, 'ask', side_effect=OSError):
+                self.assertIsNone(started(None)['exe'])
+
+    def test_a_program_outside_the_game_folder_is_not_started(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder, _ = self.older_steam_copy(root)
+            other = folder.parent / 'Other'
+            other.mkdir()
+            (other / 'Game.exe').write_text('')
+            (folder / 'Linked').symlink_to(other)
+            for path in ('..\\Other\\Game.exe', 'Bin/../../Other/Game.exe', 'Linked\\Game.exe'):
+                with self.subTest(path=path):
+                    self.assertIsNone(store.ea_program(folder, '[HKEY_LOCAL_MACHINE\\SOFTWARE\\EA\\Install Dir]' + path))
+            for path in ('bin\\OLDER.EXE', 'Bin\\..\\bin\\Older.exe'):
+                self.assertTrue(store.ea_program(folder, path).samefile(folder / 'Bin/Older.exe'))
+            self.assertEqual(folder / 'Bin/Older.exe', store.ea_program(folder, 'Bin\\..\\bin\\Older.exe'))
+
+    def test_an_offer_file_in_another_case_gives_the_id_ea_uses(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder, _ = self.older_steam_copy(root)
+            for name in ('origin.ofr.50.0001456.dat', 'dr7.dat'):
+                (folder / '__Installer/LOC' / name).write_text('')
+            self.assertEqual({'OFB-EAST:12345', 'DR:7', 'Origin.OFR.50.0001456'}, set(store.steam_ea_offers(folder)))
+
+    def test_program_parameters_cannot_add_commands_to_the_launcher(self):
+        for given, written in (('-w 1 -name "a & b"', '-w 1 -name "a & b"'), ('-w & del x', '-w ^& del x'), ('-a|b>c<d^e', '-a^|b^>c^<d^^e'),
+                               ('-a "b & c', '-a "b & c'),
+                               ('-w\r\ndel %x%', '-w del %%x%%')):
+            with self.subTest(given=given):
+                self.assertEqual(written, store.batch_arguments(given))
+
+    def test_a_manifest_with_its_own_program_does_not_ask_ea(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder, _ = self.steam_copy(root)
+            with patch.object(store, 'ask') as ask:
+                self.assertEqual(folder / 'Titanfall2.exe', store.steam_ea_manifest(folder, root, str(Path(root) / 'session'))['exe'])
+                (folder / 'Titanfall2.exe').unlink()
+                self.assertIsNone(store.steam_ea_manifest(folder, root, str(Path(root) / 'session'))['exe'])
+            ask.assert_not_called()
 
     def launch_locale(self, root, locales, appmanifest=None, steam_language=None):
         folder, data = self.steam_copy(root)
@@ -1523,16 +1813,18 @@ class Ubisoft(unittest.TestCase):
 
         answer = dict(self.answer(), language='en-US', installRuns=[{'exe': '$INSTALL_DIR/setup.bat', 'arguments': ''}], registry=[
             {'key': 'HKEY_LOCAL_MACHINE\\SOFTWARE\\Ubisoft\\Game\\Language', 'values': [{'name': 'FR', 'value': 'fr-FR'}, {'name': 'EN', 'value': 'en-US'}]}])
-        def prepare(idle):
+        def prepare(idle, settled=True):
             with patch.object(store, 'run_in_group', run), patch.object(store, 'wait_for_server', return_value=idle):
                 return store.prepare_ubisoft(self.folder, self.sidecar, str(self.compat_data), str(self.root / 'launch'), str(proton),
-                                             ask_app=lambda *_a, **_k: answer)
+                                             ask_app=lambda *_a, **_k: answer, settled=settled)
         self.assertEqual(('runtime present, server-running, 0 manifest value(s), session ready', []), (prepare(False), seen))
         machine = self.compat_data / 'pfx/system.reg'
         machine.rename(self.root / 'system.reg')
         self.assertNotIn('setup', prepare(True))
         self.assertEqual([], seen)
         (self.root / 'system.reg').rename(machine)
+        self.assertNotIn('setup', prepare(True, settled=False))
+        self.assertEqual([], seen)
         self.assertEqual('runtime present, registered 109, 2 manifest value(s), setup ok, session ready', prepare(True))
         self.assertEqual([True], seen)
 
@@ -1731,6 +2023,40 @@ class BattleNetLaunchOptions(unittest.TestCase):
         self.assertIn('"ACCOUNT"=hex:' + ','.join(['02'] * 40), reg)
         self.assertIn('"WEB_TOKEN"=hex:' + ','.join(['01'] * 120), reg)
         self.assertIn(r'[Software\\Blizzard Entertainment\\Battle.net\\Launch Options\\BNA]', reg)
+
+    def test_a_damaged_registry_is_replaced_before_the_sign_in_is_written(self):
+        pfx, good = self.compat_data / 'pfx', 'WINE REGISTRY Version 2\n\n[Game settings]\n'
+        for name in ('system.reg', 'userdef.reg', 'user.reg'):
+            (pfx / name).write_text(good)
+        folder = game(self.root, 'battlenet', 's1')
+        env = {'HOME': str(self.root), 'STEAM_COMPAT_DATA_PATH': str(self.compat_data), 'DD_STORE_PROTON': '/proton',
+               'DD_LAUNCH_DIR': str(self.root / 'launch'), 'DD_WINE_SERVER_BASE': str(self.root / 'wine')}
+        seen = []
+
+        def prepare(*_):
+            seen.append((pfx / 'user.reg').read_text())
+            return 'ready'
+        with patch.dict(os.environ, env, clear=True):
+            store.game_env_module()['guard_registry'](str(self.compat_data), '/proton', dict(env), keep=True)
+            (pfx / 'user.reg').write_text(good + '"cut')
+            with patch.object(store, 'find_store_game', return_value=(folder, dict(self.sidecar))), \
+                    patch.object(store, 'prepare_battlenet', prepare), patch.object(store, 'cloud_on', return_value=False), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(0, store.main(['/game.exe']))
+        self.assertEqual([good], seen)
+
+    def test_the_registry_check_uses_the_proton_that_runs_the_game(self):
+        folder = game(self.root, 'battlenet', 's1')
+        for run, wanted in (('', '/store/proton'), ('/x86/proton', '/x86/proton')):
+            env = {'HOME': str(self.root), 'STEAM_COMPAT_DATA_PATH': str(self.compat_data), 'DD_STORE_PROTON': '/store/proton',
+                   'DD_RUN_PROTON': run, 'DD_LAUNCH_DIR': str(self.root / 'launch')}
+            with self.subTest(run=run), patch.dict(os.environ, env, clear=True), \
+                    patch.object(store, 'check_registry') as check, \
+                    patch.object(store, 'find_store_game', return_value=(folder, dict(self.sidecar))), \
+                    patch.object(store, 'prepare_battlenet', return_value='ready'), patch.object(store, 'cloud_on', return_value=False), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                store.main(['/game.exe'])
+                check.assert_called_once_with(str(self.compat_data), wanted)
 
     def test_every_key_is_published_in_one_replacement_and_an_unchanged_launch_adds_nothing(self):
         answer = {'ok': True, 'code': 'S1', 'values': self.VALUES, 'keys': [{'code': 'BNA', 'values': [['REGION', 'sz', 'EU']]}]}

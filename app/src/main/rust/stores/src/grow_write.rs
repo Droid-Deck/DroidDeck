@@ -17,6 +17,10 @@ pub fn is_cancel(err: &io::Error) -> bool {
 }
 
 pub fn holes_supported(dir: &Path) -> bool {
+    probe_holes(dir).unwrap_or(true)
+}
+
+pub fn probe_holes(dir: &Path) -> Option<bool> {
     let probe = dir.join(format!(
         "{PROBE_PREFIX}{}-{}",
         std::process::id(),
@@ -28,7 +32,7 @@ pub fn holes_supported(dir: &Path) -> bool {
         .custom_flags(libc::O_NOFOLLOW)
         .open(&probe)
     else {
-        return true;
+        return None;
     };
     let written = file.write_all_at(&[0u8], PROBE_GAP - 1);
     drop(file);
@@ -36,7 +40,7 @@ pub fn holes_supported(dir: &Path) -> bool {
     let _ = fs::remove_file(&probe);
     measured
         .map(|meta| meta.blocks().saturating_mul(512) < PROBE_GAP)
-        .unwrap_or(true)
+        .ok()
 }
 
 pub struct GrowFront {

@@ -2,6 +2,7 @@ import errno
 import fcntl
 import json
 import os
+import re
 import select
 import shutil
 import signal
@@ -1869,6 +1870,67 @@ int main(void) {
 }
 """
 
+EXITED_KILL = r"""
+#define _GNU_SOURCE
+#include <errno.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+static long started(pid_t pid) {
+  char path[48], text[512];
+  snprintf(path, sizeof(path), "/proc/%d/stat", (int)pid);
+  FILE *f = fopen(path, "r");
+  size_t n = f ? fread(text, 1, sizeof(text) - 1, f) : 0;
+  if (f) fclose(f);
+  text[n] = 0;
+  char *at = strrchr(text, ')');
+  for (int field = 2; at && field < 22; field++) at = strchr(at + 1, ' ');
+  return at ? atol(at + 1) : 0;
+}
+
+int main(int argc, char **argv) {
+  pid_t pid = fork();
+  if (pid == 0) for (;;) pause();
+  char path[4096];
+  snprintf(path, sizeof(path), "%s/E%d", argv[1], (int)pid);
+  int fifo = argc > 2 && strcmp(argv[2], "fifo") == 0;
+  if (fifo) mkfifo(path, 0644);
+  FILE *f = argc > 2 && !fifo ? fopen(path, "w") : NULL;
+  if (f) {
+    fprintf(f, "%ld\n", started(pid) + atol(argv[2]));
+    fclose(f);
+  }
+  int probe = kill(pid, 0);
+  printf("probe\t%d\n", probe == 0 ? 0 : errno);
+  int sent = kill(pid, SIGKILL);
+  printf("sent\t%d\n", sent == 0 ? 0 : errno);
+  usleep(200000);
+  int status = 0;
+  printf("ended\t%d\n", waitpid(pid, &status, WNOHANG) == pid);
+  kill(pid, SIGTERM);
+  return 0;
+}
+"""
+
+THREADS_ENDED = r"""
+int main(int argc, char **argv) {
+  pthread_t thread;
+  if (argc > 1) pthread_create(&thread, NULL, wait_for, argv[1]);
+  struct timespec from, to;
+  clock_gettime(CLOCK_MONOTONIC, &from);
+  int ended = ddh_threads_ended();
+  clock_gettime(CLOCK_MONOTONIC, &to);
+  printf("%d %ld\n", ended, (to.tv_sec - from.tv_sec) * 1000 + (to.tv_nsec - from.tv_nsec) / 1000000);
+  fflush(stdout);
+  _exit(0);
+}
+"""
+
 # An unlisted program that execs the next one, as env and shell wrappers do
 WRAP = r"""
 #include <unistd.h>
@@ -2249,6 +2311,75 @@ class NativeHookHandoffTest(unittest.TestCase):
         self.assertEqual("0", result.get("nohang"), out.stdout)
         self.assertEqual("0", result.get("kill"), out.stdout)
         self.assertEqual(str(int(signal.SIGTERM)), result.get("signal"), out.stdout)
+
+    def test_the_apps_group_is_known_although_its_leader_is_hidden(self):
+        try:
+            os.kill(1, 0)
+            self.skipTest("process 1 may be signalled here")
+        except PermissionError:
+            pass
+        cc = shutil.which("cc")
+        if cc is None:
+            self.skipTest("no host compiler")
+        hook = HOOK_BUILD.with_name("hook").joinpath("handoff.c").read_text()
+        function = re.search(r"^static int ddh_app_group\(.*?^}\n", hook, re.S | re.M).group(0)
+        source = Path(self.tmp.name) / "appgroup.c"
+        source.write_text("#define _GNU_SOURCE\n#include <errno.h>\n#include <signal.h>\n#include <stdio.h>\n"
+                          "#include <sys/syscall.h>\n#include <sys/wait.h>\n#include <unistd.h>\n" + function +
+                          "int main(void) {\n"
+                          "    pid_t gone = fork();\n"
+                          "    if (gone == 0) _exit(0);\n"
+                          "    waitpid(gone, 0, 0);\n"
+                          "    errno = 7;\n"
+                          '    printf("%d %d %d ", ddh_app_group(1), ddh_app_group(getpgrp()), ddh_app_group(gone));\n'
+                          '    printf("%d", errno);\n'
+                          "}\n")
+        program = source.with_suffix("")
+        subprocess.run([cc, "-o", str(program), str(source)], check=True)
+        # pid 1 stands for zygote: another user's process that leads a group
+        out = subprocess.run([str(program)], capture_output=True, text=True, start_new_session=True)
+        self.assertEqual("1 0 0 7", out.stdout)
+
+    def test_wineserver_finds_a_program_gone_once_it_has_exited(self):
+        source = Path(self.tmp.name) / "exited.c"
+        source.write_text(EXITED_KILL)
+        program = Path(self.tmp.name) / "exited"
+        subprocess.run([self.cc, "-O1", "-o", str(program), str(source)], check=True)
+        groups = self.root / "run/droiddeck-handoff-groups"
+        groups.mkdir(parents=True, exist_ok=True)
+        gone, killed = (str(errno.ESRCH), str(errno.ESRCH), "0"), ("0", "0", "1")
+        for sender, marker, expected in (("wineserver", ["0"], gone), ("wineserver", ["1"], killed), ("wineserver", ["fifo"], killed),
+                                         ("wineserver", [], killed), ("bash", ["0"], killed)):
+            with self.subTest(sender=sender, marker=marker):
+                result, _, out = self.run_parent(str(groups), *marker, program=program, parent_name=sender)
+                self.assertEqual(expected, tuple(result.get(key) for key in ("probe", "sent", "ended")), out.stdout + out.stderr)
+
+    def test_an_exiting_program_waits_only_shortly_for_its_other_threads(self):
+        cc = shutil.which("cc")
+        if cc is None:
+            self.skipTest("no host compiler")
+        hook = HOOK_BUILD.with_name("hook").joinpath("handoff.c").read_text()
+        functions = "".join(re.search(r"^static int %s\(.*?^}\n" % name, hook, re.S | re.M).group(0)
+                            for name in ("ddh_open_listed", "ddh_stat_alive", "ddh_live_threads", "ddh_threads_ended"))
+        source = Path(self.tmp.name) / "threads.c"
+        source.write_text("#define _GNU_SOURCE\n" + "".join("#include <%s>\n" % name for name in (
+            "errno.h", "fcntl.h", "pthread.h", "stdio.h", "stdlib.h", "string.h", "sys/syscall.h", "time.h", "unistd.h")) +
+            "static void ddh_linger_note(const char *what, long value) { (void)what; (void)value; }\n"
+            "static long call_orig_syscall(long number, long a, long b, long c, long d, long e, long f) {\n"
+            "  static int opened;\n"
+            "  if (getenv(\"REFUSE\") && opened++ % 2) { errno = EACCES; return -1; }\n"
+            "  return syscall(number, a, b, c, d, e, f);\n}\n"
+            "#define syscall(number, ...) ((number) == SYS_openat && translated(__VA_ARGS__, 0) ? -1 : syscall(number, __VA_ARGS__))\n"
+            "static int translated(int dir, const char *path, ...) { (void)dir; return strstr(path, \"/stat\") != NULL; }\n" + functions +
+            "static void *wait_for(void *ms) { usleep(atoi(ms) * 1000); return NULL; }\n" + THREADS_ENDED)
+        program = Path(self.tmp.name) / "threads"
+        subprocess.run([cc, "-O1", "-pthread", "-o", str(program), str(source)], check=True)
+        for args, refuse, ended, least, most in (([], {}, 1, 0, 100), (["200"], {}, 1, 150, 900), (["60000"], {}, 0, 900, 5000),
+                                                 (["60000"], {"REFUSE": "1"}, 0, 900, 5000)):
+            with self.subTest(args=args, refuse=refuse):
+                result, took = map(int, subprocess.run([str(program), *args], env={**os.environ, **refuse}, capture_output=True, text=True, check=True, timeout=30).stdout.split())
+                self.assertEqual(ended, result)
+                self.assertTrue(least <= took <= most, took)
 
     def test_a_long_wait_for_a_handed_off_program_wakes_rarely(self):
         # 20 ms pauses for eight seconds would be 400 wakeups; past the first second they are 100 ms

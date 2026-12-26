@@ -2043,6 +2043,21 @@ class GameEnvironmentTest(FexTestCase):
         self.assertIn("game settings were not applied", log)
         self.assertTrue(os.path.samefile(dll, builtin))
 
+    def test_the_registry_is_kept_and_comes_back(self):
+        proton, env, config, _, _ = self.x86_64_proton_and_prefix()
+        pfx = Path(env["STEAM_COMPAT_DATA_PATH"]) / "pfx"
+        good = b"WINE REGISTRY Version 2\n\n[Game]\n"
+        hives = [pfx / name for name in ("system.reg", "userdef.reg", "user.reg")]
+        for hive in hives:
+            hive.write_bytes(good)
+        self.start_proton(proton, env, config)
+        self.assertTrue((pfx / ".droiddeck-registry.zip").is_file())
+        for hive in hives:
+            hive.write_bytes(b"")
+        _, log = self.start_proton(proton, env, config)
+        self.assertIn("system.reg (last good copy)", log)
+        self.assertEqual([good] * 3, [hive.read_bytes() for hive in hives])
+
     def test_the_prefix_is_repaired_only_once_fex_is_ready(self):
         proton = self.write(self.tmp / "Proton x86-64/proton", "#!/usr/bin/python3\n", 0o755)
         ready = mock.Mock()

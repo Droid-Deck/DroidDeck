@@ -197,6 +197,15 @@ Old kernel fixes:
   ID in the notification, normal setup is unchanged. No timers or background polling are added.
   Completely missing notifications and ambiguous matches for separate processes are not recovered.
 
+- `0030-guest-dns-port.patch` - a static program (one built with musl, for example) reads
+  `/etc/resolv.conf`, finds `127.0.0.1` and sends its own DNS packets to port 53, where an app
+  cannot listen. With `PROOT_DNS_PORT` set to the port number of the app's DNS server (a number,
+  not a file), PRoot sends `127.0.0.1` and `::1` port 53 traffic (`connect`, `sendto`, `sendmsg`) to that port and
+  shows replies from it (`recvfrom`, `recvmsg`) as coming from port 53. Redirects are kept per
+  socket, so a socket that only asks the server's own port sees that port. Records of closed sockets
+  are dropped once enough of them collect. Without the variable no
+  extra syscall is traced. `guest_dns_port.h` is copied into the source tree by `build.sh`.
+
 Development diagnostics:
 
 - `0018-syscall-handler-profile.patch` - `PROOT_PROFILE=1` enables per-syscall entry/exit handler

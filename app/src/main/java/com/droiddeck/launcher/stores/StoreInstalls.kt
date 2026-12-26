@@ -19,20 +19,39 @@ object StoreInstalls {
         StoreGameSidecar(store, id, title, exe = "", cover = cover, hero = hero, state = StoreGameSidecar.STATE_INSTALLING).write(folder)
     }
 
+    fun beginOwn(folder: File, store: Store, id: String, title: String, cover: String?, hero: String?) = StoreGameSidecar.withoutUpdates {
+        requireOwn(folder, StoreGameSidecar.read(folder), store, id)
+        begin(folder, store, id, title, cover, hero)
+    }
+
+    fun markOwnUpdating(folder: File, store: Store, id: String) = StoreGameSidecar.withoutUpdates {
+        requireOwn(folder, StoreGameSidecar.read(folder), store, id)
+        markUpdating(folder)
+    }
+
+    fun isOwn(folder: File, store: Store, id: String): Boolean = StoreGameSidecar.read(folder)?.belongsTo(store, id) == true
+
+    private fun requireOwn(folder: File, record: StoreGameSidecar?, store: Store, id: String) {
+        if (record == null && StoreGameSidecar.file(folder).exists()) throw unreadable(folder)
+        if (record?.belongsTo(store, id) == false) throw java.io.IOException("${folder.name} belongs to ${record.title}")
+    }
+
+    private fun unreadable(folder: File) = java.io.IOException("the install record in ${folder.name} could not be read")
+
     @JvmStatic
-    fun markUpdating(folder: File) {
-        val before = StoreGameSidecar.read(folder) ?: return
-        if (!before.isInstalled) return
-        writeUpdating(folder, before)
+    fun markUpdating(folder: File) = StoreGameSidecar.withoutUpdates {
+        val before = StoreGameSidecar.read(folder)
+        if (before == null && StoreGameSidecar.file(folder).exists()) throw unreadable(folder)
+        if (before?.isInstalled == true) writeUpdating(folder, before)
     }
 
     /** True once the record says the game is being updated; false when the record cannot be read or is neither installed nor updating. */
-    fun markUpdatingChecked(folder: File, owns: (StoreGameSidecar) -> Boolean = { true }): Boolean {
-        val before = StoreGameSidecar.read(folder)?.takeIf(owns) ?: return false
-        if (before.state == StoreGameSidecar.STATE_UPDATING) return true
-        if (!before.isInstalled) return false
+    fun markUpdatingChecked(folder: File, owns: (StoreGameSidecar) -> Boolean = { true }): Boolean = StoreGameSidecar.withoutUpdates {
+        val before = StoreGameSidecar.read(folder)?.takeIf(owns) ?: return@withoutUpdates false
+        if (before.state == StoreGameSidecar.STATE_UPDATING) return@withoutUpdates true
+        if (!before.isInstalled) return@withoutUpdates false
         writeUpdating(folder, before)
-        return StoreGameSidecar.read(folder)?.let { it.state == StoreGameSidecar.STATE_UPDATING && owns(it) } == true
+        StoreGameSidecar.read(folder)?.let { it.state == StoreGameSidecar.STATE_UPDATING && owns(it) } == true
     }
 
     private fun writeUpdating(folder: File, before: StoreGameSidecar) {

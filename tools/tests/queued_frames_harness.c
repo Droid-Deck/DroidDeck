@@ -21,6 +21,7 @@ int layer_time_asked(int last_of_group);
 int layer_pool(void);
 void layer_blittable(int yes);
 void layer_storage_ok(int yes);
+void layer_refill(void);
 void layer_enable_t2_alloc(int on);
 int layer_t2_live_ahbs(void);
 int layer_t2_in_refs(int idx);
@@ -268,6 +269,18 @@ void layer_blittable(int yes) {
 void layer_storage_ok(int yes) {
     for (int i = 0; i < POOL_MAX; i++) test_storage_ok(layer_of(SC_LAYER_GAME)->slots[i].img, yes);
 }
+void layer_refill(void) {
+    struct layer *l = layer_of(SC_LAYER_GAME);
+    for (int i = 0; i < POOL_MAX; i++) {
+        struct slot *s = &l->slots[i];
+        if (s->ahb) continue;
+        s->ahb = &g_ahbs[i];
+        s->img = test_image(LAYER_IMAGE + (uintptr_t)i, 0);
+        s->w = s->h = 64;
+        s->fmt = AHB_RGBA8;
+        test_storage_ok(s->img, 1);
+    }
+}
 void layer_enable_t2_alloc(int on) { g_t2_alloc_enabled = on; }
 int layer_t2_live_ahbs(void) { return g_t2_live_ahbs; }
 int layer_t2_in_refs(int idx) { return (idx >= 0 && idx < T2_IN_RING) ? g_t2_in[idx].npu_refs : -1; }
@@ -309,11 +322,15 @@ static struct { int recording, pending; } cmds[HANDLES];
 static struct { int signalled, pending; } fences[HANDLES];
 static struct { int signalled, pending, imported, fd; } sems[HANDLES];
 static struct { uintptr_t cmd, fence, sem; } subs[SUBMITS];
-static int next_cmd = 1, next_fence = 1, next_sem = 1, next_view = 1, next_t2_img = T2_IMG, next_mem = 1, submitted, completed;
+static int next_cmd = 1, next_fence = 1, next_sem = 1, next_t2_img = T2_IMG, next_mem = 1, submitted, completed;
 static int blocked, idles, exports, fail_export, fail_submit, fail_idle, fail_end;
 static int frozen;                            /* nothing may be recorded or submitted any more */
 static int tags[IMAGES], last_use[IMAGES];    /* what an image holds, and the submission that used it last */
 static int layer_blits, scene_blits, created_views, destroyed_views;
+/* The image behind each view: a destroyed view's handle goes to the next one, as drivers do. And what the engine's descriptor
+ * set for a view draws into: it finds the set by the handle, until it is told to forget. */
+enum { VIEWS = 64 };
+static uintptr_t view_image[VIEWS], engine_bound[VIEWS];
 static struct { uintptr_t cmd; uintptr_t image; } uses[64];
 static int nuses;
 static uintptr_t history_cmd;                 /* the pass that copies a queued frame into the engine's pictures */
@@ -447,10 +464,17 @@ static VkResult alloc_mem(VkDevice d, const VkMemoryAllocateInfo *i, const VkAll
 static VkResult bind_img_mem(VkDevice d, VkImage i, VkDeviceMemory m, VkDeviceSize o) { return VK_SUCCESS; }
 static VkResult create_view(VkDevice d, const VkImageViewCreateInfo *i, const VkAllocationCallbacks *a, VkImageView *out) {
     created_views++;
-    *out = (VkImageView)(uintptr_t)(next_view++);
+    uintptr_t v = 1;
+    while (view_image[v]) assert(++v < VIEWS);
+    view_image[v] = (uintptr_t)i->image;
+    *out = (VkImageView)v;
     return VK_SUCCESS;
 }
-static void destroy_view(VkDevice d, VkImageView v, const VkAllocationCallbacks *a) { destroyed_views++; }
+static void destroy_view(VkDevice d, VkImageView v, const VkAllocationCallbacks *a) {
+    destroyed_views++;
+    assert(view_image[(uintptr_t)v] && !engine_bound[(uintptr_t)v]);
+    view_image[(uintptr_t)v] = 0;
+}
 
 /* ---------- the display ---------- */
 static int shown[4096], nshown, pending_t2_fd = -1, auto_complete;
@@ -608,6 +632,9 @@ int vkp_framegen_queue_out_direct(VkCommandBuffer c, const VkImage *dst_images, 
     memmove(flights, flights + 1, sizeof(flights[0]) * (size_t)--nflights);
     for (int g = 0; g < generations; g++) {
         if (g < dst_count && dst_images[g] && dst_views[g]) {
+            uintptr_t *bound = &engine_bound[(uintptr_t)dst_views[g]];
+            if (!*bound) *bound = view_image[(uintptr_t)dst_views[g]];
+            assert(*bound == (uintptr_t)dst_images[g]);
             gens[g] = dst_images[g];
             tags[(uintptr_t)dst_images[g]] = n * 10 + g + 1;
             uses[nuses].cmd = (uintptr_t)c; uses[nuses++].image = (uintptr_t)dst_images[g];
@@ -697,6 +724,7 @@ int vkp_framegen_t2_take(int make_room, fge_t2_done *out) {
     t2_takes++;
     return 1;
 }
+void vkp_framegen_forget_views(void) { memset(engine_bound, 0, sizeof(engine_bound)); }
 void vkp_framegen_t2_forget_fd(int fd) { if (fd >= 0) t2_forgets++; }
 void vkp_framegen_queue_drop(void) { nflights = 0; t2_qn = 0; }
 void vkp_framegen_queue_shown(int n) {}
@@ -893,6 +921,32 @@ static void direct_tier1(void) {
     drain();
     assert(outs == 70 && upscaled == 30 && upscaled_real == 10 && direct_gen_hits == 120);
     assert(in_order() == 70);
+}
+
+/* A pause of frame generation, such as the probe of the game's own rate, frees the buffers that only generated frames need.
+ * The new ones get the old views' handles, and the frames after the pause still have to land in them. */
+static void direct_after_a_pause(void) {
+    direct_compose_on = 1;
+    layer_storage_ok(1);
+    timed = 3;   /* a display that holds enough pictures for the frames to need the extra buffers */
+    for (int pause = 0; pause < 4; pause++) {
+        const int hits = direct_gen_hits, views = created_views, gone = destroyed_views;
+        for (int i = 0; i < 30; i++) {
+            frame();
+            for (int e = 0; e < 3; e++) { finish(2); sc_layer_queue_pump(0); refresh(); }
+        }
+        assert(direct_gen_hits > hits && created_views > views && layer_pool() == 16);
+        engine_on = 0;
+        for (int i = 0; i < 10; i++) {
+            frame();
+            for (int e = 0; e < 3; e++) { finish(2); sc_layer_queue_pump(0); refresh(); }
+        }
+        drain();
+        assert(destroyed_views > gone && layer_pool() == 8);
+        layer_refill();
+        engine_on = 1;
+    }
+    in_order();
 }
 
 /* Tier 2: single GPU detile submit per game frame, zero 2nd GPU pass, refcounted linear input ring, clean teardown. */
@@ -1496,6 +1550,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "uneven")) uneven();
     else if (!strcmp(name, "upscale")) upscale();
     else if (!strcmp(name, "direct-tier1")) direct_tier1();
+    else if (!strcmp(name, "direct-after-a-pause")) direct_after_a_pause();
     else if (!strcmp(name, "tier2")) tier2();
     else if (!strcmp(name, "tier2-rot-crop")) tier2_rot_crop();
     else if (!strcmp(name, "tier2-fallback")) tier2_fallback();

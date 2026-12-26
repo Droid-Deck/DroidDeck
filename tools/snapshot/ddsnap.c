@@ -1001,26 +1001,35 @@ static uint64_t status_hex(const char *path, const char *key) { return status_fi
 #define CTID_WINDOW 4096
 
 // glibc's struct pthread sits just below the thread pointer and holds the thread's tid; its distance
-// from the thread pointer is the one at which every thread's own tid is found.
+// from the thread pointer is the one at which the most threads' own tids are found. Not every thread has to be
+// glibc's: one made with a bare clone has no such word. The main thread decides between equals.
 static void assign_ctids(void) {
   static int32_t words[MAX_THREADS][CTID_WINDOW / 4];
   static int usable[MAX_THREADS];
-  for (int t = 0; t < nthreads; t++)
-    usable[t] = threads[t].tls > CTID_WINDOW && peek_mem(threads[t].tls - CTID_WINDOW, words[t], CTID_WINDOW) == CTID_WINDOW;
-  int found = -1;
-  for (int i = CTID_WINDOW / 4 - 1; i >= 0 && found < 0; i--) {
-    int all = 1, any = 0;
-    for (int t = 0; t < nthreads && all; t++) {
-      if (!usable[t]) continue;
-      any = 1;
-      if (words[t][i] != threads[t].tid) all = 0;
-    }
-    if (all && any) found = i;
+  for (int t = 0; t < nthreads; t++) {
+    // A main thread's block can lie in the first page of its mapping: what is before that page is not there.
+    size_t before = threads[t].tls > CTID_WINDOW ? CTID_WINDOW - threads[t].tls % CTID_WINDOW : CTID_WINDOW;
+    memset(words[t], 0, CTID_WINDOW);
+    if (before < CTID_WINDOW) peek_mem(threads[t].tls - CTID_WINDOW, words[t], before);
+    usable[t] = threads[t].tls > CTID_WINDOW && (before == CTID_WINDOW
+                    ? peek_mem(threads[t].tls - CTID_WINDOW, words[t], CTID_WINDOW) == CTID_WINDOW
+                    : peek_mem(threads[t].tls - CTID_WINDOW + before, (char *)words[t] + before, CTID_WINDOW - before) ==
+                          (long)(CTID_WINDOW - before));
   }
-  if (found < 0) return;
+  int found = -1, best = 0, known = 0;
+  for (int i = CTID_WINDOW / 4 - 1; i >= 0; i--) {
+    int votes = 0;
+    for (int t = 0; t < nthreads; t++)
+      if (usable[t] && words[t][i] == threads[t].tid) votes += threads[t].tid == target ? 3 : 2;
+    if (votes > best) best = votes, found = i;
+  }
   uint64_t delta = CTID_WINDOW - (uint64_t)found * 4;
-  for (int t = 0; t < nthreads; t++)
-    if (usable[t]) threads[t].ctid = threads[t].tls - delta;
+  for (int t = 0; t < nthreads && found >= 0; t++) {
+    if (!usable[t] || words[t][found] != threads[t].tid) continue;
+    threads[t].ctid = threads[t].tls - delta;
+    known++;
+  }
+  if (known < nthreads) say("glibc's own tid is known for %d of %d threads", known, nthreads);
 }
 
 // glibc has the kernel clear a word of its own when a thread ends, which need not be the one holding the tid
@@ -1028,16 +1037,17 @@ static void assign_ctids(void) {
 // traced child of ours creates with the same libc. 0 when unknown.
 static void *probe_thread(void *arg) { return arg; }
 
-// The libc.so.6 a process maps, "" if none.
-static void libc_of(pid_t pid, char *out) {
+// The libc.so.6 a process maps, "" if none: its device and inode, as its path depends on where the process sees
+// it mounted.
+static void libc_of(pid_t pid, char out[64]) {
   char path[64], line[1024];
   out[0] = 0;
   snprintf(path, sizeof(path), "/proc/%d/maps", pid);
   FILE *f = fopen(path, "r");
   while (f && !out[0] && fgets(line, sizeof(line), f)) {
-    char *lib = strstr(line, "/libc.so.6");
-    char *file = strchr(line, '/');
-    if (lib && file && file <= lib) snprintf(out, PATH_LEN, "%.*s", (int)(lib + strlen("/libc.so.6") - file), file);
+    char device[24], inode[24];
+    if (strstr(line, "/libc.so.6") && sscanf(line, "%*s %*s %*s %23s %23s", device, inode) == 2)
+      snprintf(out, 64, "%s %s", device, inode);
   }
   if (f) fclose(f);
 }
@@ -1201,12 +1211,13 @@ static void dump_threads(struct snap_proc *p) {
         (unsigned long long)t->regs.regs[30], (unsigned long long)t->regs.sp);
   }
   assign_ctids();
-  char own_libc[PATH_LEN], its_libc[PATH_LEN];
+  char own_libc[64], its_libc[64];
   libc_of(getpid(), own_libc);
   libc_of(target, its_libc);
   uint64_t clear = own_libc[0] && !strcmp(own_libc, its_libc) ? cleartid_distance() : 0;
-  for (int t = 0; t < nthreads; t++)
-    if (threads[t].ctid && clear) threads[t].cleartid = threads[t].tls - clear;
+  if (!clear) say("which word glibc clears when a thread ends is unknown (libc %s, ours %s)", its_libc, own_libc);
+  for (int i = 0; i < nthreads && clear; i++)
+    if (threads[i].ctid) threads[i].cleartid = threads[i].tls - clear;
   p->nthreads = nthreads;
 }
 

@@ -567,6 +567,7 @@ class AntiCheatRoutingTest(unittest.TestCase):
         hook.write_text(
             "#!/bin/bash\n"
             f"echo \"store:$*\" >> \"{trace}\"\n"
+            f"echo \"$DD_RUN_PROTON\" >> \"{trace}.proton\"\n"
             "if [ \"$1\" = --exited ]; then exit 0; fi\n"
             "exit 10\n"
         )
@@ -596,6 +597,7 @@ class AntiCheatRoutingTest(unittest.TestCase):
         self.assertEqual(lines[0], f"store:{launcher_bat}")
         self.assertIn(f"fex:proton {tool / 'proton'} waitforexitandrun {launcher_bat}", lines[1])
         self.assertEqual(lines[2], f"store:--exited --code 0 {launcher_bat}")
+        self.assertEqual(str(tool / "proton"), Path(f"{trace}.proton").read_text().splitlines()[0])
 
     def test_loose_program_beside_another_games_anti_cheat_stays_on_arm64(self):
         folder = self.root / "Games"

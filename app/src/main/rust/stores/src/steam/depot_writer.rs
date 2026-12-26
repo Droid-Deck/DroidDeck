@@ -694,14 +694,27 @@ fn pread_exact_at(file: &File, offset: u64, buf: &mut [u8]) -> std::io::Result<(
 }
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
-pub fn available_space_bytes(path: &Path) -> Option<u64> {
+fn filesystem(path: &Path) -> Option<libc::statvfs> {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
     let c_path = CString::new(path.as_os_str().as_bytes()).ok()?;
     let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
-    if unsafe { libc::statvfs(c_path.as_ptr(), &mut st) } != 0 {
-        return None;
-    }
+    (unsafe { libc::statvfs(c_path.as_ptr(), &mut st) } == 0).then_some(st)
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub fn allocation_unit(path: &Path) -> u64 {
+    filesystem(path).map_or(1, |st| (st.f_frsize as u64).max(1))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+pub fn allocation_unit(_path: &Path) -> u64 {
+    1
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub fn available_space_bytes(path: &Path) -> Option<u64> {
+    let st = filesystem(path)?;
     Some((st.f_bavail as u64).saturating_mul(st.f_frsize as u64))
 }
 

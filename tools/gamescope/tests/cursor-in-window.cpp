@@ -25,4 +25,12 @@ int main()
 			assert( arrow == 450 * scale + offset );
 		}
 	}
+
+	const float pointers[] = { 0.0f, 480.0f, 1919.0f };
+	const int hotspots[] = { 0, 8, 31 };
+	const float cursorScales[] = { 1.0f, 1.5f, 2.0f };
+	for ( float pointer : pointers )
+		for ( int hotspot : hotspots )
+			for ( float cursorScale : cursorScales )
+				assert( cursor_image_origin( pointer, hotspot, cursorScale ) + hotspot * cursorScale == pointer );
 }

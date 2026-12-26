@@ -42,6 +42,7 @@ internal class SettingsEntry(
     val frost: Boolean = false,
     val gameSpaceFan: Boolean = false,
     val discordPresence: Boolean = false,
+    val arm64Steam: Boolean = false,
 ) {
     /** Settings that only some devices or choices draw: [frost] is whether the frosted launcher is on. */
     fun shown(frost: Boolean): Boolean =
@@ -58,6 +59,7 @@ internal class SettingsEntry(
     fun matches(context: Context, query: String): Boolean {
         val q = query.trim().lowercase()
         if (q.isEmpty()) return false
+        if (arm64Steam && com.droiddeck.launcher.session.SessionPrefs.steamClientArch(context) == "x86_64") return false
         val text = (path(context) + words).joinToString(" ").lowercase()
         return q.split(Regex("\\s+")).all { it in text }
     }
@@ -81,6 +83,10 @@ internal object SettingsIndex {
         s(SettingsSection.PERFORMANCE, R.string.perf_override, "steam client cores", "cpu"),
         s(SettingsSection.PERFORMANCE, R.string.perf_game_cores, "cpu", "pin", "cores", "affinity"),
         s(SettingsSection.PERFORMANCE, R.string.perf_pace_cores, "cpu"),
+        SettingsEntry(
+            SettingsPlace.SETTINGS, R.string.perf_steam_sleep, section = SettingsSection.PERFORMANCE,
+            words = listOf("ram", "memory"), arm64Steam = true,
+        ),
         s(SettingsSection.PERFORMANCE, R.string.perf_glthread, "opengl", "gl"),
         s(SettingsSection.PERFORMANCE, R.string.perf_zink),
         s(SettingsSection.PERFORMANCE, R.string.perf_noglerror),
@@ -120,6 +126,7 @@ internal object SettingsIndex {
         s(SettingsSection.CONTROLLER, R.string.drawer_open_qam, "physical button shortcuts", "shortcut", "qam"),
         s(SettingsSection.CONTROLLER, R.string.shortcuts_dd_menu, "physical button shortcuts", "shortcut"),
         s(SettingsSection.CONTROLLER, R.string.input_measure, "input lag", "latency", "diagnostics"),
+        SettingsEntry(SettingsPlace.TAB, R.string.fm_rail_title, tab = "files", words = listOf("file manager", "explorer", "folder", "zip", "extract", "copy", "trash")),
         SettingsEntry(SettingsPlace.TAB, R.string.rail_storage, tab = "storage", words = listOf("sd card", "space", "uninstall", "disk")),
         SettingsEntry(SettingsPlace.TAB, R.string.storage_shared_mount, tab = "storage", words = listOf("sdcard", "mount", "privacy", "files")),
         SettingsEntry(SettingsPlace.TAB, R.string.rail_sync, tab = "sync", words = listOf("syncthing", "saves")),

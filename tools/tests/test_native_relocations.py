@@ -49,6 +49,15 @@ class NativeRelocations(unittest.TestCase):
         text = (ROOT / "app/src/main/cpp/waylandcomp/wayland-server/CMakeLists.txt").read_text()
         self.assertIn("-Wl,--pack-dyn-relocs=none", text)
 
+    def test_the_audio_helpers_are_built_for_the_minimum_android_version(self):
+        minimum = re.search(r"minSdkVersion\s+(\d+)", (ROOT / "app/build.gradle").read_text()).group(1)
+        relay = (ROOT / "tools/directaudio/build-relay.sh").read_text()
+        sinks = (ROOT / "tools/aaudio-sink/build.sh").read_text().replace("${API}", re.search(
+            r"^API=(\d+)$", (ROOT / "tools/aaudio-sink/build.sh").read_text(), re.M).group(1))
+        for script in (relay, sinks):
+            self.assertEqual({minimum}, set(re.findall(r"aarch64-linux-android(\d+)-clang", script)))
+            self.assertIn("-Werror=unguarded-availability", script)
+
 
 if __name__ == "__main__":
     unittest.main()

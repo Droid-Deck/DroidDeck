@@ -195,7 +195,7 @@ object UpscaleComponent {
         val archSource: String get() = if (systemLibs) "phone's QNN" else if (fromDsp) "DSP" else "chip list"
     }
 
-    private val SYSTEM_QNN = listOf("libQnnHtp.so", "libQnnHtpPrepare.so", "libQnnSystem.so")
+    internal val SYSTEM_QNN = listOf("libQnnHtp.so", "libQnnHtpPrepare.so", "libQnnSystem.so")
     private val SYSTEM_STUB = Regex("libQnnHtpV(\\d{2,3})Stub\\.so")
 
     /**

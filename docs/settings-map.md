@@ -14,6 +14,7 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | Override Steam's core choice | Settings › Performance (`droiddeck://settings/performance`) | steam client cores, cpu |
 | Game cores | Settings › Performance (`droiddeck://settings/performance`) | cpu, pin, cores, affinity |
 | Save power on steady games | Settings › Performance (`droiddeck://settings/performance`) | cpu |
+| Free Steam’s memory while playing (experimental) | Settings › Performance (`droiddeck://settings/performance`) | ram, memory |
 | Threaded GL | Settings › Performance (`droiddeck://settings/performance`) | opengl, gl |
 | Zink: lazy descriptors | Settings › Performance (`droiddeck://settings/performance`) |  |
 | Skip GL error checks | Settings › Performance (`droiddeck://settings/performance`) |  |
@@ -85,6 +86,7 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 
 | Setting | Where | Also matches |
 | --- | --- | --- |
+| Files | Tabs › Files | file manager, explorer, folder, zip, extract, copy, trash |
 | Storage | Tabs › Storage | sd card, space, uninstall, disk |
 | Phone storage in Linux | Tabs › Storage | sdcard, mount, privacy, files |
 | Syncthing | Tabs › Syncthing | syncthing, saves |
