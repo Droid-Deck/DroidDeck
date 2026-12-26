@@ -146,8 +146,14 @@ an absolute link, so an interruption does not remove the original name.
 When the user switches tools, a link to an earlier Proton build with a
 backup is checked even if the old build is still installed.
 The prefix lock also protects pending links and temporary ProgramData
-permissions. On retry, repair removes only the recorded permission from the
-matching file and mode, even if the file moved within ProgramData. New
+permissions. Repair reserves a record before it grants a temporary permission.
+It then records the file's change time to confirm the grant. If confirmation
+fails, repair skips the operation and tries to restore the original mode.
+On retry, repair discards unconfirmed records without changing permissions.
+A hard stop between the grant and confirmation can leave the permission set.
+
+For a confirmed grant, repair removes only the recorded permission from
+the matching file and mode, even if the file moved within ProgramData. New
 records check the file creation time, or its type, size and modification
 time if the volume does not report creation time. If the walk cannot
 inspect the original file, it keeps the record for a later retry.

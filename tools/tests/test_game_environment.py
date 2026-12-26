@@ -6764,20 +6764,54 @@ class SharedDataHealTest(unittest.TestCase):
       self.heal()
       self.assertEqual(0o550, self.mode(tool))
 
-    def test_an_initial_grant_cannot_revoke_access_on_a_reused_inode(self):
+    def test_an_unconfirmed_grant_cannot_revoke_an_owner_change(self):
       chmod = os.chmod
 
-      def stop_after_grant(path, permissions, **options):
-        chmod(path, permissions, **options)
-        raise SystemExit("interrupted")
+      for applied in (False, True):
+        with self.subTest(applied=applied):
+          tool = self.root / ("After.exe" if applied else "Before.exe")
+          tool.touch()
+          self.own(tool, self.STALE)
+          tool.chmod(0o550)
 
+          def interrupt_grant(path, permissions, **options):
+            if applied:
+              chmod(path, permissions, **options)
+            raise SystemExit("interrupted")
+
+          with patch("os.chmod", side_effect=interrupt_grant), self.assertRaises(SystemExit):
+            self.heal()
+          self.assertEqual(0o750 if applied else 0o550, self.mode(tool))
+          tool.chmod(0o750)
+          self.heal()
+          self.assertEqual(0o750, self.mode(tool))
+          self.assertFalse(any(key.startswith(MODULE["WINE_MODE_PREFIX"]) for key in os.listxattr(self.compat / "pfx")))
+
+    def test_failed_grant_confirmation_restores_the_mode_before_changing_the_owner(self):
+      tool = self.root / "Tool.exe"
+      tool.touch()
+      self.own(tool, self.STALE)
+      tool.chmod(0o550)
+      save = os.setxattr
+
+      def refuse_confirmation(journal, key, value, flags):
+        if flags == os.XATTR_REPLACE:
+          raise PermissionError("journal is read-only")
+        save(journal, key, value, flags)
+
+      with patch("os.setxattr", side_effect=refuse_confirmation):
+        self.assertEqual(([], []), self.heal())
+      self.assertEqual(0o550, self.mode(tool))
+      self.assertIn("user.wine.sd", os.listxattr(tool))
+      self.assertEqual(([], ["Tool.exe"]), self.heal())
+
+    def test_a_confirmed_grant_cannot_revoke_access_on_a_reused_inode(self):
       # Force the same inode and granted mode, with either a new birth time or new file data.
       for birth_available in (True, False):
         with self.subTest(birth_available=birth_available):
           tool = self.root / ("Birth.exe" if birth_available else "Fallback.exe")
           tool.touch()
           self.own(tool, self.STALE)
-          tool.chmod(0o550)
           birth = 1
 
           def statx(directory, path, flags, mask, result):
@@ -6788,12 +6822,12 @@ class SharedDataHealTest(unittest.TestCase):
 
           with patch("ctypes.CDLL") as library:
             library.return_value.statx.side_effect = statx
-            with patch("os.chmod", side_effect=stop_after_grant), self.assertRaises(SystemExit):
-              self.heal()
+            self.interrupt_mode_restore(tool, 0o550)
             self.assertEqual(0o750, self.mode(tool))
             birth += 1
             if not birth_available:
               tool.write_bytes(b"replacement")
+              tool = tool.rename(self.root / "Moved.exe")
             self.heal()
           self.assertEqual(0o750, self.mode(tool))
           self.assertFalse(any(key.startswith(MODULE["WINE_MODE_PREFIX"]) for key in os.listxattr(self.compat / "pfx")))

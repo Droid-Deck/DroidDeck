@@ -3018,11 +3018,15 @@ def heal_wine_entry(path, name, is_dir, user, journals, interrupted):
     def record(original, bit):
       return f"{entry.st_dev}:{entry.st_ino}:{original}:{bit}".encode()
 
-    def restore_mode(journal, key, original, bit, identity):
+    def grant_checkpoint(original, bit, identity):
       current = os.lstat(path)
       if not os.path.samestat(entry, current) or stat.S_IMODE(current.st_mode) != (original | bit):
         raise OSError("Wine entry changed during repair")
-      checkpoint = b"\0".join((record(original, bit), os.fsencode(name), str(current.st_ctime_ns).encode(), identity))
+      return b"\0".join((record(original, bit), os.fsencode(name), str(current.st_ctime_ns).encode(), identity))
+
+    def restore_mode(journal, key, original, bit, identity):
+      # Removing the security descriptor also changes ctime.
+      checkpoint = grant_checkpoint(original, bit, identity)
       try:
         os.setxattr(journal, key, checkpoint, os.XATTR_REPLACE)
       except OSError as error:
@@ -3072,6 +3076,7 @@ def heal_wine_entry(path, name, is_dir, user, journals, interrupted):
             raise
       os.chmod(path, mode | bit, follow_symlinks=False)
       try:
+        os.setxattr(journal, key, grant_checkpoint(mode, bit, identity), os.XATTR_REPLACE)
         return operation()
       finally:
         restore_mode(journal, key, mode, bit, identity)
@@ -3127,7 +3132,9 @@ def heal_shared_data_locked(root, journals):
           continue
         try:
           marker = os.getxattr(journal, key)
-          if marker == WINE_MODE_RESTORED:
+          # An empty checkpoint reserves space but does not prove chmod succeeded.
+          fields = marker.split(b"\0", 3)
+          if marker == WINE_MODE_RESTORED or (len(fields) == 4 and not fields[2]):
             retire_wine_mode(journal, key)
           else:
             interrupted[journal, key] = marker
