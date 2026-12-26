@@ -64,21 +64,23 @@ object MacGames {
             Log.w(TAG, "could not stage the runtime's libraries into $target")
             return false
         }
+        val staged = File(target, "machlator.staged")
+        File(pack, "machlator").inputStream().use { input -> staged.outputStream().use { input.copyTo(it) } }
+        staged.setExecutable(true, false)
         val version = File(target, "version")
-        if (version.exists() && !version.delete()) {
+        if ((version.exists() && !version.delete()) || (runtime.isFile && !runtime.delete())) {
+            staged.delete()
             libStaged.deleteRecursively()
             Log.w(TAG, "could not stage the runtime into $target")
             return false
         }
         lib.deleteRecursively()
         if (libStaged.exists() && !libStaged.renameTo(lib)) {
+            staged.delete()
             libStaged.deleteRecursively()
             Log.w(TAG, "could not stage the runtime's libraries into $target")
             return false
         }
-        val staged = File(target, "machlator.staged")
-        File(pack, "machlator").inputStream().use { input -> staged.outputStream().use { input.copyTo(it) } }
-        staged.setExecutable(true, false)
         val moved = runCatching {
             Files.move(staged.toPath(), runtime.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
         }

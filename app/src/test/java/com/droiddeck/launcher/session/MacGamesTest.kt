@@ -88,6 +88,34 @@ class MacGamesTest {
     }
 
     @Test
+    fun theOldRuntimeNeverStaysBesideTheNewLibraries() {
+        val first = tmp.newFolder("aaaa")
+        val second = tmp.newFolder("bbbb")
+        for ((pack, name) in listOf(first to "one", second to "two")) {
+            File(pack, "machlator").writeText(name)
+            File(pack, "version").writeText("$name\n")
+            File(pack, "lib").mkdir()
+            File(pack, "lib/libavcodec.so.62").writeText(name)
+        }
+        val target = File(tmp.root, "rootfs/" + MacGames.DIR)
+        target.parentFile!!.mkdirs()
+        assertTrue(MacGames.stageFrom(first, target))
+        assertTrue(File(second, "machlator").delete())
+
+        assertTrue(runCatching { MacGames.stageFrom(second, target) }.isFailure)
+        assertEquals("one", File(target, "machlator").readText())
+        assertEquals("one", File(target, "lib/libavcodec.so.62").readText())
+
+        File(second, "machlator").writeText("two")
+        val libs = File(target, "lib")
+        assertTrue(libs.deleteRecursively())
+        libs.writeText("in the way")
+        assertTrue(MacGames.stageFrom(second, target))
+        assertEquals("two", File(target, "machlator").readText())
+        assertEquals("two", File(libs, "libavcodec.so.62").readText())
+    }
+
+    @Test
     fun thePacksLibrariesAreStagedBesideTheRuntimeAndReplacedWithIt() {
         val first = tmp.newFolder("aaaa")
         File(first, "machlator").writeText("one")
