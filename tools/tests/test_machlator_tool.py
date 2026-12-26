@@ -326,9 +326,12 @@ class MachlatorToolTest(unittest.TestCase):
             self.skipTest("needs bash")
         tools = self.tmp / "tools"
         tools.mkdir()
-        (tools / "mv").write_text('#!/bin/sh\nkill -TERM $PPID\nexec /bin/mv "$@"\n')
-        (tools / "mv").chmod(0o755)
+        (tools / "rm").write_text('#!/bin/sh\nkill -TERM $PPID\nexec /bin/rm "$@"\n')
+        (tools / "rm").chmod(0o755)
         self.make_runtime('#!/bin/sh\ntouch "$HOME/played"\n')
+        logs = self.tmp / "compatdata/1562430/machlator/logs"
+        logs.mkdir(parents=True)
+        (logs / "last-run.txt").write_text("the run before\n")
         launcher = self.tmp / "machlator-tool"
         launcher.write_text(COMPAT["MAC_LAUNCHER_SH"].replace(COMPAT["MAC_RUNTIME"], str(self.runtime)))
         launcher.chmod(0o755)
@@ -338,6 +341,8 @@ class MachlatorToolTest(unittest.TestCase):
         self.assertEqual(143, subprocess.run([str(launcher), "waitforexitandrun", "Game.app"], env=env, timeout=30).returncode)
         self.assertFalse((self.tmp / "played").exists())
         self.assertFalse((self.tmp / "apps").exists())
+        self.assertEqual(["last-run.txt"], [entry.name for entry in logs.iterdir()])
+        self.assertEqual("the run before\n", (logs / "last-run.txt").read_text())
 
     def test_the_game_is_listed_for_touches_before_it_starts(self):
         self.assertEqual(0, self.how_it_ended('cat "$HOME/apps" > "$HOME/seen"\necho $$ > "$HOME/pid"\nsed "s/.*) //" /proc/$$/stat | cut -d" " -f20 > "$HOME/start"\n')[0])

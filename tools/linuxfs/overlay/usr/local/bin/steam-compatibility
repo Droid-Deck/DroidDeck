@@ -937,9 +937,11 @@ fi
 # A stop reaches whichever of the sync, the game or the sync after it is running.
 child=
 stopped=
-trap 'stopped=1; woken=1; [ -z "$child" ] || kill -TERM %% 2>/dev/null' TERM INT HUP
+asked=
+trap 'stopped=1; woken=1; [ -z "$child" ] || { asked=1; kill -TERM %% 2>/dev/null; }' TERM INT HUP
 started() {
   child=$1
+  asked=$stopped
   [ -z "$stopped" ] || kill -TERM %% 2>/dev/null
 }
 reap() {
@@ -956,13 +958,16 @@ play() {
   logged=
   if { rm -f "$log" && exec 8>> "$log"; } 2>/dev/null; then
     logged=1
-    mv -fT "$log" "$data/logs/last-run.txt" 2>/dev/null || rm -f "$log"
   fi
   if [ -n "$stopped" ]; then
-    [ -z "$logged" ] || exec 8>&-
+    if [ -n "$logged" ]; then
+      exec 8>&-
+      rm -f "$log"
+    fi
     rc=143
     return
   fi
+  [ -z "$logged" ] || mv -fT "$log" "$data/logs/last-run.txt" 2>/dev/null || rm -f "$log"
   # droiddeck-session passes touches through to the games listed here while their process lives (Machlator makes a
   # finger the mouse). The game's pid and its start time (/proc/<pid>/stat field 22) tell it from a later process given
   # the same pid.
@@ -983,7 +988,7 @@ play() {
   [ -n "$logged" ] || return 0
   ended="exit code $rc"
   [ "$rc" -le 128 ] || ended="$ended (signal $((rc - 128)) if it was killed)"
-  printf '\\nmachlator: the game ended with %s%s\\n' "$ended" "${stopped:+ after a stop request}" >&8
+  printf '\\nmachlator: the game ended with %s%s\\n' "$ended" "${asked:+ after a stop request}" >&8
   exec 8>&-
 }
 if [ -z "$account" ]; then
