@@ -126,10 +126,15 @@ def write_if_changed(path, data, mode=0o644):
         pass
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = "%s.%d.tmp" % (path, os.getpid())
-    with open(tmp, "wb") as f:
+    try:
+      with open(tmp, "wb") as f:
         f.write(data)
-    os.chmod(tmp, mode)
-    os.replace(tmp, path)
+      os.chmod(tmp, mode)
+      os.replace(tmp, path)
+    except OSError:
+      with contextlib.suppress(FileNotFoundError):
+        os.unlink(tmp)
+      raise
     return True
 
 
@@ -699,7 +704,7 @@ def discard_rootfs(path):
     say("could not remove the unused x86 runtime at %s (%s)" % (path, error))
 
 
-def build_rootfs(base, provider):
+def build_rootfs(base, provider, configure):
     base_files, provider_files = os.path.join(base, "files"), os.path.join(provider, "files")
     rootfs = os.path.join(STATE, "rootfs")
     stamp = "%d\n%s\n%s%s\n%s" % (ROOTFS_LAYOUT, os.path.realpath(base), read_text(os.path.join(base_files, MARKER)) or "",
@@ -783,6 +788,7 @@ def build_rootfs(base, provider):
       if verified:
         try:
           write_if_changed(marker, stamp + sources)
+          configure(tmp)
         except OSError as error:
           if can_reuse or not scouts or error.errno not in (errno.ENOSPC, errno.EDQUOT):
             raise
@@ -792,6 +798,7 @@ def build_rootfs(base, provider):
         remove_tree(tmp)
         stage_base(tmp, base_files, provider_files)
         write_if_changed(marker, stamp + "\nscout unavailable\nscout incomplete")
+        configure(tmp)
         scouts = ()
         say("rebuilt the x86 runtime without Scout; will retry")
     except OSError as error:
@@ -1008,22 +1015,33 @@ def prepare(app=SNIPER_APPID):
                 say("%s has no newer C and C++ libraries than %s" % (os.path.basename(provider), os.path.basename(platform)))
                 provider = None
             else:
-                if build_rootfs(platform, provider):
-                    say("built the x86 runtime from %s with the C and C++ libraries of %s"
-                        % (os.path.basename(platform), os.path.basename(provider)))
                 root = os.path.join(STATE, "rootfs")
-        install_preloads(root)
-        install_fonts(root)
-        with contextlib.suppress(OSError):
-            link_guest_sdk(root)
-        write_config(fex, root)
+
+        def configure(candidate):
+          install_preloads(candidate)
+          install_fonts(candidate)
+          with contextlib.suppress(OSError):
+            link_guest_sdk(candidate)
+          # FEX must always see the final path, never the staging directory.
+          write_config(fex, root)
+
+        if provider and build_rootfs(platform, provider, configure):
+          say("built the x86 runtime from %s with the C and C++ libraries of %s"
+              % (os.path.basename(platform), os.path.basename(provider)))
+        else:
+          configure(root)
         fex["rootfs"] = root
         try:
             link_steam_sdk()
         except OSError:
             pass
         status = describe(fex, platform, provider)
-        write_if_changed(STATUS_FILE, json.dumps(status, indent=2) + "\n")
+        try:
+          write_if_changed(STATUS_FILE, json.dumps(status, indent=2) + "\n")
+        except OSError as error:
+          if error.errno not in (errno.ENOSPC, errno.EDQUOT):
+            raise
+          say("runtime ready but could not save its status (%s)" % error)
         with contextlib.suppress(OSError):
             os.unlink(WANTED)
         return fex

@@ -1802,6 +1802,85 @@ class PrepareTest(FexTestCase):
           self.quiet(FEX["prepare"])
           self.assertEqual(payload, (root / library).read_bytes())
 
+    def test_scout_must_leave_room_for_the_vulkan_pin_before_promotion(self):
+      self.fex_tool()
+      sniper = self.runtime()
+      FEX["materialize"](str(sniper))
+      self.graphics(sniper)
+      library = "lib/i386-linux-gnu/libpng12.so.0"
+      payload = elf_with_soname(3, "libpng12.so.0")
+      source = self.write(self.steam / "ubuntu12_32/steam-runtime" / library, payload)
+      pin = self.write(Path(G["PRELOADS"]) / "x86_64" / G["VULKAN_PIN"], b"pin")
+      loader = Path(G["VULKAN_PIN_DIR"]) / "libvulkan.so.1"
+      root = Path(G["STATE"]) / "rootfs"
+
+      def limited_space(source_file, destination):
+        if Path(source_file) == pin and not Path(destination).exists():
+          candidate = Path(destination).parents[len(loader.parts) - 1]
+          if (candidate / library).exists():
+            raise OSError(errno.ENOSPC, "no room for Vulkan")
+        return FEX["copy_if_changed"](source_file, destination)
+
+      with mock.patch.dict(G, copy_if_changed=limited_space):
+        self.quiet(FEX["prepare"])
+      self.assertFalse((root / library).exists())
+      self.assertEqual(b"pin", (root / loader).read_bytes())
+      self.assertIn("scout unavailable", (root / G["MARKER"]).read_text())
+      self.quiet(FEX["prepare"])
+      self.assertEqual(payload, (root / library).read_bytes())
+      previous = (root / G["MARKER"]).read_bytes()
+      source.write_bytes(payload + b"updated")
+      with mock.patch.dict(G, copy_if_changed=limited_space):
+        self.assertIn("retained the previous Scout", self.quiet(FEX["prepare"])[1])
+      self.assertEqual(previous, (root / G["MARKER"]).read_bytes())
+      self.assertEqual(payload, (root / library).read_bytes())
+      self.assertEqual(b"pin", (root / loader).read_bytes())
+      self.assertFalse(list(root.parent.glob("rootfs.*")))
+      self.quiet(FEX["prepare"])
+      self.assertEqual(payload + b"updated", (root / library).read_bytes())
+      pin.write_bytes(b"updated pin")
+      self.assertNotIn("built the x86 runtime", self.quiet(FEX["prepare"])[1])
+      self.assertEqual(b"updated pin", (root / loader).read_bytes())
+
+    def test_scout_does_not_replace_a_working_root_if_required_setup_fails(self):
+      root, library, payload = self.scout_refresh()
+      previous = root.stat()
+
+      def fail_setup(candidate):
+        if (Path(candidate) / library).read_bytes() != payload:
+          raise PermissionError("cannot install font rules")
+        FEX["install_fonts"](candidate)
+
+      with mock.patch.dict(G, install_fonts=fail_setup):
+        self.assertIn("cannot install font rules", self.quiet(FEX["prepare"])[1])
+      self.assertTrue(os.path.samestat(previous, root.stat()))
+      self.assertFalse(list(root.parent.glob("rootfs.*")))
+      with mock.patch.dict(G, ROOTFS_LAYOUT=G["ROOTFS_LAYOUT"] + 1, install_fonts=fail_setup):
+        with self.assertRaisesRegex(PermissionError, "cannot install font rules"):
+          self.quiet(FEX["prepare"])
+      self.assertTrue(os.path.samestat(previous, root.stat()))
+      self.assertFalse(list(root.parent.glob("rootfs.*")))
+
+    def test_scout_full_status_file_does_not_block_a_prepared_runtime(self):
+      root, library, payload = self.scout_refresh()
+      status = Path(G["STATUS_FILE"])
+      status.unlink()
+      replace = os.replace
+
+      def no_space(source, destination):
+        if Path(destination) == status:
+          raise OSError(errno.EDQUOT, "status quota")
+        replace(source, destination)
+
+      with mock.patch("os.replace", side_effect=no_space):
+        fex, log = self.quiet(FEX["prepare"])
+      self.assertIn("status quota", log)
+      self.assertFalse(list(status.parent.glob("status.json.*.tmp")))
+      self.assertEqual(str(root), fex["rootfs"])
+      self.assertEqual(payload + b"updated", (root / library).read_bytes())
+      self.assertNotIn("built the x86 runtime", self.quiet(FEX["prepare"])[1])
+      self.assertTrue(json.loads(status.read_text())["ready"])
+
     def test_scout_rejected_after_copy_is_absent_on_first_build_and_upgrade(self):
       self.fex_tool()
       sniper = self.runtime()

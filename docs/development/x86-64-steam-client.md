@@ -435,10 +435,14 @@ alone would then read as an installed client.
   If staging or promotion fails, the launcher can still use a root
   with the same layout, base and graphics provider, even if it has no
   Scout libraries. The next start retries the build.
-  If there is no compatible root and the Scout copies leave too little
-  space for the marker, the launcher retries once with only the base
-  and graphics provider.
+  Before the launcher replaces the root, it installs the preloads,
+  Vulkan loader and font rules, and writes the FEX configuration
+  for the final path. If there is no compatible root and the Scout
+  copies leave too little space to finish setup, the launcher retries
+  once with only the base and graphics provider.
   The launch fails if that runtime does not fit.
+  If only the status file does not fit, the prepared runtime can start.
+  The app can show stale status until the next successful write.
   Each start checks the metadata of candidate files, including link
   targets, so an in-place repair can refresh the root even if the version
   did not change. An unchanged start does not read the Scout ELF headers.
