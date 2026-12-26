@@ -131,7 +131,9 @@ internal object HumbleAuth {
         headers["Accept"] = "application/json"
         cookieHeader?.let { headers["Cookie"] = it }
         userAgent?.let { headers["User-Agent"] = it }
-        return read(HumbleApi.request(context, "${HumbleApi.AUTH}/sessions/whoami", headers = headers))
+        val answer = HumbleApi.request(context, "${HumbleApi.AUTH}/sessions/whoami", headers = headers)
+        if (!answer.ok && answer.code != 0) StoresState.logLine("Humble answered ${answer.described} for the account check")
+        return read(answer)
     }
 
     internal fun read(answer: HumbleApi.Answer): Check {

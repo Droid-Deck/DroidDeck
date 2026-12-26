@@ -259,18 +259,20 @@ internal object HumbleLibrary {
         val failed = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
         fun usable() = !expired.get() && !stopped.get() && session == HumbleAuth.generation
         fun view(): Map<String, Cached> = cached + fetched
+        val signedOut by lazy { HumbleApi.signedOut(app, session) }
         val pool = Executors.newFixedThreadPool(WORKERS)
         try {
             for (e in stale) pool.submit {
                 if (!usable()) return@submit
                 try {
-                    val d = HumbleApi.downloads(app, e.itemId)
+                    val d = HumbleApi.downloads(app, e.itemId, session) { signedOut }
                     val image = e.image.ifBlank { d.item?.let(HumbleEntry::image).orEmpty() }
                     if (usable()) fetched[e.itemId] = Cached(System.currentTimeMillis(), d.variants, image, cached[e.itemId]?.poster.orEmpty())
                 } catch (x: HumbleApi.SessionExpired) {
                     expired.set(true)
                 } catch (x: Exception) {
                     failed.add(e.itemId)
+                    if (x is HumbleApi.BrowserCheck) stopped.set(true)
                     StoresState.logLine("Humble: could not read the downloads of ${e.title}: ${x.javaClass.simpleName} ${x.message.orEmpty().take(120)}")
                 }
                 val n = done.incrementAndGet()

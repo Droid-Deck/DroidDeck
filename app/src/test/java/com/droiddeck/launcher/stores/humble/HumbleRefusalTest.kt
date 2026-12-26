@@ -92,6 +92,19 @@ class HumbleRefusalTest {
         assertEquals(null, inactive.email)
     }
 
+    @Test fun aBrowserCheckIsToldApartFromARefusal() {
+        assertTrue(assertThrows(IllegalStateException::class.java) { accept(HumbleApi.Answer(403, "", challenged = true), false) } is HumbleApi.BrowserCheck)
+        assertFalse(assertThrows(IllegalStateException::class.java) { accept(HumbleApi.Answer(403, ""), false) } is HumbleApi.BrowserCheck)
+    }
+
+    @Test fun aChangedAccountStopsTheSecondTry() {
+        var calls = 0
+        assertThrows(IllegalStateException::class.java) {
+            HumbleApi.retried("search", { "old" }, { throw IllegalStateException("changed") }, { calls++; HumbleApi.Answer(403, "") }) { null }
+        }
+        assertEquals(1, calls)
+    }
+
     @Test fun aChallengedSessionCheckSaysNothingAboutTheSignIn() {
         for (code in listOf(401, 403)) assertFalse(HumbleAuth.read(HumbleApi.Answer(code, "", challenged = true)).reached)
         assertTrue(HumbleAuth.read(HumbleApi.Answer(401, "")).reached)

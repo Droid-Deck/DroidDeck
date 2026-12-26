@@ -35,6 +35,8 @@ internal object HumbleApi {
         val described: String get() = if (challenged) "$code (browser check)" else code.toString()
     }
 
+    class BrowserCheck(message: String) : IllegalStateException(message)
+
     class SessionExpired : IllegalStateException("Humble session expired")
 
     fun request(context: Context?, url: String, method: String = "GET", body: ByteArray? = null, contentType: String? = null,
@@ -78,10 +80,13 @@ internal object HumbleApi {
     internal fun requireAccepted(answer: Answer, what: String, signedOut: () -> Boolean) {
         if (answer.ok) return
         if (!answer.challenged && (answer.code == 401 || (answer.code == 403 && signedOut()))) throw SessionExpired()
-        if (answer.challenged || answer.code == 403) throw IllegalStateException("Humble answered ${answer.described} for $what")
+        val refusal = "Humble answered ${answer.described} for $what"
+        if (answer.challenged) throw BrowserCheck(refusal)
+        if (answer.code == 403) throw IllegalStateException(refusal)
     }
 
-    private fun signedOut(context: Context): Boolean = HumbleAuth.check(context).let { it.reached && it.email == null }
+    internal fun signedOut(context: Context, session: Int): Boolean =
+        session == HumbleAuth.generation && HumbleAuth.check(context).let { it.reached && it.email == null }
 
     // ---- server action ids
 
@@ -113,7 +118,11 @@ internal object HumbleApi {
 
     /** Runs a server action, finding its id again once when the cached one is refused (a site update renames them). */
     private fun withAction(context: Context, name: String, page: () -> String, call: (String) -> Answer, read: (Answer) -> JSONObject?): JSONObject {
-        return retried(name, { actionId(context, name, page) }, { forget(context, name) }, call, read)
+        val session = HumbleAuth.generation
+        return retried(name, { actionId(context, name, page) }, {
+            if (session != HumbleAuth.generation) throw IllegalStateException("Humble action $name stopped: the account changed")
+            forget(context, name)
+        }, call, read)
     }
 
     internal fun retried(name: String, id: () -> String, forget: () -> Unit, call: (String) -> Answer, read: (Answer) -> JSONObject?): JSONObject {
@@ -155,6 +164,7 @@ internal object HumbleApi {
 
     /** Every library entry Humble delivers as a download; their downloads are read per entry by [downloads]. */
     fun libraryItems(context: Context): List<HumbleEntry> {
+        val session = HumbleAuth.generation
         val out = ArrayList<HumbleEntry>()
         var page = 1
         var pages = 1
@@ -165,7 +175,7 @@ internal object HumbleApi {
                 "page" to page.toString(), "limit" to PAGE_SIZE.toString(), "hideRevealed" to "false", "hideExpired" to "false", "dateExpires" to "",
             )
             val payload = withAction(context, FILTER_ACTION, { text(context, LIBRARY) }, { id -> formAction(context, LIBRARY, id, state, fields) }) { answer ->
-                requireAccepted(answer, "the library") { signedOut(context) }
+                requireAccepted(answer, "the library") { signedOut(context, session) }
                 (HumbleFlight.payload(answer.text) as? JSONObject)?.takeIf { it.has("results") }
             }
             val results = payload.optJSONArray("results") ?: break
@@ -180,9 +190,9 @@ internal object HumbleApi {
     class Details(val variants: List<HumbleVariant>, val item: JSONObject?)
 
     /** A library entry's downloads, from its page's server-rendered data. */
-    fun downloads(context: Context, itemId: String): Details {
+    fun downloads(context: Context, itemId: String, session: Int = HumbleAuth.generation, signedOut: () -> Boolean = { signedOut(context, session) }): Details {
         val answer = request(context, "$LIBRARY/content/$itemId")
-        requireAccepted(answer, "an item page") { signedOut(context) }
+        requireAccepted(answer, "an item page", signedOut)
         if (!answer.ok) throw IllegalStateException("Humble answered ${answer.described} for an item page")
         val item = HumbleFlight.objectAfter(HumbleFlight.pageData(answer.text), "\"userLibraryItem\":")
         val variants = HumbleVariant.fromItem(item)
@@ -192,12 +202,13 @@ internal object HumbleApi {
 
     /** Signed links for an entry's files: product, then variant key, then the file's web path. */
     fun signedUrls(context: Context, itemId: String): JSONObject {
+        val session = HumbleAuth.generation
         val url = "$LIBRARY/content/$itemId"
         val payload = withAction(context, SIGNED_ACTION, { text(context, url) }, { id ->
             request(context, url, "POST", JSONArray().put(JSONArray().put(itemId)).toString().toByteArray(), "text/plain;charset=UTF-8",
                 mapOf("Next-Action" to id, "Accept" to "text/x-component"))
         }) { answer ->
-            requireAccepted(answer, "download links") { signedOut(context) }
+            requireAccepted(answer, "download links") { signedOut(context, session) }
             (HumbleFlight.payload(answer.text) as? JSONObject)?.takeIf { it.has("ok") || it.has("code") }
         }
         if (payload.optString("code") == "not_authenticated") throw SessionExpired()
