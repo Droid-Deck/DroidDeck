@@ -1,8 +1,9 @@
 /*
- * BC1-BC7 textures on a GPU without them: each BC image is created in an uncompressed format, and
- * every upload into one is decoded on the CPU while the copy is recorded. The decoded texels go
- * through a staging buffer of the layer's own, which lives until the command buffer is reset.
- * Uploads must come from memory the application has mapped, as DXVK's staging memory always is.
+ * BC1-BC7 textures on a GPU without them: each BC image is created as a compressed ETC2/EAC
+ * format (or B10G11R11_UFLOAT for BC6H), and every upload into one is decoded and re-encoded on
+ * the CPU while the copy is recorded. Encoded blocks go through a staging buffer of the layer's
+ * own, which lives until the command buffer is reset. Uploads must come from memory the
+ * application has mapped, as DXVK's staging memory always is.
  */
 #include "mali_compat.h"
 
@@ -17,6 +18,7 @@
 #pragma GCC diagnostic ignored "-Wunused-function"
 #include "bcdec.h"
 #pragma GCC diagnostic pop
+#include "bc_etc.h"
 
 #define HANDLE(h) ((uint64_t)(uintptr_t)(h))
 #define STAGING_BLOCK_SIZE (16u << 20)
@@ -24,34 +26,46 @@
 
 enum bc_kind { BC1, BC2, BC3, BC4, BC5, BC6H, BC7 };
 
+enum bc_target {
+    BC_TARGET_RAW,       /* legacy uncompressed substitute (BC6H_SFLOAT only) */
+    BC_TARGET_ETC2_RGB,  /* ETC2_R8G8B8 */
+    BC_TARGET_ETC2_RGBA1,/* ETC2_R8G8B8A1 punchthrough */
+    BC_TARGET_ETC2_RGBA8,/* ETC2_R8G8B8A8 (alpha block + RGB block) */
+    BC_TARGET_EAC_R11,   /* EAC_R11 */
+    BC_TARGET_EAC_R11G11,/* EAC_R11G11 */
+    BC_TARGET_R11G11B10, /* B10G11R11_UFLOAT_PACK32 (BC6H_UFLOAT) */
+};
+
 struct bc_format {
     VkFormat format;
     VkFormat substitute;
     enum bc_kind kind;
     uint32_t block_bytes;
-    uint32_t texel_bytes;
+    uint32_t texel_bytes; /* raw targets only */
     bool is_signed;
     /* BC1's RGB formats have no alpha; its 1-bit transparency must read as opaque. */
     bool opaque;
+    enum bc_target target;
+    uint32_t target_block_bytes;
 };
 
 static const struct bc_format bc_formats[] = {
-    {VK_FORMAT_BC1_RGB_UNORM_BLOCK, VK_FORMAT_R8G8B8A8_UNORM, BC1, 8, 4, false, true},
-    {VK_FORMAT_BC1_RGB_SRGB_BLOCK, VK_FORMAT_R8G8B8A8_SRGB, BC1, 8, 4, false, true},
-    {VK_FORMAT_BC1_RGBA_UNORM_BLOCK, VK_FORMAT_R8G8B8A8_UNORM, BC1, 8, 4, false, false},
-    {VK_FORMAT_BC1_RGBA_SRGB_BLOCK, VK_FORMAT_R8G8B8A8_SRGB, BC1, 8, 4, false, false},
-    {VK_FORMAT_BC2_UNORM_BLOCK, VK_FORMAT_R8G8B8A8_UNORM, BC2, 16, 4, false, false},
-    {VK_FORMAT_BC2_SRGB_BLOCK, VK_FORMAT_R8G8B8A8_SRGB, BC2, 16, 4, false, false},
-    {VK_FORMAT_BC3_UNORM_BLOCK, VK_FORMAT_R8G8B8A8_UNORM, BC3, 16, 4, false, false},
-    {VK_FORMAT_BC3_SRGB_BLOCK, VK_FORMAT_R8G8B8A8_SRGB, BC3, 16, 4, false, false},
-    {VK_FORMAT_BC4_UNORM_BLOCK, VK_FORMAT_R8_UNORM, BC4, 8, 1, false, false},
-    {VK_FORMAT_BC4_SNORM_BLOCK, VK_FORMAT_R8_SNORM, BC4, 8, 1, true, false},
-    {VK_FORMAT_BC5_UNORM_BLOCK, VK_FORMAT_R8G8_UNORM, BC5, 16, 2, false, false},
-    {VK_FORMAT_BC5_SNORM_BLOCK, VK_FORMAT_R8G8_SNORM, BC5, 16, 2, true, false},
-    {VK_FORMAT_BC6H_UFLOAT_BLOCK, VK_FORMAT_R16G16B16A16_SFLOAT, BC6H, 16, 8, false, false},
-    {VK_FORMAT_BC6H_SFLOAT_BLOCK, VK_FORMAT_R16G16B16A16_SFLOAT, BC6H, 16, 8, true, false},
-    {VK_FORMAT_BC7_UNORM_BLOCK, VK_FORMAT_R8G8B8A8_UNORM, BC7, 16, 4, false, false},
-    {VK_FORMAT_BC7_SRGB_BLOCK, VK_FORMAT_R8G8B8A8_SRGB, BC7, 16, 4, false, false},
+    {VK_FORMAT_BC1_RGB_UNORM_BLOCK, VK_FORMAT_ETC2_R8G8B8_UNORM_BLOCK, BC1, 8, 4, false, true, BC_TARGET_ETC2_RGB, 8},
+    {VK_FORMAT_BC1_RGB_SRGB_BLOCK, VK_FORMAT_ETC2_R8G8B8_SRGB_BLOCK, BC1, 8, 4, false, true, BC_TARGET_ETC2_RGB, 8},
+    {VK_FORMAT_BC1_RGBA_UNORM_BLOCK, VK_FORMAT_ETC2_R8G8B8A1_UNORM_BLOCK, BC1, 8, 4, false, false, BC_TARGET_ETC2_RGBA1, 8},
+    {VK_FORMAT_BC1_RGBA_SRGB_BLOCK, VK_FORMAT_ETC2_R8G8B8A1_SRGB_BLOCK, BC1, 8, 4, false, false, BC_TARGET_ETC2_RGBA1, 8},
+    {VK_FORMAT_BC2_UNORM_BLOCK, VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK, BC2, 16, 4, false, false, BC_TARGET_ETC2_RGBA8, 16},
+    {VK_FORMAT_BC2_SRGB_BLOCK, VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK, BC2, 16, 4, false, false, BC_TARGET_ETC2_RGBA8, 16},
+    {VK_FORMAT_BC3_UNORM_BLOCK, VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK, BC3, 16, 4, false, false, BC_TARGET_ETC2_RGBA8, 16},
+    {VK_FORMAT_BC3_SRGB_BLOCK, VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK, BC3, 16, 4, false, false, BC_TARGET_ETC2_RGBA8, 16},
+    {VK_FORMAT_BC4_UNORM_BLOCK, VK_FORMAT_EAC_R11_UNORM_BLOCK, BC4, 8, 1, false, false, BC_TARGET_EAC_R11, 8},
+    {VK_FORMAT_BC4_SNORM_BLOCK, VK_FORMAT_EAC_R11_SNORM_BLOCK, BC4, 8, 1, true, false, BC_TARGET_EAC_R11, 8},
+    {VK_FORMAT_BC5_UNORM_BLOCK, VK_FORMAT_EAC_R11G11_UNORM_BLOCK, BC5, 16, 2, false, false, BC_TARGET_EAC_R11G11, 16},
+    {VK_FORMAT_BC5_SNORM_BLOCK, VK_FORMAT_EAC_R11G11_SNORM_BLOCK, BC5, 16, 2, true, false, BC_TARGET_EAC_R11G11, 16},
+    {VK_FORMAT_BC6H_UFLOAT_BLOCK, VK_FORMAT_B10G11R11_UFLOAT_PACK32, BC6H, 16, 4, false, false, BC_TARGET_R11G11B10, 0},
+    {VK_FORMAT_BC6H_SFLOAT_BLOCK, VK_FORMAT_R16G16B16A16_SFLOAT, BC6H, 16, 8, true, false, BC_TARGET_RAW, 0},
+    {VK_FORMAT_BC7_UNORM_BLOCK, VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK, BC7, 16, 4, false, false, BC_TARGET_ETC2_RGBA8, 16},
+    {VK_FORMAT_BC7_SRGB_BLOCK, VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK, BC7, 16, 4, false, false, BC_TARGET_ETC2_RGBA8, 16},
 };
 
 static const struct bc_format *find_bc(VkFormat format)
@@ -692,6 +706,8 @@ struct bc_job {
     size_t source_row;
     size_t source_slice;
     size_t row_bytes;
+    enum bc_target target;
+    uint32_t target_block_bytes;
 };
 
 static void decode_strip(const struct bc_job *job, uint32_t strip_idx, struct bc_scratch *sc)
@@ -699,6 +715,79 @@ static void decode_strip(const struct bc_job *job, uint32_t strip_idx, struct bc
     const struct bc_format *bc = job->bc;
     uint32_t s = strip_idx / job->blocks_y;
     uint32_t by = strip_idx % job->blocks_y;
+    if (job->target == BC_TARGET_R11G11B10) {
+        uint32_t rows = job->height - by * 4 < 4 ? job->height - by * 4 : 4;
+        const uint8_t *src = job->in + (size_t)s * job->source_slice + (size_t)by * job->source_row;
+        for (uint32_t bx = 0; bx < job->blocks_x; bx++) {
+            uint16_t rgb[16 * 3];
+            bcdec_bc6h_half(src + (size_t)bx * bc->block_bytes, rgb, 12, bc->is_signed);
+            uint32_t columns = job->width - bx * 4 < 4 ? job->width - bx * 4 : 4;
+            for (uint32_t y = 0; y < rows; y++) {
+                uint32_t *dst = (uint32_t *)(job->out +
+                    ((size_t)s * job->height + by * 4 + y) * job->row_bytes) + (size_t)bx * 4;
+                for (uint32_t x = 0; x < columns; x++) {
+                    int i = (int)(y * 4 + x);
+                    dst[x] = dd_pack_r11g11b10(rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2]);
+                }
+            }
+        }
+        return;
+    }
+    if (job->target != BC_TARGET_RAW) {
+        const uint8_t *src = job->in + (size_t)s * job->source_slice + (size_t)by * job->source_row;
+        uint8_t *dst = job->out + ((size_t)s * job->blocks_y + by) * job->blocks_x * job->target_block_bytes;
+        for (uint32_t bx = 0; bx < job->blocks_x; bx++) {
+            uint8_t texels[16 * 4];
+            uint8_t encoded[16];
+            decode_full_block(bc, src + (size_t)bx * bc->block_bytes, texels,
+                              (size_t)4 * bc->texel_bytes);
+            switch (job->target) {
+            case BC_TARGET_ETC2_RGB:
+                dd_encode_etc_rgb(texels, false, encoded);
+                break;
+            case BC_TARGET_ETC2_RGBA1:
+                dd_encode_etc_rgb(texels, true, encoded);
+                break;
+            case BC_TARGET_ETC2_RGBA8:
+                dd_encode_etc_rgba8(texels, encoded);
+                break;
+            case BC_TARGET_EAC_R11: {
+                uint8_t chan[16];
+                for (int y = 0; y < 4; y++)
+                    for (int x = 0; x < 4; x++)
+                        chan[x * 4 + y] = texels[y * 4 + x];
+                if (bc->is_signed)
+                    dd_eac_encode_r11_signed(chan, encoded);
+                else
+                    dd_eac_encode_r11(chan, encoded);
+                break;
+            }
+            case BC_TARGET_EAC_R11G11: {
+                uint8_t chan[16];
+                for (int y = 0; y < 4; y++)
+                    for (int x = 0; x < 4; x++)
+                        chan[x * 4 + y] = texels[(y * 4 + x) * 2];
+                if (bc->is_signed)
+                    dd_eac_encode_r11_signed(chan, encoded);
+                else
+                    dd_eac_encode_r11(chan, encoded);
+                for (int y = 0; y < 4; y++)
+                    for (int x = 0; x < 4; x++)
+                        chan[x * 4 + y] = texels[(y * 4 + x) * 2 + 1];
+                if (bc->is_signed)
+                    dd_eac_encode_r11_signed(chan, encoded + 8);
+                else
+                    dd_eac_encode_r11(chan, encoded + 8);
+                break;
+            }
+            default:
+                memset(encoded, 0, sizeof(encoded));
+                break;
+            }
+            memcpy(dst + (size_t)bx * job->target_block_bytes, encoded, job->target_block_bytes);
+        }
+        return;
+    }
     uint32_t rows = job->height - by * 4 < 4 ? job->height - by * 4 : 4;
     size_t in_bytes = (size_t)job->blocks_x * bc->block_bytes;
     size_t strip_bytes = (size_t)4 * job->row_bytes;
@@ -905,8 +994,17 @@ static void upload_region(struct device *dev, VkCommandBuffer cmd, const struct 
     uint32_t height_texels = region->image_height ? region->image_height : height;
     size_t source_row = (size_t)((row_texels + 3) / 4) * bc->block_bytes;
     size_t source_slice = (size_t)((height_texels + 3) / 4) * source_row;
-    size_t row_bytes = (size_t)width * bc->texel_bytes;
-    VkDeviceSize size = (VkDeviceSize)row_bytes * height * slices;
+    uint32_t blocks_x = (width + 3) / 4;
+    uint32_t blocks_y = (height + 3) / 4;
+    size_t row_bytes;
+    VkDeviceSize size;
+    if (bc->target == BC_TARGET_RAW || bc->target == BC_TARGET_R11G11B10) {
+        row_bytes = (size_t)width * bc->texel_bytes;
+        size = (VkDeviceSize)row_bytes * height * slices;
+    } else {
+        row_bytes = (size_t)blocks_x * bc->target_block_bytes;
+        size = (VkDeviceSize)blocks_x * blocks_y * bc->target_block_bytes * slices;
+    }
     if (!size)
         return;
 
@@ -917,8 +1015,6 @@ static void upload_region(struct device *dev, VkCommandBuffer cmd, const struct 
         return;
     }
 
-    uint32_t blocks_x = (width + 3) / 4;
-    uint32_t blocks_y = (height + 3) / 4;
     uint32_t total_strips = slices * blocks_y;
     struct bc_job job = {
         .bc = bc,
@@ -932,6 +1028,8 @@ static void upload_region(struct device *dev, VkCommandBuffer cmd, const struct 
         .source_row = source_row,
         .source_slice = source_slice,
         .row_bytes = row_bytes,
+        .target = bc->target,
+        .target_block_bytes = bc->target_block_bytes,
     };
 
     size_t total_blocks = (size_t)total_strips * blocks_x;
