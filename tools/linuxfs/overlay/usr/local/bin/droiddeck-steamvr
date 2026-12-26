@@ -71,10 +71,95 @@ steam_ui_priority() {
     return "$status"
 }
 
-unregister() {
-    if grep -qF "\"$steamvr\"" "$HOME/.config/openvr/openvrpaths.vrpath" 2>/dev/null; then
-        rm -f "$HOME/.config/openvr/openvrpaths.vrpath"
-    fi
+registrable() { installed && [ -f "$driver/bin/linuxarm64/driver_droiddeck.so" ]; }
+
+sync_openvr() {
+    registrable || [ -e "$HOME/.config/openvr/openvrpaths.vrpath" ] || { [ "${1:-}" != force ]; return; }
+    mkdir -p "$HOME/.config/openvr"
+    (
+    flock -w 5 6 || { echo "OpenVR registry is locked; not editing it" >&2; exit 1; }
+    mode=${1:-register}
+    registrable || mode=unregister
+    python3 - "$mode" "$HOME/.config/openvr/openvrpaths.vrpath" "$HOME/.local/share/Steam/config" "$driver" "$logs" "$steamvr" <<'PY'
+import json
+import os
+import sys
+import tempfile
+
+mode, path, config, driver, logs, steamvr = sys.argv[1:]
+try:
+    with open(path) as f:
+        data = json.load(f)
+except (FileNotFoundError, ValueError):
+    data = {}
+except OSError as error:
+    print("Could not read the OpenVR registry: " + str(error), file=sys.stderr)
+    sys.exit(1)
+if not isinstance(data, dict):
+    data = {}
+
+
+def items(key):
+    current = data.get(key)
+    return [x for x in current if isinstance(x, str)] if isinstance(current, list) else []
+
+
+def merged(key, value, first=False):
+    current = items(key)
+    if first:
+        current = [x for x in current if x != value]
+    if value not in current:
+        current.insert(0, value) if first else current.append(value)
+    data[key] = current
+
+
+if mode == 'unregister':
+    if steamvr not in items('runtime'):
+        sys.exit(0)
+    data['runtime'] = [x for x in items('runtime') if x != steamvr]
+    data['external_drivers'] = [x for x in items('external_drivers') if x != driver]
+    owned = {
+        'runtime': [], 'external_drivers': [], 'config': [config], 'log': [logs], 'jsonid': 'vrpathreg', 'version': 1,
+    }
+    foreign = any(
+        key not in owned
+        or ([x for x in value if x not in owned[key]]
+            if isinstance(value, list) and isinstance(owned[key], list) else value != owned[key])
+        for key, value in data.items()
+    )
+    if not foreign:
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+        sys.exit(0)
+else:
+    if mode == 'register' and items('runtime') and steamvr not in items('runtime'):
+        sys.exit(0)
+    merged('config', config)
+    merged('external_drivers', driver)
+    merged('log', logs)
+    merged('runtime', steamvr, mode == 'force')
+    data['jsonid'] = 'vrpathreg'
+    data['version'] = 1
+handle, temporary = tempfile.mkstemp(prefix='.openvrpaths.', dir=os.path.dirname(path))
+try:
+    with os.fdopen(handle, 'w') as f:
+        json.dump(data, f, indent=2, sort_keys=True)
+        f.write('\n')
+    os.replace(temporary, path)
+except BaseException:
+    try:
+        os.unlink(temporary)
+    except FileNotFoundError:
+        pass
+    raise
+PY
+    [ $? = 0 ] && { [ "${1:-}" != force ] || [ "$mode" = force ]; }
+    ) 6>"$HOME/.config/openvr/.openvrpaths.lock"
+}
+
+unregister_openxr() {
     case "$(readlink "$HOME/.config/openxr/1/active_runtime.json" 2>/dev/null)" in
     "$steamvr"/*) rm -f "$HOME/.config/openxr/1/active_runtime.json" ;;
     esac
@@ -103,7 +188,7 @@ stop() {
     # A SteamVR process killed while holding the IPC mutex in this file leaves it locked, and the next vrserver
     # gives up on it ("failed to acquire SysMgrMutex"), so the headset shows an empty void.
     alive 'vrserver|vrcompositor|vrstartup|vrdashboard|vrwebhelper' || rm -f /dev/shm/u*-ValveIPCSharedObj-SteamVR
-    unregister
+    unregister_openxr
     quest_settings restore
     steam_ui_priority 0 || :
 }
@@ -127,7 +212,8 @@ status)
     i=0; installed && i=1
     r=0; running && r=1
     if [ "$r" = 0 ] && [ -n "$(find "$state/active" -mmin +2 2>/dev/null)" ]; then rm -f "$state/active"; fi
-    if idle; then unregister; fi
+    sync_openvr
+    if idle; then unregister_openxr; fi
     n=0; [ -f "$state/installing" ] && n=1
     d=0; [ -f "$driver/bin/linuxarm64/driver_droiddeck.so" ] && [ -f "$layer/libVkLayer_droiddeck_vr.so" ] && d=1
     echo "installed=$i running=$r installing=$n driver=$d downloaded=$(bytes "$pkg") size=$PKG_SIZE"
@@ -135,7 +221,11 @@ status)
 install)
     exec 7>"$state/install.lock"
     flock -n 7 || { echo "already installing"; exit 0; }
-    installed && { echo "SteamVR is already in $steamvr"; exit 0; }
+    if installed; then
+        sync_openvr || { note "SteamVR is in $steamvr but could not be registered with OpenVR"; exit 1; }
+        echo "SteamVR is already in $steamvr"
+        exit 0
+    fi
     : > "$state/installing"
     trap 'rm -f "$state/installing"' EXIT
     cache=$(dirname "$pkg")
@@ -161,13 +251,17 @@ install)
     zstd -dc "$pkg" 2>>"$install_log" | tar -x -C "$tmp" opt/steamvr 2>>"$install_log" || { note "extract failed"; rm -rf "$tmp"; exit 1; }
     mkdir -p "$(dirname "$steamvr")"
     rm -rf "$steamvr" && mv "$tmp/opt/steamvr" "$steamvr" && rm -rf "$tmp" "$pkg" || { note "could not move SteamVR into $steamvr"; exit 1; }
+    sync_openvr || { note "SteamVR is in $steamvr but could not be registered with OpenVR"; exit 1; }
     note "SteamVR installed in $steamvr"
     ;;
 stop)
     stop || exit 1
     ;;
 unregister)
-    if idle; then unregister; fi
+    result=0
+    if idle; then unregister_openxr || result=1; fi
+    sync_openvr || result=1
+    exit "$result"
     ;;
 start)
     exec 9>"$state/start.lock"
@@ -227,16 +321,7 @@ except FileNotFoundError:
 except OSError as error:
     print("Could not remove SteamVR's crash marker: " + str(error), file=sys.stderr)
 PY
-    cat > "$HOME/.config/openvr/openvrpaths.vrpath" <<JSON
-{
-  "config": ["$HOME/.local/share/Steam/config"],
-  "external_drivers": ["$driver"],
-  "jsonid": "vrpathreg",
-  "log": ["$logs"],
-  "runtime": ["$steamvr"],
-  "version": 1
-}
-JSON
+    sync_openvr force || { echo "could not register SteamVR with OpenVR; not starting"; exit 1; }
     ln -sf "$steamvr/steamxr_linuxarm64.json" "$HOME/.config/openxr/1/active_runtime.json"
     chaperone=$HOME/.local/share/Steam/config/chaperone_info.vrchap
     [ -s "$chaperone" ] || cat > "$chaperone" <<'JSON'
