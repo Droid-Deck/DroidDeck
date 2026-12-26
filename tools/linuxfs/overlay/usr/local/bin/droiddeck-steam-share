@@ -146,6 +146,10 @@ def withdraw(view, withheld, own, managed, hidden):
     return back
 
 
+def record(view, shared, hidden):
+    write(os.path.join(view, STATE), json.dumps({"shared": shared, "hidden": hidden}, indent=1, sort_keys=True) + "\n")
+
+
 def sync(view, source, own, withheld):
     steamapps = os.path.join(view, "steamapps")
     for sub in ("common", "compatdata"):
@@ -158,6 +162,9 @@ def sync(view, source, own, withheld):
     managed = {app: tuple(v) for app, v in state.get("shared", {}).items() if isinstance(v, list) and len(v) == 2}
     hidden = state.get("hidden", {})
     shared, back = {}, withdraw(view, withheld, own, managed, hidden)
+    record(view, managed, hidden)
+    for path in withdrawn(steamapps).values():
+        os.unlink(path)
     for app, (src, folder) in managed.items():
         if app in source and app not in own:
             continue
@@ -195,9 +202,7 @@ def sync(view, source, own, withheld):
         elif mine != text:
             write(manifest, text)
         shared[app] = [src, folder]
-    write(os.path.join(view, STATE), json.dumps({"shared": shared, "hidden": hidden}, indent=1, sort_keys=True) + "\n")
-    for path in withdrawn(steamapps).values():
-        os.unlink(path)
+    record(view, shared, hidden)
     return shared, back
 
 

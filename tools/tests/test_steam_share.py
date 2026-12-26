@@ -204,6 +204,30 @@ class SteamShareTest(unittest.TestCase):
                 self.assertEqual(source.read_text(), updated)
                 self.assertFalse(list(self.view('').glob('withdrawn_*')))
 
+    def test_an_uninstall_is_remembered_after_an_interrupted_return(self):
+        real = os.unlink
+        self.run_share('x86-64')
+        self.pick_stardew('machlator')
+        with mock.patch.dict(SHARE['sync'].__globals__, write=mock.Mock(side_effect=OSError('full'))):
+            with self.assertRaises(OSError):
+                self.run_share('x86-64')
+
+        def cut(path, *rest, **named):
+            if os.path.basename(path).startswith('withdrawn_'):
+                raise KeyboardInterrupt
+            return real(path, *rest, **named)
+
+        self.pick_stardew('droiddeck-fex')
+        with mock.patch('os.unlink', cut), self.assertRaises(KeyboardInterrupt):
+            self.run_share('x86-64')
+        if not self.view('appmanifest_413150.acf').exists():
+            self.run_share('x86-64')
+        self.view('appmanifest_413150.acf').unlink()
+        self.run_share('x86-64')
+        self.assertFalse(self.view('appmanifest_413150.acf').exists())
+        self.assertTrue((self.arm / 'steamapps/appmanifest_413150.acf').is_file())
+        self.assertFalse(list(self.view('').glob('withdrawn_*')))
+
     def test_an_uninstall_is_remembered_while_the_game_runs_as_a_macos_build(self):
         self.run_share('x86-64')
         self.view('appmanifest_413150.acf').unlink()
