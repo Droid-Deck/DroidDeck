@@ -145,10 +145,10 @@ def copy_if_changed(source, target):
 
 
 @contextlib.contextmanager
-def locked():
+def locked(mode=fcntl.LOCK_EX):
     os.makedirs(STATE, exist_ok=True)
     with open(os.path.join(STATE, "lock"), "w") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
+        fcntl.flock(handle, mode)
         try:
             yield
         finally:
@@ -1154,10 +1154,12 @@ def vulkan_thunk_loads(fex, folder):
         return False
     needed |= version_names(os.path.join(PRELOADS, "x86_64", VULKAN_PIN))
     found = bundled_libraries(folder)
-    for name, prefix in RUNTIME_LIBRARIES:
+    # A concurrent Scout refresh can move the root between the two library reads.
+    with locked(fcntl.LOCK_SH) if len(found) < len(RUNTIME_LIBRARIES) else contextlib.nullcontext():
+      for name, prefix in RUNTIME_LIBRARIES:
         library = found.get(name) or os.path.join(fex["rootfs"], "lib/x86_64-linux-gnu", name)
         if not {version for version in needed if version.startswith(prefix)} <= version_names(library):
-            return False
+          return False
     return True
 
 

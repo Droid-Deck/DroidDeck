@@ -1,4 +1,5 @@
 import contextlib
+import fcntl
 import errno
 import gzip
 import io
@@ -2305,6 +2306,30 @@ class LaunchTest(FexTestCase):
             self.quiet(FEX["launch"], [str(program)], {}, "off")
         native.assert_called_once()
         emulated.assert_not_called()
+
+    def test_scout_refresh_cannot_move_the_root_during_vulkan_version_checks(self):
+      self.fex_tool()
+      sniper = self.runtime()
+      FEX["materialize"](str(sniper))
+      self.graphics(sniper)
+      fex, _ = self.quiet(FEX["prepare"])
+      self.write(Path(fex["guest_thunks"]) / G["VULKAN_THUNK"], b"GLIBC_2.34 GLIBCXX_3.4.33")
+      folder = self.tmp / "game"
+      folder.mkdir()
+      checked = []
+
+      def versions(path):
+        if Path(fex["rootfs"]) in Path(path).parents:
+          with open(Path(G["STATE"]) / "lock") as writer, self.assertRaises(BlockingIOError):
+            fcntl.flock(writer, fcntl.LOCK_EX | fcntl.LOCK_NB)
+          checked.append(Path(path).name)
+        return FEX["version_names"](path)
+
+      with mock.patch.dict(G, version_names=versions):
+        self.assertTrue(FEX["vulkan_thunk_loads"](fex, str(folder)))
+      self.assertEqual(["libc.so.6", "libstdc++.so.6"], checked)
+      with open(Path(G["STATE"]) / "lock") as writer:
+        fcntl.flock(writer, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
     def test_programs_that_bring_a_new_enough_runtime_get_the_vulkan_thunk(self):
         tool = self.fex_tool()

@@ -469,6 +469,8 @@ alone would then read as an installed client.
   If the swap stops between renames or the restore fails, the next launch
   tries to restore the saved compatible root. A cleanup error after a
   successful swap does not prevent the new runtime from starting.
+  The Vulkan loader check takes a shared lock when it needs libraries
+  from the root. A Scout refresh cannot move them during that check.
 
 ## Libraries, SD card and sharing between clients
 
