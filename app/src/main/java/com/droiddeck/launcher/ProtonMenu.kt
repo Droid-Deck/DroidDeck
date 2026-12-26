@@ -42,6 +42,8 @@ internal class ProtonMenu(
         val experimentalReleases = mutableStateOf<List<ExperimentalProtons.Release>>(emptyList())
         var fetchedReleases = emptyList<ExperimentalProtons.Release>()
         val checking = java.util.concurrent.atomic.AtomicBoolean(false)
+        @Volatile var waiting: ProtonMenu? = null
+        @Volatile var joined: ProtonMenu? = null
         val autoToggleSeq = java.util.concurrent.atomic.AtomicInteger(0)
         @Volatile var stopReason = StopReason.NONE
         @Volatile var automaticId: String? = null
@@ -430,21 +432,33 @@ internal class ProtonMenu(
     }
 
     fun checkUpdates(force: Boolean = false) {
-        if (!Operation.checking.compareAndSet(false, true)) return
+        if (!Operation.checking.compareAndSet(false, true)) {
+            if (activity.isFinishing || activity.isDestroyed) return
+            if (force) Operation.waiting = this
+            Operation.joined = this
+            return
+        }
         Thread({
             val asked = runCatching { latestCheck(force) }.getOrDefault(false)
             val experimental = runCatching { experimentalRefresh() }.getOrNull()
             val published = ui.post {
+                val screen = Operation.joined ?: this
+                Operation.joined = null
                 try {
                     val before = experimentalDirs
                     Operation.fetchedReleases = experimental ?: emptyList()
                     if (asked) refreshProtons() else refreshExperimental()
-                    if (!experimentalDirs.containsAll(before)) onRemoved()
+                    if (!experimentalDirs.containsAll(before)) screen.onRemoved()
                 } finally {
                     Operation.checking.set(false)
                 }
-                ensureAutoUpdates()
-                ensureSteamClient()
+                Operation.waiting?.let { next ->
+                    Operation.waiting = null
+                    next.checkUpdates(force = true)
+                    if (screen !== next) Operation.joined = screen
+                }
+                screen.ensureAutoUpdates()
+                screen.ensureSteamClient()
             }
             if (!published) Operation.checking.set(false)
         }, "proton-updates").start()

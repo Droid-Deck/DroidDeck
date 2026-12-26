@@ -15,6 +15,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import java.io.File
 import java.security.SecureRandom
 import javax.crypto.spec.SecretKeySpec
 
@@ -44,6 +45,16 @@ class EpicCredentialStoreTest {
         assertFalse(EpicCredentialStore.expired(app))
         assertEquals("AT", EpicCredentialStore.getValidAccessToken(app))
         assertEquals("Someone", StoreAccounts.signedInAs(app, Store.EPIC))
+    }
+
+    @Test fun aNewSignInForgetsAFailedLauncherSignInAndARefreshKeepsIt() {
+        val notes = listOf("sign-in/try-42", "sign-in/failed-1.0").map { File(EpicClient.stateDir(app), it) }
+        notes.forEach { it.parentFile!!.mkdirs(); it.writeText("{}") }
+        val tokens = EpicCredentialStore.TokenResult("AT2", "RT2", "acc", "Someone", 5L)
+        EpicCredentialStore.save(app, tokens)
+        assertTrue(notes.all { it.exists() })
+        EpicCredentialStore.save(app, tokens, merge = false)
+        assertTrue(notes.none { it.exists() })
     }
 
     @Test fun aRefreshAnswerKeepsWhatItOmits() {

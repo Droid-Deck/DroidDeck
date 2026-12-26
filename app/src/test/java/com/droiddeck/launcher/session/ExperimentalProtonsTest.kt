@@ -292,6 +292,213 @@ class ExperimentalProtonsTest {
     }
 
     @Test
+    fun reconcileKeepsBuildsWhileASessionIsSaved() {
+        val tools = File(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(activity), "root/.local/share/Steam/compatibilitytools.d")
+        val dir = File(tools, "Experimental-saved").apply {
+            mkdirs()
+            File(this, ".droiddeck-experimental.json").writeText(JSONObject().put("label", "saved").put("source", "saved").put("releaseTag", "saved").toString())
+        }
+        val complete = ProtonExtras.ReleaseFetch(JSONArray(), true)
+        val slot = File(SessionSnapshots.hostDir(activity), "fA")
+        try {
+            ExperimentalProtons.reconcile(activity, complete) {
+                slot.mkdirs()
+                File(slot, "set").writeText("saved")
+                File(slot, "meta.json").writeText(JSONObject().put("build", com.droiddeck.launcher.BuildConfig.SOURCE_COMMIT).put("savedAt", 1L).toString())
+                true
+            }
+            assertTrue(dir.isDirectory)
+        } finally {
+            slot.deleteRecursively()
+        }
+        ExperimentalProtons.reconcile(activity, complete) { true }
+        assertFalse(dir.exists())
+    }
+
+    private fun retiredBuild(name: String) = File(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(activity), "root/.local/share/Steam/compatibilitytools.d/$name").apply {
+        mkdirs()
+        File(this, ".droiddeck-experimental.json").writeText(JSONObject().put("label", name).put("source", name).put("releaseTag", name).toString())
+    }
+
+    private fun whileTheRemovalWaits(change: () -> Unit) {
+        val removal = Thread { ExperimentalProtons.reconcile(activity, ProtonExtras.ReleaseFetch(JSONArray(), true)) { true } }
+        synchronized(SessionState.startLock) {
+            removal.start()
+            val deadline = System.nanoTime() + 10_000_000_000L
+            while (removal.state != Thread.State.BLOCKED && System.nanoTime() < deadline) Thread.sleep(5)
+            assertEquals(Thread.State.BLOCKED, removal.state)
+            change()
+        }
+        removal.join(10_000)
+        assertFalse(removal.isAlive)
+    }
+
+    @Test
+    fun aSessionSavedWhileTheRemovalWaitsKeepsItsBuild() {
+        val dir = retiredBuild("Experimental-saved-late")
+        val slot = File(SessionSnapshots.hostDir(activity), "fA")
+        try {
+            whileTheRemovalWaits {
+                slot.mkdirs()
+                File(slot, "set").writeText("saved")
+                File(slot, "meta.json").writeText(JSONObject().put("build", com.droiddeck.launcher.BuildConfig.SOURCE_COMMIT).put("savedAt", 1L).toString())
+            }
+            assertTrue(dir.isDirectory)
+        } finally {
+            slot.deleteRecursively()
+        }
+        ExperimentalProtons.reconcile(activity, ProtonExtras.ReleaseFetch(JSONArray(), true)) { true }
+        assertFalse(dir.exists())
+    }
+
+    @Test
+    fun aBuildImportedOverARetiredOneIsKept() {
+        val dir = retiredBuild("Experimental-replaced")
+        try {
+            whileTheRemovalWaits {
+                File(dir, ".droiddeck-experimental.json").writeText(JSONObject().put("label", dir.name).put("source", "own.zip").toString())
+            }
+            assertTrue(dir.isDirectory)
+        } finally {
+            ExperimentalProtons.remove(activity, dir.name)
+        }
+    }
+
+    @Test
+    @Config(sdk = [28])
+    fun aRunningInstallIsNotDisturbedByTheCleanup() {
+        val root = com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(activity)
+        for (path in listOf("usr/bin/gamescope", "usr/local/bin/droiddeck-session", "opt/android-host/proot", "opt/android-host/loader")) {
+            File(root, path).apply { parentFile!!.mkdirs(); writeText("") }
+        }
+        org.robolectric.shadows.ShadowStatFs.registerStats(root, 1 shl 22, 1 shl 22, 1 shl 22)
+        val archive = temp.newFile("tree.zip")
+        ZipArchiveOutputStream(archive).use { zip ->
+            zip.putArchiveEntry(ZipArchiveEntry("build/file"))
+            zip.write("binary".toByteArray())
+            zip.closeArchiveEntry()
+        }
+        val dir = retiredBuild("Experimental-installing")
+        val unpacking = java.util.concurrent.CountDownLatch(1)
+        val proceed = java.util.concurrent.CountDownLatch(1)
+        var problem: String? = null
+        val install = Thread {
+            problem = ExperimentalProtons.installFromFile(activity, archive) { _, _ ->
+                unpacking.countDown()
+                proceed.await(10, java.util.concurrent.TimeUnit.SECONDS)
+            }
+        }
+        val removal = Thread { ExperimentalProtons.remove(activity, dir.name) }
+        try {
+            install.start()
+            val reached = unpacking.await(10, java.util.concurrent.TimeUnit.SECONDS)
+            assertTrue(problem, reached)
+            ExperimentalProtons.reconcile(activity, ProtonExtras.ReleaseFetch(JSONArray(), true)) { true }
+            assertTrue(dir.isDirectory)
+            removal.start()
+            val deadline = System.nanoTime() + 10_000_000_000L
+            while (!ExperimentalProtons.filesLock.hasQueuedThread(removal) && System.nanoTime() < deadline) Thread.sleep(5)
+            assertTrue(ExperimentalProtons.filesLock.hasQueuedThread(removal))
+            assertTrue(dir.isDirectory)
+        } finally {
+            proceed.countDown()
+            install.join(10_000)
+            removal.join(10_000)
+        }
+        assertFalse(install.isAlive)
+        assertFalse(removal.isAlive)
+        assertFalse(dir.exists())
+    }
+
+    @Test
+    fun anInstallWaitsForARunningCleanup() {
+        val dir = retiredBuild("Experimental-retired")
+        val install = Thread { ExperimentalProtons.filesLock.lock(); ExperimentalProtons.filesLock.unlock() }
+        whileTheRemovalWaits {
+            install.start()
+            val deadline = System.nanoTime() + 10_000_000_000L
+            while (!ExperimentalProtons.filesLock.hasQueuedThread(install) && System.nanoTime() < deadline) Thread.sleep(5)
+            assertTrue(ExperimentalProtons.filesLock.hasQueuedThread(install))
+        }
+        install.join(10_000)
+        assertFalse(install.isAlive)
+        assertFalse(dir.exists())
+    }
+
+    @Test
+    fun aRemovalCutShortForgetsTheBuildNextTime() {
+        val tools = File(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(activity), "root/.local/share/Steam/compatibilitytools.d")
+        val doomed = File(tools, ".droiddeck-experimental-gone/Experimental-cut").apply { mkdirs(); File(this, "proton").writeText("") }
+        val originals = File(activity.filesDir, "components/originals/Experimental-cut/11/dxvk.wcp").apply { parentFile!!.mkdirs(); writeText("x") }
+        ExperimentalProtons.reconcile(activity, ProtonExtras.ReleaseFetch(JSONArray(), true)) { true }
+        assertFalse(originals.exists())
+        assertFalse(doomed.exists())
+    }
+
+    @Test
+    fun aRemovedBuildIsKeptAsideUntilItsStateIsForgotten() {
+        val tools = temp.newFolder("tools")
+        val doomed = File(tools, ".droiddeck-experimental-gone/Experimental-A")
+        build(doomed, "old")
+        ExperimentalProtons.restoreInterrupted(tools) { false }
+        assertTrue(doomed.isDirectory)
+        ExperimentalProtons.restoreInterrupted(tools) { it == "Experimental-A" }
+        assertFalse(doomed.exists())
+    }
+
+    @Test
+    fun aBuildWhoseStateIsNotForgottenYetIsNotReplaced() {
+        val tools = temp.newFolder("tools")
+        build(File(tools, ".droiddeck-experimental-gone/Experimental-A"), "old")
+        assertFalse(ExperimentalProtons.placeTree(build(File(tools, "staged"), "new"), tools, "Experimental-A") { true })
+        assertFalse(File(tools, "Experimental-A").exists())
+        ExperimentalProtons.restoreInterrupted(tools) { true }
+        assertTrue(ExperimentalProtons.placeTree(File(tools, "staged"), tools, "Experimental-A") { true })
+        assertEquals("new", File(tools, "Experimental-A/marker").readText())
+    }
+
+    @Test
+    fun aFailedCleanupHoldsUpOnlyItsOwnBuild() {
+        val tools = temp.newFolder("tools")
+        build(File(tools, ".droiddeck-experimental-gone/Experimental-A"), "old")
+        build(File(tools, ".droiddeck-experimental-gone/Experimental-B"), "old")
+        build(File(tools, ".droiddeck-experimental-old/Experimental-C"), "old")
+        build(File(tools, ".droiddeck-experimental-new/Experimental-C"), "new")
+        ExperimentalProtons.restoreInterrupted(tools) { if (it == "Experimental-B") true else error("unreadable") }
+        assertTrue(File(tools, ".droiddeck-experimental-gone/Experimental-A").isDirectory)
+        assertFalse(File(tools, ".droiddeck-experimental-gone/Experimental-B").exists())
+        assertEquals("old", File(tools, "Experimental-C/marker").readText())
+        assertTrue(ExperimentalProtons.placeTree(build(File(tools, "staged"), "new"), tools, "Experimental-D") { true })
+    }
+
+    @Test
+    fun aRemovedBuildLeavesNoOlderCopyThatCouldComeBack() {
+        val dir = retiredBuild("Experimental-twice")
+        val tools = dir.parentFile!!
+        build(File(tools, ".droiddeck-experimental-old/${dir.name}"), "older")
+        build(File(tools, ".droiddeck-experimental-new/${dir.name}"), "newer")
+        assertTrue(ExperimentalProtons.remove(activity, dir.name))
+        ExperimentalProtons.restoreInterrupted(tools) { true }
+        assertFalse(dir.exists())
+    }
+
+    @Test
+    fun aBuildWhoseOlderCopyCannotBeDeletedStaysInstalled() {
+        val dir = retiredBuild("Experimental-stuck")
+        val backups = File(dir.parentFile, ".droiddeck-experimental-old")
+        build(File(backups, dir.name), "older")
+        assertTrue(backups.setWritable(false))
+        try {
+            org.junit.Assume.assumeFalse(File(backups, "probe").runCatching { createNewFile() }.getOrDefault(false))
+            assertFalse(ExperimentalProtons.remove(activity, dir.name))
+            assertTrue(dir.isDirectory)
+        } finally {
+            backups.setWritable(true)
+            assertTrue(ExperimentalProtons.remove(activity, dir.name))
+        }
+    }
+
+    @Test
     fun removeWaitsForAStartingSessionAndThenKeepsTheBuild() {
         val tools = File(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(activity), "root/.local/share/Steam/compatibilitytools.d")
         val dir = File(tools, "Experimental-starting").apply {
@@ -367,6 +574,18 @@ class ExperimentalProtonsTest {
         assertFalse(stale.exists())
         assertTrue(kept.exists())
         assertTrue(other.exists())
+    }
+
+    @Test
+    fun staleDownloadCleanupLeavesTheArchiveBeingInstalled() {
+        val downloads = File(activity.filesDir, "proton-downloads").apply { mkdirs() }
+        val archive = File(downloads, "droiddeck-gone-archive.tar.xz").apply { writeText("partial") }
+        ExperimentalProtons.keepingArchive(archive) {
+            ExperimentalProtons.removeStaleDownloads(activity, emptySet())
+            assertTrue(archive.exists())
+        }
+        ExperimentalProtons.removeStaleDownloads(activity, emptySet())
+        assertFalse(archive.exists())
     }
 
     @Test

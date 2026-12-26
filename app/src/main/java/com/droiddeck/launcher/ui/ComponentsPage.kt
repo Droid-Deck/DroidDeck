@@ -683,14 +683,17 @@ fun ComponentsPage(
         }
     }
     val actions: @Composable (String) -> Unit = { l ->
-        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        androidx.compose.foundation.layout.FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             when (l) {
                 PROTON_TAB -> {
                     val idle = protons.busyId == null && protons.runtimeReady && !protons.sessionRunning
                     for (row in protons.rows.filter { it.installedAll.size > 1 }) {
                         val key = "older:${row.id}"
                         val older = row.installedAll.dropLast(1)
-                        Box(Modifier.trackRow(key, rowsAt)) {
+                        Box(Modifier.align(Alignment.CenterVertically).trackRow(key, rowsAt)) {
                             FocusText(stringResource(R.string.proton_remove_older, row.name), if (idle) pal.signal else colors.onSurfaceVariant) {
                                 if (!idle) return@FocusText
                                 ask(key, false, ctx.getString(R.string.proton_remove_older, row.name) + "?",
@@ -704,14 +707,14 @@ fun ComponentsPage(
                     val managedDxvk = ComponentsManager.runtimeManaged(l, gpu.systemPowerVr)
                     SmallButton(
                         stringResource(R.string.comp_import_wcp), onClick = onImport,
-                        modifier = if (managedDxvk) Modifier.focusRequester(firstRow) else Modifier,
+                        modifier = Modifier.align(Alignment.CenterVertically).let { if (managedDxvk) it.focusRequester(firstRow) else it },
                     )
                     val st = compState(l)
                     val p = view?.proton
                     val build = p?.let { ComponentsManager.safeName(it.version) }
                     if (st != null && p != null && st.activeFile != null && view.originals.any { it.comp == l && it.protonVersion == build }) {
                         val label = ComponentsManager.LABEL[l] ?: l
-                        Box(Modifier.trackRow("restore:$l", rowsAt)) {
+                        Box(Modifier.align(Alignment.CenterVertically).trackRow("restore:$l", rowsAt)) {
                             if (managedDxvk) SmallButton(stringResource(R.string.comp_restore_original), enabled = false) {}
                             else FocusText(stringResource(R.string.comp_restore_original), pal.signal) {
                                 ask("restore:$l", false, ctx.getString(R.string.comp_restore_title, label), ctx.getString(R.string.comp_restore_original_body, p.name, label), ctx.getString(R.string.common_restore), false, ctx.getString(R.string.comp_restore_original)) {

@@ -98,6 +98,34 @@ fn reuse_map(root: &Path, files: &[Value]) -> Result<ReuseMap, String> {
     Ok(result)
 }
 
+/// Chunks that occur more than once among the target files, so a finished file can serve its later copies.
+fn repeated(files: &[Value]) -> HashSet<(String, u64)> {
+    let (mut seen, mut twice) = (HashSet::new(), HashSet::new());
+    for chunk in files.iter().flat_map(|file| array(file, "chunks")) {
+        let key = (text(chunk, "md5").to_ascii_lowercase(), num(chunk, "size"));
+        if valid_md5(&key.0) && !seen.insert(key.clone()) { twice.insert(key); }
+    }
+    twice
+}
+
+fn remember(map: &mut ReuseMap, repeated: &HashSet<(String, u64)>, path: &Path, file: &Value) {
+    let mut offset = 0u64;
+    for chunk in array(file, "chunks") {
+        let key = (text(chunk, "md5").to_ascii_lowercase(), num(chunk, "size"));
+        let size = key.1;
+        if repeated.contains(&key) { map.entry(key).or_default().push(Reuse { path: path.to_path_buf(), offset, size }); }
+        offset += size;
+    }
+}
+
+/// Storage without file modes (SD cards) refuses this; Machlator only needs to read the file.
+fn mark_executable(path: &Path, file: &Value) {
+    use std::os::unix::fs::PermissionsExt;
+    if file.get("executable").and_then(Value::as_bool).unwrap_or(false) {
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o755));
+    }
+}
+
 fn reusable(chunk: &Value, map: &ReuseMap) -> Option<Reuse> {
     let key = (text(chunk, "md5").to_ascii_lowercase(), num(chunk, "size"));
     map.get(&key)?.iter().find(|old| {
@@ -277,7 +305,8 @@ pub fn run(req: &GogRequest, cancel: &AtomicBool, events: &dyn GogEvents) -> Gog
                 parent = child;
             }
         }
-        let map = reuse_map(&root, array(&plan, "oldFiles"))?;
+        let mut map = reuse_map(&root, array(&plan, "oldFiles"))?;
+        let repeated = repeated(files);
         let stages = inside(&root, ".droiddeck-gog/stage")?;
         fs::create_dir_all(&stages).map_err(|e| e.to_string())?;
         let mut transfer = Transfer {
@@ -292,7 +321,7 @@ pub fn run(req: &GogRequest, cancel: &AtomicBool, events: &dyn GogEvents) -> Gog
             if file.get("directory").and_then(Value::as_bool).unwrap_or(false) {
                 fs::create_dir_all(&path).map_err(|e| e.to_string())?; done += 1; continue;
             }
-            if matches(&path, file) { done += 1; events.on_file_done(text(file, "path"), num(file, "size"), true, done, files.len() as u32, transfer.wire, transfer.total); continue; }
+            if matches(&path, file) { mark_executable(&path, file); remember(&mut map, &repeated, &path, file); done += 1; events.on_file_done(text(file, "path"), num(file, "size"), true, done, files.len() as u32, transfer.wire, transfer.total); continue; }
             let stage = stages.join(md5_hex(text(file, "path").as_bytes()));
             if !matches(&stage, file) {
                 let mut start = 0;
@@ -350,6 +379,9 @@ pub fn run(req: &GogRequest, cancel: &AtomicBool, events: &dyn GogEvents) -> Gog
             fs::create_dir_all(path.parent().ok_or("GOG file has no parent")?).map_err(|e| e.to_string())?;
             File::open(&stage).and_then(|f| f.sync_all()).map_err(|e| e.to_string())?;
             fs::rename(&stage, &path).map_err(|e| e.to_string())?;
+            let _ = fs::remove_file(stage.with_extension("packed"));
+            mark_executable(&path, file);
+            remember(&mut map, &repeated, &path, file);
             applied += num(file, "size"); done += 1;
             events.on_file_done(text(file, "path"), num(file, "size"), false, done, files.len() as u32, transfer.wire, transfer.total);
             events.on_maintenance(transfer.wire, reused, applied);
@@ -469,6 +501,37 @@ mod tests {
         assert_eq!(fs::read(temp.0.join("archive")).unwrap(), b"bbbbaaaaaaaa");
         assert_eq!(server.bytes.load(Ordering::Relaxed), packed.len() as u64);
         assert_eq!(result.bytes_written, packed.len() as u64);
+    }
+
+    #[test]
+    fn a_copy_of_a_file_costs_no_second_download() {
+        let temp = Temp::new(); let (a, path, packed) = chunk(b"library");
+        let server = Server::new(HashMap::from([(path, packed.clone())]), false);
+        let files = json!([
+            {"path":"Game.app/Contents/Frameworks/A.framework/Versions/A/A", "size":7, "chunks":[a], "product":"1"},
+            {"path":"Game.app/Contents/Frameworks/A.framework/A", "size":7, "chunks":[a], "product":"1"}]);
+        let result = execute(&temp.0, files, json!([]), &server);
+        assert!(result.success, "{}", result.error);
+        assert_eq!(fs::read(temp.0.join("Game.app/Contents/Frameworks/A.framework/A")).unwrap(), b"library");
+        assert_eq!(server.bytes.load(Ordering::Relaxed), packed.len() as u64);
+        assert_eq!(fs::read_dir(temp.0.join(".droiddeck-gog/stage")).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn programs_are_executable_and_other_files_are_not() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = Temp::new(); let (a, path, packed) = chunk(b"program");
+        let server = Server::new(HashMap::from([(path, packed)]), false);
+        fs::write(temp.0.join("kept"), b"program").unwrap();
+        fs::set_permissions(temp.0.join("kept"), fs::Permissions::from_mode(0o644)).unwrap();
+        let files = json!([
+            {"path":"game", "size":7, "chunks":[a], "product":"1", "executable":true},
+            {"path":"kept", "size":7, "chunks":[a], "product":"1", "executable":true},
+            {"path":"data", "size":7, "chunks":[a], "product":"1"}]);
+        let result = execute(&temp.0, files, json!([]), &server);
+        assert!(result.success, "{}", result.error);
+        let mode = |name: &str| fs::metadata(temp.0.join(name)).unwrap().permissions().mode() & 0o111;
+        assert_eq!((mode("game"), mode("kept"), mode("data")), (0o111, 0o111, 0));
     }
 
     #[test]

@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.session
 
 import android.os.Process
+import com.droiddeck.launcher.core.SteamSleep
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
@@ -89,6 +90,9 @@ internal class SessionSuspendController(
         submit({
             guestLost = false
             lossWatch = emptyList()
+            // Held web helpers stay held: they stand still already, and their memory is what the app in front now
+            // needs. Only a move to storage of the whole session has to ask them itself.
+            if (spill || !steamHeld()) zramControl?.let { SteamSleep.wake(STEAM_WAKE_MS) }
             val records = frozen.associateByTo(LinkedHashMap()) { it.pid to it.started }
             var complete = false
             var interrupted = false
@@ -376,8 +380,18 @@ internal class SessionSuspendController(
         }
     }
 
-    private fun isSpillHelper(record: ProcessRecord) = try {
-        File(procRoot, "${record.pid}/comm").readText().trim() == SPILL_HELPER_NAME
+    private fun steamHeld() = zramControl != null && SteamSleep.holds()
+
+    // By its tracer: the session may know the process by another pid.
+    private fun isHeldSteam(record: ProcessRecord): Boolean {
+        val tracer = try { readProcess(record.pid)?.tracer ?: 0 } catch (_: IOException) { 0 }
+        return tracer > 0 && isSpillHelper(tracer) && steamHeld()
+    }
+
+    private fun isSpillHelper(record: ProcessRecord) = isSpillHelper(record.pid)
+
+    private fun isSpillHelper(pid: Int) = try {
+        File(procRoot, "$pid/comm").readText().trim() == SPILL_HELPER_NAME
     } catch (_: IOException) {
         false
     }
@@ -482,6 +496,8 @@ internal class SessionSuspendController(
     // put in place whole, so a failed write leaves the one before.
     private fun bumpResume(): Boolean {
         val control = zramControl?.takeIf { it.isFile } ?: return spillAsked.isEmpty()
+        // Nobody waits for the count but Steam's held web helpers, which the game coming back must not wake.
+        if (spillAsked.isEmpty() && steamHeld()) return true
         // A late answer of 0 or a cancellation already let its process go: it needs no count.
         val answered = spillAsked.filter {
             val ack = readAck(ackFile(control, "ack", it))
@@ -600,7 +616,7 @@ internal class SessionSuspendController(
 
     private fun pageOut(control: File, records: MutableMap<Pair<Int, Long>, ProcessRecord>, root: Int, helpers: List<Int>) {
         addSnapshot(records, root, helpers)
-        val targets = preloaded(records.values)
+        val targets = preloaded(records.values).filterNot(::isHeldSteam)
         if (targets.isEmpty()) return
         pagedOutTargets = (pagedOutTargets + targets).distinct()
         val acks = targets.associateWith { File(control.parentFile, "${control.name}.ack.${it.pid}") }
@@ -802,7 +818,7 @@ internal class SessionSuspendController(
     private fun isRunningOrGone(record: ProcessRecord): Boolean {
         val current = try { readProcess(record.pid) } catch (_: Exception) { return false }
         if (current == null || current.started != record.started) return true
-        val spilled = record in spilledTargets
+        val spilled = record in spilledTargets || isHeldSteam(record)
         if (current.state == 'T' || (current.state == 't' && !spilled)) return false
         return File(procRoot, "${record.pid}/task").listFiles().orEmpty().none { entry ->
             entry.name.toIntOrNull() != null &&
@@ -821,6 +837,7 @@ internal class SessionSuspendController(
         const val SPILL_REQUEST = "4"
         const val SPILL_CANCELLED = -2L
         const val SPILL_HELPER_NAME = "zr-spill"
+        private const val STEAM_WAKE_MS = 3_000L
         const val SPILL_TIMEOUT_MS = 30_000L
         const val RESTORE_TIMEOUT_MS = 30_000L
         const val MARKER_GRACE_MS = 1_000L

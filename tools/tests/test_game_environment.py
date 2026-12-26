@@ -1,8 +1,10 @@
 import contextlib
+import errno
 import fcntl
 import hashlib
 import io
 import json
+import lzma
 import os
 import re
 import shutil
@@ -17,6 +19,7 @@ import threading
 import time
 from unittest import mock
 import unittest
+import zipfile
 from unittest.mock import patch
 
 BIN = Path(__file__).resolve().parents[1] / "linuxfs/overlay/usr/local/bin"
@@ -344,6 +347,23 @@ class UpscalerSettingsTest(unittest.TestCase):
         kotlin = (repo / "app/src/main/java/com/droiddeck/launcher/session/UpscaleComponent.kt").read_text()
         staged = set(re.findall(r'"([A-Za-z0-9_]+\.dll)"', kotlin[kotlin.index("BRIDGE_NAMES"):kotlin.index("BRIDGE_FILES")]))
         self.assertEqual(built, staged)
+
+    def test_ngx_registry_entries_wait_for_a_settled_registry(self):
+        whole = "WINE REGISTRY Version 2\n\n[Software\\\\Wine] 1\n"
+        with tempfile.TemporaryDirectory() as prefix:
+            pfx = Path(prefix, "pfx")
+            pfx.mkdir()
+            reg = pfx / "system.reg"
+            reg.write_text(whole)
+            (pfx / MODULE["HIVE_REPAIR"]).write_bytes(b"")
+            self.assertFalse(MODULE["upscale_registry"](prefix))
+            self.assertEqual(whole, reg.read_text())
+            (pfx / MODULE["HIVE_REPAIR"]).unlink()
+            reg.write_bytes(b"\0" * 64)
+            self.assertFalse(MODULE["upscale_registry"](prefix))
+            self.assertEqual(b"\0" * 64, reg.read_bytes())
+            reg.write_text(whole)
+            self.assertTrue(MODULE["upscale_registry"](prefix))
 
     def test_ngx_registry_entries_are_added_once(self):
         prefix = tempfile.mkdtemp()
@@ -2288,31 +2308,104 @@ class GameEnvironmentTest(unittest.TestCase):
             loc.write_bytes(b"offer")
         return folder
 
-    def test_install_script_string_guards_are_checked(self):
+    EA_KEYS = ("EADesktopSetup", "Windows6.1-KB2670838-x64.msu")
+
+    def test_install_script_string_guards_do_not_count_as_run(self):
         with tempfile.TemporaryDirectory() as tmp:
             script = Path(tmp) / "evaluatorscript_1328660.vdf"
             script.write_text(self.EA_SCRIPT % tmp)
-            keys = MODULE["run_keys"](MODULE["read_vdf"](script.read_text()))
-            self.assertEqual(keys, {
-                ("hkey_local_machine\\software\\electronic arts\\ea desktop", "installsuccessful", "true"),
-                ("hkey_local_machine\\software\\valve\\steam\\apps\\1328660", "windows6.1-kb2670838-x64.msu", 1),
-            })
+            app = "hkey_local_machine\\software\\valve\\steam\\apps\\1328660"
+            self.assertEqual(MODULE["run_keys"](MODULE["read_vdf"](script.read_text())), {(app, name.lower(), 1) for name in self.EA_KEYS})
             prefix = Path(tmp) / "compat/pfx"
             prefix.mkdir(parents=True)
             env = {"STEAM_COMPAT_DATA_PATH": str(prefix.parent)}
             done = MODULE["install_scripts_done"]
-            msu = '[Software\\\\Valve\\\\Steam\\\\Apps\\\\1328660] 1\n"Windows6.1-KB2670838-x64.msu"=dword:00000001\n'
-            (prefix / "system.reg").write_text(msu)
+            string = '[Software\\\\Electronic Arts\\\\EA Desktop] 1\n"InstallSuccessful"="true"\n\n'
+            section = '[Software\\\\Wow6432Node\\\\Valve\\\\Steam\\\\Apps\\\\1328660] 1\n'
+            (prefix / "system.reg").write_text(string + section + '"%s"=dword:00000001\n' % self.EA_KEYS[1])
             self.assertFalse(done([str(script)], env))
-            (prefix / "system.reg").write_text(msu + '[Software\\\\Electronic Arts\\\\EA Desktop] 1\n"InstallSuccessful"=dword:00000001\n')
-            self.assertFalse(done([str(script)], env))
-            (prefix / "system.reg").write_text(msu + '[Software\\\\Electronic Arts\\\\EA Desktop] 1\n"InstallSuccessful"="false"\n')
-            self.assertFalse(done([str(script)], env))
-            (prefix / "system.reg").write_text(msu + '[Software\\\\Wow6432Node\\\\Electronic Arts\\\\EA Desktop] 1\n"InstallSuccessful"="True"\n')
+            self.assertEqual(MODULE["pending_installers"]([str(script)], env, "/x/proton"),
+                             ["EADesktopSetup (EAappInstaller.exe EAX_LAUNCH_CLIENT=0 IGNORE_INSTALLED=1)"])
+            (prefix / "system.reg").write_text(section + "".join('"%s"=dword:00000001\n' % name for name in self.EA_KEYS))
             self.assertTrue(done([str(script)], env))
-            broken = Path(tmp) / "evaluatorscript_1328661.vdf"
-            broken.write_text(script.read_text().replace('"HasRunStringValue" "true"', ''))
-            self.assertFalse(done([str(broken)], env))
+
+    def test_installers_with_a_satisfied_string_guard_get_the_mark_steam_reads(self):
+        script_text = self.EA_SCRIPT.replace("EAappInstaller.exe", "vendor.exe").replace("Electronic Arts", "Vendor")
+        for value, marked in (("True", True), ("false", False), (None, False)):
+            with self.subTest(value=value), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                script = root / "legacycompat/evaluatorscript_1328660.vdf"
+                script.parent.mkdir(parents=True)
+                script.write_text(script_text % "Z:")
+                prefix = root / "compatdata/1328660/pfx"
+                prefix.mkdir(parents=True)
+                reg = prefix / "system.reg"
+                section = '[Software\\\\Wow6432Node\\\\Vendor\\\\EA Desktop] 1\n'
+                reg.write_text("WINE REGISTRY Version 2\n\n" + section + ('"InstallSuccessful"="%s"\n' % value if value else ""))
+                before = reg.read_text()
+                env = {"STEAM_COMPAT_CLIENT_INSTALL_PATH": str(root), "STEAM_COMPAT_DATA_PATH": str(prefix.parent)}
+                evaluator = [str(root / "proton"), "run", str(root / "legacycompat/iscriptevaluator.exe"), "legacycompat\\evaluatorscript_1328660.vdf"]
+                with patch.object(MODULE["mark_install_scripts"].__globals__["subprocess"], "run"):
+                    MODULE["mark_install_scripts"](evaluator, env)
+                    first = reg.read_text()
+                    MODULE["mark_install_scripts"](evaluator, env)
+                self.assertEqual(reg.read_text(), first)
+                self.assertEqual(first.count('"EADesktopSetup"=dword:00000001'), 2 if marked else 0)
+                self.assertNotIn("KB2670838", first)
+                if not marked:
+                    self.assertEqual(first, before)
+
+    def test_vendor_marks_stay_when_ea_markers_are_removed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix = Path(tmp)
+            reg = prefix / "system.reg"
+            reg.write_text("WINE REGISTRY Version 2\n")
+            apps = "HKEY_LOCAL_MACHINE\\Software\\Valve\\Steam\\Apps\\1"
+            self.assertTrue(MODULE["seed_ea_install_guards"](prefix, [(apps, "EA", 1)]))
+            self.assertTrue(MODULE["seed_install_guards"](prefix, lambda values: [(apps, "Vendor", 1)]))
+            self.assertTrue(MODULE["drop_ea_install_guards"](prefix))
+            text = reg.read_text()
+            self.assertEqual((text.count('"Vendor"=dword:00000001'), text.count('"EA"=')), (2, 0))
+
+    def test_strings_droiddeck_wrote_are_not_proof_that_an_installer_ran(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix = Path(tmp)
+            (prefix / "system.reg").write_text("WINE REGISTRY Version 2\n")
+            parsed = [MODULE["read_vdf"](self.EA_SCRIPT % "Z:")]
+            seen = lambda: MODULE["registry_values"](prefix / "system.reg")
+            self.assertTrue(MODULE["seed_ea_install_guards"](prefix, [
+                ("HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\EA Desktop", "InstallSuccessful", "true")]))
+            self.assertEqual(MODULE["string_marked_guards"](parsed, seen(), MODULE["seeded_ea_guards"](prefix)), [])
+            MODULE["forget_ea_guards"](prefix)
+            self.assertFalse(MODULE["has_ea_client"](prefix))
+            self.assertEqual(MODULE["string_marked_guards"](parsed, seen()), [])
+            client = prefix / "drive_c/Program Files/Electronic Arts/EA Desktop/13.1/EA Desktop/EADesktop.exe"
+            client.parent.mkdir(parents=True)
+            client.touch()
+            self.assertTrue(MODULE["has_ea_client"](prefix))
+            self.assertEqual(len(MODULE["string_marked_guards"](parsed, seen(), ea_client=True)), 1)
+
+    def test_a_string_does_not_raise_a_mark_below_the_required_value(self):
+        script = self.EA_SCRIPT.replace("EAappInstaller.exe", "vendor.exe").replace("Electronic Arts", "Vendor") % "Z:"
+        parsed = [MODULE["read_vdf"](script)]
+        key, name, wanted = MODULE["_entry_string_guards"](next(MODULE["run_entries"](parsed[0]))[1])[0]
+        guard = next(MODULE["run_entries"](parsed[0]))[2]
+        view = lambda path, value: (MODULE["guard_views"](path)[-1].lower(), value.lower())
+        values = {view(key, name): wanted}
+        self.assertEqual(MODULE["string_marked_guards"](parsed, values), [guard])
+        values[view(*guard[:2])] = guard[2] - 1
+        self.assertEqual(MODULE["string_marked_guards"](parsed, values), [])
+
+    def test_a_mark_outside_a_dword_is_not_written(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            reg = Path(tmp) / "system.reg"
+            reg.write_text("WINE REGISTRY Version 2\n")
+            before = reg.read_text()
+            for minimum in (-5, 0x100000000):
+                self.assertFalse(MODULE["seed_install_guards"](tmp, lambda values: [("HKEY_LOCAL_MACHINE\\Software\\A", "B", minimum)]))
+            self.assertEqual(reg.read_text(), before)
+            self.assertTrue(MODULE["seed_install_guards"](tmp, lambda values: [("HKEY_LOCAL_MACHINE\\Software\\A", "B", 0xFFFFFFFF)]))
+            self.assertIn('"B"=dword:ffffffff', reg.read_text())
 
     def test_ea_install_script_is_seeded_for_supported_signed_in_steam_ea_title(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -2346,12 +2439,122 @@ class GameEnvironmentTest(unittest.TestCase):
             self.assertIn('[SOFTWARE\\\\Electronic Arts\\\\EA Desktop]', text)
             self.assertIn('[Software\\\\Wow6432Node\\\\Electronic Arts\\\\EA Desktop]', text)
             self.assertEqual(text.count('"InstallSuccessful"="true"'), 2)
+            self.assertEqual(text.count('"EADesktopSetup"=dword:00000001'), 2)
             self.assertEqual(int(reg.stat().st_mtime), 1_700_000_000)
             self.assertTrue(MODULE["install_scripts_done"](scripts, env))
             self.assertFalse(MODULE["seed_ea_install_guards"](prefix, [
                 ("HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\EA Desktop", "InstallSuccessful", "true"),
             ]))
             self.assertEqual(reg.read_text(), text)
+
+    def test_the_ea_app_is_offered_again_once_ea_names_no_program(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / "steamapps/common/Older"
+            (folder / "__Installer/LOC").mkdir(parents=True)
+            (folder / "Older.exe").write_bytes(b"MZ")
+            (folder / "__Installer/LOC/OFB-EAST12345.dat").write_bytes(b"")
+            (folder / "__Installer/installerdata.xml").write_text(
+                '<game gameVersion="1.0" manifestVersion="2.1"><contentIDs><contentID>1</contentID></contentIDs></game>')
+            script = root / "legacycompat/evaluatorscript_1328660.vdf"
+            script.parent.mkdir(parents=True)
+            script.write_text(self.EA_SCRIPT % ("Z:" + str(folder).replace("/", "\\")).replace("\\", "\\\\"))
+            prefix = root / "compatdata/1328660/pfx"
+            prefix.mkdir(parents=True)
+            reg = prefix / "system.reg"
+            reg.write_text("WINE REGISTRY Version 2\n")
+            env = {"STEAM_COMPAT_CLIENT_INSTALL_PATH": str(root), "STEAM_COMPAT_DATA_PATH": str(prefix.parent),
+                   "DD_LAUNCH_DIR": str(root / "session")}
+            store = MODULE["load_store_launch"]()
+            launcher = {"ok": True, "path": "Older.exe"}
+            ask = lambda channel, request, timeout=5.0: {"ok": True, "signedIn": True} if request["op"] == "ea-signed-in" else launcher
+            store["steam_ea_manifest"].__globals__["ask"] = ask
+            store["ask"] = ask
+            evaluator = [str(root / "proton"), "run", str(root / "legacycompat/iscriptevaluator.exe"), "legacycompat\\evaluatorscript_1328660.vdf"]
+            with patch.dict(MODULE["mark_install_scripts"].__globals__, {"load_store_launch": lambda: store}), \
+                 patch.object(MODULE["mark_install_scripts"].__globals__["subprocess"], "run"):
+                for launcher, seeded in (({"ok": True, "path": "Older.exe"}, True), (None, True), ({"ok": False, "reason": "no-launcher"}, False)):
+                    with self.subTest(launcher=launcher):
+                        MODULE["mark_install_scripts"](evaluator, env)
+                        self.assertEqual(seeded, '"InstallSuccessful"="true"' in reg.read_text())
+                        self.assertEqual(seeded, (prefix / MODULE["EA_GUARDS"]).exists())
+
+    def test_an_older_ea_title_skips_the_ea_app_only_with_a_program_from_ea(self):
+        path = "[HKEY_LOCAL_MACHINE\\SOFTWARE\\EA\\Install Dir]Older.exe"
+        cases = (
+            (True, {"ok": True, "path": path}, "new", True),
+            (True, {"ok": True, "path": path}, "unwritable", False),
+            (True, {"ok": True, "path": "Other.exe"}, "new", False),
+            (True, {"ok": False, "reason": "no-launcher"}, "new", False),
+            (True, None, "new", False),
+            (False, {"ok": True, "path": path}, "new", False),
+        )
+        for signed_in, launcher, data, expected in cases:
+            with self.subTest(signed_in=signed_in, launcher=launcher, data=data), tempfile.TemporaryDirectory() as tmp:
+                compat_data = Path(tmp) / data
+                if data == "unwritable":
+                    compat_data.write_bytes(b"")
+                folder = Path(tmp) / "steamapps/common/Older"
+                (folder / "__Installer/LOC").mkdir(parents=True)
+                (folder / "Older.exe").write_bytes(b"MZ")
+                (folder / "__Installer/LOC/OFB-EAST12345.dat").write_bytes(b"")
+                (folder / "__Installer/installerdata.xml").write_text(
+                    '<game gameVersion="1.0" manifestVersion="2.1"><contentIDs><contentID>1</contentID></contentIDs></game>')
+                store = MODULE["load_store_launch"]()
+                asked = []
+
+                def ask(channel, request, timeout=5.0):
+                    asked.append(request["op"])
+                    return {"ok": True, "signedIn": signed_in} if request["op"] == "ea-signed-in" else launcher
+
+                store["steam_ea_manifest"].__globals__["ask"] = ask
+                store["ask"] = ask
+                env = {"STEAM_COMPAT_DATA_PATH": str(compat_data), "DD_LAUNCH_DIR": tmp, "STEAM_COMPAT_INSTALL_PATH": str(folder)}
+                with patch.dict(MODULE["can_skip_ea_install_script"].__globals__, {"load_store_launch": lambda: store}):
+                    self.assertIs(expected, MODULE["can_skip_ea_install_script"](env))
+                self.assertEqual(["ea-signed-in"] + ["ea-launcher"] * signed_in, asked)
+
+    def test_a_kept_ea_program_neither_grants_nor_withdraws_the_install_skip(self):
+        def refuse(*args, **kwargs):
+            raise OSError(errno.EACCES, "refused")
+
+        for launcher, expected in ((None, None), ({"ok": False, "reason": "failed"}, None), ({"ok": False, "reason": "no-launcher"}, False)):
+            with self.subTest(launcher=launcher), tempfile.TemporaryDirectory() as tmp:
+                folder = Path(tmp) / "steamapps/common/Older"
+                (folder / "__Installer/LOC").mkdir(parents=True)
+                (folder / "Older.exe").write_bytes(b"MZ")
+                (folder / "__Installer/LOC/OFB-EAST12345.dat").write_bytes(b"")
+                (folder / "__Installer/installerdata.xml").write_text(
+                    '<game gameVersion="1.0" manifestVersion="2.1"><contentIDs><contentID>1</contentID></contentIDs></game>')
+                store = MODULE["load_store_launch"]()
+                (Path(tmp) / store["STEAM_EA_LISTED"]).write_text(
+                    json.dumps({"offers": ["OFB-EAST:12345"], "launcher": {"ok": True, "path": "Older.exe"}}))
+                ask = lambda channel, request, timeout=5.0: {"ok": True, "signedIn": True} if request["op"] == "ea-signed-in" else launcher
+                store["steam_ea_manifest"].__globals__["ask"] = ask
+                store["ask"] = ask
+                env = {"STEAM_COMPAT_DATA_PATH": tmp, "DD_LAUNCH_DIR": tmp, "STEAM_COMPAT_INSTALL_PATH": str(folder)}
+                with patch.dict(MODULE["can_skip_ea_install_script"].__globals__, {"load_store_launch": lambda: store}), \
+                     patch.object(Path, "unlink", refuse):
+                    self.assertIs(expected, MODULE["can_skip_ea_install_script"](env))
+
+    def test_a_failed_read_of_the_ea_program_leaves_the_install_script_alone(self):
+        def fail(*args):
+            raise OSError(errno.EIO, "read failed")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = {
+                "STEAM_EA_CLIENT": "EA/launcher.exe",
+                "ea_manifest": lambda folder: {"exe": None, "launcher": False, "contentIds": ["1"]},
+                "steam_ea_offers": lambda folder: ["OFB-EAST:12345"],
+                "steam_ea_manifest": fail,
+                "ask": lambda channel, request, timeout: {"signedIn": True},
+            }
+            env = {"STEAM_COMPAT_DATA_PATH": tmp, "DD_LAUNCH_DIR": tmp, "STEAM_COMPAT_INSTALL_PATH": tmp}
+            with patch.dict(MODULE["can_skip_ea_install_script"].__globals__, {"load_store_launch": lambda: store}):
+                self.assertIsNone(MODULE["can_skip_ea_install_script"](env))
+            store = MODULE["load_store_launch"]()
+            with patch.object(Path, "exists", fail):
+                self.assertIsNone(store["find_case"](tmp, "Older.exe"))
 
     def test_ea_install_script_initializes_new_prefix_without_touching_default_pfx(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -2429,9 +2632,11 @@ class GameEnvironmentTest(unittest.TestCase):
             'WINE REGISTRY Version 2\r\n\r\n[Software\\\\Electronic Arts\\\\EA Desktop] 2\r\n#time=1\r\n'
             '"InstallSuccessful"="true"\r\n"Kept"="caf\\xe9"\r\n\r\n'
             '[Software\\\\Wow6432Node\\\\Electronic Arts\\\\EA Desktop] 2\r\n"InstallSuccessful"="true"\r\n\r\n'
-            '[Software\\\\Electronic Arts\\\\Origin] 2\r\n"InstallSuccessful"="true"\r\n'
+            '[Software\\\\Electronic Arts\\\\Origin] 2\r\n"InstallSuccessful"="true"\r\n\r\n'
+            '[Software\\\\Valve\\\\Steam\\\\Apps\\\\1328660] 2\r\n"EADesktopSetup"=dword:00000001\r\n\r\n'
+            '[Software\\\\Wow6432Node\\\\Valve\\\\Steam\\\\Apps\\\\1328660] 2\r\n"EADesktopSetup"=dword:00000001\r\n'
         ).encode()
-        dropped = rewritten.replace(b'"InstallSuccessful"="true"\r\n', b"", 2)
+        dropped = rewritten.replace(b'"InstallSuccessful"="true"\r\n', b"", 2).replace(b'"EADesktopSetup"=dword:00000001\r\n', b"")
         cases = {
             "signed_out": ({"ok": True, "signedIn": False}, dropped),
             "unsupported": ({"ok": True, "signedIn": True}, dropped),
@@ -2502,7 +2707,7 @@ class GameEnvironmentTest(unittest.TestCase):
                         record.write_bytes(before)
 
                     def failing_open(path, mode="r", *args, **kwargs):
-                        if failure == "registry copy" and path.name == "system.reg.droiddeck-tmp":
+                        if failure == "registry copy" and path.name.endswith(".droiddeck-tmp"):
                             real_open(path, "wb").close()
                             raise OSError("disk full")
                         return real_open(path, mode, *args, **kwargs)
@@ -2520,7 +2725,56 @@ class GameEnvironmentTest(unittest.TestCase):
                     self.assertEqual(reg.read_bytes(), b"WINE REGISTRY Version 2\n")
                     self.assertEqual(int(reg.stat().st_mtime), 1_700_000_000)
                     self.assertEqual(record.read_bytes() if record.exists() else None, before)
-                    self.assertFalse((Path(tmp) / "system.reg.droiddeck-tmp").exists())
+                    self.assertEqual(list(Path(tmp).glob("*.droiddeck-tmp")), [])
+
+    def test_a_rejected_ea_marker_write_keeps_the_record_a_repair_put_back_meanwhile(self):
+        guards = [("HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\EA Desktop", "InstallSuccessful", "true")]
+        stage = MODULE["stage_registry"]
+        repaired = b'WINE REGISTRY Version 2\n\n[Software\\\\New] 1\n"x"="1"\n'
+        restored = json.dumps([["software\\other", "value", "1"]]).encode()
+        for before in (None, b"[]"):
+            with self.subTest(before=before), tempfile.TemporaryDirectory() as tmp:
+                reg = Path(tmp) / "system.reg"
+                record = Path(tmp) / MODULE["EA_GUARDS"]
+                reg.write_bytes(b"WINE REGISTRY Version 2\n")
+                if before is not None:
+                    record.write_bytes(before)
+
+                def repaired_meanwhile(path, lines):
+                    staged = stage(path, lines)
+                    reg.write_bytes(repaired)
+                    record.write_bytes(restored)
+                    return staged
+
+                with patch.dict(MODULE["seed_install_guards"].__globals__, stage_registry=repaired_meanwhile), \
+                        contextlib.redirect_stderr(io.StringIO()):
+                    self.assertFalse(MODULE["seed_ea_install_guards"](tmp, guards))
+                self.assertEqual(repaired, reg.read_bytes())
+                self.assertEqual(restored, record.read_bytes())
+
+    def test_removing_ea_markers_keeps_the_record_a_repair_put_back_meanwhile(self):
+        marker = ["software\\ea", "installed", "true"]
+        restored = json.dumps([marker, ["software\\other", "value", "1"]]).encode()
+        repaired = b'WINE REGISTRY Version 2\n\n[Software\\\\EA] 1\n"Installed"="true"\n"x"="1"\n'
+        scan = MODULE["registry_value"]
+        for found in (False, True):
+            with self.subTest(found=found), tempfile.TemporaryDirectory() as tmp:
+                reg = Path(tmp) / "system.reg"
+                record = Path(tmp) / MODULE["EA_GUARDS"]
+                value = b"true" if found else b"false"
+                reg.write_bytes(b'WINE REGISTRY Version 2\n\n[Software\\\\EA] 1\n"Installed"="' + value + b'"\n')
+                record.write_text(json.dumps([marker]))
+
+                def repaired_meanwhile(line):
+                    reg.write_bytes(repaired)
+                    record.write_bytes(restored)
+                    return scan(line)
+
+                with patch.dict(MODULE["drop_ea_install_guards"].__globals__, registry_value=repaired_meanwhile), \
+                        contextlib.redirect_stderr(io.StringIO()):
+                    self.assertFalse(MODULE["drop_ea_install_guards"](tmp))
+                self.assertEqual(repaired, reg.read_bytes())
+                self.assertEqual(restored, record.read_bytes())
 
     def test_ea_markers_do_not_replace_a_registry_that_was_written_meanwhile(self):
         guards = [("HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\EA Desktop", "InstallSuccessful", "true")]
@@ -2548,7 +2802,7 @@ class GameEnvironmentTest(unittest.TestCase):
                     self.assertIn("registry changed meanwhile", log.getvalue())
                     self.assertEqual(reg.read_bytes(), written)
                     self.assertEqual(record.read_bytes() if record.exists() else None, before)
-                    self.assertFalse((Path(tmp) / "system.reg.droiddeck-tmp").exists())
+                    self.assertEqual(list(Path(tmp).glob("*.droiddeck-tmp")), [])
 
     def test_ea_markers_leave_the_registry_to_a_running_wineserver(self):
         guards = [("HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\EA Desktop", "InstallSuccessful", "true")]
@@ -2571,7 +2825,7 @@ class GameEnvironmentTest(unittest.TestCase):
                         self.assertFalse(edit())
                     self.assertIn("wineserver is running", log.getvalue())
                     self.assertEqual((reg.read_bytes(), record.read_bytes() if record.exists() else None), before)
-                    self.assertFalse((pfx / "system.reg.droiddeck-tmp").exists())
+                    self.assertEqual(list(pfx.glob("*.droiddeck-tmp")), [])
                     server.unlink()
                     self.assertTrue(edit())
 
@@ -5322,6 +5576,22 @@ class DirectAudioPrefixTest(unittest.TestCase):
         self.assertIn("DirectAudio selected", result.stderr)
         self.assertEqual(self.link("system32"), str(self.audio / "lib/wine/aarch64-windows/winedirectaudio.drv"))
         self.assertEqual(self.audio_values(), [("[Software\\\\Wine\\\\Drivers]", '"Audio"="directaudio,pulse"')])
+
+    def test_a_damaged_registry_is_not_written_before_its_repair(self):
+        repair = self.compat / "pfx/.droiddeck-registry-repair.zip"
+        whole = "WINE REGISTRY Version 2\n\n#arch=win64\n"
+        for text, waiting in ((whole + '\n[Software\\\\Exam', False), (whole, True)):
+            with self.subTest(waiting=waiting):
+                self.reg.write_text(text)
+                if waiting:
+                    repair.write_bytes(b"")
+                result = self.run_setup()
+                self.assertEqual(text, self.reg.read_text())
+                self.assertIn("DirectAudio waits for the registry to be repaired", result.stderr)
+                self.assertNotIn("DirectAudio selected", result.stderr)
+        repair.unlink()
+        self.assertIn("DirectAudio selected", self.run_setup().stderr)
+
     def test_audio_direct_settings_reach_the_driver_under_its_own_names(self):
         self.reg.write_text("WINE REGISTRY Version 2\n\n#arch=win64\n")
         result = self.run_setup(extra={"AUDIO_DIRECT_MS": "60", "AUDIO_DIRECT_PERIOD_MS": "20",
@@ -6698,6 +6968,899 @@ class ForceSsbsTest(unittest.TestCase):
                 self.assertEqual(MODULE["force_ssbs"]([str(x86 / "proton")], on), on)
             finally:
                 g["SSBS_LIB"] = old
+
+
+class UnreadableRegistryTest(unittest.TestCase):
+    GOOD = b'WINE REGISTRY Version 2\n;; All keys relative to \\\\Machine\n\n#arch=win64\n\n'
+    HIVES = ("system.reg", "userdef.reg", "user.reg")
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.compat = self.root / "compat"
+        self.pfx = self.compat / "pfx"
+        self.pfx.mkdir(parents=True)
+        self.tool = self.root / "tool"
+        self.env = {"DD_WINE_SERVER_BASE": str(self.root / "wine"), "PROTON_USE_ARM64": "0"}
+
+    def template(self, folder="files/share/default_pfx"):
+        target = self.tool / folder
+        target.mkdir(parents=True)
+        for name in self.HIVES:
+            (target / name).write_bytes(self.GOOD + b'[Template]\n"MachineGuid"="shared"\n')
+
+    def hives(self, content):
+        for name in self.HIVES:
+            (self.pfx / name).write_bytes(content)
+
+    def guard(self):
+        with contextlib.redirect_stderr(io.StringIO()) as output:
+            MODULE["guard_registry"](str(self.compat), str(self.tool / "proton"), self.env)
+            MODULE["guard_registry"](str(self.compat), str(self.tool / "proton"), self.env, keep=True)
+        return output.getvalue()
+
+    def kept(self, name):
+        with zipfile.ZipFile(self.pfx / ".droiddeck-registry.zip") as copy:
+            return copy.read(name)
+
+    def test_the_last_good_copy_comes_back_after_the_files_are_lost(self):
+        self.template()
+        for lost in (b"", b"\0" * 9000):
+            self.hives(self.GOOD + b"[Game settings]\n")
+            (self.pfx / "winetricks.log").write_text("d3dx9\n")
+            self.assertEqual("", self.guard())
+            self.hives(lost)
+            self.assertIn("system.reg (last good copy)", self.guard())
+            for name in self.HIVES:
+                self.assertEqual(self.GOOD + b"[Game settings]\n", (self.pfx / name).read_bytes())
+                self.assertFalse((self.pfx / (name + ".damaged")).exists())
+            self.assertTrue((self.pfx / "winetricks.log").exists())
+            self.assertEqual("", self.guard())
+
+    def test_a_prefix_without_a_copy_gets_protons_registry_and_runs_its_installers_again(self):
+        for folder in ("files/share/default_pfx", "files/default_pfx"):
+            with self.subTest(folder):
+                self.tool = self.root / folder.replace("/", "-")
+                self.template(folder)
+                shutil.rmtree(self.pfx)
+                self.pfx.mkdir()
+                self.hives(b"\0" * 9000)
+                save = self.pfx / "drive_c/save.dat"
+                save.parent.mkdir()
+                save.write_text("progress")
+                records = ("winetricks.log", ".droiddeck-install-scripts", ".droiddeck-ea-guards", ".droiddeck-bionic")
+                for record in records:
+                    (self.pfx / record).write_text("done")
+                self.assertIn("user.reg (Proton's own)", self.guard())
+                text = (self.pfx / "system.reg").read_bytes()
+                self.assertTrue(text.startswith(self.GOOD + b"[Template]\n"))
+                self.assertNotIn(b"shared", text)
+                self.assertEqual("progress", save.read_text())
+                self.assertFalse(any((self.pfx / record).exists() for record in records))
+
+    def test_only_the_unreadable_file_is_replaced_and_its_remains_are_kept(self):
+        self.template()
+        self.hives(self.GOOD + b"[Mine]\n")
+        (self.pfx / "user.reg").write_bytes(b"\0" * 4096 + b"\n[Rest]\n")
+        self.guard()
+        self.assertIn(b"[Mine]", (self.pfx / "system.reg").read_bytes())
+        self.assertIn(b"[Template]", (self.pfx / "user.reg").read_bytes())
+        self.assertIn(b"[Rest]", (self.pfx / "user.reg.damaged").read_bytes())
+
+    def test_a_file_that_lost_its_names_does_not_leave_nameless_values_aside(self):
+        rows = b'WINE REGISTRY Version 2\n\n' + b"\0" * 40 + b'"=hex:01,02\n"Next"="kept nowhere"\n\n[Rest] 1\n"A"="1"\n'
+        aside = MODULE["without_sign_in"](rows)
+        self.assertEqual(b'WINE REGISTRY Version 2\n\n[Rest] 1\n"A"="1"\n', aside)
+
+    def test_a_damaged_copy_is_never_used(self):
+        self.template()
+        self.hives(self.GOOD)
+        self.guard()
+        copy = self.pfx / ".droiddeck-registry.zip"
+        copy.write_bytes(b"\0" * copy.stat().st_size)
+        self.hives(b"")
+        self.assertIn("system.reg (Proton's own)", self.guard())
+
+    def test_a_prefix_in_use_a_new_one_and_one_without_a_template_are_left_alone(self):
+        self.assertEqual("", self.guard())
+        self.assertEqual([], list(self.pfx.iterdir()))
+        self.hives(b"")
+        self.assertIn("has no replacement", self.guard())
+        self.assertEqual(b"", (self.pfx / "system.reg").read_bytes())
+        self.template()
+        st = self.pfx.stat()
+        server = self.root / "wine" / ("server-%x-%x" % (st.st_dev, st.st_ino))
+        server.mkdir(parents=True)
+        (server / "socket").touch()
+        self.assertEqual("", self.guard())
+        self.assertEqual(b"", (self.pfx / "system.reg").read_bytes())
+        self.hives(self.GOOD)
+        self.guard()
+        self.assertFalse((self.pfx / ".droiddeck-registry.zip").exists())
+
+    def test_the_copy_is_renewed_only_when_the_registry_changed(self):
+        self.hives(self.GOOD)
+        self.guard()
+        copy = self.pfx / ".droiddeck-registry.zip"
+        first = copy.stat().st_ino
+        self.guard()
+        self.assertEqual(first, copy.stat().st_ino)
+        reg = self.pfx / "system.reg"
+        before = reg.stat()
+        reg.write_bytes(self.GOOD.replace(b"win64", b"win32"))
+        os.utime(reg, ns=(before.st_atime_ns, before.st_mtime_ns))
+        self.guard()
+        self.assertIn(b"win32", self.kept("system.reg"))
+
+    def test_a_file_damaged_inside_never_replaces_the_copy_and_comes_back_from_it(self):
+        self.template()
+        whole = self.GOOD + b'[Mine]\n"A"="1"\n[Last]\n"B"="2"\n'
+        for damaged in (whole[:-6], whole.replace(b'"A"="1"', b"\0" * 7)):
+            with self.subTest(damaged):
+                shutil.rmtree(self.pfx)
+                self.pfx.mkdir()
+                self.hives(damaged)
+                self.assertEqual("", self.guard())
+                self.assertEqual(damaged, (self.pfx / "user.reg").read_bytes())
+                self.assertFalse((self.pfx / ".droiddeck-registry.zip").exists())
+                self.hives(whole)
+                self.guard()
+                (self.pfx / "user.reg").write_bytes(damaged)
+                self.assertIn("user.reg (last good copy)", self.guard())
+                self.assertEqual(whole, (self.pfx / "user.reg").read_bytes())
+                self.assertEqual(damaged.replace(b"\0" * 7 + b"\n", b""), (self.pfx / "user.reg.damaged").read_bytes())
+
+    def test_a_registry_written_while_it_is_copied_does_not_replace_the_copy(self):
+        self.hives(self.GOOD)
+        self.guard()
+        self.hives(self.GOOD + b"[Second]\n")
+        written = zipfile.ZipFile.writestr
+
+        def write(archive, *args):
+            (self.pfx / "user.reg").write_bytes(self.GOOD + b"[Third]\n[Fourth]\n")
+            return written(archive, *args)
+
+        with mock.patch.object(zipfile.ZipFile, "writestr", write):
+            self.guard()
+        self.assertEqual(self.GOOD, self.kept("system.reg"))
+        self.guard()
+        self.assertIn(b"[Second]", self.kept("system.reg"))
+        self.assertIn(b"[Fourth]", self.kept("user.reg"))
+
+    def test_an_archive_that_cannot_be_read_does_not_stop_the_launch(self):
+        self.template()
+        for flag, method in ((1, 0), (0, 99)):
+            with self.subTest(flag=flag, method=method):
+                self.hives(self.GOOD)
+                (self.pfx / ".droiddeck-registry.zip").unlink(missing_ok=True)
+                self.guard()
+                copy = self.pfx / ".droiddeck-registry.zip"
+                data = bytearray(copy.read_bytes())
+                for signature, at in ((b"PK\3\4", 6), (b"PK\1\2", 8)):
+                    start = data.find(signature)
+                    while start >= 0:
+                        data[start + at] |= flag
+                        if method:
+                            data[start + at + 2] = method
+                        start = data.find(signature, start + 4)
+                copy.write_bytes(data)
+                self.hives(b"")
+                self.assertIn("system.reg (Proton's own)", self.guard())
+                self.assertIn(b"[Template]", self.kept("system.reg"))
+
+    def test_sign_in_values_of_one_launch_are_not_kept_or_brought_back(self):
+        key = b"[Software\\\\Blizzard Entertainment\\\\Battle.net\\\\Launch Options\\\\Pro] 1\n\"WEB_TOKEN\"=\"earlier\"\n\n"
+        signed_in = self.GOOD + key + b"[Mine]\n"
+        self.hives(signed_in)
+        self.guard()
+        self.assertEqual(signed_in, (self.pfx / "user.reg").read_bytes())
+        self.assertEqual(self.GOOD + b"[Mine]\n", self.kept("user.reg"))
+        copy = self.pfx / ".droiddeck-registry.zip"
+        first = copy.stat().st_ino
+        self.guard()
+        self.assertEqual(first, copy.stat().st_ino)
+        with zipfile.ZipFile(copy, "w") as archive:
+            for name in self.HIVES:
+                archive.writestr(name, signed_in)
+        (self.pfx / "user.reg").write_bytes(b"")
+        self.assertIn("user.reg (last good copy)", self.guard())
+        self.assertEqual(self.GOOD + b"[Mine]\n", (self.pfx / "user.reg").read_bytes())
+
+    def test_the_copy_is_not_renewed_when_the_components_could_not_be_prepared(self):
+        for settled, prepared, renewed in ((True, None, []), (True, "", [True]), (False, "", [])):
+            with self.subTest(settled=settled, prepared=prepared):
+                kept = []
+                stubs = launch_stubs({
+                    "win_components": lambda *args: prepared,
+                    "guard_registry": lambda *args, keep=False: kept.append(keep) if keep else settled,
+                    "start": lambda command, env, *args: 7,
+                })
+                environment = {"HOME": str(self.root), "SteamGameId": "42", "STEAM_COMPAT_DATA_PATH": str(self.root / "compatdata/42")}
+                command = ["game-env", "/stock/proton", "waitforexitandrun", "/game/game.exe"]
+                with patch.dict(os.environ, environment, clear=True), patch.object(sys, "argv", command), \
+                        patch.dict(MODULE["main"].__globals__, stubs):
+                    self.assertEqual(7, MODULE["main"]())
+                self.assertEqual(renewed, kept)
+
+    def test_a_prefix_set_in_the_game_profile_is_checked_and_kept_too(self):
+        own, inherited = str(self.root / "own"), str(self.root / "compatdata/42")
+        profile = self.root / ".config/droiddeck/game-environment.json"
+        profile.parent.mkdir(parents=True)
+        profile.write_text(json.dumps({"version": 1, "games": {"42": {"STEAM_COMPAT_DATA_PATH": own + "/"}}}))
+        for damaged, kept in ((None, [inherited, own]), (own, [])):
+            with self.subTest(damaged=damaged):
+                seen = {False: [], True: []}
+                stubs = launch_stubs({
+                    "win_components": lambda *args: "",
+                    "guard_registry": lambda path, *args, keep=False: seen[keep].append(path) or path != damaged,
+                    "start": lambda *args: 7,
+                })
+                environment = {"HOME": str(self.root), "SteamGameId": "42", "STEAM_COMPAT_DATA_PATH": inherited}
+                command = ["game-env", "/stock/proton", "waitforexitandrun", "/game/game.exe"]
+                with patch.dict(os.environ, environment, clear=True), patch.object(sys, "argv", command), \
+                        patch.dict(MODULE["main"].__globals__, stubs):
+                    self.assertEqual(7, MODULE["main"]())
+                self.assertEqual({False: [inherited, own], True: kept}, seen)
+
+    def test_a_repair_another_launch_leaves_behind_is_finished_before_the_game_starts(self):
+        for repairs, starts in ((True, ["guard", "components", "guard", "components", "keep", "start"]),
+                                (False, ["guard", "components", "guard", "start"])):
+            with self.subTest(repairs=repairs):
+                steps = []
+                compat = self.root / ("compatdata/%d" % (41 + repairs))
+                (compat / "pfx").mkdir(parents=True)
+                journal = compat / "pfx" / MODULE["HIVE_REPAIR"]
+
+                def guard(*args, keep=False):
+                    steps.append("keep" if keep else "guard")
+                    if repairs:
+                        journal.unlink(missing_ok=True)
+                    return not journal.exists()
+
+                def components(*args):
+                    steps.append("components")
+                    if steps.count("components") > 1:
+                        return ""
+                    journal.write_bytes(b"left")
+                    return None
+
+                stubs = launch_stubs({"win_components": components, "guard_registry": guard,
+                                      "start": lambda *args: steps.append("start") or 7})
+                environment = {"HOME": str(self.root), "SteamGameId": "42", "STEAM_COMPAT_DATA_PATH": str(compat)}
+                command = ["game-env", "/stock/proton", "waitforexitandrun", "/game/game.exe"]
+                with patch.dict(os.environ, environment, clear=True), patch.object(sys, "argv", command), \
+                        patch.dict(MODULE["main"].__globals__, stubs):
+                    self.assertEqual(7, MODULE["main"]())
+                self.assertEqual(starts, steps)
+
+    def test_the_records_go_back_with_the_registry_they_describe(self):
+        self.template()
+        self.hives(self.GOOD)
+        guards, stamp = self.pfx / ".droiddeck-ea-guards", self.pfx / ".droiddeck-install-scripts"
+        guards.write_text("seeded")
+        self.guard()
+        guards.unlink()
+        stamp.write_text("done")
+        (self.pfx / "user.reg").write_bytes(b"")
+        self.guard()
+        self.assertFalse(guards.exists())
+        self.assertEqual("done", stamp.read_text())
+        (self.pfx / ".droiddeck-registry.zip").unlink()
+        guards.write_text("seeded")
+        stamp.unlink()
+        self.guard()
+        guards.unlink()
+        stamp.write_text("done")
+        (self.pfx / "system.reg").write_bytes(b"")
+        self.guard()
+        self.assertEqual("seeded", guards.read_text())
+        self.assertFalse(stamp.exists())
+
+    def test_a_components_registry_record_goes_back_and_its_file_record_stays(self):
+        self.template()
+        state = self.compat / ".droiddeck-wincomponents.json"
+        old = {"HKLM\ta\tx": {"prev": None, "hive": "HKLM"}, "HKCU\tb\ty": {"prev": None, "hive": "HKCU"}}
+        self.hives(self.GOOD)
+        state.write_text(json.dumps({"files": {"a.dll": "a"}, "registry": old}))
+        self.guard()
+        state.write_text(json.dumps({"files": {}, "registry": {}}))
+        (self.pfx / "system.reg").write_bytes(b"")
+        self.guard()
+        self.assertEqual({"files": {}, "registry": {"HKLM\ta\tx": old["HKLM\ta\tx"]}}, json.loads(state.read_text()))
+        (self.pfx / ".droiddeck-registry.zip").unlink()
+        (self.pfx / "system.reg").write_bytes(b"")
+        self.guard()
+        self.assertEqual({"files": {}, "registry": {}}, json.loads(state.read_text()))
+
+    def test_a_lost_component_state_gets_the_ownership_of_the_restored_values_back(self):
+        state = self.compat / ".droiddeck-wincomponents.json"
+        machine = {"HKLM\ta\tx": {"prev": None, "hive": "HKLM"}}
+        for lost in (None, b"", b"[]", b'{"files": 1}'):
+            with self.subTest(lost):
+                self.hives(self.GOOD)
+                state.write_text(json.dumps({"files": {"a.dll": "a"}, "registry": dict(machine, **{"HKCU\tb\ty": {}})}))
+                self.guard()
+                state.unlink() if lost is None else state.write_bytes(lost)
+                (self.pfx / "system.reg").write_bytes(b"")
+                self.guard()
+                self.assertEqual({"files": {}, "registry": machine}, json.loads(state.read_text()))
+
+    def test_a_prefix_without_components_gets_no_component_state(self):
+        self.template()
+        self.hives(b"")
+        self.guard()
+        self.assertFalse((self.compat / ".droiddeck-wincomponents.json").exists())
+
+    def test_store_setup_runs_again_when_either_registry_file_was_replaced(self):
+        self.template()
+        cases = [(name, record) for name in ("system.reg", "user.reg")
+                 for record in ("ea-registry-game", "ea-touchup-game", "ubisoft-setup-0-game")]
+        for name, record in cases:
+            marker = self.pfx / (".droiddeck-" + record)
+            with self.subTest(name, record=record):
+                self.hives(self.GOOD)
+                marker.unlink(missing_ok=True)
+                self.guard()
+                marker.write_text("done")
+                (self.pfx / name).write_bytes(b"")
+                self.guard()
+                self.assertFalse(marker.exists())
+
+    def test_a_record_of_both_files_survives_one_loss_only_when_the_other_file_agrees(self):
+        self.template()
+        marker = self.pfx / ".droiddeck-ea-registry-game"
+        for kept, current, expected in (("a", "a", "a"), ("a", "ab", "a"), ("a", "b", None), ("a", None, None)):
+            with self.subTest(kept=kept, current=current):
+                (self.pfx / ".droiddeck-registry.zip").unlink(missing_ok=True)
+                self.hives(self.GOOD)
+                marker.write_text(kept)
+                self.guard()
+                marker.unlink()
+                if current is not None:
+                    marker.write_text(current)
+                (self.pfx / "user.reg").write_bytes(b"")
+                self.guard()
+                self.assertEqual(expected, marker.read_text() if marker.exists() else None)
+
+    def test_the_set_aside_file_holds_no_sign_in(self):
+        secret = b'[Software\\\\Blizzard Entertainment\\\\Battle.net\\\\Launch Options\\\\Game] 1\n"WEB_TOKEN"="secret"\n'
+        self.hives(self.GOOD)
+        self.guard()
+        (self.pfx / "user.reg").write_bytes(self.GOOD + secret + b"[Rest]\n\"cut")
+        self.guard()
+        aside = (self.pfx / "user.reg.damaged").read_bytes()
+        self.assertNotIn(b"secret", aside)
+        self.assertIn(b"[Rest]", aside)
+
+    def test_the_set_aside_file_holds_no_sign_in_when_zeros_cover_part_of_its_section(self):
+        head = b"[Software\\\\Blizzard Entertainment\\\\Battle.net\\\\"
+        section = head + b'Launch Options\\\\Game] 1\n"LOCALE"="deDE"\n"WEB_TOKEN"=hex:73,65,63,72,\\\n  65,74\n'
+        whole = self.GOOD + head + b'Other] 1\n"Kept"="1"\n' + section + b'[Rest]\n"B"="2"\n'
+        self.hives(self.GOOD)
+        self.guard()
+        start = whole.index(section)
+        for first, last in ((0, 1), (1, 4), (len(head), len(head) + 3), (-3, 6), (len(section) - 34, len(section) - 24), (3, len(section) - 24)):
+            with self.subTest(first=first, last=last):
+                (self.pfx / "user.reg").write_bytes(whole[:start + first] + b"\0" * (last - first) + whole[start + last:])
+                self.guard()
+                aside = (self.pfx / "user.reg.damaged").read_bytes()
+                self.assertNotIn(b"73,65", aside)
+                self.assertNotIn(b"65,74", aside)
+                self.assertIn(b'[Rest]\n"B"="2"\n', aside)
+
+    def test_components_are_marked_unfinished_before_they_change_and_cleared_after_under_the_lock(self):
+        note = self.pfx / ".droiddeck-components-unfinished"
+        self.hives(self.GOOD)
+
+        def apply(*_, **__):
+            self.assertTrue(note.exists())
+            if fails:
+                raise OSError("stopped")
+            return [], []
+
+        cleared = []
+
+        def overrides(_):
+            cleared.append(note.exists())
+            return ""
+
+        module = {"wait_for_pending": lambda _: True, "apply": apply, "overrides_value": overrides}
+        for fails, value in ((True, None), (False, "")):
+            with self.subTest(fails=fails), \
+                    mock.patch.object(MODULE["win_components"].__globals__["runpy"], "run_path", return_value=module):
+                self.assertEqual(value, MODULE["win_components"](str(self.compat), "1"))
+                self.assertEqual(fails, note.exists())
+        self.assertEqual([True], cleared)
+
+    def test_unfinished_components_hold_the_copy_back_until_they_are_done(self):
+        self.hives(self.GOOD)
+        self.guard()
+        self.hives(self.GOOD + b"[Changed]\n")
+        MODULE["note_components"](str(self.compat), False)
+        self.guard()
+        self.assertEqual(self.GOOD, self.kept("system.reg"))
+        MODULE["note_components"](str(self.compat), True)
+        self.guard()
+        self.assertEqual(self.GOOD + b"[Changed]\n", self.kept("system.reg"))
+
+    def test_the_record_of_copied_game_files_is_left_alone(self):
+        self.template()
+        marker = self.pfx / ".droiddeck-gog-support"
+        self.hives(self.GOOD)
+        self.guard()
+        marker.write_text("done")
+        self.hives(b"")
+        self.guard()
+        self.assertEqual("done", marker.read_text())
+
+    def test_a_copy_that_went_bad_in_storage_is_written_again(self):
+        self.hives(self.GOOD + b'"A"="1"\n' * 50)
+        self.guard()
+        copy = self.pfx / ".droiddeck-registry.zip"
+        good = copy.read_bytes()
+        with zipfile.ZipFile(copy) as kept:
+            start = kept.infolist()[0].header_offset + 30 + len("system.reg")
+        copy.write_bytes(good[:start + 20] + bytes([good[start + 20] ^ 0xFF]) + good[start + 21:])
+        self.guard()
+        self.assertEqual(good, copy.read_bytes())
+
+    def test_components_are_applied_while_the_prefix_is_locked_and_waited_for_before(self):
+        seen = []
+
+        def locked():
+            handle = os.open(self.pfx, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return False
+            except BlockingIOError:
+                return True
+            finally:
+                os.close(handle)
+
+        def apply(compat, app_id, wait=None, **_):
+            seen.append(("apply", locked(), wait(app_id)))
+            return [], []
+
+        module = {"wait_for_pending": lambda app_id: seen.append(("wait", locked())) or "waited",
+                  "apply": apply, "overrides_value": lambda names: ""}
+        with mock.patch.object(MODULE["win_components"].__globals__["runpy"], "run_path", return_value=module):
+            MODULE["win_components"](str(self.compat), "1")
+        self.assertEqual([("wait", False), ("apply", True, "waited")], seen)
+        self.assertFalse(locked())
+
+    def test_components_wait_when_another_launch_leaves_a_repair_behind_before_the_prefix_is_locked(self):
+        applied = []
+        journal = self.pfx / MODULE["HIVE_REPAIR"]
+        module = {"wait_for_pending": lambda _: journal.write_bytes(b"left") and True,
+                  "apply": lambda *a, **k: applied.append(a) or ([], []), "overrides_value": lambda names: "d3d9=n"}
+        self.hives(self.GOOD)
+        with mock.patch.object(MODULE["win_components"].__globals__["runpy"], "run_path", return_value=module), \
+                contextlib.redirect_stderr(io.StringIO()) as said:
+            self.assertIsNone(MODULE["win_components"](str(self.compat), "1"))
+            self.assertIn("registry waits for a repair", said.getvalue())
+            self.assertFalse((self.pfx / MODULE["COMPONENTS_UNFINISHED"]).exists())
+            self.assertEqual([], applied)
+            journal.unlink()
+            module["wait_for_pending"] = lambda _: True
+            self.assertEqual("d3d9=n", MODULE["win_components"](str(self.compat), "1"))
+        self.assertEqual(1, len(applied))
+
+    def test_components_leave_a_damaged_registry_alone_when_nothing_can_repair_it(self):
+        applied = []
+        module = {"wait_for_pending": lambda _: True, "apply": lambda *a, **k: applied.append(a) or ([], []),
+                  "overrides_value": lambda names: "d3d9=n"}
+        self.hives(self.GOOD)
+        damaged = self.GOOD[:-1] + b"[Cut"
+        (self.pfx / "system.reg").write_bytes(damaged)
+        with mock.patch.object(MODULE["win_components"].__globals__["runpy"], "run_path", return_value=module), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertIsNone(MODULE["win_components"](str(self.compat), "1"))
+        self.assertEqual([], applied)
+        self.assertEqual(damaged, (self.pfx / "system.reg").read_bytes())
+
+    def test_components_wait_when_the_unfinished_mark_cannot_be_written(self):
+        applied = []
+        module = {"wait_for_pending": lambda _: True, "apply": lambda *a, **k: applied.append(a) or ([], []),
+                  "overrides_value": lambda names: "d3d9=n"}
+        with mock.patch.object(MODULE["win_components"].__globals__["runpy"], "run_path", return_value=module), \
+                mock.patch.dict(MODULE["win_components"].__globals__, write_synced=mock.Mock(side_effect=OSError("full"))), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertIsNone(MODULE["win_components"](str(self.compat), "1"))
+        self.assertEqual([], applied)
+
+    def test_components_wait_when_their_change_cannot_be_noted_and_a_good_copy_exists(self):
+        applied = []
+        module = {"wait_for_pending": lambda _: True, "apply": lambda *a, **k: applied.append(a) or ([], []),
+                  "overrides_value": lambda names: "d3d9=n"}
+        self.hives(self.GOOD)
+        self.guard()
+        full = mock.patch.dict(MODULE["win_components"].__globals__, write_synced=mock.Mock(side_effect=OSError("full")))
+        with mock.patch.object(MODULE["win_components"].__globals__["runpy"], "run_path", return_value=module), \
+                contextlib.redirect_stderr(io.StringIO()):
+            with full:
+                self.assertIsNone(MODULE["win_components"](str(self.compat), "1"))
+            self.assertEqual([], applied)
+            self.assertEqual("d3d9=n", MODULE["win_components"](str(self.compat), "1"))
+            with full:
+                self.assertEqual("d3d9=n", MODULE["win_components"](str(self.compat), "1"))
+        self.assertEqual(2, len(applied))
+
+    def test_a_damaged_file_holds_the_components_back_while_wine_runs(self):
+        args = (str(self.compat), str(self.tool / "proton"), self.env)
+        self.hives(self.GOOD)
+        self.guard()
+        (self.pfx / "system.reg").write_bytes(self.GOOD + b'"cut')
+        with mock.patch.dict(MODULE["restore_hives"].__globals__, _wineserver_running=lambda *_: True):
+            self.assertFalse(MODULE["guard_registry"](*args))
+        self.assertTrue(MODULE["guard_registry"](*args))
+        self.assertEqual(self.GOOD, (self.pfx / "system.reg").read_bytes())
+
+    def test_ownership_returns_even_when_wine_saved_the_replaced_file_first(self):
+        state = self.compat / ".droiddeck-wincomponents.json"
+        owned = {"HKLM\ta\tx": {"prev": None, "hive": "HKLM"}}
+        real = MODULE["write_synced"]
+        self.hives(self.GOOD)
+        state.write_text(json.dumps({"files": {}, "registry": owned}))
+        self.guard()
+        state.write_text(json.dumps({"files": {}, "registry": {}}))
+        self.hives(b"")
+
+        def full(path, data, mode):
+            if path == state:
+                raise OSError("no space")
+            real(path, data, mode)
+
+        args = (str(self.compat), str(self.tool / "proton"), self.env)
+        with mock.patch.dict(MODULE["restore_hives"].__globals__, write_synced=full), contextlib.redirect_stderr(io.StringIO()):
+            self.assertFalse(MODULE["guard_registry"](*args))
+        saved = self.GOOD + b"[Saved by Wine]\n"
+        self.hives(saved)
+        self.assertTrue(MODULE["guard_registry"](*args))
+        self.assertEqual(owned, json.loads(state.read_text())["registry"])
+        self.assertEqual(saved, (self.pfx / "system.reg").read_bytes())
+        self.assertFalse((self.pfx / ".droiddeck-registry-repair.zip").exists())
+
+    def test_a_damaged_file_wine_saved_again_before_the_repair_gets_no_records_from_the_copy(self):
+        state = self.compat / ".droiddeck-wincomponents.json"
+        owned = {"HKLM\ta\tx": {"prev": None, "hive": "HKLM"}}
+        real = MODULE["write_synced"]
+        self.hives(self.GOOD)
+        state.write_text(json.dumps({"files": {}, "registry": owned}))
+        self.guard()
+        state.write_text(json.dumps({"files": {}, "registry": {}}))
+        self.hives(b"")
+
+        def full(path, data, mode):
+            if path.name in self.HIVES:
+                raise OSError("no space")
+            real(path, data, mode)
+
+        args = (str(self.compat), str(self.tool / "proton"), self.env)
+        with mock.patch.dict(MODULE["restore_hives"].__globals__, write_synced=full), contextlib.redirect_stderr(io.StringIO()):
+            self.assertFalse(MODULE["guard_registry"](*args))
+        self.hives(self.GOOD + b"[Saved by Wine]\n")
+        self.assertTrue(MODULE["guard_registry"](*args))
+        self.assertEqual({}, json.loads(state.read_text())["registry"])
+
+    def test_records_removed_for_a_file_wine_saved_again_come_back(self):
+        record, other = self.pfx / ".droiddeck-ea-registry-1", self.pfx / "winetricks.log"
+        real = MODULE["write_synced"]
+        args = (str(self.compat), str(self.tool / "proton"), self.env)
+        self.hives(self.GOOD)
+        self.guard()
+        for saved in (("system.reg", "user.reg", "userdef.reg"), ("user.reg",)):
+            with self.subTest(saved):
+                self.hives(b"")
+                record.write_bytes(b"live")
+                other.write_bytes(b"live")
+
+                def full(path, data, mode):
+                    if path.name in self.HIVES:
+                        raise OSError("no space")
+                    real(path, data, mode)
+
+                with mock.patch.dict(MODULE["restore_hives"].__globals__, write_synced=full), contextlib.redirect_stderr(io.StringIO()):
+                    self.assertFalse(MODULE["guard_registry"](*args))
+                self.assertFalse(record.exists())
+                for name in saved:
+                    (self.pfx / name).write_bytes(self.GOOD + b"[Saved by Wine]\n")
+                with contextlib.redirect_stderr(io.StringIO()):
+                    self.assertTrue(MODULE["guard_registry"](*args))
+                self.assertEqual(len(saved) == 3, record.exists())
+                self.assertEqual(len(saved) == 3, other.exists())
+                self.assertFalse((self.pfx / ".droiddeck-registry-repair.zip").exists())
+
+    def test_a_record_does_not_return_when_wine_saved_one_of_its_files_again(self):
+        record = self.pfx / ".droiddeck-ea-registry-1"
+        real = MODULE["write_synced"]
+        args = (str(self.compat), str(self.tool / "proton"), self.env)
+        self.hives(self.GOOD)
+        record.write_bytes(b"done")
+        self.guard()
+        self.hives(b"")
+
+        def only_system(path, data, mode):
+            if path.name in ("user.reg", "userdef.reg"):
+                raise OSError("no space")
+            real(path, data, mode)
+
+        with mock.patch.dict(MODULE["restore_hives"].__globals__, write_synced=only_system), contextlib.redirect_stderr(io.StringIO()):
+            self.assertFalse(MODULE["guard_registry"](*args))
+        self.assertEqual(self.GOOD, (self.pfx / "system.reg").read_bytes())
+        self.assertFalse(record.exists())
+        (self.pfx / "user.reg").write_bytes(self.GOOD + b"[Saved by Wine]\n")
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertTrue(MODULE["guard_registry"](*args))
+        self.assertFalse(record.exists())
+
+    def test_a_copy_that_cannot_be_unpacked_is_passed_over(self):
+        self.template()
+        self.hives(self.GOOD)
+        self.guard()
+        self.hives(b"")
+        with mock.patch.object(zipfile.ZipFile, "read", side_effect=lzma.LZMAError("corrupt")), \
+                mock.patch.object(zipfile.ZipFile, "testzip", side_effect=lzma.LZMAError("corrupt")):
+            self.assertIn("user.reg (Proton's own)", self.guard())
+
+    def test_records_from_the_copy_return_only_after_every_hive(self):
+        record = self.pfx / ".droiddeck-ea-registry-game"
+        real = MODULE["write_synced"]
+        self.hives(self.GOOD)
+        record.write_text("done")
+        self.guard()
+        for allowed in range(3):
+            with self.subTest(allowed):
+                self.hives(b"")
+                record.unlink(missing_ok=True)
+                written = []
+
+                def cut_short(path, data, mode):
+                    if len(written) == allowed:
+                        raise OSError("no space")
+                    written.append(path)
+                    real(path, data, mode)
+
+                with mock.patch.dict(MODULE["restore_hives"].__globals__, write_synced=cut_short):
+                    self.guard()
+                self.assertFalse(record.exists())
+        for name in self.HIVES:
+            (self.pfx / name).write_bytes(b"")
+        self.guard()
+        self.assertEqual("done", record.read_text())
+
+    def test_a_repair_is_noted_before_the_first_change_and_the_note_goes_last(self):
+        record = self.pfx / ".droiddeck-ea-registry-game"
+        note = self.pfx / ".droiddeck-registry-repair.zip"
+        real = MODULE["write_synced"]
+        self.hives(self.GOOD)
+        record.write_text("done")
+        self.guard()
+        self.hives(b"")
+        written = []
+
+        def spy(path, data, mode):
+            written.append((path.name, note.exists()))
+            real(path, data, mode)
+
+        with mock.patch.dict(MODULE["restore_hives"].__globals__, write_synced=spy):
+            self.guard()
+        self.assertEqual([(name + ".droiddeck-pending", False) for name in self.HIVES] + [(note.name, False)] + [(name, True) for name in (*self.HIVES, record.name)], written)
+        self.assertFalse(note.exists())
+        self.assertEqual([], list(self.pfx.glob("*.droiddeck-pending")))
+        self.assertEqual("done", record.read_text())
+
+    def test_components_keep_what_they_own_until_the_registry_file_is_replaced(self):
+        state = self.compat / ".droiddeck-wincomponents.json"
+        machine = {"HKLM\ta\tx": {"prev": None, "hive": "HKLM"}}
+        newer = {"HKLM\tb\ty": {"prev": None, "hive": "HKLM"}}
+        real = MODULE["write_synced"]
+        self.hives(self.GOOD)
+        state.write_text(json.dumps({"files": {}, "registry": machine}))
+        self.guard()
+
+        def cut_short(path, data, mode):
+            if path.name == "system.reg":
+                raise OSError("no space")
+            real(path, data, mode)
+
+        for kept in (newer, {}):
+            with self.subTest(kept):
+                state.write_text(json.dumps({"files": {}, "registry": kept}))
+                (self.pfx / "system.reg").write_bytes(b"")
+                with mock.patch.dict(MODULE["restore_hives"].__globals__, write_synced=cut_short):
+                    self.assertIn("system.reg not replaced", self.guard())
+                self.assertEqual(kept, json.loads(state.read_text())["registry"])
+                self.guard()
+                self.assertEqual(machine, json.loads(state.read_text())["registry"])
+
+    def test_a_repair_cut_short_anywhere_is_finished_on_the_next_launch(self):
+        class PowerLoss(BaseException):
+            pass
+
+        state = self.compat / ".droiddeck-wincomponents.json"
+        owned = {"HKLM\ta\tx": {"prev": None, "hive": "HKLM"}}
+        records = [self.pfx / name for name in ("winetricks.log", ".droiddeck-ea-guards", ".droiddeck-gog-registry")]
+        note, copy = self.pfx / ".droiddeck-registry-repair.zip", self.pfx / ".droiddeck-registry.zip"
+        saved = {name: MODULE[name] for name in ("write_synced", "sync_folder")}
+        self.hives(self.GOOD + b"[Good]\n")
+        state.write_text(json.dumps({"files": {}, "registry": owned}, indent=1, sort_keys=True))
+        for record in records:
+            record.write_text("done")
+        self.guard()
+        archive = copy.read_bytes()
+        stops = 0
+        while True:
+            steps = []
+
+            def counted(name):
+                def call(*args):
+                    if len(steps) == stops:
+                        raise PowerLoss
+                    steps.append(name)
+                    return saved[name](*args)
+                return call
+
+            self.hives(b"")
+            state.write_text(json.dumps({"files": {}, "registry": {}}))
+            for record in records:
+                record.write_text("done, and more")
+            with self.subTest(stops):
+                try:
+                    with mock.patch.dict(MODULE["restore_hives"].__globals__, {name: counted(name) for name in saved}):
+                        MODULE["guard_registry"](str(self.compat), str(self.tool / "proton"), self.env)
+                    finished = True
+                except PowerLoss:
+                    finished = False
+                if note.exists():
+                    MODULE["guard_registry"](str(self.compat), str(self.tool / "proton"), self.env, keep=True)
+                    self.assertEqual(archive, copy.read_bytes())
+                self.guard()
+                self.assertFalse(note.exists())
+                self.assertEqual(archive, copy.read_bytes())
+                self.assertEqual(owned, json.loads(state.read_text())["registry"])
+                self.assertEqual(["done"] * 3, [record.read_text() for record in records])
+                for name in self.HIVES:
+                    self.assertEqual(self.GOOD + b"[Good]\n", (self.pfx / name).read_bytes())
+            if finished:
+                break
+            stops += 1
+        self.assertGreater(stops, 8)
+
+    def test_records_that_cannot_be_written_after_the_repair_hold_the_components_back(self):
+        state = self.compat / ".droiddeck-wincomponents.json"
+        owned = {"HKLM\ta\tx": {"prev": None, "hive": "HKLM"}}
+        real = MODULE["write_synced"]
+        self.hives(self.GOOD)
+        state.write_text(json.dumps({"files": {}, "registry": owned}))
+        self.guard()
+        state.write_text(json.dumps({"files": {}, "registry": {}}))
+        self.hives(b"")
+
+        def full(path, data, mode):
+            if path == state:
+                raise OSError("no space")
+            real(path, data, mode)
+
+        args = (str(self.compat), str(self.tool / "proton"), self.env)
+        with contextlib.redirect_stderr(io.StringIO()):
+            with mock.patch.dict(MODULE["restore_hives"].__globals__, write_synced=full):
+                self.assertFalse(MODULE["guard_registry"](*args))
+            with mock.patch.dict(MODULE["restore_hives"].__globals__, _wineserver_running=lambda *_: True):
+                self.assertFalse(MODULE["guard_registry"](*args))
+            self.assertTrue(MODULE["guard_registry"](*args))
+        self.assertEqual(owned, json.loads(state.read_text())["registry"])
+
+    def test_a_file_that_cannot_be_replaced_holds_the_components_back_and_keeps_the_record_for_the_next_launch(self):
+        note = self.pfx / ".droiddeck-registry-repair.zip"
+        record = self.pfx / next(name.replace("*", "1") for name, hives in MODULE["HIVE_RECORDS"].items() if len(hives) > 1)
+        real = MODULE["write_synced"]
+        args = (str(self.compat), str(self.tool / "proton"), self.env)
+        self.hives(self.GOOD)
+        record.write_bytes(b"done")
+        self.guard()
+        for stopped, noted in (("user.reg", True), (note.name, False)):
+            with self.subTest(stopped):
+                self.hives(b"")
+
+                def full(path, data, mode):
+                    if path.name == stopped:
+                        raise OSError("no space")
+                    real(path, data, mode)
+
+                with contextlib.redirect_stderr(io.StringIO()):
+                    with mock.patch.dict(MODULE["restore_hives"].__globals__, write_synced=full):
+                        self.assertFalse(MODULE["guard_registry"](*args))
+                    self.assertEqual(noted, note.exists())
+                    self.assertTrue(MODULE["guard_registry"](*args))
+                self.assertFalse(note.exists())
+                self.assertEqual(self.GOOD, (self.pfx / "user.reg").read_bytes())
+                self.assertEqual(b"done", record.read_bytes())
+
+    def test_a_record_over_several_files_waits_until_every_one_of_them_is_repaired(self):
+        note = self.pfx / ".droiddeck-registry-repair.zip"
+        record = self.pfx / ".droiddeck-ea-registry-1"
+        real = MODULE["write_synced"]
+        args = (str(self.compat), str(self.tool / "proton"), self.env)
+        self.hives(self.GOOD)
+        record.write_bytes(b"done")
+        self.guard()
+        self.hives(b"")
+
+        def full(path, data, mode):
+            if path.name == "user.reg":
+                raise OSError("no space")
+            real(path, data, mode)
+
+        with contextlib.redirect_stderr(io.StringIO()):
+            with mock.patch.dict(MODULE["restore_hives"].__globals__, write_synced=full):
+                for _ in range(2):
+                    self.assertFalse(MODULE["guard_registry"](*args))
+                    self.assertEqual(self.GOOD, (self.pfx / "system.reg").read_bytes())
+                    self.assertFalse(record.exists())
+                    self.assertTrue(note.exists())
+            self.assertTrue(MODULE["guard_registry"](*args))
+        self.assertFalse(note.exists())
+        self.assertEqual(b"done", record.read_bytes())
+
+    def test_install_markers_are_not_added_to_a_registry_that_waits_for_a_repair(self):
+        note = self.pfx / ".droiddeck-registry-repair.zip"
+        guards = lambda _: [("HKEY_LOCAL_MACHINE\\Software\\Vendor", "Installed", 1)]
+        reg = self.pfx / "system.reg"
+        for content, noted in ((self.GOOD, True), (self.GOOD + b'"Cut"="val', False)):
+            with self.subTest(noted):
+                self.hives(content)
+                note.write_bytes(b"") if noted else note.unlink(missing_ok=True)
+                with contextlib.redirect_stderr(io.StringIO()):
+                    self.assertFalse(MODULE["seed_install_guards"](self.pfx, guards, self.env))
+                self.assertEqual(content, reg.read_bytes())
+        self.hives(self.GOOD)
+        self.assertTrue(MODULE["seed_install_guards"](self.pfx, guards, self.env))
+        self.assertTrue(reg.read_bytes().startswith(self.GOOD))
+
+    def test_a_file_that_cannot_be_read_holds_the_components_back_without_stopping_the_launch(self):
+        self.hives(self.GOOD)
+        real = MODULE["read_or_none"]
+
+        def denied(path):
+            if path.name == "user.reg":
+                raise PermissionError("denied")
+            return real(path)
+
+        with contextlib.redirect_stderr(io.StringIO()):
+            with mock.patch.dict(MODULE["guard_registry"].__globals__, read_or_none=denied):
+                self.assertFalse(MODULE["guard_registry"](str(self.compat), str(self.tool / "proton"), self.env))
+            self.assertTrue(MODULE["guard_registry"](str(self.compat), str(self.tool / "proton"), self.env))
+        for name in self.HIVES:
+            self.assertEqual(self.GOOD, (self.pfx / name).read_bytes())
+
+    def test_steam_paths_are_left_alone_until_a_noted_repair_is_finished(self):
+        marker = self.pfx / "drive_c/Program Files (x86)/Steam/steam.exe"
+        marker.parent.mkdir(parents=True)
+        marker.write_bytes(b"")
+        old = self.GOOD + b'[Software\\\\Valve\\\\Steam]\n"SteamPath"="C:\\\\Program Files\\\\Steam"\n'
+        self.hives(old)
+        note = self.pfx / ".droiddeck-registry-repair.zip"
+        note.write_bytes(b"")
+        self.assertEqual(0, MODULE["heal_steam_registry"](str(self.compat), self.env))
+        self.assertEqual(old, (self.pfx / "user.reg").read_bytes())
+        note.unlink()
+        self.assertGreater(MODULE["heal_steam_registry"](str(self.compat), self.env), 0)
+
+    def test_a_registry_that_changed_after_a_repair_was_noted_is_left_alone(self):
+        note = self.pfx / ".droiddeck-registry-repair.zip"
+        self.hives(self.GOOD)
+        self.guard()
+        self.hives(b"")
+        MODULE["plan_repair"](self.pfx, str(self.tool / "proton"), self.env)
+        self.assertTrue(note.exists())
+        self.hives(self.GOOD + b"[Newer]\n")
+        self.assertEqual("", self.guard())
+        self.assertFalse(note.exists())
+        self.assertEqual(self.GOOD + b"[Newer]\n", (self.pfx / "user.reg").read_bytes())
+        note.write_bytes(b"not an archive")
+        self.assertEqual("", self.guard())
+        self.assertFalse(note.exists())
 
 
 class SteamRegistryHealTest(unittest.TestCase):

@@ -110,8 +110,13 @@ const install = require("fs").readFileSync(process.argv[4], "utf8");
     throw new Error("reattachment overlapped or continued an abandoned page");
   if (await c.set(17, "missing-reply", "lost") !== false || c.pending.size || (await c.resume()).receipt !== "cleared")
     throw new Error("closed transport did not report an uncertain assignment");
+  if (!await c.offers(42, state.known[0]) || await c.offers(42, "missing") || await c.offers(128, state.known[0]) ||
+      await c.offers(16, state.known[0]).then(() => 0, (e) => e.eresult) !== 16)
+    throw new Error("wrong answer to whether a game lists a tool");
   delete c.resume;
-  if (eval(install) !== "present" || window.__droiddeckCompat !== c || (await c.resume()).selected !== state.mapping[0])
+  delete c.offers;
+  if (eval(install) !== "present" || window.__droiddeckCompat !== c || (await c.resume()).selected !== state.mapping[0] ||
+      !await c.offers(42, state.known[0]))
     throw new Error("could not reattach to the previous transport");
   await new Promise((r) => setTimeout(r, 10));
   console.log(JSON.stringify({ before, after, timedOut, log: state.log, notify: state.notify, url: state.socket.url }));
@@ -120,9 +125,10 @@ const install = require("fs").readFileSync(process.argv[4], "utf8");
 
 
 class FakePage:
-    def __init__(self, mapping, known, refused=()):
+    def __init__(self, mapping, known, refused=(), own=()):
         self.mapping = dict(mapping)
         self.known = list(known)
+        self.own = list(own)  # listed for a game, never among the general tools
         self.refused = set(refused)
         self.receipt = None
         self.sets = []
@@ -133,7 +139,12 @@ class FakePage:
         if name == "resume":
             return dict(self.compat("get(0)"), receipt=self.receipt)
         if name == "get":
-            return {"selected": self.mapping.get(str(args[0]), ""), "fallback": "proton_experimental", "tools": self.known}
+            if args[0] and str(args[0]) in self.refused:
+                raise RuntimeError("GetCompatTools %s failed (128)" % args[0])
+            return {"selected": self.mapping.get(str(args[0]), ""), "fallback": "proton_experimental",
+                    "tools": self.known}
+        if name == "offers":
+            return str(args[0]) not in self.refused and args[1] in self.known + self.own
         if name == "many":
             return {app: self.mapping.get(app, "") for app in args[0] if app not in self.refused}
         if name == "set":
@@ -187,6 +198,14 @@ assert.strictEqual(continued, 0);
 wizard({ eInstallState: 7, currentAppID: 4183110 });
 wizard({ eInstallState: 7, currentAppID: 4183110 });
 assert.strictEqual(continued, 1);
+tools.install(3127680, 1628350, 4183110);
+assert.deepStrictEqual(opened.slice(1), [[[3127680, 1628350, 4183110], '0']]);
+wizard({ eInstallState: 5, currentAppID: 3127680 });
+wizard({ eInstallState: 7, currentAppID: 3127680 });
+assert.strictEqual(continued, 2);
+wizard({ eInstallState: 7, currentAppID: 1628350 });
+wizard({ eInstallState: 7, currentAppID: 4183110 });
+assert.strictEqual(continued, 2);
 tools.update(4427310);
 assert.deepStrictEqual(queued, [[4427310, '0']]);
 """
@@ -476,6 +495,67 @@ class ReconcileTest(unittest.TestCase):
             state = self.reconcile(page)
         self.assertEqual(page.mapping["3723230429"], "droiddeck-fex")
         self.assertEqual(state["linux"], ["3723230429"])
+
+    def mac_reconcile(self, listed, mapping, own=("machlator",), refused=(), **state):
+        listing = Path(self.tmp.name) / "added.json"
+        listing.write_text(json.dumps([dict({"appid": 3723230429, "exe": "/x/Game"}, **listed)]))
+        page = FakePage(dict({"0": TOOL, "10": TOOL, "11": TOOL}, **mapping), [TOOL, TOOL_11], refused=refused, own=own)
+        (self.state / "state.json").write_text(json.dumps(dict({"default": TOOL, "auto": {"10": TOOL, "11": TOOL}}, **state)))
+        with mock.patch.dict(os.environ, {"DD_ADDED_GAMES": str(listing)}):
+            return page, self.reconcile(page)
+
+    def test_a_macos_build_runs_under_machlator_whatever_was_picked_before(self):
+        for before in (TOOL, TOOL_11, "machlator"):
+            page, state = self.mac_reconcile({"mac": True}, {"3723230429": before})
+            self.assertEqual(page.mapping["3723230429"], "machlator")
+            self.assertEqual(state["mac"], ["3723230429"])
+
+    def test_a_macos_build_runs_under_machlator_over_the_proton_saved_for_the_game(self):
+        (self.state / "games.json").write_text(json.dumps({"version": 1, "games": {"3723230429": {"valve": True, "dir": "Proton 11.0 (ARM64)"}}}))
+        page, _ = self.mac_reconcile({"mac": True}, {"3723230429": TOOL_11})
+        self.assertEqual(page.mapping["3723230429"], "machlator")
+        page.sets.clear()
+        with mock.patch.dict(os.environ, {"DD_ADDED_GAMES": str(Path(self.tmp.name) / "added.json")}):
+            self.reconcile(page)
+        self.assertEqual(page.sets, [])
+
+    def test_a_macos_build_the_client_refuses_does_not_fail_the_sync(self):
+        page, _ = self.mac_reconcile({"mac": True}, {"3723230429": TOOL}, refused={"3723230429"})
+        self.assertEqual(page.mapping["3723230429"], TOOL)
+
+    def test_a_shortcut_switched_from_its_macos_build_goes_back_to_proton(self):
+        page, state = self.mac_reconcile({}, {"3723230429": "machlator", "4000": "machlator"}, mac=["3723230429"])
+        self.assertEqual(page.mapping["3723230429"], TOOL)
+        self.assertEqual(page.mapping["4000"], "machlator")
+        self.assertEqual(state["mac"], [])
+
+    def test_a_macos_assignment_made_before_a_later_write_failed_is_still_released(self):
+        listing = Path(self.tmp.name) / "added.json"
+        games = [{"appid": app, "exe": "/x/Game"} for app in (3723230429, 3723230430)]
+        listing.write_text(json.dumps([dict(game, mac=True) for game in games]))
+        page = FakePage({"0": TOOL, "10": TOOL, "11": TOOL, "3723230429": TOOL, "3723230430": TOOL}, [TOOL, TOOL_11], own=["machlator"])
+        (self.state / "state.json").write_text(json.dumps({"default": TOOL, "auto": {"10": TOOL, "11": TOOL}}))
+        original = page.compat
+
+        def compat(call):
+            if call.startswith("set(3723230430,"):
+                raise LIVE["Closed"]("gone")
+            return original(call)
+
+        page.compat = compat
+        with mock.patch.dict(os.environ, {"DD_ADDED_GAMES": str(listing)}):
+            with self.assertRaises(LIVE["Closed"]):
+                self.reconcile(page)
+            self.assertEqual(page.mapping["3723230429"], "machlator")
+            listing.write_text(json.dumps(games))
+            page.compat = original
+            state = self.reconcile(page)
+        self.assertEqual(page.mapping["3723230429"], TOOL)
+        self.assertEqual(state["mac"], [])
+
+    def test_a_client_that_does_not_know_machlator_yet_is_not_told_to_use_it(self):
+        page, _ = self.mac_reconcile({"mac": True}, {"3723230429": TOOL}, own=())
+        self.assertEqual(page.mapping["3723230429"], TOOL)
 
     def test_an_app_the_client_refuses_is_dropped_instead_of_failing_the_sync(self):
         page = FakePage({"0": TOOL, "10": TOOL, "11": "proton_experimental"}, [TOOL, TOOL_11], refused={"1628350"})
@@ -1824,7 +1904,21 @@ class ToolDownloadTest(unittest.TestCase):
         self.running[0] = False
         self.now[0] += 60
         self.helper.ensure_tools()
-        self.assertEqual(len(page.calls), 4)
+        self.assertEqual(page.calls, ["install(4427310, 3127680, 1628350, 4183110)"])
+
+    def test_a_tool_missing_later_is_asked_for_without_the_ones_already_asked(self):
+        for app in ("4427310", "1628350"):
+            self.manifest(app, "4")
+        self.helper.page = page = ToolPage()
+        self.helper.ensure_tools()
+        self.assertEqual(page.calls, ["install(3127680, 4183110)"])
+        (self.steam / "steamapps/appmanifest_1628350.acf").unlink()
+        self.now[0] += 60
+        self.helper.ensure_tools()
+        self.assertEqual(page.calls[1:], ["install(1628350)"])
+        self.now[0] += 300
+        self.helper.ensure_tools()
+        self.assertEqual(page.calls[2:], ["install(3127680, 1628350, 4183110)"])
 
     def test_an_install_falls_back_to_the_steam_url(self):
         for app in ("4427310", "1628350", "4183110"):

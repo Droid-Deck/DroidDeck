@@ -372,13 +372,44 @@ static void release_seized(void) {
   nseized = 0;
 }
 
+static int vk_lock = -1;
+
+// Keeps ddspill from replacing memory of a process until this one exits, so that no request to a Vulkan shim is lost to it.
+// A save takes it before its first request: from then on it can always ask for a rebuild.
+static int vk_lock_take(void) {
+  if (vk_lock < 0) {
+    char path[PATH_LEN];
+    const char *root = getenv("DDNATV_ROOT");
+    snprintf(path, sizeof(path), "%s/tmp/.dd-zram.move", root ? root : "");
+    vk_lock = open(path, O_RDONLY | O_CLOEXEC);
+    if (vk_lock < 0) return errno == ENOENT ? 0 : -1;
+  }
+  for (int waited = 0; flock(vk_lock, LOCK_SH | LOCK_NB) != 0; waited++) {
+    if ((errno != EWOULDBLOCK && errno != EINTR) || waited >= 2000) return -1;
+    usleep(1000);
+  }
+  return 0;
+}
+
+// The tests run under an emulator that has no process_vm_writev.
+#ifndef VK_WRITEV
+#define VK_WRITEV(pid, local, remote) rsys(SYS_process_vm_writev, pid, (long)(local), 1, (long)(remote), 1, 0)
+#endif
+
+static long vk_ask(pid_t pid, uint64_t control, const int32_t req[2]) {
+  struct iovec local = {(void *)req, 2 * sizeof(*req)}, remote = {(void *)(uintptr_t)control, 2 * sizeof(*req)};
+  long wrote = VK_WRITEV(pid, &local, &remote);
+  if (wrote != 2 * (long)sizeof(*req)) errno = wrote < 0 ? (int)-wrote : EIO;
+  return wrote;
+}
+
 static void vk_rebuild_asked(void) {
   for (int i = 0; i < vk_nasked; i++) {
     // request 3: a rebuild in a process that was never stopped, with no broker; state 5: rebuilding, until
     // the shim reports 3 (or a failure)
     int32_t req[2] = {3, 5};
-    struct iovec local = {req, sizeof(req)}, remote = {(void *)(uintptr_t)vk_asked_ctl[i], sizeof(req)};
-    rsys(SYS_process_vm_writev, vk_asked_pid[i], (long)&local, 1, (long)&remote, 1, 0);
+    if (vk_ask(vk_asked_pid[i], vk_asked_ctl[i], req) != sizeof(req))
+      fprintf(stderr, "ddsnap: process %d could not be asked to rebuild: %s\n", vk_asked_pid[i], strerror(errno));
   }
 }
 
@@ -970,26 +1001,35 @@ static uint64_t status_hex(const char *path, const char *key) { return status_fi
 #define CTID_WINDOW 4096
 
 // glibc's struct pthread sits just below the thread pointer and holds the thread's tid; its distance
-// from the thread pointer is the one at which every thread's own tid is found.
+// from the thread pointer is the one at which the most threads' own tids are found. Not every thread has to be
+// glibc's: one made with a bare clone has no such word. The main thread decides between equals.
 static void assign_ctids(void) {
   static int32_t words[MAX_THREADS][CTID_WINDOW / 4];
   static int usable[MAX_THREADS];
-  for (int t = 0; t < nthreads; t++)
-    usable[t] = threads[t].tls > CTID_WINDOW && peek_mem(threads[t].tls - CTID_WINDOW, words[t], CTID_WINDOW) == CTID_WINDOW;
-  int found = -1;
-  for (int i = CTID_WINDOW / 4 - 1; i >= 0 && found < 0; i--) {
-    int all = 1, any = 0;
-    for (int t = 0; t < nthreads && all; t++) {
-      if (!usable[t]) continue;
-      any = 1;
-      if (words[t][i] != threads[t].tid) all = 0;
-    }
-    if (all && any) found = i;
+  for (int t = 0; t < nthreads; t++) {
+    // A main thread's block can lie in the first page of its mapping: what is before that page is not there.
+    size_t before = threads[t].tls > CTID_WINDOW ? CTID_WINDOW - threads[t].tls % CTID_WINDOW : CTID_WINDOW;
+    memset(words[t], 0, CTID_WINDOW);
+    if (before < CTID_WINDOW) peek_mem(threads[t].tls - CTID_WINDOW, words[t], before);
+    usable[t] = threads[t].tls > CTID_WINDOW && (before == CTID_WINDOW
+                    ? peek_mem(threads[t].tls - CTID_WINDOW, words[t], CTID_WINDOW) == CTID_WINDOW
+                    : peek_mem(threads[t].tls - CTID_WINDOW + before, (char *)words[t] + before, CTID_WINDOW - before) ==
+                          (long)(CTID_WINDOW - before));
   }
-  if (found < 0) return;
+  int found = -1, best = 0, known = 0;
+  for (int i = CTID_WINDOW / 4 - 1; i >= 0; i--) {
+    int votes = 0;
+    for (int t = 0; t < nthreads; t++)
+      if (usable[t] && words[t][i] == threads[t].tid) votes += threads[t].tid == target ? 3 : 2;
+    if (votes > best) best = votes, found = i;
+  }
   uint64_t delta = CTID_WINDOW - (uint64_t)found * 4;
-  for (int t = 0; t < nthreads; t++)
-    if (usable[t]) threads[t].ctid = threads[t].tls - delta;
+  for (int t = 0; t < nthreads && found >= 0; t++) {
+    if (!usable[t] || words[t][found] != threads[t].tid) continue;
+    threads[t].ctid = threads[t].tls - delta;
+    known++;
+  }
+  if (known < nthreads) say("glibc's own tid is known for %d of %d threads", known, nthreads);
 }
 
 // glibc has the kernel clear a word of its own when a thread ends, which need not be the one holding the tid
@@ -997,16 +1037,17 @@ static void assign_ctids(void) {
 // traced child of ours creates with the same libc. 0 when unknown.
 static void *probe_thread(void *arg) { return arg; }
 
-// The libc.so.6 a process maps, "" if none.
-static void libc_of(pid_t pid, char *out) {
+// The libc.so.6 a process maps, "" if none: its device and inode, as its path depends on where the process sees
+// it mounted.
+static void libc_of(pid_t pid, char out[64]) {
   char path[64], line[1024];
   out[0] = 0;
   snprintf(path, sizeof(path), "/proc/%d/maps", pid);
   FILE *f = fopen(path, "r");
   while (f && !out[0] && fgets(line, sizeof(line), f)) {
-    char *lib = strstr(line, "/libc.so.6");
-    char *file = strchr(line, '/');
-    if (lib && file && file <= lib) snprintf(out, PATH_LEN, "%.*s", (int)(lib + strlen("/libc.so.6") - file), file);
+    char device[24], inode[24];
+    if (strstr(line, "/libc.so.6") && sscanf(line, "%*s %*s %*s %23s %23s", device, inode) == 2)
+      snprintf(out, 64, "%s %s", device, inode);
   }
   if (f) fclose(f);
 }
@@ -1170,12 +1211,13 @@ static void dump_threads(struct snap_proc *p) {
         (unsigned long long)t->regs.regs[30], (unsigned long long)t->regs.sp);
   }
   assign_ctids();
-  char own_libc[PATH_LEN], its_libc[PATH_LEN];
+  char own_libc[64], its_libc[64];
   libc_of(getpid(), own_libc);
   libc_of(target, its_libc);
   uint64_t clear = own_libc[0] && !strcmp(own_libc, its_libc) ? cleartid_distance() : 0;
-  for (int t = 0; t < nthreads; t++)
-    if (threads[t].ctid && clear) threads[t].cleartid = threads[t].tls - clear;
+  if (!clear) say("which word glibc clears when a thread ends is unknown (libc %s, ours %s)", its_libc, own_libc);
+  for (int i = 0; i < nthreads && clear; i++)
+    if (threads[i].ctid) threads[i].cleartid = threads[i].tls - clear;
   p->nthreads = nthreads;
 }
 
@@ -2497,8 +2539,17 @@ static void end_without_gpu_state(const pid_t *list, const uint64_t *vk, int cou
 static int vk_request(pid_t pid, uint64_t control) {
   vk_settled(pid, control);
   int32_t req[2] = {1, 0};
-  struct iovec local = {req, sizeof(req)}, remote = {(void *)(uintptr_t)control, sizeof(req)};
-  return rsys(SYS_process_vm_writev, pid, (long)&local, 1, (long)&remote, 1, 0) == sizeof(req) ? 0 : -1;
+  return vk_ask(pid, control, req) == sizeof(req) ? 0 : -1;
+}
+
+static void vk_lock_for_save(void) {
+  if (!vk_nasked && vk_lock_take() != 0) give_up("the session's memory is being moved: %s", strerror(errno));
+}
+
+// Nothing of the session has changed until the first shim has been asked.
+static void vk_not_asked(pid_t pid) {
+  if (!vk_nasked) give_up("process %d's GPU state could not be asked for: %s", pid, strerror(errno));
+  die("process %d's GPU state could not be asked for", pid);
 }
 
 static int32_t vk_state(pid_t pid, uint64_t control) {
@@ -2908,9 +2959,19 @@ static void refuse_unreachable_mappings(const pid_t *list, const uint64_t *vk, i
   }
 }
 
+// The session's loop would start the next one, which the save would then hold: the file keeps it from that.
+static void end_spill_job(void) {
+  char path[PATH_LEN];
+  const char *root = getenv("DDNATV_ROOT");
+  snprintf(path, sizeof(path), "%s/tmp/.dd-zram.store.end", root ? root : "");
+  int fd = open(path, O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
+  if (fd >= 0) close(fd);
+}
+
 // ddspill holds a web helper for milliseconds at a time, and only one tracer can: each one ends between two pieces.
 static void end_spills(void) {
   struct timespec wait = {0, 30 * 1000000};
+  end_spill_job();
   for (int tries = 0, quiet = 0; tries < 100 && quiet < 2; tries++) {
     int found = 0;
     DIR *d = opendir("/proc");
@@ -2959,8 +3020,9 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
     uint64_t asked[MAX_PROCS] = {0};
     for (int i = 0; i < count; i++) {
       if (!vk_controls[i] || waves[i] != wave) continue;
+      vk_lock_for_save();
       if (vk_request(list[i], vk_controls[i]) != 0) {
-        if (process_alive(list[i])) die("process %d's GPU state could not be asked for", list[i]);
+        if (process_alive(list[i])) vk_not_asked(list[i]);
         vk_controls[i] = 0;
         continue;
       }
@@ -5688,8 +5750,8 @@ int main(int argc, char **argv) {
     if (!control) die("process %d has no Vulkan shim running", pid);
     int rebuild = !strcmp(argv[3], "rebuild");
     int32_t req[2] = {rebuild ? 3 : 1, 0};  // 3: the process was never stopped, and no broker runs
-    struct iovec local = {req, sizeof(req)}, remote = {(void *)(uintptr_t)control, sizeof(req)};
-    if (rsys(SYS_process_vm_writev, pid, (long)&local, 1, (long)&remote, 1, 0) != sizeof(req)) die("ask %d", pid);
+    if (vk_lock_take() != 0) die("the session's memory is being moved: %s", strerror(errno));
+    if (vk_ask(pid, control, req) != sizeof(req)) die("ask %d", pid);
     for (int waited = 0; waited < 60000; waited += 20) {
       int32_t s = vk_state(pid, control);
       if (s != 0) {

@@ -212,6 +212,19 @@ class LinuxNetworkLinkComponentTest {
         assertEquals("nameserver 8.8.8.8\n", file.readText())
     }
 
+    @Test(timeout = 20_000) fun aPipeOrALinkInPlaceOfTheStagedFileIsReplaced() {
+        val file = temporary.root.resolve("etc/droiddeck-net").apply { parentFile!!.mkdirs() }
+        val staged = java.io.File(file.path + ".staged")
+        assertEquals(0, ProcessBuilder("mkfifo", staged.path).start().waitFor())
+        LinuxNetworkLinkComponent.replace(file, "first\n")
+        assertEquals("first\n", file.readText())
+        val outside = temporary.newFile("outside").apply { writeText("keep") }
+        java.nio.file.Files.createSymbolicLink(staged.toPath(), outside.toPath())
+        LinuxNetworkLinkComponent.replace(file, "second\n")
+        assertEquals("second\n", file.readText())
+        assertEquals("keep", outside.readText())
+    }
+
     private val telemetryLine = "0.0.0.0 " + LinuxNetworkLinkComponent.UNITY_TELEMETRY_HOSTS.joinToString(" ")
 
     @Test

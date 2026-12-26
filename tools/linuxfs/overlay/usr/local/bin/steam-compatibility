@@ -495,6 +495,7 @@ dd_anticheat() {
   dd_game_cpus
   declare -F dd_components >/dev/null && dd_components "$tool"
   if declare -F dd_store_launch >/dev/null; then
+    DD_RUN_PROTON="$tool/proton"; export DD_RUN_PROTON
     dd_store_launch "$@"
     DD_STORE_ARGS=("$@")
   fi
@@ -599,8 +600,15 @@ dd_directaudio() {
     if [ "$(readlink "$pfx/drive_c/windows/system32/winedirectaudio.drv" 2>/dev/null)" != "$da/lib/wine/aarch64-windows/winedirectaudio.drv" ]; then
       echo "droiddeck-proton: DirectAudio could not be placed in the prefix; Proton's own audio stays" >&2
     elif ! DD_KEY="$key" awk 'index($0, "[") == 1 { inside = index($0, ENVIRON["DD_KEY"] " ") == 1 } inside && index($0, "\\"Audio\\"=") == 1 { last = $0 } END { exit last != "\\"Audio\\"=\\"directaudio,pulse\\"" }' "$reg" 2>/dev/null; then
-      printf '\\n%s %s\\n"Audio"="directaudio,pulse"\\n' "$key" "$(date +%s)" >> "$reg"
-      echo "droiddeck-proton: DirectAudio selected in the prefix" >&2
+      {
+        flock 7 2>/dev/null
+        if [ -e "$pfx/.droiddeck-registry-repair.zip" ] || [ -n "$(tail -c 1 "$reg" 2>/dev/null)" ]; then
+          echo "droiddeck-proton: DirectAudio waits for the registry to be repaired; it is selected at the next launch" >&2
+        else
+          printf '\\n%s %s\\n"Audio"="directaudio,pulse"\\n' "$key" "$(date +%s)" >> "$reg"
+          echo "droiddeck-proton: DirectAudio selected in the prefix" >&2
+        fi
+      } 7< "$pfx"
       srv="${DD_WINE_SERVER_BASE:-/tmp/.wine-$(id -u)}/server-$(printf '%x-%x' $(stat -c '%d %i' "$pfx" 2>/dev/null || echo 0 0))/socket"
       if [ -S "$srv" ]; then
         echo "droiddeck-proton: a wineserver is already running for this prefix; DirectAudio may only engage on the next launch" >&2
@@ -720,6 +728,7 @@ fi
 dd_light
 if dd_x86_64_proton "$here"; then
   dd_arm64_store_proton "$here"
+  DD_RUN_PROTON="$here/%s"; export DD_RUN_PROTON
   dd_game_cpus
   dd_store_launch "$@"
   DD_STORE_ARGS=("$@")
@@ -781,7 +790,7 @@ DD_ARM64_STORE_PROTON_SETUP = DD_ARM64_STORE_PROTON_TEMPLATE % " ".join('"%s"' %
 
 
 def extra_wrapper_sh(entry_point):
-    return (EXTRA_WRAPPER_SH % (entry_point, entry_point)).replace(
+    return (EXTRA_WRAPPER_SH % (entry_point, entry_point, entry_point)).replace(
         "here=. ;; esac\n",
         "here=. ;; esac\n" + DD_UNPACK_GAME + DD_ANTICHEAT_SETUP + DD_ARM64_STORE_PROTON_SETUP + DD_BIONIC_PROOT_FALLBACK + DD_DRIVER_QUERY_SKIP + DD_DESKTOP_GPU_SETUP + DD_DIRECTAUDIO_SETUP + DD_GAME_CPUS_SETUP
         + DD_IDTECH3_SETUP + DD_VACDIAG_SETUP + DD_COMPONENTS_SETUP + DD_LIBPATH_SETUP + DD_LIGHT_SETUP + DD_STORE_SETUP, 1)
@@ -882,6 +891,13 @@ export DISABLE_VK_LAYER_VALVE_steam_fossilize_1=1
 data=${STEAM_COMPAT_DATA_PATH:-$HOME/.local/share/machlator/${SteamAppId:-0}}/machlator
 cloud=${DD_MACHLATOR_CLOUD:-/usr/local/bin/droiddeck-machlator-cloud}
 account=
+# Steam gives a shortcut no app id of its own here; its compatdata folder carries the one gamescope reports.
+app=${SteamAppId:-0}
+if [ "$app" = 0 ]; then
+  app=${STEAM_COMPAT_DATA_PATH%/}
+  app=${app##*/}
+  case $app in '' | *[!0-9]*) app= ;; esac
+fi
 if [ "${SteamAppId:-}" = 1091500 ]; then
   login=$(printf %s "${SteamAppUser:-}" | sha256sum | cut -d' ' -f1)
   # Let the guest resolve env before clearing the preload that translates guest paths.
@@ -907,8 +923,22 @@ if [ -z "${MACHLATOR_STEAM_LIBDIR:-}" ] && [ -f "${STEAM_COMPAT_CLIENT_INSTALL_P
   export MACHLATOR_STEAM_LIBDIR=${STEAM_COMPAT_CLIENT_INSTALL_PATH:-$HOME/.local/share/Steam}/linuxarm64
 fi
 if [ -z "$account" ]; then
-  [ -z "${SteamAppId:-}" ] ||
-    echo "$SteamAppId $$ $(sed 's/.*) //' /proc/$$/stat | cut -d' ' -f20)" >> "${DD_MACHLATOR_APPS:-/tmp/droiddeck-machlator-apps}"
+  # A game from another store: its saves come down first and go up after it, as with Proton.
+  store=${DD_STORE_LAUNCH:-/usr/local/bin/droiddeck-store-launch}
+  synced=
+  if [ "$verb" = waitforexitandrun ] && [ -x "$store" ]; then
+    "$store" "$@"
+    case $? in 10) synced=1 ;; 11) exit 0 ;; 12) exit 1 ;; esac
+  fi
+  [ -z "$app" ] ||
+    echo "$app $$ $(sed 's/.*) //' /proc/$$/stat | cut -d' ' -f20)" >> "${DD_MACHLATOR_APPS:-/tmp/droiddeck-machlator-apps}"
+  if [ -n "$synced" ]; then
+    trap : TERM INT HUP
+    "${DD_TASKSET[@]}" @RUNTIME@ --data "$data" "$@" > "$data/logs/last-run.txt" 2>&1
+    rc=$?
+    "$store" --exited --code "$rc" "$@" || true
+    exit "$rc"
+  fi
   exec "${DD_TASKSET[@]}" @RUNTIME@ --data "$data" "$@" > "$data/logs/last-run.txt" 2>&1
 fi
 # A stop reaches whichever of the sync, the game or the sync after it is running.
@@ -2249,8 +2279,9 @@ def previous_game_requests(requests, state):
     return dict(requests) if "tools" in state else {}
 
 
-def settle_game_requests(requests, state, current, catalog, missing_is_cleared=False, removed=()):
+def settle_game_requests(requests, state, current, catalog, missing_is_cleared=False, removed=(), mac=None):
     applied = previous_game_requests(requests, state)
+    mac = set(mac or ()) | set(state["mac"] if isinstance(state.get("mac"), list) else ())
     by_name = {t["name"]: t for t in catalog}
     gone = removed_dirs(state, removed)
     out = dict(requests)
@@ -2272,7 +2303,8 @@ def settle_game_requests(requests, state, current, catalog, missing_is_cleared=F
             picked = ""
         else:
             continue
-        if picked == wanted:
+        # A macOS build runs on Machlator whatever is saved; the choice waits for the Windows build.
+        if picked == wanted or picked == MAC_TOOL and app in mac:
             continue
         tool = by_name.get(picked)
         if tool and tool["dir"]:
@@ -2282,10 +2314,10 @@ def settle_game_requests(requests, state, current, catalog, missing_is_cleared=F
     return out, out != requests
 
 
-def settled_game_requests(state, current, catalog, missing_is_cleared=False, directory=None, removed=()):
+def settled_game_requests(state, current, catalog, missing_is_cleared=False, directory=None, removed=(), mac=None):
     for _ in range(2):
         requests, text = read_game_requests(directory)
-        settled, moved = settle_game_requests(requests, state, current, catalog, missing_is_cleared, removed)
+        settled, moved = settle_game_requests(requests, state, current, catalog, missing_is_cleared, removed, mac)
         if not moved or write_game_requests(settled, text, directory):
             return settled
     return None
@@ -2548,6 +2580,24 @@ LINUX_TOOLS = (FEX_TOOL, "droiddeck-direct")
 def linux_shortcuts(listing=None, tool=FEX_TOOL):
     """The added games whose install record marks a native Linux build ("linux": true in DroidDeck's listing), mapped to
     the Linux tool. Steam lists no Linux tool for a shortcut, so these are kept on it here. None without a listing."""
+    return marked_shortcuts("linux", tool, listing)
+
+
+def mac_shortcuts(listing=None):
+    """The same for macOS builds ("mac": true), mapped to Machlator."""
+    return marked_shortcuts("mac", MAC_TOOL, listing)
+
+
+def mac_overrides(state, mac, current, requested=None):
+    """Machlator for every macOS build, whatever was picked for the game before; a game that is no longer one leaves it
+    for its choice in requested, or for the default."""
+    before = state.get("mac") if isinstance(state.get("mac"), list) else []
+    released = {app: None for app in before if app not in mac and current.get(app) == MAC_TOOL and
+                (requested or {}).get(app, DEFERRED_GAME_TOOL) is DEFERRED_GAME_TOOL}
+    return dict(released, **{app: MAC_TOOL for app in mac})
+
+
+def marked_shortcuts(mark, tool, listing=None):
     path = listing or os.environ.get("DD_ADDED_GAMES")
     if not path:
         return None
@@ -2558,7 +2608,7 @@ def linux_shortcuts(listing=None, tool=FEX_TOOL):
         return None
     out = {}
     for game in games if isinstance(games, list) else ():
-        if isinstance(game, dict) and game.get("exe") and game.get("linux"):
+        if isinstance(game, dict) and game.get("exe") and game.get(mark):
             try:
                 out[str(int(game["appid"]) & 0xFFFFFFFF)] = tool
             except (KeyError, TypeError, ValueError):
@@ -2574,7 +2624,7 @@ def released_linux(state, linux, current):
 
 
 def register_default(config_path, apps=(), protect=(), default=None, catalog=None, directory=None, settle=False, picks=(),
-                     linux_tool=FEX_TOOL, owned=None, linux=None):
+                     linux_tool=FEX_TOOL, owned=None, linux=None, mac=None):
     with locked(directory):
         state = read_json(state_path("state.json", directory))
         with open(config_path, encoding="utf-8", errors="replace") as f:
@@ -2629,7 +2679,8 @@ def register_default(config_path, apps=(), protect=(), default=None, catalog=Non
             current.update(moved)
         steam_root = os.path.dirname(os.path.dirname(os.path.abspath(config_path)))
         removed = removed_tools(state, catalog, os.path.join(steam_root, "compatibilitytools.d"))
-        requests = settled_game_requests(state, current, catalog, not steam_running(), directory, removed)
+        requests = settled_game_requests(state, current, catalog, not steam_running(), directory, removed,
+                                         mac_shortcuts() if mac is None else mac)
         overrides = requested_games(requests or {}, catalog)
         managed = state.get("auto", {}).keys() if isinstance(state.get("auto"), dict) else ()
         native_choices = state.get("native_choices", ())
@@ -2640,6 +2691,9 @@ def register_default(config_path, apps=(), protect=(), default=None, catalog=Non
             linux = [str(app) for app in linux]
             native.update({app: linux_tool for app in linux})
             overrides.update(released_linux(state, linux, current))
+        if mac is not None:
+            overrides.update(mac_overrides(state, mac, current, overrides))
+            state["mac"] = sorted(set(mac), key=app_order)
         for app in picked_apps(state) & set(native):
             current.setdefault(app, "")
         changes, auto = plan_mapping(

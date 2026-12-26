@@ -75,6 +75,7 @@ class ProtonMenuAutoTest {
         menu.protonCancellable = false
         menu.resetPrefetchForTest()
         menu.experimentalRefresh = { emptyList() }
+        menu.experimentalReleases = emptyList()
         menu.installer = { tool, _, progress ->
             progress("Installing ${tool.name}", 50)
             install("${tool.prefix}-11-12")
@@ -128,6 +129,61 @@ class ProtonMenuAutoTest {
     }
 
     @Test
+    fun aRefreshTheUserAskedForSkipsTheHourlyWait() {
+        idle = false
+        val asked = java.util.concurrent.LinkedBlockingQueue<Boolean>()
+        menu.latestCheck = { force -> asked.add(force); false }
+        menu.experimentalRefresh = { listOf(prerelease("found")) }
+        menu.checkUpdates(force = true)
+        waitUntil { menu.experimentalReleases.map { it.tag } == listOf("found") }
+        assertEquals(listOf(true), asked.toList())
+    }
+
+    @Test
+    fun aRefreshPressedDuringACheckRunsAfterIt() {
+        idle = false
+        val asked = java.util.concurrent.LinkedBlockingQueue<Boolean>()
+        val started = CountDownLatch(1)
+        val gate = CountDownLatch(1)
+        menu.latestCheck = { force -> asked.add(force); false }
+        menu.experimentalRefresh = {
+            started.countDown()
+            gate.await(5, TimeUnit.SECONDS)
+            listOf(prerelease("check-${asked.size}"))
+        }
+        menu.checkUpdates()
+        assertTrue(started.await(5, TimeUnit.SECONDS))
+        menu.checkUpdates(force = true)
+        menu.checkUpdates(force = true)
+        gate.countDown()
+        waitUntil { menu.experimentalReleases.map { it.tag } == listOf("check-2") }
+        assertEquals(listOf(false, true), asked.toList())
+    }
+
+    @Test
+    fun aRefreshPressedInARecreatedMenuIsFinishedByThatMenu() {
+        idle = false
+        val started = CountDownLatch(1)
+        val gate = CountDownLatch(1)
+        val asked = java.util.concurrent.LinkedBlockingQueue<String>()
+        menu.latestCheck = { force -> asked.add("old $force"); false }
+        menu.experimentalRefresh = {
+            started.countDown()
+            gate.await(5, TimeUnit.SECONDS)
+            emptyList()
+        }
+        menu.checkUpdates()
+        assertTrue(started.await(5, TimeUnit.SECONDS))
+        val recreated = ProtonMenu(Robolectric.buildActivity(Activity::class.java).setup().get(), Handler(Looper.getMainLooper())) { false }
+        recreated.latestCheck = { force -> asked.add("new $force"); false }
+        recreated.experimentalRefresh = { listOf(prerelease("found")) }
+        recreated.checkUpdates(force = true)
+        gate.countDown()
+        waitUntil { recreated.experimentalReleases.map { it.tag } == listOf("found") }
+        assertEquals(listOf("old false", "new true"), asked.toList())
+    }
+
+    @Test
     fun aRecreatedMenuJoinsTheRunningRefresh() {
         idle = false
         val started = CountDownLatch(1)
@@ -149,6 +205,91 @@ class ProtonMenuAutoTest {
         recreated.checkUpdates()
         waitUntil { recreated.experimentalReleases.map { it.tag } == listOf("second") }
         assertEquals(1, refreshes.get())
+    }
+
+    @Test
+    fun theOpenScreenInstallsAnUpdateFoundByAClosedOne() {
+        val tool = ProtonExtras.tools.first { it.id == ProtonExtras.OWN }
+        install("${tool.prefix}-11-12")
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val closed = ProtonMenu(controller.get(), Handler(Looper.getMainLooper())) { idle }
+        val started = CountDownLatch(1)
+        val gate = CountDownLatch(1)
+        closed.latestCheck = {
+            started.countDown()
+            gate.await(5, TimeUnit.SECONDS)
+            val latest = File(activity.filesDir, "proton-latest.json")
+            latest.writeText(JSONObject(latest.readText()).put(tool.id, JSONObject().put("tag", "${tool.prefix}-11-13").put("at", System.currentTimeMillis())).toString())
+            true
+        }
+        closed.experimentalRefresh = { emptyList() }
+        val installs = java.util.concurrent.LinkedBlockingQueue<String>()
+        closed.installer = { _, _, _ -> installs.add("closed"); null }
+        menu.installer = { it, _, _ -> installs.add("open ${it.id}"); install("${it.prefix}-11-13"); null }
+        closed.checkUpdates(force = true)
+        assertTrue(started.await(5, TimeUnit.SECONDS))
+        controller.pause().stop().destroy()
+        menu.checkUpdates()
+        gate.countDown()
+        waitUntil { installs.isNotEmpty() }
+        assertEquals("open ${tool.id}", installs.first())
+    }
+
+    @Test
+    fun aClosedScreenDoesNotTakeOverARunningRefresh() {
+        idle = false
+        val started = CountDownLatch(1)
+        val gate = CountDownLatch(1)
+        val asked = java.util.concurrent.LinkedBlockingQueue<String>()
+        menu.latestCheck = { force -> asked.add("open $force"); false }
+        menu.experimentalRefresh = {
+            started.countDown()
+            gate.await(5, TimeUnit.SECONDS)
+            listOf(prerelease(if (asked.size == 1) "found" else "again"))
+        }
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val closed = ProtonMenu(controller.get(), Handler(Looper.getMainLooper())) { idle }
+        closed.latestCheck = { force -> asked.add("closed $force"); false }
+        closed.experimentalRefresh = { emptyList() }
+        menu.checkUpdates()
+        assertTrue(started.await(5, TimeUnit.SECONDS))
+        controller.pause().stop().destroy()
+        closed.checkUpdates(force = true)
+        gate.countDown()
+        waitUntil { menu.experimentalReleases.map { it.tag } == listOf("found") }
+        menu.checkUpdates()
+        waitUntil { menu.experimentalReleases.map { it.tag } == listOf("again") }
+        assertEquals(listOf("open false", "open false"), asked.toList())
+    }
+
+    @Test
+    fun theOpenScreenHearsOfABuildRemovedByAClosedOne() {
+        idle = false
+        val started = CountDownLatch(1)
+        val gate = CountDownLatch(1)
+        val told = java.util.concurrent.LinkedBlockingQueue<String>()
+        val retired = File(root, "root/.local/share/Steam/compatibilitytools.d/Experimental-retired").apply {
+            mkdirs()
+            File(this, ".droiddeck-experimental.json").writeText("{}")
+        }
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val closed = ProtonMenu(controller.get(), Handler(Looper.getMainLooper()), onRemoved = { told.add("closed") }) { idle }
+        closed.refreshProtons()
+        closed.latestCheck = { false }
+        closed.experimentalRefresh = {
+            started.countDown()
+            gate.await(5, TimeUnit.SECONDS)
+            retired.deleteRecursively()
+            emptyList()
+        }
+        val open = ProtonMenu(activity, Handler(Looper.getMainLooper()), onRemoved = { told.add("open") }) { idle }
+        closed.checkUpdates()
+        assertTrue(started.await(5, TimeUnit.SECONDS))
+        controller.pause().stop().destroy()
+        open.checkUpdates()
+        gate.countDown()
+        waitUntil { told.isNotEmpty() }
+        assertEquals(listOf("open"), told.toList())
     }
 
     @Test

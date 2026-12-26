@@ -1,5 +1,6 @@
 #include <jni.h>
 #include <errno.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <pthread.h>
@@ -45,6 +46,7 @@ extern void droiddeck_wayland_set_output_refresh_rate(int mhz);
 extern void droiddeck_wayland_set_panel_rates(const int *rates, int count);
 extern volatile int g_fps_limit;
 extern volatile int g_release_unpaced;
+extern atomic_int g_tick_mhz;
 extern volatile int g_render_on_commit;
 extern volatile int g_bfi;
 extern volatile int g_bfi_picture_hold;
@@ -815,6 +817,16 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetFpsLimit(JNIEnv *
     g_fps_limit = fps > 0 ? fps : 0;
     g_release_unpaced = fps < 0;
     __android_log_print(ANDROID_LOG_INFO, TAG, "fps limit %d", fps);
+}
+
+JNIEXPORT void JNICALL
+Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetTickRate(JNIEnv *env, jclass clazz, jfloat hz) {
+    atomic_store(&g_tick_mhz, hz > 1.0f ? (int)(hz * 1000.0f + 0.5f) : 0);
+}
+
+JNIEXPORT void JNICALL
+Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeDisplayRotated(JNIEnv *env, jclass clazz) {
+    vkp_display_rotated();
 }
 
 JNIEXPORT void JNICALL

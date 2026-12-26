@@ -151,6 +151,7 @@ python3 /usr/local/bin/droiddeck-pad-defaults --every 30 &
 python3 /usr/local/bin/droiddeck-desktop-gpu 2>&1 | sed 's/^/[gpu] /'
 /usr/local/bin/droiddeck-desktop-window-rules 2>&1 | sed 's/^/[rules] /'
 python3 /usr/local/bin/droiddeck-library-perms 2>&1 &
+bash /usr/local/bin/droiddeck-flatpak-home 2>&1 &
 mkdir -p /usr/local/share/applications
 cat > /usr/local/share/applications/droiddeck-ime.desktop <<'ENTRY'
 [Desktop Entry]
@@ -235,7 +236,7 @@ if [ "$(cat /usr/share/droiddeck/kwin-compositor 2>/dev/null)" = opengl ]; then
   export KWIN_COMPOSE=O2 MESA_LOADER_DRIVER_OVERRIDE=zink GALLIUM_DRIVER=zink LIBGL_KOPPER_DRI2=true
   # On the system PowerVR driver, Firefox's hardware WebRender on zink leaves stale, half-drawn
   # frames; its software renderer draws correctly.
-  [ "${DD_STEAM_GL_PRESENT:-}" = 1 ] && export MOZ_ACCELERATED=0
+  [ "${DD_STEAM_GL_PRESENT:-}" = 1 ] || [ "${DD_FIREFOX_SOFTWARE_RENDER:-}" = 1 ] && export MOZ_ACCELERATED=0
   # The system driver's (PowerVR, Xclipse) libhybris Wayland swapchain needs the app compositor's Android-buffer
   # protocol, which KWin lacks: Plasma's clients present through DRI instead.
   [ "${DD_STEAM_GL_PRESENT:-}" = 1 ] && export LIBGL_KOPPER_DISABLE=true
@@ -245,12 +246,13 @@ if [ "$(cat /usr/share/droiddeck/kwin-compositor 2>/dev/null)" = opengl ]; then
     done
   fi
   mkdir -p /run/droiddeck/kwin
+  xwayland_starts='export DD_XWAYLAND_STARTS="$XDG_RUNTIME_DIR/droiddeck-xwayland-starts.$$"; rm -f "$DD_XWAYLAND_STARTS"'
   if /usr/local/bin/droiddeck-xwayland-redraw; then
     export VK_DRIVER_FILES="$DD_VKBRIDGE_FALLBACK_ICD" VK_ICD_FILENAMES="$DD_VKBRIDGE_FALLBACK_ICD"
     export DD_VKBRIDGE=0 DD_OPEN_DRIVER=1
     unset VKBRIDGE_SOCKET
-    cat > /run/droiddeck/kwin/kwin_wayland <<'KWIN'
-#!/bin/sh
+    printf '#!/bin/sh\n%s\n' "$xwayland_starts" > /run/droiddeck/kwin/kwin_wayland
+    cat >> /run/droiddeck/kwin/kwin_wayland <<'KWIN'
 export XDG_CONFIG_DIRS="$XDG_RUNTIME_DIR/droiddeck-xwayland-redraw:${XDG_CONFIG_DIRS:-/etc/xdg}"
 export PATH="/usr/local/libexec/droiddeck-kwin:$PATH" DD_XWAYLAND_PANVK_ROUTE=1
 GALLIUM_THREAD=0 exec /usr/local/bin/droiddeck-kwin-mesa /usr/bin/kwin_wayland "$@"
@@ -269,7 +271,7 @@ KWIN
       kwin_loader_env='export XDG_CONFIG_DIRS="$XDG_RUNTIME_DIR/droiddeck-kwin-vulkan:${XDG_CONFIG_DIRS:-/etc/xdg}"'
       echo "== droiddeck-desktop: KWin uses MaliBridge; desktop applications use PanVK ($VK_DRIVER_FILES)"
     fi
-    printf '#!/bin/sh\n%s\nGALLIUM_THREAD=0 exec /usr/bin/kwin_wayland "$@"\n' "$kwin_loader_env" > /run/droiddeck/kwin/kwin_wayland
+    printf '#!/bin/sh\n%s\nunset DD_XWAYLAND_PANVK_ROUTE\n%s\nPATH="/usr/local/libexec/droiddeck-kwin:$PATH" GALLIUM_THREAD=0 exec /usr/bin/kwin_wayland "$@"\n' "$xwayland_starts" "$kwin_loader_env" > /run/droiddeck/kwin/kwin_wayland
   fi
   chmod 755 /run/droiddeck/kwin/kwin_wayland
   export PATH=/run/droiddeck/kwin:$PATH

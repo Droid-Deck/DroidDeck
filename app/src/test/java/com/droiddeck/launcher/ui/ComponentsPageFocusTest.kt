@@ -47,7 +47,7 @@ class ComponentsPageFocusTest {
 
     private var back: androidx.activity.OnBackPressedDispatcher? = null
 
-    private fun show(calls: Calls) {
+    private fun show(calls: Calls, protons: ProtonsState = ProtonsState()) {
         lateinit var inputMode: InputModeManager
         compose.setContent {
             back = androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
@@ -60,7 +60,7 @@ class ComponentsPageFocusTest {
                     downloads = emptyMap(), onProton = { calls.defaults++ }, onViewProton = { viewed = it; calls.viewed = it },
                     onComp = { comp = it; calls.comp = it }, onSwap = {}, onRestore = {}, onCancelQueued = {}, onDeletePackage = {},
                     onDeleteOriginal = {}, onDownload = {}, onRefresh = {}, onImport = {}, onBack = {}, requestInitialFocus = false,
-                    defaultProtonId = "first",
+                    defaultProtonId = "first", protons = protons,
                 )
             }
         }
@@ -115,5 +115,16 @@ class ComponentsPageFocusTest {
             assertEquals("first", calls.viewed)
         }
         assertTrue(compose.onAllNodes(hasText("Second Proton")).fetchSemanticsNodes().isNotEmpty())
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land") @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun everyRemoveOldButtonKeepsItsLabelReadable() {
+        val names = listOf("GE-Proton", "DroidDeck-Proton", "DroidDeck-Bionic")
+        show(Calls(), ProtonsState(rows = names.map { ProtonRow(it, it, "2", false, listOf("1", "2")) }))
+        val sizes = names.map { name ->
+            compose.onNode(hasText(ctx.getString(R.string.proton_remove_older, name))).fetchSemanticsNode().size
+        }
+        for (size in sizes) assertTrue("$sizes", size.width > size.height)
+        assertEquals("$sizes", 1, sizes.map { it.height }.distinct().size)
     }
 }

@@ -1698,6 +1698,11 @@ class AppInfoTest(unittest.TestCase):
         self.assertEqual(mapping.get("2147483650", tool), tool)
         self.assertEqual(mapping.get("2147483651", tool), tool)
 
+    def test_a_macos_shortcut_goes_to_machlator_and_the_other_shortcuts_keep_the_default(self):
+        mapping, tool = self.linux_shortcut_mapping(linux=[], mac=["3141378902"], owned=["3141378902", "2147483650", "2147483651"])
+        self.assertEqual(mapping.get("3141378902"), "machlator")
+        self.assertEqual(mapping.get("2147483650", tool), tool)
+
     def test_a_linux_shortcut_goes_to_the_given_linux_tool_in_the_x64_client(self):
         mapping, tool = self.linux_shortcut_mapping(linux=["3141378902"], linux_tool="droiddeck-direct")
         self.assertEqual(mapping.get("3141378902"), "droiddeck-direct")
@@ -2037,6 +2042,21 @@ class GameEnvironmentTest(FexTestCase):
         _, log = self.start_proton(proton, env, config)
         self.assertIn("game settings were not applied", log)
         self.assertTrue(os.path.samefile(dll, builtin))
+
+    def test_the_registry_is_kept_and_comes_back(self):
+        proton, env, config, _, _ = self.x86_64_proton_and_prefix()
+        pfx = Path(env["STEAM_COMPAT_DATA_PATH"]) / "pfx"
+        good = b"WINE REGISTRY Version 2\n\n[Game]\n"
+        hives = [pfx / name for name in ("system.reg", "userdef.reg", "user.reg")]
+        for hive in hives:
+            hive.write_bytes(good)
+        self.start_proton(proton, env, config)
+        self.assertTrue((pfx / ".droiddeck-registry.zip").is_file())
+        for hive in hives:
+            hive.write_bytes(b"")
+        _, log = self.start_proton(proton, env, config)
+        self.assertIn("system.reg (last good copy)", log)
+        self.assertEqual([good] * 3, [hive.read_bytes() for hive in hives])
 
     def test_the_prefix_is_repaired_only_once_fex_is_ready(self):
         proton = self.write(self.tmp / "Proton x86-64/proton", "#!/usr/bin/python3\n", 0o755)
