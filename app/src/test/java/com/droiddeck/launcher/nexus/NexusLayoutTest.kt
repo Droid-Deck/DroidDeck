@@ -60,6 +60,38 @@ class NexusLayoutTest {
     }
 
     @Test
+    fun modsWithATomlManifestGoInTheirOwnFolder() {
+        val mod = files("fieldsofmistria", "Fridge/manifest.toml", "Fridge/images/a.png")
+        assertEquals(mapOf("Fridge/manifest.toml" to "mods/Fridge/manifest.toml", "Fridge/images/a.png" to "mods/Fridge/images/a.png"), mod)
+        assertEquals("mods/Fridge/manifest.toml", files("fieldsofmistria", "mods/Fridge/manifest.toml")["mods/Fridge/manifest.toml"])
+        assertEquals("mods/Fridge/manifest.json", files("fieldsofmistria", "manifest.json", archive = "Fridge-12-1.zip")["manifest.json"])
+    }
+
+    @Test
+    fun modsWithTheSameFolderNameStayApart() {
+        for ((domain, dir) in listOf("fieldsofmistria" to "mods", "stardewvalley" to "Mods")) {
+            val placed = files(domain, "Day/Lamp/manifest.json", "Night/lamp/manifest.json", "Night/lamp/a.png", "Night/Chair/manifest.json")
+            assertEquals(
+                mapOf(
+                    "Day/Lamp/manifest.json" to "$dir/Day-Lamp/manifest.json",
+                    "Night/lamp/manifest.json" to "$dir/Night-lamp/manifest.json",
+                    "Night/lamp/a.png" to "$dir/Night-lamp/a.png",
+                    "Night/Chair/manifest.json" to "$dir/Chair/manifest.json",
+                ),
+                placed,
+            )
+        }
+        val both = files("fieldsofmistria", "Pack/Lamp/manifest.toml", "Pack/Lamp/manifest.json")
+        assertEquals(setOf("mods/Lamp/manifest.toml", "mods/Lamp/manifest.json"), both.values.toSet())
+    }
+
+    @Test
+    fun aProgramWithoutAManifestStaysInTheGameFolder() {
+        assertEquals("Installer.exe", files("fieldsofmistria", "Installer.exe", archive = "Installer-12-1.zip")["Installer.exe"])
+        assertEquals("manifest.toml", files("stardewvalley", "manifest.toml")["manifest.toml"])
+    }
+
+    @Test
     fun otherGamesKeepTheArchiveLayoutBelowItsWrapper() {
         val placed = files("cyberpunk2077", "MyMod/archive/pc/mod/x.archive", "MyMod/r6/scripts/y.reds")
         assertEquals(setOf("archive/pc/mod/x.archive", "r6/scripts/y.reds"), placed.values.toSet())

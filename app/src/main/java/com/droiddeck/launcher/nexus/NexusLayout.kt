@@ -33,6 +33,13 @@ object NexusLayout {
         "enderalspecialedition" to Bethesda("Enderal Special Edition", true, masters = SKYRIM_SE),
     )
 
+    private class ModFolder(val dir: String, val manifests: Set<String>)
+
+    private val MOD_FOLDERS = mapOf(
+        "stardewvalley" to ModFolder("Mods", setOf("manifest.json")),
+        "fieldsofmistria" to ModFolder("mods", setOf("manifest.toml", "manifest.json")),
+    )
+
     fun bethesda(domain: String): Bethesda? = BETHESDA[domain]
 
     fun isPlugin(name: String) = PLUGIN.matches(name)
@@ -69,7 +76,7 @@ object NexusLayout {
         val all = paths.map { it.replace('\\', '/').trim('/') }.filter { it.isNotEmpty() && !it.endsWith("/") }
         val files = all.filterNot { p -> p.split('/').any { it.equals("__MACOSX", true) } || p.substringAfterLast('/').equals(".DS_Store", true) }
         if (files.any { it.split('/').any { part -> part.equals("fomod", true) } && it.endsWith("ModuleConfig.xml", true) }) return Plan.Choices
-        if (domain == "stardewvalley") smapi(files, archiveName)?.let { return Plan.Files(it) }
+        MOD_FOLDERS[domain]?.let { foldered(files, archiveName, it) }?.let { return Plan.Files(it) }
         val (prefix, inner) = unwrap(files, bethesda(domain) != null)
         val bethesda = bethesda(domain)
         val placed = if (bethesda == null) inner else {
@@ -108,16 +115,22 @@ object NexusLayout {
     }
 
     /** SMAPI mods are folders with a manifest.json, each going in Mods under its own name. */
-    private fun smapi(files: List<String>, archiveName: String): Map<String, String>? {
-        val manifests = files.filter { it.substringAfterLast('/').equals("manifest.json", true) }
+    private fun foldered(files: List<String>, archiveName: String, layout: ModFolder): Map<String, String>? {
+        val manifests = files.filter { it.substringAfterLast('/').lowercase() in layout.manifests }
         if (manifests.isEmpty()) return null
         // A folder with a manifest inside another mod's folder is part of that mod (content packs bundled with it).
-        val roots = manifests.map { it.substringBeforeLast('/', "") }.sortedBy { it.length }
+        val roots = manifests.map { it.substringBeforeLast('/', "") }.distinct().sortedBy { it.length }
             .fold(emptyList<String>()) { kept, dir -> if (kept.any { it.isEmpty() || dir.startsWith("$it/") }) kept else kept + dir }
+        val shared = roots.groupingBy { it.substringAfterLast('/').lowercase() }.eachCount().filterValues { it > 1 }.keys
         return files.mapNotNull { path ->
             val root = roots.firstOrNull { it.isEmpty() || path.startsWith("$it/") } ?: return@mapNotNull null
-            val name = if (root.isEmpty()) archiveName.substringBeforeLast('.').substringBefore('-').trim().ifEmpty { "Mod" } else root.substringAfterLast('/')
-            path to "Mods/$name/" + if (root.isEmpty()) path else path.removePrefix("$root/")
+            val last = root.substringAfterLast('/')
+            val name = when {
+                root.isEmpty() -> archiveName.substringBeforeLast('.').substringBefore('-').trim().ifEmpty { "Mod" }
+                last.lowercase() in shared -> root.replace('/', '-')
+                else -> last
+            }
+            path to "${layout.dir}/$name/" + if (root.isEmpty()) path else path.removePrefix("$root/")
         }.toMap()
     }
 
