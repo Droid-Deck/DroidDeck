@@ -12,6 +12,7 @@ import stat
 import struct
 import subprocess
 import sys
+import tarfile
 import time
 
 HOME = os.environ.get("HOME") or "/root"
@@ -87,8 +88,17 @@ FONT_RULES = "/etc/fonts/conf.d/66-droiddeck-device-fonts.conf"
 CPUINFO = "/proc/cpuinfo"
 
 
+def tell(text):
+    try:
+        if sys.stderr:
+            sys.stderr.write(text)
+            sys.stderr.flush()
+    except OSError:
+        sys.stderr = open(os.devnull, "w")  # no one reads it any more, which is no reason to fail
+
+
 def say(message):
-    print("droiddeck-fex: %s" % message, file=sys.stderr, flush=True)
+    tell("droiddeck-fex: %s\n" % message)
 
 
 def read_text(path):
@@ -896,9 +906,26 @@ def extracted():
     return os.path.isdir("squashfs-root")
 
 
+METADATA_SLOT = 128 * 1024
+
+
+def image_offset(path):
+    """Where the files are: a SquashFS with only an icon and a desktop entry may take a fixed slot before a DwarFS image
+    (uruntime's docs/METADATA_SIDECAR.md)"""
+    offset = appimage_offset(path)
+    with open(path, "rb") as f:
+        f.seek(offset)
+        slot = f.read(METADATA_SLOT)
+        header = f.read(8)
+    if len(slot) < METADATA_SLOT or slot[:4] != b"hsqs" or header[:7] != b"DWARFS\x02":
+        return offset
+    used, = struct.unpack_from("<Q", slot, 40)
+    return offset + METADATA_SLOT if 96 <= used <= METADATA_SLOT and not slot[used:].strip(b"\0") else offset
+
+
 def dwarfs_image(image):
     try:
-        offset = appimage_offset(image)
+        offset = image_offset(image)
         with open(image, "rb") as f:
             f.seek(offset)
             return f.read(6) == b"DWARFS"
@@ -906,16 +933,32 @@ def dwarfs_image(image):
         return False
 
 
+def unpacked_member(member, folder):
+    if member.ischr() or member.isblk():
+        return None
+    return tarfile.tar_filter(member, folder).replace(uid=None, gid=None, uname=None, gname=None, deep=False)
+
+
 def dwarfs_extract(image):
     clear_extracted()
     os.mkdir("squashfs-root")
+    error = None
     with open(image, "rb") as source:
-        status = subprocess.call([DWARFSEXTRACT, "--input", "/proc/self/fd/%d" % source.fileno(),
-                                  "--image-offset=%d" % appimage_offset(image), "--output", "squashfs-root",
-                                  "--log-level=error"], stdout=subprocess.DEVNULL, pass_fds=(source.fileno(),))
-    if status == 0 and extracted():
+        # Android refuses the hard links dwarfsextract would make; the hook gives this program copies for them
+        reader = subprocess.Popen([DWARFSEXTRACT, "--input", "/proc/self/fd/%d" % source.fileno(),
+                                   "--image-offset=%d" % image_offset(image), "--format=pax", "--log-level=error"],
+                                  stdout=subprocess.PIPE, pass_fds=(source.fileno(),))
+        with reader:
+            try:
+                with tarfile.open(fileobj=reader.stdout, mode="r|") as files:
+                    files.extractall("squashfs-root", filter=unpacked_member)
+                while reader.stdout.read(1 << 16):
+                    pass
+            except (OSError, tarfile.TarError) as failed:
+                error = failed
+    if reader.returncode == 0 and not error:
         return True
-    say("dwarfsextract could not extract it (status %d)" % status)
+    say("dwarfsextract could not extract it (status %d)%s" % (reader.returncode, ": %s" % error if error else ""))
     clear_extracted()
     return False
 
@@ -929,21 +972,29 @@ def want_fex():
             write_if_changed(STATUS_FILE, json.dumps(status, indent=2) + "\n")
 
 
+DEVICE_REFUSED = re.compile(r"create_inode: failed to create (character|block) device .*Operation not permitted")
 XATTR_ONLY_NOISE = re.compile(r"^(proot (error|warning)|Failed to exec memfd|Further error messages of this type are suppressed)")
 
 
-def only_xattrs_failed(errors):
+def only_details_failed(errors):
     seen = False
     for line in errors.splitlines():
-        if "write_xattr" in line:
+        if "write_xattr" in line or DEVICE_REFUSED.search(line):
             seen = True
         elif re.search(r"fail|could not|cannot|error", line, re.I) and not XATTR_ONLY_NOISE.match(line):
             return False
     return seen
 
 
+def inherited(image):
+    """The descriptor `image` names, which the programs that read it need too"""
+    match = re.fullmatch(r"/proc/self/fd/(\d+)", image)
+    return (int(match.group(1)),) if match else ()
+
+
 def extract(image):
     image = os.path.abspath(image)
+    fds = inherited(image)
     clear_extracted()
     x86 = elf_arch(image) in X86.values()
     if os.access(URUNTIME, os.X_OK):
@@ -952,12 +1003,12 @@ def extract(image):
             target = "/proc/self/fd/%d" % source.fileno() if native else image
             run = subprocess.run([URUNTIME, "--appimage-extract"], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                                  env=dict(os.environ, TARGET_APPIMAGE=target),
-                                 pass_fds=(source.fileno(),) if native else ())
+                                 pass_fds=(source.fileno(),) if native else fds)
         errors = run.stderr.decode("utf-8", "replace")
-        sys.stderr.write(errors)
+        tell(errors)
         status = run.returncode
-        if status == 2 and only_xattrs_failed(errors) and extracted() and os.path.lexists("squashfs-root/AppRun"):
-            say("uruntime could not keep the image's extended attributes; the files are unpacked")
+        if status == 2 and only_details_failed(errors) and extracted() and os.path.lexists("squashfs-root/AppRun"):
+            say("uruntime could not keep every attribute or device of the image; the files are unpacked")
             status = 0
         if status == 0 and extracted():
             if x86:
@@ -965,22 +1016,27 @@ def extract(image):
             return 0
         say("uruntime could not extract it (status %d)" % status)
         clear_extracted()
-    if os.access(DWARFSEXTRACT, os.X_OK) and dwarfs_image(image) and dwarfs_extract(image):
+    dwarfs = dwarfs_image(image)
+    if dwarfs and os.access(DWARFSEXTRACT, os.X_OK) and dwarfs_extract(image):
         if x86:
             want_fex()
         return 0
     fex = prepare() if x86 else None
     if fex is not None:
         status = subprocess.call([fex["bin"], image, "--appimage-extract"], stdout=subprocess.DEVNULL,
-                                 env=guest_environment(fex, dict(os.environ)))
+                                 env=guest_environment(fex, dict(os.environ)), pass_fds=fds)
         if status == 0 and extracted():
             return 0
         say("the image's own runtime could not extract it under FEX (status %d)" % status)
+    if dwarfs:
+        clear_extracted()
+        say("this DwarFS AppImage could not be unpacked")
+        return 1
     unsquashfs = shutil.which("unsquashfs")
     if unsquashfs:
         clear_extracted()
         status = subprocess.call([unsquashfs, "-q", "-n", "-no-xattrs", "-o", str(appimage_offset(image)), "-d", "squashfs-root", image],
-                                 stdout=subprocess.DEVNULL)
+                                 stdout=subprocess.DEVNULL, pass_fds=fds)
         if status == 0:
             if x86:
                 want_fex()
@@ -989,7 +1045,7 @@ def extract(image):
     seven = shutil.which("7z")
     if seven:
         clear_extracted()
-        status = subprocess.call([seven, "x", "-tSquashFS", "-y", "-osquashfs-root", image], stdout=subprocess.DEVNULL)
+        status = subprocess.call([seven, "x", "-tSquashFS", "-y", "-osquashfs-root", image], stdout=subprocess.DEVNULL, pass_fds=fds)
         if status == 0 and extracted():
             if x86:
                 want_fex()

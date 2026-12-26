@@ -1,50 +1,578 @@
-#!/bin/bash
-set -u
-image=${1:?usage: droiddeck-appimage-exec <AppImage> [args...]}
-shift
-export APPIMAGE_EXTRACT_AND_RUN=1
-chmod +x "$image" 2>/dev/null
-if [ -x /usr/local/bin/droiddeck-fex ]; then
-  case $(od -An -tu2 -j18 -N2 "$image" 2>/dev/null | tr -d ' ') in
-    3|62) exec /usr/local/bin/droiddeck-fex run --mode on -- "$image" "$@" ;;
-  esac
-fi
-if [ -n "${DDNATV_ROOT:-}" ]; then
-  image=$(realpath -- "$image") || exit 127
-  cache=${XDG_CACHE_HOME:-${HOME:-/root}/.cache}/droiddeck-appimage
-  mkdir -p "$cache" || exit 1
-  exec 9>"$cache/.lock"
-  flock 9 || exit 1
-  state() { printf '%s\n%s' "$1" "$(TZ=UTC0 stat -Lc '%s %y' -- "$1" 2>/dev/null)"; }
-  for dir in "$cache"/*/; do
-    dir=${dir%/}
-    [ ! -L "$dir" ] && [ -f "$dir/source" ] || continue
-    [ "$(cat "$dir/source")" = "$(state "$(head -n 1 "$dir/source")")" ] && continue
-    (flock -n 7 && rm -rf -- "${dir:?}") 7<"$dir/source"
-  done
-  find "$cache" -mindepth 1 -maxdepth 1 -name '.unpack.*' -mmin +60 -exec rm -rf -- {} + 2>/dev/null
-  source=$(state "$image")
-  unpacked=$cache/$(printf '%s' "$source" | md5sum | cut -c1-16)
-  if [ "$(cat "$unpacked/source" 2>/dev/null)" != "$source" ] || [ ! -e "$unpacked/squashfs-root/AppRun" ]; then
-    echo "== appimage: unpacking $image"
-    work=$(mktemp -d "$cache/.unpack.XXXXXX") || exit 1
-    if ! (cd "$work" && /usr/local/bin/droiddeck-fex extract "$image") || [ ! -e "$work/squashfs-root/AppRun" ]; then
-      rm -rf -- "${work:?}"
-      echo "droiddeck-appimage-exec: could not unpack $image" >&2
-      exit 1
-    fi
-    printf '%s\n' "$source" > "$work/source"
-    rm -rf -- "${unpacked:?}"
-    mv -- "$work" "$unpacked" || exit 1
-  fi
-  exec 8<"$unpacked/source"
-  flock -s 8 || exit 1
-  exec 9>&-
-  export APPIMAGE=$image APPDIR=$unpacked/squashfs-root ARGV0=$image OWD=$PWD
-  exec "$APPDIR/AppRun" "$@"
-fi
-if [ -x /usr/local/lib/droiddeck/uruntime ]; then
-  export TARGET_APPIMAGE=$image
-  exec /usr/local/lib/droiddeck/uruntime "$@"
-fi
-exec "$image" "$@"
+#!/usr/bin/python3 -I
+"""droiddeck-appimage-exec IMAGE [ARGS...]: starts an AppImage.
+
+tools/linuxfs/preload/binfmt.c sends the AppImages that programs start here, with DD_APPIMAGE_CHECKED naming the file it
+looked at. The image is opened once and unpacked from there, whatever its path leads to by then.
+"""
+import errno
+import fcntl
+import os
+import re
+import shutil
+import signal
+import stat
+import struct
+import subprocess
+import sys
+import time
+
+FEX = "/usr/local/bin/droiddeck-fex"
+URUNTIME = "/usr/local/lib/droiddeck/uruntime"
+ENTRY = re.compile(r"[0-9a-f]{16}|[0-9a-f]+(-[0-9a-f]+){4}(\.[0-9]+)?|\.unpack\..+|\.trash\..+")
+SIGNALS = ("SIGPIPE", "SIGXFSZ")  # Python ignores them, and an exec would hand that on
+# Rust's whitespace, which has no U+001C to U+001F
+SPACE = "".join(c for c in map(chr, range(0x3001)) if c.isspace() and not "\x1c" <= c <= "\x1f")
+
+
+def say(text, who="droiddeck-appimage-exec: "):
+    try:
+        os.write(2, os.fsencode("%s%s\n" % (who, text)))
+    except OSError:
+        pass  # no one reads it any more
+
+
+def fail(text, status=1):
+    say(text)
+    sys.exit(status)
+
+
+def environment():
+    env = dict(os.environ)
+    # in the C locale Python sets it, also for what it starts
+    if "LC_CTYPE" in env:
+        with open("/proc/self/environ", "rb") as f:
+            given = [v for v in f.read().split(b"\0") if v.startswith(b"LC_CTYPE=")]
+        env.pop("LC_CTYPE")
+        if given:
+            env["LC_CTYPE"] = os.fsdecode(given[0][9:])
+    return env
+
+
+def start(program, argv, env, ignored=()):
+    for name in SIGNALS:
+        signal.signal(getattr(signal, name), signal.SIG_IGN if name in ignored else signal.SIG_DFL)
+    try:
+        os.execve(program, argv, env)
+    finally:
+        for name in SIGNALS:
+            signal.signal(getattr(signal, name), signal.SIG_IGN)
+
+
+def start_itself(file, name, args, env, ignored=()):
+    for variables in (os.environ, env):  # or the preload of this process sends it back here
+        variables.pop("DD_APPIMAGE_EXEC", None)
+    start(file, [name] + args, env, ignored)
+
+
+def identity(st):
+    return "%x:%x:%d:%d:%d" % (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
+
+def search(file, paths, argv, env, ignored):
+    """Starts what a spawn in another folder, or with other files, could not be told about beforehand"""
+    error = refused = None
+    for folder in [None] if "/" in file else paths.split(":"):
+        try:
+            start(os.path.join(folder, file) if folder else file, argv, env, ignored)
+        except OSError as failed:
+            error = failed
+            if failed.errno == errno.EACCES:
+                refused = failed
+            elif failed.errno not in (errno.ENOENT, errno.ESTALE, errno.ENOTDIR, errno.ENODEV, errno.ETIMEDOUT):
+                refused = None
+                break
+    error = refused or error
+    fail("%s: %s" % (file, error.strerror), 127 if error.errno == errno.ENOENT else 126)
+
+
+def cache_folder(env):
+    cache = env.get("XDG_CACHE_HOME", "")
+    if not cache.startswith("/"):
+        cache = os.path.join(env.get("HOME") or "/root", ".cache")
+    folders = [os.path.join(cache, "droiddeck-appimage"),
+               os.path.join(env.get("TMPDIR") or "/tmp", "droiddeck-appimage-%d" % os.getuid())]
+    for folder in folders:
+        try:
+            os.makedirs(folder, mode=0o700, exist_ok=True)
+            if os.lstat(folder).st_uid == os.getuid() and os.access(folder, os.W_OK | os.X_OK):
+                return folder
+        except OSError:
+            pass
+    fail("no folder to unpack into: tried %s" % " and ".join(folders))
+
+
+def lock_folder(path, how):
+    """A lock on the folder that is at `path` once it is held; None when that is another by then, or none"""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return None
+    try:
+        fcntl.flock(fd, how)
+        if still_at(fd, path):
+            return fd
+    except BlockingIOError:
+        pass
+    os.close(fd)
+    return None
+
+
+def still_at(fd, path):
+    try:
+        return os.path.samestat(os.fstat(fd), os.lstat(path))
+    except OSError:
+        return False
+
+
+def source_of(entry):
+    """The image a finished copy is of: its path and identity"""
+    try:
+        with open(os.path.join(entry, "source"), "rb") as f:
+            name, separator, key = f.read().rpartition(b"\0")
+    except OSError:
+        return None
+    return (os.fsdecode(name), key.decode("ascii", "replace")) if separator else None
+
+
+def set_aside(entry):
+    """Takes a folder out of use. Those that still use its files keep them, and their lock, until clean() deletes it."""
+    aside = os.path.join(os.path.dirname(entry), ".trash.%d.%d" % (os.getpid(), time.monotonic_ns()))
+    os.rename(entry, aside)
+    return aside
+
+
+def delete(folder):
+    try:
+        os.chmod(folder, 0o700)
+        for parent, folders, _ in os.walk(folder):
+            for name in folders:
+                path = os.path.join(parent, name)
+                if not os.path.islink(path):
+                    os.chmod(path, 0o700)  # an image may hold folders that nothing can be deleted from
+        shutil.rmtree(folder)
+    except OSError as error:
+        say("could not delete %s: %s" % (folder, error.strerror))
+
+
+def is_complete(entry):
+    return source_of(entry) is not None and os.path.lexists(os.path.join(entry, "squashfs-root", "AppRun"))
+
+
+def in_use_by_an_older_version(entry):
+    try:
+        with open(os.path.join(entry, "source"), "rb") as f:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    except OSError:
+        pass
+    return False
+
+
+def newest(cache, key):
+    """The number of the last folder for `key`: one that was damaged stays, under its path, for the apps that run from it"""
+    numbers = [0]
+    for name in os.listdir(cache):
+        start, _, number = name.partition(".")
+        if start == key and number.isdecimal():
+            numbers.append(int(number))
+    return max(numbers)
+
+
+def choose(cache, key):
+    """The folder every start of the image uses: the last, or a new one when that is damaged"""
+    held = os.open(cache, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        number = newest(cache, key)
+        for number in (number, number + 1):
+            entry = os.path.join(cache, "%s.%d" % (key, number) if number else key)
+            if not os.path.lexists(os.path.join(entry, "damaged")):
+                break
+        os.makedirs(entry, mode=0o700, exist_ok=True)
+        return entry
+    finally:
+        os.close(held)
+
+
+def clean(cache, key):
+    for name in os.listdir(cache):
+        entry = os.path.join(cache, name)
+        if not ENTRY.fullmatch(name) or (name.partition(".")[0] == key and is_complete(entry)):
+            continue
+        try:
+            lock = lock_folder(entry, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if lock is None:
+                continue
+            source = source_of(entry)
+            try:
+                current = not name.startswith(".") and is_complete(entry) and identity(os.stat(source[0])) == source[1]
+            except (OSError, ValueError):
+                current = False
+            if not current and not in_use_by_an_older_version(entry):
+                delete(set_aside(entry))
+            os.close(lock)
+        except OSError as error:
+            say("could not clean %s: %s" % (entry, error.strerror))
+
+
+def unpack(image, name, entry, lock, before):
+    say("unpacking %s" % name, who="== appimage: ")
+    done = subprocess.run([FEX, "extract", "/proc/self/fd/%d" % image], cwd=entry, stdout=2, pass_fds=(image, lock)).returncode
+    after = os.fstat(image)
+    if done != 0 or not os.path.lexists(os.path.join(entry, "squashfs-root", "AppRun")):
+        raise OSError(errno.EIO, "it could not be unpacked")
+    if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+        raise OSError(errno.ETXTBSY, "it was written to while it was unpacked")
+    os.sync()  # "source" must not outlive a power cut that the files do not
+    fresh = os.path.join(entry, "source.new")
+    with open(fresh, "wb") as f:
+        f.write(os.fsencode(name) + b"\0" + identity(before).encode())
+    os.rename(fresh, os.path.join(entry, "source"))
+
+
+def unpacked(image, name, env):
+    """The folder with the files of the open image, and the lock that keeps them"""
+    cache = cache_folder(env)
+    st = os.fstat(image)
+    key = "-".join("%x" % (part & (1 << 64) - 1) for part in (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns))
+    clean(cache, key)
+    while True:
+        entry = choose(cache, key)
+        lock = lock_folder(entry, fcntl.LOCK_SH)
+        if lock is None:
+            continue
+        if is_complete(entry):
+            return entry, lock
+        # a lock of its own: the one on the folder is shared by the apps that run from it, for as long as they do
+        unpacking = os.open("unpacking", os.O_WRONLY | os.O_CREAT, 0o600, dir_fd=lock)
+        fcntl.flock(unpacking, fcntl.LOCK_EX)
+        if still_at(lock, entry):
+            if is_complete(entry):
+                os.close(unpacking)
+                return entry, lock
+            if os.listdir(entry) == ["unpacking"]:
+                if identity(os.fstat(image)) != identity(st):  # while this waited: the folder is for what it was
+                    delete(set_aside(entry))
+                    os.close(unpacking)
+                    os.close(lock)
+                    return unpacked(image, name, env)
+                try:
+                    unpack(image, name, entry, lock, st)
+                except OSError as error:
+                    delete(set_aside(entry))
+                    fail("could not start %s: %s" % (name, error.strerror))
+                os.close(unpacking)
+                return entry, lock
+            # cut short, or damaged since
+            os.close(os.open("damaged", os.O_WRONLY | os.O_CREAT, 0o600, dir_fd=lock))
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                if still_at(lock, entry):
+                    delete(set_aside(entry))
+            except BlockingIOError:
+                pass
+        os.close(unpacking)
+        os.close(lock)
+        clean(cache, key)
+
+
+class Malformed(Exception):
+    pass
+
+
+def value_of(text, known, env):
+    """A value as the dotenv crate (0.15) reads it"""
+    escapes = {"\\": "\\", "'": "'", '"': '"', "$": "$", " ": " ", "n": "\n"}
+    out, name = [], ""
+    quote = mode = None
+    escaped = ended = False
+
+    def substitute():
+        nonlocal name
+        out.append(env.get(name, known.get(name) or ""))
+        name = ""
+
+    for c in text:
+        if ended:
+            if c == "#":
+                break
+            if c not in " \t":
+                raise Malformed
+        elif escaped:
+            if c not in escapes:
+                raise Malformed
+            out.append(escapes[c])
+            escaped = False
+        elif quote == "'":
+            if c == "'":
+                quote = None
+            else:
+                out.append(c)
+        elif mode == "{":
+            if c == "}":
+                mode = None
+                substitute()
+            else:
+                name += c
+        elif mode == "$" and c.isalnum():
+            name += c
+        elif mode == "$" and c == "{" and not name:
+            mode = "{"
+        elif mode == "$":
+            substitute()
+            mode = "$" if c == "$" else None
+            if c != "$":
+                out.append(c)
+        elif c == "$":
+            mode = "$"
+        elif c == "\\":
+            escaped = True
+        elif quote:
+            if c == '"':
+                quote = None
+            else:
+                out.append(c)
+        elif c in "'\"":
+            quote = c
+        elif c in " \t":
+            ended = True
+        else:
+            out.append(c)
+    if quote or mode == "{":
+        raise Malformed
+    if mode:
+        substitute()
+    return "".join(out)
+
+
+def apply_settings(data, env):
+    name = r"[A-Za-z_][A-Za-z0-9_.]*"
+    space = "[%s]" % re.escape(SPACE)
+    line_of = re.compile("(?:export%s+(?!=))?(%s)%s*=%s*(.*)" % (space, name, space, space), re.S)
+    known = {}
+    try:
+        for line in data.split(b"\n"):
+            line = line.decode().strip(SPACE)
+            if not line or line.startswith("#"):
+                continue
+            match = line_of.match(line)
+            if not match:
+                break
+            text = match.group(2)
+            known[match.group(1)] = None if not text or text.startswith("#") else value_of(text, known, env)
+            if "\0" not in text:
+                env[match.group(1)] = known[match.group(1)] or ""
+    except (Malformed, UnicodeDecodeError):
+        pass  # what came before it counts
+    try:
+        lines = data.decode().split("\n")
+    except UnicodeDecodeError:
+        return
+    for line in lines:
+        if line.strip(SPACE).startswith("unset "):
+            for unset in re.split(space + "+", line.strip(SPACE))[1:]:
+                env.pop(unset, None)
+
+
+def beside(name, suffix):
+    """What lies beside the image by the name it was started by, or else by its own"""
+    given = name + suffix
+    return given if os.path.exists(given) else os.path.realpath(name) + suffix
+
+
+def take_settings(image, name, env):
+    if os.access(URUNTIME, os.X_OK):
+        embedded = subprocess.run([URUNTIME, "--appimage-envs"], env=dict(env, TARGET_APPIMAGE="/proc/self/fd/%d" % image), pass_fds=(image,),
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
+        env.update(URUNTIME=URUNTIME, URUNTIME_DIR=os.path.dirname(URUNTIME))
+        apply_settings(embedded[:-1], env)
+    file = beside(name, ".env")
+    if os.path.isfile(file):
+        try:
+            with open(file, "rb") as f:
+                apply_settings(f.read(), env)
+        except OSError as error:
+            say("could not read %s: %s" % (file, error.strerror))
+
+
+def take_portable_folders(name, env):
+    for suffix, variable, usual in ((".share", "XDG_DATA_HOME", ".local/share"), (".config", "XDG_CONFIG_HOME", ".config"),
+                                    (".cache", "XDG_CACHE_HOME", ".cache"), (".home", "HOME", None)):
+        folder = beside(name, suffix)
+        if not os.path.isdir(folder):
+            continue
+        if not env.get("REAL_" + variable):
+            if variable in env:
+                env["REAL_" + variable] = env[variable]
+            elif usual and "HOME" in env:
+                env["REAL_" + variable] = os.path.join(env["HOME"], usual)
+        env[variable] = folder
+
+
+BESIDE_IMAGE = {"help", "portable-home", "portable-share", "portable-config", "portable-cache"}
+OF_IMAGE = {"extract", "mount", "offset", "version", "updateinfo", "updateinformation", "signature", "envs", "addupdinfo", "addsign", "addenvs",
+            "squashfuse", "unsquashfs", "sqfscat", "dwarfs", "dwarfsextract"}
+
+
+def read_arguments(args):
+    """The option for the runtime, if there is one, the arguments without those on how to run the image, and what they ask
+    for that is not done here"""
+    end = args.index("--") if "--" in args else len(args)
+    left, isolation, i = [], None, 0
+    while i < end:
+        match = re.fullmatch(r"--(?:appimage|uruntime)-unshare(|-root|-drop-caps|-fallback-drop-caps|-[ug]id(=.*)?)", args[i], re.S)
+        if not match:
+            left.append(args[i])
+        elif match.group(1) in ("-root", "-drop-caps"):
+            isolation = args[i]
+        elif match.group(1).startswith(("-uid", "-gid")):
+            isolation = args[i]
+            value = match.group(2)[1:] if match.group(2) else args[i + 1] if i + 1 < len(args) else ""
+            i += 0 if match.group(2) else 1
+            if not re.fullmatch(r"\+?[0-9]+", value) or int(value) >= 1 << 32:
+                fail("%s takes a number" % args[i - (0 if match.group(2) else 1)], 2)
+        i += 1
+    left += args[i:]
+
+    def option():
+        match = re.fullmatch("--(?:appimage|uruntime)-(.+)", left[0], re.S) if left else None
+        return match and match.group(1)
+
+    found = option()
+    if found == "extract-and-run":
+        left.pop(0)
+        found = option() if option() in ("extract", "mount") else None
+    if found not in BESIDE_IMAGE | OF_IMAGE:
+        found = None
+        if "--" in left:
+            left.remove("--")
+    return found, left, isolation
+
+
+def isolation_in(env):
+    """The variable that asks for isolation, or None"""
+    for variable in ("APPIMAGE_UNSHARE_ROOT", "APPIMAGE_UNSHARE_UID", "APPIMAGE_UNSHARE_GID"):
+        if env.get(variable) and (variable != "APPIMAGE_UNSHARE_ROOT" or env[variable] == "1"):
+            return variable
+    return None
+
+
+def path_of(image, given):
+    if given.startswith(("/proc/", "/dev/")):
+        name = os.readlink("/proc/self/fd/%d" % image)
+        if not os.path.exists(name) and name.endswith(" (deleted)"):
+            name = name[:-len(" (deleted)")]
+        return name
+    try:
+        return os.path.join(os.getcwd(), re.sub(r"^(\./+)+", "", given))
+    except OSError:
+        return given
+
+
+def main(argv):
+    for fd in range(3):
+        try:
+            os.fstat(fd)
+        except OSError:
+            os.set_inheritable(os.open(os.devnull, os.O_RDWR), True)
+    if len(argv) < 2:
+        fail("usage: droiddeck-appimage-exec <AppImage> [args...]", 2)
+    given, args, env = argv[1], argv[2:], environment()
+    argv0 = env.pop("DD_APPIMAGE_ARGV0", None)
+    checked = env.pop("DD_APPIMAGE_CHECKED", None)
+    ignored = env.pop("DD_APPIMAGE_IGNORED", "").split()
+    paths = env.pop("DD_APPIMAGE_SEARCH", None)
+    called = given if argv0 is None else argv0
+    views = env.pop("DD_APPIMAGE_VIEWS", None)
+    preload = env.pop("DD_APPIMAGE_PRELOAD", None)
+    if preload is not None:
+        env.pop("LD_PRELOAD", None)
+        if preload:
+            env["LD_PRELOAD"] = preload
+    routed = checked is not None
+    if routed or paths is not None:
+        env["DD_APPIMAGE_EXEC"] = os.environ["DD_APPIMAGE_EXEC"] = "1"  # the preload reads that of this process
+    if paths is not None:
+        search(given, paths, [called] + args, env, ignored)
+    try:
+        opened = os.open(given, os.O_RDONLY | os.O_NONBLOCK)
+        image = fcntl.fcntl(opened, fcntl.F_DUPFD_CLOEXEC, 10)
+        os.close(opened)
+        st = os.fstat(image)
+        seen = "%s %s" % (checked, identity(st))
+        if routed and identity(st) != checked and seen != views:
+            # another file by now, or changed: the preload looks at it anew. The same two answers again are one file
+            # that a preload shows differently here.
+            start(given, [called] + args, dict(env, DD_APPIMAGE_VIEWS=seen), ignored)
+        if not stat.S_ISREG(st.st_mode):
+            raise OSError(errno.EACCES, os.strerror(errno.EACCES))
+    except OSError as error:
+        fail("%s: %s" % (given, error.strerror), 127 if error.errno == errno.ENOENT else 126)
+    env["APPIMAGE_EXTRACT_AND_RUN"] = "1"
+    env.pop("TARGET_APPIMAGE", None)
+    env.pop("APPIMAGE_TARGET_DIR", None)
+    name = path_of(image, given)
+    if not routed and not st.st_mode & 0o111:
+        try:
+            os.fchmod(image, stat.S_IMODE(st.st_mode) | 0o111)  # the user picked it
+        except OSError:
+            pass
+    x86 = os.pread(image, 2, 18) in (b"\x03\0", b"\x3e\0") and os.access(FEX, os.X_OK)
+    if not routed and (x86 or not env.get("DDNATV_ROOT")):
+        if x86:
+            start(FEX, [FEX, "run", "--mode", "on", "--", name] + args, env)
+        if os.access(URUNTIME, os.X_OK):
+            start(URUNTIME, [URUNTIME] + args, dict(env, TARGET_APPIMAGE=name))
+        start_itself(name, name, args, env)
+
+    option, args, isolation = read_arguments(args)
+    held = "/proc/self/fd/%d" % image
+    if option:
+        os.set_inheritable(image, True)
+        if os.access(URUNTIME, os.X_OK):
+            start(URUNTIME, [URUNTIME] + args, dict(env, TARGET_APPIMAGE=name if option in BESIDE_IMAGE else held), ignored)
+        start_itself(held, name, args, env, ignored)
+
+    # the image's settings may take the caller's request out of the environment
+    isolation = isolation or isolation_in(env)
+    if isolation:
+        fail("%s was not started: %s is not supported here" % (name, isolation), 126)
+    entry, lock = unpacked(image, name, env)
+    appdir = os.path.realpath(os.path.join(entry, "squashfs-root"))
+    run = os.path.join(appdir, "AppRun")
+    if not os.path.isfile(run):
+        fail("%s has no AppRun" % name)
+    take_settings(image, name, env)
+    isolation = isolation_in(env)
+    if isolation:
+        fail("%s was not started: %s is not supported here" % (name, isolation), 126)
+    header = os.pread(image, 64, 0)
+    wide = header[4] == 2
+    table, size, count = struct.unpack_from("<Q", header, 0x28)[0] if wide else struct.unpack_from("<I", header, 0x20)[0], \
+        *struct.unpack_from("<HH", header, 0x3A if wide else 0x2E)
+    try:
+        folder = os.getcwd()
+    except OSError:
+        folder = ""
+    env.update(APPIMAGE=name, APPDIR=appdir, ARGV0=name if argv0 is None else argv0, OWD=folder, APPOFFSET=str(table + size * count))
+    take_portable_folders(name, env)
+    # the app keeps the lock on its files; 3 to 9 are left to what the caller passes on
+    os.set_inheritable(fcntl.fcntl(lock, fcntl.F_DUPFD, 10), True)
+    os.close(lock)
+    if x86:
+        start(FEX, [FEX, "run", "--mode", "on", "--", run] + args, env, ignored)
+    run = os.path.realpath(run)
+    try:
+        start(run, [run] + args, env, ignored)
+    except OSError as error:
+        if error.errno != errno.ENOEXEC:
+            raise
+        start("/bin/sh", ["/bin/sh", run] + args, env, ignored)
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv)
+    except OSError as error:
+        fail(": ".join(filter(None, (error.filename and os.fsdecode(error.filename), error.strerror))), 126)

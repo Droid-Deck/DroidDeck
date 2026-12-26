@@ -2627,6 +2627,7 @@ class SessionService : Service() {
             RUN_STATUS, "$RUN_STATUS.tmp", "epic-game", "epic-game.tmp", com.droiddeck.launcher.stores.epic.EpicClient.PLAYING,
             com.droiddeck.launcher.stores.epic.EpicClient.OPEN, com.droiddeck.launcher.stores.epic.EpicClient.FOCUSED_APP
         ).forEach { File(dir, it).delete() }
+        dir.list()?.filter { it.startsWith("appimage-denied-") }?.forEach { File(dir, it).delete() }
         val gen = sessionGen
         @Suppress("DEPRECATION")
         val watcher = object : android.os.FileObserver(dir.path, CLOSE_WRITE or MOVED_TO) {
@@ -2658,6 +2659,17 @@ class SessionService : Service() {
                         suspendAttemptFailed = false
                         Log.i(TAG, "Steam requested session sleep")
                         updateSuspendPolicy()
+                    }
+                    return
+                }
+                if (path != null && path.startsWith("appimage-denied-") && path.endsWith(".notice")) {
+                    val notice = File(dir, path)
+                    val image = deniedAppImage(notice)
+                    notice.delete()
+                    if (image == null) return
+                    mainHandler.post {
+                        if (gen != sessionGen || !SessionState.running) return@post
+                        Toast.makeText(this@SessionService, getString(R.string.appimage_not_executable, toastName(image)), Toast.LENGTH_LONG).show()
                     }
                     return
                 }
@@ -3441,6 +3453,17 @@ class SessionService : Service() {
     companion object {
         private const val TAG = "SessionService"
         private const val TRACER_NICE = -6
+
+        /** The image a notice of the preload is about: where its link leads. Nothing is opened, which could wait. */
+        internal fun deniedAppImage(notice: File): String? =
+            runCatching { java.nio.file.Files.readSymbolicLink(notice.toPath()).toString() }.getOrNull()?.takeIf { it.isNotEmpty() }
+
+        /** Android 12 and later cut a toast off after two lines. */
+        internal fun toastName(path: String): String {
+            val name = path.substringAfterLast('/').ifEmpty { path }.replace(Regex("[\\s\\p{Cntrl}\\u0085\\u2028\\u2029]+"), " ").trim()
+            return if (name.length <= 24) name else name.take(11).trimEnd(Char::isHighSurrogate) + "…" + name.takeLast(12).trimStart(Char::isLowSurrogate)
+        }
+
         private const val MIC_RELEASE_TIMEOUT_MS = 5_000L
         private const val OUTPUT_RELEASE_TIMEOUT_MS = 2_000L
         private const val TU_DEBUG_SWITCH = "Download/droiddeck-tu-debug"
