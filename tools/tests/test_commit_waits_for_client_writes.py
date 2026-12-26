@@ -347,7 +347,7 @@ class CommitWaitsForClientWritesTest(unittest.TestCase):
         self.assertIn('if (s == skip || !s->drawn) continue;\n        surface_unwaited_clear(s);', settle_text)
         self.assertIn('if ((r == 0 || copy_chosen) && !fg_pass) g_zero_copy_shown = ls;\n        else settle_unwaited();', text)
         self.assertIn('if (over == 1 && !copy_chosen) settle_unwaited();\n                r = sc_layer_present(', text)
-        self.assertIn('if (now.attach) {\n                surface_unwaited_clear(s);\n                if (fd >= 0) unwaited = 1;\n            }', function(SOURCE.read_text(), 'surface_commit'))
+        self.assertIn('if (now.attach) surface_unwaited_clear(s);', function(SOURCE.read_text(), 'surface_commit'))
 
 if __name__ == '__main__':
     unittest.main()

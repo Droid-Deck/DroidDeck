@@ -1857,10 +1857,7 @@ static void surface_commit(struct wl_client *c, struct wl_resource *r) {
             surface_state_take(s, &now);
             int unwaited;
             const int fd = state_unfinished_fd(s, &now, &unwaited);
-            if (now.attach) {
-                surface_unwaited_clear(s);
-                if (fd >= 0) unwaited = 1;
-            }
+            if (now.attach) surface_unwaited_clear(s);
             surface_state_apply(s, &now);
             if (unwaited) surface_unwaited_add(s);
             return;
