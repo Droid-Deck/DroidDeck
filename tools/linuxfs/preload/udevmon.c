@@ -209,6 +209,13 @@ __attribute__((visibility("hidden"))) int dd_udevmon_bind(int fd, const struct s
   return 1;
 }
 
+__attribute__((visibility("hidden"))) void dd_steamipc_name(int fd, int peer, struct sockaddr *address, socklen_t *len,
+                                                                  socklen_t room);
+__attribute__((visibility("hidden"))) int dd_steamipc_setsockopt(int fd, int level, int option, const void *value,
+                                                                 socklen_t len, int ret);
+__attribute__((visibility("hidden"))) int dd_steamipc_getsockopt(int fd, int level, int option, void *value,
+                                                                 socklen_t *len, int ret);
+
 int getsockname(int fd, struct sockaddr *addr, socklen_t *len) {
   static int (*real_getsockname)(int, struct sockaddr *, socklen_t *);
   struct sockaddr_nl nl;
@@ -232,7 +239,10 @@ int getsockname(int fd, struct sockaddr *addr, socklen_t *len) {
     errno = ENOSYS;
     return -1;
   }
-  return real_getsockname(fd, addr, len);
+  socklen_t room = len ? *len : 0;
+  int ret = real_getsockname(fd, addr, len);
+  if (ret == 0) dd_steamipc_name(fd, 0, addr, len, room);
+  return ret;
 }
 
 int getpeername(int fd, struct sockaddr *addr, socklen_t *len) {
@@ -240,7 +250,10 @@ int getpeername(int fd, struct sockaddr *addr, socklen_t *len) {
   int route_rc;
   if (dd_nl_getpeername(fd, addr, len, &route_rc)) return route_rc;
   if (real == NULL) real = dlsym(RTLD_NEXT, "getpeername");
-  return real(fd, addr, len);
+  socklen_t room = len ? *len : 0;
+  int ret = real(fd, addr, len);
+  if (ret == 0) dd_steamipc_name(fd, 1, addr, len, room);
+  return ret;
 }
 
 int setsockopt(int fd, int level, int optname, const void *optval, socklen_t optlen) {
@@ -259,7 +272,7 @@ int setsockopt(int fd, int level, int optname, const void *optval, socklen_t opt
     if (level == SOL_SOCKET && (optname == SO_ATTACH_FILTER || optname == SO_DETACH_FILTER))
       return 0;
   }
-  return real_setsockopt(fd, level, optname, optval, optlen);
+  return dd_steamipc_setsockopt(fd, level, optname, optval, optlen, real_setsockopt(fd, level, optname, optval, optlen));
 }
 
 int getsockopt(int fd, int level, int option, void *value, socklen_t *len) {
@@ -271,7 +284,7 @@ int getsockopt(int fd, int level, int option, void *value, socklen_t *len) {
     return -1;
   }
   if (dd_nl_getsockopt(fd, level, option, value, len, real, &route_rc)) return route_rc;
-  return real(fd, level, option, value, len);
+  return dd_steamipc_getsockopt(fd, level, option, value, len, real(fd, level, option, value, len));
 }
 
 struct monitor_netlink_header {

@@ -119,6 +119,12 @@ __attribute__((visibility("hidden"))) int dd_nl_bind(int fd, const struct sockad
 __attribute__((visibility("hidden"))) int dd_nl_connect(int fd, const struct sockaddr *addr,
                                                         socklen_t len, int *rc);
 
+__attribute__((visibility("hidden"))) void dd_steamipc_listen(int fd, const char *dir);
+__attribute__((visibility("hidden"))) int dd_steamipc_announce(int fd, unsigned port, const char *dir, int announced[2]);
+__attribute__((visibility("hidden"))) int dd_steamipc_connected(int fd, const int announced[2], int ret);
+__attribute__((visibility("hidden"))) int dd_steamipc_carried(int fd);
+__attribute__((visibility("hidden"))) void dd_steamipc_accepted(int fd);
+
 int bind(int fd, const struct sockaddr *addr, socklen_t len) {
   static bind_fn real;
   int nl_rc;
@@ -153,7 +159,10 @@ int listen(int fd, int backlog) {
   static listen_fn real;
   if (!real) real = (listen_fn)dlsym(RTLD_NEXT, "listen");
   int ret = real(fd, backlog);
-  if (ret == 0) record_port(fd, 0);
+  if (ret == 0) {
+    record_port(fd, 0);
+    dd_steamipc_listen(fd, net_dir());
+  }
   return ret;
 }
 
@@ -239,12 +248,15 @@ int connect(int fd, const struct sockaddr *addr, socklen_t len) {
   bind_before_loopback_connect(fd, addr, len);
   unsigned peer = loopback_family(addr, len) ? addr_port(addr, len) : 0;
   if (peer) record_port(fd, peer);
+  int announced[2], carry = peer && addr->sa_family == AF_INET && dd_steamipc_announce(fd, peer, net_dir(), announced);
   int ret = real(fd, addr, len);
   if (ret == 0 || errno == EINPROGRESS) {
     int saved = errno;
     record_port(fd, peer);
     errno = saved;
   }
+  if (carry) ret = dd_steamipc_connected(fd, announced, ret);
+  else if (ret != 0 && errno == EINVAL && peer && dd_steamipc_carried(fd)) errno = EISCONN;
   return ret;
 }
 
@@ -260,6 +272,7 @@ int accept4(int fd, struct sockaddr *addr, socklen_t *len, int flags) {
       continue;
     }
     record_port(ret, peer_port(ret));
+    dd_steamipc_accepted(ret);
     return ret;
   }
 }

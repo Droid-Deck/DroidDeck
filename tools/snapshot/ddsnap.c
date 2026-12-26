@@ -3562,6 +3562,17 @@ static int reconnectable(const struct snap_obj *o) {
   return 0;
 }
 
+// The session preload keeps the TCP addresses of a game's connection to Steam in the unix socket's abstract
+// name (preload/steamipc.c).
+static void keep_steam_name(int fd, const struct snap_obj *o) {
+  static const char magic[] = "\0ddsteam";
+  struct sockaddr_un a = {.sun_family = AF_UNIX};
+  if (o->namelen < (int)sizeof(magic) || o->namelen > (int)sizeof(a.sun_path) || memcmp(o->name, magic, sizeof(magic))) return;
+  memcpy(a.sun_path, o->name, (size_t)o->namelen);
+  if (bind(fd, (struct sockaddr *)&a, (socklen_t)(sizeof(sa_family_t) + (size_t)o->namelen)) != 0)
+    say("Steam connection %d lost its name: %s", o->id, strerror(errno));
+}
+
 static int reconnect(const struct snap_obj *o) {
   struct sockaddr_un a;
   memset(&a, 0, sizeof(a));
@@ -3752,6 +3763,8 @@ static void create_objects(void) {
           int sv[2];
           if (socketpair(AF_UNIX, o->sotype, 0, sv) == 0) {
             if (o->peer > i) {
+              keep_steam_name(sv[0], o);
+              keep_steam_name(sv[1], &objs[o->peer]);
               send_pending(sv[0], &objs[o->peer], data);
               send_pending(sv[1], o, data);
               place(sv[1], o->peer);
