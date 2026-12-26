@@ -677,7 +677,9 @@ class SessionService : Service() {
             || SessionPrefs.cardboard(this).enabled)) {
             AddonPack.VR.awaitNow(this, stillStarting)
         }
-        if (stillStarting()) AddonPack.IME.awaitNow(this, stillStarting)
+        if (stillStarting() && com.droiddeck.launcher.core.Pinyin.needsDownload(this)) {
+            AddonPack.IME.awaitNow(this, stillStarting)
+        }
         if (!stillStarting()) {
             Log.i(TAG, "session stopped while add-on packs were downloading")
             return

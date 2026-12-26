@@ -106,7 +106,9 @@ class App : Application() {
                 if (root.isDirectory) {
                     if (!com.droiddeck.launcher.runtime.LinuxRuntime.patchedProot(app)) com.droiddeck.launcher.core.AddonPack.PROOT.ensure(app)
                     com.droiddeck.launcher.core.AddonPack.DIRECTAUDIO.ensure(app)
-                    com.droiddeck.launcher.core.AddonPack.IME.ensure(app)
+                    if (com.droiddeck.launcher.core.Pinyin.needsDownload(app)) {
+                        com.droiddeck.launcher.core.AddonPack.IME.ensure(app)
+                    }
                     if (com.droiddeck.launcher.runtime.DesktopCatalog.desktopInstalled(root)
                         && com.droiddeck.launcher.core.DeviceSupport.mali()) {
                         com.droiddeck.launcher.core.AddonPack.MALI_XWAYLAND.ensure(app)

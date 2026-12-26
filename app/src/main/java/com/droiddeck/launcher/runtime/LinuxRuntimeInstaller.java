@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.runtime;
 
 import com.droiddeck.launcher.core.AddonPack;
+import com.droiddeck.launcher.core.Pinyin;
 import android.content.Context;
 import android.util.Log;
 
@@ -414,7 +415,7 @@ public final class LinuxRuntimeInstaller {
                 && !AddonPack.TURNIP.await(context, () -> true, packProgress(listener, downloading))) {
             Log.w(TAG, "Turnip pack unavailable during packs-only repair: " + AddonPack.TURNIP.getFailure());
         }
-        if (AddonPack.IME.getAvailable() && !AddonPack.IME.installed(context)
+        if (Pinyin.needsDownload(context)
                 && !AddonPack.IME.await(context, () -> true, packProgress(listener, downloading))) {
             Log.w(TAG, "IME pack unavailable during packs-only repair: " + AddonPack.IME.getFailure());
         }
@@ -434,7 +435,7 @@ public final class LinuxRuntimeInstaller {
             RuntimeAutoUpdate.downloading(context, release.version, true);
             boolean needTurnip = com.droiddeck.launcher.core.DeviceSupport.INSTANCE.adreno()
                     && AddonPack.TURNIP.getAvailable() && !AddonPack.TURNIP.installed(context);
-            boolean needIme = AddonPack.IME.getAvailable() && !AddonPack.IME.installed(context);
+            boolean needIme = Pinyin.needsDownload(context);
             long prootSize = LinuxRuntime.patchedProot(context) || AddonPack.PROOT.installed(context) ? 0L : AddonPack.PROOT.getSize();
             long audioSize = AddonPack.DIRECTAUDIO.installed(context) ? 0L : AddonPack.DIRECTAUDIO.getSize();
             long turnipSize = needTurnip ? AddonPack.TURNIP.getSize() : 0L;

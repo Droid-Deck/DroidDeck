@@ -2,6 +2,7 @@ package com.droiddeck.launcher.wayland
 
 import android.app.Service
 import android.content.Intent
+import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -22,6 +23,7 @@ class BottomDesktopCompositorService : Service() {
     @Volatile private var attachTag = 0
     @Volatile private var attachSeq = 0
     @Volatile private var destroyed = false
+    private val pending = PendingBottomAttach()
     private var turnipPackFailed = false
     private var outputWidth = 0
     private var outputHeight = 0
@@ -29,8 +31,12 @@ class BottomDesktopCompositorService : Service() {
     private val handler = object : Handler(Looper.getMainLooper()) {
         override fun handleMessage(msg: Message) {
             when (msg.what) {
-                MSG_ATTACH -> attach(msg, ++attachSeq)
+                MSG_ATTACH -> {
+                    pending.clear()
+                    attach(msg, ++attachSeq)
+                }
                 MSG_DETACH -> {
+                    pending.clear()
                     attachSeq++
                     CompositorHost.detach(null)
                 }
@@ -45,6 +51,7 @@ class BottomDesktopCompositorService : Service() {
                 MSG_TEXT -> msg.data?.getString(KEY_TEXT)?.let { WaylandCompositor.textInputCommit(it) }
                 MSG_STOP -> {
                     destroyed = true
+                    pending.clear()
                     attachSeq++
                     Log.i(TAG, "bottom-screen desktop closed; ending its compositor process")
                     // A producer that dies still connected keeps the panel's surface from taking another one.
@@ -94,7 +101,8 @@ class BottomDesktopCompositorService : Service() {
         }
         val turnip = com.droiddeck.launcher.gpu.TurnipDriver(this)
         if (!CompositorHost.isStarted && !awaitedTurnip && !turnipPackFailed && turnip.needsTurnipPack()) {
-            val pending = Message.obtain(msg)
+            val retry = Message.obtain(msg)
+            pending.set(retry.data)
             Thread({
                 val ready = com.droiddeck.launcher.core.AddonPack.TURNIP.awaitNow(this) { !destroyed && attachSeq == seq }
                 if (!ready && !destroyed && attachSeq == seq) {
@@ -104,10 +112,11 @@ class BottomDesktopCompositorService : Service() {
                     try {
                         if (!destroyed && attachSeq == seq) {
                             if (!ready) turnipPackFailed = true
-                            attach(pending, seq, awaitedTurnip = true)
+                            pending.clear()
+                            attach(retry, seq, awaitedTurnip = true)
                         }
                     } finally {
-                        pending.recycle()
+                        retry.recycle()
                     }
                 }
             }, "turnip-pack-bottom").start()
@@ -128,7 +137,12 @@ class BottomDesktopCompositorService : Service() {
     }
 
     private fun resize(width: Int, height: Int) {
-        if (width <= 0 || height <= 0 || !CompositorHost.isStarted || (width == outputWidth && height == outputHeight)) return
+        if (width <= 0 || height <= 0) return
+        if (!CompositorHost.isStarted) {
+            pending.resize(width, height)
+            return
+        }
+        if (width == outputWidth && height == outputHeight) return
         outputWidth = width
         outputHeight = height
         WaylandCompositor.nativeResizeOutput(width, height)
@@ -164,5 +178,19 @@ class BottomDesktopCompositorService : Service() {
         const val KEY_B = "b"
         private const val SCALE_FIT = 1
         private const val ALIGN_CENTER = 0
+    }
+}
+
+internal class PendingBottomAttach {
+    private var data: Bundle? = null
+
+    fun set(bundle: Bundle) { data = bundle }
+    fun clear() { data = null }
+
+    fun resize(width: Int, height: Int) {
+        data?.apply {
+            putInt(BottomDesktopCompositorService.KEY_WIDTH, width)
+            putInt(BottomDesktopCompositorService.KEY_HEIGHT, height)
+        }
     }
 }

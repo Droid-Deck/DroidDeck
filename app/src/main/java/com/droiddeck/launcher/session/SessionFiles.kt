@@ -578,6 +578,7 @@ object SessionFiles {
 
     private fun stageImeFiles(context: Context, root: File, ledger: StageLedger) {
         val packDir = AddonPack.IME.takeIf { it.installed(context) }?.dir(context)
+        if (packDir == null && AddonPack.IME.available) return
         val entries = LinkedHashMap<String, Int>()
         try {
             val text = packDir?.let { File(it, IME_MANIFEST) }?.takeIf { it.isFile }?.readText()

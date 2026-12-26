@@ -130,6 +130,25 @@ internal class AddonPack(
             return false
         }
         val root = root(context).apply { mkdirs() }
+        // The bottom desktop runs in a separate process. Keep its lock outside pack cleanup.
+        return synchronized(installLocks.computeIfAbsent(name) { Any() }) {
+            File(root.parentFile, ".$name.lock").outputStream().channel.use { channel ->
+                var remaining = 120
+                var held = channel.tryLock()
+                while (held == null) {
+                    if (!patient && --remaining == 0) {
+                        failure = "timed out waiting for another installer"
+                        return false
+                    }
+                    Thread.sleep(250)
+                    held = channel.tryLock()
+                }
+                held.use { installed(context) || installLocked(context, root) }
+            }
+        }
+    }
+
+    private fun installLocked(context: Context, root: File): Boolean {
         val archive = File(root, "$sha256.tar.zst")
         val problems = mutableListOf<String>()
         val downloaded = bundled(context, archive) || urls.any { url ->
@@ -181,6 +200,7 @@ internal class AddonPack(
         private const val REPO = "Droid-Deck/DroidDeck-Components"
         private const val PR_REPO = "Droid-Deck/DroidDeck-CI"
         const val COMPLETE = ".complete"
+        private val installLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
         @JvmField
