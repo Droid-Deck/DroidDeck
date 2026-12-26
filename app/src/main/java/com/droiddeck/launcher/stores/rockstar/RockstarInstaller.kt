@@ -98,6 +98,15 @@ internal object RockstarManifest {
         return out
     }
 
+    fun inOrder(pending: List<Pair<RockstarFile, RockstarChunk>>): List<RockstarChunk> =
+        pending.map { it.second }.groupBy { it.fileEntryId }.values.flatMap { chunks -> chunks.sortedBy { it.offset } }
+
+    fun open(target: File, file: RockstarFile) =
+        RandomAccessFile(target, "rw").use { if (it.length() > file.size) it.setLength(file.size) }
+
+    fun close(target: File, file: RockstarFile) =
+        RandomAccessFile(target, "rw").use { if (it.length() != file.size) it.setLength(file.size) }
+
     fun key(file: RockstarFile, chunk: RockstarChunk) = "${file.versionId}:${chunk.chunkId}"
 }
 
@@ -141,7 +150,7 @@ internal class RockstarInstaller(
                 if (RockstarManifest.key(f, c) in done && RockstarManifest.verified(target, c, cancelled::get)) have += c.size else pending += f to c
             }
             if (cancelled.get()) return null
-            RandomAccessFile(target, "rw").use { if (it.length() != f.size) it.setLength(f.size) }
+            RockstarManifest.open(target, f)
         }
         val fileOf = pending.associate { (f, c) -> "${c.fileEntryId}:${c.chunkId}" to f }
         val total = build.bytes
@@ -149,7 +158,7 @@ internal class RockstarInstaller(
         handle.stage(DownloadStage.DOWNLOAD)
         handle.progress(have, total, "Downloading (${build.files.size} files)")
 
-        val queue = ConcurrentLinkedQueue(RockstarManifest.batches(pending.map { it.second }))
+        val queue = ConcurrentLinkedQueue(RockstarManifest.batches(RockstarManifest.inOrder(pending)))
         val failure = AtomicReference<Throwable?>(null)
         val pool = Executors.newFixedThreadPool(WORKERS, DownloadQueue.workerFactory("rockstar-dl"))
         val ledgerLock = Any()
@@ -177,6 +186,10 @@ internal class RockstarInstaller(
         while (!pool.awaitTermination(250, TimeUnit.MILLISECONDS)) Unit
         if (cancelled.get()) return null
         failure.get()?.let { throw it }
+        for (f in build.files) {
+            if (cancelled.get()) return null
+            RockstarManifest.close(RockstarManifest.inside(folder, f.path), f)
+        }
 
         handle.interruptible(false)
         handle.stage(DownloadStage.INSTALL, app.getString(R.string.stores_registering))

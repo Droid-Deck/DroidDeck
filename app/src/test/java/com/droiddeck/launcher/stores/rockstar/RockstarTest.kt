@@ -327,6 +327,33 @@ class RockstarTest {
         assertEquals(listOf(listOf("1", "2"), listOf("3"), listOf("4", "5")), batches.map { b -> b.map { it.chunkId } })
     }
 
+    @Test fun aNewFileTakesNoSpaceUntilItsDataArrives() {
+        val folder = java.nio.file.Files.createTempDirectory("rockstar-size").toFile()
+        try {
+            val target = java.io.File(folder, "x64a.rpf")
+            val file = RockstarFile("1", "9", "x64a.rpf", 12, "", emptyList())
+            RockstarManifest.open(target, file)
+            assertEquals(0L, target.length())
+            target.writeBytes("partial".toByteArray())
+            RockstarManifest.open(target, file)
+            assertEquals("partial", target.readText())
+            RockstarManifest.close(target, file)
+            assertEquals(12L, target.length())
+            target.writeBytes(ByteArray(40))
+            RockstarManifest.open(target, file)
+            assertEquals(12L, target.length())
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
+
+    @Test fun chunksOfAFileAreFetchedFromItsStart() {
+        val big = RockstarFile("1", "9", "big", 30, "", listOf(20L, 0L, 10L).map { RockstarChunk("1", "b$it", "", it, 10) })
+        val small = RockstarFile("2", "9", "small", 10, "", listOf(RockstarChunk("2", "s0", "", 0, 10)))
+        val pending = listOf(big, small).flatMap { f -> f.chunks.map { f to it } }
+        assertEquals(listOf("b0", "b10", "b20", "s0"), RockstarManifest.inOrder(pending).map { it.chunkId })
+    }
+
     @Test fun rosErrorsNameTheirCode() {
         val root = RockstarRos.parse("<Response><Status>0</Status><Error Code=\"AuthenticationFailed\" CodeEx=\"Ticket\"/></Response>")
         assertEquals("AuthenticationFailed", RockstarRos.first(root, "Error")!!.getAttribute("Code"))

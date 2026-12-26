@@ -1,8 +1,7 @@
 use std::collections::HashMap;
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use futures_util::stream::{self, StreamExt};
@@ -13,6 +12,7 @@ use super::demux::Demux;
 use super::manifest::{self, File};
 use super::service::{Downloads, Ownership};
 use crate::amazon::install::{cancelled, until_cancelled, Events, Stop};
+use crate::grow_write::{holes_supported, is_cancel, GrowFront};
 
 const SIGN_BATCH: usize = 200;
 const WINDOW: usize = 16;
@@ -258,6 +258,34 @@ pub fn run(req: &Request, cancel: &AtomicBool, events: &dyn Events) -> Result<Do
     done
 }
 
+struct Part {
+    file: std::fs::File,
+    front: GrowFront,
+}
+
+impl Part {
+    fn create(path: &Path, holes: bool) -> std::io::Result<Part> {
+        Ok(Part { file: std::fs::File::create(path)?, front: GrowFront::new(holes) })
+    }
+
+    fn write(&self, offset: u64, data: &[u8], cancel: &AtomicBool) -> std::io::Result<()> {
+        self.front.write_all_at(&self.file, offset, data, cancel)
+    }
+
+    fn finish(self, size: u64, cancel: &AtomicBool) -> std::io::Result<()> {
+        self.front.extend_to(&self.file, size, cancel)?;
+        self.file.sync_all()
+    }
+}
+
+fn unwritten(name: &str, e: std::io::Error) -> Stop {
+    if is_cancel(&e) {
+        Stop::Cancelled
+    } else {
+        Stop::Failed(format!("Could not write {name}: {e}"))
+    }
+}
+
 async fn install(req: &Request, cancel: &AtomicBool, events: &dyn Events) -> Result<Done, Stop> {
     let fail = Stop::Failed;
     events.status("Connecting to Ubisoft");
@@ -336,7 +364,8 @@ async fn install(req: &Request, cancel: &AtomicBool, events: &dyn Events) -> Res
         }
     };
 
-    let mut parts: HashMap<usize, Mutex<std::fs::File>> = HashMap::new();
+    let holes = holes_supported(&req.folder);
+    let mut parts: HashMap<usize, Part> = HashMap::new();
     let mut remaining: HashMap<usize, usize> = HashMap::new();
     let mut jobs = Vec::new();
     for &i in &pending {
@@ -346,9 +375,8 @@ async fn install(req: &Request, cancel: &AtomicBool, events: &dyn Events) -> Res
             std::fs::create_dir_all(parent).map_err(|e| Stop::Failed(e.to_string()))?;
         }
         let part = path.with_extension(format!("{}part", path.extension().map(|e| format!("{}.", e.to_string_lossy())).unwrap_or_default()));
-        let file = std::fs::File::create(&part).map_err(|e| Stop::Failed(format!("Could not write {}: {e}", f.name)))?;
-        file.set_len(f.size).map_err(|e| Stop::Failed(e.to_string()))?;
-        parts.insert(i, Mutex::new(file));
+        let part = Part::create(&part, holes).map_err(|e| Stop::Failed(format!("Could not write {}: {e}", f.name)))?;
+        parts.insert(i, part);
         remaining.insert(i, f.slices.len());
         for (si, s) in f.slices.iter().enumerate() {
             jobs.push(Job { file: i, slice: si, path: manifest::slice_path(bucketed, &slice_hash(s)) });
@@ -379,17 +407,12 @@ async fn install(req: &Request, cancel: &AtomicBool, events: &dyn Events) -> Res
             cancelled(cancel)?;
             let (fi, si, data) = r.map_err(fail)?;
             let s = &m.files[fi].slices[si];
-            {
-                let mut f = parts[&fi].lock().unwrap();
-                f.seek(SeekFrom::Start(s.offset)).and_then(|_| f.write_all(&data)).map_err(|e| Stop::Failed(format!("Could not write {}: {e}", m.files[fi].name)))?;
-            }
+            parts[&fi].write(s.offset, &data, cancel).map_err(|e| unwritten(&m.files[fi].name, e))?;
             progress.fetch_add(data.len() as u64, Ordering::Relaxed);
             let left = remaining.get_mut(&fi).unwrap();
             *left -= 1;
             if *left == 0 {
-                let f = parts.remove(&fi).unwrap().into_inner().unwrap();
-                f.sync_all().map_err(|e| Stop::Failed(e.to_string()))?;
-                drop(f);
+                parts.remove(&fi).unwrap().finish(m.files[fi].size, cancel).map_err(|e| unwritten(&m.files[fi].name, e))?;
                 let path = safe_path(&req.folder, &m.files[fi].name).map_err(fail)?;
                 let part = path.with_extension(format!("{}part", path.extension().map(|e| format!("{}.", e.to_string_lossy())).unwrap_or_default()));
                 std::fs::rename(&part, &path).map_err(|e| Stop::Failed(format!("Could not finish {}: {e}", m.files[fi].name)))?;
@@ -403,7 +426,7 @@ async fn install(req: &Request, cancel: &AtomicBool, events: &dyn Events) -> Res
     }
     for i in pending.iter().copied().filter(|i| m.files[*i].slices.is_empty()) {
         let path = safe_path(&req.folder, &m.files[i].name).map_err(fail)?;
-        parts.remove(&i);
+        parts.remove(&i).unwrap().finish(m.files[i].size, cancel).map_err(|e| unwritten(&m.files[i].name, e))?;
         let part = path.with_extension(format!("{}part", path.extension().map(|e| format!("{}.", e.to_string_lossy())).unwrap_or_default()));
         std::fs::rename(&part, &path).map_err(|e| Stop::Failed(e.to_string()))?;
         finished_files += 1;
@@ -499,6 +522,30 @@ mod tests {
         std::fs::remove_dir(&dir).unwrap();
         assert_eq!(before, (Ok(true), Ok(false)));
         assert_eq!(after, Err(Stop::Cancelled));
+    }
+
+    #[test]
+    fn a_part_only_grows_as_its_slices_arrive_where_files_cannot_keep_holes() {
+        let dir = std::env::temp_dir().join(format!("ubisoft-part-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("data.part");
+        let cancel = AtomicBool::new(false);
+        let part = Part::create(&path, false).unwrap();
+        let created = std::fs::metadata(&path).unwrap().len();
+        part.write(3, b"late", &cancel).unwrap();
+        part.write(0, b"abc", &cancel).unwrap();
+        let written = std::fs::metadata(&path).unwrap().len();
+        part.finish(9, &cancel).unwrap();
+        let data = std::fs::read(&path).unwrap();
+        let stopped = Part::create(&path, false).unwrap();
+        cancel.store(true, Ordering::SeqCst);
+        let stop = stopped.finish(1 << 40, &cancel).map_err(|e| unwritten("data", e));
+        let left = std::fs::metadata(&path).unwrap().len();
+        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_dir(&dir).unwrap();
+        assert_eq!((created, written), (0, 7));
+        assert_eq!(data, b"abclate\0\0");
+        assert_eq!((stop, left), (Err(Stop::Cancelled), 0));
     }
 
     #[test]

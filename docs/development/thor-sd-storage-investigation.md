@@ -583,6 +583,11 @@ which closed #3278:
   checks the cancel flag before the next write. Writes within 4 MiB of the
   current end go straight through, and concurrent writers to one file stay
   consistent.
+- Ubisoft downloads use the same bounded growth, and Rockstar downloads create
+  their files empty and fetch each file's chunks from its start. Both used to
+  set every file to its full size before the first byte arrived, which made the
+  card write the whole game as zeros while the app still showed the manifest
+  stage.
 - The Steam depot writer sorts and deduplicates each file's chunks without
   guaranteeing write order, since shared chunks and concurrent fetches can
   complete out of order. Pre-sizing and finalizing use the same bounded growth. Epic and EA use the
