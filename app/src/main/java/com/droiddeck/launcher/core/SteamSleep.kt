@@ -66,6 +66,16 @@ object SteamSleep {
         return true
     }
 
+    // Whether the session holds helpers and each of them has written its memory.
+    fun holds(): Boolean {
+        val control = control ?: return false
+        return synchronized(this) {
+            if (!sibling(control, "asleep").isFile) return@synchronized false
+            val pids = stillHeld(control)
+            pids.isNotEmpty() && pids.all { !answer(control, it).isNullOrEmpty() }
+        }
+    }
+
     // Wakes them and tells whether none is held any more, also when none was.
     fun awake(waitMs: Long): Boolean {
         wake(waitMs)
@@ -81,12 +91,13 @@ object SteamSleep {
     // Writing (an empty answer) or written (the size), and not read back yet. Any other answer, or none, holds nothing.
     private fun held(control: File, pid: Int): Boolean {
         if (!sibling(control, "hold.s$pid").isFile || sibling(control, "restored.s$pid").isFile) return false
-        val answer = try {
-            sibling(control, "ack.s$pid").readText().trim()
-        } catch (_: IOException) {
-            return false
-        }
-        return answer.isEmpty() || (answer.toLongOrNull() ?: 0) > 0
+        return answer(control, pid)?.let { it.isEmpty() || (it.toLongOrNull() ?: 0) > 0 } ?: false
+    }
+
+    private fun answer(control: File, pid: Int): String? = try {
+        sibling(control, "ack.s$pid").readText().trim()
+    } catch (_: IOException) {
+        null
     }
 
     private fun sibling(control: File, suffix: String) = File(control.parentFile, "${control.name}.$suffix")
