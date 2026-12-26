@@ -77,8 +77,8 @@ internal object HumbleApi {
 
     internal fun requireAccepted(answer: Answer, what: String, signedOut: () -> Boolean) {
         if (answer.ok) return
-        if (answer.code == 401 || (answer.code == 403 && !answer.challenged && signedOut())) throw SessionExpired()
-        if (answer.code == 403) throw IllegalStateException("Humble answered ${answer.described} for $what")
+        if (!answer.challenged && (answer.code == 401 || (answer.code == 403 && signedOut()))) throw SessionExpired()
+        if (answer.challenged || answer.code == 403) throw IllegalStateException("Humble answered ${answer.described} for $what")
     }
 
     private fun signedOut(context: Context): Boolean = HumbleAuth.check(context).let { it.reached && it.email == null }
@@ -119,17 +119,19 @@ internal object HumbleApi {
     internal fun retried(name: String, id: () -> String, forget: () -> Unit, call: (String) -> Answer, read: (Answer) -> JSONObject?): JSONObject {
         val first = call(id())
         if (first.ok || first.challenged) read(first)?.let { return it }
+        if (first.challenged) throw actionFailed(name, first)
         forget()
         val fresh = try { id() } catch (e: IllegalStateException) {
-            if (!first.ok) read(first)
-            throw e
+            if (first.ok || first.code == 0) throw e
+            read(first)
+            throw actionFailed(name, first, e)
         }
         val answer = call(fresh)
         return read(answer) ?: throw actionFailed(name, answer)
     }
 
-    internal fun actionFailed(name: String, answer: Answer) =
-        IllegalStateException("Humble action $name failed" + if (answer.ok || answer.code == 0) "" else " (${answer.described})")
+    internal fun actionFailed(name: String, answer: Answer, cause: Throwable? = null) =
+        IllegalStateException("Humble action $name failed" + if (answer.ok || answer.code == 0) "" else " (${answer.described})", cause)
 
     private fun multipart(fields: List<Pair<String, String>>): Pair<ByteArray, String> {
         val boundary = "----DroidDeck" + UUID.randomUUID().toString().replace("-", "")

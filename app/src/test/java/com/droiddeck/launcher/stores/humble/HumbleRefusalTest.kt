@@ -63,14 +63,19 @@ class HumbleRefusalTest {
 
     @Test fun aSignOutIsSeenWhenTheActionCannotBeLookedUpAgain() {
         assertThrows(HumbleApi.SessionExpired::class.java) { run(listOf(HumbleApi.Answer(403, "")), listOf("old", null), signedOut = true) }
-        assertEquals("Humble action not found", assertThrows(IllegalStateException::class.java) { run(listOf(HumbleApi.Answer(500, "")), listOf("old", null)) }.message)
+        val failed = assertThrows(IllegalStateException::class.java) { run(listOf(HumbleApi.Answer(500, "")), listOf("old", null)) }
+        assertEquals("Humble action search failed (500)", failed.message)
+        assertEquals("Humble action not found", failed.cause?.message)
     }
 
     @Test fun aBrowserCheckKeepsTheActionThatWorks() {
-        val used = mutableListOf<String>()
-        assertEquals("Humble answered 403 (browser check) for the library",
-            assertThrows(IllegalStateException::class.java) { run(listOf(HumbleApi.Answer(403, "", challenged = true)), used = used) }.message)
-        assertEquals(listOf("old"), used)
+        for (code in listOf(401, 403, 429, 503)) {
+            val used = mutableListOf<String>()
+            val e = assertThrows(IllegalStateException::class.java) { run(listOf(HumbleApi.Answer(code, "", challenged = true)), signedOut = true, used = used) }
+            assertFalse(e is HumbleApi.SessionExpired)
+            assertEquals("Humble answered $code (browser check) for the library", e.message)
+            assertEquals(listOf("old"), used)
+        }
     }
 
     @Test fun anotherRefusalKeepsItsStatusForTheFinalError() {
@@ -88,7 +93,7 @@ class HumbleRefusalTest {
     }
 
     @Test fun aChallengedSessionCheckSaysNothingAboutTheSignIn() {
-        assertFalse(HumbleAuth.read(HumbleApi.Answer(403, "", challenged = true)).reached)
+        for (code in listOf(401, 403)) assertFalse(HumbleAuth.read(HumbleApi.Answer(code, "", challenged = true)).reached)
         assertTrue(HumbleAuth.read(HumbleApi.Answer(401, "")).reached)
         assertEquals("a@b.c", HumbleAuth.read(HumbleApi.Answer(200, """{"active":true,"identity":{"traits":{"email":"a@b.c"}}}""")).email)
     }
