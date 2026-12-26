@@ -984,7 +984,14 @@ class KeyboardWatcher(threading.Thread):
             failures += 1
             time.sleep(min(2 * failures, 10))
 
+    @staticmethod
+    def wait_for_pages():
+        """Until the session, which holds Steam's pages while a game is in front, lets them answer again."""
+        while os.path.exists("/tmp/.dd-zram.asleep"):
+            time.sleep(0.25)
+
     def watch(self):
+        self.wait_for_pages()
         targets = [t for t in cdp_targets(self.agent_dir)
                    if t.get("title") == "SharedJSContext" and t.get("webSocketDebuggerUrl")]
         if not targets:
@@ -997,6 +1004,7 @@ class KeyboardWatcher(threading.Thread):
             self.attached = True
             installed = time.monotonic()
             while True:
+                self.wait_for_pages()
                 wait = min(KEYBOARD_ROUTE_SECONDS, KEYBOARD_CHECK_SECONDS)
                 if not ws.buffer and not select.select([ws.s], [], [], wait)[0]:
                     if time.monotonic() - installed >= KEYBOARD_CHECK_SECONDS:

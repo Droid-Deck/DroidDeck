@@ -28,6 +28,19 @@ class SteamSleepTest {
         assertFalse(file("resume").exists())
     }
 
+    @Test fun `held helpers count once all of them have written their memory`() {
+        session()
+        file("asleep").writeText("12 13")
+        for (pid in 12..13) file("hold.s$pid").writeText("4 0")
+        file("ack.s12").writeText("4096")
+        file("ack.s13").writeText("")
+        assertFalse(SteamSleep.holds())
+        file("ack.s13").writeText("4096")
+        assertTrue(SteamSleep.holds())
+        file("asleep").delete()
+        assertFalse(SteamSleep.holds())
+    }
+
     @Test fun `showing Steam beside the game wakes it and marks it wanted until released`() {
         session()
         file("asleep").writeText("12")

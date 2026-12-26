@@ -1921,6 +1921,19 @@ case $mode in
             _dd_sleep_from=
             return 0
           fi
+          # droiddeck-steam-compat: so much arrives for them that they would soon wake again. Try again in ten minutes.
+          if [ -e /tmp/.dd-zram.loud ]; then
+            rm -f /tmp/.dd-zram.loud
+            _dd_sleep_from=$((SECONDS + 600 - ${DD_STEAM_SLEEP_AFTER:-60}))
+            return 0
+          fi
+          # droiddeck-steam-compat first stops what the client would keep sending them, and removes the file.
+          if [ "$_dd_quiet" != "$_dd_sleep_from" ]; then
+            _dd_quiet=$_dd_sleep_from
+            : > /tmp/.dd-zram.quiet
+            return 0
+          fi
+          [ ! -e /tmp/.dd-zram.quiet ] || [ $((SECONDS - _dd_sleep_from)) -ge $((${DD_STEAM_SLEEP_AFTER:-60} + 15)) ] || return 0
           # The count comes first: a wake from the marker on moves it, and what is asked below is then out of date.
           { read -r _count < /tmp/.dd-zram.resume; } 2>/dev/null || :
           [[ $_count =~ ^[0-9]+$ ]] || return 0
@@ -2028,8 +2041,8 @@ case $mode in
         _dd_rest=0 _dd_rest_until=0 _dd_rest_available=0
         _dd_game=0 _dd_launch_poll_until=0
         _dd_store_apps= _dd_store_from=0 _dd_store_step=0 _dd_store_pid= _dd_store_asked=-30 _dd_store_by= _dd_store_why= _dd_store_off= _dd_file=-1
-        _dd_slept= _dd_sleep_from=
-        rm -f /tmp/.dd-zram.asleep
+        _dd_slept= _dd_sleep_from= _dd_quiet=
+        rm -f /tmp/.dd-zram.asleep /tmp/.dd-zram.loud /tmp/.dd-zram.quiet
         while kill -0 "$dd_session_pid" 2>/dev/null; do
           dd_memory_tick
           dd_memory_poll_interval
