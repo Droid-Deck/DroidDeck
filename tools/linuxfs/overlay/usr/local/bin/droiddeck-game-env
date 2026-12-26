@@ -1607,21 +1607,7 @@ def seed_install_guards(prefix, guards_for, env=None, recorded=False):
     try:
         with reg.open(encoding="utf-8", errors="surrogateescape", newline="") as source:
             staged = stage_registry(reg, [*source, *blocks])
-        if not recorded:
-            swap_registry(reg, staged, seen, env)
-            return True
-        record = Path(prefix) / EA_GUARDS
-        before = record.read_bytes() if record.is_file() else None
-        kept = [entry for entry in seeded_ea_guards(prefix) if entry[:2] not in [new[:2] for new in seeded]]
-        write_ea_guards(prefix, json.dumps(kept + seeded).encode("utf-8"))
-        try:
-            swap_registry(reg, staged, seen, env)
-        except OSError:
-            if before is None:
-                forget_ea_guards(prefix)
-            else:
-                write_ea_guards(prefix, before)
-            raise
+        swap_registry(reg, staged, seen, env, seeded if recorded else ())
         return True
     except OSError as error:
         if staged:
@@ -1635,7 +1621,7 @@ def registry_state(reg):
     return st.st_ino, st.st_size, st.st_mtime_ns
 
 
-def swap_registry(reg, staged, seen, env=None):
+def swap_registry(reg, staged, seen, env=None, seeded=()):
     lock = prefix_lock(reg.parent.parent)
     try:
         if _wineserver_running(reg.parent, env):
@@ -1644,13 +1630,32 @@ def swap_registry(reg, staged, seen, env=None):
             raise OSError("registry waits for a repair")
         if registry_state(reg) != seen:
             raise OSError("registry changed meanwhile")
-        staged.replace(reg)
+        if seeded:
+            replace_with_guards(reg, staged, seeded)
+        else:
+            staged.replace(reg)
     except OSError:
         staged.unlink(missing_ok=True)
         raise
     finally:
         if lock is not None:
             os.close(lock)
+
+
+def replace_with_guards(reg, staged, seeded):
+    prefix = reg.parent
+    record = prefix / EA_GUARDS
+    before = record.read_bytes() if record.is_file() else None
+    kept = [entry for entry in seeded_ea_guards(prefix) if entry[:2] not in [new[:2] for new in seeded]]
+    write_ea_guards(prefix, json.dumps(kept + seeded).encode("utf-8"))
+    try:
+        staged.replace(reg)
+    except OSError:
+        if before is None:
+            forget_ea_guards(prefix)
+        else:
+            write_ea_guards(prefix, before)
+        raise
 
 
 def stage_registry(reg, lines):
@@ -3904,6 +3909,8 @@ def main():
             components = win_components(prefix_path, app_id, command[0], effective_env, command[2] if len(command) > 2 else None)
         if not prefix_path or not (Path(prefix_path) / "pfx" / HIVE_REPAIR).exists():
             break
+    if not settled:
+        print("droiddeck-game-env: Windows components skipped, the registry still waits for a repair", file=sys.stderr)
     prepared = components is not None
     if prefix_path and command:
         heal_prefix(prefix_path, command[0], effective_env)

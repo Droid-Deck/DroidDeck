@@ -2710,6 +2710,31 @@ class GameEnvironmentTest(unittest.TestCase):
                     self.assertEqual(record.read_bytes() if record.exists() else None, before)
                     self.assertEqual(list(Path(tmp).glob("*.droiddeck-tmp")), [])
 
+    def test_a_rejected_ea_marker_write_keeps_the_record_a_repair_put_back_meanwhile(self):
+        guards = [("HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\EA Desktop", "InstallSuccessful", "true")]
+        stage = MODULE["stage_registry"]
+        repaired = b'WINE REGISTRY Version 2\n\n[Software\\\\New] 1\n"x"="1"\n'
+        restored = json.dumps([["software\\other", "value", "1"]]).encode()
+        for before in (None, b"[]"):
+            with self.subTest(before=before), tempfile.TemporaryDirectory() as tmp:
+                reg = Path(tmp) / "system.reg"
+                record = Path(tmp) / MODULE["EA_GUARDS"]
+                reg.write_bytes(b"WINE REGISTRY Version 2\n")
+                if before is not None:
+                    record.write_bytes(before)
+
+                def repaired_meanwhile(path, lines):
+                    staged = stage(path, lines)
+                    reg.write_bytes(repaired)
+                    record.write_bytes(restored)
+                    return staged
+
+                with patch.dict(MODULE["seed_install_guards"].__globals__, stage_registry=repaired_meanwhile), \
+                        contextlib.redirect_stderr(io.StringIO()):
+                    self.assertFalse(MODULE["seed_ea_install_guards"](tmp, guards))
+                self.assertEqual(repaired, reg.read_bytes())
+                self.assertEqual(restored, record.read_bytes())
+
     def test_ea_markers_do_not_replace_a_registry_that_was_written_meanwhile(self):
         guards = [("HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\EA Desktop", "InstallSuccessful", "true")]
         stage = MODULE["stage_registry"]
