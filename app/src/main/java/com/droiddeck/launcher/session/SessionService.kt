@@ -120,6 +120,7 @@ class SessionService : Service() {
     private var suspendOperationPending = false
     private var pipTask = false
     private var suspendAttemptFailed = false
+    private var refreezeAudioOnly = false
     private val resumeRecovery = SuspendRecovery()
     private val retryResume = Runnable { updateSuspendPolicy() }
     private var freezePending = false
@@ -297,6 +298,7 @@ class SessionService : Service() {
             ACTION_ACTIVITY_VISIBLE -> {
                 if (!SessionState.pipActive) pipTask = false
                 activityVisible = true
+                automaticSave?.onReturn()
                 browserHandoff.sessionShown()
                 activityDisplayId = intent.getIntExtra(EXTRA_ACTIVITY_DISPLAY_ID, activityDisplayId)
                 sessionDisplayId = intent.getIntExtra(EXTRA_DISPLAY_ID, sessionDisplayId)
@@ -425,7 +427,11 @@ class SessionService : Service() {
             return START_NOT_STICKY
         }
         SessionState.mode = intent?.getStringExtra(EXTRA_MODE) ?: MODE_STEAM
-        snapshotSaved = false
+        savedSlot = null
+        automaticSave = null
+        autoSaveBlockedThisSession = false
+        SessionState.autoThawSlot = null
+        SessionSnapshots.clearFrames()
         thawCancelled = false
         val thaw = intent?.getBooleanExtra(EXTRA_RESTORE_SNAPSHOT, false) == true && SessionState.mode == MODE_STEAM
         val thawSlot = if (thaw) intent?.getStringExtra(EXTRA_SNAPSHOT_SLOT) else null
@@ -470,6 +476,7 @@ class SessionService : Service() {
         suspendOperationPending = false
         freezePending = false
         suspendAttemptFailed = false
+        refreezeAudioOnly = false
         resumeRecovery.reset()
         mainHandler.removeCallbacks(retryResume)
         suspendController = null
@@ -523,7 +530,7 @@ class SessionService : Service() {
                 // where the generation is taken: an older generation's startup thread can no longer clear a newer session's record
                 com.droiddeck.launcher.gpu.VkBridgeComponent.newSession()
                 synchronized(saveStateLock) {
-                    snapshotSaved = false
+                    savedSlot = null
                     ++sessionGen
                 }
             }
@@ -1162,8 +1169,7 @@ class SessionService : Service() {
             }
             val program = programStatus(sessionRoot)
             Log.i(TAG, "session ended: $status" + if (program != null) " (program $program)" else "")
-            // saved to storage: its processes were ended on purpose. ddsnap ends them before the save is in
-            // place, so a session that ends while it saves is stopped once the save has reported.
+            // A committed dump ends the processes before reporting success.
             val code = program ?: status ?: -1
             // read together: a save that ends clears both under this lock, so no half of that is seen here
             val deferred: Boolean
@@ -2068,7 +2074,8 @@ class SessionService : Service() {
     // Set when a thaw's Cancel was accepted (main thread); cleared as the next session starts
     @Volatile private var thawCancelled = false
     // Set once the session's processes were saved and ended: their exit is the session's normal end
-    @Volatile private var snapshotSaved = false
+    @Volatile private var savedSlot: String? = null
+    private val snapshotSaved get() = savedSlot != null
     @Volatile private var snapshotSaving = false
     // How the session's process ended while a save was under way (main thread)
     private var exitDuringSave: Int? = null
@@ -2076,8 +2083,42 @@ class SessionService : Service() {
     @Volatile private var savingGen = 0
     private val saveStateLock = Any()
 
-    private fun saveSnapshot() {
+    internal class AutomaticSave(val slot: String) {
+        val control = SessionSnapshots.SaveControl()
+        @Volatile private var returned = false
+
+        fun onReturn() {
+            returned = true
+            control.cancelActiveSave()
+        }
+
+        fun blocksRetry(failure: SessionSnapshots.Failure?) = failure?.final == true && !control.cancelled
+
+        enum class Outcome { STOP, THAW, RESUME, REFREEZE, WAKE_FAILED }
+
+        fun outcome(
+            failure: SessionSnapshots.Failure?, visible: Boolean,
+            guestLost: Boolean = false, restoreOutstanding: Boolean = false,
+        ): Outcome = when {
+            guestLost || restoreOutstanding -> Outcome.WAKE_FAILED
+            failure == null && returned && visible -> Outcome.THAW
+            failure == null || !failure.untouched -> Outcome.STOP
+            visible -> Outcome.RESUME
+            else -> Outcome.REFREEZE
+        }
+    }
+
+    @Volatile private var automaticSave: AutomaticSave? = null
+    internal var autoSaveBlockedThisSession = false
+        private set
+
+    private fun saveSnapshot() = saveSnapshot(automatic = false)
+
+    internal fun saveSnapshot(automatic: Boolean, slotOverride: String? = null) {
         if (!SessionState.running || !SessionState.snapshotsOn || snapshotSaving) return
+        val controller = suspendController
+        if (automatic && (autoSaveBlockedThisSession || hasVisibleSurface || !SessionState.suspended ||
+            suspendOperationPending || controller == null || SessionState.resumeFailed || SessionState.closing)) return
         if (SessionState.closing) {
             SessionSnapshots.pendingFrame = null
             SessionState.snapshotFailure = "the session is closing"
@@ -2094,89 +2135,147 @@ class SessionService : Service() {
             else focusedApp.takeIf { it != STEAM_UI_APP }?.toString()
         val noRelay = SessionPaths.file(SessionSnapshots.NO_RELAY)?.isFile == true
         val noShim = SessionPaths.file(SessionSnapshots.NO_VKSHIM)?.isFile == true
-        val thawed = restoreFrom?.id
-        // A thawed session frozen again takes the place of what it was thawed from; a new session gets a
-        // slot of its own.
-        val slot = thawed ?: SessionSnapshots.newSlot()
+        val slot = slotOverride ?: restoreFrom?.takeIf { it.auto == automatic }?.id ?: SessionSnapshots.newSlot()
         val inputDir = SessionState.fakeInputDir
-        // the picture taken for this save, and only for it: a save that fails leaves none behind for the next
-        val frame = SessionSnapshots.pendingFrame
-        SessionSnapshots.pendingFrame = null
+        val frame = SessionSnapshots.takeFrame()
         val keyboardLayout = com.droiddeck.launcher.input.GuestLayout.active?.save()
-        // the processes end before the save is in place: the activity waits for it, then leaves as the card
-        com.droiddeck.launcher.ui.FrozenHandoff.freezing(slot)
-        snapshotSaving = true
+        val background = if (automatic) AutomaticSave(slot) else null
+        val control = background?.control ?: SessionSnapshots.SaveControl()
+        val saveLock = if (automatic) runCatching {
+            getSystemService(PowerManager::class.java)?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DroidDeck:snapshot")
+                ?.apply { acquire(12 * 60_000L) }
+        }.onFailure { Log.w(TAG, "could not hold the CPU for the save", it) }.getOrNull() else null
+        if (background == null) com.droiddeck.launcher.ui.FrozenHandoff.freezing(slot)
+        automaticSave = background
         savingGen = gen
+        snapshotSaving = true
         exitDuringSave = null
         SessionState.snapshotProgress = 0f
         SessionState.snapshotSealed = false
+        SessionState.automaticSnapshot = automatic
         SessionState.savingSnapshot = true
-        val progress = { done: Float -> mainHandler.post { SessionState.snapshotProgress = done }; Unit }
-        Thread({
-            // A sleeping session's threads are held (and its memory possibly written out) by the sleep's
-            // own helper, which the dump cannot stop them through: wake it first.
-            val asleep = { SessionState.suspended || SessionState.resuming || SessionState.suspending }
-            if (asleep()) {
-                mainHandler.post { resumeSession() }
-                val until = android.os.SystemClock.elapsedRealtime() + 30_000
-                while (asleep() && android.os.SystemClock.elapsedRealtime() < until) Thread.sleep(100)
-            }
-            // The same holds for Steam's web helpers while their memory is in storage beside a game.
-            com.droiddeck.launcher.core.SteamSleep.keepAwake(true, by = "save")
-            val steamAwake = com.droiddeck.launcher.core.SteamSleep.awake(SAVE_STEAM_WAKE_MS)
-            // A process that ends while it is being saved fails the save; the session goes on (its GPU state
-            // built again), so a second attempt usually gets it.
-            // The activity waits on the hand-off until this thread reports the end of the save, whatever it was.
-            val failure = when {
-                noRelay -> SessionSnapshots.Failure("the session's display relay did not start", untouched = true)
-                noShim -> SessionSnapshots.Failure("the session's Vulkan programs run without the snapshot shim", untouched = true)
-                asleep() -> SessionSnapshots.Failure("the session did not wake up", untouched = true)
-                !steamAwake -> SessionSnapshots.Failure("Steam's memory did not come back from storage", untouched = true)
-                // ddsnap takes the guest's preloaded processes, not only this session's
-                gen != sessionGen || !SessionState.running -> SessionSnapshots.Failure("the session ended", untouched = true)
-                else -> {
-                    synchronized(saveStateLock) { if (gen == sessionGen) snapshotSaved = true }
-                    runCatching {
-                        SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress, frame, keyboardLayout)?.let { first ->
-                            if (first.final || gen != sessionGen || !SessionState.running) first
-                            else SessionSnapshots.retried(first, SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress, frame, keyboardLayout, again = true))
-                        }
-                    }.getOrElse { e ->
-                        Log.w(TAG, "saving the session failed", e)
-                        SessionSnapshots.Failure(e.message ?: e.javaClass.simpleName, untouched = false)
-                    }
+        if (automatic) refreshNotification()
+        val progress = { done: Float -> mainHandler.post { if (gen == sessionGen) SessionState.snapshotProgress = done }; Unit }
+
+        fun save(again: Boolean) = SessionSnapshots.save(
+            this, slot, root, spawnSession, gameId, null, inputDir, progress, frame, keyboardLayout,
+            again = again, auto = automatic, control = control,
+        )
+
+        fun attempt(awake: Boolean): SessionSnapshots.Failure? {
+            if (noRelay) return SessionSnapshots.Failure("the session's display relay did not start", untouched = true, final = true)
+            if (noShim) return SessionSnapshots.Failure("the session's Vulkan programs run without the snapshot shim", untouched = true, final = true)
+            if (!awake) return SessionSnapshots.Failure("the session did not wake up", untouched = true)
+            if (!automatic) {
+                val asleep = { SessionState.suspended || SessionState.resuming || SessionState.suspending }
+                if (asleep()) {
+                    mainHandler.post { if (gen == sessionGen) resumeSession() }
+                    val until = SystemClock.elapsedRealtime() + 30_000
+                    while (asleep() && gen == sessionGen && SystemClock.elapsedRealtime() < until) Thread.sleep(100)
+                    if (asleep()) return SessionSnapshots.Failure("the session did not wake up", untouched = true)
                 }
             }
-            com.droiddeck.launcher.core.SteamSleep.keepAwake(false, by = "save")
-            // tells the activity and the launcher this session left as a frozen card, for their hand-off
-            if (failure == null) com.droiddeck.launcher.ui.FrozenHandoff.frozen(slot) else com.droiddeck.launcher.ui.FrozenHandoff.failed()
-            if (failure?.untouched == false) SessionSnapshots.clearFailedStage(this)
+            if (control.cancelled) return SessionSnapshots.Failure("save cancelled", untouched = true)
+            com.droiddeck.launcher.core.SteamSleep.keepAwake(true, by = "save")
+            if (!com.droiddeck.launcher.core.SteamSleep.awake(SAVE_STEAM_WAKE_MS))
+                return SessionSnapshots.Failure("Steam's memory did not come back from storage", untouched = true)
+            if (gen != sessionGen || !SessionState.running) return SessionSnapshots.Failure("the session ended", untouched = true)
+            val first = save(again = false) ?: return null
+            if (automatic || first.final || control.cancelled || control.committed || gen != sessionGen || !SessionState.running) return first
+            return SessionSnapshots.retried(first, save(again = true))
+        }
+
+        var refreezing = false
+        fun releaseSaveLock() {
+            runCatching { saveLock?.takeIf { it.isHeld }?.release() }
+        }
+
+        fun finish(failure: SessionSnapshots.Failure?, awake: Boolean) {
+            synchronized(saveStateLock) {
+                if (savingGen != gen) return
+                if (gen == sessionGen && failure == null) savedSlot = slot
+                snapshotSaving = false
+                automaticSave = null
+                SessionState.savingSnapshot = false
+                SessionState.automaticSnapshot = false
+            }
+            if (gen != sessionGen || !SessionState.running) return
             SessionState.snapshotFailure = failure?.why
             SessionState.snapshotSaves++
-            mainHandler.post {
-                synchronized(saveStateLock) {
-                    snapshotSaving = false
-                    if (failure != null && gen == sessionGen) snapshotSaved = false
+            val exited = exitDuringSave
+            exitDuringSave = null
+            if (background != null) {
+                if (background.blocksRetry(failure)) autoSaveBlockedThisSession = true
+                if (failure != null && exited != null) return stopSession(exited, gen)
+                val lost = !awake && controller?.guestLost == true
+                val outstanding = !awake && controller?.restoreOutstanding == true
+                when (background.outcome(failure, hasVisibleSurface, lost, outstanding)) {
+                    AutomaticSave.Outcome.WAKE_FAILED -> {
+                        SessionState.suspended = true
+                        SessionState.resumeFailed = true
+                        SessionState.resumeFailures++
+                        if (lost) autoSaveBlockedThisSession = true
+                        if (hasVisibleSurface) resumeSession(panelVisible = false)
+                    }
+                    AutomaticSave.Outcome.STOP -> stopSession(0, gen)
+                    AutomaticSave.Outcome.THAW -> {
+                        SessionState.autoThawSlot = background.slot
+                        stopSession(0, gen)
+                    }
+                    AutomaticSave.Outcome.RESUME -> resumeSession(panelVisible = false)
+                    AutomaticSave.Outcome.REFREEZE -> {
+                        SessionState.suspended = false
+                        suspendAttemptFailed = false
+                        refreezing = updateSuspendPolicy(onRefrozen = ::releaseSaveLock)
+                    }
                 }
-                SessionState.savingSnapshot = false
-                val exited = exitDuringSave
-                exitDuringSave = null
-                if (failure != null) {
-                    Toast.makeText(this, getString(R.string.snapshot_save_failed, failure.why), Toast.LENGTH_LONG).show()
-                    // the dump ends what it stopped even when it fails: the session cannot go on. One that
-                    // failed before the dump began left the session as it was.
-                    if (!failure.untouched && gen == sessionGen && SessionState.running) stopSession(0, gen)
-                    else if (exited != null) stopSession(exited, gen)
-                } else if (gen == sessionGen && SessionState.running) {
-                    // the frozen picture stays up for its closing flourish before the session's screen goes
-                    SessionState.snapshotSealed = true
-                    mainHandler.postDelayed({
-                        if (gen == sessionGen && SessionState.running) stopSession(0, gen)
-                        SessionState.snapshotSealed = false
-                    }, SNAPSHOT_SEALED_MS)
-                }
+                if (SessionState.running) refreshNotification()
+            } else if (failure != null) {
+                Toast.makeText(this, getString(R.string.snapshot_save_failed, failure.why), Toast.LENGTH_LONG).show()
+                if (!failure.untouched) stopSession(0, gen)
+                else if (exited != null) stopSession(exited, gen)
+            } else {
+                SessionState.snapshotSealed = true
+                mainHandler.postDelayed({
+                    if (gen == sessionGen && SessionState.running) stopSession(0, gen)
+                    SessionState.snapshotSealed = false
+                }, SNAPSHOT_SEALED_MS)
             }
-        }, "snapshot-save").start()
+        }
+
+        fun runSave(awake: Boolean) {
+            Thread({
+                val failure = try {
+                    attempt(awake)
+                } catch (e: Exception) {
+                    Log.w(TAG, "saving the session failed", e)
+                    SessionSnapshots.Failure(e.message ?: e.javaClass.simpleName, untouched = !control.committed)
+                } finally {
+                    com.droiddeck.launcher.core.SteamSleep.keepAwake(false, by = "save")
+                }
+                try {
+                    if (!automatic) {
+                        if (failure == null) com.droiddeck.launcher.ui.FrozenHandoff.frozen(slot)
+                        else com.droiddeck.launcher.ui.FrozenHandoff.failed()
+                    }
+                    if (failure?.untouched == false && gen == sessionGen) SessionSnapshots.clearFailedStage(this)
+                } finally {
+                    mainHandler.post {
+                        try {
+                            finish(failure, awake)
+                        } finally {
+                            if (!refreezing) releaseSaveLock()
+                        }
+                    }
+                }
+            }, "snapshot-save").start()
+        }
+
+        if (automatic) {
+            // The panel stays paused and the sleep tokens stay held until the save has an outcome.
+            components.forEach { (it as? RumbleComponent)?.quiet(true) }
+            checkNotNull(controller).resume(readBack = false, resumeAudioOnWake = false, completion = ::runSave)
+        } else runSave(true)
     }
 
     private fun teardown(prootPid: Int, expectedStartTime: Long? = null, workerSession: Int = guestWorkerSession) {
@@ -2571,6 +2670,7 @@ class SessionService : Service() {
         SteamGameProcess.windowOpen(gameId, com.droiddeck.launcher.agent.AgentGuest.focus(this))
 
     private fun resumeSession(panelVisible: Boolean = true, restartRecovery: Boolean = true) {
+        automaticSave?.onReturn()
         // An explicit resume restarts the pacing; an automatic one (XR visibility, a queued launch) only marks a
         // request when an attempt is due, so an exhausted budget leaves the paused overlay idle.
         if (resumeRecovery.request(restartRecovery, SystemClock.elapsedRealtime()) && SessionState.suspended) {
@@ -2773,7 +2873,16 @@ class SessionService : Service() {
     }
 
     private fun updateSuspendPolicy() {
-        if (!SessionState.running) return
+        updateSuspendPolicy(null)
+    }
+
+    private fun updateSuspendPolicy(onRefrozen: (() -> Unit)?): Boolean {
+        val refreeze = onRefrozen != null
+        if (!SessionState.running) return false
+        automaticSave?.let {
+            if (hasVisibleSurface) it.onReturn()
+            return false
+        }
         val hidden = !hasVisibleSurface && !SessionState.closing
         val downloadsBlockingSuspend = (downloadsKeepAwake() || downloadFirstPollPending) && hidden && !suspendDownloadNow
         if (suspendPolicy == SessionPrefs.SUSPEND_MANUAL && hidden && !downloadsBlockingSuspend) {
@@ -2781,7 +2890,7 @@ class SessionService : Service() {
         } else if (!hidden && !SessionState.suspended) {
             manualPauseRequested = false
         }
-        val controller = suspendController ?: return
+        val controller = suspendController ?: return false
         if (downloadsBlockingSuspend && !manualHold) acquireLocks()
         val steamPause = SessionState.mode == MODE_STEAM && (manualHold || !downloadsBlockingSuspend && when (suspendPolicy) {
             SessionPrefs.SUSPEND_AUTO, SessionPrefs.SUSPEND_NATIVE -> hidden
@@ -2795,7 +2904,7 @@ class SessionService : Service() {
             prepareNativeSleep()
         }
         val prepared = SessionState.mode != MODE_STEAM || nativeSleepReady
-        val shouldSuspend = steamSleepToken != null || (manualHold && prepared) || when (suspendPolicy) {
+        val shouldSuspend = refreeze || steamSleepToken != null || (manualHold && prepared) || when (suspendPolicy) {
             SessionPrefs.SUSPEND_AUTO -> hidden && prepared && !downloadsBlockingSuspend
             SessionPrefs.SUSPEND_NATIVE -> hidden && nativeSleepReady && !downloadsBlockingSuspend
             SessionPrefs.SUSPEND_MANUAL -> manualPauseRequested && prepared && !downloadsBlockingSuspend
@@ -2811,9 +2920,9 @@ class SessionService : Service() {
         // A session still held after a failed suspend or resume is released by paced resumes, whatever clears or
         // sets the latch; only an explicit resume (resumeSession) restarts the pacing.
         val held = SessionState.suspended && SessionState.resumeFailed && !shouldSuspend
-        if (!suspendOperationPending && resumeRecovery.holds(held, SystemClock.elapsedRealtime())) return
+        if (!suspendOperationPending && resumeRecovery.holds(held, SystemClock.elapsedRealtime())) return false
         val recovering = suspendAttemptFailed && held
-        if (suspendOperationPending || (suspendAttemptFailed && !recovering) || shouldSuspend == SessionState.suspended) return
+        if (suspendOperationPending || (suspendAttemptFailed && !recovering) || shouldSuspend == SessionState.suspended) return false
         val gen = sessionGen
         suspendOperationPending = true
         SessionEvents.record(if (shouldSuspend) "session.suspend_requested" else "session.resume_requested", mapOf(
@@ -2828,15 +2937,18 @@ class SessionService : Service() {
             freezeCancelled = false
             val freezeSteamToken = steamSleepToken
             val freezeNativeToken = nativeSleepToken
-            val pageOut = steamSleepToken != null || nativeSleepToken != null || !activityVisible || !screenOn
-            controller.freeze(pageOut = pageOut, spill = pageOut && SessionPrefs.diskSpill(this)) { success ->
+            val pageOut = refreeze || steamSleepToken != null || nativeSleepToken != null || !activityVisible || !screenOn
+            controller.freeze(
+                pageOut = pageOut, spill = pageOut && SessionPrefs.diskSpill(this), resumeAudioOnFailure = !refreeze,
+            ) { success ->
                 val rollbackPending = !success && controller.rollbackPending
-                mainHandler.post {
-                    if (gen != sessionGen || !SessionState.running) return@post
+                fun finishFreeze() {
+                    if (gen != sessionGen || !SessionState.running) return
                     SessionState.suspending = false
                     suspendOperationPending = false
                     freezePending = false
                     if (success) {
+                        refreezeAudioOnly = false
                         SessionState.suspended = true
                         updateBridgeNoFramePauseState()
                         SessionState.resumeFailed = false
@@ -2856,16 +2968,24 @@ class SessionService : Service() {
                             SessionState.manualPause = false
                             Log.w(TAG, "could not confirm that the session stopped")
                         }
-                        // Some processes are still held: only a resume can release them.
-                        if (rollbackPending) {
+                        // A hidden save also leaves the audio and microphone held until a normal resume.
+                        if (rollbackPending || refreeze) {
+                            refreezeAudioOnly = refreeze && !rollbackPending
                             SessionState.suspended = true
                             updateBridgeNoFramePauseState()
-                            SessionState.resumeFailed = true
-                            Log.w(TAG, "could not return the session to running after the suspend failed")
+                            SessionState.resumeFailed = rollbackPending
+                            if (rollbackPending) Log.w(TAG, "could not return the session to running after the suspend failed")
                             refreshNotification()
                         }
                     }
                     updateSuspendPolicy()
+                }
+                mainHandler.post {
+                    try {
+                        finishFreeze()
+                    } finally {
+                        onRefrozen?.invoke()
+                    }
                 }
             }
         } else {
@@ -2880,6 +3000,7 @@ class SessionService : Service() {
                     SessionState.resuming = false
                     SessionState.resumeRequested = false
                     if (success) {
+                        refreezeAudioOnly = false
                         SessionState.suspended = false
                         updateBridgeNoFramePauseState()
                         SessionState.resumeFailed = false
@@ -2892,6 +3013,7 @@ class SessionService : Service() {
                     } else if (lost) {
                         // Everything was continued, but a game ended without its memory back: no retry restores
                         // it, and the failure stays reported.
+                        refreezeAudioOnly = false
                         SessionState.suspended = false
                         SessionState.resumeFailures++
                         SessionState.resumeFailed = true
@@ -2914,6 +3036,7 @@ class SessionService : Service() {
                 }
             }
         }
+        return shouldSuspend
     }
 
     private fun writeSteamSleepState(token: String, state: String) {
@@ -3087,7 +3210,9 @@ class SessionService : Service() {
             gameFocusListener = null
             SessionSnapshots.held = null
         }
-        val ranFrom = restoreFrom?.takeIf { !snapshotSaved && !thawCancelled && SessionState.firstFrameSeen }
+        val ranFrom = restoreFrom?.takeIf { origin ->
+            savedSlot?.let { it != origin.id } ?: (!thawCancelled && SessionState.firstFrameSeen)
+        }
         if (ranFrom != null) restoreFrom = null
         val app = applicationContext
         Thread({ SessionSnapshots.sessionEnded(app, ranFrom) }, "snapshot-settle").start()
@@ -3120,6 +3245,8 @@ class SessionService : Service() {
             SessionEvents.record("guest.exited", mapOf("status" to status))
             SessionEvents.transition(SessionPhase.STOPPING, "session.stopping", mapOf("status" to status))
             SessionState.running = false
+            automaticSave?.control?.cancelActiveSave()
+            SessionSnapshots.clearFrames()
             val ended = SessionPaths.take()
             if (ended != null) SessionArtifacts.collectionStarted(ended)
             ended to SessionState.steamClientArch
@@ -3333,16 +3460,17 @@ class SessionService : Service() {
             .setContentTitle(getString(R.string.app_name))
             .setContentText(getString(
                 when {
-                    SessionState.suspended -> R.string.session_notification_paused
+                    automaticSave != null -> R.string.snapshot_saving
+                    SessionState.suspended && !refreezeAudioOnly -> R.string.session_notification_paused
                     downloadsKeepAwake() -> R.string.session_notification_downloads
                     else -> R.string.session_notification
                 }
             ))
             .setContentIntent(open)
             .apply {
-                if (SessionState.suspended) {
+                if (SessionState.suspended && automaticSave == null) {
                     addAction(Notification.Action.Builder(null, getString(R.string.resume_session), resume).build())
-                } else if (downloadsKeepAwake()) {
+                } else if (automaticSave == null && downloadsKeepAwake()) {
                     val suspend = PendingIntent.getService(
                         this@SessionService, 3,
                         Intent(this@SessionService, SessionService::class.java).setAction(ACTION_SUSPEND_NOW),
