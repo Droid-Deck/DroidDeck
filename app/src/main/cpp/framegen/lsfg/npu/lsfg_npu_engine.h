@@ -78,7 +78,7 @@ typedef struct {
     int qos;             // 0: no latency vote, 1: PM QoS (default), 2: polling with poll_us, 3: adaptive
     int poll_us;         // the polling window for qos 2. Default 10000
     int split;           // (not used by the per-frame pipeline) Default 1
-    int debug_phases;    // 0
+    int debug_phases;    // 0 (the library no longer reads it)
     int debug_bits;      // 0
     int corner;          // DSP voltage corner: 0 MAX (default), 1 TURBO, 2 NOM_PLUS, 3 NOM, 4 SVS_PLUS, 5 TURBO_PLUS, 6 SVS
     int allow_sleep;     // 0 (default): the DSP is held awake between calls

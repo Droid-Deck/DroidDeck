@@ -47,7 +47,7 @@ typedef struct { int32_t var, binding, storage; } lnp_image;
 typedef struct lnp_spv {
     lnp_node* node; int nnode, cnode;
     int32_t* hash; int hcap;                        /* node table, open addressing, id + 1 */
-    lnp_poly* poly; int cpoly;
+    lnp_poly* poly;
     lnp_term* term; int nterm, cterm;
     int32_t* pair; int npair, cpair;                /* monomials: (leaf, power) pairs */
     int32_t* moff; int32_t* mlen; int nmono, cmono, cmlen;
@@ -76,7 +76,7 @@ int lnp_spv_analyse_dxbc(const uint8_t* bytes, size_t n, const lnp_cbuf* cb, con
                          int stop_after_store, lnp_spv* s, lnp_err* e);
 void lnp_spv_free(lnp_spv* s);
 int lnp_poly_of(lnp_spv* s, int node, lnp_err* e);   /* fills s->poly[node] */
-int lnp_cone(const lnp_spv* s, const int32_t* roots, int n, uint8_t* mark);
+void lnp_cone(const lnp_spv* s, const int32_t* roots, int n, uint8_t* mark);
 const char* lnp_str(const lnp_spv* s, int64_t id);
 int lnp_image_index(const lnp_spv* s, int64_t var);  /* index into s->img, or -1 */
 int lnp_by_binding(const lnp_spv* s, int storage, int32_t* vars, int max);

@@ -7,7 +7,7 @@
 // and flags, the error codes) are those of the public BSD-3-Clause FastRPC project, github.com/quic/fastrpc: inc/remote.h,
 // inc/rpcmem.h and inc/AEEStdErr.h. They are part of the ABI of every vendor build of libcdsprpc.so.
 //
-// The remote interface is "thorflow" (its methods are the engine's: bench 5, eopen 6, eclose 9, frun 10). The four calls
+// The remote interface is "thorflow" (its methods are numbered in the enum below). The calls
 // the frame pipeline makes are marshalled here by hand, exactly as the interface compiler marshals them, and the
 // marshalling is a pure function so that it can be checked without a device.
 #pragma once

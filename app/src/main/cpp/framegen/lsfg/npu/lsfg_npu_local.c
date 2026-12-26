@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// lsfg_npu_local.c: the service's per-frame mode on a thread of the app (lsfg_npu_local.h). Per client, as the external
-// service serves it:
+// lsfg_npu_local.c: the service's per-frame mode on a thread of the app (lsfg_npu_local.h). Per client:
 //   HELLO (w, h)   the engine is prepared for that flow size: the shared block (rpcmem; the seven flow inputs from offset 0 in
 //                  128-byte slots, then on their own page the three motion images, the fourteen alpha halves and beta's six
 //                  masks), the engine opened with the size's parameter file. READY carries the layout and, as SCM_RIGHTS, the
@@ -144,10 +143,11 @@ typedef struct {
     int killed, put_off;                         // the watchdog asked for the kill; it put the kill off for an open (its thread only)
     uint32_t history, last_frame;
     uint32_t mult_bits; run_state rs;
-    // since the last statistics line
+    // since the size was prepared
     uint64_t pre_runs; double pre_s, pre_max;
     uint64_t flow_runs; double flow_s, flow_max, flow_dsp_s, frame_s, frame_max;
     uint64_t again_runs; double again_s, again_max;
+    // since the last statistics line
     double word_wait_ms, word_idle_ms; uint64_t word_n; double word_wait_s, word_idle_s, word_least_ms;
 } server;
 
@@ -552,7 +552,6 @@ static int engine_make(server *s, uint32_t w, uint32_t h, const char *params, co
     s->cur_corner = s->corner >= 0 ? s->corner : 2;   // auto starts at NOM_PLUS (2)
     s->corner_cool = 0; s->corner_t2_active = 0;
     fo.corner = s->cur_corner; fo.allow_sleep = s->allow_sleep;
-    fo.sleep_latency = 0; fo.duty_active_ms = 0; fo.duty_period_ms = 0;
     fo.matrix_unit = s->matrix_unit;
     char err[200] = {0};
     open_gate g = {s, 2, 0};
@@ -943,6 +942,7 @@ static int net_run_t2(server *s, const lsfg_npu_msg *m, lsfg_npu_msg *d) {
     if (real_rot_slot != -1 && !t2_slot_ok(s, real_rot_slot)) return 0;
     const int req_bits = args[TFG_ARG_FLAGS] & (TFG_DO_MIPMAPS | TFG_DO_GENERATE | TFG_CACHE_INV_CUR | TFG_CACHE_INV_PREV | TFG_CACHE_FLUSH_OUT | TFG_DO_BACTERIA);
     int flags = req_bits;
+    if (cur_slot < 0) return 0;   // (before the history moves: a frame the engine never sees is not a neighbour of the next)
     if (!again) {
         s->history = s->history && m->frame == s->last_frame + 1 ? (s->history < 1000000 ? s->history + 1 : s->history) : 1;
         s->last_frame = m->frame;
@@ -952,9 +952,8 @@ static int net_run_t2(server *s, const lsfg_npu_msg *m, lsfg_npu_msg *d) {
             args[TFG_ARG_PREV_SLOT] = -1;
             args[TFG_ARG_OUT_SLOT] = -1;
         }
-        if (cur_slot < 0) return 0;
     } else {
-        if (prev_slot < 0 || cur_slot < 0 || out_slot < 0) return 0;
+        if (prev_slot < 0 || out_slot < 0) return 0;
         flags = (flags & (TFG_DO_GENERATE | TFG_CACHE_FLUSH_OUT | TFG_DO_BACTERIA)) | TFR_GEN_ONLY | TFG_DO_GENERATE;
         args[TFG_ARG_REAL_ROT_SLOT] = -1;
         args[TFG_ARG_REAL_ROT_STRIDE] = 0;
@@ -1343,7 +1342,7 @@ int lsfg_npu_local_connect(const lsfg_npu_local_config *cfg) {
     if (!s) return -1;
     int sv[2];
     if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv)) { const int e = errno; server_free(s); errno = e; return -1; }
-    // the client's end does not block, as a connection to the external service does not
+    // the client's end does not block
     const int fl = fcntl(sv[0], F_GETFL);
     if (fl < 0 || fcntl(sv[0], F_SETFL, fl | O_NONBLOCK)) { const int e = errno; close(sv[0]); close(sv[1]); server_free(s); errno = e; return -1; }
     s->sock = sv[1];
@@ -1576,6 +1575,7 @@ int lsfg_npu_local_selftest(const lsfg_npu_local_config *cfg, uint32_t w, uint32
         lsfg_npu_msg d;
         memset(&d, 0, sizeof d);
         ok = net_run_frame(s, (uint32_t)plan, (uint32_t)i, &d, ts1);
+        if (ok && i > 0 && plan != LSFG_NPU_PLAN_PRE && !d.has_motion) { say(s, "frame %d: the engine generated no motion", i); ok = 0; }
         if (ok && mult > 2) {
             ntsums = 0;
             if (d.has_motion) {
@@ -1605,7 +1605,7 @@ int lsfg_npu_local_selftest(const lsfg_npu_local_config *cfg, uint32_t w, uint32
         say(s, "frame pipeline (plan %d): the whole frame in one call, mean %.2f ms, worst %.2f ms over %llu frames (%.2f ms of it on the DSP)", plan, s->frame_s / (double)s->flow_runs * 1e3,
             s->frame_max * 1e3, (unsigned long long)s->flow_runs, s->flow_dsp_s / (double)s->flow_runs * 1e3);
     say(s, "self-test %ux%u: %s; alpha and beta mean %.2f ms, best %.2f, worst %.2f over %d frames; gamma and delta mean %.2f ms, best %.2f, worst %.2f over %d; sums %08x %08x", w, h,
-        ok ? "ok" : "FAILED", cnt[0] ? sum[0] / cnt[0] / 1e3 : 0.0, best[0] / 1e3, s->pre_max * 1e3, cnt[0], cnt[1] ? sum[1] / cnt[1] / 1e3 : 0.0, cnt[1] ? best[1] / 1e3 : 0.0,
+        ok ? "ok" : "FAILED", cnt[0] ? sum[0] / cnt[0] / 1e3 : 0.0, cnt[0] ? best[0] / 1e3 : 0.0, s->pre_max * 1e3, cnt[0], cnt[1] ? sum[1] / cnt[1] / 1e3 : 0.0, cnt[1] ? best[1] / 1e3 : 0.0,
         s->flow_max * 1e3, cnt[1], sa, sm);
     server_free(s);
     return ok ? 0 : 1;

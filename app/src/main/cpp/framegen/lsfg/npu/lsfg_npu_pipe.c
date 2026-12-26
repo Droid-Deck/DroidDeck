@@ -441,7 +441,7 @@ static int t2_ensure_mapped(lsfg_npu_pipe *p, int idx, int timeout_ms) {
     p->t2_fds[idx].dsp_slot = slot;
     p->t2_unmap_pending = 1;
     pthread_mutex_unlock(&p->mu);
-    return -1;
+    return -2;   // (retired while it was being mapped: nothing timed out)
 }
 
 static void pipe_run_t2(lsfg_npu_pipe *p, uint64_t token, uint64_t count, int prev_idx, int cur_idx,
@@ -488,7 +488,6 @@ static void pipe_run_t2(lsfg_npu_pipe *p, uint64_t token, uint64_t count, int pr
         int total_got = cb.acquire_out(cb.ctx, disp_w, disp_h, want_total, out_bufs);
         if (total_got < 0) total_got = 0;
         if (total_got > want_total) total_got = want_total;
-        if (total_got > LSFG_NPU_GENS + 1) total_got = LSFG_NPU_GENS + 1;
         for (int g = 0; g < total_got; g++) {
             pthread_mutex_lock(&p->mu);
             const int oi = t2_register_locked(p, out_bufs[g].fd, out_bufs[g].size, prev_idx, cur_idx);
@@ -556,14 +555,10 @@ static void pipe_run_t2(lsfg_npu_pipe *p, uint64_t token, uint64_t count, int pr
         ok = lsfg_npu_t2_send(p->n, LSFG_NPU_PLAN_MOTION, (uint32_t)count, ts1, t2, wus, ius)
              && lsfg_npu_recv(p->n, deadline_ms, &done);
         if (ok && done.status != ts1) { ok = 0; }
-        if (!ok) {
-            if (got > 0 && cb.abort_out) cb.abort_out(cb.ctx, out_bufs, got);
-            if (real_rot_buf.slot_id >= 0 && cb.abort_out) cb.abort_out(cb.ctx, &real_rot_buf, 1);
-            got = 0; real_rot_buf.slot_id = -1; out_rot_used = 0;
-        } else if (do_gen && (!done.has_motion || done.history < 3)) {
+        if (ok && do_gen && (!done.has_motion || done.history < 3)) {
             if (got > 0 && cb.abort_out) cb.abort_out(cb.ctx, out_bufs, got);
             got = 0;
-        } else if (do_gen && got > 1) {
+        } else if (ok && do_gen && got > 1) {
             for (int k = 2; ok && k <= got; k++) {
                 const int g = k - 1;
                 t2[TFG_ARG_FLAGS] = TFG_DO_GENERATE | TFG_CACHE_FLUSH_OUT | (do_bac ? TFG_DO_BACTERIA : 0);
@@ -578,11 +573,11 @@ static void pipe_run_t2(lsfg_npu_pipe *p, uint64_t token, uint64_t count, int pr
                 if (ok && (d2.status != ts || !d2.has_motion)) ok = 0;
                 if (ok) done.exec_us[1] += d2.exec_us[1];
             }
-            if (!ok) {
-                if (got > 0 && cb.abort_out) cb.abort_out(cb.ctx, out_bufs, got);
-                if (real_rot_buf.slot_id >= 0 && cb.abort_out) cb.abort_out(cb.ctx, &real_rot_buf, 1);
-                got = 0; real_rot_buf.slot_id = -1; out_rot_used = 0;
-            }
+        }
+        if (!ok) {   // the frame call or one of the calls after it failed: nothing of this frame is shown
+            if (got > 0 && cb.abort_out) cb.abort_out(cb.ctx, out_bufs, got);
+            if (real_rot_buf.slot_id >= 0 && cb.abort_out) cb.abort_out(cb.ctx, &real_rot_buf, 1);
+            got = 0; real_rot_buf.slot_id = -1; out_rot_used = 0;
         }
         p->t2_history = ok ? done.history : 0;
         p->t2_last_cur_slot = ok ? cur_slot : -1;

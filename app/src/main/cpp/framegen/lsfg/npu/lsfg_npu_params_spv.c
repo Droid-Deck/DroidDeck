@@ -187,20 +187,17 @@ static int bin(lnp_spv* s, int op, int x, int y, int dt) {
         if (op == OP_IADD || op == OP_ISUB || op == OP_IMUL) {
             int64_t a = s->node[x].iv[0], b = s->node[y].iv[0];
             uint64_t r = op == OP_IADD ? (uint64_t)a + (uint64_t)b : op == OP_ISUB ? (uint64_t)a - (uint64_t)b : (uint64_t)a * (uint64_t)b;
-            if (!is_float(s->node[x].dt) && !is_float(s->node[y].dt)) return mk_const(s, dt, 0, (int64_t)r, 1);
+            return mk_const(s, dt, 0, (int64_t)r, 1);
         } else {
             double a = cval(s, x), b = cval(s, y), r = 0;
             if (op == OP_ADD) r = a + b;
             else if (op == OP_SUB) r = a - b;
             else if (op == OP_MUL) r = a * b;
             else if (op == OP_DIV) r = b != 0.0 ? a / b : INFINITY;   /* the reference folds x / 0 to +inf */
-            else if (op == OP_STEP) r = b < a ? 0.0 : 1.0;
-            else goto nofold;
-            int k = mk_const(s, dt, r, 0, 0);
-            if (k != -2) return k;
+            else r = b < a ? 0.0 : 1.0;   /* OP_STEP */
+            return mk_const(s, dt, r, 0, 0);
         }
     }
-nofold:;
     double vx = cx ? cval(s, x) : NAN, vy = cy ? cval(s, y) : NAN;
     if (op == OP_ADD || op == OP_IADD) {
         if (cx && vx == 0) return y;
@@ -457,17 +454,14 @@ int lnp_poly_of(lnp_spv* s, int node, lnp_err* e) {
     return 0;
 }
 
-int lnp_cone(const lnp_spv* s, const int32_t* roots, int n, uint8_t* mark) {
+void lnp_cone(const lnp_spv* s, const int32_t* roots, int n, uint8_t* mark) {
     /* arguments are older than their node: one sweep from the newest root down marks the whole cone */
     int top = -1;
     for (int k = 0; k < n; k++) if (roots[k] >= 0 && roots[k] < s->nnode) { mark[roots[k]] = 1; if (roots[k] > top) top = roots[k]; }
-    int count = 0;
     for (int i = top; i >= 0; i--) {
         if (!mark[i]) continue;
-        count++;
         for (int k = 0; k < s->node[i].na; k++) mark[s->node[i].a[k]] = 1;
     }
-    return count;
 }
 
 const char* lnp_str(const lnp_spv* s, int64_t id) { return id >= 0 && id < s->nstr ? s->str + id : ""; }
@@ -851,19 +845,9 @@ static int find_edge(ctx* c, int from, int to) {
 
 static int bool_const(ctx* c, int v) { return mk_const(c->s, DT_B, 0, v, 1); }
 
-/* land / lor of constants only (a branch on anything else is refused) */
-static int land2(ctx* c, int x, int y) {
-    int xs[2] = {x, y};
-    for (int k = 0; k < 2; k++) {
-        if (!is_const(c->s, xs[k])) return -3;
-        if (!c->s->node[xs[k]].iv[0]) return bool_const(c, 0);
-    }
-    return bool_const(c, 1);
-}
-
 static int interpret(ctx* c, const uint32_t* body, int nbody, int stop_after) {
     lnp_spv* s = c->s;
-    int cur = -1, T = bool_const(c, 1);
+    int cur = -1, returned = 0, T = bool_const(c, 1);
     if (T < 0) return NOMEM();
     for (int pc = 0; pc < nbody;) {
         uint32_t w0 = body[pc];
@@ -873,19 +857,22 @@ static int interpret(ctx* c, const uint32_t* body, int nbody, int stop_after) {
         int na = n - 1, r = 0;
         pc += n;
 #define NEED(k) do { if (na < (k)) return FAIL("instruction %d too short", op); } while (0)
-        if (op == 56 || op == 253) continue;                               /* FunctionEnd, Return */
+        if (op == 56) continue;                                            /* FunctionEnd */
+        if (op == 253) { if (cur >= 0 && s->node[c->reach[cur]].iv[0]) returned = 1; continue; }   /* Return */
         if (op == 248) {                                                   /* Label */
             NEED(1);
             int lab = (int)a[0];
             if (lab <= 0 || lab >= c->bound) return FAIL("label out of bound");
             if (cur < 0) c->reach[lab] = T;
-            else if (c->merge[lab] > 0) c->reach[lab] = c->reach[c->merge[lab]];
+            else if (c->merge[lab] > 0) {
+                c->reach[lab] = c->reach[c->merge[lab]];
+                if (returned && s->node[c->reach[lab]].iv[0]) return FAIL("a branch that returns early");
+            }
             else {
                 int any = 0, rr = -1;
                 for (int k = 0; k < c->nedge; k++) {
                     if (c->edge[3 * k + 1] != lab) continue;
                     int cnd = c->edge[3 * k + 2];
-                    if (!is_const(s, cnd)) return FAIL("a branch that does not fold");
                     if (s->node[cnd].iv[0]) { any = 1; break; }
                 }
                 rr = bool_const(c, any);
@@ -912,11 +899,10 @@ static int interpret(ctx* c, const uint32_t* body, int nbody, int stop_after) {
             if ((r = get_node(c, (int)a[0], &cnd))) return r;
             if (a[1] == a[2]) { if ((r = add_edge(c, cur, (int)a[1], c->reach[cur]))) return r; continue; }
             if (!is_const(s, cnd)) return FAIL("a branch on a value that does not fold");
-            int t1 = land2(c, c->reach[cur], cnd);
+            const int here = s->node[c->reach[cur]].iv[0] != 0, taken = s->node[cnd].iv[0] != 0;   /* (reach is always a constant) */
+            int t1 = bool_const(c, here && taken);
             if ((r = add_edge(c, cur, (int)a[1], t1))) return r;
-            int nc = bool_const(c, !s->node[cnd].iv[0]);
-            if (nc < 0) return NOMEM();
-            if ((r = add_edge(c, cur, (int)a[2], land2(c, c->reach[cur], nc)))) return r;
+            if ((r = add_edge(c, cur, (int)a[2], bool_const(c, here && !taken)))) return r;
             continue;
         }
         if (op == 245) {                                                   /* Phi */
@@ -930,7 +916,6 @@ static int interpret(ctx* c, const uint32_t* body, int nbody, int stop_after) {
             for (int k = np - 2; k >= 0; k--) {
                 int cnd = find_edge(c, (int)a[3 + 2 * k], cur);
                 if (cnd < 0) return FAIL("a phi parent without an edge");
-                if (!is_const(s, cnd)) return FAIL("a phi that does not fold");
                 if (s->node[cnd].iv[0]) out = pv[k];
             }
             if ((r = set_val(c, (int)a[1], out))) return r;
@@ -1038,7 +1023,7 @@ static int interpret(ctx* c, const uint32_t* body, int nbody, int stop_after) {
             int cn = comps(c, co, xs, 16), vn = comps(c, v, ys, 4);
             if (im.k != V_IMG || cn < 2 || vn < 1) return FAIL("an unsupported image store");
             if (s->nstore >= 8) return FAIL("too many image stores");
-            if (!is_const(s, c->reach[cur]) || !s->node[c->reach[cur]].iv[0]) return FAIL("a conditional image store");
+            if (!s->node[c->reach[cur]].iv[0]) return FAIL("a conditional image store");
             lnp_store* st = &s->store[s->nstore++];
             st->image = im.x; st->x = xs[0]; st->y = xs[1]; st->guard = c->reach[cur]; st->nval = vn;
             for (int k = 0; k < vn; k++) st->val[k] = ys[k];
@@ -1546,7 +1531,6 @@ static int analyse(const uint8_t* bytes, size_t nbytes, const lnp_cbuf* cb, cons
         s->poly = (lnp_poly*)malloc((size_t)s->nnode * sizeof *s->poly);
         if (!s->poly) rc = NOMEM();
         else for (int i = 0; i < s->nnode; i++) s->poly[i].n = -1;
-        s->cpoly = s->nnode;
     }
 done:
     free(w); free(c->t); free(c->val); free(c->cop); free(c->cty); free(c->coff); free(c->ccnt); free(c->gvar_ty);

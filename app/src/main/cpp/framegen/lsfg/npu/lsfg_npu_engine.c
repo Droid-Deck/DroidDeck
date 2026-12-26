@@ -47,20 +47,10 @@ struct lsfg_npu_engine {
     engine_fd_slot fds[TF_FD_SLOTS];
 };
 
-static int is_unsupported(int rc) {
+// rc is the given AEE code, as it is or as the DSP side's answers carry it (offset)
+static int is_aee(int rc, int code) {
     const uint32_t u = (uint32_t)rc;
-    if (rc == LSFG_NPU_AEE_EUNSUPPORTED) return 1;
-    if (u >= LSFG_NPU_AEE_DSP_OFFSET && u < LSFG_NPU_AEE_DSP_OFFSET + 0x400u)
-        return (int)(u - LSFG_NPU_AEE_DSP_OFFSET) == LSFG_NPU_AEE_EUNSUPPORTED;
-    return 0;
-}
-
-static int is_badparm(int rc) {
-    const uint32_t u = (uint32_t)rc;
-    if (rc == LSFG_NPU_AEE_EBADPARM) return 1;
-    if (u >= LSFG_NPU_AEE_DSP_OFFSET && u < LSFG_NPU_AEE_DSP_OFFSET + 0x400u)
-        return (int)(u - LSFG_NPU_AEE_DSP_OFFSET) == LSFG_NPU_AEE_EBADPARM;
-    return 0;
+    return rc == code || (u >= LSFG_NPU_AEE_DSP_OFFSET && u < LSFG_NPU_AEE_DSP_OFFSET + 0x400u && (int)(u - LSFG_NPU_AEE_DSP_OFFSET) == code);
 }
 
 static void say(char *err, size_t n, const char *fmt, int v) {
@@ -220,8 +210,12 @@ static int open_pipeline(lsfg_npu_engine *t, lsfg_npu_engine **out, const unsign
     return 0;
 }
 
-static int open_frame(const lsfg_npu_rpc *p, lsfg_npu_engine **out, int flow_w, int flow_h, const char *params_path, const lsfg_npu_engine_options *opt,
-                      int (*gate)(void *ctx, int at), void *ctx, int *pipeline_rc, char *err, size_t errlen) {
+int lsfg_npu_engine_open_frame_gated(const lsfg_npu_rpc *p, lsfg_npu_engine **out, int flow_w, int flow_h, const char *params_path,
+                                     const lsfg_npu_engine_options *opt, int (*gate)(void *ctx, int at), void *ctx,
+                                     int *pipeline_rc, char *err, size_t errlen) {
+    if (!out) return LSFG_NPU_AEE_EBADPARM;
+    *out = NULL;
+    if (!p || !params_path) return LSFG_NPU_AEE_EBADPARM;
     // every mip level must hold at least one pixel; the deepest sleep vote loses the pipeline's history between calls
     if (opt && opt->sleep_latency == 2) {
         say(err, errlen, "sleep_latency 2 (65535 us) loses the frame engine's VTCM history between calls: refused (%d)", 2);
@@ -277,18 +271,7 @@ static int open_frame(const lsfg_npu_rpc *p, lsfg_npu_engine **out, int flow_w, 
 
 int lsfg_npu_engine_open_frame(const lsfg_npu_rpc *p, lsfg_npu_engine **out, int flow_w, int flow_h, const char *params_path,
                                const lsfg_npu_engine_options *opt, char *err, size_t errlen) {
-    if (!out) return LSFG_NPU_AEE_EBADPARM;
-    *out = NULL;
-    if (!p || !params_path) return LSFG_NPU_AEE_EBADPARM;
-    return open_frame(p, out, flow_w, flow_h, params_path, opt, NULL, NULL, NULL, err, errlen);
-}
-int lsfg_npu_engine_open_frame_gated(const lsfg_npu_rpc *p, lsfg_npu_engine **out, int flow_w, int flow_h, const char *params_path,
-                                     const lsfg_npu_engine_options *opt, int (*gate)(void *ctx, int at), void *ctx,
-                                     int *pipeline_rc, char *err, size_t errlen) {
-    if (!out) return LSFG_NPU_AEE_EBADPARM;
-    *out = NULL;
-    if (!p || !params_path) return LSFG_NPU_AEE_EBADPARM;
-    return open_frame(p, out, flow_w, flow_h, params_path, opt, gate, ctx, pipeline_rc, err, errlen);
+    return lsfg_npu_engine_open_frame_gated(p, out, flow_w, flow_h, params_path, opt, NULL, NULL, NULL, err, errlen);
 }
 
 int lsfg_npu_engine_open_l4(const lsfg_npu_rpc *p, lsfg_npu_engine **out, int flow_w, int flow_h, const void *blob, size_t blob_len,
@@ -462,32 +445,32 @@ int lsfg_npu_engine_fd_map(lsfg_npu_engine *f, int slot, int fd, void *addr, siz
     return 0;
 }
 
+// Gives back a slot's mapping on this side. rc is the DSP side's answer; returned: the first error
+static int fd_release(lsfg_npu_engine *f, int slot, int rc) {
+    engine_fd_slot *m = &f->fds[slot];
+    if (f->rpc && f->rpc->fastrpc_munmap) {
+        const int mrc = f->rpc->fastrpc_munmap(LSFG_NPU_RPC_CDSP, m->fd, m->va, m->len);
+        if (!rc) rc = mrc;
+    }
+#if defined(__ANDROID__) || defined(__linux__)
+    if (m->own_mmap && m->va) munmap(m->va, m->len);
+#endif
+    m->fd = -1;
+    m->va = NULL;
+    m->len = 0;
+    m->own_mmap = 0;
+    return rc;
+}
+
 int lsfg_npu_engine_fd_unmap(lsfg_npu_engine *f, int slot) {
     if (!f || slot < 0 || slot >= TF_FD_SLOTS) return LSFG_NPU_AEE_EBADPARM;
     if (f->fds[slot].fd < 0) return 0;
-    const int fd = f->fds[slot].fd;
-    void *va = f->fds[slot].va;
-    const size_t len = f->fds[slot].len;
-    const int own_mmap = f->fds[slot].own_mmap;
     int rc = 0;
     if (f->open) {
         int64_t res[4] = {0};
         rc = lsfg_npu_thorflow_fdop(f->rpc, f->h, TF_FDOP_UNMAP, slot, 0, 0, 0, res, 4);
     }
-    if (f->rpc && f->rpc->fastrpc_munmap) {
-        const int mrc = f->rpc->fastrpc_munmap(LSFG_NPU_RPC_CDSP, fd, va, len);
-        if (!rc) rc = mrc;
-    }
-#if defined(__ANDROID__) || defined(__linux__)
-    if (own_mmap && va) munmap(va, len);
-#else
-    (void)own_mmap;
-#endif
-    f->fds[slot].fd = -1;
-    f->fds[slot].va = NULL;
-    f->fds[slot].len = 0;
-    f->fds[slot].own_mmap = 0;
-    return rc;
+    return fd_release(f, slot, rc);
 }
 
 int lsfg_npu_engine_fd_unmap_all(lsfg_npu_engine *f) {
@@ -499,7 +482,7 @@ int lsfg_npu_engine_fd_unmap_all(lsfg_npu_engine *f) {
     if (f->open) {
         int64_t res[4] = {0};
         rc = lsfg_npu_thorflow_fdop(f->rpc, f->h, TF_FDOP_UNMAP_ALL, 0, 0, 0, 0, res, 4);
-        if (is_unsupported(rc)) {
+        if (is_aee(rc, LSFG_NPU_AEE_EUNSUPPORTED)) {
             rc = 0;
             for (int i = 0; i < TF_FD_SLOTS; i++) {
                 if (f->fds[i].fd >= 0) {
@@ -509,20 +492,7 @@ int lsfg_npu_engine_fd_unmap_all(lsfg_npu_engine *f) {
             }
         }
     }
-    for (int i = 0; i < TF_FD_SLOTS; i++) {
-        if (f->fds[i].fd < 0) continue;
-        if (f->rpc && f->rpc->fastrpc_munmap) {
-            const int mrc = f->rpc->fastrpc_munmap(LSFG_NPU_RPC_CDSP, f->fds[i].fd, f->fds[i].va, f->fds[i].len);
-            if (!rc) rc = mrc;
-        }
-#if defined(__ANDROID__) || defined(__linux__)
-        if (f->fds[i].own_mmap && f->fds[i].va) munmap(f->fds[i].va, f->fds[i].len);
-#endif
-        f->fds[i].fd = -1;
-        f->fds[i].va = NULL;
-        f->fds[i].len = 0;
-        f->fds[i].own_mmap = 0;
-    }
+    for (int i = 0; i < TF_FD_SLOTS; i++) if (f->fds[i].fd >= 0) rc = fd_release(f, i, rc);
     return rc;
 }
 
@@ -549,7 +519,7 @@ int lsfg_npu_engine_frame_fd(lsfg_npu_engine *f, int in_slot, int in_off, int in
     int64_t *st = nst > TFF_ST_N ? stats : st0;
     const int ns = nst > TFF_ST_N ? nst : TFF_ST_N;
     int rc = lsfg_npu_thorflow_frun_fd(f->rpc, f->h, in_slot, in_off, in_len, out_slot, out_off, out_len, offs, f->noffs, flags, st, ns);
-    if (is_unsupported(rc)) {
+    if (is_aee(rc, LSFG_NPU_AEE_EUNSUPPORTED)) {
         f->frun_fd_state = -1;
         return LSFG_NPU_AEE_EUNSUPPORTED;
     }
@@ -566,7 +536,7 @@ int lsfg_npu_engine_frame_gen_fd(lsfg_npu_engine *f, const int args[TFG_ARGS_N],
     int64_t *st = nst > TFF_ST_N ? stats : st0;
     const int ns = nst > TFF_ST_N ? nst : TFF_ST_N;
     int rc = lsfg_npu_thorflow_frame_gen_fd(f->rpc, f->h, args, TFG_ARGS_N, st, ns);
-    if (is_unsupported(rc)) {
+    if (is_aee(rc, LSFG_NPU_AEE_EUNSUPPORTED)) {
         f->frame_gen_fd_state = -1;
         return LSFG_NPU_AEE_EUNSUPPORTED;
     }
@@ -581,8 +551,8 @@ int lsfg_npu_engine_probe_tier2(lsfg_npu_engine *f) {
     const int dummy_arg = 0;
     int64_t dummy_stat = 0;
     const int rc = lsfg_npu_thorflow_frame_gen_fd(f->rpc, f->h, &dummy_arg, 1, &dummy_stat, 1);
-    if (is_unsupported(rc)) { f->frame_gen_fd_state = -1; return 0; }
-    if (rc == 0 || is_badparm(rc)) { f->frame_gen_fd_state = 1; return 1; }
+    if (is_aee(rc, LSFG_NPU_AEE_EUNSUPPORTED)) { f->frame_gen_fd_state = -1; return 0; }
+    if (rc == 0 || is_aee(rc, LSFG_NPU_AEE_EBADPARM)) { f->frame_gen_fd_state = 1; return 1; }
     return 0;
 }
 

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // lsfg_npu_local.h: the NPU frame-generation service (protocol: lsfg_npu.h) as a thread of the app's own process.
-// lsfg_npu_local_connect makes a socket pair, serves one end on a detached thread exactly as the external service does in
-// its per-frame mode, and returns the other end to the unchanged client (lsfg_npu_open_fd). Nothing here is privileged:
+// lsfg_npu_local_connect makes a socket pair, serves one end on a detached thread, and returns the other end for the
+// client (lsfg_npu_open_fd). Nothing here is privileged:
 // the app needs the vendor's FastRPC library in its namespace (see lsfg_npu_rpc.h) and the engine's DSP library and
 // parameter files in folders it can read.
 #pragma once
@@ -84,8 +84,8 @@ int lsfg_npu_local_check_dll_l4(const lsfg_npu_local_config *cfg, char *why, siz
 
 // The service's frame-mode self-test through this module: frames of a moving pattern, plan 1 PRE, 2 FULL or 3 MOTION,
 // multiplier 2, 3 or 4 (3 and 4 need the parameter file's timestamp records). The last line is
-// "self-test <W>x<H>: ok|FAILED; ...; sums <alpha> <motion>", the same sums as the external service's for the same
-// engine and parameter file. report (n bytes, may be NULL) receives every line. 0: ok.
+// "self-test <W>x<H>: ok|FAILED; ...; sums <alpha> <motion>"; the sums depend only on the
+// engine and the parameter file. report (n bytes, may be NULL) receives every line. 0: ok.
 int lsfg_npu_local_selftest(const lsfg_npu_local_config *cfg, uint32_t w, uint32_t h, int runs, int plan, int mult, char *report, size_t n);
 
 // LSFG 4's: frames of a moving pattern through the whole of it. Lines: the worker time by pass, then "self-test LSFG 4 <W>x<H>: ok|FAILED; ...; matrix unit ...; sums"
