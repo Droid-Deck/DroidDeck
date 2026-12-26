@@ -7,7 +7,7 @@ SECTIONS
   . = 0;
   .hdr      : { KEEP(*(.hdr)) }
   .thunks   : { . = ALIGN(16); KEEP(*(.thunks)) }
-  .text     : { . = ALIGN(16); KEEP(*(.text.cxgo_entry)) *(.text .text.*) }
+  .text     : { . = ALIGN(16); KEEP(*(.text.cxgo_entry)) KEEP(*(.text.cxgo_libc)) *(.text .text.*) }
   .rodata   : { . = ALIGN(16); *(.rodata .rodata.*) }
   .trailer  : { . = ALIGN(64); KEEP(*(.trailer)) }
   /DISCARD/ : { *(.comment) *(.note*) *(.eh_frame*) *(.gnu*) *(.interp) }

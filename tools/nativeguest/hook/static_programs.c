@@ -264,6 +264,7 @@ static int prepare_go_program(int fd, const char *path, const struct stat *st);
 static uint32_t go_blob_fingerprint(void);
 static int go_lock(int fd);
 static int go_disabled(void);
+static int prepare_libc_program(int fd, const char *path, const struct stat *st);
 #endif
 
 // What was done to a file is recorded with its size and time, with the rootfs (a Go program carries
@@ -372,6 +373,11 @@ static int prepare_static_program_ex(const char *path, int go_only) {
         close(wfd);
     }
     if (made_writable) fchmod(fd, st.st_mode & 07777);
+#ifdef DDNATV_HAVE_GOSYS
+    if (total >= 0 && machine == EM_AARCH64) {
+        if (!go_lock(fd) || fstat(fd, &st) != 0 || prepare_libc_program(fd, path, &st) < 0) total = -1;
+    }
+#endif
     if (total >= 0) {
         struct stat after;
         if (fstat(fd, &after) == 0) {
@@ -379,6 +385,7 @@ static int prepare_static_program_ex(const char *path, int go_only) {
             fsetxattr(fd, DDNATV_STATIC_XATTR, marker, strlen(marker), 0);
         }
     }
+    flock(fd, LOCK_UN);
     close(fd);
     return total;
 }

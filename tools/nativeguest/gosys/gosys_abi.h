@@ -15,7 +15,7 @@
 #include <stdint.h>
 
 #ifndef GOSYS_VERSION
-#define GOSYS_VERSION 7u // raised when the code or its header changes: patched programs are patched again
+#define GOSYS_VERSION 8u // raised when the code or its header changes: patched programs are patched again
 #endif
 
 // The scratch memory for rewritten paths: a small state area and 64 slots, in zero-filled memory the
@@ -57,6 +57,7 @@ struct gosys_hdr {
 };
 
 #define GOSYS_FLAG_RUNNER_IS_BASH 1u  // gosys_hdr.flags
+#define GOSYS_FLAG_LIBC 2u
 
 // The last 64 bytes of the added code: where it is, and what the patcher changed to add it.
 struct gosys_trailer {
@@ -73,6 +74,27 @@ struct gosys_trailer {
     uint64_t reserved2;
 };
 
+struct gosys_libc_site {
+    uint64_t file_off;
+    uint32_t original;
+    uint32_t branch;
+};
+
+struct gosys_libc_trailer {
+    char magic[8];
+    uint32_t version;
+    uint32_t total_size;
+    uint64_t cave_off;
+    uint64_t file_size;
+    uint64_t table_off;
+    uint32_t table_len;
+    uint32_t sites;
+    uint64_t sites_off;
+    uint64_t saved_off;
+};
+
+_Static_assert(sizeof(struct gosys_libc_site) == 16, "a site is 16 bytes");
+_Static_assert(sizeof(struct gosys_libc_trailer) == 64, "the trailer is 64 bytes");
 _Static_assert(sizeof(struct gosys_trailer) == 64, "the trailer is 64 bytes");
 _Static_assert(sizeof(struct gosys_hdr) % 16 == 0, "the header keeps the code after it aligned");
 

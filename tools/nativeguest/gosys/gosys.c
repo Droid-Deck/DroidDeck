@@ -190,10 +190,17 @@ static int rewriting(const struct gosys_hdr *h) {
 // goroutine makes one call at a time, and the vfork child that a goroutine makes runs with the same
 // x28 as the goroutine does. (TPIDR_EL0 does not tell the threads of a Go program apart: its runtime
 // leaves it unset without cgo.)
-static inline u64 thread_tag(void) {
+static inline u64 thread_tag(const struct gosys_hdr *h) {
     u64 t;
-    __asm__ volatile("mov %0, x28" : "=r"(t));
+    if (h->flags & GOSYS_FLAG_LIBC)
+        __asm__ volatile("mrs %0, tpidr_el0" : "=r"(t));
+    else
+        __asm__ volatile("mov %0, x28" : "=r"(t));
     return t;
+}
+
+static inline u64 exec_tag(const struct gosys_hdr *h) {
+    return thread_tag(h) | (h->flags & GOSYS_FLAG_LIBC ? 3 : 1);
 }
 
 // How many execve calls have not returned (state area, offset 8). One that works never does: it is
@@ -216,7 +223,7 @@ static void reclaim_left_slots(const struct gosys_hdr *h) {
     u32 *count = execs_on_their_way(h);
     if (__atomic_load_n(count, __ATOMIC_RELAXED) == 0) return;
     u64 *owner = (u64 *)((char *)h + h->scratch_rel + 64);
-    u64 me = thread_tag() | 1;
+    u64 me = exec_tag(h);
     for (u32 i = 0; i < GOSYS_SLOTS; i++) {
         if (__atomic_load_n(&owner[i], __ATOMIC_RELAXED) != me) continue;
         __atomic_store_n(&owner[i], 0, __ATOMIC_RELEASE);
@@ -230,11 +237,12 @@ static void reclaim_left_slots(const struct gosys_hdr *h) {
 static char *take_slot(const struct gosys_hdr *h, u32 *held) {
     char *base = (char *)h + h->scratch_rel;
     u64 *owner = (u64 *)(base + 64);
-    u64 me = thread_tag() | 1; // never 0
+    u64 me = thread_tag(h) | 1; // never 0
     u32 mine = NO_SLOT;
     // A slot of this goroutine that is still taken now (cxgo_entry gives back those of its vfork
     // children) is its own again
-    for (u32 i = 0; i < GOSYS_SLOTS; i++) {
+    int nested = (h->flags & GOSYS_FLAG_LIBC) != 0;
+    for (u32 i = 0; i < GOSYS_SLOTS && !nested; i++) {
         if (__atomic_load_n(&owner[i], __ATOMIC_RELAXED) != me) continue;
         if (mine == NO_SLOT)
             mine = i;
@@ -248,6 +256,8 @@ static char *take_slot(const struct gosys_hdr *h, u32 *held) {
                 __atomic_compare_exchange_n(&owner[i], &none, me, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
                 mine = i;
         }
+        for (u32 i = 0; i < GOSYS_SLOTS && mine == NO_SLOT && nested; i++)
+            if (__atomic_load_n(&owner[i], __ATOMIC_RELAXED) == me) mine = i;
         if (mine == NO_SLOT) sc(NR_SCHED_YIELD, 0, 0, 0, 0, 0, 0); // all taken: the others finish soon
     }
     *held = mine;
@@ -580,6 +590,7 @@ static i64 with_execve(const struct gosys_hdr *h, u32 *held, i64 a0, i64 a1, i64
     if (!path || path[0] == '\0') return sc(NR_EXECVE, a0, a1, a2, 0, 0, 0);
 
     char *slot = take_slot(h, held);
+    __atomic_store_n((u64 *)((char *)h + h->scratch_rel + 64) + *held, exec_tag(h), __ATOMIC_RELAXED);
     const char *p = path[0] == '/' ? rw_path(h, path, slot + SLOT_PATH_A, SLOT_PATH_CAP) : path;
     int wrap = h->ldso_len != 0 && h->runner_len != 0 && (path[0] != '/' || in_root(h, p));
     if (!wrap) {
@@ -783,4 +794,90 @@ i64 cxgo_entry(i64 a0, i64 a1, i64 a2, i64 a3, i64 a4, i64 a5, i64 unused, i64 n
     i64 r = handle(h, &held, nr, a0, a1, a2, a3, a4, a5);
     put_slot(h, held);
     return r;
+}
+
+struct libc_regs {
+    i64 x[18];
+    u64 link, flags;
+};
+
+_Static_assert(sizeof(struct libc_regs) == 160, "what cxgo_libc saves");
+
+__asm__(
+    ".pushsection .text.cxgo_libc, \"ax\", %progbits\n"
+    ".balign 16\n"
+    ".globl cxgo_libc\n"
+    ".hidden cxgo_libc\n"
+    ".type cxgo_libc, %function\n"
+    "cxgo_libc:\n"
+    "    sub  sp, sp, #160\n"
+    "    stp  x0, x1, [sp]\n"
+    "    stp  x2, x3, [sp, #16]\n"
+    "    stp  x4, x5, [sp, #32]\n"
+    "    stp  x6, x7, [sp, #48]\n"
+    "    stp  x8, x9, [sp, #64]\n"
+    "    stp  x10, x11, [sp, #80]\n"
+    "    stp  x12, x13, [sp, #96]\n"
+    "    stp  x14, x15, [sp, #112]\n"
+    "    stp  x16, x17, [sp, #128]\n"
+    "    mrs  x9, nzcv\n"
+    "    stp  x30, x9, [sp, #144]\n"
+    "    mov  x0, sp\n"
+    "    bl   cxgo_libc_call\n"
+    "    ldp  x30, x9, [sp, #144]\n"
+    "    msr  nzcv, x9\n"
+    "    add  x30, x30, x0, lsl #3\n"
+    "    ldp  x0, x1, [sp]\n"
+    "    ldp  x2, x3, [sp, #16]\n"
+    "    ldp  x4, x5, [sp, #32]\n"
+    "    ldp  x6, x7, [sp, #48]\n"
+    "    ldp  x8, x9, [sp, #64]\n"
+    "    ldp  x10, x11, [sp, #80]\n"
+    "    ldp  x12, x13, [sp, #96]\n"
+    "    ldp  x14, x15, [sp, #112]\n"
+    "    ldp  x16, x17, [sp, #128]\n"
+    "    add  sp, sp, #160\n"
+    "    ret\n"
+    ".size cxgo_libc, . - cxgo_libc\n"
+    ".popsection\n");
+
+static int blocked_call(i64 nr, i64 *result) {
+    switch (nr) {
+    case 99: case 100: case NR_SETREGID: case NR_SETGID: case NR_SETREUID: case NR_SETUID: case NR_SETRESUID:
+    case NR_SETRESGID: case 151: case 152: case NR_SETGROUPS:
+        *result = 0;
+        return 1;
+    case 97: case 217: case 218: case 219: case 268: case 277: case 280: case 293:
+        *result = -38;
+        return 1;
+    default:
+        if (nr < 424 || nr > 511) return 0;
+        *result = -38;
+        return 1;
+    }
+}
+
+__attribute__((used, noinline))
+u64 cxgo_libc_call(struct libc_regs *r) {
+    const struct gosys_hdr *h = hdr();
+    i64 nr = (int)r->x[8];
+    if (blocked_call(nr, &r->x[0])) return 1;
+    switch (nr) {
+    case NR_OPENAT: case NR_FACCESSAT: case NR_FCHMODAT: case NR_FCHOWNAT: case NR_NEWFSTATAT: case NR_STATX:
+    case NR_READLINKAT: case NR_MKDIRAT: case NR_MKNODAT: case NR_UNLINKAT: case NR_UTIMENSAT:
+    case NR_NAME_TO_HANDLE_AT: case NR_INOTIFY_ADD_WATCH: case NR_CHDIR: case NR_CHROOT: case NR_STATFS:
+    case NR_TRUNCATE: case NR_SETXATTR: case NR_LSETXATTR: case NR_GETXATTR: case NR_LGETXATTR:
+    case NR_LISTXATTR: case NR_LLISTXATTR: case NR_REMOVEXATTR: case NR_LREMOVEXATTR: case NR_RENAMEAT:
+    case NR_RENAMEAT2: case NR_LINKAT: case NR_SYMLINKAT: case NR_GETCWD: case NR_BIND: case NR_CONNECT:
+    case NR_SENDTO: case NR_SENDMSG: case NR_EXECVE:
+        break;
+    default:
+        return 0;
+    }
+    if (!rewriting(h)) return 0;
+    u32 held = NO_SLOT;
+    reclaim_left_slots(h);
+    r->x[0] = handle(h, &held, nr, r->x[0], r->x[1], r->x[2], r->x[3], r->x[4], r->x[5]);
+    put_slot(h, held);
+    return 1;
 }

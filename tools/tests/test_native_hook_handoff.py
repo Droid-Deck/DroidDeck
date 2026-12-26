@@ -2289,7 +2289,7 @@ class NativeHookHandoffTest(unittest.TestCase):
             self.assertEqual("0", result.get("spawned"), out.stdout + out.stderr)
             self.assertEqual("0", result.get("exit"), out.stdout + out.stderr)
             self.assertEqual([], requests)
-            self.assertEqual(str(work), (work / "direct.txt").read_text().strip())
+            self.assertEqual("/root/spawn-work", (work / "direct.txt").read_text().strip())
 
         result, requests, out = self.run_parent("spawnchdir", "/root/spawn-work", "handoff.txt", "0", handoff="target")
         self.assertEqual("0", result.get("spawned"), out.stdout + out.stderr)

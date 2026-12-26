@@ -1,0 +1,311 @@
+import os
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+import tempfile
+import unittest
+
+from tools.tests.test_native_hook_go_identity import HOOK_BUILD, LAUNCHER
+from tools.tests.test_usr2_preload import runner
+
+PROGRAM = r"""
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <signal.h>
+#include <spawn.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+extern char **environ;
+
+static int found(void) {
+  struct stat st;
+  return stat("/etc/only-in-root", &st) == 0;
+}
+
+static volatile sig_atomic_t handled;
+
+static void on_signal(int sig) {
+  (void)sig;
+  handled += found();
+}
+
+static void *worker(void *arg) {
+  long good = 0;
+  (void)arg;
+  for (int i = 0; i < 300; i++) good += found();
+  return (void *)good;
+}
+
+static void files(void) {
+  char text[64] = "", link[256] = "", cwd[256] = "";
+  int fd = open("/etc/only-in-root", O_RDONLY);
+  ssize_t n = read(fd, text, sizeof(text) - 1);
+  printf("open=%.*s\n", (int)(n > 0 ? n : 0), text);
+  close(fd);
+  printf("stat=%d\n", found());
+  printf("access=%d\n", access("/etc/only-in-root", R_OK));
+  printf("missing=%d,%d\n", access("/etc/not-there", F_OK), errno);
+  n = readlink("/etc/link", link, sizeof(link) - 1);
+  printf("readlink=%.*s\n", (int)(n > 0 ? n : 0), link);
+  printf("chdir=%d\n", chdir("/etc"));
+  printf("getcwd=%s\n", getcwd(cwd, sizeof(cwd)) ? cwd : "none");
+  fd = syscall(SYS_openat, AT_FDCWD, "/etc/only-in-root", O_RDONLY);
+  printf("syscall=%d\n", fd >= 0);
+  close(fd);
+  printf("getpid=%d\n", syscall(SYS_getpid) == getpid());
+  printf("mkdir=%d\n", mkdir("/tmp/made", 0755));
+}
+
+static void threads(void) {
+  pthread_t t[8];
+  long good = 0;
+  struct sigaction sa = {.sa_handler = on_signal, .sa_flags = SA_RESTART};
+  sigaction(SIGUSR1, &sa, NULL);
+  for (int i = 0; i < 8; i++) pthread_create(&t[i], NULL, worker, NULL);
+  for (int i = 0; i < 20; i++) raise(SIGUSR1);
+  for (int i = 0; i < 8; i++) {
+    void *r;
+    pthread_join(t[i], &r);
+    good += (long)r;
+  }
+  printf("threads=%ld signals=%d\n", good, (int)handled);
+  fflush(stdout);
+  pid_t child = fork();
+  if (child == 0) _exit(found() ? 5 : 6);
+  int status = 0;
+  waitpid(child, &status, 0);
+  printf("fork=%d\n", WEXITSTATUS(status));
+}
+
+int main(int argc, char **argv) {
+  char *args[] = {"called-as", "a b", NULL};
+  const char *mode = argc > 1 ? argv[1] : "";
+  setvbuf(stdout, NULL, _IOLBF, 0);
+  if (!strcmp(mode, "files")) files();
+  if (!strcmp(mode, "threads")) threads();
+  if (!strcmp(mode, "exec")) {
+    execve("/usr/bin/tool", args, environ);
+    printf("exec=%d\n", errno);
+  }
+  if (!strcmp(mode, "exec-missing")) {
+    execve("/usr/bin/not-there", args, environ);
+    printf("exec=%d stat=%d\n", errno, found());
+  }
+  if (!strcmp(mode, "spawn")) {
+    pid_t child;
+    int status = 0, rc = posix_spawn(&child, "/usr/bin/tool", NULL, NULL, args, environ);
+    if (rc == 0) waitpid(child, &status, 0);
+    printf("spawn=%d,%d stat=%d\n", rc, WEXITSTATUS(status), found());
+  }
+  return 0;
+}
+"""
+
+PRELOADER = r"""
+void _start(void) {
+  register long nr __asm__("x8") = 56;
+  register long a0 __asm__("x0") = -100;
+  register const char *a1 __asm__("x1") = "/etc/only-in-root";
+  register long a2 __asm__("x2") = 0;
+  __asm__ volatile("svc #0" : "+r"(a0) : "r"(nr), "r"(a1), "r"(a2) : "memory");
+  register long nr2 __asm__("x8") = 94;
+  a0 = a0 < 0;
+  __asm__ volatile("svc #0" : : "r"(nr2), "r"(a0));
+  __builtin_unreachable();
+}
+"""
+
+RECORDER = """#!/bin/sh
+echo "self=$0"
+for a in "$@"; do echo "arg=$a"; done
+"""
+
+
+class NativeHookStaticPathsTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.cc, cls.prefix = runner()
+        if cls.cc is None or not cls.prefix:
+            raise unittest.SkipTest("no aarch64 compiler and emulator")
+        cls.tmp = tempfile.TemporaryDirectory(dir="/tmp")
+        tmp = Path(cls.tmp.name)
+        cls.hook = tmp / "hook.so"
+        subprocess.run(["bash", str(HOOK_BUILD), str(cls.hook), cls.cc], check=True, capture_output=True)
+        (tmp / "launcher.c").write_text(LAUNCHER)
+        (tmp / "program.c").write_text(PROGRAM)
+        (tmp / "preloader.c").write_text(PRELOADER)
+        cls.launcher = tmp / "launcher"
+        subprocess.run([cls.cc, "-O1", "-o", str(cls.launcher), str(tmp / "launcher.c")], check=True)
+        cls.built = {}
+        for kind, flag in (("static", "-static"), ("static-pie", "-static-pie")):
+            cls.built[kind] = tmp / f"built-{kind}"
+            subprocess.run([cls.cc, "-O2", flag, "-pthread", "-o", str(cls.built[kind]), str(tmp / "program.c")], check=True)
+        cls.preloader = tmp / "preloader"
+        subprocess.run([cls.cc, "-O2", "-static", "-nostdlib", "-ffreestanding", "-o", str(cls.preloader),
+                        str(tmp / "preloader.c")], check=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory(dir=self.tmp.name)
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name) / "root"
+        for name in ("etc", "tmp", "usr/bin", "usr/lib/aarch64-linux-gnu"):
+            (self.root / name).mkdir(parents=True)
+        (self.root / "etc/only-in-root").write_text("inside")
+        (self.root / "etc/link").symlink_to("/etc/only-in-root")
+        self.ldso = self.root / "usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1"
+        for name in (self.ldso, self.root / "usr/bin/bash", self.root / "usr/bin/tool"):
+            name.write_text(RECORDER)
+            name.chmod(0o755)
+
+    def install(self, source, tail=b"", name="program"):
+        program = self.root / "usr/bin" / name
+        program.write_bytes(source.read_bytes() + tail)
+        program.chmod(0o755)
+        return program
+
+    def start(self, program, *args, **extra):
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("DDNATV_", "LD_"))}
+        guest = {"DDNATV_ROOT": str(self.root), "LD_PRELOAD": str(self.hook), **extra}
+        return subprocess.run([*self.prefix, *(part for k, v in guest.items() for part in ("-E", f"{k}={v}")),
+                               str(self.launcher), str(program), *args], stdin=subprocess.DEVNULL, text=True,
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, timeout=120)
+
+    def each_kind(self):
+        return [self.install(source, name=kind) for kind, source in self.built.items()]
+
+    def test_files_are_found_in_the_root(self):
+        for program in self.each_kind():
+            with self.subTest(program.name):
+                made = self.root / "tmp/made"
+                if made.exists():
+                    made.rmdir()
+                ran = self.start(program, "files")
+                self.assertEqual(ran.stdout.splitlines(), [
+                    "open=inside", "stat=1", "access=0", "missing=-1,2", "readlink=/etc/only-in-root", "chdir=0",
+                    "getcwd=/etc", "syscall=1", "getpid=1", "mkdir=0"])
+                self.assertTrue(made.is_dir())
+
+    def test_threads_signals_and_forks_see_the_root(self):
+        for program in self.each_kind():
+            with self.subTest(program.name):
+                self.assertEqual(self.start(program, "threads").stdout.splitlines(), ["threads=2400 signals=20", "fork=5"])
+
+    def test_other_programs_are_started_through_the_linker(self):
+        for program in self.each_kind():
+            with self.subTest(program.name):
+                lines = self.start(program, "exec").stdout.splitlines()
+                self.assertEqual(lines[0], f"self={self.ldso}")
+                self.assertEqual(lines[-3:], ["arg=called-as", "arg=/usr/bin/tool", "arg=a b"])
+
+    def test_a_missing_program_is_reported(self):
+        for program in self.each_kind():
+            with self.subTest(program.name):
+                self.assertEqual(self.start(program, "exec-missing").stdout.splitlines(), ["exec=2 stat=1"])
+
+    def test_spawned_programs_are_started_through_the_linker(self):
+        for program in self.each_kind():
+            with self.subTest(program.name):
+                lines = self.start(program, "spawn").stdout.splitlines()
+                self.assertEqual(lines[0], f"self={self.ldso}")
+                self.assertEqual(lines[-1], "spawn=0,0 stat=1")
+
+    def test_a_second_start_changes_nothing(self):
+        for program in self.each_kind():
+            with self.subTest(program.name):
+                self.start(program, "files")
+                first = program.read_bytes()
+                self.assertIn(b"CXLIBEND", first)
+                self.start(program, "files")
+                self.assertEqual(program.read_bytes(), first)
+
+    def test_a_copy_without_its_marker_is_not_changed_again(self):
+        for program in self.each_kind():
+            with self.subTest(program.name):
+                self.start(program, "files")
+                first = program.read_bytes()
+                copy = program.with_name(program.name + "-copy")
+                copy.write_bytes(first)
+                copy.chmod(0o755)
+                self.assertIn("open=inside", self.start(copy, "files").stdout)
+                self.assertEqual(copy.read_bytes(), first)
+
+    def test_times_and_mode_are_kept(self):
+        for program in self.each_kind():
+            with self.subTest(program.name):
+                program.chmod(0o555)
+                os.utime(program, ns=(10**18, 10**18))
+                self.start(program, "files")
+                self.assertIn(b"CXLIBEND", program.read_bytes())
+                self.assertEqual(program.stat().st_mtime_ns, 10**18)
+                self.assertEqual(program.stat().st_mode & 0o777, 0o555)
+
+    def test_switching_it_off_restores_the_file(self):
+        for program in self.each_kind():
+            with self.subTest(program.name):
+                self.start(program, "files", DDNATV_NO_GOSYS="1")
+                plain = program.read_bytes()
+                self.assertNotIn(b"CXLIBEND", plain)
+                copy = program.with_name(program.name + "-copy")
+                copy.write_bytes(plain)
+                copy.chmod(0o755)
+                self.start(copy, "files")
+                patched = copy.read_bytes()
+                self.assertIn(b"CXLIBEND", patched)
+                again = program.with_name(program.name + "-again")
+                again.write_bytes(patched)
+                again.chmod(0o755)
+                self.start(again, "files", DDNATV_NO_GOSYS="1")
+                self.assertEqual(again.read_bytes(), plain)
+
+    def test_a_program_without_a_c_library_is_left_alone(self):
+        program = self.install(self.preloader)
+        before = program.read_bytes()
+        self.start(program)
+        self.assertEqual(program.read_bytes(), before)
+
+    def test_a_program_with_data_behind_it_is_left_alone(self):
+        program = self.install(self.built["static"], b"PAYLOAD" * 1000)
+        self.start(program, "files")
+        self.assertNotIn(b"CXLIBEND", program.read_bytes())
+        self.assertTrue(program.read_bytes().endswith(b"PAYLOAD"))
+
+    def test_a_dynamic_program_and_the_linker_are_left_alone(self):
+        for source in (self.launcher, Path("/usr/aarch64-linux-gnu/lib/ld-linux-aarch64.so.1")):
+            with self.subTest(source.name):
+                program = self.install(source)
+                self.start(program, "--help")
+                self.assertNotIn(b"CXLIBEND", program.read_bytes())
+
+    def test_the_load_segments_stay_in_order(self):
+        for program in self.each_kind():
+            with self.subTest(program.name):
+                self.start(program, "files")
+                data = program.read_bytes()
+                table, = struct.unpack_from("<Q", data, 32)
+                count, = struct.unpack_from("<H", data, 56)
+                loads = [struct.unpack_from("<IIQQQQQQ", data, table + 56 * i) for i in range(count)]
+                loads = [p for p in loads if p[0] == 1]
+                starts = [p[3] for p in loads]
+                self.assertEqual(starts, sorted(starts))
+                for one, two in zip(loads, loads[1:]):
+                    self.assertLessEqual(one[3] + one[6], two[3])
+                for p in loads:
+                    self.assertEqual(p[2] % p[7], p[3] % p[7])
+                    self.assertNotEqual(p[1] & 3, 3)
+
+
+if __name__ == "__main__":
+    unittest.main()

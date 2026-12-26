@@ -62,8 +62,9 @@ done
 size=$(stat -c %s "$tmp/gosys.bin")
 entry=$("${NM[@]}" "$tmp/gosys.elf" | awk '$3 == "cxgo_entry" {print $1}')
 thunks=$("${NM[@]}" "$tmp/gosys.elf" | awk '$3 == "g_thunks" {print $1}')
-if [ -z "$entry" ] || [ -z "$thunks" ]; then
-  echo "build-gosys.sh: cxgo_entry or g_thunks not found" >&2
+libc=$("${NM[@]}" "$tmp/gosys.elf" | awk '$3 == "cxgo_libc" {print $1}')
+if [ -z "$entry" ] || [ -z "$thunks" ] || [ -z "$libc" ]; then
+  echo "build-gosys.sh: cxgo_entry, cxgo_libc or g_thunks not found" >&2
   exit 1
 fi
 [ "$(head -c 8 "$tmp/gosys.bin")" = "CXGOSYS1" ] || { echo "build-gosys.sh: the header is not first" >&2; exit 1; }
@@ -74,6 +75,7 @@ fi
   echo "#define GOSYS_BLOB_SIZE $size"
   echo "#define GOSYS_ENTRY_OFF 0x$entry"
   echo "#define GOSYS_THUNKS_OFF 0x$thunks"
+  echo "#define GOSYS_LIBC_OFF 0x$libc"
   echo "static const unsigned char gosys_blob[GOSYS_BLOB_SIZE] = {"
   od -An -v -tx1 "$tmp/gosys.bin" | sed -e 's/^ *//' -e 's/ /, 0x/g' -e 's/^/0x/' -e 's/$/,/'
   echo "};"

@@ -29,7 +29,8 @@ variables and puts `DDNATV_USER=app` first in the environment, where a peer's mo
 
 `droiddeck-user [COMMAND]` starts a shell or command that way, `sudo` and `su` return to root, and
 Performance > "Desktop runs as a user" starts the whole Plasma session as `deck`. Statically linked
-Go programs are patched once on disk and still see root.
+Go programs are patched once on disk and still see root. Other statically linked programs (C, Rust,
+musl) are patched the same way so that their file calls reach the guest's root folder.
 
 ## Testing under Android's seccomp filter
 

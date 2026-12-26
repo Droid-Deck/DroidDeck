@@ -177,7 +177,8 @@ class NativeHookGoIdentityTest(unittest.TestCase):
             cmd = []
             env.update(hook_env)
         subprocess.run(cmd + [str(self.launcher), str(program)], env=env, capture_output=True, timeout=120)
-        return b"CXGOSYS1" in program.read_bytes()
+        data = program.read_bytes()
+        return b"CXGOSYS1" in data and b"CXLIBEND" not in data
 
     def run_go(self, program):
         cmd = list(self.prefix) + [str(program)]
