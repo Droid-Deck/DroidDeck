@@ -44,9 +44,10 @@ with its picture, age and size, a Load state button and a two-step Discard (the 
 frees). A game's page uses its saved picture as the hero and puts a "Load <game> state" button above
 Play. Loading flies the picture from its tile into the session, saving lands it in the tile
 (`FrozenHandoff`), and discarding shatters it. The tab sits under More; its gear holds the switch for
-Save state and quit (off by default), and the tab stays when it is off. The switch stays off by
-default because a session started with it records every Vulkan command, which costs CPU-bound games
-up to half their frame rate.
+Save state and quit (off by default), and the tab stays when it is off. Recording every Vulkan
+command previously cost CPU-bound games up to half their frame rate. The shim now skips recording
+one-time primary command buffers during play. It still records reusable primary buffers and all
+secondary buffers for replay.
 
 The virtual pad's files (`SessionSnapshots.keepInput`) are kept with the slot and put back before a
 restore, so the controller works in a thawed session.
@@ -91,7 +92,11 @@ path points into it.
    clients first, then Xwayland, then the compositors (a swapchain teardown does a Wayland round
    trip to a compositor that must still answer). Which process is a display server is read off its
    own listening sockets; `/proc/net/unix` is closed to apps on newer Android. A checkpoint takes
-   20 to 250 ms per process. A save that fails after this has the shims build their state again.
+   20 to 250 ms per process in the sessions measured above. Before closing the Vulkan call gate,
+   the shim records new buffers and allows up to two seconds for unrecorded buffers to be submitted,
+   reset, freed or begun again. If any remain, the shim refuses the save before releasing the driver.
+   The gate uses Linux `membarrier` where available and a sequentially consistent fence on each
+   outer call otherwise. A save that fails after driver release has the shims build their state again.
 2. Every thread of every process is seized and interrupted with ptrace; the set is collected again
    until it holds still. A thread in a system call is rewound to re-issue it. A save given up lets
    every thread go before ddsnap exits: a thread a step or an injected call left in its SIGTRAP stop

@@ -83,7 +83,24 @@ struct shim_commands {
   struct shim_command *first, *last;
 };
 
-void *shim_cmd_new(int cmd, size_t size, uint64_t owner, struct shim_commands **commands);
+extern __thread uint64_t tls_unrecorded_cb, tls_cb_epoch;
+extern uint64_t cb_epoch;
+
+static inline int shim_transient_cached(uint64_t owner) {
+  return owner == tls_unrecorded_cb && tls_cb_epoch == __atomic_load_n(&cb_epoch, __ATOMIC_RELAXED);
+}
+
+int shim_transient_begin(uint64_t owner, const VkCommandBufferBeginInfo *info);
+void shim_cb_end(VkCommandBuffer cb);
+void shim_cb_reset(VkCommandBuffer cb);
+void shim_pool_reset(VkCommandPool pool);
+void shim_submitted(uint32_t count, const VkSubmitInfo *submits, VkFence fence);
+void shim_submitted2(uint32_t count, const VkSubmitInfo2 *submits, VkFence fence);
+void shim_fences_reset(uint32_t count, const VkFence *fences);
+void shim_mapped(VkDeviceMemory memory, void *data, VkDeviceSize offset, VkDeviceSize size);
+void shim_unmapped(VkDeviceMemory memory);
+void shim_exported(VkDeviceMemory memory, const int *fd);
+int shim_cmd_new(int cmd, size_t size, uint64_t owner, struct shim_commands **commands, struct shim_command **record);
 void shim_cmd_recorded(struct shim_commands *commands, struct shim_command *r, VkResult res);
 void *shim_rec_new(int cmd, size_t size, uint64_t owner);
 void shim_enter(void);
