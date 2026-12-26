@@ -7081,12 +7081,12 @@ class UnreadableRegistryTest(unittest.TestCase):
         self.assertEqual(self.GOOD + b"[Mine]\n", (self.pfx / "user.reg").read_bytes())
 
     def test_the_copy_is_not_renewed_when_the_components_could_not_be_prepared(self):
-        for prepared, renewed in ((None, []), ("", [True])):
-            with self.subTest(prepared=prepared):
+        for settled, prepared, renewed in ((True, None, []), (True, "", [True]), (False, "", [])):
+            with self.subTest(settled=settled, prepared=prepared):
                 kept = []
                 stubs = launch_stubs({
                     "win_components": lambda *args: prepared,
-                    "guard_registry": lambda *args, keep=False: kept.append(keep) if keep else None,
+                    "guard_registry": lambda *args, keep=False: kept.append(keep) if keep else settled,
                     "start": lambda command, env, *args: 7,
                 })
                 environment = {"HOME": str(self.root), "SteamGameId": "42", "STEAM_COMPAT_DATA_PATH": str(self.root / "compatdata/42")}
@@ -7289,15 +7289,15 @@ class UnreadableRegistryTest(unittest.TestCase):
         self.assertEqual([("wait", False), ("apply", True, "waited")], seen)
         self.assertFalse(locked())
 
-    def test_components_wait_when_the_unfinished_mark_cannot_be_written(self):
+    def test_components_are_applied_when_the_unfinished_mark_cannot_be_written(self):
         applied = []
         module = {"wait_for_pending": lambda _: True, "apply": lambda *a, **k: applied.append(a) or ([], []),
-                  "overrides_value": lambda names: ""}
+                  "overrides_value": lambda names: "d3d9=n"}
         with mock.patch.object(MODULE["win_components"].__globals__["runpy"], "run_path", return_value=module), \
                 mock.patch.dict(MODULE["win_components"].__globals__, write_synced=mock.Mock(side_effect=OSError("full"))), \
                 contextlib.redirect_stderr(io.StringIO()):
-            self.assertIsNone(MODULE["win_components"](str(self.compat), "1"))
-        self.assertEqual([], applied)
+            self.assertEqual("d3d9=n", MODULE["win_components"](str(self.compat), "1"))
+        self.assertEqual(1, len(applied))
 
     def test_a_copy_that_cannot_be_unpacked_is_passed_over(self):
         self.template()
@@ -7334,8 +7334,9 @@ class UnreadableRegistryTest(unittest.TestCase):
         self.guard()
         self.assertEqual("done", record.read_text())
 
-    def test_a_matching_record_is_gone_while_its_registry_file_is_replaced(self):
+    def test_a_repair_is_noted_before_the_first_change_and_the_note_goes_last(self):
         record = self.pfx / ".droiddeck-ea-registry-game"
+        note = self.pfx / ".droiddeck-registry-repair.zip"
         real = MODULE["write_synced"]
         self.hives(self.GOOD)
         record.write_text("done")
@@ -7344,17 +7345,19 @@ class UnreadableRegistryTest(unittest.TestCase):
         written = []
 
         def spy(path, data, mode):
-            written.append((path.name, record.exists()))
+            written.append((path.name, note.exists()))
             real(path, data, mode)
 
         with mock.patch.dict(MODULE["restore_hives"].__globals__, write_synced=spy):
             self.guard()
-        self.assertEqual([(name, False) for name in (*self.HIVES, record.name)], written)
+        self.assertEqual([(note.name, False)] + [(name, True) for name in (*self.HIVES, record.name)], written)
+        self.assertFalse(note.exists())
         self.assertEqual("done", record.read_text())
 
-    def test_components_own_the_returned_values_only_after_their_registry_file_is_back(self):
+    def test_components_keep_what_they_own_until_the_registry_file_is_replaced(self):
         state = self.compat / ".droiddeck-wincomponents.json"
         machine = {"HKLM\ta\tx": {"prev": None, "hive": "HKLM"}}
+        newer = {"HKLM\tb\ty": {"prev": None, "hive": "HKLM"}}
         real = MODULE["write_synced"]
         self.hives(self.GOOD)
         state.write_text(json.dumps({"files": {}, "registry": machine}))
@@ -7365,42 +7368,107 @@ class UnreadableRegistryTest(unittest.TestCase):
                 raise OSError("no space")
             real(path, data, mode)
 
-        for kept in (machine, {}):
+        for kept in (newer, {}):
             with self.subTest(kept):
                 state.write_text(json.dumps({"files": {}, "registry": kept}))
                 (self.pfx / "system.reg").write_bytes(b"")
                 with mock.patch.dict(MODULE["restore_hives"].__globals__, write_synced=cut_short):
-                    self.guard()
-                self.assertEqual({}, json.loads(state.read_text())["registry"])
+                    self.assertIn("system.reg not replaced", self.guard())
+                self.assertEqual(kept, json.loads(state.read_text())["registry"])
                 self.guard()
                 self.assertEqual(machine, json.loads(state.read_text())["registry"])
 
-    def test_a_repair_cut_short_is_finished_on_the_next_launch(self):
-        self.template()
-        records = [self.pfx / name for name in (
-            "winetricks.log", ".droiddeck-install-scripts", ".droiddeck-ea-guards", ".droiddeck-gog-registry",
-            ".droiddeck-comet-service", ".droiddeck-ea-registry-game")]
-        real = MODULE["write_synced"]
-        for allowed in range(3):
-            with self.subTest(allowed):
-                self.hives(b"")
-                for record in records:
-                    record.write_text("done")
-                written = []
+    def test_a_repair_cut_short_anywhere_is_finished_on_the_next_launch(self):
+        class PowerLoss(BaseException):
+            pass
 
-                def cut_short(path, data, mode):
-                    if len(written) == allowed:
-                        raise OSError("no space")
-                    written.append(path)
-                    real(path, data, mode)
+        state = self.compat / ".droiddeck-wincomponents.json"
+        owned = {"HKLM\ta\tx": {"prev": None, "hive": "HKLM"}}
+        records = [self.pfx / name for name in ("winetricks.log", ".droiddeck-ea-guards", ".droiddeck-gog-registry")]
+        note, copy = self.pfx / ".droiddeck-registry-repair.zip", self.pfx / ".droiddeck-registry.zip"
+        saved = {name: MODULE[name] for name in ("write_synced", "sync_folder")}
+        self.hives(self.GOOD + b"[Good]\n")
+        state.write_text(json.dumps({"files": {}, "registry": owned}, indent=1, sort_keys=True))
+        for record in records:
+            record.write_text("done")
+        self.guard()
+        archive = copy.read_bytes()
+        stops = 0
+        while True:
+            steps = []
 
-                with mock.patch.dict(MODULE["restore_hives"].__globals__, write_synced=cut_short):
-                    self.assertIn("registry check skipped", self.guard())
-                self.assertFalse(any(record.exists() for record in records))
-                self.assertIn("user.reg (Proton's own)", self.guard())
+            def counted(name):
+                def call(*args):
+                    if len(steps) == stops:
+                        raise PowerLoss
+                    steps.append(name)
+                    return saved[name](*args)
+                return call
+
+            self.hives(b"")
+            state.write_text(json.dumps({"files": {}, "registry": {}}))
+            for record in records:
+                record.write_text("done, and more")
+            with self.subTest(stops):
+                try:
+                    with mock.patch.dict(MODULE["restore_hives"].__globals__, {name: counted(name) for name in saved}):
+                        MODULE["guard_registry"](str(self.compat), str(self.tool / "proton"), self.env)
+                    finished = True
+                except PowerLoss:
+                    finished = False
+                if note.exists():
+                    MODULE["guard_registry"](str(self.compat), str(self.tool / "proton"), self.env, keep=True)
+                    self.assertEqual(archive, copy.read_bytes())
+                self.guard()
+                self.assertFalse(note.exists())
+                self.assertEqual(archive, copy.read_bytes())
+                self.assertEqual(owned, json.loads(state.read_text())["registry"])
+                self.assertEqual(["done"] * 3, [record.read_text() for record in records])
                 for name in self.HIVES:
-                    self.assertIn(b"[Template]", (self.pfx / name).read_bytes())
-                (self.pfx / ".droiddeck-registry.zip").unlink()
+                    self.assertEqual(self.GOOD + b"[Good]\n", (self.pfx / name).read_bytes())
+            if finished:
+                break
+            stops += 1
+        self.assertGreater(stops, 8)
+
+    def test_records_that_cannot_be_written_after_the_repair_hold_the_components_back(self):
+        state = self.compat / ".droiddeck-wincomponents.json"
+        owned = {"HKLM\ta\tx": {"prev": None, "hive": "HKLM"}}
+        real = MODULE["write_synced"]
+        self.hives(self.GOOD)
+        state.write_text(json.dumps({"files": {}, "registry": owned}))
+        self.guard()
+        state.write_text(json.dumps({"files": {}, "registry": {}}))
+        self.hives(b"")
+
+        def full(path, data, mode):
+            if path == state:
+                raise OSError("no space")
+            real(path, data, mode)
+
+        args = (str(self.compat), str(self.tool / "proton"), self.env)
+        with contextlib.redirect_stderr(io.StringIO()):
+            with mock.patch.dict(MODULE["restore_hives"].__globals__, write_synced=full):
+                self.assertFalse(MODULE["guard_registry"](*args))
+            with mock.patch.dict(MODULE["restore_hives"].__globals__, _wineserver_running=lambda *_: True):
+                self.assertFalse(MODULE["guard_registry"](*args))
+            self.assertTrue(MODULE["guard_registry"](*args))
+        self.assertEqual(owned, json.loads(state.read_text())["registry"])
+
+    def test_a_registry_that_changed_after_a_repair_was_noted_is_left_alone(self):
+        note = self.pfx / ".droiddeck-registry-repair.zip"
+        self.hives(self.GOOD)
+        self.guard()
+        self.hives(b"")
+        MODULE["plan_repair"](self.pfx, str(self.tool / "proton"), self.env)
+        self.assertTrue(note.exists())
+        self.hives(self.GOOD + b"[Newer]\n")
+        self.assertEqual("", self.guard())
+        self.assertFalse(note.exists())
+        self.assertEqual(self.GOOD + b"[Newer]\n", (self.pfx / "user.reg").read_bytes())
+        note.write_bytes(b"not an archive")
+        self.assertEqual("", self.guard())
+        self.assertFalse(note.exists())
 
 
 class SteamRegistryHealTest(unittest.TestCase):

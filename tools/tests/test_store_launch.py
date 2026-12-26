@@ -216,6 +216,16 @@ class Prefix(unittest.TestCase):
             self.reg.write_text(cut)
             self.assertTrue(store.set_value(self.reg, '[Key]', 'a', 'b', 3))
 
+    def test_a_registry_with_lost_blocks_is_left_alone_while_the_prefix_is_in_use(self):
+        good = self.reg.read_text() + '\n[Software\\\\Epic Games\\\\EOS] 2\n"OverlayPath"="Z:\\\\x"\n'
+        for damaged in (good + '\0' * 40 + '\n', good.partition('\n')[2]):
+            with self.subTest(damaged[:20]), patch.object(store, 'check_registry'), \
+                    patch.object(store, 'wait_for_server', return_value=False), contextlib.redirect_stderr(io.StringIO()):
+                self.reg.write_text(damaged)
+                self.assertFalse(store.set_value(self.reg, '[Key]', 'a', 'b'))
+                self.assertNotIn('old-overlay-removed', store.provision_prefix(str(self.compat)))
+                self.assertEqual(damaged, self.reg.read_text())
+
     def test_an_earlier_builds_overlay_pointer_is_removed(self):
         self.reg.write_text(self.reg.read_text() + '\n[Software\\\\Epic Games\\\\EOS] 2\n"OverlayPath"="Z:\\\\x"\n"Other"="kept"\n')
         self.assertEqual('browser-set old-overlay-removed', store.provision_prefix(str(self.compat)))

@@ -292,13 +292,14 @@ def provision_prefix(compat_data, wait=SERVER_WAIT):
         return "prefix-not-created"
     busy = not wait_for_server(pfx, wait)
     set_value(reg, BROWSER_KEY, "Browsers", BROWSER + ",xdg-open")
-    removed = remove_value(reg, EOS_KEY, "OverlayPath")
+    removed = False if repair_waits(reg) else remove_value(reg, EOS_KEY, "OverlayPath")
     state = "browser-set" if has_value(reg, BROWSER_KEY, "Browsers", BROWSER + ",xdg-open") else "browser-not-written"
     if removed:
         state += " old-overlay-removed"
     return state + (" server-running" if busy else "")
 
 
+@functools.lru_cache(maxsize=None)
 def game_env_module():
     return runpy.run_path(str(Path(__file__).resolve().with_name("droiddeck-game-env")))
 
@@ -331,10 +332,11 @@ def running_proton():
 
 
 def repair_waits(reg):
-    if reg.read_bytes().endswith(b"\n"):
+    whole = game_env_module()["whole_hive"]
+    if whole(reg.read_bytes()):
         return False
     check_registry(str(reg.parent.parent), running_proton())
-    return not reg.read_bytes().endswith(b"\n") and not wait_for_server(reg.parent, 0)
+    return not whole(reg.read_bytes()) and not wait_for_server(reg.parent, 0)
 
 
 def create_prefix(compat_data, proton, timeout=120):

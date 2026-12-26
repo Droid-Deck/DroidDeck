@@ -145,7 +145,9 @@ was installed into them, and flushes it to storage. Wine replaces the registry
 files without flushing them, so a power loss can leave them empty, cut short or
 filled with zeros, and Wine refuses a prefix whose registry has no header. A damaged
 registry file is replaced with the last good copy, and its records go back with it.
-Without a copy, a file that lost its header is replaced with the one the selected
+The repair is noted in `pfx/.droiddeck-registry-repair.zip` before anything changes, so
+one that is cut short is finished on the next launch, and until then neither the copy nor
+the Windows components are touched. Without a copy, a file that lost its header is replaced with the one the selected
 Proton ships, and the records are cleared so that the game's installers run again.
 A damaged file is never copied, and what is left of it is kept as `<name>.damaged`.
 A file cut exactly at the end of a line looks complete to Wine and to this check, so
