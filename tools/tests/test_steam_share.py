@@ -255,18 +255,33 @@ class SteamShareTest(unittest.TestCase):
                 self.assertFalse(manifest.exists())
                 self.assertFalse(list(self.view('').glob('offered_*')))
 
-    def test_a_return_cut_short_before_it_shows_is_not_an_uninstall(self):
+    def cut_offer(self):
         with mock.patch('os.replace', side_effect=self.stop_at_offer(os.replace)), self.assertRaises(KeyboardInterrupt):
             self.run_share('x86-64')
+        self.assertTrue(self.view('offered_413150.acf').is_file())
+        self.assertIn('413150', json.loads((self.view('').parent / SHARE['STATE']).read_text())['shared'])
         self.assertFalse(self.view('appmanifest_413150.acf').exists())
+
+    def test_a_return_cut_short_before_it_shows_is_not_an_uninstall(self):
+        self.cut_offer()
         self.run_share('x86-64')
         self.assertTrue(self.view('appmanifest_413150.acf').exists())
+        self.assertFalse(list(self.view('').glob('offered_*')))
+
+    def test_a_return_cut_short_twice_is_not_an_uninstall(self):
+        self.cut_offer()
+        with mock.patch.dict(SHARE['sync'].__globals__, record=mock.Mock(side_effect=OSError('full'))), \
+                self.assertRaises(OSError):
+            self.run_share('x86-64')
+        self.run_share('x86-64')
+        self.assertTrue(self.view('appmanifest_413150.acf').exists())
+        self.assertTrue((self.arm / 'steamapps/appmanifest_413150.acf').is_file())
         self.assertFalse(list(self.view('').glob('offered_*')))
 
     @staticmethod
     def stop_at_offer(real):
         def cut(path, *rest, **named):
-            if os.path.basename(path).startswith('offered_'):
+            if os.path.basename(path) == 'offered_413150.acf':
                 raise KeyboardInterrupt
             return real(path, *rest, **named)
         return cut

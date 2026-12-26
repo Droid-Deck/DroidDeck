@@ -166,15 +166,15 @@ def sync(view, source, own, withheld):
         pass
     managed = {app: tuple(v) for app, v in state.get("shared", {}).items() if isinstance(v, list) and len(v) == 2}
     hidden = state.get("hidden", {})
-    for app, path in marked(steamapps, "offered").items():
+    for app in marked(steamapps, "offered"):
         if app in managed and not os.path.isfile(os.path.join(steamapps, "appmanifest_%s.acf" % app)):
             unlink(os.path.join(steamapps, "compatdata", app))
             unlink(os.path.join(steamapps, "common", managed.pop(app)[1]))
-        os.unlink(path)
     back, kept = withdraw(view, withheld, own, managed, hidden)
     record(view, managed, hidden)
-    for path in marked(steamapps, "withdrawn").values():
-        os.unlink(path)
+    for mark in ("offered", "withdrawn"):
+        for path in marked(steamapps, mark).values():
+            os.unlink(path)
     shared = {app: list(found) for app, found in kept.items()}
     for app, (src, folder) in managed.items():
         if app in kept or app in source and app not in own:
