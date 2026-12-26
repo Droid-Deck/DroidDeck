@@ -1851,7 +1851,14 @@ static void surface_commit(struct wl_client *c, struct wl_resource *r) {
         if (!st) {
             struct surface_state now;
             surface_state_take(s, &now);
+            int unwaited;
+            const int fd = state_unfinished_fd(s, &now, &unwaited);
+            if (now.attach) {
+                surface_unwaited_clear(s);
+                if (fd >= 0) unwaited = 1;
+            }
             surface_state_apply(s, &now);
+            if (unwaited) surface_unwaited_add(s);
             return;
         }
     }
@@ -3635,6 +3642,7 @@ static void render_scene(int64_t scene_clock_ns) {
             if (fx_on) {
                 r = sc_layer_present_pass(&dl.d[li], 1, w, h);
             } else {
+                if (over == 1) settle_unwaited();
                 r = sc_layer_present(dl.d[li].img, copy_chosen ? dd_frame_acquire_fd(&ls->frame_acquire) : -1, w, h, ld,
                                      ls ? droiddeck_surface_color(ls) : NULL,
                                      over == 1 ? &dl.d[li + 1] : NULL, &ov);
