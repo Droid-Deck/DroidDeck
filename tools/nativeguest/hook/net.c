@@ -389,9 +389,13 @@ static pthread_mutex_t g_dns_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 static void dns_fork_hold(void) { pthread_mutex_lock(&g_dns_mutex); }
 static void dns_unlock(void) { pthread_mutex_unlock(&g_dns_mutex); }
-__attribute__((constructor(101))) static void dns_register_fork(void) { pthread_atfork(dns_fork_hold, dns_unlock, dns_unlock); }
+__attribute__((constructor(101))) static void dns_register_fork(void) {
+    pthread_atfork(dns_fork_hold, dns_unlock, dns_unlock);
+}
 
-static void dns_lock(void) { pthread_mutex_lock(&g_dns_mutex); }
+static void dns_lock(void) {
+    pthread_mutex_lock(&g_dns_mutex);
+}
 
 static socklen_t endpoint_length(sa_family_t family) {
     return family == AF_INET ? sizeof(struct sockaddr_in) : sizeof(struct sockaddr_in6);

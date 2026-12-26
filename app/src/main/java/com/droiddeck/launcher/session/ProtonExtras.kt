@@ -143,8 +143,17 @@ object ProtonExtras {
 
     internal fun missing(context: Context, tool: Tool, antiCheat: () -> Boolean): String? = when {
         declined(context, tool.id) || installedAll(context, tool).isNotEmpty() -> null
-        tool.id == OWN || tool.id == ANTICHEAT && (queued(context, tool) || antiCheat()) ->
-            cachedLatest(context, tool) ?: lastKnown(context, tool)?.tag
+        tool.id == OWN || tool.id == ANTICHEAT && (queued(context, tool) || antiCheat()) -> {
+            val latest = cachedLatest(context, tool)
+            val remembered = synchronized(assetCacheLock) {
+                readJson(assetCacheFile(context)).optJSONObject(tool.id)?.optString("tag")?.ifEmpty { null }
+            }
+            when {
+                latest == null -> remembered
+                remembered == null || compareVersions(remembered, latest) <= 0 -> latest
+                else -> remembered
+            }
+        }
         else -> null
     }
 
@@ -169,6 +178,89 @@ object ProtonExtras {
 
     fun cachedLatest(context: Context, tool: Tool): String? =
         readJson(latestFile(context)).optJSONObject(tool.id)?.optString("tag")?.ifEmpty { null }
+
+
+    private fun assetCacheFile(context: Context) = File(context.filesDir, "proton-assets.json")
+
+    private val assetCacheLock = Any()
+
+    private fun writeAssetCacheLocked(context: Context, cache: JSONObject) {
+        val file = assetCacheFile(context)
+        val temp = File(file.parentFile, "${file.name}.tmp")
+        try {
+            temp.writeText(cache.toString())
+            try {
+                java.nio.file.Files.move(temp.toPath(), file.toPath(),
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                java.nio.file.Files.move(temp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            }
+        } catch (t: Throwable) {
+            temp.delete()
+            throw t
+        }
+    }
+
+    private fun assetFromCache(saved: JSONObject, latest: String?): Asset? {
+        val tag = saved.optString("tag")
+        if (tag.isEmpty() || latest != null && compareVersions(tag, latest) < 0) return null
+        return Asset(tag, saved.optString("name"), saved.optString("url"), saved.optString("sha512").takeIf { it.isNotEmpty() },
+            saved.optLong("size"), saved.optString("sha256").takeIf { it.isNotEmpty() }, saved.optString("releaseName", tag))
+    }
+
+    internal fun newestAsset(context: Context, tool: Tool, fetch: () -> JSONArray?): Asset? {
+        // Fetch outside the cache lock so network latency does not block other cache users.
+        val releases = fetch()
+        if (releases != null) {
+            val fresh = pickAsset(tool, releases)
+            return synchronized(assetCacheLock) {
+                val latest = cachedLatest(context, tool)
+                val file = assetCacheFile(context)
+                val cache = readJson(file)
+                if (fresh == null) {
+                    cache.remove(tool.id)
+                    writeAssetCacheLocked(context, cache)
+                    return@synchronized null
+                }
+                if (latest != null && compareVersions(fresh.tag, latest) < 0) {
+                    val saved = cache.optJSONObject(tool.id) ?: return@synchronized null
+                    return@synchronized assetFromCache(saved, latest)
+                }
+                cache.put(tool.id, JSONObject()
+                    .put("tag", fresh.tag).put("name", fresh.name).put("url", fresh.url)
+                    .put("sha512", fresh.sha512).put("size", fresh.size).put("sha256", fresh.sha256)
+                    .put("releaseName", fresh.releaseName))
+                writeAssetCacheLocked(context, cache)
+                fresh
+            }
+        }
+        return synchronized(assetCacheLock) {
+            val latest = cachedLatest(context, tool)
+            val saved = readJson(assetCacheFile(context)).optJSONObject(tool.id) ?: return@synchronized null
+            assetFromCache(saved, latest)
+        }
+    }
+
+    internal fun partlyDownloaded(context: Context, tool: Tool, tag: String): Boolean {
+        val asset = newestAsset(context, tool) { null } ?: return false
+        if (asset.tag != tag) return false
+        val downloads = File(context.filesDir, "proton-downloads")
+        return File(downloads, "${tool.id}-${asset.name}.resume.properties").isFile
+    }
+
+    internal fun removeSuperseded(downloads: File, tool: Tool, current: File) {
+        val currentName = current.name.removePrefix("${tool.id}-")
+        if (!tool.assetPattern.containsMatchIn(currentName)) return
+        val currentTag = currentName.substringBefore("-aarch64").substringBefore("-arm64").substringBefore("-x86_64")
+        downloads.listFiles().orEmpty().forEach { file ->
+            val name = file.name.removeSuffix(".tmp").removeSuffix(".resume.properties")
+            if (!name.startsWith("${tool.id}-")) return@forEach
+            val assetName = name.removePrefix("${tool.id}-")
+            if (!tool.assetPattern.containsMatchIn(assetName) || assetName == currentName || "-exp-" in assetName) return@forEach
+            val tag = assetName.substringBefore("-aarch64").substringBefore("-arm64").substringBefore("-x86_64")
+            if (compareVersions(tag, currentTag) < 0) file.delete()
+        }
+    }
 
     private val checkLock = Any()
     private const val RETRY_MS = 15L * 60 * 1000
@@ -196,9 +288,10 @@ object ProtonExtras {
         synchronized(checkLock) {
             val cache = readJson(file)
             for ((tool, array) in fetched) {
-                if (array == null || cache.optJSONObject(tool.id).toString() != seen[tool.id]) continue
-                updateLatest(cache, tool, array, now)
-                remember(context, tool, pickAsset(tool, array))
+                if (cache.optJSONObject(tool.id).toString() == seen[tool.id]) {
+                    updateLatest(cache, tool, array, now)
+                    if (array != null) newestAsset(context, tool) { array }
+                }
             }
             runCatching { file.writeText(cache.toString()) }
         }
@@ -372,13 +465,22 @@ object ProtonExtras {
                     .onFailure { Log.w(TAG, "installed builds", it) }.isFailure) return
             for (old in older.asReversed()) {
                 if (SessionState.running || heldBySave(context)) break
-                if (runCatching { ComponentsManager.carryOver(context, old, newest) }.onFailure { Log.w(TAG, "components of $old", it) }.isFailure) continue
-                if (!runCatching { ComponentUpdater.carryPicks(context, old, newest) }.onFailure { Log.w(TAG, "component picks of $old", it) }.getOrDefault(false)) continue
-                if (runCatching { keepUserSettings(context, old, newest) }.onFailure { Log.w(TAG, "user settings of $old", it) }.isFailure) continue
-                if (runCatching { ProtonDefault.moveGames(context, setOf(old), newest) }.onFailure { Log.w(TAG, "per-game picks of $old", it) }.isFailure) continue
-                // the guest finds no default for a deleted build and falls back to DroidDeck-Proton
-                if (runCatching { ProtonDefault.moveDefault(context, setOf(old), newest) }.onFailure { Log.w(TAG, "default pick of $old", it) }.isFailure) continue
-                if (!deleteTool(context, old)) Log.w(TAG, "could not remove $old")
+                val retired = runCatching {
+                    ComponentUpdater.withProtonRestoreGuard(context, old) {
+                        if (SessionState.running || heldBySave(context)) return@withProtonRestoreGuard false
+                        if (runCatching { ComponentsManager.carryOver(context, old, newest) }
+                                .onFailure { Log.w(TAG, "components of $old", it) }.isFailure) return@withProtonRestoreGuard false
+                        if (runCatching { keepUserSettings(context, old, newest) }
+                                .onFailure { Log.w(TAG, "user settings of $old", it) }.isFailure) return@withProtonRestoreGuard false
+                        if (runCatching { ProtonDefault.moveGames(context, setOf(old), newest) }
+                                .onFailure { Log.w(TAG, "per-game picks of $old", it) }.isFailure) return@withProtonRestoreGuard false
+                        // the guest finds no default for a deleted build and falls back to DroidDeck-Proton
+                        if (runCatching { ProtonDefault.moveDefault(context, setOf(old), newest) }
+                                .onFailure { Log.w(TAG, "default pick of $old", it) }.isFailure) return@withProtonRestoreGuard false
+                        deleteTool(context, old)
+                    }
+                }.onFailure { Log.w(TAG, "replacement of $old", it) }.getOrDefault(false)
+                if (!retired) Log.w(TAG, "could not safely remove $old")
             }
         } finally {
             replacing = false
@@ -431,27 +533,19 @@ object ProtonExtras {
         }
     }
 
-    /** The last archive fetched was missing or not the published file, so fetching it again soon would not help. */
-    @Volatile var archiveRejected = false
-        private set
-
     private fun fetchArchive(context: Context, tool: Tool, asset: Asset, archive: File, onProgress: (String, Int) -> Unit,
                              cancelled: java.util.function.BooleanSupplier? = null): String? {
         val downloading = context.getString(R.string.pextra_downloading, tool.name, asset.tag)
-        var percent = if (asset.size > 0) (Downloader.completedBytes(archive, asset.sha256) * 100 / asset.size).toInt().coerceIn(0, 100) else 0
-        onProgress(downloading, percent)
+        onProgress(downloading, 0)
         var downloaded = false
         for (attempt in 0 until 5) {
             downloaded = Downloader.downloadFile(asset.url, archive, true, asset.sha256, cancelled) { fraction ->
-                if (fraction >= 0) percent = (fraction * 100f).toInt().coerceIn(0, 100)
-                onProgress(downloading, if (fraction < 0) -1 else percent)
+                onProgress(downloading, if (fraction < 0) -1 else (fraction * 100f).toInt().coerceIn(0, 100))
             }
             if (downloaded) break
             if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
-            archiveRejected = Downloader.lastRejected()
-            if (archiveRejected) break
             if (attempt < 4) {
-                onProgress(context.getString(R.string.pextra_retrying, attempt + 2, 5), percent)
+                onProgress(context.getString(R.string.pextra_retrying, attempt + 2, 5), -1)
                 try { Thread.sleep(3_000) } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                     return context.getString(R.string.pextra_interrupted)
@@ -460,43 +554,6 @@ object ProtonExtras {
         }
         if (!downloaded) return context.getString(R.string.pextra_download_failed)
         return null
-    }
-
-    /** Whether an interrupted download of build [tag] is waiting to be resumed. */
-    fun partlyDownloaded(context: Context, tool: Tool, tag: String): Boolean =
-        lastKnown(context, tool)?.takeIf { it.tag == tag }
-            ?.let { File(context.filesDir, "proton-downloads/${tool.id}-${it.name}.resume.properties").isFile } == true
-
-    private fun assetsFile(context: Context) = File(context.filesDir, "proton-assets.json")
-
-    /** The newest build, or the last one GitHub named when it does not answer, as when its hourly request limit is used up. */
-    internal fun newestAsset(context: Context, tool: Tool, fetch: () -> JSONArray? = { releases(tool) }): Asset? {
-        val array = fetch() ?: return lastKnown(context, tool)
-        return pickAsset(tool, array).also { remember(context, tool, it) }
-    }
-
-    /** Never a build older than the one the last check settled on. */
-    private fun lastKnown(context: Context, tool: Tool): Asset? = synchronized(checkLock) {
-        val latest = cachedLatest(context, tool)
-        remembered(readJson(assetsFile(context)), tool)?.takeIf { latest == null || compareVersions(it.tag, latest) >= 0 }
-    }
-
-    private fun remember(context: Context, tool: Tool, asset: Asset?) {
-        synchronized(checkLock) {
-            val cache = readJson(assetsFile(context))
-            if (asset == null) cache.remove(tool.id)
-            else cache.put(tool.id, JSONObject()
-                .put("tag", asset.tag).put("name", asset.name).put("url", asset.url).put("sha512", asset.sha512)
-                .put("size", asset.size).put("sha256", asset.sha256).put("release", asset.releaseName))
-            runCatching { com.droiddeck.launcher.runtime.LinuxNetworkLinkComponent.replace(assetsFile(context), cache.toString()) }
-                .onFailure { Log.w(TAG, "remember ${tool.id}", it) }
-        }
-    }
-
-    private fun remembered(cache: JSONObject, tool: Tool): Asset? = cache.optJSONObject(tool.id)?.let { a ->
-        fun text(key: String) = a.optString(key).ifEmpty { null }
-        Asset(text("tag") ?: return null, text("name") ?: return null, text("url") ?: return null, text("sha512"),
-            a.optLong("size"), text("sha256"), a.optString("release"))
     }
 
     /** Downloads the newest build of [tool] ahead of the runtime it installs into; [install] verifies and unpacks it later. */
@@ -511,23 +568,12 @@ object ProtonExtras {
         }
     }
 
-    internal fun removeSuperseded(downloads: File, tool: Tool, current: File) {
-        downloads.listFiles().orEmpty().forEach { file ->
-            val archive = file.name.removeSuffix(".tmp").removeSuffix(".resume.properties")
-            val asset = archive.removePrefix("${tool.id}-")
-            if (file.isFile && archive != current.name && asset != archive && tool.assetPattern.containsMatchIn(asset) &&
-                asset.startsWith(tool.prefix) && asset.lastIndexOf(tool.prefix) == 0 &&
-                compareVersions(archive, current.name) < 0) file.delete()
-        }
-    }
-
     private fun prefetchNow(context: Context, tool: Tool, onProgress: (String, Int) -> Unit): String? {
-        archiveRejected = false
-        val asset = newestAsset(context, tool) ?: return context.getString(R.string.pextra_no_release, tool.name, tool.arch)
+        val asset = newestAsset(context, tool) { releases(tool) } ?: return context.getString(R.string.pextra_no_release, tool.name, tool.arch)
         val downloads = File(context.filesDir, "proton-downloads").apply { mkdirs() }
         val archive = File(downloads, "${tool.id}-${asset.name}")
-        removeSuperseded(downloads, tool, archive)
         if (asset.size > 0 && archive.length() > asset.size) archive.delete()
+        removeSuperseded(downloads, tool, archive)
         val missing = (asset.size - Downloader.completedBytes(archive, asset.sha256)).coerceAtLeast(0L)
         if (StatFs(context.filesDir.path).availableBytes < NEED_BYTES + missing) return context.getString(R.string.pextra_no_space, tool.name)
         val problem = fetchArchive(context, tool, asset, archive, onProgress)
@@ -538,7 +584,6 @@ object ProtonExtras {
 
     private fun installNow(context: Context, tool: Tool, cancelled: java.util.function.BooleanSupplier?,
                            startingSession: Boolean, onProgress: (String, Int) -> Unit): String? {
-        archiveRejected = false
         if (SessionState.running) return context.getString(R.string.pextra_stop_session)
         if (!LinuxRuntime.isInstalled(context)) return context.getString(R.string.user_apps_runtime_required)
         cleanRemoved(toolsDir(context), cancelled)
@@ -547,14 +592,14 @@ object ProtonExtras {
         val asset = newestAsset(context, tool) { releases(tool, cancelled) }
         if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
         if (asset == null) return context.getString(R.string.pextra_no_release, tool.name, tool.arch)
-        val downloads = File(context.filesDir, "proton-downloads").apply { mkdirs() }
-        val archive = File(downloads, "${tool.id}-${asset.name}")
-        removeSuperseded(downloads, tool, archive)
         if (installedAlready(context, tool, asset.tag)) {
             settleLatest(context, tool, asset.tag)
             return null
         }
+        val downloads = File(context.filesDir, "proton-downloads").apply { mkdirs() }
+        val archive = File(downloads, "${tool.id}-${asset.name}")
         if (asset.size > 0 && archive.length() > asset.size) archive.delete()
+        removeSuperseded(downloads, tool, archive)
         val missing = (asset.size - Downloader.completedBytes(archive, asset.sha256)).coerceAtLeast(0L)
         if (StatFs(LinuxRuntime.rootDir(context).path).availableBytes < NEED_BYTES + missing) {
             return context.getString(R.string.pextra_no_space, tool.name)

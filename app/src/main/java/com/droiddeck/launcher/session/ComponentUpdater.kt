@@ -8,6 +8,7 @@ import com.droiddeck.launcher.frontend.AutoComponents
 import com.droiddeck.launcher.gpu.GpuInfo
 import java.io.File
 import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import org.json.JSONArray
@@ -24,10 +25,6 @@ object ComponentUpdater {
     private const val IMPORTED = "imported"
     private const val FEX_LINUX = "fexLinux"
     private const val FEX_WINDOWS = "fex"
-    private const val PICKS = "picks"
-    private const val PICKED_UNTIL = "pickedUntil"
-    private const val ORIGINAL_OF = "original "
-    private const val UNPICKED = "$ORIGINAL_OF/"
     private val lock = Any()
     private val io = Any()
 
@@ -41,10 +38,9 @@ object ComponentUpdater {
 
     private fun save(context: Context, state: JSONObject): Boolean = synchronized(io) {
         val atomic = AtomicFile(file(context))
-        val output = runCatching { atomic.startWrite() }.onFailure { Log.w(TAG, "could not save", it) }.getOrNull() ?: return false
+        val output = runCatching { atomic.startWrite() }.onFailure { Log.w(TAG, "could not save", it) }.getOrNull() ?: return@synchronized false
         try {
             output.write(state.toString(1).toByteArray(Charsets.UTF_8))
-            output.fd.sync()
             atomic.finishWrite(output)
             true
         } catch (error: Exception) {
@@ -88,7 +84,126 @@ object ComponentUpdater {
         comp == "fex" && SessionPrefs.fexChoice(context).mode != FexCatalog.AUTO
 
     private fun managed(context: Context, comp: String): Boolean =
-        comp == "fex" || SessionPrefs.autoTakenOver(context, comp) && !(comp == "dxvk" && ComponentsManager.hardwareDxvk(context))
+        comp == "fex" || SessionPrefs.componentMode(context, comp) == ComponentUpdates.AUTO && !(comp == "dxvk" && ComponentsManager.hardwareDxvk(context))
+
+    internal fun rejectedDxvkNightlies(context: Context): Set<String> = rejectedDxvkNightlies(load(context))
+
+    internal fun hasPendingRestoreForProton(context: Context, protonId: String): Boolean {
+        val lines = load(context).optJSONObject("lines") ?: return false
+        val choices = ComponentsManager.activeChoices(context)[protonId].orEmpty()
+        return lines.keys().asSequence().filter { it.startsWith("dxvk") || it.startsWith("vkd3d") }.any { key ->
+            val line = lines.optJSONObject(key) ?: return@any false
+            val comp = if (key.startsWith("vkd3d")) "vkd3d" else "dxvk"
+            val legacyTarget = line.optJSONObject("restore")?.optString(protonId)
+            if (legacyTarget != null && choices[comp]?.file == legacyTarget) return@any true
+            val target = line.optJSONObject("restoreTargets")?.optJSONObject(protonId) ?: return@any false
+            target.optString("comp", comp) in setOf("dxvk", "vkd3d")
+        }
+    }
+
+    internal fun withProtonRestoreGuard(context: Context, protonId: String, action: () -> Boolean): Boolean {
+        // Give already-journaled recovery a chance to settle before deciding whether retirement is safe.
+        ensure(context, false)
+        return synchronized(lock) {
+            if (hasPendingRestoreForProton(context, protonId)) false else action()
+        }
+    }
+
+    internal fun hasPendingComponentRestore(context: Context): Boolean {
+        val state = load(context)
+        val lines = state.optJSONObject("lines") ?: return false
+        val choices = ComponentsManager.activeChoices(context)
+        return lines.keys().asSequence().filter { it.startsWith("dxvk") || it.startsWith("vkd3d") }.any { key ->
+            val line = lines.optJSONObject(key) ?: return@any false
+            if ((line.optJSONObject("restoreTargets")?.length() ?: 0) > 0) return@any true
+            val comp = if (key.startsWith("vkd3d")) "vkd3d" else "dxvk"
+            val legacy = line.optJSONObject("restore") ?: return@any false
+            legacy.keys().asSequence().any { id ->
+                legacy.optString(id).isNotEmpty() && choices[id]?.get(comp)?.file == legacy.optString(id)
+            }
+        }
+    }
+
+    internal fun hasPendingDxvkRestore(context: Context): Boolean = hasPendingDxvkRestore(load(context))
+
+    private fun hasPendingDxvkRestore(state: JSONObject): Boolean {
+        val lines = state.optJSONObject("lines") ?: return false
+        return lines.keys().asSequence().filter { it.startsWith("dxvk") }.any { key ->
+            (lines.optJSONObject(key)?.optJSONObject("restoreTargets")?.length() ?: 0) > 0
+        }
+    }
+
+    internal fun <T> withRejectedDxvkNightlies(
+        context: Context, rejected: Set<String> = emptySet(), action: (Set<String>) -> T,
+    ): T = synchronized(lock) {
+        action(rejected + rejectedDxvkNightlies(load(context)))
+    }
+
+    internal fun rejectedDxvkNightlies(state: JSONObject): Set<String> {
+        val lines = state.optJSONObject("lines") ?: return emptySet()
+        return lines.keys().asSequence().filter { it.startsWith("dxvk") }
+            .mapNotNull { lines.optJSONObject(it) }
+            .flatMap { it.strings("bad").asSequence() }.toSet()
+    }
+
+    internal fun recordForcedDxvkTrial(
+        context: Context, proton: ComponentsManager.Proton, previous: String, target: String, generation: Long,
+    ): Boolean = synchronized(lock) {
+        val active = ComponentsManager.activeChoices(context)[proton.id]?.get("dxvk")
+        if (active == null || active.file != target || !active.auto || !target.startsWith("DD-dxvk-") ||
+            ComponentsManager.activeTrialGeneration(context, proton.id) != generation || generation < 0L) return@synchronized false
+        val state = load(context)
+        if (!ComponentsManager.supports(proton, "dxvk")) return@synchronized false
+        val line = ComponentUpdates.line("dxvk", target.startsWith("DD-dxvk-arm64ec-"))
+        val ls = state.obj("lines").obj(line.key)
+        val rejected = ls.strings("bad")
+        if (target in rejected) return@synchronized false
+        val predecessor = previous.takeIf { it.isNotEmpty() && it !in rejected } ?: ComponentUpdates.ORIGINAL
+        val trialBoundary = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(generation))
+        if (ls.optString("current") == target) {
+            ls.put("generation", maxOf(ls.optLong("generation", -1L), generation))
+            val previousByProton = ls.obj("previousByProton")
+            val sinceByProton = ls.obj("sinceByProton")
+            val generationByProton = ls.obj("generationByProton")
+            if (generationByProton.optLong(proton.id, -1L) != generation) {
+                previousByProton.put(proton.id, predecessor)
+                sinceByProton.put(proton.id, trialBoundary)
+                generationByProton.put(proton.id, generation)
+            }
+            return@synchronized save(context, state)
+        }
+        if (ls.optLong("generation", -1L) >= generation) return@synchronized true
+        ls.put("generation", generation).put("previous", predecessor)
+             .put("current", target).put("since", trialBoundary).put("failed", JSONObject())
+            .put("previousByProton", JSONObject().put(proton.id, predecessor))
+            .put("sinceByProton", JSONObject().put(proton.id, trialBoundary))
+            .put("generationByProton", JSONObject().put(proton.id, generation))
+        ls.remove("note")
+        save(context, state)
+    }
+
+    private fun mergeForcedDxvkTrials(state: JSONObject, persisted: JSONObject) {
+        val currentLines = state.obj("lines")
+        val savedLines = persisted.optJSONObject("lines") ?: return
+        for (key in savedLines.keys().asSequence().toList().filter { it.startsWith("dxvk") }) {
+            val saved = savedLines.optJSONObject(key) ?: continue
+            val current = currentLines.optJSONObject(key) ?: currentLines.obj(key)
+            val generation = saved.optLong("generation", -1L)
+            val currentGeneration = current.optLong("generation", -1L)
+            if (generation < currentGeneration) continue
+            if (generation == currentGeneration) {
+                for (field in listOf("previousByProton", "sinceByProton", "generationByProton")) {
+                    val savedValues = saved.optJSONObject(field) ?: continue
+                    val currentValues = current.obj(field)
+                    for (id in savedValues.keys()) currentValues.put(id, savedValues.get(id))
+                }
+                continue
+            }
+            for (field in listOf("generation", "current", "previous", "previousByProton", "sinceByProton", "generationByProton", "since", "failed", "note")) {
+                if (saved.has(field)) current.put(field, saved.get(field)) else current.remove(field)
+            }
+        }
+    }
 
     private fun fexWindowsChoice(context: Context, ls: JSONObject): String? {
         val choice = SessionPrefs.fexChoice(context)
@@ -192,6 +307,22 @@ object ComponentUpdater {
       }
     }
 
+    private fun forcedDxvkLine(
+        choice: ComponentsManager.Choice?, gpu: GpuInfo = GpuInfo.detect(),
+    ): ComponentUpdates.Line? {
+        val fallbackFiles = listOfNotNull(
+            ComponentsManager.forcedDxvk(gpu)?.file,
+            ComponentsManager.autoDxvk(gpu)?.file,
+        )
+        return choice?.takeIf { it.auto && (it.file.startsWith("DD-dxvk-") || it.file in fallbackFiles) }
+            ?.let {
+                ComponentUpdates.line(
+                    "dxvk",
+                    it.file.startsWith("DD-dxvk-arm64ec-") || it.file.startsWith("dxvk-gplasync-arm64ec-"),
+                )
+            }
+    }
+
     private fun lineOf(context: Context, state: JSONObject, p: ComponentsManager.Proton, comp: String): ComponentUpdates.Line? {
         if (!ComponentUpdates.autoFollows(p, comp) || !ComponentsManager.supports(p, comp)) return null
         if (comp == "fex") return ComponentUpdates.fexLine(p)
@@ -204,32 +335,45 @@ object ComponentUpdater {
     fun ensure(context: Context, force: Boolean): List<String> = synchronized(lock) {
         if (SessionState.running || SessionSnapshots.any(context)) return emptyList()
         settle(context)
-        val state = load(context)
+        var state = load(context)
         val notes = ArrayList<String>()
         val found = runCatching { ComponentsManager.protons(context) }.getOrNull()
         val protons = found ?: emptyList()
-        if (found != null) handBack(context, state, found)
-        ComponentsManager.COMPONENTS.filter { SessionPrefs.takeOverPending(context, it) }.forEach { finishTakeOver(context, state, it) }
-        val takingOver = ComponentsManager.COMPONENTS.any { SessionPrefs.takeOverPending(context, it) }
-        if (!takingOver) judge(context, state, protons, notes)
+        if (found != null) {
+            handBack(context, state, found)
+            dropRemoved(state, protons)
+        }
+        // Reconcile already-installed forced trials before judge advances the shared log cursor.
+        ComponentsManager.pendingForcedDxvkTrials(context).forEach { trial ->
+            recordForcedDxvkTrial(context, trial.proton, trial.previous, trial.target, trial.generation)
+        }
+        mergeForcedDxvkTrials(state, load(context))
+        judge(context, state, protons, notes)
         trialFexLinux(context, state, notes)
-        if (!takingOver) pinFexWindows(context, state)
-        ComponentsManager.pinnedAutoDxvk(context)?.takeIf { SessionPrefs.autoTakenOver(context, "dxvk") }?.let { pinned ->
-            runCatching { ComponentsManager.ensureForcedPackages(context) }
+        pinFexWindows(context, state)
+        val rejectedNightlies = rejectedDxvkNightlies(state)
+        if (!hasPendingDxvkRestore(state)) ComponentsManager.pinnedAutoDxvk(context, rejectedNightlies)?.let { pinned ->
+            val saveSucceeded = save(context, state)
+            runCatching { ComponentsManager.ensureForcedPackages(context, rejectedNightlies) }
                 .onSuccess { if (it != null) Log.i(TAG, it) }.onFailure { Log.w(TAG, "pinned DXVK", it) }
+            val persisted = load(context)
+            if (saveSucceeded) state = persisted else mergeForcedDxvkTrials(state, persisted)
             val followers = protons.filter { ComponentUpdates.follows(it) && ComponentsManager.supports(it, "dxvk") }.map { it.id to it.version }
             if (pinnedHeld(pinned, followers, ComponentsManager.activeChoices(context), pinnedBase())) state.remove(PINNED_NOTE)
             else state.put(PINNED_NOTE, context.getString(R.string.comp_auto_install_failed, pinned.removeSuffix(".wcp")))
         }
-        val due = !takingOver && (force || System.currentTimeMillis() - state.optLong("checkedAt") >= CHECK_EVERY_MS)
+        val due = force || System.currentTimeMillis() - state.optLong("checkedAt") >= CHECK_EVERY_MS
         val wanted = ComponentsManager.COMPONENTS.filter { managed(context, it) }
-        if (wanted.isEmpty() || protons.isEmpty()) {
+        if (found == null) {
+            save(context, state)
+            return notes
+        }
+        if (protons.isEmpty()) {
             save(context, state)
             return notes
         }
         try {
-            dropRemoved(state, protons)
-            val checked = due && check(context, state, protons, wanted, force, notes)
+            val checked = due && wanted.isNotEmpty() && check(context, state, protons, wanted, force, notes)
             apply(context, state, protons, wanted, notes)
             prune(context, state)
             if (checked) state.put("checkedAt", System.currentTimeMillis())
@@ -333,11 +477,90 @@ object ComponentUpdater {
 
     private fun apply(context: Context, state: JSONObject, protons: List<ComponentsManager.Proton>, wanted: List<String>, notes: MutableList<String>) {
         val lines = state.obj("lines")
+        val byId = protons.associateBy { it.id }
+        for (key in lines.keys().asSequence().toList()) {
+            val ls = lines.optJSONObject(key) ?: continue
+            val pending = ls.optJSONObject("restoreTargets") ?: continue
+            for (id in pending.keys().asSequence().toList()) {
+                fun clearRestore(id: String) {
+                    pending.remove(id)
+                    ls.optJSONObject("restore")?.remove(id)
+                    if ((ls.optJSONObject("restore")?.length() ?: 0) == 0) ls.remove("restore")
+                }
+                val work = pending.optJSONObject(id)
+                if (work == null) {
+                    clearRestore(id)
+                    continue
+                }
+                val p = byId[id] ?: continue
+                val comp = work.optString("comp", "dxvk")
+                val from = work.optString("from")
+                val to = work.optString("to")
+                if (work.optString("version") != p.version) {
+                    clearRestore(id)
+                    continue
+                }
+                val active = ComponentsManager.activeChoices(context)[id]?.get(comp)
+                val expectedSelectionGeneration = work.optLong("selectionGeneration", -1L)
+                if (expectedSelectionGeneration >= 0L &&
+                    ComponentsManager.activeSelectionGeneration(context, id, comp) != expectedSelectionGeneration) {
+                    clearRestore(id)
+                    continue
+                }
+                if (active?.file == to || (to == ComponentUpdates.ORIGINAL && active == null)) {
+                    clearRestore(id)
+                    continue
+                }
+                if (active == null || active.file != from || active.protonVersion != p.version) {
+                    clearRestore(id)
+                    continue
+                }
+                val guarded = work.optBoolean("guarded")
+                if (guarded && SessionPrefs.componentMode(context, "dxvk") != ComponentUpdates.AUTO &&
+                    !ComponentsManager.hasManualQueuedPackage(context, id, comp)) {
+                    clearRestore(id)
+                    continue
+                }
+                if (!guarded && (comp !in wanted || ComponentUpdates.manual(
+                        active, ls.optJSONObject("applied")?.optString(id).orEmpty(), placed(state), ls.optString("current")
+                    ))) continue
+                if (guarded && !active.auto) {
+                    clearRestore(id)
+                    continue
+                }
+                val attempted = runCatching {
+                    if (work.optBoolean("guarded")) {
+                        ComponentsManager.rollbackAutoSelection(context, id, comp, from, to, work.optLong("generation", -1L), p.version, expectedSelectionGeneration)
+                    } else {
+                        ComponentsManager.retryManagedRollback(context, id, comp, from, to, p.version, expectedSelectionGeneration)
+                    }
+                }.onFailure { Log.w(TAG, "retry rollback ${p.name} $key", it) }.getOrDefault(false)
+                val after = ComponentsManager.activeChoices(context)[id]?.get(comp)
+                if (after?.file == to || (to == ComponentUpdates.ORIGINAL && after == null)) {
+                    clearRestore(id)
+                } else if (after?.file != from || after?.protonVersion != p.version) {
+                    clearRestore(id)
+                } else {
+                    if (to == ComponentUpdates.ORIGINAL) ls.obj("restore").put(id, from)
+                    if (!attempted) {
+                        // Keep pending work and the legacy restore record until the rollback is applied or superseded.
+                    }
+                }
+            }
+            if (pending.length() == 0) {
+                ls.remove("restoreTargets")
+                // The rejected-package check below promotes pendingNote only after the destination is verified.
+            }
+        }
         val auto = placed(state)
         val choices = ComponentsManager.activeChoices(context)
+        val pendingTargets = lines.keys().asSequence().flatMap { key ->
+            val pending = lines.optJSONObject(key)?.optJSONObject("restoreTargets") ?: return@flatMap emptySequence()
+            pending.keys().asSequence().map { id -> key to id }
+        }.toSet()
         val targets = wanted.flatMap { comp ->
             protons.mapNotNull { p -> lineOf(context, state, p, comp)?.let { line -> lines.optJSONObject(line.key)?.let { Target(comp, p, line, it) } } }
-        }.filterNot { t -> t.comp != "fex" && ComponentUpdates.manual(choices.choiceOf(t.p, t.comp), t.ls.optJSONObject("applied")?.optString(t.p.id), auto, t.ls.optString("current")) }
+        }.filterNot { t -> (t.key to t.p.id) in pendingTargets || (t.comp != "fex" && ComponentUpdates.manual(choices.choiceOf(t.p, t.comp), t.ls.optJSONObject("applied")?.optString(t.p.id), auto, t.ls.optString("current"))) }
         for (t in targets) {
             val from = t.ls.optJSONObject("restore")?.optString(t.p.id).orEmpty()
             val current = t.ls.optString("current")
@@ -367,10 +590,17 @@ object ComponentUpdater {
                 if (after.fileOf(t.p, t.comp) == current) t.ls.obj("applied").put(t.p.id, current) else unfinished += t.key
             }
         }
+        val activeDxvkFiles = ComponentsManager.activeChoices(context).values.mapNotNull { it["dxvk"]?.file }.toSet()
         for (key in lines.keys().asSequence().toList()) {
             val ls = lines.optJSONObject(key) ?: continue
             val pending = ls.optString("pendingNote")
-            if (pending.isEmpty() || key in unfinished || (ls.optJSONObject("restore")?.length() ?: 0) > 0) continue
+            val rejectedStillActive = key.startsWith("dxvk") && ls.strings("bad").any { bad ->
+                val badLine = if (bad.startsWith("DD-dxvk-arm64ec-")) "dxvk-arm64ec" else "dxvk"
+                badLine == key && bad in activeDxvkFiles
+            }
+            if (pending.isEmpty() || key in unfinished || rejectedStillActive ||
+                (ls.optJSONObject("restore")?.length() ?: 0) > 0 ||
+                (ls.optJSONObject("restoreTargets")?.length() ?: 0) > 0) continue
             ls.remove("pendingNote")
             ls.put("note", pending)
             notes += pending
@@ -437,122 +667,25 @@ object ComponentUpdater {
 
     internal fun dropRemoved(state: JSONObject, protons: List<ComponentsManager.Proton>) {
         val installed = protons.mapTo(HashSet()) { it.id }
-        for (picks in pickLists(state)) for (id in picks.keys().asSequence().toList()) if (id !in installed) picks.remove(id)
         val lines = state.optJSONObject("lines") ?: return
         for (key in lines.keys().asSequence().toList()) {
-            val restore = lines.optJSONObject(key)?.optJSONObject("restore") ?: continue
-            for (id in restore.keys().asSequence().toList()) if (id !in installed) restore.remove(id)
+            val ls = lines.optJSONObject(key) ?: continue
+            for (field in listOf("restore", "restoreTargets")) {
+                val restore = ls.optJSONObject(field) ?: continue
+                for (id in restore.keys().asSequence().toList()) if (id !in installed) restore.remove(id)
+                if (restore.length() == 0) ls.remove(field)
+            }
+            if (ls.optJSONObject("restore") == null && ls.optJSONObject("restoreTargets") == null &&
+                ls.optString("pendingNote").isNotEmpty()) {
+                ls.put("note", ls.optString("pendingNote")).remove("pendingNote")
+            }
         }
     }
 
     internal fun rollingBack(ls: JSONObject): Boolean =
-        (ls.optJSONObject("restore")?.length() ?: 0) > 0 || ls.optString("pendingNote").isNotEmpty()
-
-    private fun pickLists(state: JSONObject): List<JSONObject> =
-        state.optJSONObject(PICKS)?.let { all -> all.keys().asSequence().mapNotNull(all::optJSONObject).toList() } ?: emptyList()
-
-    private fun original(file: String): Boolean = file.startsWith(ORIGINAL_OF)
-
-    private fun chosenFile(choice: ComponentsManager.Choice?, p: ComponentsManager.Proton): String =
-        choice?.file?.takeIf { it != ORIGINAL_OF + ComponentsManager.safeName(p.version) } ?: ORIGINAL_OF
-
-    private fun takeOver(context: Context, state: JSONObject, comp: String): Boolean {
-        if (SessionPrefs.componentMode(context, comp) != ComponentUpdates.AUTO) return true
-        val auto = placed(state)
-        val leavingManual = state.optJSONObject(PICKS)?.has(comp) != true
-        val picks = state.obj(PICKS).obj(comp)
-        val now = latestStamp(context)
-        val active = ComponentsManager.activeChoices(context)
-        val queued = ComponentsManager.queuedChoices(context)
-        val pinned = if (comp == "dxvk") ComponentsManager.pinnedAutoDxvk(context) else null
-        val protons = runCatching { ComponentsManager.protons(context) }.getOrDefault(emptyList())
-        for (p in protons) {
-            val line = lineOf(context, state, p, comp) ?: continue
-            val ls = state.obj("lines").obj(line.key)
-            val applied = ls.optJSONObject("applied")?.optString(p.id).orEmpty()
-            val choice = queued[p.id]?.get(comp)?.takeUnless { it.auto } ?: active.choiceOf(p, comp)
-            val file = chosenFile(choice, p)
-            val installed = chosenFile(active.choiceOf(p, comp), p).let { if (it == ORIGINAL_OF) ComponentUpdates.ORIGINAL else it }
-            if (installed != ls.optString("current")) state.obj(PICKED_UNTIL).obj(comp).put(p.dir.name, now)
-            val chosen = choice?.auto != true && ComponentsManager.chosenByHand(context, p.id, comp)
-            if (chosen || if (original(file)) leavingManual else ComponentUpdates.manual(choice, applied, auto, ls.optString("current")))
-                picks.put(p.id, if (choice == null && applied.isEmpty() && !chosen) UNPICKED else file)
-        }
-        if (!save(context, state)) return false
-        for (p in protons) {
-            val line = lineOf(context, state, p, comp) ?: continue
-            val applied = state.obj("lines").obj(line.key).obj("applied")
-            val installed = active.choiceOf(p, comp)
-            ComponentsManager.forgetChosen(context, p.id, comp)
-            if (queued[p.id]?.get(comp)?.auto == false) ComponentsManager.cancelQueued(context, p.id, comp)
-            if (installed != null && !installed.auto) applied.put(p.id, installed.file)
-            if (pinned != null && ownChoice(installed, p.version, pinned, pinnedBase()))
-                runCatching { ComponentsManager.undoAutoChoice(context, p.id, comp) }.onFailure { Log.w(TAG, "take over ${p.name} $comp", it) }
-        }
-        return true
-    }
-
-    fun returnPicks(context: Context, comp: String): Unit = synchronized(lock) {
-        if (SessionPrefs.componentMode(context, comp) != ComponentUpdates.MANUAL) return
-        val state = load(context)
-        val picks = state.optJSONObject(PICKS)?.optJSONObject(comp) ?: return
-        for (p in runCatching { ComponentsManager.protons(context) }.getOrDefault(emptyList())) {
-            val saved = picks.optString(p.id).ifEmpty { null } ?: continue
-            val pick = if (saved == UNPICKED) ORIGINAL_OF else saved
-            val line = lineOf(context, state, p, comp) ?: continue
-            val ls = state.obj("lines").obj(line.key)
-            val applied = ls.obj("applied")
-            if (applied.optString(p.id) == pick) applied.remove(p.id)
-            runCatching {
-                ComponentsManager.unlessChosenByHand(context, p.id, comp) {
-                    if (saved == UNPICKED) applied.remove(p.id)
-                    val kept = original(pick) || ComponentsManager.isStored(context, pick)
-                    when {
-                        chosenFile(ComponentsManager.activeChoices(context).choiceOf(p, comp), p) == pick -> ComponentsManager.cancelQueued(context, p.id, comp)
-                        original(pick) -> ComponentsManager.restore(context, p.id, comp, pick.removePrefix(ORIGINAL_OF).ifEmpty { ComponentsManager.safeName(p.version) })
-                        kept -> ComponentsManager.swap(context, p.id, pick)
-                        else -> Log.w(TAG, "$pick is no longer stored; ${p.name} keeps its $comp")
-                    }
-                    kept && saved != UNPICKED
-                }
-            }.onSuccess { picks.remove(p.id) }.onFailure { Log.w(TAG, "return $pick to ${p.name}", it) }
-        }
-        if (picks.length() == 0) state.obj(PICKS).remove(comp)
-        save(context, state)
-    }
-
-    fun carryPicks(context: Context, fromDir: String, toDir: String): Boolean = synchronized(lock) {
-        val state = load(context)
-        val from = ComponentsManager.safeName(fromDir)
-        val to = ComponentsManager.safeName(toDir)
-        val moved = pickLists(state).filter { it.has(from) && it.optString(to, UNPICKED) == UNPICKED }
-        if (moved.isEmpty()) return true
-        for (picks in moved) picks.put(to, picks.getString(from).let { if (original(it) && it != UNPICKED) ORIGINAL_OF else it })
-        save(context, state)
-    }
-
-    private fun finishTakeOver(context: Context, state: JSONObject, comp: String): Boolean {
-        val request = SessionPrefs.takeOverRequest(context, comp) ?: return true
-        if (comp != "fex" && !ComponentsManager.exclusively { takeOver(context, state, comp) }) return false
-        val lines = state.optJSONObject("lines")
-        val tracked = ComponentUpdates.LINES.filter { it.comp == comp }.mapNotNull { lines?.optJSONObject(it.key) } +
-            listOfNotNull(if (comp == "fex") state.optJSONObject(FEX_LINUX) else null)
-        for (ls in tracked) {
-            if (rollingBack(ls)) continue
-            ls.remove("bad")
-            ls.remove("note")
-        }
-        if (!save(context, state)) return false
-        SessionPrefs.endTakeOver(context, comp, request)
-        return true
-    }
-
-    fun retry(context: Context, comp: String): Boolean = synchronized(lock) {
-        val request = SessionPrefs.takeOverRequest(context, comp)
-        finishTakeOver(context, load(context), comp).also {
-            if (!it && comp != "fex" && request != null && SessionPrefs.abandonTakeOver(context, comp, request)) returnPicks(context, comp)
-        }
-    }
+        (ls.optJSONObject("restore")?.length() ?: 0) > 0 ||
+            (ls.optJSONObject("restoreTargets")?.length() ?: 0) > 0 ||
+            ls.optString("pendingNote").isNotEmpty()
 
     private fun judge(context: Context, state: JSONObject, protons: List<ComponentsManager.Proton>, notes: MutableList<String>) {
         val mark = state.optString("logMark")
@@ -562,60 +695,196 @@ object ComponentUpdater {
         val byTool = protons.associateBy { it.dir.name }
         val fallbacks = ComponentsManager.trialFallbacks(context)
         val lines = state.obj("lines")
+        val choices = ComponentsManager.activeChoices(context)
+        val gpu = GpuInfo.detect()
+        val adreno6xx = gpu.family == GpuInfo.Family.A6XX
+        val fallbackFiles = listOfNotNull(
+            ComponentsManager.forcedDxvk(gpu)?.file,
+            ComponentsManager.autoDxvk(gpu)?.file,
+        ).toSet()
         for (comp in ComponentsManager.COMPONENTS) {
-            val pickedUntil = state.optJSONObject(PICKED_UNTIL)?.optJSONObject(comp).texts()
             val onLine = HashMap<String, MutableList<ComponentUpdates.Launch>>()
             for (run in runs) {
                 val p = byTool[run.tool] ?: continue
-                if (run.start <= pickedUntil[run.tool].orEmpty()) continue
                 if (usedFallback(context, fallbacks, comp, run)) continue
                 if (ComponentsManager.gameComponents(context, run.app).containsKey(comp)) continue
-                val line = lineOf(context, state, p, comp) ?: continue
+                val choice = choices.choiceOf(p, comp)
+                val isFallback = choice?.file?.let(fallbackFiles::contains) == true
+                val forcedLine = forcedDxvkLine(choice, gpu).takeIf {
+                    comp == "dxvk" && adreno6xx && ComponentsManager.supports(p, comp)
+                }
+                val previousFile = forcedLine?.let { line ->
+                    lines.optJSONObject(line.key)?.optJSONObject("previousByProton")
+                        ?.takeIf { it.has(p.id) }?.optString(p.id)
+                }
+                val hasFallbackPredecessor = previousFile?.let(fallbackFiles::contains) == true
+                if (forcedLine != null && (choice?.at ?: 0L) > 0L && !hasFallbackPredecessor) {
+                    val adoptedAt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(choice!!.at * 1000L))
+                    if (run.start < adoptedAt) continue
+                }
+                val fallbackLine = if (comp == "dxvk" && adreno6xx && ComponentsManager.supports(p, comp) && isFallback)
+                    ComponentUpdates.line("dxvk", choice?.file?.startsWith("dxvk-gplasync-arm64ec-") == true) else null
+                val line = forcedLine ?: fallbackLine ?: lineOf(context, state, p, comp) ?: continue
+                val current = lines.optJSONObject(line.key)?.optString("current").orEmpty()
+                val forcedChoiceChanged = forcedLine != null && choice?.file != current && !isFallback
+                val automaticChoiceChanged = current.startsWith("DD-dxvk-") &&
+                    (choice?.auto != true || (choice.file != current && !isFallback))
+                if (comp == "dxvk" && adreno6xx && (forcedChoiceChanged || automaticChoiceChanged)) continue
                 onLine.getOrPut(line.key) { ArrayList() } += run
             }
             for ((key, list) in onLine) {
                 val ls = lines.obj(key)
+                val previousByProton = ls.optJSONObject("previousByProton")
+                val sinceByProton = ls.optJSONObject("sinceByProton")
+                val scopedDxvkHistory = key.startsWith("dxvk") && adreno6xx
+                val previousByInstallation = if (scopedDxvkHistory) protons.mapNotNull { p ->
+                    val choice = choices.choiceOf(p, "dxvk")
+                    val activeFallback = choice?.takeIf {
+                        it.file in fallbackFiles && forcedDxvkLine(it, gpu)?.key == key
+                    }?.file
+                    val recorded = previousByProton?.takeIf { it.has(p.id) }?.optString(p.id)
+                    val baseline = recorded ?: activeFallback ?: if (choice == null && ComponentsManager.supports(p, "dxvk")) {
+                        ComponentUpdates.ORIGINAL
+                    } else null
+                    baseline?.let { p.dir.name to it }
+                }.toMap() else emptyMap()
+                val sinceByInstallation = if (scopedDxvkHistory) protons.mapNotNull { p ->
+                    if (sinceByProton?.has(p.id) == true) p.dir.name to sinceByProton.optString(p.id) else null
+                }.toMap() else emptyMap()
                 val verdict = ComponentUpdates.judge(ComponentUpdates.Trial(
                     ls.optString("current"), ls.optString("previous"), ls.optString("since"),
                     ls.optJSONObject("booted").texts(), ls.optJSONObject("failed").ints(),
-                ), list)
+                    previousByInstallation, sinceByInstallation, scopeByInstallation = scopedDxvkHistory,
+                ), list) { run ->
+                    val proton = byTool[run.tool]
+                    val choice = proton?.let { choices.choiceOf(it, comp) }
+                    choice?.takeIf {
+                        comp == "dxvk" && it.auto && it.file in fallbackFiles && forcedDxvkLine(it, gpu)?.key == key
+                    }?.file
+                }
                 ls.put("booted", JSONObject(verdict.booted.entries.toList().takeLast(BOOTED_KEPT).associate { it.key to it.value } as Map<*, *>))
                 ls.put("failed", JSONObject(verdict.failed as Map<*, *>))
-                if (verdict.rollBack && managed(context, comp) && !(key == FEX_WINDOWS && fexChosen(context, comp))) rollBack(context, state, protons, comp, key, notes)
+                val current = ls.optString("current")
+                val forcedNightlyManaged = comp == "dxvk" && adreno6xx &&
+                    SessionPrefs.componentMode(context, "dxvk") == ComponentUpdates.AUTO &&
+                    protons.any { p ->
+                        val choice = choices.choiceOf(p, comp)
+                        forcedDxvkLine(choice, gpu)?.key == key && choice?.file == current
+                    }
+                if (verdict.rollBack && (managed(context, comp) || forcedNightlyManaged) &&
+                    !(key == FEX_WINDOWS && fexChosen(context, comp))) {
+                    rollBack(context, state, protons, comp, key, notes, onlyAutoOwned = forcedNightlyManaged)
+                }
             }
         }
     }
 
-    private fun rollBack(context: Context, state: JSONObject, protons: List<ComponentsManager.Proton>, comp: String, key: String, notes: MutableList<String>) {
+    private fun rollBack(
+        context: Context, state: JSONObject, protons: List<ComponentsManager.Proton>, comp: String, key: String,
+        notes: MutableList<String>, onlyAutoOwned: Boolean = false,
+    ) {
         val ls = state.obj("lines").obj(key)
         val bad = ls.optString("current")
-        val onLine = protons.filter { lineOf(context, state, it, comp)?.key == key }
+        val rejected = ls.strings("bad") + bad
+        val choices = ComponentsManager.activeChoices(context)
+        val onLine = protons.filter { p ->
+            val forcedLine = if (comp == "dxvk" && onlyAutoOwned) forcedDxvkLine(choices[p.id]?.get(comp)) else null
+            (forcedLine ?: lineOf(context, state, p, comp))?.key == key
+        }
         val line = ComponentUpdates.LINES.first { it.key == key }
-        val back = ls.optString("previous").takeIf { prev -> prev == ComponentUpdates.ORIGINAL || (ComponentsManager.isStored(context, prev) &&
+        val back = ls.optString("previous").takeIf { prev -> prev == ComponentUpdates.ORIGINAL || (prev !in rejected && ComponentsManager.isStored(context, prev) &&
             (!ComponentUpdates.needsArm64x(line, onLine.map { ComponentsManager.arm64x(context, it, comp) }) || ComponentsManager.packageArm64x(context, prev, comp))) }
             ?: ComponentUpdates.ORIGINAL
-        val choices = ComponentsManager.activeChoices(context)
-        val targets = onLine.filter { choices.fileOf(it, comp) == bad }
-        for (p in targets) {
-            runCatching {
-                if (back == ComponentUpdates.ORIGINAL) ComponentsManager.restore(context, p.id, comp, ComponentsManager.safeName(p.version))
-                else ComponentsManager.swap(context, p.id, back)
+        val candidates = onLine.filter { choices.fileOf(it, comp) == bad }
+        val previousByProton = ls.optJSONObject("previousByProton")
+        if (onlyAutoOwned && candidates.any { p ->
+                val choice = choices[p.id]?.get(comp)
+                choice?.auto == true && choice.protonVersion == p.version && previousByProton?.has(p.id) != true
+            }) {
+            Log.i(TAG, "deferring DXVK rollback until every active trial predecessor is recorded")
+            return
+        }
+        val targets = mutableListOf<ComponentsManager.Proton>()
+        val restoredByProton = mutableMapOf<String, String>()
+        val intendedByProton = mutableMapOf<String, String>()
+        for (p in candidates) {
+            val recordedPrevious = previousByProton?.takeIf { it.has(p.id) }?.optString(p.id)
+            val targetBack = if (recordedPrevious == null) back else recordedPrevious.takeIf { previous ->
+                previous == ComponentUpdates.ORIGINAL || (previous !in rejected && ComponentsManager.isStored(context, previous) &&
+                    (!ComponentUpdates.needsArm64x(line, listOf(ComponentsManager.arm64x(context, p, comp))) ||
+                        ComponentsManager.packageArm64x(context, previous, comp)))
+            } ?: ComponentUpdates.ORIGINAL
+            intendedByProton[p.id] = targetBack
+        }
+        // Commit the rejection and exact restore targets before changing any Proton files.
+        val pending = ls.obj("restoreTargets")
+        for (p in candidates) pending.put(p.id, JSONObject()
+            .put("comp", comp).put("from", bad).put("to", intendedByProton.getValue(p.id))
+            .put("version", p.version).put("generation", ComponentsManager.activeTrialGeneration(context, p.id))
+            .put("selectionGeneration", ComponentsManager.activeSelectionGeneration(context, p.id, comp))
+            .put("guarded", onlyAutoOwned))
+        ls.put("bad", JSONArray(ls.strings("bad") + bad)).put("current", back).put("previous", ComponentUpdates.ORIGINAL)
+            .put("since", latestStamp(context)).put("failed", JSONObject())
+        val initialNote = context.getString(R.string.comp_auto_rolled_back, ComponentsManager.LABEL[comp],
+            bad.removeSuffix(".wcp"), back.ifEmpty { context.getString(R.string.comp_tag_original) }.removeSuffix(".wcp"))
+        ls.put("pendingNote", initialNote)
+        if (!save(context, state)) {
+            // Never let apply consume targets that were only staged in memory and not durably journaled.
+            val persisted = load(context)
+            for (field in state.keys().asSequence().toList()) state.remove(field)
+            for (field in persisted.keys()) state.put(field, persisted.get(field))
+            return
+        }
+        for (p in candidates) {
+            val targetBack = intendedByProton.getValue(p.id)
+            val attempt = runCatching {
+                if (onlyAutoOwned) {
+                    ComponentsManager.rollbackAutoSelection(context, p.id, comp, bad, targetBack,
+                        pending.optJSONObject(p.id)?.optLong("generation", -1L) ?: -1L,
+                        p.version, pending.optJSONObject(p.id)?.optLong("selectionGeneration", -1L) ?: -1L)
+                } else {
+                    if (targetBack == ComponentUpdates.ORIGINAL) ComponentsManager.restore(context, p.id, comp, ComponentsManager.safeName(p.version))
+                    else ComponentsManager.swap(context, p.id, targetBack)
+                    true
+                }
             }.onFailure { Log.w(TAG, "roll back ${p.name} $key", it) }
+            if (attempt.isFailure || attempt.getOrDefault(false)) {
+                targets += p
+                restoredByProton[p.id] = targetBack
+            }
+            val afterOne = ComponentsManager.activeChoices(context)[p.id]?.get(comp)
+            if (afterOne?.file == targetBack || (targetBack == ComponentUpdates.ORIGINAL && afterOne == null)) {
+                pending.remove(p.id)
+                ls.optJSONObject("restore")?.remove(p.id)
+                if ((ls.optJSONObject("restore")?.length() ?: 0) == 0) ls.remove("restore")
+                save(context, state)
+            }
         }
         val after = ComponentsManager.activeChoices(context)
+        val pendingRestore = candidates.filter { after.fileOf(it, comp) == bad }
         val unfinished = targets.filter { after.fileOf(it, comp) == bad }
         for (p in targets - unfinished.toSet()) {
-            if (back == ComponentUpdates.ORIGINAL) ls.optJSONObject("applied")?.remove(p.id)
-            else if (after.fileOf(p, comp) == back) ls.obj("applied").put(p.id, back)
+            val targetBack = restoredByProton[p.id] ?: back
+            if (targetBack == ComponentUpdates.ORIGINAL) ls.optJSONObject("applied")?.remove(p.id)
+            else if (after.fileOf(p, comp) == targetBack) ls.obj("applied").put(p.id, targetBack)
         }
         ls.put("bad", JSONArray(ls.strings("bad") + bad)).put("current", back).put("previous", ComponentUpdates.ORIGINAL)
             .put("since", latestStamp(context)).put("failed", JSONObject())
         if (back == ComponentUpdates.ORIGINAL) ls.obj("restore").let { restore -> unfinished.forEach { restore.put(it.id, bad) } }
         val label = ComponentsManager.LABEL[comp]
-        val shown = back.ifEmpty { context.getString(R.string.comp_tag_original) }.removeSuffix(".wcp")
-        val note = context.getString(R.string.comp_auto_rolled_back, label, bad.removeSuffix(".wcp"), shown)
+        val destinations = restoredByProton.values.toSet()
+        val shown = (destinations.singleOrNull() ?: back).ifEmpty { context.getString(R.string.comp_tag_original) }.removeSuffix(".wcp")
+        val note = if (destinations.size <= 1) {
+            context.getString(R.string.comp_auto_rolled_back, label, bad.removeSuffix(".wcp"), shown)
+        } else {
+            val details = restoredByProton.entries.joinToString("; ") { (id, target) ->
+                val name = protons.firstOrNull { it.id == id }?.name ?: id
+                "$name: ${target.ifEmpty { context.getString(R.string.comp_tag_original) }.removeSuffix(".wcp")}"
+            }
+            "${context.getString(R.string.comp_auto_rolled_back, label, bad.removeSuffix(".wcp"), shown)} ($details)"
+        }
         Log.w(TAG, note)
-        if (unfinished.isNotEmpty()) {
+        if (unfinished.isNotEmpty() || pendingRestore.isNotEmpty()) {
             ls.put("pendingNote", note)
             return
         }
@@ -706,10 +975,21 @@ object ComponentUpdater {
 
     private fun prune(context: Context, state: JSONObject) {
         val lines = state.obj("lines")
-        val selected = ComponentsManager.selectedPackages(context) + pickLists(state).flatMap { it.texts().values }
+        val selected = ComponentsManager.selectedPackages(context)
         val keep = lines.keys().asSequence().flatMap { k ->
             val ls = lines.optJSONObject(k) ?: return@flatMap emptySequence()
-            ComponentUpdates.keep(ls.optString("current"), ls.optString("previous"), selected).asSequence()
+            val restoreTargets = ls.optJSONObject("restoreTargets")
+            val pending = restoreTargets?.keys()?.asSequence()?.mapNotNull { id ->
+                restoreTargets.optJSONObject(id)?.optString("to")?.takeIf {
+                    it.isNotEmpty() && it != ComponentUpdates.ORIGINAL
+                }
+            } ?: emptySequence()
+            val predecessors = ls.optJSONObject("previousByProton")?.let { values ->
+                values.keys().asSequence().mapNotNull { id ->
+                    values.optString(id).takeIf { it.isNotEmpty() && it != ComponentUpdates.ORIGINAL }
+                }
+            } ?: emptySequence()
+            ComponentUpdates.keep(ls.optString("current"), ls.optString("previous"), selected).asSequence() + pending + predecessors
         }.toSet()
         val stored = ComponentsManager.storedFiles(context)
         val followed = ComponentUpdates.LINES.filter { managed(context, it.comp) }
