@@ -3,6 +3,7 @@
 #include "blend_pass.h"
 #include "vk_loader.h"
 #include "vk_present.h"
+#include "npu_sr.h"
 #include "vsync_idle.h"
 #include "framegen_bridge.h"
 #include <pthread.h>
@@ -60,6 +61,7 @@
 static VkFormat g_fx_fmt = FX_FORMAT, g_scene_fmt = FX_FORMAT;
 static int g_scene_is_pq;
 #define FX_MAX_DIM 4096
+#define SCALING_NPU 9
 
 
 struct fx_settings {
@@ -93,8 +95,12 @@ static void set_end(void) {
 }
 
 void vkp_effects_set_scaling(int mode) {
-    if (mode < 0 || mode > 8) mode = 0;
-    set_begin(); g_set.scaling = mode; set_end();
+    if (mode < 0 || mode > SCALING_NPU) mode = 0;
+    set_begin();
+    const int picked = mode == SCALING_NPU && g_set.scaling != SCALING_NPU;
+    g_set.scaling = mode;
+    set_end();
+    if (picked) npu_sr_picked();
 }
 void vkp_effects_set_upscale_sharpness(int pct) {
     if (pct < 0) pct = 0;
@@ -141,10 +147,10 @@ void vkp_effects_set_look(const char *name) {
 }
 
 static const char *scaling_name(int m) {
-    static const char *n[] = {"None", "Linear", "Nearest", "SGSR", "FSR", "FSR Fit", "Sharpen", "NIS", "SGSR HQ"};
-    return (m >= 0 && m <= 8) ? n[m] : "?";
+    static const char *n[] = {"None", "Linear", "Nearest", "SGSR", "FSR", "FSR Fit", "Sharpen", "NIS", "SGSR HQ", "NPU"};
+    return (m >= 0 && m <= SCALING_NPU) ? n[m] : "?";
 }
-static int spatial_mode(int m) { return m >= 3 && m <= 8; }
+static int spatial_mode(int m) { return m >= 3 && m <= 9; }
 static int cas_active(const struct fx_settings *s) { return s->cas_on && s->cas_pct > 0; }
 static int deband_active(const struct fx_settings *s) { return s->deband_on && s->deband_pct > 0; }
 static int effect_count(const struct fx_settings *s) {
@@ -160,8 +166,8 @@ static void log_settings(const struct fx_settings *s) {
         return;
     }
     n = snprintf(line, sizeof(line), "scaling=%s", scaling_name(s->scaling));
-    if (spatial_mode(s->scaling)) n += snprintf(line + n, sizeof(line) - n, " %d%%", s->sharp_pct);
-    if (spatial_mode(s->scaling) && s->scaling != 6 && s->fg_order != VKP_FX_FG_ORDER_AUTO) {
+    if (spatial_mode(s->scaling) && s->scaling != SCALING_NPU) n += snprintf(line + n, sizeof(line) - n, " %d%%", s->sharp_pct);
+    if (spatial_mode(s->scaling) && s->scaling != 6 && s->scaling != SCALING_NPU && s->fg_order != VKP_FX_FG_ORDER_AUTO) {
         n += snprintf(line + n, sizeof(line) - n, ", order=%s",
                       s->fg_order == VKP_FX_FG_ORDER_BEFORE ? "before-fg" : "after-fg");
     }
@@ -318,6 +324,8 @@ static int g_context;
 #define g_t (g_contexts[g_context].targets)
 #define g_mid (g_contexts[g_context].mid)
 #define g_nissrc (g_contexts[g_context].nissrc)
+/* The scene, doubled by the NPU. The chain takes it in the scene's place. */
+static struct fx_target g_npu;
 static struct fx_target g_smaa_edges, g_smaa_weights, g_smaa_area, g_smaa_search;
 static VkBuffer g_smaa_buf;
 static VkDeviceMemory g_smaa_mem;
@@ -490,6 +498,20 @@ void vkp_effects_forget_image(VkImage img) {
     g_context = saved;
     for (int i = 0; i < VKP_QUEUE_FRAMES; i++)
         if (img && g_queued[i].img == img) scene_free(&g_queued[i]);
+}
+
+static void npu_target_destroy(void) {
+    if (!g_npu.img) return;
+    vkp_effects_forget_image(g_npu.img);
+    target_destroy(&g_npu);
+}
+
+void vkp_effects_begin_frame(void) {
+    vkp_effects_sync();
+    if (g_cur.scaling == SCALING_NPU) return;
+    npu_target_destroy();
+    npu_sr_release(g_dev);
+    npu_sr_unused();
 }
 
 VkImageView vkp_effects_framegen_image_view(VkImage img, int w, int h, VkFormat fmt) {
@@ -700,6 +722,8 @@ static void objects_destroy(void) {
     }
     g_context = saved;
     queued_release();
+    target_destroy(&g_npu);
+    npu_sr_release(g_dev);
     target_destroy(&g_smaa_edges); target_destroy(&g_smaa_weights);
     target_destroy(&g_crt_glow_a); target_destroy(&g_crt_glow_b);
     smaa_tables_destroy();
@@ -797,9 +821,9 @@ static int objects_ensure(void) {
     VkPipelineLayoutCreateInfo pli = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 3, .pSetLayouts = set_layouts,
                                       .pushConstantRangeCount = 1, .pPushConstantRanges = &pcr};
     if (g_vk.CreatePipelineLayout(g_dev, &pli, NULL, &g_pl) != VK_SUCCESS) goto fail;
-    VkDescriptorPoolSize ps = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, FX_CONTEXTS * 5 + 6 + VKP_QUEUE_FRAMES};
+    VkDescriptorPoolSize ps = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, FX_CONTEXTS * 5 + 7 + VKP_QUEUE_FRAMES};
     VkDescriptorPoolCreateInfo dpi = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-                                      .flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT, .maxSets = FX_CONTEXTS * 5 + 6 + VKP_QUEUE_FRAMES,
+                                      .flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT, .maxSets = FX_CONTEXTS * 5 + 7 + VKP_QUEUE_FRAMES,
                                       .poolSizeCount = 1, .pPoolSizes = &ps};
     if (g_vk.CreateDescriptorPool(g_dev, &dpi, NULL, &g_dpool) != VK_SUCCESS) goto fail;
 
@@ -1005,6 +1029,60 @@ static int nis_falls_back(int scene_w, int scene_h, int cw, int ch) {
            (double)ch > (double)scene_h * 2.0;
 }
 
+static void npu_barrier(VkCommandBuffer cmd, VkBuffer buf, VkDeviceSize at, VkDeviceSize bytes,
+                        VkPipelineStageFlags src_stage, VkAccessFlags src_access,
+                        VkPipelineStageFlags dst_stage, VkAccessFlags dst_access) {
+    const VkBufferMemoryBarrier b = {.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER, .srcAccessMask = src_access,
+                                     .dstAccessMask = dst_access, .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                                     .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .buffer = buf, .offset = at,
+                                     .size = bytes};
+    g_vk.CmdPipelineBarrier(cmd, src_stage, dst_stage, 0, 0, NULL, 1, &b, 0, NULL);
+}
+
+/* Doubles the scene on the NPU. The NPU reads what the GPU has drawn, so the frame is sent and waited for halfway.
+ * 1 = *scene is the doubled picture, 0 = it is the same picture, -1 = the frame cannot be finished. */
+static int npu_upscale(VkCommandBuffer cmd, const struct fx_settings *s, VkImage *scene, int *w, int *h, int out_w,
+                       int out_h, VkImageLayout *layout) {
+    struct npu_sr_frame f;
+    const int nw = *w * 2, nh = *h * 2;
+    const int cw = out_w > FX_MAX_DIM ? FX_MAX_DIM : out_w < 1 ? 1 : out_w;
+    const int ch = out_h > FX_MAX_DIM ? FX_MAX_DIM : out_h < 1 ? 1 : out_h;
+    struct fx_settings after = *s;
+    after.sharp_pct = 0;
+    const int beyond = (cw > nw && nw < FX_MAX_DIM) || (ch > nh && nh < FX_MAX_DIM);
+    /* The passes behind a doubled picture are built first: one that fails frees g_npu. */
+    if ((cw <= *w && ch <= *h) || g_fx_fmt != FX_FORMAT || g_scene_fmt != FX_FORMAT || g_scene_is_pq ||
+        !vkp_can_split_frame() || objects_ensure() != 0 || pipelines_ensure(beyond ? 4 : 0, &after) != 0 ||
+        !npu_sr_ready(g_dev, &g_mp, *w, *h, &f))
+        return vkp_completion_unknown() ? -1 : 0;
+    if (g_npu.w != nw || g_npu.h != nh) npu_target_destroy();
+    if (target_ensure(&g_npu, nw, nh, FX_TARGET_USAGE, "NPU") != 0) return vkp_completion_unknown() ? -1 : 0;
+    const VkImageSubresourceLayers layer = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    const VkBufferImageCopy in = {.bufferOffset = f.in, .imageSubresource = layer,
+                                  .imageExtent = {(uint32_t)*w, (uint32_t)*h, 1}};
+    const VkBufferImageCopy out = {.bufferOffset = f.out, .imageSubresource = layer,
+                                   .imageExtent = {(uint32_t)nw, (uint32_t)nh, 1}};
+    barrier(cmd, *scene, *layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_WRITE_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+    *layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    g_vk.CmdCopyImageToBuffer(cmd, *scene, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, f.buf, 1, &in);
+    npu_barrier(cmd, f.buf, f.in, f.in_bytes, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT);
+    if (vkp_submit_recorded(cmd) != 0) return -1;
+    if (!npu_sr_execute()) return 0;
+    npu_barrier(cmd, f.buf, f.out, f.out_bytes, VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_WRITE_BIT,
+                VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+    barrier(cmd, g_npu.img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+    g_vk.CmdCopyBufferToImage(cmd, f.buf, g_npu.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &out);
+    *scene = g_npu.img;
+    *w = nw;
+    *h = nh;
+    *layout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    return 1;
+}
+
 static VkImage effects_run(VkCommandBuffer cmd, VkImage scene, int scene_w, int scene_h,
                            int out_w, int out_h, int *res_w, int *res_h,
                            VkImageLayout input_layout, const struct fx_settings *frozen,
@@ -1021,6 +1099,12 @@ static VkImage effects_run(VkCommandBuffer cmd, VkImage scene, int scene_w, int 
         pthread_mutex_unlock(&g_lock);
     }
     s = &snapshot;
+    const int source_w = scene_w, source_h = scene_h;
+    if (s->scaling == SCALING_NPU) {
+        const int doubled = npu_upscale(cmd, s, &scene, &scene_w, &scene_h, out_w, out_h, &input_layout);
+        if (doubled < 0) return VK_NULL_HANDLE;
+        snapshot.sharp_pct = 0; /* this filter has no sharpness setting, so FSR adds none, behind the NPU or in its place */
+    }
     *res_w = scene_w; *res_h = scene_h;
 
     int cw = out_w > 0 ? out_w : scene_w, ch = out_h > 0 ? out_h : scene_h;
@@ -1031,6 +1115,7 @@ static VkImage effects_run(VkCommandBuffer cmd, VkImage scene, int scene_w, int 
     const int upscaling = cw > scene_w || ch > scene_h;
     int spatial = 0;
     if (spatial_mode(s->scaling) && (s->scaling == 6 || upscaling)) spatial = s->scaling;
+    if (spatial == 9) spatial = 4; /* FSR does what the NPU leaves, or cannot do now */
     const int nis_fallback = spatial == 7 && nis_falls_back(scene_w, scene_h, cw, ch);
     static int last_nis_fallback = 0;
     const int was_nis_fallback =
@@ -1247,7 +1332,7 @@ static VkImage effects_run(VkCommandBuffer cmd, VkImage scene, int scene_w, int 
                 struct pc_crt pc = {0};
                 SET_NDC(pc);
                 pc.res[0] = (float)cw; pc.res[1] = (float)ch;
-                pc.src_res[0] = (float)scene_w; pc.src_res[1] = (float)scene_h;
+                pc.src_res[0] = (float)source_w; pc.src_res[1] = (float)source_h;
                 pass(cmd, g_pipe[P_NTSC], dst, cur_ds, &pc, sizeof(pc));
                 break;
             }
@@ -1255,7 +1340,7 @@ static VkImage effects_run(VkCommandBuffer cmd, VkImage scene, int scene_w, int 
                 struct pc_crt pc = {0};
                 SET_NDC(pc);
                 pc.res[0] = (float)cw; pc.res[1] = (float)ch;
-                pc.src_res[0] = (float)scene_w; pc.src_res[1] = (float)scene_h;
+                pc.src_res[0] = (float)source_w; pc.src_res[1] = (float)source_h;
                 pc.curvature = s->crt_curvature ? 1.0f : 0.0f;
                 if (crt_needs_glow(s->crt)) {
                     struct pc_res gpr = {0};
@@ -1331,7 +1416,7 @@ int vkp_effects_prepare_generated(int in_w, int in_h, int out_w, int out_h) {
     g_generated_settings = g_cur;
     pthread_mutex_unlock(&g_lock);
     int spatial = g_generated_settings.scaling;
-    if (!spatial_mode(spatial) || spatial == 6 || effect_count(&g_generated_settings) != 0) return 0;
+    if (!spatial_mode(spatial) || spatial == 6 || spatial == SCALING_NPU || effect_count(&g_generated_settings) != 0) return 0;
     /* Build the spatial filter's pipelines now, before frame generation records commands that sample the
      * chain's views: one failing later in the same pass would tear the chain down (chain_failed) under a
      * recorded command buffer. Build only what effects_run will use for this output, as it decides it:

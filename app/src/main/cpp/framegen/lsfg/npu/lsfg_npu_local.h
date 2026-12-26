@@ -28,6 +28,7 @@ typedef struct {
     int corner;               // the DSP's voltage corner: -1 (default) auto-adapted, or 0 (MAX) .. 6 pinned
     int map_static;           // 1 (default): the shared block is mapped into the DSP session once, not at every call
     int allow_sleep;          // 0 (default): the DSP is held awake between calls
+    int vtcm_bytes;           // 0 (default): as much VTCM as the engine can use, or the most it may take
     const lsfg_npu_rpc *rpc;  // NULL (default): lsfg_npu_rpc_get()
     // One line, no newline, from any thread (the serving thread among them). It and log_ctx must stay valid as long as a
     // serving thread may run: its last line ("client gone ...") comes after the client has closed its end.
@@ -44,6 +45,21 @@ void lsfg_npu_local_config_init(lsfg_npu_local_config *c);
 // serving threads run at a time (EBUSY). One engine at a time per device: the engine holds the DSP's VTCM from its open
 // to its close, so a second one (in this process or another) cannot open until the first is closed.
 int lsfg_npu_local_connect(const lsfg_npu_local_config *cfg);
+// How many serving threads have an engine that may take all of the VTCM (vtcm_bytes 0), until it is closed.
+int lsfg_npu_local_unlimited(void);
+/* Current generation of this process's compute-DSP session. A process kill invalidates all existing handles. */
+unsigned lsfg_npu_local_dsp_generation(void);
+/* Nonblocking: true while a session-kill control call is in flight. */
+int lsfg_npu_local_dsp_kill_pending(void);
+/* Nonblocking: false until LSFG handles invalidated by a prior kill have been closed, and while a kill is under way. */
+int lsfg_npu_local_dsp_can_open(void);
+/* Keep process-wide DSP session kills and LSFG's opens out of QNN graph teardown, unless that does not return either.
+ * These are paired around wl_fsr4_qnn_free(), one graph at a time. */
+void lsfg_npu_local_dsp_cleanup_begin(void);
+void lsfg_npu_local_dsp_cleanup_end(void);
+/* End a stuck DSP session, reusing the LSFG watchdog's handle/open bookkeeping. 1: killed or already killed,
+ * 0: not now, because LSFG has an engine open or a QNN graph is being closed, -1: the transport refused or is unavailable. */
+int lsfg_npu_local_kill_stuck_session(unsigned expected_generation);
 
 // The client side of a descriptor the caller connected (defined in lsfg_npu_client.c): sends HELLO, takes the
 // descriptor over (closed by lsfg_npu_close, or here when NULL is returned).

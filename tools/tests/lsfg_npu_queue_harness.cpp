@@ -57,10 +57,12 @@ static void gpu(int n) {
     for (; n > 0 && finished < sent; n--) signalled[finished++ % kPlaces + 1] = 1;
 }
 static unsigned requestedGame, appliedGame;
+static int filterInUse;
 extern "C" {
 void vkp_framegen_set_lsfg_game(unsigned game) { requestedGame = game; }
 unsigned vkp_framegen_applied_lsfg_game(void) { return appliedGame; }
 int vkp_queue_supported(void) { supportedAsked++; return supported; }
+int npu_sr_in_use(void) { return filterInUse; }
 int vkp_pass_can_queue(void) { return canQueue; }
 void vkp_queue_settle(void) { settles++; gpu(1000); }
 int vkp_completion_unknown(void) { return 0; }
@@ -167,6 +169,7 @@ static std::vector<uint32_t> numbers;   // the frames' numbers as the service wa
 static uint32_t history;
 extern "C" {
 void lsfg_npu_local_config_init(lsfg_npu_local_config* c) { std::memset(c, 0, sizeof *c); }
+int lsfg_npu_local_unlimited(void) { return 0; }
 int lsfg_npu_local_probe(const lsfg_npu_local_config*, lsfg_npu_local_status* s) {
     std::memset(s, 0, sizeof *s);
     return s->state = LSFG_NPU_LOCAL_OK;

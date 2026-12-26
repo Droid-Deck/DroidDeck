@@ -130,6 +130,7 @@ import com.droiddeck.launcher.session.ContentCadence
 import com.droiddeck.launcher.session.LoadingState
 import com.droiddeck.launcher.hud.DroidDeckHudConfig
 import com.droiddeck.launcher.hud.DroidDeckHudHost
+import com.droiddeck.launcher.session.NpuScalingFilter
 import com.droiddeck.launcher.session.PerfMode
 import com.droiddeck.launcher.session.SteamRepair
 import com.droiddeck.launcher.session.GameEnvironmentStore
@@ -2567,7 +2568,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                         SessionPrefs.screenEffectsUpscaler(this@SessionActivity, liveProfileId)
                     val liveEffects =
                         SessionPrefs.screenEffects(this@SessionActivity, liveProfileId)
-                    WaylandCompositor.nativeSetUpscaler(liveUpscaler)
+                    NpuScalingFilter.setUpscaler(this, liveUpscaler)
                     WaylandCompositor.nativeSetLookName(
                         ScreenEffectLooks.match(liveEffects, liveUpscaler)?.name
                     )
@@ -2603,7 +2604,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                         SessionPrefs.screenEffectsUpscaler(this@SessionActivity, liveProfileId)
                     val liveEffects =
                         SessionPrefs.screenEffects(this@SessionActivity, liveProfileId)
-                    WaylandCompositor.nativeSetUpscaler(liveUpscaler)
+                    NpuScalingFilter.setUpscaler(this, liveUpscaler)
                     WaylandCompositor.nativeSetLookName(
                         ScreenEffectLooks.match(liveEffects, liveUpscaler)?.name
                     )
@@ -3110,7 +3111,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             effects = activeEffects
             upscaler = activeUpscaler
         }
-        WaylandCompositor.nativeSetUpscaler(activeUpscaler)
+        NpuScalingFilter.setUpscaler(this, activeUpscaler)
         activeEffects.push(activeUpscaler)
     }
 
@@ -3187,7 +3188,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             SessionPrefs.screenEffectsUpscaler(this, currentScreenEffectsProfileId())
         }
         if (upscalerAppliesToLiveOutput) {
-            WaylandCompositor.nativeSetUpscaler(liveUpscaler)
+            NpuScalingFilter.setUpscaler(this, liveUpscaler)
         }
         if (screenEffectsTargetAppliesToLiveOutput(target)) {
             WaylandCompositor.nativeSetLookName(ScreenEffectLooks.match(targetEffects, liveUpscaler)?.name)
@@ -3698,7 +3699,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val activeProfileId = currentScreenEffectsProfileId()
         val activeUpscaler = SessionPrefs.screenEffectsUpscaler(this, activeProfileId)
         val activeEffects = SessionPrefs.screenEffects(this, activeProfileId)
-        WaylandCompositor.nativeSetUpscaler(activeUpscaler)
+        NpuScalingFilter.setUpscaler(this, activeUpscaler)
         WaylandCompositor.nativeSetUpscaleSharpness(SessionPrefs.upscaleSharpness(this))
         WaylandCompositor.nativeSetUpscaleFrameGenOrder(SessionPrefs.upscaleFrameGenOrder(this))
         activeEffects.push(activeUpscaler)

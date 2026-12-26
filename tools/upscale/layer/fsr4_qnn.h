@@ -68,6 +68,12 @@ wl_fsr4_qnn *wl_fsr4_qnn_load_cache_layout(const char *fsr4_dir, const char *cac
                                            const char *power_mode,
                                            size_t total_ahb_bytes,
                                            const uint64_t in_offs[2], const uint64_t out_offs[2]);
+// As wl_fsr4_qnn_init_wpack_layout, with the pack in memory (it stays the caller's). With equal offsets for both slots,
+// only slot 0 is set up. Each run waits until vtcm_mb of the NPU's VTCM is free.
+wl_fsr4_qnn *wl_fsr4_qnn_init_built_layout(const char *fsr4_dir, const uint8_t *wpack, size_t wpack_bytes, uint32_t vtcm_mb,
+                                           const char *cache_rel, const char *graph_name, const char *power_mode,
+                                           size_t total_ahb_bytes,
+                                           const uint64_t in_offs[2], const uint64_t out_offs[2]);
 int          wl_fsr4_qnn_load_preset(wl_fsr4_qnn *q, int preset);
 void        *wl_fsr4_qnn_ahb(const wl_fsr4_qnn *q);
 void        *wl_fsr4_qnn_mapped(const wl_fsr4_qnn *q);
@@ -88,6 +94,8 @@ int          wl_fsr4_qnn_exec_offsets_zc(wl_fsr4_qnn *q, int slot,
 // the copy is cleaned to memory. 0 = no mapping, out of range, or the bracket failed (the copy is not to be used).
 int          wl_fsr4_qnn_copy_zc(wl_fsr4_qnn *q, uint64_t dst_off, uint64_t src_off, uint32_t bytes);
 int          wl_fsr4_qnn_set_power_mode(const char *power_mode);
+/* Fallback for builds without the in-process LSFG session coordinator: ask FastRPC to end this process's CDSP session. */
+int          wl_fsr4_qnn_kill_stuck_dsp_session(void);
 const char  *wl_fsr4_qnn_get_power_mode(void);
 void         wl_fsr4_pin_worker_non_prime(const char *worker_name);
 // Reason for the calling thread's last failed init or precompile.

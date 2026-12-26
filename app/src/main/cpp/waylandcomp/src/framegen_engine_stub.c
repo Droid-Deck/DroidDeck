@@ -75,6 +75,7 @@ uint32_t fge_lsfg_npu_queue_out(VkCommandBuffer cmd, const VkImage *images, cons
     return 0;
 }
 void fge_lsfg_npu_queue_drop(void) {}
+int fge_share_npu(void) { return 0; }
 int fge_lsfg_npu_answer_fd(void) { return -1; }
 void fge_lsfg_npu_set_t2_callbacks(const fge_t2_callbacks *cb) { (void)cb; }
 void fge_lsfg_npu_set_hud_hold(int on) { (void)on; }
@@ -94,3 +95,6 @@ void fge_telemetry(float *accepted, float *source_rate, float *thermal) {
 }
 const char *fge_engine_name(int kind) { return kind == 2 ? "ZeroFG" : kind == 1 ? "DD-FG Native" : "LSFG Native"; }
 const char *fge_build_info(void) { return "stub"; }
+
+/* npu_sr.h */
+int lsfg_npu_leaves_room(void) { return 1; }

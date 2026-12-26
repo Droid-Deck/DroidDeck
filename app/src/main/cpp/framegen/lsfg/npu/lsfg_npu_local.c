@@ -36,6 +36,9 @@
 #include <time.h>
 #include <unistd.h>
 
+/* QNN can load FastRPC through the vendor "sphal" namespace when the app namespace cannot. */
+extern int wl_fsr4_qnn_kill_stuck_dsp_session(void) __attribute__((weak));
+
 enum { LSFG_NPU_LOCAL_FLOW_MIN = 256 };
 enum { LSFG_NPU_LOCAL_FLOW_MAX = 4096 };      // the largest flow size served (a size, not a page)
 #define LSFG_NPU_LOCAL_MEM_MAX ((size_t)64 << 20)   // the client refuses a larger block
@@ -114,7 +117,7 @@ static void env_once(const char *dsp_dir) {
 typedef struct { size_t off, bytes; uint32_t h, w, ch, bpv; float scale; int32_t zero; char name[12]; } region_t;
 typedef struct {
     // the configuration (own copies)
-    char *dsp_dir, *params_dir, *dll_path; int corner, map_static, allow_sleep; const lsfg_npu_rpc *rpc;
+    char *dsp_dir, *params_dir, *dll_path; int corner, map_static, allow_sleep, vtcm_bytes; const lsfg_npu_rpc *rpc;
     lsfg_npu_rpc rpc_copy;                      // optional injected transport; survives worker timeout
     void (*log)(void *ctx, const char *line); void *log_ctx;
     char *report; size_t report_n, report_len;   // the self-test also gathers its lines here
@@ -132,6 +135,7 @@ typedef struct {
     int t2_fds[TF_FD_SLOTS];
     region_t mip[LSFG_NPU_LEVELS], alpha[LSFG_NPU_LEVELS][2], beta[LSFG_NPU_BETAS], motion[3]; uint32_t nmotion;
     lsfg_npu_msg lay; uint32_t w, h; int made;
+    int holds_vtcm;                             // counted in vtcm_held (vtcm_take)
     int counted; unsigned gen;                   // this server's DSP handle is counted (handle_begin), opened after the gen-th kill
     int opening;                                 // its open is the one under way (open_begin to open_done)
     _Atomic long long hello_until;               // HELLO deadline; -1 once the watcher has cancelled this connection
@@ -176,15 +180,28 @@ static void sleep_us(long us) { struct timespec t = {us / 1000000, (us % 1000000
 #define LSFG_NPU_LOCAL_REOPEN_WAIT_MS 2000
 #define LSFG_NPU_LOCAL_WATCH_MS 200
 static pthread_mutex_t kill_mu = PTHREAD_MUTEX_INITIALIZER;
-static unsigned kills;          // sessions killed in this process
+static _Atomic unsigned kills; // sessions killed in this process; lock-free reads keep the compositor off the RPC lock
+static _Atomic int kill_pending;  // lock-free guard while remote_handle_control can overlap a QNN return
+static long long cleanup_ms;    // when the QNN graph being closed began to (now_ms; 0: none), protected by kill_mu
 static int handles;             // compute-DSP handles counted open (from before their open to after their close)
 static int stale;               // of those, the ones open at the last kill and not closed yet
 static long long open_ms;       // when the open under way began (now_ms; 0: none)
+// A QNN graph is being closed (kill_mu held). One that takes as long as a stuck call holds up neither opens nor kills
+static int cleaning(void) { return cleanup_ms && now_ms() - cleanup_ms < LSFG_NPU_LOCAL_STUCK_MS; }
+static lsfg_npu_rpc g_kill_rpc;
+static int g_kill_rpc_ready;
+/* Preserve the transport used by LSFG (including injected test transports) for coordinated recovery from QuickSRNet. */
+static void remember_kill_rpc(const lsfg_npu_rpc *rpc) {
+    if (!rpc) return;
+    pthread_mutex_lock(&kill_mu);
+    if (!g_kill_rpc_ready) { g_kill_rpc = *rpc; g_kill_rpc_ready = 1; }
+    pthread_mutex_unlock(&kill_mu);
+}
 // Counts a handle about to be opened, or 0 when handles from before a kill are still open after the wait
 static int handle_begin(unsigned *gen) {
     for (int waited = 0;; waited += 50) {
         pthread_mutex_lock(&kill_mu);
-        const int ok = !stale;
+        const int ok = !stale && !cleaning();
         if (ok) { handles++; *gen = kills; }
         pthread_mutex_unlock(&kill_mu);
         if (ok) return 1;
@@ -202,7 +219,7 @@ void LSFG_NPU_LOCAL_OPEN_WAIT_HOOK(void);
 static int open_begin(unsigned gen, int *opening) {
     for (int waited = 0;; waited += 50) {
         pthread_mutex_lock(&kill_mu);
-        const int r = gen != kills ? 0 : open_ms ? -1 : 1;
+        const int r = gen != kills ? 0 : (open_ms || cleaning()) ? -1 : 1;
         if (r == 1) { open_ms = now_ms(); *opening = 1; }
         pthread_mutex_unlock(&kill_mu);
         if (r != -1 || waited >= LSFG_NPU_LOCAL_REOPEN_WAIT_MS) return r;
@@ -242,6 +259,82 @@ static int handle_dead(unsigned gen) {
     return dead;
 }
 
+unsigned lsfg_npu_local_dsp_generation(void) {
+    /* This is also queried from the compositor thread, which must never wait for a process-kill RPC in kill_mu. */
+    return atomic_load_explicit(&kills, memory_order_acquire);
+}
+
+int lsfg_npu_local_dsp_kill_pending(void) {
+    return atomic_load_explicit(&kill_pending, memory_order_acquire);
+}
+
+int lsfg_npu_local_dsp_can_open(void) {
+    if (pthread_mutex_trylock(&kill_mu)) return 0;   /* a kill, which may take long, holds it */
+    const int can = !stale && !cleaning();
+    pthread_mutex_unlock(&kill_mu);
+    return can;
+}
+
+void lsfg_npu_local_dsp_cleanup_begin(void) {
+    pthread_mutex_lock(&kill_mu);   /* (held through a kill: QNN contexts are not touched before its outcome) */
+    cleanup_ms = now_ms();
+    pthread_mutex_unlock(&kill_mu);
+}
+
+void lsfg_npu_local_dsp_cleanup_end(void) {
+    pthread_mutex_lock(&kill_mu);
+    cleanup_ms = 0;
+    pthread_mutex_unlock(&kill_mu);
+}
+
+
+/* Used by the compositor when graphExecute does not return. The kill ends LSFG's engines too, so it waits until none is
+ * open; a call of theirs that is stuck as well is their own watchdog's. It never frees any caller-owned graph or memory. */
+int lsfg_npu_local_kill_stuck_session(unsigned expected_generation) {
+    char why[256] = "";
+    const lsfg_npu_rpc *available = NULL;
+    pthread_mutex_lock(&kill_mu);
+    const int need_provider = !g_kill_rpc_ready;
+    pthread_mutex_unlock(&kill_mu);
+    if (need_provider) available = lsfg_npu_rpc_get(why, sizeof why);
+
+    pthread_mutex_lock(&kill_mu);
+    if (!g_kill_rpc_ready && available) {
+        g_kill_rpc = *available;
+        g_kill_rpc_ready = 1;
+    }
+    if (expected_generation != kills) {
+        pthread_mutex_unlock(&kill_mu);
+        return 1; /* Another watchdog already killed this session generation. */
+    }
+    if (handles > 0 || cleaning()) {
+        pthread_mutex_unlock(&kill_mu);
+        return 0;
+    }
+    const int shared_control = g_kill_rpc_ready && g_kill_rpc.session_control;
+    if (!shared_control && !wl_fsr4_qnn_kill_stuck_dsp_session) {
+        pthread_mutex_unlock(&kill_mu);
+        return -1;
+    }
+    atomic_store_explicit(&kill_pending, 1, memory_order_release);
+    int rc;
+    if (shared_control) {
+        const lsfg_npu_rpc_process_kill request = {LSFG_NPU_RPC_CDSP};
+        rc = g_kill_rpc.session_control(LSFG_NPU_RPC_SESSION_PROCESS_KILL,
+                                        (void *)&request, (uint32_t)sizeof request);
+    } else {
+        /* Same process-wide kill through QNN's sphal-aware loader, but keep LSFG's generation and stale handles in sync. */
+        rc = wl_fsr4_qnn_kill_stuck_dsp_session() > 0 ? 0 : -1;
+    }
+    if (!rc) {
+        stale = handles;
+        kills++;
+    }
+    atomic_store_explicit(&kill_pending, 0, memory_order_release);
+    pthread_mutex_unlock(&kill_mu);
+    return rc ? -1 : 1;
+}
+
 __attribute__((format(printf, 2, 3))) static void say(server *s, const char *fmt, ...) {
     char line[768];
     va_list ap; va_start(ap, fmt); vsnprintf(line, sizeof line, fmt, ap); va_end(ap);
@@ -268,7 +361,7 @@ static server *server_new(const lsfg_npu_local_config *c) {
     s->dsp_dir = dup_or_null(c->dsp_dir); s->params_dir = dup_or_null(c->params_dir ? c->params_dir : ".");
     s->dll_path = dup_or_null(c->dll_path);
     if ((c->dsp_dir && !s->dsp_dir) || !s->params_dir || (c->dll_path && !s->dll_path)) { free(s->dsp_dir); free(s->params_dir); free(s->dll_path); free(s); errno = ENOMEM; return NULL; }
-    s->corner = c->corner; s->map_static = c->map_static; s->allow_sleep = c->allow_sleep;
+    s->corner = c->corner; s->map_static = c->map_static; s->allow_sleep = c->allow_sleep; s->vtcm_bytes = c->vtcm_bytes;
     if (c->rpc) { s->rpc_copy = *c->rpc; s->rpc = &s->rpc_copy; }
     s->log = c->log; s->log_ctx = c->log_ctx;
     s->sock = -1; s->fd = -1; s->wake = -1; s->page = (size_t)pg;
@@ -278,10 +371,11 @@ static server *server_new(const lsfg_npu_local_config *c) {
 }
 // The provider; NULL with a line said when there is none
 static const lsfg_npu_rpc *provider(server *s) {
-    if (s->rpc) return s->rpc;
+    if (s->rpc) { remember_kill_rpc(s->rpc); return s->rpc; }
     char why[256] = "";
     s->rpc = lsfg_npu_rpc_get(why, sizeof why);
     if (!s->rpc) say(s, "no FastRPC transport in this process: %s", why);
+    remember_kill_rpc(s->rpc);
     return s->rpc;
 }
 
@@ -289,12 +383,66 @@ static void stats_reset(server *s) {
     s->pre_runs = s->flow_runs = s->again_runs = 0;
     s->pre_s = s->pre_max = s->flow_s = s->flow_max = s->flow_dsp_s = s->frame_s = s->frame_max = s->again_s = s->again_max = 0;
 }
+// Engines with (1) and without (0) a limit on their VTCM. One is not opened beside one of the other kind that is still
+// closing: it would find no VTCM, or settle for less than it could have.
+static pthread_mutex_t vtcm_mu = PTHREAD_MUTEX_INITIALIZER;
+static int vtcm_held[2];
+static pthread_cond_t vtcm_cv;   // one of them was closed
+static pthread_once_t vtcm_once = PTHREAD_ONCE_INIT;
+static void vtcm_init(void) {
+    pthread_condattr_t at;
+    pthread_condattr_init(&at);
+    pthread_condattr_setclock(&at, CLOCK_MONOTONIC);
+    pthread_cond_init(&vtcm_cv, &at);
+    pthread_condattr_destroy(&at);
+}
+static int vtcm_take(server *s) {
+    const int kind = s->vtcm_bytes != 0;
+    const long long since = now_ms();
+    int told = 0;
+    pthread_once(&vtcm_once, vtcm_init);
+    pthread_mutex_lock(&vtcm_mu);
+    while (vtcm_held[!kind]) {
+        if (!told) {
+            told = 1;
+            pthread_mutex_unlock(&vtcm_mu);
+            say(s, "waiting for the engine before this one to close");
+            pthread_mutex_lock(&vtcm_mu);
+            continue;
+        }
+        struct timespec until;
+        clock_gettime(CLOCK_MONOTONIC, &until);
+        until.tv_nsec += 100000000L;   // how often it looks whether the client is still there
+        if (until.tv_nsec >= 1000000000L) { until.tv_nsec -= 1000000000L; until.tv_sec++; }
+        pthread_cond_timedwait(&vtcm_cv, &vtcm_mu, &until);
+        char b;
+        const int left = s->sock >= 0 && recv(s->sock, &b, 1, MSG_PEEK | MSG_DONTWAIT) == 0;
+        if (left || (vtcm_held[!kind] && now_ms() - since >= LSFG_NPU_LOCAL_STUCK_MS + LSFG_NPU_LOCAL_REOPEN_WAIT_MS)) {
+            pthread_mutex_unlock(&vtcm_mu);
+            say(s, left ? "the client left while the engine before its own was closing" : "the engine before this one is still closing: not opened");
+            return 0;
+        }
+    }
+    vtcm_held[kind]++;
+    s->holds_vtcm = 1;
+    pthread_mutex_unlock(&vtcm_mu);
+    return 1;
+}
+static void vtcm_give(server *s) {
+    if (!s->holds_vtcm) return;
+    pthread_mutex_lock(&vtcm_mu);
+    vtcm_held[s->vtcm_bytes != 0]--;
+    pthread_cond_broadcast(&vtcm_cv);
+    pthread_mutex_unlock(&vtcm_mu);
+    s->holds_vtcm = 0;
+}
 // A DSP call under way (the watchdog's clock)
 static void call_begin(server *s) { atomic_store(&s->busy_ms, now_ms()); }
 static void call_end(server *s) { atomic_store(&s->busy_ms, 0); }
 // The prepared size let go: the engine closed, the block freed
 static void net_free(server *s) {
     if (s->eng) { call_begin(s); lsfg_npu_engine_close(s->eng); call_end(s); s->eng = NULL; }
+    vtcm_give(s);
     for (int i = 1; i < TF_FD_SLOTS; i++) {
         if (s->t2_fds[i] >= 0) { close(s->t2_fds[i]); s->t2_fds[i] = -1; }
     }
@@ -528,6 +676,7 @@ static int net_make(server *s, uint32_t w, uint32_t h) {
     off += s->bac_out_cap;
     s->mem_size = round_up(off + s->page, s->page);   // (a page past the last output: the engine's vector stores may run past a row's end)
     if (s->mem_size > LSFG_NPU_LOCAL_MEM_MAX) { say(s, "%ux%u needs %zu bytes of shared memory: too much", w, h, s->mem_size); s->mem_size = 0; return 0; }
+    if (!vtcm_take(s)) return 0;
     if (!handle_begin(&s->gen)) { say(s, "the DSP session killed after a call that did not return still has handles open: %ux%u not prepared", w, h); return 0; }
     s->counted = 1;
     // Omit TRY_MAP_STATIC when fastrpc_mmap is available: persistent slot 0 maps the fd once for the session
@@ -545,7 +694,7 @@ static int net_make(server *s, uint32_t w, uint32_t h) {
     fo.out_f16 = 1;      // convert motion outputs to IEEE FP16 directly on HVX
     s->cur_corner = s->corner >= 0 ? s->corner : 2;   // auto starts at NOM_PLUS (2)
     s->corner_cool = 0; s->corner_t2_active = 0;
-    fo.corner = s->cur_corner; fo.allow_sleep = s->allow_sleep;
+    fo.corner = s->cur_corner; fo.allow_sleep = s->allow_sleep; fo.vtcm_bytes = s->vtcm_bytes;
     fo.sleep_latency = 0; fo.duty_active_ms = 0; fo.duty_period_ms = 0;
     char err[200] = {0};
     open_gate g = {s, 2, 0};
@@ -925,14 +1074,22 @@ static int kill_session(server *s, long long b) {
     const long long ms = now_ms() - b;
     if (atomic_load(&s->busy_ms) != b) { pthread_mutex_unlock(&kill_mu); return 0; }
     if (s->gen != kills) { pthread_mutex_unlock(&kill_mu); return 1; }
+    if (cleaning()) {
+        pthread_mutex_unlock(&kill_mu);
+        if (!s->put_off) say(s, "a DSP call has not returned in %lld ms and its client has gone: the kill waits for QNN graph cleanup", ms);
+        s->put_off = 1;
+        return 0;
+    }
     if (open_ms && now_ms() - open_ms < LSFG_NPU_LOCAL_OPEN_STUCK_MS) {
         pthread_mutex_unlock(&kill_mu);
         if (!s->put_off) say(s, "a DSP call has not returned in %lld ms and its client has gone: the kill waits for a DSP open under way", ms);
         s->put_off = 1;
         return 0;
     }
+    atomic_store_explicit(&kill_pending, 1, memory_order_release);
     const int rc = s->rpc->session_control(LSFG_NPU_RPC_SESSION_PROCESS_KILL, &k, (uint32_t)sizeof k);
-    if (!rc) { kills++; stale = handles; }
+    if (!rc) { stale = handles; kills++; }
+    atomic_store_explicit(&kill_pending, 0, memory_order_release);
     const int n = handles;
     pthread_mutex_unlock(&kill_mu);
     if (rc) say(s, "a DSP call has not returned in %lld ms and its client has gone; the DSP session was not killed (0x%x), so the call keeps its thread", ms, (unsigned)rc);
@@ -963,7 +1120,8 @@ static void *watch(void *arg) {
 
 // Serving threads. A DSP call that does not return keeps its thread, its block and the DSP's memory until the watchdog's
 // kill, or until the process ends when the kill is refused. So only two are let in, one of which may still be closing
-static _Atomic int serving;
+static _Atomic int serving, unlimited;
+int lsfg_npu_local_unlimited(void) { return atomic_load(&unlimited); }
 
 static ssize_t recv_msg(int fd, lsfg_npu_msg *m, int *got_fd) {
     union { char buf[CMSG_SPACE(sizeof(int))]; struct cmsghdr align; } cbuf;
@@ -1168,6 +1326,7 @@ static void *serve(void *arg) {
     }
     close(s->sock); s->sock = -1;
     if (had_engine) say(s, "no client: the engine is closed and its power vote dropped until the next one");
+    if (!s->vtcm_bytes) atomic_fetch_sub(&unlimited, 1);
     server_free(s);
     atomic_fetch_sub(&serving, 1);
     return NULL;
@@ -1188,6 +1347,8 @@ int lsfg_npu_local_connect(const lsfg_npu_local_config *cfg) {
     if (fl < 0 || fcntl(sv[0], F_SETFL, fl | O_NONBLOCK)) { const int e = errno; close(sv[0]); close(sv[1]); server_free(s); errno = e; return -1; }
     s->sock = sv[1];
     if (atomic_fetch_add(&serving, 1) >= 2) { atomic_fetch_sub(&serving, 1); close(sv[0]); server_free(s); errno = EBUSY; return -1; }
+    const int all = !s->vtcm_bytes;   // (s is the thread's once it runs)
+    if (all) atomic_fetch_add(&unlimited, 1);
     pthread_attr_t at;
     pthread_t t;
     int e = pthread_attr_init(&at);
@@ -1196,7 +1357,7 @@ int lsfg_npu_local_connect(const lsfg_npu_local_config *cfg) {
         if (!e) e = pthread_create(&t, &at, serve, s);
         pthread_attr_destroy(&at);
     }
-    if (e) { atomic_fetch_sub(&serving, 1); close(sv[0]); server_free(s); errno = e; return -1; }
+    if (e) { if (all) atomic_fetch_sub(&unlimited, 1); atomic_fetch_sub(&serving, 1); close(sv[0]); server_free(s); errno = e; return -1; }
     return sv[0];
 }
 

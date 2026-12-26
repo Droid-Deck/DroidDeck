@@ -2190,9 +2190,12 @@ object SessionPrefs {
     fun gamescopeFrameLimit(noSteamSession: Boolean, sessionLimit: Int): Int? =
         if (noSteamSession) sessionLimit.coerceAtLeast(0) else null
 
+    /** QuickSRNet on the phone's NPU ([NpuScalingFilter]). */
+    const val UPSCALER_NPU = 9
+
     val upscalerChoices = listOf(
         2 to "Nearest", 0 to "Linear", 4 to "AMD FSR 1", 3 to "Snapdragon GSR",
-        8 to "Snapdragon GSR (quality)", 7 to "NVIDIA NIS", 6 to "Sharpen only",
+        8 to "Snapdragon GSR (quality)", 7 to "NVIDIA NIS", UPSCALER_NPU to "NPU (QuickSRNet)", 6 to "Sharpen only",
     )
 
     private val upscalerLabels = mapOf(
@@ -2200,8 +2203,12 @@ object SessionPrefs {
         8 to R.string.sprefs_upscaler_gsr_quality, 6 to R.string.sprefs_upscaler_sharpen,
     )
 
+    /** The NPU filter is offered only with a working NPU. */
+    internal fun offeredUpscalers(npu: Boolean): List<Pair<Int, String>> =
+        upscalerChoices.filter { npu || it.first != UPSCALER_NPU }
+
     fun upscalerChoices(context: Context): List<Pair<Int, String>> =
-        upscalerChoices.map { (mode, label) -> mode to (upscalerLabels[mode]?.let(context::getString) ?: label) }
+        offeredUpscalers(npu = UpscaleComponent.npu() != null).map { (mode, label) -> mode to (upscalerLabels[mode]?.let(context::getString) ?: label) }
 
     fun canonicalUpscaler(mode: Int): Int = when (mode) {
         1 -> 0
@@ -2237,10 +2244,10 @@ object SessionPrefs {
         ).apply()
     }
 
-    /** Mirrors vk_present.c upscale_after_generation() for Auto mode. */
+    /** Mirrors vk_present.c upscale_after_generation() for Auto mode. The NPU filter always runs before. */
     fun autoUpscaleAfterFrameGen(upscaler: Int, lsfgNpu: Boolean): Boolean {
         val m = canonicalUpscaler(upscaler)
-        return !lsfgNpu || m == 3 || m == 8
+        return m != UPSCALER_NPU && (!lsfgNpu || m == 3 || m == 8)
     }
 
     /**

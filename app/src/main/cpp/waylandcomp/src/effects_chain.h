@@ -38,6 +38,9 @@ VkImage vkp_effects_run_before_generated(VkCommandBuffer cmd, VkImage scene, int
 VkImage vkp_effects_run_generated(VkCommandBuffer cmd, VkImage scene, int scene_w, int scene_h,
                                   int out_w, int out_h, int slot, int *res_w, int *res_h);
 
+/* At the start of a frame, before anything of it is recorded. */
+void vkp_effects_begin_frame(void);
+
 void vkp_effects_destroy(void);
 
 void vkp_effects_forget_image(VkImage img);

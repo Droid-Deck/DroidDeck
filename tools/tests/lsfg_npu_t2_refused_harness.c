@@ -115,6 +115,7 @@ uint32_t fge_lsfg_npu_queue_out(VkCommandBuffer c, const VkImage *i, const VkIma
     (void)c; (void)i; (void)v; (void)cap; (void)real; (void)w; (void)h; n.engine++; return 0;
 }
 void fge_lsfg_npu_queue_drop(void) { n.engine++; n.t2_other++; }
+int fge_share_npu(void) { return 0; }
 int fge_lsfg_npu_answer_fd(void) { n.engine++; return -1; }
 void fge_lsfg_npu_set_t2_callbacks(const fge_t2_callbacks *cb) { (void)cb; n.engine++; n.t2_other++; }
 void fge_lsfg_npu_set_hud_hold(int on) { (void)on; n.engine++; }

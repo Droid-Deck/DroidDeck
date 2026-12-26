@@ -522,6 +522,8 @@ uint32_t fge_lsfg_npu_queue_out(VkCommandBuffer cmd, const VkImage *images, cons
     return n;
 }
 
+int fge_share_npu(void) { return g_kind == 0 && g_lsfg && g_lsfg->npu().shareVtcm() ? 1 : 0; }
+
 void fge_lsfg_npu_queue_drop(void) {
     if (g_kind == 0 && g_lsfg) {
         g_lsfg->npu().queueDrop("the game is shown another way now");

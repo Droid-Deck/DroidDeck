@@ -5,6 +5,7 @@
 // with "npu_unavailable" and the callers keep their GPU paths.
 #define _GNU_SOURCE
 #include "fsr4_qnn.h"
+#include "fsr4_wpack.h"
 #include "dd_upscale_compat.h"
 
 #include <stdio.h>
@@ -33,6 +34,7 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/system_properties.h>
 #include <time.h>
@@ -46,6 +48,7 @@ typedef struct {
 } fsr4_native_handle;
 
 typedef int (*pfn_remote_handle_control)(uint32_t req, void *data, uint32_t len);
+typedef int (*pfn_remote_session_control)(uint32_t req, void *data, uint32_t len);
 typedef void *(*pfn_rpcmem_alloc)(int heapid, uint32_t flags, int size);
 typedef void (*pfn_rpcmem_free)(void *po);
 typedef int (*pfn_rpcmem_to_fd)(void *po);
@@ -308,15 +311,29 @@ static void cache_rel_path(const char *fsr4_dir, const char *name, char *out, si
     snprintf(out, out_sz, "%s/%s", htp_arch_for_dir(fsr4_dir), name);
 }
 
+static void add_dsp_path(const char *var, const char *adsp, const char *cur) {
+    if (cur && strstr(cur, adsp)) return;
+    char next[1536];
+    // Another engine's own folder stays ahead: its DSP library is found by name, and must not be taken from this one.
+    size_t own = 0;
+    while (cur && !strncmp(cur + own, "/data/", 6)) {
+        const size_t n = strcspn(cur + own, ";");
+        own += n + (cur[own + n] == ';');
+    }
+    const char *rest = cur ? cur + own : "";
+    if (own) snprintf(next, sizeof next, "%.*s%s%s%s%s", (int)own, cur, cur[own - 1] == ';' ? "" : ";", adsp, *rest ? ";" : "", rest);
+    else if (*rest) snprintf(next, sizeof next, "%s;%s", adsp, rest);
+    else snprintf(next, sizeof next, "%s;/vendor/dsp/cdsp;/vendor/lib/rfsa/adsp;/system/lib/rfsa/adsp", adsp);
+    setenv(var, next, 1);
+}
+
 static void ensure_adsp_path(const char *fsr4_dir) {
     char adsp[600];
     snprintf(adsp, sizeof adsp, "%s/adsp", fsr4_dir);
-    const char *cur = getenv("ADSP_LIBRARY_PATH");
-    if (cur && strstr(cur, adsp)) return;
-    char next[1536];
-    if (cur && *cur) snprintf(next, sizeof next, "%s;%s", adsp, cur);
-    else snprintf(next, sizeof next, "%s;/vendor/dsp/cdsp;/vendor/lib/rfsa/adsp;/system/lib/rfsa/adsp", adsp);
-    setenv("ADSP_LIBRARY_PATH", next, 1);
+    add_dsp_path("ADSP_LIBRARY_PATH", adsp, getenv("ADSP_LIBRARY_PATH"));
+    // FastRPC reads this one instead when it is set (frame generation on the NPU sets it).
+    const char *dsp = getenv("DSP_LIBRARY_PATH");
+    if (dsp && *dsp) add_dsp_path("DSP_LIBRARY_PATH", adsp, dsp);
 }
 
 typedef struct android_namespace_t *(*pfn_get_exported_ns)(const char *name);
@@ -327,6 +344,9 @@ static struct android_namespace_t *get_sphal_ns(void) {
     if (probed) return ns;
     probed = 1;
     pfn_get_exported_ns fn = (pfn_get_exported_ns)dlsym(RTLD_DEFAULT, "android_get_exported_namespace");
+    // The app's compositor links linkernsbypass, which exports a variable of this name.
+    Dl_info own, found;
+    if (fn && dladdr(&probed, &own) && dladdr((void *)fn, &found) && own.dli_fbase == found.dli_fbase) fn = NULL;
     if (!fn) {
         void *h = dlopen("libdl_android.so", RTLD_NOW | RTLD_LOCAL);
         if (!h) h = dlopen("/system/lib64/libdl_android.so", RTLD_NOW | RTLD_LOCAL);
@@ -362,7 +382,10 @@ static int resolve_qnn_lib_path(const char *fsr4_dir, const char *soname, char *
         snprintf(out, out_sz, "%s/%s", nld, soname);
         if (access(out, R_OK) == 0) return 1;
     }
-    // 4. Scan LD_LIBRARY_PATH entries
+    // 4. The app's own layout: <data>/jni beside <data>/fsr4
+    snprintf(out, out_sz, "%s/../jni/%s", fsr4_dir, soname);
+    if (access(out, R_OK) == 0) return 1;
+    // 5. Scan LD_LIBRARY_PATH entries
     const char *ldp = getenv("LD_LIBRARY_PATH");
     if (ldp && *ldp) {
         const char *p = ldp;
@@ -453,6 +476,20 @@ static void request_unsigned_pd(qnn_rt *rt) {
     int rc = ctl(4u, &req, (uint32_t)sizeof req);
     if (rc != 0) F4_LOGW("remote_handle_control unsigned PD returned %d (continuing)", rc);
 }
+
+int wl_fsr4_qnn_kill_stuck_dsp_session(void) {
+    void *lib = dlopen_cdsprpc();
+    if (!lib) return -1;
+    pfn_remote_session_control ctl = (pfn_remote_session_control)dlsym(lib, "remote_session_control");
+    if (!ctl) { dlclose(lib); return -1; }
+    /* FastRPC's public SESSION_PROCESS_KILL request: every handle for this process on the CDSP becomes stale. */
+    struct { int domain; } request = {3};
+    const int rc = ctl(6u, &request, (uint32_t)sizeof request);
+    dlclose(lib);
+    if (rc != 0) F4_LOGW("FastRPC DSP session recovery returned %d", rc);
+    return rc == 0 ? 1 : -1;
+}
+
 
 static int extract_ahb_dmabuf(qnn_ahb *b, uint64_t min_bytes) {
     pfn_ahb_get_native_handle get_nh = (pfn_ahb_get_native_handle)dlsym(RTLD_DEFAULT, "AHardwareBuffer_getNativeHandle");
@@ -1083,8 +1120,12 @@ static void rt_release_locked(void) {
 }
 
 static uint8_t *read_bin_file(const char *path, size_t *out_sz) {
-    FILE *f = fopen(path, "rb");
-    if (!f) return NULL;
+    // Guest programs can write here, and opening a FIFO would wait for its other end.
+    const int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    if (fd < 0) return NULL;
+    struct stat st;
+    FILE *f = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) ? fdopen(fd, "rb") : NULL;
+    if (!f) { close(fd); return NULL; }
     if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return NULL; }
     long len = ftell(f);
     if (len <= 0 || len > 128L * 1024L * 1024L || fseek(f, 0, SEEK_SET) != 0) { fclose(f); return NULL; }
@@ -1435,62 +1476,6 @@ int wl_fsr4_qnn_exec(wl_fsr4_qnn *q, int preset, int slot, double *out_ms) {
 // ============================================================================
 // Built-in self-contained AMD FSR 4.0.2 INT8 on-device QNN HTP compiler
 // ============================================================================
-#define WPK_MAGIC 0x314B505734525346ULL /* "FSR4WPK1" */
-
-enum {
-    WPK_TK_APP_WRITE    = 0,
-    WPK_TK_APP_READ     = 1,
-    WPK_TK_NATIVE       = 2,
-    WPK_TK_STATIC_U8    = 3,
-    WPK_TK_STATIC_S32   = 4,
-    WPK_TK_APP_WRITE_S8 = 5,
-    WPK_TK_APP_READ_S8  = 6,
-    WPK_TK_NATIVE_S8    = 7,
-    WPK_TK_STATIC_S8    = 8,
-
-    WPK_OP_CONV2D         = 1,
-    WPK_OP_RELU           = 2,
-    WPK_OP_ADD            = 3,
-    WPK_OP_CONCAT         = 4,
-    WPK_OP_SLICE_CH       = 5,
-    WPK_OP_DEPTH_TO_SPACE = 6,
-    WPK_OP_CONVERT        = 7,
-    WPK_OP_SLICE_HW       = 8,
-    WPK_OP_PAD_HW         = 9,
-};
-
-typedef struct __attribute__((packed)) {
-    uint64_t magic;
-    uint32_t version;
-    uint32_t in_h, in_w, in_c;
-    uint32_t out_h, out_w, out_c;
-    uint32_t num_tensors, num_ops;
-    uint32_t in_tid;
-    float    s_in, s_out;
-    uint32_t out_tid, payload_bytes;
-} WlWpkHeader;
-
-typedef struct __attribute__((packed)) {
-    uint32_t id, kind;
-    uint32_t dims[4];
-    uint32_t rank;
-    float    scale;
-    int32_t  offset;
-    uint32_t data_offset, data_size;
-} WlWpkTensor;
-
-typedef struct __attribute__((packed)) {
-    uint32_t op_type;
-    uint32_t in_ids[3];
-    uint32_t num_ins, out_id;
-    uint32_t p0, p1, p2, p3;
-} WlWpkOp;
-
-#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
-_Static_assert(sizeof(WlWpkHeader) == 64, "WlWpkHeader size");
-_Static_assert(sizeof(WlWpkTensor) == 44, "WlWpkTensor size");
-_Static_assert(sizeof(WlWpkOp) == 40, "WlWpkOp size");
-#endif
 
 static Qnn_Tensor_t make_param_tensor(const char *name, uint32_t dtype,
                                       uint32_t rank, uint32_t *dims,
@@ -1512,8 +1497,11 @@ static Qnn_Tensor_t make_param_tensor(const char *name, uint32_t dtype,
     return t;
 }
 
+#define WL_FSR4_VTCM_MB 8u
+
 static int compile_wpack_attempt_locked(const char *fsr4_dir, const uint8_t *wpk, size_t wpk_sz,
-                                        const char *cache_rel, const char *graph_name, int use_custom_cfg) {
+                                        const char *cache_rel, const char *graph_name, uint32_t vtcm_mb,
+                                        int vtcm_fixed, int optimize) {
     if (!graph_name || !*graph_name) graph_name = "fsr4_v07_i8";
     if (!g_rt.Q || !g_rt.Q->contextCreate || !g_rt.Q->graphCreate ||
         !g_rt.Q->graphAddNode || !g_rt.Q->graphFinalize ||
@@ -1563,21 +1551,24 @@ static int compile_wpack_attempt_locked(const char *fsr4_dir, const uint8_t *wpk
 
     memset(&htp_vtcm, 0, sizeof htp_vtcm);
     htp_vtcm.option = QNN_HTP_GRAPH_CONFIG_OPTION_VTCM_SIZE;
-    htp_vtcm.vtcmSizeInMB = 8u;
+    htp_vtcm.vtcmSizeInMB = vtcm_mb;
 
     QnnGraph_Config_t gc0 = { QNN_GRAPH_CONFIG_OPTION_CUSTOM, { .customConfig = &htp_opt } };
     QnnGraph_Config_t gc1 = { QNN_GRAPH_CONFIG_OPTION_CUSTOM, { .customConfig = &htp_vtcm } };
     const QnnGraph_Config_t *gcfg[3] = { &gc0, &gc1, NULL };
+    const QnnGraph_Config_t *vtcm_only[2] = { &gc1, NULL };
 
     Qnn_GraphHandle_t graph = NULL;
-    if (use_custom_cfg) {
+    const QnnGraph_Config_t **plain = vtcm_fixed ? vtcm_only : NULL;
+    if (optimize) {
         rc = g_rt.Q->graphCreate(ctx, graph_name, gcfg, &graph);
         if (rc != QNN_SUCCESS_CODE || !graph) {
-            F4_LOGW("QnnGraph_create(%s O=3,vtcm=8) rc=0x%llx; retrying with default graph config", graph_name, (unsigned long long)rc);
-            rc = g_rt.Q->graphCreate(ctx, graph_name, NULL, &graph);
+            F4_LOGW("QnnGraph_create(%s O=3,vtcm=%u) rc=0x%llx; retrying with %s", graph_name, vtcm_mb,
+                    (unsigned long long)rc, vtcm_fixed ? "the VTCM limit only" : "default graph config");
+            rc = g_rt.Q->graphCreate(ctx, graph_name, plain, &graph);
         }
     } else {
-        rc = g_rt.Q->graphCreate(ctx, graph_name, NULL, &graph);
+        rc = g_rt.Q->graphCreate(ctx, graph_name, plain, &graph);
     }
     if (rc != QNN_SUCCESS_CODE || !graph) {
         set_qnn_err("qnn_gcreate_0x%llx", (unsigned long long)rc);
@@ -1589,9 +1580,10 @@ static int compile_wpack_attempt_locked(const char *fsr4_dir, const uint8_t *wpk
     Qnn_Tensor_t *qt = (Qnn_Tensor_t *)calloc(hdr.num_tensors, sizeof(Qnn_Tensor_t));
     uint32_t (*qdims)[4] = (uint32_t (*)[4])calloc(hdr.num_tensors, sizeof(uint32_t[4]));
     char (*qnames)[32] = (char (*)[32])calloc(hdr.num_tensors, sizeof(char[32]));
-    if (!qt || !qdims || !qnames) {
+    Qnn_ScaleOffset_t **qscales = (Qnn_ScaleOffset_t **)calloc(hdr.num_tensors, sizeof *qscales);
+    if (!qt || !qdims || !qnames || !qscales) {
         set_qnn_err("qnn_oom");
-        free(qt); free(qdims); free(qnames);
+        free(qt); free(qdims); free(qnames); free(qscales);
         g_rt.Q->contextFree(ctx, NULL);
         return 0;
     }
@@ -1647,6 +1639,26 @@ static int compile_wpack_attempt_locked(const char *fsr4_dir, const uint8_t *wpk
             t->v1.dataType = QNN_DATATYPE_SFIXED_POINT_8;
             t->v1.clientBuf.data = payload + td.data_offset;
             t->v1.clientBuf.dataSize = td.data_size;
+        } else if (td.kind == WPK_TK_STATIC_S8_CH || td.kind == WPK_TK_STATIC_S32_CH) {
+            const int weights = td.kind == WPK_TK_STATIC_S8_CH;
+            const uint32_t n = td.dims[weights ? 3 : 0];
+            const uint32_t data_size = td.data_size - n * (uint32_t)sizeof(float);
+            qscales[i] = (Qnn_ScaleOffset_t *)calloc(n, sizeof(Qnn_ScaleOffset_t));
+            if (!qscales[i]) {
+                set_qnn_err("qnn_oom");
+                ok = 0;
+                break;
+            }
+            for (uint32_t c = 0; c < n; c++)
+                memcpy(&qscales[i][c].scale, payload + td.data_offset + data_size + c * sizeof(float), sizeof(float));
+            t->v1.type = QNN_TENSOR_TYPE_STATIC;
+            t->v1.dataType = weights ? QNN_DATATYPE_SFIXED_POINT_8 : QNN_DATATYPE_SFIXED_POINT_32;
+            t->v1.quantizeParams.quantizationEncoding = QNN_QUANT_ENC_AXIS_SCALE_OFFSET;
+            t->v1.quantizeParams.axisScaleOffsetEncoding.axis = weights ? 3 : 0;
+            t->v1.quantizeParams.axisScaleOffsetEncoding.numScaleOffsets = n;
+            t->v1.quantizeParams.axisScaleOffsetEncoding.scaleOffset = qscales[i];
+            t->v1.clientBuf.data = payload + td.data_offset;
+            t->v1.clientBuf.dataSize = data_size;
         } else {
             t->v1.type = QNN_TENSOR_TYPE_STATIC;
             t->v1.dataType = QNN_DATATYPE_SFIXED_POINT_32;
@@ -1805,12 +1817,10 @@ static int compile_wpack_attempt_locked(const char *fsr4_dir, const uint8_t *wpk
         }
     }
 
-    free(qt); free(qdims); free(qnames);
-
     if (ok) {
         double t0 = mono_ms();
         F4_LOGI("Compiling %s INT8 (%u ops, custom_cfg=%d) for Hexagon HTP NPU...",
-                graph_name, hdr.num_ops, use_custom_cfg);
+                graph_name, hdr.num_ops, optimize);
         rc = g_rt.Q->graphFinalize(graph, NULL, NULL);
         if (rc != QNN_SUCCESS_CODE) {
             set_qnn_err("qnn_fin_0x%llx", (unsigned long long)rc);
@@ -1871,6 +1881,8 @@ static int compile_wpack_attempt_locked(const char *fsr4_dir, const uint8_t *wpk
     }
 
     g_rt.Q->contextFree(ctx, NULL);
+    for (uint32_t i = 0; i < hdr.num_tensors; i++) free(qscales[i]);
+    free(qt); free(qdims); free(qnames); free(qscales);
     return ok;
 }
 
@@ -1890,8 +1902,13 @@ static int wpack_valid(const uint8_t *wpk, size_t wpk_sz, const char *graph_name
     for (uint32_t i = 0; i < hdr.num_tensors; i++) {
         WlWpkTensor td;
         memcpy(&td, wpk + tensors_off + (size_t)i * sizeof td, sizeof td);
-        int is_static = td.kind == WPK_TK_STATIC_U8 || td.kind == WPK_TK_STATIC_S32 || td.kind == WPK_TK_STATIC_S8;
-        if (td.kind > WPK_TK_STATIC_S8 || td.rank > 4 ||
+        int per_channel = td.kind == WPK_TK_STATIC_S8_CH || td.kind == WPK_TK_STATIC_S32_CH;
+        int is_static = td.kind == WPK_TK_STATIC_U8 || td.kind == WPK_TK_STATIC_S32 || td.kind == WPK_TK_STATIC_S8 ||
+                        per_channel;
+        uint32_t channels = td.kind == WPK_TK_STATIC_S8_CH ? td.dims[3] : td.dims[0];
+        if (td.kind > WPK_TK_STATIC_S32_CH || td.rank > 4 ||
+            (per_channel && (td.rank != (td.kind == WPK_TK_STATIC_S8_CH ? 4u : 1u) || channels == 0 ||
+                             (uint64_t)channels * sizeof(float) >= td.data_size)) ||
             (is_static && (uint64_t)td.data_offset + td.data_size > hdr.payload_bytes)) {
             set_qnn_err("qnn_wpk_tensor_%u", i);
             F4_LOGE("%s wpack tensor %u invalid (kind=%u rank=%u data=%u+%u payload=%u)", graph_name ? graph_name : "?",
@@ -1915,13 +1932,16 @@ static int wpack_valid(const uint8_t *wpk, size_t wpk_sz, const char *graph_name
     return 1;
 }
 
+// vtcm_fixed: a graph that may take more than vtcm_mb is no use to the caller, so no retry drops the limit.
 static int compile_wpack_to_cache_locked(const char *fsr4_dir, const uint8_t *wpk, size_t wpk_sz,
-                                         const char *cache_rel, const char *graph_name) {
+                                         const char *cache_rel, const char *graph_name, uint32_t vtcm_mb,
+                                         int vtcm_fixed) {
     if (!wpack_valid(wpk, wpk_sz, graph_name)) return 0;
-    if (compile_wpack_attempt_locked(fsr4_dir, wpk, wpk_sz, cache_rel, graph_name, 1)) return 1;
-    F4_LOGW("HTP compile(%s) with custom O=3/VTCM=8 config failed (%s); retrying with default graph config",
-            graph_name ? graph_name : "?", g_qnn_last_err);
-    return compile_wpack_attempt_locked(fsr4_dir, wpk, wpk_sz, cache_rel, graph_name, 0);
+    if (compile_wpack_attempt_locked(fsr4_dir, wpk, wpk_sz, cache_rel, graph_name, vtcm_mb, vtcm_fixed, 1)) return 1;
+    F4_LOGW("HTP compile(%s) with custom O=3/VTCM=%u config failed (%s); retrying with %s",
+            graph_name ? graph_name : "?", vtcm_mb, g_qnn_last_err,
+            vtcm_fixed ? "the VTCM limit only" : "default graph config");
+    return compile_wpack_attempt_locked(fsr4_dir, wpk, wpk_sz, cache_rel, graph_name, vtcm_mb, vtcm_fixed, 0);
 }
 
 // Same test as UpscaleNpuCache.cached: an empty file or a directory in this device's arch folder is not ready.
@@ -1971,7 +1991,7 @@ int wl_fsr4_qnn_precompile(const char *fsr4_dir, const char *wpack_rel, const ch
     pthread_mutex_lock(&g_rt_mu);
     int ok = 0;
     if (rt_acquire_locked(fsr4_dir, power_mode)) {
-        ok = compile_wpack_to_cache_locked(fsr4_dir, wpk, wpk_sz, arch_rel, graph_name);
+        ok = compile_wpack_to_cache_locked(fsr4_dir, wpk, wpk_sz, arch_rel, graph_name, WL_FSR4_VTCM_MB, 0);
         rt_release_locked();
     }
     pthread_mutex_unlock(&g_rt_mu);
@@ -1980,8 +2000,9 @@ int wl_fsr4_qnn_precompile(const char *fsr4_dir, const char *wpack_rel, const ch
     return ok ? 1 : 0;
 }
 
-// wpack_rel NULL: load the prepared cache only; a missing or rejected cache fails instead of being compiled.
-static wl_fsr4_qnn *qnn_init_layout(const char *fsr4_dir, const char *wpack_rel,
+// wpack_rel and built NULL: load the prepared cache only; a missing or rejected cache fails instead of being compiled.
+static wl_fsr4_qnn *qnn_init_layout(const char *fsr4_dir, const char *wpack_rel, const uint8_t *built, size_t built_sz,
+                                    uint32_t vtcm_mb,
                                     const char *cache_rel, const char *graph_name,
                                     const char *power_mode,
                                     size_t total_ahb_bytes,
@@ -1993,10 +2014,16 @@ static wl_fsr4_qnn *qnn_init_layout(const char *fsr4_dir, const char *wpack_rel,
     }
     uint8_t *wpk = NULL;
     size_t wpk_sz = 0;
-    if (wpack_rel) {
+    if (built) {
+        wpk = (uint8_t *)malloc(built_sz);
+        if (wpk) memcpy(wpk, built, built_sz);
+        wpk_sz = built_sz;
+    } else if (wpack_rel) {
         char wpk_path[640];
         snprintf(wpk_path, sizeof wpk_path, "%s/%s", fsr4_dir, wpack_rel);
         wpk = read_bin_file(wpk_path, &wpk_sz);
+    }
+    if (built || wpack_rel) {
         if (!wpk || wpk_sz < sizeof(WlWpkHeader) + WL_FSR4_PASS0_WB_BYTES) {
             set_qnn_err("qnn_wpack_open");
             free(wpk);
@@ -2044,10 +2071,11 @@ static wl_fsr4_qnn *qnn_init_layout(const char *fsr4_dir, const char *wpack_rel,
     cache_file = cache_file ? cache_file + 1 : cache_rel;
     char arch_rel[96];
     cache_rel_path(q->dir, cache_file, arch_rel, sizeof arch_rel);
-    int ok = graph_load_locked(&q->presets[0], q->dir, arch_rel, &q->buf, 2, in_offs, out_offs);
+    const int slots = in_offs[0] == in_offs[1] ? 1 : 2;
+    int ok = graph_load_locked(&q->presets[0], q->dir, arch_rel, &q->buf, slots, in_offs, out_offs);
     if (!ok && wpk) {
-        if (compile_wpack_to_cache_locked(q->dir, wpk, wpk_sz, arch_rel, graph_name)) {
-            ok = graph_load_locked(&q->presets[0], q->dir, arch_rel, &q->buf, 2, in_offs, out_offs);
+        if (compile_wpack_to_cache_locked(q->dir, wpk, wpk_sz, arch_rel, graph_name, vtcm_mb, built != NULL)) {
+            ok = graph_load_locked(&q->presets[0], q->dir, arch_rel, &q->buf, slots, in_offs, out_offs);
         }
     }
     pthread_mutex_unlock(&g_rt_mu);
@@ -2073,14 +2101,26 @@ wl_fsr4_qnn *wl_fsr4_qnn_init_wpack_layout(const char *fsr4_dir, const char *wpa
         set_qnn_err("qnn_nodir");
         return NULL;
     }
-    return qnn_init_layout(fsr4_dir, wpack_rel, cache_rel, graph_name, power_mode, total_ahb_bytes, in_offs, out_offs);
+    return qnn_init_layout(fsr4_dir, wpack_rel, NULL, 0, WL_FSR4_VTCM_MB, cache_rel, graph_name, power_mode, total_ahb_bytes, in_offs, out_offs);
 }
 
 wl_fsr4_qnn *wl_fsr4_qnn_load_cache_layout(const char *fsr4_dir, const char *cache_rel, const char *graph_name,
                                            const char *power_mode,
                                            size_t total_ahb_bytes,
                                            const uint64_t in_offs[2], const uint64_t out_offs[2]) {
-    return qnn_init_layout(fsr4_dir, NULL, cache_rel, graph_name, power_mode, total_ahb_bytes, in_offs, out_offs);
+    return qnn_init_layout(fsr4_dir, NULL, NULL, 0, WL_FSR4_VTCM_MB, cache_rel, graph_name, power_mode, total_ahb_bytes, in_offs, out_offs);
+}
+
+wl_fsr4_qnn *wl_fsr4_qnn_init_built_layout(const char *fsr4_dir, const uint8_t *wpack, size_t wpack_bytes, uint32_t vtcm_mb,
+                                           const char *cache_rel, const char *graph_name, const char *power_mode,
+                                           size_t total_ahb_bytes,
+                                           const uint64_t in_offs[2], const uint64_t out_offs[2]) {
+    if (!wpack || !wpack_bytes) {
+        set_qnn_err("qnn_nodir");
+        return NULL;
+    }
+    return qnn_init_layout(fsr4_dir, NULL, wpack, wpack_bytes, vtcm_mb, cache_rel, graph_name, power_mode, total_ahb_bytes,
+                           in_offs, out_offs);
 }
 
 wl_fsr4_qnn *wl_fsr4_qnn_init_wpack(const char *fsr4_dir, const char *wpack_rel,
@@ -2221,7 +2261,7 @@ wl_fsr4_qnn *wl_fsr4_qnn_init_builtin(const char *fsr4_dir, const char *power_mo
     int ok = graph_load_locked(&q->presets[0], q->dir, cache_rel, &q->buf, 2, in_offs, out_offs);
     if (!ok) {
         // Compile on-device via libQnnHtpPrepare.so and cache to disk
-        if (compile_wpack_to_cache_locked(q->dir, wpk, wpk_sz, cache_rel, "fsr4_v07_i8")) {
+        if (compile_wpack_to_cache_locked(q->dir, wpk, wpk_sz, cache_rel, "fsr4_v07_i8", WL_FSR4_VTCM_MB, 0)) {
             ok = graph_load_locked(&q->presets[0], q->dir, cache_rel, &q->buf, 2, in_offs, out_offs);
         }
     }
@@ -2344,6 +2384,15 @@ wl_fsr4_qnn *wl_fsr4_qnn_load_cache_layout(const char *fsr4_dir, const char *cac
     return NULL;
 }
 
+wl_fsr4_qnn *wl_fsr4_qnn_init_built_layout(const char *fsr4_dir, const uint8_t *wpack, size_t wpack_bytes, uint32_t vtcm_mb,
+                                           const char *cache_rel, const char *graph_name, const char *power_mode,
+                                           size_t total_ahb_bytes,
+                                           const uint64_t in_offs[2], const uint64_t out_offs[2]) {
+    (void)fsr4_dir; (void)wpack; (void)wpack_bytes; (void)vtcm_mb; (void)cache_rel; (void)graph_name;
+    (void)power_mode; (void)total_ahb_bytes; (void)in_offs; (void)out_offs;
+    return NULL;
+}
+
 int wl_fsr4_qnn_exec_offsets_zc(wl_fsr4_qnn *q, int slot, uint64_t in_off, uint32_t in_bytes,
                                 uint64_t out_off, uint32_t out_bytes, int zero_copy, double *out_ms) {
     (void)q; (void)slot; (void)in_off; (void)in_bytes; (void)out_off; (void)out_bytes; (void)zero_copy;
@@ -2362,6 +2411,7 @@ int wl_fsr4_qnn_copy_zc(wl_fsr4_qnn *q, uint64_t dst_off, uint64_t src_off, uint
 }
 
 int wl_fsr4_qnn_set_power_mode(const char *power_mode) { (void)power_mode; return 0; }
+int wl_fsr4_qnn_kill_stuck_dsp_session(void) { return -1; }
 void wl_fsr4_pin_worker_non_prime(const char *worker_name) { (void)worker_name; }
 const char *wl_fsr4_qnn_get_power_mode(void) { return "n/a"; }
 

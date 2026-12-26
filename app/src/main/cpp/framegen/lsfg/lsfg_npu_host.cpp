@@ -28,6 +28,8 @@ void droiddeck_log(const char* tag, const char* fmt, ...) __attribute__((format(
 void vkp_framegen_set_lsfg_game(unsigned generation);
 unsigned vkp_framegen_applied_lsfg_game(void);
 int vkp_queue_supported(void);
+int npu_sr_in_use(void);   // npu_sr.h
+int lsfg_npu_leaves_room(void);
 int vkp_pass_can_queue(void);
 VkFence vkp_pass_queue(void);
 void vkp_queue_settle(void);
@@ -67,6 +69,7 @@ std::atomic<Refusal> g_refusal{Refusal{}};
 // A HELLO reply can arrive after focus moves to another game with the same flow preset.
 std::atomic<unsigned> g_gameGeneration{0};
 unsigned g_connectGeneration = 0;
+std::atomic<int> g_vtcmBytes{0};   // the most VTCM the next engine may take (0: no limit)
 // Since when an engaged engine has not been open (nowMs()), 0 while it is. The time it may take to open: the DSP
 // process's start, the first decoding of Lossless.dll and a retry.
 std::atomic<double> g_closedSince{0};
@@ -136,6 +139,9 @@ lsfg_npu_pipe* pipe() {
         g_answerFd = fd;
         lsfg_npu_pipe_set_connect(g_pipe, [](void* ctx, uint32_t w, uint32_t h) {
             g_connectGeneration = vkp_framegen_applied_lsfg_game();
+            // The filter may have asked for its share since the frame began (shareVtcm), and found no engine in its way.
+            if (npu_sr_in_use()) g_vtcmBytes = LSFG_NPU_ENGINE_VTCM_NEED;
+            g_config.vtcm_bytes = g_vtcmBytes;
             return lsfg_npu_local_open(ctx, w, h);
         }, &g_config);
     }
@@ -254,6 +260,20 @@ void NpuHost::configure(bool on, const char* dspDir, const char* paramsDir) {
     g_config.dll_path = g_dll.empty() ? nullptr : g_dll.c_str();
     if (want != on_) NLOG("LSFG Native: motion estimation on the %s", want ? "compute DSP" : "GPU");
     on_ = want;
+}
+
+// The engine keeps its VTCM as long as it is open, and the NPU scaling filter cannot run without half of it.
+bool NpuHost::shareVtcm() {
+    const int most = npu_sr_in_use() ? LSFG_NPU_ENGINE_VTCM_NEED : 0;
+    if (most == g_vtcmBytes) return false;
+    g_vtcmBytes = most;
+    release();
+    return true;
+}
+
+// An engine that was let go holds its VTCM until its own thread has closed it.
+extern "C" int lsfg_npu_leaves_room(void) {
+    return !lsfg_npu_local_unlimited() && (!g_engaged.load() || g_vtcmBytes != 0);
 }
 
 void NpuHost::configureBudget(uint32_t multiplier, uint32_t targetRate, float refreshHz) {

@@ -193,6 +193,17 @@ class SessionDisplayTest {
         assertFalse(SessionDisplay.canStretch16x9(wide))
     }
 
+    @Test fun theNpuFilterIsOfferedOnlyWithAnNpuAndRunsBeforeFrameGeneration() {
+        val npu = SessionPrefs.UPSCALER_NPU
+        assertTrue(SessionPrefs.offeredUpscalers(npu = true).any { it.first == npu })
+        assertFalse(SessionPrefs.offeredUpscalers(npu = false).any { it.first == npu })
+        assertEquals(npu, SessionPrefs.canonicalUpscaler(npu))
+        assertFalse(SessionPrefs.upscalerHasSharpness(npu))
+        assertFalse(SessionPrefs.upscalerIsSpatial(npu))
+        assertFalse(SessionPrefs.autoUpscaleAfterFrameGen(npu, lsfgNpu = false))
+        assertFalse(SessionPrefs.autoUpscaleAfterFrameGen(npu, lsfgNpu = true))
+    }
+
     @Test fun removedFilterAliasesRetainTheirEquivalentBehavior() {
         assertEquals(0, SessionPrefs.canonicalUpscaler(1))
         assertEquals(4, SessionPrefs.canonicalUpscaler(5))

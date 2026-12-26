@@ -1099,7 +1099,7 @@ private fun DrawerDisplayPage(host: MenuHost, a: DrawerActions, track: (String) 
         if (a.steam) SettingsRow(stringResource(R.string.display_integer_scaling), null) {
             PadTextButton(onClick = { a.onIntegerScaling(!a.integerScaling) }, modifier = track("integer-scaling")) { Text(integer) }
         }
-        ChoiceRow(host, "upscaler", stringResource(R.string.display_filter), null, filters, a.upscaler,
+        ChoiceRow(host, "upscaler", stringResource(R.string.display_filter), scalingFilterHint(a.upscaler), filters, a.upscaler,
             note = stringResource(R.string.display_filter_note),
             chipModifier = track("upscaler"), onPick = a.onUpscaler)
         if (SessionPrefs.upscalerHasSharpness(a.upscaler)) SliderRow(
