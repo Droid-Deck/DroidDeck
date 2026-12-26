@@ -888,6 +888,23 @@ class ProtonRunTest(Temp):
           self.assertEqual(["/alternate", str(self.root) if modern else "", "" if modern else "1",
                             "waitforexitandrun", str(program)], output.splitlines())
 
+    def test_cod4_system_tool_does_not_replace_the_selecting_client(self):
+      program = self.game("7940", "Call of Duty 4", "iw3sp.exe")
+      program.write_bytes(pe(0x14C))
+      self.write("Steam/config/config.vdf", CONFIG.replace("413150", "7940"))
+      system = self.tmp / "System/compatibilitytools.d"
+      system.mkdir(parents=True)
+      folder = system / "droiddeck-proton-11-arm64"
+      (self.root / "compatibilitytools.d" / folder.name).rename(folder)
+      wrapper = folder / "droiddeck-proton"
+      wrapper.write_text(RUN["compat"]()["PROTON_ENTRY"] + 'printf "%s\\n" "$DD_COD4_CLIENT_V1" "$@"\n')
+      with mock.patch.dict(RUN, SYSTEM_TOOLS=(str(system),)):
+        _, calls, _ = self.run_main([str(program)])
+      entry, command, env = calls[0]
+      self.assertEqual(str(wrapper), entry)
+      output = subprocess.check_output(command, env=env, text=True, timeout=10)
+      self.assertEqual([str(self.root), "waitforexitandrun", str(program)], output.splitlines())
+
     def test_a_client_override_cannot_enable_staging_for_an_unregistered_game(self):
       alternate = self.root.parent / "alternate"
       program = self.write("alternate/steamapps/common/COD4/iw3sp.exe", pe(0x14C))

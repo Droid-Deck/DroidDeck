@@ -706,15 +706,12 @@ def main(argv):
       env["DD_COD4_DESKTOP_PROGRAM"] = program
     elif cod4 and verb == VERB:
       game_env = runpy.run_path(os.path.join(BIN_DIR, "droiddeck-game-env"))
-      if target.appid != "7940" or not game_env["legacy_steam_install"](program, env, root):
+      if (target.appid == "7940" and game_env["legacy_steam_install"](program, env, root)
+          and command in (compat()["LAUNCHER"], compat()["EXTRA_WRAPPER"])
+          and "--dd-x64-client" in (read_text(os.path.join(folder, command)) or "")):
+        client_args = ["--dd-x64-client", root]
+      else:
         env["DD_COD4_SKIP_STAGING"] = "1"
-      elif env["STEAM_COMPAT_CLIENT_INSTALL_PATH"] != root or env.get("DD_X64_STEAM_ROOT"):
-        # Preserve Proton's client override without letting it supply the loader.
-        if (command in (compat()["LAUNCHER"], compat()["EXTRA_WRAPPER"])
-            and "--dd-x64-client" in (read_text(os.path.join(folder, command)) or "")):
-          client_args = ["--dd-x64-client", root]
-        else:
-          env["DD_COD4_SKIP_STAGING"] = "1"
     if not argv:
         install = env["STEAM_COMPAT_INSTALL_PATH"]
         handoff = verb == VERB and desktop is None and os.path.isabs(install) and not x86_64_tool(folder) \

@@ -177,7 +177,8 @@ The FEX route never stages the loader. The FEX child inherits both the install
 lock and any tool locks from the Proton wrapper. Readers cannot borrow a temporary DLL
 from another launch or skip the check for a file left during cleanup.
 
-For direct launches, the client that selected Proton supplies the loader.
+For direct launches, the client that selected Proton supplies the loader,
+even when Proton is a system-wide installation.
 Launch options can select another client for Proton itself. A wrapper that
 cannot pass both client paths skips staging. Steam launches identify the
 client from the selected wrapper in `compatibilitytools.d`. The x64 bridge
