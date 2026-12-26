@@ -3275,6 +3275,8 @@
     <string name="stores_sync_gog_unreachable">Não foi possível contactar a GOG</string>
     <string name="stores_sync_gog_unreadable">Não foi possível ler a tua biblioteca da GOG</string>
     <string name="stores_registering">A registar na Steam…</string>
+    <string name="mode_steam_deck_identity">Permitir que o Steam identifique este dispositivo como um Steam Deck</string>
+    <string name="mode_steam_deck_identity_hint">A partir da próxima sessão, os teus amigos poderão ver o ícone do Steam Deck e os jogos poderão usar as respetivas definições.</string>
     <string name="mode_client_arch">Cliente Steam</string>
     <string name="mode_client_arch_fex">FEX %1$s</string>
     <string name="mode_client_arch_arm64">ARM64</string>

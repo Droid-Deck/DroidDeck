@@ -112,7 +112,7 @@ object RootSpawner {
         val argv = request.getJSONArray("argv").let { a -> (0 until a.length()).map { a.getString(it) } }
         if (argv.isEmpty()) throw IOException("no command")
         val cwd = request.optString("cwd", "/root").ifEmpty { "/root" }
-        val binds = LinuxRuntime.lastBinds(context).filterNot { it.startsWith("/proc/self/fd/") }
+        val binds = SessionMounts.forRequest(context, request).filterNot { it.startsWith("/proc/self/fd/") }
         val guest = mutableListOf("/usr/bin/env", "-i")
         request.optJSONObject("env")?.let { e -> e.keys().forEach { k -> guest.add("$k=${e.getString(k)}") } }
         guest.addAll(argv)

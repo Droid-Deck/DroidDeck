@@ -3929,6 +3929,8 @@
     <string name="stores_sync_gog_unreachable">Couldn\'t reach GOG</string>
     <string name="stores_sync_gog_unreadable">Could not read your GOG library</string>
     <string name="stores_registering">Registering with Steam…</string>
+    <string name="mode_steam_deck_identity">Let Steam identify this device as a Steam Deck</string>
+    <string name="mode_steam_deck_identity_hint">Applies next session. Friends can see the Steam Deck icon. Games may also use Steam Deck settings.</string>
     <string name="mode_client_arch">Steam client</string>
     <string name="mode_client_arch_fex">FEX %1$s</string>
     <string name="mode_client_arch_arm64">ARM64</string>

@@ -4,6 +4,7 @@ import fcntl
 import json
 import os
 import secrets
+import shutil
 import signal
 import socket
 import struct
@@ -12,6 +13,7 @@ import sys
 import threading
 
 SOCKET_FILE = "/etc/droiddeck/bwrap-socket"
+DECK_SESSION = "DD_STEAM_DECK_SESSION"
 MAX_FORWARDED_FDS = 253
 
 
@@ -443,6 +445,13 @@ def run_here(s):
         os.chdir(s.cwd)
     argv = list(s.command)
     program = argv[0]
+    if s.env.get(DECK_SESSION) != os.environ.get(DECK_SESSION):
+        s.env.pop(DECK_SESSION, None)
+        target = shutil.which(program, path=os.pathsep.join(os.get_exec_path(s.env)))
+        helper = os.path.join(os.path.dirname(real(__file__)), "droiddeck-root")
+        if target and real(target) == helper:
+            program = helper
+            keep_caller_value(s.env, DECK_SESSION)
     if s.argv0:
         argv[0] = s.argv0
     try:
@@ -511,16 +520,17 @@ def offer_fds(s):
     threading.Thread(target=hand_over, args=(listener, fds), daemon=True).start()
 
 
-def keep_session_user(env):
-    user = os.environ.get("DDNATV_USER")
-    if user:
-        env["DDNATV_USER"] = user
+def keep_caller_value(env, key):
+    value = os.environ.get(key)
+    if value:
+        env[key] = value
     else:
-        env.pop("DDNATV_USER", None)
+        env.pop(key, None)
 
 
 def run_by_app(s):
-    keep_session_user(s.env)
+    keep_caller_value(s.env, "DDNATV_USER")
+    s.env.pop(DECK_SESSION, None)
     offer_fds(s)
     ops = []
     for op in s.ops:
@@ -534,6 +544,8 @@ def run_by_app(s):
     if s.argv0:
         argv[0] = s.argv0
     request = {"argv": argv, "env": s.env, "cwd": s.cwd or "/", "ops": ops}
+    if os.environ.get(DECK_SESSION):
+        request["deckSession"] = os.environ[DECK_SESSION]
     if s.env_tool:
         request["envTool"] = s.env_tool
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)

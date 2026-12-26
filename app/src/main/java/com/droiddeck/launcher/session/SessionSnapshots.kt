@@ -4,9 +4,11 @@ import android.content.Context
 import android.util.Log
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.runtime.NativeGuest
+import com.droiddeck.launcher.runtime.SessionMounts
 import org.json.JSONObject
 import java.io.File
 import java.nio.file.Files
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 /**
@@ -209,6 +211,7 @@ object SessionSnapshots {
                 return false
             }
             File(base, "$id$USED").delete()
+            SessionMounts.forget(context, id)
             Log.i(TAG, "frozen session $id deleted")
             return true
         }
@@ -233,7 +236,7 @@ object SessionSnapshots {
     /** Deletes what this build of the app cannot thaw: slots of other builds and saves that never finished. */
     fun sweep(context: Context) = synchronized(lock) {
         val waiting = settle(context)
-        val kept = all(context).map { it.id }.toSet()
+        val kept = all(context).associate { it.id to it.savedAt }
         val busy = saving
         val aside = stageAside?.name
         (hostDir(context).listFiles() ?: emptyArray()).filter {
@@ -244,6 +247,9 @@ object SessionSnapshots {
             it.deleteRecursively()
             Log.i(TAG, "leftover ${it.name} deleted")
         }
+        val pending = hostDir(context).listFiles().orEmpty().filter { it.isDirectory && !isSlot(it.name) }
+            .mapTo(mutableSetOf()) { slotId(it.name) }
+        SessionMounts.prune(context, kept, pending + listOfNotNull(busy, held))
         // the marks of slots that are gone
         (hostDir(context).listFiles() ?: emptyArray()).filter {
             it.isFile && it.name.endsWith(USED) && it.name.removeSuffix(USED).let { id ->
@@ -421,13 +427,17 @@ object SessionSnapshots {
     fun save(
         context: Context, id: String, root: Int, spawnSession: Int, gameId: String?, gameTitle: String?,
         inputDir: File?, onProgress: (Float) -> Unit = {}, frame: ByteArray? = null, keyboardLayout: String? = null,
-        again: Boolean = false,
+        again: Boolean = false, deckSession: UUID? = null,
     ): Failure? {
         val base = hostDir(context).apply { mkdirs() }
         val staged = beginSave(base, id, again)
         return try {
             if (synchronized(lock) { again && stageReplaced }) return Failure("another session has started", untouched = true, final = true)
-            dump(context, base, staged, id, root, spawnSession, gameId, gameTitle, inputDir, onProgress, frame, keyboardLayout)
+            val startedAt = System.currentTimeMillis()
+            if (!SessionMounts.remember(context, id, startedAt, deckSession)) {
+                return Failure("the Steam Deck identity could not be saved", untouched = true, final = true)
+            }
+            dump(context, base, staged, id, root, spawnSession, gameId, gameTitle, inputDir, onProgress, frame, keyboardLayout, startedAt)
         } catch (e: Exception) {
             Log.w(TAG, "saving the session failed", e)
             File(base, "$id.new").deleteRecursively()
@@ -464,6 +474,7 @@ object SessionSnapshots {
     private fun dump(
         context: Context, base: File, staged: File, id: String, root: Int, spawnSession: Int, gameId: String?,
         gameTitle: String?, inputDir: File?, onProgress: (Float) -> Unit, frame: ByteArray?, keyboardLayout: String?,
+        startedAt: Long,
     ): Failure? {
         val rootfs = LinuxRuntime.rootDir(context)
         if (!NativeGuest.available(rootfs)) return Failure("the native userland is not available", untouched = true)
@@ -480,7 +491,6 @@ object SessionSnapshots {
         val argv = mutableListOf("/usr/local/bin/ddsnap", "dump", "$GUEST_DIR/$id.new", "--kill", "--session")
         if (root > 0) argv += listOf("--root", root.toString())
         val started = System.nanoTime()
-        val startedAt = System.currentTimeMillis()
         val process = try {
             NativeGuest.builder(rootfs, "/", argv, linkedMapOf("DDSNAP_VERBOSE" to "1"), emptyList())
                 .redirectErrorStream(true).start()
@@ -563,7 +573,7 @@ object SessionSnapshots {
         File(fresh, "meta.json").writeText(
             JSONObject()
                 .put("build", com.droiddeck.launcher.BuildConfig.SOURCE_COMMIT)
-                .put("savedAt", System.currentTimeMillis())
+                .put("savedAt", startedAt)
                 .put("spawnSession", spawnSession)
                 .put("gameId", gameId ?: "")
                 .put("gameTitle", gameTitle ?: "")

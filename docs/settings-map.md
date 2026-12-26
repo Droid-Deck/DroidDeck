@@ -141,6 +141,7 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | Session display | Steam or Desktop options (swipe up) › Display | resolution, scaling, hdr, refresh, zero-copy |
 | Graphics drivers | Steam or Desktop options (swipe up) › Display | turnip, driver, gpu, adreno, mali |
 | Offline mode | Steam or Desktop options (swipe up) › Steam | offline, steam |
+| Let Steam identify this device as a Steam Deck | Steam or Desktop options (swipe up) › Steam | friends, presence, big picture |
 | Microphone | Steam or Desktop options (swipe up) › Audio | microphone, voice |
 | Background behavior | Steam or Desktop options (swipe up) › Session | sleep, background |
 | Library | Steam or Desktop options (swipe up) › Library | second library, sd card, steam library |

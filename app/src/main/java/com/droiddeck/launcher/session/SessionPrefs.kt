@@ -1822,6 +1822,12 @@ object SessionPrefs {
             .onFailure { android.util.Log.e("GameEnvironment", "Could not update game environment", it) }
     }
 
+    fun steamDeckIdentity(context: Context): Boolean = prefs(context).getBoolean("steamDeckIdentity", false)
+
+    fun setSteamDeckIdentity(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("steamDeckIdentity", enabled).apply()
+    }
+
     fun steamClientArch(context: Context): String = prefs(context).getString("steamClientArch", null) ?: "arm64"
 
     fun setSteamClientArch(context: Context, id: String) {

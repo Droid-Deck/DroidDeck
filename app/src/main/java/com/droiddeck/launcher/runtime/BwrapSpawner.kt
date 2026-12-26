@@ -121,7 +121,8 @@ object BwrapSpawner {
 
     internal fun plan(context: Context, request: JSONObject, dir: File): Plan {
         val rootfs = LinuxRuntime.rootDir(context).path
-        val session = withKernelPaths(LinuxRuntime.lastBinds(context).map { Bind.parse(it) }) { File(it).canonicalPath }
+        val mounts = SessionMounts.select(context, request.optString("deckSession"))
+        val session = withKernelPaths(mounts.map { Bind.parse(it) }) { File(it).canonicalPath }
         val root = File(dir, "root").apply { mkdirs() }
         val binds = ArrayList<Bind>()
         var scratch = 0
@@ -189,6 +190,7 @@ object BwrapSpawner {
         val argv = request.getJSONArray("argv").let { a -> (0 until a.length()).map { a.getString(it) } }
         val env = LinkedHashMap<String, String>()
         request.optJSONObject("env")?.let { e -> e.keys().forEach { k -> env[k] = e.getString(k) } }
+        env.remove(SessionMounts.DECK_SESSION)
         withoutRootfsSettings(env, rootfs)
         sdlAudioOnPulse(env)
         val envTool = request.optString("envTool").takeIf { it.startsWith("/") }

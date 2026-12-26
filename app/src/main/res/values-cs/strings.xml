@@ -3301,6 +3301,8 @@
     <string name="stores_sync_gog_unreachable">Nepodařilo se spojit s GOG</string>
     <string name="stores_sync_gog_unreadable">Vaši knihovnu GOG se nepodařilo načíst</string>
     <string name="stores_registering">Registrace ve Steamu…</string>
+    <string name="mode_steam_deck_identity">Povolit Steamu rozpoznat toto zařízení jako Steam Deck</string>
+    <string name="mode_steam_deck_identity_hint">Platí od příští relace. Přátelé mohou vidět ikonu Steam Decku a hry mohou použít jeho nastavení.</string>
     <string name="mode_client_arch">Klient Steam</string>
     <string name="mode_client_arch_fex">FEX %1$s</string>
     <string name="mode_client_arch_arm64">ARM64</string>

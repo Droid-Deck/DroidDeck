@@ -3234,6 +3234,8 @@
     <string name="stores_sync_gog_unreachable">GOG\'a bağlanılamadı</string>
     <string name="stores_sync_gog_unreadable">GOG kitaplığın okunamadı</string>
     <string name="stores_registering">Steam\'e kaydediliyor…</string>
+    <string name="mode_steam_deck_identity">Steam bu cihazı Steam Deck olarak tanısın</string>
+    <string name="mode_steam_deck_identity_hint">Sonraki oturumda geçerli olur. Arkadaşlarınız Steam Deck simgesini görebilir ve oyunlar Steam Deck ayarlarını kullanabilir.</string>
     <string name="mode_client_arch">Steam istemcisi</string>
     <string name="mode_client_arch_fex">FEX %1$s</string>
     <string name="mode_client_arch_arm64">ARM64</string>

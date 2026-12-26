@@ -3218,6 +3218,8 @@
     <string name="stores_sync_gog_unreachable">Không thể kết nối với GOG</string>
     <string name="stores_sync_gog_unreadable">Không thể đọc thư viện GOG của bạn</string>
     <string name="stores_registering">Đang đăng ký với Steam…</string>
+    <string name="mode_steam_deck_identity">Cho phép Steam nhận diện thiết bị này là Steam Deck</string>
+    <string name="mode_steam_deck_identity_hint">Có hiệu lực từ phiên tiếp theo. Bạn bè có thể thấy biểu tượng Steam Deck và trò chơi có thể dùng thiết lập của Steam Deck.</string>
     <string name="mode_client_arch">Client Steam</string>
     <string name="mode_client_arch_fex">FEX %1$s</string>
     <string name="mode_client_arch_arm64">ARM64</string>

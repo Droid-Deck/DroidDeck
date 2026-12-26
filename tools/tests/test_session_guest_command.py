@@ -43,6 +43,39 @@ def client_environment():
 
 
 class SessionGuestCommandTest(unittest.TestCase):
+    def test_optional_deck_identity_uses_only_capacity_left_after_library_mounts(self):
+        source = SERVICE.read_text()
+        mounts = source.index("val binds = sessionBinds(")
+        key = source.index("ProotFastPath.key(", mounts)
+        desktop = source.index("BottomDesktop.prepare(", key)
+        self.assertIn("activeNpu?.let { binds.add(it.layerBind) } "
+                      "val desktopBinds = binds.toList() "
+                      "SteamDeckIdentity.addToSession(this, sessionRoot, runtimeDir, sharedStorage, binds, fastPath)",
+                      " ".join(source[mounts:key].split()))
+        self.assertIn("BottomDesktop.prepare(desktopGuest, desktopBinds,",
+                      " ".join(source[desktop:desktop + 120].split()))
+        assembly = " ".join(SERVICE.with_name("SteamDeckIdentity.kt").read_text().split())
+        self.assertIn("val room = if (enabled && fastPath) { ProotFastPath.MAX_BINDS - "
+                      "LinuxRuntime.binds(context, sessionRoot, runtimeDir, sharedStorage, extraBinds).size", assembly)
+        self.assertRegex(assembly, r"val identity = binds\([^{}]*, enabled, room,?\s*\)")
+
+    def test_deck_helper_scope_is_published_and_retired_with_its_session(self):
+        source = SERVICE.read_text()
+        start = source.index("val desktopGuest = ArrayList(guest)")
+        end = source.index("BottomDesktop.prepare(", start)
+        launch = " ".join(source[start:end].split())
+        self.assertIn("restoring?.let { SessionMounts.restore(this, it.id, it.savedAt) }", launch)
+        self.assertIn("SessionMounts(sessionBindSpecs, binds.drop(desktopBinds.size), restoredDeck)", launch)
+        self.assertIn("mounts.steamEnvironment?.let { entry -> guest.add(fastPathAt, entry) "
+                      "shellGuest.add(fastPathAt, entry) }", launch)
+        self.assertNotIn("desktopGuest.add", launch)
+        self.assertIn("SessionMounts.current = mounts", launch)
+        for name in ("abandonStart", "stopSession"):
+            body = source.split("private fun " + name + "(", 1)[1].split("\n    private fun ", 1)[0]
+            self.assertIn("SessionMounts.current = null", body)
+        root = SERVICE.parents[1] / "runtime/RootSpawner.kt"
+        self.assertIn("SessionMounts.forRequest(context, request)", root.read_text())
+
     def test_env_is_the_executable_for_every_package(self):
         for package in PACKAGES:
             with self.subTest(package=package):

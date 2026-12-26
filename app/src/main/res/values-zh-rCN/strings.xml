@@ -3218,6 +3218,8 @@
     <string name="stores_sync_gog_unreachable">无法连接到 GOG</string>
     <string name="stores_sync_gog_unreadable">无法读取你的 GOG 游戏库</string>
     <string name="stores_registering">正在向 Steam 注册…</string>
+    <string name="mode_steam_deck_identity">让 Steam 将当前设备识别为 Steam Deck</string>
+    <string name="mode_steam_deck_identity_hint">下次会话生效。好友可看到 Steam Deck 图标，游戏也可能使用 Steam Deck 设置。</string>
     <string name="mode_client_arch">Steam 客户端</string>
     <string name="mode_client_arch_fex">FEX %1$s</string>
     <string name="mode_client_arch_arm64">ARM64</string>
