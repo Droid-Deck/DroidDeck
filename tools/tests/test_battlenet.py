@@ -1448,7 +1448,7 @@ class LaunchTest(Harness):
         sizes = {("1280", "720"): 96, ("1920", "1080"): 96, ("2400", "1504"): 120, ("2448", "1848"): 120,
                  ("1080", "2400"): 96, ("3840", "2160"): 192, ("2560", "1600"): 120}
         for (width, height), want in sizes.items():
-            with mock.patch.dict(os.environ, {"DD_WIDTH": width, "DD_HEIGHT": height}):
+            with mock.patch.dict(os.environ, {"DD_WIDTH": width, "DD_HEIGHT": height, "DD_GAME_WIDTH": "0", "DD_GAME_HEIGHT": "0"}):
                 self.assertEqual(BNET["desktop_dpi"](), want, (width, height))
 
     def test_battle_nets_desktop_scale_is_written_once_and_follows_the_size(self):
@@ -1550,6 +1550,41 @@ class LaunchTest(Harness):
             self.assertEqual(BNET["proton_options"](), ["--desktop", "1280x720"])
             os.environ["DD_DESKTOP"] = "1"
             self.assertEqual(BNET["proton_options"](), ["--window"])
+
+    def test_the_desktop_follows_the_game_resolution_when_one_is_set(self):
+        env = {"DD_WIDTH": "2560", "DD_HEIGHT": "1600", "DD_GAME_WIDTH": "1920", "DD_GAME_HEIGHT": "1080", "SteamGameId": "0"}
+        with mock.patch.dict(os.environ, env):
+            os.environ.pop("DD_DESKTOP", None)
+            self.assertEqual(BNET["proton_options"](), ["--desktop", "1920x1080"])
+            self.assertEqual(BNET["desktop_size"](), (1920, 1080))
+        with mock.patch.dict(os.environ, {"DD_WIDTH": "2560", "DD_HEIGHT": "1600", "DD_GAME_WIDTH": "0", "DD_GAME_HEIGHT": "0", "SteamGameId": "0"}):
+            os.environ.pop("DD_DESKTOP", None)
+            self.assertEqual(BNET["proton_options"](), ["--desktop", "2560x1600"])
+
+    def test_desktop_and_session_sizes_share_one_limit(self):
+        for game in ("7680", "7681"):
+            env = {"DD_WIDTH": "2560", "DD_HEIGHT": "1600", "DD_GAME_WIDTH": game, "DD_GAME_HEIGHT": "5000", "SteamGameId": "0"}
+            with mock.patch.dict(os.environ, env):
+                os.environ.pop("DD_DESKTOP", None)
+                width, height = BNET["desktop_size"]()
+                self.assertEqual(BNET["proton_options"](), ["--desktop", "%dx%d" % (width, height)])
+                self.assertEqual((width, height), (7680, 5000) if game == "7680" else (2560, 1600))
+
+    def test_an_output_larger_than_the_game_limit_is_kept(self):
+        with mock.patch.dict(os.environ, {"DD_WIDTH": "7682", "DD_HEIGHT": "1600", "SteamGameId": "0"}):
+            os.environ.pop("DD_DESKTOP", None)
+            os.environ.pop("DD_GAME_WIDTH", None)
+            os.environ.pop("DD_GAME_HEIGHT", None)
+            self.assertEqual(BNET["desktop_size"](), (7682, 1600))
+            self.assertEqual(BNET["proton_options"](), ["--desktop", "7682x1600"])
+
+    def test_a_non_ascii_game_resolution_falls_back_to_the_output(self):
+        env = {"DD_WIDTH": "2560", "DD_HEIGHT": "1600", "DD_GAME_WIDTH": "²", "DD_GAME_HEIGHT": "720", "SteamGameId": "0"}
+        with mock.patch.dict(os.environ, env):
+            os.environ.pop("DD_DESKTOP", None)
+            self.assertEqual(BNET["session_size"](), ("2560", "1600"))
+            self.assertEqual(BNET["desktop_size"](), (2560, 1600))
+            self.assertEqual(BNET["proton_options"](), ["--desktop", "2560x1600"])
 
     def test_the_library_comes_before_the_action(self):
         seen = []

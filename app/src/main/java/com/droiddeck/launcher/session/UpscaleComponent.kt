@@ -673,23 +673,33 @@ object UpscaleComponent {
      * else the one the launch would pick from the display settings), or the game resolution DroidDeck sets on it.
      */
     fun gameOutputGuess(context: Context, config: GameEnvironment.Config?, scope: String): Pair<Int, Int> {
-        val noSteam = config?.let { GameEnvironment.gameNoSteam(it, scope) } == true
-        return gameOutputGuess(config, scope, if (SessionState.running) SessionState.output else launchOutput(context, noSteam))
+        return gameOutputGuess(config, scope, gameSessionOutput(context, config, scope))
     }
 
+    fun gameSessionOutput(context: Context, config: GameEnvironment.Config?, scope: String): SessionDisplay.Output =
+        if (SessionState.running) SessionState.output else launchOutput(context, outsideSteam(config, scope))
+
+    private fun outsideSteam(config: GameEnvironment.Config?, scope: String): Boolean =
+        scope == com.droiddeck.launcher.runtime.BattleNet.APP_ID.toString() ||
+            config?.let { GameEnvironment.gameNoSteam(it, scope) } == true
+
     internal fun gameOutputGuess(config: GameEnvironment.Config?, scope: String, output: SessionDisplay.Output): Pair<Int, Int> {
-        val noSteam = config?.let { GameEnvironment.gameNoSteam(it, scope) } == true
         val resolution = config?.let { runCatching { GameEnvironment.gameResolution(it, scope) }.getOrNull() }
-        return if (noSteam && resolution != null) com.droiddeck.launcher.core.GameResolution.resolve(resolution, output.unscaled)
+        return if (outsideSteam(config, scope) && resolution != null) com.droiddeck.launcher.core.GameResolution.resolve(resolution, output.unscaled)
             else output.size
     }
 
-    /** The output a new session gets from the display settings (SessionActivity.outputSize, landscape). */
+    /** The output a new session gets from the display settings (SessionActivity.outputSize). */
     private fun launchOutput(context: Context, noSteam: Boolean): SessionDisplay.Output = runCatching {
         val panel = SessionDisplay.panelSize(context)
-        val mode = SessionPrefs.displayMode(context, if (noSteam) SessionService.MODE_RUN else SessionService.MODE_STEAM,
-            if (noSteam) NoSteamLaunch.PROTON_RUN else null)
-        SessionDisplay.resolveOutput(panel, SessionPrefs.resolutionChoice(context, mode, panel, nativeSteamDefault = !noSteam))
+        val sessionMode = if (noSteam) SessionService.MODE_RUN else SessionService.MODE_STEAM
+        val mode = SessionPrefs.displayMode(context, sessionMode, if (noSteam) NoSteamLaunch.PROTON_RUN else null)
+        val portrait = SessionPrefs.portrait(context, sessionMode)
+        val window = SessionDisplay.resolveChoice(panel, SessionDisplay.MATCH_SCREEN, portrait)
+        val controlsBelow = SessionPrefs.controlsBelowWanted(context, sessionMode, window.first, window.second)
+        val choice = SessionPrefs.resolutionChoice(context, mode, panel, portrait, nativeSteamDefault = !noSteam)
+        if (controlsBelow && choice == SessionDisplay.MATCH_SCREEN) SessionDisplay.Output(SessionDisplay.steamControlsSize(window.first, window.second))
+        else SessionDisplay.resolveOutput(panel, choice, portrait && !controlsBelow)
     }.getOrElse { SessionDisplay.Output(SessionDisplay.screenSize(SessionDisplay.panelSize(context))) }
 
     /** What the layer reports, if it wrote in the last few seconds and since the last launch scan. */

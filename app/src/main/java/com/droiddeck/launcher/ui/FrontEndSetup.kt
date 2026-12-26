@@ -1274,6 +1274,7 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
     val sync = current?.let { runCatching { com.droiddeck.launcher.core.GameEnvironment.gameSync(it, scope) }.getOrNull() }
     val ready = current != null && !state.saving
     val launcher = game.library == com.droiddeck.launcher.frontend.Library.EPIC_LAUNCHER
+    val battleNet = game.library == com.droiddeck.launcher.frontend.Library.BATTLENET_LAUNCHER
     fun save(change: (android.content.Context) -> com.droiddeck.launcher.core.GameEnvironment.Config?) = state.save(change)
     val key = GAME_SETTINGS_MENU
     val fexKey = "game-settings-fex"
@@ -1293,7 +1294,11 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
     val resKey = "game-settings-res"
     val resolution = current?.let { com.droiddeck.launcher.core.GameEnvironment.gameResolution(it, scope) }
     val screen = remember { com.droiddeck.launcher.session.SessionDisplay.screenSize(com.droiddeck.launcher.session.SessionDisplay.panelSize(appContext)) }
-    val matchScreen = stringResource(R.string.display_match_screen, screen.first, screen.second)
+    val orientation = androidx.compose.ui.platform.LocalConfiguration.current.orientation
+    val sessionOutput = remember(host.open == resKey, host.open == GAME_SETTINGS_MENU, current, orientation) {
+        com.droiddeck.launcher.session.UpscaleComponent.gameSessionOutput(appContext, current, scope)
+    }
+    val matchScreen = stringResource(R.string.display_match_screen, sessionOutput.size.first, sessionOutput.size.second)
     val scaledLabels = com.droiddeck.launcher.core.GameResolution.scales.associateWith {
         stringResource(R.string.display_follow_screen_scaled, com.droiddeck.launcher.core.GameResolution.formatScale(it))
     }
@@ -1302,7 +1307,7 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
         null -> matchScreen
         is com.droiddeck.launcher.core.GameResolution.Scaled -> (scaledLabels[choice.scale]
             ?: "÷" + com.droiddeck.launcher.core.GameResolution.formatScale(choice.scale)) +
-            " · " + sizeLabel(com.droiddeck.launcher.core.GameResolution.resolve(choice, screen))
+            " · " + sizeLabel(com.droiddeck.launcher.core.GameResolution.resolve(choice, sessionOutput.unscaled))
         is com.droiddeck.launcher.core.GameResolution.Fixed -> sizeLabel(choice.width to choice.height)
     }
     fun pickResolution(choice: com.droiddeck.launcher.core.GameResolution.Choice?) {
@@ -1392,7 +1397,7 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
             val on = !noSteam
             save { com.droiddeck.launcher.session.GameEnvironmentStore.setGameNoSteam(it, scope, on) }
         }
-        if (noSteam) MenuItem(
+        if (noSteam || battleNet) MenuItem(
             stringResource(R.string.game_res_title), checked = false, enabled = ready,
             detail = resolutionLabel(resolution),
             trailing = { Text("›", fontSize = 16.sp, color = colors.onSurfaceVariant) },
@@ -1539,7 +1544,7 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
         com.droiddeck.launcher.core.GameResolution.scales.forEach { scale ->
             val choice = com.droiddeck.launcher.core.GameResolution.Scaled(scale)
             MenuItem(scaledLabels.getValue(scale), checked = resolution == choice, enabled = ready,
-                detail = sizeLabel(com.droiddeck.launcher.core.GameResolution.resolve(choice, screen))) { pickResolution(choice) }
+                detail = sizeLabel(com.droiddeck.launcher.core.GameResolution.resolve(choice, sessionOutput.unscaled))) { pickResolution(choice) }
         }
         com.droiddeck.launcher.core.GameResolution.aspects.forEach { aspect ->
             val sizes = com.droiddeck.launcher.core.GameResolution.sizesFor(aspect, screen)

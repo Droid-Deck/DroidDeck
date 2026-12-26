@@ -2,6 +2,7 @@ package com.droiddeck.launcher.session
 
 import android.content.Context
 import android.content.pm.ActivityInfo
+import com.droiddeck.launcher.core.GameEnvironment
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
@@ -154,5 +155,17 @@ class PortraitResolutionTest {
         assertEquals(d.DEFAULT_RESOLUTION, d.effectiveChoice(d.LINK_PORTRAIT, d.LINK_LANDSCAPE, true))
         assertEquals("follow/2", d.effectiveChoice("follow/2", d.LINK_LANDSCAPE, true))
         assertEquals(d.MATCH_SCREEN, d.effectiveChoice(d.LINK_PORTRAIT, d.MATCH_SCREEN, false))
+    }
+
+    @Test fun theSizeShownBeforeALaunchFollowsTheOrientationTheLaunchUses() {
+        val config = GameEnvironment.withGameNoSteam(GameEnvironment.Config(), "570", true)
+        fun shown(scope: String) = UpscaleComponent.gameSessionOutput(app, config, scope).size
+        SessionPrefs.setResolutionChoice(app, "steam", "1280x720")
+        SessionPrefs.setResolutionChoice(app, "steam", "720x1280", portrait = true)
+        assertEquals(1280 to 720, shown("570"))
+        assertEquals(1280 to 720, shown("440"))
+        SessionPrefs.setOrientation(app, "steam", ActivityInfo.SCREEN_ORIENTATION_PORTRAIT)
+        assertEquals(720 to 1280, shown("570"))
+        assertEquals(720 to 1280, shown("440"))
     }
 }
