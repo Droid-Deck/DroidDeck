@@ -139,6 +139,18 @@ object NpuFgGraph {
         return true
     }
 
+    fun delete(context: Context): Boolean {
+        val app = context.applicationContext
+        synchronized(lock) {
+            if (busy) return false
+        }
+        val target = modelFile(app) ?: return false
+        val removed = target.delete()
+        File(target.path + ".part").delete()
+        if (mutableState.value !is State.Downloading) mutableState.value = State.Missing
+        return removed || !target.exists()
+    }
+
     /** Fetches the QNN files and the RIFE graph once; safe to call repeatedly. */
     fun ensure(context: Context) {
         val app = context.applicationContext

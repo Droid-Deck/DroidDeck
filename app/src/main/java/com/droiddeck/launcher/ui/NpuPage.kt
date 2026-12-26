@@ -58,6 +58,7 @@ import com.droiddeck.launcher.core.GameEnvironment
 import com.droiddeck.launcher.core.GameUpscaler
 import com.droiddeck.launcher.core.UpscalerDllScan
 import com.droiddeck.launcher.frontend.Library
+import com.droiddeck.launcher.gpu.NpuFgGraph
 import com.droiddeck.launcher.session.GameEnvironmentStore
 import com.droiddeck.launcher.session.ProtonDefault
 import com.droiddeck.launcher.session.UpscaleComponent
@@ -381,6 +382,28 @@ private fun FilesRows(engine: GameUpscaler.Engine, npu: NpuState) {
 }
 
 @Composable
+private fun RifeModelRow() {
+    val appContext = LocalContext.current.applicationContext
+    val state by NpuFgGraph.state.collectAsState()
+    LaunchedEffect(Unit) { NpuFgGraph.refresh(appContext) }
+    SettingsRow(stringResource(R.string.npu_fg_model), null) {
+        when (val s = state) {
+            is NpuFgGraph.State.Downloading -> SecondaryButton(
+                stringResource(R.string.npu_fg_downloading, (s.progress * 100).toInt()), enabled = false, fillLevel = s.progress,
+            ) {}
+            NpuFgGraph.State.Ready -> Row(
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                TagPill(stringResource(R.string.npu_state_ready), LocalPalette.current.good)
+                SecondaryButton(stringResource(R.string.common_delete), compact = true) { NpuFgGraph.delete(appContext) }
+            }
+            is NpuFgGraph.State.Failed -> SecondaryButton(stringResource(R.string.npu_fg_failed)) { NpuFgGraph.ensure(appContext) }
+            NpuFgGraph.State.Missing -> SecondaryButton(stringResource(R.string.common_download)) { NpuFgGraph.ensure(appContext) }
+        }
+    }
+}
+
+@Composable
 private fun NpuOverview(
     npu: NpuInfo?, games: List<Library.SteamGame>, choices: Map<String, GameUpscaler.Choice?>, live: NpuLive?,
     onOpen: (String) -> Unit, onGames: () -> Unit,
@@ -416,6 +439,11 @@ private fun NpuOverview(
                 Box(Modifier.fillMaxWidth().height(1.dp).background(pal.line))
                 SettingsRow(stringResource(R.string.npu_status), null) { NpuStatePill(state) }
                 FilesRows(defaultEngine, state)
+            }
+            npu?.arch?.takeIf { NpuFgGraph.packagePath(it) != null }?.let {
+                SettingsGroup(stringResource(R.string.frame_gen_title)) {
+                    RifeModelRow()
+                }
             }
         },
         second = {

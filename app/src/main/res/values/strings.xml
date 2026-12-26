@@ -96,6 +96,7 @@
     <string name="npu_fg_downloading" translatable="false">Downloading NPU frame generation model… %1$d%%</string>
     <string name="npu_fg_failed" translatable="false">The NPU frame generation model could not be prepared</string>
     <string name="npu_fg_missing" translatable="false">NPU frame generation model not installed</string>
+    <string name="npu_fg_model" translatable="false">RIFE frame generation model</string>
     <string name="frame_gen_adaptive">Adaptive</string>
     <string name="lsfg_needs_steam">Needs Lossless Scaling on Steam</string>
     <string name="lsfg_installing">Installing Lossless Scaling from Steam</string>
