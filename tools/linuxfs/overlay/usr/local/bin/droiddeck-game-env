@@ -3345,6 +3345,11 @@ STEAM_DLL_SCRATCH = ".droiddeck-steam-"
 def steam_loader_slot_free(target):
   names = os.listdir(target.parent)
   if any(name.lower() == target.name.lower() for name in names):
+    for name in names:
+      if name.startswith(STEAM_DLL_SCRATCH):
+        print(f"droiddeck-game-env: keeping existing Steam.dll after possible interruption; "
+              f"inspect {target.parent / name} and the installed DLL", file=sys.stderr)
+        break
     return False
   # A killed wrapper can strand another writer's file. Never load it automatically.
   for name in names:

@@ -1731,6 +1731,15 @@ class LegacySteamLoaderTest(unittest.TestCase):
       self.assertTrue(locked)
       self.assertEqual(b"replacement", self.target.read_bytes())
 
+  def test_an_interrupted_publication_reports_but_never_replaces_an_existing_loader(self):
+    scratch = self.target.parent / ".droiddeck-steam-interrupted"
+    scratch.mkdir()
+    self.target.write_bytes(b"unknown")
+    with contextlib.redirect_stderr(io.StringIO()) as errors, MODULE["legacy_steam_dll"](self.command, self.env):
+      self.assertEqual(b"unknown", self.target.read_bytes())
+    self.assertIn(str(scratch), errors.getvalue())
+    self.assertEqual(b"unknown", self.target.read_bytes())
+
   def test_interrupted_private_write_is_not_a_captured_replacement(self):
     partial = self.target.parent / ".droiddeck-steam-interrupted" / "incoming"
     partial.parent.mkdir()
