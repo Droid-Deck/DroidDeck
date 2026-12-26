@@ -36,6 +36,7 @@ object ExperimentalProtons {
     internal val TARBALL = Regex("(?i)\\.tar(\\.(gz|xz|zst|bz2))?$")
     internal val FOREIGN_ARCH = Regex("(?i)(^|[^a-z0-9])(x86|x64|amd64|i[3-6]86)([^a-z0-9]|$)")
     private val DOWNLOAD_PREFIX = "droiddeck-"
+    internal val filesLock = java.util.concurrent.locks.ReentrantLock()
 
     data class Installed(val dir: String, val label: String, val source: String, val releaseTag: String? = null)
     data class Release(val tag: String, val asset: String, val url: String, val sha512: String?, val size: Long, val name: String = tag)
@@ -53,13 +54,24 @@ object ExperimentalProtons {
             ?.sortedBy { it.dir }
             ?: emptyList()
 
-    fun remove(context: Context, dir: String): Boolean {
+    fun remove(context: Context, dir: String): Boolean = remove(context, dir) { false }
+
+    private fun removeRetired(context: Context, build: Installed): Boolean {
+        if (!filesLock.tryLock()) return false
+        return try {
+            remove(context, build.dir) { ProtonExtras.heldBySave(context) || build !in installed(context) }
+        } finally {
+            filesLock.unlock()
+        }
+    }
+
+    private fun remove(context: Context, dir: String, keep: () -> Boolean): Boolean {
         val tools = toolsDir(context)
         val target = File(tools, dir)
         if (!File(target, MARKER).isFile) return false
         val doomed = File(File(tools, REMOVED).apply { mkdirs() }, dir)
         if (!deleteTree(doomed)) return false
-        val detached = synchronized(SessionState.startLock) { !SessionState.running && target.renameTo(doomed) }
+        val detached = synchronized(SessionState.startLock) { !SessionState.running && !keep() && target.renameTo(doomed) }
         if (!detached) return false
         ComponentsManager.forgetProton(context, dir)
         deleteTree(doomed)
@@ -119,7 +131,7 @@ object ExperimentalProtons {
     ) {
         for (build in installed(context)) {
             if (SessionState.running) return
-            if (shouldRemove(build.releaseTag, fetched, gone) && !ProtonExtras.heldBySave(context)) remove(context, build.dir)
+            if (shouldRemove(build.releaseTag, fetched, gone)) removeRetired(context, build)
         }
     }
 
@@ -187,6 +199,12 @@ object ExperimentalProtons {
     }
 
     private fun install(context: Context, archive: File, label: String, source: String, releaseTag: String?, onProgress: (String, Int) -> Unit, downloaded: Boolean): String? {
+        filesLock.lock()
+        return try { installLocked(context, archive, label, source, releaseTag, onProgress, downloaded) }
+        finally { filesLock.unlock() }
+    }
+
+    private fun installLocked(context: Context, archive: File, label: String, source: String, releaseTag: String?, onProgress: (String, Int) -> Unit, downloaded: Boolean): String? {
         val tools = toolsDir(context).apply { mkdirs() }
         val staging = File(tools, STAGING)
         val forget = { name: String -> ComponentsManager.forgetProton(context, name) }

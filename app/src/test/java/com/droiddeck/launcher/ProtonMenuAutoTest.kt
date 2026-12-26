@@ -70,6 +70,7 @@ class ProtonMenuAutoTest {
         menu.protonStage = null
         menu.protonPercent = -1
         menu.experimentalRefresh = { emptyList() }
+        menu.experimentalReleases = emptyList()
         menu.installer = { tool, _, progress ->
             progress("Installing ${tool.name}", 50)
             install("${tool.prefix}-11-12")
@@ -193,6 +194,34 @@ class ProtonMenuAutoTest {
         recreated.checkUpdates()
         waitUntil { recreated.experimentalReleases.map { it.tag } == listOf("second") }
         assertEquals(1, refreshes.get())
+    }
+
+    @Test
+    fun theOpenScreenInstallsAnUpdateFoundByAClosedOne() {
+        val tool = ProtonExtras.tools.first { it.id == ProtonExtras.OWN }
+        install("${tool.prefix}-11-12")
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val closed = ProtonMenu(controller.get(), Handler(Looper.getMainLooper())) { idle }
+        val started = CountDownLatch(1)
+        val gate = CountDownLatch(1)
+        closed.latestCheck = {
+            started.countDown()
+            gate.await(5, TimeUnit.SECONDS)
+            val latest = File(activity.filesDir, "proton-latest.json")
+            latest.writeText(JSONObject(latest.readText()).put(tool.id, JSONObject().put("tag", "${tool.prefix}-11-13").put("at", System.currentTimeMillis())).toString())
+            true
+        }
+        closed.experimentalRefresh = { emptyList() }
+        val installs = java.util.concurrent.LinkedBlockingQueue<String>()
+        closed.installer = { _, _, _ -> installs.add("closed"); null }
+        menu.installer = { it, _, _ -> installs.add("open ${it.id}"); install("${it.prefix}-11-13"); null }
+        closed.checkUpdates(force = true)
+        assertTrue(started.await(5, TimeUnit.SECONDS))
+        controller.pause().stop().destroy()
+        menu.checkUpdates()
+        gate.countDown()
+        waitUntil { installs.isNotEmpty() }
+        assertEquals("open ${tool.id}", installs.first())
     }
 
     @Test
