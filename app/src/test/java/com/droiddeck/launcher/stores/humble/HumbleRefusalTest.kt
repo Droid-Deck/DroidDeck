@@ -38,7 +38,7 @@ class HumbleRefusalTest {
     private fun run(answers: List<HumbleApi.Answer>, ids: List<String?> = listOf("old", "new"), signedOut: Boolean = false, used: MutableList<String> = mutableListOf()): JSONObject {
         val nextId = ids.iterator()
         val nextAnswer = answers.iterator()
-        return HumbleApi.retried("search", { nextId.next() ?: throw IllegalStateException("Humble action not found") }, { used += "forgotten" },
+        return HumbleApi.retried("search", { nextId.next() ?: throw IllegalStateException("Humble action not found") }, { used += "forgotten" }, { true },
             { used += it; nextAnswer.next() }) { answer ->
             accept(answer, signedOut)
             if (answer.ok) JSONObject(answer.text) else null
@@ -98,11 +98,16 @@ class HumbleRefusalTest {
     }
 
     @Test fun aChangedAccountStopsTheSecondTry() {
-        var calls = 0
-        assertThrows(IllegalStateException::class.java) {
-            HumbleApi.retried("search", { "old" }, { throw IllegalStateException("changed") }, { calls++; HumbleApi.Answer(403, "") }) { null }
+        for (changedAfter in 0..1) {
+            var calls = 0
+            var checks = 0
+            val refused = assertThrows(IllegalStateException::class.java) {
+                HumbleApi.retried("library", { "id" }, {}, { checks++ < changedAfter }, { calls++; HumbleApi.Answer(403, "") }) { null }
+            }
+            assertTrue(refused.message.orEmpty().endsWith("the account changed"))
+            assertEquals(1, calls)
+            assertEquals(changedAfter + 1, checks)
         }
-        assertEquals(1, calls)
     }
 
     @Test fun aChallengedSessionCheckSaysNothingAboutTheSignIn() {

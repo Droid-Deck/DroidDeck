@@ -117,24 +117,24 @@ internal object HumbleApi {
     }
 
     /** Runs a server action, finding its id again once when the cached one is refused (a site update renames them). */
-    private fun withAction(context: Context, name: String, page: () -> String, call: (String) -> Answer, read: (Answer) -> JSONObject?): JSONObject {
-        val session = HumbleAuth.generation
-        return retried(name, { actionId(context, name, page) }, {
-            if (session != HumbleAuth.generation) throw IllegalStateException("Humble action $name stopped: the account changed")
-            forget(context, name)
-        }, call, read)
-    }
+    private fun withAction(context: Context, name: String, session: Int?, page: () -> String, call: (String) -> Answer, read: (Answer) -> JSONObject?): JSONObject =
+        retried(name, { actionId(context, name, page) }, { forget(context, name) }, { session == null || session == HumbleAuth.generation }, call, read)
 
-    internal fun retried(name: String, id: () -> String, forget: () -> Unit, call: (String) -> Answer, read: (Answer) -> JSONObject?): JSONObject {
+    internal fun retried(name: String, id: () -> String, forget: () -> Unit, current: () -> Boolean, call: (String) -> Answer, read: (Answer) -> JSONObject?): JSONObject {
         val first = call(id())
         if (first.ok || first.challenged) read(first)?.let { return it }
         if (first.challenged) throw actionFailed(name, first)
+        fun requireCurrent() {
+            if (!current()) throw IllegalStateException("Humble action $name stopped: the account changed")
+        }
+        requireCurrent()
         forget()
         val fresh = try { id() } catch (e: IllegalStateException) {
             if (first.ok || first.code == 0) throw e
             read(first)
             throw actionFailed(name, first, e)
         }
+        requireCurrent()
         val answer = call(fresh)
         return read(answer) ?: throw actionFailed(name, answer)
     }
@@ -174,7 +174,7 @@ internal object HumbleApi {
                 "requestId" to page.toString(), "query" to "", "sort" to "mostRecent", "cursor" to ((page - 1) * PAGE_SIZE).toString(),
                 "page" to page.toString(), "limit" to PAGE_SIZE.toString(), "hideRevealed" to "false", "hideExpired" to "false", "dateExpires" to "",
             )
-            val payload = withAction(context, FILTER_ACTION, { text(context, LIBRARY) }, { id -> formAction(context, LIBRARY, id, state, fields) }) { answer ->
+            val payload = withAction(context, FILTER_ACTION, session, { text(context, LIBRARY) }, { id -> formAction(context, LIBRARY, id, state, fields) }) { answer ->
                 requireAccepted(answer, "the library") { signedOut(context, session) }
                 (HumbleFlight.payload(answer.text) as? JSONObject)?.takeIf { it.has("results") }
             }
@@ -204,7 +204,7 @@ internal object HumbleApi {
     fun signedUrls(context: Context, itemId: String): JSONObject {
         val session = HumbleAuth.generation
         val url = "$LIBRARY/content/$itemId"
-        val payload = withAction(context, SIGNED_ACTION, { text(context, url) }, { id ->
+        val payload = withAction(context, SIGNED_ACTION, session, { text(context, url) }, { id ->
             request(context, url, "POST", JSONArray().put(JSONArray().put(itemId)).toString().toByteArray(), "text/plain;charset=UTF-8",
                 mapOf("Next-Action" to id, "Accept" to "text/x-component"))
         }) { answer ->
@@ -239,7 +239,7 @@ internal object HumbleApi {
             .put("deliveryMethods", JSONArray().put("download")).put("platforms", JSONArray().put("windows").put("linux"))).toString()
         if (sort != null && sort != "bestselling") fields += "sort" to sort
         val payload = runCatching {
-            withAction(context, SEARCH_ACTION, { text(null, STORE) }, { id -> formAction(null, STORE, id, JSONObject().put("success", false), fields) }) { answer ->
+            withAction(context, SEARCH_ACTION, null, { text(null, STORE) }, { id -> formAction(null, STORE, id, JSONObject().put("success", false), fields) }) { answer ->
                 requireAccepted(answer, "the store search") { false }
                 (HumbleFlight.payload(answer.text) as? JSONObject)?.takeIf { it.optBoolean("success") }
             }
