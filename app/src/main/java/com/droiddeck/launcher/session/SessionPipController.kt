@@ -31,7 +31,8 @@ class SessionPipController(
         PipPolicy.eligible(SessionState.running, SessionState.firstFrameSeen, SessionState.phase,
             SessionState.suspended, automatic)
 
-    fun automatic() = !suppressAuto && PipPolicy.autoEnter(SessionPrefs.pipAutoEnter(activity), launchedByAnotherApp(), gameOnMonitor()) &&
+    fun automatic() = !suppressAuto && PipPolicy.autoEnter(SessionPrefs.pipAutoEnter(activity), launchedByAnotherApp(), gameOnMonitor(),
+        SplitScreen.active(activity.isInMultiWindowMode, activity.isInPictureInPictureMode)) &&
         eligible(true)
 
     fun refresh(force: Boolean = false) {
@@ -113,6 +114,11 @@ class SessionPipController(
             restore()
             if (SessionState.running) SessionService.setActivityVisible(activity, true)
         }
+        refresh(true)
+    }
+
+    fun splitScreenChanged(active: Boolean) {
+        if (!active) suppressAuto = false
         refresh(true)
     }
 

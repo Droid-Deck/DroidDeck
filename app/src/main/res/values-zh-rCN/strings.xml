@@ -1734,6 +1734,7 @@
     <string name="pip_not_ready">会话就绪后即可使用画中画。</string>
     <string name="pip_permission">请在 Android 设置中允许 DroidDeck 的画中画。</string>
     <string name="pip_unavailable">Android 无法打开画中画。</string>
+    <string name="split_open_beside">在分屏中打开</string>
     <string name="game_more">更多</string>
     <string name="game_edit_art">编辑封面</string>
     <string name="game_unhide">取消隐藏</string>

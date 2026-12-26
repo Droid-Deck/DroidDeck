@@ -1646,6 +1646,7 @@
     <string name="pip_not_ready">सेशन तैयार होने पर पिक्चर इन पिक्चर उपलब्ध होता है।</string>
     <string name="pip_permission">Android सेटिंग में DroidDeck के लिए पिक्चर इन पिक्चर की अनुमति दें।</string>
     <string name="pip_unavailable">Android पिक्चर इन पिक्चर नहीं खोल सका।</string>
+    <string name="split_open_beside">स्प्लिट स्क्रीन में खोलें</string>
     <string name="game_more">और</string>
     <string name="game_edit_art">आर्ट एडिट करें</string>
     <string name="game_unhide">छिपे हुए से हटाएं</string>

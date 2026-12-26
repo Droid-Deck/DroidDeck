@@ -1638,6 +1638,7 @@
     <string name="pip_not_ready">Bild im Bild ist verfügbar, sobald die Sitzung bereit ist.</string>
     <string name="pip_permission">Erlaube Bild im Bild für DroidDeck in den Android-Einstellungen.</string>
     <string name="pip_unavailable">Android konnte Bild im Bild nicht öffnen.</string>
+    <string name="split_open_beside">Im geteilten Bildschirm öffnen</string>
     <string name="game_more">Mehr</string>
     <string name="game_edit_art">Grafiken bearbeiten</string>
     <string name="game_unhide">Nicht mehr ausblenden</string>

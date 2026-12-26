@@ -8,8 +8,8 @@ object PipPolicy {
     // A front end or shortcut that launched the game brings it back by moving its task to the
     // front, which Android ignores for a task in picture in picture, and draws its resume controls
     // where the picture would sit. Going home suspends the game for it instead.
-    fun autoEnter(enabled: Boolean, launchedByAnotherApp: Boolean, gameOnMonitor: Boolean = false): Boolean =
-        enabled && !launchedByAnotherApp && !gameOnMonitor
+    fun autoEnter(enabled: Boolean, launchedByAnotherApp: Boolean, gameOnMonitor: Boolean = false, splitScreen: Boolean = false): Boolean =
+        enabled && !launchedByAnotherApp && !gameOnMonitor && !splitScreen
 
     private val floating = setOf(
         "com.droiddeck.launcher.SessionActivity",

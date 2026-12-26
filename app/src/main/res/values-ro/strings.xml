@@ -1655,6 +1655,7 @@
     <string name="pip_not_ready">Imaginea în imagine este disponibilă odată ce sesiunea este pregătită.</string>
     <string name="pip_permission">Permite imaginea în imagine pentru DroidDeck în setările Android.</string>
     <string name="pip_unavailable">Android nu a putut deschide imaginea în imagine.</string>
+    <string name="split_open_beside">Deschide în ecran împărțit</string>
     <string name="game_more">Mai multe</string>
     <string name="game_edit_art">Editează grafica</string>
     <string name="game_unhide">Elimină din ascunse</string>

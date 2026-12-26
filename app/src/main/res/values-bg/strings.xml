@@ -1646,6 +1646,7 @@
     <string name="pip_not_ready">Картина в картината е достъпна само когато сесията е готова.</string>
     <string name="pip_permission">Разреши картина в картината за DroidDeck в настройките на Android.</string>
     <string name="pip_unavailable">Android не можа да отвори картина в картината.</string>
+    <string name="split_open_beside">Отваряне в разделен екран</string>
     <string name="game_more">Още</string>
     <string name="game_edit_art">Редактиране на изображенията</string>
     <string name="game_unhide">Премахване от скритите</string>

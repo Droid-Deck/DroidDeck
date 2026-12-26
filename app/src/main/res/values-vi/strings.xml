@@ -1638,6 +1638,7 @@
     <string name="pip_not_ready">Hình trong hình chỉ khả dụng khi phiên đã sẵn sàng.</string>
     <string name="pip_permission">Cho phép hình trong hình cho DroidDeck trong thiết lập Android.</string>
     <string name="pip_unavailable">Android không thể mở hình trong hình.</string>
+    <string name="split_open_beside">Mở ở chế độ chia đôi màn hình</string>
     <string name="game_more">Thêm</string>
     <string name="game_edit_art">Sửa ảnh bìa</string>
     <string name="game_unhide">Bỏ ẩn</string>

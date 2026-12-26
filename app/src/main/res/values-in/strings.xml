@@ -1639,6 +1639,7 @@
     <string name="pip_not_ready">Gambar dalam gambar tersedia setelah sesi siap.</string>
     <string name="pip_permission">Izinkan gambar dalam gambar untuk DroidDeck di setelan Android.</string>
     <string name="pip_unavailable">Android tidak dapat membuka gambar dalam gambar.</string>
+    <string name="split_open_beside">Buka di layar terpisah</string>
     <string name="game_more">Lainnya</string>
     <string name="game_edit_art">Edit gambar</string>
     <string name="game_unhide">Hapus dari tersembunyi</string>

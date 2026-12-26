@@ -1646,6 +1646,7 @@
     <string name="pip_not_ready">Bild-i-bild blir tillgängligt när sessionen är redo.</string>
     <string name="pip_permission">Tillåt bild-i-bild för DroidDeck i Android-inställningarna.</string>
     <string name="pip_unavailable">Android kunde inte öppna bild-i-bild.</string>
+    <string name="split_open_beside">Öppna i delad skärm</string>
     <string name="game_more">Mer</string>
     <string name="game_edit_art">Redigera grafik</string>
     <string name="game_unhide">Ta bort från dolda</string>

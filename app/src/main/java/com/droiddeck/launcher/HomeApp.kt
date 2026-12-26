@@ -1,5 +1,6 @@
 package com.droiddeck.launcher
 
+import android.app.Activity
 import android.app.ActivityOptions
 import android.app.role.RoleManager
 import android.graphics.Bitmap
@@ -161,6 +162,13 @@ object HomeApp {
         val options = displayId?.let { ActivityOptions.makeBasic().setLaunchDisplayId(it).toBundle() }
         val launcher = context.getSystemService(LauncherApps::class.java)
         launcher.startMainActivity(app.component, app.user ?: Process.myUserHandle(), bounds, options)
+    }
+
+    fun launchBeside(activity: Activity, app: LaunchableApp) {
+        activity.startActivity(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(app.component)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT),
+        )
     }
 
     fun canUseShortcuts(context: Context): Boolean =

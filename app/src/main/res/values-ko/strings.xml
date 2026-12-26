@@ -1638,6 +1638,7 @@
     <string name="pip_not_ready">세션이 준비되면 PIP를 사용할 수 있습니다.</string>
     <string name="pip_permission">Android 설정에서 DroidDeck의 PIP 사용을 허용하세요.</string>
     <string name="pip_unavailable">Android에서 PIP를 열 수 없습니다.</string>
+    <string name="split_open_beside">화면 분할로 열기</string>
     <string name="game_more">더보기</string>
     <string name="game_edit_art">아트 편집</string>
     <string name="game_unhide">숨김 해제</string>

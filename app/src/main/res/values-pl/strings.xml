@@ -1664,6 +1664,7 @@
     <string name="pip_not_ready">Obraz w obrazie będzie dostępny, gdy sesja będzie gotowa.</string>
     <string name="pip_permission">Zezwól DroidDeck na obraz w obrazie w ustawieniach systemu Android.</string>
     <string name="pip_unavailable">Android nie mógł otworzyć obrazu w obrazie.</string>
+    <string name="split_open_beside">Otwórz na podzielonym ekranie</string>
     <string name="game_more">Więcej</string>
     <string name="game_edit_art">Edytuj grafiki</string>
     <string name="game_unhide">Usuń z ukrytych</string>

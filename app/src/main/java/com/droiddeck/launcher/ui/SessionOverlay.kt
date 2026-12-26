@@ -429,6 +429,9 @@ class DrawerActions(
     val onSecondScreenMode: (SecondScreenMode) -> Unit,
     val onSecondScreenDisplay: (Int) -> Unit,
     val onLaunchAndroidApp: (HomeApp.LaunchableApp, Int?) -> Unit,
+    val besideApps: List<HomeApp.LaunchableApp> = emptyList(),
+    val onOpenBeside: (HomeApp.LaunchableApp) -> Unit = {},
+    val onSessionPageShown: () -> Unit = {},
     val onBackground: () -> Unit,
     val pipSupported: Boolean = false,
     val pipAutoEnter: Boolean = false,
@@ -1296,17 +1299,14 @@ private fun DrawerSessionPage(host: MenuHost, a: DrawerActions, track: (String) 
         if (a.androidApps.isEmpty()) {
             Text(stringResource(R.string.drawer_no_apps), fontSize = 12.sp, color = colors.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
-        } else for (app in a.androidApps) {
-            MenuItem(
-                app.label, checked = false,
-                modifier = track("app:${app.packageName}/${app.className}"),
-                leading = {
-                    app.icon?.let { icon ->
-                        Image(bitmap = icon.asImageBitmap(), contentDescription = null,
-                            modifier = Modifier.size(26.dp).clip(RoundedCornerShape(6.dp)))
-                    }
-                },
-            ) { onLaunch(app) }
+        } else for (app in a.androidApps) DrawerAppItem(app, track("app:${app.packageName}/${app.className}")) { onLaunch(app) }
+    }
+    LaunchedEffect(Unit) { a.onSessionPageShown() }
+    if (a.besideApps.isNotEmpty()) SettingsGroup(stringResource(R.string.split_open_beside), key = "session-beside",
+        detail = a.besideApps.take(3).joinToString(", ") { it.label }) {
+        for (app in a.besideApps) DrawerAppItem(app, track("beside:${app.packageName}/${app.className}")) {
+            host.open = null
+            a.onOpenBeside(app)
         }
     }
     // Players reach for Share logs while something is going wrong, so Support never folds.
@@ -1323,6 +1323,20 @@ private fun DrawerSessionPage(host: MenuHost, a: DrawerActions, track: (String) 
         DrawerActionButton(stringResource(R.string.drawer_background), Icons.AutoMirrored.Outlined.ExitToApp,
             modifier = track("background")) { host.open = null; a.onBackground() }
     }
+}
+
+@Composable
+private fun DrawerAppItem(app: HomeApp.LaunchableApp, modifier: Modifier, onClick: () -> Unit) {
+    MenuItem(
+        app.label, checked = false, modifier = modifier,
+        leading = {
+            app.icon?.let { icon ->
+                Image(bitmap = icon.asImageBitmap(), contentDescription = null,
+                    modifier = Modifier.size(26.dp).clip(RoundedCornerShape(6.dp)))
+            }
+        },
+        onClick = onClick,
+    )
 }
 
 private fun <T> List<Pair<T, String>>.labelOf(value: T): String? = firstOrNull { it.first == value }?.second

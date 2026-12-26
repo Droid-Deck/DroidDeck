@@ -1664,6 +1664,7 @@
     <string name="pip_not_ready">Obraz v obraze bude dostupný, jakmile bude relace připravena.</string>
     <string name="pip_permission">Povolte obraz v obraze pro DroidDeck v nastavení Androidu.</string>
     <string name="pip_unavailable">Android nemohl otevřít obraz v obraze.</string>
+    <string name="split_open_beside">Otevřít na rozdělené obrazovce</string>
     <string name="game_more">Další</string>
     <string name="game_edit_art">Upravit grafiku</string>
     <string name="game_unhide">Odebrat ze skrytých</string>

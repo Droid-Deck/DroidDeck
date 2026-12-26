@@ -1638,6 +1638,7 @@
     <string name="pip_not_ready">セッションの準備ができたらピクチャーインピクチャーを使用できます。</string>
     <string name="pip_permission">Android設定でDroidDeckのピクチャーインピクチャーを許可してください。</string>
     <string name="pip_unavailable">Androidがピクチャーインピクチャーを開けませんでした。</string>
+    <string name="split_open_beside">分割画面で開く</string>
     <string name="game_more">その他</string>
     <string name="game_edit_art">アートを編集</string>
     <string name="game_unhide">非表示を解除</string>
