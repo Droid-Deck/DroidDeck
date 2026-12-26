@@ -103,5 +103,10 @@ class EpicSaveRulesTest {
         assertFalse(r.allows("Saves/x.tmp"))
         assertTrue(EpicSaveRules.fnmatch("a****b", "axxxb"))
         assertFalse(EpicSaveRules.fnmatch("a****b", "axxxc"))
+        val multiStar = "*a*a*a*a*a*a*a*a*a*a*b"
+        assertFalse(EpicSaveRules.fnmatch(multiStar, "a".repeat(80) + "c"))
+        assertTrue(EpicSaveRules.fnmatch(multiStar, "a".repeat(20) + "b"))
+        assertTrue(EpicSaveRules.fnmatch("slot[!0-2].sav", "slot3.sav"))
+        assertFalse(EpicSaveRules.fnmatch("slot[!0-2].sav", "slot1.sav"))
     }
 }

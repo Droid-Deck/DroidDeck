@@ -182,4 +182,32 @@ class CloudSavesMigrationTest {
         assertEquals(0, EpicPrefs.get(app).getInt("cloud_epic_layout_$gameId", 0))
         assertEquals(base, CloudSaves.baseline(app, Store.EPIC, gameId))
     }
+
+    @Test fun epicMigrationReplacesCorruptBackupAndAbortsWhenSourceChangesBeforeBackup() {
+        val gameId = "g${System.nanoTime()}"
+        val m = manifestBytes("good-manifest")
+        val good = nestedBytes("manifests", "good.manifest", m)
+        val base = epicBaselineBytes("manifests/good.manifest" to m)
+        EpicPrefs.get(app).edit().putString("cloud_baseline_$gameId", CloudPlan.toJson(base)).apply()
+        val backup = File(app.filesDir, "stores/cloud-backups/epic-$gameId/epic-migrate/manifests/good.manifest")
+        backup.parentFile!!.mkdirs()
+        backup.writeText("partial")
+        assertNull(CloudSaves.migrateEpicManifest(app, Store.EPIC, gameId, dir, stubCloud()))
+        assertFalse(good.exists())
+        assertTrue(backup.readBytes().contentEquals(m))
+        assertTrue(CloudSaves.baseline(app, Store.EPIC, gameId)!!.isEmpty())
+
+        val gameId2 = "g${System.nanoTime()}"
+        val changed = nestedBytes("manifests", "changed.manifest", manifestBytes("before"))
+        val base2 = epicBaselineBytes("manifests/changed.manifest" to manifestBytes("before"))
+        EpicPrefs.get(app).edit().putString("cloud_baseline_$gameId2", CloudPlan.toJson(base2)).apply()
+        val res = CloudSaves.migrateEpicManifest(
+            app, Store.EPIC, gameId2, dir, stubCloud(),
+            claim = { changed.writeBytes(manifestBytes("after")); true },
+        )
+        assertEquals("failed", res?.result)
+        assertEquals("backup-failed", res?.reason)
+        assertTrue(changed.isFile)
+        assertEquals(base2, CloudSaves.baseline(app, Store.EPIC, gameId2))
+    }
 }

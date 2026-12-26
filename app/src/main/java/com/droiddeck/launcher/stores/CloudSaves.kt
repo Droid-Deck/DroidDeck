@@ -408,15 +408,36 @@ object CloudSaves {
         }
     }
 
-    private fun backupEpicMigration(context: Context, store: Store, id: String, root: File, files: List<File>): Boolean {
+    private fun backupEpicMigration(context: Context, store: Store, id: String, root: File, files: List<Pair<File, String>>): Boolean {
         if (files.isEmpty()) return true
         val base = root.path + File.separator
         val dest = File(backupRoot(context, store, id), "epic-migrate")
         return runCatching {
-            for (file in files) {
+            for ((file, expectedMd5) in files) {
                 check(file.canonicalPath.startsWith(base))
                 val target = File(dest, file.relativeTo(root).path)
-                if (!target.exists()) file.copyTo(target, overwrite = false)
+                if (target.isFile && md5(target) == expectedMd5) continue
+                target.parentFile?.mkdirs()
+                val tmp = File(target.parentFile, "${target.name}.tmp")
+                file.copyTo(tmp, overwrite = true)
+                if (md5(tmp) != expectedMd5) {
+                    tmp.delete()
+                    return false
+                }
+                try {
+                    Files.move(
+                        tmp.toPath(),
+                        target.toPath(),
+                        java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    )
+                } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                    Files.move(
+                        tmp.toPath(),
+                        target.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    )
+                }
             }
         }.isSuccess
     }
@@ -444,15 +465,16 @@ object CloudSaves {
         }
         if (obsolete.isNotEmpty()) {
             if (!claim()) return Result("skipped", 0, 0, "launch-moved-on")
-            if (!backupEpicMigration(context, store, id, root, obsolete.map { it.second })) {
+            if (!backupEpicMigration(context, store, id, root, obsolete.map { it.second to it.third.localMd5 })) {
                 StoresState.logLine("cloud epic $id migrate result=failed reason=backup-failed")
                 return Result("failed", 0, 0, "backup-failed")
             }
         }
+        val deleted = HashSet<String>()
         try {
             for ((name, file, entry) in obsolete) {
                 if (file.isFile && isConfirmedEpicMechanical(name, file) && md5(file) == entry.localMd5) {
-                    Files.deleteIfExists(file.toPath())
+                    if (Files.deleteIfExists(file.toPath())) deleted += name
                 }
             }
             val parents = obsolete.flatMap { (_, file, _) ->
@@ -470,10 +492,9 @@ object CloudSaves {
             StoresState.logLine("cloud epic $id migrate result=failed reason=delete-failed detail=${cloudFailureDetail(e)}")
             return Result("failed", 0, 0, "delete-failed", detail = cloudFailureDetail(e))
         }
-        val removedKeys = obsolete.map { it.first }.toSet()
-        if (removedKeys.isNotEmpty()) saveBaseline(context, store, id, base - removedKeys)
+        if (deleted.isNotEmpty()) saveBaseline(context, store, id, base - deleted)
         p.edit().putInt("cloud_epic_layout_$id", EPIC_MANIFEST_LAYOUT).apply()
-        if (obsolete.isNotEmpty()) StoresState.logLine("cloud epic $id migrate result=ok tracked=${obsolete.size}")
+        if (deleted.isNotEmpty()) StoresState.logLine("cloud epic $id migrate result=ok tracked=${deleted.size}")
         return null
     }
 
@@ -498,10 +519,13 @@ object CloudSaves {
         if (alike.isEmpty()) plan else CloudPlan.Plan(plan.transfer, plan.conflicts - alike.toSet(), plan.same + alike, plan.refused)
 
     fun download(context: Context, store: Store, id: String, force: Boolean = false, claim: () -> Boolean = { true }): Result =
-        sync(context, store, id, "down", claim) { state, dir, cloud, claimOnce ->
+        sync(context, store, id, "down", claim, deferEpicMigration = true) { state, dir, cloud, claimFn ->
             // The first sync may meet saves made on this device: an empty baseline makes one that differs from the cloud a conflict.
             if (state != id && baseline(context, store, scope(store, state, dir)) == null) saveBaseline(context, store, scope(store, state, dir), emptyMap())
-            downWith(context, store, state, dir, cloud, force, claimOnce)
+            val migrate: (((() -> Boolean) -> Result?))? = if (store == Store.EPIC) {
+                { check -> migrateEpicManifest(context, store, id, dir, cloud, check) }
+            } else null
+            downWith(context, store, state, dir, cloud, force, claimFn, migrate)
         }
 
     fun upload(context: Context, store: Store, id: String, force: Boolean = false): Result =
@@ -618,10 +642,9 @@ object CloudSaves {
         id: String,
         way: String,
         claim: () -> Boolean = { true },
+        deferEpicMigration: Boolean = false,
         body: (String, File, CloudTransport, () -> Boolean) -> Result,
     ): Result {
-        var claimed: Boolean? = null
-        val claimOnce: () -> Boolean = { claimed ?: claim().also { claimed = it } }
         val g = game(context, store, id)
         val state = stateId(id, g?.second)
         val result = try {
@@ -634,7 +657,7 @@ object CloudSaves {
                     fun changed() = store == Store.GOG && game(context, store, id)?.let { stateId(id, it.second) } != state
                     if (dir != null && store == Store.GOG && !g.second.isMac && !changed()) migrateGogNested(context, id, g.first, g.second, dir)
                     val cloud = if (dir != null) transport(context, store, id, g.first, g.second) else null
-                    val migrated = if (dir != null && store == Store.EPIC) migrateEpicManifest(context, store, id, dir, cloud, claimOnce) else null
+                    val migrated = if (dir != null && store == Store.EPIC && !deferEpicMigration) migrateEpicManifest(context, store, id, dir, cloud, claim) else null
                     when {
                         migrated != null -> migrated
                         cloud is UbisoftCloudTransport && dir?.parentFile?.name != cloud.user -> Result("skipped", 0, 0, "account-changed")
@@ -645,7 +668,7 @@ object CloudSaves {
                         changed() -> Result("failed", 0, 0, "build-changed")
                         cloud is EaCloud && cloud.localDir?.canonicalPath != dir.canonicalPath -> Result("skipped", 0, 0, "rules-changed")
                         cloud is EaCloud && caseCollision(localFiles(dir).keys, cloud::wants) -> Result("failed", 0, 0, "case-collision")
-                        else -> body(state, dir, cloud, claimOnce).also { if (it.result == "ok") markSynced(context, store, state) }
+                        else -> body(state, dir, cloud, claim).also { if (it.result == "ok") markSynced(context, store, state) }
                     }
                 }
             }
@@ -700,7 +723,16 @@ object CloudSaves {
         return Listing(live.associateBy { it.name }, gone.mapTo(HashSet()) { it.name })
     }
 
-    internal fun downWith(context: Context, store: Store, id: String, dir: File, cloud: CloudTransport, force: Boolean, claim: () -> Boolean = { true }): Result {
+    internal fun downWith(
+        context: Context,
+        store: Store,
+        id: String,
+        dir: File,
+        cloud: CloudTransport,
+        force: Boolean,
+        claim: () -> Boolean = { true },
+        migrate: ((() -> Boolean) -> Result?)? = null,
+    ): Result {
         val files = localFiles(dir).filterKeys(cloud::wants)
         val remote = remote(cloud) { it in files }.live.let { if (cloud is EpicCloud) it.filterKeys(cloud::wants) else it }
         val local = files.mapValues { CloudPlan.Local(md5(it.value)) }
@@ -722,7 +754,11 @@ object CloudSaves {
             if (!File(dir, name).canonicalPath.startsWith(dir.canonicalPath + File.separator)) { blocked += name; continue }
             fetched[name] = f to cloud.get(f)
         }
-        if (fetched.isNotEmpty() && !claim()) return Result("skipped", 0, 0, "launch-moved-on")
+        var claimed: Boolean? = null
+        val claimOnce: () -> Boolean = { claimed ?: claim().also { claimed = it } }
+        val migrated = migrate?.invoke(claimOnce)
+        if (migrated != null) return migrated
+        if (fetched.isNotEmpty() && !claimOnce()) return Result("skipped", 0, 0, "launch-moved-on")
         val replaced = fetched.keys.mapNotNull { name -> files[name] ?: File(dir, name).takeIf { it.isFile } }
         if (!backupReplaced(context, store, id, dir, replaced)) return Result("failed", 0, 0, "backup-failed")
         for ((name, got) in fetched) {
@@ -738,7 +774,8 @@ object CloudSaves {
             next[name] = CloudPlan.Entry(md5(data), f.md5, if (modified > 0) modified else f.modifiedMs)
         }
         for (name in plan.same) remote[name]?.let { r -> next[name] = CloudPlan.Entry(local.getValue(name).md5, r.md5, r.modifiedMs) }
-        saveBaseline(context, store, key, next)
+        val dropped = if (migrate != null) base.orEmpty().keys - baseline(context, store, key).orEmpty().keys else emptySet()
+        saveBaseline(context, store, key, if (dropped.isEmpty()) next else next - dropped)
         val left = (if (force) take.filter { it !in written } else plan.conflicts + saved.filter { it !in written } + changed)
             .filter { it !in blocked }.distinct()
         saveConflicts(context, store, key, left)

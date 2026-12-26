@@ -15,12 +15,17 @@ fn base(account_id: &str, app_name: &str) -> String {
 }
 
 pub fn name_of(key: &str, app_name: &str) -> String {
+    let norm = key.replace('\\', "/");
     let marker = format!("/{app_name}/");
-    if let Some(at) = key.find(&marker) {
+    if let Some(at) = norm.find(&marker) {
         return key[at + marker.len()..].to_string();
     }
     let lead = format!("{app_name}/");
-    key.strip_prefix(&lead).unwrap_or(key).to_string()
+    if norm.starts_with(&lead) {
+        key[lead.len()..].to_string()
+    } else {
+        key.to_string()
+    }
 }
 
 pub fn read_listing(answer: &Value, app_name: &str) -> Vec<Value> {
@@ -113,7 +118,7 @@ pub fn latest_manifest<'a>(names: impl IntoIterator<Item = &'a str>) -> Option<S
             let norm = normalize_path(name);
             norm.starts_with("manifests/") && norm.ends_with(".manifest")
         })
-        .max()
+        .max_by_key(|name| normalize_path(name))
         .map(str::to_string)
 }
 
@@ -162,6 +167,7 @@ mod tests {
     #[test]
     fn names_from_keys() {
         assert_eq!(name_of("acc/Fig/Saves/slot1.sav", "Fig"), "Saves/slot1.sav");
+        assert_eq!(name_of(r"acc\Fig\Manifests\a.manifest", "Fig"), r"Manifests\a.manifest");
         assert_eq!(name_of("Fig/slot1.sav", "Fig"), "slot1.sav");
         assert_eq!(name_of("slot1.sav", "Fig"), "slot1.sav");
     }
@@ -202,6 +208,14 @@ mod tests {
         assert!(is_mechanical(r"Manifests\A.MANIFEST"));
         assert!(is_mechanical(r"CHUNKSV4\01\abc"));
         assert_eq!(cloud_mode(&[json!({"name": r"Manifests\A.MANIFEST"})]), "manifest");
+        assert_eq!(
+            latest_manifest([r"manifests\2024.01.01-00.00.00.manifest", "MANIFESTS/2025.01.01-00.00.00.MANIFEST"]).as_deref(),
+            Some("MANIFESTS/2025.01.01-00.00.00.MANIFEST")
+        );
+        assert_eq!(
+            read_listing(&json!({"files": {r"acc\Fig\Manifests\a.manifest": {}}}), "Fig")[0]["name"],
+            r"Manifests\a.manifest"
+        );
         assert_eq!(cloud_mode(&[json!({"name": "ChunksV4/01/abc.chunk"})]), "raw");
         assert!(plain_files(&[json!({"name": "ChunksV4/01/abc.chunk"})]).is_empty());
         assert!(!is_mechanical("Saves/slot0.sav"));
