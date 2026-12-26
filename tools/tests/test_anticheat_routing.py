@@ -926,7 +926,9 @@ class AntiCheatRoutingTest(unittest.TestCase):
         routed = json.loads(self.record.read_text())
         self.assertEqual(target.read_bytes(), b"new-dxvk")
         self.assertEqual((routed["pipewire"], routed["ld"]), ("0", "/usr/local/lib"))
-        self.assertEqual(routed["argv"][:3], ["proton", str(tool / "proton"), "waitforexitandrun"])
+        self.assertEqual(routed["argv"][0], "proton")
+        self.assertTrue((tool / "proton").samefile(routed["argv"][1]))
+        self.assertEqual(routed["argv"][2], "waitforexitandrun")
 
         subprocess.run([str(wrapper), "waitforexitandrun", str(self.game / "InsurgencyEAC.exe")],
                        env=dict(env, PROTON_USE_PIPEWIRE="1"), check=True, timeout=30)
