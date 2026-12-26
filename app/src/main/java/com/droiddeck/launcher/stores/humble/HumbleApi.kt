@@ -39,6 +39,8 @@ internal object HumbleApi {
 
     class SessionExpired : IllegalStateException("Humble session expired")
 
+    class AccountChanged(name: String) : IllegalStateException("Humble action $name stopped: the account changed")
+
     fun request(context: Context?, url: String, method: String = "GET", body: ByteArray? = null, contentType: String? = null,
                 headers: Map<String, String> = emptyMap(), timeoutMs: Int = 30_000, quiet: Boolean = false): Answer {
         var conn: HttpURLConnection? = null
@@ -61,8 +63,13 @@ internal object HumbleApi {
             }
             val code = conn.responseCode
             context?.let { HumbleAuth.absorb(it, session, conn.headerFields["Set-Cookie"].orEmpty()) }
-            val stream = if (code in 200..399) conn.inputStream else conn.errorStream
-            Answer(code, stream?.use { it.readBytes().toString(Charsets.UTF_8) }.orEmpty(), conn.getHeaderField("cf-mitigated") == "challenge")
+            val challenged = conn.getHeaderField("cf-mitigated") == "challenge"
+            val body = if (code in 200..399) conn.inputStream.use { it.readBytes() } else try {
+                conn.errorStream?.use { it.readBytes() }
+            } catch (_: java.io.IOException) {
+                null
+            }
+            Answer(code, body?.toString(Charsets.UTF_8).orEmpty(), challenged)
         } catch (e: java.io.IOException) {
             if (!quiet && !Thread.currentThread().isInterrupted) StoresState.logLine("Humble: ${method} ${com.droiddeck.launcher.stores.StoreLog.redactUrl(url)} failed: ${e.javaClass.simpleName}")
             Answer(0, "")
@@ -122,7 +129,7 @@ internal object HumbleApi {
 
     internal fun retried(name: String, id: () -> String, forget: () -> Unit, current: () -> Boolean, call: (String) -> Answer, read: (Answer) -> JSONObject?): JSONObject {
         fun requireCurrent() {
-            if (!current()) throw IllegalStateException("Humble action $name stopped: the account changed")
+            if (!current()) throw AccountChanged(name)
         }
         fun send(id: String): Answer {
             requireCurrent()

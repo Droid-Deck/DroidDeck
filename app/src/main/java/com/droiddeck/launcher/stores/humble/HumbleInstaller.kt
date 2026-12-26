@@ -80,7 +80,7 @@ internal class HumbleInstaller(
             handle.stage(DownloadStage.INSTALL)
             install(archive, filename, linux, handle, resuming)
         } catch (t: Throwable) {
-            if (!stopped()) dropCaches(scratch)
+            if (!stopped() && t !is HumbleApi.AccountChanged) dropCaches(scratch)
             throw t
         }
         if (exe == null) {

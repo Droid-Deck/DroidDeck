@@ -101,7 +101,7 @@ class HumbleRefusalTest {
         for ((changedAfter, sent) in listOf(0 to 0, 1 to 1, 2 to 1, 3 to 2)) {
             var calls = 0
             var checks = 0
-            val refused = assertThrows(IllegalStateException::class.java) {
+            val refused = assertThrows(HumbleApi.AccountChanged::class.java) {
                 HumbleApi.retried("library", { "id" }, {}, { checks++ < changedAfter }, { calls++; HumbleApi.Answer(if (calls == 1) 403 else 200, "") }) { if (it.ok) JSONObject() else null }
             }
             assertTrue(refused.message.orEmpty().endsWith("the account changed"))
@@ -124,5 +124,30 @@ class HumbleRefusalTest {
         for (code in listOf(401, 403)) assertFalse(HumbleAuth.read(HumbleApi.Answer(code, "", challenged = true)).reached)
         assertTrue(HumbleAuth.read(HumbleApi.Answer(401, "")).reached)
         assertEquals("a@b.c", HumbleAuth.read(HumbleApi.Answer(200, """{"active":true,"identity":{"traits":{"email":"a@b.c"}}}""")).email)
+    }
+
+    private fun answered(status: String, body: String, end: String = ""): HumbleApi.Answer =
+        java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress()).use { server ->
+            val worker = Thread {
+                runCatching {
+                    server.accept().use { socket ->
+                        val lines = socket.getInputStream().bufferedReader()
+                        while (!lines.readLine().isNullOrEmpty()) Unit
+                        socket.getOutputStream().write("HTTP/1.1 $status\r\ncf-mitigated: challenge\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n4\r\n$body\r\n$end".toByteArray())
+                    }
+                }
+            }.apply { start() }
+            HumbleApi.request(null, "http://127.0.0.1:${server.localPort}/", quiet = true).also { worker.join(5_000) }
+        }
+
+    @Test fun aBrokenRefusalPageKeepsItsStatus() {
+        val answer = answered("403 Forbidden", "half")
+        assertEquals(403, answer.code)
+        assertTrue(answer.challenged)
+        assertEquals("page", answered("403 Forbidden", "page", end = "0\r\n\r\n").text)
+    }
+
+    @Test fun aBrokenAnswerIsATransportFailure() {
+        assertEquals(0, answered("200 OK", "half").code)
     }
 }
