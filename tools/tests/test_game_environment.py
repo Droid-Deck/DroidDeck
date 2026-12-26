@@ -1422,7 +1422,7 @@ class LegacySteamLoaderTest(unittest.TestCase):
         self.assertEqual(["/fex", *command], spawn.call_args.args[0])
         self.assertEqual({"guest": "1"}, spawn.call_args.kwargs["env"])
 
-  def test_fex_keeps_the_inherited_tool_and_install_locks_if_the_launcher_exits_first(self):
+  def test_fex_keeps_the_component_wrapper_flock_and_install_lock_if_the_launcher_exits_first(self):
     launch = runpy.run_path(str(BIN / "droiddeck-fex"))["launch"]
     fex = self.client.parent / "fex"
     fex.write_text("#!/bin/sh\nread -r release\n")
@@ -1432,6 +1432,7 @@ class LegacySteamLoaderTest(unittest.TestCase):
     tool_lock = self.client / "tool.lock"
     private_lock = self.client / "private.lock"
     with tool_lock.open("a") as tool, private_lock.open("a") as private:
+      # Model dd_components in the Proton wrapper, not bwrap's process-owned lockf.
       fcntl.flock(tool, fcntl.LOCK_SH)
       fcntl.flock(private, fcntl.LOCK_SH)
       os.set_inheritable(tool.fileno(), True)
