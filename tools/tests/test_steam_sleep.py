@@ -12,6 +12,7 @@ step() { :; }
 nap() { :; }
 dd_game_focused() { [ "$FRONT" = 1 ]; }
 pgrep() { echo 101 102; }
+df() { printf 'header\n- - - %s\n' "${FREE:-9000000}"; }
 kill() { case $1 in -0) return "$GONE" ;; *) echo "$*" >> "$DIR/signals" ;; esac; }
 tr() { case $(command cat) in *) echo "--type=$TYPE" ;; esac; }
 DD_STEAM_SLEEP=1 DD_STEAM_CLIENT_ARCH= DD_STEAM_SLEEP_AFTER=0 FRONT=1 GONE=0 TYPE=renderer
@@ -56,6 +57,13 @@ rm "$DIR/.dd-zram.awake"; dd_steam_sleep
 ls "$DIR" | grep -c asleep || :
 ''')
         self.assertEqual(out, ['0', '0'])
+
+    def test_leaves_the_helpers_in_memory_when_storage_is_nearly_full(self):
+        out = self.run_shell('''
+FREE=900000; dd_steam_sleep
+ls "$DIR" | grep -c asleep || :
+''')
+        self.assertEqual(out, ['0'])
 
     def test_stays_out_of_the_way_without_the_setting_or_the_game(self):
         out = self.run_shell('''

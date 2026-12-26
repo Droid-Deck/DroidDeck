@@ -1906,6 +1906,11 @@ case $mode in
             case $_type in ''|renderer|gpu-process) _ask+=("$_p") ;; esac
           done
           [ "${#_ask[@]}" -gt 0 ] || return 0
+          # What they write is a few hundred MB, and must not be the last of the storage a game saves to.
+          if [ "$(df -Pk /tmp 2>/dev/null | awk 'NR == 2 { print $4 }')" -lt $((2 * 1024 * 1024)) ] 2>/dev/null; then
+            _dd_sleep_from=
+            return 0
+          fi
           { read -r _count < /tmp/.dd-zram.resume; } 2>/dev/null || :
           [[ $_count =~ ^[0-9]+$ ]] || return 0
           _dd_slept="${_ask[*]}"
