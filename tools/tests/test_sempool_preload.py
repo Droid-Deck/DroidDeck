@@ -1,6 +1,8 @@
 import os
 from pathlib import Path
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -274,6 +276,121 @@ class SemaphorePoolPreloadTest(unittest.TestCase):
 
     def test_requests_not_sent_by_ntdll_pass_through(self):
         self.assertEqual(self.run_program("outside"), (1, 1, 0, 0))
+
+
+WATCH_HARNESS = r"""
+#define _GNU_SOURCE
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/uio.h>
+
+int dd_from_ntdll(const void *caller) { (void)caller; return 1; }
+int dd_nl_write(int fd, const void *buf, size_t count, ssize_t *rc) {
+  (void)fd; (void)buf; (void)count; (void)rc;
+  return 0;
+}
+int dd_nl_writev(int fd, const struct iovec *iov, int iovcnt, ssize_t *rc) {
+  (void)fd; (void)iov; (void)iovcnt; (void)rc;
+  return 0;
+}
+
+#include "sempool.c"
+
+int main(void) {
+  struct sp_key k1 = {0x1f0002, 0, 0x7fffffff, 0x80};
+  sp_create_req = 40;
+  sp_close_req = 21;
+  sp_wfd = 10;
+  sp_rfd = 11;
+
+  // Handles 0x1000 and 0x1800 collide in the 512-bit watch filter ((h >> 2) & 511 == 0).
+  sp_track(0x1000, &k1);
+  sp_track(0x1800, &k1);
+  sp_track(0x2004, &k1);
+  assert(sp_watch == 3);
+  assert(sp_watch_min == 0x1000 && sp_watch_max == 0x2004);
+
+  // Move 0x1800 into sp_free; both live and free remain watched.
+  assert(sp_close(0x1800, 1) == SP_KEPT);
+  assert(sp_nlive == 2 && sp_nfree == 1 && sp_watch == 3);
+
+  // Unrelated payload words (including colliding non-member 0x2000 and 0) leave state intact.
+  uint32_t hdr[16] = {99, 0, 0, 0, 0x2000, 0x0ffc, 0x2008, 0xdeadbeef};
+  uint32_t extra[8] = {0, 1, 2, 3, 0x1804, 0x2000, 0xffffffffu, 0x1004};
+  struct iovec iov[2] = {{hdr, sizeof hdr}, {extra, sizeof extra}};
+  assert(sp_needs_work(sp_wfd, iov) == 1);
+  sp_scan(iov, 2, 0);
+  assert(sp_watch == 3 && sp_nzombie == 0);
+
+  // except suppresses marking the closing handle while still marking another handle in iov[1].
+  hdr[3] = 0x1000;
+  extra[0] = 0x1800 | 3u;
+  sp_scan(iov, 2, 0x1000);
+  assert(sp_nzombie == 1 && sp_zombie[0] == 0x1800);
+  assert(sp_nfree == 0 && sp_watch == 2);
+
+  // Marking the remaining clean live handles drops sp_watch to 0.
+  hdr[3] = 0x1000 | 1u;
+  extra[0] = 0x2004 | 2u;
+  sp_scan(iov, 2, 0);
+  assert(sp_watch == 0);
+
+  // With sp_watch == 0 and sp_nzombie > 0, sp_needs_work still wakes on sp_wfd to bury zombies,
+  // but returns 0 on non-server fds; once zombies drain, unrelated RPCs skip sigprocmask.
+  assert(sp_needs_work(sp_wfd, iov) == 1);
+  assert(sp_needs_work(99, iov) == 0);
+  sp_nzombie = 0;
+  assert(sp_needs_work(sp_wfd, iov) == 0);
+  hdr[0] = 40;
+  assert(sp_needs_work(sp_wfd, iov) == 1);
+  hdr[0] = 21;
+  assert(sp_needs_work(sp_wfd, iov) == 1);
+
+  // Fork reset clears watch filter and bounds cleanly.
+  sp_track(0x3000, &k1);
+  assert(sp_watch == 1);
+  sp_after_fork();
+  assert(sp_watch == 0 && sp_watch_min == UINT32_MAX && sp_watch_max == 0);
+  for (size_t i = 0; i < sizeof(sp_watch_bits) / sizeof(sp_watch_bits[0]); i++) {
+    assert(sp_watch_bits[i] == 0);
+  }
+  puts("sempool watch filter tests passed");
+  return 0;
+}
+"""
+
+
+@unittest.skipUnless(sys.platform == "linux" and shutil.which("cc"), "needs Linux and a C compiler")
+class SemaphorePoolWatchFilterTest(unittest.TestCase):
+    def compile_and_run(self, extra_flags=()):
+        cc = shutil.which("cc")
+        with tempfile.TemporaryDirectory() as tmp:
+            if extra_flags:
+                probe_src = Path(tmp) / "probe.c"
+                probe_exe = Path(tmp) / "probe"
+                probe_src.write_text("int main(void) { return 0; }\n")
+                probe = subprocess.run([cc, *extra_flags, str(probe_src), "-o", str(probe_exe)],
+                                       capture_output=True, text=True)
+                if probe.returncode != 0:
+                    self.skipTest(f"compiler lacks {' '.join(extra_flags)}: {probe.stderr.strip()}")
+            src = Path(tmp) / "watch_harness.c"
+            exe = Path(tmp) / "watch_harness"
+            src.write_text(WATCH_HARNESS)
+            cmd = [cc, "-std=gnu11", "-O2", "-Wall", "-Wextra", "-Werror", "-UNDEBUG",
+                   "-I", str(PRELOAD), "-pthread", *extra_flags, str(src), "-ldl", "-o", str(exe)]
+            built = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            ran = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
+            self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+            self.assertIn("sempool watch filter tests passed", ran.stdout)
+
+    def test_watch_filter_invariants(self):
+        self.compile_and_run()
+
+    def test_watch_filter_sanitizers(self):
+        self.compile_and_run(("-fsanitize=address,undefined", "-fno-sanitize-recover=undefined"))
 
 
 if __name__ == "__main__":

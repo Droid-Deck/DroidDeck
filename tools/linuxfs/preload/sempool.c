@@ -20,6 +20,7 @@ int dd_nl_writev(int fd, const struct iovec *iov, int iovcnt, ssize_t *rc) __att
 #define SP_FREE 16
 #define SP_LIVE 64
 #define SP_ZOMBIE 64
+#define SP_WATCH_BITS 512u
 #define SP_OBJ_INHERIT 0x2u
 #define SP_INVALID_HANDLE 0xC0000008u
 #define SP_HANDLE(v) ((uint32_t)(v) & ~3u)
@@ -44,7 +45,10 @@ static struct sp_entry sp_free[SP_FREE];
 static int sp_nfree;
 static uint32_t sp_zombie[SP_ZOMBIE];
 static int sp_nzombie;
-static int sp_tracked;
+static int sp_watch;
+static uint32_t sp_watch_min = UINT32_MAX;
+static uint32_t sp_watch_max;
+static uint64_t sp_watch_bits[SP_WATCH_BITS / 64u];
 
 enum { SP_IDLE, SP_CAPTURE, SP_FAKE };
 static __thread int sp_pending;
@@ -63,8 +67,11 @@ static ssize_t (*sp_real_writev)(int, const struct iovec *, int);
 static void sp_after_fork(void) {
   pthread_mutex_init(&sp_lock, NULL);
   sp_nlive = sp_nfree = 0;
+  sp_watch_min = UINT32_MAX;
+  sp_watch_max = 0;
+  memset(sp_watch_bits, 0, sizeof sp_watch_bits);
   __atomic_store_n(&sp_nzombie, 0, __ATOMIC_RELEASE);
-  __atomic_store_n(&sp_tracked, 0, __ATOMIC_RELEASE);
+  __atomic_store_n(&sp_watch, 0, __ATOMIC_RELEASE);
   __atomic_store_n(&sp_state, 0, __ATOMIC_RELEASE);
   sp_pending = SP_IDLE;
 }
@@ -108,8 +115,36 @@ static void sp_fake(uint32_t error, uint32_t handle) {
   sp_pending = SP_FAKE;
 }
 
-static void sp_count(void) {
-  __atomic_store_n(&sp_tracked, sp_nlive + sp_nfree + sp_nzombie, __ATOMIC_RELEASE);
+static inline uint32_t sp_watch_bit(uint32_t handle) {
+  return (handle >> 2) & (SP_WATCH_BITS - 1u);
+}
+
+static void sp_refresh_watch(void) {
+  uint32_t lo = UINT32_MAX, hi = 0;
+  int count = 0;
+  memset(sp_watch_bits, 0, sizeof sp_watch_bits);
+  for (int i = 0; i < sp_nlive; i++) {
+    if (sp_live[i].dirty) continue;
+    uint32_t h = SP_HANDLE(sp_live[i].handle);
+    if (!h) continue;
+    if (h < lo) lo = h;
+    if (h > hi) hi = h;
+    uint32_t b = sp_watch_bit(h);
+    sp_watch_bits[b >> 6] |= 1ull << (b & 63u);
+    count++;
+  }
+  for (int i = 0; i < sp_nfree; i++) {
+    uint32_t h = SP_HANDLE(sp_free[i].handle);
+    if (!h) continue;
+    if (h < lo) lo = h;
+    if (h > hi) hi = h;
+    uint32_t b = sp_watch_bit(h);
+    sp_watch_bits[b >> 6] |= 1ull << (b & 63u);
+    count++;
+  }
+  sp_watch_min = lo;
+  sp_watch_max = hi;
+  __atomic_store_n(&sp_watch, count, __ATOMIC_RELEASE);
 }
 
 static void sp_drop_free(int i) {
@@ -133,26 +168,44 @@ static int sp_find_zombie(uint32_t handle) {
 }
 
 static void sp_mark(const unsigned char *p, size_t n, uint32_t except) {
-  for (size_t off = 0; off + 4 <= n; off += 4) {
+  uint32_t wmin = sp_watch_min, wmax = sp_watch_max, ex = SP_HANDLE(except);
+  int watch = __atomic_load_n(&sp_watch, __ATOMIC_RELAXED);
+  for (size_t off = 0; off + 4 <= n && watch > 0; off += 4) {
     uint32_t v = SP_HANDLE(sp_u32(p + off));
-    if (!v || v == SP_HANDLE(except)) continue;
-    for (int i = 0; i < sp_nlive; i++)
-      if (SP_HANDLE(sp_live[i].handle) == v) sp_live[i].dirty = 1;
-    int i = sp_find_free(v);
-    if (i >= 0) {
+    if (v < wmin || v > wmax || v == ex) continue;
+    uint32_t b = sp_watch_bit(v);
+    if (!(sp_watch_bits[b >> 6] & (1ull << (b & 63u)))) continue;
+    int changed = 0;
+    for (int i = 0; i < sp_nlive; i++) {
+      if (!sp_live[i].dirty && SP_HANDLE(sp_live[i].handle) == v) {
+        sp_live[i].dirty = 1;
+        changed = 1;
+      }
+    }
+    int fi = sp_find_free(v);
+    if (fi >= 0) {
       sp_zombie[sp_nzombie] = SP_HANDLE(v);
       __atomic_store_n(&sp_nzombie, sp_nzombie + 1, __ATOMIC_RELEASE);
-      sp_drop_free(i);
+      sp_drop_free(fi);
+      changed = 1;
+    }
+    if (changed) {
+      sp_refresh_watch();
+      wmin = sp_watch_min;
+      wmax = sp_watch_max;
+      watch = __atomic_load_n(&sp_watch, __ATOMIC_RELAXED);
     }
   }
 }
 
 static void sp_scan(const struct iovec *iov, int n, uint32_t except) {
-  if (!__atomic_load_n(&sp_tracked, __ATOMIC_ACQUIRE)) return;
+  if (!__atomic_load_n(&sp_watch, __ATOMIC_ACQUIRE)) return;
   pthread_mutex_lock(&sp_lock);
-  sp_mark((const unsigned char *)iov[0].iov_base + SP_HDR, SP_MSG - SP_HDR, except);
-  for (int i = 1; i < n; i++) sp_mark(iov[i].iov_base, iov[i].iov_len, except);
-  sp_count();
+  if (__atomic_load_n(&sp_watch, __ATOMIC_RELAXED) > 0) {
+    sp_mark((const unsigned char *)iov[0].iov_base + SP_HDR, SP_MSG - SP_HDR, except);
+    for (int i = 1; i < n && __atomic_load_n(&sp_watch, __ATOMIC_RELAXED) > 0; i++)
+      sp_mark(iov[i].iov_base, iov[i].iov_len, except);
+  }
   pthread_mutex_unlock(&sp_lock);
 }
 
@@ -178,7 +231,6 @@ static int sp_bury(int wfd, int rfd) {
     }
     if (ok) __atomic_store_n(&sp_nzombie, sp_nzombie - 1, __ATOMIC_RELEASE);
   }
-  sp_count();
   pthread_mutex_unlock(&sp_lock);
   return ok;
 }
@@ -205,7 +257,7 @@ static void sp_track(uint32_t handle, const struct sp_key *key) {
     sp_drop_live(victim);
   }
   sp_live[sp_nlive++] = (struct sp_entry){ SP_HANDLE(handle), 0, *key };
-  sp_count();
+  sp_refresh_watch();
   pthread_mutex_unlock(&sp_lock);
 }
 
@@ -217,10 +269,10 @@ static int sp_reuse(const struct sp_key *key, uint32_t *handle) {
     *handle = SP_HANDLE(sp_free[i].handle);
     sp_live[sp_nlive++] = (struct sp_entry){ *handle, 0, *key };
     sp_drop_free(i);
+    sp_refresh_watch();
     found = 1;
     break;
   }
-  sp_count();
   pthread_mutex_unlock(&sp_lock);
   return found;
 }
@@ -229,6 +281,7 @@ enum { SP_PASS, SP_KEPT, SP_GONE };
 
 static int sp_close(uint32_t handle, int forge) {
   int result = SP_PASS;
+  int changed = 0;
   pthread_mutex_lock(&sp_lock);
   for (int i = 0; i < sp_nlive; i++) {
     if (SP_HANDLE(sp_live[i].handle) != SP_HANDLE(handle)) continue;
@@ -237,13 +290,17 @@ static int sp_close(uint32_t handle, int forge) {
       result = SP_KEPT;
     }
     sp_drop_live(i);
+    changed = 1;
     break;
   }
   if (result == SP_PASS && (sp_find_free(handle) >= 0 || sp_find_zombie(handle) >= 0)) {
     if (forge) result = SP_GONE;
-    else sp_forget(handle);
+    else {
+      sp_forget(handle);
+      changed = 1;
+    }
   }
-  sp_count();
+  if (changed) sp_refresh_watch();
   pthread_mutex_unlock(&sp_lock);
   return result;
 }
@@ -308,7 +365,17 @@ static ssize_t sp_send(int fd, const struct iovec *iov, int n) {
   return -2;
 }
 
+static int sp_needs_work(int fd, const struct iovec *iov) {
+  if (sp_rfd < 0) return 1;
+  if (__atomic_load_n(&sp_watch, __ATOMIC_ACQUIRE)) return 1;
+  if (fd != sp_wfd) return 0;
+  if (__atomic_load_n(&sp_nzombie, __ATOMIC_ACQUIRE)) return 1;
+  int code = (int)sp_u32(iov[0].iov_base);
+  return code == sp_close_req || code == sp_create_req;
+}
+
 static ssize_t sp_send_masked(int fd, const struct iovec *iov, int n) {
+  if (!sp_needs_work(fd, iov)) return -2;
   sigset_t all, old;
   sigfillset(&all);
   pthread_sigmask(SIG_BLOCK, &all, &old);
