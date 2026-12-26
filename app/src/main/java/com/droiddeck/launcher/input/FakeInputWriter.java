@@ -166,6 +166,7 @@ public class FakeInputWriter {
 
     private final boolean[] prevButtonStates = new boolean[12];
     private boolean prevQam;
+    private boolean steamButtonDown;
     private int prevThumbLX, prevThumbLY, prevThumbRX, prevThumbRY;
     private int prevTriggerL, prevTriggerR;
     private int prevHatX, prevHatY;
@@ -895,6 +896,11 @@ public class FakeInputWriter {
     }
 
     public synchronized void writePad(PadState state) {
+        // Every controller ends here. On the way down, so that Steam's held web helpers are reading back before Steam
+        // asks them for the menu.
+        boolean steam = state.isDown(PadState.GUIDE) || state.isDown(PadState.QAM);
+        if (steam && !steamButtonDown) com.droiddeck.launcher.core.SteamSleep.INSTANCE.wake(0);
+        steamButtonDown = steam;
         long now = SystemClock.uptimeMillis();
         long due = axisPacing.dueAt(now, !pendingFullResend && onlyAxesMove(state));
         if (due > now) {

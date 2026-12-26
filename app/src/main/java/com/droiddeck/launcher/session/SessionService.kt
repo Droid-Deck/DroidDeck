@@ -1537,6 +1537,9 @@ class SessionService : Service() {
         guest.add("DD_SYNC_FALLBACK=" + (if (SessionPrefs.syncFallback(this)) "1" else "0"))
         guest.add("DD_FSYNC_FIRST=" + (if (SessionPrefs.fsyncFirst(this)) "1" else "0"))
         guest.add("DD_PACE_CORES=" + (if (SessionPrefs.paceCores(this)) "1" else "0"))
+        if (SessionState.mode == MODE_STEAM && SessionPrefs.steamSleep(this)) guest.add("DD_STEAM_SLEEP=1")
+        com.droiddeck.launcher.core.SteamSleep.control = File(filesDir, "${LinuxRuntime.DIR}/tmp/.dd-zram")
+        File(filesDir, "${LinuxRuntime.DIR}/tmp/.dd-zram.awake").delete()
         guest.add("DD_GAMESCOPE_REALTIME=" + (if (SessionPrefs.gamescopeRealtime(this)) "1" else "0"))
         if (SessionPrefs.cursorComposite(this)) guest.add("DD_CURSOR_COMPOSITE=1")
         relativeMouseForSession().takeIf { it != 0 }?.let { guest.add("gamescope_relative_mouse=$it") }
@@ -2116,6 +2119,9 @@ class SessionService : Service() {
                 val until = android.os.SystemClock.elapsedRealtime() + 30_000
                 while (asleep() && android.os.SystemClock.elapsedRealtime() < until) Thread.sleep(100)
             }
+            // The same holds for Steam's web helpers while their memory is in storage beside a game.
+            com.droiddeck.launcher.core.SteamSleep.keepAwake(true, by = "save")
+            val steamAwake = com.droiddeck.launcher.core.SteamSleep.awake(SAVE_STEAM_WAKE_MS)
             // A process that ends while it is being saved fails the save; the session goes on (its GPU state
             // built again), so a second attempt usually gets it.
             // The activity waits on the hand-off until this thread reports the end of the save, whatever it was.
@@ -2123,6 +2129,7 @@ class SessionService : Service() {
                 noRelay -> SessionSnapshots.Failure("the session's display relay did not start", untouched = true)
                 noShim -> SessionSnapshots.Failure("the session's Vulkan programs run without the snapshot shim", untouched = true)
                 asleep() -> SessionSnapshots.Failure("the session did not wake up", untouched = true)
+                !steamAwake -> SessionSnapshots.Failure("Steam's memory did not come back from storage", untouched = true)
                 // ddsnap takes the guest's preloaded processes, not only this session's
                 gen != sessionGen || !SessionState.running -> SessionSnapshots.Failure("the session ended", untouched = true)
                 else -> {
@@ -2138,6 +2145,7 @@ class SessionService : Service() {
                     }
                 }
             }
+            com.droiddeck.launcher.core.SteamSleep.keepAwake(false, by = "save")
             // tells the activity and the launcher this session left as a frozen card, for their hand-off
             if (failure == null) com.droiddeck.launcher.ui.FrozenHandoff.frozen(slot) else com.droiddeck.launcher.ui.FrozenHandoff.failed()
             if (failure?.untouched == false) SessionSnapshots.clearFailedStage(this)
@@ -3072,6 +3080,8 @@ class SessionService : Service() {
         // a stop of an older session that races a newer one's start must not release the newer one's slot
         synchronized(stopLock) {
             if (gen != null && gen != sessionGen) return
+            // Held processes cannot answer the request to exit.
+            com.droiddeck.launcher.core.SteamSleep.wake()
             gameFocusListener = null
             SessionSnapshots.held = null
         }
@@ -3477,6 +3487,7 @@ class SessionService : Service() {
         const val EXTRA_SNAPSHOT_SLOT = "com.droiddeck.launcher.SNAPSHOT_SLOT"
         private const val STEAM_UI_APP = 769L
         private const val SNAPSHOT_SEALED_MS = 900L
+        private const val SAVE_STEAM_WAKE_MS = 15_000L
         private const val RELAY_LISTEN_TIMEOUT_MS = 3_000L
         const val ACTION_SUSPEND_NOW = "com.droiddeck.launcher.SUSPEND_NOW"
         private const val ACTION_PAUSE_NOW = "com.droiddeck.launcher.PAUSE_NOW"
