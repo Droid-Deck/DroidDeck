@@ -145,7 +145,9 @@ object ProtonExtras {
         declined(context, tool.id) || installedAll(context, tool).isNotEmpty() -> null
         tool.id == OWN || tool.id == ANTICHEAT && (queued(context, tool) || antiCheat()) -> {
             val latest = cachedLatest(context, tool)
-            val remembered = readJson(assetCacheFile(context)).optJSONObject(tool.id)?.optString("tag")?.ifEmpty { null }
+            val remembered = synchronized(assetCacheLock) {
+                readJson(assetCacheFile(context)).optJSONObject(tool.id)?.optString("tag")?.ifEmpty { null }
+            }
             when {
                 latest == null -> remembered
                 remembered == null || compareVersions(remembered, latest) <= 0 -> latest
@@ -187,9 +189,11 @@ object ProtonExtras {
         val temp = File(file.parentFile, "${file.name}.tmp")
         try {
             temp.writeText(cache.toString())
-            if (!temp.renameTo(file)) {
-                file.writeText(cache.toString())
-                temp.delete()
+            try {
+                java.nio.file.Files.move(temp.toPath(), file.toPath(),
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                java.nio.file.Files.move(temp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
             }
         } catch (t: Throwable) {
             temp.delete()
