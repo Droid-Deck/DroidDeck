@@ -143,8 +143,15 @@ object ProtonExtras {
 
     internal fun missing(context: Context, tool: Tool, antiCheat: () -> Boolean): String? = when {
         declined(context, tool.id) || installedAll(context, tool).isNotEmpty() -> null
-        tool.id == OWN || tool.id == ANTICHEAT && (queued(context, tool) || antiCheat()) ->
-            cachedLatest(context, tool) ?: readJson(assetCacheFile(context)).optJSONObject(tool.id)?.optString("tag")?.ifEmpty { null }
+        tool.id == OWN || tool.id == ANTICHEAT && (queued(context, tool) || antiCheat()) -> {
+            val latest = cachedLatest(context, tool)
+            val remembered = readJson(assetCacheFile(context)).optJSONObject(tool.id)?.optString("tag")?.ifEmpty { null }
+            when {
+                latest == null -> remembered
+                remembered == null || compareVersions(remembered, latest) <= 0 -> latest
+                else -> remembered
+            }
+        }
         else -> null
     }
 
@@ -246,7 +253,10 @@ object ProtonExtras {
         synchronized(checkLock) {
             val cache = readJson(file)
             for ((tool, array) in fetched) {
-                if (cache.optJSONObject(tool.id).toString() == seen[tool.id]) updateLatest(cache, tool, array, now)
+                if (cache.optJSONObject(tool.id).toString() == seen[tool.id]) {
+                    updateLatest(cache, tool, array, now)
+                    if (array != null) newestAsset(context, tool) { array }
+                }
             }
             runCatching { file.writeText(cache.toString()) }
         }
