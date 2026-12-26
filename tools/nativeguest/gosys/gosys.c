@@ -578,11 +578,14 @@ static i64 with_execve(const struct gosys_hdr *h, u32 *held, i64 a0, i64 a1, i64
 
     u32 argc = 0;
     while (argv && argv[argc]) argc++;
-    if (argc + 14 > ARGV_CAP) return sc(NR_EXECVE, (i64)p, a1, a2, 0, 0, 0);
-
     char *loader_kv = slot + SLOT_LOADER;
     char *loader = loader_kv + 12;
     int has_loader = find_exec_loader(loader, LOADER_CAP);
+    if (argc + (has_loader ? 14 : 12) > ARGV_CAP) return sc(NR_EXECVE, (i64)p, a1, a2, 0, 0, 0);
+    if (has_loader) {
+        r = sc(NR_FACCESSAT, AT_FDCWD, (i64)h->ldso, 0, 0, 0, 0);
+        if (r < 0) return r;
+    }
 
     // DDNATV_ROOT must reach env even when the caller built an environment of its own
     char *const *env = envp;
@@ -595,7 +598,7 @@ static i64 with_execve(const struct gosys_hdr *h, u32 *held, i64 a0, i64 a1, i64
         envc++;
     }
     if (add_root || add_loader) {
-        if (envc + 3 > ENV_CAP) return sc(NR_EXECVE, (i64)p, a1, (i64)envp, 0, 0, 0);
+        if (envc + (u32)(add_root + add_loader) + 1 > ENV_CAP) return sc(NR_EXECVE, (i64)p, a1, (i64)envp, 0, 0, 0);
         char **ne = (char **)(slot + SLOT_ENV);
         u32 at = 0;
         for (u32 i = 0; i < envc; i++)
@@ -663,15 +666,18 @@ static i64 with_paths(const struct gosys_hdr *h, u32 *held, i64 nr, i64 *a, int 
         a[i] = (i64)rw_path(h, p, slot + (k ? SLOT_PATH_B : SLOT_PATH_A), SLOT_PATH_CAP);
     }
     i64 r = sc(nr, a[0], a[1], a[2], a[3], a[4], a[5]);
-    if (own_exe && r > 0 && is_exec_loader((const char *)a[2], r)) {
+    if (own_exe && r > 0) {
         char *real = slot + SLOT_PATH_B;
-        i64 n = own_env_value("DDNATV_REAL_EXE=", real, SLOT_PATH_CAP, slot + SLOT_ENV);
-        n = unmap_prefix(h, real, n, 0);
-        if (n > 0) {
-            r = n < a[3] ? n : a[3];
-            mcopy((char *)a[2], real, (u64)r);
+        i64 n = sc(NR_READLINKAT, a[0], a[1], (i64)real, SLOT_PATH_CAP, 0, 0);
+        if (n > 0 && is_exec_loader(real, n)) {
+            n = own_env_value("DDNATV_REAL_EXE=", real, SLOT_PATH_CAP, slot + SLOT_ENV);
+            n = unmap_prefix(h, real, n, 0);
+            if (n > 0) {
+                r = n < a[3] ? n : a[3];
+                mcopy((char *)a[2], real, (u64)r);
+            }
+            return r;
         }
-        return r;
     }
     if (proc_link && r > 0) r = unmap_prefix(h, (char *)a[2], r, 0);
     return r;

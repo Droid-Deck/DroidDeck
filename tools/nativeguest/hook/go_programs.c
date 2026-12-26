@@ -195,6 +195,12 @@ static int go_open_for_write(int fd, const struct stat *st, const char *path, in
         *made_writable = 1;
         wfd = open(path, O_WRONLY | O_CLOEXEC);
     }
+    struct stat now;
+    if (wfd >= 0 && (fstat(wfd, &now) != 0 || now.st_dev != st->st_dev || now.st_ino != st->st_ino)) {
+        close(wfd);
+        errno = ESTALE;
+        return -1;
+    }
     return wfd; // ETXTBSY: the program is running right now, patched at its next start
 }
 

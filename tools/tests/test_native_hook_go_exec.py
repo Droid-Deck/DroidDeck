@@ -16,18 +16,28 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"strconv"
 	"syscall"
 )
 
 func main() {
 	exe, _ := os.Readlink("/proc/self/exe")
+	if os.Getenv("SHORT") != "" {
+		buf := make([]byte, 8)
+		n, _ := syscall.Readlink("/proc/self/exe", buf)
+		exe = string(buf[:n])
+	}
 	fmt.Println(exe)
 	bufio.NewReader(os.Stdin).ReadString('\n')
 	env := os.Environ()
 	if len(os.Args) > 1 {
 		env = os.Args[1:]
 	}
-	fmt.Println(syscall.Exec("/usr/bin/tool", []string{"called-as", "a b", ""}, env))
+	args := []string{"called-as", "a b", ""}
+	if many, _ := strconv.Atoi(os.Getenv("MANY")); many > 0 {
+		args = append(args, make([]string, many-len(args))...)
+	}
+	fmt.Println(syscall.Exec("/usr/bin/tool", args, env))
 }
 """
 
@@ -88,7 +98,7 @@ class NativeHookGoExecTest(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def run_program(self, *child_env, loader="libddexec.so", real_exe=None, **extra):
+    def run_program(self, *child_env, loader="libddexec.so", real_exe=None, without_linker=False, **extra):
         with tempfile.TemporaryDirectory(dir=self.tmp.name) as folder:
             started = Path(folder) / loader
             shutil.copy2(self.built_loader, started)
@@ -102,7 +112,14 @@ class NativeHookGoExecTest(unittest.TestCase):
             recorder.write_text(RECORDER)
             recorder.chmod(0o755)
             recorder.replace(started)
-            out, _ = running.communicate("\n", timeout=120)
+            hidden = self.ldso.with_name("hidden")
+            if without_linker:
+                self.ldso.rename(hidden)
+            try:
+                out, _ = running.communicate("\n", timeout=120)
+            finally:
+                if without_linker:
+                    hidden.rename(self.ldso)
             return str(started), exe, out.splitlines()
 
     def started_through(self, loader, own):
@@ -153,6 +170,15 @@ class NativeHookGoExecTest(unittest.TestCase):
     def test_a_long_executable_path_is_returned_whole(self):
         long = self.root / ("d" * 200) / ("e" * 200)
         self.assertEqual(self.run_program(real_exe=long)[1], "/" + str(long.relative_to(self.root)))
+
+    def test_a_short_buffer_gets_the_start_of_the_executable_path(self):
+        self.assertEqual(self.run_program(SHORT="1")[1], "/usr/bin")
+
+    def test_a_missing_linker_is_reported_to_the_program(self):
+        self.assertEqual(self.run_program(without_linker=True)[2], ["no such file or directory"])
+
+    def test_without_the_loader_a_long_argument_list_still_uses_the_linker(self):
+        self.assertEqual(self.run_program(loader="other-loader", MANY="987")[2][0], f"self={self.ldso}")
 
 
 if __name__ == "__main__":
