@@ -151,10 +151,31 @@ class HumbleRefusalTest {
         assertEquals(0, answered("200 OK", "half").code)
     }
 
-    @Test fun onlyAnUnfinishedDownloadOutlivesANewSignIn() {
-        assertFalse(HumbleInstaller.resumesAfterSignIn(false, 10, 100))
-        assertTrue(HumbleInstaller.resumesAfterSignIn(true, 10, 100))
-        assertTrue(HumbleInstaller.resumesAfterSignIn(true, 10, 0))
-        assertFalse(HumbleInstaller.resumesAfterSignIn(true, 100, 100))
+    @Test fun aDownloadAsksAgainWithTheNewSignIn() {
+        var generation = 1
+        val asked = mutableListOf<Int>()
+        val link = HumbleApi.withCurrentSession({ generation }) {
+            asked += it
+            if (it == 1) {
+                generation = 2
+                throw HumbleApi.SessionExpired()
+            }
+            "link"
+        }
+        assertEquals("link", link)
+        assertEquals(listOf(1, 2), asked)
+    }
+
+    @Test fun aRefusalOfTheSameSignInEndsTheDownload() {
+        var asked = 0
+        assertThrows(HumbleApi.SessionExpired::class.java) { HumbleApi.withCurrentSession({ 1 }) { asked++; throw HumbleApi.SessionExpired() } }
+        assertEquals(1, asked)
+    }
+
+    @Test fun aSignInThatKeepsChangingEndsTheDownload() {
+        var generation = 0
+        var asked = 0
+        assertThrows(IllegalStateException::class.java) { HumbleApi.withCurrentSession({ generation }) { asked++; generation++; throw HumbleApi.SessionExpired() } }
+        assertEquals(3, asked)
     }
 }
