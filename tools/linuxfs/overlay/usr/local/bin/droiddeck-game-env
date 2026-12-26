@@ -3197,11 +3197,7 @@ def note_components(prefix_path, finished):
             os.replace(done, unfinished)
             sync_folder(pfx)
         elif pfx.is_dir() and not unfinished.exists():
-            try:
-                write_synced(unfinished, b"", 0o644)
-            except OSError:
-                if (pfx / HIVE_COPIES).exists():
-                    raise
+            write_synced(unfinished, b"", 0o644)
         return
     try:
         if unfinished.exists():

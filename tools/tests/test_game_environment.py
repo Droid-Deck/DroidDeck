@@ -7289,15 +7289,15 @@ class UnreadableRegistryTest(unittest.TestCase):
         self.assertEqual([("wait", False), ("apply", True, "waited")], seen)
         self.assertFalse(locked())
 
-    def test_components_are_applied_when_the_unfinished_mark_cannot_be_written(self):
+    def test_components_wait_when_the_unfinished_mark_cannot_be_written(self):
         applied = []
         module = {"wait_for_pending": lambda _: True, "apply": lambda *a, **k: applied.append(a) or ([], []),
                   "overrides_value": lambda names: "d3d9=n"}
         with mock.patch.object(MODULE["win_components"].__globals__["runpy"], "run_path", return_value=module), \
                 mock.patch.dict(MODULE["win_components"].__globals__, write_synced=mock.Mock(side_effect=OSError("full"))), \
                 contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual("d3d9=n", MODULE["win_components"](str(self.compat), "1"))
-        self.assertEqual(1, len(applied))
+            self.assertIsNone(MODULE["win_components"](str(self.compat), "1"))
+        self.assertEqual([], applied)
 
     def test_components_wait_when_their_change_cannot_be_noted_and_a_good_copy_exists(self):
         applied = []
