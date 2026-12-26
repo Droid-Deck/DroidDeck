@@ -2312,8 +2312,12 @@ class NativeHookHandoffTest(unittest.TestCase):
         self.assertEqual("0", result.get("kill"), out.stdout)
         self.assertEqual(str(int(signal.SIGTERM)), result.get("signal"), out.stdout)
 
-    @unittest.skipIf(os.getuid() == 0, "root may signal every process")
     def test_the_apps_group_is_known_although_its_leader_is_hidden(self):
+        try:
+            os.kill(1, 0)
+            self.skipTest("process 1 may be signalled here")
+        except PermissionError:
+            pass
         cc = shutil.which("cc")
         if cc is None:
             self.skipTest("no host compiler")
