@@ -181,7 +181,7 @@ static VkCommandBuffer g_cmds[MAX_PRESENTS];
 static VkSemaphore g_acqs[MAX_PRESENTS];
 static VkSemaphore *g_rnds;
 static uint32_t g_rnd_count;
-static VkFence g_fence;
+static VkFence g_fence, g_split_fence;
 static int g_swap_extra;
 #define SCENE_FMT VK_FORMAT_R8G8B8A8_UNORM
 static VkPhysicalDeviceMemoryProperties g_memprops;
@@ -1092,6 +1092,7 @@ static int dev_init_once(void) {
     g_vk.AllocateCommandBuffers(g_dev, &cai, g_cmds);
     VkFenceCreateInfo fci = {.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
     g_vk.CreateFence(g_dev, &fci, NULL, &g_fence);
+    if (g_vk.CreateFence(g_dev, &fci, NULL, &g_split_fence) != VK_SUCCESS) g_split_fence = VK_NULL_HANDLE;
 
     vkp_effects_bind_device(g_dev, g_pd, &g_memprops);
     vkp_cardboard_bind_device(g_dev, &g_memprops);
@@ -1227,7 +1228,8 @@ static void release_lost_device(void) {
     memset(g_flight, 0, sizeof(g_flight));
     g_flights_state = g_unsettled = 0;
     if (g_fence) g_vk.DestroyFence(g_dev, g_fence, NULL);
-    g_fence = VK_NULL_HANDLE;
+    if (g_split_fence) g_vk.DestroyFence(g_dev, g_split_fence, NULL);
+    g_fence = g_split_fence = VK_NULL_HANDLE;
     if (g_pool) g_vk.DestroyCommandPool(g_dev, g_pool, NULL);
     g_pool = VK_NULL_HANDLE;
     memset(g_cmds, 0, sizeof(g_cmds));
@@ -2837,6 +2839,27 @@ static const char *vk_result_name(VkResult r) {
     }
 }
 
+
+int vkp_can_split_frame(void) { return g_split_fence != VK_NULL_HANDLE; }
+
+/* Sends what cmd has recorded, waits for the GPU to finish it, and goes on recording into the same cmd.
+ * The caller has already returned the frame's client images to their owners; the remaining work only uses
+ * the compositor's own images and the swapchain. */
+int vkp_submit_recorded(VkCommandBuffer cmd) {
+    if (!g_split_fence) return -1;
+    const VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1,
+                             .pCommandBuffers = &cmd};
+    const VkCommandBufferBeginInfo bi = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+                                         .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+    if (g_vk.EndCommandBuffer(cmd) != VK_SUCCESS) { device_lost("split frame"); return -1; }
+    g_vk.ResetFences(g_dev, 1, &g_split_fence);
+    VkResult r = g_vk.QueueSubmit(g_queue, 1, &si, g_split_fence);
+    if (r == VK_SUCCESS) r = timed_wait(g_split_fence, 1000000000ULL);
+    if (r != VK_SUCCESS) { device_lost("split frame"); return -1; }
+    g_vk.ResetCommandBuffer(cmd, 0);
+    if (g_vk.BeginCommandBuffer(cmd, &bi) != VK_SUCCESS) { device_lost("split frame"); return -1; }
+    return 0;
+}
 
 static void record_screen_blit(VkCommandBuffer cmd, VkImage src, int src_w, int src_h,
                                int scene_w, int scene_h, uint32_t img, VkFilter filter, int cardboard) {

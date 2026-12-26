@@ -6,7 +6,7 @@
 #endif
 #include <vulkan/vulkan.h>
 
-enum { VKP_FG_ENGINE_LSFG = 0, VKP_FG_ENGINE_DDFG = 1, VKP_FG_ENGINE_ZEROFG = 2 };
+enum { VKP_FG_ENGINE_LSFG = 0, VKP_FG_ENGINE_DDFG = 1, VKP_FG_ENGINE_ZEROFG = 2, VKP_FG_ENGINE_NPU = 3 };
 #define VKP_FG_MAX_GENERATIONS 3
 
 void vkp_framegen_set_engine(int kind);
@@ -19,6 +19,7 @@ unsigned vkp_framegen_applied_lsfg_game(void);
 /* 1 with LSFG's motion estimation on the NPU. */
 int vkp_framegen_lsfg_npu(void);
 void vkp_framegen_set_tuning(float flow_scale, float refresh_hz);
+void vkp_framegen_set_npu_fg(const char *data_dir, const char *graph_path, const char *arch);
 void vkp_framegen_set_ddfg_tuning(int model, int perf_preset);
 /* 3 = LSFG 3.1, 4 = LSFG 4 (needs a Lossless.dll from Lossless Scaling 3.3 or later). */
 void vkp_framegen_set_lsfg_model(int model);

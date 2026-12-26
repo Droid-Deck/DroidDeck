@@ -289,6 +289,18 @@ object UpscaleComponent {
     /** Everything a game with [groups] needs: the data files and the bridge DLLs. */
     fun ready(context: Context, groups: Set<Group>): Boolean = filesReady(context, groups) && bridgesReady(context)
 
+    /** The NPU runtime files only, without the game bridge DLLs: for the compositor's NPU frame generation. */
+    fun ensureNpuFiles(context: Context): Boolean {
+        val app = context.applicationContext
+        if (filesReady(app, setOf(Group.NPU)) || runCatching { npu()?.systemLibs == true }.getOrDefault(false)) return true
+        return try {
+            download(app, setOf(Group.NPU))
+        } catch (e: Exception) {
+            Log.w(TAG, "NPU files not fetched", e)
+            false
+        }
+    }
+
     /**
      * Fetches what [groups] still lack (data files, then the bridge DLLs) in the background. Asked for while another
      * fetch runs, [groups] are fetched right after it.

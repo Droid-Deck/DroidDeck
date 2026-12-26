@@ -2083,6 +2083,7 @@ wl_fsr4_qnn *wl_fsr4_qnn_load_cache_layout(const char *fsr4_dir, const char *cac
     return qnn_init_layout(fsr4_dir, NULL, cache_rel, graph_name, power_mode, total_ahb_bytes, in_offs, out_offs);
 }
 
+
 wl_fsr4_qnn *wl_fsr4_qnn_init_wpack(const char *fsr4_dir, const char *wpack_rel,
                                     const char *cache_rel, const char *graph_name,
                                     const char *power_mode,
@@ -2267,6 +2268,298 @@ int wl_fsr4_qnn_exec_builtin(wl_fsr4_qnn *q, int slot, double *out_ms) {
     return 1;
 }
 
+
+struct wl_fsr4_qnn_multi {
+    char dir[512];
+    int has_rt;
+    size_t dline;
+    qnn_ahb buf;
+    Qnn_ContextHandle_t ctx;
+    Qnn_GraphHandle_t graph;
+    uint32_t nin, nout;
+    Qnn_Tensor_t *in_t, *out_t;
+    Qnn_MemHandle_t in_mh, *out_mh;
+    char **names;
+    uint32_t **dims;
+    uint8_t **dyns;
+    void **qextra;
+    wl_fsr4_qnn_multi_layout layout;
+    int ready;
+};
+
+static uint64_t multi_align(uint64_t v, uint64_t a) { return (v + a - 1u) & ~(a - 1u); }
+
+static size_t tensor_nbytes(const Qnn_Tensor_t *t) {
+    uint32_t rank = 0, dtype = 0;
+    uint32_t *dims = NULL;
+    tensor_fields(t, &rank, &dims, &dtype, NULL, NULL, NULL);
+    size_t elem = 1u;
+    if (dtype == QNN_DATATYPE_FLOAT_16 || dtype == 0x0316 || dtype == 0x0416) elem = 2u;
+    else if (dtype == QNN_DATATYPE_FLOAT_32 || dtype == QNN_DATATYPE_INT_32 || dtype == QNN_DATATYPE_UINT_32 ||
+             dtype == QNN_DATATYPE_SFIXED_POINT_32) elem = 4u;
+    size_t n = elem;
+    for (uint32_t d = 0; d < rank && dims; d++) n *= dims[d];
+    return n;
+}
+
+static void get_graph_io(const QnnSystemContext_GraphInfo_t *g, const char **gname, uint32_t *nin,
+                         Qnn_Tensor_t **gin, uint32_t *nout, Qnn_Tensor_t **gout) {
+    *gname = NULL; *nin = 0; *nout = 0; *gin = NULL; *gout = NULL;
+    if (g->version == 1) {
+        *gname = g->graphInfoV1.graphName;
+        *nin = g->graphInfoV1.numGraphInputs; *gin = g->graphInfoV1.graphInputs;
+        *nout = g->graphInfoV1.numGraphOutputs; *gout = g->graphInfoV1.graphOutputs;
+    } else if (g->version == 2) {
+        *gname = g->graphInfoV2.graphName;
+        *nin = g->graphInfoV2.numGraphInputs; *gin = g->graphInfoV2.graphInputs;
+        *nout = g->graphInfoV2.numGraphOutputs; *gout = g->graphInfoV2.graphOutputs;
+    } else if (g->version == 3) {
+        *gname = g->graphInfoV3.graphName;
+        *nin = g->graphInfoV3.numGraphInputs; *gin = g->graphInfoV3.graphInputs;
+        *nout = g->graphInfoV3.numGraphOutputs; *gout = g->graphInfoV3.graphOutputs;
+    }
+}
+
+static void multi_unload_locked(wl_fsr4_qnn_multi *q) {
+    if (!q) return;
+    if (q->out_mh) {
+        for (uint32_t k = 0; k < q->nout; k++)
+            if (q->out_mh[k]) { if (g_rt.Q && g_rt.Q->memDeRegister) g_rt.Q->memDeRegister(&q->out_mh[k], 1); q->out_mh[k] = NULL; }
+        free(q->out_mh); q->out_mh = NULL;
+    }
+    if (q->in_mh) { if (g_rt.Q && g_rt.Q->memDeRegister) g_rt.Q->memDeRegister(&q->in_mh, 1); q->in_mh = NULL; }
+    if (q->ctx) { if (g_rt.Q && g_rt.Q->contextFree) g_rt.Q->contextFree(q->ctx, NULL); q->ctx = NULL; }
+    if (q->names) {
+        for (uint32_t k = 0; k < 1u + q->nout; k++) free(q->names[k]);
+        free(q->names); q->names = NULL;
+    }
+    if (q->dims) {
+        for (uint32_t k = 0; k < 1u + q->nout; k++) free(q->dims[k]);
+        free(q->dims); q->dims = NULL;
+    }
+    if (q->dyns) {
+        for (uint32_t k = 0; k < 1u + q->nout; k++) free(q->dyns[k]);
+        free(q->dyns); q->dyns = NULL;
+    }
+    if (q->qextra) {
+        for (uint32_t k = 0; k < 1u + q->nout; k++) free(q->qextra[k]);
+        free(q->qextra); q->qextra = NULL;
+    }
+    free(q->in_t); q->in_t = NULL;
+    free(q->out_t); q->out_t = NULL;
+    q->graph = NULL;
+    q->ready = 0;
+}
+
+static int set_tensor_mem_shared(wl_fsr4_qnn_multi *q, Qnn_Tensor_t *dst, uint32_t rank, uint32_t *dims,
+                                   uint32_t dtype, uint64_t off, Qnn_MemHandle_t *out_mh) {
+    *out_mh = NULL;
+    if (q->buf.dmabuf_fd < 0) return 0;
+    QnnMemHtp_Descriptor_t hd;
+    memset(&hd, 0, sizeof hd);
+    hd.type = QNN_HTP_MEM_SHARED_BUFFER;
+    hd.size = (uint64_t)q->buf.bytes;
+    hd.sharedBufferConfig.fd = q->buf.dmabuf_fd;
+    hd.sharedBufferConfig.offset = off;
+    Qnn_MemDescriptor_t md;
+    memset(&md, 0, sizeof md);
+    md.memShape.numDim = rank;
+    md.memShape.dimSize = dims;
+    md.dataType = dtype;
+    md.memType = QNN_MEM_TYPE_CUSTOM;
+    md.customInfo = &hd;
+    Qnn_MemHandle_t mh = NULL;
+    Qnn_ErrorHandle_t mr = g_rt.Q->memRegister(q->ctx, &md, 1, &mh);
+    if (mr != QNN_SUCCESS_CODE || !mh) {
+        F4_LOGW("multi memRegister(off=%llu) rc=0x%llx; falling back to QNN RAW clientBuf",
+                (unsigned long long)off, (unsigned long long)mr);
+        return 0;
+    }
+    if (dst->version == QNN_TENSOR_VERSION_2) { dst->v2.memType = QNN_TENSORMEMTYPE_MEMHANDLE; dst->v2.memHandle = mh; }
+    else { dst->v1.memType = QNN_TENSORMEMTYPE_MEMHANDLE; dst->v1.memHandle = mh; }
+    *out_mh = mh;
+    return 1;
+}
+
+static int set_tensor_mem_raw(wl_fsr4_qnn_multi *q, Qnn_Tensor_t *dst, uint64_t off, uint32_t bytes) {
+    if (!q->buf.mapped) return 0;
+    if (dst->version == QNN_TENSOR_VERSION_2) {
+        dst->v2.memType = QNN_TENSORMEMTYPE_RAW;
+        dst->v2.clientBuf.data = q->buf.mapped + off;
+        dst->v2.clientBuf.dataSize = bytes;
+    } else {
+        dst->v1.memType = QNN_TENSORMEMTYPE_RAW;
+        dst->v1.clientBuf.data = q->buf.mapped + off;
+        dst->v1.clientBuf.dataSize = bytes;
+    }
+    return 1;
+}
+
+wl_fsr4_qnn_multi *wl_fsr4_qnn_multi_load(const char *fsr4_dir, const char *graph_path, const char *power_mode,
+                                          wl_fsr4_qnn_multi_layout *layout) {
+    if (layout) memset(layout, 0, sizeof *layout);
+    if (!fsr4_dir || !*fsr4_dir || !graph_path || !*graph_path) { set_qnn_err("qnn_nodir"); return NULL; }
+    size_t bin_sz = 0;
+    uint8_t *bin = read_bin_file(graph_path, &bin_sz);
+    if (!bin) { set_qnn_err("qnn_cache_read"); F4_LOGE("cannot read graph binary %s", graph_path); return NULL; }
+    wl_fsr4_qnn_multi *q = (wl_fsr4_qnn_multi *)calloc(1, sizeof *q);
+    if (!q) { free(bin); set_qnn_err("qnn_oom"); return NULL; }
+    q->buf.dmabuf_fd = -1;
+    q->dline = query_dcache_line();
+    snprintf(q->dir, sizeof q->dir, "%s", fsr4_dir);
+
+    pthread_mutex_lock(&g_rt_mu);
+    int acq_ok = rt_acquire_locked(fsr4_dir, power_mode);
+    if (!acq_ok) { pthread_mutex_unlock(&g_rt_mu); free(bin); free(q); return NULL; }
+    q->has_rt = 1;
+
+    QnnSystemContext_Handle_t sys_ctx = NULL;
+    const QnnSystemContext_BinaryInfo_t *bi = NULL;
+    Qnn_ContextBinarySize_t bi_sz = 0;
+    const char *gname = NULL;
+    uint32_t nin = 0, nout = 0;
+    Qnn_Tensor_t *gin = NULL, *gout = NULL;
+    uint32_t ngraphs = 0;
+    QnnSystemContext_GraphInfo_t *graphs = NULL;
+    char gname_copy[256];
+
+    if (g_rt.S->systemContextCreate(&sys_ctx) != QNN_SUCCESS_CODE || !sys_ctx) {
+        set_qnn_err("qnn_sysctx"); goto fail;
+    }
+    if (g_rt.S->systemContextGetBinaryInfo(sys_ctx, bin, (uint64_t)bin_sz, &bi, &bi_sz) != QNN_SUCCESS_CODE || !bi) {
+        set_qnn_err("qnn_bininfo"); goto fail;
+    }
+    if (bi->version == 1) { ngraphs = bi->contextBinaryInfoV1.numGraphs; graphs = bi->contextBinaryInfoV1.graphs; }
+    else if (bi->version == 2) { ngraphs = bi->contextBinaryInfoV2.numGraphs; graphs = bi->contextBinaryInfoV2.graphs; }
+    else if (bi->version == 3) { ngraphs = bi->contextBinaryInfoV3.numGraphs; graphs = bi->contextBinaryInfoV3.graphs; }
+    if (!ngraphs || !graphs) { set_qnn_err("qnn_nographs"); goto fail; }
+    get_graph_io(&graphs[0], &gname, &nin, &gin, &nout, &gout);
+    if (!gname || nin < 1 || nout < 1 || nout > 8 || !gin || !gout) { set_qnn_err("qnn_ginfo"); goto fail; }
+    snprintf(gname_copy, sizeof gname_copy, "%s", gname);
+    g_rt.S->systemContextFree(sys_ctx);
+    sys_ctx = NULL;
+
+    q->nin = nin; q->nout = nout;
+    q->layout.num_in = nin; q->layout.num_out = nout;
+    uint32_t total_outs[8];
+    uint64_t in_bytes = (uint64_t)tensor_nbytes(&gin[0]);
+    q->layout.in_bytes = (uint32_t)in_bytes;
+    q->layout.in_off = 0;
+    uint64_t off = multi_align(in_bytes, 4096u);
+    for (uint32_t k = 0; k < nout; k++) {
+        uint32_t nb = (uint32_t)tensor_nbytes(&gout[k]);
+        total_outs[k] = nb;
+        q->layout.out_bytes[k] = nb;
+        q->layout.out_offs[k] = off;
+        off = multi_align(off + nb, 4096u);
+    }
+    q->layout.total_bytes = off;
+    if (!qnn_ahb_alloc(&q->buf, (size_t)off, q->dline)) { set_qnn_err("qnn_alloc"); goto fail; }
+
+    if (g_rt.Q->contextCreateFromBinary(g_rt.backend, g_rt.device, NULL, bin, (uint64_t)bin_sz, &q->ctx, NULL) != QNN_SUCCESS_CODE ||
+        !q->ctx) { set_qnn_err("qnn_loadctx"); F4_LOGE("contextCreateFromBinary(%s) failed", graph_path); goto fail; }
+    if (g_rt.Q->graphRetrieve(q->ctx, gname_copy, &q->graph) != QNN_SUCCESS_CODE || !q->graph) {
+        set_qnn_err("qnn_retrieve"); F4_LOGE("graphRetrieve(%s) failed", gname_copy); goto fail;
+    }
+
+    q->in_t = (Qnn_Tensor_t *)calloc(1, sizeof(Qnn_Tensor_t));
+    q->out_t = (Qnn_Tensor_t *)calloc(nout, sizeof(Qnn_Tensor_t));
+    q->out_mh = (Qnn_MemHandle_t *)calloc(nout, sizeof(Qnn_MemHandle_t));
+    q->names = (char **)calloc(1u + nout, sizeof(char *));
+    q->dims = (uint32_t **)calloc(1u + nout, sizeof(uint32_t *));
+    q->dyns = (uint8_t **)calloc(1u + nout, sizeof(uint8_t *));
+    q->qextra = (void **)calloc(1u + nout, sizeof(void *));
+    if (!q->in_t || !q->out_t || !q->out_mh || !q->names || !q->dims || !q->dyns || !q->qextra) {
+        set_qnn_err("qnn_oom"); goto fail;
+    }
+    if (!clone_tensor(&gin[0], q->in_t, &q->names[0], &q->dims[0], &q->dyns[0], &q->qextra[0])) {
+        set_qnn_err("qnn_clone"); goto fail;
+    }
+    for (uint32_t k = 0; k < nout; k++) {
+        if (!clone_tensor(&gout[k], &q->out_t[k], &q->names[1 + k], &q->dims[1 + k], &q->dyns[1 + k], &q->qextra[1 + k])) {
+            set_qnn_err("qnn_clone"); goto fail;
+        }
+    }
+
+    int shared = (q->buf.dmabuf_fd >= 0);
+    uint32_t rank = 0, dtype = 0; uint32_t *dims = NULL;
+    if (shared) {
+        tensor_fields(q->in_t, &rank, &dims, &dtype, NULL, NULL, NULL);
+        if (!set_tensor_mem_shared(q, q->in_t, rank, dims, dtype, q->layout.in_off, &q->in_mh)) shared = 0;
+    }
+    if (shared) {
+        for (uint32_t k = 0; k < nout; k++) {
+            tensor_fields(&q->out_t[k], &rank, &dims, &dtype, NULL, NULL, NULL);
+            if (!set_tensor_mem_shared(q, &q->out_t[k], rank, dims, dtype, q->layout.out_offs[k], &q->out_mh[k])) {
+                shared = 0;
+                break;
+            }
+        }
+    }
+    if (!shared) {
+        if (q->in_mh && g_rt.Q->memDeRegister) { g_rt.Q->memDeRegister(&q->in_mh, 1); q->in_mh = NULL; }
+        for (uint32_t k = 0; k < nout; k++)
+            if (q->out_mh[k] && g_rt.Q->memDeRegister) { g_rt.Q->memDeRegister(&q->out_mh[k], 1); q->out_mh[k] = NULL; }
+        tensor_fields(q->in_t, &rank, &dims, &dtype, NULL, NULL, NULL);
+        if (!set_tensor_mem_raw(q, q->in_t, q->layout.in_off, q->layout.in_bytes)) {
+            set_qnn_err("qnn_inmem"); goto fail;
+        }
+        for (uint32_t k = 0; k < nout; k++) {
+            tensor_fields(&q->out_t[k], &rank, &dims, &dtype, NULL, NULL, NULL);
+            if (!set_tensor_mem_raw(q, &q->out_t[k], q->layout.out_offs[k], total_outs[k])) {
+                set_qnn_err("qnn_outmem"); goto fail;
+            }
+        }
+    }
+
+    if (layout) *layout = q->layout;
+    q->ready = 1;
+    pthread_mutex_unlock(&g_rt_mu);
+    free(bin);
+    F4_LOGI("loaded multi-output graph %s (%s: %u in, %u out, %llu B)", graph_path, gname_copy, nin, nout,
+            (unsigned long long)q->layout.total_bytes);
+    return q;
+
+fail:
+    if (sys_ctx) g_rt.S->systemContextFree(sys_ctx);
+    multi_unload_locked(q);
+    if (q->has_rt) { rt_release_locked(); q->has_rt = 0; }
+    qnn_ahb_free(&q->buf);
+    pthread_mutex_unlock(&g_rt_mu);
+    free(bin);
+    free(q);
+    return NULL;
+}
+
+int wl_fsr4_qnn_multi_exec(wl_fsr4_qnn_multi *q, double *out_ms) {
+    if (!q || !q->ready || !q->graph) return 0;
+    pthread_mutex_lock(&g_rt_mu);
+    double t0 = mono_ms();
+    Qnn_ErrorHandle_t qe = g_rt.Q->graphExecute(q->graph, q->in_t, 1, q->out_t, q->nout, NULL, NULL);
+    usr1_guard_exec();
+    double t1 = mono_ms();
+    pthread_mutex_unlock(&g_rt_mu);
+    if (out_ms) *out_ms = t1 - t0;
+    if (qe != QNN_SUCCESS_CODE) {
+        F4_LOGE("QnnGraph_execute(multi) failed rc=0x%llx", (unsigned long long)qe);
+        return 0;
+    }
+    return 1;
+}
+
+void *wl_fsr4_qnn_multi_ahb(const wl_fsr4_qnn_multi *q) { return q ? q->buf.ahb : NULL; }
+int wl_fsr4_qnn_multi_dmabuf_fd(const wl_fsr4_qnn_multi *q) { return q ? q->buf.dmabuf_fd : -1; }
+
+void wl_fsr4_qnn_multi_free(wl_fsr4_qnn_multi *q) {
+    if (!q) return;
+    pthread_mutex_lock(&g_rt_mu);
+    multi_unload_locked(q);
+    if (q->has_rt) { rt_release_locked(); q->has_rt = 0; }
+    pthread_mutex_unlock(&g_rt_mu);
+    qnn_ahb_free(&q->buf);
+    free(q);
+}
+
 void wl_fsr4_qnn_free(wl_fsr4_qnn *q) {
     if (!q) return;
     pthread_mutex_lock(&g_rt_mu);
@@ -2283,6 +2576,17 @@ void wl_fsr4_qnn_free(wl_fsr4_qnn *q) {
 }
 
 #else /* DD_UPSCALE_NO_ANDROID: no FastRPC, AHardwareBuffer or QNN on glibc */
+
+wl_fsr4_qnn_multi *wl_fsr4_qnn_multi_load(const char *fsr4_dir, const char *graph_path, const char *power_mode,
+                                          wl_fsr4_qnn_multi_layout *layout) {
+    (void)fsr4_dir; (void)graph_path; (void)power_mode;
+    if (layout) memset(layout, 0, sizeof *layout);
+    return NULL;
+}
+int wl_fsr4_qnn_multi_exec(wl_fsr4_qnn_multi *q, double *out_ms) { (void)q; if (out_ms) *out_ms = 0.0; return 0; }
+void *wl_fsr4_qnn_multi_ahb(const wl_fsr4_qnn_multi *q) { (void)q; return NULL; }
+int wl_fsr4_qnn_multi_dmabuf_fd(const wl_fsr4_qnn_multi *q) { (void)q; return -1; }
+void wl_fsr4_qnn_multi_free(wl_fsr4_qnn_multi *q) { (void)q; }
 
 static const char *const k_no_npu = "npu_unavailable";
 

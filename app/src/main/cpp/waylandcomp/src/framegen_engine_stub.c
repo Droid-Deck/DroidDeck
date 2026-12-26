@@ -31,9 +31,10 @@ int fge_prepare(uint32_t w, uint32_t h, VkFormat fmt) { (void)w; (void)h; (void)
 uint32_t fge_plan(uint32_t capacity, uint64_t source_frames, float presented_rate) {
     (void)capacity; (void)source_frames; (void)presented_rate; return 0;
 }
-void fge_process(VkCommandBuffer cmd, VkImage source, VkImageView source_view, uint32_t w, uint32_t h,
-                 VkFormat fmt, uint64_t sequence, uint32_t gens) {
+int fge_process(VkCommandBuffer cmd, VkImage source, VkImageView source_view, uint32_t w, uint32_t h,
+                VkFormat fmt, uint64_t sequence, uint32_t gens) {
     (void)cmd; (void)source; (void)source_view; (void)w; (void)h; (void)fmt; (void)sequence; (void)gens;
+    return 0;
 }
 int fge_generate(VkCommandBuffer cmd, uint32_t g, uint32_t count, VkImage img, VkImageView view,
                  uint32_t w, uint32_t h) {
@@ -54,6 +55,9 @@ void fge_pacer_shown(int64_t planned_ns, int64_t shown_ns) { (void)planned_ns; (
 void fge_pacer_reset(void) {}
 void fge_configure_lsfg_npu(int on, const char *dsp_dir, const char *params_dir) {
     (void)on; (void)dsp_dir; (void)params_dir;
+}
+void fge_configure_npu_fg(const char *data_dir, const char *graph_path, const char *arch) {
+    (void)data_dir; (void)graph_path; (void)arch;
 }
 int fge_lsfg_npu_active(void) { return 0; }
 uint32_t fge_lsfg_npu_frame(VkCommandBuffer cmd, VkImage source, uint32_t planned, const VkImage *images,

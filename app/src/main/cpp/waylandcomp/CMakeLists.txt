@@ -98,10 +98,13 @@ if (TARGET dxbc AND EXISTS ${DROIDDECK_FRAMEGEN_LSFG_DIR}/lsfg_engine.cpp
             ${DROIDDECK_FRAMEGEN_DDFG_DIR}/framegen.cpp
             ${DROIDDECK_FRAMEGEN_DDFG_DIR}/ddfg_vkd.cpp
             ${DROIDDECK_FRAMEGEN_DDFG_DIR}/ddfg_engine.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/../framegen/npu/npu_fg_engine.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../tools/upscale/layer/fsr4_qnn.c
     )
     target_include_directories(droiddeckwayland PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/..
             ${CMAKE_CURRENT_SOURCE_DIR}/../framegen
+            ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../tools/upscale/layer
     )
     target_compile_options(droiddeckwayland PRIVATE
             $<$<COMPILE_LANGUAGE:CXX>:-std=c++20 -fvisibility=hidden>)

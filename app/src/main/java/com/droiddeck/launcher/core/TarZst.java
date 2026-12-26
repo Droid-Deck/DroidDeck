@@ -27,6 +27,29 @@ public final class TarZst {
         }
     }
 
+    /** Extracts only the regular files for which targetFor returns a destination; other entries are skipped. */
+    public static boolean extractSelected(InputStream source, java.util.function.Function<String, File> targetFor) {
+        try (InputStream in = new ZstdCompressorInputStream(new BufferedInputStream(source, 1 << 16));
+             TarArchiveInputStream tar = new TarArchiveInputStream(in)) {
+            TarArchiveEntry entry;
+            while ((entry = tar.getNextTarEntry()) != null) {
+                if (!entry.isFile()) continue;
+                File file = targetFor.apply(entry.getName());
+                if (file == null) continue;
+                File parent = file.getParentFile();
+                if (parent != null && !parent.isDirectory()) parent.mkdirs();
+                file.delete();
+                try (OutputStream out = new FileOutputStream(file)) {
+                    FileUtils.copy(tar, out);
+                }
+            }
+            return true;
+        } catch (Exception e) {
+            Log.e(TAG, "extract selected", e);
+            return false;
+        }
+    }
+
     public static boolean extract(InputStream source, File destination) {
         destination.mkdirs();
         try (InputStream in = new ZstdCompressorInputStream(new BufferedInputStream(source, 1 << 16));

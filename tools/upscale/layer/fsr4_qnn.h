@@ -83,6 +83,24 @@ int          wl_fsr4_qnn_exec_offsets_zc(wl_fsr4_qnn *q, int slot,
                                          uint64_t in_off, uint32_t in_bytes,
                                          uint64_t out_off, uint32_t out_bytes,
                                          int zero_copy, double *out_ms);
+
+// One-input, multi-output graph from a precompiled QNN context binary. The shared buffer holds the input at
+// layout.in_off and each output at layout.out_offs[k]; the caller imports its dma-buf or AHB for the GPU.
+typedef struct {
+    uint32_t num_in, num_out;
+    uint32_t in_bytes;
+    uint64_t in_off;
+    uint32_t out_bytes[8];
+    uint64_t out_offs[8];
+    uint64_t total_bytes;
+} wl_fsr4_qnn_multi_layout;
+typedef struct wl_fsr4_qnn_multi wl_fsr4_qnn_multi;
+wl_fsr4_qnn_multi *wl_fsr4_qnn_multi_load(const char *fsr4_dir, const char *graph_path, const char *power_mode,
+                                          wl_fsr4_qnn_multi_layout *layout);
+int   wl_fsr4_qnn_multi_exec(wl_fsr4_qnn_multi *q, double *out_ms);
+void *wl_fsr4_qnn_multi_ahb(const wl_fsr4_qnn_multi *q);
+int   wl_fsr4_qnn_multi_dmabuf_fd(const wl_fsr4_qnn_multi *q);
+void  wl_fsr4_qnn_multi_free(wl_fsr4_qnn_multi *q);
 // CPU copy of bytes from src_off to dst_off inside the shared buffer, for the GPU or NPU to read next: inside a dma-buf
 // CPU access bracket (DMA_BUF_IOCTL_SYNC start/end), the source lines are invalidated first (a device wrote them) and
 // the copy is cleaned to memory. 0 = no mapping, out of range, or the bracket failed (the copy is not to be used).

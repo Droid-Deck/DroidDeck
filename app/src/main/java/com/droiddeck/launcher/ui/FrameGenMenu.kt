@@ -21,6 +21,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableIntStateOf
@@ -54,7 +55,9 @@ import com.droiddeck.launcher.gpu.FrameGen
 import com.droiddeck.launcher.gpu.Lossless
 import com.droiddeck.launcher.gpu.LosslessInstall
 import com.droiddeck.launcher.gpu.LsfgNpu
+import com.droiddeck.launcher.gpu.NpuFgGraph
 import com.droiddeck.launcher.session.SessionState
+import com.droiddeck.launcher.session.UpscaleComponent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -109,6 +112,9 @@ internal fun FrameGenMenu(
                 }
             }
         }
+        if (it.engine == FrameGen.ENGINE_NPU && !NpuFgGraph.ready(context.applicationContext)) {
+            NpuFgGraph.ensure(context.applicationContext)
+        }
         pickMode(it.copy(npu = mode.npu, npuHudHold = mode.npuHudHold))
     }
     val need = stringResource(if (lossless.installing) R.string.lsfg_installing else R.string.lsfg_needs_steam)
@@ -136,7 +142,22 @@ internal fun FrameGenMenu(
         FrameGen.setLsfgModel(context, model)
         onLsfgFlowScale()
     }
-    val engines = listOf(FrameGen.ENGINE_LSFG to "LSFG", FrameGen.ENGINE_DDFG to "DDFG", FrameGen.ENGINE_ZEROFG to "ZeroFG")
+    val npuFgApp = context.applicationContext
+    val npuFgSupported = remember { runCatching { UpscaleComponent.npuArch() != null }.getOrDefault(false) }
+    val npuFgState by NpuFgGraph.state.collectAsState()
+    LaunchedEffect(Unit) { NpuFgGraph.refresh(npuFgApp) }
+    LaunchedEffect(selectedEngine) {
+        if (selectedEngine == FrameGen.ENGINE_NPU) NpuFgGraph.ensure(npuFgApp)
+    }
+    LaunchedEffect(npuFgState) {
+        if (selectedEngine == FrameGen.ENGINE_NPU && npuFgState is NpuFgGraph.State.Ready) onPick(mode)
+    }
+    val engines = buildList {
+        add(FrameGen.ENGINE_LSFG to "LSFG")
+        add(FrameGen.ENGINE_DDFG to "DDFG")
+        add(FrameGen.ENGINE_ZEROFG to "ZeroFG")
+        if (npuFgSupported || mode.engine == FrameGen.ENGINE_NPU) add(FrameGen.ENGINE_NPU to stringResource(R.string.frame_gen_engine_npu))
+    }
 
     if (legacyButtons) {
         val options = buildList {
@@ -145,6 +166,7 @@ internal fun FrameGenMenu(
             (2..4).forEach { add(FrameGen.Mode(FrameGen.ENGINE_ZEROFG, it)) }
             (2..4).forEach { add(FrameGen.Mode(FrameGen.ENGINE_LSFG, it)) }
             FrameGen.ADAPTIVE_TARGETS.forEach { add(FrameGen.Mode(FrameGen.ENGINE_LSFG, target = it)) }
+            if (npuFgSupported || mode.engine == FrameGen.ENGINE_NPU) (2..4).forEach { add(FrameGen.Mode(FrameGen.ENGINE_NPU, it)) }
         }
         Column(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, bottom = 8.dp)) {
             options.forEachIndexed { index, option ->
@@ -174,6 +196,7 @@ internal fun FrameGenMenu(
                     modifier = Modifier.padding(top = 6.dp),
                 )
             }
+            if (selectedEngine == FrameGen.ENGINE_NPU) NpuFgStatus(npuFgState)
             if (gameProfileId != null) {
                 val resetGame = onResetGame
                 OutlinedButton(
@@ -331,6 +354,7 @@ internal fun FrameGenMenu(
         if (selectedEngine == FrameGen.ENGINE_LSFG) {
             LsfgSettings(mode, pickMode, flowPercent, pickFlow, lossless.ready, npu, lsfgModel, pickModel, listLayout, sessionHost)
         }
+        if (selectedEngine == FrameGen.ENGINE_NPU) NpuFgStatus(npuFgState)
 
         if (sessionHost == null && selectedEngine == FrameGen.ENGINE_LSFG && !lossless.ready) {
             Text(need, color = colors.onSurfaceVariant,
@@ -358,6 +382,23 @@ internal fun FrameGenMenu(
             }
         }
     }
+}
+
+@Composable
+private fun NpuFgStatus(state: NpuFgGraph.State) {
+    val text = when (state) {
+        NpuFgGraph.State.Ready -> return
+        is NpuFgGraph.State.Downloading -> stringResource(R.string.npu_fg_downloading, (state.progress * 100).toInt())
+        is NpuFgGraph.State.Failed -> stringResource(R.string.npu_fg_failed)
+        NpuFgGraph.State.Missing -> stringResource(R.string.npu_fg_missing)
+    }
+    Text(
+        text,
+        color = if (state is NpuFgGraph.State.Failed) LocalPalette.current.warning
+        else MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.bodySmall,
+        modifier = Modifier.padding(top = 6.dp),
+    )
 }
 
 @Composable

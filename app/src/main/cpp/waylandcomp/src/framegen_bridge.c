@@ -41,6 +41,7 @@ static _Atomic int   g_lsfg_npu_hud_hold;
 static _Atomic int   g_t2_on, g_t2_said;
 static _Atomic int   g_t2_rot;
 static char *g_npu_dsp_dir, *g_npu_params_dir;
+static char *g_npu_fg_dir, *g_npu_fg_path, *g_npu_fg_arch;
 static unsigned g_lsfg_game, g_applied_lsfg_game;
 static float g_flow = 0.8f, g_refresh_hz;
 static _Atomic int   g_flow_gen;
@@ -56,7 +57,7 @@ static VkQueue g_queue;
 static uint32_t g_qfam;
 static _Atomic int g_dev_ready, g_dev_lost;
 static int g_features_enabled;
-static _Atomic int g_caps_lsfg_ok, g_caps_ddfg_ok, g_caps_zero_ok;
+static _Atomic int g_caps_lsfg_ok, g_caps_ddfg_ok, g_caps_zero_ok, g_caps_npu_ok;
 static VkPhysicalDeviceMemoryProperties g_memprops;
 static struct {
     PFN_vkCreateImage CreateImage;
@@ -189,7 +190,8 @@ void vkp_framegen_real_shown(int64_t planned_ns, int64_t shown_ns) { fge_pacer_s
 
 
 void vkp_framegen_set_engine(int kind) {
-    if (kind != VKP_FG_ENGINE_LSFG && kind != VKP_FG_ENGINE_DDFG && kind != VKP_FG_ENGINE_ZEROFG) kind = VKP_FG_ENGINE_LSFG;
+    if (kind != VKP_FG_ENGINE_LSFG && kind != VKP_FG_ENGINE_DDFG && kind != VKP_FG_ENGINE_ZEROFG &&
+        kind != VKP_FG_ENGINE_NPU) kind = VKP_FG_ENGINE_LSFG;
     atomic_store(&g_kind, kind);
     atomic_store(&g_failed_kind, -1);
     atomic_store(&g_cfg_dirty, 1);
@@ -246,6 +248,18 @@ static int replace_text(char **slot, const char *text) {
     free(*slot);
     *slot = text ? strdup(text) : NULL;
     return 1;
+}
+
+void vkp_framegen_set_npu_fg(const char *data_dir, const char *graph_path, const char *arch) {
+    pthread_mutex_lock(&g_lock);
+    int changed = replace_text(&g_npu_fg_dir, data_dir);
+    changed |= replace_text(&g_npu_fg_path, graph_path);
+    changed |= replace_text(&g_npu_fg_arch, arch);
+    pthread_mutex_unlock(&g_lock);
+    if (changed) {
+        atomic_fetch_add(&g_cache_gen, 1);
+        atomic_store(&g_cfg_dirty, 1);
+    }
 }
 
 void vkp_framegen_set_lsfg_npu(int on, const char *dsp_dir, const char *params_dir) {
@@ -317,7 +331,8 @@ static void mark_failed(int kind, int cache_gen, int flow_gen) {
 int vkp_framegen_problem(void) {
     if (!atomic_load(&g_dev_ready)) return -1;
     int kind = atomic_load(&g_kind);
-    int caps_ok = kind == VKP_FG_ENGINE_ZEROFG ? atomic_load(&g_caps_zero_ok) :
+    int caps_ok = kind == VKP_FG_ENGINE_NPU ? atomic_load(&g_caps_npu_ok) :
+                  kind == VKP_FG_ENGINE_ZEROFG ? atomic_load(&g_caps_zero_ok) :
                   kind == VKP_FG_ENGINE_DDFG ? atomic_load(&g_caps_ddfg_ok) :
                   atomic_load(&g_caps_lsfg_ok);
     if (!caps_ok) return 1;
@@ -361,16 +376,18 @@ void vkp_framegen_device_ready(VkDevice dev, VkQueue queue, uint32_t qfam, int f
     atomic_store(&g_caps_lsfg_ok, fge_caps_ok(VKP_FG_ENGINE_LSFG));
     atomic_store(&g_caps_ddfg_ok, fge_caps_ok(VKP_FG_ENGINE_DDFG));
     atomic_store(&g_caps_zero_ok, fge_caps_ok(VKP_FG_ENGINE_ZEROFG));
+    atomic_store(&g_caps_npu_ok, fge_caps_ok(VKP_FG_ENGINE_NPU));
     atomic_store(&g_dev_lost, 0);
     g_submitted_since_ready = 0;
     g_run_pending = 0;
     g_generated_at_ready = g_total_generated;
     atomic_store(&g_dev_ready,
         vk.CreateImage && vk.CreateImageView && vk.CmdPipelineBarrier);
-    FGLOG("engines ready on compositor device: LSFG %s, DD-FG %s, ZeroFG %s",
+    FGLOG("engines ready on compositor device: LSFG %s, DD-FG %s, ZeroFG %s, NPU %s",
           fge_caps_ok(VKP_FG_ENGINE_LSFG) ? "available" : "unavailable",
           fge_caps_ok(VKP_FG_ENGINE_DDFG) ? "available" : "unavailable",
-          fge_caps_ok(VKP_FG_ENGINE_ZEROFG) ? "available" : "unavailable");
+          fge_caps_ok(VKP_FG_ENGINE_ZEROFG) ? "available" : "unavailable",
+          fge_caps_ok(VKP_FG_ENGINE_NPU) ? "available" : "unavailable");
 }
 
 // The compositor reports one loss twice: when it happens and again while releasing the lost device.
@@ -484,7 +501,8 @@ static int engine_usable(void) {
     int kind = atomic_load(&g_kind);
     int ready = atomic_load(&g_dev_ready);
     int lost = atomic_load(&g_dev_lost);
-    int caps_ok = kind == VKP_FG_ENGINE_ZEROFG ? atomic_load(&g_caps_zero_ok) :
+    int caps_ok = kind == VKP_FG_ENGINE_NPU ? atomic_load(&g_caps_npu_ok) :
+                  kind == VKP_FG_ENGINE_ZEROFG ? atomic_load(&g_caps_zero_ok) :
                   kind == VKP_FG_ENGINE_DDFG ? atomic_load(&g_caps_ddfg_ok) :
                   atomic_load(&g_caps_lsfg_ok);
     return ready && !lost && caps_ok && !start_failed_for(kind);
@@ -526,27 +544,33 @@ int vkp_framegen_extra_images(void) {
 
 static int ensure_engine(int kind) {
     const int cur_cache_gen = atomic_load(&g_cache_gen);
-    if (g_engine_ok && g_engine_kind == kind && (kind != VKP_FG_ENGINE_LSFG || g_engine_cache_gen == cur_cache_gen))
+    if (g_engine_ok && g_engine_kind == kind &&
+        ((kind != VKP_FG_ENGINE_LSFG && kind != VKP_FG_ENGINE_NPU) || g_engine_cache_gen == cur_cache_gen))
         return 1;
     if (start_failed_for(kind)) return 0;
     if (g_engine_ok) {
         if (!destroy_ring()) return 0;
         fge_stop(); g_engine_ok = 0; g_engine_kind = -1; g_t2_active = 0;
     }
-    char *path = NULL;
+    char *path = NULL, *npu_dir = NULL, *npu_graph = NULL, *npu_arch = NULL;
     int cache_gen, flow_gen;
     pthread_mutex_lock(&g_lock);
     cache_gen = atomic_load(&g_cache_gen);
     flow_gen = atomic_load(&g_flow_gen);
     if (g_cache_path) path = strdup(g_cache_path);
+    if (g_npu_fg_dir) npu_dir = strdup(g_npu_fg_dir);
+    if (g_npu_fg_path) npu_graph = strdup(g_npu_fg_path);
+    if (g_npu_fg_arch) npu_arch = strdup(g_npu_fg_arch);
     pthread_mutex_unlock(&g_lock);
     if (kind == VKP_FG_ENGINE_LSFG && !path) {
         FGLOG("LSFG Native can't start: no shader cache from Lossless.dll");
         mark_failed(kind, cache_gen, flow_gen);
         return 0;
     }
-    int r = fge_start(kind, path);
+    if (kind == VKP_FG_ENGINE_NPU) fge_configure_npu_fg(npu_dir, npu_graph, npu_arch);
+    int r = fge_start(kind, kind == VKP_FG_ENGINE_NPU ? NULL : path);
     free(path);
+    free(npu_dir); free(npu_graph); free(npu_arch);
     if (r != 0) {
         FGLOG("%s failed to start on the compositor's driver; frame generation stays off",
               fge_engine_name(kind));
@@ -780,7 +804,8 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
         g_planned = shown = n_gen;
         for (uint32_t g = 0; g < n_gen; g++) gens[g] = g_ring[g].img;
     } else {
-        fge_process(cmd, scene, scene_view, (uint32_t)w, (uint32_t)h, fmt, planning_sequence, n_gen);
+        if (fge_process(cmd, scene, scene_view, (uint32_t)w, (uint32_t)h, fmt, planning_sequence, n_gen) != 0)
+            return -1;
         g_run_pending = 1;
         for (uint32_t g = 0; g < n_gen; g++) {
             if (!fge_generate(cmd, g, n_gen, g_ring[g].img, g_ring[g].view, (uint32_t)w, (uint32_t)h)
