@@ -77,13 +77,24 @@ static int g_display_stub;
 static int g_loop_stub;
 static int g_fallback_accept;
 static int g_fallback_token;
+static int g_reject_controls;
+static uint32_t g_text_generation;
+static uint32_t g_target_epoch;
+static uint32_t g_target_serial;
+static int g_target_live = 1;
+static int g_dispatch_bumps_generation;
+static int g_dispatch_count;
 static int g_hdr_count;
+static int g_delete_count;
 static int g_mirror_count, g_mirror_capture;
 
-int text_input_host_commit(const char *u, size_t n)
+int text_input_host_commit(const char *u, size_t n, uint32_t generation, uint32_t target_epoch, int hardware)
 {
+    (void)generation; (void)target_epoch; (void)hardware;
     struct ev *e;
     if (n == 3 && memcmp(u, "x11", 3) == 0)
+        return 0;
+    if (g_reject_controls && n == 1 && u[0] == '\\n')
         return 0;
     if (g_n >= 32 || n >= sizeof(g_ev[0].text))
         return 0;
@@ -100,10 +111,11 @@ void text_input_host_preedit(const char *u, size_t n, int a, int b)
     (void)u; (void)n; (void)a; (void)b;
 }
 
-void text_input_host_delete(int a, int b) { (void)a; (void)b; }
+void text_input_host_delete(int a, int b, uint32_t generation, uint32_t target_epoch) { (void)a; (void)b; (void)generation; (void)target_epoch; g_delete_count++; }
 void clipboard_host_text(char *u, size_t n) { (void)n; free(u); }
-int droiddeck_on_text_input_fallback(const char *u, int n, int token)
+int droiddeck_on_text_input_fallback(const char *u, int n, int token, uint32_t generation, int hardware)
 {
+    (void)generation; (void)hardware;
     if (!g_fallback_accept) return 0;
     if (n == 3 && memcmp(u, "x11", 3) == 0) {
         g_fallback_token = token;
@@ -116,6 +128,26 @@ int droiddeck_on_text_input_fallback(const char *u, int n, int token)
 int droiddeck_key_is_down(uint32_t k)
 {
     return k < KEY_CNT && g_native_key_down[k];
+}
+
+uint32_t text_input_generation(void)
+{
+    return g_text_generation;
+}
+
+uint32_t droiddeck_ime_target_epoch(void)
+{
+    return g_target_epoch;
+}
+
+uint32_t droiddeck_ime_target_serial(void)
+{
+    return g_target_serial;
+}
+
+int text_input_target_is_live(void)
+{
+    return g_target_live;
 }
 
 void droiddeck_inject_key(uint32_t k, int s)
@@ -133,6 +165,8 @@ void droiddeck_inject_key(uint32_t k, int s)
 
 void droiddeck_dispatch_pending_input(void)
 {
+    g_dispatch_count++;
+    if (g_dispatch_bumps_generation) g_text_generation++;
     if (!g_pending_raw_release) return;
     droiddeck_inject_key(g_pending_raw_release, 0);
     g_pending_raw_release = 0;
@@ -284,14 +318,14 @@ int main(void)
     droiddeck_host_text_input_fallback_complete(g_fallback_token, DROIDDECK_TEXT_NOT_DELIVERED);
     droiddeck_host_text_commit("resume", 6);
     CHECK(on_wake(g_wake[0], 0, NULL) == 0);
-    CHECK(g_n == saved + 14);
+    CHECK(g_n == saved + 13);
     CHECK(g_ev[saved + 2].a == KEY_LEFTCTRL && g_ev[saved + 2].b == 1);
     CHECK(g_ev[saved + 3].a == KEY_A && g_ev[saved + 3].b == 1);
     CHECK(g_ev[saved + 5].a == KEY_LEFTCTRL && g_ev[saved + 5].b == 0);
     CHECK(g_ev[saved + 6].kind == 1 && strcmp(g_ev[saved + 6].text, "discard") == 0);
     CHECK(g_ev[saved + 7].a == 32u && g_ev[saved + 7].b == 1);
     CHECK(g_ev[saved + 9].kind == 1 && strcmp(g_ev[saved + 9].text, "held") == 0);
-    CHECK(g_ev[saved + 13].kind == 1 && strcmp(g_ev[saved + 13].text, "resume") == 0);
+    CHECK(g_ev[saved + 12].kind == 1 && strcmp(g_ev[saved + 12].text, "resume") == 0);
     CHECK(g_head == NULL && g_tail == NULL);
     for (int pending = 0; pending <= 1; ++pending) {
         g_n = 0;
@@ -349,6 +383,15 @@ int main(void)
         CHECK(!droiddeck_key_is_down(key));
     }
 
+    droiddeck_inject_key(KEY_LEFTCTRL, 0);
+    droiddeck_inject_key(KEY_RIGHTCTRL, 0);
+    g_n = 0;
+    g_dispatch_count = 0;
+    droiddeck_host_select_game_field(0);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_dispatch_count == 1);
+    CHECK(g_n == 4);
+
     for (int held = 0; held <= 1; ++held) {
         g_n = 0;
         if (held) {
@@ -372,11 +415,22 @@ int main(void)
         droiddeck_host_key(KEY_ENTER, 0);
         droiddeck_host_text_input_fallback_complete(g_fallback_token, DROIDDECK_TEXT_NOT_DELIVERED);
         CHECK(on_wake(g_wake[0], 0, NULL) == 0);
-        CHECK(g_n == (held ? 6 : 5));
+        CHECK(g_n == (held ? 8 : 9));
         CHECK(g_ev[0].a == KEY_LEFTCTRL && g_ev[0].b == 1);
-        if (held) CHECK(g_ev[1].a == KEY_ENTER && g_ev[1].b == 0);
+        if (held) {
+            CHECK(g_ev[1].a == KEY_ENTER && g_ev[1].b == 0);
+            CHECK(g_ev[2].a == KEY_KPENTER && g_ev[2].b == 1);
+            CHECK(g_ev[3].a == KEY_KPENTER && g_ev[3].b == 0);
+        } else {
+            CHECK(g_ev[1].a == KEY_ENTER && g_ev[1].b == 1);
+            CHECK(g_ev[2].a == KEY_ENTER && g_ev[2].b == 0);
+            CHECK(g_ev[3].a == KEY_KPENTER && g_ev[3].b == 1);
+            CHECK(g_ev[4].a == KEY_KPENTER && g_ev[4].b == 0);
+        }
         CHECK(g_ev[g_n - 4].a == KEY_LEFTCTRL && g_ev[g_n - 4].b == 0);
         CHECK(g_ev[g_n - 3].kind == 1 && strcmp(g_ev[g_n - 3].text, "later") == 0);
+        for (int i = 0; i < g_n - 3; i++)
+            CHECK(!(g_ev[i].kind == 1 && strcmp(g_ev[i].text, "\\r") == 0));
         CHECK(g_ev[g_n - 2].a == KEY_ENTER && g_ev[g_n - 2].b == 1);
         CHECK(g_ev[g_n - 1].a == KEY_ENTER && g_ev[g_n - 1].b == 0);
         CHECK(!droiddeck_key_is_down(KEY_ENTER) && !droiddeck_key_is_down(KEY_LEFTCTRL));
@@ -464,6 +518,312 @@ int main(void)
     CHECK(g_ev[0].kind == 1 && strcmp(g_ev[0].text, "next") == 0);
     CHECK(g_ev[1].a == KEY_ENTER && g_ev[1].b == 1);
     CHECK(g_ev[2].a == KEY_ENTER && g_ev[2].b == 0);
+
+    g_n = 0;
+    g_dispatch_bumps_generation = 1;
+    droiddeck_host_text_commit_and_submit("wayland", 7);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 0);
+    CHECK(g_head == NULL && g_tail == NULL);
+    g_dispatch_bumps_generation = 0;
+
+    g_n = 0;
+    g_fallback_accept = 1;
+    g_text_generation = 1;
+    droiddeck_host_text_commit("x11", 3);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_fallback_token > 0);
+    int stale_token = g_fallback_token;
+    droiddeck_host_text_commit("stale", 5);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    g_text_generation = 2;
+    droiddeck_host_text_input_fallback_complete(stale_token, DROIDDECK_TEXT_UNRESOLVED);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    droiddeck_host_text_input_fallback_complete(stale_token, DROIDDECK_TEXT_NOT_DELIVERED);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 0);
+    CHECK(g_head == NULL && g_tail == NULL);
+
+    /* A text posted for one recipient keeps that recipient even if focus moves before first deferral. */
+    g_n = 0;
+    g_fallback_accept = 1;
+    g_text_generation = 10;
+    droiddeck_host_text_commit("x11", 3);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_fallback_token > 0);
+    int queued_token = g_fallback_token;
+    droiddeck_host_text_commit("late", 4);
+    g_text_generation = 11;
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 0);
+    droiddeck_host_text_input_fallback_complete(queued_token, DROIDDECK_TEXT_NOT_DELIVERED);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 0);
+    CHECK(g_head == NULL && g_tail == NULL);
+
+    /* A non-deferred commit also drops when the recipient moves before it is delivered. */
+    g_n = 0;
+    g_fallback_accept = 0;
+    g_text_generation = 12;
+    droiddeck_host_text_commit("drift", 5);
+    g_text_generation = 13;
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 0);
+
+    /* An ordered key posted for one recipient is dropped after that recipient changes. */
+    g_n = 0;
+    g_fallback_accept = 0;
+    g_text_generation = 20;
+    droiddeck_host_key(KEY_ENTER, 1);
+    g_text_generation = 21;
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 0);
+
+    /* A release for a key whose press was delivered is still sent so no key sticks down. */
+    g_n = 0;
+    g_text_generation = 22;
+    droiddeck_host_key(KEY_ENTER, 1);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 1 && droiddeck_key_is_down(KEY_ENTER));
+    droiddeck_host_key(KEY_ENTER, 0);
+    g_text_generation = 23;
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 2 && !droiddeck_key_is_down(KEY_ENTER));
+
+    /* Submit cleanup only removes submits queued by the same input action batch. */
+    g_n = 0;
+    g_fallback_accept = 1;
+    g_text_generation = 40;
+    droiddeck_host_text_commit_from("x11", 3, 40, 7);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_fallback_token > 0);
+    int failed_token = g_fallback_token;
+    droiddeck_host_text_commit_from("\\r", 1, 40, 8);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0 && g_n == 0);
+    droiddeck_host_text_input_fallback_complete(failed_token, DROIDDECK_TEXT_NOT_DELIVERED);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 1 && g_ev[0].kind == 1 && strcmp(g_ev[0].text, "\\r") == 0);
+
+    g_n = 0;
+    droiddeck_host_text_commit_from("x11", 3, 40, 9);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_fallback_token > 0);
+    failed_token = g_fallback_token;
+    droiddeck_host_text_commit_from("\\r", 1, 40, 9);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0 && g_n == 0);
+    droiddeck_host_text_input_fallback_complete(failed_token, DROIDDECK_TEXT_NOT_DELIVERED);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0 && g_n == 0);
+
+    /* A queued select/copy command is dropped after its recipient changes. */
+    g_n = 0;
+    g_fallback_accept = 0;
+    g_text_generation = 30;
+    droiddeck_host_select_game_field(1);
+    g_text_generation = 31;
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 0);
+
+    /* A deferred ordered key is dropped when mapping changes the live target without a generation change. */
+    g_n = 0;
+    g_fallback_accept = 0;
+    g_text_generation = 50;
+    g_target_epoch = 5;
+    droiddeck_host_key(KEY_ENTER, 1);
+    g_target_epoch = 6;
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 0);
+
+    /* A queued select/copy command is also dropped when only the live target changes. */
+    g_n = 0;
+    g_text_generation = 51;
+    g_target_epoch = 7;
+    droiddeck_host_select_game_field(0);
+    g_target_epoch = 8;
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 0);
+
+    /* A direct commit-and-submit skips Enter when mapping changes the live target. */
+    g_n = 0;
+    g_fallback_accept = 0;
+    g_text_generation = 60;
+    g_target_epoch = 10;
+    droiddeck_host_text_commit_and_submit("wayland", 7);
+    g_target_epoch = 11;
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 0);
+
+    /* A fallback commit-and-submit skips Enter when the live target changed while pending. */
+    g_n = 0;
+    g_fallback_accept = 1;
+    g_text_generation = 62;
+    g_target_epoch = 20;
+    droiddeck_host_text_commit_and_submit("x11", 3);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_fallback_token > 0);
+    int submit_token = g_fallback_token;
+    g_target_epoch = 21;
+    droiddeck_host_text_input_fallback_complete(submit_token, DROIDDECK_TEXT_DELIVERED);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 0);
+
+    /* An ordered release does not end a physical hold that blocked its press. */
+    g_n = 0;
+    g_fallback_accept = 0;
+    g_text_generation = 61;
+    g_target_epoch = 12;
+    droiddeck_inject_key(KEY_ENTER, 1);
+    CHECK(g_n == 1 && droiddeck_key_is_down(KEY_ENTER));
+    g_n = 0;
+    droiddeck_host_key(KEY_ENTER, 1);
+    droiddeck_host_key(KEY_ENTER, 0);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 0 && droiddeck_key_is_down(KEY_ENTER));
+    droiddeck_inject_key(KEY_ENTER, 0);
+
+    /* Cleanup keeps scanning past a foreign action's control message for its own submit. */
+    g_n = 0;
+    g_fallback_accept = 1;
+    g_text_generation = 70;
+    droiddeck_host_text_commit_from("x11", 3, 70, 11);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_fallback_token > 0);
+    int submit_token2 = g_fallback_token;
+    droiddeck_host_text_commit_from("\\t", 1, 70, 0);
+    droiddeck_host_text_commit_from("\\r", 1, 70, 11);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0 && g_n == 0);
+    droiddeck_host_text_input_fallback_complete(submit_token2, DROIDDECK_TEXT_NOT_DELIVERED);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 1 && g_ev[0].kind == 1 && strcmp(g_ev[0].text, "\t") == 0);
+
+    /* A failed composition frame also suppresses the same batch's queued Tab. */
+    g_n = 0;
+    g_fallback_accept = 1;
+    g_text_generation = 75;
+    g_target_epoch = 40;
+    droiddeck_host_text_commit_from("x11", 3, 75, 33);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_fallback_token > 0);
+    int tab_token = g_fallback_token;
+    droiddeck_host_text_commit_from("\t", 1, 75, 33);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    droiddeck_host_text_input_fallback_complete(tab_token, DROIDDECK_TEXT_NOT_DELIVERED);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 0);
+
+    /* A deletion queued for one live target is dropped when mapping changes the target. */
+    g_delete_count = 0;
+    g_text_generation = 71;
+    g_target_epoch = 30;
+    droiddeck_host_text_delete(1, 0);
+    g_target_epoch = 31;
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_delete_count == 0);
+    g_text_generation = 72;
+    g_target_epoch = 32;
+    droiddeck_host_text_delete(0, 1);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_delete_count == 1);
+
+    /* A second keyboard's tagged press does not release a key held by another source. */
+    g_n = 0;
+    g_fallback_accept = 0;
+    g_text_generation = 80;
+    g_target_epoch = 50;
+    droiddeck_host_key(KEY_ENTER, 1);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 1 && droiddeck_key_is_down(KEY_ENTER));
+    g_n = 0;
+    droiddeck_host_key_from_epoch(KEY_ENTER, 1, 80, 50, 7);
+    droiddeck_host_key_from_epoch(KEY_ENTER, 0, 80, 50, 7);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 0 && droiddeck_key_is_down(KEY_ENTER));
+    droiddeck_host_key(KEY_ENTER, 0);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 1 && !droiddeck_key_is_down(KEY_ENTER));
+
+    /* Only the tagged press that engaged the key owns its release. */
+    g_n = 0;
+    droiddeck_host_key_from_epoch(KEY_TAB, 1, 80, 50, 11);
+    droiddeck_host_key_from_epoch(KEY_TAB, 1, 80, 50, 12);
+    droiddeck_host_key_from_epoch(KEY_TAB, 0, 80, 50, 12);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 1 && droiddeck_key_is_down(KEY_TAB));
+    droiddeck_host_key_from_epoch(KEY_TAB, 0, 80, 50, 11);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 2 && !droiddeck_key_is_down(KEY_TAB));
+
+    /* A hardware tagged control press is dropped when only the live key target changes. */
+    g_n = 0;
+    g_target_live = 1;
+    droiddeck_host_key_from_epoch_hardware(KEY_ENTER, 1, 80, 50, 13, 1);
+    g_target_live = 0;
+    droiddeck_host_key_from_epoch_hardware(KEY_ENTER, 0, 80, 50, 13, 1);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 0 && !droiddeck_key_is_down(KEY_ENTER));
+
+    /* Software tagged controls keep working without a live text target when identity matches. */
+    g_n = 0;
+    g_text_generation = 81;
+    g_target_epoch = 51;
+    g_target_live = 0;
+    droiddeck_host_key_from_epoch(KEY_ENTER, 1, 81, 51, 14);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 1 && droiddeck_key_is_down(KEY_ENTER));
+    droiddeck_host_key_from_epoch(KEY_ENTER, 0, 81, 51, 14);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 2 && !droiddeck_key_is_down(KEY_ENTER));
+    g_target_live = 1;
+
+    /* Queued selection and legacy keys stop when the receiving raw target changes. */
+    g_n = 0;
+    g_text_generation = 101;
+    g_target_epoch = 70;
+    g_target_serial = 5;
+    droiddeck_host_select_game_field(0);
+    g_target_serial = 6;
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 0);
+    g_n = 0;
+    droiddeck_host_key(KEY_ENTER, 1);
+    g_target_serial = 7;
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 0 && !droiddeck_key_is_down(KEY_ENTER));
+    g_target_serial = 0;
+
+    /* Dropping a physical text frame discards its same-batch queued submit. */
+    g_n = 0;
+    g_fallback_accept = 0;
+    g_text_generation = 103;
+    g_target_epoch = 72;
+    g_target_serial = 0;
+    droiddeck_host_text_commit_from_epoch_hardware("x11", 3, 103, 72, 9, 1);
+    droiddeck_host_text_commit_from_epoch_hardware("\\r", 1, 103, 72, 9, 1);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 0);
+
+    /* A software control with no Wayland receiver falls back to ordered raw keys. */
+    g_n = 0;
+    g_text_generation = 102;
+    g_target_epoch = 71;
+    g_target_serial = 8;
+    g_reject_controls = 1;
+    droiddeck_host_text_control_from_epoch("\\n", 1, 102, 71, 0);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 2 && g_ev[0].a == KEY_ENTER && g_ev[0].b == 1 &&
+          g_ev[1].a == KEY_ENTER && g_ev[1].b == 0);
+    g_reject_controls = 0;
+    g_target_serial = 0;
+
+    /* Desktop-only selection still runs when no text target is live. */
+    g_n = 0;
+    g_text_generation = 90;
+    g_target_epoch = 60;
+    g_target_live = 0;
+    droiddeck_host_select_game_field(0);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 4);
+    CHECK(g_ev[1].a == KEY_A && g_ev[1].b == 1);
+    g_target_live = 1;
 
     close(g_wake[0]);
     close(g_wake[1]);

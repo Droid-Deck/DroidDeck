@@ -73,6 +73,10 @@ static void constraints_focus_entered(struct wl_resource *target, struct wl_clie
     (void)target; (void)client;
 }
 static void droiddeck_text_input_refocus(void) {}
+static void text_input_begin_state_transition(void) {}
+static void text_input_end_state_transition(void) {}
+static void note_key_target(void) {}
+static void note_ime_target(void) {}
 static void pen_log_target(void) {}
 static struct surface *dying;
 static void wl_display_flush_clients(struct wl_display *display) {

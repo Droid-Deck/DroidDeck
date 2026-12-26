@@ -708,6 +708,63 @@ static int g_nkbs;
 static uint32_t g_mods_depressed, g_mods_locked;
 static uint32_t g_mod_keys_held;
 static uint8_t g_keys_down[0x300 / 8];
+static uint8_t g_keys_orphaned[0x300 / 8];
+static int g_host_key_injecting;
+
+struct key_client_hold {
+    struct wl_client *client;
+    struct wl_list link;
+    struct wl_listener destroy;
+    uint8_t down[sizeof(g_keys_down)];
+};
+static struct wl_list g_key_client_holds;
+
+static void on_key_client_destroyed(struct wl_listener *l, void *data) {
+    (void)data;
+    struct key_client_hold *hold = wl_container_of(l, hold, destroy);
+    for (size_t i = 0; i < sizeof(hold->down); i++) g_keys_orphaned[i] |= hold->down[i];
+    wl_list_remove(&hold->link);
+    wl_list_remove(&hold->destroy.link);
+    free(hold);
+}
+
+static void note_key_owner(struct wl_client *client, uint32_t evdev, int pressed) {
+    if (evdev >= sizeof(g_keys_down) * 8) return;
+    uint8_t bit = (uint8_t)(1u << (evdev & 7));
+    if (!pressed) {
+        struct key_client_hold *hold;
+        wl_list_for_each(hold, &g_key_client_holds, link)
+            if (hold->client) hold->down[evdev >> 3] &= (uint8_t)~bit;
+        return;
+    }
+    if (!client) return;
+    g_keys_orphaned[evdev >> 3] &= (uint8_t)~bit;
+    struct key_client_hold *hold;
+    wl_list_for_each(hold, &g_key_client_holds, link) {
+        if (hold->client == client) {
+            hold->down[evdev >> 3] |= bit;
+            return;
+        }
+    }
+    hold = calloc(1, sizeof(*hold));
+    if (!hold) return;
+    hold->client = client;
+    wl_list_init(&hold->link);
+    wl_list_insert(g_key_client_holds.prev, &hold->link);
+    hold->destroy.notify = on_key_client_destroyed;
+    wl_client_add_destroy_listener(client, &hold->destroy);
+    hold->down[evdev >> 3] |= bit;
+}
+
+static struct wl_client *key_hold_owner(uint32_t evdev) {
+    if (evdev >= sizeof(g_keys_down) * 8) return NULL;
+    uint8_t bit = (uint8_t)(1u << (evdev & 7));
+    struct key_client_hold *hold;
+    wl_list_for_each(hold, &g_key_client_holds, link)
+        if (hold->client && (hold->down[evdev >> 3] & bit)) return hold->client;
+    return NULL;
+}
+
 static struct seat_touch g_touches[MAX_PTRS];
 static int g_ntouches;
 
@@ -796,6 +853,14 @@ static struct surface *g_grab;
 static void publish_query_state(void);
 static struct surface *g_key_target;
 static struct surface *g_ime_click;
+static struct wl_resource *g_ime_target_seen;
+static uint32_t g_ime_target_epoch;
+static struct wl_resource *g_key_target_seen;
+static uint32_t g_key_target_serial;
+
+static void note_ime_target(void);
+static void note_key_target(void);
+uint32_t droiddeck_ime_target_serial(void);
 static int g_input_pipe[2] = {-1, -1};
 struct input_msg { int type; int p1; int p2; int p3; int p4; };
 static atomic_int g_zoom_request_percent = 100;
@@ -912,6 +977,11 @@ static void map_toplevel(struct surface *s) {
     raise_kept_on_top();
     if (!g_desktop) g_key_target = s;
     apply_zorder();
+    text_input_begin_state_transition();
+    note_key_target();
+    /* A new window changes the live raw target; the text recipient stays where it was. */
+    text_input_refresh_live_target();
+    text_input_end_state_transition();
     publish_query_state();
 }
 
@@ -926,7 +996,11 @@ static void unmap_toplevel(struct surface *s) {
     wl_list_remove(&s->toplevel_link);
     wl_list_init(&s->toplevel_link);
     if (g_ime_click == s) g_ime_click = NULL;
+    text_input_begin_state_transition();
+    note_key_target();
     droiddeck_text_input_refocus();
+    note_ime_target();
+    text_input_end_state_transition();
 }
 
 static void drop_dmabuf(struct surface *s, int paced) {
@@ -2079,13 +2153,20 @@ static void surface_resource_destroy(struct wl_resource *r) {
     if (g_key_target == s) g_key_target = NULL;
     if (g_ime_click == s) g_ime_click = NULL;
     if (g_pen.grab == s) g_pen.grab = NULL;
+    text_input_begin_state_transition();
     droiddeck_text_input_surface_gone(r);
-    if (g_desktop == s) { g_desktop = NULL; droiddeck_log("desktop", "the desktop closed"); }
+    if (g_desktop == s) {
+        g_desktop = NULL;
+        note_key_target();
+        droiddeck_log("desktop", "the desktop closed");
+    }
     if (g_hud_surface == s) { g_hud_surface = NULL; droiddeck_on_game_surface(NULL, NULL); }
     if (g_hud_shm == s) g_hud_shm = NULL;
     constraints_surface_gone(s);
 
     unmap_toplevel(s);
+    text_input_refresh_live_target();
+    text_input_end_state_transition();
     detach_from_parent(s);
     wl_list_for_each_safe(child, tmp, &s->children, child_link) {
         wl_list_remove(&child->child_link);
@@ -2501,8 +2582,12 @@ static void desktop_set_desktop(struct wl_client *c, struct wl_resource *r, stru
     struct surface *s = wl_resource_get_user_data(surface);
     if (!s || (s->role != ROLE_NONE && s->role != ROLE_DESKTOP)) return;
     s->role = ROLE_DESKTOP;
+    text_input_begin_state_transition();
     g_desktop = s;
     droiddeck_log("desktop", "Windows virtual desktop created by %s", client_name(c));
+    note_key_target();
+    text_input_refresh_live_target();
+    text_input_end_state_transition();
     schedule_render();
 }
 static void desktop_set_window(struct wl_client *c, struct wl_resource *r, struct wl_resource *surface,
@@ -2514,11 +2599,23 @@ static void desktop_set_window(struct wl_client *c, struct wl_resource *r, struc
         describe(s, name, sizeof(name));
         droiddeck_log("window", "moved %s to %d,%d", name, x, y);
     }
+    uint32_t old_hwnd = s->hwnd;
     s->hwnd = hwnd;
     s->x = x;
     s->y = y;
     s->placed = 1;
-    if (s->mapped) apply_zorder();
+    if (s->mapped) {
+        apply_zorder();
+        if (old_hwnd != hwnd) {
+            text_input_begin_state_transition();
+            note_key_target();
+            text_input_refresh_live_target();
+            text_input_end_state_transition();
+        } else {
+            text_input_refresh_live_target();
+            text_input_publish_state();
+        }
+    }
     schedule_render();
 }
 static void desktop_set_zorder(struct wl_client *c, struct wl_resource *r, struct wl_array *hwnds) {
@@ -2526,10 +2623,20 @@ static void desktop_set_zorder(struct wl_client *c, struct wl_resource *r, struc
     uint32_t *copy = count ? malloc(count * sizeof(uint32_t)) : NULL;
     if (count && !copy) return;
     if (count) memcpy(copy, hwnds->data, count * sizeof(uint32_t));
+    int owns_desktop = g_desktop && wl_resource_get_client(g_desktop->resource) == c;
     free(g_zorder);
     g_zorder = copy;
     g_zorder_count = count;
     apply_zorder();
+    if (owns_desktop) {
+        text_input_begin_state_transition();
+        note_key_target();
+        droiddeck_text_input_refocus();
+        note_ime_target();
+        text_input_end_state_transition();
+    } else {
+        text_input_publish_state();
+    }
     schedule_render();
 }
 static const struct droiddeck_desktop_v1_interface desktop_impl = {
@@ -3959,7 +4066,7 @@ static void pointer_focus(struct wl_resource *target, wl_fixed_t fx, wl_fixed_t 
     if (entered) constraints_focus_entered(target, client);
 }
 
-static void keyboard_focus(struct wl_resource *target) {
+static void keyboard_focus_impl(struct wl_resource *target, int notify_clipboard, int include_held) {
     struct wl_client *client = wl_resource_get_client(target);
     struct seat_keyboard *sk;
     int need = 0;
@@ -3972,6 +4079,18 @@ static void keyboard_focus(struct wl_resource *target) {
     }
     struct wl_array keys;
     wl_array_init(&keys);
+    if (include_held) {
+        struct key_client_hold *hold;
+        wl_list_for_each(hold, &g_key_client_holds, link) {
+            if (hold->client != client) continue;
+            for (uint32_t code = 0; code < (uint32_t)(sizeof(g_keys_down) * 8); code++) {
+                if (!(hold->down[code >> 3] & (1u << (code & 7)))) continue;
+                uint32_t *held = wl_array_add(&keys, sizeof(*held));
+                if (held) *held = code;
+            }
+            break;
+        }
+    }
     for_each_keyboard_of(client, sk) {
         if (sk->focus == target) continue;
         sk->focus = target;
@@ -3980,7 +4099,19 @@ static void keyboard_focus(struct wl_resource *target) {
                                    g_mods_depressed, 0, g_mods_locked, 0);
     }
     wl_array_release(&keys);
-    droiddeck_clipboard_keyboard_focus(client);
+    if (notify_clipboard) droiddeck_clipboard_keyboard_focus(client);
+}
+
+static void keyboard_focus(struct wl_resource *target) {
+    keyboard_focus_impl(target, 1, 0);
+}
+
+static void notify_focused_modifiers(void) {
+    for (int i = 0; i < g_nkbs; i++) {
+        if (!g_kbs[i].focus) continue;
+        wl_keyboard_send_modifiers(g_kbs[i].kb, wl_display_next_serial(g_display),
+                                   g_mods_depressed, 0, g_mods_locked, 0);
+    }
 }
 
 
@@ -4509,7 +4640,11 @@ static void pointer_input(double x, double y, int relative, uint32_t button, int
     if (button && pressed && !(k && k->is_lock)) {
         struct surface *clicked = toplevel_at(g_ptr_x, g_ptr_y);
         if (clicked) g_ime_click = clicked;
+        text_input_begin_state_transition();
+        note_key_target();
         droiddeck_text_input_refocus();
+        note_ime_target();
+        text_input_end_state_transition();
     }
     wl_display_flush_clients(g_display);
 }
@@ -5005,16 +5140,52 @@ static int update_modifiers(uint32_t evdev, int pressed) {
     return 1;
 }
 
-static void key_event(uint32_t evdev, int pressed) {
+static void key_event_on(struct wl_resource *forced_surface, uint32_t evdev, int pressed,
+                         int notify_clipboard) {
+    int orphaned = 0;
     if (evdev < 0x300) {
         uint8_t bit = (uint8_t)(1u << (evdev & 7));
-        if (pressed && (g_keys_down[evdev >> 3] & bit)) return;
+        int was_down = (g_keys_down[evdev >> 3] & bit) != 0;
+        if (pressed && was_down) return;
+        if (!pressed && !g_host_key_injecting && was_down)
+            droiddeck_host_forget_key_owner(evdev);
+        if (!pressed && (g_keys_orphaned[evdev >> 3] & bit)) {
+            orphaned = 1;
+            g_keys_orphaned[evdev >> 3] &= (uint8_t)~bit;
+        }
         if (pressed) g_keys_down[evdev >> 3] |= bit; else g_keys_down[evdev >> 3] &= (uint8_t)~bit;
     }
+    struct wl_client *held_owner = !pressed ? key_hold_owner(evdev) : NULL;
+    if (!pressed) note_key_owner(NULL, evdev, 0);
     int mods_changed = update_modifiers(evdev, pressed);
+    if (orphaned) {
+        if (mods_changed) notify_focused_modifiers();
+        wl_display_flush_clients(g_display);
+        return;
+    }
+    if (!pressed && held_owner && !forced_surface) {
+        /* A release belongs to the client that received the matching press, never the new target. */
+        struct seat_keyboard *owner_kb = keyboard_for(held_owner);
+        if (!owner_kb) {
+            if (mods_changed) notify_focused_modifiers();
+            wl_display_flush_clients(g_display);
+            return;
+        }
+        for_each_keyboard_of(held_owner, owner_kb) {
+            if (!owner_kb->focus) continue;
+            wl_keyboard_send_key(owner_kb->kb, wl_display_next_serial(g_display), now_ms(), evdev,
+                                 WL_KEYBOARD_KEY_STATE_RELEASED);
+        }
+        if (mods_changed) notify_focused_modifiers();
+        wl_display_flush_clients(g_display);
+        return;
+    }
     struct surface *target = NULL;
-    struct wl_resource *ime = droiddeck_ime_target();
-    if (ime) target = wl_resource_get_user_data(ime);
+    if (forced_surface) target = wl_resource_get_user_data(forced_surface);
+    if (!target) {
+        struct wl_resource *ime = droiddeck_ime_target();
+        if (ime) target = wl_resource_get_user_data(ime);
+    }
     if (!target && g_key_target && g_key_target->mapped && g_key_target != g_desktop) target = g_key_target;
     if (!target) target = g_desktop;
     if (!target) {
@@ -5023,16 +5194,16 @@ static void key_event(uint32_t evdev, int pressed) {
     }
     if (!target) return;
     struct wl_client *client = wl_resource_get_client(target->resource);
-    struct seat_keyboard *sk;
-    if (!keyboard_for(client)) return;
-    keyboard_focus(target->resource);
+    struct seat_keyboard *sk = keyboard_for(client);
+    if (pressed && sk) note_key_owner(client, evdev, 1);
+    if (!sk) return;
+    if (notify_clipboard) keyboard_focus(target->resource);
+    else keyboard_focus_impl(target->resource, 0, 0);
     for_each_keyboard_of(client, sk) {
         wl_keyboard_send_key(sk->kb, wl_display_next_serial(g_display), now_ms(), evdev,
                              pressed ? WL_KEYBOARD_KEY_STATE_PRESSED : WL_KEYBOARD_KEY_STATE_RELEASED);
-        if (mods_changed)
-            wl_keyboard_send_modifiers(sk->kb, wl_display_next_serial(g_display),
-                                       g_mods_depressed, 0, g_mods_locked, 0);
     }
+    if (mods_changed) notify_focused_modifiers();
     wl_display_flush_clients(g_display);
 }
 
@@ -5261,13 +5432,75 @@ struct wl_resource *droiddeck_ime_target(void) {
     return NULL;
 }
 
+/* Identifies the surface raw keys currently reach, independent of text recipient epochs. */
+static void note_key_target(void) {
+    struct wl_resource *ime = droiddeck_ime_target();
+    struct wl_resource *t = ime;
+    if (!t && g_key_target && g_key_target->mapped && g_key_target != g_desktop) t = g_key_target->resource;
+    if (!t && g_desktop) t = g_desktop->resource;
+    if (!t) {
+        struct surface *s;
+        wl_list_for_each_reverse(s, &g_toplevels, toplevel_link) { t = s->resource; break; }
+    }
+    if (t == g_key_target_seen) return;
+    g_key_target_seen = t;
+    g_ime_target_seen = ime;
+    __atomic_add_fetch(&g_key_target_serial, 1, __ATOMIC_RELEASE);
+    uint32_t epoch = __atomic_add_fetch(&g_ime_target_epoch, 1, __ATOMIC_RELEASE);
+    text_input_publish_target_epoch(epoch);
+}
+
+uint32_t droiddeck_ime_target_serial(void) {
+    return __atomic_load_n(&g_key_target_serial, __ATOMIC_ACQUIRE);
+}
+
+static void note_ime_target(void) {
+    struct wl_resource *t = droiddeck_ime_target();
+    text_input_refresh_live_target();
+    if (t == g_ime_target_seen) return;
+    g_ime_target_seen = t;
+    uint32_t epoch = __atomic_add_fetch(&g_ime_target_epoch, 1, __ATOMIC_RELEASE);
+    text_input_publish_target_epoch(epoch);
+}
+
+uint32_t droiddeck_ime_target_epoch(void) {
+    return __atomic_load_n(&g_ime_target_epoch, __ATOMIC_ACQUIRE);
+}
+
 void droiddeck_surface_scene_origin(struct wl_resource *surface, int *x, int *y) {
     struct surface *s = surface ? wl_resource_get_user_data(surface) : NULL;
     *x = 0; *y = 0;
     if (s && s->placed) { *x = s->x; *y = s->y; }
 }
 
-void droiddeck_inject_key(uint32_t evdev, int pressed) { key_event(evdev, pressed); }
+static void key_event(uint32_t evdev, int pressed) { key_event_on(NULL, evdev, pressed, 1); }
+void droiddeck_inject_key(uint32_t evdev, int pressed) {
+    g_host_key_injecting++;
+    key_event_on(NULL, evdev, pressed, 1);
+    g_host_key_injecting--;
+}
+/* Delivers a tap to a specific text receiver without transferring clipboard focus or leaving it focused. */
+void droiddeck_inject_key_tap_on(struct wl_resource *surface, uint32_t evdev) {
+    if (!surface || droiddeck_key_is_down(evdev)) return;
+    struct wl_resource *previous = NULL;
+    for (int i = 0; i < g_nkbs; i++) {
+        if (g_kbs[i].focus) { previous = g_kbs[i].focus; break; }
+    }
+    g_host_key_injecting++;
+    key_event_on(surface, evdev, 1, 0);
+    key_event_on(surface, evdev, 0, 0);
+    g_host_key_injecting--;
+    if (previous) {
+        keyboard_focus_impl(previous, 0, 1);
+    } else {
+        for (int i = 0; i < g_nkbs; i++) {
+            if (!g_kbs[i].focus) continue;
+            wl_keyboard_send_leave(g_kbs[i].kb, wl_display_next_serial(g_display), g_kbs[i].focus);
+            g_kbs[i].focus = NULL;
+        }
+    }
+    wl_display_flush_clients(g_display);
+}
 
 int droiddeck_key_is_down(uint32_t evdev) {
     return evdev < sizeof(g_keys_down) * 8 &&
@@ -5450,6 +5683,7 @@ static struct wl_listener g_client_created = { .notify = on_client_created };
 int droiddeck_wayland_run(void) {
     wl_list_init(&g_surfaces);
     wl_list_init(&g_toplevels);
+    wl_list_init(&g_key_client_holds);
     wl_list_init(&g_outputs);
     wl_list_init(&g_refresh_clients);
     wl_list_init(&g_constraints);
