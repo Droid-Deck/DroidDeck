@@ -637,7 +637,7 @@
     <string name="perf_client_ui">Antara muka klien</string>
     <string name="perf_steam_ui">Antara muka Steam</string>
     <string name="perf_steam_ui_lite">Antara muka Steam yang lebih ringan</string>
-    <string name="perf_steam_ui_lite_hint">Mematikan kesan kabur dan animasi hiasan panjang Steam, yang memperlahankan Big Picture apabila Steam melukis tanpa GPU (kebanyakan peranti Mali). Auto mematikannya di situ. Berkuat kuasa apabila Steam bermula.</string>
+    <string name="perf_steam_ui_lite_hint">Mematikan kesan kabur dan animasi hiasan Steam yang panjang untuk mengurangkan beban Big Picture. Dalam mod Auto, tetapan ini hanya diaktifkan selepas penggubahan perisian disahkan; tetapan ini kekal dinyahaktifkan apabila GPU menggubah antara muka. Digunakan apabila Steam dimulakan.</string>
     <string name="perf_steam_download_pause">Jeda muat turun semasa anda menggunakan kawalan</string>
     <string name="perf_steam_download_pause_hint">Muat turun Steam dijeda apabila anda menekan butang dan bersambung 30 saat selepas tekanan terakhir, supaya Big Picture kekal lancar. Bukan semasa halaman Muat Turun dibuka. Auto melakukannya apabila Steam melukis tanpa GPU. Berkuat kuasa apabila Steam bermula.</string>
     <string name="perf_glthread">GL berbenang</string>

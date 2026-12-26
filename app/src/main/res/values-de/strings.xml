@@ -639,7 +639,7 @@
     <string name="perf_client_ui">Client-Oberfläche</string>
     <string name="perf_steam_ui">Steam-Oberfläche</string>
     <string name="perf_steam_ui_lite">Leichtere Steam-Oberfläche</string>
-    <string name="perf_steam_ui_lite_hint">Schaltet Steams Unschärfe und lange Zieranimationen ab, die Big Picture bremsen, wenn Steam ohne GPU zeichnet (die meisten Mali-Geräte). Auto schaltet sie dort ab. Gilt ab dem nächsten Steam-Start.</string>
+    <string name="perf_steam_ui_lite_hint">Deaktiviert Steams Unschärfe und lange Zieranimationen, um Big Picture zu entlasten. Im Auto-Modus wird diese Einstellung erst aktiviert, wenn Software-Komposition bestätigt wurde; bei GPU-Komposition bleibt sie deaktiviert. Gilt ab dem nächsten Steam-Start.</string>
     <string name="perf_steam_download_pause">Downloads pausieren, während du die Tasten benutzt</string>
     <string name="perf_steam_download_pause_hint">Steam-Downloads pausieren bei einem Tastendruck und laufen 30 Sekunden nach dem letzten Druck weiter, damit Big Picture flüssig bleibt. Nicht, solange die Download-Seite offen ist. Auto tut dies, wenn Steam ohne GPU zeichnet. Gilt ab dem nächsten Steam-Start.</string>
     <string name="perf_glthread">Threaded GL</string>
