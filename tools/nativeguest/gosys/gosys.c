@@ -30,6 +30,7 @@ typedef uint8_t u8;
 #define SLOT_LOADER (SLOT_PATH_B + 1024u)
 #define LOADER_CAP 2048u
 #define ENV_CHUNK 8192u
+#define SCRIPT_HEAD 255
 #define ARGV_CAP 1000u   // entries of the argv array that starts a program
 #define ENV_CAP 2000u
 
@@ -193,6 +194,7 @@ static int rewriting(const struct gosys_hdr *h) {
 #define MAP_PRIVATE_ANONYMOUS 0x22
 #define SLOT_CLOSING 2u
 #define NESTED_TRIES 16u
+#define ERR_NOENT (-2)
 #define ERR_NOEXEC (-8)
 #define ERR_ACCES (-13)
 #define ERR_AGAIN (-11)
@@ -574,25 +576,54 @@ static i64 check_linker(const char *path, char *head) {
     return head[16] == 3 && !head[17] && (u8)head[18] == 183 && !head[19] ? 0 : -8;
 }
 
-static i64 check_program(const char *path, char *buf) {
+static u32 rd(const char *p, int n) {
+    u32 v = 0;
+    while (n-- > 0) v = v << 8 | (u8)p[n];
+    return v;
+}
+
+static i64 check_elf(const char *head, i64 n) {
+    int wide = n > 4 && head[4] == 2;
+    if (n < (wide ? 64 : 52) || (!wide && head[4] != 1) || head[5] != 1) return ERR_NOEXEC;
+    u32 type = rd(head + 16, 2), entry = rd(head + (wide ? 54 : 42), 2), count = rd(head + (wide ? 56 : 44), 2);
+    return (type == 2 || type == 3) && entry == (wide ? 56u : 32u) && count ? 0 : ERR_NOEXEC;
+}
+
+static i64 check_interpreter(const struct gosys_hdr *h, char *head, i64 n, char *buf) {
+    i64 at = 2;
+    while (at < n && (head[at] == ' ' || head[at] == '\t')) at++;
+    i64 end = at;
+    while (end < n && head[end] && head[end] != ' ' && head[end] != '\t' && head[end] != '\n') end++;
+    if (end == at) return ERR_NOEXEC;
+    if (end == n && n == SCRIPT_HEAD) return 0;
+    head[end] = '\0';
+    const char *name = rw_path(h, head + at, buf, SLOT_PATH_CAP);
+    i64 r = sc(NR_FACCESSAT, AT_FDCWD, (i64)name, 1, 0, 0, 0);
+    char link;
+    if (r == ERR_NOENT && sc(NR_READLINKAT, AT_FDCWD, (i64)name, (i64)&link, 1, 0, 0) > 0) return 0;
+    return r;
+}
+
+static i64 check_program(const struct gosys_hdr *h, const char *path, char *buf) {
     i64 fd = sc(NR_OPENAT, AT_FDCWD, (i64)path, 02004000, 0, 0, 0);
     if (fd < 0) return fd;
     i64 r = sc(NR_FSTAT, fd, (i64)buf, 0, 0, 0, 0);
     if (r == 0 && (*(u32 *)(buf + 16) & 0170000) != 0100000) r = ERR_ACCES;
     if (r == 0) {
         i64 n;
-        do n = sc(NR_READ, fd, (i64)buf, 4, 0, 0, 0); while (n == -4);
+        do n = sc(NR_READ, fd, (i64)buf, SCRIPT_HEAD, 0, 0, 0); while (n == -4);
         int script = n >= 2 && buf[0] == '#' && buf[1] == '!';
-        int elf = n == 4 && (u8)buf[0] == 127 && buf[1] == 'E' && buf[2] == 'L' && buf[3] == 'F';
+        int elf = n >= 4 && (u8)buf[0] == 127 && buf[1] == 'E' && buf[2] == 'L' && buf[3] == 'F';
         if (n < 0) r = n;
-        else if (!script && !elf) r = ERR_NOEXEC;
+        else if (script) r = check_interpreter(h, buf, n, buf + SCRIPT_HEAD + 1);
+        else r = elf ? check_elf(buf, n) : ERR_NOEXEC;
     }
     sc(NR_CLOSE, fd, 0, 0, 0, 0, 0);
     return r;
 }
 
-static i64 own_env_value(const char *key, char *out, u64 cap, char *chunk) {
-    i64 fd = sc(NR_OPENAT, AT_FDCWD, (i64) "/proc/self/environ", 02000000, 0, 0, 0);
+static i64 env_value_of(const char *environ, const char *key, char *out, u64 cap, char *chunk) {
+    i64 fd = sc(NR_OPENAT, AT_FDCWD, (i64)environ, 02000000, 0, 0, 0);
     if (fd < 0) return 0;
     u64 matched = 0, len = 0;
     int skipping = 0, done = 0;
@@ -662,7 +693,14 @@ static i64 exec_host(const struct gosys_hdr *h, char *slot, const char *p, i64 a
 static i64 proc_program(const struct gosys_hdr *h, char *slot, const char *path) {
     char *real = slot + SLOT_PATH_A;
     i64 n = sc(NR_READLINKAT, AT_FDCWD, (i64)path, (i64)real, SLOT_PATH_CAP - 1, 0, 0);
-    if (n > 0 && is_exec_loader(real, n)) n = own_env_value("DDNATV_REAL_EXE=", real, SLOT_PATH_CAP, slot + SLOT_ENV);
+    if (n > 0 && is_exec_loader(real, n)) {
+        u64 len = slen(path);
+        char *environ = slot + SLOT_PATH_B;
+        if (len < 4 || len + 5 > SLOT_PATH_CAP || !pre(path + len - 4, "/exe", 4)) return 0;
+        mcopy(environ, path, len - 3);
+        mcopy(environ + len - 3, "environ", 8);
+        n = env_value_of(environ, "DDNATV_REAL_EXE=", real, SLOT_PATH_CAP, slot + SLOT_ENV);
+    }
     if (n <= 0) return 0;
     real[n] = '\0';
     if (!in_root(h, real)) return real[0] == '/' && is_host_path(real) ? -1 : 0;
@@ -711,7 +749,7 @@ static i64 with_execve(const struct gosys_hdr *h, u64 *held, i64 a0, i64 a1, i64
     // A program that is not there is reported to the caller, as execve() does
     i64 r = sc(NR_FACCESSAT, AT_FDCWD, (i64)p, 0, 0, 0, 0);
     if (r == 0) r = sc(NR_FACCESSAT, AT_FDCWD, (i64)p, 1, 0, 0, 0);
-    if (r == 0 && h->flags & GOSYS_FLAG_LIBC) r = check_program(p, slot + SLOT_ENV);
+    if (r == 0 && h->flags & GOSYS_FLAG_LIBC) r = check_program(h, p, slot + SLOT_ENV);
     if (r < 0) return r;
 
     u32 argc = 0;
@@ -810,7 +848,7 @@ static i64 with_paths(const struct gosys_hdr *h, u64 *held, i64 nr, i64 *a, int 
         char *real = slot + SLOT_PATH_B;
         i64 n = sc(NR_READLINKAT, a[0], a[1], (i64)real, SLOT_PATH_CAP, 0, 0);
         if (n > 0 && is_exec_loader(real, n)) {
-            n = own_env_value("DDNATV_REAL_EXE=", real, SLOT_PATH_CAP, slot + SLOT_ENV);
+            n = env_value_of("/proc/self/environ", "DDNATV_REAL_EXE=", real, SLOT_PATH_CAP, slot + SLOT_ENV);
             if (n <= 0) return -2;
             n = unmap_prefix(h, real, n, 0);
             r = n < a[3] ? n : a[3];

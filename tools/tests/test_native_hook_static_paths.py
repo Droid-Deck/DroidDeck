@@ -174,6 +174,10 @@ int main(int argc, char **argv) {
     printf("data=%d\n", errno);
     execve("/usr/bin", args, environ);
     printf("folder=%d stat=%d\n", errno, found());
+    execve("/usr/bin/orphan", args, environ);
+    printf("orphan=%d\n", errno);
+    execve("/usr/bin/stub", args, environ);
+    printf("stub=%d\n", errno);
   }
   if (!strcmp(mode, "waiting")) waiting(args);
   if (!strcmp(mode, "exec-signals")) {
@@ -226,12 +230,19 @@ FAILING_WRITES = r"""
 #define _GNU_SOURCE
 #include <errno.h>
 #include <stdlib.h>
+#include <stdlib.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
+static int writes;
 ssize_t pwrite(int fd, const void *buf, size_t len, off_t off) {
-  if (off == 64 && len >= 56) {
+  if (off == 64 && len >= 56 && !getenv("SHORT_WRITES")) {
     syscall(SYS_pwrite64, fd, buf, len / 112 * 56, off);
+    errno = EIO;
+    return -1;
+  }
+  if (len == 4 && getenv("SHORT_WRITES") && ++writes >= 3) {
+    syscall(SYS_pwrite64, fd, buf, 2, off);
     errno = EIO;
     return -1;
   }
@@ -302,6 +313,8 @@ class NativeHookStaticPathsTest(unittest.TestCase):
         self.root = Path(folder.name) / "root"
         for name in ("etc", "tmp", "usr/bin", "usr/lib/aarch64-linux-gnu"):
             (self.root / name).mkdir(parents=True)
+        (self.root / "bin").symlink_to("usr/bin")
+        (self.root / "usr/bin/sh").symlink_to("/bin/sh")
         (self.root / "etc/only-in-root").write_text("inside")
         (self.root / "etc/link").symlink_to("/etc/only-in-root")
         self.ldso = self.root / "usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1"
@@ -385,9 +398,16 @@ class NativeHookStaticPathsTest(unittest.TestCase):
         data = self.root / "usr/bin/data"
         data.write_text("echo hello\n")
         data.chmod(0o755)
+        orphan = self.root / "usr/bin/orphan"
+        orphan.write_text("#! /usr/bin/not-there -x\n")
+        orphan.chmod(0o755)
+        stub = self.root / "usr/bin/stub"
+        stub.write_bytes(b"\x7fELF")
+        stub.chmod(0o755)
         for program in self.each_kind():
             with self.subTest(program.name):
-                self.assertEqual(self.start(program, "exec-data").stdout.splitlines(), ["data=8", "folder=13 stat=1"])
+                self.assertEqual(self.start(program, "exec-data").stdout.splitlines(),
+                                 ["data=8", "folder=13 stat=1", "orphan=2", "stub=8"])
 
     def test_calls_go_on_while_many_threads_wait_in_theirs(self):
         for program in self.each_kind():
@@ -423,6 +443,33 @@ class NativeHookStaticPathsTest(unittest.TestCase):
                                      capture_output=True, timeout=60)
                 self.assertEqual(ran.stdout, "5\n")
                 self.assertIn("open=inside", self.start(program, "files").stdout)
+
+    def without_added_code(self, kind):
+        plain = self.install(self.built[kind], name=kind + "-plain")
+        self.start(plain, "files", DDNATV_NO_GOSYS="1")
+        self.assertNotIn(b"CXLIBEND", plain.read_bytes())
+        return plain.read_bytes()
+
+    def test_a_program_with_a_half_written_instruction_is_not_started(self):
+        for program in self.each_kind():
+            with self.subTest(program.name):
+                env = {"DDNATV_ROOT": str(self.root), "LD_PRELOAD": f"{self.failing}:{self.hook}", "SHORT_WRITES": "1"}
+                emulator = [*self.prefix, *(part for k, v in env.items() for part in ("-E", f"{k}={v}"))]
+                ran = subprocess.run([*emulator, str(self.spawner), "exec", str(program), "files"], text=True,
+                                     capture_output=True, timeout=60)
+                self.assertEqual(ran.stdout, "5\n")
+                self.assertIn("open=inside", self.start(program, "files").stdout)
+                self.start(program, "files", DDNATV_NO_GOSYS="1")
+                self.assertEqual(program.read_bytes(), self.without_added_code(program.name))
+
+    def test_a_marked_program_without_write_access_can_be_changed(self):
+        for program in self.each_kind():
+            with self.subTest(program.name):
+                self.assertIn("open=inside", self.start(program, "files").stdout)
+                program.chmod(0o555)
+                self.start(program, "files", DDNATV_NO_GOSYS="1")
+                self.assertEqual(program.read_bytes(), self.without_added_code(program.name))
+                self.assertEqual(program.stat().st_mode & 0o7777, 0o555)
 
     def test_a_signal_during_a_start_keeps_its_path(self):
         denied = self.root / "usr/bin/denied"

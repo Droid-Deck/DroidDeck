@@ -234,6 +234,15 @@ static int libc_is_current(int fd, const struct gosys_libc_trailer *t) {
     return same;
 }
 
+static int libc_half_written(const unsigned char *word, uint32_t from, uint32_t to) {
+    unsigned char a[4], b[4];
+    wr32(a, from);
+    wr32(b, to);
+    for (int n = 0; n <= 4; n++)
+        if (memcmp(word, b, (size_t)n) == 0 && memcmp(word + n, a + n, (size_t)(4 - n)) == 0) return 1;
+    return 0;
+}
+
 static int libc_undo(int fd, int wfd, const struct gosys_libc_trailer *t) {
     size_t len = t->sites * sizeof(struct gosys_libc_site);
     struct gosys_libc_site *sites = (struct gosys_libc_site *)malloc(len + 1);
@@ -243,12 +252,16 @@ static int libc_undo(int fd, int wfd, const struct gosys_libc_trailer *t) {
     for (uint32_t i = t->sites; ok && i-- > 0;) {
         if (sites[i].file_off + 4 > t->file_size || pread(fd, word, 4, (off_t)sites[i].file_off) != 4) ok = 0;
         if (ok && rd32(word) == sites[i].original) continue;
-        if (!ok || rd32(word) != sites[i].branch) {
+        if (!ok || (!libc_half_written(word, sites[i].original, sites[i].branch) &&
+                    !libc_half_written(word, sites[i].branch, sites[i].original))) {
             ok = 0;
             break;
         }
         wr32(word, sites[i].original);
-        ok = go_pwrite_all(wfd, word, 4, sites[i].file_off) == 0;
+        if (go_pwrite_all(wfd, word, 4, sites[i].file_off) != 0) {
+            free(sites);
+            return DDNATV_STATIC_UNSAFE;
+        }
     }
     free(sites);
     if (!ok) return -1;
@@ -293,7 +306,7 @@ static int libc_write_all(int fd, int wfd, const struct libc_scan *scan, const u
     for (uint32_t i = 0; i < scan->count; i++) {
         wr32(word, scan->sites[i].saved.branch);
         if (go_pwrite_all(wfd, word, 4, scan->sites[i].saved.file_off) != 0) {
-            return libc_undo(fd, wfd, t) == DDNATV_STATIC_UNSAFE ? DDNATV_STATIC_UNSAFE : -1;
+            return libc_undo(fd, wfd, t) == 0 ? -1 : DDNATV_STATIC_UNSAFE;
         }
     }
     return 1;

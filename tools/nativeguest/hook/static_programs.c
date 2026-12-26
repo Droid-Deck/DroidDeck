@@ -299,6 +299,16 @@ static int static_marker_matches(int fd, const char *marker) {
     return strcmp(seen, marker) == 0;
 }
 
+static int static_marker_removed(int fd, const struct stat *st) {
+    if (fremovexattr(fd, DDNATV_STATIC_XATTR) == 0) return 1;
+    if (errno == EACCES && fchmod(fd, (st->st_mode | S_IWUSR) & 07777) == 0) {
+        int err = fremovexattr(fd, DDNATV_STATIC_XATTR) == 0 ? ENODATA : errno;
+        fchmod(fd, st->st_mode & 07777);
+        errno = err;
+    }
+    return errno == ENODATA || errno == ENOTSUP || errno == ENOSYS;
+}
+
 static int prepare_static_program_ex(const char *path, int go_only) {
     int fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0) return -1;
@@ -333,7 +343,11 @@ static int prepare_static_program_ex(const char *path, int go_only) {
         n = read_elf_phdrs(fd, &machine, ph, 64);
     }
 #endif
-    fremovexattr(fd, DDNATV_STATIC_XATTR);
+    if (!static_marker_removed(fd, &st)) {
+        flock(fd, LOCK_UN);
+        close(fd);
+        return -1;
+    }
     if (n < 0 || (machine != EM_AARCH64 && machine != EM_ARM) || elf_is_go(fd, ph, n)) {
         // A Go program has no C library for the hook to be loaded into: it gets code of its own
         int go_rc = 0;
