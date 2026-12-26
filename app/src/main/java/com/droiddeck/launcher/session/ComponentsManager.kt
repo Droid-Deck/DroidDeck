@@ -24,6 +24,7 @@ import java.io.Closeable
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
 
 object ComponentsManager {
@@ -489,8 +490,9 @@ object ComponentsManager {
         ?.sortedWith(newestFirst { it.version.ifEmpty { it.file } })
         ?: emptyList()
 
-    private fun installFiles(context: Context, dir: File, comp: String, wcp: File, original: Boolean = false): Map<String, String> {
-        val staged = File(dataDir(context), "staging-${System.nanoTime()}")
+    private fun installFiles(dir: File, comp: String, wcp: File, original: Boolean = false): Map<String, String> {
+        // Extract on the target volume: a full disk must not cost the user the installed DLLs.
+        val staged = Files.createTempDirectory(dir.toPath(), ".dcm-").toFile()
         val arches = peArches(dir)
         try {
             readWcp(wcp) { tar ->
@@ -506,27 +508,26 @@ object ComponentsManager {
                 }
             }
             require(File(staged, "files").isDirectory) { "${wcp.name} has no files/" }
-            if (comp == "fex" && !bionicTool(dir.name)) FEX_FILES.filter { it.endsWith(".so") && !File(staged, it).isFile }.forEach { File(dir, it).delete() }
+            val payload = File(staged, "files").walkTopDown().filter { it.isFile }.associateBy { it.relativeTo(staged).path }
+            val hashes = payload.mapValues { (rel, src) ->
+                val dst = File(dir, rel)
+                val parent = requireNotNull(dst.parentFile)
+                check((parent.isDirectory || parent.mkdirs()) && !dst.isDirectory) { "could not place $rel" }
+                if (rel.endsWith(".so")) src.setExecutable(true, false)
+                src.setReadable(true, false)
+                if (bionicTool(dir.name) && comp != "fex" && owned(comp, rel)) src.setWritable(false, false)
+                Hashes.sha256(src)
+            }
+            for ((rel, src) in payload) check(src.renameTo(File(dir, rel))) { "could not place $rel" }
+            if (comp == "fex" && !bionicTool(dir.name)) FEX_FILES.filter { it.endsWith(".so") && it !in payload }.forEach { File(dir, it).delete() }
             COMP_DIR[comp]?.let { compDir ->
                 for (arch in arches) {
                     val target = File(dir, "$compDir/$arch")
                     if (!File(staged, "$compDir/$arch").isDirectory || !target.isDirectory) continue
-                    target.listFiles()?.filter { it.name.lowercase().let { dll -> (original || dll != PROTON_D3D8) && dll in COMP_DLLS.getValue(comp) } }
+                    target.listFiles()?.filter { it.relativeTo(dir).path !in payload &&
+                        it.name.lowercase().let { dll -> (original || dll != PROTON_D3D8) && dll in COMP_DLLS.getValue(comp) } }
                         ?.forEach { it.delete() }
                 }
-            }
-            val hashes = LinkedHashMap<String, String>()
-            File(staged, "files").walkTopDown().filter { it.isFile }.forEach { src ->
-                val rel = src.relativeTo(staged).path
-                val dst = File(dir, rel)
-                dst.parentFile?.mkdirs()
-                val tmp = File(dst.parentFile, dst.name + ".dcm-new")
-                src.copyTo(tmp, overwrite = true)
-                if (rel.endsWith(".so")) tmp.setExecutable(true, false)
-                tmp.setReadable(true, false)
-                if (bionicTool(dir.name) && rel !in FEX_FILES && PE_ARCHES.any { "/$it/" in rel }) tmp.setWritable(false, false)
-                if (!tmp.renameTo(dst)) { dst.delete(); check(tmp.renameTo(dst)) { "could not place $rel" } }
-                hashes[rel] = Hashes.sha256(dst)
             }
             return hashes
         } finally {
@@ -985,7 +986,7 @@ object ComponentsManager {
     private fun applyPackage(context: Context, p: Proton, info: Package, wcp: File, state: JSONObject, auto: Boolean = false) {
         requireFits(p, info)
         ensureOriginal(context, p, info.comp, state)
-        val hashes = installFiles(context, p.dir, info.comp, wcp)
+        val hashes = installFiles(p.dir, info.comp, wcp)
         state.sub("active").sub(p.id).put(info.comp, JSONObject()
             .put("file", wcp.name).put("label", info.version).put("protonVersion", p.version)
             .put("files", JSONObject(hashes.filterKeys { owned(info.comp, it) } as Map<*, *>))
@@ -1021,7 +1022,7 @@ object ComponentsManager {
     private fun applyOriginal(context: Context, p: Proton, comp: String, protonVersion: String, wcp: File, state: JSONObject) {
         val current = protonVersion == safeName(p.version)
         if (!current) ensureOriginal(context, p, comp, state)
-        installFiles(context, p.dir, comp, wcp, original = true)
+        installFiles(p.dir, comp, wcp, original = true)
         val active = state.sub("active").sub(p.id)
         if (current) {
           active.remove(comp)

@@ -1562,6 +1562,16 @@ class ComponentUpdatesTest {
       assertEquals("original", dll.readText())
       assertTrue(ComponentsManager.queuedChoices(context)[tool.name].orEmpty().containsKey("vkd3d"))
       archive.writeBytes(saved)
+      val blocked = dll.resolveSibling("blocked.dll").apply { mkdir(); resolve("keep").writeText("user") }
+      wcp(context, "selected.wcp", mapOf(
+        "profile.json" to JSONObject().put("type", "VKD3D-Linux").toString().toByteArray(),
+        relative to "selected".toByteArray(),
+        relative.replace(dll.name, blocked.name) to "extra".toByteArray(),
+      ))
+      assertTrue(ComponentsManager.applyQueued(context).isEmpty())
+      assertEquals("original", dll.readText())
+      assertEquals("user", blocked.resolve("keep").readText())
+      archive.writeBytes(saved)
       assertEquals(1, ComponentsManager.applyQueued(context).size)
       assertEquals("selected", dll.readText())
       assertTrue(ComponentsManager.replaceUnlessQueued(context, tool.name) { true })
