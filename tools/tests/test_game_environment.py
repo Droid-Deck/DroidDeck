@@ -7481,6 +7481,35 @@ class UnreadableRegistryTest(unittest.TestCase):
                 self.assertEqual(self.GOOD, (self.pfx / "user.reg").read_bytes())
                 self.assertEqual(b"done", record.read_bytes())
 
+    def test_a_file_that_cannot_be_read_holds_the_components_back_without_stopping_the_launch(self):
+        self.hives(self.GOOD)
+        real = MODULE["read_or_none"]
+
+        def denied(path):
+            if path.name == "user.reg":
+                raise PermissionError("denied")
+            return real(path)
+
+        with contextlib.redirect_stderr(io.StringIO()):
+            with mock.patch.dict(MODULE["guard_registry"].__globals__, read_or_none=denied):
+                self.assertFalse(MODULE["guard_registry"](str(self.compat), str(self.tool / "proton"), self.env))
+            self.assertTrue(MODULE["guard_registry"](str(self.compat), str(self.tool / "proton"), self.env))
+        for name in self.HIVES:
+            self.assertEqual(self.GOOD, (self.pfx / name).read_bytes())
+
+    def test_steam_paths_are_left_alone_until_a_noted_repair_is_finished(self):
+        marker = self.pfx / "drive_c/Program Files (x86)/Steam/steam.exe"
+        marker.parent.mkdir(parents=True)
+        marker.write_bytes(b"")
+        old = self.GOOD + b'[Software\\\\Valve\\\\Steam]\n"SteamPath"="C:\\\\Program Files\\\\Steam"\n'
+        self.hives(old)
+        note = self.pfx / ".droiddeck-registry-repair.zip"
+        note.write_bytes(b"")
+        self.assertEqual(0, MODULE["heal_steam_registry"](str(self.compat), self.env))
+        self.assertEqual(old, (self.pfx / "user.reg").read_bytes())
+        note.unlink()
+        self.assertGreater(MODULE["heal_steam_registry"](str(self.compat), self.env), 0)
+
     def test_a_registry_that_changed_after_a_repair_was_noted_is_left_alone(self):
         note = self.pfx / ".droiddeck-registry-repair.zip"
         self.hives(self.GOOD)

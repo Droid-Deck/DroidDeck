@@ -2845,7 +2845,7 @@ def heal_steam_registry(prefix_path, env=None):
         return 0
     if (pfx / "drive_c/Program Files/Steam").exists():
         return 0
-    if _wineserver_running(pfx, env):
+    if (pfx / HIVE_REPAIR).exists() or _wineserver_running(pfx, env):
         return 0
     fixed = 0
     for name in ("system.reg", "user.reg"):
@@ -3178,6 +3178,14 @@ def note_components(prefix_path, finished):
         print("droiddeck-game-env: component state not noted (%s)" % error, file=sys.stderr)
 
 
+def readable_hives(pfx):
+    try:
+        found = [read_or_none(pfx / name) for name in HIVES]
+    except OSError:
+        return False
+    return all(data is None or whole_hive(data) for data in found)
+
+
 def guard_registry(prefix_path, proton, env, keep=False):
     lock = prefix_lock(prefix_path)
     if lock is None:
@@ -3195,7 +3203,7 @@ def guard_registry(prefix_path, proton, env, keep=False):
                 for name, from_copy in replaced.items()), file=sys.stderr)
     except OSError as error:
         print("droiddeck-game-env: registry check skipped (%s)" % error, file=sys.stderr)
-        if any(data is not None and not whole_hive(data) for data in (read_or_none(pfx / name) for name in HIVES)):
+        if not readable_hives(pfx):
             return False
     finally:
         os.close(lock)
