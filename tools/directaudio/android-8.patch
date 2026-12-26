@@ -1,0 +1,22 @@
+--- a/directaudio-relay.c
++++ b/directaudio-relay.c
+@@ -434,7 +434,8 @@
+     AAudioStreamBuilder_setDirection(builder, AAUDIO_DIRECTION_OUTPUT);
+     AAudioStreamBuilder_setSharingMode(builder, c->share);
+     AAudioStreamBuilder_setPerformanceMode(builder, c->perf);
+-    AAudioStreamBuilder_setUsage(builder, AAUDIO_USAGE_GAME);
++    if (__builtin_available(android 28, *))
++        AAudioStreamBuilder_setUsage(builder, AAUDIO_USAGE_GAME);
+     AAudioStreamBuilder_setFormat(builder, AAUDIO_FORMAT_PCM_FLOAT);
+     AAudioStreamBuilder_setChannelCount(builder, DA_RING_CHANNELS);
+     AAudioStreamBuilder_setSampleRate(builder, DA_RING_RATE);
+@@ -787,7 +788,8 @@
+     AAudioStreamBuilder_setDirection(builder, AAUDIO_DIRECTION_INPUT);
+     AAudioStreamBuilder_setSharingMode(builder, AAUDIO_SHARING_MODE_SHARED);
+     AAudioStreamBuilder_setPerformanceMode(builder, g_mic.perf);
+-    AAudioStreamBuilder_setInputPreset(builder, AAUDIO_INPUT_PRESET_VOICE_COMMUNICATION);
++    if (__builtin_available(android 28, *))
++        AAudioStreamBuilder_setInputPreset(builder, AAUDIO_INPUT_PRESET_VOICE_COMMUNICATION);
+     AAudioStreamBuilder_setFormat(builder, AAUDIO_FORMAT_PCM_FLOAT);
+     AAudioStreamBuilder_setChannelCount(builder, DA_RING_CHANNELS);
+     AAudioStreamBuilder_setSampleRate(builder, DA_RING_RATE);

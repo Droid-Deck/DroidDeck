@@ -50,6 +50,51 @@ class MachlatorToolTest(unittest.TestCase):
         missing = COMPAT["requested_games"](saved, [])
         self.assertEqual(COMPAT["mac_overrides"](state, [], {"10": mac}, missing), {"10": None})
 
+    def test_machlator_picked_in_steam_replaces_the_saved_proton(self):
+        mac = COMPAT["MAC_TOOL"]
+        proton = {"name": "GE-Proton11-7", "display": "GE", "dir": "GE-Proton11-7", "valve": False}
+        saved = {"10": {"valve": False, "dir": "GE-Proton11-7"}}
+        for state in ({"mac": []}, {"mac": ["11"]}, {}):
+            state = dict(state, tools=[proton], games_applied=dict(saved))
+            self.assertEqual(COMPAT["settle_game_requests"](saved, state, {"10": mac}, [proton]), ({}, True))
+            self.assertEqual(COMPAT["settle_game_requests"](saved, state, {"10": mac}, [proton], mac=["10"]), (saved, False))
+
+    def test_machlator_picked_in_steam_survives_registrations(self):
+        mac = COMPAT["MAC_TOOL"]
+        proton = {"name": "GE-Proton11-7", "display": "GE", "dir": "GE-Proton11-7", "valve": False}
+        base = {"name": COMPAT["TOOL"], "display": "Proton", "dir": "", "valve": True}
+        saved = {"10": {"valve": False, "dir": "GE-Proton11-7"}}
+        config = self.tmp / "config" / "config.vdf"
+        config.parent.mkdir()
+        config.write_text('"InstallConfigStore" { "Software" { "Valve" { "Steam" { "CompatToolMapping" {' + "".join(
+            ' "%s" { "name" "%s" "config" "" "priority" "250" }' % row for row in (("0", COMPAT["TOOL"]), ("10", mac))) + " } } } } }")
+        (self.tmp / "games.json").write_text(json.dumps({"version": 1, "games": saved}))
+        (self.tmp / "state.json").write_text(json.dumps(
+            {"default": COMPAT["TOOL"], "tools": [base, proton], "games_applied": saved, "picked": ["10"]}))
+        for _ in range(3):
+            COMPAT["register_default"](str(config), ["10"], default=COMPAT["TOOL"], catalog=[base, proton],
+                                       directory=str(self.tmp), mac=[])
+            self.assertEqual(COMPAT["read_config_mapping"](str(config))["10"], mac)
+        self.assertEqual(json.loads((self.tmp / "games.json").read_text())["games"], {})
+
+    def test_a_macos_build_the_state_never_recorded_keeps_its_saved_proton_at_startup(self):
+        mac = COMPAT["MAC_TOOL"]
+        proton = {"name": "GE-Proton11-7", "display": "GE", "dir": "GE-Proton11-7", "valve": False}
+        base = {"name": COMPAT["TOOL"], "display": "Proton", "dir": "", "valve": True}
+        app = str(0x80000010)
+        saved = {app: {"valve": False, "dir": "GE-Proton11-7"}}
+        config, listing = self.tmp / "config" / "config.vdf", self.tmp / "added.json"
+        config.parent.mkdir()
+        for marked in (True, False):
+            config.write_text('"InstallConfigStore" { "Software" { "Valve" { "Steam" { "CompatToolMapping" {' + "".join(
+                ' "%s" { "name" "%s" "config" "" "priority" "250" }' % row for row in (("0", COMPAT["TOOL"]), (app, mac))) + " } } } } }")
+            (self.tmp / "games.json").write_text(json.dumps({"version": 1, "games": saved}))
+            (self.tmp / "state.json").write_text(json.dumps({"default": COMPAT["TOOL"], "tools": [base, proton], "games_applied": saved}))
+            listing.write_text(json.dumps([{"appid": int(app), "exe": "/game", "mac": marked}]))
+            with self.subTest(marked), mock.patch.dict(os.environ, DD_ADDED_GAMES=str(listing)):
+                COMPAT["register_default"](str(config), [], default=COMPAT["TOOL"], catalog=[base, proton], directory=str(self.tmp))
+                self.assertEqual(json.loads((self.tmp / "games.json").read_text())["games"], saved if marked else {})
+
     def test_steam_lists_it_with_the_staged_version(self):
         self.make_runtime()
         COMPAT["build_mac_tool"](str(self.tool), str(self.runtime))

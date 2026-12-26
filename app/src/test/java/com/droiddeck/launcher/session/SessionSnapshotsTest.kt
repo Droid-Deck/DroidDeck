@@ -42,6 +42,19 @@ class SessionSnapshotsTest {
 
     private fun dumped(id: String) = File(base, "$id.new").apply { mkdirs(); File(this, "set").writeText("new") }
 
+    @Test fun aSavedVirtualPadComesBackWithItsRing() {
+        val nodes = File(app.cacheDir, "nodes").apply { deleteRecursively(); mkdirs() }
+        val pad = listOf(".uinput-event16", ".uinput-event16.uevent", "event16")
+        (pad + listOf("event0", "ring0", ".ddsnap.12.0")).forEach { File(nodes, it).writeText(it) }
+
+        assertNull(SessionSnapshots.keepInput(File(slot("fA", 1L), "input"), nodes))
+        nodes.listFiles()!!.forEach { it.delete() }
+
+        assertTrue(SessionSnapshots.putBackInput(app, "fA", nodes))
+        assertEquals(pad.toSet(), nodes.list()!!.toSet())
+        assertEquals(".uinput-event16", File(nodes, ".uinput-event16").readText())
+    }
+
     @Test fun aStageDeletedByANewStartFailsTheSaveAndKeepsTheSlot() {
         slot("fA", 1L)
         File(base, "vk").apply { mkdirs(); File(this, "buffer").writeText("gpu") }

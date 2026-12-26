@@ -1745,7 +1745,7 @@ case $mode in
               steamwebhelper) _helpers+=("$_p") ;;
               steam) _steam+=("$_p") ;;
               steam.exe|explorer.exe|services.exe|winedevice.exe|plugplay.exe|svchost.exe|rpcss.exe|\
-              UnityCrashHandl|crashpad_handle|python3) _rest+=("$_p") ;;
+              UnityCrashHandl|crashpad_handle|python3|cmd.exe|conhost.exe) _rest+=("$_p") ;;
               *) continue ;;
             esac
             _dd_store_names[$_p]=$_name

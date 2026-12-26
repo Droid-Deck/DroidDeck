@@ -2272,8 +2272,9 @@ def previous_game_requests(requests, state):
     return dict(requests) if "tools" in state else {}
 
 
-def settle_game_requests(requests, state, current, catalog, missing_is_cleared=False, removed=()):
+def settle_game_requests(requests, state, current, catalog, missing_is_cleared=False, removed=(), mac=None):
     applied = previous_game_requests(requests, state)
+    mac = set(mac or ()) | set(state["mac"] if isinstance(state.get("mac"), list) else ())
     by_name = {t["name"]: t for t in catalog}
     gone = removed_dirs(state, removed)
     out = dict(requests)
@@ -2296,7 +2297,7 @@ def settle_game_requests(requests, state, current, catalog, missing_is_cleared=F
         else:
             continue
         # A macOS build runs on Machlator whatever is saved; the choice waits for the Windows build.
-        if picked == wanted or picked == MAC_TOOL:
+        if picked == wanted or picked == MAC_TOOL and app in mac:
             continue
         tool = by_name.get(picked)
         if tool and tool["dir"]:
@@ -2306,10 +2307,10 @@ def settle_game_requests(requests, state, current, catalog, missing_is_cleared=F
     return out, out != requests
 
 
-def settled_game_requests(state, current, catalog, missing_is_cleared=False, directory=None, removed=()):
+def settled_game_requests(state, current, catalog, missing_is_cleared=False, directory=None, removed=(), mac=None):
     for _ in range(2):
         requests, text = read_game_requests(directory)
-        settled, moved = settle_game_requests(requests, state, current, catalog, missing_is_cleared, removed)
+        settled, moved = settle_game_requests(requests, state, current, catalog, missing_is_cleared, removed, mac)
         if not moved or write_game_requests(settled, text, directory):
             return settled
     return None
@@ -2671,7 +2672,8 @@ def register_default(config_path, apps=(), protect=(), default=None, catalog=Non
             current.update(moved)
         steam_root = os.path.dirname(os.path.dirname(os.path.abspath(config_path)))
         removed = removed_tools(state, catalog, os.path.join(steam_root, "compatibilitytools.d"))
-        requests = settled_game_requests(state, current, catalog, not steam_running(), directory, removed)
+        requests = settled_game_requests(state, current, catalog, not steam_running(), directory, removed,
+                                         mac_shortcuts() if mac is None else mac)
         overrides = requested_games(requests or {}, catalog)
         managed = state.get("auto", {}).keys() if isinstance(state.get("auto"), dict) else ()
         native_choices = state.get("native_choices", ())
