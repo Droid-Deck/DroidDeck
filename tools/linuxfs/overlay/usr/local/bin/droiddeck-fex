@@ -3,6 +3,7 @@ import contextlib
 import fcntl
 import filecmp
 import gzip
+import hashlib
 import json
 import lzma
 import os
@@ -466,22 +467,18 @@ def scout_stamp(scout):
     real = os.path.realpath(path)
     identity = "\nscout " + json.dumps([kind, real]) + "\t"
     if kind == "tar":
-        try:
-            info = os.stat(path)
-            return identity + "%d %d %d %d" % (info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
-        except OSError:
-            return "\nscout missing"
+        info = os.stat(path)
+        return identity + "%d %d %d %d" % (info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
     version = (read_text(os.path.join(path, "version.txt")) or "").strip()
-    parts = [identity + json.dumps(version)]
+    # In-place repairs do not touch the parent directory or version.txt.
+    files = hashlib.sha256()
     for top in ("lib", "usr/lib"):
         for arch in ARCH_DIRS:
-            d = os.path.join(path, top, arch)
-            try:
-                info = os.stat(d)
-                parts.append("%s/%s:%d:%d:%d" % (top, arch, info.st_ino, info.st_mtime_ns, info.st_ctime_ns))
-            except OSError:
-                pass
-    return " ".join(parts)
+            directory = os.path.join(path, top, arch)
+            for name, linked, info in scout_files(directory, real + os.sep):
+                files.update(os.fsencode(os.path.join(top, arch, name)) + b"\0")
+                files.update(b"%d %d %d %d %d\n" % (linked, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns))
+    return identity + json.dumps(version) + " " + files.hexdigest()
 
 
 def scout_stamps(sources):
@@ -491,6 +488,30 @@ def scout_stamps(sources):
 def scout_skip(name):
     return (".so" not in name or name in PROVIDED or GLIBC_BUILD.match(name) is not None
             or name.startswith(SCOUT_SKIP_PREFIXES))
+
+
+def scout_files(directory, source_root, existing=()):
+  if not os.path.realpath(directory).startswith(source_root):
+    return
+  try:
+    names = os.listdir(directory)
+  except (FileNotFoundError, NotADirectoryError):
+    return
+  for name in sorted(names):
+    if name in existing or scout_skip(name):
+      continue
+    path = os.path.join(directory, name)
+    info = os.stat(path, follow_symlinks=False)
+    linked = stat.S_ISLNK(info.st_mode)
+    if linked:
+      if not os.path.realpath(path).startswith(source_root):
+        continue
+      try:
+        info = os.stat(path)
+      except (FileNotFoundError, NotADirectoryError):
+        continue
+    if stat.S_ISREG(info.st_mode):
+      yield name, linked, info
 
 
 def overlay_scout_dir(scout_dir, root, pending):
@@ -503,27 +524,8 @@ def overlay_scout_dir(scout_dir, root, pending):
         aliases = pending.setdefault(arch, [])
         for top in ("lib", "usr/lib"):
             src_dir = os.path.join(scout_dir, top, arch)
-            if not os.path.realpath(src_dir).startswith(source_root):
-                continue
-            try:
-                names = os.listdir(src_dir)
-            except (FileNotFoundError, NotADirectoryError):
-                continue
-            for name in sorted(names):
-                if name in existing or scout_skip(name):
-                    continue
+            for name, linked, _ in scout_files(src_dir, source_root, existing):
                 src = os.path.join(src_dir, name)
-                mode = os.stat(src, follow_symlinks=False).st_mode
-                linked = stat.S_ISLNK(mode)
-                if linked:
-                    if not os.path.realpath(src).startswith(source_root):
-                        continue
-                    try:
-                        mode = os.stat(src).st_mode
-                    except (FileNotFoundError, NotADirectoryError):
-                        continue
-                if not stat.S_ISREG(mode):
-                    continue
                 soname = elf_soname(src)
                 if soname == name:
                     dst = os.path.join(target, name)
@@ -650,7 +652,14 @@ def build_rootfs(base, provider):
     previous = read_text(os.path.join(rootfs, MARKER)) or ""
     keep_scout = compatible_scout_root(previous, stamp)
     scouts = tuple(scout_sources())
-    sources = scout_stamps(scouts)
+    try:
+        sources = scout_stamps(scouts)
+        complete = True
+    except OSError as error:
+        say("could not inspect Scout libraries (%s)" % error)
+        if keep_scout:
+            return False
+        sources, complete = "\nscout unavailable", False
     if previous == stamp + sources:
         return False
     deferred = os.path.join(rootfs, MARKER + ".deferred")
@@ -679,7 +688,6 @@ def build_rootfs(base, provider):
                     mirror(path, provided, name, os.path.join(tmp, top, entry), tmp, copies)
             else:
                 mirror(source, None, entry, os.path.join(tmp, top), tmp, copies)
-    complete = True
     pending = {}
     for scout in scouts:
         if not overlay_scout(scout, tmp, pending):
@@ -687,10 +695,11 @@ def build_rootfs(base, provider):
     try:
         resolve_scout_aliases(tmp, pending)
         covered = not keep_scout or scout_names(rootfs) <= scout_names(tmp)
+        complete = complete and scout_stamps(scout_sources()) == sources
     except OSError as error:
         say("could not verify Scout libraries (%s)" % error)
         complete = False
-    if not complete or scout_stamps(scout_sources()) != sources:
+    if not complete:
         if keep_scout:
             remove_tree(tmp)
             return False

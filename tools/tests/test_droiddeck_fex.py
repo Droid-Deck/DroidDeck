@@ -1157,6 +1157,43 @@ class PrepareTest(FexTestCase):
         self.assertEqual(gtk + b"updated", (installed / "libgtk-x11-2.0.so.0").read_bytes())
         self.assertNotIn("built the x86 runtime", self.quiet(FEX["prepare"])[1])
 
+    def test_scout_in_place_repair_refreshes_a_link_target_without_reading_unchanged_elfs(self):
+      self.fex_tool()
+      sniper = self.runtime()
+      FEX["materialize"](str(sniper))
+      self.graphics(sniper)
+      scout = self.steam / "ubuntu12_32/steam-runtime"
+      library = "lib/i386-linux-gnu/libpng12.so.0"
+      payload = elf_with_soname(3, "libpng12.so.0")
+      source = self.write(scout / "lib/i386-linux-gnu/versions/png", payload + b"old")
+      (scout / library).symlink_to("versions/png")
+      fex, _ = self.quiet(FEX["prepare"])
+      source.write_bytes(payload + b"new")
+      os.utime(source, (1, 1))
+      self.quiet(FEX["prepare"])
+      self.assertEqual(payload + b"new", (Path(fex["rootfs"]) / library).read_bytes())
+      with mock.patch.dict(G, elf_soname=mock.Mock(side_effect=AssertionError("unexpected ELF read"))):
+        self.assertNotIn("built the x86 runtime", self.quiet(FEX["prepare"])[1])
+
+    def test_scout_in_place_repair_retries_a_deferred_fallback(self):
+      self.fex_tool()
+      sniper = self.runtime()
+      FEX["materialize"](str(sniper))
+      self.graphics(sniper)
+      installed = self.steam / "steamapps/common/Steam Linux Runtime 1.0 (scout)/steam-runtime"
+      library = "lib/i386-linux-gnu/libpng12.so.0"
+      payload = elf_with_soname(3, "libpng12.so.0")
+      self.write(installed / library, payload)
+      client = self.write(self.steam / "ubuntu12_32/steam-runtime" / library, b"incomplete")
+      fex, _ = self.quiet(FEX["prepare"])
+      target = Path(fex["rootfs"]) / library
+      installed.rename(installed.with_name("removed"))
+      self.quiet(FEX["prepare"])
+      self.assertEqual(payload, target.read_bytes())
+      client.write_bytes(payload + b"fixed")
+      self.quiet(FEX["prepare"])
+      self.assertEqual(payload + b"fixed", target.read_bytes())
+
     def test_scout_aliases_wait_for_other_sources_and_keep_priority(self):
       self.fex_tool()
       sniper = self.runtime()
