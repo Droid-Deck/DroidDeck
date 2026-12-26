@@ -181,14 +181,11 @@ internal class HumbleInstaller(
             if (stopped()) return
             val have = target.length()
             if (trustListing && expected > 0 && have == expected) return
-            var session = HumbleAuth.generation
+            val session = HumbleAuth.generation
             val url = try {
-                HumbleApi.withCurrentSession({ HumbleAuth.generation }) {
-                    session = it
-                    HumbleApi.signedUrl(app, itemId, build.variant.key, build.file.web, it)
-                }
+                HumbleApi.signedUrl(app, itemId, build.variant.key, build.file.web, session)
             } catch (e: HumbleApi.SessionExpired) {
-                if (HumbleAuth.signedIn(app)) HumbleAuth.markExpired(session)
+                HumbleAuth.markExpired(session)
                 throw IllegalStateException(app.getString(R.string.stores_sync_sign_in))
             } ?: throw IllegalStateException(app.getString(R.string.stores_humble_no_link))
             var conn: HttpURLConnection? = null

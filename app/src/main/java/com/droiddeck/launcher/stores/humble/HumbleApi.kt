@@ -127,18 +127,6 @@ internal object HumbleApi {
     private fun withAction(context: Context, name: String, session: Int?, page: () -> String, call: (String) -> Answer, read: (Answer) -> JSONObject?): JSONObject =
         retried(name, { actionId(context, name, page) }, { forget(context, name) }, { session == null || session == HumbleAuth.generation }, call, read)
 
-    internal fun <T> withCurrentSession(generation: () -> Int, request: (Int) -> T): T {
-        repeat(2) {
-            val session = generation()
-            try {
-                return request(session)
-            } catch (e: IllegalStateException) {
-                if (session == generation()) throw e
-            }
-        }
-        return request(generation())
-    }
-
     internal fun retried(name: String, id: () -> String, forget: () -> Unit, current: () -> Boolean, call: (String) -> Answer, read: (Answer) -> JSONObject?): JSONObject {
         fun requireCurrent() {
             if (!current()) throw AccountChanged(name)
