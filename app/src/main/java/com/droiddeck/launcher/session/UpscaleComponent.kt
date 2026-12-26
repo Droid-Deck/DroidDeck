@@ -186,7 +186,7 @@ object UpscaleComponent {
     /** The NPU this phone has: its Hexagon HTP generation and whether its own QNN libraries run it. */
     data class Npu(val arch: String, val systemLibs: Boolean)
 
-    private val SYSTEM_QNN = listOf("libQnnHtp.so", "libQnnHtpPrepare.so", "libQnnSystem.so")
+    internal val SYSTEM_QNN = listOf("libQnnHtp.so", "libQnnHtpPrepare.so", "libQnnSystem.so")
     private val SYSTEM_STUB = Regex("libQnnHtpV(\\d{2,3})Stub\\.so")
 
     /**

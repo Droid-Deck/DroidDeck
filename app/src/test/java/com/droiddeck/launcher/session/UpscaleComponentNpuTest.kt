@@ -22,6 +22,13 @@ class UpscaleComponentNpuTest {
         return dir to list
     }
 
+    @Test fun theManifestAsksForEveryPhoneLibraryTheUpscalerOpens() {
+        val manifest = File("src/main/AndroidManifest.xml").readText()
+        UpscaleComponent.SYSTEM_QNN.forEach {
+            assertTrue(it, """<uses-native-library android:name="$it" android:required="false" />""" in manifest)
+        }
+    }
+
     @Test fun thePhonesOwnRuntimeNamesItsHtpGeneration() {
         val (dir, list) = vendor(runtime + listOf("libQnnHtpV85Stub.so", "libcdsprpc.so"))
         assertEquals("v85", UpscaleComponent.systemNpuArch(dir, list))

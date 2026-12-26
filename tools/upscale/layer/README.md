@@ -208,7 +208,8 @@ used `v81/`.
 - Host libraries: `libQnnSystem.so`, `libQnnHtp.so`, `libQnnHtpV79Stub.so`, `libQnnHtpV81Stub.so`,
   `libQnnHtpPrepare.so` (on-device graph compile). Searched in this order (`fsr4_qnn.c:303`):
   `<DIR>/jni/arm64-v8a/`, `<DIR>/`, `<NATIVELIB_DIR>/`, each `LD_LIBRARY_PATH` entry, then the bare
-  name (Android `sphal` namespace first, then the default one).
+  name (Android `sphal` namespace first, then the default one). From Android 12 the bare name only
+  reaches a library the app's manifest lists as `<uses-native-library>`.
 - `libQnnHtp.so` opens the arch stub by name itself. The layer loads `libQnnHtpV<arch>Stub.so`
   (both stubs when the arch is unknown) from the same search list first (`fsr4_qnn.c:364`), so
   `NATIVELIB_DIR` alone is enough; `LD_LIBRARY_PATH` does not have to name the folder.
