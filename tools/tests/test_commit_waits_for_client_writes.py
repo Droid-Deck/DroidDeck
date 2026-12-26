@@ -255,11 +255,11 @@ int main(void) {
     CHECK(applies == 6 && surf.waiting && dup_of[surf.waiting_fd] == 14, "the game's own fence holds a frame not on the layer yet");
     ready[14] = 1;
     dispatch(0);
-    CHECK(applies == 7 && !g_unwaited, "applied once the game's fence is done");
+    CHECK(applies == 7 && !surface_is_unwaited(&surf), "applied once the game's fence is done");
     ready[14] = 0;
     g_zero_copy_shown = &surf;
     attach(&bz); surf.pending_frame_acquire.fd_plus_one = 15; commit();
-    CHECK(applies == 8 && !surf.waiting && g_unwaited == &surf, "a game on its layer is not held");
+    CHECK(applies == 8 && !surf.waiting && surface_is_unwaited(&surf), "a game on its layer is not held");
     g_zero_copy_shown = NULL;
     ready[16] = 0;
     fail_next_state_malloc = 1;
@@ -313,104 +313,15 @@ class CommitWaitsForClientWritesTest(unittest.TestCase):
             self.skipTest('A host C compiler is required')
         source = SOURCE.read_text()
         functions = '\n'.join(re.search(pattern, source, re.M).group(0) for pattern in
-                              (r'^#define COMMIT_WAIT_LIMIT_MS .*
-             'surface_state_discard', 'surface_state_merge', 'surface_wait_stop', 'surface_wait_end', 'on_commit_ready',
-             'on_commit_wait_limit', 'surface_wait_start', 'surface_commit'))
-        probe = HARNESS.replace('STATE_STRUCT', block(source, 'struct surface_state {')).replace('FUNCTIONS', functions)
-        probe = probe.replace('struct surface *s = wl_resource_get_user_data(r);', 'struct surface *s = active_surface; (void)r;')
-        with tempfile.TemporaryDirectory(prefix='droiddeck-commit-wait-') as temp:
-            folder = Path(temp)
-            (folder / 'probe.c').write_text(probe)
-            built = subprocess.run([compiler, '-std=gnu11', '-Wall', '-Wextra', '-Wno-unused-parameter', '-Wno-unused-function',
-                                    str(folder / 'probe.c'), '-o', str(folder / 'probe')],
-                                   capture_output=True, text=True)
-            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
-            run = subprocess.run([str(folder / 'probe')], capture_output=True, text=True, timeout=10)
-            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-            self.assertEqual(run.stdout.strip(), 'PASS')
-
-    def test_scenes_settle_an_unwaited_buffer_before_copying_it(self):
-        body = function(SOURCE.read_text(), 'render_scene').splitlines()
-        copies = [i for i, line in enumerate(body) if 'vkp_render(w, h, dl.d, dl.n)' in line or
-                  'render_without_layers(w, h, dl.d, dl.n, NULL, NULL)' in line]
-        self.assertGreaterEqual(len(copies), 4)
-        for i in copies:
-            self.assertTrue(any('settle_unwaited();' in line for line in body[max(0, i - 3):i]), body[i])
-        text = '\n'.join(body)
-        self.assertIn('if (hdr_route == 1 || hdr_route == 2) settle_unwaited();', text)
-        self.assertIn('settle_unwaited();\n        render_stream();', text)
-        self.assertIn('if ((r == 0 || copy_chosen) && !fg_pass) g_zero_copy_shown = ls;\n        else settle_unwaited();', text)
-
-if __name__ == '__main__':
-    unittest.main()
-, r'^static struct surface \*g_zero_copy_shown;
-             'surface_state_discard', 'surface_state_merge', 'surface_wait_stop', 'surface_wait_end', 'on_commit_ready',
-             'on_commit_wait_limit', 'surface_wait_start', 'surface_commit'))
-        probe = HARNESS.replace('STATE_STRUCT', block(source, 'struct surface_state {')).replace('FUNCTIONS', functions)
-        probe = probe.replace('struct surface *s = wl_resource_get_user_data(r);', 'struct surface *s = &surf; (void)r;')
-        with tempfile.TemporaryDirectory(prefix='droiddeck-commit-wait-') as temp:
-            folder = Path(temp)
-            (folder / 'probe.c').write_text(probe)
-            built = subprocess.run([compiler, '-std=gnu11', '-Wall', '-Wextra', '-Wno-unused-parameter', '-Wno-unused-function',
-                                    str(folder / 'probe.c'), '-o', str(folder / 'probe')],
-                                   capture_output=True, text=True)
-            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
-            run = subprocess.run([str(folder / 'probe')], capture_output=True, text=True, timeout=10)
-            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-            self.assertEqual(run.stdout.strip(), 'PASS')
-
-    def test_scenes_settle_an_unwaited_buffer_before_copying_it(self):
-        body = function(SOURCE.read_text(), 'render_scene').splitlines()
-        copies = [i for i, line in enumerate(body) if 'vkp_render(w, h, dl.d, dl.n)' in line or
-                  'render_without_layers(w, h, dl.d, dl.n, NULL, NULL)' in line]
-        self.assertGreaterEqual(len(copies), 4)
-        for i in copies:
-            self.assertTrue(any('settle_unwaited();' in line for line in body[max(0, i - 3):i]), body[i])
-        text = '\n'.join(body)
-        self.assertIn('if (hdr_route == 1 || hdr_route == 2) settle_unwaited();', text)
-        self.assertIn('settle_unwaited();\n        render_stream();', text)
-        self.assertIn('if ((r == 0 || copy_chosen) && !fg_pass) g_zero_copy_shown = ls;\n        else settle_unwaited();', text)
-
-if __name__ == '__main__':
-    unittest.main()
-, r'^static struct wl_list g_unwaited;
-             'surface_state_discard', 'surface_state_merge', 'surface_wait_stop', 'surface_wait_end', 'on_commit_ready',
-             'on_commit_wait_limit', 'surface_wait_start', 'surface_commit'))
-        probe = HARNESS.replace('STATE_STRUCT', block(source, 'struct surface_state {')).replace('FUNCTIONS', functions)
-        probe = probe.replace('struct surface *s = wl_resource_get_user_data(r);', 'struct surface *s = &surf; (void)r;')
-        with tempfile.TemporaryDirectory(prefix='droiddeck-commit-wait-') as temp:
-            folder = Path(temp)
-            (folder / 'probe.c').write_text(probe)
-            built = subprocess.run([compiler, '-std=gnu11', '-Wall', '-Wextra', '-Wno-unused-parameter', '-Wno-unused-function',
-                                    str(folder / 'probe.c'), '-o', str(folder / 'probe')],
-                                   capture_output=True, text=True)
-            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
-            run = subprocess.run([str(folder / 'probe')], capture_output=True, text=True, timeout=10)
-            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-            self.assertEqual(run.stdout.strip(), 'PASS')
-
-    def test_scenes_settle_an_unwaited_buffer_before_copying_it(self):
-        body = function(SOURCE.read_text(), 'render_scene').splitlines()
-        copies = [i for i, line in enumerate(body) if 'vkp_render(w, h, dl.d, dl.n)' in line or
-                  'render_without_layers(w, h, dl.d, dl.n, NULL, NULL)' in line]
-        self.assertGreaterEqual(len(copies), 4)
-        for i in copies:
-            self.assertTrue(any('settle_unwaited();' in line for line in body[max(0, i - 3):i]), body[i])
-        text = '\n'.join(body)
-        self.assertIn('if (hdr_route == 1 || hdr_route == 2) settle_unwaited();', text)
-        self.assertIn('settle_unwaited();\n        render_stream();', text)
-        self.assertIn('if ((r == 0 || copy_chosen) && !fg_pass) g_zero_copy_shown = ls;\n        else settle_unwaited();', text)
-
-if __name__ == '__main__':
-    unittest.main()
-)) + '\n' + '\n'.join(
+                              (r'^#define COMMIT_WAIT_LIMIT_MS .*$', r'^static struct surface \*g_zero_copy_shown;$',
+                               r'^static struct wl_list g_unwaited;$')) + '\n' + '\n'.join(
             function(source, name) for name in
             ('surface_unwaited_add', 'surface_unwaited_clear', 'surface_is_unwaited',
              'note_damage', 'on_state_buffer_destroyed', 'surface_state_take', 'surface_state_move', 'state_unfinished_fd',
              'surface_state_discard', 'surface_state_merge', 'surface_wait_stop', 'surface_wait_end', 'on_commit_ready',
              'on_commit_wait_limit', 'surface_wait_start', 'surface_commit'))
         probe = HARNESS.replace('STATE_STRUCT', block(source, 'struct surface_state {')).replace('FUNCTIONS', functions)
-        probe = probe.replace('struct surface *s = wl_resource_get_user_data(r);', 'struct surface *s = &surf; (void)r;')
+        probe = probe.replace('struct surface *s = wl_resource_get_user_data(r);', 'struct surface *s = active_surface; (void)r;')
         with tempfile.TemporaryDirectory(prefix='droiddeck-commit-wait-') as temp:
             folder = Path(temp)
             (folder / 'probe.c').write_text(probe)
