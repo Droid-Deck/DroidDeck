@@ -15,7 +15,7 @@
 #include <stdint.h>
 
 #ifndef GOSYS_VERSION
-#define GOSYS_VERSION 7u // raised when the code or its header changes: patched programs are patched again
+#define GOSYS_VERSION 8u // raised when the code or its header changes: patched programs are patched again
 #endif
 
 // The scratch memory for rewritten paths: a small state area and 64 slots, in zero-filled memory the
@@ -29,7 +29,8 @@
 // path, so a Go program opened another file than it asked for.)
 #define GOSYS_SLOTS 64u
 #define GOSYS_SLOT_SIZE 32768u  // two paths (4K each), an argv array (8K), an environment array (16K)
-#define GOSYS_STATE_SIZE 1024u  // [4] rewriting mode, [8] execve calls on their way, [64 + 8 * slot] who has the slot (0: nobody)
+#define GOSYS_OWNERS (2 * GOSYS_SLOTS)
+#define GOSYS_STATE_SIZE 2112u  // [4] rewriting mode, [8] execve calls on their way, [64 + 8 * slot] who has the slot (0: nobody), [1088 + 4 * slot] the thread of its execve, [1600 + 8 * (slot - 64)] the memory of a slot past the 64
 #define GOSYS_SCRATCH_SIZE (GOSYS_STATE_SIZE + GOSYS_SLOTS * GOSYS_SLOT_SIZE)
 
 #define GOSYS_THUNK_BYTES 256u  // room for the small code that connects a call site to the code
@@ -57,6 +58,7 @@ struct gosys_hdr {
 };
 
 #define GOSYS_FLAG_RUNNER_IS_BASH 1u  // gosys_hdr.flags
+#define GOSYS_FLAG_LIBC 2u
 
 // The last 64 bytes of the added code: where it is, and what the patcher changed to add it.
 struct gosys_trailer {
@@ -73,6 +75,28 @@ struct gosys_trailer {
     uint64_t reserved2;
 };
 
+struct gosys_libc_site {
+    uint64_t file_off;
+    uint32_t original;
+    uint32_t branch;
+};
+
+struct gosys_libc_trailer {
+    char magic[8];
+    uint32_t version;
+    uint32_t total_size;
+    uint64_t cave_off;
+    uint64_t file_size;
+    uint64_t table_off;
+    uint32_t table_len;
+    uint32_t sites;
+    uint64_t sites_off;
+    uint64_t saved_off;
+};
+
+_Static_assert(GOSYS_STATE_SIZE == 64 + 12 * GOSYS_OWNERS + 8 * (GOSYS_OWNERS - GOSYS_SLOTS), "the state area holds its lists");
+_Static_assert(sizeof(struct gosys_libc_site) == 16, "a site is 16 bytes");
+_Static_assert(sizeof(struct gosys_libc_trailer) == 64, "the trailer is 64 bytes");
 _Static_assert(sizeof(struct gosys_trailer) == 64, "the trailer is 64 bytes");
 _Static_assert(sizeof(struct gosys_hdr) % 16 == 0, "the header keeps the code after it aligned");
 

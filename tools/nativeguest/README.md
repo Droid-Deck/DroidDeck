@@ -29,7 +29,11 @@ variables and puts `DDNATV_USER=app` first in the environment, where a peer's mo
 
 `droiddeck-user [COMMAND]` starts a shell or command that way, `sudo` and `su` return to root, and
 Performance > "Desktop runs as a user" starts the whole Plasma session as `deck`. Statically linked
-Go programs are patched once on disk and still see root.
+Go programs are patched once on disk and still see root. Other statically linked programs (C, Rust,
+musl) are patched the same way so that their file calls reach the guest's root folder. Programs with
+data after their last section, such as AppImages, and programs whose header table has no entry to
+spare do not get that change, and their file calls may not reach that folder. In a static musl
+program that got it, `pthread_cancel` does not end an `open` that waits for the other end of a FIFO.
 
 ## Testing under Android's seccomp filter
 

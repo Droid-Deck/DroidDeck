@@ -30,6 +30,7 @@ typedef uint8_t u8;
 #define SLOT_LOADER (SLOT_PATH_B + 1024u)
 #define LOADER_CAP 2048u
 #define ENV_CHUNK 8192u
+#define SCRIPT_HEAD 255
 #define ARGV_CAP 1000u   // entries of the argv array that starts a program
 #define ENV_CAP 2000u
 
@@ -185,15 +186,35 @@ static int rewriting(const struct gosys_hdr *h) {
 
 #define NO_SLOT 0xffffffffu
 #define NR_SCHED_YIELD 124
+#define NR_GETTID 178
+#define NR_MUNMAP 215
+#define NR_MMAP 222
+#define NR_FSTAT 80
+#define PROT_READ_WRITE 3
+#define MAP_PRIVATE_ANONYMOUS 0x22
+#define SLOT_CLOSING 2u
+#define NESTED_TRIES 16u
+#define ERR_NOENT (-2)
+#define ERR_NOEXEC (-8)
+#define ERR_ACCES (-13)
+#define ERR_AGAIN (-11)
+#define ERR_RANGE (-34)
 
 // Who is making the call: the goroutine (x28 holds it, and the code is built not to touch x28). A
 // goroutine makes one call at a time, and the vfork child that a goroutine makes runs with the same
 // x28 as the goroutine does. (TPIDR_EL0 does not tell the threads of a Go program apart: its runtime
 // leaves it unset without cgo.)
-static inline u64 thread_tag(void) {
+static inline u64 thread_tag(const struct gosys_hdr *h) {
     u64 t;
-    __asm__ volatile("mov %0, x28" : "=r"(t));
+    if (h->flags & GOSYS_FLAG_LIBC)
+        __asm__ volatile("mrs %0, tpidr_el0" : "=r"(t));
+    else
+        __asm__ volatile("mov %0, x28" : "=r"(t));
     return t;
+}
+
+static inline u64 exec_tag(const struct gosys_hdr *h) {
+    return thread_tag(h) | (h->flags & GOSYS_FLAG_LIBC ? 3 : 1);
 }
 
 // How many execve calls have not returned (state area, offset 8). One that works never does: it is
@@ -204,9 +225,47 @@ static inline u32 *execs_on_their_way(const struct gosys_hdr *h) {
     return (u32 *)((char *)h + h->scratch_rel + 8);
 }
 
+static inline u32 *exec_threads(const struct gosys_hdr *h) {
+    return (u32 *)((char *)h + h->scratch_rel + 64 + 8 * GOSYS_OWNERS);
+}
+
 static void count_down(u32 *count) {
     u32 n = __atomic_load_n(count, __ATOMIC_RELAXED);
     while (n != 0 && !__atomic_compare_exchange_n(count, &n, n - 1, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+    }
+}
+
+static u64 *spare_memory(const struct gosys_hdr *h, u32 slot) {
+    return (u64 *)((char *)h + h->scratch_rel + 64 + 12 * GOSYS_OWNERS) + (slot - GOSYS_SLOTS);
+}
+
+static int free_slot(const struct gosys_hdr *h, u32 slot, u64 owned_by) {
+    u64 *owner = (u64 *)((char *)h + h->scratch_rel + 64) + slot;
+    if (slot < GOSYS_SLOTS)
+        return __atomic_compare_exchange_n(owner, &owned_by, 0, 0, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
+    if (!__atomic_compare_exchange_n(owner, &owned_by, SLOT_CLOSING, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) return 0;
+    sc(NR_MUNMAP, (i64)*spare_memory(h, slot), GOSYS_SLOT_SIZE, 0, 0, 0, 0);
+    __atomic_store_n(owner, 0, __ATOMIC_RELEASE);
+    return 1;
+}
+
+static void own_for_exec(const struct gosys_hdr *h, u64 *held) {
+    u64 *owner = (u64 *)((char *)h + h->scratch_rel + 64);
+    u64 me = exec_tag(h);
+    u32 thread = h->flags & GOSYS_FLAG_LIBC ? (u32)sc(NR_GETTID, 0, 0, 0, 0, 0, 0) : 0;
+    if (*held < GOSYS_SLOTS) {
+        if (thread) exec_threads(h)[*held] = thread;
+        __atomic_store_n(&owner[*held], me, __ATOMIC_RELEASE);
+        return;
+    }
+    for (u32 i = GOSYS_SLOTS; i < GOSYS_OWNERS; i++) {
+        u64 none = 0;
+        if (!__atomic_compare_exchange_n(&owner[i], &none, SLOT_CLOSING, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) continue;
+        *spare_memory(h, i) = *held;
+        exec_threads(h)[i] = thread;
+        *held = i;
+        __atomic_store_n(&owner[i], me, __ATOMIC_RELEASE);
+        return;
     }
 }
 
@@ -216,37 +275,46 @@ static void reclaim_left_slots(const struct gosys_hdr *h) {
     u32 *count = execs_on_their_way(h);
     if (__atomic_load_n(count, __ATOMIC_RELAXED) == 0) return;
     u64 *owner = (u64 *)((char *)h + h->scratch_rel + 64);
-    u64 me = thread_tag() | 1;
-    for (u32 i = 0; i < GOSYS_SLOTS; i++) {
-        if (__atomic_load_n(&owner[i], __ATOMIC_RELAXED) != me) continue;
-        __atomic_store_n(&owner[i], 0, __ATOMIC_RELEASE);
-        count_down(count);
+    u64 me = exec_tag(h);
+    int libc = (h->flags & GOSYS_FLAG_LIBC) != 0;
+    u32 thread = libc ? (u32)sc(NR_GETTID, 0, 0, 0, 0, 0, 0) : 0;
+    for (u32 i = 0; i < (libc ? GOSYS_OWNERS : GOSYS_SLOTS); i++) {
+        if (__atomic_load_n(&owner[i], __ATOMIC_ACQUIRE) != me) continue;
+        if (libc && exec_threads(h)[i] == thread) continue;
+        if (free_slot(h, i, me)) count_down(count);
     }
 }
 
 // A slot for the call this goroutine is making; *held is its number, to give back when the call is
 // done. Each slot has a word of its own that holds who has it (0: nobody), so that taking one is one
 // compare-and-swap, and no other goroutine can ever mistake it for its own.
-static char *take_slot(const struct gosys_hdr *h, u32 *held) {
+static char *take_slot(const struct gosys_hdr *h, u64 *held) {
     char *base = (char *)h + h->scratch_rel;
     u64 *owner = (u64 *)(base + 64);
-    u64 me = thread_tag() | 1; // never 0
+    u64 me = thread_tag(h) | 1; // never 0
     u32 mine = NO_SLOT;
     // A slot of this goroutine that is still taken now (cxgo_entry gives back those of its vfork
     // children) is its own again
-    for (u32 i = 0; i < GOSYS_SLOTS; i++) {
+    int nested = (h->flags & GOSYS_FLAG_LIBC) != 0;
+    for (u32 i = 0; i < GOSYS_SLOTS && !nested; i++) {
         if (__atomic_load_n(&owner[i], __ATOMIC_RELAXED) != me) continue;
         if (mine == NO_SLOT)
             mine = i;
         else
             __atomic_store_n(&owner[i], 0, __ATOMIC_RELEASE);
     }
-    while (mine == NO_SLOT) {
+    for (u32 tries = 0; mine == NO_SLOT; tries++) {
         for (u32 i = 0; i < GOSYS_SLOTS && mine == NO_SLOT; i++) {
             u64 none = 0;
             if (__atomic_load_n(&owner[i], __ATOMIC_RELAXED) == 0 &&
                 __atomic_compare_exchange_n(&owner[i], &none, me, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
                 mine = i;
+        }
+        if (mine == NO_SLOT && nested && tries >= NESTED_TRIES) {
+            i64 memory = sc(NR_MMAP, 0, GOSYS_SLOT_SIZE, PROT_READ_WRITE, MAP_PRIVATE_ANONYMOUS, -1, 0);
+            if (memory < 0 && memory > -4096) return 0;
+            *held = (u64)memory;
+            return (char *)memory;
         }
         if (mine == NO_SLOT) sc(NR_SCHED_YIELD, 0, 0, 0, 0, 0, 0); // all taken: the others finish soon
     }
@@ -254,10 +322,14 @@ static char *take_slot(const struct gosys_hdr *h, u32 *held) {
     return base + GOSYS_STATE_SIZE + (u64)mine * GOSYS_SLOT_SIZE;
 }
 
-static void put_slot(const struct gosys_hdr *h, u32 held) {
+static void put_slot(const struct gosys_hdr *h, u64 held) {
     if (held == NO_SLOT) return;
-    char *base = (char *)h + h->scratch_rel;
-    __atomic_store_n((u64 *)(base + 64) + held, 0, __ATOMIC_RELEASE);
+    if (held >= GOSYS_OWNERS)
+        sc(NR_MUNMAP, (i64)held, GOSYS_SLOT_SIZE, 0, 0, 0, 0);
+    else if (held >= GOSYS_SLOTS)
+        free_slot(h, (u32)held, exec_tag(h));
+    else
+        __atomic_store_n((u64 *)((char *)h + h->scratch_rel + 64) + held, 0, __ATOMIC_RELEASE);
 }
 
 // A path as the program expects to see it, from one of the kernel's: the rootfs prefix removed.
@@ -410,11 +482,12 @@ static i64 call_rehomed(const struct gosys_hdr *h, char *slot, u64 hash, i64 nr,
 // bind() and connect() of a Unix socket with a path: mapped like hook/setup.c does, and hashed
 // into /tmp when it does not fit the 108 bytes of sun_path (the same name, so a Go server and a
 // program using the C library find each other)
-static i64 with_sockaddr(const struct gosys_hdr *h, u32 *held, i64 nr, i64 a0, i64 a1, i64 a2) {
+static i64 with_sockaddr(const struct gosys_hdr *h, u64 *held, i64 nr, i64 a0, i64 a1, i64 a2) {
     const unsigned char *sa = (const unsigned char *)a1;
     if (!sa || a2 < 4 || a2 > 128 || sa[0] != 1 /* AF_UNIX */ || sa[1] != 0 || sa[2] != '/')
         return sc(nr, a0, a1, a2, 0, 0, 0);
     char *slot = take_slot(h, held);
+    if (!slot) return ERR_AGAIN;
     char *orig = slot + SLOT_PATH_A;
     u64 max = (u64)a2 - 2;
     if (max > 108) max = 108;
@@ -449,13 +522,15 @@ static i64 unix_path_alias(const unsigned char *sa, i64 addrlen, u64 *hash) {
     return ctx_alias(orig, hash);
 }
 
-static i64 with_sendto(const struct gosys_hdr *h, u32 *held, i64 a0, i64 a1, i64 a2, i64 a3, i64 a4, i64 a5) {
+static i64 with_sendto(const struct gosys_hdr *h, u64 *held, i64 a0, i64 a1, i64 a2, i64 a3, i64 a4, i64 a5) {
     u64 hash = 0;
     if (!unix_path_alias((const unsigned char *)a4, a5, &hash)) return sc(NR_SENDTO, a0, a1, a2, a3, a4, a5);
-    return call_rehomed(h, take_slot(h, held), hash, NR_SENDTO, a0, a1, a2, a3, a4, a5, 0);
+    char *slot = take_slot(h, held);
+    if (!slot) return ERR_AGAIN;
+    return call_rehomed(h, slot, hash, NR_SENDTO, a0, a1, a2, a3, a4, a5, 0);
 }
 
-static i64 with_sendmsg(const struct gosys_hdr *h, u32 *held, i64 a0, i64 a1, i64 a2) {
+static i64 with_sendmsg(const struct gosys_hdr *h, u64 *held, i64 a0, i64 a1, i64 a2) {
     const unsigned char *msg = (const unsigned char *)a1;
     if (!msg) return sc(NR_SENDMSG, a0, a1, a2, 0, 0, 0);
     void *name = 0;
@@ -464,7 +539,9 @@ static i64 with_sendmsg(const struct gosys_hdr *h, u32 *held, i64 a0, i64 a1, i6
     mcopy((char *)&namelen, (const char *)msg + 8, 4);
     u64 hash = 0;
     if (!unix_path_alias((const unsigned char *)name, namelen, &hash)) return sc(NR_SENDMSG, a0, a1, a2, 0, 0, 0);
-    return call_rehomed(h, take_slot(h, held), hash, NR_SENDMSG, a0, a1, a2, 0, 0, 0, 1);
+    char *slot = take_slot(h, held);
+    if (!slot) return ERR_AGAIN;
+    return call_rehomed(h, slot, hash, NR_SENDMSG, a0, a1, a2, 0, 0, 0, 1);
 }
 
 // ---- Starting programs -------------------------------------------------------------------
@@ -499,8 +576,54 @@ static i64 check_linker(const char *path, char *head) {
     return head[16] == 3 && !head[17] && (u8)head[18] == 183 && !head[19] ? 0 : -8;
 }
 
-static i64 own_env_value(const char *key, char *out, u64 cap, char *chunk) {
-    i64 fd = sc(NR_OPENAT, AT_FDCWD, (i64) "/proc/self/environ", 02000000, 0, 0, 0);
+static u32 rd(const char *p, int n) {
+    u32 v = 0;
+    while (n-- > 0) v = v << 8 | (u8)p[n];
+    return v;
+}
+
+static i64 check_elf(const char *head, i64 n) {
+    int wide = n > 4 && head[4] == 2;
+    if (n < (wide ? 64 : 52) || (!wide && head[4] != 1) || head[5] != 1) return ERR_NOEXEC;
+    u32 type = rd(head + 16, 2), entry = rd(head + (wide ? 54 : 42), 2), count = rd(head + (wide ? 56 : 44), 2);
+    return (type == 2 || type == 3) && entry == (wide ? 56u : 32u) && count ? 0 : ERR_NOEXEC;
+}
+
+static i64 check_interpreter(const struct gosys_hdr *h, char *head, i64 n, char *buf) {
+    i64 at = 2;
+    while (at < n && (head[at] == ' ' || head[at] == '\t')) at++;
+    i64 end = at;
+    while (end < n && head[end] && head[end] != ' ' && head[end] != '\t' && head[end] != '\n') end++;
+    if (end == at) return ERR_NOEXEC;
+    if (end == n && n == SCRIPT_HEAD) return 0;
+    head[end] = '\0';
+    const char *name = rw_path(h, head + at, buf, SLOT_PATH_CAP);
+    i64 r = sc(NR_FACCESSAT, AT_FDCWD, (i64)name, 1, 0, 0, 0);
+    char link;
+    if (r == ERR_NOENT && sc(NR_READLINKAT, AT_FDCWD, (i64)name, (i64)&link, 1, 0, 0) > 0) return 0;
+    return r;
+}
+
+static i64 check_program(const struct gosys_hdr *h, const char *path, char *buf) {
+    i64 fd = sc(NR_OPENAT, AT_FDCWD, (i64)path, 02004000, 0, 0, 0);
+    if (fd < 0) return fd;
+    i64 r = sc(NR_FSTAT, fd, (i64)buf, 0, 0, 0, 0);
+    if (r == 0 && (*(u32 *)(buf + 16) & 0170000) != 0100000) r = ERR_ACCES;
+    if (r == 0) {
+        i64 n;
+        do n = sc(NR_READ, fd, (i64)buf, SCRIPT_HEAD, 0, 0, 0); while (n == -4);
+        int script = n >= 2 && buf[0] == '#' && buf[1] == '!';
+        int elf = n >= 4 && (u8)buf[0] == 127 && buf[1] == 'E' && buf[2] == 'L' && buf[3] == 'F';
+        if (n < 0) r = n;
+        else if (script) r = check_interpreter(h, buf, n, buf + SCRIPT_HEAD + 1);
+        else r = elf ? check_elf(buf, n) : ERR_NOEXEC;
+    }
+    sc(NR_CLOSE, fd, 0, 0, 0, 0, 0);
+    return r;
+}
+
+static i64 env_value_of(const char *environ, const char *key, char *out, u64 cap, char *chunk) {
+    i64 fd = sc(NR_OPENAT, AT_FDCWD, (i64)environ, 02000000, 0, 0, 0);
     if (fd < 0) return 0;
     u64 matched = 0, len = 0;
     int skipping = 0, done = 0;
@@ -567,20 +690,56 @@ static i64 exec_host(const struct gosys_hdr *h, char *slot, const char *p, i64 a
     return sc(NR_EXECVE, (i64)p, a1, (i64)ne, 0, 0, 0);
 }
 
+static i64 proc_program(const struct gosys_hdr *h, char *slot, const char *path) {
+    char *real = slot + SLOT_PATH_A;
+    i64 n = sc(NR_READLINKAT, AT_FDCWD, (i64)path, (i64)real, SLOT_PATH_CAP - 1, 0, 0);
+    if (n > 0 && is_exec_loader(real, n)) {
+        u64 len = slen(path);
+        char *environ = slot + SLOT_PATH_B;
+        if (len < 4 || len + 5 > SLOT_PATH_CAP || !pre(path + len - 4, "/exe", 4)) return 0;
+        mcopy(environ, path, len - 3);
+        mcopy(environ + len - 3, "environ", 8);
+        n = env_value_of(environ, "DDNATV_REAL_EXE=", real, SLOT_PATH_CAP, slot + SLOT_ENV);
+    }
+    if (n <= 0) return 0;
+    real[n] = '\0';
+    if (!in_root(h, real)) return real[0] == '/' && is_host_path(real) ? -1 : 0;
+    return sc(NR_FACCESSAT, AT_FDCWD, (i64)real, 1, 0, 0, 0) == 0;
+}
+
 // execve(): a program of the rootfs is started as
 //   <ld.so> --preload <hook> --library-path <dirs> <bash> -c 'exec -a "$0" "$@"' <argv0> <path> <args>...
 // so that bash, a program of the rootfs with the hook loaded, starts it the way every program of
 // The native userland is started (Ubuntu's dynamic programs through ld.so, scripts through their interpreter,
 // static programs patched first), with the argv[0] the caller chose. Without bash it is env,
-// which cannot set argv[0]. The path is passed as the caller wrote it.
-static i64 with_execve(const struct gosys_hdr *h, u32 *held, i64 a0, i64 a1, i64 a2) {
+// which cannot set argv[0]. The path is passed as the caller wrote it,
+// except that a bare name gets "./" and a link in /proc its target.
+static i64 with_execve(const struct gosys_hdr *h, u64 *held, i64 a0, i64 a1, i64 a2) {
     const char *path = (const char *)a0;
     char *const *argv = (char *const *)a1;
     char *const *envp = (char *const *)a2;
     if (!path || path[0] == '\0') return sc(NR_EXECVE, a0, a1, a2, 0, 0, 0);
 
     char *slot = take_slot(h, held);
-    const char *p = path[0] == '/' ? rw_path(h, path, slot + SLOT_PATH_A, SLOT_PATH_CAP) : path;
+    if (!slot) return ERR_AGAIN;
+    own_for_exec(h, held);
+    const char *p = path;
+    if (pre(path, "/proc", 5)) {
+        i64 found = proc_program(h, slot, path);
+        if (found == 0) return sc(NR_EXECVE, a0, a1, a2, 0, 0, 0);
+        if (found > 0) p = path = slot + SLOT_PATH_A;
+    } else if (path[0] == '/') {
+        p = rw_path(h, path, slot + SLOT_PATH_A, SLOT_PATH_CAP);
+    } else {
+        u64 len = slen(path), i = 0;
+        while (i < len && path[i] != '/') i++;
+        if (i == len && len + 3 <= SLOT_PATH_CAP) {
+            char *here = slot + SLOT_PATH_A;
+            mcopy(here, "./", 2);
+            mcopy(here + 2, path, len + 1);
+            p = here;
+        }
+    }
     int wrap = h->ldso_len != 0 && h->runner_len != 0 && (path[0] != '/' || in_root(h, p));
     if (!wrap) {
         if (path[0] == '/' && !in_root(h, p)) return exec_host(h, slot, p, a1, envp);
@@ -589,6 +748,8 @@ static i64 with_execve(const struct gosys_hdr *h, u32 *held, i64 a0, i64 a1, i64
 
     // A program that is not there is reported to the caller, as execve() does
     i64 r = sc(NR_FACCESSAT, AT_FDCWD, (i64)p, 0, 0, 0, 0);
+    if (r == 0) r = sc(NR_FACCESSAT, AT_FDCWD, (i64)p, 1, 0, 0, 0);
+    if (r == 0 && h->flags & GOSYS_FLAG_LIBC) r = check_program(h, p, slot + SLOT_ENV);
     if (r < 0) return r;
 
     u32 argc = 0;
@@ -650,12 +811,12 @@ static i64 with_execve(const struct gosys_hdr *h, u32 *held, i64 a0, i64 a1, i64
     if (h->flags & GOSYS_FLAG_RUNNER_IS_BASH) {
         v[n++] = (char *)"-c";
         v[n++] = (char *)"exec -a \"$0\" \"$@\"";
-        v[n++] = (argc > 0 && argv[0]) ? argv[0] : (char *)path;
+        v[n++] = (argc > 0 && argv[0]) ? argv[0] : (char *)a0;
     } else {
         v[n++] = (char *)"--";
     }
     // Pass the same rooted file we checked, not the suffix of an Android alias.
-    v[n++] = (char *)(ddnatv_root_alias_suffix(path, h->root) ? p : path);
+    v[n++] = (char *)(path[0] != '/' || ddnatv_root_alias_suffix(path, h->root) ? p : path);
     for (u32 i = 1; i < argc; i++) v[n++] = argv[i];
     v[n] = 0;
     return sc(NR_EXECVE, (i64)(has_loader ? loader : h->ldso), (i64)v, (i64)env, 0, 0, 0);
@@ -665,7 +826,7 @@ static i64 with_execve(const struct gosys_hdr *h, u32 *held, i64 a0, i64 a1, i64
 
 // Rewrites the path arguments `i1` and `i2` (an index into a[], -1: none) that are absolute, makes
 // the call, and shows the program the paths it expects in what the call returns.
-static i64 with_paths(const struct gosys_hdr *h, u32 *held, i64 nr, i64 *a, int i1, int i2) {
+static i64 with_paths(const struct gosys_hdr *h, u64 *held, i64 nr, i64 *a, int i1, int i2) {
     char *slot = 0;
     int proc_link = 0, own_exe = 0;
     int idx[2] = { i1, i2 };
@@ -675,6 +836,7 @@ static i64 with_paths(const struct gosys_hdr *h, u32 *held, i64 nr, i64 *a, int 
         const char *p = (const char *)a[i];
         if (!p || p[0] != '/') continue;
         if (!slot) slot = take_slot(h, held);
+        if (!slot) return ERR_AGAIN;
         if (nr == NR_READLINKAT && k == 0 && pre(p, "/proc", 5)) {
             proc_link = 1;
             own_exe = pre(p, "/proc/self/exe", 14) || pre(p, "/proc/thread-self/exe", 21);
@@ -686,7 +848,7 @@ static i64 with_paths(const struct gosys_hdr *h, u32 *held, i64 nr, i64 *a, int 
         char *real = slot + SLOT_PATH_B;
         i64 n = sc(NR_READLINKAT, a[0], a[1], (i64)real, SLOT_PATH_CAP, 0, 0);
         if (n > 0 && is_exec_loader(real, n)) {
-            n = own_env_value("DDNATV_REAL_EXE=", real, SLOT_PATH_CAP, slot + SLOT_ENV);
+            n = env_value_of("/proc/self/environ", "DDNATV_REAL_EXE=", real, SLOT_PATH_CAP, slot + SLOT_ENV);
             if (n <= 0) return -2;
             n = unmap_prefix(h, real, n, 0);
             r = n < a[3] ? n : a[3];
@@ -699,7 +861,7 @@ static i64 with_paths(const struct gosys_hdr *h, u32 *held, i64 nr, i64 *a, int 
 }
 
 // The call itself; a slot that it takes is given back by cxgo_entry
-static i64 handle(const struct gosys_hdr *h, u32 *held, i64 nr, i64 a0, i64 a1, i64 a2, i64 a3, i64 a4, i64 a5) {
+static i64 handle(const struct gosys_hdr *h, u64 *held, i64 nr, i64 a0, i64 a1, i64 a2, i64 a3, i64 a4, i64 a5) {
     i64 a[6] = { a0, a1, a2, a3, a4, a5 };
     switch (nr) {
     case NR_OPENAT: case NR_FACCESSAT: case NR_FACCESSAT2: case NR_FCHMODAT: case NR_FCHMODAT2:
@@ -729,7 +891,9 @@ static i64 handle(const struct gosys_hdr *h, u32 *held, i64 nr, i64 a0, i64 a1, 
         const char *p = (const char *)a1;
         u64 hash = 0;
         if (p && p[0] == '/' && ctx_alias(p, &hash)) {
-            char *stable = take_slot(h, held) + SLOT_PATH_A;
+            char *slot = take_slot(h, held);
+            if (!slot) return ERR_AGAIN;
+            char *stable = slot + SLOT_PATH_A;
             stable_ctx_sock(h, stable, hash);
             return sc(NR_UNLINKAT, AT_FDCWD, (i64)stable, a2, 0, 0, 0);
         }
@@ -745,7 +909,15 @@ static i64 handle(const struct gosys_hdr *h, u32 *held, i64 nr, i64 a0, i64 a1, 
         return with_paths(h, held, nr, a, 2, -1);
     case NR_GETCWD: {
         i64 r = sc(nr, a0, a1, 0, 0, 0, 0);
-        return r > 0 ? unmap_prefix(h, (char *)a0, r, 1) : r;
+        if (r != ERR_RANGE || !a0 || a1 <= 0) return r > 0 ? unmap_prefix(h, (char *)a0, r, 1) : r;
+        char *slot = take_slot(h, held);
+        if (!slot) return ERR_AGAIN;
+        r = sc(nr, (i64)slot, SLOT_PATH_CAP, 0, 0, 0, 0);
+        if (r <= 0) return r;
+        r = unmap_prefix(h, slot, r, 1);
+        if (r > a1) return ERR_RANGE;
+        mcopy((char *)a0, slot, (u64)r);
+        return r;
     }
     case NR_GETUID: case NR_GETEUID: case NR_GETGID: case NR_GETEGID: case NR_SETUID: case NR_SETGID:
     case NR_SETREUID: case NR_SETREGID: case NR_SETRESUID: case NR_SETRESGID: case NR_SETGROUPS:
@@ -778,9 +950,95 @@ __attribute__((section(".text.cxgo_entry"), used, noinline))
 i64 cxgo_entry(i64 a0, i64 a1, i64 a2, i64 a3, i64 a4, i64 a5, i64 unused, i64 nr) {
     (void)unused;
     const struct gosys_hdr *h = hdr();
-    u32 held = NO_SLOT;
+    u64 held = NO_SLOT;
     reclaim_left_slots(h);
     i64 r = handle(h, &held, nr, a0, a1, a2, a3, a4, a5);
     put_slot(h, held);
     return r;
+}
+
+struct libc_regs {
+    i64 x[18];
+    u64 link, flags;
+};
+
+_Static_assert(sizeof(struct libc_regs) == 160, "what cxgo_libc saves");
+
+__asm__(
+    ".pushsection .text.cxgo_libc, \"ax\", %progbits\n"
+    ".balign 16\n"
+    ".globl cxgo_libc\n"
+    ".hidden cxgo_libc\n"
+    ".type cxgo_libc, %function\n"
+    "cxgo_libc:\n"
+    "    sub  sp, sp, #160\n"
+    "    stp  x0, x1, [sp]\n"
+    "    stp  x2, x3, [sp, #16]\n"
+    "    stp  x4, x5, [sp, #32]\n"
+    "    stp  x6, x7, [sp, #48]\n"
+    "    stp  x8, x9, [sp, #64]\n"
+    "    stp  x10, x11, [sp, #80]\n"
+    "    stp  x12, x13, [sp, #96]\n"
+    "    stp  x14, x15, [sp, #112]\n"
+    "    stp  x16, x17, [sp, #128]\n"
+    "    mrs  x9, nzcv\n"
+    "    stp  x30, x9, [sp, #144]\n"
+    "    mov  x0, sp\n"
+    "    bl   cxgo_libc_call\n"
+    "    ldp  x30, x9, [sp, #144]\n"
+    "    msr  nzcv, x9\n"
+    "    add  x30, x30, x0, lsl #3\n"
+    "    ldp  x0, x1, [sp]\n"
+    "    ldp  x2, x3, [sp, #16]\n"
+    "    ldp  x4, x5, [sp, #32]\n"
+    "    ldp  x6, x7, [sp, #48]\n"
+    "    ldp  x8, x9, [sp, #64]\n"
+    "    ldp  x10, x11, [sp, #80]\n"
+    "    ldp  x12, x13, [sp, #96]\n"
+    "    ldp  x14, x15, [sp, #112]\n"
+    "    ldp  x16, x17, [sp, #128]\n"
+    "    add  sp, sp, #160\n"
+    "    ret\n"
+    ".size cxgo_libc, . - cxgo_libc\n"
+    ".popsection\n");
+
+static int blocked_call(i64 nr, i64 *result) {
+    switch (nr) {
+    case 99: case 100: case NR_SETREGID: case NR_SETGID: case NR_SETREUID: case NR_SETUID: case NR_SETRESUID:
+    case NR_SETRESGID: case 151: case 152: case NR_SETGROUPS:
+        *result = 0;
+        return 1;
+    case 97: case 217: case 218: case 219: case 268: case 277: case 280: case 293:
+        *result = -38;
+        return 1;
+    default:
+        if (nr < 424 || nr > 511) return 0;
+        *result = -38;
+        return 1;
+    }
+}
+
+__attribute__((used, noinline))
+u64 cxgo_libc_call(struct libc_regs *r) {
+    const struct gosys_hdr *h = hdr();
+    i64 nr = (int)r->x[8];
+    if (blocked_call(nr, &r->x[0])) return 1;
+    switch (nr) {
+    case NR_OPENAT: case NR_FACCESSAT: case NR_FCHMODAT: case NR_FCHOWNAT: case NR_NEWFSTATAT: case NR_STATX:
+    case NR_READLINKAT: case NR_MKDIRAT: case NR_MKNODAT: case NR_UNLINKAT: case NR_UTIMENSAT:
+    case NR_NAME_TO_HANDLE_AT: case NR_INOTIFY_ADD_WATCH: case NR_CHDIR: case NR_CHROOT: case NR_STATFS:
+    case NR_TRUNCATE: case NR_SETXATTR: case NR_LSETXATTR: case NR_GETXATTR: case NR_LGETXATTR:
+    case NR_LISTXATTR: case NR_LLISTXATTR: case NR_REMOVEXATTR: case NR_LREMOVEXATTR: case NR_RENAMEAT:
+    case NR_RENAMEAT2: case NR_LINKAT: case NR_SYMLINKAT: case NR_GETCWD: case NR_BIND: case NR_CONNECT:
+    case NR_SENDTO: case NR_SENDMSG: case NR_EXECVE:
+        break;
+    default:
+        return 0;
+    }
+    if (!rewriting(h)) return 0;
+    u64 held = NO_SLOT;
+    reclaim_left_slots(h);
+    r->x[0] = handle(h, &held, nr, r->x[0], r->x[1], r->x[2], r->x[3], r->x[4], r->x[5]);
+    put_slot(h, held);
+    return 1;
 }

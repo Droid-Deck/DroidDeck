@@ -381,11 +381,11 @@ class NativeHookSpawnActionsTest(unittest.TestCase):
                 rows[parts[0]] = (int(parts[1]), int(parts[2]))
         for name in ("abs", "chained", "link", "bind", "relexe"):
             self.assertEqual((0, 0), rows.get(name), f"{name}: {out.stdout}{out.stderr}")
-        self.assertEqual(str(self.root / "root/work"), (self.root / "root/work/abs.txt").read_text().strip())
-        self.assertEqual(str(self.root / "root/work/sub"), (self.root / "root/work/sub/chained.txt").read_text().strip())
-        self.assertEqual(str(self.root / "opt/target"), (self.root / "opt/target/link.txt").read_text().strip())
+        self.assertEqual("/root/work", (self.root / "root/work/abs.txt").read_text().strip())
+        self.assertEqual("/root/work/sub", (self.root / "root/work/sub/chained.txt").read_text().strip())
+        self.assertEqual("/opt/target", (self.root / "opt/target/link.txt").read_text().strip())
         self.assertEqual(str(self.card / "proj"), (self.card / "proj/bind.txt").read_text().strip())
-        self.assertEqual(str(self.root / "root/work"), (self.root / "root/work/relexe.txt").read_text().strip())
+        self.assertEqual("/root/work", (self.root / "root/work/relexe.txt").read_text().strip())
         # O_NOFOLLOW on a symlink must fail (ELOOP via posix_spawn or child exit 127 under qemu-user)
         nofollow_rc, nofollow_code = rows["nofollow"]
         self.assertTrue(nofollow_rc != 0 or nofollow_code == 127, rows["nofollow"])

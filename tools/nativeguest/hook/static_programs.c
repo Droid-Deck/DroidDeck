@@ -264,6 +264,7 @@ static int prepare_go_program(int fd, const char *path, const struct stat *st);
 static uint32_t go_blob_fingerprint(void);
 static int go_lock(int fd);
 static int go_disabled(void);
+static int prepare_libc_program(int fd, const char *path, const struct stat *st);
 #endif
 
 // What was done to a file is recorded with its size and time, with the rootfs (a Go program carries
@@ -284,27 +285,43 @@ static void static_marker(const struct stat *st, char *buf, size_t size) {
 // already handled (marked by an extended attribute that holds its size and modification time) costs
 // one fstat and one getxattr; without extended attributes it is scanned again each time. Returns the
 // number of patched calls, 0 when there was nothing to do, -1 when the file could not be handled
-// (it is then started as it is).
+// (it is then started as it is), DDNATV_STATIC_UNSAFE when it was left half changed.
 // go_only: leave the file alone unless it is an AArch64 Go program. That is for a program that asks for
 // Android's linker (GOOS=android): it is started like the dynamic ones, but it makes its own system
 // calls, so it gets the code of the static Go programs (#42).
+#define DDNATV_STATIC_UNSAFE (-2)
+
+static int static_marker_matches(int fd, const char *marker) {
+    char seen[PATH_MAX + 96];
+    ssize_t len = fgetxattr(fd, DDNATV_STATIC_XATTR, seen, sizeof(seen) - 1);
+    if (len <= 0) return 0;
+    seen[len] = '\0';
+    return strcmp(seen, marker) == 0;
+}
+
+static int static_marker_removed(int fd, const struct stat *st) {
+    if (fremovexattr(fd, DDNATV_STATIC_XATTR) == 0) return 1;
+    if (errno == EACCES && fchmod(fd, (st->st_mode | S_IWUSR) & 07777) == 0) {
+        int err = fremovexattr(fd, DDNATV_STATIC_XATTR) == 0 ? ENODATA : errno;
+        fchmod(fd, st->st_mode & 07777);
+        errno = err;
+    }
+    return errno == ENODATA || errno == ENOTSUP || errno == ENOSYS;
+}
+
 static int prepare_static_program_ex(const char *path, int go_only) {
     int fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0) return -1;
     struct stat st;
-    char marker[PATH_MAX + 96], seen[PATH_MAX + 96];
+    char marker[PATH_MAX + 96];
     if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
         close(fd);
         return -1;
     }
     static_marker(&st, marker, sizeof(marker));
-    ssize_t seen_len = fgetxattr(fd, DDNATV_STATIC_XATTR, seen, sizeof(seen) - 1);
-    if (seen_len > 0) {
-        seen[seen_len] = '\0';
-        if (strcmp(seen, marker) == 0) {
-            close(fd);
-            return 0;
-        }
+    if (static_marker_matches(fd, marker)) {
+        close(fd);
+        return 0;
     }
 
     struct ddnatv_phdr ph[64];
@@ -314,12 +331,29 @@ static int prepare_static_program_ex(const char *path, int go_only) {
         close(fd);
         return 0;
     }
+#ifdef DDNATV_HAVE_GOSYS
+    if (n >= 0) {
+        int ready = go_lock(fd) && fstat(fd, &st) == 0 ? 0 : -1;
+        if (ready == 0) static_marker(&st, marker, sizeof(marker));
+        if (ready < 0 || static_marker_matches(fd, marker)) {
+            flock(fd, LOCK_UN);
+            close(fd);
+            return ready;
+        }
+        n = read_elf_phdrs(fd, &machine, ph, 64);
+    }
+#endif
+    if (!static_marker_removed(fd, &st)) {
+        flock(fd, LOCK_UN);
+        close(fd);
+        return -1;
+    }
     if (n < 0 || (machine != EM_AARCH64 && machine != EM_ARM) || elf_is_go(fd, ph, n)) {
         // A Go program has no C library for the hook to be loaded into: it gets code of its own
         int go_rc = 0;
 #ifdef DDNATV_HAVE_GOSYS
         if (n >= 0 && machine == EM_AARCH64 && elf_is_go(fd, ph, n)) {
-            go_rc = go_lock(fd) && fstat(fd, &st) == 0 ? prepare_go_program(fd, path, &st) : -1;
+            go_rc = prepare_go_program(fd, path, &st);
         }
 #endif
         if (n >= 0 && go_rc >= 0) {
@@ -372,6 +406,12 @@ static int prepare_static_program_ex(const char *path, int go_only) {
         close(wfd);
     }
     if (made_writable) fchmod(fd, st.st_mode & 07777);
+#ifdef DDNATV_HAVE_GOSYS
+    if (total >= 0 && machine == EM_AARCH64) {
+        int added = fstat(fd, &st) != 0 ? -1 : prepare_libc_program(fd, path, &st);
+        if (added < 0) total = added;
+    }
+#endif
     if (total >= 0) {
         struct stat after;
         if (fstat(fd, &after) == 0) {
@@ -379,6 +419,7 @@ static int prepare_static_program_ex(const char *path, int go_only) {
             fsetxattr(fd, DDNATV_STATIC_XATTR, marker, strlen(marker), 0);
         }
     }
+    flock(fd, LOCK_UN);
     close(fd);
     return total;
 }
