@@ -117,6 +117,17 @@ class ProtonMenuAutoTest {
     }
 
     @Test
+    fun aRefreshTheUserAskedForSkipsTheHourlyWait() {
+        idle = false
+        val asked = java.util.concurrent.LinkedBlockingQueue<Boolean>()
+        menu.latestCheck = { force -> asked.add(force); false }
+        menu.experimentalRefresh = { listOf(prerelease("found")) }
+        menu.checkUpdates(force = true)
+        waitUntil { menu.experimentalReleases.map { it.tag } == listOf("found") }
+        assertEquals(listOf(true), asked.toList())
+    }
+
+    @Test
     fun aRecreatedMenuJoinsTheRunningRefresh() {
         idle = false
         val started = CountDownLatch(1)
