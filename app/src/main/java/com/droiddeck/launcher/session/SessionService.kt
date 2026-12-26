@@ -44,6 +44,7 @@ import com.droiddeck.launcher.core.NetworkReport
 import com.droiddeck.launcher.core.SessionPart
 import com.droiddeck.launcher.core.FileUtils
 import com.droiddeck.launcher.core.HostProcess
+import com.droiddeck.launcher.frontend.GameContextHints
 import com.droiddeck.launcher.frontend.GameLaunchLink
 import com.droiddeck.launcher.input.FakeInputWriter
 import com.droiddeck.launcher.input.SteamControllerBle
@@ -536,6 +537,7 @@ class SessionService : Service() {
                 val single = GameEnvironmentStore.read(applicationContext).run { games.values + shared }
                 CpuCores.gameCores(SessionPrefs.gameCpus(applicationContext), single.mapNotNull { it["DROIDDECK_GAME_CORES"] })
             },
+            largeGame = { GameContextHints.guarded(healthRun?.scope) },
             alive = { SessionState.running && sessionGen == trimGen },
         )
         if (SessionState.stopRequested) {
@@ -1155,6 +1157,11 @@ class SessionService : Service() {
         watchLaunchRequests(sessionRoot)
         watchSyncWanted(root)
         EsyncPacks.fetchInBackground(this, root)
+        synchronized(stopLock) {
+            if (stillStarting() && SessionState.mode == MODE_RUN) {
+                SessionState.gameId?.let { startHealth(it, SystemClock.elapsedRealtime()) }
+            }
+        }
         val pid = SessionEvents.step("guest-launch") { HostProcess.startUncounted(line, hostEnv.asArray(), root, { status ->
             if (gen != sessionGen) {
                 Log.i(TAG, "an earlier session's process ended ($status); the current one carries on")
@@ -2395,6 +2402,31 @@ class SessionService : Service() {
         com.droiddeck.launcher.runtime.GuestWorkers.expectLaunch(this)
     }
 
+    @Volatile private var healthRun: SessionHealthRecorder.Run? = null
+    private val sampleHealth = object : Runnable {
+        override fun run() {
+            synchronized(stopLock) {
+                val run = healthRun ?: return
+                SessionHealthRecorder.sample(this@SessionService, run)
+                mainHandler.postDelayed(this, 5_000)
+            }
+        }
+    }
+
+    private fun startHealth(scope: String, now: Long) {
+        if (healthRun?.scope == scope) return
+        healthRun = SessionHealthRecorder.start(this, scope, now)
+        mainHandler.removeCallbacks(sampleHealth)
+        mainHandler.postDelayed(sampleHealth, 5_000)
+    }
+
+    private fun finishHealth(status: Int, stopped: Boolean, now: Long = SystemClock.elapsedRealtime()) {
+        val run = healthRun ?: return
+        mainHandler.removeCallbacks(sampleHealth)
+        healthRun = null
+        SessionHealthRecorder.finish(this, run, status, stopped, now)
+    }
+
     private fun watchGameExit(
         gameId: String,
         gen: Int,
@@ -2426,6 +2458,11 @@ class SessionService : Service() {
                 gamePid = SteamGameProcess.runningPid(gameId, gamePid)
                 if (gamePid != null || gameWindowOpen(gameId)) {
                     if (!seen) {
+                        synchronized(stopLock) {
+                            if (token == gameExitWatchToken && gen == sessionGen && SessionState.running) {
+                                SteamGameProcess.steamAppIdForGameId(gameId)?.let { startHealth(it, now) }
+                            }
+                        }
                         Log.i(TAG, "game $gameId started; tracking its exit")
                         mainHandler.post {
                             if (token == gameExitWatchToken && gen == sessionGen &&
@@ -2473,6 +2510,11 @@ class SessionService : Service() {
                 } else if (goneSince == 0L) {
                     goneSince = now
                 } else if (now - goneSince >= GAME_EXIT_GRACE_MS) {
+                    synchronized(stopLock) {
+                        if (token == gameExitWatchToken && gen == sessionGen && SessionState.running) {
+                            finishHealth(0, SessionState.stopRequested || snapshotSaving, goneSince)
+                        }
+                    }
                     mainHandler.post {
                         if (SessionPrefs.returnAfterGame(this@SessionService)) {
                             returnAfterGame(gameId, gen, token)
@@ -3104,6 +3146,7 @@ class SessionService : Service() {
             com.droiddeck.launcher.runtime.NativeGuest.sessionMode = null
             com.droiddeck.launcher.runtime.GuestWorkers.sessionRootUncounted = null
             if (!SessionState.running) return
+            finishHealth(status, gen == null || SessionState.stopRequested || snapshotSaved || relaunch)
             if (relaunch) SessionState.confirmRelaunchStop()
             synchronized(bridgeNoFrameLock) {
                 if (bridgeStartedAt > 0L) {

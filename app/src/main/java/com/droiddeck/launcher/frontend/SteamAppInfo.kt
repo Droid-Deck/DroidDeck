@@ -25,7 +25,9 @@ object SteamAppInfo {
     private const val MAX_STRING_TABLE_BYTES = 128L * 1024 * 1024
     const val SHARED_APP = "228980"
 
-    class Info(val name: String, val sharedDepots: List<String>)
+    enum class ControllerSupport { FULL, PARTIAL, NONE }
+
+    class Info(val name: String, val sharedDepots: List<String>, val controller: ControllerSupport? = null)
 
     private data class FileStamp(
         val path: String,
@@ -67,7 +69,8 @@ object SteamAppInfo {
                 val known = cache.optJSONObject(appId.toString())
                 if (known != null) {
                     if (!known.optBoolean("miss")) {
-                        result[appId] = Info(known.optString("name"), known.optJSONArray("depots").strings())
+                        val controller = ControllerSupport.entries.firstOrNull { it.name == known.optString("controller") }
+                        result[appId] = Info(known.optString("name"), known.optJSONArray("depots").strings(), controller)
                         continue
                     }
                     if (now - known.optLong("at") < RETRY_AFTER_MS && known.optLong("mtime") == mtime) continue
@@ -88,7 +91,7 @@ object SteamAppInfo {
                 if (info == null) {
                     entry.put("miss", true)
                 } else {
-                    entry.put("name", info.name).put("depots", JSONArray(info.sharedDepots))
+                    entry.put("name", info.name).put("depots", JSONArray(info.sharedDepots)).put("controller", info.controller?.name)
                 }
                 cache.put(appId.toString(), entry)
                 cacheChanged = true
@@ -203,6 +206,23 @@ object SteamAppInfo {
 
     private fun JSONArray?.strings(): List<String> = if (this == null) emptyList() else (0 until length()).map { optString(it) }
 
+    private var controllerStamp: FileStamp? = null
+    private val controllers = mutableMapOf<Int, ControllerSupport?>()
+
+    @Synchronized
+    internal fun controllerSupport(file: File, appId: Int): ControllerSupport? {
+        val stamp = fileStamp(file)
+        if (stamp == null || controllerStamp != stamp) {
+            controllers.clear()
+            controllerStamp = stamp
+        }
+        if (appId in controllers) return controllers[appId]
+        val scan = scanAll(file, setOf(appId), strict = true)
+        val support = scan.infos[appId]?.controller
+        if (stamp != null && scan.complete) controllers[appId] = support
+        return support
+    }
+
     internal fun read(file: File, appId: Int): Info? = readAll(file, setOf(appId))[appId]
 
     internal fun readAll(file: File, appIds: Set<Int>): Map<Int, Info> = scanAll(file, appIds).infos
@@ -217,7 +237,7 @@ object SteamAppInfo {
         }
     }
 
-    private fun scanAll(file: File, appIds: Set<Int>, bodies: Boolean = true): ScanResult {
+    private fun scanAll(file: File, appIds: Set<Int>, bodies: Boolean = true, strict: Boolean = false): ScanResult {
         val wanted = appIds.filterTo(HashSet(appIds.size)) { it > 0 }
         if (wanted.isEmpty() || !file.isFile) return ScanResult(emptyMap(), complete = true)
         return try {
@@ -279,7 +299,7 @@ object SteamAppInfo {
                 for ((id, kvBytes) in rawBodies) {
                     runCatching {
                         val kv = ByteBuffer.wrap(kvBytes).order(ByteOrder.LITTLE_ENDIAN)
-                        val tree = readMapWithKeys(kv, keyAt)
+                        val tree = readMapWithKeys(kv, keyAt, strict)
                         @Suppress("UNCHECKED_CAST")
                         val app = (tree["appinfo"] as? Map<String, Any>) ?: tree
                         out[id] = infoOf(app)
@@ -371,13 +391,20 @@ object SteamAppInfo {
 
     @Suppress("UNCHECKED_CAST")
     internal fun infoOf(app: Map<String, Any>): Info {
-        val name = (app["common"] as? Map<String, Any>)?.get("name") as? String ?: ""
+        val common = app["common"] as? Map<String, Any>
+        val name = common?.get("name") as? String ?: ""
+        val controller = when ((common?.get("controller_support") as? String)?.lowercase()) {
+            "full" -> ControllerSupport.FULL
+            "partial" -> ControllerSupport.PARTIAL
+            "none" -> ControllerSupport.NONE
+            else -> null
+        }
         val depots = (app["depots"] as? Map<String, Any>).orEmpty()
         val shared = depots.mapNotNull { (key, value) ->
             val depot = value as? Map<String, Any> ?: return@mapNotNull null
             key.takeIf { (depot["depotfromapp"] as? String) == SHARED_APP || (key in SteamRedists.DEPOTS && depot["sharedinstall"] != null) }
         }
-        return Info(name, shared)
+        return Info(name, shared, controller)
     }
 
     private fun readStringTable(channel: FileChannel, fileLen: Long, at: Long): StringTable? {

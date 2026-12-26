@@ -430,14 +430,16 @@ class WinCompSourcesTest {
     private fun appinfo(file: File, appId: Int) = writeAppinfo(file, appId)
 
     companion object {
-    fun writeAppinfo(file: File, appId: Int) {
-        val strings = listOf("appinfo", "common", "name", "depots", "228986", "depotfromapp", "228990", "1001", "maxsize")
+    fun writeAppinfo(file: File, appId: Int, controller: String? = null) {
+        val strings = listOf("appinfo", "common", "name", "depots", "228986", "depotfromapp", "228990", "1001", "maxsize", "controller_support")
         fun key(s: String) = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(strings.indexOf(s)).array()
         val kv = ByteArrayOutputStream().apply {
             fun map(k: String) { write(0x00); write(key(k)) }
             fun str(k: String, v: String) { write(0x01); write(key(k)); write(v.toByteArray()); write(0) }
             fun end() = write(0x08)
-            map("appinfo"); map("common"); str("name", "Some Game"); end()
+            map("appinfo"); map("common"); str("name", "Some Game")
+            if (controller != null) str("controller_support", controller)
+            end()
             map("depots"); map("228986"); str("depotfromapp", "228980"); end(); map("228990"); str("depotfromapp", "228980"); end()
             map("1001"); str("maxsize", "1"); end(); end(); end(); end()
         }.toByteArray()

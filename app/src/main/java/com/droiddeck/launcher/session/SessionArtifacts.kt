@@ -814,6 +814,7 @@ object SessionArtifacts {
      */
     @Synchronized
     fun finishAbandoned(context: Context, beforeGuestStart: Boolean = false): Boolean {
+        SessionHealthRecorder.recover(context)
         val stopWhenSessionStarts = !beforeGuestStart
         val parent = LinuxRuntime.logDir(context)
         val abandoned = parent.listFiles { f ->

@@ -24,17 +24,41 @@ class SteamAppInfoTest {
 
     private fun le(size: Int) = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN)
 
-    private fun writeV28(file: File, appId: Int, name: String) {
+    private fun writeV28(file: File, appId: Int, name: String, controller: String? = null) {
         val kv = ByteArrayOutputStream().apply {
             fun cstring(s: String) { write(s.toByteArray()); write(0) }
             write(0x00); cstring("appinfo")
             write(0x00); cstring("common")
             write(0x01); cstring("name"); cstring(name)
+            if (controller != null) {
+                write(0x01); cstring("controller_support"); cstring(controller)
+            }
             write(0x08); write(0x08); write(0x08)
         }.toByteArray()
         val body = ByteArray(60) + kv
         val out = le(8 + 8 + body.size + 4).putInt(0x07564428).putInt(1).putInt(appId).putInt(body.size).put(body).putInt(0)
         file.writeBytes(out.array())
+    }
+
+    @Test fun controllerSupportComesOnlyFromAnExplicitLocalValueForThisApp() {
+        val file = file()
+        assertNull(SteamAppInfo.controllerSupport(file, 42))
+        for (support in SteamAppInfo.ControllerSupport.entries) {
+            writeV28(file, 42, "Game", support.name.lowercase())
+            assertEquals(support, SteamAppInfo.controllerSupport(file, 42))
+            assertNull(SteamAppInfo.controllerSupport(file, 43))
+        }
+        writeV28(file, 42, "Game", "unknown")
+        assertNull(SteamAppInfo.controllerSupport(file, 42))
+        writeV28(file, 42, "Game")
+        assertNull(SteamAppInfo.controllerSupport(file, 42))
+        writeV28(file, 42, "Game", "none")
+        val corrupt = file.readBytes()
+        corrupt[corrupt.lastIndex - 4] = 17
+        file.writeBytes(corrupt)
+        assertNull(SteamAppInfo.controllerSupport(file, 42))
+        file.writeBytes(corrupt.copyOf(25))
+        assertNull(SteamAppInfo.controllerSupport(file, 42))
     }
 
     @Test fun anAppInTheClientsCacheIsToldApartFromOneMissingFromIt() {

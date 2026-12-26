@@ -29,6 +29,7 @@ object GameProfileManager {
                 ?.let { com.droiddeck.launcher.companion.CompanionStore.setEnabled(context, it, null) }
         }
         clear("performance mode") { com.droiddeck.launcher.core.RedmagicPerformance.setForGame(context, scope, null) }
+        clear("game hints") { SessionHealthRecorder.reset(context, scope) }
         clear("controls") {
             val keys = listOf(scope, "game:$scope")
             if (InputLibraries.read(context).games.keys.any { it in keys }) {

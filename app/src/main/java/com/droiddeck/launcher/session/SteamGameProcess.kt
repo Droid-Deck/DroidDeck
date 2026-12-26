@@ -55,7 +55,7 @@ object SteamGameProcess {
                     .getOrNull()?.let(::playing) == true
         } == true
 
-    private fun steamAppIdForGameId(gameId: String): String? {
+    internal fun steamAppIdForGameId(gameId: String): String? {
         if (gameId.isEmpty() || !gameId.all(Char::isDigit)) return null
 
         val numericId = gameId.toULongOrNull() ?: return null

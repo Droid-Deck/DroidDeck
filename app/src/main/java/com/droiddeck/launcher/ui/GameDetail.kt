@@ -48,6 +48,7 @@ import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.VideogameAsset
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -101,6 +102,9 @@ import coil.compose.AsyncImage
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.frontend.AddedGameEdits
 import com.droiddeck.launcher.frontend.GameRemoval
+import com.droiddeck.launcher.frontend.FolderSizes
+import com.droiddeck.launcher.frontend.GameContextHints
+import com.droiddeck.launcher.frontend.SteamAppInfo.ControllerSupport
 import com.droiddeck.launcher.frontend.Library
 import com.droiddeck.launcher.runtime.CurseForgeApp
 import com.droiddeck.launcher.runtime.UserApps
@@ -108,6 +112,8 @@ import com.droiddeck.launcher.runtime.WowAddonCatalog
 import com.droiddeck.launcher.runtime.WowAddons
 import com.droiddeck.launcher.store.UserAppsState
 import com.droiddeck.launcher.session.GameSaves
+import com.droiddeck.launcher.session.SessionHealthRecorder
+import com.droiddeck.launcher.session.SessionHealthRecorder.Outcome
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.stores.CatalogItem
@@ -293,7 +299,13 @@ internal fun GameDetail(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Spacer(Modifier.height(if (narrow) 8.dp else 20.dp))
                     GameTitle(title, game?.logo ?: item?.logoUrl, if (narrow) 30.sp else 40.sp)
-                    GameStatusLine(source, game, item, installed, download?.location ?: failed?.location)
+                    GameStatusLine(source, game, item, installed, download?.location ?: failed?.location, s.sessionRunning)
+                    if (game != null && !s.shortcutPicker && GameTab.LAUNCH in tabs) key(game.profileKey) {
+                        GameHint(game, installed, lead) {
+                            picked = GameTab.LAUNCH
+                            steppedTo = GameTab.LAUNCH
+                        }
+                    }
                     if (!failed?.error.isNullOrBlank()) Text(
                         failed!!.error!!, fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.error, maxLines = 3, overflow = TextOverflow.Ellipsis,
@@ -371,7 +383,7 @@ internal fun SourceBadge(source: String) {
 }
 
 @Composable
-private fun GameStatusLine(source: String, game: Library.SteamGame?, item: CatalogItem?, installed: InstalledStoreGame?, downloadAt: String?) {
+private fun GameStatusLine(source: String, game: Library.SteamGame?, item: CatalogItem?, installed: InstalledStoreGame?, downloadAt: String?, sessionRunning: Boolean) {
     val ctx = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
@@ -397,6 +409,65 @@ private fun GameStatusLine(source: String, game: Library.SteamGame?, item: Catal
         SourceBadge(source)
         if (where.isNotBlank()) StatusChip(where)
         if (size != null) StatusChip(formatBytes(size))
+        if (game != null && Library.fromSteamClient(game)) key(game.appId) {
+            val controller by produceState<ControllerSupport?>(null, game.appId, sessionRunning) {
+                value = withContext(Dispatchers.IO) { runCatching { GameContextHints.controller(ctx, game) }.getOrNull() }
+            }
+            when (controller) {
+                ControllerSupport.NONE -> StatusChip(stringResource(R.string.game_hint_trackpad))
+                ControllerSupport.PARTIAL -> StatusChip(stringResource(R.string.game_hint_partial))
+                ControllerSupport.FULL -> StatusChip(stringResource(R.string.game_hint_gamepad), Icons.Outlined.VideogameAsset)
+                else -> Unit
+            }
+        }
+    }
+}
+
+@Composable
+private fun GameHint(game: Library.SteamGame, installed: InstalledStoreGame?, lead: FocusRequester, onSettings: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = game.profileKey
+    val ram = remember { GameContextHints.totalMemory(ctx) }
+    val bytes = installed?.let { StoreSizes.onDisk[it.key] } ?: game.gameFiles?.let { FolderSizes.known[it.path] }
+    val prefs = remember { SessionHealthRecorder.prefs(ctx) }
+    var outcome by remember { mutableStateOf(SessionHealthRecorder.last(ctx, scope)) }
+    var dismissed by remember { mutableStateOf(SessionHealthRecorder.memoryDismissed(ctx, scope)) }
+    DisposableEffect(prefs, scope) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+            outcome = SessionHealthRecorder.last(ctx, scope)
+            dismissed = SessionHealthRecorder.memoryDismissed(ctx, scope)
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    val issue = outcome
+    if (issue == null && (dismissed || !GameContextHints.largeForMemory(bytes, ram))) return
+    val inputMode = androidx.compose.ui.platform.LocalInputModeManager.current
+    GameHintBanner(issue, onSettings) {
+        if (inputMode.inputMode == androidx.compose.ui.input.InputMode.Keyboard) lead.requestFocus()
+        SessionHealthRecorder.dismiss(ctx, scope, memory = issue == null)
+    }
+}
+
+@Composable
+internal fun GameHintBanner(issue: Outcome?, onSettings: () -> Unit, onDismiss: () -> Unit) {
+    val message = when (issue) {
+        Outcome.EARLY -> R.string.game_hint_early
+        Outcome.ABNORMAL -> R.string.game_hint_abnormal
+        Outcome.KILLED -> R.string.game_hint_killed
+        Outcome.SLOW -> R.string.game_hint_slow
+        Outcome.HOT -> R.string.game_hint_hot
+        else -> R.string.game_hint_large
+    }
+    Row(
+        Modifier.widthIn(max = 480.dp).glass(Shape12, 0.06f).padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(stringResource(message), color = MaterialTheme.colorScheme.onBackground, fontSize = 13.sp,
+            lineHeight = 17.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+        if (issue != null) SecondaryButton(stringResource(R.string.game_settings_card), compact = true,
+            modifier = Modifier.testTag("game-hint-settings"), onClick = onSettings)
+        IconAction(Icons.Filled.Close, stringResource(R.string.game_hint_dismiss), "game-hint-dismiss", onClick = onDismiss)
     }
 }
 
@@ -1449,40 +1520,6 @@ internal fun diskSize(installed: InstalledStoreGame?, folder: File): Long? {
     }
     LaunchedEffect(folder.path) { FolderSizes.request(folder) }
     return FolderSizes.known[folder.path]
-}
-
-internal object FolderSizes {
-    val known = androidx.compose.runtime.mutableStateMapOf<String, Long>()
-    private val asked = java.util.Collections.synchronizedSet(HashSet<String>())
-    private var saved: android.content.SharedPreferences? = null
-
-    // The last walk of each folder shows at once after a restart; a fresh walk still replaces it.
-    fun load(context: android.content.Context) {
-        if (saved != null) return
-        val p = context.applicationContext.getSharedPreferences("folder_sizes", android.content.Context.MODE_PRIVATE)
-        saved = p
-        p.all.forEach { (path, bytes) -> if (bytes is Long && path !in known) known[path] = bytes }
-    }
-
-    fun request(folder: File) {
-        if (!asked.add(folder.path)) return
-        Thread({
-            var total = 0L
-            val walked = runCatching {
-                java.nio.file.Files.walkFileTree(folder.toPath(), object : java.nio.file.SimpleFileVisitor<java.nio.file.Path>() {
-                    override fun visitFile(file: java.nio.file.Path, attrs: java.nio.file.attribute.BasicFileAttributes): java.nio.file.FileVisitResult {
-                        if (attrs.isRegularFile) total += attrs.size()
-                        return java.nio.file.FileVisitResult.CONTINUE
-                    }
-                    override fun visitFileFailed(file: java.nio.file.Path, exc: java.io.IOException): java.nio.file.FileVisitResult = java.nio.file.FileVisitResult.CONTINUE
-                })
-            }.isSuccess
-            if (walked) {
-                saved?.edit()?.putLong(folder.path, total)?.apply()
-                StoresState.post { known[folder.path] = total }
-            } else asked.remove(folder.path)
-        }, "folder-size").start()
-    }
 }
 
 @Composable
