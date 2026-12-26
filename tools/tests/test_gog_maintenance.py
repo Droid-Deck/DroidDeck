@@ -209,6 +209,21 @@ class GogMaintenance(unittest.TestCase):
         G["status"](str(self.folder))
         self.assertEqual({"state": "done", "exitCode": 0}, G["read"](self.control / "patch-status.json"))
 
+    def test_a_slow_start_belongs_to_its_worker_while_that_holds_the_lease(self):
+        G["write"](self.control / "operation.json", {"phase": "patch-starting"})
+        G["write"](self.control / "patch-status.json", {"state": "starting", "startedAt": 10})
+        worker = subprocess.Popen([sys.executable, "-c", "import fcntl,sys; f=open(sys.argv[1],'a+'); fcntl.lockf(f,fcntl.LOCK_EX); print('held',flush=True); sys.stdin.read()",
+                                   str(self.control / "lease")], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        try:
+            self.assertEqual(b"held\n", worker.stdout.readline())
+            G["status"](str(self.folder))
+            self.assertEqual("starting", G["read"](self.control / "patch-status.json")["state"])
+            self.assertEqual("patch-starting", G["read"](self.control / "operation.json")["phase"])
+        finally:
+            worker.communicate()
+        G["status"](str(self.folder))
+        self.assertEqual("uncertain", G["read"](self.control / "patch-status.json")["state"])
+
     def test_registry_and_installer_use_same_prefix_without_cloud_launch(self):
         download = self.control / "downloads"; download.mkdir()
         patch = download / "patch.exe"; patch.write_bytes(b"MZtest")

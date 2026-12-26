@@ -450,7 +450,7 @@ class CloudHooks(unittest.TestCase):
             env = {'DD_LAUNCH_DIR': str(Path(root) / 'session')}
             record = lambda channel, request, timeout=5.0, claim=False: asked.append(request) or {'result': 'ok'}
             with patch.dict(os.environ, env), \
-                    patch.object(store, 'prepare_ea', side_effect=lambda *a: asked.append({'op': 'prepared'})), \
+                    patch.object(store, 'prepare_ea', side_effect=lambda *a, **k: asked.append({'op': 'prepared'})), \
                     patch.object(store, 'create_prefix', side_effect=AssertionError('EA prepares its own prefix')), \
                     patch.object(store, 'ask', side_effect=record):
                 self.assertEqual(store.STORE_GAME, store.main([bat]))
@@ -1729,16 +1729,18 @@ class Ubisoft(unittest.TestCase):
 
         answer = dict(self.answer(), language='en-US', installRuns=[{'exe': '$INSTALL_DIR/setup.bat', 'arguments': ''}], registry=[
             {'key': 'HKEY_LOCAL_MACHINE\\SOFTWARE\\Ubisoft\\Game\\Language', 'values': [{'name': 'FR', 'value': 'fr-FR'}, {'name': 'EN', 'value': 'en-US'}]}])
-        def prepare(idle):
+        def prepare(idle, settled=True):
             with patch.object(store, 'run_in_group', run), patch.object(store, 'wait_for_server', return_value=idle):
                 return store.prepare_ubisoft(self.folder, self.sidecar, str(self.compat_data), str(self.root / 'launch'), str(proton),
-                                             ask_app=lambda *_a, **_k: answer)
+                                             ask_app=lambda *_a, **_k: answer, settled=settled)
         self.assertEqual(('runtime present, server-running, 0 manifest value(s), session ready', []), (prepare(False), seen))
         machine = self.compat_data / 'pfx/system.reg'
         machine.rename(self.root / 'system.reg')
         self.assertNotIn('setup', prepare(True))
         self.assertEqual([], seen)
         (self.root / 'system.reg').rename(machine)
+        self.assertNotIn('setup', prepare(True, settled=False))
+        self.assertEqual([], seen)
         self.assertEqual('runtime present, registered 109, 2 manifest value(s), setup ok, session ready', prepare(True))
         self.assertEqual([True], seen)
 

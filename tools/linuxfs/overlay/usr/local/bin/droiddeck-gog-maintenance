@@ -198,18 +198,29 @@ def start(folder, appid, installer, game):
     return 0
 
 
+def lost(result):
+    return (result.get("state") == "running" and generation(result.get("pid")) != result.get("generation")
+            or result.get("state") == "starting" and time.time() - result.get("startedAt", 0) > 60)
+
+
 def status(folder):
     root = control(folder)
     path = root / "patch-status.json"
     result = read(path)
-    ended = result.get("state") == "running" and generation(result.get("pid")) != result.get("generation")
-    abandoned = result.get("state") == "starting" and time.time() - result.get("startedAt", 0) > 60
-    if ended or abandoned:
-        result = {"state": "uncertain", "reason": "The patch helper ended without a confirmed result; verify recovery before retrying"}
-        write(path, result)
-        journal = read(root / "operation.json")
-        journal["phase"] = "patch-uncertain"
-        write(root / "operation.json", journal)
+    if lost(result):
+        with lock_file(root) as stream:
+            try:
+                fcntl.lockf(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                print(json.dumps(result), flush=True)
+                return 0
+            result = read(path)
+            if lost(result):
+                result = {"state": "uncertain", "reason": "The patch helper ended without a confirmed result; verify recovery before retrying"}
+                write(path, result)
+                journal = read(root / "operation.json")
+                journal["phase"] = "patch-uncertain"
+                write(root / "operation.json", journal)
     print(json.dumps(result), flush=True)
     return 0
 

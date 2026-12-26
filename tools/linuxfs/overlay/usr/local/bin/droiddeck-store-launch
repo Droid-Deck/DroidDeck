@@ -668,7 +668,7 @@ def wants_epic_parent(folder, switch):
         return False
 
 
-def epic_rockstar_sdk(folder, sidecar, compat_data, proton):
+def epic_rockstar_sdk(folder, sidecar, compat_data, proton, settled=True):
     if not compat_data:
         return None
     pfx = Path(compat_data) / "pfx"
@@ -686,6 +686,8 @@ def epic_rockstar_sdk(folder, sidecar, compat_data, proton):
     if made not in ("created", "present"):
         return "prefix-" + made
     state = rockstar_runtime(folder, exe, compat_data, "x64", setup)
+    if state in ("present", "installed") and not settled:
+        return state + " registry-deferred"
     if state in ("present", "installed") and not rockstar_registry(folder, None, compat_data, proton, sdk_arch="x64", launcher=False):
         return state + " registry-unavailable"
     return state
@@ -700,7 +702,7 @@ def fetch_service(service, store, launch_dir, ask_app=None, timeout=SERVICE_WAIT
     return isinstance(answer, dict) and bool(answer.get("ok")) and service.is_file()
 
 
-def prepare_rockstar(folder, sidecar, compat_data, launch_dir, proton="", ask_app=None):
+def prepare_rockstar(folder, sidecar, compat_data, launch_dir, proton="", ask_app=None, settled=True):
     if not compat_data:
         return "no-prefix"
     target = Path(compat_data) / "pfx" / ROCKSTAR_FOLDER
@@ -744,7 +746,9 @@ def prepare_rockstar(folder, sidecar, compat_data, launch_dir, proton="", ask_ap
     arch = "x86" if signature[4:] == b"\x4c\x01" else "x64"
     if sdk:
         log("rockstar runtime: " + rockstar_runtime(folder, exe, compat_data, arch))
-    if not rockstar_registry(folder, title, compat_data, proton, sdk_arch=arch if sdk else None):
+    if not settled:
+        log("rockstar registry: deferred, the registry still needs a repair")
+    elif not rockstar_registry(folder, title, compat_data, proton, sdk_arch=arch if sdk else None):
         return "registry-unavailable"
     target.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(prefix="Launcher-", suffix=".exe", dir=target, delete=False) as temporary:
@@ -1016,7 +1020,7 @@ def ubisoft_setup_scripts(folder, sidecar, runs, compat_data, proton, language, 
     return results
 
 
-def prepare_ubisoft(folder, sidecar, compat_data, launch_dir, proton="", ask_app=None):
+def prepare_ubisoft(folder, sidecar, compat_data, launch_dir, proton="", ask_app=None, settled=True):
     launch = folder / UBISOFT_LAUNCH
     try:
         launch.unlink()
@@ -1047,7 +1051,9 @@ def prepare_ubisoft(folder, sidecar, compat_data, launch_dir, proton="", ask_app
     if (answer.get("registry") or answer.get("installRuns")) and wait_for_server(Path(compat_data) / "pfx"):
         language = str(answer.get("language") or "en-US")
         written = apply_manifest_registry(compat_data, answer.get("registry"), folder, language)
-        if (Path(compat_data) / "pfx/system.reg").is_file():
+        if not settled:
+            log("ubisoft setup: deferred, the registry still needs a repair")
+        elif (Path(compat_data) / "pfx/system.reg").is_file():
             scripts = ubisoft_setup_scripts(folder, sidecar, answer.get("installRuns"), compat_data, proton, language)
     tmp = launch.with_name(launch.name + ".tmp")
     tmp.write_text(json.dumps(ubisoft_launch(folder, sidecar, product, compat_data, answer)))
@@ -1961,7 +1967,7 @@ def write_licenses(compat_data, licenses):
     return written
 
 
-def prepare_ea(folder, sidecar, compat_data, launch_dir, steam=None):
+def prepare_ea(folder, sidecar, compat_data, launch_dir, steam=None, settled=True):
     game = str(sidecar.get("id"))
     proton = os.environ.get("DD_STORE_PROTON", "")
     made = create_prefix(compat_data, proton)
@@ -1976,7 +1982,8 @@ def prepare_ea(folder, sidecar, compat_data, launch_dir, steam=None):
         answer = ask(Path(launch_dir) / "stores", request, timeout=40.0)
     sidecar = sidecar_at(Path(folder)) or sidecar
     log("ea %s prefix=%s stub=%s hardware=%s registry=%s touchup=%s" % (
-        game, made, stub, probe, ea_registry(folder, sidecar, compat_data, proton), ea_touchup(folder, sidecar, compat_data, proton)))
+        game, made, stub, probe, ea_registry(folder, sidecar, compat_data, proton) if settled else "deferred",
+        ea_touchup(folder, sidecar, compat_data, proton) if settled else "deferred"))
     if answer is None:
         log("ea %s session=no reason=%s" % (game, "timeout" if launch_dir else "no-channel"))
         return None
@@ -2165,11 +2172,11 @@ def steam_ea_launcher(folder, exe, parameters, compat_data):
     return "\r\n".join(lines) + "\r\n"
 
 
-def prepare_steam_ea(argv, compat_data, launch_dir):
+def prepare_steam_ea(argv, compat_data, launch_dir, settled=True):
     """Steam's copies of EA games start through the EA app, which does not install here: start the game itself."""
     fallback = os.environ.get(STEAM_EA_FALLBACK) == "1" and bool(compat_data)
     try:
-        result = steam_ea_session(argv, compat_data, launch_dir)
+        result = steam_ea_session(argv, compat_data, launch_dir, settled)
     except OSError as error:
         if not fallback:
             raise
@@ -2200,7 +2207,7 @@ def steam_ea_fallback(compat_data):
     return REPLACED
 
 
-def steam_ea_session(argv, compat_data, launch_dir):
+def steam_ea_session(argv, compat_data, launch_dir, settled=True):
     folder = Path(os.environ.get("STEAM_COMPAT_INSTALL_PATH") or os.getcwd())
     if not compat_data:
         log("steam ea: no prefix, left to the EA app")
@@ -2221,7 +2228,7 @@ def steam_ea_session(argv, compat_data, launch_dir):
                "extra": {"contentIds": ",".join(manifest["contentIds"]), "displayName": manifest["title"], "locale": locale}}
     steam = {"folder": str(folder), "offers": offers, "contentIds": manifest["contentIds"], "title": manifest["title"],
              "version": manifest["version"], "locale": locale, "exe": str(exe.relative_to(folder))}
-    answer = prepare_ea(folder, sidecar, compat_data, launch_dir, steam)
+    answer = prepare_ea(folder, sidecar, compat_data, launch_dir, steam, settled)
     env = answer.get("env") if answer and answer.get("ok") else None
     if not isinstance(env, dict):
         log("steam ea: no EA session (%s), left to the EA app" % ((answer or {}).get("reason") or "no answer"))
@@ -2581,8 +2588,8 @@ def main(argv):
     if found is None:
         compat_data = os.environ.get("STEAM_COMPAT_DATA_PATH", "").rstrip("/")
         if steam_ea_link(argv):
-            check_registry(compat_data, running_proton())
-            rc = prepare_steam_ea(argv, compat_data, os.environ.get("DD_LAUNCH_DIR", ""))
+            settled = check_registry(compat_data, running_proton())
+            rc = prepare_steam_ea(argv, compat_data, os.environ.get("DD_LAUNCH_DIR", ""), settled)
             if rc == 0:
                 status = repair_ea_desktop_dir(compat_data)
                 if status:
@@ -2626,7 +2633,7 @@ def main(argv):
                 (Path(compat_data) / "pfx" / ROCKSTAR_FOLDER / "launch.json").unlink(missing_ok=True)
             return STORE_GAME
         try:
-            state = prepare_rockstar(folder, sidecar, compat_data, launch_dir, os.environ.get("DD_STORE_PROTON", ""))
+            state = prepare_rockstar(folder, sidecar, compat_data, launch_dir, os.environ.get("DD_STORE_PROTON", ""), settled=settled)
         except (OSError, ValueError, subprocess.TimeoutExpired):
             state = "preparation-failed"
         log("rockstar %s: %s" % (game, state))
@@ -2635,7 +2642,7 @@ def main(argv):
         return STORE_GAME if state == "ready" else RAN_FAILED
     if store == "ubisoft":
         try:
-            log("ubisoft %s: %s" % (game, prepare_ubisoft(folder, sidecar, compat_data, launch_dir, os.environ.get("DD_STORE_PROTON", ""))))
+            log("ubisoft %s: %s" % (game, prepare_ubisoft(folder, sidecar, compat_data, launch_dir, os.environ.get("DD_STORE_PROTON", ""), settled=settled)))
         except OSError as e:
             try:
                 (folder / UBISOFT_LAUNCH).unlink()
@@ -2647,7 +2654,7 @@ def main(argv):
             if launch_dir and not EPIC_PARENT.is_file() and wants_epic_parent(folder, epic_parent_switch(sidecar)):
                 got = fetch_service(EPIC_PARENT, "epic", launch_dir, timeout=EPIC_SERVICE_WAIT)
                 log("epic parent stand-in: " + ("staged" if got else "unavailable"))
-            sdk = epic_rockstar_sdk(folder, sidecar, compat_data, os.environ.get("DD_STORE_PROTON", ""))
+            sdk = epic_rockstar_sdk(folder, sidecar, compat_data, os.environ.get("DD_STORE_PROTON", ""), settled)
         except (OSError, ValueError, subprocess.TimeoutExpired) as error:
             sdk = "failed (%s)" % type(error).__name__
         if sdk:
@@ -2689,7 +2696,7 @@ def main(argv):
                 log("epic launch id=%s code=%s reason=%s" % (game, "yes" if got else "no", answer.get("reason", "")))
         log("epic prefix=%s %s" % (prefix_id or "?", provision_prefix(compat_data)))
     if store == "ea":
-        prepare_ea(folder, sidecar, compat_data, launch_dir)
+        prepare_ea(folder, sidecar, compat_data, launch_dir, settled=settled)
     if store == "battlenet":
         try:
             state = prepare_battlenet(folder, sidecar, compat_data, launch_dir, os.environ.get("DD_STORE_PROTON", ""))
